@@ -377,7 +377,10 @@ export class CompatClient {
     if (stream) body.stream = true;
     // 档位已经 requestedThinking 核过；不能调的模型没有档位，不写思考字段
     if (level !== undefined) Object.assign(body, this.dialect.thinking(level));
-    if (tools.length > 0) body.tools = tools;
+    if (tools.length > 0) {
+      body.tools = tools;
+      if (request.toolChoice) body.tool_choice = request.toolChoice;
+    }
     return { body, messages, tools };
   }
 

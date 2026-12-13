@@ -557,6 +557,26 @@ describe('请求体', () => {
     ]);
   });
 
+  it('请求带 toolChoice none 与工具时写 tool_choice: none；不带 toolChoice、或没带工具时不写', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const tools: ChatModelRequest['tools'] = [
+      {
+        type: 'function',
+        function: { name: 'weather', description: '查天气', parameters: { type: 'object', properties: {} } },
+      },
+    ];
+
+    await collect(first(handles()), { ...ASK, tools, toolChoice: 'none' });
+    await collect(first(handles()), { ...ASK, tools });
+    await collect(first(handles()), { ...ASK, toolChoice: 'none' });
+
+    const [chosen, plain, toolless] = responsesOf(sent).map(s => s.json);
+    expect(chosen?.tool_choice).toBe('none');
+    expect(chosen?.tools).toHaveLength(1);
+    expect(plain).not.toHaveProperty('tool_choice');
+    expect(toolless).not.toHaveProperty('tool_choice');
+  });
+
   it('历史：带本插件 replay 的回复原样放回，别的回复写成文字与函数调用，工具结果写成 function_call_output', async () => {
     const { handles, sent } = await start({ credentials: signedIn() });
     const items = [

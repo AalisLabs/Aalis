@@ -2620,6 +2620,9 @@ importers:
 
   packages/plugin-memory-summary:
     dependencies:
+      '@aalis/api-agent':
+        specifier: workspace:>=0.13.1 <1.0.0
+        version: link:../api-agent
       '@aalis/api-authority':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-authority
@@ -2663,9 +2666,6 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
-      '@aalis/api-agent':
-        specifier: workspace:*
-        version: link:../api-agent
       '@aalis/api-webui':
         specifier: workspace:*
         version: link:../api-webui

@@ -317,6 +317,23 @@ describe('请求体', () => {
     ]);
   });
 
+  it('请求带 toolChoice none 与工具时写 tool_choice: { type: none }；不带 toolChoice、或没带工具时不写', async () => {
+    const tool = {
+      type: 'function' as const,
+      function: { name: 'probe', description: '探针', parameters: { type: 'object' as const, properties: {} } },
+    };
+    const { sent } = stubFetch();
+    const { handle } = await start();
+    await collect(handle, { ...ASK, tools: [tool], toolChoice: 'none' });
+    await collect(handle, { ...ASK, tools: [tool] });
+    await collect(handle, { ...ASK, toolChoice: 'none' });
+
+    expect(sent[0].body?.tool_choice).toEqual({ type: 'none' });
+    expect(sent[0].body?.tools).toHaveLength(1);
+    expect(sent[1].body).not.toHaveProperty('tool_choice');
+    expect(sent[2].body).not.toHaveProperty('tool_choice');
+  });
+
   it('图片写成 base64 块：data URL 照拆，网址的经网络服务取回，服务不收的类型丢掉并告警', async () => {
     const { sent, state } = stubFetch();
     const fallback = state.reply;

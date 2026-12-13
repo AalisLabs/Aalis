@@ -61,11 +61,11 @@ async function start() {
   await app.plugins.register(ollamaPlugin, { modelCapabilities: 'zz-forced:1: chat,tool_calling' });
   await pluginsSettled(app);
   const entries = app.bind({ llm }).llm.list();
-  /** 带一个工具，对话与流式各发一遍，交出两次的请求体里有没有 tools */
-  const sendsTools = async (id: string) => {
+  /** 带一个工具（另带 extra），对话与流式各发一遍，交出两次的请求体里有没有 tools */
+  const sendsTools = async (id: string, extra: Partial<ChatModelRequest> = {}) => {
     const model = entries.find(e => e.use.id === id)?.use;
     if (!model) throw new Error(`没有登记模型 ${id}`);
-    const request: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], tools: [TOOL] };
+    const request: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], tools: [TOOL], ...extra };
     const from = sent.length;
     await model.chat(request);
     for await (const _ of model.chatStream?.(request) ?? []) {
@@ -73,7 +73,7 @@ async function start() {
     }
     return sent.slice(from).map(body => 'tools' in body);
   };
-  return { sendsTools, infos };
+  return { sendsTools, infos, sent };
 }
 
 describe('plugin-llm-ollama: 端点报告不会用工具的模型不发工具定义', () => {
@@ -91,5 +91,12 @@ describe('plugin-llm-ollama: 端点报告不会用工具的模型不发工具定
     expect(await sendsTools('zz-tools:1')).toEqual([true, true]);
     expect(await sendsTools('zz-old:1')).toEqual([true, true]);
     expect(await sendsTools('zz-forced:1')).toEqual([true, true]);
+  });
+
+  it('请求带 toolChoice none：接口没有这个选项，不写，工具定义照带', async () => {
+    const { sendsTools, sent } = await start();
+    const from = sent.length;
+    expect(await sendsTools('zz-tools:1', { toolChoice: 'none' })).toEqual([true, true]);
+    for (const body of sent.slice(from)) expect('tool_choice' in body).toBe(false);
   });
 });

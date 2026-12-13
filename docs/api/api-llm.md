@@ -14,6 +14,7 @@
 interface ChatModelRequest {
   messages: Message[];
   tools?: ToolDefinition[];
+  toolChoice?: 'none';           // 带着工具定义、这一次不许调用，见下文
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
@@ -38,6 +39,8 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 ```
 
 `Message` / `ToolCall` 来自 `@aalis/schema-message`；`ToolDefinition` 来自 `@aalis/api-tools`。
+
+**这一次不许调工具**：`toolChoice: 'none'` 时工具定义照带（请求开头不变，服务商的前缀缓存照常命中），这一次不许模型调用。只在请求带了工具定义时写进请求体：OpenAI 与 DeepSeek（经 util-openai-compat）、OpenAI 账号（Responses 接口）写 `tool_choice: 'none'`，Anthropic 写 `tool_choice: { type: 'none' }`；Ollama 的接口没有这个选项，不写，照常带工具定义。接口不认这个选项的服务商不保证模型不调用。
 
 **用量**：`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
 

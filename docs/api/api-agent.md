@@ -21,6 +21,19 @@ interface AgentService {
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
   idle(sessionId: string): Promise<void>;
   assignModel(sessionId: string, model: ModelRef): Promise<void>;
+  followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply>;
+}
+
+interface FollowUpAsk {
+  compose(context: { history: readonly Message[]; model: LLMModel; room: number }): { prompt: string; maxTokens: number };
+  purpose: string;               // 用途，记账用（如「摘要」）
+  signal?: AbortSignal;
+  think?: string;                // 思考档：缺省用模型的后台调用档位
+}
+
+interface FollowUpReply {
+  content: string;
+  finishReason?: ChatResponse['finishReason'];
 }
 ```
 
@@ -31,6 +44,8 @@ interface AgentService {
 `handleMessage` 按调用的先后交进自己的通道：交进通道之前只在会话被按住（清消息历史、删会话）时让出，按住期间到的放开之后按调用的先后交进；网关据此调了就让同一会话后到的往下交（[api-gateway](./api-gateway.md)）。交进通道时在消息上标交接完的时刻（schema-message 的 `handedOver`），按住期间等在入口的放开、进了通道才标：清消息历史时放掉的是已在通道里的，存了附件的写入方据此清理时只删已交接完的附件；没一到就记的输入以它为位置（`placeOf`）。
 
 `assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
+
+`followUp` 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样）接上那次的回复，末尾接一条用户消息，带着工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的组法现组一份（同 `token:request` 的快照），这时只有开头能命中缓存。末尾那条用户消息由 `compose` 按这次请求写出：`history` 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序），`model` 是这次用的模型，`room` 是末尾这条消息至多能占的 token（模型窗口减去这次请求其余部分即消息与工具定义的估算，再减去输出上限的上限：模型的 `maxOutputTokens`，没有时 4096，不超过窗口的四分之一）；`compose` 交回的 `maxTokens` 超过这个上限、或 `compose` 抛错时，`followUp` 拒绝、不调模型。不发 `token:usage`。模型失败时以它的错误拒绝，在输出上限处停下照实交回 `finishReason`，由调用方判。摘要插件的「用会话的模型压缩」经它压缩（[plugin-memory-summary](../plugins/plugin-memory-summary.md#用会话的模型压缩)）。实现者必须提供它。
 
 会话删除时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：经贡献点 `session:holdings` 登记一份（见 [api-session-manager](./api-session-manager.md) 的「会话名下的事」），会话管理在发 `session:deleted`、清数据之前调它的 `stop`，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是删除开始之前已收录的旧一代，放掉、不归档。
 

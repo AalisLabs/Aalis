@@ -1,4 +1,5 @@
-import type { TokenUsageEvent } from '@aalis/api-agent'; // 也是本包 declaration merging 的激活点（agent:* 钩子、agent:prompt 贡献点与 token:usage 事件）——删掉会丢键类型，不可删
+// 也是本包 declaration merging 的激活点（agent:* 钩子、agent:prompt 贡献点与 token:usage 事件）——删掉会丢键类型，不可删
+import { type AgentService, agent, type FollowUpAsk, type FollowUpReply, type TokenUsageEvent } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -33,6 +34,13 @@ const ENTRY_MAX_CHARS = 200;
 
 /** 摘要模型没声明输出上限时按这个数封顶，与对话代理对模型输出上限的缺省假设相同 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+
+/**
+ * 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话），
+ * 也是请求的输出上限
+ */
+const physicalOf = (model: LLMModel) =>
+  Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
 
 /** 摘要预算的下限：比例乘出来很少（小窗口、小比例）、要压的内容很少时也留够写全各小节的篇幅；压缩线的四分之一与物理上限仍压过它 */
 const MIN_BUDGET = 1000;
@@ -176,6 +184,33 @@ function buildUnits(span: Message[]): Unit[] {
 /** 编号为 id 的单位在摘要输入里的写法：开头加「#编号〔约 N token〕」，N 是 cost */
 const labeled = (id: number, unit: Unit) => `#${id}〔约 ${unit.cost} token〕${unit.text}`;
 
+/** 时间戳写成本地时间的 HH:mm */
+function clock(timestamp: number): string {
+  const at = new Date(timestamp);
+  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * 接着问时，在上文里、有编号的单位在目录里的一行：「#编号〔约 N token〕谁 HH:mm：正文前 30 字」。谁是用户、助手、通知，工具调用写
+ * 工具名、正文是调用的参数；时间取单位第一条的。正文的空白并成一个空格，一个单位一行
+ */
+function tocLine(unit: Unit, span: Message[]): string {
+  const head = span[unit.at[0]];
+  const calls = head.toolCalls ?? [];
+  const who =
+    calls.length > 0
+      ? calls.map(call => call.function?.name ?? '未知工具').join('、')
+      : head.role === 'user'
+        ? '用户'
+        : head.role === 'notice'
+          ? '通知'
+          : '助手';
+  const body =
+    calls.length > 0 ? calls.map(call => call.function?.arguments ?? '').join('、') : (visibleText(head) ?? '');
+  const opening = truncateChars(body.replace(/\s+/g, ' ').trim(), 30, '…');
+  return `#${unit.id}〔约 ${unit.cost} token〕${who} ${clock(head.timestamp!)}：${opening}`;
+}
+
 /** 编号（预算定下之后）：形状完整、原样留下要占的不超过保留上限的，按时间从 1 起编号（见 labeled） */
 function numberUnits(units: Unit[], keepCap: number): Unit[] {
   let numbered = 0;
@@ -217,6 +252,14 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   return { summary: summary.join('\n').trim(), keep: keep?.join('\n') };
 }
 
+/** 摘要模型的回复拆成摘要与保留段（parseSummary）：在输出上限处停下的不完整、摘要为空，都以原因抛出 */
+function summaryOf(text: string, finishReason: ChatResponse['finishReason']): { summary: string; keep?: string } {
+  if (finishReason === 'length') throw new TextError(t('outputTruncated'));
+  const reply = parseSummary(text);
+  if (!reply.summary) throw new TextError(t('emptySummary'));
+  return reply;
+}
+
 const costOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.cost, 0);
 const countOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.at.length, 0);
 const conversational = (m: Message) => !CONTROL_KINDS.includes(m.kind ?? '');
@@ -242,12 +285,30 @@ const configSchema = defineConfig({
     description: t('compressAtDescription'),
     session: { prominence: 'advanced' },
   },
+  // 按会话字段：只有 owner 能改
+  compressWithSessionModel: {
+    type: 'boolean',
+    label: t('sessionModelLabel'),
+    default: false,
+    description: t('sessionModelDescription'),
+    session: { prominence: 'advanced' },
+  },
 });
 
 /** 挑不出能对话的模型：这个原因只打一条统一的 warn，不再逐次打「压缩没有压成」 */
 class NoChatModel extends TextError {
   constructor() {
     super(t('noChatModel'));
+  }
+}
+
+/** 接着问用不上（compose 里判出）：本插件接住后这一次照原来的做法压，模型用 compose 收到的、会话的模型 */
+class CannotFollowUp extends Error {
+  constructor(
+    readonly model: LLMModel,
+    reason: string,
+  ) {
+    super(reason);
   }
 }
 
@@ -289,20 +350,55 @@ function instructions({ scene, sections }: SummaryTemplate, budget: number, keep
   return [
     `你是对话摘要助手，把对话压缩成一份摘要，并挑出值得原样保留的原文。${scene}`,
     '对话里能原样保留的部分以「#编号〔约 N token〕」开头，工具调用连同它的全部结果是一个整体、共用一个编号；没有编号的不能保留。',
+    ...summaryRules(sections, budget, keepCap),
+  ].join('\n');
+}
+
+/** 两种请求共用的要求：挑原文的规则、输出的格式与小节，加上预算（摘要与保留的原文合计）与保留上限 */
+function summaryRules(sections: SummaryTemplate['sections'], budget: number, keepCap: number): string[] {
+  return [
     '值得原样保留的典型：正在进行的话题、未完成的事项、用户的明确指令、代码或数据原文。不必因为是最近几条就保留，按内容取舍。',
     '保留的原文会按原来的顺序原样接在摘要之后，但摘要仍要覆盖全部对话：挑出保留的部分照常概括，不必逐字复述。',
     `第一行写${KEEP_TITLE}，后面列出要保留的编号，如 #3 #12；一条都不留时写「无」。`,
     '之后按下面的小节依次输出，每节以小节标题（连同【】）单独一行开头，标题照写、顺序不变；某一小节没有内容时写「无」。',
     ...sections.map(([title, content]) => `【${title}】${content}`),
     `摘要与保留的原文合计约 ${budget} tokens（约 ${budget * 4} 个英文字符，或约 ${Math.floor(budget / 1.5)} 个中文字符），其中保留的原文合计不超过 ${keepCap} tokens，按编号后标的 token 数计；摘要写多少、原文留多少由你权衡，每个小节都要完整输出。`,
-  ].join('\n');
+  ];
 }
+
+/** 有已有摘要时的合并要求 */
+const MERGE =
+  '在之前摘要的同名小节上合并更新，旧内容里仍然成立的不要丢；之前的摘要没有这些小节、或小节与本模板不同时，把这些内容按意思归入对应小节，不保留模板之外的小节。输出完整的新摘要';
 
 /** 摘要请求的正文：给了已有摘要时要求在它的同名小节上合并 */
 function summaryRequest(previous: string | undefined, conversation: string): string {
   return previous === undefined
     ? `请为以下对话生成摘要：\n${conversation}`
-    : `以下是之前的对话摘要：\n${previous}\n\n以下是新增的对话内容。在之前摘要的同名小节上合并更新，旧内容里仍然成立的不要丢；之前的摘要没有这些小节、或小节与本模板不同时，把这些内容按意思归入对应小节，不保留模板之外的小节。输出完整的新摘要：\n${conversation}`;
+    : `以下是之前的对话摘要：\n${previous}\n\n以下是新增的对话内容。${MERGE}：\n${conversation}`;
+}
+
+/**
+ * 接着问时末尾那条用户消息：上文就是要压的对话；有已有摘要时全文写在这里、要求在它的同名小节上合并（上文开头的系统提示里本插件
+ * 贡献的那一份可能被裁掉，不靠它）；挑原文的规则、格式、小节与预算同 instructions。能保留的编号：在上文里的列成目录（tocLine），
+ * 更早的（上文里没有）照文字稿写在目录之后；待办那一段在最后
+ */
+function followUpRequest(
+  { scene, sections }: SummaryTemplate,
+  { budget, keepCap }: { budget: number; keepCap: number },
+  previous: string | undefined,
+  toc: string[],
+  earlier: string[],
+  todo: string | undefined,
+): string {
+  return [
+    `暂停对话：把上文的对话压缩成一份摘要，并挑出值得原样保留的原文。这一次只输出摘要，不回复对话。${scene}`,
+    ...(previous === undefined ? [] : [`以下是之前的对话摘要：\n${previous}\n\n上文是之后新增的对话内容。${MERGE}。`]),
+    '能原样保留的部分标着「#编号〔约 N token〕」：上文里的列在下面的目录里（编号、约多少 token、谁、几点、开头几个字），更早的写在目录之后的对话里；工具调用连同它的全部结果是一个整体、共用一个编号；没有编号的不能保留。',
+    ...summaryRules(sections, budget, keepCap),
+    ...(toc.length > 0 ? ['目录：', ...toc] : []),
+    ...(earlier.length > 0 ? ['以下是更早的对话（上文里没有）：', ...earlier] : []),
+    ...(todo ? [todo] : []),
+  ].join('\n');
 }
 
 // ===== 摘要存储 =====
@@ -363,6 +459,8 @@ const uses = {
   authority: optional(authority),
   /** 工作模板的「未完成的事」以它此刻的待办为准；不在场时不写待办 */
   todoList: optional(todoList),
+  /** 「用会话的模型压缩」开着时接着会话的上下文问（followUp）；不在场时照原来的做法压 */
+  agent: optional(agent),
   config,
   logger,
   events,
@@ -390,6 +488,7 @@ async function run(caps: Caps): Promise<void> {
     sessionManager,
     authority,
     todoList,
+    agent,
     logger,
     events,
     hooks,
@@ -534,16 +633,40 @@ async function run(caps: Caps): Promise<void> {
         finishReason = response.finishReason;
       }
     } catch (err) {
-      // 中止不是模型失败：抛中止原因
-      lifecycle.use.signal.throwIfAborted();
       // 半截流式输出一并丢弃：provider 超时或断流可能发生在吐出部分内容之后，截断的文本入库会成为之后所有增量摘要的基底
-      throw new TextError(t('modelFailed', { error: textOf(err) }), { cause: err });
+      modelFailure(err);
     }
-    // 在输出上限处停下的摘要不完整，同样丢弃
-    if (finishReason === 'length') throw new TextError(t('outputTruncated'));
-    const reply = parseSummary(text);
-    if (!reply.summary) throw new TextError(t('emptySummary'));
-    return reply;
+    return summaryOf(text, finishReason);
+  }
+
+  /** 摘要模型的调用失败：中止不是模型失败，抛中止原因；其余以「摘要模型调用失败」抛出 */
+  function modelFailure(err: unknown): never {
+    lifecycle.use.signal.throwIfAborted();
+    throw new TextError(t('modelFailed', { error: textOf(err) }), { cause: err });
+  }
+
+  /**
+   * 这些单位（含待办那一段）压成一次时的预算与保留上限：预算见 summaryBudget，要压的内容按它们的文字稿（不带编号标注）加已有摘要
+   * 估算；保留上限是 min(预算, ⌊比例 × 它们的文字稿⌋)，不算已有摘要
+   */
+  function allowance(
+    sessionId: string,
+    physical: number,
+    previous: string | undefined,
+    units: Unit[],
+  ): { budget: number; keepCap: number } {
+    const added = units.reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
+    const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
+    return { budget, keepCap: Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added)) };
+  }
+
+  /** 工作模板的「未完成的事」以待办插件此刻的待办为准：逐项写成最后一段，不能保留；别的模板、没有待办时没有 */
+  async function todoOf(template: SummaryTemplate, sessionId: string): Promise<Unit | undefined> {
+    if (template !== WORK_TEMPLATE || !todoList.present) return undefined;
+    const todos = await todoList.use.get(sessionId);
+    if (todos.length === 0) return undefined;
+    const text = ['当前任务列表状态：', ...todos.map(item => `- [${item.status}] ${item.title}`)].join('\n');
+    return { at: [], text, cost: 0, whole: false };
   }
 
   /**
@@ -598,23 +721,11 @@ async function run(caps: Caps): Promise<void> {
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const units = buildUnits(span);
-    // 工作模板的「未完成的事」以待办插件此刻的待办为准：逐项写成最后一段，不能保留；没有待办时不写
-    let todo: Unit | undefined;
-    if (template === WORK_TEMPLATE && todoList.present) {
-      const todos = await todoList.use.get(sessionId);
-      if (todos.length > 0) {
-        const text = ['当前任务列表状态：', ...todos.map(item => `- [${item.status}] ${item.title}`)].join('\n');
-        todo = { at: [], text, cost: 0, whole: false };
-      }
-    }
-    // 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话），
-    // 也是请求的输出上限
-    const physical = Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
+    const todo = await todoOf(template, sessionId);
+    const physical = physicalOf(model);
     /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
     const planOf = (chosen: Unit[]) => {
-      const added = [...chosen, ...(todo ? [todo] : [])].reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
-      const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
-      const keepCap = Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added));
+      const { budget, keepCap } = allowance(sessionId, physical, previous, todo ? [...chosen, todo] : chosen);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
     // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要与输出各按物理上限算
@@ -643,6 +754,61 @@ async function run(caps: Caps): Promise<void> {
     if (cleared()) throw new TextError(t('clearedDuring'));
     const kept = keptOf(reply.keep, offered, Math.min(keepCap, budget - estimateTextTokens(reply.summary)), sessionId);
     return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
+  }
+
+  /**
+   * 接着会话的上下文压（compressWithSessionModel 开着、agent 在场时）：请 agent 接着这个会话最近一次请求问一句（followUp），末尾
+   * 那条用户消息由 compose 按这次请求写（followUpRequest）。单位里每条的时间戳都在请求里的是「在上文里的」，其余是「更早的」：
+   * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
+   * 会话的模型；末尾这条消息的估算超过 room（装不下）时同样。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，
+   * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。请求期间被清空过的由调用方作废，
+   * cleared 只交给改走的 summarize
+   */
+  async function summarizeFollowingUp(
+    service: AgentService,
+    sessionId: string,
+    span: Message[],
+    previous: string | undefined,
+    cleared: () => boolean,
+  ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
+    const template = templateOf(sessionId);
+    const units = buildUnits(span);
+    const todo = await todoOf(template, sessionId);
+    /** compose 定下的这次请求能挑的单位、预算与保留上限 */
+    let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
+    const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
+      const stamps = new Set(history.map(m => m.timestamp));
+      const inside = (unit: Unit) => unit.at.every(i => stamps.has(span[i].timestamp));
+      const first = units.findIndex(inside);
+      if (first < 0) throw new CannotFollowUp(model, '请求里没有要压的对话');
+      if (!units.slice(first).every(inside)) throw new CannotFollowUp(model, '请求之后还有要压的对话');
+      const physical = physicalOf(model);
+      const limits = allowance(sessionId, physical, previous, todo ? [...units, todo] : units);
+      const numbered = numberUnits(units, limits.keepCap);
+      const prompt = followUpRequest(
+        template,
+        limits,
+        previous,
+        numbered.slice(first).flatMap(unit => (unit.id === undefined ? [] : [tocLine(unit, span)])),
+        numbered.slice(0, first).map(unit => unit.text),
+        todo?.text,
+      );
+      if (estimateTextTokens(prompt) > room) throw new CannotFollowUp(model, '请求里装不下压缩的要求');
+      offer = { offered: numbered, ...limits };
+      return { prompt, maxTokens: physical };
+    };
+    let reply: FollowUpReply;
+    try {
+      reply = await service.followUp(sessionId, { purpose: '摘要', signal: lifecycle.use.signal, compose });
+    } catch (err) {
+      if (!(err instanceof CannotFollowUp)) modelFailure(err);
+      logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
+      return summarize(err.model, sessionId, span, previous, cleared);
+    }
+    const { summary, keep } = summaryOf(reply.content, reply.finishReason);
+    const { offered, budget, keepCap } = offer!;
+    const kept = keptOf(keep, offered, Math.min(keepCap, budget - estimateTextTokens(summary)), sessionId);
+    return { summary, kept, count: span.length, stay: [] };
   }
 
   /**
@@ -760,10 +926,15 @@ async function run(caps: Caps): Promise<void> {
       if (!span.some(entersSummary)) return;
       await report('start');
       started = true;
-      const model = summaryModel();
       const store = new SummaryStore(provider);
       const previous = (await store.getSummary(sessionId))?.summary || undefined;
-      const { summary, kept, count, stay } = await summarize(model, sessionId, span, previous, cleared);
+      const sessionModel = fields.get(sessionId, {
+        platform: lastUsages.get(sessionId)?.platform,
+      }).compressWithSessionModel;
+      const { summary, kept, count, stay } =
+        sessionModel && agent.present
+          ? await summarizeFollowingUp(agent.use, sessionId, span, previous, cleared)
+          : await summarize(summaryModel(), sessionId, span, previous, cleared);
       if (cleared()) throw new TextError(t('clearedDuring'));
       // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空 cleared() 看不出（写摘要之后才开始关的见 commitCompression）
       lifecycle.use.signal.throwIfAborted();

@@ -100,6 +100,15 @@ describe('strictToolCalls', () => {
   });
 });
 
+it('请求带 toolChoice none 与工具时写 tool_choice: none；不带 toolChoice、或没带工具时不写', async () => {
+  for (const body of await bodiesOf({}, { tools: [tool('zz_a')], toolChoice: 'none' })) {
+    expect(body.tool_choice).toBe('none');
+    expect(body.tools?.map(t => t.function.name)).toEqual(['zz_a']);
+  }
+  for (const body of await bodiesOf({}, { tools: [tool('zz_a')] })) expect('tool_choice' in body).toBe(false);
+  for (const body of await bodiesOf({}, { toolChoice: 'none' })) expect('tool_choice' in body).toBe(false);
+});
+
 it('消息里的思考写成 reasoning_content 交回去', async () => {
   const messages: ChatModelRequest['messages'] = [
     { role: 'user', content: '几点了' },

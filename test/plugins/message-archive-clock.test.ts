@@ -73,6 +73,16 @@ describe('存档的时钟', () => {
     ]);
   });
 
+  it('saveMessage 交回记下的那一条：想要的时间戳不晚于上一条时，带的是往后错开之后的', async () => {
+    const { archive: current, history } = await setup();
+    const archive = current();
+    const now = Date.now();
+    await archive.saveMessage(ROOM, { role: 'user', content: '问', timestamp: now });
+    const saved = await archive.saveMessage(ROOM, { role: 'assistant', content: '答', timestamp: now });
+    expect(saved).toMatchObject({ role: 'assistant', content: '答', timestamp: now + 1 });
+    expect((await history()).at(-1)?.timestamp).toBe(now + 1);
+  });
+
   it('会话里已存着时间戳晚于此刻的一条（重启之前墙钟偏快、重启之后被校回）：经 archiveIncoming、recordArrival、saveMessage、recordOutbound 与 archiveNotice 新写的各条都排在它之后', async () => {
     const { host, archive: current } = await setup();
     const archive = current();

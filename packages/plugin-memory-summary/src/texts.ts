@@ -12,6 +12,9 @@ const SOURCE = {
     '压缩后摘要（连同保留的原文）的目标长度，按这个会话自动压缩线的比例算。至少 {min} token，最多压缩线的四分之一，其余限制见文档。',
   compressAtLabel: '自动压缩线',
   compressAtDescription: '用量到上下文窗口的这个比例时压缩；0 表示不按用量压缩（条数线照样起作用）',
+  sessionModelLabel: '用会话的模型压缩',
+  sessionModelDescription:
+    '接着这个会话的上下文压缩：用会话的模型，能用上缓存；花费按会话的模型算。关着时用 llm 服务给本插件挑的模型',
   displayName: '记忆摘要',
   compressionLabel: '会话压缩',
   noChatModel: '没有可用的对话模型',

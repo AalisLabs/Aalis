@@ -8,6 +8,7 @@
  */
 import { estimateMsgTokens, estimateTextTokens } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
+import type { ToolDefinition } from '@aalis/api-tools';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message, ToolCall } from '@aalis/schema-message';
 import {
@@ -150,6 +151,11 @@ export function estimateTokens(messages: Message[]): number {
   let total = 0;
   for (const msg of messages) total += estimateMsgTokens(msg);
   return total;
+}
+
+/** 估算工具定义的 token 数，与用量拆分的 toolDefs 一项同一口径：没有工具时为 0 */
+export function estimateToolTokens(tools: readonly ToolDefinition[]): number {
+  return tools.length > 0 ? estimateTextTokens(JSON.stringify(tools)) : 0;
 }
 
 /** 估算一组消息里历史与工具结果（system 以外的消息）的 token 数，与用量拆分的 history、toolResults 两项同一口径 */

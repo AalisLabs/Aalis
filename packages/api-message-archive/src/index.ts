@@ -56,7 +56,8 @@ export interface ArchiveNoticeOptions {
  * 回 null。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写
  */
 export interface MessageArchiveService {
-  saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void>;
+  /** 写一条进会话历史，交回记下的那一条（带记下的时间戳）；删过的会话不写，交回 undefined */
+  saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<Message | undefined>;
   /**
    * 话一到就记：记的是调用时它的样子（不等附件识别）、不带回合，元数据带 Arrived（schema-message）；记下之后把这一条的时间戳写在消息的
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、

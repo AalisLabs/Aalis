@@ -571,7 +571,12 @@ class AnthropicClient {
       // 自动缓存：断点随对话往后挪，工具循环里下一次请求读得到上一次的
       cache_control: { type: 'ephemeral' },
       ...(system.length > 0 ? { system } : {}),
-      ...(request.tools?.length ? { tools: request.tools.map(tool => this.toolOf(tool)) } : {}),
+      ...(request.tools?.length
+        ? {
+            tools: request.tools.map(tool => this.toolOf(tool)),
+            ...(request.toolChoice && { tool_choice: { type: request.toolChoice } }),
+          }
+        : {}),
       ...(thinking ? { thinking: ADAPTIVE_THINKING } : {}),
       ...(level !== undefined ? { output_config: { effort: level as BetaOutputConfig['effort'] } } : {}),
       ...(this.fallbacks ? { fallbacks: 'default' as const } : {}),

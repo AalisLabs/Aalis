@@ -8,7 +8,7 @@
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type {} from '@aalis/api-hooks'; // declaration merging 锚点（下方 HookContextMap 增强）
-import type { ChatResponse, ModelRef } from '@aalis/api-llm';
+import type { ChatResponse, LLMModel, ModelRef } from '@aalis/api-llm';
 import type { ToolCallRequest, ToolDefinition } from '@aalis/api-tools';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -86,6 +86,39 @@ export interface AgentService {
    * 会话设置不在或写入被拒时抛错
    */
   assignModel(sessionId: string, model: ModelRef): Promise<void>;
+
+  /**
+   * 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样）接上那次的回复，末尾接一条用户消息，
+   * 这一次不许调工具，返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的
+   * 组法现组一份（同 token:request 的快照），这时只有开头能命中缓存。末尾那条用户消息由 compose 按这次请求写出。不记用量事件
+   * （token:usage）。模型失败、在输出上限处停下照实交回 finishReason，由调用方判
+   */
+  followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply>;
+}
+
+/** {@link AgentService.followUp} 要问的一句 */
+export interface FollowUpAsk {
+  /**
+   * 写出末尾那条用户消息与这次请求的输出上限。history 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序）；
+   * model 是这次用的模型；room 是末尾这条消息至多能占的 token：模型窗口减去这次请求其余部分（消息与工具定义）的估算，再减去输出
+   * 上限的上限（模型的 maxOutputTokens，没有时 4096，不超过窗口的四分之一）。返回的 maxTokens 不得超过这个上限，超过时 followUp
+   * 拒绝、不调模型。抛错时 followUp 以它拒绝、不调模型
+   */
+  compose(context: { history: readonly Message[]; model: LLMModel; room: number }): {
+    prompt: string;
+    maxTokens: number;
+  };
+  /** 用途，记账用（如「摘要」） */
+  purpose: string;
+  signal?: AbortSignal;
+  /** 思考档：缺省用模型的后台调用档位 */
+  think?: string;
+}
+
+/** {@link AgentService.followUp} 的回复 */
+export interface FollowUpReply {
+  content: string;
+  finishReason?: ChatResponse['finishReason'];
 }
 
 /**

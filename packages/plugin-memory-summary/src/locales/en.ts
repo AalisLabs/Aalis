@@ -12,6 +12,9 @@ export default defineLocale<Source>()({
   compressAtLabel: 'Auto-compaction threshold',
   compressAtDescription:
     'Compact when usage reaches this share of the context window; 0 turns off compaction by usage (the message-count threshold still applies)',
+  sessionModelLabel: "Compact with the session's model",
+  sessionModelDescription:
+    "Compact by continuing this session's context: uses the session's model and can reuse its cache; the cost follows the session's model. When off, the model the llm service picks for this plugin is used",
   displayName: 'Memory summary',
   compressionLabel: 'Session compaction',
   noChatModel: 'No chat model is available',

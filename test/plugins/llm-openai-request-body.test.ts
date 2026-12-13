@@ -101,6 +101,21 @@ describe('流式、工具与思考的写法', () => {
       expect(messages.some(m => 'reasoning_content' in m)).toBe(false);
     }
   });
+
+  it('请求带 toolChoice none 与工具时写 tool_choice: none；不带 toolChoice、或没带工具时不写', async () => {
+    const tools: ChatModelRequest['tools'] = [
+      {
+        type: 'function',
+        function: { name: 'zz_a', description: 'a', parameters: { type: 'object', properties: {} } },
+      },
+    ];
+    for (const body of await bodiesOf('gpt-4o', {}, { tools, toolChoice: 'none' })) {
+      expect(body.tool_choice).toBe('none');
+      expect(body.tools).toHaveLength(1);
+    }
+    for (const body of await bodiesOf('gpt-4o', {}, { tools })) expect('tool_choice' in body).toBe(false);
+    for (const body of await bodiesOf('gpt-4o', {}, { toolChoice: 'none' })) expect('tool_choice' in body).toBe(false);
+  });
 });
 
 describe('温度：实例不填就不发，填了发请求带的、没带用实例的', () => {

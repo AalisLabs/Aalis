@@ -324,7 +324,9 @@ export class ResponsesClient {
       model: model.id,
       ...(instructions ? { instructions } : {}),
       input,
-      ...(request.tools?.length ? { tools: request.tools.map(toolOf) } : {}),
+      ...(request.tools?.length
+        ? { tools: request.tools.map(toolOf), ...(request.toolChoice && { tool_choice: request.toolChoice }) }
+        : {}),
       ...(level !== undefined ? { reasoning: { effort: level } } : {}),
       include: ['reasoning.encrypted_content'],
       store: false,

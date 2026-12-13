@@ -100,6 +100,10 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'] {
 export interface ChatModelRequest {
   messages: Message[];
   tools?: ToolDefinition[];
+  /**
+   * none：带着工具定义发（请求开头不变，缓存照常命中），这一次不许模型调用。提供者的接口不认这个选项时照常发工具定义、不保证
+   */
+  toolChoice?: 'none';
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;

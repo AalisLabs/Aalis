@@ -105,6 +105,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     handleMessage: async () => {},
     arrive: async () => undefined,
     assignModel: async () => {},
+    followUp: async () => ({ content: '' }),
     abort(sessionId, options) {
       aborted.push([sessionId, options]);
       const ends = hanging.get(sessionId) ?? [];

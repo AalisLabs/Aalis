@@ -16,7 +16,8 @@
 
 ```ts
 export interface MessageArchiveService {
-  saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void>;
+  /** 写一条进会话历史，交回记下的那一条（带记下的时间戳）；删过的会话不写，交回 undefined */
+  saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<Message | undefined>;
   /** 话一到就记：记调用时的样子（不等附件识别）、不带回合、带 Arrived，时间戳写在消息的 recordedAt 上，带附件的记下之后交给媒体服务开始识别（不等它）；之后交来带这个 recordedAt 的消息时补这一条（不再带 Arrived） */
   recordArrival(message: IncomingMessage): Promise<void>;
   /** 把入站消息记成最终的样子；空闲开话题的提示（triggerType 为 idle）不落档，回 undefined */
