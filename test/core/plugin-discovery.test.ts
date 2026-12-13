@@ -203,9 +203,17 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     await vi.waitFor(() => expect(app.plugins.getPlugin('pd-provider')?.state).toBe('active'));
     await new Promise(r => setTimeout(r, 10));
     expect(returned).toBe(false);
-    await app.stop();
+    // 根激活的清理压着不放：冷启动在根激活开始关时就返回，不等停机做完
+    const held = deferred();
+    app.bind({ lifecycle }).lifecycle.use.onDispose(() => held.promise);
+    let stopped = false;
+    const stopping = app.stop().then(() => {
+      stopped = true;
+    });
     await loading;
-    expect(returned).toBe(true);
+    expect(stopped).toBe(false);
+    held.resolve();
+    await stopping;
   });
 
   it('配置里的 name:suffix 实例一并登记', async () => {

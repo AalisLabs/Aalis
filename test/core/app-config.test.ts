@@ -99,7 +99,7 @@ describe('登记与换配置：内核受理的那个同步段里记下', () => {
     expect(seen).toEqual([{ v: 2 }]);
   });
 
-  it('停用着登记的：配置留着，启用时读到；停用着换配置只换不起', async () => {
+  it('停用着登记的换配置：只换不起，启用时读到的是换上的那一份', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugins.register(reader('p', seen), { v: 1 }, undefined, { disabled: true });
@@ -244,6 +244,27 @@ describe('实例离开注册表之后清掉', () => {
     for (const id of ['q', 'r']) await app.plugins.register(reader(id, []), { id });
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
     expect(seen).toEqual([{ v: 1 }, { v: 2 }]);
+  });
+
+  it('卸载之后、清表之前经交给插件的管理面用同一个 id 再登记：新实例读到上一个实例的配置，之后清表时它在册、这一份留着', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    let manage: PluginManagerService | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'admin',
+        uses: { plugins: pluginsService },
+        apply: ({ plugins }) => {
+          manage = plugins.use;
+        },
+      }),
+    );
+    await app.plugins.register(reader('p', seen), { v: 1 });
+    await app.plugins.unload('p');
+    await manage!.register(reader('p', seen), 'p');
+    // 写进 q 时 3 条、超过门槛 2，清一遍：p 在册，不清
+    await app.plugins.register(reader('q', []), { id: 'q' });
+    expect([seen, effective(app, 'p')]).toEqual([[{ v: 1 }, { v: 1 }], { v: 1 }]);
   });
 
   it('别的实例的配置不受影响', async () => {
