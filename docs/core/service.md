@@ -42,7 +42,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 - 契约包导出描述符（**值导入**，进 `dependencies`，不是 type-only）。类型与绑定实现随描述符走，不需要一张全局服务名 → 类型表。
 - 服务身份是描述符的 `name`。契约包装了两份也指向同一服务：同一服务名以不同的描述符对象登记，落进同一个服务。两个无关的契约取了同一个名字也一样，所以第三方契约的服务名带包名前缀，见 [契约包](../design/api-packages.md)。
 - 描述符与 `optional()` 包装造出即冻结：改 `name`、换 `bind`、加字段都不生效（严格模式下抛 `TypeError`）。插件定义的 `uses` 只收 `defineService` / `optional()` 造出来的那个对象，手写的同形对象与展开出来的副本在定义校验处（`definePlugin` 与注册）拒绝，报「不是服务描述符（应为 defineService 的结果）」。`provide.use` 与 `app.bind` 不做这道检查：`provide.use` 只读服务名，没有服务名（缺、不是字符串、空白）即抛错。
-- 进程里只能有一份 `@aalis/core`：另一份副本造的描述符、`optional` 包装在定义校验处（`definePlugin` 与注册）与手写的对象一样被拒绝，报错同上，句末附装了两份 core 的排查地址；宿主 runtime 在 import 插件前也会核对包目录并只拒载该插件。插件以 peerDependencies 引用 core，排查见 [第三方插件开发者指南](../guide/third-party-plugin.md#two-cores)。
+- 定义校验认的是造出对象的那一份 `@aalis/kernel`：另一份内核副本造的描述符、`optional` 包装在定义校验处（`definePlugin` 与注册）与手写的对象一样被拒绝，报错同上，句末附装了两份内核的排查地址；两份 `@aalis/core` 带出的是同一份内核时，这道校验不拒。进程里只能有一份 `@aalis/core` 是宿主的加载政策：宿主 runtime 在 import 插件前核对包目录，解析到另一份 core 的插件只拒载它自己。插件以 peerDependencies 引用 core，排查见 [第三方插件开发者指南](../guide/third-party-plugin.md#two-cores)。
 - `provide.use(descriptor, impl)` 按描述符约束实现类型。
 - Core 默认登记的五项基础服务与第三方服务共用容器、描述符和 `bind`；`uses` 中的 required / optional 规则也相同。基础服务以 `exclusive` 登记，防止同名接口指向另一套实现；这项登记策略第三方同样可以使用。
 - 领域能力（LLM 的 `vision` / `tool_calling`）挂在服务实例 / model handle 的元数据上，由各 `-api` 的 helper 筛选，不进内核 DI。
@@ -51,7 +51,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 消费方每次激活装配 `uses` 时，core 为每项声明造一个选择层，并对每个目标各调一次描述符的 `bind`，返回值就是该目标的业务句柄：`use` 的目标是本插件选中的那一家（随偏好与上下线换人），`list()` 条目的 `use` 与 `follow` 交给 `attach` 的句柄的目标钉在那一条登记上（首次取用时各调一次 `bind`）。钉住的目标失效时（`follow` 交出的在这次挂载的清理落定时，`list()` 条目的在那一条登记撤回时），它的 `bind` 经资源口登记的各项随之撤回，不留到激活关闭。bind 可以包装业务方法（如 `llm` 给请求附上调用方 id：`chat: req => port.provider.chat({ ...req, caller: port.id })`）、加登记方法，改不了选谁。传入的 `BindingPort` 是 binder 接入这次激活生命周期的全部入口。经它登记的东西随这次激活撤回，异步的撤回由关闭等到、拒绝被接住；不经它持有的东西（模块级缓存、交给别处的闭包）core 看不见，也不会替它清理。
 
-- `registrar({ key, register })`：按键登记到提供者上的条目。同键以后调用的那次为准（替换先前那条），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。提供者变更的那次调用返回之前驱动重挂（选择层的 `follow` 同），先于选择层 `watch` 的回调；登记、撤回或跟随的回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的重挂与跟随排到这一次变更驱动完之后（通知不嵌套）。
+- `registrar({ key, register })`：按键登记到提供者上的条目。同键以后调用的那次为准（替换先前那条），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。提供者变更的那次调用返回之前驱动重挂，先于选择层 `watch` 的回调；选择层的 `follow` 也在这时驱动，但旧清理交回的 Promise 还没落定时，等它落定才挂新的一家；登记、撤回或跟随的回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的重挂与跟随排到这一次变更驱动完之后（通知不嵌套）。
 - `id` / `identity`：这次激活的逻辑名与资源身份（见下文）。资源口上没有日志器：登记方法要告警的，让调用方把它的 `logger` 交进来。
 - `provider` / `present`：目标那一家的活句柄（规则同业务句柄：每次访问成员重新解析，缺席时访问成员抛错；提供者是函数时可直接调用），与它此刻在不在。在转发之上加或改成员用 `Object.assign(Object.create(port.provider), { ... })`。
 
@@ -102,7 +102,7 @@ interface ServiceView<T = unknown> {
 - 关闭的先后只看本插件声明为 required 的服务，按服务名算：与本插件都被定下要关时，这些服务的每一家提供者都等本插件关完才开始关，不只是选中的那一家；optional 不参与。
 - `services.get` / `services.all` 给的是原始实例：存起来不会跟着换人。它们不增加声明、不计入激活条件、不自动跟随，也不排关闭的先后。提供者关闭期间仍可能拿空；需要声明等待与跟随的，写进 `uses` 并使用 `follow`。
 - 顶层 required 没有站得住的提供者时插件停在 `pending`，有了之后重新激活；选中的那一家换人不重启消费者。
-- 消费方的跟随与登记在提供者 `provide` 那次调用返回之前就到达（在被服务变更驱动的跟随回调里 `provide` 的，排到那次变更驱动完之后才到）：提供者先完成初始化再 `provide`。
+- 消费方的跟随与登记在提供者 `provide` 那次调用返回之前被驱动（在被服务变更驱动的跟随回调里 `provide` 的，排到那次变更驱动完之后才驱动）：`registrar` 的登记这时已挂上新的一家；`follow` 要先清掉挂在旧那一家上的，旧清理交回的 Promise 没落定时等它落定才挂上新的一家，这时 `provide` 已经返回。提供者先完成初始化再 `provide`。
 
 ## `services`：动态查询与偏好
 

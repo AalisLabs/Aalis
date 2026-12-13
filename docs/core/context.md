@@ -22,7 +22,7 @@ export default definePlugin({
 
 `definePlugin` 在模块加载时校验声明表（`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
 
-core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主 `@aalis/runtime` 的规矩，由它在发现与读写配置文档时查；在它之下直接登记的实例要自己照这套写法（见 [Node 宿主](../architecture/runtime.md) 的「直接登记的实例」）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
+内核与 `App` 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主的规矩，由 `@aalis/core` 的发现驱动与配置文档在发现插件、读写文档时查；绕过发现驱动直接登记的实例要自己照这套写法（见 [Node 宿主](../architecture/runtime.md) 的「直接登记的实例」）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
 
 字段：
 
@@ -32,10 +32,10 @@ core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用�
 | `displayName` | 给人看的名字，字符串或文字对象。由 `@aalis/core` 声明，内核与 core 都不读，展示方从登记上的定义读 |
 | `subsystem` | 管理界面的插件列表里归到哪一组。由 `@aalis/api-webui` 声明：写它的包要引入 `@aalis/api-webui` 才通得过类型检查，只为类型时写 `import type {} from '@aalis/api-webui'`、把它列进 `devDependencies` |
 | `uses` | 用到的全部能力。键是 `apply` 的参数名，值是 `defineService` 造的描述符（手写的同形对象不收）；可选依赖包一层 `optional()`。没有默认注入 |
-| `reusable` | 由 `@aalis/schema-config` 声明、宿主读：允许同一份定义按配置文档里的 `name:suffix` 段登记多个实例；默认 false。core 不读它 |
+| `reusable` | 由 `@aalis/schema-config` 声明、宿主读：允许同一份定义按配置文档里的 `name:suffix` 段登记多个实例；默认 false。内核与 `App` 不读它 |
 | `apply(caps)` | 拿到各项选择层后的装配。可返回 Promise |
 
-`PluginMeta` 是空接口：core 对额外字段零感知，只原样带在定义上。配置表单（`configSchema`）由 `@aalis/schema-config`、对 core 的扩展声明（`extends`）由 `@aalis/api-webui` 经 declaration merging 挂进来。详见 [types.md](types.md)。
+`PluginMeta` 在内核里是空接口：内核对额外字段零感知，只原样带在定义上。配置表单（`configSchema`）由 `@aalis/schema-config`、对 core 的扩展声明（`extends`）由 `@aalis/api-webui` 经 declaration merging 挂进来。详见 [types.md](types.md)。
 
 ## uses 与装配
 
@@ -64,11 +64,11 @@ export default definePlugin({
 ```
 
 - **required**（未包 `optional` 的服务）：计入激活条件。没有站得住的提供者时插件停在 `pending`，有了之后重新激活。
-- **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
+- **optional**：不计入激活条件；选择层与业务层与 required 完全相同。
 - **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径：`lifecycle`、`provide`、`services` 三项是内核登记的，提供者按调用方这次激活的身份交出给它的接口（`lifecycle`、`provide` 每次激活一份，`services` 各方共用）；`config`、`logger` 两项是 `App` 登记的，提供者按实例 id 交出（`config` 每次装配一份拷贝，`logger` 每次装配取一个子日志器）。声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
 - required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
 
-`optional()` 的包装标记只有造出它的那一份 core 认得；描述符自有 `optional` 字段不算。
+`optional()` 的包装标记只有造出它的那一份内核（`@aalis/kernel`）认得；描述符自有 `optional` 字段不算。
 
 ## Core 默认登记的服务
 
@@ -124,7 +124,7 @@ export default definePlugin({
 
 - `priority` / `label`：解析序与展示
 - `exclusive`：独占这个服务名；与已有登记冲突、或该条目存在期间添加其他提供者，都会抛错。Core 基础服务与第三方使用同一规则
-- `entryId`：条目的逻辑身份（偏好、展示与 `list()` 条目的 `id` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
+- `entryId`：条目的逻辑身份（偏好、展示与 `list()` 条目的 `id` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查，也可以与别家的重名：它不说明条目是谁登记的，那要看 `services.inspect` 的 `seat`；清理仍归本激活
 
 关闭的先后按登记归属算：一次激活登记了哪些服务，就等 required 这些服务的插件关完，同名的几家提供者都等。
 
@@ -159,7 +159,7 @@ interface ProviderEntry<B> {
 - `use` 每次访问成员都重新解析到本插件此刻选中的那一家，存进字段或闭包也会跟着换人；已经开始的一次调用在原来那一家上完成。
 - 选不到提供者时，访问转发到提供者的成员同步抛 `ServiceUnavailableError`，与成员本身同步还是异步无关。错误类不导出，按 `err.name === 'ServiceUnavailableError'` 或 `err.code === 'service-unavailable'` 认（另带 `service`，钉住的那一家给 `provider`）；可选依赖先看 `present`，要「选不到就当没有」写 `caps.x.present ? caps.x.use : undefined`。required 依赖丢失到本插件被拿下之间也可能短暂选不到。契约 `bind` 定义的成员按契约行事：经 `registrar` 的登记方法（`tools.use.register`、`commands.use.command`、`webui.use.definePage`、`hostLogs.use.subscribe` 等）缺席时照收、上线后挂上（在钉住的句柄上登记的只挂在那一条登记上，同一个 id 重新登记了也不重挂：`list()` 条目的随那一条撤回一并撤掉，`follow` 交给 attach 的到这次挂载的清理落定时撤掉），写成 async 函数的（如 `hooks.use.run`）得到被拒的 Promise。
 - `list()` 条目的 `use` 钉在那一条登记上：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去。按 id 取某一家，在用的时候现找：`caps.x.list().find(p => p.id === id)?.use`。
-- 一段操作（先读后写、先查后删、算向量与记下模型标识）要落在同一家上，取选中那一条的句柄：`const v = caps.x.list().find(p => p.selected)?.use`，选不到时是 `undefined`；要选不到时照样抛不可用错误，写 `?? caps.x.use`。途中那一家撤回，后续访问抛错，不会落到另一家上。比较身份就比条目 id，如 `caps.trigger.list().find(p => p.selected)?.id === caps.lifecycle.use.id`。
+- 一段操作（先读后写、先查后删、算向量与记下模型标识）要落在同一家上，取选中那一条的句柄：`const v = caps.x.list().find(p => p.selected)?.use`，选不到时是 `undefined`；要选不到时照样抛不可用错误，写 `?? caps.x.use`。途中那一家撤回，后续访问抛错，不会落到另一家上。条目 id 是登记方给的逻辑身份，可以自定、可以重名，不能用来判断选中的那一条是不是本插件登记的：要判断就看 `services.inspect` 里选中那一条的 `seat`，如 `caps.services.use.inspect(trigger, { for: caps.lifecycle.use.id }).find(p => p.selected)?.seat === caps.lifecycle.use.id`。
 - 要用提供者建立长期状态（SDK 句柄、订阅）走 `follow`。
 - 只要知道这个服务的提供者或选择可能变了（提供者上线、下线、偏好切换）走 `watch(fn)`：不说明变了什么，回调里重读 `list()`、`present`。登记时不调（一次服务变更送达途中登记的，这一次也调到）；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、本激活已被定下要关的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。
 
@@ -181,12 +181,11 @@ interface ProviderEntry<B> {
 跟随选中的提供者建立有状态资源，取代整插件重启式的依赖更新。选中的那一家换人不重启消费者。
 
 ```typescript
-apply({ llm, lifecycle }) {
-  const stop = llm.follow(handle => {
+apply({ llm }) {
+  llm.follow(handle => {
     const client = handle.connect();
     return () => client.close(); // 同步返回清理函数；清理本身可以是异步的
   });
-  lifecycle.use.onDispose(stop);
 }
 ```
 

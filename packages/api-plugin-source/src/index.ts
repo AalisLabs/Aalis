@@ -4,7 +4,7 @@
  * 插件从哪里来是宿主的事（内核只接收定义好的插件）。本包另有两份共用判定：包是不是插件（declaresPlugin）与插件包的入口
  * 约定（pluginDefinitionOf）。宿主若能在运行中重新发现插件
  * （Node 宿主扫 node_modules 或 packages/），就在根上提供本服务；打包进来的静态插件表没有
- * 可重扫的来源，不提供即可，消费方以 optional 声明。
+ * 可重扫的来源，不提供即可。没有它也能降级的消费方以 optional 声明，离不开它的以 required 声明、没有时停在 pending。
  */
 
 import { defineService, type PluginDefinition } from '@aalis/kernel';
@@ -26,7 +26,8 @@ export interface PluginDirectory {
 export interface PluginSourceService {
   /**
    * 重新发现插件，登记新出现且尚未注册的插件，以及配置里尚未注册的 `name:suffix` 实例（所属模块早已注册的也登记）。
-   * 返回本次新登记的主实例名。resolve 时新登记的各自这一次初始化已落定（登记时 required 服务还没有提供者的不等，留在 pending），
+   * 返回本次新登记的主实例名。resolve 时新登记的各自这一次初始化已落定（内核评估过之后还没起激活的不等，留在 pending，如它
+   * required 的服务还没有提供者），
    * 别的插件不等；要判断某个插件是否就位，看 plugins 服务的注册表，不看返回值。
    */
   rescan(): Promise<string[]>;

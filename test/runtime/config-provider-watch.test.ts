@@ -98,8 +98,8 @@ describe('FsYamlConfigProvider.watch', () => {
     await settle();
 
     // 负向断言**必须**先经过一次真实变更。否则它们全落在「回调从未触发过」的初始态——
-    // 那一刻 rawYaml 恰好等于磁盘内容，即便回调内忘了刷新 rawYaml，比对也照样成立，
-    // 三条断言全部假通过（实测：删掉 providers.ts 回调里的 `rawYaml = current` 后 7 条仍全绿）。
+    // 那一刻 raw 恰好等于磁盘内容，即便回调内忘了刷新 raw，比对也照样成立，
+    // 三条断言全部假通过（删掉 yaml-file.ts 回调里的 `raw = current` 也照样通过）。
     writeFileSync(path, second, 'utf-8');
     expect(await waitFor(() => seen.length >= 1)).toBe(true);
     expect(seen.at(-1)?.logLevel).toBe('debug');
@@ -118,7 +118,7 @@ describe('FsYamlConfigProvider.watch', () => {
     expect(seen).toHaveLength(1);
 
     // 改回**先前**的内容：磁盘内容确实变了，必须投递。
-    // rawYaml 若停在装载时的旧值，这一次会被误判为「没变」而静默丢弃——
+    // raw 若停在装载时的旧值，这一次会被误判为「没变」而静默丢弃——
     // 插件继续跑着已经被改掉的配置，正是本次修复要消灭的失败形状。
     writeFileSync(path, first, 'utf-8');
     expect(await waitFor(() => seen.length >= 2)).toBe(true);

@@ -32,7 +32,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 | `createNodeModulesPluginLoader(appDir)` | **独立部署**插件加载器：读安装集（绝对路径）`package.json` 的 `dependencies`+`optionalDependencies`，按 `@aalis/api-plugin-source` 的 `declaresPlugin`（**唯一标准：`keywords` 含 `aalis-plugin`**；契约 `aalis-api`/前端 `aalis-interface`/核心 `aalis-core`/工具链 `aalis-runtime`/工具库 `aalis-util` 因不带该词自然排除）发现并动态 import。包目录按 `node_modules` 逐级上溯定位，入口按 `import()` 的规则解析（`exports` 取 `"."` 的 import 条件目标，没有 `exports` 时按 `main`）。 |
 | `createFsPluginLoader(packagesDir)` | **monorepo 自托管**加载器：扫给定的 packages 目录（绝对路径，本仓库入口传 `<仓库>/packages`），复用同一 `aalis-plugin` 纯关键词正向门，入口与 node_modules 加载器同一份解析。 |
 | `createFsYamlConfigProvider(configPath, logger)` | 文件系统 + YAML 配置 provider（`configPath` 为绝对路径，读写与监听中的告警记在 `logger` 上；返回 `{config, provider}`，交给 `createConfigStore`）。保存时重新生成文件：键上方的整行注释按交来的说明写，盘上那一份里各键的次序与写在行尾的注释留着，别的整行注释不保留；生成的文本与盘上相同时不重写。 |
-| `createFsSecretsProvider(secretsPath, logger)` | 文件系统 + YAML 密钥存储（`secretsPath` 为绝对路径，`start` 传数据目录里的 `secrets.yaml`，告警记在 `logger` 上；返回 `{values, provider}`，作为 `createConfigStore` 的第三个参数）。读写、拒写与监听同配置文件；文件不存在时按空映射处理、第一次保存时建出；临时文件一律以 0600 创建。类型 `SecretProvider`、`SecretStoreInit` 由本包导出。 |
+| `createFsSecretsProvider(secretsPath, logger)` | 文件系统 + YAML 密钥存储（`secretsPath` 为绝对路径，`start` 传数据目录里的 `secrets.yaml`，告警记在 `logger` 上；返回 `{values, provider}`，作为 `createConfigStore` 的第三个参数）。读写、拒写与监听同配置文件；文件不存在时按空映射处理、第一次保存时建出；临时文件一律以 0600 创建。类型 `SecretProvider`、`SecretStoreInit` 由 `@aalis/core` 导出。 |
 | `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir` | 数据目录的解析、路径派生与初始化，`start` 用的就是这一套；参数有误时抛 `HostArgsError`（见「数据目录」）。 |
 | `createHostRestart(app, stop, strategy)` | `host-restart` 服务的实现（`@aalis/api-host-restart`）：受理一次重启请求，下一个微任务里把控制交给重启策略 `strategy.restart({ stop, rollback })`，停机与换新实例的时序由策略决定。`stop` 是宿主交来的停机函数，交回停完了没有；`start` 交的是至多等 `stopTimeoutSeconds` 的那一个，到时还没停完的交回 false。只受理一次：已受理过的再调记 debug 后返回；未受理过而停机已开始时抛错；策略失败只记 error。 |
 | `createProcessRespawnStrategy({ name, cwd })` | 进程级重启策略（子进程重生：新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时也一样；打到终端的提示以 `[<name>]` 打头，`name` 是应用名）。可选的 `signal` 由宿主在因终止信号、输出断开或插件请求的关机（`host-shutdown`）发起停机时 abort：重启途中收到这些的，还没启动新进程就不再启动，已启动、还没报就绪的让它停下（给它的进程组发 SIGTERM；Windows 上是强制结束），进程由那次停机结束，不等新进程退出：它在后台停下，这期间还占着实例锁；回滚途中收到的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版，`start` 的那次停机等策略返回才退出。交来的 `stop` 没停完（交回 false 或抛错）时，本进程里还有没关完的插件，不与新进程并存：等可选的 `beforeExit` 落定（`start` 在这里把文件日志写完），启动新进程后当即退出，不等它报就绪，新进程起不来也不回滚；这时交给新进程的是可选的 `unstoppedEnv`、不是 `env`（实例锁不当场交出去，见下文「前台重启的交接」）。 |
@@ -42,7 +42,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 | `@aalis/core` 的导出 | 作用 |
 |---|---|
-| `createPluginDiscovery(app, loader, store, options?)` | 发现驱动（加载器的 `discover` / `load` / `reload` 各多收一个 `Logger`，由它交来 App 日志器下的 `loader` 子日志器；加载器可选的 `stale(definition)` 回答一份导入出来的定义的来源是不是已经撤掉，登记或换上之前问一次，撤掉了的不登记）：`loadAll()` 发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含 `name:suffix` 实例），逐个交给 `app.plugins.register`，返回时该起的插件都起来过了（没有正在初始化的插件）；`rescan()` 登记新出现的插件与配置里尚未注册的 `name:suffix` 实例，返回本次新登记的主实例名（插件名，即包名），即 `plugin-source` 服务的实现；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例（模块取注册表里该模块在册实例的定义，主实例优先；主实例已卸载时取同模块其它在册实例的），供配置热重载调用。插件名即包名：包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的不能作插件名，导入之前报错拒载；定义的 `name` 与描述符名（包名）不同的包报错拒载；名字已登记的不再导入（宿主直接登记的另告警），同一轮发现到同名的两份只导入前一份，告警点名两处来源；`loaded(name)` 只看主实例，以 `name` 登记的主实例是经本驱动登记的回 `true`；`declaredProvides(name)` 回这个包的包清单声明要提供的服务，主实例在册看主实例、不在时看同一个包在册的后缀实例，没有在册的实例、或它不是经本驱动登记的回 `undefined`；`loadFailure(name)` 回这个包上一次导入没成的原因（包名不能作插件名、导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错），每次导入这个包之前清掉；`reload(name)` 给已登记的包换代码：重新发现这个包、经加载器的 `reload` 导入新定义（加载器没有时退化为 `load`）、过 `options.prepare`，再让它在册的各实例一起以 `plugins.reload(id, { definition, config })` 重载，全部被接受回 `true`；新定义没有声明 `reusable` 时在册的后缀实例不换上它，记告警，回 `false`。后缀实例的模块定义取这一批新登记的，没有就取注册表里在册的。`options.prepare(definitions)` 每批（冷启动一批、每次热扫描一批）在交给 core 之前调用一次，传入这一批要登记的定义，返回其中准备好的；被拒载、跳过的定义不经过它（`start` 在这里挂配置同步）。加载器契约 `PluginLoader`（`discover` / `load` / 可选 `reload`）与 `options` 的类型 `PluginDiscoveryOptions` 由本包导出。 |
+| `createPluginDiscovery(app, loader, store, options?)` | 发现驱动（加载器的 `discover` / `load` / `reload` 各多收一个 `Logger`，由它交来 App 日志器下的 `loader` 子日志器；加载器可选的 `stale(definition)` 回答一份导入出来的定义的来源是不是已经撤掉，登记或换上之前问一次，撤掉了的不登记）：`loadAll()` 发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含 `name:suffix` 实例），逐个交给 `app.plugins.register`，返回时该起的插件都起来过了（没有正在初始化的插件）；`rescan()` 登记新出现的插件与配置里尚未注册的 `name:suffix` 实例，返回本次新登记的主实例名（插件名，即包名），即 `plugin-source` 服务的实现；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例（模块取注册表里该模块在册实例的定义，主实例优先；主实例已卸载时取同模块其它在册实例的），供配置热重载调用。插件名即包名：包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的不能作插件名，导入之前报错拒载；定义的 `name` 与描述符名（包名）不同的包报错拒载；名字已登记的不再导入（宿主直接登记的另告警）；同一轮发现到同名的几份，头一份导入成了的占住这个名字，后面同名的不再导入，告警点名两处来源，前面的没导入成（导入抛错、定义名与包名不同）时照常导入后面的，不告警；`loaded(name)` 只看主实例，以 `name` 登记的主实例是经本驱动登记的回 `true`；`declaredProvides(name)` 回这个包的包清单声明要提供的服务，主实例在册看主实例、不在时看同一个包在册的后缀实例，没有在册的实例、或它不是经本驱动登记的回 `undefined`；`loadFailure(name)` 回这个包上一次导入没成的原因（包名不能作插件名、导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错），每次导入这个包之前清掉；`reload(name)` 给已登记的包换代码：重新发现这个包、经加载器的 `reload` 导入新定义（加载器没有时退化为 `load`）、过 `options.prepare`，再让它在册的各实例一起以 `plugins.reload(id, { definition, config })` 重载，全部被接受回 `true`；新定义没有声明 `reusable` 时在册的后缀实例不换上它，记告警，回 `false`。后缀实例的模块定义取这一批新登记的，没有就取注册表里在册的。`options.prepare(definitions)` 每批（冷启动一批、每次热扫描一批）在交给 core 之前调用一次，传入这一批要登记的定义，返回其中准备好的；被拒载、跳过的定义不经过它（`start` 在这里挂配置同步）。加载器契约 `PluginLoader`（`discover` / `load` / 可选 `reload`）与 `options` 的类型 `PluginDiscoveryOptions` 由本包导出。 |
 | `createConfigStore(initial, provider?, secrets?)` | 配置文档：内存态加危险键闸，读写方法与 `HostConfig` 相同；落盘委托给 `provider.save`（不提供表示宿主不持久化，保存立即兑现、不写盘），外部变更经 `provider.watch` 接入。`secrets`（`{ values, provider? }`）是密钥存储：给了才把密钥字段拆进它、文档里只留引用，`resolvePluginConfig(id, schema)` 把文档形态解析成交给 core 的配置；落盘（`persist(notes)`）时先写密钥再写文档，连同各键的说明交给 `provider.save(config, notes)`；`notesChanged(notes)` 回答说明与上一次写成时用的是否不同（本进程还没写成过时为否）。密钥文件拒写之后，下一次密钥文件变更按文件核对。不给时密钥照旧以明文留在文档里。本身不碰文件。 |
 | `installHostConfig(app, store, opts?)` | 把文档作为 `host-config` 服务独占登记在根激活上，并应用文档里的服务偏好。`opts` 传交给配置同步的同一份，`applyPluginConfig` 按它的政策补默认值、裁剪（缺省为裁剪）。插件拿到的 `save()` 兑现即已落盘（宿主不持久化时立即兑现、不写盘），失败以拒绝传出并已记一笔日志（拒写记告警，其它记 error）；`applyPluginConfig` 在这里实现，插件拿到的 `setPluginConfig` 拒收密钥字段上的明文。须在登记任何插件之前调用。 |
 | `withPluginConfigSync(app, store, opts?)` | 加载政策：返回交给 `createPluginDiscovery` 的 `options`（`{ prepare }`）。发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档，默认裁剪 schema 外字段，并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次（冷启动整批至多一次）。某个定义同步时抛错只记该条、不登记它。 |
@@ -53,7 +53,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 `start` 的 `opts`：`name`（应用给自己的名字，必填，见「应用名」）、`appDir`（安装集，即部署目录，绝对路径，必填；数据目录缺省在它下面；这两项不传时在解析数据目录之前报错并以 2 退出）、`pluginLoader`、`consoleSink` / `fileLog`（默认开）、`argv`（默认 `process.argv.slice(2)`）、`configSync`。
 
-停机的等待上限是配置文档的顶层键 `stopTimeoutSeconds`（秒，默认 30，0 表示一直等），管理界面的系统设置里能改。终止信号、输出断开、插件请求的关机（`host-shutdown`）引起的停机与重启（`host-restart`）都至多等这么久，每次停机时现读，改了不用重启。core 不计时：一个插件的清理不返回，`App.stop()` 就一直不落定。到时记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`），然后照常写完日志、退出进程。重启的照常换新进程：服务形态的以 75 退出，进程重生的见上表 `createProcessRespawnStrategy` 一行。
+停机的等待上限是配置文档的顶层键 `stopTimeoutSeconds`（秒，默认 30，0 表示一直等），管理界面的系统设置里能改。终止信号、输出断开、插件请求的关机（`host-shutdown`）引起的停机与重启（`host-restart`）都至多等这么久，每次停机时现读，改了不用重启。内核与 `App` 不计时：一个插件的清理不返回，`App.stop()` 就一直不落定；上限由 `@aalis/core` 的 `stopWithin` 计。到时记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`），然后照常写完日志、退出进程。重启的照常换新进程：服务形态的以 75 退出，进程重生的见上表 `createProcessRespawnStrategy` 一行。
 
 插件的初始化与关闭同样没有时限：core 一直等，不因为慢而拿下它。一个条目停在 `activating` 满 30 秒时，宿主记一条 warn 点出它；停在 `deactivating` 满 30 秒时同样记一条，写明它在等谁（对方还没关完，或还没交还挂在它服务上的跟随），或是它自己的初始化、撤回或清理没返回。同一次只记一条。停机期间不记：那时还没关完的由上面的停机上限报。时长从宿主经状态通知看到它进了这个状态算起，不随系统时间的调整变；状态通知是合并过的，两次通知之间离开又回到同一个状态的与前一次算同一次。
 
@@ -63,11 +63,8 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 `latest.log`，并记一条告警写明原因。不接在原内容后面写，是因为一个文件只装一轮、seq 随文件位置单调递增，
 WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目录被删）时记一条 error 点出日志文件与错误码，这期间的日志不在文件里；同一种失败只记一次。
 
-`start` 在加载器导入定义后、Core 注册之前同步插件配置：从 `configSchema` 补齐默认值，
-默认裁剪未知字段，再让首次 `apply` 读取该配置。主实例与已配置的复用实例使用同一规则；
-`configSync.trimUnknownFields: false` 可保留未知字段。同一步把密钥字段上的明文移进 `secrets.yaml`、原处换成引用。首次加载批次合并为一次保存，后续市场
-重扫描也在激活前同步并保存。配置热重载（`aalis.config.yaml` 或 `secrets.yaml` 被外部修改）复用相同规则，通过 `reload(id, { config })` 重建有变更的插件（禁用插件只换配置、保持禁用，启用时按新配置激活），把新列进停用名单（`disabledPlugins`）的实例停用、从名单里拿掉的启用，卸载文件里已没有配置段的后缀实例，并登记新出现的后缀实例。
-直接组装 `App` 的宿主仍自行决定配置政策；Core 不解释 schema，也不替运行中的实例改配置。
+`start` 经 `withPluginConfigSync` 在加载器导入定义后、登记之前同步插件配置，经 `installConfigHotReload` 处理 `aalis.config.yaml` 与 `secrets.yaml` 的外部修改，规则见上表这两行；`configSync.trimUnknownFields: false` 可保留未知字段。
+直接组装 `App` 的宿主仍自行决定配置政策；`App` 不解释 schema，也不替运行中的实例改配置。
 
 ## 应用名
 
@@ -169,9 +166,9 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 配置同步与热重载把在册的每个实例都当作配置文档里的一段来管。绕过发现驱动直接登记（`plugins.register`）的实例也在其中，登记方要照这套约定：
 
-- 定义名照发现时对包名的要求写：不带 `:`，不是 `root`、空白，或 `__proto__` / `constructor` / `prototype`。实例 id 写成定义名（主实例），或 `定义名:后缀`（定义声明了 `reusable`）。runtime 不查直接登记的定义名与 id。
+- 定义名照发现时对包名的要求写：不带 `:`，不是 `root`、空白，或 `__proto__` / `constructor` / `prototype`。实例 id 写成定义名（主实例），或 `定义名:后缀`（定义声明了 `reusable`）。core 与 runtime 都不查直接登记的定义名与 id。
 - 配置以文档为准：下一次同步时它的配置换成文档里那一段，文档里没有段的按 schema 的默认值建段、写回文件。
-- 交给 `plugins.register`、`plugins.reload` 的配置里不带 `__proto__` / `constructor` / `prototype` 键：配置文档在读入与写入时滤掉这三个键，密钥文件读入的值与 `applyPluginConfig` 收下的提交同样滤掉；直接交给 core 的配置 core 照原样拷。
+- 交给 `plugins.register`、`plugins.reload` 的配置里名叫 `__proto__` / `constructor` / `prototype` 的键不生效：`App` 收下配置时逐层丢掉这三个键，与配置文档在读入与写入时、密钥文件读入的值与 `applyPluginConfig` 收下的提交一样。
 - 后缀实例由文档里的段定义：文档里没有段的后缀实例，下一次热重载时被卸载。
 
 要多跑一个实例，在配置文档里加 `name:suffix` 段，由宿主登记。
@@ -191,8 +188,9 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 （包清单的 `keywords` 含 `aalis-plugin`，入口按 `import()` 的规则解析）。`start` 自己不接任何目录；接哪个目录、哪些包
 与宿主共用一份、什么时候对一遍由调用方定。数据目录的 `self/custom-plugins` 由 [`@aalis/plugin-custom-plugins`](../plugins/plugin-custom-plugins.md) 接上并监听。
 
-- 发现时排在宿主的加载器交来的之后。同名的两份只加载前一份，所以装进安装集的包不会被目录里同名的包顶掉。
-  目录里两个文件夹的包同名时，装的与对一遍时看的都是读目录时排在前面的那一份。
+- 发现时排在宿主的加载器交来的之后。同名的几份只加载头一份导入成了的，所以装进安装集的包导入成了时不会被目录里同名的包
+  顶掉（它导入失败时照常导入目录里的）。目录里两个文件夹的包同名时，装的是读目录时排在前面、导入成了的那一份，对一遍时
+  看的是读目录时排在前面的那一份。
 - 目录里的包引一个包（包名或包名加子路径）时，调用方给的 `shared` 说共用的解析到宿主那一份：依次从安装集目录、宿主的
   加载器发现的各插件包目录解析，第一个解析得出的算数（契约包往往只是各插件的依赖，从安装集根上解析不到），都解析不到才
   照常解析。所以这样的包目录里的插件自己不用装，装了也用不到，进程里仍只有宿主那一份；别的依赖装在包自己的文件夹里。

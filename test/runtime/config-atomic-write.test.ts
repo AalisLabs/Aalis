@@ -20,7 +20,7 @@ const configLogger = silentLogger();
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘此前是 writeFileSync 原地覆盖（O_CREAT|O_TRUNC）：写中断时截断已经发生、写入没完成，
-// 盘上留 0 字节或半截 YAML。而空文件会被 loadFromDisk 当成「空配置」放行，随后 config-sync
+// 盘上留 0 字节或半截 YAML。而空文件会被读盘那一步当成「空配置」放行，随后 config-sync
 // 按 schema 回填再存盘——没有 default 的 apiKey 就此永久消失。同仓 storage-local 早已为同样
 // 理由做 tmp+rename，这条是漏掉的。
 //

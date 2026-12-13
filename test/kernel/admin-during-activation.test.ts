@@ -255,7 +255,7 @@ describe('error 终态的不变量：激活记录已清（规则 6、7、15、17
 });
 
 describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态（规则 7、15、17）', () => {
-  it('终态锁 disabled 而非 error（catch 让位被删则此处写入 error）', async () => {
+  it('终态 disabled，迟到的失败不写进 failure', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
     const registering = app.plugins.register(definition);
@@ -268,6 +268,7 @@ describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态（�
 
     expect(ok).toBe(true);
     expect(app.plugins.getPlugin('gated')?.state).toBe('disabled');
+    expect(app.plugins.getPlugin('gated')?.failure).toBeUndefined();
     expect(host.services.use.get(gatedSvc)).toBeUndefined();
   });
 });

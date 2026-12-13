@@ -6,7 +6,7 @@
 
 ## 插件配置解析
 
-插件用 `@aalis/schema-config` 的 `defineConfig` 定义 schema，在 apply 中调用 `parseConfig(schema, config.use, logger.use)`，取得带默认值的配置；需要传递配置类型时使用 `ConfigOf<typeof schema>`。Core 的 config 服务交给插件的是本次激活的一份配置拷贝（不补默认值），不依赖 schema-config。
+插件用 `@aalis/schema-config` 的 `defineConfig` 定义 schema，在 apply 中调用 `parseConfig(schema, config.use, logger.use)`，取得带默认值的配置；需要传递配置类型时使用 `ConfigOf<typeof schema>`。Core 的 config 服务交给插件的是本次激活的一份配置拷贝，不按 `configSchema` 补默认值。
 
 缺省值（undefined / null）按字段默认值处理。普通字段的无效值回落默认并告警；标记 `onInvalid: 'error'` 的字段在显式值无效时拒绝，避免错误地址或启动参数被替换后继续运行。顶层错误使插件激活失败；数组元素里的不可恢复错误只跳过该元素。写宿主文件路径的 `string` / `textarea` 字段声明 `format: 'absolute-path'`（只收绝对路径）或 `'executable'`（绝对路径或按 PATH 查找的命令名），相对路径按无效处理；插件在后面拼路径发请求的地址声明 `format: 'base-url'`（http 或 https 的完整地址，不带查询串、片段与用户名密码）。判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填，与没写这个键同义（有默认值取默认值，必填且没有默认值算缺失），只看写法、与宿主平台无关。别的地址写法（如 WebSocket 地址）、跨字段条件等业务语义由插件在产生副作用前核对。标了 `secret: true` 的字段由宿主在交给插件之前把引用解析成原值（见[密钥配置](#密钥配置)），插件读到的就是原值；字段上仍是引用时说明键不在宿主的密钥存储里，`parseConfig` 一律拒绝激活并点名键名，不回落默认值，数组元素里的也让整次解析失败。
 
@@ -20,7 +20,7 @@
 | 禁用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
 | 服务偏好 | `services.use.prefer` / `unprefer`（全局，或给 `{ for }` 按插件实例） | `services.use.preferred` |
 
-- 登记时交入的配置原样生效：core 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被逐层拷贝，调用方之后改它不影响实例。配置只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组；里面有别的值（`Date`、`Map`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined` 等）或拷贝失败（环状引用、读取抛错）时管理动作返回 false；日志里对纯数据之外的值点名位置与种类，环状引用与读取抛错的照错误原样记。对象里值是 `undefined` 的键当作没写。
+- 登记时交入的配置原样生效：`App` 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被逐层拷贝，调用方之后改它不影响实例。配置只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组；里面有别的值（`Date`、`Map`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined` 等）或拷贝失败（环状引用、读取抛错）时管理动作返回 false；日志里对纯数据之外的值点名位置与种类，环状引用与读取抛错的照错误原样记。对象里值是 `undefined` 的键当作没写。
 - 实例配置记在 `App` 的一张表里（实例 id → 配置），内核不存。登记或换配置被内核收下的那一刻写表，被拒的不写。实例卸载之后它那一份不是当场清掉：`App` 在写进一个新的实例 id、表的条数超过上次清完时的两倍时对一遍注册表、清掉不在册的，所以记着的条数不超过上次清完时的两倍。清掉之前，按这个 id 向 `config` 的提供者读到的还是它最后那一份。这期间经 `app.plugins.register` 用同一个 id 再登记的照常写上新配置；经插件拿到的管理面（`pluginsService`，登记不带配置）用同一个 id 再登记的，新实例读到的是上一个实例的配置，之后也一直是这一份，除非宿主经 `app.plugins.reload(id, { config })` 换掉。
 - 管理动作（`plugins.enable` / `disable` / `reload`、`services.use.prefer` / `unprefer`）只改运行态，不写配置文档。要跨重启保留，见下文[跨重启保留](#跨重启保留)。
 
@@ -85,7 +85,7 @@ doc.removeServicePreference('llm')
 await doc.save()
 ```
 
-- `save()` 先写密钥存储、再写文档，返回的 Promise 兑现时保存已完成；失败以拒绝传出，调用方应 `await`。失败时提供方已记一笔 error 并把拒绝标记为已处理，不 `await` 的调用不会变成未处理拒绝。不保证并发保存的先后，也不负责与外部编辑合并。
+- `save()` 先写密钥存储、再写文档，返回的 Promise 兑现时保存已完成；失败以拒绝传出，调用方应 `await`。失败时提供方已记一笔日志（拒写记告警，其它记 error）并把拒绝标记为已处理，不 `await` 的调用不会变成未处理拒绝。不保证并发保存的先后，也不负责与外部编辑合并。
 - 按实例 id 取放的方法遇到 `__proto__` / `constructor` / `prototype` 这类 id 抛「插件 id 不合法」。
 
 ### 跨重启保留

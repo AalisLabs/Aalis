@@ -15,7 +15,7 @@ import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 定义在登记时取定：内核用到的字段（name、apply、uses）当场读一次，之后各处读这一份；内核不用的字段（如 displayName）它不读。
-// 登记后再改定义对象不生效；读选项、读字段、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
+// 登记后再改定义对象不生效；读选项、读字段这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
 
 const apps: Kernel[] = [];
 afterEach(async () => {

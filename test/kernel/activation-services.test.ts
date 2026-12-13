@@ -73,8 +73,6 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     });
     expect(received).toBeNull();
     fixture.caps.provide.use(defineService('__deferred'), { mark: 1 });
-    // 服务变更通知用 microtask，等一个微任务
-    await Promise.resolve();
     expect(received).toBe(1);
   });
 
@@ -86,7 +84,6 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
       received = svc.v;
       return undefined;
     });
-    await Promise.resolve();
     expect(received).toBe(42);
   });
 
@@ -100,7 +97,6 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     await Promise.resolve();
     expect(cleaned).toEqual([]);
     disposeSvc();
-    await Promise.resolve();
     expect(cleaned).toEqual(['cleanup-a']);
   });
 
@@ -114,16 +110,13 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     });
 
     const dispose1 = fixture.caps.provide.use(defineService('__hub'), { id: 'v1' });
-    await Promise.resolve();
     expect(attached).toEqual(['v1']);
     expect(cleaned).toEqual([]);
 
     dispose1();
-    await Promise.resolve();
     expect(cleaned).toEqual(['v1']);
 
     fixture.caps.provide.use(defineService('__hub'), { id: 'v2' });
-    await Promise.resolve();
     expect(attached).toEqual(['v1', 'v2']);
     expect(cleaned).toEqual(['v1']);
   });
@@ -150,7 +143,6 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     fixture.host.bind(fixture.activation, { ref: defineService<{ v: number }>('__hub') }).ref.follow(_svc => () => {
       cleaned = true;
     });
-    await Promise.resolve();
     await closeActivations(fixture.host, fixture.activation);
     expect(cleaned).toBe(true);
   });
@@ -293,7 +285,6 @@ describe('follow 多 provider', () => {
       attached.push(svc.id);
       return () => cleaned.push(svc.id);
     });
-    await Promise.resolve();
     expect(attached).toEqual(['winner']);
 
     // 没选中的下线：选中的那一家不变 → 不 cleanup、不重挂
@@ -327,7 +318,6 @@ describe('follow 多 provider', () => {
       attached.push(svc.id);
       return () => cleaned.push(svc.id);
     });
-    await Promise.resolve();
     expect(attached).toEqual(['default']);
 
     fixture.caps.services.use.prefer('__llm', 'plugin-alt');
@@ -348,7 +338,6 @@ describe('follow 多 provider', () => {
       calls++;
       return undefined;
     });
-    await Promise.resolve();
     expect(calls).toBe(1);
 
     fixture.caps.provide.use(defineService('__hub'), { id: 'low' }, { priority: 0, entryId: 'root/low' });

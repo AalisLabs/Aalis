@@ -8,22 +8,24 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 把每条日志连同作用域、附带的值记进 lines 的日志器；child 派生的把作用域接在后面 */
-const recording = (scope: string, lines: string[]): Logger => {
+/** 把每条日志连同作用域、附带的值记进 lines 的日志器，给了 extras 时另把附带的原值记进去；child 派生的把作用域接在后面 */
+const recording = (scope: string, lines: string[], extras?: unknown[][]): Logger => {
   const at =
     (level: string) =>
-    (message: string, ...args: unknown[]) =>
-      void lines.push([`${scope}|${level}|${message}`, ...args.map(String)].join(' '));
+    (message: string, ...args: unknown[]) => {
+      lines.push([`${scope}|${level}|${message}`, ...args.map(String)].join(' '));
+      extras?.push(args);
+    };
   return {
     debug: at('debug'),
     info: at('info'),
     warn: at('warn'),
     error: at('error'),
-    child: sub => recording(`${scope}:${sub}`, lines),
+    child: sub => recording(`${scope}:${sub}`, lines, extras),
   };
 };
-function makeApp(lines: string[]): { app: App; injected: Logger } {
-  const injected = recording('host', lines);
+function makeApp(lines: string[], extras?: unknown[][]): { app: App; injected: Logger } {
+  const injected = recording('host', lines, extras);
   const app = new App({ logger: injected });
   apps.push(app);
   return { app, injected };
@@ -32,15 +34,17 @@ function makeApp(lines: string[]): { app: App; injected: Logger } {
 describe('内核报出来的交给注入的日志器', () => {
   it('内核自己起停的交给它自己，说某个实例的交给按实例 id 派生的子日志器，附带的值原样跟着', async () => {
     const lines: string[] = [];
-    const { app, injected } = makeApp(lines);
+    const extras: unknown[][] = [];
+    const { app, injected } = makeApp(lines, extras);
     expect(app.logger).toBe(injected);
+    const boom = new Error('boom');
     await app.plugins.register(
       definePlugin({
         name: 'p1',
         uses: { lifecycle },
         apply: ({ lifecycle }) =>
           void lifecycle.use.onDispose(() => {
-            throw new Error('boom');
+            throw boom;
           }, 'tidy'),
       }),
     );
@@ -49,6 +53,7 @@ describe('内核报出来的交给注入的日志器', () => {
     expect(lines).toContain('host|info|已停止');
     expect(lines).toContain('host:p1|info|插件已注册: p1');
     expect(lines).toContain('host:p1|warn|清理 [tidy] 抛错（已忽略）: Error: boom');
+    expect(extras.flat()).toContain(boom);
   });
 
   it('配置被拒的记在那个实例名下：登记时 error，重载时 warn', async () => {
@@ -77,6 +82,31 @@ describe('logger 服务', () => {
     await app.plugins.register(talker);
     await app.plugins.register(talker, undefined, 'p1:second');
     expect(lines.filter(line => line.endsWith('|在'))).toEqual(['host:p1|info|在', 'host:p1:second|info|在']);
+  });
+
+  it('子日志器不缓存：每次激活装配取一个，说这个实例的报告每条也取一个', async () => {
+    const lines: string[] = [];
+    const scopes: string[] = [];
+    const injected: Logger = {
+      ...recording('host', lines),
+      child: sub => {
+        scopes.push(sub);
+        return recording(`host:${sub}`, lines);
+      },
+    };
+    const app = new App({ logger: injected });
+    apps.push(app);
+    const got: Logger[] = [];
+    await app.plugins.register(
+      definePlugin({ name: 'p1', uses: { logger }, apply: ({ logger }) => void got.push(logger.use) }),
+    );
+    await app.plugins.reload('p1');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(got).toHaveLength(2);
+    expect(got[0]).not.toBe(got[1]);
+    const reports = lines.filter(line => line.startsWith('host:p1|')).length;
+    expect(reports).toBeGreaterThan(0);
+    expect(scopes.filter(scope => scope === 'p1')).toHaveLength(reports + 2);
   });
 
   it('logger 的业务句柄在本次激活拆卸后照常可用，仍记在这个实例名下', async () => {

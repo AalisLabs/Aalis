@@ -14,7 +14,7 @@ const configLogger = new DefaultLogger('aalis:config', 'info', hub);
 //
 // 读盘与解析分开处理：重复键这类语法错误不能当成读不到，安静地沿用旧配置。
 // 契约：读不到安静返回；解析失败告警且不投递；空/非映射同一道闸拒收；
-// rawYaml 只在解析成功后推进（同一份坏内容每次保存都重新告警）。
+// yaml-file.ts 里的 raw 只在解析成功后推进（同一份坏内容每次保存都重新告警）。
 // ════════════════════════════════════════════════════════════
 
 describe('FsYamlConfigProvider 解析守卫', () => {
@@ -57,7 +57,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect((received[0] as { mark: string }).mark).toBe('Fixed');
   });
 
-  it('同一份坏内容保存两次告警两次（rawYaml 只在解析成功后推进）', async () => {
+  it('同一份坏内容保存两次告警两次（raw 只在解析成功后推进）', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const { provider } = createFsYamlConfigProvider(file, configLogger);
     unwatch = provider.watch?.(() => {}) ?? null;

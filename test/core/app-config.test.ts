@@ -296,7 +296,7 @@ describe('config 服务与交给插件的管理面', () => {
     expect(read('nobody')).toEqual({});
   });
 
-  it('交给插件的管理面是内核那一份：登记不收配置、条目不带配置；这样登记的实例读到空配置', async () => {
+  it('交给插件的管理面是内核那一份：登记不收配置、条目不带配置；这样登记、在 App 里没有配置记录的 id 读到空配置', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     let manage: PluginManagerService | undefined;
@@ -321,6 +321,9 @@ describe('插件定义上给人看的名字', () => {
     const app = makeApp();
     await accepted(app.plugins.register(definePlugin({ name: 'shown', displayName: 'Shown', apply() {} })));
     expect(app.plugins.getPlugin('shown')?.definition.displayName).toBe('Shown');
+    const label = { i18n: 'test', key: 'shown', source: '文字对象' };
+    await accepted(app.plugins.register(definePlugin({ name: 'shown-text', displayName: label, apply() {} })));
+    expect(app.plugins.getPlugin('shown-text')?.definition.displayName).toBe(label);
     // @ts-expect-error 只收字符串与文字对象
     definePlugin({ name: 'shown-number', displayName: 1, apply() {} });
   });

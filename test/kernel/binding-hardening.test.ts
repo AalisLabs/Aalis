@@ -103,7 +103,7 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     expect(new Set(during.filter(x => x.startsWith('z='))).size, `z 挂了两次: ${during}`).toBe(1);
   });
 
-  it('同键替换在当前提供者上立即重挂，旧退订不误删新登记；换人只带最新条目（规则 1、11）', async () => {
+  it('同键替换在当前提供者上立即重挂；换人只带最新条目（规则 1、11）', async () => {
     const { app, host } = world();
     const a = uniqueHub();
     const b = uniqueHub();
@@ -211,7 +211,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     );
   });
 
-  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error（规则 15；接口约定「描述符」）', async () => {
+  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记一笔日志（规则 15；接口约定「描述符」）', async () => {
     const { app, warnings } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };
     expect(app.plugins.register(handwritten as never)).toBe(false);

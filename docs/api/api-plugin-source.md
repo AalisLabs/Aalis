@@ -6,7 +6,7 @@
 
 ## 概述
 
-插件从哪里来由宿主负责，core 只接收已定义好的插件（`app.plugins.register`）。本包定义四件事，不含服务实现：
+插件从哪里来由宿主负责，`App` 只接收已定义好的插件（`app.plugins.register`）。本包定义四件事，不含服务实现：
 
 - `pluginSource` 描述符（服务名 `plugin-source`）：宿主的热扫描入口。能在运行中重新发现插件的宿主在根上提供它；打包进来的静态插件表没有可重扫的来源，不提供。
 - `declaresPlugin(manifest)`：包是不是插件。两个加载器与包管理共用这一份判定。
@@ -45,7 +45,7 @@ Node 宿主里，`start` 用 `createPluginDiscovery(app, loader, store, withPlug
 
 ## 消费方
 
-消费方以 `optional(pluginSource)` 声明，宿主不提供时自行降级：
+没有它也能降级的消费方以 `optional(pluginSource)` 声明，宿主不提供时自行降级；离不开它的（如下表的 `plugin-custom-plugins`）以 required 声明，宿主不提供时停在 pending：
 
 ```ts
 import { pluginSource } from '@aalis/api-plugin-source';

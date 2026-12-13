@@ -78,7 +78,7 @@ describe('关闭先后：宿主的根与插件互用（规则 13、14）', () =>
   });
 });
 
-describe('关闭先后：插件之间只靠 optional 互用（规则 13、14）', () => {
+describe('关闭先后：根、left、right 连成一条链，插件之间只有 left 对 right 的一条 optional（规则 13、14）', () => {
   it('根 optional 用 left、left optional 用 right、right required 根的服务：right 清理时根的服务还在，根清理时插件都已关完；不记互相等', async () => {
     const w = world();
     const g = defineService<Store>('ck-3-g');

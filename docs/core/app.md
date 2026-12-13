@@ -35,7 +35,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 
 | 属性 | 类型 | 说明 |
 |---|---|---|
-| `plugins` | `PluginManagerService` | 插件管理面：比插件经 `pluginsService` 拿到的那一份多经手配置（登记与 `reload` 可带配置，条目带 `config`），其余相同。宿主登记插件用 `app.plugins.register(definition, config?, instanceId?, options?)`，各方法见 [插件管理](plugin.md) |
+| `plugins` | `App['plugins']` | 插件管理面：比插件经 `pluginsService` 拿到的那一份（`PluginManagerService`）多经手配置（登记的第二个参数是配置、`reload` 可带配置，条目带 `config`），其余相同。宿主登记插件用 `app.plugins.register(definition, config?, instanceId?, options?)`，各方法见 [插件管理](plugin.md) |
 | `logger` | `Logger` | 日志器 |
 | `stopping` | `boolean` | 应用是否已开始停机：运行中为 false，`stop()` 一开始即 true，停完之后不变 |
 

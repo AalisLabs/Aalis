@@ -1014,15 +1014,19 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await stopping;
   });
 
-  it('热重载与发现时的配置同步共用一份宿主根绑定：根激活名下的登记不随次数增长', async () => {
+  it('热重载与发现时的配置同步反复做：根激活名下的登记不随次数增长', async () => {
     const store = createConfigStore({ logLevel: 'error', plugins: {} });
     const app = createInspectableApp({ logger: silentLogger() });
     const discovery = createPluginDiscovery(app, NO_PLUGINS, store);
+    const { prepare } = withPluginConfigSync(app, store);
     const held = () => rootActivation(app).resources.withdrawals.labels().length;
     await handleConfigChanged(app, store, discovery);
+    prepare([]);
     const before = held();
-    for (let i = 0; i < 5; i++) await handleConfigChanged(app, store, discovery);
-    withPluginConfigSync(app, store);
+    for (let i = 0; i < 5; i++) {
+      await handleConfigChanged(app, store, discovery);
+      prepare([]);
+    }
     expect(held()).toBe(before);
     await app.stop();
   });

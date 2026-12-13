@@ -6,7 +6,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 /**
  * 独立 Kernel 隔离
  *
- * 核心契约：两个独立 Kernel 的服务与配置互不影响，隔离边界就是 Kernel 实例本身。
+ * 核心契约：两个独立 Kernel 的服务互不影响，隔离边界就是 Kernel 实例本身。
  */
 
 describe('独立 Kernel 隔离', () => {

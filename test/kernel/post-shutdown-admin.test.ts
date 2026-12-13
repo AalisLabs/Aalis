@@ -5,7 +5,7 @@ import { deferred } from '../helpers/deferred.js';
 import { reportTo } from '../helpers/report-to.js';
 
 // 停机一开始，在跑的激活就都被定下要关，各自按 required 的先后关完；管理动作不得抢关提供者。停机中、停机后五个管理动作
-// 一律回 false、不改状态与配置，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
+// 一律回 false、不改状态与定义，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
 
 const apps: Kernel[] = [];
 afterEach(async () => {

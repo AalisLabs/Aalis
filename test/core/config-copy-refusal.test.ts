@@ -4,8 +4,8 @@ import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 管理动作只返回布尔：配置收不下（里面有纯数据之外的值、环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条
-// （register 记 error，reload 记 warn），不让 register / reload 整个拒绝。只用公开 API。
+// 配置收不下（里面有纯数据之外的值、环状引用、getter 或 Proxy 抛错）时 register / reload 当场返回 false（不是 Promise）、
+// 记一条（register 记 error，reload 记 warn），不抛、不交回被拒的 Promise。只用公开 API。
 
 type Rec = { level: string; message: string };
 function recording(): Logger & { records: Rec[] } {
@@ -21,11 +21,6 @@ function recording(): Logger & { records: Rec[] } {
   const l = { records, debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: () => l };
   return l;
 }
-const outcome = <T>(p: false | Promise<T>): Promise<string> =>
-  Promise.resolve(p).then(
-    v => `resolved:${JSON.stringify(v)}`,
-    e => `rejected:${(e as Error).name}`,
-  );
 const cyclic = (): Record<string, unknown> => {
   const c: Record<string, unknown> = { a: 1 };
   c.self = c;
@@ -51,12 +46,10 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     ['NaN', () => Number.NaN, 'NaN'],
   ])('配置里有纯数据之外的值（%s）：register 返回 false、不登记；reload 返回 false、旧配置与实例不动；拒因点名位置与种类', async (_label, make, kind) => {
     const { app, log } = mk();
-    const viaRegister = await outcome(
-      app.plugins.register(definePlugin({ name: 'bad', apply() {} }), { nested: { at: make() } }),
-    );
+    const viaRegister = app.plugins.register(definePlugin({ name: 'bad', apply() {} }), { nested: { at: make() } });
     let applies = 0;
     await app.plugins.register(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
-    const viaReload = await outcome(app.plugins.reload('p', { config: { v: 2, list: [make()] } }));
+    const viaReload = app.plugins.reload('p', { config: { v: 2, list: [make()] } });
     await pluginsSettled(app);
     expect({
       viaRegister,
@@ -66,9 +59,9 @@ describe('配置无法拷贝时管理动作返回 false', () => {
       config: app.plugins.getPlugin('p')?.config,
       applies,
     }).toEqual({
-      viaRegister: 'resolved:false',
+      viaRegister: false,
       registered: false,
-      viaReload: 'resolved:false',
+      viaReload: false,
       state: 'active',
       config: { v: 1 },
       applies: 1,
@@ -81,9 +74,9 @@ describe('配置无法拷贝时管理动作返回 false', () => {
 
   it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变', async () => {
     const { app } = mk();
-    const result = await outcome(app.plugins.register(definePlugin({ name: 'cyc', apply() {} }), cyclic()));
+    const result = app.plugins.register(definePlugin({ name: 'cyc', apply() {} }), cyclic());
     expect({ result, registered: app.plugins.getPlugin('cyc') !== undefined }).toEqual({
-      result: 'resolved:false',
+      result: false,
       registered: false,
     });
   });
@@ -92,7 +85,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     const { app } = mk();
     let applies = 0;
     await app.plugins.register(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
-    const viaUpdate = await outcome(app.plugins.reload('p', { config: cyclic() }));
+    const viaUpdate = app.plugins.reload('p', { config: cyclic() });
     await pluginsSettled(app);
     expect({
       viaUpdate,
@@ -100,7 +93,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
       config: app.plugins.getPlugin('p')?.config,
       applies,
     }).toEqual({
-      viaUpdate: 'resolved:false',
+      viaUpdate: false,
       state: 'active',
       config: { v: 1 },
       applies: 1,
@@ -144,7 +137,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
         throw new Error('getter boom');
       },
     });
-    const viaRegister = await outcome(app.plugins.register(definePlugin({ name: 'g', apply() {} }), getterCfg));
+    const viaRegister = app.plugins.register(definePlugin({ name: 'g', apply() {} }), getterCfg);
     await app.plugins.register(definePlugin({ name: 'h', apply() {} }), { ok: 1 });
     const proxyCfg = new Proxy(
       {},
@@ -154,13 +147,13 @@ describe('配置无法拷贝时管理动作返回 false', () => {
         },
       },
     ) as Record<string, unknown>;
-    const viaUpdate = await outcome(app.plugins.reload('h', { config: proxyCfg }));
+    const viaUpdate = app.plugins.reload('h', { config: proxyCfg });
     expect({
       viaRegister,
       gRegistered: app.plugins.getPlugin('g') !== undefined,
       viaUpdate,
       hConfig: app.plugins.getPlugin('h')?.config,
-    }).toEqual({ viaRegister: 'resolved:false', gRegistered: false, viaUpdate: 'resolved:false', hConfig: { ok: 1 } });
+    }).toEqual({ viaRegister: false, gRegistered: false, viaUpdate: false, hConfig: { ok: 1 } });
   });
 });
 

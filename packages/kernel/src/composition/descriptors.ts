@@ -162,7 +162,7 @@ export function defineService<P, B>(name: string, bind?: (port: BindingPort<P>) 
   return mint({ name, bind: bind ?? (port => port.provider as unknown as B) });
 }
 
-/** 可选依赖：只是不计入激活条件；选择层与 required 完全相同。 */
+/** 可选依赖：不计入激活条件，不参与关闭的先后，它的句柄抛的不可用错误也不让插件回到等待；选择层与 required 完全相同。 */
 export function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B> {
   return mint({ optional: descriptor, [OPTIONAL]: true });
 }

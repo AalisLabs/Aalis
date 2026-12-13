@@ -111,7 +111,7 @@
 ## 5. `ConfigDocument`（配置 schema 业务字段）
 
 宿主配置文档的字段表。`@aalis/api-host-config` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`），
-业务字段由 `-api` 包通过 declaration merging 注入。core 不持配置文档。
+业务字段由 `-api` 包通过 declaration merging 注入。`App` 不持配置文档。
 
 **位置**：`packages/api-host-config/src/index.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/api-host-config'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
 `packages/schema-config/src/index.ts`，那是宿主侧的渲染词汇，与本接口是两件事。

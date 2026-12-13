@@ -13,7 +13,7 @@
 ## 插件定义
 
 ```typescript
-interface PluginMeta {} // core 内字面为空；额外字段由契约包 declaration merging 挂上
+interface PluginMeta {} // 内核里字面为空；额外字段由契约包 declaration merging 挂上
 
 interface PluginDefinition<U = {}> extends PluginMeta {
   name: string;
@@ -26,17 +26,17 @@ function definePlugin<U extends object = {}>(
 ): PluginDefinition<U>;
 ```
 
-core 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。内核只声明它读的这三项，别的字段由读它的一方挂到 `PluginMeta` 上：`displayName`（字符串或文字对象）由 `@aalis/core` 声明，`subsystem` 与 `extends` 由 `@aalis/api-webui` 声明，`configSchema` 与 `reusable` 由 `@aalis/schema-config` 声明（`reusable` 宿主读），`hostConfigKeys` 由 `@aalis/api-host-config` 声明。
+内核与 `App` 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。内核只声明它读的这三项，别的字段由读它的一方挂到 `PluginMeta` 上：`displayName`（字符串或文字对象）由 `@aalis/core` 声明，`subsystem` 与 `extends` 由 `@aalis/api-webui` 声明，`configSchema` 与 `reusable` 由 `@aalis/schema-config` 声明（`reusable` 宿主读），`hostConfigKeys` 由 `@aalis/api-host-config` 声明。
 
 `uses` 逐项核对：某一项不是描述符（也不是 `optional()` 的返回值）时，编译错误只落在这一项上，其余绑定照常推导，apply 里不会连带出现「类型为 never」的报错。
 
 ### PluginMeta 增强
 
-core 对 `PluginMeta` 的字段零感知，只原样带在定义上：
+内核对 `PluginMeta` 的字段零感知，只原样带在定义上：
 
 ```typescript
 // @aalis/schema-config：配置表单是插件配置的唯一声明来源
-declare module '@aalis/core' {
+declare module '@aalis/kernel' {
   interface PluginMeta {
     configSchema?: ConfigSchema;
   }
@@ -50,7 +50,7 @@ declare module '@aalis/core' {
 }
 ```
 
-写 `definePlugin({ configSchema, extends, … })` 时，对应包必须在编译图里（值导入或 `import type {}`），否则字段在类型上不存在。core 不解释 `configSchema`：默认值回填与按 schema 裁剪未知字段属宿主政策（`@aalis/runtime`）。
+写 `definePlugin({ configSchema, extends, … })` 时，对应包必须在编译图里（值导入或 `import type {}`），否则字段在类型上不存在。`App` 不解释 `configSchema`：默认值回填与按 schema 裁剪未知字段属宿主政策（`@aalis/core` 的配置同步，由宿主接上，见 [运行态与配置文档](config.md)）。
 
 ### 注册表条目
 
@@ -59,17 +59,16 @@ type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disab
 
 interface PluginEntry {
   definition: PluginDefinition;
-  instanceId: string;
-  config: Record<string, unknown>;
+  instanceId: string;          // 登记时给的；没给的是 definition.name
   state: PluginState;
-  failure?: unknown; // 激活失败时抛出的原值
+  failure?: unknown;           // 激活失败时抛出的原值；抛出的是 undefined 时换成 Error('undefined')
 }
 
 type KernelFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config`（只在宿主的 `app.plugins` 交出的条目上有）是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是声明里各项的服务名与是否 required，每项为 `{ service, kind: 'required' | 'optional' }`，零声明为 `[]`。Core 基础服务也计入。定义上的各项经 `getPlugin(instanceId)` 从 `entry.definition` 读取；配置见 [插件管理](plugin.md)。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；宿主的 `app.plugins.getPlugin` 交出的条目另带 `config`（类型 `PluginEntry & { config: Record<string, unknown> }`），是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是声明里各项的服务名与是否 required，每项为 `{ service, kind: 'required' | 'optional' }`，零声明为 `[]`。Core 基础服务也计入。定义上的各项经 `getPlugin(instanceId)` 从 `entry.definition` 读取；配置见 [插件管理](plugin.md)。
 
 ---
 
@@ -171,7 +170,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 配置与日志
 
-core 不持配置文档，也不导出配置类型；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，宿主件的 `ConfigStore` / `ConfigProvider`（本包导出）见 [运行态与配置文档](config.md)。
+`App` 不持配置文档；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，宿主件的 `ConfigStore` / `ConfigProvider`（本包导出）见 [运行态与配置文档](config.md)。
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 

@@ -33,7 +33,7 @@ import { reportTo } from '../helpers/report-to.js';
 // 这些 test/kernel 里都另有用例。
 // 场景：几个插件、几个服务，每个插件对每个服务不相干、提供、必需或既提供又必需；初始化可以失败、可以多绕几个微任务；
 // 装载（等静下来，或不等）之后做几个管理动作（等静下来比一次，或不等），最后停机（先等静下来或不等），停机一开始把各种
-// 管理动作各发一遍。重载有三种：原样重启、换配置、换定义（换上另一份角色表，必需哪些、发布哪些都可能变）。
+// 管理动作各发一遍。重载有两种：原样重启、换定义（换上另一份角色表，必需哪些、发布哪些都可能变）。
 // 小规模的把角色表穷举一遍，另加带种子的随机场景，与一组手写的、穷举和随机都碰不到的特定场景。
 // 随机场景里另有可选依赖：它不参与谁该活着，也不参与关闭的先后，模型不管它，带上它结果不该有差别。
 // 夹具只让出微任务，等某一步也只数微任务：内核不用定时器（它能用的宿主全局登记在 test/kernel/architecture.test.ts）。
@@ -773,5 +773,41 @@ describe('checkOrder 查互相等的一组（规则 13）', () => {
         ['closed', 'r', 7],
       ]),
     ).toEqual(['一组一起开始 16 b 与同组的 a 不在同一个同步段里开始关：微任务计数 4 与 3']);
+  });
+});
+
+/**
+ * 同一次看到两个初始化失败的：c 必需 p 发布的 s，p、c 先后初始化失败，同一次看到。两个在开始关之前都已被拿下，
+ * 「使用方先关完」照常查
+ */
+describe('checkOrder 查同一次看到的几个失败之间的关闭先后（规则 13）', () => {
+  const plugins: ModelPlugin[] = [
+    { id: 'p', requires: [], publishes: ['s'], fails: true },
+    { id: 'c', requires: ['s'], publishes: [], fails: true },
+  ];
+  const check = (first: string, second: string): string[] =>
+    checkOrder(
+      plugins,
+      [
+        { kind: 'begin', id: 'p', tick: 0 },
+        { kind: 'publish', id: 'p', tick: 0 },
+        { kind: 'begin', id: 'c', tick: 0 },
+        { kind: 'end', id: 'p', tick: 0 },
+        { kind: 'end', id: 'c', tick: 0 },
+        { kind: 'down', ids: [], failed: ['p', 'c'], tick: 0 },
+        { kind: 'closing', id: first, tick: 0 },
+        { kind: 'closed', id: first, tick: 0 },
+        { kind: 'closing', id: second, tick: 0 },
+        { kind: 'closed', id: second, tick: 0 },
+      ],
+      PROMPT,
+    );
+
+  it('p 先开始关，c 还没关完：报出来', () => {
+    expect(check('p', 'c')).toEqual(['使用方先关完 6 p 开始关时 c 还没关完，c 必需 p 发布的服务']);
+  });
+
+  it('c 先关完，p 再开始关：不报', () => {
+    expect(check('c', 'p')).toEqual([]);
   });
 });

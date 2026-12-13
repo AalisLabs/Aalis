@@ -20,7 +20,7 @@ import {
 import { t as coreText } from '../../packages/core/src/texts.js';
 import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
@@ -227,7 +227,6 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     // 插件可以晚到（如数据目录里自装、由别的插件接上的）：冷启动时找不到不等于没装
     definitions.push(definePlugin({ name: 'late', reusable: true, apply() {} }));
     await d.rescan();
-    await pluginsSettled(app);
     expect(app.plugins.getPlugin('late')?.config).toEqual({ k: 1 });
     expect(app.plugins.getPlugin('late:x')?.config).toEqual({ k: 2 });
     expect(warnings).toEqual([]);
@@ -252,17 +251,31 @@ describe('热扫描', () => {
     await occupying;
   });
 
+  it('新登记的插件还在初始化时不返回，它落定之后才返回', async () => {
+    const w = world();
+    const g = gated('scanned-slow');
+    const discovery = w.discovery(memoryLoader([g.definition]));
+    let done = false;
+    const scanning = discovery.rescan().finally(() => {
+      done = true;
+    });
+    await g.entered;
+    await macrotask();
+    expect(done).toBe(false);
+    g.release();
+    expect(await scanning).toEqual(['scanned-slow']);
+    expect(w.app.plugins.getPlugin('scanned-slow')?.state).toBe('active');
+  });
+
   it('同样收齐配置里的后缀实例，含已注册模块新增的后缀', async () => {
     const def = definePlugin({ name: 'rs-scan', reusable: true, apply() {} });
     const w = world({ plugins: { 'rs-scan:work': { k: 1 } } });
     const { app, store } = w;
     const discovery = w.discovery(memoryLoader([def]));
     await discovery.rescan();
-    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-scan:work')?.state).toBe('active');
     store.setPluginConfig('rs-scan:late', {});
     await discovery.rescan();
-    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-scan:late')?.state).toBe('active');
   });
 
@@ -287,7 +300,6 @@ describe('热扫描', () => {
         },
       }),
     );
-    await pluginsSettled(app);
     expect(scanned).toEqual(['late']);
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
   });
@@ -338,7 +350,6 @@ describe('热重载登记配置里的后缀实例', () => {
     store.setPluginConfig('rs-gone:x', {});
 
     await d.registerConfiguredInstances();
-    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-hot:a')?.state).toBe('active');
     expect(app.plugins.getPlugin('rs-hot:a')?.config).toEqual({ k: 1 });
     expect(app.plugins.getPlugin('rs-hot:off')?.state).toBe('disabled');
@@ -351,9 +362,47 @@ describe('热重载登记配置里的后缀实例', () => {
   it('配置里给没声明 reusable 的插件写了后缀段：这一段不登记并记 error，主实例照常', async () => {
     const { logger, errors } = recording();
     const { app, discovery } = world({ plugins: { 'zz-solo:2': {} } }, logger);
-    await discovery(memoryLoader([definePlugin({ name: 'zz-solo', apply() {} })])).loadAll();
+    await app.plugins.register(definePlugin({ name: 'zz-solo', apply() {} }));
+    await discovery(memoryLoader([])).registerConfiguredInstances();
     expect(app.plugins.getStatus().map(status => [status.instanceId, status.state])).toEqual([['zz-solo', 'active']]);
     expect(errors).toEqual(['插件 "zz-solo" 未声明 reusable，配置里的实例 "zz-solo:2" 不登记']);
+  });
+
+  it('新登记的后缀实例还在初始化时不返回，它落定之后才返回', async () => {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => {
+      enter = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { app, store, discovery } = world();
+    await app.plugins.register(
+      definePlugin({
+        name: 'rs-slow',
+        reusable: true,
+        uses: { lifecycle },
+        async apply({ lifecycle }) {
+          if (lifecycle.use.id !== 'rs-slow:a') return;
+          enter();
+          await gate;
+        },
+      }),
+    );
+    store.setPluginConfig('rs-slow:a', {});
+    let done = false;
+    const registering = discovery(memoryLoader([]))
+      .registerConfiguredInstances()
+      .finally(() => {
+        done = true;
+      });
+    await entered;
+    await macrotask();
+    expect(done).toBe(false);
+    release();
+    await registering;
+    expect(app.plugins.getPlugin('rs-slow:a')?.state).toBe('active');
   });
 
   it('主实例已卸载、后缀实例还在册：新出现的后缀段取在册实例的定义照常登记', async () => {
@@ -362,12 +411,10 @@ describe('热重载登记配置里的后缀实例', () => {
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-main:a', {});
     await d.registerConfiguredInstances();
-    await pluginsSettled(app);
     await app.plugins.unload('rs-main');
 
     store.setPluginConfig('rs-main:b', {});
     await d.registerConfiguredInstances();
-    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-main:b')?.state).toBe('active');
   });
 
@@ -379,7 +426,6 @@ describe('热重载登记配置里的后缀实例', () => {
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-ver:a', {});
     await d.registerConfiguredInstances();
-    await pluginsSettled(app);
     // 换代码走 unload + register：rs-ver:a 仍是旧定义；rs-ver:c 以旧定义登记在主实例之后，
     // 注册表里主实例前后都有旧定义，按先到或后到取都会拿到 v1
     await app.plugins.unload('rs-ver');
@@ -580,7 +626,6 @@ describe('插件名即包名', () => {
     const { loader, imports } = entries([['zz-host', 'mem', copy('pkg')]]);
     const discovery = w.discovery(loader);
     expect(await discovery.rescan()).toEqual([]);
-    await pluginsSettled(w.app);
     expect(imports.size).toBe(0);
     expect(w.app.plugins.getPlugin('zz-host:2')?.state).toBe('active');
     expect(ran).toEqual(['host', 'host']);
@@ -605,7 +650,6 @@ describe('插件名即包名', () => {
     await discovery.loadAll();
     w.store.setPluginConfig('zz-loaded:2', {});
     expect(await discovery.rescan()).toEqual([]);
-    await pluginsSettled(w.app);
     expect(version, '热扫描没有再导入').toBe(1);
     expect(w.app.plugins.getPlugin('zz-loaded:2')?.state).toBe('active');
     expect(ran).toEqual([1, 1]);

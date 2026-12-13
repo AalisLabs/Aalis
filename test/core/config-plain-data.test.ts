@@ -97,8 +97,11 @@ describe('读入：配置文档与密钥文件', () => {
         'A config must be a plain object',
       );
     }
-    const w = world({ plugins: { p: { model: 'x' } } });
-    expect(() => w.emit.config?.(new Map() as never)).toThrow('A config must be a plain object');
+    const w = world({ plugins: { p: { model: 'x' } } }, { k: 'v' });
+    for (const root of [new Map(), new Set(['a']), new Date(0)]) {
+      expect(() => w.emit.config?.(root as never)).toThrow('A config must be a plain object');
+      expect(() => w.emit.secrets?.(root as never)).toThrow('A config must be a plain object');
+    }
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'x' });
     expect(w.notified.file).toBe(0);
   });

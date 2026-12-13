@@ -276,8 +276,8 @@ export type LifecycleEvent =
  * 成环：一批激活被拿下的那一刻，在被拿下、还没开始关的激活里，沿「必需对方已发布的服务」互相够得着的两个。一次激活连同与它
  * 成环的各个是一组：组里彼此之间不讲「使用方先关完」，一起开始关的那个同步段里谁先谁后都行。
  * 同一次看到不止一个初始化失败的：它们各是一批，谁靠谁、谁在哪一批从外面分不出来。合起来查「不无故拿下」「拿下要带全」
- * 结果不变（逐批拿下站不住的，与一次去掉这几个再拿下站不住的，留下的是同一些）；这样看到的激活彼此之间不讲
- * 「使用方先关完」「一组一起等」。
+ * 结果不变（逐批拿下站不住的，与一次去掉这几个再拿下站不住的，留下的是同一些）；「使用方先关完」「一组一起等」只看开始关
+ * 的那一刻谁已被拿下、谁与谁成环，与它们各在哪一批无关，照常查。
  * 没收的一种：一次激活或一组开始关的那个同步段里（取消信号的监听里）才被拿下的使用方，规则不把它排在前面；事件里分不出
  * 同一个同步段里「被拿下」与「开始关」谁先，「使用方先关完」「一组一起等」会把它报成违反。调用方的场景不在那里发起管理动作。
  */
@@ -298,8 +298,8 @@ export function checkOrder(
     ended: boolean;
     /** 开始关时的微任务计数：它的条目从这一刻起不在；还没开始关的没有 */
     begun?: number;
-    /** 第几批被拿下的；还没被拿下的没有 */
-    batch?: number;
+    /** 已被拿下 */
+    down: boolean;
     /** 被拿下之后，从这个计数起没有要等的了 */
     free: number;
     /** 成环的另一方（见上面的说明） */
@@ -307,9 +307,6 @@ export function checkOrder(
   }
   const out: string[] = [];
   const alive: Alive[] = [];
-  let batches = 0;
-  /** 实际是几批合在一起看到的那些（见上面的说明） */
-  const mixed = new Set<number>();
   /** 记着失败、还没有人对它发起过管理动作的插件 */
   const erred = new Set<string>();
   /** 上一个事件是要拿下激活的管理动作时，它点到的插件 */
@@ -319,8 +316,6 @@ export function checkOrder(
   const published = (a: Alive): string[] => (a.pub && a.begun === undefined ? a.plugin.publishes : []);
   const needs = (x: Alive, y: Alive): boolean =>
     x !== y && x.plugin.requires.some(service => published(y).includes(service));
-  /** 同一次看到、其实分属几批的两个：彼此的先后不查 */
-  const apart = (a: Alive, b: Alive): boolean => a.batch === b.batch && mixed.has(a.batch!);
   const find = (at: number, id: string, match: (a: Alive) => boolean): Alive | undefined => {
     const found = alive.find(a => a.id === id && match(a));
     if (!found) out.push(`各只一次 ${at} 这个事件对不上 ${id} 活着的激活`);
@@ -328,12 +323,11 @@ export function checkOrder(
   };
   const takeDown = (members: Alive[], tick: number): void => {
     for (const a of members) {
-      a.batch = batches;
+      a.down = true;
       a.free = tick;
     }
-    batches++;
     // 被拿下、还没开始关的激活里互相够得着的，记成成环的一对
-    const waiting = alive.filter(a => a.batch !== undefined && a.begun === undefined);
+    const waiting = alive.filter(a => a.down && a.begun === undefined);
     const reach = new Map(waiting.map(from => [from, new Set<Alive>()]));
     for (const from of waiting) {
       const seen = reach.get(from)!;
@@ -356,7 +350,7 @@ export function checkOrder(
     }
     const by = target;
     target = undefined;
-    const hit = alive.find(a => a.id === by && a.batch === undefined);
+    const hit = alive.find(a => a.id === by && !a.down);
     if (hit && !(event.kind === 'down' && event.ids.includes(hit.id)))
       out.push(`拿下要带全 ${at} 管理动作点到的 ${hit.id} 在跑，却没有被当场拿下`);
 
@@ -366,12 +360,10 @@ export function checkOrder(
         out.push(`失败不自起 ${at} ${event.id} 记着失败、没有人对它发起过管理动作，却又开始初始化`);
       if (alive.some(a => a.id === event.id)) out.push(`至多一次 ${at} ${event.id} 开始新的激活时，它上一次激活还活着`);
       const plugin = defs.get(event.id)!;
-      const lacks = plugin.requires.filter(
-        service => !alive.some(a => a.batch === undefined && published(a).includes(service)),
-      );
+      const lacks = plugin.requires.filter(service => !alive.some(a => !a.down && published(a).includes(service)));
       if (lacks.length > 0)
         out.push(`起步有依赖 ${at} ${event.id} 开始初始化时，它必需的 ${lacks.join('、')} 没有在场的条目`);
-      alive.push({ id: event.id, plugin, pub: false, ended: false, free: 0, knot: new Set() });
+      alive.push({ id: event.id, plugin, pub: false, ended: false, down: false, free: 0, knot: new Set() });
     } else if (event.kind === 'publish') {
       const a = find(at, event.id, x => !x.pub);
       if (a) a.pub = true;
@@ -383,41 +375,34 @@ export function checkOrder(
       if (event.takes) target = event.id;
     } else if (event.kind === 'down') {
       for (const id of event.failed) {
-        find(at, id, x => x.batch === undefined);
+        find(at, id, x => !x.down);
         erred.add(id);
       }
-      const members = alive.filter(a => a.batch === undefined && [...event.ids, ...event.failed].includes(a.id));
+      const members = alive.filter(a => !a.down && [...event.ids, ...event.failed].includes(a.id));
       // 去掉点到的那一个与初始化失败的之后，没被拿下的里站得住的那些：这一批里的都不该在其中，这一批之外的都该在其中
-      const kept = alive.filter(a => a.batch === undefined && a.id !== by && !event.failed.includes(a.id));
+      const kept = alive.filter(a => !a.down && a.id !== by && !event.failed.includes(a.id));
       const stay = standing(kept, a => ({ requires: a.plugin.requires, publishes: published(a) }));
       for (const a of kept) {
         if (members.includes(a) && stay.has(a)) out.push(`不无故拿下 ${at} ${a.id} 站得住，却被拿下了`);
         if (!members.includes(a) && !stay.has(a)) out.push(`拿下要带全 ${at} ${a.id} 站不住，却没有一起被拿下`);
       }
-      if (event.failed.length > 1) mixed.add(batches);
       takeDown(members, event.tick);
     } else if (event.kind === 'stop') {
       stopping = true;
       takeDown(
-        alive.filter(a => a.batch === undefined),
+        alive.filter(a => !a.down),
         event.tick,
       );
     } else if (event.kind === 'closing') {
       const a = find(at, event.id, x => x.begun === undefined);
       if (!a) return;
-      if (a.batch === undefined) out.push(`拿下才关 ${at} ${a.id} 开始关时还没被拿下`);
+      if (!a.down) out.push(`拿下才关 ${at} ${a.id} 开始关时还没被拿下`);
       for (const other of alive)
-        if (other.batch !== undefined && needs(other, a) && !a.knot.has(other) && !apart(a, other))
+        if (other.down && needs(other, a) && !a.knot.has(other))
           out.push(`使用方先关完 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需 ${a.id} 发布的服务`);
       for (const member of a.knot) {
         for (const other of alive)
-          if (
-            other.batch !== undefined &&
-            other !== a &&
-            !a.knot.has(other) &&
-            needs(other, member) &&
-            !apart(member, other)
-          )
+          if (other.down && other !== a && !a.knot.has(other) && needs(other, member))
             out.push(
               `一组一起等 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需同组的 ${member.id} 发布的服务`,
             );

@@ -142,8 +142,8 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   // ----- activatePlugin 的接线 -----
   //
-  // 上面几条都手调 trackInitialization 模拟激活路径。这条经真实的 activatePlugin，让 plugin-activation.ts 里那行登记
-  // 有用例覆盖：否则删掉它整个 test/kernel 仍然全部通过，它随时会被当成死代码清掉。
+  // 上面几条都手调 trackInitialization 模拟激活路径。这条经真实的 activatePlugin，覆盖 plugin-activation.ts 里那行登记
+  // 在直调路径上的接线。
   //
   // 直接拿记录上的这次激活来关，不经 PluginManager：测的是更底层的直调路径，不借任何编排，直接关还在初始化的激活。
   it('经 activatePlugin 起的激活，apply 还没返回时被定下要关，关完时也等到了它的清理（规则 3、12）', async () => {

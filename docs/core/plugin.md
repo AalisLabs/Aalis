@@ -8,32 +8,22 @@
 
 插件是 `definePlugin` 的产物（`PluginDefinition`），由宿主的加载器以 default 导出接入（入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`）。形状与能力见 [插件定义与能力](context.md)。
 
-注册表里的一条实例（宿主经 `app.plugins.getPlugin` 读到的形状）是 `PluginEntry`：
-
-```typescript
-interface PluginEntry {
-  definition: PluginDefinition;
-  instanceId: string;          // 登记时给的；没给的是 definition.name
-  config: Record<string, unknown>;
-  state: PluginState;
-  failure?: unknown;           // 激活失败时抛出的原值（core 自己的失败带 code，见下文）
-}
-```
+注册表里的一条实例是 `PluginEntry`（`definition`、`instanceId`、`state`、`failure`，见 [核心类型](types.md#注册表条目)）。宿主经 `app.plugins.getPlugin` 读到的另带 `config`（已生效配置的一份拷贝），类型是 `PluginEntry & { config: Record<string, unknown> }`。`failure` 是激活失败时抛出的原值；抛出的是 `undefined`（含不带拒因的拒绝）时换成 `Error('undefined')`，`null` 等别的值原样留着。
 
 公开条目不含内部激活记录与依赖表；依赖信息只在 `getStatus()` 条目的 `uses` 里（包含 Core 基础服务）。`getStatus()` 条目同样带 `failure`。
 
-本页各方法按宿主的 `app.plugins` 写。插件经 `pluginsService` 拿到的管理面不经手配置：`register(definition, instanceId?, options?)`、`reload(instanceId, { definition? })`，`getPlugin` 的条目没有 `config`，这样登记的实例读到空配置。别的实例生效的配置向 `config` 服务的提供者按实例 id 读（`services.use.get(config)?.(instanceId)`，拿到的是拷贝）；要改配置，经 host-config 的 `applyPluginConfig`。
+本页各方法按宿主的 `app.plugins` 写。插件经 `pluginsService` 拿到的管理面不经手配置：`register(definition, instanceId?, options?)`、`reload(instanceId, { definition? })`，`getPlugin` 的条目没有 `config`。这样登记的实例读到 `App` 按这个 id 记着的配置：从没写过配置的 id 是空对象，同一个 id 卸载之后、`App` 清掉它那一份之前再登记的读到上一个实例的配置（见 [运行态与配置文档](config.md)）。别的实例生效的配置向 `config` 服务的提供者按实例 id 读（`services.use.get(config)?.(instanceId)`，拿到的是拷贝）；要改配置，经 host-config 的 `applyPluginConfig`。
 
-`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。core 抛出的失败里，下面两种是挂 `code` 与数据属性的普通 Error（`code` 的取值见包根类型 `CoreFailureCode`）：
+`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。内核抛出的失败里，下面两种是挂 `code` 与数据属性的普通 Error（`code` 的取值见包根类型 `KernelFailureCode`）：
 
 | code | 情形 | 数据 |
 |---|---|---|
-| `exclusive-conflict` | 服务为独占登记期间又登记同名提供者 | `service` |
+| `exclusive-conflict` | 服务为独占登记期间又登记同名提供者，或已有同名条目时以独占登记 | `service` |
 | `service-unavailable` | 业务句柄选不到提供者（`ServiceUnavailableError`） | `service`；钉住的那一家另给 `provider` |
 
 插件显示名 `displayName` 是展示值（字符串或文字对象），类型由 `@aalis/core` 声明：内核与 core 都不读、不校验，展示方从登记上的定义读（`getPlugin(id).definition.displayName`）。
 
-实例 id 的写法是宿主的约定，core 不解析，见 `@aalis/schema-config` 的 `parseInstanceId`。
+实例 id 的写法是宿主的约定，内核与 `App` 不解析，见 `@aalis/schema-config` 的 `parseInstanceId`。
 
 ## 插件状态
 
@@ -102,21 +92,21 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 **Promise** = 正常运行中其余都受理，含主体已在目标态的幂等情形；做完时兑现 true。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，兑现时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
 
-每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/core` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
+每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/kernel` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
 
 管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 
 受理后返回的 Promise 只等自己这一件：`register` / `enable` 等这条登记这一次激活的结局定下（激活成功；初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等（required 服务还没有没在关的提供者时留在 `pending`，上一次激活还没关完时仍显示 `deactivating`）；`unload` / `disable` 等它关完；`reload` 等它关完，再与 `register` 一样等它这一次激活。别的插件的初始化不等；一个管理动作拿下的激活还在关的期间，别的登记照常起。受理的动作不在调用方的栈上起激活：`register` / `enable` / `reload` 返回时，这一次的 `apply` 还没开始。
 
-`watch(fn)` 在插件状态可能变了时调用 `fn`，含义是「请重读 `getStatus()`」，至少调一次：一条登记被接受、一个管理动作改了登记的状态、服务变更、一次初始化落定、一次激活关完、正在关的插件在等的别的激活（`waitingFor`）少了一个之后都通知；停机开始之后不通知。回调里再做这些事（重载一个没停用的插件、其余改了登记状态的管理动作、发布或撤回服务条目）会再通知一次，每次通知都做就停不下来。通知到的时候，那一刻条件成立的登记都已在初始化中。规则同选择层的 `watch`：登记时不调；通知后的下一个微任务调，期间的多次合并成一次；已退订的、订阅方已被定下要关的不调；抛错与拒绝只记在订阅方名下。返回退订，随订阅方的激活撤回；宿主经 `app.plugins.watch` 登记的算在根激活名下。
+`watch(fn)` 在插件状态可能变了时调用 `fn`，含义是「请重读 `getStatus()`」，至少调一次：一条登记被接受、一个管理动作改了登记的状态、服务变更、一次初始化落定、一次激活关完、正在关的插件在等的别的激活（`waitingFor`）少了一个之后都通知；停机开始之后不通知。回调里再做这些事（`reload`，对停用着的实例也算；其余改了登记状态的管理动作；发布或撤回服务条目）会再通知一次，每次通知都做就停不下来：在回调里发起它们要自己设终止条件。通知到的时候，那一刻条件成立的登记都已在初始化中。规则同选择层的 `watch`：登记时不调；通知后的下一个微任务调，期间的多次合并成一次；已退订的、订阅方已被定下要关的不调；抛错与拒绝只记在订阅方名下。返回退订，随订阅方的激活撤回；宿主经 `app.plugins.watch` 登记的算在根激活名下。
 
 本激活关完要等的回调（`apply`、`onDispose`、跟随的清理、`registrar` 的撤回）不能等待要等本激活关完才做得完的 `reload` / `disable` / `unload`：对象是自身，或是本插件 required 的提供者（直接 required，或隔着别的插件）。提供者等 required 它的插件关完才开始关，而本激活关完要等这些回调返回，两边一直互等。例如在 `apply` 中 `await` 对 required 服务唯一提供者的 `reload`：这个动作要先关掉本插件，关闭要等 `apply` 落定。对别的插件的管理动作在 `onDispose` 里等也可能互等，所以 `onDispose` 里要发起管理动作就不要等它；`apply` 里等它要与本激活的 `signal` 赛跑（它何时断见 [插件定义与能力](context.md) 的 `signal`）。跟随（`follow`）的清理里同样不要等对被跟随的提供者的管理动作：它要等这个清理落定。`apply` 里也不能等待对自身的 `enable`：它等的正是这一次 `apply` 落定。
 
 ### `register(definition, config?, instanceId?, options?)`
 
-注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；里面有纯数据之外的值：`Date`、类实例、`NaN` 等，见[配置](config.md)；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
+注册并尝试激活。`config` 原样生效（`App` 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；里面有纯数据之外的值：`Date`、类实例、`NaN` 等，见[配置](config.md)；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
 
-定义在登记时取定：core 用到的字段（`name`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段与拷配置都在判停机与查重之前完成，其中的 getter 或 Proxy 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
+定义在登记时取定：内核用到的字段（`name`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段与拷配置都在判停机与查重之前完成，其中的 getter 或 Proxy 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
 
 ### `unload(instanceId)`
 

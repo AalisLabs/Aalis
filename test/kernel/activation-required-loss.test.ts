@@ -270,7 +270,7 @@ describe('初始化期间 required 依赖消失', () => {
     await pluginsSettled(app);
     expect(attempts).toBe(31);
     expect(consumer(app).state).toBe('active');
-    expect([consumer(app).failure, consumer(app).failure]).toEqual([undefined, undefined]);
+    expect(consumer(app).failure).toBeUndefined();
     expect(errors).toEqual([]);
     expect(debugs.filter(message => message.includes('等待依赖恢复'))).toHaveLength(30);
   });

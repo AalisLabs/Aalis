@@ -55,15 +55,18 @@ function badLineOf(source: string): number {
   return source.split('\n').findIndex(l => l.includes('// BAD')) + 1;
 }
 
+/** 正向样本只编译一次，三条用例共用 */
+let goodErrs: string[] | undefined;
+const good = (): string[] => (goodErrs ??= runTscProbe(GOOD));
+
 describe('provide 生产者类型约束', () => {
-  it('正向：describe + 匹配的 impl → 编译通过', () => {
-    const errs = runTscProbe(GOOD);
+  it('正向：defineService 的描述符 + 匹配的 impl → 编译通过', () => {
+    const errs = good();
     expect(errs, `合法 provide(desc, impl) 必须放行，实际：${errs.join('\n') || '（零错误）'}`).toEqual([]);
   });
 
   it('负向：impl 类型不合描述符的提供者类型 → 编译失败', () => {
-    const good = runTscProbe(GOOD);
-    expect(good, '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
+    expect(good(), '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
     const errs = runTscProbe(BAD_IMPL);
     const line = badLineOf(BAD_IMPL);
     const atBad = errs.filter(e => e.includes(`fixture.ts(${line},`));
@@ -72,8 +75,7 @@ describe('provide 生产者类型约束', () => {
   });
 
   it('负向：provide 传入服务名字符串 → 编译失败', () => {
-    const good = runTscProbe(GOOD);
-    expect(good, '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
+    expect(good(), '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
     const errs = runTscProbe(BAD_STRING);
     const line = badLineOf(BAD_STRING);
     const atBad = errs.filter(e => e.includes(`fixture.ts(${line},`));
