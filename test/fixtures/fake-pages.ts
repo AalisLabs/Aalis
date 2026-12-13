@@ -7,20 +7,22 @@ import type { AddressInfo } from 'node:net';
 // - 应答都是 `{ success, errors: [{ code, message }], messages, result }`；
 // - 项目端点与建部署认 API 令牌，资产端点只认上传凭据（JWT），拿错一律 401；
 // - 资产存储不核对键与内容；建部署的 manifest 引了存储里没有的键回 400；
-// - 新建的部署 latest_stage 是 queued，查过 queuedPolls 次之后变成 deploy 阶段的 success（或 failure）；
+// - 新建的部署 latest_stage 是 queued，查过 queuedPolls 次之后变成 deploy 阶段的 success（或 failure、canceled、skipped）；
 // - 列部署的 per_page 超过 25 回 400（8000024）：实测 100 被拒、25 通过；
 // - 分支别名只挂在这个分支最新一次成功的部署上，同一分支上更早的部署 aliases 是 null。
 // ════════════════════════════════════════════════════════════
+
+type Outcome = 'success' | 'failure' | 'canceled' | 'skipped';
 
 export interface FakeDeployment {
   id: string;
   branch: string;
   manifest: Record<string, string>;
   polls: number;
-  outcome: 'success' | 'failure';
+  /** 查过 queuedPolls 次之后 deploy 阶段的结局 */
+  outcome: Outcome;
   /** 不设时按分支别名的规则给 */
   aliases?: string[];
-  commitMessage?: string;
   modifiedOn?: string;
   createdOn?: string;
 }
@@ -34,12 +36,12 @@ export interface FakePages {
   readonly project: { production_branch: string; subdomain: string };
   readonly assets: Map<string, { bytes: Buffer; contentType: string }>;
   readonly deployments: FakeDeployment[];
-  /** 收到的请求：方法、路径与 Authorization 头 */
-  readonly requests: Array<{ method: string; path: string; authorization?: string }>;
+  /** 收到的请求：方法与路径 */
+  readonly requests: Array<{ method: string; path: string }>;
   /** 新建的部署要查几次才有结局；缺省 0（建好就有） */
   queuedPolls: number;
   /** 下一次建的部署的结局 */
-  nextOutcome: 'success' | 'failure';
+  nextOutcome: Outcome;
   /** 列部署每页最多给几条，再受请求的 per_page 限制；缺省 25 */
   pageSize: number;
   listLimit?: number;
@@ -91,7 +93,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
       aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${fake.project.subdomain}`] : null),
       modified_on: d.modifiedOn ?? new Date().toISOString(),
       created_on: d.createdOn ?? d.modifiedOn ?? new Date().toISOString(),
-      deployment_trigger: { metadata: { branch: d.branch, commit_message: d.commitMessage } },
+      deployment_trigger: { metadata: { branch: d.branch } },
       latest_stage: done(d) ? { name: 'deploy', status: d.outcome } : { name: 'queued', status: 'active' },
     };
   };
@@ -99,7 +101,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
   async function handle(req: IncomingMessage, res: ServerResponse, body: Buffer): Promise<void> {
     const path = req.url ?? '';
     const auth = req.headers.authorization?.replace(/^Bearer /, '');
-    fake.requests.push({ method: req.method ?? '', path, authorization: req.headers.authorization });
+    fake.requests.push({ method: req.method ?? '', path });
     const stalled = stalls.findIndex(fragment => path.includes(fragment));
     if (stalled >= 0) {
       stalls.splice(stalled, 1);
@@ -190,7 +192,6 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
         manifest,
         polls: 0,
         outcome: fake.nextOutcome,
-        commitMessage: String(form.get('commit_message') ?? ''),
         modifiedOn: new Date(Date.now() + fake.deployments.length).toISOString(),
         createdOn: new Date(Date.now() + fake.deployments.length).toISOString(),
       };

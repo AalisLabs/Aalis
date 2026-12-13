@@ -203,6 +203,7 @@ describe('作品的主人', () => {
     site();
     expect(await publish()).toMatchObject({ files: 4 });
     const old = h.fake.deployments[0];
+    h.fake.fail(`/deployments/${old.id}?force=true`, 503, 'temporary delete failure');
     expect(await update()).toMatchObject({ files: 4 });
     const { version } = await h.call('site_get', { name: 'my-game' });
     h.fake.fail(`/deployments/${old.id}?force=true`, 503, 'temporary delete failure');

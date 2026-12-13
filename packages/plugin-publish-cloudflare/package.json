@@ -50,6 +50,8 @@
       ],
       "required": [
         "config",
+        "lifecycle",
+        "logger",
         "network",
         "provide"
       ],
