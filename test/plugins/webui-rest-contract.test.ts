@@ -579,12 +579,12 @@ describe('管理面 REST 的回应与契约', () => {
     await fail('PUT /api/config', '/api/config', { zz: 1 });
     await fail('POST /api/layout', '/api/layout', { op: 'nope' });
     await fail('POST /api/pages/:instance/:pageKey/actions/:action', `/api/pages/${PROBE}/board/actions/zz`, {});
-    // 请求体不是 JSON：解析在认证之前，没登录也走到这里
+    // 请求体不是 JSON：解析在认证之后，登录了才走到这里
     await record(
       'POST /api/layout',
       await fetch(`${base}/api/layout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { Cookie: webuiCookie(port, TOKEN), 'Content-Type': 'application/json' },
         body: '{bad',
       }),
     );

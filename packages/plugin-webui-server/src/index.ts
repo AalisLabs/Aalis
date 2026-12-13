@@ -299,8 +299,16 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 等它们落定。停机、停用或重载返回之后本实例不再往数据目录里写，接手的实例写下的 access.txt、token 文件与运行文件也不会被
   // 旧实例晚到的一次盖掉
   let accessWrite: Promise<void> | undefined;
-  /** 换口令一次一个：上一次换完（成没成）才开始下一次，存进 token 文件、认证换认、改写 access.txt 与运行文件不交错 */
+  /**
+   * 口令变更一次一个：换新与改成固定排进同一条队，上一次做完、回执写好（成没成）才开始下一次。存进 token 文件、改配置、认证换认、
+   * 改写 access.txt 与运行文件不交错，回执写的是这一次做完时的口令与模式
+   */
   let tokenChange: Promise<unknown> = Promise.resolve();
+  function queueTokenChange(change: () => Promise<void>): Promise<void> {
+    const queued = tokenChange.then(change);
+    tokenChange = queued.catch(() => {});
+    return queued;
+  }
   lifecycle.use.onDispose(async () => {
     await Promise.all([accessWrite, tokenChange]);
   }, '等访问凭据落盘');
@@ -399,8 +407,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
   // 插件前端的文件：注册在认证之前，凭页面登记时的 token 取，不看 cookie
   registerFrameRoutes(expressApp, token => pages.frameDir(token));
-  expressApp.use(express.json({ limit: '10mb' }));
   auth.install(expressApp);
+  // 请求体解析在认证之后：没登录的请求不读、不解析请求体。之后登记的路由都经过它
+  expressApp.use(express.json({ limit: '10mb' }));
   /** 开始监听之后的服务端，关闭时关掉；监听失败时没有 */
   let listened: Server | undefined;
   // 一个 WebSocketServer 接全部端点，连接按路径分给各自的处理，认证对各端点一样。升级请求经网络服务的监听交来（见文末开始
@@ -433,41 +442,44 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // ---- 看与换口令（要登录；持有口令就是 owner）----
   // 换新：ephemeral 与 persist 模式当场换成新的随机口令，persist 的先存进 token 文件（存不进去就不换）；fixed 模式的口令在配置里，
   // 不换，回 409。改成固定：写进本实例的配置，宿主按新配置重载本插件，新的一次激活用它；宿主受理了就回执、不等重载做完，本实例
-  // 关掉之前也换成新口令与固定模式。换了之后旧口令立即失效：认证只认新的，开着的连接全部断开，页面重连时查到没登录、回到登录页。
-  // 回执带上新口令的登录 cookie：发起换口令的页面不用再登录
+  // 关掉之前也换成新口令与固定模式。两种排进同一条队，一个做完再做下一个。换了之后旧口令立即失效：认证只认新的，开着的连接全部
+  // 断开，页面重连时查到没登录、回到登录页。回执带上新口令的登录 cookie：发起换口令的页面不用再登录
   /** access.txt 与运行文件里写的地址：开始监听之后才有 */
   let listenUrl: string | undefined;
   route(expressApp, 'GET /api/auth/token', (_req, res) => {
     res.json({ token: authToken, mode: tokenMode });
   });
   route(expressApp, 'POST /api/auth/token/regenerate', async (_req, res) => {
-    if (tokenMode === 'fixed') {
-      res.status(409).json({ error: t('tokenPinned') });
-      return;
-    }
     const next = randomToken();
-    const change = tokenChange.then(async () => {
-      if (tokenMode === 'persist') await storage.writeFile(tokenFileUri, next, { secret: true });
+    await queueTokenChange(async () => {
+      // 排到了才看模式：排在前面的改成固定做完之后已是 fixed
+      if (tokenMode === 'fixed') {
+        res.status(409).json({ error: t('tokenPinned') });
+        return;
+      }
+      if (tokenMode === 'persist') {
+        try {
+          await storage.writeFile(tokenFileUri, next, { secret: true });
+        } catch (err) {
+          res.status(500).json({ error: t('tokenNotSaved', { error: textOf(err) }) });
+          return;
+        }
+      }
       authToken = next;
       auth.setToken(next);
       for (const ws of wss.clients) ws.close(1008, '登录口令换了');
-      if (listenUrl === undefined) return;
-      // 开始监听时写的两个文件是旧口令：等它们写完再写，免得晚到的盖掉新的。换口令一次一个，此外没有别的在写
-      await Promise.all([accessWrite, runFileWrite]);
-      await writeAccessFile(listenUrl);
-      if (runFile === undefined) return;
-      runFileWrite = writeRunFile(runFile, listenUrl);
-      await runFileWrite;
+      if (listenUrl !== undefined) {
+        // 开始监听时写的两个文件是旧口令：等它们写完再写，免得晚到的盖掉新的。口令变更一次一个，此外没有别的在写
+        await Promise.all([accessWrite, runFileWrite]);
+        await writeAccessFile(listenUrl);
+        if (runFile !== undefined) {
+          runFileWrite = writeRunFile(runFile, listenUrl);
+          await runFileWrite;
+        }
+      }
+      auth.grant(res);
+      res.json({ token: next, mode: tokenMode });
     });
-    tokenChange = change.catch(() => {});
-    try {
-      await change;
-    } catch (err) {
-      res.status(500).json({ error: t('tokenNotSaved', { error: textOf(err) }) });
-      return;
-    }
-    auth.grant(res);
-    res.json({ token: next, mode: tokenMode });
   });
   route(expressApp, 'POST /api/auth/token/fixed', async (req, res) => {
     const next = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
@@ -481,24 +493,26 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     const doc = caps.hostConfig.use;
     const self = lifecycle.use.id;
-    const result = await doc.applyPluginConfig(self, {
-      ...doc.getPluginConfig(self),
-      tokenMode: 'fixed',
-      fixedToken: next,
+    await queueTokenChange(async () => {
+      const result = await doc.applyPluginConfig(self, {
+        ...doc.getPluginConfig(self),
+        tokenMode: 'fixed',
+        fixedToken: next,
+      });
+      if (result.status === 'refused') {
+        res.status(409).json({ error: t('refused', { instance: self, action: 'config' }) });
+        return;
+      }
+      authToken = next;
+      tokenMode = 'fixed';
+      auth.setToken(next);
+      auth.grant(res);
+      if (result.saveError !== undefined) {
+        reportSaveFailure(res, result.saveError, 'reload');
+        return;
+      }
+      res.json({ token: next, mode: 'fixed' });
     });
-    if (result.status === 'refused') {
-      res.status(409).json({ error: t('refused', { instance: self, action: 'config' }) });
-      return;
-    }
-    authToken = next;
-    tokenMode = 'fixed';
-    auth.setToken(next);
-    auth.grant(res);
-    if (result.saveError !== undefined) {
-      reportSaveFailure(res, result.saveError, 'reload');
-      return;
-    }
-    res.json({ token: next, mode: 'fixed' });
   });
 
   // 前端静态文件托管：前端包不是插件（无 apply，纯静态资源），托管权在本插件——

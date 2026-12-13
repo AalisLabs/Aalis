@@ -106,8 +106,8 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 
 ### 登录方式
 
-1. **一键登录 URL**：浏览器打开 `http://host:port/?token=<TOKEN>` → 服务端校验后 `Set-Cookie` 并 302 到同一路径，只去掉 `token`，其余查询串（如日志的筛选）照留。
-2. **手动登录**：访问 `http://host:port/`，在登录页粘贴 token → POST `/api/auth/login` `{ token }`。登录页写明 token 在哪：数据目录的 `state/webui/access.txt`（启动日志「访问凭据已写入」那行给出完整路径；日志本身不打印 token），用固定 Token 时值在数据目录的 `secrets.yaml` 里（`fixed` 模式的配置项 `fixedToken` 是密钥字段，启动后值移进 `secrets.yaml`，配置文件里是引用）。登录页不带内联脚本，脚本由不需登录的 `GET /api/auth/login.js` 给出（见下文「文档级 CSP」）。登录页的颜色取默认主题（偏中性深色与浅色，`@aalis/api-webui` 的 `DEFAULT_THEMES`）的令牌，深浅跟随系统，与前端同一套写法：不用卡片、不加阴影，圆角用小档。
+1. **一键登录 URL**：浏览器打开 `http://host:port/?token=<TOKEN>` → 服务端校验后 `Set-Cookie` 并 302 到同一路径，只去掉 `token`，其余查询串（如日志的筛选）照留。已登录（带着有效 cookie）时不校验 URL 里的 `token`，同样 302 去掉它。
+2. **手动登录**：访问 `http://host:port/`，在登录页粘贴 token → POST `/api/auth/login` `{ token }`，请求体至多 16 KB（登录之后每个请求都在 Cookie 头里带着 token，Node 的 HTTP 服务默认请求头合计不过 16 KB），超过的回 413。登录页写明 token 在哪：数据目录的 `state/webui/access.txt`（启动日志「访问凭据已写入」那行给出完整路径；日志本身不打印 token），用固定 Token 时值在数据目录的 `secrets.yaml` 里（`fixed` 模式的配置项 `fixedToken` 是密钥字段，启动后值移进 `secrets.yaml`，配置文件里是引用）。登录页不带内联脚本，脚本由不需登录的 `GET /api/auth/login.js` 给出（见下文「文档级 CSP」）。登录页的颜色取默认主题（偏中性深色与浅色，`@aalis/api-webui` 的 `DEFAULT_THEMES`）的令牌，深浅跟随系统，与前端同一套写法：不用卡片、不加阴影，圆角用小档。
 3. **登出**：POST `/api/auth/logout` 清除 cookie。
 
 ### 看口令、换新与改成固定
@@ -115,8 +115,9 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 已登录的页面可以看口令、换新或改成固定口令（前端在设置「系统」的「登录口令」），路由见下文「REST API」。口令泄露时换新。
 
 - **看**：`GET /api/auth/token` 回此刻的口令与实际的口令模式，配置是 `fixed` 而 `fixedToken` 为空的报 `persist`。
-- **换新**：`ephemeral` 与 `persist` 模式当场换成新的随机口令（24 字节）；`persist` 的先存进 `data:/webui/token`，存不进去回 500，口令不变。`fixed` 模式的口令在配置里，回 409，要换就再改一个固定口令。换新一次一个：上一次换完（成没成）才开始下一次。
+- **换新**：`ephemeral` 与 `persist` 模式当场换成新的随机口令（24 字节）；`persist` 的先存进 `data:/webui/token`，存不进去回 500，口令不变。`fixed` 模式的口令在配置里，回 409，要换就再改一个固定口令。
 - **改成固定**：请求体 `{ token }`，去掉两头的空白后至少 32 个字符，不够回 400。写进本实例的配置（`tokenMode` 为 `fixed`、`fixedToken` 为它，别的配置项照旧），经 `host-config` 的 `applyPluginConfig` 按新配置重载本插件；`fixedToken` 是密钥字段，值存进 `secrets.yaml`。宿主受理了就回执，不等重载做完；回执之前本实例换成新口令与 `fixed` 模式，它关掉之前新口令同样能用。宿主不提供 `host-config` 时回 503；被拒与落盘失败的回法与改插件配置相同（见下文「REST API」末段）。
+- **一次一个**：换新与改成固定排进同一条队，上一次做完、回执写好（成没成）才开始下一次。排在改成固定之后的换新，轮到时已是 `fixed` 模式，回 409。
 - **换了之后**：旧口令立即失效，cookie 与 `?token=` 都只认新的。开着的 WebSocket 连接全部断开（换新以 1008 `登录口令换了` 关闭，改成固定随重载以 1001 关闭），页面重连时握手回 401，查到没登录就回到登录页。换新时 `access.txt` 与运行文件改写成新口令，改成固定时由重载后的这一次激活重写。两种的回执都带上新口令的登录 cookie，发起的那个页面不用再登录。
 - 停用、重载或停机时，等在换的这一次落定再关，接手的实例写下的 token 文件、`access.txt` 与运行文件不会被它晚到的一次盖掉。
 
@@ -125,7 +126,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 `?token=` 与 POST `/api/auth/login` 按来源地址（TCP 连接的对端地址）记失败次数：从这个地址第一次失败算起的 10 分钟内失败满 10 次，到这 10 分钟结束前它的这两种登录一律回 429，带 `Retry-After`（秒），正确的 token 也不收；窗口结束后自动解除，计数从零重来。登录成功时这个地址的计数清零。
 
 - **别的网页发起的登录不比对、不计数。** 带 `Origin` 而与本服务不同源的 POST `/api/auth/login` 在入站时就回 403（与所有改状态的请求一样，见下文「改状态的请求校验来源」），不带 `Origin` 的（脚本、命令行）照常比对。`Sec-Fetch-Site` 为 `cross-site` 或 `same-site` 的 `?token=`，即别的网页里的链接或图片，不认 URL 里的 token，按没带 token 处理：已登录的照常放行，没登录的回登录页。粘贴链接、书签与启动时自动打开的一键登录链接是 `none`，照常登录。这样同一台机器其他端口上的网页，或 owner 打开的任意网页，都无法借她的浏览器替她把来源地址锁住。DNS 重绑定的网页发来的登录在「主机名核对」一关就回 421，同样不比对、不计数。
-- **带 cookie 的请求不计数，也不受锁定。** 已登录的页面照常使用。按 cookie 逐个猜 token 不现实：自动生成的 token 是 24 字节随机数，`fixedToken` 至少 32 个字符。反过来，对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。所以防猜靠 token 的长度，限速只是登录入口的又一道关。
+- **带有效 cookie 的请求不计数，也不受锁定。** 已登录的页面照常使用；带着有效 cookie 打开一键登录链接（书签、地址栏历史里留着的）时，URL 里的 `token` 不比对，只从地址里去掉。按 cookie 逐个猜 token 不现实：自动生成的 token 是 24 字节随机数，`fixedToken` 至少 32 个字符。反过来，对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。所以防猜靠 token 的长度，限速只是登录入口的又一道关。
 - **本机回环地址同样计数。** 经同一台机器上的反向代理来的请求，对端地址都是回环地址，豁免回环就等于不限速。owner 在本机输错满额，等到窗口结束即可，不会被一直锁住。
 - **经反向代理时所有访问者共用代理的地址。** 本插件不读 `X-Forwarded-For`：没有反向代理时这个头由访问者任意填写，按它计数等于让人自报地址。代价是一个人连续输错，会让经同一代理登录的其他人也等到窗口结束。
 - **失败计数最多记 10000 个地址。** 满了再记新地址时丢掉最早的那条，内存不随来源地址的数量增长。
@@ -182,7 +183,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 ## REST API
 
-除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`（入站核对回的 421、403 除外，那两种是纯文本）；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
+除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401，不读请求体；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`（入站核对回的 421、403 除外，那两种是纯文本）；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
 
 每条路由的请求与返回的类型见 [api-webui](../api/api-webui.md) 的「管理面 REST」。本插件的路由一律经 `route()`（`src/route.ts`）按那张路由表登记，回 JSON 的处理函数只能回表里的回应或失败，编译期就核；都经 `route()` 登记由 `test/architecture/webui-routes.test.ts` 守住；`test/plugins/webui-rest-contract.test.ts` 启动时记下 express 上实际登记的路由与表逐条对上，并核各路由实际的回应与类型对得上。下表写各路由的行为。
 

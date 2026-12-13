@@ -358,6 +358,50 @@ describe('登录失败限速', () => {
     expect(pasted.res.redirectTo).toBe('/');
   });
 
+  describe('带着有效 cookie 打开的 ?token=（书签、地址栏历史里的一键登录链接）', () => {
+    const cookie = `${COOKIE_NAME}=${TOKEN}`;
+
+    it('URL 里的 token 不对也不回登录页：按已登录处理，302 到同一路径，只去掉 token，其余查询串照留', async () => {
+      const auth = makeAuth();
+      const r = await run(
+        auth,
+        makeReq({ path: '/health/logs', query: { level: 'error', token: 'old-token-from-bookmark' }, cookie }),
+      );
+      expect(r.res.statusCode).not.toBe(401);
+      expect(r.res.redirectTo).toBe('/health/logs?level=error');
+    });
+
+    it('不计失败：连着 10 次带不对的 token，之后不带 cookie 的正确登录照常成功', async () => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const auth = makeAuth();
+      for (let i = 0; i < 10; i++) await run(auth, makeReq({ path: '/', query: { token: 'stale' }, cookie }));
+      expect((await login(auth, TOKEN)).res.statusCode).toBe(200);
+    });
+
+    it('不受锁定：同一来源地址被别人连错 10 次锁住时照常进得去', async () => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const auth = makeAuth();
+      for (let i = 0; i < 10; i++) await login(auth, 'guess');
+      expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
+      const r = await run(auth, makeReq({ path: '/', query: { token: TOKEN }, cookie }));
+      expect(r.res.statusCode).not.toBe(429);
+      expect(r.res.redirectTo).toBe('/');
+    });
+
+    it('cookie 认的不是当前 token（口令换过）的照旧比对：对的登录、设上新 cookie，不对的回登录页并计数', async () => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const auth = makeAuth();
+      const stale = `${COOKIE_NAME}=old-token`;
+      const ok = await run(auth, makeReq({ path: '/', query: { token: TOKEN }, cookie: stale }));
+      expect([ok.res.redirectTo, extractCookie(ok.res, COOKIE_NAME)]).toEqual(['/', cookie]);
+      for (let i = 0; i < 10; i++) {
+        const wrong = await run(auth, makeReq({ path: '/', query: { token: 'stale' }, cookie: stale }));
+        expect(wrong.res.statusCode).toBe(401);
+      }
+      expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
+    });
+  });
+
   it('计数表有上限：失败过的地址到了上限，再记新地址时丢掉最早的那条，表不随地址数无限增长', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
     const auth = makeAuth();

@@ -5,11 +5,17 @@ import type { HostPaths } from '@aalis/api-host-paths';
 import type { ProcessService } from '@aalis/api-process';
 import { BUILTIN_THEMES, type BuiltinThemeId, DEFAULT_THEMES, type ErrorResponse } from '@aalis/api-webui';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
-import type express from 'express';
+import express from 'express';
 import { escapeHtml, pageLanguageOf, textsBlock } from './html.js';
 import type { Localizer } from './localize.js';
 import { route } from './route.js';
 import { t } from './texts.js';
+
+/**
+ * 登录接口的请求体上限。请求体只有 `{ token }`；登录之后每个请求都在 Cookie 头里带着口令，Node 的 HTTP 服务默认请求头合计
+ * 不过 16 KB，比这长的口令登录了也用不了
+ */
+const LOGIN_BODY_LIMIT = '16kb';
 
 /** 同一来源地址在一个窗口内登录失败满这么多次，到窗口结束前它的登录一律回 429（正确的 token 也不收） */
 const LOGIN_MAX_FAILURES = 10;
@@ -139,8 +145,8 @@ export function ownerIdentity(): UserIdentity {
 
 export interface AuthSystem {
   /**
-   * 挂上认证，要在 JSON 解析之后、其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余未登录的请求
-   * 一律拦下（API 回 401，GET 页面回登录页）
+   * 挂上认证，要在通用的请求体解析与其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余未登录的请求
+   * 一律拦下（API 回 401，GET 页面回登录页），不读请求体
    */
   install(expressApp: express.Express): void;
   /**
@@ -164,9 +170,9 @@ export interface AuthSystem {
  * - 请求的主机名与来源已由网络服务在入站时核对（见 @aalis/api-network 的 serve）：DNS 重绑定的网页与跨源的改状态请求到不了
  *   这里，不进登录的比对与计数，带着 cookie 也不放行
  * - `?token=` 与登录接口按来源地址限速：失败计数见 LOGIN_MAX_FAILURES、LOGIN_FAILURE_WINDOW_MS，成功清零。
- *   别的站点打开的 `?token=` 不比对也不计数，免得别人借 owner 的浏览器替 owner 把地址锁住。带 cookie 的请求不计数：各种模式的
- *   token 都够长（随机生成的 24 字节，固定的至少 32 个字符），按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址
- *   （同一个反向代理）的已登录页面会被别人一起锁住
+ *   别的站点打开的 `?token=` 不比对也不计数，免得别人借 owner 的浏览器替 owner 把地址锁住。带 cookie 的请求不计数，带着有效
+ *   cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32 个字符），
+ *   按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住
  * - 身份恒为 `webui:console`（owner 级，单人模式语义）
  * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名
  * - cookie 名按应用名与端口（`<应用名>_webui_token_<端口>`）：cookie 不分端口，同一台机器上的实例只要应用名或端口不同，
@@ -243,17 +249,26 @@ export function createAuthSystem(
 
   const addressOf = (req: express.Request) => req.socket.remoteAddress ?? '';
 
+  /** 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留 */
+  function redirectWithoutToken(req: express.Request, res: express.Response): void {
+    const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
+    rest.delete('token');
+    const search = rest.toString();
+    res.redirect(302, search ? `${req.path}?${search}` : req.path);
+  }
+
   function install(expressApp: express.Express): void {
     // 登录页的脚本不需登录
     route(expressApp, 'GET /api/auth/login.js', (_req, res) => {
       res.type('application/javascript').send(LOGIN_SCRIPT);
     });
 
-    // ?token= 命中 → 设置 cookie → 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留。别的站点打开的不认 token，
-    // 按没带 token 往下走
+    // ?token= 命中 → 设置 cookie → 去掉地址里的 token。别的站点打开的不认 token，按没带 token 往下走。带着有效 cookie 的
+    // （书签、地址栏历史里的一键登录链接）按已登录处理：URL 里的 token 不比对、不计失败、不看锁定，只从地址里去掉
     expressApp.use((req, res, next) => {
       const qToken = typeof req.query?.token === 'string' ? req.query.token : undefined;
       if (req.method !== 'GET' || !qToken || navigatedFromOtherSite(req)) return next();
+      if (tokenAuthed(req)) return redirectWithoutToken(req, res);
       const address = addressOf(req);
       const waitMs = lockedFor(address);
       if (waitMs > 0) {
@@ -264,10 +279,7 @@ export function createAuthSystem(
       if (tokenEquals(qToken, token)) {
         failures.delete(address);
         grant(res);
-        const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
-        rest.delete('token');
-        const search = rest.toString();
-        res.redirect(302, search ? `${req.path}?${search}` : req.path);
+        redirectWithoutToken(req, res);
         return;
       }
       recordFailure(address);
@@ -277,8 +289,8 @@ export function createAuthSystem(
         .send(loginPage(t('urlTokenWrong')));
     });
 
-    // 登录：{ token }。跨源的已由网络服务拒掉，不计数
-    route(expressApp, 'POST /api/auth/login', (req, res) => {
+    // 登录：{ token }。跨源的已由网络服务拒掉，不计数。不登录也要读请求体的只有这一条，它自带上限小的解析
+    route(expressApp, 'POST /api/auth/login', express.json({ limit: LOGIN_BODY_LIMIT }), (req, res) => {
       const address = addressOf(req);
       const waitMs = lockedFor(address);
       if (waitMs > 0) {
