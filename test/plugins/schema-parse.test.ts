@@ -286,13 +286,19 @@ describe('parseConfig 外来类型（如 llm-ref）', () => {
     required: { type: 'llm-ref', label: '模型', required: true },
   } as unknown as ConfigSchema;
 
-  it("除 '' 外原样透传、不校验，结果是拷贝", () => {
+  it("除 '' 外内容不变、不校验，结果是拷贝", () => {
     const ref = { provider: 'openai:main', model: 'gpt' };
     const raw = { ref, withDefault: 42, required: ['legacy'] };
     const { config, warns } = parse(schema, raw);
     expect(config).toEqual({ ref, withDefault: 42, required: ['legacy'] });
     expect(config.ref).not.toBe(ref);
     expect(warns).toEqual([]);
+  });
+
+  it('取值里有配置值域之外的值：抛普通的 Error，点名位置与种类', () => {
+    const err = thrown(() => parse(schema, { ref: { provider: 'p', model: Number.POSITIVE_INFINITY }, required: 1 }));
+    expect(err.name).toBe('Error');
+    expect(err.message).toBe('The config value at "model" is not plain data: Infinity');
   });
 
   it("'' 一律视为缺失（WebUI 给未选的 llm-ref 存 ''）：有 default 用 default，没有就省略，required 抛错", () => {

@@ -176,14 +176,40 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(levels).toContain('debug');
   });
 
-  it('stopTimeoutSeconds 写成 .inf：停机时的告警照原样显示收到的值，不显示成 null；停完 exit 0', async () => {
+  it('stopTimeoutSeconds 写成不是数字的值：停机时现读、告警并按默认值停完，exit 0', async () => {
     const dir = project();
-    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: .inf\nplugins: {}\n');
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: soon\nplugins: {}\n');
     const r = await run(dir, []);
     expect(r.code).toBe(0);
-    expect(r.stderr).toContain(
-      '配置项 stopTimeoutSeconds 的值 Infinity 不可用：期望有限数值，得到 Infinity，按默认值处理',
-    );
+    expect(r.stderr).toContain('配置项 stopTimeoutSeconds 的值 "soon" 不可用：期望有限数值，得到 string，按默认值处理');
+  });
+
+  // 配置只收纯数据：YAML 能写出的别的值（.inf、带 !! 标签的值）读入就拒，不等到写回文件时被写成别的东西
+  it.each([
+    [
+      '核心键写成 .inf',
+      'aalis.config.yaml',
+      'logLevel: info\nstopTimeoutSeconds: .inf\nplugins: {}\n',
+      'stopTimeoutSeconds',
+      'Infinity',
+    ],
+    [
+      '插件配置里带 !!timestamp 标签的值',
+      'aalis.config.yaml',
+      'logLevel: info\nplugins:\n  e2e-probe:\n    since: !!timestamp 2020-01-01\n',
+      'plugins.e2e-probe.since',
+      'Date',
+    ],
+    ['密钥文件里带 !!set 标签的值', 'secrets.yaml', 'e2e-probe.token: !!set { a, b }\n', 'e2e-probe.token', 'Set'],
+  ])('%s：一行报错点名位置与种类后 exit 1，不带调用栈，不起插件，文件不改', async (_label, file, text, at, kind) => {
+    const dir = project();
+    writeFileSync(join(dir, file), text);
+    const r = await run(dir, []);
+    expect(r.code, r.stderr).toBe(1);
+    expect(r.stderr).toContain(`[aalis] The config value at "${at}" is not plain data: ${kind}\n`);
+    expect(r.stderr).not.toMatch(/^\s+at /m);
+    expect(readFileSync(join(dir, file), 'utf8')).toBe(text);
+    expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
   });
 
   it.each([

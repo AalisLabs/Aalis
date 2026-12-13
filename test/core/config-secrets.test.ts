@@ -349,21 +349,6 @@ describe('applyPluginConfig', () => {
     expect(p.seen).toHaveLength(1);
   });
 
-  it('配置里有 NaN（YAML 的 .nan）：原样提交与运行态比较算相同，不重建插件', async () => {
-    const w = world({ plugins: { n: { ratio: Number.NaN } } });
-    let applied = 0;
-    const n = definePlugin({
-      name: 'n',
-      apply() {
-        applied++;
-      },
-    });
-    await registerFromDoc(w.app, w.store, n);
-    const result = await w.host().applyPluginConfig('n', { ratio: Number.NaN });
-    expect(result).toMatchObject({ reloaded: false });
-    expect(applied).toBe(1);
-  });
-
   it('本次提交新引入的悬空引用拒收（运行态与文档都不动）；提交前就悬空、原样带回的放行', async () => {
     const w = world({ plugins: { p: { conns: [{ url: 'a', token: { $secret: 'was-dangling' } }] } } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
@@ -489,6 +474,15 @@ describe('孤儿键', () => {
   it('手改配置文件去掉引用（经 watch 整份替换）不触发删除', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'v' });
     w.store.watch(() => {});
+    w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
+    await w.host().save();
+    expect(w.savedSecrets).toEqual([]);
+  });
+
+  it('被拒的 setPluginConfig 不算换掉过这些键：之后手改配置文件去掉引用，同样不触发删除', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'v' });
+    w.store.watch(() => {});
+    expect(() => w.host().setPluginConfig('p', { ratio: Number.NaN })).toThrow('not plain data');
     w.emit.config?.({ logLevel: 'error', plugins: { p: {} } });
     await w.host().save();
     expect(w.savedSecrets).toEqual([]);
@@ -701,7 +695,7 @@ describe('登记、同步与热重载', () => {
     expect(seen).toEqual([{ uri: 'db://default-PLACEHOLDER' }]);
   });
 
-  it('同步时抛错的实例不记「已移进 secrets.yaml」、明文照旧留在文档里；同一定义里已写进文档的实例照记', async () => {
+  it('默认值不是纯数据的定义：同步时抛错、不加载，它各实例的配置段原样留着，不记「已移进 secrets.yaml」；别的定义照常', async () => {
     const w = world({
       plugins: {
         p: { apiKey: 'sk-PLACEHOLDER-P' },
@@ -709,7 +703,7 @@ describe('登记、同步与热重载', () => {
         'bad:x': { apiKey: 'sk-PLACEHOLDER-X' },
       },
     });
-    // 默认值写成了函数：没写 f 的实例，密钥字段先拆出来，补好默认值写进文档时拷贝不了
+    // 默认值写成了函数：派生默认值时就被拒，这份定义的实例一个都还没动
     const bad = definePlugin({
       name: 'bad',
       reusable: true,
@@ -724,11 +718,14 @@ describe('登记、同步与热重载', () => {
     ).loadAll();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(w.app.plugins.getPlugin('bad')).toBeUndefined();
+    expect(w.store.getPluginConfig('bad')).toEqual({ apiKey: 'sk-PLACEHOLDER-BAD', f: 'set' });
     expect(w.store.getPluginConfig('bad:x')).toEqual({ apiKey: 'sk-PLACEHOLDER-X' });
-    expect(w.store.getPluginConfig('bad').apiKey).toEqual({ $secret: 'bad.apiKey' });
+    expect(w.savedSecrets.at(-1)).toEqual({ 'p.apiKey': 'sk-PLACEHOLDER-P' });
     expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([
       'info 配置同步：已把 p 的 apiKey 移进 secrets.yaml（键 p.apiKey）',
-      'info 配置同步：已把 bad 的 apiKey 移进 secrets.yaml（键 bad.apiKey）',
+    ]);
+    expect(w.lines.filter(l => l.includes('不加载'))).toEqual([
+      'error 同步插件 "bad" 的配置失败，不加载: Error: The config value at "" is not plain data: function',
     ]);
   });
 
@@ -937,24 +934,6 @@ describe('登记、同步与热重载', () => {
     expect(w.app.plugins.getPlugin('p:c')?.state).toBe('active');
     // 同一轮里 p:b 也因补了默认值而重载，两个实例谁先激活不定：只认 p:c 这一次激活拿到的值
     expect(p.seen).toContainEqual(expect.objectContaining({ apiKey: 'sk-PLACEHOLDER-C', model: 'm1' }));
-  });
-
-  it('配置里有 NaN（YAML 的 .nan）：与运行态比较算相同，无关的变更不重建插件', async () => {
-    const w = world({ plugins: { n: { ratio: Number.NaN } } });
-    let applied = 0;
-    const n = definePlugin({
-      name: 'n',
-      apply() {
-        applied++;
-      },
-    });
-    const discovery = createPluginDiscovery(w.app, loaderOf([n]), w.store);
-    await discovery.loadAll();
-    installConfigHotReload(w.app, w.store, discovery);
-    w.emit.secrets?.({ unrelated: 'x' });
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await pluginsSettled(w.app);
-    expect(applied).toBe(1);
   });
 
   it('配置会落盘、密钥存储却不能保存时拒绝组装', () => {

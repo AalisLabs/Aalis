@@ -15,10 +15,11 @@ import type { PreferenceScope, Services } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
-  cloneConfigObject,
+  cloneConfigValue,
   defaultsFrom,
   isSessionField,
   isUnsafeConfigKey,
+  ownConfigObject,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
 import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
@@ -136,12 +137,12 @@ export interface SecretStoreInit {
 }
 
 /**
- * 外来的值进文档与运行态之前过的一道（set、setPluginConfig 与 applyPluginConfig 收下的提交共用）：整份深复制，调用方之后改
- * 入参写不穿，函数这类复制不了的值在这里就抛给写入方；再按配置拷贝规则滤掉落到原型链的键，外来对象（WebUI 请求体、
- * 工具参数）里 JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置
+ * 外来的值进文档与运行态之前过的一道（set、setPluginConfig 与 applyPluginConfig 收下的提交共用）：照配置的拷贝规则拷一份
+ * （cloneConfigValue）。调用方之后改入参写不穿；纯数据之外的值在这里就抛给写入方；外来对象（WebUI 请求体、工具参数）里
+ * JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置
  */
 export function intoDocument<T>(value: T): T {
-  return cloneConfigObject({ value: structuredClone(value) }).value as T;
+  return cloneConfigValue(value) as T;
 }
 
 /**
@@ -198,8 +199,11 @@ export function createConfigStore(
     },
     get: key => config[key],
     getAll: () => config,
+    // 顶层键与值里各层的键同一规则：危险键名不写（给 __proto__ 赋对象会换掉文档的原型），值是 undefined 即没有这个键
     set: (key, value) => {
-      config[key] = intoDocument(value);
+      if (isUnsafeConfigKey(String(key))) return;
+      if (value === undefined) delete config[key];
+      else config[key] = intoDocument(value);
     },
     getPluginConfig<T extends Record<string, unknown>>(instanceId: string): T {
       assertSafePluginId(instanceId);
@@ -207,8 +211,10 @@ export function createConfigStore(
     },
     setPluginConfig(instanceId, next) {
       assertSafePluginId(instanceId);
+      // 先拷再记被换掉的键：拒收的写入在拷贝时抛出，那之前什么都没动
+      const own = intoDocument(next);
       markReplaced(instanceId);
-      config.plugins[instanceId] = intoDocument(next);
+      config.plugins[instanceId] = own;
     },
     removePluginConfig(instanceId) {
       assertSafePluginId(instanceId);
@@ -413,7 +419,7 @@ function withoutSessionFields(
 
 /** 文档的拷贝：之后对文档的就地修改（禁用名单、服务偏好、插件配置里的子对象）不会改到它 */
 function snapshot(doc: ConfigDocument): ConfigDocument {
-  return cloneConfigObject(doc) as ConfigDocument;
+  return cloneConfigValue(doc) as ConfigDocument;
 }
 
 /**
@@ -421,9 +427,9 @@ function snapshot(doc: ConfigDocument): ConfigDocument {
  * 数组、标量报错点名那一段——启动时拒启，热重载时搁置这次变更，不按 Object.entries 摊开写回文件
  */
 function pluginSections(input: unknown): ConfigDocument['plugins'] {
-  const plugins = cloneConfigObject(mappingAt(input, 'plugins'));
+  const plugins = mappingAt(input, 'plugins') as ConfigDocument['plugins'];
   for (const [id, section] of Object.entries(plugins)) plugins[id] = mappingAt(section, `plugins.${id}`);
-  return plugins as ConfigDocument['plugins'];
+  return plugins;
 }
 
 /** 值必须是纯映射：裸标量、数组会被下游按 Object.entries 摊开写回垃圾。是映射时为 null，不是时说出它是什么 */
@@ -468,35 +474,34 @@ function preferencesIn(doc: Readonly<ConfigDocument>, scope?: PreferenceScope): 
   return byPlugin && Object.hasOwn(byPlugin, scope.for) ? byPlugin[scope.for] : undefined;
 }
 
-/** 密钥文件的键值，与读配置文档同一个口径：键名与值里各层的危险键都不收，成环的值抛错 */
+/** 密钥文件的键值，与读配置文档同一个口径：键名与值里各层的危险键都不收，成环的值与纯数据之外的值抛错 */
 function secretMap(input: Record<string, unknown>): Map<string, unknown> {
-  return new Map(Object.entries(cloneConfigObject(input)));
+  return new Map(Object.entries(ownConfigObject(input)));
 }
 
-/** 本插件偏好：插件实例 id → 服务偏好，危险键不收，空段不留 */
+/** 本插件偏好：插件实例 id → 服务偏好，空段不留 */
 function copyPluginPreferences(input: unknown): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
   for (const id of Object.keys(input)) {
-    if (isUnsafeConfigKey(id)) continue;
-    const prefs = copyOwnSafeStringDict((input as Record<string, unknown>)[id]);
+    const prefs = stringDict((input as Record<string, unknown>)[id]);
     if (Object.keys(prefs).length > 0) out[id] = prefs;
   }
   return out;
 }
 
-function copyOwnSafeStringDict(input: unknown): Record<string, string> {
+/** 服务偏好：服务名 → 条目 id，只留值是字符串的 */
+function stringDict(input: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
   for (const key of Object.keys(input)) {
-    if (isUnsafeConfigKey(key)) continue;
     const val = (input as Record<string, unknown>)[key];
     if (typeof val === 'string') out[key] = val;
   }
   return out;
 }
 
-/** 文档里由宿主专门处理的顶层键：读入时逐个规范化；其余顶层键原样透传 */
+/** 文档里由宿主专门处理的顶层键：读入时逐个规范化；其余顶层键不另规范化 */
 const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'logLevel',
   'plugins',
@@ -506,18 +511,20 @@ const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 function normalize(input: Partial<ConfigDocument>): ConfigDocument {
+  // 读入的文档整份照配置的拷贝规则收下：根与各层里纯数据之外的值在这里抛出，JSON 解出的 __proto__ 等键各层都不留。
+  // 下面各段只管形态
+  const doc: Partial<ConfigDocument> = ownConfigObject(input);
   // 核心字段的缺省值取自 CORE_CONFIG_SCHEMA，与 WebUI 设置页显示、比较用的默认值同一来源
   const coreDefaults = defaultsFrom(CORE_CONFIG_SCHEMA);
   const merged: ConfigDocument = {
-    logLevel: (input.logLevel as string) ?? (coreDefaults.logLevel as string),
-    // 键与值都过闸：JSON 解出的 plugins.__proto__ / 插件配置里的 __proto__ 都不能当自有键留下
-    plugins: pluginSections(input.plugins),
-    disabledPlugins: disabledIds(input.disabledPlugins),
+    logLevel: (doc.logLevel as string) ?? (coreDefaults.logLevel as string),
+    plugins: pluginSections(doc.plugins),
+    disabledPlugins: disabledIds(doc.disabledPlugins),
   };
-  for (const [key, value] of Object.entries(input)) {
-    if (key === 'servicePreferences') merged.servicePreferences = copyOwnSafeStringDict(value);
+  for (const [key, value] of Object.entries(doc)) {
+    if (key === 'servicePreferences') merged.servicePreferences = stringDict(value);
     else if (key === 'pluginServicePreferences') merged.pluginServicePreferences = copyPluginPreferences(value);
-    else if (!CORE_TOP_LEVEL_KEYS.has(key) && !isUnsafeConfigKey(key)) merged[key] = value;
+    else if (!CORE_TOP_LEVEL_KEYS.has(key)) merged[key] = value;
   }
   return merged;
 }

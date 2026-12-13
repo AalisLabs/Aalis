@@ -50,13 +50,12 @@ describe('登记入参：拷贝', () => {
     });
   });
 
-  it('Date 等非纯对象是原子值：按引用透传，原型保持', async () => {
+  it('值是 undefined 的键当作没写：登记受理，插件读到的与 getPlugin().config 里都没有这个键', async () => {
     const seen: { config?: Record<string, unknown> } = {};
-    const stamp = new Date('2021-01-01');
     const app = makeApp();
-    await app.plugins.register(nestedPlugin(seen), { stamp });
-    expect(seen.config?.stamp).toBe(stamp);
-    expect(seen.config?.stamp).toBeInstanceOf(Date);
+    expect(await app.plugins.register(nestedPlugin(seen), { a: undefined, b: { c: undefined, d: 1 } })).toBe(true);
+    expect(seen.config).toStrictEqual({ b: { d: 1 } });
+    expect(app.plugins.getPlugin('np')?.config).toStrictEqual({ b: { d: 1 } });
   });
 
   it('名叫 __proto__ / constructor / prototype 的自有键不收（各层都不收），其余键照拷，不动原型', async () => {
@@ -140,21 +139,6 @@ describe('每次激活一份配置', () => {
     await app.plugins.reload('reader');
     expect(seen).toEqual([registered, registered]);
   });
-  it('数组子类与别的类实例一样按引用透传：config.use 拿到的是同一个实例，字段保留', async () => {
-    const app = makeApp();
-    class Tagged extends Array<number> {
-      tag = 't';
-    }
-    const tagged = Tagged.from([1, 2]) as Tagged;
-    const got: unknown[] = [];
-    await app.plugins.register(
-      definePlugin({ name: 'arr', uses: { config }, apply: ({ config }) => void got.push(config.use.list) }),
-      { list: tagged },
-    );
-    expect(got[0]).toBe(tagged);
-    expect((got[0] as Tagged).tag).toBe('t');
-  });
-
   it('数组自己带 constructor（指向数组子类）：照普通数组逐项拷，每次激活各一份，插件改它进不了 App 记着的那一份', async () => {
     const app = makeApp();
     class Weird extends Array<number> {}
@@ -176,18 +160,6 @@ describe('每次激活一份配置', () => {
     expect(got.map(mine => Object.getPrototypeOf(mine) === Array.prototype)).toEqual([true, true]);
     expect(got[0]).not.toBe(got[1]);
     expect(app.plugins.getPlugin('arr-own-constructor')?.config).toEqual({ list: [1, 2] });
-  });
-
-  it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：声明了 config 的这次激活转 error 并记下原因，管理动作照常回布尔', async () => {
-    const app = makeApp();
-    class Handle {}
-    const { proxy, revoke } = Proxy.revocable(new Handle(), {});
-    await app.plugins.register(definePlugin({ name: 'zz-revoked', uses: { config }, apply() {} }), { handle: proxy });
-    revoke();
-    await expect(app.plugins.reload('zz-revoked')).resolves.toBe(true);
-    const [status] = app.plugins.getStatus();
-    expect(status.state).toBe('error');
-    expect(String(status.failure)).toContain('revoked');
   });
 
   it('宿主根（app.bind）取到的配置是空对象', () => {

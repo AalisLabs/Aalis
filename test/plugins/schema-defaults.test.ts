@@ -150,11 +150,13 @@ describe('defaultsFrom 派生规则', () => {
     expect(row).toEqual([1]);
   });
 
-  it('非纯对象 default 保引用（Date 不被拆成普通对象）', () => {
-    const stamp = new Date('2020-01-01');
-    const schema: ConfigSchema = {
-      stamp: { type: 'string', label: 'S', default: stamp },
-    };
-    expect(defaultsFrom(schema).stamp).toBe(stamp);
+  it('默认值同样只收纯数据：Date 这类 default 抛错，点名种类', () => {
+    const schema: ConfigSchema = { stamp: { type: 'string', label: 'S', default: new Date('2020-01-01') } };
+    expect(() => defaultsFrom(schema)).toThrow('is not plain data: Date');
+  });
+
+  it('default 写成 undefined 的字段不产出键', () => {
+    const schema: ConfigSchema = { n: { type: 'number', label: 'N', default: undefined } };
+    expect(Object.keys(defaultsFrom(schema))).toEqual([]);
   });
 });

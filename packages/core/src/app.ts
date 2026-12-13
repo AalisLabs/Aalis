@@ -16,7 +16,7 @@ import {
   provide,
   type Uses,
 } from '@aalis/kernel';
-import { cloneConfigObject, ownConfigObject } from '@aalis/schema-config';
+import { cloneConfigValue, ownConfigObject } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Logger } from '@aalis/schema-log';
 
@@ -58,9 +58,10 @@ export interface AppOptions {
 /** App 的插件管理面：内核的管理面（见 PluginManagerService），登记、重载、读条目三处多带配置 */
 interface AppPlugins extends Omit<PluginManagerService, 'register' | 'reload' | 'getPlugin'> {
   /**
-   * 同内核的 register，多收 config：实例配置（纯对象，不传即 {}），拷成 App 自己的一份、原样生效，不合并默认值，也不读配置
-   * 文档（那是宿主的事）；名叫 `__proto__` / `constructor` / `prototype` 的键不收。不是纯对象或拷不了（环状引用、读取抛错）
-   * 的记 error、返回 false。内核受理了才记下。
+   * 同内核的 register，多收 config：实例配置（纯对象，不传即 {}；里面只收纯数据：null、布尔、字符串、有限数、纯对象与
+   * 普通数组），拷成 App 自己的一份、原样生效，不合并默认值，也不读配置文档（那是宿主的事）；名叫 `__proto__` /
+   * `constructor` / `prototype` 的键不收，值是 undefined 的键当作没写。不是纯对象、里面有纯数据之外的值或拷不了
+   * （环状引用、读取抛错）的记 error、返回 false。内核受理了才记下。
    */
   register(
     definition: PluginDefinition,
@@ -103,7 +104,7 @@ export class App {
 
     // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记受理、换配置受理两处，都经 record。
     const configs = new Map<string, Config>();
-    const effective = (instanceId: string): Config => cloneConfigObject(configs.get(instanceId) ?? {});
+    const effective = (instanceId: string): Config => cloneConfigValue(configs.get(instanceId) ?? {}) as Config;
     const publish = kernel.bind({ provide }).provide.use;
     publish(logger, scoped, { exclusive: true });
     publish(config, effective, { exclusive: true });

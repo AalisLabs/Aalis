@@ -340,9 +340,7 @@ export async function start(opts: StartOptions): Promise<App> {
     const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
     const fallback = defaultsFrom(CORE_CONFIG_SCHEMA)[key];
     if ('value' in read) return read.value ?? fallback;
-    // 数字照原样显示：JSON.stringify 会把 Infinity / NaN 显示成 null
-    const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
-    configLogger.warn(`配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`);
+    configLogger.warn(`配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`);
     return fallback;
   };
   /**

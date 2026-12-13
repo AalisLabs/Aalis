@@ -108,12 +108,17 @@ describe('save 写前比对磁盘实况', () => {
     expect(readFileSync(path, 'utf-8')).toBe(draft);
   });
 
-  // 递归别名解出的成环数组让整份文档被拒：不论环在插件配置段还是别的顶层键，文档与运行态都不动，
-  // 之后的保存同解析失败一样拒写，不把这份手改整份盖掉
+  // 配置只收纯数据：递归别名解出的成环数组、带 !! 标签的值、非有限数让整份文档被拒，不论在插件配置段、别的顶层键还是根节点，
+  // 文档与运行态都不动，之后的保存同解析失败一样拒写，不把这份手改整份盖掉
   it.each([
-    ['插件配置段', A.replace('model: x\n', 'model: y\n    rows: &r [1, *r]\n')],
-    ['别的顶层键', `${A.replace('model: x\n', 'model: y\n')}extra: &r [1, *r]\n`],
-  ])('成环的配置（环在%s）：本次变更不生效，之后的保存拒写、盘上原样', async (_where, edited) => {
+    ['插件配置段里成环', A.replace('model: x\n', 'model: y\n    rows: &r [1, *r]\n')],
+    ['别的顶层键里成环', `${A.replace('model: x\n', 'model: y\n')}extra: &r [1, *r]\n`],
+    ['插件配置段里带 !!timestamp 标签的值', A.replace('model: x\n', 'model: y\n    since: !!timestamp 2020-01-01\n')],
+    ['别的顶层键里带 !!set 标签的值', `${A.replace('model: x\n', 'model: y\n')}extra: !!set { a, b }\n`],
+    ['别的顶层键写成 .inf', `${A.replace('model: x\n', 'model: y\n')}extra: .inf\n`],
+    ['服务偏好里写成 .inf', `${A.replace('model: x\n', 'model: y\n')}servicePreferences:\n  llm: .inf\n`],
+    ['整份文件的根节点带 !!set 标签', '!!set { a, b }\n'],
+  ])('收不下的配置（%s）：本次变更不生效，之后的保存拒写、盘上原样', async (_where, edited) => {
     writeFileSync(path, A);
     const { config, provider } = createFsYamlConfigProvider(path, configLogger);
     const store = createConfigStore(config, provider);

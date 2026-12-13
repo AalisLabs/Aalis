@@ -110,6 +110,7 @@
 - @aalis/core（破坏性）：插件经 `pluginsService` 拿到的管理面不经手配置：`register` 与 `reload` 不收配置，`getPlugin` 的条目没有 `config`，这样登记的实例读到空配置。读别的实例的配置改经 `config` 的提供者，改配置经 host-config 的 `applyPluginConfig`。
 - @aalis/core：配置里名为 `__proto__`、`constructor`、`prototype` 的键在登记与换配置时丢掉，原先原样留着。
 - @aalis/schema-config：新导出 `ownConfigObject`（校验是纯对象并拷一份，不是的抛错）。
+- @aalis/schema-config、@aalis/core、@aalis/runtime（破坏性）：配置只收纯数据，即 `null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。别的值（`Date`、`Map`、`Set`、类实例、数组子类、函数、`NaN`、`Infinity`、数组里的 `undefined`）原先照收（登记、重载与配置文件读入按引用带过去；host-config 的写方法按结构化复制拷一份，类实例被拍平成普通对象，函数在这里原先就抛错），现在拒收，报错点名位置与种类、不带值：`app.plugins.register` 与 `reload` 返回 false；host-config 的 `set`、`setPluginConfig` 抛错，`applyPluginConfig` 返回被拒的 Promise；配置文件与密钥文件里带 YAML 标签的值（`!!timestamp`、`!!binary`、`!!set`、`!!omap`）、`%YAML 1.1` 下不加引号的日期、`.inf`、`.nan` 让启动报错退出、热重载时这次变更不生效（原先照收，写回文件时 `!!timestamp`、`!!set`、`!!omap` 的值被写成 `{}`）。schema 里 `default` 是这类值的同样抛错。对象里值是 `undefined` 的键当作没写，拷贝时去掉（原先留着）；`default: undefined` 不再派生出键。host-config 的 `set(key, undefined)` 把这个键从文档里删掉（原先留一个值是 `undefined` 的键）；`set` 不写名叫 `__proto__`、`constructor`、`prototype` 的顶层键（原先前一个会换掉文档的原型，后两个写进文件、下次读入时丢掉）。@aalis/schema-config 新导出 `cloneConfigValue`（规则只写在它一处），删 `cloneConfigObject`。
 - @aalis/kernel（破坏性）：日志器移出内核。`KernelOptions` 的 `logger` 换成 `report`：`(level, scope, message, ...args) => void`，内核要往外报的都经它交出；`scope` 是报的那次激活的实例 id，根与内核自己的是空串，插件管理器的是 `plugins`（照旧晚一个微任务交出）。删 `Logger` 接口、服务 `logger`、`kernel.logger` 与 `BindingPort.logger`；内核登记的基础服务是三项（`lifecycle`、`provide`、`services`）。登记插件时内核不再调宿主的代码（原先当场调一次日志器的 `child`）。
 - @aalis/core：`App` 以服务 `logger` 把宿主的日志器发给插件，并把内核报的转到对应的日志器上。插件与宿主的写法不变（`logger.use`、`app.logger`、`AppOptions.logger`）。插件拿到的是 `child(实例 id)`，每次激活装配时取一个，原先登记时取一次、各次激活共用；内核记在实例名下的报告每条也取一次：注入的日志器的 `child` 要不记状态、调多少次都行。运行时依赖加 @aalis/schema-log。
 - @aalis/schema-log（破坏性）：`Logger` 接口改在本包定义并导出（@aalis/core 带出它的类型），不再对内核有 peer 依赖。
@@ -119,7 +120,7 @@
 - @aalis/core、@aalis/runtime（破坏性）：不依赖平台的宿主件从 @aalis/runtime 搬到 @aalis/core，@aalis/runtime 不再导出它们。从 @aalis/core 引入的有：`createConfigStore`、`installHostConfig`、`ConfigStore`、`ConfigProvider`、`SecretProvider`、`SecretStoreInit`；`withPluginConfigSync`、`syncPluginDefaults`、`handleConfigChanged`、`installConfigHotReload`、`alignConfigFile`、`ConfigSyncOptions`；`describeConfig`、`ConfigNotes`、`KeyNote`；`createPluginDiscovery`、`PluginDiscovery`、`PluginDiscoveryOptions`、`PluginLoader`、`PluginDescriptor`。@aalis/core 另新导出 `moduleDefinitionOf`、`reportSlowPlugins`、`stopWithin`、`describeNonMapping`。`start`、两种加载器、YAML 文件的两个 provider、重启策略、数据目录、日志中枢 `logHub` 与各日志 sink 仍在 @aalis/runtime。
 - @aalis/core、@aalis/runtime：上面搬走的宿主件用到的 28 条文字（配置文档的报错、插件包没加载上的原因、密钥引用的说明、写进配置文件的说明）改在 @aalis/core 的字典里，文字对象的名字空间由 `@aalis/runtime` 变为 `@aalis/core`；@aalis/runtime 的字典留 5 条（两个文件的称呼、YAML 报错位置、拒写说明）。
 - @aalis/schema-config：新导出 `sameConfigValue(a, b)`：两个配置值是否相同，纯对象与普通数组逐层比，其余的值只看是不是同一个。
-- @aalis/core：判断配置变没变改用 `sameConfigValue`，原先用 Node 的 `isDeepStrictEqual`。配置里只有纯对象、数组与原始值时结果相同。差别在类的实例上（配置文件里用 `!!timestamp`、`!!binary`、`!!set`、`!!omap` 标签，或 `%YAML 1.1` 下不加引号的日期解析出的 Date、Buffer、Set、Map）：内容没变、重新解析出来的也算变了，配置段里有这种值的插件在配置文件每次被外部改动时重载一次，经 host-config 把同样的内容再写一遍时照样通知与重载。
+- @aalis/core：判断配置变没变改用 `sameConfigValue`，原先用 Node 的 `isDeepStrictEqual`。配置只收纯数据（见上），在这样的值上两者结果相同。
 
 ### 插件各自启动，去掉「启动完毕」
 

@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { cloneConfigObject, sameConfigValue } from '../../packages/schema-config/src/index.js';
+import { cloneConfigValue, sameConfigValue } from '../../packages/schema-config/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/schema-config — 两个配置值是否相同
 //
-// 与配置的拷贝同一口径：纯对象与普通数组逐层比，其余的值（原始值、类的实例）只看是不是同一个值。
+// 纯对象与普通数组逐层比，其余的值（原始值、类的实例）只看是不是同一个值。
 // 在纯对象、普通数组与原始值组成的值上，结果与 Node 的 isDeepStrictEqual 逐例相同（下面的随机对照）。
 // ════════════════════════════════════════════════════════════
 
@@ -61,9 +61,8 @@ describe('sameConfigValue', () => {
   });
 
   it('拷贝出来的一份与原件相同', () => {
-    const date = new Date(0);
-    const source = { a: [1, { b: Number.NaN, c: -0 }], d: { e: undefined, f: date }, g: null };
-    expect(sameConfigValue(cloneConfigObject(source), source)).toBe(true);
+    const source = { a: [1, { b: 'x', c: -0 }], d: { e: [], f: true }, g: null };
+    expect(sameConfigValue(cloneConfigValue(source), source)).toBe(true);
   });
 
   it('纯对象、普通数组与原始值组成的值上，与 isDeepStrictEqual 逐例相同', () => {

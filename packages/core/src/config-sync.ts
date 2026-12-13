@@ -301,8 +301,7 @@ export function warnTrimmed(app: App, id: string, trimmed: readonly string[]): v
 // ---- helpers ----
 
 /**
- * 同步一个实例的配置，返回文档有没有变。移进密钥存储的字段说明在这个实例写进文档之后才记进 `moved`（写不进时抛错、不记），
- * 由落盘写成之后记日志
+ * 同步一个实例的配置，返回文档有没有变。移进密钥存储的字段说明在这个实例写进文档之后才记进 `moved`，由落盘写成之后记日志
  */
 function syncPluginConfig(
   app: App,

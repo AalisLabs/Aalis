@@ -424,12 +424,12 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.stop();
   });
 
-  it('配置相同不重载：纯数据按内容比；类的实例只认同一个，重新读入的文档里它是新造的，按变了重载', async () => {
+  it('配置相同不重载：按内容比，重新读入的文档是新造的对象也不算变', async () => {
     let pushSnapshot: ((next: Record<string, unknown>) => void) | undefined;
     let pushSecrets: ((next: Record<string, unknown>) => void) | undefined;
     const doc = () => ({
       logLevel: 'error',
-      plugins: { plain: { list: [1, { a: Number.NaN }], group: { b: 'x' } }, dated: { since: new Date(0) } },
+      plugins: { plain: { list: [1, { a: -0 }], group: { b: 'x' } }, other: { since: '2020-01-01' } },
     });
     const { app, store } = hostedApp(doc(), {
       provider: {
@@ -450,21 +450,21 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         },
       },
     });
-    const applies = { plain: 0, dated: 0 };
-    for (const name of ['plain', 'dated'] as const) {
+    const applies = { plain: 0, other: 0 };
+    for (const name of ['plain', 'other'] as const) {
       await registerFromDoc(app, store, definePlugin({ name, apply: () => void applies[name]++ }));
     }
     installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store));
 
-    // 只换了密钥文件：文档还是那一份，里面的 Date 是同一个
+    // 只换了密钥文件：文档还是那一份
     pushSecrets?.({ unused: 1 });
     await pluginsSettled(app);
-    expect(applies).toEqual({ plain: 1, dated: 1 });
+    expect(applies).toEqual({ plain: 1, other: 1 });
 
-    // 配置文件重新读入，内容没变：纯数据的不重载；Date 是新造的，那个插件重载
+    // 配置文件重新读入，内容没变：都不重载
     pushSnapshot?.(doc());
     await pluginsSettled(app);
-    expect(applies).toEqual({ plain: 1, dated: 2 });
+    expect(applies).toEqual({ plain: 1, other: 1 });
     await app.stop();
   });
 

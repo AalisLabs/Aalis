@@ -69,6 +69,34 @@ describe('登记与换配置：内核受理的那个同步段里记下', () => {
     expect(held).toEqual([{ v: 1 }, { v: 2 }]);
   });
 
+  it('这次激活装配途中换它的配置（别的服务的装配函数里发起）：返回 true，起来的那一次读到的是新配置', async () => {
+    const app = makeApp();
+    let armed = false;
+    let reloading: false | Promise<true> | undefined;
+    // 宿主根提供的一个服务：装配函数是装配途中执行的外来代码，打开开关后的第一次调用里换 p 的配置
+    const hooked = defineService<object, object>('ac:hooked', port => {
+      if (armed) {
+        armed = false;
+        reloading = app.plugins.reload('p', { config: { v: 2 } });
+      }
+      return port.provider;
+    });
+    app.bind({ provide }).provide.use(hooked, {});
+    const seen: unknown[] = [];
+    await app.plugins.register(
+      definePlugin({ name: 'p', uses: { hooked, config }, apply: ({ config }) => void seen.push(config.use) }),
+      { v: 1 },
+      undefined,
+      { disabled: true },
+    );
+    armed = true;
+    await app.plugins.enable('p');
+    expect(await reloading).toBe(true);
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin('p')?.state).toBe('active');
+    expect(seen).toEqual([{ v: 2 }]);
+  });
+
   it('停用着登记的：配置留着，启用时读到；停用着换配置只换不起', async () => {
     const app = makeApp();
     const seen: unknown[] = [];

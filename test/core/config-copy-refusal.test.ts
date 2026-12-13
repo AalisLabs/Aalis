@@ -4,8 +4,8 @@ import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，reload 记 warn），
-// 不让 register / reload 整个拒绝。只用公开 API。
+// 管理动作只返回布尔：配置收不下（里面有纯数据之外的值、环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条
+// （register 记 error，reload 记 warn），不让 register / reload 整个拒绝。只用公开 API。
 
 type Rec = { level: string; message: string };
 function recording(): Logger & { records: Rec[] } {
@@ -44,6 +44,41 @@ function mk(): { app: App; log: ReturnType<typeof recording> } {
 }
 
 describe('配置无法拷贝时管理动作返回 false', () => {
+  class Tagged extends Array<number> {}
+  it.each<[string, () => unknown, string]>([
+    ['Date', () => new Date(0), 'Date'],
+    ['数组子类', () => Tagged.from([1, 2]), 'Tagged'],
+    ['NaN', () => Number.NaN, 'NaN'],
+  ])('配置里有纯数据之外的值（%s）：register 返回 false、不登记；reload 返回 false、旧配置与实例不动；拒因点名位置与种类', async (_label, make, kind) => {
+    const { app, log } = mk();
+    const viaRegister = await outcome(
+      app.plugins.register(definePlugin({ name: 'bad', apply() {} }), { nested: { at: make() } }),
+    );
+    let applies = 0;
+    await app.plugins.register(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
+    const viaReload = await outcome(app.plugins.reload('p', { config: { v: 2, list: [make()] } }));
+    await pluginsSettled(app);
+    expect({
+      viaRegister,
+      registered: app.plugins.getPlugin('bad') !== undefined,
+      viaReload,
+      state: app.plugins.getPlugin('p')?.state,
+      config: app.plugins.getPlugin('p')?.config,
+      applies,
+    }).toEqual({
+      viaRegister: 'resolved:false',
+      registered: false,
+      viaReload: 'resolved:false',
+      state: 'active',
+      config: { v: 1 },
+      applies: 1,
+    });
+    expect(log.records.filter(r => r.message.includes('not plain data')).map(r => `${r.level} ${r.message}`)).toEqual([
+      `error 插件 "bad" 的配置无效，拒绝注册: The config value at "nested.at" is not plain data: ${kind}`,
+      `warn reload: 插件 "p" 的新配置无效，不重载: The config value at "list[0]" is not plain data: ${kind}`,
+    ]);
+  });
+
   it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变', async () => {
     const { app } = mk();
     const result = await outcome(app.plugins.register(definePlugin({ name: 'cyc', apply() {} }), cyclic()));

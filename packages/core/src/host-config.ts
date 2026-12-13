@@ -87,7 +87,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
     const schema = definition.configSchema;
     // 提交的配置先照写文档的口径过一遍（intoDocument）：运行态与文档由同一份得出，__proto__ 这类键两边都没有，
-    // 复制不了的值在动运行态之前抛给调用方。
+    // 纯数据之外的值在动运行态之前抛给调用方。
     // 顶层为 null 的键是清空：有默认值的原地换成默认值，没有的删掉，键序不变（与 parseConfig 把 null 当缺失一致）。
     // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）
     const defaults = defaultsFrom(schema);

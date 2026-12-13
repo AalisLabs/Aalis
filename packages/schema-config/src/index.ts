@@ -36,7 +36,8 @@ import { t } from './texts.js';
  * }
  * ```
  *
- * 外来类型的取值不经本包按类型校验，只过字段自己的 validate：parseConfig 除把 `''` 当作未配置外原样透传，
+ * 外来类型的取值不经本包按类型校验，只过字段自己的 validate：parseConfig 把 `''` 当作未配置，别的取值
+ * 照 cloneConfigValue 的规则拷一份交出（配置的值域之外的值抛普通的 Error），
  * value 只是类型层的声明。
  */
 export interface SchemaFieldTypes {
@@ -68,7 +69,8 @@ export interface SessionFieldSpec {}
  * 声明各渲染宿主共需的字段、影响取值判定的属性（`dynamicOptions` / `allowCustom`）与各宿主都按它处理的
  * `secret`；只影响单一宿主呈现的交互属性由消费它们的宿主 api 包通过 declaration merging 注入。
  * 给人看的 label、description 与选项的 label 可以是字符串或文字对象（@aalis/schema-i18n），渲染宿主按读者语言渲染；
- * default 是取值，不是文字。
+ * default 是取值，不是文字；须是纯数据（见 {@link cloneConfigValue}）：{@link defaultsFrom} 与 {@link parseConfig} 拷它时，
+ * 不是纯数据的抛错。
  */
 export interface SchemaField {
   type: SchemaFieldType;
@@ -228,6 +230,7 @@ export interface SchemaArray {
   description?: string | TextRef;
   /** 数组每个元素的字段定义 */
   items: Record<string, SchemaField>;
+  /** 与 {@link SchemaField} 的 default 同一要求：须是纯数据 */
   default?: unknown[];
   /** 遇到非对象元素或元素内不可恢复的字段时拒绝整个数组；默认只丢弃该元素。 */
   onInvalid?: 'error';
@@ -417,7 +420,7 @@ export function defaultsFrom(schema: ConfigSchema | undefined): Record<string, u
     const field = entry as SchemaField;
     if (field.required && TEXT_FIELD_TYPES.has(field.type) && (field.secret === true || !('default' in field))) {
       out[key] = '';
-    } else if (field.secret !== true && 'default' in field) {
+    } else if (field.secret !== true && field.default !== undefined) {
       out[key] = cloneConfigValue(field.default);
     }
   }
@@ -489,7 +492,7 @@ export interface SchemaIssue {
 
 // 校验与解析在运行时需要一份"本包内置类型"名单：SchemaFieldTypes 是纯类型层的
 // merging 注册表，运行时不存在。外来类型（如 'llm-ref'）落在名单之外，不经类型判定、只过字段自己的 validate：
-// validateConfig 放行、parseConfig 原样透传——开放词汇表要求两者同样开放。
+// validateConfig 放行、parseConfig 照拷贝规则拷一份交出——开放词汇表要求两者同样开放。
 const NEUTRAL_FIELD_TYPES: ReadonlySet<string> = new Set([
   'string',
   'number',
@@ -553,7 +556,7 @@ export function validateConfig(schema: ConfigSchema | undefined, config: Record<
  *   list、map、multiselect 先丢坏元素，validate 判的是剩下的值。
  *   默认有 default 回落并告警；无 default 且 required 不可恢复；否则省略并告警。
  *   `onInvalid: 'error'` 的字段遇到显式无效值或坏集合成员时，即使有 default 也不可恢复。
- * - **外来类型**：除 `''` 外原样透传，只过字段的 validate。
+ * - **外来类型**：除 `''` 外照 cloneConfigValue 的规则拷一份交出，只过字段的 validate。
  * - **带 session 的顶层字段**：不交出、不补 default，配置里有这个键也不告警（插件经会话设置的读取器读）。
  * - **密钥字段**：宿主交给插件之前已把引用解析成原值；`secret` 字段上仍是 {@link SecretRef}，说明引用的键不在
  *   宿主的密钥存储里，一律不可恢复（不回落 default，数组元素里的也不只丢这一条），消息点名键名。owner 写了引用，
@@ -1155,55 +1158,65 @@ function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** 原型就是 Array.prototype 的数组；数组子类按类实例对待 */
+/** 原型就是 Array.prototype 的数组；数组子类不是纯数据 */
 function isPlainArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
 
-/** 自有可枚举键逐个拷进新的纯对象，危险键跳过 */
-function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(obj)
-      .filter(([key]) => !isUnsafeConfigKey(key))
-      .map(([key, item]) => [key, cloneConfigValue(item, path)]),
-  );
+/**
+ * 配置的值域是纯数据：null、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。把一个值逐层拷成新的一份；
+ * 值域之外的（undefined、非有限数、函数、symbol、bigint、类实例、数组子类、Date、Map 等）抛错，报错点名位置与种类，
+ * 不带值（值可能是密钥）。对象里值是 undefined 的键当作没写，不拷；名叫 __proto__ / constructor / prototype 的键不拷。
+ * 成环的抛错；共享而无环的引用照常拷成两份
+ */
+export function cloneConfigValue(value: unknown): unknown {
+  return copyPlain(value, new Map());
 }
 
 /**
- * 纯对象与普通数组逐层拷，同一条路径（path）上再遇到自己即环，抛错；共享而无环的引用照常拷成两份；类实例（含数组
- * 子类）按引用透传。抛错时整次拷贝作废，path 不必复原
+ * path：从根到当前位置一路上的容器，各自记着正往下拷的是哪个键（数组是下标）。再遇到路上的容器即环；报错的位置也从它
+ * 读出，写法与校验、解析的告警相同（键用点接，下标写成 [i]）。抛错时整次拷贝作废，path 不必复原
  */
-function cloneConfigValue(value: unknown, path: Set<object> = new Set()): unknown {
-  if (!isPlainArray(value) && !isPlainConfigObject(value)) return value;
+function copyPlain(value: unknown, path: Map<object, string | number>): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value;
+  const array = isPlainArray(value);
+  if (!array && !isPlainConfigObject(value)) {
+    const at = [...path.values()]
+      .map((key, depth) => (typeof key === 'number' ? `[${key}]` : depth ? `.${key}` : key))
+      .join('');
+    const kind =
+      typeof value === 'object'
+        ? ((value as object).constructor?.name ?? 'object')
+        : typeof value === 'number'
+          ? String(value)
+          : typeof value;
+    throw new Error(`The config value at "${at}" is not plain data: ${kind}`);
+  }
   if (path.has(value)) throw new Error('The config contains a circular reference');
-  path.add(value);
   // 数组按下标逐项拷进新数组：map 会经数组自己带的 constructor（species）造出别的类的实例
-  const out = isPlainArray(value)
-    ? Array.from({ length: value.length }, (_, i) => cloneConfigValue(value[i], path))
-    : cloneEntries(value, path);
+  const out = array
+    ? Array.from({ length: value.length }, (_, i) => copyPlain(value[i], path.set(value, i)))
+    : Object.fromEntries(
+        Object.entries(value)
+          .filter(([key, item]) => !isUnsafeConfigKey(key) && item !== undefined)
+          .map(([key, item]) => [key, copyPlain(item, path.set(value, key))]),
+      );
   path.delete(value);
   return out;
 }
 
-/** 总是新建纯对象：入参是类实例时取它的自有可枚举键；null、undefined 抛错 */
-export function cloneConfigObject(obj: Record<string, unknown>): Record<string, unknown> {
-  return cloneEntries(obj, new Set([obj]));
-}
-
-/** 收下一份配置：只收纯对象，null、数组、原始值与类实例抛错（不转换成别的形状、也不当空配置），再拷成自己的一份 */
+/** 收下一份配置：顶层须是纯对象，null、数组、原始值与类实例抛错（不转换成别的形状、也不当空配置），再照 cloneConfigValue 拷成自己的一份 */
 export function ownConfigObject(value: unknown): Record<string, unknown> {
   if (!isPlainConfigObject(value)) {
     throw new Error('A config must be a plain object: not null, an array, a primitive or a class instance');
   }
-  return cloneConfigObject(value);
+  return cloneConfigValue(value) as Record<string, unknown>;
 }
 
 /**
- * 两个配置值是否相同，与上面的拷贝同一口径：纯对象与普通数组逐层比（键的次序不论；值是 undefined 的键与没有这个键不同；
- * 数组的空位按 undefined），其余的值（原始值、类实例）按 Object.is：NaN 与自己相同，+0 与 -0 不同。入参不成环：收下配置时的
- * 拷贝已把成环的拒掉。
- * 在纯对象、普通数组与原始值组成的值上，结果与 Node 的 util.isDeepStrictEqual 相同。类实例上它按内容比，这里只认同一个：
- * 拷贝把类实例原样带过去，没动过的仍是同一个；重新造出来的（重新解析文件、深复制）一律算不同，只会多报改动，不会漏报
+ * 两个配置值是否相同：纯对象与普通数组逐层比（键的次序不论；值是 undefined 的键与没有这个键不同；数组的空位按 undefined），
+ * 其余的值按 Object.is：NaN 与自己相同，+0 与 -0 不同。入参不成环：收下配置时的拷贝已把成环的拒掉。
+ * 在纯对象、普通数组与原始值组成的值上，结果与 Node 的 util.isDeepStrictEqual 相同；收下的配置都是这样的值（见 cloneConfigValue）
  */
 export function sameConfigValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
