@@ -263,4 +263,35 @@ describe('onDispose 交回的值，then 只读一次', () => {
     expect({ reads, order, warnings }).toEqual({ reads: 1, order: ['放行', '下一项'], warnings: [] });
     await app.stop();
   });
+
+  it('交回的不是 thenable（没有返回值、then 不是函数的对象）：不等、不告警，下一项接着跑，中间不让出微任务', async () => {
+    const warnings: string[] = [];
+    const app = new Kernel({
+      report(level, _scope, message) {
+        if (level === 'warn') warnings.push(message);
+      },
+    });
+    const order: string[] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => void order.push('第三项'));
+          lifecycle.use.onDispose(() => {
+            order.push('第二项');
+            // biome-ignore lint/suspicious/noThenProperty: 故意造的怪值，then 不是函数
+            return { then: 1 } as never;
+          });
+          lifecycle.use.onDispose(() => {
+            order.push('第一项');
+            queueMicrotask(() => order.push('微任务'));
+          });
+        },
+      }),
+    );
+    await app.plugins.disable('p');
+    expect({ order, warnings }).toEqual({ order: ['第一项', '第二项', '第三项', '微任务'], warnings: [] });
+    await app.stop();
+  });
 });
