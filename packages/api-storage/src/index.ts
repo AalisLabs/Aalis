@@ -141,7 +141,7 @@ export interface LocalFiles {
  * 3) **审计点**：所有读/写/删都经过 logger，便于事后排查。
  *
  * 它**不是**沙箱：`resolveLocalPath` 一旦把绝对路径交给子进程，
- * 子进程可以访问当前 OS 用户能访问的任何文件。真正的隔离应该靠 OS 用户权限或容器，
+ * 子进程可以访问当前 OS 用户能访问的任何文件。真正的隔离应该靠 OS 用户权限、容器或 OS 级沙箱，
  * 不应该指望这一层。
  */
 export interface StorageService {

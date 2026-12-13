@@ -112,7 +112,7 @@ function registerSystemToolset(caps: Caps): void {
 
   // storage、process 是 optional：不在激活的条件里，可能晚于本插件上线，也可能中途换一家或下线。四组开着就登记，不跟着它们
   // 登记与撤下（撤工具会中止这条登记上在跑的调用）：业务句柄每次调用打到当时选中的那一家，不在时调用报服务不可用；
-  // 缺 storage 时文件工具与 cd 调用报服务不可用，其余照常
+  // 缺 storage 时文件工具、cd 与 http_download 调用报服务不可用，其余照常
 
   // 注册各工具组；/tools 列开着的组
   const registered: string[] = [];

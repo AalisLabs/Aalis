@@ -642,7 +642,7 @@ describe('checkpoint 回滚：之后又被改过的不动', () => {
     expect(disk.get('/w/a.txt')).toBe('by-s2');
   });
 
-  it('清单里没记下这一轮结束时样子的路径一律不动；什么都没动的回滚不留撤销', async () => {
+  it('清单整个没有这一轮结束时的样子（升级前的格式）：各路径一律按改过处理、不动；什么都没动的回滚不留撤销', async () => {
     const { svc, disk } = makeCheckpointService();
     const manifest: TurnManifest = {
       turnId: 't1',
