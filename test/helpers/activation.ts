@@ -2,7 +2,6 @@ import { lifecycle, provide, services } from '../../packages/kernel/src/index.js
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
-import { Reporter } from '../../packages/kernel/src/resources/report.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { reportTo } from './report-to.js';
 import { silentLogger } from './silent-logger.js';
@@ -22,7 +21,7 @@ export function bindActivationFixture(host: ActivationHost, activation: Activati
  * 激活须一并给出（或先前已定下）
  */
 export async function closeActivations(host: ActivationHost, ...batch: Activation[]): Promise<void> {
-  host.order.decide(batch, new Reporter(() => {}, ''));
+  host.order.decide(batch, () => {});
   await Promise.all(batch.map(activation => activation.closed));
 }
 

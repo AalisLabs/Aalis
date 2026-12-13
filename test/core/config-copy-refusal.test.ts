@@ -165,7 +165,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
 });
 
 describe('拒收日志的错误', () => {
-  it('配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息；登记被拒记 error，重载被拒记 warn，都记在 plugins 名下', async () => {
+  it('配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息；登记被拒记 error，重载被拒记 warn，都记在那个实例名下', async () => {
     const calls: Array<{ scope: string; level: string; message: string; args: unknown[] }> = [];
     const scoped = (scope: string): Logger => {
       const record =
@@ -192,12 +192,12 @@ describe('拒收日志的错误', () => {
     expect(app.plugins.register(definePlugin({ name: 'cfg', apply() {} }), throwing(configError))).toBe(false);
     expect(await app.plugins.register(definePlugin({ name: 'live', apply() {} }))).toBe(true);
     expect(app.plugins.reload('live', { config: throwing(updateError) })).toBe(false);
-    for (const [error, level] of [
-      [configError, 'error'],
-      [updateError, 'warn'],
+    for (const [error, level, instance] of [
+      [configError, 'error', 'cfg'],
+      [updateError, 'warn', 'live'],
     ] as const) {
       const call = calls.find(c => c.args.includes(error));
-      expect([call?.scope, call?.level], error.message).toEqual(['plugins', level]);
+      expect([call?.scope, call?.level], error.message).toEqual([instance, level]);
       expect(call?.message).not.toContain(error.message);
     }
   });

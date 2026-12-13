@@ -10,7 +10,7 @@
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
 import { adopt } from '../resources/disposable-chain.js';
-import type { Reporter } from '../resources/report.js';
+import type { Report } from '../resources/report.js';
 
 import { missingRequiredService } from '../composition/binding.js';
 import type { DefinitionSpec } from '../composition/plugin-definition.js';
@@ -47,7 +47,8 @@ export function stateOf(entry: PluginRecord): PluginState {
 /** activatePlugin 要用的几样东西，由 PluginManager 构造一次 */
 export interface ActivationDeps {
   host: ActivationHost;
-  reporter: Reporter;
+  /** 管理器的出口（推迟交出的那一种）：这次激活的经过与结局记在它的实例 id 名下 */
+  report: Report;
   /** 拿下 entry 的这次激活，连同去掉它之后站不住的活插件，不等它们关完（见 PluginManager 的 #takeDown） */
   fall(entry: PluginRecord): void;
   /** entry 的激活关完了：同一个 id 可以再起。在它关完的那个同步段里调用 */
@@ -69,12 +70,12 @@ export interface ActivationDeps {
  * 同步段返回时 entry.activation 已是本次激活。这次激活从头到尾用它起来这一刻登记上的定义：之后重载换上的新定义归下一次。
  */
 export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps): Promise<void> {
-  const { host, reporter } = deps;
-  const { definition, spec } = entry;
+  const { host, report } = deps;
+  const { definition, spec, instanceId } = entry;
 
   // 建激活记录、挂记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码：之后的外来代码（装配函数、apply）
   // 里发起的管理动作，拿下的都是挂好的这次激活，关闭的先后已经把它算作这些服务的使用方，下方照常让位
-  const activation = host.create(entry.instanceId, () => deps.released(entry), deps.progressed);
+  const activation = host.create(instanceId, () => deps.released(entry), deps.progressed);
   entry.activation = activation;
   for (const name of spec.required) activation.required.add(name);
   try {
@@ -91,25 +92,24 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     // 看是否已被定下要关（管理动作、依赖丢失、所靠的提供者初始化失败、停机）：去向归定下它的那一处，本次激活不再写结局。
     // 检查与下方各写入之间无 await，中间插不进别的代码
     if (activation.resources.disposed) {
-      reporter.debug(`插件 "${entry.instanceId}" 激活期间已被定下要关，本次激活不再写结局`);
+      report('debug', instanceId, `插件 "${instanceId}" 激活期间已被定下要关，本次激活不再写结局`);
       return;
     }
 
     activation.ready = true;
-    reporter.info(`插件已激活: ${entry.instanceId}`);
+    report('info', instanceId, `插件已激活: ${instanceId}`);
   } catch (err) {
     // 已被定下要关的同上：apply 拒绝也不记失败，资源由定下它的那一处回滚
     if (activation.resources.disposed) {
-      reporter.debug(`插件 "${entry.instanceId}" 激活中止，此前已被定下要关:`, err);
+      report('debug', instanceId, `插件 "${instanceId}" 激活中止，此前已被定下要关:`, err);
       return;
     }
     const missing = missingRequiredService(err, activation.resources);
     if (missing !== undefined) {
-      reporter.debug(
-        `插件 "${entry.instanceId}" 初始化期间 required 服务不可用（缺 "${missing}"），清理后等待依赖恢复`,
-      );
+      const note = `插件 "${instanceId}" 初始化期间 required 服务不可用（缺 "${missing}"），清理后等待依赖恢复`;
+      report('debug', instanceId, note);
     } else {
-      reporter.error(`插件 "${entry.instanceId}" 激活失败:`, err);
+      report('error', instanceId, `插件 "${instanceId}" 激活失败:`, err);
       // 抛出 undefined 时没有原值可存：换成说明它的 Error，免得 error 态没有原因
       entry.failure = err === undefined ? new Error('undefined') : err;
     }

@@ -73,7 +73,7 @@ preflight 执行；内核源码禁用 v8 / c8 / istanbul 的 ignore 注释，由
 这些是各个接口自己的形状，不是生命周期规则。
 
 - **声明与装配**：插件在 `definePlugin({ uses })` 里声明描述符，`apply` 拿到按这次激活装配的各项选择层，没有默认注入。`uses` 说明插件依赖什么，激活条件与关闭的先后据此安排；它不是授权边界：插件是同进程的可信代码，经 `services` 能动态查到任何服务。访问控制按会话与主体做（见 [安全模型](../concepts/security-model.md)），不在插件之间。
-- **基础服务**：内核的原语只有服务一种。内核默认登记的三项基础服务（`lifecycle`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`provide` 交出只属于那次激活的一份，`services` 各方共用一份。内核不认识配置与日志器：各实例的配置由内核之上的 `App` 记着，宿主的日志器由 `App` 收着，以同样由根激活独占登记的服务 `config`、`logger` 发给插件；`logger` 交出宿主日志器的 `child(实例 id)`（每次装配取一个；根拿到的是 `app.logger`）。内核自己要往外报的经 `KernelOptions.report` 这一个出口交出，带着级别与出处（报的那次激活的实例 id；根与内核自己的是空串，插件管理器的是 `plugins`），`App` 把它转到对应的日志器上。
+- **基础服务**：内核的原语只有服务一种。内核默认登记的三项基础服务（`lifecycle`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`provide` 交出只属于那次激活的一份，`services` 各方共用一份。内核不认识配置与日志器：各实例的配置由内核之上的 `App` 记着，宿主的日志器由 `App` 收着，以同样由根激活独占登记的服务 `config`、`logger` 发给插件；`logger` 交出宿主日志器的 `child(实例 id)`（每次装配取一个；根拿到的是 `app.logger`）。内核自己要往外报的经 `KernelOptions.report` 这一个出口交出，带着级别与说的是谁（一个插件实例的事是它的实例 id；根与内核自己的、不针对某一个实例的是空串），`App` 把它转到对应的日志器上。
 - **句柄转发什么**：业务句柄（`use` 与 `list()` 条目的 `use`）是描述符 `bind` 的返回值，`bind` 定义的成员按它的契约行事。描述符不给 `bind` 时它是转发句柄：只转发属性读取与调用；`then`、symbol 键、`toJSON` 不转发，在句柄上写属性落不到服务实现上（其余边界见 [句柄的边界](../core/context.md#句柄的边界)）。已经开始的一次调用在原来那一家上完成。
 - **`follow` 交出的句柄**：钉在挂上的那一个条目上，直到这次挂载的清理落定：这期间那个条目撤回了，句柄也照常转发，清理里还能经句柄把东西交还给原来那一家；清理落定之后的访问抛不可用错误。
 - **退订**：`provide.use` 交回的退订函数同步、幂等，只撤回自己那一条。
@@ -143,7 +143,7 @@ preflight 执行；内核源码禁用 v8 / c8 / istanbul 的 ignore 注释，由
 内核源码（`packages/kernel/src`）按职责分目录，自下而上三级：最底下一级是两个并排的目录（`primitives/` 与 `resources/`），互不引用；往上是 `composition/`、`orchestration/`。各条里的「依赖」「引用」写的是允许的方向，由 `test/kernel/architecture.test.ts` 检查。目录边界与公开包边界无关：
 
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。只引用基础词汇，不认识激活记录。
-- **资源** `resources/`（disposable-chain、resources、report）：清理链（逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方）、一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。只引用本目录：不引用原语与类型词汇，不负责服务装配和插件调度。
+- **资源** `resources/`（disposable-chain、resources、report）：清理链（逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方）、一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、绑着一次激活位次的 `Reporter` 与推迟转交的包装。只引用本目录：不引用原语与类型词汇，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`builtins` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖资源、原语与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（kernel、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 

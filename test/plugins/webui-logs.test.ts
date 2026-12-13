@@ -214,4 +214,31 @@ describe('实时日志', () => {
     a.debug('全部都推');
     await vi.waitFor(() => expect(conn.logs.slice(4)).toEqual(['全部都推']));
   });
+
+  it('内核说某个插件的话记在它名下：按这个插件筛，看得到它激活失败的那一条与抛出的错误的 stack', async () => {
+    // 应用自己的日志也进推给页面的中枢，像真实宿主那样
+    const port = await start(pageHub);
+    const conn = await openAdmin(port);
+    conn.send({ type: 'log.subscribe', filter: { plugin: 'zz-log-broken', level: 'error' } });
+    // 订阅生效之前写的收不到：反复写探针，到收到一条为止
+    const probing = new DefaultLogger('app:zz-log-broken', 'debug', pageHub);
+    await vi.waitFor(() => {
+      probing.error('订阅已生效');
+      expect(conn.logs).toContain('订阅已生效');
+    });
+    const boom = new Error('boom');
+    await apps[apps.length - 1].plugins.register(
+      definePlugin({
+        name: 'zz-log-broken',
+        apply() {
+          throw boom;
+        },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(conn.logs.filter(message => message !== '订阅已生效')).toEqual([
+        `插件 "zz-log-broken" 激活失败: ${boom.stack}`,
+      ]),
+    );
+  });
 });

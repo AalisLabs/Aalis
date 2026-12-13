@@ -5,7 +5,7 @@ import { ServiceContainer } from '../../packages/kernel/src/primitives/services.
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import { spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reporterTo, reportTo } from '../helpers/report-to.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -60,7 +60,7 @@ describe('互不依赖的插件变多时，定下要关的查表次数不按平�
     const lookups = async (count: number): Promise<number> => {
       const host = new ActivationHost(new ServiceContainer(), reportTo(log));
       for (let i = 0; i < count; i++) spawnActivation(host, `p${i}`);
-      const total = mapLookups(() => host.order.decide([...host.owners.values()], reporterTo(log)));
+      const total = mapLookups(() => host.order.decide([...host.owners.values()], reportTo(log)));
       await host.root.closed;
       return total;
     };

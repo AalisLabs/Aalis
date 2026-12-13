@@ -3,7 +3,7 @@ import { defineService, provide, services } from '../../packages/kernel/src/inde
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
 import { spawnActivation } from '../helpers/activation.js';
-import { reporterTo, reportTo } from '../helpers/report-to.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 describe('服务变更的通知带上是哪一种', () => {
@@ -22,7 +22,7 @@ describe('服务变更的通知带上是哪一种', () => {
     off();
     caps.services.use.prefer(t, 'p');
     // 被定下要关、还没开始关：它自己撤回的条目不算自行撤回
-    host.order.decide([activation], reporterTo(log));
+    host.order.decide([activation], reportTo(log));
     offU();
     await activation.closed;
     expect(seen).toEqual([

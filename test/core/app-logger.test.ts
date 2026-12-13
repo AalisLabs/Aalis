@@ -30,7 +30,7 @@ function makeApp(lines: string[]): { app: App; injected: Logger } {
 }
 
 describe('内核报出来的交给注入的日志器', () => {
-  it('记在空串名下的交给它自己，其余的交给按 scope 派生的子日志器，附带的值原样跟着', async () => {
+  it('内核自己起停的交给它自己，说某个实例的交给按实例 id 派生的子日志器，附带的值原样跟着', async () => {
     const lines: string[] = [];
     const { app, injected } = makeApp(lines);
     expect(app.logger).toBe(injected);
@@ -47,27 +47,21 @@ describe('内核报出来的交给注入的日志器', () => {
     await app.stop();
 
     expect(lines).toContain('host|info|已停止');
-    expect(lines).toContain('host:plugins|info|插件已注册: p1');
+    expect(lines).toContain('host:p1|info|插件已注册: p1');
     expect(lines).toContain('host:p1|warn|DisposableChain: dispose 抛出，已忽略 [tidy]: Error: boom');
   });
 
-  it('插件管理名下的用建 App 时取的那一个：之后内核再报多少条，都不再向注入的日志器要 plugins', async () => {
-    const asked: string[] = [];
-    const counting: Logger = {
-      debug() {},
-      info() {},
-      warn() {},
-      error() {},
-      child: scope => {
-        asked.push(scope);
-        return counting;
-      },
-    };
-    const app = new App({ logger: counting });
-    apps.push(app);
-    await app.plugins.register(definePlugin({ name: 'p1', apply() {} }));
-    await app.plugins.register(definePlugin({ name: 'p2', apply() {} }));
-    expect(asked.filter(scope => scope === 'plugins')).toEqual(['plugins']);
+  it('配置被拒的记在那个实例名下：登记时 error，重载时 warn', async () => {
+    const lines: string[] = [];
+    const { app } = makeApp(lines);
+    const plain = definePlugin({ name: 'p1', apply() {} });
+    expect(app.plugins.register(plain, [] as never, 'p1:second')).toBe(false);
+    await app.plugins.register(plain);
+    expect(app.plugins.reload('p1', { config: [] as never })).toBe(false);
+    expect(lines.filter(line => line.includes('无效'))).toEqual([
+      expect.stringMatching(/^host:p1:second\|error\|插件 "p1:second" 的配置无效，拒绝注册: /),
+      expect.stringMatching(/^host:p1\|warn\|reload: 插件 "p1" 的新配置无效，不重载: /),
+    ]);
   });
 });
 

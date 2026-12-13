@@ -33,8 +33,7 @@ export const config = defineService<(instanceId: string) => Config, Readonly<Con
 
 /**
  * 本次激活的日志器：装配时向提供者按本激活的登记位次取一次。插件激活拿到的是注入的日志器按它的实例 id 派生的子日志器，
- * 宿主根拿到的就是注入的那一个。提供者按作用域交出日志器：空串是注入的那一个，`plugins` 是建 App 时派生的那一个，其余的每次调用
- * 派生一个。
+ * 宿主根拿到的就是注入的那一个。提供者按作用域交出日志器：空串是注入的那一个，其余的每次调用派生一个。
  */
 export const logger = defineService<(scope: string) => Logger, Logger>('logger', port => port.provider(port.seat));
 
@@ -48,9 +47,9 @@ declare module '@aalis/kernel' {
 /** App 构造选项 */
 export interface AppOptions {
   /**
-   * 日志器：`app.logger` 就是这个对象，须满足 Logger 写明的要求。内核往外报的（它吞掉的错误、插件管理的经过）按记在谁名下
-   * 交给它：记在宿主根名下的与内核自己起停的交给它自己，其余的交给它按那个名字派生的子日志器（插件名下的是实例 id，
-   * 插件管理器的是 `plugins`）。什么时候交、哪些推迟一个微任务，见内核的 KernelOptions.report。
+   * 日志器：`app.logger` 就是这个对象，须满足 Logger 写明的要求。内核往外报的（它吞掉的错误、插件管理的经过）按说的是谁
+   * 交给它：宿主根的与不针对某一个实例的交给它自己，说某个实例的交给它按那个实例 id 派生的子日志器；App 拒收某个实例的
+   * 配置时记的那一条也在那个实例名下。什么时候交、哪些推迟一个微任务，见内核的 KernelOptions.report。
    */
   logger: Logger;
 }
@@ -93,11 +92,9 @@ export class App {
   constructor(options: AppOptions) {
     const root = options.logger;
     this.logger = root;
-    // 插件管理的日志器：内核的插件管理器报的登记、重载与下面配置被拒的日志排在一处
-    const log = root.child('plugins');
-    // 作用域 → 日志器：与内核往外报时的 scope、服务登记的位次是同一套名字。宿主根（空串）与插件管理（plugins）这两个与 App
-    // 一样久，各用留着的那一个；实例名下的每次现要（子日志器不带状态，Logger 的要求），不另存一张要清的表
-    const scoped = (scope: string): Logger => (scope === '' ? root : scope === 'plugins' ? log : root.child(scope));
+    // 作用域 → 日志器：与内核往外报时的 scope、服务登记的位次是同一套名字。宿主根（空串）用注入的那一个；实例名下的每次
+    // 现要（子日志器不带状态，Logger 的要求），不另存一张要清的表
+    const scoped = (scope: string): Logger => (scope === '' ? root : root.child(scope));
     const kernel = new Kernel({ report: (level, scope, message, ...args) => scoped(scope)[level](message, ...args) });
     this.#kernel = kernel;
     const manage = kernel.plugins;
@@ -130,7 +127,7 @@ export class App {
         try {
           own = given === undefined ? {} : ownConfigObject(given);
         } catch (err) {
-          log.error(`插件 "${id}" 的配置无效，拒绝注册:`, err);
+          scoped(id).error(`插件 "${id}" 的配置无效，拒绝注册:`, err);
           return false;
         }
         const accepted = manage.register(definition, id, options);
@@ -143,7 +140,7 @@ export class App {
           const given = change?.config;
           if (given !== undefined) next = ownConfigObject(given);
         } catch (err) {
-          log.warn(`reload: 插件 "${instanceId}" 的新配置无效，不重载:`, err);
+          scoped(instanceId).warn(`reload: 插件 "${instanceId}" 的新配置无效，不重载:`, err);
           return false;
         }
         const accepted = manage.reload(instanceId, change);

@@ -10,7 +10,7 @@ import {
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
-import { reporterTo } from '../helpers/report-to.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ============================================================
@@ -174,7 +174,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     const activating = activatePlugin(entry, {
       host,
-      reporter: reporterTo(silentLogger()),
+      report: reportTo(silentLogger()),
       fall() {},
       released() {},
       progressed() {},

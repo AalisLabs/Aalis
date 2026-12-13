@@ -11,5 +11,5 @@ export const reportTo =
   (level, scope, message, ...args) =>
     (scope === '' ? logger : logger.child(scope))[level](message, ...args);
 
-/** 白盒用例直接建内核内部对象（资源记录、关闭先后）时用：往这个日志器报、记在空串名下的那一面 */
+/** 白盒用例直接建资源记录时用：往这个日志器报、记在空串名下的那一面 */
 export const reporterTo = (logger: Logger): Reporter => new Reporter(reportTo(logger), '');

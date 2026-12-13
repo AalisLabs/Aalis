@@ -1,7 +1,7 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/management.js';
 import type { PluginEntry } from '../types/plugin.js';
 
-import { deferred, type Report, Reporter } from '../resources/report.js';
+import { deferred, type Report } from '../resources/report.js';
 
 import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
 
@@ -18,7 +18,8 @@ import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from 
  */
 export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
-  readonly #reporter: Reporter;
+  /** 管理器往外报用的出口：推迟交出的那一种（见 deferred），每条给出说的是哪个实例 */
+  readonly #report: Report;
   readonly #host: ActivationHost;
   /** 交给 activatePlugin 用的几样东西（见 ActivationDeps），构造一次 */
   readonly #deps: ActivationDeps;
@@ -58,10 +59,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   constructor(host: ActivationHost, report: Report) {
     this.#host = host;
     // 状态改到一半时的报告推迟交给宿主（见 deferred）；交给编排层自由函数的也是这一个
-    this.#reporter = new Reporter(deferred(report), 'plugins');
+    this.#report = deferred(report);
     this.#deps = {
       host,
-      reporter: this.#reporter,
+      report: this.#report,
       fall: entry => void this.#takeDown(entry),
       released: entry => this.#released(entry),
       progressed: () => this.#request(),
@@ -134,11 +135,11 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       for (const name of unmet) if (!this.#lost(name, leaving)) unmet.delete(name);
       for (const entry of retiring) {
         const lacks = entry.spec.required.find(name => unmet.has(name));
-        this.#reporter.info(`依赖 "${lacks}" 不可用，插件回到等待: ${entry.instanceId}`);
+        this.#report('info', entry.instanceId, `依赖 "${lacks}" 不可用，插件回到等待: ${entry.instanceId}`);
       }
       this.#host.order.decide(
         retiring.map(entry => entry.activation!),
-        this.#reporter,
+        this.#report,
       );
     }
   }
@@ -193,7 +194,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       disabled = options?.disabled === true;
       spec = validateDefinition(definition);
     } catch (err) {
-      this.#reporter.error('插件的定义或登记选项无效，拒绝注册:', err);
+      this.#report('error', instanceId ?? '', '插件的定义或登记选项无效，拒绝注册:', err);
       return false;
     }
     const id = instanceId ?? spec.name;
@@ -202,13 +203,13 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     // 实例 id 不与已有的激活相撞：宿主根占着它的 id 与位次（空串），其余是已登记的插件
     const { root } = this.#host;
     if (id === root.id || id === root.seat || this.#plugins.has(id)) {
-      this.#reporter.warn(`实例 id "${id}" 已被占用，跳过`);
+      this.#report('warn', id, `实例 id "${id}" 已被占用，跳过`);
       return false;
     }
     const entry: PluginRecord = { definition, spec, instanceId: id, enabled: !disabled };
     this.#plugins.set(id, entry);
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
-    this.#reporter.info(disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
+    this.#report('info', id, disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
     this.#judge(entry);
     return finish(this.#landed(entry));
   }
@@ -230,7 +231,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     // 关完之后才离开注册表（见 #released）：注册表是登记查重的依据（plugins.has(id)），提前摘除会让同一个 id 在旧激活
     // 还在关的时候重新登记，新旧实例同 id 并存：同名服务重复 provide、偏好按 contextId 二义。
     entry.disposed = 'unload';
-    this.#reporter.info(`插件已卸载: ${instanceId}`);
+    this.#report('info', instanceId, `插件已卸载: ${instanceId}`);
     return finish(this.#takeDown(entry));
   }
 
@@ -270,7 +271,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   async #takeDown(entry: PluginRecord): Promise<void> {
     this.#host.order.decide(
       this.#closure([entry]).flatMap(item => item.activation ?? []),
-      this.#reporter,
+      this.#report,
     );
     this.#request();
     if (entry.activation) await entry.activation.closed;
@@ -282,7 +283,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 停机中的请求常见于收尾路径。
    */
   #refuse(action: string, instanceId: string, why: string): false {
-    this.#reporter.debug(`${action}: 插件 "${instanceId}" ${why}`);
+    this.#report('debug', instanceId, `${action}: 插件 "${instanceId}" ${why}`);
     return false;
   }
 
@@ -378,7 +379,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     if (!entry.enabled || entry.failure !== undefined) {
       entry.enabled = true;
       entry.failure = undefined;
-      this.#reporter.info(`插件已启用: ${instanceId}`);
+      this.#report('info', instanceId, `插件已启用: ${instanceId}`);
       this.#judge(entry);
     }
     return finish(this.#landed(entry));
@@ -393,7 +394,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
     entry.enabled = false;
     entry.failure = undefined;
-    this.#reporter.info(`插件已禁用: ${instanceId}`);
+    this.#report('info', instanceId, `插件已禁用: ${instanceId}`);
     return finish(this.#takeDown(entry));
   }
 
@@ -436,7 +437,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       const definition = change?.definition;
       if (definition !== undefined) swap = { definition, spec: validateDefinition(definition) };
     } catch (err) {
-      this.#reporter.warn(`reload: 插件 "${instanceId}" 的新定义无效，不重载:`, err);
+      this.#report('warn', instanceId, `reload: 插件 "${instanceId}" 的新定义无效，不重载:`, err);
       return false;
     }
     const entry = this.#target('reload', instanceId);
@@ -462,7 +463,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   stop(): void {
     const live = [...this.#plugins.values()].filter(running);
     for (const entry of live) entry.disposed = 'stop';
-    this.#host.order.decide([...live.map(entry => entry.activation!), this.#host.root], this.#reporter);
+    this.#host.order.decide([...live.map(entry => entry.activation!), this.#host.root], this.#report);
   }
 }
 
