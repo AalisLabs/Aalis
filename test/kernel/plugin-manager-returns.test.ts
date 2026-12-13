@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { definePlugin, Kernel, lifecycle, type PluginDefinition } from '../../packages/kernel/src/index.js';
+import {
+  definePlugin,
+  defineService,
+  Kernel,
+  lifecycle,
+  type PluginDefinition,
+  provide,
+} from '../../packages/kernel/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -152,6 +159,28 @@ describe('unload 的返回值（规则 15、17）', () => {
     gate.resolve();
     expect(await Promise.all([first, second])).toEqual([true, true]);
     expect(app.plugins.getPlugin('p')).toBeUndefined();
+    await app.stop();
+  });
+});
+
+describe('已经启用的登记上再调 enable（规则 15）', () => {
+  it('还缺服务、没有排着的评估：当场看这条登记，没起激活就兑现；这次调用之后服务才来、起的那一次不归它等', async () => {
+    const app = silentApp();
+    const DEP = defineService<object>('t:plugin-manager-returns:dep');
+    const gate = deferred();
+    const root = app.bind({ provide });
+    await app.plugins.register(definePlugin({ name: 'user', uses: { dep: DEP }, apply: () => gate.promise }));
+    expect(app.plugins.getPlugin('user')?.state).toBe('pending');
+    const enabling = app.plugins.enable('user');
+    let answered = false;
+    void Promise.resolve(enabling).then(() => {
+      answered = true;
+    });
+    root.provide.use(DEP, {});
+    await macrotask();
+    expect({ state: app.plugins.getPlugin('user')?.state, answered }).toEqual({ state: 'activating', answered: true });
+    expect(await enabling).toBe(true);
+    gate.resolve();
     await app.stop();
   });
 });

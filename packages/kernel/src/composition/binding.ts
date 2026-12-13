@@ -5,7 +5,7 @@ import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 import type { Resources } from '../resources/resources.js';
 
 import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
-import type { ServiceRuntime } from './runtime.js';
+import type { Caller, ServiceRuntime } from './runtime.js';
 
 // 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、list() 条目与
 // follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不按「required 依赖不可用」处理，不会因此自动重试。
@@ -43,13 +43,7 @@ class ServiceUnavailableError extends Error {
 export const missingRequiredService = ServiceUnavailableError.missingIn;
 
 /** 绑定只需要资源记录与服务读取，不持有整个激活或插件管理器。 */
-interface BindingScope {
-  /** 消费方实例 id：本插件偏好认它 */
-  readonly id: string;
-  /** 清理归属：经它登记的条目记在这个身份名下，不是逻辑 id */
-  readonly owner: symbol;
-  readonly seat: string;
-  readonly resources: Resources;
+interface BindingScope extends Caller {
   readonly services: Pick<ServiceContainer, 'ranked'>;
   readonly watchServices: ServiceRuntime['watchServices'];
   /** 登记跟随边：挂上的那一条归 owner 提供；提供者开始关时经 pump 就地驱动交接；释放时带上撤回的落定 */
@@ -271,15 +265,33 @@ function createTarget<P, B>(
       interface Entry {
         item: Item;
         off?: () => unknown;
+        /** 这一项最近一次撤回的落定；同步撤完的为空 */
+        settling?: Promise<void>;
       }
       const entries = new Map<string, Entry>();
       /** 这张表此刻挂在哪一条登记上；没挂着（没有提供者、换人换到一半）为空 */
       let on: ServiceEntry | undefined;
-      /** 摘下一项在提供者上的登记并撤回，交回撤回的落定（同步撤完、本来就没登记上的不交回） */
+      /**
+       * 这张表从上次挂上以来发起、还没落定的撤回：整表摘下时的、手动退订的、同键替换的都在内，从这一家摘下时一并交回，
+       * 提供者关闭等的就是它们
+       */
+      const inflight = new Set<Promise<void>>();
+      /** 撤回一项在提供者上的登记，交回撤回的落定（同步撤完的不交回）并记在这一项上；在途的另记在这张表上，落定自删 */
+      const retract = (entry: Entry, off: () => unknown, key: string): Promise<void> | undefined => {
+        const settled = withdraw(off, `${name} "${key}"`);
+        entry.settling = settled;
+        if (settled) {
+          inflight.add(settled);
+          void settled.then(() => inflight.delete(settled));
+        }
+        return settled;
+      };
+      /** 摘下一项在提供者上的登记并撤回；已经摘下的（本激活开始关时摘的，之后跟随的清理又来退订）交回那一次撤回的落定 */
       const drop = (entry: Entry, key: string): Promise<void> | undefined => {
         const off = entry.off;
+        if (!off) return entry.settling;
         entry.off = undefined;
-        return off && withdraw(off, `${name} "${key}"`);
+        return retract(entry, off, key);
       };
 
       // 进门时 at 就是 on：add 传的是 on 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它
@@ -289,7 +301,7 @@ function createTarget<P, B>(
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
         // 失效登记就地撤回；不得覆盖重入调用已接住的句柄
         if (entries.get(key) === entry && on === at && !scope.resources.disposed && !entry.off) entry.off = off;
-        else withdraw(off, `${name} "${key}"`);
+        else retract(entry, off, key);
       };
 
       // 归属表创建即跟随：同一个资源口上多张归属表的重挂次序 = 创建次序（如分组先于工具），不取决于谁先被登记。
@@ -310,12 +322,11 @@ function createTarget<P, B>(
         }
         return () => {
           on = undefined;
-          const pending: Promise<void>[] = [];
-          for (const [key, item] of entries) {
-            const settled = drop(item, key);
-            if (settled) pending.push(settled);
-          }
-          // 返回聚合 Promise 只为让跟随边留到整批撤回落定；拒绝已各自接住
+          for (const [key, item] of entries) drop(item, key);
+          // 交回聚合 Promise 只为让跟随边留到这一家上的撤回全部落定（撤回的回调里又退订、同键替换出来的也在内）；
+          // 拒绝已各自接住
+          const pending = [...inflight];
+          inflight.clear();
           return pending.length === 0 ? undefined : Promise.all(pending);
         };
       }, true);

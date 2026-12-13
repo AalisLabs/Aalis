@@ -221,7 +221,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    *   那一次做完：兑现时该实例已关完并离开注册表）
    */
   unload(instanceId: string): false | Promise<true> {
-    const entry = this.#target('unload', instanceId, true);
+    const entry = this.#target('unload', instanceId);
     if (!entry) return false;
 
     // 已有卸载在途：不再拿下一次，等它关完（关完的那一刻它已离开注册表）。被卸载的登记没有激活时，它在拿下它的那个同步段
@@ -292,14 +292,13 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   /**
    * 管理动作的前置检查，依次为：不在注册表、停机中（根激活已被定下要关）、卸载在途，挡下时经 {@link #refuse}
    * 记一笔并返回 false。停机先于后一项：清理回调里的 unload 若去等在途的卸载，会与停机互等。
-   * 卸载在途的登记不再接管理动作：它关完就离开注册表。
-   * joinDisposed 时交回这条登记，由 unload 等在途的那一次。
+   * 卸载在途的登记不再接管理动作：它关完就离开注册表。只有 unload 交回这条登记，等在途的那一次。
    */
-  #target(action: string, instanceId: string, joinDisposed = false): PluginRecord | false {
+  #target(action: 'unload' | 'enable' | 'disable' | 'reload', instanceId: string): PluginRecord | false {
     const entry = this.#plugins.get(instanceId);
     if (!entry) return this.#refuse(action, instanceId, '不在注册表');
     if (this.#host.root.resources.disposed) return this.#refuse(action, instanceId, '处于停机态');
-    if (entry.disposed && !joinDisposed) return this.#refuse(action, instanceId, '卸载在途');
+    if (entry.disposed && action !== 'unload') return this.#refuse(action, instanceId, '卸载在途');
     return entry;
   }
 
@@ -377,7 +376,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const entry = this.#target('enable', instanceId);
     if (!entry) return false;
     // 停用着或记着失败的改回启用、清掉失败；旧激活还在关的这时也不起（见 #open），它关完之后的评估会把它接上。
-    // 已经启用的不改，也不请求评估，同样等它这一次落定：正在初始化的等它，条件刚成立、还没轮到评估的等那次评估起它
+    // 已经启用的不改，也不请求评估（状态订阅的回调里重复启用不引出新的通知），同样等它这一次落定：正在初始化的等它，
+    // 条件刚成立、还没轮到评估的等那次评估起它；这次调用之后条件才成立的不归它等
     if (!entry.enabled || entry.failure !== undefined) {
       entry.enabled = true;
       entry.failure = undefined;

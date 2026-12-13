@@ -169,6 +169,212 @@ describe('退订交回这一项撤回的落定', () => {
   });
 });
 
+describe('提供者关闭时等挂在它上面、还没落定的撤回（规则 3、12）', () => {
+  /** 插件 p 提供登记型服务，各项的撤回由 offOf 给；交回关闭 p 的入口与日志 */
+  async function provider(offOf: (item: string, log: string[]) => () => unknown) {
+    const app = kernel();
+    const log: string[] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(HUB, { add: item => offOf(item, log) });
+          lifecycle.use.onDispose(() => void log.push('提供者清理'));
+        },
+      }),
+    );
+    /** 关闭 p，让出一轮之后记下它的状态，放行 gate 再等它关完 */
+    const close = async (gate: { resolve(): void }) => {
+      const closing = app.plugins.disable('p');
+      await macrotask();
+      const before = stateOf(app, 'p');
+      gate.resolve();
+      await closing;
+      return before;
+    };
+    return { app, log, close };
+  }
+
+  it('手动退订的撤回还没落定就关提供者：等它落定才清理', async () => {
+    const gate = deferred();
+    const { app, log, close } = await provider((item, log) => async () => {
+      log.push(`摘除 ${item}`);
+      await gate.promise;
+      log.push(`撤回落定 ${item}`);
+    });
+    void app.bind({ hub: optional(HUB) }).hub.use.add('a')();
+    const before = await close(gate);
+    expect({ before, log }).toEqual({ before: 'deactivating', log: ['摘除 a', '撤回落定 a', '提供者清理'] });
+  });
+
+  it('交接时前一项的撤回里退订了同表的后一项：后一项的撤回同样等到落定', async () => {
+    const gate = deferred();
+    let offB: (() => unknown) | undefined;
+    const { app, log, close } = await provider((item, log) => () => {
+      log.push(`摘除 ${item}`);
+      if (item === 'a') return void offB?.();
+      return gate.promise.then(() => void log.push(`撤回落定 ${item}`));
+    });
+    const table = app.bind({ hub: optional(HUB) }).hub.use;
+    table.add('a');
+    offB = table.add('b');
+    const before = await close(gate);
+    expect({ before, log }).toEqual({
+      before: 'deactivating',
+      log: ['摘除 a', '摘除 b', '撤回落定 b', '提供者清理'],
+    });
+  });
+
+  it('交接时前一项的撤回里同键替换了后一项：被替换掉的那一份的撤回同样等到落定', async () => {
+    const gate = deferred();
+    let table: Registrar<string> | undefined;
+    let replaced = false;
+    const { app, log, close } = await provider((item, log) => () => {
+      log.push(`摘除 ${item}`);
+      if (item === 'a' && !replaced) {
+        replaced = true;
+        table?.add('b');
+        return;
+      }
+      if (item === 'b') return gate.promise.then(() => void log.push('撤回落定 b'));
+    });
+    table = app.bind({ hub: optional(HUB) }).hub.use;
+    table.add('a');
+    table.add('b');
+    const before = await close(gate);
+    expect({ before, log }).toEqual({
+      before: 'deactivating',
+      log: ['摘除 a', '摘除 b', '撤回落定 b', '提供者清理'],
+    });
+  });
+
+  it('登记的回调里同键再登记：外层那一份当场撤回，撤回还没落定就关提供者：等它落定才清理', async () => {
+    const gate = deferred();
+    let table: Registrar<string> | undefined;
+    let calls = 0;
+    const { app, log, close } = await provider((item, log) => {
+      // 头一次进来时重入：里层那一份成为这个键的登记，外层这一份回去之后被当场撤回
+      if (++calls === 1) {
+        table?.add(item);
+        return () => gate.promise.then(() => void log.push('外层撤回落定'));
+      }
+      return () => {};
+    });
+    table = app.bind({ hub: optional(HUB) }).hub.use;
+    table.add('a');
+    const before = await close(gate);
+    expect({ before, log }).toEqual({ before: 'deactivating', log: ['外层撤回落定', '提供者清理'] });
+  });
+
+  /** a（位次在前，撤回要等 gate）与 b（撤回是同步的）两家都提供登记型服务，各自清理时记一笔 */
+  async function twoProviders(gate: { promise: Promise<void> }) {
+    const app = kernel();
+    const log: string[] = [];
+    const hubPlugin = (name: string, priority: number, off: () => unknown) =>
+      definePlugin({
+        name,
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(HUB, { add: () => off }, { priority });
+          lifecycle.use.onDispose(() => void log.push(`${name} 清理`));
+        },
+      });
+    await app.plugins.register(hubPlugin('a', 1, () => gate.promise));
+    await app.plugins.register(hubPlugin('b', 0, () => {}));
+    return { app, log };
+  }
+
+  it('换到另一家之后那一家关闭：不等前一家上还没落定的撤回', async () => {
+    const gate = deferred();
+    const { app, log } = await twoProviders(gate);
+    app.bind({ hub: optional(HUB) }).hub.use.add('k');
+    // a 关闭：登记表换到 b，k 在 a 上的撤回在途，a 等着；b 随后关闭，它上面没有在途的撤回
+    const closing = [app.plugins.disable('a'), app.plugins.disable('b')];
+    await macrotask();
+    expect({ a: stateOf(app, 'a'), b: stateOf(app, 'b'), log }).toEqual({
+      a: 'deactivating',
+      b: 'disabled',
+      log: ['b 清理'],
+    });
+    gate.resolve();
+    await Promise.all(closing);
+    expect(log).toEqual(['b 清理', 'a 清理']);
+  });
+
+  it('换过一家之后再退订：交回的是最近一次撤回的落定，前一家上还没落定的那一次不算在内', async () => {
+    const gate = deferred();
+    const { app, log } = await twoProviders(gate);
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(S, {});
+          lifecycle.use.onDispose(() => void log.push('p 清理'));
+        },
+      }),
+    );
+    await app.plugins.register(
+      definePlugin({
+        name: 'u',
+        uses: { s: optional(S), hub: optional(HUB) },
+        apply: ({ s, hub }) => void s.follow(() => hub.use.add('k')),
+      }),
+    );
+    // a 关闭：k 换到 b，它在 a 上的撤回在途。之后 u 关：k 从 b 上同步撤完；p 再关，驱动 u 的跟随清理把退订交回，
+    // 这时交回的是空，p 不等 a 上的那一次
+    const closing = [app.plugins.disable('a')];
+    await macrotask();
+    closing.push(app.plugins.disable('u'), app.plugins.disable('p'));
+    await macrotask();
+    expect({ a: stateOf(app, 'a'), p: stateOf(app, 'p'), log }).toEqual({
+      a: 'deactivating',
+      p: 'disabled',
+      log: ['p 清理'],
+    });
+    gate.resolve();
+    await Promise.all(closing);
+  });
+
+  it('跟随方先开始关、撤回已在途，另一家提供者随后关时驱动的清理把同一个退订交回：等那次撤回落定才清理', async () => {
+    const app = kernel();
+    const gate = deferred();
+    const log: string[] = [];
+    app.bind({ provide }).provide.use(HUB, {
+      add: () => async () => {
+        log.push('摘除');
+        await gate.promise;
+        log.push('撤回落定');
+      },
+    });
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(S, {});
+          lifecycle.use.onDispose(() => void log.push('提供者清理'));
+        },
+      }),
+    );
+    await app.plugins.register(
+      definePlugin({
+        name: 'u',
+        uses: { s: optional(S), hub: HUB },
+        apply: ({ s, hub }) => void s.follow(() => hub.use.add('k')),
+      }),
+    );
+    // u 先被定下、开始关：它在登记表上的这一项当场撤回（在途）；p 随后关，驱动 u 挂在 S 上的跟随清理
+    const closing = [app.plugins.disable('u'), app.plugins.disable('p')];
+    await macrotask();
+    const before = stateOf(app, 'p');
+    gate.resolve();
+    await Promise.all(closing);
+    expect({ before, log }).toEqual({ before: 'deactivating', log: ['摘除', '撤回落定', '提供者清理'] });
+  });
+});
+
 describe('激活在自己发布的服务上经登记表登记了一项', () => {
   it('这一项的撤回要等本激活自己的跟随清理才落定：关闭不先等它，撤回链照常走，随后关完（规则 12）', async () => {
     const app = kernel();

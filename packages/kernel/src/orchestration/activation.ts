@@ -79,12 +79,17 @@ export class Activation {
    * 登记要到那次跟随的清理落定才撤，这时才带上落定；先驱动哪一条不影响收到哪些。没有在落定的边时与只走一遍相同。
    * 直接遍历边的集合、不先拷一份：前一条边的交接里已经释放掉的边（那个跟随者换到了别家）不再驱动，它的 pump 管的是
    * 跟随者此刻挂着的那一条，那一条已不在本激活上。
+   *
+   * 每一遍的驱动放在 gather 里做（见 ActivationHost）：跟随的清理是外来代码，里面再发布、撤回服务的，引出的通知排到
+   * 这一遍驱动完才送，不嵌在清理里。
    */
-  handover(): Promise<unknown> | undefined {
-    for (const edge of this.#inbound) if (!edge.settling && edge.follower !== this) edge.pump();
+  handover(gather: (run: () => void) => void): Promise<unknown> | undefined {
+    gather(() => {
+      for (const edge of this.#inbound) if (!edge.settling && edge.follower !== this) edge.pump();
+    });
     const pending: Promise<void>[] = [];
     for (const edge of this.#inbound) if (edge.settling && edge.follower !== this) pending.push(edge.settling);
-    return pending.length === 0 ? undefined : Promise.all(pending).then(() => this.handover());
+    return pending.length === 0 ? undefined : Promise.all(pending).then(() => this.handover(gather));
   }
 
   /**

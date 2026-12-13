@@ -6,6 +6,7 @@ import {
   lifecycle,
   optional,
   provide,
+  type Registrar,
   services,
 } from '../../packages/kernel/src/index.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
@@ -460,6 +461,28 @@ describe('提供者开始关时等挂在它服务上的跟随者交接落定（�
     await tick();
     expect(closed).toBe(false);
     release();
+    await closing;
+    await closeActivations(host, consumer, host.root);
+  });
+
+  it('手动退订的撤回已经落定：提供者开始关时没有在途的可等，不点名这位使用方', async () => {
+    const { host } = createActivationFixture();
+    const hub = defineService<{ add(x: string): () => unknown }, Registrar<string>>('t:settled-hub', port =>
+      port.registrar({ key: (x: string) => x, register: (p, x: string) => p.add(x) }),
+    );
+    const provider = spawnActivation(host, 'provider');
+    host
+      .bind(provider, { provide })
+      .provide.use(hub, { add: x => (x === 'slow' ? () => Promise.resolve() : () => {}) });
+    const consumer = spawnActivation(host, 'consumer');
+    const table = host.bind(consumer, { h: hub }).h.use;
+    table.add('kept');
+    await table.add('slow')();
+    const started = deferred();
+    provider.resources.onCut(() => started.resolve());
+    const closing = closeActivations(host, provider);
+    await started.promise;
+    expect(provider.waitingFor).toEqual([]);
     await closing;
     await closeActivations(host, consumer, host.root);
   });

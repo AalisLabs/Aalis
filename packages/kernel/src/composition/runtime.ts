@@ -1,5 +1,17 @@
 import type { ServiceContainer } from '../primitives/services.js';
 
+import type { Resources } from '../resources/resources.js';
+
+/** 装配与内置服务认的调用方：一次激活的这几项（结构上即激活记录的这几项） */
+export interface Caller {
+  /** 实例 id：本插件偏好认它 */
+  readonly id: string;
+  /** 清理归属：经它登记的条目记在这个身份名下，不是逻辑 id */
+  readonly owner: symbol;
+  readonly seat: string;
+  readonly resources: Resources;
+}
+
 /**
  * 一次服务变更是哪一种：新登记了一条，或没在关的登记方自行撤回了一条。改偏好、已被定下要关的激活撤回或被整体摘除条目
  * 不属于这两种

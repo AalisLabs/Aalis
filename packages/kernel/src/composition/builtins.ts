@@ -11,10 +11,8 @@
 
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
 
-import type { Resources } from '../resources/resources.js';
-
 import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
-import type { ServiceRuntime } from './runtime.js';
+import type { Caller, ServiceRuntime } from './runtime.js';
 
 /** `provide` 的登记选项 */
 export interface ProvideOptions {
@@ -29,14 +27,6 @@ export interface ProvideOptions {
    * 清理仍归本激活。
    */
   entryId?: string;
-}
-
-/** 提供者按身份认出的调用方激活（结构上即激活记录的这几项） */
-interface BuiltinCaller {
-  readonly id: string;
-  readonly owner: symbol;
-  readonly seat: string;
-  readonly resources: Resources;
 }
 
 /** 内置服务的描述符：提供者是「身份 → 门面」，bind 以本资源口的身份取门面 */
@@ -130,9 +120,9 @@ export const services = builtin<Services>('services');
  */
 export function builtinProviders(
   runtime: ServiceRuntime,
-  caller: (identity: symbol, name: string) => BuiltinCaller,
+  caller: (identity: symbol, name: string) => Caller,
 ): { provide: (identity: symbol) => Provide; rest: Array<[AnyDescriptor, (identity: symbol) => unknown]> } {
-  const entry = <B>(descriptor: ServiceDescriptor<(identity: symbol) => B, B>, view: (c: BuiltinCaller) => B) =>
+  const entry = <B>(descriptor: ServiceDescriptor<(identity: symbol) => B, B>, view: (c: Caller) => B) =>
     [descriptor, (identity: symbol) => view(caller(identity, descriptor.name))] as [AnyDescriptor, (i: symbol) => B];
   const container = runtime.services;
   const shared: Services = {

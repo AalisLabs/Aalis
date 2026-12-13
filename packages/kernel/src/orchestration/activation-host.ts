@@ -23,7 +23,7 @@ export class ActivationHost {
   /**
    * 执行 run，随后把排着的服务变更送给看那个服务的订阅；run 途中与送的途中再来的只排着，由最外层这一次送完。
    * 一次服务变更用它送；一次激活切断对外登记也在它里面做：切断项逐个执行，撤回的回调是外来代码，里面再发布、撤回服务的，
-   * 下游的跟随等这次激活对外的登记全部撤完才收敛
+   * 下游的跟随等这次激活对外的登记全部撤完才收敛。随后驱动挂在它上面的跟随交接，每一遍同样在它里面做
    */
   readonly #gather: (run: () => void) => void;
 
@@ -95,7 +95,7 @@ export class ActivationHost {
       // 随后、提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理
       cut: (cuts): Promise<unknown> | undefined => {
         this.#gather(cuts);
-        const settling = activation.handover();
+        const settling = activation.handover(this.#gather);
         for (const name of removed) runtime.serviceChanged(name);
         return settling;
       },

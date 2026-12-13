@@ -61,7 +61,8 @@ export interface ServiceSelection<B> {
 export interface Registrar<Item> {
   /**
    * 登记一条；返回退订（按条目身份，旧退订对已被替换的登记无动作）。这一项的撤回是异步的，退订交回它的落定（不拒绝，
-   * 拒绝已记下）：把退订原样当作 `follow` 的清理交回，提供者关闭时就等到这一项撤完
+   * 拒绝已记下）：把退订原样当作 `follow` 的清理交回，提供者关闭时就等到这一项撤完。这一项已随本激活开始关而撤回、
+   * 撤回还在途时再调，交回的是那一次的落定
    */
   add(item: Item): () => void | Promise<void>;
 }

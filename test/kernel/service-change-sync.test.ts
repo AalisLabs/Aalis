@@ -246,4 +246,24 @@ describe('服务变更时内核的跟随就地收敛', () => {
     await app.plugins.disable('zz-provider');
     expect({ atCleanup, heard: heard.at(-1) }).toEqual({ atCleanup: [[]], heard: [] });
   });
+
+  it('提供者关闭驱动的交接里，跟随的清理又发布了服务：引出的跟随等这一轮交接驱动完才挂上，不嵌在清理里（规则 11、12）', async () => {
+    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const X = defineService<object>('t:service-change-sync:x');
+    const Y = defineService<object>('t:service-change-sync:y');
+    const root = app.bind({ provide, x: optional(X), y: optional(Y) });
+    const trace: string[] = [];
+    root.y.follow(() => void trace.push('y 挂上'));
+    root.x.follow(() => () => {
+      trace.push('x 的清理开始');
+      root.provide.use(Y, {});
+      trace.push('x 的清理返回');
+    });
+    await app.plugins.register(
+      definePlugin({ name: 'p', uses: { provide }, apply: ({ provide }) => void provide.use(X, {}) }),
+    );
+    await app.plugins.disable('p');
+    expect(trace).toEqual(['x 的清理开始', 'x 的清理返回', 'y 挂上']);
+    await app.stop();
+  });
 });

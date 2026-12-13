@@ -121,7 +121,7 @@ describe('跟随的清理里把本插件定下要关', () => {
     expect(log).toEqual(['first A', 'second A aborted=true']);
   });
 
-  it('提供者关闭时，前一条跟随的清理让后一条先换到了别家、又停用了本插件：交接不去动挂在别家的那一条（规则 12）', async () => {
+  it('提供者关闭驱动的交接里，前一条跟随的清理改了偏好、又停用了本插件：改偏好引出的换人排在这一遍交接之后，那时本插件已被定下，后一条只清掉挂在关闭那一家上的、不挂到别家（规则 11、12）', async () => {
     const app = kernel();
     const host = app.bind({ provide, services });
     host.provide.use(X, { id: 'B' }, { entryId: 'B' });
@@ -153,12 +153,12 @@ describe('跟随的清理里把本插件定下要关', () => {
     );
     await app.plugins.register(holding(gate.promise));
     await app.plugins.disable('A');
-    // A 关完了；f 被定下要关、在等 down：它换到 B 上的那一条还挂着
+    // A 关完了；f 被定下要关、在等 down：后一条挂在 A 上的那一次由 A 的交接清掉（取消信号还没断），没有再挂到 B 上
     expect(waitingFor(app, 'f')).toEqual(['down']);
-    expect(log).toEqual(['+A', '-A aborted=false', '+B']);
+    expect(log).toEqual(['+A', '-A aborted=false']);
     gate.resolve();
     await app.stop();
-    expect(log).toEqual(['+A', '-A aborted=false', '+B', '-B aborted=true']);
+    expect(log).toEqual(['+A', '-A aborted=false']);
   });
 });
 
