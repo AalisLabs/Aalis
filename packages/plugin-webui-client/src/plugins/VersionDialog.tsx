@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Select } from '../components/Select';
-import { fullTime } from '../format';
+import { fullTime, partsText } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord } from '../rest';
 
@@ -179,7 +179,13 @@ export function VersionDialog({
           value={chosen}
           options={versions.map(row => ({
             value: row.version,
-            label: `${row.version} · ${row.channel}${row.version === installedVersion ? ` · ${tr('marketInstalledVersion')}` : row.upgradable ? '' : ` · ${tr('marketNoDowngrade')}`}`,
+            label: partsText([
+              row.version,
+              row.channel,
+              row.version === installedVersion
+                ? tr('marketInstalledVersion')
+                : !row.upgradable && tr('marketNoDowngrade'),
+            ]),
           }))}
           onChange={setChosen}
         />

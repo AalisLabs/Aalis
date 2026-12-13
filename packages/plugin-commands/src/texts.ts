@@ -25,6 +25,7 @@ const SOURCE = {
   overview: '可用指令（{count, number} 条）：',
   overviewHint: '详情：{prefix}help 指令名，或在指令后加 -h',
   children: '{count, number} 个子指令',
+  notesSeparator: '，',
   usage: '用法：{usage}',
   spaced: '{head} {tail}',
   subcommandSlot: '<子指令>',

@@ -25,8 +25,8 @@ import {
 // 与称呼、继承的先后都取自会话服务给的层表，插件启停与设置变了时重取
 
 /**
- * 列表里一层的名字（组名已是层的称呼，这里写是哪一份、带平台）：全局写层表里的称呼，平台档写平台名，平台类型档写「平台 · 类型的
- * 显示名」（没有时写类型名），场所写称呼（窗口场所的平台与目标另写在第二行，见 whereOf）
+ * 列表里一层的名字（组名已是层的称呼，这里写是哪一份、带平台）：全局写层表里的称呼，平台档写平台名，平台类型档写「平台（类型的
+ * 显示名）」（没有时写类型名），场所写称呼（窗口场所的平台与目标另写在第二行，见 whereOf）
  */
 function itemName(order: LayerOrder, { layer, label }: LayerInfo): string {
   switch (layer.scope) {
@@ -35,7 +35,7 @@ function itemName(order: LayerOrder, { layer, label }: LayerInfo): string {
     case 'platform':
       return layer.platform;
     case 'platformType':
-      return `${layer.platform} · ${label ?? layer.type}`;
+      return tr('qualifiedName', { name: layer.platform, qualifier: label ?? layer.type });
     case 'place':
       return label ?? layer.key;
   }
@@ -47,7 +47,7 @@ function itemName(order: LayerOrder, { layer, label }: LayerInfo): string {
  */
 function whereOf({ layer, platform }: LayerInfo): string | undefined {
   if (layer.scope !== 'place' || platform === undefined) return undefined;
-  return `${platform} · ${layer.key.split(':').slice(2).join(':')}`;
+  return tr('qualifiedName', { name: platform, qualifier: layer.key.split(':').slice(2).join(':') });
 }
 
 /** 一层的来源取的是哪一份：平台档、平台类型档按这一层自己的平台与类型，窗口场所按层的列表给的 */

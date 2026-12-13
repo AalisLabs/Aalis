@@ -324,7 +324,7 @@ describe('内置指令的说明与回复按会话的语言', () => {
     const lines = (await s.ask(await s.session(['en']), '/help')).content.split('\n');
     expect(lines).toEqual(
       expect.arrayContaining([
-        '- /clear — Clear the memory of this session · 1 subcommand',
+        '- /clear — Clear the memory of this session, 1 subcommand',
         '- /restart — Restart the application',
         '- /shutdown — Shut down the application',
         '- /status — Show the system status',

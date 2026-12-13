@@ -49,7 +49,7 @@ function withHints(layers: readonly LayerInfo[], workspaces: readonly WorkspaceG
 export const labelOf = (order: LayerOrder, name: string) => order.find(entry => entry.name === name)?.label ?? name;
 
 /**
- * 一层的标题：层表里的称呼，后面写这一层取的是哪一份（规则同 {@link sourceTitle}），如「平台档「onebot」」「平台类型档「onebot · 群」」
+ * 一层的标题：层表里的称呼，后面写这一层取的是哪一份（规则同 {@link sourceTitle}），如「平台档「onebot」」「平台类型档「onebot（群）」」
  * 「群「读书会」（场所）」。label 是层的列表给这一层的称呼（类型的显示名、场所的称呼），没有时写类型名、场所键
  */
 export function layerTitle(order: LayerOrder, layer: SettingLayer, label?: string): string {
@@ -136,7 +136,7 @@ export function sourceTitle(order: LayerOrder, source: string, at: SourceContext
     source === 'platform'
       ? at.platform
       : source === 'platformType' && at.platform && at.chatType
-        ? `${at.platform} · ${at.chatType}`
+        ? tr('qualifiedName', { name: at.platform, qualifier: at.chatType })
         : undefined;
   return detail ? tr('layerDetail', { layer: name, detail }) : name;
 }

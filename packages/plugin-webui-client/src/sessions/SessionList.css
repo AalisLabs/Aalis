@@ -106,17 +106,13 @@
 
 .session-group-count,
 .session-group-hint {
+  margin-left: var(--space-2);
   font-weight: var(--weight-regular);
   color: var(--color-text-3);
 }
 
 .session-group-count {
   flex-shrink: 0;
-}
-
-.session-group-count::before,
-.session-group-hint::before {
-  content: "· ";
 }
 
 /* 往年的月归在年下面，往里缩一级 */

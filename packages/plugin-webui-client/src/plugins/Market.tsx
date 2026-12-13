@@ -11,7 +11,7 @@ import { IconButton } from '../components/IconButton';
 import { Panel } from '../components/Panel';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
-import { compactNumber, listTime, lower } from '../format';
+import { compactNumber, listTime, lower, partsText } from '../format';
 import { text, tr } from '../language';
 import { getJson, isRecord, postJson } from '../rest';
 import { paths } from '../routes';
@@ -720,7 +720,7 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketE
         {pkg.provides.length > 0 && (
           <p className="market-entry-meta">{tr('providesList', { services: pkg.provides })}</p>
         )}
-        {meta.length > 0 && <p className="market-entry-meta">{meta.join(' · ')}</p>}
+        {meta.length > 0 && <p className="market-entry-meta">{partsText(meta)}</p>}
         <div className="market-entry-actions">
           <Button variant="text" onClick={onDetail}>
             {tr('marketDetails')}

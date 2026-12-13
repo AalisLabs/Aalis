@@ -334,15 +334,15 @@ describe('会话默认', () => {
       { ...handlers(layers), 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, ...same]) },
       settingsRest(),
     );
-    await layerList().findByRole('link', { name: '工作区「app · work」' });
+    await layerList().findByRole('link', { name: '工作区「app（work）」' });
     expect(groups().at(-1)).toEqual([
       '场所',
-      ['默认工作区', '工作区「app · work」', '工作区「app · personal」', '工作区「论文」'],
+      ['默认工作区', '工作区「app（work）」', '工作区「app（personal）」', '工作区「论文」'],
     ]);
-    fireEvent.click(layerList().getByRole('link', { name: '工作区「app · personal」' }));
-    expect(section().getByRole('heading', { name: '工作区「app · personal」（场所）' })).toBeTruthy();
+    fireEvent.click(layerList().getByRole('link', { name: '工作区「app（personal）」' }));
+    expect(section().getByRole('heading', { name: '工作区「app（personal）」（场所）' })).toBeTruthy();
     fireEvent.change(section().getByRole('searchbox', { name: '搜索层' }), { target: { value: 'personal' } });
-    expect(groups()).toEqual([['场所', ['工作区「app · personal」']]]);
+    expect(groups()).toEqual([['场所', ['工作区「app（personal）」']]]);
   });
 
   it('同名的项目工作区：会话列表比层的列表晚到时先照层的列表给的写，列表到了换上带区分段的叫法', async () => {
@@ -358,8 +358,8 @@ describe('会话默认', () => {
     app = await renderApp('/settings/session-defaults', handlers(layers), settingsRest());
     expect(await layerList().findAllByRole('link', { name: '工作区「app」' })).toHaveLength(2);
     act(() => server().reply('sessions/list', { sessions: [], groups: [], workspaces: [HOME_WORKSPACE, ...same] }));
-    expect(await layerList().findByRole('link', { name: '工作区「app · work」' })).toBeTruthy();
-    expect(layerList().getByRole('link', { name: '工作区「app · personal」' })).toBeTruthy();
+    expect(await layerList().findByRole('link', { name: '工作区「app（work）」' })).toBeTruthy();
+    expect(layerList().getByRole('link', { name: '工作区「app（personal）」' })).toBeTruthy();
   });
 
   it('第一步选层：全局、平台档、平台类型档、场所四组，组名取自层表，平台类型写声明的显示名（没有时写类型名），窗口场所在第二行写平台与目标（场所键第二个冒号之后的全部，目标里可以有冒号）；第二步改这一层的项，所选的层记进地址；宽屏左右并排', async () => {
@@ -368,20 +368,20 @@ describe('会话默认', () => {
     expect(groups()).toEqual([
       ['全局（插件配置）', ['全局（插件配置）']],
       ['平台档', ['cli', 'onebot', 'webui']],
-      ['平台类型档', ['onebot · channel', 'onebot · 群', 'onebot · 私聊']],
-      ['场所', ['默认工作区', '工作区「论文」', '群「读书会」onebot · 20001', '频道「公告」onebot · 30001:40001']],
+      ['平台类型档', ['onebot（channel）', 'onebot（群）', 'onebot（私聊）']],
+      ['场所', ['默认工作区', '工作区「论文」', '群「读书会」onebot（20001）', '频道「公告」onebot（30001:40001）']],
     ]);
     const window = layerList().getByRole('link', { name: /读书会/ });
     expect(window.querySelector('.list-item-title')?.textContent).toBe('群「读书会」');
-    expect(window.querySelector('.list-item-detail')?.textContent).toBe('onebot · 20001');
+    expect(window.querySelector('.list-item-detail')?.textContent).toBe('onebot（20001）');
     expect(section().getByText('先在左边选一层')).toBeTruthy();
     expect(requests('session/config/layer/get')).toEqual([]);
 
-    fireEvent.click(layerList().getByRole('link', { name: 'onebot · 群' }));
+    fireEvent.click(layerList().getByRole('link', { name: 'onebot（群）' }));
     expect(app.where()).toBe('/settings/session-defaults?layer=platformType%3Aonebot%3Agroup');
     await vi.waitFor(() => expect(requests('session/config/layer/get')).toEqual([{ layer: ONEBOT_GROUP }]));
-    expect(section().getByRole('heading', { name: '平台类型档「onebot · 群」' })).toBeTruthy();
-    expect(layerList().getByRole('link', { name: 'onebot · 群' }).getAttribute('aria-current')).toBe('page');
+    expect(section().getByRole('heading', { name: '平台类型档「onebot（群）」' })).toBeTruthy();
+    expect(layerList().getByRole('link', { name: 'onebot（群）' }).getAttribute('aria-current')).toBe('page');
     await section().findByRole('group', { name: '人设' });
     expect(settingRow('人设').getByText('<群人设>')).toBeTruthy();
     expect(settingRow('人设').queryByText(/^来自：/), '这一层自己设的不写来源').toBeNull();
@@ -404,7 +404,7 @@ describe('会话默认', () => {
 
   it('地址带着层打开就是那一层；场所的标题写场所的称呼与层名、不带平台；地址里的层不在了时回到选层', async () => {
     app = await renderApp('/settings/session-defaults?layer=platformType%3Aonebot%3Agroup', handlers(), settingsRest());
-    expect(await section().findByRole('heading', { name: '平台类型档「onebot · 群」' })).toBeTruthy();
+    expect(await section().findByRole('heading', { name: '平台类型档「onebot（群）」' })).toBeTruthy();
     await vi.waitFor(() => expect(requests('session/config/layer/get')).toEqual([{ layer: ONEBOT_GROUP }]));
     app.close();
 
@@ -467,7 +467,7 @@ describe('会话默认', () => {
       handlers(),
       settingsRest(),
     );
-    expect(await settingRow('人设').findByText('来自：平台类型档「onebot · 群」')).toBeTruthy();
+    expect(await settingRow('人设').findByText('来自：平台类型档「onebot（群）」')).toBeTruthy();
   });
 
   it('搜索：按层的称呼、平台名、类型名与类型的显示名、场所名、窗口场所第二行的平台与目标与场所键过滤', async () => {
@@ -476,17 +476,17 @@ describe('会话默认', () => {
     fireEvent.change(search, { target: { value: 'onebot' } });
     expect(groups()).toEqual([
       ['平台档', ['onebot']],
-      ['平台类型档', ['onebot · channel', 'onebot · 群', 'onebot · 私聊']],
-      ['场所', ['群「读书会」onebot · 20001', '频道「公告」onebot · 30001:40001']],
+      ['平台类型档', ['onebot（channel）', 'onebot（群）', 'onebot（私聊）']],
+      ['场所', ['群「读书会」onebot（20001）', '频道「公告」onebot（30001:40001）']],
     ]);
     fireEvent.change(search, { target: { value: 'private' } });
-    expect(groups()).toEqual([['平台类型档', ['onebot · 私聊']]]);
+    expect(groups()).toEqual([['平台类型档', ['onebot（私聊）']]]);
     fireEvent.change(search, { target: { value: '私聊' } });
-    expect(groups()).toEqual([['平台类型档', ['onebot · 私聊']]]);
+    expect(groups()).toEqual([['平台类型档', ['onebot（私聊）']]]);
     fireEvent.change(search, { target: { value: 'group:20001' } });
-    expect(groups()).toEqual([['场所', ['群「读书会」onebot · 20001']]]);
-    fireEvent.change(search, { target: { value: 'onebot · 20001' } });
-    expect(groups()).toEqual([['场所', ['群「读书会」onebot · 20001']]]);
+    expect(groups()).toEqual([['场所', ['群「读书会」onebot（20001）']]]);
+    fireEvent.change(search, { target: { value: 'onebot（20001）' } });
+    expect(groups()).toEqual([['场所', ['群「读书会」onebot（20001）']]]);
   });
 
   it('全局层：每项写作者默认，等于默认标「默认」，不等写「默认：<值>」（空列表、空文字写「无」），行尾「恢复默认」写 null；模型没设时写「跟随全局偏好（此刻：<模型名>）」', async () => {
@@ -507,7 +507,7 @@ describe('会话默认', () => {
     );
   });
 
-  it('常用区每一行在名字旁写所属插件的显示名（后缀实例写「显示名 · 实例名」，插件列表里没有的写实例 id）；「高级」里的行归在插件的组下，不另写', async () => {
+  it('常用区每一行在名字旁写所属插件的显示名（后缀实例写「显示名（实例名）」，插件列表里没有的写实例 id）；「高级」里的行归在插件的组下，不另写', async () => {
     const rows = [
       row('llm', { field: MODEL, plugin: 'zz-agent', prominence: 'composer' }),
       row('persona', { field: { type: 'string', label: '人设' }, plugin: 'zz-persona:alt' }),
@@ -524,7 +524,7 @@ describe('会话默认', () => {
       ]),
     );
     expect(await settingRow('模型').findByText('对话代理')).toBeTruthy();
-    expect(settingRow('人设').getByText('人设插件 · alt')).toBeTruthy();
+    expect(settingRow('人设').getByText('人设插件（alt）')).toBeTruthy();
     expect(settingRow('额外提示').getByText('zz-gone')).toBeTruthy();
     fireEvent.click(section().getByRole('button', { name: '高级' }));
     const advanced = within(section().getByRole('region', { name: '对话代理' }));
@@ -579,13 +579,13 @@ describe('会话默认', () => {
   it('手机上两屏：先选层，选了进这一层的项，「换一层」回到选层', async () => {
     stubViewport(390);
     app = await renderApp('/settings/session-defaults', handlers(), settingsRest());
-    fireEvent.click(await layerList().findByRole('link', { name: 'onebot · 群' }));
-    expect(await section().findByRole('heading', { name: '平台类型档「onebot · 群」' })).toBeTruthy();
+    fireEvent.click(await layerList().findByRole('link', { name: 'onebot（群）' }));
+    expect(await section().findByRole('heading', { name: '平台类型档「onebot（群）」' })).toBeTruthy();
     expect(section().queryByRole('navigation', { name: '会话设置的层' })).toBeNull();
     fireEvent.click(section().getByRole('link', { name: '换一层' }));
     await vi.waitFor(() => expect(app?.where()).toBe('/settings/session-defaults'));
-    expect(await layerList().findByRole('link', { name: 'onebot · 群' })).toBeTruthy();
-    expect(section().queryByRole('heading', { name: '平台类型档「onebot · 群」' })).toBeNull();
+    expect(await layerList().findByRole('link', { name: 'onebot（群）' })).toBeTruthy();
+    expect(section().queryByRole('heading', { name: '平台类型档「onebot（群）」' })).toBeNull();
   });
 
   it('英文界面：层的称呼与先后说明按英文', async () => {
@@ -804,7 +804,7 @@ describe('外观', () => {
     const status = await vi.waitFor(() => section().getByRole('status'));
     expect(status.textContent).toContain('已导入「夜读」');
     expect(status.textContent).toMatch(/弱化字 \/ 主区 [\d.]+（要 4\.5）/);
-    expect(fileRow('夜读').getByText('深色 · 导入')).toBeTruthy();
+    expect(fileRow('夜读').getByText('深色，导入')).toBeTruthy();
     expect(optionNames('深色用')).toContain('夜读（导入）');
 
     choose(picker('深色用'), '夜读（导入）');
@@ -910,7 +910,7 @@ describe('外观', () => {
     let themes = [dusk];
     app = await renderApp('/settings/appearance', {}, settingsRest({ '/api/themes': () => ({ themes }) }));
     await vi.waitFor(() => expect(optionNames('深色用')).toContain('黄昏（主题包）'));
-    expect(fileRow('黄昏').getByText('深色 · 主题包')).toBeTruthy();
+    expect(fileRow('黄昏').getByText('深色，主题包')).toBeTruthy();
     choose(picker('深色用'), '黄昏（主题包）');
     expect(inline('--color-bg')).toBe('#201a18');
 
@@ -999,7 +999,7 @@ describe('外观', () => {
     );
     const list = within(await section().findByRole('list', { name: '快捷栏' }));
     const items = () => list.getAllByRole('listitem').map(item => item.firstElementChild?.textContent);
-    expect(items()).toEqual(['看板', 'zz-gone · stats未启用']);
+    expect(items()).toEqual(['看板', 'zz-gone（stats）未启用']);
     const first = within(list.getAllByRole('listitem')[0]);
     expect((first.getByRole('button', { name: '上移' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(first.getByRole('button', { name: '下移' }));
@@ -1042,11 +1042,11 @@ describe('外观', () => {
       '设置',
       '用量',
       '笔记',
-      'zz-gone · files未启用',
+      'zz-gone（files）未启用',
     ]);
     expect(rowOf('计划').queryByRole('button', { name: '移出' })).toBeNull();
     expect(rowOf('设置').getByRole('switch', { name: '显示设置' }).getAttribute('aria-checked')).toBe('false');
-    expect((rowOf('zz-gone').getByRole('switch', { name: '显示zz-gone · files' }) as HTMLButtonElement).disabled).toBe(
+    expect((rowOf('zz-gone').getByRole('switch', { name: '显示zz-gone（files）' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
 

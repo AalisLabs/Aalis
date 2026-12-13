@@ -129,9 +129,9 @@ describe('诊断 i18n.languages', () => {
           '装上提供这种语言的语言包（在插件市场或 npm 搜索关键词 aalis-lang-ja），或在会话设置的平台档「onebot」里调整「语言」列表',
       },
       {
-        message: '平台类型档「onebot · group」里的 日本語 (日本) 没有插件提供，实际用 English',
+        message: '平台类型档「onebot（group）」里的 日本語 (日本) 没有插件提供，实际用 English',
         detail:
-          '装上提供这种语言的语言包（在插件市场或 npm 搜索关键词 aalis-lang-ja-jp、aalis-lang-ja 之一），或在会话设置的平台类型档「onebot · group」里调整「语言」列表',
+          '装上提供这种语言的语言包（在插件市场或 npm 搜索关键词 aalis-lang-ja-jp、aalis-lang-ja 之一），或在会话设置的平台类型档「onebot（group）」里调整「语言」列表',
       },
       {
         message: '场所「<群名>」里的 français 没有插件提供，实际用 English',

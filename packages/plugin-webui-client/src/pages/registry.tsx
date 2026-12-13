@@ -50,10 +50,10 @@ export const instanceName = (instance: string): string | undefined => {
   return at < 0 ? undefined : instance.slice(at + 1);
 };
 
-/** 多实例插件的东西在名字后面带实例名（「显示名 · 实例名」），插件的第一个实例不带 */
+/** 多实例插件的东西在名字后面带实例名（「显示名（实例名）」），插件的第一个实例不带 */
 export const withInstance = (label: string, instance: string): string => {
   const name = instanceName(instance);
-  return name === undefined ? label : `${label} · ${name}`;
+  return name === undefined ? label : tr('qualifiedName', { name: label, qualifier: name });
 };
 
 /** 页面在图标栏、菜单与标签上的名字 */

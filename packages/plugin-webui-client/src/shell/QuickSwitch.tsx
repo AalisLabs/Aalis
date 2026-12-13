@@ -2,7 +2,7 @@ import { type KeyboardEvent, useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Dialog } from '../components/Dialog';
 import { useSessionClient, useSessionless } from '../connection';
-import { lower } from '../format';
+import { lower, partsText } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { pageAddress, pageName, usePages, withInstance } from '../pages/registry';
@@ -94,7 +94,7 @@ function Search({ onClose }: { onClose(): void }) {
         return {
           key: session.id,
           title: session.title,
-          where: session.archived ? [tr('archived'), place].filter(Boolean).join(' · ') : place,
+          where: session.archived ? partsText([tr('archived'), place]) : place,
           to: paths.session(session.id),
         };
       }),

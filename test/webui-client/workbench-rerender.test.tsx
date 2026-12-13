@@ -120,7 +120,7 @@ describe('别的会话的列表推送', () => {
         [HOME_WORKSPACE, proj],
       ),
     });
-    await screen.findByRole('heading', { name: '新会话 · 项目甲' });
+    await screen.findByRole('heading', { name: '新会话：项目甲' });
     await act(async () => {});
     const before = counter.composer;
     pushRooms(() => [HOME_WORKSPACE, proj]);
@@ -128,7 +128,7 @@ describe('别的会话的列表推送', () => {
     expect(counter.composer - before).toBe(0);
 
     pushRooms(() => [HOME_WORKSPACE, { ...proj, name: '项目乙' }]);
-    await screen.findByRole('heading', { name: '新会话 · 项目乙' });
+    await screen.findByRole('heading', { name: '新会话：项目乙' });
   });
 
   it('不让新建工作区的对话框重渲染：列着文件夹开着时不，关上之后也不', async () => {

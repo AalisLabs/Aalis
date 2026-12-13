@@ -140,12 +140,12 @@ describe('「后台」标签', () => {
       language(['en']),
     );
     const side = within(screen.getByRole('complementary', { name: 'Session panel' }));
-    const calls = await side.findByRole('region', { name: 'Tool calls · 2' });
-    expect(side.getByRole('region', { name: 'Child sessions · 1' })).toBeTruthy();
+    const calls = await side.findByRole('region', { name: 'Tool calls (2)' });
+    expect(side.getByRole('region', { name: 'Child sessions (1)' })).toBeTruthy();
     expect(side.getByRole('button', { name: 'Stop all' })).toBeTruthy();
     expect(within(calls).getByRole('button', { name: 'Stop “npm run dev”' })).toBeTruthy();
-    fireEvent.click(within(calls).getByRole('button', { name: 'Ended · 1' }));
-    expect(within(calls).getByText('Exit code 2 · 3.0 s')).toBeTruthy();
+    fireEvent.click(within(calls).getByRole('button', { name: 'Ended (1)' }));
+    expect(within(calls).getByText('Exit code 2, 3.0 s')).toBeTruthy();
   });
 
   it('子会话按会话树列出，工具调用列这个会话的任务；组头带数目，在跑的在前，结束的收进默认折叠的「已结束」（刚建还没开始的不算），非零退出码标红', async () => {
@@ -206,8 +206,8 @@ describe('「后台」标签', () => {
       backgroundTask('t-other', { sessionId: 's2', label: 'draw_image' }),
     ];
     app = await renderApp('/s/s1/background', handlers({ session: { childCount: 6 }, tasks, children }));
-    const sessions = await panel().findByRole('region', { name: '子会话 · 6' });
-    const calls = panel().getByRole('region', { name: '工具调用 · 4' });
+    const sessions = await panel().findByRole('region', { name: '子会话（6）' });
+    const calls = panel().getByRole('region', { name: '工具调用（4）' });
     expect(sessions.compareDocumentPosition(calls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const running = await within(sessions).findByRole('link', { name: /子任务一/ });
@@ -217,7 +217,7 @@ describe('「后台」标签', () => {
     const fresh = within(sessions).getByRole('link', { name: /刚建的子任务/ });
     expect(running.compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(sessions).queryByRole('link', { name: /做完的子任务/ })).toBeNull();
-    const endedSessions = within(sessions).getByRole('button', { name: '已结束 · 4' });
+    const endedSessions = within(sessions).getByRole('button', { name: '已结束（4）' });
     expect(endedSessions.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(endedSessions);
     const done = within(sessions).getByRole('link', { name: /做完的子任务/ });
@@ -235,7 +235,7 @@ describe('「后台」标签', () => {
     expect(within(calls).getByText('npm run dev')).toBeTruthy();
     expect(within(calls).queryByText('make test')).toBeNull();
     expect(within(calls).queryByText('draw_image')).toBeNull();
-    fireEvent.click(within(calls).getByRole('button', { name: '已结束 · 3' }));
+    fireEvent.click(within(calls).getByRole('button', { name: '已结束（3）' }));
     const ended = within(calls).getAllByRole('listitem');
     expect(ended.map(row => row.querySelector('.task-name, .task-command')?.textContent)).toEqual([
       'npm run dev',
@@ -259,7 +259,7 @@ describe('「后台」标签', () => {
       }),
     ];
     app = await renderApp('/s/s1/background', handlers({ tasks }));
-    fireEvent.click(await panel().findByRole('button', { name: '已结束 · 2' }));
+    fireEvent.click(await panel().findByRole('button', { name: '已结束（2）' }));
     const row = (name: string) => rowOf(panel().getByText(name));
     expect(row('http_download').textContent).toContain('失败');
     expect(within(row('http_download')).getByText('连接被拒绝').getAttribute('data-status')).toBe('failed');
@@ -327,7 +327,7 @@ describe('「后台」标签', () => {
 
     act(() => pushTasks([{ ...DEV, status: 'stopped', endedAt: AT + 62_000 }]));
     expect(panel().queryByText('npm run dev')).toBeNull();
-    fireEvent.click(panel().getByRole('button', { name: '已结束 · 1' }));
+    fireEvent.click(panel().getByRole('button', { name: '已结束（1）' }));
     expect(rowOf(panel().getByText('npm run dev')).textContent).toContain('已停止');
     expect(panel().queryByRole('button', { name: '停止「npm run dev」' })).toBeNull();
   });
@@ -400,7 +400,7 @@ describe('「后台」标签', () => {
 
     fireEvent.click(panel().getByRole('button', { name: '回到列表' }));
     expect(panel().queryByText('line1', { exact: false })).toBeNull();
-    expect(panel().getByRole('region', { name: '工具调用 · 1' })).toBeTruthy();
+    expect(panel().getByRole('region', { name: '工具调用（1）' })).toBeTruthy();
   });
 
   it('日志开着时换看另一个任务：从头取它的输出，不接着上一个的', async () => {
@@ -488,7 +488,7 @@ describe('「后台」标签', () => {
         throw Object.assign(new Error('没有后台任务登记'), { code: 'unsupported' });
       },
     });
-    await panel().findByRole('region', { name: '子会话 · 1' });
+    await panel().findByRole('region', { name: '子会话（1）' });
     await loaded();
     expect(panel().queryByRole('alert')).toBeNull();
     expect(panel().queryByRole('region', { name: /^工具调用/ })).toBeNull();
@@ -528,7 +528,7 @@ describe('「后台」标签', () => {
     const again = await app.reconnect();
     await vi.waitFor(() => expect(requests('background/watch', again)).toEqual([{}]));
     await vi.waitFor(() => expect(requests('background/list', again)).toHaveLength(1));
-    await vi.waitFor(() => expect(panel().getByRole('button', { name: '已结束 · 1' })).toBeTruthy());
+    await vi.waitFor(() => expect(panel().getByRole('button', { name: '已结束（1）' })).toBeTruthy());
   });
 
   it('重连后取列表失败：之后推来的增量照常套上，原因与重试一直留着，直到取成功', async () => {
@@ -619,10 +619,13 @@ describe('时间线里转了后台的工具卡', () => {
     const live = await main().findByRole('button', { name: /执行 npm run dev/ });
     await loaded();
     await clockAt(63_000);
-    expect(statusTitle(live)).toBe('已批准 · 10:32 · 1 分 3 秒');
+    expect(statusTitle(live)).toBe('已批准，10:32，1 分 3 秒');
+    expect(live.querySelector('.tool-line-status')?.textContent, '行上写的与悬停提示同一句').toBe(
+      '已批准，10:32，1 分 3 秒',
+    );
     await clockAt(70_000);
-    expect(statusTitle(live)).toBe('已批准 · 10:32 · 1 分 10 秒');
-    expect(statusTitle(main().getByRole('button', { name: /执行 make/ }))).toBe('退出码 2 · 3.0 秒');
+    expect(statusTitle(live)).toBe('已批准，10:32，1 分 10 秒');
+    expect(statusTitle(main().getByRole('button', { name: /执行 make/ }))).toBe('退出码 2，3.0 秒');
   });
 
   it('收起规则：后台还在跑的卡不收，结束后照收', async () => {
@@ -687,8 +690,8 @@ describe('时间线里的结束通知', () => {
       { '/api/layout': layout.route, '/api/session-pages?sessionId=s1': { pages: [] } },
     );
     const line = (await main().findByRole('button', { name: /^后台任务 exec/ })) as HTMLButtonElement;
-    expect(line.textContent).toContain('完成 · 1 分 5 秒');
-    expect(statusTitle(line)).toBe('完成 · 1 分 5 秒');
+    expect(line.textContent).toContain('完成，1 分 5 秒');
+    expect(statusTitle(line)).toBe('完成，1 分 5 秒');
     expect(main().queryByText(/background_output/)).toBeNull();
     await loaded();
     expect(line.disabled).toBe(false);
@@ -711,7 +714,7 @@ describe('时间线里的结束通知', () => {
     );
     const line = (await main().findByRole('button', { name: /^后台任务 exec/ })) as HTMLButtonElement;
     await loaded();
-    expect(line.textContent).toContain('退出码 2 · 3.0 秒');
+    expect(line.textContent).toContain('退出码 2，3.0 秒');
     expect(line.querySelector('.status-text')?.getAttribute('data-state')).toBe('error');
     expect(line.disabled).toBe(true);
     expect(main().getByText('后台任务 bad（exec）已结束。结果与输出用 background_output 查看。')).toBeTruthy();

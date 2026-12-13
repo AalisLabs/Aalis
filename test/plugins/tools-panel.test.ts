@@ -148,10 +148,10 @@ describe('会话右侧的工具页', () => {
         r.status.text,
       ]),
     ).toEqual([
-      [`session:${alias('zz_a')}`, '开 · 分组开着'],
-      [`session:${alias('zz_b')}`, '开 · 分组开着'],
-      [`session:${alias('zz_plain')}`, '开 · 不属于分组'],
-      [`session:${alias('zz_place', place)}`, '开 · 不属于分组'],
+      [`session:${alias('zz_a')}`, '开，分组开着'],
+      [`session:${alias('zz_b')}`, '开，分组开着'],
+      [`session:${alias('zz_plain')}`, '开，不属于分组'],
+      [`session:${alias('zz_place', place)}`, '开，不属于分组'],
     ]);
   });
 
@@ -197,8 +197,8 @@ describe('会话右侧的工具页', () => {
       .slice(0, 2)
       .map(r => [r.name, r.status, r.canOn, r.canOff, r.canClear]);
     expect(flags).toEqual([
-      ['zz_a', { text: '关 · 单独关（按名字）', state: 'inactive' }, true, false, false],
-      ['zz_b', { text: '开 · 单独开' }, false, true, true],
+      ['zz_a', { text: '关，单独关（按名字）', state: 'inactive' }, true, false, false],
+      ['zz_b', { text: '开，单独开' }, false, true, true],
     ]);
   });
 
@@ -231,10 +231,10 @@ describe('会话右侧的工具页', () => {
     ]);
     const statuses = await rows<{ name: string; status: { text: string } }>('tools-place');
     expect(statuses.map(r => [r.name, r.status.text])).toEqual([
-      ['zz_a', '开 · 分组开着'],
-      ['zz_b', '关 · 分组没开'],
-      ['zz_plain', '关 · 单独关'],
-      ['zz_place', '开 · 不属于分组'],
+      ['zz_a', '开，分组开着'],
+      ['zz_b', '关，分组没开'],
+      ['zz_plain', '关，单独关'],
+      ['zz_place', '开，不属于分组'],
     ]);
     await act('groupOn', { rowKey: 'place:zz-h' });
     expect(own({ layer: { scope: 'place', key: place } }, 'enabledToolGroups')).toEqual(['zz-g', 'zz-h']);
@@ -284,8 +284,8 @@ describe('会话右侧的工具页', () => {
     ).toEqual([
       ['zz_a', '在本机（WebUI、终端）建的会话：全部分组；别的会话：不开', true, true],
       ['zz_b', '在本机（WebUI、终端）建的会话：全部分组；别的会话：不开', true, true],
-      ['zz_plain', '开 · 不属于分组', false, true],
-      ['zz_place', '开 · 不属于分组', false, true],
+      ['zz_plain', '开，不属于分组', false, true],
+      ['zz_place', '开，不属于分组', false, true],
     ]);
     expect(toSource(await act('groupOff', { rowKey: 'place:zz-g' }))).toEqual({
       status: 500,

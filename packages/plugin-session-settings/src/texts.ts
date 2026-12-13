@@ -57,7 +57,7 @@ const SOURCE = {
   noPlatformType: '这个会话没有聊天窗口，不属于任何平台类型档',
   placeLayer: '{layer}「{name}」',
   namedLayer: '{layer}「{name}」',
-  platformTypeLayer: '{layer}「{platform} · {type}」',
+  platformTypeLayer: '{layer}「{platform}（{type}）」',
   noSuchItem: '没有这一项：{item}',
   ambiguous: '有几个插件都有 {item}，要写成 <实例 id>/<键>：{items, list}',
   editable: '{layer}里你能改的：{items, list}',

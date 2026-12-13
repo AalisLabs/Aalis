@@ -846,7 +846,7 @@ describe('工作区', () => {
     app = await renderApp('/', {
       'sessions/list': lists(p => (p.section === 'owner' ? mine : []), [], [HOME_WORKSPACE, proj, ...groups]),
     });
-    await within(region()).findByRole('list', { name: 'app · work' });
+    await within(region()).findByRole('list', { name: 'app（work）' });
     expect(
       within(region())
         .getAllByRole('button', { expanded: true })
@@ -859,21 +859,21 @@ describe('工作区', () => {
       'liba/x0 个会话',
       'libb/x0 个会话',
     ]);
-    fireEvent.click(within(region()).getByRole('button', { name: '「lib · b/x」的更多操作' }));
+    fireEvent.click(within(region()).getByRole('button', { name: '「lib（b/x）」的更多操作' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: '取消登记工作区「lib · b/x」？' })).getByRole('button', {
+      within(screen.getByRole('dialog', { name: '取消登记工作区「lib（b/x）」？' })).getByRole('button', {
         name: '取消',
       }),
     );
-    fireEvent.click(within(region()).getByRole('button', { name: '在「app · personal」里新建会话' }));
-    await screen.findByRole('heading', { name: '新会话 · app · personal' });
+    fireEvent.click(within(region()).getByRole('button', { name: '在「app（personal）」里新建会话' }));
+    await screen.findByRole('heading', { name: '新会话：app（personal）' });
   });
 
   it('项目工作区与默认工作区同名：项目工作区带上区分段，默认工作区照旧', async () => {
     const same = workspace('d1', { name: HOME_WORKSPACE.name, root: '/zz/code/默认工作区' });
     app = await renderApp('/', { 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, same]) });
-    await within(region()).findByRole('button', { name: '在「默认工作区 · code」里新建会话' });
+    await within(region()).findByRole('button', { name: '在「默认工作区（code）」里新建会话' });
     expect(
       within(region())
         .getAllByRole('button', { expanded: true })
@@ -896,10 +896,10 @@ describe('工作区', () => {
         .map(button => button.getAttribute('aria-label')),
     ).toEqual([
       '在「默认工作区」里新建会话',
-      '在「web · a\\b」里新建会话',
-      '在「web · b」里新建会话',
-      '在「app · work」里新建会话',
-      '在「app · personal」里新建会话',
+      '在「web（a\\b）」里新建会话',
+      '在「web（b）」里新建会话',
+      '在「app（work）」里新建会话',
+      '在「app（personal）」里新建会话',
     ]);
   });
 
@@ -911,7 +911,7 @@ describe('工作区', () => {
       within(region())
         .getAllByRole('button', { name: /里新建会话$/ })
         .map(button => button.getAttribute('aria-label')),
-    ).toEqual(['在「默认工作区」里新建会话', '在「app · /」里新建会话', '在「app · zz」里新建会话']);
+    ).toEqual(['在「默认工作区」里新建会话', '在「app（/）」里新建会话', '在「app（zz）」里新建会话']);
   });
 
   it('只有默认工作区时照样是一组；组默认展开，折叠后不列、再点又列出', async () => {
@@ -944,7 +944,7 @@ describe('工作区', () => {
     expect(within(region()).queryByRole('list', { name: '项目甲' })).toBeNull();
   });
 
-  it('组头的加号带着键去新建页：标题写「新会话 · 工作区名」，发出时 session/create 带上它；左栏顶部的「新会话」照旧不带', async () => {
+  it('组头的加号带着键去新建页：标题写「新会话：工作区名」，发出时 session/create 带上它；左栏顶部的「新会话」照旧不带', async () => {
     app = await renderApp('/s/a', {
       'sessions/list': lists(p => (p.section === 'owner' ? [summary('a')] : []), [], [HOME_WORKSPACE, proj]),
       'session/create': () => ({ session: summary('fresh') }),
@@ -952,7 +952,7 @@ describe('工作区', () => {
     });
     fireEvent.click(await within(region()).findByRole('button', { name: '在「项目甲」里新建会话' }));
     expect(app.where()).toBe(`/?${new URLSearchParams({ workspace: proj.key })}`);
-    await screen.findByRole('heading', { name: '新会话 · 项目甲' });
+    await screen.findByRole('heading', { name: '新会话：项目甲' });
     const input = screen.getByRole('textbox', { name: '消息' });
     fireEvent.change(input, { target: { value: '在项目里查一下' } });
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
@@ -1008,20 +1008,20 @@ describe('工作区', () => {
     });
     const input = () => screen.getByRole('textbox', { name: '消息' });
     // 在 B（项目甲）建好了、没发出去
-    await screen.findByRole('heading', { name: '新会话 · 项目甲' });
+    await screen.findByRole('heading', { name: '新会话：项目甲' });
     fireEvent.change(input(), { target: { value: '你好' } });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect((await main().findByRole('alert')).textContent).toContain('<网关没收下>');
     // 后退到 A（默认工作区），同样建好了、没发出去
     app.back();
-    await screen.findByRole('heading', { name: '新会话 · 默认工作区' });
+    await screen.findByRole('heading', { name: '新会话：默认工作区' });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(2));
     await act(async () => {});
     // 前进回到 B，这次发得出去
     accept = true;
     app.forward();
-    await screen.findByRole('heading', { name: '新会话 · 项目甲' });
+    await screen.findByRole('heading', { name: '新会话：项目甲' });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     await vi.waitFor(() => expect(app?.where()).toMatch(/^\/s\//));
     // 期望：发给先前在 B 里建好的 fresh-1，只建过两次
@@ -1045,13 +1045,13 @@ describe('工作区', () => {
       },
     });
     const input = () => screen.getByRole('textbox', { name: '消息' });
-    await screen.findByRole('heading', { name: '新会话 · 项目甲' });
+    await screen.findByRole('heading', { name: '新会话：项目甲' });
     fireEvent.change(input(), { target: { value: '你好' } });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect((await main().findByRole('alert')).textContent).toContain('<网关没收下>');
     accept = true;
     app.back();
-    await screen.findByRole('heading', { name: '新会话 · 默认工作区' });
+    await screen.findByRole('heading', { name: '新会话：默认工作区' });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh-2'));
     expect(requests('session/create')).toEqual([{ workspace: proj.key }, { workspace: HOME_WORKSPACE.key }]);
@@ -1075,7 +1075,7 @@ describe('工作区', () => {
     expect((await main().findByRole('alert')).textContent).toContain('<网关没收下>');
     accept = true;
     app.back();
-    await screen.findByRole('heading', { name: '新会话 · 默认工作区' });
+    await screen.findByRole('heading', { name: '新会话：默认工作区' });
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh-1'));
     expect(requests('session/create')).toEqual([{}]);
@@ -2055,8 +2055,8 @@ describe('工作区', () => {
     });
 
     it.each([
-      ['没取消登记', RPC_ERROR_CODES.invalidParams, '取消登记「app · work」失败：<删不了>'],
-      ['做成了、有会话没删干净', RPC_ERROR_CODES.internalError, '「app · work」已取消登记，有会话没删干净：<删不了>'],
+      ['没取消登记', RPC_ERROR_CODES.invalidParams, '取消登记「app（work）」失败：<删不了>'],
+      ['做成了、有会话没删干净', RPC_ERROR_CODES.internalError, '「app（work）」已取消登记，有会话没删干净：<删不了>'],
     ])('同名的两个项目工作区，取消登记其中一个%s：提示条写带区分段的叫法，看得出是哪一个', async (_name, rpc, expected) => {
       const work = workspace('a1', { name: 'app', root: '/zz/work/app', sessions: 2 });
       const personal = workspace('a2', { name: 'app', root: '/zz/personal/app' });
@@ -2066,9 +2066,9 @@ describe('工作区', () => {
           throw Object.assign(new Error('<删不了>'), { rpc });
         },
       });
-      fireEvent.click(await within(region()).findByRole('button', { name: '「app · work」的更多操作' }));
+      fireEvent.click(await within(region()).findByRole('button', { name: '「app（work）」的更多操作' }));
       fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
-      const confirm = screen.getByRole('dialog', { name: '取消登记工作区「app · work」？' });
+      const confirm = screen.getByRole('dialog', { name: '取消登记工作区「app（work）」？' });
       fireEvent.click(within(confirm).getByRole('button', { name: '取消登记' }));
       expect((await screen.findByRole('alert')).textContent).toContain(expected);
     });

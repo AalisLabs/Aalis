@@ -42,7 +42,7 @@ const SOURCE = {
   tooManyFailures: '登录失败次数过多，请 {minutes, number} 分钟后再试。',
   ownerRequired: '需要 owner 权限',
   unauthenticated: '未登录',
-  switchTitle: '切换前端 · {app}',
+  switchTitle: '切换前端：{app}',
   switchHeading: '切换前端',
   switchIntro:
     '这是前端恢复入口，由 webui-server 直接提供、独立于当前前端——即使当前前端没有切换界面，你也能在这里切回去。',

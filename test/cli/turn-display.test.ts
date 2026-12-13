@@ -10,6 +10,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { storage } from '../../packages/api-storage/src/index.js';
 import { todoList } from '../../packages/api-todo-list/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
+import type { Language } from '../../packages/cli/src/language.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -73,9 +74,12 @@ afterEach(async () => {
 /**
  * decide 按这是 agent 第几次调用模型作答（带工具表的请求）；探针带 fail 时结果带 error，带 wait 时阻塞到放行。终端建的会话一建
  * 好就起好标题，不另请模型起标题：hold(n) 的 n 就是 agent 的第几次调用。待办服务是替身：holdSnapshot 之后会话服务取订阅快照时
- * 挂在取待办上，直到放行
+ * 挂在取待办上，直到放行。language 给终端界面的语言（缺省原文）
  */
-async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns = 100 } = {}) {
+async function setup(
+  decide: (n: number) => ChatResponse,
+  { rows = 40, columns = 100, language }: { rows?: number; columns?: number; language?: Language } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-turn-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const app = new App({ logger: silent });
@@ -171,7 +175,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   host.events.use.on('outbound:message', msg => {
     if (msg.source === 'agent') replies.push(msg.content);
   });
-  const term = await openTerminal(app, { rows, columns });
+  const term = await openTerminal(app, { rows, columns, language: language && (() => language) });
   cleanups.push(async () => void (await term.exit()));
   const sessionId = () => {
     if (created === undefined) throw new Error('终端还没建会话');
@@ -235,7 +239,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(lines[second]).toContain('✦ Aalis');
     const between = lines.slice(first + 1, second);
     expect(between).toHaveLength(1);
-    expect(between[0]).toMatch(/调用 zz_probe · \d+\.\d 秒/);
+    expect(between[0]).toMatch(/调用 zz_probe，\d+\.\d 秒/);
     expect(linesWith(lines, /❯ console\s+│ <看看目录>/), s.frame()).toHaveLength(1);
     expect(lines.findIndex(line => line.includes('<看看目录>'))).toBeLessThan(first);
   });
@@ -265,9 +269,9 @@ describe('一轮的几段回复与工具调用', () => {
     await s.ctrl('o');
     expect(linesWith(s.lines(), '调用了 3 个工具')).toEqual([]);
     expect(linesWith(s.lines(), '执行了 2 条命令')).toEqual([]);
-    expect(linesWith(s.lines(), /执行 ls · \d+\.\d 秒/)).toHaveLength(1);
-    expect(linesWith(s.lines(), /执行 pwd · \d+\.\d 秒/)).toHaveLength(1);
-    expect(linesWith(s.lines(), /执行 date · \d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /执行 ls，\d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /执行 pwd，\d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /执行 date，\d+\.\d 秒/)).toHaveLength(1);
     expect(linesWith(s.lines(), /调用 zz_probe/)).toHaveLength(2);
 
     await s.ctrl('o');
@@ -286,8 +290,8 @@ describe('一轮的几段回复与工具调用', () => {
     expect(linesWith(s.lines(), '调用了 3 个工具')).toEqual([]);
     expect(linesWith(s.lines(), '执行 ls')).toHaveLength(1);
     expect(linesWith(s.lines(), '执行 pwd')).toHaveLength(1);
-    expect(linesWith(s.lines(), '调用 zz_probe · 失败')).toHaveLength(1);
-    expect(rawLineWith(s.rawLines(), '调用 zz_probe · 失败')).toContain(painted(31, '失败'));
+    expect(linesWith(s.lines(), '调用 zz_probe，失败')).toHaveLength(1);
+    expect(rawLineWith(s.rawLines(), '调用 zz_probe，失败')).toContain(painted(31, '失败'));
   });
 
   it('有一个调用等你批准：那一行写等你批准、黄色；审批卡在时 Ctrl+O 照样全部展开与收起；拒绝之后写没批准', async () => {
@@ -303,7 +307,7 @@ describe('一轮的几段回复与工具调用', () => {
     await s.say('<三个>');
     await s.shown('<三个做完了>');
     await s.say('<问一个>');
-    await s.shown('调用 zz_ask · 等你批准');
+    await s.shown('调用 zz_ask，等你批准');
     await s.shown('需要批准');
     expect(rawLineWith(s.rawLines(), '调用 zz_ask')).toContain(painted(33, '等你批准'));
     expect(linesWith(s.lines(), '调用了 3 个工具：执行命令 2、其他 1')).toHaveLength(1);
@@ -317,7 +321,7 @@ describe('一轮的几段回复与工具调用', () => {
     await s.ctrl('n');
     await s.shown('<问完了>');
     await settle();
-    expect(linesWith(s.lines(), '调用 zz_ask · 没批准'), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), '调用 zz_ask，没批准'), s.frame()).toHaveLength(1);
   });
 
   it('这一轮还在跑、这一批在最后一段末尾：三行都在；回复之后收成一行', async () => {
@@ -353,7 +357,7 @@ describe('一轮的几段回复与工具调用', () => {
     await s.shown('<做完了>');
     await settle();
     expect(linesWith(s.lines(), '执行了 2 条命令'), s.frame()).toHaveLength(1);
-    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /调用 zz_probe，\d+\.\d 秒/)).toHaveLength(1);
     expect(s.frame()).not.toContain('<想一想>');
     await s.ctrl('o');
     expect(linesWith(s.lines(), '执行 ls')).toHaveLength(1);
@@ -402,14 +406,24 @@ describe('一轮的几段回复与工具调用', () => {
     expect(s.frame()).toContain('<第 5 条>');
 
     await s.say('<开一轮>');
-    await s.shown('调用 zz_probe · 运行中');
+    await s.shown('调用 zz_probe，运行中');
     s.releaseProbe();
     await s.shown('<收尾>');
     await settle();
     expect(linesWith(s.lines(), /调用 zz_probe/)).toHaveLength(1);
-    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /调用 zz_probe，\d+\.\d 秒/)).toHaveLength(1);
     expect(s.frame()).not.toContain('<第 5 条>');
     expect(s.frame()).toContain('<第 304 条>');
+  });
+
+  it('英文界面：工具调用一行里做了什么与状态之间按英文分隔', async () => {
+    const s = await setup(n => (n === 1 ? calls(call('c1', PROBE)) : { content: '<收尾>' }), {
+      language: { chain: ['en'], packs: new Map() },
+    });
+    await s.say('<开一轮>');
+    await s.shown('<收尾>');
+    await settle();
+    expect(linesWith(s.lines(), /Call zz_probe, \d+\.\d s/), s.frame()).toHaveLength(1);
   });
 
   it('她的正文流式写出：生成到一半时帧里已有前半段，放行之后整段只有一份', async () => {
@@ -440,7 +454,7 @@ describe('一轮的几段回复与工具调用', () => {
     await s.say('<开一轮>');
     await held.entered;
     await settle();
-    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/), s.frame()).toHaveLength(3);
+    expect(linesWith(s.lines(), /调用 zz_probe，\d+\.\d 秒/), s.frame()).toHaveLength(3);
     expect(linesWith(s.lines(), '调用了 3 个工具').length).toBeGreaterThan(1);
     held.release();
     await s.shown('<完>');
@@ -452,7 +466,7 @@ describe('一轮的几段回复与工具调用', () => {
   it('重新订阅、快照还没回时这一轮收尾：快照之后补发的推送照样接上，工具行写出用时，她的回复只有一份', async () => {
     const s = await setup(n => (n === 1 ? calls(call('c1', PROBE, { wait: true })) : { content: '<收尾>' }));
     await s.say('<开一轮>');
-    await s.shown('调用 zz_probe · 运行中');
+    await s.shown('调用 zz_probe，运行中');
     const snapshot = s.holdSnapshot();
     await s.resync();
     await snapshot.entered;
@@ -462,7 +476,7 @@ describe('一轮的几段回复与工具调用', () => {
     snapshot.release();
     await s.shown('<收尾>');
     await settle();
-    expect(s.frame()).toMatch(/调用 zz_probe · \d+\.\d 秒/);
+    expect(s.frame()).toMatch(/调用 zz_probe，\d+\.\d 秒/);
     expect(s.frame()).not.toContain('运行中');
     expect(linesWith(s.lines(), '<收尾>'), s.frame()).toHaveLength(1);
   });

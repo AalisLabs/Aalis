@@ -63,7 +63,8 @@ function useRows(items: readonly Localized<AttentionItem>[], named: boolean): Ro
         action: link(fix.to, fix.label),
       };
     }
-    const { instance, open } = item;
+    const { instance, open, detail } = item;
+    const plugin = named ? pluginName(instance, find) : undefined;
     const page =
       typeof open === 'object' ? pages?.find(p => p.instance === instance && p.key === open.page) : undefined;
     const to = page && pageAddress(page);
@@ -71,7 +72,7 @@ function useRows(items: readonly Localized<AttentionItem>[], named: boolean): Ro
       key: `notice:${instance}:${item.id}`,
       tone: item.level === 'error' ? 'error' : 'attention',
       title: item.title,
-      detail: [named && pluginName(instance, find), item.detail].filter(Boolean).join(' · ') || undefined,
+      detail: plugin && detail ? tr('noticeDetail', { plugin, detail }) : plugin || detail,
       action:
         open === 'config'
           ? link(paths.plugin(instance, 'config'), tr('goConfigure'))

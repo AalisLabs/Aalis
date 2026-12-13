@@ -720,7 +720,7 @@ describe('应用名与显示名', () => {
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })}</script></head></html>`,
     );
-    expect(await (await request('/__clients')).text()).toContain(`<title>切换前端 · ${SHOWN}</title>`);
+    expect(await (await request('/__clients')).text()).toContain(`<title>切换前端：${SHOWN}</title>`);
     await vi.waitFor(() => expect(written.has('data:/webui/access.txt')).toBe(true));
     expect(written.get('data:/webui/access.txt')?.split('\n')[0]).toBe('# <甲>$& WebUI 访问凭据（自动生成）');
     const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });

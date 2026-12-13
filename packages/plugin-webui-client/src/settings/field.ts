@@ -21,7 +21,7 @@ export const isSessionEntry = (entry: unknown): entry is Field & { session: NonN
  * 一个可选项：key 用来比较，也是选择器里选项的值；value 是写回去的取值；isDefault 是可选项接口标的默认那一项；
  * description 是写在选项下面的一行说明；capabilities 是模型的能力（如 chat、vision），只有模型的可选项有；members 是选上
  * 这一项会带上的成员的名字（如工具分组里的工具），有成员才有；all 是可选项接口标的代表其余全部的那一项（如工具分组的 *）；
- * group 是多选里这一项所属的一组（如平台之下的各类型），多选控件把同组的项列在组名下，行上写取值时写「组名·项名」
+ * group 是多选里这一项所属的一组（如平台之下的各类型），多选控件把同组的项列在组名下，行上写取值时写「组名（项名）」
  */
 export interface Option {
   key: string;
@@ -226,7 +226,7 @@ export function authorDefault(
 export function formatValue(field: Field, value: unknown, options: readonly Option[] = staticOptions(field)): string {
   const labelOf = (item: unknown) => {
     const option = options.find(candidate => candidate.key === valueKey(field, item));
-    return option?.group ? tr('optionInGroup', { group: option.group.label, option: option.label }) : option?.label;
+    return option?.group ? tr('qualifiedName', { name: option.group.label, qualifier: option.label }) : option?.label;
   };
   const list = (items: string[]) => (items.length > 0 ? listText(items) : tr('emptyValue'));
   if (isModelField(field)) return modelOf(value)?.model ?? JSON.stringify(value);

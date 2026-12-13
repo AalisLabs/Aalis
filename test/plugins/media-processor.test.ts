@@ -346,6 +346,6 @@ describe('处理器的显示名', () => {
       cfg,
     );
     const [asr] = s.listProcessors('audio');
-    expect(shown(asr?.displayName)).toEqual(['Whisper/ASR · 第三方模型', 'Whisper/ASR · Third-party model']);
+    expect(shown(asr?.displayName)).toEqual(['Whisper/ASR：第三方模型', 'Whisper/ASR: Third-party model']);
   });
 });

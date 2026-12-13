@@ -92,10 +92,10 @@ describe('固定到图标栏', () => {
     expect(rail().getByRole('link', { name: '会话' }).getAttribute('aria-current')).toBeNull();
 
     fireEvent.click(pin);
-    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '计划 · night', '运行状况', '插件', '设置']));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '计划（night）', '运行状况', '插件', '设置']));
     expect(posts('/api/layout').map(call => call.body)).toEqual([{ op: 'pin', page: refOf(JOBS) }]);
     expect(pin.getAttribute('aria-pressed')).toBe('true');
-    expect(rail().getByRole('link', { name: '计划 · night' }).getAttribute('aria-current')).toBe('page');
+    expect(rail().getByRole('link', { name: '计划（night）' }).getAttribute('aria-current')).toBe('page');
 
     fireEvent.click(pin);
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '运行状况', '插件', '设置']));
@@ -125,23 +125,23 @@ describe('固定到图标栏', () => {
     const layout = layoutStore({ pinned: [refOf(GRAPH), refOf(SETTINGS_PAGE), refOf(JOBS)] });
     let pages = [JOBS, GRAPH, SETTINGS_PAGE];
     app = await renderApp('/', {}, pageRest(layout, { '/api/pages': () => ({ pages }) }));
-    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划 · night', '运行状况', '插件', '设置']));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', '运行状况', '插件', '设置']));
     expect(rail().getByRole('link', { name: '关系' }).getAttribute('href')).toBe(pagePath(GRAPH));
 
     pages = [JOBS];
     act(() => admin().push({ type: 'plugins.changed' }));
-    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '计划 · night', '运行状况', '插件', '设置']));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '计划（night）', '运行状况', '插件', '设置']));
     pages = [JOBS, GRAPH];
     act(() => admin().push({ type: 'plugins.changed' }));
-    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划 · night', '运行状况', '插件', '设置']));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', '运行状况', '插件', '设置']));
   });
 
   it('不认识的图标名用通用图标', async () => {
     const layout = layoutStore({ pinned: [refOf(GRAPH), refOf(JOBS)] });
     app = await renderApp('/', {}, pageRest(layout));
-    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划 · night', '运行状况', '插件', '设置']));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '计划（night）', '运行状况', '插件', '设置']));
     await vi.waitFor(() =>
-      expect(rail().getByRole('link', { name: '计划 · night' }).querySelector('svg')?.classList).toContain(
+      expect(rail().getByRole('link', { name: '计划（night）' }).querySelector('svg')?.classList).toContain(
         'lucide-clock',
       ),
     );
@@ -208,7 +208,7 @@ describe('固定到图标栏', () => {
     const retry = await rail().findByRole('button', { name: /固定的页面没取到：存储服务不在/ });
     state.fail = false;
     fireEvent.click(retry);
-    expect(await rail().findByRole('link', { name: '计划 · night' })).toBeTruthy();
+    expect(await rail().findByRole('link', { name: '计划（night）' })).toBeTruthy();
     expect(rail().queryByRole('button', { name: /没取到/ })).toBeNull();
   });
 
@@ -220,7 +220,7 @@ describe('固定到图标栏', () => {
     expect((await pinned.findByRole('alert')).textContent).toContain('存储服务不在，布局记录读写不了');
     state.fail = false;
     fireEvent.click(pinned.getByRole('button', { name: '重试' }));
-    expect(await pinned.findByRole('link', { name: /计划 · night/ })).toBeTruthy();
+    expect(await pinned.findByRole('link', { name: /计划（night）/ })).toBeTruthy();
     expect(pinned.queryByRole('alert')).toBeNull();
   });
 
@@ -244,18 +244,18 @@ describe('固定到图标栏', () => {
     expect(await rail().findByRole('button', { name: /固定的页面没取到：页面表读不了/ })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '计划' }), '一次重取失败把打开着的页面卸掉了').toBeTruthy();
     expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('晨报');
-    expect(railLinks()).toEqual(['会话', '计划 · night', '运行状况', '插件', '设置']);
+    expect(railLinks()).toEqual(['会话', '计划（night）', '运行状况', '插件', '设置']);
   });
 
   it('布局记录重取失败：图标栏留着上一次的固定项，并写明没取到', async () => {
     const { state, rest } = failingLayout();
     state.fail = false;
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, rest);
-    await rail().findByRole('link', { name: '计划 · night' });
+    await rail().findByRole('link', { name: '计划（night）' });
     state.fail = true;
     act(() => admin().push({ type: 'layout.changed' }));
     expect(await rail().findByRole('button', { name: /固定的页面没取到：存储服务不在/ })).toBeTruthy();
-    expect(railLinks()).toEqual(['会话', '计划 · night', '运行状况', '插件', '设置']);
+    expect(railLinks()).toEqual(['会话', '计划（night）', '运行状况', '插件', '设置']);
   });
 
   it('实例与页面键拼起来一样的两个页面之间切换：进行中的动作不带到另一页', async () => {
@@ -301,7 +301,7 @@ describe('固定到图标栏', () => {
     const layout = layoutStore({ pinned: [refOf(JOBS)] });
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pageRest(layout));
     const pinned = within(await screen.findByRole('region', { name: '固定的页面' }));
-    fireEvent.click(await pinned.findByRole('link', { name: /计划 · night/ }));
+    fireEvent.click(await pinned.findByRole('link', { name: /计划（night）/ }));
     expect(app.where()).toBe(pagePath(JOBS));
     expect((document.querySelector('[data-phone]') as HTMLElement).dataset.phone).toBe('main');
   });

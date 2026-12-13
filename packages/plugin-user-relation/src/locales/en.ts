@@ -185,7 +185,7 @@ export default defineLocale<Source>()({
   timeValue: '{at, datetime, short}',
   relations: 'Relations',
   relationsEmpty: 'Nothing is connected to it',
-  relationMeta: 'Weight {weight, number} · {at, datetime, short}',
+  relationMeta: 'Weight {weight, number}, {at, datetime, short}',
   columnLastReinforced: 'Last reinforced',
   columnLatestEvidence: 'Latest evidence',
   infoKind: 'Kind',

@@ -71,8 +71,10 @@ export function workspaceHints(workspaces: readonly WorkspaceGroup[]): Map<strin
 }
 
 /** 工作区的叫法：同名的在名字后面带上区分段 */
-export const workspaceLabel = ({ key, name }: WorkspaceGroup, hints: ReadonlyMap<string, string>) =>
-  hints.has(key) ? `${name} · ${hints.get(key)}` : name;
+export function workspaceLabel({ key, name }: WorkspaceGroup, hints: ReadonlyMap<string, string>): string {
+  const hint = hints.get(key);
+  return hint === undefined ? name : tr('qualifiedName', { name, qualifier: hint });
+}
 
 /**
  * 会话的场所在界面上的叫法：是工作区的用工作区的叫法（同名的带区分段），其余用场所的显示名；没有场所的（空记录的根会话，房间

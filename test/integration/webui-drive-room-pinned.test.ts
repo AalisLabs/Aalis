@@ -188,7 +188,7 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
     };
     const show = async () => textOf(await commands.execute('session', input));
 
-    expect(await show()).toContain('人设（persona）：<私聊人设> — 来自 平台类型档「onebot · private」');
+    expect(await show()).toContain('人设（persona）：<私聊人设> — 来自 平台类型档「onebot（private）」');
 
     const place = { scope: 'place', key: sm.placeOf(PRIVATE).key } as const;
     await admin.update({ layer: place }, { plugin: PERSONA, key: 'persona', value: '<窗口人设>' });

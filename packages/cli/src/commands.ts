@@ -40,5 +40,5 @@ export function sessionRow(
   ].filter(mark => mark !== false);
   return [t('resumeRow', { index, title: session.title, at: session.updatedAt }), ...marks]
     .map(text => localize(text))
-    .join(' · ');
+    .join(localize(t('partsSeparator')));
 }

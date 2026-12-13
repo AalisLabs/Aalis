@@ -58,16 +58,17 @@ export interface Entry {
 
 const spelled = (name: string, prefix: string) => `${prefix}${name.replace(/\./g, ' ')}`;
 
-/** 列表里的一条指令要渲染的文字：说明（自动分组没有）与子指令数 */
+/** 列表里的一条指令要渲染的文字：说明（自动分组没有）、子指令数与两者之间的分隔 */
 const entryTexts = ({ cmd, children }: Entry) => ({
   description: cmd.isGroup ? '' : cmd.description,
   children: children > 0 ? t('children', { count: children }) : '',
+  separator: t('notesSeparator'),
 });
 
-/** `- /指令 — 摘要 · n 个子指令`：说明渲染之后取摘要 */
+/** `- /指令 — 摘要，n 个子指令`：说明渲染之后取摘要 */
 function entryLine(name: string, texts: Localized<ReturnType<typeof entryTexts>>, prefix: string): string {
   const notes = [brief(texts.description), texts.children].filter(Boolean);
-  return `- ${spelled(name, prefix)}${notes.length > 0 ? ` — ${notes.join(' · ')}` : ''}`;
+  return `- ${spelled(name, prefix)}${notes.length > 0 ? ` — ${notes.join(texts.separator)}` : ''}`;
 }
 
 const argText = (arg: PositionalArgSpec) => (arg.required ? `<${arg.name}>` : `[${arg.name}]`);

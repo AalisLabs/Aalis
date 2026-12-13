@@ -56,7 +56,7 @@ export default defineLocale<Source>()({
   noPlatformType: 'This session has no chat window, so it belongs to no platform-type profile',
   placeLayer: '{layer} “{name}”',
   namedLayer: '{layer} “{name}”',
-  platformTypeLayer: '{layer} “{platform} · {type}”',
+  platformTypeLayer: '{layer} “{platform} ({type})”',
   noSuchItem: 'No such setting: {item}',
   ambiguous: 'Several plugins have {item}; write it as <instance id>/<key>: {items, list}',
   editable: '{layer}: you can change {items, list}',

@@ -245,9 +245,9 @@ describe('概况', () => {
       ]);
     expect(rows).toEqual([
       ['/plugins/zz-webui', 'WebUI', null, '在线', null],
-      ['/plugins/zz-im%3A2', 'QQ · 2', '小助手（10001）', '在线', null],
-      ['/plugins/zz-im%3A2', 'QQ · 2', '10002', '离线', 'error'],
-      ['/plugins/zz-im%3A2', 'QQ · 2', null, '连接中', null],
+      ['/plugins/zz-im%3A2', 'QQ（2）', '小助手（10001）', '在线', null],
+      ['/plugins/zz-im%3A2', 'QQ（2）', '10002', '离线', 'error'],
+      ['/plugins/zz-im%3A2', 'QQ（2）', null, '连接中', null],
       ['/plugins/zz-cli', '终端', null, '没有连接', null],
     ]);
     expect(calls).toBe(2);
@@ -462,8 +462,8 @@ describe('日志', () => {
     expect(adminMessages()).toEqual([subscribe({ level: 'warn', plugin: 'zz-im:2' })]);
     const level = main.getByRole('combobox', { name: '级别' });
     const owner = main.getByRole('combobox', { name: '插件' });
-    expect([level.textContent, owner.textContent]).toEqual(['警告及以上', '即时通讯 · 2']);
-    expect(optionsOf(owner)).toEqual(['全部插件', '会话服务', '即时通讯', '即时通讯 · 2', '模型服务']);
+    expect([level.textContent, owner.textContent]).toEqual(['警告及以上', '即时通讯（2）']);
+    expect(optionsOf(owner)).toEqual(['全部插件', '会话服务', '即时通讯', '即时通讯（2）', '模型服务']);
 
     app.close();
     app = await renderApp(url, noSessions, rest(history));

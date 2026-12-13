@@ -123,15 +123,15 @@ async function setup({
 
 const ZH = {
   welcome: '欢迎使用 Aalis。按 Ctrl+G 查看快捷键。',
-  heading: '需要批准 exec · 会话 session-a',
-  keys: '←/→ 选择 · Enter 确定 · Ctrl+Y 批准 · Ctrl+N 拒绝',
+  heading: '需要批准 exec，会话 session-a',
+  keys: '←/→ 选择  Enter 确定  Ctrl+Y 批准  Ctrl+N 拒绝',
   settled: '审批 exec：已批准',
   help: '视图切换',
 };
 const EN = {
   welcome: 'Welcome to Aalis. Press Ctrl+G to see the shortcuts.',
-  heading: 'Approval needed exec · session session-a',
-  keys: '←/→ choose · Enter confirm · Ctrl+Y approve · Ctrl+N deny',
+  heading: 'Approval needed exec, session session-a',
+  keys: '←/→ choose  Enter confirm  Ctrl+Y approve  Ctrl+N deny',
   settled: 'Approval for exec: approved',
   help: 'Switching views',
 };
@@ -169,8 +169,8 @@ describe('终端界面按全局层的语言', () => {
   });
 
   it.each([
-    ['zh-CN', '^T 聊天  ·  ^G 帮助  ·  Esc 返回  ·  ^C 退出'],
-    ['en', '^T Chat  ·  ^G Help  ·  Esc Back  ·  ^C Leave'],
+    ['zh-CN', '^T 聊天  ^G 帮助  Esc 返回  ^C 退出'],
+    ['en', '^T Chat  ^G Help  Esc Back  ^C Leave'],
   ])('底栏的按键提示按 %s：按键记号照旧，后面的词取字典', async (language, keys) => {
     const s = await setup({ language: [language] });
     expect(s.frame().split('\n').at(-1)?.trim()).toBe(keys);

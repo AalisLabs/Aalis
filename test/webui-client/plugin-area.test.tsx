@@ -429,7 +429,7 @@ describe('详情', () => {
     );
     const summary = within(
       await detail()
-        .findByText('zz-mongo · 版本 1.2.3')
+        .findByText('zz-mongo，版本 1.2.3')
         .then(node => node.parentElement as HTMLElement),
     );
     expect(summary.getByText('运行中')).toBeTruthy();
@@ -508,17 +508,17 @@ describe('详情', () => {
     // 两个实例都提供它，各自追到自己的根：停用的一键启用，失败的去它的详情处理（启用只是重试，配置错了还会失败）
     expect(needs(relations)).toEqual([
       ['zz-model：缺', '模型服务（已停用）', '启用 模型服务'],
-      ['zz-model：缺', '模型服务 · backup（失败：连不上上游）', '去处理 模型服务 · backup'],
+      ['zz-model：缺', '模型服务（backup）（失败：连不上上游）', '去处理 模型服务（backup）'],
       ['zz-store（文档库）'],
     ]);
-    expect(relations.getByRole('link', { name: '去处理 模型服务 · backup' }).getAttribute('href')).toBe(
+    expect(relations.getByRole('link', { name: '去处理 模型服务（backup）' }).getAttribute('href')).toBe(
       '/plugins/zz-model%3Abackup',
     );
     fireEvent.click(relations.getByRole('button', { name: '启用 模型服务' }));
     await vi.waitFor(() => expect(posts('/api/plugins/zz-model/enable')).toHaveLength(1));
     expect(detail().getByText('缺服务')).toBeTruthy();
     expect(
-      detail().getByText('模型服务（已停用）；模型服务 · backup（失败：连不上上游）', {
+      detail().getByText('模型服务（已停用）；模型服务（backup）（失败：连不上上游）', {
         selector: '.plugin-summary-reason',
       }),
     ).toBeTruthy();
@@ -1217,7 +1217,7 @@ describe('市场', () => {
     app = await renderApp('/market', {}, marketRest());
     await screen.findByRole('list', { name: '包' });
     expect(screen.getByText('提供：zz-memo')).toBeTruthy();
-    expect(screen.getByText('1.2k/月 · MIT')).toBeTruthy();
+    expect(screen.getByText('1.2k/月，MIT')).toBeTruthy();
     const search = screen.getByLabelText('搜索');
     expect(search.getAttribute('placeholder')).toBe('搜名称、说明、作者或提供的服务');
     choose(screen.getByRole('combobox', { name: '类型' }), '全部');

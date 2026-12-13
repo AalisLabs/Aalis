@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Language } from '../../packages/cli/src/language.js';
 import type { TimelineItem } from '../../packages/cli/src/session-view.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
 import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
@@ -43,41 +44,44 @@ const summary = (id: string, title: string, flags: Record<string, boolean> = {})
   ...flags,
 });
 
-/** 会话 s1 由第一句话建出；s2、s3 是早先的会话，快照里各有一句她的回复 */
-async function setup() {
+/** 会话 s1 由第一句话建出；s2、s3 是早先的会话，快照里各有一句她的回复。language 给终端界面的语言（缺省原文） */
+async function setup(language?: Language) {
   let created = 0;
-  const instance = scriptedInstance({
-    'session/create': () => ({ session: { id: `new${++created}` } }),
-    'sessions/list': () => ({
-      sessions: [
-        summary('new1', '<刚建的>'),
-        summary('s2', '<早先的>', { running: true, unread: true }),
-        summary('s3', '<出过错的>', { error: true }),
-        summary('s4', '<断了的>', { interrupted: true }),
-      ],
-      groups: [],
-      workspaces: [],
-    }),
-    'session/subscribe': ({ sessionId }) => {
-      if (sessionId === 'gone') throw new RequestFailed('<会话不在>', 'not-found');
-      const items = sessionId === 'new1' ? [] : [said(`${sessionId}/1`, `<${sessionId} 里的回复>`)];
-      // s4 的最近一轮被打断，更早的一轮也被打断过
-      const cut = (turnId: string) => ({
-        kind: 'turn' as const,
-        itemId: turnId,
-        turnId,
-        at: 0,
-        outcome: 'interrupted' as const,
-      });
-      if (sessionId === 's4') items.splice(0, 0, cut('t0'));
-      if (sessionId === 's4') items.push(cut('t1'));
-      return { epoch: 'e1', seq: 0, items, approvals: [] };
+  const instance = scriptedInstance(
+    {
+      'session/create': () => ({ session: { id: `new${++created}` } }),
+      'sessions/list': () => ({
+        sessions: [
+          summary('new1', '<刚建的>'),
+          summary('s2', '<早先的>', { running: true, unread: true }),
+          summary('s3', '<出过错的>', { error: true }),
+          summary('s4', '<断了的>', { interrupted: true }),
+        ],
+        groups: [],
+        workspaces: [],
+      }),
+      'session/subscribe': ({ sessionId }) => {
+        if (sessionId === 'gone') throw new RequestFailed('<会话不在>', 'not-found');
+        const items = sessionId === 'new1' ? [] : [said(`${sessionId}/1`, `<${sessionId} 里的回复>`)];
+        // s4 的最近一轮被打断，更早的一轮也被打断过
+        const cut = (turnId: string) => ({
+          kind: 'turn' as const,
+          itemId: turnId,
+          turnId,
+          at: 0,
+          outcome: 'interrupted' as const,
+        });
+        if (sessionId === 's4') items.splice(0, 0, cut('t0'));
+        if (sessionId === 's4') items.push(cut('t1'));
+        return { epoch: 'e1', seq: 0, items, approvals: [] };
+      },
+      'turn/resume': ({ sessionId }) => {
+        if (sessionId !== 's4') throw new RequestFailed('<最近一轮没有被打断>', 'conflict');
+        return {};
+      },
     },
-    'turn/resume': ({ sessionId }) => {
-      if (sessionId !== 's4') throw new RequestFailed('<最近一轮没有被打断>', 'conflict');
-      return {};
-    },
-  });
+    language && (() => language),
+  );
   const term = await terminalOn(async () => instance.endpoint, { rows: 30, columns: 100 });
   cleanups.push(() => term.exit());
   const sent = () => instance.called('turn/send').map(r => r.params);
@@ -113,12 +117,23 @@ describe('/resume', () => {
     const lines = s.lines();
     const row = (title: string) => lines.find(line => line.includes(title)) ?? '';
     expect(lines.some(line => /◆ System\s+│ 「我的」区的会话/.test(line))).toBe(true);
-    expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的> · .*\d.* · 当前$/);
-    expect(row('<早先的>')).toMatch(/│ 2\. <早先的> · .*\d.* · 运行中 · 有新回复$/);
-    expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的> · .*\d.* · 出错$/);
+    expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的>，.*\d.*，当前$/);
+    expect(row('<早先的>')).toMatch(/│ 2\. <早先的>，.*\d.*，运行中，有新回复$/);
+    expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的>，.*\d.*，出错$/);
     expect(row('<出过错的>'), '有未结审批的不写需要处理').not.toContain('需要处理');
-    expect(row('<断了的>')).toMatch(/│ 4\. <断了的> · .*\d.* · 被打断$/);
+    expect(row('<断了的>')).toMatch(/│ 4\. <断了的>，.*\d.*，被打断$/);
     expect(s.instance.called('turn/send')).toHaveLength(1);
+  });
+
+  it('英文界面：各行的标题、最后活动与状态之间按英文分隔', async () => {
+    const s = await setup({ chain: ['en'], packs: new Map() });
+    await s.say('<第一句>');
+    await vi.waitFor(() => expect(s.sent()).toHaveLength(1));
+    await s.say('/resume');
+    await s.shown('<出过错的>');
+    const row = (title: string) => s.lines().find(line => line.includes(title)) ?? '';
+    expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的>, .*\d.*, current$/);
+    expect(row('<早先的>')).toMatch(/│ 2\. <早先的>, .*\d.*, running, new reply$/);
   });
 
   it('带编号：接回最近一次列出的那一个，退订当前会话、清空聊天区、画出它快照里的条目，之后的话发到它', async () => {

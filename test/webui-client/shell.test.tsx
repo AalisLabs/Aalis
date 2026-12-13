@@ -613,8 +613,8 @@ describe('搜索', () => {
     type('计划');
     await vi.waitFor(() =>
       expect(groups()).toEqual([
-        ['页面', ['计划 · night']],
-        ['插件', ['计划任务 · night']],
+        ['页面', ['计划（night）']],
+        ['插件', ['计划任务（night）']],
       ]),
     );
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
@@ -648,8 +648,8 @@ describe('搜索', () => {
     press({ key: 'k', code: 'KeyK', metaKey: true });
     type('计划');
     expect(groups()).toEqual([
-      ['页面', ['计划 · night']],
-      ['插件', ['计划任务 · night']],
+      ['页面', ['计划（night）']],
+      ['插件', ['计划任务（night）']],
     ]);
     type('没有这个');
     expect(within(dialog()).getByText('没有找到')).toBeTruthy();
@@ -689,7 +689,7 @@ describe('搜索', () => {
         within(dialog())
           .getAllByRole('option')
           .map(option => option.textContent),
-      ).toEqual(['周报甲app · work', '周报乙app · personal']),
+      ).toEqual(['周报甲app（work）', '周报乙app（personal）']),
     );
   });
 
@@ -710,7 +710,7 @@ describe('搜索', () => {
         within(dialog())
           .getAllByRole('option')
           .map(option => option.textContent),
-      ).toEqual(['整理周报默认工作区', '旧周报已归档 · 默认工作区']),
+      ).toEqual(['整理周报默认工作区', '旧周报已归档，默认工作区']),
     );
     expect(listRequests().filter(p => p.query === '周报')).toEqual([
       { query: '周报', limit: 20 },

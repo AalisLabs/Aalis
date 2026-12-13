@@ -61,9 +61,9 @@ export default defineLocale<Source>()({
   stateOff: 'Off',
   stateSome: 'Partly on',
   toolSwitched:
-    '{on, select, on {On · switched on} other {Off · switched off}}{byName, select, yes { (by name)} other {}}',
-  toolGrouped: '{on, select, on {On · group on} other {Off · group off}}',
-  toolUngrouped: 'On · in no group',
+    '{on, select, on {On, switched on} other {Off, switched off}}{byName, select, yes { (by name)} other {}}',
+  toolGrouped: '{on, select, on {On, group on} other {Off, group off}}',
+  toolUngrouped: 'On, in no group',
   turnOn: 'On',
   turnOff: 'Off',
   clearSwitch: 'Clear switch',

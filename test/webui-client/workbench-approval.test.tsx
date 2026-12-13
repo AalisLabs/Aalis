@@ -90,7 +90,7 @@ describe('审批卡', () => {
     });
     const log = within(await timeline());
     expect(log.getByRole('button', { name: /执行 npm run lint/ }).textContent).toContain('等你批准');
-    expect(card().getByText('要执行一条命令 · exec')).toBeTruthy();
+    expect(card().getByText('要执行一条命令：exec')).toBeTruthy();
     expect(card().getByText('npm run lint')).toBeTruthy();
     expect(card().queryByText(/超出的部分在框内滚动/)).toBeNull();
     expect(card().getByText('/repo')).toBeTruthy();
@@ -170,7 +170,7 @@ describe('审批卡', () => {
     });
     await timeline();
     const [diff, generic] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
-    expect(diff.getByText('要改动文件 · file_write')).toBeTruthy();
+    expect(diff.getByText('要改动文件：file_write')).toBeTruthy();
     expect(diff.getByText('src/a.ts')).toBeTruthy();
     const rows = [...(diff.getByText('keep').closest('pre')?.children ?? [])];
     expect(rows.map(row => [(row as HTMLElement).dataset.op, row.textContent])).toEqual([
@@ -333,7 +333,7 @@ describe('审批卡', () => {
     act(() => push('started', { ...exec, status: 'denied', settlement: { state: 'expired', source: 'absent', at } }));
     expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
     expect(main().getByRole('button', { name: /执行 npm run lint/ }).textContent).toContain(
-      '已按拒绝 · 没人在场 · 10:35',
+      '已按拒绝，没人在场，10:35',
     );
   });
 
@@ -347,11 +347,11 @@ describe('审批卡', () => {
     act(() => push('started', { ...exec, status: 'denied', settlement: { state: 'expired', source: 'timeout', at } }));
     expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
     expect(main().getByRole('button', { name: /执行 npm run lint/ }).textContent).toContain(
-      '已按拒绝 · 等待超时 · 10:40',
+      '已按拒绝，等待超时，10:40',
     );
   });
 
-  it('要的人自己批不了却回批准：写「已按拒绝 · 要的人自己批不了」', async () => {
+  it('要的人自己批不了却回批准：写「已按拒绝，要的人自己批不了」', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval] }),
     });
@@ -361,7 +361,7 @@ describe('审批卡', () => {
       push('started', { ...exec, status: 'denied', settlement: { state: 'denied', source: 'unqualified', at } }),
     );
     expect(main().getByRole('button', { name: /执行 npm run lint/ }).textContent).toContain(
-      '已按拒绝 · 要的人自己批不了 · 10:41',
+      '已按拒绝，要的人自己批不了，10:41',
     );
   });
 
@@ -405,9 +405,9 @@ describe('审批卡', () => {
     const log = within(await timeline());
     // 三条都结算了，同一批收成一行：点开看
     fireEvent.click(log.getByRole('button', { name: '执行了 3 条命令' }));
-    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准 · 09:05');
-    expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝 · 09:05');
-    expect(log.getByRole('button', { name: /执行 sleep 9/ }).textContent).toContain('已撤销 · 回合已结束 · 09:05');
+    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准，09:05');
+    expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝，09:05');
+    expect(log.getByRole('button', { name: /执行 sleep 9/ }).textContent).toContain('已撤销，回合已结束，09:05');
     expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
   });
 
@@ -464,9 +464,9 @@ describe('审批卡', () => {
         ]),
     });
     const log = within(await timeline());
-    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准 · 这一轮都批 · 09:05');
+    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准，这一轮都批，09:05');
     expect(log.getByRole('button', { name: /执行 npm test/ }).textContent).toContain(
-      '已批准 · 这一轮都批 · <群友> · 09:05',
+      '已批准，这一轮都批，<群友>，09:05',
     );
   });
 
@@ -490,8 +490,8 @@ describe('审批卡', () => {
         ]),
     });
     const log = within(await timeline());
-    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准 · <群友> · 09:05');
-    expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝 · 30001 · 09:05');
+    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准，<群友>，09:05');
+    expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝，30001，09:05');
   });
 
   it('英文界面：卡的标题与按钮、工具行的「等你批准」与结算句', async () => {
@@ -520,13 +520,13 @@ describe('审批卡', () => {
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const approvalCard = within(screen.getByRole('region', { name: 'Approval' }));
     expect(log.getByRole('button', { name: /Run npm run lint/ }).textContent).toContain('Awaiting your approval');
-    expect(approvalCard.getByText('Wants to run a command · exec')).toBeTruthy();
+    expect(approvalCard.getByText('Wants to run a command: exec')).toBeTruthy();
     expect(approvalCard.getAllByRole('button').map(button => button.textContent)).toEqual([
       'Approve',
       'Deny',
       'Deny with a reason',
     ]);
-    expect(log.getByRole('button', { name: /Run sleep 9/ }).textContent).toContain('Cancelled · Turn ended · 09:05');
+    expect(log.getByRole('button', { name: /Run sleep 9/ }).textContent).toContain('Cancelled, Turn ended, 09:05');
   });
 
   it('工具行的结算句放不下时句末省略，状态区最多占一行的一半、工具名始终看得见（jsdom 不排版，核作用在状态区上的样式规则与悬停提示）：完整的一句在 title 里', async () => {
@@ -554,7 +554,7 @@ describe('审批卡', () => {
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const status = log.getByRole('button', { name: /Run make/ }).querySelector('.tool-line-status') as HTMLElement;
     expect(status.getAttribute('title')).toBe(
-      'Cancelled · The session’s access tier or approval settings changed · 09:05',
+      'Cancelled, The session’s access tier or approval settings changed, 09:05',
     );
     expect(getComputedStyle(status).maxWidth).toBe('50%');
   });

@@ -103,7 +103,7 @@ describe('范围的说明', () => {
     ]);
   });
 
-  it('多选的值按可选项来源的称呼写：带分组的写「组名·项名」，不在可选项里的原样写，勾着代表全部的那一项时只写它，一项不勾的写明', async () => {
+  it('多选的值按可选项来源的称呼写：带分组的写「组名（项名）」，不在可选项里的原样写，勾着代表全部的那一项时只写它，一项不勾的写明', async () => {
     dirs = reachDirs();
     const { app } = await startReach(dirs);
     apps.push(app);
@@ -123,8 +123,8 @@ describe('范围的说明', () => {
     const rows = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
     pages.dispose();
     expect(rows.find(row => row.label === '读别的会话')?.current).toBe(
-      '全局（插件配置）：全部；平台档「onebot」：zz-onebot·群、zz-onebot·频道、zz:gone；' +
-        '平台类型档「onebot · 群」：一项不勾；平台类型档「onebot · 频道」：全部',
+      '全局（插件配置）：全部；平台档「onebot」：zz-onebot（群）、zz-onebot（频道）、zz:gone；' +
+        '平台类型档「onebot（群）」：一项不勾；平台类型档「onebot（频道）」：全部',
     );
   });
 

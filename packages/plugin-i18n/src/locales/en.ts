@@ -32,7 +32,7 @@ export default defineLocale<Source>()({
   languageUnprovided: '{language} in the language list is not provided by any plugin; {used} is used instead',
   layerLanguageUnprovided: '{layer}: {language} is not provided by any plugin; {used} is used instead',
   layerPlatform: '{layer} “{platform}”',
-  layerPlatformType: '{layer} “{platform} · {type}”',
+  layerPlatformType: '{layer} “{platform} ({type})”',
   layerPlace: '{layer} “{place}”',
   installPack:
     'Install a language pack that provides it (search the plugin market or npm for the keyword {keywords, list, or}), or adjust the “Language” list in the session settings for {layer}',

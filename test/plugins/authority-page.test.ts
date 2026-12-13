@@ -731,7 +731,7 @@ describe('操作门槛里的范围', () => {
         label: '本机',
         rule: '读写的路径在会话的目录里',
         current:
-          '全局（插件配置）：宽；平台档「onebot」：窄；平台类型档「onebot · 群」：窄；1 处场所另设；1 个会话另设',
+          '全局（插件配置）：宽；平台档「onebot」：窄；平台类型档「onebot（群）」：窄；1 处场所另设；1 个会话另设',
         where: '会话设置里的「模式」',
       },
       { key: 'zz-scope/notice', label: '群公告', rule: '目标是这个会话所在的群', current: '', where: '' },

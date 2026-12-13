@@ -44,7 +44,7 @@ export default defineLocale<Source>()({
   tooManyFailures: 'Too many failed sign-ins; try again in {minutes, plural, one {# minute} other {# minutes}}.',
   ownerRequired: 'Owner permission required',
   unauthenticated: 'Not signed in',
-  switchTitle: 'Switch frontend · {app}',
+  switchTitle: 'Switch frontend: {app}',
   switchHeading: 'Switch frontend',
   switchIntro:
     'This is the frontend recovery page, served directly by webui-server and independent of the current frontend, so you can switch back here even when the current frontend has no switcher.',

@@ -206,7 +206,8 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(screen.getByText('^0.34')).toBeTruthy();
   expect(screen.getByText(/2026/)).toBeTruthy();
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
-  fireEvent.click(screen.getByRole('option', { name: /1.0.0/ }));
+  expect(screen.getByRole('option', { name: '1.1.0，stable' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('option', { name: '1.0.0，stable，不可降级' }));
   expect(await screen.findByText('暂无发布时间')).toBeTruthy();
   expect(screen.getByText('此版本未声明 npm 包依赖')).toBeTruthy();
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
@@ -242,8 +243,8 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
     within(screen.getByRole('dialog')).getByRole('button', { name: '更新到此版本' }).hasAttribute('disabled'),
   ).toBe(true);
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
-  expect(screen.getByRole('option', { name: /1.0.0.*已安装/ })).toBeTruthy();
-  expect(screen.getByRole('option', { name: /0.9.0.*不可降级/ })).toBeTruthy();
+  expect(screen.getByRole('option', { name: '1.0.0，stable，已安装' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: '0.9.0，stable，不可降级' })).toBeTruthy();
 });
 
 it('第二页切换发布来源时，从第一页查第三方稳定插件；空结果仍可清除筛选', async () => {

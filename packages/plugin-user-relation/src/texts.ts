@@ -175,7 +175,7 @@ const SOURCE = {
   timeValue: '{at, datetime, short}',
   relations: '关系',
   relationsEmpty: '没有连着它的关系',
-  relationMeta: '权重 {weight, number} · {at, datetime, short}',
+  relationMeta: '权重 {weight, number}，{at, datetime, short}',
   columnLastReinforced: '最近强化',
   columnLatestEvidence: '最新证据',
   infoKind: '种类',

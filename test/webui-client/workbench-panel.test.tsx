@@ -180,7 +180,7 @@ describe('右侧面板与会话头', () => {
   }
   const button = (name: string) => panel().getByRole('button', { name }) as HTMLButtonElement;
 
-  it('设置：只列服务端给的行；常用的在前，「高级」默认折叠、按插件实例分组（后缀实例写「显示名 · 实例名」）；每行写生效值与来源，顶部写生效时机', async () => {
+  it('设置：只列服务端给的行；常用的在前，「高级」默认折叠、按插件实例分组（后缀实例写「显示名（实例名）」）；每行写生效值与来源，顶部写生效时机', async () => {
     const rows = [
       ...ROWS,
       row('scope', {
@@ -216,7 +216,7 @@ describe('右侧面板与会话头', () => {
     expect(within(agent.getByRole('group', { name: '最大工具迭代' })).getByText('来自：全局（插件配置）')).toBeTruthy();
     expect(within(panel().getByRole('region', { name: '绘图' })).getByRole('group', { name: '开启绘图' })).toBeTruthy();
     expect(within(panel().getByRole('region', { name: '跨会话历史' })).getByText('<主实例>')).toBeTruthy();
-    expect(within(panel().getByRole('region', { name: '跨会话历史 · two' })).getByText('<第二个实例>')).toBeTruthy();
+    expect(within(panel().getByRole('region', { name: '跨会话历史（two）' })).getByText('<第二个实例>')).toBeTruthy();
   });
 
   it('设置：常用的几行里名字相同的，名字旁写声明它的插件实例；名字不撞的不写', async () => {
@@ -243,7 +243,7 @@ describe('右侧面板与会话头', () => {
         panel()
           .getAllByRole('group', { name: '生效范围' })
           .map(group => group.querySelector('.setting-row-plugin')?.textContent),
-      ).toEqual(['对话代理', '跨会话历史 · two']),
+      ).toEqual(['对话代理', '跨会话历史（two）']),
     );
     expect(settingRow('人设').queryByText('对话代理')).toBeNull();
   });
@@ -376,7 +376,7 @@ describe('右侧面板与会话头', () => {
     const origin = (source: string) => settingRow(`<${source}>`).getByText(/^来自：/).textContent;
     expect(sources.map(origin)).toEqual([
       '来自：群「读书会」（场所）',
-      '来自：平台类型档「onebot · 群」',
+      '来自：平台类型档「onebot（群）」',
       '来自：平台档「onebot」',
       '来自：全局（插件配置）',
       '来自：默认',
@@ -414,10 +414,10 @@ describe('右侧面板与会话头', () => {
     });
     await panel().findByRole('group', { name: '额外提示' });
     await vi.waitFor(() =>
-      expect(settingRow('额外提示').getByText(/^来自：/).textContent).toBe('来自：工作区「app · work」（场所）'),
+      expect(settingRow('额外提示').getByText(/^来自：/).textContent).toBe('来自：工作区「app（work）」（场所）'),
     );
     choose(panel().getByRole('combobox', { name: '改到' }), '全局（插件配置）');
-    expect(settingRow('额外提示').getByText(/^这里还被/).textContent).toBe('这里还被工作区「app · work」（场所）覆盖');
+    expect(settingRow('额外提示').getByText(/^这里还被/).textContent).toBe('这里还被工作区「app（work）」（场所）覆盖');
   });
 
   it('改时选写到哪一层：只这个会话、这个场所（工作区、群、私聊）、全局（插件配置），平台档与平台类型档不在选项里；选哪个写进哪一层，生效值出自那一层的行有「恢复继承」，全局层的叫「恢复默认」', async () => {
@@ -625,7 +625,7 @@ describe('右侧面板与会话头', () => {
     const box = main().getByRole('combobox', { name: '模型' });
     expect(box.textContent).toBe('zz-chat');
     fireEvent.click(box);
-    expect(popupNote()).toBe('此刻 zz-chat · 没设，跟随服务偏好');
+    expect(popupNote()).toBe('此刻 zz-chat，没设，跟随服务偏好');
     expect(settingRow('子任务模型').getByText('不另指定（与本会话相同）')).toBeTruthy();
   });
 
@@ -675,7 +675,7 @@ describe('右侧面板与会话头', () => {
     const level = main().getByRole('combobox', { name: '深度思考' });
     await vi.waitFor(() => expect(level.textContent).toBe('高'));
     fireEvent.click(level);
-    expect(popupNote()).toBe('此刻 高 · 没设，按模型的默认档');
+    expect(popupNote()).toBe('此刻 高，没设，按模型的默认档');
   });
 
   it('声明了 popoverOf 的开关放进那一项点开的弹层：勾了即存，Tab 从列表走到开关，Esc 关上弹层', async () => {
@@ -748,7 +748,7 @@ describe('右侧面板与会话头', () => {
     expect(requests('session/config/get')).toHaveLength(1);
   });
 
-  it('会话头的副信息：场所是窗口的写「类型名 · 平台」，是工作区的写场所的显示名；子会话不写', async () => {
+  it('会话头的副信息：场所是窗口的写「类型名（平台）」，不知道类型时只写平台，是工作区的写场所的显示名；子会话不写', async () => {
     const headOf = async (session: NonNullable<Parameters<typeof snapshot>[1]>['session']) => {
       app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([], { session }) });
       await vi.waitFor(() => expect(document.querySelector('.panel-title')?.textContent).toContain('整理周报'));
@@ -762,7 +762,11 @@ describe('右侧面板与会话头', () => {
         chat: { type: 'group', multiParty: true },
         place: { key: 'onebot:group:1', kind: 'window', name: '读书会' },
       }),
-    ).toBe('group · onebot');
+    ).toBe('group（onebot）');
+    expect(
+      await headOf({ platform: 'onebot', place: { key: 'onebot:group:1', kind: 'window', name: '读书会' } }),
+      '不知道窗口的类型时只写平台',
+    ).toBe('onebot');
     expect(await headOf({ place: { key: 'workspace:p1', kind: 'workspace', name: '论文' } })).toBe('论文');
     expect(await headOf({ parentId: 'root', ancestors: [{ id: 'root', title: '根' }] })).toBeUndefined();
   });
@@ -774,7 +778,7 @@ describe('右侧面板与会话头', () => {
       'sessions/list': lists(() => [], [], [HOME_WORKSPACE, work, personal]),
       'session/subscribe': () => snapshot([], { session: { place: placeIn(work) } }),
     });
-    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('app · work'));
+    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('app（work）'));
   });
 
   it('会话头的副信息：没有场所的根会话（空记录）写默认工作区，与左栏把它放在哪一组、搜索结果的出处一致', async () => {
@@ -803,7 +807,7 @@ describe('右侧面板与会话头', () => {
         order: LAYER_ORDER,
       }),
     });
-    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('群 · onebot'));
+    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('群（onebot）'));
   });
 
   it('用量：头部百分比在有用量时才出现，达到压缩线换警告色；拆分表的行名与次序取条目里的分项，不显示为 0 的行，带注入者明细的一行按插件合并，写明压缩线', async () => {
@@ -1140,7 +1144,7 @@ describe('右侧面板与会话头', () => {
     );
   });
 
-  it('可选项带分组的多选：组名一格三态，点它把组里现有的各项全勾或全去掉（勾着全部时去掉存其余各项），组只是快捷、存的是各项；全去掉存空列表；行上写「组名·项名」', async () => {
+  it('可选项带分组的多选：组名一格三态，点它把组里现有的各项全勾或全去掉（勾着全部时去掉存其余各项），组只是快捷、存的是各项；全去掉存空列表；行上写「组名（项名）」', async () => {
     const group = { id: 'onebot', label: 'OneBot' };
     const options = {
       details: [
@@ -1171,7 +1175,7 @@ describe('右侧面板与会话头', () => {
       },
       { '/api/models/session-types': options },
     );
-    expect(await settingRow('能读到的会话').findByText('OneBot·群、WebUI')).toBeTruthy();
+    expect(await settingRow('能读到的会话').findByText('OneBot（群）、WebUI')).toBeTruthy();
     fireEvent.click(settingRow('能读到的会话').getByRole('button', { name: /能读到的会话/ }));
     const box = (name: string) => panel().getByRole('checkbox', { name }) as HTMLInputElement;
     /** 各格的状态：半勾写 mixed */

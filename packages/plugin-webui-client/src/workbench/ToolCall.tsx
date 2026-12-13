@@ -9,7 +9,7 @@ import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
 import { StatusText } from '../components/StatusText';
 import { type Approval, useSessionClient } from '../connection';
-import { clockTime, duration, speakerName } from '../format';
+import { clockTime, duration, partsText, speakerName } from '../format';
 import { tr } from '../language';
 import { type BackgroundTask, RequestError, type SessionItem } from '../protocol/session-client';
 import { t } from '../texts';
@@ -104,10 +104,10 @@ export function ToolCall({ item, open, onToggle, approval, openLog }: ToolCallPr
     item.status === 'aborted' && tr('stopped'),
     item.sentToRoom && tr('sentToRoom'),
     !task && item.status === 'completed' && item.durationMs !== undefined && duration(item.durationMs),
-  ].filter(part => typeof part === 'string');
+  ];
   const tone = waiting ? 'attention' : item.status === 'failed' ? 'danger' : undefined;
   const busy = !waiting && (generating || item.status === 'running');
-  const status = waiting ? tr('waitingApproval') : busy ? tr(generating ? 'generating' : 'running') : parts.join(' · ');
+  const status = waiting ? tr('waitingApproval') : busy ? tr(generating ? 'generating' : 'running') : partsText(parts);
   return (
     <div className="tool-call">
       <button
@@ -139,7 +139,7 @@ interface LineStatusProps {
 /** 行右侧的状态：放不下时句末省略，悬停提示是此刻的全文（在跑的任务耗时一直在走） */
 function LineStatus({ tone, busy, status, task }: LineStatusProps) {
   const taskStatus = useTaskStatusText(task);
-  const full = [status, taskStatus].filter(Boolean).join(' · ');
+  const full = partsText([status, taskStatus]);
   return (
     <span className="tool-line-status" data-tone={tone} title={full || undefined}>
       {busy && <LoaderCircle aria-hidden className="spin" />}
@@ -147,7 +147,7 @@ function LineStatus({ tone, busy, status, task }: LineStatusProps) {
         {status}
         {task && (
           <>
-            {status && ' · '}
+            {status && tr('partsSeparator')}
             <StatusText state={taskTone(task)}>{taskStatus}</StatusText>
           </>
         )}

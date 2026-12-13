@@ -118,5 +118,5 @@ export default defineLocale<Source>()({
   recognized: 'Finished looking at the attachments',
   unrecognized: 'Some attachments could not be recognized',
   processorLabel: '{label} ({cap})',
-  asrLabel: 'Whisper/ASR · {label}',
+  asrLabel: 'Whisper/ASR: {label}',
 });

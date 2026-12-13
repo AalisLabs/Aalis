@@ -258,7 +258,8 @@ function useLayoutChange() {
 /** 所属插件没启用的页面：只知道实例与页面 key */
 function useMissingName(): (ref: PageRef) => string {
   const { instances } = usePluginNames();
-  return ref => `${instances.get(ref.instance)?.label ?? ref.instance} · ${ref.pageKey}`;
+  return ref =>
+    tr('qualifiedName', { name: instances.get(ref.instance)?.label ?? ref.instance, qualifier: ref.pageKey });
 }
 
 interface OrderRowProps {

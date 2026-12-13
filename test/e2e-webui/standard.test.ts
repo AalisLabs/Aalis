@@ -303,12 +303,12 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('批准', 'button')).click();
     await page.waitForSelector(text('转到后台了。'));
     await openBackground(page, 1);
-    const calls = `aside ${aria('工具调用 · 1', 'region')}`;
+    const calls = `aside ${aria('工具调用（1）', 'region')}`;
     await page.waitForSelector(`${calls} ${aria(`停止「${COMMAND}」`, 'button')}`);
     // 推送替代轮询：「后台」开着、命令在跑（每秒走的耗时在走），页面停着时不取数、会话连接上不发帧
     expect(await idle(page, 5_000)).toEqual([]);
     await page.locator(`${calls} ${aria(`停止「${COMMAND}」`, 'button')}`).click();
-    await page.locator(`${calls} ${aria('已结束 · 1', 'button')}`).click();
+    await page.locator(`${calls} ${aria('已结束（1）', 'button')}`).click();
     await page.waitForSelector(`${calls} ${aria('已结束的工具调用', 'list')} ${text('已停止')}`);
     const tasks = stack.app.bind({ backgroundTasks }).backgroundTasks.use;
     expect(tasks.list({ sessionId }).map(task => task.status)).toEqual(['stopped']);

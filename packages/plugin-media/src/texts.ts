@@ -104,7 +104,7 @@ const SOURCE = {
   recognized: '附件识别完成',
   unrecognized: '有附件没识别出来',
   processorLabel: '{label} ({cap})',
-  asrLabel: 'Whisper/ASR · {label}',
+  asrLabel: 'Whisper/ASR：{label}',
 } as const;
 export type Source = typeof SOURCE;
 

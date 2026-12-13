@@ -274,10 +274,10 @@ describe('「目录」对话框', () => {
       dirs: { home: '/zz/b/项目甲', extra: [NOTES] },
     });
     await openWith([home(), first, twin]);
-    openDirs('项目甲 · b');
-    expect(dialog('项目甲 · b').getByText('这个工作区里的会话共用这些目录')).toBeTruthy();
-    expect(dialog('项目甲 · b').getByText('/zz/b/项目甲')).toBeTruthy();
-    expect(extraRows('项目甲 · b')).toEqual([NOTES]);
+    openDirs('项目甲（b）');
+    expect(dialog('项目甲（b）').getByText('这个工作区里的会话共用这些目录')).toBeTruthy();
+    expect(dialog('项目甲（b）').getByText('/zz/b/项目甲')).toBeTruthy();
+    expect(extraRows('项目甲（b）')).toEqual([NOTES]);
   });
 
   it('移除调 workspace/dirs/remove（带这个工作区的场所键）、不另确认；推送来了新的各组，对话框与菜单都跟着变', async () => {

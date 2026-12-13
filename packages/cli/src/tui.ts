@@ -679,7 +679,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const head = this.formatCont() + chalk.gray(localize(summary));
     if (!status) return head;
     const paint = status.tone === 'attention' ? chalk.yellow : status.tone === 'danger' ? chalk.red : chalk.gray;
-    return `${head}${chalk.gray(' · ')}${paint(localize(status.text))}`;
+    return `${head}${chalk.gray(localize(t('partsSeparator')))}${paint(localize(status.text))}`;
   }
 
   private getHelpViewLines(width: number): string[] {
@@ -839,7 +839,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       ['^C', t('footerExit')],
     ];
     const items = keys.map(([key, text]) => `${chalk.cyan(key)} ${this.deps.localize(text)}`);
-    return padAnsi(chalk.gray.dim(` ${items.join(chalk.gray('  ·  '))} `), width);
+    return padAnsi(chalk.gray.dim(` ${items.join('  ')} `), width);
   }
 
   /** 复原终端：退出原始模式与备用屏、显示光标。进程异常退出时同样调 */

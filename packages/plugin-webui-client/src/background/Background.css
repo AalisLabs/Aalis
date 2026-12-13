@@ -139,7 +139,7 @@
 .child-detail {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-3);
 }
 
 .child-detail > * {
@@ -149,11 +149,6 @@
 .child-detail > .status-text {
   flex-shrink: 1;
   min-width: 0;
-}
-
-.child-detail > * + *::before {
-  margin-right: var(--space-1);
-  content: "·";
 }
 
 .task-log {

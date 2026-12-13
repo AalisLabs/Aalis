@@ -91,7 +91,14 @@ const ITEMS: AttentionItem[] = [
     open: { page: 'auth' },
   },
   { kind: 'notice', instance: 'zz-model', id: 'quota', level: 'action', title: '余额不足', open: 'config' },
-  { kind: 'notice', instance: 'zz-model', id: 'ledger', level: 'error', title: '账本读取失败' },
+  {
+    kind: 'notice',
+    instance: 'zz-model',
+    id: 'ledger',
+    level: 'error',
+    title: '账本读取失败',
+    detail: '第 2 页对不上',
+  },
 ];
 
 /** 插件列表、页面表与「需要处理」；attention 可以换成按请求算的 */
@@ -125,7 +132,7 @@ describe('首页摘要', () => {
   it('最多五条，标题写总数，「全部」链到运行状况；插件故障进详情，提示的跳转由宿主推出，没推的没有按钮', async () => {
     app = await renderApp('/', noSessions, rest());
     const region = await screen.findByRole('region', { name: '需要处理' });
-    expect(within(region).getByRole('heading').textContent).toBe('需要处理 · 7');
+    expect(within(region).getByRole('heading').textContent).toBe('需要处理（7）');
     expect(within(region).getByRole('link', { name: '全部' }).getAttribute('href')).toBe('/health');
     await vi.waitFor(() => expect(rows(region)[3].action).not.toBeNull());
     expect(rows(region)).toEqual([
@@ -136,9 +143,9 @@ describe('首页摘要', () => {
         tone: '需要处理',
         action: ['去处理 模型服务', '/plugins/zz-model'],
       },
-      { text: '3 个任务没跑计划任务 · night', tone: '需要处理', action: ['打开计划', '/p/zz-jobs%3Anight/jobs'] },
+      { text: '3 个任务没跑计划任务（night）', tone: '需要处理', action: ['打开计划', '/p/zz-jobs%3Anight/jobs'] },
       {
-        text: '规则文件读不出权限 · 第 3 行格式不对',
+        text: '规则文件读不出权限：第 3 行格式不对',
         tone: '出错',
         action: ['打开权限', '/settings/p/zz-auth/auth'],
       },
@@ -148,7 +155,7 @@ describe('首页摘要', () => {
   it('英文界面：标题、跳转按钮与插件故障的说法按英文', async () => {
     app = await renderApp('/', noSessions, { ...language(['en']), ...rest() });
     const region = await screen.findByRole('region', { name: 'Needs attention' });
-    expect(within(region).getByRole('heading').textContent).toBe('Needs attention · 7');
+    expect(within(region).getByRole('heading').textContent).toBe('Needs attention (7)');
     expect(within(region).getByRole('link', { name: 'All' })).toBeTruthy();
     await vi.waitFor(() => expect(rows(region)[3].action).not.toBeNull());
     expect(rows(region)).toEqual([
@@ -160,12 +167,12 @@ describe('首页摘要', () => {
         action: ['Resolve 模型服务', '/plugins/zz-model'],
       },
       {
-        text: '3 个任务没跑计划任务 · night',
+        text: '3 个任务没跑计划任务 (night)',
         tone: 'Needs attention',
         action: ['Open 计划', '/p/zz-jobs%3Anight/jobs'],
       },
       {
-        text: '规则文件读不出权限 · 第 3 行格式不对',
+        text: '规则文件读不出权限: 第 3 行格式不对',
         tone: 'Error',
         action: ['Open 权限', '/settings/p/zz-auth/auth'],
       },
@@ -186,7 +193,7 @@ describe('首页摘要', () => {
     items = ITEMS.slice(0, 2);
     act(() => FakeWebSocket.at('/admin').push({ type: 'attention.changed' }));
     const region = await screen.findByRole('region', { name: '需要处理' });
-    expect(within(region).getByRole('heading').textContent).toBe('需要处理 · 2');
+    expect(within(region).getByRole('heading').textContent).toBe('需要处理（2）');
 
     items = [];
     act(() => FakeWebSocket.at('/admin').drop());
@@ -210,7 +217,7 @@ describe('首页摘要', () => {
     fail = false;
     act(() => within(alert).getByRole('button', { name: '重试' }).click());
     const region = await screen.findByRole('region', { name: '需要处理' });
-    expect(within(region).getByRole('heading').textContent).toBe('需要处理 · 1');
+    expect(within(region).getByRole('heading').textContent).toBe('需要处理（1）');
   });
 
   it('重取失败时旧列表留着，另写一行没刷新成功的原因，「重试」再取', async () => {
@@ -519,13 +526,13 @@ describe('插件故障的写法', () => {
 });
 
 describe('插件详情', () => {
-  it('头部之后是这个插件的提示，「去配置」落在配置区；故障原因只在头部，不在提示里重复；没有提示的插件没有这一块', async () => {
+  it('头部之后是这个插件的提示，「去配置」落在配置区，说明只写说明、不带插件名；故障原因只在头部，不在提示里重复；没有提示的插件没有这一块', async () => {
     app = await renderApp('/plugins/zz-model', noSessions, rest());
     const main = within(screen.getByRole('main'));
     const block = await main.findByRole('region', { name: '需要处理' });
     expect(rows(block)).toEqual([
       { text: '余额不足', tone: '需要处理', action: ['去配置', '/plugins/zz-model#config'] },
-      { text: '账本读取失败', tone: '出错', action: null },
+      { text: '账本读取失败第 2 页对不上', tone: '出错', action: null },
     ]);
     const summary = screen.getByText('缺少 API 密钥');
     expect(summary.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

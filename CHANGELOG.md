@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-commands、@aalis/plugin-authority、@aalis/plugin-i18n、@aalis/plugin-session-settings、@aalis/plugin-tools、@aalis/plugin-media、@aalis/plugin-webui-server、@aalis/plugin-user-relation：界面、终端与回给人的文字不再用间隔号分隔。标签与内容之间写冒号（「新会话：<名字>」「要执行一条命令：exec」），并列的几项写逗号（「已拒绝，<人>，14:02」「思考了 2.5 秒，420 token」），标题后的计数与名字后面限定它的名字写括号（「已结束（3）」「显示名（实例名）」「平台类型档「onebot（群）」」「组名（项名）」），按键提示之间空两格；英文界面同样换成对应的写法。代码里拼接的分隔取各包字典，跟着界面语言。WebUI 左栏组头的区分段与会话数、后台面板子会话的状态、用时与 token 之间只靠间距隔开。
 - @aalis/plugin-webui-client：回合在跑时，时间线最后一行写「正在处理」与这一轮开始以来的用时（一分钟内带一位小数，与思考那行同一个写法），不论她在想、在调工具还是在输出，回合停下就没有这一行。回复末尾原先的转圈去掉，在输出的回复改标 aria-busy。
 - @aalis/api-llm、@aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-llm-openai-account：服务商不给思考文字时也显示思考的用时。流式增量加 `hiddenReasoning`（一段思考的开始与结束），OpenAI 账号插件在推理条目开始与结束时交出它；时间线上是一行「正在思考」或「思考了」与用时，服务商报了思考 token 的带上，没有可展开的内容，刷新后照样在。一次模型调用的思考 token 只在这次调用只有一段思考时记上，原先记在最后一段上：不止一段时分不出各段用了多少。
 - @aalis/plugin-llm-openai-account（新包）、create-aalis：用 OpenAI 账号登录、花 ChatGPT 订阅额度的对话模型提供者。登录在 WebUI 插件详情的「OpenAI 账号」页上做，登录链接要在运行 Aalis 的机器的浏览器里打开；模型、能力与推理档位取账号的模型列表。create-aalis 的 full 档装上它。

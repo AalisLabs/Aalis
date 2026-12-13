@@ -22,7 +22,7 @@ async function framesAroundKey(key: string, prelude: string[] = []): Promise<{ b
 }
 
 const scrollOf = (frame: string): { total: number; scroll: number } => {
-  const m = frame.match(/help · (\d+) 行 · scroll (\d+)/);
+  const m = frame.match(/help：(\d+) 行，scroll (\d+)/);
   expect(m, `帧里没有帮助页的视图说明：${JSON.stringify(frame.slice(-200))}`).not.toBeNull();
   const [, total, scroll] = m as RegExpMatchArray;
   return { total: Number(total), scroll: Number(scroll) };

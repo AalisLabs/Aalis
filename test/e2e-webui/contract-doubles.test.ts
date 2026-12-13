@@ -300,7 +300,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await stack.start(sessionId);
     await page.goto(`${stack.origin}/s/${encodeURIComponent(sessionId)}`);
     await openBackground(page, 1);
-    const calls = `aside ${aria('工具调用 · 1', 'region')}`;
+    const calls = `aside ${aria('工具调用（1）', 'region')}`;
     await page.waitForSelector(`${calls} ${aria(`输出「${LONG_TASK}」`, 'button')}`);
 
     // 运行状况的「正在运行」列出这个会话与它在跑的任务

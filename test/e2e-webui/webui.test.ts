@@ -936,12 +936,12 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('批准', 'button')).click();
     await page.waitForSelector(text('部署好了。'));
     expect(await page.$$(aria('审批', 'region'))).toHaveLength(0);
-    expect(await toolLine(page)).toMatch(/已批准 · \d{2}:\d{2}/);
+    expect(await toolLine(page)).toMatch(/已批准，\d{2}:\d{2}/);
     expect(stack.runs).toEqual([COMMAND]);
 
     await page.reload();
     await page.waitForSelector(text('部署好了。'));
-    expect(await toolLine(page)).toMatch(/已批准 · \d{2}:\d{2}/);
+    expect(await toolLine(page)).toMatch(/已批准，\d{2}:\d{2}/);
     const said = await page.$$eval('.message[data-from="user"] .message-text', elements =>
       elements.map(element => element.textContent),
     );
@@ -958,7 +958,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector(aria('审批', 'region'));
     await page.locator(aria('拒绝', 'button')).click();
     await page.waitForSelector(text('好的，不部署了。'));
-    expect(await toolLine(page)).toMatch(/已拒绝 · \d{2}:\d{2}/);
+    expect(await toolLine(page)).toMatch(/已拒绝，\d{2}:\d{2}/);
     expect(stack.runs).toEqual([]);
     expect(problems).toEqual([]);
   }, 60_000);
@@ -1011,7 +1011,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector('dialog[open]', { hidden: true });
 
     await page.locator(`${nav} ${aria('在「zz-proj」里新建会话', 'button')}`).click();
-    await page.waitForSelector(`main ${text('新会话 · zz-proj')}`);
+    await page.waitForSelector(`main ${text('新会话：zz-proj')}`);
     await send(page, '项目里查一下');
     const sessionId = await sessionIdOf(page);
     await page.waitForSelector(text('项目里的回复'));
@@ -1571,7 +1571,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const { page, problems } = await openPage(stack, viewport, '/settings/session-defaults');
     const layers = 'main nav[aria-label="会话设置的层"]';
     /** 第 n 个窗口场所在列表里的第二行：平台与群号 */
-    const window = (n: number) => `${layers} ${text(`onebot · ${20000 + n}`)}`;
+    const window = (n: number) => `${layers} ${text(`onebot（${20000 + n}）`)}`;
     await page.waitForSelector(window(1));
     if (phone) expect(await sideways(page)).toEqual([]);
     await page.locator(`${layers} ${aria('全局（插件配置）', 'link')}`).click();
@@ -1620,12 +1620,12 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     for (const root of roots) manager.addWorkspace(root);
     const { page, problems } = await openPage(stack, viewport, '/settings/session-defaults');
     const layers = 'main nav[aria-label="会话设置的层"]';
-    const personal = `${layers} ${aria('工作区「app · personal」', 'link')}`;
-    await page.waitForSelector(`${layers} ${aria('工作区「app · work」', 'link')}`);
+    const personal = `${layers} ${aria('工作区「app（personal）」', 'link')}`;
+    await page.waitForSelector(`${layers} ${aria('工作区「app（work）」', 'link')}`);
     expect(await page.$(personal)).not.toBeNull();
     if (phone) expect(await sideways(page)).toEqual([]);
     await page.locator(personal).click();
-    await page.waitForSelector(`main ${aria('工作区「app · personal」（场所）', 'heading')}`);
+    await page.waitForSelector(`main ${aria('工作区「app（personal）」（场所）', 'heading')}`);
     if (phone) expect(await sideways(page)).toEqual([]);
     expect(problems).toEqual([]);
   }, 60_000);
@@ -1794,10 +1794,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const { page, problems } = await openPage(stack, viewport);
     const summary = `${phone ? 'nav[aria-label="会话"]' : 'main'} ${aria('需要处理', 'region')}`;
     await page.waitForSelector(`${summary} ${text('打开工单队列')}`);
-    expect(await page.$eval(`${summary} h2`, heading => heading.textContent)).toBe('需要处理 · 2');
+    expect(await page.$eval(`${summary} h2`, heading => heading.textContent)).toBe('需要处理（2）');
     expect(await attentionRows(page, summary)).toEqual([
       ['要配置的探针', '待配置：endpoint', '去配置'],
-      ['2 张工单待处理', '提示的探针 · 最早的一张已等 3 天', '打开工单队列'],
+      ['2 张工单待处理', '提示的探针：最早的一张已等 3 天', '打开工单队列'],
     ]);
     await page.waitForFunction(() => document.title === '(2) Aalis');
     const entry = `${phone ? '[aria-label="入口"]' : '.shell-rail'} a[href="/health"]`;
@@ -1825,7 +1825,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.goto(`${stack.origin}/health`);
     await page.waitForSelector(`${block} ${text('打开工单队列')}`);
     expect(await attentionRows(page, block)).toEqual([
-      ['2 张工单待处理', '提示的探针 · 最早的一张已等 3 天', '打开工单队列'],
+      ['2 张工单待处理', '提示的探针：最早的一张已等 3 天', '打开工单队列'],
     ]);
     if (!phone) expect(await page.$eval(`${entry} .badge`, badge => badge.textContent)).toBe('1');
     expect(problems).toEqual([]);
@@ -2411,19 +2411,19 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         tabs.map(tab => tab.textContent),
       ),
     ).toEqual(['本会话', '场所', '全局（插件配置）']);
-    expect(await status()).toBe('开 · 不属于分组');
+    expect(await status()).toBe('开，不属于分组');
     await fitsPanel();
 
     expect(await rowMenu()).toEqual(['关']);
     await page.locator(aria('关', 'menuitem')).click();
-    await expect.poll(status, { timeout: 5000 }).toBe('关 · 单独关');
+    await expect.poll(status, { timeout: 5000 }).toBe('关，单独关');
     expect(await rowMenu()).toEqual(['开', '清除单独设置']);
     await page.keyboard.press('Escape');
     await page.waitForSelector('[role="menu"]', { hidden: true });
 
     await page.locator(`aside ${aria('全局（插件配置）', 'tab')}`).click();
     await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'global');
-    await expect.poll(status, { timeout: 5000 }).toBe('开 · 不属于分组');
+    await expect.poll(status, { timeout: 5000 }).toBe('开，不属于分组');
     await fitsPanel();
 
     if (phone) await page.locator(aria('返回', 'button')).click();
@@ -2498,7 +2498,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     await openPanel(page);
     await page.locator(aria('后台', 'tab')).click();
-    const groups = [`aside ${aria('子会话 · 1', 'region')}`, `aside ${aria('工具调用 · 1', 'region')}`];
+    const groups = [`aside ${aria('子会话（1）', 'region')}`, `aside ${aria('工具调用（1）', 'region')}`];
     await page.waitForSelector(`${groups[0]} ${text('整理一节')}`);
     await page.waitForSelector(`${groups[1]} ${aria('delta', 'button')}`);
     await page.locator(`aside ${aria('关闭「后台」', 'button')}`).click();
@@ -2613,7 +2613,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     await openBackground(page, 1);
     await page.waitForFunction(id => location.pathname === `/s/${encodeURIComponent(id)}/background`, {}, sessionId);
-    const calls = `aside ${aria('工具调用 · 1', 'region')}`;
+    const calls = `aside ${aria('工具调用（1）', 'region')}`;
     await page.locator(`${calls} ${aria('在跑的工具调用', 'list')} ${aria('输出「build」', 'button')}`).click();
 
     // 日志：输出超出滚动区时贴着底部，新来的行接在后面、出现在视野里；往上翻看时新来的行不把看着的那段挪走
@@ -2655,14 +2655,14 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     // 正常结束：结束通知开一轮、她回复；标签里移进「已结束」，头部与运行状况不再列出
     jobs.get('build')?.();
-    await page.locator(`${calls} ${aria('已结束 · 1', 'button')}`).click();
+    await page.locator(`${calls} ${aria('已结束（1）', 'button')}`).click();
     await page.waitForSelector(`${calls} ${aria('已结束的工具调用', 'list')} ${text('完成')}`);
     expect(await page.$$(`${calls} ${aria('在跑的工具调用', 'list')}`)).toHaveLength(0);
     await other.page.waitForSelector(running, { hidden: true });
     if (phone) await page.locator(aria('返回', 'button')).click();
     await page.waitForSelector(text(NOTICED));
     expect(await page.$eval(card, element => element.querySelector('.tool-line-status')?.textContent)).toMatch(
-      /完成 · \d+\.\d 秒$/,
+      /完成，\d+\.\d 秒$/,
     );
     expect(await page.$$(BACKGROUND_METER)).toHaveLength(0);
     expect(await page.$$(`main ${aria('更多', 'button')}[data-dot]`)).toHaveLength(0);
@@ -2670,7 +2670,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     // 结束通知：一行写工具名、结局与用时，写给模型的那句话不显示；点开是这个任务的日志；刷新后一样
     const ended = 'main .turn > button.tool-line';
     const endedLine = await page.$eval(ended, element => element.textContent);
-    expect(endedLine).toMatch(new RegExp(`^后台任务 ${JOB}完成 · \\d+\\.\\d 秒$`));
+    expect(endedLine).toMatch(new RegExp(`^后台任务 ${JOB}完成，\\d+\\.\\d 秒$`));
     expect(await page.$$(text('background_output'))).toHaveLength(0);
     await page.locator(ended).click();
     await page.waitForFunction(log => document.querySelector(log)?.textContent?.includes('build 第 1 行'), {}, log);
@@ -2703,9 +2703,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForFunction(() => document.querySelectorAll('.task-foot').length === 2);
 
     await openBackground(page, 2);
-    const calls = `aside ${aria('工具调用 · 2', 'region')}`;
+    const calls = `aside ${aria('工具调用（2）', 'region')}`;
     await page.locator(`${calls} ${aria('停止「alpha」', 'button')}`).click();
-    await page.locator(`${calls} ${aria('已结束 · 1', 'button')}`).click();
+    await page.locator(`${calls} ${aria('已结束（1）', 'button')}`).click();
     await page.waitForSelector(`${calls} ${aria('已结束的工具调用', 'list')} ${aria('alpha', 'button')}`);
 
     const health = await openPage(stack, viewport, '/health');
@@ -2718,14 +2718,14 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const ended = `${calls} ${aria('已结束的工具调用', 'list')}`;
     await page.waitForSelector(`${ended} ${aria('beta', 'button')}`);
     expect(await page.$$eval(`${ended} .task-meta .status-text`, cells => cells.map(cell => cell.textContent))).toEqual(
-      [expect.stringMatching(/^已停止 · /), expect.stringMatching(/^已停止 · /)],
+      [expect.stringMatching(/^已停止，/), expect.stringMatching(/^已停止，/)],
     );
     expect(await page.$$(aria('全部停止', 'button'))).toHaveLength(0);
     expect(tasks.list({ sessionId }).map(task => task.status)).toEqual(['stopped', 'stopped']);
     if (phone) await page.locator(aria('返回', 'button')).click();
     expect(await page.$$eval('.tool-call .tool-line-status', cells => cells.map(cell => cell.textContent))).toEqual([
-      expect.stringMatching(/^已停止 · /),
-      expect.stringMatching(/^已停止 · /),
+      expect.stringMatching(/^已停止，/),
+      expect.stringMatching(/^已停止，/),
     ]);
     // 被停止的不通知：等一会儿，模型没有收到结束通知，时间线上也没有新的一轮
     await new Promise(resolve => setTimeout(resolve, 600));
@@ -2755,7 +2755,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await send(page, SPLIT);
     // 整理目录的很快回完，另两个一直在跑
     await openBackground(page, 2);
-    const children = `aside ${aria('子会话 · 3', 'region')}`;
+    const children = `aside ${aria('子会话（3）', 'region')}`;
     /** 一个子会话那一行的字：标题与第二行 */
     const row = (name: string) =>
       page.$$eval(
@@ -2765,12 +2765,12 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       );
     await page.waitForSelector(`${children} ${aria('子会话', 'list')} ${text('第二节')}`);
     expect(await row('第一节')).toMatch(/^第一节运行中\d+\.\d 秒$/);
-    await page.locator(`${children} ${aria('已结束 · 1', 'button')}`).click();
+    await page.locator(`${children} ${aria('已结束（1）', 'button')}`).click();
     expect(await row('目录')).toMatch(/^目录完成\d+\.\d 秒1\.5k token$/);
 
     // 停掉父会话在等的第一节：等待随即返回、报已停止，她收尾；第二节还在跑
     await page.locator(`${children} ${aria('停止「第一节」', 'button')}`).click();
-    await page.waitForSelector(`${children} ${aria('已结束 · 2', 'button')}`);
+    await page.waitForSelector(`${children} ${aria('已结束（2）', 'button')}`);
     expect(await row('第一节')).toMatch(/^第一节已停止\d+\.\d 秒$/);
     const waited = () =>
       stack.requests
@@ -2785,7 +2785,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       ],
     });
     await page.locator(`aside ${aria('全部停止', 'button')}`).click();
-    await page.waitForSelector(`${children} ${aria('已结束 · 3', 'button')}`);
+    await page.waitForSelector(`${children} ${aria('已结束（3）', 'button')}`);
     expect(await row('第二节')).toMatch(/^第二节已停止\d+\.\d 秒$/);
     expect(await page.$$(aria('全部停止', 'button'))).toHaveLength(0);
     if (phone) await page.locator(aria('返回', 'button')).click();

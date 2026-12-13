@@ -187,24 +187,24 @@ describe('时间线', () => {
     const labels = () => log.getAllByRole('button', { name: /思考/ }).map(button => button.textContent);
     vi.setSystemTime(AT + 3_000);
     act(() => push('started', reasoning('r1', '想一想')));
-    expect(labels()).toEqual(['思考 · 约 2 token', '正在思考 3.0 秒 · 约 2 token']);
+    expect(labels()).toEqual(['思考，约 2 token', '正在思考 3.0 秒，约 2 token']);
     vi.setSystemTime(AT + 3_000);
     await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(labels()).toEqual(['思考 · 约 2 token', '正在思考 3.1 秒 · 约 2 token']);
+    expect(labels()).toEqual(['思考，约 2 token', '正在思考 3.1 秒，约 2 token']);
     act(() => pushDelta('r1', '再想想 and some more words here'));
-    expect(labels()).toEqual(['思考 · 约 2 token', '正在思考 3.1 秒 · 约 11 token']);
+    expect(labels()).toEqual(['思考，约 2 token', '正在思考 3.1 秒，约 11 token']);
     act(() => push('completed', reasoning('r1', '想一想再想想 and some more words here', { durationMs: 2_500 })));
-    expect(labels()).toEqual(['思考 · 约 2 token', '思考了 2.5 秒 · 约 11 token']);
+    expect(labels()).toEqual(['思考，约 2 token', '思考了 2.5 秒，约 11 token']);
     act(() =>
       push(
         'completed',
         reasoning('r1', '想一想再想想 and some more words here', { durationMs: 75_000, tokens: 1_234 }),
       ),
     );
-    expect(labels()).toEqual(['思考 · 约 2 token', '思考了 1 分 15 秒 · 1.2k token']);
+    expect(labels()).toEqual(['思考，约 2 token', '思考了 1 分 15 秒，1.2k token']);
     // 服务端的时钟比这里快：开始的时刻在此刻之后，用时写 0 秒，不写负数
     act(() => push('started', reasoning('r2', '再想', { at: AT + 60_000 })));
-    expect(labels()).toEqual(['思考 · 约 2 token', '思考了 1 分 15 秒 · 1.2k token', '正在思考 0.0 秒 · 约 1 token']);
+    expect(labels()).toEqual(['思考，约 2 token', '思考了 1 分 15 秒，1.2k token', '正在思考 0.0 秒，约 1 token']);
   });
 
   it('没有文字的思考：在想时写「正在思考」与用时，想完写「思考了」与用时，服务商报了 token 的带上、没报的不写估的；没有可展开的内容，不是按钮', async () => {
@@ -219,7 +219,7 @@ describe('时间线', () => {
     act(() => push('completed', reasoning('r1', '', { durationMs: 2_500 })));
     expect(line()?.textContent).toBe('思考了 2.5 秒');
     act(() => push('completed', reasoning('r1', '', { durationMs: 2_500, tokens: 420 })));
-    expect(line()?.textContent).toBe('思考了 2.5 秒 · 420 token');
+    expect(line()?.textContent).toBe('思考了 2.5 秒，420 token');
     expect(log.queryByRole('button', { name: /思考/ })).toBeNull();
   });
 
@@ -232,10 +232,10 @@ describe('时间线', () => {
     });
     const log = within(await timeline());
     const label = () => log.getByRole('button', { name: /思考/ }).textContent;
-    expect(label()).toMatch(/^正在思考 2\.\d 秒 · 约 2 token$/);
+    expect(label()).toMatch(/^正在思考 2\.\d 秒，约 2 token$/);
     act(() => push('completed', reasoning('r1', '想一想', { durationMs: 1_500 })));
     act(() => push('completed', agentMessage('a1', '我来')));
-    expect(label()).toBe('思考了 1.5 秒 · 约 2 token');
+    expect(label()).toBe('思考了 1.5 秒，约 2 token');
   });
 
   it('回合在跑时时间线最后一行写「正在处理」与这一轮开始以来的用时（与思考同一个写法，每 0.1 秒一跳）；开始的时刻比此刻晚时写 0 秒；还没收到这一轮的回合条目时只写「正在处理」；回复在输出时不另带转圈；回合停下就没有这一行', async () => {
@@ -370,7 +370,7 @@ describe('时间线', () => {
     expect(log.getByText('晴')).toBeTruthy();
 
     expect(log.getByRole('button', { name: /执行 false/ }).textContent).toContain('失败');
-    expect(log.getByRole('button', { name: /调用 send_group_message/ }).textContent).toContain('已发出 · 0.3 秒');
+    expect(log.getByRole('button', { name: /调用 send_group_message/ }).textContent).toContain('已发出，0.3 秒');
   });
 
   it('命令卡展开后列出工具名、命令、目录与其他参数（同审批卡的写法）；没有其他参数时不列这一段', async () => {
@@ -1035,7 +1035,7 @@ describe('时间线', () => {
     );
     const log = within(await timeline());
     expect(main().getByText('你正在以 owner 身份在「示例群 A」发言')).toBeTruthy();
-    expect(main().getByText('group · onebot')).toBeTruthy();
+    expect(main().getByText('group（onebot）')).toBeTruthy();
     expect(log.getByText('小林')).toBeTruthy();
     expect(log.getByText('你')).toBeTruthy();
     const reply = log.getByText('不客气').closest('.message') as HTMLElement;

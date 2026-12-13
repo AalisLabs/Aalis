@@ -178,7 +178,7 @@ describe.each(Object.entries(VIEWPORTS))('%s，深色', (width, viewport) => {
     };
     await go(
       `/s/${encodeURIComponent(sessionId)}/background`,
-      `aside ${aria('工具调用 · 1', 'region')}`,
+      `aside ${aria('工具调用（1）', 'region')}`,
       '「后台」标签',
     );
     await go('/rooms?platform=onebot', `td[data-column="name"] ${text('读书会')}`, '房间表');

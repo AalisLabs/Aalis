@@ -10,7 +10,7 @@ import { List, ListItem } from '../components/List';
 import { StatusText } from '../components/StatusText';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
-import { compactNumber, duration } from '../format';
+import { compactNumber, duration, partsText } from '../format';
 import { text, tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { BackgroundTask, SessionSummary } from '../protocol/session-client';
@@ -105,7 +105,7 @@ interface TaskEnd {
 export function endingText({ status, exitCode }: TaskEnd, took?: number): string {
   const ending =
     status !== 'failed' ? text(ENDINGS[status]) : exitCode ? tr('exitCode', { code: exitCode }) : tr('failed');
-  return took === undefined ? ending : `${ending} · ${duration(took)}`;
+  return partsText([ending, took !== undefined && duration(took)]);
 }
 
 /** 任务状态的语气：在跑的转动，结束的按结局 */

@@ -467,7 +467,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     op.type === 'tool' && (op.touches !== undefined || policy.inScope !== undefined);
   /**
    * 设置项的可选项：静态选项，加动态来源（贡献点 webui:options 里同名的、全局键最前的那家，与界面取的同一份）交的；带分组的
-   * 写「组名·项名」
+   * 写「组名（项名）」
    */
   const choicesOf = async (field: WireSchemaField) => {
     const source =

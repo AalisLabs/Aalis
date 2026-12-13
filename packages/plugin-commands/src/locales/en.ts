@@ -28,6 +28,7 @@ export default defineLocale<Source>()({
   overview: 'Available commands ({count, number}):',
   overviewHint: 'Details: {prefix}help followed by a command name, or add -h after a command',
   children: '{count, plural, one {# subcommand} other {# subcommands}}',
+  notesSeparator: ', ',
   usage: 'Usage: {usage}',
   spaced: '{head} {tail}',
   subcommandSlot: '<subcommand>',

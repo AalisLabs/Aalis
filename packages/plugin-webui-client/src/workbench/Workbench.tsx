@@ -232,7 +232,7 @@ function SessionTitle({ summary }: { summary: SessionSummary }) {
 }
 
 /**
- * 根会话头部的副信息：场所是窗口的写「类型 · 平台」（类型的写法同设置的层列表，见 typeText），其余写场所的叫法（见 placeText：
+ * 根会话头部的副信息：场所是窗口的写「类型（平台）」（类型的写法同设置的层列表，见 typeText），其余写场所的叫法（见 placeText：
  * 工作区同名的带区分段，没有场所的算在默认工作区，与左栏一致）。自成一个组件：工作区的叫法取自会话列表，列表每来一条推送
  * 订阅它的组件就重渲染一次，订阅放在会话页上会带着整页时间线一起
  */
@@ -243,7 +243,8 @@ function Where({ summary }: { summary: SessionSummary }) {
   const head = inWindow
     ? typeText(layers.value?.layers ?? [], summary.platform, summary.chat?.type)
     : placeText(summary.place, workspaces);
-  return [head, summary.platform].filter(Boolean).join(' · ');
+  const { platform } = summary;
+  return head && platform ? tr('qualifiedName', { name: head, qualifier: platform }) : head || platform;
 }
 
 function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostPanelTab; panel?: PageRef }) {

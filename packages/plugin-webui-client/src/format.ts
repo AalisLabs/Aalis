@@ -84,6 +84,10 @@ export function duration(ms: number): string {
 export const listText = (items: readonly string[]): string =>
   items.join(cached('list', () => listSeparator(pageLanguage(), language().packs)));
 
+/** 并列的几项平级信息（状态、时间、原因、用时）：空的不写，其余以字典的 partsSeparator 相接 */
+export const partsText = (items: readonly (string | false | undefined)[]): string =>
+  items.filter(Boolean).join(tr('partsSeparator'));
+
 /** 排序比较文字 */
 export const compareText = (a: string, b: string): number =>
   cached('collator', () => new Intl.Collator(pageLanguage())).compare(a, b);
