@@ -13,7 +13,8 @@ import { settledFlag, within } from '../helpers/settling.js';
 // SpawnOptions.signal：中止在 process-local 一处实现，按进程组停干净。
 //   - POSIX：对整组先 SIGTERM，宽限后组里还有成员就整组 SIGKILL；wait() 照常落定、execFile 按非零退出 reject；
 //   - 已中止时 spawn 同步抛出 signal.reason，不创建子进程；
-//   - 子进程退出或创建失败后不留监听，之后再中止不对任何进程（可能已被复用的进程组）发信号；
+//   - 中止管到进程组空了为止：直接子进程先退出、组里还有成员（`cmd &` 留下的后台进程）时照样整组停；组空了或创建失败后
+//     不留监听，之后再中止不对任何进程（可能已被复用的进程组）发信号；
 //   - Windows 没有进程组与优雅终止：趁根进程还活着立即 taskkill 整棵树，不设升级定时器。
 // 启动真实进程的用例只在 POSIX 跑；Windows 分支用替身子进程在任何平台跑，未在 Windows 真机实测。
 // ════════════════════════════════════════════════════════════
@@ -33,6 +34,8 @@ interface Run {
 }
 
 const runs: Run[] = [];
+/** 用例里命令留下的后台进程：afterEach 收掉（变异验证时中止停不掉它们） */
+const leftovers: number[] = [];
 
 /** 启动进程并立刻挂上 wait()，记下是否落定，供 afterEach 收掉变异验证时无法停止的进程组 */
 function start(cmd: string, args: string[], opts: SpawnOptions): Run {
@@ -47,6 +50,7 @@ function start(cmd: string, args: string[], opts: SpawnOptions): Run {
 afterEach(() => {
   vi.restoreAllMocks();
   for (const run of runs.splice(0)) if (!run.settled()) run.handle.kill('SIGKILL');
+  for (const pid of leftovers.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL');
 });
 
 describe('process-local 中止信号（POSIX，真实进程）', () => {
@@ -137,6 +141,42 @@ describe('process-local 中止信号（POSIX，真实进程）', () => {
     await sleep(50);
     // 按目标过滤：前面用例的升级定时器到点时会探测它们自己的进程组
     expect(kill.mock.calls.filter(([target]) => target === -run.pid || target === run.pid)).toEqual([]);
+  });
+
+  it.skipIf(!posix)('直接子进程先退出、组里还有后台进程：之后中止照样整组停下', async () => {
+    const ac = new AbortController();
+    const run = start('/bin/sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { signal: ac.signal });
+    const background = Number((await within(run.done, 3000)).stdout.trim());
+    leftovers.push(background);
+    expect(alive(background), '直接子进程退出之后后台进程还在').toBe(true);
+    ac.abort();
+    await vi.waitFor(() => expect(alive(background)).toBe(false), { timeout: 3000 });
+  });
+
+  it.skipIf(!posix)('中止的监听留到进程组空了：直接子进程退出时还在，后台进程也退了之后摘掉', async () => {
+    const ac = new AbortController();
+    const add = vi.spyOn(ac.signal, 'addEventListener');
+    const remove = vi.spyOn(ac.signal, 'removeEventListener');
+    const listening = () =>
+      add.mock.calls.filter(([type]) => type === 'abort').length -
+      remove.mock.calls.filter(([type]) => type === 'abort').length;
+    const run = start('/bin/sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'], { signal: ac.signal });
+    const background = Number((await within(run.done, 3000)).stdout.trim());
+    leftovers.push(background);
+    expect(listening(), '直接子进程退出之后').toBe(1);
+    process.kill(background, 'SIGKILL');
+    await vi.waitFor(() => expect(listening()).toBe(0), { timeout: 3000 });
+  });
+
+  it.skipIf(!posix)('以 detached: true 起的不登记进程组：子进程退出就摘掉中止的监听', async () => {
+    const ac = new AbortController();
+    const add = vi.spyOn(ac.signal, 'addEventListener');
+    const remove = vi.spyOn(ac.signal, 'removeEventListener');
+    const run = start('true', [], { signal: ac.signal, detached: true });
+    await within(run.done, 3000);
+    const count = (calls: unknown[][]): number => calls.filter(([type]) => type === 'abort').length;
+    expect(count(add.mock.calls)).toBe(1);
+    expect(count(remove.mock.calls)).toBe(1);
   });
 
   it.skipIf(!posix)('execFile 带 signal：中止后按非零退出 reject，result.signal 为 SIGTERM', async () => {

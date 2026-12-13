@@ -151,16 +151,15 @@ function groupAlive(pid: number): boolean {
 }
 
 /**
- * 随 SpawnOptions.signal 中止子进程。POSIX 对整组发 SIGTERM，宽限后组里还有成员就整组 SIGKILL；升级定时器
- * 不因直接子进程退出而取消（孙进程可能还在）。Windows 没有优雅终止，趁根进程还活着立即 taskkill 整棵树：
- * 根进程一死，孙进程就不在它的树上了，之后再 `/T` 找不到它们，pid 被复用时还会误杀无关的进程树。
- * 'exit' 或 'error' 任一到达即摘监听，之后再中止不对任何进程发信号。监听器不得抛错（lifecycle.signal 的
- * 监听器同步执行，异常按未捕获处理），killGroup 与 killTree 自带兜底。
+ * 随 SpawnOptions.signal 中止子进程，交回摘掉监听的函数（什么时候摘由 spawn 定）。POSIX 对整组发 SIGTERM，宽限后组里还有成员就
+ * 整组 SIGKILL；升级定时器不因直接子进程退出而取消（孙进程可能还在）。Windows 没有优雅终止，趁根进程还活着立即 taskkill 整棵树：
+ * 根进程一死，孙进程就不在它的树上了，之后再 `/T` 找不到它们，pid 被复用时还会误杀无关的进程树。监听器不得抛错（lifecycle.signal
+ * 的监听器同步执行，异常按未捕获处理），killGroup 与 killTree 自带兜底。
  */
-function killOnAbort(child: ChildProcess, signal: AbortSignal): void {
+function killOnAbort(child: ChildProcess, signal: AbortSignal): () => void {
   const pid = child.pid;
   // 创建失败：Node 只发 'error' 不发 'exit'，没有 pid 时不登记，免得监听一直挂在长寿的 signal 上
-  if (pid === undefined) return;
+  if (pid === undefined) return () => {};
   const onAbort = (): void => {
     if (isWindows) {
       killTree(child);
@@ -172,9 +171,7 @@ function killOnAbort(child: ChildProcess, signal: AbortSignal): void {
     }, ABORT_KILL_GRACE_MS).unref();
   };
   signal.addEventListener('abort', onAbort, { once: true });
-  const unlisten = (): void => signal.removeEventListener('abort', onAbort);
-  child.once('exit', unlisten);
-  child.once('error', unlisten);
+  return () => signal.removeEventListener('abort', onAbort);
 }
 
 /**
@@ -182,8 +179,9 @@ function killOnAbort(child: ChildProcess, signal: AbortSignal): void {
  * 在本插件关闭时统一收尸；`cmd &` 留下的孙进程在直接子进程退出后仍占着这个组，所以按组而非按子进程登记。
  * 模块级、与看门进程同寿，一个进程一份：同一进程里启动了几个 App 的也共用，其中一个的本插件关闭就收全部。
  * 登记与撤销同步告诉看门进程（见 tellWatchdog），宿主意外退出时由它收掉；只在组空时撤销（子进程退出时或 sweep 里）。
+ * 每组带着摘掉中止监听的函数：中止管到组空了为止，撤销时摘
  */
-const groups = new Map<number, ChildProcess>();
+const groups = new Map<number, { readonly child: ChildProcess; readonly unlisten: () => void }>();
 /** 直接子进程已退、组里还有成员时定时探（见 sweep），没有这样的组就停 */
 let sweeper: NodeJS.Timeout | undefined;
 
@@ -194,15 +192,15 @@ let sweeper: NodeJS.Timeout | undefined;
 export async function killAll(): Promise<void> {
   const entries = [...groups];
   if (isWindows) {
-    for (const [, child] of entries) killTree(child);
+    for (const [, { child }] of entries) killTree(child);
     return;
   }
-  for (const [, child] of entries) killGroup(child, 'SIGTERM');
+  for (const [, { child }] of entries) killGroup(child, 'SIGTERM');
   const until = Date.now() + ABORT_KILL_GRACE_MS;
   while (Date.now() < until && entries.some(([pid]) => groupAlive(pid))) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  for (const [pid, child] of entries) if (groupAlive(pid)) killTree(child);
+  for (const [pid, { child }] of entries) if (groupAlive(pid)) killTree(child);
 }
 
 /**
@@ -212,7 +210,7 @@ export async function killAll(): Promise<void> {
 function sweep(): void {
   sweeper ??= setInterval(() => {
     let lingering = false;
-    for (const [pid, child] of groups) {
+    for (const [pid, { child }] of groups) {
       if (child.exitCode === null && child.signalCode === null) continue;
       if (groupAlive(pid)) lingering = true;
       else unregister(pid);
@@ -224,6 +222,7 @@ function sweep(): void {
 }
 
 function unregister(pid: number): void {
+  groups.get(pid)?.unlisten();
   groups.delete(pid);
   tellWatchdog(`-${pid}`);
 }
@@ -242,10 +241,14 @@ export class LocalProcessService implements ProcessService {
       // opts.detached 的 fire-and-forget 语义仍由调用方的 stdio:'ignore' + unref() 兑现。
       detached: isWindows ? opts.detached === true : true,
     });
+    // 中止管这个子进程的整个进程组：登记了的撤登记时才摘监听（POSIX 等组空，Windows 在退出时），直接子进程先退出、`cmd &` 留下的
+    // 后台进程还在时，中止照样整组停（组号要等组空才会被复用，这之前负 pid 只指向这个组；组空到撤登记至多隔一次 sweep，与停机收组
+    // 是同一个窗口）。显式 detached 的不登记，退出就摘。有 pid 的子进程总会发 'exit'；出错不等于退出（如结束失败时进程还在），不按它摘
+    const unlisten = opts.signal ? killOnAbort(child, opts.signal) : () => {};
     // 调用方显式 detached 的（fire-and-forget，如调用方以 detached 启动的浏览器）不登记：它本就该独立于宿主生存
     if (child.pid !== undefined && opts.detached !== true) {
       const pid = child.pid;
-      groups.set(pid, child);
+      groups.set(pid, { child, unlisten });
       tellWatchdog(`+${pid}`);
       // 直接子进程退了不等于组空：孙进程还在就留着，停机时一并收掉；组空了即撤登记（见 sweep）。pgid 被占用期间
       // 该 pid 不会被复用，负 pid 只会指向本插件建的这个组。
@@ -253,6 +256,8 @@ export class LocalProcessService implements ProcessService {
         if (isWindows || !groupAlive(pid)) unregister(pid);
         else sweep();
       });
+    } else {
+      child.once('exit', unlisten);
     }
     if (opts.input != null && stdioMode === 'pipe') {
       // stdin 写入的 EPIPE 等是异步 'error' 事件；无监听器会 uncaughtException 崩整个宿主进程。
@@ -271,7 +276,6 @@ export class LocalProcessService implements ProcessService {
     child.on('exit', () => {
       if (timer) clearTimeout(timer);
     });
-    if (opts.signal) killOnAbort(child, opts.signal);
     const handle: SpawnHandle = {
       pid: child.pid,
       stdin: child.stdin,

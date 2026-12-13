@@ -41,7 +41,9 @@ export interface SpawnOptions {
    * 宽限由实现定；wait() 照常以 ExecResult 落定（signal 为终止信号），
    * execFile 按非零退出 reject。Windows 没有优雅终止：趁根进程还活着立即强制结束整棵树，
    * wait() 照常落定，但 signal 不保证有值（强制结束通常是退出码 1、signal 为 null）。spawn 时已中止：不创建子进程，同步抛出 `signal.reason`。
-   * 子进程创建失败（没有 pid）时不登记监听；子进程退出或出错后实现须摘掉监听，之后再中止不得对任何进程发信号。
+   * 子进程创建失败（没有 pid）时不登记监听。POSIX 上中止管到进程组空了为止：直接子进程先退出、组里还有成员（`cmd &` 留下的
+   * 后台进程）时照样整组停；组空了之后实现须摘掉监听，之后再中止不得对任何进程发信号（空出来的组号可能被复用）。Windows 上与
+   * 以 `detached: true` 起的，子进程退出后摘。
    */
   signal?: AbortSignal;
 }

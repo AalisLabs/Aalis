@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProcessService, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
 import {
   type CommandLimits,
@@ -19,6 +19,7 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { SandboxEscape } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { textLines } from '../../packages/schema-i18n/src/index.js';
+import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
 // 起命令的共用步骤 prepareCommand：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
@@ -220,12 +221,17 @@ describe.skipIf(process.platform === 'win32')(
 
     describe('真跑', () => {
       let dir: string;
+      /** 命令留下的后台进程：afterEach 收掉 */
+      const leftovers: number[] = [];
       beforeEach(() => {
         dir = mkdtempSync(join(tmpdir(), 'zz-limits-'));
       });
-      afterEach(() => rmSync(dir, { recursive: true, force: true }));
+      afterEach(() => {
+        for (const pid of leftovers.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL');
+        rmSync(dir, { recursive: true, force: true });
+      });
 
-      const run = async (limits: CommandLimits, script: string, abort?: AbortSignal) => {
+      const run = async (limits: CommandLimits | undefined, script: string, abort?: AbortSignal) => {
         const f = fakes({ exec: 'host', limits, env: { PATH: '/usr/bin:/bin' } });
         const proc = new LocalProcessService({} as unknown as StorageService);
         const start = await prepareCommand({ sandbox: f.services.sandbox, proc }, { credential: f.credential });
@@ -253,6 +259,30 @@ describe.skipIf(process.platform === 'win32')(
         const stopped = await run({ ...LIMITS, seconds: 1 }, "trap '' TERM; sleep 5", caller.signal);
         expect(stopped.signal).not.toBeNull();
         expect(stopped.stderr).toBe('');
+      });
+
+      /** 跑一条转到后台就退出的命令，交回后台进程的 pid */
+      const leaveBackground = async (limits: CommandLimits | undefined, abort?: AbortSignal) => {
+        const result = await run(limits, 'sleep 30 >/dev/null 2>&1 & echo $!', abort);
+        const pid = Number(result.stdout.trim());
+        leftovers.push(pid);
+        return pid;
+      };
+
+      it('命令先退出、留下同组的后台进程：上限之前不停，到了时长上限整组停下', async () => {
+        const began = Date.now();
+        const background = await leaveBackground({ ...LIMITS, seconds: 2 });
+        expect(alive(background), '命令刚退出').toBe(true);
+        await new Promise(done => setTimeout(done, 1000 - (Date.now() - began)));
+        expect(alive(background), '还没到时长上限').toBe(true);
+        // 时长上限 2 秒，进程服务从中止到整组强制结束的宽限 2 秒
+        await vi.waitFor(() => expect(alive(background)).toBe(false), { timeout: 5000 });
+      });
+
+      it('没设时长上限：命令留下的后台进程不随调用停下', async () => {
+        const background = await leaveBackground(undefined, new AbortController().signal);
+        await new Promise(done => setTimeout(done, 1500));
+        expect(alive(background)).toBe(true);
       });
 
       it('ulimit 在命令里生效：CPU 秒数与文件块数照上限，写超过单个文件上限的文件写不成', async () => {
