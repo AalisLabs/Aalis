@@ -222,8 +222,8 @@ interface AuthorizeRequest {
 
 以下字段位于配置文档顶层，由宿主经 `host-config` 服务提供读写。
 
-- `owners?: UserIdentity[]` —— owner 列表（owner = ∞，拥有一切）
-- `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过）。工具与指令写名字的管所有同名的，写 alias 的只管那一条（见「两种写法」）
+- `owners?: UserIdentity[]` —— owner 列表（owner = ∞，拥有一切）；写坏的项不算
+- `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过；写坏的项不算）。工具与指令写名字的管所有同名的，写 alias 的只管那一条（见「两种写法」）
 - `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效。工具与指令的键写 alias 的那条压过写名字的
 - `authorityGroups?: Record<string, string[]>` —— 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（写 alias 的只放那一条，通配同 `deniedCapabilities`）或 `tool-group:<工具分组名>`；裸 `*` 与别的前缀不命中任何操作。只加放行，硬禁与封禁照旧先拒，确认照旧。成员关系不在契约里，参考实现记在 users.json
 

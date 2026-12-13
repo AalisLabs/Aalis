@@ -11,6 +11,7 @@ import {
 } from '@aalis/api-authority';
 import type { StorageService } from '@aalis/api-storage';
 import type { HostConfig, Logger } from '@aalis/core';
+import { sameConfigValue } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { identityKey } from '@aalis/schema-message';
 import { isThreshold, matchAnyCap, OWNER_RANK, resolveAccess } from './authority-model.js';
@@ -20,6 +21,91 @@ import { type UserRecord, UserStore } from './user-store.js';
 /** 裁决逐个判的人：名单里的每一个；空名单按一个查不到记录的人（undefined：0 级、没有组、不是 owner）判 */
 const everyone = (people: TurnPeople): ReadonlyArray<UserIdentity | undefined> =>
   people.length > 0 ? people : [undefined];
+
+/** 宿主配置里本插件校验着读的三项，校验之后的值（每次读都是新的一份） */
+interface Checked {
+  owners: UserIdentity[];
+  deniedCapabilities: string[];
+  authorityOverrides: Record<string, Partial<OperationPolicy>>;
+}
+type CheckedKey = keyof Checked;
+const CHECKED_KEYS = ['owners', 'deniedCapabilities', 'authorityOverrides'] as const satisfies readonly CheckedKey[];
+
+const isMap = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * 列表项：没写与写成 null 的按空，不是列表的整项按空，过不了 valid 的项不算。problems 给了时把写坏的地方逐处记进去；读值时不给，
+ * 不生成文字
+ */
+function checkList<T>(
+  raw: unknown,
+  key: CheckedKey,
+  valid: (item: unknown) => item is T,
+  bad: (index: number) => TextRef,
+  problems?: TextRef[],
+): T[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    problems?.push(t('configNotList', { key }));
+    return [];
+  }
+  return raw.filter((item, i): item is T => {
+    if (valid(item)) return true;
+    problems?.push(bad(i + 1));
+    return false;
+  });
+}
+
+/** 覆盖条目里认的项与写法：门槛写整数或 'owner'，确认写真假 */
+const validOverride = (field: string, value: unknown): boolean =>
+  field === 'confirm' ? typeof value === 'boolean' : (field === 'level' || field === 'inScope') && isThreshold(value);
+
+/**
+ * 三项各自的校验（手写的配置是外来数据）：owners 与 deniedCapabilities 见 checkList，写坏的项是缺字符串 platform 或 userId 的 owner
+ * 与不是字符串的禁用规则；authorityOverrides 没写与写成 null 的按空，不是映射的整项按空，不是映射的条目不算，条目里写坏的项（不认的
+ * 键、门槛与确认写法不对）不算。problems 同 checkList
+ */
+const CHECKS: { [K in CheckedKey]: (raw: unknown, problems?: TextRef[]) => Checked[K] } = {
+  owners: (raw, problems) =>
+    checkList(
+      raw,
+      'owners',
+      (item): item is UserIdentity =>
+        isMap(item) && typeof item.platform === 'string' && typeof item.userId === 'string',
+      index => t('badOwnerEntry', { index }),
+      problems,
+    ),
+  deniedCapabilities: (raw, problems) =>
+    checkList(
+      raw,
+      'deniedCapabilities',
+      (item): item is string => typeof item === 'string',
+      index => t('badDeniedEntry', { index }),
+      problems,
+    ),
+  authorityOverrides: (raw, problems) => {
+    if (raw === undefined || raw === null) return {};
+    if (!isMap(raw)) {
+      problems?.push(t('configNotMap', { key: 'authorityOverrides' }));
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(raw).flatMap(([capability, entry]) => {
+        if (!isMap(entry)) {
+          problems?.push(t('badOverrideEntry', { capability }));
+          return [];
+        }
+        const fields = Object.entries(entry).filter(([field, set]) => {
+          if (validOverride(field, set)) return true;
+          problems?.push(t('badOverrideField', { capability, field }));
+          return false;
+        });
+        return [[capability, Object.fromEntries(fields) as Partial<OperationPolicy>]];
+      }),
+    );
+  },
+};
 
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
@@ -33,6 +119,8 @@ const everyone = (people: TurnPeople): ReadonlyArray<UserIdentity | undefined> =
 
 export class AuthorityManager implements AuthorityService {
   private store: UserStore;
+  /** configProblems 上次交出时三项读到的原值 */
+  private reported?: readonly unknown[];
 
   constructor(
     private readonly config: HostConfig,
@@ -46,6 +134,25 @@ export class AuthorityManager implements AuthorityService {
     return this.store.load();
   }
 
+  // ── 宿主配置里的 owners、deniedCapabilities、authorityOverrides ──
+  /** 校验过的一项（见 CHECKS）：裁决与权限页每次都读它，写坏的部分不算 */
+  checked<K extends CheckedKey>(key: K): Checked[K] {
+    return CHECKS[key](this.config.get(key));
+  }
+
+  /**
+   * 三项此刻写坏的地方。三项读到的值与上次交出时有不同才交出，否则为 undefined：激活时与配置文档改了之后由 index.ts 调，据它记告警、
+   * 发提示，裁决与取数不报
+   */
+  configProblems(): readonly TextRef[] | undefined {
+    const raw = CHECKED_KEYS.map(key => this.config.get(key));
+    if (this.reported !== undefined && sameConfigValue(raw, this.reported)) return undefined;
+    this.reported = raw;
+    const problems: TextRef[] = [];
+    for (const [i, key] of CHECKED_KEYS.entries()) CHECKS[key](raw[i], problems);
+    return problems;
+  }
+
   // ── owner ─────────────────────────────────────────────────
   isOwner(platform: string, userId?: string): boolean {
     if (!userId) return false;
@@ -55,12 +162,11 @@ export class AuthorityManager implements AuthorityService {
     // 拥有完全能力（服务容器里想调什么调什么），冒充 owner 对它毫无增益。
     // 反过来说：**任何新增的平台适配器都不得把自己的 platform 起名为 'webui'**。
     if (platform === 'webui' && userId === 'console') return true;
-    const owners = this.config.get('owners') ?? [];
-    return owners.some((o: UserIdentity) => o.platform === platform && o.userId === userId);
+    return this.checked('owners').some(o => o.platform === platform && o.userId === userId);
   }
 
   ownerOn(platform: string): UserIdentity | undefined {
-    return (this.config.get('owners') ?? []).find((o: UserIdentity) => o.platform === platform);
+    return this.checked('owners').find(o => o.platform === platform);
   }
 
   /**
@@ -109,7 +215,7 @@ export class AuthorityManager implements AuthorityService {
     toolGroups?: readonly string[],
     alias?: string,
   ): { refused: TextRef } | { below: TextRef } | undefined {
-    const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
+    const denied = this.checked('deniedCapabilities');
     const minLevel = thresholdRank(threshold);
     const failed = everyone(people).flatMap(person => {
       const level = this.level(person);
@@ -153,21 +259,10 @@ export class AuthorityManager implements AuthorityService {
     return { ...declared, ...this.overridesOf(capability, alias) };
   }
 
-  /** 两种写法的覆盖叠起来：先叠不带 hash 的，再叠带 hash 的 */
+  /** owner 对这个能力写的覆盖（校验过的，写坏的项不算），两种写法的叠起来：先叠不带 hash 的，再叠带 hash 的 */
   private overridesOf(capability: string, alias: string | undefined): Partial<OperationPolicy> {
-    return { ...this.overrideOf(capability), ...(alias === undefined ? {} : this.overrideOf(alias)) };
-  }
-
-  /** owner 对这个能力写的覆盖：手写的配置是外来数据，写坏的项（门槛不是整数或 'owner'、确认不是真假）不算 */
-  private overrideOf(capability: string): Partial<OperationPolicy> {
-    const entry: unknown = this.config.get('authorityOverrides')?.[capability];
-    if (typeof entry !== 'object' || entry === null) return {};
-    const { level, inScope, confirm } = entry as Record<string, unknown>;
-    return {
-      ...(isThreshold(level) && { level }),
-      ...(isThreshold(inScope) && { inScope }),
-      ...(typeof confirm === 'boolean' && { confirm }),
-    };
+    const overrides = this.checked('authorityOverrides');
+    return { ...overrides[capability], ...(alias === undefined ? {} : overrides[alias]) };
   }
 
   // ── 等级与组成员设置（owner 管理）──────────

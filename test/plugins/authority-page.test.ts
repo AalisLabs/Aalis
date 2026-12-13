@@ -22,7 +22,7 @@ import {
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, definePlugin, hostConfig, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, hostConfig, type Logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -119,10 +119,21 @@ interface BootOptions {
   layered?: Pick<SessionSettingsService, 'rows' | 'placements' | 'layers'>;
   /** 给出即装一个实例 zz-scope，把这几份交给贡献点 authority:scope */
   scopes?: Array<ScopeContribution & { id: string }>;
+  /** 给出即记下宿主与各插件的告警与错误，每条前面写级别 */
+  logs?: string[];
+}
+
+/** 把 warn 与 error 记进 lines 的日志器 */
+function recording(lines: string[]): Logger {
+  const write =
+    (level: string) =>
+    (...args: unknown[]) =>
+      void lines.push(`${level} ${args.map(String).join(' ')}`);
+  return { debug() {}, info() {}, warn: write('warn'), error: write('error'), child: () => recording(lines) };
 }
 
 async function boot(opts: BootOptions = {}) {
-  const { app } = hostedApp(opts.config);
+  const { app } = hostedApp(opts.config, opts.logs ? { logger: recording(opts.logs) } : {});
   const pages = pageHost();
   running.push({ app, pages });
   // 可选项来源经贡献点 webui:options 交付
@@ -890,5 +901,160 @@ describe('users.json 读不出来时的提示', () => {
   it('users.json 正常或不存在：不发提示', async () => {
     const { pages } = await boot();
     expect(pages.notices()).toEqual([]);
+  });
+});
+
+// 配置文件里的 owners、deniedCapabilities、authorityOverrides 是外来数据：写坏的部分不算，裁决与页面读的都是校验之后的值。有写坏的
+// 记一条告警、发一条「需要处理」的提示，三项读到的值变了才再报，裁决与取数不报；改对之后撤回提示
+describe('配置文件里写坏的权限设置', () => {
+  const ANON = { platform: 'onebot', userId: 'anon' };
+  const allowed = (m: AuthorityService, capability: string) => m.authorize([ANON], { capability, level: 0 }) === null;
+  const configWarns = (logs: string[]) =>
+    logs.filter(line => line.startsWith('warn') && line.includes('权限设置有写坏的'));
+
+  it('owners 写成单个对象：判 owner 不抛错、按没有登记的 owner 算，本机控制台照旧；Owner 表取数不出错，加 owner 写回的是正常列表', async () => {
+    const boss = { platform: 'onebot', userId: 'boss' };
+    const { manager, pages, act, config } = await boot({ config: { owners: boss } });
+    expect(manager.isOwner('onebot', 'boss')).toBe(false);
+    expect(manager.isOwner('webui', 'console')).toBe(true);
+    expect(manager.ownerOn('onebot')).toBeUndefined();
+    expect(allowed(manager, 'tool:a')).toBe(true);
+    expect(await pages.data('authority', 'owners')).toEqual([]);
+    expect(await act('addOwner', { input: boss })).toBe('已把 onebot:boss 加为 owner');
+    expect(config.get('owners')).toEqual([boss]);
+    expect(manager.isOwner('onebot', 'boss')).toBe(true);
+  });
+
+  it('owners 里写坏的项（缺字符串的 platform 或 userId）不算，写对的照常算', async () => {
+    const boss = { platform: 'onebot', userId: 'boss' };
+    const { manager, pages } = await boot({
+      config: {
+        owners: [
+          { platform: 'onebot' },
+          { platform: 'onebot', userId: 7 },
+          { platform: 3, userId: 'boss' },
+          'onebot:x',
+          null,
+          boss,
+        ],
+      },
+    });
+    expect(manager.isOwner('onebot', 'boss')).toBe(true);
+    expect(manager.ownerOn('onebot')).toEqual(boss);
+    expect(await pages.data('authority', 'owners')).toEqual([{ identity: 'onebot:boss' }]);
+  });
+
+  it('deniedCapabilities 写成字符串：按没有禁用算，不逐字拆开匹配；禁用表取数不出错，加一条写回的是正常列表', async () => {
+    const { manager, pages, act, config } = await boot({ config: { deniedCapabilities: 'tool:*' } });
+    expect(allowed(manager, 'tool:a')).toBe(true);
+    expect(allowed(manager, 'command:b')).toBe(true);
+    expect(await pages.data('authority', 'rules')).toEqual([]);
+    expect(await act('denyCapability', { input: { pattern: 'tool:x' } })).toBe('已把 tool:x 加进禁用清单');
+    expect(config.get('deniedCapabilities')).toEqual(['tool:x']);
+    expect(allowed(manager, 'tool:x')).toBe(false);
+  });
+
+  it('deniedCapabilities 里不是字符串的项不算，别的照常禁用', async () => {
+    const { manager, pages } = await boot({ config: { deniedCapabilities: [5, { rule: 'tool:y' }, 'tool:x'] } });
+    expect(allowed(manager, 'tool:x')).toBe(false);
+    expect(allowed(manager, 'tool:y')).toBe(true);
+    expect(await pages.data('authority', 'rules')).toEqual([{ rule: 'tool:x' }]);
+  });
+
+  it('authorityOverrides：不是映射的按空；不是映射的条目、条目里不认的键与写法不对的项不算，写对的项照常生效', async () => {
+    const declared = { level: 0, confirm: false };
+    const { manager, pages, config } = await boot({
+      config: {
+        authorityOverrides: { 'tool:x': { level: 2, confirm: 'yes', levle: 1, inScope: 1 }, 'tool:y': 'owner' },
+      },
+    });
+    expect(manager.policyOf('tool:x', declared)).toEqual({ level: 2, inScope: 1, confirm: false });
+    expect(manager.policyOf('tool:y', declared)).toEqual(declared);
+    expect(toSource(pages.notices()[0]?.detail)).toBe(
+      '在配置文件里改对：authorityOverrides 的 tool:x 里 confirm 写得不对（level、inScope 写整数或 owner，confirm 写 true 或 false），' +
+        '这一项不算；authorityOverrides 的 tool:x 里 levle 写得不对（level、inScope 写整数或 owner，confirm 写 true 或 false），' +
+        '这一项不算；authorityOverrides 的 tool:y 要写成映射，这一条不算',
+    );
+    config.set('authorityOverrides', ['tool:x'] as never);
+    expect(manager.policyOf('tool:x', declared)).toEqual(declared);
+    await expect
+      .poll(() => toSource(pages.notices()[0]?.detail))
+      .toBe('在配置文件里改对：authorityOverrides 要写成映射，整项不算');
+  });
+
+  it('改操作门槛时基于校验之后的覆盖写回：写坏的部分不写回', async () => {
+    const pub = toolKey('pub', 'zz-a');
+    const { act, config } = await boot({
+      operations: [{ name: 'pub', pluginName: 'zz-a', policy: { level: 0, confirm: false } }],
+      config: { authorityOverrides: { [pub]: { level: 'x' }, 'tool:y': 'owner' } },
+    });
+    await act('setToolPolicy', { rowKey: pub, input: { level: '2' } });
+    expect(config.get('authorityOverrides')).toEqual({ [pub]: { level: 2 } });
+  });
+
+  it('写坏时记一条告警、发一条提示，写明哪一项、怎么坏的；之后的裁决与取数不再报；改成另一种写坏的再报一次；改对之后撤回提示、不再报', async () => {
+    const warns: string[] = [];
+    const { manager, pages, config } = await boot({
+      logs: warns,
+      config: {
+        owners: { platform: 'onebot', userId: 'boss' },
+        deniedCapabilities: ['tool:x', 5],
+        authorityOverrides: { 'tool:x': { confirm: 'yes' } },
+      },
+    });
+    const problems =
+      'owners 要写成列表，整项不算；deniedCapabilities 的第 2 项不是字符串，这一项不算；authorityOverrides 的 tool:x 里 confirm ' +
+      '写得不对（level、inScope 写整数或 owner，confirm 写 true 或 false），这一项不算';
+    expect(configWarns(warns)).toEqual([expect.stringContaining(`写坏的部分不算：${problems}`)]);
+    expect(toSource(pages.notices())).toEqual([
+      {
+        instance: authorityPlugin.name,
+        id: 'config-invalid',
+        level: 'action',
+        title: '配置文件里的权限设置有 3 处写坏了，写坏的部分不算',
+        detail: `在配置文件里改对：${problems}`,
+      },
+    ]);
+    for (let i = 0; i < 3; i++) {
+      manager.isOwner('onebot', 'boss');
+      allowed(manager, 'tool:y');
+      manager.policyOf('tool:x', { level: 0, confirm: false });
+      await pages.data('authority', 'rules');
+      await pages.data('authority', 'owners');
+    }
+    expect(configWarns(warns)).toHaveLength(1);
+
+    config.set('owners', [{ platform: 'onebot' }] as never);
+    await expect.poll(() => configWarns(warns)).toHaveLength(2);
+    expect(configWarns(warns)[1]).toContain('owners 的第 1 项要有字符串的 platform 与 userId，这一项不算');
+    expect(toSource(pages.notices()[0]?.title)).toBe('配置文件里的权限设置有 3 处写坏了，写坏的部分不算');
+
+    // 只改了别的键：三项读到的值没变，不再报
+    config.set('authorityGroups', { ops: ['tool:x'] });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(configWarns(warns)).toHaveLength(2);
+    expect(warns.filter(line => line.startsWith('error'))).toEqual([]);
+
+    config.set('owners', []);
+    config.set('deniedCapabilities', ['tool:x']);
+    config.set('authorityOverrides', { 'tool:x': { confirm: true } });
+    await expect.poll(() => pages.notices()).toEqual([]);
+    expect(configWarns(warns)).toHaveLength(2);
+  });
+
+  it('三项都写对、没写或写成 null：按空，不记告警、不发提示', async () => {
+    const warns: string[] = [];
+    const { manager, pages } = await boot({
+      logs: warns,
+      config: { owners: [{ platform: 'onebot', userId: 'boss' }], deniedCapabilities: null, authorityOverrides: null },
+    });
+    expect(allowed(manager, 'tool:a')).toBe(true);
+    expect(await pages.data('authority', 'rules')).toEqual([]);
+    expect(configWarns(warns)).toEqual([]);
+    expect(pages.notices()).toEqual([]);
+    const second = await boot({ logs: warns, config: { owners: null } });
+    expect(second.manager.isOwner('onebot', 'boss')).toBe(false);
+    expect(configWarns(warns)).toEqual([]);
+    expect(second.pages.notices()).toEqual([]);
   });
 });

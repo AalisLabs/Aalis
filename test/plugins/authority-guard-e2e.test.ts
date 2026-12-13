@@ -9,6 +9,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -31,8 +32,8 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 //   4. skipConfirm 只在这一轮的人是 owner 时免确认
 // ════════════════════════════════════════════════════════════
 
-async function makeApp() {
-  const { app } = hostedApp();
+async function makeApp(doc: Record<string, unknown> = {}) {
+  const { app } = hostedApp(doc);
   await registerHubs(app);
   // 宿主侧按根激活取绑定接口：探针指令的登记与真实插件走同一条门面
   const host = app.bind({ provide, commands: commandsService });
@@ -114,5 +115,24 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
     await commands.use.execute('probe', input({ skipConfirm: true, people: [OWNER] }));
     await app.stop();
     expect(state.ran).toBe(true);
+  });
+
+  it('配置里的 owners 写成单个对象：守卫照常判、不抛错，写坏的不算 owner', async () => {
+    const { app, commands } = await makeApp({ owners: { platform: 'onebot', userId: 'boss' } });
+    const open = probe(commands, { level: 0, confirm: false });
+    expect(await commands.use.execute('probe', input())).toBe('ran');
+    expect(open.ran).toBe(true);
+    const owner = { ran: false };
+    commands.use.command('own', '探针', { policy: { level: 'owner', confirm: false } }).action(async () => {
+      owner.ran = true;
+      return 'ran';
+    });
+    const boss = { platform: 'onebot', userId: 'boss' };
+    const refused = await commands.use.execute('own', input({ raw: '/own', userId: 'boss', people: [boss] }));
+    expect(toSource(refused)).toContain('只限 owner');
+    expect(owner.ran).toBe(false);
+    await commands.use.execute('own', input({ raw: '/own', platform: 'webui', userId: 'console', people: [OWNER] }));
+    await app.stop();
+    expect(owner.ran).toBe(true);
   });
 });

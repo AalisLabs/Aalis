@@ -88,6 +88,29 @@ async function run(caps: Caps): Promise<void> {
     manager,
   });
 
+  // 配置文件里的 owners、deniedCapabilities、authorityOverrides 有写坏的：记一条告警，发提示让 owner 在「需要处理」看到，改对之后撤回。
+  // 三项读到的值变了才报（configProblems）：激活时看一次，配置文档改了（写方法、热重载）之后再看，裁决时不报
+  let configNotice: NoticeHandle | undefined;
+  const reportConfig = (): void => {
+    const problems = manager.configProblems();
+    if (problems === undefined) return;
+    if (problems.length === 0) {
+      configNotice?.clear();
+      configNotice = undefined;
+      return;
+    }
+    const detail = textClauses(problems);
+    logger.use.warn(`配置文件里的权限设置有写坏的，写坏的部分不算：${toSource(detail)}`);
+    configNotice = webui.use.notify({
+      id: 'config-invalid',
+      level: 'action',
+      title: t('configInvalidTitle', { count: problems.length }),
+      detail: t('configInvalidDetail', { problems: detail }),
+    });
+  };
+  reportConfig();
+  caps.hostConfig.follow(document => document.watch(reportConfig));
+
   // users.json 读不出来时拒写，文件里的封禁与等级也没载入：发提示让 owner 在「需要处理」看到，重读成功后撤回
   let loadNotice: NoticeHandle | undefined;
   const reportLoad = (): void => {
@@ -553,9 +576,10 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       })),
     );
   const KIND_TEXT = { command: t('commandKind'), tool: t('toolKind'), setting: t('settingKind') };
-  const overrides = () => ({ ...config.get('authorityOverrides') });
-  const denied = (): string[] => config.get('deniedCapabilities') ?? [];
-  const owners = (): UserIdentity[] => config.get('owners') ?? [];
+  // 三项读校验过的：写回时基于它，配置里写坏的部分不会被拆开写回
+  const overrides = () => manager.checked('authorityOverrides');
+  const denied = () => manager.checked('deniedCapabilities');
+  const owners = () => manager.checked('owners');
 
   // 两个可选项来源（贡献点 webui:options）：放行条目可选全部指令与工具的能力键与已登记的工具分组，设权限组可选已定义的组，
   // 另列成员记录里指向的、已删掉的组并标出来：设权限组按这一行预填，原有的组照样能保存

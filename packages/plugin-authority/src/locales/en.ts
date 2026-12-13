@@ -22,6 +22,16 @@ export default defineLocale<Source>()({
   badVersion: 'not a valid v5 structure (version: {version})',
   unknown: 'unknown',
   badJson: 'JSON parsing failed: {error}',
+  configInvalidTitle:
+    '{count, plural, one {# permission setting} other {# permission settings}} in the config file {count, plural, one {is} other {are}} malformed; the malformed parts do not count',
+  configInvalidDetail: 'Fix them in the config file: {problems}',
+  configNotList: '{key} must be a list; the whole item does not count',
+  configNotMap: '{key} must be a map; the whole item does not count',
+  badOwnerEntry: 'item {index, number} of owners needs a string platform and userId; that item does not count',
+  badDeniedEntry: 'item {index, number} of deniedCapabilities is not a string; that item does not count',
+  badOverrideEntry: '{capability} in authorityOverrides must be a map; that entry does not count',
+  badOverrideField:
+    '{field} of {capability} in authorityOverrides is invalid (level and inScope take an integer or owner, confirm takes true or false); that item does not count',
   authorityDescription: "Show your or a given user's permission level",
   ownerSelf: 'You (owner, level ∞, all permissions)',
   ownerOther: '{who} (owner, level ∞, all permissions)',

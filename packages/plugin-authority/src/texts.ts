@@ -1,5 +1,6 @@
 // 本插件自己的原文字典：执行守卫的拒绝语（指令一路作为回复交给发出者，工具一路取原文交给模型）、权限页与权限组的文字，
-// 显示名，配置文档顶层四个键的说明，users.json 读不出的提示与原因，/authority 与 /level 的说明与回复，等级改动没落盘的附注
+// 显示名，配置文档顶层四个键的说明，其中 owners、deniedCapabilities、authorityOverrides 写坏了的提示与各处问题，users.json 读不出的
+// 提示与原因，/authority 与 /level 的说明与回复，等级改动没落盘的附注
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -24,6 +25,15 @@ const SOURCE = {
   badVersion: '不是有效的 v5 结构（version: {version}）',
   unknown: '未知',
   badJson: 'JSON 解析失败：{error}',
+  configInvalidTitle: '配置文件里的权限设置有 {count, plural, other {# 处}}写坏了，写坏的部分不算',
+  configInvalidDetail: '在配置文件里改对：{problems}',
+  configNotList: '{key} 要写成列表，整项不算',
+  configNotMap: '{key} 要写成映射，整项不算',
+  badOwnerEntry: 'owners 的第 {index, number} 项要有字符串的 platform 与 userId，这一项不算',
+  badDeniedEntry: 'deniedCapabilities 的第 {index, number} 项不是字符串，这一项不算',
+  badOverrideEntry: 'authorityOverrides 的 {capability} 要写成映射，这一条不算',
+  badOverrideField:
+    'authorityOverrides 的 {capability} 里 {field} 写得不对（level、inScope 写整数或 owner，confirm 写 true 或 false），这一项不算',
   authorityDescription: '查看自己或指定用户的权限等级',
   ownerSelf: '您（owner，等级 ∞，拥有全部权限）',
   ownerOther: '{who}（owner，等级 ∞，拥有全部权限）',

@@ -114,8 +114,8 @@ type Judgment =
 
 | 字段 | 含义 |
 |---|---|
-| `owners?: UserIdentity[]` | owner 列表，owner = `*`，拥有一切 |
-| `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过** |
+| `owners?: UserIdentity[]` | owner 列表，owner = `*`，拥有一切；写坏的项不算 |
+| `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过**；写坏的项不算 |
 | `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
 | `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
 
