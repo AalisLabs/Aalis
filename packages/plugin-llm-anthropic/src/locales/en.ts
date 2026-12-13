@@ -22,7 +22,7 @@ export default defineLocale<Source>()({
   modelsDescription: 'Model ids to use, one per line or comma-separated',
   modelCapabilitiesLabel: 'Per-model capability overrides',
   modelCapabilitiesDescription:
-    'Capabilities per model; a model listed here gets exactly these. Other models follow the Models API report (vision, thinking), or chat, tool_calling, streaming and thinking when there is no report. Give models that do not take thinking fields capabilities without thinking, and no thinking fields are sent; list vision for models that can see images.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line, e.g. claude-opus-5-5: chat,tool_calling,streaming,vision,thinking\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking, etc.',
+    'Capabilities per model; a model listed here gets exactly these. Other models follow the Models API report (vision, thinking), or chat, tool_calling, streaming and thinking when there is no report. Give models that do not take thinking fields capabilities without thinking, and no thinking fields or effort are sent; for a model whose thinking cannot be turned off this only stops sending the effort, and the service thinks at its own default depth, possibly deeper than the background level; list vision for models that can see images.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line, e.g. claude-opus-5-5: chat,tool_calling,streaming,vision,thinking\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking, etc.',
   timeoutLabel: 'Idle timeout (seconds)',
   timeoutDescription:
     'How long without new generated content counts as a timeout; continuous output (including thinking) does not. chat counts the same way. 0 means no limit.',
