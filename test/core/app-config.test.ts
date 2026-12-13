@@ -266,6 +266,16 @@ describe('实例离开注册表之后清掉', () => {
     expect([seen, effective(app, 'p')]).toEqual([[{ v: 1 }, { v: 1 }], { v: 1 }]);
   });
 
+  it('被拒的换配置不在表里占一条：之后写进新的实例 id 时不提前清表', async () => {
+    const app = makeApp();
+    await app.plugins.register(reader('a', []), { v: 1 });
+    await app.plugins.unload('a');
+    expect(app.plugins.reload('ghost', { config: { v: 9 } })).toBe(false);
+    // 表里只有 a 那一份：再写进 b 是 2 条，没超过上次清完时的两倍，不清，a 的还读得到
+    await app.plugins.register(reader('b', []), { v: 2 });
+    expect(effective(app, 'a')).toEqual({ v: 1 });
+  });
+
   it('别的实例的配置不受影响', async () => {
     const app = makeApp();
     await app.plugins.register(reader('p', []), { v: 1 });
@@ -349,7 +359,34 @@ describe('插件定义上给人看的名字', () => {
   });
 });
 
-describe('重载途中的回调里又受理了一次换配置', () => {
+describe('重载途中的回调', () => {
+  it('取消信号的监听里读这个实例：定义与配置都已是新的，按实例 id 向 config 的提供者读到的也是', async () => {
+    const app = makeApp();
+    const started = deferred();
+    let seen: unknown;
+    const first = app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply: ({ lifecycle }) =>
+          new Promise<void>(resolve => {
+            lifecycle.use.signal.addEventListener('abort', () => {
+              const entry = app.plugins.getPlugin('p');
+              seen = [entry?.state, entry?.definition.displayName, entry?.config, effective(app, 'p')];
+              resolve();
+            });
+            started.resolve();
+          }),
+      }),
+      { v: 1 },
+    );
+    await started.promise;
+    const next = definePlugin({ name: 'p', displayName: '2', apply() {} });
+    const reloaded = app.plugins.reload('p', { definition: next, config: { v: 2 } });
+    expect(await Promise.all([first, reloaded])).toEqual([true, true]);
+    expect(seen).toEqual(['deactivating', '2', { v: 2 }, { v: 2 }]);
+  });
+
   it('取消信号的监听里再重载同一个实例：生效的是后受理的那一次的配置，先发起的那一次返回时不盖掉它', async () => {
     const app = makeApp();
     const started = deferred();

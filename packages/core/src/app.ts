@@ -70,7 +70,8 @@ interface AppPlugins extends Omit<PluginManagerService, 'register' | 'reload' | 
   ): false | Promise<true>;
   /**
    * 同内核的 reload，`change.config` 给了就换上新的配置：与登记时同样的校验与拷贝，不过就什么都不动（warn，返回 false）；
-   * 内核受理了才换。在跑的这一次带着它起来时的配置关，新的一次读到新的；停用着的只换不起。
+   * 内核没受理的不换。受理的那一刻换上：叫停的那一次的取消监听里读这个实例，定义与配置都已是新的。在跑的这一次带着它
+   * 起来时的配置关，新的一次读到新的；停用着的只换不起。
    */
   reload(instanceId: string, change?: { config?: Config; definition?: PluginDefinition }): false | Promise<true>;
   /** 同内核的 getPlugin，多一项 `config`：已生效配置的一份拷贝，写它进不了 App 记着的那一份 */
@@ -99,7 +100,7 @@ export class App {
     this.#kernel = kernel;
     const manage = kernel.plugins;
 
-    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记受理、换配置受理两处，都经 record。
+    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记、换配置两处，都经 record。
     const configs = new Map<string, Config>();
     const effective = (instanceId: string): Config => cloneConfigValue(configs.get(instanceId) ?? {}) as Config;
     const publish = kernel.bind({ provide }).provide.use;
@@ -117,9 +118,10 @@ export class App {
       limit = 2 * configs.size;
     };
 
-    // 写表都排在内核受理之后、返回给调用方之前：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的
-    // 已是这里写下的一份。被拒的不写：表里只有内核收下的。内核受理重载时当场叫停在跑的那一次：它的取消监听里又受理了
-    // 一次换配置的，那一次受理在后、写表在先，回到这里看到这一条已被换过就不再写
+    // 返回给调用方时表里只有内核收下的：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的已是这里
+    // 写下的一份。登记在内核受理之后写。换配置在交给内核之前写、被拒就还原：内核受理重载时当场叫停在跑的那一次，
+    // 它的取消监听就在这个调用栈里跑，那时这个实例的定义已经换上，配置也要是新的一份；监听里又受理了一次换配置的，
+    // 那一次写在后，留下的就是它
     this.plugins = {
       ...manage,
       register: (definition, given, instanceId, options) => {
@@ -145,8 +147,12 @@ export class App {
           return false;
         }
         const before = configs.get(instanceId);
+        if (next) record(instanceId, next);
         const accepted = manage.reload(instanceId, change);
-        if (accepted !== false && next && configs.get(instanceId) === before) record(instanceId, next);
+        if (accepted === false && next) {
+          if (before) configs.set(instanceId, before);
+          else configs.delete(instanceId);
+        }
         return accepted;
       },
       getPlugin: instanceId => {
