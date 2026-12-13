@@ -46,10 +46,10 @@ flowchart LR
 
 | 情形 | 「需要处理」里怎么写 |
 |---|---|
-| 选了 OpenAI Embedding 但没填 key | OpenAI Embedding 一行「待配置：apiKey」，按钮「去配置」；向量记忆一行「缺服务：OpenAI Embedding（待配置：apiKey）」，按钮「去配置 OpenAI Embedding」 |
+| 选了 OpenAI Embedding 但没填 key | OpenAI Embedding 一行「待配置：apiKey」，按钮「去配置」；向量记忆一行「缺服务：OpenAI Embedding，待配置：apiKey」，按钮「去配置 OpenAI Embedding」 |
 | 卸掉了唯一的 embedding 提供者 | 向量记忆一行「缺服务：没有已装的插件提供 embedding，可以在插件市场按服务搜 embedding」。在插件市场搜 `embedding`，卡片写着「提供：embedding」的就是 |
-| 停用了 Flat 向量库 | 向量记忆一行「缺服务：Flat 向量库（已停用）」；在向量记忆详情的「依赖与贡献」里一键「启用 Flat 向量库」 |
-| SQLite 记忆打不开数据库 | SQLite 记忆一行「失败：」加修法与原因；会话管理、会话服务、消息归档等各一行「缺服务：SQLite 记忆（失败：…）」，按钮「去处理 SQLite 记忆」。首页（手机是第一层的会话列表）写「会话服务未启用」与「会话服务 → SQLite 记忆（失败：…）」，按钮同样去 SQLite 记忆 |
+| 停用了 Flat 向量库 | 向量记忆一行「缺服务：Flat 向量库，已停用」；在向量记忆详情的「依赖与贡献」里一键「启用 Flat 向量库」 |
+| SQLite 记忆打不开数据库 | SQLite 记忆一行「失败：」加修法与原因；会话管理、会话服务、消息归档等各一行「缺服务：SQLite 记忆，失败：…」，按钮「去处理 SQLite 记忆」。首页（手机是第一层的会话列表）写「会话服务未启用」与「会话服务 → SQLite 记忆，失败：…」，按钮同样去 SQLite 记忆 |
 | 提供者还在启动 | 不进「需要处理」，插件树上写「等待启动」，它启动完自己就好了 |
 
 `/doctor` 与启动日志里的写法见[第一次运行的「开始使用与需要处理」](./first-run.md#开始使用与需要处理)。

@@ -703,7 +703,7 @@ export default defineLocale<Source>()({
   rootWithdrawn: 'Running but not providing {service}',
   rootUnprovided: 'No installed plugin provides {service}; you can search the plugin market by service for {service}',
   rootCycle: 'Waiting on each other in a cycle: {instances, list}',
-  unmetChain: '{chain} ({root})',
+  unmetChain: '{chain}, {root}',
   goConfigureNamed: 'Configure {name}',
   goResolveNamed: 'Resolve {name}',
   pluginRowMalformed: 'An item in the plugin list is not in the expected shape',

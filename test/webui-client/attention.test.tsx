@@ -139,7 +139,7 @@ describe('首页摘要', () => {
       { text: '2 条规则待复核权限', tone: '需要处理', action: null },
       { text: '模型服务失败：缺少 API 密钥', tone: '出错', action: ['去处理', '/plugins/zz-model'] },
       {
-        text: '对话代理缺服务：模型服务（失败：缺少 API 密钥）',
+        text: '对话代理缺服务：模型服务，失败：缺少 API 密钥',
         tone: '需要处理',
         action: ['去处理 模型服务', '/plugins/zz-model'],
       },
@@ -162,7 +162,7 @@ describe('首页摘要', () => {
       { text: '2 条规则待复核权限', tone: 'Needs attention', action: null },
       { text: '模型服务Failed: 缺少 API 密钥', tone: 'Error', action: ['Resolve', '/plugins/zz-model'] },
       {
-        text: '对话代理Missing services: 模型服务 (Failed: 缺少 API 密钥)',
+        text: '对话代理Missing services: 模型服务, Failed: 缺少 API 密钥',
         tone: 'Needs attention',
         action: ['Resolve 模型服务', '/plugins/zz-model'],
       },
@@ -298,7 +298,7 @@ describe('插件故障的写法', () => {
         },
       ]),
       row: {
-        text: '会话服务缺服务：会话管理 → SQLite 记忆（失败：打不开数据库）',
+        text: '会话服务缺服务：会话管理 → SQLite 记忆，失败：打不开数据库',
         tone: '需要处理',
         action: ['去处理 SQLite 记忆', '/plugins/zz-sqlite'],
       },
@@ -318,7 +318,7 @@ describe('插件故障的写法', () => {
         },
       ]),
       row: {
-        text: '会话服务缺服务：SQLite 记忆（失败：打不开数据库）',
+        text: '会话服务缺服务：SQLite 记忆，失败：打不开数据库',
         tone: '需要处理',
         action: ['去处理 SQLite 记忆', '/plugins/zz-sqlite'],
       },
@@ -333,7 +333,7 @@ describe('插件故障的写法', () => {
         },
       ]),
       row: {
-        text: '向量记忆缺服务：OpenAI Embedding（待配置：apiKey）',
+        text: '向量记忆缺服务：OpenAI Embedding，待配置：apiKey',
         tone: '需要处理',
         action: ['去配置 OpenAI Embedding', '/plugins/zz-embed#config'],
       },
@@ -344,7 +344,7 @@ describe('插件故障的写法', () => {
         { service: 'zz-x', chain: ['zz-off'], root: { kind: 'disabled', instance: 'zz-off' } },
       ]),
       row: {
-        text: '路由缺服务：停用的提供者（已停用）',
+        text: '路由缺服务：停用的提供者，已停用',
         tone: '需要处理',
         action: ['去处理 停用的提供者', '/plugins/zz-off'],
       },
@@ -355,7 +355,7 @@ describe('插件故障的写法', () => {
         { service: 'llm', chain: ['zz-ollama'], root: { kind: 'withdrawn', instance: 'zz-ollama', service: 'llm' } },
       ]),
       row: {
-        text: '路由缺服务：Ollama 对话（在运行但没有提供 llm）',
+        text: '路由缺服务：Ollama 对话，在运行但没有提供 llm',
         tone: '需要处理',
         action: ['去处理 Ollama 对话', '/plugins/zz-ollama'],
       },
@@ -374,7 +374,7 @@ describe('插件故障的写法', () => {
       item: pending('zz-a', [
         { service: 'zz-sb', chain: ['zz-b'], root: { kind: 'cycle', instances: ['zz-a', 'zz-b'] } },
       ]),
-      row: { text: '甲缺服务：乙（互相等待成环：甲、乙）', tone: '需要处理', action: ['去处理', '/plugins/zz-a'] },
+      row: { text: '甲缺服务：乙，互相等待成环：甲、乙', tone: '需要处理', action: ['去处理', '/plugins/zz-a'] },
     },
     {
       name: '待配置的插件自己：提醒色，写没填的键，按钮去配置区',
@@ -445,7 +445,7 @@ describe('插件故障的写法', () => {
     const region = await screen.findByRole('region', { name: 'Needs attention' });
     await vi.waitFor(() =>
       expect(rows(region).map(row => [row.text, row.action?.[0]])).toEqual([
-        ['甲Missing services: 乙 (Waiting on each other in a cycle: 甲, 乙)', 'Resolve'],
+        ['甲Missing services: 乙, Waiting on each other in a cycle: 甲, 乙', 'Resolve'],
         ['OpenAI EmbeddingNeeds configuration: apiKey, baseUrl', 'Configure'],
         ['Ollama 对话Running: Invalid value for mode', 'Configure'],
       ]),
@@ -469,7 +469,7 @@ describe('插件故障的写法', () => {
     await vi.waitFor(() =>
       expect(rows(region).map(row => row.text)).toEqual([
         `SQLite 记忆失败：${error}`,
-        '会话服务缺服务：SQLite 记忆（失败：打不开数据库）',
+        '会话服务缺服务：SQLite 记忆，失败：打不开数据库',
       ]),
     );
   });
@@ -490,7 +490,7 @@ describe('插件故障的写法', () => {
     const region = await screen.findByRole('region', { name: '需要处理' });
     await vi.waitFor(() =>
       expect(rows(region)).toEqual([
-        { text: '路由缺服务：SQLite 记忆（原因见日志）', tone: '需要处理', action: ['去处理', '/plugins/zz-routed'] },
+        { text: '路由缺服务：SQLite 记忆，原因见日志', tone: '需要处理', action: ['去处理', '/plugins/zz-routed'] },
         { text: 'SQLite 记忆失败：打不开数据库', tone: '出错', action: ['去处理', '/plugins/zz-sqlite'] },
       ]),
     );
@@ -516,7 +516,7 @@ describe('插件故障的写法', () => {
     await vi.waitFor(() =>
       expect(rows(region)).toEqual([
         {
-          text: '路由缺服务：SQLite 记忆（失败：打不开数据库）；停用的提供者（已停用）',
+          text: '路由缺服务：SQLite 记忆，失败：打不开数据库；停用的提供者，已停用',
           tone: '需要处理',
           action: ['去处理 SQLite 记忆', '/plugins/zz-sqlite'],
         },

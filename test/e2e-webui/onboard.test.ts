@@ -255,11 +255,11 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector(`${block} ${text('链顶')}`);
     expect(await attentionRows(page, block)).toEqual([
       ['链根', '失败：打不开数据库', '去处理'],
-      ['链中', '缺服务：链根（失败：打不开数据库）', '去处理 链根'],
-      ['链顶', '缺服务：链中 → 链根（失败：打不开数据库）', '去处理 链根'],
+      ['链中', '缺服务：链根，失败：打不开数据库', '去处理 链根'],
+      ['链顶', '缺服务：链中 → 链根，失败：打不开数据库', '去处理 链根'],
       ['孤儿', '缺服务：没有已装的插件提供 zz-onboard-nowhere，可以在插件市场按服务搜 zz-onboard-nowhere', '去处理'],
-      ['环甲', '缺服务：环乙（互相等待成环：环甲、环乙）', '去处理'],
-      ['环乙', '缺服务：环甲（互相等待成环：环乙、环甲）', '去处理'],
+      ['环甲', '缺服务：环乙，互相等待成环：环甲、环乙', '去处理'],
+      ['环乙', '缺服务：环甲，互相等待成环：环乙、环甲', '去处理'],
     ]);
     if (!phone) {
       const entry = '.shell-rail a[href="/health"]';
@@ -292,7 +292,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       cleanups,
       '/plugins/zz-onboard-user',
     );
-    await page.waitForSelector(`main ${text('停用的提供者（已停用）')}`);
+    await page.waitForSelector(`main ${text('停用的提供者，已停用')}`);
     await page.locator(`main ${aria('启用 停用的提供者', 'button')}`).click();
     await page.waitForSelector(`.plugin-summary ${text('运行中')}`);
     expect(await page.$(`main ${text('已停用')}`)).toBeNull();
@@ -306,7 +306,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const absent = phone ? 'nav[aria-label="会话"]' : 'main';
     await page.waitForSelector(`${absent} ${text('会话服务未启用')}`);
     const description = await page.$eval(`${absent} .empty-state-description`, node => node.textContent ?? '');
-    expect(description).toContain('→ 坏的记忆（失败：打不开数据库）');
+    expect(description).toContain('→ 坏的记忆，失败：打不开数据库');
     await page.locator(`${absent} ${aria('去处理 坏的记忆', 'link')}`).click();
     await page.waitForFunction(() => location.pathname === '/plugins/zz-onboard-memory');
     expect(problems).toEqual([]);

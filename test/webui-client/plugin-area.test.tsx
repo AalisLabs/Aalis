@@ -391,7 +391,7 @@ describe('详情', () => {
       );
     app = await renderApp('/plugins/zz-agent', {}, pluginRest(withRoot({ kind: 'zz-future', instance: 'zz-model' })));
     expect((await tree().findByRole('link', { name: /对话代理/ })).textContent).toBe('需要处理对话代理缺服务');
-    expect(await detail().findAllByText('模型服务（原因见日志）')).toHaveLength(2);
+    expect(await detail().findAllByText('模型服务，原因见日志')).toHaveLength(2);
     app.close();
 
     app = await renderApp('/plugins/zz-agent', {}, pluginRest(withRoot({ kind: 'cycle' })));
@@ -507,8 +507,8 @@ describe('详情', () => {
     expect(relations.getByText('/zz-reset')).toBeTruthy();
     // 两个实例都提供它，各自追到自己的根：停用的一键启用，失败的去它的详情处理（启用只是重试，配置错了还会失败）
     expect(needs(relations)).toEqual([
-      ['zz-model：缺', '模型服务（已停用）', '启用 模型服务'],
-      ['zz-model：缺', '模型服务（backup）（失败：连不上上游）', '去处理 模型服务（backup）'],
+      ['zz-model：缺', '模型服务，已停用', '启用 模型服务'],
+      ['zz-model：缺', '模型服务（backup），失败：连不上上游', '去处理 模型服务（backup）'],
       ['zz-store（文档库）'],
     ]);
     expect(relations.getByRole('link', { name: '去处理 模型服务（backup）' }).getAttribute('href')).toBe(
@@ -518,7 +518,7 @@ describe('详情', () => {
     await vi.waitFor(() => expect(posts('/api/plugins/zz-model/enable')).toHaveLength(1));
     expect(detail().getByText('缺服务')).toBeTruthy();
     expect(
-      detail().getByText('模型服务（已停用）；模型服务（backup）（失败：连不上上游）', {
+      detail().getByText('模型服务，已停用；模型服务（backup），失败：连不上上游', {
         selector: '.plugin-summary-reason',
       }),
     ).toBeTruthy();
@@ -553,7 +553,7 @@ describe('详情', () => {
           root: { kind: 'error', instance: 'zz-keyless', error: '缺少配置项 apiKey' },
         },
       ],
-      need: ['zz-x：缺', '没钥匙（待配置：apiKey）', '去配置 没钥匙'],
+      need: ['zz-x：缺', '没钥匙，待配置：apiKey', '去配置 没钥匙'],
       href: '/plugins/zz-keyless#config',
     },
     {
@@ -565,7 +565,7 @@ describe('详情', () => {
           root: { kind: 'withdrawn', instance: 'zz-keyless', service: 'zz-x' },
         },
       ],
-      need: ['zz-x：缺', '没钥匙（在运行但没有提供 zz-x）', '去处理 没钥匙'],
+      need: ['zz-x：缺', '没钥匙，在运行但没有提供 zz-x', '去处理 没钥匙'],
       href: '/plugins/zz-keyless',
     },
     {
@@ -578,7 +578,7 @@ describe('详情', () => {
       lacking: [
         { service: 'zz-x', chain: ['zz-keyless'], root: { kind: 'cycle', instances: ['zz-probe', 'zz-keyless'] } },
       ],
-      need: ['zz-x：缺', '没钥匙（互相等待成环：探针、没钥匙）'],
+      need: ['zz-x：缺', '没钥匙，互相等待成环：探针、没钥匙'],
     },
     {
       name: '在等：写等待谁启动',
@@ -1048,7 +1048,7 @@ describe('会话服务未启用', () => {
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest(rows));
     act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     const main = within(screen.getByRole('main'));
-    expect(await main.findByText('会话服务 → 文档库（失败：连不上数据库）')).toBeTruthy();
+    expect(await main.findByText('会话服务 → 文档库，失败：连不上数据库')).toBeTruthy();
     expect(main.getByRole('link', { name: '去处理 文档库' }).getAttribute('href')).toBe('/plugins/zz-mongo');
   });
 

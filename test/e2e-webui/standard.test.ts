@@ -168,7 +168,7 @@ async function idle(page: Page, ms: number): Promise<string[]> {
 
 const ATTENTION = [
   ['OpenAI Embedding', '待配置：apiKey', '去配置'],
-  ['向量记忆', '缺服务：OpenAI Embedding（待配置：apiKey）', '去配置 OpenAI Embedding'],
+  ['向量记忆', '缺服务：OpenAI Embedding，待配置：apiKey', '去配置 OpenAI Embedding'],
 ];
 
 describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {

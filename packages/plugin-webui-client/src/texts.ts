@@ -684,7 +684,7 @@ const SOURCE = {
   rootWithdrawn: '在运行但没有提供 {service}',
   rootUnprovided: '没有已装的插件提供 {service}，可以在插件市场按服务搜 {service}',
   rootCycle: '互相等待成环：{instances, list}',
-  unmetChain: '{chain}（{root}）',
+  unmetChain: '{chain}，{root}',
   goConfigureNamed: '去配置 {name}',
   goResolveNamed: '去处理 {name}',
   pluginRowMalformed: '插件列表里有一项不是预期的形状',

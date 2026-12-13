@@ -21,6 +21,6 @@ describe('示例前端', () => {
     expect(section('en')).toContain('second frontend');
     expect(CJK.test(section('en'))).toBe(false);
     expect(html).toContain('html:lang(zh) .en, html:not(:lang(zh)) .zh { display: none; }');
-    expect(html.match(/<title>(.*)<\/title>/)?.[1]).toBe('Aalis · webui-client-example');
+    expect(html.match(/<title>(.*)<\/title>/)?.[1]).toBe('Aalis: webui-client-example');
   });
 });

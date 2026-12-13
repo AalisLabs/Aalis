@@ -237,16 +237,16 @@ describe('/model 与 /persona 的分页回复按会话的语言', () => {
   const brief = (lines: string[]) => [lines[0], lines.length, lines.at(-1)];
   const REPLIES = {
     en: [
-      ['Showing available models (21 in total · page 1/2):', 22, '—— Next page: /model -p 2  Search: /model <keyword>'],
-      ['Showing available models (21 in total · page 2/2):', 3, '—— Next page: /model -p 1  Search: /model <keyword>'],
-      ['Showing available models containing “zz” (21 in total · page 1/2):', 22, '—— Next page: /model zz -p 2'],
+      ['Showing available models (21 in total, page 1/2):', 22, '—— Next page: /model -p 2  Search: /model <keyword>'],
+      ['Showing available models (21 in total, page 2/2):', 3, '—— Next page: /model -p 1  Search: /model <keyword>'],
+      ['Showing available models containing “zz” (21 in total, page 1/2):', 22, '—— Next page: /model zz -p 2'],
       ['No available models match “zz-none”', 1, 'No available models match “zz-none”'],
       ['(No available personas)', 1, '(No available personas)'],
     ],
     'zh-CN': [
-      ['可用模型（共 21 · 第 1/2 页）：', 22, '—— 翻页：/model -p 2　搜索：/model <关键词>'],
-      ['可用模型（共 21 · 第 2/2 页）：', 3, '—— 翻页：/model -p 1　搜索：/model <关键词>'],
-      ['可用模型（含"zz" 共 21 · 第 1/2 页）：', 22, '—— 翻页：/model zz -p 2'],
+      ['可用模型（共 21，第 1/2 页）：', 22, '—— 翻页：/model -p 2　搜索：/model <关键词>'],
+      ['可用模型（共 21，第 2/2 页）：', 3, '—— 翻页：/model -p 1　搜索：/model <关键词>'],
+      ['可用模型（含"zz" 共 21，第 1/2 页）：', 22, '—— 翻页：/model zz -p 2'],
       ['无匹配 "zz-none" 的可用模型', 1, '无匹配 "zz-none" 的可用模型'],
       ['（无可用人设）', 1, '（无可用人设）'],
     ],
