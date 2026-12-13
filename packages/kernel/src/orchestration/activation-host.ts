@@ -20,6 +20,12 @@ export class ActivationHost {
   /** 在册的激活（含根），按清理归属的身份；关完的那一刻除名 */
   readonly owners = new Map<symbol, Activation>();
   readonly #report: Report;
+  /**
+   * 执行 run，随后把排着的服务变更送给看那个服务的订阅；run 途中与送的途中再来的只排着，由最外层这一次送完。
+   * 一次服务变更用它送；一次激活切断对外登记也在它里面做：切断项逐个执行，撤回的回调是外来代码，里面再发布、撤回服务的，
+   * 下游的跟随等这次激活对外的登记全部撤完才收敛
+   */
+  readonly #gather: (run: () => void) => void;
 
   constructor(services: ServiceContainer, report: Report) {
     this.#report = report;
@@ -32,19 +38,22 @@ export class ActivationHost {
     // 通知不嵌套，跟随一级套一级时调用栈不随级数涨。最外层那次变更返回时，它引出的跟随都已收敛
     const queue: string[] = [];
     let sending = false;
+    this.#gather = run => {
+      if (sending) return run();
+      sending = true;
+      try {
+        run();
+        for (const next of queue) for (const watcher of watchers.get(next) ?? []) watcher(next);
+      } finally {
+        queue.length = 0;
+        sending = false;
+      }
+    };
     this.runtime = {
       services,
       serviceChanged: (name, change) => {
         for (const watcher of watchers.get(undefined) ?? []) watcher(name, change);
-        queue.push(name);
-        if (sending) return;
-        sending = true;
-        try {
-          for (const next of queue) for (const watcher of watchers.get(next) ?? []) watcher(next);
-        } finally {
-          queue.length = 0;
-          sending = false;
-        }
+        this.#gather(() => queue.push(name));
       },
       watchServices: (watcher, only) => {
         const set = watchers.get(only) ?? new Set();
@@ -82,9 +91,10 @@ export class ActivationHost {
     const runtime = this.runtime;
     let removed: string[] = [];
     const resources = new Resources(id, new Reporter(this.#report, seat), {
-      // 提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理。服务变更等全部切断项
-      // 执行完毕才通知：本激活的原语与归属表条目一并撤掉之后，下游才收敛
-      afterCut: (): Promise<unknown> | undefined => {
+      // 切断项执行期间引出的服务变更只排着，全部执行完才送：本激活的原语与归属表条目一并撤掉之后，下游才收敛。
+      // 随后、提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理
+      cut: (cuts): Promise<unknown> | undefined => {
+        this.#gather(cuts);
         const settling = activation.handover();
         for (const name of removed) runtime.serviceChanged(name);
         return settling;

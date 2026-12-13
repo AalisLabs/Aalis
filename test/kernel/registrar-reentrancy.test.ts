@@ -348,3 +348,24 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(first.values()).toEqual([]);
   });
 });
+
+describe('registrar 的登记落在选中的在场条目上', () => {
+  it('服务的实现是 NaN：登记照样落上去，退订时撤掉（规则 11）', async () => {
+    const { app, publish } = world();
+    const live: string[] = [];
+    const numbers = defineService<number, { add(item: string): () => void }>('registrar-nan', port =>
+      port.registrar<string>({
+        key: item => item,
+        register(provider, item) {
+          live.push(`${provider}:${item}`);
+          return () => void live.pop();
+        },
+      }),
+    );
+    publish.use(numbers, Number.NaN);
+    const off = app.bind({ numbers }).numbers.use.add('x');
+    expect(live).toEqual(['NaN:x']);
+    off();
+    expect(live).toEqual([]);
+  });
+});

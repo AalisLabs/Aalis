@@ -66,6 +66,16 @@ describe('定义登记时取定', () => {
     expect(reads).toBe(1);
   });
 
+  it('uses 里名为 __proto__ 的键存不下：定义校验不过，不会少一项必需依赖照样激活（规则 6、15；接口约定「描述符」）', async () => {
+    const app = makeApp();
+    const absent = defineService<object>('snapshot:proto-key');
+    const uses = { ['__proto__']: absent };
+    expect(Object.keys(uses)).toEqual(['__proto__']);
+    expect(() => definePlugin({ name: 'proto-key', uses, apply() {} })).toThrow(/__proto__/);
+    expect(app.plugins.register({ name: 'proto-key', uses, apply() {} } as PluginDefinition)).toBe(false);
+    expect(app.plugins.getStatus()).toEqual([]);
+  });
+
   it('登记后就地往 uses 里加一项、把其中一项换成指向别的服务的包装：激活仍按登记时那份（接口约定「管理面」）', async () => {
     const app = makeApp();
     const a = defineService<{ who(): string }>('snapshot-a');

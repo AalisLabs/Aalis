@@ -61,6 +61,8 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
   }
   const copy: Uses = {};
   for (const [key, use] of Object.entries(uses)) {
+    // 这个键存不进普通对象（赋值改的是原型）：收下就会悄悄少一项依赖
+    if (key === '__proto__') throw new Error(`插件 "${name}" 的 uses 不能有名为 __proto__ 的键`);
     // 另一份内核的 optional 包装在这里不算包装，按它本身查，与外来的描述符落在同一处
     const descriptor: unknown = isOptional(use) ? use.optional : use;
     if (!isOwnDescriptor(descriptor)) {

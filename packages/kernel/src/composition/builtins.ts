@@ -155,11 +155,12 @@ export function builtinProviders(
       throw new Error('provide 的第一个参数不是服务描述符（应为 defineService 的结果）');
     }
     // 先读完选项再判定：选项上的 getter 在这里执行完，往外报（宿主的出口）排在写入并通知之后，判定与写入之间没有外来代码。
-    // entryId 是普通读取（原型链上的照样读到），其余项只拷自有的可枚举属性；每项只读一次
-    const { entryId: given, ...rest } = options ?? {};
+    // 四项都是普通读取（原型链上的照样读到），每项只读一次
+    const { entryId: given, priority, exclusive, label } = options ?? {};
     if (c.resources.refuses(`provide("${name}")`)) return () => {};
     const entryId = given ?? c.id;
-    const off = container.register(name, implementation, entryId, c.owner, { ...rest, seat: c.seat });
+    const entry = { priority, exclusive, label, seat: c.seat };
+    const off = container.register(name, implementation, entryId, c.owner, entry);
     runtime.serviceChanged(name, 'registered');
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
     c.resources.reporter.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);

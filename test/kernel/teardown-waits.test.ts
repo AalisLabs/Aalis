@@ -134,6 +134,42 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     expect(await disabling).toBe(true);
     await app.stop();
   });
+
+  it.each([
+    0, 1, 2, 3, 4, 5,
+  ])('清理途中隔 %i 个微任务才登记的清理：登记时这条登记还显示正在关的，停用等它落定才返回（规则 2、3、15）', async hops => {
+    const { app } = world();
+    const gate = deferred();
+    /** 迟到的那一项登记时，这条登记显示的状态 */
+    let seen: string | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'late',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => {
+            let left = hops;
+            const hop = (): void => {
+              if (left-- > 0) {
+                queueMicrotask(hop);
+                return;
+              }
+              seen = app.plugins.getPlugin('late')?.state;
+              lifecycle.use.onDispose(() => gate.promise);
+            };
+            hop();
+          });
+        },
+      }),
+    );
+    const disabling = app.plugins.disable('late');
+    const returned = await settledAfterAMinute(disabling);
+    // 还显示正在关时交来的，停用不得先返回；关完之后才交来的不在这次停用里
+    expect({ seen, returned }).toEqual({ seen, returned: seen !== 'deactivating' });
+    gate.resolve();
+    expect(await disabling).toBe(true);
+    await app.stop();
+  });
 });
 
 describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', () => {

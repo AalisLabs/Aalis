@@ -42,7 +42,8 @@ describe('Resources 的关闭过程', () => {
     const handover = gate();
     const trace: string[] = [];
     const life = new Resources('t', reporterTo(stubLogger()), {
-      afterCut: () => {
+      cut: cuts => {
+        cuts();
         trace.push('handover');
         return handover.promise.then(() => void trace.push('handed-over'));
       },
@@ -84,7 +85,7 @@ describe('Resources 的关闭过程', () => {
     const released = gate();
     const trace: string[] = [];
     const life = new Resources('t', reporterTo(stubLogger()), {
-      afterCut: () => undefined,
+      cut: cuts => void cuts(),
       afterCleanup: () => void trace.push('finished'),
     });
     life.signal.addEventListener('abort', () => void trace.push('abort'));

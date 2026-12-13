@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -78,6 +80,36 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
       return flipping;
     });
     await closeActivations(host, a);
+    expect(call(pinned!)).toBe('ServiceUnavailableError');
+  });
+
+  it('清理返回的对象头一次读 then 是函数、之后不是：then 只读这一次，照这一次读到的等，落定之后句柄才作废（规则 3；接口约定「follow 交出的句柄」）', async () => {
+    const { host, a, selection } = twoProviders('zz-weird-once');
+    const gate = deferred();
+    let reads = 0;
+    let calls = 0;
+    const once = Object.defineProperty({}, 'then', {
+      get: () =>
+        reads++ === 0
+          ? (resolve: () => void) => {
+              calls++;
+              void gate.promise.then(resolve);
+            }
+          : undefined,
+    });
+    let pinned: { who(): string } | undefined;
+    selection.follow(handle => {
+      pinned ??= handle;
+      return () => once;
+    });
+    let closed = false;
+    const closing = closeActivations(host, a).then(() => {
+      closed = true;
+    });
+    await macrotask();
+    expect({ reads, calls, closed, pinned: call(pinned!) }).toEqual({ reads: 1, calls: 1, closed: false, pinned: 'A' });
+    gate.resolve();
+    await closing;
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 

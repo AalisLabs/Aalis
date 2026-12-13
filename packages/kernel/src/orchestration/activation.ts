@@ -75,9 +75,11 @@ export class Activation {
    *
    * 全部驱动完再收在落定的边，落定之后再来一遍，到没有在落定的边为止：follow 交出的句柄钉在本激活的条目上，经它挂的
    * 登记要到那次跟随的清理落定才撤，这时才带上落定；先驱动哪一条不影响收到哪些。没有在落定的边时与只走一遍相同。
+   * 直接遍历边的集合、不先拷一份：前一条边的交接里已经释放掉的边（那个跟随者换到了别家）不再驱动，它的 pump 管的是
+   * 跟随者此刻挂着的那一条，那一条已不在本激活上。
    */
   handover(): Promise<unknown> | undefined {
-    for (const edge of [...this.#inbound]) if (!edge.settling && edge.follower !== this) edge.pump();
+    for (const edge of this.#inbound) if (!edge.settling && edge.follower !== this) edge.pump();
     const pending: Promise<void>[] = [];
     for (const edge of this.#inbound) if (edge.settling) pending.push(edge.settling);
     return pending.length === 0 ? undefined : Promise.all(pending).then(() => this.handover());

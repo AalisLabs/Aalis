@@ -130,6 +130,30 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(host.services.use.inspect(svc).map(info => info.contextId)).toEqual(['model-a', 'model-b']);
   });
 
+  it('其余选项同样按普通读取取值：原型上的访问器给的独占、优先级与展示名照样生效（规则 9；接口约定「发布的选项」）', async () => {
+    const svc = defineService<object>('po:proto-rest');
+    const { host, cap } = await world();
+    class Exclusive {
+      get entryId() {
+        return 'one';
+      }
+      get priority() {
+        return 10;
+      }
+      get exclusive() {
+        return true;
+      }
+      get label() {
+        return 'label';
+      }
+    }
+    cap(svc, {}, new Exclusive());
+    expect(host.services.use.inspect(svc)).toEqual([
+      { contextId: 'one', seat: 'p', priority: 10, label: 'label', exclusive: true, selected: true },
+    ]);
+    expect(() => cap(svc, {}, { entryId: 'two' })).toThrow(expect.objectContaining({ code: 'exclusive-conflict' }));
+  });
+
   it('「服务已注册」记下时，跟随这项服务的一方已经换到新登记的这一条（规则 9、11）', async () => {
     const svc = defineService<{ n: number }>('po:notified');
     const events: string[] = [];

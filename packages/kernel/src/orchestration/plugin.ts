@@ -175,8 +175,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 等这条登记自己的这一件：排着的那次评估里它起了激活的，等那次激活落定（见 {@link #start}）；条件没成立的（某个
-   * required 服务没有没在关的提供者，或上一次激活还没关完）不等。apply 不返回的激活没有时限，一直等到它被拿下。
+   * 等这条登记自己的这一件：排着的那次评估做完之后看，它已经起了激活的（那次评估起的，或紧跟着的评估起的）等那次激活落定
+   * （见 {@link #start}）；还没起的（条件没成立：某个 required 服务没有没在关的提供者，或上一次激活还没关完）不等。apply 不返回的激活没有时限，一直等到它被拿下。
    */
   async #landed(entry: PluginRecord): Promise<void> {
     await this.#evaluation;
@@ -237,11 +237,13 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   /**
    * entry 的激活关完了（被拿下时本来就没有激活的，当场就是）：卸载的离开注册表，其余的交给下一次评估判该不该再起。
-   * 与激活关完在同一个同步段里：订阅方读到它不再是 deactivating 的时候，这次评估已经排上
+   * 与激活关完在同一个同步段里：订阅方读到它不再是 deactivating 的时候，这次评估已经排上。
+   * 离开注册表认的是这条记录，不是它的 id：没有激活的登记被拿下的那个同步段里，取消信号的监听可以把它卸载、再用同一个 id
+   * 登记一条新的，这一段末尾放开它时注册表里那个 id 名下已是新的那一条
    */
   #released(entry: PluginRecord): void {
     entry.activation = undefined;
-    if (entry.disposed === 'unload') {
+    if (entry.disposed === 'unload' && this.#plugins.get(entry.instanceId) === entry) {
       this.#plugins.delete(entry.instanceId);
       this.#unindex(entry);
     }

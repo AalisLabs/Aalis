@@ -239,10 +239,11 @@ function createTarget<P, B>(
     followers.add(follower);
     // 归属表的条目是本激活对外可见的能力，关闭时与原语在同一步里同步撤掉，不等下游交接
     if (overlap) owned.add(scope.resources.onCut(() => pump(follower)));
-    // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理
+    // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理；
+    // 逐个现看：前一个跟随者的清理里把本激活定下要关的，排在它后面的不再动
     if (!unwatch) {
       const off = scope.watchServices(() => {
-        if (!scope.resources.disposed) pumpAll();
+        for (const follower of [...followers]) if (!scope.resources.disposed) pump(follower);
       }, name);
       unwatch = scope.resources.trackWithdrawal(() => {
         off();
@@ -279,8 +280,8 @@ function createTarget<P, B>(
         if (entries.get(key) !== entry || entry.off !== undefined || scope.resources.disposed) return;
         const off = options.register(target, entry.item);
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
-        // 失效登记就地撤回；不得覆盖重入调用已接住的句柄。
-        if (entries.get(key) === entry && provider === target && !scope.resources.disposed && entry.off === undefined) {
+        // 失效登记就地撤回；不得覆盖重入调用已接住的句柄。是不是还是这一家用 Object.is 比：实现可以是 NaN
+        if (entries.get(key) === entry && Object.is(provider, target) && !scope.resources.disposed && !entry.off) {
           entry.off = off;
         } else {
           withdraw(off, `${name} "${key}"`);

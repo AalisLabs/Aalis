@@ -18,7 +18,7 @@ function world(options: { afterCleanup?: () => void } = {}) {
   };
   return {
     resources: new Resources('test', reporterTo(logger), {
-      afterCut: () => undefined,
+      cut: cuts => void cuts(),
       afterCleanup: () => {},
       ...options,
     }),

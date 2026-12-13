@@ -1,12 +1,13 @@
-import { adopt, DisposableChain, isThenable } from './disposable-chain.js';
+import { adopt, DisposableChain, thenableOf } from './disposable-chain.js';
 import type { Reporter } from './report.js';
 
 /**
- * afterCut：切断之后、撤回链之前等下游对已切断资源的交接落定（返回待等的 Promise，没有则 undefined）；
+ * cut：开始关的那一刻调一次。cuts 把切断项按登记序逐个执行完，由实现方调它一次（途中引出的通知什么时候送由实现方安排）；
+ * 交回切断之后、撤回链之前要等的下游对已切断资源的交接（待等的 Promise，没有则 undefined）。
  * afterCleanup：清理链之后收尾（同步）。
  */
 interface ResourceHooks {
-  afterCut: () => Promise<unknown> | undefined;
+  cut: (cuts: () => void) => Promise<unknown> | undefined;
   afterCleanup: () => void;
 }
 
@@ -136,22 +137,19 @@ export class Resources {
    */
   async close(): Promise<void> {
     this.abort();
-    for (const cut of this.#cuts) cut();
-    const handover = this.#hooks.afterCut();
+    const handover = this.#hooks.cut(() => {
+      for (const cut of this.#cuts) cut();
+    });
     if (this.#initialization) await this.#initialization;
     if (handover) await handover;
     // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，记进「进行中的工作」，在这一段结束前一并等。
-    // 每段结束前等本激活还没落定的工作（不分哪一段发起）
+    // 每段结束前等本激活还没落定的工作（不分哪一段发起），期间新记的一并等。查到没有了当场往下走，中间不隔微任务：
+    // 关完之前交来的工作（清理链取走之后才登记的清理）不会落在「查过了、还没宣布关完」的空当里
     for (const chain of [this.withdrawals, this.disposables]) {
       await chain.disposeAsync();
-      await this.#settle();
+      while (this.#inflight.size > 0) await Promise.all(this.#inflight);
     }
     this.#hooks.afterCleanup();
-  }
-
-  /** 每段结束前：等进行中的工作落定，期间新记的一并等 */
-  async #settle(): Promise<void> {
-    while (this.#inflight.size > 0) await Promise.all(this.#inflight);
   }
 
   /** 当场执行一项撤回或迟到登记的清理：异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */
@@ -163,8 +161,9 @@ export class Resources {
       this.reporter.warn(`${label} 撤回抛错（已忽略）:`, error);
       return undefined;
     }
-    if (!isThenable(result)) return undefined;
-    const settled = adopt(result).then(
+    const pending = thenableOf(result);
+    if (!pending) return undefined;
+    const settled = adopt(pending).then(
       () => undefined,
       error => this.reporter.warn(`${label} 撤回拒绝（已忽略）:`, error),
     );
