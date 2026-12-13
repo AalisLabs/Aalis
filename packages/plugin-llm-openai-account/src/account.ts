@@ -25,6 +25,8 @@ const LOGIN_WINDOW_MS = 10 * 60_000;
 const REFRESH_AHEAD_MS = 5 * 60_000;
 /** 登录服务每个请求的时限 */
 const AUTH_TIMEOUT_MS = 30_000;
+/** 停下时至多等排着的操作落定这么久：续期请求自己至多 AUTH_TIMEOUT_MS，另留 5 秒写凭据 */
+const CLOSE_WAIT_MS = AUTH_TIMEOUT_MS + 5_000;
 
 // ===== 凭据 =====
 
@@ -33,17 +35,15 @@ interface Session {
   refreshToken: string;
   /** access 到期的时刻（毫秒） */
   expiresAt: number;
-  scopes: string[];
 }
 
 /**
- * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用；clientId、subject、email 是这个
- * 账号的登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有
+ * 存在私有目录里的凭据，标成密钥。hostId 是这台机器的标识，第一次登录之前就定下、一直沿用；clientId、email 是这个账号的
+ * 登记信息，退出登录后留着，下次登录沿用；session 只在登录着时有
  */
 interface Credentials {
   hostId: string;
   clientId?: string;
-  subject?: string;
   email?: string;
   session?: Session;
 }
@@ -57,26 +57,21 @@ function credentialsOf(raw: unknown): Credentials | undefined {
   if (!hostId) return undefined;
   const clientId = text(r.clientId);
   const s = (typeof r.session === 'object' && r.session !== null ? r.session : {}) as Record<string, unknown>;
-  const scopes = Array.isArray(s.scopes) && s.scopes.every(x => typeof x === 'string') ? (s.scopes as string[]) : null;
   const accessToken = text(s.accessToken);
   const refreshToken = text(s.refreshToken);
   const session =
-    clientId && accessToken && refreshToken && typeof s.expiresAt === 'number' && scopes
-      ? { accessToken, refreshToken, expiresAt: s.expiresAt, scopes }
+    clientId && accessToken && refreshToken && typeof s.expiresAt === 'number'
+      ? { accessToken, refreshToken, expiresAt: s.expiresAt }
       : undefined;
   return {
     hostId,
     ...(clientId ? { clientId } : {}),
-    ...(text(r.subject) ? { subject: text(r.subject) } : {}),
     ...(text(r.email) ? { email: text(r.email) } : {}),
     ...(session ? { session } : {}),
   };
 }
 
-/**
- * 令牌端点的应答写成 session：refresh_token 与 scope 没给时沿用上一份（续期可以不换，不写 scope 即保留原授权），access_token
- * 与正数的 expires_in 必须有
- */
+/** 令牌端点的应答写成 session：refresh_token 没给时沿用上一份（续期可以不换），access_token 与正数的 expires_in 必须有 */
 function sessionOf(body: unknown, previous?: Session): Session {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const accessToken = text(b.access_token);
@@ -84,12 +79,7 @@ function sessionOf(body: unknown, previous?: Session): Session {
   if (!accessToken || !refreshToken || typeof b.expires_in !== 'number' || !(b.expires_in > 0)) {
     throw new TextError(t('tokenMalformed'));
   }
-  return {
-    accessToken,
-    refreshToken,
-    expiresAt: Date.now() + b.expires_in * 1000,
-    scopes: typeof b.scope === 'string' ? b.scope.split(' ').filter(Boolean) : (previous?.scopes ?? []),
-  };
+  return { accessToken, refreshToken, expiresAt: Date.now() + b.expires_in * 1000 };
 }
 
 /**
@@ -137,7 +127,8 @@ interface Pending {
   answered: boolean;
 }
 
-type AccountState = 'signedIn' | 'signedOut' | 'pending' | 'expired';
+/** 登录状态只看令牌：有一次登录在等浏览器另由 link 表示，已登录时再点登录照样算已登录 */
+type AccountState = 'signedIn' | 'signedOut' | 'expired';
 
 interface AccountDeps {
   storage: PluginDirStorage;
@@ -156,7 +147,8 @@ interface AccountDeps {
 /**
  * 一个 OpenAI 账号的登录状态与令牌。改登录状态的操作（点登录、回调换令牌、续期、退出）排成一队、一个接一个做，各自在轮到时
  * 读凭据：交错时后存的会盖掉先存的（退出后续期又把令牌存回来、续期盖掉新登录），两个续期同时用同一个长期令牌还会被判重用、
- * 整个登录失效。换来的令牌先存进凭据文件再拿去用，续期途中停机也不丢新令牌
+ * 整个登录失效。换来的令牌先存进凭据文件再交给这次请求；续期请求不接这次激活的中止信号，停下时等它存好（见 close），续期
+ * 途中停机也不丢新令牌
  */
 export class Account {
   private creds: Credentials | undefined;
@@ -171,7 +163,6 @@ export class Account {
   constructor(private readonly deps: AccountDeps) {}
 
   get state(): AccountState {
-    if (this.pending) return 'pending';
     if (this.creds?.session) return 'signedIn';
     return this.expired ? 'expired' : 'signedOut';
   }
@@ -211,9 +202,19 @@ export class Account {
     return run;
   }
 
+  /** 写进凭据文件再换上；写不进时报给人看的「存不了凭据」，原始错误作 cause */
   private async save(creds: Credentials): Promise<void> {
-    await this.deps.storage.writeFile(FILE, JSON.stringify(creds), { secret: true });
+    try {
+      await this.deps.storage.writeFile(FILE, JSON.stringify(creds), { secret: true });
+    } catch (err) {
+      throw new TextError(t('credentialsUnsaved'), { cause: err });
+    }
     this.creds = creds;
+  }
+
+  /** 登录服务请求的中止信号：自己的时限与这次激活的合起来 */
+  private authSignal(): AbortSignal {
+    return AbortSignal.any([AbortSignal.timeout(AUTH_TIMEOUT_MS), this.deps.signal]);
   }
 
   /** 模型请求用的 access token：快到期时排队续期（几个请求同时碰上时，排在后面的轮到时已是新令牌，不再续期）；没登录、登录失效时抛给人看的错 */
@@ -234,13 +235,15 @@ export class Account {
     const session = creds?.session;
     if (!creds?.clientId || !session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session;
+    // 停下之后不再发起；停下之前发起的由 close 等它存好
+    this.deps.signal.throwIfAborted();
     let body: unknown;
     try {
-      body = await this.tokenRequest({
-        grant_type: 'refresh_token',
-        client_id: creds.clientId,
-        refresh_token: session.refreshToken,
-      });
+      // 不接这次激活的中止信号：服务端收下请求就作废了原来的长期令牌，换来的不能半路丢掉
+      body = await this.tokenRequest(
+        { grant_type: 'refresh_token', client_id: creds.clientId, refresh_token: session.refreshToken },
+        AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      );
     } catch (err) {
       if (!(err instanceof TokenRejected) || !TERMINAL_REFRESH.has(err.code ?? '')) throw err;
       this.deps.logger.warn(`OpenAI 账号的长期令牌用不了了（${err.code}），要重新登录`);
@@ -250,20 +253,22 @@ export class Account {
       void this.deps.changed();
       throw new TextError(t('loginExpired'));
     }
+    // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
     const next = sessionOf(body, session);
-    await this.save({ ...creds, session: next });
+    this.creds = { ...creds, session: next };
+    await this.save(this.creds);
     return next;
   }
 
   /** 发到令牌端点：连不上、5xx 报可以重发的错，4xx 报 TokenRejected */
-  private async tokenRequest(fields: Record<string, string>): Promise<unknown> {
+  private async tokenRequest(fields: Record<string, string>, signal: AbortSignal): Promise<unknown> {
     let res: Response;
     try {
       res = await this.deps.network.fetchFixed(`${AUTH}/api/accounts/oauth/token`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ ...fields, resource: RESOURCE }),
-        signal: AbortSignal.any([AbortSignal.timeout(AUTH_TIMEOUT_MS), this.deps.signal]),
+        signal,
       });
     } catch (err) {
       this.deps.signal.throwIfAborted();
@@ -338,8 +343,29 @@ export class Account {
     this.pending = pending;
   }
 
+  /**
+   * 插件停下时：关掉等着的回调口，等排着的操作落定（停下之前发起的续期要把换来的令牌存好），至多等 CLOSE_WAIT_MS，
+   * 等满还没落定记 warn。别的操作的请求接这次激活的中止信号，此时已经停下
+   */
+  async close(): Promise<void> {
+    this.cancel();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = await Promise.race([
+      this.queue.then(() => true),
+      new Promise<false>(resolve => {
+        timer = setTimeout(() => resolve(false), CLOSE_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!settled) {
+      this.deps.logger.warn(
+        `停下时等登录与续期的操作落定等了 ${CLOSE_WAIT_MS / 1000} 秒还没完，不再等：续期换来的令牌可能没存进凭据文件，之后报登录失效就重新登录`,
+      );
+    }
+  }
+
   /** 关掉等着的回调口（再点登录、等待超时、插件停下时） */
-  cancel(): void {
+  private cancel(): void {
     const pending = this.pending;
     if (!pending) return;
     this.pending = undefined;
@@ -360,8 +386,9 @@ export class Account {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
       res.end(`<!doctype html><meta charset="utf-8"><p>${body}</p>`);
     };
-    const url = new URL(req.url ?? '/', pending.redirect);
-    if (req.method !== 'GET' || url.pathname !== '/auth/callback') return reply(404, t('callbackNotFound'));
+    // 请求目标是外来的，解析不了的（如 //%zz）同样回 404
+    const url = URL.parse(req.url ?? '/', pending.redirect);
+    if (req.method !== 'GET' || url?.pathname !== '/auth/callback') return reply(404, t('callbackNotFound'));
     if (url.searchParams.get('state') !== pending.state || pending.answered) return reply(400, t('callbackStale'));
     pending.answered = true;
     let status = 200;
@@ -387,28 +414,29 @@ export class Account {
     const clientId = params.get('client_id') ?? pending.clientId;
     if (!code || !clientId || clientId === DYNAMIC_CLIENT) throw new TextError(t('loginIncomplete'));
     if (pending.clientId && clientId !== pending.clientId) throw new TextError(t('loginClientMismatch'));
-    const body = await this.tokenRequest({
-      grant_type: 'authorization_code',
-      client_id: clientId,
-      code,
-      code_verifier: pending.verifier,
-      redirect_uri: pending.redirect,
-    });
+    const body = await this.tokenRequest(
+      {
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        code,
+        code_verifier: pending.verifier,
+        redirect_uri: pending.redirect,
+      },
+      this.authSignal(),
+    );
     const claims = claimsOf((body as { id_token?: unknown } | undefined)?.id_token);
     const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (claims.nonce !== pending.nonce || !audience.includes(clientId) || !text(claims.sub)) {
       throw new TextError(t('idTokenInvalid'));
     }
     const session = sessionOf(body);
-    if (!session.scopes.includes(PLAN_SCOPE)) throw new TextError(t('loginNoPlanScope'));
+    // 授予的范围与请求的相同时应答可以不写 scope（RFC 6749 第 5.1 节）
+    const scope = (body as { scope?: unknown }).scope;
+    if (!(typeof scope === 'string' ? scope : SCOPE).split(' ').includes(PLAN_SCOPE)) {
+      throw new TextError(t('loginNoPlanScope'));
+    }
     const email = text(claims.email);
-    await this.save({
-      hostId: (this.creds as Credentials).hostId,
-      clientId,
-      subject: text(claims.sub),
-      ...(email ? { email } : {}),
-      session,
-    });
+    await this.save({ hostId: (this.creds as Credentials).hostId, clientId, ...(email ? { email } : {}), session });
     this.deps.logger.info('OpenAI 账号已登录');
   }
 
@@ -440,16 +468,20 @@ export class Account {
   }
 
   private async revoke(clientId: string, refreshToken: string): Promise<void> {
-    const signal = () => AbortSignal.any([AbortSignal.timeout(AUTH_TIMEOUT_MS), this.deps.signal]);
-    const config = await this.deps.network.fetchFixed(`${AUTH}/.well-known/openid-configuration`, { signal: signal() });
-    if (!config.ok) throw new Error(`OpenID 配置 ${config.status}`);
+    const config = await this.deps.network.fetchFixed(`${AUTH}/.well-known/openid-configuration`, {
+      signal: this.authSignal(),
+    });
+    if (!config.ok) {
+      await config.body?.cancel();
+      throw new Error(`OpenID 配置 ${config.status}`);
+    }
     const endpoint = text(((await config.json()) as { revocation_endpoint?: unknown }).revocation_endpoint);
     if (!endpoint?.startsWith(`${AUTH}/`)) throw new Error(`OpenID 配置里的吊销地址不在登录服务上: ${endpoint}`);
     const res = await this.deps.network.fetchFixed(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token', client_id: clientId }),
-      signal: signal(),
+      signal: this.authSignal(),
     });
     await res.body?.cancel();
     if (!res.ok) throw new Error(`吊销 ${res.status}`);

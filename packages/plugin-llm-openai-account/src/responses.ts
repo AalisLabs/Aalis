@@ -32,26 +32,30 @@ const USAGE_LIMIT = 'subscription_sharing_usage_limit_exceeded';
 /** 这两种是服务端一时不可用，可以重发：应答是 503，按状态码就认得出；回复途中报在流里时按它认 */
 const TRANSIENT_CODES = new Set(['subscription_sharing_usage_unavailable', 'subscription_sharing_user_unavailable']);
 
-/** 错误信息与日志里附带的摘录：空白折叠成一个空格，截到 500 字符 */
-const excerpt = (raw: string) => truncateChars(raw.replace(/\s+/g, ' ').trim(), 500, '…');
+/** 错误信息与日志里附带的摘录：先去掉这次请求的 access token，空白折叠成一个空格，截到 500 字符 */
+const excerpt = (raw: string, token: string) =>
+  truncateChars(raw.replaceAll(token, '<令牌>').replace(/\s+/g, ' ').trim(), 500, '…');
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
-/** 流里报的错误（response.failed 的 error、error 事件）写成要抛的错 */
-function failedError(raw: unknown): Error {
+/** 流里报的错误（response.failed 的 error、error 事件）写成要抛的错；token 是这次请求的 access token */
+function failedError(raw: unknown, token: string): Error {
   const { code, message } = record(raw);
   const codeText = typeof code === 'string' ? code : '?';
   if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
   const upstream =
-    typeof message === 'string' && message ? t('upstreamMessage', { message: excerpt(message) }) : t('seeLogs');
+    typeof message === 'string' && message ? t('upstreamMessage', { message: excerpt(message, token) }) : t('seeLogs');
   const Failure = TRANSIENT_CODES.has(codeText) || codeText === 'server_error' ? TransientError : TextError;
   return new Failure(textClauses([t('streamFailed', { code: codeText }), upstream]));
 }
 
-/** 不是 2xx 的应答写成要抛的错：额度用完、401、403 报给人看的错并写明怎么办，429 与 5xx 可以重发 */
-async function httpError(res: Response): Promise<Error> {
+/**
+ * 不是 2xx 的应答写成要抛的错：额度用完、401、403 报给人看的错并写明怎么办，429 与 5xx 可以重发；token 是这次请求的
+ * access token
+ */
+async function httpError(res: Response, token: string): Promise<Error> {
   const raw = await res.text().catch(() => '');
   let code: unknown;
   let message: unknown;
@@ -63,9 +67,9 @@ async function httpError(res: Response): Promise<Error> {
   } catch {}
   const upstream: TextRef =
     typeof message === 'string' && message
-      ? t('upstreamMessage', { message: excerpt(message) })
+      ? t('upstreamMessage', { message: excerpt(message, token) })
       : raw.trim()
-        ? t('upstreamMessage', { message: excerpt(raw) })
+        ? t('upstreamMessage', { message: excerpt(raw, token) })
         : t('seeLogs');
   if (code === USAGE_LIMIT) return new TextError(t('usageLimit'));
   if (code === 'subscription_sharing_user_not_eligible') return new TextError(t('notEligible'));
@@ -192,15 +196,15 @@ export class ResponsesClient {
 
   /**
    * 请求没拿到完整回复时抛出的错误：调用方中止的抛它的中止原因、本插件停用或重载的报中途停下；已经写成给人看的错（含可以
-   * 重发的）原样抛；停顿超时与连不上报可以重发的错，记 warn
+   * 重发的）原样抛；停顿超时、连不上（没拿到应答）与拿到应答之后读到一半断开（回复没收完）报可以重发的错，记 warn
    */
-  private failure(err: unknown, request: ChatModelRequest, timer: AbortSignal): unknown {
+  private failure(err: unknown, request: ChatModelRequest, timer: AbortSignal, received: boolean): unknown {
     if (request.signal?.aborted) return request.signal.reason;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn('OpenAI 账号的请求失败:', err);
     if (err instanceof TextError) return err;
     if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
-    return new TransientError(t('unreachable'), { cause: err });
+    return new TransientError(t(received ? 'streamInterrupted' : 'unreachable'), { cause: err });
   }
 
   async *chatStream(
@@ -215,6 +219,7 @@ export class ResponsesClient {
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, this.signalOf(request));
+    let received = false;
     try {
       const token = await this.account.token();
       const res = await this.network.fetchFixed(`${RESOURCE}/responses`, {
@@ -223,15 +228,16 @@ export class ResponsesClient {
         body: JSON.stringify(body),
         signal: timer.signal,
       });
-      if (!res.ok) throw await httpError(res);
+      received = true;
+      if (!res.ok) throw await httpError(res, token);
       if (!res.body) throw new TransientError(t('streamInterrupted'));
-      for await (const chunk of this.read(res.body, timer)) {
+      for await (const chunk of this.read(res.body, timer, token)) {
         timer.pause();
         yield chunk;
         timer.resume();
       }
     } catch (err) {
-      throw this.failure(err, request, timer.signal);
+      throw this.failure(err, request, timer.signal, received);
     }
   }
 
@@ -243,6 +249,7 @@ export class ResponsesClient {
   private async *read(
     body: ReadableStream<Uint8Array>,
     timer: ReturnType<typeof idleTimeout>,
+    token: string,
   ): AsyncIterable<ChatStreamChunk> {
     /** 正在生成的函数调用：按输出序号找，值是名字与已收到的参数；序号在交出的工具调用里的位置是加进来的先后 */
     const calls = new Map<unknown, { name: string; args: string }>();
@@ -292,9 +299,9 @@ export class ResponsesClient {
           outcome = { status: 'incomplete', response: record(event.response) };
           break;
         case 'response.failed':
-          throw failedError(record(event.response).error);
+          throw failedError(record(event.response).error, token);
         case 'error':
-          throw failedError(event.error ?? event);
+          throw failedError(event.error ?? event, token);
       }
     }
     timer.signal.throwIfAborted();

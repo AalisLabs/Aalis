@@ -32,6 +32,7 @@ const SOURCE = {
   idTokenInvalid: 'id_token 对不上这次登录',
   loginNoPlanScope: '这次授权没有包含用订阅额度的权限',
   tokenMalformed: '令牌端点的应答缺少令牌或有效期',
+  credentialsUnsaved: '存不了 OpenAI 账号的凭据：检查数据目录能不能写，详情见日志',
   tokenRejected: 'OpenAI 的登录服务拒绝了请求（{status} {code}）',
   authUnreachable: '连不上 OpenAI 的登录服务，详情见日志',
   authUpstream: 'OpenAI 的登录服务出错（{status}），稍后再试',

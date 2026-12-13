@@ -35,6 +35,8 @@ export default defineLocale<Source>()({
   idTokenInvalid: 'The id_token does not match this sign-in',
   loginNoPlanScope: 'This authorization does not include permission to use plan usage',
   tokenMalformed: 'The token endpoint reply is missing a token or its lifetime',
+  credentialsUnsaved:
+    'Cannot save the OpenAI account credentials: check that the data directory is writable; see the logs',
   tokenRejected: 'The OpenAI sign-in service rejected the request ({status} {code})',
   authUnreachable: 'Cannot reach the OpenAI sign-in service; see the logs',
   authUpstream: 'The OpenAI sign-in service failed ({status}); try again later',

@@ -34,8 +34,7 @@ function credentials(expiresIn: number) {
   return {
     hostId: 'urn:uuid:00000000-0000-4000-8000-000000000001',
     clientId: 'oaiapp_saved',
-    subject: 'user-1',
-    session: { accessToken: 'at', refreshToken: 'rt', expiresAt: Date.now() + expiresIn, scopes: [] },
+    session: { accessToken: 'at', refreshToken: 'rt', expiresAt: Date.now() + expiresIn },
   };
 }
 

@@ -123,7 +123,7 @@ async function apply(caps: Caps): Promise<void> {
       page?.invalidate();
     },
   });
-  caps.lifecycle.use.onDispose(() => account.cancel());
+  caps.lifecycle.use.onDispose(() => account.close());
   await account.load();
 
   // schema 中 timeout 单位为「秒」；0 或负数不限，超过定时器上限按上限计（见 idleTimeout）
@@ -246,7 +246,7 @@ async function apply(caps: Caps): Promise<void> {
               value:
                 state === 'signedIn'
                   ? { text: t('statusSignedIn') }
-                  : state === 'pending'
+                  : account.link
                     ? { text: t('statusPending'), state: 'running' as const }
                     : state === 'expired'
                       ? { text: t('statusExpired'), state: 'attention' as const }
