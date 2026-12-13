@@ -1,0 +1,74 @@
+{
+  "name": "@aalis/plugin-llm-openai-account",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-llm-openai-account"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "用 OpenAI 账号登录、花 ChatGPT 订阅额度的模型提供者",
+  "displayName": "OpenAI 账号",
+  "type": "module",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
+    "@aalis/api-host-paths": "workspace:>=0.3.0 <1.0.0",
+    "@aalis/api-i18n": "workspace:>=0.1.1 <1.0.0",
+    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@aalis/api-tools": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "provides": [
+        "llm"
+      ],
+      "required": [
+        "config",
+        "events",
+        "lifecycle",
+        "logger",
+        "network",
+        "provide",
+        "storage"
+      ],
+      "optional": [
+        "host-paths",
+        "i18n",
+        "webui-server"
+      ]
+    }
+  }
+}

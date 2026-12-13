@@ -1,0 +1,1567 @@
+import { createHash } from 'node:crypto';
+import { Server } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
+import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
+import account from '../../packages/plugin-llm-openai-account/src/index.js';
+import { resolveSource, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
+import { pageHost, replyOf } from '../fixtures/page-host.js';
+import { isListening } from '../helpers/net.js';
+import { skipRetryWaits } from '../helpers/retries.js';
+
+// ════════════════════════════════════════════════════════════
+// plugin-llm-openai-account 用 owner 的 OpenAI 账号（ChatGPT 订阅额度）调模型：在账号页登录（PKCE，回调到本机临时端口），
+// 凭据存在私有目录、标成密钥，令牌快到期时先续期、存好再用，模型按账号的列表登记，请求走 Responses API（store: false、流式）。
+// 全局 fetch 换成替身（网络服务的 fetchFixed 最终调它），按地址答令牌端点、模型列表、Responses 与吊销；浏览器回调用真的 fetch
+// 打到插件开的本机端口。页面用 webui-server 的真实登记表（pageHost），存储用内存替身。
+// ════════════════════════════════════════════════════════════
+
+const realFetch = globalThis.fetch;
+const CRED = 'pluginData:/llm-openai-account/credentials.json';
+const AUTH = 'https://auth.openai.com/api/accounts';
+const PAGE = 'openai-account';
+
+type Sent = {
+  url: string;
+  method: string;
+  headers: Headers;
+  json?: Record<string, unknown>;
+  form?: Record<string, string>;
+  signal?: AbortSignal;
+};
+
+const apps: App[] = [];
+const restore: Array<() => void> = [];
+afterEach(async () => {
+  for (const undo of restore.splice(0)) undo();
+  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+/** 不验签的 id_token：插件直接从令牌端点经 TLS 拿到它，只核 nonce 与 aud */
+const idToken = (claims: Record<string, unknown>) =>
+  `${[{ alg: 'RS256' }, claims].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')}.sig`;
+
+const SCOPES = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
+
+/** 已登录的凭据：access 还有一小时 */
+function signedIn() {
+  return {
+    clientId: 'oaiapp_saved',
+    hostId: 'urn:uuid:00000000-0000-4000-8000-000000000001',
+    subject: 'user-1',
+    email: 'owner@example.com',
+    session: {
+      accessToken: 'at-1',
+      refreshToken: 'rt-1',
+      expiresAt: Date.now() + 3600_000,
+      scopes: SCOPES.split(' '),
+    },
+  };
+}
+
+const MODEL = {
+  slug: 'gpt-a',
+  display_name: 'GPT-A',
+  visibility: 'list',
+  context_window: 272000,
+  input_modalities: ['text', 'image'],
+  default_reasoning_level: 'medium',
+  supported_reasoning_levels: [
+    { effort: 'low' },
+    { effort: 'medium' },
+    { effort: 'high' },
+    { effort: 'xhigh' },
+    { effort: 'ultra' },
+    { effort: 'persistent' },
+  ],
+};
+const MODELS = [
+  MODEL,
+  { ...MODEL, slug: 'gpt-hidden', visibility: 'hide' },
+  { ...MODEL, slug: 'gpt-text', input_modalities: ['text'], supported_reasoning_levels: [], context_window: 128000 },
+  { ...MODEL, slug: 'gpt-broken', context_window: 'big' },
+];
+
+/** 一个流式事件写成 SSE */
+const sse = (list: Array<Record<string, unknown>>) =>
+  new Response(list.map(e => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+
+const USAGE = {
+  input_tokens: 20,
+  input_tokens_details: { cached_tokens: 8, cache_write_tokens: 4 },
+  output_tokens: 5,
+  output_tokens_details: { reasoning_tokens: 2 },
+  total_tokens: 25,
+};
+
+/** 一次只有文字的回复：前面一条推理条目，文字分段流出；中间夹一个文档没列的事件 */
+function textReply(parts: string[], usage: Record<string, unknown> = USAGE) {
+  const reasoning = { type: 'reasoning', id: 'rs_1', summary: [], content: [], encrypted_content: 'enc' };
+  const message = {
+    type: 'message',
+    id: 'msg_1',
+    role: 'assistant',
+    status: 'completed',
+    phase: 'final_answer',
+    content: [{ type: 'output_text', text: parts.join(''), annotations: [] }],
+  };
+  return [
+    { type: 'response.created', response: { status: 'in_progress' } },
+    { type: 'response.output_item.added', output_index: 0, item: { ...reasoning, encrypted_content: undefined } },
+    { type: 'response.output_item.done', output_index: 0, item: reasoning },
+    { type: 'response.output_item.added', output_index: 1, item: { ...message, content: [] } },
+    ...parts.map(delta => ({ type: 'response.output_text.delta', output_index: 1, delta })),
+    { type: 'response.metadata', metadata: {} },
+    { type: 'response.output_item.done', output_index: 1, item: message },
+    { type: 'response.completed', response: { status: 'completed', output: [reasoning, message], usage } },
+  ];
+}
+
+/** 一次调一个工具的回复：参数分段流出 */
+function callReply(name: string, chunks: string[]) {
+  const call = {
+    type: 'function_call',
+    id: 'fc_1',
+    call_id: 'call_1',
+    name,
+    arguments: chunks.join(''),
+    status: 'completed',
+  };
+  return [
+    { type: 'response.created', response: { status: 'in_progress' } },
+    { type: 'response.output_item.added', output_index: 0, item: { ...call, arguments: '' } },
+    ...chunks.map(delta => ({ type: 'response.function_call_arguments.delta', output_index: 0, delta })),
+    { type: 'response.function_call_arguments.done', output_index: 0, arguments: chunks.join('') },
+    { type: 'response.output_item.done', output_index: 0, item: call },
+    { type: 'response.completed', response: { status: 'completed', output: [call], usage: USAGE } },
+  ];
+}
+
+const encoder = new TextEncoder();
+const frame = (e: Record<string, unknown>) =>
+  encoder.encode(`event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`);
+
+/** 逐段隔 gap 毫秒写出；请求被中止时流随之报错（像真的连接那样），调用方不读了时停下 */
+function paced(list: Array<Record<string, unknown>>, gap: number, signal?: AbortSignal): Response {
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+      try {
+        for (const e of list) {
+          await sleep(gap);
+          controller.enqueue(frame(e));
+        }
+        controller.close();
+      } catch {}
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** 写出开头一段就停住，直到请求被中止 */
+function stalled(signal?: AbortSignal): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(frame({ type: 'response.created', response: { status: 'in_progress' } }));
+      signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** 一直不应答，请求被中止时按中止原因失败 */
+const held = (sent: Sent) =>
+  new Promise<Response>((_, reject) => sent.signal?.addEventListener('abort', () => reject(sent.signal?.reason)));
+
+/** 令牌端点的应答 */
+const tokenBody = (over: Record<string, unknown> = {}) => ({
+  access_token: 'at-2',
+  refresh_token: 'rt-2',
+  id_token: idToken({ iss: 'https://auth.openai.com', aud: 'oaiapp_saved', sub: 'user-1', email: 'owner@example.com' }),
+  token_type: 'Bearer',
+  expires_in: 3600,
+  scope: SCOPES,
+  ...over,
+});
+
+/** 全局 fetch 的替身：按地址分给 state 上的各个应答；每个请求记进 sent，timeline 记请求与写盘的先后 */
+function stubFetch(timeline: string[]) {
+  const sent: Sent[] = [];
+  const state = {
+    token: (_sent: Sent): Response | Promise<Response> => Response.json(tokenBody()),
+    models: (): Response | Promise<Response> => Response.json({ models: MODELS }),
+    reply: (_sent: Sent): Response | Promise<Response> => sse(textReply(['好'])),
+    revoke: (): Response => new Response(null, { status: 200 }),
+    openid: (): Response => Response.json({ revocation_endpoint: 'https://auth.openai.com/oauth/revoke' }),
+    image: (): Response => new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } }),
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const body = init?.body;
+      const record: Sent = {
+        url,
+        method: init?.method ?? 'GET',
+        headers,
+        ...(init?.signal ? { signal: init.signal } : {}),
+        ...(body instanceof URLSearchParams
+          ? { form: Object.fromEntries(body) }
+          : typeof body === 'string' && headers.get('content-type')?.includes('form')
+            ? { form: Object.fromEntries(new URLSearchParams(body)) }
+            : typeof body === 'string'
+              ? { json: JSON.parse(body) }
+              : {}),
+      };
+      sent.push(record);
+      if (url === `${AUTH}/oauth/token`) {
+        timeline.push(`token:${record.form?.grant_type}`);
+        return state.token(record);
+      }
+      if (url === 'https://api.openai.com/v1/models') return state.models();
+      if (url === 'https://api.openai.com/v1/responses') {
+        timeline.push(`responses:${headers.get('authorization')}`);
+        return state.reply(record);
+      }
+      if (url === 'https://auth.openai.com/.well-known/openid-configuration') return state.openid();
+      if (url === 'https://auth.openai.com/oauth/revoke') return state.revoke();
+      if (url === 'http://192.0.2.2/cat.png') return state.image();
+      throw new Error(`替身没有这个地址: ${url}`);
+    }),
+  );
+  return { sent, state };
+}
+
+async function start(
+  opts: {
+    credentials?: unknown;
+    config?: Record<string, unknown>;
+    holdWrites?: Promise<void>;
+    /** 读凭据文件时抛这个错 */
+    failRead?: Error;
+    /** 插件起来之前改替身的应答 */
+    answers?: (state: ReturnType<typeof stubFetch>['state']) => void;
+  } = {},
+) {
+  const timeline: string[] = [];
+  const fetchStub = stubFetch(timeline);
+  opts.answers?.(fetchStub.state);
+  const hub = new LogHub();
+  const logs: Array<{ level: string; message: string }> = [];
+  hub.onEntry(entry => void logs.push({ level: entry.level, message: entry.message }));
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
+  apps.push(app);
+  provideEvents(app);
+  await registerNetwork(app, { policy: { trustedHosts: ['192.0.2.2'] } });
+  const files: MemoryFiles = new Map();
+  if (opts.credentials) files.set(CRED, JSON.stringify(opts.credentials));
+  const base = memoryStorage(files);
+  const writes: Array<{ uri: string; secret?: boolean }> = [];
+  const spied: StorageService = {
+    ...base,
+    async readFile(...args: Parameters<StorageService['readFile']>) {
+      if (opts.failRead && args[0] === CRED) throw opts.failRead;
+      return base.readFile(...args);
+    },
+    async writeFile(uri, data, options) {
+      writes.push({ uri, secret: options?.secret });
+      timeline.push(`write:${uri}`);
+      await opts.holdWrites;
+      return base.writeFile(uri, data, options);
+    },
+  };
+  const host = app.bind({ provide });
+  host.provide.use(storage, spied);
+  const pages = pageHost();
+  restore.push(pages.dispose);
+  host.provide.use(webuiServer, pages.service);
+  await app.plugins.register(account, opts.config ?? {});
+  const bound = app.bind({ services, events });
+  const usages: LLMUsageEvent[] = [];
+  bound.events.use.on('llm:usage', usage => void usages.push(usage));
+  const entries = () => bound.services.use.all(llm);
+  const handles = () => entries().map(entry => entry.instance);
+  const stored = () => {
+    const raw = files.get(CRED);
+    return raw === undefined ? undefined : JSON.parse(String(raw));
+  };
+  return { app, ...fetchStub, timeline, logs, usages, entries, handles, pages, files, writes, stored };
+}
+
+async function collect(handle: LLMModel, request: ChatModelRequest): Promise<ChatStreamChunk[]> {
+  if (!handle.chatStream) throw new Error('没有 chatStream');
+  const chunks: ChatStreamChunk[] = [];
+  for await (const chunk of handle.chatStream(request)) chunks.push(chunk);
+  return chunks;
+}
+
+async function outcome<T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> {
+  return promise.then(
+    value => ({ value }),
+    error => ({ error }),
+  );
+}
+
+/** 插件起来之后把时钟拨后 56 分钟：一小时的 access 离到期只剩 4 分钟，下一次请求之前要续期 */
+function expireSoon() {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(Date.now() + 56 * 60_000);
+}
+
+/** 竞争用例：给另一边先走的机会，等到 reached 成立或过了 300 毫秒（另一边该排队时，修好的代码里它走不到，等满时限） */
+async function letOtherSideRun(reached: () => boolean): Promise<void> {
+  await vi.waitFor(() => expect(reached()).toBe(true), { timeout: 300, interval: 10 }).catch(() => {});
+}
+
+const ASK: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+const doneOf = (chunks: ChatStreamChunk[]) => chunks.find(chunk => chunk.done);
+const textOf = (chunks: ChatStreamChunk[]) => chunks.map(chunk => chunk.contentDelta ?? '').join('');
+const responsesOf = (sent: Sent[]) => sent.filter(s => s.url.endsWith('/v1/responses'));
+const first = (handles: LLMModel[]) => {
+  const handle = handles.find(h => h.id === 'gpt-a');
+  if (!handle) throw new Error('没有登记出 gpt-a');
+  return handle;
+};
+
+/** 模型条目的刷新（重取账号的模型列表）：经它触发续期时不套重发，直接看到续期报的错 */
+function refreshOf(handle: LLMModel) {
+  if (!handle.refresh) throw new Error('没有 refresh');
+  return handle.refresh();
+}
+
+/** 页面数据里的文字对象按原文渲染，给断言用 */
+const plain = (value: unknown): unknown =>
+  typeof value === 'object' && value !== null && 'key' in value ? resolveSource(value as TextRef) : value;
+
+/** 账号页的状态块：名称 → 值（文字对象按原文渲染；状态单元格取它的文字） */
+async function statusOf(pages: ReturnType<typeof pageHost>): Promise<Record<string, unknown>> {
+  const items = await pages.data<Array<{ label: unknown; value: unknown }>>(PAGE, 'openaiAccountStatus');
+  return Object.fromEntries(
+    items.map(item => {
+      const value =
+        typeof item.value === 'object' && item.value !== null && 'text' in item.value
+          ? plain((item.value as { text: unknown }).text)
+          : plain(item.value);
+      return [String(plain(item.label)), value];
+    }),
+  );
+}
+
+/** 点「登录」，从页面上的链接取出授权地址 */
+async function signIn(pages: ReturnType<typeof pageHost>): Promise<URL> {
+  const reply = await pages.act(PAGE, 'openaiSignIn');
+  expect(reply.status).toBe(200);
+  const markdown = await pages.data<string>(PAGE, 'openaiSignInLink');
+  const link = /\[Continue with ChatGPT\]\((https:[^)]+)\)/.exec(String(markdown))?.[1];
+  if (!link) throw new Error(`页面上没有登录链接：${String(markdown)}`);
+  return new URL(link);
+}
+
+/** 之后开的监听都记下来（插件经网络服务开回调口，最终调到 net.Server 的 listen） */
+function watchServers(): Server[] {
+  const servers: Server[] = [];
+  const listen = Server.prototype.listen;
+  const spy = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, ...args: unknown[]) {
+    servers.push(this);
+    return (listen as (...a: unknown[]) => Server).apply(this, args);
+  });
+  restore.push(() => spy.mockRestore());
+  return servers;
+}
+
+/** 浏览器带着授权结果回到本机回调口 */
+function callback(authorize: URL, params: Record<string, string>): Promise<Response> {
+  const redirect = authorize.searchParams.get('redirect_uri') ?? '';
+  return realFetch(`${redirect}?${new URLSearchParams(params)}`);
+}
+
+describe('登记模型', () => {
+  it('已登录：按账号的模型列表登记，只登记列出来的、按列表顺序；上下文、看图、推理档位取列表里的', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+
+    const list = sent.find(s => s.url === 'https://api.openai.com/v1/models');
+    expect(list?.headers.get('authorization')).toBe('Bearer at-1');
+    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+    const [a, text] = handles();
+    expect(a.contextLength).toBe(272000);
+    expect(a.capabilities).toEqual([
+      LLMCapabilities.Chat,
+      LLMCapabilities.ToolCalling,
+      LLMCapabilities.Streaming,
+      LLMCapabilities.Vision,
+      LLMCapabilities.Thinking,
+    ]);
+    // 只收由浅到深的档位：ultra、persistent 不是深浅档，不收；后台用最浅的一档
+    expect(a.thinking?.levels.map(level => level.id)).toEqual(['low', 'medium', 'high', 'xhigh']);
+    expect(a.thinking?.default).toBe('medium');
+    expect(a.thinking?.background).toBe('low');
+    expect(text.contextLength).toBe(128000);
+    expect(text.capabilities).toEqual([LLMCapabilities.Chat, LLMCapabilities.ToolCalling, LLMCapabilities.Streaming]);
+    expect(text.thinking).toBeUndefined();
+  });
+
+  it('上下文长度不是正整数的模型不登记，记一条告警', async () => {
+    const { handles, logs } = await start({ credentials: signedIn() });
+
+    expect(handles().map(h => h.id)).not.toContain('gpt-broken');
+    expect(logs.some(log => log.level === 'warn' && log.message.includes('gpt-broken'))).toBe(true);
+  });
+
+  it('没登录：插件照常运行，不登记模型，账号页写还没登录', async () => {
+    const { handles, sent, pages } = await start();
+
+    expect(handles()).toEqual([]);
+    expect(sent).toEqual([]);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('刷新模型列表：按账号现在的列表增删条目', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.models = () => Response.json({ models: [{ ...MODEL, slug: 'gpt-new' }, MODEL] });
+
+    const diff = await refreshOf(first(handles()));
+
+    expect(diff).toEqual({ added: ['gpt-new'], removed: ['gpt-text'], total: 2 });
+    expect(
+      handles()
+        .map(h => h.id)
+        .sort(),
+    ).toEqual(['gpt-a', 'gpt-new']);
+  });
+
+  it('条目 id 是「实例 id/模型 id」，名称写明是 ChatGPT 订阅的', async () => {
+    const { entries } = await start({ credentials: signedIn() });
+
+    expect(entries().map(entry => [entry.contextId, entry.label])).toEqual([
+      ['@aalis/plugin-llm-openai-account/gpt-a', 'OpenAI (ChatGPT) / gpt-a'],
+      ['@aalis/plugin-llm-openai-account/gpt-text', 'OpenAI (ChatGPT) / gpt-text'],
+    ]);
+  });
+
+  it('取模型列表失败（非 2xx、认不出）：插件照常运行，不登记，告警写明原因', async () => {
+    const cases: Array<[() => Response, string]> = [
+      [() => new Response('down', { status: 500 }), '取账号的模型列表失败（500）'],
+      [() => Response.json({ data: [] }), '账号的模型列表认不出'],
+    ];
+    for (const [models, reason] of cases) {
+      const { app, handles, logs } = await start({
+        credentials: signedIn(),
+        answers: state => (state.models = models),
+      });
+
+      expect(app.plugins.getPlugin(account.name)?.state).toBe('active');
+      expect(handles()).toEqual([]);
+      expect(logs.some(log => log.level === 'warn' && log.message.includes(reason))).toBe(true);
+    }
+  });
+
+  it('刷新模型列表途中插件停用：取回的列表不再登记，刷新不报成功', async () => {
+    const { app, entries, state, sent, logs } = await start({ credentials: signedIn() });
+    let release = () => {};
+    const gate = new Promise<void>(r => (release = r));
+    state.models = () => gate.then(() => Response.json({ models: [{ ...MODEL, slug: 'gpt-new' }] }));
+    const handle = first(entries().map(entry => entry.instance));
+    const before = sent.length;
+    const logged = logs.length;
+    const refreshed = outcome(refreshOf(handle));
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(before));
+
+    await app.plugins.disable(account.name);
+    release();
+
+    expect((await refreshed).value).toBeUndefined();
+    expect(entries()).toEqual([]);
+    expect(logs.slice(logged).filter(entry => entry.level === 'warn')).toEqual([]);
+  });
+});
+
+describe('请求体', () => {
+  it('流式发到 /v1/responses：带令牌与模型，store 关掉，开头的系统消息进 instructions，默认档位，不发采样与输出上限', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+
+    await collect(first(handles()), {
+      messages: [
+        { role: 'system', content: '你是 Aalis' },
+        { role: 'user', content: '在吗' },
+      ],
+      temperature: 0.3,
+      maxTokens: 500,
+    });
+
+    const [request] = responsesOf(sent);
+    expect(request.method).toBe('POST');
+    expect(request.headers.get('authorization')).toBe('Bearer at-1');
+    expect(request.json).toEqual({
+      model: 'gpt-a',
+      instructions: '你是 Aalis',
+      input: [{ role: 'user', content: '在吗' }],
+      reasoning: { effort: 'medium' },
+      include: ['reasoning.encrypted_content'],
+      store: false,
+      stream: true,
+    });
+  });
+
+  it('后面的系统消息写成 developer；图片内联成 data URL（网址形式的经网络服务取回）', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+
+    await collect(first(handles()), {
+      messages: [
+        { role: 'user', content: '看图', images: ['data:image/png;base64,AAAA', 'http://192.0.2.2/cat.png'] },
+        { role: 'system', content: '本轮材料' },
+      ],
+    });
+
+    expect(responsesOf(sent)[0].json?.input).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: '看图' },
+          { type: 'input_image', image_url: 'data:image/png;base64,AAAA' },
+          { type: 'input_image', image_url: `data:image/png;base64,${Buffer.from('png').toString('base64')}` },
+        ],
+      },
+      { role: 'developer', content: '本轮材料' },
+    ]);
+  });
+
+  it('工具写成顶层函数工具，不收严格模式的写 strict: false', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const parameters = { type: 'object' as const, properties: { city: { type: 'string' } } };
+
+    await collect(first(handles()), {
+      ...ASK,
+      tools: [
+        { type: 'function', function: { name: 'weather', description: '查天气', parameters } },
+        { type: 'function', function: { name: 'exact', description: '严格', parameters, strict: true } },
+      ],
+    });
+
+    expect(responsesOf(sent)[0].json?.tools).toEqual([
+      { type: 'function', name: 'weather', description: '查天气', parameters, strict: false },
+      { type: 'function', name: 'exact', description: '严格', parameters, strict: true },
+    ]);
+  });
+
+  it('历史：带本插件 replay 的回复原样放回，别的回复写成文字与函数调用，工具结果写成 function_call_output', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+    const items = [
+      { type: 'reasoning', id: 'rs_9', summary: [], content: [], encrypted_content: 'enc9' },
+      { type: 'function_call', id: 'fc_9', call_id: 'call_9', name: 'weather', arguments: '{}', status: 'completed' },
+    ];
+
+    await collect(first(handles()), {
+      messages: [
+        { role: 'user', content: '一' },
+        { role: 'assistant', content: '', replay: { format: 'openai-responses', data: items } },
+        { role: 'tool', toolCallId: 'call_9', content: '晴' },
+        {
+          role: 'assistant',
+          content: '我再查',
+          toolCalls: [{ id: 'call_8', type: 'function', function: { name: 'weather', arguments: '{"city":"杭州"}' } }],
+          replay: { format: 'someone-else', data: [] },
+        },
+        { role: 'tool', toolCallId: 'call_8', content: '雨' },
+      ],
+    });
+
+    expect(responsesOf(sent)[0].json?.input).toEqual([
+      { role: 'user', content: '一' },
+      ...items,
+      { type: 'function_call_output', call_id: 'call_9', output: '晴' },
+      { role: 'assistant', content: '我再查' },
+      { type: 'function_call', call_id: 'call_8', name: 'weather', arguments: '{"city":"杭州"}' },
+      { type: 'function_call_output', call_id: 'call_8', output: '雨' },
+    ]);
+  });
+
+  it('请求带的档位照用；模型没有的档位拒绝、不发请求', async () => {
+    const { handles, sent } = await start({ credentials: signedIn() });
+
+    await collect(first(handles()), { ...ASK, think: 'xhigh' });
+    const refused = await outcome(collect(first(handles()), { ...ASK, think: 'ultra' }));
+
+    expect(responsesOf(sent).map(s => s.json?.reasoning)).toEqual([{ effort: 'xhigh' }]);
+    expect(String(refused.error)).toContain('ultra');
+  });
+
+  it('图片：不收的格式丢掉并告警；要求必须带图时一张都没留下就不发请求', async () => {
+    const { handles, sent, logs } = await start({ credentials: signedIn() });
+    const withBmp: ChatModelRequest = {
+      messages: [{ role: 'user', content: '看图', images: ['data:image/bmp;base64,AAAA'] }],
+    };
+
+    await collect(first(handles()), withBmp);
+    const { error } = await outcome(collect(first(handles()), { ...withBmp, requireImages: true }));
+
+    expect(responsesOf(sent)[0].json?.input).toEqual([{ role: 'user', content: '看图' }]);
+    expect(logs.some(log => log.level === 'warn' && log.message.includes('不收这种图片'))).toBe(true);
+    expect(String(error)).toContain('图片全部获取失败（共 1 张）');
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+});
+
+describe('流式回复', () => {
+  it('文字逐段交出；done 带结束原因、用量与原样带回的输出条目，用量另报 llm:usage', async () => {
+    const { handles, state, usages } = await start({ credentials: signedIn() });
+    state.reply = () => sse(textReply(['你', '好']));
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(chunks.filter(c => c.contentDelta).map(c => c.contentDelta)).toEqual(['你', '好']);
+    const done = doneOf(chunks);
+    expect(done).toMatchObject({
+      finishReason: 'stop',
+      usage: {
+        promptTokens: 20,
+        completionTokens: 5,
+        totalTokens: 25,
+        cachedPromptTokens: 8,
+        cacheWritePromptTokens: 4,
+        reasoningTokens: 2,
+      },
+      replay: {
+        format: 'openai-responses',
+        data: [
+          { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc' },
+          { type: 'message', id: 'msg_1', content: [{ type: 'output_text', text: '你好' }] },
+        ],
+      },
+    });
+    expect(done?.toolCalls).toBeUndefined();
+    expect(usages).toHaveLength(1);
+  });
+
+  it('函数调用：边生成边报进度，done 带工具调用、结束原因为 tool_calls', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(callReply('weather', ['{"ci', 'ty":"杭州"}']));
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(chunks.filter(c => c.toolCallProgress).map(c => c.toolCallProgress)).toEqual([
+      { index: 0, name: 'weather', charsAccumulated: 0 },
+      { index: 0, name: 'weather', charsAccumulated: 4 },
+      { index: 0, name: 'weather', charsAccumulated: 13 },
+    ]);
+    expect(doneOf(chunks)).toMatchObject({
+      finishReason: 'tool_calls',
+      toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'weather', arguments: '{"city":"杭州"}' } }],
+    });
+  });
+
+  it('在输出上限处停下（response.incomplete）：结束原因为 length，已交出的文字照留', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () =>
+      sse([
+        { type: 'response.output_text.delta', output_index: 0, delta: '半' },
+        {
+          type: 'response.incomplete',
+          response: {
+            status: 'incomplete',
+            incomplete_details: { reason: 'max_output_tokens' },
+            output: [],
+            usage: USAGE,
+          },
+        },
+      ]);
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(textOf(chunks)).toBe('半');
+    expect(doneOf(chunks)?.finishReason).toBe('length');
+  });
+
+  it('chat 经同一条流式请求收齐交回', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(textReply(['你', '好']));
+
+    const reply = await first(handles()).chat(ASK);
+
+    expect(reply).toMatchObject({ content: '你好', finishReason: 'stop', replay: { format: 'openai-responses' } });
+  });
+
+  it('SSE：CRLF 换行照样认；认不出的一段报错；流在一段中间结束的不算结局，报回复没收完', async () => {
+    const { app, handles, state } = await start({ credentials: signedIn() });
+    restore.push(skipRetryWaits(app));
+    const crlf = textReply(['好'])
+      .map(e => `event: ${String(e.type)}\r\ndata: ${JSON.stringify(e)}\r\n\r\n`)
+      .join('');
+    state.reply = () => new Response(crlf);
+    expect(textOf(await collect(first(handles()), ASK))).toBe('好');
+
+    state.reply = () => new Response('data: {oops\n\n');
+    const bad = await outcome(collect(first(handles()), ASK));
+    expect(String(bad.error)).toContain('认不出');
+    expect(isTransient(bad.error)).toBe(false);
+
+    const whole = textReply(['好'])
+      .map(e => `data: ${JSON.stringify(e)}\n\n`)
+      .join('');
+    state.reply = () => new Response(whole.slice(0, -2));
+    const cut = await outcome(collect(first(handles()), { ...ASK, sessionId: 's1' }));
+    expect(String(cut.error)).toContain('没收完');
+    expect(isTransient(cut.error)).toBe(true);
+  });
+
+  it('流里的 error 事件按错误抛，带上它的错误码与说明', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse([{ type: 'error', error: { code: 'invalid_prompt', message: 'bad prompt' } }]);
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(String(error)).toContain('invalid_prompt');
+    expect(String(error)).toContain('上游说明：bad prompt');
+  });
+
+  it('因内容过滤停下：结束原因为 content_filter；用量没给总数时按两项相加；没有输出条目时不带 replay', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () =>
+      sse([
+        {
+          type: 'response.incomplete',
+          response: {
+            status: 'incomplete',
+            incomplete_details: { reason: 'content_filter' },
+            output: [],
+            usage: { input_tokens: 3, output_tokens: 2 },
+          },
+        },
+      ]);
+
+    const done = doneOf(await collect(first(handles()), ASK));
+
+    expect(done?.finishReason).toBe('content_filter');
+    expect(done?.usage).toMatchObject({ promptTokens: 3, completionTokens: 2, totalTokens: 5 });
+    expect(done?.replay).toBeUndefined();
+  });
+
+  it('调用方中途不读了：放掉应答的连接', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    let cancelled = false;
+    state.reply = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(frame({ type: 'response.output_text.delta', output_index: 0, delta: '好' }));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      );
+    const stream = first(handles()).chatStream;
+    if (!stream) throw new Error('没有 chatStream');
+
+    for await (const _chunk of stream(ASK)) break;
+
+    expect(cancelled).toBe(true);
+  });
+
+  it('chat：只调了工具的回复 content 为 null', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(callReply('get_time', ['{}']));
+
+    const reply = await first(handles()).chat(ASK);
+
+    expect(reply.content).toBeNull();
+    expect(reply.toolCalls?.[0].function.name).toBe('get_time');
+  });
+});
+
+describe('出错', () => {
+  it('订阅额度用完（429）：报给人看的错、不重试，说去 ChatGPT 设置里看用量', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
+    state.reply = () =>
+      Response.json(
+        { error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'limit' } },
+        { status: 429 },
+      );
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(false);
+    expect(String(error)).toContain('用量');
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
+  it('流里报额度用完（response.failed）同样报给人看的错', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () =>
+      sse([
+        {
+          type: 'response.failed',
+          response: { status: 'failed', error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'x' } },
+        },
+      ]);
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(false);
+    expect(String(error)).toContain('用量');
+  });
+
+  it('503：可以重发，重发成功就交回', async () => {
+    const { app, handles, state, sent } = await start({ credentials: signedIn() });
+    restore.push(skipRetryWaits(app));
+    let calls = 0;
+    state.reply = () =>
+      ++calls === 1
+        ? Response.json({ error: { code: 'subscription_sharing_usage_unavailable' } }, { status: 503 })
+        : sse(textReply(['好']));
+
+    const reply = await first(handles()).chat({ ...ASK, sessionId: 's1' });
+
+    expect(reply.content).toBe('好');
+    expect(responsesOf(sent)).toHaveLength(2);
+  });
+
+  it('403：报给人看的错，写明可能是出口不在支持的地区、去网络插件的 instanceEgress 指代理出口', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => Response.json({ error: { message: 'unsupported region' } }, { status: 403 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(false);
+    expect(String(error)).toContain('instanceEgress');
+  });
+
+  it('401：报给人看的错，说去账号页重新登录', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => Response.json({ error: { code: 'subscription_sharing_invalid_user' } }, { status: 401 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(false);
+    expect(String(error)).toContain('重新登录');
+  });
+
+  it('流没有结局就断了：报可以重发的错', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse([{ type: 'response.output_text.delta', output_index: 0, delta: '半' }]);
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(isTransient(error)).toBe(true);
+  });
+
+  it('账号或工作区不能用订阅额度（403 not_eligible）：报给人看的错，不重发', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
+    state.reply = () => Response.json({ error: { code: 'subscription_sharing_user_not_eligible' } }, { status: 403 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(String(error)).toContain('不能用订阅额度');
+    expect(isTransient(error)).toBe(false);
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
+  it('429 与 5xx：可以重发，重发成功就交回', async () => {
+    for (const failure of [
+      () => Response.json({ error: { message: 'slow down' } }, { status: 429 }),
+      () => new Response('oops', { status: 500 }),
+    ]) {
+      const { app, handles, state } = await start({ credentials: signedIn() });
+      restore.push(skipRetryWaits(app));
+      let calls = 0;
+      state.reply = () => (++calls === 1 ? failure() : sse(textReply(['好'])));
+
+      const reply = await first(handles()).chat({ ...ASK, sessionId: 's1' });
+
+      expect(reply.content).toBe('好');
+      expect(calls).toBe(2);
+    }
+  });
+
+  it('流里报服务端出错或一时不可用（response.failed）：可以重发', async () => {
+    for (const code of ['server_error', 'subscription_sharing_usage_unavailable']) {
+      const { app, handles, state } = await start({ credentials: signedIn() });
+      restore.push(skipRetryWaits(app));
+      let calls = 0;
+      state.reply = () =>
+        ++calls === 1
+          ? sse([{ type: 'response.failed', response: { status: 'failed', error: { code, message: 'busy' } } }])
+          : sse(textReply(['好']));
+
+      const reply = await first(handles()).chat({ ...ASK, sessionId: 's1' });
+
+      expect(reply.content).toBe('好');
+      expect(calls).toBe(2);
+    }
+  });
+
+  it('别的非 2xx：写状态码并附上游说明，不重发', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
+    state.reply = () => Response.json({ error: { message: 'bad input' } }, { status: 400 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(String(error)).toContain('400');
+    expect(String(error)).toContain('上游说明：bad input');
+    expect(isTransient(error)).toBe(false);
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
+  it('调用方中止：按调用方的原因抛出，不当成请求失败记', async () => {
+    const { handles, state, sent, logs } = await start({ credentials: signedIn() });
+    state.reply = held;
+    const controller = new AbortController();
+    const reason = new Error('不要了');
+    const logged = logs.length;
+    const request = outcome(collect(first(handles()), { ...ASK, signal: controller.signal }));
+    await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(1));
+
+    controller.abort(reason);
+
+    expect((await request).error).toBe(reason);
+    expect(logs.slice(logged).filter(entry => entry.level === 'warn')).toEqual([]);
+  });
+
+  it('插件停用时在飞的请求随之停下（调用方带着自己的中止信号也一样）；停用后旧句柄发的请求不发出', async () => {
+    const { app, handles, state, sent } = await start({ credentials: signedIn() });
+    state.reply = held;
+    const handle = first(handles());
+    const request = outcome(collect(handle, { ...ASK, signal: new AbortController().signal }));
+    await vi.waitFor(() => expect(responsesOf(sent)).toHaveLength(1));
+
+    await app.plugins.disable(account.name);
+
+    expect(String((await request).error)).toContain('中途停下');
+    expect(String((await outcome(collect(handle, ASK))).error)).toContain('没有发出');
+    expect(responsesOf(sent)).toHaveLength(1);
+  });
+
+  it('停顿超时：时限内没有新内容就中止，报可以重发的错并写明秒数', async () => {
+    const { app, handles, state, sent } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    restore.push(skipRetryWaits(app));
+    state.reply = request => stalled(request.signal);
+
+    const { error } = await outcome(collect(first(handles()), { ...ASK, sessionId: 's1' }));
+
+    expect(String(error)).toContain('1 秒内没有收到新的生成内容');
+    expect(isTransient(error)).toBe(true);
+    expect(responsesOf(sent)).toHaveLength(4);
+  });
+
+  it('一直在输出正文或函数调用的参数：总时长超过时限也照常读完', async () => {
+    const deltas = Array.from({ length: 30 }, () => 'a');
+    for (const list of [textReply(deltas), callReply('get_time', deltas)]) {
+      const { handles, state } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+      state.reply = request => paced(list, 50, request.signal);
+
+      const chunks = await collect(first(handles()), ASK);
+
+      expect(doneOf(chunks)?.finishReason).toMatch(/^(stop|tool_calls)$/);
+    }
+  });
+
+  it('调用方处理一段的时间不算停顿', async () => {
+    const { handles, state } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    state.reply = request => paced(textReply(['你', '好']), 10, request.signal);
+    const stream = first(handles()).chatStream;
+    if (!stream) throw new Error('没有 chatStream');
+
+    let text = '';
+    for await (const chunk of stream(ASK)) {
+      text += chunk.contentDelta ?? '';
+      if (chunk.contentDelta === '你') await sleep(1300);
+    }
+
+    expect(text).toBe('你好');
+  });
+});
+
+describe('令牌', () => {
+  it('access 快到期：先续期，新令牌存进标成密钥的文件之后才拿去用', async () => {
+    const { handles, sent, timeline, stored, writes } = await start({ credentials: signedIn() });
+    expireSoon();
+    timeline.length = 0;
+
+    await collect(first(handles()), ASK);
+
+    const refresh = sent.find(s => s.form?.grant_type === 'refresh_token');
+    expect(refresh?.form).toEqual({
+      grant_type: 'refresh_token',
+      client_id: 'oaiapp_saved',
+      refresh_token: 'rt-1',
+      resource: 'https://api.openai.com/v1',
+    });
+    expect(timeline).toEqual(['token:refresh_token', `write:${CRED}`, 'responses:Bearer at-2']);
+    expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' });
+    expect(writes.every(w => w.secret === true)).toBe(true);
+  });
+
+  it('两个请求同时碰上快到期：只续期一次', async () => {
+    const { handles, sent, state } = await start({ credentials: signedIn() });
+    expireSoon();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    state.token = async () => {
+      await held;
+      return Response.json(tokenBody());
+    };
+
+    const both = Promise.all([collect(first(handles()), ASK), collect(first(handles()), ASK)]);
+    await vi.waitFor(() => expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1));
+    release();
+    await both;
+
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-2', 'Bearer at-2']);
+  });
+
+  it('续期被拒（invalid_grant）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async () => {
+    const { handles, state, stored, pages } = await start({ credentials: signedIn() });
+    expireSoon();
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    const { error } = await outcome(collect(first(handles()), ASK));
+
+    expect(String(error)).toContain('重新登录');
+    await vi.waitFor(() => expect(handles()).toEqual([]));
+    expect(stored()).toEqual({
+      clientId: 'oaiapp_saved',
+      hostId: 'urn:uuid:00000000-0000-4000-8000-000000000001',
+      subject: 'user-1',
+      email: 'owner@example.com',
+    });
+    expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
+  });
+
+  it('启动时 access 已过期、续期被拒：插件照常起来，登录失效，不登记模型', async () => {
+    const expired = { ...signedIn(), session: { ...signedIn().session, expiresAt: Date.now() - 60_000 } };
+    const { app, handles, pages } = await start({
+      credentials: expired,
+      answers: state => {
+        state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+      },
+    });
+
+    expect(app.plugins.getPlugin(account.name)?.state).toBe('active');
+    expect(handles()).toEqual([]);
+    expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
+  });
+
+  it('模型条目的刷新碰上续期被拒：报要重新登录，模型撤下', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    expireSoon();
+    state.token = () => Response.json({ error: 'refresh_token_reused' }, { status: 400 });
+    const { error } = await outcome(refreshOf(first(handles())));
+
+    expect(String(error)).toContain('重新登录');
+    await vi.waitFor(() => expect(handles()).toEqual([]));
+  });
+
+  it('续期途中点了退出登录：等续期落定再退，吊销的是续期换来的长期令牌，令牌不被存回来', async () => {
+    const { handles, sent, state, stored, pages } = await start({ credentials: signedIn() });
+    expireSoon();
+    let release = () => {};
+    const held = new Promise<void>(r => (release = r));
+    state.token = async () => {
+      await held;
+      return Response.json(tokenBody());
+    };
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+
+    const signOut = pages.act(PAGE, 'openaiSignOut');
+    await letOtherSideRun(() => sent.some(s => s.url === 'https://auth.openai.com/oauth/revoke'));
+    release();
+    await Promise.all([request, signOut]);
+
+    expect(sent.find(s => s.url === 'https://auth.openai.com/oauth/revoke')?.form?.token).toBe('rt-2');
+    expect(stored().session).toBeUndefined();
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('续期途中重新登录完成：新登录不被续期盖掉', async () => {
+    const { handles, sent, state, stored, pages } = await start({ credentials: signedIn() });
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    expireSoon();
+    let release = () => {};
+    const held = new Promise<void>(r => (release = r));
+    state.token = async request => {
+      if (request.form?.grant_type === 'refresh_token') {
+        await held;
+        return Response.json(tokenBody());
+      }
+      return Response.json(
+        tokenBody({
+          access_token: 'at-login',
+          refresh_token: 'rt-login',
+          id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', email: 'owner@example.com', nonce: q.nonce }),
+        }),
+      );
+    };
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+
+    const answered = callback(authorize, { code: 'code-1', state: q.state });
+    await letOtherSideRun(() => stored().session?.accessToken === 'at-login');
+    release();
+    await Promise.all([request, answered]);
+
+    expect(stored().session).toMatchObject({ accessToken: 'at-login', refreshToken: 'rt-login' });
+  });
+
+  it('续期碰上服务端出错（5xx）：报可以重发的错，凭据不动', async () => {
+    const credentials = signedIn();
+    const { handles, state, stored } = await start({ credentials });
+    expireSoon();
+    state.token = () => new Response('oops', { status: 502 });
+    const { error } = await outcome(refreshOf(first(handles())));
+
+    expect(isTransient(error)).toBe(true);
+    expect(stored()).toEqual(credentials);
+  });
+
+  it('续期被拒的不是失效类错误（如 400 invalid_request）：报错，凭据与登录都不动', async () => {
+    const credentials = signedIn();
+    const { handles, state, stored, pages } = await start({ credentials });
+    expireSoon();
+    state.token = () => Response.json({ error: 'invalid_request' }, { status: 400 });
+    const handle = first(handles());
+
+    const { error } = await outcome(refreshOf(handle));
+
+    expect(String(error)).toContain('invalid_request');
+    expect(isTransient(error)).toBe(false);
+    expect(stored()).toEqual(credentials);
+    expect((await statusOf(pages)).状态).toBe('已登录');
+  });
+
+  it('连不上登录服务：续期报可以重发的错', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    expireSoon();
+    state.token = () => {
+      throw new TypeError('fetch failed');
+    };
+
+    const { error } = await outcome(refreshOf(first(handles())));
+
+    expect(isTransient(error)).toBe(true);
+  });
+
+  it('续期应答没给新的长期令牌与范围：沿用原来的；有效期没给或不是正数：报错、凭据不动', async () => {
+    const credentials = signedIn();
+    const { handles, state, stored } = await start({ credentials });
+    expireSoon();
+
+    for (const expiry of [{}, { expires_in: 0 }]) {
+      state.token = () => Response.json({ access_token: 'at-2', refresh_token: 'rt-2', ...expiry });
+      const malformed = await outcome(refreshOf(first(handles())));
+
+      expect(String(malformed.error)).toContain('有效期');
+      expect(stored()).toEqual(credentials);
+    }
+
+    state.token = () => Response.json({ access_token: 'at-2', expires_in: 3600 });
+    await refreshOf(first(handles()));
+
+    expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-1', scopes: SCOPES.split(' ') });
+  });
+
+  it('两个请求同时碰上续期被拒：都报要重新登录；之后再发也报要重新登录', async () => {
+    const { handles, state, sent } = await start({ credentials: signedIn() });
+    expireSoon();
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    const handle = first(handles());
+
+    const both = await Promise.all([outcome(collect(handle, ASK)), outcome(collect(handle, ASK))]);
+    const later = await outcome(collect(handle, ASK));
+
+    for (const { error } of [...both, later]) expect(String(error)).toContain('重新登录');
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+  });
+
+  it('凭据文件认不出、缺本机标识的当没登录过并告警；令牌字段不全的不算登录着', async () => {
+    const { hostId, clientId } = signedIn();
+    const cases: Array<[unknown, boolean]> = [
+      ['not an object', true],
+      [{ ...signedIn(), hostId: undefined }, true],
+      [{ hostId, clientId, session: { accessToken: 'at-1', refreshToken: 'rt-1' } }, false],
+    ];
+    for (const [credentials, warned] of cases) {
+      const { handles, pages, logs } = await start({ credentials });
+
+      expect(handles()).toEqual([]);
+      expect((await statusOf(pages)).状态).toBe('还没登录');
+      expect(logs.some(log => log.level === 'warn' && log.message.includes('认不出'))).toBe(warned);
+    }
+  });
+
+  it('凭据文件读不出（不是不存在）：插件起不来，不当成没登录过', async () => {
+    const { app, writes } = await start({
+      credentials: signedIn(),
+      failRead: Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }),
+    });
+
+    await vi.waitFor(() => expect(app.plugins.getPlugin(account.name)?.state).toBe('error'));
+    expect(writes).toEqual([]);
+  });
+});
+
+describe('账号页', () => {
+  it('登录：链接带动态注册、本机回调、PKCE 与这台机器的标识；回调后换令牌、存成密钥、登记模型、页面刷新', async () => {
+    const { pages, sent, state, stored, writes, handles } = await start();
+
+    const authorize = await signIn(pages);
+
+    expect(`${authorize.origin}${authorize.pathname}`).toBe(`${AUTH}/authorize`);
+    const q = Object.fromEntries(authorize.searchParams);
+    expect(q).toMatchObject({
+      client_id: 'dynamic_agent_client',
+      agent_name_hint: 'Aalis',
+      response_type: 'code',
+      scope: SCOPES,
+      resource: 'https://api.openai.com/v1',
+      code_challenge_method: 'S256',
+    });
+    expect(q.redirect_uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
+    expect(q.ext_agent_host_id).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
+    // 这台机器的标识在第一次登录之前就存下
+    expect(stored()).toEqual({ hostId: q.ext_agent_host_id });
+    expect((await statusOf(pages)).状态).toBe('等你在浏览器里登录');
+
+    state.token = () =>
+      Response.json(
+        tokenBody({
+          id_token: idToken({
+            iss: 'https://auth.openai.com',
+            aud: 'oaiapp_new',
+            sub: 'user-1',
+            email: 'owner@example.com',
+            nonce: q.nonce,
+          }),
+        }),
+      );
+    const res = await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_new', scope: SCOPES });
+
+    expect(res.status).toBe(200);
+    const exchange = sent.find(s => s.form?.grant_type === 'authorization_code');
+    expect(exchange?.form).toMatchObject({
+      client_id: 'oaiapp_new',
+      code: 'code-1',
+      redirect_uri: q.redirect_uri,
+      resource: 'https://api.openai.com/v1',
+    });
+    const verifier = exchange?.form?.code_verifier ?? '';
+    expect(createHash('sha256').update(verifier).digest('base64url')).toBe(q.code_challenge);
+    expect(stored()).toMatchObject({
+      clientId: 'oaiapp_new',
+      hostId: q.ext_agent_host_id,
+      subject: 'user-1',
+      email: 'owner@example.com',
+      session: { accessToken: 'at-2', refreshToken: 'rt-2', scopes: SCOPES.split(' ') },
+    });
+    expect(writes.every(w => w.secret === true)).toBe(true);
+    expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+    expect(pages.invalidations.some(call => call.pageKey === PAGE)).toBe(true);
+    expect(await statusOf(pages)).toMatchObject({ 状态: '已登录', 账号: 'owner@example.com' });
+    // 回调口用完就关
+    expect(await isListening(Number(new URL(q.redirect_uri).port))).toBe(false);
+  });
+
+  it('点登录与登录完成都刷新账号页', async () => {
+    const { pages, state } = await start();
+    const count = () => pages.invalidations.filter(call => call.pageKey === PAGE).length;
+
+    const authorize = await signIn(pages);
+    const afterClick = count();
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: q.nonce }) }));
+    await callback(authorize, { code: 'code-1', state: q.state, client_id: 'oaiapp_new' });
+
+    expect(afterClick).toBeGreaterThan(0);
+    expect(count()).toBeGreaterThan(afterClick);
+  });
+
+  it('回调口只认 GET /auth/callback：别的方法与路径回 404，不换令牌，还在等', async () => {
+    const { pages, sent } = await start();
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    const query = new URLSearchParams({ code: 'code-1', state: q.state, client_id: 'oaiapp_new' });
+
+    const post = await realFetch(`${q.redirect_uri}?${query}`, { method: 'POST' });
+    const other = await realFetch(`${new URL(q.redirect_uri).origin}/other?${query}`);
+
+    expect([post.status, other.status]).toEqual([404, 404]);
+    expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(false);
+    expect((await statusOf(pages)).状态).toBe('等你在浏览器里登录');
+  });
+
+  it('同一个授权结果同时回来两次：只换一次令牌，另一次回已经用过', async () => {
+    const { pages, state, sent } = await start();
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+    state.token = () =>
+      Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: q.nonce }) }));
+    const params = { code: 'code-1', state: q.state, client_id: 'oaiapp_new' };
+
+    const replies = await Promise.all([callback(authorize, params), callback(authorize, params)]);
+
+    expect(replies.map(res => res.status).sort()).toEqual([200, 400]);
+    expect(sent.filter(s => s.form?.grant_type === 'authorization_code')).toHaveLength(1);
+  });
+
+  it('登录没成：回调页回 400，页上的文字经过转义', async () => {
+    const { pages } = await start();
+    const authorize = await signIn(pages);
+
+    const res = await callback(authorize, {
+      error: '<script>x</script>',
+      state: authorize.searchParams.get('state') ?? '',
+    });
+    const html = await res.text();
+
+    expect(res.status).toBe(400);
+    expect(html).toContain('&#60;script&#62;');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('回调参数不对（client id 还是动态注册用的、与已登记的不同）：不换令牌，页面写明原因', async () => {
+    const cases: Array<[unknown, string, string]> = [
+      [undefined, 'dynamic_agent_client', '缺少授权码或签发的 client id'],
+      [{ ...signedIn(), session: undefined }, 'oaiapp_other', '与已登记的不同'],
+    ];
+    for (const [credentials, clientId, reason] of cases) {
+      const { pages, sent } = await start({ credentials });
+      const authorize = await signIn(pages);
+
+      await callback(authorize, {
+        code: 'code-1',
+        state: authorize.searchParams.get('state') ?? '',
+        client_id: clientId,
+      });
+
+      expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(false);
+      expect(String((await statusOf(pages)).上次登录)).toContain(reason);
+    }
+  });
+
+  it('再点登录时清掉上一次没成的原因', async () => {
+    const { pages } = await start();
+    const authorize = await signIn(pages);
+    await callback(authorize, { error: 'access_denied', state: authorize.searchParams.get('state') ?? '' });
+    expect((await statusOf(pages)).上次登录).toBeDefined();
+
+    await signIn(pages);
+
+    expect((await statusOf(pages)).上次登录).toBeUndefined();
+  });
+
+  it('state 对不上的回调不认：回 400，不换令牌，还在等', async () => {
+    const { pages, sent } = await start();
+    const authorize = await signIn(pages);
+
+    const res = await callback(authorize, { code: 'code-1', state: 'forged', client_id: 'oaiapp_new' });
+
+    expect(res.status).toBe(400);
+    expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(false);
+    expect((await statusOf(pages)).状态).toBe('等你在浏览器里登录');
+  });
+
+  it('在 OpenAI 那边拒绝授权：不换令牌，回调口关掉，页面写上次登录没成', async () => {
+    const { pages, sent } = await start();
+    const authorize = await signIn(pages);
+    const q = Object.fromEntries(authorize.searchParams);
+
+    await callback(authorize, { error: 'access_denied', state: q.state });
+
+    expect(sent.some(s => s.form?.grant_type === 'authorization_code')).toBe(false);
+    expect(await isListening(Number(new URL(q.redirect_uri).port))).toBe(false);
+    const status = await statusOf(pages);
+    expect(status.状态).toBe('还没登录');
+    expect(String(status.上次登录)).toContain('access_denied');
+  });
+
+  it('id_token 的 nonce、aud 对不上或缺 sub，或没授予订阅额度权限：不存凭据，不登记模型', async () => {
+    const cases: Array<(nonce: string) => Record<string, unknown>> = [
+      () => tokenBody({ id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce: 'other' }) }),
+      nonce => tokenBody({ id_token: idToken({ aud: 'oaiapp_other', sub: 'user-1', nonce }) }),
+      nonce => tokenBody({ id_token: idToken({ aud: 'oaiapp_new', nonce }) }),
+      nonce =>
+        tokenBody({
+          id_token: idToken({ aud: 'oaiapp_new', sub: 'user-1', nonce }),
+          scope: 'openid profile email offline_access',
+        }),
+    ];
+    for (const reply of cases) {
+      const { pages, state, stored, handles } = await start();
+      const q = Object.fromEntries((await signIn(pages)).searchParams);
+      state.token = () => Response.json(reply(q.nonce));
+
+      await callback(new URL(`${AUTH}/authorize?${new URLSearchParams(q)}`), {
+        code: 'code-1',
+        state: q.state,
+        client_id: 'oaiapp_new',
+      });
+
+      expect(stored()?.session).toBeUndefined();
+      expect(handles()).toEqual([]);
+    }
+  });
+
+  it('再次登录沿用已登记的 client id 与这台机器的标识，不带应用名，带上次的邮箱', async () => {
+    const { pages } = await start({ credentials: { ...signedIn(), session: undefined } });
+
+    const q = Object.fromEntries((await signIn(pages)).searchParams);
+
+    expect(q).toMatchObject({
+      client_id: 'oaiapp_saved',
+      ext_agent_host_id: 'urn:uuid:00000000-0000-4000-8000-000000000001',
+      login_hint: 'owner@example.com',
+    });
+    expect(q.agent_name_hint).toBeUndefined();
+  });
+
+  it('再点一次登录：上一个回调口关掉，换新的', async () => {
+    const { pages } = await start();
+    const firstPort = Number(new URL((await signIn(pages)).searchParams.get('redirect_uri') ?? '').port);
+
+    await signIn(pages);
+
+    expect(await isListening(firstPort)).toBe(false);
+  });
+
+  it('连点两次登录：只留后一次的回调口，这台机器的标识只定一个', async () => {
+    const { pages, stored } = await start();
+    const servers = watchServers();
+
+    await Promise.all([pages.act(PAGE, 'openaiSignIn'), pages.act(PAGE, 'openaiSignIn')]);
+
+    const markdown = String(await pages.data<string>(PAGE, 'openaiSignInLink'));
+    const link = new URL(/\((https:[^)]+)\)/.exec(markdown)?.[1] ?? '');
+    const open = servers.filter(server => server.listening);
+    expect(servers).toHaveLength(2);
+    expect(open).toHaveLength(1);
+    expect(String((open[0].address() as { port: number }).port)).toBe(
+      new URL(link.searchParams.get('redirect_uri') ?? '').port,
+    );
+    expect(link.searchParams.get('ext_agent_host_id')).toBe(stored().hostId);
+  });
+
+  it('点了登录、回调口还没开好时插件停用：回调口不留', async () => {
+    let release = () => {};
+    const { app, pages, writes } = await start({ holdWrites: new Promise<void>(r => (release = r)) });
+    const servers = watchServers();
+    const act = outcome(pages.act(PAGE, 'openaiSignIn'));
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+
+    await app.plugins.disable(account.name);
+    release();
+    await act;
+
+    expect(servers.filter(server => server.listening)).toEqual([]);
+  });
+
+  it('回调口报错（如接连接时文件句柄用尽）：记 warn，进程不崩，照样等着登录', async () => {
+    const { pages, logs } = await start();
+    const servers = watchServers();
+    await signIn(pages);
+
+    servers[0].emit('error', Object.assign(new Error('accept EMFILE'), { code: 'EMFILE' }));
+
+    expect(logs.some(entry => entry.level === 'warn' && entry.message.includes('回调口'))).toBe(true);
+    expect((await statusOf(pages)).状态).toBe('等你在浏览器里登录');
+  });
+
+  it('十分钟没登录完：回调口关掉，页面回到还没登录', async () => {
+    const { pages } = await start();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    const port = Number(new URL((await signIn(pages)).searchParams.get('redirect_uri') ?? '').port);
+
+    const before = pages.invalidations.length;
+
+    vi.advanceTimersByTime(10 * 60_000);
+
+    await vi.waitFor(async () => expect(await isListening(port)).toBe(false));
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+    await vi.waitFor(() => expect(pages.invalidations.length).toBeGreaterThan(before));
+  });
+
+  it('插件停下时等着的回调口一起关掉', async () => {
+    const { app, pages } = await start();
+    const port = Number(new URL((await signIn(pages)).searchParams.get('redirect_uri') ?? '').port);
+
+    await app.stop();
+
+    expect(await isListening(port)).toBe(false);
+  });
+
+  it('退出登录：吊销长期令牌，模型撤下，凭据只留登记信息', async () => {
+    const { pages, sent, handles, stored } = await start({ credentials: signedIn() });
+
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+
+    expect(reply.status).toBe(200);
+    expect(plain(replyOf(reply))).toBe('已退出登录');
+    const revoke = sent.find(s => s.url === 'https://auth.openai.com/oauth/revoke');
+    expect(revoke?.form).toEqual({ token: 'rt-1', token_type_hint: 'refresh_token', client_id: 'oaiapp_saved' });
+    expect(handles()).toEqual([]);
+    expect(stored().session).toBeUndefined();
+    expect(stored().clientId).toBe('oaiapp_saved');
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('退出登录时吊销没成：本地照样清掉，回执写明远端没确认、可以去 ChatGPT 设置里断开', async () => {
+    const { pages, state, stored } = await start({ credentials: signedIn() });
+    state.revoke = () => new Response('down', { status: 503 });
+
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+
+    expect(stored().session).toBeUndefined();
+    expect(String(plain(replyOf(reply)))).toContain('ChatGPT');
+  });
+
+  it('吊销地址不在登录服务上：不把长期令牌发过去，本地照样退出，回执写明远端没确认', async () => {
+    const { pages, state, sent, stored } = await start({ credentials: signedIn() });
+    state.openid = () => Response.json({ revocation_endpoint: 'https://revoke.example/revoke' });
+
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+
+    expect(sent.some(s => s.url.startsWith('https://revoke.example'))).toBe(false);
+    expect(stored().session).toBeUndefined();
+    expect(String(plain(replyOf(reply)))).toContain('ChatGPT');
+  });
+
+  it('取不到登录服务的 OpenID 配置：本地照样退出，告警写明状态码', async () => {
+    const { pages, state, logs, stored } = await start({ credentials: signedIn() });
+    state.openid = () => new Response('down', { status: 503 });
+
+    await pages.act(PAGE, 'openaiSignOut');
+
+    expect(stored().session).toBeUndefined();
+    expect(logs.some(log => log.level === 'warn' && log.message.includes('OpenID 配置 503'))).toBe(true);
+  });
+
+  it('登录失效后退出登录：页面回到还没登录', async () => {
+    const expired = { ...signedIn(), session: { ...signedIn().session, expiresAt: Date.now() - 60_000 } };
+    const { pages } = await start({
+      credentials: expired,
+      answers: state => {
+        state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+      },
+    });
+    expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
+
+    await pages.act(PAGE, 'openaiSignOut');
+
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+});

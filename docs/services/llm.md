@@ -91,6 +91,7 @@ interface ChatModelRequest {
 - `@aalis/plugin-llm-deepseek`（`packages/plugin-llm-deepseek/src/index.ts`）——DeepSeek，含思考档位（翻成 thinking.type 与 reasoning_effort）/ 剥离漏进正文的 DSML 标记。
 - `@aalis/plugin-llm-ollama`（`packages/plugin-llm-ollama/src/index.ts`）——本地 Ollama，`/api/show` 真实能力探测 + 音频改路 OpenAI 兼容端点。
 - `@aalis/plugin-llm-anthropic`（`packages/plugin-llm-anthropic/src/index.ts`）——Anthropic Messages API，经官方 SDK、SDK 的 fetch 换成网络服务的 `fetchFixed`；能力与上限取 Models API 的报告，思考块经 `replay` 在工具循环里带回。
+- `@aalis/plugin-llm-openai-account`（`packages/plugin-llm-openai-account/src/index.ts`）——用 OpenAI 账号登录、花 ChatGPT 订阅额度，Responses API；模型、能力与推理档位取账号的模型列表，推理条目经 `replay` 在工具循环里带回。
 
 **典型消费方**：
 - `@aalis/plugin-agent`（`packages/plugin-agent/src/index.ts`，解析并消费 `chatStream`、用 `maxOutputTokens` 算 token 预算）——核心对话循环。

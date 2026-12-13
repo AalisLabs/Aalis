@@ -1,0 +1,77 @@
+# plugin-llm-openai-account — OpenAI 账号
+
+**包名**: `@aalis/plugin-llm-openai-account`  
+**源码**: `packages/plugin-llm-openai-account/src/index.ts`（插件定义、模型列表与「OpenAI 账号」页）；登录与令牌在 `account.ts`，请求与流式解析在 `responses.ts`
+
+## 概述
+
+用 OpenAI 账号登录（Sign in with ChatGPT）、花 ChatGPT 订阅额度的 LLM 提供者：登录后按账号的模型列表为每个模型实现一个 `LLMModel`（`@aalis/api-llm`）并注册为 `llm` 服务条目，支持流式输出、工具调用、推理档位与图片输入；推理条目经 `replay` 在工具循环里原样带回。不用 API 密钥，登录在 WebUI 插件详情的「OpenAI 账号」页上做。
+
+一份订阅只供订阅者本人使用，不能拿来服务别人。部署在群聊或多人场合时，这个账号的模型只该给 owner 自己用：在会话设置里只把 owner 私聊的「模型」设成本插件的模型，全局与别的会话不选它（见 [plugin-session-settings](./plugin-session-settings.md)）。
+
+## 插件声明
+
+```ts
+definePlugin({
+  name: '@aalis/plugin-llm-openai-account',
+  displayName: t('displayName'),
+  subsystem: 'llm',
+  configSchema,
+  uses: {
+    config, logger, lifecycle, provide, events, network, storage,
+    webui: optional(webuiServer), i18n: optional(i18n), paths: optional(hostPaths),
+  },
+  apply,
+})
+```
+
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：登录服务、令牌端点与模型请求用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`，登录回调口用 `serve` 开在 `127.0.0.1`。每个模型 `provide.use(llm, metered(retrying(handle, events.use), events.use), { entryId: \`${lifecycle.use.id}/${modelId}\`, label: \`OpenAI (ChatGPT) / ${modelId}\` })`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、429、5xx 与服务端报的一时不可用报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。凭据存在插件私有目录（`storage.own`）的 `credentials.json`，按密钥写（见 [api-storage](../api/api-storage.md)）。WebUI 不在时没有「OpenAI 账号」页，已登录的照常提供模型，没登录的登录不了。i18n 不在时回调页用原文，宿主路径服务不在时登录报给 OpenAI 的应用名用缺省的显示名。
+
+## 配置
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `timeout` | number | `120` | 超时（秒）：多久收不到新的生成内容算超时，持续输出不算；`chat` 也按这个计。0 为不限 |
+
+模型、档位与能力都取自账号的模型列表，没有可配的项。
+
+## 登录
+
+- **在哪登录**: WebUI 插件详情里本插件的「OpenAI 账号」页。页上显示状态（已登录、还没登录、等你在浏览器里登录、登录失效了）、账号邮箱、登记着的模型、令牌有效到几时，上一次登录没成时显示原因
+- **登录的步骤**: 点「登录」，插件在 `127.0.0.1` 的空闲端口上开回调口，页上出现「Continue with ChatGPT」链接。在运行 Aalis 的这台机器的浏览器里打开它、在 OpenAI 那边登录并授权，浏览器跳回 `http://127.0.0.1:<端口>/auth/callback`，插件换来令牌、存好凭据、登记模型、刷新「OpenAI 账号」页，回调页显示登录好了或没成的原因。回调地址是本机回环，别的机器上的浏览器跳不回来，所以链接要在这台机器上打开。授权码换令牌用 PKCE（S256）。回调口只认 `GET /auth/callback`（别的回 404），只认这次的 `state`，同一个授权结果只处理一次，之后再来的回 400「已经用过或过期了」
+- **时限与重来**: 点「登录」后 10 分钟没完成就关掉回调口、状态回到原样；再点「登录」先关掉上一次没完成的，连点几次的依次处理，只留最后一次的回调口
+- **核对**: 令牌端点交回的 `id_token` 核 `nonce`、`aud`（要含签发给本机的 client id）与 `sub`，不验签（是用授权码直接向令牌端点换来的）；授予的范围里没有 `chatgpt.tokens.use.direct` 的不算登录成功（这个账号或工作区不能用订阅额度）
+- **本机的登记**: 第一次点「登录」时生成这台机器的标识（`urn:uuid:` 打头）并存下，之后一直沿用。第一次登录做动态注册，带宿主应用的显示名作应用名，回调带回签发给本机的 client id；之后的登录沿用这个 client id，并带上次的邮箱作登录提示
+- **退出登录**: 「退出登录」要确认。插件到登录服务的 OpenID 配置里取吊销地址、吊销长期令牌，不管吊销成没成都清掉本地的令牌并撤下模型，本机的登记（标识、client id、邮箱）留着。远端没确认吊销时回执写明，可以到 ChatGPT 的设置里断开这个应用
+
+## 网络与地区
+
+OpenAI 不对中国大陆、香港与澳门提供服务。在这些地区部署时，要在 [plugin-network](./plugin-network.md) 的 `instanceEgress` 里把本插件的实例指到 OpenAI 支持的地区的代理出口；模型请求回 403 时报错里写明这一条。登录在浏览器里做，浏览器走的是它自己的网络，同样要能连上 `auth.openai.com`。
+
+## 特性
+
+- **模型列表**: 已登录时启动时取一次 `GET /v1/models`（30 秒为限），登录状态变了（登录、退出、登录失效）之后重取，按差异增删条目；模型句柄的 `refresh()` 也重取。只登记 `visibility` 为 `list` 的模型，`context_window` 作上下文长度，不是正整数的记一条 warn、不登记。能力总有 `chat`、`tool_calling`、`streaming`；`input_modalities` 含 `image` 时加 `vision`；`supported_reasoning_levels` 里有表示深浅的档（`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）时加 `thinking`，档位按列表的顺序，别的档不收。默认档取模型报的 `default_reasoning_level`（不在档位里时取第一个），后台调用档取第一个（档位名与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）。启动时取不到列表的记一条 warn、先不登记，插件照常运行
+- **令牌**: access token 离到期不到 5 分钟就先续期，换来的令牌先存进凭据文件再拿去用。点登录、回调换令牌、续期与退出登录排成一队依次做，各自在轮到时读凭据：几个请求同时碰上快到期只续期一次（长期令牌每次续期都换新的，两个续期同时用同一个会被判重用），续期途中退出登录的等续期落定再吊销换来的新令牌，续期途中登录完成的不被续期盖掉。续期报 `invalid_grant` 或 `refresh_token_reused` 时长期令牌用不了了（别的 4xx 只报错，凭据与登录都不动）：清掉本地的令牌，状态写成登录失效，请求报登录失效、要去「OpenAI 账号」页重新登录，模型条目随后撤下（启动时碰上的插件照常起来、不登记模型）。续期应答没给新的长期令牌或范围时沿用原来的，没给有效期的报错、凭据不动。连不上登录服务与 5xx 报成 `TransientError`
+- **流的读法**: 应答按 SSE 读，换行认 LF 与 CRLF；流在一段事件中间结束的，这段不算，没收到结局（`response.completed` 或 `response.incomplete`）就报「OpenAI 的回复没收完连接就断了」（可以重发）；认不出的一段报错、不重发。调用方中途不读了时放掉应答的连接
+- **请求**: 一律流式，`POST /v1/responses`，带 `store: false` 与 `include: ["reasoning.encrypted_content"]`（不在服务端存，推理条目靠加密内容带回下一轮）；`chat` 经同一条流式请求收齐了交回。能推理的模型写 `reasoning.effort`。不发 `temperature`、`top_p` 与输出上限，订阅额度下不收
+- **消息的写法**: 开头连续的 system 消息并成顶层 `instructions`；之后的 system 消息写成 `developer` 条目（不收 system 角色的条目）。tool 消息写成 `function_call_output`；工具写成顶层函数工具，没写 `strict` 的写 `false`（服务端缺省按严格校验参数形状）。空白的正文不写
+- **推理与带回**: 推理的摘要不返回，没有 `reasoningContent` 与 `reasoningDelta`。`done` 那一段带 `replay`（`format` 为 `openai-responses`，`data` 是这次回复按顺序的输出条目：带加密内容的推理、回答与函数调用）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的条目，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带推理。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）
+- **工具调用的进度**: 函数调用开始与每段参数各交一个 `toolCallProgress`
+- **用量**: `promptTokens` 取 `input_tokens`，`cachedPromptTokens` 与 `cacheWritePromptTokens` 取其中读缓存与写缓存的部分，`reasoningTokens` 取输出里推理的部分
+- **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是正文、函数调用的开始和参数；超时报「OpenAI 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」
+- **结束原因**:
+
+  | 结局 | `finishReason` |
+  |---|---|
+  | `response.completed`，输出里有函数调用 | `tool_calls` |
+  | `response.completed`，没有函数调用 | `stop` |
+  | `response.incomplete`，原因 `max_output_tokens` | `length` |
+  | `response.incomplete`，原因 `content_filter` | `content_filter` |
+  | `response.incomplete`，别的原因 | `other` |
+
+- **错误信息**: 对话请求失败时的错误信息会经 agent 发回会话：订阅用量到上限时写明去 ChatGPT 设置的用量页看、额度恢复后再用，不重发；账号或工作区不能用订阅额度、没登录、登录失效各一句；401 让去「OpenAI 账号」页重新登录；403 写明可能是出口不在支持的地区、要在 `instanceEgress` 里指到代理出口；429、5xx 与别的非 2xx 写状态码。都附上游说明（折成一行后截断到 500 个字符），取不到说明时写「详情见日志」。回复途中流里报错时写「OpenAI 回复途中报错 (\<错误码>)」与上游说明。超时、连不上、回复没收完连接就断了、插件已停用或重载各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求随之停下。原始错误只记 warn 日志
+- **图片输入**: 带图的 user 消息在文字之后写 `input_image`，只收 jpeg、png、gif、webp 的 data URL，别的丢掉这张并记一条 warn。网址形式的图先经网络服务的 `fetchUntrusted` 在本机取回、内联成 data URL 再发（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），取不到的丢掉这张并记一条 warn；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。工具结果里的图由 `prepareLLMMessages` 挪到这段工具应答之后的 user 消息上
+
+## 配置校验
+
+`timeout` 按 schema 解析，类型不对时回落默认值并告警。凭据文件认不出（不是对象、缺本机标识）时记一条 warn、按没登录过处理，令牌字段不全的不算登录着；凭据文件读不出（存储报错，不是文件不存在）时实例进入错误态，不当成没登录过，免得下次登录覆盖原来的凭据。

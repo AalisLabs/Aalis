@@ -233,6 +233,10 @@ type Collected = ReturnType<typeof collectKeys>;
 const UNSEEN_TOOL_NAMES = new Map([
   ['packages/plugin-custom-tools/src/index.ts', '用户工具的名字写在 tool.yaml 里，读到才知道'],
   ['packages/plugin-llm-ollama/src/index.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],
+  [
+    'packages/plugin-llm-openai-account/src/responses.ts',
+    '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的',
+  ],
   ['packages/plugin-mcp-client/src/index.ts', '名字由远端 MCP 服务器给出（mcp_<服务器>_<工具>），连上之后才知道'],
   ['packages/util-openai-compat/src/client.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],
 ]);
