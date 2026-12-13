@@ -189,6 +189,8 @@ function pagesSite(
     const { subdomain, production_branch } =
       (await call<Record<string, unknown> | null>('读项目', project, cfg.apiToken, signal)) ?? {};
     if (!filled(subdomain) || !filled(production_branch)) throw new Error('Cloudflare 项目信息认不出');
+    /** 作品的网址：与作品同名的分支的别名。认别名与交出网址都用它 */
+    const workUrl = (name: string) => `https://${name}.${subdomain}`;
     const all = await deployments(signal);
     const byName = new Map<string, Deployment[]>();
     const unsafe = new Set<string>();
@@ -196,12 +198,11 @@ function pagesSite(
       const name = d.deployment_trigger?.metadata?.branch;
       for (const alias of d.aliases ?? []) {
         const match = /^https:\/\/([a-z0-9-]+)\./.exec(alias);
-        if (match && alias === `https://${match[1]}.${subdomain}` && match[1] !== name) unsafe.add(match[1]);
+        if (match && alias === workUrl(match[1]) && match[1] !== name) unsafe.add(match[1]);
       }
       if (!name || !WORK_NAME.test(name) || name === production_branch || d.environment !== 'preview') continue;
-      const expected = `https://${name}.${subdomain}`;
       // 自定义域名或其他分支的别名也指向该部署，不能替它们删除。
-      if ((d.aliases ?? []).some(alias => alias !== expected)) {
+      if ((d.aliases ?? []).some(alias => alias !== workUrl(name))) {
         unsafe.add(name);
         continue;
       }
@@ -212,7 +213,7 @@ function pagesSite(
     // 被别的别名占着的名字整个不归到作品：作品表不列它，写操作见它在 unsafe 里就拒绝
     for (const name of unsafe) byName.delete(name);
     for (const group of byName.values()) group.sort((a, b) => (b.created_on ?? '').localeCompare(a.created_on ?? ''));
-    return { byName, unsafe, subdomain, production_branch };
+    return { byName, unsafe, workUrl, production_branch };
   }
 
   /**
@@ -221,11 +222,11 @@ function pagesSite(
    */
   async function usable(name: string, signal: AbortSignal) {
     if (!WORK_NAME.test(name)) throw new Error('作品名不合法');
-    const { byName, unsafe, subdomain, production_branch } = await state(signal);
+    const { byName, unsafe, workUrl, production_branch } = await state(signal);
     if (name === production_branch) throw new Error(`作品名 ${name} 与 Pages 项目的生产分支同名，换一个名字`);
     if (unsafe.has(name)) throw new Error('作品分支存在其他别名，不能操作');
     const group = byName.get(name) ?? [];
-    return { group, latest: group.find(successful), url: `https://${name}.${subdomain}` };
+    return { group, latest: group.find(successful), url: workUrl(name) };
   }
 
   /** 动手前读到的那样此刻没变：在线的还是那次、没有进行中的部署、没被别的别名占着；变了就停下。交回此刻这件作品的部署 */
@@ -331,14 +332,14 @@ function pagesSite(
     management: {
       identity: `cloudflare-pages:${apiIdentity.origin}${apiIdentity.pathname}:${cfg.accountId}:${cfg.projectName}`,
       async list(signal) {
-        const { byName, subdomain } = await state(signalOf(signal));
+        const { byName, workUrl } = await state(signalOf(signal));
         const works: PublishedWork[] = [];
         for (const [name, group] of byName) {
           const latest = group.find(successful);
           if (latest)
             works.push({
               name,
-              url: `https://${name}.${subdomain}`,
+              url: workUrl(name),
               version: latest.id,
               updatedAt: latest.modified_on,
             });
@@ -359,7 +360,7 @@ function pagesSite(
             older = await unchanged(name, latest, '上传', op);
           });
           // 新部署成功之后删掉更早的：旧部署各有自己的网址，不删旧内容照样能打开。删不完不算发布失败，下次更新或下线接着删
-          if (live && older.length > 0) {
+          if (live) {
             await remove(older, op).catch(err =>
               log.warn(`作品 ${name} 已更新，更早的部署没删完，下次更新或下线时接着删:`, err),
             );
