@@ -9,7 +9,7 @@ import { DefaultLogger, formatLogLine, type LogEntry, LogHub } from '../../packa
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// 读日志的宿主服务：订阅先补发最近几条（历史在文件日志里），再接实时，按 seq 递增、不重不漏；订阅归本次激活，
+// 读日志的宿主服务：订阅先补发订阅之前的最近几条（历史在文件日志里），再接实时，按 seq 递增、不重不漏；订阅归本次激活，
 // 关闭后不再收到。文件日志是异步落盘的：读历史之前先等它写完，读的时候又可能已经写进了订阅之后才来的几条
 // ════════════════════════════════════════════════════════════
 
@@ -59,9 +59,10 @@ function reader(log: DefaultLogger, seen: number[]) {
 
 describe('host-logs：先补发最近的，再接实时', () => {
   it.each([
-    ['读历史时已写进文件的、订阅之后来的不重发', false, [4, 5, 6, 7]],
-    ['只写到订阅那一刻的、之后来的照样送到', true, [2, 3, 4, 5, 6, 7]],
-  ])('%s；关闭后不再收到', async (_label, snapshot, expected) => {
+    ['读历史时文件里已写进订阅之后来的', false],
+    ['文件只写到订阅那一刻', true],
+  ])('%s：补发订阅之前的最近 3 条，之后来的各送一次；关闭后不再收到', async (_label, snapshot) => {
+    const expected = [2, 3, 4, 5, 6, 7];
     const { app, log, release } = world(snapshot);
     for (let i = 0; i < 5; i++) log.info(`启动期 ${i}`);
     const seen: number[] = [];
@@ -75,5 +76,87 @@ describe('host-logs：先补发最近的，再接实时', () => {
     await app.plugins.unload('zz-log-reader');
     log.info('关闭之后');
     expect(seen).toEqual(expected);
+  });
+});
+
+describe('host-logs：补发途中到的实时记录', () => {
+  /** 中枢、读它的宿主服务，与一份随到随写的文件日志：每条到了当场写进文件，读历史时订阅之后来的也已在文件里 */
+  function direct() {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-host-logs-'));
+    dirs.push(dir);
+    const path = join(dir, 'latest.log');
+    const hub = new LogHub();
+    hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
+    const log = new DefaultLogger('aalis:zz-probe', 'debug', hub);
+    return { path, log, logs: createHostLogs(hub, { path, flush: async () => {} }, log) };
+  }
+
+  it('比要补发的条数多：历史仍是订阅之前的，之后来的一条不少', async () => {
+    const { log, logs } = direct();
+    log.info('历史');
+    const seen: number[] = [];
+    logs.subscribe(entry => void seen.push(entry.seq), { history: 1 });
+    log.info('实时一');
+    log.info('实时二');
+    await vi.waitFor(() => expect(seen).toContain(2));
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
+  it('订阅者在回调里同步记的排在后面照样送到，不挤掉还没送的历史与排着的记录；送完才直通', async () => {
+    const { log, logs } = direct();
+    log.info('历史一');
+    log.info('历史二');
+    const seen: number[] = [];
+    logs.subscribe(
+      entry => {
+        seen.push(entry.seq);
+        if (entry.seq === 0) log.info('收到第一条历史时记的');
+        if (entry.seq === 2) log.info('收到排着的那条时记的');
+      },
+      { history: 2 },
+    );
+    log.info('订阅之后、历史送到之前');
+    await vi.waitFor(() => expect(seen).toContain(4));
+    expect(seen).toEqual([0, 1, 2, 3, 4]);
+    log.info('直通');
+    expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it('盘上历史里有一条序号异常大的，不挡之后的实时记录', async () => {
+    const { path, log, logs } = direct();
+    appendFileSync(
+      path,
+      formatLogLine({
+        seq: 900_000,
+        timestamp: '2026-01-01T00:00:00.000Z',
+        level: 'info',
+        scope: 'x',
+        message: '外来',
+      }),
+    );
+    const seen: string[] = [];
+    logs.subscribe(entry => void seen.push(entry.message), { history: 1 });
+    await vi.waitFor(() => expect(seen).toEqual(['外来']));
+    log.info('实时');
+    expect(seen).toEqual(['外来', '实时']);
+  });
+
+  it('补发途中退订的，余下的历史与排着的记录都不再送', async () => {
+    const { log, logs } = direct();
+    log.info('历史一');
+    log.info('历史二');
+    const seen: number[] = [];
+    const off = logs.subscribe(
+      entry => {
+        seen.push(entry.seq);
+        off();
+      },
+      { history: 2 },
+    );
+    log.info('排着的');
+    await vi.waitFor(() => expect(seen).toEqual([0]));
+    log.info('退订之后');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(seen).toEqual([0]);
   });
 });

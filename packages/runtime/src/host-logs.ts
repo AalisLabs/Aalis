@@ -56,7 +56,8 @@ async function readTail(path: string, limit: number, accept: (entry: LogEntry) =
 
 /**
  * host-logs 服务的实现：历史读文件日志（先等它把已记下的写完），实时接中枢。`file` 不给时没有历史。
- * 订阅带历史时先暂存实时的，历史送完再接着送比它新的，之后直通；补发途中 listener 抛错只丢掉那一条，与中枢同一规则
+ * 订阅带历史时补发订阅之前的最近几条，这期间到的实时记录排着，补发完按序送（订阅者在回调里同步记的也排在后面），
+ * 都送完才直通；补发途中 listener 抛错只丢掉那一条，与中枢同一规则
  */
 export function createHostLogs(
   hub: LogHub,
@@ -78,27 +79,30 @@ export function createHostLogs(
     subscribe(listener, options = {}) {
       const history = options.history ?? 0;
       if (history <= 0) return hub.onEntry(listener);
-      let last = Number.NEGATIVE_INFINITY;
-      let queued: LogEntry[] | undefined = [];
+      const queued: LogEntry[] = [];
+      let live = false;
       let closed = false;
       const deliver = (entry: LogEntry) => {
-        if (closed || entry.seq <= last) return;
-        last = entry.seq;
+        if (closed) return;
         // 订阅者就是日志的去处，它的错误（含返回被拒的 Promise）无处可报
         try {
           Promise.resolve(listener(entry) as unknown).catch(() => {});
         } catch {}
       };
-      const off = hub.onEntry(entry => (queued ? queued.push(entry) : deliver(entry)));
-      void recent(history)
+      const off = hub.onEntry(entry => (live ? deliver(entry) : queued.push(entry)));
+      // 历史只取排着的第一条之前的：从它起都是订阅之后到的，两边不重不漏。读文件时还没有排着的，文件里的就都在订阅之前：
+      // 条目先经中枢到这里排上，文件日志才写它
+      void recent(history, { match: entry => entry.seq < (queued[0]?.seq ?? Number.POSITIVE_INFINITY) })
         .catch(err => {
           logger.warn('日志订阅没能补发历史，只送此后的:', err);
           return [];
         })
         .then(tail => {
-          const pending = queued ?? [];
-          queued = undefined;
-          for (const entry of [...tail, ...pending]) deliver(entry);
+          for (const entry of tail) deliver(entry);
+          // 数组迭代每一步重读长度：送的途中新排上的（订阅者在回调里同步记的）也在这一轮送到，送完才直通
+          for (const entry of queued) deliver(entry);
+          live = true;
+          queued.length = 0;
         });
       return () => {
         closed = true;

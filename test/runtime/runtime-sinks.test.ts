@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseLogLine } from '@aalis/schema-log';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
@@ -93,6 +95,103 @@ describe('runtime console-sink', () => {
   });
 });
 
+describe('runtime console-sink 的染色', () => {
+  const repoRoot = resolve(import.meta.dirname, '..', '..');
+  const source = (path: string) => JSON.stringify(pathToFileURL(join(repoRoot, path)).href);
+
+  interface Setup {
+    /** chalk 载入时看到的两条流（stdout、stderr）是不是终端 */
+    ttys: readonly boolean[];
+    /** 装 sink 时两条流的 isTTY，缺省同 ttys */
+    streams?: readonly boolean[];
+    /** 子进程启动时的环境 */
+    atLoad?: Record<string, string>;
+    /** 载入之后、装 sink 之前才设的环境 */
+    atInstall?: Record<string, string>;
+  }
+
+  /**
+   * 在子进程里摆好两条流是不是终端，装上写 stdout 与写 stderr 的两个 sink、各级别记一条，交回两条流的输出。chalk 载入时就按终端与
+   * 环境变量定下色深，进程内改不了，所以分开摆：载入前摆 chalk 看到的，装 sink 前摆本模块看到的
+   */
+  function sinkOutputs({ ttys, streams = ttys, atLoad = {}, atInstall = {} }: Setup) {
+    const script = `
+      import tty from 'node:tty';
+      const ttys = ${JSON.stringify(ttys)};
+      tty.isatty = fd => ttys[fd - 1] === true;
+      const { installConsoleSink } = await import(${source('packages/runtime/src/console-sink.ts')});
+      const { logHub } = await import(${source('packages/runtime/src/log-hub.ts')});
+      const { DefaultLogger } = await import(${source('packages/schema-log/src/index.ts')});
+      const streams = ${JSON.stringify(streams)};
+      Object.defineProperty(process.stdout, 'isTTY', { value: streams[0] });
+      Object.defineProperty(process.stderr, 'isTTY', { value: streams[1] });
+      Object.assign(process.env, ${JSON.stringify(atInstall)});
+      installConsoleSink({ target: 'stdout' });
+      installConsoleSink({ target: 'stderr' });
+      const log = new DefaultLogger('t', 'debug', logHub);
+      for (const level of ['debug', 'info', 'warn', 'error']) log[level](level);`;
+    return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+      timeout: 20_000,
+      // 不继承外面的环境：FORCE_COLOR、NO_COLOR、CI 与 TERM 都会左右 chalk 的判断
+      env: {
+        PATH: process.env.PATH,
+        TERM: 'xterm-256color',
+        TSX_TSCONFIG_PATH: join(repoRoot, 'tsconfig.test.json'),
+        ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+        ...atLoad,
+      },
+    });
+  }
+
+  // 时间每次不同，比对前换成占位；时间、级别与作用域三段的颜色：时间灰，级别按级别，作用域品红
+  const shown = (output: string) => output.replace(/\d\d:\d\d:\d\d\.\d{3}/g, 'HH:MM:SS.mmm');
+  const paint = (code: number, s: string) => `\x1b[${code}m${s}\x1b[39m`;
+  const levels = [
+    ['DEBUG', 90, 'debug'],
+    ['INFO ', 36, 'info'],
+    ['WARN ', 33, 'warn'],
+    ['ERROR', 31, 'error'],
+  ] as const;
+  const PLAIN = levels.map(([label, , message]) => `HH:MM:SS.mmm ${label} t ${message}\n`).join('');
+  const COLORED = levels
+    .map(
+      ([label, code, message]) => `${paint(90, 'HH:MM:SS.mmm')} ${paint(code, label)} ${paint(35, 't')} ${message}\n`,
+    )
+    .join('');
+
+  it.each<{ label: string; setup: Setup; colored: readonly boolean[] }>([
+    { label: '只有 stdout 是终端', setup: { ttys: [true, false] }, colored: [true, false] },
+    { label: '只有 stderr 是终端', setup: { ttys: [false, true] }, colored: [false, true] },
+    {
+      label: '都不是终端、FORCE_COLOR=1',
+      setup: { ttys: [false, false], atLoad: { FORCE_COLOR: '1' } },
+      colored: [true, true],
+    },
+    {
+      label: '都是终端、装 sink 时 FORCE_COLOR=0',
+      setup: { ttys: [true, true], atInstall: { FORCE_COLOR: '0' } },
+      colored: [false, false],
+    },
+    {
+      label: '都是终端、装 sink 时 FORCE_COLOR=false',
+      setup: { ttys: [true, true], atInstall: { FORCE_COLOR: 'false' } },
+      colored: [false, false],
+    },
+    {
+      label: '装 sink 时 stdout 的 isTTY 不是真',
+      setup: { ttys: [true, true], streams: [false, true] },
+      colored: [false, true],
+    },
+  ])('按实际写的那条流决定染不染色：$label', ({ setup, colored: [stdoutColored, stderrColored] }) => {
+    const r = sinkOutputs(setup);
+    expect(r.status, r.stderr).toBe(0);
+    expect(shown(r.stdout)).toBe(stdoutColored ? COLORED : PLAIN);
+    expect(shown(r.stderr)).toBe(stderrColored ? COLORED : PLAIN);
+  });
+});
+
 describe('runtime file-logger', () => {
   let dir: string;
   let logFile: string;
@@ -109,9 +208,6 @@ describe('runtime file-logger', () => {
     try {
       new DefaultLogger('flog', 'info', logHub).warn('later-msg');
       new DefaultLogger('flog', 'info', logHub).info('another');
-      await handle.flush();
-      // 追加是异步队列，再给一个 microtask 并 flush
-      await new Promise(r => setImmediate(r));
       await handle.flush();
       const content = readFileSync(logFile, 'utf-8');
       const entries = content.split('\n').filter(Boolean).map(parseLogLine);
@@ -169,12 +265,35 @@ describe('runtime file-logger', () => {
     }
   });
 
+  it('清空文件写不成：排在清空后面的条目一条也不写', async () => {
+    let fail!: (err: Error) => void;
+    truncate.hold = new Promise<void>((_resolve, reject) => {
+      fail = reject;
+    });
+    truncate.hold.catch(() => {});
+    const started = new Promise<void>(r => {
+      truncate.started = r;
+    });
+    try {
+      const setup = setupFileLogger(logFile, 'aalis:runtime');
+      await started;
+      const log = new DefaultLogger('flog', 'info', logHub);
+      for (const message of ['one', 'two', 'three']) log.info(message);
+      fail(new Error('写不进'));
+      await expect(setup).rejects.toThrow('写不进');
+      // 排着的追加要是还会做，这时已经落盘
+      await new Promise(r => setTimeout(r, 50));
+      expect(existsSync(logFile)).toBe(false);
+    } finally {
+      truncate.hold = undefined;
+      truncate.started = undefined;
+    }
+  });
+
   it('换行被转义为字面 \\n', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog', 'info', logHub).error('line1\nline2');
-      await handle.flush();
-      await new Promise(r => setImmediate(r));
       await handle.flush();
       const content = readFileSync(logFile, 'utf-8');
       expect(content).toContain('line1\\nline2');
@@ -202,15 +321,19 @@ describe('runtime file-logger', () => {
     const file = join(dir, 'crash.log');
     await appendCrashLog('s-crash', 'plain-string', file, 'aalis:runtime');
     await appendCrashLog('o-crash', { code: 42 }, file, 'aalis:runtime');
-    const content = readFileSync(file, 'utf-8');
-    expect(content).toContain('plain-string');
-    expect(
-      content
-        .split('\n')
-        .filter(Boolean)
-        .map(parseLogLine)
-        .some(entry => entry?.message.includes('"code":42')),
-    ).toBe(true);
+    expect(readEntries(file).map(e => e.message)).toEqual(['s-crash: plain-string', 'o-crash: { code: 42 }']);
+  });
+
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  it.each([
+    ['BigInt', 42n, 'rejection: 42n'],
+    ['带 BigInt 的对象', { id: 123n }, 'rejection: { id: 123n }'],
+    ['带环的对象', cyclic, 'rejection: <ref *1> { self: [Circular *1] }'],
+  ])('appendCrashLog 遇到 JSON 写不出的值（%s）照样留下记录', async (_label, reason, message) => {
+    const file = join(dir, 'crash.log');
+    await appendCrashLog('rejection', reason, file, 'aalis:runtime');
+    expect(readEntries(file).map(e => e.message)).toEqual([message]);
   });
 
   it('文件记录包含递增 seq，可被 parseLogLine 反解', async () => {
@@ -218,8 +341,6 @@ describe('runtime file-logger', () => {
     try {
       new DefaultLogger('flog', 'info', logHub).info('alpha');
       new DefaultLogger('flog', 'info', logHub).warn('beta');
-      await handle.flush();
-      await new Promise(r => setImmediate(r));
       await handle.flush();
       const lines = readFileSync(logFile, 'utf-8').split('\n').filter(Boolean);
       const entries = lines
@@ -245,8 +366,6 @@ describe('runtime file-logger', () => {
     try {
       new DefaultLogger('flog', 'info', logHub).info('only-once');
       await second.flush();
-      await new Promise(r => setImmediate(r));
-      await second.flush();
       const hits = readFileSync(logFile, 'utf-8')
         .split('\n')
         .filter(l => l.includes('only-once'));
@@ -254,6 +373,19 @@ describe('runtime file-logger', () => {
     } finally {
       await second.dispose();
     }
+  });
+
+  it('dispose 之后记的不再写进来，兑现之后文件不再变', async () => {
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
+    const log = new DefaultLogger('flog', 'info', logHub);
+    log.info('before');
+    const closing = handle.dispose();
+    log.info('during');
+    await closing;
+    const atDispose = readFileSync(logFile, 'utf-8');
+    await handle.flush();
+    expect(readFileSync(logFile, 'utf-8')).toBe(atDispose);
+    expect(readEntries(logFile).map(e => e.message)).toEqual(['before']);
   });
 
   // 启动时的日志轮转：上一轮改名为 latest.1.log，更早的依次后移，保留 5 份
@@ -269,8 +401,6 @@ describe('runtime file-logger', () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog', 'info', logHub).info('fresh-start');
-      await handle.flush();
-      await new Promise(r => setImmediate(r));
       await handle.flush();
       expect(readdirSync(dir)).toEqual(['latest.log']);
       const entries = readEntries(logFile);
@@ -299,17 +429,30 @@ describe('runtime file-logger', () => {
     expect(readFileSync(logFile, 'utf-8')).not.toContain('run-');
   });
 
+  it('中间缺了一份（latest.4.log）：原 latest.5.log 照样挤掉，不多留一轮', async () => {
+    writeFileSync(logFile, 'run-6\n');
+    for (const n of [1, 2, 3, 5]) writeFileSync(historyFile(n), `run-${6 - n}\n`);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
+    await handle.dispose();
+    expect(readdirSync(dir).sort()).toEqual([
+      'latest.1.log',
+      'latest.2.log',
+      'latest.3.log',
+      'latest.4.log',
+      'latest.log',
+    ]);
+    for (const n of [1, 2, 3, 4]) expect(readFileSync(historyFile(n), 'utf-8')).toBe(`run-${7 - n}\n`);
+  });
+
   it('轮转失败不拦启动：告警写明原因，本轮照旧覆盖写（一个文件只装一轮），已有的历史不动', async () => {
     writeFileSync(logFile, 'prev-run\n');
     writeFileSync(historyFile(4), 'run-4\n');
-    // latest.5.log 是目录：第一步 latest.4.log → latest.5.log 即失败（EISDIR），轮转停在这里
+    // latest.5.log 是目录：第一步删掉最旧的那份即失败（EISDIR），轮转停在这里
     mkdirSync(historyFile(5));
     writeFileSync(join(historyFile(5), 'keep'), 'x');
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog', 'info', logHub).info('this-run');
-      await handle.flush();
-      await new Promise(r => setImmediate(r));
       await handle.flush();
       const content = readFileSync(logFile, 'utf-8');
       // 不接在上一轮后面写：读取方依赖 seq 随文件位置单调递增

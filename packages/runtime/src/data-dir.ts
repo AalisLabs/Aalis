@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, normalize, resolve } from 'node:path';
+import { basename, isAbsolute, join, normalize, resolve } from 'node:path';
 import { DATA_DIR_NAME, envPrefix, type HostPaths } from '@aalis/api-host-paths';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
@@ -83,7 +83,10 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
     }
     const key = m[1] as 'data' | 'profile';
     const value = m[2] ?? argv[++i];
-    if (!value) throw new HostArgsError(`--${key} is missing a value`);
+    // 分开写的取值不能是另一个参数：`--data --init` 是漏写了目录，不把 `--init` 当成目录名；以 `--` 打头的目录写成 `--data=<目录>`
+    if (!value || (m[2] === undefined && value.startsWith('--'))) {
+      throw new HostArgsError(`--${key} is missing a value`);
+    }
     out[key] = value;
   }
   return out;
@@ -115,34 +118,37 @@ export function resolveDataDir(input: ResolveDataDirInput): { dir: string; profi
   const dataEnv = `${envPrefix(name)}DATA`;
   const profileEnv = `${envPrefix(name)}PROFILE`;
   // 环境变量设成空串（`AALIS_DATA=` 用来清掉它）视同没设
-  const explicit = args.data ?? nonEmpty(env[dataEnv]);
-  const profile = args.profile ?? nonEmpty(env[profileEnv]);
+  const explicit = args.data ?? (env[dataEnv] || undefined);
+  const profile = args.profile ?? (env[profileEnv] || undefined);
   if (explicit !== undefined && profile !== undefined) {
     const dataSource = args.data !== undefined ? '--data' : dataEnv;
     const profileSource = args.profile !== undefined ? '--profile' : profileEnv;
     throw new HostArgsError(`Both ${dataSource} and ${profileSource} are set; use only one of them`);
   }
   if (explicit !== undefined) return { dir: toAbsolute(explicit, input.userHome ?? homedir(), input.cwd) };
-  if (profile === undefined) return { dir: join(normalize(appDir), DATA_DIR_NAME) };
+  if (profile === undefined) return { dir: join(appDir, DATA_DIR_NAME) };
   if (!PROFILE_PATTERN.test(profile)) {
     throw new HostArgsError(
       `Invalid profile name "${profile}": use only lowercase letters, digits and hyphens, start with a letter or digit, and keep it within 32 characters`,
     );
   }
-  return { dir: join(normalize(appDir), `${DATA_DIR_NAME}-${profile}`), profile };
-}
-
-function nonEmpty(value: string | undefined): string | undefined {
-  return value === '' ? undefined : value;
+  return { dir: join(appDir, `${DATA_DIR_NAME}-${profile}`), profile };
 }
 
 /**
  * 命令行与环境变量里的数据目录写法转成绝对路径。开头的 `~` 展开成用户主目录：`--data=~/x` 不经 shell 展开，
  * launchd、systemd 与容器的环境变量也不展开，不处理就会在 cwd 下建出一个名叫 `~` 的目录。
+ * 主目录取自 HOME，它是相对路径或空串时展开出来的仍依赖 cwd：报错，不猜。
  */
 function toAbsolute(value: string, userHome: string, cwd: string | undefined): string {
-  if (value === '~') return userHome;
-  if (/^~[\\/]/.test(value)) return join(userHome, value.slice(2));
+  if (/^~(?:[\\/]|$)/.test(value)) {
+    if (!isFullyAbsolute(userHome)) {
+      throw new HostArgsError(
+        `Cannot expand ~: the home directory "${userHome}" is not an absolute path; write the data directory as an absolute path: ${value}`,
+      );
+    }
+    return join(userHome, value.slice(2));
+  }
   if (value.startsWith('~')) {
     throw new HostArgsError(`"~user" paths are not supported; write an absolute path: ${value}`);
   }
@@ -187,11 +193,14 @@ export function isDataDirInitialized(paths: HostPaths): boolean {
  * 建数据目录：目录 0700，写默认主配置与空的密钥文件（0600），建宿主自己用的子目录。主配置只有日志级别与空的插件段。
  * 已初始化时拒绝，不覆盖任何文件。目录已存在时只接受空目录，或只有宿主自己条目的目录（上次初始化中途失败），
  * 沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
+ * 已有的同名条目类型不对时拒绝：`logs`、`run` 是文件时建目录那一步就失败，`secrets.yaml` 不是文件时不改它的权限
  */
 export function initDataDir(paths: HostPaths): void {
   if (isDataDirInitialized(paths)) throw new HostArgsError(`The data directory is already initialized: ${paths.data}`);
+  // 主配置先写进它、写完再改名成主配置。名字固定：断在改名之前留下的那份也是宿主自己的条目，下次初始化照样覆盖写
+  const staged = `${paths.config}.tmp`;
   if (existsSync(paths.data)) {
-    const foreign = readdirSync(paths.data).filter(name => !LAYOUT_ENTRIES.has(name));
+    const foreign = readdirSync(paths.data).filter(name => !LAYOUT_ENTRIES.has(name) && name !== basename(staged));
     if (foreign.length > 0) {
       const shown = foreign.slice(0, 3).join(', ') + (foreign.length > 3 ? ' and more' : '');
       throw new HostArgsError(
@@ -203,11 +212,12 @@ export function initDataDir(paths: HostPaths): void {
   chmodSync(paths.data, 0o700);
   for (const dir of [paths.logs, paths.run]) mkdirSync(dir, { recursive: true });
   // 密钥文件先建：主配置是初始化的判据，最后写，中途失败时下次仍能重新初始化
-  if (existsSync(paths.secrets)) chmodSync(paths.secrets, 0o600);
-  else writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
+  const secrets = statSync(paths.secrets, { throwIfNoEntry: false });
+  if (secrets === undefined) writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
+  else if (secrets.isFile()) chmodSync(paths.secrets, 0o600);
+  else throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
+  // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整
   const { logLevel } = defaultsFrom(CORE_CONFIG_SCHEMA);
-  writeFileSync(paths.config, stringifyYaml({ logLevel, plugins: {} }), {
-    mode: 0o600,
-    flag: 'wx',
-  });
+  writeFileSync(staged, stringifyYaml({ logLevel, plugins: {} }), { mode: 0o600 });
+  renameSync(staged, paths.config);
 }

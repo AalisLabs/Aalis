@@ -11,8 +11,26 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+
+// 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    writeFileSync(...args: Parameters<typeof fs.writeFileSync>) {
+      const [file, data, options] = args;
+      if (disk.full && typeof data === 'string' && data !== '') {
+        fs.writeFileSync(file, data.slice(0, data.length >> 1), options);
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      }
+      return fs.writeFileSync(...args);
+    },
+  };
+});
+
 import {
   assertAbsolute,
   derivePaths,
@@ -56,6 +74,20 @@ describe('parseHostArgs', () => {
 
   it.each([[['--data']], [['--data=']], [['--profile']]])('缺取值报错：%j', argv => {
     expect(() => parseHostArgs(argv)).toThrow(HostArgsError);
+  });
+
+  it.each([
+    [['--data', '--service']],
+    [['--data', '--init']],
+    [['--data', '--wrong']],
+    [['--data', '--']],
+    [['--profile', '--init']],
+  ])('分开写的取值是另一个以 -- 打头的参数时按缺值报错，不把它当成取值：%j', argv => {
+    expect(() => parseHostArgs(argv)).toThrow(`${argv[0]} is missing a value`);
+  });
+
+  it('以 -- 打头的目录用等号写', () => {
+    expect(parseHostArgs(['--data=--x'])).toEqual({ data: '--x', init: false, service: false });
   });
 
   it.each([
@@ -167,6 +199,15 @@ describe('resolveDataDir', () => {
     expect(resolveDataDir({ ...base, args: { data: '~/x' } })).toEqual({ dir: '/u/x' });
     expect(resolveDataDir({ ...base, env: { AALIS_DATA: '~' }, args: {} })).toEqual({ dir: '/u' });
     expect(() => resolveDataDir({ ...base, args: { data: '~bob/x' } })).toThrow('"~user" paths are not supported');
+  });
+
+  it.each(['relative-home', ''])('用户主目录不是绝对路径（%j）时展开 ~ 报错，不交回相对的数据目录', userHome => {
+    expect(() => resolveDataDir({ ...base, userHome, args: { data: '~/x' } })).toThrow(HostArgsError);
+    expect(() => resolveDataDir({ ...base, userHome, env: { AALIS_DATA: '~' }, args: {} })).toThrow(
+      'is not an absolute path',
+    );
+    // 用不到主目录时照常解析
+    expect(resolveDataDir({ ...base, userHome, args: { data: 'h' } })).toEqual({ dir: '/work/h' });
   });
 
   it('启动目录已不存在（cwd 取不到）时，绝对路径照常可用，相对路径报错', () => {
@@ -324,6 +365,35 @@ describe('initDataDir', () => {
     expect(isDataDirInitialized(paths)).toBe(true);
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
     expect(statSync(paths.secrets).mode & 0o777).toBe(0o600);
+  });
+
+  it.each([
+    ['secrets.yaml', '目录'],
+    ['logs', '文件'],
+    ['run', '文件'],
+  ])('已有的 %s 类型不对（是%s）时拒绝：不改它的权限，不写主配置', (name, kind) => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    const entry = join(paths.data, name);
+    if (kind === '目录') mkdirSync(entry);
+    else writeFileSync(entry, '');
+    chmodSync(entry, 0o750);
+    expect(() => initDataDir(paths)).toThrow();
+    expect(statSync(entry).mode & 0o777).toBe(0o750);
+    expect(isDataDirInitialized(paths)).toBe(false);
+  });
+
+  it('写主配置时断了（磁盘写满）不算已初始化，再初始化一次就成', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    disk.full = true;
+    try {
+      expect(() => initDataDir(paths)).toThrow('ENOSPC');
+    } finally {
+      disk.full = false;
+    }
+    expect(isDataDirInitialized(paths)).toBe(false);
+    initDataDir(paths);
+    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
   it.each(['state', 'self'])('主配置不在、插件的数据目录（%s）在时拒绝：不往已有的数据上铺一份默认配置', name => {

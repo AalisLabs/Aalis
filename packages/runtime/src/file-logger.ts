@@ -1,5 +1,6 @@
-import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
+import { inspect } from 'node:util';
 import { DefaultLogger, formatLogLine } from '@aalis/schema-log';
 import { assertAbsolute } from './data-dir.js';
 import { logHub } from './log-hub.js';
@@ -12,15 +13,16 @@ export interface FileLoggerHandle {
   readonly path: string;
   flush(): Promise<void>;
   /**
-   * 冲洗后退订 LogHub —— 与 ConsoleSinkHandle.dispose 对称。
+   * 退订 LogHub，再等已排着的写完 —— 与 ConsoleSinkHandle.dispose 对称。调用之后记的不再写进来，兑现之后文件不再变。
    * 不退订则同进程二次 setupFileLogger 会叠加订阅，每条日志写多遍。
    */
   dispose(): Promise<void>;
 }
 
+/** 拒绝原因可以是任何值：BigInt、带环的对象 JSON 写不出，inspect 不抛错 */
 function formatUnknownError(err: unknown): string {
   if (err instanceof Error) return err.stack || err.message;
-  return typeof err === 'string' ? err : JSON.stringify(err);
+  return typeof err === 'string' ? err : inspect(err);
 }
 
 /** 把一条崩溃记录直接追加进日志文件，不经日志中枢；`scope` 是这一条的作用域 */
@@ -45,10 +47,11 @@ function historyPath(logFile: string, n: number): string {
 }
 
 /**
- * 各份日志后移一位：latest.4.log → latest.5.log（原 latest.5.log 被覆盖）……latest.log → latest.1.log。
- * 从旧往新挪，缺号跳过；某一步失败即停并抛出，此时除了本就该挤掉的最旧一份，没有文件被覆盖。
+ * 各份日志后移一位：先删掉最旧的 latest.5.log（后移就出了保留的份数，中间缺号时也一样），再 latest.4.log → latest.5.log……
+ * latest.log → latest.1.log。从旧往新挪，缺号跳过；某一步失败即停并抛出，此时除了本就该挤掉的最旧一份，没有文件被覆盖。
  */
 async function rotateLogs(logFile: string): Promise<void> {
+  await rm(historyPath(logFile, LOG_HISTORY_COUNT), { force: true });
   for (let n = LOG_HISTORY_COUNT; n >= 1; n--) {
     try {
       await rename(n === 1 ? logFile : historyPath(logFile, n - 1), historyPath(logFile, n));
@@ -74,28 +77,28 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   } catch (err) {
     rotateError = err instanceof Error ? err.message : String(err);
   }
-  // 清空是队列里的第一次写入，紧接着订阅：此后到的条目都排在清空之后写，等清空的这段时间里也不丢
+  // 清空是队列里的第一次写入，紧接着订阅：此后到的条目都排在清空之后写，等清空的这段时间里也不丢。
+  // 每条只接住自己追加时的失败：清空失败时整串一直是拒绝，排在后面的一条也不写
   let queue: Promise<void> = writeFile(logFile, '');
   const logger = new DefaultLogger(scope, 'info', logHub);
   /** 已经点出过的失败（按错误码）：点出它的那条 error 也经日志中枢回到这里再写一次，同样失败时不再记 */
   const reported = new Set<string>();
-  /** 清空失败、没装上：排在清空后面的条目随之写不成，这次失败已经抛给调用方，不为它们另记 */
-  let failed = false;
   const off = logHub.onEntry(entry => {
-    queue = queue
-      .then(() => appendFile(logFile, formatLogLine(entry)))
-      .catch((err: unknown) => {
+    queue = queue.then(() =>
+      appendFile(logFile, formatLogLine(entry)).catch((err: unknown) => {
         const kind = (err as NodeJS.ErrnoException).code ?? String(err);
-        if (failed || reported.has(kind)) return;
+        if (reported.has(kind)) return;
         reported.add(kind);
         logger.error(`日志文件 ${logFile} 写不进去（${kind}）：这期间的日志不在文件里。同样的失败不再提示`);
-      });
+      }),
+    );
   });
   try {
     await queue;
   } catch (err) {
-    failed = true;
     off();
+    // 清空失败、没装上：这次失败抛给调用方，排在后面的那串拒绝在这里接住，不另记
+    queue.catch(() => {});
     throw err;
   }
   // 订阅之后再记：告警经 LogHub 同时进控制台与本文件。
@@ -109,8 +112,8 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
     path: logFile,
     flush,
     async dispose() {
-      await flush();
       off();
+      await flush();
     },
   };
 }
