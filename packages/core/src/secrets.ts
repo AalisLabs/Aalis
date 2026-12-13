@@ -5,7 +5,13 @@
 // 交给 App（也就是插件）之前解析回原值。字段的位置只认 schema-config 的 mapSecretFields。
 // ============================================================
 
-import { type ConfigSchema, isSecretRef, mapSecretFields, sameConfigValue } from '@aalis/schema-config';
+import {
+  type ConfigSchema,
+  isSecretRef,
+  isUnsafeConfigKey,
+  mapSecretFields,
+  sameConfigValue,
+} from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -48,7 +54,7 @@ export interface SplitSecrets {
 /**
  * 提交的配置拆成文档形态：密钥字段上的非空明文换成引用，值放进 writes。
  * - 顶层与分组里的字段：写进 `base`（该实例改动前的文档）在同一位置引用的键，键被别处共用时一并改到它们；
- *   那里没有引用就取新键。
+ *   那里没有引用、或引用的是危险键名（密钥文件读入时不收，写进去下次读不回来）就取新键。
  * - 数组元素里的字段：一律取新键。元素可能被重排、增删，按下标找到的可能是别的元素的键。
  * 新键是 `<实例 id>.<字段路径>`（数组元素的路径不带下标），`taken` 认为被占用时依次加 `-2`、`-3`。
  * 同一轮里一个键只收一个值：这一次拆分里、或 `earlier`（同一轮里先拆的实例写下的键值）里已经有别处往 `base` 引用的
@@ -114,14 +120,14 @@ export function secretPlaces(places: ResolvedSecrets['dangling']): TextRef[] {
   return places.map(({ path, key }) => t('secretAt', { path, key }));
 }
 
-/** 按点号路径取顶层或分组里那个位置上的引用键 */
+/** 按点号路径取顶层或分组里那个位置上的、可以往里写的引用键：危险键名不算 */
 function refAt(config: Record<string, unknown>, path: string): string | undefined {
   let value: unknown = config;
   for (const part of path.split('.')) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
     value = Object.hasOwn(value, part) ? (value as Record<string, unknown>)[part] : undefined;
   }
-  return isSecretRef(value) ? value.$secret : undefined;
+  return isSecretRef(value) && !isUnsafeConfigKey(value.$secret) ? value.$secret : undefined;
 }
 
 function freshKey(base: string, taken: (key: string) => boolean): string {

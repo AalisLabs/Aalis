@@ -171,6 +171,50 @@ describe('写入：host-config 的三个写方法', () => {
     expect(Object.keys(w.host().getAll())).not.toContain('extra');
   });
 
+  describe('文档里的嵌套从文档的根数起至多 64 层：set 写的值从第 2 层起，插件配置段从第 3 层起', () => {
+    /** depth 层的纯对象：最里面一层是 { leaf: 1 } */
+    const nested = (depth: number): Record<string, unknown> => {
+      let value: Record<string, unknown> = { leaf: 1 };
+      for (let i = 1; i < depth; i++) value = { a: value };
+      return value;
+    };
+    const tooDeep = (depth: number) =>
+      new Error(
+        `The config value at "${Array.from({ length: depth }, () => 'a').join('.')}" is nested deeper than 64 levels`,
+      );
+
+    it('set：63 层的值收下、随后能落盘；64 层的当场抛错，文档不动', async () => {
+      const w = world({ plugins: {} });
+      w.host().set('notes', nested(63));
+      await expect(w.host().save()).resolves.toBeUndefined();
+      expect(() => w.host().set('notes', nested(64))).toThrow(tooDeep(63));
+      expect(w.host().get('notes')).toEqual(nested(63));
+    });
+
+    it('setPluginConfig：62 层的配置段收下、随后能落盘；63 层的当场抛错，文档不动', async () => {
+      const w = world({ plugins: { p: { model: 'x' } } });
+      w.host().setPluginConfig('p', nested(62));
+      await expect(w.host().save()).resolves.toBeUndefined();
+      expect(() => w.host().setPluginConfig('p', nested(63))).toThrow(tooDeep(62));
+      expect(w.host().getPluginConfig('p')).toEqual(nested(62));
+    });
+
+    it('applyPluginConfig：62 层的配置段受理并落盘；63 层的返回被拒的 Promise，运行态与文档都不动', async () => {
+      const w = world({ plugins: { p: { model: 'x' } } });
+      await registerFromDoc(w.app, w.store, definePlugin({ name: 'p', apply() {} }));
+      expect(await w.host().applyPluginConfig('p', nested(62))).toEqual({
+        status: 'applied',
+        reloaded: true,
+        changed: true,
+        trimmed: [],
+      });
+      await expect(w.host().applyPluginConfig('p', nested(63))).rejects.toThrow(tooDeep(62));
+      await pluginsSettled(w.app);
+      expect(w.app.plugins.getPlugin('p')?.config).toEqual(nested(62));
+      expect(w.store.getPluginConfig('p')).toEqual(nested(62));
+    });
+  });
+
   it.each(['__proto__', 'constructor', 'prototype'])('set 不收名叫 %s 的顶层键：文档不动，之后照常落盘', async key => {
     const w = world({ plugins: { p: {} } });
     const before = structuredClone(w.store.getAll());

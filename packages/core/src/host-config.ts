@@ -85,16 +85,16 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     // 停机开始之后运行态不再受理：配置与运行态相同、用不着内核点头的提交也一样，文档不写
     if (app.stopping) return { status: 'refused' };
     const entry = app.plugins.getPlugin(instanceId);
-    const definition = entry?.definition ?? definitionOf(app, instanceId);
+    const definition = definitionOf(app, instanceId);
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
     const schema = definition.configSchema;
     // 提交的配置先照写文档的口径过一遍（intoDocument）：运行态与文档由同一份得出，__proto__ 这类键两边都没有，
-    // 纯数据之外的值在动运行态之前抛给调用方。
+    // 纯数据之外的值与放进文档会过深的值（配置段上面有文档的根与 plugins 两层）在动运行态之前抛给调用方。
     // 顶层为 null 的键是清空：有默认值的原地换成默认值，没有的删掉，键序不变（与 parseConfig 把 null 当缺失一致）。
     // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）
     const defaults = defaultsFrom(schema);
     const cleared = Object.fromEntries(
-      Object.entries(intoDocument(submitted)).flatMap(([key, value]): Array<[string, unknown]> => {
+      Object.entries(intoDocument(submitted, 2)).flatMap(([key, value]): Array<[string, unknown]> => {
         if (value !== null) return [[key, value]];
         return Object.hasOwn(defaults, key) ? [[key, defaults[key]]] : [];
       }),
@@ -121,6 +121,10 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       // 照旧走 reload
       if (entry.state !== 'error' && sameConfigValue(resolved, entry.config)) reloaded = false;
       else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
+      // 内核受理重载时当场叫停在跑的那一次激活，它的取消监听可以在这个调用栈里再提交同一个实例：App 以后受理的那一份为准，
+      // 运行态已不是这一份时它已被取代，什么都不写（不记裁剪、不提交密钥、不写文档、不落盘）
+      else if (!sameConfigValue(app.plugins.getPlugin(instanceId)?.config, resolved))
+        return { status: 'applied', reloaded, changed: false, trimmed };
     } else if (
       // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效
       app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }) === false

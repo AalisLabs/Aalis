@@ -134,4 +134,4 @@ export default definePlugin({
 declaration merging 是按模块副本生效的，`SchemaFieldTypes` / `SchemaField` 的合并面会就此裂开
 （一份合并了 `'llm-ref'`，另一份没有）。宽区间让整个 0.x 段自由流动，加词汇零级联。
 
-解析以调用方传入的值为准。宿主与 Core 的配置拷贝会移除 `__proto__` / `constructor` / `prototype` 保留键，`parseConfig` 无法诊断在上游已被删除的条目；配置字典（含 env）不能使用这些键。
+解析以调用方传入的值为准。宿主与 Core 的配置拷贝会移除 `__proto__` / `constructor` / `prototype` 保留键，`parseConfig` 无法诊断在上游已被删除的条目；配置字典（含 env）不能使用这些键。配置文档里的嵌套从文档的根数起不超过 64 层（一个纯对象或普通数组算一层，根是第 1 层）。`cloneConfigValue(value, depth)` 的 `depth` 是这个值在它所属的文档里上面已有的层数，往文档里写一部分时由写入方给出，缺省 0 即它自己就是根；按 `depth` 加值里的层数判，超过的与纯数据之外的值、成环的值一样抛错并点名位置，位置从这个值自己的根写起。`ownConfigObject` 收的是一整份配置，从它的根数起。

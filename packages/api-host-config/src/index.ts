@@ -85,9 +85,10 @@ export interface HostConfig {
   /**
    * 写一个顶层字段，只改文档。`plugins` 不经这里整块替换（会绕过 setPluginConfig 的形态检查），宿主抛错；
    * 改插件配置用 {@link HostConfig.applyPluginConfig} 或 setPluginConfig。存的是 value 的复制品，写完再改它不影响文档。
-   * 只收纯数据（null、布尔、字符串、有限数、纯对象与普通数组），别的值抛错、文档不动；对象里值是 undefined 的键当作没写，
+   * 只收纯数据（null、布尔、字符串、有限数、纯对象与普通数组），文档里的嵌套从文档的根数起不超过 64 层（value 从第 2 层起），
+   * 别的值与过深的值抛错、文档不动；对象里值是 undefined 的键当作没写，
    * value 本身是 undefined 即从文档里删掉这个键；名叫 __proto__ / constructor / prototype 的顶层键不写。
-   * setPluginConfig 与 applyPluginConfig 收的配置须是纯对象，里面的值照同一规则收
+   * setPluginConfig 与 applyPluginConfig 收的配置须是纯对象，里面的值照同一规则收（配置段从第 3 层起）
    */
   set<K extends keyof ConfigDocument>(key: K, value: ConfigDocument[K]): void;
   /**

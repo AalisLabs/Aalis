@@ -92,7 +92,8 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   notesChanged(notes: ConfigNotes): boolean;
   /**
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
-   * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份
+   * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份。
+   * 配置不落盘的宿主没有那一份可退：还没写成的密钥照写入失败时那样并进读入的内容，下次保存再写
    */
   watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
@@ -124,8 +125,8 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
 }
 
 /**
- * 插件 id 不得当 `plugins` / 禁用名单的对象键——那三条会落到原型链。
- * 按 id 取放的入口共用这一抛错，文案给 WebUI 映射 400。
+ * 插件 id 是 `plugins` 与本插件偏好（pluginServicePreferences）的对象键，危险键名会落到原型链，不收。
+ * 按 id 取放的入口（含只查改禁用名单的）共用这一抛错，文案给 WebUI 映射 400。
  */
 export function assertSafePluginId(id: string): void {
   if (isUnsafeConfigKey(id)) throw new TextError(t('unsafePluginId', { id }));
@@ -139,10 +140,12 @@ export interface SecretStoreInit {
 /**
  * 外来的值进文档与运行态之前过的一道（set、setPluginConfig 与 applyPluginConfig 收下的提交共用）：照配置的拷贝规则拷一份
  * （cloneConfigValue）。调用方之后改入参写不穿；纯数据之外的值在这里就抛给写入方；外来对象（WebUI 请求体、工具参数）里
- * JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置
+ * JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置。文档自己的快照也经它拷：之后就地改文档改不到快照。
+ * `depth` 是值在文档里上面已有的层数（顶层键的值是 1，插件配置段是 2），文档里的嵌套从文档的根数起不超过上限
+ * （见 cloneConfigValue）
  */
-export function intoDocument<T>(value: T): T {
-  return cloneConfigValue(value) as T;
+export function intoDocument<T>(value: T, depth = 0): T {
+  return cloneConfigValue(value, depth) as T;
 }
 
 /**
@@ -161,11 +164,11 @@ export function createConfigStore(
   }
   let config = normalize(initial);
   // 配置文件上的那一份（最后读入或写出的）：密钥文件拒写之后按文件核对时，文档退回这一份
-  let fileDoc = snapshot(config);
+  let fileDoc = intoDocument(config);
   let values = secretMap(secrets?.values ?? {});
   // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们
   const pending = new Map<string, unknown>();
-  // 密钥文件拒写过：下一次密钥文件变更按文件核对，不再并进 pending（见 watch）。refusedGen 是拒写的代数：
+  // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，不再并进 pending（见 watch）。refusedGen 是拒写的代数：
   // 写成的那次保存只在它写盘期间没有新的拒写时清标志，并发的另一次保存被拒时标志留着
   let secretsRefused = false;
   let refusedGen = 0;
@@ -202,7 +205,7 @@ export function createConfigStore(
     set: (key, value) => {
       if (isUnsafeConfigKey(String(key))) return;
       if (value === undefined) delete config[key];
-      else config[key] = intoDocument(value);
+      else config[key] = intoDocument(value, 1);
     },
     getPluginConfig<T extends Record<string, unknown>>(instanceId: string): T {
       assertSafePluginId(instanceId);
@@ -211,7 +214,7 @@ export function createConfigStore(
     setPluginConfig(instanceId, next) {
       assertSafePluginId(instanceId);
       // 先拷再记被换掉的键：拒收的写入在拷贝时抛出，那之前什么都没动
-      const own = intoDocument(next);
+      const own = intoDocument(next, 2);
       markReplaced(instanceId);
       config.plugins[instanceId] = own;
     },
@@ -233,12 +236,12 @@ export function createConfigStore(
       assertSafePluginId(instanceId);
       return (config.disabledPlugins ?? []).includes(instanceId);
     },
+    // 启用时拿掉名单里等于它的全部项：文件里与经 set 写进来的名单都可能有重复
     setPluginEnabled(instanceId, enabled) {
       assertSafePluginId(instanceId);
-      config.disabledPlugins ??= [];
-      const idx = config.disabledPlugins.indexOf(instanceId);
-      if (enabled && idx >= 0) config.disabledPlugins.splice(idx, 1);
-      else if (!enabled && idx < 0) config.disabledPlugins.push(instanceId);
+      const disabled = config.disabledPlugins ?? [];
+      if (enabled) config.disabledPlugins = disabled.filter(id => id !== instanceId);
+      else if (!disabled.includes(instanceId)) config.disabledPlugins = [...disabled, instanceId];
     },
     getServicePreferences: scope => preferencesIn(config, scope) ?? {},
     setServicePreference(name, contextId, scope) {
@@ -253,7 +256,7 @@ export function createConfigStore(
     },
     removeServicePreference(name, scope) {
       const prefs = preferencesIn(config, scope);
-      if (!prefs || isUnsafeConfigKey(name)) return;
+      if (!prefs) return;
       delete prefs[name];
       // 本插件偏好删空了就整段去掉，文件里不留空段
       if (scope?.for !== undefined && Object.keys(prefs).length === 0)
@@ -305,7 +308,7 @@ export function createConfigStore(
       }
       // 写出的这一份在交给 provider 时定格：落盘途中文档可能又被改过。配置不落盘的宿主没有盘上的那一份，孤儿键按这时
       // 内存里的文档判
-      const written = snapshot(config);
+      const written = intoDocument(config);
       if (provider?.save) {
         await provider.save(config, notes);
         fileDoc = written;
@@ -341,28 +344,31 @@ export function createConfigStore(
     notesChanged: notes => writtenNotes !== undefined && writtenNotes !== JSON.stringify(notes),
     watch(onChange) {
       if (onChangeCallback)
-        throw new Error('Only one config change subscriber is supported; unwatch before subscribing again');
+        throw new Error(
+          'Only one config change subscriber is supported; call the function returned by the previous watch() before subscribing again',
+        );
       onChangeCallback = onChange;
       const configWatch = provider?.watch?.(next => {
         const previous = config;
         // 先算完再换：拷贝拒收（如成环的数组）时抛出，文档与运行态都不动，文件层据此搁置这次变更
         const normalized = normalize(next);
-        const doc = snapshot(normalized);
+        const doc = intoDocument(normalized);
         config = normalized;
         fileDoc = doc;
         onChangeCallback?.(previous);
       });
       const secretsWatch = secrets?.provider?.watch?.(next => {
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
-        const previous = snapshot(config);
+        const previous = intoDocument(config);
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
         values = secretMap(next);
-        if (secretsRefused) {
-          // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
-          // 配置不落盘的宿主没有那一份，文档不动
-          secretsRefused = false;
+        // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
+        // 配置不落盘的宿主没有那一份可退，作废了密钥文档里的引用就悬空：照没被拒时的做法，没写成的并进读入的内容，下次保存再写
+        const reconcile = secretsRefused && provider?.save !== undefined;
+        secretsRefused = false;
+        if (reconcile) {
           pending.clear();
-          if (provider?.save) config = snapshot(fileDoc);
+          config = intoDocument(fileDoc);
         } else {
           for (const [key, value] of pending) values.set(key, value);
         }
@@ -416,11 +422,6 @@ function withoutSessionFields(
   return out;
 }
 
-/** 文档的拷贝：之后对文档的就地修改（禁用名单、服务偏好、插件配置里的子对象）不会改到它 */
-function snapshot(doc: ConfigDocument): ConfigDocument {
-  return cloneConfigValue(doc) as ConfigDocument;
-}
-
 /**
  * 文档里的插件配置：plugins 与其中每一段都须是映射。留空（null）读入即 {}，与整份文件为空同一规则；
  * 数组、标量报错点名那一段——启动时拒启，热重载时搁置这次变更，不按 Object.entries 摊开写回文件
@@ -448,8 +449,7 @@ function mappingAt(value: unknown, at: string): Record<string, unknown> {
 
 /**
  * 文档里的停用名单：实例 id 的列表。留空读入即 []；不是列表、或列表里有不是字符串的，与插件段不是映射同一处置，报错点名。
- * 照收的话写成字符串时按子串判停用，启停开关与写成映射时的读取抛 TypeError。同一个 id 写了几遍的只留一个：启用时
- * 从名单里拿掉的是一项
+ * 照收的话写成字符串时按子串判停用，启停开关与写成映射时的读取抛 TypeError
  */
 function disabledIds(input: unknown): string[] {
   if (input === null || input === undefined) return [];
@@ -463,7 +463,7 @@ function disabledIds(input: unknown): string[] {
       );
     }
   }
-  return [...new Set(input)];
+  return input;
 }
 
 /** 一个范围里的偏好：不给 `for` 是全局偏好，给了是那个插件实例的本插件偏好；还没有时为 undefined */

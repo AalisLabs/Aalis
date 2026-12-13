@@ -278,6 +278,61 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm2' } });
   });
 
+  it('重载叫停的那次激活在取消监听里又提交了同一个实例：以后受理的那一份为准，外层不写文档与密钥，回执 changed 为 false', async () => {
+    const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, { k: 'sk-test-000' });
+    const started = deferred();
+    let inner: Promise<unknown> | undefined;
+    // 初始化还没做完时来了换配置：取消信号在 reload 的调用栈里同步触发，监听里再换一次
+    const pending = definePlugin({
+      name: 'p',
+      configSchema: SCHEMA,
+      uses: { lifecycle, config },
+      apply: ({ lifecycle, config: raw }) =>
+        raw.use.model !== 'm1'
+          ? undefined
+          : new Promise<void>(resolve => {
+              lifecycle.use.signal.addEventListener('abort', () => {
+                resolve();
+                inner ??= w.host().applyPluginConfig('p', { model: 'inner', apiKey: 'sk-test-002' });
+              });
+              started.resolve();
+            }),
+    });
+    void registerFromDoc(w.app, w.store, pending);
+    await started.promise;
+
+    const outer = await w.host().applyPluginConfig('p', { model: 'outer', apiKey: 'sk-test-001', extra: 1 });
+    expect(outer).toEqual({ status: 'applied', reloaded: true, changed: false, trimmed: ['extra'] });
+    expect(
+      w.lines.filter(l => l.includes('裁掉')),
+      '被取代的这一份不记裁剪',
+    ).toEqual([]);
+    expect(await inner).toMatchObject({ status: 'applied', changed: true });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'inner', apiKey: 'sk-test-002' });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'inner', apiKey: { $secret: 'k' } });
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ model: 'inner', apiKey: 'sk-test-002' });
+    expect(w.savedSecrets.at(-1)).toEqual({ k: 'sk-test-002' });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'inner', apiKey: { $secret: 'k' } });
+  });
+
+  it.each([
+    'constructor',
+    '__proto__',
+    'prototype',
+  ])('原处引用的键是 %s（密钥文件读入时不收的键名）：另取新键，按写出的两份文件重新读入时引用不悬空', async key => {
+    const w = world({ plugins: { p: { apiKey: { $secret: key } } } });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    expect(await w.host().applyPluginConfig('p', { apiKey: 'sk-test-000' })).toMatchObject({ status: 'applied' });
+    expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' }, model: 'm1' });
+    // 重启：按写出的配置与密钥重新组装，密钥经读入的同一口径
+    const reread = createConfigStore(w.savedConfigs.at(-1) ?? {}, undefined, { values: w.savedSecrets.at(-1) ?? {} });
+    expect(reread.resolvePluginConfig('p', SCHEMA)).toEqual({
+      config: { apiKey: 'sk-test-000', model: 'm1' },
+      dangling: [],
+    });
+  });
+
   it('新建后缀实例受理了就写文档、落盘并返回：它的 apply 不返回时照常返回，这时它还在初始化', async () => {
     const w = world({ plugins: { p: {} } });
     const gate = deferred();
@@ -863,13 +918,16 @@ describe('登记、同步与热重载', () => {
     expect(p.seen.at(-1)?.model).toBe('m2');
   });
 
-  it('配置不落盘的宿主：密钥文件拒写之后修好，只作废没写成的密钥，文档不动（没有文件上的那一份可退）', async () => {
+  it('配置不落盘的宿主：密钥文件拒写之后修好，文档不动（没有文件上的那一份可退），没写成的密钥并进读入的内容，下次保存再写', async () => {
     let emitSecrets: ((next: Record<string, unknown>) => void) | undefined;
+    let refuse = true;
+    const saved: Record<string, unknown>[] = [];
     const store = createConfigStore({ logLevel: 'error', plugins: { p: {} } }, undefined, {
       values: {},
       provider: {
-        save: () => {
-          throw new ConfigSaveRefusedError('密钥文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
+        save: values => {
+          if (refuse) throw new ConfigSaveRefusedError('密钥文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
+          saved.push({ ...values });
         },
         watch: cb => {
           emitSecrets = cb;
@@ -882,10 +940,28 @@ describe('登记、同步与热重载', () => {
     store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
     store.set('logLevel', 'debug');
     await expect(store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
+    refuse = false;
     emitSecrets?.({ other: 'x' });
     expect(store.get('logLevel')).toBe('debug');
     expect(store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' } });
-    expect(store.resolvePluginConfig('p', SCHEMA).dangling, '没写成的密钥作废').toHaveLength(1);
+    expect(store.resolvePluginConfig('p', SCHEMA), '引用不悬空').toEqual({
+      config: { apiKey: 'typed-PLACEHOLDER' },
+      dangling: [],
+    });
+    await store.persist(NO_NOTES);
+    expect(saved).toEqual([{ other: 'x', 'p.apiKey': 'typed-PLACEHOLDER' }]);
+  });
+
+  it('密钥文件拒写之后按文件核对过一次：之后的密钥文件变更不再按文件核对，不撤掉文档里没保存的改动', async () => {
+    const w = world({ plugins: { p: {} } }, { other: 'x' });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    w.store.watch(() => {});
+    w.failSecretsSave.times = 1;
+    await w.host().applyPluginConfig('p', { apiKey: 'typed-PLACEHOLDER' });
+    w.emit.secrets?.({ other: 'x' });
+    w.host().set('logLevel', 'debug');
+    w.emit.secrets?.({ other: 'x', added: 'y' });
+    expect(w.store.get('logLevel')).toBe('debug');
   });
 
   it('密钥文件拒写之后又保存成功（文件被原样改回）：不再按文件核对，之后无关的外部改动不撤掉文档里没保存的改动', async () => {

@@ -96,7 +96,7 @@ type ApplyPluginConfigResult =
 - `set` 写一个顶层字段，只改文档。`plugins` 不能经它整块替换，宿主会抛错；改插件配置用 `applyPluginConfig` 或 `setPluginConfig`。
 - `getPluginConfig` 返回实例在文档里的配置，密钥字段上是引用、不是原值；插件要原值读自己的 `config`。
 - 读法（`get`、`getAll`、`getPluginConfig`、`getServicePreferences`）返回复制品，写方法存的也是入参的复制品：之后改这些对象都不影响文档，要改经写方法写回。
-- 写方法（`set`、`setPluginConfig`、`applyPluginConfig`）只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。里面有别的值（`Date`、类实例、函数、`NaN` 等）时抛错（`applyPluginConfig` 是返回被拒的 Promise），文档与运行态不动。对象里值是 `undefined` 的键当作没写；`set(key, undefined)` 即从文档里删掉这个键；`set` 不写名叫 `__proto__`、`constructor`、`prototype` 的顶层键。
+- 写方法（`set`、`setPluginConfig`、`applyPluginConfig`）只收纯数据：`null`、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。里面有别的值（`Date`、类实例、函数、`NaN` 等）或放进文档后嵌套超过 64 层（从文档的根数起，一个纯对象或普通数组算一层：`set` 写的值从第 2 层起，插件配置段从第 3 层起）时抛错（`applyPluginConfig` 是返回被拒的 Promise），文档与运行态不动。对象里值是 `undefined` 的键当作没写；`set(key, undefined)` 即从文档里删掉这个键；`set` 不写名叫 `__proto__`、`constructor`、`prototype` 的顶层键。
 - `setPluginConfig` 与 `applyPluginConfig` 收到的配置须是纯对象，`null`、数组、标量抛错，文档与运行态不动。
 - `setPluginConfig` 只写文档、不改运行态，只收文档形态：宿主有密钥存储、且查得到该实例的 schema 时，密钥字段上的非空明文（例如把 `config` 服务给的运行态原样写回）抛错，不让原值进文档。
 - `applyPluginConfig` 改一个实例的配置并让它生效，见下文[改插件配置](#改插件配置)。

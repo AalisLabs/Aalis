@@ -542,7 +542,7 @@ export function isBuiltinFieldType(type: string): boolean {
  */
 export function validateConfig(schema: ConfigSchema | undefined, config: Record<string, unknown>): SchemaIssue[] {
   const issues: SchemaIssue[] = [];
-  validateFields(schema ?? {}, config, '', issues);
+  validateFields(schema, config, '', issues);
   return issues;
 }
 
@@ -1164,45 +1164,58 @@ function isPlainArray(value: unknown): value is unknown[] {
 }
 
 /**
+ * 配置文档里嵌套的层数上限，从文档的根数起：一个纯对象或普通数组算一层（文档的根是第 1 层），原始值不算层。
+ * 写配置文件与密钥文件的一步是递归的，实测约 600 层起有写不出的；上限取在它的十分之一上下，配置用不到这么深
+ */
+const MAX_CONFIG_DEPTH = 64;
+
+/**
  * 配置的值域是纯数据：null、布尔、字符串、有限数，以及逐层都是纯数据的纯对象与普通数组。把一个值逐层拷成新的一份；
  * 值域之外的（undefined、非有限数、函数、symbol、bigint、类实例、数组子类、Date、Map 等）抛错，报错点名位置与种类，
  * 不带值（值可能是密钥）。对象里值是 undefined 的键当作没写，不拷；名叫 __proto__ / constructor / prototype 的键不拷。
- * 成环的抛错；共享而无环的引用照常拷成两份
+ * 成环的与嵌套超过 64 层（见 MAX_CONFIG_DEPTH）的抛错，同样点名位置；共享而无环的引用照常拷成两份。
+ * `depth` 是这个值在它所属的文档里上面已有的层数：往文档里写一部分的一方给出（如顶层键的值是 1），缺省 0 即它自己就是
+ * 文档的根。层数按 depth 加值里的层数判；报错的位置照旧从这个值自己的根写起
  */
-export function cloneConfigValue(value: unknown): unknown {
-  return copyPlain(value, new Map());
+export function cloneConfigValue(value: unknown, depth = 0): unknown {
+  return copyPlain(value, new Map(), depth);
 }
 
 /**
- * path：从根到当前位置一路上的容器，各自记着正往下拷的是哪个键（数组是下标）。再遇到路上的容器即环；报错的位置也从它
- * 读出，写法与校验、解析的告警相同（键用点接，下标写成 [i]）。抛错时整次拷贝作废，path 不必复原
+ * path：从根到当前位置一路上的容器，各自记着正往下拷的是哪个键（数组是下标）。再遇到路上的容器即环；depth 加路上的
+ * 容器数是当前位置之上的层数；报错的位置从 path 读出（见 positionOf）。抛错时整次拷贝作废，path 不必复原
  */
-function copyPlain(value: unknown, path: Map<object, string | number>): unknown {
+function copyPlain(value: unknown, path: Map<object, string | number>, depth: number): unknown {
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value;
   const array = isPlainArray(value);
   if (!array && !isPlainConfigObject(value)) {
-    const at = [...path.values()]
-      .map((key, depth) => (typeof key === 'number' ? `[${key}]` : depth ? `.${key}` : key))
-      .join('');
     const kind =
       typeof value === 'object'
         ? ((value as object).constructor?.name ?? 'object')
         : typeof value === 'number'
           ? String(value)
           : typeof value;
-    throw new Error(`The config value at "${at}" is not plain data: ${kind}`);
+    throw new Error(`The config value at "${positionOf(path)}" is not plain data: ${kind}`);
   }
-  if (path.has(value)) throw new Error('The config contains a circular reference');
+  if (path.has(value)) throw new Error(`The config value at "${positionOf(path)}" is a circular reference`);
+  if (depth + path.size >= MAX_CONFIG_DEPTH) {
+    throw new Error(`The config value at "${positionOf(path)}" is nested deeper than ${MAX_CONFIG_DEPTH} levels`);
+  }
   // 数组按下标逐项拷进新数组：map 会经数组自己带的 constructor（species）造出别的类的实例
   const out = array
-    ? Array.from({ length: value.length }, (_, i) => copyPlain(value[i], path.set(value, i)))
+    ? Array.from({ length: value.length }, (_, i) => copyPlain(value[i], path.set(value, i), depth))
     : Object.fromEntries(
         Object.entries(value)
           .filter(([key, item]) => !isUnsafeConfigKey(key) && item !== undefined)
-          .map(([key, item]) => [key, copyPlain(item, path.set(value, key))]),
+          .map(([key, item]) => [key, copyPlain(item, path.set(value, key), depth)]),
       );
   path.delete(value);
   return out;
+}
+
+/** path 记着的位置，写法与校验、解析的告警相同：键用点接，下标写成 [i] */
+function positionOf(path: Map<object, string | number>): string {
+  return [...path.values()].map((key, i) => (typeof key === 'number' ? `[${key}]` : i ? `.${key}` : key)).join('');
 }
 
 /** 收下一份配置：顶层须是纯对象，null、数组、原始值与类实例抛错（不转换成别的形状、也不当空配置），再照 cloneConfigValue 拷成自己的一份 */

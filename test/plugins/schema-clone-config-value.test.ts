@@ -13,6 +13,22 @@ class Box {
 }
 class Sub extends Array<number> {}
 
+/** depth 层的纯对象，键都是 a，最里面是 leaf */
+function objects(depth: number, leaf: unknown = 1): unknown {
+  let value = leaf;
+  for (let i = 0; i < depth; i++) value = { a: value };
+  return value;
+}
+/** depth 层的普通数组，最里面是 'x' */
+function arrays(depth: number): unknown {
+  let value: unknown = 'x';
+  for (let i = 0; i < depth; i++) value = [value];
+  return value;
+}
+/** n 个 a 用点接成的位置 */
+const keys = (n: number): string => Array.from({ length: n }, () => 'a').join('.');
+const tooDeep = (at: string) => new Error(`The config value at "${at}" is nested deeper than 64 levels`);
+
 describe('cloneConfigValue：收下的', () => {
   it('原始值原样交回', () => {
     for (const value of [null, true, false, '', 'a', 0, -0, 1.5, -3, Number.MAX_VALUE]) {
@@ -115,13 +131,34 @@ describe('cloneConfigValue：拒收的', () => {
     );
   });
 
-  it('成环的抛错，写明是环状引用', () => {
+  it('成环的抛错，写明是环状引用，点名环在哪个位置上被发现', () => {
     const loop: Record<string, unknown> = { a: 1 };
     loop.self = loop;
     const list: unknown[] = [];
     list.push([list]);
-    expect(() => cloneConfigValue(loop)).toThrow('The config contains a circular reference');
-    expect(() => cloneConfigValue({ list })).toThrow('The config contains a circular reference');
+    expect(() => cloneConfigValue(loop)).toThrow(new Error('The config value at "self" is a circular reference'));
+    expect(() => cloneConfigValue({ list })).toThrow(
+      new Error('The config value at "list[0][0]" is a circular reference'),
+    );
+  });
+
+  it('不给 depth（这个值就是文档的根）时嵌套至多 64 层：一个纯对象或普通数组算一层，原始值不算；恰好 64 层收下，65 层拒收并点名第 65 层的位置', () => {
+    expect(cloneConfigValue(objects(64))).toEqual(objects(64));
+    expect(cloneConfigValue(arrays(64))).toEqual(arrays(64));
+    expect(() => cloneConfigValue(objects(65))).toThrow(tooDeep(keys(64)));
+    // 叶子是空对象时它自己也算一层
+    expect(() => cloneConfigValue(objects(64, {}))).toThrow(tooDeep(keys(64)));
+    expect(() => cloneConfigValue(arrays(65))).toThrow(tooDeep('[0]'.repeat(64)));
+  });
+
+  it('depth 是这个值在文档里上面已有的层数：上限按 depth 加值里的层数算，报错的位置照旧从这个值自己的根写起', () => {
+    expect(cloneConfigValue(objects(62), 2)).toEqual(objects(62));
+    expect(() => cloneConfigValue(objects(63), 2)).toThrow(tooDeep(keys(62)));
+    expect(cloneConfigValue({ list: arrays(62) }, 1)).toEqual({ list: arrays(62) });
+    expect(() => cloneConfigValue({ list: arrays(63) }, 1)).toThrow(tooDeep(`list${'[0]'.repeat(62)}`));
+    // 原始值不算层：上面已满 64 层时仍收
+    expect(cloneConfigValue('x', 64)).toBe('x');
+    expect(() => cloneConfigValue({}, 64)).toThrow(tooDeep(''));
   });
 
   it('名叫 __proto__、constructor、prototype 的自有键不拷，它们的值也不看', () => {

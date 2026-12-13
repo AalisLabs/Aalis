@@ -319,10 +319,14 @@ describe('watch', () => {
     expect(() => store.watch(() => {})).not.toThrow();
   });
 
-  it('单订阅者：已有订阅时再 watch 抛错，不静默顶替', () => {
+  it('单订阅者：已有订阅时再 watch 抛错，不静默顶替；报错指向上一次 watch() 交回的退订函数', () => {
     const store = emptyStore();
     store.watch(() => {});
-    expect(() => store.watch(() => {})).toThrow('Only one config change subscriber is supported');
+    expect(() => store.watch(() => {})).toThrow(
+      new Error(
+        'Only one config change subscriber is supported; call the function returned by the previous watch() before subscribing again',
+      ),
+    );
   });
 });
 
@@ -748,9 +752,10 @@ describe('disabledPlugins 须为字符串列表', () => {
   // （写 "@aalis/plugin-agent" 时 plugin-agent、agent 都算停用），启停开关与写成映射时的读取直接抛 TypeError
   const doc = (disabledPlugins: unknown) => ({ logLevel: 'error', plugins: {}, disabledPlugins }) as never;
 
-  it('留空读入即 []，启停照常', () => {
+  it('留空读入即 []，启停照常；停用两次只列一项', () => {
     const store = createConfigStore(doc(null));
     expect(store.isPluginDisabled('a')).toBe(false);
+    store.setPluginEnabled('a', false);
     store.setPluginEnabled('a', false);
     expect(store.getAll().disabledPlugins).toEqual(['a']);
   });
@@ -764,11 +769,24 @@ describe('disabledPlugins 须为字符串列表', () => {
     expect(() => createConfigStore(doc(value))).toThrow(new Error(message));
   });
 
-  it('同一个 id 写了两遍：读入时只留一个，启用之后文档里不再停用它', () => {
-    const store = createConfigStore(doc(['x', 'a', 'x']));
-    expect(store.getAll().disabledPlugins).toEqual(['x', 'a']);
+  it.each([
+    ['文件里写了两遍', (store: ReturnType<typeof createConfigStore>) => store],
+    [
+      '经 set 写进来的有重复',
+      (store: ReturnType<typeof createConfigStore>) => {
+        store.set('disabledPlugins', ['x', 'a', 'x']);
+        return store;
+      },
+    ],
+  ])('同一个 id %s：启用时全部拿掉，之后不再停用它，落盘的名单里也没有它', async (_, prepare) => {
+    const saved: ConfigDocument[] = [];
+    const store = prepare(
+      createConfigStore(doc(['x', 'a', 'x']), { save: snapshot => void saved.push(structuredClone(snapshot)) }),
+    );
     store.setPluginEnabled('x', true);
     expect(store.isPluginDisabled('x')).toBe(false);
+    await store.persist(NO_NOTES);
+    expect(saved.at(-1)?.disabledPlugins).toEqual(['a']);
   });
 
   it('热重载推来的 disabledPlugins 是字符串：处理器拒收，文档不动', () => {

@@ -23,7 +23,7 @@ import {
 import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigNotes, type ConfigStore } from './config-store.js';
-import { moduleDefinitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
+import { definitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
 const bindRoot = (app: App) => app.bind({ services });
@@ -99,10 +99,9 @@ export function syncPluginDefaults(
     sync(entry.definition, status.instanceId);
   }
   for (const id of Object.keys(store.get('plugins'))) {
-    const { moduleName, suffix } = parseInstanceId(id);
-    if (!suffix || app.plugins.getPlugin(id)) continue;
-    const definition = moduleDefinitionOf(app, moduleName);
-    if (definition?.reusable) sync(definition, id);
+    if (app.plugins.getPlugin(id)) continue;
+    const definition = definitionOf(app, id);
+    if (definition) sync(definition, id);
   }
   const notes = describeConfig(app, store);
   if (changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
