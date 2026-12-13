@@ -8,6 +8,7 @@ import { App, logger, provide } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -24,7 +25,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 const CUR = 'onebot:10000:group:20001';
 
-type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
 type Filter = Record<string, unknown> | undefined;
 
 /** 每条向量的时间戳各不相同：召回按会话与时间戳认条目 */
@@ -80,14 +80,8 @@ async function setup(crossSessionRecall: boolean, honorsFilter = true) {
   });
   // 会话管理在场，取用规则一律在范围内：别的会话的命中只由跨会话召回挡
   host.provide.use(sessionManager, sessionTableManager([]));
-  const toolHandlers = new Map<string, ToolHandler>();
-  host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: ToolHandler }) => {
-      toolHandlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers: toolHandlers, service } = recordTools();
+  host.provide.use(tools, service);
   await app.plugins.register(memoryVector, {
     search: { topK: 2, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0.1 },
     contextExpand: { window: 0, crossSession: true },

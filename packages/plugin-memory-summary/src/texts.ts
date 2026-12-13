@@ -19,6 +19,7 @@ const SOURCE = {
   compressionLabel: '会话压缩',
   noChatModel: '没有可用的对话模型',
   modelFailed: '摘要模型调用失败：{error}',
+  filtered: '摘要输出被过滤，无法压缩',
   outputTruncated: '摘要模型在输出上限处停下，输出不完整',
   emptySummary: '摘要模型返回了空内容',
   windowTooSmall: '摘要模型的上下文窗口（{contextLength}）装不下提示词、已有摘要与摘要的输出上限（{maxTokens}）',

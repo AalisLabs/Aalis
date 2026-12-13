@@ -358,6 +358,17 @@ describe('plugin-memory-summary: 保留原文', () => {
     expect(llm.requests).toHaveLength(2);
   });
 
+  it('模型回复前已清空会话时，作废的摘要不再核对保留编号或发出格式告警', async () => {
+    const { host, memory, compression, warns } = await setup(async () => {
+      await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', types: ['summary'], results: [] });
+      return '摘要';
+    });
+    await seed(memory, conversation);
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空');
+    expect(await summaryOf(memory)).toBeUndefined();
+    expect(warns.filter(line => line.includes('保留原文'))).toEqual([]);
+  });
+
   it('这次请求里一个编号都没有（summaryBudgetRatio 为 0）：回复没有【保留原文】时不告警', async () => {
     const { memory, compression, warns } = await setup(() => '【目标】SUMMARY-BODY', {}, { summaryBudgetRatio: 0 });
     await seed(memory, conversation);

@@ -12,7 +12,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 三家模型插件交出的思考内容：服务商单独给的思考字段（reasoning_content、reasoning，Ollama 的 thinking）照原样算思考；
 // 正文开头的一段 <think>…</think> 也算思考，正文已经开始之后字面写出的 <think> 照原样是正文（比如讲提示词写法时的
-// 回答）。这条规则不看这次发没发思考字段，非流式与流式一样，流在没有收尾帧时结束也交出留着的半截。fetch 用替身。
+// 回答）。这条规则不看这次发没发思考字段，非流式与流式一样，流式在收到结束标记时交出留着的半截。fetch 用替身。
 // ════════════════════════════════════════════════════════════
 
 const realFetch = globalThis.fetch;
@@ -118,14 +118,11 @@ describe('DeepSeek 与 OpenAI 兼容：正文里的 <think>', () => {
       expect(await both(model('zz-model'))).toEqual(twice('写法：<think>放推理</think>', '想'));
     });
 
-    it(`${name}：流在没有 [DONE] 时结束，也交出留着的半截（开头的半截标签按正文，思考里的按思考）`, async () => {
-      for (const [content, expected] of [
-        ['<thi', twice('<thi', '')],
-        ['<think>想到一半</th', twice('', '想到一半</th')],
-      ] as const) {
+    it(`${name}：缺少结束标记时不交出半截标签作为完整应答`, async () => {
+      for (const content of ['<thi', '<think>想到一半</th']) {
         stubCompat({ message: { content }, deltas: [{ content }], done: false });
         const model = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
-        expect(await both(model('zz-model')), content).toEqual(expected);
+        await expect(both(model('zz-model')), content).rejects.toThrow('结束标记');
       }
     });
   }
@@ -189,7 +186,7 @@ describe('Ollama', () => {
     expect(await both(model('zz-plain:1'))).toEqual(twice(LITERAL, ''));
   });
 
-  it('流在没有 done 帧时结束，也交出留着的半截', async () => {
+  it('流在没有 done 帧时结束，拒绝半截应答', async () => {
     stubOllama({
       'zz-think:1': {
         capabilities: ['completion', 'thinking'],
@@ -197,7 +194,7 @@ describe('Ollama', () => {
       },
     });
     const model = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
-    expect(await both(model('zz-think:1'))).toEqual(twice('', '想到一半</th'));
+    await expect(both(model('zz-think:1'))).rejects.toThrow('结束标记');
   });
 
   it('带音频走兼容接口：读 reasoning_content 与 reasoning 字段，正文开头的标签也拆，不看发没发 think', async () => {

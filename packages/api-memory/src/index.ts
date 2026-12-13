@@ -4,7 +4,23 @@ import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import type { Message } from '@aalis/schema-message';
+import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+
+/** 优先使用消息的可见正文，避免把结构化回复的外层字段当作正文。 */
+export function visibleText(m: Message): string {
+  const visible = m.metadata?.[WellKnownMetadataKeys.VisibleContent];
+  return typeof visible === 'string' ? visible : (m.content ?? '');
+}
+
+/** 按字面替换正文，替换文本中的美元符也原样写入。 */
+export function replaceLiteral(content: string, from: string, to: string): string {
+  return content.replaceAll(from, () => to);
+}
+
+export function unreadableKeys(keys: string[], entries: MetadataEntry[]): string[] {
+  const readable = new Set(entries.map(e => e.key));
+  return keys.filter(key => !readable.has(key));
+}
 
 /** 跨会话最近消息查询参数 */
 export interface RecentMessagesAcrossSessionsQuery {
@@ -63,6 +79,8 @@ export interface HistoryEntry {
   message: Message;
   archived: boolean;
 }
+
+export type ArchiveVerifier = (selected: readonly Message[]) => void;
 
 /** JSON 文本里落单的代理项的转义（JSON.stringify 把它写成 \udXXX，成对的照字符写出）；「\\」整个匹配掉，它后面的 u 不是转义 */
 const LONE_SURROGATE_ESCAPE = /\\\\|\\ud[89a-f][0-9a-f]{2}/g;
@@ -130,13 +148,16 @@ export interface MemoryService {
    *
    * - count 与 keep 的元素都是非负整数（调用方保证），count 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。
    *   keep 里落在这一段之外的下标不起作用，重复的下标与一个相同。
-   * - 位置按调用这一刻的活跃历史算。调用方读快照之后若有写入插进这一段（时间戳早于段尾的晚到消息、按时间戳删除），
-   *   归档的会错位：调用方要在调用之前核对快照。之后追加的新消息在这一段之外，不受影响。
+   * - verify 在后端选定这段活跃记录时同步核对，抛错则不归档。核对与写入使用同一组记录，插入不会挤掉选中的消息。
    * - 一次调用的原子性按后端分档（与 commitMetadata 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次
    *   updateMany，不是事务，中途出错时可能只归档了一部分。
    * - 归档的消息不再进 getHistory；getFullHistory 照样有，按原来的顺序（留下的与归档的照时间交错）。
    */
-  archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }): Promise<number>;
+  archiveSpan(
+    sessionId: string,
+    span: { count: number; keep: readonly number[] },
+    verify?: ArchiveVerifier,
+  ): Promise<number>;
 
   /**
    * 清空所有会话的所有消息和归档。**不含元数据**：各命名空间由归属插件挂 `memory:clear`
@@ -177,35 +198,7 @@ export interface MemoryService {
   // ═══════════════════════════════════════════════════════════════════════
   // 结构化元数据存储
   //
-  // ── 这一面**刻意停在 KV**，以下四条是经实测的决定，不是尚未做的待办 ──
-  //
-  // 1. **不加查询原语（where / orderBy / join / 聚合）。**
-  //    实测八个消费方里七个只需要 KV；唯一不够用的是 `user-relation` 的关系图，而它在自己
-  //    一侧解决：一次 `loadAll` 得到的全图快照在整条处理链上传递，不重复取。
-  //    （这一层也不做进程内快照缓存：不变量靠不住。）
-  //    查询一旦进契约，第三方后端的门槛就从「实现几个 KV 方法」变成
-  //    「实现一个查询引擎」——那会废掉 memory 多实现（inmemory/sqlite/mongodb）这件事本身。
-  //
-  // 2. **不加 key 前缀扫描。** 实测：11 个 `listMetadata` 调用点里只有一个低频清理路径要
-  //    子集，其余都要全量（`loadAll` 本来就要全部四类，加了前缀反而要发四次查询）。
-  //
-  // 3. **不加载荷字段索引。** 技术上可行且快——sqlite 的 `json_extract` 表达式索引实测把
-  //    2 万行的点查从 15ms 降到 0.019ms（818×），mongodb 更简单（`data` 是真子文档）。
-  //    但那只有一个消费方需要，且是低频路径。真出现第二个需要按字段查的插件再说。
-  //
-  // 4. **namespace 不做 `ctx.id` stamping。** 现状是无主的全局字符串空间，与 events /
-  //    services / hooks 三原语「注册经闭包 ctx.id 的门面」的纪律确实背离。但它拦不住恶意
-  //    ——插件与内核同进程同权限，绕过门面直接 `getService('memory')` 就能读任意 namespace
-  //    ——只拦得住手滑。而唯一的实例（媒体识别读用户画像的档案）是
-  //    **有意的跨插件读**，正解是 DI（用户画像导出服务）而非 stamping，且该并入
-  //    「避免污染共享契约」那次统一处置，不单修一处留下不一致。
-  //    代价则是一次带迁移的破坏性变更（既有数据的 namespace 全变，而存量数据没有任何标记
-  //    能告诉我们哪个 namespace 归谁）。
-  //
-  // 若将来真要上结构化存储：**不自建 ORM**。选一个依赖轻、无框架绑定、driver 同时覆盖
-  // sqlite/mongo/mysql/postgres 的现成库；drizzle / kysely 都不支持 mongo，与本项目已有的
-  // mongodb 后端对不上。届时它应作为**实现细节**藏在某个存储插件里，而不是把该库的 API
-  // 抬成 Aalis 的公开契约。
+  // 元数据只约定按命名空间与键读写，载荷的筛选与索引由使用方负责。
   // ═══════════════════════════════════════════════════════════════════════
 
   /**
@@ -311,8 +304,7 @@ export async function clearMetadataNamespaces(
   const unreadable: string[] = [];
   for (const namespace of namespaces) {
     const keys = await mem.listMetadataKeys(namespace);
-    const readable = new Set((await mem.listMetadata(namespace)).map(e => e.key));
-    for (const key of keys) if (!readable.has(key)) unreadable.push(`${namespace}/${key}`);
+    for (const key of unreadableKeys(keys, await mem.listMetadata(namespace))) unreadable.push(`${namespace}/${key}`);
     listed.push(keys);
   }
   await mem.commitMetadata(
@@ -429,7 +421,7 @@ export async function readSince(
     const reached = messages.length > 0 && (messages[0].timestamp ?? 0) < since;
     if (exhausted || (reached && before.length >= lead)) {
       return {
-        lead: before.slice(before.length - lead),
+        lead: before.slice(Math.max(0, before.length - lead)),
         window: messages.filter(m => (m.timestamp ?? 0) >= since && keep(m)),
       };
     }

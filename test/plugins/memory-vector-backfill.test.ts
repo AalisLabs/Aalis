@@ -544,7 +544,7 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     replay.memory.setProgress(S, BASE);
     for (const [, record] of records) replay.memory.put(S, record);
     await start(replay);
-    await until(() => expect(replay.memory.progress(S)).toBe(at(19)));
+    await until(() => expect(replay.memory.progress(S)).toBe(at(19) - 1));
 
     expect(indexed(replay)).toEqual(indexed(live));
     expect(indexed(live)).toEqual(['真人发言', '平台事件转成的入站', '她的回复', '她发出的附件']);

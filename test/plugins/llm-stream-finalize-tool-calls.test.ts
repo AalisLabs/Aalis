@@ -9,11 +9,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
-// 流式收尾组装 toolCalls 的两条路径（收到终帧 / 流意外结束）行为一致。
-//
-// - ollama：EOF 兜底此前造的 id 是 `call_${i}`，与终帧、非流式的 `call_ollama_<时间戳>_<i>`
-//   不同格式，跨回合必撞；下游按 id 配对调用与结果（tool-search、memory-summary）。
-// - deepseek：服务端没给 tool_calls、正文里漏出工具调用标记时，两条收尾路径（与非流式）都只剥离标记、不当调用执行。
+// 收到终帧才交出工具调用，正文里的工具标记不当作调用执行。
 // - openai 与 deepseek：一帧里带几个工具调用时每个都报生成进度（只报最后一个时，界面按序号配的工具卡会串位）。
 // ════════════════════════════════════════════════════════════
 
@@ -78,7 +74,7 @@ async function lastChunk(model: LLMModel): Promise<ChatStreamChunk | undefined> 
   return last;
 }
 
-describe('ollama：工具调用 id 在各收尾路径同一格式', () => {
+describe('ollama：收到终帧才交出工具调用', () => {
   const toolFrame = `${JSON.stringify({ message: { content: '', tool_calls: [{ function: { name: 'get_time', arguments: {} } }] }, done: false })}\n`;
   const doneFrame = `${JSON.stringify({ message: { content: '' }, done: true })}\n`;
 
@@ -88,6 +84,10 @@ describe('ollama：工具调用 id 在各收尾路径同一格式', () => {
   ])('%s', async (_label, body) => {
     stubProvider(body);
     const model = await loadModel(ollama, { baseUrl: 'http://127.0.0.1:11434' });
+    if (body === toolFrame) {
+      await expect(lastChunk(model)).rejects.toThrow('结束标记');
+      return;
+    }
     const last = await lastChunk(model);
     expect(last?.done).toBe(true);
     expect(last?.toolCalls?.map(c => c.function.name)).toEqual(['get_time']);
@@ -109,11 +109,13 @@ describe('deepseek：服务端没给 tool_calls 时，正文里漏出的工具�
     return { hub, warns };
   }
 
-  const leak = `data: ${JSON.stringify({ choices: [{ delta: { content: `先查一下${BLOCK}` } }] })}\n`;
-  it.each([
-    ['收到 [DONE]', `${leak}data: [DONE]\n`],
-    ['流意外结束（无 [DONE]）', leak],
-  ])('流式 / %s：标记之前的正文照交，标记不交出，收尾没有工具调用', async (_label, body) => {
+  const leak = `data: ${JSON.stringify({ choices: [{ delta: { content: `先查一下${BLOCK}` } }] })}\n\n`;
+  it('含标记的流缺少结束帧时报错', async () => {
+    stubProvider(leak);
+    await expect(lastChunk(await loadModel(deepseek, DEEPSEEK))).rejects.toThrow('结束标记');
+  });
+  it('流式收到结束帧时标记之前的正文照交，标记不交出，收尾没有工具调用', async () => {
+    const body = `${leak}data: [DONE]\n\n`;
     const { hub, warns } = warnHub();
     stubProvider(body);
     const model = await loadModel(deepseek, DEEPSEEK, hub);
@@ -134,7 +136,7 @@ describe('deepseek：服务端没给 tool_calls 时，正文里漏出的工具�
 
   /** 按 parts 逐帧交出正文、以 [DONE] 收尾的流，交出模型给出的全部正文增量 */
   const streamed = async (parts: string[]): Promise<string> => {
-    const frame = (content: string) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n`;
+    const frame = (content: string) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
     stubProvider(`${parts.map(frame).join('')}data: [DONE]\n`);
     const model = await loadModel(deepseek, DEEPSEEK);
     let text = '';
@@ -201,7 +203,7 @@ describe.each([
         },
       ],
     };
-    stubProvider(`data: ${JSON.stringify(frame)}\ndata: [DONE]\n`);
+    stubProvider(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n`);
     const model = await loadModel(plugin, { apiKey: 'k', baseUrl: 'https://gw.invalid' });
     const progress: Array<[number, string, number]> = [];
     let last: ChatStreamChunk | undefined;

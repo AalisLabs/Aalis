@@ -21,6 +21,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import {
   BASE_TIMESTAMP,
   budgetOf,
+  conversationOf,
   endTurn,
   fakeSummaryLLM,
   setupSummary,
@@ -110,6 +111,20 @@ describe('plugin-memory-summary: 摘要预算', () => {
     expect(budget).toBeLessThan(16_000);
     expect(budgetOf(llm.requests[0])).toBe(budget);
     expect(systemOf(llm.requests[0])).toContain(`其中保留的原文合计不超过 ${Math.floor(0.1 * tokensOf(lines))} tokens`);
+  });
+
+  it('第一条就需要截断时，保留上限只计请求实际带上的文字', async () => {
+    const llm = fakeSummaryLLM({ contextLength: 8192, maxOutputTokens: 2048 });
+    const { memory, compression } = await setup({}, llm.model);
+    const text = '长'.repeat(20000);
+    await memory.saveMessage('s', { role: 'user', content: text, timestamp: 1 });
+    await compression.compress('s', { reason: 'manual' });
+    const request = llm.requests[0];
+    const sent = conversationOf(request);
+    expect(sent.length).toBeLessThan(text.length);
+    expect(systemOf(request)).toContain(
+      `其中保留的原文合计不超过 ${Math.floor(0.1 * estimateTextTokens(sent))} tokens`,
+    );
   });
 
   it('要压的不到 1000 时不少于 1000', async () => {

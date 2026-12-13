@@ -8,7 +8,17 @@ import type {
   LLMModel,
   ThinkingLevels,
 } from '@aalis/api-llm';
-import { LLMCapabilities, llm, metered, requestedThinking, retrying, thinkingLevelsOf } from '@aalis/api-llm';
+import {
+  LLMCapabilities,
+  llm,
+  metered,
+  parseModelCapabilities,
+  parseModels,
+  parseProviderCapabilities,
+  requestedThinking,
+  retrying,
+  thinkingLevelsOf,
+} from '@aalis/api-llm';
 import type { network } from '@aalis/api-network';
 import type { BoundOf, lifecycle, logger, provide } from '@aalis/core';
 import { configError, missingConfigError } from '@aalis/schema-config';
@@ -40,56 +50,6 @@ const { Chat, ToolCalling, Streaming, Thinking } = LLMCapabilities;
  * 单模型能力覆盖里没写的模型的能力：不按模型名猜。不收思考字段的模型在覆盖里写成不含 thinking 的，能看图的写上 vision
  */
 const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thinking];
-
-// ===== 配置解析 =====
-
-/** 解析自定义模型列表：支持逗号分隔和换行分隔；重复的 id 只留第一次出现的那个，登记与计数都按它 */
-function parseCustomModels(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[,\n]/)
-        .map(s => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-
-/**
- * 解析单模型能力覆盖（textarea）。格式：每行 `<modelId>: cap1,cap2,...`。
- * 返回 Map，写了的模型用这里的能力（覆盖而非叠加）。
- *
- * 按**最后一个**冒号切分：兼容端点的模型 id 可能自带冒号（Ollama /v1 的 `qwen3:8b`、
- * OpenRouter 的 `xxx:free`、OpenAI 微调模型 `ft:gpt-4o-mini:org::id`），按首个冒号切会把 id
- * 截断、能力段变成 `8b: chat`，这行覆盖永远不命中。能力名本身不含冒号，故末位冒号即分隔符。
- */
-function parseModelCapabilities(raw: string): Map<string, LLMCapability[]> {
-  const out = new Map<string, LLMCapability[]>();
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const colonIdx = trimmed.lastIndexOf(':');
-    if (colonIdx < 0) continue;
-    const modelId = trimmed.slice(0, colonIdx).trim();
-    const caps = trimmed
-      .slice(colonIdx + 1)
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) as LLMCapability[];
-    if (modelId && caps.length > 0) out.set(modelId, caps);
-  }
-  return out;
-}
-
-/** 解析适配器默认能力（逗号/空格/换行分隔） */
-function parseProviderCapabilities(raw: string): LLMCapability[] {
-  return raw
-    .split(/[,\s]/)
-    .map(s => s.trim())
-    .filter(Boolean) as LLMCapability[];
-}
-
-// ===== 每个模型一个 LLMModel 条目 =====
 
 type RefreshResult = { added: string[]; removed: string[]; total: number };
 
@@ -137,7 +97,7 @@ export async function provideModels(
   config: CompatConfig,
   dialect: Dialect,
 ): Promise<void> {
-  const customModels = parseCustomModels(config.customModels);
+  const customModels = parseModels(config.customModels);
   const modelCapabilities = parseModelCapabilities(config.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(config.providerCapabilities);
 
@@ -199,7 +159,7 @@ export async function provideModels(
   // 初次登记。发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
   let discoveryError: string | TextRef | undefined;
   const remoteIds = config.discoverModels
-    ? await client.fetchRemoteModelIds(lifecycle.use.signal).catch((err: unknown) => {
+    ? await client.fetchRemoteModelIds().catch((err: unknown) => {
         discoveryError = textOf(err);
         return [];
       })
@@ -230,7 +190,7 @@ export async function provideModels(
    * 发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销
    */
   async function refreshModels(): Promise<RefreshResult> {
-    const next = withCustomModels(await client.fetchRemoteModelIds(lifecycle.use.signal));
+    const next = withCustomModels(await client.fetchRemoteModelIds());
     lifecycle.use.signal.throwIfAborted();
     const nextSet = new Set(next);
     const added: string[] = [];

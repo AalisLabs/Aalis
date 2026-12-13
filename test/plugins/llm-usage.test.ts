@@ -124,6 +124,7 @@ describe('模型调用的记账', () => {
   it('服务商回的用量运行时不可信：输入或输出不是非负有限数的当没报，缓存命中不是时不带、比输入多时截到输入', async () => {
     const cases: Array<[unknown, Partial<LLMUsageEvent> | undefined]> = [
       [{ promptTokens: 100, completionTokens: 20, totalTokens: 120, cachedPromptTokens: null }, {}],
+      [{ ...USAGE, cachedPromptTokens: 0 }, { cachedTokens: 0 }],
       [{ promptTokens: 100, completionTokens: 20, totalTokens: 120, cachedPromptTokens: 150 }, { cachedTokens: 100 }],
       [{ completionTokens: 20, totalTokens: 20 }, undefined],
       [{ promptTokens: Number.NaN, completionTokens: 20, totalTokens: 20 }, undefined],

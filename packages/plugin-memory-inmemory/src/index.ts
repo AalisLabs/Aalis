@@ -1,4 +1,5 @@
 import {
+  type ArchiveVerifier,
   type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
@@ -6,6 +7,7 @@ import {
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  replaceLiteral,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -22,20 +24,33 @@ function recent<T>(items: T[], limit: number): T[] {
   return items.slice(Math.max(0, items.length - limit));
 }
 
+/** 历史按时间升序，找满足下界的第一条。 */
+function lowerBound(history: HistoryEntry[], timestamp: number, exclusive = false) {
+  let lo = 0,
+    hi = history.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const ts = history[mid].message.timestamp!;
+    if (exclusive ? ts <= timestamp : ts < timestamp) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 class InMemoryFallbackService implements MemoryService {
   /**
    * 每个会话一个按时间排（同毫秒按写入序）的数组：留下的原文早于之后归档的消息，活跃与归档分两个数组就只能表达「归档的都在
    * 前面」，完整历史的次序会错。写入按时间戳插到位置上，getHistory、getFullHistory 与 archiveSpan 数位置都按这个次序
    */
   private sessions = new Map<string, HistoryEntry[]>();
-  /** namespace → key → { data, updatedAt }。带上写入时间，与另两家后端的返回结构对齐。 */
+  /** namespace → key → { data, updatedAt }。 */
   private metadata = new Map<string, Map<string, { data: Record<string, unknown>; updatedAt: number }>>();
   private readonly rangeQueryLimit: number;
   private readonly crossSessionMaxLimit: number;
 
-  constructor(opts: { rangeQueryLimit?: number; crossSessionMaxLimit?: number } = {}) {
-    this.rangeQueryLimit = Math.max(1, opts.rangeQueryLimit ?? 500);
-    this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit ?? 1000);
+  constructor(opts: { rangeQueryLimit: number; crossSessionMaxLimit: number }) {
+    this.rangeQueryLimit = Math.max(1, Math.floor(opts.rangeQueryLimit));
+    this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit);
   }
 
   /** 这个会话的条目，没有时建一个空的 */
@@ -52,9 +67,10 @@ class InMemoryFallbackService implements MemoryService {
     const stored = storedMessage(message);
     const history = this.history(sessionId);
     // 插在最后一条不晚于它的之后：同毫秒的按写入序
-    let at = history.length;
-    while (at > 0 && (history[at - 1].message.timestamp ?? 0) > stored.timestamp) at--;
-    history.splice(at, 0, { archived: false, message: stored });
+    const entry = { archived: false, message: stored };
+    if (history.length && history[history.length - 1].message.timestamp! > stored.timestamp)
+      history.splice(lowerBound(history, stored.timestamp, true), 0, entry);
+    else history.push(entry);
   }
 
   async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
@@ -67,12 +83,11 @@ class InMemoryFallbackService implements MemoryService {
 
   async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }): Promise<HistoryEntry[]> {
     const history = this.sessions.get(sessionId) ?? [];
-    const from = after === undefined ? 0 : history.findIndex(e => (e.message.timestamp ?? 0) > after);
-    if (from < 0) return [];
+    const from = after === undefined ? 0 : lowerBound(history, after, true);
     // 取够 limit 条之后取完最后一条所在的那一毫秒
     let to = Math.min(from + limit, history.length);
     while (to < history.length && history[to].message.timestamp === history[to - 1].message.timestamp) to++;
-    return history.slice(from, to).map(({ message, archived }) => ({ message, archived }));
+    return structuredClone(history.slice(from, to));
   }
 
   async listSessions(): Promise<string[]> {
@@ -92,7 +107,7 @@ class InMemoryFallbackService implements MemoryService {
     const active = this.active(sessionId);
     const said = active.flatMap((e, i) => (CONTROL_KINDS.includes(e.message.kind ?? '') ? [] : [i]));
     const before = said[said.length - limit - 1];
-    return active.slice(before === undefined ? 0 : before + 1).map(e => e.message);
+    return structuredClone(active.slice(before === undefined ? 0 : before + 1).map(e => e.message));
   }
 
   async countHistory(sessionId: string): Promise<number> {
@@ -108,18 +123,22 @@ class InMemoryFallbackService implements MemoryService {
     this.sessions.clear();
   }
 
-  async archiveSpan(sessionId: string, { count, keep }: { count: number; keep: readonly number[] }): Promise<number> {
+  async archiveSpan(
+    sessionId: string,
+    { count, keep }: { count: number; keep: readonly number[] },
+    verify?: ArchiveVerifier,
+  ): Promise<number> {
     const kept = new Set(keep);
-    const span = this.active(sessionId)
-      .slice(0, count)
-      .filter((_, i) => !kept.has(i));
+    const selected = this.active(sessionId).slice(0, count);
+    verify?.(structuredClone(selected.map(e => e.message)));
+    const span = selected.filter((_, i) => !kept.has(i));
     // 中间没有 await：与 commitMetadata 同理，整段一次标完
     for (const entry of span) entry.archived = true;
     return span.length;
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
-    return recent(this.sessions.get(sessionId) ?? [], limit).map(e => e.message);
+    return structuredClone(recent(this.sessions.get(sessionId) ?? [], limit).map(e => e.message));
   }
 
   async getMessagesBySessionRange(
@@ -130,17 +149,16 @@ class InMemoryFallbackService implements MemoryService {
     excludeKinds?: string[],
   ): Promise<Message[]> {
     const excludeKindSet = excludeKinds && excludeKinds.length > 0 ? new Set(excludeKinds) : null;
-    return (this.sessions.get(sessionId) ?? [])
-      .map(e => e.message)
-      .filter(m => {
-        const ts = m.timestamp ?? 0;
-        if (ts < fromTs || ts > toTs) return false;
-        if (roles && roles.length > 0 && !roles.includes(m.role)) return false;
-        if (excludeKindSet && m.kind && excludeKindSet.has(m.kind)) return false;
-        return true;
-      })
-      .sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0))
-      .slice(0, this.rangeQueryLimit);
+    const history = this.sessions.get(sessionId) ?? [];
+    const result: Message[] = [];
+    for (let i = lowerBound(history, fromTs); i < history.length && result.length < this.rangeQueryLimit; i++) {
+      const m = history[i].message;
+      if (m.timestamp! > toTs) break;
+      if (roles?.length && !roles.includes(m.role)) continue;
+      if (m.kind && excludeKindSet?.has(m.kind)) continue;
+      result.push(m);
+    }
+    return structuredClone(result);
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
@@ -169,7 +187,7 @@ class InMemoryFallbackService implements MemoryService {
       }
     }
     all.sort((a, b) => (b.message.timestamp ?? 0) - (a.message.timestamp ?? 0));
-    return all.slice(0, limit).reverse();
+    return structuredClone(all.slice(0, limit).reverse());
   }
 
   // ----- 结构化元数据存储 -----
@@ -185,11 +203,7 @@ class InMemoryFallbackService implements MemoryService {
       ns = new Map();
       this.metadata.set(namespace, ns);
     }
-    // 存**深拷贝**而非引用。sqlite/mongodb 都经序列化，天然是拷贝；inmemory 若直接存引用，
-    // 调用方事后改原对象就会静默改到「已落盘」的内容 —— 那会让刷盘类缺陷在本后端上原理性
-    // 地测不出来（session-manager 传的正是 this.sessions 里的活对象）。
-    // 存的样子照 storedValue 的规则，与另几家一致；不可序列化的值在这里就抛。
-    ns.set(key, { data: storedValue(data), updatedAt });
+    ns.set(key, { data, updatedAt });
   }
 
   private deleteSync(namespace: string, key: string): void {
@@ -200,21 +214,19 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   async saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
-    this.putSync(namespace, key, data);
+    this.putSync(namespace, key, storedValue(data));
   }
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
     const d = this.metadata.get(namespace)?.get(key)?.data;
-    // 同样返回拷贝：调用方改读回来的对象不该污染存储（另两家经序列化，本就如此）。
+    // 调用方修改读回的对象不影响存储。
     return d === undefined ? undefined : (JSON.parse(JSON.stringify(d)) as Record<string, unknown>);
   }
 
   async listMetadata(namespace: string): Promise<MetadataEntry[]> {
     const ns = this.metadata.get(namespace);
     if (!ns) return [];
-    // 按 key 升序：另两家都走 (namespace,key) 索引扫、天然有序，本家的 Map 是插入序。
-    // 契约不承诺顺序，但三家不一致会让「在 inmemory 上写的测试到 sqlite 上换个顺序」这类
-    // 问题只在生产暴露。
+    // 按 key 升序，读取次序不受写入顺序影响。
     return [...ns.entries()]
       .map(([key, e]) => ({
         key,
@@ -256,7 +268,7 @@ class InMemoryFallbackService implements MemoryService {
     for (let i = entries.length - 1; i >= 0 && count < recentLimit; i--) {
       const { content } = entries[i].message;
       if (content?.includes(from)) {
-        entries[i].message = { ...entries[i].message, content: content.replaceAll(from, to) };
+        entries[i].message = { ...entries[i].message, content: replaceLiteral(content, from, to) };
         count++;
       }
     }
@@ -315,10 +327,7 @@ export default definePlugin({
   uses: { config, logger, provide },
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    const service = new InMemoryFallbackService({
-      rangeQueryLimit: cfg.rangeQueryLimit,
-      crossSessionMaxLimit: cfg.crossSessionMaxLimit,
-    });
+    const service = new InMemoryFallbackService(cfg);
     // 负优先级：本后端是兜底，任何持久化后端在场都该压过它
     caps.provide.use(memory, service, { priority: -100 });
     caps.logger.use.info('内存记忆服务已启用 (数据不会持久化)');

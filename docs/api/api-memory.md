@@ -15,7 +15,7 @@ interface MemoryService {
   saveMessage(sessionId: string, message: Message): Promise<void>;
   getHistory(sessionId: string, limit?: number): Promise<Message[]>;
   clearSession(sessionId: string): Promise<void>;
-  archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }): Promise<number>;
+  archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }, verify?: (selected: readonly Message[]) => void): Promise<number>;
   clearAll(): Promise<void>;
   getFullHistory(sessionId: string, limit?: number): Promise<Message[]>;
   countHistory(sessionId: string): Promise<number>;
@@ -68,7 +68,7 @@ type MetadataOp =
 - **`getFullHistory`**：含已归档的完整历史，给界面画：最近 `limit` 条，事件标记也占条数。
 - **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。
   - `count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。`keep` 里落在这一段之外的下标不起作用，重复的下标与一个相同。
-  - 位置按调用这一刻的活跃历史算。调用方读快照之后若有写入插进这一段（时间戳早于段尾的晚到消息、按时间戳删除），归档的会错位：调用方要在调用之前核对快照。之后追加的新消息在这一段之外，不受影响。
+  - 位置按后端选中的活跃历史算。调用方依赖先前的快照时，传入同步的 `verify`。后端在写入前把选中的这一段交给它核对，包含 `keep` 的位置。核对抛错时后端不归档，原样抛出。之后追加的新消息在这一段之外，不受影响。
   - 原子性按后端分档（与 `commitMetadata` 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次 `updateMany`，不是事务，中途出错时可能只归档了一部分。
   - 归档的消息不再进 `getHistory`；`getFullHistory` 照样有，按原来的顺序（留下的与归档的照时间交错）。
 - **`replaceMessageAt`**：把指定会话里这个时间戳的消息（含归档的，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经 message-archive 写下的各条时间戳各不相同，按它认得出是哪一条。
@@ -121,7 +121,7 @@ type CopyMemoryResult =
 1. `target` 要是空的（`listSessions` 与 `listMetadataNamespaces` 都为空）。不空就不拷，交回 `target` 里的会话数与命名空间数。
 2. 数源：会话、消息、其中归档的、命名空间、元数据条数（读不出的也算）。
 3. 拷：会话按完整历史的次序一页页读（`readEntries`）、一页页写（`appendEntries`），一页 `pageSize` 条（缺省 1000）；命名空间整个读出（`listMetadata`），一次 `commitMetadata` 写进，带原来的 `updatedAt`。读不出的元数据条目拷不了，计入 `unreadable`。
-4. 比对：两边各读一遍，会话与命名空间按 id 排序逐个比：消息逐字段与归档与否，元数据的 `data` 与 `updatedAt`；值为 `undefined` 的字段与没有一样，`null` 与没有不一样。源这一边按存的规则（`storedMessage`、`storedValue`）规整后再比：源里以前写下的、不合规则的值（如 files 旧行里规则之外的字段）拷过去照规则存，不算不一样。不一样时 `mismatch` 点名第一处不一样的会话或命名空间。拷贝途中源有新写入的，比对报不一样；不加锁。
+4. 比对：两边各读一遍，会话与命名空间按 id 排序逐个比：消息逐字段与归档与否，元数据的 `data` 与 `updatedAt`；值为 `undefined` 的字段与没有一样，`null` 与没有不一样。源这一边按存的规则（`storedMessage`、`storedValue`）规整后再比：源里以前写下的、不合规则的值（如 files 旧行里规则之外的字段）拷过去照规则存，不算不一样。不一样时 `mismatch` 点名第一处不一样的会话或命名空间。比对每个会话时记下源的总条数与最后一条记录。交回结果前再逐会话读取这两项，任一项变化都报不一致。拷贝不加锁，不能发现最后一次核对该会话之后的写入，也不能靠这两项发现只改动中间记录的操作。
 
 途中每 10 秒经 `logger` 记一条进度（「拷贝记忆：数源 / 拷消息 / 拷元数据 / 比对，第几个……」）。中途出错（读写失败、提供者下线）时抛出，`target` 里已写进的留着。
 

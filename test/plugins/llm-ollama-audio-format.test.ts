@@ -21,7 +21,9 @@ afterEach(async () => {
 });
 
 /** 桩 fetch：报一个能听音频的模型；兼容接口的请求体记进 sent，回一句话 */
-async function start(): Promise<{ model: LLMModel; sent: Array<{ messages: Array<{ content: unknown }> }> }> {
+async function start(
+  logger = silentLogger(),
+): Promise<{ model: LLMModel; sent: Array<{ messages: Array<{ content: unknown }> }> }> {
   const sent: Array<{ messages: Array<{ content: unknown }> }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input));
@@ -30,7 +32,7 @@ async function start(): Promise<{ model: LLMModel; sent: Array<{ messages: Array
     sent.push(JSON.parse(String(init?.body)));
     return Response.json({ choices: [{ message: { content: '听到了' }, finish_reason: 'stop' }] });
   }) as typeof fetch;
-  const app = new App({ logger: silentLogger() });
+  const app = new App({ logger });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -43,6 +45,18 @@ async function start(): Promise<{ model: LLMModel; sent: Array<{ messages: Array
 const ask = (audio: string): ChatModelRequest => ({ messages: [{ role: 'user', content: '听听', audios: [audio] }] });
 
 describe('Ollama 兼容接口的音频格式', () => {
+  it('音频应答只在信息日志记录长度，正文仍交给调用方', async () => {
+    const logs: string[] = [];
+    const logger = silentLogger();
+    logger.child = () => logger;
+    logger.info = (...args) => {
+      logs.push(args.join(' '));
+    };
+    const { model } = await start(logger);
+    expect((await model.chat(ask('data:audio/wav;base64,AAAA'))).content).toBe('听到了');
+    expect(logs.join(' ')).toContain('ollama-audio');
+    expect(logs.join(' ')).not.toContain('听到了');
+  });
   it.each([
     ['data:audio/mpeg;base64,AAAA', 'mp3'],
     ['data:audio/wav;base64,AAAA', 'wav'],

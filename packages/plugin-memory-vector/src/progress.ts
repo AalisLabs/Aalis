@@ -35,7 +35,7 @@ interface ProgressDeps {
   /** 该收录的记录，与实时收录同一个判断 */
   indexable(message: Message): boolean;
   /** 补收读到的一条交给收录队列：队列空着时才放，停下之后不放 */
-  backfill(sessionId: string, message: Stamped): Promise<void>;
+  backfill(sessionId: string, message: Stamped, valid: () => boolean): Promise<void>;
   logger: Logger;
   /** 本次激活的中止信号：开始关之后不再补收、不写进度 */
   signal: AbortSignal;
@@ -53,13 +53,12 @@ interface SessionProgress {
   /** 读存量的那一次 */
   scan?: Promise<void>;
   /** 有一笔进度在写 */
-  writing: boolean;
-}
-
-/** 读到的起点：首次启用的时刻，与这次能不能补收 */
-interface Loaded {
-  floor: number;
-  replay: boolean;
+  writing?: Promise<void>;
+  /** 按时间顺序扫描，已扫描区间内只有尚未补完的消息还需要实时事件。 */
+  scanned?: number;
+  arrived: Set<number>;
+  /** 仅在读取存量期间保留已删除或已由实时事件接手的位置。 */
+  skipped?: Set<number>;
 }
 
 export function createProgress(deps: ProgressDeps) {
@@ -67,20 +66,20 @@ export function createProgress(deps: ProgressDeps) {
   const sessions = new Map<string, SessionProgress>();
   /** 落库的进度：启动时读到的与之后写成的 */
   const persisted = new Map<string, number>();
-  let loading: Promise<Loaded | undefined> | undefined;
+  let loading: Promise<boolean | undefined> | undefined;
   let floor = Number.POSITIVE_INFINITY;
 
   function stateOf(sessionId: string): SessionProgress {
     let state = sessions.get(sessionId);
     if (!state) {
-      state = { pending: new Set(), last: Number.NEGATIVE_INFINITY, ready: false, writing: false };
+      state = { pending: new Set(), last: Number.NEGATIVE_INFINITY, ready: false, arrived: new Set() };
       sessions.set(sessionId, state);
     }
     return state;
   }
 
   /** 读首次启用的时刻（没有就记下此刻）与各会话落库的进度；读一次，读不成的这次不补收、不记进度 */
-  function load(mem: MemoryService): Promise<Loaded | undefined> {
+  function load(mem: MemoryService): Promise<boolean | undefined> {
     loading ??= (async () => {
       const stored = (await mem.getMetadata(FLOOR_NAMESPACE, FLOOR_KEY))?.at;
       if (typeof stored === 'number') floor = stored;
@@ -93,7 +92,7 @@ export function createProgress(deps: ProgressDeps) {
       }
       const replay = deps.canReplace();
       if (!replay) logger.warn('向量存储不支持按条件删除，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常');
-      return { floor, replay };
+      return replay;
     })().catch(err => {
       logger.warn('读向量收录的进度失败，这次不补收、不记进度:', err);
       return undefined;
@@ -104,26 +103,36 @@ export function createProgress(deps: ProgressDeps) {
   /** 这个会话的存量读一次（已在读或读过的不再读）；记忆不在时不读，下次见到写入再试 */
   function ensureScan(sessionId: string, state: SessionProgress): Promise<void> | undefined {
     const mem = deps.memory();
-    if (state.scan || !mem) return state.scan;
+    if (state.ready || state.scan || !mem) return state.scan;
+    const skipped = new Set<number>();
+    state.skipped = skipped;
     state.scan = (async () => {
       try {
         const loaded = await load(mem);
-        if (loaded) await scan(mem, sessionId, state, loaded);
+        if (loaded !== undefined) await scan(mem, sessionId, state, loaded, skipped);
       } catch (err) {
         logger.warn(`读向量收录的存量失败，这个会话这次不往前记进度 (session=${sessionId}):`, err);
+      } finally {
+        state.skipped = undefined;
       }
     })();
     return state.scan;
   }
 
-  async function scan(mem: MemoryService, sessionId: string, state: SessionProgress, loaded: Loaded): Promise<void> {
-    if (loaded.replay) {
+  async function scan(
+    mem: MemoryService,
+    sessionId: string,
+    state: SessionProgress,
+    replay: boolean,
+    skipped: ReadonlySet<number>,
+  ): Promise<void> {
+    if (replay) {
       // 按范围读一页的条数由后端定，翻到读空为止
-      for (let from = (persisted.get(sessionId) ?? loaded.floor - 1) + 1; ; ) {
+      for (let from = (persisted.get(sessionId) ?? floor - 1) + 1; ; ) {
         const to = (state.firstWritten ?? Number.MAX_SAFE_INTEGER) - 1;
         if (from > to) break;
         const page = await mem.getMessagesBySessionRange(sessionId, from, to);
-        if (signal.aborted) return;
+        if (signal.aborted || state.ready) return;
         const rows = page.filter(
           (m): m is Stamped =>
             typeof m.timestamp === 'number' &&
@@ -132,43 +141,59 @@ export function createProgress(deps: ProgressDeps) {
         );
         if (rows.length === 0) break;
         for (const message of rows) {
+          if (skipped.has(message.timestamp)) continue;
+          state.scanned = message.timestamp;
           state.last = Math.max(state.last, message.timestamp);
-          if (message.metadata?.[WellKnownMetadataKeys.Arrived] === true || !deps.indexable(message)) continue;
+          if (!deps.indexable(message)) continue;
           state.pending.add(message.timestamp);
-          await deps.backfill(sessionId, message);
-          if (signal.aborted) return;
+          if (message.metadata?.[WellKnownMetadataKeys.Arrived] === true) {
+            state.arrived.add(message.timestamp);
+            continue;
+          }
+          await deps.backfill(sessionId, message, () => state.pending.has(message.timestamp));
+          if (signal.aborted || state.ready) return;
         }
         from = rows[rows.length - 1].timestamp + 1;
       }
     }
     state.ready = true;
-    advance(sessionId, state);
+    record(sessionId, state);
   }
 
-  const target = (state: SessionProgress) => (state.pending.size > 0 ? Math.min(...state.pending) - 1 : state.last);
+  function target(state: SessionProgress) {
+    let upTo = state.last;
+    for (const timestamp of state.pending) upTo = Math.min(upTo, timestamp - 1);
+    return upTo;
+  }
 
   /**
    * W 涨了就写；在写的那一笔写完再看有没有更新的。开始关之后不写：被放掉的、被中止的随后也报成做完，记忆可能已在关，W 停在它们
    * 之前，下次启动补收
    */
-  async function advance(sessionId: string, state: SessionProgress): Promise<void> {
+  function advance(sessionId: string, state: SessionProgress) {
     const mem = deps.memory();
-    if (!state.ready || state.writing || !mem) return;
-    state.writing = true;
-    try {
-      for (
-        let upTo = target(state);
-        !signal.aborted && upTo > (persisted.get(sessionId) ?? floor - 1);
-        upTo = target(state)
-      ) {
-        await mem.saveMetadata(PROGRESS_NAMESPACE, sessionId, { upTo });
-        persisted.set(sessionId, upTo);
+    if (!state.ready || !mem) return;
+    if (state.writing) return state.writing;
+    state.writing = (async () => {
+      // 在写入任务登记之后再取目标，任务退出前同步撤下，避免落定与撤下之间漏记进度。
+      await Promise.resolve();
+      try {
+        for (
+          let upTo = target(state);
+          !signal.aborted && upTo > (persisted.get(sessionId) ?? floor - 1);
+          upTo = target(state)
+        ) {
+          await mem.saveMetadata(PROGRESS_NAMESPACE, sessionId, { upTo });
+          persisted.set(sessionId, upTo);
+        }
+      } finally {
+        state.writing = undefined;
       }
-    } catch (err) {
-      logger.warn(`记下向量收录的进度失败 (session=${sessionId}):`, err);
-    } finally {
-      state.writing = false;
-    }
+    })();
+    return state.writing;
+  }
+  function record(sessionId: string, state: SessionProgress) {
+    advance(sessionId, state)?.catch(err => logger.warn(`记下向量收录的进度失败 (session=${sessionId}):`, err));
   }
 
   return {
@@ -176,7 +201,7 @@ export function createProgress(deps: ProgressDeps) {
     async start(): Promise<void> {
       const mem = deps.memory();
       const loaded = mem && (await load(mem));
-      if (!loaded?.replay) return;
+      if (!loaded) return;
       const ids = new Set(persisted.keys());
       const listed = deps.listSessions();
       if (listed) for (const id of listed) ids.add(id);
@@ -186,6 +211,49 @@ export function createProgress(deps: ProgressDeps) {
         await ensureScan(id, stateOf(id));
       }
     },
+    /** 已补收的区间不再逐条记键。扫描还在读这一页时，实时消息先接手就由扫描跳过。 */
+    live(sessionId: string, timestamp: number | undefined) {
+      const state = sessions.get(sessionId);
+      if (!state || timestamp === undefined) return true;
+      if (state.arrived.delete(timestamp)) return true;
+      if (state.scanned !== undefined && timestamp <= state.scanned) return false;
+      if (state.skipped && timestamp < (state.firstWritten ?? Infinity)) {
+        state.skipped.add(timestamp);
+        state.pending.add(timestamp);
+        state.last = Math.max(state.last, timestamp);
+      }
+      return true;
+    },
+    deleted(sessionId: string, timestamps: number[]) {
+      const state = sessions.get(sessionId);
+      if (!state) return;
+      for (const ts of timestamps) {
+        state.skipped?.add(ts);
+        state.arrived.delete(ts);
+        state.pending.delete(ts);
+      }
+      record(sessionId, state);
+    },
+    /** 清空连同已写入历史、还在排队或补完中的消息一起生效。交回前等进度落库。 */
+    async clear(sessionId?: string) {
+      const mem = deps.memory();
+      if (!mem) return;
+      if ((await load(mem)) === undefined) throw new Error('无法读取向量收录进度');
+      const ids =
+        sessionId === undefined
+          ? new Set([...sessions.keys(), ...persisted.keys(), ...(await mem.listSessions())])
+          : [sessionId];
+      for (const id of ids) {
+        const state = stateOf(id);
+        const last = (await mem.getFullHistory(id, 1))[0]?.timestamp;
+        state.last = Math.max(last ?? -Infinity, state.last);
+        state.scanned = state.last;
+        state.arrived.clear();
+        state.pending.clear();
+        state.ready = true;
+        await advance(id, state);
+      }
+    },
     /** 存档写下一条（写入事件）：该收录的记进未完成集合 */
     written(sessionId: string, message: Message): void {
       const { timestamp } = message;
@@ -193,16 +261,20 @@ export function createProgress(deps: ProgressDeps) {
       const state = stateOf(sessionId);
       state.firstWritten ??= timestamp;
       state.last = Math.max(state.last, timestamp);
-      if (deps.indexable(message)) state.pending.add(timestamp);
+      if (deps.indexable(message)) {
+        state.pending.add(timestamp);
+        // 清空之后，判定才结束的入站可能以原来的时间戳重新写入。
+        if (state.scanned !== undefined && timestamp <= state.scanned) state.arrived.add(timestamp);
+      }
       void ensureScan(sessionId, state);
-      void advance(sessionId, state);
+      record(sessionId, state);
     },
     /** 一条落定：收录成功、按规则跳过，或失败并记了 warn */
     settled(sessionId: string, timestamp: number): void {
       const state = sessions.get(sessionId);
       if (!state) return;
       state.pending.delete(timestamp);
-      void advance(sessionId, state);
+      record(sessionId, state);
     },
   };
 }

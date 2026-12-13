@@ -4,6 +4,7 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
+  incompleteStream: '模型应答流缺少结束标记或数据不完整',
   levelOff: '关',
   levelOn: '开',
   levelMinimal: '最低',

@@ -1,5 +1,6 @@
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import {
+  type ArchiveVerifier,
   type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
@@ -7,6 +8,7 @@ import {
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  replaceLiteral,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -311,15 +313,16 @@ export class MongoMemoryService implements MemoryService {
     }));
   }
 
-  async archiveSpan(sessionId: string, { count, keep }: { count: number; keep: readonly number[] }): Promise<number> {
+  async archiveSpan(
+    sessionId: string,
+    { count, keep }: { count: number; keep: readonly number[] },
+    verify?: ArchiveVerifier,
+  ): Promise<number> {
     // 与 getHistory 同序：_id 次键让同毫秒的消息按插入序数位置
-    const docs = await limited(
-      this.collection
-        .find({ sessionId, archived: { $ne: true } })
-        .sort({ timestamp: 1, _id: 1 })
-        .project({ _id: 1 }),
-      count,
-    );
+    const cursor = this.collection.find({ sessionId, archived: { $ne: true } }).sort({ timestamp: 1, _id: 1 });
+    if (!verify) cursor.project({ _id: 1 });
+    const docs = await limited(cursor, count);
+    verify?.(docs.map(doc => this.docToMessage(doc)));
     const kept = new Set(keep);
     const result = await this.collection.updateMany(
       { _id: { $in: docs.filter((_, i) => !kept.has(i)).map(d => d._id) } },
@@ -417,7 +420,7 @@ export class MongoMemoryService implements MemoryService {
     let count = 0;
     for (const doc of docs) {
       if (doc.content?.includes(from)) {
-        const updated = doc.content.replaceAll(from, to);
+        const updated = replaceLiteral(doc.content, from, to);
         await this.collection.updateOne({ _id: doc._id }, { $set: { content: updated } });
         count++;
       }

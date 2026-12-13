@@ -38,6 +38,23 @@ describe.each(MEMORY_BACKENDS)('%s：archiveSpan', (_name, open) => {
     return opened.mem;
   }
 
+  it('替换正文时按字面写入美元符和匹配占位符', async () => {
+    const mem = await seeded([msg('原文', 1)]);
+    expect(await mem.updateMessageContent('s', '原文', '$&$$')).toBe(1);
+    expect(contents(await mem.getHistory('s'))).toEqual(['$&$$']);
+  });
+  it('选定归档记录时前缀已变化，保留全部活跃消息', async () => {
+    const mem = await seeded(numbered(2));
+    const expected = await mem.getHistory('s');
+    await mem.saveMessage('s', msg('插入', 1));
+    await expect(
+      mem.archiveSpan('s', { count: 2, keep: [] }, selected => {
+        expect(contents([...selected])).toEqual(['插入', 'm0']);
+        if (selected[0].timestamp !== expected[0].timestamp) throw new Error('历史变化');
+      }),
+    ).rejects.toThrow('历史变化');
+    expect(contents(await mem.getHistory('s'))).toEqual(['插入', 'm0', 'm1']);
+  });
   it('keep 列出的位置不归档，照原顺序留在活跃历史最前面；完整历史里留下的与归档的照原顺序交错；别的会话不动', async () => {
     const mem = await seeded(numbered(7));
 
@@ -77,6 +94,17 @@ describe.each(MEMORY_BACKENDS)('%s：archiveSpan', (_name, open) => {
     expect(contents(await mem.getHistory('other'))).toEqual(['别的会话']);
   });
 
+  it('同毫秒再次归档只核对活跃前缀，包含本次要保留的消息', async () => {
+    const mem = await seeded(['甲', '乙', '丙', '丁'].map(text => msg(text, 1)));
+    await mem.archiveSpan('s', { count: 2, keep: [0] });
+    const verified: string[] = [];
+    await mem.archiveSpan('s', { count: 2, keep: [1] }, selected => {
+      for (const m of selected) verified.push(m.content!);
+    });
+    expect(verified).toEqual(['甲', '丙']);
+    expect(contents(await mem.getHistory('s'))).toEqual(['丙', '丁']);
+  });
+
   it('下一次归档从新的活跃开头数：上一次留下的在最前面', async () => {
     const mem = await seeded(numbered(6));
 
@@ -88,7 +116,7 @@ describe.each(MEMORY_BACKENDS)('%s：archiveSpan', (_name, open) => {
 
   it('核对通过之后、归档之前又追加了一条（与段尾同一毫秒）：它在段外，不受影响', async () => {
     const mem = await seeded(numbered(3));
-    // 压缩落定时先重读核对快照前缀、通过之后才归档，追加发生在两者之间
+    // 快照之后的追加在归档段之外
     await mem.saveMessage('s', msg('追加', 3000));
 
     expect(await mem.archiveSpan('s', { count: 3, keep: [1] })).toBe(2);

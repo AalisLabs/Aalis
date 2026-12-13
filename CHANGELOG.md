@@ -493,6 +493,12 @@
 - @aalis/plugin-subagent：等待只取最近一轮的结果，保留其他回合的通知。长等待按截止时刻分段计时。后代忙时保留祖先，销毁后代不退还预算，耗尽预算的送达不能开轮。工具拒绝类型不符的派发参数，编排锚会话不接收传话。
 - @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
 - @aalis/schema-message（破坏性）：`MessageAttachment` 不声明 `sourceId`、`byteSize`、`durationSec`，不导出 `WellKnownNoticeType`。
+- @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI、DeepSeek、Ollama 与 Anthropic 的流式应答缺少结束标记时调用失败。整份请求仍有图片时，`requireImages` 允许发送。模型用量缺输入或输出时不记账，缓存与思考用量分别受输入与输出限制。
+- @aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI 与 DeepSeek 按完整事件读取流，损坏的数据和冲突的工具调用标识会报错，迟到的标识按位次配对。DeepSeek 跨帧过滤工具标记。Ollama 保留终帧正文与思考，音频请求传递工具及结果，信息日志只记正文长度。模型发现拒绝空名称，Ollama 并发刷新按完整列表登记。Anthropic 在结束事件停止，保留工具开始块内给出的参数，回退后只汇总最终思考。
+- @aalis/api-memory、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`readSince` 保留不足指定条数的前文。`copyMemory` 返回前复核各会话的源条数与末条记录。`archiveSpan` 接受同步核对函数，四个后端都在归档前核对选中记录，正文替换均原样写入美元符号。
+- @aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-history：内存记忆按时间定位分页起点，读取消息交回副本。文件记忆区分空键与落单代理项，坏行阻止追加，清空与停用等待先发起的写入。SQLite 跨会话查询先过滤再限量，历史工具按整数条数选取。
+- @aalis/plugin-memory-summary：摘要按工具组匹配调用结果，识别全角井号，根据已有摘要预留输入空间。历史错位、流中断或过滤时保留原文。清理会话只标记在途任务。
+- @aalis/plugin-memory-vector：向量记忆清空与回滚阻止在途任务写回，补收与改写在重启后接续。扩窗读取后续页，召回截断保留完整字符，`minScore: 0` 接受负分，调用中止时不交回成功结果。
 - @aalis/plugin-adapter-onebot、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：QQ 连上之后补存档补回的消息照实时收到的样子处理附件：图、语音、视频与文件落盘成会话附件，正文里写成带引用的占位、附件指向存储地址，地址已过期取不到的写占位、附件留原地址；原先补回的一律只写占位、不下载。存档的 `backfillIncoming` 改成带附件的写进之后在后台交给 media 识别，补记的各条不论在哪个会话一条识别落定了才开始下一条，落定之后那一条补上描述、发 `memory:messages-rewritten`；原先补记的不识别。一个房间只补最近 100 条，还有更早的没补上时在补进的最早一条之前记一条通知，她读历史时与 WebUI 上都看得到；原先更早的不补也不提。`backfillIncoming` 为此加第三个参数 `notice`，记法同 `archiveNotice`。
 - @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
 - @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
@@ -1498,6 +1504,8 @@
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。记忆后端没有 `getMessagesBySessionRange`、或向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
 - @aalis/runtime：新进程在报就绪前结束时，「The new process did not start」那一句带上它是怎么结束的（如 `(exit code 3)`、`(SIGKILL)`）。原先只有操作系统没建出进程时才带原因：被信号结束的新进程没有任何输出，看不出它是怎么没的。
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
+- @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
+- @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
 - @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
@@ -1601,7 +1609,7 @@
 - @aalis/plugin-gateway：过了指令相位、会话代号没变时调 agent 的 `arrive`，再进触发相位。被指令相位吞掉的不记。同一个会话交给 agent 的先后照过了指令相位的先后：`arrive` 等前一条记进聊天记录（没记的，如本机会话的话与带来源的注入，等它交给 agent），派发相位等排在它前面的都判完（被相位挡下、处理出错、按代号放掉，或调了 agent 的 `handleMessage`）；别的会话不等，指令相位不排（等意图确认不挡后到的）。原先各条各自判、各自交，带图的一句在判定里等识别时后到的话先交给她，她收到的先后与群里相反；现在后到的等它判完，判定要回时它先交给她、后到的排在它后面，判定不回时后到的随即交出。代价是用模型判定时，后到的话要等带附件的一句识别落定、判完才交给她（一条消息的识别至多 plugin-media 的 `recognitionTimeoutMs`），网页显示不受影响。队按宿主记，网关重载时在途的与新到的排在同一条队里；新声明必需服务 `services`。
 - @aalis/api-message-archive（破坏性）：加必需方法 `recordArrival(message)`：记调用时这条消息的样子，不等附件识别、不带回合，元数据带 `Arrived`，把时间戳写在消息的 `recordedAt` 上，这时不发 `inbound:message:archived`；记忆后端没有 `replaceMessageAt` 时补不了，不记、不写 `recordedAt`。带附件的在记下之后（不记的照样）交给媒体服务的 `processMessage` 开始识别、不等它：群里的图一到就开始识别，不管判定由哪个触发插件做，原先按规则判定时判成不回的图在归档时才开始识别、要回的在交给她之后才开始。调它的一方要把存档声明成必需。`archiveIncoming` 的语义变了：带 `recordedAt` 的（同一个对象或中间件换成的拷贝）不再另记，按时间戳把那一条补成现在的样子（正文与元数据，不再带 `Arrived`、不记回合，时间戳不变）；那一条已被删掉（清了消息历史、删了会话）时在它到的位置另记一条（时间戳就是那一条的），也不带 `Arrived`、不记回合；交回的是补完的那一条。`archiveIncoming` 不等附件识别：记下调用时的样子就兑现，识别还没落定的，落定之后按同一个时间戳补上描述（存档停用时等这一笔做完；那一条在这之前已被删掉的不补），记忆后端没有 `replaceMessageAt` 时等识别落定再记；原先先等识别做完再记、再兑现，被判定或流控吞掉的带图的话，吞掉它的钩子等到识别做完才返回。同一条消息只交给 `archiveIncoming` 一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交），`inbound:message:archived` 在它记成最终的样子（附件识别落定之后）时发一次：向量记忆的收录、用户档案与关系图的计数、判定的运行期自检各只见到一次，见到的是最终的样子；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。删了会话时钟不归零：之后的一代接着往后排，删除之前一到就记下的话之后补的时候改不到新一代的哪一条。
 - @aalis/plugin-message-archive：实现上一条。记下时附件描述还没写好的图（识别还没落定，或媒体服务不在）在归档正文里先写成它的引用 `[图片 | ref:<地址>]`（地址同附件清单的取法；地址不明的、正文里已有它的引用的不写），识别落定之后补成带描述的样子：原先不写，正文里不带图片引用的会话（如网页会话）上文里看不出那里有张图。删会话（`session:deleted`）时忘掉这个会话读过的下限，时钟不归零。她发出的网址图片与视频补描述改成按时间戳经记忆的 `replaceMessageAt` 换那一条（原先按正文替换这个会话里最近一条含它的），记忆后端没有它时不补。
-- @aalis/api-memory：加可选方法 `replaceMessageAt(sessionId, timestamp, content, metadata)`：把这个时间戳的消息（含归档，归档与否不变）的正文与元数据换成给的，返回改到的条数。缺了它，存档不补已记下的那一条：群里的话留着到的时候的样子，发出的网址图片与视频不补描述。加 `readRecent(memory, sessionId, n)`：最近 `n` 条，读含归档的历史，另交回有没有更早的了（读回的条数按读法的口径数）。加 `recentBefore(memory, sessionId, { before, limit, keep })`：时间戳早于 `before` 的最近 `limit` 条 `keep` 认的消息，经 `readRecent` 读，截完、筛完不够时读的条数加倍再读。
+- @aalis/api-memory：必填方法 `replaceMessageAt(sessionId, timestamp, content, metadata)`：把这个时间戳的消息（含归档，归档与否不变）的正文与元数据换成给的，返回改到的条数。加 `readRecent(memory, sessionId, n)`：最近 `n` 条，读含归档的历史，另交回有没有更早的了（读回的条数按读法的口径数）。加 `recentBefore(memory, sessionId, { before, limit, keep })`：时间戳早于 `before` 的最近 `limit` 条 `keep` 认的消息，经 `readRecent` 读，截完、筛完不够时读的条数加倍再读。
 - @aalis/plugin-memory-inmemory、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：实现 `replaceMessageAt`。plugin-memory-inmemory 改成按时间排（同毫秒按写入序），写入按时间戳插到位置上，原先按写入序排，时间戳更早、写得更晚的排在后面。
 - @aalis/plugin-memory-summary：压缩的切分点停在快照里最后一条回合记录的截断点之后第一条一到就记下、还没补成最终样子的话之前（schema-message 的 `settledBefore`、`afterCut`），手动与回合结束时的自动压缩都是：原先排着的群里的话会压进摘要，下一轮又作为输入交给模型。只看存下来的记录，存档在不在、重载过都一样；截断点之后还在判定、排着或补的那一笔没写成的话与它之后的，要等之后一轮的回合记录写下、截断点越过它才压得过去。
 - 行为变化：@aalis/plugin-agent 的群里的输入不再带回合 id 与进入方式（存档的 `TurnId`、`TurnEntry`），时间标注是到的时刻，排着的也已在聊天记录里；被中间件丢掉、所在的一轮被拦下的，到的时候记下的那一条留着。交给模型时，这一轮的输入按时间戳从读出的历史里认出、不重复（补成最终的样子时写失败的按到的时候记下的时间戳认），正文取存档交回的补完的那一条；上文截到这一轮第一条输入之前：之后一到就记下、还没补成最终样子的各条（排着等下一轮的、还在触发判定里的、插进这一轮的）不进上文，模型不会在这一轮先看到下一轮的输入；这一轮第一条输入之后到、读上文时已判完不回、经存档记成最终样子的话照常进上文，按到的先后排在这一轮的输入之前，读完上文之后才判完的这一轮看不到、下一轮在上文里，补的那一笔没写成的（存档不在、写失败、挡下它的一方没归档）等截断点越过它的一轮；插进来的输入只出现在追加在末尾的那一份，读历史时已记下的不重复计进用量的历史条数。清消息历史按住期间到的话等清完再记，清之前正在写的等写完再清。
@@ -2077,10 +2085,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-network：`serve` 开出的监听端口登记给触及，服务关闭时撤回；可选依赖 reach。
 - @aalis/plugin-skills：技能目录登记成给命令只读的根，隔离档里命令读得到技能自带的脚本；存储给不出本机路径时记一条警告、不登记。
 - @aalis/plugin-memory-mongodb：连接串里在本机回环上的数据库主机，逐台把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
-- @aalis/plugin-llm-ollama：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-embedding-ollama：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
-- @aalis/plugin-llm-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
-- @aalis/plugin-llm-deepseek：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-embedding-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-asr-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-adapter-onebot：连接的 `url` 在本机回环上时，逐条把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
@@ -2130,7 +2135,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-llm：新增 `reasoningSplitter` 与 `splitReasoning`，把回复拆成正文与思考：服务商单独给的思考字段与正文开头的一段 `<think>…</think>` 算思考，正文已经开始之后出现的 `<think>` 照原样是正文。
 - @aalis/plugin-llm-openai：交出兼容端点给的思考（`reasoning_content` 或 `reasoning` 字段，与正文开头的一段 `<think>…</think>`），非流式在 `reasoningContent`、流式在 `reasoningDelta`；原先不交出，正文开头的标签照原样留在正文里。
 - @aalis/plugin-llm-deepseek：思考另读 `reasoning` 字段（没有 `reasoning_content` 时）与正文开头的一段 `<think>…</think>`，原先只读 `reasoning_content`、标签留在正文里。
-- @aalis/plugin-llm-ollama：正文里的 `<think>` 只认开头的一段，发没发 `think` 都拆；原先只在没发 `think` 时拆，任意位置、可以多段。带音频的兼容路径另读 `reasoning_content` 与 `reasoning` 字段，原先不读。流在没有 `done` 帧时结束也交出留着的半截标签，原先丢掉。
+- @aalis/plugin-llm-ollama：无论是否发送 `think`，都将正文开头的一段 `<think>` 识别为思考。带音频的兼容路径也读取 `reasoning_content` 与 `reasoning` 字段。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：非流式回复的正文是空串时 `content` 为 `null`，原先是空串。@aalis/plugin-llm-ollama：没有思考时 `reasoningContent` 不带，原先为 `null`。
 - @aalis/plugin-llm-deepseek（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按名字给：`deepseek-v4-flash`、`deepseek-v4-pro`、`deepseek-reasoner` 与名字含 `reasoner`、`v4` 至 `v9`、`-pro`、`-flash` 的带 `thinking`，名字含 `chat` 的为 `chat`、`tool_calling`、`streaming`，其余只有 `chat`。
 - @aalis/plugin-llm-openai（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按内置的模型名前缀表给：表里的视觉模型族带 `vision`，o 系列与 gpt-5（gpt-5-chat 除外）带 `thinking`，表外只有 `chat`。
@@ -2228,7 +2233,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 记忆的明文文件后端
 
-- 新包 @aalis/plugin-memory-files：`memory` 服务的又一个后端，消息与元数据存成能直接打开、搜索、手改的文件，位置向存储要（配置项 `path`，缺省 `data:/memory`）。每个会话一个 `messages/<文件名>.jsonl`，一行一条消息（全部字段原样，归档的带 `"archived": true`），新消息追加一行，归档、改正文、按时间戳换与删先写同目录的临时文件再换上；每个命名空间一个 `metadata/<文件名>.json`，键到 `{ data, updatedAt }`，两格缩进，同样先写临时文件再换上。文件名由 id 转义：小写字母、数字、`-` 与 `_` 原样，其余按 UTF-8 每个字节写成 `%XX`。不缓存，运行中手改下一次读就生效；同一个文件上的读与改在本进程里排队，手改与程序同时写同一个文件时可能丢掉一边的改动。读不出的消息行、不是 JSON 对象的元数据文件报错点名，不跳过。不提供跨会话最近消息，换成它时跨会话历史不注入；一次 `commitMetadata` 写到几个命名空间时逐个文件换上，不是全成或全不成。注册优先级 1，记忆后端同一时间只启用一个，与 sqlite 同时启用时选中 sqlite。
+- 新包 @aalis/plugin-memory-files 提供 `memory` 服务，注册优先级 1，`path` 缺省为 `data:/memory`。每个会话的活跃消息和归档消息分别写在 `messages/` 和 `archive/` 的 JSONL 文件里。后端按 `storedMessage` 存字段，用位置表按需读取消息，文件变化后重建表。归档时先追加归档文件，再替换活跃文件，两步之间崩溃可能留下重复行。同毫秒内分开归档时，后端用活跃文件里的归档标记保留写入顺序。跨会话最近消息上限 `crossSessionMaxLimit` 默认为 1000。
+- @aalis/plugin-memory-files 在 `metadata/<命名空间>/<键>.json` 分条存放 `{ data, updatedAt }`。单读坏文件报错，列举时跳过坏条目并告警。批量提交先校验全部载荷，再依次替换文件，写入失败时已完成的条目生效，其他条目保持原样。手改文件与程序同时写入可能丢掉一边的修改。
 - create-aalis：`--advanced` 的记忆后端多一项「明文文件」，full 档也装上它。
 
 ### QQ 工具：表情回应、合并转发、精华、群公告、禁言名单与待处理的加群申请
@@ -2692,7 +2698,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-sandbox-os（破坏性）：联网时 Seatbelt 出网只放 IPv4 连本机公网代理的那个端口，直连远端、连本机别的端口与 IPv6 都拒；命令起的服务照样能监听、应答。不再放解析主机名的 socket（`/private/var/run/mDNSResponder`）：主机名交给代理解析。
 - @aalis/api-sandbox：`prepareCommand` 在沙箱里起的命令该联网却没有公网代理可连时照起、按断网跑，结果的错误输出末尾写「[这条命令没联网：原因]」。
 - @aalis/plugin-network：监听端口不再登记给触及，去掉可选依赖 `reach`。
-- @aalis/plugin-adapter-onebot、@aalis/plugin-asr-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-maimai、@aalis/plugin-memory-mongodb、@aalis/plugin-okx-trading、@aalis/plugin-trigger-laya：连的本机服务不再登记端口，去掉可选依赖 `reach`。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-asr-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-maimai、@aalis/plugin-memory-mongodb、@aalis/plugin-okx-trading、@aalis/plugin-trigger-laya：连的本机服务不再登记端口，去掉可选依赖 `reach`。
 
 ### 子进程经代理出口时 Node 自带的 fetch 也认代理
 
@@ -2816,9 +2822,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 文件记忆的读写不随会话变长而变慢
 
-- @aalis/plugin-memory-files：每个会话的消息分成两个文件：`messages/<文件名>.jsonl` 放没归档的，新加的 `archive/<文件名>.jsonl` 放归档了的（一行一条，不带归档标记）。归档时把这一段追加到归档文件、再把活跃文件整份换上，原先整份重写这个会话唯一的文件；活跃文件没换上时把归档文件截回原样，两边都不动，两步之间进程崩溃时这一段在两个文件里各一份（插件文档写明怎么恢复）。完整历史按时间排，同毫秒的归档文件里的在前；同一毫秒的一组里排在留下的原文之后又归档的，带 `"archived": true` 留在活跃文件，等它前面的也归档了再搬，完整历史仍是写入序。原先的单文件里带 `"archived": true` 的行照样读作归档，下一次归档时搬进归档文件。改正文、按时间戳换与删碰到哪个文件重写哪个，两个都碰到时先换归档文件，后一个出错时前一个已换上。
-- @aalis/plugin-memory-files：内存里只留两个文件的位置表：每行的时间戳、在文件里的起止位置，与带没带归档标记、是不是事件标记，不留消息内容；每次用之前按文件的 inode、大小与修改时间核，变了（手改、别的实例写过）就重建，追加、归档与重写的同时改好表。取历史、完整历史、范围查询与跨会话查询按表只读要的那几行，数条数不读文件；重写只换改到的行，别的行（含手改的排版与次序）一字不动，原先改写时整份按时间重排、重新序列化。原先每次读都把整个会话文件读进来、逐行解析、排序。在 18 万条、约 120 MB 的会话上（其中 86% 已归档）取最近 520 条历史由约 0.6 秒降到第一次约 0.05 秒（建表）、之后约 1 毫秒，按时间段取 5 条上下文由约 0.6 秒降到第一次约 0.2 秒（建表）、之后不到 1 毫秒，归档一段由约 1 秒降到约 0.02 秒。81 个会话、共 64.5 万条全都建好表之后常驻约 20 MB。
-- @aalis/plugin-memory-files：提供跨会话最近消息（`getRecentMessagesAcrossSessions`），新增配置 `crossSessionMaxLimit`（默认 1000，调用方要的条数超过它时收窄到它）。会话就是 `messages/` 下的活跃文件，各会话从末尾往前按位置读，凑够条数就停。跨会话历史（@aalis/plugin-memory-history）在这个后端上随之注入别的会话的近况，原先不注入。
 - @aalis/plugin-memory-files：交给调用方的消息是复制的，调用方改了读回来的对象不影响存下的。
 - @aalis/plugin-memory-files：重写消息文件之前核文件的身份，这次改动用到的位置表建好之后文件被手改过的不写，报错「消息文件 <文件> 在改动途中被改过，这次改动没有写入」，再做一次即按改过的文件来。
 
@@ -3077,15 +3080,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 文件记忆的元数据一条一个文件
 
-- @aalis/plugin-memory-files：元数据由每个命名空间一个 `metadata/<文件名>.json` 改成一条一个文件：`metadata/<命名空间的文件名>/<键的文件名>.json`，内容是 `{ data, updatedAt }`（两格缩进），文件名照消息文件的转义规则。读一条只读它的文件，写一条只写它的文件（同样先写临时文件再换上），删一条删掉它的文件；`listMetadataKeys` 列命名空间的目录，`listMetadata` 再读各条的文件。原先读任何一条都要读进、解析整个命名空间的文件，写任何一条都整份重写。以前的单文件不读。在一个 739 条、每条 4096 个数的命名空间上，读一条由约 120 毫秒降到不到 1 毫秒，写一条由约 440 毫秒降到约 1.5 毫秒，列出全部键由约 125 毫秒降到约 1.5 毫秒，列出全部条目不变（约 0.12–0.15 秒，解析是大头）；一次提交写多少条就换上多少个文件，300 条小记录（会话管理落盘的全量快照）由约 1 毫秒升到约 0.1 秒。
-- @aalis/plugin-memory-files：一次 `commitMetadata` 按次序一条条换上，出错即停：之前的已换上，出错的与之后的不动，并发的读能读到换了一半的一批（与 mongodb 同一档）；原先一个命名空间里的整批一次换上。不可序列化的载荷照旧整批不生效。
-- @aalis/plugin-memory-files：一条读不出（文件不是 `data` 为对象的 JSON 对象）时只影响这一条：`getMetadata` 报「元数据 <命名空间>/<键> 读不出：文件 <文件> 不是 data 为对象的 JSON 对象」，`listMetadata` 跳过它并记 warn，同一命名空间里别的条目照常读写，写这一条照常盖掉它。原先整个命名空间的文件读不出时，读写这个命名空间都报「元数据文件 <文件> 不是 JSON 对象」。
 
 ### 四家记忆后端存的一样，加上拷贝用的读写
 
 - @aalis/api-memory（破坏性）：`MemoryService` 加四个必须实现的方法：`listSessions`（有消息的全部会话）、`readEntries`（按完整历史的次序读一页，各带归档与否，同毫秒的一组不拆开）、`appendEntries`（按给的次序接在完整历史末尾，归档与否照给的）、`listMetadataNamespaces`（有元数据的全部命名空间）；新类型 `HistoryEntry`。`MetadataOp` 的 `put` 加可选的 `updatedAt`：给了照它记写入时间。自己实现 `MemoryService` 的后端要补上这些。
 - @aalis/api-memory：写明存的字段，四家一样，新导出 `storedMessage` 与 `storedValue` 是这条规则：消息只存 `role`、`kind`、`content`、`reasoningContent`、`toolCalls`、`toolCallId`、`name`、`timestamp`、`metadata`、`segments`；`content` 没给时存 `null`，其余字段为 `undefined` 或 `null` 时不存；值按 JSON 存（嵌套的 `undefined` 键去掉、`Date` 成 ISO 字符串、`NaN` 与 `Infinity` 成 `null`），字符串里落单的代理项换成 U+FFFD。`replaceMessageAt`、`updateMessageContent` 与元数据的 `data` 同一规则。原先四家各存各的，同一条消息在不同后端读回的不一样，拷贝之后对不上。
-- @aalis/plugin-memory-files：`images`、`audios`、`replay` 与不认识的字段不再存，原先整条原样存、读回；以前写下的行照原样读。可选字段为 `null` 时不写进行里，原先写成 `null`、读回 `null`；`content` 没给时存 `null`，原先没有这个字段。消息与元数据的 `data` 里落单的代理项换成 U+FFFD，原先照存。
 - @aalis/plugin-memory-mongodb：可选字段没给或为 `null` 时不再写成 `null`（原先除 `reasoningContent` 外都存成 `null`、读回 `null`），读回时没有这个字段；以前写下的文档里的 `null` 读回时同样没有。消息里嵌套的 `Date`、`NaN` 与值为 `undefined` 的键，元数据里的 `Date`、BigInt、`Map`，不再按 BSON 原样存，照上面的规则；元数据里有 BigInt 时抛错、整批不生效。
 - @aalis/plugin-memory-sqlite：消息的 `metadata`、工具调用、分段与元数据的 `data` 里落单的代理项换成 U+FFFD，原先照存（正文这类直接存的字段原先就换成 U+FFFD）。
 - @aalis/plugin-memory-inmemory：消息存的是拷贝，调用方之后改原来的对象不再改到存下的。`content` 没给时存 `null`，可选字段为 `null` 时不存，嵌套的 `Date`、`NaN`、值为 `undefined` 的键与落单的代理项照上面的规则，原先都原样留着；元数据的 `data` 里落单的代理项同样换成 U+FFFD。

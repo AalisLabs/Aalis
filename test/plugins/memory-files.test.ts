@@ -413,7 +413,7 @@ describe('消息文件', () => {
     await mem.saveMessage('s', msg('m0', 1000));
     const file = messagesFile(dir, 's');
 
-    for (const bad of ['{"role":"user"', '[1]', '{"role":"user","content":"x","timestamp":"1000"}']) {
+    for (const bad of ['{"role":"user"', 'null', '[1]', '{"role":"user","content":"x","timestamp":"1000"}']) {
       const text = `${JSON.stringify(msg('m0', 1000))}\n\n${bad}\n`;
       writeFileSync(file, text);
       const named = `消息文件 ${file} 第 3 行不是带数字 timestamp 的 JSON 对象`;

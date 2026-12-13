@@ -158,7 +158,8 @@ describe('按会话的条数线读历史', () => {
     ]);
     const stored = await host.memory.use.getHistory(sessionId, Infinity);
     expect(stored[0].content).toBe('漏收的提问');
-    expect(history[2]).toBe(stored[2]);
+    expect(history[2]).toEqual(stored[2]);
+    expect(history[2]).not.toBe(stored[2]);
   });
 
   it('设为 N：超过时按半条线成段丢弃；historyMessages 是活跃条数（含当前这条），再加本回合追加的工具调用与结果', async () => {

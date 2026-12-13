@@ -26,9 +26,12 @@ const REPLY = JSON.stringify({
   data: [{ id: 'm' }],
   choices: [{ message: { role: 'assistant', content: '好' }, finish_reason: 'stop' }],
 });
+/** 流式生成的应答：一段正文与结束标记 */
+const STREAM = `data: ${JSON.stringify({ choices: [{ delta: { content: '好' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
 
 it('plugin-llm-openai 的连接经它的出口', async () => {
-  const egress = await fakeEgress({ body: REPLY });
+  // 前四次（列模型、非流式的取图与生成、流式的取图）答 REPLY，流式生成答 STREAM
+  const egress = await fakeEgress({ body: [REPLY, REPLY, REPLY, REPLY, STREAM] });
   cleanups.push(egress.close);
   const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());

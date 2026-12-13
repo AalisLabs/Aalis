@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import {
+  type ArchiveVerifier,
   type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
@@ -9,6 +10,7 @@ import {
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  replaceLiteral,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -22,7 +24,7 @@ import { t } from './texts.js';
 
 /** 配置的 path 归一为 storage URI；留空按实例派生：主实例 data:/aalis.db，`name:b` 实例 data:/aalis-b.db */
 function toUri(input: string, instanceId: string): string {
-  const s = String(input ?? '').trim();
+  const s = input.trim();
   if (s) return toStorageUri(s);
   const { suffix } = parseInstanceId(instanceId);
   return suffix ? `data:/aalis-${suffix}.db` : 'data:/aalis.db';
@@ -60,10 +62,13 @@ const PUT_METADATA = `
   ON CONFLICT(namespace, key) DO UPDATE SET data = excluded.data, updatedAt = excluded.updatedAt
 `;
 
+const MESSAGE_COLUMNS =
+  'role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments';
+
 /** 插入一条消息，绑定的次序见 SQLiteMemoryService.insert */
 const INSERT_MESSAGE = `
   INSERT INTO messages
-    (sessionId, role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments, archived)
+    (sessionId, ${MESSAGE_COLUMNS}, archived)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
@@ -247,7 +252,7 @@ export class SQLiteMemoryService implements MemoryService {
       .get(...params, limit - 1) as { timestamp: number } | undefined;
     const rows = this.db
       .prepare(`
-        SELECT role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments, archived
+        SELECT ${MESSAGE_COLUMNS}, archived
         FROM messages WHERE sessionId = ?${later}${edge ? ' AND timestamp <= ?' : ''}
         ORDER BY timestamp ASC, id ASC
       `)
@@ -279,7 +284,7 @@ export class SQLiteMemoryService implements MemoryService {
             )
             .get(sessionId, ...CONTROL_KINDS, limit) as { timestamp: number; id: number } | undefined);
     const stmt = this.db.prepare(`
-      SELECT role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments
+      SELECT ${MESSAGE_COLUMNS}
       FROM messages
       WHERE sessionId = ? AND archived = 0${before ? ' AND (timestamp, id) > (?, ?)' : ''}
       ORDER BY timestamp ASC, id ASC
@@ -307,7 +312,7 @@ export class SQLiteMemoryService implements MemoryService {
     roles?: Array<Message['role']>,
     excludeKinds?: string[],
   ): Promise<Message[]> {
-    let sql = `SELECT role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments
+    let sql = `SELECT ${MESSAGE_COLUMNS}
                FROM messages
                WHERE sessionId = ? AND timestamp BETWEEN ? AND ?`;
     const params: SQLInputValue[] = [sessionId, fromTs, toTs];
@@ -329,13 +334,7 @@ export class SQLiteMemoryService implements MemoryService {
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
     const limit = Math.max(0, Math.min(query.limit, this.crossSessionMaxLimit));
     const roles = query.roles && query.roles.length > 0 ? query.roles : (['user', 'assistant'] as Message['role'][]);
-    // platform / excludeSessionIds 走内存过滤；为保证 limit 命中，先用 overscan 倍率拉取候选。
-    const needsPostFilter =
-      typeof query.platform === 'string' || (query.excludeSessionIds && query.excludeSessionIds.length > 0);
-    const overscan = needsPostFilter ? 8 : 1;
-    const candidateLimit = Math.min(limit * overscan, 5000);
-
-    let sql = `SELECT sessionId, role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments
+    let sql = `SELECT sessionId, ${MESSAGE_COLUMNS}
                FROM messages
                WHERE archived = 0
                  AND role IN (${roles.map(() => '?').join(',')})`;
@@ -352,54 +351,51 @@ export class SQLiteMemoryService implements MemoryService {
       sql += ' AND timestamp >= ?';
       params.push(query.sinceTs);
     }
+    if (query.excludeSessionIds?.length) {
+      sql += ' AND sessionId NOT IN (SELECT value FROM json_each(?))';
+      params.push(JSON.stringify(query.excludeSessionIds));
+    }
+    if (typeof query.platform === 'string') {
+      sql += ` AND json_extract(metadata, '$.${WellKnownMetadataKeys.Platform}') = ?`;
+      params.push(query.platform);
+    }
     sql += ' ORDER BY timestamp DESC LIMIT ?';
-    params.push(candidateLimit);
-
-    const rows = this.db.prepare(sql).all(...params) as Array<
+    const rows = this.db.prepare(sql).all(...params, limit) as Array<
       Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { sessionId: string }
     >;
-
-    const excludeSet =
-      query.excludeSessionIds && query.excludeSessionIds.length > 0 ? new Set(query.excludeSessionIds) : null;
-
-    const out: RecentMessageRecord[] = [];
-    for (const row of rows) {
-      if (excludeSet?.has(row.sessionId)) continue;
-      const message = SQLiteMemoryService.rowToMessage(row);
-      if (typeof query.platform === 'string' && message.metadata?.[WellKnownMetadataKeys.Platform] !== query.platform) {
-        continue;
-      }
-      out.push({
-        sessionId: row.sessionId,
-        message,
-      });
-      if (out.length >= limit) break;
-    }
-    // rows 为 DESC，截取后反转为升序
-    return out.reverse();
+    return rows.reverse().map(row => ({ sessionId: row.sessionId, message: SQLiteMemoryService.rowToMessage(row) }));
   }
 
-  async archiveSpan(sessionId: string, { count, keep }: { count: number; keep: readonly number[] }): Promise<number> {
-    // 一条语句，全成或全不成。与 getHistory 同序：id 次键让同毫秒的消息按插入序数位置；keep 以 JSON 数组绑定，
-    // 不受绑定参数个数的上限影响
-    const stmt = this.db.prepare(`
-      UPDATE messages SET archived = 1
-      WHERE id IN (
-        SELECT id FROM (
-          SELECT id, ROW_NUMBER() OVER (ORDER BY timestamp ASC, id ASC) - 1 AS pos
-          FROM messages WHERE sessionId = ? AND archived = 0
-        ) WHERE pos < ? AND pos NOT IN (SELECT value FROM json_each(?))
-      )
-    `);
-    return Number(stmt.run(sessionId, count, JSON.stringify(keep)).changes);
+  async archiveSpan(
+    sessionId: string,
+    { count, keep }: { count: number; keep: readonly number[] },
+    verify?: ArchiveVerifier,
+  ): Promise<number> {
+    return inTransaction(this.db, () => {
+      const rows = this.db
+        .prepare(
+          `SELECT id${verify ? `, ${MESSAGE_COLUMNS}` : ''} FROM messages WHERE sessionId=? AND archived=0 ORDER BY timestamp,id LIMIT ?`,
+        )
+        .all(sessionId, sqlLimit(count)) as Array<
+        Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { id: number }
+      >;
+      verify?.(rows.map(SQLiteMemoryService.rowToMessage));
+      const kept = new Set(keep);
+      const ids = rows.filter((_, i) => !kept.has(i)).map(row => row.id);
+      return Number(
+        this.db
+          .prepare('UPDATE messages SET archived=1 WHERE id IN (SELECT value FROM json_each(?))')
+          .run(JSON.stringify(ids)).changes,
+      );
+    });
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
     // 同 getHistory：id 次键保证同毫秒消息按插入序稳定返回
     const stmt = this.db.prepare(`
-      SELECT role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments
+      SELECT ${MESSAGE_COLUMNS}
       FROM (
-        SELECT id, role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments
+        SELECT id, ${MESSAGE_COLUMNS}
         FROM messages
         WHERE sessionId = ?
         ORDER BY timestamp DESC, id DESC
@@ -508,7 +504,7 @@ export class SQLiteMemoryService implements MemoryService {
     const updateStmt = this.db.prepare('UPDATE messages SET content = ? WHERE id = ?');
     let count = 0;
     for (const row of rows) {
-      const updated = row.content.replaceAll(from, to);
+      const updated = replaceLiteral(row.content, from, to);
       if (updated !== row.content) {
         updateStmt.run(updated, row.id);
         count++;

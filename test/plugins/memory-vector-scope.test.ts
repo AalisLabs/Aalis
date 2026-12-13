@@ -10,6 +10,7 @@ import { assemblePromptContributions } from '../../packages/plugin-agent/src/pro
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -49,8 +50,6 @@ const SESSIONS = [
   storedRoom(OTHER),
   storedRoom(PRIV),
 ];
-
-type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
 
 let stamp = BASE_TS;
 const hit = (score: number, sessionId: string, content: string, userId?: string): VectorSearchResult => ({
@@ -118,14 +117,8 @@ async function setup(opts: SetupOptions = {}) {
         ? IN_RANGE
         : (VERDICTS[target] ?? { ok: false, reason: ACCESS_UNKNOWN }),
   });
-  const toolHandlers = new Map<string, ToolHandler>();
-  host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: ToolHandler }) => {
-      toolHandlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers: toolHandlers, service } = recordTools();
+  host.provide.use(tools, service);
   await app.plugins.register(memoryVector, {
     search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0, ...opts.search },
     contextExpand: { window: opts.window ?? 0, crossSession: true },

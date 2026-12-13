@@ -1,13 +1,24 @@
 // OpenAI 兼容的对话客户端：/chat/completions 的请求、流式解析与报错，/models 的模型发现。服务之间的差异由 Dialect 给
 import type { ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
 import {
+  copyToolCall,
+  errorDetail,
   fetchImageAsDataUrl,
   finishReasonOf,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
+  imageCount,
+  incompleteStream,
+  isNonBlank,
   reasoningSplitter,
+  requestSignal,
+  responseErrors,
+  responseLines,
+  responseText,
   splitReasoning,
+  statusHint,
   TransientError,
+  tokenUsage,
 } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -42,7 +53,6 @@ export interface CompatConfig {
 export interface APIUsage {
   prompt_tokens: number;
   completion_tokens: number;
-  total_tokens: number;
   /** 输出里思考用的 token 数（思考模型才报） */
   completion_tokens_details?: { reasoning_tokens?: number };
 }
@@ -74,8 +84,6 @@ export interface Dialect {
     request: ChatModelRequest,
     options: { stream: boolean; tools: boolean },
   ): Record<string, unknown>;
-  /** 改写要发的消息（prepareLLMMessages 之后）；不给时照原样 */
-  readonly messages?: (messages: Message[]) => Message[];
   /** 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带） */
   readonly sendsReasoning?: boolean;
   /** 工具定义一律按 strict 发；不开时沿用各工具自己声明的 */
@@ -98,59 +106,19 @@ export interface Dialect {
 
 // ===== 错误解析 =====
 
-/** 错误信息与日志里附带的摘录上限（字符）。网关的 HTML 错误页可达数十 KB；截断按代理对安全，不留孤代理 */
-const ERROR_BODY_MAX_CHARS = 500;
-
-/** 错误信息与日志里附带的摘录：空白（含 HTML 错误页的换行）折叠成一个空格后截断，不把换行带进错误信息与日志 */
-function bodyExcerpt(body: string): string {
-  return truncateChars(body.replace(/\s+/g, ' ').trim(), ERROR_BODY_MAX_CHARS, '…');
-}
-
-/**
- * 错误连同底层原因，写成一行（日志取 toSource）。fetch 网络失败的消息固定是「fetch failed」，真实原因（DNS、拒绝连接、TLS）
- * 在 cause 上；连 localhost 时两个地址族都失败，cause 是消息为空的 AggregateError，原因在它的子错误上
- */
-function describeError(err: unknown): string | TextRef {
-  const cause = err instanceof Error ? err.cause : undefined;
-  const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
-  const detail = reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
+const { bodyExcerpt, upstreamMessage } = responseErrors(truncateChars);
+function describeError(err: unknown) {
+  const detail = errorDetail(err);
   return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
 }
-
-/** 常见状态码的一句提示 */
-function statusHint(status: number): TextRef | undefined {
-  if (status === 401 || status === 403) return t('hintAuth');
-  if (status === 402) return t('hintPayment');
-  if (status === 404) return t('hintNotFound');
-  if (status === 429) return t('hintRateLimit');
-  if (status >= 500) return t('hintUpstream');
-  return undefined;
-}
-
-/**
- * 上游 JSON 错误体里的说明：OpenAI 风格的 error.message、Ollama 风格的 error 字符串，或顶层 message，折成一行并截断。
- * 不是 JSON、没有这些字段或说明是空白时返回空串
- */
-function upstreamMessage(body: string): string {
-  let data: { error?: string | { message?: unknown }; message?: unknown } | null;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    return '';
-  }
-  const error = data?.error;
-  const message =
-    typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : data?.message;
-  return typeof message === 'string' ? bodyExcerpt(message) : '';
-}
-
 /**
  * 非 2xx 应答的错误信息（会经 agent 发回会话）：状态码、常见状态码的一句提示与上游 JSON 里的说明；没有说明时
  * （不是 JSON 或没有说明字段）写「详情见日志」。这次请求写了思考字段（thinkingRejected 是这时接在末尾的那句）、端点回 400
  * 或 422 时，末尾再写明模型、档位与怎么改；不按上游说明的字面去猜是不是思考字段的事。响应体本身只进日志，由调用方记
  */
 function httpErrorMessage(provider: string, status: number, body: string, thinkingRejected?: TextRef): TextRef {
-  const hint = statusHint(status);
+  const key = statusHint(status);
+  const hint = key && t(key);
   const message = upstreamMessage(body);
   return textClauses([
     hint ? t('apiErrorHint', { provider, status, hint }) : t('apiError', { provider, status }),
@@ -170,18 +138,9 @@ interface APIMessage {
   role: string;
   content: APIMessageContent;
   reasoning_content?: string | null;
-  tool_calls?: APIToolCall[];
+  tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
-}
-
-interface APIToolCall {
-  id: string;
-  type: 'function';
-  function: {
-    name: string;
-    arguments: string;
-  };
 }
 
 interface APITool {
@@ -195,15 +154,14 @@ interface APITool {
 }
 
 interface APIChatResponse {
-  id: string;
+  error?: unknown;
   choices: Array<{
     message: {
-      role: string;
       content: string | null;
       /** 兼容端点与中转站给的思考，写在这两个字段之一 */
       reasoning_content?: string | null;
       reasoning?: string | null;
-      tool_calls?: APIToolCall[];
+      tool_calls?: ToolCall[];
     };
     finish_reason: string;
   }>;
@@ -214,6 +172,18 @@ interface APIChatResponse {
 const PASS_THROUGH: StreamFilter = { push: delta => delta, end: rest => rest };
 
 // ===== 客户端（不是 service，只是底层 fetch 封装，多个模型句柄共用） =====
+
+async function* eventsOf(lines: AsyncIterable<string>) {
+  let data: string[] = [];
+  for await (const line of lines) {
+    if (!line) {
+      if (data.length) yield data.join('\n');
+      data = [];
+    } else if (line === 'data' || line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    else if (line.trimStart().startsWith('{')) yield line;
+  }
+  if (data.length) yield data.join('\n');
+}
 
 export class CompatClient {
   private readonly baseUrl: string;
@@ -270,11 +240,6 @@ export class CompatClient {
     if (this.activation.aborted) throw new TextError(t('pluginClosed', { provider: this.dialect.provider }));
   }
 
-  /** 这次请求的中止信号：调用方的与使用方这次激活的合起来，调用方没中止、使用方停用或重载时请求同样停下 */
-  private signalOf(request: ChatModelRequest): AbortSignal {
-    return request.signal ? AbortSignal.any([request.signal, this.activation]) : this.activation;
-  }
-
   /** 这次请求已中止时抛出：调用方中止的抛它的中止原因，使用方停用或重载的报中途停下 */
   private throwIfAborted(request: ChatModelRequest): void {
     request.signal?.throwIfAborted();
@@ -318,7 +283,7 @@ export class CompatClient {
    * 发现远端模型 id 列表。不可达、超时、非 2xx、响应不是 JSON 或不是模型列表时抛出，消息带 URL 与原因
    * （由调用方决定按空列表继续还是报错）；经 signal 中止时抛中止原因
    */
-  async fetchRemoteModelIds(signal?: AbortSignal): Promise<string[]> {
+  async fetchRemoteModelIds(): Promise<string[]> {
     const url = `${this.baseUrl}/models`;
     try {
       // fetchFixed 的连接器不设等响应头的时限：不设这个超时，apply() 里的 await 会在「接连接不回包」的端点上一直停着，
@@ -326,7 +291,7 @@ export class CompatClient {
       const timeout = AbortSignal.timeout(10_000);
       const res = await this.network.fetchFixed(url, {
         headers: this.headers,
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        signal: AbortSignal.any([timeout, this.activation]),
       });
       if (!res.ok) {
         const body = await res.text().catch(() => '');
@@ -341,12 +306,12 @@ export class CompatClient {
         throw new TextError(t('discoveryNotJson', { excerpt: bodyExcerpt(text) }));
       }
       const list = data?.data;
-      if (!Array.isArray(list) || !list.every(m => typeof m?.id === 'string')) {
+      if (!Array.isArray(list) || !list.every(m => isNonBlank(m?.id))) {
         throw new TextError(t('discoveryNotList', { excerpt: bodyExcerpt(JSON.stringify(data)) }));
       }
       return list.map(m => m.id);
     } catch (err) {
-      signal?.throwIfAborted();
+      this.activation.throwIfAborted();
       throw new TextError(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
     }
   }
@@ -362,9 +327,12 @@ export class CompatClient {
     stream: boolean,
   ): Promise<{ body: Record<string, unknown>; messages: APIMessage[]; tools: APITool[] }> {
     const prepared = prepareLLMMessages(request.messages);
-    const messages = await Promise.all(
-      (this.dialect.messages?.(prepared) ?? prepared).map(m => this.toAPIMessage(m, request)),
-    );
+    const messages = await Promise.all(prepared.map(m => this.toAPIMessage(m, request)));
+    if (
+      request.requireImages &&
+      !messages.some(m => Array.isArray(m.content) && m.content.some(part => part.type === 'image_url'))
+    )
+      throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     const tools = request.tools?.map(tool => this.toAPITool(tool)) ?? [];
 
     const body: Record<string, unknown> = {
@@ -385,14 +353,13 @@ export class CompatClient {
   }
 
   /** 应答里的 usage 换成契约的用量 */
-  private usageOf(usage: APIUsage): NonNullable<ChatResponse['usage']> {
-    return {
-      promptTokens: usage.prompt_tokens,
-      completionTokens: usage.completion_tokens,
-      totalTokens: usage.prompt_tokens + usage.completion_tokens,
-      cachedPromptTokens: this.dialect.cachedTokens(usage),
-      reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
-    };
+  private usageOf(usage: APIUsage) {
+    return tokenUsage(
+      usage.prompt_tokens,
+      usage.completion_tokens,
+      this.dialect.cachedTokens(usage),
+      usage.completion_tokens_details?.reasoning_tokens,
+    );
   }
 
   /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
@@ -412,9 +379,9 @@ export class CompatClient {
         method: 'POST',
         headers: this.headers,
         body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
+        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
       });
-      text = await response.text();
+      text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, startedAt);
     }
@@ -423,6 +390,7 @@ export class CompatClient {
 
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
+    if (data?.error) throw this.streamError(text);
     const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
 
     if (!choice) {
@@ -445,14 +413,7 @@ export class CompatClient {
     };
 
     if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
-      result.toolCalls = choice.message.tool_calls.map(tc => ({
-        id: tc.id,
-        type: 'function' as const,
-        function: {
-          name: tc.function.name,
-          arguments: tc.function.arguments,
-        },
-      }));
+      result.toolCalls = choice.message.tool_calls.map(copyToolCall);
     }
 
     if (data.usage) result.usage = this.usageOf(data.usage);
@@ -473,10 +434,11 @@ export class CompatClient {
     );
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, this.signalOf(request));
+    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     for await (const chunk of this.readStream(model, body, request, timer, level)) {
       timer.pause();
       yield chunk;
+      this.throwIfAborted(request);
       timer.resume();
     }
   }
@@ -512,7 +474,7 @@ export class CompatClient {
     this.logger.debug(`${provider} 响应头到达: status=${response.status}, 耗时 ${Date.now() - reqStart}ms`);
 
     if (!response.ok) {
-      const errorText = await response.text().catch((err: unknown) => {
+      const errorText = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
       throw this.apiError(response.status, errorText, model, level);
@@ -523,153 +485,101 @@ export class CompatClient {
     const split = reasoningSplitter();
     const filter = this.dialect.content?.stream(model) ?? PASS_THROUGH;
 
-    /** 收尾交出拆分器与正文后处理留着的，[DONE] 与流意外结束两处共用 */
-    function* leftover(): Generator<ChatStreamChunk> {
-      const rest = split.end();
-      const content = filter.end(rest.content);
-      if (content || rest.reasoning) yield { contentDelta: content, reasoningDelta: rest.reasoning };
-    }
-
-    /** 收尾组装 toolCalls，[DONE] 与流意外结束两处共用。只取服务端给的 */
-    const finalizeToolCalls = (): ToolCall[] | undefined => {
-      const toolCalls: ToolCall[] = [];
-      for (const [, tc] of [...toolCallBuffers.entries()].sort((a, b) => a[0] - b[0])) {
-        toolCalls.push({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.args } });
-      }
-      return toolCalls.length > 0 ? toolCalls : undefined;
-    };
-
     if (!response.body) {
       throw new TextError(t('emptyBody', { provider }));
     }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let firstChunkLogged = false;
     const streamStart = Date.now();
-    // 守护：拿到响应头后 30 秒还没第一帧 SSE 数据，提示流停滞
-    const streamStallTimer = setTimeout(() => {
-      if (!firstChunkLogged) {
-        this.logger.warn(`${provider} 流停滞：响应头已到但 30s 仍未收到首帧 SSE`);
-      }
-    }, 30_000);
-
-    /** 上游在应答流里报错的那一帧：读完流之后按错误抛出 */
-    let streamFailure: string | undefined;
+    const stall = setTimeout(() => this.logger.warn(`${provider} 流停滞：响应头已到但 30s 仍未收到首帧 SSE`), 30000);
     try {
-      read: while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!firstChunkLogged) {
-          firstChunkLogged = true;
-          clearTimeout(streamStallTimer);
-          this.logger.debug(`${provider} 首帧到达: 耗时 ${Date.now() - streamStart}ms (从响应头算起)`);
-        }
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop()!;
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed?.startsWith('data: ')) continue;
-          const payload = trimmed.slice(6);
-          if (payload === '[DONE]') {
-            yield* leftover();
-            yield { done: true, toolCalls: finalizeToolCalls(), finishReason };
-            return;
+      const lines = responseLines(response.body, () => {
+        clearTimeout(stall);
+        this.logger.debug(`${provider} 首帧到达: 耗时 ${Date.now() - streamStart}ms (从响应头算起)`);
+      });
+      for await (const payload of eventsOf(lines)) {
+        timer.signal.throwIfAborted();
+        if (payload.trim() === '[DONE]') {
+          const rest = split.end();
+          const content = filter.end(rest.content);
+          if (content || rest.reasoning) yield { contentDelta: content, reasoningDelta: rest.reasoning };
+          const calls: ToolCall[] = [];
+          for (const [, tc] of [...toolCallBuffers].sort(([a], [b]) => a - b)) {
+            if (!tc.id || !tc.name) throw incompleteStream();
+            calls.push({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.args } });
           }
-
-          try {
-            const data = JSON.parse(payload);
-            // 上游在应答流里报错（中转站与兼容端点中途出错时在状态码 200 的流里这样回）：停下读流，不当成一次空回复
-            if (data.error) {
-              streamFailure = payload;
-              break read;
-            }
-            const chunk: ChatStreamChunk = {};
-
-            // usage 与结束原因必须在 delta 守卫**之前**取：OpenAI 的 include_usage 形态把 usage 挂在 `choices: []` 的
-            // 收尾帧上，兼容端点的结束原因可能在不带 delta 的末帧上，等到守卫之后再取整帧已被跳过
-            const reason = finishReasonOf(data.choices?.[0]?.finish_reason);
-            if (reason) finishReason = reason;
-            if (data.usage) chunk.usage = this.usageOf(data.usage);
-
-            const delta = data.choices?.[0]?.delta;
-            if (!delta) {
-              if (chunk.usage) yield chunk; // 纯 usage 收尾帧照样上报
-              continue;
-            }
-
-            // 兼容端点与中转站的思考写在 reasoning_content 或 reasoning；带生成内容的增量重新计时：正文后处理留着、
-            // 不交出的也算
-            const reasoningField = delta.reasoning_content ?? delta.reasoning;
-            if (delta.content || reasoningField) timer.touch();
-            const parts = split.push({ content: delta.content, reasoning: reasoningField });
-            if (parts.content) {
-              const content = filter.push(parts.content);
-              if (content) chunk.contentDelta = content;
-            }
-            if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
-
-            // 累积工具调用；同一帧里有几个调用，进度就各报一次
-            const progress: ToolCallProgress[] = [];
-            if (delta.tool_calls) {
-              for (const tc of delta.tool_calls) {
-                if (tc.function?.name || tc.function?.arguments) timer.touch();
-                const idx = tc.index ?? 0;
-                // 缓冲按位次建、只建一次：有的实现每帧都重发 id，重建会把已累积的 arguments 清空，
-                // 拼出来只剩最后一帧，调用方必然解析失败
-                if (tc.id && !toolCallBuffers.has(idx)) {
-                  toolCallBuffers.set(idx, { id: tc.id, name: '', args: '' });
-                }
-                const entry = toolCallBuffers.get(idx);
-                if (entry) {
-                  if (tc.function?.name) entry.name = tc.function.name;
-                  if (tc.function?.arguments) entry.args += tc.function.arguments;
-                  progress.push({ index: idx, name: entry.name, charsAccumulated: entry.args.length });
-                }
-              }
-            }
-
-            if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;
-            for (const toolCallProgress of progress) yield { toolCallProgress };
-          } catch {
-            /* skip malformed JSON */
-          }
+          yield { done: true, toolCalls: calls.length ? calls : undefined, finishReason };
+          return;
         }
+        const data = this.parseJsonBody(response.status, payload) as {
+          error?: unknown;
+          choices?: Array<{
+            finish_reason?: string;
+            delta?: {
+              content?: string;
+              reasoning?: string;
+              reasoning_content?: string;
+              tool_calls?: Array<{ index?: number; id?: string; function?: Partial<ToolCall['function']> }>;
+            };
+          }>;
+          usage?: APIUsage;
+        };
+        if (data?.error) throw this.streamError(payload);
+        if (!Array.isArray(data?.choices) && !data?.usage) throw incompleteStream();
+        const chunk: ChatStreamChunk = {};
+        const choice = data.choices?.[0];
+        finishReason = finishReasonOf(choice?.finish_reason) ?? finishReason;
+        if (data.usage) chunk.usage = this.usageOf(data.usage);
+        const delta = choice?.delta;
+        if (delta) {
+          const reasoning = delta.reasoning_content ?? delta.reasoning;
+          if (delta.content || reasoning) timer.touch();
+          const parts = split.push({ content: delta.content, reasoning });
+          if (parts.content) {
+            const content = filter.push(parts.content);
+            if (content) chunk.contentDelta = content;
+          }
+          if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
+        }
+        const progress: ToolCallProgress[] = [];
+        for (const tc of delta?.tool_calls ?? []) {
+          const index = tc.index ?? 0;
+          if (!Number.isInteger(index) || index < 0) throw incompleteStream();
+          const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '' };
+          if (tc.id) {
+            if (
+              (entry.id && entry.id !== tc.id) ||
+              [...toolCallBuffers].some(([i, b]) => i !== index && b.id === tc.id)
+            )
+              throw incompleteStream();
+            entry.id = tc.id;
+          }
+          const fn = tc.function;
+          if (fn?.name || fn?.arguments) timer.touch();
+          if (fn?.name) entry.name = fn.name;
+          if (fn?.arguments) entry.args += fn.arguments;
+          toolCallBuffers.set(index, entry);
+          progress.push({ index, name: entry.name, charsAccumulated: entry.args.length });
+        }
+        if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;
+        for (const toolCallProgress of progress) yield { toolCallProgress };
       }
+      throw incompleteStream();
     } catch (err) {
-      // 读流时超时或连接中断
       throw this.requestError(err, request, reqStart);
     } finally {
-      clearTimeout(streamStallTimer);
-      // cancel 而非仅 releaseLock：中止/提前退出时要主动关闭响应体。releaseLock 只是放锁，
-      // 底层流仍开着——被打断的生成会让 undici 一直持有半读的响应与套接字，直到请求超时兜底
-      // 才释放（本地慢生成时回合常被停下，这类残留一挂就是整个超时窗）。
-      // cancel 自带放锁。三条退出路径的语义：读尽 EOF（done:true）→ 流已 closed，cancel 是
-      // 真 no-op；收到终帧即 return（未读到 EOF）与消费方提前 break → cancel 中止残余响应体，
-      // 这正是本修复要的「立即交还套接字」，代价是该连接不回 keep-alive 池。
-      await reader.cancel().catch(() => {});
+      clearTimeout(stall);
     }
-
-    if (streamFailure !== undefined) throw this.streamError(streamFailure);
-    // 流意外结束（未见 [DONE]）也要交出留着的
-    yield* leftover();
-    yield { done: true, toolCalls: finalizeToolCalls(), finishReason };
   }
 
   /**
    * 交给模型服务的图：网址形式的经网络服务取回、内联成 data URL（见 fetchImageAsDataUrl），取不到的丢掉并告警，其余照原样。
-   * requireImages 时一张都没留下就抛：图片就是全部内容，省掉它模型只能照着文字编。取图随这次请求的中止信号停下，中止时按
-   * throwIfAborted 抛出
+   * 取图随请求中止。组装完整请求后再按 requireImages 检查图片总数。
    */
   private async inlineImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const inlined = await Promise.all(
       images.map(async image => {
         if (!/^https?:\/\//i.test(image)) return image;
         try {
-          return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, this.signalOf(request));
+          return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, requestSignal(request, this.activation));
         } catch (err) {
           this.throwIfAborted(request);
           this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
@@ -677,11 +587,7 @@ export class CompatClient {
         }
       }),
     );
-    const kept = inlined.filter(image => image !== undefined);
-    if (kept.length === 0 && request.requireImages === true) {
-      throw new TextError(t('imagesUnavailable', { count: images.length }));
-    }
-    return kept;
+    return inlined.filter(image => image !== undefined);
   }
 
   /**
@@ -713,14 +619,7 @@ export class CompatClient {
     }
 
     if (msg.toolCalls && msg.toolCalls.length > 0) {
-      apiMsg.tool_calls = msg.toolCalls.map(tc => ({
-        id: tc.id,
-        type: 'function' as const,
-        function: {
-          name: tc.function.name,
-          arguments: tc.function.arguments,
-        },
-      }));
+      apiMsg.tool_calls = msg.toolCalls.map(copyToolCall);
     }
 
     if (msg.toolCallId) {

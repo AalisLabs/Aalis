@@ -17,6 +17,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -33,8 +34,6 @@ import { inputFromLastUser } from '../fixtures/turn-input.js';
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 const FIXED_VEC = [0.1, 0.2, 0.3];
 const MARKER = 'memory-vector|legacy-model';
-
-type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
 
 function makeEmbedder(modelId: string | undefined): EmbeddingService {
   return {
@@ -72,6 +71,12 @@ function makeMetaMemory(
   let failuresLeft = opts.readFailures ?? 0;
   const progress = (namespace: string, key: string) => `${namespace}|${key}` !== MARKER;
   const service = {
+    async listSessions() {
+      return [];
+    },
+    async getFullHistory() {
+      return [];
+    },
     async getMessagesBySessionRange(): Promise<Message[]> {
       return [];
     },
@@ -156,14 +161,8 @@ async function setup(opts: {
   };
   host.provide.use(vectorstore, store);
 
-  const toolHandlers = new Map<string, ToolHandler>();
-  host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: ToolHandler }) => {
-      toolHandlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers: toolHandlers, service } = recordTools();
+  host.provide.use(tools, service);
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}));
 

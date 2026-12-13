@@ -152,11 +152,12 @@ describe('回复的结束原因', () => {
     expect(done).toEqual(['length']);
   });
 
-  it.each(STREAMING)('%s：流没写 [DONE]、在 EOF 处结束时照样带上结束原因', async (_name, plugin, modelId) => {
-    const done = await streamedReasons(plugin, modelId, () =>
-      sse([{ choices: [{ delta: { content: '半截' }, finish_reason: 'length' }] }], false),
-    );
-    expect(done).toEqual(['length']);
+  it.each(STREAMING)('%s：缺少结束标记时即使已收到结束原因也报错', async (_name, plugin, modelId) => {
+    await expect(
+      streamedReasons(plugin, modelId, () =>
+        sse([{ choices: [{ delta: { content: '半截' }, finish_reason: 'length' }] }], false),
+      ),
+    ).rejects.toThrow('结束标记');
   });
 
   it('finishReasonOf：四种照原样，别的值记 other，没报（undefined 或 null）不带', () => {

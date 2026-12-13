@@ -1,13 +1,13 @@
 import { existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { recordingLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 多实例的数据库位置：path 留空时按实例派生（主实例 data:/aalis.db，`:b` 实例 data:/aalis-b.db）。两个实例打开的是
@@ -77,20 +77,6 @@ function fakeStorage(): StorageService {
   return {
     resolveLocalPath: async (uri: string) => join(dir, uri.slice('data:/'.length)),
   } as unknown as StorageService;
-}
-
-function recordingLogger(): Logger & { errors: unknown[][] } {
-  const errors: unknown[][] = [];
-  const noop = () => {};
-  const logger = {
-    errors,
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: (...args: unknown[]) => void errors.push(args),
-    child: () => logger,
-  };
-  return logger as unknown as Logger & { errors: unknown[][] };
 }
 
 const apps: App[] = [];

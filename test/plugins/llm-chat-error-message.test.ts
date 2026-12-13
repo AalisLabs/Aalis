@@ -62,7 +62,7 @@ function failingBody(err: unknown, status = 200): Response {
   return new Response(
     new ReadableStream<Uint8Array>({
       start(c) {
-        c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"半"}}]}\n'));
+        c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"半"}}]}\n\n'));
         c.error(err);
       },
     }),
@@ -83,7 +83,12 @@ async function cuttingServer(): Promise<{ origin: string; requests: () => number
     if (url.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
     requests++;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.write('data: {"choices":[{"delta":{"content":"半"}}]}\n', () => res.socket?.destroy());
+    res.write(
+      url.endsWith('/api/chat')
+        ? '{"message":{"content":"半"}}\n'
+        : 'data: {"choices":[{"delta":{"content":"半"}}]}\n\n',
+      () => res.socket?.destroy(),
+    );
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(async () => {
@@ -171,7 +176,7 @@ const cases = [
   },
 ];
 const everyCall = cases.flatMap(({ calls, ...c }) => calls.map(call => ({ ...c, call, via: call.via })));
-/** 按 JSON 解析 2xx 应答体的调用：流式应答里不是 JSON 的行按畸形行跳过，不报错 */
+/** 按 JSON 解析 2xx 应答体的调用：流式应答按帧解析 */
 const bodyCalls = everyCall.filter(c => c.call !== STREAM);
 
 describe('非 2xx：状态码与常见状态码的提示，加上游说明', () => {
@@ -355,8 +360,8 @@ describe('超时、连不上与读应答途中连接断开：各一句，原因�
     });
 
     expect(await messageOf(() => call.run(handle))).toBe(`${provider} 与模型服务的连接中途断开，详情见日志`);
-    // 断开之前那一段 OpenAI 协议的流式请求读得出、已交出，不再重发；别的（含 Ollama 的流，那一段不是它的格式）共发 4 次
-    const delivered = call === STREAM && name !== 'llm-ollama';
+    // 流式请求已交出正文，不能重发。
+    const delivered = call === STREAM;
     expect(requests()).toBe(delivered ? 1 : 4);
     expect(
       warns.filter(w => w.includes('terminated')),

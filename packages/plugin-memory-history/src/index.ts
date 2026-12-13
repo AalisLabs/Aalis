@@ -1,11 +1,7 @@
 /**
  * plugin-memory-history —— 把"跨会话最近 N 条消息"作为可选上下文注入 agent。
  *
- * 数据来源：MemoryService.getRecentMessagesAcrossSessions（DB 直查），不再维护进程
- * 内 RingBuffer。这样：
- *   - 重启 / 多进程都能立即看到完整最近历史；
- *   - 容量只受 DB 限制，与 buffer 容量解耦；
- *   - 与 vector / summary 同样走 DB，行为一致、可审计。
+ * 数据来自 MemoryService.getRecentMessagesAcrossSessions，持久性和跨进程可见性取决于记忆后端。
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
@@ -30,7 +26,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/core';
-import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
 import { DIRECTIVE_KINDS, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -85,8 +81,6 @@ const configSchema = defineConfig({
 
 // ===== 内部类型 / 工具 =====
 
-type HistoryConfig = ConfigOf<typeof configSchema>;
-
 /** 工具名硬编码：避免运行期改名导致 prompt/agent hardcode 失效，与其他插件（subagent/scheduler/todo 等）保持一致 */
 const TOOL_NAME = 'recent_messages';
 /**
@@ -106,15 +100,6 @@ interface QueryOptions {
   perSessionLimit?: number;
 }
 
-function normalizeConfig(raw: HistoryConfig): HistoryConfig {
-  return {
-    ...raw,
-    limit: Math.max(1, raw.limit),
-    maxAgeMinutes: Math.max(0, raw.maxAgeMinutes),
-    perSessionLimit: Math.max(0, raw.perSessionLimit),
-  };
-}
-
 function asString(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
@@ -126,7 +111,8 @@ function formatTimestamp(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function shortSession(sessionId: string, max = 24): string {
+function shortSession(sessionId: string): string {
+  const max = 24;
   if (sessionId.length <= max) return sessionId;
   return `${sessionId.slice(0, max - 3)}...`;
 }
@@ -140,11 +126,9 @@ function formatRecords(records: RecentMessageRecord[]): string {
       const groupName = asString(meta[WellKnownMetadataKeys.GroupName]);
       const group = groupName ? `@${groupName}` : '';
       // notice 作为独立角色渲染为 [Notice]，后面不跟 sender（由 content 本身描述事件）
-      if (message.role === 'notice') {
-        return `[${formatTimestamp(message.timestamp ?? 0)}][${platform}/${shortSession(sessionId)}${group}][Notice] ${message.content ?? ''}`;
-      }
-      const role = message.role === 'assistant' ? 'Assistant' : 'User';
-      const sender = senderName ? `/${senderName}` : '';
+      const notice = message.role === 'notice';
+      const role = notice ? 'Notice' : message.role === 'assistant' ? 'Assistant' : 'User';
+      const sender = !notice && senderName ? `/${senderName}` : '';
       return `[${formatTimestamp(message.timestamp ?? 0)}][${platform}/${shortSession(sessionId)}${group}][${role}${sender}] ${message.content ?? ''}`;
     })
     .join('\n');
@@ -178,7 +162,7 @@ export default definePlugin({
   uses,
   apply(caps) {
     const { memory, config, logger, contributions, tools, sessionManager, authority } = caps;
-    const cfg = normalizeConfig(parseConfig(configSchema, config.use, logger.use));
+    const cfg = parseConfig(configSchema, config.use, logger.use);
     const fields = caps.sessionFields.use.fields(configSchema, caps);
 
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
@@ -199,11 +183,13 @@ export default definePlugin({
       }
       const backend = memory.use;
 
-      const limit = Math.max(1, opts.limit ?? cfg.limit);
+      const limit = Math.floor(opts.limit ?? cfg.limit);
+      if (limit < 1) return [];
       const maxAge = opts.maxAgeMinutes ?? cfg.maxAgeMinutes;
       const sinceTs = maxAge > 0 ? Date.now() - maxAge * 60_000 : undefined;
       const excludeSessionIds = cfg.excludeCurrentSession ? [currentSessionId] : undefined;
-      const perSessionLimit = Math.max(0, opts.perSessionLimit ?? cfg.perSessionLimit);
+      // 小于 1 的正上限不能舍入成不限。
+      const perSessionLimit = Math.floor(Math.max(0, opts.perSessionLimit ?? cfg.perSessionLimit) || Infinity);
 
       const raw = await backend.getRecentMessagesAcrossSessions({
         limit: Math.min(limit * 10, 1000),
@@ -227,7 +213,7 @@ export default definePlugin({
           allowed.set(rec.sessionId, ok);
         }
         const cnt = perSessionCount.get(rec.sessionId) ?? 0;
-        if (!ok || (perSessionLimit > 0 && cnt >= perSessionLimit)) continue;
+        if (!ok || cnt >= perSessionLimit) continue;
         perSessionCount.set(rec.sessionId, cnt + 1);
         picked.push(rec);
       }

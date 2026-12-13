@@ -202,12 +202,12 @@ describe('请求', () => {
     for (const body of await bodiesOf(model('zz-think'), sent, ask())) expect('tools' in body).toBe(false);
   });
 
-  it('messages 改写的是 prepareLLMMessages 之后要发的消息（对话与流式）', async () => {
+  it('通知按 prepareLLMMessages 的结果发送（对话与流式）', async () => {
     const sent = stubFetch();
-    const { model } = await start({ messages: list => list.map(m => ({ ...m, content: `#${m.role}:${m.content}` })) });
+    const { model } = await start();
     const request = ask({ messages: [{ role: 'notice', content: '有新成员' }] });
     for (const body of await bodiesOf(model('zz-think'), sent, request)) {
-      expect(body.messages).toEqual([{ role: 'system', content: '#system:[系统通知] 有新成员' }]);
+      expect(body.messages).toEqual([{ role: 'system', content: '[系统通知] 有新成员' }]);
     }
   });
 
@@ -527,7 +527,7 @@ describe('中止与时限', () => {
     try {
       await expect(chunksOf(model('zz-think'), ask())).rejects.toThrow('zz 断了');
       fail = false;
-      expect((await chunksOf(model('zz-think'), ask())).map(c => c.done)).toEqual([true]);
+      await expect(chunksOf(model('zz-think'), ask())).rejects.toThrow('结束标记');
       vi.advanceTimersByTime(60_000);
     } finally {
       vi.useRealTimers();

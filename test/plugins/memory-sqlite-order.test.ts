@@ -13,8 +13,8 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 const SESSION = 'test:order:session';
 
-function makeService(): SQLiteMemoryService {
-  return new SQLiteMemoryService(new DatabaseSync(':memory:'), { logger: { warn() {} } });
+function makeService(crossSessionMaxLimit?: number): SQLiteMemoryService {
+  return new SQLiteMemoryService(new DatabaseSync(':memory:'), { logger: { warn() {} }, crossSessionMaxLimit });
 }
 
 async function seedSameMsToolPair(svc: SQLiteMemoryService): Promise<void> {
@@ -29,6 +29,23 @@ async function seedSameMsToolPair(svc: SQLiteMemoryService): Promise<void> {
   await svc.saveMessage(SESSION, { role: 'user', content: '谢谢', timestamp: 3000 });
 }
 
+it.each([{ excludeSessionIds: ['skip'] }, { platform: 'web' }])('跨会话先过滤再取最近记录 %j', async query => {
+  const svc = makeService();
+  await svc.saveMessage('keep', { role: 'user', content: '保留', timestamp: 1, metadata: { platform: 'web' } });
+  for (let i = 2; i <= 10; i++) await svc.saveMessage('skip', { role: 'user', content: '排除', timestamp: i });
+  expect((await svc.getRecentMessagesAcrossSessions({ ...query, limit: 1 })).map(r => r.sessionId)).toEqual(['keep']);
+});
+it('跨会话以配置的上限为准', async () => {
+  const svc = makeService(5001);
+  await svc.appendEntries(
+    's',
+    Array.from({ length: 5002 }, (_, timestamp) => ({
+      archived: false,
+      message: { role: 'user', content: '正文', timestamp },
+    })),
+  );
+  expect(await svc.getRecentMessagesAcrossSessions({ limit: 5002 })).toHaveLength(5001);
+});
 describe('SQLiteMemoryService 同毫秒排序稳定性', () => {
   let svc: SQLiteMemoryService;
 

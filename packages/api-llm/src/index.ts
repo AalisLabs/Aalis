@@ -12,6 +12,8 @@ import { TextError, type TextRef } from '@aalis/schema-i18n';
 import type { Message, ProviderReplay, SessionStepMessage, ToolCall } from '@aalis/schema-message';
 import { t } from './texts.js';
 
+export * from './provider.js';
+
 export interface ChatResponse {
   content: string | null;
   toolCalls?: ToolCall[];
@@ -24,7 +26,7 @@ export interface ChatResponse {
      * promptTokens 中由 provider 前缀缓存命中的部分（≤ promptTokens）。
      *
      * 计费意义：命中部分通常远低于常规输入价（DeepSeek 上下文缓存约 1/10）。
-     * 不支持或本次无命中的 provider 省略此字段——`undefined` 表示"不可知"，
+     * 服务商未报告时省略此字段，`undefined` 表示"不可知"，
      * 与 `0`（明确无命中）语义不同，消费方不要用 `?? 0` 抹平二者。
      */
     cachedPromptTokens?: number;
@@ -91,7 +93,7 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'] {
 // ----- per-model service entry（feat/service-granularity） -----
 //
 // 每个 LLM model 是 ServiceContainer 'llm' 服务名下独立的 entry。
-//   - capability 声明 100% 反映该 model 的实际能力（无 router facade 谎言）
+//   - 每个条目携带该模型声明的能力
 //   - `resolveLLMModel(llm, ref, ['vision'])` 按条目业务句柄上的元数据 `use.capabilities` 直接命中合适 model
 //     （消费方过滤，不是 DI 选择）
 //   - ChatModelRequest 不含 model/provider 字段：entry 已绑定具体 (provider, model)
@@ -246,16 +248,32 @@ function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream:
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
+/** 输入和输出都已报告才有用量，子项至多为所属项的数量。 */
+export function tokenUsage(
+  promptTokens: unknown,
+  completionTokens: unknown,
+  cached?: unknown,
+  reasoning?: unknown,
+): ChatResponse['usage'] {
+  if (!isCount(promptTokens) || !isCount(completionTokens)) return undefined;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: promptTokens + completionTokens,
+    ...(isCount(cached) ? { cachedPromptTokens: Math.min(cached, promptTokens) } : {}),
+    ...(isCount(reasoning) ? { reasoningTokens: Math.min(reasoning, completionTokens) } : {}),
+  };
+}
+
 /**
  * 给登记的模型包上记账：chat 拿到用量、chatStream 结束时报过用量（取最后一次报的），就发一次 `llm:usage`，不等监听器。
  * 服务商登记模型时套一层，`provide(llm, metered(model, events), { entryId })`，自己的 chat 与 chatStream 不用管记账。
- * 服务商回的数运行时没人核，在这里规整一次：没报用量、输入或输出不是非负有限数的调用不记；缓存命中不是非负有限数时当没报，
- * 比输入多时截到输入
+ * 记账时校验模型报告的用量。输入和输出都为非负有限数才记账，缓存命中无效时省略，超过输入时按输入计。
  */
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
-  const report = (request: ChatModelRequest, usage: ChatResponse['usage']) => {
-    if (!usage || !isCount(usage.promptTokens) || !isCount(usage.completionTokens)) return;
-    const cached = usage.cachedPromptTokens;
+  const report = (request: ChatModelRequest, raw: ChatResponse['usage']) => {
+    const usage = raw && tokenUsage(raw.promptTokens, raw.completionTokens, raw.cachedPromptTokens);
+    if (!usage) return;
     void events.emit('llm:usage', {
       provider: model.providerId,
       model: model.id,
@@ -263,7 +281,7 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
       sessionId: request.sessionId,
       purpose: request.purpose,
       inputTokens: usage.promptTokens,
-      ...(isCount(cached) ? { cachedTokens: Math.min(cached, usage.promptTokens) } : {}),
+      ...(usage.cachedPromptTokens !== undefined ? { cachedTokens: usage.cachedPromptTokens } : {}),
       outputTokens: usage.completionTokens,
     });
   };
@@ -422,8 +440,13 @@ export function idleTimeout(
   return {
     signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     touch: () => {
-      deadline = performance.now() + limit;
-      timer?.refresh();
+      if (paused) {
+        left = limit;
+      } else if (timer) {
+        deadline = performance.now() + limit;
+        clearTimeout(timer);
+        timer = setTimeout(abort, limit).unref();
+      }
     },
     pause: () => {
       if (paused) return;
@@ -695,7 +718,7 @@ declare module '@aalis/schema-config' {
      * LLM 模型引用：值为 {@link ModelRef}，前端渲染为
      * 联动 select（provider 列表来自 `/api/models/llm` 的 contextId 聚合；
      * model 列表由所选 provider 决定）。运行时由消费方用
-     * `resolveLLMModel(caps.llm, value, caps)` 解析。parseConfig 不校验这个类型的取值，除 `''`（未选）外照配置的拷贝规则拷一份交出。
+     * `resolveLLMModel(caps.llm, value)` 解析。parseConfig 不校验这个类型的取值，除 `''`（未选）外照配置的拷贝规则拷一份交出。
      */
     'llm-ref': ModelRef;
   }
@@ -743,10 +766,6 @@ export const MODEL_REF_TEXT = {
 } satisfies Pick<SchemaField, 'validate' | 'fromText' | 'toText'>;
 
 /**
- * 按能力过滤 llm 的提供者条目 —— 能力源为模型自带的元数据 `use.capabilities`，
- * 不是 core 的能力选择（服务选择走配置 + 按名解析）。
- */
-/**
  * 列出（可按能力过滤的）llm 提供者条目，供 `/model` 列表与前端下拉用。
  * 能力源为 `use.capabilities`（model 自带元数据），是展示/列举用途，非 DI 选择。
  */
@@ -757,7 +776,7 @@ export function listLLMModels(
   const all = source.list();
   const caps = opts?.caps;
   if (!caps || caps.length === 0) return all;
-  return all.filter(e => caps.every(c => (e.use.capabilities ?? []).includes(c)));
+  return all.filter(e => caps.every(c => e.use.capabilities.includes(c)));
 }
 
 /**
@@ -777,7 +796,7 @@ export function resolveLLMModel(
   requiredCaps?: LLMCapability[],
 ): ProviderEntry<LLMModel> | undefined {
   const all = listLLMModels(source, { caps: requiredCaps });
-  if (ref?.provider && ref?.model) return all.find(e => e.id === `${ref.provider}/${ref.model}`);
+  if (ref?.provider && ref.model) return all.find(e => e.id === entryIdOf(ref));
   if (ref?.provider) return all.find(e => e.id.startsWith(`${ref.provider}/`));
   if (ref?.model) return all.find(e => e.use.id === ref.model);
   return all[0];

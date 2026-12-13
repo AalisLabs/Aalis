@@ -150,7 +150,7 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
           }
           // 未检测到完整 DSML：候选尾部是「可能的 special token 起始」（`<` 单独，或 `<｜...`、`<|...` 还未闭合 `>`）时
           // 把这段尾部留到下一帧再判，避免漏出半截 `<｜｜DS` 这种碎片
-          pendingTail = candidate.match(/<$|<[｜|]+[^<>]{0,20}$/)?.[0] ?? '';
+          pendingTail = candidate.match(/<$|<[｜|]+\s*(?:D(?:S(?:M)?)?)?$/)?.[0] ?? '';
           return candidate.slice(0, candidate.length - pendingTail.length);
         },
         end(rest) {
@@ -198,7 +198,7 @@ async function registerModels(caps: Caps): Promise<void> {
       // 与配置说明一致：只对不带工具的请求生效
       ...(cfg.forceJsonOutput && !tools ? { response_format: { type: 'json_object' } } : {}),
     }),
-    // 工具调用循环中交回思考内容；历史消息（从记忆加载）不含思考
+    // 工具调用循环中交回思考内容
     sendsReasoning: true,
     strictTools: cfg.strictToolCalls,
     // 命中部分按远低于常规输入的价格计费，故必须上报，否则无法评估缓存收益

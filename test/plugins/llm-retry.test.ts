@@ -485,7 +485,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
     const line =
       name === 'llm-ollama'
         ? `${JSON.stringify({ message: { content: '半' }, done: false })}\n`
-        : `data: ${JSON.stringify({ choices: [{ delta: { content: '半' } }] })}\n`;
+        : `data: ${JSON.stringify({ choices: [{ delta: { content: '半' } }] })}\n\n`;
     // 先交出一行，下一次读时断开（同一拍里先 enqueue 再 error 会清掉排着的那一行）
     state.reply = () => {
       let sent = false;
@@ -537,7 +537,7 @@ describe('服务商：瞬时的失败报成 TransientError，经登记的模型�
               `data: ${JSON.stringify({ choices: [], usage })}`,
               'data: [DONE]',
             ];
-      return new Response(`${lines.join('\n')}\n`);
+      return new Response(`${lines.join(name === 'llm-ollama' ? '\n' : '\n\n')}\n`);
     };
     const { handle, steps, usages } = await start(plugin, config);
 

@@ -6,13 +6,20 @@ import {
   fetchImageAsDataUrl,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
+  imageCount,
+  incompleteStream,
   LLMCapabilities,
   type LLMCapability,
   type LLMModel,
   llm,
   metered,
+  parseModelCapabilities,
+  parseModels,
   requestedThinking,
+  requestSignal,
+  responseErrors,
   retrying,
+  statusHint,
   type ThinkingLevels,
   TransientError,
   thinkingLevelsOf,
@@ -22,7 +29,7 @@ import type { ToolDefinition } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textClauses } from '@aalis/schema-i18n';
+import { TextError, textClauses } from '@aalis/schema-i18n';
 import { type Message, prepareLLMMessages, type ToolCall } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import Anthropic, { APIConnectionError, APIError } from '@anthropic-ai/sdk';
@@ -87,20 +94,7 @@ const FINISH_REASONS: Partial<Record<BetaStopReason, ChatResponse['finishReason'
   refusal: 'content_filter',
 };
 
-// ===== 错误 =====
-
-/** 错误信息与日志里附带的摘录：空白折叠成一个空格，截到 500 字符（按代理对安全） */
-const excerpt = (text: string) => truncateChars(text.replace(/\s+/g, ' ').trim(), 500, '…');
-
-/** 常见状态码的一句提示 */
-function statusHint(status: number): TextRef | undefined {
-  if (status === 401 || status === 403) return t('hintAuth');
-  if (status === 402) return t('hintPayment');
-  if (status === 404) return t('hintNotFound');
-  if (status === 429) return t('hintRateLimit');
-  if (status >= 500) return t('hintUpstream');
-  return undefined;
-}
+const { bodyExcerpt } = responseErrors(truncateChars);
 
 // ===== 配置 =====
 
@@ -234,7 +228,7 @@ function reportOf(info: unknown): ModelReport {
     contextLength: count(data.max_input_tokens),
     maxOutputTokens: count(data.max_tokens),
     capabilities:
-      typeof caps === 'object' && caps !== null
+      typeof caps === 'object' && caps !== null && !Array.isArray(caps)
         ? [
             Chat,
             ToolCalling,
@@ -244,37 +238,6 @@ function reportOf(info: unknown): ModelReport {
           ]
         : undefined,
   };
-}
-
-/** 解析模型列表：逗号或换行分隔，重复的只留第一次出现的那个 */
-function parseModels(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[,\n]/)
-        .map(s => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-
-/** 解析单模型能力覆盖：每行 `<modelId>: cap1,cap2,...`，按最后一个冒号切（模型 id 可能自带冒号），# 开头的行不算 */
-function parseModelCapabilities(raw: string): Map<string, LLMCapability[]> {
-  const out = new Map<string, LLMCapability[]>();
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const colon = trimmed.lastIndexOf(':');
-    if (colon < 0) continue;
-    const modelId = trimmed.slice(0, colon).trim();
-    const caps = trimmed
-      .slice(colon + 1)
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) as LLMCapability[];
-    if (modelId && caps.length > 0) out.set(modelId, caps);
-  }
-  return out;
 }
 
 // ===== 客户端（同一个实例的各模型共用） =====
@@ -316,11 +279,6 @@ class AnthropicClient {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
   }
 
-  /** 这次请求的中止信号：调用方的与本插件这次激活的合起来，调用方没中止、本插件停用或重载时请求同样停下 */
-  private signalOf(request: ChatModelRequest): AbortSignal {
-    return request.signal ? AbortSignal.any([request.signal, this.activation]) : this.activation;
-  }
-
   /** 这次请求已中止时抛出：调用方中止的抛它的中止原因，本插件停用或重载的报中途停下 */
   private throwIfAborted(request: ChatModelRequest): void {
     request.signal?.throwIfAborted();
@@ -331,14 +289,14 @@ class AnthropicClient {
    * Models API 报的这个模型的上下文、输出上限与能力，登记时用。10 秒内没应答、应答不是 2xx 时记 warn、交回空的报告（按配置登记）；
    * signal（这次激活的）中止时抛它的中止原因
    */
-  async report(id: string, signal: AbortSignal): Promise<ModelReport> {
+  async report(id: string): Promise<ModelReport> {
     try {
       const info = await this.client.models.retrieve(id, undefined, {
-        signal: AbortSignal.any([AbortSignal.timeout(10_000), signal]),
+        signal: AbortSignal.any([AbortSignal.timeout(10_000), this.activation]),
       });
       return reportOf(info);
     } catch (err) {
-      signal.throwIfAborted();
+      this.activation.throwIfAborted();
       this.logger.warn(`取不到模型 ${id} 的信息，按配置登记:`, err);
       return {};
     }
@@ -367,12 +325,13 @@ class AnthropicClient {
       return new TransientError(t(lost ? 'connectionLost' : 'unreachable'));
     }
     if (!(err instanceof APIError)) return err;
-    const upstream = err.apiMessage ? t('upstreamMessage', { message: excerpt(err.apiMessage) }) : t('seeLogs');
+    const upstream = err.apiMessage ? t('upstreamMessage', { message: bodyExcerpt(err.apiMessage) }) : t('seeLogs');
     if (err.status === undefined) {
       const Failure = err.type !== null && TRANSIENT_STREAM_ERRORS.has(err.type) ? TransientError : TextError;
       return new Failure(textClauses([t('streamError', { type: err.type ?? '?' }), upstream]));
     }
-    const hint = statusHint(err.status);
+    const key = statusHint(err.status);
+    const hint = key && t(key);
     const Failure = err.status >= 500 ? TransientError : TextError;
     return new Failure(
       textClauses([
@@ -394,7 +353,7 @@ class AnthropicClient {
       `流式请求 Anthropic${level ? ` (思考 ${level})` : ''}: ${model.id}, ${params.messages.length} 条消息`,
     );
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, this.signalOf(request));
+    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
       for await (const chunk of this.read(stream, timer)) {
@@ -457,7 +416,13 @@ class AnthropicClient {
       }
     }
 
+    let stopped = false;
     for await (const event of stream) {
+      timer.signal.throwIfAborted();
+      if (event.type === 'message_stop') {
+        stopped = true;
+        break;
+      }
       switch (event.type) {
         case 'message_start':
           addUsage(event.message.usage);
@@ -490,8 +455,8 @@ class AnthropicClient {
             yield* append(keep({ type: 'thinking', thinking: '', signature: start.signature }), start.thinking);
           } else if (start.type === 'redacted_thinking') keep({ type: 'redacted_thinking', data: start.data });
           else if (start.type === 'tool_use') {
-            const block = keep({ type: 'tool_use', id: start.id, name: start.name, input: {} });
-            args.set(block, '');
+            const block = keep({ type: 'tool_use', id: start.id, name: start.name, input: start.input });
+
             timer.touch();
             yield progress(block);
           }
@@ -516,6 +481,7 @@ class AnthropicClient {
       }
     }
     timer.signal.throwIfAborted();
+    if (!stopped) throw incompleteStream();
 
     // 拒答：拒答可能把工具调用截在半途，这一轮的工具不执行，也不带回
     const refused = stopReason === 'refusal';
@@ -525,7 +491,12 @@ class AnthropicClient {
       );
     }
     const toolUses = blocks.filter(b => b.type === 'tool_use');
-    for (const block of toolUses) block.input = inputOf(args.get(block) ?? '');
+    for (const block of toolUses) {
+      const json = args.get(block);
+      if (json !== undefined) block.input = inputOf(json);
+      else if (block.input && typeof block.input === 'object' && Object.keys(block.input).length)
+        args.set(block, JSON.stringify(block.input));
+    }
     const promptTokens = usage.input === undefined ? undefined : usage.input + (usage.read ?? 0) + (usage.write ?? 0);
     yield {
       done: true,
@@ -537,7 +508,12 @@ class AnthropicClient {
               type: 'function',
               function: { name: block.name, arguments: args.get(block) ?? '' },
             })),
-      finishReason: stopReason === null ? undefined : (FINISH_REASONS[stopReason] ?? 'other'),
+      finishReason:
+        stopReason === null
+          ? undefined
+          : Object.hasOwn(FINISH_REASONS, stopReason)
+            ? FINISH_REASONS[stopReason]
+            : 'other',
       usage:
         promptTokens === undefined || usage.output === undefined
           ? undefined
@@ -609,6 +585,8 @@ class AnthropicClient {
     const system = prepared.slice(0, head).flatMap(m => textBlocks(m.content));
     if (system.length > 0) system[system.length - 1].cache_control = { type: 'ephemeral' };
     const turns = await Promise.all(prepared.slice(head).map(m => this.turnOf(m, request)));
+    if (request.requireImages && !turns.some(([, blocks]) => blocks.some(b => b.type === 'image')))
+      throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     const messages: Array<{ role: 'user' | 'assistant'; content: BetaContentBlockParam[] }> = [];
     for (const [role, content] of turns) {
       if (content.length === 0) continue;
@@ -655,8 +633,7 @@ class AnthropicClient {
 
   /**
    * 交给模型服务的图写成 base64 块：网址形式的经网络服务取回、内联成 data URL（见 fetchImageAsDataUrl），取不到的、模型服务不收
-   * 的类型（只收 jpeg、png、gif、webp）丢掉并告警。requireImages 时一张都没留下就抛：图片就是全部内容，省掉它模型只能照着文字
-   * 编。取图随这次请求的中止信号停下，中止时按 throwIfAborted 抛出
+   * 的类型（只收 jpeg、png、gif、webp）丢掉并告警。取图随请求中止。组装完整请求后再按 requireImages 检查图片总数。
    */
   private async imageBlocks(images: string[], request: ChatModelRequest): Promise<BetaImageBlockParam[]> {
     const blocks = await Promise.all(
@@ -664,7 +641,11 @@ class AnthropicClient {
         let url = image;
         if (/^https?:\/\//i.test(image)) {
           try {
-            url = await fetchImageAsDataUrl(this.network.fetchUntrusted, image, this.signalOf(request));
+            url = await fetchImageAsDataUrl(
+              this.network.fetchUntrusted,
+              image,
+              requestSignal(request, this.activation),
+            );
           } catch (err) {
             this.throwIfAborted(request);
             this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
@@ -681,11 +662,7 @@ class AnthropicClient {
         return { type: 'image', source: { type: 'base64', media_type, data: url.slice(head[0].length) } };
       }),
     );
-    const kept = blocks.filter(block => block !== undefined);
-    if (kept.length === 0 && request.requireImages === true) {
-      throw new TextError(t('imagesUnavailable', { count: images.length }));
-    }
-    return kept;
+    return blocks.filter(block => block !== undefined);
   }
 }
 
@@ -710,16 +687,18 @@ class AnthropicModelHandle implements LLMModel {
   /** 经同一条流式请求、收齐了交回：SDK 拒发输出上限大的非流式请求，两条路径也不分叉 */
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
     let content = '';
-    let reasoning = '';
     let done: ChatStreamChunk = {};
     for await (const chunk of this.chatStream(request)) {
       content += chunk.contentDelta ?? '';
-      reasoning += chunk.reasoningDelta ?? '';
       if (chunk.done) done = chunk;
     }
     return {
       content: content || null,
-      reasoningContent: reasoning || undefined,
+      reasoningContent:
+        (done.replay?.data as ReplayBlock[] | undefined)
+          ?.filter(b => b.type === 'thinking')
+          .map(b => b.thinking)
+          .join('') || undefined,
       toolCalls: done.toolCalls,
       usage: done.usage,
       finishReason: done.finishReason,
@@ -756,7 +735,7 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
 
   const client = new AnthropicClient(cfg, logger.use, network.use, lifecycle.use.signal);
   // 停用或停机时中止查询（中止即抛出）；取不到的按配置登记
-  const reports = await Promise.all(models.map(id => client.report(id, lifecycle.use.signal)));
+  const reports = await Promise.all(models.map(id => client.report(id)));
 
   const baseLabel = `Anthropic (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
   for (const [i, id] of models.entries()) {

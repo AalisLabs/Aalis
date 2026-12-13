@@ -4,7 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { memory, recentBefore } from '@aalis/api-memory';
+import { memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { type AccessVerdict, accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
@@ -187,21 +187,19 @@ function clipForEmbed(text: string): string {
   return truncateChars(text, MAX_EMBED_CHARS);
 }
 
-function truncate(text: string | undefined | null, max: number): string {
-  const s = text ?? '';
-  if (max <= 0 || s.length <= max) return s;
-  const remaining = s.length - max;
-  return `${s.slice(0, max)}…[已截断，还剩 ${remaining} 个字符未展示]`;
+function truncate(text: string, max: number) {
+  if (max <= 0 || text.length <= max) return text;
+  const shown = truncateChars(text, max);
+  return `${shown}…[已截断，还剩 ${text.length - shown.length} 个字符未展示]`;
 }
 
-/**
- * 消息的可见正文。回复经结构化输出（persona 的 outputFormat）时，content 存整串 JSON 信封，
- * agent 把解码后的回复另写进 metadata 的 VisibleContent 键；键缺省即 content 本身。
- * 信封里的键骨架与当时的状态字段不该进向量空间，也不该当作「当时说的话」回流给模型。
- */
-function visibleText(m: Message): string {
-  const visible = m.metadata?.[WellKnownMetadataKeys.VisibleContent];
-  return typeof visible === 'string' ? visible : (m.content ?? '');
+function hitMessage({ metadata }: RankedHit, timestamp: number): Message {
+  return {
+    role: (metadata.role as Message['role']) ?? 'user',
+    content: (metadata.content as string) ?? '',
+    timestamp,
+    metadata,
+  };
 }
 
 /** 渲染一条消息为可读文本（含来源标签）。
@@ -293,7 +291,7 @@ const uses = {
   provide,
   logger,
   config,
-  /** 关闭时清理等排着与在途的收录写完 */
+  /** 关闭时放掉排队的任务，等待在途的收录退出 */
   lifecycle,
 };
 type Caps = BoundOf<typeof uses>;
@@ -421,6 +419,8 @@ async function run(caps: Caps): Promise<void> {
     return queued;
   }
 
+  const selectedMemory = () => memory.list().find(p => p.selected)?.use;
+
   /** 存量向量（无 metadata.modelId）的模型；确定不了时返回 undefined，由调用方按当前模型对待 */
   async function legacyModelId(currentModelId: string): Promise<string | undefined> {
     if (legacyModel) return legacyModel.modelId;
@@ -431,7 +431,7 @@ async function run(caps: Caps): Promise<void> {
   async function loadLegacyModelId(currentModelId: string): Promise<string | undefined> {
     if (legacyModel) return legacyModel.modelId;
     // 先读后写：固定同一家
-    const mem = memory.list().find(p => p.selected)?.use;
+    const mem = selectedMemory();
     if (!mem) return undefined;
     try {
       const data = await mem.getMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
@@ -520,7 +520,7 @@ async function run(caps: Caps): Promise<void> {
         return false;
       })
       .filter(c => !(cfg.recallRoles === 'others-only' && c.metadata.role === 'assistant'))
-      .filter(c => c.score >= cfg.search.minScore)
+      .filter(c => cfg.search.minScore === 0 || c.score >= cfg.search.minScore)
       .map(c => {
         let score =
           (1 - cfg.search.timeWeight) * c.score +
@@ -545,9 +545,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 扩窗取数：按会话聚合命中点，每个会话用覆盖全部命中点的宽时间窗（前后各 4 小时缓冲，足以覆盖
-   * 数十条邻居的常见场景）一次范围查询，避免多次小查询；再定位每个命中点，先找同时间戳的 user 消息，
-   * 找不到再退回同时间戳的任意角色。
+   * 按会话逐页读取覆盖全部命中点的时间窗，前后各扩展 4 小时。定位命中点时优先取同时间戳的 user 消息，
+   * 找不到时取同时间戳的任意角色。
    * `crossSession` 为 false 时只取当前会话的命中。memory 不在时返回空表；
    * 单个会话查询失败只记告警、该会话缺席，中止则原样抛出。
    */
@@ -580,11 +579,15 @@ async function run(caps: Caps): Promise<void> {
       try {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
-        const all = await mem.getMessagesBySessionRange(sid, minTs - bufferMs, maxTs + bufferMs, undefined, [
-          ...CONTROL_KINDS,
-        ]);
-        signal?.throwIfAborted();
-        const sorted = all.filter(m => m.role !== 'system').sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
+        const sorted: Message[] = [];
+        const end = maxTs + bufferMs;
+        for (let from = minTs - bufferMs; from <= end; ) {
+          const page = await mem.getMessagesBySessionRange(sid, from, end, undefined, [...CONTROL_KINDS]);
+          signal?.throwIfAborted();
+          if (!page.length) break;
+          for (const m of page) if (m.role !== 'system') sorted.push(m);
+          from = page[page.length - 1].timestamp! + 1;
+        }
         const idxByPivot = new Map<number, number>();
         for (const pivotTs of pivots) {
           const userIdx = sorted.findIndex(m => (m.timestamp ?? 0) === pivotTs && m.role === 'user');
@@ -612,10 +615,19 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 待索引项：live 是收录事件带来的（文本与时间戳都以落库形态为准），backfill 是补收读到的，rewritten 是改写后的整条 */
-  type PendingIndexItem = { kind: 'live' | 'backfill' | 'rewritten'; sessionId: string; message: Message };
+  const REWRITES = 'memory-vector-rewrites';
+  type Rewrite = { mem: MemoryService; key: string; saved?: Promise<void> };
+  type PendingIndexItem = {
+    kind: 'live' | 'backfill' | 'rewritten';
+    sessionId: string;
+    message: Message;
+    rewrite?: Rewrite;
+    cancelled?: boolean;
+    writing?: boolean;
+  };
   const pendingIndexMessages: PendingIndexItem[] = [];
   /** 在途的收录（数量即并发占用）：清理等它们收到中止信号后退出 */
-  const running = new Set<Promise<void>>();
+  const running = new Map<PendingIndexItem, Promise<void>>();
   /** 等队列空出来的补收 */
   const roomWaiters: Array<() => void> = [];
   /**
@@ -623,16 +635,20 @@ async function run(caps: Caps): Promise<void> {
    * 不等的话删不到还没写进去的旧条目，原来那条随后照旧写进去；同一条的几次改写也这样排成一串，按到达的先后落定
    */
   const indexing = new Map<string, Promise<void>>();
-  const entryKey = (sessionId: string, timestamp: number | undefined) => `${sessionId}\n${timestamp}`;
-  /** 补收处理过的条目：随后才到的收录事件跳过，一条消息在向量库里至多一条记录 */
-  const backfilled = new Set<string>();
   const { signal } = lifecycle.use;
 
-  function track(key: string, work: Promise<void>): Promise<void> {
-    indexing.set(key, work);
-    return work.finally(() => {
-      if (indexing.get(key) === work) indexing.delete(key);
-    });
+  async function finishItem(item: PendingIndexItem) {
+    if (item.rewrite && !signal.aborted) {
+      const { mem, key, saved } = item.rewrite;
+      await saved;
+      try {
+        await mem.deleteMetadata(REWRITES, key);
+      } catch (err) {
+        logger.use.warn('删除向量改写记录失败:', err);
+      }
+    }
+    if (item.kind !== 'rewritten' && item.message.timestamp !== undefined)
+      progress.settled(item.sessionId, item.message.timestamp);
   }
 
   function enqueueIndexMessage(item: PendingIndexItem): void {
@@ -641,49 +657,59 @@ async function run(caps: Caps): Promise<void> {
       const dropped = pendingIndexMessages.splice(0, pendingIndexMessages.length - cfg.indexing.maxQueueSize);
       logger.use.warn(`向量索引队列过长，已丢弃 ${dropped.length} 条最旧待索引消息`);
       // 丢掉的算落定，不留到下次启动补收
-      for (const { kind, sessionId, message } of dropped) if (kind !== 'rewritten') settle(sessionId, message);
+      for (const old of dropped) void finishItem(old);
     }
     drainIndexQueue();
   }
 
+  const hasRoom = () => cfg.indexing.concurrency <= 0 || running.size < cfg.indexing.concurrency;
+  const canBackfill = () => pendingIndexMessages.length === 0 && hasRoom();
   function drainIndexQueue(): void {
-    while (
-      !signal.aborted &&
-      (cfg.indexing.concurrency <= 0 || running.size < cfg.indexing.concurrency) &&
-      pendingIndexMessages.length > 0
-    ) {
-      const work = indexItem(pendingIndexMessages.shift()!).finally(() => {
-        running.delete(work);
+    while (!signal.aborted && hasRoom() && pendingIndexMessages.length > 0) {
+      const item = pendingIndexMessages.shift()!;
+      const work = indexItem(item).finally(() => {
+        running.delete(item);
         drainIndexQueue();
       });
-      running.add(work);
+      running.set(item, work);
     }
-    if (pendingIndexMessages.length === 0) for (const wake of roomWaiters.splice(0)) wake();
+    if (canBackfill()) for (const wake of roomWaiters.splice(0)) wake();
   }
 
-  function settle(sessionId: string, { timestamp }: Message): void {
-    if (timestamp !== undefined) progress.settled(sessionId, timestamp);
+  // 未写库的任务作废，已进入写库阶段的等它完成后再删，清理不用等向量化。
+  async function discard(matches: (item: PendingIndexItem) => boolean) {
+    const writes: Promise<void>[] = [];
+    for (const [item, work] of running) {
+      if (!matches(item)) continue;
+      item.cancelled = true;
+      if (item.writing) writes.push(work);
+    }
+    for (let i = pendingIndexMessages.length - 1; i >= 0; i--) {
+      const item = pendingIndexMessages[i];
+      if (matches(item)) {
+        pendingIndexMessages.splice(i, 1);
+        writes.push(finishItem(item));
+      }
+    }
+    await Promise.all(writes);
   }
 
-  /** 收录一项；出错只记 warn，不拒绝。收录与补收做完的报给进度（开始关之后进度不再写，中止的不会记成落定） */
-  function indexItem({ kind, sessionId, message }: PendingIndexItem): Promise<void> {
-    const key = entryKey(sessionId, message.timestamp);
-    if (kind === 'rewritten') return track(key, replaceEntry(sessionId, message, indexing.get(key), true));
-    const work =
-      kind === 'backfill'
-        ? replaceEntry(sessionId, message, indexing.get(key), false)
-        : indexEntry(
-            () => entryOf(sessionId, message),
-            message.role === 'assistant' ? 'assistant 向量索引失败:' : '向量索引失败:',
-          );
-    return track(key, work).then(() => settle(sessionId, message));
+  function indexItem(item: PendingIndexItem) {
+    const key = `${item.sessionId}\n${item.message.timestamp}`;
+    const work = indexEntry(item, indexing.get(key));
+    indexing.set(key, work);
+    return work
+      .finally(() => {
+        if (indexing.get(key) === work) indexing.delete(key);
+      })
+      .then(() => finishItem(item));
   }
 
   // 清理：开始关时收录的事件监听已撤回，在途的向量化收到中止信号；排着的不再取（见 drainIndexQueue），等在途的退出。开始关之后
   // 进度不再写（见 progress.ts），放掉的与中止的不算落定，位置不越过它们，下次启动补收
   lifecycle.use.onDispose(async () => {
     for (const wake of roomWaiters.splice(0)) wake();
-    await Promise.all(running);
+    await Promise.all(running.values());
   }, '放掉排着的向量收录，等在途的退出');
 
   /** 一条消息算成的向量条目 */
@@ -692,22 +718,42 @@ async function run(caps: Caps): Promise<void> {
     metadata: Record<string, unknown>;
   }
 
-  /** 算出条目、写进向量库；不收录的（算出 undefined）不写，出错记 warn（停下时中止的不记） */
-  async function indexEntry(build: () => Promise<VectorEntry | undefined>, failure: string): Promise<void> {
+  /** 同一条按到达次序写。改写只替换存在的向量，补收则无论原来有没有都写。 */
+  async function indexEntry(item: PendingIndexItem, previous?: Promise<void>) {
+    const { kind, sessionId, message } = item;
+    const { timestamp } = message;
     try {
-      const entry = await build();
-      if (!entry) return;
+      if (previous) await previous;
+      if (item.cancelled || signal.aborted) return;
+      const entry = await (message.role === 'assistant'
+        ? assistantEntry(sessionId, message)
+        : userEntry(sessionId, message));
+      if (!entry || item.cancelled || signal.aborted) return;
       const store = pinned(vectorstore);
+      item.writing = true;
+      if (kind !== 'live') {
+        if (!store.deleteByFilter) {
+          logger.use.warn('当前向量存储不支持按条件删除，改写过的消息不重收录');
+          return;
+        }
+        if ((await store.deleteByFilter({ sessionId, timestamp })) === 0 && kind === 'rewritten') return;
+      }
       await store.add(entry.vec, entry.metadata);
       await store.save();
     } catch (err) {
-      if (!signal.aborted) logger.use.warn(failure, err);
+      if (!signal.aborted)
+        logger.use.warn(
+          kind === 'rewritten'
+            ? '改写过的消息重收录失败:'
+            : kind === 'backfill'
+              ? '向量补收失败:'
+              : message.role === 'assistant'
+                ? 'assistant 向量索引失败:'
+                : '向量索引失败:',
+          err,
+        );
     }
   }
-
-  /** 一条该收录的记录算成的向量条目：她的回复按她的发言，其余按对方的发言 */
-  const entryOf = (sessionId: string, message: Message) =>
-    message.role === 'assistant' ? assistantEntry(sessionId, message) : userEntry(sessionId, message);
 
   /**
    * 对方的一条发言算成向量条目。向量文本 = 归档文本（单一来源）：archive 已按平台规则加发送者前缀、烘入引用与附件描述；若 embed
@@ -751,7 +797,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 收录事件带来的一条：该收录、补收没处理过的排进队列 */
   function indexLive(sessionId: string, message: Message): void {
-    if (!indexable(message) || backfilled.delete(entryKey(sessionId, message.timestamp))) return;
+    if (!indexable(message) || !progress.live(sessionId, message.timestamp)) return;
     enqueueIndexMessage({ kind: 'live', sessionId, message });
   }
 
@@ -804,57 +850,49 @@ async function run(caps: Caps): Promise<void> {
     return { vec, metadata };
   }
 
-  // 已落库的消息被改写（出站附件补上描述等）：排进同一个索引队列，先等同一条在途的收录落定
-  events.use.on('memory:messages-rewritten', ({ sessionId, messages }) => {
-    for (const message of messages) enqueueIndexMessage({ kind: 'rewritten', sessionId, message });
+  // 改写可能早于收录进度，只记位置，重启时读最新正文。按事件顺序入队，不能让位置写入的先后改变收录次序。
+  events.use.on('memory:messages-rewritten', async ({ sessionId, messages }) => {
+    const mem = selectedMemory();
+    const saves: Promise<void>[] = [];
+    for (const message of messages) {
+      if (message.timestamp === undefined || (message.role !== 'assistant' && message.role !== 'user')) continue;
+      let rewrite: Rewrite | undefined;
+      if (mem) {
+        const key = crypto.randomUUID();
+        const saved = mem
+          .saveMetadata(REWRITES, key, { sessionId, timestamp: message.timestamp })
+          .catch(err => logger.use.warn('记下向量改写位置失败:', err));
+        rewrite = { mem, key, saved };
+        saves.push(saved);
+      }
+      enqueueIndexMessage({ kind: 'rewritten', sessionId, message, rewrite });
+    }
+    await Promise.all(saves);
   });
 
-  /**
-   * 按会话与时间戳换掉旧条目（与回滚删向量同一写法）：先按现在的正文算出条目，算成了才删掉旧条目、写进新的；向量化失败时旧条目
-   * 留着。改写过的（rewritten）只管她与对方的发言（assistant 按她的发言，user 按存档消息的元数据），删不到的（原来就没收录，如
-   * 宿主通知与内部注入）不收录，入站的过滤规则不必再写一遍；向量存储不支持按条件删除时不重收录，免得同一条留两份。补收的一条
-   * 不论删没删到都写进去：重扫到已收录过的不留两份（向量存储不支持按条件删除时不补收，见 progress.ts）。previous 是同一条在途的
-   * 那个（收录、补收或前一次改写），先等它落定
-   */
-  async function replaceEntry(
-    sessionId: string,
-    message: Message,
-    previous: Promise<void> | undefined,
-    rewritten: boolean,
-  ): Promise<void> {
-    await previous;
-    const { timestamp } = message;
-    if (timestamp === undefined || (rewritten && message.role !== 'assistant' && message.role !== 'user')) return;
-    try {
-      const entry = await entryOf(sessionId, message);
-      if (!entry) return;
-      const store = pinned(vectorstore);
-      if (!store.deleteByFilter) {
-        logger.use.warn('当前向量存储不支持按条件删除，改写过的消息不重收录');
-        return;
-      }
-      if ((await store.deleteByFilter({ sessionId, timestamp })) === 0 && rewritten) return;
-      await store.add(entry.vec, entry.metadata);
-      await store.save();
-    } catch (err) {
-      if (!signal.aborted) logger.use.warn(rewritten ? '改写过的消息重收录失败:' : '向量补收失败:', err);
+  async function resumeRewrites(mem: MemoryService) {
+    for (const { key, data } of await mem.listMetadata(REWRITES)) {
+      const { sessionId, timestamp } = data;
+      if (typeof sessionId !== 'string' || typeof timestamp !== 'number') continue;
+      const [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
+      if (signal.aborted) return;
+      if (!message) await mem.deleteMetadata(REWRITES, key);
+      else await scheduleBackfill({ kind: 'rewritten', sessionId, message, rewrite: { mem, key } });
     }
+  }
+  // 两类补收共用并发余量。确认空位和入队之间不让出执行权。
+  async function scheduleBackfill(item: PendingIndexItem, valid?: () => boolean) {
+    while (!canBackfill() && !signal.aborted) await new Promise<void>(wake => roomWaiters.push(wake));
+    if (!signal.aborted && (!valid || valid())) enqueueIndexMessage(item);
   }
 
   // 收录进度与启动后的补收（见 progress.ts）。补收读到的一条等队列空着时才放进去，不经「队满丢最旧」
   const progress = createProgress({
-    memory: () => memory.list().find(p => p.selected)?.use,
+    memory: selectedMemory,
     canReplace: () => typeof pinned(vectorstore).deleteByFilter === 'function',
     listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
     indexable,
-    async backfill(sessionId, message) {
-      while (pendingIndexMessages.length > 0 && !signal.aborted) {
-        await new Promise<void>(wake => roomWaiters.push(wake));
-      }
-      if (signal.aborted) return;
-      backfilled.add(entryKey(sessionId, message.timestamp));
-      enqueueIndexMessage({ kind: 'backfill', sessionId, message });
-    },
+    backfill: (sessionId, message, valid) => scheduleBackfill({ kind: 'backfill', sessionId, message }, valid),
     logger: logger.use,
     signal,
   });
@@ -863,6 +901,7 @@ async function run(caps: Caps): Promise<void> {
   const replay = () => {
     if (replaying || !memory.present) return;
     replaying = true;
+    void resumeRewrites(pinned(memory)).catch(err => logger.use.warn('恢复向量改写失败:', err));
     void progress.start().catch(err => logger.use.warn('向量补收失败:', err));
   };
   replay();
@@ -870,7 +909,15 @@ async function run(caps: Caps): Promise<void> {
 
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
   events.use.on('memory:messages-deleted', async data => {
-    if (!data?.sessionId || !Array.isArray(data.timestamps) || data.timestamps.length === 0) return;
+    if (!data.sessionId || data.timestamps.length === 0) return;
+    progress.deleted(data.sessionId, data.timestamps);
+    const removed = new Set(data.timestamps);
+    await discard(
+      item =>
+        item.sessionId === data.sessionId &&
+        item.message.timestamp !== undefined &&
+        removed.has(item.message.timestamp),
+    );
     const currentStore = pinned(vectorstore);
     if (!currentStore.deleteByFilter) {
       logger.use.warn('当前向量存储不支持按条件删除，跳过 memory:messages-deleted');
@@ -906,6 +953,8 @@ async function run(caps: Caps): Promise<void> {
     try {
       if (data.scope === 'all') {
         const store = pinned(vectorstore);
+        await progress.clear();
+        await discard(() => true);
         await store.clear();
         await store.save();
         await dropLegacyModel();
@@ -914,6 +963,8 @@ async function run(caps: Caps): Promise<void> {
       } else if (data.sessionId) {
         const currentStore = pinned(vectorstore);
         if (currentStore.deleteByFilter) {
+          await progress.clear(data.sessionId);
+          await discard(item => item.sessionId === data.sessionId);
           const deleted = await currentStore.deleteByFilter({ sessionId: data.sessionId });
           await currentStore.save();
           data.results.push({
@@ -994,10 +1045,8 @@ async function run(caps: Caps): Promise<void> {
           W > 0
             ? await loadPivotWindows(topResults, cfg.contextExpand.crossSession, curSessionId, data.signal)
             : new Map<string, PivotWindow>();
-        const collected = new Map<string, { sessionId: string; msg: Message }>();
-        // sid|ts 占位集：messageKey 含 role，扩窗路径（真实 role，如 proactive 代发任务落的 notice）与
-        // 兜底路径（强制 user）会对同一逻辑消息各持一 key、双份注入——兜底以此集判断
-        // 该 (sid,ts) 是否已被任一角色覆盖。
+        const collected = new Map<string, Message>();
+        // 命中元数据与历史中的角色可能不同，按会话与时间戳去重，避免同一条消息注入两次。
         const collectedSidTs = new Set<string>();
         const markSidTs = (sid: string, ts: number | undefined) => collectedSidTs.add(`${sid}|${ts ?? 0}`);
 
@@ -1015,19 +1064,13 @@ async function run(caps: Caps): Promise<void> {
           // 对每个 pivot 取 ±W 条
           for (const [pivotTs, idx] of idxByPivot) {
             if (idx < 0) {
-              // pivot 在 messages 表里找不到（消息表已老化清理，或范围查询被后端的条数上限截掉），从向量 metadata 兜底插入
+              // pivot 在 messages 表里找不到（消息表已清理），从向量 metadata 兜底插入
               const cand = topResults.find(r => r.metadata.sessionId === sid && r.metadata.timestamp === pivotTs);
               if (cand && !excluded.has(`${sid}|${pivotTs}`)) {
-                const fakeMsg: Message = {
-                  role: ((cand.metadata.role as Message['role']) ?? 'user') as Message['role'],
-                  content: (cand.metadata.content as string) ?? '',
-                  timestamp: pivotTs,
-                  name: cand.metadata.userId as string | undefined,
-                  metadata: cand.metadata,
-                };
+                const fakeMsg = hitMessage(cand, pivotTs);
                 const key = messageKey(sid, fakeMsg);
                 if (!collected.has(key)) {
-                  collected.set(key, { sessionId: sid, msg: fakeMsg });
+                  collected.set(key, fakeMsg);
                   markSidTs(sid, pivotTs);
                 }
               }
@@ -1038,13 +1081,12 @@ async function run(caps: Caps): Promise<void> {
             for (let i = start; i < end; i++) {
               const m = sorted[i];
               if (!m.content) continue;
-              // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出。命中点本身不在此列：
-              // 在这里跳过，下面的兜底会按向量元数据把它补成 user 行
+              // 指令类消息只在命中点保留，按历史中的角色显示。
               if (i !== idx && DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
               if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
               const key = messageKey(sid, m);
               if (!collected.has(key)) {
-                collected.set(key, { sessionId: sid, msg: m });
+                collected.set(key, m);
                 markSidTs(sid, m.timestamp);
               }
             }
@@ -1058,33 +1100,26 @@ async function run(caps: Caps): Promise<void> {
           if (!sid || ts === undefined) continue;
           // 注：索引侧只写 user 入站与 assistant 落库回复（event-marker/压缩标记是
           // role:system，进不了任一写口），这里无需额外过滤控制消息。
-          const fakeMsg: Message = {
-            role: ((r.metadata.role as Message['role']) ?? 'user') as Message['role'],
-            content: (r.metadata.content as string) ?? '',
-            timestamp: ts,
-            name: r.metadata.userId as string | undefined,
-            metadata: r.metadata,
-          };
+          const fakeMsg = hitMessage(r, ts);
           if (!fakeMsg.content) continue;
           if (excluded.has(`${sid}|${ts}`)) continue;
-          // 该 (sid,ts) 已被扩窗以真实角色收录（可能非 user，如代发任务 notice）→ 不再造 user 拷贝
           if (collectedSidTs.has(`${sid}|${ts}`)) continue;
           const key = messageKey(sid, fakeMsg);
-          if (!collected.has(key)) collected.set(key, { sessionId: sid, msg: fakeMsg });
+          if (!collected.has(key)) collected.set(key, fakeMsg);
         }
 
         if (collected.size === 0) return null;
 
         // 按时间排序混排
-        const sortedAll = [...collected.values()].sort((a, b) => (a.msg.timestamp ?? 0) - (b.msg.timestamp ?? 0));
+        const sortedAll = [...collected.values()].sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
 
-        const lines = sortedAll.map(({ msg }) => renderMessage(msg, cfg.search.perItemMaxChars, typeLabel));
+        const lines = sortedAll.map(msg => renderMessage(msg, cfg.search.perItemMaxChars, typeLabel));
 
         // 片段含非 user 角色（扩窗带出的 Assistant/Notice/Tool）时在标题行内附加自指说明，
         // 防模型把自己的历史回复当他人发言引用（自我强化事故的入口形态）。
         // 刻意并入标题行而非另起一行：本块会被 memoryTokenBudget 按字符比例截掉末尾，
         // 多一行说明会在预算贴线时挤掉一条真实记忆（实测 8→7 条）。
-        const hasNonUser = sortedAll.some(({ msg }) => msg.role !== 'user');
+        const hasNonUser = sortedAll.some(msg => msg.role !== 'user');
         const selfNote = hasNonUser ? '；标注 Assistant·你自己 的条目是你自己当时的回复' : '';
 
         // 收口句与 memory-history 同构：本块落在历史转录之后（turn-context 槽），
@@ -1164,10 +1199,10 @@ async function run(caps: Caps): Promise<void> {
       let effectiveWindow = cfg.contextExpand.window;
       if (args.contextWindow !== undefined && args.contextWindow !== null) {
         const w = Number(args.contextWindow);
-        if (!Number.isFinite(w) || w < 0 || !Number.isInteger(w)) {
+        if (w < 0 || !Number.isInteger(w)) {
           return JSON.stringify({ error: 'contextWindow 必须是非负整数（0 表示仅命中本身）' });
         }
-        effectiveWindow = Math.min(cfg.contextExpand.window, Math.floor(w));
+        effectiveWindow = Math.min(cfg.contextExpand.window, w);
       }
       // crossSession：取 cfg AND requested（任一为 false 都收紧到 false）
       const effectiveCrossSession =
@@ -1189,6 +1224,7 @@ async function run(caps: Caps): Promise<void> {
 
       try {
         const storeSize = await vectorstore.use.size();
+        callCtx.signal?.throwIfAborted();
         if (storeSize === 0) {
           return JSON.stringify({ ok: true, query, results: [], message: '向量库为空' });
         }
@@ -1196,6 +1232,7 @@ async function run(caps: Caps): Promise<void> {
         const provider = pinned(embedding);
         const { modelId } = provider;
         const queryVec = await provider.embed(query, { signal: callCtx.signal });
+        callCtx.signal?.throwIfAborted();
         // 与被动注入同一排序：对调用者本人相关的命中同样加权。调用者是物理发言者，这一轮几个人说话时没有，不加权（被动注入按各条
         // 输入的发言者加权）
         const ranked = await rankCandidates(
@@ -1209,6 +1246,7 @@ async function run(caps: Caps): Promise<void> {
           },
         );
 
+        callCtx.signal?.throwIfAborted();
         const top = ranked.slice(0, requestedTopK);
         if (top.length === 0) {
           return JSON.stringify({ ok: true, query, results: [], message: '无命中' });
@@ -1216,7 +1254,7 @@ async function run(caps: Caps): Promise<void> {
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）
         // 仅当 effectiveWindow > 0 时启用；memory 不在时没有邻居
-        type CtxEntry = { ts: number; role: string; text: string };
+        type CtxEntry = { role: string; text: string };
         const contextBySessionPivot = new Map<string, CtxEntry[]>(); // key = `${sid}|${ts}`
         const windows =
           effectiveWindow > 0
@@ -1231,6 +1269,7 @@ async function run(caps: Caps): Promise<void> {
                 keep: (m): m is Message => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined,
               })
             : [];
+        callCtx.signal?.throwIfAborted();
         const cut = settledBefore(records);
         for (const [sid, { sorted, idxByPivot }] of windows) {
           for (const [pivotTs, idx] of idxByPivot) {
@@ -1246,7 +1285,6 @@ async function run(caps: Caps): Promise<void> {
               if (DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
               if (unsettled(sid, m, curSessionId, cut)) continue;
               ctxArr.push({
-                ts: m.timestamp ?? 0,
                 role: m.role,
                 text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
               });
@@ -1256,24 +1294,16 @@ async function run(caps: Caps): Promise<void> {
         }
 
         const results = top.map(r => {
-          const m: Message = {
-            role: ((r.metadata.role as Message['role']) ?? 'user') as Message['role'],
-            content: (r.metadata.content as string) ?? '',
-            timestamp: (r.metadata.timestamp as number) ?? 0,
-            name: r.metadata.userId as string | undefined,
-            metadata: r.metadata,
-          };
           const sid = r.metadata.sessionId as string;
           const ts = (r.metadata.timestamp as number) ?? 0;
+          const m = hitMessage(r, ts);
           const ctxArr = contextBySessionPivot.get(`${sid}|${ts}`);
           const base: Record<string, unknown> = {
             score: Number(r.finalScore.toFixed(4)),
             text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
             sessionId: sid,
           };
-          if (ctxArr && ctxArr.length > 0) {
-            base.context = ctxArr.map(c => ({ role: c.role, text: c.text }));
-          }
+          if (ctxArr) base.context = ctxArr;
           return base;
         });
 

@@ -1,6 +1,13 @@
 // ----- 拷贝：把一家记忆的全部内容拷到另一家 -----
 import type { Logger } from '@aalis/core';
-import { type HistoryEntry, type MemoryService, type MetadataEntry, storedMessage, storedValue } from './index.js';
+import {
+  type HistoryEntry,
+  type MemoryService,
+  type MetadataEntry,
+  storedMessage,
+  storedValue,
+  unreadableKeys,
+} from './index.js';
 
 /** 一家记忆里的全部内容数出来的条数 */
 export interface MemoryCounts {
@@ -65,16 +72,21 @@ const sameEntry = (from: HistoryEntry, to: HistoryEntry) =>
 const sameMetadata = (from: MetadataEntry, to: MetadataEntry | undefined) =>
   to !== undefined && from.updatedAt === to.updatedAt && same(storedValue(from.data), to.data);
 
-/** 两边一个会话的完整历史一样：同样的 after 一页页读，每页逐条比 */
-async function sameSession(source: MemoryService, target: MemoryService, sessionId: string, pageSize: number) {
-  for (let after: number | undefined; ; ) {
-    const [from, to] = await Promise.all([
+/** 比对时和交回结果前按同一口径数完整历史，同毫秒内追加也算新写入。 */
+async function fingerprint(source: MemoryService, sessionId: string, pageSize: number, target?: MemoryService) {
+  let count = 0;
+  let last: HistoryEntry | undefined;
+  for (;;) {
+    const after: number | undefined = last?.message.timestamp;
+    const [page, other] = await Promise.all([
       source.readEntries(sessionId, { after, limit: pageSize }),
-      target.readEntries(sessionId, { after, limit: pageSize }),
+      target?.readEntries(sessionId, { after, limit: pageSize }),
     ]);
-    if (from.length !== to.length || !from.every((entry, i) => sameEntry(entry, to[i]))) return false;
-    if (from.length === 0) return true;
-    after = from[from.length - 1].message.timestamp;
+    if (other && (page.length !== other.length || !page.every((entry, i) => sameEntry(entry, other[i]))))
+      return undefined;
+    if (page.length === 0) return { count, last };
+    count += page.length;
+    last = page[page.length - 1];
   }
 }
 
@@ -97,7 +109,7 @@ const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a,
  *    （commitMetadata，带原来的 updatedAt）。读不出的元数据条目拷不了，计入 unreadable。
  * 4. 比对：两边各读一遍，会话与命名空间按 id 排序逐个比，消息逐字段与归档与否、元数据的 data 与 updatedAt。源这一边按存的规则
  *    （storedMessage、storedValue）规整后再比：源里以前写下的、不合规则的值（如规则之外的字段）拷过去照规则存，不算不一样。
- *    拷贝途中源有新写入的，比对报不一样；不加锁。
+ *    交回前再核对源的会话列表及每个会话的条数与末条记录，变化时报不一致。不加锁，核对之后发生的写入不在本次结果里。
  * 途中每 10 秒经 logger 写一条进度。中途出错（读写失败、提供者下线）时抛出，target 里已写进的留着。
  * pageSize 是一页读写的条数（正整数），缺省 1000
  */
@@ -152,8 +164,7 @@ export async function copyMemory(
   for (const [i, namespace] of namespaces.entries()) {
     // 读不出的：列出的键里 listMetadata 没有交回的（同 clearMetadataNamespaces）
     const [keys, entries] = await Promise.all([source.listMetadataKeys(namespace), source.listMetadata(namespace)]);
-    const readable = new Set(entries.map(entry => entry.key));
-    unreadable += keys.filter(key => !readable.has(key)).length;
+    unreadable += unreadableKeys(keys, entries).length;
     await target.commitMetadata(
       entries.map(({ key, data, updatedAt }) => ({ op: 'put' as const, namespace, key, data, updatedAt })),
     );
@@ -162,14 +173,20 @@ export async function copyMemory(
 
   // 比对时重新列两边：拷贝途中源里新开的会话、新加的命名空间也要比到
   const compared = union(await source.listSessions(), await target.listSessions());
+  const snapshots = new Map<string, NonNullable<Awaited<ReturnType<typeof fingerprint>>>>();
   for (const [i, sessionId] of compared.entries()) {
-    if (!(await sameSession(source, target, sessionId, pageSize)))
-      return { copied: true, source: counts, unreadable, mismatch: { session: sessionId } };
+    const snapshot = await fingerprint(source, sessionId, pageSize, target);
+    if (!snapshot) return { copied: true, source: counts, unreadable, mismatch: { session: sessionId } };
+    snapshots.set(sessionId, snapshot);
     progress(`比对，第 ${i + 1}/${compared.length} 个会话`);
   }
   for (const namespace of union(await source.listMetadataNamespaces(), await target.listMetadataNamespaces())) {
     if (!(await sameNamespace(source, target, namespace)))
       return { copied: true, source: counts, unreadable, mismatch: { namespace } };
+  }
+  for (const sessionId of union(compared, await source.listSessions())) {
+    if (!same(snapshots.get(sessionId), await fingerprint(source, sessionId, pageSize)))
+      return { copied: true, source: counts, unreadable, mismatch: { session: sessionId } };
   }
   return { copied: true, source: counts, unreadable };
 }

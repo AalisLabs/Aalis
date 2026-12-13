@@ -154,7 +154,6 @@ describe('前缀缓存命中量上报', () => {
       prompt_cache_miss_tokens: 100,
     });
     expect(res.usage?.cachedPromptTokens).toBe(0);
-    expect(res.usage?.cachedPromptTokens).not.toBeUndefined();
   });
 });
 

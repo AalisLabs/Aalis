@@ -5,9 +5,16 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
-import { chatModelPicker, estimateMsgTokens, estimateTextTokens, llm } from '@aalis/api-llm';
+import { chatModelPicker, estimateMsgTokens, estimateTextTokens, incompleteStream, llm } from '@aalis/api-llm';
 import type { CompressionLines, MemoryService } from '@aalis/api-memory';
-import { clearMetadataNamespaces, compression, compressionDue, compressionLine, memory } from '@aalis/api-memory';
+import {
+  clearMetadataNamespaces,
+  compression,
+  compressionDue,
+  compressionLine,
+  memory,
+  visibleText,
+} from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -36,10 +43,7 @@ const ENTRY_MAX_CHARS = 200;
 /** 摘要模型没声明输出上限时按这个数封顶，与对话代理对模型输出上限的缺省假设相同 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
-/**
- * 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话），
- * 也是请求的输出上限
- */
+/** 摘要请求的输出上限，至多为模型窗口的四分之一。 */
 const physicalOf = (model: LLMModel) =>
   Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
 
@@ -48,28 +52,6 @@ const MIN_BUDGET = 1000;
 
 /** 后台压缩连续没压成时，两次尝试之间至多隔这么多轮 */
 const MAX_RETRY_INTERVAL_TURNS = 32;
-
-/**
- * toolCallId → 工具名映射。tool 消息的 `name` 是可选字段，由上游适配器决定是否回填，
- * 多数来源只带 `toolCallId`；工具名的唯一可靠来源是同一段历史里 assistant 的
- * `toolCalls[].function.name`。不反查就只剩「工具结果: …」，摘要模型看不出做了什么。
- */
-function buildToolNameMap(messages: Message[]): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const m of messages) {
-    if (m.role !== 'assistant') continue;
-    for (const tc of m.toolCalls ?? []) {
-      if (tc.id && tc.function?.name) map.set(tc.id, tc.function.name);
-    }
-  }
-  return map;
-}
-
-/** 接着问时，目录用可见正文的开头辨认上文里的消息，结构化回复略去 JSON 信封 */
-function visibleText(m: Message): string | null {
-  const visible = m.metadata?.[WellKnownMetadataKeys.VisibleContent];
-  return typeof visible === 'string' ? visible : m.content;
-}
 
 /**
  * 进摘要输入的消息：对话、工具回合与通知（宿主通知、编排或定时任务派来的指令、平台通知）。system 消息不进，压缩分隔
@@ -86,7 +68,7 @@ const entersSummary = (m: Message) =>
  * 等于告诉摘要模型「这一轮什么也没发生」；tool 结果整条丢掉则连做了什么都看不见。
  * 工具调用的前言取存下的原文，去掉首尾空白。
  *
- * 工具名按 toolCallId 从 `nameByToolCallId` 反查（见 {@link buildToolNameMap}），
+ * 工具名按 toolCallId 从 `nameByToolCallId` 反查（只查这一组的调用），
  * 查不到才回落消息自带的 `name`。形参必填，避免误写成 `.map(formatMsgForSummary)`
  * 把数组下标当成映射传进来。
  */
@@ -130,7 +112,7 @@ function cutPoint(snapshot: Message[]): number {
 const toolCallIds = (m: Message) => m.toolCalls?.map(call => call.id).join() ?? '';
 
 /** 落定前核对：现在的活跃历史开头与归档段逐条相同（时间戳、角色、正文与工具调用 id） */
-function samePrefix(span: Message[], current: Message[]): boolean {
+function samePrefix(span: Message[], current: readonly Message[]): boolean {
   return span.every((m, i) => {
     const now = current[i];
     return (
@@ -166,10 +148,10 @@ interface Unit {
 
 /** 把归档段分成单位，次序同 groupToolCalls：不进摘要的（system）跳过，照常归档 */
 function buildUnits(span: Message[], now: number): Unit[] {
-  const names = buildToolNameMap(span);
   return groupToolCalls(span).flatMap(({ at, shape }) => {
     const messages = at.map(i => span[i]);
     if (!entersSummary(messages[0])) return [];
+    const names = new Map(messages[0].toolCalls?.map(tc => [tc.id, tc.function.name]));
     return {
       at,
       text: messages.map(m => formatMsgForSummary(m, names, now)).join('\n'),
@@ -203,8 +185,7 @@ function tocLine(unit: Unit, span: Message[]): string {
         : head.role === 'notice'
           ? '通知'
           : '助手';
-  const body =
-    calls.length > 0 ? calls.map(call => call.function?.arguments ?? '').join('、') : (visibleText(head) ?? '');
+  const body = calls.length > 0 ? calls.map(call => call.function?.arguments ?? '').join('、') : visibleText(head);
   const opening = truncateChars(body.replace(/\s+/g, ' ').trim(), 30, '…');
   return `#${unit.id}〔约 ${unit.cost} token〕${who} ${clock(head.timestamp!)}：${opening}`;
 }
@@ -221,9 +202,6 @@ function numberUnits(units: Unit[], keepCap: number): Unit[] {
 
 const KEEP_TITLE = '【保留原文】';
 
-/** 认标题用：去掉行首的空白与 Markdown 标记（标题、加粗、列表、引用），不改正文 */
-const bare = (line: string) => line.replace(/^[\s#*>-]+/, '');
-
 /** 只列编号：去掉编号与「无」之后只剩空白、标点与符号 */
 const listsIds = (text: string) => !text.replace(/[#＃]\d+|无/g, '').replace(/[\s\p{P}\p{S}]/gu, '');
 
@@ -237,8 +215,10 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   let keep: string[] | undefined;
   let segment: string[] | undefined;
   for (const line of text.split('\n')) {
-    if (bare(line).startsWith(KEEP_TITLE)) {
-      segment = [bare(line).slice(KEEP_TITLE.length)];
+    // 只去掉标题候选行开头的空白与标记，正文保留原样。
+    const title = line.replace(/^[\s#＃*>-]+/, '');
+    if (title.startsWith(KEEP_TITLE)) {
+      segment = [title.slice(KEEP_TITLE.length)];
       keep = segment;
     } else if (segment && listsIds(line)) {
       segment.push(line);
@@ -252,6 +232,7 @@ function parseSummary(text: string): { summary: string; keep?: string } {
 
 /** 摘要模型的回复拆成摘要与保留段（parseSummary）：在输出上限处停下的不完整、摘要为空，都以原因抛出 */
 function summaryOf(text: string, finishReason: ChatResponse['finishReason']): { summary: string; keep?: string } {
+  if (finishReason === 'content_filter') throw new TextError(t('filtered'));
   if (finishReason === 'length') throw new TextError(t('outputTruncated'));
   const reply = parseSummary(text);
   if (!reply.summary) throw new TextError(t('emptySummary'));
@@ -259,6 +240,8 @@ function summaryOf(text: string, finishReason: ChatResponse['finishReason']): { 
 }
 
 const costOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.cost, 0);
+const transcriptTokens = (units: Unit[], todo?: Unit) =>
+  units.reduce((sum, unit) => sum + estimateTextTokens(unit.text), todo ? estimateTextTokens(todo.text) : 0);
 const countOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.at.length, 0);
 const conversational = (m: Message) => !CONTROL_KINDS.includes(m.kind ?? '');
 
@@ -407,10 +390,6 @@ function followUpRequest(
 
 const SUMMARY_NAMESPACE = 'summary';
 
-interface SummaryRecord {
-  summary: string;
-}
-
 /**
  * 绑定一个提供者实例，按次构造：一次压缩（读历史 → 调 LLM → 写摘要 → 核对 → 归档或回滚）全程只认开头取到的那一个。
  * memory 胜者可能在 LLM 调用期间换人而本插件不重启，每步现取胜者会从 A 读历史、在 A 上归档，摘要却写进 B。
@@ -418,10 +397,9 @@ interface SummaryRecord {
 class SummaryStore {
   constructor(private readonly provider: MemoryService) {}
 
-  async getSummary(sessionId: string): Promise<SummaryRecord | null> {
+  async getSummary(sessionId: string): Promise<string | undefined> {
     const data = await this.provider.getMetadata(SUMMARY_NAMESPACE, sessionId);
-    if (!data) return null;
-    return { summary: String(data.summary ?? '') };
+    return String(data?.summary ?? '') || undefined;
   }
 
   async upsertSummary(sessionId: string, summary: string): Promise<void> {
@@ -499,25 +477,11 @@ async function run(caps: Caps): Promise<void> {
 
   logger.use.info('会话摘要插件已启动（摘要持久化经由 memory.metadata）');
 
-  /** 正在压缩的会话：同一会话同时只有一次压缩 */
-  const summarizing = new Set<string>();
-
+  // 清理只标记正在运行的回合与压缩，任务结束时随任务一起释放。
+  type PendingCompression = { cleared: boolean };
+  const summarizing = new Map<string, PendingCompression>();
   /**
-   * 清空代数：memory:clear 清摘要时递增（全局清空递增 clearAllEpoch，会话级递增该会话的代数）。
-   * 压缩在读历史前记下代数，每块摘要返回后与落笔前比对：期间清过就丢弃在途结果，不把已清掉的对话写回摘要。
-   * 已过比对、正在落库的那一段比对拦不住，由清理等它落定（见 committing）。
-   */
-  let clearAllEpoch = 0;
-  const clearEpoch = new Map<string, number>();
-  /** 记下会话此刻的清空代数；返回的函数在此后清过（全局或本会话）时为真 */
-  function clearedSince(sessionId: string): () => boolean {
-    const all = clearAllEpoch;
-    const own = clearEpoch.get(sessionId) ?? 0;
-    return () => clearAllEpoch !== all || (clearEpoch.get(sessionId) ?? 0) !== own;
-  }
-  /**
-   * 已过比对、正在落库（写摘要 → 重读核对 → 归档 → 写标记）的会话。比对与落库之间隔着数据库往返，清理在其间开始时
-   * 比对拦不住：清理先等这一段落定再删，删掉的就包括它刚写进去的
+   * 写摘要后由 archiveSpan 在归档时核对前缀，再写标记。清理先等提交落定，才能一并删掉提交期间写入的内容。
    */
   const committing = new Map<string, Promise<unknown>>();
 
@@ -531,11 +495,10 @@ async function run(caps: Caps): Promise<void> {
    */
   const failures = new Map<string, { count: number; turns: number }>();
   /**
-   * 压缩代数：会话每压成一次加一。回合开始时记下当时的代数与清空代数（turnId → 两者），结束时任一变过的不判：
-   * 这一轮的用量是按压缩或清空之前的历史算的
+   * 每次压缩成功时计数加一。回合开始时记录计数，清空时标记在途回合。回合期间压缩或清空过，用量就不能用于判定下一次压缩。
    */
   const compressions = new Map<string, number>();
-  const turnStarts = new Map<string, { compressions: number; cleared: () => boolean }>();
+  const turnStarts = new Map<string, { sessionId: string; compressions: number; cleared: boolean }>();
 
   /** 这个会话此刻的自动压缩线：每次现读，改了下一轮即生效。platform 是入口平台：没有出生平台的会话按它选平台档 */
   const compressAtOf = (sessionId: string, platform?: string) => fields.get(sessionId, { platform }).compressAt;
@@ -621,10 +584,15 @@ async function run(caps: Caps): Promise<void> {
     try {
       const stream = model.chatStream?.(request);
       if (stream) {
+        let complete = false;
         for await (const chunk of stream) {
           text += chunk.contentDelta ?? '';
-          if (chunk.done) finishReason = chunk.finishReason;
+          if (chunk.done) {
+            complete = true;
+            finishReason = chunk.finishReason;
+          }
         }
+        if (!complete) throw incompleteStream();
       } else {
         const response = await model.chat(request);
         text = response.content ?? '';
@@ -651,9 +619,8 @@ async function run(caps: Caps): Promise<void> {
     sessionId: string,
     physical: number,
     previous: string | undefined,
-    units: Unit[],
+    added: number,
   ): { budget: number; keepCap: number } {
-    const added = units.reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
     const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
     return { budget, keepCap: Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added)) };
   }
@@ -672,7 +639,13 @@ async function run(caps: Caps): Promise<void> {
    * 直到不超或一个不剩（去掉的在这次的输入里，摘要按提示覆盖了它们）。没有保留段、或段里写了字却认不出编号时一个不留，记告警；
    * 段为空或写「无」时不告警；这次请求里没有编号可选时，没有保留段也不告警
    */
-  function keptOf(keep: string | undefined, offered: Unit[], cap: number, sessionId: string): Unit[] {
+  function keptOf(
+    { keep, summary }: { keep?: string; summary: string },
+    offered: Unit[],
+    budget: number,
+    keepCap: number,
+    sessionId: string,
+  ): Unit[] {
     if (keep === undefined) {
       if (offered.some(unit => unit.id !== undefined)) {
         logger.use.warn(`摘要模型没有按格式列出保留原文的编号，这次只用摘要: session=${sessionId}`);
@@ -690,6 +663,7 @@ async function run(caps: Caps): Promise<void> {
         `摘要模型列出的保留编号有 ${ids.size - kept.length} 个不在这次的输入里，已丢掉: session=${sessionId}`,
       );
     }
+    const cap = Math.min(keepCap, budget - estimateTextTokens(summary));
     while (kept.length > 0 && costOf(kept) > cap) kept = kept.slice(1);
     return kept;
   }
@@ -704,7 +678,7 @@ async function run(caps: Caps): Promise<void> {
    * withinHalfLine）。
    * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
    * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
-   * 输出上限要装进摘要模型的窗口：已有摘要按至多物理上限那么多 token 算（上一份可能是按更大的预算写的），输出上限就是物理上限，
+   * 输出上限要装进摘要模型的窗口：已有摘要按长度的两倍预留 token，至少留出物理上限。输出另留一份物理上限。
    * 系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成放对话的字数（容量）。容量按全部单位的提示词算：压进去
    * 的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方（至多容量的一半）；单位按带编号
    * 标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时截到装得下、不编号。会话在请求期间
@@ -716,19 +690,21 @@ async function run(caps: Caps): Promise<void> {
     span: Message[],
     units: Unit[],
     previous: string | undefined,
-    cleared: () => boolean,
+    pending: PendingCompression,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
     const physical = physicalOf(model);
     /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
-    const planOf = (chosen: Unit[]) => {
-      const { budget, keepCap } = allowance(sessionId, physical, previous, todo ? [...chosen, todo] : chosen);
+    const planOf = (tokens: number) => {
+      const { budget, keepCap } = allowance(sessionId, physical, previous, tokens);
       return { budget, keepCap, system: instructions(template, budget, keepCap) };
     };
-    // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要与输出各按物理上限算
-    const prompt = planOf(units).system.length + summaryRequest('', '').length;
-    const capacity = Math.floor((model.contextLength - 2 * physical) / 2) - prompt;
+    // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要按实际长度每字两 token 预留，至少留出本次输出上限
+    const total = transcriptTokens(units, todo);
+    const prompt = planOf(total).system.length + summaryRequest('', '').length;
+    const capacity =
+      Math.floor((model.contextLength - physical - Math.max(physical, 2 * (previous?.length ?? 0))) / 2) - prompt;
     // 一个单位截下来至少要能放下一个代理对
     if (capacity < 4) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
@@ -745,12 +721,14 @@ async function run(caps: Caps): Promise<void> {
     if (taken.length === 0) taken.push({ ...units[0], text: truncateChars(units[0].text, room - 1), whole: false });
     const rest = units.slice(taken.length);
     const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
-    const { budget, keepCap, system } = planOf(taken);
+    const { budget, keepCap, system } = planOf(
+      rest.length === 0 && taken[0] === units[0] ? total : transcriptTokens(taken, todo),
+    );
     const offered = [...numberUnits(taken, keepCap), ...(tail ? [tail] : [])];
     const conversation = offered.map(unit => unit.text).join('\n');
     const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation);
-    if (cleared()) throw new TextError(t('clearedDuring'));
-    const kept = keptOf(reply.keep, offered, Math.min(keepCap, budget - estimateTextTokens(reply.summary)), sessionId);
+    if (pending.cleared) throw new TextError(t('clearedDuring'));
+    const kept = keptOf(reply, offered, budget, keepCap, sessionId);
     return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
   }
 
@@ -760,7 +738,7 @@ async function run(caps: Caps): Promise<void> {
    * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
    * 会话的模型；末尾这条消息的估算超过 room（装不下）时同样。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，
    * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。请求期间被清空过的由调用方作废，
-   * cleared 只交给改走的 summarize
+   * pending 只交给改走的 summarize
    */
   async function summarizeFollowingUp(
     service: AgentService,
@@ -768,7 +746,7 @@ async function run(caps: Caps): Promise<void> {
     span: Message[],
     units: Unit[],
     previous: string | undefined,
-    cleared: () => boolean,
+    pending: PendingCompression,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
@@ -779,9 +757,9 @@ async function run(caps: Caps): Promise<void> {
       const inside = (unit: Unit) => unit.at.every(i => stamps.has(span[i].timestamp));
       const first = units.findIndex(inside);
       if (first < 0) throw new CannotFollowUp(model, '请求里没有要压的对话');
-      if (!units.slice(first).every(inside)) throw new CannotFollowUp(model, '请求之后还有要压的对话');
+      if (!units.slice(first + 1).every(inside)) throw new CannotFollowUp(model, '请求之后还有要压的对话');
       const physical = physicalOf(model);
-      const limits = allowance(sessionId, physical, previous, todo ? [...units, todo] : units);
+      const limits = allowance(sessionId, physical, previous, transcriptTokens(units, todo));
       const numbered = numberUnits(units, limits.keepCap);
       const prompt = followUpRequest(
         template,
@@ -801,12 +779,12 @@ async function run(caps: Caps): Promise<void> {
     } catch (err) {
       if (!(err instanceof CannotFollowUp)) modelFailure(err);
       logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
-      return summarize(err.model, sessionId, span, units, previous, cleared);
+      return summarize(err.model, sessionId, span, units, previous, pending);
     }
-    const { summary, keep } = summaryOf(reply.content, reply.finishReason);
+    const parsed = summaryOf(reply.content, reply.finishReason);
     const { offered, budget, keepCap } = offer!;
-    const kept = keptOf(keep, offered, Math.min(keepCap, budget - estimateTextTokens(summary)), sessionId);
-    return { summary, kept, count: span.length, stay: [] };
+    const kept = keptOf(parsed, offered, budget, keepCap, sessionId);
+    return { summary: parsed.summary, kept, count: span.length, stay: [] };
   }
 
   /**
@@ -825,8 +803,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 落定：写摘要 → 重读活跃历史、核对开头与归档段逐条相同 → 按压完的活跃条数（归档段之后的、段里照留的 stay）套条数规则
-   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）→ 写分隔标记。核对在写摘要之后，与归档之间只隔这一次重读：回滚删了段里的消息、晚到的消息时间戳
+   * 落定：写摘要 → 重读活跃历史 → 按压完的活跃条数（归档段之后的、段里照留的 stay）套条数规则
+   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）→ 写分隔标记。核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
    * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
    * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
    * 原样抛出
@@ -848,11 +826,13 @@ async function run(caps: Caps): Promise<void> {
     try {
       const current = await provider.getHistory(sessionId, Infinity);
       lifecycle.use.signal.throwIfAborted();
-      if (!samePrefix(span, current)) throw new TextError(t('historyChanged'));
+
       const after =
         current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
       keep = withinHalfLine(kept, after, sessionId).flatMap(unit => unit.at);
-      archived = await provider.archiveSpan(sessionId, { count: span.length, keep: [...keep, ...stay] });
+      archived = await provider.archiveSpan(sessionId, { count: span.length, keep: [...keep, ...stay] }, selected => {
+        if (!samePrefix(span, selected)) throw new TextError(t('historyChanged'));
+      });
     } catch (err) {
       // 摘要已写、历史没归档：下一次压缩会把同一段历史再并进这份新摘要，故回滚到写入前
       try {
@@ -900,8 +880,8 @@ async function run(caps: Caps): Promise<void> {
   async function runCompression(sessionId: string): Promise<void> {
     if (summarizing.has(sessionId)) throw new TextError(t('busy'));
     const now = Date.now();
-    summarizing.add(sessionId);
-    const cleared = clearedSince(sessionId);
+    const pending = { cleared: false };
+    summarizing.set(sessionId, pending);
     const stepId = crypto.randomUUID();
     /** 压缩进度（session:step）各状态给人看的那句 */
     const texts = { start: 'compacting', done: 'compacted', error: 'compactionFailed' } as const;
@@ -926,17 +906,17 @@ async function run(caps: Caps): Promise<void> {
       await report('start');
       started = true;
       const store = new SummaryStore(provider);
-      const previous = (await store.getSummary(sessionId))?.summary || undefined;
+      const previous = await store.getSummary(sessionId);
       const sessionModel = fields.get(sessionId, {
         platform: lastUsages.get(sessionId)?.platform,
       }).compressWithSessionModel;
       const units = buildUnits(span, now);
       const { summary, kept, count, stay } =
         sessionModel && agent.present
-          ? await summarizeFollowingUp(agent.use, sessionId, span, units, previous, cleared)
-          : await summarize(summaryModel(), sessionId, span, units, previous, cleared);
-      if (cleared()) throw new TextError(t('clearedDuring'));
-      // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空 cleared() 看不出（写摘要之后才开始关的见 commitCompression）
+          ? await summarizeFollowingUp(agent.use, sessionId, span, units, previous, pending)
+          : await summarize(summaryModel(), sessionId, span, units, previous, pending);
+      if (pending.cleared) throw new TextError(t('clearedDuring'));
+      // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空不会更新任务标记（写摘要之后才开始关的见 commitCompression）
       lifecycle.use.signal.throwIfAborted();
       const commit = commitCompression(provider, store, sessionId, span.slice(0, count), kept, stay, previous, summary);
       committing.set(sessionId, commit);
@@ -967,8 +947,8 @@ async function run(caps: Caps): Promise<void> {
     async build(view) {
       if (!view.sessionId) return null;
       const existing = await new SummaryStore(memory.use).getSummary(view.sessionId);
-      return existing?.summary
-        ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing.summary}`
+      return existing
+        ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing}`
         : null;
     },
   });
@@ -990,10 +970,10 @@ async function run(caps: Caps): Promise<void> {
     if (usage.turnId) turnUsages.set(usage.sessionId, usage);
   });
 
-  // 回合从开始（agent:turn:before）到它的 next 返回为止：记下开始时的压缩代数与清空代数，被下游拦下、出错的一轮同样在 finally 里丢掉
+  // 回合从开始（agent:turn:before）到它的 next 返回为止：记下开始时的压缩次数与清空标记，被下游拦下、出错的一轮同样在 finally 里丢掉
   hooks.use.middleware('agent:turn:before', async (data, next) => {
     const { sessionId } = data;
-    turnStarts.set(data.turnId, { compressions: compressions.get(sessionId) ?? 0, cleared: clearedSince(sessionId) });
+    turnStarts.set(data.turnId, { compressions: compressions.get(sessionId) ?? 0, sessionId, cleared: false });
     try {
       await next();
     } finally {
@@ -1012,7 +992,7 @@ async function run(caps: Caps): Promise<void> {
     const { sessionId } = data;
     const usage = turnUsages.get(sessionId);
     const start = turnStarts.get(data.turnId);
-    if (usage?.turnId !== data.turnId || !start || start.cleared()) return;
+    if (usage?.turnId !== data.turnId || !start || start.cleared) return;
     if (start.compressions !== (compressions.get(sessionId) ?? 0)) return;
     if (summarizing.has(sessionId)) return;
     const failure = failures.get(sessionId);
@@ -1029,10 +1009,11 @@ async function run(caps: Caps): Promise<void> {
     logger.use.info(
       `到了压缩线（用量 ${usage.used}/${usage.contextWindow}${usage.trimmed ? '，被硬裁剪过' : ''}，会话条数 ${amounts.historyMessages}），后台压缩: session=${sessionId}`,
     );
-    const cleared = clearedSince(sessionId);
-    compressHistory(sessionId).catch(() => {
+    const work = compressHistory(sessionId);
+    const pending = summarizing.get(sessionId);
+    work.catch(() => {
       // 期间被清空的不记：清理已丢掉这个会话的记录，留下清理前的次数会让之后的压缩迟迟不来
-      if (!cleared()) failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
+      if (!pending?.cleared) failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
     });
   });
 
@@ -1044,20 +1025,21 @@ async function run(caps: Caps): Promise<void> {
       await next();
       return;
     }
+    for (const [id, task] of summarizing) if (data.scope === 'all' || id === data.sessionId) task.cleared = true;
+    for (const turn of turnStarts.values())
+      if (data.scope === 'all' || turn.sessionId === data.sessionId) turn.cleared = true;
     if (data.scope === 'all') {
-      clearAllEpoch++;
       turnUsages.clear();
       lastUsages.clear();
       failures.clear();
       compressions.clear();
     } else if (data.sessionId) {
-      clearEpoch.set(data.sessionId, (clearEpoch.get(data.sessionId) ?? 0) + 1);
       turnUsages.delete(data.sessionId);
       lastUsages.delete(data.sessionId);
       failures.delete(data.sessionId);
       compressions.delete(data.sessionId);
     }
-    // 代数已变，之后不会再有压缩过比对；已在落库的等它落定（成败都算落定，失败由压缩自己上报）
+    // 在途任务已标记，之后不会再有压缩过比对；已在落库的等它落定（成败都算落定，失败由压缩自己上报）
     await Promise.allSettled(data.scope === 'all' ? committing.values() : [committing.get(data.sessionId ?? '')]);
 
     try {

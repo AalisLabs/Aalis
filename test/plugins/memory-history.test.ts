@@ -109,6 +109,21 @@ async function saveAcross(
 }
 
 describe('plugin-memory-history', () => {
+  it('跨会话记录显示角色与昵称，通知只显示角色', async () => {
+    const { app, host, memory } = await boot();
+    try {
+      for (const role of ['user', 'assistant', 'notice'] as const) {
+        await memory.saveMessage('other', { role, content: role, metadata: { platform: 'onebot', nickname: '示例' } });
+      }
+      await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
+      const text = await historyBlock(host, 'current');
+      expect(text).toContain('[User/示例] user');
+      expect(text).toContain('[Assistant/示例] assistant');
+      expect(text).toContain('[Notice] notice');
+    } finally {
+      await app.stop();
+    }
+  });
   it('缺省（自动带进来的是全部）：注入跨会话最近消息为独立 system block', async () => {
     const { app, host, memory } = await boot();
 

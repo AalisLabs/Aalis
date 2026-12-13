@@ -29,3 +29,13 @@ export function stubBoundTools(options: { onRegister?(tool: ToolSpec): void; cur
     registerGroup: () => () => {},
   });
 }
+
+/** 按名称记录处理函数，供直接调用返回字符串的工具。 */
+export function recordTools() {
+  type Handler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
+  const handlers = new Map<string, Handler>();
+  const service = stubBoundTools({
+    onRegister: tool => handlers.set(tool.definition.function.name, tool.handler as Handler),
+  });
+  return { handlers, service };
+}

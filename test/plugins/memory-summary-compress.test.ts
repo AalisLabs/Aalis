@@ -334,9 +334,9 @@ describe('plugin-memory-summary: 落笔前核对', () => {
     };
     const archive = memory.archiveSpan.bind(memory);
     const spans: unknown[] = [];
-    memory.archiveSpan = (sessionId, span) => {
+    memory.archiveSpan = (sessionId, span, verify) => {
       spans.push(span);
-      return archive(sessionId, span);
+      return archive(sessionId, span, verify);
     };
 
     await compression.compress('s', { reason: 'manual' });
@@ -392,6 +392,7 @@ describe('plugin-memory-summary: 没压成', () => {
       async *chatStream() {
         yield { contentDelta: '流式' };
         yield { contentDelta: '摘要' };
+        yield { done: true };
       },
     } as LLMModel;
     const { memory, compression } = await setup({}, model);

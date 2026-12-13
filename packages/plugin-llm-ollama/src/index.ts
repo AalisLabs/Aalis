@@ -8,19 +8,32 @@ import type {
   ThinkingLevels,
 } from '@aalis/api-llm';
 import {
+  copyToolCall,
+  errorDetail,
   fetchImageAsDataUrl,
   finishReasonOf,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
+  imageCount,
+  incompleteStream,
+  isNonBlank,
   LLMCapabilities,
   llm,
   metered,
+  parseModelCapabilities,
+  parseProviderCapabilities,
   reasoningSplitter,
   requestedThinking,
+  requestSignal,
+  responseErrors,
+  responseLines,
+  responseText,
   retrying,
   splitReasoning,
+  statusHint,
   TransientError,
   thinkingLevelsOf,
+  tokenUsage,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
@@ -34,54 +47,11 @@ import { prepareLLMMessages, toLLMRole } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
-// ===== 插件元数据 =====
-
-/** 错误信息与日志里附带的摘录上限（字符）。反向代理的 HTML 错误页可达数十 KB；截断按代理对安全，不留孤代理 */
-const ERROR_BODY_MAX_CHARS = 500;
-
-/** 错误信息与日志里附带的摘录：空白（含 HTML 错误页的换行）折叠成一个空格后截断，不把换行带进错误信息与日志 */
-function bodyExcerpt(body: string): string {
-  return truncateChars(body.replace(/\s+/g, ' ').trim(), ERROR_BODY_MAX_CHARS, '…');
-}
-
-/**
- * 错误连同底层原因，写成一行（日志取 toSource）。fetch 网络失败的消息固定是「fetch failed」，真实原因（DNS、拒绝连接、TLS）
- * 在 cause 上；连 localhost 时两个地址族都失败，cause 是消息为空的 AggregateError，原因在它的子错误上
- */
-function describeError(err: unknown): string | TextRef {
-  const cause = err instanceof Error ? err.cause : undefined;
-  const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
-  const detail = reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
+const { bodyExcerpt, upstreamMessage } = responseErrors(truncateChars);
+function describeError(err: unknown) {
+  const detail = errorDetail(err);
   return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
 }
-
-/** 常见状态码的一句提示 */
-function statusHint(status: number): TextRef | undefined {
-  if (status === 401 || status === 403) return t('hintAuth');
-  if (status === 402) return t('hintPayment');
-  if (status === 404) return t('hintNotFound');
-  if (status === 429) return t('hintRateLimit');
-  if (status >= 500) return t('hintUpstream');
-  return undefined;
-}
-
-/**
- * 上游 JSON 错误体里的说明：OpenAI 风格的 error.message、Ollama 风格的 error 字符串，或顶层 message，折成一行并截断。
- * 不是 JSON、没有这些字段或说明是空白时返回空串
- */
-function upstreamMessage(body: string): string {
-  let data: { error?: string | { message?: unknown }; message?: unknown } | null;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    return '';
-  }
-  const error = data?.error;
-  const message =
-    typeof error === 'string' ? error : typeof error?.message === 'string' ? error.message : data?.message;
-  return typeof message === 'string' ? bodyExcerpt(message) : '';
-}
-
 /**
  * 非 2xx 应答的错误信息（会经 agent 发回会话）：状态码、常见状态码的一句提示与上游 JSON 里的说明；没有说明时
  * （不是 JSON 或没有说明字段）写「详情见日志」。这次请求写了思考字段（sent 是写进去的档位与模型）、端点回 400 或 422 时，
@@ -93,7 +63,8 @@ function httpErrorMessage(
   body: string,
   sent?: { model: string; level: string },
 ): TextRef {
-  const hint = statusHint(status);
+  const key = statusHint(status);
+  const hint = key && t(key);
   const message = upstreamMessage(body);
   return textClauses([
     hint ? t('apiErrorHint', { provider, status, hint }) : t('apiError', { provider, status }),
@@ -196,9 +167,12 @@ interface OllamaMessage {
   thinking?: string;
   images?: string[];
   tool_calls?: OllamaToolCall[];
+  tool_name?: string;
+  tool_call_id?: string;
 }
 
 interface OllamaToolCall {
+  id?: string;
   function: {
     name: string;
     arguments: Record<string, unknown>;
@@ -217,9 +191,7 @@ interface OllamaTool {
 interface OllamaChatResponse {
   /** 中途出错时流里只有这一项 */
   error?: unknown;
-  model: string;
   message: {
-    role: string;
     content: string;
     thinking?: string;
     tool_calls?: OllamaToolCall[];
@@ -227,15 +199,13 @@ interface OllamaChatResponse {
   done: boolean;
   /** 结束原因（stop、length、load 等），只在 done 那一帧上 */
   done_reason?: string;
-  total_duration?: number;
+
   prompt_eval_count?: number;
   eval_count?: number;
 }
 
 /**
- * Ollama 原生 tool_calls → ToolCall。Ollama 不给调用 id，由这里现造；非流式、流式终帧与
- * 流意外结束三条路径共用，id 统一带时间戳——下游按 id 配对调用与结果（tool-search、
- * memory-summary 的工具名映射），跨回合撞 id 会把工具名或结果配错。无调用时返回 undefined。
+ * 原生 tool_calls 没有调用 id。非流式响应和流式终帧都生成带时间戳的 id，供下游配对调用与结果。无调用时返回 undefined。
  */
 function finalizeToolCalls(calls: OllamaToolCall[] | undefined): ToolCall[] | undefined {
   if (!calls || calls.length === 0) return undefined;
@@ -305,11 +275,6 @@ class OllamaClient {
     if (this.activation.aborted) throw new TextError(t('pluginClosed'));
   }
 
-  /** 这次请求的中止信号：调用方的与本插件这次激活的合起来，调用方没中止、本插件停用或重载时请求同样停下 */
-  private signalOf(request: ChatModelRequest): AbortSignal {
-    return request.signal ? AbortSignal.any([request.signal, this.activation]) : this.activation;
-  }
-
   /** 这次请求已中止时抛出：调用方中止的抛它的中止原因，本插件停用或重载的报中途停下 */
   private throwIfAborted(request: ChatModelRequest): void {
     request.signal?.throwIfAborted();
@@ -347,14 +312,14 @@ class OllamaClient {
    * 发现远端模型 id 列表。不可达、超时、非 2xx、响应不是 JSON 或不是模型列表时抛出，消息带 URL 与原因
    * （由调用方决定按空列表继续还是报错）；经 signal 中止时抛中止原因
    */
-  async fetchRemoteModelIds(signal?: AbortSignal): Promise<string[]> {
+  async fetchRemoteModelIds(): Promise<string[]> {
     const url = `${this.baseUrl}/api/tags`;
     try {
       // fetchFixed 的连接器不设等响应头的时限：不设这个超时，apply() 里的 await 会在「接连接不回包」的端点上一直停着，
       // 插件一直停在激活中
       const timeout = AbortSignal.timeout(10_000);
       const res = await this.network.fetchFixed(url, {
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        signal: AbortSignal.any([timeout, this.activation]),
       });
       if (!res.ok) {
         const body = await res.text().catch(() => '');
@@ -369,12 +334,12 @@ class OllamaClient {
         throw new TextError(t('discoveryNotJson', { excerpt: bodyExcerpt(text) }));
       }
       const list = data?.models;
-      if (!Array.isArray(list) || !list.every(m => typeof m?.name === 'string')) {
+      if (!Array.isArray(list) || !list.every(m => isNonBlank(m?.name))) {
         throw new TextError(t('discoveryNotList', { excerpt: bodyExcerpt(JSON.stringify(data)) }));
       }
       return list.map(m => m.name);
     } catch (err) {
-      signal?.throwIfAborted();
+      this.activation.throwIfAborted();
       throw new TextError(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
     }
   }
@@ -383,18 +348,21 @@ class OllamaClient {
    * 查某模型的真实能力(Ollama /api/show 的 `capabilities`,如 completion/vision/audio/tools/thinking）。
    * 失败（含经 signal 中止）返回 null → 调用方只给 chat 加适配器默认能力。
    */
-  async fetchModelCapabilities(modelId: string, signal?: AbortSignal): Promise<string[] | null> {
+  async fetchModelCapabilities(modelId: string): Promise<string[] | null> {
     try {
       const timeout = AbortSignal.timeout(10000);
       const res = await this.network.fetchFixed(`${this.baseUrl}/api/show`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: modelId }),
-        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        signal: AbortSignal.any([timeout, this.activation]),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
       const data = (await res.json()) as { capabilities?: string[] };
-      return Array.isArray(data.capabilities) ? data.capabilities : null;
+      return Array.isArray(data.capabilities) && data.capabilities.every(isNonBlank) ? data.capabilities : null;
     } catch {
       return null;
     }
@@ -412,6 +380,8 @@ class OllamaClient {
     stream: boolean,
   ): Promise<{ body: Record<string, unknown>; messages: OllamaMessage[]; tools?: OllamaTool[] }> {
     const messages = await Promise.all(prepareLLMMessages(request.messages).map(m => this.toOllamaMessage(m, request)));
+    if (request.requireImages && !messages.some(m => m.images?.length))
+      throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     const tools = request.tools?.map(t => this.toOllamaTool(t));
 
     const body: Record<string, unknown> = {
@@ -456,9 +426,9 @@ class OllamaClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
+        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
       });
-      text = await response.text();
+      text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, startedAt);
     }
@@ -467,6 +437,7 @@ class OllamaClient {
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
+    if (data?.error) throw this.streamError(text);
     const parts = splitReasoning({ content: data.message.content, reasoning: data.message.thinking });
     const result: ChatResponse = {
       content: parts.content || null,
@@ -477,16 +448,7 @@ class OllamaClient {
     const toolCalls = finalizeToolCalls(data.message.tool_calls);
     if (toolCalls) result.toolCalls = toolCalls;
 
-    if (data.prompt_eval_count != null || data.eval_count != null) {
-      const promptTokens = data.prompt_eval_count ?? 0;
-      const completionTokens = data.eval_count ?? 0;
-      result.usage = {
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-      };
-    }
-
+    result.usage = tokenUsage(data.prompt_eval_count, data.eval_count);
     return result;
   }
 
@@ -503,6 +465,7 @@ class OllamaClient {
         contentDelta: r.content ?? '',
         reasoningDelta: r.reasoningContent ?? '',
         usage: r.usage,
+        toolCalls: r.toolCalls,
         done: true,
         finishReason: r.finishReason,
       };
@@ -513,10 +476,11 @@ class OllamaClient {
     this.logger.debug(`流式请求 Ollama${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息`);
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
-    const timer = idleTimeout(this.timeout, this.signalOf(request));
+    const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     for await (const chunk of this.readStream(model, body, request, timer, level)) {
       timer.pause();
       yield chunk;
+      this.throwIfAborted(request);
       timer.resume();
     }
   }
@@ -550,7 +514,7 @@ class OllamaClient {
     this.logger.debug(`Ollama 响应头到达: status=${response.status}, 耗时 ${Date.now() - reqStart}ms`);
 
     if (!response.ok) {
-      const errorText = await response.text().catch((err: unknown) => {
+      const errorText = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
       throw this.apiError(response.status, errorText, model, level);
@@ -560,125 +524,53 @@ class OllamaClient {
       throw new TextError(t('emptyBody'));
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     const toolCallBuffers: OllamaToolCall[] = [];
     const split = reasoningSplitter();
-
-    /** 收尾交出拆分器留着的，done 帧与流意外结束两处共用 */
-    function* leftover(): Generator<ChatStreamChunk> {
-      const rest = split.end();
-      if (rest.content || rest.reasoning) yield { contentDelta: rest.content, reasoningDelta: rest.reasoning };
-    }
-
-    let firstChunkLogged = false;
     const streamStart = Date.now();
-    const streamStallTimer = setTimeout(() => {
-      if (!firstChunkLogged) {
-        this.logger.warn(`Ollama 流停滞：响应头已到但 30s 仍未收到首帧`);
-      }
-    }, 30_000);
-
-    /** 上游在应答流里报错的那一行：读完流之后按错误抛出 */
-    let streamFailure: string | undefined;
+    const stall = setTimeout(() => this.logger.warn('Ollama 流停滞：响应头已到但 30s 仍未收到首帧'), 30000);
     try {
-      read: while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!firstChunkLogged) {
-          firstChunkLogged = true;
-          clearTimeout(streamStallTimer);
-          this.logger.debug(`Ollama 首帧到达: 耗时 ${Date.now() - streamStart}ms (从响应头算起)`);
+      const lines = responseLines(response.body, () => {
+        clearTimeout(stall);
+        this.logger.debug(`Ollama 首帧到达: 耗时 ${Date.now() - streamStart}ms (从响应头算起)`);
+      });
+      for await (const line of lines) {
+        timer.signal.throwIfAborted();
+        if (!line.trim()) continue;
+        const data = this.parseJsonBody(response.status, line) as OllamaChatResponse;
+        if (data?.error) throw this.streamError(line);
+        const message = data?.message;
+        if (!message && data?.done !== true) throw incompleteStream();
+        if (message?.content || message?.thinking || message?.tool_calls?.length) timer.touch();
+        for (const tc of message?.tool_calls ?? []) {
+          const index = toolCallBuffers.push(tc) - 1;
+          yield {
+            toolCallProgress: {
+              index,
+              name: tc.function.name,
+              charsAccumulated: JSON.stringify(tc.function.arguments).length,
+            },
+          };
         }
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop()!;
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-
-          try {
-            const data = JSON.parse(trimmed) as OllamaChatResponse;
-            // 中途出错时 Ollama 在流里回一行 {"error": …}：停下读流，不当成一次空回复
-            if (data.error) {
-              streamFailure = trimmed;
-              break read;
-            }
-            // 带生成内容的帧重新计时：正文（含开头标签里的思考）、原生思考、工具调用
-            if (data.message?.content || data.message?.thinking || data.message?.tool_calls?.length) timer.touch();
-
-            // 累积工具调用
-            if (data.message?.tool_calls) {
-              toolCallBuffers.push(...data.message.tool_calls);
-              // Ollama 是非增量地一次性返回 tool_calls，但我们仍 emit 一次 progress
-              // 让上层 UI 知道「已检测到工具调用」（与 OpenAI/DeepSeek 行为对齐）
-              for (let i = 0; i < data.message.tool_calls.length; i++) {
-                const tc = data.message.tool_calls[i];
-                yield {
-                  toolCallProgress: {
-                    index: toolCallBuffers.length - data.message.tool_calls.length + i,
-                    name: tc.function.name,
-                    charsAccumulated: JSON.stringify(tc.function.arguments).length,
-                  },
-                };
-              }
-            }
-
-            if (data.done) {
-              yield* leftover();
-
-              // 最后一个 chunk
-              const chunk: ChatStreamChunk = { done: true, finishReason: finishReasonOf(data.done_reason) };
-              const toolCalls = finalizeToolCalls(toolCallBuffers);
-              if (toolCalls) chunk.toolCalls = toolCalls;
-
-              if (data.prompt_eval_count != null || data.eval_count != null) {
-                const promptTokens = data.prompt_eval_count ?? 0;
-                const completionTokens = data.eval_count ?? 0;
-                chunk.usage = {
-                  promptTokens,
-                  completionTokens,
-                  totalTokens: promptTokens + completionTokens,
-                };
-              }
-
-              yield chunk;
-              return;
-            }
-
-            // 原生 thinking 字段与正文开头 <think> 标签里的都算思考
-            const parts = split.push({ content: data.message?.content, reasoning: data.message?.thinking });
-            if (parts.content || parts.reasoning)
-              yield { contentDelta: parts.content, reasoningDelta: parts.reasoning };
-          } catch {
-            /* skip malformed JSON */
-          }
+        const parts = split.push({ content: message?.content, reasoning: message?.thinking });
+        if (parts.content || parts.reasoning) yield { contentDelta: parts.content, reasoningDelta: parts.reasoning };
+        if (data.done === true) {
+          const rest = split.end();
+          if (rest.content || rest.reasoning) yield { contentDelta: rest.content, reasoningDelta: rest.reasoning };
+          yield {
+            done: true,
+            finishReason: finishReasonOf(data.done_reason),
+            toolCalls: finalizeToolCalls(toolCallBuffers),
+            usage: tokenUsage(data.prompt_eval_count, data.eval_count),
+          };
+          return;
         }
       }
+      throw incompleteStream();
     } catch (err) {
-      // 读流时超时或连接中断
       throw this.requestError(err, request, reqStart);
     } finally {
-      clearTimeout(streamStallTimer);
-      // cancel 而非仅 releaseLock：中止/提前退出时要主动关闭响应体。releaseLock 只是放锁，
-      // 底层流仍开着——被打断的生成会让 undici 一直持有半读的响应与套接字，直到请求超时兜底
-      // 才释放（本地慢生成时回合常被停下，这类残留一挂就是整个超时窗）。
-      // cancel 自带放锁。三条退出路径的语义：读尽 EOF（done:true）→ 流已 closed，cancel 是
-      // 真 no-op；收到终帧即 return（未读到 EOF）与消费方提前 break → cancel 中止残余响应体，
-      // 这正是本修复要的「立即交还套接字」，代价是该连接不回 keep-alive 池。
-      await reader.cancel().catch(() => {});
+      clearTimeout(stall);
     }
-
-    if (streamFailure !== undefined) throw this.streamError(streamFailure);
-    // 流意外结束时交出留着的、补发 done
-    yield* leftover();
-    const finalChunk: ChatStreamChunk = { done: true };
-    const toolCalls = finalizeToolCalls(toolCallBuffers);
-    if (toolCalls) finalChunk.toolCalls = toolCalls;
-    yield finalChunk;
   }
 
   /**
@@ -686,7 +578,7 @@ class OllamaClient {
    * 支持 data URI、HTTP(S) URL、纯 base64、文件路径。返回 null 表示图片无法获取。
    * 所有返回都会去除空白字符（Ollama 校验时不容忍 base64 内的换行/空格，
    * 否则会返回 `illegal base64 data at input byte N` 错误）。
-   * 网址经网络服务取回（见 fetchImageAsDataUrl），随这次请求的中止信号（见 signalOf）停下，中止时按 throwIfAborted 抛出。
+   * 网址经网络服务取回（见 fetchImageAsDataUrl），随这次请求的中止信号（见 requestSignal）停下，中止时按 throwIfAborted 抛出。
    */
   private async resolveImage(img: string, request: ChatModelRequest): Promise<string | null> {
     const sanitize = (b64: string) => b64.replace(/[\s\r\n]+/g, '');
@@ -699,7 +591,11 @@ class OllamaClient {
     // HTTP(S) URL → 取回并转 base64
     if (/^https?:\/\//i.test(trimmed)) {
       try {
-        const dataUrl = await fetchImageAsDataUrl(this.network.fetchUntrusted, trimmed, this.signalOf(request));
+        const dataUrl = await fetchImageAsDataUrl(
+          this.network.fetchUntrusted,
+          trimmed,
+          requestSignal(request, this.activation),
+        );
         return dataUrl.slice(dataUrl.indexOf(',') + 1);
       } catch (err) {
         // 中止不是图片取不到：这次调用随之停下
@@ -728,18 +624,11 @@ class OllamaClient {
   /**
    * 解析一条消息里的全部图片，返回成功的那些。
    *
-   * `requireImages` 为真时一张都拿不到就抛：视觉识别这类调用里图片就是全部内容，
-   * 省掉它降级成纯文本，模型只看得到 prompt 里的占位文字，会照着编出一段描述，
-   * 而调用方拿到非空内容便记成识别成功——失败被伪装成幻觉，比报错难查得多。
-   * 为假时（同时带图）保持宽松，warn 后按剩余的继续，不打断这一轮。
    */
   private async resolveImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const resolved = await Promise.all(images.map(img => this.resolveImage(img, request)));
     const valid = resolved.filter((r): r is string => r !== null);
     if (valid.length === images.length) return valid;
-    if (valid.length === 0 && request.requireImages === true) {
-      throw new TextError(t('imagesUnavailable', { count: images.length }));
-    }
     this.logger.warn(`图片获取失败 ${images.length - valid.length}/${images.length} 张，按剩余的继续`);
     return valid;
   }
@@ -771,6 +660,7 @@ class OllamaClient {
     // 传递工具调用（assistant 消息中的）
     if (msg.toolCalls && msg.toolCalls.length > 0) {
       ollamaMsg.tool_calls = msg.toolCalls.map(tc => ({
+        id: tc.id,
         function: {
           name: tc.function.name,
           arguments: safeParseJSON(tc.function.arguments),
@@ -778,6 +668,10 @@ class OllamaClient {
       }));
     }
 
+    if (msg.role === 'tool') {
+      ollamaMsg.tool_name = msg.name;
+      ollamaMsg.tool_call_id = msg.toolCallId;
+    }
     return ollamaMsg;
   }
 
@@ -795,7 +689,7 @@ class OllamaClient {
   /**
    * 调用 Ollama 的 OpenAI 兼容 /v1/chat/completions 端点。当 messages 包含
    * audios 字段时，/api/chat 原生路径不支持，必须走这里。
-   * 文本与工具调用等其它能力仍由 chat() 走原生路径。
+   * 音频请求中的工具定义、调用和结果也由这个端点传递。
    */
   async chatOpenAIWithAudio(
     model: string,
@@ -803,6 +697,9 @@ class OllamaClient {
     level: string | undefined,
   ): Promise<ChatResponse> {
     // 将 Aalis Message 转为 OpenAI multimodal content blocks
+    let audioCount = 0,
+      totalAudioBytes = 0;
+    let hasImage = false;
     const oaiMessages = await Promise.all(
       prepareLLMMessages(request.messages).map(async m => {
         const role = toLLMRole(m.role);
@@ -811,12 +708,15 @@ class OllamaClient {
         // 必须在 text 之前。
         if (m.images && m.images.length > 0 && m.role === 'user') {
           for (const b64 of await this.resolveImages(m.images, request)) {
+            hasImage = true;
             blocks.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } });
           }
         }
         if (m.audios && m.audios.length > 0 && m.role === 'user') {
           for (const a of m.audios) {
             const { data, format } = decodeAudioForOpenAI(a);
+            audioCount++;
+            totalAudioBytes += Math.floor((data.length * 3) / 4);
             blocks.push({ type: 'input_audio', input_audio: { data, format } });
           }
         }
@@ -824,14 +724,16 @@ class OllamaClient {
           blocks.push({ type: 'text', text: m.content });
         }
         // 纯文本 → string；有多模态 → array
-        const content = blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks;
-        return { role, content };
+        const content =
+          blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks.length ? blocks : null;
+        return { role, content, tool_calls: m.toolCalls?.map(copyToolCall), tool_call_id: m.toolCallId, name: m.name };
       }),
     );
 
     const body: Record<string, unknown> = {
       model,
       messages: oaiMessages,
+      tools: request.tools?.map(tool => this.toOllamaTool(tool)),
       stream: false,
       max_tokens: request.maxTokens ?? this.maxTokens,
       temperature: request.temperature ?? this.temperature,
@@ -844,20 +746,7 @@ class OllamaClient {
 
     this.logger.debug(`请求 Ollama (OpenAI compat, audio): ${model}, ${oaiMessages.length} 条消息`);
 
-    // 统计本次发送的音频载荷大小，便于诊断模型是否真的收到了音频
-    let totalAudioBytes = 0;
-    let audioCount = 0;
-    for (const m of oaiMessages) {
-      if (Array.isArray(m.content)) {
-        for (const block of m.content) {
-          const b = block as { type?: string; input_audio?: { data?: string; format?: string } };
-          if (b.type === 'input_audio' && b.input_audio?.data) {
-            audioCount++;
-            totalAudioBytes += Math.floor((b.input_audio.data.length * 3) / 4);
-          }
-        }
-      }
-    }
+    if (request.requireImages && !hasImage) throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
     if (audioCount > 0) {
       this.logger.info(`[ollama-audio] 发送 ${audioCount} 段音频，合计 ${(totalAudioBytes / 1024).toFixed(1)}KB`);
     }
@@ -870,9 +759,9 @@ class OllamaClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
+        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
       });
-      respText = await resp.text();
+      respText = await responseText(resp, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, httpT0);
     }
@@ -882,27 +771,35 @@ class OllamaClient {
       throw new Failure(httpErrorMessage('Ollama', resp.status, respText, sent));
     }
     const data = this.parseJsonBody(resp.status, respText) as {
+      error?: unknown;
       choices?: Array<{
-        message?: { content?: string; reasoning_content?: string | null; reasoning?: string | null };
+        message?: {
+          tool_calls?: ToolCall[];
+          content?: string;
+          reasoning_content?: string | null;
+          reasoning?: string | null;
+        };
         finish_reason?: string;
       }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
-    const message = data.choices?.[0]?.message;
-    const rawContent = message?.content ?? '';
-    const finishReason = data.choices?.[0]?.finish_reason;
+    if (data?.error) throw this.streamError(respText);
+    const choice = data.choices?.[0];
+    const message = choice?.message;
+    if (!message) throw incompleteStream();
+    const rawContent = message.content ?? '';
+    const finishReason = choice.finish_reason;
     // 与 /api/chat 同一条规则：思考字段与正文开头 <think> 标签里的都算思考
     const { reasoning, content } = splitReasoning({
       content: rawContent,
-      reasoning: message?.reasoning_content ?? message?.reasoning,
+      reasoning: message.reasoning_content ?? message.reasoning,
     });
     const text = content.trim();
     if (audioCount > 0) {
       this.logger.info(
         `[ollama-audio] ${model} HTTP ${Date.now() - httpT0}ms, finish=${finishReason ?? '?'}, ` +
           `raw=${rawContent.length}字 trim=${text.length}字, ` +
-          `tokens prompt=${data.usage?.prompt_tokens ?? '?'} completion=${data.usage?.completion_tokens ?? '?'}` +
-          (rawContent.length > 0 ? `, 原文="${rawContent.replace(/\n/g, ' ')}"` : ' [模型返回空字符串]'),
+          `tokens prompt=${data.usage?.prompt_tokens ?? '?'} completion=${data.usage?.completion_tokens ?? '?'}`,
       );
     }
     const result: ChatResponse = {
@@ -910,13 +807,11 @@ class OllamaClient {
       reasoningContent: reasoning || undefined,
       finishReason: finishReasonOf(finishReason),
     };
-    if (data.usage) {
-      result.usage = {
-        promptTokens: data.usage.prompt_tokens ?? 0,
-        completionTokens: data.usage.completion_tokens ?? 0,
-        totalTokens: data.usage.total_tokens ?? 0,
-      };
-    }
+    result.toolCalls = message.tool_calls?.map(copyToolCall);
+    result.usage = tokenUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens);
+    const total = data.usage?.total_tokens;
+    if (result.usage && typeof total === 'number' && Number.isFinite(total) && total >= result.usage.totalTokens)
+      result.usage.totalTokens = total;
     return result;
   }
 }
@@ -993,34 +888,13 @@ function mapOllamaCapabilities(caps: string[]): LLMCapability[] {
  *   3. 探测不到时 provider 默认(providerCapabilities) + Chat——不按模型名猜
  */
 function resolveCapabilities(
-  userOverride?: unknown,
-  providerCaps?: LLMCapability[],
-  detected?: string[] | null,
-): LLMCapability[] {
-  // 1. 用户逐模型覆盖(沿用原语义:与 provider 默认取并集)
-  if (Array.isArray(userOverride) && userOverride.length > 0) {
-    const out = new Set<LLMCapability>(userOverride as LLMCapability[]);
-    for (const c of providerCaps ?? []) out.add(c);
-    return [...out];
-  }
-  // 2. /api/show 真实能力(权威)
-  if (detected && detected.length > 0) {
-    const mapped = mapOllamaCapabilities(detected);
-    // 探测成功但映射不出对话能力(embedding/insert 专用模型):不回退兜底,
-    // 返回空能力让调用方跳过注册——否则 ['embedding'] 会被兜底成 [Chat],
-    // 污染 /model 与 WebUI 模型列表,甚至被无 ref 解析选中
-    return mapped.includes(Chat) ? mapped : [];
-  }
-  // 3. 探测不到:provider 默认 + Chat
-  return [...new Set([...(providerCaps ?? []), Chat])];
-}
-
-/** 解析适配器级别默认能力（逗号/空格/换行分隔） */
-function parseProviderCapabilities(raw: string): LLMCapability[] {
-  return raw
-    .split(/[,\s\n]/)
-    .map(s => s.trim())
-    .filter(Boolean) as LLMCapability[];
+  userOverride: LLMCapability[] | undefined,
+  providerCaps: LLMCapability[],
+  detected: LLMCapability[] | undefined,
+) {
+  if (userOverride) return [...new Set([...userOverride, ...providerCaps])];
+  if (detected) return detected.includes(Chat) ? detected : [];
+  return [...new Set([...providerCaps, Chat])];
 }
 
 // ===== 插件入口 =====
@@ -1031,31 +905,6 @@ function parseCustomModels(raw: string): string[] {
     .split(/[,\n]/)
     .map(s => s.trim())
     .filter(Boolean);
-}
-
-/**
- * 解析能力覆盖 textarea：每行 `<modelId>: cap1,cap2,...`
- *
- * 按**最后一个**冒号切分：Ollama 模型 id 自带 tag（`qwen3:8b`、`bge-m3:latest`），
- * 按首个冒号切会把 id 截成 `qwen3`、能力段变成 `8b: chat`，整行报废。
- * 能力名本身不含冒号，故末位冒号即分隔符。
- */
-function parseModelCapabilities(raw: string): Map<string, LLMCapability[]> {
-  const out = new Map<string, LLMCapability[]>();
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const colonIdx = trimmed.lastIndexOf(':');
-    if (colonIdx < 0) continue;
-    const modelId = trimmed.slice(0, colonIdx).trim();
-    const caps = trimmed
-      .slice(colonIdx + 1)
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) as LLMCapability[];
-    if (modelId && caps.length > 0) out.set(modelId, caps);
-  }
-  return out;
 }
 
 // ===== Per-model handle：每个 model 独立的 LLMModel entry =====
@@ -1129,26 +978,24 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
-  // 已注册 model entry 的句柄表：modelId → 该 entry 的退订
-  const registered = new Map<string, () => void>();
+  // 并发刷新可能摘掉这轮沿用的模型，保留探测结果供同一批发现重新登记。
+  const registered = new Map<string, { dispose: () => void; detected: string[] | null }>();
 
   // 同 provider 下所有 OllamaModelHandle 共享同一份 refresh。关闭模型发现时不提供：没有可重新发现的列表
   const refresh = cfg.discoverModels ? refreshModels : undefined;
 
   /** 登记一个 model entry；已登记（如并发的另一次刷新先登记了）或被跳过时返回 false */
-  function registerOne(modelId: string, detected?: string[] | null): boolean {
+  function registerOne(modelId: string, detected: string[] | null): boolean {
     if (registered.has(modelId)) return false;
-    const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, detected);
+    const mapped = detected?.length ? mapOllamaCapabilities(detected) : undefined;
+    const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, mapped);
     if (capabilities.length === 0) {
       logger.use.debug(`跳过 model entry "${modelId}": /api/show 未报告对话能力(embedding 等非对话模型)`);
       return false;
     }
     // 端点报告了能力、里面没有工具，解析出的能力里也没有 tool_calling：真的端点对带工具定义的请求回 400，发给它的请求不带。
     // 端点没报告能力（老版本的端点不报）的照旧带
-    const toolless =
-      !!detected?.length &&
-      !mapOllamaCapabilities(detected).includes(ToolCalling) &&
-      !capabilities.includes(ToolCalling);
+    const toolless = mapped !== undefined && !mapped.includes(ToolCalling) && !capabilities.includes(ToolCalling);
     if (toolless) {
       logger.use.info(
         `模型 "${modelId}" 的端点报告它不会用工具，发给它的请求不带工具定义；要强制带上，在单模型能力覆盖里写 tool_calling`,
@@ -1169,7 +1016,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
-    registered.set(modelId, dispose);
+    registered.set(modelId, { dispose, detected });
     return true;
   }
 
@@ -1177,7 +1024,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     const d = registered.get(modelId);
     if (!d) return;
     try {
-      d();
+      d.dispose();
     } catch (err) {
       logger.use.warn(`卸载 model entry "${modelId}" 失败: ${err}`);
     }
@@ -1200,7 +1047,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   // 发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
   let discoveryError: string | TextRef | undefined;
   const remoteIds = cfg.discoverModels
-    ? await client.fetchRemoteModelIds(lifecycle.use.signal).catch((err: unknown) => {
+    ? await client.fetchRemoteModelIds().catch((err: unknown) => {
         discoveryError = textOf(err);
         return [];
       })
@@ -1218,7 +1065,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   }
   if (discoveryError) logger.use.warn(`启动时只注册 customModels 里的模型；${toSource(discoveryError)}`);
   // 并行查每个模型的真实能力(顺序保留→注册顺序稳定→优先级稳定);失败者只给 chat 加适配器默认能力。
-  const detectedCaps = await Promise.all(initialIds.map(id => client.fetchModelCapabilities(id, lifecycle.use.signal)));
+  const detectedCaps = await Promise.all(initialIds.map(id => client.fetchModelCapabilities(id)));
   lifecycle.use.signal.throwIfAborted();
   for (let i = 0; i < initialIds.length; i++) registerOne(initialIds[i], detectedCaps[i]);
   // 模型都被当作非对话模型跳过（如只装了嵌入模型）时同样抛配置错误。只有 /api/show 答复过才会跳过，所以是已连接
@@ -1239,18 +1086,21 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
    * 条目全部注销
    */
   async function refreshModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
-    const next = withCustomModels(await client.fetchRemoteModelIds(lifecycle.use.signal));
+    const next = withCustomModels(await client.fetchRemoteModelIds());
     lifecycle.use.signal.throwIfAborted();
     const nextSet = new Set(next);
     const added: string[] = [];
     const removed: string[] = [];
     // 新模型的能力并行探测（与初次注册一致），再按发现顺序登记
-    const fresh = next.filter(id => !registered.has(id));
-    const detectedCaps = await Promise.all(fresh.map(id => client.fetchModelCapabilities(id, lifecycle.use.signal)));
+    const detectedCaps = await Promise.all(
+      next.map(id => {
+        const entry = registered.get(id);
+        return entry ? entry.detected : client.fetchModelCapabilities(id);
+      }),
+    );
     lifecycle.use.signal.throwIfAborted();
-    for (let i = 0; i < fresh.length; i++) {
-      // 非对话模型被跳过、等能力探测期间并发的刷新已登记，都不算本次新增
-      if (registerOne(fresh[i], detectedCaps[i])) added.push(fresh[i]);
+    for (let i = 0; i < next.length; i++) {
+      if (registerOne(next[i], detectedCaps[i])) added.push(next[i]);
     }
     for (const id of [...registered.keys()]) {
       if (!nextSet.has(id)) {

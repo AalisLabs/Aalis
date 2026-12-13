@@ -67,7 +67,7 @@ const upserted = (filter: Filter, update: Update) => ({
  * limit(0) 表示不限条数、limit 不是整数时报错，skip 不是非负整数时报错。排序键全部平票时按 _id 与第一个排序键反向排——这是
  * 对抗方向：查询漏了 _id 次键时，同毫秒的几条就会倒着出来。_id 是写入的序号。
  *
- * 认不了的写法：投影（project）不做，交回整个文档；不建索引、不查唯一约束；批量写只认 updateOne（可带 upsert）与 deleteOne；
+ * 认不了的写法：投影（project）只支持列出要取的顶层字段；不建索引、不查唯一约束；批量写只认 updateOne（可带 upsert）与 deleteOne；
  * 不模拟写入出错（文档过大、连接断开），insertMany、bulkWrite 有序与无序的分别看不出。这些在真库上的表现由真库核对
  */
 export function fakeCollection() {
@@ -113,6 +113,7 @@ export function fakeCollection() {
     },
     find: (filter: Filter) => {
       let sort: Record<string, 1 | -1> | undefined;
+      let projection: string[] | undefined;
       let skip = 0;
       let limit = 0;
       const cursor = {
@@ -130,7 +131,10 @@ export function fakeCollection() {
           limit = n;
           return cursor;
         },
-        project: () => cursor,
+        project: (fields: Record<string, number>) => {
+          projection = Object.keys(fields).filter(key => fields[key] === 1);
+          return cursor;
+        },
         toArray: async () => {
           let rows = docs.filter(d => matches(d, filter));
           if (sort) {
@@ -145,7 +149,7 @@ export function fakeCollection() {
           }
           rows = rows.slice(skip);
           if (limit !== 0) rows = rows.slice(0, limit);
-          return rows.map(stored);
+          return rows.map(row => stored(projection ? Object.fromEntries(projection.map(key => [key, row[key]])) : row));
         },
       };
       return cursor;

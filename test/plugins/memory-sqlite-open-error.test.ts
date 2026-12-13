@@ -1,13 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { recordingLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 开库失败。取不到 process.getBuiltinModule 或 node:sqlite，或 node:sqlite 缺本插件要用的接口（22.16 之前、23.x）时，
@@ -39,20 +39,6 @@ function fakeStorage(path: string, resolveError?: Error): StorageService {
       return path;
     },
   } as unknown as StorageService;
-}
-
-function recordingLogger(): Logger & { errors: unknown[][] } {
-  const errors: unknown[][] = [];
-  const noop = () => {};
-  const logger = {
-    errors,
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: (...args: unknown[]) => void errors.push(args),
-    child: () => logger,
-  };
-  return logger as unknown as Logger & { errors: unknown[][] };
 }
 
 async function activate(path = join(dir, 'aalis.db'), resolveError?: Error, config: Record<string, unknown> = {}) {

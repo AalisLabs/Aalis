@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HookContextMap } from '../../packages/api-hooks/src/index.js';
 import { LLMCapabilities, type LLMModel } from '../../packages/api-llm/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
@@ -12,6 +12,7 @@ import { endTurn, setupSummary } from '../fixtures/memory-summary.js';
 
 const apps: App[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
 });
 
@@ -28,6 +29,21 @@ async function world() {
   return { clear, has };
 }
 
+it('清理没有在途任务的会话不会留下会话编号', async () => {
+  const env = await setupSummary();
+  apps.push(env.app);
+  const spy = vi.spyOn(Map.prototype, 'set');
+  for (let i = 0; i < 12; i++)
+    await env.host.hooks.use.run('memory:clear', {
+      scope: 'session',
+      sessionId: `idle-${i}`,
+      types: ['summary'],
+      results: [],
+    });
+  const maps = new Set(spy.mock.contexts);
+  spy.mockRestore();
+  for (const map of maps) if (map instanceof Map) expect(map.has('idle-0')).toBe(false);
+});
 describe('plugin-memory-summary: 摘要随 context 清理', () => {
   it('会话级：context、summary 与不带类型都删本会话的摘要，其它会话不动', async () => {
     for (const types of [['context'], ['summary'], undefined]) {

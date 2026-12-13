@@ -19,6 +19,7 @@ export default defineLocale<Source>()({
   compressionLabel: 'Session compaction',
   noChatModel: 'No chat model is available',
   modelFailed: 'The summary model call failed: {error}',
+  filtered: 'The summary was filtered and cannot be used',
   outputTruncated: 'The summary model stopped at its output limit; the output is incomplete',
   emptySummary: 'The summary model returned empty content',
   windowTooSmall:
