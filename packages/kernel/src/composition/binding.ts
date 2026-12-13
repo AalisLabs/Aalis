@@ -233,10 +233,6 @@ function createTarget<P, B>(
     }
   };
 
-  const pumpAll = (): void => {
-    for (const follower of [...followers]) pump(follower);
-  };
-
   const follow = (attach: Follower['attach'], overlap: boolean): (() => void) => {
     if (scope.resources.refuses(`${name} 的跟随`)) return () => {};
     const follower: Follower = { attach, overlap, busy: false };
@@ -247,11 +243,11 @@ function createTarget<P, B>(
     // 逐个现看：前一个跟随者的清理里把本激活定下要关的，排在它后面的不再动
     if (!unwatch) {
       const off = scope.watchServices(() => {
-        for (const follower of [...followers]) if (!scope.resources.disposed) pump(follower);
+        for (const follower of followers) if (!scope.resources.disposed) pump(follower);
       }, name);
       unwatch = scope.resources.trackWithdrawal(() => {
         off();
-        pumpAll();
+        for (const follower of followers) pump(follower);
       }, `watch:${name}`);
     }
     pump(follower);
