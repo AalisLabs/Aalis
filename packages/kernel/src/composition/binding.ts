@@ -164,6 +164,8 @@ function createTarget<P, B>(
     if (!entry) throw new ServiceUnavailableError(scope, name, required, at);
     return entry.instance as P;
   };
+  /** 这一条还收不收登记：`use` 的目标看它是否还在名下（落选了、没撤回的照样在），钉住的目标看它是否已失效 */
+  const live = (entry: ServiceEntry): boolean => (at === undefined ? ranked().includes(entry) : current() === entry);
 
   // 一个目标一条提供者订阅；每个跟随者自己一台小状态机
   interface Follower {
@@ -185,47 +187,49 @@ function createTarget<P, B>(
   const desired = (follower: Follower): ServiceEntry | undefined =>
     !followers.has(follower) || retired || scope.resources.disposed ? undefined : current();
 
-  /** 让一个跟随者向「当前应挂的那一条」收敛；任何状态变化后都调它 */
+  /**
+   * 让一个跟随者向「当前应挂的那一条」收敛；任何状态变化后都调它。一圈做一步（清掉挂着的，或挂上应挂的），每圈现看应挂
+   * 的是谁：清理与挂载的回调可以同步改偏好、退订或把本激活定下要关，下一圈按改过之后的走，刚拿到的清理器不会丢。
+   * 写成循环、不调自己：回调里连着换多少次人，内核自己的调用栈都不涨
+   */
   const pump = (follower: Follower): void => {
-    if (follower.busy) return;
-    let next = desired(follower);
-    if (follower.attached !== undefined && follower.attached !== next) {
-      const cleanup = follower.cleanup;
-      const releaseEdge = follower.releaseEdge;
-      follower.attached = undefined;
-      follower.cleanup = undefined;
-      follower.releaseEdge = undefined;
-      // 旧清理同步段内的重入 pump 让步：它可能同步改选择，新的一家须等本次收敛决定
-      follower.busy = true;
-      const settled = cleanup && withdraw(cleanup, name);
-      follower.busy = false;
-      // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
-      releaseEdge!(settled);
-      if (settled && !follower.overlap) {
+    for (;;) {
+      if (follower.busy) return;
+      const next = desired(follower);
+      if (follower.attached === next) return;
+      if (follower.attached !== undefined) {
+        const cleanup = follower.cleanup;
+        const releaseEdge = follower.releaseEdge;
+        follower.attached = undefined;
+        follower.cleanup = undefined;
+        follower.releaseEdge = undefined;
+        // 旧清理同步段内的重入 pump 让步：它可能同步改选择，新的一家须等本次收敛决定
         follower.busy = true;
-        settled.then(() => {
-          follower.busy = false;
-          pump(follower);
-        });
-        return;
-      }
-    }
-    // 旧清理可以同步改偏好、退订或关闭；不能拿回调之前的选择继续挂载。
-    next = desired(follower);
-    if (follower.attached === undefined && next !== undefined) {
-      follower.attached = next;
-      follower.releaseEdge = scope.retainBinding(next.owner, () => pump(follower));
-      follower.busy = true;
-      try {
-        follower.cleanup = follower.attach(next);
-      } catch (err) {
-        scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
-      } finally {
+        const settled = cleanup && withdraw(cleanup, name);
         follower.busy = false;
+        // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
+        releaseEdge!(settled);
+        if (settled && !follower.overlap) {
+          follower.busy = true;
+          settled.then(() => {
+            follower.busy = false;
+            pump(follower);
+          });
+        }
+      } else {
+        // 没挂着、又与应挂的不同：应挂的一定有
+        const entry = next!;
+        follower.attached = entry;
+        follower.releaseEdge = scope.retainBinding(entry.owner, () => pump(follower));
+        follower.busy = true;
+        try {
+          follower.cleanup = follower.attach(entry);
+        } catch (err) {
+          scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
+        } finally {
+          follower.busy = false;
+        }
       }
-      // 回调里取消了自己、本激活被定下要关、或挂载途中又换了人（前两种 desired 交回 undefined）：刚拿到的清理器不能丢，
-      // 立刻按新目标收敛
-      if (follower.attached !== desired(follower)) pump(follower);
     }
   };
 
@@ -273,46 +277,47 @@ function createTarget<P, B>(
         off?: () => unknown;
       }
       const entries = new Map<string, Entry>();
-      let provider: P | undefined;
+      /** 这张表此刻挂在哪一条登记上；没挂着（没有提供者、换人换到一半）为空 */
+      let on: ServiceEntry | undefined;
+      /** 摘下一项在提供者上的登记并撤回，交回撤回的落定（同步撤完、本来就没登记上的不交回） */
+      const drop = (entry: Entry, key: string): Promise<void> | undefined => {
+        const off = entry.off;
+        entry.off = undefined;
+        return off && withdraw(off, `${name} "${key}"`);
+      };
 
-      // 进门时 target 就是 provider：add 传的是 provider 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它
-      const attachOne = (target: P, entry: Entry, key: string): void => {
+      // 进门时 at 就是 on：add 传的是 on 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它
+      const attachOne = (at: ServiceEntry, entry: Entry, key: string): void => {
         if (entries.get(key) !== entry || entry.off !== undefined || scope.resources.disposed) return;
-        const off = options.register(target, entry.item);
+        const off = options.register(at.instance as P, entry.item);
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
-        // 失效登记就地撤回；不得覆盖重入调用已接住的句柄。是不是还是这一家用 Object.is 比：实现可以是 NaN
-        if (entries.get(key) === entry && Object.is(provider, target) && !scope.resources.disposed && !entry.off) {
-          entry.off = off;
-        } else {
-          withdraw(off, `${name} "${key}"`);
-        }
+        // 失效登记就地撤回；不得覆盖重入调用已接住的句柄
+        if (entries.get(key) === entry && on === at && !scope.resources.disposed && !entry.off) entry.off = off;
+        else withdraw(off, `${name} "${key}"`);
       };
 
       // 归属表创建即跟随：同一个资源口上多张归属表的重挂次序 = 创建次序（如分组先于工具），不取决于谁先被登记。
       // 归属表换人时立即重挂（旧条目的撤回在后台落定、关闭会等）——走内部的 overlap 路径
       follow(entry => {
-        const target = entry.instance as P;
-        provider = target;
+        on = entry;
         // 按键再取当前 Entry：register 回调里重入 add 会换掉 map 里的对象，
         // 快照里的旧 Entry 再挂一次就是不在归属表里的孤儿。新 Entry 已就地登记则 attachOne 跳过。
         for (const key of [...entries.keys()]) {
           const item = entries.get(key);
           if (!item) continue;
           try {
-            attachOne(target, item, key);
+            attachOne(entry, item, key);
           } catch (err) {
             // 单条失败不拖垮同批：当前条目留在归属表里，下次提供者变更时重试
             scope.resources.reporter.warn(`${name} 登记 "${key}" 失败（保留待重试）:`, err);
           }
         }
         return () => {
-          provider = undefined;
-          const pending: PromiseLike<unknown>[] = [];
+          on = undefined;
+          const pending: Promise<void>[] = [];
           for (const [key, item] of entries) {
-            const off = item.off;
-            item.off = undefined;
-            const result = off ? withdraw(off, `${name} "${key}"`) : undefined;
-            if (result) pending.push(result);
+            const settled = drop(item, key);
+            if (settled) pending.push(settled);
           }
           // 返回聚合 Promise 只为让跟随边留到整批撤回落定；拒绝已各自接住
           return pending.length === 0 ? undefined : Promise.all(pending);
@@ -329,24 +334,21 @@ function createTarget<P, B>(
           // 先后补登记，与在场时新提供者上的次序相同
           entries.delete(key);
           entries.set(key, entry);
-          if (previous?.off) {
-            const off = previous.off;
-            previous.off = undefined;
-            withdraw(off, `${name} "${key}"`);
-          }
-          const remove = (): void => {
+          if (previous) drop(previous, key);
+          const remove = (): Promise<void> | undefined => {
             if (entries.get(key) !== entry) return;
             entries.delete(key);
-            const off = entry.off;
-            entry.off = undefined;
-            if (off) withdraw(off, `${name} "${key}"`);
+            return drop(entry, key);
           };
-          // 提供者在场即登记；register 抛错原样抛给调用方，归属表里不留半条——同键替换失败时
+          // 这张表正挂在选中的那一条上就当场登记；register 抛错原样抛给调用方，归属表里不留半条——同键替换失败时
           // 旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。register 里换了人再抛错的，
-          // 这一条已补登到新提供者上，调用方拿不到退订，照退订撤掉
-          if (provider !== undefined) {
+          // 这一条已补登到新提供者上，调用方拿不到退订，照退订撤掉。
+          // 挂着的那一条已经撤回、这张表还没跟过去的（一次服务变更送到一半时登记的），与没有提供者时一样先记在表里：
+          // 表跟过去时同别的项一起登记到新的那一家，不落到已撤回的那一家上。挂着的那一条只是落选、还在场的照常当场登记：
+          // 表随后整张换过去；选择在那之前又换回来的，这一项已经在它上面
+          if (on && live(on)) {
             try {
-              attachOne(provider, entry, key);
+              attachOne(on, entry, key);
             } catch (err) {
               remove();
               throw err;

@@ -200,3 +200,25 @@ describe('开始关的那一刻撤回对外登记途中，撤回的回调里又�
     expect(log).toEqual(['attach A live 1,2', 'cleanup A live ', 'attach B live ']);
   });
 });
+
+describe('跟随的挂载回调里连着改偏好', () => {
+  it('两万次：每一次都挂上、清掉，内核自己的调用栈不随次数涨（规则 11）', () => {
+    const problems: unknown[] = [];
+    const app = new Kernel({
+      report(level, _scope, _message, ...args) {
+        if (level === 'warn' || level === 'error') problems.push(String(args[0]));
+      },
+    });
+    apps.push(app);
+    const root = app.bind({ provide, x: optional(X), services });
+    for (const id of ['a', 'b']) root.provide.use(X, { id }, { entryId: id });
+    const times = 20_000;
+    let attaches = 0;
+    let cleanups = 0;
+    root.x.follow(handle => {
+      if (++attaches < times) root.services.use.prefer(X, handle.id === 'a' ? 'b' : 'a');
+      return () => void cleanups++;
+    });
+    expect({ attaches, cleanups, problems }).toEqual({ attaches: times, cleanups: times - 1, problems: [] });
+  });
+});

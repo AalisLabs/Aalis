@@ -225,3 +225,42 @@ describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
     await app.stop();
   });
 });
+
+describe('onDispose 交回的值，then 只读一次', () => {
+  it('交回 Promise 的子类、它的 then 第二次读就抛错：照头一次读到的等，落定之后才轮到下一项（规则 3、12）', async () => {
+    const warnings: string[] = [];
+    const app = new Kernel({
+      report(level, _scope, message) {
+        if (level === 'warn') warnings.push(message);
+      },
+    });
+    class Job extends Promise<void> {}
+    const gate = deferred();
+    const job = new Job(resolve => void gate.promise.then(resolve));
+    let reads = 0;
+    Object.defineProperty(job, 'then', {
+      get() {
+        if (++reads > 1) throw new Error('then 被读了第二次');
+        return Promise.prototype.then;
+      },
+    });
+    const order: string[] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => void order.push('下一项'));
+          lifecycle.use.onDispose(() => job);
+        },
+      }),
+    );
+    const closing = app.plugins.disable('p');
+    await macrotask();
+    order.push('放行');
+    gate.resolve();
+    await closing;
+    expect({ reads, order, warnings }).toEqual({ reads: 1, order: ['放行', '下一项'], warnings: [] });
+    await app.stop();
+  });
+});

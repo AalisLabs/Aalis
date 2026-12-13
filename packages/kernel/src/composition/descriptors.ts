@@ -59,8 +59,11 @@ export interface ServiceSelection<B> {
 
 /** 注册型能力的归属表：同键替换、目标换人整体重挂、从被定下要关起拒收新登记、异步撤回被关闭等待。 */
 export interface Registrar<Item> {
-  /** 登记一条；返回退订（按条目身份，旧退订对已被替换的登记无动作） */
-  add(item: Item): () => void;
+  /**
+   * 登记一条；返回退订（按条目身份，旧退订对已被替换的登记无动作）。这一项的撤回是异步的，退订交回它的落定（不拒绝，
+   * 拒绝已记下）：把退订原样当作 `follow` 的清理交回，提供者关闭时就等到这一项撤完
+   */
+  add(item: Item): () => void | Promise<void>;
 }
 
 /**

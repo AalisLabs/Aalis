@@ -71,7 +71,9 @@ export class Activation {
    * 本激活的服务已下线，就地驱动仍挂在上面的别的激活的跟随者交接，返回交接落定。逐个驱动、一并等，慢跟随者不阻塞别人。
    * 已被定下要关的跟随者照样驱动：它此刻应挂的是「没有」，驱动只清掉挂在本激活上的这一条，不会挂到别家。
    * 它自己什么时候开始关与本激活无关（可选依赖、互相等的几个），等它来收就晚了。
-   * 本激活跟随自己服务的那一条不在这里驱动：它是本激活自己的跟随，与别的跟随一样在撤回链里清理（初始化落定、交接落定之后）。
+   * 本激活挂在自己服务上的边（跟随自己的服务、在自己的服务上经 registrar 登记）不在这里驱动，也不在这里等：它们是本激活
+   * 自己的跟随与登记，跟随在撤回链里清理（初始化落定、交接落定之后），登记在切断时撤回，异步的部分都记在本激活进行中的
+   * 工作里、撤回段结束前等。在这里等的话，它的落定要靠撤回链里的清理才来的，就与自己互等。
    *
    * 全部驱动完再收在落定的边，落定之后再来一遍，到没有在落定的边为止：follow 交出的句柄钉在本激活的条目上，经它挂的
    * 登记要到那次跟随的清理落定才撤，这时才带上落定；先驱动哪一条不影响收到哪些。没有在落定的边时与只走一遍相同。
@@ -81,7 +83,7 @@ export class Activation {
   handover(): Promise<unknown> | undefined {
     for (const edge of this.#inbound) if (!edge.settling && edge.follower !== this) edge.pump();
     const pending: Promise<void>[] = [];
-    for (const edge of this.#inbound) if (edge.settling) pending.push(edge.settling);
+    for (const edge of this.#inbound) if (edge.settling && edge.follower !== this) pending.push(edge.settling);
     return pending.length === 0 ? undefined : Promise.all(pending).then(() => this.handover());
   }
 

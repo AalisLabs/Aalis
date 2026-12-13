@@ -14,8 +14,8 @@ interface Entry {
 
 /**
  * 外来代码交回的值要不要等：内核内部判断回调返回值要不要等、要不要接住拒绝的唯一写法，不从包根导出。读一次 then，是函数
- * 就交回一个只认这一次读到的 then 的 thenable（调用时以原值为 this），不是的交回 undefined。交回值的类型没有约束的地方
- * （跟随的清理、registrar 的撤回）把交回的这个交给 {@link adopt}：原值上的 then 只被读这一次，之后再读到别的也照这一次的等。
+ * 就交回一个只认这一次读到的 then 的 thenable（调用时以原值为 this），不是的交回 undefined。之后等的、接后续的都是交回的
+ * 这一个，不是原值：原值上的 then 只被读这一次，之后再读到别的、再读就抛错的，也照这一次的等。
  * 不抛：读 then 就抛错的怪值不是可用的 thenable，按普通返回值处理，免得判定本身抛在调用方没准备接的地方。
  * @internal
  */
@@ -91,9 +91,8 @@ export class DisposableChain {
     this.#items = [];
     for (let i = items.length - 1; i >= 0; i--) {
       try {
-        // 清理链里是 onDispose 的回调与内核自己的撤回，照声明交回的是原生 Promise：它的 then 只在判定时读这一次，await 不再读
-        const ret = items[i].fn();
-        if (thenableOf(ret)) await ret;
+        const pending = thenableOf(items[i].fn());
+        if (pending) await pending;
       } catch (err) {
         // 点名是哪一项：有 label 用 label，否则用链内序号
         this.#reporter.warn(`清理 [${items[i].label || `#${i}`}] 抛错（已忽略）:`, err);
