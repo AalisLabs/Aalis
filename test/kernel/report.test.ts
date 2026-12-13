@@ -241,13 +241,13 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
 });
 
 describe('Reporter：内核内部带着出处往出口报的那一面', () => {
-  it('四个级别各自原样交出级别、出处、内容与附带的值，不把出口的返回值交回', () => {
+  it('三个级别各自原样交出级别、出处、内容与附带的值，不把出口的返回值交回', () => {
     const lines: Line[] = [];
     // 出口返回一个数：内核的各处把报告写成箭头函数的返回值、交回要等的地方，这个值不能漏出去
     const reporter = new Reporter((...line) => lines.push(line), 'seat');
     const extra = new Error('x');
-    const levels = ['debug', 'info', 'warn', 'error'] as const;
-    expect(levels.map(level => reporter[level]('m', extra, 1))).toEqual([undefined, undefined, undefined, undefined]);
+    const levels = ['debug', 'info', 'warn'] as const;
+    expect(levels.map(level => reporter[level]('m', extra, 1))).toEqual([undefined, undefined, undefined]);
     expect(lines).toEqual(levels.map(level => [level, 'seat', 'm', extra, 1]));
   });
 });

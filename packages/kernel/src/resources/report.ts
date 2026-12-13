@@ -17,7 +17,7 @@ export type Report = (level: ReportLevel, scope: string, message: string, ...arg
 
 /**
  * 绑在一个 scope 上往外报的那一面：每次激活（含宿主根）的资源记录各有一个，scope 是这次激活的登记位次，当场交给出口。
- * 四个方法都不交回出口的返回值：报告常被写成箭头函数的返回值、交回要等的地方。
+ * 三个方法都不交回出口的返回值：报告常被写成箭头函数的返回值、交回要等的地方。
  * @internal
  */
 export class Reporter {
@@ -39,10 +39,6 @@ export class Reporter {
 
   warn(message: string, ...args: unknown[]): void {
     this.#report('warn', this.#scope, message, ...args);
-  }
-
-  error(message: string, ...args: unknown[]): void {
-    this.#report('error', this.#scope, message, ...args);
   }
 }
 

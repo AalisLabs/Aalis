@@ -96,7 +96,8 @@ export class ServiceContainer {
       throw new Error(`provide 的 priority 必须是有限数字（收到 ${String(options.priority)}）`);
     }
     let list = this.#entries.get(name);
-    if (list?.length && (options.exclusive || list.some(entry => entry.exclusive))) {
+    // 独占的条目在场时名下只有它一条，看头一条就够
+    if (list?.length && (options.exclusive || list[0].exclusive)) {
       const code: KernelFailureCode = 'exclusive-conflict';
       throw Object.assign(new Error(`服务 "${name}" 为独占登记，不能添加另一个提供者`), { code, service: name });
     }

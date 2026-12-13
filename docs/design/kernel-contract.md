@@ -156,7 +156,7 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/management.ts
 插件能力与公开管理条目类型不包含内部激活记录；宿主的插件管理服务在容器里只放契约列出的方法。插件拿到的是窄能力对象，第三方 binder 拿到的是 BindingPort。私有成员一律写成 `#` 私有字段（不带 `_` 前缀），不用 TypeScript 的 `private` / `protected` / `public` 修饰符与构造函数参数属性：前者由 Biome 的 useConsistentMemberAccessibility 拦，后者由内核的编译选项 `erasableSyntaxOnly` 拦。公开面与分层分别由 purity / architecture 测试约束。
 
 诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作附加参数
-（`reporter.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
+（`reporter.warn('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
 
 外来代码（插件定义里的 getter、Proxy 陷阱，往外报的出口，监听器与回调）不在判定与写入之间执行：要么在判定之前
 执行完（登记时取定定义字段，再查重与写入；换定义时先取定新定义的字段，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
