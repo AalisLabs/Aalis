@@ -10,7 +10,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { accepted } from '../helpers/accepted.js';
-import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 各实例已生效的配置记在 App 上，内核不经手：登记、换配置被内核受理的那个同步段里记下，实例离开注册表之后清掉。
@@ -163,35 +163,57 @@ describe('内核没受理的不记、不换', () => {
   });
 });
 
-/** 让内核再发 times 次以上的状态通知：每重启一次 id 至少通知一次 */
-async function notices(app: App, id: string, times: number): Promise<void> {
-  for (let i = 0; i < times; i++) await app.plugins.reload(id);
-  await macrotask();
-}
-
+// 卸掉的实例不当场清：App 在写表让它变大的地方收，写完条数超过上次清完时的两倍就对一遍注册表、删掉不在册的
 describe('实例离开注册表之后清掉', () => {
-  it('卸载做完之后，再收到与记着的条数一样多次状态通知，不再留着它的配置', async () => {
+  it('卸载做完之后它的配置留到表下一次清：写进新的实例 id、条数超过上次清完时的两倍那一刻清掉', async () => {
     const app = makeApp();
-    const ids = ['p', 'q', 'r', 's'];
-    for (const id of ids) await app.plugins.register(reader(id, []), { id });
-    expect(effective(app, 'p')).toEqual({ id: 'p' });
+    // 写进 r 时 3 条、超过上一次的门槛 2，清过一遍（都在册），门槛成了 6
+    for (const id of ['p', 'q', 'r', 's']) await app.plugins.register(reader(id, []), { id });
     await app.plugins.unload('p');
-    await notices(app, 'q', ids.length);
+    for (const id of ['t', 'u']) await app.plugins.register(reader(id, []), { id });
+    expect(effective(app, 'p')).toEqual({ id: 'p' });
+    await app.plugins.register(reader('v', []), { id: 'v' });
     expect(effective(app, 'p')).toEqual({});
   });
 
-  it('卸载一做完就用同一个 id 重新登记：新配置不被随后送到的那次通知清掉', async () => {
+  it('门槛按清完之后剩下的条数算：清掉一批之后，再写进不多的新 id 就会再清', async () => {
+    const app = makeApp();
+    const add = (id: string) => app.plugins.register(reader(id, []), { id });
+    // 写进 r 时清过一遍，门槛 6；六条里卸掉五条，写进 v 时 7 条、过门槛，清完剩 u、v 两条，门槛成了 4
+    for (const id of ['p', 'q', 'r', 's', 't', 'u']) await add(id);
+    for (const id of ['p', 'q', 'r', 's', 't']) await app.plugins.unload(id);
+    await add('v');
+    await app.plugins.unload('u');
+    for (const id of ['w', 'x']) await add(id);
+    expect(effective(app, 'u')).toEqual({ id: 'u' });
+    await add('y');
+    expect(effective(app, 'u')).toEqual({});
+  });
+
+  it('成批换一批新的实例 id、反复几轮：先前几轮卸掉的都清掉了，不随轮数越积越多', async () => {
+    const app = makeApp();
+    const definition = reader('multi', []);
+    const rounds = Array.from({ length: 5 }, (_, round) =>
+      Array.from({ length: 20 }, (_, index) => `multi:${round}-${index}`),
+    );
+    // 一起发出的登记与卸载只带来几次状态通知，与这一批有多少个无关
+    for (const ids of rounds) {
+      await Promise.all(ids.map(id => app.plugins.register(definition, { id }, id)));
+      await Promise.all(ids.map(id => app.plugins.unload(id)));
+    }
+    const kept = rounds.slice(0, -1).flatMap(ids => ids.filter(id => Object.keys(effective(app, id) ?? {}).length > 0));
+    expect(kept).toEqual([]);
+  });
+
+  it('卸载一做完就用同一个 id 重新登记：之后清表时它在册，新配置留着', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugins.register(reader('p', seen), { v: 1 });
     // 挂在卸载结果上的回调是公开接口上最早能重新登记的时刻
-    const again = accepted(app.plugins.unload('p')).then(() =>
-      accepted(app.plugins.register(reader('p', seen), { v: 2 })),
-    );
-    await again;
-    await notices(app, 'p', 2);
+    await accepted(app.plugins.unload('p')).then(() => accepted(app.plugins.register(reader('p', seen), { v: 2 })));
+    for (const id of ['q', 'r']) await app.plugins.register(reader(id, []), { id });
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
-    expect(seen).toEqual([{ v: 1 }, { v: 2 }, { v: 2 }, { v: 2 }]);
+    expect(seen).toEqual([{ v: 1 }, { v: 2 }]);
   });
 
   it('别的实例的配置不受影响', async () => {
@@ -199,12 +221,32 @@ describe('实例离开注册表之后清掉', () => {
     await app.plugins.register(reader('p', []), { v: 1 });
     await app.plugins.register(reader('q', []), { v: 2 });
     await app.plugins.unload('p');
-    await notices(app, 'q', 2);
+    await app.plugins.register(reader('r', []), { v: 3 });
     expect([effective(app, 'p'), effective(app, 'q'), app.plugins.getPlugin('q')?.config]).toEqual([
       {},
       { v: 2 },
       { v: 2 },
     ]);
+  });
+
+  it('换配置写进表里没有的 id（经交给插件的管理面登记的）同样让表变大、同样会清', async () => {
+    const app = makeApp();
+    let manage: PluginManagerService | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'admin',
+        uses: { plugins: pluginsService },
+        apply: ({ plugins }) => {
+          manage = plugins.use;
+        },
+      }),
+    );
+    await manage!.register(reader('x', []), 'x');
+    await app.plugins.register(reader('p', []), { v: 1 });
+    await app.plugins.unload('p');
+    expect(effective(app, 'p')).toEqual({ v: 1 });
+    await app.plugins.reload('x', { config: { v: 2 } });
+    expect(effective(app, 'p')).toEqual({});
   });
 });
 

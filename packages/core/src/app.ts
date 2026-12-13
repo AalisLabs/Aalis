@@ -101,23 +101,23 @@ export class App {
     this.#kernel = kernel;
     const manage = kernel.plugins;
 
-    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。只在下面三处写：登记受理、换配置受理、清掉离开注册表的。
+    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记受理、换配置受理两处，都经 record。
     const configs = new Map<string, Config>();
     const effective = (instanceId: string): Config => cloneConfigObject(configs.get(instanceId) ?? {});
     const publish = kernel.bind({ provide }).provide.use;
     publish(logger, scoped, { exclusive: true });
     publish(config, effective, { exclusive: true });
 
-    // 实例离开注册表（卸载做完）之后清掉它的配置。内核的状态通知不带是谁变了，要知道谁走了得拿整张表对一遍注册表；
-    // 每次通知都对，一个管理动作的花费就随在册的实例数涨。所以攒够与表里条数一样多次通知才对一遍：摊到每次通知是一条，
-    // 走了的最多多留这么多次通知。对的时候按那一刻的注册表判：同一个 id 又登记了的，登记时已写上新的一份，这里看到
-    // 它在册，不动。停机开始之后内核不再通知，那时 App 也不再受理登记
-    let noticed = 0;
-    manage.watch(() => {
-      if (++noticed < configs.size) return;
-      noticed = 0;
-      for (const instanceId of configs.keys()) if (!manage.getPlugin(instanceId)) configs.delete(instanceId);
-    });
+    // 卸掉的实例不当场清：经交给插件的管理面卸载的，App 看不到。表只在写进一个新 id 时变大，就在这里收：写完条数超过
+    // 上次清完时的两倍，拿整张表对一遍注册表、删掉不在册的。记着的条数因此不超过上次清完时的两倍，对一遍的花费摊到每次
+    // 写是常数次查询，与在册的实例数无关。对的时候按那一刻的注册表判，刚写的这一条也一样：同一个 id 又登记了的在册，不动
+    let limit = 0;
+    const record = (instanceId: string, own: Config): void => {
+      configs.set(instanceId, own);
+      if (configs.size <= limit) return;
+      for (const id of configs.keys()) if (!manage.getPlugin(id)) configs.delete(id);
+      limit = 2 * configs.size;
+    };
 
     // 写表都排在内核受理之后、返回给调用方之前：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的
     // 已是这里写下的一份。被拒的不写：表里只有内核收下的
@@ -133,7 +133,7 @@ export class App {
           return false;
         }
         const accepted = manage.register(definition, id, options);
-        if (accepted !== false) configs.set(id, own);
+        if (accepted !== false) record(id, own);
         return accepted;
       },
       reload: (instanceId, change) => {
@@ -146,7 +146,7 @@ export class App {
           return false;
         }
         const accepted = manage.reload(instanceId, change);
-        if (accepted !== false && next) configs.set(instanceId, next);
+        if (accepted !== false && next) record(instanceId, next);
         return accepted;
       },
       getPlugin: instanceId => {
