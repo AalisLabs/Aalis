@@ -124,7 +124,7 @@ export function issueCredential(
       // 等的期间关掉的不交出环境
       const live = () => {
         const reach = now();
-        if (!local || reach.exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
+        if (reach.exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
         return reach;
       };
       const base = await deps.baseEnv(live().home);
