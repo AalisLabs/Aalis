@@ -20,8 +20,9 @@ import { join } from 'node:path';
 // 没有锁时，手动在终端另行启动一个实例会与服务并存，每条消息回两遍。锁是 `run/instance.<n>.lock`，代号 n 最大的那份是现行锁：
 // - 取锁时先把完整内容写进临时文件，再 link 成下一个代号。link 在目标已存在时原子失败，同一代号只有一个进程拿得到；
 //   内容在建出时就是完整的，读不到半截。所以数据目录所在的文件系统要支持硬链接。
-// - 不删、不改名活着的锁。link 成功后再看一遍更低的代号：还有活着的持有者（读到的「残留」其实已经被人接手，
-//   或者代号在 run/ 清空后从 1 重新编号），就让出刚建的这一代、报占用。代号最低的活持有者胜出。
+// - 不删、不改名活着的锁。link 成功后再看一遍其余的代号：还有活着的持有者，就让出刚建的这一代、报占用。
+//   更低的代号里有，是读到的「残留」其实已经被人接手，或者代号在 run/ 清空后从 1 重新编号；更高的代号里有，
+//   是本进程读完残留到建出之间，别的实例取了锁、交接过并清掉了旧代，本进程建出的是空出来的低代号。
 //   确认没有之后，删掉更低代号的旧文件。
 // - 释放时只删内容仍是自己那份的锁文件：同名的锁可能已经是别的实例的。
 // - 锁内容建出后不再改写。前台 respawn 的交接靠取锁时生成的令牌：锁里只记它的哈希，令牌经环境变量交给新进程，
@@ -34,7 +35,8 @@ import { join } from 'node:path';
 // - pid 不在判残留；pid 在时比对进程启动标识，不同判残留（pid 被复用）；
 // - 查不了启动标识（Windows、没有 ps 的精简镜像）时只看 pid。
 
-const LOCK_PATTERN = /^instance\.(\d+)\.lock$/;
+/** 不分大小写：不分大小写的卷上，名字大小写不同的锁占着同一个目录项，认不出它就会每次 link 都撞上它 */
+const LOCK_PATTERN = /^instance\.(\d+)\.lock$/i;
 const TEMP_PATTERN = /^\.instance\.\d+\.[0-9a-f]+\.tmp$/;
 /** 临时文件正常只活几毫秒；超过这个时长的是取锁中途退出留下的 */
 const TEMP_STALE_MS = 60_000;
@@ -144,7 +146,7 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /**
  * 读锁：文件已不在为 'gone'；内容坏了为 'corrupt'（按残留处理），目录项还在却读不到（悬空的符号链接）同样算坏；
- * 别的读错误不猜，抛给宿主
+ * 别的读错误不猜，抛给宿主。pid 须是正整数：0 与负数拿去探测问到的是进程组，会被当成一直活着
  */
 function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
   let text: string;
@@ -158,7 +160,9 @@ function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
   }
   try {
     const v = JSON.parse(text) as Partial<LockHolder>;
-    if (typeof v.pid === 'number' && typeof v.handoffHash === 'string') return v as LockHolder;
+    if (typeof v.pid === 'number' && Number.isInteger(v.pid) && v.pid > 0 && typeof v.handoffHash === 'string') {
+      return v as LockHolder;
+    }
   } catch {
     /* 下面按坏内容处理 */
   }
@@ -189,10 +193,6 @@ function isHolderAlive(holder: LockHolder, probe: ProcessProbe): boolean {
   return started === undefined || started === holder.startId;
 }
 
-function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
-  return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
-}
-
 /**
  * 取实例锁。`handoffToken` 是旧实例 respawn 时交过来的令牌：与锁里的哈希对得上的那份按已交接处理；
  * 否则按持有者死活决定取锁还是报占用。
@@ -206,9 +206,9 @@ export function acquireInstanceLock(
   const token = randomBytes(32).toString('hex');
   const mine: LockHolder = {
     pid: probe.pid,
-    ...optional('startId', probe.startId(probe.pid)),
-    ...optional('bootId', probe.bootId()),
-    ...optional('pidNs', probe.pidNs()),
+    startId: probe.startId(probe.pid),
+    bootId: probe.bootId(),
+    pidNs: probe.pidNs(),
     handoffHash: sha256(token),
   };
   const handedOver = (h: LockHolder) => opts.handoffToken !== undefined && h.handoffHash === sha256(opts.handoffToken);
@@ -247,8 +247,8 @@ export function acquireInstanceLock(
           `Cannot create lock file ${file} (the file system of the data directory must support hard links): ${(err as Error).message}`,
         );
       }
-      // 更低的代号里还有活着的持有者：让出刚建的这一代（读锁出错时同样先让出再抛）
-      const blocker = lowerBlocker(runDir, next, blocks, file);
+      // 其余的代号里还有活着的持有者：让出刚建的这一代（读锁出错时同样先让出再抛）
+      const blocker = otherBlocker(runDir, blocks, file);
       if (blocker) return { ok: false, ...blocker };
       cleanup(runDir, next, probe);
       return {
@@ -276,16 +276,15 @@ export function acquireInstanceLock(
   }
 }
 
-function lowerBlocker(
+function otherBlocker(
   runDir: string,
-  next: number,
   blocks: (h: LockHolder | 'gone' | 'corrupt') => h is LockHolder,
   own: string,
 ): { holder: LockHolder; file: string } | undefined {
   try {
-    for (const { n, name } of generations(runDir)) {
-      if (n >= next) break;
+    for (const { name } of generations(runDir)) {
       const file = join(runDir, name);
+      if (file === own) continue;
       const holder = readHolder(file);
       if (!blocks(holder)) continue;
       unlinkSync(own);
@@ -307,17 +306,11 @@ function cleanup(runDir: string, current: number, probe: ProcessProbe): void {
   for (const name of readdirSync(runDir)) {
     const lock = LOCK_PATTERN.exec(name);
     const path = join(runDir, name);
-    let stale = lock !== null && Number(lock[1]) < current;
-    if (!stale && TEMP_PATTERN.test(name)) {
-      try {
-        stale = probe.now() - statSync(path).mtimeMs > TEMP_STALE_MS;
-      } catch {
-        stale = false;
-      }
-    }
-    if (!stale) continue;
     try {
-      unlinkSync(path);
+      const stale = lock
+        ? Number(lock[1]) < current
+        : TEMP_PATTERN.test(name) && probe.now() - statSync(path).mtimeMs > TEMP_STALE_MS;
+      if (stale) unlinkSync(path);
     } catch {
       /* 并发清理时可能已被删掉 */
     }

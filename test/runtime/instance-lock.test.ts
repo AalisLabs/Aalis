@@ -27,7 +27,7 @@ import {
 // @aalis/runtime — 实例锁
 //
 // 同一数据目录只许一个实例：锁是 run/instance.<n>.lock，代号最大的是现行锁，取锁 = link 出下一个代号，
-// link 之后更低代号里还有活的持有者就让出。判活只用与墙上时钟无关的标识：开机标识、pid 命名空间、
+// link 之后其余代号里还有活的持有者就让出。判活只用与墙上时钟无关的标识：开机标识、pid 命名空间、
 // pid 与进程启动标识。respawn 凭令牌接手；释放只删内容仍是自己那份的锁。进程状态用替身给出。
 // ════════════════════════════════════════════════════════════
 
@@ -185,6 +185,40 @@ describe('acquireInstanceLock', () => {
     expect(files()).toEqual(['instance.8.lock']);
   });
 
+  it('读完残留锁之后别的实例取了锁、交接给下一个并清掉旧代：回头建出的低代号让出，报现在的持有者', () => {
+    writeLock(1, holder({ pid: 201 }));
+    const alive = { 103: 'start-103', 104: 'start-104' };
+    let interleaved = false;
+    // 本进程判 201 死活的当口：103 取到第 2 代，交接给 104（第 3 代），104 清掉第 2 代
+    const mine = probe(alive, {
+      exists(pid) {
+        if (pid === 201 && !interleaved) {
+          interleaved = true;
+          const first = acquireInstanceLock(run, { probe: probe(alive, { pid: 103 }) });
+          if (!first.ok) throw new Error('103 应取到锁');
+          const second = acquireInstanceLock(run, {
+            probe: probe(alive, { pid: 104 }),
+            handoffToken: first.lock.handoffToken,
+          });
+          if (!second.ok) throw new Error('104 应接手');
+        }
+        return pid in alive;
+      },
+    });
+    const r = acquireInstanceLock(run, { probe: mine });
+    if (r.ok) throw new Error('应报占用');
+    expect(r.holder.pid).toBe(104);
+    expect(files()).toEqual(['instance.3.lock']);
+  });
+
+  it.each([0, -200, 1.5])('锁里的 pid 是 %s（不是正整数）：按坏锁处理，不拿它去探测进程', pid => {
+    writeLock(1, holder({ pid }));
+    // 对 0 与负数发探测信号问的是进程组，总是「在」
+    const r = acquireInstanceLock(run, { probe: probe({ [SELF]: 'start-self' }, { exists: () => true }) });
+    expect(r.ok).toBe(true);
+    expect(files()).toEqual(['instance.2.lock']);
+  });
+
   it('respawn 交接：令牌的哈希对得上就接手活着的持有者；对不上照样报占用', () => {
     writeLock(2, holder({ handoffHash: sha256('tok') }));
     const alive = { 200: 'start-200' };
@@ -280,6 +314,15 @@ describe('锁文件名拼不回原名、是悬空的符号链接、或代号过�
     },
     30_000,
   );
+
+  it('文件名大小写不同的锁（INSTANCE.1.LOCK）：照样认作第 1 代，内容坏了按残留接手并清掉，不空转', () => {
+    mkdirSync(run);
+    writeFileSync(join(run, 'INSTANCE.1.LOCK'), '{"pid":');
+    const r = acquireOnce();
+    expect(r.signal, r.stderr).toBeNull();
+    expect(r.stdout).toBe('READY\nOK\n');
+    expect(readdirSync(run)).toEqual([]);
+  }, 30_000);
 
   it('代号到了 2^53（加一不再变大）：报错点名锁文件，不空转、不动它', () => {
     mkdirSync(run);

@@ -19,7 +19,8 @@
 //   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：一开始写下 cwd/reinstalling，
 //                      过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
-//   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
+//   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启），
+//                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
@@ -111,8 +112,16 @@ const plugin = definePlugin({
     // 密钥字段：值存进 secrets.yaml，first-config.json 记下的是解析后的原值
     token: { type: 'string', label: 'T', secret: true },
   },
-  uses: { provide, lifecycle, config, logger, shutdown: optional(hostShutdown), logs: optional(hostLogs) },
-  async apply({ provide, lifecycle, config, logger, shutdown, logs }) {
+  uses: {
+    provide,
+    lifecycle,
+    config,
+    logger,
+    shutdown: optional(hostShutdown),
+    restart: optional(hostRestart),
+    logs: optional(hostLogs),
+  },
+  async apply({ provide, lifecycle, config, logger, shutdown, restart, logs }) {
     if (logs.present) logs.use.subscribe(() => liveLogs++);
     writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
     if (gen === 2 && restartAt === 'gen2') writeFileSync(GEN2_APPLYING, '');
@@ -124,8 +133,9 @@ const plugin = definePlugin({
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
     });
     if (startupSignal) {
-      // 插件经宿主请求关机，与给自己发终止信号是两种入口
+      // 插件经宿主请求关机或重启，与给自己发终止信号是不同的入口
       if (startupSignal === 'host-shutdown') shutdown.use.shutdown();
+      else if (startupSignal === 'host-restart') restart.use.restart();
       else process.kill(process.pid, startupSignal);
       await new Promise<void>(r => setTimeout(r, 1000));
     }

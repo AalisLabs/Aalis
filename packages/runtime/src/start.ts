@@ -194,7 +194,7 @@ export async function start(opts: StartOptions): Promise<App> {
   try {
     startCwd = process.cwd();
   } catch {
-    startCwd = undefined;
+    /* 留空：下面遇到相对路径时报错 */
   }
   let hostArgs: ReturnType<typeof parseHostArgs>;
   let resolved: ReturnType<typeof resolveDataDir>;
@@ -458,7 +458,9 @@ export async function start(opts: StartOptions): Promise<App> {
   // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
   await discovery.loadAll();
 
-  // 加载期间已开始停机：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
+  // 加载期间已受理重启或已开始停机：不再往下走（不回报父进程、不接热重载）。重启由策略结束进程；它被终止信号打断而返回时
+  // 停机已经开始，停机走完后进程退出
+  await restarting?.catch(() => {});
   if (exiting) await exiting;
 
   // 各插件的 schema 与 i18n 这时都已在场：把配置文件对齐到现在的说明（文本与盘上相同时不重写）

@@ -18,8 +18,11 @@ import {
 // - 停机没停完（宿主的等待上限到了）时本进程里还有没关完的插件：启动新进程后当即退出，不与它并存；这时不把实例锁的交接令牌
 //   交给新进程，交的是让它等本进程不在了再取锁的那一份环境；
 // - 回滚的依赖重装必须看退出码：非 0 与信号终止（null）都不得宣告「已回滚」并重新启动旧版进程。
+// - 启动新进程之前一律先等宿主的收尾落定（文件日志写完）：新进程一起来就轮转日志，旧一轮的尾声不能写进新一轮的文件；
+// - 新进程没启动起来有三种来路，同样处理：就绪前退出、'error' 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出
+//   容量等）。不等它报就绪就退出的两处（停机没停完、回滚之后）也要等到进程建出或建不出，建不出的照实报。
 // 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
-// 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。
+// 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。每次启动的下场由 fates 按次给出，缺省是建出了。
 // ════════════════════════════════════════════════════════════
 
 const spawned = vi.hoisted(() => ({
@@ -31,6 +34,8 @@ const spawned = vi.hoisted(() => ({
   waits: [] as Array<string | undefined>,
   paths: [] as Array<string | undefined>,
   scripts: [] as Array<(child: EventEmitter) => void>,
+  /** 逐次启动的下场：Error 是操作系统没建出进程（下一拍报 'error'，不报 'spawn'），{ throws } 是 spawn 当场抛错；缺省建出 */
+  fates: [] as Array<Error | { throws: Error } | undefined>,
 }));
 vi.mock('node:child_process', async importOriginal => {
   const cp = await importOriginal<typeof import('node:child_process')>();
@@ -39,6 +44,8 @@ vi.mock('node:child_process', async importOriginal => {
     ...cp,
     spawn: (_cmd: string, _args: string[], opts?: { cwd?: string; env?: Record<string, string | undefined> }) => {
       spawned.calls++;
+      const fate = spawned.fates.shift();
+      if (fate && 'throws' in fate) throw fate.throws;
       spawned.cwds.push(opts?.cwd);
       spawned.handoffs.push(opts?.env?.AALIS_LOCK_HANDOFF);
       spawned.waits.push(opts?.env?.AALIS_LOCK_WAIT);
@@ -51,6 +58,7 @@ vi.mock('node:child_process', async importOriginal => {
           spawned.kills++;
         },
       });
+      process.nextTick(() => (fate ? child.emit('error', fate) : child.emit('spawn')));
       const script = spawned.scripts.shift();
       if (script) setImmediate(() => script(child));
       return child;
@@ -77,6 +85,7 @@ beforeEach(() => {
   spawned.waits = [];
   spawned.paths = [];
   spawned.scripts = [];
+  spawned.fates = [];
   dir = mkdtempSync(join(tmpdir(), 'aalis-respawn-'));
   file = join(dir, 'package.json');
   writeFileSync(file, 'NEW');
@@ -141,7 +150,7 @@ describe('createProcessRespawnStrategy', () => {
   });
 
   // 新进程报就绪之后终端上是它的输出：父进程放手退出时不再往终端写
-  it('新进程报就绪：放手 exit(0)，退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
+  it('新进程报就绪：当即放手 exit(0)，不等到超时；退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
     const exitHooks = process.listeners('exit').length;
     const writes: string[] = [];
@@ -149,10 +158,100 @@ describe('createProcessRespawnStrategy', () => {
       writes.push(String(chunk));
       return true;
     });
-    await expect(restart({ reason: 't', restore: [] })).rejects.toMatchObject({ code: 0 });
+    // 等就绪的时限远长于用例的：不认就绪、靠超时放手的走不到 exit
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+    await expect(
+      (async () => strategy.restart({ stop: async () => true, rollback: { reason: 't', restore: [] } }))(),
+    ).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
     expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
     expect(process.listeners('exit')).toHaveLength(exitHooks);
+  }, 3000);
+
+  it('停完了的重启同样先等宿主的收尾落定（文件日志写完）再启动新进程', async () => {
+    const order: string[] = [];
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 10,
+      beforeExit: async () => {
+        await new Promise<void>(r => setImmediate(r));
+        order.push(`收尾时已启动 ${spawned.calls} 个进程`);
+      },
+    });
+    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    expect(order).toEqual(['收尾时已启动 0 个进程']);
+    expect(spawned.calls).toBe(1);
+  });
+
+  it('宿主的收尾当场抛错（不是交回被拒的 Promise）：记一条后照样启动新进程', async () => {
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 600_000,
+      beforeExit: () => {
+        throw new Error('flush failed');
+      },
+    });
+    await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 0 });
+    expect(spawned.calls).toBe(1);
+    expect(errors.join('\n')).toContain('flush failed');
+  }, 3000);
+
+  it.each([
+    ['操作系统没建出新进程', new Error('spawn /missing/node ENOENT')],
+    ['spawn 当场抛错', { throws: new Error('spawn E2BIG') }],
+  ] as const)(
+    '停机没停完、%s：报重启失败并写出原因，exit(1)，不当成已启动',
+    async (_label, fate) => {
+      spawned.fates.push(fate);
+      const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+      await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 1 });
+      expect(spawned.calls).toBe(1);
+      const reason = fate instanceof Error ? fate.message : fate.throws.message;
+      expect(errors.filter(line => line.includes('Restart failed'))).toEqual([expect.stringContaining(reason)]);
+    },
+    3000,
+  );
+
+  it('spawn 当场抛错（参数与环境超出容量等）、带回滚凭据：与新进程没启动起来同样处理，回滚并写出原因', async () => {
+    spawned.fates.push({ throws: new Error('spawn E2BIG') });
+    await expect(restart({ reason: 't', restore: [{ path: file, content: 'OLD' }] })).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(readFileSync(file, 'utf-8')).toBe('OLD');
+    expect(errors.filter(line => line.includes('rolling back'))).toEqual([expect.stringContaining('spawn E2BIG')]);
+    // 抛错的那一次，加回滚后重新启动旧版的一次
+    expect(spawned.calls).toBe(2);
+    expect(errors.join('\n')).toContain('Rolled back and started the old version again.');
+  });
+
+  it('回滚之后操作系统没建出旧版进程：照实报没启动起来与原因，不说已启动', async () => {
+    spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折
+    spawned.fates.push(undefined, new Error('spawn /missing/node ENOENT'));
+    await expect(restart({ reason: 't', restore: [{ path: file, content: 'OLD' }] })).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(readFileSync(file, 'utf-8')).toBe('OLD');
+    expect(errors.join('\n')).not.toContain('started the old version again');
+    expect(errors.filter(line => line.includes('could not be started'))).toEqual([
+      expect.stringContaining('spawn /missing/node ENOENT'),
+    ]);
+  });
+
+  it('回滚的重装命令 spawn 当场抛错：与命令起不来同样报依赖重装失败并 exit(1)，不再启动旧版进程', async () => {
+    spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折
+    spawned.fates.push(undefined, { throws: new Error('spawn E2BIG') });
+    await expect(
+      restart({
+        reason: 't',
+        restore: [{ path: file, content: 'OLD' }],
+        postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(2);
+    expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
 
   it('停机没停完：先等宿主的收尾落定，启动新进程后当即 exit(0)，不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {

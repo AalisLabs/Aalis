@@ -703,6 +703,17 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   }, 45_000);
 
+  it('以 --service 运行、启动途中插件请求了重启：start 不当成启动完成往下走，停掉后以 75 退出、放掉锁', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(dir, ['--service'], { AALIS_E2E_STARTUP_SIGNAL: 'host-restart' });
+    expect(r.code).toBe(75);
+    expect(existsSync(join(dir, 'disposed'))).toBe(true);
+    // start 没有返回：夹具在它返回之后才重扫、写 rescan.json
+    expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
+    expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+  });
+
   it('以 --service 运行时 /restart 交给服务管理器：停掉后以 75 退出、放掉锁，不自行启动新进程', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
