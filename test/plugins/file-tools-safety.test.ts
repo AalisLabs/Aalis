@@ -18,6 +18,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 // 3. file_search 的 isRegex 直接 new RegExp 模型给的模式：`(a+)+$` 这类嵌套量词同步
 //    回溯，超时与 abort 都打不断，整进程冻死。
 // 4. file_search 目录模式的续搜：截断后要能从断点原地接着扫，不重复也不遗漏。
+// 5. file_search 目录模式的 exclude 由模型给，不是数组时用默认排除集，不报错。
 // 场所的主目录是一个临时目录，用例给相对路径；判定一律放行，本机文件视图是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -202,6 +203,20 @@ describe('file_search 目录模式：读不出来的文件不得被静默跳过'
     const r = await call('file_search', { path: 'clean', pattern: 'needle' });
     expect(r.skippedFiles).toBeUndefined();
     expect(r.matchCount).toBe(1);
+  });
+});
+
+describe('file_search 目录模式：exclude 不是数组时用默认排除集', () => {
+  it('exclude 给 null 或字符串：照默认跳过 node_modules，不报错；给 [] 才搜进去', async () => {
+    mkdirSync(join(base, 'proj/node_modules/x'), { recursive: true });
+    writeFileSync(join(base, 'proj/a.txt'), 'needle\n');
+    writeFileSync(join(base, 'proj/node_modules/x/b.txt'), 'needle\n');
+    for (const exclude of [null, 'node_modules']) {
+      expect(await call('file_search', { path: 'proj', pattern: 'needle', exclude })).toMatchObject({ matchCount: 1 });
+    }
+    expect(await call('file_search', { path: 'proj', pattern: 'needle', exclude: [] })).toMatchObject({
+      matchCount: 2,
+    });
   });
 });
 

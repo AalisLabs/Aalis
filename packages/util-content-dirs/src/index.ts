@@ -6,5 +6,15 @@
 // 调用方只拿它读自己交出或收到的目录，删与挪只给 owner 在管理页上亲手点的那一下；模型的写经存储的本机文件视图交判定。
 // ============================================================
 
-export * from './files.js';
+export {
+  checkRelPath,
+  isNotFound,
+  listFiles,
+  listFolders,
+  moveWithin,
+  projectDirs,
+  readWithin,
+  removeWithin,
+  splitFrontmatter,
+} from './files.js';
 export * from './follow.js';

@@ -157,7 +157,7 @@ function localCall(
 
 根名不在 `STORAGE_ROOTS` 里的地址，提供者抛「未知存储根」。
 
-文件工具与各后端消费者复用的统一 `toStorageUri()` 实现在本包 `packages/api-storage/src/index.ts`（契约级文法，勿各自重抄）。
+把配置里的路径或裸名归一成存储地址的 `toStorageUri()` 实现在本包 `packages/api-storage/src/index.ts`（契约级文法，勿各自重抄），记忆与向量库的后端读配置里的数据位置时用它。
 
 ## 权限
 

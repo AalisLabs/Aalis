@@ -46,7 +46,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 function hostAllowed(req: IncomingMessage, names: ReadonlySet<string>): boolean {
   const name = req.headers.host === undefined ? undefined : hostnameOf(req.headers.host);
   if (name === undefined) return false;
-  return name === 'localhost' || isIP(name.replace(/^\[(.*)\]$/, '$1')) !== 0 || names.has(name);
+  return name === 'localhost' || isIP(bareHost(name)) !== 0 || names.has(name);
 }
 
 /**

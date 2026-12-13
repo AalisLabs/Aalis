@@ -498,7 +498,6 @@ function matchAnyGlob(relPath: string, patterns: readonly CompiledGlob[]): boole
 }
 
 function resolveExcludePatterns(arg: unknown): CompiledGlob[] {
-  if (arg === undefined || arg === null) return DEFAULT_EXCLUDE_PATTERNS.map(compileGlob);
   if (!Array.isArray(arg)) return DEFAULT_EXCLUDE_PATTERNS.map(compileGlob);
   // 显式传空数组 → 关闭全部默认；其它情况只用用户值
   return (arg as unknown[]).filter((x): x is string => typeof x === 'string').map(compileGlob);
@@ -1189,8 +1188,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
               return null;
             });
             if (!r) {
-              // 此前静默 continue：该文件一行未扫，返回体却照常给 matchCount、truncated 仍为
-              // false，模型拿着这个「非截断」的可信信号断言「不存在」。
+              // 读不出的文件计数、写进 advice：它一行没扫，不提示的话返回体照常给 matchCount、truncated 为
+              // false，模型会拿这个「非截断」的信号断言「不存在」。
               skippedFiles++;
               continue;
             }
@@ -1223,7 +1222,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           const advice = [budgetAdvice, skipAdvice].filter(Boolean).join(' ') || undefined;
 
           return JSON.stringify({
-            path,
+            path: info.path,
             pattern,
             isDirectory: true,
             totalFiles: found.length,

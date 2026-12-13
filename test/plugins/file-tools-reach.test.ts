@@ -146,7 +146,11 @@ describe('相对路径、真实路径与声明', () => {
     symlinkSync(project, link);
     for (const root of [project, link]) {
       const found = await call('file_search', { path: root, pattern: 'needle', include: ['src/*.ts'] });
-      expect(found, root).toMatchObject({ matchCount: 1, matches: [{ path: join(project, 'src', 'a.ts') }] });
+      expect(found, root).toMatchObject({
+        path: project,
+        matchCount: 1,
+        matches: [{ path: join(project, 'src', 'a.ts') }],
+      });
       const tree = await call('file_tree', { path: root, exclude: ['src/**'] });
       expect(tree, root).toMatchObject({ path: project });
       expect(String(tree.tree), root).not.toContain('a.ts');

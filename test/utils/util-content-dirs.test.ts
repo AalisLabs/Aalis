@@ -11,13 +11,13 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { watchDir } from '../../packages/util-content-dirs/src/files.js';
 import {
   checkRelPath,
   moveWithin,
   readWithin,
   removeWithin,
   splitFrontmatter,
-  watchDir,
 } from '../../packages/util-content-dirs/src/index.js';
 import { removeTemp, tempDir } from '../fixtures/skill-dirs.js';
 import { within } from '../helpers/settling.js';
