@@ -92,7 +92,7 @@ export class Resources {
           queued = false;
           return live && !this.#closing ? fn() : undefined;
         })
-        .catch(error => this.reporter.warn(`Resources "${this.#id}": ${what} 的 watch 回调抛错，已忽略:`, error));
+        .catch(error => this.reporter.warn(`${what} 的 watch 回调抛错（已忽略）:`, error));
     });
     return this.trackWithdrawal(() => {
       live = false;

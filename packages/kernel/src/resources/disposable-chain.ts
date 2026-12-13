@@ -96,7 +96,7 @@ export class DisposableChain {
         if (thenableOf(ret)) await ret;
       } catch (err) {
         // 点名是哪一项：有 label 用 label，否则用链内序号
-        this.#reporter.warn(`DisposableChain: dispose 抛出，已忽略 [${items[i].label || `#${i}`}]:`, err);
+        this.#reporter.warn(`清理 [${items[i].label || `#${i}`}] 抛错（已忽略）:`, err);
       }
     }
   }

@@ -48,7 +48,7 @@ describe('内核报出来的交给注入的日志器', () => {
 
     expect(lines).toContain('host|info|已停止');
     expect(lines).toContain('host:p1|info|插件已注册: p1');
-    expect(lines).toContain('host:p1|warn|DisposableChain: dispose 抛出，已忽略 [tidy]: Error: boom');
+    expect(lines).toContain('host:p1|warn|清理 [tidy] 抛错（已忽略）: Error: boom');
   });
 
   it('配置被拒的记在那个实例名下：登记时 error，重载时 warn', async () => {

@@ -41,7 +41,7 @@ describe('KernelOptions.report：内核往外报的唯一出口', () => {
     expect(lines.filter(([, scope]) => scope === 'p1')).toEqual([
       ['info', 'p1', '插件已注册: p1'],
       ['info', 'p1', '插件已激活: p1'],
-      ['warn', 'p1', 'DisposableChain: dispose 抛出，已忽略 [tidy]:', boom],
+      ['warn', 'p1', '清理 [tidy] 抛错（已忽略）:', boom],
     ]);
     expect(new Set(lines.map(([, scope]) => scope))).toEqual(new Set(['', 'p1']));
   });

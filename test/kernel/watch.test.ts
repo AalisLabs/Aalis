@@ -233,8 +233,8 @@ describe('选择层的 watch', () => {
     await tick();
     expect(good).toBe(1);
     expect(warns).toEqual([
-      '[aalis:bad] Resources "bad": watch-test:model 的 watch 回调抛错，已忽略: Error: 同步抛',
-      '[aalis:bad] Resources "bad": watch-test:model 的 watch 回调抛错，已忽略: Error: 异步拒',
+      '[aalis:bad] watch-test:model 的 watch 回调抛错（已忽略）: Error: 同步抛',
+      '[aalis:bad] watch-test:model 的 watch 回调抛错（已忽略）: Error: 异步拒',
     ]);
   });
 
@@ -439,8 +439,8 @@ describe('plugins.watch', () => {
     await tick();
     // 每次评估做完各通知一次，同一条告警可能记几遍
     expect([...new Set(warns)]).toEqual([
-      '[aalis] Resources "root": plugins 的 watch 回调抛错，已忽略: Error: 宿主的回调',
-      '[aalis:observer] Resources "observer": plugins 的 watch 回调抛错，已忽略: Error: 插件的回调',
+      '[aalis] plugins 的 watch 回调抛错（已忽略）: Error: 宿主的回调',
+      '[aalis:observer] plugins 的 watch 回调抛错（已忽略）: Error: 插件的回调',
     ]);
   });
 

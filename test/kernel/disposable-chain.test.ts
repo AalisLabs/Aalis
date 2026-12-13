@@ -53,7 +53,7 @@ describe('DisposableChain', () => {
       throw new Error('unnamed');
     });
     await chain.disposeAsync();
-    expect(messages).toEqual(['DisposableChain: dispose 抛出，已忽略 [#1]:']);
+    expect(messages).toEqual(['清理 [#1] 抛错（已忽略）:']);
   });
 
   it('重复 disposeAsync 无副作用', async () => {
