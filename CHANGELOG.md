@@ -478,6 +478,11 @@
 - @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数。
 - @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
 - @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。
+- @aalis/api-webui（破坏性）：安装请求指定版本时必须同时给出渠道。卸载请求只声明包名和可选的 `removeConfig`。依赖预检支持按版本查询。整批更新回执的 `restarting` 表明是否重启。
+- @aalis/plugin-webui-client：市场合并系统组件后按包名去重，每页十项。搜索保留服务端匹配的类型关键词结果，刷新后页码超出范围时回到最后一页。随依赖管理的包不能从详情独立安装。安装回执无法确认结果时显示错误。
+- @aalis/plugin-webui-client：按住回车补全指令不会发送，重连时重新确认指令前缀。输入法组字期间回车和 Esc 不操作选择器、设置、审批理由或抽屉。切换审批时清空拒绝理由。新会话首条消息使用刚编辑的设置，迟到的回执不会带走当前页面或关闭新开的对话框。切回会话时，发送完成只清除发出的草稿。
+- @aalis/plugin-webui-client：恢复默认时只提交重置，切换设置层后各层的回执独立生效，插件配置保存期间禁止编辑。管理连接重连时重取语言。切换日志筛选后丢弃不匹配的推送，翻历史最多保留两千条，关闭任务日志时取消排队的读取。
+- @aalis/plugin-webui-client：快速搜索只打开当前查询的会话，列表连续翻页遇到删除时补齐跨页的会话。重新订阅时按快照更新已读状态和撤回消息查找，已删除会话清除运行状态。手机没有适用标签时隐藏会话面板入口，工作台只停止已知编号的回合。文件回滚后刷新展开的差异，文本预览按实际字节限制在 512 KB 内，原始 JSON 的缩进保留数字原文。
 - @aalis/plugin-adapter-onebot、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：QQ 连上之后补存档补回的消息照实时收到的样子处理附件：图、语音、视频与文件落盘成会话附件，正文里写成带引用的占位、附件指向存储地址，地址已过期取不到的写占位、附件留原地址；原先补回的一律只写占位、不下载。存档的 `backfillIncoming` 改成带附件的写进之后在后台交给 media 识别，补记的各条不论在哪个会话一条识别落定了才开始下一条，落定之后那一条补上描述、发 `memory:messages-rewritten`；原先补记的不识别。一个房间只补最近 100 条，还有更早的没补上时在补进的最早一条之前记一条通知，她读历史时与 WebUI 上都看得到；原先更早的不补也不提。`backfillIncoming` 为此加第三个参数 `notice`，记法同 `archiveNotice`。
 - @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
 - @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
@@ -1179,7 +1184,7 @@
 - @aalis/plugin-session-server：按上一条实现；审计里免卡批准的决定带 `grant`（点的那一张的 id），点它的那一张的决定带 `forTurn`。
 - @aalis/plugin-chat-approval：回「这一轮都同意」（或 approve turn）是这一轮都批，卡上有这一项时写明这种回法。
 - @aalis/cli：终端的审批卡有这一项时排在批准与拒绝之间，←、→ 在几项间移；结算那一行写「已批准（这一轮都批）」。
-- @aalis/plugin-webui-client：审批卡有这一项时多一个「这一轮都批」按钮，工具行的结算句写「已批准 · 这一轮都批」。
+- @aalis/plugin-webui-client：审批卡有这一项时多一个「这一轮都批」按钮，工具行的结算句写「已批准，这一轮都批」。
 - @aalis/api-session-protocol、@aalis/plugin-session-server：经结构化输出的回复（存档记了可见正文的）在 `agent-message` 条目上另带 `raw`，是模型交出的信封原样；实时与历史是同一份。
 - @aalis/plugin-webui-client：回复带 `raw` 时正文下面有「原始 JSON」，点开是排好缩进的信封；设置「外观」里加「默认展开原始 JSON」，存在本浏览器。
 - @aalis/plugin-tool-onebot：`onebot_send_group_notice`、`onebot_delete_group_notice` 改成普通门槛 1、范围内门槛 0、不确认，声明 `touches: ['session:operate']`，按目标群交操作别的会话的判定：目标是这个会话所在的群（同一账号的同一个群）时 0 级，别的群（含在私聊、网页会话里写明群号的；子任务按它的根会话算）要 1 级，原先一律 0 级。
@@ -1190,7 +1195,7 @@
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：结算来源加 `unqualified`：这一轮恰好一个人、他不能批这一张却批准（含这一轮都批）时，当场按拒绝结算，应答人是他；自己做审批面、按来源分别显示的要认这一项。
 - @aalis/plugin-session-server：按上一条实现，原先回 `forbidden`、卡照旧等；回给模型的话写「要的人自己批不了这一张，回的批准按拒绝算」，能否再申请写要 owner 或几级以上的人批准。别的不能批的人应答，原因按卡上要什么人批写「只有 owner 能批这一张」或「要 2 级以上的人才能批这一张」，原先一律是「应答人不能批这一张」。
 - @aalis/plugin-chat-approval：应答没有生效时写明谁回的什么，「<谁> 回的「同意」没有生效：<原因>」，原先是「应答没有生效：<原因>」；要的人自己批不了却回「同意」的，窗口里回一句这次已拒绝、要谁批。
-- @aalis/plugin-webui-client：工具行的结算句加「已按拒绝 · 要的人自己批不了」。
+- @aalis/plugin-webui-client：工具行的结算句加「已按拒绝，要的人自己批不了」。
 - @aalis/api-session-settings、@aalis/plugin-session-settings：`ActualValue` 加第三个参数 `newSession: { place }`，在一个场所新建的根会话的行（新会话页）由提供方带上；原先这种行与一层的行一样什么都不给，插件推不出值。@aalis/plugin-reach 据它在新会话页上写出档位「工作区」，原先只写「按受众」。
 - @aalis/plugin-webui-server：页面的数据源抛错时宿主同样记一行告警「页面 <key>（<实例>）的数据源 <名> 没取到：<原因>」，声明式页面的组件与插件前端的数据源一样；原先只回 500，日志里查不到。
 - @aalis/plugin-agent：发出工具调用时先把带调用的那条回复写进存档，这一批工具都返回之后再写下各次的结果；原先整组在工具都返回之后一起写。工具执行当中写进存档的条目（经工具发出的文件、别人这时说的话）因此排在调用之后、结果之前，交给模型的历史里同样挪到这一组之后；执行当中进程退出留下的没有结果的调用照旧不交给模型。
@@ -2238,7 +2243,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 工具卡与审批卡上的统一差异
 
 - @aalis/api-session-protocol（破坏性）：协议号由 `0.4.1` 升到 `0.5.0`，`0.4` 的客户端握手会被拒（握手比前两段）。工具卡的展示 `ToolDisplay` 的 `file-change` 去掉 `removed`、`added`，改成 `hunks: DiffHunk[]`：删、加两侧按行求出的差异，两侧共有的行作上下文；新增 `DiffHunkSchema` 与类型 `DiffHunk`（`oldStart?`、`newStart?` 与 `lines`，每行的 `op` 是 `context`、`removed` 或 `added`）。
-- @aalis/plugin-webui-client：实现的协议号随之升到 `0.5.0`。
+- @aalis/plugin-webui-client：实现的会话协议号为 `0.5.1`。
 - @aalis/api-tools：`ToolDisplay` 的 `file-change` 加可选的 `result: { line }`，写明改动的起始行取自结果的哪个键；`result` 里的键与 `integerIn` 的 `key` 可以写 `a.b` 取嵌套的键。
 - @aalis/plugin-tool-system：`file_edit` 声明起始行在结果的 `editedLines.start`；`file_write` 的结果多一项 `writtenLines: { start: 1, count }`（行数的算法同 `file_edit` 的 `editedLines`），声明起始行在 `writtenLines.start`。
 - @aalis/plugin-session-server：改文件的差异由会话服务用新增的依赖 `diff`（jsdiff）按行求出，两侧共有的行作上下文；原先删的一侧整段写成删、加的一侧整段写成加。增删的行数超过 1000 时不求差异，整段删、整段加。调用结束后在结果里取得到起始行时两侧都从这一行编号，实时的工具卡与历史里的一样。审批卡的 `facts.diff.patch` 改成同一份差异的统一差异的行（两侧共有的行以空格开头，没有行号），聊天审批照旧原样发。

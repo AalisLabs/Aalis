@@ -1,7 +1,5 @@
 # @aalis/plugin-webui-client
 
-WebUI 前端静态资源包（由 @aalis/plugin-webui-server 托管，不是运行时插件）
-
 ## 角色
 
 WebUI 前端静态资源包（由 @aalis/plugin-webui-server 托管，不是运行时插件）
