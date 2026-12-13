@@ -33,7 +33,6 @@ export function loadPluginDefinition(ns: unknown, pkgName: string, logger: Logge
     logger.warn(
       `插件 "${pkgName}" 的入口没有默认导出插件定义，将被跳过——入口须 \`export default definePlugin({ … })\``,
     );
-    return null;
   }
   return def;
 }
@@ -52,8 +51,9 @@ function packageDirFrom(start: string, name: string): string | undefined {
 
 /**
  * import() 解析包入口时匹配的条件：Node 此刻用的那一组，内置的几项加上启动参数与 NODE_OPTIONS 里 `--conditions` 给的。
- * Node 没有直接交出这一组的接口：登记一个解析钩子、做一次 require 的解析，钩子拿到的就是 require 用的那一组，
- * 与 import 的只差 `require` / `import` 这一项。`default` 总是匹配，不在 Node 给的那一组里
+ * Node 没有直接交出这一组的接口：登记一个解析钩子、做一次 require 的解析，钩子拿到的就是 require 用的那一组。它与 import 的
+ * 只差内置的那一项：require 用的那一组里内置的 `require` 是第一次出现的那个，换成 `import`；启动参数另给的 `require` 另占
+ * 一项，import 也匹配它。`default` 总是匹配，不在 Node 给的那一组里
  */
 const IMPORT_CONDITIONS: ReadonlySet<string> = (() => {
   let seen: readonly string[] = [];
@@ -68,19 +68,40 @@ const IMPORT_CONDITIONS: ReadonlySet<string> = (() => {
   } finally {
     hooks.deregister();
   }
-  return new Set([...seen.filter(condition => condition !== 'require'), 'import', 'default']);
+  const builtin = seen.indexOf('require');
+  return new Set([...seen.filter((_, i) => i !== builtin), 'import', 'default']);
 })();
 
-/** exports 目标按 import 条件取值：条件对象依键序、数组依次回退，目标须以 `./` 开头 */
-function exportTarget(target: unknown): string | undefined {
-  if (typeof target === 'string') return target.startsWith('./') ? target : undefined;
-  if (!target || typeof target !== 'object') return undefined;
-  const branches = Array.isArray(target)
-    ? target
-    : Object.entries(target).flatMap(([condition, value]) => (IMPORT_CONDITIONS.has(condition) ? [value] : []));
-  for (const branch of branches) {
-    const hit = exportTarget(branch);
-    if (hit) return hit;
+/**
+ * exports 的一个目标按 import 条件取值，照 Node 的规则交回三种结果：目标解析出的地址（命中）、null（到此为止，没有入口）、
+ * undefined（这一支没有匹配的条件，接着看下一支）。
+ *
+ * - 字符串目标是相对包目录 `home`（以 / 结尾的地址）的地址（%20 是空格），须以 `./` 开头、解析出来落在包目录里，否则是无效
+ *   目标；null 与字符串、数组、对象之外的值（数字、布尔）同样到此为止
+ * - 条件对象依键序看匹配的条件，第一个结果不是 undefined 的算数
+ * - 数组依次回退，null（含无效目标）与 undefined 的项都接着看下一项；都没命中时，各项全是 undefined 的这一支算没有匹配，
+ *   否则（含空数组）到此为止
+ */
+function exportTarget(target: unknown, home: string): URL | null | undefined {
+  if (typeof target === 'string') {
+    if (!target.startsWith('./')) return null;
+    const url = new URL(target, home);
+    return url.href.startsWith(home) ? url : null;
+  }
+  if (Array.isArray(target)) {
+    let end = target.length === 0;
+    for (const item of target) {
+      const hit = exportTarget(item, home);
+      if (hit) return hit;
+      end ||= hit === null;
+    }
+    return end ? null : undefined;
+  }
+  if (target === null || typeof target !== 'object') return null;
+  for (const [condition, value] of Object.entries(target)) {
+    if (!IMPORT_CONDITIONS.has(condition)) continue;
+    const hit = exportTarget(value, home);
+    if (hit !== undefined) return hit;
   }
   return undefined;
 }
@@ -88,7 +109,7 @@ function exportTarget(target: unknown): string | undefined {
 const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /**
- * 包入口的绝对路径，与 import() 对包名解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标；
+ * 包入口的绝对路径；import() 对包名解析得出入口时，与它解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标；
  * 没有时按 legacy main 规则依次试 main、main.js、main/index.js，最后 index.js。文件不存在返回 undefined。
  */
 export function packageEntry(dir: string, meta: Record<string, unknown>): string | undefined {
@@ -97,30 +118,40 @@ export function packageEntry(dir: string, meta: Record<string, unknown>): string
     // 键以 . 开头的是子路径表，取其中的 "."；否则 exports 本身就是 "." 的目标（字符串、数组或条件对象）
     const subpaths =
       typeof exports === 'object' && !Array.isArray(exports) && Object.keys(exports).some(k => k.startsWith('.'));
-    const target = exportTarget(subpaths ? (exports as Record<string, unknown>)['.'] : exports);
-    return target && isFile(join(dir, target)) ? join(dir, target) : undefined;
+    const url = exportTarget(
+      subpaths ? (exports as Record<string, unknown>)['.'] : exports,
+      `${pathToFileURL(dir).href}/`,
+    );
+    if (!url) return undefined;
+    const file = fileURLToPath(url);
+    return isFile(file) ? file : undefined;
   }
   const guesses = typeof main === 'string' && main ? [main, `${main}.js`, join(main, 'index.js')] : [];
   return [...guesses, 'index.js'].map(file => join(dir, file)).find(isFile);
 }
 
 /**
- * 包目录 `dir` 是装得上的插件包时交回它的包清单与入口，否则 undefined。两加载器共用，认法与出声只有这一份：
+ * 包目录 `dir` 是装得上的插件包时交回它的描述符（包目录记在 `metadata.dir`），否则 undefined。几个加载器共用，认法与出声
+ * 只有这一份：
  *
  * - 没有包清单的不算包；不带 aalis-plugin 关键词的不收。其中依赖 core 却不带任何 aalis-* 类型词的疑似漏写了关键词
  *   （契约、前端、工具库各有其词，带了就不是漏写），warn：「装了没反应」最常见的来路
  * - 入口（{@link packageEntry}）解不出的 warn、不收
+ * - 插件名取包清单的 name；没写或不是字符串的取 `fallbackName`，没给就记 error、不收：包名是插件的身份
  * - 包清单与包目录是从盘上读进来的：查这一个包时出错（如入口所在的目录读不了）记 error、不收，同一次发现里别的包照常
  *
  * @param label 出声时怎么称呼这个包：扫目录的给子目录名，node_modules 加载器给依赖名
+ * @param manifest 从 `dir` 读出的包清单（{@link readManifest}），读不出时为 null
+ * @param fallbackName 包清单没写 name 时的插件名：node_modules 加载器给依赖名，扫目录的不给
  */
 export function pluginPackage(
   logger: Logger,
   label: string,
   dir: string,
-): { manifest: Record<string, unknown>; entry: string } | undefined {
+  manifest: Record<string, unknown> | null,
+  fallbackName?: string,
+): PluginDescriptor | undefined {
   try {
-    const manifest = readManifest(dir);
     if (!manifest) return undefined;
     if (!declaresPlugin(manifest)) {
       const peers = { ...(manifest.peerDependencies as object), ...(manifest.dependencies as object) };
@@ -131,10 +162,18 @@ export function pluginPackage(
       return undefined;
     }
     const entry = packageEntry(dir, manifest);
-    if (entry) return { manifest, entry };
-    logger.warn(
-      `插件 "${label}" 入口无法解析（exports 的 "." 没有 import 条件可用的目标，或入口文件不存在：main 写错、没有构建、产物未打进 files），跳过`,
-    );
+    if (!entry) {
+      logger.warn(
+        `插件 "${label}" 入口无法解析（exports 的 "." 没有 import 条件可用的目标，或入口文件不存在：main 写错、没有构建、产物未打进 files），跳过`,
+      );
+      return undefined;
+    }
+    const name = typeof manifest.name === 'string' ? manifest.name : fallbackName;
+    if (name === undefined) {
+      logger.error(`插件包目录 "${label}" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载`);
+      return undefined;
+    }
+    return { name, source: entry, manifest, metadata: { dir } };
   } catch (err) {
     logger.error(`包 "${label}"（${dir}）查到一半出错，已跳过:`, err);
   }
@@ -177,8 +216,11 @@ function assertSameCore(hostCoreDir: string | undefined, pluginDir: unknown, plu
   );
 }
 
-/** 重新导入的模块地址上带的查询参数，值是代号 */
-const GENERATION = 'reload';
+/**
+ * 重新导入的模块地址上带的查询参数，值是代号。名字取插件一般不会用到的：插件引自己的模块时带的查询参数原样留着，
+ * 只有同名的这一个会被换成代号
+ */
+const GENERATION = 'host-generation';
 
 /** 每次重新导入开的一代：代号 → 包目录的地址（以 / 结尾）。只增不减：ES 模块卸不掉，换下的一代留在进程里 */
 const generations = new Map<string, string>();
@@ -251,18 +293,16 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
         return [];
       }
       const deps = {
-        ...((rootPkg.dependencies as Record<string, string>) ?? {}),
-        ...((rootPkg.optionalDependencies as Record<string, string>) ?? {}),
+        ...(rootPkg.dependencies as Record<string, string>),
+        ...(rootPkg.optionalDependencies as Record<string, string>),
       };
 
       const discovered: PluginDescriptor[] = [];
       for (const dep of Object.keys(deps)) {
         // 未安装保持安静
         const dir = packageDirFrom(projectDir, dep);
-        const pkg = dir && pluginPackage(logger, dep, dir);
-        if (!pkg) continue;
-        const name = typeof pkg.manifest.name === 'string' ? pkg.manifest.name : dep;
-        discovered.push({ name, source: pkg.entry, manifest: pkg.manifest, metadata: { dir } });
+        const desc = dir && pluginPackage(logger, dep, dir, readManifest(dir), dep);
+        if (desc) discovered.push(desc);
       }
       return discovered;
     },

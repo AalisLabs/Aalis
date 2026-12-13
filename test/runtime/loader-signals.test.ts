@@ -15,6 +15,7 @@ import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
+const repoRoot = join(import.meta.dirname, '..', '..');
 const hub = new LogHub();
 const loaderLogger = new DefaultLogger('aalis:loader', 'info', hub);
 
@@ -202,7 +203,7 @@ describe('加载链信号', () => {
 
   it('仓库自托管入口（安装集是仓库根，扫 packages/）：本仓的包都不触发疑似缺关键词告警', async () => {
     const { logger, warns: local } = capturingLogger();
-    await createFsPluginLoader(join(import.meta.dirname, '..', '..', 'packages')).discover(logger);
+    await createFsPluginLoader(join(repoRoot, 'packages')).discover(logger);
     expect(local.filter(w => w.includes('缺 "aalis-plugin"'))).toEqual([]);
   });
 });
@@ -241,6 +242,16 @@ describe('插件入口按 import 条件解析', () => {
     ['plugin-main-noext', { type: 'module', main: 'dist/index' }, ['dist/index.js']],
     ['plugin-main-dir', { type: 'module', main: 'lib' }, ['lib/index.js']],
     ['plugin-index-fallback', { type: 'module' }, ['index.js']],
+    // 目标是相对包目录的地址：%20 是空格
+    ['plugin-encoded-target', { exports: './entry%20file.mjs' }, ['entry file.mjs']],
+    // 条件的值是数组、各项都没有匹配的条件：这个条件算没有匹配，接着看下一个
+    [
+      'plugin-condition-array-unmatched',
+      { exports: { import: [{ worker: './w.mjs' }], default: './esm.mjs' } },
+      ['w.mjs', 'esm.mjs'],
+    ],
+    // 回退数组里落到包目录之外的一项是无效目标，跳过它看下一项
+    ['plugin-array-escape-fallback', { exports: ['./../plugin-dual/esm.mjs', './esm.mjs'] }, ['esm.mjs']],
   ];
   /** 入口解不出的写法：[包名, package.json 字段]，包内都有 index.mjs */
   const unresolvable: Array<[string, Record<string, unknown>]> = [
@@ -248,6 +259,15 @@ describe('插件入口按 import 条件解析', () => {
     ['plugin-require-only', { exports: { '.': { require: './index.mjs' } } }],
     ['plugin-target-missing', { exports: './missing.mjs' }],
     ['plugin-target-bare', { exports: { '.': 'index.mjs' } }],
+    // 命中的条件值是 null、空数组或只含 null 的数组：到此为止，不再看后面的条件
+    ['plugin-condition-null', { exports: { import: null, default: './index.mjs' } }],
+    ['plugin-condition-empty-array', { exports: { import: [], default: './index.mjs' } }],
+    ['plugin-condition-array-null', { exports: { import: [null], default: './index.mjs' } }],
+    // 命中的条件值无效（不以 ./ 开头的字符串、数字）：同样到此为止
+    ['plugin-condition-invalid', { exports: { import: 'index.mjs', default: './index.mjs' } }],
+    ['plugin-condition-number', { exports: { import: 5, default: './index.mjs' } }],
+    // 目标落到包目录之外：这里指向旁边一个包里真有的文件
+    ['plugin-target-escapes', { exports: './../plugin-dual/esm.mjs' }],
   ];
 
   beforeEach(() => {
@@ -302,8 +322,19 @@ describe('插件入口按 import 条件解析', () => {
     expect(warns.filter(w => !unresolvable.some(([name]) => w.includes(`"${name}"`)))).toEqual([]);
   });
 
-  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头）：逐个 warn 入口无法解析并跳过', async () => {
+  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头、命中的条件值是 null 或无效、目标落到包目录之外）：Node 同样导入不了，逐个 warn 入口无法解析并跳过', async () => {
     const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    const names = unresolvable.map(([name]) => name);
+    const script = `for (const n of ${JSON.stringify(names)}) console.log(await import(n).then(() => 'imported', e => e.code))`;
+    const byNode = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: proj,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .trim()
+      .split('\n');
+    expect(byNode).toHaveLength(names.length);
+    expect(byNode).not.toContain('imported');
     for (const [name] of unresolvable) {
       expect(found.some(d => d.name === name)).toBe(false);
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
@@ -318,6 +349,34 @@ describe('插件入口按 import 条件解析', () => {
     for (const [name] of unresolvable) {
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
     }
+  });
+
+  // 本进程启动时没带这个参数：另起两个带着它的 Node，一个按包名 import 作对照，一个经 tsx 跑入口解析
+  it('启动参数显式给的 --conditions=require 也算在内：与带着它的 Node 对包名 import 解析到的是同一个文件', () => {
+    const dir = join(proj, 'node_modules', 'plugin-require-condition');
+    writePkg(join(proj, 'node_modules'), 'plugin-require-condition', {
+      keywords: ['aalis-plugin'],
+      exports: { require: './req.mjs', import: './esm.mjs' },
+    });
+    for (const file of ['req.mjs', 'esm.mjs']) writeFileSync(join(dir, file), entry('plugin-require-condition'));
+    const node = (cwd: string, args: string[]): string =>
+      execFileSync(process.execPath, ['--conditions=require', ...args], { cwd, encoding: 'utf-8' }).trim();
+    const byNode = node(proj, [
+      '--input-type=module',
+      '-e',
+      'console.log(import.meta.resolve("plugin-require-condition"))',
+    ]);
+    const source = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'node-modules-loader.ts')).href;
+    const ours = node(repoRoot, [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `const { packageEntry, readManifest } = await import(${JSON.stringify(source)});\n` +
+        `const dir = ${JSON.stringify(dir)};\nconsole.log(packageEntry(dir, readManifest(dir)));`,
+    ]);
+    expect(byNode).toMatch(/req\.mjs$/);
+    expect(pathToFileURL(ours).href).toBe(byNode);
   });
 });
 

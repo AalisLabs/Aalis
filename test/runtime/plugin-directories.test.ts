@@ -11,9 +11,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { pathToFileURL } from 'node:url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PluginDirectory } from '../../packages/api-plugin-source/src/index.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { App, definePlugin, type Logger, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
-import type { PluginDescriptor, PluginLoader } from '../../packages/core/src/plugin-discovery.js';
+import {
+  createPluginDiscovery,
+  type PluginDescriptor,
+  type PluginLoader,
+} from '../../packages/core/src/plugin-discovery.js';
 import {
   attachPluginDirectory,
   directorySync,
@@ -105,18 +112,90 @@ describe('从接着的目录装载（真实子进程）', () => {
     expect(observed.heldByOther).toBe(false);
   });
 
-  it('摘掉之后发现不再看它，先前从它发现的包不再导入，它的解析钩子不再管；再接上同一个目录，先前从它导入的定义仍认得出', () => {
+  it('摘掉之后发现不再看它，先前从它发现的包不再导入，它的解析钩子不再管；再接上同一个目录是新的一次，先前那一次导入的定义不算它的', () => {
     const after = observed.afterDetach as { discovered: string[]; load: string; escapes: unknown };
     // 另接的那个目录还在
     expect(after.discovered).toEqual(['zz-hosted', 'zz-taken', 'zz-solo']);
     expect(after.load).toMatch(/^插件 "zz-mine" 所在的目录 .*data\/plugins 已不是插件来源，不装载$/);
     expect(after.escapes).toBe(true);
-    expect(observed.heldAgain).toBe(true);
+    expect(observed.heldAgain).toBe(false);
   });
 
   // 各组两项：目录里导入的定义、宿主的加载器导入的定义（这里它没有 stale，不受接目录、摘目录影响）
-  it('目录里导入的定义：目录摘掉之后算来源撤掉了，再接上又不算', () => {
-    expect(observed.stale).toEqual({ attached: [false, false], detached: [true, false], again: [false, false] });
+  it('目录里导入的定义：目录摘掉之后算来源撤掉了，再接上同一个目录也仍算撤掉', () => {
+    expect(observed.stale).toEqual({ attached: [false, false], detached: [true, false], again: [true, false] });
+  });
+});
+
+// 目录里的模块引包经接目录时登记的解析钩子，钩子只在真实的进程里生效：在临时目录里建一个安装集与一个插件目录，经 tsx 起一个
+// Node 接上目录、装载两个插件，交回规则被问到的说明符与装载的结果
+describe('目录里的模块引包（真实子进程）', () => {
+  let base: string;
+  let observed: { asked: string[]; own: unknown; refused: unknown };
+
+  beforeAll(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-resolve-')));
+    const write = (file: string, content: string): void => {
+      mkdirSync(join(base, file, '..'), { recursive: true });
+      writeFileSync(join(base, file), content);
+    };
+    const pkg = (dir: string, manifest: Record<string, unknown>, source: string): void => {
+      write(`${dir}/package.json`, JSON.stringify({ type: 'module', main: 'index.js', ...manifest }));
+      write(`${dir}/index.js`, source);
+    };
+    write('app/package.json', JSON.stringify({ name: 'app' }));
+    // 规则说共用、安装集里没有的两个包：own-lib 在插件自己的文件夹里，out-lib 只在插件目录之外（它的上一层）
+    pkg(
+      'data/plugins/own',
+      { name: 'zz-own', keywords: ['aalis-plugin'] },
+      "import 'path';\nimport { own } from 'own-lib';\nexport default { name: 'zz-own', apply() {}, own };\n",
+    );
+    pkg('data/plugins/own/node_modules/own-lib', { name: 'own-lib' }, "export const own = 'her folder';\n");
+    pkg(
+      'data/plugins/out',
+      { name: 'zz-out', keywords: ['aalis-plugin'] },
+      "import 'out-lib';\nexport default { name: 'zz-out', apply() {} };\n",
+    );
+    pkg('data/node_modules/out-lib', { name: 'out-lib' }, 'export {};\n');
+    const source = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'plugin-directories.ts')).href;
+    const script = [
+      `const { withPluginDirectories } = await import(${JSON.stringify(source)});`,
+      'const logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };',
+      'const asked = [];',
+      'const primary = { discover: async () => [], load: async () => null };',
+      `const loader = withPluginDirectories(primary, ${JSON.stringify(join(base, 'app'))});`,
+      `loader.attach(${JSON.stringify(join(base, 'data', 'plugins'))}, specifier => {`,
+      '  asked.push(specifier);',
+      '  return true;',
+      '});',
+      'const found = await loader.discover(logger);',
+      'const load = name => loader.load(found.find(d => d.name === name), logger);',
+      "const own = await load('zz-own').then(definition => definition.own, err => err.message);",
+      "const refused = await load('zz-out').then(() => null, err => err.message);",
+      'console.log(JSON.stringify({ asked: [...new Set(asked)].sort(), own, refused }));',
+    ].join('\n');
+    const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+      timeout: 20_000,
+    });
+    if (run.status !== 0) throw new Error(`子进程没有跑完：${run.stderr}`);
+    observed = JSON.parse(run.stdout) as typeof observed;
+  });
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('不带 node: 前缀的内置模块也不问规则', () => {
+    expect(observed.asked).toEqual(['out-lib', 'own-lib']);
+  });
+
+  it('规则说共用、宿主各处都解析不到的包，从插件自己的位置解析：取它自己文件夹里的，落到目录之外的照旧不装', () => {
+    expect(observed.own).toBe('her folder');
+    expect(observed.refused).toMatch(
+      /模块 .*data\/plugins\/out\/index\.js 引的 "out-lib" 不在这个目录里（.*data\/node_modules\/out-lib\/index\.js）/,
+    );
   });
 });
 
@@ -203,18 +282,26 @@ describe('目录变了之后对一遍', () => {
     manifest(dir, name);
     write(`${dir}/dist/index.js`, 'v1');
   };
-  /** 记基线，交回对一遍的函数与它调过的动作。`holders`：名字 → 登记着的是不是这个目录里这一份，没写的是没人登记 */
-  function baseline(holders: Record<string, boolean> = {}) {
+  /**
+   * 先对一遍记下基线，交回之后对一遍的函数，它交回那一遍调的动作。`registered` 是登记情况的替身：名字 → 登记着的是不是这个
+   * 目录里这一份，没写的是没人登记；卸下的随之不再登记，用例在两遍之间改它表示别处登记了
+   */
+  async function baseline(registered: Record<string, boolean | undefined> = {}) {
     const calls: string[] = [];
     const record = (call: string) => async () => {
       calls.push(call);
     };
     const sync = directorySync(root, {
-      holds: name => holders[name],
+      holds: name => registered[name],
+      held: () => Object.keys(registered).filter(name => registered[name]),
       rescan: record('rescan'),
       reload: name => record(`reload ${name}`)(),
-      unload: name => record(`unload ${name}`)(),
+      unload(name) {
+        registered[name] = undefined;
+        return record(`unload ${name}`)();
+      },
     });
+    await sync();
     /** 对一遍，交回这一遍调的动作 */
     return async () => {
       calls.length = 0;
@@ -225,12 +312,12 @@ describe('目录变了之后对一遍', () => {
 
   it('基线之后什么都没变：不动', async () => {
     built('a', 'zz-a');
-    const sync = baseline({ 'zz-a': true });
+    const sync = await baseline({ 'zz-a': true });
     expect(await sync()).toEqual([]);
   });
 
   it('新出现的包有入口、名字没人登记：热扫描，两个新包也只扫一次', async () => {
-    const sync = baseline();
+    const sync = await baseline();
     built('a', 'zz-a');
     built('b', 'zz-b');
     expect(await sync()).toEqual(['rescan']);
@@ -238,7 +325,7 @@ describe('目录变了之后对一遍', () => {
   });
 
   it('新出现的包还解析不出入口（没构建）：不动；入口出来了才热扫描', async () => {
-    const sync = baseline();
+    const sync = await baseline();
     manifest('a', 'zz-a');
     write('a/src/index.ts', 'source');
     expect(await sync()).toEqual([]);
@@ -250,7 +337,7 @@ describe('目录变了之后对一遍', () => {
     built('a', 'zz-a');
     built('b', 'zz-b');
     write('a/dist/deep/inner.js', 'v1');
-    const sync = baseline({ 'zz-a': true, 'zz-b': true });
+    const sync = await baseline({ 'zz-a': true, 'zz-b': true });
     write('a/dist/deep/inner.js', 'v2 longer');
     expect(await sync()).toEqual(['reload zz-a']);
     write('a/src/index.ts', 'source');
@@ -266,7 +353,7 @@ describe('目录变了之后对一遍', () => {
     manifest('a', 'zz-a', 'index.js');
     write('a/index.js', 'v1');
     write('a/node_modules/dep/index.js', 'v1');
-    const sync = baseline({ 'zz-a': true });
+    const sync = await baseline({ 'zz-a': true });
     write('a/node_modules/dep/index.js', 'v2 longer');
     expect(await sync()).toEqual([]);
     write('a/lib/util.js', 'new file');
@@ -275,7 +362,7 @@ describe('目录变了之后对一遍', () => {
 
   it('名字被别处来的同名插件占着：变了、删了都不动', async () => {
     built('a', 'zz-a');
-    const sync = baseline({ 'zz-a': false });
+    const sync = await baseline({ 'zz-a': false });
     write('a/dist/index.js', 'v2 longer');
     expect(await sync()).toEqual([]);
     rmSync(join(root, 'a'), { recursive: true });
@@ -284,7 +371,7 @@ describe('目录变了之后对一遍', () => {
 
   it('文件夹删了、包清单读不出、不再是这个名字或不再声明是插件：卸下登记着的这一份', async () => {
     for (const dir of ['a', 'b', 'c', 'd']) built(dir, `zz-${dir}`);
-    const sync = baseline({ 'zz-a': true, 'zz-b': true, 'zz-c': true, 'zz-d': true });
+    const sync = await baseline({ 'zz-a': true, 'zz-b': true, 'zz-c': true, 'zz-d': true });
     rmSync(join(root, 'a'), { recursive: true });
     write('b/package.json', '{ 写坏了');
     manifest('c', 'zz-renamed');
@@ -298,7 +385,7 @@ describe('目录变了之后对一遍', () => {
     built('a', 'zz-dup');
     built('b', 'zz-dup');
     const [first, second] = readdirSync(root) as [string, string];
-    const sync = baseline({ 'zz-dup': true });
+    const sync = await baseline({ 'zz-dup': true });
     write(`${second}/dist/index.js`, 'v2 longer');
     expect(await sync()).toEqual([]);
     write(`${first}/dist/index.js`, 'v2 longer');
@@ -309,23 +396,39 @@ describe('目录变了之后对一遍', () => {
     expect(await sync()).toEqual(['unload zz-dup']);
   });
 
-  it('包清单里没有名字的不算', async () => {
-    const sync = baseline();
+  // 这样的包装不上，热扫描是为了让发现记下拒载的原因
+  it('包清单没写 name 的插件包入口出来了或变了：热扫描一次；没变的不再扫', async () => {
+    const sync = await baseline();
     write('a/package.json', JSON.stringify({ main: 'index.js', keywords: ['aalis-plugin'] }));
     write('a/index.js', 'v1');
+    expect(await sync()).toEqual(['rescan']);
+    expect(await sync()).toEqual([]);
+    write('a/index.js', 'v2 longer');
+    expect(await sync()).toEqual(['rescan']);
+    // 入口暂时没了（正在构建）：不扫
+    rmSync(join(root, 'a', 'index.js'));
     expect(await sync()).toEqual([]);
   });
 
   it('不在了的包没人登记（上一遍就没装上）：不动', async () => {
     built('a', 'zz-a');
-    const sync = baseline();
+    const sync = await baseline();
     rmSync(join(root, 'a'), { recursive: true });
     expect(await sync()).toEqual([]);
   });
 
+  it('别处的热扫描装上、这个目录还没对过就从盘上删掉的包：登记着的是这一份就卸下', async () => {
+    const registered: Record<string, boolean | undefined> = {};
+    const sync = await baseline(registered);
+    built('a', 'zz-a');
+    registered['zz-a'] = true;
+    rmSync(join(root, 'a'), { recursive: true });
+    expect(await sync()).toEqual(['unload zz-a']);
+  });
+
   it('文件夹在但入口没了（正在构建）：不动；入口回来就重新导入', async () => {
     built('a', 'zz-a');
-    const sync = baseline({ 'zz-a': true });
+    const sync = await baseline({ 'zz-a': true });
     rmSync(join(root, 'a', 'dist'), { recursive: true });
     expect(await sync()).toEqual([]);
     write('a/dist/index.js', 'v2 longer');
@@ -334,14 +437,14 @@ describe('目录变了之后对一遍', () => {
 
   it('上一遍没装上的包变了：再热扫描', async () => {
     built('a', 'zz-a');
-    const sync = baseline();
+    const sync = await baseline();
     expect(await sync()).toEqual([]);
     write('a/dist/index.js', 'v2 longer');
     expect(await sync()).toEqual(['rescan']);
   });
 
   it('符号链接的子目录不看', async () => {
-    const sync = baseline();
+    const sync = await baseline();
     const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-sync-'));
     try {
       writeFileSync(join(elsewhere, 'package.json'), JSON.stringify({ name: 'zz-linked', keywords: ['aalis-plugin'] }));
@@ -356,7 +459,7 @@ describe('目录变了之后对一遍', () => {
   it('入口目录里有读不了的子目录（与读到一半目录没了同一条路）：不动，也不当成不在了', async () => {
     built('a', 'zz-a');
     write('a/dist/deep/inner.js', 'v1');
-    const sync = baseline({ 'zz-a': true });
+    const sync = await baseline({ 'zz-a': true });
     /** 子目录读不了的时候对一遍 */
     const whileUnreadable = async (): Promise<string[]> => {
       chmodSync(join(root, 'a', 'dist', 'deep'), 0o000);
@@ -379,7 +482,7 @@ describe('目录变了之后对一遍', () => {
     try {
       writeFileSync(join(elsewhere, 'index.js'), 'v1');
       writeFileSync(join(elsewhere, 'other.js'), 'v1');
-      const sync = baseline();
+      const sync = await baseline();
       manifest('a', 'zz-a');
       symlinkSync(elsewhere, join(root, 'a', 'dist'));
       expect(await sync()).toEqual(['rescan']);
@@ -392,26 +495,9 @@ describe('目录变了之后对一遍', () => {
     }
   });
 
-  it('给了上一遍的记录：第一遍与它比，不与调用时的样子比', async () => {
-    built('a', 'zz-a');
-    const calls: string[] = [];
-    const sync = directorySync(
-      root,
-      {
-        holds: () => undefined,
-        rescan: async () => void calls.push('rescan'),
-        reload: async () => {},
-        unload: async () => {},
-      },
-      new Map(),
-    );
-    await sync();
-    expect(calls).toEqual(['rescan']);
-  });
-
   it('整个目录没了：登记着的都卸下', async () => {
     built('a', 'zz-a');
-    const sync = baseline({ 'zz-a': true });
+    const sync = await baseline({ 'zz-a': true });
     rmSync(root, { recursive: true });
     expect(await sync()).toEqual(['unload zz-a']);
   });
@@ -421,11 +507,11 @@ describe('目录变了之后对一遍', () => {
     let finish!: () => void;
     const sync = directorySync(root, {
       holds: () => true,
+      held: () => [],
       rescan: async () => {},
       reload: () => new Promise<void>(resolve => (finish = resolve)),
       unload: async () => {},
     });
-    write('a/dist/index.js', 'v2 longer');
     let settled = false;
     const done = sync().then(() => {
       settled = true;
@@ -545,6 +631,19 @@ describe('接上的目录的句柄', () => {
     await directory.sync();
     expect(instances(app)).toEqual(['zz-taken']);
     expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
+  });
+
+  it('一个包不在了只卸这个名字的实例，同一个目录装载的别的插件不动', async () => {
+    const { app, directory } = await attached([
+      definePlugin({ name: 'zz-a', apply() {} }),
+      definePlugin({ name: 'zz-b', apply() {} }),
+    ]);
+    built('a', 'zz-a');
+    built('b', 'zz-b');
+    await directory.sync();
+    rmSync(join(root, 'a'), { recursive: true });
+    await directory.sync();
+    expect(instances(app)).toEqual(['zz-b']);
   });
 
   it('一个动作失败只记下、不拒绝，之后照常对', async () => {
@@ -704,5 +803,227 @@ describe('接上的目录的句柄', () => {
     expect(removed).toBe(true);
     release();
     await syncing;
+  });
+
+  it('remove 卸的途中又有从这个目录导入的定义登记上实例（如热扫描从还在册的定义登记后缀实例）：接着卸，兑现时一个不剩', async () => {
+    let closing!: () => void;
+    const closed = new Promise<void>(resolve => {
+      closing = resolve;
+    });
+    const mine = definePlugin({
+      name: 'zz-a',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closed);
+      },
+    });
+    const { app, directory } = await attached([mine]);
+    const removing = directory.remove();
+    await macrotask();
+    expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
+    await app.plugins.register(mine, {}, 'zz-a:second');
+    closing();
+    await removing;
+    expect(instances(app)).toEqual([]);
+  });
+
+  // 发现驱动问过加载器来源没撤掉、到登记之间没有间隙；在这一段里调的 remove（如配置同步的日志回调里）看不到将要登记的
+  it('remove 在发现驱动过了来源检查、还没登记的那一段里调：随后登记上的也卸下', async () => {
+    const mine = definePlugin({ name: 'zz-a', apply() {} });
+    const { app } = await attached();
+    let removing!: Promise<void>;
+    const directory: PluginDirectory = attachPluginDirectory(
+      app,
+      {
+        async rescan() {
+          removing = directory.remove();
+          await app.plugins.register(mine);
+          return [];
+        },
+        reload: async () => true,
+      },
+      { attach: dir => ({ dir, holds: definition => definition === mine, detach() {} }) },
+      root,
+      { shared: SHARED },
+    );
+    built('a', 'zz-a');
+    await directory.sync();
+    await removing;
+    expect(instances(app)).toEqual([]);
+  });
+
+  it('开始停机之后调的 remove 当场兑现，不去卸从这个目录装载的实例：它们由停机关掉', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const mine = definePlugin({
+      name: 'zz-a',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => gate);
+      },
+    });
+    const { app, directory } = await attached([mine]);
+    const unload = vi.spyOn(app.plugins, 'unload');
+    const stopped = app.stop();
+    try {
+      let removed = false;
+      void directory.remove().then(() => {
+        removed = true;
+      });
+      await macrotask();
+      expect(removed).toBe(true);
+      expect(unload).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    await stopped;
+  });
+
+  it.each([
+    ['remove 之后', (_app: App, directory: PluginDirectory) => directory.remove()],
+    ['开始停机之后', (app: App) => app.stop()],
+  ])('%s调的 sync 当场兑现，不排在卡住的那一遍后面', async (_label, end) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { app } = await attached();
+    const directory = attachPluginDirectory(
+      app,
+      {
+        async rescan() {
+          await gate;
+          return [];
+        },
+        reload: async () => true,
+      },
+      { attach: dir => ({ dir, holds: () => false, detach() {} }) },
+      root,
+      { shared: SHARED },
+    );
+    built('a', 'zz-a');
+    const stuck = directory.sync();
+    await macrotask();
+    await end(app, directory);
+    let settled = false;
+    void directory.sync().then(() => {
+      settled = true;
+    });
+    await macrotask();
+    expect(settled).toBe(true);
+    release();
+    await stuck;
+  });
+});
+
+// 撤掉再接上、同名与没写 name 的包：目录、加载器、发现驱动与内核实例都是真的，装载在用例运行器里导入（解析钩子在这里不生效，
+// 这几条用不到它）
+describe('接上的目录：真实的加载器与发现驱动', () => {
+  let root: string;
+  let app: App;
+  let loader: ReturnType<typeof withPluginDirectories>;
+  let discovery: ReturnType<typeof createPluginDiscovery>;
+  let warns: string[];
+  let errors: string[];
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-real-')));
+    warns = [];
+    errors = [];
+    const line = (args: unknown[]): string => args.map(String).join(' ');
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args: unknown[]) => void warns.push(line(args)),
+      error: (...args: unknown[]) => void errors.push(line(args)),
+      child: () => logger,
+    };
+    app = new App({ logger });
+    loader = withPluginDirectories({ discover: async () => [], load: async () => null }, root);
+    discovery = createPluginDiscovery(app, loader, createConfigStore({}));
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await app.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const attach = (): PluginDirectory => attachPluginDirectory(app, discovery, loader, root, { shared: () => false });
+  /** 在 root 下的 folder 里写一个插件包，入口在包根 */
+  const plugin = (folder: string, manifest: Record<string, unknown>, source: string): void => {
+    mkdirSync(join(root, folder), { recursive: true });
+    writeFileSync(
+      join(root, folder, 'package.json'),
+      JSON.stringify({ type: 'module', main: 'index.js', keywords: ['aalis-plugin'], ...manifest }),
+    );
+    writeFileSync(join(root, folder, 'index.js'), source);
+  };
+  const bare = (name: string): string => `export default { name: ${JSON.stringify(name)}, apply() {} };\n`;
+
+  it('导入到一半时撤掉、删掉这个包再接上同一个目录：那一次导入出来的定义不登记', async () => {
+    let reached = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    vi.stubGlobal('zzPluginGate', () => {
+      reached = true;
+      return gate;
+    });
+    plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${bare('zz-gated')}`);
+    const first = attach();
+    const syncing = first.sync();
+    await expect.poll(() => reached).toBe(true);
+    await first.remove();
+    rmSync(join(root, 'gated'), { recursive: true });
+    attach();
+    release();
+    await syncing;
+    expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
+  });
+
+  it('撤掉之后再调旧句柄的 remove：后来接上的那一次与它装的插件不受影响', async () => {
+    plugin('a', { name: 'zz-a' }, bare('zz-a'));
+    const first = attach();
+    await first.remove();
+    const second = attach();
+    await second.sync();
+    expect(app.plugins.getPlugin('zz-a')?.state).toBe('active');
+    await first.remove();
+    expect(app.plugins.getPlugin('zz-a')?.state).toBe('active');
+    // 后来接上的那一次照常管着这个目录：新放进的包装载，删掉的包卸下
+    plugin('b', { name: 'zz-b' }, bare('zz-b'));
+    rmSync(join(root, 'a'), { recursive: true });
+    await second.sync();
+    expect(app.plugins.getStatus().map(status => [status.instanceId, status.state])).toEqual([['zz-b', 'active']]);
+  });
+
+  // 对一遍时看的是排在前面的那一份，它算不出指纹就不热扫描；这里由别处的一次热扫描触发发现
+  it('几个文件夹的包同名：读目录时排在前面的那一份占住名字，它入口解不出时后面的也不装，每个后面的记一条 warn 点名它与占住名字的那一个', async () => {
+    for (const folder of ['dup-one', 'dup-two', 'dup-three']) mkdirSync(join(root, folder));
+    const [first, ...later] = readdirSync(root) as [string, string, string];
+    // 排在前面的那份没构建：入口文件不在
+    writeFileSync(
+      join(root, first, 'package.json'),
+      JSON.stringify({ name: 'zz-dup', type: 'module', main: 'index.js', keywords: ['aalis-plugin'] }),
+    );
+    for (const folder of later) plugin(folder, { name: 'zz-dup' }, bare('zz-dup'));
+    attach();
+    await discovery.rescan();
+    expect(app.plugins.getPlugin('zz-dup')).toBeUndefined();
+    for (const folder of later) {
+      expect(warns.filter(w => w.includes(folder))).toEqual([expect.stringContaining(first)]);
+    }
+  });
+
+  it('只多出一个包清单没写 name 的插件包：对一遍时发现记下拒载原因，没变的不再记', async () => {
+    const directory = attach();
+    await directory.sync();
+    plugin('nameless', {}, bare('nameless'));
+    await directory.sync();
+    await directory.sync();
+    expect(errors.filter(e => e.includes('"nameless"') && e.includes('没有写 name'))).toHaveLength(1);
   });
 });

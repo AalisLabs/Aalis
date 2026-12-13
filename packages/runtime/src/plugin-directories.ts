@@ -1,6 +1,6 @@
 import { type Dirent, readdirSync, realpathSync, statSync } from 'node:fs';
-import { registerHooks } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { isBuiltin, registerHooks } from 'node:module';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, type PluginDirectory } from '@aalis/api-plugin-source';
 import {
@@ -11,10 +11,10 @@ import {
   type PluginDescriptor,
   type PluginDiscovery,
   type PluginLoader,
+  type PluginStatusEntry,
 } from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
-import { importPluginDefinition, packageEntry, readManifest } from './node-modules-loader.js';
-import { discoverPluginPackages } from './providers.js';
+import { importPluginDefinition, packageEntry, pluginPackage, readManifest } from './node-modules-loader.js';
 
 // ============================================================
 // plugin-directories —— 安装集之外的插件目录
@@ -24,16 +24,16 @@ import { discoverPluginPackages } from './providers.js';
 // 叫宿主对一遍：新出现的装载，构建产物变了的重新导入，不在了的卸下。接哪个目录、什么时候对，宿主不管。
 // ============================================================
 
-/** 一个目录下认得出的插件包：名字 → 指纹（{@link fingerprint}） */
+/** 一个目录下认得出的插件包：名字（或子目录）→ 指纹（{@link fingerprint}） */
 type Prints = Map<string, string | undefined>;
 
-/** 接着的一个目录 */
+/** 接上的一个目录：每接一次是一个，撤掉之后同一个目录再接上是新的一个 */
 interface AttachedDirectory {
   /** 目录的真实路径 */
   readonly dir: string;
-  /** 这份定义是不是从这个目录导入出来的（先前接着同一个目录时导入的也算） */
+  /** 这份定义是不是从这一次接上的目录导入出来的 */
   holds(definition: PluginDefinition): boolean;
-  /** 摘掉：之后的发现不再看它、不再从它导入，它的模块解析钩子注销 */
+  /** 摘掉：之后的发现不再看它、不再从它导入，它的模块解析钩子注销。再调不影响之后接上的同一个目录 */
   detach(): void;
 }
 
@@ -42,18 +42,66 @@ interface DirectoryPluginLoader extends PluginLoader {
   attach(dir: string, shared: (specifier: string) => boolean): AttachedDirectory;
 }
 
-/** 说明符是包名或包名加子路径：相对与绝对路径、`#` 打头的包内别名、带协议的（`node:`、`file:`、`data:`）都不是 */
-const isPackage = (specifier: string): boolean => !/^[./#]|^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier);
+/** 加载器记的接上的一次 */
+interface Source extends AttachedDirectory {
+  /** 目录的地址前缀（以 / 结尾） */
+  readonly rootUrl: string;
+}
+
+/**
+ * 说明符是包名或包名加子路径：相对与绝对路径、`#` 打头的包内别名、带协议的（`node:`、`file:`、`data:`）、Node 内置模块
+ * （带不带 `node:` 都算）都不是
+ */
+const isPackage = (specifier: string): boolean =>
+  !isBuiltin(specifier) && !/^[./#]|^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier);
+
+/** 目录下的一个子目录 */
+interface Folder {
+  /** 子目录的路径 */
+  readonly dir: string;
+  /** 包清单；读不出时为 null */
+  readonly manifest: Record<string, unknown> | null;
+  /** 名字被读目录时排在前面的同名插件包占着时，那一份所在的子目录：这一份不装 */
+  readonly shadowedBy?: string;
+}
+
+/**
+ * `root` 下的真实子目录（符号链接的不算）与各自的包清单，按读目录的次序。带 aalis-plugin 关键词、name 相同的几份里，排在
+ * 前面的那一份占住这个名字，不论它入口解不解得出、导入成不成。发现与对一遍都从这里取：装的与对一遍时看的是同一份
+ */
+function foldersIn(root: string): Folder[] {
+  let dirents: Dirent[];
+  try {
+    dirents = readdirSync(root, { withFileTypes: true });
+  } catch {
+    // 目录没了：里面的都不在了
+    return [];
+  }
+  const owners = new Map<string, string>();
+  return dirents
+    .filter(dirent => dirent.isDirectory())
+    .map(dirent => {
+      const dir = join(root, dirent.name);
+      const manifest = readManifest(dir);
+      const name = manifest?.name;
+      if (!declaresPlugin(manifest) || typeof name !== 'string') return { dir, manifest };
+      const shadowedBy = owners.get(name);
+      if (shadowedBy === undefined) owners.set(name, dir);
+      return { dir, manifest, shadowedBy };
+    });
+}
 
 /**
  * 在 `primary` 之后接上若干目录下的插件包，目录经 `attach` 接上。
  *
- * - `discover()`：先 `primary` 的，再各目录下的。插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下
- *   同名的包顶掉。
+ * - `discover()`：先 `primary` 的，再各目录下的（{@link foldersIn}；同一个目录里同名的只交出排在前面的那一份，后面的告警）。
+ *   插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下同名的包顶掉。
+ * - 每接一次是一个来源：描述符与导入出来的定义记的是这一次，不是目录的路径。撤掉之后同一个目录再接上是新的一次，先前那一次
+ *   发现的包不再导入、导入出来的定义算来源已撤掉（`stale`），在途的导入落定时也一样。
  * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
  *   发起导入的模块在这个目录里时，依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包
- *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才照常解析。于是包自己文件夹里即使另装了一份也用不到，进程里
- *   仍只有宿主那一份，导入前不必再核对；别的依赖照常取包自己文件夹里的。
+ *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从发起导入的模块照常解析。于是包自己文件夹里即使另装了一份
+ *   也用不到，进程里仍只有宿主那一份，导入前不必再核对；别的依赖照常取包自己文件夹里的。
  * - 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到外面的，导入失败
  *   （模块的地址是解开符号链接之后的）。接它的一方管得住往这个目录里写，管不住链接指向的地方：装了它，往那里写就绕过了
  *   这道管束，落到外面的模块引与宿主共用的包也不再经上面那条解析。Node 内置模块与解析到宿主那一份的包不在此限。
@@ -63,27 +111,27 @@ const isPackage = (specifier: string): boolean => !/^[./#]|^[A-Za-z][A-Za-z0-9+.
 export function withPluginDirectories(primary: PluginLoader, appDir: string): DirectoryPluginLoader {
   /** 宿主解析自己的包的位置，上一次 discover 时定下 */
   let anchors: string[] = [];
-  /** 接着的目录：真实路径 → 它的地址前缀 */
-  const attached = new Map<string, string>();
-  /** 描述符是从哪个目录发现的 */
-  const found = new WeakMap<PluginDescriptor, string>();
-  /** 定义是从哪个目录导入的 */
-  const origin = new WeakMap<PluginDefinition, string>();
+  /** 接着的各次：目录的真实路径 → 那一次 */
+  const attached = new Map<string, Source>();
+  /** 描述符是从哪一次接上的目录发现的 */
+  const found = new WeakMap<PluginDescriptor, Source>();
+  /** 定义是从哪一次接上的目录导入的 */
+  const origin = new WeakMap<PluginDefinition, Source>();
+  const live = (source: Source): boolean => attached.get(source.dir) === source;
 
-  const importFrom = async (dir: string, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
-    const rootUrl = attached.get(dir);
-    if (rootUrl === undefined) throw new Error(`插件 "${desc.name}" 所在的目录 ${dir} 已不是插件来源，不装载`);
+  const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
+    if (!live(source)) throw new Error(`插件 "${desc.name}" 所在的目录 ${source.dir} 已不是插件来源，不装载`);
     const entry = realpathSync(desc.source);
-    if (!pathToFileURL(entry).href.startsWith(rootUrl)) {
-      throw new Error(`插件 "${desc.name}" 的入口不在 ${dir} 里（${entry}），不装载`);
+    if (!pathToFileURL(entry).href.startsWith(source.rootUrl)) {
+      throw new Error(`插件 "${desc.name}" 的入口不在 ${source.dir} 里（${entry}），不装载`);
     }
     const definition = await importPluginDefinition(desc, undefined, logger, fresh);
-    if (definition) origin.set(definition, dir);
+    if (definition) origin.set(definition, source);
     return definition;
   };
   const load = (desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
-    const dir = found.get(desc);
-    if (dir !== undefined) return importFrom(dir, desc, logger, fresh);
+    const source = found.get(desc);
+    if (source !== undefined) return importFrom(source, desc, logger, fresh);
     return fresh && primary.reload ? primary.reload(desc, logger) : primary.load(desc, logger);
   };
 
@@ -94,9 +142,17 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
         dir => pathToFileURL(join(dir, 'package.json')).href,
       );
       const mine: PluginDescriptor[] = [];
-      for (const dir of [...attached.keys()]) {
-        for (const desc of await discoverPluginPackages(dir, logger, false)) {
-          found.set(desc, dir);
+      for (const source of attached.values()) {
+        for (const { dir, manifest, shadowedBy } of foldersIn(source.dir)) {
+          if (shadowedBy !== undefined) {
+            logger.warn(
+              `插件 "${manifest?.name}" 在 ${source.dir} 里有两份（${basename(shadowedBy)} 与 ${basename(dir)}），只认读目录时排在前面的那一份`,
+            );
+            continue;
+          }
+          const desc = pluginPackage(logger, basename(dir), dir, manifest);
+          if (!desc) continue;
+          found.set(desc, source);
           mine.push(desc);
         }
       }
@@ -105,52 +161,59 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     load: (desc, logger) => load(desc, logger, false),
     reload: (desc, logger) => load(desc, logger, true),
     stale(definition) {
-      const dir = origin.get(definition);
-      return dir === undefined ? (primary.stale?.(definition) ?? false) : !attached.has(dir);
+      const source = origin.get(definition);
+      return source === undefined ? (primary.stale?.(definition) ?? false) : !live(source);
     },
     attach(given, shared) {
       assertAbsolute('Plugin directory', given);
       const dir = realpathSync(given);
       if (attached.has(dir)) throw new Error(`Plugin directory is already attached: ${dir}`);
       const rootUrl = `${pathToFileURL(dir).href}/`;
-      attached.set(dir, rootUrl);
       const hooks = registerHooks({
         resolve(specifier, context, nextResolve) {
-          if (!context.parentURL?.startsWith(rootUrl)) return nextResolve(specifier, context);
+          const { parentURL } = context;
+          if (!parentURL?.startsWith(rootUrl)) return nextResolve(specifier, context);
           if (isPackage(specifier) && shared(specifier)) {
-            for (const parentURL of anchors) {
+            for (const anchor of anchors) {
               try {
-                return nextResolve(specifier, { ...context, parentURL });
+                return nextResolve(specifier, { ...context, parentURL: anchor });
               } catch {
                 // 这个位置解析不到，试下一个
               }
             }
           }
-          const result = nextResolve(specifier, context);
+          // 交给 nextResolve 的上下文会并进本钩子拿到的这一份（上面试过的位置留在了里面），所以把发起导入的模块显式交回去
+          const result = nextResolve(specifier, { ...context, parentURL });
           if (result.url.startsWith('file:') && !result.url.startsWith(rootUrl)) {
             throw new Error(
-              `${dir} 里的模块 ${fileURLToPath(context.parentURL)} 引的 "${specifier}" 不在这个目录里（${fileURLToPath(result.url)}），不装载`,
+              `${dir} 里的模块 ${fileURLToPath(parentURL)} 引的 "${specifier}" 不在这个目录里（${fileURLToPath(result.url)}），不装载`,
             );
           }
           return result;
         },
       });
-      return {
+      const source: Source = {
         dir,
-        holds: definition => origin.get(definition) === dir,
+        rootUrl,
+        holds: definition => origin.get(definition) === source,
         detach() {
+          if (!live(source)) return;
           attached.delete(dir);
           hooks.deregister();
         },
       };
+      attached.set(dir, source);
+      return source;
     },
   };
 }
 
 /** 对一遍时要问的与要做的 */
 interface DirectorySyncActions {
-  /** 这个名字登记着的是不是这个目录里这一份；别处来的同名插件占着时为 false，没有登记时为 undefined */
+  /** 这个名字登记着的是不是从这个目录导入的那一份；别处来的同名插件占着时为 false，没有登记时为 undefined */
   holds(name: string): boolean | undefined;
+  /** 在册的实例里定义是从这个目录导入的，它们的插件名 */
+  held(): Iterable<string>;
   rescan(): Promise<unknown>;
   reload(name: string): Promise<unknown>;
   unload(name: string): Promise<unknown>;
@@ -176,11 +239,15 @@ function fingerprint(dir: string, manifest: Record<string, unknown>): string | u
   try {
     const entry = packageEntry(dir, manifest);
     if (!entry) return undefined;
-    add(join(dir, 'package.json'));
     const [home, folder] = [realpathSync(dir), realpathSync(dirname(entry))];
-    // 入口所在目录经符号链接落到包目录之外的不进去走，只算入口文件：那里可以是任意大的一棵树，这样的包导入时也会被拒
-    if (folder === home || folder.startsWith(`${home}${sep}`)) walk(folder);
-    else add(entry);
+    // 入口就在包根：包清单随包根一起走到
+    if (folder === home) walk(home);
+    else {
+      add(join(dir, 'package.json'));
+      // 入口所在目录经符号链接落到包目录之外的不进去走，只算入口文件：那里可以是任意大的一棵树，这样的包导入时也会被拒
+      if (folder.startsWith(`${home}${sep}`)) walk(folder);
+      else add(entry);
+    }
     return lines.sort().join('\n');
   } catch {
     return undefined;
@@ -188,57 +255,44 @@ function fingerprint(dir: string, manifest: Record<string, unknown>): string | u
 }
 
 /**
- * `root` 下现在认得出的插件包（真实子目录、包清单读得出、带 aalis-plugin 关键词与名字）：名字 → 指纹。
- * 两个文件夹的包同名时算排在前面的那一份：发现按同一次序交出，同名的只装前一份
- */
-function scan(root: string): Prints {
-  const seen: Prints = new Map();
-  let dirents: Dirent[];
-  try {
-    dirents = readdirSync(root, { withFileTypes: true });
-  } catch {
-    // 目录没了：里面的都不在了
-    return seen;
-  }
-  for (const dirent of dirents) {
-    if (!dirent.isDirectory()) continue;
-    const dir = join(root, dirent.name);
-    // 包清单读不出：不算在
-    const manifest = readManifest(dir);
-    if (manifest && declaresPlugin(manifest) && typeof manifest.name === 'string' && !seen.has(manifest.name)) {
-      seen.set(manifest.name, fingerprint(dir, manifest));
-    }
-  }
-  return seen;
-}
-
-/**
- * 交回「对一遍」：把 `root`（接着的一个目录）下现在的插件包与上一遍记下的比，按差别调 `actions`，等这些动作落定。
- * 第一遍与 `known` 比，没给时与调本函数时的样子比。
+ * 交回「对一遍」：把 `root`（接着的一个目录）下现在的插件包（{@link foldersIn}，同名的只看占住名字的那一份）与上一遍记下的
+ * 比、与此刻的登记对，按差别调 `actions`，等这些动作落定。第一遍当作上一遍什么都没有。
  *
  * - 包的指纹变了（含新出现的）：登记着的是这一份就 `reload`；这个名字没有登记就 `rescan`（一遍里只调一次）；被别处来的
- *   同名插件占着的不动。
- * - 上一遍有、现在认不出了（文件夹删了、包清单读不出或不再是这个名字）：登记着的是这一份就 `unload`。
+ *   同名插件占着的不动。包清单没写 name 的插件包装不上，变了也 `rescan`：发现拒载它时记下原因。
+ * - 在册的实例里有定义从这个目录导入的、而这个名字现在目录里认不出了（文件夹删了、包清单读不出或不再是这个名字）：`unload`。
+ *   看的是此刻的登记，不论上一遍见没见过它（如别处的热扫描装上的）。
  * - 文件夹在但指纹算不出（正在构建）：不动，记着的指纹留到算得出时再比。
  */
-export function directorySync(root: string, actions: DirectorySyncActions, known = scan(root)): () => Promise<void> {
+export function directorySync(root: string, actions: DirectorySyncActions): () => Promise<void> {
+  /** 上一遍记下的指纹：插件名 → 占住这个名字的那一份的指纹 */
+  let named: Prints = new Map();
+  /** 上一遍记下的、包清单没写 name 的插件包的指纹：子目录 → 指纹 */
+  let nameless: Prints = new Map();
   return async () => {
-    const now = scan(root);
+    const nowNamed: Prints = new Map();
+    const nowNameless: Prints = new Map();
+    for (const { dir, manifest, shadowedBy } of foldersIn(root)) {
+      if (shadowedBy !== undefined || !manifest || !declaresPlugin(manifest)) continue;
+      // 算不出指纹的沿用记着的
+      const print = fingerprint(dir, manifest);
+      if (typeof manifest.name === 'string') nowNamed.set(manifest.name, print ?? named.get(manifest.name));
+      else nowNameless.set(dir, print ?? nameless.get(dir));
+    }
     const work: Promise<unknown>[] = [];
-    for (const name of known.keys()) {
-      if (!now.has(name) && actions.holds(name)) work.push(actions.unload(name));
+    for (const name of actions.held()) {
+      if (!nowNamed.has(name)) work.push(actions.unload(name));
     }
-    let unregistered = false;
-    for (const [name, print] of now) {
-      if (print === undefined) now.set(name, known.get(name));
-      else if (print !== known.get(name)) {
-        const holds = actions.holds(name);
-        if (holds) work.push(actions.reload(name));
-        else if (holds === undefined) unregistered = true;
-      }
+    let rescan = [...nowNameless].some(([dir, print]) => print !== nameless.get(dir));
+    for (const [name, print] of nowNamed) {
+      if (print === named.get(name)) continue;
+      const holds = actions.holds(name);
+      if (holds) work.push(actions.reload(name));
+      else if (holds === undefined) rescan = true;
     }
-    known = now;
-    if (unregistered) work.push(actions.rescan());
+    named = nowNamed;
+    nameless = nowNameless;
+    if (rescan) work.push(actions.rescan());
     await Promise.all(work);
   };
 }
@@ -247,10 +301,11 @@ export function directorySync(root: string, actions: DirectorySyncActions, known
  * plugin-source 的 `addDirectory`：把 `dir` 按规则 `shared` 接到 `loader` 上，交回句柄。
  *
  * - `sync()` 对一遍（{@link directorySync}）：新出现的经 `discovery.rescan` 装载，构建产物变了的经 `discovery.reload` 重新
- *   导入，不在了的把这个名字在册的各实例卸下。第一遍当作上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没
- *   做完时再调的排在它后面；开始停机之后、`remove()` 之后调的不对。
- * - `remove()` 当即摘掉目录，把从它装载的插件各实例卸下，等它们都关完。摘掉之后发现驱动导入不了它的包，已经导入、还没
- *   登记的也不再登记（加载器的 `stale`），所以不等在途的那一遍：那一遍可能正等着一个初始化不返回的插件。
+ *   导入，不在了的把这个名字在册、从这次接上的目录导入的各实例卸下。第一遍当作上一遍什么都没有，目录下现有的包都算新出现。
+ *   各遍依次做，一遍没做完时再调的排在它后面；开始停机之后、`remove()` 之后调的不对，当场兑现。
+ * - `remove()` 当即摘掉目录，把从它装载的插件各实例卸下，等它们都关完：卸完再看，卸的途中又有从它导入的定义登记上实例的
+ *   接着卸，兑现时一个不剩。摘掉之后发现驱动导入不了它的包，已经导入、还没登记的也不再登记（加载器的 `stale`），所以不等
+ *   在途的那一遍：那一遍可能正等着一个初始化不返回的插件。开始停机之后调的不等也不卸，当场兑现：那些实例由停机关掉。
  *
  * 一个动作失败只记下：同一遍里别的动作照常等，交回的 Promise 不拒绝
  */
@@ -265,48 +320,48 @@ export function attachPluginDirectory(
   const directory = loader.attach(dir, shared);
   const settled = (what: string, action: Promise<unknown>): Promise<unknown> =>
     action.catch(err => log.error(`${what}失败:`, err));
-  /** 在册的实例里，定义是从这个目录导入的（`name` 给了就只看这个名字的） */
-  const held = (name?: string): string[] =>
-    app.plugins
-      .getStatus()
-      .filter(status => name === undefined || status.name === name)
-      .map(status => status.instanceId)
-      .filter(id => {
-        const definition = app.plugins.getPlugin(id)?.definition;
-        return definition !== undefined && directory.holds(definition);
-      });
-  const unload = (instances: string[]): Promise<unknown> => Promise.all(instances.map(id => app.plugins.unload(id)));
-  const sync = directorySync(
-    directory.dir,
-    {
-      holds(name) {
-        const definition = moduleDefinitionOf(app, name);
-        return definition && directory.holds(definition);
-      },
-      rescan: () => settled(`装载 ${directory.dir} 里新出现的插件`, discovery.rescan()),
-      reload(name) {
-        log.info(`${directory.dir} 里的插件 "${name}" 变了，重新导入`);
-        return settled(`重新导入插件 "${name}" `, discovery.reload(name));
-      },
-      unload(name) {
-        log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
-        return settled(`卸下插件 "${name}" `, unload(held(name)));
-      },
+  /** 在册的实例里，定义是从这次接上的目录导入的那些 */
+  const instances = (): PluginStatusEntry[] =>
+    app.plugins.getStatus().filter(status => {
+      const definition = app.plugins.getPlugin(status.instanceId)?.definition;
+      return definition !== undefined && directory.holds(definition);
+    });
+  const unload = (entries: PluginStatusEntry[]): Promise<unknown> =>
+    Promise.all(entries.map(({ instanceId }) => app.plugins.unload(instanceId)));
+  const sync = directorySync(directory.dir, {
+    holds(name) {
+      const definition = moduleDefinitionOf(app, name);
+      return definition && directory.holds(definition);
     },
-    new Map(),
-  );
+    held: () => new Set(instances().map(status => status.name)),
+    rescan: () => settled(`装载 ${directory.dir} 里新出现的插件`, discovery.rescan()),
+    reload(name) {
+      log.info(`${directory.dir} 里的插件 "${name}" 变了，重新导入`);
+      return settled(`重新导入插件 "${name}" `, discovery.reload(name));
+    },
+    unload(name) {
+      log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
+      return settled(`卸下插件 "${name}" `, unload(instances().filter(status => status.name === name)));
+    },
+  });
 
   let last: Promise<unknown> = Promise.resolve();
   let removed = false;
   return {
     sync() {
+      if (removed || app.stopping) return Promise.resolve();
       last = last.then(() => (removed || app.stopping ? undefined : sync()));
       return last.then(() => {});
     },
     async remove() {
       removed = true;
       directory.detach();
-      await settled(`卸下 ${directory.dir} 里的插件`, unload(held()));
+      // 先卸一遍再看：卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、还没登记）又有从这个目录导入的定义
+      // 登记上的，接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉
+      do {
+        if (app.stopping) return;
+        await settled(`卸下 ${directory.dir} 里的插件`, unload(instances()));
+      } while (instances().length > 0);
     },
   };
 }

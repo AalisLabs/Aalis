@@ -9,7 +9,7 @@ import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
-import { HOST_CORE_DIR, importPluginDefinition, pluginPackage } from './node-modules-loader.js';
+import { HOST_CORE_DIR, importPluginDefinition, pluginPackage, readManifest } from './node-modules-loader.js';
 import { t } from './texts.js';
 import { openYamlFile } from './yaml-file.js';
 
@@ -99,18 +99,14 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
 // ============================================================
 
 /**
- * `rootDir` 下的插件包：每个子目录是插件包的收（{@link pluginPackage}，与 node_modules 加载器同一份认法）。
- * `links` 为 false 时只收真实的子目录，符号链接的不收。扫 packages 目录的加载器与接上的插件目录（plugin-directories.ts）共用
+ * `rootDir` 下的插件包：每个子目录（符号链接的也收）是插件包的收（{@link pluginPackage}，与 node_modules 加载器同一份认法），
+ * 包清单没写 name 的拒掉
  */
-export async function discoverPluginPackages(
-  rootDir: string,
-  logger: Logger,
-  links: boolean,
-): Promise<PluginDescriptor[]> {
+async function discoverPluginPackages(rootDir: string, logger: Logger): Promise<PluginDescriptor[]> {
   let entries: string[];
   try {
     const dirents = await readdir(rootDir, { withFileTypes: true });
-    entries = dirents.filter(d => d.isDirectory() || (links && d.isSymbolicLink())).map(d => d.name);
+    entries = dirents.filter(d => d.isDirectory() || d.isSymbolicLink()).map(d => d.name);
   } catch {
     return [];
   }
@@ -118,15 +114,8 @@ export async function discoverPluginPackages(
   const discovered: PluginDescriptor[] = [];
   for (const entry of entries) {
     const dir = resolve(rootDir, entry);
-    const pkg = pluginPackage(logger, entry, dir);
-    if (!pkg) continue;
-    // 包名是插件的身份，包清单是从盘上读进来的：没写 name 或 name 不是字符串的在这里拒掉
-    const { name } = pkg.manifest;
-    if (typeof name !== 'string') {
-      logger.error(`插件包目录 "${entry}" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载`);
-      continue;
-    }
-    discovered.push({ name, source: pkg.entry, manifest: pkg.manifest, metadata: { dir } });
+    const desc = pluginPackage(logger, entry, dir, readManifest(dir));
+    if (desc) discovered.push(desc);
   }
   return discovered;
 }
@@ -134,14 +123,14 @@ export async function discoverPluginPackages(
 /**
  * 创建一个基于 packages 目录扫描的 PluginLoader。`rootDir` 是 packages 目录的绝对路径（源码形态的入口传 `<仓库>/packages`）。
  *
- * - `discover()`：`rootDir` 下的插件包（{@link discoverPluginPackages}），符号链接的子目录也收
+ * - `discover()`：`rootDir` 下的插件包（{@link discoverPluginPackages}）
  * - `load()` / `reload()`：见 {@link importPluginDefinition}，与 node_modules 加载器同一份
  */
 export function createFsPluginLoader(rootDir: string): PluginLoader {
   assertAbsolute('Packages directory', rootDir);
 
   return {
-    discover: logger => discoverPluginPackages(rootDir, logger, true),
+    discover: logger => discoverPluginPackages(rootDir, logger),
     load: (desc, logger) => importPluginDefinition(desc, HOST_CORE_DIR, logger, false),
     reload: (desc, logger) => importPluginDefinition(desc, HOST_CORE_DIR, logger, true),
   };
