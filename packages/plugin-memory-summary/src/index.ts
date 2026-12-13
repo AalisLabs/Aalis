@@ -173,27 +173,17 @@ function buildUnits(span: Message[]): Unit[] {
   });
 }
 
-/**
- * 切段与编号（预算与容量定下之后）：文字超过 half 的单位切成每段不超过 half 的几段（代理对不拆开），都不编号；其余形状完整、
- * 原样留下要占的不超过保留上限、加上标注之后不超过 half 的，按时间从 1 起编号，开头加「#编号〔约 N token〕」，N 是 cost
- */
-function numberUnits(units: Unit[], keepCap: number, half: number): Unit[] {
-  const queue: Unit[] = [];
+/** 编号为 id 的单位在摘要输入里的写法：开头加「#编号〔约 N token〕」，N 是 cost */
+const labeled = (id: number, unit: Unit) => `#${id}〔约 ${unit.cost} token〕${unit.text}`;
+
+/** 编号（预算定下之后）：形状完整、原样留下要占的不超过保留上限的，按时间从 1 起编号（见 labeled） */
+function numberUnits(units: Unit[], keepCap: number): Unit[] {
   let numbered = 0;
-  for (const unit of units) {
-    if (unit.text.length > half) {
-      for (let rest = unit.text; rest; ) {
-        const piece = truncateChars(rest, half);
-        rest = rest.slice(piece.length);
-        queue.push({ ...unit, text: piece });
-      }
-      continue;
-    }
-    const text = `#${numbered + 1}〔约 ${unit.cost} token〕${unit.text}`;
-    if (unit.whole && unit.cost <= keepCap && text.length <= half) queue.push({ ...unit, id: ++numbered, text });
-    else queue.push(unit);
-  }
-  return queue;
+  return units.map(unit => {
+    if (!unit.whole || unit.cost > keepCap) return unit;
+    numbered += 1;
+    return { ...unit, id: numbered, text: labeled(numbered, unit) };
+  });
 }
 
 const KEEP_TITLE = '【保留原文】';
@@ -227,10 +217,9 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   return { summary: summary.join('\n').trim(), keep: keep?.join('\n') };
 }
 
-/** 一次请求里这些单位占的字数：各自的文字加一个换行 */
-const charsOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.text.length + 1, 0);
 const costOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.cost, 0);
 const countOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.at.length, 0);
+const conversational = (m: Message) => !CONTROL_KINDS.includes(m.kind ?? '');
 
 // ===== 插件元数据 =====
 
@@ -294,8 +283,7 @@ const WORK_TEMPLATE: SummaryTemplate = {
 
 /**
  * 摘要模型的系统提示：模板的场合与小节，挑原文的规则，加上预算（摘要与保留的原文合计）与保留上限。保留编号的那一行放第一行：
- * 输出被截断时伤的只是摘要末尾。摘要仍要覆盖全部对话：挑中的原文可能因超出上限或条数线的一半、分块腾地方或后一块没按格式而被
- * 去掉、随之归档
+ * 输出被截断时伤的只是摘要末尾。摘要仍要覆盖全部对话：挑中的原文可能因超出上限或条数线的一半而被去掉、随之归档
  */
 function instructions({ scene, sections }: SummaryTemplate, budget: number, keepCap: number): string {
   return [
@@ -586,16 +574,20 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 把归档段连同已有摘要交给摘要模型，得到新摘要与挑中、原样保留的单位。预算按这个会话的压缩线算、不超过这次要压的内容（见
-   * summaryBudget），摘要与保留的原文合计约为它；保留上限是 min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得
-   * 很少。它按 token 算，条数另由落定时的条数规则限住（见 withinHalfLine）。
+   * 把归档段里从最早起、一次请求装得下的单位连同已有摘要交给摘要模型，得到新摘要与挑中、原样保留的单位。一次压缩只发一次请求：
+   * 分几次发、每次接着上一次的摘要改写时，摘要一次比一次长，写到输出上限就整次作废，作废又让下一次要压的更多；装不下的单位因此
+   * 留在活跃历史里，等下一次压缩。返回归档段截到哪里（count：压进去的最后一条之后；全部压进去时是整段）与其中没压进去、照留的
+   * 各条（stay：排在工具组之后、夹在组里的别的消息）。
+   * 预算按这个会话的压缩线算、不超过这次要压的内容（见 summaryBudget），摘要与保留的原文合计约为它；保留上限是
+   * min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得很少。它按 token 算，条数另由落定时的条数规则限住（见
+   * withinHalfLine）。
    * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
-   * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。每次请求的
-   * 输入加输出上限都要装进摘要模型的窗口：已有摘要按至多物理上限那么多 token 算（上一份可能是按更大的预算写的），输出上限就是
-   * 物理上限，系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成每次放对话的字数（容量，编号标注与重发的
-   * 保留单位都算在内）。放不下时分几次请求：每次是上一次挑中的单位（原样、带原编号）加按顺序放得下的新单位，
-   * 上一次的摘要作为已有摘要，与跨压缩时把已保留的原文和新内容一起重挑是同一种做法；腾地方时去掉的保留单位在之前那次的输入里，
-   * 摘要覆盖了它。任何一次失败整次失败；每次返回后会话被清空过的，整次作废
+   * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
+   * 输出上限要装进摘要模型的窗口：已有摘要按至多物理上限那么多 token 算（上一份可能是按更大的预算写的），输出上限就是物理上限，
+   * 系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成放对话的字数（容量）。容量按全部单位的提示词算：压进去
+   * 的只是其中一部分时预算与保留上限只会更小，提示词不会更长。待办那一段排在最后，先给它留出地方（至多容量的一半）；单位按带编号
+   * 标注算（编不上号的只会更短），从最早的起装到装不下为止；第一个就装不下（一条很长的消息）时截到装得下、不编号。会话在请求期间
+   * 被清空过的，作废
    */
   async function summarize(
     model: LLMModel,
@@ -603,51 +595,54 @@ async function run(caps: Caps): Promise<void> {
     span: Message[],
     previous: string | undefined,
     cleared: () => boolean,
-  ): Promise<{ summary: string; kept: Unit[] }> {
+  ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const units = buildUnits(span);
     // 工作模板的「未完成的事」以待办插件此刻的待办为准：逐项写成最后一段，不能保留；没有待办时不写
+    let todo: Unit | undefined;
     if (template === WORK_TEMPLATE && todoList.present) {
       const todos = await todoList.use.get(sessionId);
       if (todos.length > 0) {
         const text = ['当前任务列表状态：', ...todos.map(item => `- [${item.status}] ${item.title}`)].join('\n');
-        units.push({ at: [], text, cost: 0, whole: false });
+        todo = { at: [], text, cost: 0, whole: false };
       }
     }
     // 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话），
     // 也是请求的输出上限
     const physical = Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
-    const added = units.reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
-    const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
-    const keepCap = Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added));
-    const system = instructions(template, budget, keepCap);
+    /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
+    const planOf = (chosen: Unit[]) => {
+      const added = [...chosen, ...(todo ? [todo] : [])].reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
+      const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
+      const keepCap = Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added));
+      return { budget, keepCap, system: instructions(template, budget, keepCap) };
+    };
     // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要与输出各按物理上限算
-    const prompt = system.length + summaryRequest('', '').length;
+    const prompt = planOf(units).system.length + summaryRequest('', '').length;
     const capacity = Math.floor((model.contextLength - 2 * physical) / 2) - prompt;
-    // 大单位切成至多容量一半的段：一半至少两个码元，每段才至少有一个字符（代理对不拆开），切分才能前进
+    // 一个单位截下来至少要能放下一个代理对
     if (capacity < 4) {
       throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }
-    const queue = numberUnits(units, keepCap, Math.floor(capacity / 2));
-    let summary = previous;
-    let kept: Unit[] = [];
-    let next = 0;
-    do {
-      // 队首放不下时从最早的保留单位起去掉：队首至多占容量的一半，保留的去到不超过另一半时必能放下
-      while (charsOf(kept) + queue[next].text.length + 1 > capacity) kept = kept.slice(1);
-      const offered = [...kept];
-      let room = capacity - charsOf(kept);
-      while (next < queue.length && queue[next].text.length + 1 <= room) {
-        room -= queue[next].text.length + 1;
-        offered.push(queue[next++]);
-      }
-      const conversation = offered.map(unit => unit.text).join('\n');
-      const reply = await askSummaryModel(model, sessionId, system, physical, summary, conversation);
-      if (cleared()) throw new TextError(t('clearedDuring'));
-      summary = reply.summary;
-      kept = keptOf(reply.keep, offered, Math.min(keepCap, budget - estimateTextTokens(summary)), sessionId);
-    } while (next < queue.length);
-    return { summary, kept };
+    const tail = todo && { ...todo, text: truncateChars(todo.text, Math.floor(capacity / 2) - 1) };
+    let room = capacity - (tail ? tail.text.length + 1 : 0);
+    const taken: Unit[] = [];
+    for (const unit of units) {
+      const size = labeled(taken.length + 1, unit).length + 1;
+      if (size > room) break;
+      room -= size;
+      taken.push(unit);
+    }
+    if (taken.length === 0) taken.push({ ...units[0], text: truncateChars(units[0].text, room - 1), whole: false });
+    const rest = units.slice(taken.length);
+    const count = rest.length === 0 ? span.length : taken.reduce((last, unit) => Math.max(last, ...unit.at), 0) + 1;
+    const { budget, keepCap, system } = planOf(taken);
+    const offered = [...numberUnits(taken, keepCap), ...(tail ? [tail] : [])];
+    const conversation = offered.map(unit => unit.text).join('\n');
+    const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation);
+    if (cleared()) throw new TextError(t('clearedDuring'));
+    const kept = keptOf(reply.keep, offered, Math.min(keepCap, budget - estimateTextTokens(reply.summary)), sessionId);
+    return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
   }
 
   /**
@@ -666,8 +661,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 落定：写摘要 → 重读活跃历史、核对开头与归档段逐条相同 → 按重读时切分点之后的条数套条数规则（withinHalfLine）→ 归档这一段
-   * （留下的保留单位不归档）→ 写分隔标记。核对在写摘要之后，与归档之间只隔这一次重读：回滚删了段里的消息、晚到的消息时间戳
+   * 落定：写摘要 → 重读活跃历史、核对开头与归档段逐条相同 → 按压完的活跃条数（归档段之后的、段里照留的 stay）套条数规则
+   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）→ 写分隔标记。核对在写摘要之后，与归档之间只隔这一次重读：回滚删了段里的消息、晚到的消息时间戳
    * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
    * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
    * 原样抛出
@@ -678,6 +673,7 @@ async function run(caps: Caps): Promise<void> {
     sessionId: string,
     span: Message[],
     kept: Unit[],
+    stay: readonly number[],
     previous: string | undefined,
     summary: string,
   ): Promise<void> {
@@ -689,9 +685,10 @@ async function run(caps: Caps): Promise<void> {
       const current = await provider.getHistory(sessionId, Infinity);
       lifecycle.use.signal.throwIfAborted();
       if (!samePrefix(span, current)) throw new TextError(t('historyChanged'));
-      const after = current.slice(span.length).filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length;
+      const after =
+        current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
       keep = withinHalfLine(kept, after, sessionId).flatMap(unit => unit.at);
-      archived = await provider.archiveSpan(sessionId, { count: span.length, keep });
+      archived = await provider.archiveSpan(sessionId, { count: span.length, keep: [...keep, ...stay] });
     } catch (err) {
       // 摘要已写、历史没归档：下一次压缩会把同一段历史再并进这份新摘要，故回滚到写入前
       try {
@@ -719,9 +716,9 @@ async function run(caps: Caps): Promise<void> {
   const compressing = new Set<Promise<unknown>>();
 
   /**
-   * 全量压缩一次（后台与手动共用）：快照全部活跃历史，切分点之前的全部（归档段）连同已有摘要压成一份新摘要，写摘要、核对快照
-   * 前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 withinHalfLine）与切分点之后的消息（快照之后
-   * 到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:step（kind 为 compress）报 start、done、error，报 done
+   * 压缩一次（后台与手动共用）：快照全部活跃历史，切分点之前的部分里从最早起、一次请求装得下的那些连同已有摘要压成一份新摘要（见
+   * summarize），写摘要、核对快照前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 withinHalfLine）、
+   * 这次没装下的与切分点之后的消息（快照之后到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:step（kind 为 compress）报 start、done、error，报 done
    * 才算压成（界面据此写「对话已压缩」）。没压成（没有能对话的模型、模型失败、期间被清空或历史被改动、归档之前本插件开始关）时以原因拒绝，
    * 不留下写入（已写的摘要回滚）；待摘要部分没有对话时什么都不做、不报进度；开始之前就失败的（正在压缩、记忆不在、读不出
    * 历史）只拒绝，也不报。在途时记着，关闭时清理等它落定
@@ -766,11 +763,11 @@ async function run(caps: Caps): Promise<void> {
       const model = summaryModel();
       const store = new SummaryStore(provider);
       const previous = (await store.getSummary(sessionId))?.summary || undefined;
-      const { summary, kept } = await summarize(model, sessionId, span, previous, cleared);
+      const { summary, kept, count, stay } = await summarize(model, sessionId, span, previous, cleared);
       if (cleared()) throw new TextError(t('clearedDuring'));
       // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空 cleared() 看不出（写摘要之后才开始关的见 commitCompression）
       lifecycle.use.signal.throwIfAborted();
-      const commit = commitCompression(provider, store, sessionId, span, kept, previous, summary);
+      const commit = commitCompression(provider, store, sessionId, span.slice(0, count), kept, stay, previous, summary);
       committing.set(sessionId, commit);
       try {
         await commit;

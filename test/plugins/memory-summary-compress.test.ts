@@ -15,7 +15,7 @@ import {
 } from '../fixtures/memory-summary.js';
 
 // ════════════════════════════════════════════════════════════
-// 全量压缩：切分点之前的全部活跃历史压成一份摘要，切分点之后到达的消息原样留在活跃历史里。
+// 压缩：切分点之前的活跃历史压成一份摘要（一次请求装不下时只压最早的那些），切分点之后到达的消息原样留在活跃历史里。
 // 后台压缩在回合结束时按这一轮最后一次调用的用量判定；手动压缩短对话也完整压一次。
 // 没压成什么都不动：不写摘要、不归档、不写分隔标记。
 // 用量的窗口与裁剪预算缺省都是 1000，默认压缩线 0.8 下有效阈值为 800。
@@ -581,38 +581,49 @@ describe('plugin-memory-summary: 后台触发', () => {
   });
 });
 
-describe('plugin-memory-summary: 分块', () => {
-  it('输入超过摘要模型的单次容量：逐块增量，上一块的结果作为下一块的已有摘要，每次请求都装得下，最终一份摘要', async () => {
+describe('plugin-memory-summary: 一次装不下', () => {
+  it('要压的超过摘要模型一次装得下的量：一次压缩只发一次请求，从最早的起装得下多少压多少，装不下的留在活跃历史里；之后的压缩接着压，每条只进一次请求', async () => {
     const llm = fakeSummaryLLM({ contextLength: 3000, maxOutputTokens: 512, reply: (_req, i) => `摘要${i}` });
-    const { memory, compression } = await setup({}, llm.model);
+    const { memory, compression, statuses } = await setup({}, llm.model);
     for (let i = 0; i < 30; i++) {
       await memory.saveMessage('s', {
         role: i % 2 === 0 ? 'user' : 'assistant',
         content: `第 ${i} 条消息。。。。。。。。。。`,
       });
     }
-    await memory.saveMessage('s', { role: 'user', content: `长消息${'甲'.repeat(1200)}完` });
 
     await compression.compress('s', { reason: 'manual' });
 
-    const chunks = llm.requests.map(conversationOf);
-    expect(chunks.length).toBeGreaterThanOrEqual(4);
-    for (const request of llm.requests) expect(requestTokens(request)).toBeLessThanOrEqual(3000);
+    expect(llm.requests).toHaveLength(1);
+    expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(3000);
+    const first = conversationOf(llm.requests[0]);
+    const taken = Array.from({ length: 30 }, (_, i) => i).filter(i => first.includes(`第 ${i} 条消息`));
+    expect(taken.length).toBeGreaterThan(0);
+    expect(taken.length).toBeLessThan(30);
+    expect(taken, '从最早的起').toEqual(Array.from({ length: taken.length }, (_, i) => i));
+    expect(await summaryOf(memory, 's')).toBe('摘要0');
+    expect(statuses).toEqual(['s:start', 's:done']);
+    const rest = (await active(memory, 's')).map(shape);
+    expect(rest.at(-1)).toEqual(MARKER);
+    expect(rest.slice(0, -1).map(m => m.content)).toEqual(
+      Array.from({ length: 30 - taken.length }, (_, i) => `第 ${taken.length + i} 条消息。。。。。。。。。。`),
+    );
+
+    while ((await active(memory, 's')).some(m => m.role !== 'system')) {
+      await compression.compress('s', { reason: 'manual' });
+    }
+    const conversations = llm.requests.map(conversationOf);
     for (let i = 0; i < 30; i++) {
       expect(
-        chunks.filter(chunk => chunk.includes(`第 ${i} 条消息`)),
+        conversations.filter(text => text.includes(`第 ${i} 条消息`)),
         `第 ${i} 条`,
       ).toHaveLength(1);
     }
-    expect(chunks.join('').match(/甲/g)).toHaveLength(1200);
-    expect(chunks.join('')).toContain('完');
-    for (let i = 1; i < chunks.length; i++) expect(llm.text(i)).toContain(`以下是之前的对话摘要：\n摘要${i - 1}`);
-    expect(await summaryOf(memory, 's')).toBe(`摘要${chunks.length - 1}`);
-    expect((await active(memory, 's')).map(shape)).toEqual([MARKER]);
+    for (let i = 1; i < conversations.length; i++)
+      expect(llm.text(i)).toContain(`以下是之前的对话摘要：\n摘要${i - 1}`);
   });
 
-  it('待办作为最后一行一起分块：每次请求仍装得下，只在最后一块出现一次', async () => {
-    // 窗口取到待办那一行不超过每次容量的一半：超过一半的会切成几段
+  it('待办排在这次请求的最后，要压的装不下时也在', async () => {
     const llm = fakeSummaryLLM({ contextLength: 5000, maxOutputTokens: 512 });
     const { memory, compression, host } = await setup({}, llm.model);
     const title = `核对${'办'.repeat(380)}`;
@@ -620,74 +631,23 @@ describe('plugin-memory-summary: 分块', () => {
       get: async () => [{ id: 1, title, status: 'in-progress' }],
       clear: async () => {},
     });
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < 12; i++)
       await memory.saveMessage('s', { role: 'user', content: `第 ${i} 条${'。'.repeat(260)}` });
 
     await compression.compress('s', { reason: 'manual' });
 
-    const chunks = llm.requests.map(conversationOf);
-    expect(chunks.length).toBeGreaterThan(1);
-    for (const request of llm.requests) expect(requestTokens(request)).toBeLessThanOrEqual(5000);
-    const todoLine = `当前任务列表状态：\n- [in-progress] ${title}`;
-    expect(chunks.at(-1)).toContain(todoLine);
-    expect(chunks.filter(chunk => chunk.includes('当前任务列表状态'))).toHaveLength(1);
-  });
-
-  it('中间一块失败：整次失败，摘要与历史都不动', async () => {
-    const llm = fakeSummaryLLM({
-      contextLength: 3000,
-      maxOutputTokens: 512,
-      reply: (_req, i) => {
-        if (i === 1) throw new Error('第二块超时');
-        return `摘要${i}`;
-      },
-    });
-    const { memory, compression, statuses } = await setup({}, llm.model);
-    await memory.saveMetadata('summary', 's', { summary: 'OLD-SUMMARY' });
-    for (let i = 0; i < 60; i++) {
-      await memory.saveMessage('s', { role: 'user', content: `第 ${i} 条消息。。。。。。。。。。` });
-    }
-
-    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('第二块超时');
-
-    expect(llm.requests).toHaveLength(2);
-    expect(await summaryOf(memory, 's')).toBe('OLD-SUMMARY');
-    expect(await active(memory, 's')).toHaveLength(60);
-    expect(statuses).toEqual(['s:start', 's:error']);
-  });
-
-  it('分块途中会话被清空：不再请求后面的块，整次作废', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(r => (release = r));
-    const llm = fakeSummaryLLM({
-      contextLength: 3000,
-      maxOutputTokens: 512,
-      reply: async (_req, i) => {
-        if (i === 0) await gate;
-        return `摘要${i}`;
-      },
-    });
-    const { host, memory, compression } = await setup({}, llm.model);
-    for (let i = 0; i < 60; i++) {
-      await memory.saveMessage('s', { role: 'user', content: `第 ${i} 条消息。。。。。。。。。。` });
-    }
-    const done = compression.compress('s', { reason: 'manual' }).then(
-      () => 'done',
-      (err: Error) => err.message,
-    );
-    await expect.poll(() => llm.requests.length).toBe(1);
-    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', results: [] });
-    release();
-
-    expect(await done).toBe('压缩期间会话被清空');
     expect(llm.requests).toHaveLength(1);
+    expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(5000);
+    const conversation = conversationOf(llm.requests[0]);
+    expect(conversation).not.toContain('第 11 条');
+    expect(conversation.endsWith(`当前任务列表状态：\n- [in-progress] ${title}`)).toBe(true);
   });
 
-  it('每次请求都装得下：输入（提示词、至多物理上限那么多的已有摘要、这一块）加输出上限不超过摘要模型的窗口', async () => {
-    // 物理上限 min(4096, 8192 / 4) = 2048，也是请求的输出上限；上一块的摘要可能是按更大的预算写的，摘要模型每次都写到物理
-    // 上限（按每字 2 token 折算）
-    const llm = fakeSummaryLLM({ contextLength: 8192, maxOutputTokens: 4096, reply: () => '摘'.repeat(1024) });
+  it('请求装得下：输入（提示词、至多物理上限那么多的已有摘要、这次的对话）加输出上限不超过摘要模型的窗口', async () => {
+    // 物理上限 min(4096, 8192 / 4) = 2048，也是请求的输出上限；已有摘要可能是按更大的预算写的，按物理上限算（每字 2 token）
+    const llm = fakeSummaryLLM({ contextLength: 8192, maxOutputTokens: 4096 });
     const { memory, compression } = await setup({}, llm.model);
+    await memory.saveMetadata('summary', 's', { summary: '摘'.repeat(1024) });
     for (let i = 0; i < 60; i++) {
       await memory.saveMessage('s', {
         role: i % 2 === 0 ? 'user' : 'assistant',
@@ -697,9 +657,8 @@ describe('plugin-memory-summary: 分块', () => {
 
     await compression.compress('s', { reason: 'manual' });
 
-    expect(llm.requests.length).toBeGreaterThan(1);
-    for (const request of llm.requests) expect(requestTokens(request)).toBeLessThanOrEqual(8192);
-    expect((await active(memory, 's')).map(shape)).toEqual([MARKER]);
+    expect(llm.requests).toHaveLength(1);
+    expect(requestTokens(llm.requests[0])).toBeLessThanOrEqual(8192);
   });
 
   it('摘要模型的窗口装不下输出上限：拒绝并说明（输出上限是物理上限 min(512, 512 / 4) = 128），不调模型', async () => {

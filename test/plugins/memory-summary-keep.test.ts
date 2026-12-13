@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, estimateMsgTokens, estimateTextTokens, llm } from '../../packages/api-llm/src/index.js';
 import { compression, compressionDue, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { todoList } from '../../packages/api-todo-list/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -12,7 +13,6 @@ import {
   conversationOf,
   endTurn,
   fakeSummaryLLM,
-  requestTokens,
   setupSummary,
   systemOf,
   usageEvent,
@@ -23,7 +23,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 挑原文：摘要输入里能整体留下的单位（一条不带工具调用的消息，或工具调用连同它的全部结果）按时间编号，开头标
 // 「#编号〔约 N token〕」，N 是原样留下要占的 token。摘要模型在【保留原文】后列出要留的编号，落定时这些单位不归档、
 // 原样留在活跃历史最前面。保留的合计超过 min(保留上限, 预算 − 摘要) 时从最早的起去掉；摘要仍覆盖全部对话，去掉的只损失
-// 原样的细节。分块时上一次请求挑中的原样带进下一次重挑。认不出格式时只用摘要，照常压成。
+// 原样的细节。认不出格式时只用摘要，照常压成。
 // 用例把 summaryBudgetRatio 设 0.5：保留上限是这次新压的对话的一半，短消息编得上号。
 // ════════════════════════════════════════════════════════════
 
@@ -178,31 +178,30 @@ describe('plugin-memory-summary: 单位与编号', () => {
   });
 
   const SUMMARY = '【目标】S';
-  it('文字超过每次请求容量一半的单位切成几段，每段不超过容量的一半，都没有编号；之后的单位接着编号', async () => {
+  it('第一个单位就装不下（一条很长的消息）：截到装得下、不编号，这次只压它；之后的单位留在活跃历史里，下一次压缩接着压', async () => {
     const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
       contextLength: 6000,
       maxOutputTokens: 1024,
     });
+    await memory.saveMetadata('summary', 's', { summary: SUMMARY });
     const long = user(`长消息${'甲'.repeat(3000)}完`);
-    await seed(memory, [user('前一问'), long, user('后一问')]);
+    await seed(memory, [long, user('后一问')]);
 
     await compression.compress('s', { reason: 'manual' });
 
-    expect(llm.requests.length).toBeGreaterThan(2);
-    const capacity = capacityOf(llm.requests[1], SUMMARY, 6000, 1024);
-    const lines = llm.requests.flatMap(request => conversationOf(request).split('\n'));
-    const pieces = lines.filter(line => line.includes('甲'));
-    expect(pieces.length).toBeGreaterThan(1);
-    for (const piece of pieces) {
-      expect(piece.startsWith('#')).toBe(false);
-      expect(piece.length).toBeLessThanOrEqual(Math.floor(capacity / 2));
-    }
-    expect(pieces.join('')).toBe(`用户: ${long.content}`);
-    expect(lines).toContain(labeled(1, '用户: 前一问', user('前一问')));
-    expect(lines).toContain(labeled(2, '用户: 后一问', user('后一问')));
+    expect(llm.requests).toHaveLength(1);
+    const conversation = conversationOf(llm.requests[0]);
+    expect(conversation.startsWith('用户: 长消息甲')).toBe(true);
+    expect(conversation).not.toContain('完');
+    expect(conversation).not.toContain('后一问');
+    expect(await shapes(memory)).toEqual(['user:后一问', MARKER]);
+
+    await compression.compress('s', { reason: 'manual' });
+    expect(conversationOf(llm.requests[1])).toContain('用户: 后一问');
+    expect(await shapes(memory)).toEqual([MARKER]);
   });
 
-  it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：大单位切出的整段恰是容量的一半', async () => {
+  it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：装不下的长消息截下的恰是容量减一（每个单位另算一个换行）', async () => {
     const { host, memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
       contextLength: 6000,
       maxOutputTokens: 1024,
@@ -212,41 +211,19 @@ describe('plugin-memory-summary: 单位与编号', () => {
       'token:usage',
       usageEvent('s', { used: 1, compressible: 0, contextWindow: 2000, tokenBudget: 2000 }),
     );
+    await memory.saveMetadata('summary', 's', { summary: SUMMARY });
     await seed(memory, [user(`长消息${'甲'.repeat(3000)}完`)]);
 
     await compression.compress('s', { reason: 'manual' });
 
-    expect(llm.requests.length).toBeGreaterThan(2);
+    expect(llm.requests).toHaveLength(1);
     expect(budgetOf(llm.requests[0])).toBe(400);
-    for (const request of llm.requests) expect(request.maxTokens).toBe(1024);
-    const capacity = capacityOf(llm.requests[1], SUMMARY, 6000, 1024);
-    expect(conversationOf(llm.requests[1])).toHaveLength(Math.floor(capacity / 2));
+    expect(llm.requests[0].maxTokens).toBe(1024);
+    const capacity = capacityOf(llm.requests[0], SUMMARY, 6000, 1024);
+    expect(conversationOf(llm.requests[0])).toHaveLength(capacity - 1);
   });
 
-  it('原文不超过容量的一半、加上标注之后超过一半的单位不编号，照常压成', async () => {
-    const { memory, compression, llm, statuses } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
-      contextLength: 4096,
-      maxOutputTokens: 512,
-    });
-    // 物理上限 512 把预算压到 341；这次新压的对话不小于 682 token 时保留上限也是 341：两次压缩的系统提示一样长，容量相同
-    const filler = assistant('。'.repeat(500));
-    await memory.saveMetadata('summary', 's', { summary: SUMMARY });
-    await seed(memory, [filler]);
-    await compression.compress('s', { reason: 'manual' });
-    const half = Math.floor(capacityOf(llm.requests[0], SUMMARY, 4096, 512) / 2);
-    // 原文恰好是容量的一半
-    const probe = user('x'.repeat(half - '用户: '.length));
-    await seed(memory, [probe, filler]);
-    const asked = llm.requests.length;
-
-    await compression.compress('s', { reason: 'manual' });
-
-    const lines = llm.requests.slice(asked).flatMap(request => conversationOf(request).split('\n'));
-    expect(lines).toContain(`用户: ${probe.content}`);
-    expect(statuses).toEqual(['start', 'done', 'start', 'done']);
-  });
-
-  it('容量恰为 4 时照常压成：大单位切成至多 2 个码元的段，代理对不拆开；容量为 3 时以「装不下」拒绝', async () => {
+  it('容量恰为 4 时照常压成：装不下的长消息截到 3 个码元以内，代理对不拆开；容量为 3 时以「装不下」拒绝', async () => {
     const content = '😀'.repeat(20);
     const boot = async (contextLength: number) => {
       const env = await setup(() => `【保留原文】无\n${SUMMARY}`, { contextLength, maxOutputTokens: 512 });
@@ -262,13 +239,71 @@ describe('plugin-memory-summary: 单位与编号', () => {
 
     const four = await boot(windowAt(4));
     await four.compression.compress('s', { reason: 'manual' });
-    const pieces = four.llm.requests.map(conversationOf);
-    expect(pieces.join('')).toBe(`用户: ${content}`);
-    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(2);
+    expect(four.llm.requests).toHaveLength(1);
+    const piece = conversationOf(four.llm.requests[0]);
+    expect(piece.length).toBeLessThanOrEqual(3);
+    expect(`用户: ${content}`.startsWith(piece)).toBe(true);
     expect(four.statuses).toEqual(['start', 'done']);
 
     const three = await boot(windowAt(3));
     await expect(three.compression.compress('s', { reason: 'manual' })).rejects.toThrow('装不下');
+  });
+
+  it('待办先留出地方：要压的装不下时，这次的对话连同待办也不超过容量', async () => {
+    const { host, memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    host.provide.use(todoList, {
+      get: async () => [{ id: 1, title: `核对${'办'.repeat(300)}`, status: 'in-progress' }],
+      clear: async () => {},
+    });
+    await memory.saveMetadata('summary', 's', { summary: SUMMARY });
+    await seed(
+      memory,
+      Array.from({ length: 40 }, (_, i) => user(`第 ${i} 条${'。'.repeat(40)}`)),
+    );
+
+    await compression.compress('s', { reason: 'manual' });
+
+    const conversation = conversationOf(llm.requests[0]);
+    expect(conversation).toContain('当前任务列表状态');
+    expect(conversation).not.toContain('第 39 条');
+    expect(conversation.length).toBeLessThanOrEqual(capacityOf(llm.requests[0], SUMMARY, 6000, 1024) - 1);
+  });
+
+  it('装到工具组为止、夹在组里的那条没装下：归档段截到组的最后一条，夹进来的与之后的（含事件标记）都留在活跃历史里', async () => {
+    const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    const big = user(`夹进来的长消息${'x'.repeat(3000)}`);
+    const marker: Message = { role: 'system', kind: 'event-marker', content: '旧的分隔' };
+    await seed(memory, [user('第一问'), calling('a'), big, result('a'), marker, user('后一问')]);
+
+    await compression.compress('s', { reason: 'manual' });
+
+    const conversation = conversationOf(llm.requests[0]);
+    expect(conversation).toContain('调用 probe_a');
+    expect(conversation).not.toContain('夹进来的');
+    expect(conversation).not.toContain('后一问');
+    expect(await shapes(memory)).toEqual([`user:${big.content}`, 'system:旧的分隔', 'user:后一问', MARKER]);
+  });
+
+  it('条数规则把段里照留的也算进压完的活跃条数', async () => {
+    const { host, memory, compression } = await setup(() => `【保留原文】#1 #2\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    // 条数线 4：压完的活跃条数不超过 2
+    await host.events.use.emit('token:usage', usageEvent('s', { used: 1, compressible: 0, historyLimit: 4 }));
+    const big = user(`夹进来的长消息${'x'.repeat(3000)}`);
+    await seed(memory, [user('甲问'), user('乙问'), assistant(TAIL), calling('a'), big, result('a')]);
+
+    await compression.compress('s', { reason: 'manual' });
+
+    // 照留的长消息占一条，挑中的甲、乙只留得下后一条
+    expect(await shapes(memory)).toEqual(['user:乙问', `user:${big.content}`, MARKER]);
   });
 });
 
@@ -498,58 +533,6 @@ describe('plugin-memory-summary: 下一次压缩', () => {
       ].join('\n'),
     );
     expect(await shapes(memory)).toEqual([MARKER]);
-  });
-});
-
-describe('plugin-memory-summary: 分块时带入', () => {
-  it('上一次请求挑中的原样（带原编号）排在下一次请求的开头；腾地方时去掉最早的，大单位不会清掉保留的；最终留下最后一次挑中的；每次请求都装得下', async () => {
-    // 摘要正文写到物理上限（1024 token，按每字 2 token 折算 512 字），英文字符估算得少，不挤掉保留的原文
-    const summary = `【目标】${'x'.repeat(508)}`;
-    const a = assistant(`A-${'a'.repeat(438)}`);
-    const b = assistant(`B-${'b'.repeat(438)}`);
-    const big = user(`big-${'g'.repeat(1500)}`);
-    const shorts = Array.from({ length: 40 }, (_, i) => user(`短消息${i}`));
-    const last = user('最后一条');
-    const lastId = 3 + shorts.length;
-    const { memory, compression, llm } = await setup(() => `【保留原文】#1 #2 #${lastId}\n${summary}`, {
-      contextLength: 6000,
-      maxOutputTokens: 1024,
-    });
-    await seed(memory, [a, b, big, ...shorts, last]);
-
-    await compression.compress('s', { reason: 'manual' });
-
-    const conversations = llm.requests.map(conversationOf);
-    const keptA = labeled(1, `助手: ${a.content}`, a);
-    const keptB = labeled(2, `助手: ${b.content}`, b);
-    expect(conversations.length).toBeGreaterThan(3);
-    expect(conversations[0]).toBe(`${keptA}\n${keptB}`);
-    // 第二次放不下 A、B 与大单位的第一段：去掉最早的 A，B 留着
-    expect(conversations[1].startsWith(`${keptB}\n用户: big-`)).toBe(true);
-    for (const text of conversations.slice(1)) {
-      expect(text.startsWith(`${keptB}\n`)).toBe(true);
-      expect(text).not.toContain('A-');
-    }
-    for (const request of llm.requests) expect(requestTokens(request)).toBeLessThanOrEqual(6000);
-    expect(conversations.join('\n')).toContain(labeled(lastId, '用户: 最后一条', last));
-    expect(await shapes(memory)).toEqual([`assistant:${b.content}`, 'user:最后一条', MARKER]);
-  });
-
-  it('后一次没按格式：上一次带进来的保留单位随之归档，它们在这一次的输入里', async () => {
-    const replies = ['【保留原文】#1\n【目标】第一块'];
-    const { memory, compression, llm, warns } = await setup((_request, i) => replies[i] ?? '【目标】之后', {
-      contextLength: 6000,
-      maxOutputTokens: 1024,
-    });
-    const first = user('第一问');
-    await seed(memory, [first, ...Array.from({ length: 120 }, (_, i) => user(`第 ${i} 条消息。。。。`))]);
-
-    await compression.compress('s', { reason: 'manual' });
-
-    expect(llm.requests.length).toBeGreaterThan(1);
-    expect(conversationOf(llm.requests[1]).startsWith(`${labeled(1, '用户: 第一问', first)}\n`)).toBe(true);
-    expect(await shapes(memory)).toEqual([MARKER]);
-    expect(warns.filter(line => line.includes('没有按格式列出保留原文的编号')).length).toBeGreaterThan(0);
   });
 });
 

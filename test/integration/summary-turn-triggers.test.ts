@@ -19,7 +19,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 回合结束时的后台压缩，用量到不了压缩线时的触发：会话条数（含这一轮落库的最终回复）到了条数线，或这一轮经过了硬裁剪
-// （可压缩部分按裁剪之前的历史算）。对话代理发出真实的用量事件，摘要插件据此全量压缩。
+// （可压缩部分按裁剪之前的历史算）。对话代理发出真实的用量事件，摘要插件据此在后台压缩。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -28,7 +28,8 @@ afterEach(async () => {
 });
 
 const PROBE = 'zz_ctx_probe';
-const LONG = 'a'.repeat(2000);
+/** 预存的十条：各两千字、开头是序号，压完认得出归档的是哪几条 */
+const SEEDS = Array.from({ length: 10 }, (_, i) => `${i}${'a'.repeat(1999)}`);
 
 /** callsTool：第一次对话调用先调一次探针工具，之后都直接回复；historyLimit 是对话代理配置里的条数线 */
 async function boot(contextLength: number, { systemPrompt = 'test bot', callsTool = false, historyLimit = 0 } = {}) {
@@ -87,7 +88,7 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
     for (let i = 0; i < 10; i++) {
       await host.memory.use.saveMessage(sessionId, {
         role: i % 2 ? 'assistant' : 'user',
-        content: LONG,
+        content: SEEDS[i],
         timestamp: 1000 + i,
       });
     }
@@ -97,6 +98,14 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
 
 /** 一次模型请求里各条消息的正文 */
 const textsOf = (request: ChatModelRequest | undefined) => (request?.messages ?? []).map(m => String(m.content ?? ''));
+
+/** 压过一次之后的活跃历史正文：预存的从最早起至少归档了一条，没压进的按原来的顺序排在最前，分隔标记在最后 */
+function expectEarliestArchived(texts: string[]) {
+  const left = texts.filter(text => SEEDS.includes(text));
+  expect(left.length, '最早的至少归档一条').toBeLessThan(SEEDS.length);
+  expect(texts.slice(0, left.length), '没压进的按原来的顺序排在最前').toEqual(SEEDS.slice(SEEDS.length - left.length));
+  expect(texts.at(-1)).toBe('对话已压缩');
+}
 
 it('条数线：回合结束时会话条数（含落库的最终回复）到线就全量压缩，下一轮读之前已压完；用量远不到压缩线', async () => {
   const { recorder, statuses, usages, ask, summaries, active } = await boot(100_000, { historyLimit: 4 });
@@ -125,7 +134,7 @@ it('条数线：回合结束时会话条数（含落库的最终回复）到线�
 });
 
 // 下面三条：窗口 4096、最大输出 1024，裁剪预算 2560，低于 0.8 × 4096，有效阈值就是裁剪预算
-it('没有工具、压缩线乘窗口高于裁剪预算：入口估算超过裁剪预算的那一轮带 trimmed，结束时全量压缩', async () => {
+it('没有工具、压缩线乘窗口高于裁剪预算：入口估算超过裁剪预算的那一轮带 trimmed，结束时从最早的压起', async () => {
   const { statuses, usages, ask, active, seedLong } = await boot(4096);
   const SESSION = 'zz-ctx-trimmed';
   await seedLong(SESSION);
@@ -137,10 +146,10 @@ it('没有工具、压缩线乘窗口高于裁剪预算：入口估算超过裁�
   expect(last?.used, '裁剪之后的用量到不了裁剪预算').toBeLessThan(2560);
   expect(last?.untrimmedHistory, '可压缩部分够线的一半').toBeGreaterThanOrEqual(1280);
   await expect.poll(() => statuses).toEqual(['start', 'done']);
-  expect(await active(SESSION)).toEqual(['对话已压缩']);
+  expectEarliestArchived(await active(SESSION));
 });
 
-it('首次调用被硬裁剪、之后调了一次工具：最后一次调用照样带 trimmed，回合结束时全量压缩', async () => {
+it('首次调用被硬裁剪、之后调了一次工具：最后一次调用照样带 trimmed，回合结束时从最早的压起', async () => {
   const { statuses, usages, ask, active, seedLong } = await boot(4096, { callsTool: true });
   const SESSION = 'zz-ctx-trimmed-tool';
   await seedLong(SESSION);
@@ -152,10 +161,10 @@ it('首次调用被硬裁剪、之后调了一次工具：最后一次调用照�
   expect(last).toMatchObject({ trimmed: true, turnId: usages[0].turnId });
   expect(last.used, '最后一次调用自己没超裁剪预算').toBeLessThan(2560);
   await expect.poll(() => statuses).toEqual(['start', 'done']);
-  expect(await active(SESSION)).toEqual(['对话已压缩']);
+  expectEarliestArchived(await active(SESSION));
 });
 
-it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之前的历史判可压缩部分，压完下一轮不再触发', async () => {
+it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之前的历史判可压缩部分，没装下的接着压，压到不够线的一半就不再触发', async () => {
   // 人设约 2860 token，单它就超过裁剪预算：裁剪之后发出的历史只剩当前这条消息
   const { statuses, usages, ask, summaries, seedLong } = await boot(4096, { systemPrompt: 'p'.repeat(10_000) });
   const SESSION = 'zz-ctx-heavy-system';
@@ -168,10 +177,22 @@ it('压不掉的部分超过裁剪预算：每轮都被硬裁剪，按裁剪之�
   expect(first?.untrimmedHistory, '裁剪之前的历史够线的一半').toBeGreaterThanOrEqual(1280);
   await expect.poll(() => statuses).toEqual(['start', 'done']);
 
-  const compressed = summaries();
-  await ask(SESSION, '再问一句');
-  await new Promise<void>(r => setTimeout(r, 20));
-  expect(usages.at(-1)?.trimmed).toBe(true);
-  expect(summaries()).toBe(compressed);
-  expect(statuses).toEqual(['start', 'done']);
+  // 一次请求装不下的留在活跃历史里：之后每轮结束时裁剪之前的历史还够线的一半就接着压，不够了就不再触发
+  const done = () => statuses.filter(status => status === 'done').length;
+  for (let round = 1; ; round++) {
+    expect(round, '有限几轮之内压到不够线的一半').toBeLessThan(10);
+    const compressed = summaries();
+    await ask(SESSION, `第${round}问`);
+    const usage = usages.at(-1);
+    expect(usage?.trimmed).toBe(true);
+    if ((usage?.untrimmedHistory ?? 0) >= 1280) {
+      await expect.poll(done).toBe(compressed + 1);
+      continue;
+    }
+    await new Promise<void>(r => setTimeout(r, 20));
+    expect(summaries()).toBe(compressed);
+    expect(statuses.length).toBe(2 * compressed);
+    break;
+  }
+  expect(summaries(), '没装下的接着压过').toBeGreaterThan(1);
 });
