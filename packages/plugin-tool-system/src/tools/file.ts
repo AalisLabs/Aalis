@@ -234,25 +234,20 @@ async function searchTextStream(
   let scannedLines = 0;
   let truncated = false;
 
-  try {
-    for await (const { text: line } of iterLines(stream, maxSearchBytes)) {
-      // 一个文件要扫一阵：每一行之前看停下信号，停下即抛中止原因
-      signal?.throwIfAborted();
-      lineNumber++;
-      if (lineNumber < startLine) continue;
+  for await (const { text: line } of iterLines(stream, maxSearchBytes)) {
+    // 一个文件要扫一阵：每一行之前看停下信号，停下即抛中止原因
+    signal?.throwIfAborted();
+    lineNumber++;
+    if (lineNumber < startLine) continue;
 
-      scannedLines++;
-      scannedBytes += Buffer.byteLength(line, 'utf-8') + 1;
-      if (regex.test(line)) matches.push({ line: lineNumber, content: line });
+    scannedLines++;
+    scannedBytes += Buffer.byteLength(line, 'utf-8') + 1;
+    if (regex.test(line)) matches.push({ line: lineNumber, content: line });
 
-      if (matches.length >= maxResults || scannedBytes >= maxSearchBytes) {
-        truncated = true;
-        stream.destroy();
-        break;
-      }
+    if (matches.length >= maxResults || scannedBytes >= maxSearchBytes) {
+      truncated = true;
+      break;
     }
-  } finally {
-    stream.destroy();
   }
 
   return {
@@ -343,7 +338,7 @@ async function* iterLines(
         : { text: decode(whole), cut: false };
     }
   } finally {
-    // 提前 break 时主动断流，否则底层 fd 悬着
+    // 读到末尾、调用方提前停下（break 或抛错）与读流出错都经过这里关读流，调用方不另关；不关的话底层 fd 悬着
     (stream as { destroy?: () => void }).destroy?.();
   }
 }
@@ -372,32 +367,28 @@ async function readLineRange(
   let firstLineCut = false;
   let stopped = false;
 
-  try {
-    for await (const { text: line } of iterLines(stream, maxBytes)) {
-      lineNumber++;
-      const size = Buffer.byteLength(line, 'utf-8') + 1;
-      scannedBytes += size;
-      if (lineNumber >= start && lineNumber <= end) {
-        collectedBytes += size;
-        if (collectedBytes > maxBytes) {
-          // 区间首行自身就超预算（单行压缩 js / 超长日志行）：按字节截断放进去，
-          // 否则返回空内容再建议「缩小行范围」，模型无路可走
-          if (lines.length === 0) {
-            lines.push(Buffer.from(line, 'utf-8').subarray(0, maxBytes).toString('utf-8'));
-            firstLineCut = true;
-          }
-          truncated = true;
-          stopped = true;
-          break;
+  for await (const { text: line } of iterLines(stream, maxBytes)) {
+    lineNumber++;
+    const size = Buffer.byteLength(line, 'utf-8') + 1;
+    scannedBytes += size;
+    if (lineNumber >= start && lineNumber <= end) {
+      collectedBytes += size;
+      if (collectedBytes > maxBytes) {
+        // 区间首行自身就超预算（单行压缩 js / 超长日志行）：按字节截断放进去，
+        // 否则返回空内容再建议「缩小行范围」，模型无路可走
+        if (lines.length === 0) {
+          lines.push(Buffer.from(line, 'utf-8').subarray(0, maxBytes).toString('utf-8'));
+          firstLineCut = true;
         }
-        lines.push(line);
-      } else if (lineNumber > end && scannedBytes > maxBytes) {
+        truncated = true;
         stopped = true;
         break;
       }
+      lines.push(line);
+    } else if (lineNumber > end && scannedBytes > maxBytes) {
+      stopped = true;
+      break;
     }
-  } finally {
-    stream.destroy();
   }
 
   // 循环自然运行结束 = 读到了文件末尾，此时行号即总行数

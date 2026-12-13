@@ -324,16 +324,6 @@ export function parseStorageUri(uri: string): ParsedStorageUri {
   return { root, segments: normalizeSegments(segments) };
 }
 
-/** 把根名 + 段拼回 URI；空段返回 `<root>:/`。 */
-function joinStorageUri(root: string, segments: readonly string[]): string {
-  return `${root}:/${segments.length ? segments.join('/') : ''}`;
-}
-
-/** 反斜杠/正斜杠混排统一成正斜杠。 */
-function unifySlashes(input: string): string {
-  return input.replace(/\\/g, '/');
-}
-
 // ----- 大文件尾读工具 -----
 
 export interface ReadTailOptions {
@@ -463,12 +453,12 @@ function pluginDirName(moduleName: string): string {
 function pluginDirUri(root: string, dir: string, path: string): string {
   if (isHostAbsolutePath(path) || STORAGE_URI_RE.test(path)) throw new Error(`插件目录只收相对路径: ${path}`);
   const segments: string[] = [];
-  for (const segment of unifySlashes(path).split('/')) {
+  for (const segment of path.split(/[\\/]/)) {
     if (!segment || segment === '.') continue;
     if (segment !== '..') segments.push(segment);
     else if (segments.pop() === undefined) throw new Error(`路径越出插件的 ${root}:/${dir}/: ${path}`);
   }
-  return joinStorageUri(root, [dir, ...segments]);
+  return `${root}:/${[dir, ...segments].join('/')}`;
 }
 
 /** 根 root 下插件目录 dir 上的视图：每个方法把相对路径换成完整地址，转给业务层 */

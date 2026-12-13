@@ -81,13 +81,16 @@ describe('插件的私有目录 storage.own', () => {
     }
   });
 
-  it('越不出去：../ 越过目录、宿主机绝对路径与存储地址都抛错', async () => {
+  it('越不出去：../ 与 ..\\ 越过目录、宿主机绝对路径与存储地址都抛错', async () => {
     const own = await ownOf('@zz/plugin-probe');
     expect(own.uri('a/../b')).toBe('pluginData:/zz+probe/b');
     expect(() => own.uri('../other/x')).toThrow('路径越出插件的 pluginData:/zz+probe/');
     expect(() => own.readFile('a/../../other/x')).toThrow('路径越出插件的 pluginData:/zz+probe/');
     expect(() => own.uri('/etc/passwd')).toThrow('只收相对路径');
     expect(() => own.uri('data:/x')).toThrow('只收相对路径');
+    // 反斜杠与斜杠一样分段
+    expect(own.uri('a\\b.json')).toBe('pluginData:/zz+probe/a/b.json');
+    expect(() => own.uri('..\\other\\x')).toThrow('路径越出插件的 pluginData:/zz+probe/');
   });
 
   describe('内容目录 storage.content：self:/<目录名>/，与私有目录同一套目录名与越界规则', () => {
