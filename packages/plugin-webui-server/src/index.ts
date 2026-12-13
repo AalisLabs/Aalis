@@ -20,7 +20,7 @@ import { network } from '@aalis/api-network';
 import { packageManager } from '@aalis/api-package-manager';
 import { aggregatePlatformDetails, type PlatformConnection, platform } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
-import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { sessionManager } from '@aalis/api-session-manager';
 import { sessionProtocol } from '@aalis/api-session-protocol';
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
@@ -360,7 +360,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   let tokenFresh = fixedToken === '';
   /** persist 的 token 存进了 storage，重启沿用 */
   let tokenPersisted = false;
-  if (uiConfig.tokenMode !== 'ephemeral' && !fixedToken) {
+  if (tokenMode === 'persist') {
     const existing = await storage.readFile(tokenFileUri, 'utf-8').then(
       raw => (typeof raw === 'string' ? raw : raw.toString('utf-8')).trim(),
       () => '', // 不存在或读不了
@@ -415,7 +415,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const wss = new WebSocketServer({
     noServer: true,
     verifyClient: (info, cb) => {
-      if (!auth.verifyWsClient(info.req)) cb(false, 401, 'unauthenticated');
+      if (!auth.identify(info.req)) cb(false, 401, 'unauthenticated');
       else if (!wsPaths.has(wsPath(info.req))) cb(false, 404);
       else cb(true);
     },
@@ -995,14 +995,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     // 每条连接都过心跳，关掉的也一样：回收半开连接，track 同时挂上 'error' 兜底监听（见 ws-heartbeat.ts）
     heartbeat.track(ws);
     ws.on('close', () => heartbeat.untrack(ws));
-    // 连接建立时解析一次调用者身份（cookie 在升级请求里）。verifyClient 与这里同步相继判同一个 cookie；认不出时按未认证
-    // 关掉，不补身份
-    const wsIdentity = auth.identify(req);
-    if (!wsIdentity) {
-      logger.use.warn('WebUI 连接认不出身份，已关闭这条连接');
-      ws.close(1008, '认不出身份');
-      return;
-    }
+    // 调用者身份取自升级请求的 cookie：认不出的升级已被 verifyClient 拒掉；ws 认完在同一个同步段里建连接、交到这里，口令只在
+    // 路由的处理里换、插不进来，所以这里认得出
+    const wsIdentity = auth.identify(req)!;
     logger.use.debug(`WebUI 客户端已连接: ${wsIdentity.platform}:${wsIdentity.userId}`);
     if (wsPath(req) === ADMIN_PATH) {
       admin.accept(ws);
@@ -1046,9 +1041,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     if (msg.delivery || msg.platform !== 'webui' || !caps.sessions.present) return;
     const sm = caps.sessions.use;
     const session = sm.getSession(msg.sessionId);
-    if (session?.parentId) return;
-    const root = rootSessionOf(session, id => sm.getSession(id));
-    if (root?.originPlatform !== undefined) return;
+    if (session?.parentId || session?.originPlatform !== undefined) return;
     if (!caps.archive.present) {
       msg.delivery = Promise.resolve({ ok: false as const, error: t('archiveAbsent') });
       return;
@@ -1309,9 +1302,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     logger.use.info(`检测到多个前端；若卡在某前端无切换入口，可访问恢复页切回: ${url}__clients`);
   }
   const tokenHint =
-    uiConfig.tokenMode === 'ephemeral'
+    tokenMode === 'ephemeral'
       ? 'token 仅本次启动有效，重启轮换'
-      : fixedToken
+      : tokenMode === 'fixed'
         ? 'token 来自配置 fixedToken，固定不变'
         : tokenPersisted
           ? 'token 已持久化到 storage data:/webui/token，重启沿用'

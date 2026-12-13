@@ -102,6 +102,31 @@ export function reportSaveFailure(
     .json({ error: outcome ? textClauses([outcome, error]) : error, applied: true });
 }
 
+/**
+ * 从配置文档删掉一个实例的段与停用标记（同名插件再登记时不以停用态登记）并落盘，交回写没写进文件。没写进时撤回文档里的改动，
+ * 免得下一次任意保存把这次没删成的删除写进文件；宿主拒写回 409、别的写入失败回 500，原因按 notSaved 写
+ */
+async function removeSection(
+  doc: HostConfig,
+  res: express.Response<ErrorResponse>,
+  instanceId: string,
+  notSaved: (error: string | TextRef) => TextRef,
+): Promise<boolean> {
+  const previous = Object.hasOwn(doc.getAll().plugins, instanceId) ? doc.getPluginConfig(instanceId) : undefined;
+  const wasDisabled = doc.isPluginDisabled(instanceId);
+  doc.removePluginConfig(instanceId);
+  doc.setPluginEnabled(instanceId, true);
+  try {
+    await doc.save();
+    return true;
+  } catch (err) {
+    if (previous) doc.setPluginConfig(instanceId, previous);
+    doc.setPluginEnabled(instanceId, !wasDisabled);
+    res.status(isConfigSaveRefused(err) ? 409 : 500).json({ error: notSaved(textOf(err)) });
+    return false;
+  }
+}
+
 /** 文档里每个密钥键被引用的处数：表单据此提示「替换会同时改到另外 N 处」 */
 function countSecretRefs(value: unknown, into: Record<string, number> = {}): Record<string, number> {
   if (isSecretRef(value)) into[value.$secret] = (into[value.$secret] ?? 0) + 1;
@@ -742,19 +767,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('cannotDelete') });
       return;
     }
-    const previous = Object.hasOwn(doc.getAll().plugins, instanceId) ? doc.getPluginConfig(instanceId) : undefined;
-    const wasDisabled = doc.isPluginDisabled(instanceId);
-    doc.removePluginConfig(instanceId);
-    doc.setPluginEnabled(instanceId, true);
-    try {
-      await doc.save();
-    } catch (err) {
-      // 没写进文件就不卸载，并撤回文档里的改动，免得下一次任意保存把这次没删成的删除写进文件
-      if (previous) doc.setPluginConfig(instanceId, previous);
-      doc.setPluginEnabled(instanceId, !wasDisabled);
-      res
-        .status(isConfigSaveRefused(err) ? 409 : 500)
-        .json({ error: t('deleteNotSaved', { instance: instanceId, error: textOf(err) }) });
+    // 没写进文件就不卸载
+    if (!(await removeSection(doc, res, instanceId, error => t('deleteNotSaved', { instance: instanceId, error })))) {
       return;
     }
     // 只发起卸载，不等它关完：清理不返回时这次请求照样回执。被拒而条目还在的是停机中拒绝了卸载，配置段已删、实例仍在运行直到
@@ -781,18 +795,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('notLeftover', { instance: instanceId }) });
       return;
     }
-    const previous = doc.getPluginConfig(instanceId);
-    const wasDisabled = doc.isPluginDisabled(instanceId);
-    doc.removePluginConfig(instanceId);
-    doc.setPluginEnabled(instanceId, true);
-    try {
-      await doc.save();
-    } catch (err) {
-      doc.setPluginConfig(instanceId, previous);
-      doc.setPluginEnabled(instanceId, !wasDisabled);
-      res
-        .status(isConfigSaveRefused(err) ? 409 : 500)
-        .json({ error: t('leftoverNotDeleted', { instance: instanceId, error: textOf(err) }) });
+    if (
+      !(await removeSection(doc, res, instanceId, error => t('leftoverNotDeleted', { instance: instanceId, error })))
+    ) {
       return;
     }
     res.json({ ok: true, message: t('leftoverDeleted', { instance: instanceId }) });

@@ -153,8 +153,6 @@ export default defineLocale<Source>()({
   searchOffline: 'Cannot reach the npm registry ({error}); only locally installed plugins can be managed for now',
   searchPartial: 'Some npm category searches failed ({error}); results may be incomplete',
   searchStale: 'The npm category index is unavailable; showing an expired snapshot that may be incomplete',
-  searchPartialNoInstallSource:
-    'Some npm category searches failed ({searchError}); results may be incomplete. Cannot determine the install registry ({installError}); latest versions and updates are not shown',
   packageNameInvalid: 'name must be a valid npm package name',
   marketVersionInvalid: 'version must be a valid version number',
   marketVersionMissing: 'The selected version does not exist',

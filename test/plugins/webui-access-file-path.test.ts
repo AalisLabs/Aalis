@@ -231,6 +231,7 @@ describe('启动日志里对 token 的说明', () => {
 
   it.each([
     ['persist 模式', {}, 'token 已持久化到 storage data:/webui/token，重启沿用'],
+    ['ephemeral 模式', { tokenMode: 'ephemeral' }, 'token 仅本次启动有效，重启轮换'],
     ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, 'token 来自配置 fixedToken，固定不变'],
   ])('%s：照实说', async (_name, config, said) => {
     const lines: string[] = [];

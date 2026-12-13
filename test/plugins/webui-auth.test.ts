@@ -162,7 +162,6 @@ describe('单 token 登录', () => {
     expect(res.jsonBody).toMatchObject({ ok: true, identity: { platform: 'webui', userId: 'console' } });
     const cookie = extractCookie(res, COOKIE_NAME);
     expect(auth.identify({ headers: { cookie } })).toEqual({ platform: 'webui', userId: 'console' });
-    expect(auth.verifyWsClient({ headers: { cookie } } as never)).toBe(true);
     expect((await run(auth, makeReq({ path: '/api/plugins', cookie }))).nexted).toBe(true);
   });
 
@@ -211,7 +210,6 @@ describe('跨站的请求', () => {
         const { res, nexted } = await run(auth, makeReq({ ...request, cookie, headers }));
         expect([nexted, res.statusCode], `${site} ${request.path}`).toEqual([accepted, accepted ? 200 : 401]);
       }
-      expect(auth.verifyWsClient({ headers: { cookie, ...headers } } as never), `${site} 升级`).toBe(accepted);
       expect(auth.identify({ headers: { cookie, ...headers } }), `${site} 身份`).toEqual(
         accepted ? { platform: 'webui', userId: 'console' } : undefined,
       );
@@ -253,7 +251,7 @@ describe('token 比较', () => {
     ] as const) {
       const auth = makeAuth();
       compare.mockClear();
-      expect(auth.verifyWsClient({ headers: { cookie: `${COOKIE_NAME}=${given}` } } as never)).toBe(ok);
+      expect(auth.identify({ headers: { cookie: `${COOKIE_NAME}=${given}` } }) !== undefined).toBe(ok);
       const viaQuery = await run(auth, makeReq({ path: '/', query: { token: given } }));
       expect(viaQuery.res.redirectTo === '/').toBe(ok);
       const viaLogin = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: given } }));

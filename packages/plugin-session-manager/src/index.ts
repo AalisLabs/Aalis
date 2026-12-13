@@ -1332,16 +1332,14 @@ class SessionManager implements SessionManagerService {
 
   // ---- 标题管理 ----
 
-  async generateTitle(sessionId: string, userMessage?: string): Promise<string | undefined> {
-    const session = this.sessions.get(sessionId);
-    if (!session) return undefined;
-    // 已有标题则跳过
-    if (session.title) return session.title;
+  /** 唯一的调用方（自动标题的钩子）刚同步判过这个会话在表里、还没有标题 */
+  async generateTitle(sessionId: string, userMessage?: string): Promise<void> {
+    const session = this.sessions.get(sessionId)!;
 
     const entry = resolveLLMModel(this.caps.llm, undefined, ['chat']);
     if (!entry) {
       this.caps.logger.use.warn(`无可用 LLM，无法生成标题: ${sessionId}`);
-      return undefined;
+      return;
     }
     this.caps.logger.use.debug(`标题生成使用 LLM: ${entry.id}`);
     const model = entry.use;
@@ -1352,7 +1350,7 @@ class SessionManager implements SessionManagerService {
       contextStr = `user: ${userMessage.slice(0, 400)}`;
     } else {
       const history = await this.memory.getHistory(sessionId, 4);
-      if (history.length === 0) return undefined;
+      if (history.length === 0) return;
       contextStr = history
         .filter((m: Message) => m.role === 'user' || m.role === 'assistant')
         .slice(0, 4)
@@ -1360,7 +1358,7 @@ class SessionManager implements SessionManagerService {
         .join('\n');
     }
 
-    if (!contextStr.trim()) return undefined;
+    if (!contextStr.trim()) return;
 
     let title: string | undefined;
     try {
@@ -1386,11 +1384,11 @@ class SessionManager implements SessionManagerService {
       }
     } catch (err) {
       // 中止不是生成失败：不告警，也不拿用户消息兜底写标题
-      if (this.caps.lifecycle.use.signal.aborted) return undefined;
+      if (this.caps.lifecycle.use.signal.aborted) return;
       this.caps.logger.use.warn(`自动生成标题失败 [${sessionId}]:`, err);
     }
     // 等模型期间会话可能被删、会话表可能整体换过：对象已不在表里就不写标题、不发更新
-    if (this.sessions.get(sessionId) !== session) return undefined;
+    if (this.sessions.get(sessionId) !== session) return;
 
     // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
     if (!title && userMessage?.trim()) {
@@ -1404,9 +1402,7 @@ class SessionManager implements SessionManagerService {
       this.markDirty();
       await this.caps.events.use.emit('session:updated', session);
       this.caps.logger.use.info(`会话标题已生成: [${sessionId}] ${title}`);
-      return title;
     }
-    return undefined;
   }
 
   async updateSessionTitle(sessionId: string, title: string): Promise<void> {

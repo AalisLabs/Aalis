@@ -65,19 +65,25 @@ function market(offline: boolean) {
     return body;
   };
 }
-for (const offline of [false, true])
-  describe(offline ? 'offline market fallback' : 'online market', () => {
-    it('returns all results to old clients, and ten per page when page is explicit', async () => {
-      const get = market(offline);
-      expect((await get()).packages.map(pkg => pkg.name)).toEqual(names);
-      expect((await get('1')).packages.map(pkg => pkg.name)).toEqual(names.slice(0, 10));
-      expect((await get('2')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
-    });
-    it('applies publisher before pagination and total, including offline fallback', async () => {
-      const get = market(offline);
-      expect((await get('1', 'official')).packages).toEqual([]);
-      expect((await get('1', 'official')).total).toBe(0);
-      expect((await get('2', 'third-party')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
-      expect((await get('2', 'third-party')).total).toBe(12);
-    });
+// 带 page 时来源筛选先于分页与总数、每页十条，在线的情形见 marketplace-publisher.test.ts；不带 page 的（「开始使用」页这样取）
+// 交回全部
+describe('online market', () => {
+  it('returns all results when page is omitted', async () => {
+    expect((await market(false)()).packages.map(pkg => pkg.name)).toEqual(names);
   });
+});
+describe('offline market fallback', () => {
+  it('returns all results when page is omitted, and ten per page when page is given', async () => {
+    const get = market(true);
+    expect((await get()).packages.map(pkg => pkg.name)).toEqual(names);
+    expect((await get('1')).packages.map(pkg => pkg.name)).toEqual(names.slice(0, 10));
+    expect((await get('2')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+  });
+  it('applies publisher before pagination and total', async () => {
+    const get = market(true);
+    expect((await get('1', 'official')).packages).toEqual([]);
+    expect((await get('1', 'official')).total).toBe(0);
+    expect((await get('2', 'third-party')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+    expect((await get('2', 'third-party')).total).toBe(12);
+  });
+});

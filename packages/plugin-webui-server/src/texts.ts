@@ -145,8 +145,6 @@ const SOURCE = {
   searchOffline: '无法连接 npm 仓库（{error}），暂时只能管理本地已装插件',
   searchPartial: '部分 npm 类型目录检索失败（{error}），结果可能不完整',
   searchStale: 'npm 类型目录暂不可用，显示上次成功的过期快照，结果可能不完整',
-  searchPartialNoInstallSource:
-    '部分 npm 类型目录检索失败（{searchError}），结果可能不完整；无法确定安装源（{installError}），暂不显示最新版本与可更新',
   packageNameInvalid: 'name 必须是合法 npm 包名',
   marketVersionInvalid: 'version 必须是合法版本号',
   marketVersionMissing: '所选版本不存在',

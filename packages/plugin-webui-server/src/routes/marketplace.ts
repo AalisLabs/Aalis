@@ -349,7 +349,7 @@ interface LatestManifest {
 }
 
 /**
- * npm search 响应 → 市场卡片列表（标注已装 + 官方 + 富信息），按搜索词 {@link matchesQuery} 过滤。
+ * npm search 响应 → 市场卡片列表（标注已装 + 官方 + 富信息）；按搜索词过滤由调用方在这之前做。
  * 显示名与提供的服务：已装的取本地这份（与卡片上的本地版本对得上），没装的取安装源上的最新版。纯函数，便于单测。
  */
 export function toMarketplacePackages(
@@ -357,16 +357,14 @@ export function toMarketplacePackages(
   installed: Set<string>,
   /** 安装源上的最新版清单；查不到返回 undefined，卡片的 version 为空串、不可更新。 */
   latestOf: (name: string) => LatestManifest | undefined,
-  /** 本地实况查询。缺省则卡片无 resolved，前端退化为「已安装但版本未知」。 */
-  localOf: (name: string) => LocalPkgInfo | undefined = () => undefined,
-  q = '',
+  /** 本地实况查询；没装的返回 undefined，卡片没有 resolved。 */
+  localOf: (name: string) => LocalPkgInfo | undefined,
 ): MarketplacePackage[] {
-  return (data.objects ?? []).flatMap(o => {
+  return (data.objects ?? []).map(o => {
     const local = localOf(o.package.name);
     const latest = latestOf(o.package.name);
     const provides = local?.provides ?? latest?.provides ?? [];
     const displayName = local ? local.displayName : latest?.displayName;
-    if (!matchesQuery({ ...o.package, author: o.package.publisher?.username, displayName, provides }, q)) return [];
     return {
       name: o.package.name,
       displayName,
@@ -461,17 +459,19 @@ export function toManifest(
 }
 
 /**
- * 构造单个类型关键词的 npm registry 检索 URL。纯函数，便于单测。
+ * 构造单个类型关键词的 npm registry 检索 URL，base 是去过结尾斜杠的检索源，from 是这一页的起点。纯函数，便于单测。
  * 注意：npm search 的 `keywords:a,b` 是 **AND**（须同时含），不是 OR——故四类关键词不能逗号合并成一条查询
  * （会要求一个包同时是 plugin+util+api+interface → 0 结果）。改为每类发一条、调用方合并，见 registerMarketplaceRoutes。
  */
-export function buildSearchUrl(q: string, keyword: string, registryBase: string = DEFAULT_REGISTRY, from = 0): string {
-  const text = q ? `keywords:${keyword} ${q}` : `keywords:${keyword}`;
-  const base = registryBase.replace(/\/+$/, '') || DEFAULT_REGISTRY;
-  return `${base}/-/v1/search?text=${encodeURIComponent(text)}&size=100${from ? `&from=${from}` : ''}`;
+export function buildSearchUrl(keyword: string, base: string, from: number): string {
+  return `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=100${from ? `&from=${from}` : ''}`;
 }
 
 type MarketChannel = 'stable' | 'beta' | 'prerelease';
+/** 请求里的渠道：beta 与 prerelease 照用，别的按 stable */
+const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value === 'prerelease' ? value : 'stable');
+/** 市场列表带 page 时每页的条数 */
+const PAGE_SIZE = 10;
 function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
   if (compareVersions(version, version) === undefined) return 'other';
   if (/-alpha(?:[.-]|$)/i.test(version)) return 'alpha';
@@ -620,8 +620,7 @@ export function registerMarketplaceRoutes(
   // 不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
   route(expressApp, 'GET /api/marketplace', gate(), async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const channel: MarketChannel =
-      req.query.channel === 'beta' || req.query.channel === 'prerelease' ? req.query.channel : 'stable';
+    const channel = channelOf(req.query.channel);
     const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
     const publisher = typeof req.query.publisher === 'string' ? req.query.publisher : 'all';
     const matchesPublisher = (name: string) =>
@@ -643,10 +642,10 @@ export function registerMarketplaceRoutes(
           matchesPublisher(pkg.name),
       );
       return {
-        packages: paged ? filtered.slice((page - 1) * 10, page * 10) : filtered,
+        packages: paged ? filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : filtered,
         total: filtered.length,
         page,
-        pageSize: 10,
+        pageSize: PAGE_SIZE,
       };
     };
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
@@ -675,7 +674,7 @@ export function registerMarketplaceRoutes(
       let fetched = 0;
       try {
         for (let from = 0; ; from += 100) {
-          const r = await caps.network.fetchFixed(buildSearchUrl('', kw, searchBase, from), {
+          const r = await caps.network.fetchFixed(buildSearchUrl(kw, searchBase, from), {
             signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
           });
           if (r.status === 429) {
@@ -722,7 +721,7 @@ export function registerMarketplaceRoutes(
         (kind === 'system' ? keyword !== 'aalis-plugin' && keyword !== 'aalis-interface' : keyword === `aalis-${kind}`),
     );
     if (keywords.length === 0) {
-      res.json({ packages: [], total: 0, page, pageSize: 10 });
+      res.json({ packages: [], total: 0, page, pageSize: PAGE_SIZE });
       return;
     }
     const settled = await Promise.allSettled(keywords.map(fetchKw));
@@ -790,7 +789,7 @@ export function registerMarketplaceRoutes(
         q,
       ),
     );
-    const candidatePage = paged ? candidateAll.slice((page - 1) * 10, page * 10) : candidateAll;
+    const candidatePage = paged ? candidateAll.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : candidateAll;
     const candidateNames = candidatePage.map(o => o.package.name);
     if ('base' in source && !q) {
       await mapMarketplace(candidateNames, gone, async n => {
@@ -800,10 +799,10 @@ export function registerMarketplaceRoutes(
     }
     if (gone.aborted) return;
     res.json({
-      packages: toMarketplacePackages({ objects: candidatePage }, installed, n => latest.get(n), localOf, ''),
+      packages: toMarketplacePackages({ objects: candidatePage }, installed, n => latest.get(n), localOf),
       total: candidateAll.length,
       page,
-      pageSize: 10,
+      pageSize: PAGE_SIZE,
       ...(stale || failed || 'error' in source
         ? {
             warning: textClauses([
@@ -823,8 +822,7 @@ export function registerMarketplaceRoutes(
       res.status(503).json({ error: !appDir ? NO_APP_DIR : t('noPackageManagerUpdate') });
       return;
     }
-    const channel: MarketChannel =
-      req.query.channel === 'beta' || req.query.channel === 'prerelease' ? req.query.channel : 'stable';
+    const channel = channelOf(req.query.channel);
     let rootDeps: Record<string, string>;
     try {
       rootDeps = readRootDependencies(appDir, true);
@@ -1134,8 +1132,7 @@ export function registerMarketplaceRoutes(
     }
     const version = req.body?.version;
     const requestedChannel = req.body?.channel;
-    const channel: MarketChannel =
-      requestedChannel === 'beta' || requestedChannel === 'prerelease' ? requestedChannel : 'stable';
+    const channel = channelOf(requestedChannel);
     if (version !== undefined) {
       const invalid = !PKG_NAME_RE.test(npmPkg)
         ? 'packageNameInvalid'

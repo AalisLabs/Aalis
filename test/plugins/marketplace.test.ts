@@ -21,20 +21,14 @@ import {
 // 插件市场 — npm registry 检索映射（纯 npm 路线，keyword 发现）
 // ════════════════════════════════════════════════════════════
 
+/** 什么都查不到：安装源上没有最新版，本地没装 */
+const none = () => undefined;
+
 describe('buildSearchUrl（单类型关键词；调用方对四类各发一条再合并 = OR）', () => {
-  it('无搜索词只按该 keyword（npm 的 keywords 逗号是 AND，故不合并成一条）', () => {
-    expect(buildSearchUrl('', 'aalis-util')).toBe(
+  it('只按该 keyword（npm 的 keywords 逗号是 AND，故不合并成一条）', () => {
+    expect(buildSearchUrl('aalis-util', 'https://registry.npmjs.org', 0)).toBe(
       'https://registry.npmjs.org/-/v1/search?text=keywords%3Aaalis-util&size=100',
     );
-  });
-  it('带搜索词时 keyword + 词同时约束', () => {
-    expect(decodeURIComponent(buildSearchUrl('memory', 'aalis-plugin'))).toContain('keywords:aalis-plugin memory');
-  });
-  it('可配 registry 基址（去尾斜杠；空值回退官方源）', () => {
-    expect(buildSearchUrl('', 'aalis-api', 'https://npm.example.com/')).toBe(
-      'https://npm.example.com/-/v1/search?text=keywords%3Aaalis-api&size=100',
-    );
-    expect(buildSearchUrl('', 'aalis-plugin', '')).toContain('registry.npmjs.org');
   });
 });
 
@@ -66,7 +60,7 @@ describe('market release channels', () => {
     ).toEqual(['beta']);
   });
   it('supports search offsets beyond the first hundred', () => {
-    expect(buildSearchUrl('', 'aalis-plugin', 'https://registry.example', 100)).toContain('&from=100');
+    expect(buildSearchUrl('aalis-plugin', 'https://registry.example', 100)).toContain('&from=100');
   });
 });
 
@@ -83,7 +77,7 @@ describe('toMarketplacePackages（响应映射 + 已装 + 官方标注 + 富信�
   it('映射字段 + 已装标注 + @aalis scope 判官方（无 keyword 时为空数组）', () => {
     // version 取安装源上的最新版，检索结果自带的 1.2.0 不用；安装源查不到的为空串
     const latest = (n: string) => (n === '@aalis/plugin-foo' ? { version: '1.3.0', provides: [] } : undefined);
-    const pkgs = toMarketplacePackages(resp, new Set(['@aalis/plugin-foo']), latest);
+    const pkgs = toMarketplacePackages(resp, new Set(['@aalis/plugin-foo']), latest, none);
     expect(pkgs[0]).toMatchObject({
       name: '@aalis/plugin-foo',
       version: '1.3.0',
@@ -122,7 +116,7 @@ describe('toMarketplacePackages（响应映射 + 已装 + 官方标注 + 富信�
         },
       ],
     };
-    const [p] = toMarketplacePackages(rich, new Set(), () => undefined);
+    const [p] = toMarketplacePackages(rich, new Set(), none, none);
     expect(p.keywords).toEqual(['memory', 'vector']); // aalis-plugin 被剔除
     expect(p.downloads).toBe(12345);
     expect(p.updated).toBe('2026-06-01T00:00:00.000Z'); // updated 优先于 package.date
@@ -133,8 +127,8 @@ describe('toMarketplacePackages（响应映射 + 已装 + 官方标注 + 富信�
   });
 
   it('空响应返回空数组（降级安全）', () => {
-    expect(toMarketplacePackages({}, new Set(), () => undefined)).toEqual([]);
-    expect(toMarketplacePackages({ objects: [] }, new Set(), () => undefined)).toEqual([]);
+    expect(toMarketplacePackages({}, new Set(), none, none)).toEqual([]);
+    expect(toMarketplacePackages({ objects: [] }, new Set(), none, none)).toEqual([]);
   });
 });
 
@@ -301,7 +295,8 @@ describe('classifyPackage（按类型关键词分类）', () => {
     const pkgs = toMarketplacePackages(
       { objects: names.map(n => ({ package: { name: n, version: '1.0.0' } })) },
       out,
-      () => undefined,
+      none,
+      none,
     );
     expect(pkgs.find(p => p.name === '@aalis/api-llm')?.installed).toBe(true);
     expect(pkgs.find(p => p.name === '@aalis/plugin-x')?.installed).toBe(false);
@@ -317,7 +312,8 @@ describe('classifyPackage（按类型关键词分类）', () => {
         ],
       },
       new Set(),
-      () => undefined,
+      none,
+      none,
     );
     expect(pkgs.map(p => p.category)).toEqual(['plugin', 'api', 'interface']);
   });
@@ -505,7 +501,7 @@ describe('toMarketplacePackages 的本地实况注入', () => {
     );
     expect(byName.get('@aalis/plugin-x')).toEqual(['llm']);
     expect(byName.get('@aalis/plugin-y')).toEqual(['embedding']);
-    expect(toMarketplacePackages(data, new Set(), () => undefined).map(p => p.provides)).toEqual([[], []]);
+    expect(toMarketplacePackages(data, new Set(), none, none).map(p => p.provides)).toEqual([[], []]);
   });
 
   it('显示名：已装的取本地 package.json 的（本地没写就没有，不拿最新版的补），没装的取安装源最新版的', () => {
@@ -525,25 +521,7 @@ describe('toMarketplacePackages 的本地实况注入', () => {
       ['@aalis/plugin-x', undefined],
       ['@aalis/plugin-y', '乙插件'],
     ]);
-    expect(toMarketplacePackages(data, new Set(), () => undefined).map(p => p.displayName)).toEqual([
-      undefined,
-      undefined,
-    ]);
-  });
-
-  it('搜索词在包名、描述、原始关键词与提供的服务上匹配，都不含的滤掉', () => {
-    const remote = (name: string) =>
-      name === '@aalis/plugin-y' ? { version: '1.0.0', provides: ['embedding'] } : undefined;
-    const names = (q: string) => toMarketplacePackages(data, new Set(), remote, () => undefined, q).map(p => p.name);
-    expect(names('embedding')).toEqual(['@aalis/plugin-y']);
-    expect(names('plugin-x')).toEqual(['@aalis/plugin-x']);
-    expect(names('aalis-plugin')).toEqual(['@aalis/plugin-x', '@aalis/plugin-y']);
-    expect(names('rerank')).toEqual([]);
-  });
-
-  it('不给 localOf 时卡片没有 resolved（缺省参数）', () => {
-    const pkgs = toMarketplacePackages(data, new Set(['@aalis/plugin-x']), latest('1.2.0'));
-    expect(pkgs.find(p => p.name === '@aalis/plugin-x')?.resolved).toBeUndefined();
+    expect(toMarketplacePackages(data, new Set(), none, none).map(p => p.displayName)).toEqual([undefined, undefined]);
   });
 });
 

@@ -138,9 +138,10 @@ export interface AuthSystem {
    * 一律拦下（API 回 401，GET 页面回登录页）
    */
   install(expressApp: express.Express): void;
-  /** 校验 WebSocket 升级请求是否已认证（cookie 读取） */
-  verifyWsClient(req: IncomingMessage): boolean;
-  /** 解析调用者身份：单 token 模式 → `webui:console`（owner 级，单人语义）；未认证 → undefined。 */
+  /**
+   * 解析调用者身份，REST 请求与 WebSocket 的升级请求都用它：单 token 模式 → `webui:console`（owner 级，单人语义）；
+   * 未认证 → undefined。
+   */
   identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined;
   /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了 token 跟着换 */
   readonly cookie: string;
@@ -317,13 +318,8 @@ export function createAuthSystem(
     });
   }
 
-  function verifyWsClient(req: IncomingMessage): boolean {
-    return tokenAuthed(req);
-  }
-
   return {
     install,
-    verifyWsClient,
     identify,
     get cookie() {
       return `${tokenCookie()}=${encodeURIComponent(token)}`;
