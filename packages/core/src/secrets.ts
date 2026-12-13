@@ -5,7 +5,7 @@
 // 交给 App（也就是插件）之前解析回原值。字段的位置只认 schema-config 的 mapSecretFields。
 // ============================================================
 
-import { type ConfigSchema, isSecretRef, mapSecretFields } from '@aalis/schema-config';
+import { type ConfigSchema, isSecretRef, mapSecretFields, sameConfigValue } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -51,6 +51,8 @@ export interface SplitSecrets {
  *   那里没有引用就取新键。
  * - 数组元素里的字段：一律取新键。元素可能被重排、增删，按下标找到的可能是别的元素的键。
  * 新键是 `<实例 id>.<字段路径>`（数组元素的路径不带下标），`taken` 认为被占用时依次加 `-2`、`-3`。
+ * 同一轮里一个键只收一个值：这一次拆分里、或 `earlier`（同一轮里先拆的实例写下的键值）里已经有别处往 `base` 引用的
+ * 那个键写了不同的值时，这一处另取新键，不让后写的盖掉先写的。
  */
 export function splitSecrets(
   schema: ConfigSchema | undefined,
@@ -58,14 +60,17 @@ export function splitSecrets(
   submitted: Record<string, unknown>,
   base: Record<string, unknown>,
   taken: (key: string) => boolean,
+  earlier: ReadonlyMap<string, unknown> = new Map(),
 ): SplitSecrets {
   const writes = new Map<string, unknown>();
   const placed: SplitSecrets['placed'] = [];
   const doc = mapSecretFields(schema, submitted, (value, at) => {
     if (!isSecretValue(value)) return value;
+    const held = at.inArray ? undefined : refAt(base, at.path);
+    const clash =
+      held !== undefined && [writes, earlier].some(w => w.has(held) && !sameConfigValue(w.get(held), value));
     const key =
-      (at.inArray ? undefined : refAt(base, at.path)) ??
-      freshKey(`${instanceId}.${at.path}`, k => taken(k) || writes.has(k));
+      held === undefined || clash ? freshKey(`${instanceId}.${at.path}`, k => taken(k) || writes.has(k)) : held;
     writes.set(key, value);
     placed.push({ path: at.path, key });
     return { $secret: key };

@@ -9,10 +9,12 @@ import {
   definePlugin,
   defineService,
   type Logger,
+  lifecycle,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import { hostedApp, NO_NOTES, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -293,25 +295,27 @@ describe('字典读写不落原型链', () => {
 });
 
 describe('watch', () => {
-  it('返回退订闭包；退订后 provider 侧也停表，可再次订阅', () => {
+  it('返回退订闭包；退订后配置与密钥两个 provider 侧都停表，可再次订阅', () => {
     const base = { logLevel: 'error', plugins: {} };
-    let stopped = 0;
+    const stopped: string[] = [];
     let push!: (next: ConfigDocument) => void;
-    const store = createConfigStore(base, {
-      watch: onChange => {
-        push = onChange;
-        return () => {
-          stopped++;
-        };
+    const store = createConfigStore(
+      base,
+      {
+        watch: onChange => {
+          push = onChange;
+          return () => void stopped.push('config');
+        },
       },
-    });
+      { values: {}, provider: { watch: () => () => void stopped.push('secrets') } },
+    );
     const seen: number[] = [];
     const off = store.watch(() => seen.push(1));
     push({ ...base, logLevel: 'debug' });
     expect(seen).toHaveLength(1);
     expect(store.get('logLevel')).toBe('debug');
     off();
-    expect(stopped).toBe(1);
+    expect(stopped).toEqual(['config', 'secrets']);
     expect(() => store.watch(() => {})).not.toThrow();
   });
 
@@ -551,14 +555,7 @@ describe('host-config 的 save 契约（installHostConfig 交给插件的那一�
     const { app, store } = track(hostedApp());
     // 看提供者交出的实例本身：业务句柄是转发句柄，列不出成员
     const doc = app.bind({ services }).services.use.get(hostConfig) as unknown as Record<string, unknown>;
-    const hostOnly = [
-      'persist',
-      'unwatch',
-      'hasSecretStore',
-      'resolvePluginConfig',
-      'splitPluginSecrets',
-      'commitSecrets',
-    ];
+    const hostOnly = ['persist', 'hasSecretStore', 'resolvePluginConfig', 'splitPluginSecrets', 'commitSecrets'];
     // 名单里的确实都是宿主文档上的成员：改名之后这条断言不至于空过
     expect(hostOnly.filter(key => !(key in store))).toEqual([]);
     expect(hostOnly.filter(key => key in doc)).toEqual([]);
@@ -767,10 +764,64 @@ describe('disabledPlugins 须为字符串列表', () => {
     expect(() => createConfigStore(doc(value))).toThrow(new Error(message));
   });
 
+  it('同一个 id 写了两遍：读入时只留一个，启用之后文档里不再停用它', () => {
+    const store = createConfigStore(doc(['x', 'a', 'x']));
+    expect(store.getAll().disabledPlugins).toEqual(['x', 'a']);
+    store.setPluginEnabled('x', true);
+    expect(store.isPluginDisabled('x')).toBe(false);
+  });
+
   it('热重载推来的 disabledPlugins 是字符串：处理器拒收，文档不动', () => {
     const { store, push } = watched({ logLevel: 'error', plugins: {}, disabledPlugins: ['a'] });
     expect(() => push(doc('a'))).toThrow('disabledPlugins');
     expect(store.getAll().disabledPlugins).toEqual(['a']);
     expect(store.isPluginDisabled('a')).toBe(true);
+  });
+});
+
+describe('文档改动的订阅', () => {
+  it('一轮通知里被前面的订阅方退订的，这一轮不再调', async () => {
+    const store = emptyStore();
+    const calls: string[] = [];
+    let offLater = (): void => {};
+    store.subscribe(() => {
+      calls.push('先');
+      offLater();
+    });
+    offLater = store.subscribe(() => void calls.push('后'));
+    store.changed();
+    await Promise.resolve();
+    expect(calls).toEqual(['先']);
+  });
+});
+
+describe('停机中的 applyPluginConfig', () => {
+  it('停机开始之后一律 refused：与运行态相同的提交也不写文档、不落盘（还在关的、停用着的都一样）', async () => {
+    const saved: unknown[] = [];
+    const gate = deferred();
+    const { app, store } = track(
+      hostedApp(
+        { plugins: { slow: { v: 1 }, off: { v: 1 } }, disabledPlugins: ['off'] },
+        { provider: { save: () => void saved.push(1) } },
+      ),
+    );
+    const slow = definePlugin({
+      name: 'slow',
+      uses: { lifecycle },
+      apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate.promise),
+    });
+    await registerFromDoc(app, store, slow);
+    await registerFromDoc(app, store, definePlugin({ name: 'off', apply() {} }));
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    const stopping = app.stop();
+    try {
+      expect(app.plugins.getPlugin('slow')?.state).toBe('deactivating');
+      expect(await host.applyPluginConfig('slow', { v: 1 })).toEqual({ status: 'refused' });
+      expect(await host.applyPluginConfig('off', { v: 1 })).toEqual({ status: 'refused' });
+      expect(saved).toEqual([]);
+    } finally {
+      gate.resolve();
+      await stopping;
+    }
   });
 });

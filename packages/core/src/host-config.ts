@@ -82,6 +82,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   ): Promise<ApplyPluginConfigResult> => {
     assertSafePluginId(instanceId);
     assertPluginSection(instanceId, submitted);
+    // 停机开始之后运行态不再受理：配置与运行态相同、用不着内核点头的提交也一样，文档不写
+    if (app.stopping) return { status: 'refused' };
     const entry = app.plugins.getPlugin(instanceId);
     const definition = entry?.definition ?? definitionOf(app, instanceId);
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
@@ -116,9 +118,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       if (awaitsUnload(store, instanceId)) return { status: 'refused' };
       // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
       // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，
-      // 照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
-      if (entry.state !== 'error' && entry.state !== 'disposed' && sameConfigValue(resolved, entry.config))
-        reloaded = false;
+      // 照旧走 reload
+      if (entry.state !== 'error' && sameConfigValue(resolved, entry.config)) reloaded = false;
       else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
     } else if (
       // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效

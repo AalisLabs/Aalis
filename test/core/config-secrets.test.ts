@@ -1004,3 +1004,143 @@ describe('登记、同步与热重载', () => {
     expect(w.store.resolvePluginConfig('p', schema).dangling).toEqual([{ path: 'env', key: '__proto__' }]);
   });
 });
+
+describe('同一轮里几处往同一个键写不同的值', () => {
+  const TWO = {
+    primary: { type: 'string', label: 'P', secret: true },
+    backup: { type: 'string', label: 'B', secret: true },
+  } satisfies ConfigSchema;
+  const ONE = { apiKey: { type: 'string', label: 'K', secret: true } } satisfies ConfigSchema;
+  const reader = (name: string, schema: ConfigSchema) => {
+    const seen: Record<string, unknown>[] = [];
+    const definition = definePlugin({
+      name,
+      configSchema: schema,
+      uses: { config },
+      apply: ({ config: raw }) => void seen.push(parseConfig(schema, raw.use) as Record<string, unknown>),
+    });
+    return { definition, seen };
+  };
+  const loaderOf = (definitions: PluginDefinition[]): PluginLoader => ({
+    discover: async () => definitions.map(d => ({ name: d.name, source: d.name })),
+    load: async d => definitions.find(def => def.name === d.name) ?? null,
+  });
+  const sharedByTwoFields = () =>
+    world(
+      { plugins: { p: { primary: { $secret: 'shared' }, backup: { $secret: 'shared' } } } },
+      { shared: 'old-PLACEHOLDER' },
+    );
+
+  it('applyPluginConfig：两个字段共用一个键、这次各填不同的值：先一处写进原键，后一处另取新键，各拿到各自填的', async () => {
+    const w = sharedByTwoFields();
+    const p = reader('p', TWO);
+    await registerFromDoc(w.app, w.store, p.definition);
+    const result = await w.host().applyPluginConfig('p', { primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' });
+    expect(result.status).toBe('applied');
+    await pluginsSettled(w.app);
+    expect(p.seen.at(-1)).toEqual({ primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' });
+    expect(w.store.getPluginConfig('p')).toEqual({ primary: { $secret: 'shared' }, backup: { $secret: 'p.backup' } });
+    expect(w.savedSecrets.at(-1)).toEqual({ shared: 'a-PLACEHOLDER', 'p.backup': 'b-PLACEHOLDER' });
+  });
+
+  it('applyPluginConfig：两处填的是同一个值：都写进原键，照旧共用', async () => {
+    const w = sharedByTwoFields();
+    const p = reader('p', TWO);
+    await registerFromDoc(w.app, w.store, p.definition);
+    await w.host().applyPluginConfig('p', { primary: 'c-PLACEHOLDER', backup: 'c-PLACEHOLDER' });
+    await pluginsSettled(w.app);
+    expect(p.seen.at(-1)).toEqual({ primary: 'c-PLACEHOLDER', backup: 'c-PLACEHOLDER' });
+    expect(w.store.getPluginConfig('p')).toEqual({ primary: { $secret: 'shared' }, backup: { $secret: 'shared' } });
+    expect(w.savedSecrets.at(-1)).toEqual({ shared: 'c-PLACEHOLDER' });
+  });
+
+  it('热重载：手改配置文件把这两处引用各改成不同的明文，同样各拿到各自写的', async () => {
+    const w = sharedByTwoFields();
+    const p = reader('p', TWO);
+    const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store);
+    await discovery.loadAll();
+    installConfigHotReload(w.app, w.store, discovery);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' } } });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(w.app);
+    expect(p.seen.at(-1)).toEqual({ primary: 'a-PLACEHOLDER', backup: 'b-PLACEHOLDER' });
+    expect(w.store.getPluginConfig('p')).toEqual({ primary: { $secret: 'shared' }, backup: { $secret: 'p.backup' } });
+  });
+
+  it('热重载：两个实例共用一个键，文件里给两边各写了不同的明文：先处理的写进原键，后处理的另取新键', async () => {
+    const w = world(
+      { plugins: { a: { apiKey: { $secret: 'shared' } }, b: { apiKey: { $secret: 'shared' } } } },
+      { shared: 'old-PLACEHOLDER' },
+    );
+    const a = reader('a', ONE);
+    const b = reader('b', ONE);
+    const discovery = createPluginDiscovery(w.app, loaderOf([a.definition, b.definition]), w.store);
+    await discovery.loadAll();
+    installConfigHotReload(w.app, w.store, discovery);
+    w.emit.config?.({
+      logLevel: 'error',
+      plugins: { a: { apiKey: 'a-PLACEHOLDER' }, b: { apiKey: 'b-PLACEHOLDER' } },
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(w.app);
+    expect([a.seen.at(-1), b.seen.at(-1)]).toEqual([{ apiKey: 'a-PLACEHOLDER' }, { apiKey: 'b-PLACEHOLDER' }]);
+    expect(w.store.get('plugins')).toEqual({
+      a: { apiKey: { $secret: 'shared' } },
+      b: { apiKey: { $secret: 'b.apiKey' } },
+    });
+  });
+});
+
+describe('只换了密钥文件的那一轮热重载', () => {
+  it('同步在这一轮里改了文档（补上默认值）：通知 host-config 的 watch', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'k' }, model: 'm1' } } }, { k: 'v1-PLACEHOLDER' });
+    const p = probe('p');
+    const discovery = createPluginDiscovery(
+      w.app,
+      {
+        discover: async () => [{ name: 'p', source: 'p' }],
+        load: async () => p.definition,
+      },
+      w.store,
+    );
+    await discovery.loadAll();
+    installConfigHotReload(w.app, w.store, discovery);
+    // 插件经 host-config 只写文档、不经同步：段里少了 model
+    w.host().setPluginConfig('p', { apiKey: { $secret: 'k' } });
+    await macrotask();
+    let calls = 0;
+    w.host().watch(() => void calls++);
+    w.emit.secrets?.({ k: 'v2-PLACEHOLDER' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(w.app);
+    expect(w.store.getPluginConfig('p')).toMatchObject({ apiKey: { $secret: 'k' }, model: 'm1' });
+    expect(calls).toBe(1);
+  });
+});
+
+describe('配置不落盘的宿主', () => {
+  it('密钥存储落盘：removeSecret 之后 save()，键从密钥存储里删掉，写出的密钥文件里没有它', async () => {
+    const saved: Record<string, unknown>[] = [];
+    const { app } = hostedApp(
+      { plugins: {} },
+      {
+        secrets: { values: { orphan: 'x-PLACEHOLDER' }, provider: { save: values => void saved.push({ ...values }) } },
+      },
+    );
+    apps.push(app);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    host.removeSecret('orphan');
+    await host.save();
+    expect(host.unreferencedSecrets()).toEqual([]);
+    expect(saved).toEqual([{}]);
+  });
+
+  it('密钥存储也只在内存里：removeSecret 之后 save()，键同样删掉', async () => {
+    const { app } = hostedApp({ plugins: {} }, { secrets: { values: { orphan: 'x-PLACEHOLDER' } } });
+    apps.push(app);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    host.removeSecret('orphan');
+    await host.save();
+    expect(host.unreferencedSecrets()).toEqual([]);
+  });
+});

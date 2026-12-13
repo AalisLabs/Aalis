@@ -36,7 +36,7 @@ export interface PluginDescriptor {
  * 插件加载器：负责"插件从哪里来"。
  *
  * - `discover()` 列出当前可用的插件条目
- * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null
+ * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null，并由加载器自己记一条告警
  * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入（两个内置加载器把包目录里的 ES 模块
  *   整份换新）；热扫描时用，不提供时退化为 `load()`
  * - `stale(definition)` 可选：本加载器导入出来的这份定义，它的来源是不是已经撤掉。导入到登记之间隔着同一批里别的包的
@@ -62,7 +62,7 @@ export interface PluginDiscoveryOptions {
 export interface PluginDiscovery extends PluginSourceService {
   /**
    * 冷启动：发现、导入并登记全部插件，等到没有正在初始化的插件才返回（缺 required 服务的留在 pending，不算在内）。
-   * 期间开始停机的不再等插件，至迟在停机关到宿主的根激活时返回
+   * 等插件期间开始停机的不再等，至迟在停机关到宿主的根激活时返回；发现与导入还在途的要等加载器返回
    */
   loadAll(): Promise<void>;
   /**
@@ -90,12 +90,8 @@ interface Registration {
 export function moduleDefinitionOf(app: App, moduleName: string): PluginDefinition | undefined {
   const main = app.plugins.getPlugin(moduleName)?.definition;
   if (main?.name === moduleName) return main;
-  for (const status of app.plugins.getStatus()) {
-    if (status.name !== moduleName) continue;
-    const definition = app.plugins.getPlugin(status.instanceId)?.definition;
-    if (definition) return definition;
-  }
-  return undefined;
+  const other = app.plugins.getStatus().find(status => status.name === moduleName);
+  return other && app.plugins.getPlugin(other.instanceId)?.definition;
 }
 
 /**
@@ -150,11 +146,21 @@ export function createPluginDiscovery(
    */
   const ours = new WeakMap<PluginDefinition, string[]>();
 
-  /** 以 name 登记的主实例是不是经本驱动登记的；没登记或宿主直接登记的为 false */
-  const isOurs = (name: string): boolean => {
-    const registered = app.plugins.getPlugin(name)?.definition;
-    return registered !== undefined && ours.has(registered);
+  /** 以 instanceId 登记的实例跑的定义：是经本驱动登记的才交回 */
+  const ourDefinition = (instanceId: string): PluginDefinition | undefined => {
+    const registered = app.plugins.getPlugin(instanceId)?.definition;
+    return registered && ours.has(registered) ? registered : undefined;
   };
+
+  /** 以 name 登记的主实例是不是经本驱动登记的；没登记、登记的是别的包的后缀实例、或宿主直接登记的为 false */
+  const isOurs = (name: string): boolean => ourDefinition(name)?.name === name;
+
+  /** name 包在册的、经本驱动登记的各实例（主实例与后缀实例）的 id */
+  const ourInstances = (name: string): string[] =>
+    app.plugins
+      .getStatus()
+      .filter(status => status.name === name && ourDefinition(status.instanceId))
+      .map(status => status.instanceId);
 
   /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
@@ -165,16 +171,18 @@ export function createPluginDiscovery(
 
   /**
    * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
-   * 定义名与包名不同（拒载，报错）、导入失败（报错）。每次导入先清掉这个包上一次的原因
+   * 定义名与包名不同（拒载，报错）、导入失败（报错）。导入成了才清掉这个包上一次的原因：同一个包并发导入时留下的是
+   * 后落定的那一次的结果
    */
   async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
-    failures.delete(desc.name);
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
       if (!definition) failures.set(desc.name, t('noPluginDefinition'));
-      else if (definition.name === desc.name) return definition;
-      else {
+      else if (definition.name === desc.name) {
+        failures.delete(desc.name);
+        return definition;
+      } else {
         failures.set(desc.name, t('definitionNameMismatch', { name: definition.name }));
         log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
       }
@@ -222,8 +230,7 @@ export function createPluginDiscovery(
         continue;
       }
       const definition = await importDefinition(desc, fresh);
-      // 导入途中并发的另一次热扫描已登记了它
-      if (!definition || app.plugins.getPlugin(desc.name)) continue;
+      if (!definition) continue;
       seen.set(desc.name, desc);
       imported.set(definition, desc);
     }
@@ -231,13 +238,17 @@ export function createPluginDiscovery(
   }
 
   /**
-   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入之后来源撤掉了的在这里丢掉，之后到登记没有间隙。
+   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间来源撤掉了的、
+   * 名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记没有间隙。
    * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 App 去拒收为时已晚，
    * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
   function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {
     const loaded: Registration[] = [];
-    for (const definition of prepare([...imported.keys()].filter(definition => !loader.stale?.(definition)))) {
+    const fresh = [...imported.keys()].filter(
+      definition => !loader.stale?.(definition) && !app.plugins.getPlugin(definition.name),
+    );
+    for (const definition of prepare(fresh)) {
       try {
         loaded.push(registration(definition));
         ours.set(definition, declaredProvidesOf(imported.get(definition)?.manifest));
@@ -314,8 +325,7 @@ export function createPluginDiscovery(
     },
 
     async reload(name) {
-      const current = moduleDefinitionOf(app, name);
-      if (!current || !ours.has(current)) {
+      if (ourInstances(name).length === 0) {
         log.warn(`插件 "${name}" 不是经插件来源加载的，无法重新导入`);
         return false;
       }
@@ -326,29 +336,30 @@ export function createPluginDiscovery(
         return false;
       }
       const imported = await importDefinition(desc, true);
-      if (imported && loader.stale?.(imported)) {
+      if (!imported) return false;
+      if (loader.stale?.(imported)) {
         log.warn(`插件 "${name}" 的来源已撤掉，不换上新导入的定义`);
         return false;
       }
-      const [definition] = imported ? prepare([imported]) : [];
+      // 换的是此刻还在册的、经本驱动登记的那些：发现与导入途中它们可能已卸掉，名字可能已由宿主直接登记
+      const instances = ourInstances(name);
+      if (instances.length === 0) {
+        log.warn(`插件 "${name}" 在重新导入途中已卸载，不换上新导入的定义`);
+        return false;
+      }
+      const [definition] = prepare([imported]);
       if (!definition) return false;
       ours.set(definition, declaredProvidesOf(desc.manifest));
       // 各实例一起发出、一起等：按文档取各自的配置，停用着的只换不起
       const accepted = await Promise.all(
-        app.plugins
-          .getStatus()
-          .filter(status => status.name === name)
-          .map(status => {
-            // 后缀实例只跑声明了 reusable 的定义：新定义不再声明的，这个实例不换，在跑的那一次不动
-            if (status.instanceId !== name && !definition.reusable) {
-              log.warn(`插件 "${name}" 的新定义没有声明 reusable，实例 "${status.instanceId}" 不换上它`);
-              return false;
-            }
-            return app.plugins.reload(status.instanceId, {
-              definition,
-              config: registration(definition, status.instanceId).config,
-            });
-          }),
+        instances.map(instanceId => {
+          // 后缀实例只跑声明了 reusable 的定义：新定义不再声明的，这个实例不换，在跑的那一次不动
+          if (instanceId !== name && !definition.reusable) {
+            log.warn(`插件 "${name}" 的新定义没有声明 reusable，实例 "${instanceId}" 不换上它`);
+            return false;
+          }
+          return app.plugins.reload(instanceId, { definition, config: registration(definition, instanceId).config });
+        }),
       );
       return accepted.every(Boolean);
     },

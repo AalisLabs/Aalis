@@ -81,12 +81,12 @@ export function syncPluginDefaults(
   previous?: Readonly<ConfigDocument>,
 ): string[] {
   const changed: string[] = [];
-  const moved: string[] = [];
+  const round: SyncRound = { moved: [], written: new Map() };
   const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   const sync = (definition: PluginDefinition, id: string): void => {
     const base = previous && sectionIn(previous, id);
-    if (syncPluginConfig(app, store, definition, id, moved, opts, base)) changed.push(id);
+    if (syncPluginConfig(app, store, definition, id, round, opts, base)) changed.push(id);
     const same =
       previous !== undefined &&
       sameConfigValue(base, sectionIn(store.getAll(), id)) &&
@@ -105,7 +105,7 @@ export function syncPluginDefaults(
     if (definition?.reusable) sync(definition, id);
   }
   const notes = describeConfig(app, store);
-  if (changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, moved, notes);
+  if (changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
   return changed;
 }
 
@@ -122,8 +122,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
     prepare(definitions) {
       const ready: PluginDefinition[] = [];
       let changed = false;
-      // 这一批移进密钥存储的字段：落盘写成之后再记
-      const moved: string[] = [];
+      const round: SyncRound = { moved: [], written: new Map() };
       for (const definition of definitions) {
         try {
           const ids = [definition.name];
@@ -134,7 +133,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
             }
           }
           for (const id of ids) {
-            const synced = syncPluginConfig(app, store, definition, id, moved, opts);
+            const synced = syncPluginConfig(app, store, definition, id, round, opts);
             warnConfigProblems(app, store, definition, id);
             if (!synced) continue;
             app.logger.debug(`同步插件配置: ${id}`);
@@ -147,7 +146,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
         }
       }
       const notes = describeConfig(app, store, ready);
-      if (changed || store.notesChanged(notes)) saveSyncedConfig(app, store, moved, notes);
+      if (changed || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
       return ready;
     },
   };
@@ -245,10 +244,10 @@ export function installConfigHotReload(
   discovery: Pick<PluginDiscovery, 'registerConfiguredInstances'>,
   opts?: ConfigSyncOptions,
 ): void {
-  store.watch(previous => {
+  const unwatch = store.watch(previous => {
     if (!app.stopping) void handleConfigChanged(app, store, discovery, opts, previous);
   });
-  app.bind({ lifecycle }).lifecycle.use.onDispose(() => store.unwatch());
+  app.bind({ lifecycle }).lifecycle.use.onDispose(unwatch);
 }
 
 /**
@@ -300,15 +299,21 @@ export function warnTrimmed(app: App, id: string, trimmed: readonly string[]): v
 
 // ---- helpers ----
 
-/**
- * 同步一个实例的配置，返回文档有没有变。移进密钥存储的字段说明在这个实例写进文档之后才记进 `moved`，由落盘写成之后记日志
- */
+/** 一轮同步（一次热重载、一批加载）里跨实例攒着的 */
+interface SyncRound {
+  /** 移进密钥存储的字段的说明：落盘写成之后才记日志 */
+  moved: string[];
+  /** 这一轮里已经写进密钥存储的键值：后面的实例拆密钥时据此不往同一个键写不同的值（见 splitSecrets） */
+  written: Map<string, unknown>;
+}
+
+/** 同步一个实例的配置，返回文档有没有变。移进密钥存储的字段说明在这个实例写进文档之后才记进 `round.moved` */
 function syncPluginConfig(
   app: App,
   store: ConfigStore,
   definition: PluginDefinition,
   id: string,
-  moved: string[],
+  round: SyncRound,
   opts?: ConfigSyncOptions,
   base?: Record<string, unknown>,
 ): boolean {
@@ -316,18 +321,15 @@ function syncPluginConfig(
   const fileConfig = store.getPluginConfig(id);
   const normalized = normalizePluginConfig(schema, fileConfig, opts);
   warnTrimmed(app, id, normalized.trimmed);
-  let merged = normalized.config;
   // 密钥字段上的明文（手写进配置文件的、旧配置里的）移进密钥存储，文档里换成引用。这会改写用户刚编辑过的文件，
   // 日志只写路径与键，不写值
-  const { doc, writes, placed } = store.splitPluginSecrets(id, schema, merged, base);
-  if (writes.size > 0) {
-    store.commitSecrets(writes);
-    merged = doc;
-  }
-  if (JSON.stringify(merged) === JSON.stringify(fileConfig)) return false;
-  store.setPluginConfig(id, merged);
+  const { doc, writes, placed } = store.splitPluginSecrets(id, schema, normalized.config, base, round.written);
+  store.commitSecrets(writes);
+  for (const [key, value] of writes) round.written.set(key, value);
+  if (JSON.stringify(doc) === JSON.stringify(fileConfig)) return false;
+  store.setPluginConfig(id, doc);
   // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
-  for (const p of placed) moved.push(`${id} 的 ${p.path} 移进 secrets.yaml（键 ${p.key}）`);
+  for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 secrets.yaml（键 ${p.key}）`);
   return true;
 }
 

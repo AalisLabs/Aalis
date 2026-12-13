@@ -118,7 +118,8 @@ export class App {
     };
 
     // 写表都排在内核受理之后、返回给调用方之前：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的
-    // 已是这里写下的一份。被拒的不写：表里只有内核收下的
+    // 已是这里写下的一份。被拒的不写：表里只有内核收下的。内核受理重载时当场叫停在跑的那一次：它的取消监听里又受理了
+    // 一次换配置的，那一次受理在后、写表在先，回到这里看到这一条已被换过就不再写
     this.plugins = {
       ...manage,
       register: (definition, given, instanceId, options) => {
@@ -143,8 +144,9 @@ export class App {
           scoped(instanceId).warn(`reload: 插件 "${instanceId}" 的新配置无效，不重载:`, err);
           return false;
         }
+        const before = configs.get(instanceId);
         const accepted = manage.reload(instanceId, change);
-        if (accepted !== false && next) record(instanceId, next);
+        if (accepted !== false && next && configs.get(instanceId) === before) record(instanceId, next);
         return accepted;
       },
       getPlugin: instanceId => {

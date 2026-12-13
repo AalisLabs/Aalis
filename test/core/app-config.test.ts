@@ -4,12 +4,14 @@ import {
   config,
   definePlugin,
   defineService,
+  lifecycle,
   type PluginManagerService,
   pluginsService,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import { accepted } from '../helpers/accepted.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -321,5 +323,41 @@ describe('插件定义上给人看的名字', () => {
     expect(app.plugins.getPlugin('shown')?.definition.displayName).toBe('Shown');
     // @ts-expect-error 只收字符串与文字对象
     definePlugin({ name: 'shown-number', displayName: 1, apply() {} });
+  });
+});
+
+describe('重载途中的回调里又受理了一次换配置', () => {
+  it('取消信号的监听里再重载同一个实例：生效的是后受理的那一次的配置，先发起的那一次返回时不盖掉它', async () => {
+    const app = makeApp();
+    const started = deferred();
+    const seen: unknown[] = [];
+    const version = (v: number) =>
+      definePlugin({
+        name: 'p',
+        displayName: String(v),
+        uses: { config },
+        apply: ({ config }) => void seen.push(config.use.v),
+      });
+    let inner: false | Promise<true> | undefined;
+    const first = app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply: ({ lifecycle }) =>
+          new Promise<void>(resolve => {
+            lifecycle.use.signal.addEventListener('abort', () => {
+              inner = app.plugins.reload('p', { definition: version(3), config: { v: 3 } });
+              resolve();
+            });
+            started.resolve();
+          }),
+      }),
+      { v: 1 },
+    );
+    await started.promise;
+    const outer = app.plugins.reload('p', { definition: version(2), config: { v: 2 } });
+    expect(await Promise.all([first, outer, inner])).toEqual([true, true, true]);
+    const entry = app.plugins.getPlugin('p');
+    expect([entry?.definition.displayName, entry?.config, seen]).toEqual(['3', { v: 3 }, [3]]);
   });
 });

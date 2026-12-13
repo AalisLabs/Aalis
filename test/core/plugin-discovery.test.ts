@@ -19,6 +19,7 @@ import {
 } from '../../packages/core/src/plugin-discovery.js';
 import { t as coreText } from '../../packages/core/src/texts.js';
 import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -1076,5 +1077,111 @@ describe('没加载上的原因', () => {
     script['zz-hot'] = fine('zz-hot');
     expect(await source.reload('zz-hot')).toBe(true);
     expect(source.loadFailure('zz-hot')).toBeUndefined();
+  });
+});
+
+describe('导入途中注册表变了', () => {
+  const reusable = (name: string) => definePlugin({ name, reusable: true, apply() {} });
+
+  it('loaded 只认主实例：以这个名字登记的是别的包的后缀实例时为 false', async () => {
+    const { app, discovery } = world({ plugins: { 'p:x': {} } });
+    const d = discovery(memoryLoader([reusable('p'), reusable('p:x')]));
+    await d.loadAll();
+    expect(app.plugins.getPlugin('p:x')?.definition.name).toBe('p');
+    expect([d.loaded('p'), d.loaded('p:x')]).toEqual([true, false]);
+  });
+
+  it.each([
+    ['各实例都卸掉了', false],
+    ['卸掉之后宿主直接登记了同名的另一份', true],
+  ])('给已登记的包换代码，重新导入途中%s：交回 false，不碰宿主登记的那一份', async (_, replaced) => {
+    const { app, discovery } = world();
+    const entered = deferred();
+    const gate = deferred();
+    const host = reusable('p');
+    const d = discovery({
+      ...memoryLoader([reusable('p')]),
+      async reload() {
+        entered.resolve();
+        await gate.promise;
+        return reusable('p');
+      },
+    });
+    await d.loadAll();
+    const swapping = d.reload('p');
+    await entered.promise;
+    await app.plugins.unload('p');
+    if (replaced) await app.plugins.register(host, { host: 1 });
+    gate.resolve();
+    expect(await swapping).toBe(false);
+    const current = app.plugins.getPlugin('p');
+    expect([current?.definition === host, current?.config]).toEqual(
+      replaced ? [true, { host: 1 }] : [false, undefined],
+    );
+  });
+
+  it('同一批里先导入的包，名字在导入后面的包时被宿主占了：它不交给 prepare、不同步配置，后缀实例跟在册的定义走', async () => {
+    const { app, store } = world({ plugins: { p: { keep: 1 }, 'p:x': { keep: 2 } } });
+    const host = reusable('p');
+    const found = definePlugin({
+      name: 'p',
+      reusable: true,
+      configSchema: { drop: { type: 'number', label: 'D', default: 0 } },
+      apply() {},
+    });
+    const sync = withPluginConfigSync(app, store);
+    const prepared: string[] = [];
+    const d = createPluginDiscovery(
+      app,
+      {
+        discover: async () => [
+          { name: 'p', source: 'mem' },
+          { name: 'q', source: 'mem' },
+        ],
+        async load(desc) {
+          if (desc.name === 'p') return found;
+          await app.plugins.register(host);
+          return reusable('q');
+        },
+      },
+      store,
+      {
+        prepare(definitions) {
+          prepared.push(...definitions.map(definition => definition.name));
+          return sync.prepare(definitions);
+        },
+      },
+    );
+    expect(await d.rescan()).toEqual(['q']);
+    expect(prepared).toEqual(['q']);
+    expect(store.getPluginConfig('p')).toEqual({ keep: 1 });
+    expect(app.plugins.getPlugin('p:x')?.definition).toBe(host);
+  });
+
+  it('两次热扫描并发导入同一个包，先落定的那次没成、后落定的成了：没加载上的原因清掉', async () => {
+    const { discovery } = world();
+    const gates = [deferred(), deferred()];
+    const both = deferred();
+    let calls = 0;
+    const d = discovery({
+      ...memoryLoader([]),
+      discover: async () => [{ name: 'p', source: 'mem' }],
+      async load() {
+        const i = calls++;
+        if (calls === 2) both.resolve();
+        await gates[i].promise;
+        if (i === 0) throw new Error('第一次没成');
+        return reusable('p');
+      },
+    });
+    const first = d.rescan();
+    const second = d.rescan();
+    await both.promise;
+    gates[0].resolve();
+    expect(await first).toEqual([]);
+    expect(d.loadFailure('p')).toBe('第一次没成');
+    gates[1].resolve();
+    expect(await second).toEqual(['p']);
+    expect(d.loadFailure('p')).toBeUndefined();
   });
 });

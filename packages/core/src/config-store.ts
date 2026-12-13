@@ -95,7 +95,6 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份
    */
   watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
-  unwatch(): void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
   readonly hasSecretStore: boolean;
   /**
@@ -110,14 +109,15 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
     staged?: ReadonlyMap<string, unknown>,
   ): ResolvedSecrets;
   /**
-   * 提交的配置拆成文档形态（见 secrets.ts 的 splitSecrets）。`base` 是改动前的文档，缺省取该实例当前的文档。
-   * 只暂存、不写存储；没有密钥存储时原样返回
+   * 提交的配置拆成文档形态（见 secrets.ts 的 splitSecrets）。`base` 是改动前的文档，缺省取该实例当前的文档；
+   * `earlier` 是同一轮里先拆的实例写下的键值。只暂存、不写存储；没有密钥存储时原样返回
    */
   splitPluginSecrets(
     instanceId: string,
     schema: ConfigSchema | undefined,
     submitted: Record<string, unknown>,
     base?: Record<string, unknown>,
+    earlier?: ReadonlyMap<string, unknown>,
   ): SplitSecrets;
   /** 把暂存的写入提交进密钥存储 */
   commitSecrets(writes: ReadonlyMap<string, unknown>): void;
@@ -174,7 +174,6 @@ export function createConfigStore(
   const orphanCandidates = new Set<string>();
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
-  const unwatchFns: Array<() => void> = [];
   let onChangeCallback: ((previous: Readonly<ConfigDocument>) => void) | null = null;
   // 文档改动的订阅方：每次登记一条，同一个函数登记两次各算各的
   const subscribers = new Set<{ fn: () => void }>();
@@ -268,13 +267,12 @@ export function createConfigStore(
       });
       return { ...resolved, config: withoutSessionFields(schema, resolved.config) };
     },
-    splitPluginSecrets(instanceId, schema, submitted, base) {
+    splitPluginSecrets(instanceId, schema, submitted, base, earlier) {
       if (!secrets) return { doc: submitted, writes: new Map(), placed: [] };
       const inUse = referencedKeys(config.plugins);
       referencedKeys(submitted, inUse);
-      return splitSecrets(schema, instanceId, submitted, base ?? store.getPluginConfig(instanceId), key => {
-        return inUse.has(key) || values.has(key);
-      });
+      const taken = (key: string): boolean => inUse.has(key) || values.has(key);
+      return splitSecrets(schema, instanceId, submitted, base ?? store.getPluginConfig(instanceId), taken, earlier);
     },
     commitSecrets(writes) {
       for (const [key, value] of writes) {
@@ -305,15 +303,17 @@ export function createConfigStore(
         if (refusedGen === gen) secretsRefused = false;
         for (const [key, value] of flushing) if (pending.get(key) === value) pending.delete(key);
       }
-      if (!provider?.save) return false;
-      // 写出的这一份在交给 provider 时定格：落盘途中文档可能又被改过
+      // 写出的这一份在交给 provider 时定格：落盘途中文档可能又被改过。配置不落盘的宿主没有盘上的那一份，孤儿键按这时
+      // 内存里的文档判
       const written = snapshot(config);
-      await provider.save(config, notes);
-      fileDoc = written;
-      writtenNotes = JSON.stringify(notes);
+      if (provider?.save) {
+        await provider.save(config, notes);
+        fileDoc = written;
+        writtenNotes = JSON.stringify(notes);
+      }
       // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
       // 不让保存报错，删掉的键放回去，下次保存再删
-      if (orphanCandidates.size > 0 && secretProvider?.save) {
+      if (orphanCandidates.size > 0) {
         const onDisk = referencedKeys(written.plugins);
         const live = referencedKeys(config.plugins);
         const removed = new Map<string, unknown>();
@@ -325,7 +325,7 @@ export function createConfigStore(
           removed.set(key, values.get(key));
           values.delete(key);
         }
-        if (removed.size > 0) {
+        if (removed.size > 0 && secretProvider?.save) {
           try {
             await secretProvider.save(Object.fromEntries(values));
           } catch {
@@ -336,7 +336,7 @@ export function createConfigStore(
           }
         }
       }
-      return true;
+      return provider?.save !== undefined;
     },
     notesChanged: notes => writtenNotes !== undefined && writtenNotes !== JSON.stringify(notes),
     watch(onChange) {
@@ -352,9 +352,9 @@ export function createConfigStore(
         fileDoc = doc;
         onChangeCallback?.(previous);
       });
-      if (configWatch) unwatchFns.push(configWatch);
       const secretsWatch = secrets?.provider?.watch?.(next => {
-        const previous = config;
+        // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
+        const previous = snapshot(config);
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
         values = secretMap(next);
         if (secretsRefused) {
@@ -368,12 +368,11 @@ export function createConfigStore(
         }
         onChangeCallback?.(previous);
       });
-      if (secretsWatch) unwatchFns.push(secretsWatch);
-      return () => store.unwatch();
-    },
-    unwatch() {
-      for (const fn of unwatchFns.splice(0)) fn();
-      onChangeCallback = null;
+      return () => {
+        configWatch?.();
+        secretsWatch?.();
+        onChangeCallback = null;
+      };
     },
   };
   return store;
@@ -449,7 +448,8 @@ function mappingAt(value: unknown, at: string): Record<string, unknown> {
 
 /**
  * 文档里的停用名单：实例 id 的列表。留空读入即 []；不是列表、或列表里有不是字符串的，与插件段不是映射同一处置，报错点名。
- * 照收的话写成字符串时按子串判停用，启停开关与写成映射时的读取抛 TypeError
+ * 照收的话写成字符串时按子串判停用，启停开关与写成映射时的读取抛 TypeError。同一个 id 写了几遍的只留一个：启用时
+ * 从名单里拿掉的是一项
  */
 function disabledIds(input: unknown): string[] {
   if (input === null || input === undefined) return [];
@@ -463,7 +463,7 @@ function disabledIds(input: unknown): string[] {
       );
     }
   }
-  return input;
+  return [...new Set(input)];
 }
 
 /** 一个范围里的偏好：不给 `for` 是全局偏好，给了是那个插件实例的本插件偏好；还没有时为 undefined */

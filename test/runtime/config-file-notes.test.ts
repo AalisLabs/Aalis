@@ -197,9 +197,9 @@ describe('生成的文本与盘上相同', () => {
     await host.save();
     // 核对已经不需要：之后文件上一次与读入内容相同的变更不再投递
     let delivered = 0;
-    w.store.watch(() => void delivered++);
+    const unwatch = w.store.watch(() => void delivered++);
     await settle();
-    w.store.unwatch();
+    unwatch();
     expect(delivered).toBe(0);
   });
 

@@ -4,6 +4,7 @@ import { closingBlocker } from './slow-plugins.js';
 /**
  * 停掉 App，至多等 seconds 秒，0 表示一直等；交回停完了没有。内核不计时：一个插件的清理不返回，`stop()` 就一直不落定。
  * 到时记一条，点出还在关的插件与各自在等谁，然后交回 false：调用方照常写完日志、退出进程。
+ * seconds 不超过 2147483：用定时器计时，定时器最长 2^31−1 毫秒，更长的会被它当成 1 毫秒。
  */
 export async function stopWithin(app: Pick<App, 'stop' | 'plugins' | 'logger'>, seconds: number): Promise<boolean> {
   const stopped = app.stop().then(() => true);
