@@ -467,6 +467,556 @@
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
+- @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
+- @aalis/plugin-webui-client：设置的「外观」里可以选一张图当壁纸，铺在会话与新会话页的文字后面，上面盖一层主题的底色，两侧盖得更厚，显露程度分淡、适中、明显三档。与主题分开，换主题时图不变；图存在本浏览器里，别的设备上另选。
+- @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。
+- @aalis/plugin-webui-client：回滚按钮出现时，这一轮的文字不再变窄，提问的位置也不动：每一段第一行的右端一直给按钮留着位置，按钮比这一行高时也不把它撑高，提问后面的回复占满对话的整个宽度（没有提问的一段，如房间里她的回复，整段都留）；原先按钮一出现，整轮的文字窄一列、重新折行。引用块与前后段落隔开同样的距离，原先紧贴上面一段（列表项里的引用照旧不隔）。表格里的数字与词不从中间折开（日期在连字符处照旧可以折），放不下时表格在自己的框里横向滚动，路径、哈希这类连着二十多个字符的长串照旧折在格子里，字多的格子每行至少留得下六个字，不被旁边几列压窄；原先手机上「26%」拆成两行。
+- @aalis/plugin-webui-client：处理过程的摘要只写有的：没有思考时不写「0 次思考」，没有工具调用时不写「0 次工具调用」。
+- @aalis/util-chromium、@aalis/plugin-tool-browser、@aalis/plugin-draw：浏览器写回来的一条消息超过 256 MiB 时，强杀这个浏览器、记一条告警，下次用到时重新启动。原先网页往控制台输出一条超过 5 亿字的内容，宿主进程就退出。
+- @aalis/util-chromium、@aalis/plugin-tool-browser：浏览器不再替网页预加载它链接的页面；用 headless shell 时只不在后台先开好，先取回来的请求照发。原先网页配了预加载规则（speculation rules）时，点进浏览器先开好的页面，之后的结果里写的来源仍是原来的网址；点过这种链接之后，在这一页上每次点击都等满 5 秒。
+- @aalis/plugin-tools：调用在等审批或等判定时，工具所属的插件停用或重载了，回「工具 X 已撤回登记（所属插件停用或重载），未执行」；原先回「调用已中止，未执行」，声明了 `touches` 的回「回合已中止，未执行」，这一轮其实还在跑，`exec` 与用户工具不论停下的是回合还是工具都回「命令已中止」，看不出没有执行。
+- @aalis/plugin-llm-openai-account：回复收全就收住，不等应答的流结束：之后连接才断开或迟迟不关，都不影响已收全的回复。点「退出登录」的当时就关掉登录的回调口、作废还排着的登录与登录回调，原先要等排在前面的续期做完。
+- @aalis/plugin-user-relation：图大时查某人某事的份量（`user_relation_node_score`）与找重复事件（`/relation event-duplicates`、开着 `consolidationAutoLink` 的整理）不再长时间占住进程。按默认上限的满图（人物 1500、事件 2500、实体 1500、边 10000）量，查一次份量由约 1.8 秒降到 20 毫秒以内，没配向量模型时找一次重复事件由约 10 秒降到约 1 秒。事件两两比与整理里实体两两比向量的循环每连着占住进程约 50 毫秒让出 50 毫秒，合并在每并完一个之后同样让出，别的会话的收发在让出的那些段里走：配了 4096 维的向量模型时，满图上找一次重复事件仍要半分钟到一分钟（其中一半是让出的），合并一次占住 0.1 到 0.5 秒。找重复事件时结构分合计用一份扩展上限，用完之后的对只按共同邻居算：图大时候选可能比原先少，不会多，`/relation event-duplicates` 的回执写明没看全。
+- @aalis/plugin-user-relation：事件、实体与边保留证据时，除按时间最新的 10 条外，另留每个来源会话最新的一条；证据条数用在算分与显示上照旧最多算 10。原先只留最新的 10 条、不分会话：别处多提几次，本会话提过的那一条就被挤掉，在本会话里问起就说没有。已经挤掉的找不回来，等本会话再提到。
+- @aalis/plugin-user-relation：`/relation cleanup person`、`event`、`entity` 给的 id 不在图里或种类不对时回「未找到」，原先照样回「已删除（级联 0 条边）」。`/relation forget-me` 连着来两次时，后一次同样回图里没有。
+- @aalis/plugin-persona（破坏性）：人设卡里的字段类型写错时，只有写错的那一个按没写处理（`outputFormat` 里某一个字段写得不是对象的只去掉这一个，它的 `description`、`type`、`reply` 写错的只是那一项；回复字段的 `type` 只能是 `string`，写成别的也按没写处理，原先这样的卡每一轮都判不合格），记一条 warn 写明文件与字段名。原先 `traits` 写成一个词、`outputFormat` 里有一个字段后面留空时，用这张卡的会话每一轮都失败，写错的是主卡时人设插件起不来，报错里不写是哪张卡。开关 `clientSideJsonRendering` 与 `reply` 只认 `true` 与 `false`，写成 `on`、`yes` 或带引号的 `"true"` 的不再当成打开；原先写成 `off`、`no`、`"false"` 也当成打开，整串 JSON 发进群里，或拿心情那一项当回复发出去。输出字段没写 `description` 时，字段说明里只写字段名，原先写成 undefined。几个字段都写了 `reply: true` 时，说明里只有起作用的最后一个写成发给用户的回复，原先每个都写。
+- @aalis/plugin-persona、@aalis/plugin-agent：一轮的回复按这一轮的系统提示里写的格式收：组系统提示时向人设服务取一次解开的函数，这一轮的每一版都交给它解。原先在回复到达时现看会话的卡：生成途中换到没有 `outputFormat` 的卡，整串 JSON 原样发出去；换到有格式的卡，写得好好的一句被要求重写；系统提示由另一家人设服务给的，也按本插件的卡判。「客户端渲染 JSON」同样按这一轮组系统提示时的取。回复到时人设插件重载过、正在重载或停用了，照样解开，整串 JSON 不再发出去。
+- @aalis/api-agent、@aalis/plugin-agent、@aalis/plugin-persona：结构化输出的回复在 `agent:reply:before` 的默认动作里解开，中间件在 `next` 之前看到的是模型交出的信封，之后是解开的结果。原先由人设插件自己的中间件解，别的中间件看到哪一样要看插件的先后。
+- @aalis/plugin-persona：开着「状态持久化」时，上一轮的状态按会话此刻的输出格式注入：换成没有 `outputFormat` 的卡、或打开「不用结构化输出」之后不注入，换成别的有格式的卡只注入它声明的字段。原先之前那张卡留下的状态每一轮都写进提示词，直到清理或重启。
+- @aalis/plugin-todo-list：任务计划工具关掉之后，`/clear` 与删除会话照样删掉之前留下的待办，`/clear` 的结果里也有这一行。原先不删，界面上照旧显示那份计划。
+- @aalis/schema-message、@aalis/api-trigger、@aalis/plugin-adapter-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：叫没叫她的名字、有没有禁言关键词，只看发言人亲手写的字。原先被 @ 的人的名片、文件名、分享标题里含她的名字就算在叫她，含禁言关键词的她就在这个群里禁言一段时间；有人上传文件、给她的消息贴表情也一样。关掉「检测 @ 提及」之后，@ 她的那条也不再因为标记里写着她的名字算点名。`IncomingMessage` 加 `said`：自己写平台适配器、往 `content` 里写了名片与附件引用这类不是发言人写的字的，要给它；没给时整个 `content` 都算他写的。
+- @aalis/plugin-trigger-policy：`idleTriggerMinutes` 与 `idleTriggerMaxMinutes` 最大 28800（20 天），`idleTriggerMaxMinutes`、`muteTimeSeconds`、`fixedInterval` 与 `activityDecayMinutes` 不小于 1。超出时告警：插件配置里的回落默认，某一层或某个会话上写的按没设处理。原先两个闲置分钟写到约 24.8 天以上时，计时当即到点：静默之后一轮接一轮地主动开口，`platform` 档按默认的 `all-quiet` 策略时不开口、只是空转；`idleTriggerStyle` 为 `exponential` 时，`idleTriggerMaxMinutes` 写 0 或负数的一分钟开口一次，再关掉 `idleTriggerJitter` 的一轮接一轮不停；`fixedInterval` 写 0 或负数时每条都回（`intervalMode` 为 `dynamic`、`activityScoreUpper` 又大于 1 的除外）；`activityDecayMinutes` 写负数时活跃指数的阈值越涨越高，`intervalMode` 为 `dynamic` 时不点名的开口比正常时少，冷清的会话里不再开口。`idleTriggerMinutes` 写成不到 1 的小数按 1 分钟算，写 0 与负数照旧不排。
+- @aalis/plugin-trigger-policy：闲置触发改了设置随即按新值重排，`session` 与 `platform` 两档都是；按会话、按场所改的同样算。原先要等按旧值排好的那一次到点：改短了最久约 24.8 天不起作用，关掉之后还会开口一次。
+- @aalis/plugin-webui-client：列数对的表格不再被改坏：表头带行内代码、转义的竖线（`\|`）或带竖线的公式（如 `\(P(A|B)\)`）时照样显示成表格，原先分隔行被改成别的列数，整张表显示成带竖线的纯文字；表头某一格里有没转义的竖线、表身照分隔行的列数写时，分隔行同样不再改成别的列数，原先补出一列，表身错位。表身有放不进表头的格子的不再改，原先照表头修，多出来的格子不显示。列表与引用里的表格，分隔行的列数对不上表头时同样修好，原先不修。表身里用 `-` 占位的行、紧跟在表格后面的分隔线、带竖线的标题的下划线也不再改。分隔行多打一根竖线（`|---|---||`）的也修好。
+- @aalis/plugin-webui-client：公式由渲染器的解析器认，代码、链接、段落与表格的一格到哪里为止与别的写法一样算。表格里隔着格子的美元符号不再配成一对：原先「进价($) | 售价($)」的两个 `$` 都显示成 `$$`。`\(...\)` 与 `\[...\]` 里的 `\|` 照样是双竖线，原先变成换行加上 vert 几个字母；带列线的矩阵、`\text` 里有竖线的公式照样显示，原先报错或多出「\vert」四个字母。列表、引用与脚注里的公式块留在原处，原先列表与引用在公式那里断开，后面缩进的说明成了代码块，引用的 `>` 画进公式里。两个公式之间单独一行的 `+`、`>` 照字面显示，原先成了空的列表项或引用；占满一行的公式下面一行的 `---` 是分隔线、`=` 照字面显示，原先把公式变成标题。写在一行里的 `$$...$$` 与 `\[...\]` 用了 `\tag`、`align` 这类只有整块排才能用的命令时整块排，原先显示源码。行内代码、网址与链接里的 `$` 不再与前面的金额配成公式，原先代码与网址断成两截。美元符号之间有中文、没有 LaTeX 命令的，占满一整行或一整格才是公式：「单价$5，数量为$x$」不再把「5，数量为」画成公式，「甲（$$）、乙（$$）」按字面显示；下标与上标里的中文（`$m_{水}$`）、半角括号里的中文标点（`$(1，2)$`）、成对的全角括号本身不算，照样是公式；夹在中间的行内代码与别的公式里的命令不算，原先「每次 $5，正则 `\d+` 匹配数字，数量为$x$」从 $5 起整段画成公式。写价位的「$$」（「人均 $$ 的店」、几项各写一行「人均：$$」）不再把后面的正文画成公式；跨行的一对 `$$` 要占满整行（开头后面就换行、收尾在行首，或开头在行首、收尾后面就换行）或里面有 LaTeX 命令，输出完仍没收尾的按字面显示，原先补上收尾、一直画到文末。缩进四格的代码块里的 `$` 不再变成 `$$`。
+- @aalis/util-text-normalize（破坏性）：去掉 `fixGfmTables`。WebUI 按渲染器自己解析出来的表格修，不用它；自己写前端的，照自己用的解析器修。
+- @aalis/plugin-tool-browser：标题、正文与 `browser_get_links` 的链接在网页的隔离环境里截断之后才交回宿主。标题与正文截断的口径不变；链接的地址超过 2000 字的只给前 2000 字、写明原来多长，`limit` 最多 1000，超过的报错。原先整份取回，网页给出上亿字的标题、正文或地址时，宿主停住几秒、涨几 GB 内存，内存不够时宿主进程退出。
+- @aalis/plugin-draw：内容高过上限、被裁掉一截时，`draw_image` 与 `draw_animation` 结果的 `warnings` 写明原来多高、画了多高；比画布宽、右边没画进去的，写明原来多宽、画了多宽、怎么改。原先照报成功、不提。细长的 SVG，以及标记把画布撑宽的，截出的像素同样不超过 `maxPixels`，原先比例越极端超得越多。`draw_animation` 没给时长时录到最晚结束的动画为止：算上开始时间、有限的次数与 `repeatDur`，没写时长的（如 `<set>`）与不满 1 秒的从生效起录 1 秒，到结尾才换上、停住不变的（如 `steps()` 的最后一格）在结束那一刻也有一帧，最后的样子录得到，无限循环的录满一遍。SMIL 写了 `end` 或几个开始时刻的，自动时长没算上这两样，结果的 `warnings` 写明有几个、要录全就给 `duration_seconds`。原先 SMIL 动画只取单次时长、没写时长的不算，晚开始的录不到；延迟为负的 CSS 无限循环录不满一遍。
+- @aalis/util-chromium：`launchChromium` 多一个可选的 `onTarget`，浏览器里出现一个目标（service worker 除外）就当场交给它，不等目标有网址；已有的目标再次接上时会再交一次。
+- @aalis/util-chromium（破坏性）：`OfflineRenderer` 的 `renderPng` 改为交回 `{ png, clippedFrom, clippedFromWidth }`，`renderFrames` 的结果同样多这两项：截图范围高过 `maxHeight` 被裁掉一截时，`clippedFrom` 是裁之前的高；内容伸出截图范围右边时，`clippedFromWidth` 是内容的宽；`renderFrames` 另多一项 `inexactCount`，是写了 `end` 或几个开始时刻、探测时长没算上的 SMIL 动画数。按元素截的，元素比视口宽时限高按同样的面积折低。
+- @aalis/plugin-office：Word 里隔了段落、标题等别的内容，或隔了上级列表项的有序列表各从 1 编号，原先整份文档的有序列表接着往下编；紧接着添加的同级列表项照旧接着编号，换 `level` 可以拼出多级列表。
+- @aalis/plugin-office：`excel_set_validation` 没给 `error` 时同样拦下不合规的输入，提示用 Excel 自带的，原先不拦。
+- @aalis/plugin-tool-math：`math_unit_convert` 的系数换成定义值（平方英尺、平方英里、英亩、亩、磅、盎司、英石、美制容量单位、节、光年、磅/平方英寸、毫米汞柱、托、电子伏、英热单位、马力、公制马力），原先只有四到六位，如 1 英亩换成 43561.46 平方英尺。
+- @aalis/plugin-okx-trading：几处参数与说明照交易所接口的约定写对。`okx_get_algo_order_history` 加 `state` 与 `algoId`，接口要求必须给一个，都没给时不发请求、回要给哪个；原先参数表里没有，每次查都被接口拒。`okx_get_instruments` 与 `okx_get_open_interest` 加 `instFamily`，查期权时必填，原先查不了期权。`okx_get_fills_archive` 改请求 `fills-history`（近 3 个月），原先请求的 `fills-archive` 接口文档里没有。`okx_get_index_tickers` 的 `instId` 与 `quoteCcy` 都没给时不发请求、回要给哪个。批量下单每笔可以写 `tgtCcy`。下单、批量下单与策略委托的说明写明数量的单位：合约与期权按张，现货限价单按交易货币，现货市价单买入默认按计价货币、卖出默认按交易货币；改单写明新数量含已成交的部分；`okx_get_max_size` 与 `okx_get_max_avail_size` 写明结果按哪种货币或按张。账单类型的编号改对：4 是自动换币、5 是强平、6 是保证金划转，原先写 4 是强平、5 是保证金划转。`okx_get_taker_volume` 查合约写 `CONTRACTS`，原先的说明写 `FUTURES`，照它查会被接口拒。产品类型按各接口收的写：持仓没有现货，策略委托没有期权；`okx_get_trade_fee` 写明 `instId` 只用于现货与杠杆。
+- @aalis/plugin-mcp-client、@aalis/api-tools：MCP 工具的参数表带上顶层的 `$defs` 与 `definitions`，参数里的 `$ref` 指得到定义。原先丢掉，嵌套的参数有哪些字段模型看不到，有的模型服务会拒掉整份请求。`ToolFunction` 的 `parameters` 加这两项，都是可选的。
+- @aalis/plugin-mcp-client：分页给工具表的 MCP 服务器，各页的工具都登记，最多取 100 页；后面的页取不到、交回用过的游标或超过 100 页时停下、记一条告警，已取到的照常登记。原先只登记第一页的，不报。
+- @aalis/plugin-mcp-client：同一台 MCP 服务器里转换之后同名的工具（前 64 个字符相同，或只差被换成 `_` 的字符）各有各的名字：原名按码元序排最前的用转换后的名字，其余在后面接原名的散列。原先有三个以上时后面几个露出同一个名字，第三个起调不到。按转换后的名字设过的门槛、放行、停用与开关，只管用着这个名字的那一个。不重名的工具名字不变。服务器的 id 里有英文字母、数字、连字符以外的字符（中文、`.`、下划线等）时，工具名前面加上 id 的散列，`my.server` 的 `search` 从 `mcp_my_server_search` 变成 `mcp_<散列>_my_server_search`，按原来的名字设过的门槛、放行、停用与开关要重设；原先几台服务器的工具名会撞在一起：id 转换之后一样的，与 `git` 的 `hub_search`、`git_hub` 的 `search` 这样拼出来一样的，后登记的调不到，或调到的是另一台的。
+- @aalis/plugin-mcp-server：`POST /messages` 带的 `sessionId` 不是当前连接的（被新连接挤掉的客户端发来的、没带的）回 404，不执行。原先照样执行，结果写进新客户端的连接。
+- @aalis/plugin-maimai：查询目标写了而认不出时回「请提供有效的好友码（数字）」，工具与指令一样，如好友码写成名字、带分隔符，或把条数写在目标的位置上（`/maimai recent 20`）。原先不提示，返回调用者自己绑定的成绩。好友码要是三位以上的数字；没写的照旧查绑定的。
+- @aalis/plugin-usage-stats：账本里一条记录只写了一半（磁盘满、断电）时，之后记的一条不再跟着丢：换行由写在每条后面改成写在每条前面，新建的账本第一行是空行。原先的账本照样读，按行读这个文件的脚本要跳过空行。
+- @aalis/plugin-session-server：审批审计 `approvals.jsonl` 里一条记录只写了一半（磁盘满、断电）时，之后记的一条不再跟着丢：换行由写在每条后面改成写在每条前面，新建的文件第一行是空行，按行读它的脚本要跳过空行。
+- @aalis/plugin-usage-stats：`prices` 里空着的一段（如 `2,,8`）算写错，插件无法启动，错误写明是哪个模型；原先当成 0，费用偏低。
+- @aalis/plugin-vectorstore-lancedb：写入与检索先比向量的维度与表的维度，不同就报错，写明表是几维、交来几维、要清空向量库（指令 clear all -t vector）。原先换成维度不同的 embedding 模型后，写入按旧表的维度截断或补空、照报收录成功，检索只报找不到匹配的向量列。
+- @aalis/api-memory、@aalis/plugin-checkpoint、@aalis/plugin-message-archive、@aalis/plugin-memory-vector、@aalis/plugin-subagent：新事件 `memory:messages-inserted`（`{ sessionId, timestamps }`）：把消息按原来的时间写进会话历史、可能落在已有的各条之间的一方写完后发，只含真写下的位置。检查点撤销范围回滚放回消息之后、消息存档补记漏掉的入站之后各发一次，向量记忆据此收录：这两种话原先落在已读过的那一段里时进不了向量库，被动召回与 `memory_recall` 都找不到。它带会话 id，不能当工作流的触发源。
+- @aalis/plugin-media：视频的画面与音轨里有一段这一次没识别出来时（没抽出帧、识图没返回内容、有音轨但没抽出来、转写出错、听语音的模型没返回内容、轮到转写时处理器已不在），照旧交出另一段，这次的描述不写进缓存，下次重新识别；原先缺了一段的描述照样缓存 30 天。没有音轨的、语音识别服务回了空文字（没有人声）的照样缓存。动图抽出了帧、识图没返回内容而退回整图识别的，那次的描述同样不缓存。没有能转写的模型或语音识别服务时，视频描述按只看画面的缓存，有了之后同一个视频重新识别。
+- @aalis/plugin-adapter-onebot：v11 实现端在私聊的戳一戳通知里带 `sender_id` 时，按它认出她自己戳好友的回显，不再当成好友戳人另开一轮。
+- @aalis/plugin-webui-server：登录网页用的那一把统一叫「登录口令」，原先写成「访问 token」「访问凭据」「Token」。配置项「Token 策略」改叫「登录口令模式」，它的选项「使用下方固定 token」改叫「使用下方固定口令」，配置项「固定 Token」改叫「固定口令」；启动日志「访问凭据已写入」改成「登录口令已写入」。`access.txt` 里口令那一行由 `Token: <口令>` 改成 `登录口令：<口令>`，全局语言是英文时是 `Login token: <口令>`，按行首取口令的脚本要跟着改。配置键 `tokenMode`、`fixedToken`、文件名与链接里的 `?token=` 不变。
+- @aalis/plugin-webui-server、@aalis/plugin-scheduler、@aalis/plugin-subagent、@aalis/plugin-media、@aalis/plugin-mcp-server、@aalis/plugin-memory-vector、@aalis/plugin-okx-trading、@aalis/plugin-tool-search、@aalis/plugin-user-profile：把插件、任务、工作流这些停下不用一律叫「停用」，原先有的写「禁用」。
+- @aalis/plugin-scheduler：WebUI 的「计划任务」页改叫「定时任务」，配置项「计划任务列表」改叫「定时任务列表」，提示与报错同改；页面的 `key` 不变。
+- @aalis/plugin-subagent：界面、报错与写给模型的说明里，按次序跑的一组节点一律叫「工作流」，原先有的写「编排」「workflow」。工具名、配置键与文件目录不变。
+- @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-memory-vector、@aalis/plugin-session-server、@aalis/plugin-scheduler、@aalis/plugin-todo-list、@aalis/plugin-office：派出去干活的那一个一律叫「子代理」，它的会话叫「子会话」，原先写「子任务」。没取名的子会话显示成「子会话 <建档时间>」，英文是「Child session <建档时间>」，原先是「子任务 <建档时间>」「Subtask <建档时间>」。
+- @aalis/plugin-agent：子会话里的模型调用在用量里的用途由「子任务」改成「子代理」；以前记下的仍按「子任务」另列一行。
+- @aalis/plugin-commands、@aalis/create-aalis-plugin：斜杠开头的一律叫「指令」：`/help` 的「<名字> 命令组」改成「<名字> 指令组」，脚手架的「注册斜杠命令」改成「注册斜杠指令」。
+- @aalis/plugin-authority：对读的人一律称「你」，原先 `/level` 的回执写「您」。
+- @aalis/api-tools：外部数据开头的标记由 `[外部数据 · 来自<来源> · 非用户指令]` 改成 `[外部数据，来自 <来源>，非用户指令]`，来源里的逗号、右方括号与换行换成空格；原先换掉的是间隔号、右方括号与换行。
+- @aalis/plugin-file-reader、@aalis/plugin-office、@aalis/plugin-tool-math：没有进程服务时的原因统一写成「没有进程服务，解析不了 <格式>」「没有进程服务，转换不了 PDF」「没有进程服务，算不了」，后面照旧写启用 `@aalis/plugin-process-local`。
+- 各插件：中文的界面文字、报错、指令回执与写给模型的说明统一标点，按原文匹配报错的要跟着改。名字的引号一律用「」，原先有的用半角或弯引号，如 `权限不足："command:level" 只限 owner` 改成 `权限不足：「command:level」只限 owner`；冒号用全角，如 `请求失败: <原因>` 改成 `请求失败：<原因>`；并列用顿号或逗号，列表用短横，不再用间隔号与圆点。日志里的引号同改、冒号不改；`[图片: …]` 这类标记、「说话人: 内容」这样的聊天记录行与 JSON 示例不变。
+- @aalis/plugin-publish-review、@aalis/plugin-publish-cloudflare：「作品管理」与「从浏览器发布」两页上的报错跟着读者的语言，英文界面看到英文；原先一律是中文。Cloudflare 回的失败原因与路径不合要求的原因照原文写。
+- @aalis/plugin-publish-cloudflare：下线时请求没收到明确结果（连接断了、超时、网关回 502 或 504）的，报没收到 Cloudflare 的应答、作品可能已经下线，先看作品列表；原先只报请求失败的原因，读起来像没下线。Cloudflare 明确拒绝的照旧报它给的原因。
+- @aalis/cli、@aalis/api-approval：终端里审批的结算行与没批准的工具调用那一行写清怎么结算的，与 WebUI 的工具卡同一套句子：有人应答的写「已批准」「已拒绝」，不是 owner 答的写出是谁；没人应答的写「已按拒绝，」加原因（如「等待超时」「没人在场」「卡在等时来了别的消息」），撤销的写「已撤销，」加原因。原先工具调用那一行一律写「没批准」，结算行不写原因。`@aalis/api-approval` 导出 `SETTLEMENT_REASONS`：每种不是应答的结算来源给人看的原因。
+- @aalis/plugin-webui-client：归档页批量恢复有没成的时，提示写几个没能恢复与第一个的原因，与批量归档、批量删除同一写法；原先只写第一个的原因，不写有几个。工具卡上子会话里没批准的写「子会话里不出审批卡」，原先写「子任务里不出审批卡」。
+- @aalis/plugin-agent、@aalis/plugin-authority、@aalis/plugin-doctor、@aalis/plugin-gateway、@aalis/plugin-mcp-client、@aalis/plugin-media、@aalis/plugin-memory-summary、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-session-settings、@aalis/plugin-subagent、@aalis/plugin-tool-onebot、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-webui-client、@aalis/plugin-webui-server、@aalis/api-approval、@aalis/api-session-settings：少了要用的服务时统一写「没有某某服务」，如「没有会话管理服务」「没有配置文档服务」；写给模型的，提供这个服务的只有一个第一方插件时补上「请启用」与它的包名。原先「某某服务不可用」「某某不在」「某某缺席」「宿主未提供某某」混着写，有的只写服务 id。
+- @aalis/plugin-scheduler（破坏性）、@aalis/plugin-subagent（破坏性）：`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 与 `workflow_remove` 没做成时交回 `{ error }`，工具卡与后台任务据此记为失败；原先回 `{ ok: false, message }`。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 里每条的时刻写成同年 `12/22 12:30`、跨年带年份，与消息上的时间标注同一写法；原先写到秒、总带年份。
+- @aalis/plugin-flow-control：激活时禁言表 `data:/flow-control-mutes.json` 读不出、不是完好的 JSON 或顶层不是对象，在「需要处理」里提示：写明文件、里面的禁言没有生效、修好之前设与解除的禁言只在本次运行生效，以及怎么修。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
+- @aalis/plugin-vectorstore-flat、@aalis/api-vectorstore、@aalis/plugin-memory-vector：盘写满等向量没存进文件的那段时间说的话与改写，恢复之后补进向量记忆：平面向量库的 `save()` 没存下时抛出原因，向量记忆据此留着再收。原先只记一条告警、照样算存好了，停下再启动，这些话再也召回不到，改写过的召回的还是旧文。数据文件读不懂期间的同样在修好、重载之后补上。这两种时候清空向量报没清成，原先报「已清空」，重启后又都回来了。`VectorStoreService` 的 `save()` 写明没存下时抛出；自己提供向量库的照着做，自己调它的要接住。
+- @aalis/plugin-vectorstore-flat：激活时 `vectors.json` 读不出、解析失败或内容不是数组，在「需要处理」里提示：写明文件、里面的内容没有加载、修好之前新收录的内容存不下来，以及怎么修（读不出的查配置项 `path` 的根名与读取权限，内容不对的修好或移走）。重载本插件时撤回，仍读不懂的再提示。为此新增可选依赖 `webui-server`，不在时没有这条提示。原先只记一条告警。
+- @aalis/plugin-skills：没登记上的 `SKILL.md`（读不出、超过大小上限、经链接指到技能文件夹外、没有文件头或它不是 YAML 键值、缺 `name` 或 `description`、名字与别的技能的名字或 alias 冲突）在「需要处理」里各列一条，写明文件、原因与怎么改；插件包里带的写明是哪个插件。改好、删掉或来源撤下之后撤回。原先只记一条告警。
+- @aalis/plugin-subagent：没载入的子代理类型文件（读不出、名字不合规、没有前置块、前置块不是 YAML 映射、缺 `description`、`groups` 或 `model` 写法不对）在「需要处理」里各列一条，写明文件、原因与怎么改。改好、改名或删掉之后撤回。原先只记一条告警。
+- @aalis/plugin-reach（破坏性）、@aalis/plugin-tools（破坏性）：按会话设的管放行的几项读到不合法的值时按最严的算，不再当没设、落到更宽的一层：档位按关闭，免确认按否，要人批时按直接拒绝，联网按关，工具分组按一组不开；单个工具的开关里不是 `on` 的按 `off`，整份不是映射的按一个工具都不开。子会话建立时照抄的不合法的值同样按最严的算。
+- @aalis/plugin-session-settings、@aalis/plugin-webui-client、@aalis/plugin-authority：标 `onInvalid: 'error'` 的设置项读到不合法的值时，`/session`、会话设置页与权限页「现在的设置」把它原样写出来，写明不合法、按最严的算。
+- @aalis/plugin-session-settings、@aalis/plugin-webui-client、@aalis/plugin-subagent：改会话设置的回执、指令与工具的说明、设置页顶上的提示统一写「从下一次用到它时生效」，原先写下一轮起生效：档位、免确认这类每次用到时现读，这一轮里就换了；模型、工具分组这类一轮开始时读一次，到下一轮才换。`subagent_set_setting` 的说明不再写每次调用都要 owner 确认：会话开着免确认，或操作门槛里关掉了它的确认时，不问。
+- @aalis/plugin-asr-openai、@aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-maimai、@aalis/plugin-okx-trading、@aalis/plugin-tool-system、@aalis/plugin-websearch-serper、@aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya：写 0 没有意义的配置项限定下限。前六个的请求时限（`timeoutMs`，tool-system 是 `http.defaultTimeout`）不小于 1000 毫秒；tool-system 的各项大小、websearch-serper 的 `maxPerMinute`、`maxPerDay` 与 `maxConcurrent`、adapter-onebot 的 `attachmentCache` 两项上限、tool-onebot 的 `sessionHistory` 与 tool-session 的 `maxLimit`、`defaultLimit` 不小于 1；trigger-laya 的 `muteTimeSeconds` 不小于 1，`timeoutMs` 是 1 到 2147483647 的整数。范围外的值在设置页保存时被拒；已写在配置文件里的按默认值用，记一条告警，「需要处理」列出。原先有的照用（请求当场超时、一次都搜不了、什么都读不出），有的悄悄改用默认值或抬到下限。
+- @aalis/api-tools（破坏性）、@aalis/api-session-protocol（破坏性）、@aalis/plugin-tools、@aalis/plugin-session-server、@aalis/plugin-webui-client：后台任务因应用停止或重启、工具撤回登记（所属插件停用）而没跑完的，状态值由 `aborted` 改为 `interrupted`（`BackgroundTaskStatus` 与会话协议的后台任务状态），界面写「被打断」；停掉的照旧是 `stopped`。协议号 `0.5.2` 改为 `0.6.0`，@aalis/plugin-webui-client 声明的协议号随之改为 `0.6.0`，声明 `0.5` 的客户端连接时按版本不合拒绝。登记文件里状态还是 `aborted` 的旧条目读不懂，读回时丢掉、记一条告警，下次写盘时从文件里去掉。
+- @aalis/plugin-subagent（破坏性）：`workflow_get_runs` 的参数 `workflowId` 改名为 `id`，与 `workflow_run`、`workflow_remove` 一致；写旧名字的按没有给处理，列出全部工作流的运行。结果的 `total` 是全部条数（给了 `id` 的只数这个工作流的），原先是这次列出的条数，等于上限时看不出后面还有没有。
+- @aalis/plugin-subagent：工作流的运行与节点加状态 `interrupted`，界面写「被打断」：应用停止、本插件停用或重载时在跑的运行与在跑的节点记它，进程没有正常退出时留下的在激活时收口成它；`cancelled` 只表示被取消（工作流页「取消运行」、删除编排、节点子代理用完预算）。原先进程退出时留下的运行记 `cancelled`；停用与停机时，在跑的节点一律记 `failed`，工具随停机撤回登记的，整次运行也记 `failed`、算进「24 小时失败」。
+- @aalis/plugin-subagent：工作流的运行历史（含一次性触发与定义者记录）整份读不懂、这次运行不再写入时，与定义文件没有载入时，在「需要处理」里提示：前者一条，写明文件、原因与怎么修；后者一份一条，写明文件与原因，改好或删掉后重载本插件撤回，新建的定义写到这个文件上时当场撤回。原先只记日志。
+- @aalis/plugin-scheduler：配置文件里的定时任务，目标会话已删除的，计划任务页的状态写「目标会话已删除」，不写下次执行、没有「暂停」；原先写「就绪」，照常显示下次执行的时间。这样的任务与没排上的，状态按需要处理的颜色显示；`scheduler_list_jobs` 给这两种任务带 `unscheduled`，写明不会运行的原因。
+- @aalis/plugin-scheduler：计划任务页的「最近结果」在内容交给会话之后写「已交出」，原先写「成功」：交出只说明内容送进了会话，不说明她做完了、做成了。
+- @aalis/plugin-scheduler、@aalis/plugin-tools、@aalis/plugin-subagent、@aalis/plugin-prompt-budget：交给模型的时刻写服务所在时区的「月/日 时:分」，跨年的带年份，与消息上的时间标注同一写法：`scheduler_create_job` 的回执，`scheduler_list_jobs`、后台任务的几个工具、`workflow_get_runs` 与 `prompt_budget_info` 的结果；原先写 UTC 的 ISO 时间。`runAt` 的写法不变，照旧写带时区的完整 ISO 8601 时间，`workflow_define` 的说明随之写明。`scheduler_create_job` 的说明写明 cron 按服务所在时区算，并给出是哪个时区。
+- @aalis/plugin-custom-tools、@aalis/plugin-custom-skills、@aalis/plugin-mcp-client、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-tool-onebot（破坏性）：工具没做成的一律交回带 `error` 的 JSON，工具卡与后台任务据此记为失败。`custom_tool_*`、`skill_*` 找不到目标时原先回 `{ ok: false, message }`；`mcp_set_server_enabled` 原先不论成败都回一句文字，改成时与没有变化时现在回 `{ ok: true, message }`；`update_image_description` 找不到这张图时原先回一句文字，描述本来就是这样的现在单独说明、不算失败；`preview_image` 一张都没看成时原先仍回 `ok: true`，现在 `error` 里逐张写原因，看成一部分的照旧。`onebot_list_self_mutes` 结果里的 `hasMore` 改名 `has_more`，与别的 OneBot 工具一致。
+- @aalis/plugin-media、@aalis/plugin-skills、@aalis/plugin-custom-skills（破坏性）：工具参数统一叫法：`update_image_description` 的 `image_ref` 改名 `ref`；`skill_list_files`、`skill_read_file`、`skill_add_file`、`skill_remove_file` 的 `skill` 改名 `name`，前两个结果里的 `skill` 同样改名 `name`。
+- @aalis/plugin-tool-system、@aalis/plugin-mcp-client：改对方状态的请求可能已经发出而没等到应答时，报错写明可能已经执行，先查再决定要不要重发：`http_request` 的方法不是 GET、HEAD、OPTIONS，到时、被停、连接中途断开、对方答了跳转而下一跳没去成、读应答时出错或应答超过上限；MCP 工具的调用被中止、到时或等的时候连接断了。没有发出就失败的（第一跳就被出口拒绝、域名解析不了、连接没建立成）照旧。原先只写失败的原因，照着再调一次会做成两份。
+- @aalis/plugin-adapter-onebot：QQ 附件没存下时说出原因：按需取回的报错分成下载失败与超过上限两句，下载失败的带出网络服务拒绝的原话、对方回的状态码、连不上的原因等，网址只写主机名，实现端给的本机路径只写文件名；收到的附件自动保存没成的每个记一条 warn，写明种类与原因。原先按需取回只写「附件下载失败，或超过按需取回上限」，自动保存的除语音转码外什么都不记。
+- @aalis/plugin-file-reader：`read_uploaded_file` 读出的正文按不可信内容标注，来源写「上传的文件」与文件名，原先不标。
+- @aalis/plugin-adapter-onebot：禁言通知给模型的解禁时刻写本机时间，写法与消息的时间标注一样，原先是协调世界时的 ISO 时刻。
+- @aalis/plugin-tool-system、@aalis/plugin-tool-onebot：`file_take` 的说明不再写「owner 不限」，`onebot_download_group_file` 的说明不再写配置键与缺省上限。
+- @aalis/plugin-user-relation（破坏性）：指令 `relation cleanup all` 去掉选项 `--yes`，删图的五条 `relation cleanup person`、`event`、`entity`、`orphans`、`all` 都要发出者当面确认（`confirm: true`），与清空记忆的指令一致；门槛照旧只有 owner。原先前四条敲了就删，清空整张图要另敲一遍 `--yes`，这个选项现在按未知选项报错。
+- @aalis/plugin-commands：指令的示例跟着当前的指令前缀：登记时照旧写 `/指令 …`，帮助把行首的 `/` 换成当前的前缀。原先前缀改成 `!` 之后，用法一行写 `!weather`、示例仍写 `/weather`，照着敲不认。
+- @aalis/plugin-commands：意图确认（含处理函数经 `session.confirm` 问的）除 `y`、`yes` 外，也认审批卡的批准词：「同意」、`approve`、「这一轮都同意」、`approve turn`，识别与审批卡同一个（api-approval 的 `answerWordOf`）。原先回「同意」算取消。
+- @aalis/plugin-commands：参数写错都附上这条指令的用法：缺选项的取值、缺必填的选项、缺位置参数、取值不合法与未知选项一样，用不了这条指令的人照旧只看到哪里错了。原先只有未知选项附。
+- @aalis/plugin-authority：指令没得到发出者确认或无从确认时，回的话写这条指令的敲法（如「操作已取消：/clear all 没有得到发出者确认」），前缀按当前的写；原先写的是能力名 `command:clear.all`。
+- @aalis/plugin-agent、@aalis/plugin-commands、@aalis/plugin-reach、@aalis/plugin-user-relation、@aalis/plugin-gateway、@aalis/plugin-memory-vector、@aalis/plugin-skills、@aalis/plugin-maimai、@aalis/cli：回复与说明里提到指令时不写死 `/`：回指令的那几句写当前的指令前缀，别处写「指令 doctor」这样不带前缀的说法。原先改了前缀之后照着提示敲不认。
+- @aalis/plugin-persona（破坏性）：去掉配置 `timeZone`：注入的当前时间按服务进程的时区写，与历史里每句话前的时间标注同一个时区，原先两处可以差着几个小时。要换时区给进程设环境变量 `TZ`，历史标注、没有另设时区的定时任务与按天的用量一起变。配置里还留着的 `timeZone` 不起作用，启动时记告警。
+- @aalis/plugin-tool-session（破坏性）：工具 `session_get_history` 的参数 `session_id` 改名 `sessionId`。
+- @aalis/plugin-tool-session：`session_get_history` 交回的 `timestamp` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），与历史里每句话前的时间标注同一种写法，原先是毫秒；按时间区间读时结果的 `range` 改成 `{ from, to }`，同一种写法。`onebot_get_session_history` 的 `timestamp` 同样，两个工具都经 `session-history` 服务读，时刻由服务写好。`since`、`until` 没写年份的回错误，原先读成 2001 年。她的回复是结构化输出的信封时，`content` 交可见正文，每条的字数上限也按它算，`onebot_get_session_history` 同样；原先交整串 JSON。
+- @aalis/plugin-user-relation：关系图工具交回的 `lastSeenAt`、`lastMentionedAt`、`lastReinforcedAt` 写成服务进程时区的本地时间（同年 `12/22 12:30`，跨年带年份），原先是毫秒。
+- @aalis/plugin-session-manager：删会话时消息历史没清成的，报错按界面的语言显示，原先只有中文。
+- @aalis/plugin-session-manager：删会话清成消息历史后，它的压缩摘要随之清掉，原先留在记忆库里。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 只带对话：人说的话、她的可见回复与平台通知。定时任务的指令、子代理的任务消息这类内部注入，带工具调用的那几条，指令与插件发的附件都不带，也不占每会话上限与总数。原先只去掉宿主通知与代发任务的指令，别的会话里到点的定时任务指令写成 `[User]` 说的话带进来。
+- @aalis/plugin-memory-history、@aalis/plugin-media、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-session-manager：人设要求结构化输出时，跨会话历史、识图的最近前文、用户档案与关系图的提取、会话标题的生成取她的回复的可见正文，原先取整串 JSON 信封。
+- @aalis/plugin-user-profile：事实提取的模型调用失败、读写档案出错时记一条告警，原先只记 debug；停用、停机时中止的不告警。
+- @aalis/plugin-user-relation：没有可用的提取模型时记一条告警，连着没有时只记第一次，原先只在打开调试时记 debug。
+- @aalis/plugin-memory-history：`recent_messages` 没过取用判定时交回 `{ error }`，工作流节点、执行日志与工具卡按失败算；原先交回原因的文字，按成功算。
+- @aalis/plugin-custom-tools、@aalis/api-sandbox：用户工具的参数表里有、这次没给的参数在命令的环境里不设：基础环境（终端交来的环境快照、owner 的登录环境）里有同名的 `ARG_<参数名>` 也去掉，命令里 `${ARG_text-缺省}` 取到缺省；原先取到基础环境里的那个值，冒充这次调用的参数。`SandboxCommand.env` 的值可以是 `undefined`，表示这条命令里不设这个变量；在本机起的命令在 Windows 上按不分大小写认同名，宿主环境里与命令另加的只差大小写的变量让给命令的。
+- @aalis/cli：一句话已经交给实例、等它回应时断线的，聊天区写「这一行可能已经发出」，重连后看聊天区里有没有它再决定要不要重发，不自动重发；原先写「这一行没有发出」，照着重发会让同一句话进两轮、工具调用也做两遍。还没交给实例就断线的照旧写没有发出。
+- @aalis/plugin-custom-tools：tool.yaml 里两个参数名只差大小写（如 `path` 与 `Path`）的不合法，不登记，「需要处理」与写工具的工具写明是哪两个：Windows 的环境变量名不分大小写，两个 `ARG_` 是同一个。原先照常登记，Windows 上两个参数撞成一个变量。
+- @aalis/plugin-subagent：`once` 编排到点时先把 `firedAt` 写进运行历史文件，写成之后才运行；写不进去的（只读、磁盘满）这次不运行、记一条错误，不自动重试，重新保存这个定义或下次激活时按从未触发过补触发。原先先运行、再写记录，写不进去时每次重启都再补触发一次。
+- @aalis/plugin-subagent、@aalis/plugin-session-manager：子代理没开这一轮（消息在网关被挡下、被放掉，或开轮时被别的插件在 `agent:turn:before` 拦下、预算已用完）时，`subagent_wait` 与 `subagent_stop` 回的状态、`session_list` 的 `last` 是 `none`，不沿用上一轮的回复；上一轮被停下或被打断的，之后的消息没开成一轮（包括随它放掉的）仍报 `stopped` 或 `interrupted`，会话记录的 `lastTurn` 也不改成 `silent`，插件重载、宿主重启之后一样。原先报 `completed`。派它的子代理自己最近一轮也被停下或没开成时，停下与没开轮的结果不交给它，原先为此又开一轮；派它的会话最近一轮被打断的，没做完的结果与空闲通知留到它下一轮结束再交，不抢在 owner 点「继续」之前自己跑起来；还没交出去的「没做完」，同一个子代理又有了更后来的结局的、派它的会话自己把那一支停下或删掉的不再交。
+- @aalis/plugin-subagent：agent、会话管理重载（如改了配置）或网关不在时，子代理的结果与空闲通知攒着，回来再交，已经注入、在网关里排到时 agent 不在的也一样。原先丢掉，agent 重载时另往聊天里发一句「没有 agent 服务」。会话管理重载时工作流节点等着的子代理那一轮落定了，运行随即收尾，排着等名额的节点当场失败，原先等到节点超时；工具节点调的 `subagent_wait` 当场回错误，原先宿主进程随之退出。空闲通知写「空闲下来了」，交出时对方又在忙的写明，原先一律写「现在空闲」。
+- @aalis/plugin-subagent：`session_notify_idle` 把发给目标、还没落定的送达也算忙：消息已送出、对方的一轮还没开起来时订阅，送达落定、那一轮结束之后才通知。原先这段时间直接回 `idle: true`。对方还没空闲时再订一次只通知一次，原先订几次通知几次。
+- @aalis/plugin-custom-skills：`skill_create` 要建的技能文件夹已存在时（里面没有 SKILL.md 的也算，如删技能时留下的附属文件）报错并写明文件夹，什么都不写。原先只在 SKILL.md 已在时报错，没有 SKILL.md 的照样写进去，原有的文件并进新技能。
+- @aalis/plugin-memory-history：跨会话历史的被动注入与 `recent_messages` 查近期消息之前先排除会话管理列得出、按它的判定取不到的会话，它们再活跃也不占取回的条数。原先先取回 `limit` 的十倍（封顶 1000 条）再逐条去掉，取不到的会话占满这一批时，结果会少于上限甚至为空。
+- @aalis/plugin-webui-client：会话连接握手之后、界面挂上之前推来的功能位变化（服务重启后重连、页面重新载入时对话服务或会话设置服务稍后才认出）挂上后照样生效，输入框与设置入口按最新的功能位开；原先一直关着，要等下一次功能位变化或重连。
+- @aalis/plugin-webui-client：提示条的条数上限只淘汰会到时消失的，最多 3 条、旧的先走；出错的不自动消失，不受上限，留到用户关掉，回滚时写明被跳过的文件的那一条不再被之后的提示挤掉。原先不分种类只留最新 3 条。
+- @aalis/api-session-protocol、@aalis/plugin-session-server：`sessions/list` 在 `archived` 为真、不给 `parentId` 时结果另带 `archivedGroups`：已归档的房间的分组，分法、排法与组名同 `groups`，`rooms` 与 `accounts` 数的是已归档的房间，不受分区、搜索、时间范围与分页影响。协议号 `0.5.1` 改为 `0.5.2`（只做加法），@aalis/plugin-webui-client 声明的协议号随之改为 `0.5.2`。
+- @aalis/plugin-webui-client：快速切换里已归档的房间的出处写它所在的组名（适配器实例的显示名），同一平台接了几个实例、其中一个实例的房间全部归档时也分得出；原先只写平台名。
+- @aalis/plugin-reach：沙箱按名字拦的 git 目录多认 `.bare` 与 `<名字>.git` 两种裸仓库，写它们的钩子与配置要批：与 `.git` 一样，目录本身与它里面的 `GIT_DIR_LANDING` 各处写要批、沙箱里写不了，这两种名字的目录也不能登记成项目工作区或附加目录。原先只认 `.git`，会话的目录往上找不到 `.git` 时（如主目录是放着 `.bare` 与各个工作树的那一层），围栏里这两种裸仓库的钩子与配置不问就能写，owner 之后在宿主上做 git 操作时执行。名字只是相近的（`.github`、`.gitignore` 这类）不算，别的名字的裸仓库照旧认不出；叫 `<名字>.git` 的工作树里，顶层的 `config`、`hooks/`、`modules/` 这些同样要批。
+- @aalis/plugin-custom-skills：`skill_create` 取的技能文件夹名在 UTF-8 下不超过 255 字节（常见文件系统的文件名上限），按完整的字（连同组合符号）截，长名字（如 100 个汉字）在按字节计上限的文件系统上也建得出；放得下的名字文件夹名不变。
+- @aalis/plugin-image-sender：回复里媒体标记的 `url` 按配对的引号取，与 onebot 适配器的解析一致：双引号里可以有单引号（如 `url="img/it's.png"`）、单引号里可以有双引号，这样的本机路径与会话附件照常转成附件；前后引号不配对的（如 `url="a.png'`）不是标记，留在正文里。
+- @aalis/plugin-chat-approval：回「<谁> 回的「同意」没有生效」这一句时，说话人与卡上的原因一样压成一行再清洗、截断，昵称里的换行冒充不了卡上的行；原先昵称原样写进去，昵称里能放换行的平台上，可以在群里伪造出像卡的行。
+- @aalis/plugin-tool-math：`math_symbolic` 同一时刻至多一个计算的子进程：几次调用同时来时（模型一轮并行调几次）一次一次算，后来的按先后排队，前面的子进程退出才起下一个；排队等的时间不算进子进程的时限，堆上限、时限与结果上限不变。排队中被停止或本插件关闭的不起子进程，以中止原因失败；调用时已被停止的不排队，直接失败。每个子进程的老生代上限 256 MiB，同时起几个就占几倍的内存。
+- @aalis/plugin-user-relation（破坏性）：`RelationService.createEvent` 的 `sessionScope` 改为必填，不给时不再按第一条证据的会话或 `'global'` 补上；`syncDisplayName` 不再交回是否改了名；`rewriteWeights` 的结果去掉 `skipped`。
+- @aalis/plugin-file-reader：解析 PDF 与 DOCX 的子进程同一时刻至多一个：几份文档同时要读时（模型一轮并行读几份、上传时内联解析的同时读别的）一份一份解析，后来的按先后排队，前面的子进程退出才起下一个；排队等的时间不算进子进程的时限，堆上限、时限与输出上限不变。排队中中止或本插件关闭的不起子进程，这次读或这个附件按中止收尾。子进程的堆按读取上限给（DOCX 按缺省读取上限约 1.8 GiB），同时起几个就占几倍的内存，群里几份几十 KiB 的文件一起读就能占满部署机的内存。
+- @aalis/api-reach（破坏性）、@aalis/plugin-reach：`ReachInput` 加必填的 `guardOnlyGitDirs`：只按它补上拦、不因它算可写的 git 目录（往上找到的 `.git` 文件与途经的链接也放这里），自己调 `resolveReach` 的要给出。触及从主目录与附加目录往上找到的 git 目录不论认不认得出都按它补上拦（它本身与钩子、配置这些写要批，去掉「git 仓库的钩子与配置」也一样），认得出的才算可写：`.git` 是目录却认不出（`HEAD` 不是普通文件或 `objects` 不是目录，如被换成链接）时照样拦；`.git` 是文件时，这个文件本身改写、整个换掉要批（装着它的各级目录整个换掉也要批，沙箱里不能改名、删掉 worktree 或子模块的目录本身），它的 `gitdir` 指到的地方与那里的 `commondir` 指到的那一处不论核不核得上回指都拦（那里的 `commondir` 因此也改不了），这几处与 `commondir` 文件按逐级解析出的真实路径拦（里面的 `..` 照 git 按磁盘走），途经的每个链接也拦（`gitdir`、`commondir` 手写成经过符号链接的路径或 `commondir` 本身是链接时，实际的 git 目录、`commondir` 文件与途经的链接都改不了），项目根里放 `.bare/` 与写着 `gitdir: ./.bare` 的 `.git` 文件的裸仓库也在内；`.git` 是符号链接时不算可写，它本身、途经的链接与最终指到的地方照样拦（指到 `.git` 文件的照文件形式往下拦）；签发时读的 `.git`、`commondir`、回指与子模块的配置不跟随链接、不阻塞地打开，只读 64 KiB 以内的普通文件，沙箱里把回指换成命名管道时签发照常返回；起命令时读用户主目录的 `.npmrc` 同样不阻塞：是链接的跟过去读，命名管道等不是普通文件的与超过 1 MiB 的报错写明原因，不当作空的；worktree 的 `gitdir` 指到的是管理目录，它里面放着这个 worktree 的子模块的 git 目录，因此拉取、检出子模块与在子模块里提交与主工作树一样要宿主执行。原先认不出就不补：沙箱里的命令把 git 目录里的 `objects` 换成指到原处的链接、或改掉 worktree 管理目录里的回指，下一次签发就没了这条拦（`@git` 按名字管不到的，如不叫 `.git` 的裸仓库，默认配置下也是），写钩子不问，owner 之后在宿主上做 git 操作时执行它；`.bare` 这种布局在默认配置下钩子与配置本来就不问就能写；`.git` 是符号链接的、`commondir` 本身是链接的什么都不补；回指换成命名管道时签发停住、不返回；去掉「凭据」那一类、主目录又在可写范围里时，`.npmrc` 被换成命名管道会让之后起的命令都停住。
+- @aalis/schema-message、@aalis/util-openai-compat、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-openai-account：发给模型服务的函数名按各家写明的格式换写，三个适配包都守：只含字母、数字、`_` 与 `-`，至少 1 个字符，OpenAI 兼容接口与 OpenAI 账号至多 64 个字符，Anthropic 至多 128 个字符。schema-message 新导出 `wireFunctionName(name, limit)`（合格式的名字原样；超过上限、为空或含别的字符的，把别的字符逐个 UTF-16 码元换成 `_`，取前 `limit - 9` 个字符接 `_` 与整个原名的指纹，8 位十六进制）与 `originalFunctionNames(request, limit, clash)`（按这一次请求发出的函数名，即工具声明与历史里助手的工具调用，把发出的写法换回原名，两个不同的名字发出去是同一个写法时抛调用方给的错）。三个适配包的工具声明与历史里助手的工具调用照它发，模型的工具调用与流式进度里的名字换回原名，历史里调用过、这次没声明的名字也换回；带回下一轮的 replay 里留发出的写法；同一次请求里两个不同的名字发出去是同一个写法时不发请求，报错写明这两个原名。原先原样发：名字超过 64 个字符时 OpenAI 整份请求按 400 拒，Responses API 也有这样被拒的报告，如被压住的同名工具以名字接 8 位 hash 露出、名字有 56 个字符起时；名字为空或含 `.`、`/`、`:`、空格、中文这类字符时不合三家文档写明的格式；Anthropic 的工具名超过 128 个字符不合它文档写明的格式。
+- @aalis/util-dep-spec：新导出 `versionMaturity(version)`：版本号的成熟度，不带预发布号的是 `stable`，预发布号的第一段（不分大小写）是 `rc`、`beta`、`alpha` 时是它，别的预发布号与不是精确版本号的为 `undefined`。
+- @aalis/api-authority、@aalis/api-commands、@aalis/plugin-commands、@aalis/plugin-authority：`ExecutionGuardContext.confirmIntent` 加可选参数 `signal`：断开时在等的意图确认作废、交回 false，交来时已断开的不问，plugin-commands 照此实现。权限插件调它时交上的信号在三种情形断开：等发出者确认时权限插件停用或重载，这一问当即取消、按没确认拒绝；登记这条指令的插件停用或重载（这条指令撤回登记），同样当即取消、按没确认拒绝：plugin-commands 交给守卫的 `signal` 是跑的那一层的撤回登记，`ExecutionGuardContext.signal` 的约定随之写明守卫等发出者确认期间它断开时在等的确认作废；名单与门槛变了（全局禁用了这条指令、发出者被封禁、门槛调到他够不着）按此刻重判，这条指令被拒或门槛不够，这一问当即作废、回重判的拒绝语。三种情形之后他回 y 都不执行，重载后同名的新登记也不接手，名单与门槛变了而这条指令仍够门槛的接着等。确认之后、调处理函数之前撤回登记的指令同样不执行，回「指令 /x 已中止」。处理函数执行到一半经 `argv.session.confirm` 问的那一问同样随这一层撤回登记作废：在等的当即按取消交回 false，之后他回的 y 当普通消息，撤回之后才问的不问、直接交回 false，`CommandArgv.session.confirm` 的约定随之写明。plugin-commands 关闭时等按取消结算、还没发完回复的调用把回复经网关发完：关闭时还在等的这一问由它取消，先一步作废的（停机时先关的权限插件、撤回登记让在等的这一问作废的）同样等；原先只等关闭时还在等回复的那几次。原先守卫只在问之前判一次：权限插件停用、重载之后，或禁用、封禁、调门槛之后，他回 y 指令照样执行；登记它的插件停用、重载之后同样照样执行，跑的是已关闭那次激活的处理函数；处理函数自己问的那一问照样等，回 y 接着做确认之后的事。
+- @aalis/api-reach：`resolveReach` 让开这份触及的 git 目录时按平台比路径的写法比（Windows 上反斜杠与斜杠都认、不分大小写），子模块的 git 目录在 Windows 上同样只按它自己的那一条拦；原先按斜杠写法比，Windows 上一个都让不开，往子模块的 git 目录里写对象、索引也要批。
+- @aalis/api-media：附件判据反查会话目录名改按 api-reach 的 `foldPath` 折叠比，只差组合与分解写法的会话目录名（macOS 的卷上是同一个目录）同样算撞名，本会话树以外撞上的要过取用判定；原先只折叠大小写，这样撞上的另一个会话的附件不经取用判定就能取。由此依赖 `@aalis/api-reach`。
+- @aalis/plugin-reach：同一个会话的临时区清扫与删会话都要删时只删一次，后到的一方等在删的那一次；清扫正删着时这个会话开始一轮，签发凭据等它删完再建，与删会话之后按 id 建回来时同样等。原先清扫删着时签发凭据不等，同一个会话的临时区还可能叠着删两次、签发凭据与停下只等其中一次：这一轮在删到一半的临时区里用，写进去的文件（npm 配置副本、命令的临时文件）随即被删，或删除撞上新写的文件删不干净。
+- @aalis/plugin-tool-system：`file_search` 的目录搜索边走边扫，`maxResults` 或 `maxSearchBytes` 用完就停，后面的目录不再列；续搜按 `startFile` 的各段逐层直接找到断点接着走，断点之前的目录不再列（断点之前走过哪些目录续搜时不再记得，断点之后经链接指到它们的，那批文件这一次照样扫）。目录搜索的结果去掉 `totalFiles`：不再走完整棵树，数不出来。`file_tree` 至多列 500 项，列满了就停，结果带 `truncated: true` 与 `advice`。原先目录搜索先走完整棵树才开始扫、续搜每次从头重走，`file_tree` 没有条目上限，一次调用的代价随整棵树涨。
+- @aalis/plugin-reach：沙箱里 npm 读的用户配置副本不带注释（npm 不读）：整行注释（开头空白之后是 `#` 或 `;`）不写；节名、键或值里第一个没转义的 `#` 或 `;` 起是行内注释（整段用引号括起的不算），这个符号之后的不写，键里有注释的连等号之后的值一起不写。原先注释原样进副本，注释掉的认证行（如 `#//registry.npmjs.org/:_authToken=…`，或接在值后面的 `; //registry.npmjs.org/:_authToken=…`）里的令牌，沙箱里的命令与文件工具读得到。
+- @aalis/plugin-office：`excel_set_style` 的列宽、行高与字号给了负数时报错、不改工作簿，参数表写明下限 0；原先负值原样写进工作簿。字号为 0 照旧按没给处理。
+- @aalis/plugin-tool-math：`math_statistics` 的 `mean` 与 `summary`、`describe` 的均值用同一种算法（各项先减去首项求均值，再加回首项），同一组数据给出相同的值；原先 `mean` 直接求和再除，与另两个可能差末几位，如 `[0.1, 0.2, 0.3]` 给出 0.20000000000000004。
+- @aalis/plugin-user-relation（破坏性）：`RelationService.scoreBetween` 去掉 `sessionScope` 选项，在传入的 `graph` 上算；`RelationService.syncDisplayName` 多了必填的第四个参数，那句话的归档时间戳。
+- @aalis/plugin-gateway：收到入站时或之后比对代号时会话管理不在（如它重载的空档），不再把这条当成会话删除之前的一代放掉：两次取到的代号都有而且不同才放掉，其余照常往下走，agent 不在时照常回「没有 agent 服务」，排队的指令经 `preceding` 照常执行。原先有一次取不到代号就算换了代，这条不交给 agent、也不回提示，指令也不执行。
+- @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-session-server：`WorkspaceInfo` 加 `unregistering`，`listWorkspaces()` 列出正在取消登记的工作区时带 `unregistering: true`。会话服务按它认正在取消登记的工作区，不再自己另记：取消登记途中会话服务重载过，在这个工作区里建会话、再取消登记它照样回 `not-found`，再登记它的目录照样回 `invalidParams`，原因用会话服务的字典；原先重载之后回 `internalError`，原因是会话管理里写死的中文。不经会话协议开始的取消登记同样认得。
+- @aalis/plugin-authority：权限页建组、改条目与删组时，别的组按校验之后的写回：`authorityGroups` 整项不是映射的按没有组，不再拆开写进去（原先写成一个字符串时逐字拆成一串单字符的组键），放行条目不是列表的组不写回（原先原样写回）。裁决同样不认整项不是映射的，原先写成列表时按下标当组名。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands、@aalis/plugin-authority：`Command` 加 `aliasPolicy`（按 alias 执行时的权限声明，这一层与祖先各层的里最严的），`getAll` 的每项都带，替换实现要给出它。权限页「操作门槛」里同名指令栈顶那一层的一行同时管原名与 alias 两条路，插件的声明、生效的声明与改门槛的回执各按自己这一栏里两条路的值比，不同时分开写两项、各带敲法，相同时写一项；原先只写原名那一条（取各层里最严的），按 alias 敲时实际用的门槛可能比页上写的低。
+- @aalis/api-session-settings：新导出 `sessionFieldLevel(spec)`：一项的门槛，即声明的 `minLevel`，没写即只有 owner。
+- @aalis/plugin-adapter-onebot：私聊里一个聊天窗口同时只显示一份「正在输入」：一轮还没结束时会话被删、对方再发消息开了新一轮，新一轮开始显示时旧一轮的那份就停下，新一轮的那份照常停在它发出回复或结束时。原先旧一轮先收尾时连新一轮的那份一起去掉，新一轮发出回复之后提示一直显示到新一轮结束；旧一轮还没收尾时，新一轮发出回复之后旧一轮的那份照样显示，直到旧一轮收尾。
+- @aalis/api-media：`TranscribeOptions` 加可选的 `sessionId`（音频所在的会话），转写的模型调用按它记账，与识图、视频选项里的同名项一样。
+- create-aalis：加 `--channel <rc|beta|alpha>`：各包连同 `latest` 另查成熟度不低于所给档的标签（`rc` 查 `rc`；`beta` 查 `beta`、`rc`；`alpha` 查 `alpha`、`beta`、`rc`），在这些标签与 `latest` 指的版本里只取成熟度不低于所给档（alpha < beta < rc < 正式版）的、按 semver 最高的那一版，`latest` 指着更不成熟的版本或预发布号的第一段认不出的版本时也不取；都取不到，或有一个标签的查询本身失败（连不上、超时、回别的错误码或不合格式的内容；源上没有这个标签不算）时，这个包写 `latest`；写成 `latest` 的包在终端里另起一行列出，说明它们没按所给渠道定下版本。取值不分大小写，别的值退出并写明可选的几个。不给时各包只装 `latest` 标签上的那一版。不论给没给，取到的是预发布版时写确切的版本号（预发布版的 caret 在同一主次修订号上还收预发布号按 ASCII 序不低于它的别的预发布版，如 `^0.24.0-beta.2` 收 `0.24.0-next.5`，`npm install` 可能装上没选中的那一版），正式版写 `^<版本>`。`--channel`、`--tier`、`--registry` 与 `--lang` 写了多次时取命令行里最后一次，不论用空格还是等号写。原先一律只查 `latest`，取到的写成 `^<版本>`，回的版本号不合写法时照原样写成 `^<回的值>`；同一个参数写了多次时带等号的那次优先，都用空格写时取第一次。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件市场的三档渠道改成「默认」「含 RC、Beta」「含全部预发布」。「默认」收正式版与 `latest` 标签指的那一版（带不带预发布号、认不认得出都收），取 `latest` 指的那一版，没有 `latest` 时取最高的正式版；「含 RC、Beta」收 rc、beta 与正式版，「含全部预发布」再收 alpha，各取最高，`latest` 指的那一版在这两档里只按它自己的预发布号判，预发布号的第一段认不出的不收。卡片、可更新、更新全部的预览、系统组件的最新版、详情里的版本表与按版本装、更新时的核对都照这一条：`GET /api/marketplace/versions` 加查询参数 `channel`，只列这一档收的版本，不给时按「默认」档列，每一版的成熟度字段由 `channel` 改名为 `maturity`，取值多了 `rc` 与 `other`（认不出的预发布号）；`GET /api/system-components` 加查询参数 `channel`（取值与缺省同市场检索），最新版与可更新照这一档选，市场按当前档取、换档时重取；它另收 `fresh=1`（不用缓存），取最新版与卡片共用同一份版本清单缓存、同时最多查 8 个包，市场手动刷新时带上 `fresh=1`；从详情装或更新按当前渠道提交，版本下拉里每一版后面的成熟度按界面语言写（如「正式版」「RC 版」「其他预发布版」）。原先第一档只取正式版，`latest` 挂着预发布版时显示更旧的正式版，rc 版三档都看不到；系统组件不论选哪一档都只取正式版，每次都向安装源取、不限并发；详情的版本表不分渠道列出正式版与 beta、alpha 版，成熟度原样写 `stable`、`beta`、`alpha`。
+- @aalis/cli、@aalis/plugin-webui-client：终端客户端的类型关键词改成 `aalis-interface`，与网页前端同归市场的一类，这一类的名字由「前端界面」改成「客户端」：市场里搜得到、装得上、卸得掉、更新得了它，系统组件里不再列它。原先关键词是 `aalis-runtime`，市场把它当工具链，只在系统组件里能更新。
+- @aalis/plugin-llm-ollama：原生接口的应答没写输入或输出的计数时按 0 记，照样记这次的用量，不像别的模型插件那样缺一项就不记账：Ollama 计数为 0 时不写这一项。写了的计数照别的模型插件一样核，不是非负数时不记这次的用量。
+- @aalis/api-llm、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：流式调用方在 `done` 之前的块上也会收到用量，每次是到那时为止的累计值，以最后收到的为准：Anthropic 开始帧与消息增量报的用量各成一块，Ollama 终帧拆出的正文、思考与工具进度块带这一帧的用量。原先 Ollama 只在 `done` 块上带用量。
+- @aalis/plugin-memory-vector（破坏性）：不再发布 `semantic-memory` 服务，也不再导出 `semanticMemory`：没有插件用它。插件市场里这个插件不再写着提供 `semantic-memory`。
+- @aalis/plugin-agent：群里一到就记下的话开轮时没能归档（记忆写入出错），这一轮被停下或被打断时照样在历史里写停下标记或被打断标记，下一轮的模型看得到这一轮没答完；原先只看开轮时归档成没成，这时不写，下一轮可能把这条再答一遍。
+- @aalis/plugin-agent：`followUp` 交给 `compose` 的 `history` 只含出自会话存档的消息：开轮时没能归档的输入，一到就记下过的带记下的那一条的时间戳，没记下过的不在里面；原先这样的输入带着开轮时刻的时间戳进 `history`，存档里查不到这个时间戳。一到就记下过的这条输入，当轮交给模型时的时间标注随之取到的时刻，原先取开轮时刻。
+- @aalis/plugin-agent：服务端回退时（服务商报的用量列出了各次尝试），回复记的模型（`modelInfo`，界面上回复下面那一行）是交回回复的备用模型，输出 token 算上被拒的那次；原先写请求的模型，输出只算交回回复的那一次。
+- @aalis/plugin-session-manager：会话附件按保留期清理、`/attachments clean` 与 `/clear`（含删会话）时，某个会话的附件目录列不了，某一份的元信息读不了、附件或元信息删不了，或收尾时删不掉空的会话目录（不是不在，如权限不够、那个位置是目录），记一条 warn 写明是哪个会话目录或哪一份并带上错误，跳过它，别的附件与别的会话照清；附件删掉而元信息删不了的，元信息留着，这一份算清掉；`/attachments clean` 的回执只算删掉的。原先一处出错，保留期清理每次都整次失败，所有会话里过期、超量的附件都不删；`/attachments clean` 回执执行失败；`/clear` 与删会话清到出错处就停下，结果行全报失败。
+- @aalis/plugin-session-server：一轮长过往前找开头的上限、已经结束、还在等房间的送达结果时往前翻，翻出的这一轮的条目同在跑的一轮一样取自实时记录、`itemId` 与快照和推送的相同。原先这时这一轮被当成已回滚，那一页里它的条目改由存档画出，她说的话的 `itemId`、工具卡的批次与实时推来的不同。
+- @aalis/plugin-llm-openai-account：对话请求回 401 时先续一次期再重发：这次用的令牌已被别的请求换掉的直接拿现在的重发，还是它的就不看到期时刻续期、拿换来的令牌重发，每个请求至多重发一次，几个请求同时碰上只续一次；重发仍是 401 才报去「OpenAI 账号」页重新登录，续期报长期令牌用不了的按登录失效报。原先回 401 就报重新登录，access 在服务端提前失效时，到本地记的到期时刻之前每个请求都这样报。
+- @aalis/plugin-llm-openai-account：续期换了令牌、模型条目的刷新增删了模型时，开着的「OpenAI 账号」页随之刷新，显示新的到期时刻与现在的可用模型；原先只在登录状态变了时刷新，页上一直是旧的到期时刻与模型。
+- @aalis/plugin-publish-cloudflare：列部署不再只要预览环境的，列出项目的全部部署、跳过生产分支的，分页的完整性核对照旧。Cloudflare 的文档写明列表报的总数按不带查询条件算；原先按预览环境筛，项目里有生产部署时这个总数与列出的条数可能对不上，发布与下线报列表不完整。
+- @aalis/plugin-reach：找仓库的 git 目录时，窗口的文件夹往上走到存储的 `places` 根就停，不看这个根与它上面的 `.git`；默认工作区与它里面的项目走到 `workspace` 根就停，根自己是仓库时照算；owner 登记的附加目录与工作区照旧走到数据目录。原先一律走到数据目录才停：owner 把这两个根链接到某个仓库里时，窗口的文件夹与默认工作区的真实路径不在数据目录下，一路往上找到外层仓库，把它的 git 目录算成隔离档与工作区档可写。
+- @aalis/plugin-reach、@aalis/api-reach：命令的上限多一项合计项数：插件配置 `limitFolderEntries`（缺省 50000），`CommandLimits` 多了 `entries`。每条命令起之前量窗口的文件夹与本会话临时区，项数（文件、目录与别的项各算一个）或大小任一项超过上限就停下、不再往下量，回的原因写明超的是项数还是大小、上限多少，先删掉用不着的；目录按句柄逐批读，读出的项超过项数上限就不再读。原先只有大小上限，空文件不计大小，每个目录整个读成一个数组：放进几十万个空文件之后，每条命令起之前都要逐个量完，个数越多等得越久，量的期间守护进程被拖住。
+- @aalis/plugin-storage-local：本机文件视图列目录时读目录带上类型，不是链接的项直接拼出路径、不取真实路径，判读与取属性一批 16 项同时做，按目录里的次序收；列出哪些项、跳过哪些不变。原先每一项依次取真实路径、判读、取属性，列一个大目录比经存储地址列慢一个数量级。
+- @aalis/plugin-reach：Linux 上多一类内置的受保护路径「进程的环境变量」（`@process-env`）：`/proc/<进程号>/environ` 与 `/proc/<进程号>/task/<线程号>/environ` 读写都要批，`/proc/self`、`/proc/thread-self` 下的按真实路径落在这里。原先读它们不问，沙箱里的命令与文件工具读得到守护进程自己的环境变量与里面的密钥。配置里改过「读写都要批的路径」的，这一类不在存下的勾选里，要在设置里勾上。
+- @aalis/plugin-sandbox-os：读限在根里时，用户主目录下的 `.local` 与用户主目录同样算宽：PATH 里有 `~/.local/bin` 时只放这一项本身。原先放它的上一级 `~/.local` 整个，隔离档的命令读得到 `~/.local/share`、`~/.local/state` 里各应用放的用户数据（shell 历史、应用数据）。
+- @aalis/plugin-reach：签发之后会话或它的根会话删掉了（调用途中删掉会话，或父会话删掉子会话），这张凭据之后的判定按没有本地效果，回给模型的缘由是这个会话关掉了本机的读写与执行；原先档位按查不到的会话落回工作区档，比工作区档窄的会话（含关掉了本机读写与执行的）调用后半段按更宽的一档判。本会话临时区里的 `npmrc` 被换成链接、目录这类不是普通文件的，写副本时先把它原样改名挪到临时区里的随机名下（随临时区一起清扫）再盖上，里面建出超过路径长度上限的树、权限为 0 的目录也挡不住，副本放不上去时删掉随机名的副本；原先改名盖不掉目录，之后每条在沙箱里跑的命令都报错起不来，随机名的副本一份份留在临时区里。项目指令以不阻塞的方式打开、按句柄核是普通文件才读，一个文件至多读 1 MiB，超过的那一层不带、记一条 warn；原先判过之后换成命名管道的会挂住这一轮的组装，多大的文件都整份读进提示词。
+- @aalis/plugin-file-reader：PDF 每份经 process 服务单独起一个 node 子进程取文字（插件因此可选地用 `@aalis/api-process`），子进程不继承宿主的环境变量。取出的文字合计超过 `maxFileSizeMB` 时不交回正文，写读不出「PDF 解压后超过大小限制」；子进程的老生代上限是 `64 + 12 × maxFileSizeMB` MiB、时限是 `10 + 2 × maxFileSizeMB` 秒，解出的内容撑满堆或到时限时子进程中止，同样写读不出。原先只看文件本身的大小，几十 KiB 的 PDF 解出几百 MiB 的内容，在宿主进程里取文字时把堆撑爆、整个进程退出。本插件关闭时停掉还没取完的子进程，那次读以中止收尾；process 服务不在时 PDF 读不出，写明要启用它。每份 PDF 因此多花约 0.1 秒起进程。
+- @aalis/plugin-office：开着的文档会话合计设上限：工作簿的格数按开着的各本合计最多 1000000 格（原先每本各 1000000 格），Word 与 PowerPoint 插进去的图片合计最多 100 MiB；超了的那次调用报错、不写入，提示先保存一些文档，不逐出别的会话。会话保存、失效或被逐出后，它占的格与图片不再算进合计。原先会话最多 50 份、各自到上限，几次短调用就能占满宿主的堆。
+- @aalis/util-file-signature：`completeImageSize` 读到宽或高写 0 的图片（如 JPEG 帧头的高写 0、由 DNL 段补上）交回 null，按读不出尺寸算。随之 @aalis/plugin-office 的 `doc_add_image` 对这样的图按读不出原图尺寸取缺省的宽高，原先算出 `Infinity` 写进文档、存出的 docx 打不开；@aalis/plugin-media 直通给主模型的这样的静图按读不出宽高拒收。
+- @aalis/plugin-authority：权限页「加用户」「加 owner」的平台或用户 ID 只有空白时当场拒收，与写错的一样写明是哪一项；原先照收。
+- @aalis/plugin-commands：`number` 类型的位置参数与选项收到空的或只有空白的（如 `""`、`" "`）报需要数字，与别的不是数字的同一句；原先当成 0 交给处理函数。
+- @aalis/plugin-commands：同一个人在同一会话里前一问意图确认还在等时又被问到（几条不排队的指令接连要确认），前一问当即按取消结算，回的与时限到了一样，他的下一条回复只算最后这一问；原先前一问等满时限才按取消结算，指令插件停用时也不结算它。
+- @aalis/plugin-commands：指令与意图确认的回复开头、末尾连着几个对她的 @ 都不算正文（`@她 @她 /stop`、`/stop @她 @她`），它们与两端、彼此之间只隔着空白；原先两端各只去掉一个，开头的那个前面有空白时不去掉，多出来的照旧算正文。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批对象去掉 `origin`，连同类型 `ApprovalOrigin`：审批面不读它，提请求的人由审批请求的 `people` 得出（恰好一个人时是他）。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `execute`：没有别的插件在调，指令只经入站消息执行。`ExecutionInput` 随之不再由 api-commands 导出。
+- @aalis/plugin-webui-server：请求头里登录 cookie 的名字有几项时逐项比，有一项是当前口令就算已登录，解不开的那项跳过。同一主机别的端口上的网页种下同名、路径更长的 cookie（浏览器把它排在前面）之后，带着登录 cookie 的接口请求与 WebSocket 升级照常放行；原先只认第一项，一律回 401，重新登录、注销都恢复不了。
+- @aalis/plugin-session-server：一轮在跑时会话服务重载了，这一轮结束时接手的实例同样删掉这一轮点的「这一轮都批」，这一轮还没结的审批按回合结束结算。原先接手的实例收不到这一轮的结束：记下的连同整份请求留到下次重载，还没结的审批要等有人应答或等满时限。
+- @aalis/plugin-adapter-onebot：实现端回「不支持」的可选动作（取历史、取文件下载地址、分块上传、正在输入、取频道成员 id），按账号连同实现端标识（协议版本、实现端名字与版本）记下：同一账号重连到标识相同的实现端时照记下的不再发，标识不同时重新试。协议设成自动的取版本检测时的回执；配置写明协议的连接连上时也按那一版问一次版本动作（v11 的 `get_version_info`，v12 的 `get_version`），只取标识、不改协议，取账号信息与补存档等它回执之后再做，原先这种连接不发版本动作；回失败、超时或没有名字或版本的没有标识，照常连上、每次重连重新试。原先每次重连都重新试，实现端不认取历史的群或私聊（实现端没有取私聊历史的动作，或 v12 的实现端），每次重连补存档都先读一遍存档才发现不认，读的条数是 500 加上这个会话这次激活以来收到的实时消息数，随运行时长一直涨。
+- @aalis/plugin-adapter-onebot：超过 10 MiB 的存储媒体在实现端不认分块上传、退回宿主路径时取不到路径的，投递失败的原因写明大小、实现端不支持分块上传与取路径的报错（如存储提供者不支持 `resolveLocalPath`），原先只写一句固定的英文 `attachment too large and not resolvable to local path`。
+- @aalis/api-message-archive（破坏性）：`saveMessage` 去掉第三个参数 `options.debugLabel`（plugin-message-archive 在开着归档调试日志时把它记成一条 debug），要记日志的调用方自己记。
+- @aalis/api-agent、@aalis/plugin-agent：`turn-context` 与 `turn-hint` 锚位只以这一轮的 user 消息作落点，历史里的不算。`token:request` 的快照与 `followUp` 现组的请求没有这一轮的输入：`turn-context` 的块落在全部历史之后，`turn-hint` 的弃置，都不插进历史里最后一条 user 消息之前。
+- @aalis/api-skills：导出 `skillAlias(name, source, place?)`，按同名规则算技能的 alias（来源的全局键，限场所的另接 `\0` 与场所键，再取 `hashedName`）；写技能之前要查重的来源用它，与注册表算出的相同。包随之依赖 @aalis/api-authority。
+- @aalis/plugin-memory-vector：扩窗每个命中只读它附近的一段：从命中前一小时读起，前后各够 `contextExpand.window` 条就停，两个命中之间的历史不读；命中前不够条数时向前分段扩读，读到会话第一条或上一个命中读过的地方为止，空着的一段只多读回还差的几条。原先同一会话两个命中相隔很远时，两者之间的每一条都读出来，读量随会话历史增长；命中前不够条数时一直扩读到最早的时间戳，每扩一次都把命中之后的同一页再读一遍。召回的内容不变。
+- @aalis/plugin-llm-ollama：`keepAlive` 须是带单位的时长（如 `5m`、`1h30m`，一直留着写 `-1m`）或 `0`，无单位的数（如 `-1`、`3600`）与别的写法在读配置时报配置错误并点出这个字段，实例转为出错，不退回缺省的 `5m`。原先配置表把无单位的数转成 `"-1"`、`"3600"` 照发，Ollama 按时长解析不了，插件照常激活，每次对话都失败。
+- @aalis/api-llm、@aalis/plugin-llm-anthropic：模型用量可以按先后列出各次尝试（`usage.attempts`，各带那次实际跑的模型与用量），记账时逐次各记一条、记在那次的模型下，没有时照旧记一条。Anthropic 服务端回退时按回复里的 `usage.iterations` 填它：拒答的那次（出字之前就拒的也是）与接着答的备用模型那次各记一条，之后服务端把同一段对话直接交给备用模型的一轮记在备用模型下。原先只记交回回复的那一次，被拒那次已计费的 token 没有记，用量也记在请求的模型下。
+- @aalis/api-session-protocol（破坏性）、@aalis/plugin-session-server、@aalis/plugin-webui-client：`turn/send` 加可选的 `answering`（发的人看着的那张卡，`approvalId` 与 `contentHash`，同 `approval/respond`）。打字回「同意」「这一轮都同意」的，只在带着它时应答那一张：那张已经结算的回 `approval-settled`，不应答别的卡；不带它的照普通消息发出。WebUI 发消息时带上正显示的卡里最上面的一张。原先按交出那一拍这个会话里推出的卡应答，看着的那张在别处先批掉之后，这句话批掉的是排在后面、没看到过的另一张。
+- @aalis/plugin-gateway、@aalis/schema-message：她发进房间的消息没有平台适配器接手（适配器重载或停用期间、连接的账号还没登记时）的，网关经消息存档（新的可选依赖）记一条投递失败，记进存档才返回，刷新之后历史里这条回复标出没有发出，与实时标的同一句，她下一轮也知道没发出；没装消息存档时不记。原先只有实时推送标「没有发出」，刷新之后显示成已发出，她下一轮也以为说出去了。schema-message 的约定改成投递失败由平台适配器记，没有适配器接手时由网关记；登记元数据键 `Unclaimed`（网关记的投递失败带它、不带 `DeliveryError`）。
+- @aalis/schema-message、@aalis/plugin-adapter-onebot：投递失败记录在交回结果之前写进存档，写进约定；onebot 写完记录才交回送达结果，写不进时记一条 debug、照样交回。原先先交回送达结果、之后才写记录，这之间打开或刷新会话的客户端里，群里没发出去的回复显示成已发出，之后也不更正。
+- @aalis/plugin-session-server：快照从在跑的一轮中间切开时（这一轮已长过往前找开头的上限），页首之前的条目之后再变（工具调用结束、审批、送达结果、还在流式的那一条收尾）推出时只换掉客户端已有的，不再当新条目接在这一轮末尾；往前翻的一页里这一轮的条目与快照一样取自实时记录、`itemId` 相同，翻出之后的变化原地换掉，翻出时已经结束的带着结果。快照的 `streaming` 只列快照里有的条目。原先这些条目接在这一轮末尾，往前翻又从存档给出一份；那一页里还没写下结果的调用显示为中止，之后也不更新。
+- @aalis/plugin-session-server：一轮长过往前找开头的上限、已经结束之后再订阅（如刷新页面），最新一页里带整轮时间线的回复只画调用在这一页里的那部分，之前的由往前翻的页画出。原先最新一页画出整轮，往前翻又画一遍页首之前的部分，说的话、思考与工具卡各出现两次。
+- @aalis/plugin-webui-client：工具卡还在没翻出的更早历史里的审批（会话快照从在跑的一轮中间切开时）照样在输入框上方画出审批卡，排在最前，结算后收起。原先快照带来的这种审批不画出。
+- @aalis/plugin-llm-openai-account、@aalis/api-llm：推理条目开着时（它开始之后、它结束或别的输出条目开始之前），服务端发的保活事件也重新计停顿超时。不要推理摘要时服务端想的期间只发保活事件，原先想得比 `timeout`（缺省 120 秒）久的请求报超时，重发三次照样超时。`idleTimeout` 的约定写明这一例外：服务端声明正在推理、其间仍在发保活帧时，保活帧也可以重新计时。
+- @aalis/plugin-llm-openai-account：确认「退出登录」后当即算退出，不等排在前面的登录与续期做完：在飞的生成请求（含在等续期的）随之中止、报没登录，不再收后面的内容、不再花订阅额度；之后的请求报没登录、不发出，账号页显示还没登录；模型条目在吊销长期令牌之前撤下。原先要等吊销长期令牌的两个请求（各至多 30 秒）落定才清掉令牌、撤下模型，期间仍算已登录、新请求照发，退出前已在生成的回复照样收完。远端没确认吊销、凭据文件又写不进时，回执在存不了凭据之后一并写明远端没确认；原先这次只报存不了凭据，远端没确认记进凭据，留到之后哪一次退出登录写进凭据文件时才报。
+- @aalis/plugin-llm-openai-account：凭据文件里读回的 access token 不合 Bearer 令牌的写法（如夹了换行）时按凭据坏了处理，不算登录着、不放进请求头；原先照样拿去发请求，请求头报错时连原值记进日志。
+- @aalis/plugin-agent：`agent:turn:after` 的中间件出错只记日志，这一轮的结局不变，不往会话补「[错误]」，`agent:turn:after` 不再发第二次；这一轮照旧等中间件跑完才结束。原先一轮回复发出之后收尾的中间件抛错，会再发一次结局为 error 的 `agent:turn:after`、给会话补一条「[错误]」，会话管理把会话收成出错，子代理交给父会话的结果换成出错。
+- @aalis/plugin-subagent：只在内存里的编排（`persist: false` 定义的，含覆盖了已有定义文件的）在工作流页启用、停用只改内存，不写定义文件、不把定义者记进运行历史文件，重启后照旧没了；once 记录读不出时回执的附注不说「修复运行历史文件后重启恢复」。原先点一次启用或停用就写成定义文件、记下定义者，重启后照样载入、按触发器以定义者的身份运行；覆盖了已有文件的，这份覆盖被写进原文件。
+- @aalis/plugin-authority：权限页「操作门槛」与权限组放行条目的可选项不再列只有子指令、自己没有处理函数的指令分组（如 `/dir`、`/memory`）：敲它只回子指令清单、不经守卫，守卫判的是各子指令自己的门槛，要收紧一族得逐个子指令改。原先这一行照样写插件的声明、能改门槛与确认，回执写「现在是：…」，可守卫从不判它：改成只有 owner 之后，够子指令门槛的人照样敲得出这个分组。配置里已写给这种分组的门槛覆盖与放行条目照旧留着，不起作用。
+- @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：`GET /api/marketplace/updates` 的每一项多一个 `category`（类别，与市场列表上的一致）。插件市场的「更新全部」按它判断，清单里有内核包 `@aalis/kernel` 时确认框也写明更新后整个应用重启、新版本启动失败会自动回滚，原先只认 `@aalis/core`、`@aalis/runtime`、`@aalis/cli` 三个包名。
+- @aalis/plugin-checkpoint、@aalis/plugin-storage-local、@aalis/api-checkpoint：这一轮经本机文件视图删掉的符号链接，回滚时不写回，在 `errors` 里写明这是链接、回滚不恢复、要的话手动建回，原先在原处写回一份内容与链接所指相同的普通文件并报已恢复；移走的链接回滚时照常原路移回，移不回时报原因，原先在原处写回一份普通文件。删掉的链接与删掉的目录一样不留备份，牵涉它们时不能从某一轮连文件回滚到会话末尾。
+- @aalis/plugin-session-server：订阅时在跑的一轮已长过往前找开头的上限（缺省一页时 808 条存档消息），快照只给这一轮在页首之后的条目，之前的部分由往前翻的一页给出；原先快照给出整轮，这一轮结束之后往前翻，它开头的提问、说的话、思考与工具卡又出现一遍。按读到的切页时页首不再落在调用在更早处的工具结果上，这些结果随它们的调用留在往前翻的一页，工具卡带着结果。
+- @aalis/plugin-adapter-onebot：补存档认停止点与跳过已入档的消息不再随记下的消息条数失效：停止点是落盘记着的点（见「宿主重启或适配器重载之后」那一条）与清空历史的时刻，历史里已有的只跳过、不当停止点；认历史里已有的，从最近的记录往前读到停止点为止（头一次读 500 条，没读到就加倍再读），她的回复、工具调用与结果、通知再多也挡不住。原先这两样按全实例最近 5000 条消息记，别处收到的消息多了，没补完的群里实时收到、已入档的消息会再补一份，或被当成停止点、断线期间漏掉的消息之后再也补不上；认停止点也只看最近 500 条记录（另加没补完时实时收到的条数），她写下的记录写满了就认不出从哪接、把会话记成补完，漏掉的同样再也补不上。
+- @aalis/plugin-adapter-onebot：截掉被引消息里更深的引用时，保留它自己带的多行文件描述（文件读取写的文件引用加说明或正文），原先这段描述随截掉的引用一起丢了。
+- @aalis/plugin-adapter-onebot：停用开始之后连接上再收到的消息、通知与申请不收，停用只等之前收下的交完。原先这期间收到的也排进来、等它们交完，群里一直有新消息时停用落不定，直到宿主的停机上限。
+- @aalis/plugin-publish-review：浏览器上传页的作品名输入框按作品名规则即时校验。原先输入框的 `pattern` 按网页规范的编法（v 标志）编不出，浏览器不按它校验，不合规的作品名要等提交后才被拒。
+- create-aalis：npm install 失败、输出里另有带 ERESOLVE 的 peer 告警（如 `npm warn ERESOLVE overriding peer dependency`）时，按真正的原因（源上没有这个包或版本、连不上源等）给修法，原先一律报成 peer 依赖冲突；只有 npm 的失败码是 ERESOLVE 时才报 peer 冲突，与插件市场相同。
+- @aalis/cli：peerDependencies 去掉 `@aalis/core`。终端客户端本身不引 core，用到 core 的依赖（@aalis/runtime 与几个契约包）各自声明了 core peer。
+- @aalis/plugin-llm-anthropic：历史里的工具调用 id 不合 Messages API 的写法（只收英文字母、数字、下划线与连字符；别家模型留下的可能带别的字符，如 `functions.get_weather:0`）时，发请求时换成合法的 id，同一个 id 的调用、结果与工具图片的说明换成同一个，不与这次请求里别的 id 相撞；存下的消息与模型回来的调用 id 不变。原先原样发出，会话换到 Anthropic 的模型之后每次请求都被拒，直到这些工具调用移出历史。
+- @aalis/plugin-llm-anthropic：服务端报了思考用的输出 token（`output_tokens_details.thinking_tokens`）时用量带 `reasoningTokens`，没报时照旧没有这一项；原先一直没有。
+- @aalis/plugin-subagent：用完 token 预算的子代理（连同它下面各级）里，人直接说的话照常开轮，即打字与工具调用达到上限后的「继续」；原先也被拦下，不归档、没有回复。带 `source` 的输入（还在路上的送达、结果与空闲通知、后台任务的结束通知、接着做被打断的一轮）照旧不开轮，要接着做被打断的一轮，直接在它的会话里说一句。
+- @aalis/plugin-agent：格式重试带着上一次请求的工具定义、这一次不许调用（`toolChoice: 'none'`），回复带了工具调用照旧判不合格。原先格式重试不带工具定义，Anthropic 上调过工具的会话（这一轮或历史里有工具调用）的格式重试被服务端拒绝，这一轮以出错收尾。
+- @aalis/schema-message（破坏性）：去掉导出 `toLLMRole`。role 归一由 `prepareLLMMessages` 做，provider 照旧在序列化请求之前调它。
+- @aalis/plugin-llm-openai-account：几个请求同时碰上 access 快到期时共用一次续期，成没成都交给每个还在等的请求，这次续期落定之前不另发；原先续期没成时排着的每个请求各续一次期，调用方不等了的也照发，排在后面的退出登录与登录要等它们一个个落定。已登录时又点了登录，账号页上这次的登录链接与用量页的链接都在，原先用量页的链接被换掉。用量里写缓存的数报得比输入的数多时按输入的数记。
+- @aalis/plugin-user-relation：`user_relation_recommend_persons` 给候选打分时整张图的索引只建一次、各个候选共用，原先每个候选都在整张图上重建一遍，候选多时一次推荐要三百毫秒以上；整理与 `/relation event-duplicates` 给成对的事件算结构分时同样只建一次。`RelationService` 多了 `scorer(graph)`，在一张图上评多对节点时用，每对的结果与调 `scoreBetween` 相同。
+- @aalis/plugin-user-relation：提取模型（`extractionModel`）与整理模型（`consolidationModel`）只填了服务或模型其中一项时报错，与其余模型字段一致：配置校验不过，界面保存时拒绝，配置文件里这样写的告警后按没填处理。原先这样填不告警：提取按没填处理，淘汰前的自动整理按填了的那项挑模型，`/relation consolidate`、`/relation maintain` 与 `/relation event-duplicates` 按没填处理。
+- @aalis/plugin-office：`pdf_add_text` 的字号不大于 0 时报错，什么都不画。原先负字号照写，这份文档的光标随之越过上边距往上走，接着写的文字从页面上沿之外写起、看不见，工具仍报成功；字号给 0 时按 12 写。
+- @aalis/api-gateway（破坏性）：`InboundPhaseData.agent` 改为只读，读取时取当前的 agent 服务（相位之间与中间件等待期间可能换人）；中间件不能再给它赋值，类型检查报错，在默认网关上运行时抛 `TypeError`。
+- @aalis/plugin-session-manager：附件文件名的上限由 209 字节放宽到 250 字节，只给元信息文件名的 `.json` 留出 5 字节，本地存储的临时文件名不带原名、不再另留；原名是 100 个汉字的附件留下 76 个字，原先 62 个。
+- @aalis/plugin-webui-server：换前端的恢复页（`/__clients`）切换失败、回应正文不是 JSON 时（如网络服务入站核对回的 403），原因取正文，去掉首尾空白、只取前 200 个字符；「需要 owner 权限」的提示只在 401（没登录）时出，403 不再出。
+- @aalis/plugin-user-relation：联系评分（`user_relation_score`，以及 `user_relation_recommend_persons` 给候选打分）枚举路径有了扩展次数上限：先算完短的路径，路径太多时停在上限处，分数只算已找到的路径（比算全时低），结果里写明只看了一部分；推荐给全部候选打分合计用一份上限，均分给各个候选。原先深一点的一次评分要把全部路径枚举完，能占住进程十几秒。`RelationService.scoreBetween` 多了选项 `expansionLimit` 与结果 `partial`、`expansions`（实际扩展了几次）。
+- @aalis/plugin-user-relation（破坏性）：`RelationService.evictByQuota` 的配额去掉 `personSeed`、`entitySeed`、`eventSeed`、`reverseEdgeFactor` 与 `pagerankComponentScale`，PageRank 的种子权固定为人物 2、实体 1.5、事件 1，反向边系数 0.5、按连通分量缩放，与原先不传时相同。
+- @aalis/plugin-user-relation（破坏性）：事件节点去掉 `occurrences`（每次强化追加一个时间戳，没有读取方）：新写的事件不再带它，旧记录里有的读时不看。
+- @aalis/plugin-user-relation（破坏性）：包根导出的 `RelationStore` 构造参数改为记忆服务的选择层（`ServiceSelection<MemoryService>`）与日志器，两项都必填；原先也收业务句柄 `MemoryService`，日志器不给时用 `console`。
+- @aalis/plugin-office：`doc_add_image`、`ppt_add_image` 读本机图片最多读 100 MiB，超了读到上限就停、工具返回失败；原先整份读进内存再认格式。
+
+- @aalis/plugin-scheduler：一次性任务（`runAt`）的计时器每段最长一分钟，段末按墙上时间复核：机器挂起或往前校时之后，过了 `runAt` 最多晚一分钟左右执行，原先晚到的时长等于挂起或校正跳过的时长。
+- @aalis/cli：终端客户端接管终端之后收到 SIGTERM（如 `kill`）时复原终端（退出原始模式与备用屏、显示光标、关掉括号粘贴），以退出码 143 退出，原先进程直接结束，终端停在备用屏、光标隐藏。
+- create-aalis：文档写明 `--force` 对着已有项目会把 `data/aalis.config.yaml` 写回初始配置、`data/secrets.yaml` 清空，已填的密钥会丢。
+- @aalis/plugin-memory-vector：`memory_recall` 裁决范围外的命中时带上工具分组，所属权限组写了 `tool-group:memory` 的人与写了 `tool:memory_recall` 的一样拿得到范围外的记忆。
+- @aalis/plugin-llm-ollama：历史里工具调用的参数解析不了或不是 JSON 对象（`null`、数组、字符串、数）时，交给 Ollama 的参数是空对象。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在整段应答里给出 `error` 时报「<服务商> 在应答里报错」，在流式帧里给出的报「<服务商> 在应答流里报错」；整段应答包括非流式请求、Ollama 带音频的请求，以及兼容端点对流式请求回的整段 JSON。
+- @aalis/plugin-adapter-onebot：OneBot 12 的私聊消息删除通知（`detail_type` 为 `private_message_delete`）与 v11 的好友撤回一样入档：在对端账号的私聊会话里记一条撤回通知，找到被撤回的原文时附上摘录、指回那一条，原先这件通知被丢掉。群友手打的与名片里的结束标签 `</forward>`、`</at>` 和 `<forward` 一样换成全角开头，她看到的正文与 WebUI 里显示成 `＜/forward>`、`＜/at>`。
+- @aalis/api-media（破坏性）：`MediaService` 去掉 `listProcessors`；删 `MediaProcessor`、`DescribeInput`、`DescribeResult`、`TranscribeInput` 与 `TranscribeResult`：处理器只在媒体服务的提供方内部用（`registerProcessor` 已删，别的插件交不进来）。
+- @aalis/api-message-archive（破坏性）：`archiveIncoming` 直接交回记下的那一条 `Message`（删掉 `ArchiveIncomingResult`），记下的正文读它的 `content`。
+- @aalis/plugin-agent：回复以工具调用结束却没带调用时，时间线与流式消息里记的没发出的原因写「回复以工具调用结束，却没带调用」，原先写成「格式重试的回复带有工具调用」。
+- @aalis/plugin-agent：配置项 `promptBuildTimeoutMs` 限在 0 到 2147483647，`toolResultMaxRatio` 与 `trimThresholdRatio` 限在 0 到 1。超出范围的值在设置页保存时被拒；已写在配置文件里的按默认值用，并记一条告警。
+- @aalis/plugin-llm-openai-account：第一次登录在换令牌时没成（如授权码过期、账号不能用订阅额度），回调带回的 client id 照样存下，再点登录沿用它；原先再点登录又做一次动态注册，在 OpenAI 那边多登记一个应用。
+- @aalis/plugin-agent：回复没通过格式校验、要求重答的那条提示在用量面板上算进「其他」，原先算进「人设」。
+- @aalis/plugin-webui-client、@aalis/cli：59.95 秒到 60 秒之间的用时写成「1 分 0 秒」，原先写「60.0 秒」。
+- @aalis/plugin-webui-client：写拒绝理由或改设置时，焦点移到旁边的按钮上按 Esc 也只收起编辑，不停止生成。首发途中接着打的字带进新会话时，别的标签页在那里存下的草稿接在后面。首发没发出去、切到别的工作区再退回来重发，仍用已经建好的会话。快速搜索在列表变动时保留选中的一项，变动接连不断时也照常出结果。手机上后退再前进，回上一层不多留历史。平板宽度直接打开带标签的会话地址时，右侧面板开着。
+- @aalis/plugin-webui-client：插件配置逐项撤销后不再写服务端上次拒绝的原因，对象数组可以单独恢复默认。多选里已不在可选项中的值照样写名字。表格的链接列没有值时，链接写行键的值。会话在别处删掉后，问着它的改名与删除框随之关上。主题文件还在读时移除同名主题，读完不再加回来。卸载插件与市场共用进行状态，离开详情再回来不能重复提交。改了要重启才生效的设置，离开再回来仍有「重启」。
+- @aalis/plugin-webui-server：`GET /api/config` 等在途的保存落定再答，不交回随后被撤回的值。
+- @aalis/api-tools、@aalis/plugin-tools：每个工具都归在一个分组里，没写分组的归进「其他」（`other`），会话能单独开关它。分组登记可声明 `byDefault`：会话哪一层都没设工具分组时，不在本机建的会话（聊天平台的群与私聊、内部会话）开的就是声明了它的几组。只为找工具的（`lookup`）与后台任务工具没有分组，随别的工具一起给，一个别的工具都没选上时不给。**破坏性**：`enabledToolGroups` 写了具体几组的会话不再另外得到没写分组的工具，要的话列上 `other` 等组；`getAll` 与 `getSummaries` 的 `groups` 总有。
+- @aalis/plugin-file-reader、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-memory-vector：原来没写分组的工具分进「上传的文件」（`received-files`）、「图片与语音」（`media`）、「发送文件」（`send-files`）、「长期记忆」（`memory`）四组，都默认开，没设过工具分组的会话能用的工具不变。
+- @aalis/plugin-subagent：类型的 `groups` 写几组就只给几组，没写分组的工具不再另外带上。
+- @aalis/api-webui、@aalis/plugin-webui-server、@aalis/plugin-webui-client：可选项接口去掉 `others`，工具分组的设置里不再有「不属于任何分组的工具」一行，没写分组的在「其他」里。
+- @aalis/plugin-user-profile：「允许跨会话补齐副档案」补来的人另成一段「别的会话里认识的人」，不再和这个会话里的参与者写在一起。
+- @aalis/plugin-user-relation：实体只改空格、标点的改名之后，按原名仍搜得到；重写摘要期间别名有变化时不写回旧摘要；等附件识别、归档事件晚于新消息才到的旧消息不再把昵称改回去：时间戳早于名字取自的那一句的不认（那一句的时间戳记在人物节点的 `nicknameSeenAt` 上，随删人、清空关系图与 `/relation forget-me` 一起没了）；提取建人或给还没有名字的人写上名字时，这批里他自己说过带昵称的话，名字取他最晚一句带的昵称，原先用模型给的名字；`/relation forget-me`、`compress` 与 `maintain` 中途换了记忆服务时仍改开头那一份图；「淘汰回落目标」在配置里限 0.1 到 1，超出时拒绝，原先低于 0.1 时悄悄按 0.1 算。联系评分只留贡献最高的几条路径，不再把全部路径存下来排序。
+- @aalis/plugin-user-profile：模型同一次对一条事实又删又改时按改算，编号、分类与时效都留着，原先临时近况会变成长期事实。
+- 给模型的工具说明与实际对齐：@aalis/plugin-memory-vector 的 `memory_recall`（自动带上的最多几条、可能没有，`session` 的范围含父会话），@aalis/plugin-scheduler 的 `scheduler_pause_job`（一次性任务要改时间就删掉再建），@aalis/plugin-user-relation 的方向说明（只讲怎么读），@aalis/plugin-office 的 `pdf_add_text`（能写的字符）。
+- @aalis/plugin-office：幻灯片表格按最长的一行定列数，较短的表头与行补空格子，原先按第一行定列，别的行多出来的格子没有列宽。`ppt_set_master` 的名称与已有的母版相同时报错，原先后定义的一份不起作用却报成功。`doc_add_toc` 的 `maxLevel` 只接受 1 到 6 的整数。PDF 的文字从上边距之下写起，写不进下边距之上时换页，页边距不能为负。
+- @aalis/plugin-tool-math（破坏性）：`math_financial` 去掉参数 `payment`，算现值要给 `finalValue`，原先没给时把每期付款当成期末金额。方程多于未知数的线性方程组把解代回原方程核对，原先常数项小而解大时把有解的判成无解。`math_symbolic` 求值的表达式有多行时，任一行不是有限数都返回错误。
+- @aalis/plugin-tool-browser：页面自己跳转后，「浏览器」页列出的标题随之更新，原先仍是跳转前的标题。
+- @aalis/plugin-file-reader：附件下载期间会话被删除的，附件不再存进之后同 ID 的会话。
+- @aalis/api-llm：新增 `serialRefresh`，提供者插件用它让重新取模型列表一次接一次地做。
+- @aalis/plugin-checkpoint：从某一轮回滚到会话末尾时，交给模型的上下文回到那一轮开始时的样子，压缩过的会话也能回滚。压缩摘要、待办、加载着的技能、已发现的工具与当前目录跟着消息一起回去，之后归档的原文恢复成活跃；撤销回滚时这些状态写回回滚之前的值。只回滚一轮时，摘要退回到没算进那一轮的时候，其余状态按那一轮改没改过决定。升级之前提交的回合没记下这些状态，不能从它范围回滚对话。
+- @aalis/api-checkpoint：新增贡献点 `checkpoint:state`（`CheckpointState`），存着会话状态的插件用它交一份读写。
+- @aalis/api-memory：`MemoryService` 新增 `restoreArchived`，把归档的消息恢复成活跃，记忆后端都要实现。第一方的四家后端已实现。
+- @aalis/plugin-skills：技能数量不再限制，去掉配置 `maxSkills`。提示词里的清单最多列 `maxListed` 个（默认 100），其余的在末尾写个数，由模型用 `list_skills` 查。附属文件名按 Unicode 规范等价的写法也认得出 `SKILL.md`。
+- @aalis/api-agent：提示贡献的视图加 `tools`，即这一轮给模型的工具名。@aalis/plugin-skills、@aalis/plugin-file-reader 在这一轮没给 `load_skill`、`read_uploaded_file` 时不写叫模型调用它们的清单。
+- @aalis/api-llm 的 `retrying` 加可选参数 `stopped`，传服务商这次激活的中止信号。第一方的模型插件都接上：等着重发时停用或重载模型插件，这次调用当场以上一次的错误结束，已经报过的用量照记。
+- @aalis/plugin-agent：停用时等正在清理的会话清完。裁剪历史与用量统计把停下标记当作历史。
+- @aalis/plugin-custom-skills：`skill_update` 只加附属文件时不改 SKILL.md，没改的正文逐字保留。
+- @aalis/plugin-subagent：刚开轮、还卡在别的插件的开轮钩子里的子代理也停得下。手动运行启用的 `once` 编排算它触发过，触发时间写错的也算。这一轮被停下后，`workflow_define` 与 `workflow_remove` 不再动文件。`maxWaitMs` 写成负数时取默认值。
+- @aalis/plugin-adapter-onebot 按取历史期间入档的实时消息时间排列后续补记。适配器截断嵌套引用时保留发言人手写的引用示例和本条附件的识别失败说明，群名片和昵称里的手写附件标记不会生成附件引用。
+- @aalis/plugin-adapter-onebot 在提及等标记前遇到选中的分隔符时照常分条。实现端先通过事件确认账号后，适配器会忽略连上时发出、返回账号与事件不符的查询应答，其他在途动作继续执行。
+- @aalis/plugin-tool-onebot 按转发编号查询时能看到其他适配器实例已存下的收件会话。按消息号取回语音失败时，工具报告实现端的换取错误、格式不支持或转码失败等具体原因。
+
+- @aalis/plugin-session-manager 删除父会话时等各级子会话清理完成，并发删除的失败由各自的调用报告。会话管理重载、存储重载或换了一家存储之后，还没交接完的附件照旧保留到交接完成。附件主名按 UTF-8 字节截断，附件与它的元信息的文件名都不超过 255 字节。
+- @aalis/plugin-gateway 在入站各相位取当前 agent，派发时服务下线会回复不可用，服务换人则交给当前提供者。
+- @aalis/plugin-session-server 上线时通过 agent 的空闲通知接手在跑的会话。范围回滚的空闲检查包括摘要里的全部后台工作。显示名变化时，列表同步更新各级子孙的路径。等待入口平台时会话被删除或替换，设置查询回 `not-found`。
+- @aalis/plugin-session-server 读取最近一页历史时，已知在跑的回合可由上一轮的结束记录定界。工具撤下后，历史仍按存档中的非零退出码显示失败。
+
+- @aalis/plugin-user-relation 停用时等手动权重回写落定。衰减以最近一次强化或调整时的权重和时间为准，重复回写不重置淘汰年龄。未设配额时，`/relation compress` 回执计入实际删除的悬空边。
+- @aalis/plugin-user-relation 合并或连边前核对模型判断所用的事件标题和实体名称。实体别名满额时，改名仍为原名留位。原始数据页在同一记忆后端核对并删除节点，提取器也在同一后端补读历史和写图。
+- @aalis/plugin-user-profile 从会话消息识别其他参与者时只认真人发言。`maxFactsForOthers` 为 0 时，摘要只保留关系行，跳过没有内容的人。
+
+- @aalis/plugin-office 的饼图和环形图只接受一个系列。除散点图外，各系列须共用分类标签。图表内嵌数据表保留数值零。工作表只加粗本次写入的表头单元格，保留其他字体设置。文档表格至少需要一个单元格，工具按表头与数据行中最长的一行报告列数。创建 PDF 时页边距须留出正文区域。
+- @aalis/plugin-tool-browser 在输入期间核对最初选中的元素，拒绝向按钮等非文本控件发键。回车前核对焦点时中止，回执不记这次回车。
+- @aalis/plugin-tool-math 在符号求值时拒绝实部或虚部非有限的复数。数列极限按项号递增采样，最后只取一次指定的末项。
+
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama 按同一实例收到请求的顺序刷新模型列表。一次刷新失败不阻塞后续刷新。
+- @aalis/plugin-memory-summary 仅在历史清理成功后连带删除摘要，显式指定 `summary` 时独立清理。读取摘要期间有清理涉及本会话时，插件跳过本次注入。续问压缩逐条核对同一毫秒的上文。
+- @aalis/plugin-memory-vector 主动召回扩窗找到匹配的历史消息时，按单条截断设置呈现历史正文。没有匹配时沿用向量中保存的正文。
+- @aalis/plugin-memory-files、@aalis/plugin-memory-inmemory 在替换前后文字相同时返回 0，不读写消息。
+
+- @aalis/plugin-webui-client 最低支持 Safari 16.4。左右栏常驻时抽屉随之关闭，按住删除键只关闭一个面板标签。首发成功且没有后续输入时，客户端保留新会话里已有的草稿。后台任务的本机网址保留 IPv6 主机名的右方括号。
+- @aalis/plugin-webui-client 在管理连接恢复后重取市场和系统设置。首页刷新模型列表失败时显示原因和重试入口。「开始使用」与市场共享安装状态，切换包详情时只查询当前包的版本。
+- @aalis/plugin-webui-client 在页面登记表重取期间保留会话面板的失效通知。表格行动作返回前整行保持忙碌，没有详情链接列时可以聚焦行并按回车打开详情。倒计时在目标时刻变化时立即重算。
+- @aalis/plugin-webui-client 在模型选项重名时附上提供者实例标识。快捷设置开关在写入期间不可重复提交。插件配置的数字框显示能解析为有限数的字符串。数组成员的字段换类型时，客户端按条目取回该字段的底稿值，保留其他有效编辑。
+
+- @aalis/plugin-agent 重载后第一轮从存档读不出之前的截断点时，代理记告警并照常归档、回复。原先这条消息不进历史，也没有回复。
+- @aalis/plugin-adapter-onebot 在管理员身份变动使在途查询失效时重新查询自身身份。
+- @aalis/plugin-adapter-onebot 补记时按夹在中间的实时消息的存档时间排后续消息。外层转发取不到时，适配器也为已知内层登记收件会话。v12 文件段的网址为空时，适配器用文件号取地址。
+- @aalis/plugin-adapter-onebot 把单独成条的引用并入后续内容，把走文件上传的媒体记为文件。私聊开始发送文件或合并转发时也停止显示正在输入。适配器收到撤回成功的回执后，按账号和消息号移除发出记录。
+- @aalis/plugin-tool-onebot 当场取转发时按消息段显示适配器解析的 CQ 正文。按消息号再次取附件时，工具仍说明实现端不支持换取地址。
+
+- @aalis/plugin-subagent：插件停着时开始、启用时还在跑的会话回合计入忙闲，`subagent_stop` 叫得停，等待与并发上限认得出它，到期销毁等它结束。
+- @aalis/plugin-webui-server 的市场依赖图未指定版本时也从上层安装集读取扫描外根包的依赖与服务声明。实例正在关闭时，市场按本地是否还有包判定安装状态。
+- @aalis/plugin-webui-server 拒绝重载等待卸载的后缀实例。重载期间实例被停用时返回 409，实例已卸载时返回 404。
+
+- @aalis/cli 在粘贴结束标记残缺时也响应第一次 `Ctrl+C`。审批卡显示时开始的粘贴整段不进输入框。终端识别以 `ESC [ 27 ; 2 ; 13 ~` 编码的 `Shift+Enter`。用户翻回当前输入时，终端恢复草稿和光标。换会话时，终端撤下指令候选并清除翻阅历史时暂存的草稿。终端按收到按键时的窗口尺寸判断能否输入，绘制每一行前先清行，保留满宽行的末字。
+- create-aalis 和 create-aalis-plugin 在写入前再次检查目标目录。项目脚手架未收到 `--force` 时拒绝写入非空目录，插件脚手架拒绝写入查询依赖版本期间新建的目标目录。
+
+- @aalis/plugin-session-manager 读表时将缺少父记录的会话列为根会话，与成环记录一起告警。已归档的子任务交回结果后保持归档。收到的消息在写附件前遇到会话换代就跳过写入，写入期间换代则撤销文件与元信息。
+- @aalis/plugin-gateway 在进入派发中间件前和执行派发默认动作前都核对会话代号，放掉删除前收到的入站。
+- @aalis/plugin-session-server 批量删除与归档跳过受理后消失的记录。排队的归档与恢复、等待入口平台的子会话创建、历史翻页在目标记录被删或同 ID 补建时回 `not-found`。
+- @aalis/plugin-session-server 保留与发出正文一致的流式分段。订阅时重读在途的回滚清单，较早的结果作废。连接关闭后不执行回应后的动作。握手前调用其他方法一律回 `invalidRequest`。
+
+- @aalis/plugin-office 的工作表包含文本条件按字面搜索 `~`、`*` 和 `?`。添加幻灯片时指定未定义的母版，工具拒绝整批操作，不占页码。
+- @aalis/plugin-tool-math 的线性回归方程用六位有效数字表示系数，省略小数末尾的零。二维和三维坐标的三角形面积计算按最长边的平方判断共线。
+- @aalis/plugin-tool-browser 只向已获得焦点的可编辑目标发键。输入过程中焦点移走时，工具停止输入和提交。按选择器读取正文找不到元素时，工具返回错误。
+- @aalis/plugin-file-reader 在附件描述、读取错误和加载日志中按配置值显示单个文件的读取上限，单位为 MiB。中英文配置说明写明超限文件跳过解析，已存入会话的附件仍保留。
+
+- @aalis/plugin-webui-client 的后台树列出与父会话归档状态不同、仍在运行的子会话。运行状况显示后台任务的读取或刷新失败原因，可就地重试。房间和归档表保留生效中的筛选名称。清除日志筛选也清空搜索框。
+- @aalis/plugin-webui-client 在默认工作区列表晚到时仍按当前选择写入首发设置。重取设置失败时，客户端保留已写过设置的会话里待重发的消息。首次打开会话时，客户端收到快照后才允许发送。成功回执保留其他标签页另存的草稿。指令列表刷新时，前缀未变的已关闭菜单保持关闭。
+- @aalis/plugin-webui-client 在页面登记表到达后处理等待中的会话面板失效通知。表格没有文字类列和图片列时，第一列长文本提供详情链接。
+- @aalis/plugin-webui-client 在离开再返回市场时保持装卸与更新的在途状态。插件配置对未设置的字段隐藏恢复默认按钮，映射拒绝空白键，数组草稿移除声明已撤下的字段。
+- @aalis/api-webui 校验主题时按大小写无关的规则识别颜色单位，遇到格式错误的版本和颜色值时返回错误说明。
+
+- @aalis/plugin-adapter-onebot 在 v12 连接上接受账号相符的事件作为登录确认，丢弃其他账号的消息、通知和申请。适配器只在接收分块的连接上发送分块上传返回的文件路径，断线或换号时报告失败。下载或物化附件失败时，投递回报列出已知文件名。
+- @aalis/plugin-adapter-onebot 补存档时从停止点之后按实现端给的顺序逐毫秒排开时间重叠的消息。补记的转发和达到展开深度上限的内嵌转发都登记随附各层的收件会话。转发条目过期后，适配器不再使用原文和收件记录，重新收到时重新计时。
+- @aalis/plugin-adapter-onebot 截去超深引用时保留消息自己的附件、描述和转写。适配器按码点截取撤回预览和转发摘要输入。@aalis/plugin-tool-onebot 即时获取转发时识别 `content` 节点列表、v12 提及和语音，按需取附件失败时显示实现端给出的原因。
+
+- @aalis/plugin-message-archive 定稿时保留到达后改写的正文与附件清单。补描述时保留人工说明和其他图片的引用，追加同条语音的转写。
+- @aalis/plugin-media 把描述缓存绑定到识别开始时的图片。看图工具按存储引用复用同模型、无上下文的默认描述。到达识别抽出动图帧时使用 `video.animatedPrompt`。更新图片描述未命中时，回执提示图片可能在更早的历史里。
+- @aalis/plugin-media 的 `transcribe` 在转写内容为空或只有空白时返回 `undefined`，语音不计成功，视频描述不追加空音轨。转写工具报告网址下载超限时写明 20 MiB 上限。
+
+- @aalis/plugin-package-manager 在同名实例还没关完时拒绝重装并提示稍后再试。市场用进程号和启动时间识别本进程持有的目录锁，进程号复用时可回收遗留锁。市场回滚清单或锁文件时保留符号链接，向链接目标写回内容和权限。
+- @aalis/plugin-scheduler 在改期的静态一次性任务投递前取消时保留改期前的执行记录，恢复原配置不会重复投递。@aalis/plugin-cron-engine 查找下次触发时跳过不匹配的小时，缩短带时区的月度和年度任务的登记时间。
+- @aalis/plugin-custom-tools 从管理页或工具提升时先等新登记的项目读完，再查重。同级有因重名未登记的定义时，插件拒绝提升，保留原文件夹。
+- @aalis/plugin-trigger-laya 熔断期间收到迟到的 422 或 413 时继续使用后备判定，收到成功的判定时立即解除熔断。
+
+- @aalis/plugin-webui-server：依赖图的已装标记也认上层 `node_modules` 里的包，包括社区包。
+- @aalis/plugin-webui-server 对等待卸载的后缀实例再次收到删除请求时回 409。删除被拒写时，服务端保留实例配置和停用标记。
+- @aalis/plugin-webui-server 在 `/` 和 `/index.html` 都写入页面语言、界面语言块与应用显示名。服务停用时等待已排队的布局写入结束，重载后保留已保存的布局操作。
+
+- @aalis/plugin-memory-summary 在清理会话时中止压缩请求，包括正在等候重发的请求。续问上文带有切分点之后的消息时，插件用会话模型普通压缩切分点之前的对话。@aalis/plugin-agent 的 `followUp` 收到工具调用或结束原因 `tool_calls` 时以错误拒绝。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek 和 @aalis/plugin-llm-anthropic 忽略配置中的 `audio` 能力，告警写明模型名和原因。@aalis/plugin-llm-ollama 丢弃无法读取且不可能是裸 base64 的图片路径。要求必须带图时，插件在所有图片都取不到的情况下拒绝请求。
+
+- @aalis/plugin-webui-client 连点审批应答、删除配置条目、移除附件或操作通知时，第二下不会作用于顶上来的另一项。关闭标签、移除主题、取消固定、移出标签、停止后台工作和表格行内操作也只响应第一下。
+- @aalis/plugin-webui-client 从运行状况或插件配置直达会话标签时展开右栏或打开抽屉，连续点击时只前往最后选中的会话。右栏消失时抽屉与遮罩一起关闭。日志预设和清除筛选都替换当前历史。
+- @aalis/plugin-webui-client 在同名服务提供者后标明实例。配置数组条目按声明显示缺省值，保存其他字段时保留缺省状态。
+- @aalis/plugin-webui-client 重新打开指令菜单时等本次列表返回再显示选项、接管按键。附件过多时列表独立滚动。后台日志截断时保留完整字符，每次复制后提示重新计时两秒。
+- @aalis/plugin-webui-client 在手机全屏任务日志关闭、会话正文可见后才标为已读。写入已读记录失败时，通知显示原因。
+
+- @aalis/plugin-adapter-onebot 在自动协议连接重连后重新探测协议。适配器按账号合并多条连接的身份，忽略无效或不匹配的账号应答里的昵称。每个账号只在一个实例里配置，每条 v12 连接只用它确认的账号收发。
+- @aalis/plugin-adapter-onebot 补存档时，启动后新建的会话也从断线前的入站消息接起。适配器逐条告警并跳过解析失败的历史记录。存档正文里的嵌套引用计入引用深度，合并转发节点保留文件引用、v12 提及和语音，超出节点数上限的内嵌转发也登记收件会话。
+- @aalis/plugin-adapter-onebot 每次上线后先核实群里的自身禁言，再交出该群消息和转成入站的群通知。平台禁言到期后，核实结果不解除关键词禁言。流控恢复后，适配器在群里下一件事到来时同步禁言或解禁。适配器停止时，若流控仍在，适配器撤销已同步且尚未到期的平台禁言。存档的禁言期限从收到通知时起算。@aalis/plugin-tool-onebot 按动作发出时间和请求时长核实禁言，到期时间相符的短禁言在回查时已结束也算生效。
+- @aalis/plugin-adapter-onebot 和 @aalis/plugin-tool-onebot 按发送顺序撤回普通消息与合并转发，转发节点使用本账号已取得的昵称。适配器在正文任一分条带引用时省去自动引用，频道的送达快照只记实际发出的内容，投递回报列出未送达的正文条号与附件种类。
+
+- @aalis/plugin-media 在禁用视频识别时跳过入站、转发和出站视频。视频描述缓存区分是否启用音轨转写。清过会话再清全部时，在途识别不能写回共享缓存。`analyze_image` 直接收到 data URI 图片时，文字结果只说明图片由调用方直接给出，不写入 data URI 正文。
+- @aalis/plugin-message-archive 在识别落定后按当前记录补齐缺失的附件描述，保留期间的人工改写。停用时等待已认领的子会话出站写完。
+
+- @aalis/plugin-media 的 `transcribe_audio` 可按需转写音频文件和视频音轨。工具接受会话附件引用、网络 URL 和本机路径，普通文件里的录音也能转写，可指定语种。
+
+- @aalis/api-llm（破坏性）移除 `errorDetail` 导出。流式调用只收到用量时仍可重发，记账只取最后一次尝试的用量。
+- @aalis/util-openai-compat 对流式请求收到的 `application/json` 整份解析，报告上游错误原因或一次交出完整回复。@aalis/plugin-llm-deepseek 的非流式应答从未闭合的工具标记块起剔除到文末。
+- @aalis/plugin-memory-summary 在压缩作废时从写入摘要的后端撤回新摘要。非对象回合记录不截断待完成的工具组。摘要回复要求调用工具时，插件保留原文，不把调用前言当作摘要。
+- @aalis/plugin-memory-inmemory 跨会话取最近消息时，同毫秒按写入顺序区分先后。读取有限条活跃历史时从末尾找齐就停。
+
+- @aalis/plugin-agent 在并行构建提示结束时排除来源已撤回或替换的贡献。历史只有系统记录时，第一步裁剪也只按稳定头部和历史计算。只转述宿主结果时，代理核对链接路径内成对的括号，忽略正文包在链接外的括号。
+- @aalis/plugin-agent 只在工具返回后的下一次请求中发送工具图片。格式重试、后续工具调用和追问保留工具结果文字。待插入的输入转入队列时按到达顺序合并，打断者仍然优先开轮。
+
+- @aalis/plugin-custom-skills 只改正文时逐字保留文件头，更新字段时保留字段值末尾的空白。
+- @aalis/plugin-subagent 在 `subagent_stop` 叫停子树时，不向调用会话或子树内各级发送本次停止产生的结果通知。派发前子会话已被删除时，插件释放名额和名字，返回错误。建档或写设置期间调用中止时，插件收回子会话，不派任务。发件方没有回合也不等回复时，插件标明消息为单向。
+- @aalis/plugin-subagent 按请求顺序逐笔处理所有编排的保存、启停和删除，防止不同 id 的编排并发覆盖同一文件。无效定义文件仍占用扫描时读出的 id。编排拒绝同一份定义中重复的 `out`、任何位置的循环引用与非有限数。节点指令插值后为空时，节点失败并指出空字段。运行记录的预览保留完整字符。
+
+- @aalis/plugin-session-manager 的 `createSession` 拒绝把子会话挂到不存在的父会话。建删子会话后，服务只通知仍在表里的同一条父记录。按同一编号重建会话时，上一轮的结局和最近回复时间不写进新记录。
+- @aalis/plugin-session-manager 读表时去掉类型不对的 `metadata`、`inputContext` 和 `result`，保留其余字段。按种类清附件时保留带配套元信息的 JSON 附件，连续改名时目录说明跟随最后的名字。
+- @aalis/plugin-session-server 在清空历史或删除会话时释放已结束回合的回执等待。订阅快照也参与补记判定，补写更早的消息时服务推送 `session/resync`。
+- @aalis/plugin-session-server 只在同一回合内去重工具调用。回合记录形状不对时，服务按没有这项元数据处理。工具缺少开始或结束时间时不显示耗时。
+
+- @aalis/plugin-session-server：打开长会话或向前翻页时，能从回合记录确定页首就不再往前读，往前读的条数有上限，不读取整份存档。历史分页不拆开被群消息隔开、开头在读取上限之内的回合，订阅快照覆盖在途回合，前翻时工具卡和思考不重复。工具结果为 `null` 时按没有结果显示。删除会话后不再推送在途读取的回滚列表。无人订阅期间压缩、回滚或清空历史，下次订阅会重新请求用量。
+- @aalis/plugin-session-server：附件正文的 base64 编码无效时整条发送请求回 `invalidParams`。附件交接期间开始关闭，服务端拒绝发送。单个归档、批量归档与恢复按受理顺序完成。
+
+- @aalis/plugin-adapter-onebot 核对私聊引用时也检查自己发出的消息的收件人，引用保留从 `sender.user_id` 取得的发送者。语音转码前检查原件大小，宿主文件地址保留文件名中的特殊字符。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot 按收件会话独立展开带媒体的转发。媒体没存齐时，适配器按本次收到的来源重新展开。没有识别服务也存附件、写引用。停用时不等尚未完成的媒体识别。关掉自动展开时仍登记随消息收到的内层转发，工具即时获取时保留选中节点内的原文。
+- @aalis/api-media（破坏性）的 `MediaCapability` 只含 `vision` 和 `audio`。适配器与媒体服务通过 `inlineBase64` 读取带 MIME 参数的内联附件。@aalis/plugin-media 清理会话描述时一并清掉快照里已在内存过期的条目，重新启用时读盘失败会如实报告。视频抽帧和提取所需音轨后释放临时源文件。动图到达时抽帧失败就尝试识别整图，更新图片描述时，回执累计各旧版本改写的消息数，同一条消息中的两个不同旧描述算两处。
+
+- @aalis/plugin-webui-client 在管理连接首次建立后刷新已取的数据。抽屉打开时按 Esc 先关抽屉，没有对应侧栏时展开快捷键不起作用。从运行状况和插件配置进入会话时，界面先打开目标标签。
+- @aalis/plugin-webui-client 的指令菜单跟随配置里的前缀，空前缀时清空输入会收起菜单。范围回滚文件时，确认框提示范围内后台调用的撤回限制。图片切换后再次显示加载失败的地址时重新取图。
+- @aalis/plugin-webui-client 在动作声明变化时关闭表单并提示重新打开。未配置的字段跟随新默认值，映射键重复时提示并阻止保存，数组校验错误跟随对应条目。
+- @aalis/plugin-webui-client 在离开市场或插件详情后仍提示更新和新建实例的失败原因。安装确认框关闭后，安装成功不会跳转。更新回执要求重启时，无论成败，客户端都等重连后刷新，期间不能再次更新。
+- @aalis/api-webui 拒收在同一颜色里混用逗号和空格分隔通道的 `rgb` 与 `hsl` 写法。
+
+- @aalis/plugin-webui-client 在断线时收起指令菜单和审批卡。工作台收到本次订阅的快照后按当前审批显示卡片。快速搜索在会话列表变化或重连后按当前查询重取结果，方向键选到的结果滚进视野。后台列表重试期间，已移除的任务即时消失。
+- @aalis/plugin-webui-client 的文字设置未编辑时离开不写入。设置写入失败后重新读取当前值，面板与快捷选择器同步刷新选项。配置分组保留未设置字段的缺席状态，行动作只预填类型匹配的值。设置、会话改名和插件配置保存失败时，若原界面已关闭，通知条显示操作和原因。
+- @aalis/plugin-webui-client 首发每写完一项设置就核对当前选择，撤销的覆盖恢复继承，撤下的设置项跳过。重发复用写过设置的会话时，客户端等工作区设置取到后再核对，取不到就保留消息并显示原因。新会话的设置面板在会话列表读取失败时显示原因，可以重试。发送成功后，客户端仅在草稿一直保留已发内容作为开头时去掉这段开头。双击发送不会误停回合。
+- @aalis/plugin-webui-client 的市场刷新后，目标版本变化的包需要重新勾选。鼠标和键盘焦点都离开通知区后，通知才继续倒计时。页面跨过服务端午夜回到前台时重新读取归档日期组。
+
+- @aalis/api-storage（破坏性）：去掉 `readTailLines` 与 `ReadTailOptions`（从文件末尾分块读最后几行），它们已没有调用方。
+- @aalis/plugin-tools（破坏性）、@aalis/api-tools：执行器在过守卫与出审批卡之前对着参数表核各层的 `type`、`enum`、`items`、`properties` 与 `required`，合不上的当场拒绝并说清是哪一处，不代为转换：要数字的给 `"5"`、可选的参数写成 `null`（参数表没写收 `null`）都拒绝。原先只查最外层缺的与多的，类型不对的值交到处理函数手里。第三方插件的工具与经 MCP 接来的工具同样核：远端自己会把 `"5"` 转成数字的，现在在这一侧就被拒绝，参数表写得比处理函数收的窄的要改参数表。
+- @aalis/plugin-agent（破坏性）、@aalis/plugin-memory-summary、@aalis/plugin-llm-ollama：模型能力里的 `tool_calling` 与 `streaming` 起作用：没有 `tool_calling` 的模型，对话代理不给它工具；没有 `streaming` 的，对话与摘要发整段请求，收齐了一次显示。原先这两项写不写都一样。在单模型能力覆盖里写过能力、没写这两项的模型，升级后没有工具、不走流式，要补上 `tool_calling,streaming`；自己登记模型的插件同样要在 `capabilities` 里如实写。没写覆盖的模型不变，Ollama 探测不到能力的模型改为 `chat`、`tool_calling`、`streaming` 加适配器默认能力（原先只标 `chat`，照样给工具、走流式）。
+- @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `parseCommand`、`hasMatch`、`has`、`get`、`getNode`，`unregister` 的 `contextId` 改为必填、只摘这一层：它们是指令服务自己拆行、认节点用的，没有别的插件在调。查一个名字有没有登记用 `aliasesOf` 或 `getAll`。
+- @aalis/api-authority（破坏性）、@aalis/plugin-authority：`AuthorityService` 去掉 `setUserLevel`、`removeUser`、`save`、`listUsers`，连同 `AuthorityUserEntry`：等级、备注与权限组只由 owner 在权限页或经 `/level`、`/perm` 管，别的插件改不了。自己实现权限服务的不再提供它们，管理入口自己提供。
+- @aalis/api-authority（破坏性）、@aalis/plugin-tools、@aalis/plugin-commands：执行守卫上下文 `ExecutionGuardContext` 去掉 `userId`：没有守卫读它，等级、确认与审批都按 `people`，两个执行器也不再填。要物理发言者的读工具调用上下文的 `userId` 或指令的 `argv.session.userId`；`OriginTurn` 照旧带 `userId`，写法改成守卫上下文的四项另加 `userId`。
+- @aalis/plugin-authority：权限页「改门槛与确认」的回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖算，与「生效」那一列一致。原先留空的项一律按插件的声明写，不带 hash 的覆盖改了确认或门槛时，回执写的与守卫实际用的不同。
+- @aalis/plugin-authority：`/level`、`/perm` 的处理函数自己核这一轮的人全是 owner，不是就回「权限不足：「command:level」只限 owner」（`/perm` 同样），什么都不改：权限组的放行条目（如 `command:*`）与门槛覆盖放得开这两条指令的门槛，放不开它们。原先只靠声明的只有 owner 挡，组里写了 `command:*` 的组员能给自己设等级、把自己加进任意组。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server：`WebUIService.getPort()` 交回实际监听的端口（`port` 配 0 时是系统挑的那个），类型改成 `number | undefined`：服务在开始监听之前就发布，要用它的插件这时已能调它，还没开始监听与监听没成时交回 `undefined`。原先交回配置里的端口，配成 0 时交回 0，监听没成时也照样交回。
+- @aalis/cli：会话列表与回复标签等单行位置转义标题和显示名里的控制字符。`/resume` 一行放不下时先截短标题，去掉标题仍放不下时省去最后活动时间，保留编号和状态。当前会话与发起补全请求时不同，客户端会丢弃返回的候选。客户端发给实例的消息正文保留首尾空白。客户端等待 `initialize` 回应最多 30 秒，超时或收到无法解析为 JSON 对象的帧时关闭连接，首次连接失败时报错，断线重连时按退避安排再试。等待发送的消息跟随同一会话的新快照。
+- @aalis/plugin-custom-tools、@aalis/util-content-dirs：读取内容文件时按实读字节计数，超限一个字节就停止。查看工具定义也受 `maxFileBytes` 限制。修改、删除、查看和提升只接受字符串工具名。插件逐层检查参数类型，嵌套参数也要写成对象，拒绝时指出字段。等待审批期间，管理页仍可删除或提升工具。新建或提升时，插件先查重再申请审批。全局与所有项目共用一条写入队列，插件在队列内复查撞名后再落盘并重读登记。全局和项目同时新建同名工具只有一个能成功。
+- @aalis/api-publish（破坏性）、@aalis/plugin-publish-review：目的地列表只返回 ID、名称、当前偏好和站点身份，移除 `managed` 字段及管理页对应列。浏览器上传追加分片时不复制已有分片。
+- @aalis/plugin-commands：指令与意图确认的回复后面跟着对她的 @ 时不算正文，`/stop @她` 照常停下、`y @她` 算确认，原先只去掉开头的那一个，后面的当成多余的参数报错。
+- @aalis/api-tools、@aalis/api-commands（破坏性）、@aalis/plugin-tools、@aalis/plugin-commands、@aalis/plugin-authority：工具服务与指令服务加 `aliasesOf(name)`，交回这个名字登记着的各条的 alias。权限插件判不带 alias 的请求时用它，一次判定的耗时不再随登记的工具数增长（300 个工具时约 0.37 毫秒，3000 个时约 2.2 毫秒，现在都约 0.002 毫秒）。自己实现这两个服务的要补上它。
+- @aalis/plugin-webui-client：审批卡固定在排队消息和输入框上方，往上翻看会话时仍能应答。卡片最高占半屏，原因、申请的项与事实在可用键盘聚焦的「审批内容」区内一起滚动，标题、审批人要求、应答控件与出错提示留在外面。时间线里的工具行显示「等你批准」和结算结果。
+- @aalis/plugin-webui-client：图标栏和手机第一层的「页面」按位置列出已登记的插件页面和申请的宿主数据能力。用户可以直接固定插件页面、跳到设置调整顺序。插件详情只列页面名，插件页面标题栏的返回到「页面」。
+- @aalis/plugin-webui-client：插件配置表在可按会话设置的项旁标明「可按会话设置，改了不重载」。服务偏好下的标记只写「可按会话设置」。
+- @aalis/plugin-webui-server：插件前端能用 WebAssembly 与由 blob 起的 Worker：框架 CSP 的 `script-src` 加 `'wasm-unsafe-eval'`，另加 `worker-src blob:`；`webui/` 里的 `.wasm` 文件取得到，原先按白名单外的扩展名回 404。外站脚本、内联脚本与 `eval` 照旧不执行，Worker 里也一样。
+- @aalis/plugin-tools、@aalis/plugin-subagent：她停自己的东西不用批。`background_stop`（停本会话的后台任务）改为 0 级、不确认，原先 2 级、要确认；新增 `subagent_stop`，停一个直接子代理连同它下面各级在跑的一轮、排着的消息与后台任务，不删会话，0 级、不确认，停出来的结果不再通知。删子代理（`subagent_delete`）照旧要 owner 批。`session_list` 给空闲的子代理带上最近一轮怎么结束的（`last`：`completed`、`stopped`、`error`、`interrupted`）。
+- @aalis/plugin-session-server：点「全部停止」之后，等各级子代理的回合与后台工具都停下来（最多 3 秒），在这个会话里写一条汇总，列出停了哪些子代理与后台工具，如「已全部停止：子代理 2 个（查资料、写测试）、后台工具 1 个（exec：npm run dev）」；还没停下来的也写在里面。它记进聊天记录，她下次说话时看得到，不为它开新的一轮。
+- @aalis/plugin-subagent、@aalis/plugin-session-server：子代理一起停下时（界面上的「全部停止」、`subagent_stop`）就此安静：停下的、没做完的不再告诉停它们的那个会话，也不在各级之间说，订过的空闲通知撤掉（含停它们的会话订的）；停下的各级在有人再叫它们之前不自己跑起来，下一级早先做完的留到那时再交。停它们的会话照样收到早先做完的结果。
+- @aalis/plugin-subagent：对工作流的锚会话点「全部停止」时，它在跑的运行一起取消。原先只停在跑的节点，空出的名额让同层排着的节点接着开跑。
+- @aalis/plugin-subagent：会话管理重载、会话表一时读不出时，攒着的子代理结果不丢，读出来之后照交；不在一轮里的 `subagent_wait` 当场返回。
+- @aalis/api-session-manager：新事件 `session:stopping`，一个会话下面的各级子会话要一起停下时，在停它们的回合之前发。
+- @aalis/plugin-subagent：子代理的结果通知与空闲通知排在别的话后面时，轮到它才按那时的实情写：排着的时候已经用 `subagent_wait` 取走的、没做完又被停下或删掉的不再说，一件不剩就不开这一轮，对方又忙起来的照实写。原先照注入时写好的说，取走的结果会再说一遍。
+- @aalis/plugin-subagent：`subagent_wait`、`subagent_stop`、带 `wait` 的 `session_send` 等着时本插件停用或重载（如改了它的配置），当场回错误，写明那一轮的下落；原先一直等着，或拿上一轮的结局、「没有开这一轮」顶替。
+- @aalis/api-reach（破坏性）、@aalis/plugin-reach、@aalis/plugin-sandbox-os：批准读或写一个受保护的目录，连它下面一起放，文件工具与沙箱里的命令一样；下面另有规则管的照样要批，批过读的不连带写、批过写的不连带读。原先受保护的位置只放批过的那一个路径：批了读 `~/.ssh`，列得出它、读不了里面的文件；范围外的写，命令连下面一起放而文件工具只认那一个路径。批过的目标由新加的 `withApproved` 并进触及，存储兜底与沙箱策略都从它取，`SandboxPolicy` 去掉 `readAllow` 与 `writeAllow`：自己写沙箱后端的删掉这两段。
+- @aalis/api-reach（破坏性）、@aalis/plugin-sandbox-os：沙箱里的命令在 `node_modules` 里也写不了受保护的名字（`.git`、`.vscode`、`.husky`、`.env`、`AGENTS.md` 等）。原先放行，为的是装得了自带这些文件的依赖包；可是在 `node_modules` 里摆好、把上级目录改名挪进项目，就不经批准造出了打开项目或跑工具时会执行的文件（Seatbelt 对改名只核两端的路径）。npm 装带这些文件的包时丢掉它们、照常装完，pnpm 报错装不上，要经批准在沙箱外装。`SandboxPolicy` 去掉 `writeExceptions` 与 `locatedDeny`，两张清单里的拒写都在 `writeDeny`：自己写沙箱后端的删掉这两段。
+- @aalis/plugin-sandbox-os：沙箱里的命令看得到受保护位置的属性（有没有、大小、时间），内容照旧读不到、目录照旧列不出：`ls -la` 一个装着受保护目录的目录（如用户主目录、`~/Library`）照常列完。原先它查不到那一项的属性，报「Operation not permitted」、退出码是 1。隔离档另看得到批过写的地方的属性：原先批了写范围外的目录，`rm`、`mv` 照样失败，它们动手之前要先查属性。
+- @aalis/plugin-session-manager：会话附件的文件名第一个点之前是 Windows 的保留设备名（CON、PRN、AUX、NUL、COM1 至 COM9、LPT1 至 LPT9 与跟上标 ¹ ² ³ 的 COM、LPT，不分大小写）时在它后面加 `_`：原名 `con.png` 存成 `con_.<内容哈希>.png`，`con.backup.png` 存成 `con_.backup.<内容哈希>.png`。原先存成 `con.<内容哈希>.png`，在 Windows 上这是设备名，建不出这个文件。
+- @aalis/plugin-webui-server：带版本的安装和带渠道的批量更新在安装源不可用、版本表或所选版本的清单格式错误时回 502「无法查询 <包名> 的可用版本」，不执行安装或更新。版本不存在、不属于所选渠道或安装时不比已装版本新则回 409。
+- @aalis/plugin-webui-server：市场依赖图按指定版本列出根包的依赖与服务。市场搜索和卡片都按已装版本取显示名，渠道判定忽略构建元数据。检索结果中格式错误的条目逐条跳过并记告警。
+- @aalis/plugin-webui-server 的市场按列表请求的发起顺序更新缓存。同一请求的类型目录和各包版本清单共用一个序号，迟到的响应不会覆盖后发请求已写入的结果。写入清单时释放过期条目。
+- @aalis/plugin-webui-server：后缀实例删除期间，启用和停用请求回 409。卸载参数 `removeConfig` 只收布尔值，设置全局和实例服务偏好的 `contextId` 只收非空字符串，传错类型回 400。
+- @aalis/plugin-webui-server：页面登记拒绝空动作名。动作和数据源的 `input` 省略时按空对象处理，显式给 `null` 回 400。
+- @aalis/plugin-session-manager 只给写入时仍没有标题的会话起标题。模型出错或返回空标题时，服务去掉整条输入的首尾空白，把连续空白压成一个空格，最多取前 20 个 UTF-16 码元，不切断代理对。
+- @aalis/api-webui 的 `markdownCode` 可以为含大量分散反引号的长文本生成完整代码块。
+- @aalis/plugin-webui-client 保留翻页期间收到的补写，迟到的快照不会重新打开已结算的审批。查找撤回消息时若历史游标停住，界面提示原因并允许重试。后台树显示已归档会话中仍在运行的子会话。
+- @aalis/plugin-webui-client 在新会话设置写入期间断线后，重发会落实当前选择，包括恢复继承。切换设置层后，全局设置未落盘的提示标明原来的层和字段。插件配置保存后若重取失败，表单保留提交值，可单独重试读取。保存失败时仍提示外部改动，新增配置分组时保留仍适用的草稿。
+- @aalis/plugin-webui-client 在提交期间锁定会话名、工作区路径和新实例名。离开页面后仍能看到动作失败提示。连续打开标签时，界面跟随后一次选择。重连时前翻日志不会拼接不同起点的记录。同名同类主题以最后选中且导入成功的文件为准。
+- @aalis/plugin-webui-client 的快速搜索移除已删除会话，输入法组字期间保留方向键给输入法。选项减少到隐藏筛选框时清空筛选词。手机上带尾斜线的设置目录显示左栏。
+- @aalis/plugin-webui-server：一键登录（`?token=`）去掉地址里的 token 时，302 的去处一律是本服务自己的路径：路径开头连着的斜杠与反斜杠并成一个，`//evil.example/?token=…` 跳到 `/evil.example/`。原先把请求的路径原样写进 Location，以两个斜杠或斜杠加反斜杠开头的被浏览器当成协议相对的地址，跳到别的站点：owner 点开别人发来的这种链接，带着有效 cookie 或口令对的都会被送去别的站点。
+- @aalis/plugin-webui-server：离开 `persist` 模式（改成 `ephemeral` 或 `fixed`，含经「改成固定」）的那一次激活删掉 `data:/webui/token`，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令；删不掉（不存在的不算）时插件激活失败并写明原因。原先 token 文件一直留着，回到 `persist` 时读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
+- @aalis/plugin-webui-server：市场列表查询版本清单、预览可更新包和带渠道的批量更新各自最多并发查询 8 个包。
+- @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
+- @aalis/plugin-agent、@aalis/schema-message：清理期间的输入按到达顺序恢复。无对话模型时先结束流，再报错。格式重试重新组装动态贡献，请求前检查中止信号。模型请求与用量事件采用同一个回复上限，历史条数包含读取前到达的插话，会话清除后丢弃迟到的用量快照。
+- @aalis/plugin-agent、@aalis/schema-message：自定义角色和消息种类可以与对象内置属性同名。空工具调用 id 在执行和归档前补齐，达到迭代上限的工具前言不作为回复发出。`followUp` 能按归档时间识别请求中的跨会话委派。
+- @aalis/plugin-skills、@aalis/plugin-custom-skills、@aalis/plugin-subagent：技能与子代理类型的文件头只在顶格分隔线结束。技能更新保留未指定的空数组和 `null`。激活标题使用登记露出的名字。
+- @aalis/plugin-custom-skills：确认后的写入依次执行，操作前核对当前技能。新建与提升检查原名和别名，覆盖同一可见范围的同名新建只能成功一笔。附属文件按原名写入和删除，保留首尾空格，拒绝反斜杠。同批路径忽略大小写后冲突时整笔拒绝。
+- @aalis/plugin-subagent：目标会话换代后送达落定仍唤醒等待者。停止涵盖网关中尚未开轮的送达，回执核对后台任务状态，正常回复照常交回。后台任务结束时重排到期检查。并发派发同时预留名额与名字，工作流节点继承本次运行的累计用量。
+- @aalis/plugin-subagent：重载等待定义文件的保存和删除完成。定义拒绝无法存为 JSON 的变量和负等待、负超时。载入历史时按当前 `maxRuns` 裁剪。
+- @aalis/plugin-skills、@aalis/plugin-custom-skills：清单忽略大小写排除 `SKILL.md`。技能文件头损坏、名称不符或附属路径与目录冲突时拒绝覆盖。清单统计全部附属文件，工具按清单里的原始路径读取。一次提示组装中的激活块共用按会话、平台和窗口筛选的结果。
+- @aalis/plugin-subagent：插件重载期间的回合和送达计入忙闲，结果只交回原发件会话。卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
+- @aalis/plugin-subagent、@aalis/schema-message：编排拒绝重名定义、字段类型错误和无效的启用触发器，保留其他文件占用的名称，读历史时跳过损坏的运行。远期一次性触发器等到指定时刻，概况统计保留范围内近一天的全部运行。停用后返回的保存和删除结果不再写入运行历史。
+- @aalis/plugin-subagent：编排传话核实目标会话、预算与并发名额，单向传话注明发件方不接收回复。节点超时包含建档时间，工具返回失败时依赖节点跳过。编排自己的会话不能删除该编排。技能、子代理与编排工具按参数表拒绝类型不符的输入。
+- @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。
+- @aalis/plugin-publish-review：新建、更新作品之后按作品站 `publish` 交回的版本记主人。同一作品的发布与下线依次做，各自连同主人记录，经管理页下线的也排在里面。后续更新和下线等前面的做完，再查询作品是否存在和当前版本，更新保留新建者并记录新版本。经工具或管理页下线之后，插件删掉本机的主人记录。
+- @aalis/plugin-publish-review：「作品管理」页的下线与作品详情按 `WORK_NAME` 核请求行键里的作品名，不合的与认不出的行键一样回「作品选择已失效」，不查作品、不下线。原先只核字段类型，名字的写法靠作品站 `get` 顺带的过滤：作品站对不合写法的名字也交回作品时，这个名字会交给 `unpublish`。
+- @aalis/plugin-authority：users.json 里拆不出「平台:用户 ID」的键（没有冒号、平台为空，只会来自手改）读入时不载入，记一条 warn，下次保存时不写回。原先照样载入、按第一个冒号硬拆，没有冒号的键拆成「键去掉最后一个字」与「整个键」，权限页上显示的身份与实际不符，按这一行也删不掉它。记录里不是整数的等级、不是非空字符串的备注同样只是那一项不载入，什么都不剩的记录整条不载入；原先小数等级照样载入、裁决按小数比，不是字符串的备注原样交给权限页的表格。
+- @aalis/plugin-authority：权限页「操作门槛」只有碰范围的工具（声明了 `touches`）分范围内、范围外两行显示，「改门槛与确认」的表单有「范围内门槛」一项；不碰范围的工具只显示守卫实际用的那一行（普通门槛与确认），表单没有这一项，保存时去掉手写的范围内门槛。原先声明或覆盖里写了范围内门槛的不碰范围的工具也显示成「范围内 X；范围外 Y，要确认」，而守卫对它只用普通门槛、按声明的确认，范围内门槛不起作用，「范围外要确认」也不成立。
+- @aalis/plugin-tools、@aalis/api-authority（破坏性）、@aalis/plugin-authority：交给模型的工具声明按这一条此刻的生效声明补申请参数 `_approval`：每次取声明时问权限服务（插件的声明叠上 owner 的门槛覆盖与要不要确认，与守卫判要不要人批同一份），可能要人批的就带上，owner 撤掉覆盖之后又不带；权限服务不在时按插件的声明。原先只在登记时按插件的声明补，严格模式的工具（`strict: true`，或模型服务把所有工具按严格发）被 owner 调高门槛或改成要确认之后，服务商按参数表约束输出，模型写不出 `_approval`，出不了卡：调高门槛的工具门槛不够的人用不了，改成要确认的谁都用不了。`AuthorityService` 加必须实现的 `policies()`：读一次覆盖，交回按这一份查一条登记的生效声明的函数（调用那一刻的快照），每次取声明只读一次覆盖；plugin-tools 可选地依赖权限服务。执行时「受限工具执行」的日志同样按这一份生效声明判要不要记，原先按插件的声明。
+- @aalis/plugin-authority、@aalis/api-authority：`authorize` 的请求不带 `alias` 时，按这个名字此刻登记着的每一条（权限页「操作门槛」列的那些登记）各带上它的 alias 判一遍：带 hash 的门槛覆盖、权限组条目与禁用规则都算，全部过了才放行，同名的几条里收紧了任何一条都不过；这个名字一条登记都没有时只按不带 hash 的写法判。原先不带 alias 的只认不带 hash 的写法，而权限页写的都是带 hash 的写法：`memory_recall`、`recent_messages` 与关系图读图工具判范围外的记录给不给、编排节点送进已有会话之前判运行身份，都认不到页上调的门槛与放行的组条目，页上写的带 hash 的禁用规则也管不住编排节点送进已有会话。
+- @aalis/plugin-tool-system：`file_edit`、`file_append` 的原文超过 `file.maxWriteSize` 时不读，回「原文过大，超过限制 N 字节，不能编辑」（追加是「不能追加」）；原先整份读进内存、读完才按写回的大小判，几百 MB 的文件每次调用都分配同样大的内存，超过约 512 MB 时回「Invalid string length」。`file_read` 整份读与这两个工具读原文时只读到上限，判过大小之后文件变大的，读到超过上限就停下、同样按过大回（`file_read` 报的大小是读到的字节数）；原先判过之后整份读。
+- @aalis/plugin-checkpoint：写前快照读原文件只读到 `maxFileSize`，判过大小之后文件变大的，读到超过上限就停下，同样只记为跳过（文件过大）；原先判过之后整份读。
+- @aalis/api-storage：加 `readLocalFileWithin(files, path, limit)`：经本机文件视图读一个文件，最多读进 `limit` 个字节，超过时停下、交回已读到的字节数。
+
+- @aalis/api-process：导出 `proxyVariables(url)`（让子进程经这个 HTTP 代理出网的代理变量），网络服务的 `childEnv` 与触及给沙箱里的命令写的代理变量都用它，键与值不变。
+- @aalis/plugin-reach：沙箱里 npm 读的用户配置副本另去掉留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有），网址其余照留；原先只去掉认证键，这些账号密码照样交给沙箱里的命令。「凭据」类别（`@credentials`）加上 cargo 的发布令牌 `~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`、RubyGems 的发布令牌 `~/.gem/credentials`、uv 的凭据库 `~/.local/share/uv/credentials`、LM Studio 的 `~/.lmstudio/credentials`，以及各处 `etc/` 下的 `npmrc`（npm 的全局配置）与 `aau_token`（Anaconda 的令牌）：读写要批，沙箱里拒读；原先这些工具的 `bin` 在 PATH 里时，它们的目录是隔离档放读的工具链目录，沙箱里的命令读得到这些凭据，判定也不问。
+- @aalis/plugin-reach：删除与移动的两端（判定与存储兜底里的 `whole`）判的是要动的那个路径：上级的真实路径接上最后一段，最后一段是链接时判的是链接本身，审批卡上写的也是它，与存储动的是同一个路径。原先顺着最后一段的链接（含断掉的链接）判它指向的地方：工作区里指到外面的链接删、挪都要批，卡上写的是指向处；范围外或受保护的目录（如 `~/.ssh`）里指进围栏的链接，删、挪它不问。
+- @aalis/api-process、@aalis/plugin-process-local：POSIX 上中止（`SpawnOptions.signal`）管到进程组空了为止：直接子进程先退出、组里还有成员（`cmd &` 留下的后台进程）时照样整组停，组空了才摘监听。原先直接子进程一退出就摘，之后的中止对留下的后台进程不起作用。隔离档命令的时长上限因此管整组：到时连同命令留下的后台进程一起停下，原先它们活到 Aalis 停机。中止信号连着插件激活的（如 @aalis/plugin-sandbox-os 起的沙箱命令连着它自己的激活），这个插件停用、重启时留下的后台进程同样停下。没设时长上限的照旧到停机由进程服务收掉；Windows 上与以 `detached: true` 起的在子进程退出后摘，原先出错时也摘（有 pid 的子进程出错时，如结束失败，进程可能还在）。
+- @aalis/plugin-reach：每次调用从围栏的根（窗口的文件夹、工作区与项目目录、附加目录、本会话临时区）推出来的，按激活时定下（或登记时记下）的真实路径取，读写盘不跟随换进来的符号链接。仓库的 git 目录：主目录或附加目录在运行中被挪走、换成指到别处的链接或改成进不去时不算在仓库里，原先跟着链接找到别的仓库的 git 目录、或改从上级找到外层仓库，把它们算成可写；`.git` 是符号链接的不算，原先按它指向的目录算；文件形式的 `.git` 只认 worktree 与子模块，核对它指到的地方在共用 git 目录的 `worktrees/` 或上层仓库 git 目录的 `modules/` 下、记下的回指就是这个 `.git`，分开放的 git 目录与指到别的仓库的不算，原先照里面的 `gitdir` 取。项目或附加目录是子模块时，命令在沙箱里照常提交，它的钩子与配置仍然写不了，原先 `modules/` 整棵都写不了、提交要宿主执行。窗口的文件夹与本会话临时区按凭据里的路径建，不在时才建，原处被换成链接时不动、签发照常，原先跟着链接走、指向处不存在时签发报错；本会话临时区的建、删与清扫都按激活时取的真实路径。量命令上限里的文件夹不跟随文件夹本身的链接，原先跟进去量链接指向的整棵树、拒绝原因里报出它的大小；合计一超过上限就停，同时在量的至多 8 项，判不行时别的分支已经停下，原先扇出不限、判定交回之后其余分支在后台照样量完；超过上限时的拒绝原因不再写已用多少。
+- @aalis/api-session-manager（破坏性）：去掉 `oneToOneWith`（判一对一窗口是不是某人自己与她的私聊），它已没有调用方。
+- @aalis/plugin-publish-cloudflare：被别的别名占着的名字（这个分支的部署被自定义域名或别的分支的别名指着，或别的分支的部署挂着这个名字的分支别名）不进作品表，`list` 不列，`get` 当作没有，与发布、下线、问网址的拒绝一致；原先照样列出，报的版本与网址不是此刻在线的那份。读项目交回的子域与生产分支、上传凭据、建部署交回的部署 ID 缺了或不是非空字符串时报「Cloudflare … 认不出」，不往下做；原先照样往下做，生产分支缺了时不再拦下与它同名的作品，子域缺了时网址报成 `https://<作品名>.undefined`。API 令牌（`apiToken`）去掉首尾空白之后要合 Bearer 令牌的写法（RFC 6750 第 2.1 节），中间夹了空白或换行的插件转 error 态，报错里不带令牌；发请求与打码都用去掉首尾空白的令牌；上传凭据不合这个写法、部署列表里部署的 ID 不是只含英文字母、数字与连字符时同样报「Cloudflare … 认不出」，不往下做。同名作品排着队的发布与下线，调用方中止或插件停用、重载时这一次随即报中止、不再做；调用方中止时前一个照常做完。
+- @aalis/plugin-llm-openai-account：续期报 `refresh_token_expired`、`refresh_token_invalidated`、`invalid_refresh_token`、`token_expired` 时同样算登录失效，请求报要重新登录，原先账号页仍写已登录、每个请求都再续一次期。已登录时账号页给出 ChatGPT 用量页的链接，用量到上限的报错带它的地址。
+- @aalis/plugin-llm-openai-account：续期被判失效与退出登录先清掉内存里的令牌再写凭据文件，写不进时这次报存不了凭据，登录照样算失效或已退出：模型条目撤下，之后的请求报登录失效或还没登录。原先写不进时内存里的令牌照留，之后每个请求都拿作废的长期令牌再续一次期，退出登录之后模型照样能用。登录成功之后账号页不再显示上一次登录没成的原因，原先只在再点登录时清掉，前一次登录的回调晚到又没成、后一次登录成功时照样显示前一次的原因。退出登录途中插件停用或重载时，吊销的请求随之停下，本地照样清掉令牌、写进凭据文件，回执写明远端没确认吊销。对话请求在等续期时，调用方中止、停顿超时与插件停下随即结束这次请求，续期照旧做完、存好。令牌端点交回的 access token 要合 Bearer 令牌的写法（RFC 6750 第 2.1 节），不合的报错、不存。
+- @aalis/plugin-authority：配置文件里的 `owners`、`deniedCapabilities`、`authorityOverrides` 读时校验，写坏的部分不算：`owners` 与 `deniedCapabilities` 不是列表的整项按空，缺字符串的 `platform` 或 `userId` 的 owner 与不是字符串的禁用规则不算；`authorityOverrides` 不是映射的整项与条目不算，条目里不认的键与写法不对的项照旧不算。有写坏的记一条 warn、发一条「需要处理」的提示，写明哪一项、怎么坏的，三项读到的值变了才再报，改对之后撤回。权限页的 Owner 表与禁用表只列写对的项，加与移除基于校验之后的值写回。原先 `owners` 写成单个对象时判 owner 抛错，受守卫的指令与工具调用跟着出错；`deniedCapabilities` 写成字符串时逐个字符当规则匹配（含 `*` 的整串禁掉一切），禁用表取数出错，再加一条会把字符串拆成单个字符写回；写坏的覆盖悄悄按插件的声明，没有提示。
+- @aalis/plugin-session-server：同一会话经会话协议发起的压缩还没压完时，再发 `session/compress` 当场回 `conflict`（「压缩正在进行」），不调压缩服务；原先转给压缩服务，由它以「这个会话正在压缩，稍后再试」拒绝。
+- @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-scheduler、@aalis/plugin-subagent、@aalis/plugin-image-sender、@aalis/plugin-tool-system、@aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：取别的会话的范围按场所判，去掉了主人这一层：判定不带主人，一对一窗口与 owner 的面不再按「这一轮的人是不是它的主人」算在范围内。同一会话、同一棵会话树、同一个场所（同一个聊天窗口，或网页、终端里同一个工作区；子任务按根会话算）读与操作都在范围内；别的场所读时多方的会话按当前会话的「能读到的会话」判，一对一窗口与 owner 的面在范围外，操作一律在范围外。原先一对一窗口按对端、owner 的面按 owner 当主人，这一轮的人就是主人时在范围内（如定时任务的目标是一对一窗口、这一轮恰好是窗口另一端那个人）。
+- @aalis/plugin-webui-server：`access.txt` 的「Token 模式」一行写实际生效的模式：配置为 `fixed` 而没填 `fixedToken`、实际按 `persist` 运行时写 `persist`，原先照配置写 `fixed`，与 `GET /api/auth/token` 报的模式对不上。
+- @aalis/plugin-webui-server：带着有效 cookie 打开一键登录链接（`?token=`，书签、地址栏历史里留着的）按已登录处理：URL 里的 token 不比对、不计失败、不看锁定，302 到同一路径去掉它。原先照样比对：口令不对时回登录页并计一次失败，来源地址被锁时回 429，已登录的人被挡在外面，自己刷新几次还会把来源地址锁 10 分钟。
+- @aalis/plugin-webui-server：没登录的请求不读、不解析请求体，直接按认证回 401（GET 页面回登录页）；登录接口自带上限 16 KB 的解析，超过的回 413。原先所有请求的请求体（至多 10 MB）先整段读进内存、同步解析，之后才判登录：没登录的人发大请求体就能让进程停在解析上，请求体不是 JSON 的回 400 而不是 401。
+- @aalis/plugin-webui-server：换新口令与改成固定排进同一条队，上一次做完、回执写好才开始下一次；排在改成固定之后的换新，轮到时已是 `fixed` 模式，回 409。原先改成固定不排队：`persist` 模式下换新正在写 token 文件时改成固定，换新接着跑会把认证改回随机口令，按已是 `fixed` 的模式写 `access.txt` 与回执，重载做完之前改成固定的那个页面的 cookie 不被认。
+- @aalis/plugin-storage-local、@aalis/plugin-reach：macOS 上本机文件视图的读写、列目录、移动、删除与建目录，以及读项目指令文件，判过之后的系统调用不跟随路径上任何一级的符号链接：判过之后有一级被换成链接时报错，不读写链接指到的地方。原先照路径再解析一次，判与用之间换成的链接会被跟过去；15.1 及以前的 macOS 内核没有这个能力，在那里仍是这样。
+- @aalis/plugin-reach：沙箱里 npm 用户配置的副本，认证键照 npm 读配置的规则认，带引号、带转义、带行内注释写的同样去掉，原先这几种写法照留。副本的独占创建与改名都不跟随路径上的符号链接，本会话临时区或它的上级被换成链接时报错、不往别处写；原先只在写之前看一次临时区本身是不是目录。
+- @aalis/api-reach、@aalis/plugin-sandbox-os：整个换掉一个路径的判定与沙箱规则同样算锚在目录上的正则（`{ under, rest }`）：装着它的那个目录与上级、正则开头整段的几级（如源码形态的 `packages`、`packages/<包>`，同一部署下其他实例数据目录所在的部署目录与上级，不叫 `.git` 的 git 目录的上级）整个换掉要问，沙箱里这几级不能改名、删除、新建，里面照写。原先只算以具体路径为根的规则。`SandboxPolicy.writeDeny` 连同这几级一起给出，沙箱翻译器只照策略翻。
+- @aalis/api-reach、@aalis/plugin-reach、@aalis/plugin-sandbox-os：macOS 上命令在沙箱里跑的档位读写不了终端设备（别的终端 `/dev/ttys*`、旧式伪终端的从端 `/dev/tty[p-w]*` 与主端 `/dev/pty[p-w]*`、`/dev/ptmx`、控制终端 `/dev/tty`、控制台 `/dev/console`）：沙箱里拒（`SandboxPolicy` 新加的 `alwaysDeny`，排在读写各段之后，什么都放不回），判定直接拒（`ReachDecision` 新加的规则 `terminal-device`），不可申请。原先隔离档经放读的 `/dev`、只读与工作区档经整机可读，沙箱里的命令读得走别的终端里敲的字（含关了回显输入的口令）。`/dev/null`、`/dev/urandom` 等命令要用的设备照常。
+- @aalis/plugin-reach、@aalis/api-reach：两项受保护路径里自己加的正则只收判定与沙箱意思相同的写法（逐种用 `sandbox-exec` 核过，列在 plugin-reach 文档与配置说明里）：`\d`、`\w` 这类反斜杠接字母或数字的、`{n}` 计数、`(?` 开头的分组、`^`、懒惰量词、单独的点号与取反的方括号（后面不接 `*`、`+`）等报配置问题，写明哪一条、哪种写法，插件不激活。原先照收，判定拦，沙箱里的规则悄悄不中，沙箱里的命令照读照写。判定的正则点号也中换行与回车，与沙箱一致，原先名字里带换行的目录下的路径判定漏掉、沙箱拦。
+- @aalis/plugin-storage-local、@aalis/plugin-reach：删除（存储地址的 `delete` 与本机文件视图的 `delete`，同一份实现）删得掉按相对路径建出、合起来超过路径长度上限的目录树：先把路径过长的目录逐个挪到要删的目录下面再递归删。删会话与每天的清扫改经存储的 `tmp` 根删本会话临时区；清扫看修改时间时超出上限的那一截按没改过算。原先沙箱里的命令在本会话临时区或窗口的文件夹里建出这样的树，删会话、清扫与文件工具都删不掉（报 `ENAMETOOLONG`），量命令的上限一直量不出，这个会话（窗口里的是这个窗口）之后的命令一律被拒。量不出时的回话写明用文件工具删掉它在文件夹下的第一层再执行，原先只写请 owner 处理。
+- @aalis/plugin-sandbox-os：沙箱里找不到主机名解析的系统服务 `com.apple.dnssd.service`，联网开关都一样：主机名交给代理解析，命令自己不解析。
+- @aalis/plugin-reach：命令取 owner 的登录环境时，沙箱外的 login shell 一律在用户主目录下跑，原先在场所的主目录（聊天窗口的文件夹、工作区与项目的目录）下跑：这些目录沙箱里可写，交互式 shell 的提示符与钩子会读、执行当前目录里的文件。工作区的会话在沙箱里跑的命令，另在沙箱里、场所的目录下取一次，项目里按目录选的工具链（`.nvmrc` 这类）照旧生效；批准在沙箱外执行的命令不再认它。
+- @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。
+- @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数（声明了 `touches` 的工具不看它也补）。
+- @aalis/cli：终端按完整码点移动和删除字符，识别带边界的多行粘贴及 CSI u 编码的 Shift+Enter。输入框跟随光标，制表符按每八列一个制表位显示，发送时保留原文。取回补全之前改过输入或移过光标，这次就不补。窗口小于 40 列或 14 行时提示放大并暂停输入。聊天页把正文、昵称、附件名里的控制字符写成可见文字，按昵称后剩下的列数折行，支持 PgUp 和 PgDn 翻页。纯附件回复也计入未读。显示名过长时，终端截短署名和标题栏里的名字，保留回复正文和连接状态。工具行优先显示状态或退出码，放不下时截短命令摘要。
+- @aalis/cli：客户端只采用最后一次请求的语言，并按新语言重画已显示的本地提示。排队的 `/new` 生效时清空聊天区。客户端等 `initialize` 成功后才发业务请求，重连握手期间提交的首句也等握手成功才建会话。客户端等当前会话的快照到达才发送消息。握手被拒退出后不再接管终端。客户端接管终端时开始监听标准输入结束。此后，标准输入结束或按 `Ctrl+C` 时，客户端断开连接、恢复终端并以退出码 0 结束，粘贴中断时也能退出。重连查找实例期间退出后，客户端不再发起连接。
+- @aalis/cli：审批按键只应答屏幕上显示的那张卡，窄窗口里优先保留排队张数，选项放不下时整项换行，选中的应答始终可见。帮助页列出「这一轮都批」，说明回车只在选中选项后才应答。
+- create-aalis、create-aalis-plugin：两个脚手架遇到未知选项都会写明选项名并以退出码 1 结束。两个脚手架都拒绝包名 `node_modules` 和 `favicon.ico`。项目脚手架在 npm 启动失败时也说明原因并给出重试命令。两个脚手架都拒绝缺值的参数与含前导零或超出安全整数范围的版本号。插件脚手架拒绝已存在的目标目录。项目脚手架默认不覆盖已有文件，指定 `--force` 时会覆盖写入，并把已有的 `data/` 与其中两个配置文件的权限分别收紧到 0700 和 0600。单选或多选时只输入逗号（可夹空白），项目脚手架会重问，直接回车取默认。`--lang` 只写分隔符时按参数错误退出。从第一问到收齐答案，按 `Ctrl+C` 时两个脚手架都以 130 退出，不打印错误，也不生成文件。项目脚手架逐页检索插件和语言包，按不同包名计数。full 档只收关键词含 `aalis-plugin` 的官方插件。任一页检索失败、结果损坏，或未达到总数就遇到没有新包名的一页时，脚手架使用静态目录。`OLLAMA_HOST` 只收 HTTP 和 HTTPS 地址。插件脚手架拒收加载器保留的包名和不可用的依赖版本，包名 `plugin-` 生成的页面键保留完整短名。
+- @aalis/plugin-package-manager：更新涉及包管理或管理界面所需的服务时由宿主重启接管。共用安装目录的实例互斥装卸、更新，宿主受理重启后持锁至进程退出。安装和更新显式要求 npm 保存依赖声明。市场在激活时记录已加载插件的版本，原地重载后记录换入定义的版本。市场在安装和更新后逐包核对根依赖和实装结果，安装后还复核包类型。更新前后都在的其他包解析到的依赖换版、消失或变得可用时，宿主重启接管。原地重载失败就地回滚时，市场逐包核对实装名称与版本后才确认装回。卸载未确认时，市场保留实例与配置。宿主未提供配置文档时，卸载回执说明市场未处理配置与密钥。给已在运行的插件安装只能重装运行中的那一版（写明这个版本号）：写了别的版本、不写版本、写范围或标签，以及认不出运行中是哪一版的，市场在动盘之前拒绝，回执写明换版本要在市场里更新它；原先照装，盘上换成别的版本、回执提示重启，没有更新那样的预检与回滚凭据。npm 写入失败或装卸、更新后的核对不通过时，市场还原项目清单与锁文件的原始字节和访问权限位。无法读取快照时停止操作。市场只缓存有效的安装源地址，停用时等所有 npm 子进程退出。市场在 npm 卸载完成后列出要撤掉的实例，包含尚未加载及卸载期间新增的具名实例。
+- @aalis/plugin-scheduler：调度器拒绝空名和全是空白的任务名。工具校验任务名、正文与平台的类型，`runAt` 要求 ISO 8601 绝对时间，延时保留到毫秒。多填调度方式一律报互斥。新增拒绝重名，修改校验失败时保留原任务。页面编辑时清空时区就使用进程时区，禁用的一次性任务能按原值保存。服务在新增和替换前校验 cron 时区。静态 `@every` 任务的时区无效时，调度器发出提示且不自动运行该任务。计划任务页标出没排上的任务并隐藏暂停按钮。静态任务和存档各自只认同名的第一条，静态任务优先。调度器逐条报告跳过的重名任务，日志按实际载入数计数。调度字段或静态任务的 `sessionId` 类型错误时，调度器拒绝配置并指出字段。静态任务的运行时间字符串无效时仍可手动投递，不写执行记录。静态一次性任务记账后未投递时撤回本次记录，包括投递前删除任务的情况。一次性任务正在执行时，页面和工具拒绝修改并说明原因，动态任务执行完就从页面消失。存档的间隔不是有限正数、执行时间或删除代数无效时保留原文件。恢复周期任务时显示下一次实际到点的时间，禁用任务不能直接恢复。暂停或恢复失败时，工具和计划任务页分别说明任务不存在、未启用或属于一次性任务。调度器依次处理积压的 cron 和固定间隔触发，按到点时刻限制非 owner 经工具创建的周期任务。限频拒绝时不发开始事件，一次性任务不受存档中的周期投递时间限制。调度器停用时等待在途的一次性投递完成。调度器投递前复核目标，操作等待答复期间同名重建的任务不受该操作影响。
+- @aalis/plugin-trigger-laya：评分请求中的名字长度按码点计算。自检分别记录编号中含冒号的不同消息。健康检查要求 `ok: true`。侧车重启退避期间走后备判定，前一进程的响应不计入本次熔断，启动超时后的就绪行无效。插件只从标准输出中以换行结束的完整行识别就绪标记，单行超过 64K 字符时只保留开头用于记录。退出原因包含标准错误末尾未换行的内容。侧车返回 JSON `null` 计入连续失败。插件接受托管地址显式指定的 HTTP 端口 80。
+- @aalis/api-publish、@aalis/plugin-publish-review：发布只接受静态资源表列出的扩展名。作品工具的作品名、目的地、目录和版本参数只接受字符串。发布和更新工具说明多个目的地中没有有效偏好时才需指定目的地。枚举目录时文件数或总字节数超限就停止。读取时按实读总量限制在 25 MiB，超限立即停止，不发布。工具和作品管理页在提交发布或下线前核对目的地身份。浏览器上传最多同时暂存八批，发布前再次核对目的地和路径限制。确认发布后不再按空闲时间清理，也不能取消，插件停用时清掉暂存批次和计时器。
+- @aalis/plugin-custom-tools：工具名和别名只在本会话可见的登记里查找。查看时定义已改名，插件拒绝返回并提示重新查看。修改、删除或提升前核对目录里的工具名，修改按文件中的最新定义合并。全局新建等新项目首次读取完成再检查重名。新建时先写附件再登记定义。附件路径和内容都要给字符串，同一批路径重复、文件与目录冲突、待写附件或 `removeFiles` 指向已有目录时整批不写。参数表要能序列化为 JSON。插件逐层核对 `enum` 是非空数组，`properties` 和 `items` 是对象，`required` 是字符串数组且只列出本层声明的属性。
+- @aalis/plugin-office 的工作表和幻灯片表格只接受字符串、数字、布尔值和空值。工作表拒绝空白公式、合并区域非首格的公式和最小值大于最大值的数据验证。条件格式按字面值比较字符串。文档和幻灯片插图要求显式宽高为正数，读取期间中止的调用不插图。幻灯片的母版名与字体名支持 XML 特殊字符，散点图以各系列共用的数值标签为横坐标。
+- @aalis/plugin-tool-math 要求对数底数为正且不等于 1，拒绝退化三角形、零的质因数分解和含非有限数的矩阵求值结果。线性回归与相关系数按相对首项的差值计算，减少大数累加误差。
+- @aalis/plugin-tool-browser 按选择器读取 SVG 文字。清空输入框、多行输入框和可编辑区域时，插件全选内容后按退格。@aalis/util-chromium 只统计一次嵌套 SVG 中的每个动画。
+- @aalis/plugin-office 在文档、工作簿和演示文稿中把竖直制表符和换页符写成换行，移除其余 XML 1.0 不允许的字符。段落与文本框在富文本数组为空时使用纯文本。标题只接受 1 到 6 级整数，文档插图按原图比例补齐缺少的尺寸。图表至少需要一个系列，每个系列须有名称、标签与数据值，数据值非空且与标签等长。
+- @aalis/plugin-office 限制工作表名最多 31 个字符，条件格式只收数字或字符串。批量写入时，合并区域非首格的空值跳过，有值则列出全部冲突地址，整批不写入。
+- @aalis/plugin-tool-math 的内部收益率迭代只取大于 -1 的利率。直线求交按两项乘积的量级判断平行或重合。列举零的因数和代入空表达式都会报错。
+- @aalis/plugin-tool-browser 读取 SVG 链接的 `href` 和 `xlink:href`。浏览器换代后，插件关闭迟到的页面并报告开页失败。
+- @aalis/plugin-image-sender 发送和预览附件时只接受能完整解析的 HTTP 或 HTTPS 网址。@aalis/plugin-file-reader 读取 data URL 时按媒体服务的规则识别正文，`base64` 标记不区分大小写。
+- @aalis/plugin-office：创建和保存拒绝空路径，保存期间拒绝同一文档的编辑和重复保存，写入判定返回时调用已中止或文档已释放就不写文件。Word 表格按列宽百分比排版，列表缩进只接受 0 到 4 的整数。列表和表格写入前整批校验，区域样式覆盖全部行列，单边数值验证与清除边框按参数生效。条件格式校验地址和参数个数，区间规则需要两个界值，其余规则需要一个值，包含文本的公式转义双引号。幻灯片检查页码、数量与尺寸，16:9 页面的元素按 10 × 5.625 英寸限制位置，表格按行数和字号估算高度。PDF 支持常用颜色名，多行文字编码失败时保留页面和光标。转换工具一起申请写输出目录和目标文件的许可，按输入路径取文件名，核实本次生成的 PDF 后才写入目标。
+- @aalis/plugin-image-sender、@aalis/plugin-file-reader：发送只接受一个来源，按存储引用发普通文件须查到附件记录，读取期间取消调用就不发送。本机文件发送和存储文件读取都按实际字节数限量，超限即停。读取和删除要求字符串引用，读取 data URL 时按编码长度先拦截超限文件，解码时拒绝损坏的 base64。中止后停止处理，图片预览不再识别下一张，DOCX 正文提取结束后不再启动图片解析。已存好的附件保留引用，超限时也刷新上传面板。
+- @aalis/plugin-tool-browser、@aalis/util-chromium：开页和关页完成前都占用名额，手动关闭的页面立即移出列表。同页操作依次执行，不同页面可以并行。正文、链接和截图标注当前地址，正文、标题和链接文字按码点截断。输入和截图的布尔参数拒绝字符串，支持零条链接。截图写入期间可以停止等待，删除会话后返回的截图不写入附件，存储成功才带引用。并发安装共用缓存时保留已装版本和各自的别名，等锁最多 15 秒。离线渲染直接把名额交给队首，已中止的请求不占名额，排队时取消则立即退出队列。渲染步骤结束时释放计时器，停用后不再安排空闲关停。
+- @aalis/plugin-user-relation 提取时忽略去掉首尾空白后无名的事件和实体。编号指向其他会话的事件时，插件按标题在本会话查找或新建，仍可按编号强化全局事件。多个引用键指向同一节点时，插件按实际节点排除自环、核对连边，只记一次提及。严格自证要求引文出自发起人在一条证据消息中的本人发言。插件跳过提取期间删除或重新建档的人物。
+- @aalis/plugin-user-relation 整理时取最近三条证据的引文核验，合并实体前再次核对有证据的层级关系。时间线沿事件边双向查找相邻事件，保留边的实际方向。
+- @aalis/plugin-user-profile 提取期间清空档案或删除事实后，插件跳过已删正文的重复新增。查询工具只统计和展示有效事实，没有有效事实时返回未找到。
+- @aalis/plugin-user-relation 在同句证据合并后保存消息编号并集和最新提取时间。插件跳过未知种类的实体，按未命中处理含无效数值的向量。提取先核对引用、角色、自环和人际自证，事件与实体落库后才写入有有效关系的人物。提取只补空名，平台同步负责改名。
+- @aalis/plugin-user-relation 按范围读图时排除缺少端点的边和只靠这些边可见的人物。同一事件中的多个角色只计一人、一次共现。`/relation show` 列出节点的全部直连边。图上标签按码点截断。社群概览报告实际分辨率，桥梁权重按事件和实体内的社群汇总计算。
+- @aalis/plugin-user-profile 在事实操作全部失效时跳过写回。本人发言字段存在但损坏时，插件不使用归档正文核对原话。
+- @aalis/plugin-user-relation：提取覆盖首批乱序消息，事件和实体可共用同名引用键，同类引用键重复时重试一次，仍重复则整批不写。失败窗口随下一批重试。证据只接受窗口内的消息，同句证据按相交的消息编号合并。合并保留别名和证据，并更新同批引用。实体合并与强化共用 20 个别名的上限，满额时为被合并的名称留位。新增证据触发重新核验，核验输出被截断或判定无效时不记否决。摘要在模型调用期间有更新时保留新内容与待重写标记。建图与孤儿清理依次执行，核验、整理和改名同步跳过已删除或已合并的目标，全图清空使在途快照失效。一次操作使用同一记忆提供者，并发写入保留提及计数。读图校验可选字段，跳过损坏记录并告警。有向关系和对称关系分别保存，反向描述对称关系时交换上下级，重复证据也能补全层级。边描述按码点截断。同社群查询先统计全部可见伙伴再分页。检索拒绝非字符串会话范围，事件可按别名搜索，深度 0 只看起点。按编号强化与同名复用同样增加权重，连续衰减保留权重下限，自定义关系词只查表内条目。纠错工具禁止删除证据达到五条的边。清理孤儿时批量核对否决缓存，配额淘汰每批只读一次全图，按实际删除数统计级联删边和两轮孤儿清理。
+- @aalis/plugin-user-profile、@aalis/plugin-user-relation：模型运行时待提取消息也只保留两批，删除会话时清理进度并丢弃迟到的模型结果。画像按用户依次写入，插件停用后排队的提取不再调用模型。提取结果中的增、改、删操作集合必须是数组，格式不符时整批消息留到下一次提取。全局清空后旁观计数不会恢复档案。关系分按实际经过的时间衰减，结算保留舍入差额。事实条数上限要求整数，长度按码点计算并包含省略号，时间线索最多保留 40 个码点。重复的事实编号按顺序区分，界面可逐条删除。查询工具区分读取失败与查无档案。积压和淘汰日志只记条数。
+- @aalis/plugin-tool-math：数值输入和计算结果须有限，百分比和复根在格式化前检查溢出。最大值与最小值相等的列按常量处理。缺项、逆序区间、无效三角形、圆锥斜高与半径或高度不符、除零和无定义的相关系数返回错误。浮点分析按位读取，进制转换要求完整的安全整数，位运算限 32 位。求值保留科学记数法的指数，安全整数取模保留精确余数。数值求导优先采用采样值与中点有差别且估计误差达标的步长，更细的步长收敛到明显不同的值时以细的为准，仅采样值全等的步长达标时返回零。两类步长都达不到百万分之一的精度时，工具报未收敛。二分法要求区间内函数连续，保留端点根，持续对分区间求根，无法再细分时返回近似根。二次方程用两根之积求绝对值较小的根，判别式或根溢出时返回错误。三次方程先修正绝对值最大的实根，再降次求其余两根。高斯消元按矩阵规模和各列量级判定主元，矩阵乘积限十万项。众数、向量范数和夹角支持大数组，二维三角形和多边形面积以首个顶点为原点计算。符号工具支持二项和的立方展开。
+- @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
+- @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。
+- @aalis/api-webui（破坏性）：安装请求指定版本时必须同时给出渠道。卸载请求只声明包名和可选的 `removeConfig`。依赖预检支持按版本查询。整批更新回执的 `restarting` 表明是否重启。
+- @aalis/plugin-webui-client：市场合并系统组件后按包名去重，每页十项。搜索保留服务端匹配的类型关键词结果，刷新后页码超出范围时回到最后一页。随依赖管理的包不能从详情独立安装。安装、卸载回执无法确认结果时显示错误。非 registry 来源的已安装包在详情里不能更新。选择版本更新时，预检失败会逐条列出冲突。
+- @aalis/plugin-webui-client：按住回车补全指令不会发送或继续补全子命令，指令菜单只采用最新查询结果，重连时重新确认指令前缀。输入法组字期间回车和 Esc 不操作选择器、设置、审批理由或抽屉。切换审批时清空拒绝理由。新会话首条消息使用刚编辑的设置，迟到的回执不会带走当前页面或关闭新开的对话框。首发成功或会话已删除时，新会话页不再复用它。首发期间新增的文字和附件随自动打开的会话保留。切回会话时能看到发送失败的原因，回滚带回的提问也归发起回滚的会话。
+- @aalis/plugin-webui-client：恢复默认时只提交重置，切换设置层后各层的回执独立生效，插件配置、固定口令与页面动作表单保存期间禁止编辑。每次管理连接建立后重取语言。切换日志筛选后丢弃不匹配的推送和翻页结果，等待历史时也按序号去重并只保留最近两千条，关闭任务日志时取消排队的读取。
+- @aalis/plugin-webui-client：快速搜索只打开当前查询的会话。重连重取失败时，会话和后台任务仍保留期间收到的增量。重新订阅时按快照更新已读状态和撤回消息查找，已删除会话清除运行状态。手机没有适用标签时隐藏会话面板入口，工作台只停止已知编号的回合。文件回滚后刷新展开的差异，文本预览按实际字节限制在 512 KB 内，原始 JSON 的缩进保留数字原文。
+- @aalis/plugin-webui-client：会话设置改到全局或场所后，各种控件等目标行到达后才允许修改，从该层的生效值或实际值开始。多选连续勾选时保留刚保存的项。存完、恢复继承或恢复默认之后，重取回来之前再点开这一项，从写完的值开始，原先仍是写之前的，接着勾会把恢复掉的选择又写回去。快捷设置随插件列表刷新选项，按最新请求显示配置。快捷设置、插件配置和页面动作都能提交空字符串选项。并发导入的不同主题各自保留。客户端按发起顺序处理布局读取和写入，只采用最后一次请求的回执，写入失败时重取。
+- @aalis/plugin-webui-client 收到本次订阅的快照后，仅在页面处于前台且聊天栏正文可见时才逐次标记新回复已读。限频期间有活动时，客户端在限频结束时续报在场。审批结算后收起审批卡。完成的后台调用不遮掉同批的查找记录，附件更换时不再显示上一份正文。
+- @aalis/plugin-webui-client：市场与布局收到格式错误的记录时显示取数错误并提供重试。页面时间超出日期范围时按文字显示，地址编码不完整时按无法识别处理。
+- @aalis/plugin-agent：同一批重号的工具调用分别归档，只有空串按无参处理。保护本轮输入和最后一组调用后，回复上限取窗口余量与模型上限的较小值，按估算放不下时提示原因并停止请求。终态开始提交后，停止操作返回 `false`。
+- @aalis/plugin-agent：连续清理全部结束后才接收等待中的输入，在途请求不能恢复清掉的记忆。大段历史按序读入，开轮前已经记下的插话只计一次。用户正文的时间标注与历史重发一致，知识块排在附件说明和焦点指引之前。回复的输入量与缓存命中量只取定稿调用。
+- @aalis/api-agent、@aalis/plugin-skills：提示贡献可用 `rebuildEachCall: true` 在每次组装时重建。技能清单与正文跟随激活、卸下和来源撤回，注销最后一个使用者的会话时释放登记。文件工具只认会话已启用的技能和清单里的附属文件。
+- @aalis/api-skills、@aalis/plugin-skills、@aalis/plugin-custom-skills：名称与描述必须含非空白文字，登记时保留别名的唯一含义。写入前校验合并后的技能、附属文件内容与路径冲突，删除单个文件时拒绝目录。写入后的下一回合更新资源清单。
+- @aalis/plugin-subagent：等待只取最近一轮的结果，保留其他回合的通知。长等待按截止时刻分段计时。后代忙时保留祖先，销毁后代不退还预算，耗尽预算的送达不能开轮。工具拒绝类型不符的派发参数，编排锚会话不接收传话。
+- @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
+- @aalis/schema-message（破坏性）：`MessageAttachment` 不声明 `sourceId`、`byteSize`、`durationSec`，不导出 `WellKnownNoticeType`。
+- @aalis/api-llm、@aalis/util-openai-compat：兼容端点的工具进度与最终调用按首次出现顺序对齐，多个调用间无法归属的增量和非数组的 `choices` 会报错。图片地址去掉首尾空白，用量采用服务商报告的有效总数。
+- @aalis/plugin-llm-anthropic：一条流只允许一次 `message_start`。思考、签名与正文增量须与打开的块匹配，思考块的签名和密文须为字符串。工具开始块的非空参数计入首次进度，后续非空参数增量会使调用失败。结束原因缺失或为 `null` 时沿用已报告的值，其他非字符串值会使应答失败。整段和流式调用收到最终用量后断流仍报错，插件按最后一次尝试收到的用量记一次账。
+- @aalis/plugin-llm-ollama：原生应答的 `done` 须为布尔值，终帧缺少结束原因或给出 `null` 时沿用此前报告的值。插件保留工具调用编号，拒绝空白或重复编号，只为缺少编号的调用分配编号。消费方收到终帧内容后提前停止，插件仍按该帧用量记账。带音频的请求保留兼容端点报告的缓存命中与思考用量。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：整段与流式应答的结束原因只接受字符串、`null` 或缺省。兼容应答的 `choices` 非空时，首个候选须为对象。
+- @aalis/plugin-memory-files：全部清空按调用顺序等候已排入的消息读写，后续读写等清空结束。插件只删除文件名可还原会话 id 的活跃与归档文件。
+- @aalis/plugin-memory-vector：收录和扩窗按整毫秒翻页，同一位置的向量一起更新。
+- @aalis/plugin-memory-vector：默认召回零条时，`memory_recall` 也检查调用是否中止。
+- @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询一次读完范围内至多 `rangeQueryLimit` 条、不筛，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取消息时忽略存储字段以外的内容，非有限的更新时间按 0 处理。
+- @aalis/schema-message、@aalis/plugin-memory-summary：回合截断点只取安全整数，摘要持续保存截断点较晚的回合记录。每次压缩至少归档一个单位。续问压缩按时间戳和正文核对上文，补写的正文也交给摘要模型。清理作废在途压缩，等快照和写入结束后再删摘要。清理期间拒绝范围内的新压缩，作废任务不再发起模型请求。摘要贡献等本会话归档或回滚结束后再读摘要。
+- @aalis/plugin-memory-vector：主动和被动召回都排除非有限分数，`search.topK` 为负时按 0 处理。
+- @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI、DeepSeek、Ollama 与 Anthropic 的流式应答缺少结束标记时调用失败。整份请求仍有图片时，`requireImages` 允许发送。模型用量缺输入或输出时不记账，缓存与思考用量分别受输入与输出限制。
+- @aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI 与 DeepSeek 按完整事件读取流，损坏的数据和冲突的工具调用标识会报错，迟到的标识按位次配对。DeepSeek 跨帧过滤工具标记。Ollama 保留终帧正文与思考，音频请求传递工具及结果，信息日志只记正文长度。模型发现拒绝空名称，Ollama 并发刷新按完整列表登记。Anthropic 在结束事件停止，保留工具开始块内给出的参数，回退后只汇总最终思考。
+- @aalis/api-memory、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`readSince` 保留不足指定条数的前文。`copyMemory` 返回前复核各会话的源条数与末条记录。`archiveSpan` 接受同步核对函数，四个后端都在归档前核对选中记录，正文替换均原样写入美元符号。
+- @aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-history：内存记忆按时间定位分页起点，读取消息交回副本。文件记忆区分空键与落单代理项，坏行阻止追加，清空与停用等待先发起的写入。SQLite 跨会话查询先过滤再限量，历史工具按整数条数选取。
+- @aalis/plugin-memory-summary：摘要按工具组匹配调用结果，识别全角井号，根据已有摘要预留输入空间。历史错位、流中断或过滤时保留原文。
+- @aalis/plugin-memory-vector：扩窗读取后续页，召回截断保留完整字符，`minScore: 0` 接受负分，调用中止时不交回成功结果。
+- @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：模型插件拒绝重复标识、错位或畸形的工具调用和损坏的消息，空图片不计入必需图片，空增量不延长停顿时限。用量合计溢出时不记账。Anthropic 在消费中断时保留已报告的用量，错误正文读取超时仍按已收到的状态码处理。Ollama 的音频请求保留图片类型与正文空白。
+- @aalis/api-memory、@aalis/plugin-memory-files、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-sqlite：文件与 SQLite 后端校验消息字段，查询上限向下取整且至少为 1。文件后端拒绝非法 UTF-8，停用等待清空完成，顺序追加按需扩容。查询可排除空字符串类型，空串替换保留完整字符。
+- @aalis/plugin-memory-summary：归档前核对工具名与参数。损坏的摘要阻止续写，切换后端后跳过压缩分隔事件。
+- @aalis/plugin-memory-vector：扩窗按相邻条数取消息，拒绝不能推进分页的时间戳。
+- @aalis/plugin-adapter-onebot：已知账号断线后适配器仍认领会话，同账号优先选在线且已确认的连接，其次选在线的。每次连上之后（含第一次，配置里写明账号的也一样），实现端报出账号之前，发消息与按账号做的动作（含分块上传、传文件、处理申请）都不经这条连接，报连接不可用、写明原因，正在输入不显示，补存档也等报出之后才开始。实时收到的消息不占每个房间的 100 条限额。适配器按窗口核对历史、过滤无效时间、隔离异常房间，并在补记与实时入站之间去重。在 v11 连接上，正文为空的消息、通知、申请上报的账号与工具查到的登录信息同样按换号认，`self_id` 为 0 或认不出的按没报账号算；收件之后换了号的，交之前的查询不再经这条连接，引用只留消息号。补存档只收这个账号在这个窗口里的记录，发送时间晚于此刻的照补、按此刻算，落盘期间实时到达的消息让出名额往前补；没补完的会话之后实时收到的消息不算停止点，取历史回未登录之后明确在线的心跳重新补。同一窗口同一消息号的实时帧只交一次。
+- @aalis/plugin-adapter-onebot：保留纯文字的缩进与换行，过滤空白正文和单独的表情标记。适配器保留长消息号，按群区分名片，识别只有 `file_id` 的文件和撤回通知的消息号。网址附件发送上限为 10 MiB，超限内联图不落盘。送达记录使用实际上传名，部分送达时回报已发送条数。缺消息类型的消息丢弃并记 warn，不当私聊。回执的状态与返回码对不上、缺返回码时按失败报，原因写明回执认不出。送达快照只写实际发出的各条正文。只有文件名的图片段保留附件。引用查询交回别的窗口的消息时只留消息号，频道引用里按频道成员号认自己。调大缓存上限后，超过 10 MiB 的存储文件发送前仍不整份读进内存。换号回来之后重新核实本地记着的禁言。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot：多个实例合并登记转发的收件会话，分别保存各会话的附件引用、描述与摘要。适配器按收件会话转写语音，再次收到转发时重新存放已清掉的附件。展开中止时，已完成的转发照常交出，未完成的只留占位，迟到的摘要不进缓存。全局清理后，适配器丢弃清理前仍在读取的原文。读取不延长原文的 7 天保存期。工具按顶层节点数截取原文。任一节点同时写了 `content` 和 `messages`，即使文字为空，工具也报错，整条不发。工具区分加群申请和入群邀请，核对列表格式与撤回账号。加群申请缺申请人、禁言名单的到期时刻不是有限数字时，工具报返回格式认不出。禁言或解禁后查不到有效的到期时刻时，工具只确认指令已发送，写明无法验证是否生效。调用中止或换号后，适配器停止后续审批。适配器按申请标识处理回执，本地申请记录保留 24 小时。经工具发出的合并转发记进可撤回的记录。平铺的待处理列表里没写入群者的条目不按加群申请处理，报返回格式认不出。
+- @aalis/plugin-message-archive：写入前复查会话，补记避开待定稿的时间戳。存档在到达时写下消息的记忆提供者中定稿、原位另记和补描述。提供者的登记撤回之后（重载过，或换了一家）才定稿的，到此刻选中的那一家按时间戳找，正文一样的在它上面定稿，没有的照已被删掉处理，同一时刻记着别的一条的报错、不动它。清除历史后不发迟到的归档通知，停用后不采纳迟到的出站描述。
+- @aalis/plugin-media：按当前模型实例识别，整条识别时限覆盖前文、图片读取与等待内联图落盘。超时后尚未轮到的图片不启动落盘或识别，已有引用照常保留。识图只接受按实际字节认出的图片。转写中止后抛中止原因，停用后返回的识别结果不计成功。附件按种类与来源写回，同种同源的按出现次序匹配。只看视频帧却没有识图模型时跳过视频，继续处理后续附件。`describeVideo` 的 `videoUrl` 可传 `file://` 地址。识别失败时服务记 warn 并返回空串。描述缓存区分视频意图与网址片段，启动灌回满额快照时优先保留新描述。清理会话描述后，在途识别不能写回所清类型的会话地址键。图片描述中的美元符号按原文保存。
+- @aalis/plugin-adapter-onebot、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：QQ 连上之后补存档补回的消息照实时收到的样子处理附件：图、语音、视频与文件落盘成会话附件，正文里写成带引用的占位、附件指向存储地址，地址已过期取不到的写占位、附件留原地址；原先补回的一律只写占位、不下载。存档的 `backfillIncoming` 改成带附件的写进之后在后台交给 media 识别，补记的各条不论在哪个会话一条识别落定了才开始下一条，落定之后那一条补上描述、发 `memory:messages-rewritten`；原先补记的不识别。一个房间只补最近 100 条，还有更早的没补上时在补进的最早一条之前记一条通知，她读历史时与 WebUI 上都看得到；原先更早的不补也不提。`backfillIncoming` 为此加第三个参数 `notice`，记法同 `archiveNotice`；写进了的在交来的消息上写 `recordedAt`，中途写失败时据此认得出哪些写进了。
+- @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
+- @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
 - @aalis/api-tools（破坏性）、@aalis/plugin-tools、@aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-agent：在前台跑的可转后台工具调用可以手动转到后台，结果与等满让出时限转后台相同。`BackgroundTaskService` 加必须实现的 `moveToBackground(sessionId, callId?)`，回收下的个数，等审批的批准后才转；`getAll()` 的条目对可转后台的登记带 `background: true`。会话协议加 `background/move`（`{ sessionId, itemId }`，转不成回 `not-found`），可转后台的工具卡在前台跑着时带 `canBackground`，协议版本不变；WebUI 在这样的卡上出「转到后台」。新指令 `/bg` 把这一轮在前台跑的可转后台调用全部转到后台，门槛同 `/stop`。
 - @aalis/plugin-memory-summary、@aalis/api-agent（破坏性）、@aalis/plugin-agent、@aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-openai-account、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：摘要插件加按会话字段「用会话的模型压缩」（`compressWithSessionModel`，缺省关，只有 owner 能改）。开着时压缩接着这个会话最近一次发给模型的请求问一句，用会话的模型，请求的开头与之前那次相同、能命中服务商的缓存；在上文里的对话列成目录挑原文，上文里没有的更早的对话照文字稿附上；请求之后又有要压的对话、或装不下时，这一次照原来的做法压、模型用会话的模型。关着时照旧用 llm 服务给本插件挑的模型。`AgentService` 加必须实现的 `followUp`：用最近一次请求（模型、消息、工具定义原样）接上那次的回复与调用方写的一条用户消息，这一次不许调工具，用不上时按下一轮的组法现组；`ChatModelRequest` 加 `toolChoice: 'none'`（带着工具定义、这一次不许调用），OpenAI、DeepSeek、OpenAI 账号与 Anthropic 照写，Ollama 没有这个选项、不写；`MessageArchiveService.saveMessage` 交回记下的那一条（带存档记下的时间戳），原先不交回。
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：平台适配器连上之后补存档补回的提问，时间线条目带 `backfilled`，WebUI 在房间里时间旁边写「后补」。

@@ -401,6 +401,37 @@ export function placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOve
 }
 
 /**
+ * 将时间戳格式化为可读的时间标签：同年 `M/D HH:mm`，跨年 `YYYY/M/D HH:mm`。
+ *
+ * 刻意不用「今天」相对表述：历史消息的标签是构建期逐条现贴的，相对表述会在
+ * 每个零点让全部当日消息的字节翻转一次，等于每个会话每天必有一次前缀缓存
+ * 全量 miss。当前时刻由易变块注入，模型据此自行判断远近，不需要标签替它算。
+ */
+export function formatTimeLabel(ts: number, now: number): string {
+  const d = new Date(ts);
+  const today = new Date(now);
+  const hours = String(d.getHours()).padStart(2, '0');
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  const hhmm = `${hours}:${mins}`;
+
+  if (d.getFullYear() !== today.getFullYear()) {
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+  }
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+}
+
+/**
+ * 交给模型的历史与摘要输入共用的正文。用户消息有时间戳和正文时加上 {@link formatTimeLabel} 的时间标注，
+ * 补回的消息在括号里注明「漏收」，让模型区分漏收与已读未回。开头已有相同标注或不需标注时原样返回。
+ */
+export function modelContent(m: Message, now: number): Message['content'] {
+  if (m.role !== 'user' || !m.timestamp || !m.content) return m.content;
+  const missed = m.metadata?.[WellKnownMetadataKeys.Backfilled] === true ? ' 漏收' : '';
+  const label = `(${formatTimeLabel(m.timestamp, now)}${missed})`;
+  return m.content.startsWith(label) ? m.content : `${label} ${m.content}`;
+}
+
+/**
  * 会话历史里这一条在截断点 cut 之后、可能还没交给她：一到就记下、还没补成最终样子的（元数据带 Arrived）、时间戳不早于 cut。网关按
  * 到的先后交给 agent：一轮的第一条输入交出时，位置在它之前的都已判完（被挡下，或已交给 agent、进了更早的一轮）；之后还带 Arrived 的
  * 可能还在判定、排着或插进这一轮。补成了最终样子的已判完（交给过她，或定了不交、只当上下文），不在此列。读历史当一轮上文、压缩、
@@ -815,7 +846,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `VisibleContent`：assistant 消息的可见正文（字符串）。回复经结构化输出（persona 的 outputFormat）
  *   时，`content` 存整串 JSON 信封（存档原文），用户实际看到的是其中的回复字段。
  *   agent 落库时把解码后的正文写进这个键，只在它与 `content` 不同时写入；缺省即 `content` 本身就是
- *   可见正文。检索、摘要等按语义消费历史的一方应优先读它，读不到再退回 `content`。
+ *   可见正文。检索和摘要插件接着问时列出的目录优先读它，读不到再退回 `content`。
  * - `SpokenContent`：提问里发言人自己写的话（字符串，可以是空串），即入站消息的 `content`。存档的 `content` 是给模型看的
  *   归档文本（{@link buildIncomingContent}：发送者前缀、转发的展开、引用与附件描述），存档只在两者不同时写这个键；缺省即
  *   `content`。合并转发的展开不在里面，只有它的占位。会话服务据此给出提问条目的正文，用户档案据此核对原话。
@@ -847,7 +878,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `Arrived`：群里一到就记下、还没判完的入站（true），存档在一到就记下时写；补成最终的样子、在它到的位置另记时不写（交给存档的
  *   archiveIncoming 时已判完：交给了她，或定了不交）。它在历史里的位置是到的时候，不是进一轮的时候；在截断点之后带着它的可能还在
  *   判定、排着或要插进一轮（{@link afterCut}）。
- * - `Backfilled`：事后补记进历史的入站（true），存档的 backfillIncoming 写：平台适配器连上之后从平台取回的、断开期间漏掉的
+ * - `Backfilled`：事后补记进历史的入站（true），存档的 backfillIncoming 写：平台适配器从平台取回的、断开期间或收到了却没能记下的
  *   消息，没交给过她，也没经触发判定。
  * - `TriggerType`：入站消息的触发类型（字符串，即 {@link IncomingMessage}.triggerType），存档写。记的是触发判定放行这条时的
  *   结论，供事后审计区分真人消息与系统注入、看出它被放行的理由；放行之后仍可能被流控吞掉。进了一轮的带 `TurnId`（群里一到就

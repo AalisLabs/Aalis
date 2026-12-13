@@ -18,7 +18,16 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { budgetOf, endTurn, fakeSummaryLLM, setupSummary, systemOf, usageEvent } from '../fixtures/memory-summary.js';
+import {
+  BASE_TIMESTAMP,
+  budgetOf,
+  endTurn,
+  fakeSummaryLLM,
+  setupSummary,
+  systemOf,
+  usageEvent,
+  userLine,
+} from '../fixtures/memory-summary.js';
 
 // ════════════════════════════════════════════════════════════
 // 摘要预算：这个会话最近一次用量的压缩线 × summaryBudgetRatio（默认 0.1），不超过这次要压的内容（上一份摘要加新压的对话，按
@@ -48,8 +57,8 @@ async function seed(memory: MemoryService, sessionId: string, count: number, pad
   for (let i = 0; i < count; i++) {
     const role = i % 2 === 0 ? 'user' : 'assistant';
     const content = `第 ${i} 条消息${'。'.repeat(pad)}`;
-    await memory.saveMessage(sessionId, { role, content });
-    lines.push(`${role === 'user' ? '用户' : '助手'}: ${content}`);
+    await memory.saveMessage(sessionId, { role, content, timestamp: BASE_TIMESTAMP + i });
+    lines.push(role === 'user' ? userLine(content) : `助手: ${content}`);
   }
   return lines;
 }

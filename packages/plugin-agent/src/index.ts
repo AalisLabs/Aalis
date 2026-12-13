@@ -75,9 +75,11 @@ import {
   buildIncomingContent,
   CONTROL_KINDS,
   DIRECTIVE_KINDS,
+  formatTimeLabel,
   getMessageName,
   getSenderLabel,
   groupToolCalls,
+  modelContent,
   onePerson,
   placeOf,
   recordedStamps,
@@ -92,7 +94,6 @@ import {
   estimateHistoryTokens,
   estimateTokens,
   estimateToolTokens,
-  formatTimeLabel,
   formatToolArgsForLog,
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
@@ -1700,7 +1701,7 @@ class DefaultAgent implements AgentService {
           [WellKnownMetadataKeys.ModelInfo]: turnModelInfo,
           [WellKnownMetadataKeys.TurnRecord]: recordOf('replied'),
         };
-        // 落库的是信封（如 outputFormat 的整串 JSON）时，另带解码后的可见正文，供检索、摘要等按语义读历史的一方用
+        // 落库的是信封（如 outputFormat 的整串 JSON）时，另带解码后的可见正文，供检索和摘要目录用
         if (visibleContent !== archiveContent) {
           finalAssistantMetadata[WellKnownMetadataKeys.VisibleContent] = visibleContent;
         }
@@ -2447,15 +2448,8 @@ class DefaultAgent implements AgentService {
       // 这一轮的输入按时间戳认（存档写下的各条时间戳各不相同；补过附件描述的正文与读到的未必相同）
       if (turn && ((m.timestamp !== undefined && turn.skip.has(m.timestamp)) || afterCut(m, turn.cut))) continue;
       if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
-      // 为用户消息注入时间标注，帮助 LLM 理解时间先后
-      if (m.role === 'user' && m.timestamp && m.content) {
-        const timeLabel = formatTimeLabel(m.timestamp, now);
-        if (timeLabel && !m.content.startsWith(`(${timeLabel})`)) {
-          messages.push({ ...m, content: `(${timeLabel}) ${m.content}` });
-          continue;
-        }
-      }
-      messages.push(m);
+      const content = modelContent(m, now);
+      messages.push(content === m.content ? m : { ...m, content });
     }
     const read = new Set(stored.messages.flatMap(m => (m.timestamp === undefined ? [] : [m.timestamp])));
     return { messages, count: stored.count, dropped, read };

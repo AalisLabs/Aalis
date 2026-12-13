@@ -9,6 +9,7 @@ import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import {
+  BASE_TIMESTAMP,
   budgetOf,
   conversationOf,
   endTurn,
@@ -16,6 +17,7 @@ import {
   setupSummary,
   systemOf,
   usageEvent,
+  userLine,
 } from '../fixtures/memory-summary.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -71,7 +73,7 @@ const calling = (...ids: string[]): Message => ({ role: 'assistant', content: ''
 const result = (id: string, content = `结果 ${id}`): Message => ({ role: 'tool', toolCallId: id, content });
 
 async function seed(memory: MemoryService, messages: Message[]): Promise<void> {
-  for (const m of messages) await memory.saveMessage('s', m);
+  for (const m of messages) await memory.saveMessage('s', { timestamp: BASE_TIMESTAMP, ...m });
 }
 
 /** 原样留下要占的 token */
@@ -138,16 +140,16 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect(llm.requests).toHaveLength(1);
     expect(conversationOf(llm.requests[0])).toBe(
       [
-        labeled(1, '用户: 第一问', messages[0]),
+        labeled(1, userLine('第一问'), messages[0]),
         labeled(2, '助手: 调用 probe_a({})', messages[1], messages[2]),
         '工具结果(probe_a): 结果 a',
         '助手: 调用 probe_b({})、probe_c({})',
         '工具结果(probe_b): 结果 b',
-        labeled(3, '用户: 第二问', messages[5]),
+        labeled(3, userLine('第二问'), messages[5]),
         labeled(4, '助手: 调用 probe_e({})', messages[6], messages[7]),
         '工具结果(probe_e): 结果 e',
         '工具结果: 结果 x',
-        labeled(5, '用户: 第三问', messages[9]),
+        labeled(5, userLine('第三问'), messages[9]),
         '工具结果: 结果 y',
         '助手: 调用 probe_d({})',
         `工具结果(probe_d): ${'长'.repeat(200)}…`,
@@ -166,10 +168,10 @@ describe('plugin-memory-summary: 单位与编号', () => {
 
     expect(conversationOf(llm.requests[0])).toBe(
       [
-        labeled(1, '用户: 第一问', messages[0]),
+        labeled(1, userLine('第一问'), messages[0]),
         labeled(2, '助手: 调用 probe_a({})', messages[1], messages[3]),
         '工具结果(probe_a): 结果 a',
-        labeled(3, '用户: <夹进来>', messages[2]),
+        labeled(3, userLine('<夹进来>'), messages[2]),
         labeled(4, '助手: 回答', messages[4]),
         `助手: ${TAIL}`,
       ].join('\n'),
@@ -191,13 +193,13 @@ describe('plugin-memory-summary: 单位与编号', () => {
 
     expect(llm.requests).toHaveLength(1);
     const conversation = conversationOf(llm.requests[0]);
-    expect(conversation.startsWith('用户: 长消息甲')).toBe(true);
+    expect(conversation.startsWith(userLine('长消息甲'))).toBe(true);
     expect(conversation).not.toContain('完');
     expect(conversation).not.toContain('后一问');
     expect(await shapes(memory)).toEqual(['user:后一问', MARKER]);
 
     await compression.compress('s', { reason: 'manual' });
-    expect(conversationOf(llm.requests[1])).toContain('用户: 后一问');
+    expect(conversationOf(llm.requests[1])).toContain(userLine('后一问'));
     expect(await shapes(memory)).toEqual([MARKER]);
   });
 
@@ -471,7 +473,7 @@ describe('plugin-memory-summary: 保留的合计', () => {
     await compression.compress('s', { reason: 'manual' });
 
     const [request] = llm.requests;
-    const input = five.reduce((sum, m) => sum + estimateTextTokens(`用户: ${m.content}`), 0);
+    const input = five.reduce((sum, m) => sum + estimateTextTokens(userLine(m.content)), 0);
     const cap = Math.min(Math.floor(0.5 * input), budgetOf(request) - estimateTextTokens(summary));
     const left = kept.map(i => five[i - 1]);
     // 恰好去到不超为止：再多留前一条就超
@@ -489,7 +491,7 @@ describe('plugin-memory-summary: 保留的合计', () => {
       {},
       { summaryBudgetRatio: 0.1 },
     );
-    // 约 1000 token：算上它时保留上限约 108，十条全编得上号、全留得下
+    // 约 1000 token：算上它时十条全编得上号、全留得下
     await memory.saveMetadata('summary', 's', { summary: `【目标】${'旧'.repeat(663)}` });
     await seed(memory, ten);
     const lines = { compressAt: 0.8, historyLimit: 10 };
@@ -506,7 +508,7 @@ describe('plugin-memory-summary: 保留的合计', () => {
     await compression.compress('s', { reason: 'manual' });
 
     expect(compressionDue(await usage(), lines)).toBe(false);
-    const added = ten.reduce((sum, m) => sum + estimateTextTokens(`用户: ${m.content}`), 0);
+    const added = ten.reduce((sum, m) => sum + estimateTextTokens(userLine(m.content)), 0);
     expect(systemOf(llm.requests[0])).toContain(`其中保留的原文合计不超过 ${Math.floor(0.1 * added)} tokens`);
   });
 });
@@ -527,8 +529,8 @@ describe('plugin-memory-summary: 下一次压缩', () => {
       [
         labeled(1, '助手: 调用 probe_a({})', first[1], first[2]),
         '工具结果(probe_a): 结果 a',
-        labeled(2, '用户: 问二', first[3]),
-        labeled(3, '用户: 问三', user('问三')),
+        labeled(2, userLine('问二'), first[3]),
+        labeled(3, userLine('问三'), user('问三')),
         `助手: ${TAIL}`,
       ].join('\n'),
     );
@@ -537,13 +539,13 @@ describe('plugin-memory-summary: 下一次压缩', () => {
 });
 
 describe('plugin-memory-summary: 挑原文的提示词', () => {
-  it('点名四类典型，写明合计预算与保留上限（保留上限 = min(预算, 比例 × 这次新压的对话)）、不必因为是最近几条就保留、摘要仍要覆盖全部对话、编号行在第一行', async () => {
+  it('点名四类典型，写明合计预算与保留上限（保留上限 = min(预算, 比例 × 这次新压的对话)）、不必因为是最近几条就保留、摘要仍要覆盖全部对话', async () => {
     const { memory, compression, llm } = await setup(
       () => '【保留原文】无\n【目标】S',
       {},
       { summaryBudgetRatio: 0.1 },
     );
-    const lines = ['用户: 第一问', '助手: 第一答'];
+    const lines = [userLine('第一问'), '助手: 第一答'];
     await seed(memory, [user('第一问'), assistant('第一答')]);
 
     await compression.compress('s', { reason: 'manual' });
@@ -556,7 +558,6 @@ describe('plugin-memory-summary: 挑原文的提示词', () => {
     expect(system).toContain(`其中保留的原文合计不超过 ${keepCap} tokens`);
     expect(system).toContain('不必因为是最近几条就保留');
     expect(system).toContain('摘要仍要覆盖全部对话');
-    expect(system).toContain('第一行写【保留原文】');
   });
 
   it('summaryBudgetRatio 为 0：保留上限为 0，没有单位编得上号', async () => {
@@ -566,7 +567,7 @@ describe('plugin-memory-summary: 挑原文的提示词', () => {
     await compression.compress('s', { reason: 'manual' });
 
     expect(systemOf(llm.requests[0])).toContain('其中保留的原文合计不超过 0 tokens');
-    expect(conversationOf(llm.requests[0])).toBe('用户: 第一问\n助手: 第一答');
+    expect(conversationOf(llm.requests[0])).toBe(`${userLine('第一问')}\n助手: 第一答`);
   });
 });
 

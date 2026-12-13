@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatTimeLabel,
   isDialogue,
   isPersonSpeech,
   isVisibleReply,
   type Message,
+  modelContent,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -75,5 +77,63 @@ describe('isDialogue', () => {
         isDialogue,
       ),
     ).toEqual([false, false, false, false, false, false, false, false]);
+  });
+});
+
+describe('formatTimeLabel', () => {
+  it('同一天也用绝对日期（相对表述会在零点全体翻转，打穿前缀缓存）', () => {
+    const now = new Date('2025-01-15T14:30:00').getTime();
+    const ts = new Date('2025-01-15T09:05:00').getTime();
+    expect(formatTimeLabel(ts, now)).toBe('1/15 09:05');
+  });
+
+  it('跨天同年显示 月/日 HH:mm', () => {
+    const now = new Date('2025-01-15T14:30:00').getTime();
+    const ts = new Date('2025-01-10T09:05:00').getTime();
+    expect(formatTimeLabel(ts, now)).toBe('1/10 09:05');
+  });
+
+  it('跨年显示 年/月/日 HH:mm', () => {
+    const now = new Date('2025-01-15T14:30:00').getTime();
+    const ts = new Date('2024-12-30T09:05:00').getTime();
+    expect(formatTimeLabel(ts, now)).toBe('2024/12/30 09:05');
+  });
+});
+
+describe('modelContent', () => {
+  const now = new Date(2025, 11, 8).getTime();
+  const message: Message = { role: 'user', content: '在吗', timestamp: new Date(2025, 11, 7, 21, 56).getTime() };
+  const backfilled = { ...message, metadata: { [WellKnownMetadataKeys.Backfilled]: true } };
+
+  it('用户消息同年只写月日，跨年写年份，时分补零', () => {
+    expect(modelContent(message, now)).toBe('(12/7 21:56) 在吗');
+    expect(modelContent({ ...message, timestamp: new Date(2024, 0, 2, 3, 4).getTime() }, now)).toBe(
+      '(2024/1/2 03:04) 在吗',
+    );
+  });
+
+  it('只有 Backfilled 为 true 时才在时间后写漏收', () => {
+    expect(modelContent(backfilled, now)).toBe('(12/7 21:56 漏收) 在吗');
+    const metadata = { [WellKnownMetadataKeys.Backfilled]: 'true' };
+    expect(modelContent({ ...message, metadata }, now)).toBe('(12/7 21:56) 在吗');
+  });
+
+  it('开头已有完整标注时不重复加，标注不同或在正文中间时仍加', () => {
+    const content = '(12/7 21:56)在吗';
+    const missed = '(12/7 21:56 漏收) 在吗';
+    expect(modelContent({ ...message, content }, now)).toBe(content);
+    expect(modelContent({ ...backfilled, content: missed }, now)).toBe(missed);
+    expect(modelContent({ ...backfilled, content }, now)).toBe(`(12/7 21:56 漏收) ${content}`);
+    expect(modelContent({ ...message, content: `引用${content}` }, now)).toBe(`(12/7 21:56) 引用${content}`);
+  });
+
+  it('非用户消息、没有时间戳或正文时原样返回', () => {
+    for (const role of ['assistant', 'tool', 'notice', 'system']) {
+      expect(modelContent({ ...backfilled, role }, now)).toBe('在吗');
+    }
+    expect(modelContent(speech, now)).toBe(speech.content);
+    expect(modelContent({ ...message, timestamp: 0 }, now)).toBe('在吗');
+    expect(modelContent({ ...message, content: null }, now)).toBeNull();
+    expect(modelContent({ ...message, content: '' }, now)).toBe('');
   });
 });

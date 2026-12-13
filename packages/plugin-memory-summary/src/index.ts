@@ -22,6 +22,7 @@ import {
   afterCut,
   CONTROL_KINDS,
   groupToolCalls,
+  modelContent,
   settledBefore,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -64,11 +65,7 @@ function buildToolNameMap(messages: Message[]): Map<string, string> {
   return map;
 }
 
-/**
- * 消息的可见正文。回复经结构化输出（persona 的 outputFormat）时，content 存整串 JSON 信封，
- * agent 把解码后的回复另写进 metadata 的 VisibleContent 键；键缺省即 content 本身。
- * 摘要要的是「当时说了什么」，信封里的键骨架与状态字段不该进摘要输入。
- */
+/** 接着问时，目录用可见正文的开头辨认上文里的消息，结构化回复略去 JSON 信封 */
 function visibleText(m: Message): string | null {
   const visible = m.metadata?.[WellKnownMetadataKeys.VisibleContent];
   return typeof visible === 'string' ? visible : m.content;
@@ -82,17 +79,18 @@ const entersSummary = (m: Message) =>
   m.role === 'user' || m.role === 'assistant' || m.role === 'tool' || m.role === 'notice';
 
 /**
+ * 摘要文字稿沿用模型历史的写法，用户消息带时间标注，助手回复保留存下的整段正文（含结构化输出的 JSON 信封）。
  * 摘要用消息格式化：content 已含 [昵称(ID)] 前缀，故不再叠加 m.name（否则双重身份 用户[123]: [Alice(123)]:）。
  *
  * 工具回合必须留痕：带 toolCalls 的 assistant 行 content 常为空，直译成「助手: (空)」
  * 等于告诉摘要模型「这一轮什么也没发生」；tool 结果整条丢掉则连做了什么都看不见。
- * 故两者都渲染成可读一行，名字优先保住、正文按 ENTRY_MAX_CHARS 硬截断。通知同样按它截断。
+ * 工具调用的前言取存下的原文，去掉首尾空白。
  *
  * 工具名按 toolCallId 从 `nameByToolCallId` 反查（见 {@link buildToolNameMap}），
  * 查不到才回落消息自带的 `name`。形参必填，避免误写成 `.map(formatMsgForSummary)`
  * 把数组下标当成映射传进来。
  */
-function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, string>): string {
+function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, string>, now: number): string {
   if (m.role === 'notice') return `通知: ${truncateChars((m.content ?? '').trim(), ENTRY_MAX_CHARS, '…') || '(空)'}`;
   if (m.role === 'tool') {
     const body = truncateChars((m.content ?? '').trim(), ENTRY_MAX_CHARS, '…');
@@ -106,10 +104,10 @@ function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, s
           `${tc.function?.name ?? '未知工具'}(${truncateChars(tc.function?.arguments ?? '', ENTRY_MAX_CHARS, '…')})`,
       )
       .join('、');
-    const preamble = visibleText(m)?.trim();
+    const preamble = m.content?.trim();
     return `助手: ${preamble ? `${preamble} ` : ''}调用 ${calls}`;
   }
-  return `${m.role === 'user' ? '用户' : '助手'}: ${visibleText(m) ?? '(空)'}`;
+  return `${m.role === 'user' ? '用户' : '助手'}: ${modelContent(m, now) || '(空)'}`;
 }
 
 /**
@@ -167,14 +165,14 @@ interface Unit {
 }
 
 /** 把归档段分成单位，次序同 groupToolCalls：不进摘要的（system）跳过，照常归档 */
-function buildUnits(span: Message[]): Unit[] {
+function buildUnits(span: Message[], now: number): Unit[] {
   const names = buildToolNameMap(span);
   return groupToolCalls(span).flatMap(({ at, shape }) => {
     const messages = at.map(i => span[i]);
     if (!entersSummary(messages[0])) return [];
     return {
       at,
-      text: messages.map(m => formatMsgForSummary(m, names)).join('\n'),
+      text: messages.map(m => formatMsgForSummary(m, names, now)).join('\n'),
       cost: messages.reduce((sum, m) => sum + estimateMsgTokens(m), 0),
       whole: shape === 'complete' || shape === 'single',
     };
@@ -343,8 +341,8 @@ const WORK_TEMPLATE: SummaryTemplate = {
 };
 
 /**
- * 摘要模型的系统提示：模板的场合与小节，挑原文的规则，加上预算（摘要与保留的原文合计）与保留上限。保留编号的那一行放第一行：
- * 输出被截断时伤的只是摘要末尾。摘要仍要覆盖全部对话：挑中的原文可能因超出上限或条数线的一半而被去掉、随之归档
+ * 摘要模型的系统提示：模板的场合与小节，挑原文的规则，加上预算（摘要与保留的原文合计）与保留上限。
+ * 摘要仍要覆盖全部对话：挑中的原文可能因超出上限或条数线的一半而被去掉、随之归档
  */
 function instructions({ scene, sections }: SummaryTemplate, budget: number, keepCap: number): string {
   return [
@@ -359,9 +357,9 @@ function summaryRules(sections: SummaryTemplate['sections'], budget: number, kee
   return [
     '值得原样保留的典型：正在进行的话题、未完成的事项、用户的明确指令、代码或数据原文。不必因为是最近几条就保留，按内容取舍。',
     '保留的原文会按原来的顺序原样接在摘要之后，但摘要仍要覆盖全部对话：挑出保留的部分照常概括，不必逐字复述。',
-    `第一行写${KEEP_TITLE}，后面列出要保留的编号，如 #3 #12；一条都不留时写「无」。`,
-    '之后按下面的小节依次输出，每节以小节标题（连同【】）单独一行开头，标题照写、顺序不变；某一小节没有内容时写「无」。',
+    '按下面的小节依次输出，每节以小节标题（连同【】）单独一行开头，标题照写、顺序不变；某一小节没有内容时写「无」。',
     ...sections.map(([title, content]) => `【${title}】${content}`),
+    `最后一行写${KEEP_TITLE}，后面列出要保留的编号，如 #3 #12；一条都不留时写「无」。`,
     `摘要与保留的原文合计约 ${budget} tokens（约 ${budget * 4} 个英文字符，或约 ${Math.floor(budget / 1.5)} 个中文字符），其中保留的原文合计不超过 ${keepCap} tokens，按编号后标的 token 数计；摘要写多少、原文留多少由你权衡，每个小节都要完整输出。`,
   ];
 }
@@ -716,11 +714,11 @@ async function run(caps: Caps): Promise<void> {
     model: LLMModel,
     sessionId: string,
     span: Message[],
+    units: Unit[],
     previous: string | undefined,
     cleared: () => boolean,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
-    const units = buildUnits(span);
     const todo = await todoOf(template, sessionId);
     const physical = physicalOf(model);
     /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
@@ -768,11 +766,11 @@ async function run(caps: Caps): Promise<void> {
     service: AgentService,
     sessionId: string,
     span: Message[],
+    units: Unit[],
     previous: string | undefined,
     cleared: () => boolean,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
-    const units = buildUnits(span);
     const todo = await todoOf(template, sessionId);
     /** compose 定下的这次请求能挑的单位、预算与保留上限 */
     let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
@@ -803,7 +801,7 @@ async function run(caps: Caps): Promise<void> {
     } catch (err) {
       if (!(err instanceof CannotFollowUp)) modelFailure(err);
       logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
-      return summarize(err.model, sessionId, span, previous, cleared);
+      return summarize(err.model, sessionId, span, units, previous, cleared);
     }
     const { summary, keep } = summaryOf(reply.content, reply.finishReason);
     const { offered, budget, keepCap } = offer!;
@@ -901,6 +899,7 @@ async function run(caps: Caps): Promise<void> {
 
   async function runCompression(sessionId: string): Promise<void> {
     if (summarizing.has(sessionId)) throw new TextError(t('busy'));
+    const now = Date.now();
     summarizing.add(sessionId);
     const cleared = clearedSince(sessionId);
     const stepId = crypto.randomUUID();
@@ -931,10 +930,11 @@ async function run(caps: Caps): Promise<void> {
       const sessionModel = fields.get(sessionId, {
         platform: lastUsages.get(sessionId)?.platform,
       }).compressWithSessionModel;
+      const units = buildUnits(span, now);
       const { summary, kept, count, stay } =
         sessionModel && agent.present
-          ? await summarizeFollowingUp(agent.use, sessionId, span, previous, cleared)
-          : await summarize(summaryModel(), sessionId, span, previous, cleared);
+          ? await summarizeFollowingUp(agent.use, sessionId, span, units, previous, cleared)
+          : await summarize(summaryModel(), sessionId, span, units, previous, cleared);
       if (cleared()) throw new TextError(t('clearedDuring'));
       // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空 cleared() 看不出（写摘要之后才开始关的见 commitCompression）
       lifecycle.use.signal.throwIfAborted();

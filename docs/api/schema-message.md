@@ -227,6 +227,8 @@ extractMentions(text: string): string[];
 readableMentions(text: string): string;
 arrivalTag(message: Pick<IncomingMessage, 'arrival'>): string;
 placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined;
+formatTimeLabel(ts: number, now: number): string;
+modelContent(m: Message, now: number): Message['content'];
 afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number): boolean;
 settledBefore(messages: readonly Pick<Message, 'metadata'>[]): number;
 groupToolCalls(messages: readonly Pick<Message, 'role' | 'toolCalls' | 'toolCallId'>[]): MessageUnit[];
@@ -239,13 +241,17 @@ interface MessageUnit {
 
 `getSenderLabel`、`prefixSender`、`getMessageName` 用于在 LLM messages 里把发言者前缀化（群聊场景必要）。`stripSenderPrefix` 去掉归档文本里烘进的发送者前缀：只在 `content` 以 `[label]: ` 开头时去掉这一段，`label` 取存档记下的 `SenderLabel`，没有时原样返回，正文自己以 `[..]: ` 开头的不动；把归档文本重排给模型或界面看、身份另有标注的一方（向量记忆的召回片段、OneBot 的撤回摘录与引用反查）用它。`buildIncomingContent` 把入站消息拼成归档文本（转发的展开换回正文里占位的位置，再加发送者前缀、引用回复、附件描述），归档与触发判定共用同一份拼法；给了说话人（`speaker`）才加发送者前缀，不看平台，谁算说话人由调用方定（参考规则是 api-message-archive 的 `speakerOf`）；归档文本是给模型看的，发言人自己写的话、附件清单与转发另记在元数据里（见下文）。`forwardPlaceholder` 是正文里一段转发所在位置的占位，适配器写进 `content`；`withForwards` 把正文里的转发占位换成对应的展开，没有对应展开的占位原样留着。`outboundMediaMessage` 是发出的图片、音频、视频与文件归档进会话历史的写法：`kind` 为 `outbound-image` / `outbound-audio` / `outbound-video` / `outbound-file`，正文是附件引用占位符（如 `[音频: 描述 | ref:data:/audio/a.mp3]`；文件的描述位记文件名，如 `[文件: 主页.html | ref:workspace:/…]`）。出站的 `source` 是 `agent` 的是她发的，`role: 'assistant'`；其余是插件发的，`role: 'notice'`，进模型时是一条系统通知，不算她的发言。时间戳与 `metadata` 由调用方补上。`outboundMarkerMessage` 是不是她回复的出站文字（`source` 不是 `agent`，如指令的回复、宿主提示）归档进会话历史的写法：一条事件标记（`role: 'system'`、`kind: 'event-marker'`，不进模型的上下文），正文是 `content`，元数据记文字对象（登记的键 `Text`，有才记）；她的回复与空文字回 `undefined`，时间戳与出站的 `Source`、`TurnId`、`CallId` 由调用方补上（与 `outboundMediaMessage` 记的附件同一条规则，见 api-message-archive 的 `recordOutbound`）。不是她回复的出站文字的归档一律用它，会话服务回看历史才能还原成同样的通知。`oneSpeaker` 判一轮的各条输入是不是同一位物理发言者（平台与账号都相同）说的：会话语义的发言者（工具调用上下文的 `userId`、人设的说话人事实）只在这时有，api-authority 的 `originTurnOf` 与人设插件都用它。`onePerson` 在一轮的人恰好一个时给出他，几个人与没有人都给 `undefined`：要「一个具体的人」的地方（认主、查自己的指令、撤卡、停一轮的发出者）经它取，几个人的一轮不算其中任何一个人。`recordedStamps` 交回几条输入（`{ message, archived }`，同 api-agent 的 `TurnInput`）记在会话历史里的时间戳：归档交回的那一条的，与一到就记下的那一条的 `recordedAt`（补成最终的样子时写失败了、没有归档交回的那一条，历史里照样有它）；认出一轮的输入在历史里是哪几条的一方（交给模型时去重、连对话回滚、检索片段去重）共用它。`wasAddressed` 判一条输入点没点名她：真人输入（不带 `source`）的触发类型为 `direct` 或 `immediate`，没有触发类型的（没经触发判定）按 `direct` 算，带来源的注入（定时任务、编排、各种通知）不算；agent 的焦点指引与排着开的一轮的说明、档案与关系子图的主发言者都按它判。`AT_SELF_PATTERN` 是适配器按机器人账号写下的对她的 @（`<at self …>…</at>`），读的一方只认这个结构化标记、不按文字猜；文法与读它的几处见[消息到 LLM 的处理流水线](../concepts/message-llm-pipeline.md)。`extractMentions` 按同一套文法取一段文字 @ 了哪些账号（`<at id="…">` 与 `<at self id="…">` 里的账号，按出现先后去重；@全体不是账号、不算，入站写作 `<at>all</at>`，她的回复里写作 `<at id="all">`）；存档从发言人自己写的话里抽，记成 `Mentions`。`readableMentions` 是同一套标记给人看的写法：`<at …>名字</at>` 写成「@名字」，@全体写成「@all」；会话服务给界面的提问文字用它。`arrivalTag` 是日志行里一条输入的到达序号（` #<序号>`，带前导空格，接在动作之后；没经网关进来的为空串），网关、触发、流控、媒体与 agent 的日志据此串起同一条输入，不记正文与昵称。`placeOf` 是一条输入的位置：一到就记下的是记下的时间戳（`recordedAt`），别的是交进 agent 通道的时刻（`handedOver`）；网关同一个会话的入站按过了指令相位的先后记下、交给 agent，没一到就记的那条交进通道之后后到的话才记，位置的先后就是交给她的先后。一轮的截断点是它第一条输入的位置，agent 记在回合记录的 `from` 上。`afterCut` 判会话历史里一条是不是在截断点之后、可能还没交给她：一到就记下、还没补成最终样子的（元数据带 `Arrived`）且时间戳不早于截断点；一轮的第一条输入交出时，位置在它之前的都已判完，之后还带 `Arrived` 的可能还在判定、排着或插进这一轮，补成了最终样子的已判完（交给过她，或定了不交）、不在此列。读历史当一轮上文、扩窗的一方跳过这些（她的回复、工具组、通知不跳过）。`settledBefore` 是手里没有一轮输入的一方（压缩、工具里的召回）用的截断点：最后一条带 `from` 的回合记录的 `from`，没有时为负无穷；只读存下来的记录。`groupToolCalls` 是读历史的各方共用的工具调用组归组：从带工具调用的 assistant 往后找 `toolCallId` 对得上的结果，结果找齐、遇到下一次工具调用或对不上、重复的结果就停，其间别的消息挪到这组之后、保持各自先后，回挪过之后的次序；各方只比单位的形状，组外的工具结果是 `loose`。组的结果在调用之后由存档的时钟逐条错开时间戳，按时间戳读历史的存储会把组写入期间归档的别的消息（插进来的输入、被触发判定或流控吞掉的影子归档、随后的回复）排进调用与结果之间，按相邻认组会把组拆开。agent 装载历史（`partial` 与 `loose` 不发给模型）、会话服务归并时间线、记忆摘要切单位与定切分点都用它。
 
+`formatTimeLabel(ts, now)` 按本地时间把毫秒时间戳 `ts` 写成 `M/D HH:mm`，与 `now` 不同年时写成 `YYYY/M/D HH:mm`。同一天也写月日，避免过了零点就改写整段历史的标注。
+
+`modelContent(m, now)` 返回模型历史与摘要文字稿共用的正文。用户消息有非零时间戳和非空正文时，函数在正文前加上带括号的时间和一个空格，如 `(12/7 21:56) 在吗`。存档补回的消息（`metadata[WellKnownMetadataKeys.Backfilled] === true`）写成 `(12/7 21:56 漏收) 在吗`。正文以相同的带括号标注开头时不重复加。其他角色、没有时间戳或没有正文时，函数原样返回 `m.content`。
+
 ## 存档元数据的键
 
 `Message.metadata` 是开放字典。`WellKnownMetadataKeys` 登记由一方写入、另一方读取的键：第一方插件写与读都引用常量（查询条件与索引里按路径写的拼成 `` `metadata.${WellKnownMetadataKeys.Platform}` ``），架构守卫钉住；第三方的 agent、存档与平台适配器照着写，读历史与记忆的一方（会话服务回看历史、向量记忆、用户档案与关系等）才还原得出说话人、群、文件、回复的模型与 token、工具卡的归组。
 
 | 常量 | 键 | 谁写、写在哪 | 形状 | 谁读 |
 |---|---|---|---|---|
-| `VisibleContent` | `visibleContent` | agent：落库的回复是结构化输出的信封时，写解码后的可见正文 | 字符串，只在与 `content` 不同时写 | 检索、摘要等按语义读历史的一方，读不到退回 `content` |
+| `VisibleContent` | `visibleContent` | agent：落库的回复是结构化输出的信封时，写解码后的可见正文 | 字符串，只在与 `content` 不同时写 | 检索和摘要插件接着问时列出的目录优先读它，读不到时用 `content` |
 | `SpokenContent` | `spokenContent` | 存档：提问里发言人自己写的话（入站消息的 `content`；合并转发的展开不在里面，只有它的占位） | 字符串，可以是空串；在与归档文本不同时写 | 会话服务给出提问条目的正文；用户档案核对原话 |
 | `Attachments` | `attachments` | 存档：提问带的附件 | `ArchivedAttachment[]`，按入站顺序；没有附件时不写 | 会话服务把文件还原成卡片、图片等按地址显示 |
 | `Forwards` | `forwards` | 存档：提问随附的转发（入站消息 `forwards` 的 id 与事实，不存展开），有才写 | `ArchivedForward[]` | 会话服务把转发画成单独的块，提问的文字里去掉它们的占位 |
@@ -262,7 +268,7 @@ interface MessageUnit {
 | `TriggerType` | `triggerType` | 存档：入站消息的触发类型（`IncomingMessage.triggerType`），有才写 | 字符串 | 事后审计：区分真人消息与系统注入、看出触发判定放行它的理由（放行之后仍可能被流控吞掉；进没进一轮，带 `TurnId` 的看得出，群里一到就记的话不记回合，存档里看不出） |
 | `TurnRecord` | `turnRecord` | agent 写在这一轮最后落库的那条回复上；没有落库回复的一轮（静默、被停下、被打断、出错）另落一条只带 `TurnId` 与它的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空，不进模型、不进摘要） | `TurnRecord`：`{ outcome: 'replied' \| 'silent' \| 'aborted' \| 'interrupted' \| 'error'; source?: string; from: number }`（aborted 是有人或规则让它停，interrupted 是处理消息的一方停下时还没做完，或模型请求瞬时失败而没能重试成），`source` 是这一轮的来源（输入的 `source`，真人消息开的没有），`from` 是这一轮的截断点（第一条输入的位置，`placeOf`） | 会话服务在历史里还原这一轮的结局与来源；会话摘要的压缩按最后一条的 `from` 定切分点（`settledBefore`）；连对话回滚随这一轮删 |
 | `Arrived` | `arrived` | 存档：群里一到就记下、还没判完的入站（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
-| `Backfilled` | `backfilled` | 存档：事后补记进历史的入站（`backfillIncoming` 写），如平台适配器连上之后取回的、断开期间漏掉的消息 | `true` | 这一条没交给过她，也没经触发判定 |
+| `Backfilled` | `backfilled` | 存档：事后补记进历史的入站（`backfillIncoming` 写），如平台适配器从平台取回的、断开期间或收到了却没能记下的消息 | `true` | 这一条没交给过她，也没经触发判定。`modelContent` 在时间标注里写「漏收」 |
 | `CallId` | `callId` | agent 写在工具结果上；平台适配器写在经工具发出的消息的投递失败记录上；出站记进历史的各条由存档按出站消息的 `callId` 记下（有才记） | 字符串，即 `ToolCallContext.callId` | 会话服务把历史里的工具卡对回实时推送 |
 | `ModelInfo` | `modelInfo` | agent 写在这一轮最后的回复上 | 同 `OutgoingMessage.modelInfo` | 会话服务标在回复条目上 |
 | `SentRef`、`SentName` | `ref`、`name` | 存档记发出的附件时（`outboundMediaMessage` 记的那条，见 api-message-archive 的 `recordOutbound`）：原样的地址与文件名 | 字符串 | 会话服务还原发出的附件：占位符里的地址遇到「]」会截断、描述位的「]」「\|」换成了全角，优先取这两个键 |

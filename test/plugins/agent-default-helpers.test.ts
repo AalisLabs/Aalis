@@ -4,7 +4,6 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
   describeLLMFailure,
   estimateTokens,
-  formatTimeLabel,
   historyStart,
   INPUT_CONVENTIONS,
   readHistory,
@@ -12,26 +11,6 @@ import {
 } from '../../packages/plugin-agent/src/helpers.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { CONTROL_KINDS, type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
-
-describe('formatTimeLabel', () => {
-  it('同一天也用绝对日期（相对表述会在零点全体翻转，打穿前缀缓存）', () => {
-    const now = new Date('2025-01-15T14:30:00').getTime();
-    const ts = new Date('2025-01-15T09:05:00').getTime();
-    expect(formatTimeLabel(ts, now)).toBe('1/15 09:05');
-  });
-
-  it('跨天同年显示 月/日 HH:mm', () => {
-    const now = new Date('2025-01-15T14:30:00').getTime();
-    const ts = new Date('2025-01-10T09:05:00').getTime();
-    expect(formatTimeLabel(ts, now)).toBe('1/10 09:05');
-  });
-
-  it('跨年显示 年/月/日 HH:mm', () => {
-    const now = new Date('2025-01-15T14:30:00').getTime();
-    const ts = new Date('2024-12-30T09:05:00').getTime();
-    expect(formatTimeLabel(ts, now)).toBe('2024/12/30 09:05');
-  });
-});
 
 describe('estimateTokens', () => {
   it('多条消息求和', () => {

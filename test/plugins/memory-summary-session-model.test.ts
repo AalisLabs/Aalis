@@ -13,10 +13,10 @@ import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
+import { BASE_TIMESTAMP, fakeSummaryLLM, userLine } from '../fixtures/memory-summary.js';
 
 // ════════════════════════════════════════════════════════════
 // 「用会话的模型压缩」（按会话字段 compressWithSessionModel，缺省关）：开着且 agent 在场时，压缩请 agent 接着这个会话最近一次
@@ -94,9 +94,8 @@ async function setup({
   host.events.use.on('session:step', info => void statuses.push(info.status));
   /** 各条隔一分钟（存档写下的时间戳各不相同，直接写记忆时要自己给） */
   const seed = async (messages: Message[]) => {
-    const base = Date.now() - 3_600_000;
     for (const [i, message] of messages.entries())
-      await host.memory.use.saveMessage(session.id, { ...message, timestamp: base + i * 60_000 });
+      await host.memory.use.saveMessage(session.id, { ...message, timestamp: BASE_TIMESTAMP + i * 60_000 });
     return host.memory.use.getHistory(session.id, Infinity);
   };
   const conversation = (count: number) =>
@@ -172,7 +171,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(lines.slice(lines.indexOf('目录：') + 1, lines.indexOf('目录：') + 5)).toEqual(toc);
     for (const m of history.slice(2)) expect(prompt).not.toContain(String(m.content));
     const earlier = prompt.slice(prompt.indexOf('以下是更早的对话（上文里没有）：'));
-    expect(earlier).toContain(`#1〔约 ${estimateMsgTokens(history[0])} token〕用户: ${long(0)}`);
+    expect(earlier).toContain(`#1〔约 ${estimateMsgTokens(history[0])} token〕${userLine(long(0))}`);
     expect(earlier).toContain(`#2〔约 ${estimateMsgTokens(history[1])} token〕助手: ${long(1)}`);
     expect(prompt.indexOf('目录：')).toBeLessThan(prompt.indexOf('以下是更早的对话'));
     expect(prompt).not.toContain('之前的摘要');
@@ -201,6 +200,11 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       { role: 'assistant', content: null, toolCalls: [call] },
       { role: 'tool', toolCallId: 'c1', content: '晴' },
       { role: 'notice', content: '有人\n进群' },
+      {
+        role: 'assistant',
+        content: '{"reply":"在的"}',
+        metadata: { [WellKnownMetadataKeys.VisibleContent]: '在的' },
+      },
       { role: 'assistant', content: `好的。${'说明'.repeat(60)}` },
     ]);
 
@@ -212,6 +216,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(prompt).toContain(
       `〔约 ${estimateMsgTokens(history[3])} token〕通知 ${clock(history[3].timestamp)}：有人 进群`,
     );
+    expect(prompt).toContain(`助手 ${clock(history[4].timestamp)}：在的`);
     expect(prompt).not.toContain('以下是更早的对话');
   });
 
@@ -226,9 +231,10 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     await s.compress();
     const [{ prompt }] = s.composed;
     expect(prompt.endsWith(todo)).toBe(true);
-    const added =
-      history.reduce((sum, m) => sum + estimateTextTokens(`${m.role === 'user' ? '用户' : '助手'}: ${m.content}`), 0) +
-      estimateTextTokens(todo);
+    const added = history.reduce((sum, m) => {
+      const line = m.role === 'user' ? userLine(m.content, clock(m.timestamp)) : `助手: ${m.content}`;
+      return sum + estimateTextTokens(line);
+    }, estimateTextTokens(todo));
     expect(prompt).toContain(`其中保留的原文合计不超过 ${Math.floor(0.5 * added)} tokens`);
   });
 

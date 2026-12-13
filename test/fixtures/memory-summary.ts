@@ -14,9 +14,13 @@ import { App, type Logger, provide, services } from '../../packages/core/src/ind
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
-import type { TurnRecord } from '../../packages/schema-message/src/index.js';
+import type { Message, TurnRecord } from '../../packages/schema-message/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 import { registerHubs } from './hubs.js';
+
+/** 固定本地时间，用户行的预期值独立于生产代码的时间格式化 */
+export const BASE_TIMESTAMP = new Date(2001, 0, 2, 3, 4).getTime();
+export const userLine = (content: Message['content'], time = '03:04') => `用户: (2001/1/2 ${time}) ${content}`;
 
 /**
  * 假摘要模型：记下每次请求，按 reply 回（缺省回 `SUMMARY-TEXT`，reply 抛错即这次调用失败）。

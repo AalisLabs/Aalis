@@ -11,7 +11,6 @@ import {
 } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
-import { formatTimeLabel } from '../../packages/plugin-agent/src/helpers.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -19,7 +18,12 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { LogHub } from '../../packages/schema-log/src/index.js';
-import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import {
+  formatTimeLabel,
+  type Message,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -130,6 +134,33 @@ describe('按会话字段 historyLimit', () => {
 });
 
 describe('按会话的条数线读历史', () => {
+  it('模型请求里只有补回的用户消息标注漏收，存档正文不变', async () => {
+    const { host, recorder, ask, historyIn } = await boot();
+    const sessionId = 'zz-ctx-backfill';
+    const timestamp = new Date(2001, 11, 7, 21, 56).getTime();
+    await host.memory.use.saveMessage(sessionId, {
+      role: 'user',
+      content: '漏收的提问',
+      timestamp,
+      metadata: { [WellKnownMetadataKeys.Backfilled]: true },
+    });
+    await host.memory.use.saveMessage(sessionId, { role: 'user', content: '普通提问', timestamp: timestamp + 60_000 });
+    const labeled = '(2001/12/7 21:58) 已有标注';
+    await host.memory.use.saveMessage(sessionId, { role: 'user', content: labeled, timestamp: timestamp + 120_000 });
+
+    await ask(sessionId);
+
+    const history = historyIn(recorder[0]);
+    expect(history.map(m => m.content)).toEqual([
+      '(2001/12/7 21:56 漏收) 漏收的提问',
+      '(2001/12/7 21:57) 普通提问',
+      labeled,
+    ]);
+    const stored = await host.memory.use.getHistory(sessionId, Infinity);
+    expect(stored[0].content).toBe('漏收的提问');
+    expect(history[2]).toBe(stored[2]);
+  });
+
   it('设为 N：超过时按半条线成段丢弃；historyMessages 是活跃条数（含当前这条），再加本回合追加的工具调用与结果', async () => {
     const { recorder, usages, ask, seed, oldIn, limit } = await boot([callProbe, { content: '查好了' }]);
     await seed('zz-ctx-five', 30);
