@@ -64,7 +64,7 @@ export interface LifecycleCap {
    * 清理时对方的服务已不在。
    * 回调不得 await 或返回要等本激活关完才落定的 Promise，否则两边互等：对本插件 required 的提供者的管理动作，要等本激活
    * 关完才轮到提供者。对别的插件的管理动作在这里等也可能互等，要发起就不要等它（调用约束见 PluginManagerService.reload）。
-   * 返回的函数：清理开始执行之前调用它，这一项摘掉、不再执行。
+   * 返回的函数：清理链开始执行之前调用它，这一项摘掉、不再执行；清理链已经开始（哪怕还没轮到这一项）之后调用不起作用。
    */
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }

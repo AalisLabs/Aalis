@@ -4,7 +4,7 @@
 //   - PluginRecord / stateOf：注册表里记什么、显示的状态怎么由它现算
 //   - activatePlugin：起一次激活、写下它的结局；初始化失败的交给 deps.fall 拿下
 //
-// 谁该拿下、谁该起由 PluginManager 定。这里要它做的两件事（拿下一条登记、得知它的激活关完了）经 deps 传入。
+// 谁该拿下、谁该起由 PluginManager 定。这里要它做的三件事（拿下一条登记、得知它的激活关完了、得知正在关的激活少等了一个）经 deps 传入。
 // ============================================================
 
 import type { PluginEntry, PluginState } from '../types/plugin.js';
