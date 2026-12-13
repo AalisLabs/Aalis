@@ -220,10 +220,11 @@ interface DirectorySyncActions {
 }
 
 /**
- * 一个包的指纹：包清单，加上入口所在目录里（不进 node_modules）每个文件的路径、修改时间与大小。入口在 dist 里的包，
- * 构建产物变了指纹才变；入口就在包根的，整个包目录都算。入口解析不出、读到一半目录没了（都是正在构建）时为 undefined
+ * `root`（接着的一个目录）下一个包的指纹：包清单，加上入口所在目录里（不进 node_modules）每个文件的路径、修改时间与大小。
+ * 入口在 dist 里的包，构建产物变了指纹才变；入口就在包根的，整个包目录都算。入口解析不出、读到一半目录没了（都是正在构建）
+ * 时为 undefined
  */
-function fingerprint(dir: string, manifest: Record<string, unknown>): string | undefined {
+function fingerprint(root: string, dir: string, manifest: Record<string, unknown>): string | undefined {
   const lines: string[] = [];
   const add = (file: string): void => {
     const stat = statSync(file, { throwIfNoEntry: false });
@@ -244,8 +245,8 @@ function fingerprint(dir: string, manifest: Record<string, unknown>): string | u
     if (folder === home) walk(home);
     else {
       add(join(dir, 'package.json'));
-      // 入口所在目录经符号链接落到包目录之外的不进去走，只算入口文件：那里可以是任意大的一棵树，这样的包导入时也会被拒
-      if (folder.startsWith(`${home}${sep}`)) walk(folder);
+      // 入口所在目录经符号链接落到接着的目录之外的不进去走，只算入口文件：那里可以是任意大的一棵树，这样的包导入时也会被拒
+      if (folder.startsWith(`${realpathSync(root)}${sep}`)) walk(folder);
       else add(entry);
     }
     return lines.sort().join('\n');
@@ -275,7 +276,7 @@ export function directorySync(root: string, actions: DirectorySyncActions): () =
     for (const { dir, manifest, shadowedBy } of foldersIn(root)) {
       if (shadowedBy !== undefined || !manifest || !declaresPlugin(manifest)) continue;
       // 算不出指纹的沿用记着的
-      const print = fingerprint(dir, manifest);
+      const print = fingerprint(root, dir, manifest);
       if (typeof manifest.name === 'string') nowNamed.set(manifest.name, print ?? named.get(manifest.name));
       else nowNameless.set(dir, print ?? nameless.get(dir));
     }

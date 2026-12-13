@@ -477,7 +477,7 @@ describe('目录变了之后对一遍', () => {
     expect(await sync()).toEqual(['reload zz-a']);
   });
 
-  it('入口所在目录经符号链接落到包目录之外：只算包清单与入口文件，不进那个目录走', async () => {
+  it('入口所在目录经符号链接落到接着的目录之外：只算包清单与入口文件，不进那个目录走', async () => {
     const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-sync-'));
     try {
       writeFileSync(join(elsewhere, 'index.js'), 'v1');
@@ -493,6 +493,16 @@ describe('目录变了之后对一遍', () => {
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+
+  it('入口所在目录经符号链接落到同一个接着的目录里的别处：那里的文件变了也算', async () => {
+    write('build/index.js', 'v1');
+    write('build/helper.js', 'v1');
+    manifest('a', 'zz-a');
+    symlinkSync(join(root, 'build'), join(root, 'a', 'dist'));
+    const sync = await baseline({ 'zz-a': true });
+    write('build/helper.js', 'v2 longer');
+    expect(await sync()).toEqual(['reload zz-a']);
   });
 
   it('整个目录没了：登记着的都卸下', async () => {
