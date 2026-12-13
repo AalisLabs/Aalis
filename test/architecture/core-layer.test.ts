@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -12,7 +12,7 @@ const PKG = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core')
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = join(dir, entry.name);
-    return entry.isDirectory() ? sources(full) : entry.name.endsWith('.ts') ? [full] : [];
+    return entry.isDirectory() ? sources(full) : /\.tsx?$/.test(entry.name) ? [full] : [];
   });
 }
 
@@ -78,6 +78,33 @@ declare function clearTimeout(id: number | undefined): void;
 
 /** 探针自检：编译配置漏进 Node 或 DOM 类型时，这些名字会变得可见 */
 const HOST_ONLY = ['process', 'Buffer', 'require', '__dirname', 'console', 'window'];
+
+describe('kernel、core、runtime 三层谁引谁', () => {
+  const PACKAGES = join(PKG, '..');
+  /** 各包的源码引了给定的包没有：包目录名 → 是否引了 */
+  const importers = (target: string): string[] =>
+    readdirSync(PACKAGES).filter(
+      name =>
+        existsSync(join(PACKAGES, name, 'src')) &&
+        sources(join(PACKAGES, name, 'src')).some(file => specifiers(readFileSync(file, 'utf-8')).includes(target)),
+    );
+  const coreDeps = Object.keys(
+    (JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf-8')) as { dependencies: Record<string, string> })
+      .dependencies,
+  ).map(name => name.replace('@aalis/', ''));
+
+  it('内核只由 core 与 core 依赖的包直接引；core 依赖的包不引 core（引了成环）', () => {
+    // 别的包（插件、契约包、runtime）一律从 @aalis/core 引：它把内核的导出原样带出
+    expect(importers('@aalis/kernel').filter(name => name !== 'core' && !coreDeps.includes(name))).toEqual([]);
+    expect(importers('@aalis/core').filter(name => coreDeps.includes(name))).toEqual([]);
+    expect(importers('@aalis/kernel')).toContain('core');
+  });
+
+  it('插件、契约、schema 与工具包不引 runtime：Node 宿主只由宿主入口引', () => {
+    const offenders = importers('@aalis/runtime').filter(name => /^(plugin|api|schema|util)-/.test(name));
+    expect(offenders).toEqual([]);
+  });
+});
 
 describe('@aalis/core 包内的文件之间没有引用环', () => {
   // 文件平铺、不分目录，守的是方向：谁引谁排得成一条线。只引类型的也算，成环就排不出先后。
