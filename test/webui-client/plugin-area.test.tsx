@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { MarketplacePackage } from '../../packages/api-webui/src/index.js';
 import { PACKAGE_MANAGER, SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
@@ -1156,10 +1157,10 @@ describe('市场', () => {
     const source = extra['/api/marketplace?q='] ?? { packages: PACKAGES, warning: '安装源查不到最新版' };
     const routes: FakeRest = {};
     for (const q of ['', '前端', '没有这个', 'ZZ-MEMO', 'embedding', '笔记本']) {
-      for (const kind of ['plugin', 'interface', 'system', 'all']) {
-        for (const status of ['all', 'installed', 'available']) {
+      for (const kind of ['plugin', 'interface', 'all']) {
+        for (const status of ['all', 'installed']) {
           for (const fresh of [false, true]) {
-            const path = `/api/marketplace?${new URLSearchParams({ q, channel: 'stable', page: '1', kind, status, ...(fresh ? { fresh: '1' } : {}) })}`;
+            const path = `/api/marketplace?${new URLSearchParams({ q, channel: 'stable', ...(kind !== 'all' && { page: '1' }), kind, status, ...(fresh ? { fresh: '1' } : {}) })}`;
             routes[path] = async () => {
               const response = (typeof source === 'function' ? await source({ method: 'GET' }) : source) as {
                 packages: typeof PACKAGES;
@@ -1167,9 +1168,8 @@ describe('市场', () => {
               };
               const packages = response.packages.filter(
                 pkg =>
-                  (kind === 'all' ||
-                    (kind === 'system' ? !['plugin', 'interface'].includes(pkg.category) : pkg.category === kind)) &&
-                  (status === 'all' || (status === 'installed' ? pkg.installed : !pkg.installed)) &&
+                  (kind === 'all' || pkg.category === kind) &&
+                  (status === 'all' || pkg.installed) &&
                   [pkg.name, pkg.displayName ?? '', pkg.description, ...pkg.provides]
                     .join(' ')
                     .toLowerCase()
@@ -1185,7 +1185,6 @@ describe('市场', () => {
     return pluginRest(undefined, {
       ...routes,
       '/api/system-components': { components: SYSTEM },
-      '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-notes': GRAPH,
       '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-notes&version=0.3.0': GRAPH,
       ...other,
     });
@@ -1195,7 +1194,7 @@ describe('市场', () => {
       .getAllByRole('listitem')
       .map(item => item.querySelector('.market-entry-title span, .market-entry-title a')?.textContent);
 
-  it('默认只列插件；类型、状态与搜索在本页筛；不安全的链接不当链接；服务端的说明写在头部下面', async () => {
+  it('默认只列插件；市场按类型、状态与搜索词筛选后并入系统组件；不安全的链接不当链接；服务端的说明写在头部下面', async () => {
     app = await renderApp('/market', {}, marketRest());
     await screen.findByRole('list', { name: '包' });
     await vi.waitFor(() => expect(entries()).toEqual(['@aalis/plugin-zz-notes']));
@@ -1209,7 +1208,7 @@ describe('市场', () => {
     fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '前端' } });
     await vi.waitFor(() => expect(entries()).toEqual(['zz-theme-ui']));
     fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '没有这个' } });
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    fireEvent.click(await screen.findByRole('button', { name: '清除筛选' }));
     await vi.waitFor(() => expect(entries()).toEqual(['@aalis/plugin-zz-notes', 'zz-theme-ui', '@aalis/core']));
   });
 
@@ -1224,7 +1223,7 @@ describe('市场', () => {
     fireEvent.change(search, { target: { value: 'ZZ-MEMO' } });
     await vi.waitFor(() => expect(entries()).toEqual(['@aalis/plugin-zz-notes']));
     fireEvent.change(search, { target: { value: 'embedding' } });
-    expect(screen.getByText('没有符合筛选的包')).toBeTruthy();
+    expect(await screen.findByText('没有符合筛选的包')).toBeTruthy();
     expect(screen.getByText('按服务搜只找得到在 package.json 里声明了提供服务的包')).toBeTruthy();
   });
 
@@ -1553,4 +1552,29 @@ describe('市场', () => {
     expect(await screen.findByText('已更新 zz-theme-ui@1.0.0，正在重启…')).toBeTruthy();
     expect(lists()).toBe(before);
   });
+});
+
+it('插件配置保存期间禁用表单，保存结束后可继续编辑', async () => {
+  const put = deferred<unknown>();
+  let folder = '原来';
+  app = await renderApp(
+    '/plugins/zz-test',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          plugin('zz-test', { config: { folder }, configSchema: { folder: { type: 'string', label: '目录' } } }),
+        ],
+      }),
+      '/api/plugins/zz-test/config': () => put.promise,
+    },
+  );
+  const field = (await detail().findByDisplayValue('原来')) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: '第一次' } });
+  fireEvent.click(detail().getByRole('button', { name: '保存并重载' }));
+  expect(restCalls().find(call => call.method === 'PUT')?.body).toEqual({ config: { folder: '第一次' } });
+  expect(field.matches(':disabled')).toBe(true);
+  folder = '第一次';
+  await act(async () => put.resolve({ ok: true, message: '已保存' }));
+  expect(detail().getByDisplayValue(folder).matches(':disabled')).toBe(false);
 });

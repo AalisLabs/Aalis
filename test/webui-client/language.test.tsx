@@ -242,3 +242,25 @@ describe('首帧、语言包的补充与取不到时', () => {
     expect(gets('/api/plugins')).toHaveLength(settled.fetched);
   });
 });
+
+it('管理连接独自掉线时语言切换，重连后取回新的界面语言', async () => {
+  let chain = ['zh-CN'];
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  app = await renderApp(
+    '/plugins',
+    {
+      initialize: () => ({ ...INIT, features: { ...INIT.features, settings: false } }),
+    },
+    { '/api/i18n/languages': () => ({ languages: [], chain, timeZone }) },
+  );
+  await screen.findByRole('link', { name: '市场' });
+  const admin = FakeWebSocket.at('/admin');
+  act(() => admin.drop());
+  chain = ['en'];
+  act(() => window.dispatchEvent(new Event('online')));
+  const next = FakeWebSocket.at('/admin');
+  expect(next).not.toBe(admin);
+  await act(async () => next.open());
+  expect(app.admin.state.status).toBe('open');
+  expect(document.documentElement.lang).toBe('en');
+});

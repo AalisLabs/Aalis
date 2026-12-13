@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type Approval, useSessionClient } from '../connection';
-import type { SessionItem, SessionSummary } from '../protocol/session-client';
+import { RequestError, type SessionItem, type SessionSummary } from '../protocol/session-client';
 
 // 一个打开着的会话：订阅取快照，之后按推送更新条目（同一 itemId 覆盖，新的按 insertBefore 放、标了只换已有的不放，会话里的一步做完
 // 就拿掉，增量接在正文或输出后面），
@@ -18,6 +18,7 @@ export type QueueItem = Item<'queue'>;
 export type RewindItem = Item<'rewind'>;
 
 interface LiveSession {
+  snapshotId: number;
   summary?: SessionSummary;
   items: TimelineItem[];
   /** started 之后还没 completed 的条目：正在输出的正文与思考 */
@@ -37,7 +38,7 @@ interface LiveSession {
   removed: boolean;
 }
 
-const EMPTY: LiveSession = { items: [], streaming: new Set(), approvals: new Map(), removed: false };
+const EMPTY: LiveSession = { snapshotId: 0, items: [], streaming: new Set(), approvals: new Map(), removed: false };
 
 /**
  * 条目归位：计划、用量、排着的输入与能回滚的回合另放；会话里做完的一步拿掉（它不进聊天记录，刷新之后同样没有；结果在聊天记录
@@ -84,6 +85,7 @@ export function useLiveSession(sessionId: string) {
         setState(current =>
           snapshot.items.reduce<LiveSession>((state, item) => place(state, item), {
             ...EMPTY,
+            snapshotId: current.snapshotId + 1,
             summary: snapshot.session,
             approvals: new Map(snapshot.approvals.map(approval => [approval.id, approval])),
             streaming: new Set(snapshot.streaming),
@@ -100,7 +102,10 @@ export function useLiveSession(sessionId: string) {
           return { ...next, streaming };
         }),
       delta: (itemId, text) => setState(current => appendDelta(current, itemId, text)),
-      failed: error => setState(current => ({ ...current, error })),
+      failed: error =>
+        setState(current =>
+          error instanceof RequestError && error.reason === 'not-found' ? { ...EMPTY, error } : { ...current, error },
+        ),
     });
     const offChanged = client.on('sessions/changed', change => {
       const summary = change.upserts.find(s => s.id === sessionId);
@@ -113,13 +118,13 @@ export function useLiveSession(sessionId: string) {
     };
   }, [client, sessionId, attempt]);
 
-  /** 取更早的一页接在前面；快照换过了（游标不同）就丢掉这一页 */
+  /** 取更早的一页接在前面；快照或游标换过了就丢掉这一页 */
   const loadEarlier = useCallback(async () => {
     const { before } = state;
     if (before === undefined) return;
     const page = await client.request('session/history', { sessionId, before });
     setState(current => {
-      if (current.before !== before) return current;
+      if (current.snapshotId !== state.snapshotId || current.before !== before) return current;
       const known = new Set(current.items.map(item => item.itemId));
       const earlier = page.items.filter(inTimeline).filter(item => !known.has(item.itemId));
       return { ...current, items: [...earlier, ...current.items], before: page.before };

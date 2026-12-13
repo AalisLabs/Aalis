@@ -11,9 +11,9 @@ import { summary } from './harness.js';
 // 会话工作台用例的条目、快照、设置行与后台任务，以及服务端推送的写法
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
-export type Approval = SessionSnapshot['approvals'][number];
+type Approval = SessionSnapshot['approvals'][number];
 
-export const EPOCH = 'epoch-1';
+const EPOCH = 'epoch-1';
 export const AT = new Date(2026, 9, 3, 10, 32).getTime();
 
 export const userMessage = (itemId: string, text: string, fields: Partial<Item<'user-message'>> = {}) =>

@@ -27,7 +27,7 @@ const CLIENT = { name: 'webui', version };
 
 // 线上的形状：帧里的文字已由服务端按全局层的语言渲染成字符串
 export type SessionSnapshot = Localized<SessionMethodResult<'session/subscribe'>>;
-export type InitializeResult = Localized<SessionMethodResult<'initialize'>>;
+type InitializeResult = Localized<SessionMethodResult<'initialize'>>;
 export type SessionSummary = Localized<DeclaredSessionSummary>;
 export type SessionItem = Localized<DeclaredSessionItem>;
 export type RoomGroup = Localized<DeclaredRoomGroup>;
@@ -72,7 +72,7 @@ export interface SubscriptionListener {
 }
 
 /** 不属于某个订阅的推送 */
-export type ConnectionNotification = Exclude<
+type ConnectionNotification = Exclude<
   SessionNotification,
   'item/started' | 'item/delta' | 'item/completed' | 'session/resync'
 >;

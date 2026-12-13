@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMethodParams, SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -290,4 +290,30 @@ describe('新会话页的设置', () => {
     expect(main().queryByRole('combobox', { name: '模型' })).toBeNull();
     expect(main().queryByRole('button', { name: /会话面板|设置/ })).toBeNull();
   });
+});
+
+it('新会话编辑了人设后直接点发送，第一轮发出前写入本次编辑', async () => {
+  app = await renderApp('/', {
+    'sessions/list': lists(() => []),
+    'session/config/layer/get': () => ({
+      items: [row('人设', { effective: '原来', source: 'place' })],
+      platform: 'webui',
+    }),
+    'session/create': () => ({ session: summary('fresh') }),
+    'session/config/update': () => ({ items: [] }),
+  });
+  fireEvent.change(input(), { target: { value: '开场' } });
+  fireEvent.click(await screen.findByText('原来'));
+  fireEvent.change(screen.getByDisplayValue('原来'), { target: { value: '新设定' } });
+  const send = main().getByRole('button', { name: '发送' });
+  fireEvent.mouseDown(send);
+  act(() => send.focus());
+  fireEvent.mouseUp(send);
+  fireEvent.click(send);
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ sessionId: 'fresh', value: '新设定' }]);
+  const order = writes()
+    .filter(([method]) => method !== 'session/create')
+    .map(([method]) => method);
+  expect(order).toEqual(['session/config/update', 'turn/send']);
 });

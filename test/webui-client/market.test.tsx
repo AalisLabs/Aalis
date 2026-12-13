@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { type Harness, installDialog, renderApp, restCalls } from './harness.js';
+import { choose, type Harness, installDialog, main, renderApp, restCalls } from './harness.js';
 
 let app: Harness | undefined;
 let restoreDialog: () => void;
@@ -30,9 +31,13 @@ const pkg = (name: string) => ({
   category: 'plugin',
   provides: [],
 });
+
+const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+const second = first.replace('page=1', 'page=2');
+const all = first.replace('page=1&kind=plugin', 'kind=all');
+const ten = Array.from({ length: 10 }, (_, i) => pkg(`@aalis/zz-${i}`));
+
 it('市场按服务端页翻页，并在刷新时重新请求当前页', async () => {
-  const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
-  const second = '/api/marketplace?q=&channel=stable&page=2&kind=plugin&status=all';
   const refreshed = `${second}&fresh=1`;
   app = await renderApp(
     '/market',
@@ -41,7 +46,6 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
       [first]: { packages: [pkg('first')], total: 11, page: 1, pageSize: 10 },
       [second]: { packages: [pkg('second')], total: 11, page: 2, pageSize: 10 },
       [refreshed]: { packages: [pkg('second')], total: 11, page: 2, pageSize: 10 },
-      '/api/system-components': { components: [] },
       '/api/marketplace/versions?name=first&version=1.0.0': {
         version: '1.0.0',
         publishedAt: '2026-05-01T00:00:00Z',
@@ -74,48 +78,37 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
 });
 
 it('翻页取数时保留导航并显示加载环，旧条目不可操作', async () => {
-  const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
-  const second = '/api/marketplace?q=&channel=stable&page=2&kind=plugin&status=all';
-  let releaseSecond: ((value: unknown) => void) | undefined;
+  const load = deferred<unknown>();
   app = await renderApp(
     '/market',
     {},
     {
       [first]: { packages: [pkg('first')], total: 11, page: 1, pageSize: 10 },
-      [second]: () =>
-        new Promise(resolve => {
-          releaseSecond = resolve;
-        }),
-      '/api/system-components': { components: [] },
+      [second]: () => load.promise,
     },
   );
   fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
   expect(await screen.findByRole('status', { name: '正在加载' })).toBeTruthy();
   expect(screen.getByRole('navigation', { name: '市场分页' })).toBeTruthy();
   expect(screen.getByText('first').closest('[inert]')).toBeTruthy();
-  await vi.waitFor(() => expect(releaseSecond).toBeDefined());
-  releaseSecond?.({ packages: [pkg('second')], total: 11, page: 2, pageSize: 10 });
+  await vi.waitFor(() => expect(restCalls().some(call => call.path === second)).toBe(true));
+  load.resolve({ packages: [pkg('second')], total: 11, page: 2, pageSize: 10 });
   expect(await screen.findByText('second')).toBeTruthy();
   expect(screen.queryByRole('status', { name: '正在加载' })).toBeNull();
 });
 
 it('初次进入市场加载时显示加载环，取数失败后结束加载状态', async () => {
-  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
-  let rejectLoad: ((error: Error) => void) | undefined;
+  const load = deferred();
   app = await renderApp(
     '/market',
     {},
     {
-      [path]: () =>
-        new Promise((_resolve, reject) => {
-          rejectLoad = reject;
-        }),
-      '/api/system-components': { components: [] },
+      [first]: () => load.promise,
     },
   );
   expect(await screen.findByRole('status', { name: '正在加载' })).toBeTruthy();
-  await vi.waitFor(() => expect(rejectLoad).toBeDefined());
-  rejectLoad?.(new Error('market unavailable'));
+  await vi.waitFor(() => expect(restCalls().some(call => call.path === first)).toBe(true));
+  load.reject(new Error('market unavailable'));
   expect(await screen.findByText(/market unavailable/)).toBeTruthy();
   expect(screen.queryByRole('status', { name: '正在加载' })).toBeNull();
 });
@@ -125,13 +118,11 @@ it('第二页加载失败后不能更新上一页的包', async () => {
     '/market',
     {},
     {
-      '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all': {
+      [first]: {
         packages: [{ ...pkg('first'), installed: true, updatable: true }],
         total: 11,
       },
-      '/api/marketplace?q=&channel=stable&page=2&kind=plugin&status=all': () =>
-        Promise.reject(new Error('next page unavailable')),
-      '/api/system-components': { components: [] },
+      [second]: () => Promise.reject(new Error('next page unavailable')),
     },
   );
   expect(await screen.findByRole('button', { name: '全选本页' })).toBeTruthy();
@@ -140,40 +131,57 @@ it('第二页加载失败后不能更新上一页的包', async () => {
   expect(screen.queryByRole('button', { name: '全选本页' })).toBeNull();
 });
 
-it('版本详情取数时显示加载环', async () => {
-  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
-  let releaseDetails: ((value: unknown) => void) | undefined;
+it('版本列表与所选版本的详情在各自取数时显示加载环', async () => {
+  const versions = deferred<unknown>();
+  const details = deferred<unknown>();
   app = await renderApp(
     '/market',
     {},
     {
-      [path]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
-      '/api/system-components': { components: [] },
-      '/api/marketplace/versions?name=first': {
-        versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }],
-      },
-      '/api/marketplace/versions?name=first&version=1.0.0': () =>
-        new Promise(resolve => {
-          releaseDetails = resolve;
-        }),
+      [first]: { packages: [pkg('first')], total: 1 },
+      '/api/marketplace/versions?name=first': () => versions.promise,
+      '/api/marketplace/versions?name=first&version=1.0.0': () => details.promise,
     },
   );
   fireEvent.click(await screen.findByRole('button', { name: '详情' }));
-  expect(await within(screen.getByRole('dialog')).findByRole('status')).toBeTruthy();
-  await vi.waitFor(() => expect(releaseDetails).toBeDefined());
-  releaseDetails?.({ version: '1.0.0', dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
-  expect(await screen.findByText('此版本未声明 npm 包依赖')).toBeTruthy();
-  expect(within(screen.getByRole('dialog')).queryByRole('status')).toBeNull();
+  const dialog = within(screen.getByRole('dialog'));
+  expect(await dialog.findByRole('status')).toBeTruthy();
+  await act(async () => versions.resolve({ versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] }));
+  expect(dialog.getByRole('combobox', { name: '选择版本' })).toBeTruthy();
+  expect(dialog.getByRole('status')).toBeTruthy();
+  await act(async () =>
+    details.resolve({ version: '1.0.0', dependencies: {}, peerDependencies: {}, optionalDependencies: {} }),
+  );
+  expect(dialog.getByText('此版本未声明 npm 包依赖')).toBeTruthy();
+  expect(dialog.queryByRole('status')).toBeNull();
 });
 
-it('详情随所选版本展示发布时间和依赖，且不可升级版本仍可查看', async () => {
-  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+it.each(['required', 'provides', 'optional'])('版本详情中的服务列表 %s 含有非文字项时提示回应无效', async key => {
   app = await renderApp(
     '/market',
     {},
     {
-      [path]: { packages: [{ ...pkg('first'), version: '1.1.0' }], total: 1, page: 1, pageSize: 10 },
-      '/api/system-components': { components: [] },
+      [first]: { packages: [pkg('first')], total: 1 },
+      '/api/marketplace/versions?name=first': { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
+      '/api/marketplace/versions?name=first&version=1.0.0': {
+        version: '1.0.0',
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+        service: { [key]: ['a', 1] },
+      },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  expect(await within(screen.getByRole('dialog')).findByText(/市场的回应不是预期的形状/)).toBeTruthy();
+});
+
+it('详情随所选版本展示发布时间和依赖，且不可升级版本仍可查看', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [{ ...pkg('first'), version: '1.1.0' }], total: 1, page: 1, pageSize: 10 },
       '/api/marketplace/versions?name=first': {
         versions: [
           { version: '1.1.0', channel: 'stable', upgradable: true },
@@ -214,13 +222,11 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
 });
 
 it('已安装且无可升级版本时，首次打开详情显示已装版本', async () => {
-  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
   app = await renderApp(
     '/market',
     {},
     {
-      [path]: { packages: [{ ...pkg('first'), version: '2.0.0', installed: true }], total: 1, page: 1, pageSize: 10 },
-      '/api/system-components': { components: [] },
+      [first]: { packages: [{ ...pkg('first'), version: '2.0.0', installed: true }], total: 1, page: 1, pageSize: 10 },
       '/api/marketplace/versions?name=first': {
         installed: '1.0.0',
         versions: [
@@ -248,7 +254,6 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
 });
 
 it('第二页切换发布来源时，从第一页查第三方稳定插件；空结果仍可清除筛选', async () => {
-  const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
   const third = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=available&publisher=third-party';
   const community = { ...pkg('@community/plugin-budget'), official: false };
   app = await renderApp(
@@ -256,7 +261,7 @@ it('第二页切换发布来源时，从第一页查第三方稳定插件；空�
     {},
     {
       [first]: { packages: [pkg('@aalis/plugin-first')], total: 11 },
-      [first.replace('page=1', 'page=2')]: { packages: [pkg('@aalis/plugin-last')], total: 11 },
+      [second]: { packages: [pkg('@aalis/plugin-last')], total: 11 },
       [first.replace('status=all', 'status=available')]: { packages: [pkg('@aalis/plugin-first')], total: 11 },
       [third.replace('page=1', 'page=2').replace('&publisher=third-party', '')]: {
         packages: [pkg('@aalis/plugin-last')],
@@ -264,28 +269,197 @@ it('第二页切换发布来源时，从第一页查第三方稳定插件；空�
       },
       [third]: { packages: [community], total: 1 },
       [third.replace('third-party', 'official')]: { packages: [], total: 0 },
-      [first.replace('kind=plugin', 'kind=all')]: { packages: [pkg('@aalis/plugin-first'), community], total: 2 },
       '/api/system-components': { components: [] },
+      [all]: {
+        packages: [pkg('@aalis/plugin-first'), community],
+        total: 2,
+      },
     },
   );
-  const choose = (label: string, option: string) => {
-    fireEvent.click(screen.getByRole('combobox', { name: label }));
-    fireEvent.click(screen.getByRole('option', { name: option }));
-  };
   await screen.findByText('@aalis/plugin-first');
-  choose('状态', '没装');
+  choose(screen.getByRole('combobox', { name: '状态' }), '没装');
   await vi.waitFor(() =>
     expect(restCalls().some(call => call.path === first.replace('status=all', 'status=available'))).toBe(true),
   );
   fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
   await screen.findByText('@aalis/plugin-last');
-  choose('发布来源', '第三方');
+  choose(screen.getByRole('combobox', { name: '发布来源' }), '第三方');
   expect(await screen.findByText('@community/plugin-budget')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '下一页' })).toBeNull();
   expect(restCalls().some(call => call.path === '/api/system-components')).toBe(false);
-  choose('发布来源', '官方');
+  choose(screen.getByRole('combobox', { name: '发布来源' }), '官方');
   expect(await screen.findByText('没有符合筛选的包')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
   expect(await screen.findByText('@community/plugin-budget')).toBeTruthy();
   expect(screen.getByText('@aalis/plugin-first')).toBeTruthy();
+});
+
+it('稳定渠道不能安装只有预览版的包', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [{ ...pkg('zz-preview'), version: '', official: false }], total: 1 },
+    },
+  );
+  expect(await screen.findByText('zz-preview')).toBeTruthy();
+  expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
+});
+
+it('市场每页十项，系统组件与市场包合并后仍分页，刷新后页数缩小就回到有内容的页', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: ten, total: 10 },
+      [all]: { packages: ten, total: 10 },
+      [`${all}&fresh=1`]: { packages: [pkg('zz-fresh')], total: 1 },
+      '/api/system-components': {
+        components: [{ name: '@aalis/core', version: '1.0.0', kind: 'core', origin: 'registry', updatable: false }],
+      },
+    },
+  );
+  await screen.findByText('@aalis/zz-0');
+  choose(screen.getByRole('combobox', { name: '类型' }), '全部');
+  await screen.findByText('第 1 / 2 页');
+  expect(document.querySelectorAll('.market-entry').length).toBe(10);
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  expect(await screen.findByText('@aalis/core')).toBeTruthy();
+  expect(document.querySelectorAll('.market-entry')).toHaveLength(1);
+  expect(restCalls().filter(call => call.path === '/api/system-components')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await screen.findByText('zz-fresh');
+  expect(screen.getByText('@aalis/core')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '上一页' })).toBeNull();
+});
+
+it('系统组件与同名包只显示一次，本地组件也按发布来源和安装状态筛选', async () => {
+  const system = first.replace('page=1&kind=plugin', 'kind=system');
+  const core = {
+    ...pkg('@aalis/core'),
+    category: 'core',
+    kind: 'core',
+    origin: 'registry',
+    installed: true,
+    updatable: true,
+  };
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('zz-plugin')], total: 1 },
+      [system]: { packages: [core], total: 1 },
+      [`${system}&publisher=third-party`]: { packages: [], total: 0 },
+      [first.replace('kind=plugin&status=all', 'kind=system&status=available&publisher=third-party')]: {
+        packages: [],
+        total: 0,
+      },
+      '/api/system-components': { components: [core, { ...core, name: 'zz-core' }, { ...core, name: '@aalis/extra' }] },
+    },
+  );
+  await screen.findByText('zz-plugin');
+  choose(screen.getByRole('combobox', { name: '类型' }), '系统组件');
+  await screen.findByText('zz-core');
+  expect(screen.getAllByText('@aalis/core')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '全选本页' }));
+  expect(screen.getByRole('button', { name: '更新所选（3）' })).toBeTruthy();
+  choose(screen.getByRole('combobox', { name: '发布来源' }), '第三方');
+  await vi.waitFor(() => expect(screen.queryByText('@aalis/extra')).toBeNull());
+  expect(screen.getByText('zz-core')).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false);
+  choose(screen.getByRole('combobox', { name: '状态' }), '没装');
+  await screen.findByText('没有符合筛选的包');
+  expect(screen.queryByText('zz-core')).toBeNull();
+});
+
+it('市场刷新后总页数缩小，用户仍能回到有内容的第一页', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: ten, total: 11 },
+      [second]: { packages: [pkg('@aalis/zz-last')], total: 11 },
+      [`${second}&fresh=1`]: { packages: [], total: 10 },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
+  await screen.findByText('@aalis/zz-last');
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  expect(await screen.findByText('@aalis/zz-0')).toBeTruthy();
+  expect(restCalls().some(call => call.path === `${second}&fresh=1`)).toBe(true);
+});
+
+it('由依赖管理的契约包在版本详情里也不提供独立安装', async () => {
+  const api = { ...pkg('@aalis/api-zz'), category: 'api' };
+  const versions = '/api/marketplace/versions?name=%40aalis%2Fapi-zz';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: ten, total: 10 },
+      [all]: { packages: [api], total: 1 },
+      '/api/system-components': { components: [] },
+      [versions]: { versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }] },
+      [`${versions}&version=1.0.0`]: {
+        version: '1.0.0',
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+    },
+  );
+  await screen.findByText('@aalis/zz-0');
+  choose(screen.getByRole('combobox', { name: '类型' }), '全部');
+  await screen.findByText('随依赖管理');
+  fireEvent.click(screen.getByRole('button', { name: '详情' }));
+  await screen.findByText('此版本未声明 npm 包依赖');
+  const install = within(screen.getByRole('dialog')).queryByRole('button', { name: '安装' });
+  expect(install?.matches(':enabled') ?? false).toBe(false);
+});
+
+it('按类型关键词搜索不丢掉服务端已经匹配的包', async () => {
+  const path = first.replace('q=', 'q=aalis-plugin');
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: ten, total: 10 },
+      [path]: { packages: [{ ...pkg('@aalis/zz-result'), keywords: [] }], total: 1 },
+    },
+  );
+  await screen.findByText('@aalis/zz-0');
+  fireEvent.change(main().getByRole('searchbox'), { target: { value: 'aalis-plugin' } });
+  expect(await screen.findByText('@aalis/zz-result', {}, { timeout: 2000 })).toBeTruthy();
+});
+
+it.each([
+  ['{"ok":fal', '结果未确认'],
+  ['{}', '市场的回应不是预期的形状'],
+])('安装回执 %s 无法确认成功时保留对话框并提示原因', async (body, reason) => {
+  const item = pkg('zz-package');
+  const node = { name: item.name, children: [] };
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [item], total: 1 },
+      [`${first}&fresh=1`]: { packages: [{ ...item, description: '刷新后的包说明' }], total: 1 },
+      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': {
+        upstream: node,
+        downstream: node,
+        services: { required: [], provides: [] },
+        serviceDependents: [],
+      },
+      '/api/marketplace/install': () => new Response(body, { status: 200 }),
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '安装' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
+  await act(async () => {});
+  expect(restCalls().some(call => call.path === '/api/marketplace/install')).toBe(true);
+  expect(screen.queryByText('已安装 zz-package')).toBeNull();
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  expect(screen.getByText(new RegExp(reason))).toBeTruthy();
+  expect(await screen.findByText('刷新后的包说明')).toBeTruthy();
 });

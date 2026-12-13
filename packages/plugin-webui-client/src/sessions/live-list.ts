@@ -100,23 +100,43 @@ export function useSessionList(query: SessionListQuery) {
       workspaces = change.workspaces;
     };
 
+    const fetchPage = (cursor?: string) => client.request('sessions/list', { ...scope, limit: PAGE_LIMIT, cursor });
     async function load(): Promise<void> {
       const mine = ++generation;
       const stale = () => disposed || mine !== generation;
       for (let round = 1; ; round++) {
         pending = [];
         const fetched = new Map<string, SessionSummary>();
-        let pages = 0;
+        const merge = (sessions: readonly SessionSummary[]) => {
+          for (const s of sessions) fetched.set(s.id, s);
+        };
+        const cursors: Array<string | undefined> = [];
+        let processed = 0;
         let cursor: string | undefined;
         try {
           do {
-            const page = await client.request('sessions/list', { ...scope, limit: PAGE_LIMIT, cursor });
+            const page = await fetchPage(cursor);
             if (stale()) return;
-            for (const s of page.sessions) fetched.set(s.id, s);
+            // 最后一遍不能靠增量补齐跨页前移的行。已读项删除或换位时，按受影响的行数向前覆盖页界，
+            // 只用服务端给过的游标。按 id 合并，随后照常应用全部增量。
+            if (round === FETCH_ATTEMPTS) {
+              let shifted = 0;
+              for (const change of pending.slice(processed)) {
+                for (const id of change.removes) if (fetched.has(id)) shifted++;
+                for (const s of change.upserts) if (fetched.has(s.id)) shifted++;
+              }
+              processed = pending.length;
+              for (let i = cursors.length - 1; i >= 0 && shifted > 0; i--, shifted -= PAGE_LIMIT) {
+                const overlap = await fetchPage(cursors[i]);
+                if (stale()) return;
+                merge(overlap.sessions);
+              }
+            }
+            merge(page.sessions);
             groups = page.groups;
             workspaces = page.workspaces;
+            cursors.push(cursor);
             cursor = page.nextCursor;
-            pages++;
           } while (cursor !== undefined);
         } catch (err) {
           if (stale()) return;
@@ -125,7 +145,7 @@ export function useSessionList(query: SessionListQuery) {
           if (!(err instanceof ConnectionLostError)) publish(err as Error);
           return;
         }
-        if (pages > 1 && pending.length > 0 && round < FETCH_ATTEMPTS) continue;
+        if (cursors.length > 1 && pending.length > 0 && round < FETCH_ATTEMPTS) continue;
         rows = fetched;
         for (const change of pending) apply(change, fetched);
         pending = undefined;

@@ -18,7 +18,7 @@ import { useConnection } from '../connection';
 import { text, tr } from '../language';
 import { packedTexts } from '../language-provider';
 import { useHost, usePluginNames } from '../plugins/list';
-import { isRecord, useJson } from '../rest';
+import { isRecord, pageBase, useJson } from '../rest';
 import { paths } from '../routes';
 import { formatValue } from '../settings/field';
 import { t } from '../texts';
@@ -84,7 +84,7 @@ export function FramePage({ page, sessionId, reloads, reload }: FramePageProps) 
  * 错误），取到后挂框架
  */
 function Mount({ page, sessionId, reload }: Omit<FramePageProps, 'reloads'>) {
-  const path = `/api/pages/${encodeURIComponent(page.instance)}/${encodeURIComponent(page.key)}/texts`;
+  const path = `${pageBase(page)}/texts`;
   const fetched = useJson(path, parseTexts, 0);
   if (fetched.error) return <FetchError what={tr('frameTexts')} error={fetched.error} retry={reload} />;
   if (!fetched.value) return <FrameArea loading />;

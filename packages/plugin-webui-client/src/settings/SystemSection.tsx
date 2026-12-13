@@ -5,11 +5,11 @@ import { FetchError } from '../components/FetchError';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
-import { deleteJson, isRecord, postJson, putJson, useJson } from '../rest';
+import { isRecord, postJson, putJson, useJson } from '../rest';
 import type { Field } from './field';
 import { LoginToken } from './LoginToken';
 import { SettingRow } from './SettingRow';
-import { useServices } from './services';
+import { savePreference, serviceField, useServices } from './services';
 
 // 设置的「系统」：宿主配置的核心键（来源是配置文件或默认，要重启的键写明，改了之后出「重启以生效」与重启按钮）、登录口令、
 // 服务偏好（全局偏好：有几个提供者的服务选用哪一个，界面前端与模型服务也在其中）与数据目录
@@ -120,7 +120,7 @@ function ServicePreferences() {
   if (!error && services.length === 0) return null;
   const base = (name: string) => `/api/services/${encodeURIComponent(name)}/prefer`;
   const save = (name: string) => async (contextId: unknown) => {
-    await (contextId === null ? deleteJson(base(name)) : postJson(base(name), { contextId }));
+    await savePreference(base(name), contextId);
     refetch();
   };
   return (
@@ -142,11 +142,7 @@ function ServicePreferences() {
           return (
             <SettingRow
               key={service.name}
-              field={{
-                type: 'select',
-                label: service.name,
-                options: service.providers.map(provider => ({ label: provider.label, value: provider.contextId })),
-              }}
+              field={serviceField(service)}
               value={service.providers[0]?.contextId}
               source={preferred ? tr('servicePreferences') : tr('sourceDefault')}
               reset={service.preferred === null ? undefined : tr('resetDefault')}

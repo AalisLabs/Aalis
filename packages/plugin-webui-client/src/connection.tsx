@@ -50,6 +50,18 @@ export function useConnection(): Connection {
   return connection;
 }
 
+export function useAdminRefresh(event: 'plugins.changed' | 'attention.changed', refresh: () => void) {
+  const { admin } = useConnection();
+  useEffect(() => {
+    const offEvent = admin.on(event, refresh);
+    const offReconnect = admin.onReconnect(refresh);
+    return () => {
+      offEvent();
+      offReconnect();
+    };
+  }, [admin, event, refresh]);
+}
+
 export const useSessionClient = () => useConnection().session;
 export const useFeatures = () => useConnection().features;
 

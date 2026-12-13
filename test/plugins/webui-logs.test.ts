@@ -2,10 +2,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LogFilter, WebuiAdminClientMessage, WebuiAdminEvent } from '../../packages/api-webui/src/index.js';
+import {
+  type LogFilter,
+  logMatcher,
+  type WebuiAdminClientMessage,
+  type WebuiAdminEvent,
+} from '../../packages/api-webui/src/index.js';
 import { App, definePlugin } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
+import { parseLogFilter, logMatcher as serverMatcher } from '../../packages/plugin-webui-server/src/logs.js';
 import {
   DefaultLogger,
   formatLogLine,
@@ -63,6 +69,35 @@ const HISTORY = [
   line(7, 'info', 'aalis:zz-log-gone', '卸掉的插件'),
   line(8, 'info', 'aalis', '根作用域'),
 ];
+
+describe('日志筛选规则', () => {
+  it('按级别下限、正文和最长的已登记实例名同时筛选，仍可查询已卸载实例', () => {
+    const match = logMatcher(['zz-log-a', 'zz-log-a:2', 'zz-log-b']);
+    const selected = (filter: LogFilter) => HISTORY.filter(match(filter)).map(entry => entry.seq);
+    expect(selected({})).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(selected({ plugin: 'zz-log-a' })).toEqual([1, 2]);
+    expect(selected({ plugin: 'zz-log-a:2', level: 'warn', text: '实例' })).toEqual([3, 4]);
+    expect(selected({ plugin: 'zz-log-a:2', level: 'error', text: '实例' })).toEqual([4]);
+    expect(selected({ plugin: 'zz-log-b', text: 'tIMEoUT' })).toEqual([5]);
+    expect(selected({ plugin: 'zz-log-b', text: '启动' })).toEqual([]);
+    expect(selected({ plugin: 'zz-log-gone' })).toEqual([7]);
+    expect(selected({ plugin: 'zz-log' })).toEqual([]);
+  });
+
+  it('服务端沿用同一订阅时也按当前登记表区分后缀实例与子作用域', () => {
+    const names = new Set(['zz-log-a']);
+    const match = serverMatcher(name => names.has(name))({ plugin: 'zz-log-a' });
+    expect(HISTORY.filter(match)).toEqual(HISTORY.slice(0, 4));
+    names.add('zz-log-a:2');
+    expect(HISTORY.filter(match)).toEqual(HISTORY.slice(0, 2));
+  });
+
+  it('服务端接受最低级别，忽略空筛选，拒绝未知级别和重复参数', () => {
+    expect(parseLogFilter({ level: 'debug', plugin: '', text: '' })).toEqual({ level: 'debug' });
+    expect(parseLogFilter({ level: 'other' })).toBeUndefined();
+    expect(parseLogFilter({ level: ['warn', 'error'] })).toBeUndefined();
+  });
+});
 
 /**
  * 启动 webui-server：host-logs 的历史读临时数据目录的 logs/latest.log，实时接 pageHub；装着 zz-log-a、它的实例 2 与

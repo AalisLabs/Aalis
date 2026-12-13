@@ -22,7 +22,7 @@ type Attachment = Extract<SessionItem, { kind: 'user-message' }>['attachments'][
 /** 内容判不出是不是 Markdown：名字只决定预览怎么渲染（这两种渲染出来、别的原样），不决定能不能预览 */
 const MARKDOWN_TYPES = new Set(['md', 'markdown']);
 /** 预览最多读这么大，再大的不读完、直接下载 */
-const PREVIEW_LIMIT_KB = 512;
+const PREVIEW_LIMIT = 512 * 1024;
 
 const extensionOf = (name: string) => {
   const at = name.lastIndexOf('.');
@@ -121,11 +121,24 @@ async function openFile(href: string, signal: AbortSignal): Promise<Opened> {
       isRecord(body) && typeof body.error === 'string' ? body.error : tr('fileStatus', { status: response.status }),
     );
   }
-  if (!(Number(response.headers.get('Content-Length')) <= PREVIEW_LIMIT_KB * 1024)) {
+  if (!(Number(response.headers.get('Content-Length')) <= PREVIEW_LIMIT)) {
     await response.body?.cancel();
     return { download: undefined };
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const reader = response.body?.getReader();
+  const buffer = new Uint8Array(PREVIEW_LIMIT);
+  let length = 0;
+  while (reader) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (length + value.byteLength > buffer.length) {
+      await reader.cancel();
+      return { download: undefined };
+    }
+    buffer.set(value, length);
+    length += value.byteLength;
+  }
+  const bytes = buffer.subarray(0, length);
   const text = decodeUtf8Text(bytes);
   return text === null ? { download: new Blob([bytes]) } : { text };
 }

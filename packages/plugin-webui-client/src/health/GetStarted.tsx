@@ -3,11 +3,11 @@ import { useEffect, useReducer, useState } from 'react';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
 import { FetchError } from '../components/FetchError';
-import { useConnection } from '../connection';
+import { useAdminRefresh, useConnection } from '../connection';
 import { tr } from '../language';
 import { usePluginAction } from '../plugins/action';
 import { InstallDialog } from '../plugins/InstallDialog';
-import { CHAT, LLM, type PluginRow, useFindPlugin, useHost, usePlugins } from '../plugins/list';
+import { CHAT, LLM, labelOf, type PluginRow, useFindPlugin, useHost, usePlugins } from '../plugins/list';
 import { parseMarket } from '../plugins/Market';
 import { fixLink, markerOf, pluginName, statusLine, statusOf } from '../plugins/status';
 import { postJson, useJson } from '../rest';
@@ -24,16 +24,8 @@ export function GetStarted() {
   const { admin } = useConnection();
   const host = useHost();
   const [version, reload] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    const offs = [
-      admin.on('plugins.changed', reload),
-      admin.on('attention.changed', reload),
-      admin.onReconnect(reload),
-    ];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin]);
+  useAdminRefresh('plugins.changed', reload);
+  useEffect(() => admin.on('attention.changed', reload), [admin, reload]);
   const { value: models, error } = useJson('/api/models/llm', parseModels, version);
   if (models?.some(model => model.capabilities?.includes(CHAT)) || (!models && !error)) return null;
   return (
@@ -83,7 +75,7 @@ function ChooseModel() {
     .map(
       (pkg): Row => ({
         key: `market:${pkg.name}`,
-        title: pkg.displayName ?? pkg.name,
+        title: labelOf(pkg),
         detail: pkg.description || undefined,
         action: (
           <Button disabled={action.busy !== undefined} onClick={() => setInstalling(pkg)}>

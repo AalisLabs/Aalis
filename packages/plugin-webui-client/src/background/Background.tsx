@@ -126,29 +126,30 @@ function TaskStatus({ task }: { task: BackgroundTask }) {
 }
 
 /** 停止按钮：不弹确认，请求在途时不能再按，失败写进 Toast；停下来的状态等推送 */
-export function StopButton({ label, stop }: { label: string; stop(): Promise<unknown> }) {
+function useStop(stop: () => Promise<unknown>) {
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
   const [busy, setBusy] = useState(false);
-  return (
-    <IconButton
-      icon={CircleStop}
-      label={label}
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        stop()
-          .catch((err: Error) =>
-            toast({
-              kind: 'danger',
-              text: tr('actionFailed', { action: t('stop'), error: err.message }),
-              source: sessions,
-            }),
-          )
-          .finally(() => setBusy(false));
-      }}
-    />
-  );
+  const onClick = async () => {
+    setBusy(true);
+    try {
+      await stop();
+    } catch (err) {
+      toast({
+        kind: 'danger',
+        text: tr('actionFailed', { action: t('stop'), error: (err as Error).message }),
+        source: sessions,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, onClick };
+}
+
+export function StopButton({ label, stop }: { label: string; stop(): Promise<unknown> }) {
+  const { busy, onClick } = useStop(stop);
+  return <IconButton icon={CircleStop} label={label} disabled={busy} onClick={onClick} />;
 }
 
 function StopTask({ task }: { task: BackgroundTask }) {
@@ -176,13 +177,21 @@ function LastLine({ line }: { line: string }) {
   );
 }
 
+function TaskActions({ task, onOutput }: { task: BackgroundTask; onOutput?(): void }) {
+  return (
+    <>
+      {onOutput && <IconButton icon={ScrollText} label={tr('outputOf', { name: taskName(task) })} onClick={onOutput} />}
+      {task.status === 'running' && <StopTask task={task} />}
+    </>
+  );
+}
+
 /** 时间线里转了后台的工具卡下面一行：最后一行，「输出」与在跑时的「停止」 */
 export function TaskFoot({ task, onOutput }: { task: BackgroundTask; onOutput(): void }) {
   return (
     <div className="task-foot">
       {task.lastLine !== undefined && <LastLine line={task.lastLine} />}
-      <IconButton icon={ScrollText} label={tr('outputOf', { name: taskName(task) })} onClick={onOutput} />
-      {task.status === 'running' && <StopTask task={task} />}
+      <TaskActions task={task} onOutput={onOutput} />
     </div>
   );
 }
@@ -241,10 +250,7 @@ function TaskRow({ task, onOutput }: { task: BackgroundTask; onOutput?(): void }
           </span>
         )}
         <span className="task-actions">
-          {onOutput && (
-            <IconButton icon={ScrollText} label={tr('outputOf', { name: taskName(task) })} onClick={onOutput} />
-          )}
-          {task.status === 'running' && <StopTask task={task} />}
+          <TaskActions task={task} onOutput={onOutput} />
         </span>
       </div>
       {task.lastLine !== undefined && <LastLine line={task.lastLine} />}
@@ -402,11 +408,9 @@ interface BackgroundTabProps {
 /** 会话面板的「后台」标签：顶上「全部停止」（有在跑的才有），下面子会话与工具调用两组；桌面上日志在这里打开 */
 export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps) {
   const client = useSessionClient();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
   const phone = usePhone();
   const background = useBackground();
-  const [stopping, setStopping] = useState(false);
+  const stopAll = useStop(() => client.request('background/stopAll', { sessionId: session.id }));
   const shown = phone ? undefined : tasks.find(task => task.id === log);
   if (shown) {
     return (
@@ -425,23 +429,7 @@ export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps
   return (
     <div className="background">
       {session.background > 0 && (
-        <Button
-          icon={CircleStop}
-          busy={stopping}
-          onClick={() => {
-            setStopping(true);
-            client
-              .request('background/stopAll', { sessionId: session.id })
-              .catch((err: Error) =>
-                toast({
-                  kind: 'danger',
-                  text: tr('actionFailed', { action: t('stop'), error: err.message }),
-                  source: sessions,
-                }),
-              )
-              .finally(() => setStopping(false));
-          }}
-        >
+        <Button icon={CircleStop} {...stopAll}>
           {tr('stopAll')}
         </Button>
       )}
@@ -476,31 +464,42 @@ export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode
   const client = useSessionClient();
   const [log, setLog] = useState<LogState>({ text: '', truncated: false });
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
-  // 取数一个接一个：后一次从前一次取到的位置接着取
-  const queue = useRef(Promise.resolve());
+  // 在途时来的变化合成一次增量读取。卸下时撤销还未开始的读取。
+  const reading = useRef(false);
+  const queued = useRef(false);
   const end = useRef<number>(undefined);
 
   useEffect(() => {
-    queue.current = queue.current.then(async () => {
-      try {
-        const after = end.current;
-        const output = await client.request('background/output', {
-          taskId: task.id,
-          ...(after === undefined ? {} : { after }),
-        });
-        end.current = output.end;
-        setLog(current => {
-          const text = output.truncated ? output.text : current.text + output.text;
-          return {
-            text: text.slice(-LOG_KEEP),
-            end: output.end,
-            truncated: current.truncated || output.truncated || text.length > LOG_KEEP,
-          };
-        });
-      } catch (err) {
-        setLog(current => ({ ...current, error: err as Error }));
+    queued.current = true;
+    const drain = async () => {
+      reading.current = true;
+      while (queued.current) {
+        queued.current = false;
+        try {
+          const after = end.current;
+          const output = await client.request('background/output', {
+            taskId: task.id,
+            ...(after === undefined ? {} : { after }),
+          });
+          end.current = output.end;
+          setLog(current => {
+            const text = output.truncated ? output.text : current.text + output.text;
+            return {
+              text: text.slice(-LOG_KEEP),
+              end: output.end,
+              truncated: current.truncated || output.truncated || text.length > LOG_KEEP,
+            };
+          });
+        } catch (err) {
+          setLog(current => ({ ...current, error: err as Error }));
+        }
       }
-    });
+      reading.current = false;
+    };
+    if (!reading.current) void drain();
+    return () => {
+      queued.current = false;
+    };
   }, [client, task.id, task.lastOutputAt, task.status, attempt]);
 
   return (
@@ -508,7 +507,7 @@ export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode
       <div className="task-log-bar">
         {lead}
         <TaskStatus task={task} />
-        {task.status === 'running' && <StopTask task={task} />}
+        <TaskActions task={task} />
         <CopyButton text={log.text} label={tr('copyOutput')} />
       </div>
       {log.truncated && <p className="task-log-note">{tr('outputTruncated')}</p>}

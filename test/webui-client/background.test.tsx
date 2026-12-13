@@ -360,6 +360,21 @@ describe('「后台」标签', () => {
     expect(app.where()).toBe('/s/c-run');
   });
 
+  it('任务日志只在运行中提供停止操作，不重复显示输出按钮', async () => {
+    app = await renderApp(
+      '/s/s1/background',
+      handlers({ tasks: [DEV], output: () => ({ text: '', end: 0, truncated: false }) }),
+    );
+    const output = { name: '输出「npm run dev」' };
+    const stop = { name: '停止「npm run dev」' };
+    fireEvent.click(await panel().findByRole('button', output));
+    expect(panel().queryByRole('button', output)).toBeNull();
+    fireEvent.click(panel().getByRole('button', stop));
+    await vi.waitFor(() => expect(requests('background/stop')).toEqual([{ taskId: DEV.id }]));
+    await act(async () => pushTasks([{ ...DEV, status: 'stopped', endedAt: AT + 62_000 }]));
+    expect(panel().queryByRole('button', stop)).toBeNull();
+  });
+
   it('输出：在标签里打开日志，取新增的接在后面，可复制；最新的在底部跟着走；超出缓冲时写明前面的已丢弃、取回的换掉旧的；回到列表', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -878,4 +893,25 @@ describe('子会话页', () => {
     fireEvent.click(main().getByRole('button', { name: '返回' }));
     expect(app.where()).toBe('/s/mid');
   });
+});
+
+it.each(['留在日志', '回到列表'])('输出请求期间多次推送，%s 时只取仍需的增量', async action => {
+  const task = backgroundTask('bg');
+  app = await renderApp('/s/s1/background', {
+    'session/subscribe': () => snapshot([], { session: { background: 1 } }),
+    'background/list': () => ({ tasks: [task] }),
+    'background/watch': () => ({}),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '输出「exec」' }));
+  await act(async () => {});
+  expect(requests('background/output')).toHaveLength(1);
+  for (let i = 1; i <= 3; i++) act(() => pushTasks([{ ...task, lastOutputAt: task.startedAt + i }]));
+  if (action === '回到列表') fireEvent.click(screen.getByRole('button', { name: '回到列表' }));
+  server().serve({ 'background/output': () => ({ text: 'b', end: 2, truncated: false }) });
+  await act(async () => server().reply('background/output', { text: 'a', end: 1, truncated: false }));
+  expect(requests('background/output')).toHaveLength(action === '回到列表' ? 1 : 2);
+  if (action === '留在日志') {
+    expect(requests('background/output')[1]).toMatchObject({ after: 1 });
+    expect(screen.getByText('ab')).toBeTruthy();
+  }
 });

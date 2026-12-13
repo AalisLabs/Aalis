@@ -314,6 +314,7 @@ const SOURCE = {
   close: '关闭',
   withShortcut: '{label}（{shortcut}）',
   connectionOutsideProvider: '只能在 ConnectionProvider 里取连接',
+  restInvalidJson: '{path} 的回应无法解析，结果未确认',
   restStatus: '{path} 回了 {status}',
   connectionServerClosed: '服务端已关闭，连上后自动刷新页面',
   connectionRefused:

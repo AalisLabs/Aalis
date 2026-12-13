@@ -2,6 +2,7 @@ import { ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { lower } from '../format';
+import { composing } from '../keys';
 import { tr } from '../language';
 import { usePopover } from './popover';
 import './Select.css';
@@ -76,6 +77,7 @@ export function Select({ value, options, onChange, placeholder, variant, note, c
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (composing(event.nativeEvent)) return;
     const index = activeOption ? enabled.indexOf(activeOption) : -1;
     let next: number;
     if (event.key === 'ArrowDown') next = index + 1;
@@ -134,7 +136,7 @@ export function Select({ value, options, onChange, placeholder, variant, note, c
             {...layer}
             onKeyDown={event => {
               // 过滤框与列表自己处理 Esc
-              if (event.key !== 'Escape' || event.defaultPrevented) return;
+              if (event.key !== 'Escape' || event.defaultPrevented || composing(event.nativeEvent)) return;
               event.preventDefault();
               close(true);
             }}

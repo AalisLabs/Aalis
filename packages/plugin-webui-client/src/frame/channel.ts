@@ -19,7 +19,7 @@ import type { Localized } from '@aalis/schema-i18n';
 import { language, tr } from '../language';
 import type { AdminClient } from '../protocol/admin-client';
 import { ConnectionLostError, INVALID_PARAMS, RequestError, type SessionClient } from '../protocol/session-client';
-import { getJson, isRecord, postJson, RestError } from '../rest';
+import { getJson, isRecord, messageOf, pageBase, postJson, RestError } from '../rest';
 
 // 插件前端的消息通道，宿主一侧。先在窗口上等框架的 hello，核过来源窗口、nonce 与主版本，交给框架一个专用端口，
 // 之后只走这个端口。框架发来的每条消息先过 api-webui 的校验函数；实例、页面与会话面板的会话一律取挂载时的值；
@@ -174,7 +174,7 @@ export function mountFrame(iframe: HTMLIFrameElement, nonce: string, host: Frame
 /** 建专用端口随 init 交给框架，之后按消息转发。返回拆掉通道 */
 function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => void): () => void {
   const { page, sessionId, session, admin, texts } = host;
-  const base = `/api/pages/${enc(page.instance)}/${enc(page.key)}`;
+  const base = pageBase(page);
   const closed = new AbortController();
   const { port1: port, port2 } = new MessageChannel();
   let pending = 0;
@@ -242,7 +242,7 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     };
     try {
       const reply = await rest(() => postJson(`${base}/actions/${enc(name)}`, body));
-      const message = isRecord(reply) && typeof reply.message === 'string' ? reply.message : null;
+      const message = messageOf(reply) ?? null;
       if (confirmed && message !== null) host.report('success', message);
       return message;
     } catch (err) {

@@ -20,14 +20,14 @@ import { AttentionList } from '../health/AttentionList';
 import { useAttention } from '../health/attention';
 import { text, tr } from '../language';
 import { instanceName, pageAddress, usePages } from '../pages/registry';
-import { deleteJson, isRecord, postJson, RestError } from '../rest';
+import { deleteJson, isRecord, messageOf, postJson, RestError } from '../rest';
 import { paths } from '../routes';
 import { type Field, isSessionEntry } from '../settings/field';
 import { SettingRow } from '../settings/SettingRow';
-import { useServices } from '../settings/services';
+import { savePreference, serviceField, useServices } from '../settings/services';
 import { Main, useShell } from '../shell/Shell';
 import { t } from '../texts';
-import { messageOf, type PluginAction, usePluginAction } from './action';
+import { type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallWarning } from './disclosure';
 import { labelOf, type PluginRow, useFindPlugin, useHost, usePackageManager, usePlugins } from './list';
@@ -484,7 +484,7 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
   if (!error && shown.length === 0) return null;
   const base = (name: string) => `/api/plugins/${enc(row.instanceId)}/services/${enc(name)}/prefer`;
   const save = (name: string) => async (contextId: unknown) => {
-    await (contextId === null ? deleteJson(base(name)) : postJson(base(name), { contextId }));
+    await savePreference(base(name), contextId);
     await refresh();
   };
   return (
@@ -520,11 +520,7 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
           return (
             <div key={service.name}>
               <SettingRow
-                field={{
-                  type: 'select',
-                  label: service.name,
-                  options: service.providers.map(provider => ({ label: provider.label, value: provider.contextId })),
-                }}
+                field={serviceField(service)}
                 value={preferred}
                 source={preferred === undefined ? undefined : tr('basisPlugin')}
                 note={
@@ -569,7 +565,7 @@ function Pages({ row }: { row: PluginRow }) {
           return (
             <li key={page.key}>
               {to ? <Link to={to}>{page.title}</Link> : <span>{page.title}</span>}
-              <span className="plugin-page-detail">
+              <span>
                 {!page.frame
                   ? text(PLACEMENTS[page.placement])
                   : host.length > 0

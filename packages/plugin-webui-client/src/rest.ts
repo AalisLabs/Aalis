@@ -32,14 +32,23 @@ export const issuesOf = (value: unknown): Issue[] =>
       )
     : [];
 
+export const pageBase = (page: { instance: string; key: string }) =>
+  `/api/pages/${encodeURIComponent(page.instance)}/${encodeURIComponent(page.key)}`;
+
+export const messageOf = (reply: unknown) =>
+  isRecord(reply) && typeof reply.message === 'string' ? reply.message : undefined;
+
+export const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+
 async function request(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, headers: { Accept: 'application/json', ...init.headers } });
-  const text = await response.text().catch(() => '');
+  const text = await response.text();
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    // 不是 JSON：body 留空
+    if (response.ok) throw new RestError(tr('restInvalidJson', { path }), response.status);
   }
   if (!response.ok) {
     const error = isRecord(body) ? body : {};

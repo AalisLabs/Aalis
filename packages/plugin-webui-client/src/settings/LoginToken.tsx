@@ -86,7 +86,7 @@ export function LoginToken() {
         <>
           <p className="settings-note">{tr(MODES[value.mode])}</p>
           <div className="login-token-row">
-            <code className="login-token-value">{shown ? value.token : '••••••••••••'}</code>
+            <code className="settings-path">{shown ? value.token : '••••••••••••'}</code>
             <IconButton
               icon={shown ? EyeOff : Eye}
               label={shown ? tr('hideToken') : tr('showToken')}

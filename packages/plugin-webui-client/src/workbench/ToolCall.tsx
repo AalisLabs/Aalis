@@ -11,11 +11,12 @@ import { StatusText } from '../components/StatusText';
 import { useToast } from '../components/Toast';
 import { type Approval, useSessionClient } from '../connection';
 import { clockTime, duration, partsText, speakerName } from '../format';
+import { composing } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { type BackgroundTask, RequestError, type SessionItem } from '../protocol/session-client';
 import { t } from '../texts';
-import { awaitingApproval, displayOf } from './fold';
+import { awaitingApproval, displayOf, kindOf } from './fold';
 import './ToolCall.css';
 
 // 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看。
@@ -100,7 +101,7 @@ export function ToolCall({ item, sessionId, open, onToggle, approval, openLog }:
   const task = item.taskId === undefined ? undefined : tasks?.get(item.taskId);
   const generating = item.status === 'generating';
   const waiting = awaitingApproval(item);
-  const Icon = TOOL_ICONS[displayOf(item)?.kind ?? 'generic'];
+  const Icon = TOOL_ICONS[kindOf(item)];
   const parts = [
     item.settlement && settlementText(item.settlement),
     item.status === 'failed' && failureOf(item),
@@ -127,7 +128,7 @@ export function ToolCall({ item, sessionId, open, onToggle, approval, openLog }:
       {task && <TaskFoot task={task} onOutput={() => openLog(task.id)} />}
       {item.canBackground && <MoveToBackground sessionId={sessionId} callId={item.itemId} />}
       {open && !generating && <ToolDetails item={item} />}
-      {waiting && approval && <ApprovalCard approval={approval} />}
+      {waiting && approval && <ApprovalCard key={approval.id} approval={approval} />}
     </div>
   );
 }
@@ -322,7 +323,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             onChange={event => setNote(event.target.value)}
             onKeyDown={event => {
               // Esc 放弃附理由，不再交给外面（外面的 Esc 是停止这一轮）
-              if (event.key !== 'Escape') return;
+              if (event.key !== 'Escape' || composing(event.nativeEvent)) return;
               event.preventDefault();
               closeNote();
             }}

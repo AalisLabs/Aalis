@@ -185,6 +185,7 @@ export function useFold() {
 type Fold = ReturnType<typeof useFold>;
 
 interface TimelineProps {
+  snapshotId: number;
   sessionId: string;
   /** 房间：逐条写说话人与时间 */
   room: boolean;
@@ -217,11 +218,10 @@ interface EntriesProps extends TimelineProps {
 
 export function Timeline(props: TimelineProps) {
   const { items, before, loadEarlier } = props;
-  const { blocks, silent } = useMemo(() => {
+  const blocks = useMemo(() => {
     const all = toBlocks(items);
     const counts = silentCounts(all);
-    const shown = all.flatMap((block, index) => (drawn(block, counts[index]) ? [index] : []));
-    return { blocks: shown.map(index => all[index] as Block), silent: shown.map(index => counts[index]) };
+    return all.flatMap((block, index) => (drawn(block, counts[index]) ? [{ block, silent: counts[index] }] : []));
   }, [items]);
   // 时间线从最新往前连续加载：一条消息出现时，比它晚的撤回通知都已加载
   const recalled = useMemo(
@@ -235,15 +235,16 @@ export function Timeline(props: TimelineProps) {
   const undo = useRewindUndo(props.sessionId);
   return (
     <section className="timeline" aria-label={tr('conversation')}>
-      {before !== undefined && <Earlier load={loadEarlier} />}
-      {blocks.map((block, index) => {
-        const previous = blocks[index - 1];
-        const gap = !previous || startOf(block) - endOf(previous) > TIME_GAP_MS;
+      {before !== undefined && <Earlier key={props.snapshotId} load={loadEarlier} />}
+      {blocks.map(({ block, silent }, index) => {
+        const previous = blocks[index - 1]?.block;
+        const start = startOf(block);
+        const gap = !previous || start - endOf(previous) > TIME_GAP_MS;
         return (
           <Fragment key={block.key}>
             {gap && (
               <p className="timeline-time">
-                <time dateTime={new Date(startOf(block)).toISOString()}>{clockTime(startOf(block))}</time>
+                <time dateTime={new Date(start).toISOString()}>{clockTime(start)}</time>
               </p>
             )}
             <TurnBlock
@@ -252,7 +253,7 @@ export function Timeline(props: TimelineProps) {
               block={block}
               last={index === blocks.length - 1}
               latestTurn={latest}
-              silent={silent[index]}
+              silent={silent}
               checkpoint={block.turnId === undefined ? undefined : checkpoints.get(block.turnId)}
               onUndo={() => void undo(block.turnId as string)}
               onRewind={scope =>
@@ -347,7 +348,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
     ...(checkpoint?.chat
       ? [{ label: tr(range ? 'rangeChat' : 'rewindChat'), danger: true, onSelect: () => onRewind('chat') }]
       : []),
-    ...(canRewindFiles && checkpoint?.chat
+    ...(canRewindFiles && checkpoint.chat
       ? [
           {
             label: tr(range ? 'rangeBoth' : 'rewindCodeAndChat'),
@@ -357,14 +358,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
         ]
       : []),
   ];
-  const rewindable =
-    features.rewind &&
-    choices.length > 0 &&
-    block.turnId !== undefined &&
-    recorded &&
-    settled &&
-    !props.running &&
-    !block.idle;
+  const rewindable = features.rewind && choices.length > 0 && recorded && settled && !props.running && !block.idle;
   const outcomeText = outcomeLine(block, silent);
   // 最近一轮被打断、没在跑：结局下面写原因与「继续」
   const resumable =
@@ -491,7 +485,8 @@ function CallGroup({ group, last, ...props }: EntriesProps & { group: Item<'tool
   const key = `calls/${group[0].itemId}`;
   const open = props.fold.isOpen(key);
   const kinds = new Set(group.map(kindOf));
-  const Icon = kinds.size === 1 ? TOOL_ICONS[kindOf(group[0])] : TOOL_ICONS.generic;
+  const [kind] = kinds;
+  const Icon = kinds.size === 1 ? TOOL_ICONS[kind] : TOOL_ICONS.generic;
   return (
     <div className="tool-group">
       <button type="button" className="tool-line" aria-expanded={open} onClick={() => props.fold.toggle(key)}>
@@ -568,6 +563,7 @@ function Entry({ item, last, ...props }: EntryProps) {
       }
       return (
         <Notice
+          key={props.snapshotId}
           item={item}
           sessionId={sessionId}
           fold={fold}
@@ -689,10 +685,26 @@ function RawJson({ raw }: { raw: string }) {
 
 function indented(raw: string): string {
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
+    JSON.parse(raw);
   } catch {
     return raw;
   }
+  // 只排字符串外的空白，保留数值的原始写法、键的顺序与重复的键。
+  let indent = '';
+  return raw.replace(/"(?:[^"\\]|\\.)*"|\s+|\{\s*\}|\[\s*\]|[{}[\],:]/g, token => {
+    if (token.startsWith('"')) return token;
+    if (token === ':') return ': ';
+    if (token === ',') return `,\n${indent}`;
+    if (token === '{' || token === '[') {
+      indent += '  ';
+      return `${token}\n${indent}`;
+    }
+    if (token === '}' || token === ']') {
+      indent = indent.slice(2);
+      return `\n${indent}${token}`;
+    }
+    return token.replace(/\s/g, '');
+  });
 }
 
 interface ReasoningProps {

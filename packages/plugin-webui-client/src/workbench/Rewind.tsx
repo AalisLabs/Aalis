@@ -1,7 +1,7 @@
 import type { SessionMethodParams, SessionMethodResult } from '@aalis/api-session-protocol';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, useDialogRequest } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { text, tr } from '../language';
@@ -100,7 +100,7 @@ export function RewindDialog({
   const sessions = useProvider(SESSION_PROTOCOL);
   // 对话框一直挂着（没有目标时只是关着），成功提示上的撤销在对话框关上之后照样调得到
   const undo = useRewindUndo(sessionId);
-  const [busy, setBusy] = useState(false);
+  const { busy, begin } = useDialogRequest(target);
 
   const [previewState, setPreview] = useState<{
     target: RewindTarget;
@@ -128,7 +128,7 @@ export function RewindDialog({
   const scopeLabels = { chat: 'rangeChat', code: 'rangeCode', 'code-and-chat': 'rangeBoth' } as const;
   const rewind = async ({ turnId, scope, range }: RewindTarget) => {
     if (range && !preview?.complete) return;
-    setBusy(true);
+    const finish = begin();
     try {
       const result = await client.request('turn/rewind', {
         sessionId,
@@ -161,8 +161,7 @@ export function RewindDialog({
         source: sessions,
       });
     } finally {
-      setBusy(false);
-      onClose();
+      if (finish()) onClose();
     }
   };
 

@@ -5,6 +5,7 @@ import { withInstance } from '../pages/registry';
 import { usePluginNames } from '../plugins/list';
 import { authorDefault, dependencyOf, type Row, unsetOf } from './field';
 import { SettingRow } from './SettingRow';
+import { editKey } from './setting-rows';
 
 // 会话设置的一组行，会话的「设置」标签、设置的「会话默认」与房间的「场所设置」共用：composer 与 common 在前，advanced 收进默认
 // 折叠的「高级」，按声明它的插件实例分组；会话之上一层的行（会话默认、场所设置）在 composer 与 common 的每行名字旁也写插件实例，
@@ -22,8 +23,6 @@ interface SettingRowsProps {
   layer: string;
   /** 行是这一层自己的（value 是这一层写的值），不是一个会话的 */
   own?: boolean;
-  /** composer 与 common 的每行在名字旁写声明它的插件实例（advanced 已按插件实例分组） */
-  labelPlugins?: boolean;
   /** 来源写成值下面的一句 */
   originOf(source: string): string;
   /** 这一层存的值不合法、按 source 那一层生效的一句（别的层自己的各行用） */
@@ -32,16 +31,12 @@ interface SettingRowsProps {
   update(row: Row, value: unknown): Promise<string | undefined>;
 }
 
-export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, invalidOf, update }: SettingRowsProps) {
+export function SettingRows({ rows, layer, own = false, originOf, invalidOf, update }: SettingRowsProps) {
   const names = usePluginNames();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const global = layer === 'global';
   // 全局层自己的各行写作者默认，其余写来源
   const authored = own && global;
-  /** 生效值出自全局层（或全局层没有、按作者默认）且等于作者默认：恢复默认回不到别处 */
-  const atDefault = (row: Row) =>
-    (row.source === 'global' || row.source === 'default') &&
-    authorDefault(row.field, row.effective)?.isDefault === true;
   /** 别的层自己的一行：这一层存着值，生效值却不出自它（存的值不合法） */
   const invalid = (row: Row) => own && !global && row.value !== undefined && row.source !== layer;
   const note = (row: Row) => {
@@ -49,22 +44,23 @@ export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, 
     return !authored && row.source !== undefined && row.source !== layer ? originOf(row.source) : undefined;
   };
   const line = (row: Row, plugin?: string) => {
-    const fallback = authored ? authorDefault(row.field, row.value) : undefined;
+    const isDefault = authored
+      ? authorDefault(row.field, row.value)?.isDefault
+      : global &&
+        (row.source === 'global' || row.source === 'default') &&
+        authorDefault(row.field, row.effective)?.isDefault === true;
+    const showDefault = authored && isDefault === false;
     const reset = global ? tr('resetDefault') : tr('resetInherit');
-    const resettable = authored
-      ? fallback?.isDefault === false
-      : (row.source === layer && !atDefault(row)) || invalid(row);
+    const resettable = authored ? showDefault : (row.source === layer && !isDefault) || invalid(row);
     return (
       <SettingRow
-        key={`${row.plugin}/${row.key}`}
+        key={editKey(row)}
         field={row.field}
         plugin={plugin}
         value={row.effective}
-        source={(authored ? fallback?.isDefault : global && atDefault(row)) ? tr('sourceDefault') : undefined}
+        source={isDefault ? tr('sourceDefault') : undefined}
         note={note(row)}
-        defaultNote={
-          fallback?.isDefault === false ? options => authorDefault(row.field, row.value, options)?.note : undefined
-        }
+        defaultNote={showDefault ? options => authorDefault(row.field, row.value, options)?.note : undefined}
         reset={resettable ? reset : undefined}
         dependency={dependencyOf(rows, row)}
         unset={unsetOf(row, authored)}
@@ -76,7 +72,9 @@ export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, 
   const advanced = rows.filter(row => row.prominence === 'advanced');
   const shown = rows.filter(row => row.prominence !== 'advanced');
   /** 不止一行用的名字：几个插件各自声明了同名的字段，名字旁不写插件实例就分不出 */
-  const shared = new Set(shown.map(row => row.field.label).filter((label, i, labels) => labels.indexOf(label) !== i));
+  const shared = own
+    ? undefined
+    : new Set(shown.map(row => row.field.label).filter((label, i, labels) => labels.indexOf(label) !== i));
   const groups = new Map<string, Row[]>();
   for (const row of advanced) groups.set(row.plugin, [...(groups.get(row.plugin) ?? []), row]);
   const pluginLabel = (plugin: string) => {
@@ -85,7 +83,7 @@ export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, 
   };
   return (
     <>
-      {shown.map(row => line(row, labelPlugins || shared.has(row.field.label) ? pluginLabel(row.plugin) : undefined))}
+      {shown.map(row => line(row, !shared || shared.has(row.field.label) ? pluginLabel(row.plugin) : undefined))}
       {advanced.length > 0 && (
         <div className="settings-advanced">
           <Disclosure expanded={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>

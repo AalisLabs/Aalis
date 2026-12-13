@@ -890,6 +890,7 @@ describe('Select', () => {
     expect(trigger.textContent).toBe('全部');
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const list = screen.getByRole('listbox');
+    expect(list.closest('[data-placement]')?.getAttribute('data-placement')).toBe('down');
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(document.activeElement).toBe(list);
     const active = () => document.getElementById(list.getAttribute('aria-activedescendant') ?? '')?.textContent;
@@ -1189,4 +1190,17 @@ describe('Table', () => {
     fireEvent.click(hitArea('全选筛选结果'));
     expect(screen.getByRole('status').textContent).toBe('r0,r1,r2');
   });
+});
+
+it('长列表过滤框里组字按回车只上屏，不选项', () => {
+  const onChange = vi.fn();
+  const options = Array.from({ length: 10 }, (_, i) => ({ value: String(i), label: `模型${i}` }));
+  render(<Select options={options} value="9" onChange={onChange} />);
+  fireEvent.click(screen.getByRole('combobox'));
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: '模型1' } });
+  fireEvent.keyDown(search, { key: 'Enter', isComposing: true, keyCode: 229 });
+  fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 });
+  expect(screen.getByRole('searchbox')).toBe(search);
+  expect(onChange).not.toHaveBeenCalled();
 });

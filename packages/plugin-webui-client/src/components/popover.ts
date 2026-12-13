@@ -70,7 +70,7 @@ export function usePopover<T extends HTMLElement>() {
     trigger,
     popup,
     /** 弹层的属性：位置写成 CSS 变量，方向写在 data-placement；弹层另带 popover 类 */
-    layer: style && { style, 'data-placement': placement?.up ? 'up' : 'down' },
+    layer: style && { style, 'data-placement': placement.up ? 'up' : 'down' },
     /** 弹层挂在哪：打开着的模态对话框里，或 body */
     host: () => trigger.current?.closest('dialog[open]') ?? document.body,
   };

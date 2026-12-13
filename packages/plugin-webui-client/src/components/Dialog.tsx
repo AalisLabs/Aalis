@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, type SyntheticEvent, useId, useLayoutEffect, useRef } from 'react';
+import { type MouseEvent, type ReactNode, type SyntheticEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import './Dialog.css';
 
 /** 对话框打开后多久内不接受确认 */
@@ -16,6 +16,27 @@ export function useArmed(shown: unknown) {
     if (shown) openedAt.current = performance.now();
   }, [shown]);
   return (event: SyntheticEvent) => event.timeStamp - openedAt.current >= ARM_MS;
+}
+
+// 对话框关闭或换目标时作废这一轮请求对框内状态的写入，操作本身仍会完成。
+export function useDialogRequest(target: unknown) {
+  const [busy, setBusy] = useState(false);
+  const current = useRef<symbol>(undefined);
+  useLayoutEffect(() => {
+    current.current = undefined;
+    setBusy(false);
+  }, [target]);
+  const begin = () => {
+    const id = Symbol();
+    current.current = id;
+    setBusy(true);
+    return () => {
+      if (current.current !== id) return false;
+      setBusy(false);
+      return true;
+    };
+  };
+  return { busy, begin };
 }
 
 interface DialogProps {

@@ -6,14 +6,6 @@
   gap: var(--space-1);
 }
 
-.login-token-value {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
 /* 二维码：深的模块落在浅的底上，宽不超过一屏 */
 .login-qr {
   display: flex;

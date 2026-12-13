@@ -438,6 +438,7 @@ describe('会话默认', () => {
       await settingRow('最大工具迭代').findByText('这一层存的值不合法，生效的是全局（插件配置）的值'),
     ).toBeTruthy();
     expect(settingRow('最大工具迭代').queryByText(/^来自：/)).toBeNull();
+    expect(settingRow('最大工具迭代').queryByText('默认：30')).toBeNull();
     fireEvent.click(settingRow('最大工具迭代').getByRole('button', { name: '恢复继承' }));
     await vi.waitFor(() =>
       expect(requests('session/config/layer/update')).toEqual([
@@ -487,6 +488,22 @@ describe('会话默认', () => {
     expect(groups()).toEqual([['场所', ['群「读书会」onebot（20001）']]]);
     fireEvent.change(search, { target: { value: 'onebot（20001）' } });
     expect(groups()).toEqual([['场所', ['群「读书会」onebot（20001）']]]);
+  });
+
+  it('全局层的必填项没有作者默认时不提供恢复默认', async () => {
+    const item = row('name', {
+      field: { type: 'string', label: '名称', required: true },
+      value: '名称甲',
+      effective: '名称甲',
+      source: 'global',
+    });
+    app = await renderApp(
+      '/settings/session-defaults?layer=global',
+      { ...handlers(), 'session/config/layer/get': () => ({ items: [item] }) },
+      settingsRest(),
+    );
+    expect(await settingRow('名称').findByText('名称甲')).toBeTruthy();
+    expect(settingRow('名称').queryByRole('button', { name: '恢复默认' })).toBeNull();
   });
 
   it('全局层：每项写作者默认，等于默认标「默认」，不等写「默认：<值>」（空列表、空文字写「无」），行尾「恢复默认」写 null；模型没设时写「跟随全局偏好（此刻：<模型名>）」', async () => {
@@ -1406,4 +1423,73 @@ describe('系统', () => {
     await vi.waitFor(() => expect(settingRow('示例文本').getByText('Aalis Two')).toBeTruthy());
     expect(section().queryByRole('alert')).toBeNull();
   });
+});
+
+it('已切到平台档时，全局层的迟到保存回执不改变平台档', async () => {
+  const items = (value: string) => [
+    row('人设', {
+      value,
+      effective: value,
+      source: 'global',
+      field: { type: 'string', label: '人设', default: '初始' },
+    }),
+  ];
+  app = await renderApp(
+    '/settings/session-defaults?layer=global',
+    {
+      'session/config/layers': () => ({
+        order: LAYER_ORDER,
+        layers: [{ layer: { scope: 'global' } }, { layer: { scope: 'platform', platform: 'webui' } }],
+      }),
+      'session/config/layer/get': ({ layer }) =>
+        layer.scope === 'global'
+          ? { items: items('全局自定') }
+          : { items: [row('人设', { value: '平台自定', effective: '平台自定', source: 'platform' })] },
+    },
+    settingsRest(),
+  );
+  fireEvent.click(await section().findByRole('button', { name: '恢复默认' }));
+  expect(requests('session/config/layer/update')).toHaveLength(1);
+  fireEvent.click(section().getByRole('link', { name: 'webui' }));
+  await section().findByText('平台自定');
+  await act(async () => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/update', { items: items('初始') }));
+  expect(app.where()).toContain('platform');
+  expect(section().getByRole('group', { name: '人设' }).textContent).toContain('平台自定');
+});
+
+it.each(['点击恢复默认', '离开整行'])('编辑后焦点移到恢复按钮，%s 时只写一次对应的值', async action => {
+  const item = row('人设', {
+    value: '原来',
+    effective: '原来',
+    source: 'global',
+    field: { type: 'string', label: '人设', default: '初始' },
+  });
+  app = await renderApp(
+    '/settings/session-defaults?layer=global',
+    {
+      'session/config/layer/get': () => ({ items: [item] }),
+    },
+    settingsRest(),
+  );
+  fireEvent.click(await section().findByText('原来'));
+  const field = section().getByDisplayValue('原来');
+  fireEvent.change(field, { target: { value: '不要写入' } });
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+  expect(section().getByDisplayValue('不要写入')).toBe(field);
+  const reset = section().getByRole('button', { name: '恢复默认' });
+  if (action === '点击恢复默认') {
+    expect(fireEvent.mouseDown(reset)).toBe(false);
+    act(() => reset.focus());
+    fireEvent.mouseUp(reset);
+    fireEvent.click(reset);
+  } else {
+    act(() => reset.focus());
+    expect(requests('session/config/layer/update')).toHaveLength(0);
+    act(() => reset.blur());
+  }
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  expect(requests('session/config/layer/update')).toMatchObject([
+    { value: action === '点击恢复默认' ? null : '不要写入' },
+  ]);
 });

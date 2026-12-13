@@ -64,7 +64,8 @@ export function SessionDefaults() {
   if (error) return <SessionsFetchError what={tr('sessionDefaultLayers')} error={error} retry={retry} />;
   if (!value) return null;
   const { order } = value;
-  const chosen = value.layers.find(info => layerParam(info.layer) === params.get('layer'));
+  const layerKey = params.get('layer');
+  const chosen = value.layers.find(info => layerParam(info.layer) === layerKey);
   const needle = lower(query.trim());
   const matches = (info: LayerInfo) =>
     !needle ||
@@ -125,7 +126,13 @@ export function SessionDefaults() {
       <p className="settings-note">
         {tr('settingsOrderNote', { layers: order.map(entry => entry.label).toReversed() })}
       </p>
-      <LayerRows layer={chosen.layer} order={order} at={contextOf(value.layers, chosen)} what={tr('sessionDefaults')} />
+      <LayerRows
+        key={layerKey}
+        layer={chosen.layer}
+        order={order}
+        at={contextOf(value.layers, chosen)}
+        what={tr('sessionDefaults')}
+      />
     </div>
   ) : (
     <p className="settings-note">{tr('pickLayer')}</p>

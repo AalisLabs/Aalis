@@ -235,7 +235,7 @@ const aborted = (signal: AbortSignal | null | undefined) =>
   });
 
 /** 换掉全局的 fetch，按路径回 rest 里的 JSON；返回连同缺省回应的全部路由 */
-export function stubRest(rest: FakeRest = {}): FakeRest {
+function stubRest(rest: FakeRest = {}): FakeRest {
   const routes: FakeRest = {
     '/api/auth/status': { authed: true },
     '/api/auth/token': { token: 'zz-token-placeholder', mode: 'persist' },

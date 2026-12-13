@@ -36,7 +36,7 @@ const parseOtherOptions = (body: unknown) => ({
  */
 export function useFieldOptions(
   field: Field,
-  version = 0,
+  version: number,
   dependency?: string,
 ): { options: Option[]; names: Option[]; others?: Others; loaded: boolean; error?: Error } {
   const source = sourceOf(field, dependency);

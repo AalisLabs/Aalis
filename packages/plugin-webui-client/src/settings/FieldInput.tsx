@@ -12,7 +12,7 @@ import {
   isModelField,
   type Option,
   type Others,
-  optionLabel,
+  selectOption,
   valueKey,
   withChosen,
   withCurrent,
@@ -57,8 +57,6 @@ interface FieldInputProps {
   placeholder?: string;
   /** 文字框用密码框 */
   masked?: boolean;
-  /** 可选项依赖的那一项的取值写成的 dependency（字段声明的 dependsOn，见 field.ts 的 dependencyText） */
-  dependency?: string;
   /** 调用方已经取到的可选项：给了就不再另取 */
   options?: FieldOptions;
   /** false: 作者默认由已有恢复按钮处理；字符串：此层未设置时的准确含义。 */
@@ -106,15 +104,18 @@ export function FieldInput(props: FieldInputProps) {
 }
 
 /** 编辑控件的可选项：取一次，refetch 让它重取；调用方自己也要用可选项（如写作者默认的称呼）时取了交给 FieldInput */
-export function useInputOptions(field: Field, dependency?: string): FieldOptions {
+export function useInputOptions(field: Field, dependency?: string) {
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const { options, names, others, error } = useFieldOptions(field, version, dependency);
-  return { options, names, others, error, refetch };
+  return { ...useFieldOptions(field, version, dependency), refetch };
 }
 
 /** 调用方没给可选项：自己取 */
 function OwnOptions(props: FieldInputProps) {
-  return <FieldInput {...props} options={useInputOptions(props.field, props.dependency)} />;
+  return <FieldInput {...props} options={useInputOptions(props.field)} />;
+}
+
+function OptionsError({ error }: { error: Error }) {
+  return <p className="field-note">{tr('optionsFailed', { error: error.message })}</p>;
 }
 
 /** 选择：不是必填的可以选空的一项（交出 undefined）；empty 是空的那一项的名字 */
@@ -130,12 +131,12 @@ function Choices({ field, value, onChange, common, options, emptyChoice = tr('se
         value={value === undefined ? unsetKey : valueKey(field, value)}
         options={[
           ...(field.required || emptyChoice === false ? [] : [{ value: unsetKey, label: emptyChoice }]),
-          ...choices.map(option => ({ value: option.key, label: optionLabel(option) })),
+          ...choices.map(selectOption),
         ]}
         placeholder={tr('selectPlaceholder')}
         onChange={key => onChange(key === unsetKey ? undefined : choices.find(option => option.key === key)?.value)}
       />
-      {options.error && <p className="field-note">{tr('optionsFailed', { error: options.error.message })}</p>}
+      {options.error && <OptionsError error={options.error} />}
     </>
   );
 }
@@ -361,7 +362,7 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
           }}
         />
       )}
-      {options.error && <p className="field-note">{tr('optionsFailed', { error: options.error.message })}</p>}
+      {options.error && <OptionsError error={options.error} />}
     </fieldset>
   );
 }
@@ -436,15 +437,11 @@ function fromText(field: Field, text: string): string[] | Record<string, string>
 }
 
 /** 数字与布尔写成文字：逐行编辑时它们回来都是文字，不算改动 */
+const scalarText = (item: unknown) => (typeof item === 'number' || typeof item === 'boolean' ? String(item) : item);
 const asText = (value: object): unknown =>
   Array.isArray(value)
-    ? value.map(item => (typeof item === 'number' || typeof item === 'boolean' ? String(item) : item))
-    : Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
-          key,
-          typeof item === 'number' || typeof item === 'boolean' ? String(item) : item,
-        ]),
-      );
+    ? value.map(scalarText)
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scalarText(item)]));
 
 /** 逐行写得出来：写成文字再读回来与原值相同（项里有换行、空白项、嵌套的对象等写不出） */
 export function linesExpressible(field: Field, value: unknown): boolean {

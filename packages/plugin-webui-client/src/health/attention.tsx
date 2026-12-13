@@ -1,7 +1,7 @@
 import type { AttentionItem } from '@aalis/api-webui';
 import type { Localized } from '@aalis/schema-i18n';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useReducer } from 'react';
-import { useConnection } from '../connection';
+import { createContext, type ReactNode, useContext, useMemo, useReducer } from 'react';
+import { useAdminRefresh } from '../connection';
 import { tr } from '../language';
 import { unmetOf } from '../plugins/list';
 import { isRecord, issuesOf, useJson } from '../rest';
@@ -38,16 +38,10 @@ function parse(body: unknown): Localized<AttentionItem>[] {
 }
 
 export function AttentionProvider({ children }: { children: ReactNode }) {
-  const { admin } = useConnection();
   const [version, reload] = useReducer((n: number) => n + 1, 0);
   const { value, error } = useJson('/api/attention', parse, version);
 
-  useEffect(() => {
-    const offs = [admin.on('attention.changed', reload), admin.onReconnect(reload)];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin]);
+  useAdminRefresh('attention.changed', reload);
 
   const attention = useMemo<Attention>(() => ({ items: value, error, retry: reload }), [value, error]);
   return <Context.Provider value={attention}>{children}</Context.Provider>;

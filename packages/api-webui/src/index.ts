@@ -233,10 +233,10 @@ export type AttentionItem =
 // ----- 管理面推送 -----
 //
 // 会话之外的推送走 WebUI 的 WebSocket 端点 `/admin`，与会话协议的 `/session` 分开，认证相同（cookie 里的 token）。
-// 每个文本帧是一个 JSON 对象，`type` 区分种类。这里只给类型：服务端不校验自己发出的帧，前端照它实现。
+// 每个文本帧是一个 JSON 对象，`type` 区分种类。服务端不校验自己发出的帧，前端照它实现。
 
 /**
- * 日志的筛选，历史（`GET /api/logs/tail`、`/api/logs/range` 的同名查询参数）与实时推送（`log.subscribe`）同一份，在服务端筛：
+ * 日志的筛选，历史（`GET /api/logs/tail`、`/api/logs/range` 的同名查询参数）与实时推送（`log.subscribe`）共用同一判定，客户端也据此过滤切换订阅时迟到的推送：
  * - `level`：这一级及以上；
  * - `plugin`：插件实例 id，认这个实例与它分出的子作用域的日志；
  * - `text`：日志正文里含有这段文字，不分大小写。
@@ -247,6 +247,32 @@ export interface LogFilter {
   level?: LogLevel;
   plugin?: string;
   text?: string;
+}
+
+export const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
+
+/**
+ * 客户端传入实例名列表，服务端按名查询当前登记表。作用域去掉根名后，取按冒号分段的最长已登记实例名。
+ * 筛选指定的实例本身始终算在内，卸载后仍可查询它的历史日志。
+ */
+export function logMatcher(instances: readonly string[] | ((name: string) => boolean)) {
+  const registered = typeof instances === 'function' ? instances : (name: string) => instances.includes(name);
+  return ({ level, plugin, text }: LogFilter) => {
+    const floor = LOG_LEVELS.indexOf(level ?? 'debug');
+    const needle = text?.toLowerCase();
+    return (entry: LogEntry): boolean => {
+      if (LOG_LEVELS.indexOf(entry.level) < floor) return false;
+      if (needle && !entry.message.toLowerCase().includes(needle)) return false;
+      if (!plugin) return true;
+      const segments = entry.scope.split(':').slice(1);
+      for (let n = segments.length; n > 0; n--) {
+        const instance = segments.slice(0, n).join(':');
+        if (instance === plugin) return true;
+        if (registered(instance)) return false;
+      }
+      return false;
+    };
+  };
 }
 
 /**

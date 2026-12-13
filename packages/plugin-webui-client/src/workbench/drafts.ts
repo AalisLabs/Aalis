@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { isRecord } from '../rest';
 import { readStored, writeStored } from '../storage';
 
@@ -37,17 +37,36 @@ function writeDraft(sessionId: string, text: string): void {
   writeStored(KEY, Object.fromEntries(kept));
 }
 
-/**
- * 发出去了：存着的还是发出的这段时删掉，发送在途时接着打的字留着。在请求回来时调，不靠输入框还开着：在途时切走了会话，
- * 输入框已经关了
- */
-export function clearSent(sessionId: string, sent: string): void {
-  if (readDrafts()[sessionId]?.text.trim() === sent) writeDraft(sessionId, '');
-}
+// 发送可以跨过输入框的挂载期。回执只通知此刻打开的输入框，切走时照样清理存储。
+const pending = new Set<string>();
+const mounted = new Map<string, (sent?: string) => void>();
 
-/** 一个会话的草稿：打开时读出存着的，改了就记下 */
 export function useDraft(sessionId: string) {
   const [text, setText] = useState(() => readDrafts()[sessionId]?.text ?? '');
+  const [busy, setBusy] = useState(() => pending.has(sessionId));
   useEffect(() => writeDraft(sessionId, text), [sessionId, text]);
-  return [text, setText] as const;
+  useLayoutEffect(() => {
+    mounted.set(sessionId, sent => {
+      setBusy(false);
+      if (sent !== undefined) setText(current => (current === sent ? '' : current));
+    });
+    return () => {
+      mounted.delete(sessionId);
+    };
+  }, [sessionId]);
+
+  const sendDraft = async (send: () => Promise<void>) => {
+    pending.add(sessionId);
+    setBusy(true);
+    let sent: string | undefined;
+    try {
+      await send();
+      sent = text;
+      if (readDrafts()[sessionId]?.text === text) writeDraft(sessionId, '');
+    } finally {
+      pending.delete(sessionId);
+      mounted.get(sessionId)?.(sent);
+    }
+  };
+  return { text, setText, busy, sendDraft };
 }

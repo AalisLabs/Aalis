@@ -7,8 +7,8 @@ import {
   PanelRight,
   SlidersHorizontal,
 } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useBack } from '../back';
 import { TaskLog, taskName } from '../background/Background';
 import { useBackground } from '../background/tasks';
@@ -39,7 +39,7 @@ import { SessionGate } from '../shell/SessionGate';
 import { Aside, Main, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
 import { Composer, type ComposerHandle, ComposerSettings, type OutgoingAttachment, Queued } from './Composer';
-import { clearSent, NEW_SESSION } from './drafts';
+import { NEW_SESSION } from './drafts';
 import { useLiveSession } from './live-session';
 import { useSessionTabs } from './panel-tabs';
 import { SessionPanel } from './SessionPanel';
@@ -53,6 +53,18 @@ import './Workbench.css';
 // 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）。
 // 新会话页的输入框旁照样有快捷切换，右栏只有「设置」一个标签（手机上从头部的「设置」打开对话框），显示新会话会继承的值；
 // 在这页改的记在页面上，发第一条消息时建好会话、写进它这一层，再发消息
+
+function PanelToggle() {
+  const shell = useShell();
+  return (
+    <IconButton
+      icon={PanelRight}
+      label={tr('sessionPanel')}
+      shortcut={shortcutLabel('toggleRight')}
+      onClick={() => shell.toggle('right')}
+    />
+  );
+}
 
 export function NewSession() {
   const [params] = useSearchParams();
@@ -100,6 +112,14 @@ const NewSessionPage = memo(function NewSessionPage({
   const features = useFeatures();
   const place = target ?? home;
   const settings = useNewSessionSettings(place);
+  const location = useLocation();
+  const active = useRef<typeof location>(undefined);
+  useLayoutEffect(() => {
+    active.current = location;
+    return () => {
+      active.current = undefined;
+    };
+  }, [location]);
   const [dialog, setDialog] = useState(false);
   const send = async (content: string, attachments: OutgoingAttachment[]) => {
     let made = created.current.find(each => each.asked === target || each.place === place);
@@ -110,7 +130,7 @@ const NewSessionPage = memo(function NewSessionPage({
     }
     await writeEdits(client, made.id, settings.edits, made.written);
     await client.request('turn/send', { sessionId: made.id, content, attachments });
-    clearSent(NEW_SESSION, content);
+    if (active.current !== location) return;
     // 新会话页换成这个会话，不另加一层：后退回到进新会话页之前的那一层，不再先退到空的新会话页
     navigate(paths.session(made.id), { replace: true });
   };
@@ -127,12 +147,7 @@ const NewSessionPage = memo(function NewSessionPage({
             (phone ? (
               <IconButton icon={SlidersHorizontal} label={tr('settings')} onClick={openSettings} />
             ) : (
-              <IconButton
-                icon={PanelRight}
-                label={tr('sessionPanel')}
-                shortcut={shortcutLabel('toggleRight')}
-                onClick={() => shell.toggle('right')}
-              />
+              <PanelToggle />
             ))
           }
           footer={
@@ -284,8 +299,9 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   const [log, setLog] = useState<string>();
   const turnId = live.items.findLast(item => item.kind === 'turn' && item.outcome === undefined)?.turnId;
 
+  const canStop = running && turnId !== undefined;
   const stop = useCallback(() => {
-    client.request('turn/abort', { sessionId, ...(turnId === undefined ? {} : { turnId }) }).catch((err: Error) => {
+    client.request('turn/abort', { sessionId, turnId }).catch((err: Error) => {
       // 这一轮已经结束了
       if (err instanceof RequestError && err.reason === 'expected-turn-mismatch') return;
       toast({ kind: 'danger', text: tr('actionFailed', { action: t('stop'), error: err.message }), source: sessions });
@@ -296,7 +312,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   // （焦点可以落在页面上：框里按下的按钮随即不可用、有焦点的元素被移走、人点了框里不能聚焦的文字，这时按键的目标是 body）。
   // 按住不放的自动重复不算：第一下关掉了弹层，后面的几下落在页面上，不是来停这一轮的
   useEffect(() => {
-    if (!running) return;
+    if (!canStop) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || composing(event)) return;
       if (document.querySelector('dialog[open]')) return;
@@ -305,7 +321,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [running, stop]);
+  }, [canStop, stop]);
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
   const unread = summary?.unread === true;
@@ -317,13 +333,12 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
     markSeen();
     document.addEventListener('visibilitychange', markSeen);
     return () => document.removeEventListener('visibilitychange', markSeen);
-  }, [client, sessionId, unread]);
+  }, [client, sessionId, unread, live.snapshotId]);
 
   if (live.removed) return <Navigate to={paths.home} replace />;
 
   const send = async (content: string, attachments: OutgoingAttachment[]) => {
     await client.request('turn/send', { sessionId, content, attachments });
-    clearSent(sessionId, content);
   };
   // 手机上用量从底部弹出；别的宽度上是面板的「用量」标签，关着时先打开
   const openUsage = () => {
@@ -355,13 +370,14 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   const foldLabel = fold.all ? tr('collapseAll') : tr('expandAll');
   const toggleFold = () => fold.setAll(!fold.all);
   // 手机的顶栏右边只放用量与「更多」，全部展开与会话面板收进「更多」
+  const firstTab = tabs.bar[0] ?? tabs.add[0];
   const menu = summary && [
     ...(phone
       ? [
           ...(background > 0 ? [{ label: backgroundLabel(background), onSelect: openBackground }] : []),
           { label: foldLabel, onSelect: toggleFold },
           // 标签都关了时停在面板上，从「+」打开
-          { label: tr('sessionPanel'), onSelect: () => navigate(tabs.pathOf((tabs.bar[0] ?? tabs.add[0]).ref)) },
+          ...(firstTab ? [{ label: tr('sessionPanel'), onSelect: () => navigate(tabs.pathOf(firstTab.ref)) }] : []),
         ]
       : []),
     { label: tr('rename'), onSelect: () => actions.rename(summary) },
@@ -398,12 +414,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                     label={foldLabel}
                     onClick={toggleFold}
                   />
-                  <IconButton
-                    icon={PanelRight}
-                    label={tr('sessionPanel')}
-                    shortcut={shortcutLabel('toggleRight')}
-                    onClick={() => shell.toggle('right')}
-                  />
+                  <PanelToggle />
                 </>
               )}
               {menu && <Menu label={tr('more')} items={menu} dot={phone && background > 0} />}
@@ -416,7 +427,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                 ref={composer}
                 sessionId={sessionId}
                 send={send}
-                onStop={running ? stop : undefined}
+                onStop={canStop ? stop : undefined}
                 switches={
                   settings.rows && (
                     <ComposerSettings
@@ -441,6 +452,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
             ) : (
               summary && (
                 <Timeline
+                  snapshotId={live.snapshotId}
                   sessionId={sessionId}
                   room={summary.kind === 'room'}
                   personal={summary.kind === 'owner'}
@@ -468,6 +480,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
         tab={tab}
         panel={panel}
         summary={summary}
+        rewind={live.rewind}
         plan={plan}
         usage={usage}
         settings={settings}

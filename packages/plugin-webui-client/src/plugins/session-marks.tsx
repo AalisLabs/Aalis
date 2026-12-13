@@ -21,7 +21,7 @@ import './session-marks.css';
 // （功能位 settings 为假）时都不出现
 
 type Overrides = Localized<SessionMethodResult<'session/config/overrides'>>;
-export type Override = Overrides['items'][number]['entries'][number];
+type Override = Overrides['items'][number]['entries'][number];
 
 /** 一个实例的各项在全局之外写过的各处（项 → 各处），与写各处称呼要用的层表与层的列表；没取到时是原因与重取 */
 export type SessionPlaces =

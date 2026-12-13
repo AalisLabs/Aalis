@@ -17,8 +17,7 @@ import {
 import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import { Badge } from '../components/Badge';
 import { appDisplayName } from '../connection';
-import { useAttention } from '../health/attention';
-import { shortcutLabel, shortcutOf } from '../keys';
+import { composing, shortcutLabel, shortcutOf } from '../keys';
 import { text, tr } from '../language';
 import { PinnedRail } from '../pages/Pinned';
 import { pageAt, paths, routes } from '../routes';
@@ -121,7 +120,6 @@ export function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const attention = useAttention().items?.length ?? 0;
   const countOf = useEntryCounts();
   const unread = useMine().sessions?.filter(session => session.unread).length ?? 0;
 
@@ -171,7 +169,7 @@ export function Shell() {
   );
 
   // 标签页标题前的数：「需要处理」加「我的」区完成未读的会话，都为 0 时只有应用的显示名
-  const count = attention + unread;
+  const count = (countOf('health') ?? 0) + unread;
   useEffect(() => {
     document.title = count > 0 ? `(${count}) ${appDisplayName()}` : appDisplayName();
   }, [count]);
@@ -330,7 +328,7 @@ function useDrawer(side: Side) {
     };
   }, [open]);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
+    if (!open || event.key !== 'Escape' || event.defaultPrevented || composing(event.nativeEvent)) return;
     event.preventDefault();
     closeDrawer();
   };

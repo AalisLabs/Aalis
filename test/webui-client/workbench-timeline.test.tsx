@@ -757,6 +757,28 @@ describe('时间线', () => {
     );
   });
 
+  it('回滚请求完成时不关闭重新打开的回滚确认框', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot(
+          [turn('t1', { outcome: 'replied' }), agentMessage('a1', '第一轮'), rewind([{ turnId: 't1' }])],
+          SUBTASK,
+        ),
+    });
+    const open = () => {
+      fireEvent.click(main().getByRole('button', { name: '回滚这一轮' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
+      return within(screen.getByRole('dialog'));
+    };
+    const dialog = open();
+    fireEvent.click(dialog.getByRole('button', { name: '回滚' }));
+    expect(requests('turn/rewind')).toHaveLength(1);
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    open();
+    await act(async () => server().fail('turn/rewind', '没有写入权限'));
+    expect(screen.getByRole('dialog', { name: '回滚这一轮的文件改动？' })).toBeTruthy();
+  });
+
   it('回滚入口只给 rewind 条目列出的回合，菜单按它能回滚什么出项；回滚过文件的出「撤销文件回滚」，直接撤销、不另确认', async () => {
     const asked = (n: number) => [
       userMessage(`u${n}`, `第 ${n} 句`),
@@ -1920,15 +1942,50 @@ describe('时间线', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('没有长度头时分块累计预览字节，超过 512 KB 取消读取并按句柄下载', async () => {
+    const attachment = { kind: 'file' as const, src: 'h-big', name: 'big.txt' };
+    const href = '/api/session-file?sessionId=s1&handle=h-big';
+    const cancel = vi.fn();
+    const downloads = captureDownloads();
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () => snapshot([agentMessage('a1', '', { attachments: [attachment] })]),
+      },
+      {
+        [href]: () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(512 * 1024).fill(65));
+                controller.enqueue(new Uint8Array([66]));
+              },
+              cancel,
+            }),
+          ),
+      },
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /big.txt/ }));
+    await vi.waitFor(() => expect(downloads).toEqual([{ name: 'big.txt', href }]));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(document.querySelector('.attachment-preview')).toBeNull();
+  });
+
   it('正文读完、还没交出时关掉对话框：读到的文本不再显示，不是文本的也不下载', async () => {
     const href = (handle: string) => `/api/session-file?sessionId=s1&handle=${handle}`;
     // 正文什么时候读完由用例放行，读取不随中止失败：关掉对话框之后照样读完、交给读完之后的那一步
     const finish: Array<() => void> = [];
     const late = (bytes: Uint8Array) => () =>
-      Object.assign(new Response(null, { headers: { 'Content-Length': String(bytes.length) } }), {
-        arrayBuffer: () =>
-          new Promise<ArrayBuffer>(resolve => finish.push(() => resolve(new Uint8Array(bytes).buffer))),
-      });
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            finish.push(() => {
+              controller.enqueue(bytes);
+              controller.close();
+            });
+          },
+        }),
+      );
     app = await renderApp(
       '/s/s1',
       {
@@ -2015,8 +2072,12 @@ describe('收起、没有回复与运行指示', () => {
       expect(log.queryByRole('button', { name }), String(name)).toBeNull();
     }
     expect(log.getByRole('button', { name: /思考/ }), '思考不随这一批收起').toBeTruthy();
-    expect(log.getAllByRole('button', { name: '执行了 2 条命令' })).toHaveLength(2);
-    expect(log.getByRole('button', { name: /执行 npm test/ }), '一批只有一个').toBeTruthy();
+    const commands = log.getAllByRole('button', { name: '执行了 2 条命令' });
+    expect(commands).toHaveLength(2);
+    const single = log.getByRole('button', { name: /执行 npm test/ });
+    const icon = (button: HTMLElement) => button.querySelector('svg')?.innerHTML;
+    expect(icon(commands[0])).toBe(icon(single));
+    expect(icon(mixed)).not.toBe(icon(single));
     expect(log.getByText('中间说一句')).toBeTruthy();
     expect(log.getByRole('button', { name: /执行 whoami/ }), '没有批次').toBeTruthy();
     expect(log.getByRole('button', { name: /执行 id/ })).toBeTruthy();
@@ -2429,4 +2490,104 @@ describe('回滚放回输入框', () => {
     expect(main().queryByRole('list', { name: '附件' })).toBeNull();
     expect(requests('turn/send')).toEqual([]);
   });
+});
+
+const recallSnapshot = () =>
+  snapshot([notice('n', '撤回了一条消息', { topic: 'group_recall', target: '100' })], {
+    session: room('s1', 'im'),
+    before: 'cur',
+  });
+const resync = ({ epoch }: ReturnType<typeof snapshot>) =>
+  act(async () => server().notify('session/resync', { sessionId: 's1', epoch, seq: 2 }));
+
+it('重新订阅丢掉翻出的历史后仍可再次查看同一条撤回消息', async () => {
+  const head = recallSnapshot();
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => head,
+    'session/history': () => ({ items: [userMessage('100', '原文')] }),
+  });
+  const view = () => fireEvent.click(main().getByRole('button', { name: '查看原消息' }));
+  view();
+  await main().findByText('原文');
+  await resync(head);
+  expect(main().queryByText('原文')).toBeNull();
+  view();
+  await act(async () => {});
+  expect(requests('session/history')).toHaveLength(2);
+  expect(main().queryByText('原文')).toBeTruthy();
+});
+
+it('取更早的消息期间重新订阅，新快照能立即翻页', async () => {
+  const head = snapshot([userMessage('u1', '最近的一句')], { before: 'cur' });
+  app = await renderApp('/s/s1', { 'session/subscribe': () => head });
+  const earlier = () => main().getByRole('button', { name: '更早的消息' });
+  fireEvent.click(earlier());
+  await resync(head);
+  fireEvent.click(earlier());
+  expect(requests('session/history')).toHaveLength(2);
+});
+
+it('翻历史时重新订阅，即使游标相同也不接收上一份快照的历史，仍可再次查找', async () => {
+  const head = recallSnapshot();
+  app = await renderApp('/s/s1', { 'session/subscribe': () => head });
+  const view = () => main().getByRole('button', { name: '查看原消息' });
+  fireEvent.click(view());
+  await resync(head);
+  await act(async () => server().reply('session/history', { items: [userMessage('100', '失效内容')] }));
+  expect(main().queryByText('失效内容')).toBeNull();
+  fireEvent.click(view());
+  expect(requests('session/history')).toHaveLength(2);
+  await act(async () => server().reply('session/history', { items: [userMessage('100', '当前内容')] }));
+  expect(main().getByText('当前内容')).toBeTruthy();
+});
+
+it('断线期间当前会话被删除，重新订阅报不存在后不再提供停止已删除会话的回合', async () => {
+  app = await renderApp('/s/s1', {});
+  await act(async () => server().reply('session/subscribe', snapshot([turn('t1')], { session: { running: true } })));
+  expect(main().getByRole('button', { name: '停止' })).toBeTruthy();
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  await act(async () => {
+    server().reply('sessions/list', { sessions: [], groups: [], workspaces: [HOME_WORKSPACE] });
+    server().fail('session/subscribe', '会话不存在', 'not-found');
+  });
+  expect(Boolean(main().queryByRole('button', { name: '停止' }))).toBe(false);
+});
+
+it('原始 JSON 缩进后保留原来的大整数', async () => {
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () =>
+      snapshot([
+        agentMessage('a1', '结果', { raw: '{"id":9007199254740993, "message":["结果, : { }", { }, [ ], 1.00e+3]}' }),
+      ]),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '原始 JSON' }));
+  expect(document.querySelector('.message-raw-text')?.textContent).toBe(
+    [
+      '{',
+      '  "id": 9007199254740993,',
+      '  "message": [',
+      '    "结果, : { }",',
+      '    {},',
+      '    [],',
+      '    1.00e+3',
+      '  ]',
+      '}',
+    ].join('\n'),
+  );
+});
+
+it('快照还没到时，收到运行中摘要也不发不指定轮次的停止', async () => {
+  app = await renderApp('/s/s1', {});
+  expect(requests('session/subscribe')).toHaveLength(1);
+  act(() =>
+    server().notify('sessions/changed', {
+      upserts: [summary('s1', { running: true })],
+      removes: [],
+      groups: [],
+      workspaces: [HOME_WORKSPACE],
+    }),
+  );
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(requests('turn/abort')).toEqual([]);
 });

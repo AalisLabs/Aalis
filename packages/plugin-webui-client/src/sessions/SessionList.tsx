@@ -10,7 +10,6 @@ import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { Menu } from '../components/Menu';
 import { useFeatures } from '../connection';
-import { listTime } from '../format';
 import { AttentionSummary } from '../health/AttentionList';
 import { GetStarted } from '../health/GetStarted';
 import { shortcutLabel } from '../keys';
@@ -34,6 +33,7 @@ import { type DateRange, dateLabel, talkedAt, useArchiveDates, yearMonthLabel } 
 import { useSessionList } from './live-list';
 import { useMine } from './mine';
 import { BackgroundStatus, SessionStatus, statusOf } from './status';
+import { sessionTime } from './table';
 import { dirsLabel } from './WorkspaceDirs';
 import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspaces';
 import './SessionList.css';
@@ -258,7 +258,7 @@ function RoomGroupItem({ group }: { group: RoomGroup }) {
   const shown = pathname === routes.rooms ? groupFromParams(params) : undefined;
   const tableOpen = shown !== undefined && inGroup(shown, address);
   return (
-    <div className="room-group">
+    <div>
       <div className="section-heading session-group-header">
         <Disclosure expanded={expanded} onToggle={() => setExpanded(!expanded)}>
           <MessagesSquare aria-hidden />
@@ -432,18 +432,17 @@ function SessionRow({ session, account }: { session: SessionSummary; account?: b
       <SessionStatus session={session} status={status} />
     );
   const at = session.archived ? talkedAt(session) : session.updatedAt;
-  const time = <time dateTime={new Date(at).toISOString()}>{listTime(at)}</time>;
+  const time = sessionTime(at);
   const room = session.kind === 'room';
-  const items = session.archived
-    ? [
-        { label: tr('restore'), onSelect: () => actions.unarchive([session]) },
-        { label: tr('delete'), danger: true, onSelect: () => actions.remove([session]) },
-      ]
-    : [
-        { label: tr('rename'), onSelect: () => actions.rename(session) },
-        { label: tr('archive'), onSelect: () => actions.archive([session]) },
-        { label: tr('delete'), danger: true, onSelect: () => actions.remove([session]) },
-      ];
+  const items = [
+    ...(session.archived
+      ? [{ label: tr('restore'), onSelect: () => actions.unarchive([session]) }]
+      : [
+          { label: tr('rename'), onSelect: () => actions.rename(session) },
+          { label: tr('archive'), onSelect: () => actions.archive([session]) },
+        ]),
+    { label: tr('delete'), danger: true, onSelect: () => actions.remove([session]) },
+  ];
   return (
     <ListItem
       to={paths.session(session.id)}

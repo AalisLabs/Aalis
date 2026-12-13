@@ -1,3 +1,4 @@
+import type { WebuiRestResponse } from '@aalis/api-webui';
 import { isSecretRef } from '@aalis/schema-config';
 import type { ReactElement, ReactNode } from 'react';
 import { listText } from '../format';
@@ -9,18 +10,8 @@ import { usePlugins } from './list';
 // 服务的插件（卸载会被拒）与引用了它的已装包（卸掉后它们可能无法启动），并写明卸载删掉什么、留下什么：配置默认留着，
 // 配置文件里有它的配置段时可以勾上一并删除。没查到不拦着装卸，写明原因
 
-interface ChainNode {
-  name: string;
-  present: boolean;
-  children: ChainNode[];
-}
-
-interface DependencyGraph {
-  upstream: ChainNode;
-  downstream: ChainNode;
-  services: { required: Array<{ service: string; providedBy: string | null }>; provides: string[] };
-  serviceDependents: string[];
-}
+type DependencyGraph = WebuiRestResponse<'GET /api/marketplace/depgraph'>;
+type ChainNode = DependencyGraph['upstream'];
 
 function parseGraph(body: unknown): DependencyGraph {
   if (!isRecord(body) || !isRecord(body.upstream) || !isRecord(body.downstream) || !isRecord(body.services)) {
@@ -63,7 +54,7 @@ export function Lines({ lines, children }: { lines: Array<[string, string[] | Re
   );
 }
 
-export function InstallDisclosure({ name, version }: { name: string; version?: string }) {
+export function InstallDisclosure({ name, version }: { name: string; version: string }) {
   const { value: graph, error } = useGraph(name, version);
   if (error) return <p>{tr('dependenciesFailed', { error: error.message })}</p>;
   if (!graph) return <p>{tr('dependenciesLoading')}</p>;

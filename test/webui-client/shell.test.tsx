@@ -12,6 +12,7 @@ import {
   placeIn,
   pluginRow as plugin,
   renderApp,
+  server,
   summary,
   workspace,
 } from './harness.js';
@@ -320,6 +321,8 @@ describe('布局与层级', () => {
     toggle();
     expect(shell().dataset.drawer).toBe('left');
     expect(document.activeElement).toBe(left);
+    fireEvent.keyDown(left, { key: 'Escape', isComposing: true });
+    expect(shell().dataset.drawer).toBe('left');
     fireEvent.keyDown(left, { key: 'Escape' });
     expect(shell().dataset.drawer).toBeUndefined();
 
@@ -864,4 +867,21 @@ describe('连接状态', () => {
     act(() => FakeWebSocket.at('/admin').push({ type: 'client.reload' }));
     expect(reloads()).toBe(2);
   });
+});
+
+it.each(['有结果', '查询失败'])('搜索词改变后清除上一次的会话结果与错误（%s）', async outcome => {
+  stubViewport(1440);
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  await act(async () => {
+    if (outcome === '有结果') server().reply('sessions/list', lists(() => [summary('old')])({}));
+    else server().fail('sessions/list', '查询中断');
+  });
+  const search = screen.getByRole('combobox');
+  if (outcome === '查询失败') expect(screen.getByText(/查询中断/)).toBeTruthy();
+  fireEvent.change(search, { target: { value: 'new' } });
+  expect(screen.queryByText(/查询中断/)).toBeNull();
+  fireEvent.keyDown(search, { key: 'Enter' });
+  await act(async () => {});
+  expect(app.where()).toBe('/s/s1');
 });

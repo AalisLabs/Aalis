@@ -28,13 +28,14 @@ import {
   formatValue,
   hasChoices,
   type Option,
-  optionLabel,
   type Row,
+  selectOption,
   valueKey,
   withCurrent,
 } from '../settings/field';
 import { useSourceTitle } from '../settings/layers';
 import { useFieldOptions } from '../settings/options';
+import { editKey } from '../settings/setting-rows';
 import { useCommandMenu } from './CommandMenu';
 import { NEW_SESSION, useDraft } from './drafts';
 import type { QueueItem } from './live-session';
@@ -95,7 +96,7 @@ interface ComposerProps {
 let nextFileId = 0;
 
 export function Composer({ sessionId, send, onStop, switches, ref }: ComposerProps) {
-  const [text, setText] = useDraft(sessionId);
+  const { text, setText, busy, sendDraft } = useDraft(sessionId);
   const commandMenu = useCommandMenu(sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
   useImperativeHandle(
     ref,
@@ -105,7 +106,6 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
   const features = useFeatures();
   const open = useConnectionState(useSessionClient()).status === 'open';
   const [files, setFiles] = useState<PendingFile[]>([]);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [dropping, setDropping] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -139,19 +139,18 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
   const submit = () => {
     if (disabled || busy || empty || !ready) return;
     const sentIds = new Set(files.map(file => file.id));
-    setBusy(true);
     setError(undefined);
-    send(
-      text.trim(),
-      files.map(file => file.attachment as OutgoingAttachment),
+    sendDraft(() =>
+      send(
+        text.trim(),
+        files.map(file => file.attachment as OutgoingAttachment),
+      ),
     )
       .then(() => {
         // 只清掉发出去的：在途时接着打的字、新加的附件留着
-        setText(current => (current === text ? '' : current));
         setFiles(current => current.filter(file => !sentIds.has(file.id)));
       })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setBusy(false));
+      .catch((err: Error) => setError(err.message));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -164,7 +163,7 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
     )
       return;
     event.preventDefault();
-    submit();
+    if (!event.repeat) submit();
   };
 
   const onPaste = (event: ClipboardEvent) => {
@@ -341,7 +340,7 @@ export function ComposerSettings({ rows, update, at, settingsPath, openSettings 
       if (!hasChoices(row.field)) {
         return (
           <SettingLink
-            key={`${row.plugin}/${row.key}`}
+            key={editKey(row)}
             row={row}
             dependency={dependency}
             settingsPath={settingsPath}
@@ -351,7 +350,7 @@ export function ComposerSettings({ rows, update, at, settingsPath, openSettings 
       }
       const toggles = rows.filter(each => each.plugin === row.plugin && each.field.session.popoverOf === row.key);
       return (
-        <SettingSelect key={`${row.plugin}/${row.key}`} row={row} dependency={dependency} at={at} save={save}>
+        <SettingSelect key={editKey(row)} row={row} dependency={dependency} at={at} save={save}>
           {toggles.length > 0 ? toggles.map(toggle => <Toggle key={toggle.key} row={toggle} save={save} />) : undefined}
         </SettingSelect>
       );
@@ -450,10 +449,7 @@ function SettingSelect({
       note={<SourceNote row={row} now={current === undefined ? nowOf(row, known) : undefined} at={at} />}
       value={current === undefined ? '' : valueKey(field, current)}
       placeholder={shownOf(row, known) ?? field.label}
-      options={[
-        ...choices.map(option => ({ value: option.key, label: optionLabel(option) })),
-        ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : []),
-      ]}
+      options={[...choices.map(selectOption), ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : [])]}
       onChange={key => save(row, (choices.find(option => option.key === key) as Option).value)}
     >
       {children}

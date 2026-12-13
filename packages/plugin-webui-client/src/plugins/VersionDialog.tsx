@@ -1,3 +1,4 @@
+import type { WebuiRestResponse } from '@aalis/api-webui';
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
@@ -7,11 +8,10 @@ import { fullTime, partsText } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord } from '../rest';
 
-interface VersionRow {
-  version: string;
-  channel: 'stable' | 'beta' | 'alpha';
-  upgradable: boolean;
-}
+type VersionRow = Extract<
+  WebuiRestResponse<'GET /api/marketplace/versions'>,
+  { versions: unknown }
+>['versions'][number];
 interface VersionDetails {
   publishedAt?: string;
   dependencies: Record<string, string>;
@@ -34,15 +34,9 @@ function readDetails(body: unknown, version: string): VersionDetails {
     !stringMap(body.optionalDependencies) ||
     (body.service !== undefined &&
       (!isRecord(body.service) ||
-        (body.service.required !== undefined &&
-          (!Array.isArray(body.service.required) ||
-            !body.service.required.every((item: unknown) => typeof item === 'string'))) ||
-        (body.service.provides !== undefined &&
-          (!Array.isArray(body.service.provides) ||
-            !body.service.provides.every((item: unknown) => typeof item === 'string'))) ||
-        (body.service.optional !== undefined &&
-          (!Array.isArray(body.service.optional) ||
-            !body.service.optional.every((item: unknown) => typeof item === 'string')))))
+        ![body.service.required, body.service.provides, body.service.optional].every(
+          value => value === undefined || (Array.isArray(value) && value.every(item => typeof item === 'string')),
+        )))
   )
     throw new Error(tr('marketMalformed'));
   return body as unknown as VersionDetails;
@@ -68,11 +62,13 @@ function DetailList({ label, items }: { label: string; items: Record<string, str
 export function VersionDialog({
   pkg,
   busy,
+  canChoose,
   onClose,
   onChoose,
 }: {
   pkg?: { name: string; version: string; installed: boolean };
   busy: boolean;
+  canChoose: boolean;
   onClose(): void;
   onChoose(version: string, channel: 'stable' | 'beta' | 'prerelease'): void;
 }) {
@@ -142,6 +138,13 @@ export function VersionDialog({
     return () => controller.abort();
   }, [pkg, chosen]);
   const selected = versions.find(row => row.version === chosen);
+  const published = Date.parse(details?.publishedAt ?? '');
+  const spinner = (
+    <p className="market-dialog-loading" role="status">
+      <LoaderCircle aria-hidden className="spin" />
+      {tr('dependenciesLoading')}
+    </p>
+  );
   return (
     <Dialog
       open={pkg !== undefined}
@@ -154,7 +157,7 @@ export function VersionDialog({
             <Button onClick={onClose}>{tr('cancel')}</Button>
             <Button
               variant="primary"
-              disabled={!selected?.upgradable || busy}
+              disabled={!canChoose || !selected?.upgradable || busy}
               onClick={() =>
                 selected && onChoose(selected.version, selected.channel === 'alpha' ? 'prerelease' : selected.channel)
               }
@@ -166,12 +169,7 @@ export function VersionDialog({
       }
     >
       {error && <p role="alert">{error}</p>}
-      {!error && loading && (
-        <p className="market-dialog-loading" role="status">
-          <LoaderCircle aria-hidden className="spin" />
-          {tr('dependenciesLoading')}
-        </p>
-      )}
+      {!error && loading && spinner}
       {!error && !loading && versions.length === 0 && <p>{tr('marketNoVersions')}</p>}
       {versions.length > 0 && (
         <Select
@@ -192,20 +190,15 @@ export function VersionDialog({
       )}
       {selected && (
         <div className="market-version-details" aria-live="polite">
-          {detailsLoading && (
-            <p className="market-dialog-loading" role="status">
-              <LoaderCircle aria-hidden className="spin" />
-              {tr('dependenciesLoading')}
-            </p>
-          )}
+          {detailsLoading && spinner}
           {detailsError && <p role="alert">{detailsError}</p>}
           {details && (
             <>
               <section className="market-version-section">
                 <h3>{tr('marketPublishedAt')}</h3>
                 <p>
-                  {details.publishedAt && Number.isFinite(Date.parse(details.publishedAt)) ? (
-                    <time dateTime={details.publishedAt}>{fullTime(Date.parse(details.publishedAt))}</time>
+                  {Number.isFinite(published) ? (
+                    <time dateTime={details.publishedAt}>{fullTime(published)}</time>
                   ) : (
                     tr('marketPublishedUnknown')
                   )}

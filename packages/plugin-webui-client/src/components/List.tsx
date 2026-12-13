@@ -36,7 +36,7 @@ interface ListItemProps {
 /** 列表的一行：整行是一个链接 */
 export function ListItem({ to, title, detail, meta, marker, current, menu, action, children }: ListItemProps) {
   return (
-    <li className="list-item">
+    <li>
       <div
         className="list-item-row"
         data-current={current || undefined}

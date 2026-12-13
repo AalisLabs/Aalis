@@ -1,7 +1,7 @@
-import { useEffect, useReducer } from 'react';
-import { useConnection } from '../connection';
+import { useReducer } from 'react';
+import { useAdminRefresh } from '../connection';
 import { tr } from '../language';
-import { isRecord, useJson } from '../rest';
+import { deleteJson, isRecord, postJson, useJson } from '../rest';
 
 // 服务列表（GET /api/services）：设置的「系统」与插件详情的服务偏好都读它。插件启停、管理连接重连后重取
 
@@ -26,15 +26,18 @@ function parseServices(body: unknown): ServiceView[] {
   });
 }
 
+export const serviceField = (service: ServiceView) => ({
+  type: 'select' as const,
+  label: service.name,
+  options: service.providers.map(provider => ({ label: provider.label, value: provider.contextId })),
+});
+
+export const savePreference = (path: string, contextId: unknown) =>
+  contextId === null ? deleteJson(path) : postJson(path, { contextId });
+
 export function useServices() {
-  const { admin } = useConnection();
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const { value, error } = useJson('/api/services', parseServices, version);
-  useEffect(() => {
-    const offs = [admin.on('plugins.changed', refetch), admin.onReconnect(refetch)];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin]);
+  useAdminRefresh('plugins.changed', refetch);
   return { services: value, error, refetch };
 }

@@ -4,7 +4,7 @@
 // 一次也没连上，多半是升级被来源校验拒了（只回裸 403，浏览器读不到）：经反向代理访问、代理没转发原始的 Host，
 // 状态上标出 refused，由连接横条提示。
 
-export type ConnectionStatus = 'connecting' | 'open' | 'retrying' | 'stopped';
+type ConnectionStatus = 'connecting' | 'open' | 'retrying' | 'stopped';
 
 /** 连接状态；断开时带关闭帧的码与原因，停止时带停止的原因；refused 见文件头 */
 export interface ConnectionState {

@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, useDialogRequest } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { tr } from '../language';
@@ -130,7 +130,7 @@ function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): voi
   const [shown, setShown] = useState(target);
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const { busy, begin } = useDialogRequest(target);
   if (target !== shown) {
     setShown(target);
     setTitle(target?.title ?? '');
@@ -141,14 +141,12 @@ function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): voi
     event.preventDefault();
     const next = title.trim();
     if (!target || !next) return;
-    setBusy(true);
+    const finish = begin();
     try {
       await client.request('session/rename', { sessionId: target.id, title: next });
-      onClose();
+      if (finish()) onClose();
     } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
+      if (finish()) setError((err as Error).message);
     }
   };
 
@@ -194,17 +192,16 @@ interface DeleteDialogProps {
 
 function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) {
   const client = useSessionClient();
-  const [busy, setBusy] = useState(false);
+  const { busy, begin } = useDialogRequest(targets);
 
   const deleteSessions = async (sessions: readonly SessionRef[]) => {
-    setBusy(true);
+    const finish = begin();
     try {
       partial('delete', await client.request('session/batch', { op: 'delete', ids: sessions.map(s => s.id) }));
     } catch (err) {
       failed(t('delete'), err);
     } finally {
-      setBusy(false);
-      onClose();
+      if (finish()) onClose();
     }
   };
 

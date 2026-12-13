@@ -3,6 +3,7 @@ import type { ConfigSchema } from '@aalis/schema-config';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type App, config, definePlugin, hostConfig, pluginsService, services } from '../../packages/core/src/index.js';
+import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -52,6 +53,7 @@ const MODELS = {
 };
 /** 工具分组字段的可选项：一个带成员的分组，另有不属于任何分组的工具 */
 const TOOL_GROUPS = {
+  labels: { local: '本地' },
   details: [{ value: 'web', label: '网页', members: ['web_fetch'] }],
   others: { label: '不属于任何分组的工具', members: ['file_read'] },
 };
@@ -568,10 +570,10 @@ describe('动态可选项', () => {
 
   it('可选项是动态的字段：「默认：<值>」与控件按同一份可选项写称呼', async () => {
     const schema = {
-      groups: { type: 'multiselect', label: '工具分组', dynamicOptions: 'toolGroups', default: ['web'] },
+      groups: { type: 'multiselect', label: '工具分组', dynamicOptions: 'toolGroups', default: ['web', 'local'] },
     } satisfies ConfigSchema;
     await boot('zz-groups', schema, { groups: [] });
-    expect(await form().findByText('默认：网页')).toBeTruthy();
+    expect(await form().findByText('默认：网页、本地')).toBeTruthy();
   });
 });
 
@@ -597,4 +599,13 @@ describe('静态可选项的说明', () => {
     );
     expect(form().getByRole('checkbox', { name: '乙类' }).getAttribute('aria-describedby')).toBeNull();
   });
+});
+
+it('逐行编辑列表与映射时保留数字和布尔的文字，嵌套值只读', () => {
+  const list = { type: 'list', label: '数量' } as const;
+  const map = { type: 'map', label: '项目' } as const;
+  expect(linesExpressible(list, [0, true])).toBe(true);
+  expect(linesExpressible(map, { a: 0, b: false })).toBe(true);
+  expect(linesExpressible(list, [['a']])).toBe(false);
+  expect(linesExpressible(map, { a: ['b'] })).toBe(false);
 });

@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { tr } from '../language';
-import { isRecord, putJson, RestError } from '../rest';
+import { isRecord, messageOf, putJson, RestError } from '../rest';
 import { type FieldCommon, FieldInput, FieldRow, UNREADABLE, useInputOptions } from '../settings/FieldInput';
 import { authorDefault, dependencyText, isSessionEntry, sameValue } from '../settings/field';
 import { type PluginRow, usePlugins } from './list';
@@ -198,7 +198,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
     setIssues([]);
     try {
       const reply = await putJson(`/api/plugins/${encodeURIComponent(row.instanceId)}/config`, { config: patch });
-      await onSaved(isRecord(reply) && typeof reply.message === 'string' ? reply.message : tr('saved'));
+      await onSaved(messageOf(reply) ?? tr('saved'));
     } catch (err) {
       setError((err as Error).message);
       if (err instanceof RestError) setIssues(err.issues);
@@ -212,7 +212,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
   const keyOf = (path: string) => `${path}:${epoch}:${revisions[path] ?? 0}`;
 
   return (
-    <div className="config-form">
+    <fieldset className="config-form" disabled={saving}>
       <div className="config-head">
         <h3 className="page-block-label">{tr('configuration')}</h3>
         {Object.keys(row.defaultConfig).length > 0 && (
@@ -316,7 +316,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
             )}
             {changes > 0 && (
               <>
-                <Button variant="text" disabled={saving} onClick={() => replaceAll(base)}>
+                <Button variant="text" onClick={() => replaceAll(base)}>
                   {tr('discard')}
                 </Button>
                 <Button variant="primary" busy={saving} onClick={() => void save()}>
@@ -327,7 +327,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
           </div>
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -494,7 +494,7 @@ function ConfigRow({
   const marks = useSessionMarks(field, name, places);
   const options = useInputOptions(field, dependency);
   // 数组元素里的不单写作者默认；作者默认与控件里的值按同一份可选项写称呼
-  const fallback = inArray ? undefined : authorDefault(field, value, [...options.options, ...(options.names ?? [])]);
+  const fallback = inArray ? undefined : authorDefault(field, value, [...options.options, ...options.names]);
   return (
     <FieldRow
       field={field}

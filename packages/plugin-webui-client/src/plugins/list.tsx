@@ -1,17 +1,17 @@
 import type { UnmetService } from '@aalis/api-doctor';
-import type { PluginBlockers, PluginListResponse } from '@aalis/api-webui';
+import type { PluginBlockers, PluginListItem, PluginListResponse } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useConnection } from '../connection';
+import { useAdminRefresh } from '../connection';
 import { lower } from '../format';
 import { tr } from '../language';
-import { getJson, isRecord, issuesOf } from '../rest';
+import { getJson, isRecord, issuesOf, strings } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
 // 「会话服务未启用」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
 
-export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
+type PluginState = PluginListItem['state'];
 
 const STATES: ReadonlySet<string> = new Set<PluginState>([
   'pending',
@@ -62,8 +62,12 @@ export interface PluginRow extends Localized<PluginBlockers> {
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
-/** 文字数组：不是数组时是空的，不是文字的项丢掉 */
-export const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isString) : []);
+const countsOf = (value: unknown): Record<string, number> =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
+      )
+    : {};
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
@@ -128,12 +132,8 @@ function parseRow(row: unknown): PluginRow {
     error: text(row.error),
     self: row.self === true,
     reusable: row.reusable === true,
-    declaredProvides: Array.isArray(row.declaredProvides) ? strings(row.declaredProvides) : undefined,
-    providing: isRecord(row.providing)
-      ? Object.fromEntries(
-          Object.entries(row.providing).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
-        )
-      : {},
+    declaredProvides: Array.isArray(row.declaredProvides) ? row.declaredProvides.filter(isString) : undefined,
+    providing: countsOf(row.providing),
     requiredServices: strings(row.requiredServices),
     optionalServices: strings(row.optionalServices),
     servicePreferences: isRecord(row.servicePreferences)
@@ -180,14 +180,11 @@ interface PluginList {
 /** 留下的段与没人引用的密钥形状不对的项丢掉 */
 function parse(body: unknown): PluginList {
   if (!isRecord(body) || !Array.isArray(body.plugins)) throw new Error(tr('pluginsMalformed'));
-  const counts = isRecord(body.secretRefCounts) ? body.secretRefCounts : {};
   return {
     plugins: body.plugins.map(parseRow),
     leftovers: Array.isArray(body.leftovers) ? body.leftovers.filter(isLeftover) : [],
     unreferencedSecrets: strings(body.unreferencedSecrets),
-    secretRefCounts: Object.fromEntries(
-      Object.entries(counts).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
-    ),
+    secretRefCounts: countsOf(body.secretRefCounts),
   };
 }
 
@@ -214,7 +211,6 @@ export function usePlugins(): Plugins {
 }
 
 export function PluginsProvider({ children }: { children: ReactNode }) {
-  const { admin } = useConnection();
   const [state, setState] = useState<Omit<PluginList, 'plugins'> & { plugins?: PluginRow[]; error?: Error }>({
     leftovers: [],
     unreferencedSecrets: [],
@@ -242,14 +238,11 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  useAdminRefresh('plugins.changed', refresh);
   useEffect(() => {
     void refresh();
-    const offs = [admin.on('plugins.changed', () => void refresh()), admin.onReconnect(() => void refresh())];
-    return () => {
-      for (const off of offs) off();
-      inflight.current?.controller.abort();
-    };
-  }, [admin, refresh]);
+    return () => inflight.current?.controller.abort();
+  }, [refresh]);
 
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
   return <Context.Provider value={value}>{children}</Context.Provider>;

@@ -159,6 +159,7 @@ describe('输入框', () => {
     act(() => server().reply('turn/send', {}));
     await vi.waitFor(() => expect(main().getByRole('button', { name: '发送' }).getAttribute('aria-busy')).toBeNull());
     expect(input().value).toBe('第二句');
+    expect(JSON.parse(localStorage.getItem('aalis.drafts') ?? '{}').s1?.text).toBe('第二句');
     expect(within(main().getByRole('list', { name: '附件' })).getAllByRole('listitem')).toHaveLength(1);
   });
 
@@ -698,5 +699,67 @@ describe('斜杠菜单', () => {
     await act(async () => {});
     expect(requests('commands/list')).toEqual([]);
     expect(menu()).toBeNull();
+  });
+});
+
+describe('连接与会话切换期间的输入', () => {
+  beforeEach(() => stubViewport(1440));
+  const chat = { 'session/subscribe': () => snapshot([]) };
+  const enter = (repeat = false) => fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter', repeat });
+  const listing = (name: string) => ({ prefix: '/', commands: [{ name, summary: '查看信息' }] });
+
+  it('按住回车补全指令，松开前不发送', async () => {
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => listing('help') });
+    type('/h');
+    await main().findByRole('option');
+    enter();
+    expect(input().value).toBe('/help ');
+    enter(true);
+    expect(requests('turn/send')).toEqual([]);
+  });
+
+  it('另一窗口更换指令前缀后，重连能用新前缀唤出菜单', async () => {
+    let prefix = '/';
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix }) });
+    type('/');
+    await main().findByRole('option');
+    type('');
+    prefix = '!';
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+    type('!h');
+    await act(async () => {});
+    expect(main().queryByRole('option')?.textContent).toBe('!help查看信息');
+  });
+
+  const existing = {
+    'sessions/list': lists(p => (p.section === 'owner' ? [summary('s1'), summary('s2')] : [])),
+    'session/subscribe': ({ sessionId }: { sessionId: string }) => snapshot([], { session: { id: sessionId } }),
+  };
+  async function visit(id: string) {
+    fireEvent.click(screen.getByRole('link', { name: new RegExp(id) }));
+    await vi.waitFor(() => expect(app?.where()).toBe(`/s/${id}`));
+  }
+
+  it('发送在途切走又切回，成功后输入框清掉已经发出的消息', async () => {
+    app = await renderApp('/s/s1', existing);
+    type('仅发一次');
+    enter();
+    await visit('s2');
+    await visit('s1');
+    enter();
+    expect(requests('turn/send')).toHaveLength(1);
+    await act(async () => server().reply('turn/send', {}));
+    expect(input().value).toBe('');
+  });
+
+  it('新会话首条发送在途时用户已切走，回执不替换新地址', async () => {
+    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary('s3') }) });
+    type('开场');
+    enter();
+    await act(async () => {});
+    await visit('s2');
+    await act(async () => server().reply('turn/send', {}));
+    expect(app.where()).toBe('/s/s2');
   });
 });

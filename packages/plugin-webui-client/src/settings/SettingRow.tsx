@@ -1,13 +1,12 @@
 import { isBuiltinFieldType } from '@aalis/schema-config';
-import { type KeyboardEvent, useEffect, useId, useReducer, useRef, useState } from 'react';
+import { type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Toggle } from '../components/Toggle';
 import { composing } from '../keys';
 import { tr } from '../language';
-import { FieldInput, type FieldOptions, UNREADABLE } from './FieldInput';
-import { type Dependency, type Field, formatValue, isModelField, type Option, optionLabel, valueKey } from './field';
-import { useFieldOptions } from './options';
+import { FieldInput, type FieldOptions, UNREADABLE, useInputOptions } from './FieldInput';
+import { type Dependency, type Field, findOption, formatValue, isModelField, type Option, optionLabel } from './field';
 import './SettingRow.css';
 
 // 设置的一行：名称、徽标（来源或「默认」）、生效时机、所属插件与生效值，值下面另写一句（「来自：…」、作者默认等），
@@ -62,9 +61,10 @@ export function SettingRow({
   actual,
   save,
 }: SettingRowProps) {
-  const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const { options, names, others, loaded, error: optionsError } = useFieldOptions(field, version, dependency?.value);
+  const choices = useInputOptions(field, dependency?.value);
+  const { options, names, loaded } = choices;
   const labelId = useId();
+  const leave = useRef<() => void>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -101,7 +101,7 @@ export function SettingRow({
       ? extra
       : fixed
         ? tr('dependencyFixed', { dependency: dependency.label })
-        : value !== undefined && !options.some(option => option.key === valueKey(field, value))
+        : value !== undefined && !findOption(field, options, value)
           ? fallback
             ? tr('dependencyNoLevelFallback', { dependency: dependency.label, fallback: fallback.label })
             : tr('dependencyNoLevel', { dependency: dependency.label })
@@ -124,7 +124,14 @@ export function SettingRow({
   );
 
   return (
-    <fieldset className="setting-row" aria-label={field.label} aria-busy={busy || undefined}>
+    <fieldset
+      className="setting-row"
+      aria-label={field.label}
+      aria-busy={busy || undefined}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) leave.current?.();
+      }}
+    >
       <div className="setting-row-grid">
         {field.type === 'boolean' ? (
           <div className="setting-row-main">
@@ -143,9 +150,10 @@ export function SettingRow({
           <div className="setting-row-edit">
             <div className="setting-row-main">{head}</div>
             <Editor
+              ref={leave}
               field={field}
               value={current}
-              options={{ options, names, others, error: optionsError, refetch }}
+              options={choices}
               labelId={labelId}
               busy={busy}
               onCommit={commit}
@@ -170,7 +178,12 @@ export function SettingRow({
           </button>
         )}
         {reset && (
-          <Button variant="text" disabled={busy} onClick={() => commit(null)}>
+          <Button
+            variant="text"
+            disabled={busy}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => commit(null)}
+          >
             {reset}
           </Button>
         )}
@@ -190,6 +203,7 @@ export function SettingRow({
 }
 
 interface EditorProps {
+  ref: Ref<() => void>;
   field: Field;
   value: unknown;
   options: FieldOptions;
@@ -200,13 +214,13 @@ interface EditorProps {
 }
 
 /** 编辑控件：打开时焦点落在控件上 */
-function Editor({ field, value, options, labelId, busy, onCommit, onClose }: EditorProps) {
+function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, onClose }: EditorProps) {
   const ref = useRef<HTMLFieldSetElement>(null);
   const id = useId();
   const [draft, setDraft] = useState(value);
   /** 按了 Esc：之后的失焦不再存 */
   const cancelled = useRef(false);
-  /** 失焦之后等一拍：焦点落回这一组（含选择器挂在 body 上的弹层，它的焦点事件经 React 的组件树传到这里）就不算离开 */
+  /** 选择弹层失焦之后等一拍：焦点落回这一组（含选择器挂在 body 上的弹层，它的焦点事件经 React 的组件树传到这里）就不算离开 */
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const instant = field.type === 'select' || field.type === 'multiselect' || isModelField(field);
 
@@ -222,9 +236,14 @@ function Editor({ field, value, options, labelId, busy, onCommit, onClose }: Edi
     else onCommit(draft ?? null);
   };
 
+  // 恢复按钮也在这一行内。文字编辑在焦点离开整行时同步提交，下一次点击就能读到本次编辑。
+  useImperativeHandle(leave, () => () => {
+    if (!instant) submit();
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLFieldSetElement>) => {
     // 选择器的弹层已经处理过的键（Esc 先关弹层）
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || composing(event.nativeEvent)) return;
     if (event.key === 'Escape') {
       // 不再交给外面：外面的 Esc 是停止生成
       event.preventDefault();
@@ -232,7 +251,7 @@ function Editor({ field, value, options, labelId, busy, onCommit, onClose }: Edi
       onClose();
       return;
     }
-    if (instant || event.key !== 'Enter' || composing(event.nativeEvent)) return;
+    if (instant || event.key !== 'Enter') return;
     const multiline = event.target instanceof HTMLTextAreaElement;
     if (multiline ? !(event.metaKey || event.ctrlKey) : !(event.target instanceof HTMLInputElement)) return;
     event.preventDefault();
@@ -252,8 +271,7 @@ function Editor({ field, value, options, labelId, busy, onCommit, onClose }: Edi
       }}
       onFocus={() => clearTimeout(leaving.current)}
       onBlur={() => {
-        if (busy) return;
-        leaving.current = setTimeout(instant ? onClose : submit);
+        if (instant && !busy) leaving.current = setTimeout(onClose);
       }}
     >
       <FieldInput

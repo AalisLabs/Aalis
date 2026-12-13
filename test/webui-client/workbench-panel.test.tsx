@@ -511,6 +511,11 @@ describe('右侧面板与会话头', () => {
         effective: '<默认>',
         source: 'global',
       }),
+      row('length', {
+        field: { type: 'number', label: '篇幅', default: 100 },
+        effective: 100,
+        source: 'default',
+      }),
       row('tone', {
         field: { type: 'string', label: '语气', default: '<默认>' },
         effective: '<改过>',
@@ -525,6 +530,7 @@ describe('右侧面板与会话头', () => {
     choose(await panel().findByRole('combobox', { name: '改到' }), '全局（插件配置）');
     expect(settingRow('风格').queryByRole('button', { name: '恢复默认' })).toBeNull();
     expect(settingRow('风格').getByText('默认'), '等于作者默认的标「默认」，与「会话默认」的全局层一致').toBeTruthy();
+    expect(settingRow('篇幅').getByText('默认')).toBeTruthy();
     expect(settingRow('语气').getByRole('button', { name: '恢复默认' })).toBeTruthy();
     expect(settingRow('语气').queryByText('默认')).toBeNull();
   });
@@ -2160,4 +2166,47 @@ describe('手机', () => {
     );
     expect(panel().queryByRole('button', { name: '打开标签' })).toBeNull();
   });
+});
+
+it('看着会话时已读请求断线丢失，重连快照仍未读就重新标记', async () => {
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([], { session: { unread: true } }) });
+  expect(requests('session/markSeen')).toHaveLength(1);
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  expect(requests('session/subscribe')).toHaveLength(1);
+  expect(requests('session/markSeen')).toEqual([{ sessionId: 's1' }]);
+});
+
+it('手机没有任何适用标签时不提供无法打开的会话面板操作', async () => {
+  stubViewport(390, { coarse: true });
+  app = await renderApp(
+    '/s/s1',
+    {
+      'session/subscribe': () => snapshot([]),
+      initialize: () => ({ ...INIT, features: { ...INIT.features, settings: false, changes: false } }),
+      'background/list': () => ({ tasks: [] }),
+    },
+    { '/api/session-pages?sessionId=s1': { pages: [] } },
+  );
+  fireEvent.click(main().getByRole('button', { name: '更多' }));
+  expect(screen.queryByRole('menuitem', { name: '会话面板' })).toBeNull();
+});
+
+it.each(['成功', '失败'])('上次改名%s时不关闭后来重新打开的对话框，也不把错误写进去', async outcome => {
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+  const rename = () => {
+    fireEvent.click(main().getByRole('button', { name: '更多' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '改名' }));
+    return screen.getByRole('textbox', { name: '会话名' });
+  };
+  fireEvent.change(rename(), { target: { value: '第一版' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.change(rename(), { target: { value: '第二版' } });
+  await act(async () => {
+    if (outcome === '失败') server().fail('session/rename', '第一次保存失败');
+    else server().reply('session/rename', {});
+  });
+  expect(screen.queryByText('第一次保存失败')).toBeNull();
+  expect((screen.queryByRole('textbox', { name: '会话名' }) as HTMLInputElement | null)?.value).toBe('第二版');
 });

@@ -1,13 +1,10 @@
 import type { DateGroup } from '@aalis/api-session-protocol';
 import type { TextRef } from '@aalis/schema-i18n';
 import { Archive } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
-import { Button } from '../components/Button';
 import { FetchError } from '../components/FetchError';
 import { Panel } from '../components/Panel';
 import { Table, type TableColumn } from '../components/Table';
-import { compareText, listTime } from '../format';
+import { compareText } from '../format';
 import { text, tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { SessionSummary, WorkspaceGroup } from '../protocol/session-client';
@@ -15,9 +12,9 @@ import { paths, useFilterParams } from '../routes';
 import { SessionGate } from '../shell/SessionGate';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
-import { useSessionActions } from './actions';
 import { type DateRange, dateLabel, talkedAt, useArchiveDates } from './archive';
 import { useSessionList } from './live-list';
+import { nameColumn, sessionTime, useSessionSelection } from './table';
 import { placeText } from './workspaces';
 
 // 归档页：已归档的根会话一次取全（与左栏归档区同一个列表方法），筛选、排序、搜索与分页都在客户端，筛选写进地址。
@@ -71,33 +68,24 @@ export function ArchivePage() {
   const list = useSessionList({ archived: true });
   const dates = useArchiveDates();
   const sessions = useProvider(SESSION_PROTOCOL);
-  const actions = useSessionActions();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const rows = list.sessions ?? [];
+  const selection = useSessionSelection(rows, 'unarchive');
   const filterFields = [timeField(dates.value ?? []), kindField(), placeField(rows, list.workspaces)];
   const filter = useFilterParams(filterFields.map(field => field.key));
   const error = list.error ?? dates.error;
 
   const columns: TableColumn<SessionSummary>[] = [
-    {
-      key: 'name',
-      label: tr('name'),
-      primary: true,
-      render: s => <Link to={paths.session(s.id)}>{s.title}</Link>,
-      sortValue: s => s.title,
-    },
+    nameColumn(),
     { key: 'kind', label: tr('kind'), render: s => text(KINDS[s.section]) },
     { key: 'place', label: tr('location'), render: s => placeText(s.place, list.workspaces) },
     {
       key: 'talked',
       label: tr('lastTalked'),
       primary: true,
-      render: s => <time dateTime={new Date(talkedAt(s)).toISOString()}>{listTime(talkedAt(s))}</time>,
+      render: s => sessionTime(talkedAt(s)),
       sortValue: talkedAt,
     },
   ];
-
-  const rowsOf = (keys: string[]) => rows.filter(s => keys.includes(s.id));
 
   return (
     <Main>
@@ -122,26 +110,7 @@ export function ArchivePage() {
                   empty={tr('noArchived')}
                   search={s => s.title}
                   filter={{ fields: filterFields, ...filter }}
-                  selection={{
-                    selected,
-                    onChange: setSelected,
-                    rowLabel: s => s.title,
-                    actions: keys => (
-                      <>
-                        <Button
-                          onClick={() => {
-                            actions.unarchive(rowsOf(keys));
-                            setSelected(new Set());
-                          }}
-                        >
-                          {tr('restore')}
-                        </Button>
-                        <Button variant="text" danger onClick={() => actions.remove(rowsOf(keys))}>
-                          {tr('delete')}
-                        </Button>
-                      </>
-                    ),
-                  }}
+                  selection={selection}
                 />
               )
             )}

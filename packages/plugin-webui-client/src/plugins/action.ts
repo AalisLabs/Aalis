@@ -10,21 +10,11 @@ import { useHost, usePlugins } from './list';
 // 出错的 Toast 链到这个插件的日志（插件详情里），没给插件时链到提供界面的实例的日志（扫描、新建实例）；
 // 一次动作的来源另有其人时由 run 指定：在别的实例的详情里移除、启用依赖链上的根插件，以及装卸（记在包管理的日志里）
 
-/** 回执里的说明 */
-export const messageOf = (reply: unknown) =>
-  isRecord(reply) && typeof reply.message === 'string' ? reply.message : undefined;
-
 export interface PluginAction {
   /** 正在做的动作的 id */
   busy?: string;
   /** id 认是哪个动作，label 是它的名字 */
-  run(
-    id: string,
-    label: string,
-    call: () => Promise<unknown>,
-    then?: (reply: unknown) => void,
-    source?: string,
-  ): Promise<void>;
+  run<T>(id: string, label: string, call: () => Promise<T>, then?: (reply: T) => void, source?: string): Promise<void>;
 }
 
 export function usePluginAction(plugin?: string): PluginAction {
@@ -32,15 +22,15 @@ export function usePluginAction(plugin?: string): PluginAction {
   const host = useHost();
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
-  const run = async (
+  const run = async <T>(
     id: string,
     label: string,
-    call: () => Promise<unknown>,
-    then?: (reply: unknown) => void,
+    call: () => Promise<T>,
+    then?: (reply: T) => void,
     source = plugin ?? host,
   ) => {
     setBusy(id);
-    let done: { reply: unknown } | undefined;
+    let done: { reply: T } | undefined;
     try {
       const reply = await call();
       if (isRecord(reply) && reply.ok === false) {

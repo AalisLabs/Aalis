@@ -1,6 +1,6 @@
 import { MessagesSquare } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
 import { Dialog } from '../components/Dialog';
@@ -8,7 +8,6 @@ import { FetchError } from '../components/FetchError';
 import { Panel } from '../components/Panel';
 import { Table, type TableColumn } from '../components/Table';
 import { useFeatures } from '../connection';
-import { listTime } from '../format';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { SessionSummary } from '../protocol/session-client';
@@ -17,9 +16,9 @@ import { LayerRows } from '../settings/LayerRows';
 import { typeText, useLayers } from '../settings/layers';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Main } from '../shell/Shell';
-import { useSessionActions } from './actions';
 import { useSessionList } from './live-list';
 import { SessionStatus, STATUS_ORDER, statusOf } from './status';
+import { nameColumn, sessionTime, useSessionSelection } from './table';
 import './RoomsPage.css';
 
 // 房间表：一组房间（一个适配器实例，或还没记下实例的一个平台）一次取全，筛选、排序、搜索与分页都在客户端。
@@ -48,8 +47,6 @@ function typeField(sessions: readonly SessionSummary[]) {
   };
 }
 
-const time = (at: number) => <time dateTime={new Date(at).toISOString()}>{listTime(at)}</time>;
-
 export function RoomsPage() {
   const [params] = useSearchParams();
   const group = groupFromParams(params);
@@ -60,8 +57,8 @@ export function RoomsPage() {
 function RoomTable({ query }: { query: RoomGroupAddress }) {
   const list = useSessionList(query);
   const sessions = useProvider(SESSION_PROTOCOL);
-  const actions = useSessionActions();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const rows = list.sessions ?? [];
+  const selection = useSessionSelection(rows, 'archive');
   const { settings } = useFeatures();
   /** 打开着「场所设置」的那一行 */
   const [opened, setOpened] = useState<SessionSummary>();
@@ -69,19 +66,13 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
     if (!settings) setOpened(undefined);
   }, [settings]);
   const layers = useLayers();
-  const filterFields = [typeField(list.sessions ?? []), statusField()];
+  const filterFields = [typeField(rows), statusField()];
   const filter = useFilterParams(filterFields.map(field => field.key));
   const group = list.groups.find(g => inGroup(g, query));
   const title = group?.label ?? ('instance' in query ? query.instance : query.platform);
 
   const columns: TableColumn<SessionSummary>[] = [
-    {
-      key: 'name',
-      label: tr('name'),
-      primary: true,
-      render: s => <Link to={paths.session(s.id)}>{s.title}</Link>,
-      sortValue: s => s.title,
-    },
+    nameColumn(),
     { key: 'type', label: tr('type'), render: s => s.chat?.type },
     ...(group && group.accounts > 1
       ? [
@@ -106,16 +97,14 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
         return status && status !== 'unread' ? STATUS_ORDER.indexOf(status) : STATUS_ORDER.length;
       },
     },
-    { key: 'active', label: tr('lastActive'), render: s => time(s.updatedAt), sortValue: s => s.updatedAt },
+    { key: 'active', label: tr('lastActive'), render: s => sessionTime(s.updatedAt), sortValue: s => s.updatedAt },
     {
       key: 'replied',
       label: tr('lastReply'),
-      render: s => (s.lastReplyAt === undefined ? '—' : time(s.lastReplyAt)),
+      render: s => (s.lastReplyAt === undefined ? '—' : sessionTime(s.lastReplyAt)),
       sortValue: s => s.lastReplyAt ?? 0,
     },
   ];
-
-  const rowsOf = (keys: string[]) => (list.sessions ?? []).filter(s => keys.includes(s.id));
 
   return (
     <Main>
@@ -142,26 +131,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
                       </Button>
                     )
                   }
-                  selection={{
-                    selected,
-                    onChange: setSelected,
-                    rowLabel: s => s.title,
-                    actions: keys => (
-                      <>
-                        <Button
-                          onClick={() => {
-                            actions.archive(rowsOf(keys));
-                            setSelected(new Set());
-                          }}
-                        >
-                          {tr('archive')}
-                        </Button>
-                        <Button variant="text" danger onClick={() => actions.remove(rowsOf(keys))}>
-                          {tr('delete')}
-                        </Button>
-                      </>
-                    ),
-                  }}
+                  selection={selection}
                 />
               )
             )}
@@ -186,6 +156,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
         {layers.error && <SessionsFetchError what={tr('settingLayers')} error={layers.error} retry={layers.retry} />}
         {opened?.place && layers.value && (
           <LayerRows
+            key={opened.place.key}
             layer={{ scope: 'place', key: opened.place.key }}
             order={layers.value.order}
             at={{

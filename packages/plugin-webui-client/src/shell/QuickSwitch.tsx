@@ -171,6 +171,8 @@ function Search({ onClose }: { onClose(): void }) {
         data-autofocus
         onChange={event => {
           setQuery(event.target.value);
+          setFound(undefined);
+          setError(undefined);
           setActive(0);
         }}
         onKeyDown={onKeyDown}

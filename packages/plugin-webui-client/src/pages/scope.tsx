@@ -18,7 +18,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
-import { isRecord, postJson, useJson } from '../rest';
+import { isRecord, pageBase, postJson, useJson } from '../rest';
 import { t } from '../texts';
 import { ActionForm } from './ActionForm';
 
@@ -66,7 +66,6 @@ export function useActions(): Running & { actions: Readonly<Record<string, Local
 }
 
 const enc = encodeURIComponent;
-const pageBase = (page: Localized<DeclarativePageView>) => `/api/pages/${enc(page.instance)}/${enc(page.key)}`;
 
 /** 界面拿到的各种组件的数据 */
 type PageData = Localized<PageDataByType>;

@@ -209,11 +209,13 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.goto(`${stack.origin}/market`, { waitUntil: 'domcontentloaded' });
     await expectLoadingRing();
     await page.locator(`main ${aria('搜索', 'searchbox')}`).fill('embedding');
+    // 搜索由服务端筛，等它交回的结果换上；筛之前的列表里也有「提供：embedding」那一张
+    await expect
+      .poll(() => page.$$eval('main .market-entry-title > :first-child', titles => titles.map(t => t.textContent)), {
+        timeout: 10_000,
+      })
+      .toEqual(['@aalis/plugin-zz-onboard-embed']);
     await page.waitForSelector(`main ${text('提供：embedding')}`);
-    const listed = await page.$$eval('main .market-entry-title > :first-child', titles =>
-      titles.map(t => t.textContent),
-    );
-    expect(listed).toEqual(['@aalis/plugin-zz-onboard-embed']);
     expect(problems).toEqual([]);
     expect(settings.problems).toEqual([]);
   }, 90_000);

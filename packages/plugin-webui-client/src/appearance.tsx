@@ -28,7 +28,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useConnection } from './connection';
+import { useAdminRefresh } from './connection';
 import { download } from './download';
 import { text, tr } from './language';
 import { isRecord, useJson } from './rest';
@@ -43,7 +43,7 @@ import { t } from './texts';
 /** 导入的主题文件最多这么大 */
 const THEME_FILE_MAX_BYTES = 16 * 1024;
 
-export type ThemeOrigin = { kind: 'builtin' } | { kind: 'imported' } | { kind: 'plugin'; instance: string };
+type ThemeOrigin = { kind: 'builtin' } | { kind: 'imported' } | { kind: 'plugin'; instance: string };
 
 export interface ThemeEntry {
   id: string;
@@ -201,7 +201,6 @@ export function useAppearance(): Appearance {
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
-  const { admin } = useConnection();
   const [choice, setChoice] = useState(storedChoice);
   const [size, chooseSize] = useState(storedSize);
   const [imported, setImported] = useState(storedImports);
@@ -210,12 +209,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const plugin = useJson('/api/themes', parsePluginThemes, version);
   const systemDark = useSystemDark();
 
-  useEffect(() => {
-    const offs = [admin.on('plugins.changed', refetch), admin.onReconnect(refetch)];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin]);
+  useAdminRefresh('plugins.changed', refetch);
 
   const themes = useMemo(
     () => [...builtins(), ...imported, ...(plugin.value ?? cached)],

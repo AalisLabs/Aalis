@@ -559,3 +559,38 @@ describe('审批卡', () => {
     expect(getComputedStyle(status).maxWidth).toBe('50%');
   });
 });
+
+function waiting(id: string) {
+  return snapshot([turn('t1'), toolCall('c1', 'exec', { status: 'running', approvalId: id })], {
+    session: { running: true },
+    approvals: [approval(id, { reason: `申请${id}`, expiresAt: Date.now() + 300000 })],
+  });
+}
+function editReason() {
+  fireEvent.click(screen.getByRole('button', { name: '拒绝并附理由' }));
+  const field = screen.getByRole('textbox', { name: '拒绝的理由' });
+  fireEvent.change(field, { target: { value: '只针对本次申请' } });
+  return field;
+}
+
+it('重连后同一工具换了审批，上一张卡的拒绝理由不跟过去', async () => {
+  let id = 'a1';
+  app = await renderApp('/s/s1', { 'session/subscribe': () => waiting(id) });
+  editReason();
+  id = 'a2';
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  await screen.findByText(/申请a2/);
+  fireEvent.click(screen.getByRole('button', { name: '拒绝' }));
+  expect(server().request('approval/respond').params).toEqual({
+    approvalId: 'a2',
+    contentHash: 'hash-a2',
+    decision: 'deny',
+  });
+});
+
+it('拒绝理由里用 Esc 取消组字，不丢已经写的理由', async () => {
+  app = await renderApp('/s/s1', { 'session/subscribe': () => waiting('a1') });
+  fireEvent.keyDown(editReason(), { key: 'Escape', isComposing: true, keyCode: 229 });
+  expect(Boolean(screen.queryByDisplayValue('只针对本次申请'))).toBe(true);
+});

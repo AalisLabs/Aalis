@@ -13,21 +13,20 @@ import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
 import { compactNumber, listTime, lower, partsText } from '../format';
 import { text, tr } from '../language';
-import { getJson, isRecord, postJson } from '../rest';
+import { isWebUrl } from '../media';
+import { getJson, isRecord, messageOf, postJson, strings } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
-import { messageOf, usePluginAction } from './action';
+import { usePluginAction } from './action';
 import { UninstallWarning } from './disclosure';
 import { InstallDialog } from './InstallDialog';
-import { strings, useHost, usePackageManager } from './list';
+import { labelOf, useHost, usePackageManager } from './list';
 import { VersionDialog } from './VersionDialog';
 import './Market.css';
 
-// 市场：npm 上带 Aalis 类型关键词的包，加上本地已装的系统组件（内核、工具链、契约、规范、工具库，它们不经关键词检索，
-// 免得有人发个同名关键词的包冒充）。插件与前端界面可以装卸，系统组件只能更新；「可更新」由服务端判定，前端不自己比版本。
-// 包有显示名时标题写它，没有时写包名。筛选与搜索在本页做，搜索也匹配显示名与包声明提供的服务；装卸更新同一时刻只做一个
-// （服务端一次只受理一个）。装上插件后跳到它的配置区
+// 市场按类型关键词检索插件、前端、契约、规范和工具库。服务端筛选市场包；需要合并本地系统组件时，客户端按包名去重后分页。
+// 只有插件和前端可以装卸。「可更新」由服务端判定，装卸更新同一时刻只做一个。
 
 /** 一行：检索出的包，或并进来的系统组件（类别另有内核与工具链） */
 type MarketItem = Omit<MarketplacePackage, 'category'> & {
@@ -68,8 +67,8 @@ const KINDS = {
   all: t('all'),
 };
 type Kind = keyof typeof KINDS;
-const kindOf = (category: Category): Exclude<Kind, 'all'> =>
-  category === 'plugin' || category === 'interface' ? category : 'system';
+const PAGE_SIZE = 10;
+const pageCountOf = (total: number) => Math.max(1, Math.ceil(total / PAGE_SIZE));
 
 const STATES = { all: t('marketStateAll'), installed: t('installed'), available: t('marketStateAvailable') };
 type State = keyof typeof STATES;
@@ -99,7 +98,7 @@ const CATEGORY_NAMES: Record<Category, TextRef> = {
   runtime: t('categoryRuntime'),
 };
 
-/** GET /api/marketplace 的回应；「开始使用」也用它。旧版服务端的包没有 provides，按没有声明提供服务处理 */
+/** GET /api/marketplace 的回应；「开始使用」也用它。缺少 provides 时，按没有声明提供服务处理 */
 export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string; total: number } {
   if (
     !isRecord(body) ||
@@ -147,7 +146,7 @@ async function loadMarket(
   signal: AbortSignal,
   query: string,
   channel: string,
-  page: number,
+  page: number | undefined,
   kind: Kind,
   status: State,
   publisher: Publisher,
@@ -155,25 +154,29 @@ async function loadMarket(
 ) {
   const [market, system] = await Promise.all([
     getJson(
-      `/api/marketplace?${new URLSearchParams({ q: query, channel, page: String(page), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
+      `/api/marketplace?${new URLSearchParams({ q: query, channel, ...(page !== undefined && { page: String(page) }), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
     ).then(parseMarket),
-    page === 1 && (kind === 'system' || kind === 'all') && status !== 'available'
-      ? systemComponents(signal)
-      : Promise.resolve({ packages: [] as MarketItem[], warning: undefined }),
+    page === undefined ? systemComponents(signal) : undefined,
   ]);
+  const warnings = [market.warning, system?.warning].filter((text): text is string => text !== undefined);
+  if (!system) return { packages: market.packages, warnings, total: market.total };
+
   const listed = new Set(market.packages.map(pkg => pkg.name));
-  return {
-    packages: [...market.packages, ...system.packages.filter(pkg => !listed.has(pkg.name))],
-    warnings: [market.warning, system.warning].filter((text): text is string => text !== undefined),
-    total: market.total,
-  };
+  const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
+  const local = system.packages.filter(pkg => {
+    if (listed.has(pkg.name) || (publisher !== 'all' && pkg.official !== (publisher === 'official'))) return false;
+    const haystack = lower(`${pkg.name} ${pkg.description}`);
+    return terms.every(term => haystack.includes(term));
+  });
+  const packages = [...market.packages, ...local];
+  return { packages, warnings, total: packages.length };
 }
 
 /** 只认 http、https 的链接：检索结果原样透传，恶意包可以塞 javascript: 地址 */
 const safeLink = (pkg: MarketItem) => {
   const link = pkg.links?.homepage ?? pkg.links?.repository ?? pkg.links?.npm;
-  return link && /^https?:\/\//i.test(link) ? link : undefined;
+  return link && isWebUrl(link) ? link : undefined;
 };
 
 export function Market() {
@@ -209,6 +212,8 @@ export function Market() {
   useEffect(() => () => previewRequest.current?.abort(), []);
   const searchId = useId();
 
+  // 需要合并本地组件时整份取回，翻页只切换本地切片。
+  const serverPage = (kind === 'system' || kind === 'all') && status !== 'available' ? undefined : page;
   // version 是刷新的次数，变了就重取
   useEffect(() => {
     const controller = new AbortController();
@@ -217,9 +222,14 @@ export function Market() {
     const timer = setTimeout(
       () => {
         lastVersion.current = version;
-        loadMarket(controller.signal, query, channel, page, kind, status, publisher, fresh).then(
+        loadMarket(controller.signal, query, channel, serverPage, kind, status, publisher, fresh).then(
           ({ packages, warnings, total }) => {
             if (controller.signal.aborted) return;
+            const last = pageCountOf(total);
+            if (page > last) {
+              changePage(last);
+              if (serverPage !== undefined) return;
+            }
             setState({ packages, warnings, total });
             setLoading(false);
           },
@@ -236,32 +246,15 @@ export function Market() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [version, query, channel, page, kind, status, publisher]);
+  }, [version, query, channel, serverPage, kind, status, publisher]);
 
   const packages = state.packages ?? [];
-  const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
-  const shown = packages.filter(pkg => {
-    if (kind !== 'all' && kindOf(pkg.category) !== kind) return false;
-    if (status === 'installed' && !pkg.installed) return false;
-    if (status === 'available' && pkg.installed) return false;
-    if (publisher !== 'all' && pkg.official !== (publisher === 'official')) return false;
-    const haystack = lower(
-      [
-        pkg.name,
-        pkg.displayName ?? '',
-        pkg.description,
-        pkg.author ?? '',
-        ...(pkg.keywords ?? []),
-        ...pkg.provides,
-      ].join(' '),
-    );
-    return terms.every(term => haystack.includes(term));
-  });
-
-  const hasFilters = terms.length > 0 || publisher !== 'all' || kind !== 'all' || status !== 'all';
+  const shown = serverPage === undefined ? packages.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : packages;
+  const searching = query.trim() !== '';
+  const hasFilters = searching || publisher !== 'all' || kind !== 'all' || status !== 'all';
   const updatable = state.error ? [] : shown.filter(pkg => pkg.updatable);
   const chosen = updatable.filter(pkg => selected.has(pkg.name));
-  const pageCount = Math.ceil(state.total / 10);
+  const pageCount = pageCountOf(state.total);
   const changePage = (next: number) => {
     setSelected(new Set());
     setPage(next);
@@ -299,7 +292,7 @@ export function Market() {
       setUpdate({
         ok,
         message: typeof body.message === 'string' ? body.message : tr(ok ? 'updateSubmitted' : 'updateFailed'),
-        conflicts: Array.isArray(body.conflicts) ? body.conflicts.filter(item => typeof item === 'string') : [],
+        conflicts: strings(body.conflicts),
       });
       if (ok && body.restarting !== true) reload();
     } catch (err) {
@@ -365,8 +358,7 @@ export function Market() {
               onChange={value => {
                 closeAllPreview();
                 setChannel(value);
-                setPage(1);
-                setSelected(new Set());
+                changePage(1);
               }}
             />
             <Select
@@ -375,8 +367,7 @@ export function Market() {
               options={choicesOf(KINDS)}
               onChange={value => {
                 setKind(value as Kind);
-                setPage(1);
-                setSelected(new Set());
+                changePage(1);
               }}
             />
             <Select
@@ -394,8 +385,7 @@ export function Market() {
               options={choicesOf(STATES)}
               onChange={value => {
                 setStatus(value as State);
-                setPage(1);
-                setSelected(new Set());
+                changePage(1);
               }}
             />
           </div>
@@ -464,7 +454,7 @@ export function Market() {
                 (shown.length === 0 ? (
                   <EmptyState
                     title={tr(hasFilters ? 'marketNoMatch' : 'marketEmpty')}
-                    description={terms.length > 0 ? tr('marketSearchHint') : undefined}
+                    description={searching ? tr('marketSearchHint') : undefined}
                     action={
                       hasFilters && (
                         <Button
@@ -611,6 +601,7 @@ export function Market() {
       </Dialog>
       <VersionDialog
         pkg={detail}
+        canChoose={!!detail && (detail.installed || INSTALLABLE.has(detail.category))}
         busy={busy !== undefined}
         onClose={() => setDetail(undefined)}
         onChoose={(version, selectedChannel) => {
@@ -682,7 +673,7 @@ interface MarketEntryProps {
 
 function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketEntryProps) {
   const link = safeLink(pkg);
-  const title = pkg.displayName ?? pkg.name;
+  const title = labelOf(pkg);
   const shownVersion = pkg.installed ? pkg.resolved : pkg.version;
   // 更新时间是安装源原样给的串，认不出时不写
   const updated = Date.parse(pkg.updated ?? '');

@@ -6,6 +6,7 @@ import { Picture } from '../components/Picture';
 import { StatusText } from '../components/StatusText';
 import { clockTime, fullTime, listText, numberText } from '../format';
 import { tr } from '../language';
+import { isWebUrl } from '../media';
 import { isRecord } from '../rest';
 
 // 单元格按显示种类显示，键值组件的值同样走这里。插件给的文字一律当纯文本，数字按千位分组，表格里同一列的小数位对齐，数字、
@@ -119,7 +120,7 @@ export function Cell({
     );
   }
   if (kind === 'countdown' && at !== undefined) return <Countdown at={at} />;
-  if (kind === 'link' && /^https?:\/\//i.test(text)) {
+  if (kind === 'link' && isWebUrl(text)) {
     return (
       <a href={text} target="_blank" rel="noopener noreferrer">
         {text}

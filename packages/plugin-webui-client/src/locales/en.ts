@@ -325,6 +325,7 @@ export default defineLocale<Source>()({
   close: 'Close',
   withShortcut: '{label} ({shortcut})',
   connectionOutsideProvider: 'The connection is only available inside ConnectionProvider',
+  restInvalidJson: 'Could not parse the response from {path}. The result is unconfirmed.',
   restStatus: '{path} returned {status}',
   connectionServerClosed: 'The server closed; the page reloads once it reconnects',
   connectionRefused:

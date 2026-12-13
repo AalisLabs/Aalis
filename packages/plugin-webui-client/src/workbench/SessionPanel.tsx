@@ -23,7 +23,7 @@ import type { useSettingRows } from '../settings/setting-rows';
 import { Aside, usePhone } from '../shell/Shell';
 import { t } from '../texts';
 import { ChangesTab } from './Changes';
-import type { PlanItem, UsageItem } from './live-session';
+import type { PlanItem, RewindItem, UsageItem } from './live-session';
 import type { SessionTabs } from './panel-tabs';
 import { UsageTable } from './Usage';
 import './SessionPanel.css';
@@ -41,6 +41,7 @@ interface SessionPanelProps {
   /** 地址上的插件面板 */
   panel?: PageRef;
   summary?: SessionSummary;
+  rewind?: RewindItem;
   plan?: PlanItem;
   usage?: UsageItem;
   settings: ReturnType<typeof useSettingRows>;
@@ -57,6 +58,7 @@ export function SessionPanel({
   tab,
   panel,
   summary,
+  rewind,
   plan,
   usage,
   settings,
@@ -114,7 +116,7 @@ export function SessionPanel({
       {host === 'settings' && <SessionSettings summary={summary} settings={settings} />}
       {host === 'usage' && usage && <UsageTable usage={usage} session={summary} />}
       {host === 'background' && summary && <BackgroundTab session={summary} tasks={tasks} log={log} onLog={onLog} />}
-      {host === 'changes' && <ChangesTab sessionId={sessionId} ended={summary?.lastTurn?.endedAt} />}
+      {host === 'changes' && <ChangesTab rewind={rewind} sessionId={sessionId} ended={summary?.lastTurn?.endedAt} />}
       {current?.page &&
         (current.page.frame ? (
           <FramePage key={current.key} page={current.page} sessionId={sessionId} reloads={reloads} reload={reload} />

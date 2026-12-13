@@ -11,7 +11,7 @@ import { useEffect, useReducer, useRef } from 'react';
 import { type NavigateOptions, useNavigate } from 'react-router';
 import { useBack } from '../back';
 import { useToast } from '../components/Toast';
-import { useConnection } from '../connection';
+import { useAdminRefresh, useConnection } from '../connection';
 import { text, tr } from '../language';
 import { pageName, refOf, sameRef, usePages } from '../pages/registry';
 import { useHost } from '../plugins/list';
@@ -138,20 +138,16 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
     latest.current = sessionPages;
   });
 
-  useEffect(() => {
-    const offs = [
-      admin.on('plugins.changed', refetch),
-      admin.onReconnect(refetch),
+  useAdminRefresh('plugins.changed', refetch);
+  useEffect(
+    () =>
       admin.on('page.invalidate', event => {
         if (event.sessionId !== undefined && event.sessionId !== sessionId) return;
         const page = latest.current?.find(each => each.instance === event.instance && each.key === event.pageKey);
         if (page?.conditional) refetch();
       }),
-    ];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin, sessionId]);
+    [admin, sessionId, refetch],
+  );
 
   const applicable = useJson(`/api/session-pages?${new URLSearchParams({ sessionId })}`, parseRefs, version);
   const { bar, add } = composeTabs(

@@ -3,7 +3,7 @@ import { isSessionField, type WireSchemaField } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { listText } from '../format';
 import { tr } from '../language';
-import { isRecord } from '../rest';
+import { isRecord, strings } from '../rest';
 
 // 设置项、插件配置与页面动作输入的字段（schema-config 的词汇）：取值写成一句、选项的键、作者默认的说法，以及可选项接口回应的
 // 解析。前端不认识任何设置键，只按字段类型与声明渲染；模型字段（llm-ref）的取值是 { provider, model }，可选项来自模型服务
@@ -116,9 +116,6 @@ export function staticOptions(field: Field): Option[] {
   }));
 }
 
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
-
 /** 成员的名字：字符串的项，重名的只留一个（界面按名字列出） */
 const memberNames = (value: unknown): string[] => [...new Set(strings(value))];
 
@@ -219,13 +216,21 @@ export function authorDefault(
   return { isDefault: false, note: tr('defaultIs', { value: formatValue(field, field.default, options) }) };
 }
 
+export function findOption(field: Field, options: readonly Option[], value: unknown) {
+  if (!options.length) return;
+  const key = valueKey(field, value);
+  return options.find(option => option.key === key);
+}
+
+export const selectOption = (option: Option) => ({ value: option.key, label: optionLabel(option) });
+
 /**
  * 取值写成一句：开关写开或关，选项写选项名，模型写模型名，列表与映射的各项按界面的语言连起来，列表里有代表其余全部的那一项时
  * 只写它；空列表、空映射与不在选项里的空文字写「无」
  */
 export function formatValue(field: Field, value: unknown, options: readonly Option[] = staticOptions(field)): string {
   const labelOf = (item: unknown) => {
-    const option = options.find(candidate => candidate.key === valueKey(field, item));
+    const option = findOption(field, options, item);
     return option?.group ? tr('qualifiedName', { name: option.group.label, qualifier: option.label }) : option?.label;
   };
   const list = (items: string[]) => (items.length > 0 ? listText(items) : tr('emptyValue'));
@@ -256,7 +261,7 @@ export function withCurrent(
   current: unknown,
   names: readonly Option[] = [],
 ): Option[] {
-  if (current === undefined || options.some(option => option.key === valueKey(field, current))) return options;
+  if (current === undefined || findOption(field, options, current)) return options;
   return [unlisted(field, [...options, ...names], current), ...options];
 }
 

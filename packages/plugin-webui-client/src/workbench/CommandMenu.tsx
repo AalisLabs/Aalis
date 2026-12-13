@@ -24,11 +24,15 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   const [pick, setPick] = useState({ query: '', index: 0 });
   const asking = sessionId !== undefined && (listing ? text.startsWith(listing.prefix) : text !== '');
 
+  useEffect(() => client.onReady(() => setListing(undefined)), [client]);
+
   // 回来时菜单已经关了的照样收下：前缀与列表都还是新的
   useEffect(() => {
-    if (!asking || sessionId === undefined) return;
+    if (!asking) return;
     setDismissed(false);
-    client.request('commands/list', { sessionId }).then(setListing, () => setListing(undefined));
+    return client.onReady(() => {
+      client.request('commands/list', { sessionId }).then(setListing, () => setListing(undefined));
+    });
   }, [asking, client, sessionId]);
 
   const prefix = listing?.prefix ?? '';

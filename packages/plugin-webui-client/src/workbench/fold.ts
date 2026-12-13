@@ -66,7 +66,10 @@ export const kindOf = (call: ToolCallItem) => displayOf(call)?.kind ?? 'generic'
 
 export function groupSummary(calls: readonly ToolCallItem[]): string {
   const counts = new Map<keyof typeof KIND_COUNTS, number>();
-  for (const call of calls) counts.set(kindOf(call), (counts.get(kindOf(call)) ?? 0) + 1);
+  for (const call of calls) {
+    const kind = kindOf(call);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
   const count = calls.length;
   if (counts.size > 1) {
     return tr('callsMixed', { count, kinds: [...counts].map(([kind, n]) => t(KIND_COUNTS[kind], { count: n })) });

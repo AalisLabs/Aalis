@@ -459,18 +459,22 @@ export interface DependencyGraphResponse {
   serviceDependents: string[];
 }
 
-export interface PackageRequest {
-  name: string;
-  version?: string;
-  channel?: 'stable' | 'beta' | 'prerelease';
-}
+type MarketChannel = 'stable' | 'beta' | 'prerelease';
+
+/** 指定安装版本时，服务端按所给渠道核对版本 */
+export type PackageRequest = { name: string } & (
+  | { version?: never; channel?: MarketChannel }
+  | { version: string; channel: MarketChannel }
+);
 
 /** 卸载：removeConfig 不给为 false，配置段与密钥留着 */
-export interface UninstallRequest extends PackageRequest, UninstallOptions {}
+export interface UninstallRequest extends UninstallOptions {
+  name: string;
+}
 
 export interface UpdateRequest {
   targets: UpdateTarget[];
-  channel?: 'stable' | 'beta' | 'prerelease';
+  channel?: MarketChannel;
 }
 
 // ----- 多语言 -----
@@ -619,11 +623,11 @@ export interface WebuiRestRoutes {
         };
   };
   'GET /api/system-components': { response: SystemComponentsResponse };
-  'GET /api/marketplace/depgraph': { query: { name: string }; response: DependencyGraphResponse };
+  'GET /api/marketplace/depgraph': { query: { name: string; version?: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
   'POST /api/marketplace/install': { body: PackageRequest; response: InstallResult };
   'POST /api/marketplace/uninstall': { body: UninstallRequest; response: { ok: boolean; message: string | TextRef } };
-  /** 整批更新，成功后进程重启 */
+  /** 整批更新，成功时由 restarting 指明进程是否重启 */
   'POST /api/marketplace/update': { body: UpdateRequest; response: UpdateResult };
 }
 

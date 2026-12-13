@@ -24,7 +24,7 @@ import {
   summary,
   workspace,
 } from './harness.js';
-import { snapshot, userMessage } from './items.js';
+import { snapshot, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记，有未结审批的
@@ -515,6 +515,18 @@ describe('行的「更多」与归档区', () => {
     await vi.waitFor(() => expect(deleted).toEqual([{ op: 'delete', ids: ['a'] }]));
     expect((await screen.findByRole('alert')).textContent).toContain('存储写入失败');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('关闭删除确认框后重新打开，上次删除的回应不关闭新框', async () => {
+    app = await renderApp('/', { 'sessions/list': lists(p => (p.section === 'owner' ? mine : [])) });
+    await menu('删除');
+    const dialog = () => within(screen.getByRole('dialog'));
+    fireEvent.click(dialog().getByRole('button', { name: '删除' }));
+    expect(requests('session/batch')).toHaveLength(1);
+    fireEvent.click(dialog().getByRole('button', { name: '取消' }));
+    await menu('删除');
+    await act(async () => server().reply('session/batch', { failed: [] }));
+    expect(dialog().getByRole('button', { name: '删除' })).toBeTruthy();
   });
 
   describe('删除确认框列出会一起停掉的', () => {
@@ -1578,7 +1590,7 @@ describe('工作区', () => {
     it('会话在跑时按住 Esc 关掉对话框：框关上之后自动重复的那几下落在页面上，不去停这一轮；另按的一下才停', async () => {
       app = await renderApp('/s/s1', {
         'sessions/list': lists(() => []),
-        'session/subscribe': () => snapshot([userMessage('u1', '在吗')], { session: { running: true } }),
+        'session/subscribe': () => snapshot([userMessage('u1', '在吗'), turn('t1')], { session: { running: true } }),
         'session/config/get': () => ({ items: [] }),
         'dirs/list': serveDirs,
         'turn/abort': () => ({}),
@@ -1592,7 +1604,7 @@ describe('工作区', () => {
       await act(async () => {});
       expect(requests('turn/abort')).toEqual([]);
       fireEvent.keyDown(document.body, { key: 'Escape' });
-      await vi.waitFor(() => expect(requests('turn/abort')).toHaveLength(1));
+      await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]));
     });
 
     it.each([
@@ -1627,7 +1639,7 @@ describe('工作区', () => {
     it('会话在跑、对话框开着、焦点落在页面上时按 Esc（按下「添加」后按钮不可用，焦点掉到页面上）：这一下归对话框，不去停正在看的会话那一轮', async () => {
       app = await renderApp('/s/s1', {
         'sessions/list': lists(() => []),
-        'session/subscribe': () => snapshot([userMessage('u1', '在吗')], { session: { running: true } }),
+        'session/subscribe': () => snapshot([userMessage('u1', '在吗'), turn('t1')], { session: { running: true } }),
         'session/config/get': () => ({ items: [] }),
         'dirs/list': serveDirs,
         'turn/abort': () => ({}),
@@ -2120,4 +2132,30 @@ describe('工作区', () => {
       expect(within(again).getByRole<HTMLButtonElement>('button', { name: '取消登记' }).disabled).toBe(true);
     });
   });
+});
+
+it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列出始终在列表中的会话', async change => {
+  const rows = Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
+  let changes = 0;
+  app = await renderApp('/', {
+    'sessions/list': p => {
+      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+      if (p.section !== 'owner') return { ...meta, sessions: [] };
+      if (!p.cursor) return { ...meta, sessions: rows.slice(0, 200), nextCursor: '200' };
+      if (changes < 3) {
+        changes++;
+        const removed = rows.shift();
+        server().notify('sessions/changed', {
+          ...meta,
+          removes: change === '删除' ? [removed?.id] : [],
+          upserts: change === '归档' ? [{ ...removed, archived: true }] : [],
+        });
+      }
+      return { ...meta, sessions: rows.slice(Number(p.cursor)) };
+    },
+  });
+  await screen.findByText('会话203');
+  expect(screen.getByText('会话202')).toBeTruthy();
+  expect(screen.queryByText('会话2')).toBeNull();
+  expect(changes).toBe(3);
 });

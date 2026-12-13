@@ -15,11 +15,11 @@ import {
   server,
   summary,
 } from './harness.js';
-import { snapshot, turn, userMessage } from './items.js';
+import { agentMessage, push, rewind, snapshot, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话面板的「改动」标签：功能位 changes 在时才有。上方一行说明，下面是这个会话经文件工具改过的文件（状态与路径，改名的写原
-// 路径），点开一个显示它的差异（文本差异、与改动前相同、二进制、看不了的原因）。打开标签时取，一轮结束时重取列表与打开着的文件
+// 路径），点开一个显示它的差异（文本差异、与改动前相同、二进制、看不了的原因）。打开标签时取，一轮结束或回滚检查点变化时重取列表与打开着的文件
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
@@ -161,4 +161,36 @@ describe('「改动」标签', () => {
     await vi.waitFor(() => expect(requests('changes/list')).toHaveLength(2));
     await vi.waitFor(() => expect(requests('changes/file')).toHaveLength(2));
   });
+});
+
+it('仅回滚文件后，开着的改动页不再显示已经撤销的差异', async () => {
+  let undone = false;
+  app = await renderApp('/s/s1/changes', {
+    initialize: () => ({ ...INIT, features: { ...INIT.features, changes: true } }),
+    'session/subscribe': () =>
+      snapshot([turn('t1', { outcome: 'replied' }), agentMessage('a1', '已改'), rewind([{ turnId: 't1' }])], {
+        session: { kind: 'task', lastTurn: { outcome: 'replied', endedAt: 10 } },
+      }),
+    'changes/list': () => ({ files: [{ path: '/w/a.txt', status: 'modified' }] }),
+    'changes/file': () => ({
+      kind: 'text',
+      hunks: undone ? [] : [{ oldStart: 1, newStart: 1, lines: [{ op: 'added', text: '回滚将撤销此行' }] }],
+    }),
+    'turn/rewind': () => {
+      undone = true;
+      push('completed', rewind([{ turnId: 't1', undo: true }]));
+      return { ok: true, restored: ['/w/a.txt'], deleted: [], errors: [], conflicts: [], deletedMessages: 0 };
+    },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }));
+  await screen.findByText('回滚将撤销此行');
+  const before = requests('changes/list').length;
+  fireEvent.click(screen.getByRole('button', { name: '回滚这一轮' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
+  fireEvent.click(screen.getByRole('button', { name: '回滚' }));
+  await screen.findByText('已回滚：恢复 1 个文件');
+  await screen.findByText('与改动前相同');
+  expect(screen.queryByText('回滚将撤销此行')).toBeNull();
+  expect(requests('changes/list')).toHaveLength(before + 1);
+  expect(requests('changes/file')).toHaveLength(2);
 });

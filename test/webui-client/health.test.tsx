@@ -645,3 +645,104 @@ describe('插件详情', () => {
     expect(link.getAttribute('href')).toBe('/health/logs?plugin=zz-im%3A2');
   });
 });
+
+it('筛选为只看错误后，之前订阅的迟到普通日志不能进入新列表', async () => {
+  const tail = deferred<unknown>();
+  app = await renderApp(
+    '/health/logs',
+    {},
+    {
+      '/api/logs/tail?limit=200': [entry(1, 'info', 'aalis:zz', '记录1')],
+      '/api/logs/tail?level=error&limit=200': () => tail.promise,
+    },
+  );
+  await screen.findByText('记录1');
+  fireEvent.click(screen.getByRole('link', { name: '只看错误' }));
+  expect(app.where()).toContain('level=error');
+  FakeWebSocket.at('/admin').push({ type: 'log', entry: entry(2, 'info', 'aalis:zz', '记录2') });
+  await act(async () => tail.resolve([]));
+  expect(screen.queryByText('记录2')?.textContent).toBeUndefined();
+});
+
+it('实时日志按级别、忽略大小写的文字和最长的插件实例名筛选', async () => {
+  const query = 'level=warn&plugin=zz-im&text=Alpha';
+  app = await renderApp(
+    `/health/logs?${query}`,
+    noSessions,
+    rest({
+      [`/api/logs/tail?${query}&limit=200`]: [entry(1, 'warn', 'aalis:zz-im', 'Alpha 历史')],
+    }),
+  );
+  await screen.findByText('Alpha 历史');
+  const events = [
+    entry(2, 'warn', 'aalis:zz-im', 'ALPHA 本层'),
+    entry(3, 'error', 'aalis:zz-im:worker', 'alpha 下层'),
+    entry(4, 'info', 'aalis:zz-im', 'Alpha 普通'),
+    entry(5, 'warn', 'aalis:zz-im:2:worker', 'Alpha 另一实例'),
+    entry(6, 'warn', 'aalis:zz-im', '无关文字'),
+    entry(7, 'warn', 'aalis:zz-image', 'Alpha 另一插件'),
+  ];
+  act(() => {
+    for (const entry of events) FakeWebSocket.at('/admin').push({ type: 'log', entry });
+  });
+  expect(Array.from(document.querySelectorAll('.log-message'), row => row.textContent)).toEqual([
+    'Alpha 历史',
+    'ALPHA 本层',
+    'alpha 下层',
+  ]);
+});
+
+it.each(['首页', '更早一页'])('切换日志筛选后才读完的%s不覆盖或混入当前列表', async page => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const pending = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        stream = controller;
+      },
+    }),
+  );
+  const recent = Array.from({ length: 200 }, (_, i) => entry(201 + i, 'info', 'aalis:zz', '普通记录'));
+  app = await renderApp(
+    '/health/logs',
+    {},
+    {
+      '/api/logs/tail?limit=200': () => (page === '首页' ? pending : recent),
+      '/api/logs/range?limit=200&before=201': () => pending,
+      '/api/logs/tail?level=error&limit=200': [entry(401, 'error', 'aalis:zz', '错误记录')],
+    },
+  );
+  if (page === '更早一页') fireEvent.click(await screen.findByRole('button', { name: '更早的日志' }));
+  await vi.waitFor(() => expect(pending.bodyUsed).toBe(true));
+  fireEvent.click(screen.getByRole('link', { name: '只看错误' }));
+  await screen.findByText('错误记录');
+  await act(async () => {
+    stream.enqueue(new TextEncoder().encode(JSON.stringify([entry(1, 'info', 'aalis:zz', '不匹配的日志')])));
+    stream.close();
+  });
+  expect(screen.queryByText('不匹配的日志')).toBeNull();
+  expect(screen.getByText('错误记录')).toBeTruthy();
+});
+
+it('向前翻日志也只留两千条', async () => {
+  const history: Record<string, unknown> = {};
+  for (let start = 2001; start > 0; start -= 200) {
+    const path = start === 2001 ? 'tail?limit=200' : `range?limit=200&before=${start + 200}`;
+    history[`/api/logs/${path}`] = Array.from({ length: 200 }, (_, i) =>
+      entry(i + start, 'info', 'aalis:zz', `记录${i + start}`),
+    );
+  }
+  app = await renderApp('/health/logs', {}, history);
+  await screen.findByText('记录2200');
+  act(() => FakeWebSocket.at('/admin').push({ type: 'log', entry: entry(2201, 'warn', 'aalis:zz', '最后一条') }));
+  for (let i = 0; i < 10; i++) {
+    const earlier = screen.queryByRole('button', { name: '更早的日志' });
+    if (!earlier) break;
+    await act(async () => {
+      fireEvent.click(earlier);
+    });
+  }
+  expect(document.querySelectorAll('.log-line').length).toBe(2000);
+  expect(screen.getByText('最后一条')).toBeTruthy();
+  expect(screen.getByText('记录202')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '更早的日志' })).toBeNull();
+}, 15000);

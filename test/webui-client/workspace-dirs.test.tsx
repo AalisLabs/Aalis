@@ -17,7 +17,7 @@ import {
   summary,
   workspace,
 } from './harness.js';
-import { snapshot, userMessage } from './items.js';
+import { snapshot, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作区的目录：左栏每个工作区那一行的「更多」里有「目录」（这一组带 dirs 时才有，有附加目录时写明另有几个），项目工作区另有
@@ -96,7 +96,8 @@ async function openWith(
   const mine = [summary('s1', { title: '整理周报', ...session })];
   app = await renderApp(url, {
     'sessions/list': lists(p => (p.section === 'owner' ? mine : []), [], workspaces),
-    'session/subscribe': () => snapshot([userMessage('u1', '在吗')], { session }),
+    'session/subscribe': () =>
+      snapshot([userMessage('u1', '在吗'), ...(session.running ? [turn('t1')] : [])], { session }),
     'session/config/get': () => ({ items: [] }),
     'dirs/list': ({ path }) =>
       path === '/zz/code' ? { path, parent: '/zz', dirs: [] } : { path: '/zz', parent: '/', dirs: ['code'] },
@@ -1062,7 +1063,7 @@ describe('「目录」对话框', () => {
 
     fireEvent.click(dialog().getByRole('button', { name: '关闭' }));
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    await vi.waitFor(() => expect(requests('turn/abort')).toHaveLength(1));
+    await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]));
   });
 
   it('回合在跑时按住 Esc 关掉对话框：同一次按键的自动重复落在页面上，不去停这一轮；另按的一下才停', async () => {
@@ -1077,7 +1078,7 @@ describe('「目录」对话框', () => {
     await act(async () => {});
     expect(requests('turn/abort')).toEqual([]);
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1' }]));
+    await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]));
   });
 
   it('关掉之后焦点回到打开它的那一行的「更多」（菜单选了一项时先把焦点还给了它）：按「关闭」与按 Esc 都是', async () => {

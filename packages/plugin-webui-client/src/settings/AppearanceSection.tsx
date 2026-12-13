@@ -294,24 +294,30 @@ function OrderRow({ name, missing, first, last, up, down, extra, children }: Ord
   );
 }
 
-function PinnedOrder() {
+function useOrder() {
   const { pages, layout, layoutError, retry } = usePages();
   const host = useHost();
   const change = useLayoutChange();
   const missingName = useMissingName();
+  const error = layoutError && (
+    <FetchError
+      what={tr('layoutRecord')}
+      error={layoutError}
+      retry={retry}
+      stale={layout !== undefined}
+      inline
+      source={host}
+    />
+  );
+  return { pages, layout, change, missingName, error };
+}
+
+function PinnedOrder() {
+  const { pages, layout, change, missingName, error } = useOrder();
   return (
     <Block title={tr('pinnedBar')}>
       <p className="settings-note">{tr('pinnedNote')}</p>
-      {layoutError && (
-        <FetchError
-          what={tr('layoutRecord')}
-          error={layoutError}
-          retry={retry}
-          stale={layout !== undefined}
-          inline
-          source={host}
-        />
-      )}
+      {error}
       {layout && layout.pinned.length > 0 && (
         <ul className="settings-list" aria-label={tr('pinnedBar')}>
           {layout.pinned.map((ref, index) => {
@@ -341,23 +347,11 @@ function PinnedOrder() {
 const tabKey = (tab: PanelTabRef) => ('host' in tab ? tab.host : `${tab.instance}\n${tab.pageKey}`);
 
 function PanelTabsOrder() {
-  const { pages, layout, layoutError, retry } = usePages();
-  const host = useHost();
-  const change = useLayoutChange();
-  const missingName = useMissingName();
+  const { pages, layout, change, missingName, error } = useOrder();
   return (
     <Block title={tr('panelTabs')}>
       <p className="settings-note">{tr('panelTabsNote')}</p>
-      {layoutError && (
-        <FetchError
-          what={tr('layoutRecord')}
-          error={layoutError}
-          retry={retry}
-          stale={layout !== undefined}
-          inline
-          source={host}
-        />
-      )}
+      {error}
       {layout && (
         <ul className="settings-list" aria-label={tr('panelTabs')}>
           {layout.panelTabs.map(({ tab, open }, index) => {

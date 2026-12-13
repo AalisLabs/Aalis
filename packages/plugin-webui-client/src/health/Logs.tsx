@@ -1,7 +1,7 @@
 import { approvals } from '@aalis/api-approval';
-import type { LogFilter, WebuiAdminEvent } from '@aalis/api-webui';
+import { type LogFilter, logMatcher, type WebuiAdminEvent } from '@aalis/api-webui';
 import type { TextRef } from '@aalis/schema-i18n';
-import { type FormEvent, useEffect, useReducer, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
@@ -73,7 +73,11 @@ interface Loaded {
 }
 
 /** query 是筛选的查询串（logQuery）。取到之前与取数失败时没有 loaded */
-function useLogs(query: string) {
+function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]) {
+  const query = logQuery(filter);
+  const match = useMemo(() => logMatcher(instances.map(plugin => plugin.instanceId)), [instances]);
+  // 退订前发出的推送也可能在切换筛选后到达，按当前筛选和实例列表判断。
+  const matches = useEffectEvent(match(filter));
   const { admin } = useConnection();
   const open = useConnectionState(admin).status === 'open';
   const toast = useToast();
@@ -89,6 +93,7 @@ function useLogs(query: string) {
     let early: LogEntry[] | undefined = [];
     // 推送与历史走两条连接，先后不定：比历史里最后一条旧的已经在里面了
     const off = admin.on('log', ({ entry }) => {
+      if (!matches(entry)) return;
       if (early) early.push(entry);
       else
         setState(last =>
@@ -97,11 +102,12 @@ function useLogs(query: string) {
             : last,
         );
     });
-    admin.send({ type: 'log.subscribe', filter: logFilterFrom(new URLSearchParams(query)) });
+    admin.send({ type: 'log.subscribe', filter });
     getJson(historyPath(query), controller.signal)
       .then(parseEntries)
       .then(
         tail => {
+          if (controller.signal.aborted) return;
           const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
           const entries = [...tail, ...(early ?? []).filter(entry => entry.seq > last)].slice(-KEEP);
           early = undefined;
@@ -132,8 +138,11 @@ function useLogs(query: string) {
       .then(
         earlier =>
           setState(last =>
-            last.query === query && last.loaded
-              ? { ...last, loaded: { entries: [...earlier, ...last.loaded.entries], more: earlier.length === PAGE } }
+            !controller.signal.aborted && last.loaded
+              ? {
+                  ...last,
+                  loaded: { entries: [...earlier, ...last.loaded.entries].slice(-KEEP), more: earlier.length === PAGE },
+                }
               : last,
           ),
         (error: Error) => {
@@ -150,12 +159,11 @@ export function Logs() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const filter = logFilterFrom(params);
-  const query = logQuery(filter);
-  const { loaded, error, retry, loadOlder, busy } = useLogs(query);
-  const { plugins } = usePlugins();
+  const { plugins = [] } = usePlugins();
+  const { query, loaded, error, retry, loadOlder, busy } = useLogs(filter, plugins);
   /** 「审批」预设去负责审批服务的实例 */
   const approver = useProvider(approvals.name);
-  const options = (plugins ?? [])
+  const options = plugins
     .map(plugin => ({ value: plugin.instanceId, label: withInstance(labelOf(plugin), plugin.instanceId) }))
     .sort((a, b) => compareText(a.label, b.label));
   if (filter.plugin && !options.some(option => option.value === filter.plugin)) {
@@ -211,7 +219,7 @@ export function Logs() {
         ) : (
           <div className="health-logs-scroll">
             <div className="health-logs-content">
-              {loaded.more && (
+              {loaded.more && loaded.entries.length < KEEP && (
                 <Button variant="text" busy={busy} onClick={loadOlder}>
                   {tr('logsOlder')}
                 </Button>
