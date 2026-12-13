@@ -341,6 +341,8 @@ export interface ToolService {
     lookup?: true;
     /** 登记时声明的 {@link RegisteredTool.touches} */
     touches?: readonly [string, ...string[]];
+    /** 执行器把它当作可转后台：声明了 {@link RegisteredTool.background}、参数表里没有执行器的两项参数 */
+    background?: true;
   }>;
 
   /**
@@ -468,6 +470,13 @@ export interface BackgroundTaskService {
   output(id: string, after?: number): BackgroundTaskOutput | undefined;
   /** 中止并等它落定（宽限 3 秒），回落定后的任务（宽限内没停下的仍是 running）；没有这个任务时没有。被停止的不通知 */
   stop(id: string): Promise<BackgroundTask | undefined>;
+  /**
+   * 把这个会话里在前台跑的可转后台调用转到后台：给 callId（{@link ToolCallContext.callId}）只转那一次，不给转这个会话里的全部。
+   * 走等满让出时限的那条路，结果相同：登记成后台任务、先回给模型、结束时通知。守卫的判定还没交完的（等审批）同
+   * runInBackground：判定过了才转，没过的在前台落定。回收下的个数；不认识的、已在后台的、不可转后台的、不在对话回合里的与
+   * 正在中止的不算
+   */
+  moveToBackground(sessionId: string, callId?: string): number;
 }
 
 /** `background:changed` 的内容：变了的任务，或删掉的任务 id 与所在会话 */

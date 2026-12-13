@@ -7,7 +7,7 @@ import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { backgroundTasks, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -38,6 +38,7 @@ import { deferred } from '../helpers/deferred.js';
 // 输入的名单里的人，按 peopleOf 算：真人的话是发言者，续做是发起它的那一轮的名单，定时任务是建它那一轮的人）与 owner 能停，不看
 // 等级；排队中、待插入的不算；发出者要是恰好一个人（几个人与没有人的不算任何人）。同一份实现，终端、QQ 私聊与群里一样。@ 她或引用她的消息发的 /stop（QQ 客户端在开头插一个
 // 对她的 @，正文经 OneBot 适配器的解析函数造出）照样是指令，开头 @ 的是别人时不是。
+// /bg（同样由 plugin-agent 登记，门槛同 /stop）：把本会话这一轮在前台跑的可转后台调用全部转到后台，回执写转了几个。
 // 经真实的网关、指令与权限插件（owner 是配置里的 QQ 号与本机的 console），模型是能阻塞某一次调用的替身。
 // ════════════════════════════════════════════════════════════
 
@@ -45,6 +46,13 @@ const STOPPED = '已停下这一轮';
 const IDLE = '没有在跑的一轮';
 const DENIED = '只有这一轮里说过话的人和 owner 能停';
 const PROBE = 'zz_stop_probe';
+const MOVED_ONE = '已把 1 个工具调用转到后台';
+const NOTHING_TO_MOVE = '没有在前台跑、可以转到后台的工具调用';
+const MOVE_DENIED = '只有这一轮里说过话的人和 owner 能把工具调用转到后台';
+/** 可转后台的测试工具：一直不返回，直到 finish 或这次调用的中止信号 */
+const SLOW = 'zz_bg_slow';
+/** 不可转后台的测试工具：一直不返回，直到 release */
+const STUCK = 'zz_bg_stuck';
 
 /** 机器人账号 */
 const SELF = '10000';
@@ -92,7 +100,7 @@ async function boot(
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }
-  const host = app.bind({ events, hooks, tools, gateway, memory });
+  const host = app.bind({ events, hooks, tools, backgroundTasks, gateway, memory });
   host.tools.use.register({
     definition: {
       type: 'function',
@@ -330,6 +338,75 @@ describe('/stop 的判据：注入开的一轮', () => {
     held.release();
     await turn;
     expect(s.outcomes()).toEqual([['<定时>', 'replied']]);
+  });
+});
+
+/** 登记两个测试工具：可转后台的 SLOW 与不可转后台的 STUCK，各自记下交给处理函数的调用 */
+function slowTools(s: Awaited<ReturnType<typeof boot>>) {
+  const slow: Array<{ ctx: ToolCallContext; finish(): void }> = [];
+  const stuck: Array<() => void> = [];
+  const definition = (name: string) => ({
+    type: 'function' as const,
+    function: { name, description: name, parameters: { type: 'object' as const, properties: {} } },
+  });
+  s.host.tools.use.register({
+    definition: definition(SLOW),
+    background: {},
+    policy: { level: 0, confirm: false },
+    handler: (_args, ctx) =>
+      new Promise(resolve => {
+        slow.push({ ctx, finish: () => resolve('zz-done') });
+        ctx.signal?.addEventListener('abort', () => resolve('{"error":"已中止"}'), { once: true });
+      }),
+  });
+  s.host.tools.use.register({
+    definition: definition(STUCK),
+    policy: { level: 0, confirm: false },
+    handler: () => new Promise(resolve => stuck.push(() => resolve('ok'))),
+  });
+  return { slow, stuck, tasks: () => s.host.backgroundTasks.use.list() };
+}
+
+describe.each([
+  ['终端会话', CLI],
+  ['QQ 私聊', DM],
+] as const)('/bg：%s', (_kind, where) => {
+  it('把这一轮在前台跑的可转后台调用转到后台，回执写转了几个，这一轮接着走；不可转后台的不动；没有可转的与没有在跑的一轮写明没有', async () => {
+    const s = await boot(n =>
+      n === 1
+        ? { content: null, toolCalls: [...callTool(SLOW).toolCalls!, ...callTool(STUCK).toolCalls!] }
+        : { content: `回${n}` },
+    );
+    const t = slowTools(s);
+    await s.say(where, '/bg');
+    const turn = s.say(where, '<跑一下>');
+    await vi.waitFor(() => expect([t.slow.length, t.stuck.length]).toEqual([1, 1]));
+    await s.say(where, '/bg');
+    await vi.waitFor(() => expect(t.tasks().map(task => [task.label, task.status])).toEqual([[SLOW, 'running']]));
+    await s.say(where, '/bg');
+    expect(s.replies(where.sessionId)).toEqual([NOTHING_TO_MOVE, MOVED_ONE, NOTHING_TO_MOVE]);
+    expect(t.slow[0].ctx.signal?.aborted).toBe(false);
+    t.stuck[0]();
+    await turn;
+    expect(s.outcomes()).toEqual([['<跑一下>', 'replied']]);
+    expect(t.tasks().map(task => task.status)).toEqual(['running']);
+    t.slow[0].finish();
+  });
+});
+
+describe('/bg 的判据：群里', () => {
+  it('不在这一轮里的群友被拒、什么都不动；插话开这一轮的群友能转', async () => {
+    const s = await boot(n => (n === 1 ? callTool(SLOW) : { content: `回${n}` }));
+    const t = slowTools(s);
+    const turn = s.say({ ...GROUP, ...A }, '<甲>', { triggerType: 'interval' });
+    await vi.waitFor(() => expect(t.slow).toHaveLength(1));
+    await s.say({ ...GROUP, ...C }, '/bg');
+    expect(t.tasks()).toEqual([]);
+    await s.say({ ...GROUP, ...A }, '/bg');
+    expect(s.replies(GROUP.sessionId)).toEqual([MOVE_DENIED, MOVED_ONE]);
+    await turn;
+    expect(t.tasks().map(task => task.status)).toEqual(['running']);
+    t.slow[0].finish();
   });
 });
 

@@ -64,6 +64,7 @@
     "service": {
       "optional": [
         "authority",
+        "background-tasks",
         "commands",
         "gateway",
         "media",

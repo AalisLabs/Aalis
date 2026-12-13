@@ -570,6 +570,10 @@ const methodSamples: MethodSamples = {
     params: { valid: { sessionId: 'session-1' }, invalid: { taskId: 'bg_1' } },
     result: { valid: {}, invalid: null },
   },
+  'background/move': {
+    params: { valid: { sessionId: 'session-1', itemId: 'c1' }, invalid: { sessionId: 'session-1', callId: 'c1' } },
+    result: { valid: {}, invalid: null },
+  },
 };
 
 /** 每种条目一个合法样例 */
@@ -643,6 +647,17 @@ const items: SessionItem[] = [
     },
     approvalId: 'ap-2',
     settlement: { state: 'expired', source: 'absent', at: 6 },
+  },
+  // 在前台跑、可以转到后台的调用
+  {
+    kind: 'tool-call',
+    itemId: 'c8',
+    turnId: 't1',
+    at: 4,
+    name: 'exec',
+    args: { command: 'npm run dev' },
+    status: 'running',
+    canBackground: true,
   },
   // 改文件的调用结束后：差异带两侧的起始行号
   {
@@ -740,6 +755,7 @@ const invalidItems: unknown[] = [
   { kind: 'reasoning', itemId: 'r2', at: 3, text: '想', durationMs: '2500' },
   { kind: 'reasoning', itemId: 'r3', at: 3, text: '想', tokens: '120' },
   { kind: 'tool-call', itemId: 'c1', at: 4, name: 'exec', args: {}, status: 'pending' },
+  { kind: 'tool-call', itemId: 'c1', at: 4, name: 'exec', args: {}, status: 'running', canBackground: false },
   {
     kind: 'tool-call',
     itemId: 'c2',

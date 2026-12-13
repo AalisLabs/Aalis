@@ -1939,6 +1939,80 @@ describe('条目', () => {
     expect(lookupOf(history.items)).toEqual(expected);
   });
 
+  it('可转后台的工具开始执行时工具卡带 canBackground（快照里同样），返回、没批准与停止时还没结束的不再带；生成参数时与不可转后台的没有', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
+    app.bind({ tools }).tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_bg', description: 'zz', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => 'ok',
+      background: {},
+      policy: { level: 0, confirm: false },
+    });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const cards = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.status, i.canBackground]] : []));
+    const t = openTurn(s.id);
+    await t.generating('c1', 'zz_bg');
+    expect(cards(c.timeline(s.id, sub))).toEqual([['c1', 'generating', undefined]]);
+    await t.toolStart('c1', 'zz_bg');
+    await t.toolStart('c2', 'probe');
+    await t.toolStart('c3', 'zz_bg');
+    await t.toolStart('c4', 'zz_bg');
+    const running = [
+      ['c1', 'running', true],
+      ['c2', 'running', undefined],
+      ['c3', 'running', true],
+      ['c4', 'running', true],
+    ];
+    expect(cards(c.timeline(s.id, sub))).toEqual(running);
+    const fresh = client(server());
+    await fresh.init();
+    expect(cards((await fresh.subscribe(s.id)).snapshot.items)).toEqual(running);
+
+    await t.toolReturns('c1', 'zz_bg', '{"taskId":"bg_1","status":"running"}');
+    // 没人在场等的审批发起时就按没批准结算
+    await t.inside(() =>
+      app.bind({ approvals }).approvals.use.request({
+        sessionId: s.id,
+        turnId: t.turnId,
+        callId: 'c3',
+        people: [{ platform: 'webui', userId: 'console' }],
+        tool: 'zz_bg',
+        alias: 'zz_bg',
+        args: {},
+        rule: '<规则>',
+        canAnswer: () => true,
+        approver: 'owner',
+        reason: '<原因>',
+      }),
+    );
+    expect(cards(c.timeline(s.id, sub))).toEqual([
+      ['c1', 'completed', undefined],
+      ['c2', 'running', undefined],
+      ['c3', 'denied', undefined],
+      ['c4', 'running', true],
+    ]);
+    const stopped = new AbortController();
+    stopped.abort();
+    await t.toolReturns('c4', 'zz_bg', '{"error":"已中止"}', {}, stopped.signal);
+    await t.toolReturns('c2', 'probe', 'ok');
+    await t.toolReturns('c3', 'zz_bg', '{"error":"没批准"}');
+    await t.finish('aborted');
+    expect(cards(c.timeline(s.id, sub))).toEqual([
+      ['c1', 'completed', undefined],
+      ['c2', 'completed', undefined],
+      ['c3', 'denied', undefined],
+      ['c4', 'aborted', undefined],
+    ]);
+  });
+
   it('命令的退出码按声明从结果里取：不为 0 的记为失败、展示带上退出码，为 0 的完成；结果不是 JSON、没声明取退出码的不看；历史里同样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugins.register(sessionSettingsPlugin, {});

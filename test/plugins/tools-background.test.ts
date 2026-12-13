@@ -268,6 +268,31 @@ describe('声明与参数', () => {
     expect(w.runs[0].args).toEqual({ text: 'a' });
   });
 
+  it('getAll 标出执行器当作可转后台的登记：没声明的、参数表里已有同名项的与四个后台任务工具不标', () => {
+    const w = world();
+    w.slow('zz_slow');
+    w.slow('zz_plain', { background: undefined });
+    w.slow('zz_bridged', {
+      definition: {
+        type: 'function',
+        function: {
+          name: 'zz_bridged',
+          description: 'zz_bridged',
+          parameters: { type: 'object', properties: { runInBackground: { type: 'boolean' } } },
+        },
+      },
+    });
+    expect(Object.fromEntries(w.registry.getAll().map(t => [t.name, t.background]))).toEqual({
+      zz_slow: true,
+      zz_plain: undefined,
+      zz_bridged: undefined,
+      background_list: undefined,
+      background_output: undefined,
+      background_wait: undefined,
+      background_stop: undefined,
+    });
+  });
+
   it('两项的类型不对时回错，不执行', async () => {
     const w = world();
     w.slow();
@@ -363,6 +388,156 @@ describe('让出', () => {
     immediate.abort();
     expect(w.runs.slice(1).map(r => r.ctx.signal?.aborted)).toEqual([false, false]);
     expect(w.tasks.list().map(t => t.status)).toEqual(['running', 'running']);
+  });
+});
+
+describe('手动转后台（moveToBackground）', () => {
+  /** 这次调用交给处理函数的那一次 */
+  const runOf = (w: ReturnType<typeof world>, ctx: ToolCallRequest) => w.runs.find(r => r.ctx.callId === ctx.callId);
+  const pick = ({ turnId, callId }: ToolCallRequest) => ({ turnId, callId });
+
+  it('在前台等着的调用当场转，与等满让出时限转后台同一条路：回给模型的那段、登记、摘掉与回合的联动、结束时通知都相同', async () => {
+    const w = world();
+    w.slow();
+    const timed = turn();
+    const byTimer = w.registry.execute('zz_slow', { waitSeconds: 5 }, timed.ctx);
+    await flush();
+    runOf(w, timed.ctx)?.ctx.output?.('zz-line\n');
+    await vi.advanceTimersByTimeAsync(5_000);
+    const manual = turn();
+    const byHand = track(w.registry.execute('zz_slow', {}, manual.ctx));
+    await flush();
+    runOf(w, manual.ctx)?.ctx.output?.('zz-line\n');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(byHand.done()).toBe(false);
+
+    expect(w.tasks.moveToBackground(SESSION, manual.ctx.callId)).toBe(1);
+    await flush();
+    expect(byHand.done()).toBe(true);
+    const timer = parse(await byTimer);
+    const hand = parse(await byHand.value);
+    expect(hand).toEqual({ ...timer, taskId: expect.stringMatching(/^bg_/) });
+    expect(hand.taskId).not.toBe(timer.taskId);
+    expect(w.tasks.list().map(t => [t.id, t.status, t.lastLine, t.call])).toEqual([
+      [timer.taskId, 'running', 'zz-line', { tool: 'zz_slow', args: { waitSeconds: 5 }, ...pick(timed.ctx) }],
+      [hand.taskId, 'running', 'zz-line', { tool: 'zz_slow', args: {}, ...pick(manual.ctx) }],
+    ]);
+    manual.abort();
+    expect(runOf(w, manual.ctx)?.ctx.signal?.aborted, '转后台之后回合中止不动它').toBe(false);
+    runOf(w, timed.ctx)?.finish();
+    runOf(w, manual.ctx)?.finish();
+    await flush();
+    expect(w.notices().map(n => [n.hostNotice?.id, n.hostNotice?.facts?.status])).toEqual([
+      [timer.taskId, 'completed'],
+      [hand.taskId, 'completed'],
+    ]);
+  });
+
+  it('转不成的回 0、什么都不动：不认识的调用、别的会话里的、已经在后台的、已经结束的、不可转后台的、不在对话回合里的、正在中止的', async () => {
+    const w = world();
+    w.slow();
+    w.slow('zz_hang', { hang: true });
+    w.plain('zz_plain', () => new Promise(() => {}));
+    const foreground = turn();
+    const pending = track(w.registry.execute('zz_slow', {}, foreground.ctx));
+    const yielded = turn();
+    await w.registry.execute('zz_slow', { runInBackground: true }, yielded.ctx);
+    const finished = turn();
+    const done = w.registry.execute('zz_slow', {}, finished.ctx);
+    const plain = turn();
+    void w.registry.execute('zz_plain', {}, plain.ctx);
+    const outside = turn({ inbound: undefined });
+    const outsideCall = track(w.registry.execute('zz_slow', {}, outside.ctx));
+    const stopping = turn();
+    void w.registry.execute('zz_hang', {}, stopping.ctx);
+    await flush();
+    runOf(w, finished.ctx)?.finish();
+    await done;
+    stopping.abort();
+    const before = w.tasks.list();
+
+    for (const [sessionId, callId] of [
+      [SESSION, 'zz-call-none'],
+      [OTHER, foreground.ctx.callId],
+      [SESSION, yielded.ctx.callId],
+      [SESSION, finished.ctx.callId],
+      [SESSION, plain.ctx.callId],
+      [SESSION, outside.ctx.callId],
+      [SESSION, stopping.ctx.callId],
+    ] as const) {
+      expect(w.tasks.moveToBackground(sessionId, callId), `${sessionId} ${callId}`).toBe(0);
+    }
+    await flush();
+    expect(w.tasks.list()).toEqual(before);
+    expect([pending.done(), outsideCall.done()]).toEqual([false, false]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(parse(await pending.value), '没转成的照常等满让出时限').toHaveProperty('taskId');
+  });
+
+  it('不给 callId 时转这个会话里全部在前台的可转后台调用，回转了几个；别的会话里的、不在对话回合里的与已在后台的不算', async () => {
+    const w = world();
+    w.slow();
+    const a = track(w.registry.execute('zz_slow', {}, turn().ctx));
+    const b = track(w.registry.execute('zz_slow', {}, turn().ctx));
+    const other = track(w.registry.execute('zz_slow', {}, turn({ sessionId: OTHER }).ctx));
+    const outside = track(w.registry.execute('zz_slow', {}, turn({ inbound: undefined }).ctx));
+    await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
+    await flush();
+    expect(w.tasks.moveToBackground(SESSION)).toBe(2);
+    await flush();
+    expect([a.done(), b.done(), other.done(), outside.done()]).toEqual([true, true, false, false]);
+    expect(w.tasks.list({ sessionId: SESSION }).map(t => t.status)).toEqual(['running', 'running', 'running']);
+    expect(w.tasks.moveToBackground(SESSION)).toBe(0);
+  });
+
+  it('收下之后、转到后台之前回合中止的不转后台，在前台回处理函数的结果', async () => {
+    const w = world();
+    w.slow();
+    const foreground = turn();
+    const result = track(w.registry.execute('zz_slow', {}, foreground.ctx));
+    await flush();
+    expect(w.tasks.moveToBackground(SESSION, foreground.ctx.callId)).toBe(1);
+    foreground.abort();
+    await flush();
+    expect(w.tasks.list()).toEqual([]);
+    expect(parse(await result.value)).toEqual({ aborted: true });
+  });
+
+  it('转到后台之后不留着让出时限的计时器', async () => {
+    const w = world();
+    w.slow();
+    const { ctx } = turn();
+    const idle = vi.getTimerCount();
+    void w.registry.execute('zz_slow', {}, ctx);
+    await flush();
+    expect(vi.getTimerCount(), '在前台等着时有让出时限的计时器').toBe(idle + 1);
+    w.tasks.moveToBackground(SESSION, ctx.callId);
+    await flush();
+    expect(w.tasks.list()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(idle);
+  });
+
+  it('处理函数之前的守卫还没回来时同 runInBackground：记下，过了守卫当场转，不等让出时限', async () => {
+    let pass = () => {};
+    const w = world({
+      guard: () =>
+        new Promise(resolve => {
+          pass = () => resolve(null);
+        }),
+    });
+    w.slow();
+    const { ctx } = turn();
+    const result = track(w.registry.execute('zz_slow', {}, ctx));
+    await flush();
+    expect(w.runs).toEqual([]);
+    expect(w.tasks.moveToBackground(SESSION, ctx.callId)).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.tasks.list(), '守卫回来之前不转').toEqual([]);
+    pass();
+    await flush();
+    expect(w.runs).toHaveLength(1);
+    expect(result.done()).toBe(true);
+    expect(parse(await result.value)).toHaveProperty('taskId');
   });
 });
 
@@ -943,6 +1118,37 @@ describe('可转后台的、声明了 touches 的调用：取用判定交完、�
     expect(parse(await result.value)).toHaveProperty('taskId');
     expect(verdicts).toEqual([{ ok: true }]);
     expect(w.guarded.map(ctx => ctx.judgments)).toEqual([IN_RANGE]);
+  });
+
+  it('判定交完之前手动转后台同 runInBackground：记下，判定过了当场转、不等让出时限；判定没过的在前台回处理函数的结果', async () => {
+    const approval = gate();
+    const w = world({ guard: onTake(approval.opened.then(() => null)) });
+    takeTool(w, async (_args, ctx) => {
+      await ctx.approveFor(IN_RANGE);
+      return new Promise(() => {});
+    });
+    const { ctx } = turn();
+    const result = track(w.registry.execute('zz_bg_take', { waitSeconds: 600 }, ctx));
+    await flush();
+    expect(w.tasks.moveToBackground(SESSION, ctx.callId)).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result.done()).toBe(false);
+    expect(w.tasks.list()).toEqual([]);
+    approval.open();
+    await flush();
+    expect(result.done()).toBe(true);
+    expect(parse(await result.value)).toHaveProperty('taskId');
+
+    const denial = gate();
+    const d = world({ guard: onTake(denial.opened.then(() => 'zz-不够门槛')) });
+    takeTool(d, async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)));
+    const denied = turn();
+    const answer = d.registry.execute('zz_bg_take', {}, denied.ctx);
+    await flush();
+    expect(d.tasks.moveToBackground(SESSION, denied.ctx.callId)).toBe(1);
+    denial.open();
+    expect(parse(await answer)).toEqual({ ok: false, reason: 'zz-不够门槛' });
+    expect(d.tasks.list()).toEqual([]);
   });
 
   it('没交判定就结束的（取之前出错）、判定没过的与守卫出错的：在前台回处理函数的结果，要求立即转后台的也不登记', async () => {

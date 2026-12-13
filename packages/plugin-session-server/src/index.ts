@@ -151,6 +151,7 @@ async function run(caps: Caps): Promise<void> {
   /** 工具卡、后台任务与审批卡上的展示种类 */
   const displaySpec = (sessionId: string, tool: string) => declared(sessionId, tool)?.display;
   const lookup = (sessionId: string, tool: string) => declared(sessionId, tool)?.lookup === true;
+  const canBackground = (sessionId: string, tool: string) => declared(sessionId, tool)?.background === true;
   /**
    * 请 agent 重发某会话的用量。房间与它的子会话不填平台，agent 按出生平台算，与群里真实的回合一致；其余会话填连接的
    * 入口平台，与从这条连接发起的回合一致
@@ -188,6 +189,7 @@ async function run(caps: Caps): Promise<void> {
     signFile: files.sign,
     displaySpec,
     lookup,
+    canBackground,
     requireSession: sessions.requireSession,
     summarize: sessions.summarize,
     isRoom: sessionId => sm.getSession(sessionId)?.kind === 'room',

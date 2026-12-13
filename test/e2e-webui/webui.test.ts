@@ -2627,20 +2627,23 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 90_000);
 
+  /** 转了后台的工具卡下面那一行独有的「输出」按钮：在前台跑的卡下面同一处是「转到后台」，两者都用 task-foot 排版 */
+  const TASK_ROW = '.task-foot button[aria-label^="输出「"]';
+
   it('后台任务：前台等满让出时限转到后台；工具卡保持活的，头部、左栏、「后台」标签与运行状况的「正在运行」都列出它；日志跟随输出，往上翻看时不被拽走；正常结束后收到结束通知、她回复，标签里移进「已结束」；结束通知在时间线里是一行状态，点开是这个任务的日志，刷新后一样', async () => {
     const stack = await startStack({}, [backgroundProbe]);
     const { page, problems } = await openPage(stack, viewport);
     await newSession(page);
     await send(page, '跑 build');
     const sessionId = await sessionIdOf(page);
-    // 让出时限之前在前台：工具卡写运行中，还没有后台任务的那一行
-    await page.waitForSelector(`.tool-call:not(:has(.task-foot)) .tool-line-status ${text('运行中')}`);
+    // 让出时限之前在前台：工具卡写运行中，下面那一行是「转到后台」，还没有后台任务的那一行（带「输出」）
+    await page.waitForSelector(`.tool-call:has(.task-foot):not(:has(${TASK_ROW})) .tool-line-status ${text('运行中')}`);
     await page.waitForSelector(text(MOVED));
     const offered = stack.requests.find(request => request.tools)?.tools?.map(tool => tool.function.name);
     expect(offered).toEqual(expect.arrayContaining(BACKGROUND_TOOLS));
 
     // 工具卡保持活的：转动、走着的耗时、实时更新的最后一行
-    const card = '.tool-call:has(.task-foot)';
+    const card = `.tool-call:has(${TASK_ROW})`;
     await page.waitForSelector(`${card} .tool-line-status .status-text[data-state="running"]`);
     const shown = () =>
       page.$eval(card, element => [
@@ -2762,7 +2765,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const [alpha] = tasks.list({ sessionId });
     expect(sessions.getSession(sessionId)?.lastTurn?.endedAt).toBeLessThan(alpha.startedAt + 1000);
     await send(page, '后台跑 beta');
-    await page.waitForFunction(() => document.querySelectorAll('.task-foot').length === 2);
+    await page.waitForFunction(row => document.querySelectorAll(row).length === 2, {}, TASK_ROW);
 
     await openBackground(page, 2);
     const calls = `aside ${aria('工具调用（2）', 'region')}`;

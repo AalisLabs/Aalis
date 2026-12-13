@@ -7,7 +7,7 @@ import {
   type TokenUsageEvent,
   type TurnInput,
 } from '@aalis/api-agent';
-import { authority as authorityService, originTurnOf, peopleOf } from '@aalis/api-authority';
+import { authority as authorityService, originTurnOf, peopleOf, type TurnPeople } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -38,6 +38,7 @@ import {
 import { type SessionFieldReader, sessionFields as sessionFieldsService } from '@aalis/api-session-settings';
 import { isStorageUri, storage as storageService } from '@aalis/api-storage';
 import {
+  backgroundTasks as backgroundTasksService,
   type ToolCallRequest,
   type ToolDefinition,
   type ToolExecutionResult,
@@ -121,6 +122,8 @@ const uses = {
   provide,
   commands: optional(commandsService),
   tools: optional(toolsService),
+  /** /bg 经它把这一轮在前台跑的可转后台调用转到后台；缺席时没有可转的 */
+  backgroundTasks: optional(backgroundTasksService),
   /**
    * 对话模型。必需：停机或模型插件停下而没有别的模型时，它的提供者等 agent 关完才开始关，agent 手上等模型输出的那一轮记成被打断，
    * 不会被先关的模型插件掐断、记成出错
@@ -139,7 +142,7 @@ const uses = {
    * 停机时停下的那一轮照常记成被打断
    */
   sessionManager: sessionManagerService,
-  /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者 */
+  /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 与 /bg 的发出者 */
   authority: optional(authorityService),
   /** 按会话读本插件的五项（模型、深度思考、最大工具迭代、历史条数上限、新消息进来的方式）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
@@ -2707,25 +2710,43 @@ function run(caps: Caps): void {
       return renderPaged(names, String(keyword ?? ''), page, t('personasLabel'), '/persona');
     });
 
-  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不排队：别的指令等前面的都处理完才执行，它要停的正是前面的。
-  // 不看等级：发出者（指令那一轮恰好一个人）是这一轮里说过话的人（在进了这一轮的某条输入的名单 peopleOf 里，平台与账号字面相同：
-  // 真人的话是发言者，续做与子任务是发起它的那一轮的名单，定时任务与编排是它带的名单），或是 owner；排队与待插入的不算，发出者
-  // 不是恰好一个人的（几个人与没有人）不算任何人
+  /**
+   * 能管这一轮的发出者（/stop 与 /bg 同一道门槛），inputs 是这一轮的输入。不看等级：发出者（指令那一轮恰好一个人）是这一轮里说过
+   * 话的人（在进了这一轮的某条输入的名单 peopleOf 里，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的名单，
+   * 定时任务与编排是它带的名单），或是 owner；排队与待插入的不算，发出者不是恰好一个人的（几个人与没有人）不算任何人。不能时没有
+   */
+  const commanderOf = (people: TurnPeople, inputs: readonly IncomingMessage[]) => {
+    const by = onePerson(people);
+    if (!by) return undefined;
+    const spoke = inputs.some(input =>
+      peopleOf(input).some(who => who.platform === by.platform && who.userId === by.userId),
+    );
+    return spoke || (caps.authority.present && caps.authority.use.isOwner(by.platform, by.userId)) ? by : undefined;
+  };
+
+  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不排队：别的指令等前面的都处理完才执行，它要停的正是前面的
   caps.commands.use
     .command('stop', t('stopDescription'), { policy: { level: 0, confirm: false }, immediate: true })
     .action(({ session }) => {
       const { sessionId } = session;
       const inputs = agentImpl.queues.inputs(sessionId);
       if (!inputs) return t('stopIdle');
-      const by = onePerson(session.people);
-      const spoke =
-        by !== undefined &&
-        inputs.some(input => peopleOf(input).some(who => who.platform === by.platform && who.userId === by.userId));
-      if (!by || !(spoke || (caps.authority.present && caps.authority.use.isOwner(by.platform, by.userId)))) {
-        return t('stopDenied');
-      }
+      const by = commanderOf(session.people, inputs);
+      if (!by) return t('stopDenied');
       agentImpl.abort(sessionId, { reason: '/stop', by });
       return t('stopped');
+    });
+
+  // /bg 把本会话这一轮在前台跑的可转后台调用全部转到后台，这一轮接着走。门槛与不排队同 /stop：它要转的正是前面在跑的那一轮里的
+  caps.commands.use
+    .command('bg', t('bgDescription'), { policy: { level: 0, confirm: false }, immediate: true })
+    .action(({ session }) => {
+      const { sessionId } = session;
+      const inputs = agentImpl.queues.inputs(sessionId);
+      if (!inputs) return t('bgNone');
+      if (!commanderOf(session.people, inputs)) return t('bgDenied');
+      const moved = caps.backgroundTasks.present ? caps.backgroundTasks.use.moveToBackground(sessionId) : 0;
+      return moved > 0 ? t('bgMoved', { count: moved }) : t('bgNone');
     });
 
   // 监听 token:request 事件 — 客户端刷新/重连时主动请求 token 用量

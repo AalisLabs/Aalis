@@ -26,7 +26,7 @@ interface ToolService {
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
-  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup?; touches? }>;
+  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup?; touches?; background? }>;
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   selectionOf(sessionId: string, platform?: string): ToolSelection;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
@@ -88,6 +88,7 @@ interface RegisteredTool {
 - 过了守卫之后先在前台等让出时限：`waitSeconds`，缺省取 `yieldSeconds`，再缺省是 30 秒；上限取执行器的配置。在前台时回合被停下（停止键、禁言、停机等）一并中止它。声明了 `touches` 的，处理函数交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
 - 到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（见下文「后台任务登记」），先回给模型任务 id、已有输出的末尾与一句「已转到后台，结束时会通知你；不必等它，可以先回复」；此后回合怎样都不动它，结束时通知发起它的会话。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`，如 workflow 的工具节点、mcp-server）没有可以通知的对话：带 `runInBackground` 直接回错，到让出时限还没结束就中止并回报已有输出。
 - 同一会话里对话回合中在跑的可转后台调用有上限（前台与后台一起数），满了时新的调用在过守卫之前就被拒绝。不在对话回合里的调用不会转后台，不占名额。
+- 在前台等着的对话回合里的调用可以由人手动转到后台（后台任务登记的 `moveToBackground`，见下文），不等满让出时限，结果与到时转后台相同；守卫还没回来的同带 `runInBackground` 的，判定过了才转。`getAll` 的结果对执行器当作可转后台的登记（声明了 `background`、参数表里没有那两项）带 `background: true`，会话服务据此给在前台跑的工具卡标出可以转后台。
 
 没声明的工具照旧等到底，照它们自己的超时。`background` 不进 `ToolDefinition`（那是发给模型的线上格式）。
 
@@ -287,6 +288,7 @@ interface BackgroundTaskService {
   list(filter?: { sessionId?: string }): BackgroundTask[];
   output(id: string, after?: number): { text: string; end: number; truncated: boolean } | undefined;
   stop(id: string): Promise<BackgroundTask | undefined>;
+  moveToBackground(sessionId: string, callId?: string): number;
 }
 
 export const backgroundTasks = defineService<BackgroundTaskService>('background-tasks');
@@ -294,11 +296,12 @@ export const backgroundTasks = defineService<BackgroundTaskService>('background-
 
 由 [plugin-tools](../plugins/plugin-tools.md) 提供，现在唯一的登记方是它的执行器（转到后台的工具调用）。会话服务（[plugin-session-server](../plugins/plugin-session-server.md)）把它投影成会话协议的后台任务（[api-session-protocol](./api-session-protocol.md#后台任务) 的 `background/*`），不下发参数与结果。
 
-**局限：** 契约只有列出、取输出与停止，没有登记的口。别的插件自己的长任务进不了 WebUI 的「后台」标签与运行状况的「正在运行」，第三方的替代面板也只看得到转后台的工具调用与子会话。通用的登记口（经 registrar 登记、随激活撤回，执行器也改走同一个口，`kind` 按加法加一个通用种类）等出现执行器之外的第一个登记方时再开。
+**局限：** 契约只有列出、取输出、停止与手动转后台，没有登记的口。别的插件自己的长任务进不了 WebUI 的「后台」标签与运行状况的「正在运行」，第三方的替代面板也只看得到转后台的工具调用与子会话。通用的登记口（经 registrar 登记、随激活撤回，执行器也改走同一个口，`kind` 按加法加一个通用种类）等出现执行器之外的第一个登记方时再开。
 
 - `list`：在跑的与保留的结束的任务（每个会话留最近 20 条结束的），给 `sessionId` 时只列这个会话的。
 - `output`：`text` 是 `after` 之后的输出；`end` 是至今的输出总字数，下次带作 `after` 只取新增的；缓冲只留末尾 64 KiB，早于缓冲的部分取不到时 `truncated` 为 true。Aalis 重启前的任务没有留下输出。
 - `stop`：中止并等它落定（宽限 3 秒），回落定后的任务；宽限内没停下的仍是 `running`，之后停下时记为 `stopped`。被停止的不通知。
+- `moveToBackground`：把这个会话里在前台跑的可转后台调用当场转到后台，给 `callId`（`ToolCallContext.callId`）只转那一次，不给转这个会话里的全部。结果与等满让出时限转后台相同：登记成任务、先回给模型、结束时通知。守卫的判定还没回来的（等人批）先记下，判定过了当场转，没过的在前台落定。回收下的个数；不认识的、已在后台的、不可转后台的、不在对话回合里的与正在中止的不算，没有可转的回 0、什么都不改。
 - 结局：结果带 `error` 或退出码不为 0 为 `failed`；`stop` 停的为 `stopped`；工具撤回登记、执行器停用、重启时还在跑的为 `aborted`；其余 `completed`。
 
 ### 结束通知

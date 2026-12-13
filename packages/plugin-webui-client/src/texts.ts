@@ -422,6 +422,7 @@ const SOURCE = {
   interrupted: '已中断',
   stopNamed: '停止「{name}」',
   outputOf: '输出「{name}」',
+  moveToBackground: '转到后台',
   endedCount: '已结束（{count, number}）',
   childSessionsCount: '子会话（{count, number}）',
   childSessionsEnded: '已结束的子会话',

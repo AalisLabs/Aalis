@@ -60,6 +60,11 @@ const SOURCE = {
   stopped: '已停下这一轮',
   stopIdle: '没有在跑的一轮',
   stopDenied: '只有这一轮里说过话的人和 owner 能停',
+  bgDescription:
+    '把在跑的工具调用转到后台；只转这一轮里在前台跑、可以转到后台的，这一轮接着走。这一轮里说过话的人和 owner 能用',
+  bgMoved: '已把 {count, number} 个工具调用转到后台',
+  bgNone: '没有在前台跑、可以转到后台的工具调用',
+  bgDenied: '只有这一轮里说过话的人和 owner 能把工具调用转到后台',
   holdingsLabel: '在跑的回合',
   modelDescription: '列出/搜索可用对话模型。分页显示，-p 翻页；如 /model grok',
   personaDescription: '列出/搜索可用人设（分页，-p 翻页）',

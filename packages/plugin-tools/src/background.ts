@@ -154,8 +154,8 @@ export interface Plan {
 /** 一次可转后台的调用：从占到位置到落定。转后台之后带上登记的任务 */
 interface Call {
   readonly sessionId: string;
-  /** 对话回合里的才占名额：不在回合里的不会转后台 */
-  readonly inTurn: boolean;
+  /** 对话回合里的调用（{@link inTurn}）的 callId：只有它们占名额、能手动转后台，不在回合里的不会转后台 */
+  readonly callId?: string;
   /** 工具的登记项：撤回登记时按它找到在跑的调用 */
   readonly owner: object;
   readonly plan: Plan;
@@ -167,6 +167,9 @@ interface Call {
   /** 让出位置（落定，或占了位置却没执行）时兑现 */
   readonly released: Promise<void>;
   readonly markReleased: () => void;
+  /** 手动要求转后台（moveToBackground）时兑现：在前台等着的不再等满让出时限 */
+  readonly yieldRequested: Promise<void>;
+  readonly requestYield: () => void;
 }
 
 /**
@@ -292,20 +295,28 @@ function within(promise: Promise<unknown>, ms: number, signal?: AbortSignal): Pr
   });
 }
 
-/** 等调用落定，最多等 ms；中止信号到达后不再计时、只等落定：被中止的调用不转后台 */
-function settleWithin<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promise<{ value: T } | undefined> {
+/**
+ * 等调用落定，最多等 ms，wake 兑现时不再等；中止信号到达后不再计时、不认 wake、只等落定：被中止的调用不转后台
+ */
+function settleWithin<T>(
+  promise: Promise<T>,
+  ms: number,
+  signal: AbortSignal,
+  wake: Promise<void>,
+): Promise<{ value: T } | undefined> {
   return new Promise(resolve => {
     const stopTimer = () => clearTimeout(timer);
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', stopTimer);
-      resolve(undefined);
-    }, ms);
-    signal.addEventListener('abort', stopTimer, { once: true });
-    if (signal.aborted) stopTimer();
-    void promise.then(value => {
+    const settle = (result: { value: T } | undefined) => {
       stopTimer();
       signal.removeEventListener('abort', stopTimer);
-      resolve({ value });
+      resolve(result);
+    };
+    const timer = setTimeout(() => settle(undefined), ms);
+    signal.addEventListener('abort', stopTimer, { once: true });
+    if (signal.aborted) stopTimer();
+    void promise.then(value => settle({ value }));
+    void wake.then(() => {
+      if (!signal.aborted) settle(undefined);
     });
   });
 }
@@ -363,6 +374,19 @@ export class BackgroundTasks implements BackgroundTaskService {
     return { ...record.task };
   }
 
+  moveToBackground(sessionId: string, callId?: string): number {
+    const moving = [...this.calls].filter(
+      call =>
+        call.sessionId === sessionId &&
+        call.callId !== undefined &&
+        (callId === undefined || call.callId === callId) &&
+        !call.record &&
+        !call.controller.signal.aborted,
+    );
+    for (const call of moving) call.requestYield();
+    return moving.length;
+  }
+
   // ---- 后台任务工具 ----
 
   /** 等这些任务都落定，最多等 ms，中止信号到达即返回 */
@@ -390,7 +414,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   admit(ctx: ToolCallRequest, owner: object, plan: Plan): Call | string {
     if (this.signal.aborted) return JSON.stringify({ error: '工具注册表正在停用，未执行' });
     const counted = inTurn(ctx);
-    const inSession = [...this.calls].filter(call => call.inTurn && call.sessionId === ctx.sessionId);
+    const inSession = [...this.calls].filter(call => call.callId !== undefined && call.sessionId === ctx.sessionId);
     if (counted && inSession.length >= this.limits.maxPerSession) {
       return JSON.stringify({
         error:
@@ -405,15 +429,21 @@ export class BackgroundTasks implements BackgroundTaskService {
     const released = new Promise<void>(resolve => {
       markReleased = resolve;
     });
+    let requestYield = () => {};
+    const yieldRequested = new Promise<void>(resolve => {
+      requestYield = resolve;
+    });
     const call: Call = {
       sessionId: ctx.sessionId,
-      inTurn: counted,
+      ...(counted ? { callId: ctx.callId } : {}),
       owner,
       plan,
       controller: new AbortController(),
       output: new OutputTail(),
       released,
       markReleased,
+      yieldRequested,
+      requestYield,
     };
     this.calls.add(call);
     return call;
@@ -427,10 +457,10 @@ export class BackgroundTasks implements BackgroundTaskService {
 
   /**
    * 执行一次占到位置、过了守卫（声明了 touches 的在处理函数交判定时过）的可转后台调用。让出时限从这里算起，前台时回合中止一并
-   * 中止它。到时没结束或要求立即转后台：对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；
-   * 不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了 touches 的，处理函数交判定、守卫回来之前（守卫可能在等人批，
-   * 等待随这次调用中止撤销）不转后台，要求立即转的也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理
-   * 函数回
+   * 中止它。到时没结束、要求立即转后台或手动要求转（moveToBackground，在这之前要求的到这里当场转）：对话回合里的调用登记成后台
+   * 任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了
+   * touches 的，处理函数交判定、守卫回来之前（守卫可能在等人批，等待随这次调用中止撤销）不转后台，要求立即转的与手动要求转的
+   * 也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理函数回
    */
   async run(call: Call, spec: RunSpec): Promise<ToolExecutionResult> {
     const { ctx } = spec;
@@ -466,7 +496,7 @@ export class BackgroundTasks implements BackgroundTaskService {
       return settled;
     }
     if (!immediate) {
-      const finished = await settleWithin(settled, waitSeconds * 1000, signal);
+      const finished = await settleWithin(settled, waitSeconds * 1000, signal, call.yieldRequested);
       if (finished) {
         unlink();
         return finished.value;

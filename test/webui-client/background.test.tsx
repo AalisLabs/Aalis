@@ -22,12 +22,12 @@ import {
   server,
   summary,
 } from './harness.js';
-import { AT, backgroundTask, notice, pushTasks, snapshot, toolCall, turn, userMessage } from './items.js';
+import { AT, backgroundTask, notice, push, pushTasks, snapshot, toolCall, turn, userMessage } from './items.js';
 import { hostTab, layoutStore } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
 // 后台任务：会话面板的「后台」标签（子会话的树与这个会话的工具调用两组，在跑的在前、结束的收进「已结束」，日志、停止与
-// 全部停止，只画登记表里的状态）、时间线里转了后台的工具卡与结束通知、会话头部的「后台 N」（手机上在「更多」里、「更多」上一个点）、
+// 全部停止，只画登记表里的状态）、时间线里转了后台的工具卡、在前台跑的工具卡上的「转到后台」与结束通知、会话头部的「后台 N」（手机上在「更多」里、「更多」上一个点）、
 // 子会话页顶部的路径、最后一行里的本机网址；重连后重新 watch 与取列表，没有后台任务登记时按没有任务
 // ════════════════════════════════════════════════════════════
 
@@ -584,6 +584,70 @@ describe('时间线里转了后台的工具卡', () => {
     act(() => pushTasks([{ ...DEV, status: 'failed', endedAt: AT + 62_000, exitCode: 1 }]));
     expect(live.textContent).toContain('退出码 1');
     expect(within(live).queryByRole('button', { name: '停止「npm run dev」' })).toBeNull();
+  });
+
+  it('在前台跑、带 canBackground 的工具卡下面有「转到后台」，别的卡没有；点了按会话与条目 id 发 background/move，回应之前转圈、不能再点；成功后照推来的样子画成转了后台的卡，按钮随标记消失', async () => {
+    const items = [
+      turn('t1'),
+      userMessage('u1', '起开发服务器'),
+      toolCall('call-t-dev', 'exec', { status: 'running', canBackground: true, display: command }),
+      toolCall('call-ls', 'exec', { status: 'running', display: { kind: 'command', command: 'ls' } }),
+      toolCall('call-done', 'exec', { display: { kind: 'command', command: 'pwd' } }),
+    ];
+    app = await renderApp('/s/s1', handlers({ items }));
+    const live = cardOf(await main().findByRole('button', { name: /执行 npm run dev/ }));
+    for (const name of [/执行 ls/, /执行 pwd/]) {
+      expect(
+        within(cardOf(main().getByRole('button', { name }))).queryByRole('button', { name: '转到后台' }),
+      ).toBeNull();
+    }
+    const move = within(live).getByRole('button', { name: '转到后台' }) as HTMLButtonElement;
+    fireEvent.click(move);
+    expect(move.disabled).toBe(true);
+    expect(move.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(move);
+    expect(requests('background/move')).toEqual([{ sessionId: 's1', itemId: 'call-t-dev' }]);
+
+    await act(async () => {
+      pushTasks([DEV]);
+      push(
+        'completed',
+        toolCall('call-t-dev', 'exec', { taskId: 't-dev', display: command, result: '{"taskId":"t-dev"}' }),
+      );
+      server().reply('background/move', {});
+    });
+    expect(within(live).queryByRole('button', { name: '转到后台' })).toBeNull();
+    expect(live.textContent).toContain('VITE ready in 300 ms');
+    expect(within(live).getByRole('button', { name: '停止「npm run dev」' })).toBeTruthy();
+  });
+
+  it('「转到后台」没成：提示写原因，按钮回到能点、卡片不变', async () => {
+    const items = [
+      turn('t1'),
+      toolCall('call-t-dev', 'exec', { status: 'running', canBackground: true, display: command }),
+    ];
+    app = await renderApp('/s/s1', handlers({ items }));
+    const live = cardOf(await main().findByRole('button', { name: /执行 npm run dev/ }));
+    fireEvent.click(within(live).getByRole('button', { name: '转到后台' }));
+    await act(async () =>
+      server().fail('background/move', '这个会话里没有这次在前台跑、可以转到后台的工具调用', 'not-found'),
+    );
+    const toasts = within(screen.getByRole('region', { name: '通知' }));
+    expect(await toasts.findByText('转到后台失败：这个会话里没有这次在前台跑、可以转到后台的工具调用')).toBeTruthy();
+    expect((within(live).getByRole('button', { name: '转到后台' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(live).queryByRole('button', { name: /^停止/ })).toBeNull();
+  });
+
+  it('英文界面与手机宽度：按钮写 Move to background，手机上同样在卡上能点', async () => {
+    stubViewport(390);
+    const items = [
+      turn('t1'),
+      toolCall('call-t-dev', 'exec', { status: 'running', canBackground: true, display: command }),
+    ];
+    app = await renderApp('/s/s1', { ...handlers({ items }), 'background/move': () => ({}) }, language(['en']));
+    const move = await main().findByRole('button', { name: 'Move to background' });
+    fireEvent.click(move);
+    await vi.waitFor(() => expect(requests('background/move')).toEqual([{ sessionId: 's1', itemId: 'call-t-dev' }]));
   });
 
   it('同一个任务在工具卡与「后台」标签里的耗时同一拍走，不会对不上', async () => {

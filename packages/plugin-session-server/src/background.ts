@@ -132,7 +132,12 @@ export function createBackground(deps: BackgroundDeps) {
 
   const handlers: Pick<
     MethodHandlers,
-    'background/list' | 'background/watch' | 'background/output' | 'background/stop' | 'background/stopAll'
+    | 'background/list'
+    | 'background/watch'
+    | 'background/output'
+    | 'background/stop'
+    | 'background/move'
+    | 'background/stopAll'
   > = {
     'background/list': () => ({ tasks: registry().list().map(project) }),
     'background/watch': (_params, conn) => {
@@ -146,6 +151,10 @@ export function createBackground(deps: BackgroundDeps) {
     },
     'background/stop': async ({ taskId }) => {
       if (!(await registry().stop(taskId))) throw failure('not-found', t('noTask', { id: taskId }));
+      return {};
+    },
+    'background/move': ({ sessionId, itemId }) => {
+      if (registry().moveToBackground(sessionId, itemId) === 0) throw failure('not-found', t('noForegroundCall'));
       return {};
     },
     'background/stopAll': async ({ sessionId }, conn) => {

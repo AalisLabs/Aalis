@@ -434,6 +434,7 @@ export default defineLocale<Source>()({
   interrupted: 'Interrupted',
   stopNamed: 'Stop “{name}”',
   outputOf: 'Output of “{name}”',
+  moveToBackground: 'Move to background',
   endedCount: 'Ended ({count, number})',
   childSessionsCount: 'Child sessions ({count, number})',
   childSessionsEnded: 'Ended child sessions',

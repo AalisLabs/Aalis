@@ -448,7 +448,7 @@ export class ToolRegistry implements ToolService {
   }
 
   getAll(): ReturnType<ToolService['getAll']> {
-    return this.listed().map(({ entry: { tool: t, alias }, exposed }) => ({
+    return this.listed().map(({ entry: { tool: t, alias, yieldSeconds }, exposed }) => ({
       name: t.definition.function.name,
       alias,
       exposed,
@@ -460,6 +460,7 @@ export class ToolRegistry implements ToolService {
       display: t.display,
       lookup: t.lookup,
       touches: t.touches,
+      ...(yieldSeconds !== undefined && { background: true as const }),
     }));
   }
 

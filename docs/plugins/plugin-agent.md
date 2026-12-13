@@ -22,6 +22,7 @@ definePlugin({
     provide,
     commands: optional(commands),
     tools: optional(tools),
+    backgroundTasks: optional(backgroundTasks),
     llm,
     memory: optional(memory),
     persona: optional(persona),
@@ -87,6 +88,7 @@ definePlugin({
 | `/model [关键词]` | 列出 / 搜索可用对话模型（分页，`-p <n>` 翻页）；列出的条目 id 就是 `/session.set llm` 的写法 |
 | `/persona [关键词]` | 列出 / 搜索可用人设（分页，`-p <n>` 翻页） |
 | `/stop` | 停下本会话在跑的一轮，同停止键：排着的照常开下一轮。不排队，当场执行（别的指令等前面的都处理完才执行，见 [plugin-commands 的「先后」](./plugin-commands.md#先后)）。不看等级：发出者（指令那一轮恰好一个人）是这一轮里说过话的人（在进了这一轮的某条输入的人里，按 api-authority 的 `peopleOf` 算，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的名单，定时任务与编排是它带的名单；排队与待插入的不算；发出者不是恰好一个人的不算任何人）或是 owner 就能停；续做与子任务的一轮，名单里的任何一个人与 owner 能停；别人回「只有这一轮里说过话的人和 owner 能停」；没有在跑的一轮时回「没有在跑的一轮」 |
+| `/bg` | 把本会话这一轮在前台跑的可转后台调用全部转到后台（经后台任务登记的 `moveToBackground`，见 [api-tools](../api/api-tools.md#后台任务登记)），这一轮接着走；不可转后台的不动。不排队，门槛同 `/stop`；别人回「只有这一轮里说过话的人和 owner 能把工具调用转到后台」。回执写转了几个，一个都没有时（没有在跑的一轮、没有后台任务登记也算）回「没有在前台跑、可以转到后台的工具调用」 |
 
 看与改会话的设置（模型、深度思考、人设等）用会话设置插件的 `/session`、`/session.set`、`/session.reset`，见 [plugin-session-settings](./plugin-session-settings.md)。
 

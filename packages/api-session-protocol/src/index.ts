@@ -644,6 +644,8 @@ const itemBase = {
  *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
+ *   可转后台的工具（api-tools 的 RegisteredTool.background）在前台跑着的调用带 canBackground，可以经 background/move 转到
+ *   后台，返回（含转到后台）、没批准与停止时不再带，历史里没有；
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
  *   房间里没过定稿校验、什么也没说的一版是 topic 为 rejected 的一条，text 写原因，历史里同样还原。
  *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
@@ -753,6 +755,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     approvalId: z.string().optional(),
     settlement: ApprovalSettlementSchema.optional(),
     taskId: z.string().optional(),
+    canBackground: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal('notice'),
@@ -1047,6 +1050,9 @@ export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>;
 
 const TaskTargetSchema = z.object({ taskId: z.string() });
 
+/** 转到后台的工具调用：会话与它的工具卡的 itemId（callId） */
+const BackgroundMoveParamsSchema = z.object({ sessionId: z.string(), itemId: z.string() });
+
 /** 取输出：after 是上次回的 end，只取之后新增的；缺省从缓冲的开头取 */
 export const BackgroundOutputParamsSchema = z.object({
   taskId: z.string(),
@@ -1235,6 +1241,12 @@ export const sessionMethods = {
   'background/output': { params: BackgroundOutputParamsSchema, result: BackgroundOutputSchema },
   /** 停一个后台任务：等它落定（最多几秒）才回，之后的状态经 background/changed 推出。被停止的不通知她 */
   'background/stop': { params: TaskTargetSchema, result: EmptySchema },
+  /**
+   * 把一张带 canBackground 的工具卡上的调用当场转到后台，与等满让出时限转后台结果相同：卡片以转后台的那段收尾、带 taskId，
+   * 任务经 background/changed 推出。在等审批的到批准时才转。不是这个会话里在前台跑的可转后台调用回 not-found，没有后台任务
+   * 登记时回 unsupported
+   */
+  'background/move': { params: BackgroundMoveParamsSchema, result: EmptySchema },
   /**
    * 停掉这个会话下面的全部后台工作：它自己的后台任务、各级子会话的回合与它们的后台任务。不停它自己的回合（那是 turn/abort）
    */

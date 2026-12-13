@@ -203,6 +203,7 @@ function backgroundDouble() {
         output: id =>
           tasks.some(task => task.id === id) ? { text: `${LAST_LINE}\n`, end: 7, truncated: false } : undefined,
         stop: async id => tasks.find(task => task.id === id),
+        moveToBackground: () => 0,
       });
     },
   });

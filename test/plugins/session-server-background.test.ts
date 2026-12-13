@@ -542,6 +542,7 @@ describe('没有后台任务登记', () => {
       ['background/list', {}],
       ['background/output', { taskId: 'bg_1' }],
       ['background/stop', { taskId: 'bg_1' }],
+      ['background/move', { sessionId: P, itemId: 'zz-call' }],
     ] as const) {
       expect((await c.fail(method, params)).data?.code, method).toBe('unsupported');
     }
@@ -620,6 +621,105 @@ describe('接真的 agent', () => {
     const refreshed = (await c.subscribe(s.id)).snapshot.items.find(item => item.kind === 'tool-call');
     expect(refreshed).toMatchObject({ itemId: live?.itemId, taskId: task.id });
     runs[0].finish('{}');
+  });
+
+  it('在前台跑的可转后台调用：工具卡带 canBackground（实时与快照一样）；background/move 按会话与条目 id 把它转到后台，卡片照转后台的样子收尾、不再带它，刷新后同样；再转回 not-found', async () => {
+    const { host, s, c, runs } = await setupWithAgent([
+      {
+        content: null,
+        toolCalls: [
+          { id: 'model-id', type: 'function', function: { name: BG, arguments: '{"command":"npm run dev"}' } },
+        ],
+      },
+      { content: '已经放到后台了' },
+    ]);
+    const sub = await c.subscribe(s.id);
+    const turn = host.agent.use.handleMessage({
+      content: '起开发服务器',
+      sessionId: s.id,
+      platform: 'webui',
+      userId: 'console',
+    });
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    const card = () => c.timeline(s.id, sub).find(item => item.kind === 'tool-call');
+    expect(card()).toMatchObject({ status: 'running', canBackground: true });
+    const other = await connect(host.sessionProtocol.use);
+    const snapshotCard = (await other.subscribe(s.id)).snapshot.items.find(item => item.kind === 'tool-call');
+    expect(snapshotCard).toMatchObject({ status: 'running', canBackground: true });
+
+    const itemId = card()?.itemId as string;
+    expect(await c.call('background/move', { sessionId: s.id, itemId })).toEqual({});
+    await turn;
+    const [task] = (await c.call('background/list', {})).tasks;
+    expect(task).toMatchObject({ sessionId: s.id, status: 'running', call: { callId: itemId } });
+    expect(card()).toMatchObject({ status: 'completed', taskId: task.id });
+    expect(card()).not.toHaveProperty('canBackground');
+    const refreshed = (await c.subscribe(s.id)).snapshot.items.find(item => item.kind === 'tool-call');
+    expect(refreshed).toMatchObject({ itemId, taskId: task.id });
+    expect(refreshed).not.toHaveProperty('canBackground');
+    expect((await c.fail('background/move', { sessionId: s.id, itemId })).data?.code, '已在后台').toBe('not-found');
+    runs[0].finish('{}');
+  });
+
+  it('不可转后台的调用不带 canBackground，background/move 回 not-found、什么都不动；不认识的条目、别的会话同样；可转后台的在前台结束后不再带它', async () => {
+    let release = () => {};
+    const { host, s, sm, c, runs } = await setupWithAgent([
+      {
+        content: null,
+        toolCalls: [
+          { id: 'm1', type: 'function', function: { name: BG, arguments: '{"command":"npm test"}' } },
+          { id: 'm2', type: 'function', function: { name: 'zz_plain', arguments: '{}' } },
+        ],
+      },
+      { content: '都好了' },
+    ]);
+    host.tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_plain', description: '不可转后台', parameters: { type: 'object', properties: {} } },
+      },
+      policy: { level: 0, confirm: false },
+      handler: () =>
+        new Promise<string>(resolve => {
+          release = () => resolve('ok');
+        }),
+    });
+    const elsewhere = await sm.createSession({ name: '别的会话' });
+    const sub = await c.subscribe(s.id);
+    const turn = host.agent.use.handleMessage({
+      content: '跑一下',
+      sessionId: s.id,
+      platform: 'webui',
+      userId: 'console',
+    });
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    const cards = () =>
+      c
+        .timeline(s.id, sub)
+        .flatMap(item => (item.kind === 'tool-call' ? [[item.name, item.status, item.canBackground]] : []));
+    await vi.waitFor(() =>
+      expect(cards()).toEqual([
+        [BG, 'running', true],
+        ['zz_plain', 'running', undefined],
+      ]),
+    );
+    const plainId = c.timeline(s.id, sub).find(item => item.kind === 'tool-call' && item.name === 'zz_plain')?.itemId;
+    const bgId = c.timeline(s.id, sub).find(item => item.kind === 'tool-call' && item.name === BG)?.itemId;
+    for (const params of [
+      { sessionId: s.id, itemId: plainId as string },
+      { sessionId: s.id, itemId: 'zz-none' },
+      { sessionId: elsewhere.id, itemId: bgId as string },
+    ]) {
+      expect((await c.fail('background/move', params)).data?.code, JSON.stringify(params)).toBe('not-found');
+    }
+    runs[0].finish('{"exitCode":0}');
+    release();
+    await turn;
+    expect(cards()).toEqual([
+      [BG, 'completed', undefined],
+      ['zz_plain', 'completed', undefined],
+    ]);
+    expect((await c.call('background/list', {})).tasks).toEqual([]);
   });
 
   it('全部停止停下子会话在跑的一轮：子会话的存档里有写着连接账号的停下标记', async () => {

@@ -23,6 +23,7 @@ export default defineLocale<Source>()({
   noTaskRegistry: 'No background task registry',
   noHoldings: 'No contribution points service, so what would be stopped along with it cannot be listed',
   noTask: 'Background task {id} does not exist',
+  noForegroundCall: 'This session has no such tool call running in the foreground that can move to the background',
   noGateway: 'No message gateway, so the message cannot be sent',
   noAgentForSubsessions: "No agent service to stop turns, so the child sessions' turns cannot be stopped",
   noAgent: 'No agent service to stop the turn',

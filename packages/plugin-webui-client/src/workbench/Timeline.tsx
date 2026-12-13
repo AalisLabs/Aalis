@@ -547,6 +547,7 @@ function Entry({ item, last, ...props }: EntryProps) {
       return (
         <ToolCall
           item={item}
+          sessionId={sessionId}
           open={fold.isOpen(item.itemId)}
           onToggle={() => fold.toggle(item.itemId)}
           approval={item.approvalId === undefined ? undefined : props.approvalOf(item.approvalId)}

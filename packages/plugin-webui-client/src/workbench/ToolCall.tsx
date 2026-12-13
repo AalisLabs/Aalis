@@ -8,9 +8,11 @@ import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
 import { StatusText } from '../components/StatusText';
+import { useToast } from '../components/Toast';
 import { type Approval, useSessionClient } from '../connection';
 import { clockTime, duration, partsText, speakerName } from '../format';
 import { tr } from '../language';
+import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { type BackgroundTask, RequestError, type SessionItem } from '../protocol/session-client';
 import { t } from '../texts';
 import { awaitingApproval, displayOf } from './fold';
@@ -24,7 +26,7 @@ import './ToolCall.css';
 // 要人批准的调用，审批卡挂在这一行下面：要什么人批、原因，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后
 // 收成行上的一句。
 // 转到后台的调用（带 taskId）保持活的：状态与耗时取后台任务，行下面是最后一行与「输出」「停止」；登记表里找不到的
-// （超出保留被清掉的）只画这次调用本身。
+// （超出保留被清掉的）只画这次调用本身。在前台跑、可以转后台的调用（带 canBackground）行下面同一处是「转到后台」。
 // 卡上来自参数的文字一律经审批契约的清洗（控制符、双向控制符、零宽字符都显示出来），免得看到的和要执行的不一样
 
 type ToolCallItem = Extract<SessionItem, { kind: 'tool-call' }>;
@@ -84,6 +86,7 @@ export const TOOL_ICONS = { command: SquareTerminal, 'file-change': FilePen, gen
 
 interface ToolCallProps {
   item: ToolCallItem;
+  sessionId: string;
   open: boolean;
   onToggle(): void;
   /** 这次调用未结的审批：推给这条连接的，或订阅快照里带来的 */
@@ -92,7 +95,7 @@ interface ToolCallProps {
   openLog(taskId: string): void;
 }
 
-export function ToolCall({ item, open, onToggle, approval, openLog }: ToolCallProps) {
+export function ToolCall({ item, sessionId, open, onToggle, approval, openLog }: ToolCallProps) {
   const { tasks } = useBackground();
   const task = item.taskId === undefined ? undefined : tasks?.get(item.taskId);
   const generating = item.status === 'generating';
@@ -122,8 +125,43 @@ export function ToolCall({ item, open, onToggle, approval, openLog }: ToolCallPr
         <LineStatus tone={tone} busy={busy} status={status} task={waiting || busy ? undefined : task} />
       </button>
       {task && <TaskFoot task={task} onOutput={() => openLog(task.id)} />}
+      {item.canBackground && <MoveToBackground sessionId={sessionId} callId={item.itemId} />}
       {open && !generating && <ToolDetails item={item} />}
       {waiting && approval && <ApprovalCard approval={approval} />}
+    </div>
+  );
+}
+
+/**
+ * 「转到后台」：请会话服务把这次在前台跑的调用当场转到后台（background/move）。请求在途时不能再点，没成时提示原因；转了之后
+ * 卡片照推来的样子画
+ */
+function MoveToBackground({ sessionId, callId }: { sessionId: string; callId: string }) {
+  const client = useSessionClient();
+  const toast = useToast();
+  const sessions = useProvider(SESSION_PROTOCOL);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="task-foot">
+      <Button
+        variant="text"
+        busy={busy}
+        onClick={() => {
+          setBusy(true);
+          client
+            .request('background/move', { sessionId, itemId: callId })
+            .catch((err: Error) =>
+              toast({
+                kind: 'danger',
+                text: tr('actionFailed', { action: t('moveToBackground'), error: err.message }),
+                source: sessions,
+              }),
+            )
+            .finally(() => setBusy(false));
+        }}
+      >
+        {tr('moveToBackground')}
+      </Button>
     </div>
   );
 }

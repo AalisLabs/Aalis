@@ -175,6 +175,8 @@ interface TimelineDeps {
   displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   /** 这个会话里这一条登记只为找工具、本身不做事（登记时声明了 lookup） */
   lookup(sessionId: string, tool: string): boolean;
+  /** 这个会话里这一条登记可以转后台（执行器当作可转后台的） */
+  canBackground(sessionId: string, tool: string): boolean;
   requireSession(id: string): SessionInfo;
   summarize(info: SessionInfo): SessionSummary;
   /** 她的话发进房间的会话：房间本身。房间的子会话没有窗口，她在里面说的话不交给平台 */
@@ -621,6 +623,7 @@ export function createTimeline(deps: TimelineDeps) {
         ...(display ? { display } : {}),
         batch: `${turn.turnId}/${turn.replied}`,
         ...(deps.lookup(turn.sessionId, info.toolName) ? { lookup: true } : {}),
+        ...(deps.canBackground(turn.sessionId, info.toolName) ? { canBackground: true } : {}),
       });
       // 调用写下之后才出的卡（没报生成进度的调用）落在调用那一条处，执行当中写进存档的条目排在它之后
       if (turn.issued !== undefined) land(turn, turn.issued);
@@ -636,6 +639,7 @@ export function createTimeline(deps: TimelineDeps) {
     }
     item.result = info.result;
     item.durationMs = Date.now() - item.at;
+    delete item.canBackground;
     complete(turn, item);
     const sent = turn.room ? turn.sent.get(info.callId) : undefined;
     if (!sent) return;
@@ -665,7 +669,10 @@ export function createTimeline(deps: TimelineDeps) {
     item.approvalId = card.id;
     if (settlement) {
       item.settlement = settlementItem(settlement, deps.isOwner);
-      if (settlement.state !== 'approved') item.status = 'denied';
+      if (settlement.state !== 'approved') {
+        item.status = 'denied';
+        delete item.canBackground;
+      }
     } else {
       // 同一调用可能先请求读取文件，再请求对外发布。新卡只显示自己的处理结果。
       delete item.settlement;
