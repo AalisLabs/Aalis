@@ -1155,6 +1155,27 @@ describe('时间线', () => {
     });
   });
 
+  it('补存档补回的提问（backfilled）在房间里时间旁边写「后补」，别的不写', async () => {
+    const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot(
+          [
+            userMessage('u1', '<离线时说的话>', { speaker: other, backfilled: true }),
+            userMessage('u2', '<当时收到的话>', { speaker: other }),
+          ],
+          { session: room('s1', 'im-a') },
+        ),
+    });
+    const log = await timeline();
+    const head = (itemId: string) =>
+      [...(log.querySelector(`[data-item="${itemId}"] .message-head`)?.children ?? [])].map(part =>
+        part.tagName === 'TIME' ? '<时间>' : part.textContent,
+      );
+    expect(head('u1')).toEqual(['小林', '<时间>', '后补']);
+    expect(head('u2')).toEqual(['小林', '<时间>']);
+  });
+
   describe('撤回通知的「查看原消息」', () => {
     const recalled = userMessage('100', '<被撤回的那句>');
     const recall = notice('n1', '小林 撤回了一条消息', { topic: 'group_recall', target: '100' });

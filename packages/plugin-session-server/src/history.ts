@@ -342,7 +342,7 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
 /**
  * 单独成条的存档消息：提问、通知（含压缩分隔线、指令的回复与平台事件合成的入站）、发出的附件（她发的是只有附件的她的消息，
  * 插件发的是带附件的通知，topic 同事件标记按来源取）。都带归进的回合 id（{@link turnOf}），与实时推送一样并进回合；进了一轮的
- * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。通知记了被撤回那一条的
+ * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位；补存档补回的提问带 backfilled。通知记了被撤回那一条的
  * 时间戳的带 target（按 {@link archivedItemId} 换成那一条的 itemId）。她的回复
  * 与工具调用要成组归并，带回合记录的（记录它的事件标记）、聊天窗口里发的审批卡与它的结局（带审批 id：卡已画在工具卡上）、
  * 其余系统消息与组外的工具结果不显示，都回 undefined。itemId 缺省按 {@link archivedItemId}
@@ -379,6 +379,7 @@ export function archivedItem(
       ),
       ...(forwards.length > 0 ? { forwards: forwards.map(({ facts }) => (facts ? { facts } : {})) } : {}),
       speaker: speakerOf(message, isOwner),
+      ...(meta?.[WellKnownMetadataKeys.Backfilled] === true ? { backfilled: true as const } : {}),
     };
   }
   const sent = sentAttachments(message, signFile);

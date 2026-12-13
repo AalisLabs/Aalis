@@ -811,6 +811,36 @@ describe('条目', () => {
     expect((await fresh.subscribe(ROOM)).snapshot.items, '刷新后的历史与实时推送一样').toEqual(items);
   });
 
+  it('补存档补回的提问（存档记了 Backfilled 为 true）带 backfilled，别的提问（含记的不是 true 的）不带', async () => {
+    const { server, archive } = await setup();
+    await archive.saveMessage(ROOM, {
+      role: 'user',
+      content: '离线时说的',
+      timestamp: Date.now(),
+      metadata: { platform: 'onebot', userId: '7', [WellKnownMetadataKeys.Backfilled]: true },
+    });
+    await archive.saveMessage(ROOM, {
+      role: 'user',
+      content: '当时收到的',
+      timestamp: Date.now(),
+      metadata: { platform: 'onebot', userId: '7' },
+    });
+    await archive.saveMessage(ROOM, {
+      role: 'user',
+      content: '记的不是 true',
+      timestamp: Date.now(),
+      metadata: { platform: 'onebot', userId: '7', [WellKnownMetadataKeys.Backfilled]: 'yes' },
+    });
+    const fresh = client(server());
+    await fresh.init();
+    const items = (await fresh.subscribe(ROOM)).snapshot.items;
+    expect(items.map(item => [item.kind, 'backfilled' in item ? item.backfilled : undefined])).toEqual([
+      ['user-message', true],
+      ['user-message', undefined],
+      ['user-message', undefined],
+    ]);
+  });
+
   it('没一到就记的那一条在附件识别落定之后补上落盘的地址与识别描述：按同一个 itemId 重推，订着的客户端原地换掉', async () => {
     const { server, sm, host, archive } = await setup();
     const landed = 'data:/images/s/media/cat.png';

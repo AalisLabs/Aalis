@@ -620,7 +620,8 @@ const itemBase = {
  * - user-message：说话人自己写的话与附件（给模型看的发送者前缀、引用与附件描述不在文字里；存档没记发言人写的话的旧提问，文字是
  *   存档正文原样）；随这条提问转发来的聊天记录在 forwards，每项带给界面的事实（条数、参与者、转发的文字，界面画成单独的块；
  *   获取失败、展开出错或适配器关掉了展开的没有事实），文字里没有它们的占位；进了一轮的带 turnId 与 entry（见 inputBase），
- *   与通知一样，群里一到就记下的不带、按到的先后单独出现；
+ *   与通知一样，群里一到就记下的不带、按到的先后单独出现；平台适配器连上之后补存档补回的（存档记了 schema-message 的 Backfilled）
+ *   带 backfilled；
  * - agent-message：她的文字与附件（可以只有附件）、模型与这一轮的 token。一轮的回复写发往平台的正文：回复经结构化输出时
  *   模型交出的是整串信封，流式时照原样推、带 pending（还不是给人看的正文），回复发出时换成平台收到的正文、去掉 pending，没成为
  *   回复的收起时去掉 pending、留原样；历史里取 agent 记下的可见正文（schema-message 的 VisibleContent）；记了可见正文的回复
@@ -699,6 +700,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
       )
       .optional(),
     speaker: SpeakerSchema,
+    backfilled: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal('agent-message'),

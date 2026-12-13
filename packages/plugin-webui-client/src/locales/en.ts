@@ -561,6 +561,7 @@ export default defineLocale<Source>()({
   continueTurn: 'Continue',
   commandReply: 'Command reply',
   recalled: 'Recalled',
+  backfilled: 'Backfilled',
   viewOriginal: 'View original message',
   originalGone: 'The original message is no longer in this conversation',
   settledByUnqualified: 'The requester cannot approve it',

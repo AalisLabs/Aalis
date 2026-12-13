@@ -546,6 +546,7 @@ const SOURCE = {
   continueTurn: '继续',
   commandReply: '指令的回复',
   recalled: '已撤回',
+  backfilled: '后补',
   viewOriginal: '查看原消息',
   originalGone: '原消息已不在会话里',
   settledByUnqualified: '要的人自己批不了',

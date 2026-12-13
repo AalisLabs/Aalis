@@ -1350,7 +1350,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       const body = (message.closest('.panel-body') as Element).getBoundingClientRect();
       return {
         inView: box.top >= body.top && box.bottom <= body.bottom,
-        head: message.querySelector('.message-recalled')?.textContent,
+        head: message.querySelector('.message-mark')?.textContent,
       };
     });
     expect(placed).toEqual({ inView: true, head: '已撤回' });

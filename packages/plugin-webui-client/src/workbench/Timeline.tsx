@@ -35,7 +35,7 @@ import './Timeline.css';
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
-// 撤回通知指回了被撤回的那一条（target）时末尾有「查看原消息」，被它指着的消息在时间旁边写「已撤回」。
+// 撤回通知指回了被撤回的那一条（target）时末尾有「查看原消息」，被它指着的消息在时间旁边写「已撤回」；补存档补回的提问写「后补」。
 // 提问随附的转发按事实画成默认收起的块，没有事实的写一行
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -602,7 +602,8 @@ function UserMessage({ item, room, recalled, sessionId, fold }: UserMessageProps
         <p className="message-head">
           <span className="message-speaker">{speakerName(item.speaker)}</span>
           <time>{clockTime(item.at)}</time>
-          {recalled && <span className="message-recalled">{tr('recalled')}</span>}
+          {item.backfilled && <span className="message-mark">{tr('backfilled')}</span>}
+          {recalled && <span className="message-mark">{tr('recalled')}</span>}
         </p>
       )}
       {item.speaker.source && <p className="message-meta">{tr('messageFrom', { source: item.speaker.source })}</p>}
@@ -651,7 +652,7 @@ function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: Agen
         <p className="message-head">
           <span className="message-speaker">{appDisplayName()}</span>
           <time>{clockTime(item.at)}</time>
-          {recalled && <span className="message-recalled">{tr('recalled')}</span>}
+          {recalled && <span className="message-mark">{tr('recalled')}</span>}
         </p>
       )}
       {/* 结构化输出的一轮里还没定的话是信封原样，只写「正在生成」，发出时换成正文 */}
