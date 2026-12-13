@@ -46,50 +46,150 @@ describe('重新导入：包目录里的 ES 模块整份换新（真实子进程
   });
 });
 
+/** 经 tsx 起一个 Node 跑 `script`（ES 模块），交回它打到 stdout 的那一行 JSON */
+function runScript(script: string): unknown {
+  const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: repoRoot,
+    encoding: 'utf-8',
+    timeout: 20_000,
+  });
+  if (run.status !== 0) throw new Error(`子进程没有跑完：${run.stderr}`);
+  return JSON.parse(run.stdout);
+}
+
+/** `dir` 下按 `files`（相对路径 → 内容）写文件 */
+function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(join(dir, file, '..'), { recursive: true });
+    writeFileSync(join(dir, file), content);
+  }
+}
+
 // 重新导入给模块地址加的代号是一个查询参数，插件自己引模块时带的查询参数要原样留着
 describe('重新导入：插件自己的查询参数（真实子进程）', () => {
   let base: string;
+  /** 导入、把 inner.js 改成 v2、重新导入，两次各自读到的；两个 search 是入口与 `?flag` 那一份各自地址上的查询串 */
+  let observed: Record<
+    'first' | 'second',
+    { distinct: boolean; inner: string; encoded: string; search: string; flagSearch: string }
+  >;
 
   beforeAll(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-fresh-query-'));
+    const dir = join(base, 'query');
+    writeFiles(dir, {
+      'package.json': JSON.stringify({
+        name: 'zz-query',
+        type: 'module',
+        main: 'index.js',
+        keywords: ['aalis-plugin'],
+      }),
+      'part.js': 'export default {};\nexport const search = new URL(import.meta.url).search;\n',
+      'named.js': "export { inner } from './inner.js';\n",
+      'encoded.js': "export { inner } from './inner.js';\n",
+      'inner.js': "export const inner = 'v1';\n",
+      'index.js': [
+        "import flag, { search as flagSearch } from './part.js?flag';",
+        "import empty from './part.js?flag=';",
+        // 插件自己写了与代号同名的查询参数，第二个的名字是百分号写法
+        "import { inner } from './named.js?host-generation=x';",
+        "import { inner as encoded } from './encoded.js?host%2Dgeneration=x';",
+        'const search = new URL(import.meta.url).search;',
+        "export default { name: 'zz-query', apply() {}, distinct: flag !== empty, inner, encoded, search, flagSearch };",
+      ].join('\n'),
+    });
+    const fsLoader = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'fs-loader.ts')).href;
+    observed = runScript(
+      [
+        "import { writeFileSync } from 'node:fs';",
+        `const { createFsPluginLoader } = await import(${JSON.stringify(fsLoader)});`,
+        'const logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };',
+        `const loader = createFsPluginLoader(${JSON.stringify(base)});`,
+        'const [desc] = await loader.discover(logger);',
+        'const pick = ({ name, apply, ...observed }) => observed;',
+        'const first = pick(await loader.load(desc, logger));',
+        `writeFileSync(${JSON.stringify(join(dir, 'inner.js'))}, "export const inner = 'v2';\\n");`,
+        'const second = pick(await loader.reload(desc, logger));',
+        'console.log(JSON.stringify({ first, second }));',
+      ].join('\n'),
+    ) as typeof observed;
   });
 
   afterAll(() => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('同一个文件按不同的查询参数导入的两份，重新导入之后仍是两份', () => {
-    const dir = join(base, 'query');
-    mkdirSync(dir);
-    writeFileSync(
-      join(dir, 'package.json'),
-      JSON.stringify({ name: 'zz-query', type: 'module', main: 'index.js', keywords: ['aalis-plugin'] }),
-    );
-    writeFileSync(join(dir, 'part.js'), 'export default {};\n');
-    writeFileSync(
-      join(dir, 'index.js'),
+  it('同一个文件按 `?flag` 与 `?flag=` 导入的两份，重新导入之后仍是两份', () => {
+    expect([observed.first.distinct, observed.second.distinct]).toEqual([true, true]);
+  });
+
+  it('插件自己写的与代号同名的查询参数（名字是百分号写法的也算）换成这一代的代号：经它引的包内文件同样读盘上现在的', () => {
+    expect(observed.first).toMatchObject({ inner: 'v1', encoded: 'v1' });
+    expect(observed.second).toMatchObject({ inner: 'v2', encoded: 'v2' });
+  });
+
+  it('地址的查询串只在末尾多出代号这一项，插件自己的查询参数原文留着', () => {
+    expect(observed.first).toMatchObject({ search: '', flagSearch: '?flag' });
+    expect(observed.second.search).toMatch(/^\?host-generation=[^&]+$/);
+    expect(observed.second.flagSearch).toMatch(/^\?flag&host-generation=[^&]+$/);
+  });
+});
+
+// CommonJS 模块按文件名记在 require 的缓存里，地址带不带代号都是同一份
+describe('重新导入：CommonJS 入口（真实子进程）', () => {
+  let base: string;
+
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), 'aalis-fresh-cjs-'));
+  });
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('入口与它 require 的包内文件读盘上现在的，包目录之外的依赖仍是同一份', () => {
+    const proj = join(base, 'proj');
+    const plugin = join(proj, 'node_modules', 'zz-cjs');
+    /** 入口是 .cjs，它引的包内文件是没声明 "type": "module" 的 .js：两种都是 CommonJS */
+    const version = (v: string) => ({
+      'index.cjs': [
+        `const entry = ${JSON.stringify(v)};`,
+        "const { inner } = require('./inner.js');",
+        "module.exports = { name: 'zz-cjs', apply() {}, entry, inner, shared: require('zz-cjs-shared') };",
+      ].join('\n'),
+      'inner.js': `exports.inner = ${JSON.stringify(v)};\n`,
+    });
+    writeFiles(proj, { 'package.json': JSON.stringify({ name: 'proj', dependencies: { 'zz-cjs': '1.0.0' } }) });
+    writeFiles(plugin, {
+      'package.json': JSON.stringify({ name: 'zz-cjs', main: 'index.cjs', keywords: ['aalis-plugin'] }),
+      ...version('v1'),
+    });
+    // 包外的依赖，目录名以插件包的目录名打头：包目录按整段路径认，名字打头相同的另一个包不算在内
+    writeFiles(join(proj, 'node_modules', 'zz-cjs-shared'), {
+      'package.json': JSON.stringify({ name: 'zz-cjs-shared', main: 'index.js' }),
+      'index.js': 'module.exports = {};\n',
+    });
+    const loaderSource = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'node-modules-loader.ts')).href;
+    const observed = runScript(
       [
-        "import left from './part.js?reload=left';",
-        "import right from './part.js?reload=right';",
-        "export default { name: 'zz-query', apply() {}, distinct: left !== right };",
+        "import { writeFileSync } from 'node:fs';",
+        "import { join } from 'node:path';",
+        `const { createNodeModulesPluginLoader } = await import(${JSON.stringify(loaderSource)});`,
+        'const logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };',
+        `const loader = createNodeModulesPluginLoader(${JSON.stringify(proj)});`,
+        'const [desc] = await loader.discover(logger);',
+        'const first = await loader.load(desc, logger);',
+        `for (const [file, content] of Object.entries(${JSON.stringify(version('v2'))})) {`,
+        `  writeFileSync(join(${JSON.stringify(plugin)}, file), content);`,
+        '}',
+        'const second = await loader.reload(desc, logger);',
+        'console.log(JSON.stringify({',
+        '  first: [first.entry, first.inner],',
+        '  second: [second.entry, second.inner],',
+        '  sharedIsOne: second.shared === first.shared,',
+        '}));',
       ].join('\n'),
     );
-    const fsLoader = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'fs-loader.ts')).href;
-    const script = [
-      `const { createFsPluginLoader } = await import(${JSON.stringify(fsLoader)});`,
-      'const logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };',
-      `const loader = createFsPluginLoader(${JSON.stringify(base)});`,
-      'const [desc] = await loader.discover(logger);',
-      'const first = await loader.load(desc, logger);',
-      'const second = await loader.reload(desc, logger);',
-      'console.log(JSON.stringify([first.distinct, second.distinct]));',
-    ].join('\n');
-    const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-      cwd: repoRoot,
-      encoding: 'utf-8',
-      timeout: 20_000,
-    });
-    if (run.status !== 0) throw new Error(`子进程没有跑完：${run.stderr}`);
-    expect(JSON.parse(run.stdout)).toEqual([true, true]);
+    expect(observed).toEqual({ first: ['v1', 'v1'], second: ['v2', 'v2'], sharedIsOne: true });
   });
 });

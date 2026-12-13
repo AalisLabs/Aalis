@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -109,6 +109,16 @@ describe('加载链信号', () => {
     expect(found.map(d => d.name).sort()).toEqual(['plugin-default', 'plugin-mismatch', 'plugin-named']);
     expect(warns.some(w => w.includes('broken') && w.includes('入口无法解析'))).toBe(true);
     expect(warns.some(w => w.includes('libish') && w.includes('缺 "aalis-plugin"'))).toBe(true);
+  });
+
+  it('discover：告警称呼的是依赖名，带 scope 的依赖也是全名', async () => {
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: { '@zz/broken': '1.0.0' } }),
+    );
+    writePkg(join(proj, 'node_modules'), '@zz/broken', { main: 'missing.mjs', keywords: ['aalis-plugin'] });
+    await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(warns.filter(w => w.includes('入口无法解析'))).toEqual([expect.stringContaining('"@zz/broken"')]);
   });
 
   it('discover：optionalDependencies 里的插件也收', async () => {
@@ -252,6 +262,24 @@ describe('插件入口按 import 条件解析', () => {
     ],
     // 回退数组里落到包目录之外的一项是无效目标，跳过它看下一项
     ['plugin-array-escape-fallback', { exports: ['./../plugin-dual/esm.mjs', './esm.mjs'] }, ['esm.mjs']],
+    // 地址解析时去掉制表符，去掉之后才成了 .. 路径段：查路径段时看不出，解析出来落到包目录之外，同样是无效目标
+    ['plugin-array-escape-hidden', { exports: ['./..\t/plugin-dual/esm.mjs', './esm.mjs'] }, ['esm.mjs']],
+    // 开头的 ./ 之后有 .、..、node_modules 路径段的是无效目标，解析出来落在包目录里也一样：大小写不敏感，百分号写法与
+    // 反斜杠分隔也算
+    ['plugin-segment-dot', { exports: ['./dist/./wrong.mjs', './esm.mjs'] }, ['dist/wrong.mjs', 'esm.mjs']],
+    ['plugin-segment-dotdot', { exports: ['./dist/../wrong.mjs', './esm.mjs'] }, ['wrong.mjs', 'esm.mjs']],
+    ['plugin-segment-encoded', { exports: ['./dist/%2E%2e/wrong.mjs', './esm.mjs'] }, ['wrong.mjs', 'esm.mjs']],
+    ['plugin-segment-backslash', { exports: ['./dist\\..\\wrong.mjs', './esm.mjs'] }, ['wrong.mjs', 'esm.mjs']],
+    [
+      'plugin-segment-node-modules',
+      { exports: ['./Node_Modules/dep/wrong.mjs', './esm.mjs'] },
+      ['node_modules/dep/wrong.mjs', 'esm.mjs'],
+    ],
+    [
+      'plugin-segment-node-modules-encoded',
+      { exports: ['./%6Eode_modules/dep/wrong.mjs', './esm.mjs'] },
+      ['node_modules/dep/wrong.mjs', 'esm.mjs'],
+    ],
   ];
   /** 入口解不出的写法：[包名, package.json 字段]，包内都有 index.mjs */
   const unresolvable: Array<[string, Record<string, unknown>]> = [
@@ -268,6 +296,8 @@ describe('插件入口按 import 条件解析', () => {
     ['plugin-condition-number', { exports: { import: 5, default: './index.mjs' } }],
     // 目标落到包目录之外：这里指向旁边一个包里真有的文件
     ['plugin-target-escapes', { exports: './../plugin-dual/esm.mjs' }],
+    // 同一层既有以 . 打头的键又有不以 . 打头的：无效的包配置
+    ['plugin-mixed-keys', { exports: { '.': './index.mjs', default: './index.mjs' } }],
   ];
 
   beforeEach(() => {
@@ -322,7 +352,7 @@ describe('插件入口按 import 条件解析', () => {
     expect(warns.filter(w => !unresolvable.some(([name]) => w.includes(`"${name}"`)))).toEqual([]);
   });
 
-  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头、命中的条件值是 null 或无效、目标落到包目录之外）：Node 同样导入不了，逐个 warn 入口无法解析并跳过', async () => {
+  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头、命中的条件值是 null 或无效、目标落到包目录之外、同一层两种键混着）：Node 同样导入不了，逐个 warn 入口无法解析并跳过', async () => {
     const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
     const names = unresolvable.map(([name]) => name);
     const script = `for (const n of ${JSON.stringify(names)}) console.log(await import(n).then(() => 'imported', e => e.code))`;
@@ -377,6 +407,61 @@ describe('插件入口按 import 条件解析', () => {
     ]);
     expect(byNode).toMatch(/req\.mjs$/);
     expect(pathToFileURL(ours).href).toBe(byNode);
+  });
+
+  /** 把这些包（[包名, package.json 字段, 包内文件]）写进 proj，作为安装集仅有的依赖，交回包名 */
+  function writePlugins(packages: Array<[string, Record<string, unknown>, string[]]>): string[] {
+    const nm = join(proj, 'node_modules');
+    for (const [name, fields, files] of packages) {
+      writePkg(nm, name, { keywords: ['aalis-plugin'], ...fields });
+      for (const file of files) {
+        mkdirSync(dirname(join(nm, name, file)), { recursive: true });
+        writeFileSync(join(nm, name, file), entry(name));
+      }
+    }
+    const names = packages.map(([name]) => name);
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) }),
+    );
+    return names;
+  }
+  /** Node 在 proj 里对各包名 import.meta.resolve 的结果 */
+  const resolvedByNode = (names: string[]): string[] =>
+    execFileSync(
+      process.execPath,
+      ['--input-type=module', '-e', `for (const n of ${JSON.stringify(names)}) console.log(import.meta.resolve(n))`],
+      { cwd: proj, encoding: 'utf-8' },
+    )
+      .trim()
+      .split('\n');
+
+  // Node 读包清单时去掉开头的 UTF-8 BOM
+  it('包清单开头带 BOM：照常发现，入口与 Node 对包名 import 解析到的是同一个文件', async () => {
+    const names = writePlugins([['plugin-bom', { exports: { import: './lib/esm.mjs' } }, ['lib/esm.mjs']]]);
+    const manifest = join(proj, 'node_modules', 'plugin-bom', 'package.json');
+    writeFileSync(manifest, `\uFEFF${readFileSync(manifest, 'utf-8')}`);
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => [d.name, pathToFileURL(d.source).href])).toEqual([['plugin-bom', resolvedByNode(names)[0]]]);
+  });
+
+  // 没有 exports 时 Node 依次试 main、main.js、main.json、main.node、main/index.js、main/index.json、main/index.node，
+  // 都没有再试包根的 index.js、index.json、index.node。每个包放相邻的两个候选（最后一个只放一个），Node 取前一个
+  it('没有 exports：找入口的候选与 Node 同一次序', async () => {
+    const legacy = { main: 'legacy' };
+    const names = writePlugins([
+      ['plugin-main-js', legacy, ['legacy.js', 'legacy.json']],
+      ['plugin-main-json', legacy, ['legacy.json', 'legacy.node']],
+      ['plugin-main-node', legacy, ['legacy.node', 'legacy/index.js']],
+      ['plugin-main-index-js', legacy, ['legacy/index.js', 'legacy/index.json']],
+      ['plugin-main-index-json', legacy, ['legacy/index.json', 'legacy/index.node']],
+      ['plugin-main-index-node', legacy, ['legacy/index.node', 'index.js']],
+      ['plugin-root-js', legacy, ['index.js', 'index.json']],
+      ['plugin-root-json', {}, ['index.json', 'index.node']],
+      ['plugin-root-node', {}, ['index.node']],
+    ]);
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => pathToFileURL(d.source).href)).toEqual(resolvedByNode(names));
   });
 });
 

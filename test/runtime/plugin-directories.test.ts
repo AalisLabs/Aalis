@@ -534,8 +534,6 @@ describe('目录变了之后对一遍', () => {
   });
 });
 
-// 监听：目录是真的，内核实例是真的，发现驱动是替身（真的装载与模块解析由起整个宿主的集成用例看）。
-// 文件变动的通知要等一会儿才到，这里按结局等，不数时间；「不动」的断言等过去抖的时长再看
 // addDirectory 交回的句柄：目录是真的，加载器的 attach、热扫描与重新导入是替身，登记与卸下是真的 App
 describe('接上的目录的句柄', () => {
   let root: string;
@@ -641,6 +639,32 @@ describe('接上的目录的句柄', () => {
     await directory.sync();
     expect(instances(app)).toEqual(['zz-taken']);
     expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
+  });
+
+  it('包不在了、卸它的途中又有它的实例登记上（如配置里新写了它的后缀实例段）：接着卸，兑现时一个不剩', async () => {
+    let closing!: () => void;
+    const closed = new Promise<void>(resolve => {
+      closing = resolve;
+    });
+    const mine = definePlugin({
+      name: 'zz-a',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closed);
+      },
+    });
+    const { app, directory } = await attached([mine]);
+    built('a', 'zz-a');
+    await directory.sync();
+    rmSync(join(root, 'a'), { recursive: true });
+    const syncing = directory.sync();
+    await macrotask();
+    expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
+    await app.plugins.register(mine, {}, 'zz-a:second');
+    closing();
+    await syncing;
+    expect(instances(app)).toEqual([]);
   });
 
   it('一个包不在了只卸这个名字的实例，同一个目录装载的别的插件不动', async () => {
@@ -991,6 +1015,28 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     attach();
     release();
     await syncing;
+    expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
+  });
+
+  // 那一遍对的时候包还没登记，无从卸下；导入落定之后，发现驱动登记前问加载器来源撤掉了没有
+  it('别处的热扫描正导入一个包时它的文件夹删了、目录对过一遍：导入落定之后不登记', async () => {
+    let reached = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    vi.stubGlobal('zzPluginGate', () => {
+      reached = true;
+      return gate;
+    });
+    plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${bare('zz-gated')}`);
+    const directory = attach();
+    const scanning = discovery.rescan();
+    await expect.poll(() => reached).toBe(true);
+    rmSync(join(root, 'gated'), { recursive: true });
+    await directory.sync();
+    release();
+    await scanning;
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
   });
 

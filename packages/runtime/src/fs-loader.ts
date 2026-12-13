@@ -24,7 +24,7 @@ async function discoverPluginPackages(rootDir: string, logger: Logger): Promise<
   const discovered: PluginDescriptor[] = [];
   for (const entry of entries) {
     const dir = resolve(rootDir, entry);
-    const desc = pluginPackage(logger, entry, dir, readManifest(dir));
+    const desc = pluginPackage(logger, dir, readManifest(dir));
     if (desc) discovered.push(desc);
   }
   return discovered;

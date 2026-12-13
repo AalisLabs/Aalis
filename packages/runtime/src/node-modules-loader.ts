@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
 import type { Logger, PluginDefinition, PluginDescriptor, PluginLoader } from '@aalis/core';
@@ -14,10 +14,11 @@ import { assertAbsolute } from './data-dir.js';
 // ESM 解析规则（node_modules 上溯定位包目录、入口取 import 条件）找到已装的插件并 dynamic import。
 // 包是不是插件只认 aalis-plugin 关键词（@aalis/api-plugin-source 的 declaresPlugin）。
 
-/** 包目录 `dir` 的包清单（package.json）；没有、读不了或解析不出时为 null */
+/** 包目录 `dir` 的包清单（package.json，与 Node 一样不看开头的 BOM）；没有、读不了或解析不出时为 null */
 export function readManifest(dir: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as Record<string, unknown> | null;
+    const text = readFileSync(join(dir, 'package.json'), 'utf-8').replace(/^\uFEFF/, '');
+    return JSON.parse(text) as Record<string, unknown> | null;
   } catch {
     return null;
   }
@@ -73,18 +74,26 @@ const IMPORT_CONDITIONS: ReadonlySet<string> = (() => {
 })();
 
 /**
+ * exports 目标开头的 `./` 之后不许有的路径段：`.`、`..`、`node_modules`，大小写不敏感，各字符的百分号写法也算，`/` 与 `\`
+ * 都是分隔。与 Node 判无效目标用的是同一个式子（空的路径段 Node 只告警、照常解析，不在其内）
+ */
+const INVALID_SEGMENT =
+  /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;
+
+/**
  * exports 的一个目标按 import 条件取值，照 Node 的规则交回三种结果：目标解析出的地址（命中）、null（到此为止，没有入口）、
  * undefined（这一支没有匹配的条件，接着看下一支）。
  *
- * - 字符串目标是相对包目录 `home`（以 / 结尾的地址）的地址（%20 是空格），须以 `./` 开头、解析出来落在包目录里，否则是无效
- *   目标；null 与字符串、数组、对象之外的值（数字、布尔）同样到此为止
+ * - 字符串目标是相对包目录 `home`（以 / 结尾的地址）的地址（%20 是空格），须以 `./` 开头、其后没有不许有的路径段
+ *   （{@link INVALID_SEGMENT}）、解析出来落在包目录里，否则是无效目标；null 与字符串、数组、对象之外的值（数字、布尔）
+ *   同样到此为止
  * - 条件对象依键序看匹配的条件，第一个结果不是 undefined 的算数
  * - 数组依次回退，null（含无效目标）与 undefined 的项都接着看下一项；都没命中时，各项全是 undefined 的这一支算没有匹配，
  *   否则（含空数组）到此为止
  */
 function exportTarget(target: unknown, home: string): URL | null | undefined {
   if (typeof target === 'string') {
-    if (!target.startsWith('./')) return null;
+    if (!target.startsWith('./') || INVALID_SEGMENT.test(target.slice(2))) return null;
     const url = new URL(target, home);
     return url.href.startsWith(home) ? url : null;
   }
@@ -109,25 +118,31 @@ function exportTarget(target: unknown, home: string): URL | null | undefined {
 const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /**
- * 包入口的绝对路径；import() 对包名解析得出入口时，与它解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标；
- * 没有时按 legacy main 规则依次试 main、main.js、main/index.js，最后 index.js。文件不存在返回 undefined。
+ * 包入口的绝对路径；import() 对包名解析得出入口时，与它解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标，
+ * exports 同一层既有以 `.` 打头的键又有不以 `.` 打头的没有入口（Node 判为无效的包配置）；没有 exports 时与 Node 同一次序，
+ * 依次试 main、main.js、main.json、main.node、main/index.js、main/index.json、main/index.node，再试包根的 index.js、
+ * index.json、index.node（取到 .json、.node 的，导入时与 Node 一样失败）。文件不存在返回 undefined。
  */
 export function packageEntry(dir: string, meta: Record<string, unknown>): string | undefined {
   const { exports, main } = meta;
   if (exports !== undefined && exports !== null) {
-    // 键以 . 开头的是子路径表，取其中的 "."；否则 exports 本身就是 "." 的目标（字符串、数组或条件对象）
-    const subpaths =
-      typeof exports === 'object' && !Array.isArray(exports) && Object.keys(exports).some(k => k.startsWith('.'));
+    // 键以 . 开头的是子路径表，取其中的 "."；键都不以 . 开头时 exports 本身就是 "." 的目标（字符串、数组或条件对象）
+    const keys = typeof exports === 'object' && !Array.isArray(exports) ? Object.keys(exports) : [];
+    const subpaths = keys.filter(key => key.startsWith('.')).length;
+    if (subpaths > 0 && subpaths < keys.length) return undefined;
     const url = exportTarget(
-      subpaths ? (exports as Record<string, unknown>)['.'] : exports,
+      subpaths > 0 ? (exports as Record<string, unknown>)['.'] : exports,
       `${pathToFileURL(dir).href}/`,
     );
     if (!url) return undefined;
     const file = fileURLToPath(url);
     return isFile(file) ? file : undefined;
   }
-  const guesses = typeof main === 'string' && main ? [main, `${main}.js`, join(main, 'index.js')] : [];
-  return [...guesses, 'index.js'].map(file => join(dir, file)).find(isFile);
+  const guesses =
+    typeof main === 'string' && main
+      ? ['', '.js', '.json', '.node', '/index.js', '/index.json', '/index.node'].map(suffix => main + suffix)
+      : [];
+  return [...guesses, 'index.js', 'index.json', 'index.node'].map(file => join(dir, file)).find(isFile);
 }
 
 /**
@@ -140,17 +155,18 @@ export function packageEntry(dir: string, meta: Record<string, unknown>): string
  * - 插件名取包清单的 name；没写或不是字符串的取 `fallbackName`，没给就记 error、不收：包名是插件的身份
  * - 包清单与包目录是从盘上读进来的：查这一个包时出错（如入口所在的目录读不了）记 error、不收，同一次发现里别的包照常
  *
- * @param label 出声时怎么称呼这个包：扫目录的给子目录名，node_modules 加载器给依赖名
+ * 出声时称呼这个包用 `fallbackName`，没给时用包目录名。
+ *
  * @param manifest 从 `dir` 读出的包清单（{@link readManifest}），读不出时为 null
  * @param fallbackName 包清单没写 name 时的插件名：node_modules 加载器给依赖名，扫目录的不给
  */
 export function pluginPackage(
   logger: Logger,
-  label: string,
   dir: string,
   manifest: Record<string, unknown> | null,
   fallbackName?: string,
 ): PluginDescriptor | undefined {
+  const label = fallbackName ?? basename(dir);
   try {
     if (!manifest) return undefined;
     if (!declaresPlugin(manifest)) {
@@ -226,11 +242,27 @@ const GENERATION = 'host-generation';
 const generations = new Map<string, string>();
 
 /**
+ * 地址 `href` 带上代号 `generation`：查询串按 `&` 拆开，去掉名字是 {@link GENERATION} 的项，末尾接上这一代的，别的项
+ * 原文不动（交给 URLSearchParams 整串重写的话，`?flag` 与 `?flag=` 都写成 `?flag=`，两个模块并成一个）。名字与解析钩子
+ * 读代号时一样按 URLSearchParams 的解法认，百分号写法也算
+ */
+function withGeneration(href: string, generation: string): string {
+  const url = new URL(href);
+  const params = url.search ? url.search.slice(1).split('&') : [];
+  url.search = [
+    ...params.filter(param => !new URLSearchParams(param).has(GENERATION)),
+    `${GENERATION}=${generation}`,
+  ].join('&');
+  return url.href;
+}
+
+/**
  * 给包开新的一代，交回带代号的入口地址。模块解析钩子在第一次开代时登记：发起导入的模块带着某一代的代号、解析结果又落在
  * 这一代的包目录里时，给结果带上同一个代号。于是这一代从入口起、包目录里的 ES 模块（含嵌在里面的 node_modules）
- * 全部重新求值，读的是盘上现在的文件；包目录之外的依赖照常解析，全进程仍只有一份。
+ * 全部重新求值，读的是盘上现在的文件；包目录之外的依赖照常解析，全进程仍只有一份。CommonJS 模块按文件名记在 `require`
+ * 的缓存里，地址上的代号管不到：开新的一代时把文件落在包目录里的从缓存里删掉，这一代里同样从盘上重新求值。
  *
- * @param dir 包目录；解析结果是解开符号链接之后的地址，所以取它的真实路径
+ * @param dir 包目录；解析结果与 `require` 缓存里的文件名都是解开符号链接之后的，所以取它的真实路径
  */
 function freshEntry(entry: string, dir: string): string {
   if (generations.size === 0) {
@@ -241,17 +273,18 @@ function freshEntry(entry: string, dir: string): string {
         if (generation === null) return result;
         const root = generations.get(generation);
         if (!root || !result.url.startsWith(root)) return result;
-        const url = new URL(result.url);
-        url.searchParams.set(GENERATION, generation);
-        return { ...result, url: url.href };
+        return { ...result, url: withGeneration(result.url, generation) };
       },
     });
   }
+  const home = realpathSync(dir);
   const generation = String(generations.size + 1);
-  generations.set(generation, `${pathToFileURL(realpathSync(dir)).href}/`);
-  const url = pathToFileURL(entry);
-  url.searchParams.set(GENERATION, generation);
-  return url.href;
+  generations.set(generation, `${pathToFileURL(home).href}/`);
+  const { cache } = createRequire(import.meta.url);
+  for (const file of Object.keys(cache)) {
+    if (file.startsWith(home + sep)) delete cache[file];
+  }
+  return withGeneration(pathToFileURL(entry).href, generation);
 }
 
 /**
@@ -301,7 +334,7 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
       for (const dep of Object.keys(deps)) {
         // 未安装保持安静
         const dir = packageDirFrom(projectDir, dep);
-        const desc = dir && pluginPackage(logger, dep, dir, readManifest(dir), dep);
+        const desc = dir && pluginPackage(logger, dir, readManifest(dir), dep);
         if (desc) discovered.push(desc);
       }
       return discovered;

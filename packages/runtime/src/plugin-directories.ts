@@ -1,4 +1,4 @@
-import { type Dirent, readdirSync, realpathSync, statSync } from 'node:fs';
+import { type Dirent, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isBuiltin, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -97,11 +97,13 @@ function foldersIn(root: string): Folder[] {
  * - `discover()`：先 `primary` 的，再各目录下的（{@link foldersIn}；同一个目录里同名的只交出排在前面的那一份，后面的告警）。
  *   插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下同名的包顶掉。
  * - 每接一次是一个来源：描述符与导入出来的定义记的是这一次，不是目录的路径。撤掉之后同一个目录再接上是新的一次，先前那一次
- *   发现的包不再导入、导入出来的定义算来源已撤掉（`stale`），在途的导入落定时也一样。
+ *   发现的包不再导入、导入出来的定义算来源已撤掉（`stale`），在途的导入落定时也一样。定义的入口文件已不在盘上的（包的文件夹
+ *   删了）同样算来源已撤掉：别处在途的导入落定之前目录对过一遍的，那时它还没登记，无从卸下。
  * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
  *   发起导入的模块在这个目录里时，依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包
- *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从发起导入的模块照常解析。于是包自己文件夹里即使另装了一份
- *   也用不到，进程里仍只有宿主那一份，导入前不必再核对；别的依赖照常取包自己文件夹里的。
+ *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从发起导入的模块照常解析。于是宿主解析得到的包，包自己文件夹
+ *   里即使另装了一份也用不到，进程里仍只有宿主那一份，导入前不必再核对；宿主各处都解析不到的，用的是包自己文件夹里的那一份。
+ *   别的依赖照常取包自己文件夹里的。
  * - 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到外面的，导入失败
  *   （模块的地址是解开符号链接之后的）。接它的一方管得住往这个目录里写，管不住链接指向的地方：装了它，往那里写就绕过了
  *   这道管束，落到外面的模块引与宿主共用的包也不再经上面那条解析。Node 内置模块与解析到宿主那一份的包不在此限。
@@ -115,8 +117,8 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
   const attached = new Map<string, Source>();
   /** 描述符是从哪一次接上的目录发现的 */
   const found = new WeakMap<PluginDescriptor, Source>();
-  /** 定义是从哪一次接上的目录导入的 */
-  const origin = new WeakMap<PluginDefinition, Source>();
+  /** 定义是从哪一次接上的目录导入的，入口文件是哪个（描述符的 source） */
+  const origin = new WeakMap<PluginDefinition, { source: Source; entry: string }>();
   const live = (source: Source): boolean => attached.get(source.dir) === source;
 
   const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
@@ -126,7 +128,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       throw new Error(`插件 "${desc.name}" 的入口不在 ${source.dir} 里（${entry}），不装载`);
     }
     const definition = await importPluginDefinition(desc, undefined, logger, fresh);
-    if (definition) origin.set(definition, source);
+    if (definition) origin.set(definition, { source, entry: desc.source });
     return definition;
   };
   const load = (desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
@@ -150,7 +152,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
             );
             continue;
           }
-          const desc = pluginPackage(logger, basename(dir), dir, manifest);
+          const desc = pluginPackage(logger, dir, manifest);
           if (!desc) continue;
           found.set(desc, source);
           mine.push(desc);
@@ -161,8 +163,10 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     load: (desc, logger) => load(desc, logger, false),
     reload: (desc, logger) => load(desc, logger, true),
     stale(definition) {
-      const source = origin.get(definition);
-      return source === undefined ? (primary.stale?.(definition) ?? false) : !live(source);
+      const from = origin.get(definition);
+      return from === undefined
+        ? (primary.stale?.(definition) ?? false)
+        : !live(from.source) || !existsSync(from.entry);
     },
     attach(given, shared) {
       assertAbsolute('Plugin directory', given);
@@ -195,7 +199,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       const source: Source = {
         dir,
         rootUrl,
-        holds: definition => origin.get(definition) === source,
+        holds: definition => origin.get(definition)?.source === source,
         detach() {
           if (!live(source)) return;
           attached.delete(dir);
@@ -302,11 +306,13 @@ export function directorySync(root: string, actions: DirectorySyncActions): () =
  * plugin-source 的 `addDirectory`：把 `dir` 按规则 `shared` 接到 `loader` 上，交回句柄。
  *
  * - `sync()` 对一遍（{@link directorySync}）：新出现的经 `discovery.rescan` 装载，构建产物变了的经 `discovery.reload` 重新
- *   导入，不在了的把这个名字在册、从这次接上的目录导入的各实例卸下。第一遍当作上一遍什么都没有，目录下现有的包都算新出现。
- *   各遍依次做，一遍没做完时再调的排在它后面；开始停机之后、`remove()` 之后调的不对，当场兑现。
- * - `remove()` 当即摘掉目录，把从它装载的插件各实例卸下，等它们都关完：卸完再看，卸的途中又有从它导入的定义登记上实例的
- *   接着卸，兑现时一个不剩。摘掉之后发现驱动导入不了它的包，已经导入、还没登记的也不再登记（加载器的 `stale`），所以不等
- *   在途的那一遍：那一遍可能正等着一个初始化不返回的插件。开始停机之后调的不等也不卸，当场兑现：那些实例由停机关掉。
+ *   导入，不在了的把这个名字在册、从这次接上的目录导入的各实例卸下（卸的途中又有这样的实例登记上的接着卸）。第一遍当作
+ *   上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没做完时再调的排在它后面；开始停机之后、`remove()` 之后
+ *   调的不对，当场兑现。
+ * - `remove()` 当即摘掉目录，卸下调用之后在册的、定义出自这次接上的目录的各实例，等它们都关完：卸完再看，卸的途中又有
+ *   这样的实例登记上的接着卸，兑现时注册表里没有这样的实例。摘掉之后发现驱动导入不了它的包，已经导入、还没登记的也不再
+ *   登记（加载器的 `stale`），所以不等在途的那一遍：那一遍可能正等着一个初始化不返回的插件。开始停机之后调的不等也不卸，
+ *   当场兑现：那些实例由停机关掉。
  *
  * 一个动作失败只记下：同一遍里别的动作照常等，交回的 Promise 不拒绝
  */
@@ -327,8 +333,16 @@ export function attachPluginDirectory(
       const definition = app.plugins.getPlugin(status.instanceId)?.definition;
       return definition !== undefined && directory.holds(definition);
     });
-  const unload = (entries: PluginStatusEntry[]): Promise<unknown> =>
-    Promise.all(entries.map(({ instanceId }) => app.plugins.unload(instanceId)));
+  /**
+   * 卸到一个不剩：卸下 `entries()` 交回的各实例，卸完再看，卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、
+   * 还没登记）又登记上的接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉
+   */
+  const unloadAll = async (what: string, entries: () => PluginStatusEntry[]): Promise<void> => {
+    do {
+      if (app.stopping) return;
+      await settled(what, Promise.all(entries().map(({ instanceId }) => app.plugins.unload(instanceId))));
+    } while (entries().length > 0);
+  };
   const sync = directorySync(directory.dir, {
     holds(name) {
       const definition = moduleDefinitionOf(app, name);
@@ -342,7 +356,7 @@ export function attachPluginDirectory(
     },
     unload(name) {
       log.info(`${directory.dir} 里已没有插件 "${name}"，卸下`);
-      return settled(`卸下插件 "${name}" `, unload(instances().filter(status => status.name === name)));
+      return unloadAll(`卸下插件 "${name}" `, () => instances().filter(status => status.name === name));
     },
   });
 
@@ -357,12 +371,7 @@ export function attachPluginDirectory(
     async remove() {
       removed = true;
       directory.detach();
-      // 先卸一遍再看：卸的途中、或调用所在的那一段同步代码里（发现驱动过了来源检查、还没登记）又有从这个目录导入的定义
-      // 登记上的，接着卸。每一圈先看停机开始了没有：开始之后的卸载一律被拒，那些实例由停机关掉
-      do {
-        if (app.stopping) return;
-        await settled(`卸下 ${directory.dir} 里的插件`, unload(instances()));
-      } while (instances().length > 0);
+      await unloadAll(`卸下 ${directory.dir} 里的插件`, instances);
     },
   };
 }

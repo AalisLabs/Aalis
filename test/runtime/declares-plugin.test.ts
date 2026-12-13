@@ -22,6 +22,7 @@ describe('declaresPlugin（纯 aalis-plugin 关键词正向门）', () => {
     expect(declaresPlugin({ keywords: ['aalis', 'aalis-util'], aalis: { util: true } })).toBe(false);
     // 即便声明了 service/subsystem，没有关键词也不收录（真插件务必带 aalis-plugin）
     expect(declaresPlugin({ aalis: { service: { provides: ['llm'] } } })).toBe(false);
+    expect(declaresPlugin({ aalis: { subsystem: 'agent' } })).toBe(false);
     expect(declaresPlugin({})).toBe(false);
   });
 
