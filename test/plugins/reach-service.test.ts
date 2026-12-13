@@ -216,7 +216,10 @@ describe('上限：不看这一轮是谁', () => {
   });
 });
 
-/** 在 dir 放一个 git 目录（有 HEAD 与 objects）；worktreeAt 给出时另在它那里放一个链接到这个仓库的 worktree */
+/**
+ * 在 dir 放一个 git 目录（有 HEAD 与 objects）；worktreeAt 给出时另在它那里照 git worktree add 的写法放一个这个仓库的 worktree：
+ * 管理目录 worktrees/a 记着共用目录（commondir）与回指（gitdir，指向 worktree 的 .git 文件）
+ */
 function gitRepo(dir: string, worktreeAt?: string): string {
   const common = join(dir, '.git');
   mkdirSync(join(common, 'objects'), { recursive: true });
@@ -225,6 +228,7 @@ function gitRepo(dir: string, worktreeAt?: string): string {
     mkdirSync(join(common, 'worktrees', 'a'), { recursive: true });
     mkdirSync(worktreeAt, { recursive: true });
     writeFileSync(join(common, 'worktrees', 'a', 'commondir'), '../..\n');
+    writeFileSync(join(common, 'worktrees', 'a', 'gitdir'), `${join(worktreeAt, '.git')}\n`);
     writeFileSync(join(worktreeAt, '.git'), `gitdir: ${join(common, 'worktrees', 'a')}\n`);
   }
   return common;
@@ -510,6 +514,46 @@ describe('主目录、附加目录与档位', () => {
     expect(await verdict(cred, write(join(main, 'src', 'a.ts')))).toContain('可写范围');
   });
 
+  it('.git 文件指到的 git 目录不认这个工作树的不算：直接指到别的仓库的 git 目录、借别的 worktree 的管理目录、自己摆一个带回指的管理目录', async () => {
+    const { sm, svc } = await start();
+    const victim = gitRepo(join(dirs.base, 'victim'), join(dirs.base, 'victim-wt'));
+    const objects = join(victim, 'objects', 'ab');
+    const pointing = async (name: string, gitdir: (proj: string) => string) => {
+      const proj = join(dirs.base, 'code', name);
+      mkdirSync(proj, { recursive: true });
+      writeFileSync(join(proj, '.git'), `gitdir: ${gitdir(proj)}\n`);
+      return (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).allows('write', objects);
+    };
+    expect(await pointing('direct', () => victim), '直接指到别的仓库的 git 目录').toBe(false);
+    expect(await pointing('borrowed', () => join(victim, 'worktrees', 'a')), '回指是别的 worktree').toBe(false);
+    const forged = await pointing('forged', proj => {
+      const admin = join(proj, 'admin');
+      mkdirSync(admin);
+      writeFileSync(join(admin, 'commondir'), `${victim}\n`);
+      writeFileSync(join(admin, 'gitdir'), `${join(proj, '.git')}\n`);
+      return admin;
+    });
+    expect(forged, '管理目录不在共用目录的 worktrees 下').toBe(false);
+  });
+
+  it('worktree 的 .git 文件与回指照 git 的相对写法给出时照常认', async () => {
+    const { sm, svc } = await start();
+    const common = gitRepo(join(dirs.base, 'code', 'main'), join(dirs.base, 'code', 'wt'));
+    writeFileSync(join(dirs.base, 'code', 'wt', '.git'), 'gitdir: ../main/.git/worktrees/a\n');
+    writeFileSync(join(common, 'worktrees', 'a', 'gitdir'), '../../../../wt/.git\n');
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, join(dirs.base, 'code', 'wt'))));
+    expect(await cred.allows('write', join(common, 'objects', 'ab'))).toBe(true);
+  });
+
+  it('上级里的 .git 是没有 HEAD 与 objects 的目录：不算，也不再往上找外层仓库', async () => {
+    const { sm, svc } = await start();
+    const outer = gitRepo(join(dirs.base, 'code'));
+    const plain = dir(join(dirs.base, 'code', 'q', '.git'));
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, dir(join(dirs.base, 'code', 'q', 'p')))));
+    expect(await cred.allows('write', join(plain, 'x')), '不像 git 目录的 .git').toBe(false);
+    expect(await cred.allows('write', join(outer, 'objects', 'ab')), '外层仓库').toBe(false);
+  });
+
   it('.git 指向的地方不像 git 目录时不算仓库的 git 目录', async () => {
     const { sm, svc } = await start();
     const fake = join(dirs.user, '.aws');
@@ -522,7 +566,7 @@ describe('主目录、附加目录与档位', () => {
     ).toBe(false);
   });
 
-  it('.git 是符号链接时按它指向的 git 目录算，不往上找外层仓库；.git 文件读不到时按不在仓库里', async () => {
+  it('.git 是符号链接时不算，也不往上找外层仓库；.git 文件读不到时按不在仓库里', async () => {
     const { sm, svc } = await start();
     const outer = join(dirs.base, 'code');
     const real = join(dirs.base, 'gitdirs', 'proj');
@@ -533,8 +577,9 @@ describe('主目录、附加目录与档位', () => {
     writeFileSync(join(real, 'HEAD'), 'ref: refs/heads/main\n');
     symlinkSync(real, join(proj, '.git'));
     const cred = await svc.forCall(ownerTurn(await projectSession(sm, proj)));
-    expect(await cred.allows('write', join(real, 'objects', 'ab')), '链接指向的 git 目录').toBe(true);
+    expect(await cred.allows('write', join(real, 'objects', 'ab')), '链接指向的 git 目录').toBe(false);
     expect(await cred.allows('write', join(outer, '.git', 'objects', 'ab')), '外层仓库').toBe(false);
+    expect(cred.sandboxPolicy().write, '沙箱的可写根').not.toContain(join(proj, '.git'));
 
     const locked = join(dirs.base, 'locked');
     mkdirSync(locked, { recursive: true });

@@ -1,5 +1,5 @@
-// biome-ignore lint/style/noRestrictedImports: 本会话临时区按 0700 建、随会话删
-import { mkdir, rm } from 'node:fs/promises';
+// biome-ignore lint/style/noRestrictedImports: 本会话临时区随会话删
+import { rm } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -43,7 +43,7 @@ import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { type GuardContext, guardField, guardRules, type ReachPaths } from './guards.js';
-import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
+import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
@@ -315,7 +315,8 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 围栏的根里由存储给的三处（窗口的文件夹、默认工作区、本会话临时区）按的目录，激活时取一次真实路径：凭据把要判的路径规整
    * 成真实路径，根也得是同一种写法（owner 把这些目录链接到别处时也对得上）。之后链接改指向不跟踪：根是宿主定的，运行中被换成
-   * 指到别处的链接时不跟过去，经它够到的按范围外判。附加目录与登记的工作区记下的就是真实路径
+   * 指到别处的链接时不跟过去，经它够到的按范围外判。本会话临时区的建、删与清扫都按这一份。附加目录与登记的工作区记下的就是真实
+   * 路径
    */
   const [placesDir, workspaceDir, tmpDir] = await Promise.all(
     [paths.places, paths.workspace, paths.tmp].map(dir => realOf(dir, lists.platform)),
@@ -444,13 +445,14 @@ async function run(caps: Caps): Promise<void> {
         session !== undefined && detached(session)
           ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
           : issueCredential(await reachOf(call.sessionId, call.platform ?? 'unknown'), deps);
-      // 有本地效果的凭据带主目录
-      if (credential.home !== undefined) {
+      // 有本地效果的凭据带主目录与本会话临时区，建的就是凭据里的这两处（激活时定下的真实路径，不跟随换进来的链接）
+      const { home, sessionTmp } = credential;
+      if (home !== undefined && sessionTmp !== undefined) {
         // 同一个 id 的会话删了又建：前一份还在删，先等它删完，免得删掉新建的
         await deleting.get(call.sessionId);
-        await mkdir(sessionTmpOf(paths.tmp, call.sessionId), { recursive: true, mode: 0o700 });
+        await ensureDir(sessionTmp, 0o700);
         // 聊天窗口的文件夹第一次要用时才建（默认工作区的目录是存储建的，项目的是登记时就在的）；一段超过文件名的上限时建不出，在这里抛错
-        if (sm.placeOf(call.sessionId).kind === 'window') await mkdir(credential.home, { recursive: true });
+        if (sm.placeOf(call.sessionId).kind === 'window') await ensureDir(home);
       }
       return credential;
     },
@@ -741,7 +743,7 @@ async function run(caps: Caps): Promise<void> {
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。它是根会话时连同环境快照
   events.use.on('session:deleted', sessionId => {
     snapshots.delete(sessionId);
-    const dir = sessionTmpOf(paths.tmp, sessionId);
+    const dir = sessionTmpOf(tmpDir, sessionId);
     const done = rm(dir, { recursive: true, force: true })
       .catch(err => logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${dir}:`, err))
       .finally(() => {
@@ -754,7 +756,7 @@ async function run(caps: Caps): Promise<void> {
   let sweeping = Promise.resolve();
   const sweep = () => {
     sweeping = sweeping
-      .then(() => sweepSessionTmp(paths.tmp, lookup, Date.now(), logger.use, lifecycle.use.signal))
+      .then(() => sweepSessionTmp(tmpDir, lookup, Date.now(), logger.use, lifecycle.use.signal))
       .then(removed => {
         if (removed.length > 0) logger.use.debug(`清掉 ${removed.length} 个会话的临时区`);
       })

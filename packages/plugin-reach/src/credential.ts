@@ -6,7 +6,7 @@
 // 此刻的档位有命令的上限时，执行命令之前量上限里的目录。沙箱里的命令联网时环境里的代理变量指向沙箱策略放行的那个公网代理。
 // ============================================================
 
-// biome-ignore lint/style/noRestrictedImports: 量上限里的目录要按 lstat 不跟随链接地合计大小，存储服务没有这个能力
+// biome-ignore lint/style/noRestrictedImports: 量上限里的目录要不跟随链接地合计大小，存储服务没有这个能力
 import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
@@ -23,6 +23,7 @@ import {
   sandboxPolicyOf,
 } from '@aalis/api-reach';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
+import { noFollow } from './host-dirs.js';
 import { basicEnv, sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
@@ -147,41 +148,38 @@ export function issueCredential(
   return Object.freeze(Object.defineProperty(credential, REACH_CREDENTIAL, { value: true })) as ReachCredential;
 }
 
-/** 量上限里的目录：合计超过上限、或量不出来时回原因 */
+/** 同时在量的项至多这么多：量的经 libuv 的线程池，守护进程里别的文件读写也要用它 */
+const MEASURE_WIDTH = 8;
+
+/**
+ * 量上限里的目录：合计超过上限、或量不出来时回原因。量的是 folders 下普通文件的大小合计，不跟符号链接：folders 是激活时定下的
+ * 真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是同一件事），量不到围栏外。合计
+ * 超过上限就停下不再往下量。不存在的、量的期间被删掉的不计；别的读不了（没有权限、量的期间被换成链接等）回量不出：读不了的目录
+ * 不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，一批都落定才看下一批：回原因时没有还在走的量
+ */
 async function overLimit({ bytes, folders }: CommandLimits): Promise<string | undefined> {
   let used = 0;
-  try {
-    for (const folder of folders) used += await bytesUnder(folder);
-  } catch (err) {
-    const { path, code } = err as NodeJS.ErrnoException;
-    return `量不出 ${path} 的大小（${code}），请 owner 处理之后再执行`;
+  const pending = [...folders];
+  while (pending.length > 0 && used <= bytes) {
+    const batch = pending.splice(-MEASURE_WIDTH);
+    const settled = await Promise.allSettled(
+      batch.map(async path => {
+        const entry = await lstat(noFollow(path));
+        if (entry.isFile()) used += entry.size;
+        else if (entry.isDirectory()) for (const name of await readdir(noFollow(path))) pending.push(join(path, name));
+      }),
+    );
+    const failed = settled.findIndex(
+      result => result.status === 'rejected' && (result.reason as NodeJS.ErrnoException).code !== 'ENOENT',
+    );
+    if (failed >= 0) {
+      const { code } = (settled[failed] as PromiseRejectedResult).reason as NodeJS.ErrnoException;
+      return `量不出 ${batch[failed]} 的大小（${code}），请 owner 处理之后再执行`;
+    }
   }
   if (used <= bytes) return undefined;
   const size = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-  return `上限量的文件夹（${folders.join('、')}）合计已用 ${size(used)}，超过上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
-}
-
-/**
- * 目录下普通文件的大小合计，不跟符号链接。目录本身不在、量的期间被删掉的条目不计；别的读不了（没有权限等）抛出：读不了的目录
- * 量不出，不能当成空的放过
- */
-async function bytesUnder(dir: string): Promise<number> {
-  const gone = (err: unknown) => {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    return 0;
-  };
-  const entries = await readdir(dir, { withFileTypes: true }).catch((err: unknown) => {
-    gone(err);
-    return [];
-  });
-  const sizes = await Promise.all(
-    entries.map(entry => {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return bytesUnder(path);
-      return entry.isFile() ? lstat(path).then(stat => stat.size, gone) : 0;
-    }),
-  );
-  return sizes.reduce((sum, size) => sum + size, 0);
+  return `上限量的文件夹（${folders.join('、')}）合计超过上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
 }
 
 /** 回给模型的话：要做什么、为什么不行 */

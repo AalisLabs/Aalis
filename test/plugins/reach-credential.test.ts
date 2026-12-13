@@ -441,7 +441,8 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
   const asRoot = process.getuid?.() === 0;
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'zz-reach-limits-'));
+    // 上限里的文件夹是真实路径（宿主给的窗口文件夹与本会话临时区）：系统临时目录经 /var 这个链接给出，取真实路径
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'zz-reach-limits-')));
   });
   afterEach(() => {
     chmodSync(dir, 0o700);
@@ -464,12 +465,12 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
     expect(credential.limits).toBeUndefined();
   });
 
-  it('合计超过上限：执行命令拒，回量了哪些、已用与上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
+  it('合计超过上限：执行命令拒，回量了哪些、上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
     fill();
     const gone = join(dir, 'gone');
     expect(await limited('isolated', 2048, [dir, gone]).require([EXEC])).toEqual({
       allowed: false,
-      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计已用 2.9 KB，超过上限 2.0 KB；先删掉里面用不着的文件再执行`,
+      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计超过上限 2.0 KB；先删掉里面用不着的文件再执行`,
     });
     expect(await limited('isolated', 2048).require([READ])).toEqual({ allowed: true });
     expect(await limited('isolated', 3000).require([EXEC])).toEqual({ allowed: true });
@@ -478,7 +479,7 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
 
   it('几个目录合计：各自没超上限、加起来超了也拒', async () => {
     fill();
-    const other = mkdtempSync(join(tmpdir(), 'zz-reach-limits-other-'));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'zz-reach-limits-other-')));
     try {
       writeFileSync(join(other, 'c'), Buffer.alloc(1000));
       expect(await limited('isolated', 3500, [dir, other]).require([EXEC])).toMatchObject({ allowed: false });

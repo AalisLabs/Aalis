@@ -691,14 +691,16 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
   ['plugin-session-manager', 'webuiServer', '会话页与它的页面动作，由会话协议取代'],
-  // git 自己的 worktree（git 目录里的 worktrees 管理目录）是正当用法：会话记下的 worktree 只在会话管理与触及插件里查，
-  // 触及契约里 git 目录要批的那几项有 git 的那个目录，只查字段的写法
-  ...['api-session-manager', 'plugin-session-manager', 'plugin-reach'].map((pkg): [string, string, string] => [
+  // git 自己的 worktree（git 目录里的 worktrees 管理目录）是正当用法：会话记下的 worktree 只在会话管理里整个词查；触及契约里
+  // git 目录要批的那几项、触及插件核对 worktree 都有 git 的那个目录，只查字段的写法
+  ...['api-session-manager', 'plugin-session-manager'].map((pkg): [string, string, string] => [
     pkg,
     'worktrees',
     '会话记下的 worktree（会话记录的 worktrees、触及输入的 worktrees）：附加目录做的是同一件事',
   ]),
   ['api-reach', 'worktrees:', '触及输入的 worktrees：附加目录做的是同一件事'],
+  ['plugin-reach', 'worktrees:', '触及输入的 worktrees：附加目录做的是同一件事'],
+  ['plugin-reach', '.worktrees', '会话记录的 worktrees：附加目录做的是同一件事'],
   ['api-reach', 'landing', '受保护清单的落点与要问的原因 landing：改为只有写要批的路径 guardWrite 与原因 guard-write'],
   ['api-reach', 'ReachPaths', '数据目录布局的类型：挪进触及插件，契约不按部署算清单'],
   ['api-reach', '@aalis/api-host-paths', '触及契约对宿主路径的依赖：清单由触及插件按部署算'],
