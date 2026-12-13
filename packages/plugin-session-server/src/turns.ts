@@ -16,7 +16,7 @@ import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
 import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-media';
 import type { CompressionService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
-import { type SessionInfo, sessionKind } from '@aalis/api-session-manager';
+import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -195,7 +195,7 @@ export function createTurnControl(deps: TurnControlDeps) {
 
   function requireRangeIdle(sessionId: string, peer: SessionPeer) {
     const { platform, userId } = peer.identity;
-    if (!deps.isOwner(platform, userId) || sessionKind(requireSession(sessionId)) !== 'owner')
+    if (!deps.isOwner(platform, userId) || requireSession(sessionId).kind !== 'owner')
       throw failure('forbidden', t('rangeOwnerOnly'));
     if (
       deps.isRunning(sessionId) ||

@@ -61,7 +61,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { fixedRef, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
-import { client } from '../fixtures/session-client.js';
+import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -4566,6 +4566,31 @@ describe('回合控制', () => {
       expect((await c.fail(method, params)).data?.code, method).toBe('forbidden');
     }
     expect((await c.call('turn/rewind/undo', { sessionId: ROOM, turnId: 't-1' })).ok).toBe(true);
+  });
+
+  it('范围回滚只限 owner 在自己的会话里：不是 owner 的人、子会话里的预览、执行与撤销都回 forbidden，不转给检查点', async () => {
+    const { server, sm, rangeCalls } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const child = await sm.createSession({ name: '子', parentId: s.id });
+    const owner = client(server());
+    const guest = client(server(), { identity: { platform: 'webui', userId: 'zz-guest' }, surface: DETACHED_SURFACE });
+    await owner.init();
+    await guest.init();
+    for (const [c, sessionId] of [
+      [guest, s.id],
+      [owner, child.id],
+    ] as const) {
+      for (const [method, params] of [
+        ['turn/rewind/preview', { sessionId, turnId: 't-1', scope: 'chat' }],
+        ['turn/rewind', { sessionId, turnId: 't-1', scope: 'chat', expectedRevision: 'r1' }],
+        ['turn/rewind/undo', { sessionId, turnId: 't-1', rangeId: 'range-1' }],
+      ] as const) {
+        const refused = await c.fail(method, params);
+        expect(refused.data?.code, method).toBe('forbidden');
+        expect(refused.message, method).toBe('范围回滚只限 owner 自己的会话');
+      }
+    }
+    expect(rangeCalls).toEqual([]);
   });
 
   it('范围预览等待期间阻止发送、压缩、单轮回滚与撤销和第二次范围操作', async () => {
