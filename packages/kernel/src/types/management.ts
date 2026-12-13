@@ -10,10 +10,9 @@ export interface PluginStatusEntry {
   instanceId: string;
   state: PluginState;
   /**
-   * 完整 uses 声明的快照，依赖信息只在这里：所有服务统一参与依赖解析，key 保留 apply 参数名；required 计入激活条件，
-   * optional（包了 optional() 的）不参与
+   * uses 声明里各项的服务名与是否 required，依赖信息只在这里：required 计入激活条件，optional（包了 optional() 的）不参与
    */
-  uses: Array<{ key: string; service: string; kind: 'required' | 'optional' }>;
+  uses: Array<{ service: string; kind: 'required' | 'optional' }>;
   /**
    * 只在 deactivating 时有：它还在等的别的激活的 id（插件的实例 id，宿主的根是 root）。required 它、被定下要关还没关完的
    * （它等这些关完才开始关），与挂在它服务上、跟随还没摘完的。空数组就是在等它自己这一边：初始化返回、它登记在别处的条目

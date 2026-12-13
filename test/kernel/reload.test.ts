@@ -106,7 +106,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     await unloading;
     expect(seen).toEqual(['旧定义起', '旧定义清理 A 还在=true', '新定义起']);
     expect([stateOf(app, 'p'), app.plugins.getPlugin('p')?.definition]).toEqual(['active', next]);
-    expect(statusOf(app, 'p')?.uses).toEqual([{ key: 'b', service: B.name, kind: 'required' }]);
+    expect(statusOf(app, 'p')?.uses).toEqual([{ service: B.name, kind: 'required' }]);
 
     // A 的提供者已经不在：新定义不 required 它，p 站得住。B 的提供者被卸载，p 才回到等待
     await app.plugins.unload('pb');

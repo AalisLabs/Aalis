@@ -136,10 +136,8 @@ describe('定义登记时取定', () => {
     };
     await app.plugins.register({ name: 'getter-uses', uses, apply() {} } as PluginDefinition);
     expect(reads).toBe(1);
-    expect(app.plugins.getStatus()[0]).toMatchObject({
-      state: 'pending',
-      uses: [{ key: 'dep', service: 't:snapshot-a', kind: 'required' }],
-    });
+    expect(app.plugins.getStatus()[0]).toMatchObject({ state: 'pending' });
+    expect(app.plugins.getStatus()[0].uses).toEqual([{ service: 't:snapshot-a', kind: 'required' }]);
   });
 
   it('登记选项 disabled 只认 true：1 这类真值不算，照常激活', async () => {

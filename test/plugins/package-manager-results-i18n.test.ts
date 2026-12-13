@@ -211,7 +211,7 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       ],
     ],
   ])('%s：列表拼进整句（两个降级目标、其中一个读不到本地版本；两个服务依赖者）', async (language, messages) => {
-    const required = { key: 'svc', service: 'zz-svc', kind: 'required' } as const;
+    const required = { service: 'zz-svc', kind: 'required' } as const;
     const service = real(
       () => ({}),
       {

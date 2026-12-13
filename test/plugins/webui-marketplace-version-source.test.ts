@@ -606,8 +606,8 @@ describe('市场的版本来源与安装源一致', () => {
         instanceId: 'zz-plugin-a',
         state: 'disabled',
         uses: [
-          { key: 'db', service: 'zz-db', kind: 'required' },
-          { key: 'eye', service: 'zz-eye', kind: 'optional' },
+          { service: 'zz-db', kind: 'required' },
+          { service: 'zz-eye', kind: 'optional' },
         ],
       },
     ];
@@ -627,8 +627,8 @@ describe('市场的版本来源与安装源一致', () => {
         instanceId: 'zz-plugin-a',
         state: 'active',
         uses: [
-          { key: 'model', service: 'zz-model', kind: 'required' },
-          { key: 'store', service: 'zz-store', kind: 'required' },
+          { service: 'zz-model', kind: 'required' },
+          { service: 'zz-store', kind: 'required' },
         ],
       },
       { name: 'zz-models', instanceId: 'zz-models', state: 'active', uses: [] },

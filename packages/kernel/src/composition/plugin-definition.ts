@@ -26,8 +26,8 @@ export interface PluginDefinition<U = {}> extends PluginMeta {
   apply(caps: BoundOf<U>): void | Promise<void>;
 }
 
-/** 一项依赖：apply 里的键、服务名、是否 required */
-type Dep = { readonly key: string; readonly service: string; readonly kind: 'required' | 'optional' };
+/** 一项依赖：服务名、是否 required */
+type Dep = { readonly service: string; readonly kind: 'required' | 'optional' };
 
 /**
  * 取定的定义：内核用到的字段在校验时读一次（登记时，或 `reload` 换定义时），之后各处都读这一份，不回到定义对象上现读。
@@ -38,7 +38,7 @@ export interface DefinitionSpec {
   readonly apply: PluginDefinition['apply'];
   /** uses 的拷贝：表是新的，各项就是定义里的那个对象（描述符与 optional 包装造出即冻结） */
   readonly uses: Uses;
-  /** 依赖的键、服务名与是否 required（管理面的状态读它） */
+  /** 各项依赖的服务名与是否 required（管理面的状态读它） */
   readonly deps: readonly Dep[];
   /** 计入激活条件的服务名 */
   readonly required: readonly string[];
@@ -71,8 +71,8 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
     }
     copy[key] = use as Uses[string];
   }
-  const deps = dependencies(copy).map(({ key, descriptor, required }): Dep => {
-    return { key, service: descriptor.name, kind: required ? 'required' : 'optional' };
+  const deps = dependencies(copy).map(({ descriptor, required }): Dep => {
+    return { service: descriptor.name, kind: required ? 'required' : 'optional' };
   });
   if (typeof apply !== 'function') {
     throw new Error(`插件 "${name}" 的 apply 必须是函数`);

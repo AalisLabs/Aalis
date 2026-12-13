@@ -11,6 +11,7 @@
 ## 未发布
 
 - @aalis/kernel（破坏性）、@aalis/core、@aalis/api-webui：插件定义的类型里内核只声明它读的 `name`、`uses`、`apply`。`displayName` 改由 @aalis/core 声明，类型是字符串或文字对象，原先是 `unknown`；`subsystem` 改由 @aalis/api-webui 声明，写它的包要引入 @aalis/api-webui 才通得过类型检查（只为类型时写 `import type {} from '@aalis/api-webui'`、把它列进 `devDependencies`）。运行时没有变化。
+- @aalis/kernel（破坏性）：`plugins.getStatus()` 各条的 `uses` 不再带 `key`（`apply` 的参数名），只有 `service` 与 `kind`。
 - @aalis/plugin-commands：指令的意图确认等 30 秒，原先 60 秒；问的那句写的秒数随之是 30。
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-webui-client：审批卡等 30 秒，原先 60 秒。推出之后不再看在场，去掉 30 秒的重连宽限：覆盖它的客户端都离开也等满 30 秒、按超时结算，原先过了宽限按没人在场结算；排着的轮到时没人在场的按没人在场结算，原先在宽限里照常推出。卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发判定与流控），这个会话里推出的与排着的当场按拒绝结算，新的结算来源 `next-message`，回给模型的话写明先看那条消息说了什么；那条消息照常交给这一轮，原先卡照旧等。WebUI 与终端的输入框里发「同意」「这一轮都同意」时，这个会话里有卡在等就是对它的应答、不发出，原先当成普通消息发出。api-approval 加 `answerWordOf`，让人打字应答的审批面共用。WebUI 工具行的结算句加一种原因「卡在等时来了别的消息」。
 - @aalis/plugin-chat-approval（破坏性）：回「同意」不必引用审批消息：私聊里直接回，群里 @ 她回，批的是这个窗口里在等的那张；引用审批消息的照旧批那一张，对她的 @ 在正文哪里都不算正文。去掉回「拒绝」这种应答，提请求的人也不再能回「拒绝」撤卡：卡在等时叫到她的别的话按拒绝结算（见上一条）。卡上的回法改成「30 秒后本审批卡过期。」加怎么回（群里写引用本卡或 @ 我回复「同意」、其他叫到我的内容都视为拒绝，私聊写回复「同意」、发其他内容视为拒绝），有「这一轮都批」的另起一行写它的回法；过期那一行改成「<工具> 的审批卡已过期，这次没有执行。」。平台不给消息 id 时不再补一句这里无法应答。

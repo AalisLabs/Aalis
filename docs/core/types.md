@@ -69,7 +69,7 @@ type KernelFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config`（只在宿主的 `app.plugins` 交出的条目上有）是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。定义上的各项经 `getPlugin(instanceId)` 从 `entry.definition` 读取；配置见 [插件管理](plugin.md)。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config`（只在宿主的 `app.plugins` 交出的条目上有）是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是声明里各项的服务名与是否 required，每项为 `{ service, kind: 'required' | 'optional' }`，零声明为 `[]`。Core 基础服务也计入。定义上的各项经 `getPlugin(instanceId)` 从 `entry.definition` 读取；配置见 [插件管理](plugin.md)。
 
 ---
 
