@@ -1018,6 +1018,29 @@ describe('出错', () => {
     expect(logs.slice(logged).filter(entry => entry.level === 'warn')).toEqual([]);
   });
 
+  it('调用方拿到最后一段正文时中止、再接着取：流已经读完也按调用方的原因抛出，不交回 done', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(textReply(['你', '好']));
+    const controller = new AbortController();
+    const reason = new Error('不要了');
+    const stream = first(handles()).chatStream;
+    if (!stream) throw new Error('没有 chatStream');
+
+    const chunks: ChatStreamChunk[] = [];
+    const { error } = await outcome(
+      (async () => {
+        for await (const chunk of stream({ ...ASK, signal: controller.signal })) {
+          chunks.push(chunk);
+          if (chunk.contentDelta === '好') controller.abort(reason);
+        }
+      })(),
+    );
+
+    expect(error).toBe(reason);
+    expect(textOf(chunks)).toBe('你好');
+    expect(doneOf(chunks)).toBeUndefined();
+  });
+
   it('插件停用时在飞的请求随之停下（调用方带着自己的中止信号也一样）；停用后旧句柄发的请求不发出', async () => {
     const { app, handles, state, sent } = await start({ credentials: signedIn() });
     state.reply = held;
