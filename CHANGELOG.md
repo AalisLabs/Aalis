@@ -475,7 +475,7 @@
 - @aalis/plugin-sandbox-os：沙箱里找不到主机名解析的系统服务 `com.apple.dnssd.service`，联网开关都一样：主机名交给代理解析，命令自己不解析。
 - @aalis/plugin-reach：聊天窗口里的命令取 owner 的登录环境时，login shell 在用户主目录下跑，原先在窗口的文件夹里跑；工作区照旧在场所的主目录下。
 - @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。
-- @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数。
+- @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数（声明了 `touches` 的工具不看它也补）。
 - @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
 - @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。
 - @aalis/api-webui（破坏性）：安装请求指定版本时必须同时给出渠道。卸载请求只声明包名和可选的 `removeConfig`。依赖预检支持按版本查询。整批更新回执的 `restarting` 表明是否重启。
@@ -1922,7 +1922,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 人亲手发起的一轮里，工具门槛不够或要确认时出一张审批卡：要确认的请 owner 批，只是门槛不够的请够门槛的人批。调用里要写原因，卡上写明谁要的、要什么人批与原因。
 
 - @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed` 之后与 host-config 的 `watch` 通知之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
-- @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
+- @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）与声明了 `touches` 的工具（这次碰的有在范围外的就要人批）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
 - @aalis/api-authority（破坏性）：`ExecutionGuardContext` 加 `reason`。`OriginKind` 从 @aalis/api-approval 挪到本包，本包不再依赖 @aalis/api-approval。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；`origin` 只剩 `actor`，去掉 `kind`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮的那个人（`origin.actor`）应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
 - @aalis/plugin-session-server（破坏性）：审批服务不再判这一轮能不能产生审批，由发起方判；去掉频率上限。等待由 300 秒改为 60 秒。限定了窗口的接入覆盖根会话是这个窗口的审批，不论要什么人批。

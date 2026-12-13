@@ -71,7 +71,7 @@ function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: 
 const APPROVAL_USAGE = `${APPROVAL_PARAM} 的写法："${APPROVAL_PARAM}": {"reason": "<为什么要这样做>"}`;
 /** 起命令的工具的申请参数的写法 */
 const SANDBOXED_USAGE = `${APPROVAL_USAGE}；命令要出沙箱时另写 "request": {"host": true} 或 {"read": ["<路径>"], "write": ["<路径>"], "network": true}（写要的几项）`;
-/** 给按声明可能要人批的工具（{@link needsAuthority}）补上的申请参数 */
+/** 给按声明可能要人批的工具（{@link needsAuthority}）与声明了 touches 的工具（碰的有在范围外的就要人批）补上的申请参数 */
 const APPROVAL_SCHEMA = {
   type: 'object',
   description: '这次调用要人批准时写：reason 写为什么要这样做，会写在审批卡上。不用批准的调用不写',
@@ -352,16 +352,16 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 发给模型的声明与让出时限：按声明可能要人批的补上申请参数；声明了 background、参数表里没有
+   * 发给模型的声明与让出时限：按声明可能要人批的与声明了 touches 的补上申请参数；声明了 background、参数表里没有
    * 同名项的补上两项参数，有同名项的当作没声明
    */
   private declare(
-    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background' | 'sandboxed'>,
+    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background' | 'sandboxed' | 'touches'>,
   ): Pick<Entry, 'definition' | 'yieldSeconds'> {
     const fn = tool.definition.function;
     const added: Record<string, unknown> = tool.sandboxed
       ? { [APPROVAL_PARAM]: SANDBOXED_APPROVAL_SCHEMA }
-      : needsAuthority(policyOf(tool))
+      : needsAuthority(policyOf(tool)) || tool.touches !== undefined
         ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA }
         : {};
     let yieldSeconds: number | undefined;

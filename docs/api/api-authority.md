@@ -38,7 +38,7 @@ interface OperationPolicy {
 const UNDECLARED_POLICY: OperationPolicy;           // { level: 'owner', confirm: true }：没写权限声明的操作按它
 function thresholdRank(threshold: Threshold): number; // 门槛比高低用的数：只有 owner 为正无穷
 // 按声明，默认等级的人不经权限插件用不了的操作：门槛高于默认等级，或要确认。没有守卫时工具执行器与指令表都按它拒，工具执行器
-// 另按它给参数表补申请参数 `_approval`
+// 另按它给参数表补申请参数 `_approval`（声明了 touches 的工具不看它也补）
 function needsAuthority(policy: OperationPolicy): boolean;
 function hashedName(name: string, source: string): string; // 只指一条登记的写法，见下文「两种写法」
 

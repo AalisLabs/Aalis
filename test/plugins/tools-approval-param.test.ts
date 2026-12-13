@@ -9,8 +9,9 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 执行器的申请参数 `_approval`：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）发给模型的参数表里补上它；调用里的这一项
-// 一律先取走，原因交给守卫、不交给处理函数；格式不对回正确写法；工具自己的参数表里有它的登记不生效，告警并在「需要处理」里列出。
+// 执行器的申请参数 `_approval`：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）与声明了 touches 的工具（碰的有在范围外的
+// 就要人批）发给模型的参数表里补上它；调用里的这一项一律先取走，原因交给守卫、不交给处理函数；格式不对回正确写法；工具自己的参数表里
+// 有它的登记不生效，告警并在「需要处理」里列出。
 // 起命令的工具（声明了 sandboxed）的 `_approval` 另有 request（出沙箱的申请）：核对写法后经调用上下文的 escape 交给处理函数，
 // 原样交给守卫（没写原因时示例照它填）。
 // ════════════════════════════════════════════════════════════
@@ -108,6 +109,13 @@ describe('发给模型的参数表', () => {
     expect(s.params('t_undeclared')).toHaveProperty('_approval');
     const taskTools = ['background_list', 'background_output', 'background_wait', 'background_stop'];
     expect(taskTools.filter(name => '_approval' in (s.params(name) ?? {}))).toEqual(['background_stop']);
+  });
+
+  it('声明了 touches 的工具人人可用、不确认也补上 `_approval`：这次碰的有在范围外的就要人批', () => {
+    const s = setup();
+    s.register('t_touches', { touches: ['session:read'] }, { x: { type: 'string' } });
+    expect(Object.keys(s.params('t_touches') ?? {})).toEqual(['x', '_approval']);
+    expect(s.params('t_touches')?._approval).toMatchObject({ required: ['reason'], additionalProperties: false });
   });
 });
 
