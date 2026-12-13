@@ -28,8 +28,12 @@ export interface MessageArchiveService {
   archiveNotice?(options: ArchiveNoticeOptions): Promise<Message | null>;
   /** 在指定会话最近 scanLimit 条历史中查找 metadata.messageId 命中的归档消息，缺省 scanLimit=100 */
   findByMessageId?(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null>;
-  /** 补记会话里漏掉的入站消息：按各条的发送时间 at 插进历史、带 Backfilled，只进历史，写进了时发一次 history:changed */
-  backfillIncoming?(sessionId: string, entries: ReadonlyArray<{ message: IncomingMessage; at: number }>): Promise<void>;
+  /** 补记会话里漏掉的入站消息：按各条的发送时间 at 插进历史、带 Backfilled，写进了时发一次 history:changed；notice 记在最早一条之前；带附件的在后台逐条识别 */
+  backfillIncoming?(
+    sessionId: string,
+    entries: ReadonlyArray<{ message: IncomingMessage; at: number }>,
+    notice?: Omit<ArchiveNoticeOptions, 'sessionId' | 'timestamp'>,
+  ): Promise<void>;
 }
 ```
 
@@ -48,7 +52,7 @@ export interface MessageArchiveService {
 - **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`、`ApprovalId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
 - **`archiveNotice?`**（可选）：把平台 notice/事件（禁言、撤回、入群等）作为 `role:'notice'` 系统条目入档，`kind` 取 `noticeType`。返回 `null` 表示内容为空被跳过。
 - **`findByMessageId?`**（可选）：按平台侧 `messageId` 在完整历史（含压缩归档掉的）最近 `scanLimit`（夹取 1..2000，缺省 100）条里从新往旧反查归档原文，命中我方已烘焙的富文本（含图片描述）。未命中返回 `null`。引用反查用缺省窗口，撤回通知找被撤回的那条时传 2000。
-- **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。只进历史：不识别附件，不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。时间戳照用 `at`，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒、直到不撞，同一毫秒的几条按交来的先后排；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
+- **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。给了 `notice`（如补到了上限、更早的没有补上）时在补进的最早一条之前记这条通知，记法同 `archiveNotice`，不带 `Backfilled`；`entries` 为空时什么都不记。带附件的写进之后在后台交给媒体服务识别（api-media 的 `processMessage`；交给它的消息带着写下的时间戳 `recordedAt`，识别读的前文截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 `replaceMessageAt`），改到了发 `memory:messages-rewritten`，那一条已不在的不补；补记的各条不论在哪个会话，一条识别落定了才开始下一条（补回来的可能有几百条，每张图一次识图模型调用，不一下子都开始），兑现不等识别。时间戳照用 `at`，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒、直到不撞，同一毫秒的几条按交来的先后排（通知在各条之前）；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
 
 重要类型（同文件）：
 

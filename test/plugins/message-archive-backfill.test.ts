@@ -1,19 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { type ArchiveNoticeOptions, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { accepted } from '../helpers/accepted.js';
+import { deferred } from '../helpers/deferred.js';
+import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 补记漏掉的入站消息（backfillIncoming）：按各条的发送时间插进会话历史里它该在的位置，标明是补进来的；只进历史，不发写完与
-// 入站已归档的通知（这两样的监听方会把它们当成刚到的消息），写进了时发一次 history:changed 让读历史的一方重新取。
+// 补记漏掉的入站消息（backfillIncoming）：按各条的发送时间插进会话历史里它该在的位置，标明是补进来的，不发写完与入站已归档的
+// 通知（这两样的监听方会把它们当成刚到的消息），写进了时发一次 history:changed 让读历史的一方重新取；给了通知的记在补进的最早一条
+// 之前。带附件的写进之后在后台交给媒体服务识别，不论哪个会话一条落定了才开始下一条，落定之后按时间戳补成带描述的样子。
 
 const ROOM = 'onebot:10000:group:20001';
+const OTHER_ROOM = 'onebot:10000:group:20002';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -21,7 +27,36 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function setup() {
+/**
+ * 媒体服务替身：processMessage 记下交来的消息，等 gates 里它那一项放行之后把各附件的描述写成「[描述: <data>]」；peak 是同时在
+ * 识别的最多条数
+ */
+function recognizer() {
+  const calls: IncomingMessage[] = [];
+  const gates: Array<ReturnType<typeof deferred<void>>> = [];
+  let active = 0;
+  let peak = 0;
+  const service = {
+    async processMessage(message: IncomingMessage) {
+      calls.push(message);
+      active += 1;
+      peak = Math.max(peak, active);
+      const gate = deferred();
+      gates.push(gate);
+      await gate.promise;
+      active -= 1;
+      message._attachmentDescriptions = (message.attachments ?? []).map(a => `[描述: ${a.data}]`);
+      return { total: message._attachmentDescriptions.length, successCount: message._attachmentDescriptions.length };
+    },
+  };
+  return { calls, gates, peak: () => peak, service };
+}
+
+/** 等后台的识别时 vi.waitFor 的时限与间隔 */
+const WAIT = { timeout: 4000, interval: 5 };
+
+/** recognize 给了时装上这个媒体服务替身 */
+async function setup(opts: { recognize?: ReturnType<typeof recognizer> } = {}) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -32,19 +67,26 @@ async function setup() {
     isRetired: (id: string) => retired.has(id),
     getSession: () => undefined,
   } as never);
+  if (opts.recognize) host.provide.use(media, opts.recognize.service as never);
   await app.plugins.register(messageArchivePlugin);
   const notified: string[] = [];
+  const rewritten: Array<{ sessionId: string; messages: Message[] }> = [];
   host.events.use.on('message-archive:written', () => void notified.push('written'));
   host.events.use.on('inbound:message:archived', () => void notified.push('archived'));
   host.events.use.on('history:changed', ({ sessionId }) => void notified.push(`changed:${sessionId}`));
+  host.events.use.on('memory:messages-rewritten', payload => void rewritten.push(payload));
   const history = () => host.memory.use.getHistory(ROOM, Infinity);
   const archive = host.messageArchive.use;
-  /** 经存档补记进 ROOM */
-  const backfill = (entries: Array<{ message: IncomingMessage; at: number }>) => {
+  /** 经存档补记进 sessionId（缺省 ROOM） */
+  const backfill = (
+    entries: Array<{ message: IncomingMessage; at: number }>,
+    notice?: Omit<ArchiveNoticeOptions, 'sessionId' | 'timestamp'>,
+    sessionId = ROOM,
+  ) => {
     if (!archive.backfillIncoming) throw new Error('存档没有 backfillIncoming');
-    return archive.backfillIncoming(ROOM, entries);
+    return archive.backfillIncoming(sessionId, entries, notice);
   };
-  return { archive, backfill, retired, notified, history };
+  return { app, host, archive, backfill, retired, notified, rewritten, history };
 }
 
 const incoming = (content: string, messageId: string): IncomingMessage => ({
@@ -58,6 +100,21 @@ const incoming = (content: string, messageId: string): IncomingMessage => ({
   messageId,
   content,
 });
+
+/** 带一张图的入站：图已落盘在 ref */
+const withImage = (message: IncomingMessage, ref: string): IncomingMessage => ({
+  ...message,
+  attachments: [{ kind: 'image', data: ref, name: 'a.png' }],
+});
+
+/** 补到了上限时交来的通知 */
+const NOTICE = {
+  noticeType: 'backfill',
+  subType: 'truncated',
+  content: '[notice/backfill/truncated] 更早的没有补上',
+  text: { i18n: 'test', key: 'truncated', source: '更早的没有补上' },
+  platform: 'onebot',
+};
 
 describe('补记漏掉的入站消息', () => {
   it('按各条的发送时间插进已有各条之间，标明是补进来的，正文与元数据同记一条新的入站', async () => {
@@ -139,5 +196,121 @@ describe('补记漏掉的入站消息', () => {
     await backfill([{ message: incoming('漏掉的', 'm2'), at: 1000 }]);
     expect(await history()).toEqual([]);
     expect(notified).toEqual([]);
+  });
+
+  it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
+    const { archive, backfill, history } = await setup();
+    await backfill(
+      [
+        { message: incoming('漏掉的二', 'm3'), at: 2000 },
+        { message: incoming('漏掉的一', 'm2'), at: 1000 },
+      ],
+      NOTICE,
+    );
+    const after = await history();
+    expect(after.map(m => [m.role, m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp])).toEqual([
+      ['notice', undefined, 1000],
+      ['user', 'm2', 1001],
+      ['user', 'm3', 2000],
+    ]);
+    const archived = await archive.archiveNotice?.({ sessionId: OTHER_ROOM, ...NOTICE });
+    const { role, kind, content, metadata } = after[0];
+    expect({ role, kind, content, metadata }).toEqual({
+      role: archived?.role,
+      kind: archived?.kind,
+      content: archived?.content,
+      metadata: archived?.metadata,
+    });
+    expect(metadata?.[WellKnownMetadataKeys.Backfilled]).toBeUndefined();
+  });
+
+  it('没有要补的各条时不记通知', async () => {
+    const { backfill, history, notified } = await setup();
+    await backfill([], NOTICE);
+    expect(await history()).toEqual([]);
+    expect(notified).toEqual([]);
+  });
+
+  it('带附件的写进之后在后台交给媒体服务识别，读的前文截到这一条之前；落定之后按时间戳补成带描述的样子，发改写通知；不带附件的不识别', async () => {
+    const recognize = recognizer();
+    const { backfill, history, rewritten } = await setup({ recognize });
+    const pictured = withImage(incoming('看图', 'm2'), 'attachments:/room/a.0123456789abcdef.png');
+    await backfill([
+      { message: pictured, at: 1000 },
+      { message: incoming('没图', 'm3'), at: 2000 },
+    ]);
+    // 要记的内容在调用时取走：之后改调用方的消息不算
+    pictured.content = '改过的';
+    await vi.waitFor(() => expect(recognize.calls).toHaveLength(1), WAIT);
+    expect(recognize.calls[0].recordedAt).toBe(1000);
+    // 描述位照交来的样子：不带上写进历史时给附件补的引用
+    expect(recognize.calls[0]._attachmentDescriptions).toBeUndefined();
+    expect(String((await history())[0].content)).not.toContain('[描述:');
+    recognize.gates[0].resolve();
+    await vi.waitFor(() => expect(rewritten).toHaveLength(1), WAIT);
+    const after = await history();
+    expect(String(after[0].content)).toContain('看图');
+    expect(String(after[0].content)).toContain('[描述: attachments:/room/a.0123456789abcdef.png]');
+    expect(String(after[0].content)).not.toContain('改过的');
+    expect(after[0]).toMatchObject({ timestamp: 1000, metadata: { [WellKnownMetadataKeys.Backfilled]: true } });
+    expect(rewritten).toEqual([{ sessionId: ROOM, messages: [after[0]] }]);
+    expect(recognize.calls).toHaveLength(1);
+  });
+
+  it('不论哪个会话，补记的各条一条识别落定了才开始下一条', async () => {
+    const recognize = recognizer();
+    const { backfill } = await setup({ recognize });
+    await backfill([
+      { message: withImage(incoming('一', 'm2'), 'attachments:/room/a.png'), at: 1000 },
+      { message: withImage(incoming('二', 'm3'), 'attachments:/room/b.png'), at: 2000 },
+    ]);
+    await backfill(
+      [
+        {
+          message: withImage({ ...incoming('三', 'm4'), sessionId: OTHER_ROOM }, 'attachments:/other/c.png'),
+          at: 1500,
+        },
+      ],
+      undefined,
+      OTHER_ROOM,
+    );
+    for (let n = 1; n <= 3; n += 1) {
+      await vi.waitFor(() => expect(recognize.calls).toHaveLength(n), WAIT);
+      // 留出时间：下一条若不等这一条落定就开始，峰值会超过 1
+      await new Promise(r => setTimeout(r, 20));
+      recognize.gates[n - 1].resolve();
+    }
+    expect(recognize.calls.map(m => m.messageId)).toEqual(['m2', 'm3', 'm4']);
+    expect(recognize.peak()).toBe(1);
+  });
+
+  it('识别落定之前那一条已不在（清了消息历史）：不补、不发改写通知', async () => {
+    const recognize = recognizer();
+    const { host, backfill, history, rewritten } = await setup({ recognize });
+    await backfill([{ message: withImage(incoming('看图', 'm2'), 'attachments:/room/a.png'), at: 1000 }]);
+    await vi.waitFor(() => expect(recognize.calls).toHaveLength(1), WAIT);
+    await host.memory.use.clearSession(ROOM);
+    recognize.gates[0].resolve();
+    await new Promise(r => setTimeout(r, 20));
+    expect(await history()).toEqual([]);
+    expect(rewritten).toEqual([]);
+  });
+
+  it('停用之后不再开始新的识别，停用等在识别的那一条落定', async () => {
+    const recognize = recognizer();
+    const { app, backfill } = await setup({ recognize });
+    await backfill([
+      { message: withImage(incoming('一', 'm2'), 'attachments:/room/a.png'), at: 1000 },
+      { message: withImage(incoming('二', 'm3'), 'attachments:/room/b.png'), at: 2000 },
+    ]);
+    await vi.waitFor(() => expect(recognize.calls).toHaveLength(1), WAIT);
+    const disabling = accepted(app.plugins.disable(messageArchivePlugin.name));
+    const off = settledFlag(disabling);
+    await new Promise(r => setTimeout(r, 20));
+    expect(off()).toBe(false);
+    recognize.gates[0].resolve();
+    await disabling;
+    await new Promise(r => setTimeout(r, 20));
+    expect(recognize.calls).toHaveLength(1);
   });
 });

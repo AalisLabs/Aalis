@@ -108,15 +108,25 @@ export interface MessageArchiveService {
   archiveNotice?(options: ArchiveNoticeOptions): Promise<Message | null>;
   /**
    * 补记会话 sessionId 里漏掉的入站消息（如平台适配器连上之后取回的、断开期间的消息）：各条按它的发送时间 at（毫秒）插进会话历史
-   * 里它该在的位置，正文与元数据同 archiveIncoming 记的新一条（不记回合），另带 Backfilled（schema-message）。只进历史：不识别
-   * 附件，不发 message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时发
-   * 一次 history:changed（api-memory），读历史的一方据此重新取。
+   * 里它该在的位置，正文与元数据同 archiveIncoming 记的新一条（不记回合），另带 Backfilled（schema-message）。不发
+   * message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时发一次
+   * history:changed（api-memory），读历史的一方据此重新取。给了 notice（如补到了上限、更早的没有补上）时在补进的最早一条之前记
+   * 这条通知，记法同 archiveNotice，不带 Backfilled；entries 为空时什么都不记。
    *
-   * 时间戳照用 at，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒，直到不撞；同一毫秒的几条按交来的先后排（先交来的在前）。
-   * 补进的晚于时钟（见上）时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，与别的入口一条接一条；删过的会话不写（同别的入口）。不去重：历史里已有
-   * 的由调用方挡掉
+   * 带附件的写进之后在后台交给媒体服务识别（api-media 的 processMessage；交给它的消息带着写下的时间戳 recordedAt，识别读的前文
+   * 截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 replaceMessageAt），改到了发 memory:messages-rewritten，
+   * 那一条已不在的不补。补记的各条不论在哪个会话，一条识别落定了才开始下一条：补回来的可能有几百条，不一下子都开始识别。兑现不等
+   * 识别。
+   *
+   * 时间戳照用 at，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒，直到不撞；同一毫秒的几条按交来的先后排（先交来的在前，通知
+   * 在各条之前）。补进的晚于时钟（见上）时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，与别的入口一条接一条；
+   * 删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉
    */
-  backfillIncoming?(sessionId: string, entries: ReadonlyArray<{ message: IncomingMessage; at: number }>): Promise<void>;
+  backfillIncoming?(
+    sessionId: string,
+    entries: ReadonlyArray<{ message: IncomingMessage; at: number }>,
+    notice?: Omit<ArchiveNoticeOptions, 'sessionId' | 'timestamp'>,
+  ): Promise<void>;
   /**
    * 在指定会话完整历史（含压缩归档掉的）最近 `scanLimit` 条里从新往旧查找 metadata.messageId 命中的归档消息。
    * 用于"引用回复"反查我方原文（含图片描述等富信息），避免远端再拉一次，以及撤回通知找被撤回的那条。

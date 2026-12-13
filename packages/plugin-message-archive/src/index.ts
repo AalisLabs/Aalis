@@ -102,6 +102,27 @@ function recordText(meta: Record<string, unknown>, text: TextRef | undefined): v
   if (isTextRef(cut)) meta[WellKnownMetadataKeys.Text] = cut;
 }
 
+/** 平台通知在会话历史里的那一条（archiveNotice 与 backfillIncoming 的 notice 共用）；描述去掉首尾空白后为空的没有 */
+function noticeEntry(opts: Omit<ArchiveNoticeOptions, 'sessionId' | 'timestamp'>): Message | undefined {
+  const text = (opts.content ?? '').trim();
+  if (!text) return undefined;
+  const metadata: Record<string, unknown> = {};
+  if (opts.subType) metadata.subType = opts.subType;
+  if (opts.platform) metadata[WellKnownMetadataKeys.Platform] = opts.platform;
+  if (opts.userId) metadata[WellKnownMetadataKeys.UserId] = opts.userId;
+  if (opts.targetId) metadata.targetId = opts.targetId;
+  if (opts.groupId) metadata[WellKnownMetadataKeys.GroupId] = opts.groupId;
+  if (opts.operatorId) metadata.operatorId = opts.operatorId;
+  if (opts.data) Object.assign(metadata, opts.data);
+  recordText(metadata, opts.text);
+  return {
+    role: 'notice',
+    kind: opts.noticeType,
+    content: text,
+    metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+  };
+}
+
 /** 入站进的那一轮：回合 id 与进入方式 */
 type ArchiveTurn = { turnId: string; entry: 'opened' | 'joined' };
 
@@ -199,9 +220,9 @@ export default definePlugin({
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    // 本插件自己发起的后台写（送达之后记出站、补描述、入站识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与服务已撤、
-    // 信号已断，识图停在当前这一步，已经开始的写入写完；入站的识别是媒体服务的，等它落定（图有上限，媒体服务停用时随之停下）再补；
-    // memory 是 required，它的提供者等本插件关完才开始关
+    // 本插件自己发起的后台写（送达之后记出站、补描述、入站与补记的识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与
+    // 服务已撤、信号已断，识图停在当前这一步，已经开始的写入写完；入站的识别是媒体服务的，等它落定（图有上限，媒体服务停用时随之停下）
+    // 再补，补记的还没轮到识别的不再开始；memory 是 required，它的提供者等本插件关完才开始关
     const running = new Set<Promise<unknown>>();
     const track = (work: Promise<unknown>): void => {
       running.add(work);
@@ -370,8 +391,17 @@ function createArchiveService(
     ).trim();
     if (!desc) return;
     const { content } = outboundMediaMessage(kind, url, { desc, source: 'agent' });
-    if ((await mem.replaceMessageAt(sessionId, record.timestamp, content, record.metadata ?? {})) === 0) return;
-    await events.use.emit('memory:messages-rewritten', { sessionId, messages: [{ ...record, content }] });
+    await rewriteAt(mem, sessionId, { ...record, content });
+  }
+
+  /**
+   * 按时间戳把记下的那一条换成 message（正文与元数据），改到了发 memory:messages-rewritten；那一条已不在（清了消息历史、删了会话）
+   * 时不发。补描述的两处（她发出的附件、补记的入站）共用
+   */
+  async function rewriteAt(mem: MemoryService, sessionId: string, message: Stamped & { content: string }) {
+    if ((await mem.replaceMessageAt(sessionId, message.timestamp, message.content, message.metadata ?? {})) === 0)
+      return;
+    await events.use.emit('memory:messages-rewritten', { sessionId, messages: [message] });
   }
 
   /**
@@ -394,11 +424,11 @@ function createArchiveService(
 
   /**
    * 入站消息此刻在会话历史里的样子（不含时间戳）与它的归档正文；给了 turn 的记回合，arrived 为真的（一到就记下、还没判完的那一条）
-   * 记 Arrived
+   * 记 Arrived，backfilled 为真的（补记的）记 Backfilled
    */
   function entryOf(
     incoming: IncomingMessage,
-    { turn, arrived = false }: { turn?: ArchiveTurn; arrived?: boolean } = {},
+    { turn, arrived = false, backfilled = false }: { turn?: ArchiveTurn; arrived?: boolean; backfilled?: boolean } = {},
   ): { working: IncomingMessage; message: Message; content: string } {
     const working: IncomingMessage = {
       ...incoming,
@@ -440,6 +470,8 @@ function createArchiveService(
     if (working.source) meta[WellKnownMetadataKeys.Source] = working.source;
     // 一到就记下、还没判完的：读历史的一方据此认出截断点之后可能还在判定、排着或要插进一轮的话
     if (arrived) meta[WellKnownMetadataKeys.Arrived] = true;
+    // 事后补记进历史的：没交给过她，也没经触发判定
+    if (backfilled) meta[WellKnownMetadataKeys.Backfilled] = true;
     // 进了哪一轮、怎么进的：会话服务据此把它归回回合，连对话回滚据此只删这一轮的
     if (turn) {
       meta[WellKnownMetadataKeys.TurnId] = turn.turnId;
@@ -521,6 +553,10 @@ function createArchiveService(
     return { working, message, content };
   }
 
+  /** 记下的那一条（recorded）与要补成的正文、元数据一样：不必改 */
+  const unchanged = (recorded: Stamped, content: string, metadata: Record<string, unknown>): boolean =>
+    content === recorded.content && JSON.stringify(metadata) === JSON.stringify(recorded.metadata ?? {});
+
   /**
    * 识别落定之后把记下的那一条（recorded）按它的时间戳补成现在的样子，发 inbound:message:archived。与记下时一样的不改；那一条已不在
    * （记下之后清了消息历史、删了会话）时不补、不发：不把清掉的话记回去
@@ -529,10 +565,27 @@ function createArchiveService(
     const { working, message: entry, content } = finalEntryOf(incoming, turn);
     const { sessionId } = working;
     const metadata = entry.metadata ?? {};
-    if (content !== recorded.content || JSON.stringify(metadata) !== JSON.stringify(recorded.metadata ?? {})) {
+    if (!unchanged(recorded, content, metadata)) {
       if ((await memory.use.replaceMessageAt(sessionId, recorded.timestamp, content, metadata)) === 0) return;
     }
     announceIncoming(working, { ...entry, timestamp: recorded.timestamp });
+  }
+
+  /** 补记的各条的识别排成的一队，不论哪个会话：一条落定了才开始下一条（见 backfillIncoming） */
+  let backfillRecognition: Promise<void> = Promise.resolve();
+
+  /**
+   * 补记的一条识别附件（incoming 是补记时取走的那份拷贝，recorded 是写下的那一条）：交给识别的带着写下的时间戳（recordedAt），读的
+   * 前文截到这一条之前；落定之后按时间戳补成带描述的样子，改到了发 memory:messages-rewritten。轮到时本插件已开始停用的不识别（停用
+   * 只等在识别的那一条）；与写下时一样的不改；那一条已不在（清了消息历史、删了会话）的不补
+   */
+  async function describeBackfilled(sessionId: string, incoming: IncomingMessage, recorded: Stamped): Promise<void> {
+    if (lifecycle.use.signal.aborted) return;
+    incoming.recordedAt = recorded.timestamp;
+    await recognition(incoming);
+    const { message: entry, content } = entryOf(incoming, { backfilled: true });
+    if (unchanged(recorded, content, entry.metadata ?? {})) return;
+    await rewriteAt(memory.use, sessionId, { ...entry, content, timestamp: recorded.timestamp });
   }
 
   return {
@@ -601,63 +654,60 @@ function createArchiveService(
     },
 
     async archiveNotice(opts: ArchiveNoticeOptions): Promise<Message | null> {
-      const text = (opts.content ?? '').trim();
-      if (!text) return null;
-
-      const metadata: Record<string, unknown> = {};
-      if (opts.subType) metadata.subType = opts.subType;
-      if (opts.platform) metadata[WellKnownMetadataKeys.Platform] = opts.platform;
-      if (opts.userId) metadata[WellKnownMetadataKeys.UserId] = opts.userId;
-      if (opts.targetId) metadata.targetId = opts.targetId;
-      if (opts.groupId) metadata[WellKnownMetadataKeys.GroupId] = opts.groupId;
-      if (opts.operatorId) metadata.operatorId = opts.operatorId;
-      if (opts.data) Object.assign(metadata, opts.data);
-      recordText(metadata, opts.text);
-
-      const message = await write(
-        opts.sessionId,
-        {
-          role: 'notice',
-          kind: opts.noticeType,
-          content: text,
-          metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-        },
-        { wanted: opts.timestamp },
-      );
+      const entry = noticeEntry(opts);
+      if (!entry) return null;
+      const message = await write(opts.sessionId, entry, { wanted: opts.timestamp });
       if (!message) return null;
 
       if (debugLogs) {
         logger.use.debug(
-          `[notice 入档] session=${opts.sessionId} type=${opts.noticeType}${opts.subType ? `/${opts.subType}` : ''} | ${text}`,
+          `[notice 入档] session=${opts.sessionId} type=${opts.noticeType}${opts.subType ? `/${opts.subType}` : ''} | ${entry.content}`,
         );
       }
 
       return message;
     },
 
-    async backfillIncoming(sessionId, entries): Promise<void> {
-      // 要记的内容在调用时取走
-      const records = entries.map(({ message, at }) => {
-        const { message: entry } = entryOf(message);
-        return { at, entry: { ...entry, metadata: { ...entry.metadata, [WellKnownMetadataKeys.Backfilled]: true } } };
+    async backfillIncoming(sessionId, entries, notice): Promise<void> {
+      // 要记的内容在调用时取走：写下的那一条（时间戳先取发送时间，写时错开），带附件的另留一份交给识别：附件是这时的拷贝，描述位
+      // 照交来的样子，与实时那条路交给识别的一样
+      const rows: Array<{ recorded: Stamped; incoming?: IncomingMessage }> = entries.map(({ message, at }) => {
+        const { working, message: entry } = entryOf(message, { backfilled: true });
+        const incoming = working.attachments?.length ? { ...message, attachments: working.attachments } : undefined;
+        return { recorded: { ...entry, timestamp: at }, incoming };
       });
-      if (records.length === 0) return;
+      if (rows.length === 0) return;
+      const head = notice && noticeEntry(notice);
+      if (head) {
+        const earliest = rows.reduce((at, { recorded }) => Math.min(at, recorded.timestamp), Infinity);
+        rows.unshift({ recorded: { ...head, timestamp: earliest } });
+      }
       // 不经 write：时间戳不由时钟取，按发送时间插回历史中间，避开已存着的各条；不发写完的通知
       const written = await queued(sessionId, async () => {
         if (sessionManager.present && sessionManager.use.isRetired(sessionId)) return false;
         const store = (memory.list().find(each => each.selected) ?? memory).use;
         // 按交来的先后写：同一毫秒的几条，先交来的占住那一毫秒，后交来的往后错开
         let last = 0;
-        for (const { at, entry } of records) {
-          let timestamp = at;
-          while ((await store.getMessagesBySessionRange(sessionId, timestamp, timestamp)).length > 0) timestamp += 1;
-          await store.saveMessage(sessionId, { ...entry, timestamp });
-          last = Math.max(last, timestamp);
+        for (const { recorded } of rows) {
+          while ((await store.getMessagesBySessionRange(sessionId, recorded.timestamp, recorded.timestamp)).length > 0)
+            recorded.timestamp += 1;
+          await store.saveMessage(sessionId, recorded);
+          last = Math.max(last, recorded.timestamp);
         }
         clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, last));
         return true;
       });
-      if (written) await events.use.emit('history:changed', { sessionId });
+      if (!written) return;
+      await events.use.emit('history:changed', { sessionId });
+      const tail = backfillRecognition;
+      for (const { incoming, recorded } of rows) {
+        if (!incoming) continue;
+        backfillRecognition = backfillRecognition
+          .then(() => describeBackfilled(sessionId, incoming, recorded))
+          .catch(err => logger.use.warn(`[message-archive] 补记的附件没能补上描述（session=${sessionId}）:`, err));
+      }
+      // 停用时等队尾：它落定时这一批与排在前面的都已落定
+      if (backfillRecognition !== tail) track(backfillRecognition);
     },
 
     async findByMessageId(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null> {

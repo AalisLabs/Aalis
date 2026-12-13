@@ -1,36 +1,40 @@
 import type { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { sessionAttachments } from '../../packages/api-media/src/index.js';
+import { sessionAttachments, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { type MessageArchiveService, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { getPlatformSelfIdentity, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { ATTACHMENT_KINDS, createSessionAttachments } from '../../packages/plugin-session-manager/src/attachments.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
-import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { fixedRef, PNG_BYTES, ref } from '../fixtures/service-ref.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 连上之后补存档：对这个账号已有的群与私聊，从最新往旧向实现端取历史（get_group_msg_history、get_friend_msg_history），
-// 取到存档里已有的消息（按消息 id 认）为止，每个房间有上限；漏掉的经存档的 backfillIncoming 按发送时间插进历史、标明是补进来的，
-// 不交给网关。她自己发的、这条连接上收到的不补；存档里这个房间一条入站都没有的认不出从哪接，不补。实现端不认取历史的动作时这条
+// 取到存档里已有的消息（按消息 id 认）为止，每个房间有上限，补满了还有更早的时在补进的最早一条之前记一条通知；漏掉的附件照收到
+// 的消息落盘，经存档的 backfillIncoming 按发送时间插进历史、标明是补进来的，不交给网关。她自己发的、这条连接上收到的（含取历史、
+// 落盘期间才收到的）不补；存档里这个房间一条入站都没有的认不出从哪接，不补。实现端不认取历史的动作时这条
 // 连接不再取那一种；回别的失败、取到一半连接断开的这个房间不补；停用时不等回执。账号未登录时补存档暂停，取不到自己的账号信息；
 // 同一条连接上登录之后（实现端不断开重连），心跳转为在线时接着补、补取自己的账号信息。
-// 本地启动一个假的 OneBot 实现端（WebSocket 服务），历史按 message_id 往前翻页、从早到晚排。
+// 本地启动一个假的 OneBot 实现端（WebSocket 服务），历史按 message_id 往前翻页、从早到晚排；附件的地址是 data URI，落进内存 storage。
 // ════════════════════════════════════════════════════════════
 
 type WsServer = {
@@ -54,11 +58,14 @@ const PRIVATE = `onebot:${SELF}:private:30001`;
 const ELSEWHERE = ['onebot:19999:group:20009', `other:${SELF}:group:20008`, `onebot:${SELF}:channel:5:6`];
 /** 实现端那边的消息时间（秒）从一小时前起 */
 const T = Math.floor(Date.now() / 1000) - 3600;
+const PNG_URI = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
+/** 过期了的图片地址：网络服务只放行公网地址，取不到 */
+const EXPIRED = 'http://127.0.0.1:9/expired.png';
 
 type Raw = Record<string, unknown>;
 
-/** 实现端历史里的一条：群消息带群号，私聊的不带；发送时间是 T + i 秒 */
-function raw(id: number, i: number, userId: string, text: string, groupId?: number): Raw {
+/** 实现端历史里的一条：群消息带群号，私聊的不带；发送时间是 T + i 秒；message 是正文（包成一个文本段）或消息段 */
+function raw(id: number, i: number, userId: string, message: string | Raw[], groupId?: number): Raw {
   return {
     post_type: 'message',
     message_type: groupId === undefined ? 'private' : 'group',
@@ -69,9 +76,26 @@ function raw(id: number, i: number, userId: string, text: string, groupId?: numb
     self_id: Number(SELF),
     user_id: Number(userId),
     sender: { user_id: Number(userId), nickname: `昵称${userId}` },
-    message: [{ type: 'text', data: { text } }],
+    message: typeof message === 'string' ? [{ type: 'text', data: { text: message } }] : message,
   };
 }
+
+/** 群 20001 的历史：已存的 1000（发送时间 T），之后漏掉的 n 条 1001…1000 + n */
+function missed(n: number): Raw[] {
+  const list = [raw(1000, 0, '30001', '已存', 20001)];
+  for (let i = 1; i <= n; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+  return list;
+}
+
+/** 一张取得到的图片、一段要经 get_record 换来源的语音 */
+const IMAGE: Raw = { type: 'image', data: { file: 'a.png', url: PNG_URI } };
+const VOICE: Raw = { type: 'record', data: { file: 'v.amr' } };
+
+/** 历史里补进来的各条：[消息 id, 时间戳, 正文] */
+const backfilledOf = (history: Message[]) =>
+  history
+    .filter(m => m.metadata?.[WellKnownMetadataKeys.Backfilled] === true)
+    .map(m => [m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp, m.content]);
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -91,11 +115,14 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 /**
  * 假实现端 + 存档 + onebot 适配器。histories 按 `group:<群号>`、`friend:<QQ 号>` 给实现端的历史（从早到晚）；anchors 是装适配器
  * 之前已在会话历史里的记录（会话 → [消息 id, 发送时间的秒序号, 角色（缺省是入站的 user）]）；archive 为 false 时不装存档；fail 里的动作回失败、带给定的返回码；
- * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；memory 给了时在记下 anchors
+ * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；onAction 在回
+ * 别的动作之前调，交回 false 时不回；retired 是删过的会话（随时可加：会话管理认它删过，会话附件认它换了代）；memory 给了时在记下 anchors
  * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
  * 取自己的账号信息）回返回码 100 与 loginFailureText。account 是实现端那边登录着的账号（缺省 SELF），取账号信息按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
- * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数
+ * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数，backfillIncoming 观察存档的补记入口
+ * （装了存档时），history 读一个会话的全部记录，stored 是一个会话的附件目录里存着的文件，clearAttachments 是会话附件的清理
+ * （像 /clear 那样，还在路上的不删）
  */
 async function boot(opts: {
   rooms: string[];
@@ -105,6 +132,8 @@ async function boot(opts: {
   loginFailure?: boolean;
   loginFailureText?: string;
   onHistory?: (h: { socket: WsSocket; nth: number; reply: (body: Raw) => void }) => false | number | undefined;
+  onAction?: (h: { socket: WsSocket; action: string }) => false | undefined;
+  retired?: Set<string>;
   memory?: (inner: MemoryService) => Partial<Record<keyof MemoryService, unknown>>;
   archive?: false;
   account?: string;
@@ -131,6 +160,7 @@ async function boot(opts: {
       if (opts.loginFailure && (history || req.action === 'get_login_info'))
         return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
+      if (!history && opts.onAction?.({ socket: ws, action: req.action }) === false) return;
       if (!history)
         return reply({ status: 'ok', retcode: 0, data: { user_id: Number(opts.account ?? SELF), nickname: '她' } });
       const hooked = opts.onHistory?.({ socket: ws, nth: requests.length, reply });
@@ -157,16 +187,34 @@ async function boot(opts: {
   await registerNetwork(app);
   provideGateway(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, services, platform });
-  const store = {} as StorageService;
+  const files: MemoryFiles = new Map();
+  const store = memoryStorage(files);
+  const retired = (id: string) => opts.retired?.has(id) ?? false;
   host.provide.use(storage, store);
-  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  // 会话附件服务用会话管理里的那一份实现：会话表不在（不写说明），删过的会话换了代；不按保留期清
+  const attachments = createSessionAttachments({
+    storage: fixedRef(store),
+    sessions: { getSession: () => undefined, generationOf: (id: string) => (retired(id) ? 1 : 0) } as never,
+    i18n: ref(),
+    logger: silentLogger(),
+    retention: { days: 0, maxBytes: 0 },
+  });
+  host.provide.use(sessionAttachments, attachments.service);
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, {
     ...roomsDouble(),
     listSessions: () => [...ELSEWHERE, ...opts.rooms].map(id => sessionInfoOf(id)),
+    isRetired: retired,
   } as never);
   await app.plugins.register(memoryInMemoryPlugin, {});
-  if (opts.archive !== false) await app.plugins.register(messageArchivePlugin, {});
+  let backfillIncoming: MockInstance<Required<MessageArchiveService>['backfillIncoming']> | undefined;
+  if (opts.archive !== false) {
+    await app.plugins.register(messageArchivePlugin, {});
+    backfillIncoming = vi.spyOn(
+      host.services.use.get(messageArchive) as Required<MessageArchiveService>,
+      'backfillIncoming',
+    );
+  }
   for (const [sessionId, anchors] of Object.entries(opts.anchors)) {
     for (const [messageId, i, role = 'user'] of anchors) {
       await host.memory.use.saveMessage(sessionId, {
@@ -189,11 +237,9 @@ async function boot(opts: {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
+  const history = (sessionId: string): Promise<Message[]> => host.memory.use.getHistory(sessionId, Infinity);
   /** 这个会话补进来的各条：[消息 id, 时间戳, 正文] */
-  const backfilled = async (sessionId: string) =>
-    (await host.memory.use.getHistory(sessionId, Infinity))
-      .filter(m => m.metadata?.[WellKnownMetadataKeys.Backfilled] === true)
-      .map(m => [m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp, m.content]);
+  const backfilled = async (sessionId: string) => backfilledOf(await history(sessionId));
   const drop = () => {
     for (const c of server.clients) c.terminate();
   };
@@ -201,7 +247,24 @@ async function boot(opts: {
     for (const c of server.clients) c.send(JSON.stringify(event));
   };
   const self = () => getPlatformSelfIdentity(host.platform, 'onebot');
-  return { app, requests, inbound, changed, lines, backfilled, drop, sendEvent, self, selfInfos: () => selfInfos };
+  const stored = (sessionId: string) =>
+    [...files.keys()].filter(key => key.startsWith(`${sessionAttachmentsUri(sessionId)}/`));
+  return {
+    app,
+    requests,
+    inbound,
+    changed,
+    lines,
+    backfilled,
+    drop,
+    sendEvent,
+    self,
+    selfInfos: () => selfInfos,
+    backfillIncoming,
+    history,
+    stored,
+    clearAttachments: attachments.clear,
+  };
 }
 
 describe('onebot 连上之后补存档', () => {
@@ -501,12 +564,15 @@ describe('onebot 连上之后补存档', () => {
     expect(t.inbound).toEqual([]);
   });
 
-  it('一页里没有已存的那条时从这一页最旧的一条往前接着取；每个房间最多补 100 条，补最新的', async () => {
-    const list = [raw(1000, 0, '30001', '已存', 20001)];
-    for (let i = 1; i <= 130; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
-    const t = await boot({ rooms: [GROUP], histories: { 'group:20001': list }, anchors: { [GROUP]: [['1000', 0]] } });
+  it('一页里没有已存的那条时从这一页最旧的一条往前接着取；每个房间最多补 100 条，补最新的；补满了还有更早的，在补进的最早一条之前记一条通知', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': missed(130) },
+      anchors: { [GROUP]: [['1000', 0]] },
+    });
     await until(() => t.changed.includes(GROUP));
-    const ids = (await t.backfilled(GROUP)).map(([id]) => Number(id));
+    const history = await t.history(GROUP);
+    const ids = backfilledOf(history).map(([id]) => Number(id));
     expect(ids).toHaveLength(100);
     expect(ids[0]).toBe(1031);
     expect(ids.at(-1)).toBe(1130);
@@ -514,6 +580,140 @@ describe('onebot 连上之后补存档', () => {
       { group_id: 20001, count: 20 },
       { group_id: 20001, count: 20, message_id: 1111 },
     ]);
+    const at = history.findIndex(m => m.role === 'notice');
+    expect(history[at + 1].metadata?.[WellKnownMetadataKeys.MessageId]).toBe('1031');
+    expect(history[at].timestamp).toBe((T + 31) * 1000);
+    expect(history[at]).toMatchObject({
+      kind: 'backfill',
+      content: '[notice/backfill/truncated] 离线期间这里的消息超过 100 条，更早的没有补上',
+      metadata: {
+        subType: 'truncated',
+        [WellKnownMetadataKeys.Platform]: 'onebot',
+        [WellKnownMetadataKeys.Text]: { key: 'backfillTruncated', params: { limit: 100 } },
+      },
+    });
+    expect(history.filter(m => m.role === 'notice')).toHaveLength(1);
+  });
+
+  it('正好补满 100 条、再往前就是已有的：不记通知', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': missed(100) },
+      anchors: { [GROUP]: [['1000', 0]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    const history = await t.history(GROUP);
+    expect(backfilledOf(history)).toHaveLength(100);
+    expect(history.filter(m => m.role === 'notice')).toEqual([]);
+  });
+
+  it('补回的附件照收到的消息落盘：正文与附件与这条连接上收到的同样消息段一样；来源过期取不到的留占位、附件留原地址', async () => {
+    const segments = [
+      { type: 'text', data: { text: '看' } },
+      IMAGE,
+      { type: 'image', data: { file: 'b.png', url: EXPIRED } },
+    ];
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', segments, 20001)] },
+      anchors: { [GROUP]: [['102', 2]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    t.sendEvent(raw(106, 6, '30002', segments, 20001));
+    await until(() => t.inbound.length === 1);
+    // 看交给存档的那一条：写进历史的正文另拼了发送者前缀与附件描述
+    const [[, [{ message }]]] = t.backfillIncoming?.mock.calls ?? [];
+    expect(message.content).toMatch(/^看\[图片 \| ref:attachments:\/[^\]]+\/a\.[0-9a-f]{16}\.png\]\[图片\]$/);
+    expect(message.attachments).toEqual([
+      expect.objectContaining({ kind: 'image', data: expect.stringMatching(/^attachments:\//), name: 'a.png' }),
+      expect.objectContaining({ kind: 'image', data: EXPIRED, name: 'b.png' }),
+    ]);
+    const [live] = t.inbound;
+    expect({ content: message.content, attachments: message.attachments }).toEqual({
+      content: live.content,
+      attachments: live.attachments,
+    });
+  });
+
+  it('补进了之后附件不再算在路上：清附件时照常删', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [IMAGE], 20001)],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect(t.stored(GROUP).some(uri => /\/a\.[0-9a-f]{16}\.png$/.test(uri))).toBe(true);
+    await t.clearAttachments(GROUP, ATTACHMENT_KINDS);
+    expect(t.stored(GROUP)).toEqual([]);
+  });
+
+  it('删过的会话不补，附件不落盘', async () => {
+    const t = await boot({
+      rooms: [GROUP, PRIVATE],
+      retired: new Set([GROUP]),
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [IMAGE], 20001)],
+        'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')],
+      },
+      anchors: { [GROUP]: [['102', 2]], [PRIVATE]: [['301', 1]] },
+    });
+    await until(() => t.changed.includes(PRIVATE));
+    expect(t.stored(GROUP)).toEqual([]);
+    expect(await t.backfilled(GROUP)).toEqual([]);
+  });
+
+  it('落盘途中会话被删：这个房间不写，已存下的附件删掉', async () => {
+    const retired = new Set<string>();
+    const t = await boot({
+      rooms: [GROUP, PRIVATE],
+      retired,
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [IMAGE, VOICE], 20001)],
+        'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')],
+      },
+      anchors: { [GROUP]: [['102', 2]], [PRIVATE]: [['301', 1]] },
+      // 落盘语音换来源时这个群的会话被删了
+      onAction: ({ action }) => void (action === 'get_record' && retired.add(GROUP)),
+    });
+    await until(() => t.changed.includes(PRIVATE));
+    expect(t.stored(GROUP)).toEqual([]);
+    expect(await t.backfilled(GROUP)).toEqual([]);
+  });
+
+  it('落盘期间才收到的消息不补', async () => {
+    const live = raw(105, 5, '30003', '刚收到', 20001);
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [VOICE], 20001), live],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+      // 落盘语音换来源时推一条：它也在历史里
+      onAction: ({ socket, action }) => void (action === 'get_record' && socket.send(JSON.stringify(live))),
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['103']);
+  });
+
+  it('落盘期间连接断开：这个房间不写', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(103, 3, '30002', [VOICE], 20001)],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+      onAction: ({ socket, action }) => {
+        if (action !== 'get_record') return undefined;
+        socket.terminate();
+        return false;
+      },
+    });
+    await until(() => t.lines.some(line => line.includes('OneBot 连接断开')));
+    await new Promise(r => setTimeout(r, 50));
+    expect(await t.backfilled(GROUP)).toEqual([]);
+    expect(t.changed).toEqual([]);
   });
 
   it('存档里这个房间一条入站都没有的不补、不向实现端取；别的账号、别的平台的房间与频道不归这条连接补', async () => {
@@ -603,8 +803,7 @@ describe('onebot 连上之后补存档', () => {
   });
 
   it('取历史期间才收到的、已在前一页里的消息不补', async () => {
-    const list = [raw(1000, 0, '30001', '已存', 20001)];
-    for (let i = 1; i <= 30; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+    const list = missed(30);
     const t = await boot({
       rooms: [GROUP],
       histories: { 'group:20001': list },
@@ -631,8 +830,7 @@ describe('onebot 连上之后补存档', () => {
   });
 
   it('实现端回别的失败、取到一半连接断开的房间不补，已取到的不写', async () => {
-    const list = [raw(1000, 0, '30001', '已存', 20001)];
-    for (let i = 1; i <= 30; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+    const list = missed(30);
     const failing = await boot({
       rooms: [GROUP, PRIVATE],
       histories: {

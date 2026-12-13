@@ -240,7 +240,7 @@ export interface IncomingMessage {
   /**
    * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读聊天记录当上下文的一方按它截到这一条之前，
    * 认出一轮的输入在历史里是哪一条的一方按它认（见 {@link recordedStamps}），它也是这条输入的位置（见 {@link placeOf}）；不落库、
-   * 不进模型；没一到就记的没有
+   * 不进模型；没一到就记的没有。存档补记的各条（api-message-archive 的 backfillIncoming）交给识别的那一份同样带着写下的时间戳
    */
   recordedAt?: number;
   /**

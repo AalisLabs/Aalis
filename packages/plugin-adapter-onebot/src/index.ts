@@ -60,6 +60,7 @@ import { lookupDescriptionByUrl, rememberLandedAlias } from './media-alias.js';
 import { extractSentMessageId, SentMessageTracker } from './sent-messages.js';
 import { t } from './texts.js';
 import type {
+  NormalizedMessageEvent,
   NormalizedRequestEvent,
   OneBotActionResponse,
   OneBotConnectionConfig,
@@ -1941,9 +1942,12 @@ function runAdapter(caps: Caps): void {
    * 补一个房间（会话 sessionId，聊天窗口 room）：从最新往旧向实现端取历史（群 get_group_msg_history，私聊 get_friend_msg_history，
    * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到存档里已有的消息为止（按消息 id 认：这个会话最近
    * BACKFILL_KNOWN_WINDOW 条里的入站），最多 BACKFILL_LIMIT 条，交给存档的 backfillIncoming 按发送时间补进历史、标明补进来的，
-   * 不交给网关。存档里这个会话一条带消息 id 的入站都没有的（新建的、清过消息历史的）认不出从哪接，不补。
+   * 不交给网关。补满了还再往前看一条：有要补的才是更早的没补上（下次连上时补到这次补进的就停，也补不上了），交给存档的同时给一条
+   * 通知，记在补进的最早一条之前；正好补满、再往前就是已有的不给。存档里这个会话一条带消息 id 的入站都没有的（新建的、清过消息
+   * 历史的）认不出从哪接，不补。
    * 跳过：经这条连接收到过的（state.received，经入站那条路交给网关）、她自己发的（她的话由出站那条路记）、解析不出的与私聊里的
-   * 入群邀请卡片（同入站）、没有发送时间的。附件不下载（正文里写占位），不取群名、不回查引用。
+   * 入群邀请卡片（同入站）、没有发送时间的。附件经 landAttachments 照收到的消息落盘，一条消息落完再落下一条：补回的可能有上百条，
+   * 不一下子都开始下载；不取群名、不回查引用。
    * 实现端不认这个动作时这条连接不再为这一种房间取，记一条 info；回别的失败、连接断开、本插件停用时这个房间一条也不写：只写较新的
    * 一段的话，下次连上时它成了已有的，更早漏掉的就接不上了
    */
@@ -1974,9 +1978,11 @@ function runAdapter(caps: Caps): void {
     }
     if (known.size === 0) return;
     const target = { [group ? 'group_id' : 'user_id']: Number(room.targetId) || room.targetId };
-    const missed: Array<{ message: IncomingMessage; at: number }> = [];
+    const groupId = group ? room.targetId : undefined;
+    const missed: Array<{ event: NormalizedMessageEvent; id: string; at: number }> = [];
     const seen = new Set<string>();
     let before: string | undefined;
+    let truncated = false;
     paging: for (;;) {
       // 连接换了、本插件停用：不往别的连接上发，这个房间不写
       if (!going()) return;
@@ -2011,10 +2017,39 @@ function runAdapter(caps: Caps): void {
         const time = Number(raw.time);
         if (!event || event.userId === selfId || !Number.isFinite(time)) continue;
         if (event.detailType === 'private' && isGroupInviteCard(event.message)) continue;
-        missed.push({
-          at: time * 1000,
+        if (missed.length === BACKFILL_LIMIT) {
+          truncated = true;
+          break paging;
+        }
+        missed.push({ event, id, at: time * 1000 });
+      }
+      // 这一页没有没见过的：到头了
+      if (oldest === undefined) break;
+      before = oldest;
+    }
+    // 删过的会话不补（存档也不往里写）：存进去的附件没有谁再清
+    if (rooms.isRetired(sessionId)) return;
+    // 经这条连接收到过的（含取历史、落盘期间才收到的）经入站那条路交给网关，不补；按从早到晚落盘、交给存档：同一秒里的几条按
+    // 交来的先后排。附件经各条自己的收据存，落盘之前一起领：这个会话之后删过的，交出时都认得出
+    const unseen = (id: string) => !state.received.has(id);
+    const pending = missed
+      .filter(({ id }) => unseen(id))
+      .reverse()
+      .map(entry => ({
+        ...entry,
+        upload: sessionFiles.receive(sessionId, { from: PLATFORM, sender: entry.event.userId }),
+      }));
+    try {
+      const landed: Array<{ message: IncomingMessage; at: number; upload: AttachmentReceipt }> = [];
+      for (const { event, id, at, upload } of pending) {
+        if (!going()) return;
+        const { content, attachments } = await landAttachments(state, event, room.type, groupId, upload.store);
+        landed.push({
+          at,
+          upload,
           message: {
-            content: event.text,
+            content,
+            attachments,
             sessionId,
             platform: PLATFORM,
             selfId,
@@ -2022,21 +2057,31 @@ function runAdapter(caps: Caps): void {
             userId: event.userId,
             nickname: event.nickname,
             sessionType: room.type,
-            ...(group ? { groupId: room.targetId } : {}),
+            ...(groupId === undefined ? {} : { groupId }),
           },
         });
-        if (missed.length >= BACKFILL_LIMIT) break paging;
       }
-      // 这一页没有没见过的：到头了
-      if (oldest === undefined) break;
-      before = oldest;
+      const entries: Array<{ message: IncomingMessage; at: number }> = [];
+      for (const { message, at, upload } of landed) {
+        // 这个会话领了收据之后删过的不交出，存下的附件随之删掉
+        if (unseen(message.messageId as string) && (await upload.handOver(message))) entries.push({ message, at });
+      }
+      // 最后一页回来、落盘完之前停下的（多半是换了号：之后回的不一定是这个账号看到的）同样不写
+      if (entries.length === 0 || !going()) return;
+      const text = truncated ? t('backfillTruncated', { limit: BACKFILL_LIMIT }) : undefined;
+      const notice = text && {
+        noticeType: 'backfill',
+        subType: 'truncated',
+        content: `[notice/backfill/truncated] ${toSource(text)}`,
+        text,
+        platform: PLATFORM,
+      };
+      await write(sessionId, entries, notice);
+      logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${entries.length} 条`);
+    } finally {
+      // 补进了的附件随历史留着，没补进的留给之后的清理
+      for (const { upload } of pending) upload.dropped();
     }
-    // 经这条连接收到过的（含取历史期间才收到的）经入站那条路交给网关，不补；按从早到晚交给存档：同一秒里的几条按交来的先后排
-    const entries = missed.filter(({ message }) => !state.received.has(message.messageId as string)).reverse();
-    // 最后一页回来之前停下的（多半是换了号：之后回的不一定是这个账号看到的）同样不写
-    if (entries.length === 0 || !going()) return;
-    await write(sessionId, entries);
-    logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${entries.length} 条`);
   }
 
   function scheduleReconnect(state: ConnectionState): void {
@@ -2054,7 +2099,8 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 语音附件的来源：v11 的语音段把 file（附件的 name）交给 get_record，用它换出的地址（base64、网址或本机路径任一），换不出时用段里的
-   * 来源；v12 标准没有这个动作，它的附件不带 name，直接用段里的来源
+   * 来源；v12 标准没有这个动作，它的附件不带 name，直接用段里的来源。实现端（如 NapCat）常不理会 out_format、交回 amr 原文，落盘时
+   * 另经 ffmpeg 转码（见 cacheOneAttachment）
    */
   async function recordSource(state: ConnectionState, att: { url: string; name?: string }): Promise<string> {
     const fileRef = att.name;
@@ -2119,6 +2165,71 @@ function runAdapter(caps: Caps): void {
       logger.use.debug(`OneBot 收到的文件换不出下载地址 (file_id=${file.fileId}): ${err}`);
       return '';
     }
+  }
+
+  /**
+   * 统一附件落盘：收到的消息（实时收到的与补存档取回的）里所有 image / audio / video / file 经 store 存成会话附件
+   * （attachments:/{会话目录}/），让历史回放、跨轮工具调用、人工归档使用同一份目录布局。交回正文与交出的附件。
+   *  - 来源见 segmentSource，语音另经 get_record 换（recordSource），没有网址的文件段经取地址的动作换（receivedFileUrl，
+   *    换出的网址与段里给的一样当它的 URL）；没有来源的不落盘，附件照留、data 为空。来源取不到（如过期了）的按落盘失败。
+   *  - 落盘了的按段写成 [xxx | ref:attachments:/...]、重新渲染正文，交出的附件 data 用存储地址（下游按本地文件读取，避免远程
+   *    URL 反复下载与 QQ 鉴权过期）；落盘失败的正文里写占位 [图片]/[语音]/...，data 退回原 URL，下游各自尝试。
+   */
+  async function landAttachments(
+    state: ConnectionState,
+    event: NormalizedMessageEvent,
+    sessionType: string,
+    groupId: string | undefined,
+    store: StoreAttachment,
+  ): Promise<Pick<IncomingMessage, 'content' | 'attachments'>> {
+    const atts = event.attachments ?? [];
+    const localPaths: (string | null)[] = await Promise.all(
+      atts.map(async att => {
+        try {
+          if (att.kind === 'file' && !att.url) {
+            att.url = await receivedFileUrl(state, sessionType, groupId, att.segment.data.file_id);
+          }
+          const source = att.kind === 'audio' ? await recordSource(state, att) : att.url;
+          if (!source) return null;
+          const landed = await cacheOneAttachment(
+            storage,
+            proc,
+            net,
+            att.kind,
+            source,
+            att.name,
+            store,
+            attachmentMaxBytes,
+            logger.use,
+            lifecycle.use.signal,
+          );
+          if (landed && att.kind !== 'audio') {
+            rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
+          }
+          return landed;
+        } catch (err) {
+          logger.use.debug(`OneBot 附件缓存异常 [${att.kind}]: ${err}`);
+          return null;
+        }
+      }),
+    );
+    const refs = new Map<OneBotMessageSegment, string>();
+    const attachments = event.attachments?.map((a, i) => {
+      const local = localPaths[i];
+      if (local) refs.set(a.segment, formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[a.kind], ref: local }));
+      return {
+        kind: a.kind,
+        data: local ?? a.url,
+        // 落盘的音频转成了 WAV（见 cacheOneAttachment）
+        mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
+        name: a.name,
+      };
+    });
+    const content =
+      refs.size > 0
+        ? segmentsToText(event.message, event.mentionSelfId, nicknameCache, seg => refs.get(seg))
+        : event.text;
+    return { content, attachments };
   }
 
   /** 各会话入站的队尾 */
@@ -2230,57 +2341,7 @@ function runAdapter(caps: Caps): void {
         let groupName: string | undefined;
         let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
 
-        // ----- 统一附件落盘 -----
-        // 所有 image / audio / video / file 统一存成会话附件（attachments:/{会话目录}/），
-        // 让历史回放、跨轮工具调用、人工归档使用同一份目录布局。
-        //
-        // 特别地：
-        //  - audio：先调 OneBot get_record 把 QQ silk 转成可解码格式（NapCat 等
-        //    实现常忽略 out_format 参数，返回 amr 原文），随后本地 ffmpeg
-        //    强制转 16kHz mono WAV 再落盘，下游 LLM 直接消费。
-        //  - 落盘失败的项保留原 URL，正文里写占位 [图片]/[语音]/...。
-        //  - 来源见 segmentSource，语音另经 get_record 换（recordSource），没有网址的文件段经取地址的动作换（receivedFileUrl，
-        //    换出的网址与段里给的一样当它的 URL）；没有来源的不落盘，附件照留、data 为空。
-        const atts = event.attachments ?? [];
-        const localPaths: (string | null)[] = await Promise.all(
-          atts.map(async att => {
-            try {
-              if (att.kind === 'file' && !att.url) {
-                att.url = await receivedFileUrl(state, sessionType, groupId, att.segment.data.file_id);
-              }
-              const source = att.kind === 'audio' ? await recordSource(state, att) : att.url;
-              if (!source) return null;
-              const landed = await cacheOneAttachment(
-                storage,
-                proc,
-                net,
-                att.kind,
-                source,
-                att.name,
-                upload.store,
-                attachmentMaxBytes,
-                logger.use,
-                lifecycle.use.signal,
-              );
-              if (landed && att.kind !== 'audio') {
-                rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
-              }
-              return landed;
-            } catch (err) {
-              logger.use.debug(`OneBot 附件缓存异常 [${att.kind}]: ${err}`);
-              return null;
-            }
-          }),
-        );
-
-        // 落盘了的按段写成 [xxx | ref:attachments:/...]，重新渲染正文
-        const refs = new Map<OneBotMessageSegment, string>();
-        atts.forEach((att, i) => {
-          const local = localPaths[i];
-          if (local) refs.set(att.segment, formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[att.kind], ref: local }));
-        });
-        if (refs.size > 0)
-          event.text = segmentsToText(event.message, event.mentionSelfId, nicknameCache, seg => refs.get(seg));
+        const landed = await landAttachments(state, event, sessionType, groupId, upload.store);
 
         // 主动展开合并转发，LLM 不必再调用工具。展开另放 forwards，正文里留占位：转发里别人的话不算发言人写的，存档拼回原位。
         // 转发里的媒体与直接收到的附件同样经 upload 存：交接完之前清理不删
@@ -2329,26 +2390,14 @@ function runAdapter(caps: Caps): void {
 
         return async () => {
           const message: IncomingMessage = {
-            content: event.text,
+            content: landed.content,
             sessionId,
             platform: 'onebot',
             selfId: event.selfId,
             messageId: event.messageId,
             userId: event.userId,
             nickname: event.nickname,
-            attachments: event.attachments?.map((a, i) => {
-              // 落盘成功 → data 用本地路径（下游 ffmpeg / vision / audio LLM
-              // 都按本地文件读取，避免远程 URL 反复下载与 QQ 鉴权过期）。
-              // 落盘失败 → 退回原 URL，下游各自尝试。
-              const local = localPaths[i];
-              return {
-                kind: a.kind,
-                data: local ?? a.url,
-                // 落盘后的音频统一是 16kHz mono WAV
-                mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
-                name: a.name,
-              };
-            }),
+            attachments: landed.attachments,
             sessionType,
             groupName,
             groupId,
