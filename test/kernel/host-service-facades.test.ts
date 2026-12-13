@@ -44,14 +44,16 @@ describe('宿主服务只交出契约方法', () => {
 
   it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；definition 是登记时那个对象，条目不带配置（接口约定「管理面」）', async () => {
     const app = world();
-    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
+    const definition = definePlugin({ name: 'p', apply() {} });
+    await app.plugins.register(definition);
     const snap = app.plugins.getPlugin('p')!;
     expect(keysOf(snap)).toEqual(['definition', 'failure', 'instanceId', 'state']);
     snap.state = 'disabled';
     const now = app.plugins.getPlugin('p')!;
     expect(now.state).toBe('active');
     expect(now).not.toBe(snap);
-    expect(now.definition).toBe(snap.definition);
+    expect(snap.definition).toBe(definition);
+    expect(now.definition).toBe(definition);
   });
 
   it('内核不登记 config 与 host-config：没有 core 与宿主时服务表里没有配置、也没有配置文档', () => {

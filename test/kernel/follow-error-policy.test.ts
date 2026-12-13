@@ -65,7 +65,7 @@ describe('follow 统一错误政策', () => {
     expect(() => off()).not.toThrow();
   });
 
-  it('重挂抛错：与首挂同一条 warn 文案，订阅保持（规则 4）', async () => {
+  it('服务变更驱动的挂载抛错：记一条 warn（点出服务名与原因），订阅保持，下一次换人照常再挂（规则 4）', async () => {
     const { app, host, lines } = makeWorld();
     let calls = 0;
     await app.plugins.register(
@@ -75,7 +75,7 @@ describe('follow 统一错误政策', () => {
         apply({ x }) {
           x.follow(() => {
             calls++;
-            throw new Error('重挂爆炸');
+            if (calls === 1) throw new Error('重挂爆炸');
           });
         },
       }),
@@ -83,10 +83,17 @@ describe('follow 统一错误政策', () => {
     expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
     expect(calls).toBe(0);
 
-    host.provide.use(svc, { v: 1 });
+    const offP = host.provide.use(svc, { v: 1 }, { entryId: 'p1' });
     await flush();
     expect(calls).toBe(1);
-    expect(lines.filter(l => l.includes('跟随回调抛错'))).toHaveLength(1);
+    const warned = lines.filter(l => l.includes('跟随回调抛错'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatch(/^warn\|.*__t:ws-err 跟随回调抛错.*重挂爆炸$/);
+
+    offP();
+    host.provide.use(svc, { v: 2 }, { entryId: 'p2' });
+    await flush();
+    expect(calls).toBe(2);
   });
 
   it('成功路径回归：cleanup 在关闭时照常执行（规则 11）', async () => {

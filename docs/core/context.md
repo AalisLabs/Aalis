@@ -22,7 +22,7 @@ export default definePlugin({
 
 `definePlugin` 在模块加载时校验声明表（`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
 
-内核与 `App` 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主的规矩，由 `@aalis/core` 的发现驱动与配置文档在发现插件、读写文档时查；绕过发现驱动直接登记的实例要自己照这套写法（见 [Node 宿主](../architecture/runtime.md) 的「直接登记的实例」）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
+内核与 `App` 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主的规矩，由 `@aalis/core` 的发现驱动与配置文档在发现插件、读写文档时查；绕过发现驱动直接登记的实例要自己照这套写法（见 [Node 宿主](../architecture/runtime.md) 的「直接登记的实例」）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/kernel` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错；`definePlugin` 在定义期就抛错。
 
 字段：
 
@@ -169,7 +169,7 @@ interface ProviderEntry<B> {
 
 - 不给 `bind` 时 `typeof` 句柄是 `'function'`，提供者本身是函数时句柄可以直接调用。给了 `bind` 的句柄是 `bind` 的返回值：按 `Object.create(port.provider)` 加成员的写法，`typeof` 为 `'object'`。
 - `then`、symbol 键（含 `Symbol.iterator` / `Symbol.asyncIterator`）与 `toJSON` 不转发：`await` 句柄得到句柄本身，句柄不能 `for…of` 或展开迭代，打印与 `JSON.stringify` 不触发解析。
-- `in`、`Object.keys`、对象展开看不到提供者的成员（不给 `bind` 时什么成员都列不出，给了的只列出 `bind` 自己加的可枚举成员），`structuredClone` 不给 `bind` 的句柄抛错，给了 `bind` 的照它的返回值本身克隆（只有它自己的可枚举成员）；在句柄上写属性落不到提供者。
+- `in`、`Object.keys`、对象展开看不到提供者的成员（不给 `bind` 时什么成员都列不出，给了的只列出 `bind` 自己加的可枚举成员），`structuredClone` 不给 `bind` 的句柄抛错，给了 `bind` 的照它的返回值本身克隆（只有它自己的可枚举成员）；在句柄上写属性落不到提供者：值留在句柄自己身上，这个键从此列得出，读它仍转发给提供者。
 - 每次读方法得到一个新的包装函数（`h.m !== h.m`），调用时才再解析并以真实实例作 `this`，用 `#` 私有字段的提供者照常工作。包装函数不能 `new`：提供者成员里的类经句柄取出后无法构造，需要构造的由提供者给工厂方法。
 - 返回 `this` 的方法交出的是真实实例，它不再跟着换人。
 - 缺席时 `String(句柄)` 同样抛错（它要读 `toString`）。
@@ -285,8 +285,6 @@ required 互相等（成环）的几个合成一组：一起等组外的使用�
 - `app.bind(uses)`：按与插件同一套描述符为**根激活**装配各项选择层（如 `app.bind({ provide }).provide.use(...)`），登记归属根激活、随 App 停止撤回
 - `app.logger`
 - `app.stopping`：应用是否已开始停机。插件读不到它，插件关闭时用 `lifecycle` 的 `signal`、`onDispose`
-
-插件拿的是自己激活的绑定，不复用 `app.bind` 的那一份。
 
 ## 内部职责
 

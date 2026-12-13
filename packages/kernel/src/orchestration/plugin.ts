@@ -377,7 +377,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     if (!entry) return false;
     // 停用着或记着失败的改回启用、清掉失败；旧激活还在关的这时也不起（见 #open），它关完之后的评估会把它接上。
     // 已经启用的不改，也不请求评估（状态订阅的回调里重复启用不引出新的通知），同样等它这一次落定：正在初始化的等它，
-    // 有评估排着的等那一遍起它（那一遍做的时候条件成立就算，不分是这次调用之前还是之后成立的）；那一遍之后条件才成立的不归它等
+    // 有评估排着的等那一遍起它（那一遍做的时候条件成立就算，不分是这次调用之前还是之后成立的）
     if (!entry.enabled || entry.failure !== undefined) {
       entry.enabled = true;
       entry.failure = undefined;

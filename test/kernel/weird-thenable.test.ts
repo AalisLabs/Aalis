@@ -72,7 +72,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('清理返回的对象头一次读 then 不是函数、之后是函数：按普通返回值处理，句柄当场作废，提供者照常关完（接口约定「follow 交出的句柄」）', async () => {
+  it('清理返回的对象头一次读 then 不是函数、之后是函数：按普通返回值处理、不等它，提供者照常关完，句柄作废（接口约定「follow 交出的句柄」）', async () => {
     const { host, a, selection } = twoProviders('zz-weird-flipping');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {

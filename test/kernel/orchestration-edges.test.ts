@@ -267,7 +267,7 @@ describe('卸载在途时再 unload（规则 15）', () => {
 });
 
 describe('非 Error 抛出值的文案', () => {
-  it('注册期校验以非 Error 值抛出：按 String 化的原因记 error 并拒绝注册（规则 15）', async () => {
+  it('注册期校验以非 Error 值抛出：记 error、带上抛出的值，并拒绝注册（规则 15）', async () => {
     const w = world();
     const definition = {
       name: 'odd-def',

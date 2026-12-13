@@ -9,20 +9,16 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { reportTo } from '../helpers/report-to.js';
 
-/** 不出声的日志器；每次派生都是新对象，两次激活的日志器才分得开 */
-const silent = (): Logger => ({ debug() {}, info() {}, warn() {}, error() {}, child: silent });
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 function makeApp() {
-  const app = new Kernel({ report: reportTo(silent()) });
+  const app = new Kernel({ report() {} });
   apps.push(app);
   return app;
 }

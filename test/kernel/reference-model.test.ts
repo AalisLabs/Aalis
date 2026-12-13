@@ -777,6 +777,41 @@ describe('checkOrder 查互相等的一组（规则 13）', () => {
 });
 
 /**
+ * 等的途中才合成一组的：r 发布 x、s、t，a 必需 t、发布 x，b 必需 x、发布 s，c 必需 s、发布 t，d 必需 s。先停用 a、b、d：a 等 b，
+ * b 等 d。d 过了很久才关完，同一个微任务里 c 也被停用，a、b、c 这才互相等、合成一组，下一个微任务一起开始关
+ */
+describe('checkOrder 查等的途中才合成一组的（规则 13）', () => {
+  it('合组之前一直有要等的成员，合组后的下一个微任务才开始关：不算白等', () => {
+    const plugins: ModelPlugin[] = [
+      { id: 'r', requires: [], publishes: ['x', 's', 't'], fails: false },
+      { id: 'a', requires: ['t'], publishes: ['x'], fails: false },
+      { id: 'b', requires: ['x'], publishes: ['s'], fails: false },
+      { id: 'c', requires: ['s'], publishes: ['t'], fails: false },
+      { id: 'd', requires: ['s'], publishes: [], fails: false },
+    ];
+    const late = PROMPT * 2;
+    const disable = (id: string, tick: number): Array<LifecycleEvent & { tick: number }> => [
+      { kind: 'manage', id, takes: true, tick },
+      { kind: 'down', ids: [id], failed: [], tick },
+    ];
+    const events: Array<LifecycleEvent & { tick: number }> = [
+      ...plugins.flatMap(({ id }) => (['begin', 'publish', 'end'] as const).map(kind => ({ kind, id, tick: 0 }))),
+      ...['a', 'b', 'd'].flatMap(id => disable(id, 0)),
+      { kind: 'closing', id: 'd', tick: 1 },
+      { kind: 'closed', id: 'd', tick: late },
+      ...disable('c', late),
+      ...['a', 'b', 'c'].map(id => ({ kind: 'closing' as const, id, tick: late + 1 })),
+      ...['a', 'b', 'c'].map(id => ({ kind: 'closed' as const, id, tick: late + 2 })),
+      { kind: 'stop', tick: late + 3 },
+      { kind: 'closing', id: 'r', tick: late + 4 },
+      { kind: 'closed', id: 'r', tick: late + 5 },
+      { kind: 'stopped', tick: late + 6 },
+    ];
+    expect(checkOrder(plugins, events, PROMPT)).toEqual([]);
+  });
+});
+
+/**
  * 同一次看到两个初始化失败的：c 必需 p 发布的 s，p、c 先后初始化失败，同一次看到。两个在开始关之前都已被拿下，
  * 「使用方先关完」照常查
  */

@@ -267,12 +267,13 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     expect([...applied].sort()).toEqual(['b', 'c', 'd', 'u']);
   });
 
-  it('stop 完成后再次 stop()：立即落定（规则 16）', async () => {
+  it('stop 完成后再次 stop()：拿到的还是头一次那个已兑现的 Promise（规则 16）', async () => {
     const { app } = capturingApp();
     apps.push(app);
     await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
-    expect(await stopWithin(app)).toBe('ok');
-    expect(await stopWithin(app, 500)).toBe('ok');
+    const first = app.stop();
+    await first;
+    expect(app.stop()).toBe(first);
   });
 
   it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {

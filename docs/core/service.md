@@ -86,7 +86,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 ```typescript
 interface ServiceView<T = unknown> {
   instance: T;
-  contextId: string;  // 注册者逻辑身份（展示 / 偏好 / 路由），清理不按它认
+  contextId: string;  // 条目的逻辑身份，登记方给的、可以自定（展示 / 偏好 / 路由用）；不是登记方的身份，清理也不按它认
   priority: number;
   label?: unknown;    // 展示值（字符串或文字对象），core 原样转交
 }
@@ -110,9 +110,10 @@ interface ServiceView<T = unknown> {
 
 ```typescript
 // ServiceKey 是描述符或服务名；给描述符时 get / all 的结果带它的提供者类型，给名字时是 unknown
+type KeyedProvider<K extends ServiceKey> = K extends string ? unknown : ProviderOf<K>;
 interface Services {
-  get<K extends ServiceKey>(key: K): ProviderOf<K> | undefined;
-  all<K extends ServiceKey>(key: K): ServiceView<ProviderOf<K>>[];
+  get<K extends ServiceKey>(key: K): KeyedProvider<K> | undefined;
+  all<K extends ServiceKey>(key: K): ServiceView<KeyedProvider<K>>[];
   inspect(key: ServiceKey, scope?: PreferenceScope): ServiceInfo[];
   names(): string[];
   preferred(key: ServiceKey, scope?: PreferenceScope): string | undefined;

@@ -107,8 +107,9 @@ export function createSelection<P, B>(
   return {
     list: () => {
       const entries = scope.services.ranked(descriptor.name, scope.id);
+      // 本激活被定下要关之后不在这里作废：挂在已撤回条目上的登记留到它自己关的时候撤
       for (const [entry, gone] of listed) {
-        if (entries.includes(entry)) continue;
+        if (entries.includes(entry) || scope.resources.disposed) continue;
         listed.delete(entry);
         gone.retire();
       }
@@ -146,7 +147,6 @@ function createTarget<P, B>(
   listed = false,
 ) {
   const { name } = descriptor;
-  const withdraw = (off: () => unknown, what: string) => scope.resources.withdraw(off, what);
 
   let retired = false;
   const ranked = (): readonly ServiceEntry[] => scope.services.ranked(name, scope.id);
@@ -199,7 +199,7 @@ function createTarget<P, B>(
         follower.releaseEdge = undefined;
         // 旧清理同步段内的重入 pump 让步：它可能同步改选择，新的一家须等本次收敛决定
         follower.busy = true;
-        const settled = cleanup && withdraw(cleanup, name);
+        const settled = cleanup && scope.resources.withdraw(cleanup, name);
         follower.busy = false;
         // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
         releaseEdge!(settled);
@@ -277,22 +277,25 @@ function createTarget<P, B>(
        */
       const inflight = new Set<Promise<void>>();
       /**
-       * 撤回一项在提供者上的登记，交回撤回的落定（同步撤完的不交回）。调外来的回调之前先把这次撤回记在这一项与这张表上，
-       * 落定自删：回调里换了人、把本激活定下要关或再退订这一项的，看到的都是这一次在途的撤回，它仍算在回调开始时挂着的那一家上
+       * 撤回一项在提供者上的登记，交回撤回的落定（同步撤完的不交回）。调外来的回调之前先把这次撤回记下，落定自删：记在这一项上，
+       * 也记在该等它的那一家名下。回调里换了人、把本激活定下要关或再退订这一项的，看到的都是这一次在途的撤回，它仍算在那一家上。
+       * 那一家缺省是这张表挂着的（记进表在途的撤回，表摘下时一并交回）；给了 at 的（见 attachOne）不进这张表，另记一条
+       * 跟随边到 at 那一家，那一家关闭时等到它落定
        */
-      const retract = (entry: Entry, off: () => unknown, key: string): Promise<void> | undefined => {
+      const retract = (entry: Entry, off: () => unknown, key: string, at?: ServiceEntry): Promise<void> | undefined => {
         let finish!: () => void;
         const settling = new Promise<void>(resolve => {
           finish = resolve;
         });
         entry.settling = settling;
-        inflight.add(settling);
+        if (at) scope.retainBinding(at.owner, () => {})(settling);
+        else inflight.add(settling);
         const done = (): void => {
           inflight.delete(settling);
           if (entry.settling === settling) entry.settling = undefined;
           finish();
         };
-        const settled = withdraw(off, `${name} "${key}"`);
+        const settled = scope.resources.withdraw(off, `${name} "${key}"`);
         if (settled) void settled.then(done);
         else done();
         return settled && settling;
@@ -313,19 +316,19 @@ function createTarget<P, B>(
         const off = options.register(at.instance as P, entry.item);
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
         // 失效登记就地撤回；不得覆盖重入调用已接住的句柄
+        // 没接住的这次撤回记在 at 那一家名下，不进这张表在途的撤回：回调里换了人的，表已从 at 上摘下，进了表就算到
+        // 换过去的那一家上（撤回的回调里再换人时，连那一家摘下时交回的撤回里也有它）
         if (entries.get(key) === entry && on === at && !scope.resources.disposed && !entry.off) entry.off = off;
-        else retract(entry, off, key);
+        else retract(entry, off, key, at);
       };
 
       // 归属表创建即跟随：同一个资源口上多张归属表的重挂次序 = 创建次序（如分组先于工具），不取决于谁先被登记。
       // 归属表换人时立即重挂（旧条目的撤回在后台落定、关闭会等）——走内部的 overlap 路径
       follow(entry => {
         on = entry;
-        // 按键再取当前 Entry：register 回调里重入 add 会换掉 map 里的对象，
-        // 快照里的旧 Entry 再挂一次就是不在归属表里的孤儿。新 Entry 已就地登记则 attachOne 跳过。
-        for (const key of [...entries.keys()]) {
-          const item = entries.get(key);
-          if (!item) continue;
+        // 直接遍历表、不先拷一份：前面某一项的 register 回调里退订或同键替换掉的项不再走到；重入 add 加进来的项已由那次
+        // add 当场登记（或当场认出登不得），走到它时 attachOne 跳过
+        for (const [key, item] of entries) {
           try {
             attachOne(entry, item, key);
           } catch (err) {

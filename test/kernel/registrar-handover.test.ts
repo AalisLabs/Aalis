@@ -493,6 +493,105 @@ describe('撤回的回调里再动这张表', () => {
   });
 });
 
+describe('当场登记一项的回调里换了人', () => {
+  /** 几家各发布一个登记型服务（先登记的选中）：收下一项时记一笔，再照 add 里它那一份办 */
+  async function hubs(add: Record<string, () => () => unknown>) {
+    const app = kernel();
+    const log: string[] = [];
+    for (const name of Object.keys(add))
+      await app.plugins.register(
+        definePlugin({
+          name,
+          uses: { provide },
+          apply({ provide }) {
+            provide.use(HUB, {
+              add(item) {
+                log.push(`${name} 收下 ${item}`);
+                return add[name]();
+              },
+            });
+          },
+        }),
+      );
+    return { app, log, root: app.bind({ hub: optional(HUB), services }) };
+  }
+  /** 停用 a、b，交回撤回落定之前两家的状态 */
+  async function closeBoth(app: Kernel, gate: { resolve(): void }) {
+    const closing = [app.plugins.disable('a'), app.plugins.disable('b')];
+    await macrotask();
+    const before = { a: stateOf(app, 'a'), b: stateOf(app, 'b') };
+    gate.resolve();
+    await Promise.all(closing);
+    return before;
+  }
+
+  it('回调里换了人：这一项随表落到新的那一家，回调返回时它在原来那一家上的登记当场撤回；这次撤回算在原来那一家上，那一家关闭时等到落定，新的那一家不等（规则 3、12）', async () => {
+    const gate = deferred();
+    const { app, log, root } = await hubs({
+      a: () => {
+        root.services.use.prefer(HUB, 'b');
+        return () => {
+          log.push('a 撤回');
+          return gate.promise;
+        };
+      },
+      b: () => () => void log.push('b 撤回'),
+    });
+    root.hub.use.add('k');
+    const landed = [...log];
+    expect({ landed, before: await closeBoth(app, gate) }).toEqual({
+      landed: ['a 收下 k', 'b 收下 k', 'a 撤回'],
+      before: { a: 'deactivating', b: 'disabled' },
+    });
+  });
+
+  it('那次撤回的回调里又换了人：仍只算在原来那一家上，表途中挂过的那一家不等它（规则 3、12）', async () => {
+    const gate = deferred();
+    const { app, log, root } = await hubs({
+      a: () => {
+        root.services.use.prefer(HUB, 'b');
+        return () => {
+          root.services.use.prefer(HUB, 'c');
+          return gate.promise;
+        };
+      },
+      b: () => () => {},
+      c: () => () => {},
+    });
+    root.hub.use.add('k');
+    expect({ log, before: await closeBoth(app, gate) }).toEqual({
+      log: ['a 收下 k', 'b 收下 k', 'c 收下 k'],
+      before: { a: 'deactivating', b: 'disabled' },
+    });
+  });
+});
+
+describe('跟随方被定下要关之后读 list()', () => {
+  it('钉住的那一条已经撤回：挂在它上面的登记不在读的时候撤，留到跟随方自己关的时候（规则 11）', async () => {
+    const app = kernel();
+    const log: string[] = [];
+    const withdraw = app.bind({ provide }).provide.use(HUB, { add: () => () => void log.push('撤回') });
+    let read!: () => unknown;
+    await app.plugins.register(
+      definePlugin({
+        name: 'user',
+        uses: { hub: optional(HUB), lifecycle },
+        apply({ hub, lifecycle }) {
+          lifecycle.use.signal.addEventListener('abort', () => void log.push('取消信号断开'));
+          hub.list()[0].use.add('k');
+          read = () => hub.list();
+        },
+      }),
+    );
+    const closing = app.plugins.disable('user');
+    withdraw();
+    read();
+    log.push('读完');
+    await closing;
+    expect(log).toEqual(['读完', '取消信号断开', '撤回']);
+  });
+});
+
 describe('激活在自己发布的服务上经登记表登记了一项', () => {
   it('这一项的撤回要等本激活自己的跟随清理才落定：关闭不先等它，撤回链照常走，随后关完（规则 12）', async () => {
     const app = kernel();

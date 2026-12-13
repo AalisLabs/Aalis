@@ -218,7 +218,7 @@ describe('选择层', () => {
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
-  it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
+  it('已撤回的条目在下一次 list() 时作废（还在场的不动）：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
     const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     const host = app.bind({ provide });
@@ -244,7 +244,8 @@ describe('选择层', () => {
       activationOf(app, 'lister')
         ?.resources.withdrawals.labels()
         .filter(label => label === 'watch:zz-shape-followed').length;
-    // 第 1 次 bind 是 use 的，第 2 次是这一条 list() 条目的
+    // 第 1 次 bind 是 use 的，第 2 次是这一条 list() 条目的；条目还在场，再读 list() 取到的仍是那一个句柄，不另装配
+    expect(selection.list()[0].use.get()).toBe('a');
     expect(selection.list()[0].use.get()).toBe('a');
     expect([bound, subscriptions()]).toEqual([2, 2]);
     off();

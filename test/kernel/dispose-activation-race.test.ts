@@ -207,7 +207,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 // 清理项的诊断标注：清理抛错的告警点名是哪一项，否则不知道是哪个插件的哪个资源。
 // ════════════════════════════════════════════════════════════
 describe('清理抛错时点名', () => {
-  it('清理抛错记 warn 并点名是哪一项：默认日志级别下看得到，不是一句无主的「已忽略」', async () => {
+  it('清理抛错记 warn 并点名是哪一项，不是一句无主的「已忽略」', async () => {
     const lines: string[] = [];
     const tag = (lv: string) => (m: unknown, e?: unknown) =>
       lines.push(`${lv}|${String(m)} ${e instanceof Error ? e.message : ''}`);

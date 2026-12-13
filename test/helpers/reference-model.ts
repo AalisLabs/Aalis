@@ -339,7 +339,13 @@ export function checkOrder(
             stack.push(y);
           }
     }
-    for (const a of waiting) for (const b of reach.get(a)!) if (b !== a && reach.get(b)!.has(a)) a.knot.add(b);
+    // 这一次才合进一组的：在这之前它等着同组的另一方，从这一刻起才没有要等的
+    for (const a of waiting)
+      for (const b of reach.get(a)!)
+        if (b !== a && reach.get(b)!.has(a) && !a.knot.has(b)) {
+          a.knot.add(b);
+          a.free = tick;
+        }
   };
 
   events.forEach((event, at) => {
