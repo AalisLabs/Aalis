@@ -13,6 +13,7 @@ import type { Logger } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { WebSocket } from 'ws';
 import { parseLogFilter } from './logs.js';
+import { onFrame } from './ws-frames.js';
 
 export const ADMIN_PATH = '/admin';
 /** plugins.changed 最后一次之后静这么久才推 */
@@ -39,8 +40,8 @@ export function createAdminChannel(logger: Logger, match: (filter: LogFilter) =>
   /** 接一条已认证的 /admin 连接 */
   function accept(ws: WebSocket): void {
     clients.add(ws);
-    ws.on('message', data => {
-      const message = messageOf(String(data));
+    onFrame(ws, text => {
+      const message = messageOf(text);
       const filter = message?.type === 'log.subscribe' ? parseLogFilter(message.filter) : undefined;
       if (filter) logSubscribers.set(ws, match(filter));
       else if (message?.type === 'log.unsubscribe') logSubscribers.delete(ws);
