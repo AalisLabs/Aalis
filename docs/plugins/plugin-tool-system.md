@@ -41,7 +41,7 @@ export default definePlugin({
 | `file.enabled` | boolean | `true` | 启用文件工具 |
 | `file.maxReadSize` | number | `1048576` | 最大读取字节 |
 | `file.maxSearchBytes` | number | `1048576` | 单次搜索最大扫描字节 |
-| `file.maxWriteSize` | number | `10485760` | 最大写入字节 |
+| `file.maxWriteSize` | number | `10485760` | 最大写入字节（`file_edit`、`file_append` 的原文也不能超过它） |
 | `system` | object | — | 系统工具 |
 | `system.enabled` | boolean | `true` | 启用系统工具 |
 | `http` | object | — | HTTP 工具 |
@@ -191,6 +191,8 @@ V8 的正则回溯是同步执行的，超时与 abort 都打不断，`(a+)+$` �
 `file_edit` / `file_append` / `file_write` / `file_take` / `file_move` / `file_delete` 按路径排队执行。前三者是「读—改—写」，而 agent 同一轮的 tool call 并行发起：无闸时两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。键是接好当前目录的绝对路径，同一批调用改同一个文件时写法相同；经链接的另一种写法不归同一把锁。不同文件仍并行；`file_move` 按字典序依次取两端的键，避免交叉移动互等。
 
 `file_append` 读原文失败时不当成空文件：**只有「文件不存在」（`ENOENT`）才走创建**，读原文的其余错误（权限、瞬时 IO 错）一律原样返回错误——否则整篇写回会把原文静默截断成只剩追加的部分。宁可这次追加失败，也不拿空串当原文。
+
+`file_edit`、`file_append` 的原文超过 `file.maxWriteSize` 时不读、拒绝：写回的整份内容受它管，原文超过时追加必然超过、编辑只有删掉大段才不超。判过大小之后文件变大的，读到超过上限就停下，同样拒；`file_read` 整份读时同样只读到 `file.maxReadSize`。
 
 ## 指令
 

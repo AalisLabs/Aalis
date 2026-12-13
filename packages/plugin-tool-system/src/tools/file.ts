@@ -9,7 +9,7 @@ import { basename, relative, sep } from 'node:path';
 import type { TurnPeople } from '@aalis/api-authority';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
-import { isStorageNotFound, localCall } from '@aalis/api-storage';
+import { isStorageNotFound, localCall, readLocalFileWithin } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import { toSource } from '@aalis/schema-i18n';
 import type { LocalDeps } from './local.js';
@@ -31,9 +31,14 @@ interface TakeDeps extends LocalDeps {
   maxWriteSize: number;
 }
 
-async function readText(files: LocalFiles, path: string): Promise<string> {
-  const data = await files.readFile(path, 'utf-8');
-  return typeof data === 'string' ? data : data.toString('utf-8');
+/**
+ * 编辑、追加要改的原文。写回的整份内容受 maxWriteSize 管，原文超过它时写回必然超过（追加）或只有删掉大段才不超（编辑）：超过的
+ * 不读，交回 undefined；判过大小之后文件变大的，读到超过也停下
+ */
+async function readOriginal(files: LocalFiles, path: string, maxWriteSize: number): Promise<string | undefined> {
+  const { size } = await files.stat(path);
+  const data = size > maxWriteSize ? size : await readLocalFileWithin(files, path, maxWriteSize);
+  return typeof data === 'number' ? undefined : data.toString('utf-8');
 }
 
 function jsonError(err: unknown): string {
@@ -623,26 +628,32 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           });
         }
 
-        if (info.size > config.maxReadSize) {
+        // 判过大小之后文件变大的，读到超过上限就停下，同样按过大回，报读到的字节数
+        const data =
+          info.size > config.maxReadSize ? info.size : await readLocalFileWithin(files, path, config.maxReadSize);
+        if (typeof data === 'number') {
           return JSON.stringify({
-            error: `文件过大 (${info.size} 字节)，超过限制 ${config.maxReadSize} 字节。${
+            error: `文件过大 (${data} 字节)，超过限制 ${config.maxReadSize} 字节。${
               encoding === 'base64'
                 ? 'base64 读取不支持行范围，请改用其它方式获取该文件。'
                 : '请使用 startLine/endLine 参数读取部分内容。'
             }`,
-            size: info.size,
+            size: data,
             path: info.path,
           });
         }
 
         if (encoding === 'base64') {
-          const buffer = await files.readFile(path);
-          const content = Buffer.isBuffer(buffer) ? buffer.toString('base64') : Buffer.from(buffer).toString('base64');
-          return JSON.stringify({ path: info.path, encoding: 'base64', size: info.size, content });
+          return JSON.stringify({
+            path: info.path,
+            encoding: 'base64',
+            size: info.size,
+            content: data.toString('base64'),
+          });
         }
 
         // 与 readLineRange（iterLines）同口径：\n / \r\n 都算换行、行内容不带 \r，结尾换行不算多一行
-        const lines = (await readText(files, path)).split(/\r?\n/);
+        const lines = data.toString('utf-8').split(/\r?\n/);
         if (lines[lines.length - 1] === '') lines.pop();
         return JSON.stringify({
           path: info.path,
@@ -818,7 +829,10 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
 
         // 读—改—写全程持路径串行闸：并行的同文件编辑不再各读同一份原文、互相盖掉
         return await withFileLock([path], async () => {
-          const raw = await readText(files, path);
+          const raw = await readOriginal(files, path, config.maxWriteSize);
+          if (raw === undefined) {
+            return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能编辑` });
+          }
           // 行尾感知定位：只替换命中的那一段，编辑处之外的字节（含混合行尾、孤 \r）原样保留
           const hit = locateEdit(raw, oldText);
           if (hit.count === 0) {
@@ -890,12 +904,15 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           // 读原文失败不能吞成空串——整篇写回等于把原文静默截断成只剩新增部分。
           // 只有 not-found 才走「创建」；读原文的其余错误（权限/瞬时 IO）一律原样上报，
           // 宁可这次追加失败，也不拿空串当原文。
-          let existing: string;
+          let existing: string | undefined;
           try {
-            existing = await readText(files, path);
+            existing = await readOriginal(files, path, config.maxWriteSize);
           } catch (err) {
             if (!isStorageNotFound(err)) return jsonError(err);
             existing = '';
+          }
+          if (existing === undefined) {
+            return JSON.stringify({ error: `原文过大，超过限制 ${config.maxWriteSize} 字节，不能追加` });
           }
           const content = existing + appendContent;
           const size = Buffer.byteLength(content, 'utf-8');

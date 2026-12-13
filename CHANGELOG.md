@@ -467,6 +467,10 @@
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
+- @aalis/plugin-tool-system：`file_edit`、`file_append` 的原文超过 `file.maxWriteSize` 时不读，回「原文过大，超过限制 N 字节，不能编辑」（追加是「不能追加」）；原先整份读进内存、读完才按写回的大小判，几百 MB 的文件每次调用都分配同样大的内存，超过约 512 MB 时回「Invalid string length」。`file_read` 整份读与这两个工具读原文时只读到上限，判过大小之后文件变大的，读到超过上限就停下、同样按过大回（`file_read` 报的大小是读到的字节数）；原先判过之后整份读。
+- @aalis/plugin-checkpoint：写前快照读原文件只读到 `maxFileSize`，判过大小之后文件变大的，读到超过上限就停下，同样只记为跳过（文件过大）；原先判过之后整份读。
+- @aalis/api-storage：加 `readLocalFileWithin(files, path, limit)`：经本机文件视图读一个文件，最多读进 `limit` 个字节，超过时停下、交回已读到的字节数。
+
 - @aalis/api-session-manager（破坏性）：去掉 `oneToOneWith`（判一对一窗口是不是某人自己与她的私聊），它已没有调用方。
 - @aalis/plugin-publish-cloudflare：被别的别名占着的名字（这个分支的部署被自定义域名或别的分支的别名指着，或别的分支的部署挂着这个名字的分支别名）不进作品表，`list` 不列，`get` 当作没有，与发布、下线、问网址的拒绝一致；原先照样列出，报的版本与网址不是此刻在线的那份。读项目交回的子域与生产分支、上传凭据、建部署交回的部署 ID 缺了或不是非空字符串时报「Cloudflare … 认不出」，不往下做；原先照样往下做，生产分支缺了时不再拦下与它同名的作品，子域缺了时网址报成 `https://<作品名>.undefined`。
 - @aalis/plugin-llm-openai-account：续期被判失效与退出登录先清掉内存里的令牌再写凭据文件，写不进时这次报存不了凭据，登录照样算失效或已退出：模型条目撤下，之后的请求报登录失效或还没登录。原先写不进时内存里的令牌照留，之后每个请求都拿作废的长期令牌再续一次期，退出登录之后模型照样能用。登录成功之后账号页不再显示上一次登录没成的原因，原先只在再点登录时清掉，前一次登录的回调晚到又没成、后一次登录成功时照样显示前一次的原因。

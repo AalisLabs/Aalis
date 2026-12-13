@@ -17,6 +17,7 @@ import {
   isStorageUri,
   type LocalFiles,
   type LocalStat,
+  readLocalFileWithin,
   type StorageEntry,
 } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -281,15 +282,17 @@ export class CheckpointServiceImpl implements CheckpointService {
       return;
     }
 
-    // 原内容经这次改动所经的视图读，超过上限的不读内容。只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」
-    // 区分：前者记成 write-new 的话，回滚会把一个回合开始前就存在、且没有备份的文件直接删掉（这个路径结束时的样子没变就删），
-    // 所以读取失败的 write 记成 'write' + skipped，回滚时如实报「不可回滚」
-    let original: { stat: LocalStat; data?: string | Buffer } | null;
+    // 原内容经这次改动所经的视图读，超过上限的不读内容（data 是大小）；判过大小之后文件变大的，读到超过上限就停下，同样按过大记。
+    // 只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合开始前
+    // 就存在、且没有备份的文件直接删掉（这个路径结束时的样子没变就删），所以读取失败的 write 记成 'write' + skipped，回滚时如实报
+    // 「不可回滚」
+    let original: { stat: LocalStat; data: Buffer | number } | null;
     try {
       const stat = await files.stat(path);
+      const max = this.cfg.maxFileSize;
       original = stat.isDirectory
         ? null
-        : { stat, data: stat.size > this.cfg.maxFileSize ? undefined : await files.readFile(path) };
+        : { stat, data: stat.size > max ? stat.size : await readLocalFileWithin(files, path, max) };
     } catch (err) {
       if (!isStorageNotFound(err)) {
         this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
@@ -313,13 +316,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
     const { stat, data } = original;
     // 情况 3：过大 → 没读内容，记录为「skipped」
-    if (data === undefined) {
+    if (typeof data === 'number') {
       rec.files.push({
         path,
         action: op,
         toPath,
-        originalSize: stat.size,
-        skipped: t('tooLarge', { size: stat.size, max: this.cfg.maxFileSize }),
+        originalSize: data,
+        skipped: t('tooLarge', { size: data, max: this.cfg.maxFileSize }),
       });
       return;
     }

@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -32,19 +32,14 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
   const readable = (path: string) => {
     if (unreadable.has(path)) throw new Error(`EACCES: permission denied, open '${path}'`);
     if (ioFailing.has(path)) throw new Error(`EIO: i/o error, read '${path}'`);
+    if (deniedNotFound.has(path)) {
+      throw Object.assign(new Error(`access denied: credentials not found for '${path}'`), { code: 'EACCES' });
+    }
   };
   return {
     stat: async path => {
       const st = await stat(path);
       return { path, isDirectory: st.isDirectory(), size: st.size } as LocalStat;
-    },
-    readFile: async (path, encoding) => {
-      readable(path);
-      if (deniedNotFound.has(path)) {
-        throw Object.assign(new Error(`access denied: credentials not found for '${path}'`), { code: 'EACCES' });
-      }
-      const buf = await readFile(path);
-      return encoding ? buf.toString('utf-8') : buf;
     },
     writeFile: async (path, data, options) => {
       if (options?.exclusive) {
@@ -61,7 +56,7 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
       await rename(from, to);
       return { from, to };
     },
-    // file_read / file_search 走的是这个口子，同样要认「存在但读不出来」
+    // 读内容都走这个口子（file_read、file_search 与 file_edit、file_append 读原文），「存在但读不出来」在这里抛
     createReadStream: async path => {
       readable(path);
       return createReadStream(path);

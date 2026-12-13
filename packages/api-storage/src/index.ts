@@ -541,3 +541,24 @@ export async function localCall(
     },
   };
 }
+
+/**
+ * 经本机文件视图读一个文件，最多读进 limit 个字节：从同一个读流读，读到超过 limit 就停下、关掉读流，交回已读到的字节数（大于
+ * limit，文件至少这么大）；没超过的交回整份内容。读进内存的至多是 limit 加读流缓冲的量。先按 stat 判过大小再读的调用方用它兜住
+ * 判过之后文件变大的情形
+ */
+export async function readLocalFileWithin(
+  files: Pick<LocalFiles, 'createReadStream'>,
+  path: string,
+  limit: number,
+): Promise<Buffer | number> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of await files.createReadStream(path)) {
+    size += (chunk as Buffer).length;
+    // 提前返回时 for await 关掉读流
+    if (size > limit) return size;
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}

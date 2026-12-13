@@ -93,6 +93,8 @@ interface LocalFiles {
 - 写入、移动、删除与新建目录之前交检查点快照（[api-checkpoint](./api-checkpoint.md)，在场时），路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下），原内容由检查点经这个视图读。存储地址的各方法不交检查点。
 - 密钥文件与主配置照旧按身份拦。
 
+`readLocalFileWithin(files, path, limit)` 经本机文件视图读一个文件，最多读进 `limit` 个字节：从同一个读流读，读到超过 `limit` 就停下、关掉读流，交回已读到的字节数（大于 `limit`）；没超过的交回整份内容（`Buffer`）。先按 `stat` 判过大小再读的调用方用它兜住判过之后文件变大的情形。
+
 ## 业务层
 
 描述符 `storage` 有自定义绑定，业务层是 `BoundStorage`：调用转发给本插件选中的存储提供者，由提供者按 URI 的根名分给对应的根。
