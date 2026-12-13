@@ -9,6 +9,7 @@ import {
   thresholdRank,
   UNDECLARED_POLICY,
   type Verdict,
+  withinScope,
 } from '@aalis/api-authority';
 import {
   APPROVAL_PARAM,
@@ -655,9 +656,12 @@ export class ToolRegistry implements ToolService {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);
       if (refused) return refused;
-      if (needsAuthority(policyOf(tool))) {
-        // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
-        // 需要更高等级或需要确认的工具一律拒绝，默认等级可用且无需确认的照常执行。
+      // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。需要更高等级或需要确认的工具一律拒绝；判定里有
+      // 对这一轮的人在范围外的或要问的（越界、碰受保护的路径）也拒，它们一律要人批。默认等级可用、无需确认、碰的都在范围内的照常执行
+      const unapproved = judgments?.some(
+        judgment => judgment.ok && (!withinScope(callCtx.people, judgment) || judgment.ask !== undefined),
+      );
+      if (needsAuthority(policyOf(tool)) || unapproved) {
         const refusal = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
         this.logger.warn(refusal);
         return { ok: false, reason: refusal };

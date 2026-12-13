@@ -1939,7 +1939,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-manager：照上一条实现，字典去掉范围外的两句拒绝；会话设置里取用范围那一项的说明改成按新的意思写。
 - @aalis/api-authority（破坏性）：加 `Judgment` 与 `withinScope(actor, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `judgments`（这次调用要取的全部目标的判定）。
 - @aalis/api-tools（破坏性）：`approveFor` 改收判定的列表，原先收按身份判的函数。新增 `RegisteredTool.touches`（这个工具碰哪些范围，按「对象:动作」写的非空列表，`getAll()` 带上它）：声明了的工具执行器不在处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，交这次要取的全部目标的判定，不取别的会话的东西的交空列表。
-- @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 `touches` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
+- @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，有对这一轮的人在范围外的（`withinScope`）或要问的（带 `ask`）也拒、原因写明需要权限插件（它们要人批，没有权限插件就没人能批），其余按声明判，同处理函数之前的那一道。声明了 `touches` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
 - @aalis/plugin-authority（破坏性）：守卫收到取用判定时，有判不出来历的按它的原因拒、不出卡；全部在范围内且声明了范围内门槛的按范围内门槛，否则按普通门槛。原先取用判定代替等级裁决、不出卡。
 - @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 声明 `touches`（读别的会话 `session:read`；`onebot_recall_self` 另有操作 `session:operate`），把判定交给 `approveFor`；`onebot_get_forward_msg` 在收到这条转发的几处里挑一处交，对这一轮的人在范围内的优先，其次判得出来历的第一处。@aalis/plugin-tool-onebot 新增依赖 @aalis/api-authority。
 - @aalis/api-media（破坏性）：`mediaInScope` 改回能取时还要过取用判定的会话（没有的是空列表）、不能取时没有；`MediaScopeDeps` 去掉 `take`，`local` 改成同步。`mediaScopeOf` 不再收 `approveFor`，回这次要过的取用判定，本机文件按这次调用的授权身份当场判。

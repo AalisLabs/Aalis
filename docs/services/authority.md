@@ -106,7 +106,7 @@ type Judgment =
 
 `judgments` 只在声明了 `touches` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数做之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要碰的全部对这一轮的人在范围内（`withinScope`）时按范围内门槛（没写的按普通门槛）与 `confirm`，否则按普通门槛、一律要确认；有带 `ask` 的只有 owner 能批，卡上写申请的项。
 
-没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
+没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，声明了 `touches` 的工具交来的判定里有对这一轮的人在范围外的或要问的也拒（它们要人批），其余照常执行。
 
 ### 2.4 配置字段（declaration merging 注入 `ConfigDocument`）
 

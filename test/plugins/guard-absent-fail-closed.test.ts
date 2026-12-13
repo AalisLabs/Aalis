@@ -24,7 +24,7 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // 等同人人都是默认等级、没人能确认。曾经整段跳过校验——门槛高于默认等级、要确认的能力零鉴权直接执行。
 //   - 普通门槛高于默认等级（含只有 owner、没写声明按 2 级）→ 拒绝并点名缺权限插件；范围内门槛不看（判定不在）
 //   - 要确认（含没写声明的）→ 拒绝（没人能确认）
-//   - 门槛不高于默认等级且不确认 → 照常执行
+//   - 门槛不高于默认等级且不确认 → 照常执行；声明了 touches 的另看判定：有对这一轮的人在范围外的或要问的 → 拒绝（它们要人批）
 // 注入守卫后一切交给守卫裁决，放行即执行；摘掉守卫（权限插件停用）退回 fail-closed。
 // ════════════════════════════════════════════════════════════
 
@@ -161,6 +161,49 @@ describe('tools：没有守卫时 fail-closed', () => {
     expect((await registry.execute('take-open', {}, inTurn)).content).toBe('taken');
     expect((await registry.execute('take-owner', {}, inTurn)).content).toMatch(/^refused: .*@aalis\/plugin-authority/);
     expect((await registry.execute('take-unknown', {}, inTurn)).content).toBe('refused: <判不出来历>');
+  });
+
+  it('声明了 touches 的工具：判定里有对这一轮的人在范围外的或要问的，人人可用、不确认的也拒（它们要人批，没人能批），提示缺权限插件；都在范围内的照常执行', async () => {
+    const registry = makeToolRegistry(silent);
+    const me = { platform: 'test', userId: 'u' };
+    const cases: Array<[string, Judgment[]]> = [
+      [
+        'take-out',
+        [
+          { ok: true, inRange: true },
+          { ok: true, inRange: false },
+        ],
+      ],
+      ['take-ask', [{ ok: true, inRange: true, ask: '<碰受保护的路径>' }]],
+      ['take-others', [{ ok: true, inRange: true, holders: [{ platform: 'test', userId: 'other' }] }]],
+      ['take-in', [{ ok: true, inRange: true }]],
+      ['take-held', [{ ok: true, inRange: false, holders: [me] }]],
+    ];
+    for (const [name, take] of cases) {
+      registry.register(
+        {
+          policy: { level: 0, inScope: 0, confirm: false },
+          touches: ['session:operate'],
+          definition: {
+            type: 'function',
+            function: { name, description: name, parameters: { type: 'object', properties: {} } },
+          },
+          handler: async (_args, ctx) => {
+            const verdict = await ctx.approveFor(take);
+            return verdict.ok ? 'taken' : `refused: ${String(verdict.reason)}`;
+          },
+        },
+        'test',
+        'test',
+      );
+    }
+    const inTurn = toolRequest({ sessionId: 's', ...me, inbound: {}, turnId: 't1', callId: 'c1' });
+    for (const name of ['take-out', 'take-ask', 'take-others']) {
+      expect((await registry.execute(name, {}, inTurn)).content, name).toMatch(/^refused: .*@aalis\/plugin-authority/);
+    }
+    for (const name of ['take-in', 'take-held']) {
+      expect((await registry.execute(name, {}, inTurn)).content, name).toBe('taken');
+    }
   });
 });
 
