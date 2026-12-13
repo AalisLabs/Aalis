@@ -7,6 +7,7 @@ import { hooks } from '@aalis/api-hooks';
 import { i18n, localizeFor } from '@aalis/api-i18n';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';

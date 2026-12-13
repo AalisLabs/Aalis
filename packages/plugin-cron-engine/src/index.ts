@@ -17,6 +17,7 @@
 // ============================================================
 
 import { type CronEngine, type CronSubscribeOptions, cronEngine, type ValidateResult } from '@aalis/api-cron-engine';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
 import { matchesCron, validateCronExpr } from '@aalis/util-cron';

@@ -29,7 +29,8 @@ core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用�
 | 字段 | 说明 |
 |---|---|
 | `name` | 插件名，与 `package.json` 的 `name` 一致；单实例时即实例 id |
-| `displayName` / `subsystem` | 展示元数据。core 不读、不校验 `subsystem` 取值 |
+| `displayName` | 给人看的名字，字符串或文字对象。由 `@aalis/core` 声明，内核与 core 都不读，展示方从登记上的定义读 |
+| `subsystem` | 管理界面的插件列表里归到哪一组。由 `@aalis/api-webui` 声明：写它的包要引入 `@aalis/api-webui` 才通得过类型检查，只为类型时写 `import type {} from '@aalis/api-webui'`、把它列进 `devDependencies` |
 | `uses` | 用到的全部能力。键是 `apply` 的参数名，值是 `defineService` 造的描述符（手写的同形对象不收）；可选依赖包一层 `optional()`。没有默认注入 |
 | `reusable` | 由 `@aalis/schema-config` 声明、宿主读：允许同一份定义按配置文档里的 `name:suffix` 段登记多个实例；默认 false。core 不读它 |
 | `apply(caps)` | 拿到各项选择层后的装配。可返回 Promise |

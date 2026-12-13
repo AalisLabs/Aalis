@@ -20,6 +20,7 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { todoList } from '@aalis/api-todo-list';
 import { backgroundTasks, tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';

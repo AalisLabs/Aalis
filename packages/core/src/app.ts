@@ -17,6 +17,7 @@ import {
   type Uses,
 } from '@aalis/kernel';
 import { cloneConfigObject, ownConfigObject } from '@aalis/schema-config';
+import type { TextRef } from '@aalis/schema-i18n';
 import type { Logger } from '@aalis/schema-log';
 
 type Config = Record<string, unknown>;
@@ -36,6 +37,13 @@ export const config = defineService<(instanceId: string) => Config, Readonly<Con
  * 派生一个。
  */
 export const logger = defineService<(scope: string) => Logger, Logger>('logger', port => port.provider(port.seat));
+
+declare module '@aalis/kernel' {
+  interface PluginMeta {
+    /** 给人看的名字（字符串或文字对象）。内核与 App 都不读它，展示方从登记上的定义读（`getPlugin` 的 `definition`） */
+    displayName?: string | TextRef;
+  }
+}
 
 /** App 构造选项 */
 export interface AppOptions {

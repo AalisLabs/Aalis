@@ -10,6 +10,7 @@ import { hostShutdown } from '@aalis/api-host-shutdown';
 import { i18n } from '@aalis/api-i18n';
 import { type ClearTypeContribution, copyMemory, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';

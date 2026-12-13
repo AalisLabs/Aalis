@@ -32,6 +32,7 @@ import { type ReachService, reach } from '@aalis/api-reach';
 import { type AccessVerdict, sessionManager } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl, localCall, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, logger, optional } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { awaitDelivery, type Message, type MessageAttachment, type OutgoingMessage } from '@aalis/schema-message';

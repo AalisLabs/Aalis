@@ -19,6 +19,7 @@ import {
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses } from '@aalis/schema-i18n';

@@ -8,6 +8,7 @@ import { sandbox } from '@aalis/api-sandbox';
 import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textLines } from '@aalis/schema-i18n';

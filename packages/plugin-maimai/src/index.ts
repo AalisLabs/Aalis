@@ -3,6 +3,7 @@ import { type MemoryService, memory } from '@aalis/api-memory';
 import { type Network, network } from '@aalis/api-network';
 import { originChatOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';

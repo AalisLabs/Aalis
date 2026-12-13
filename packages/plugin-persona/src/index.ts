@@ -10,6 +10,7 @@ import { getPlatformSelfIdentity, platform as platformService, sessionTypeLabel 
 import { rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, type StorageService, storage as storageService } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
   config as configCap,

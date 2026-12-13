@@ -12,6 +12,7 @@ import { type AccessVerdict, accessOf, rootSessionOf, sessionManager } from '@aa
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
   config,

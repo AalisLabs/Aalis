@@ -1246,6 +1246,9 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1280,6 +1283,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1311,6 +1317,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1403,6 +1412,9 @@ importers:
         specifier: workspace:>=0.6.1 <1.0.0
         version: link:../util-bounded-map
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1461,6 +1473,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1519,6 +1534,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1538,6 +1556,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1560,6 +1581,9 @@ importers:
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../util-cron
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1582,6 +1606,9 @@ importers:
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1622,6 +1649,9 @@ importers:
         specifier: ^2.7.0
         version: 2.8.3
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1742,6 +1772,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-chromium
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1826,6 +1859,9 @@ importers:
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1948,6 +1984,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -1991,6 +2030,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2010,6 +2052,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2108,6 +2153,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2148,6 +2196,9 @@ importers:
       '@aalis/api-tools':
         specifier: workspace:*
         version: link:../api-tools
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2179,6 +2230,9 @@ importers:
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2219,6 +2273,9 @@ importers:
       '@aalis/api-tools':
         specifier: workspace:*
         version: link:../api-tools
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2247,6 +2304,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-openai-compat
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2284,6 +2344,9 @@ importers:
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2355,6 +2418,9 @@ importers:
         specifier: ^1.29.0
         version: 1.29.0(zod@4.6.7)
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2437,6 +2503,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2465,6 +2534,9 @@ importers:
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2511,6 +2583,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2536,6 +2611,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2570,6 +2648,9 @@ importers:
         specifier: ^6.12.0
         version: 6.21.0(socks@2.8.7)
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2598,6 +2679,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2659,6 +2743,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2726,6 +2813,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2769,6 +2859,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2861,6 +2954,9 @@ importers:
         specifier: ^3.12.0
         version: 3.12.0
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2886,6 +2982,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2929,6 +3028,9 @@ importers:
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../util-dep-spec
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2990,6 +3092,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:*
         version: link:../api-memory
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3012,6 +3117,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3040,6 +3148,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3065,6 +3176,9 @@ importers:
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3172,6 +3286,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3197,6 +3314,9 @@ importers:
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3431,6 +3551,9 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3474,6 +3597,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3575,6 +3701,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3685,6 +3814,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3753,6 +3885,9 @@ importers:
         specifier: ^14.9.1
         version: 14.9.1
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3787,6 +3922,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3818,6 +3956,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:*
         version: link:../api-memory
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3852,6 +3993,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -3907,6 +4051,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4038,6 +4185,9 @@ importers:
         specifier: workspace:>=0.5.2 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4093,6 +4243,9 @@ importers:
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4283,6 +4436,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4314,6 +4470,9 @@ importers:
         specifier: ^18.0.0
         version: 18.1.0
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4342,6 +4501,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
+      '@aalis/api-webui':
+        specifier: workspace:*
+        version: link:../api-webui
       '@aalis/core':
         specifier: workspace:*
         version: link:../core

@@ -16,6 +16,7 @@ import { sessionManager } from '@aalis/api-session-manager';
 import { type SkillInfo, type SkillSource, skills } from '@aalis/api-skills';
 import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, optional } from '@aalis/core';
 import {
   checkRelPath,

@@ -1,4 +1,5 @@
 import { type BoundTools, tools, withToolGroups } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';

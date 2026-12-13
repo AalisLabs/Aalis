@@ -3,6 +3,7 @@ import { hooks } from '@aalis/api-hooks';
 import { clearMetadataNamespaces, memory } from '@aalis/api-memory';
 import { type TodoItem, type TodoListService, todoList } from '@aalis/api-todo-list';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';

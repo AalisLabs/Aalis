@@ -709,8 +709,8 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-skills', 'readSkillFile', '服务方法：读附属文件归 skill_read_file'],
   ['plugin-skills', 'SkillFileInput', '写技能的附属文件的类型：写技能的工具在用户技能的来源插件里'],
   ['plugin-skills', 'api-storage', '技能注册表不再经存储读写技能目录：目录由来源经 skills:source 交来'],
-  ['plugin-checkpoint', 'api-webui', '检查点的页面动作，由会话协议的回滚取代'],
-  ['plugin-todo-list', 'api-webui', '待办的页面动作，由会话协议的计划条目与清空取代'],
+  ['plugin-checkpoint', 'webuiServer', '检查点的页面动作，由会话协议的回滚取代'],
+  ['plugin-todo-list', 'webuiServer', '待办的页面动作，由会话协议的计划条目与清空取代'],
   // 别的包里有 turnModelInfo 这类局部变量，只在本包查
   ['api-llm', 'ModelInfo', '没有引用方的模型信息类型：模型列表的形状归 api-webui 的 REST 类型'],
   // 常见的常量名，只在三个模型插件里查

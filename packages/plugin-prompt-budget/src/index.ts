@@ -13,6 +13,7 @@
 import type { TokenUsageEvent } from '@aalis/api-agent';
 import { events } from '@aalis/api-events';
 import { tools } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';

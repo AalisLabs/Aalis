@@ -1,4 +1,5 @@
 import { sessionSettings } from '@aalis/api-session-settings';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin } from '@aalis/core';
 import { type Caps, uses } from './caps.js';
 import { registerCommands } from './commands.js';

@@ -37,6 +37,7 @@ import {
   type StorageWriteOptions,
   storage,
 } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';

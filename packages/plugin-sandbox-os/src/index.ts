@@ -13,6 +13,7 @@ import { basename, delimiter, dirname, isAbsolute } from 'node:path';
 import { type ExecResult, type ProcessService, processService } from '@aalis/api-process';
 import { isReachCredential } from '@aalis/api-reach';
 import { type SandboxCommand, type SandboxService, type SandboxStatus, sandbox } from '@aalis/api-sandbox';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import { seatbeltProfile } from './seatbelt.js';

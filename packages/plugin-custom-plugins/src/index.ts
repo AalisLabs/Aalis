@@ -9,6 +9,7 @@
 
 import { pluginSource } from '@aalis/api-plugin-source';
 import { storage } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
 import { t } from './texts.js';

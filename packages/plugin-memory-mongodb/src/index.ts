@@ -11,6 +11,7 @@ import {
   storedValue,
 } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
   config,

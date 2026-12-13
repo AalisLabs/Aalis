@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
 import { type ToolCallRequest, type ToolService, tools as toolsService } from '@aalis/api-tools';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
   config as configService,

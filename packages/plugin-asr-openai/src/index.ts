@@ -10,6 +10,7 @@ import { type ASRService, asr, type TranscribeInput, type TranscribeResult } fro
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService, storage as storageService } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';

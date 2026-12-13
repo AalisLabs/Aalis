@@ -8,8 +8,9 @@
 import { type BoundOf, type CheckedUses, dependencies, isOptional, isOwnDescriptor, type Uses } from './descriptors.js';
 
 /**
- * 插件元数据的扩展点：内核对这里的字段零感知，只原样带在插件定义上。配置表单（configSchema）由
- * @aalis/schema-config、展示用的扩展声明（extends）由 @aalis/api-webui 经 declaration merging 挂进来。
+ * 插件元数据的扩展点。内核只声明它自己读的三项（name、uses、apply）；别的字段（给人看的名字、配置表单、管理界面的分组等）
+ * 由读它的一方经 declaration merging 挂到这里。内核对这里的字段零感知，只原样带在插件定义上，读者从登记上的定义读
+ * （`getPlugin` 的 `definition`）。
  */
 export interface PluginMeta {}
 
@@ -17,13 +18,6 @@ export interface PluginMeta {}
 export interface PluginDefinition<U = {}> extends PluginMeta {
   /** 插件名：登记时没另给实例 id 的，以它为实例 id。内核不看它的写法 */
   name: string;
-  /** 展示值（字符串或文字对象）：内核不读、不校验，展示方从登记上的定义读（`getPlugin` 的 `definition`） */
-  displayName?: unknown;
-  /**
-   * 归类标签，与 displayName 同为展示元数据：内核不读、不校验取值，管理界面据它分组。
-   * 认得哪些取值由界面所在的契约定义，其它字符串原样显示。
-   */
-  subsystem?: string;
   /**
    * 用到的全部能力：键是 apply 里的参数名，值是描述符（内置能力由本包导出，其余从契约包导入）；
    * 可选依赖包一层 optional()。没有默认注入：apply 只收到这里声明的各项。uses 说明依赖什么，不是授权边界。

@@ -327,6 +327,13 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('插件定义的类型里内核只声明它读的三项，别的字段由读它的一方经 PluginMeta 挂上', () => {
+    const src = stripComments(readFileSync(join(SRC_DIR, 'composition/plugin-definition.ts'), 'utf-8'));
+    const body = src.match(/export interface PluginDefinition\b[^\n]*\{\n([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect([...body.matchAll(/^ {2}(\w+)\??[:(]/gm)].map(field => field[1])).toEqual(['name', 'uses', 'apply']);
+    expect(src).toContain('export interface PluginMeta {}');
+  });
 });
 
 /**
@@ -458,7 +465,7 @@ describe('内核源码不含覆盖率 ignore 注释', () => {
 //
 // 去掉注释与空行后的代码行数。上限按改动后的实测值设定，不留余量；抬高上限的提交要写明理由，不能随别的改动一并抬高。
 // 计数方法：逐字符状态机去注释（识别字符串、模板串含嵌套 ${}），再数非空行。
-const KERNEL_CODE_LINE_CEILING = 1586;
+const KERNEL_CODE_LINE_CEILING = 1584;
 
 /** 去掉注释：字符串与模板串里的 `//` `/*` 不算注释 */
 function stripComments(src: string): string {

@@ -243,3 +243,13 @@ describe('config 服务与交给插件的管理面', () => {
     expect(app.plugins.getPlugin('q2')?.config).toEqual({});
   });
 });
+
+describe('插件定义上给人看的名字', () => {
+  it('displayName 由 core 声明：收字符串与文字对象，别的类型在编译期拒掉；内核原样带着，从登记上的定义读到', async () => {
+    const app = makeApp();
+    await accepted(app.plugins.register(definePlugin({ name: 'shown', displayName: 'Shown', apply() {} })));
+    expect(app.plugins.getPlugin('shown')?.definition.displayName).toBe('Shown');
+    // @ts-expect-error 只收字符串与文字对象
+    definePlugin({ name: 'shown-number', displayName: 1, apply() {} });
+  });
+});

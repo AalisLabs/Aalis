@@ -10,6 +10,7 @@ import type { ExecResult, ProcessService, SpawnHandle, SpawnOptions, TempDirHand
 import { makeTempDirViaStorage, processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import { storage } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { t } from './texts.js';
 

@@ -15,6 +15,7 @@ import type { ProcessService } from '@aalis/api-process';
 import { processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import { isStorageUri, isWebUrl, storage as storageService } from '@aalis/api-storage';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';

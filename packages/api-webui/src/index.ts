@@ -41,13 +41,19 @@ export interface WebUIService {
 }
 
 /**
- * 通过 declaration merging 向插件定义注入展示元数据 extends。
+ * 通过 declaration merging 向插件定义注入展示元数据：extends 与 subsystem。写这两个字段的包要引入本包才看得到声明，
+ * 只为类型引入时写 `import type {} from '@aalis/api-webui'`、把本包列进 devDependencies 即可。
  * 页面与提示不是静态字段：在 apply 里经 webuiServer 的 definePage 与 notify 登记。
  */
 declare module '@aalis/core' {
   interface PluginMeta {
     /** 声明该插件对 core 的扩展（新增事件、钩子），仅用于前端展示。 */
     extends?: ExtendDeclaration;
+    /**
+     * 插件列表里归到哪一组：组名与排序见 {@link DEFAULT_SUBSYSTEM_METADATA}，表里没有的 id 原样当组名、排在表里的之后，
+     * 没写的排在最后。
+     */
+    subsystem?: string;
   }
 }
 
@@ -78,8 +84,7 @@ export interface ExtendDeclaration {
  * **职责边界**：
  * - 这是 **WebUI 展示层契约**：插件列表（`GET /api/plugins`）给出每个插件声明的 `subsystem`，界面的插件区按它分组，
  *   组名与顺序取本表。
- * - `core` 不解释 subsystem 的取值，插件定义上只有一个透传的字符串字段
- *   `subsystem?: string`（不读不解释，纯粹搬运给 WebUI）。
+ * - `subsystem` 这个字段由本包挂到插件定义上（见上面的 PluginMeta），内核与 core 不认识它。
  * - 本表只描述 **展示元数据**（组名 / 排序），**不写死插件归属**。组名取自本包的字典，界面按读者语言渲染。
  *   归属由每个插件在 `definePlugin({ subsystem: 'llm' })` 中声明。
  *

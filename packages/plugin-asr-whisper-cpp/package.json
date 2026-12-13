@@ -37,6 +37,7 @@
     "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
+    "@aalis/api-webui": "workspace:*",
     "@aalis/core": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"

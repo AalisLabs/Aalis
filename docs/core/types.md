@@ -17,8 +17,6 @@ interface PluginMeta {} // core 内字面为空；额外字段由契约包 decla
 
 interface PluginDefinition<U = {}> extends PluginMeta {
   name: string;
-  displayName?: unknown; // 展示值，core 不读；展示方从登记上的定义读
-  subsystem?: string;
   uses?: U;
   apply(caps: BoundOf<U>): void | Promise<void>;
 }
@@ -28,7 +26,7 @@ function definePlugin<U extends object = {}>(
 ): PluginDefinition<U>;
 ```
 
-core 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。`reusable` 由 `@aalis/schema-config` 声明、宿主读。
+core 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。内核只声明它读的这三项，别的字段由读它的一方挂到 `PluginMeta` 上：`displayName`（字符串或文字对象）由 `@aalis/core` 声明，`subsystem` 与 `extends` 由 `@aalis/api-webui` 声明，`configSchema` 与 `reusable` 由 `@aalis/schema-config` 声明（`reusable` 宿主读），`hostConfigKeys` 由 `@aalis/api-host-config` 声明。
 
 `uses` 逐项核对：某一项不是描述符（也不是 `optional()` 的返回值）时，编译错误只落在这一项上，其余绑定照常推导，apply 里不会连带出现「类型为 never」的报错。
 

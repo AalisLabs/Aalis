@@ -10,8 +10,8 @@ import { compilerOptions, fixtureProgram, holdsTextRef, ROOT, sourceFiles } from
 // string | TextRef，这类位置的类型里有文字对象，给模型与日志的位置是 string 或 unknown，所以服务端按类型认：字符串字面量
 // 与模板字面量（带插值的看各段原文）含中日韩文字、它的上下文类型里又有文字对象，即违例——对象属性、实参、返回值、条件
 // 分支、t() 的参数值都算。文字对象按结构认（与拼接守卫同一判法，联合与交叉看成员）；泛型调用（如 defineConfig）按类型参数
-// 的约束认，泛型回调（如 map）的返回值按调用处要的类型认。core 不依赖 schema-i18n，它的展示值（插件定义的 displayName、
-// provide 选项的 label）类型是 unknown，按声明认，对象字面量里这两个属性的值同样算。WebUI 客户端没有给模型的位置，src 下的
+// 的约束认，泛型回调（如 map）的返回值按调用处要的类型认。内核不依赖 schema-i18n，它的展示值（provide 选项的
+// label）类型是 unknown，按声明认，对象字面量里这个属性的值同样算。WebUI 客户端没有给模型的位置，src 下的
 // 字符串、模板字面量、JSX 文本与 JSX 属性含中日韩文字一律违例，它自己的字典（src/texts.ts 与 src/locales/ 下）除外。注释
 // 不算。中日韩文字按 Unicode 脚本认（Han、Hiragana、Katakana、Hangul），全角标点单独出现不算；看源码原文，用转义写的（如
 // '[\u4e00-\u9fff]'）不算。
@@ -117,11 +117,8 @@ type Position = Pick<Hit, 'file' | 'literal'>;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** 按客户端规则查的源码：WebUI 客户端的 src，它自己的字典（src/texts.ts 与 src/locales/ 下，原文与译文就写在那里）除外 */
 const CLIENT_SRC = /^packages\/plugin-webui-client\/src\/(?!texts\.ts$|locales\/)/;
-/** core 的展示值（`文件 接口.属性`）：core 不依赖 schema-i18n，类型是 unknown，按声明认 */
-const CORE_DISPLAY_FIELDS = new Set([
-  'packages/kernel/src/composition/plugin-definition.ts PluginDefinition.displayName',
-  'packages/kernel/src/composition/builtins.ts ProvideOptions.label',
-]);
+/** 内核的展示值（`文件 接口.属性`）：内核不依赖 schema-i18n，类型是 unknown，按声明认 */
+const CORE_DISPLAY_FIELDS = new Set(['packages/kernel/src/composition/builtins.ts ProvideOptions.label']);
 
 /** 程序里写死中文的给人看的位置，只看 `files` 里的源文件 */
 function literalHits(program: ts.Program, files: readonly string[]): Hit[] {

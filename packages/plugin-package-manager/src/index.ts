@@ -13,6 +13,7 @@ import {
 } from '@aalis/api-package-manager';
 import { declaresPlugin, pluginSource } from '@aalis/api-plugin-source';
 import { type ExecResult, type ProcessService, processService } from '@aalis/api-process';
+import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
   definePlugin,
