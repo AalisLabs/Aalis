@@ -132,7 +132,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 ```typescript
 interface LifecycleCap {
   readonly id: string;
-  readonly signal: AbortSignal;   // 取消信号：时机见 context.md 的 lifecycle 一节
+  readonly signal: AbortSignal;   // 取消信号：时机见 context.md 的 signal 一节
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }
 
@@ -150,7 +150,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `false | Promise<true>`：被拒时当场返回 false，受理了返回做完时兑现 true 的 Promise；哪些被拒、各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
+`PluginManagerService` 的五个管理动作返回 `false | Promise<true>`：被拒时当场返回 false，受理了返回做完时兑现 true 的 Promise；哪些被拒、各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 

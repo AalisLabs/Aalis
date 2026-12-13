@@ -40,7 +40,7 @@ describe('内置服务与第三方同一种登记', () => {
     expect(() => host.provide.use(lifecycle, () => ({}) as never)).toThrow('独占');
   });
 
-  it('只声明 services：动态查到的内置提供者凭自己的身份交出自己的门面，认不出的身份一律拒绝（接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
+  it('没声明 lifecycle，经 services 动态查：内置提供者凭调用方自己的身份交出它的门面，认不出的身份一律拒绝（接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = world();
     let ownId: string | undefined;
     let unknown: unknown;

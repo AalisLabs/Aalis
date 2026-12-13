@@ -52,7 +52,7 @@ describe('定义登记时取定', () => {
     expect(reads).toEqual({ name: 1, uses: 1, apply: 1 });
   });
 
-  it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次（规则 15；接口约定「描述符」、接口约定「管理面」）', async () => {
+  it('定义校验不过（uses 里有不是描述符的项）：name 同样只读一次（规则 15；接口约定「描述符」、接口约定「管理面」）', async () => {
     const app = makeApp();
     let reads = 0;
     const definition = Object.defineProperty({ apply() {}, uses: { bad: 1 } }, 'name', {
@@ -133,7 +133,7 @@ describe('定义登记时取定', () => {
   });
 
   // 手写的定义对象（不经 definePlugin，那里另读一次）：登记时只读一次
-  it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是绑定那一次读到的值（接口约定「管理面」）', async () => {
+  it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是登记那一次读到的值（接口约定「管理面」）', async () => {
     const app = makeApp();
     const a = defineService<object>('t:snapshot-a');
     const b = defineService<object>('t:snapshot-b');

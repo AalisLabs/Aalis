@@ -108,7 +108,7 @@ describe('订阅类：关完之后拒收、不留副作用（规则 2）', () =>
     ref.follow(() => {});
     expect(fixture.activation.resources.disposables.labels()).toEqual([]);
     expect(registry.list()).toEqual([]);
-    expect(fixture.activation.resources.disposables.labels()).toHaveLength(0);
+    expect(fixture.activation.resources.withdrawals.labels()).toEqual([]);
   });
 });
 

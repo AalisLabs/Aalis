@@ -49,9 +49,9 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 ### 资源口：binder 的范围
 
-消费方每次激活装配 `uses` 时，core 为每项声明造一个选择层，并对每个目标各调一次描述符的 `bind`，返回值就是该目标的业务句柄：`use` 的目标是本插件选中的那一家（随偏好与上下线换人），`list()` 条目的 `use` 与 `follow` 交给 `attach` 的句柄的目标钉在那一条登记上（首次取用时各调一次 `bind`）。钉住的目标失效时（`follow` 交出的在这次挂载的清理落定时，`list()` 条目的在那一条登记撤回时），它的 `bind` 经资源口登记的各项随之撤回，不留到激活关闭。bind 可以包装业务方法（如 `llm` 给请求附上调用方 id：`chat: req => port.provider.chat({ ...req, caller: port.id })`）、加登记方法，改不了选谁。传入的 `BindingPort` 是 binder 接入这次激活生命周期的全部入口。经它登记的东西随这次激活撤回，异步的撤回由关闭等到、拒绝被接住；不经它持有的东西（模块级缓存、交给别处的闭包）core 看不见，也不会替它清理。
+消费方每次激活装配 `uses` 时，core 为每项声明造一个选择层，并对每个目标各调一次描述符的 `bind`，返回值就是该目标的业务句柄：`use` 的目标是本插件选中的那一家（随偏好与上下线换人），`list()` 条目的 `use` 与 `follow` 交给 `attach` 的句柄的目标钉在那一条登记上（首次取用时各调一次 `bind`）。钉住的目标失效时（`follow` 交出的在这次挂载的清理落定时，`list()` 条目的在那一条登记撤回时），它的 `bind` 经资源口登记的各项随之撤回，不留到激活关闭；本激活已被定下要关的，留到它自己关的时候撤（契约规则 11）。bind 可以包装业务方法（如 `llm` 给请求附上调用方 id：`chat: req => port.provider.chat({ ...req, caller: port.id })`）、加登记方法，改不了选谁。传入的 `BindingPort` 是 binder 接入这次激活生命周期的全部入口。经它登记的东西随这次激活撤回，异步的撤回由关闭等到、拒绝被接住；不经它持有的东西（模块级缓存、交给别处的闭包）core 看不见，也不会替它清理。
 
-- `registrar({ key, register })`：按键登记到提供者上的条目。同键以后调用的那次为准（替换先前那条），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。提供者变更的那次调用返回之前驱动重挂，先于选择层 `watch` 的回调；选择层的 `follow` 也在这时驱动，但旧清理交回的 Promise 还没落定时，等它落定才挂新的一家；登记、撤回或跟随的回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的重挂与跟随排到这一次变更驱动完之后（通知不嵌套）；提供者关闭驱动挂在它上面的跟随交接时同样，排到这一遍交接驱动完之后。
+- `registrar({ key, register })`：按键登记到提供者上的条目。同键以后一次为准（替换先前那条，见契约规则 1），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。提供者变更的那次调用返回之前驱动重挂，先于选择层 `watch` 的回调；选择层的 `follow` 也在这时驱动，但旧清理交回的 Promise 还没落定时，等它落定才挂新的一家；登记、撤回或跟随的回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的重挂与跟随排到这一次变更驱动完之后（通知不嵌套）；提供者关闭驱动挂在它上面的跟随交接时同样，排到这一遍交接驱动完之后。
 - `id` / `identity`：这次激活的逻辑名与资源身份（见下文）。资源口上没有日志器：登记方法要告警的，让调用方把它的 `logger` 交进来。
 - `provider` / `present`：目标那一家的活句柄（规则同业务句柄：每次访问成员重新解析，缺席时访问成员抛错；提供者是函数时可直接调用），与它此刻在不在。在转发之上加或改成员用 `Object.assign(Object.create(port.provider), { ... })`。
 
@@ -63,7 +63,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 事件、钩子与贡献点不是内置服务：`events` / `hooks` / `contributions` 的契约在 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 以普通（非独占）登记提供，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
-内核的三项在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回给这次激活用的接口（`lifecycle`、`provide` 每次激活一份，`services` 各方共用），经这个接口登记的回调与服务都归这次激活。它们的描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；提供者按身份认出调用方的激活，认不出就抛错。`App` 的两项按名字取，不认身份：`config` 的提供者是 `(instanceId: string) => 配置`，交出那个实例已生效的配置的一份拷贝（没登记过的 id 是空对象），`bind` 是 `port => port.provider(port.id)`；`logger` 的提供者是 `(scope: string) => Logger`，空串交出宿主注入的那一个，其余交出它按这个名字派生的子日志器，`bind` 是 `port => port.provider(port.seat)`。五项的业务句柄都在装配时取好，本次激活拆卸之后照常可用。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(lifecycle)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面；`services.use.get(config)?.(instanceId)` 读到的是那个实例的配置。
+内核的三项在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回给这次激活用的接口（`lifecycle`、`provide` 绑定到这次激活，`services` 各方共用），经这个接口登记的回调与服务都归这次激活。它们的描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；提供者按身份认出调用方的激活，认不出就抛错。`App` 的两项按名字取，不认身份：`config` 的提供者是 `(instanceId: string) => 配置`，交出那个实例已生效的配置的一份拷贝（没登记过的 id 是空对象），`bind` 是 `port => port.provider(port.id)`；`logger` 的提供者是 `(scope: string) => Logger`，空串交出宿主注入的那一个，其余交出它按这个名字派生的子日志器，`bind` 是 `port => port.provider(port.seat)`。五项的业务句柄都在装配时取好，本次激活拆卸之后照常可用。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(lifecycle)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面；`services.use.get(config)?.(instanceId)` 读到的是那个实例的配置。
 
 ## 资源身份
 

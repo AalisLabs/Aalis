@@ -65,7 +65,7 @@ export default definePlugin({
 
 - **required**（未包 `optional` 的服务）：计入激活条件。没有站得住的提供者时插件停在 `pending`，有了之后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同。
-- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径：`lifecycle`、`provide`、`services` 三项是内核登记的，提供者按调用方这次激活的身份交出给它的接口（`lifecycle`、`provide` 每次激活一份，`services` 各方共用）；`config`、`logger` 两项是 `App` 登记的，提供者按实例 id 交出（`config` 每次装配一份拷贝，`logger` 每次装配取一个子日志器）。声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
+- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径：`lifecycle`、`provide`、`services` 三项是内核登记的，提供者按调用方这次激活的身份交出给它的接口（`lifecycle`、`provide` 绑定到这次激活，`services` 各方共用）；`config`、`logger` 两项是 `App` 登记的，提供者按实例 id 交出（`config` 每次装配一份拷贝，`logger` 每次装配取一个子日志器）。声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
 - required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
 
 `optional()` 的包装标记只有造出它的那一份内核（`@aalis/kernel`）认得；描述符自有 `optional` 字段不算。
@@ -157,7 +157,7 @@ interface ProviderEntry<B> {
 业务句柄是活的转发句柄：
 
 - `use` 每次访问成员都重新解析到本插件此刻选中的那一家，存进字段或闭包也会跟着换人；已经开始的一次调用在原来那一家上完成。
-- 选不到提供者时，访问转发到提供者的成员同步抛 `ServiceUnavailableError`，与成员本身同步还是异步无关。错误类不导出，按 `err.name === 'ServiceUnavailableError'` 或 `err.code === 'service-unavailable'` 认（另带 `service`，钉住的那一家给 `provider`）；可选依赖先看 `present`，要「选不到就当没有」写 `caps.x.present ? caps.x.use : undefined`。required 依赖丢失到本插件被拿下之间也可能短暂选不到。契约 `bind` 定义的成员按契约行事：经 `registrar` 的登记方法（`tools.use.register`、`commands.use.command`、`webui.use.definePage`、`hostLogs.use.subscribe` 等）缺席时照收、上线后挂上（在钉住的句柄上登记的只挂在那一条登记上，同一个 id 重新登记了也不重挂：`list()` 条目的随那一条撤回一并撤掉，`follow` 交给 attach 的到这次挂载的清理落定时撤掉），写成 async 函数的（如 `hooks.use.run`）得到被拒的 Promise。
+- 选不到提供者时，访问转发到提供者的成员同步抛 `ServiceUnavailableError`，与成员本身同步还是异步无关。错误类不导出，按 `err.name === 'ServiceUnavailableError'` 或 `err.code === 'service-unavailable'` 认（另带 `service`，钉住的那一家给 `provider`）；可选依赖先看 `present`，要「选不到就当没有」写 `caps.x.present ? caps.x.use : undefined`。required 依赖丢失到本插件被拿下之间也可能短暂选不到。契约 `bind` 定义的成员按契约行事：经 `registrar` 的登记方法（`tools.use.register`、`commands.use.command`、`webui.use.definePage`、`hostLogs.use.subscribe` 等）缺席时照收、上线后挂上（在钉住的句柄上登记的只挂在那一条登记上，同一个 id 重新登记了也不重挂：`list()` 条目的随那一条撤回一并撤掉（本插件已被定下要关的，留到它自己关的时候撤），`follow` 交给 attach 的到这次挂载的清理落定时撤掉），写成 async 函数的（如 `hooks.use.run`）得到被拒的 Promise。
 - `list()` 条目的 `use` 钉在那一条登记上：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去。按 id 取某一家，在用的时候现找：`caps.x.list().find(p => p.id === id)?.use`。
 - 一段操作（先读后写、先查后删、算向量与记下模型标识）要落在同一家上，取选中那一条的句柄：`const v = caps.x.list().find(p => p.selected)?.use`，选不到时是 `undefined`；要选不到时照样抛不可用错误，写 `?? caps.x.use`。途中那一家撤回，后续访问抛错，不会落到另一家上。条目 id 是登记方给的逻辑身份，可以自定、可以重名，不能用来判断选中的那一条是不是本插件登记的：要判断就看 `services.inspect` 里选中那一条的 `seat`，如 `caps.services.use.inspect(trigger, { for: caps.lifecycle.use.id }).find(p => p.selected)?.seat === caps.lifecycle.use.id`。
 - 要用提供者建立长期状态（SDK 句柄、订阅）走 `follow`。
