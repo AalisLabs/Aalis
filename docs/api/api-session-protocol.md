@@ -419,7 +419,6 @@ interface Approval {
   contentHash: string;        // 应答时原样带回
   expiresAt: number;          // 到期的时刻（毫秒时间戳）
   state: 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled';
-  chain?: Array<{ id: string; title: string }>;  // 来源链：所在会话在根会话以下时，根会话以下的各级子会话，根以下在前
 }
 ```
 

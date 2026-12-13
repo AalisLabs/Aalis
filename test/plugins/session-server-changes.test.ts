@@ -269,7 +269,7 @@ describe('changes/file', () => {
     changes.push(change('/w/a.txt', 'write', Buffer.from('a')));
     expect(await file('/w/a.txt')).toEqual({
       kind: 'unavailable',
-      reason: '没有触及服务或存储的本机文件视图，读不了这个文件现在的内容',
+      reason: '没有触及服务，读不了这个文件现在的内容',
     });
   });
 

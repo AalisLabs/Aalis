@@ -8,7 +8,7 @@ import type { CheckpointChange, CheckpointService } from '@aalis/api-checkpoint'
 import type { ReachService } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodResult } from '@aalis/api-session-protocol';
-import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
+import { type BoundStorage, isStorageNotFound } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import { failure, type MethodHandlers } from './connection.js';
@@ -18,7 +18,7 @@ import { t } from './texts.js';
 interface ChangesDeps {
   checkpoint: ServiceSelection<CheckpointService>;
   reach: ServiceSelection<ReachService>;
-  storage: StorageService;
+  storage: Pick<BoundStorage, 'local'>;
   requireSession(id: string): SessionInfo;
 }
 
@@ -75,7 +75,7 @@ export function createChanges(deps: ChangesDeps) {
         const credential = deps.reach.present
           ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
           : undefined;
-        const files = credential && deps.storage.local?.(credential);
+        const files = credential && deps.storage.local(credential);
         if (!files) return unavailable(t('changeNoLocalFiles'));
         const size = await files.stat(path).then(
           stat => stat.size,

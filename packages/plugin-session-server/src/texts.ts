@@ -41,7 +41,7 @@ const SOURCE = {
   rangeWait: '等消息和后台任务结束后再回滚',
   noChange: '这个会话的改动里没有 {path}',
   changeNoBackup: '没留改动前的备份（超过大小上限、读不出或是目录），看不了差异',
-  changeNoLocalFiles: '没有触及服务或存储的本机文件视图，读不了这个文件现在的内容',
+  changeNoLocalFiles: '没有触及服务，读不了这个文件现在的内容',
   changeTooLarge: '增删的行太多，不列出差异',
   changeFileTooLarge: '这个文件现在超过 {max} MB，不读它的内容，不列出差异',
   noTodoList: '没有待办服务',

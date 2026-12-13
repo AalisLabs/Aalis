@@ -141,8 +141,8 @@ export function createSessions(deps: SessionDeps) {
     return parent ? [...ancestorsOf(parent), parent] : [];
   };
 
-  /** 会话树里的一级：id 与标题（没取标题的是会话名或默认名），会话摘要的 ancestors 与审批的来源链同一写法 */
-  const labelOf = (info: SessionInfo) => ({ id: info.id, title: info.title || sessionLabel(info) });
+  /** 会话的标题：没取标题的是会话名或默认名 */
+  const titleOf = (info: SessionInfo) => info.title || sessionLabel(info);
 
   /** 各级子会话 */
   const descendantsOf = (info: SessionInfo): SessionInfo[] =>
@@ -181,7 +181,7 @@ export function createSessions(deps: SessionDeps) {
     const seenAt = seen.get(info.id);
     const below = descendantsOf(info);
     const tokens = tokensOf([info, ...below]);
-    const ancestors = ancestorsOf(info).map(labelOf);
+    const ancestors = ancestorsOf(info).map(each => ({ id: each.id, title: titleOf(each) }));
     const running = deps.isRunning(info.id);
     // 最近一轮被打断、现在没在跑：可以接着做
     const interrupted = info.lastTurn?.outcome === 'interrupted' && !running;
@@ -189,7 +189,7 @@ export function createSessions(deps: SessionDeps) {
     const place = placeOf(info);
     return {
       id: info.id,
-      title: info.title || sessionLabel(info),
+      title: titleOf(info),
       parentId: info.parentId,
       childCount: info.children.length,
       kind: info.kind,
@@ -490,7 +490,7 @@ export function createSessions(deps: SessionDeps) {
 
   /** 一个实例写过的各处按项分组；会话带标题，子会话另带父会话 */
   function overrides(plugin: string): SessionMethodResult<'session/config/overrides'> {
-    const titled = (info: SessionInfo) => ({ sessionId: info.id, title: info.title || sessionLabel(info) });
+    const titled = (info: SessionInfo) => ({ sessionId: info.id, title: titleOf(info) });
     const items = new Map<string, Override[]>();
     for (const { key, value, at } of admin().placements(plugin)) {
       let target: Override['target'];

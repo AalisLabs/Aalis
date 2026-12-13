@@ -1326,9 +1326,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     let absHint = accessFileUri;
     try {
-      if (storage.resolveLocalPath) {
-        absHint = await storage.resolveLocalPath(accessFileUri, 'read');
-      }
+      absHint = await storage.resolveLocalPath(accessFileUri, 'read');
     } catch (err) {
       logger.use.debug(`解析访问凭据文件绝对路径失败: ${(err as Error).message}`);
     }
