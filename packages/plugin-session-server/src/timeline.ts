@@ -890,6 +890,12 @@ export function createTimeline(deps: TimelineDeps) {
     emit(sessionId, 'item/completed', item);
   }
 
+  /** 手上有这个会话的用量时，按那次用量的平台请 agent 重报：会话历史的结构变了，手上的已经不准 */
+  function staleUsage(sessionId: string): void {
+    const latest = usages.get(sessionId);
+    if (latest) deps.requestUsage(sessionId, latest.platform);
+  }
+
   function resync(sessionId: string): void {
     deps.notify(sessionId, 'session/resync', { sessionId, epoch, seq: ++seq });
   }
@@ -1034,6 +1040,7 @@ export function createTimeline(deps: TimelineDeps) {
     rewind,
     queue,
     usage,
+    staleUsage,
     step,
     resync,
     forget,

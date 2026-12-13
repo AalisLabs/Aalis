@@ -258,7 +258,20 @@ class DefaultAgent implements AgentService {
   /** 已告警过的（llm 服务的偏好，实际用的模型）组合 */
   private readonly preferenceFallbacks = new Set<string>();
 
-  /** 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
+  /** 各会话最近一次调模型的请求（见 followUp）：只放内存，历史有改动、清了哪一类记忆、会话删了就丢掉 */
+  private readonly lastRequests = new Map<string, RequestSlot>();
+  /**
+   * 各会话最近一次调用量出来的：没出声的一轮没有回复可以随着存，压缩会把存着它的回复归档。历史里的消息少了（回滚、清空）、会话删了就
+   * 丢掉，之后照剩下的回复上存的来
+   */
+  private readonly measures = new Map<string, Measure>();
+  /** 清理可以重叠，每次只撤下自己的范围；done 在它放开时兑现 */
+  private readonly clears = new Set<{ ids?: readonly string[]; done: Promise<void> }>();
+
+  /**
+   * 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个，偏好
+   * 指着的那一个在重载时是它
+   */
   readonly fields: SessionFieldReader<typeof configSchema>;
 
   constructor(
@@ -371,7 +384,66 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 消费流式 LLM 调用，累积完整响应，同时向前端推送增量事件。
+   * 入口平台：调用方给了按给的；没给时 IM 房间按会话管理记下的出生平台（子会话取根会话的），其余按 'webui'。它还是提示词贡献方的
+   * 「当前平台」（按平台取跨会话料），不能缺省成空
+   */
+  entryPlatform(sessionId: string, platform?: string): string {
+    const sm = this.caps.sessionManager.use;
+    return platform ?? rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id))?.originPlatform ?? 'webui';
+  }
+
+  /**
+   * 接着这个会话最近一次请求问一句（见 AgentService.followUp）。模型按会话现读，记下的那次请求不是这个模型的、或没有记下的时
+   * 现组（snapshot）。compose 抛错、交回的输出上限超过上限时不调模型
+   */
+  async followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply> {
+    if (this.clearsOf(sessionId).length > 0) throw staleFollowUp();
+    const platform = this.entryPlatform(sessionId);
+    const settings = this.fields.get(sessionId, { platform });
+    const resolved = this.resolveLLM(settings.llm);
+    if (!resolved) throw new TextError(this.explainLLMFailure(settings.llm));
+    const llm = resolved.use;
+    const slot = this.requestSlot(sessionId);
+    const last = slot.last?.model === resolved.id ? slot.last : undefined;
+    const request = last ?? (await this.snapshot(sessionId, platform, settings.historyLimit, resolved));
+    if (this.requestInvalid(sessionId, slot)) throw staleFollowUp();
+    const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
+    const { tools } = request;
+    const outputCap = getModelMaxOutput(llm);
+    const measure = this.measureOf(sessionId, messages);
+    // 比值不记图的用量（见 Measure），图贵的照那次实报的，接上照比值折算的回复
+    const replied = last?.reply ? estimateMsgTokens(last.reply) * Math.min(densityOf(measure), MAX_DENSITY) : 0;
+    const used = Math.max(
+      usedOf(measure, estimateTokens(messages) + estimateToolTokens(tools)),
+      Math.ceil((last?.used ?? 0) + replied),
+    );
+    const room = llm.contextLength - used;
+    const history = messages.flatMap(m => {
+      if (last?.notice && m.metadata?.injector === WellKnownKinds.HostNotice) return last.notice;
+      return m.timestamp === undefined ? [] : m;
+    });
+    const { prompt, maxTokens } = ask.compose({ history, model: llm, room, density: spareDensity(measure) });
+    if (maxTokens > outputCap) throw new RangeError(`followUp 的输出上限 ${maxTokens} 超过了 ${outputCap}`);
+    const reply = await this.consumeStream(
+      llm,
+      {
+        messages: [...messages, { role: 'user', content: prompt }],
+        tools: tools.length > 0 ? tools : undefined,
+        toolChoice: 'none',
+        maxTokens,
+        think: ask.think ?? llm.thinking?.background,
+        sessionId,
+        purpose: ask.purpose,
+        signal: ask.signal,
+      },
+      platform,
+    );
+    if (attemptedTools(reply)) throw new Error('续问禁止工具调用');
+    return { content: reply.content, finishReason: reply.finishReason };
+  }
+
+  /**
+   * 调用模型，累积完整响应，同时向前端推送增量事件。能力里没有 streaming 的模型发整段请求，收齐的回复按一段增量推（wholeReply）。
    *
    * 同时构建本轮调用的 segments 时间线（按 chunk 到达顺序记录 text / reasoning_text，
    * 相邻同类合并）——用于上层将多轮调用 + 工具执行交错拼接成统一时间线。思考段记下它第一个与最后一个增量到的时刻；

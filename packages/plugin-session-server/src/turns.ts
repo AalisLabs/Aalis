@@ -80,8 +80,6 @@ interface TurnControlDeps {
   isRunning(sessionId: string): boolean;
   isOwner(platform: string, userId: string): boolean;
   runningBackground(sessionId: string): number;
-  /** 请 agent 重发某会话的用量 */
-  requestUsage(sessionId: string, platform: string): void;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
   ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined;
   /** 这个会话里推出、还没结的审批 */
@@ -293,7 +291,7 @@ export function createTurnControl(deps: TurnControlDeps) {
       }
       return {};
     },
-    'session/compress': async ({ sessionId }, conn) => {
+    'session/compress': async ({ sessionId }) => {
       requireSession(sessionId);
       ensureNotRangeBusy(sessionId);
       if (!deps.compression.present) throw failure('unsupported', t('noCompression'));
@@ -304,7 +302,6 @@ export function createTurnControl(deps: TurnControlDeps) {
       } finally {
         compressing.delete(sessionId);
       }
-      deps.requestUsage(sessionId, conn.peer.identity.platform);
       return {};
     },
     'turn/rewind/preview': async ({ sessionId, turnId, scope }, conn) => {

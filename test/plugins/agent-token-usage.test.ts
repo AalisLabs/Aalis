@@ -4,6 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -56,7 +57,7 @@ async function boot(llm: MockLLMOptions = {}) {
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
-  const host = app.bind({ agent: agentService, tools, events, hooks, memory });
+  const host = app.bind({ agent: agentService, tools, events, hooks, memory, sessions: sessionManager });
   host.tools.use.register({
     definition: {
       type: 'function',
@@ -235,8 +236,51 @@ describe('trimmed 与 untrimmedHistory：硬裁剪', () => {
     expect(short.untrimmedHistory).toBe(sentHistory(short));
   });
 
-  it('删了消息的硬裁剪记一行日志，带会话 id，只在真实回合的调用；快照同样裁剪，不记', async () => {
-    const { host, usages, ask, logs } = await boot({ contextLength: 4096 });
+  it.each([
+    ['清理一开始', true],
+    ['一家清完、别家还没清完时', false],
+  ])('%s要的快照：等整次清理放开再组，报的是清完之后的', async (_label, first) => {
+    const { host, usages } = await boot();
+    const id = (await host.sessions.use.createSession()).id;
+    await host.memory.use.saveMessage(id, { role: 'user', content: '大'.repeat(2000), timestamp: 1 });
+    const request = () => host.events.use.emit('token:request', { sessionId: id, platform: 'webui' });
+    await request();
+    const before = usages[0].event.used;
+    let asked: Promise<unknown> | undefined;
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      if (first) asked = request();
+      await next();
+      if (!first) asked = request();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await host.memory.use.clearSession(id);
+      data.results.push({ source: 'memory', type: 'context', success: true, message: '' });
+    });
+    await host.agent.use.clearing([id], () =>
+      host.hooks.use.run('memory:clear', { scope: 'session', sessionId: id, results: [] }),
+    );
+    await asked;
+
+    await request();
+    const [, during, after] = usages.map(u => u.event.used);
+    expect(usages).toHaveLength(3);
+    expect(during).toBe(after);
+    expect(during).toBeLessThan(before - 1000);
+  });
+
+  it('组快照期间会话被删：不报', async () => {
+    const { host, usages } = await boot();
+    const id = (await host.sessions.use.createSession()).id;
+    const asked = host.events.use.emit('token:request', { sessionId: id, platform: 'webui' });
+    await host.sessions.use.deleteSession(id);
+    await asked;
+    expect(usages).toEqual([]);
+  });
+
+  it('删了消息的硬裁剪一轮记一行日志，带会话 id，只在真实回合的调用；快照同样裁剪，不记', async () => {
+    const { host, usages, ask, logs } = await boot({
+      contextLength: 4096,
+      responses: [{ content: '在' }, callProbe(), { content: '查好了' }],
+    });
     await seedLong(host, 'zz-ctx-long');
     const trimLogs = () => logs.filter(message => message.includes('条消息'));
 

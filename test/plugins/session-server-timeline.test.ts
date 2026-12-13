@@ -2499,22 +2499,67 @@ describe('条目', () => {
     // 不知道窗口（contextWindow 为 0）时裁剪预算占窗口的比例算不出：给压缩线本身
     await host.events.use.emit('token:usage', { ...usage, contextWindow: 0, usageRatio: 0 });
     expect(c2.timeline(s.id, sub).find(i => i.kind === 'usage')).toMatchObject({ compressAt: 0.7 });
+
+    // 只清别的类型（摘要、召回的记忆）时聊天记录没变，提示里的内容变了：请 agent 重报，不让客户端重取历史
+    requests.length = 0;
+    await host.hooks.use.run('memory:clear', {
+      scope: 'session',
+      sessionId: s.id,
+      types: ['summary'],
+      results: [{ source: 'summary', type: 'summary', success: true, message: '' }],
+    });
+    expect(requests).toEqual([{ sessionId: s.id, platform: 'webui' }]);
+    expect(c2.notifications('session/resync')).toEqual([]);
+
+    // 没人看着的会话先不请：下一次有人打开时再请
+    requests.length = 0;
+    const quiet = await sm.createSession({ name: 'Q' });
+    await host.events.use.emit('token:usage', { ...usage, sessionId: quiet.id });
+    await host.hooks.use.run('memory:clear', {
+      scope: 'session',
+      sessionId: quiet.id,
+      types: ['summary'],
+      results: [{ source: 'summary', type: 'summary', success: true, message: '' }],
+    });
+    expect(requests).toEqual([]);
+    await c2.subscribe(quiet.id);
+    expect(requests).toEqual([{ sessionId: quiet.id, platform: 'webui' }]);
   });
 
-  it('房间的用量按出生平台算：订阅之后、手动压缩之后请求用量都不填平台', async () => {
+  it('房间的用量按出生平台算：订阅之后、压缩做完之后请求用量都不填平台', async () => {
     const { server, host } = await setup();
-    host.provide.use(compression, { compressAt: () => 0.7, compress: async () => {} });
     const requests: Array<{ sessionId: string; platform?: string }> = [];
     host.events.use.on('token:request', req => void requests.push(req));
     const c = client(server());
     await c.init();
     await c.subscribe(ROOM);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
-    await c.call('session/compress', { sessionId: ROOM });
+    await host.events.use.emit('token:usage', {
+      sessionId: ROOM,
+      platform: 'test',
+      contextWindow: 1000,
+      maxTokens: 100,
+      tokenBudget: 800,
+      used: 200,
+      usageRatio: 0.2,
+      trimmed: false,
+      untrimmedHistory: 100,
+      historyMessages: 0,
+      historyLimit: 0,
+      breakdown: {} as never,
+      parts: [],
+    });
+    await host.events.use.emit('session:step', {
+      sessionId: ROOM,
+      stepId: 'c',
+      kind: 'compress',
+      status: 'done',
+      text: '',
+    });
     expect(requests).toStrictEqual([{ sessionId: ROOM }, { sessionId: ROOM }]);
   });
 
-  it('session/compress 调压缩服务，压完才回、再请求一次用量；没压成回错误，不再请求用量', async () => {
+  it('session/compress 调压缩服务，压完才回；没压成回错误', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const calls: unknown[] = [];
@@ -2526,18 +2571,69 @@ describe('条目', () => {
         if (failure) throw new Error(failure);
       },
     });
-    const requests: unknown[] = [];
     const c = client(server());
     await c.init();
     await c.subscribe(s.id);
-    host.events.use.on('token:request', req => void requests.push(req));
     await c.call('session/compress', { sessionId: s.id });
     expect(calls).toEqual([[s.id, { reason: 'manual' }]]);
-    expect(requests).toEqual([{ sessionId: s.id, platform: 'webui' }]);
 
     failure = '摘要模型不在';
     expect((await c.fail('session/compress', { sessionId: s.id })).message).toContain('摘要模型不在');
-    expect(requests).toHaveLength(1);
+  });
+
+  it('会话历史的结构变了（压缩做完、清空消息历史、history:changed）：有人订阅、手上有用量的会话请 agent 重报一次，平台取那次用量的', async () => {
+    const { server, sm, host } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const watched = await sm.createSession({ name: 'W' });
+    const unseen = await sm.createSession({ name: 'U' });
+    const c = client(server());
+    await c.init();
+    await c.subscribe(s.id);
+    await c.subscribe(watched.id);
+    const usage = (sessionId: string, platform: string) =>
+      host.events.use.emit('token:usage', {
+        sessionId,
+        platform,
+        contextWindow: 1000,
+        maxTokens: 100,
+        tokenBudget: 800,
+        used: 200,
+        usageRatio: 0.2,
+        trimmed: false,
+        untrimmedHistory: 100,
+        historyMessages: 0,
+        historyLimit: 0,
+        breakdown: {} as never,
+        parts: [],
+      });
+    await usage(s.id, 'cli');
+    await usage(unseen.id, 'cli');
+    const requests: Array<{ sessionId: string; platform?: string }> = [];
+    host.events.use.on('token:request', req => void requests.push(req));
+    const step = (sessionId: string, kind: string, status: 'start' | 'done' | 'error') =>
+      host.events.use.emit('session:step', { sessionId, stepId: `${kind}-${status}`, kind, status, text: '' });
+
+    await step(s.id, 'compress', 'start');
+    await step(s.id, 'compress', 'error');
+    await step(s.id, 'media', 'done');
+    expect(requests, '没压成、别的步骤不算').toEqual([]);
+    await step(s.id, 'compress', 'done');
+    expect(requests).toEqual([{ sessionId: s.id, platform: 'cli' }]);
+    await host.events.use.emit('history:changed', { sessionId: s.id });
+    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: s.id, results: [] });
+    expect(requests).toHaveLength(3);
+    await host.hooks.use.run('memory:clear', { scope: 'all', results: [] });
+    expect(requests, '全部清空：只请有人订阅、手上有用量的').toEqual([
+      { sessionId: s.id, platform: 'cli' },
+      { sessionId: s.id, platform: 'cli' },
+      { sessionId: s.id, platform: 'cli' },
+      { sessionId: s.id, platform: 'cli' },
+    ]);
+    // 没人订阅的（unseen 有用量）、订阅了但还没有用量的（watched）都不请
+    await step(unseen.id, 'compress', 'done');
+    await step(watched.id, 'compress', 'done');
+    await host.events.use.emit('history:changed', { sessionId: unseen.id });
+    expect(requests).toHaveLength(4);
   });
 
   it('会话里的一步（session:step）：notice 从开始推到结束、结束时换成结果那一句，带 step（在做的为 running，做完、出错的为 ended）；回合里开始的算这一轮的条目，回合外的不挂回合；没开始过的结束不推；这一轮被停下时还在做的照旧在做', async () => {

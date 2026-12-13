@@ -228,7 +228,6 @@ async function run(caps: Caps): Promise<void> {
     isRunning: id => timeline.isRunning(id),
     isOwner,
     runningBackground: id => background.runningBySession().get(id) ?? 0,
-    requestUsage,
     ownerPrompt: timeline.ownerPrompt,
     approvalsOf: sessionId => approval.service.list({ sessionId }),
   });
@@ -383,12 +382,27 @@ async function run(caps: Caps): Promise<void> {
     timeline.replyCheck();
     await next();
   });
-  // 消息历史清掉之后（/clear），订阅的客户端重新取快照。删除会话也经这条钩子，那时会话已不在，删除由列表增量告知
+  /**
+   * 会话历史的结构变了（压缩做完、清掉消息历史、history:changed）：订阅的客户端重新取快照，有人订阅、手上有用量的会话请 agent
+   * 重报用量。用量只在 agent 调模型与回应 token:request 时报，不重报的话要等这个会话下一次调模型才变
+   */
+  const historyChanged = (sessionId: string) => {
+    timeline.resync(sessionId);
+    if (server.subscribedSessions().has(sessionId)) timeline.staleUsage(sessionId);
+  };
+  // 消息历史清掉之后（/clear）；只清别的类型（摘要、召回的记忆等）时聊天记录没变，提示里有什么变了，只重报用量。删除会话也经这条钩子，
+  // 那时会话已不在，删除由列表增量告知
   hooks.use.middleware('memory:clear', async (data, next) => {
     await next();
-    if (data.types && !data.types.includes('context')) return;
-    const ids = data.scope === 'all' ? server.subscribedSessions() : [data.sessionId];
-    for (const id of ids) if (id !== undefined && sm.getSession(id)) timeline.resync(id);
+    if (historyCleared(data)) timeline.clearHistory(data.scope === 'all' ? undefined : data.sessionId);
+    const context = !data.types || data.types.includes('context');
+    const subscribed = server.subscribedSessions();
+    const ids = data.scope === 'all' ? new Set([...subscribed, ...timeline.usageSessions()]) : [data.sessionId];
+    for (const id of ids) {
+      if (id === undefined || !sm.getSession(id)) continue;
+      if (context) historyChanged(id, subscribed);
+      else timeline.staleUsage(id, subscribed.has(id));
+    }
   });
   events.use.on('outbound:stream', timeline.stream);
   events.use.on('tool:execute', timeline.tool);
@@ -412,8 +426,11 @@ async function run(caps: Caps): Promise<void> {
   });
   events.use.on('agent:queue', ({ sessionId, waiting }) => timeline.queue(sessionId, waiting));
   events.use.on('token:usage', timeline.usage);
-  events.use.on('session:step', timeline.step);
-  events.use.on('history:changed', ({ sessionId }) => timeline.resync(sessionId));
+  events.use.on('session:step', step => {
+    timeline.step(step);
+    if (step.kind === 'compress' && step.status === 'done') historyChanged(step.sessionId);
+  });
+  events.use.on('history:changed', ({ sessionId }) => historyChanged(sessionId));
 
   caps.provide.use(
     sessionProtocol,
