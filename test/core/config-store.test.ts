@@ -265,6 +265,17 @@ describe('字典读写不落原型链', () => {
     expect(store.getPluginConfig('toString')).toEqual({});
   });
 
+  it('get 只读文档自有的顶层键：经 host-config 读 constructor、toString、__proto__ 都交回 undefined，不抛错', () => {
+    const { app } = track(hostedApp());
+    const doc = app.bind({ hostConfig }).hostConfig.use;
+    for (const key of ['constructor', 'toString', '__proto__']) expect(() => doc.get(key as never), key).not.toThrow();
+    expect(['constructor', 'toString', '__proto__'].map(key => doc.get(key as never))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it('servicePreferences 的 JSON 危险键与 set 危险键都不写入', () => {
     const poisoned = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{},"servicePreferences":{"llm":"a","__proto__":{"pollutedPref":"yes"},"constructor":"x"}}',

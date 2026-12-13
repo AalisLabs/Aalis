@@ -80,6 +80,12 @@ export interface SecretProvider {
  * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
  */
 export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
+  /**
+   * 原段里的引用缺省记成待删：落盘之后没人引用的键从密钥存储里删掉。`keepSecrets` 为 true 时不记，被这次写入去掉的引用
+   * 指向的键留在密钥存储里，成为没人引用的键，由 unreferencedSecrets 列出、由人经 removeSecret 处置。配置同步写回规范化的
+   * 结果时这样调：它裁掉的是手改留下的 schema 外字段，不是宿主要删的引用
+   */
+  setPluginConfig(instanceId: string, next: Record<string, unknown>, opts?: { keepSecrets?: boolean }): void;
   persist(notes: ConfigNotes): Promise<boolean>;
   /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
   subscribe(fn: () => void): () => void;
@@ -173,7 +179,8 @@ export function createConfigStore(
   let secretsRefused = false;
   let refusedGen = 0;
   // 宿主经自己的写入换掉、删掉或新建的键，与经 removeSecret 点名要删的键：文档落盘之后，不再被任何配置引用的就从密钥存储里
-  // 删掉。手改配置文件不经这里，不触发删除；手加进 secrets.yaml 还没被引用的键不点名就不在其中
+  // 删掉。手改配置文件不经这里，不触发删除；配置同步写回时被它裁掉的字段里的引用也不记（keepSecrets），那些键留着、没人引用；
+  // 手加进 secrets.yaml 还没被引用的键不点名就不在其中
   const orphanCandidates = new Set<string>();
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
@@ -199,7 +206,8 @@ export function createConfigStore(
         for (const entry of [...subscribers]) if (subscribers.has(entry)) entry.fn();
       });
     },
-    get: key => config[key],
+    // 只读自有键：文档里没有的键是 undefined，不是原型链上的 constructor、toString 之类
+    get: key => (Object.hasOwn(config, key) ? config[key] : undefined),
     getAll: () => config,
     // 顶层键与值里各层的键同一规则：危险键名不写（给 __proto__ 赋对象会换掉文档的原型），值是 undefined 即没有这个键
     set: (key, value) => {
@@ -211,11 +219,11 @@ export function createConfigStore(
       assertSafePluginId(instanceId);
       return (Object.hasOwn(config.plugins, instanceId) ? config.plugins[instanceId] : {}) as T;
     },
-    setPluginConfig(instanceId, next) {
+    setPluginConfig(instanceId, next, opts) {
       assertSafePluginId(instanceId);
       // 先拷再记被换掉的键：拒收的写入在拷贝时抛出，那之前什么都没动
       const own = intoDocument(next, 2);
-      markReplaced(instanceId);
+      if (!opts?.keepSecrets) markReplaced(instanceId);
       config.plugins[instanceId] = own;
     },
     removePluginConfig(instanceId) {
@@ -405,7 +413,7 @@ export function applyServicePreferences(
   for (const scope of scopes(next)) {
     const before = prefsOf(previous, scope);
     for (const [name, contextId] of Object.entries(prefsOf(next, scope))) {
-      if (!Object.hasOwn(before, name) || before[name] !== contextId) live.prefer(name, contextId, scope);
+      if (before[name] !== contextId) live.prefer(name, contextId, scope);
     }
   }
 }
@@ -501,15 +509,6 @@ function stringDict(input: unknown): Record<string, string> {
   return out;
 }
 
-/** 文档里由宿主专门处理的顶层键：读入时逐个规范化；其余顶层键不另规范化 */
-const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
-  'logLevel',
-  'plugins',
-  'disabledPlugins',
-  'servicePreferences',
-  'pluginServicePreferences',
-]);
-
 function normalize(input: Partial<ConfigDocument>): ConfigDocument {
   // 读入的文档整份照配置的拷贝规则收下：根与各层里纯数据之外的值在这里抛出，JSON 解出的 __proto__ 等键各层都不留。
   // 下面各段只管形态
@@ -524,7 +523,7 @@ function normalize(input: Partial<ConfigDocument>): ConfigDocument {
   for (const [key, value] of Object.entries(doc)) {
     if (key === 'servicePreferences') merged.servicePreferences = stringDict(value);
     else if (key === 'pluginServicePreferences') merged.pluginServicePreferences = copyPluginPreferences(value);
-    else if (!CORE_TOP_LEVEL_KEYS.has(key)) merged[key] = value;
+    else if (!Object.hasOwn(merged, key)) merged[key] = value;
   }
   return merged;
 }

@@ -1,4 +1,4 @@
-import { type App, config, definePlugin, type Logger, lifecycle, type PluginDefinition } from '@aalis/core';
+import { type App, config, definePlugin, type Logger, lifecycle, type PluginDefinition, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
@@ -274,6 +274,98 @@ describe('加载前配置同步', () => {
     expect(f.saved[0]).toMatchObject({ plugins: { later: { known: 2, nested: { filled: 7 } } } });
     await f.app.stop();
   });
+
+  it('已登记的可复用模块，文档里新写进一个后缀段（不经热重载）：rescan 登记它时首次 apply 拿到的与文档里的都是规范化之后的', async () => {
+    const f = fixture();
+    f.add('one');
+    await f.discovery.loadAll();
+    f.seen.length = 0;
+    f.store.setPluginConfig('one:late', { known: 4, unknown: true });
+    expect(await f.discovery.rescan()).toEqual([]);
+    const expected = { known: 4, nested: { filled: 7 } };
+    expect(f.seen).toEqual([expected]);
+    expect(f.store.getPluginConfig('one:late')).toEqual(expected);
+    await f.app.stop();
+  });
+
+  it('宿主直接登记的可复用模块，冷启动时文档里已有它的后缀段：同样规范化之后再登记', async () => {
+    const f = fixture();
+    const hosted = definePlugin({
+      name: 'hosted',
+      reusable: true,
+      configSchema: { known: { type: 'number', label: 'K', default: 1 } },
+      uses: { config },
+      apply({ config: value }) {
+        f.seen.push(structuredClone(value.use));
+      },
+    });
+    await f.app.plugins.register(hosted, { known: 1 });
+    f.seen.length = 0;
+    f.store.setPluginConfig('hosted:x', { unknown: true });
+    await f.discovery.loadAll();
+    expect(f.seen).toEqual([{ known: 1 }]);
+    expect(f.store.getPluginConfig('hosted:x')).toEqual({ known: 1 });
+    await f.app.stop();
+  });
+
+  it('给已登记的包换代码，文档里另有它还没登记的后缀段：那一段按新定义同步，新定义多出的字段不被旧定义的 schema 裁掉', async () => {
+    const f = fixture();
+    f.add('one');
+    await f.discovery.loadAll();
+    f.store.setPluginConfig('one:late', { known: 4, extra: 9 });
+    f.loader.reload = async () =>
+      definePlugin({
+        name: 'one',
+        reusable: true,
+        configSchema: {
+          known: { type: 'number', label: 'K', default: 1 },
+          nested: { label: 'N', fields: { filled: { type: 'number', label: 'F', default: 7 } } },
+          extra: { type: 'number', label: 'E', default: 5 },
+        },
+        apply() {},
+      });
+    expect(await f.discovery.reload('one')).toBe(true);
+    expect(f.store.getPluginConfig('one:late')).toEqual({ known: 4, extra: 9, nested: { filled: 7 } });
+    await f.app.stop();
+  });
+
+  it('新导入的一份同步时抛错、主实例已卸载而后缀实例还在册：文档里还没登记的后缀段按在册的定义规范化之后再登记', async () => {
+    const f = fixture();
+    f.add('one');
+    await f.discovery.loadAll();
+    await f.app.plugins.unload('one');
+    f.seen.length = 0;
+    f.store.setPluginConfig('one:late', { known: 4, unknown: true });
+    // 默认值写成了函数：这一份同步时抛错，不登记
+    f.loader.reload = async () =>
+      definePlugin({
+        name: 'one',
+        reusable: true,
+        configSchema: { known: { type: 'number', label: 'K', default: (() => 1) as never } },
+        apply() {},
+      });
+    expect(await f.discovery.rescan()).toEqual([]);
+    const expected = { known: 4, nested: { filled: 7 } };
+    expect(f.seen).toEqual([expected]);
+    expect(f.store.getPluginConfig('one:late')).toEqual(expected);
+    await f.app.stop();
+  });
+
+  it('已登记的实例 rescan 时不再同步：配置段不动、不落盘，校验告警不重记', async () => {
+    const f = fixture();
+    f.add('one');
+    await f.discovery.loadAll();
+    const warns: string[] = [];
+    f.app.logger.warn = (...args: unknown[]) => void warns.push(args.map(String).join(' '));
+    // 只写文档、不重载：对齐运行态是热重载与 applyPluginConfig 的事
+    f.store.setPluginConfig('one', { known: 'x', unknown: true, nested: { filled: 7 } });
+    f.saved.length = 0;
+    expect(await f.discovery.rescan()).toEqual([]);
+    expect(f.store.getPluginConfig('one')).toEqual({ known: 'x', unknown: true, nested: { filled: 7 } });
+    expect(f.saved).toEqual([]);
+    expect(warns).toEqual([]);
+    await f.app.stop();
+  });
 });
 
 describe('syncPluginDefaults 政策', () => {
@@ -376,6 +468,31 @@ describe('syncPluginDefaults 政策', () => {
 });
 
 describe('配置热重载编排（watch → 同政策裁剪 → reload）', () => {
+  it('服务偏好只应用文件里改了的：没变的那一项不改回管理动作在运行态设的偏好，改了的照常应用', async () => {
+    let push: ((next: Record<string, unknown>) => void) | undefined;
+    const { app, store } = hostedApp(
+      { servicePreferences: { 'zz-svc': 'a' } },
+      {
+        provider: {
+          watch: cb => {
+            push = cb as (next: Record<string, unknown>) => void;
+            return () => {};
+          },
+        },
+      },
+    );
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store));
+    const live = app.bind({ services }).services.use;
+    // 管理动作只改运行态，文档里还是 a
+    live.prefer('zz-svc', 'b');
+    // 偏好的应用在热重载的同步段里，push 返回时已做完
+    push?.({ logLevel: 'error', plugins: {}, servicePreferences: { 'zz-svc': 'a' }, zzOther: 1 });
+    expect(live.preferred('zz-svc')).toBe('b');
+    push?.({ logLevel: 'error', plugins: {}, servicePreferences: { 'zz-svc': 'c' }, zzOther: 1 });
+    expect(live.preferred('zz-svc')).toBe('c');
+    await app.stop();
+  });
+
   it('watch 推送的快照裁剪 schema 外字段并 reload：apply 重跑且内置 config 拿到新值', async () => {
     let pushSnapshot: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(

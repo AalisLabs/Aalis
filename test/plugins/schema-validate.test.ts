@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ConfigSchema, validateConfig } from '../../packages/schema-config/src/index.js';
+import { type ConfigSchema, parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { resolveText } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
@@ -197,6 +197,22 @@ describe('validateConfig required 与缺失语义', () => {
   it('只认自有属性：原型上的同名键（valueOf、toString）不算已配置（与 parseConfig 一致）', () => {
     const schema: ConfigSchema = { valueOf: field('string', { required: true }), toString: field('string') };
     expect(issuesOf(schema, {})).toEqual([{ path: 'valueOf', message: '必填字段缺失', kind: 'missing' }]);
+  });
+
+  it('default 写成 undefined 与没写同义：required 时报缺，与 parseConfig 拒绝激活一致（数组元素里的也是）', () => {
+    const schema: ConfigSchema = {
+      p: field('number', { required: true, default: undefined }),
+      jobs: {
+        type: 'array',
+        label: 'J',
+        items: { name: { type: 'string', label: 'N', required: true, default: undefined } },
+      },
+    };
+    expect(issuesOf(schema, { jobs: [{}] })).toEqual([
+      { path: 'p', message: '必填字段缺失', kind: 'missing' },
+      { path: 'jobs[0].name', message: '必填字段缺失', kind: 'missing' },
+    ]);
+    expect(() => parseConfig(schema, { jobs: [] })).toThrow();
   });
 });
 

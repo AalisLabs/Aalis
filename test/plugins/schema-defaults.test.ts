@@ -159,4 +159,12 @@ describe('defaultsFrom 派生规则', () => {
     const schema: ConfigSchema = { n: { type: 'number', label: 'N', default: undefined } };
     expect(Object.keys(defaultsFrom(schema))).toEqual([]);
   });
+
+  it('必填的 string、textarea 把 default 写成 undefined：与没写 default 同样产出空串占位', () => {
+    const schema: ConfigSchema = {
+      s: { type: 'string', label: 'S', required: true, default: undefined },
+      t: { type: 'textarea', label: 'T', required: true, default: undefined },
+    };
+    expect(defaultsFrom(schema)).toEqual({ s: '', t: '' });
+  });
 });

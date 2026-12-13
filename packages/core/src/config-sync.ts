@@ -110,8 +110,9 @@ export function syncPluginDefaults(
 
 /**
  * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动每批定下要登记的定义后、交给 App 登记前，规范化各定义的主实例
- * 与已配置的复用实例，这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次
- *（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
+ * 与已配置的复用实例，以及发现驱动同一批里按注册表里的定义登记的后缀实例（模块早已登记、不在这一批里，文档里有它的段而它
+ * 还没登记；定义取法见 {@link definitionOf}）。这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同
+ * （装进了新插件）就落盘一次（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
  * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
  * 发现驱动随后按文档取每个实例的配置交给 App，首次 apply 拿到的就是规范化后的这一份。
  * 有实例的配置段被改了就通知 host-config 的 watch。某个定义同步时抛错只记该条、不登记它，其余照常
@@ -122,6 +123,14 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
       const ready: PluginDefinition[] = [];
       let changed = false;
       const round: SyncRound = { moved: [], written: new Map() };
+      const sync = (definition: PluginDefinition, id: string): void => {
+        const synced = syncPluginConfig(app, store, definition, id, round, opts);
+        warnConfigProblems(app, store, definition, id);
+        if (!synced) return;
+        app.logger.debug(`同步插件配置: ${id}`);
+        changed = true;
+        store.changed();
+      };
       for (const definition of definitions) {
         try {
           const ids = [definition.name];
@@ -131,18 +140,20 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
               if (suffix && moduleName === definition.name) ids.push(id);
             }
           }
-          for (const id of ids) {
-            const synced = syncPluginConfig(app, store, definition, id, round, opts);
-            warnConfigProblems(app, store, definition, id);
-            if (!synced) continue;
-            app.logger.debug(`同步插件配置: ${id}`);
-            changed = true;
-            store.changed();
-          }
+          for (const id of ids) sync(definition, id);
           ready.push(definition);
         } catch (err) {
           app.logger.error(`同步插件 "${definition.name}" 的配置失败，不加载:`, err);
         }
+      }
+      // 发现驱动同一批里还会按注册表里的定义登记文档里还没登记的后缀实例（模块早已登记、不在这一批里），先在这里规范化。
+      // 模块在这一批里的跳过：已按这一批的定义同步过，换代码时注册表里还是旧定义，按它再同步一遍会按旧 schema 裁掉新字段。
+      // 同步时抛错、不登记的那份不算在内：发现驱动这时按在册的定义登记它的后缀实例，这里也按在册的定义同步
+      const batch = new Set(ready.map(definition => definition.name));
+      for (const id of Object.keys(store.get('plugins'))) {
+        if (app.plugins.getPlugin(id) || batch.has(parseInstanceId(id).moduleName)) continue;
+        const definition = definitionOf(app, id);
+        if (definition) sync(definition, id);
       }
       const notes = describeConfig(app, store, ready);
       if (changed || store.notesChanged(notes)) saveSyncedConfig(app, store, round.moved, notes);
@@ -156,8 +167,9 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
  * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），停用名单里这一轮进出的实例停用或启用，
  * 经发现驱动登记文件里新出现的后缀实例（判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好与停用名单的基线
  * （不给时只应用新文档里的：偏好全部应用，名单里列着的停用），也交给同步作拆密钥的基线（见 {@link syncPluginDefaults}）。
- * 结束时（成功与失败都一样）文档与 `previous` 不同就通知 host-config 的 watch：热重载换下整份文档，不经 host-config
- * 的写方法。只换了密钥文件、文档没换时不通知；不给 `previous` 时按变了处理。配置文件解析失败的变更到不了这里
+ * 同步段做完（各实例的动作已发出、还没开始等它们；同步段抛错时一样）文档与 `previous` 不同就通知 host-config 的 watch：
+ * 热重载换下整份文档，不经 host-config 的写方法；文档到这里已定形，之后的动作不再改它，订阅方不等它们做完。
+ * 只换了密钥文件、文档没换时不通知；不给 `previous` 时按变了处理。配置文件解析失败的变更到不了这里
  */
 export async function handleConfigChanged(
   app: App,
@@ -169,59 +181,64 @@ export async function handleConfigChanged(
   app.logger.info('检测到配置变更，正在热重载...');
   const host = rootOf(app);
   try {
-    applyServicePreferences(host.services.use, store.getAll(), previous);
-    // 后缀实例由配置段定义，冷启动只登记文件里有的；重载同样以文件为准，没有配置段的就卸载，新出现的登记。
-    // 等着卸载的，下面的同步与重载都不碰，见 awaitsUnload
-    const gone = app.plugins
-      .getStatus()
-      .map(status => status.instanceId)
-      .filter(id => awaitsUnload(store, id));
+    let settled: Promise<unknown>;
+    try {
+      applyServicePreferences(host.services.use, store.getAll(), previous);
+      // 后缀实例由配置段定义，冷启动只登记文件里有的；重载同样以文件为准，没有配置段的就卸载，新出现的登记。
+      // 等着卸载的，下面的同步与重载都不碰，见 awaitsUnload
+      const gone = app.plugins
+        .getStatus()
+        .map(status => status.instanceId)
+        .filter(id => awaitsUnload(store, id));
 
-    // 与启动路径同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
-    // ——否则热重载读入的原始快照会绕过政策，内存态与启动态在字段清理上不一致。
-    const synced = syncPluginDefaults(app, store, opts, previous);
-    for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
+      // 与启动路径同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
+      // ——否则热重载读入的原始快照会绕过政策，内存态与启动态在字段清理上不一致。
+      const synced = syncPluginDefaults(app, store, opts, previous);
+      for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
 
-    // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
-    // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
-    /** 配置与运行态不同的：此刻判定、记日志，交回换配置的动作；相同的没有 */
-    const swapOf = (id: string): (() => unknown) | undefined => {
-      const next = configToReload(app, store, id, '配置已变更');
-      return next && (() => app.plugins.reload(id, { config: next }));
-    };
-    // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
-    // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
-    // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停
-    const was = new Set(previous?.disabledPlugins);
-    const actions: Array<() => unknown> = [];
-    for (const { instanceId: id } of app.plugins.getStatus()) {
-      const off = store.isPluginDisabled(id);
-      const flipped = off !== was.has(id);
-      if (flipped && off) {
-        actions.push(() => Promise.resolve(app.plugins.disable(id)).then(() => swapOf(id)?.()));
-        continue;
+      // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
+      // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
+      /** 配置与运行态不同的：此刻判定、记日志，交回换配置的动作；相同的没有 */
+      const swapOf = (id: string): (() => unknown) | undefined => {
+        const next = configToReload(app, store, id, '配置已变更');
+        return next && (() => app.plugins.reload(id, { config: next }));
+      };
+      // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
+      // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
+      // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停
+      const was = new Set(previous?.disabledPlugins);
+      const actions: Array<() => unknown> = [];
+      for (const { instanceId: id } of app.plugins.getStatus()) {
+        const off = store.isPluginDisabled(id);
+        const flipped = off !== was.has(id);
+        if (flipped && off) {
+          actions.push(() => Promise.resolve(app.plugins.disable(id)).then(() => swapOf(id)?.()));
+          continue;
+        }
+        const swap = swapOf(id);
+        if (flipped) actions.push(() => Promise.resolve(swap?.()).then(() => app.plugins.enable(id)));
+        else if (swap) actions.push(swap);
       }
-      const swap = swapOf(id);
-      if (flipped) actions.push(() => Promise.resolve(swap?.()).then(() => app.plugins.enable(id)));
-      else if (swap) actions.push(swap);
-    }
 
-    // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」
-    // 与对 watch 的通知，别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
-    // 这时才登记得上（还在册的不重复登记）。新出现的后缀实例按上面已规范化的文档登记，首次 apply 即带默认值
-    await Promise.all([
-      ...gone.map(id => {
-        app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
-        return Promise.resolve(app.plugins.unload(id)).then(() => discovery.registerConfiguredInstances());
-      }),
-      ...actions.map(act => act()),
-      discovery.registerConfiguredInstances(),
-    ]);
+      // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，
+      // 别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
+      // 这时才登记得上（还在册的不重复登记）。新出现的后缀实例按上面已规范化的文档登记，首次 apply 即带默认值
+      settled = Promise.all([
+        ...gone.map(id => {
+          app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
+          return Promise.resolve(app.plugins.unload(id)).then(() => discovery.registerConfiguredInstances());
+        }),
+        ...actions.map(act => act()),
+        discovery.registerConfiguredInstances(),
+      ]);
+    } finally {
+      // 文档在这里已定形（同步段抛错时也已换下）：通知不等上面发出的动作
+      if (!sameConfigValue(previous, store.getAll())) store.changed();
+    }
+    await settled;
     app.logger.info('配置热重载完成');
   } catch (e) {
     app.logger.error('配置热重载失败:', e);
-  } finally {
-    if (!sameConfigValue(previous, store.getAll())) store.changed();
   }
 }
 
@@ -326,7 +343,8 @@ function syncPluginConfig(
   store.commitSecrets(writes);
   for (const [key, value] of writes) round.written.set(key, value);
   if (JSON.stringify(doc) === JSON.stringify(fileConfig)) return false;
-  store.setPluginConfig(id, doc);
+  // 裁掉的字段里的引用不记成待删：那是手改留下的（如字段名写错），键留在密钥存储里，由人经 unreferencedSecrets 处置
+  store.setPluginConfig(id, doc, { keepSecrets: true });
   // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
   for (const p of placed) round.moved.push(`${id} 的 ${p.path} 移进 secrets.yaml（键 ${p.key}）`);
   return true;

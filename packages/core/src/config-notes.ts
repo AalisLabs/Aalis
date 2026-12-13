@@ -68,7 +68,7 @@ function outsideSection(field: SchemaField | SchemaArray): boolean {
  */
 function fieldNote(key: string, field: SchemaField | SchemaArray, value: unknown): Draft {
   const hints: Text[] = [];
-  const hasDefault = 'default' in field;
+  const hasDefault = field.default !== undefined;
   if ('required' in field && field.required && !hasDefault) hints.push(t('hintRequired'));
   if ('secret' in field && field.secret === true) hints.push(t('hintSecret'));
   if (hasDefault && (value === undefined || value === null || value === '')) {

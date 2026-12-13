@@ -97,10 +97,7 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function load(): T {
-    if (!existsSync(absPath)) {
-      raw = null;
-      return opts.missing();
-    }
+    if (!existsSync(absPath)) return opts.missing();
     raw = readFileSync(absPath, 'utf-8');
     let parsed: unknown;
     try {

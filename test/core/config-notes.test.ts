@@ -105,6 +105,12 @@ describe('插件段', () => {
       bare: { type: 'string', label: '只有标签' },
       must: { type: 'number', label: '必填的数', required: true },
       mustWithDefault: { type: 'number', label: '有默认值的必填', required: true, default: 3 },
+      mustUndefinedDefault: {
+        type: 'number',
+        label: '默认值写成 undefined 的必填',
+        required: true,
+        default: undefined,
+      },
       key: { type: 'string', label: '密钥', secret: true },
       uri: {
         type: 'string',
@@ -151,10 +157,13 @@ describe('插件段', () => {
     );
   });
 
-  it('必填且没有默认值的括注「必填」，有默认值的不注', async () => {
+  it('必填且没有默认值的括注「必填」，有默认值的不注；default 写成 undefined 的算没有默认值', async () => {
     const notes = await notesFor({ mustWithDefault: 3 });
     expect(at(notes, 'plugins', 'zz-notes', 'must')?.lines).toEqual(['必填的数（必填）']);
     expect(at(notes, 'plugins', 'zz-notes', 'mustWithDefault')?.lines).toEqual(['有默认值的必填']);
+    expect(at(notes, 'plugins', 'zz-notes', 'mustUndefinedDefault')?.lines).toEqual([
+      '默认值写成 undefined 的必填（必填）',
+    ]);
   });
 
   it('密钥括注「填写后移进 secrets.yaml」', async () => {

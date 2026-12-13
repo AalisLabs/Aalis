@@ -457,6 +457,54 @@ describe('热重载', () => {
     expect(w.seen.calls).toBe(1);
   });
 
+  it('一个实例的清理不返回：文档同步完、各实例的动作发出之后的下一个微任务里就通知，不等这一轮做完', async () => {
+    const w = watchedWorld({ plugins: { slow: { known: 1, mood: 'sunny' } } });
+    const release = deferred();
+    try {
+      await registerFromDoc(
+        w.app,
+        w.store,
+        definePlugin({
+          name: 'slow',
+          configSchema: SCHEMA,
+          uses: { lifecycle },
+          apply({ lifecycle: lc }) {
+            lc.use.onDispose(() => release.promise);
+          },
+        }),
+      );
+      let finished = false;
+      void w.reload({ plugins: { slow: { known: 2, mood: 'sunny' } } }).then(() => {
+        finished = true;
+      });
+      await notified();
+      expect(w.seen.calls).toBe(1);
+      expect(finished, '这一轮还在等它关完').toBe(false);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it('同步时抛错（在册插件的默认值不是纯数据）、这一轮中止：文档已经换下，照样通知', async () => {
+    const w = watchedWorld({ plugins: { p: { known: 1, mood: 'sunny' }, bad: {} } });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    await registerFromDoc(
+      w.app,
+      w.store,
+      definePlugin({
+        name: 'bad',
+        configSchema: { when: field({ type: 'string', default: new Date(0) }) },
+        apply() {},
+      }),
+    );
+    const update = vi.spyOn(w.app.plugins, 'reload');
+
+    await w.reload({ plugins: { p: { known: 2, mood: 'sunny' }, bad: {} } });
+    expect(update, '同步段就中止了').not.toHaveBeenCalled();
+    expect(w.store.getPluginConfig('p')).toEqual({ known: 2, mood: 'sunny' });
+    expect(w.seen.calls).toBe(1);
+  });
+
   it('手改配置文件只动带标记字段：实例不重启，文档换上新值并通知', async () => {
     const w = watchedWorld({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const p = probe('p');

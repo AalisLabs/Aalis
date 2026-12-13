@@ -750,6 +750,33 @@ describe('登记、同步与热重载', () => {
     expect(seen).toEqual([{ uri: 'db://default-PLACEHOLDER' }]);
   });
 
+  it('热重载：手改把引用所在的字段名写错，同步当 schema 外字段裁掉它并落盘：引用的键留在密钥存储里，由 unreferencedSecrets 列出', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'p.apiKey' } } } }, { 'p.apiKey': 'sk-test-000' });
+    const discovery = createPluginDiscovery(w.app, loaderOf([probe('p').definition]), w.store);
+    await discovery.loadAll();
+    installConfigHotReload(w.app, w.store, discovery);
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKye: { $secret: 'p.apiKey' } } } });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(w.app);
+    expect(w.savedConfigs.at(-1)?.plugins.p, '同步裁掉了写错的字段并落盘').toEqual({ model: 'm1' });
+    expect(w.savedSecrets, '密钥文件没为删键重写').toEqual([]);
+    expect(w.host().unreferencedSecrets()).toEqual(['p.apiKey']);
+  });
+
+  it('冷启动：同步裁掉的字段里的引用同样不触发删除', async () => {
+    const w = world({ plugins: { p: { apiKye: { $secret: 'p.apiKey' } } } }, { 'p.apiKey': 'sk-test-000' });
+    await createPluginDiscovery(
+      w.app,
+      loaderOf([probe('p').definition]),
+      w.store,
+      withPluginConfigSync(w.app, w.store),
+    ).loadAll();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(w.savedConfigs.at(-1)?.plugins.p, '同步裁掉了写错的字段并落盘').toEqual({ model: 'm1' });
+    expect(w.savedSecrets, '密钥文件没为删键重写').toEqual([]);
+    expect(w.host().unreferencedSecrets()).toEqual(['p.apiKey']);
+  });
+
   it('默认值不是纯数据的定义：同步时抛错、不加载，它各实例的配置段原样留着，不记「已移进 secrets.yaml」；别的定义照常', async () => {
     const w = world({
       plugins: {

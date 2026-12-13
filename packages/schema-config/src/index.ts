@@ -70,7 +70,7 @@ export interface SessionFieldSpec {}
  * `secret`；只影响单一宿主呈现的交互属性由消费它们的宿主 api 包通过 declaration merging 注入。
  * 给人看的 label、description 与选项的 label 可以是字符串或文字对象（@aalis/schema-i18n），渲染宿主按读者语言渲染；
  * default 是取值，不是文字；须是纯数据（见 {@link cloneConfigValue}）：{@link defaultsFrom} 与 {@link parseConfig} 拷它时，
- * 不是纯数据的抛错。
+ * 不是纯数据的抛错。写成 `default: undefined` 与不写同义，各处都按没有默认值处理。
  */
 export interface SchemaField {
   type: SchemaFieldType;
@@ -418,7 +418,7 @@ export function defaultsFrom(schema: ConfigSchema | undefined): Record<string, u
       continue;
     }
     const field = entry as SchemaField;
-    if (field.required && TEXT_FIELD_TYPES.has(field.type) && (field.secret === true || !('default' in field))) {
+    if (field.required && TEXT_FIELD_TYPES.has(field.type) && (field.secret === true || field.default === undefined)) {
       out[key] = '';
     } else if (field.secret !== true && field.default !== undefined) {
       out[key] = cloneConfigValue(field.default);
@@ -430,7 +430,8 @@ export function defaultsFrom(schema: ConfigSchema | undefined): Record<string, u
 /**
  * 把默认值（通常是 {@link defaultsFrom} 的结果）深合并进配置：只填充缺失的键，已有的值（含显式 null）不覆盖。
  * 嵌套对象递归合并，只写了半块的分组照样补齐其余默认子键；数组与基础类型按「已存在则保留」处理。
- * 宿主的配置同步与 WebUI 保存插件配置用同一个合并，两条路径写出的配置形状一致。
+ * 宿主只在配置政策的一处调用它，配置同步与 host-config 的 applyPluginConfig（WebUI 保存插件配置经它）共用那一处，
+ * 两条路径写出的配置形状一致。
  */
 export function deepMergeDefaults(
   defaults: Record<string, unknown>,
@@ -722,7 +723,7 @@ function validateFields(
       // 显式 null（YAML 裸键），这类值照样走到这里，
       // 数组元素的默认值不参与任何合并（defaultsFrom 把 SchemaArray 当叶子），
       // 全靠这里放行——否则 required+default 的 item 字段会误报（如定时任务配置的 jobs[].platform）。
-      if (entry.required && !('default' in entry)) push(path, 'missing', { code: 'missing', text: t('missing') });
+      if (entry.required && entry.default === undefined) push(path, 'missing', { code: 'missing', text: t('missing') });
       continue;
     }
     if (entry.secret === true && isSecretRef(value)) continue;
