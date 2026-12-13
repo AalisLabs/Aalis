@@ -48,7 +48,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-/** 不验签的 id_token：插件直接从令牌端点经 TLS 拿到它，只核 nonce 与 aud */
+/** 不验签的 id_token：插件直接从令牌端点经 TLS 拿到它，只核 nonce、aud 与 sub */
 const idToken = (claims: Record<string, unknown>) =>
   `${[{ alg: 'RS256' }, claims].map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.')}.sig`;
 

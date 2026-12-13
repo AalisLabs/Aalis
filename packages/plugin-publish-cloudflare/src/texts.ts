@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名与配置项。下线页的内容、报错不进字典
+// 本插件自己的原文字典：显示名与配置项。报错不进字典
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 

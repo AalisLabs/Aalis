@@ -94,7 +94,7 @@ function sessionOf(body: unknown, previous?: Session): Session {
 
 /**
  * id_token 的声明，不验签：它是用授权码直接向令牌端点换来的（TLS 认得出对端），按 OpenID Connect 这种情形可以不验签，
- * 只核 nonce 与 aud 是不是这次登录的
+ * 只核 nonce 与 aud 是不是这次登录的、有没有 sub
  */
 function claimsOf(idToken: unknown): Record<string, unknown> {
   try {
