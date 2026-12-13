@@ -241,12 +241,15 @@ describe('换新', () => {
     expect(await authed(url, FIXED)).toBe(true);
   });
 
-  it('配置是 fixed 而 fixedToken 为空：按 persist，换新存进 token 文件', async () => {
+  it('配置是 fixed 而 fixedToken 为空：按 persist，access.txt 的模式一行写 persist，换新存进 token 文件', async () => {
     const { url, files, token } = await start({ tokenMode: 'fixed', fixedToken: '' });
+    const accessMode = () => /^# Token 模式：(.+)$/m.exec(String(files.get('data:/webui/access.txt')))?.[1];
     expect((await call(url, 'api/auth/token', token)).body.mode).toBe('persist');
+    expect(accessMode()).toBe('persist');
     const { body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
     expect(body.mode).toBe('persist');
     expect(files.get('data:/webui/token')).toBe(body.token);
+    expect(accessMode()).toBe('persist');
   });
 
   it('persist 的 token 文件写不进去：回 500，口令不变', async () => {

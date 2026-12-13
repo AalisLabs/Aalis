@@ -158,6 +158,10 @@ export default defineLocale<Source>()({
   packageNameInvalid: 'name must be a valid npm package name',
   marketVersionInvalid: 'version must be a valid version number',
   marketVersionMissing: 'The selected version does not exist',
+  marketChannelInvalid: 'channel must be stable, beta or prerelease',
+  marketInstallVersionUnavailable:
+    'The selected version does not exist on the install registry, is not in the selected channel, or does not upgrade the installed version',
+  marketUpdateVersionUnavailable: 'The selected update version is no longer available in this channel',
   marketVersionsUnavailable: 'Cannot read version information from the install registry right now',
   nameNotString: 'The name field must be a string',
   removeConfigNotBoolean: 'The removeConfig field must be a boolean',

@@ -337,7 +337,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     const lines = textLines([
       t('accessTitle', { app: names.displayName }),
       t('accessGenerated', { time: new Date().toISOString() }),
-      t('accessMode', { mode: uiConfig.tokenMode }),
+      t('accessMode', { mode: tokenMode }),
       '',
       `URL: ${url}`,
       `Token: ${authToken}`,

@@ -1046,8 +1046,12 @@ export function registerMarketplaceRoutes(
   route(expressApp, 'GET /api/marketplace/depgraph', gate(), async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : undefined;
-    if (!name || !PKG_NAME_RE.test(name) || (version && compareVersions(version, version) === undefined)) {
+    if (!name || !PKG_NAME_RE.test(name)) {
       res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
+    if (version && compareVersions(version, version) === undefined) {
+      res.status(400).json({ error: t('marketVersionInvalid') });
       return;
     }
     // 图算法只认 name→依赖名[]，不该知道版本；在此把扫描结果投影成它要的形状。
@@ -1132,15 +1136,18 @@ export function registerMarketplaceRoutes(
     const requestedChannel = req.body?.channel;
     const channel: MarketChannel =
       requestedChannel === 'beta' || requestedChannel === 'prerelease' ? requestedChannel : 'stable';
-    if (
-      version !== undefined &&
-      (typeof version !== 'string' ||
-        compareVersions(version, version) === undefined ||
-        !PKG_NAME_RE.test(npmPkg) ||
-        !['stable', 'beta', 'prerelease'].includes(requestedChannel))
-    ) {
-      res.status(400).json({ error: t('packageNameInvalid') });
-      return;
+    if (version !== undefined) {
+      const invalid = !PKG_NAME_RE.test(npmPkg)
+        ? 'packageNameInvalid'
+        : typeof version !== 'string' || compareVersions(version, version) === undefined
+          ? 'marketVersionInvalid'
+          : !['stable', 'beta', 'prerelease'].includes(requestedChannel)
+            ? 'marketChannelInvalid'
+            : undefined;
+      if (invalid) {
+        res.status(400).json({ error: t(invalid) });
+        return;
+      }
     }
     const pkgMgr = caps.packageManager.use;
     try {
@@ -1152,7 +1159,7 @@ export function registerMarketplaceRoutes(
           !allowedInChannel(version, channel) ||
           (local?.version && !isUpgrade(local.version, version))
         ) {
-          res.status(409).json({ error: 'Selected version is unavailable or does not upgrade the installed version' });
+          res.status(409).json({ error: t('marketInstallVersionUnavailable') });
           return;
         }
       }
@@ -1201,7 +1208,7 @@ export function registerMarketplaceRoutes(
     const raw = req.body?.targets;
     const requestedChannel = req.body?.channel;
     if (requestedChannel !== undefined && !['stable', 'beta', 'prerelease'].includes(requestedChannel)) {
-      res.status(400).json({ error: t('packageNameInvalid') });
+      res.status(400).json({ error: t('marketChannelInvalid') });
       return;
     }
     if (!Array.isArray(raw) || raw.length === 0) {
@@ -1230,7 +1237,7 @@ export function registerMarketplaceRoutes(
               !chosen[index]?.versions?.[target.version] || !allowedInChannel(target.version, requestedChannel),
           )
         ) {
-          res.status(409).json({ error: 'Selected update version is no longer available in this channel' });
+          res.status(409).json({ error: t('marketUpdateVersionUnavailable') });
           return;
         }
       }

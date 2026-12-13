@@ -457,6 +457,39 @@ describe('市场的版本来源与安装源一致', () => {
     expect((await post('/api/marketplace/install', { ...alpha, channel: 'beta' })).status).toBe(409);
     expect((await post('/api/marketplace/install', { ...alpha, channel: 'prerelease' })).status).toBe(200);
   });
+  it('安装与更新：选定的版本用不了时回 409，说明走字典；版本号、渠道不合法时回 400，说明指向版本或渠道，不说成包名', async () => {
+    const { get, post } = mount({
+      ...installSource,
+      install: vi.fn(async () => ({ ok: true })),
+      update: vi.fn(async () => ({ ok: true })),
+    } as never);
+    const c = { name: 'zz-plugin-c' };
+    expect(await post('/api/marketplace/install', { ...c, version: '2.2.0-alpha.1', channel: 'beta' })).toEqual({
+      status: 409,
+      body: { error: '所选版本在安装源上不存在、不属于所选渠道，或不比已装的版本新' },
+    });
+    expect(
+      await post('/api/marketplace/update', { targets: [{ ...c, version: '2.1.0-beta.10' }], channel: 'stable' }),
+    ).toEqual({ status: 409, body: { error: '所选的更新版本已不在这个渠道里' } });
+    const versionInvalid = { status: 400, body: { error: 'version 必须是合法版本号' } };
+    const channelInvalid = { status: 400, body: { error: 'channel 必须是 stable、beta 或 prerelease' } };
+    expect(await post('/api/marketplace/install', { ...c, version: '../bad', channel: 'stable' })).toEqual(
+      versionInvalid,
+    );
+    expect(await get('/api/marketplace/depgraph', { name: 'zz-plugin-c', version: '../bad' })).toEqual(versionInvalid);
+    expect(await post('/api/marketplace/install', { ...c, version: '2.0.0' })).toEqual(channelInvalid);
+    expect(await post('/api/marketplace/install', { ...c, version: '2.0.0', channel: 'nightly' })).toEqual(
+      channelInvalid,
+    );
+    expect(
+      await post('/api/marketplace/update', { targets: [{ ...c, version: '2.0.0' }], channel: 'nightly' }),
+    ).toEqual(channelInvalid);
+    // 包名不合法的照旧说包名
+    expect(await post('/api/marketplace/install', { name: '../zz', version: '2.0.0', channel: 'stable' })).toEqual({
+      status: 400,
+      body: { error: 'name 必须是合法 npm 包名' },
+    });
+  });
   it('详情按需列出安装源所有正式与 beta 版本，并禁止已装包降级', async () => {
     const { get, post } = mount({ ...installSource, install: vi.fn(async () => ({ ok: true })) } as never);
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
