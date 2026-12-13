@@ -47,6 +47,7 @@ export default defineLocale<Source>()({
   online: 'sidecar online (version {version})',
   onlineManaged: 'sidecar online (version {version}, managed by this plugin)',
   unreachable: 'sidecar unreachable ({error})',
+  onDemand: 'the sidecar starts when the first message needs judging',
   starting:
     'sidecar starting ({seconds}s so far); until it is ready, judging falls back to replying only when mentioned',
   restartingFor:

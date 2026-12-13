@@ -1,14 +1,39 @@
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExecResult, ProcessService, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { type CheckResult, type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { network } from '../../packages/api-network/src/index.js';
+import {
+  type ExecResult,
+  type ProcessService,
+  processService,
+  type SpawnHandle,
+  type SpawnOptions,
+} from '../../packages/api-process/src/index.js';
+import { trigger } from '../../packages/api-trigger/src/index.js';
+import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
+import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { type Sidecar, sidecarTarget, superviseSidecar } from '../../packages/plugin-trigger-laya/src/sidecar.js';
-import { defineTexts, resolveText, TextError, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
+import {
+  defineTexts,
+  localize,
+  resolveText,
+  TextError,
+  type TextRef,
+  toSource,
+} from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { phaseData } from '../fixtures/inbound-phase.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-trigger-laya 的托管侧车（sidecar.ts）：启动侧车进程的参数、就绪行、退出后退避重启、首次启动侧车进程前地址已被占用、
 // 没有 process 服务、启动超时、停止即中止 spawn 的 signal 并等它退出。process 服务是假的（不启动真进程），时钟用假时钟；
-// 接进插件后的行为见 trigger-laya.test.ts「托管侧车」。
+// 插件何时启动侧车用内存里的网络替身验证，实际 HTTP 请求见 trigger-laya.test.ts「托管侧车」。
 // ════════════════════════════════════════════════════════════
 
 const DIR = '/opt/laya/listener-sidecar';
@@ -132,6 +157,172 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('托管侧车：被选中后按需启动', () => {
+  const rule = definePlugin({
+    name: 'rule',
+    uses: { provide },
+    apply({ provide }) {
+      provide.use(trigger, { label: '规则' }, { priority: 0 });
+    },
+  });
+
+  async function setup({ withMemory = true, scoreStatus = 200 } = {}) {
+    const hub = new LogHub();
+    const logs: LogEntry[] = [];
+    hub.onEntry(entry => logs.push(entry));
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
+    const { service, children } = fakeProcess();
+    onTestFinished(() => {
+      const stopping = app.stop();
+      for (const child of children) child.exit(null, 'SIGTERM');
+      return stopping;
+    });
+    await registerHubs(app);
+    const host = app.bind({ provide, hooks, services });
+    host.provide.use(processService, service);
+    if (withMemory) host.provide.use(memory, { getFullHistory: async () => [] } as never);
+    const archived: string[] = [];
+    host.provide.use(messageArchive, {
+      async archiveIncoming(message: IncomingMessage) {
+        archived.push(message.content);
+      },
+    } as never);
+    const requests: string[] = [];
+    host.provide.use(network, {
+      async fetchFixed(_caller: string, url: string, init?: RequestInit) {
+        const path = new URL(url).pathname;
+        requests.push(`${init?.method ?? 'GET'} ${path}`);
+        if (path === '/health') return new Response(null, { status: 503 });
+        return Response.json({ logit: 1, threshold: 0 }, { status: scoreStatus });
+      },
+    } as never);
+    let check: CheckSpec | undefined;
+    host.provide.use(doctor, {
+      registerCheck(spec: CheckSpec) {
+        check = spec;
+        return () => {};
+      },
+    } as never);
+    await app.plugins.register(layaPlugin, { sidecarDir: DIR });
+    await settle();
+    expect(host.services.use.all(trigger)[0]?.contextId).toBe(layaPlugin.name);
+    const send = async (extra: Partial<IncomingMessage> = {}) => {
+      const message = {
+        platform: 'test',
+        sessionType: 'group',
+        sessionId: 'group',
+        userId: '1',
+        selfId: '2',
+        content: '早',
+        ...extra,
+      };
+      const reached = await host.hooks.use.run('inbound:trigger', phaseData(message));
+      await settle();
+      return reached;
+    };
+    const diagnose = async () => (await check!.run()) as CheckResult;
+    return { app, host, children, requests, archived, logs, send, diagnose };
+  }
+
+  it('首批消息并发到达时只启动一次，只回点名，诊断不重复探活', async () => {
+    const { children, requests, archived, logs, send, diagnose } = await setup();
+    const mention = { content: '<at self id="2">助手</at> 在吗' };
+    expect(await Promise.all([send(), send(mention)])).toEqual([false, true]);
+    expect(archived).toEqual(['早']);
+    expect(logs.find(e => e.message.startsWith('[laya] 判定 |'))?.message).toContain('后备判定=侧车启动中');
+    expect(logs.filter(e => e.level === 'error')).toEqual([]);
+    expect(children).toHaveLength(1);
+    await diagnose();
+    expect(requests).toEqual(['GET /health']);
+  });
+
+  it('高优先级插件随后登记并接管，没有消息就不启动侧车', async () => {
+    const { app, host, children, requests } = await setup();
+    await app.plugins.register(rule);
+    await settle();
+    expect(host.services.use.all(trigger)[0]?.contextId).toBe(rule.name);
+    expect(children).toHaveLength(0);
+    expect(requests).toEqual([]);
+  });
+
+  it('切走又立即切回，首条消息不问正在停的旧侧车，旧进程退出后才启动新的', async () => {
+    const { app, host, children, requests, send } = await setup();
+    host.services.use.prefer(trigger, layaPlugin.name);
+    await app.plugins.register(rule);
+    await send();
+    children[0].ready();
+    await settle();
+    host.services.use.prefer(trigger, rule.name);
+    host.services.use.prefer(trigger, layaPlugin.name);
+    expect(await send()).toBe(false);
+    expect(children[0].opts?.signal?.aborted).toBe(true);
+    expect(children).toHaveLength(1);
+    children[0].exit(null, 'SIGTERM');
+    await settle();
+    expect(children).toHaveLength(2);
+    expect(requests).toEqual(['GET /health', 'GET /health']);
+  });
+
+  it('旧进程退出前再次切走，不把排队的启动请求带到下次生效', async () => {
+    const { app, host, children, requests, send } = await setup();
+    await send();
+    await app.plugins.register(rule);
+    host.services.use.prefer(trigger, layaPlugin.name);
+    await send();
+    host.services.use.prefer(trigger, rule.name);
+    host.services.use.prefer(trigger, layaPlugin.name);
+    children[0].exit(null, 'SIGTERM');
+    await settle();
+    expect(children).toHaveLength(1);
+    expect(requests).toEqual(['GET /health']);
+  });
+
+  it.each([
+    ['没有机器人账号', true, { selfId: undefined }],
+    ['memory 缺席', false, {}],
+  ] as const)('%s时直接按后备判定，不启动侧车', async (reason, withMemory, extra) => {
+    const { children, requests, logs, send } = await setup({ withMemory });
+    expect(await send(extra)).toBe(false);
+    expect(logs.some(e => e.message.includes(`后备判定=${reason}`))).toBe(true);
+    expect(children).toHaveLength(0);
+    expect(requests).toEqual([]);
+  });
+
+  it('切走时停掉侧车，切回后熔断期内不启动，熔断到期后的首条才重新启动', async () => {
+    const { app, host, children, requests, send } = await setup({ scoreStatus: 500 });
+    await send();
+    children[0].ready();
+    await settle();
+    for (let i = 0; i < 3; i++) await send();
+    await app.plugins.register(rule);
+    await settle();
+    expect(children[0].opts?.signal?.aborted).toBe(true);
+    children[0].exit(null, 'SIGTERM');
+    await settle();
+    host.services.use.prefer(trigger, layaPlugin.name);
+    await settle();
+    expect(await send()).toBe(false);
+    expect(requests).toEqual(['GET /health', ...Array(3).fill('POST /v1/score')]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(children).toHaveLength(1);
+    expect(await send()).toBe(false);
+    expect(children).toHaveLength(2);
+    expect(requests.at(-1)).toBe('GET /health');
+  });
+
+  it('等待首次判定时诊断报 ok，说明启动时机，不探 /health', async () => {
+    const { children, requests, diagnose } = await setup();
+    const result = await diagnose();
+    expect(result.level).toBe('ok');
+    expect(toSource(result.message)).toBe('Laya 触发判定生效中：首次需要判定消息时才启动侧车');
+    expect(localize(result.message, text => resolveText(text, ['en']))).toBe(
+      'Laya trigger judging is in effect: the sidecar starts when the first message needs judging',
+    );
+    expect(requests).toEqual([]);
+    expect(children).toHaveLength(0);
+  });
 });
 
 describe('托管侧车：启动进程与就绪', () => {

@@ -45,6 +45,7 @@ const SOURCE = {
   online: '侧车在线（版本 {version}）',
   onlineManaged: '侧车在线（版本 {version}，由本插件托管）',
   unreachable: '侧车不可达（{error}）',
+  onDemand: '首次需要判定消息时才启动侧车',
   starting: '侧车启动中（已 {seconds}s），就绪前按后备判定只回点名',
   restartingFor: '侧车重启中（已 {seconds}s，此前连续退出 {count, number} 次）',
   restarting: '{reason}，{wait}s 后重启（连续 {count} 次）',

@@ -467,6 +467,7 @@
 - @aalis/core（破坏性）：配置文档里的 `servicePreferences`、`pluginServicePreferences` 写错形状时报错点名，与 `plugins`、`disabledPlugins` 同一处置：整段或某个插件的那一段不是映射（写成了列表或单独一个值），或哪一项的值不是字符串，启动时报错、不启动；运行中手改成这样的，这次改动搁置、文件不动。此前照常启动、把写错的部分当成没写，下一次保存就从文件里抹掉。留空的段照旧当作没有偏好。
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
+- @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
 - @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
 - @aalis/plugin-webui-client：设置的「外观」里可以选一张图当壁纸，铺在会话与新会话页的文字后面，上面盖一层主题的底色，两侧盖得更厚，显露程度分淡、适中、明显三档。与主题分开，换主题时图不变；图存在本浏览器里，别的设备上另选。
 - @aalis/plugin-webui-client：会话列表里工作区组与房间组的开合记在本浏览器，刷新页面、离开会话区再回来都照上次的；原先每次回到默认（工作区展开、房间折叠）。
@@ -1254,7 +1255,7 @@
 - @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
 - @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
 - @aalis/plugin-persona、@aalis/plugin-skills：跟随 storage 扫完人设卡、技能目录的第一遍才登记服务、贡献与钩子，技能插件的工具也是（storage 换人时等最新的那一遍），原先先登记、在就绪回调里扫；技能插件的 `apply` 改为异步。两者不再声明 `lifecycle`。
-- @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 是生效的触发插件时就托管侧车，去掉「应用已就绪」这个条件：排在它前面的触发插件比它晚发布时，侧车先启动、那一家上线后停掉。
+- @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 从激活起跟随触发插件的选择，启动托管侧车不再要求「应用已就绪」。
 - @aalis/plugin-authority：等级表 users.json 第一次载入之后才发布权限服务；原先先发布，storage 还没有提供者时改等级的回执带「未写入 users.json（等级表尚未载入），载入后写入」，这句去掉。storage 换成另一家时前一次读取还没读完的，只有最后发起的那次读取算数；原先先发起的那次后读完时，会按换之前那一家的文件重建等级表。网络策略在激活开头注入。
 
 ### 内核不计时，宿主给停机设上限

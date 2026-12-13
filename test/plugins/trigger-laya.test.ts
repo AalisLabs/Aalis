@@ -1387,6 +1387,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
     sidecar.health = DOWN;
     const proc = fakeProcess(opts);
     const t = await setup({ laya: { externalSidecar: false, sidecarDir: DIR }, process: proc.service });
+    await t.send(groupMsg('第一条'));
     await vi.waitFor(() => expect(proc.children).toHaveLength(1));
     return { ...t, proc };
   }
@@ -1404,7 +1405,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
     );
   }
 
-  it('生效时启动侧车进程，端口取侧车地址；就绪前按后备判定只回点名、不发请求、不记 error；就绪后照常判定', async () => {
+  it('首次判定时启动侧车进程，端口取侧车地址；就绪前按后备判定只回点名、不发请求、不记 error；就绪后照常判定', async () => {
     const { send, logs, diagnose, proc } = await managed();
     const args = proc.children[0].args;
     expect(args[args.indexOf('--port') + 1]).toBe(new URL(sidecar.url).port);
@@ -1515,8 +1516,8 @@ describe('plugin-trigger-laya：托管侧车', () => {
     );
   }, 10_000);
 
-  it('不再是生效的触发插件：中止侧车并记「已停掉」；切回来重新启动侧车进程', async () => {
-    const { host, logs, diagnose, proc } = await managed();
+  it('不再是生效的触发插件时中止侧车，切回来后下一条要判定的消息才重新启动侧车进程', async () => {
+    const { host, logs, diagnose, proc, send } = await managed();
     proc.children[0].ready();
     preferRule(host);
     await vi.waitFor(() => expect(logged(logs, '[laya] 已停掉侧车')).toBe(1));
@@ -1524,6 +1525,10 @@ describe('plugin-trigger-laya：托管侧车', () => {
     expect((await diagnose()).level).toBe('ok');
 
     preferLaya(host);
+    expect((await diagnose()).level).toBe('ok');
+    expect(proc.children).toHaveLength(1);
+    expect((await send(groupMsg(`${AT}在吗`))).reached).toBe(true);
+    expect(decisions(logs).at(-1)?.message).toContain('后备判定=侧车启动中');
     await vi.waitFor(() => expect(proc.children).toHaveLength(2));
     proc.children[1].ready();
     await vi.waitFor(() => expect(logged(logs, '[laya] 侧车就绪')).toBe(2));
@@ -1561,6 +1566,8 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
   it('首次启动侧车进程前地址上已有侧车：不启动、直接用它（不需要 process 服务），记 warn；诊断报 warn 并说明怎么改由本插件托管', async () => {
     const { send, logs, diagnose } = await setup({ laya: { externalSidecar: false, sidecarDir: DIR } });
+    expect((await send(groupMsg('第一条'))).reached).toBe(false);
+    expect(sidecar.requests).toHaveLength(0);
     await vi.waitFor(() => expect(byLevel(logs, 'warn')).toHaveLength(1));
     expect(byLevel(logs, 'warn')[0]).toContain(
       '上已有侧车在运行（系统服务或手动启动的），本插件不启动侧车进程，直接使用它',
@@ -1578,6 +1585,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
   it('没有 process 服务：无法启动侧车进程，记一条 error、按后备判定、诊断报 error；服务装上后下一次重试照常启动侧车进程', async () => {
     sidecar.health = DOWN;
     const { host, send, logs, diagnose } = await setup({ laya: { externalSidecar: false, sidecarDir: DIR } });
+    await send(groupMsg('第一条'));
     await vi.waitFor(() => expect(byLevel(logs, 'error')).toHaveLength(1));
     expect(byLevel(logs, 'error')[0]).toBe(
       `[laya] 判定不可用（process 服务缺席，无法启动侧车进程，1s 后重启），${FALLBACK_TAIL}`,

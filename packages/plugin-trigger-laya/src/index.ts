@@ -8,7 +8,7 @@
 // 已定为点名她，不问模型、直接开口。
 // 模型判定不了时兜底：只回点名，其余吞掉并归档，不回退到别的触发插件。判定不可用（侧车熔断、memory 缺席、
 // 托管的侧车退出、没有 process 服务）由正常转入时记 error、恢复时记 warn，状态也经 doctor 检查项报告。
-// 配置了 sidecarDir 时本插件自己托管侧车：生效时启动侧车进程、退出后退避重启，不再生效或停用时关掉（sidecar.ts）。
+// 本插件托管侧车时，生效后首次需要模型判定才启动侧车进程，退出后退避重启，不再生效或停用时关掉（sidecar.ts）。
 // 另监听入站归档事件做运行期自检（self-check.ts）。
 // ============================================================
 
@@ -246,22 +246,24 @@ function run(caps: Caps): void {
   const managed = target && !('problem' in target) ? target : undefined;
   /** 由本插件启动侧车却启动不了的原因（没填目录、写法不对）：不连侧车地址上别的侧车，一律按后备判定，算判定不可用 */
   const unmanageable = target && 'problem' in target ? target.problem : undefined;
-  /** 正在托管的侧车；没配托管、本插件不生效或停用后为 undefined */
+  /** 正在托管的侧车，首次需要判定前或停掉后为 undefined */
   let sidecar: Sidecar | undefined;
+  let requestSidecar: (() => void) | undefined;
 
   if (managed) {
-    let active = false;
     let chain = Promise.resolve();
-    /** 按本插件是否生效启停侧车；串行，旧的停完才启动新的侧车进程 */
-    const reconcile = (): Promise<void> => {
-      chain = chain
-        .then(async () => {
-          if (sidecar && !active) {
-            const stopping = sidecar;
-            sidecar = undefined;
-            await stopping.stop();
-          }
-          if (active && !sidecar) {
+    /** 串行启停，旧进程停完才启动新进程 */
+    const reconcile = (action: () => void | Promise<void>) => {
+      chain = chain.then(action).catch(err => logger.use.warn(`[laya] 启停侧车出错: ${err}`));
+    };
+    caps.trigger.follow(() => {
+      if (winner()?.id !== selfId) return;
+      let wanted = false;
+      requestSidecar = () => {
+        if (wanted) return;
+        wanted = true;
+        reconcile(() => {
+          if (wanted) {
             sidecar = superviseSidecar({
               process: caps.process,
               dir: managed.dir,
@@ -278,18 +280,20 @@ function run(caps: Caps): void {
               },
             });
           }
-        })
-        .catch(err => logger.use.warn(`[laya] 启停侧车出错: ${err}`));
-      return chain;
-    };
-    caps.trigger.follow(() => {
-      active = winner()?.id === selfId;
-      void reconcile();
+        });
+      };
       return () => {
-        active = false;
-        return reconcile();
+        // 同步撤下旧侧车和排队的启动请求。等进程退出期间可能再次切换，follow 要能跟随每次选择
+        requestSidecar = undefined;
+        wanted = false;
+        if (sidecar) {
+          const stopping = sidecar;
+          sidecar = undefined;
+          reconcile(() => stopping.stop());
+        }
       };
     });
+    caps.lifecycle.use.onDispose(() => chain);
   }
 
   /** 近期计入的带图消息（imagesPointerOnly）：图片是否都只有指针，最多 IMAGE_WINDOW 条，先进先出 */
@@ -342,6 +346,10 @@ function run(caps: Caps): void {
     if (unmanageable) {
       goDown(t('notManaged', { problem: unmanageable }));
       return fallback('启动不了侧车');
+    }
+    if (managed && !sidecar) {
+      requestSidecar?.();
+      return fallback('侧车启动中');
     }
     // 托管的侧车没就绪：不发请求。首次启动是正常过程，不算不可用；重启中的原因已在退出时记下
     const state = sidecar?.state;
@@ -536,16 +544,18 @@ function run(caps: Caps): void {
     async run(): Promise<CheckResult> {
       const current = winner();
       const detail = `endpoint=${cfg.endpoint}${managed ? `; sidecarDir=${managed.dir}` : ''}`;
+      const result = (level: CheckResult['level'], message: TextRef): CheckResult => ({
+        id: 'trigger.laya',
+        category: 'service',
+        level,
+        message,
+        detail,
+      });
       // 不生效时不判定、不启动侧车进程，侧车在不在都不影响回复：不检查
       if (current?.id !== selfId) {
-        return {
-          id: 'trigger.laya',
-          category: 'service',
-          level: 'ok',
-          message: current ? t('inactive', { label: current.use.label }) : t('inactiveNone'),
-          detail,
-        };
+        return result('ok', current ? t('inactive', { label: current.use.label }) : t('inactiveNone'));
       }
+      if (managed && !sidecar) return result('ok', t('active', { parts: t('onDemand') }));
       // 当前判定不了的原因（报 error）与要留意的情况（报 warn）
       const problems: TextRef[] = [];
       const notes: TextRef[] = [];
@@ -585,14 +595,9 @@ function run(caps: Caps): void {
       const pointerOnlyCount = recentImages.filter(Boolean).length;
       const blind = pointerOnlyCount >= POINTER_ONLY_WARN;
       if (blind) parts.push(t('blind', { total: recentImages.length, count: pointerOnlyCount }));
-      return {
-        id: 'trigger.laya',
-        category: 'service',
-        // 判定不了会让群里只回点名，报 error；其余要留意的报 warn
-        level: problems.length > 0 ? 'error' : notes.length > 0 || stale || blind ? 'warn' : 'ok',
-        message: t('active', { parts: textClauses(parts) }),
-        detail,
-      };
+      // 判定不了会让群里只回点名，报 error；其余要留意的报 warn
+      const level = problems.length > 0 ? 'error' : notes.length > 0 || stale || blind ? 'warn' : 'ok';
+      return result(level, t('active', { parts: textClauses(parts) }));
     },
   });
 
