@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { hostRestart, type RestartRollback } from '../../packages/api-host-restart/src/index.js';
 import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
-import { createHostRestart, type RestartStrategy } from '../../packages/runtime/src/providers.js';
+import { createHostRestart, type RestartStrategy } from '../../packages/runtime/src/restart.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主的 host-restart 服务：core 没有重启的概念，重启由宿主以服务提供。这里钉住它受理一次重启请求的行为：

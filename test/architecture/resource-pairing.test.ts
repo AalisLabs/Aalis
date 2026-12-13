@@ -31,7 +31,7 @@ const WHITELIST = new Map<string, string>([
   ['spawn api-process/index.ts', '契约声明，无实现'],
   ['spawn api-sandbox/index.ts', '起的进程句柄交回调用方，随调用方给的中止信号停'],
   ['spawn plugin-process-local/index.ts', 'ProcessService 实现方，timeout 的武装逻辑在此'],
-  ['spawn runtime/providers.ts', '进程自重生与回滚安装：寿命由用户/外部决定，不设超时'],
+  ['spawn runtime/restart.ts', '进程自重生与回滚安装：寿命由用户/外部决定，不设超时'],
   [
     'spawn create-aalis/cli.ts',
     '脚手架在终端前台跑 npm install：输出直通终端，用户看着进度、按 Ctrl+C 中止，耗时随网络与包量变，没有合理上限',

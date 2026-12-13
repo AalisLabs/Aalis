@@ -22,14 +22,13 @@ export {
   resolveDataDir,
 } from './data-dir.js';
 export { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
+export { createFsPluginLoader } from './fs-loader.js';
 export { createHostLogs } from './host-logs.js';
 export { logHub } from './log-hub.js';
 export { createNodeModulesPluginLoader } from './node-modules-loader.js';
+export { createFsSecretsProvider, createFsYamlConfigProvider } from './providers.js';
 export {
   buildRespawnCommand,
-  createFsPluginLoader,
-  createFsSecretsProvider,
-  createFsYamlConfigProvider,
   createHostRestart,
   createProcessRespawnStrategy,
   createServiceRestartStrategy,
@@ -38,5 +37,5 @@ export {
   type RespawnOptions,
   type RestartStrategy,
   SERVICE_RESTART_EXIT_CODE,
-} from './providers.js';
+} from './restart.js';
 export { type StartOptions, start } from './start.js';

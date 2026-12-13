@@ -43,8 +43,9 @@ import {
   resolveDataDir,
 } from '../../packages/runtime/src/data-dir.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
+import { createFsPluginLoader } from '../../packages/runtime/src/fs-loader.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import { createFsPluginLoader, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════

@@ -1,6 +1,6 @@
 import { renameSync, writeFileSync } from 'node:fs';
 
-// FsYamlConfigProvider 监听测试的计时与写盘辅助。去抖时长写死在 providers.ts 里、没有导出，这里对齐同一个值。
+// FsYamlConfigProvider 监听测试的计时与写盘辅助。去抖时长写死在 yaml-file.ts 里、没有导出，这里对齐同一个值。
 const DEBOUNCE_MS = 300;
 
 export const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));

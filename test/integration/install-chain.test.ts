@@ -401,7 +401,7 @@ describe('安装链（真实 npm）', () => {
         expect(r.ok).toBe(true);
         expect(installed(), '更新本身生效').toBe('3.0.1');
 
-        // ── 逐字执行回滚凭据（与 runtime/src/providers.ts 的 restartApp 一致）──
+        // ── 逐字执行回滚凭据（与 runtime/src/restart.ts 里回滚的那一段一致）──
         const cred = restarts[0];
         for (const f of cred.restore) {
           if (f.deleteIfEmpty && f.content === '') rmSync(f.path, { force: true });

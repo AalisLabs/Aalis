@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRespawnCommand, isRestartRollback } from '../../packages/runtime/src/providers.js';
+import { buildRespawnCommand, isRestartRollback } from '../../packages/runtime/src/restart.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 重启命令组装

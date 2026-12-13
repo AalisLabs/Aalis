@@ -9,9 +9,9 @@ import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginDescriptor } from '../../packages/core/src/plugin-discovery.js';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
+import { createFsPluginLoader } from '../../packages/runtime/src/fs-loader.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { createNodeModulesPluginLoader, loadPluginDefinition } from '../../packages/runtime/src/node-modules-loader.js';
-import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

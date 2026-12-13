@@ -42,15 +42,14 @@ import { acquireInstanceLock } from './instance-lock.js';
 import { logHub } from './log-hub.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
 import { attachPluginDirectory, withPluginDirectories } from './plugin-directories.js';
+import { createFsSecretsProvider, createFsYamlConfigProvider } from './providers.js';
 import {
-  createFsSecretsProvider,
-  createFsYamlConfigProvider,
   createHostRestart,
   createProcessRespawnStrategy,
   createServiceRestartStrategy,
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
-} from './providers.js';
+} from './restart.js';
 
 // ============================================================
 // start —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
@@ -475,7 +474,7 @@ export async function start(opts: StartOptions): Promise<App> {
     app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
 
   // 向重启我们的父进程回报「已启动」。父进程据此决定放手退出，还是判定本次
-  // 更新失败并回滚（见 providers.ts 的 createProcessRespawnStrategy）。
+  // 更新失败并回滚（见 restart.ts 的 createProcessRespawnStrategy）。
   //
   // 两道防护缺一不可，都为了「本进程绝不能因为报喜而死」：
   // 1. `process.connected` —— 父进程等 ready 超时后会 disconnect + exit，此时通道已关，

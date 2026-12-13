@@ -28,7 +28,7 @@
 
 **插件市场已无待办**，本目录不再收录：装/卸/更新/预检/回滚/串行闸/卸载护栏/装完即用全部落地，
 机制与实测数据在 `plugin-package-manager/src/index.ts`、`plugin-webui-server/src/routes/marketplace.ts`
-与 `runtime/src/providers.ts` 的注释里，回归测试见 `test/plugins/package-manager.test.ts`、
+与 `runtime/src/restart.ts` 的注释里，回归测试见 `test/plugins/package-manager.test.ts`、
 `test/plugins/marketplace.test.ts` 与 `test/integration/install-chain.test.ts`（真跑 npm）。
 两条曾记为待办的实为**有意不做**，已各自落到该去的地方：安装脚本执行面 → `installTo` 的注释；
 服务劫持面 → [安全模型 §1](../concepts/security-model.md)（它是服务容器的性质，本就不属于市场）。

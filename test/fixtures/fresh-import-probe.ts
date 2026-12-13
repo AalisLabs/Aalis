@@ -5,8 +5,8 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PluginLoader } from '../../packages/core/src/plugin-discovery.js';
+import { createFsPluginLoader } from '../../packages/runtime/src/fs-loader.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 夹具插件的定义：把包内各文件与包外依赖导出的东西挂在定义上，据此看每一份来自哪一次导入 */

@@ -9,7 +9,7 @@ import {
   createServiceRestartStrategy,
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
-} from '../../packages/runtime/src/providers.js';
+} from '../../packages/runtime/src/restart.js';
 
 // ════════════════════════════════════════════════════════════
 // 进程重启策略的判据：

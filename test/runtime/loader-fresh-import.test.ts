@@ -74,9 +74,9 @@ describe('重新导入：插件自己的查询参数（真实子进程）', () =
         "export default { name: 'zz-query', apply() {}, distinct: left !== right };",
       ].join('\n'),
     );
-    const providers = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'providers.ts')).href;
+    const fsLoader = pathToFileURL(join(repoRoot, 'packages', 'runtime', 'src', 'fs-loader.ts')).href;
     const script = [
-      `const { createFsPluginLoader } = await import(${JSON.stringify(providers)});`,
+      `const { createFsPluginLoader } = await import(${JSON.stringify(fsLoader)});`,
       'const logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };',
       `const loader = createFsPluginLoader(${JSON.stringify(base)});`,
       'const [desc] = await loader.discover(logger);',
