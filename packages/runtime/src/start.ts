@@ -47,7 +47,7 @@ import {
   createHostRestart,
   createProcessRespawnStrategy,
   createServiceRestartStrategy,
-  READY_MESSAGE,
+  reportReady,
   SERVICE_RESTART_EXIT_CODE,
 } from './restart.js';
 
@@ -217,7 +217,17 @@ export async function start(opts: StartOptions): Promise<App> {
     console.log(`${tag} Initialized the data directory: ${declared.data}`);
     process.exit(0);
   }
-  if (!isDataDirInitialized(declared)) {
+  let initialized: boolean;
+  try {
+    initialized = isDataDirInitialized(declared);
+  } catch (err) {
+    // 目录进不去这类错误照实报，不说成没初始化
+    console.error(
+      `${tag} Cannot read the data directory ${declared.data}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  }
+  if (!initialized) {
     console.error(
       `${tag} The data directory is not initialized: ${declared.data}\n` +
         `${tag} Run the start command once with --init to initialize it.`,
@@ -252,9 +262,10 @@ export async function start(opts: StartOptions): Promise<App> {
   let acquired: ReturnType<typeof acquireInstanceLock>;
   try {
     acquired = acquireInstanceLock(paths.run, { handoffToken });
+    // 期限按单调时钟算：这期间系统时钟被校正，向前跳不提前报占用，向后跳不多等
     for (
-      const deadline = Date.now() + PREDECESSOR_EXIT_WAIT_MS;
-      awaitsPredecessor && !acquired.ok && Date.now() < deadline;
+      const deadline = performance.now() + PREDECESSOR_EXIT_WAIT_MS;
+      awaitsPredecessor && !acquired.ok && performance.now() < deadline;
     ) {
       await new Promise(resolve => setTimeout(resolve, 50));
       acquired = acquireInstanceLock(paths.run, { handoffToken });
@@ -457,8 +468,8 @@ export async function start(opts: StartOptions): Promise<App> {
   // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
   await discovery.loadAll();
 
-  // 加载期间已受理重启或已开始停机：不再往下走（不回报父进程、不接热重载）。重启由策略结束进程；它被终止信号打断而返回时
-  // 停机已经开始，停机走完后进程退出
+  // 加载期间已受理重启或已开始停机：不再往下走（不在这里回报父进程、不接热重载）。重启由策略结束进程，接手的进程起来之后
+  // 由它向父进程回报；它被终止信号打断而返回时停机已经开始，停机走完后进程退出
   await restarting?.catch(() => {});
   if (exiting) await exiting;
 
@@ -473,18 +484,8 @@ export async function start(opts: StartOptions): Promise<App> {
   for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), host.services.use))
     app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
 
-  // 向重启我们的父进程回报「已启动」。父进程据此决定放手退出，还是判定本次
-  // 更新失败并回滚（见 restart.ts 的 createProcessRespawnStrategy）。
-  //
-  // 两道防护缺一不可，都为了「本进程绝不能因为报喜而死」：
-  // 1. `process.connected` —— 父进程等 ready 超时后会 disconnect + exit，此时通道已关，
-  //    但 `process.send` 仍是 function（`?.` 只挡「从来没有 IPC」的非重启启动），
-  //    照发会得到 ERR_IPC_CHANNEL_CLOSED；
-  // 2. callback —— 通道在判断与发送之间关闭（TOCTOU）时，错误改走 callback。没有它，
-  //    Node 会在 nextTick 往 process 上 emit 无监听者的 'error'，直接升级成
-  //    uncaughtException 被 start.ts 顶部的 handler 捕获并 exit(1)——**同步 try/catch
-  //    接不住**（错误是异步抛的）。症状会是「一重启就没、手动启动就好」。
-  if (process.connected) process.send?.({ type: READY_MESSAGE }, undefined, undefined, () => {});
+  // 向重启我们的父进程回报「已启动」（见 restart.ts 的 reportReady）；本进程照常运行，不等发送落定
+  void reportReady();
   // 握手完成后解除 IPC 对事件循环的持有——否则父进程退出前本进程无法自然结束。
   process.channel?.unref();
 

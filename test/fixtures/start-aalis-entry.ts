@@ -16,8 +16,11 @@
 //   AALIS_E2E_NAME     传给 start 的应用名，不设时是 Aalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
 //                      第二代一进来（start 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
 //   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
-//   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：一开始写下 cwd/reinstalling，
-//                      过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
+//   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：先把自己的 pid 与进程组号
+//                      （ps 查到的）记进 cwd/reinstall-group.json，读标准输入读到结束时写 cwd/reinstall-stdin-end，再写下
+//                      cwd/reinstalling，过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
+//   AALIS_E2E_CLOCK_JUMP  设了就在调 start 之前把 Date.now 换掉：start 开始等实例锁之后（它在第一次 await 之前取锁）过 200ms
+//                      向前跳一分钟，跳的那一刻写下 cwd/clock-jumped
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
 //   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机，写成 host-restart 的经宿主请求重启），
 //                      验证启动途中收到终止信号同样走完停机、启动途中受理了重启就不当成启动完成：e2e-probe 的 apply 里发，
@@ -221,6 +224,15 @@ const opts = {
   ...(mode === 'no-name' ? {} : { name: process.env.AALIS_E2E_NAME ?? 'Aalis' }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
 } as StartOptions;
+if (process.env.AALIS_E2E_CLOCK_JUMP !== undefined) {
+  const wall = Date.now;
+  let jumped = false;
+  Date.now = () => wall() + (jumped ? 60_000 : 0);
+  setTimeout(() => {
+    jumped = true;
+    writeFileSync(resolve(process.cwd(), 'clock-jumped'), '');
+  }, 200).unref();
+}
 const app = await start(opts);
 if (mode === 'tty') writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 // 'restart' 模式的第一代：守护进程启动后请求重启。前台由重启策略启动第二代进程并交出实例锁，第二代就绪后
@@ -250,7 +262,12 @@ if (respawns && gen === 1) {
                       cmd: process.execPath,
                       args: [
                         '-e',
-                        `const fs = require('node:fs'); fs.writeFileSync('reinstalling', ''); setTimeout(() => fs.writeFileSync('reinstalled-at.txt', String(Date.now())), ${Number(reinstallMs)});`,
+                        "const fs = require('node:fs');" +
+                          " const pgid = require('node:child_process').execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' });" +
+                          " fs.writeFileSync('reinstall-group.json', JSON.stringify({ pid: process.pid, pgid: Number(pgid.trim()) }));" +
+                          " process.stdin.on('end', () => fs.writeFileSync('reinstall-stdin-end', '')).resume();" +
+                          " fs.writeFileSync('reinstalling', '');" +
+                          ` setTimeout(() => fs.writeFileSync('reinstalled-at.txt', String(Date.now())), ${Number(reinstallMs)});`,
                       ],
                       cwd: process.cwd(),
                     },

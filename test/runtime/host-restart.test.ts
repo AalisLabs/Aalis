@@ -50,15 +50,10 @@ describe('createHostRestart', () => {
   it('下一个微任务里把控制交给策略，不在调用方的栈上；自己不停机，交出的 stop 是宿主给的那一个，rollback 原样交给策略', async () => {
     const order: string[] = [];
     let received: Parameters<RestartStrategy['restart']>[0] | undefined;
-    let handed!: () => void;
-    const handedOver = new Promise<void>(r => {
-      handed = r;
-    });
     const { app, restart, stop } = world({
       restart(opts) {
         order.push('strategy');
         received = opts;
-        handed();
       },
     });
     await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
@@ -66,12 +61,13 @@ describe('createHostRestart', () => {
     const rollback: RestartRollback = { reason: '<来由>', restore: [] };
     restart.restart({ rollback });
     expect(order, 'restart() 返回时策略还没被调').toEqual([]);
-    await handedOver;
+    // 只让出一个微任务：换成定时器（不在下一个微任务里交出）的实现这时还没调策略
+    await Promise.resolve();
+    expect(order, '下一个微任务里已调策略').toEqual(['strategy']);
 
     expect(received?.rollback).toBe(rollback);
     expect(received?.stop).toBe(stop);
     // 何时停由策略决定：交出控制时应用仍在运行
-    expect(order).toEqual(['strategy']);
     expect(app.stopping).toBe(false);
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
   });

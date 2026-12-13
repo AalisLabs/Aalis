@@ -21,8 +21,11 @@ import {
 // - 启动新进程之前一律先等宿主的收尾落定（文件日志写完）：新进程一起来就轮转日志，旧一轮的尾声不能写进新一轮的文件；
 // - 新进程没启动起来有三种来路，同样处理：就绪前退出、'error' 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出
 //   容量等）。不等它报就绪就退出的两处（停机没停完、回滚之后）也要等到进程建出或建不出，建不出的照实报。
+// - 本进程自己也是被重启出来、还没向上一代报就绪的（启动途中又重启）：确认接手者起来、要以 0 退出之前先向自己的父进程报就绪，
+//   等发送的回调回来再退出；接手者夭折、回滚的各支不报。
 // 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
 // 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。每次启动的下场由 fates 按次给出，缺省是建出了。
+// 本进程与父进程之间的 IPC 换成替身：缺省没有 process.send（不连着父进程），就绪消息不会发进测试框架自己的通道。
 // ════════════════════════════════════════════════════════════
 
 const spawned = vi.hoisted(() => ({
@@ -76,6 +79,24 @@ let dir: string;
 let file: string;
 let errors: string[];
 
+/** 发给父进程的消息；acked 是发送的回调回来了没有，ackedAtExit 是 process.exit 被调的那一刻它回来了没有 */
+const ipc = { sent: [] as unknown[], acked: false, ackedAtExit: undefined as boolean | undefined };
+const realSend = process.send;
+const realConnected = Object.getOwnPropertyDescriptor(process, 'connected');
+
+/** 让本进程连着父进程：process.connected 为真，process.send 记下消息、下一拍才回调 */
+function connectToParent(): void {
+  Object.defineProperty(process, 'connected', { value: true, configurable: true, writable: true });
+  process.send = ((message: unknown, _handle: unknown, _options: unknown, callback?: (error: Error | null) => void) => {
+    ipc.sent.push(message);
+    setImmediate(() => {
+      ipc.acked = true;
+      callback?.(null);
+    });
+    return true;
+  }) as typeof process.send;
+}
+
 beforeEach(() => {
   spawned.calls = 0;
   spawned.kills = 0;
@@ -90,7 +111,12 @@ beforeEach(() => {
   file = join(dir, 'package.json');
   writeFileSync(file, 'NEW');
   errors = [];
+  ipc.sent = [];
+  ipc.acked = false;
+  ipc.ackedAtExit = undefined;
+  process.send = undefined;
   vi.spyOn(process, 'exit').mockImplementation(code => {
+    ipc.ackedAtExit = ipc.acked;
     throw new Exit(code);
   });
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
@@ -100,6 +126,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  process.send = realSend;
+  if (realConnected) Object.defineProperty(process, 'connected', realConnected);
+  else delete (process as { connected?: boolean }).connected;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -130,7 +159,7 @@ describe('createProcessRespawnStrategy', () => {
 
   // 新进程根本没启动起来（可执行文件找不到等）时它没有任何输出：失败的那一句自己带上启动出错的原因
   it('新进程启动出错、没有回滚凭据：报重启失败并写出启动出错的原因，exit(1)', async () => {
-    spawned.scripts.push(child => child.emit('error', new Error('spawn /missing/node ENOENT')));
+    spawned.fates.push(new Error('spawn /missing/node ENOENT'));
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 10_000 });
     await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 1 });
     expect(spawned.calls).toBe(1);
@@ -140,7 +169,7 @@ describe('createProcessRespawnStrategy', () => {
   });
 
   it('新进程启动出错、带回滚凭据：回滚的那一句同样写出启动出错的原因', async () => {
-    spawned.scripts.push(child => child.emit('error', new Error('spawn /missing/node ENOENT')));
+    spawned.fates.push(new Error('spawn /missing/node ENOENT'));
     await expect(restart({ reason: 't', restore: [{ path: file, content: 'OLD' }] })).rejects.toMatchObject({
       code: 1,
     });
@@ -293,6 +322,73 @@ describe('createProcessRespawnStrategy', () => {
     await expect(restarting).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
     expect(spawned.handoffs).toEqual([undefined]);
+  }, 3000);
+
+  // 本进程自己还没向上一代报就绪（启动途中受理了重启）：上一代看到的只有它的退出，不报就会被当成新版没起来、去回滚
+  it('本进程连着父进程、新进程报就绪：退出前向自己的父进程报就绪，等发送的回调回来才 exit(0)', async () => {
+    connectToParent();
+    spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.ackedAtExit).toBe(true);
+  }, 3000);
+
+  it('本进程连着父进程、停机没停完：新进程建出之后向自己的父进程报就绪，等发送的回调回来才 exit(0)', async () => {
+    connectToParent();
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+    await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 0 });
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.ackedAtExit).toBe(true);
+  }, 3000);
+
+  it.each<[string, RestartRollback | undefined]>([
+    ['没有回滚凭据', undefined],
+    ['带回滚凭据', { reason: 't', restore: [] }],
+  ])(
+    '本进程连着父进程、新进程在就绪前夭折（%s）：不向父进程报就绪',
+    async (_label, rollback) => {
+      connectToParent();
+      spawned.scripts.push(child => child.emit('exit', 1));
+      const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
+      await expect((async () => strategy.restart({ stop: async () => true, rollback }))()).rejects.toMatchObject({
+        code: 1,
+      });
+      expect(ipc.sent).toEqual([]);
+    },
+    3000,
+  );
+
+  it('回滚时有一个文件还原失败：不跑重装、报还原没做完（点明几个）并 exit(1)', async () => {
+    spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折
+    await expect(
+      restart({
+        reason: 't',
+        restore: [
+          { path: join(dir, 'missing', 'package.json'), content: 'OLD' },
+          { path: file, content: 'OLD' },
+        ],
+        postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    // 只有新进程那一次：重装与旧版都没启动
+    expect(spawned.calls).toBe(1);
+    expect(errors.join('\n')).toContain('Rollback incomplete (files not restored: 1)');
+  }, 3000);
+
+  it('回滚的重装命令起不来（操作系统没建出进程）：报依赖重装失败并 exit(1)，不再启动旧版进程', async () => {
+    spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折
+    spawned.fates.push(undefined, new Error('spawn npm ENOENT'));
+    await expect(
+      restart({
+        reason: 't',
+        restore: [{ path: file, content: 'OLD' }],
+        postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(2);
+    expect(errors.join('\n')).toContain('spawn npm ENOENT');
+    expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   }, 3000);
 
   it.each([1, null])('回滚重装退出码为 %s：报依赖重装失败并 exit(1)，不再启动旧版进程', async code => {

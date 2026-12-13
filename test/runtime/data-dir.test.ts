@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,8 +15,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
-// 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）
-const disk = vi.hoisted(() => ({ full: false }));
+// 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）。
+// afterWrite、afterRm 在一次写入、删除照常做完之后调用，用来在两步文件操作之间安排另一个写入方
+const disk = vi.hoisted(() => ({
+  full: false,
+  afterWrite: undefined as ((file: string) => void) | undefined,
+  afterRm: undefined as ((file: string) => void) | undefined,
+}));
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
   return {
@@ -26,7 +32,12 @@ vi.mock('node:fs', async importOriginal => {
         fs.writeFileSync(file, data.slice(0, data.length >> 1), options);
         throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
       }
-      return fs.writeFileSync(...args);
+      fs.writeFileSync(...args);
+      disk.afterWrite?.(String(file));
+    },
+    rmSync(...args: Parameters<typeof fs.rmSync>) {
+      fs.rmSync(...args);
+      disk.afterRm?.(String(args[0]));
     },
   };
 });
@@ -397,6 +408,71 @@ describe('initDataDir', () => {
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
+  it('已有一份 0644 的临时主配置（上次初始化断在发布之前）：初始化出来的主配置仍是 0600', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    const staged = `${paths.config}.tmp`;
+    writeFileSync(staged, 'unfinished');
+    chmodSync(staged, 0o644);
+    initDataDir(paths);
+    expect(statSync(paths.config).mode & 0o777).toBe(0o600);
+    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+  });
+
+  it('临时主配置与 secrets.yaml 是同一个文件的两个硬链接：初始化不改 secrets.yaml 的内容', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    writeFileSync(paths.secrets, 'k: v\n');
+    linkSync(paths.secrets, `${paths.config}.tmp`);
+    initDataDir(paths);
+    expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
+    expect(isDataDirInitialized(paths)).toBe(true);
+  });
+
+  it('删掉旧的临时主配置之后、建出新的之前，同名的又出现了（secrets.yaml 的硬链接）：独占创建失败、报错，不写进那个文件', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    const staged = `${paths.config}.tmp`;
+    writeFileSync(paths.secrets, 'k: v\n');
+    disk.afterRm = file => {
+      if (file === staged) linkSync(paths.secrets, staged);
+    };
+    try {
+      expect(() => initDataDir(paths)).toThrow('EEXIST');
+    } finally {
+      disk.afterRm = undefined;
+    }
+    expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
+    expect(isDataDirInitialized(paths)).toBe(false);
+  });
+
+  it('写完临时主配置、发布之前主配置出现了（另一次初始化先做完、已被改过）：报已初始化，不盖掉它，不留临时文件', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    const staged = `${paths.config}.tmp`;
+    disk.afterWrite = file => {
+      if (file === staged) writeFileSync(paths.config, 'logLevel: warn\nplugins: {}\n');
+    };
+    try {
+      expect(() => initDataDir(paths)).toThrow(`The data directory is already initialized: ${paths.data}`);
+    } finally {
+      disk.afterWrite = undefined;
+    }
+    expect(readFileSync(paths.config, 'utf-8')).toBe('logLevel: warn\nplugins: {}\n');
+    expect(existsSync(staged)).toBe(false);
+  });
+
+  // 靠权限位制造进不去：root 不受权限位限制，Windows 的 chmod 只切换只读属性
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '数据目录没有搜索权限：isDataDirInitialized 抛出带 EACCES 的错，不当成没初始化',
+    () => {
+      const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+      writeFileSync(paths.config, 'logLevel: info\nplugins: {}\n');
+      chmodSync(paths.data, 0o400);
+      try {
+        expect(() => isDataDirInitialized(paths)).toThrow(/EACCES/);
+      } finally {
+        chmodSync(paths.data, 0o700);
+      }
+    },
+  );
+
   it.each(['state', 'self'])('主配置不在、插件的数据目录（%s）在时拒绝：不往已有的数据上铺一份默认配置', name => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     mkdirSync(join(paths.data, name));
@@ -404,7 +480,7 @@ describe('initDataDir', () => {
     expect(existsSync(paths.secrets)).toBe(false);
   });
 
-  it('主配置只写名字、日志级别与空的插件段，不写平台档', () => {
+  it('主配置只写日志级别与空的插件段，不写平台档', () => {
     const paths = derivePaths(join(tmp(), 'h'), join(tmp(), 'app'), { name: 'aalis' });
     initDataDir(paths);
     expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });

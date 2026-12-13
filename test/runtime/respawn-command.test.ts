@@ -4,9 +4,8 @@ import { buildRespawnCommand, isRestartRollback } from '../../packages/runtime/s
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 重启命令组装
 //
-// 设防的是一条真实缺陷：重生若只沿用 process.argv，会丢掉 process.execArgv 里的
-// node 层 flag（脚手架启动脚本的 --env-file-if-exists=.env、用户自加的
-// --max-old-space-size），症状是「改完 .env 再重启永远不生效」。
+// 设防的是：重生若只沿用 process.argv，会丢掉 process.execArgv 里的 node 层 flag
+// （用户自加的 --max-old-space-size、经包装脚本启动时的加载器），重启后静默失效。
 // ════════════════════════════════════════════════════════════
 
 describe('buildRespawnCommand（重生命令组装）', () => {
@@ -58,15 +57,6 @@ describe('buildRespawnCommand（重生命令组装）', () => {
     expect(execArgv).toEqual(['--enable-source-maps']);
   });
 });
-
-// ════════════════════════════════════════════════════════════
-// env 文件重载
-//
-// 单保留 execArgv **不足以**让「改完 .env 再重启」生效：Node 的 --env-file 不覆盖
-// 环境里已存在的键，而子进程继承父进程解析后的 process.env，于是那些键已经"存在"，
-// 新值永远写不进去（已在 node v22.16.0 实测）。必须把「值确实来自 env 文件」的键
-// 从子进程环境里剔掉。
-// ════════════════════════════════════════════════════════════
 
 describe('isRestartRollback（插件交来的回滚凭据在宿主这一层校验）', () => {
   it('结构合格才认', () => {

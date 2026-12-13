@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, normalize, resolve } from 'node:path';
 import { DATA_DIR_NAME, envPrefix, type HostPaths } from '@aalis/api-host-paths';
@@ -107,7 +117,7 @@ export interface ResolveDataDirInput {
 
 /**
  * 数据目录的覆盖顺序：`--data` → 环境变量 `<前缀>DATA` → 部署目录下的 `data/`；给了 `--profile` / `<前缀>PROFILE` 时是部署目录下的
- * `data-<p>/`。前缀由应用名派生（`aalis` 的是 `AALIS_`）。数据目录不放在用户主目录下：一个部署的配置、数据与日志都在部署目录里。
+ * `data-<p>/`。前缀由应用名派生（`aalis` 的是 `AALIS_`）。缺省位置不在用户主目录下：没另行指定时，一个部署的配置、数据与日志都在部署目录里。
  * 指定了 profile、同时又有 `--data` 或 `<前缀>DATA` 时报错，不静默忽略 profile：以为进了测试实例、实际写进主实例，
  * 是这类配置错误最坏的后果。profile 只由这两处给，经 `--data` 选中的目录不论叫什么都没有 profile。
  */
@@ -184,20 +194,24 @@ export function derivePaths(
   });
 }
 
-/** 初始化的判据：主配置文件存在。 */
+/**
+ * 初始化的判据：主配置文件存在。只有「不存在」算没初始化；别的错误（数据目录进不去等）照抛，不把它说成没初始化
+ */
 export function isDataDirInitialized(paths: HostPaths): boolean {
-  return existsSync(paths.config);
+  return statSync(paths.config, { throwIfNoEntry: false }) !== undefined;
 }
 
 /**
  * 建数据目录：目录 0700，写默认主配置与空的密钥文件（0600），建宿主自己用的子目录。主配置只有日志级别与空的插件段。
- * 已初始化时拒绝，不覆盖任何文件。目录已存在时只接受空目录，或只有宿主自己条目的目录（上次初始化中途失败），
+ * 已初始化时拒绝，不覆盖任何文件：主配置以「不存在才建」的原子操作发布，两次初始化交叠时后做完的一次也报已初始化，
+ * 不盖掉先做完的那一份。目录已存在时只接受空目录，或只有宿主自己条目的目录（上次初始化中途失败），
  * 沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
  * 已有的同名条目类型不对时拒绝：`logs`、`run` 是文件时建目录那一步就失败，`secrets.yaml` 不是文件时不改它的权限
  */
 export function initDataDir(paths: HostPaths): void {
-  if (isDataDirInitialized(paths)) throw new HostArgsError(`The data directory is already initialized: ${paths.data}`);
-  // 主配置先写进它、写完再改名成主配置。名字固定：断在改名之前留下的那份也是宿主自己的条目，下次初始化照样覆盖写
+  const alreadyInitialized = () => new HostArgsError(`The data directory is already initialized: ${paths.data}`);
+  if (isDataDirInitialized(paths)) throw alreadyInitialized();
+  // 主配置先写进它、写完再 link 成主配置。名字固定：断在发布之前留下的那份也是宿主自己的条目，下次初始化先删掉它再建
   const staged = `${paths.config}.tmp`;
   if (existsSync(paths.data)) {
     const foreign = readdirSync(paths.data).filter(name => !LAYOUT_ENTRIES.has(name) && name !== basename(staged));
@@ -216,8 +230,18 @@ export function initDataDir(paths: HostPaths): void {
   if (secrets === undefined) writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
   else if (secrets.isFile()) chmodSync(paths.secrets, 0o600);
   else throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
-  // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整
+  // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整。已有的临时文件先删掉再独占创建：
+  // 沿用它的话 mode 不生效（主配置会是原来的权限位），它是别的文件的硬链接时还会把那个文件盖掉
   const { logLevel } = defaultsFrom(CORE_CONFIG_SCHEMA);
-  writeFileSync(staged, stringifyYaml({ logLevel, plugins: {} }), { mode: 0o600 });
-  renameSync(staged, paths.config);
+  rmSync(staged, { force: true });
+  writeFileSync(staged, stringifyYaml({ logLevel, plugins: {} }), { mode: 0o600, flag: 'wx' });
+  // link 在主配置已存在时原子失败：交叠的另一次初始化先发布了主配置（之后可能已被改过），不盖掉它
+  try {
+    linkSync(staged, paths.config);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    unlinkSync(staged);
+    throw alreadyInitialized();
+  }
+  unlinkSync(staged);
 }

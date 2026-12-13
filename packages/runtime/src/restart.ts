@@ -7,8 +7,25 @@ import type { App } from '@aalis/core';
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前
 // ============================================================
 
-/** 子进程加载完插件、没有正在初始化的插件之后经 IPC 回传的握手消息。 */
+/**
+ * 子进程加载完插件、没有正在初始化的插件之后经 IPC 回传的握手消息。子进程启动途中自己又受理了重启的，在它确认接手者起来、
+ * 以 0 退出之前回传（见 {@link createProcessRespawnStrategy}）：上一代看到的就不是「报就绪之前就退出」
+ */
 export const READY_MESSAGE = 'aalis:ready';
+
+/**
+ * 向重启本进程的父进程报就绪，发送落定（或本进程不是带 IPC 启动的）时兑现。父进程据此决定放手退出，还是判定本次更新失败并回滚。
+ *
+ * 发送必须带回调，本进程不能因为报就绪而死：父进程等 ready 超时后会断开通道再退出，这时 `process.send` 仍在、通道已关。
+ * 带回调时发不出去的错误（ERR_IPC_CHANNEL_CLOSED）交给回调；不带时 Node 在下一拍往 process 上发没人监听的 'error'，
+ * 升级成未捕获的异常、被 start.ts 的处理函数接住并 exit(1)，同步的 try/catch 接不住。症状是「一重启就没、手动启动就好」。
+ */
+export function reportReady(): Promise<void> {
+  return new Promise(resolve => {
+    if (process.send) process.send({ type: READY_MESSAGE }, undefined, undefined, () => resolve());
+    else resolve();
+  });
+}
 
 /**
  * 重启策略：怎么换一个新实例。host-restart 服务受理请求后把控制交给它，**时序由策略决定**——何时停掉当前实例、
@@ -199,6 +216,10 @@ export function createServiceRestartStrategy(
  *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则记 fatal 后 `exit(1)`。夭折有三种来路，同样处理：
  *      就绪前退出、`error` 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出容量等）
  *
+ * 以 0 退出的两处（第 2 步建出了新进程、第 4 步等到 ready 或超时）退出之前先向本进程的父进程报就绪（{@link reportReady}），
+ * 等发送落定：本进程自己也是重启出来的、启动途中又受理了重启时，还没向上一代报过就绪，上一代看到的只有它的退出，会把它当成
+ * 没起来，去回滚安装集、再启动旧版，而接手者正跑在新版上。夭折、被打断与回滚的各支不报。
+ *
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
@@ -231,15 +252,13 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
   }
 
   /** 不带 IPC 启动新进程、本进程随后就退出的两处用：等到操作系统建出它或建不出，建不出时交回原因 */
-  async function launch(env = opts.env): Promise<Error | undefined> {
+  async function launch(env?: Record<string, string>): Promise<Error | undefined> {
     const child = spawnChild(false, env);
     if (child instanceof Error) return child;
-    const failure = await new Promise<Error | undefined>(resolveLaunch => {
+    return new Promise<Error | undefined>(resolveLaunch => {
       child.once('spawn', () => resolveLaunch(undefined));
       child.once('error', resolveLaunch);
     });
-    if (!failure) child.unref();
-    return failure;
   }
 
   return once(tag, async ({ stop, rollback }) => {
@@ -262,6 +281,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       }
       const failure = await launch(opts.unstoppedEnv ?? {});
       if (failure) console.error(`${tag} Restart failed: the new process did not start (${failure.message}).`);
+      else await reportReady();
       process.exit(failure ? 1 : 0);
     }
 
@@ -302,7 +322,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         } catch {
           /* 通道可能已关，忽略 */
         }
-        child.unref();
+        await reportReady();
         process.exit(0);
       }
     }
@@ -346,9 +366,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       // 不看退出码就宣告「已回滚」的话，留下的是比原状态更糟的错位树——package.json 声明
       // 旧版、node_modules 实装新版、锁已被删；而 caret 范围仍满足新版，后续 `npm install`
       // 也不会自愈。然后拿旧版进程去加载新版代码，进 crash loop，用户却被告知回滚成功。
-      // 命令起不来（'error' 事件，或 spawn 当场抛错）与它以非 0 退出同样算失败
+      // 命令起不来（'error' 事件，或 spawn 当场抛错）与它以非 0 退出同样算失败。
+      // 它自成进程组、标准输入不接终端：与本进程同在终端的前台进程组时，操作者按 Ctrl+C 它也收到 SIGINT、被打断，
+      // 而回滚途中收到停机请求时回滚要照常做完（见 RespawnOptions.signal）。不 unref：照旧等它退出、看退出码
       const code = await new Promise<number | null>((resolveCode, reject) => {
-        const p = spawn(cmd, args, { cwd, stdio: 'inherit' });
+        const p = spawn(cmd, args, { cwd, stdio: ['ignore', 'inherit', 'inherit'], detached: true });
         p.on('exit', resolveCode);
         p.on('error', reject);
       }).catch(err => {

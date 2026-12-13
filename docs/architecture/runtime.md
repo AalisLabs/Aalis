@@ -83,7 +83,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 ## 数据目录
 
-数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。它放在部署目录（安装集 `appDir`）里，不放在用户主目录下：一个部署的配置、数据与日志都在它自己的目录里。runtime 在启动时解析一次，之后不变；进程的 cwd 不带任何语义，`start` 也不切换 cwd。覆盖顺序：
+数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。它缺省放在部署目录（安装集 `appDir`）里，不在用户主目录下：没另行指定时，一个部署的配置、数据与日志都在它自己的目录里。runtime 在启动时解析一次，之后不变；进程的 cwd 不带任何语义，`start` 也不切换 cwd。覆盖顺序：
 
 1. 命令行 `--data <目录>`；
 2. 环境变量 `AALIS_DATA`；
@@ -102,7 +102,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_DATA` 选中的数据目录没有 profile，不论它叫什么，插件按 profile 派生的名字（如 MongoDB 记忆库的库名）也按没有 profile 算，要固定就在插件配置里写明（如 memory-mongodb 的 `database`）。数据目录初始化之后，交给插件的路径取真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个字符串。
 
-数据目录没有初始化（里面没有 `aalis.config.yaml`）就拒绝启动，只提示怎样初始化，不会静默创建一个空的家。在启动命令里加上 `--init` 运行一次即可初始化：建目录（0700）、建宿主自己用的子目录（`logs`、`run`）、写空的 `secrets.yaml` 与默认的 `aalis.config.yaml`（0600），然后退出；主配置最后写，它是初始化的判据：先写进同目录的 `aalis.config.yaml.tmp`、写完再改名，写到一半断了（磁盘写满、进程被杀）不会留下半个主配置。默认配置只有日志级别与空的插件段，不写平台档，与 `npm create aalis` 生成的一致：工具分组哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开（plugin-tools 按根会话的创建来源判，见 [plugin-tools](../plugins/plugin-tools.md)）。插件段为空，不写语言列表：`--init` 不看系统语言，装了 `@aalis/plugin-i18n` 时按它的默认英文显示，要改在设置里改。目标目录已存在时，里面只能有 `--init` 自己会建的条目（上次初始化中途失败留下的：`logs`、`run`、`secrets.yaml`、`aalis.config.yaml.tmp`）与 macOS 的 `.DS_Store`，有其它内容（包括已初始化的数据目录里的 `aalis.config.yaml`，以及主配置不在了的数据目录里 `state`、`self` 这类放插件数据的目录）就拒绝，不覆盖任何文件；已有的 `secrets.yaml` 保留，权限收紧为 0600。这些条目类型不对时（`logs`、`run` 是文件，`secrets.yaml` 不是文件）同样拒绝，不改它们的权限。
+数据目录没有初始化（里面没有 `aalis.config.yaml`）就拒绝启动，只提示怎样初始化，不会静默创建一个空的家；数据目录进不去（如没有搜索权限）时报出是哪个目录与系统给的原因后退出，不说成没初始化。在启动命令里加上 `--init` 运行一次即可初始化：建目录（0700）、建宿主自己用的子目录（`logs`、`run`）、写空的 `secrets.yaml` 与默认的 `aalis.config.yaml`（0600），然后退出；主配置最后写，它是初始化的判据：先删掉同目录里已有的 `aalis.config.yaml.tmp`、重新独占建出它并写完，再以「不存在才建」的硬链接发布成主配置。写到一半断了（磁盘写满、进程被杀）不会留下半个主配置；两次 `--init` 交叠时，后做完的一次报已初始化，不盖掉先做完的那一份。默认配置只有日志级别与空的插件段，不写平台档，与 `npm create aalis` 生成的一致：工具分组哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开（plugin-tools 按根会话的创建来源判，见 [plugin-tools](../plugins/plugin-tools.md)）。插件段为空，不写语言列表：`--init` 不看系统语言，装了 `@aalis/plugin-i18n` 时按它的默认英文显示，要改在设置里改。目标目录已存在时，里面只能有 `--init` 自己会建的条目（上次初始化中途失败留下的：`logs`、`run`、`secrets.yaml`、`aalis.config.yaml.tmp`）与 macOS 的 `.DS_Store`，有其它内容（包括已初始化的数据目录里的 `aalis.config.yaml`，以及主配置不在了的数据目录里 `state`、`self` 这类放插件数据的目录）就拒绝，不覆盖任何文件；已有的 `secrets.yaml` 保留，权限收紧为 0600。这些条目类型不对时（`logs`、`run` 是文件，`secrets.yaml` 不是文件）同样拒绝，不改它们的权限。
 
 启动命令只认宿主参数（`--data`、`--profile`、`--init`、`--service`），如 `node index.mjs --data <目录>`。`--` 跳过（`pnpm dev -- --init` 会把它原样传进来）；别的参数一律报错退出（退出码 2），不启动：带着不认识的参数照常启动，打错参数时就进了不该进的实例。`--data`、`--profile` 分开写时后面紧跟的是另一个以 `--` 打头的参数（如 `--data --init`），按缺值报错退出，不把它当成取值；以 `--` 打头的目录写成 `--data=<目录>`。经 `npm start` 启动时，额外参数要放在 `--` 之后才会传给入口：`npm start -- --data <目录>`、`npm start -- --init`。
 
@@ -142,12 +142,12 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 同一数据目录只许一个守护进程：没有锁时，手动在终端另行启动一个实例会与服务并存，每条消息回两遍。锁放在数据目录的 `run/` 里，文件名 `instance.<n>.lock`，代号 n 最大的那份是现行锁。
 
-- **取锁**：先把完整内容写进临时文件，再 link 成下一个代号。link 在目标已存在时原子失败，同一代号只有一个进程拿得到，读到的锁内容也总是完整的；所以数据目录所在的文件系统要支持硬链接（exFAT、部分 SMB 挂载不行，启动时一行报错退出）。link 成功后再看一遍其余的代号（更低的与更高的）：还有活着的持有者就让出刚建的这一代并报占用。确认之后删掉更低代号的旧文件。
+- **取锁**：先把完整内容写进临时文件，再 link 成下一个代号。link 在目标已存在时原子失败，同一代号只有一个进程拿得到，读到的锁内容也总是完整的；所以数据目录所在的文件系统要支持硬链接（exFAT、部分 SMB 挂载不行，启动时一行报错退出）。link 成功后再看一遍其余的代号（更低的与更高的）：还有活着的持有者就让出刚建的这一代并报占用。确认之后删掉这次核对过的更低代号的旧文件；核对之后才出现的不删，它可能是别的进程刚取的。
 - **释放**：进程退出时删掉自己这一代，只在锁文件的内容仍是自己那份时才删，同名的锁可能已是别的实例的。
 - **判活**：锁里记 pid、本次开机的标识（Linux 的 boot_id、macOS 的 kern.bootsessionuuid）、pid 命名空间（Linux）、进程启动标识（Linux 是 `/proc/<pid>/stat` 的启动滴答数，其它 POSIX 是 UTC 下的 `ps -o lstart=`）与交接令牌的哈希。这些都与墙上时钟无关，NTP 步进时钟、夏令时回拨都不影响判断。开机标识不同判残留；同一次开机里 pid 命名空间不同（另一个容器共用这个数据目录）判不了，按占用处理；pid 不在、或启动标识不同（pid 被复用）判残留。SIGKILL 或服务管理器超时强杀留下的锁，下次启动时按残留接手。容器部署有一处例外：同一次开机里容器被强杀（SIGKILL、OOM）后重启，新进程在另一个 pid 命名空间里，仍按占用处理，要手动删掉报错里点名的锁文件。实例锁只在同一台主机内有效：两台主机经网络盘共用一个数据目录时开机标识不同，互相按残留接手，挡不住，不要这样部署。
-- **查不了启动标识的平台**：Windows 与没有 `ps` 的精简 Linux 镜像只看 pid。强杀留下的锁、pid 又恰好被别的进程占用时，启动会一直报占用；确认没有实例在运行时删掉报错里点名的锁文件即可。
-- **被占用**：打印占用者的 pid 与锁文件后以 1 退出，不碰正在用的日志。以 `--service` 启动（服务单元带上）时以 0 退出：配合 launchd 的 `KeepAlive={SuccessfulExit=false}`，不会每隔几秒被 launchd 重新启动、抢锁失败地循环。锁文件读不了（权限）时不猜它是残留，报错退出。
-- **前台重启的交接**：取锁时生成一个随机令牌，锁里只记它的哈希。`/restart` 与市场更新引起的前台重启，把令牌经环境变量 `AALIS_LOCK_HANDOFF` 交给新进程；新进程看到锁里的哈希对得上就接手，并立即把它从环境里删掉，不让插件启动的子进程与侧车继承。旧进程停机没停完的那次重启不交令牌：它里面还有没关完的插件，退出之前锁还是它的。这时设的是 `AALIS_LOCK_WAIT`，新进程等锁的持有者不在了再取锁，至多等 10 秒，到时还在就照锁被占着处理。
+- **读不到启动标识时**只看 pid：Windows 上一律读不到；Linux 读 `/proc/<pid>/stat`，其它 POSIX 系统调 `ps`，读不出时同样只看 pid。强杀留下的锁、pid 又恰好被别的进程占用时，启动会一直报占用；确认没有实例在运行时删掉报错里点名的锁文件即可。
+- **被占用**：打印占用者的 pid 与锁文件后以 1 退出，不碰正在用的日志。以 `--service` 启动（服务单元带上）时以 0 退出：配合 launchd 的 `KeepAlive={SuccessfulExit=false}`，不会每隔几秒被 launchd 重新启动、抢锁失败地循环。锁文件读不了（权限）时不猜它是残留，报错退出；名字对得上的不是普通文件（目录、命名管道等，不去读它），或内容不合规（字段缺了或类型不对）时按残留接手。
+- **前台重启的交接**：取锁时生成一个随机令牌，锁里只记它的哈希。`/restart` 与市场更新引起的前台重启，把令牌经环境变量 `AALIS_LOCK_HANDOFF` 交给新进程；新进程看到锁里的哈希对得上就接手，并立即把它从环境里删掉，不让插件启动的子进程与侧车继承。旧进程停机没停完的那次重启不交令牌：它里面还有没关完的插件，退出之前锁还是它的。这时设的是 `AALIS_LOCK_WAIT`，新进程等锁的持有者不在了再取锁，至多等 10 秒（按单调时钟计，这期间系统时钟被校正不影响），到时还在就照锁被占着处理。
 - **服务形态的重启**：以 `--service` 运行时，`/restart` 与市场更新停掉 App 后以 75 退出，由服务管理器（launchd 的 KeepAlive、systemd 的 `Restart=on-failure`）启动新进程；输出断了（stdout、stderr 写出 EPIPE 或 EIO，如日志转发进程异常退出）同样停完以 75 退出；不自己启动新进程，否则它会脱离服务管理器的监管。服务形态下没有「新版启动失败就回滚」，市场更新照常退出并记一条说明。
 - **只有 `start` 取锁**：自己组装 App 的宿主不经过这一步，需要时自行保证同一数据目录只启动一个实例。
 
@@ -159,7 +159,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 3. **App**：`new App({ logger })`：logger 是接在 runtime 的日志中枢 `logHub` 上的 `DefaultLogger`（`@aalis/schema-log`），根 scope 是应用名，级别取自文档的 `logLevel`，按 `CORE_CONFIG_SCHEMA` 判定，没写的与不合法的（告警）用 `info`。随后记三行版本（自上而下：本包、core、内核；core 与内核自己不记版本，内核的版本从 core 的位置去找）。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接 runtime 的日志中枢 `logHub`）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
-6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，外面包一层 `withPluginDirectories`，安装集之外的目录经它接上，见下面一节；配置同步经 `prepare` 挂上），`start` 以它的 `rescan`、`loaded`、`declaredProvides`、`loadFailure`、`reload` 与 `addDirectory` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已受理重启或已开始停机的，不再往下走（不向父进程回报、不接热重载），等重启或停机结束进程；否则 `alignConfigFile(app, store)` 把配置文件对齐到这时的说明。
+6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，外面包一层 `withPluginDirectories`，安装集之外的目录经它接上，见下面一节；配置同步经 `prepare` 挂上），`start` 以它的 `rescan`、`loaded`、`declaredProvides`、`loadFailure`、`reload` 与 `addDirectory` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已受理重启或已开始停机的，不再往下走（不接热重载，也不在这里向父进程回报：进程重生的策略在接手的进程起来之后、退出之前回报），等重启或停机结束进程；否则 `alignConfigFile(app, store)` 把配置文件对齐到这时的说明。
 7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根清理时摘掉监听。
 
 ### 直接登记的实例

@@ -55,12 +55,17 @@
   - 前台重启里 `beforeExit` 当场抛错（不是交回被拒的 Promise）时记一条、照样重启。原先重启就此中断，进程留在停了一半的状态。
   - 停机没停完的重启与回滚之后重新启动旧版，都等到操作系统建出新进程才退出：建不出的写出原因；前一种以 1 退出（原先以 0），后一种写「Rolled back, but the old version could not be started again (…); start it by hand.」，原先照样写「Rolled back and started the old version again.」。
   - `spawn` 当场抛错（参数与环境超出容量等）与新进程没启动起来同样处理：带回滚凭据的回滚，回滚的重装命令这样失败的按依赖重装失败报。原先重启就此中断、不回滚。
-  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成（不向上一代报就绪、不接配置热重载），等重启结束进程。
+  - 启动途中插件请求了重启：`start()` 不再把这次启动当成完成（不接配置热重载），等重启结束进程。这个进程自己也是重启出来的时，在它的接手者起来之后、以 0 退出之前向上一代报就绪：上一代不把它当成没起来，不回滚安装集、不启动旧版。
+  - 回滚时的依赖重装命令自成进程组、标准输入不接终端：回滚途中在终端按 Ctrl+C 不再打断重装。
+  - 取实例锁之后只删这次核对过的更低代号的锁文件，不再删掉别的进程在核对之后才建出的锁。
+  - 锁文件里的 `startId`、`bootId`、`pidNs` 不是字符串时按坏锁接手。原先其中的 `pidNs` 写成别的类型会被当成另一个命名空间，一直报占用。
+  - 名字对得上锁文件的目录项不是普通文件时按坏锁接手：命名管道不再让启动卡住，目录不再让取锁报错。
 - @aalis/runtime：数据目录与日志的几处：
   - `--data`、`--profile` 分开写时后面紧跟另一个以 `--` 打头的参数（如 `--data --init`），按缺值报错退出（退出码 2），不再把它当成取值；以 `--` 打头的目录写成 `--data=<目录>`。
   - `--data` 或 `<前缀>DATA` 以 `~` 开头、而用户主目录（`HOME`）是相对路径或空串时报错退出（退出码 2），不再得到依赖当前目录的相对数据目录。
   - `--init` 遇到已有的 `secrets.yaml` 不是文件（如同名目录）时报错退出，不再把它的权限改成 0600 并报初始化成功。
-  - `--init` 先把主配置写进同目录的 `<应用名>.config.yaml.tmp` 再改名：写到一半中断不再留下半个主配置被当成已初始化，再跑一次 `--init` 即可，留下的临时文件不挡初始化。
+  - `--init` 先把主配置写进同目录的 `<应用名>.config.yaml.tmp`（已有的先删掉、独占建出），写完以「不存在才建」的硬链接发布成主配置：写到一半中断不再留下半个主配置被当成已初始化，再跑一次 `--init` 即可，留下的临时文件不挡初始化；主配置总是 0600；两次 `--init` 交叠时后做完的一次报已初始化，不盖掉先做完的那一份。
+  - 数据目录进不去（如没有搜索权限）时，启动与 `--init` 都报出是哪个目录与系统给的原因后以 1 退出，不再提示去跑 `--init` 或报目录不空；导出的 `isDataDirInitialized` 遇到「不存在」之外的错误改为抛出。
   - host-logs 带历史的订阅补发的是订阅那一刻之前的最近 `history` 条；补发途中到的实时记录（含订阅者在回调里同步记的）排着、补发完按序送到，不再被当成重复跳过；日志文件里一条序号异常大的记录不再挡住之后的实时记录。
   - 未处理的拒绝原因是 BigInt、带环的对象这类 JSON 写不出的值时，崩溃记录照样写进 `latest.log`；不是 Error 的原因改用 `util.inspect` 的写法（如 `{ code: 42 }`，原先是 `{"code":42}`）。
   - 控制台日志按实际写的那条流决定染色：只往重定向的 stderr 写时不再因 stdout 是终端而带颜色转义码，stderr 是终端而 stdout 被重定向时照常染色；改在装控制台输出时判断。
@@ -206,7 +211,7 @@
 - @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
 - @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等。`CORE_RESTART_KEYS` 只剩 `logLevel`。
 - @aalis/core、@aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。
-- @aalis/runtime：重启到时还没停完的，服务形态照常以重启退出码退出；进程重生的先写完日志、启动新进程后当即退出，不等新进程报就绪，这一次新版起不来不自动回滚，带回滚凭据的重启在 stderr 写一句「The app did not finish stopping, so this process exits without waiting for the new one; …」。新进程等旧进程退出之后再取实例锁（环境变量 `AALIS_LOCK_WAIT`，至多等 10 秒，到时还被占着按锁被占处理）。
+- @aalis/runtime：重启到时还没停完的，服务形态照常以重启退出码退出；进程重生的先写完日志、启动新进程后当即退出，不等新进程报就绪，这一次新版起不来不自动回滚，带回滚凭据的重启在 stderr 写一句「The app did not finish stopping, so this process exits without waiting for the new one; …」。新进程等旧进程退出之后再取实例锁（环境变量 `AALIS_LOCK_WAIT`，至多等 10 秒，按单调时钟计、这期间系统时钟被校正不影响，到时还被占着按锁被占处理）。
 - @aalis/runtime（破坏性）：`createHostRestart(app, stop, strategy)` 多收一个停机函数；`RestartStrategy.restart` 收到的 `stop` 改为交回 `Promise<boolean>`（停完了没有）；`RespawnOptions` 加 `unstoppedEnv` 与 `beforeExit`。
 - @aalis/core、@aalis/runtime：插件停在 `activating` 或 `deactivating` 满 30 秒时记一条 warn 点出它，关闭的那条写明在等谁；同一次只记一次，停机期间不记。
 - @aalis/plugin-webui-server：`PUT /api/config` 只收 `logLevel` 与 `stopTimeoutSeconds`，带 `slowThresholdMs` 回 400；改 `stopTimeoutSeconds` 不标「重启后生效」。核心键按提交的值原样写进配置文档，不再按表单声明换算。

@@ -23,17 +23,17 @@ import { join } from 'node:path';
 // - 不删、不改名活着的锁。link 成功后再看一遍其余的代号：还有活着的持有者，就让出刚建的这一代、报占用。
 //   更低的代号里有，是读到的「残留」其实已经被人接手，或者代号在 run/ 清空后从 1 重新编号；更高的代号里有，
 //   是本进程读完残留到建出之间，别的实例取了锁、交接过并清掉了旧代，本进程建出的是空出来的低代号。
-//   确认没有之后，删掉更低代号的旧文件。
+//   确认没有之后，删掉这次核对过的更低代号的旧文件；核对之后才出现的不删，它可能是别的进程刚取的。
 // - 释放时只删内容仍是自己那份的锁文件：同名的锁可能已经是别的实例的。
 // - 锁内容建出后不再改写。前台 respawn 的交接靠取锁时生成的令牌：锁里只记它的哈希，令牌经环境变量交给新进程，
-//   新进程看到锁里的哈希与令牌对得上，就照常 link 出下一个代号接手。不核对父进程 pid：开发模式经 tsx 包装进程
-//   启动新实例，新实例的父进程是 tsx，不是旧实例；令牌只在交给新进程的环境变量里，拿得到它就是被交接的那个。
+//   新进程看到锁里的哈希与令牌对得上，就照常 link 出下一个代号接手。不核对父进程 pid：旧实例沿用本进程的可执行文件与
+//   execArgv 直接启动新实例，令牌只在交给新进程的环境变量里，拿得到它就是被交接的那个。
 //
 // 判活只用与墙上时钟无关的标识（时钟被 NTP 步进、夏令时回拨都不影响）：
 // - 本次开机的标识不同（重启过）判残留；
 // - pid 命名空间不同（另一个容器，或同一个容器被强杀后重启）判不了，按占用处理；
 // - pid 不在判残留；pid 在时比对进程启动标识，不同判残留（pid 被复用）；
-// - 查不了启动标识（Windows、没有 ps 的精简镜像）时只看 pid。
+// - 读不到启动标识时只看 pid：Windows 上一律读不到；Linux 读 `/proc/<pid>/stat`，其它 POSIX 调 `ps`，读不出时同样只看 pid。
 
 /** 不分大小写：不分大小写的卷上，名字大小写不同的锁占着同一个目录项，认不出它就会每次 link 都撞上它 */
 const LOCK_PATTERN = /^instance\.(\d+)\.lock$/i;
@@ -146,11 +146,14 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /**
  * 读锁：文件已不在为 'gone'；内容坏了为 'corrupt'（按残留处理），目录项还在却读不到（悬空的符号链接）同样算坏；
- * 别的读错误不猜，抛给宿主。pid 须是正整数：0 与负数拿去探测问到的是进程组，会被当成一直活着
+ * 不是普通文件的（目录、管道、套接字、设备，跟随符号链接看目标）同样算坏、不读：没有写入方的命名管道，同步读会一直等。
+ * 别的读错误不猜，抛给宿主。锁文件是盘上的外来数据，读入时查全：pid 须是正整数（0 与负数拿去探测问到的是进程组，
+ * 会被当成一直活着）；判活用的 startId、bootId、pidNs 在的话须是字符串（别的类型的 pidNs 会被当成另一个命名空间、一直判活）
  */
 function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
   let text: string;
   try {
+    if (!statSync(file).isFile()) return 'corrupt';
     text = readFileSync(file, 'utf-8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -160,7 +163,13 @@ function readHolder(file: string): LockHolder | 'gone' | 'corrupt' {
   }
   try {
     const v = JSON.parse(text) as Partial<LockHolder>;
-    if (typeof v.pid === 'number' && Number.isInteger(v.pid) && v.pid > 0 && typeof v.handoffHash === 'string') {
+    if (
+      typeof v.pid === 'number' &&
+      Number.isInteger(v.pid) &&
+      v.pid > 0 &&
+      typeof v.handoffHash === 'string' &&
+      [v.startId, v.bootId, v.pidNs].every(id => id === undefined || typeof id === 'string')
+    ) {
       return v as LockHolder;
     }
   } catch {
@@ -248,9 +257,9 @@ export function acquireInstanceLock(
         );
       }
       // 其余的代号里还有活着的持有者：让出刚建的这一代（读锁出错时同样先让出再抛）
-      const blocker = otherBlocker(runDir, blocks, file);
-      if (blocker) return { ok: false, ...blocker };
-      cleanup(runDir, next, probe);
+      const checked = otherBlocker(runDir, blocks, file, next);
+      if ('holder' in checked) return { ok: false, ...checked };
+      cleanup(runDir, checked.stale, probe);
       return {
         ok: true,
         lock: {
@@ -276,21 +285,30 @@ export function acquireInstanceLock(
   }
 }
 
+/**
+ * 核对本进程建出的 own（代号 current）之外的各代：有活着的持有者就让出 own、交回它；都不挡路时交回核对过的更低代号的锁文件，
+ * 清理只删这些：核对之后才建出的锁没核对过，可能是别的进程刚取的
+ */
 function otherBlocker(
   runDir: string,
   blocks: (h: LockHolder | 'gone' | 'corrupt') => h is LockHolder,
   own: string,
-): { holder: LockHolder; file: string } | undefined {
+  current: number,
+): { holder: LockHolder; file: string } | { stale: string[] } {
   try {
-    for (const { name } of generations(runDir)) {
+    const stale: string[] = [];
+    for (const { n, name } of generations(runDir)) {
       const file = join(runDir, name);
       if (file === own) continue;
       const holder = readHolder(file);
-      if (!blocks(holder)) continue;
+      if (!blocks(holder)) {
+        if (n < current) stale.push(file);
+        continue;
+      }
       unlinkSync(own);
       return { holder, file };
     }
-    return undefined;
+    return { stale };
   } catch (err) {
     try {
       unlinkSync(own);
@@ -301,16 +319,19 @@ function otherBlocker(
   }
 }
 
-/** 删掉更低代号的锁（此时都已确认不是活着的持有者），以及取锁中途退出留下的旧临时文件 */
-function cleanup(runDir: string, current: number, probe: ProcessProbe): void {
+/** 删掉核对过的更低代号的锁（此时都已确认不是活着的持有者），以及取锁中途退出留下的旧临时文件 */
+function cleanup(runDir: string, stale: readonly string[], probe: ProcessProbe): void {
+  for (const file of stale) {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* 并发清理时可能已被删掉 */
+    }
+  }
   for (const name of readdirSync(runDir)) {
-    const lock = LOCK_PATTERN.exec(name);
     const path = join(runDir, name);
     try {
-      const stale = lock
-        ? Number(lock[1]) < current
-        : TEMP_PATTERN.test(name) && probe.now() - statSync(path).mtimeMs > TEMP_STALE_MS;
-      if (stale) unlinkSync(path);
+      if (TEMP_PATTERN.test(name) && probe.now() - statSync(path).mtimeMs > TEMP_STALE_MS) unlinkSync(path);
     } catch {
       /* 并发清理时可能已被删掉 */
     }

@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { nodeProcessProbe } from '../../packages/runtime/src/instance-lock.js';
+import { acquireInstanceLock, nodeProcessProbe } from '../../packages/runtime/src/instance-lock.js';
 import { parseLogLine } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
@@ -552,6 +552,32 @@ describe('start 数据目录（真实子进程）', () => {
     expect(parse(readFileSync(join(dataDir, 'aalis.config.yaml'), 'utf-8')).plugins).toEqual({});
   }, 30_000);
 
+  // 靠权限位制造进不去：root 不受权限位限制，Windows 的 chmod 只切换只读属性
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '数据目录进不去（没有搜索权限）：启动与 --init 都报出是哪个目录、系统给的原因后 exit 1，不说成没初始化',
+    async () => {
+      const dir = tempDir();
+      const dataDir = join(dir, 'data');
+      mkdirSync(dataDir);
+      writeFileSync(join(dataDir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+      chmodSync(dataDir, 0o400);
+      try {
+        const r = await run(dir, [], { AALIS_DATA: dataDir });
+        expect(r.code).toBe(1);
+        expect(r.stderr).toContain(`[aalis] Cannot read the data directory ${dataDir}: EACCES`);
+        expect(r.stderr).not.toContain('not initialized');
+        expect(r.stderr).not.toMatch(/^\s+at /m);
+        rmSync(join(dir, 'gen.txt'));
+        const init = await run(dir, ['--init'], { AALIS_DATA: dataDir });
+        expect(init.code).toBe(1);
+        expect(init.stderr).toContain(`EACCES: permission denied, stat '${join(dataDir, 'aalis.config.yaml')}'`);
+      } finally {
+        chmodSync(dataDir, 0o700);
+      }
+    },
+    30_000,
+  );
+
   it('--init 遇到已初始化的数据目录：拒绝并 exit 1，不覆盖', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warn\nplugins: {}\n');
@@ -703,6 +729,44 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   }, 45_000);
 
+  it('等前任退出期间系统时钟向前跳了一分钟：等的期限按单调时钟算，前任放锁后照常取锁启动，不报占用', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    // 前任是本测试进程：占着锁，夹具带「等前任退出」的记号启动，开始等之后它的墙上时钟向前跳一分钟
+    const predecessor = acquireInstanceLock(join(dir, 'run'));
+    if (!predecessor.ok) throw new Error('前提：本测试进程应取到锁');
+    const exited = run(dir, [], { AALIS_LOCK_WAIT: '1', AALIS_E2E_CLOCK_JUMP: '1' }, 30_000);
+    try {
+      await expect.poll(() => existsSync(join(dir, 'clock-jumped')), { timeout: 20_000 }).toBe(true);
+      // 跳过之后再占一会儿：期限按墙上时钟算的话，这期间已经到期、报占用退出了
+      await new Promise(r => setTimeout(r, 500));
+    } finally {
+      predecessor.lock.release();
+      await exited;
+    }
+    const r = await exited;
+    expect(r.stderr).not.toContain('An instance is already running');
+    expect(r.code, r.stderr).toBe(0);
+    expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
+  }, 45_000);
+
+  it('等前任退出等满 10 秒、锁还被活着的持有者占着：照锁被占着报占用，exit 1', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const predecessor = acquireInstanceLock(join(dir, 'run'));
+    if (!predecessor.ok) throw new Error('前提：本测试进程应取到锁');
+    const started = performance.now();
+    try {
+      const r = await run(dir, [], { AALIS_LOCK_WAIT: '1' }, 25_000);
+      expect(r.code, r.stderr).toBe(1);
+      expect(r.stderr).toContain('An instance is already running');
+      // 等满了才报：启动本身另要时间，从启动起算只会更长
+      expect(performance.now() - started).toBeGreaterThanOrEqual(10_000);
+    } finally {
+      predecessor.lock.release();
+    }
+  }, 45_000);
+
   it('以 --service 运行、启动途中插件请求了重启：start 不当成启动完成往下走，停掉后以 75 退出、放掉锁', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
@@ -766,6 +830,9 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
     expect(r.stderr).toContain('Rolled back; the old version was not started again because a shutdown was requested.');
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+    // 重装命令自成进程组（是组长）：不与第一代同在终端的前台进程组里，见伪终端里按 Ctrl+C 的那一条
+    const group = JSON.parse(readFileSync(join(dir, 'reinstall-group.json'), 'utf-8')) as { pid: number; pgid: number };
+    expect(group.pgid).toBe(group.pid);
   }, 45_000);
 
   it.each([
@@ -909,8 +976,8 @@ describe('start 数据目录（真实子进程）', () => {
 });
 
 // 伪终端：python3 的 pty 模块开一对主从端，夹具自成会话、以从端为控制终端（如同在终端窗口里直接运行），读着主端直到夹具写出
-// ready。之后按 action：close 关掉主端，即关掉终端窗口：系统挂断从端、给会话首进程（夹具）发 SIGHUP，之后读从端得到结尾、
-// 写从端报 EIO；keys 先按 Ctrl+C，读到停机提示（打出 hint）再按 Ctrl+\。
+// ready（文件名可换）。之后按 action：close 关掉主端，即关掉终端窗口：系统挂断从端、给会话首进程（夹具）发 SIGHUP，之后读从端得到结尾、
+// 写从端报 EIO；keys 先按 Ctrl+C，读到停机提示（打出 hint）再按 Ctrl+\；ctrl-c 只按一次 Ctrl+C，之后照读主端，直到从端都已关掉。
 // 不经 tsx 的包装进程，夹具本身就是会话首进程。夹具没写 ready 就退出时照报它的结局；之后至多等 limit 秒，
 // 还没退出就 SIGKILL 并报 hung。
 const PTY_HARNESS = `
@@ -948,6 +1015,9 @@ if action == 'keys':
     if b'to quit now' in out:
         print('hint')
     os.write(master, b'\\x1c')
+elif action == 'ctrl-c':
+    os.write(master, b'\\x03')
+    pump(lambda: False)
 else:
     os.close(master)
 deadline = time.time() + limit
@@ -980,11 +1050,12 @@ describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终�
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** 在伪终端里跑夹具，启动后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
+  /** 在伪终端里跑夹具，dir 里出现 ready 文件后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
   const runInTerminal = (
     dir: string,
-    action: 'close' | 'keys',
+    action: 'close' | 'keys' | 'ctrl-c',
     extraEnv: Record<string, string> = {},
+    ready = 'ready',
   ): Promise<string> =>
     new Promise((resolveRun, reject) => {
       const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
@@ -992,7 +1063,7 @@ describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终�
       delete inherited.AALIS_PROFILE;
       const child = spawn(
         'python3',
-        ['-I', '-c', PTY_HARNESS, join(dir, 'ready'), '15', action, process.execPath, '--import', tsxLoader, fixture],
+        ['-I', '-c', PTY_HARNESS, join(dir, ready), '15', action, process.execPath, '--import', tsxLoader, fixture],
         {
           cwd: dir,
           env: {
@@ -1048,6 +1119,26 @@ describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终�
     const dir = makeProject();
     dirs.push(dir);
     expect(await runInTerminal(dir, 'keys', { AALIS_E2E_SLOW_MS: '20000' })).toBe('hint\nsignal 3');
+  }, 45_000);
+
+  // 终端把 Ctrl+C 变成 SIGINT 发给前台进程组：重装命令在这一组里的话也收到，被打断
+  it('回滚的重装途中在终端里按 Ctrl+C：重装命令自成进程组、标准输入读到结束而不是终端，照常做完；不再启动旧版，exit 0', async () => {
+    const dir = makeProject();
+    dirs.push(dir);
+    // 伪终端里跑的是第一代：第二代（新版）一进来就退出，回滚的重装命令要 1.5 秒，它一开始就按 Ctrl+C
+    const outcome = await runInTerminal(
+      dir,
+      'ctrl-c',
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_ROLLBACK: 'e2e-update', AALIS_E2E_REINSTALL_MS: '1500' },
+      'reinstalling',
+    );
+    expect(outcome).toBe('exit 0');
+    expect(existsSync(join(dir, 'reinstalled-at.txt'))).toBe(true);
+    const group = JSON.parse(readFileSync(join(dir, 'reinstall-group.json'), 'utf-8')) as { pid: number; pgid: number };
+    expect(group.pgid).toBe(group.pid);
+    expect(existsSync(join(dir, 'reinstall-stdin-end'))).toBe(true);
+    // 新版那一次之后没有再启动：旧版进程会是第三代
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
   }, 45_000);
 });
 

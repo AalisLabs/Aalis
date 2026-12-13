@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -139,6 +139,35 @@ describe('acquireInstanceLock', () => {
     expect(files()).toEqual(['instance.3.lock']);
   });
 
+  it.each([
+    ['pidNs 是对象（持有者已不在）', { pid: 201, pidNs: {} }, {}, { pidNs: () => 'pid:[2]' }],
+    ['startId 是数组（pid 在、查不了它的启动标识）', { startId: [] }, { 200: undefined }, {}],
+    ['bootId 是数字（本机查不了开机标识、pid 在）', { bootId: 1 }, { 200: 'start-200' }, { bootId: () => undefined }],
+  ])('判活用的可选字段不是字符串，%s：按坏锁处理，不挡取锁', (_label, over, alive, probeOver) => {
+    writeLock(1, JSON.stringify({ ...holder(), ...over }));
+    expect(acquireInstanceLock(run, { probe: probe(alive, probeOver) }).ok).toBe(true);
+    expect(files()).toEqual(['instance.2.lock']);
+  });
+
+  it('名字对得上的是个目录：按坏锁处理，不挡取锁', () => {
+    mkdirSync(join(run, 'instance.3.lock'));
+    expect(acquireInstanceLock(run, { probe: probe() }).ok).toBe(true);
+    // unlink 删不掉目录，它留着；取到的是下一代
+    expect(files()).toEqual(['instance.3.lock', 'instance.4.lock']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    '名字对得上的是指向锁文件的符号链接：跟随它看目标，活着的持有者照样挡住',
+    () => {
+      const target = join(run, 'held.json');
+      writeFileSync(target, JSON.stringify(holder()));
+      symlinkSync(target, join(run, 'instance.3.lock'));
+      const r = acquireInstanceLock(run, { probe: probe({ 200: 'start-200' }) });
+      if (r.ok) throw new Error('应报占用');
+      expect(r.holder.pid).toBe(200);
+    },
+  );
+
   // 下面两条靠权限位制造读不了、写不进：root 不受权限位限制，Windows 的 chmod 只切换只读属性
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '锁文件读不了（权限）不猜它是残留：报错，不建新锁',
@@ -211,6 +240,42 @@ describe('acquireInstanceLock', () => {
     expect(files()).toEqual(['instance.3.lock']);
   });
 
+  it('核对其余代号之后、清理之前另一个进程才建出更低代号的锁：清理只删核对过的，它留着', () => {
+    writeLock(2, holder({ pid: 201 }));
+    const late = join(run, 'instance.1.lock');
+    const mine = probe(
+      { 300: 'start-300' },
+      {
+        exists(pid) {
+          // 本进程已建出第 3 代、正在核对第 2 代的当口：另一个进程刚建出第 1 代，不在这次核对的名单里
+          if (pid === 201 && existsSync(join(run, 'instance.3.lock')) && !existsSync(late)) {
+            writeFileSync(late, JSON.stringify(holder({ pid: 300, startId: 'start-300' })));
+          }
+          return pid === 300;
+        },
+      },
+    );
+    expect(acquireInstanceLock(run, { probe: mine }).ok).toBe(true);
+    expect(files()).toEqual(['instance.1.lock', 'instance.3.lock']);
+  });
+
+  it('读完现行锁之后才出现的更高代号是残留：清理只删更低代号的，它留着', () => {
+    writeLock(2, holder({ pid: 201 }));
+    const higher = join(run, 'instance.5.lock');
+    const mine = probe(
+      {},
+      {
+        exists(pid) {
+          // 本进程判第 2 代死活的当口（还没建出第 3 代）：更高的第 5 代出现，持有者已不在
+          if (pid === 201 && !existsSync(higher)) writeFileSync(higher, JSON.stringify(holder({ pid: 205 })));
+          return false;
+        },
+      },
+    );
+    expect(acquireInstanceLock(run, { probe: mine }).ok).toBe(true);
+    expect(files()).toEqual(['instance.3.lock', 'instance.5.lock']);
+  });
+
   it.each([0, -200, 1.5])('锁里的 pid 是 %s（不是正整数）：按坏锁处理，不拿它去探测进程', pid => {
     writeLock(1, holder({ pid }));
     // 对 0 与负数发探测信号问的是进程组，总是「在」
@@ -238,14 +303,17 @@ describe('acquireInstanceLock', () => {
     expect(readFileSync(join(run, 'instance.1.lock'), 'utf-8')).toBe(other);
   });
 
-  it('清掉取锁中途留下的旧临时文件，刚建的（别的进程正在取锁）留着', () => {
+  it('清掉取锁中途留下的旧临时文件，刚建的（别的进程正在取锁）留着；run/ 里别的旧文件不碰', () => {
     const old = join(run, '.instance.300.deadbeef.tmp');
     writeFileSync(old, '{}');
     const past = (Date.now() - 120_000) / 1000;
     utimesSync(old, past, past);
     writeFileSync(join(run, '.instance.301.cafebabe.tmp'), '{}');
+    const other = join(run, 'webui.json');
+    writeFileSync(other, '{}');
+    utimesSync(other, past, past);
     expect(acquireInstanceLock(run, { probe: probe() }).ok).toBe(true);
-    expect(files()).toEqual(['.instance.301.cafebabe.tmp', 'instance.1.lock']);
+    expect(files()).toEqual(['.instance.301.cafebabe.tmp', 'instance.1.lock', 'webui.json']);
   });
 
   it('run 目录不存在时建出来', () => {
@@ -255,9 +323,9 @@ describe('acquireInstanceLock', () => {
   });
 });
 
-// 这几种文件名曾让取锁同步死循环（测试超时打断不了），所以在子进程里限时跑。用 `node --import tsx`
+// 这几种目录项曾让取锁同步死循环或一直卡在读上（测试超时打断不了），所以在子进程里限时跑。用 `node --import tsx`
 // 不经 .bin/tsx 的包装进程，超时杀得干净，不留空转的孙进程
-describe('锁文件名拼不回原名、是悬空的符号链接、或代号过大（真实子进程）', () => {
+describe('锁文件名拼不回原名、是悬空的符号链接、是命名管道、或代号过大（真实子进程）', () => {
   const repoRoot = resolve(import.meta.dirname, '..', '..');
   const contender = join(repoRoot, 'test', 'fixtures', 'lock-contender.ts');
   let dir: string;
@@ -310,6 +378,20 @@ describe('锁文件名拼不回原名、是悬空的符号链接、或代号过�
       expect(r.signal, r.stderr).toBeNull();
       expect(r.stdout).toBe('READY\nOK\n');
       // 取到的第 4 代随即放掉，悬空的第 3 代在取锁时已被清掉
+      expect(readdirSync(run)).toEqual([]);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '名字对得上的是没有写入方的命名管道：按坏锁处理，不去读它，取锁照常返回并清掉它',
+    () => {
+      mkdirSync(run);
+      execFileSync('mkfifo', [join(run, 'instance.3.lock')]);
+      const r = acquireOnce();
+      expect(r.signal, r.stderr).toBeNull();
+      expect(r.stdout).toBe('READY\nOK\n');
+      // 取到的第 4 代随即放掉，命名管道在取锁时已被清掉
       expect(readdirSync(run)).toEqual([]);
     },
     30_000,
