@@ -210,7 +210,7 @@ function runGateway({
           return generationOf(message.sessionId) === generation;
         },
       };
-      // 前置相位 = INBOUND_PHASE_ORDER 中除终相 DISPATCH 外的全部（单一真相：新增相位只改 gateway-api）。
+      // 前置相位 = INBOUND_PHASE_ORDER 中除终相 DISPATCH 外的全部（单一真相：新增相位只改 @aalis/api-gateway）。
       // 任一相位被 swallow 即停止后续调度。
       const preDispatch = INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH);
       // 房间类别到第一个可跳过的相位才判，只判一次（指令相位之后；会话在相位之前已收录）

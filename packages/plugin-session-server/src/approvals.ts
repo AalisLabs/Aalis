@@ -221,7 +221,7 @@ export function createApprovals(deps: ApprovalDeps) {
       .catch(err => deps.logger.warn(`审批审计追加失败 (${deps.auditFile}):`, err));
   }
 
-  /** 通知审批面与会话列表：哪个接收方出错只告警，不影响结算、排队与别的接收方 */
+  /** 通知审批面与工具卡：哪个接收方出错只告警，不影响结算、排队与别的接收方 */
   function tell(what: string, notify: () => void): void {
     try {
       notify();
