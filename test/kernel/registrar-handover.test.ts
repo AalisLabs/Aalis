@@ -375,6 +375,124 @@ describe('提供者关闭时等挂在它上面、还没落定的撤回（规则 
   });
 });
 
+describe('撤回的回调里再动这张表', () => {
+  it('撤回的回调里换了人：这次撤回算在原来那一家上，它关闭时等到落定，新的那一家不等（规则 3、12）', async () => {
+    const gate = deferred();
+    const app = kernel();
+    const log: string[] = [];
+    const root = app.bind({ hub: optional(HUB), services });
+    const hubPlugin = (name: string, off: () => unknown) =>
+      definePlugin({
+        name,
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(HUB, { add: () => off });
+          lifecycle.use.onDispose(() => void log.push(`${name} 清理`));
+        },
+      });
+    await app.plugins.register(
+      hubPlugin('a', () => {
+        root.services.use.prefer(HUB, 'b');
+        return gate.promise;
+      }),
+    );
+    await app.plugins.register(hubPlugin('b', () => {}));
+    void root.hub.use.add('k')();
+    const closing = [app.plugins.disable('a'), app.plugins.disable('b')];
+    await macrotask();
+    const before = { a: stateOf(app, 'a'), b: stateOf(app, 'b'), log: [...log] };
+    gate.resolve();
+    await Promise.all(closing);
+    expect({ before, log }).toEqual({
+      before: { a: 'deactivating', b: 'disabled', log: ['b 清理'] },
+      log: ['b 清理', 'a 清理'],
+    });
+  });
+
+  it('撤回的回调里再调这一项的退订，或撤回还在途时再调：交回的都是这一次撤回的落定；落定之后再调不交回', async () => {
+    const gate = deferred();
+    const app = kernel();
+    let remove: (() => unknown) | undefined;
+    let inner: unknown;
+    app.bind({ provide }).provide.use(HUB, {
+      add: () => () => {
+        inner = remove?.();
+        return gate.promise;
+      },
+    });
+    remove = app.bind({ hub: optional(HUB) }).hub.use.add('k');
+    const first = remove();
+    const again = remove();
+    const settled: string[] = [];
+    for (const [name, promise] of Object.entries({ first, inner, again })) {
+      expect(promise, name).toBeInstanceOf(Promise);
+      void (promise as Promise<void>).then(() => void settled.push(name));
+    }
+    await macrotask();
+    expect(settled).toEqual([]);
+    gate.resolve();
+    await first;
+    await macrotask();
+    expect({ settled: [...settled].sort(), after: remove() }).toEqual({
+      settled: ['again', 'first', 'inner'],
+      after: undefined,
+    });
+  });
+
+  it('换人时的撤回还在途、这一项又被退订：前一次撤回先落定之后再调退订，交回的仍是后一次撤回的落定', async () => {
+    const [gateJia, gateYi] = [deferred(), deferred()];
+    const app = kernel();
+    const root = app.bind({ provide, hub: optional(HUB), services });
+    root.provide.use(HUB, { add: () => () => gateJia.promise }, { entryId: 'jia' });
+    root.provide.use(HUB, { add: () => () => gateYi.promise }, { entryId: 'yi' });
+    const remove = root.hub.use.add('k');
+    // 从甲撤回（在途），随表登记到乙；再退订，从乙撤回（在途）
+    root.services.use.prefer(HUB, 'yi');
+    const first = remove();
+    gateJia.resolve();
+    await macrotask();
+    const again = remove();
+    let settled = false;
+    expect({ first, again }).toEqual({ first: expect.any(Promise), again: expect.any(Promise) });
+    void (again as Promise<void>).then(() => {
+      settled = true;
+    });
+    await macrotask();
+    const before = settled;
+    gateYi.resolve();
+    await again;
+    expect({ before, after: remove() }).toEqual({ before: false, after: undefined });
+  });
+
+  it('整张表换到另一家、登记头一项的回调里这一家撤回了：后面的各项不落到它上面，随表登记到选中的那一家（规则 11）', () => {
+    const app = kernel();
+    const root = app.bind({ provide, hub: optional(HUB), services });
+    const calls: string[] = [];
+    const hubOf = (who: string, entered: () => void): Hub => ({
+      add(item) {
+        calls.push(`+${who}${item}`);
+        entered();
+        return () => void calls.push(`-${who}${item}`);
+      },
+    });
+    root.provide.use(
+      HUB,
+      hubOf('甲', () => {}),
+      { entryId: 'jia' },
+    );
+    const offYi: () => void = root.provide.use(
+      HUB,
+      hubOf('乙', () => offYi()),
+      { entryId: 'yi' },
+    );
+    root.hub.use.add('x');
+    root.hub.use.add('y');
+    calls.length = 0;
+    root.services.use.prefer(HUB, 'yi');
+    expect(calls).toEqual(['-甲x', '-甲y', '+乙x', '-乙x', '+甲x', '+甲y']);
+  });
+});
+
 describe('激活在自己发布的服务上经登记表登记了一项', () => {
   it('这一项的撤回要等本激活自己的跟随清理才落定：关闭不先等它，撤回链照常走，随后关完（规则 12）', async () => {
     const app = kernel();

@@ -265,7 +265,7 @@ function createTarget<P, B>(
       interface Entry {
         item: Item;
         off?: () => unknown;
-        /** 这一项最近一次撤回的落定；同步撤完的为空 */
+        /** 这一项在途的撤回的落定；没有在途的为空 */
         settling?: Promise<void>;
       }
       const entries = new Map<string, Entry>();
@@ -276,15 +276,26 @@ function createTarget<P, B>(
        * 提供者关闭等的就是它们
        */
       const inflight = new Set<Promise<void>>();
-      /** 撤回一项在提供者上的登记，交回撤回的落定（同步撤完的不交回）并记在这一项上；在途的另记在这张表上，落定自删 */
+      /**
+       * 撤回一项在提供者上的登记，交回撤回的落定（同步撤完的不交回）。调外来的回调之前先把这次撤回记在这一项与这张表上，
+       * 落定自删：回调里换了人、把本激活定下要关或再退订这一项的，看到的都是这一次在途的撤回，它仍算在回调开始时挂着的那一家上
+       */
       const retract = (entry: Entry, off: () => unknown, key: string): Promise<void> | undefined => {
+        let finish!: () => void;
+        const settling = new Promise<void>(resolve => {
+          finish = resolve;
+        });
+        entry.settling = settling;
+        inflight.add(settling);
+        const done = (): void => {
+          inflight.delete(settling);
+          if (entry.settling === settling) entry.settling = undefined;
+          finish();
+        };
         const settled = withdraw(off, `${name} "${key}"`);
-        entry.settling = settled;
-        if (settled) {
-          inflight.add(settled);
-          void settled.then(() => inflight.delete(settled));
-        }
-        return settled;
+        if (settled) void settled.then(done);
+        else done();
+        return settled && settling;
       };
       /** 摘下一项在提供者上的登记并撤回；已经摘下的（本激活开始关时摘的，之后跟随的清理又来退订）交回那一次撤回的落定 */
       const drop = (entry: Entry, key: string): Promise<void> | undefined => {
@@ -294,9 +305,11 @@ function createTarget<P, B>(
         return retract(entry, off, key);
       };
 
-      // 进门时 at 就是 on：add 传的是 on 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它
+      // 进门时 at 就是 on：add 传的是 on 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它。
+      // at 已经撤回的不登：这张表还没跟过去（一次服务变更送到一半，或整表重挂途中前面某一项的回调里它撤回了），这一项先留在
+      // 表里，表跟过去时同别的项一起登记到新的那一家。只是落选、还在场的照常登记：表随后整张换过去
       const attachOne = (at: ServiceEntry, entry: Entry, key: string): void => {
-        if (entries.get(key) !== entry || entry.off !== undefined || scope.resources.disposed) return;
+        if (entries.get(key) !== entry || entry.off !== undefined || scope.resources.disposed || !live(at)) return;
         const off = options.register(at.instance as P, entry.item);
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
         // 失效登记就地撤回；不得覆盖重入调用已接住的句柄
@@ -343,17 +356,14 @@ function createTarget<P, B>(
           entries.set(key, entry);
           if (previous) drop(previous, key);
           const remove = (): Promise<void> | undefined => {
-            if (entries.get(key) !== entry) return;
+            if (entries.get(key) !== entry) return entry.settling;
             entries.delete(key);
             return drop(entry, key);
           };
           // 这张表正挂在选中的那一条上就当场登记；register 抛错原样抛给调用方，归属表里不留半条——同键替换失败时
           // 旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。register 里换了人再抛错的，
-          // 这一条已补登到新提供者上，调用方拿不到退订，照退订撤掉。
-          // 挂着的那一条已经撤回、这张表还没跟过去的（一次服务变更送到一半时登记的），与没有提供者时一样先记在表里：
-          // 表跟过去时同别的项一起登记到新的那一家，不落到已撤回的那一家上。挂着的那一条只是落选、还在场的照常当场登记：
-          // 表随后整张换过去；选择在那之前又换回来的，这一项已经在它上面
-          if (on && live(on)) {
+          // 这一条已补登到新提供者上，调用方拿不到退订，照退订撤掉
+          if (on) {
             try {
               attachOne(on, entry, key);
             } catch (err) {

@@ -183,6 +183,27 @@ describe('已经启用的登记上再调 enable（规则 15）', () => {
     gate.resolve();
     await app.stop();
   });
+
+  it('还缺服务、有一遍评估排着：等那一遍做完再看；调用之后、那一遍做之前服务来了，那一遍起的这一次归它等', async () => {
+    const app = silentApp();
+    const DEP = defineService<object>('t:plugin-manager-returns:dep-queued');
+    const gate = deferred();
+    const root = app.bind({ provide });
+    await app.plugins.register(definePlugin({ name: 'user', uses: { dep: DEP }, apply: () => gate.promise }));
+    // 发布一个不相干的服务：排上一遍评估
+    root.provide.use(defineService<object>('t:plugin-manager-returns:other'), {});
+    const enabling = app.plugins.enable('user');
+    let answered = false;
+    void Promise.resolve(enabling).then(() => {
+      answered = true;
+    });
+    root.provide.use(DEP, {});
+    await macrotask();
+    expect({ state: app.plugins.getPlugin('user')?.state, answered }).toEqual({ state: 'activating', answered: false });
+    gate.resolve();
+    expect(await enabling).toBe(true);
+    await app.stop();
+  });
 });
 
 describe('enable / disable / reload 的 false 分支与停用着的登记', () => {
