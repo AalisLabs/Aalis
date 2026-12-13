@@ -151,7 +151,6 @@ export const InitializeResultSchema = z.object({
 
 /** 列表的分区：owner 是「我的」会话，rooms 是 IM 房间；子会话归在根会话的区里 */
 export const SessionSectionSchema = z.enum(['owner', 'rooms']);
-export type SessionSection = z.infer<typeof SessionSectionSchema>;
 
 /** 回合的结局，取值同 api-agent 的 agent:turn:after */
 export const TurnOutcomeSchema = z.enum(['replied', 'silent', 'aborted', 'interrupted', 'error']);
