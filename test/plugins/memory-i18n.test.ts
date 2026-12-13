@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
+import { i18n } from '../../packages/api-i18n/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
@@ -18,6 +19,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import { isTextError } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -30,7 +32,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 记忆增强给人看的出口按读者的语言：/clear 清摘要与向量记忆的结果行（网关按房间的语言，房间没设时随全局默认层）、正在压缩的
-// 会话再发 session/compress 的错误帧（会话协议按全局默认层的语言）。真的 memory-summary、
+// 会话再要压时的拒绝原因（会话协议的错误帧与压缩服务的拒绝，都按全局默认层的语言）。真的 memory-summary、
 // memory-vector、网关、指令、会话服务与 plugin-i18n；摘要模型、向量库与嵌入是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -53,7 +55,7 @@ async function setup(language: string) {
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugins.register(memoryInMemory);
-  const host = app.bind({ provide, memory, sessionProtocol });
+  const host = app.bind({ provide, memory, sessionProtocol, compression, i18n });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   let release!: () => void;
   const gate = new Promise<void>(r => (release = r));
@@ -134,19 +136,28 @@ describe('/clear 清摘要与向量记忆的结果行按房间的语言', () => 
   });
 });
 
-describe('正在压缩的会话再发 session/compress：错误帧按全局默认层的语言', () => {
+describe('正在压缩的会话再要压：会话协议的错误帧与压缩服务的拒绝都按全局默认层的语言', () => {
   it.each([
-    ['en', 'This session is being compacted; try again later'],
-    ['zh-CN', '这个会话正在压缩，稍后再试'],
-  ])('%s', async (language, expected) => {
+    ['en', 'A compaction is in progress', 'This session is being compacted; try again later'],
+    ['zh-CN', '压缩正在进行', '这个会话正在压缩，稍后再试'],
+  ])('%s', async (language, busyFrame, busyService) => {
     const { host, summaryModel, release } = await setup(language);
     for (const content of ['在吗', '在的', '聊聊']) await host.memory.use.saveMessage(ROOM, { role: 'user', content });
     const c = client(host.sessionProtocol.use);
     await c.init();
     const first = c.raw({ jsonrpc: '2.0', id: 'zz-first', method: 'session/compress', params: { sessionId: ROOM } });
-    await expect.poll(() => summaryModel.requests.length).toBe(1);
-    expect((await c.fail('session/compress', { sessionId: ROOM })).message).toBe(expected);
-    release();
-    await first;
+    try {
+      await expect.poll(() => summaryModel.requests.length).toBe(1);
+      expect((await c.fail('session/compress', { sessionId: ROOM })).message).toBe(busyFrame);
+      const rejected = await host.compression.use.compress(ROOM, { reason: 'manual' }).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+      if (!isTextError(rejected)) throw new Error('压缩服务没有以带文字的错误拒绝');
+      expect(host.i18n.use.render(rejected.text, { host: true })).toBe(busyService);
+    } finally {
+      release();
+      await first;
+    }
   });
 });

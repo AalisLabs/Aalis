@@ -4592,6 +4592,47 @@ describe('回合控制', () => {
     expect((await preview).complete).toBe(true);
   });
 
+  it('手动压缩没完时再压当场回 conflict、不调压缩服务；被拒的这一次不撤掉在压的标记，范围预览仍回 conflict，第一次压完之后照常', async () => {
+    const { server, sm, host, rangeCalls } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const first = deferred<void>();
+    const calls: string[] = [];
+    let summarizing = false;
+    host.provide.use(compression, {
+      compressAt: () => undefined,
+      async compress(sessionId) {
+        calls.push(sessionId);
+        // 与参考实现一样：同一会话在压时当场拒绝
+        if (summarizing) throw new Error('正在压缩');
+        summarizing = true;
+        try {
+          await first.promise;
+        } finally {
+          summarizing = false;
+        }
+      },
+    });
+    const c = client(server());
+    await c.init();
+    const compressing = c.call('session/compress', { sessionId: s.id });
+    await vi.waitFor(() => expect(calls).toEqual([s.id]));
+    const again = await c.fail('session/compress', { sessionId: s.id });
+    expect(again.data?.code).toBe('conflict');
+    expect(again.message).toBe('压缩正在进行');
+    expect(calls, '第二次不调压缩服务').toEqual([s.id]);
+    expect((await c.fail('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).data?.code).toBe(
+      'conflict',
+    );
+    expect(rangeCalls).toEqual([]);
+
+    first.resolve();
+    await compressing;
+    expect((await c.call('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).complete).toBe(
+      true,
+    );
+    expect(rangeCalls).toEqual(['preview']);
+  });
+
   it('turn/rewind 按发起回滚的那条连接（入口平台与身份）经触及签发凭据交给检查点写回；触及不在时不给', async () => {
     const { app, server, sm, rewindCredentials } = await setup();
     const s = await sm.createSession({ name: 'S' });

@@ -33,6 +33,7 @@ const SOURCE = {
   resumeBusy: '这个会话正在跑，或上一次接着做还没结束',
   resumeNotice: '接着做被打断的那一轮',
   noCompression: '没有压缩服务',
+  compressBusy: '压缩正在进行',
   noCheckpoint: '没有检查点服务，不能回滚或撤销回滚',
   noCheckpointForChanges: '没有检查点服务，列不出改动',
   rangeBusy: '范围回滚正在进行',

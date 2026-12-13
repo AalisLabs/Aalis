@@ -32,6 +32,7 @@ export default defineLocale<Source>()({
   resumeBusy: 'This session is running, or the last resume has not finished',
   resumeNotice: 'Resume the interrupted turn',
   noCompression: 'No compaction service',
+  compressBusy: 'A compaction is in progress',
   noCheckpoint: 'No checkpoint service, so the turn cannot be rewound or the rewind undone',
   noCheckpointForChanges: 'No checkpoint service, so changes cannot be listed',
   rangeBusy: 'A range rewind is in progress',

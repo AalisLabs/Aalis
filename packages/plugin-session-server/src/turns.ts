@@ -264,6 +264,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     'session/compress': async ({ sessionId }) => {
       requireSession(sessionId);
       ensureNotRangeBusy(sessionId);
+      if (compressing.has(sessionId)) throw failure('conflict', t('compressBusy'));
       if (!deps.compression.present) throw failure('unsupported', t('noCompression'));
       const compression = deps.compression.use;
       compressing.add(sessionId);
