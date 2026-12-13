@@ -386,8 +386,9 @@ export function resolveReach(input: ReachInput): Reach {
 }
 
 /**
- * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；读本进程的环境变量；执行
- * 一条命令（host 为要在沙箱外执行）；联网（要联网的命令，或要联网取东西存进本机的工具）
+ * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义，路径是上级的真实路径接上
+ * 最后一段，最后一段是链接时就是链接本身）；读本进程的环境变量；执行一条命令（host 为要在沙箱外执行）；联网（要联网的命令，
+ * 或要联网取东西存进本机的工具）
  */
 export type ReachRequest =
   | { readonly effect: 'read' | 'write'; readonly path: string; readonly whole?: true }
@@ -603,7 +604,8 @@ export interface ReachCredential {
   /** 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的（含空串）就是 cwd；签发时没有本地效果的接在根上 */
   at(input: string | undefined): string;
   /**
-   * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
+   * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取；whole 的取上级的真实路径接上最后
+   * 一段，最后一段是链接时不跟随，判的是链接本身）。有拒的回第一个拒的话。给了
    * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为档位许可这一项（判定放行），要问
    * 的不在范围内、带 ask（这一项与原因）；它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner
    * 批准、这里没有可用的审批
@@ -613,9 +615,9 @@ export interface ReachCredential {
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>,
   ): Promise<ReachVerdict>;
   /**
-   * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整；whole 同 {@link ReachRequest}（整个换掉这个路径：改名、删除、
-   * 移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的也认（落进两张清单等要按别的原因
-   * 问的不认）
+   * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}
+   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的
+   * 也认（落进两张清单等要按别的原因问的不认）
    */
   allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */

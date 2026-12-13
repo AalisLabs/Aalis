@@ -498,7 +498,8 @@ describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级�
     mkdirSync(join(sub(), 'e'));
     mkdirSync(join(outside, 'e'));
     writeFileSync(join(outside, 'e', 'keep'), 'K');
-    swapWhenJudging(join(sub(), 'e'), sub(), outside);
+    // 整个换掉的判定取上级的真实路径：取到 sub 时换
+    swapWhenJudging(sub(), sub(), outside);
     await expect(storage.local!(credentialOf('isolated')).rmdir(join(sub(), 'e'))).rejects.toMatchObject({
       code: 'ELOOP',
     });

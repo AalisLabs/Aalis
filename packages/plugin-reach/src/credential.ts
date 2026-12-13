@@ -8,7 +8,7 @@
 
 // biome-ignore lint/style/noRestrictedImports: 量上限里的目录要不跟随链接地合计大小，存储服务没有这个能力
 import { lstat, readdir } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   type CommandLimits,
   commandOnline,
@@ -35,7 +35,7 @@ interface CredentialDeps {
   baseEnv(home: string): Promise<Readonly<Record<string, string>>>;
   /** 这一轮是 owner 自己的：子进程才带登录环境 */
   owner: boolean;
-  /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它 */
+  /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它（整个换掉的只取上级的） */
   canonical(path: string): Promise<string>;
   /** 会话记着的当前目录：凭据的 cwd 取它，没有时取主目录 */
   currentDir?: string;
@@ -55,8 +55,14 @@ export function issueCredential(
   const cwd = local && (deps.currentDir ?? local.home);
   /** 这次调用批过的一次性目标 */
   const approved: ReachRequest[] = [];
+  /**
+   * 要判的路径：规整后的真实路径。整个换掉的（whole：删除、移动的两端）动的是最后一段本身，最后一段是链接时不跟随：取上级的
+   * 真实路径接上最后一段，判的、卡上写的与存储动的是同一个路径
+   */
+  const judgedPath = async (path: string, whole?: true) =>
+    whole ? join(await deps.canonical(dirname(path)), basename(path)) : deps.canonical(path);
   const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
-    'path' in request ? { ...request, path: await deps.canonical(request.path) } : request;
+    'path' in request ? { ...request, path: await judgedPath(request.path, request.whole) } : request;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
     get exec() {
       return now().exec;
@@ -104,7 +110,7 @@ export function issueCredential(
       return { allowed: true };
     },
     async allows(effect, path, whole) {
-      const real = await deps.canonical(path);
+      const real = await judgedPath(path, whole);
       const reach = now();
       const decision = judgeReach(reach, { effect, path: real, ...(whole && { whole }) });
       if (decision.verdict !== 'ask' || reach.exec === 'none') return decision.verdict === 'allow';
