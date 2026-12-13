@@ -163,7 +163,7 @@ async function apply(caps: Caps): Promise<void> {
    * 留着（没登录时列表为空，条目全部撤下）
    */
   let syncing: Promise<unknown> = Promise.resolve();
-  function syncModels(): Promise<{ added: string[]; removed: string[]; total: number }> {
+  function syncModels(): ReturnType<AccountModel['refresh']> {
     const run = syncing.then(async () => {
       const next = await fetchModels();
       signal.throwIfAborted();

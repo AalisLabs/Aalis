@@ -416,10 +416,10 @@ export class AccountModel implements LLMModel {
     /** 能推理的模型才有：档位取账号模型列表里的 */
     readonly thinking: ThinkingLevels | undefined,
     /** 重新取账号的模型列表、按差异增删条目（同一个账号的各条目共用） */
-    private readonly resync: () => Promise<{ added: string[]; removed: string[]; total: number }>,
+    private readonly resync: NonNullable<LLMModel['refresh']>,
   ) {}
 
-  refresh(): Promise<{ added: string[]; removed: string[]; total: number }> {
+  refresh() {
     return this.resync();
   }
 

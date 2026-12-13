@@ -215,11 +215,9 @@ function stubFetch(timeline: string[]) {
         ...(init?.signal ? { signal: init.signal } : {}),
         ...(body instanceof URLSearchParams
           ? { form: Object.fromEntries(body) }
-          : typeof body === 'string' && headers.get('content-type')?.includes('form')
-            ? { form: Object.fromEntries(new URLSearchParams(body)) }
-            : typeof body === 'string'
-              ? { json: JSON.parse(body) }
-              : {}),
+          : typeof body === 'string'
+            ? { json: JSON.parse(body) }
+            : {}),
       };
       sent.push(record);
       if (url === `${AUTH}/oauth/token`) {
@@ -299,7 +297,7 @@ async function start(
     const raw = files.get(CRED);
     return raw === undefined ? undefined : JSON.parse(String(raw));
   };
-  return { app, ...fetchStub, timeline, logs, usages, entries, handles, pages, provideWebui, files, writes, stored };
+  return { app, ...fetchStub, timeline, logs, usages, entries, handles, pages, provideWebui, writes, stored };
 }
 
 async function collect(handle: LLMModel, request: ChatModelRequest): Promise<ChatStreamChunk[]> {
