@@ -93,6 +93,7 @@ interface PageInfo {
   per_page?: number;
 }
 
+const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const successful = (d: Deployment) => d.latest_stage?.name === 'deploy' && d.latest_stage.status === 'success';
 /** 还没落定：没成功，也没停在失败、取消、跳过这几种终态 */
 const pending = (d: Deployment) =>
@@ -185,12 +186,9 @@ function pagesSite(
   }
 
   async function state(signal: AbortSignal) {
-    const { subdomain, production_branch } = await call<{ subdomain: string; production_branch: string }>(
-      '读项目',
-      project,
-      cfg.apiToken,
-      signal,
-    );
+    const { subdomain, production_branch } =
+      (await call<Record<string, unknown> | null>('读项目', project, cfg.apiToken, signal)) ?? {};
+    if (!filled(subdomain) || !filled(production_branch)) throw new Error('Cloudflare 项目信息认不出');
     const all = await deployments(signal);
     const byName = new Map<string, Deployment[]>();
     const unsafe = new Set<string>();
@@ -211,6 +209,8 @@ function pagesSite(
       group.push(d);
       byName.set(name, group);
     }
+    // 被别的别名占着的名字整个不归到作品：作品表不列它，写操作见它在 unsafe 里就拒绝
+    for (const name of unsafe) byName.delete(name);
     for (const group of byName.values()) group.sort((a, b) => (b.created_on ?? '').localeCompare(a.created_on ?? ''));
     return { byName, unsafe, subdomain, production_branch };
   }
@@ -275,7 +275,9 @@ function pagesSite(
     signal: AbortSignal,
     beforeCreate?: () => Promise<void>,
   ): Promise<boolean> {
-    const { jwt } = await call<{ jwt: string }>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal);
+    const { jwt } =
+      (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
+    if (!filled(jwt)) throw new Error('Cloudflare 上传凭据认不出');
     const keyed = files.map(file => ({
       file,
       key: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
@@ -297,10 +299,11 @@ function pagesSite(
     form.set('branch', name);
     await beforeCreate?.();
     signal.throwIfAborted();
-    const created = await call<Deployment>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
+    const created = await call<Deployment | null>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
       method: 'POST',
       body: form,
     });
+    if (!filled(created?.id)) throw new Error('Cloudflare 新建的部署认不出');
     let deployment: Deployment;
     try {
       deployment = await settled(created, signal);

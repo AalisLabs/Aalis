@@ -243,6 +243,51 @@ describe('Cloudflare Pages 发布', () => {
     }
   });
 
+  it('读项目、取上传凭据与建部署的应答缺了要用的字段或类型不对：报认不出，后面的请求不发', async () => {
+    type Patch = { method: string; path: string; result: Record<string, unknown> | null };
+    let patch: Patch | undefined;
+    const { app, management } = await startSite(async (url, init) => {
+      const res = await fetch(url, init);
+      if (!patch || (init?.method ?? 'GET') !== patch.method || !url.endsWith(patch.path)) return res;
+      const body = (await res.json()) as { result: object };
+      return Response.json({ ...body, result: patch.result && { ...body.result, ...patch.result } });
+    });
+    const project = (result: Patch['result']) => ({ method: 'GET', path: '/projects/works', result });
+    const jwt = (result: Patch['result']) => ({ method: 'GET', path: '/upload-token', result });
+    const created = (result: Patch['result']) => ({ method: 'POST', path: '/works/deployments', result });
+    try {
+      const cases: Array<[string, Patch]> = [
+        ['项目信息认不出', project({ subdomain: undefined })],
+        ['项目信息认不出', project({ subdomain: '' })],
+        ['项目信息认不出', project({ subdomain: 7 })],
+        ['项目信息认不出', project({ production_branch: undefined })],
+        ['项目信息认不出', project({ production_branch: '' })],
+        ['项目信息认不出', project({ production_branch: ['main'] })],
+        ['项目信息认不出', project(null)],
+        ['上传凭据认不出', jwt({ jwt: undefined })],
+        ['上传凭据认不出', jwt({ jwt: '' })],
+        ['上传凭据认不出', jwt({ jwt: 1 })],
+        ['上传凭据认不出', jwt(null)],
+        ['新建的部署认不出', created({ id: undefined })],
+        ['新建的部署认不出', created({ id: '' })],
+        ['新建的部署认不出', created({ id: 1 })],
+        ['新建的部署认不出', created(null)],
+      ];
+      for (const [i, [message, p]] of cases.entries()) {
+        // main 与生产分支同名，项目信息认得出时本就不发；别的是已有一次部署的作品，这次发布成功的话会删掉那次
+        const name = p.path === '/projects/works' ? 'main' : `w${i}`;
+        const version = name === 'main' ? null : h.fake.addDeployment(name).id;
+        patch = p;
+        await expect(management.publish(name, FILES, version)).rejects.toThrow(message);
+        patch = undefined;
+        const last = h.fake.requests.findLastIndex(r => r.method === p.method && r.path.endsWith(p.path));
+        expect(h.fake.requests.slice(last + 1)).toEqual([]);
+      }
+    } finally {
+      await app.stop();
+    }
+  });
+
   it('翻到报的总页数就停，不多要一页', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
@@ -269,6 +314,23 @@ describe('Cloudflare Pages 发布', () => {
     d.aliases = ['https://target.works.pages.dev'];
     await expect(h.site.urlOf('target')).rejects.toThrow(/别名/);
     await expect(m.publish('target', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(/别名/);
+  });
+
+  it('被别的别名占着的名字不进作品表：自定义域名指着这个分支最新的部署、别的分支拿走了它的分支别名，都不列、get 当作没有', async () => {
+    const m = h.site.management;
+    if (!m) throw new Error('缺少作品管理服务');
+    h.fake.addDeployment('foo');
+    h.fake.addDeployment('foo').aliases = ['https://foo.works.pages.dev', 'https://custom.example.com'];
+    // 不合作品名写法的分支 Foo_Bar 后部署，拿走了 foo-bar 的分支别名
+    h.fake.addDeployment('foo-bar').aliases = [];
+    h.fake.addDeployment('Foo_Bar').aliases = ['https://foo-bar.works.pages.dev'];
+    h.fake.addDeployment('plain');
+
+    expect((await m.list()).map(w => w.name)).toEqual(['plain']);
+    expect(await m.get('foo')).toBeUndefined();
+    expect(await m.get('foo-bar')).toBeUndefined();
+    await expect(h.site.urlOf('foo')).rejects.toThrow(/别名/);
+    await expect(h.site.urlOf('foo-bar')).rejects.toThrow(/别名/);
   });
 
   it('更新成功后删掉这件作品更早的部署（含部署失败的），不碰别的作品；删到一半失败照样交回入口，下次更新接着删', async () => {
