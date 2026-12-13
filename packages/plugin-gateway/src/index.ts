@@ -41,7 +41,8 @@ type Caps = BoundOf<typeof uses>;
 const OWNER_ONLY_SKIPPED: ReadonlySet<InboundPhase> = new Set([INBOUND_PHASE.TRIGGER, INBOUND_PHASE.FLOW]);
 
 /**
- * 一条排进会话队里的入站：placed 在它定了位置（记进了聊天记录，没记的交给了 agent）时落定，handed 在它与排在它前面的都判完时落定
+ * 一条排进会话队里的入站：placed 在它定了位置（记进了聊天记录；没记的交给了 agent、在指令相位里经 preceding 处理掉，或这次入站
+ * 处理结束）时落定，handed 在它与排在它前面的都判完时落定
  */
 interface InLine {
   placed: Promise<void>;

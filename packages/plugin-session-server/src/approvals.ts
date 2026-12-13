@@ -115,7 +115,7 @@ interface ApprovalDeps {
   displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   /** 会话是聊天窗口还是子会话；都不是、不在会话表里时为 undefined */
   kindOf(sessionId: string): SessionKind | undefined;
-  /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：会话列表与工具卡跟着变 */
+  /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：工具卡跟着变 */
   changed(approval: ApprovalRef, settlement?: ApprovalSettlement): void;
 }
 

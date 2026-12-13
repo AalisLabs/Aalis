@@ -11,6 +11,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 对别的会话做事的一条规则（会话管理的 canAccess），只看两边，不看是谁要做：
 // - 同一会话、同一棵会话树、同一个场所（同一个聊天窗口，或同一个本机工作区；目标是聊天地址时按它的窗口键比，不含机器人账号）：
 //   读与操作都在范围内；
+// - 同一棵会话树的根会话是判不出来历的空记录也一样在范围内；
 // - 目标是会话记录、任一边的根会话判不出：拒绝；目标是聊天地址、当前会话判不出：在范围外，不拒；
 // - 别的场所：读时多方的会话（群）所在的「平台:类型」在当前会话的读范围（readScope）里才在范围内，`*` 是全部；一对一窗口与 owner
 //   的面（没有聊天窗口，类型按 private）勾不勾都在范围外；操作一律在范围外；
@@ -43,6 +44,8 @@ const CHILD = 'session-child001';
 const OLD = 'onebot:10000:private:30003';
 /** 按 id 兜底建档的空记录 */
 const UNFILED = 'session-unfiled1';
+/** 在空记录下开的子会话 */
+const UNFILED_CHILD = 'session-unfchild';
 /** 不在会话表里：会话表没有的群、编排的一次性会话 */
 const MISSING = 'onebot:10000:group:29999';
 const WORKFLOW = 'workflow::run1::node1';
@@ -83,6 +86,7 @@ const STORED: Record<string, Record<string, unknown>> = {
   [CHILD]: { ...base, id: CHILD, parentId: G1 },
   [OLD]: { ...base, id: OLD, originPlatform: 'onebot' },
   [UNFILED]: { ...base, id: UNFILED },
+  [UNFILED_CHILD]: { ...base, id: UNFILED_CHILD, parentId: UNFILED },
 };
 /** G1 所在窗口的场所记录：场所层的值写在这里 */
 const G1_PLACE = 'onebot:group:20001';
@@ -152,6 +156,13 @@ const ROWS: Record<string, Row> = {
   '判不出：当前会话不在会话表里读别的会话拒绝': { current: WORKFLOW, target: G1, expected: 'unknown' },
   不在会话表里的会话读它自己在范围内: { current: WORKFLOW, target: WORKFLOW, expected: IN },
   '判不出：两边都不在会话表里拒绝，不算同一棵树': { current: WORKFLOW, target: MISSING, expected: 'unknown' },
+  '空记录为根的会话树：子会话读根会话在范围内（同一棵树不看根会话判不判得出）': {
+    current: UNFILED_CHILD,
+    target: UNFILED,
+    expected: IN,
+  },
+  '空记录为根的会话树：根会话读子会话在范围内': { current: UNFILED, target: UNFILED_CHILD, expected: IN },
+  '空记录为根的会话树：子会话读别的树仍拒绝': { current: UNFILED_CHILD, target: G1, expected: 'unknown' },
 
   // ── 读范围 ──
   '读范围只勾 onebot 的群：同平台的群与另一个账号的群在范围内': {
@@ -302,6 +313,12 @@ const ROWS: Record<string, Row> = {
     expected: OUT,
   },
   '判不出：操作会话表里没有的会话拒绝': { current: G1, target: MISSING, action: 'operate', expected: 'unknown' },
+  '空记录为根的会话树：子会话操作根会话在范围内': {
+    current: UNFILED_CHILD,
+    target: UNFILED,
+    action: 'operate',
+    expected: { inRange: true, passive: false },
+  },
 
   // ── 目标是聊天地址 ──
   '地址就是当前会话所在的窗口：读、操作都在范围内': {

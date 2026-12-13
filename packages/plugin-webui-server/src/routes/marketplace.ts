@@ -313,7 +313,7 @@ export function sortSystemComponents(list: SystemComponent[]): SystemComponent[]
 }
 
 /**
- * 检索结果按搜索词在 name、显示名、description、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要
+ * 检索结果按搜索词在 name、显示名、description、发布者、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要
  * 命中。npm search 的匹配范围由检索源决定（全文、相近词），会带回这几处都不含该词的包。空搜索词全部保留。纯函数，便于单测。
  */
 export function matchesQuery(
@@ -395,7 +395,7 @@ export function toMarketplacePackages(
  * npm 检索不可达时的降级卡片：只用本地实况拼。
  * 国内多数镜像不支持 search API，这是常态而非边角情形——降级必须仍能管理已装插件，
  * 而不是给一句 warning 配一张空列表。分类走本地 keywords，与在线路径同一判据；搜索词同样按 {@link matchesQuery}
- * 在包名、描述、原始 keywords 与提供的服务上过滤。纯函数，便于单测。
+ * 在包名、显示名、描述、原始 keywords 与提供的服务上过滤。纯函数，便于单测。
  */
 export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q = ''): MarketplacePackage[] {
   return [...local.entries()]
@@ -616,8 +616,8 @@ export function registerMarketplaceRoutes(
     });
     return r.ok ? ((await r.json()) as Parameters<typeof selectMarketVersion>[0]) : undefined;
   };
-  // 市场列表：npm registry keyword 检索 + 标注已装。网络失败降级为空列表 + warning，
-  // 不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
+  // 市场列表：npm registry keyword 检索 + 标注已装。各类型目录都取不到、也没有上次成功的快照时降级为只列本地已装的包
+  // + warning，不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
   route(expressApp, 'GET /api/marketplace', gate(), async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const channel = channelOf(req.query.channel);

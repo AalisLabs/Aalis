@@ -454,8 +454,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const doc = docOr503(res);
     if (!doc) return;
 
-    // 合进原配置再交给宿主的 applyPluginConfig：配置是**整体替换**语义（core 的 orchestration/plugin.ts 里
-    // entry.config = newConfig 直接顶掉）。基线取配置文档里的原配置而非裸默认值：defaultsFrom 只收录声明了
+    // 合进原配置再交给宿主的 applyPluginConfig：配置是**整体替换**语义（core 的 app.ts 里各实例已生效的配置整份换成
+    // 交来的那份）。基线取配置文档里的原配置而非裸默认值：defaultsFrom 只收录声明了
     // default 的键，而 apiKey / accessToken 这类 secret 多数**没有** default，以裸默认值打底时请求里没带 apiKey，
     // 整体替换后用户的密钥就从内存态与 yaml 一起消失。叠上原配置后语义才是真正的部分更新：没提交的字段保持原样，
     // 要清空得显式提交：提交的顶层键整键替换原配置的同名键（分组、数组整块替换），值为 null 的由宿主清空（有默认值的回到
@@ -679,9 +679,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const doc = docOr503(res);
     if (!doc) return;
     // 实例创建编排（配置文件编排属管理面,内核只出 register 机制）：
-    // 查同名 module → reusable/查重校验 → 合并默认配置、裁剪与校验 → 写入 → register 激活。
-    // 模块定义主实例优先、否则取任一在册实例的，与宿主登记新实例时取定义的规则一致：合并、裁剪与校验所用的 schema
-    // 就是登记时的那一份
+    // 查同名 module → reusable/查重校验 → 校验 → 交宿主的 applyPluginConfig（补默认值与裁剪，先登记，受理了才写文档与落盘）。
+    // 模块定义主实例优先、否则取任一在册实例的，与宿主登记新实例时取定义的规则一致：这里校验所用的 schema 就是宿主登记时
+    // 补默认值与裁剪所用的那一份
     const sourceModule =
       pm.getPlugin(moduleName)?.definition ??
       pm

@@ -904,7 +904,7 @@ class SessionManager implements SessionManagerService {
     }
     if (currentId === target) return here;
     const root = rootSessionOf(this.sessions.get(target), this.lookup);
-    // 同一棵会话树：两个判不出的根会话（都是 undefined）不算相同
+    // 同一棵会话树，根会话判不判得出平台都算：两个找不到的根会话（都是 undefined）不算相同
     if (current && current === root) return here;
     const to = platformOf(root);
     if (!current || !root || from === undefined || to === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
