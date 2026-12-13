@@ -42,7 +42,7 @@ export default definePlugin({
 | `places` | `<数据目录>/places` | 可读、可写、可删 | 聊天窗口的文件夹，各窗口在它下面各占一个目录（见 [plugin-reach](./plugin-reach.md)）；是给她干活的地方，改动照工作区由 checkpoint 记录 |
 | `logs` | `<数据目录>/logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
 | `self` | `<数据目录>/self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-custom-skills](./plugin-custom-skills.md) 的 `self:/custom-skills/` |
-| `workspace` | `<数据目录>/workspace` | 可读、可写、可删 | 默认工作区：文件工具的 `workspace:/`，也是触及（[plugin-reach](./plugin-reach.md)）的默认工作区 |
+| `workspace` | `<数据目录>/workspace` | 可读、可写、可删 | 默认工作区：触及（[plugin-reach](./plugin-reach.md)）的默认工作区，文件工具按它的本机路径读写 |
 | `attachments` | `<数据目录>/attachments` | 可读、可写、可删 | 会话收发与产生的附件，各会话在它下面各占一个目录（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）；不放令牌与审计，界面给它签发下载句柄 |
 
 - 激活时建好各根的目录并取真实路径，有一个建不出来就激活失败，不登记 storage。
@@ -53,7 +53,7 @@ export default definePlugin({
 
 ## 本机文件视图
 
-`local(credential)` 按一张触及凭据开本机文件视图（契约见 [api-storage](../api/api-storage.md#本机文件视图)），文件工具按真实路径读写本机用它。路径先取真实路径（读取跟随链接；写、移动、删除与建目录取上级的真实路径接上最后一段），再交凭据的 `allows` 判，读写的就是判过的那个路径：macOS 上判过之后的系统调用都经 `/.nofollow` 前缀，路径上任何一级在判过之后被换成符号链接时报错，不读写链接指到的地方；别的系统上没有沙箱，命令逐条批准、在本机跑，照路径读写。移动的两端与删除按整个换掉判。列目录逐项按读判，读不得的不列。读文件只读普通文件：目录报「不能读取目录」，命名管道、设备等报「不是普通文件（命名管道、设备等），不读」，都不打开。写入、移动与删除之前经 `services.use.get(checkpoint)` 交检查点快照，路径是真实路径；存储地址的各方法不交。下面「宿主控制文件」的检查对它同样生效。每次写入、移动、删除、建目录记一行 info 日志（`storage.local.*`，带真实路径）。
+`local(credential)` 按一张触及凭据开本机文件视图（契约见 [api-storage](../api/api-storage.md#本机文件视图)），文件工具按真实路径读写本机用它。路径先取真实路径（读取跟随链接；写、移动、删除与建目录取上级的真实路径接上最后一段），再交凭据的 `allows` 判，读写的就是判过的那个路径：macOS 上判过之后的系统调用都经 `/.nofollow` 前缀，路径上任何一级在判过之后被换成符号链接时报错，不读写链接指到的地方；别的系统上没有沙箱，命令逐条批准、在本机跑，照路径读写。移动的两端与删除按整个换掉判。列目录逐项按读判，读不得的不列。读文件只读普通文件：目录报「不能读取目录」，命名管道、设备等报「不是普通文件（命名管道、设备等），不读」，都不打开。写入、移动、删除与新建目录之前经 `services.use.get(checkpoint)` 交检查点快照，路径是真实路径；存储地址的各方法不交。下面「宿主控制文件」的检查对它同样生效。每次写入、移动、删除、建目录记一行 info 日志（`storage.local.*`，带真实路径）。
 
 ## 宿主控制文件
 

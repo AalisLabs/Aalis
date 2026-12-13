@@ -59,7 +59,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
 const LIST_STATS = 16;
 
 /**
- * 这个插件不是沙箱。它做四件事：
+ * 这个插件不是沙箱。它做五件事：
  *
  * 1. 给数据目录下的几个目录起稳定的名字（api-storage 的 STORAGE_ROOTS，位置见 {@link rootPaths}），让上层用 URI
  *    表示文件，避免到处写宿主机绝对路径。
@@ -272,15 +272,7 @@ class ScopedStorageService implements StorageService {
             const childStat = entry.isSymbolicLink()
               ? await stat(await this.resolveExisting(childRel))
               : await lstat(join(abs, name));
-            return {
-              name,
-              path: childRel,
-              uri: toUri(this.root.name, childRel),
-              isDirectory: childStat.isDirectory(),
-              size: childStat.isDirectory() ? 0 : childStat.size,
-              mtime: childStat.mtime.toISOString(),
-              ext: childStat.isDirectory() ? '' : extname(name).toLowerCase(),
-            };
+            return { ...localEntry(name, childRel, childStat), uri: toUri(this.root.name, childRel) };
           } catch {
             // 跳过指向根目录外或无法读取的符号链接/条目。
             return undefined;
@@ -290,10 +282,7 @@ class ScopedStorageService implements StorageService {
       for (const row of batch) if (row) result.push(row);
     }
 
-    result.sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
+    result.sort(dirsFirstByName);
 
     return {
       path: normalizeRelPath(relPath),
@@ -440,7 +429,7 @@ class ScopedStorageService implements StorageService {
     const abs = await this.resolveExisting(relPath);
     // `sub/..` 这类解析回根本身的路径同样是删根——上面的字面空路径守卫挡不住
     // （isInside 对 rel==='' 判内、normalizeRelPath 不中和 `..`）。
-    if (abs === (await realpath(this.root.realPath))) throw new TextError(t('deleteRoot'));
+    if (abs === this.root.realPath) throw new TextError(t('deleteRoot'));
     await this.guard.check(abs, 'write', true);
     await rm(abs, { recursive: true, force: false });
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
@@ -679,6 +668,10 @@ async function openRegular(real: string): Promise<FileHandle> {
   }
 }
 
+/** 列目录的次序：先目录后文件，各按名字排 */
+const dirsFirstByName = (a: LocalEntry, b: LocalEntry) =>
+  a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.name.localeCompare(b.name);
+
 function localEntry(name: string, path: string, s: Stats): LocalEntry {
   const isDirectory = s.isDirectory();
   return {
@@ -716,9 +709,7 @@ class LocalView implements LocalFiles {
       const s = await stat(noFollow(real)).catch(() => undefined);
       if (s) entries.push(localEntry(name, child, s));
     }
-    return entries.sort((a, b) =>
-      a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.name.localeCompare(b.name),
-    );
+    return entries.sort(dirsFirstByName);
   }
 
   async stat(path: string): Promise<LocalStat> {

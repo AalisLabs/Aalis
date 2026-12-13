@@ -12,7 +12,7 @@
 import { join } from 'node:path';
 import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
 import { GIT_DIR_LANDING, type PathRule } from '@aalis/api-reach';
-import { isHostAbsolutePath, isStorageUri, STORAGE_ROOTS, type StorageRoot } from '@aalis/api-storage';
+import { isHostAbsolutePath, isStorageUri, type StorageRoot, storageRootOf } from '@aalis/api-storage';
 import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -309,13 +309,6 @@ const LABELS: Record<GuardList, TextRef> = {
 const isHomeEntry = (entry: string) => entry.startsWith('~/');
 /** ~/ 后面的那一截，去掉末尾的斜杠 */
 const homeRel = (entry: string) => entry.slice(2).replace(/\/+$/, '');
-
-/** 存储地址里的根名；不是存储地址或根名不认得时为 undefined */
-function storageRootOf(entry: string): StorageRoot | undefined {
-  if (!isStorageUri(entry)) return undefined;
-  const root = entry.slice(0, entry.indexOf(':'));
-  return (STORAGE_ROOTS as readonly string[]).includes(root) ? (root as StorageRoot) : undefined;
-}
 
 /** 一条写得对不对：对的为 undefined，不对的给原因。按 guardRules 认的先后判 */
 function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform): TextRef | undefined {

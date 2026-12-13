@@ -31,6 +31,7 @@ definePlugin({
     sessionManager,
     process: optional(processService),
     network: optional(network),
+    authority: optional(authority),
     commands: optional(commands),
     contributions: optional(contributions),
     gateway: optional(gateway),

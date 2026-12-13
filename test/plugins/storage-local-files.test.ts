@@ -263,7 +263,10 @@ describe('本机文件视图', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('S');
   });
 
-  it('列目录不带出读不得的（读写都要批的、经链接指到范围外的），各项是真实路径', async () => {
+  // f.md 与 é.md：按名字排的次序与目录里的次序（按字节）不同
+  it('列目录不带出读不得的（读写都要批的、经链接指到范围外的），各项是真实路径；先目录后文件，各按名字排', async () => {
+    writeFileSync(join(project, 'f.md'), 'f');
+    writeFileSync(join(project, 'é.md'), 'e');
     writeFileSync(join(project, 'a.md'), 'a');
     writeFileSync(join(project, '.env'), 'TOKEN=1');
     mkdirSync(join(project, 'sub'));
@@ -273,6 +276,8 @@ describe('本机文件视图', () => {
     expect(entries.map(entry => [entry.name, entry.path, entry.isDirectory])).toEqual([
       ['sub', join(project, 'sub'), true],
       ['a.md', join(project, 'a.md'), false],
+      ['é.md', join(project, 'é.md'), false],
+      ['f.md', join(project, 'f.md'), false],
     ]);
   });
 
