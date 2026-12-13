@@ -101,21 +101,17 @@ async function boot(
   await pluginsSettled(app);
   const bound = app.bind({ plugins: pluginsService, hostConfig, services });
   const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: ref(),
-      plugins: bound.plugins,
-      hostConfig: bound.hostConfig,
-      tools: ref(),
-      commands: ref(),
-      services: bound.services.use,
-      self: 'zz-webui',
-      versions: () => () => undefined,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: ref(),
+    plugins: bound.plugins,
+    hostConfig: bound.hostConfig,
+    tools: ref(),
+    commands: ref(),
+    services: bound.services.use,
+    self: 'zz-webui',
+    versions: () => () => undefined,
+  });
   const puts: Array<Record<string, unknown>> = [];
   const list = async () => JSON.parse(JSON.stringify((await invoke('GET /api/plugins')).body));
   ui = await renderApp(

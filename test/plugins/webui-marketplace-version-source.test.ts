@@ -158,7 +158,6 @@ function mount(
       appDir: project,
       network,
     },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
     SEARCH,
     () => new Map(local.map(name => [name, { deps: [], provides: [...(LOCAL.find(([n]) => n === name)?.[3] ?? [])] }])),
     () => {},

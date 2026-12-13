@@ -55,19 +55,15 @@ function world(doc: Partial<ConfigDocument> = {}, versions: Record<string, strin
       services,
     },
     apply(caps) {
-      registerPluginRoutes(
-        expressApp,
-        {
-          ...caps,
-          services: caps.services.use,
-          source: ref(),
-          tools: ref(),
-          commands: ref(),
-          self: SELF,
-          versions: () => name => versions[name],
-        },
-        () => (_req: unknown, _res: unknown, next: () => void) => next(),
-      );
+      registerPluginRoutes(expressApp, {
+        ...caps,
+        services: caps.services.use,
+        source: ref(),
+        tools: ref(),
+        commands: ref(),
+        self: SELF,
+        versions: () => name => versions[name],
+      });
     },
   });
   const call = (key: string, name: string) => invoke(key, { params: { name }, body: {}, headers: {} });

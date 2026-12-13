@@ -35,19 +35,15 @@ function world(config: Partial<ConfigDocument>) {
     name: 'console',
     uses: { restart: optional(hostRestart), plugins: optional(pluginsService), hostConfig: optional(hostConfig) },
     apply(caps) {
-      registerPluginRoutes(
-        expressApp,
-        {
-          ...caps,
-          source: ref(),
-          tools: ref(),
-          commands: ref(),
-          services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-          self: 'console',
-          versions: () => () => undefined,
-        },
-        () => (_req: unknown, _res: unknown, next: () => void) => next(),
-      );
+      registerPluginRoutes(expressApp, {
+        ...caps,
+        source: ref(),
+        tools: ref(),
+        commands: ref(),
+        services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+        self: 'console',
+        versions: () => () => undefined,
+      });
     },
   });
   const call = (key: string, params: Record<string, string>, body: unknown = {}) =>

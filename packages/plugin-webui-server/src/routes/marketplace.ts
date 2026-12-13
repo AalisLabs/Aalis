@@ -15,7 +15,6 @@ import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/s
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
 import { displayNameOf, type LocalScanEntry } from '../client-discovery.js';
-import type { RouteGate } from '../gate.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
 import { mapMarketplace } from './marketplace-concurrency.js';
@@ -562,7 +561,6 @@ const NO_APP_DIR = t('noAppDir');
 export function registerMarketplaceRoutes(
   expressApp: express.Express,
   caps: MarketplaceRoutesCaps,
-  gate: RouteGate,
   registryBase: string,
   /** 本地包扫描：`name → 依赖名[]`（含 monorepo 工作区包）。keys 补 require.resolve 在 pnpm 工作区的盲区；values 供依赖图。 */
   getLocalPackages: () => Map<string, LocalScanEntry>,
@@ -618,7 +616,7 @@ export function registerMarketplaceRoutes(
   };
   // 市场列表：npm registry keyword 检索 + 标注已装。各类型目录都取不到、也没有上次成功的快照时降级为只列本地已装的包
   // + warning，不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
-  route(expressApp, 'GET /api/marketplace', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/marketplace', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const channel = channelOf(req.query.channel);
     const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
@@ -816,7 +814,7 @@ export function registerMarketplaceRoutes(
   });
 
   // 全量更新预览从安装集枚举；市场检索只覆盖当前查询与页，不能用来算“全部”。
-  route(expressApp, 'GET /api/marketplace/updates', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/marketplace/updates', async (req, res) => {
     const appDir = caps.appDir;
     if (!appDir || !caps.packageManager.present) {
       res.status(503).json({ error: !appDir ? NO_APP_DIR : t('noPackageManagerUpdate') });
@@ -900,7 +898,7 @@ export function registerMarketplaceRoutes(
     });
   });
 
-  route(expressApp, 'GET /api/marketplace/versions', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/marketplace/versions', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name : '';
     const version = typeof req.query.version === 'string' ? req.query.version : undefined;
     if (!PKG_NAME_RE.test(name)) {
@@ -981,7 +979,7 @@ export function registerMarketplaceRoutes(
   // 不走 npm 关键词检索——关键词是开放命名空间，任何人都能发一个带 aalis-core 关键词的包，
   // 在市场里拿到一张「内核」卡片。版本查询按精确包名，故不存在冒名空间。
   // 这一页只提供更新，无安装无卸载：它们要么随脚手架就位，要么是插件的依赖被自动带入。
-  route(expressApp, 'GET /api/system-components', gate(), async (_req, res) => {
+  route(expressApp, 'GET /api/system-components', async (_req, res) => {
     const gone = clientGone(res);
     const appDir = caps.appDir;
     if (!appDir) {
@@ -1041,7 +1039,7 @@ export function registerMarketplaceRoutes(
   // 依赖图：本地 import 依赖图（name→deps 扫描）+ 运行时服务图（getStatus）合成，供装/卸/装前展示。
   // 两类边：import（链路树，可传递）+ service（每节点直接标注 + 根的提供者解析）。
   // 装前（target 本地不存在）：下载一次 packument 取其直接依赖作根种子，深层仍走本地图。
-  route(expressApp, 'GET /api/marketplace/depgraph', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/marketplace/depgraph', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : undefined;
     if (!name || !PKG_NAME_RE.test(name)) {
@@ -1120,7 +1118,7 @@ export function registerMarketplaceRoutes(
   // 安装：owner 级（安装第三方代码 = 高危）。
   // 形状校验只做「是不是字符串」；包名的安全校验在 package-manager 的 validatePackageSpec
   // 里统一做——那里是所有调用方（含直接拿服务的插件）的必经之路，也只有那一份实现。
-  route(expressApp, 'POST /api/marketplace/install', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/marketplace/install', async (req, res) => {
     const npmPkg = req.body?.name;
     if (typeof npmPkg !== 'string') {
       res.status(400).json({ error: t('nameNotString') });
@@ -1172,7 +1170,7 @@ export function registerMarketplaceRoutes(
   // 卸载：owner 级。闸全在服务层（见 package-manager 的 uninstallOne）：市场只卸插件与
   // 前端界面；承载撤销通道的提供者、非 registry 来源、会断别人服务依赖的包同样拒绝。
   // 配置段与密钥默认留着，removeConfig 为 true 才一并删掉。
-  route(expressApp, 'POST /api/marketplace/uninstall', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/marketplace/uninstall', async (req, res) => {
     const name = req.body?.name;
     if (typeof name !== 'string') {
       res.status(400).json({ error: t('nameNotString') });
@@ -1201,7 +1199,7 @@ export function registerMarketplaceRoutes(
 
   // 批量更新：owner 级。**整批提交**，不是每张卡片各调一次——
   // peer 冲突只有对整张版本映射一次预检才能发现，且重启次数恒为 1（与改了多少包无关）。
-  route(expressApp, 'POST /api/marketplace/update', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/marketplace/update', async (req, res) => {
     const raw = req.body?.targets;
     const requestedChannel = req.body?.channel;
     if (requestedChannel !== undefined && !['stable', 'beta', 'prerelease'].includes(requestedChannel)) {

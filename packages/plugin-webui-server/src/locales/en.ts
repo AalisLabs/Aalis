@@ -42,7 +42,6 @@ export default defineLocale<Source>()({
   networkError: 'Network error',
   urlTokenWrong: 'The token in the URL is incorrect; please enter it by hand.',
   tooManyFailures: 'Too many failed sign-ins; try again in {minutes, plural, one {# minute} other {# minutes}}.',
-  ownerRequired: 'Owner permission required',
   unauthenticated: 'Not signed in',
   switchTitle: 'Switch frontend: {app}',
   switchHeading: 'Switch frontend',

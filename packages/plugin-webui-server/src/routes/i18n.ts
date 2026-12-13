@@ -15,7 +15,6 @@ import type { FrameTexts, PackedText, PageLanguage } from '@aalis/api-webui';
 import type { ServiceSelection } from '@aalis/core';
 import { catalogEntries, indexPacks } from '@aalis/schema-i18n';
 import type express from 'express';
-import type { RouteGate } from '../gate.js';
 import type { Localizer } from '../localize.js';
 import { route } from '../route.js';
 
@@ -79,15 +78,15 @@ export const frameTexts = (deps: I18nDeps, ns: string): FrameTexts => ({
   packs: packedTexts(deps, [ns])[ns] ?? {},
 });
 
-export function registerI18nRoutes(expressApp: express.Express, deps: I18nDeps, gate: RouteGate): void {
-  route(expressApp, 'GET /api/i18n/languages', gate(), (_req, res) => {
+export function registerI18nRoutes(expressApp: express.Express, deps: I18nDeps): void {
+  route(expressApp, 'GET /api/i18n/languages', (_req, res) => {
     res.json({
       languages: deps.i18n.present ? [...deps.i18n.use.languages()] : [],
       ...interfaceLanguage(deps.localizer),
     });
   });
 
-  route(expressApp, 'GET /api/i18n/messages', gate(), (req, res) => {
+  route(expressApp, 'GET /api/i18n/messages', (req, res) => {
     const { ns } = req.query;
     res.json({ entries: typeof ns === 'string' ? packedTexts(deps, ns.split(',')) : {} });
   });

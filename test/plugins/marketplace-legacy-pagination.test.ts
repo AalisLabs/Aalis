@@ -47,7 +47,6 @@ function market(offline: boolean) {
         },
       },
     } as never,
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
     'https://search.invalid',
     () => new Map(names.map(name => [name, { version: '1.0.0', keywords: ['aalis-plugin'], provides: [], deps: [] }])),
     () => {},

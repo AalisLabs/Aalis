@@ -132,6 +132,11 @@ ${textsBlock(text.script)}
 <script src="${LOGIN_SCRIPT_PATH}"></script></body></html>`;
 }
 
+/** 登录了的调用者：单 token 模式下持 token 就是 owner，身份恒为 `webui:console`。每次给一个新对象，交出去的被改了不影响别处 */
+export function ownerIdentity(): UserIdentity {
+  return { platform: 'webui', userId: 'console' };
+}
+
 export interface AuthSystem {
   /**
    * 挂上认证，要在 JSON 解析之后、其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余未登录的请求
@@ -229,7 +234,7 @@ export function createAuthSystem(
   }
 
   function identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined {
-    return tokenAuthed(req) ? { platform: 'webui', userId: 'console' } : undefined;
+    return tokenAuthed(req) ? ownerIdentity() : undefined;
   }
 
   function grant(res: express.Response): void {
@@ -284,7 +289,7 @@ export function createAuthSystem(
       if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
         failures.delete(address);
         grant(res);
-        res.json({ ok: true, identity: { platform: 'webui', userId: 'console' } });
+        res.json({ ok: true, identity: ownerIdentity() });
       } else {
         recordFailure(address);
         res.status(401).json({ error: t('tokenWrong') });

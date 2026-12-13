@@ -47,22 +47,18 @@ function attachRoutes(opts: { plugins: PluginManagerService; hostConfig: HostCon
   putPlugin: (name: string, body: unknown) => Promise<{ status: number; body?: unknown }>;
 } {
   const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: ref(),
-      plugins: refStub(opts.plugins),
-      hostConfig: refStub(opts.hostConfig),
-      tools: ref(),
-      commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-      self: 'zz-webui',
-      versions: () => () => undefined,
-      logger: opts.logger,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: ref(),
+    plugins: refStub(opts.plugins),
+    hostConfig: refStub(opts.hostConfig),
+    tools: ref(),
+    commands: ref(),
+    services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+    self: 'zz-webui',
+    versions: () => () => undefined,
+    logger: opts.logger,
+  });
 
   return {
     putPlugin: (name, body) =>

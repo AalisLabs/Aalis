@@ -152,7 +152,10 @@ function definePages(webui: BoundWebui, received: unknown[]) {
     title: '偏好',
     placement: 'settings',
     order: 1,
-    content: [{ type: 'markdown', id: 'x', data: () => '' }],
+    actions: {
+      who: { label: '是谁', effect: 'read', handler: ({ ctx }) => `${ctx.caller.platform}:${ctx.caller.userId}` },
+    },
+    content: [{ type: 'markdown', id: 'x', data: ({ ctx }) => `${ctx.caller.platform}:${ctx.caller.userId}` }],
   });
   // 旧写法（JS 插件绕过类型时）：登记时被拒，记错误日志
   webui.definePage({
@@ -393,6 +396,12 @@ describe('动作的闸门', () => {
     });
     expect(await act('jobs', 'pause', {})).toEqual({ status: 400, body: { error: 'rowKey 要是非空字符串' } });
     expect(await act('jobs', 'pause', [])).toEqual({ status: 400, body: { error: '请求体要是对象' } });
+  });
+
+  it('数据源与动作收到的调用者是 owner（webui:console）', async () => {
+    const { data, act } = await setup();
+    expect(await data('prefs', 'x')).toEqual({ status: 200, body: { data: 'webui:console' } });
+    expect(await act('prefs', 'who')).toEqual({ status: 200, body: { message: 'webui:console' } });
   });
 
   it('行动作只收这一行的 rowKey', async () => {

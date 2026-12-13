@@ -71,7 +71,6 @@ it('按类型声明发现第三方插件，来源筛选后分页并报告不完�
         },
       },
     } as never,
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
     'https://search.invalid',
     () => new Map(),
     () => {},

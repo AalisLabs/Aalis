@@ -56,22 +56,18 @@ async function setup(register: (app: App) => false | Promise<unknown> = app => a
   await register(app);
   const bound = app.bind({ plugins: pluginsService, hostConfig });
   const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: ref(),
-      plugins: refStub(bound.plugins.use),
-      hostConfig: refStub(bound.hostConfig.use),
-      tools: ref(),
-      commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-      self: 'zz-webui',
-      versions: () => () => undefined,
-      logger,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: ref(),
+    plugins: refStub(bound.plugins.use),
+    hostConfig: refStub(bound.hostConfig.use),
+    tools: ref(),
+    commands: ref(),
+    services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+    self: 'zz-webui',
+    versions: () => () => undefined,
+    logger,
+  });
   const create = (body: unknown) =>
     invoke('POST /api/plugins/:name/instances', { params: { name: 'grouped' }, body, headers: {} });
   return { app, store, create, warnings, saves };

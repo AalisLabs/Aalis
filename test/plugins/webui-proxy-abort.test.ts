@@ -57,12 +57,7 @@ function mount() {
     child: () => logger,
   } as unknown as Logger;
   const { expressApp, invoke } = captureRoutes();
-  registerProxyRoutes(
-    expressApp as never,
-    logger,
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-    network,
-  );
+  registerProxyRoutes(expressApp as never, logger, network);
   return { warns, invoke };
 }
 

@@ -13,7 +13,6 @@ import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { ErrorResponse } from '@aalis/api-webui';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type express from 'express';
-import type { RouteGate } from '../gate.js';
 import type { PageFiles } from '../page-files.js';
 import { route } from '../route.js';
 import { t } from '../texts.js';
@@ -24,7 +23,6 @@ export function registerFileRoutes(
   storage: StorageService,
   issuers: { sessions: Pick<ServiceSelection<SessionProtocolService>, 'present' | 'use'>; pages: PageFiles },
   logger: Logger,
-  gate: RouteGate,
 ): void {
   /** what 是日志里的叫法：会话文件或页面文件 */
   async function sendAttachment(
@@ -54,7 +52,7 @@ export function registerFileRoutes(
     }
   }
 
-  route(expressApp, 'GET /api/session-file', gate(), (req, res) =>
+  route(expressApp, 'GET /api/session-file', (req, res) =>
     sendAttachment(
       res,
       issuers.sessions.present
@@ -63,7 +61,7 @@ export function registerFileRoutes(
       '会话文件',
     ),
   );
-  route(expressApp, 'GET /api/page-file', gate(), (req, res) =>
+  route(expressApp, 'GET /api/page-file', (req, res) =>
     sendAttachment(res, issuers.pages.resolve(String(req.query.handle ?? '')), '页面文件'),
   );
 }

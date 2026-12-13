@@ -42,23 +42,19 @@ function setup() {
     },
     save: async () => {},
   };
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: ref(),
-      plugins: stub<PluginManagerService>({
-        getPlugin: () => ({ definition: { configSchema: SCHEMA } }),
-      }),
-      hostConfig: stub<HostConfig>(hostConfig),
-      tools: ref(),
-      commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-      self: 'zz-webui',
-      versions: () => () => undefined,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: ref(),
+    plugins: stub<PluginManagerService>({
+      getPlugin: () => ({ definition: { configSchema: SCHEMA } }),
+    }),
+    hostConfig: stub<HostConfig>(hostConfig),
+    tools: ref(),
+    commands: ref(),
+    services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+    self: 'zz-webui',
+    versions: () => () => undefined,
+  });
   const put = (body: unknown) =>
     invoke('PUT /api/plugins/:name/config', {
       params: { name: '@aalis/plugin-x' },

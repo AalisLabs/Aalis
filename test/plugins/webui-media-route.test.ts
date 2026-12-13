@@ -190,7 +190,6 @@ describe('WebUI 媒体路由的读流', () => {
         createReadStream: async () => ({ stream, stat: { size: 1024 * 1024 } }),
       } as never,
       { warn: (msg: string) => void warns.push(msg) } as never,
-      (() => () => {}) as never,
     );
     const handler = routes.get('/api/media');
     if (!handler) throw new Error('媒体路由没有注册');
@@ -233,7 +232,6 @@ describe('WebUI 媒体路由的读取失败', () => {
           },
         } as never,
         { warn: (msg: string) => void warns.push(msg) } as never,
-        (() => () => {}) as never,
       );
       const res = {
         statusCode: 0,

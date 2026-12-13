@@ -4,7 +4,6 @@ import { DEFAULT_APP_NAMES } from '../../packages/api-host-paths/src/index.js';
 import { BUILTIN_THEMES, DEFAULT_THEMES } from '../../packages/api-webui/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import { createAuthSystem, LOGIN_FAILURE_ADDRESSES_MAX } from '../../packages/plugin-webui-server/src/auth.js';
-import { createRouteGate, type RouteGate } from '../../packages/plugin-webui-server/src/gate.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { createLocalizer } from '../../packages/plugin-webui-server/src/localize.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
@@ -434,29 +433,6 @@ describe('未认证拦截', () => {
     const cookie = extractCookie(res, COOKIE_NAME);
     const authed = await run(auth, makeReq({ path: '/api/auth/status', cookie }));
     expect(authed.res.jsonBody).toMatchObject({ authed: true, identity: { userId: 'console' } });
-  });
-});
-
-describe('REST 路由 owner 闸（单 owner 终态）', () => {
-  function pass(middleware: ReturnType<RouteGate>): { status: number; nexted: boolean } {
-    const res = makeRes();
-    let nexted = false;
-    middleware({ headers: {} }, res as unknown as Parameters<typeof middleware>[1], () => {
-      nexted = true;
-    });
-    return { status: res.statusCode, nexted };
-  }
-
-  it('身份解析得到（持 token ⟺ console ⟺ owner）→ 放行', () => {
-    const gate = createRouteGate(() => ({ platform: 'webui', userId: 'console' }));
-    expect(pass(gate()).nexted).toBe(true);
-  });
-
-  it('身份解析为空（未认证，理论上连接级认证已先拦）→ 403', () => {
-    const gate = createRouteGate(() => undefined);
-    const r = pass(gate());
-    expect(r.nexted).toBe(false);
-    expect(r.status).toBe(403);
   });
 });
 

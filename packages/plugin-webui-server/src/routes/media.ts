@@ -12,7 +12,6 @@ import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api
 import type { Logger } from '@aalis/core';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat, type MediaFormatName } from '@aalis/util-file-signature';
 import type express from 'express';
-import type { RouteGate } from '../gate.js';
 import { route } from '../route.js';
 import { t } from '../texts.js';
 import { pipeToResponse } from './pipe-to-response.js';
@@ -42,9 +41,8 @@ export function registerMediaRoutes(
   expressApp: express.Express,
   storage: StorageService & Required<Pick<StorageService, 'readFileRange'>>,
   logger: Logger,
-  gate: RouteGate,
 ): void {
-  route(expressApp, 'GET /api/media', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/media', async (req, res) => {
     const uri = String(req.query.uri ?? '');
     if (!isStorageUri(uri)) {
       res.status(400).json({ error: t('notStorageUri') });

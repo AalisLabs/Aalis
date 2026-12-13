@@ -90,19 +90,15 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
       services,
     },
     apply(caps) {
-      registerPluginRoutes(
-        expressApp,
-        {
-          ...caps,
-          services: caps.services.use,
-          source: ref(),
-          tools: ref(),
-          commands: ref(),
-          self: 'console',
-          versions: () => () => undefined,
-        },
-        () => (_req: unknown, _res: unknown, next: () => void) => next(),
-      );
+      registerPluginRoutes(expressApp, {
+        ...caps,
+        services: caps.services.use,
+        source: ref(),
+        tools: ref(),
+        commands: ref(),
+        self: 'console',
+        versions: () => () => undefined,
+      });
     },
   });
   const call = (key: string, params: Record<string, string>, body: unknown = {}) =>

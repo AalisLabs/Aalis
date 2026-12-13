@@ -97,21 +97,17 @@ describe('金丝雀密钥不进主配置文件', () => {
 
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const { expressApp, invoke } = captureRoutes();
-    registerPluginRoutes(
-      expressApp,
-      {
-        restart: { use: { restart() {} } },
-        source: ref(),
-        plugins: refStub(bound.plugins.use),
-        hostConfig: refStub(bound.hostConfig.use),
-        tools: ref(),
-        commands: ref(),
-        services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-        self: 'zz-webui',
-        versions: () => () => undefined,
-      },
-      () => (_req: unknown, _res: unknown, next: () => void) => next(),
-    );
+    registerPluginRoutes(expressApp, {
+      restart: { use: { restart() {} } },
+      source: ref(),
+      plugins: refStub(bound.plugins.use),
+      hostConfig: refStub(bound.hostConfig.use),
+      tools: ref(),
+      commands: ref(),
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+      self: 'zz-webui',
+      versions: () => () => undefined,
+    });
 
     const put = await invoke('PUT /api/plugins/:name/config', {
       params: { name: 'p' },

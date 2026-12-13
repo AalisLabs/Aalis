@@ -72,7 +72,6 @@ import { blockedStatus, createAttention, runtimeConfigOf } from './attention.js'
 import { createAuthSystem, openBrowser } from './auth.js';
 import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients, pickFreshClients } from './client-discovery.js';
 import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from './client-switch-page.js';
-import { createRouteGate } from './gate.js';
 import { pageLanguageOf, withAppName, withPageLanguage } from './html.js';
 import { createLayoutStore } from './layout.js';
 import { createLocalizer } from './localize.js';
@@ -402,9 +401,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   registerFrameRoutes(expressApp, token => pages.frameDir(token));
   expressApp.use(express.json({ limit: '10mb' }));
   auth.install(expressApp);
-  // REST 路由 owner 闸（连接级认证之上的显式 owner 复核，见 gate.ts）。
-  // 当前身份 / 登录态查询统一走 auth.ts 的 GET /api/auth/status（含 identity）。
-  const gate = createRouteGate(auth.identify);
   /** 开始监听之后的服务端，关闭时关掉；监听失败时没有 */
   let listened: Server | undefined;
   // 一个 WebSocketServer 接全部端点，连接按路径分给各自的处理，认证对各端点一样。升级请求经网络服务的监听交来（见文末开始
@@ -441,10 +437,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 回执带上新口令的登录 cookie：发起换口令的页面不用再登录
   /** access.txt 与运行文件里写的地址：开始监听之后才有 */
   let listenUrl: string | undefined;
-  route(expressApp, 'GET /api/auth/token', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/auth/token', (_req, res) => {
     res.json({ token: authToken, mode: tokenMode });
   });
-  route(expressApp, 'POST /api/auth/token/regenerate', gate(), async (_req, res) => {
+  route(expressApp, 'POST /api/auth/token/regenerate', async (_req, res) => {
     if (tokenMode === 'fixed') {
       res.status(409).json({ error: t('tokenPinned') });
       return;
@@ -473,7 +469,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     auth.grant(res);
     res.json({ token: next, mode: tokenMode });
   });
-  route(expressApp, 'POST /api/auth/token/fixed', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/auth/token/fixed', async (req, res) => {
     const next = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     if (next.length < FIXED_TOKEN_MIN_LENGTH) {
       res.status(400).json({ error: t('tokenTooShort', { min: FIXED_TOKEN_MIN_LENGTH, length: next.length }) });
@@ -617,27 +613,23 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 从仓库根解析不到工作区包，只能扫盘）。每请求懒扫，量小。host-paths 由宿主在根上提供，不会中途换。
   const appDir = caps.paths.present ? caps.paths.use.app : undefined;
   const scanDirs = localScanDirs(appDir);
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: caps.restart,
-      plugins: caps.plugins,
-      source: caps.source,
-      hostConfig: caps.hostConfig,
-      tools: caps.tools,
-      commands: caps.commands,
-      services: services.use,
-      self: lifecycle.use.id,
-      dataDir: caps.paths.present ? caps.paths.use.data : undefined,
-      versions: () => {
-        if (!appDir) return () => undefined;
-        const lookup = localPackageLookup(appDir, collectLocalPackageDeps(scanDirs, fsScanEnv));
-        return name => lookup(name)?.version;
-      },
-      logger: logger.use,
+  registerPluginRoutes(expressApp, {
+    restart: caps.restart,
+    plugins: caps.plugins,
+    source: caps.source,
+    hostConfig: caps.hostConfig,
+    tools: caps.tools,
+    commands: caps.commands,
+    services: services.use,
+    self: lifecycle.use.id,
+    dataDir: caps.paths.present ? caps.paths.use.data : undefined,
+    versions: () => {
+      if (!appDir) return () => undefined;
+      const lookup = localPackageLookup(appDir, collectLocalPackageDeps(scanDirs, fsScanEnv));
+      return name => lookup(name)?.version;
     },
-    gate,
-  );
+    logger: logger.use,
+  });
   // 页面：插件经 webui-server 的绑定接口登记，页面的数据源与动作、插件前端的文件、会话面板与布局记录的路由按这张登记表分派
   const pageFiles = createPageFiles();
   const pages = createPageRegistry({
@@ -646,18 +638,13 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     sessions: caps.sessions,
     signFile: pageFiles.sign,
   });
-  registerPageRoutes(
-    expressApp,
-    {
-      registry: pages,
-      layout: createLayoutStore(storage.own, logger.use),
-      send: event => admin.send(event),
-      logger: logger.use,
-      texts: plugin => frameTexts(i18nDeps, plugin),
-    },
-    auth.identify,
-    gate,
-  );
+  registerPageRoutes(expressApp, {
+    registry: pages,
+    layout: createLayoutStore(storage.own, logger.use),
+    send: event => admin.send(event),
+    logger: logger.use,
+    texts: plugin => frameTexts(i18nDeps, plugin),
+  });
   registerMarketplaceRoutes(
     expressApp,
     {
@@ -668,7 +655,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       appDir,
       network: caps.network.use,
     },
-    gate,
     uiConfig.marketplaceRegistry,
     () => collectLocalPackageDeps(scanDirs, fsScanEnv),
     () => discoverAndProvideClients(),
@@ -691,7 +677,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     notices: pages.notices,
     send: event => admin.send(event),
   });
-  route(expressApp, 'GET /api/attention', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/attention', (_req, res) => {
     res.json({ items: attention.items() });
   });
 
@@ -714,9 +700,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     res.json(await caps.logs.use.recent(limit, { before, match: matchLogs(filter) }));
   };
   // 日志的历史：最后 limit 条
-  route(expressApp, 'GET /api/logs/tail', gate(), (req, res) => sendLogs(req.query, res));
+  route(expressApp, 'GET /api/logs/tail', (req, res) => sendLogs(req.query, res));
   // 往前翻：seq 比 before 小的最后 limit 条
-  route(expressApp, 'GET /api/logs/range', gate(), (req, res) => {
+  route(expressApp, 'GET /api/logs/range', (req, res) => {
     const before = Number(req.query.before);
     if (!Number.isFinite(before)) {
       res.status(400).json({ error: t('logBeforeRequired') });
@@ -726,7 +712,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   // 获取服务列表（含提供者信息）
-  route(expressApp, 'GET /api/services', gate(), async (_req, res) => {
+  route(expressApp, 'GET /api/services', async (_req, res) => {
     const pluginMgr = caps.plugins.present ? caps.plugins.use : undefined;
     const pluginStatus = pluginMgr ? pluginMgr.getStatus() : [];
     const displayNameMap = new Map<string, string | TextRef>();
@@ -797,7 +783,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   };
   const preferredIn = (body: unknown) => String((body as { contextId?: string } | undefined)?.contextId ?? '').trim();
 
-  route(expressApp, 'POST /api/services/:name/prefer', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/services/:name/prefer', async (req, res) => {
     const contextId = preferredIn(req.body);
     if (!contextId) {
       res.status(400).json({ error: t('contextIdRequired') });
@@ -805,10 +791,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     await changePreference(String(req.params.name), contextId, {}, res);
   });
-  route(expressApp, 'DELETE /api/services/:name/prefer', gate(), (req, res) =>
+  route(expressApp, 'DELETE /api/services/:name/prefer', (req, res) =>
     changePreference(String(req.params.name), null, {}, res),
   );
-  route(expressApp, 'POST /api/plugins/:instanceId/services/:name/prefer', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/plugins/:instanceId/services/:name/prefer', async (req, res) => {
     const contextId = preferredIn(req.body);
     if (!contextId) {
       res.status(400).json({ error: t('contextIdRequired') });
@@ -821,14 +807,14 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     await changePreference(String(req.params.name), contextId, { for: instanceId }, res);
   });
-  route(expressApp, 'DELETE /api/plugins/:instanceId/services/:name/prefer', gate(), (req, res) =>
+  route(expressApp, 'DELETE /api/plugins/:instanceId/services/:name/prefer', (req, res) =>
     changePreference(String(req.params.name), null, { for: String(req.params.instanceId) }, res),
   );
 
   // 插件经贡献点提供的主题：与导入的主题同一套校验，不合格式的不列出、每份告警一次。插件停用时贡献随之撤回，
   // 界面收到 plugins.changed 后重取。贡献点服务不在时没有插件主题
   const warnedThemes = new WeakSet<object>();
-  route(expressApp, 'GET /api/themes', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/themes', (_req, res) => {
     const themes: PluginTheme[] = [];
     for (const { key, spec } of caps.contributions.present ? caps.contributions.use.collect('webui:theme') : []) {
       const parsed = parseTheme((spec as { theme?: unknown }).theme);
@@ -846,7 +832,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 不另设切换前端的路由。
 
   // 获取所有平台适配器及其连接状态
-  route(expressApp, 'GET /api/platforms', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/platforms', (_req, res) => {
     res.json({ platforms: aggregatePlatformDetails(caps.platform) });
   });
 
@@ -854,7 +840,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 仅对在 LLMModel 上实现了 refresh() 的 provider 生效（远端动态发现型）。
   // 同 provider 下所有 model entries 共享同一份 refresh 闭包，调任一个 entry 即可。
   // 按 providerId 找条目，与 /api/models/llm 给的 contextId 同一口径：条目自己的 contextId 是 `<provider>/<model>`，不等于 provider
-  route(expressApp, 'POST /api/llm-providers/:contextId/refresh', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/llm-providers/:contextId/refresh', async (req, res) => {
     const contextId = req.params.contextId;
     try {
       const llmEntries = caps.llm.list().filter(e => e.use.providerId === contextId);
@@ -876,7 +862,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   // 获取某个服务的可用模型/选项列表
-  route(expressApp, 'GET /api/models/:service', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/models/:service', async (req, res) => {
     const serviceName = req.params.service;
 
     // 插件经贡献点 webui:options 登记的可选项来源先查：同名的取全局键最前的那家，dependency 原样交给它
@@ -984,10 +970,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     res.json({ models });
   });
 
-  registerI18nRoutes(expressApp, i18nDeps, gate);
-  registerProxyRoutes(expressApp, logger.use, gate, caps.network.use);
-  registerMediaRoutes(expressApp, storage, logger.use, gate);
-  registerFileRoutes(expressApp, storage, { sessions: caps.sessionProtocol, pages: pageFiles }, logger.use, gate);
+  registerI18nRoutes(expressApp, i18nDeps);
+  registerProxyRoutes(expressApp, logger.use, caps.network.use);
+  registerMediaRoutes(expressApp, storage, logger.use);
+  registerFileRoutes(expressApp, storage, { sessions: caps.sessionProtocol, pages: pageFiles }, logger.use);
 
   // ---------- WebSocket ----------
 
@@ -1053,8 +1039,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   // 前端切换「逃生页」：由 webui-server 直出、独立于任何可被切换的前端，故任意前端（哪怕
-  // 极简第三方前端无切换 UI）卡住时都能在此切回。受全局 auth 中间件登录保护；切换走既有 owner
-  // 闸的 POST /api/services/webui-client/prefer，本页零新增后端逻辑（见 client-switch-page.ts）。
+  // 极简第三方前端无切换 UI）卡住时都能在此切回。受全局 auth 中间件登录保护；切换走
+  // POST /api/services/webui-client/prefer，本页零新增后端逻辑（见 client-switch-page.ts）。
   // 注册在 SPA 兜底之前，故 `/__clients` 被本路由先接走、不落到前端 index.html。
   route(expressApp, 'GET /__clients', (_req, res) => {
     const text = localizer.render(clientSwitchTexts(names.displayName));

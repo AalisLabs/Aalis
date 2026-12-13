@@ -51,23 +51,19 @@ function setup(opts: { save?: () => Promise<void>; restart?: () => void } = {}) 
         return Promise.resolve();
       }),
   };
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart: opts.restart ?? (() => void calls.push('restart')) } },
-      source: ref(),
-      plugins: stub<PluginManagerService>({}),
-      hostConfig: stub<HostConfig>(hostConfig),
-      tools: ref(),
-      commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-      self: 'zz-webui',
-      dataDir: '/srv/zz-bot/data',
-      versions: () => () => undefined,
-      logger,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart: opts.restart ?? (() => void calls.push('restart')) } },
+    source: ref(),
+    plugins: stub<PluginManagerService>({}),
+    hostConfig: stub<HostConfig>(hostConfig),
+    tools: ref(),
+    commands: ref(),
+    services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+    self: 'zz-webui',
+    dataDir: '/srv/zz-bot/data',
+    versions: () => () => undefined,
+    logger,
+  });
   const get = () => invoke('GET /api/config', { headers: {} });
   const put = (body: unknown) => invoke('PUT /api/config', { body, headers: {} });
   const restart = () => invoke('POST /api/restart', { body: {}, headers: {} });

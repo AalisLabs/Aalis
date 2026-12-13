@@ -306,7 +306,7 @@ socket.onmessage = event => {
 插件经 `webuiServer` 的 `definePage` 与 `notify` 登记页面与提示（契约见 [api-webui](../api/api-webui.md#声明式页面)），本插件按插件实例收下，插件开始关时撤回。提示进「需要处理」（见下文）。
 
 - **登记时的质量门槛**（`page-check.ts`）：嵌套、一屏组件数与标签数、组件 id、动作的引用与放置、不认识的字段，不过就不登记，记一条错误日志「页面 \<key>（<实例>）没过登记校验，未登记：…」，列出每个问题与位置。提示的 `open` 要指向本实例已登记、位置为 `plugin` 或 `settings` 的页面，否则同样不登记、记错误日志。
-- **服务端闸门**（`pages.ts`）：数据源与动作按实例、页面与组件或动作分派，只许调声明过的；参数只收用得上的键（`sessionId` 给会话面板，`rowKey` 给详情里的组件与行动作，`input` 给声明了输入的动作），多的、缺的回 400；`input` 按声明的字段校验并解析，没过时回 400 与 `issues`。会话面板的 `sessionId` 经会话管理（`session-manager`，可选使用）核过存在，把规范化后的 id 交给插件；会话不存在回 404，会话管理不在回 503。页面的数据源与动作要把调用者交给插件，这两条路由自己解析身份（与其余路由的 owner 闸同一判定），不是 owner 回 403。
+- **服务端闸门**（`pages.ts`）：数据源与动作按实例、页面与组件或动作分派，只许调声明过的；参数只收用得上的键（`sessionId` 给会话面板，`rowKey` 给详情里的组件与行动作，`input` 给声明了输入的动作），多的、缺的回 400；`input` 按声明的字段校验并解析，没过时回 400 与 `issues`。会话面板的 `sessionId` 经会话管理（`session-manager`，可选使用）核过存在，把规范化后的 id 交给插件；会话不存在回 404，会话管理不在回 503。页面的数据源与动作交给插件的调用者是 owner 的身份（`webui:console`）：能到这两条路由的请求都已登录，单 token 模式下登录了就是 owner。
 - **审计**：`write` 与 `destructive` 的动作每次调用记一行 info 日志「页面动作 <名>（<效果>）：<实例> 的页面 \<key>，来自 <来源地址>」。结构化审计随设备分级另做。
 - **调用的结果**：数据源或处理函数抛错回 500 与原因，另记一行告警「页面 \<key>（<实例>）的数据源 <名> 没取到：<原因>」或「页面 \<key>（<实例>）的动作 <名> 没做成：<原因>」（声明式页面的组件与插件前端的数据源一样）。数据源返回的形状不对（表格行缺 `rowKey` 或重复、`visibleWhen` 指名的字段不是布尔值、图片与文件列不是存储地址、文字不是字符串等）、处理函数返回的不是一句话，回 500 并记告警。
 - **单元格里的图片与文件**：图片列的存储地址换成 `/api/media?uri=…`；文件列换成本插件签发的句柄（`page-files.ts`），经 `/api/page-file` 下载。句柄是「载荷.签名」：载荷是存储地址与文件名，签名是每次激活随机生成的密钥对载荷的 HMAC-SHA256，本插件重载后旧句柄失效，界面重新取数就拿到新的。哪些文件不签发按存储根判，与会话条目的句柄同一条规则（api-storage 的 `canIssueFileHandle`）：`data`、`pluginData`、`logs` 三类根里的不签发，只给名字；会话附件（`attachments` 根）照签，不按会话判。会话条目的句柄由会话服务签发、绑定会话；页面的文件不属于哪个会话，会话服务也可能没启用，所以页面的句柄由本插件另设签发器。
@@ -357,7 +357,7 @@ socket.onmessage = event => {
 
 扫描的目录是安装集（`host-paths` 的 `app`）下的 `packages/` 与 `node_modules/@aalis`，另按安装集 `package.json` 的依赖解析前端包。宿主不提供 `host-paths` 时没有可扫的目录，发现不到任何前端，整个 WebUI 前端不可用，页面路径回 404「前端未就绪」，只剩 HTTP 接口；同时市场列表（`/api/marketplace`）与系统组件（`/api/system-components`）判断不了已装的包，返回 503。Node 宿主 `@aalis/runtime` 总会提供 `host-paths`。
 
-**挂载哪个**：`servicePreferences['webui-client']` > provider 优先级 > 位次。扫描到的前端由本插件以优先级 -1 代登记，插件主动提供的（缺省 0）默认胜出。改偏好（`POST /api/services/webui-client/prefer` `{contextId}`，owner 闸；默认前端在设置「系统」的服务偏好里改）后**实时重挂静态目录，向 `/admin` 推 `client.reload`**，无需重启进程；主动提供前端的插件运行中上线或下线、胜者换了目录时同样重挂。运行中提供者一家不剩时照旧托管最后挂上的目录、不重挂，刚变成这样时告警一次：`已没有前端提供者（webui-client），仍在托管最后挂上的前端目录: <目录>`。
+**挂载哪个**：`servicePreferences['webui-client']` > provider 优先级 > 位次。扫描到的前端由本插件以优先级 -1 代登记，插件主动提供的（缺省 0）默认胜出。改偏好（`POST /api/services/webui-client/prefer` `{contextId}`；默认前端在设置「系统」的服务偏好里改）后**实时重挂静态目录，向 `/admin` 推 `client.reload`**，无需重启进程；主动提供前端的插件运行中上线或下线、胜者换了目录时同样重挂。运行中提供者一家不剩时照旧托管最后挂上的目录、不重挂，刚变成这样时告警一次：`已没有前端提供者（webui-client），仍在托管最后挂上的前端目录: <目录>`。
 
 **前端的字典**：挂载一个前端时，读它静态目录下的 `aalis-texts.json`（api-webui 的 `CLIENT_TEXTS_FILE`，随前端打包的字典的目录条目），逐条登记进服务进程的目录（schema-i18n 的 `registerCatalogEntry`），「翻译」页因此列得出外壳的字典。没有这个文件照常挂载；读不出、不是数组时不登记，有条目不合格时合格的照登，都记告警。目录没有删除，换掉的前端的字典留着。
 
@@ -369,6 +369,6 @@ socket.onmessage = event => {
 
 前端切换的下拉框位于前端界面内；一旦切到不含该 UI 的极简前端，就没有切回去的入口。为此 server 在 `GET /__clients` 直出一个独立恢复页（源码 `client-switch-page.ts`），它不依赖当前前端，切到任何前端后都可访问。
 
-- 须先登录（同源 cookie 自动鉴权，没登录回登录页）；脚本是同源的 `GET /__clients.js`；列表走 `GET /api/services`、切换走 `POST /api/services/webui-client/prefer`（owner 闸），**零新增后端逻辑**。
+- 须先登录（同源 cookie 自动鉴权，没登录回登录页）；脚本是同源的 `GET /__clients.js`；列表走 `GET /api/services`、切换走 `POST /api/services/webui-client/prefer`，**零新增后端逻辑**。
 - **用法**：浏览器开 `http://<host>:<port>/__clients` → 选目标前端 → 点「切换并刷新」→ 成功后自动跳回 `/`。检测到多个前端时，启动日志也会打印此 URL。
 - **手动恢复**：直接改 `aalis.config.yaml` 的 `servicePreferences.webui-client`（或删该项回退默认）后重启。

@@ -3,7 +3,6 @@ import type { Logger } from '@aalis/core';
 import { textOf, toSource } from '@aalis/schema-i18n';
 import { FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import type express from 'express';
-import type { RouteGate } from '../gate.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
 import { browserMediaOf } from './media.js';
@@ -57,10 +56,9 @@ export function waitWritable(res: DrainTarget): Promise<boolean> {
 export function registerProxyRoutes(
   expressApp: express.Express,
   logger: Logger,
-  gate: RouteGate,
   network: Pick<Network, 'fetchUntrusted'>,
 ): void {
-  route(expressApp, 'GET /api/proxy/image', gate(), async (req, res) => {
+  route(expressApp, 'GET /api/proxy/image', async (req, res) => {
     const raw = req.query.url;
     if (typeof raw !== 'string' || !raw) {
       res.status(400).json({ error: t('urlRequired') });

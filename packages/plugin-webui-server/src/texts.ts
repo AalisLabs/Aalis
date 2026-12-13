@@ -40,7 +40,6 @@ const SOURCE = {
   networkError: '网络错误',
   urlTokenWrong: 'URL 中的 token 不正确，请手动输入。',
   tooManyFailures: '登录失败次数过多，请 {minutes, number} 分钟后再试。',
-  ownerRequired: '需要 owner 权限',
   unauthenticated: '未登录',
   switchTitle: '切换前端：{app}',
   switchHeading: '切换前端',

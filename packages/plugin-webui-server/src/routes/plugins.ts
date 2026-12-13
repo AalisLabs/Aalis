@@ -31,7 +31,6 @@ import {
 import { asText, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import type express from 'express';
 import { blockedStatus, declaredProvides, runtimeConfigOf } from '../attention.js';
-import type { RouteGate } from '../gate.js';
 import { renderWith, skipSchemaDefaults } from '../localize.js';
 import { issueViews, route } from '../route.js';
 import { t } from '../texts.js';
@@ -234,7 +233,7 @@ interface PluginRoutesCaps {
 }
 
 /** 注册插件管理 + 全局配置相关 REST 路由 */
-export function registerPluginRoutes(expressApp: express.Express, caps: PluginRoutesCaps, gate: RouteGate): void {
+export function registerPluginRoutes(expressApp: express.Express, caps: PluginRoutesCaps): void {
   /** 配置文档由宿主提供；没有时读写文档的路由一律 503，与扫描、市场路由的缺席口径一致 */
   const docOr503 = (res: express.Response<ErrorResponse>): HostConfig | undefined => {
     const doc = caps.hostConfig.present ? caps.hostConfig.use : undefined;
@@ -250,7 +249,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   };
 
   // 获取插件列表及状态
-  route(expressApp, 'GET /api/plugins', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/plugins', (_req, res) => {
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
       res.json({ plugins: [], leftovers: [], unreferencedSecrets: [], secretRefCounts: {} });
@@ -359,7 +358,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 宿主配置：文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录
-  route(expressApp, 'GET /api/config', gate(), (_req, res) => {
+  route(expressApp, 'GET /api/config', (_req, res) => {
     const doc = docOr503(res);
     if (!doc) return;
     const all = doc.getAll() as Record<string, unknown>;
@@ -373,7 +372,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 改宿主配置的核心键：只保存，要重启才生效的键改了时回执写明，由界面出「重启以生效」，重启走 POST /api/restart
-  route(expressApp, 'PUT /api/config', gate(), async (req, res) => {
+  route(expressApp, 'PUT /api/config', async (req, res) => {
     const updates = req.body;
     if (!updates || typeof updates !== 'object') {
       res.status(400).json({ error: t('bodyNotObject') });
@@ -425,7 +424,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
 
   // 重启应用。发起之后的停机是异步的（何时停机由宿主决定），这条回复来得及发出；
   // 宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错，回 500，界面据此不去等待重连
-  route(expressApp, 'POST /api/restart', gate(), (_req, res) => {
+  route(expressApp, 'POST /api/restart', (_req, res) => {
     try {
       caps.restart.use.restart();
     } catch (err) {
@@ -438,7 +437,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 更新插件配置
-  route(expressApp, 'PUT /api/plugins/:name/config', gate(), async (req, res) => {
+  route(expressApp, 'PUT /api/plugins/:name/config', async (req, res) => {
     const pluginName = req.params.name;
     const newConfig = req.body?.config;
     if (!newConfig || typeof newConfig !== 'object' || Array.isArray(newConfig)) {
@@ -556,7 +555,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 启用插件
-  route(expressApp, 'POST /api/plugins/:name/enable', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/plugins/:name/enable', async (req, res) => {
     const pluginName = req.params.name;
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
@@ -582,7 +581,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 禁用插件
-  route(expressApp, 'POST /api/plugins/:name/disable', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/plugins/:name/disable', async (req, res) => {
     const pluginName = req.params.name;
     if (refuseSelf(res, pluginName)) return;
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
@@ -605,7 +604,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 重载：拆掉当前激活再按原配置重新激活，不写配置文件；失败的插件重载即重试
-  route(expressApp, 'POST /api/plugins/:name/reload', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/plugins/:name/reload', async (req, res) => {
     const pluginName = req.params.name;
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
@@ -640,7 +639,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 经宿主 plugin-source 重新扫描并加载新插件
-  route(expressApp, 'POST /api/plugins/scan', gate(), async (_req, res) => {
+  route(expressApp, 'POST /api/plugins/scan', async (_req, res) => {
     if (!caps.source.present) {
       res.status(503).json({ error: t('noPluginSource') });
       return;
@@ -655,7 +654,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 创建插件多实例
-  route(expressApp, 'POST /api/plugins/:name/instances', gate(), async (req, res) => {
+  route(expressApp, 'POST /api/plugins/:name/instances', async (req, res) => {
     const moduleName = req.params.name;
     const suffix = req.body?.suffix;
     const config = req.body?.config ?? {};
@@ -750,7 +749,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 删除插件多实例
-  route(expressApp, 'DELETE /api/plugins/:instanceId/instance', gate(), async (req, res) => {
+  route(expressApp, 'DELETE /api/plugins/:instanceId/instance', async (req, res) => {
     const instanceId = req.params.instanceId;
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
@@ -782,7 +781,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
 
   // 删掉没有装载的插件留下的段，连同停用标记（同名插件装回来时不再以停用态登记），再落盘；落盘之后只有它引用、别处没再引用的密钥
   // 由宿主随之删掉。没写进文件时撤回文档里的改动，口径同删实例
-  route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', gate(), async (req, res) => {
+  route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', async (req, res) => {
     const instanceId = req.params.instanceId;
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
@@ -804,7 +803,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 删掉密钥存储里一个没人引用的键，宿主在落盘之后删
-  route(expressApp, 'DELETE /api/secrets/:key', gate(), async (req, res) => {
+  route(expressApp, 'DELETE /api/secrets/:key', async (req, res) => {
     const doc = docOr503(res);
     if (!doc) return;
     const key = req.params.key;

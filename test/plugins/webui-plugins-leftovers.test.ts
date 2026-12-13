@@ -79,21 +79,17 @@ async function world() {
     declaredProvides: () => undefined,
   } as unknown as PluginSourceService;
   const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: fixedRef(source),
-      plugins: fixedRef<PluginManagerService>(bound.plugins.use),
-      hostConfig: fixedRef<HostConfig>(doc),
-      tools: ref(),
-      commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
-      self: 'zz-webui',
-      versions: () => () => undefined,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: fixedRef(source),
+    plugins: fixedRef<PluginManagerService>(bound.plugins.use),
+    hostConfig: fixedRef<HostConfig>(doc),
+    tools: ref(),
+    commands: ref(),
+    services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
+    self: 'zz-webui',
+    versions: () => () => undefined,
+  });
   return {
     doc,
     failSave,

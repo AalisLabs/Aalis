@@ -73,7 +73,6 @@ function mount(appDir = '/zz-nonexistent-project') {
       appDir,
       network,
     },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
     SEARCH,
     () => new Map(),
     () => {},

@@ -68,21 +68,17 @@ function mountPluginRoutes(
   } = {},
 ) {
   const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(
-    expressApp,
-    {
-      restart: { use: { restart() {} } },
-      source: fixedRef(extras.source),
-      plugins: app.bind({ pluginsService }).pluginsService,
-      hostConfig: app.bind({ hostConfig }).hostConfig,
-      tools: fixedRef(extras.tools as ToolService | undefined),
-      commands: fixedRef(extras.commands as CommandService | undefined),
-      services: app.bind({ services }).services.use,
-      self: 'zz-webui',
-      versions: () => () => undefined,
-    },
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
-  );
+  registerPluginRoutes(expressApp, {
+    restart: { use: { restart() {} } },
+    source: fixedRef(extras.source),
+    plugins: app.bind({ pluginsService }).pluginsService,
+    hostConfig: app.bind({ hostConfig }).hostConfig,
+    tools: fixedRef(extras.tools as ToolService | undefined),
+    commands: fixedRef(extras.commands as CommandService | undefined),
+    services: app.bind({ services }).services.use,
+    self: 'zz-webui',
+    versions: () => () => undefined,
+  });
   return { invoke };
 }
 

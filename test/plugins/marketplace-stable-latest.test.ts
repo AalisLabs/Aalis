@@ -90,7 +90,6 @@ it('uses the same stable version for the card, preflight and exact install, and 
       appDir,
       network: network as never,
     } as never,
-    () => (_req: unknown, _res: unknown, next: () => void) => next(),
     'https://search.invalid',
     () => new Map(),
     () => {},
