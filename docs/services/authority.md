@@ -29,7 +29,7 @@ export function thresholdRank(threshold: Threshold): number; // 比高低用：�
 - 轴 B（确认 / HITL）：`confirm` 是否需要「人确认这一步」，与等级正交，**owner 也生效**（防会话内提示注入借权静默调用高危）；
   确认是操作的属性，不分人。
 
-工具的声明写在 `RegisteredTool.policy`，指令的写在 `CommandMeta.policy`（`CommandPolicy`，没有范围内门槛与它的确认）。各项 owner
+工具的声明写在 `RegisteredTool.policy`，指令的写在 `CommandMeta.policy`（`CommandPolicy`，没有范围内门槛）。各项 owner
 都能在 `authorityOverrides` 里逐个改。
 
 ### 2.2 服务接口 `AuthorityService`
@@ -43,9 +43,6 @@ export interface AuthorityService {
 
   // owner 在这个平台登记的账号：配置 owners 里这个平台的第一个，没有时为 undefined；本机控制台身份不算
   ownerOn(platform: string): UserIdentity | undefined;
-
-  // 这一轮从哪里来（api-authority 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，不按这一轮是谁判
-  originOf(turn: OriginTurn): OriginKind;
 
   // 统一权限闸（轴 A）。返回 null 放行；否则为拒绝原因，可以是文字对象：给人看的经出口渲染，给模型的取 toSource。
   // 名单里每个人各自按 deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > level >= 门槛 > 所属权限组覆盖 判，
@@ -73,7 +70,6 @@ interface AuthorizeRequest { capability: CapabilityId; level: Threshold; toolGro
 interface UserIdentity { platform: string; userId: string; } // 一个人
 type TurnPeople = readonly UserIdentity[]; // 这一轮的人：按先后排、去掉重复的，账号不为空串；空列表即没有人。不带等级
 interface AuthorityUserEntry { platform; userId; isOwner: boolean; level: number; note?: string; }
-type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound'>;
 ```
 
 `CapabilityId` 是 `string`，按惯例为 `<type>:<name>`，如 `tool:exec`、`command:shutdown`（守卫处由 `${g.type}:${g.name}` 拼装，见 `packages/plugin-authority/src/index.ts`）。
@@ -149,9 +145,9 @@ type Judgment =
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入，按条过滤的检索工具据它定范围外的记录给不给，编排的节点往已有会话送消息前据它判运行身份）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner），其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
 
-- **必须**：`isOwner`、`ownerOn`、`originOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
+- **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
 - **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批；范围外一律要确认；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免，或会话开了「免确认」时不出卡、门槛不够即拒；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡，子任务里的由审批服务当场拒；批过的调用照这一轮的人执行，不换成批的人。
 
@@ -182,13 +178,12 @@ uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入�
 ### 4.4 可编译最小骨架
 
 ```ts
-import { authority, type OriginKind, withinScope } from '@aalis/api-authority';
+import { authority, withinScope } from '@aalis/api-authority';
 import type {
   AuthorityService,
   AuthorityUserEntry,
   AuthorizeRequest,
   ExecutionGuardContext,
-  OriginTurn,
   Threshold,
   TurnPeople,
   UserIdentity,
@@ -202,10 +197,6 @@ import type { TextRef } from '@aalis/schema-i18n';
 class MyAuthority implements AuthorityService {
   isOwner(platform: string, userId?: string) { /* owners 命中判定 */ return false; }
   ownerOn(_p: string): UserIdentity | undefined { return undefined; }
-  originOf(turn: OriginTurn): OriginKind {
-    // 按这一轮从哪里来判：不在入站回合里为 autonomous，续做与子任务随发起它的那一轮……（判据见 plugin-authority）
-    return 'autonomous';
-  }
   authorize(people: TurnPeople, req: AuthorizeRequest): string | TextRef | null {
     // 名单里每个人各自判（空名单按一个查不到记录的人）：1) deniedCapabilities 硬禁（压过 owner） 2) owner 放行
     // 3) 等级不低于门槛（req.level，'owner' 即只有 owner）；人人都过才放行
@@ -290,7 +281,7 @@ auth.setUserLevel({ platform, userId }, level);
 auth.save();
 ```
 
-消费方判空的真实写法见 `packages/plugin-commands/src/index.ts`（`authority.present` 为 `false` 时按非 owner、等级 0 处理）。要让 owner 在新的界面上应答审批，经 `approvals.use.registerSurface(name)` 登记审批面（见 docs/api/api-approval.md），不经 authority。
+消费方判空的真实写法见 `packages/plugin-commands/src/commands.ts` 的 `permits`（`authority.present` 为 `false` 时按非 owner、等级 0、没人能确认处理，与没有守卫时执行路径的 fail-closed 同一判据 `needsAuthority`）。要让 owner 在新的界面上应答审批，经 `approvals.use.registerSurface(name)` 登记审批面（见 docs/api/api-approval.md），不经 authority。
 
 ### 5.3 错误边界
 
@@ -304,12 +295,11 @@ auth.save();
 首个命中即决：
 
 1. `deniedCapabilities` glob 命中 → **拒**（压过 owner，保 `deny > owner` 不变量；这是配置总闸，非 per-user）。
-2. `isOwner` → **放行**（owner = ∞）。
-3. 封禁（`level < 0`）→ **拒**（门槛设成负数、所属组覆盖都不放行）。
-4. `level >= 门槛` → 放行。
-5. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
+2. 封禁（`level < 0`）→ **拒**（门槛设成负数、所属组覆盖都不放行；owner 的等级是 ∞，落不进这一步）。
+3. `level >= 门槛` → 放行（owner 的 ∞ 在这一步放行，任何门槛都压不过它）。
+4. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
 
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）；会话开了「免确认」、判定里有要问的，取只有 owner。名单里每个人各自按上面五步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）；会话开了「免确认」、判定里有要问的，取只有 owner。名单里每个人各自按上面四步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 

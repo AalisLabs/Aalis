@@ -196,5 +196,5 @@ const result = tools.present
 
 ## 8. 交叉链接
 
-- 概念：[`service-model`](../concepts/service-model.md) · [`lazy-service-access`](../concepts/lazy-service-access.md) · [`manifest-metadata`](../concepts/manifest-metadata.md) · [`security-model`](../concepts/security-model.md) · [`storage-uri-grammar`](../concepts/storage-uri-grammar.md) · [`message-llm-pipeline`](../concepts/message-llm-pipeline.md)
-- 核心：[`plugins/plugin-tools`](../plugins/plugin-tools.md) · [`plugins/plugin-authority`](../plugins/plugin-authority.md) · [`plugins/plugin-commands`](../plugins/plugin-commands.md) · [`core/service`](../core/service.md) · [`core/context`](../core/context.md)
+- 概念：[`service-model`](../concepts/service-model.md)、[`lazy-service-access`](../concepts/lazy-service-access.md)、[`manifest-metadata`](../concepts/manifest-metadata.md)、[`security-model`](../concepts/security-model.md)、[`storage-uri-grammar`](../concepts/storage-uri-grammar.md)、[`message-llm-pipeline`](../concepts/message-llm-pipeline.md)
+- 核心：[`plugins/plugin-tools`](../plugins/plugin-tools.md)、[`plugins/plugin-authority`](../plugins/plugin-authority.md)、[`plugins/plugin-commands`](../plugins/plugin-commands.md)、[`core/service`](../core/service.md)、[`core/context`](../core/context.md)

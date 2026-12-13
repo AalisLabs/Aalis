@@ -29,16 +29,16 @@ definePlugin({
     logger,
     sessionManager: optional(sessionManager),
   },
-  apply: run,
+  apply: runChatApproval,
 });
 ```
 
-- 激活时登记一个审批面，登记名 `chat`，给了聊天窗口的推送（`registerSurface` 的 `windows`），随激活撤回。开始关（`lifecycle.signal` 断开）之后，除了关闭时那一句（见「结算」），不再发消息、不再等投递回执。消息发不出（网关不在、发送出错、适配器的回执出错）时记一条 warn，不抛。
+- 激活时登记一个审批面，登记名 `chat`，给了聊天窗口的推送（`registerSurface` 的 `windows`），随激活撤回。开始关（`lifecycle.signal` 断开）之后，除了关闭时那一句（见「结算」），不再发消息、不再等投递回执。网关不在时不发、不记；发送出错、适配器的回执出错时记一条 warn，不抛。
 - `sessionManager` 缺席时认不出聊天窗口、发不出消息：不发、不认应答，审批照旧只推给 WebUI 与终端。
 
 ## 认亲手发的消息
 
-一条入站消息不带 `source`、有发言者，就是发言者亲手发的。不带 `source` 的消息不带 `people`（触发器不给没点名的话回填身份），这与权限服务判这一轮为 `hand`、这一轮的人就是发言者等价。应答用这一判定。
+一条入站消息不带 `source`、有发言者，就是发言者亲手发的。不带 `source` 的消息不带 `people`（触发器不给没点名的话回填身份），这与权限守卫判这一轮为 `hand`、这一轮的人就是发言者等价。应答用这一判定。
 
 ## 聊天窗口
 

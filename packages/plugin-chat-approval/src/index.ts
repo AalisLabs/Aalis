@@ -127,7 +127,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
 
   /**
    * 亲手发这条消息的人：不带 source 的消息的发言者。不带 source 的消息不带 people（触发器不给没点名的话回填身份），按发言者认
-   * 与权限服务判这一轮为 hand、这一轮的人就是发言者等价
+   * 与权限守卫判这一轮为 hand、这一轮的人就是发言者等价
    */
   function handOf({ platform: from, userId, source }: IncomingMessage): ApprovalIdentity | undefined {
     return source === undefined && userId ? { platform: from, userId } : undefined;

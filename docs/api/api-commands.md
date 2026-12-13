@@ -159,7 +159,7 @@ interface CommandService {
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
 }
 
-interface CommandCaller { sessionId: string; platform: string; actor: UserIdentity }
+interface CommandCaller { sessionId: string; platform: string; people: TurnPeople }
 interface CommandListing { name: string; summary: string }
 ```
 

@@ -449,7 +449,8 @@ function registerCommands({
   };
 
   commands.use
-    // 清空**当前会话**的记忆；确认挡住提示词注入触发的误清（需真人回一句）。
+    // 清空**当前会话**的记忆；确认挡住提示词注入触发的误清（需真人回一句）。例外：执行身份都是 owner 的账号的定时任务里的指令
+    // 免确认（skipConfirm），被注入的模型在 owner 的一轮里建这样一条任务，到点的 /clear 不问就执行（安全模型「注入的文字不执行指令」）
     .command('clear', t('clearDescription'), { policy: { level: 1, confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .example('/clear')

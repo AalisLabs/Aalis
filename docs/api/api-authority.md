@@ -18,8 +18,8 @@
 
 ## 两条正交轴
 
-- **轴 A · 授权（谁能用）**：每个外部身份对应一个整数 **level**（缺省 0，封禁=负数）；owner = ∞（经 `owners` 列表命中，**不是**有限数字，无法被设成有限等级）。每个操作有一个门槛（权限声明的普通门槛：整数，或只有 owner），一个人 `level >= 门槛` 才过；等级不够时，所属权限组（`authorityGroups`）里有条目覆盖这个操作也过。封禁（等级小于 0）一律拒。一轮带的是人（`TurnPeople`），名单里每个人各自过、人人都过才放行，等级与组每次判时现查。
-- **轴 B · 确认（HITL 意图核验）**：与等级正交，**owner 也是被确认对象**（抵御会话内提示注入借权静默调高危）。工具由模型调用，确认是一张够这次门槛的人能批的审批卡（[api-approval](./api-approval.md)）；指令由人亲手输入，确认是向发出者本人核对意图。
+- **轴 A（授权，谁能用）**：每个外部身份对应一个整数 **level**（缺省 0，封禁=负数）；owner = ∞（经 `owners` 列表命中，**不是**有限数字，无法被设成有限等级）。每个操作有一个门槛（权限声明的普通门槛：整数，或只有 owner），一个人 `level >= 门槛` 才过；等级不够时，所属权限组（`authorityGroups`）里有条目覆盖这个操作也过。封禁（等级小于 0）一律拒。一轮带的是人（`TurnPeople`），名单里每个人各自过、人人都过才放行，等级与组每次判时现查。
+- **轴 B（确认，HITL 意图核验）**：与等级正交，**owner 也是被确认对象**（抵御会话内提示注入借权静默调高危）。工具由模型调用，确认是一张够这次门槛的人能批的审批卡（[api-approval](./api-approval.md)）；指令由人亲手输入，确认是向发出者本人核对意图。
 
 两轴写在操作的同一份权限声明里（`OperationPolicy`，见下文「权限声明」）。
 
@@ -37,6 +37,9 @@ interface OperationPolicy {
 
 const UNDECLARED_POLICY: OperationPolicy;           // { level: 'owner', confirm: true }：没写权限声明的操作按它
 function thresholdRank(threshold: Threshold): number; // 门槛比高低用的数：只有 owner 为正无穷
+// 按声明，默认等级的人不经权限插件用不了的操作：门槛高于默认等级，或要确认。没有守卫时工具执行器与指令表都按它拒，工具执行器
+// 另按它给参数表补申请参数 `_approval`
+function needsAuthority(policy: OperationPolicy): boolean;
 function hashedName(name: string, source: string): string; // 只指一条登记的写法，见下文「两种写法」
 
 interface ExecutionGuardContext {
@@ -126,10 +129,6 @@ interface AuthorityService {
   // 恒为 owner，但不是登记的账号，不算。入站正文的发送者前缀据它写 owner 从别的平台往房间里插话的那条（api-message-archive 的 speakerOf）
   ownerOn(platform: string): UserIdentity | undefined;
 
-  // 这一轮从哪里来（OriginKind）：只看消息事实（来源、发起它的那一轮、这一轮有没有人），不看会话类型与受众，
-  // 不判是不是 owner，不按这一轮是谁判。只有 hand 的一轮能出审批卡，由执行守卫判
-  originOf(turn: OriginTurn): OriginKind;
-
   // capability 统一闸：null 放行；否则是拒绝原因（字符串或文字对象，读法同 ExecutionGuard 的拒绝原因）
   // 裁决：全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个
   // 操作），人人都过才放行。空名单按一个查不到记录的人算（0 级、没有组、不是 owner）。等级与组每次判时现查。
@@ -185,7 +184,7 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 没放行的，指令与工具分开：
 
 - **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的这一轮的人是发出者。
-- **工具**：由模型调用，要人批。几个人的一轮也照样出卡。判定里有带 `ask` 的只有 owner 能批（卡上的 `approver` 为 `'owner'`），门槛不够的与要确认的由够这次门槛的人批（`approver` 是门槛，批的那一刻按等级算）。判定里有带 `ask` 的，请求带 `asks`（各项的 `ask`，卡上写成「申请的项」），审计的规则写「判定要问：」接各项。依次要：这一轮是人亲手发起的（`originOf` 为 `hand`，含它的续做与子任务，不论在哪个会话）；这个会话的「要人批时」不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，请求的 `people` 是这一轮的人。批了回 `{ ok: true }`，这次调用照这一轮的人执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用；子任务里的请求由审批服务当场按拒绝结算（来源 `subtask`），同样回它给的话。卡在等时这个会话的档位、「要人批时」或「免确认」变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 之后与配置文档变了（host-config 的 `watch`）之后重读，与卡发出时的值比。
+- **工具**：由模型调用，要人批。几个人的一轮也照样出卡。判定里有带 `ask` 的只有 owner 能批（卡上的 `approver` 为 `'owner'`），门槛不够的与要确认的由够这次门槛的人批（`approver` 是门槛，批的那一刻按等级算）。判定里有带 `ask` 的，请求带 `asks`（各项的 `ask`，卡上写成「申请的项」），审计的规则写「判定要问：」接各项。依次要：这一轮是人亲手发起的（发起类别为 `hand`，含它的续做与子任务，不论在哪个会话；判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)）；这个会话的「要人批时」不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，请求的 `people` 是这一轮的人。批了回 `{ ok: true }`，这次调用照这一轮的人执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用；子任务里的请求由审批服务当场按拒绝结算（来源 `subtask`），同样回它给的话。卡在等时这个会话的档位、「要人批时」或「免确认」变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 之后与配置文档变了（host-config 的 `watch`）之后重读，与卡发出时的值比。
 
 声明了 `touches` 的工具（碰别的会话、碰本机）在调处理函数之前不过守卫：处理函数在做之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要碰的全部目标的判定，执行器把它作为 `judgments` 连同这次调用交给守卫，按上面的流程判一次，门槛、确认与出卡都在这时。范围外的不是拒：按普通门槛、一律要确认，照上面出卡，owner 取范围外的也要批。
 

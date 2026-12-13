@@ -7,7 +7,7 @@
 > LLM 拿着用户给的 URL 把内网元数据接口打穿。安全在 Aalis 不是某一个插件的功能，而是一组贯穿
 > 全栈的不变量——你的插件要么帮助维持这些不变量，要么就会成为破坏它们的那一环。
 
-相关概念：[权限两轴（authority）](../plugins/plugin-authority.md) · [存储不是沙箱](#_5-存储不是沙箱-storage-不-confine-子进程) ·
+相关概念：[权限两轴（authority）](../plugins/plugin-authority.md)、[存储不是沙箱](#_5-存储不是沙箱-storage-不-confine-子进程)、
 forward-ref [services/authority](../services/authority.md)（裁决服务全量 API）。
 
 ---
@@ -31,8 +31,8 @@ forward-ref [services/authority](../services/authority.md)（裁决服务全量 
 
 - **谁能用哪个操作：门槛，按人。** 工具与指令的权限声明写普通门槛（整数等级，或只有 owner）与要不要确认；工具可另写范围内
   门槛：判定这次要碰的都在范围（档位许可的本机读写与命令、同一个场所的会话、能读到的会话等）内时改用它，要不要确认按声明；有在
-  范围外的按普通门槛，一律要确认。这一轮
-  的授权身份的等级够门槛才能用，权限组只加放行；要确认的由够这次门槛的人在审批卡上批。规则见 §2。
+  范围外的按普通门槛，一律要确认。这一轮的人每一个都要够门槛，或所属权限组覆盖这个操作，才能用（权限组只加放行）；要确认的
+  由够这次门槛的人在审批卡上批。规则见 §2。
 - **能碰到本机的哪里：档位，按会话。** 读写哪些文件、命令在哪跑、命令联不联网，按会话的档位判（触及，
   [api-reach](../api/api-reach.md)，参考实现是 [plugin-reach](../plugins/plugin-reach.md)）。档位是会话设置，按全局、平台、
   场所与会话几层覆盖，只有 owner 能改；它不分人：同一个会话里不论谁触发的一轮，能碰到的范围都一样，这个人能不能用那个工具
@@ -132,11 +132,11 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
 
 权限裁决拆成两条**互相正交**的轴：
 
-- **轴 A · 授权（谁有资格）**：把触发者的**等级**和操作的**门槛**比大小，等级不够时再看触发者所属的**权限组**。
+- **轴 A（授权，谁有资格）**：把触发者的**等级**和操作的**门槛**比大小，等级不够时再看触发者所属的**权限组**。
   `resolveAccess` 的优先级如下，首个命中者胜出：
 
   ```
-  deniedCapabilities（全局硬禁 glob，压过 owner）  >  owner(∞)  >  封禁（level < 0）  >  level >= 门槛  >  所属权限组覆盖
+  deniedCapabilities（全局硬禁 glob，压过 owner）  >  封禁（level < 0）  >  level >= 门槛（owner 的 ∞ 在这一步放行）  >  所属权限组覆盖
   ```
 
   - 身份映射到整数等级：默认 `DEFAULT_AUTHORITY = 0`，封禁为负数，
@@ -158,7 +158,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
     写法不对的条目与没定义的组不放行任何东西（失败关闭）。触及接线之前，组与等级一样：成员在开了 `system`、
     `skills` 等分组的会话里，能用不需确认的本机工具，给组放行条目时要按给等级同样看待。
 
-- **轴 B · 确认（是不是你本人此刻要做）**：HITL（human-in-the-loop）意图确认，与等级无关。
+- **轴 B（确认，是不是你本人此刻要做）**：HITL（human-in-the-loop）意图确认，与等级无关。
   关键点是 **owner 也受确认约束**——这道关卡专门为「owner 会话被提示注入借权、静默调用高危操作」的场景设计。
   - 要不要确认是操作的属性（权限声明的 `confirm`，管范围内与没交判定的调用；有在范围外的一律要确认，没有开关），不分人：owner 在
     `authorityOverrides` 里关掉某个操作的确认，对所有会话、所有人的一轮都生效，够门槛的人此后在范围内调用它都不再问。
@@ -203,7 +203,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
 
 点名只决定她回不回：送进这一轮的话都按说它的人算，被频率触发挑中的插话也是；只有没有人的话引起的一轮（空闲时主动开话题、
 没有创建者的定时任务等）才是她自己开口。等级与权限组按这一轮的人（见下文「一轮按谁算」）裁决。人亲手发起的一轮（含它的
-续做）不论是谁的、在哪个会话，都出得了审批卡（子任务里不出卡）：门槛不够的与要确认的给够这次门槛的人批，判定要问的给 owner 批。判定的入口只有权限服务的 `originOf`（这一轮从哪里来）与执行守卫上下文的
+续做）不论是谁的、在哪个会话，都出得了审批卡（子任务里不出卡）：门槛不够的与要确认的给够这次门槛的人批，判定要问的给 owner 批。判定的入口只有执行守卫上下文的 `inbound`（这一轮从哪里来）与
 `people`（这一轮的人），消费方不自己读受众。停下一轮也跟人走，不看等级：`/stop`
 只有这一轮里说过话的人（进了这一轮的各条输入代表的人，排着的不算）与 owner 能停，没有账号的发出者停不了，把这一轮在前台
 跑的调用转到后台的 `/bg` 同一道门槛；停后台任务不在此列，只有 owner、要确认（见下文「替 owner 在后台继续做的工具」）。会话的「新消息进来的方式」设成打断时（只有 owner 能改这一项，默认是
@@ -416,9 +416,6 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 >
 > 分组闸在列举面与执行面是同一判据：`ToolRegistry.execute` 在调用方传了 `selection`（分组与开关）时没选上即拒，被提示注入的模型
 > 叫出一个本回合没下发给它的名字也执行不了。
-> 分组闸曾有一个旁路：多人平台开了 `session-delegate` 组时，群成员可以用 `delegate_to_session` 把任务派进
-> owner 平台（webui / cli）的会话，目标会话按**它自己的**工具集推理，owner 平台开放的、门槛够得着的带组工具
-> 因此对发起者可达。该工具组已删除，这条旁路随之消失。
 
 定门槛的纪律：引用其他工具的门槛作判据前先读其注释的真实理由（`browser_navigate` 的 1 级
 源于会话里在场的人共用这个会话的页面与登录态，`file_read` 只有 owner 源于本机隐私，均与「出网」无关）。
@@ -435,12 +432,6 @@ cookie、localStorage 与缓存不跨会话，别的会话打开同一站点不�
 close_page）是 1 级：会话里在场的人共用这个会话的页面与登录态，群聊等多人会话里，谁都能带着别人在这个会话里登录的
 身份访问网站。页面数上限 `maxPages` 是进程级的，超出时关闭的是全部页面里没有调用在用的那些当中最久没访问的那个，可能属于
 别的会话；有调用正在上面做事的页面不关，都在用时不开新页面。WebUI 的「浏览器」页是 owner 的管理面，列出并能关闭全部页面。
-
-跨会话委派工具组 `session-delegate`（`list_known_sessions` 与 `delegate_to_session`）已删除，问题不在门槛：
-`list_known_sessions` 不按调用者过滤，把各会话最近一条消息的前 80 字交给任何触发者；`delegate_to_session`
-按回填的发起者判，只挡住了需要等级的工具，目标会话里不需要等级的工具照常可用，目标会话的回复原样带回
-发起会话，任务正文还会永久写进目标会话的历史。会话之间的协作将以「会话间消息」重新设计：权限跟随消息链的源头，
-工具取接收会话自己的，会话之间互不信任。
 
 对别的会话做事另行处理：读别的会话、操作别的会话只有一条规则，在会话管理（[session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)
 的 `canAccess`），不看是谁要做，给出判定：判不出来历的拒；判得出的答在不在范围内与被动的取法能不能取。动作分读（历史、
@@ -833,11 +824,11 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 
 ## 交叉链接
 
-- 兄弟概念：[权限两轴 / authority](../plugins/plugin-authority.md) · forward-ref [storage URI 文法](./storage-uri-grammar.md) ·
+- 兄弟概念：[权限两轴 / authority](../plugins/plugin-authority.md)、forward-ref [storage URI 文法](./storage-uri-grammar.md)、
   forward-ref [DI 服务模型](./service-model.md)
-- forward-ref 服务文档：[`services/authority`](../services/authority.md)（裁决服务全量 API）·
-  [`services/storage`](../services/storage.md) · [`services/process`](../services/process.md)
-- 相关插件文档：[`plugin-sandbox-os`](../plugins/plugin-sandbox-os.md) · [`plugin-authority`](../plugins/plugin-authority.md)
+- forward-ref 服务文档：[`services/authority`](../services/authority.md)（裁决服务全量 API）、
+  [`services/storage`](../services/storage.md)、[`services/process`](../services/process.md)
+- 相关插件文档：[`plugin-sandbox-os`](../plugins/plugin-sandbox-os.md)、[`plugin-authority`](../plugins/plugin-authority.md)
 - 多用户 / 云端：搁置（未实现）
 
 ## WebUI 的插件前端
