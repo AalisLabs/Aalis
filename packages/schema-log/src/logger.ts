@@ -43,8 +43,9 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
  *
  * 设计原则：
  * - **零 I/O 知识**：LogHub 不感知 stdout / 文件 / TTY / 染色等任何渲染细节
- * - **零状态**：不持有任何 buffer，订阅之前推送的条目不补发
- * - **写一次，多处订阅**：`push` 同步广播给开始分发时已订阅的 `onEntry` 订阅者：分发途中新订阅的
+ * - **不留历史**：只在分发期间暂存条目，已分发的条目不补发
+ * - **写一次，多处订阅**：订阅者在回调里再记的日志排在当前条目之后，最外层的 `push` 返回前按顺序同步送完。
+ *   每条只发给它开始分发时已订阅的 `onEntry` 订阅者，分发途中新订阅的
  *   不收这一条，途中退订的跳过；每次订阅一条，同一函数订阅两次各收一份、各自退订。单个订阅者抛错（含返回被拒的
  *   Promise）不影响其余订阅者，也不让日志调用抛出。订阅者本身就是日志的去处，它的失败无处可报，就此丢弃
  *
@@ -52,6 +53,7 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
  */
 export class LogHub {
   #listeners = new Set<{ fn: (entry: LogEntry) => void }>();
+  #pending: LogEntry[] = [];
   /** 单调递增的 entry seq；首条 = 0。 */
   #nextSeq = 0;
 
@@ -70,14 +72,18 @@ export class LogHub {
 
   /** 接收一条日志（Logger 内部调用） */
   push(entry: LogEntry): void {
-    for (const sub of [...this.#listeners]) {
-      if (!this.#listeners.has(sub)) continue;
-      try {
-        Promise.resolve(sub.fn(entry)).catch(() => {});
-      } catch {
-        // 订阅者的失败无处可报
+    if (this.#pending.push(entry) > 1) return;
+    for (const current of this.#pending) {
+      for (const sub of [...this.#listeners]) {
+        if (!this.#listeners.has(sub)) continue;
+        try {
+          Promise.resolve(sub.fn(current)).catch(() => {});
+        } catch {
+          // 订阅者的失败无处可报
+        }
       }
     }
+    this.#pending.length = 0;
   }
 }
 

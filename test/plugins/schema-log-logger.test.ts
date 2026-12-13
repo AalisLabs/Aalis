@@ -125,6 +125,22 @@ describe('LogHub', () => {
 const CAP = 1000; // 违例时会无限送达；数到上限停手，免得阻塞测试进程
 
 describe('日志分发', () => {
+  it('前一个订阅者在回调里同步记日志，后一个按序收到两条，随后加入的只收到排队的那条', () => {
+    const hub = new LogHub();
+    const logger = new DefaultLogger('t', 'info', hub);
+    const seen: number[] = [];
+    const joined: number[] = [];
+    const off = hub.onEntry(() => {
+      off();
+      logger.info('回调里记的');
+      hub.onEntry(next => void joined.push(next.seq));
+    });
+    hub.onEntry(entry => void seen.push(entry.seq));
+    logger.info('第一条');
+    expect(seen).toEqual([0, 1]);
+    expect(joined).toEqual([1]);
+  });
+
   it('订阅者处理一条时退订再重订：同一条日志只送达一次', () => {
     const hub = new LogHub();
     const logger = new DefaultLogger('t', 'info', hub);

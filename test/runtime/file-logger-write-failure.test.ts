@@ -23,14 +23,9 @@ describe('文件日志写失败', () => {
     });
     const handle = await setupFileLogger(file, 'aalis:runtime');
     const log = new DefaultLogger('file-log-probe', 'info', logHub);
-    // 提示本身也排进写入队列：冲洗两遍，把它引出的那一次写入也等完
-    const settle = async (): Promise<void> => {
-      await handle.flush();
-      await handle.flush();
-    };
     try {
       log.info('one');
-      await settle();
+      await handle.flush();
       expect(readFileSync(file, 'utf-8')).toContain('one');
       expect(reported).toEqual([]);
 
@@ -39,7 +34,7 @@ describe('文件日志写失败', () => {
       mkdirSync(file);
       log.info('two');
       log.info('three');
-      await settle();
+      await handle.flush();
       expect(reported).toHaveLength(1);
       expect(reported[0].message).toContain(file);
       expect(reported[0].message).toContain('EISDIR');
@@ -48,14 +43,14 @@ describe('文件日志写失败', () => {
       rmSync(logs, { recursive: true });
       log.info('four');
       log.info('five');
-      await settle();
+      await handle.flush();
       expect(reported).toHaveLength(2);
       expect(reported[1].message).toContain('ENOENT');
 
       // 目录回来了：照常写，不再有新的提示
       mkdirSync(logs);
       log.info('six');
-      await settle();
+      await handle.flush();
       expect(readFileSync(file, 'utf-8')).toContain('six');
       expect(reported).toHaveLength(2);
     } finally {

@@ -90,8 +90,8 @@ export function createHostLogs(
         } catch {}
       };
       const off = hub.onEntry(entry => (live ? deliver(entry) : queued.push(entry)));
-      // 历史只取排着的第一条之前的：从它起都是订阅之后到的，两边不重不漏。读文件时还没有排着的，文件里的就都在订阅之前：
-      // 条目先经中枢到这里排上，文件日志才写它
+      // 中枢按序分发，回调里再记的也排在当前条目之后。历史只取排着的第一条之前的，两边不重不漏。
+      // 实时条目先在这里排队，文件日志才写入。队列还空着时，文件里只有订阅前的记录。
       void recent(history, { match: entry => entry.seq < (queued[0]?.seq ?? Number.POSITIVE_INFINITY) })
         .catch(err => {
           logger.warn('日志订阅没能补发历史，只送此后的:', err);

@@ -19,25 +19,28 @@ export interface FileLoggerHandle {
   dispose(): Promise<void>;
 }
 
-/** 拒绝原因可以是任何值：BigInt、带环的对象 JSON 写不出，inspect 不抛错 */
+/** 拒绝原因可以是任何值，属性访问器或自定义检查函数抛错时仍保留崩溃记录 */
 function formatUnknownError(err: unknown): string {
-  if (err instanceof Error) return err.stack || err.message;
-  return typeof err === 'string' ? err : inspect(err);
+  try {
+    if (err instanceof Error) return String(err.stack || err.message);
+    return typeof err === 'string' ? err : inspect(err);
+  } catch {
+    return '(error value could not be printed)';
+  }
 }
 
 /** 把一条崩溃记录直接追加进日志文件，不经日志中枢；`scope` 是这一条的作用域 */
 export async function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): Promise<void> {
   await mkdir(dirname(logFile), { recursive: true });
-  await appendFile(
-    logFile,
-    formatLogLine({
-      seq: logHub.allocSeq(),
-      timestamp: new Date().toISOString(),
-      level: 'error',
-      scope,
-      message: `${label}: ${formatUnknownError(err)}`,
-    }),
-  );
+  const line = formatLogLine({
+    seq: logHub.allocSeq(),
+    timestamp: new Date().toISOString(),
+    level: 'error',
+    scope,
+    message: `${label}: ${formatUnknownError(err)}`,
+  });
+  // 不经写入队列，不知道文件末尾是不是只写了半行：一律先写一个换行，多出的空行读的时候跳过
+  await appendFile(logFile, `\n${line}`);
 }
 
 /** 第 n 份历史日志的路径，编号插在扩展名前：logs/latest.log → logs/latest.1.log。 */
@@ -83,15 +86,21 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   const logger = new DefaultLogger(scope, 'info', logHub);
   /** 已经点出过的失败（按错误码）：点出它的那条 error 也经日志中枢回到这里再写一次，同样失败时不再记 */
   const reported = new Set<string>();
+  let appendFailed = false;
   const off = logHub.onEntry(entry => {
-    queue = queue.then(() =>
-      appendFile(logFile, formatLogLine(entry)).catch((err: unknown) => {
+    const line = formatLogLine(entry);
+    queue = queue.then(async () => {
+      try {
+        await appendFile(logFile, appendFailed ? `\n${line}` : line);
+        appendFailed = false;
+      } catch (err) {
+        appendFailed = true;
         const kind = (err as NodeJS.ErrnoException).code ?? String(err);
         if (reported.has(kind)) return;
         reported.add(kind);
         logger.error(`日志文件 ${logFile} 写不进去（${kind}）：这期间的日志不在文件里。同样的失败不再提示`);
-      }),
-    );
+      }
+    });
   });
   try {
     await queue;
@@ -106,7 +115,14 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
     logger.warn(`上一轮的日志没能改名保留（${rotateError}），本轮已覆盖写入 ${logFile}`);
   }
 
-  const flush = (): Promise<void> => queue;
+  const flush = async (): Promise<void> => {
+    // 等到队列不再变长：追加失败引出的诊断是等的途中才排进来的
+    let pending: Promise<void>;
+    do {
+      pending = queue;
+      await pending;
+    } while (pending !== queue);
+  };
 
   return {
     path: logFile,

@@ -307,7 +307,12 @@ export async function start(opts: StartOptions): Promise<App> {
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
     if (handlingFatal) process.exit(1);
     handlingFatal = true;
-    console.error(`${label}:`, err);
+    // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写
+    try {
+      console.error(`${label}:`, err);
+    } catch {
+      console.error(`${label}: (error value could not be printed)`);
+    }
     try {
       await fileLogger?.flush();
       if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget, runtimeScope);

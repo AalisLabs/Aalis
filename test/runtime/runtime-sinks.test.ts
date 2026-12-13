@@ -1,12 +1,24 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 import { parseLogLine } from '@aalis/schema-log';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
 import { appendCrashLog, setupFileLogger } from '../../packages/runtime/src/file-logger.js';
+import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger } from '../../packages/schema-log/src/index.js';
 
@@ -23,6 +35,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...fs,
+    appendFile: vi.fn(fs.appendFile),
     writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
       truncate.started?.();
       await truncate.hold;
@@ -170,6 +183,11 @@ describe('runtime console-sink 的染色', () => {
       colored: [true, true],
     },
     {
+      label: '都不是终端、载入模块后才设 FORCE_COLOR=1',
+      setup: { ttys: [false, false], atInstall: { FORCE_COLOR: '1' } },
+      colored: [true, true],
+    },
+    {
       label: '都是终端、装 sink 时 FORCE_COLOR=0',
       setup: { ttys: [true, true], atInstall: { FORCE_COLOR: '0' } },
       colored: [false, false],
@@ -200,6 +218,8 @@ describe('runtime file-logger', () => {
     logFile = join(dir, 'latest.log');
   });
   afterEach(() => {
+    // 排好的失败没被用掉的（实现改坏时）不留给下一条用例
+    vi.mocked(appendFile).mockRestore();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -210,6 +230,7 @@ describe('runtime file-logger', () => {
       new DefaultLogger('flog', 'info', logHub).info('another');
       await handle.flush();
       const content = readFileSync(logFile, 'utf-8');
+      expect(content.startsWith('\n')).toBe(false);
       const entries = content.split('\n').filter(Boolean).map(parseLogLine);
       expect(entries).toEqual(
         expect.arrayContaining([
@@ -217,6 +238,55 @@ describe('runtime file-logger', () => {
           expect.objectContaining({ scope: 'flog', level: 'info', message: 'another' }),
         ]),
       );
+    } finally {
+      await handle.dispose();
+    }
+  });
+
+  it('后面的订阅者改写正文时，文件仍保留收到条目时的原文', async () => {
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
+    const off = logHub.onEntry(entry => {
+      entry.message = '展示用的正文';
+    });
+    try {
+      new DefaultLogger('flog', 'info', logHub).info('原文');
+      await handle.flush();
+      expect(readEntries(logFile).map(entry => entry.message)).toEqual(['原文']);
+    } finally {
+      off();
+      await handle.dispose();
+    }
+  });
+
+  it('同一种追加失败留下半行时，每次都能读回排在后面的完整记录，恢复后不多写空行', async () => {
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
+    const log = new DefaultLogger('flog', 'info', logHub);
+    const logs = createHostLogs(logHub, handle, log);
+    try {
+      for (const message of ['首次恢复', '再次恢复']) {
+        vi.mocked(appendFile).mockImplementationOnce(async () => {
+          appendFileSync(logFile, '残行');
+          throw new Error('写到一半');
+        });
+        log.info('没写完');
+        log.info(message);
+        await handle.flush();
+      }
+      const entries = await logs.recent(10, { match: entry => entry.level === 'info' });
+      expect(entries.map(entry => entry.message)).toEqual(['首次恢复', '再次恢复']);
+      expect(readFileSync(logFile, 'utf-8')).not.toContain('\n\n');
+    } finally {
+      await handle.dispose();
+    }
+  });
+
+  it('一条追加失败、点出它的那条诊断又追加失败：等一次 flush 就能读到后一次失败的诊断', async () => {
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
+    try {
+      for (const message of ['失败 1', '失败 2']) vi.mocked(appendFile).mockRejectedValueOnce(new Error(message));
+      new DefaultLogger('flog', 'info', logHub).info('最后一条');
+      await handle.flush();
+      expect(readEntries(logFile)).toMatchObject([{ level: 'error', message: expect.stringContaining('失败 2') }]);
     } finally {
       await handle.dispose();
     }
@@ -310,11 +380,38 @@ describe('runtime file-logger', () => {
     const err = new Error('crashy');
     const next = logHub.allocSeq() + 1;
     await appendCrashLog('test-crash', err, file, 'aalis:runtime');
-    const entry = parseLogLine(readFileSync(file, 'utf-8').trimEnd());
+    const [entry] = readEntries(file);
     // 序号接着本进程日志中枢的往下排：同一份日志文件里不与别的记录重号
-    expect(entry?.seq).toBe(next);
-    expect(entry?.level).toBe('error');
-    expect(entry?.message).toBe(`test-crash: ${err.stack}`);
+    expect(entry).toMatchObject({
+      seq: next,
+      scope: 'aalis:runtime',
+      level: 'error',
+      message: `test-crash: ${err.stack}`,
+    });
+    expect(Date.parse(entry.timestamp)).not.toBeNaN();
+  });
+
+  it('文件末尾留下半行时，仍能读回 appendCrashLog 追加的崩溃记录', async () => {
+    writeFileSync(logFile, '残行');
+    await appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
+    const log = new DefaultLogger('flog', 'info', logHub);
+    const logs = createHostLogs(logHub, { path: logFile, flush: async () => {} }, log);
+    expect(await logs.recent(1)).toMatchObject([{ level: 'error', message: '崩溃: 原因' }]);
+  });
+
+  const fail = (): never => {
+    throw new Error('无法读取');
+  };
+  it.each([
+    ['读取堆栈', Object.defineProperty(new Error(), 'stack', { get: fail })],
+    ['读取消息', Object.defineProperty(Object.assign(new Error(), { stack: undefined }), 'message', { get: fail })],
+    ['将堆栈转成文本', Object.assign(new Error(), { stack: { toString: fail } })],
+    ['自定义检查', { [inspect.custom]: fail }],
+  ])('appendCrashLog 在%s时抛错仍写下标签和占位文本', async (_label, reason) => {
+    await appendCrashLog('未处理的拒绝', reason, logFile, 'aalis:runtime');
+    expect(readEntries(logFile)).toMatchObject([
+      { level: 'error', message: '未处理的拒绝: (error value could not be printed)' },
+    ]);
   });
 
   it('appendCrashLog 处理非 Error 值', async () => {

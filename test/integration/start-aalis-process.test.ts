@@ -363,6 +363,14 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   });
 
+  it('未处理的拒绝原因打印不出（自定义检查函数抛错）：崩溃记录照样写进日志文件，exit 1', async () => {
+    const dir = project();
+    const r = await run(dir, [], { AALIS_E2E_REJECT: '1', AALIS_E2E_SIGNAL: '' });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Unhandled promise rejection: (error value could not be printed)');
+    expect(readLog(dir)).toContain('Unhandled promise rejection: (error value could not be printed)');
+  });
+
   // ENOSPC：输出重定向到写满的磁盘
   it('stdout 报别的写错误只丢掉这次输出，照常运行，收到 SIGTERM 时走完停机', async () => {
     const dir = project();

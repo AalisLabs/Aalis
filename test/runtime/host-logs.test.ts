@@ -102,6 +102,19 @@ describe('host-logs：补发途中到的实时记录', () => {
     expect(seen).toEqual([0, 1, 2]);
   });
 
+  it('不带历史的订阅者在回调里同步记日志，带历史的订阅者按序收到各条，不重不漏', async () => {
+    const { log, logs } = direct();
+    log.info('历史');
+    logs.subscribe(entry => {
+      if (entry.seq === 1) log.info('回调里记的');
+    });
+    const seen: number[] = [];
+    logs.subscribe(entry => void seen.push(entry.seq), { history: 1 });
+    log.info('实时');
+    await vi.waitFor(() => expect(seen).toContain(2));
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
   it('订阅者在回调里同步记的排在后面照样送到，不挤掉还没送的历史与排着的记录；送完才直通', async () => {
     const { log, logs } = direct();
     log.info('历史一');
