@@ -1,7 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { type BigIntStats, createReadStream, type FSWatcher, watch as fsWatch, type Stats, statSync } from 'node:fs';
+import {
+  type BigIntStats,
+  constants,
+  createReadStream,
+  type FSWatcher,
+  watch as fsWatch,
+  type Stats,
+  statSync,
+} from 'node:fs';
 import {
   chmod,
+  type FileHandle,
   lstat,
   mkdir,
   open,
@@ -642,12 +651,32 @@ async function lstatOf(path: string): Promise<Stats | undefined> {
 }
 
 /**
- * 本机文件视图只读普通文件：目录报不能读取目录；命名管道打开时要等写入方、设备读不到头，打开就挂住，打开之前拒掉
+ * 判过的本机路径照这个写法交给系统调用。macOS 内核认 `/.nofollow/<路径>`：解析时路径上任何一级是符号链接就报 ELOOP（作用在最后
+ * 一项本身的调用，如 lstat、rename、unlink、rmdir，对最后一项是链接本身照常），判过之后哪一级被沙箱里的命令换成链接也跟不过去。
+ * 别的系统上没有沙箱，命令逐条批了在本机跑，没有能在判过之后换链接的命令，原样交
  */
-async function regularFile(real: string): Promise<void> {
-  const s = await stat(real);
+const noFollow = (path: string) => (process.platform === 'darwin' ? `/.nofollow${path}` : path);
+
+/** 本机文件视图只读普通文件：目录报不能读取目录，命名管道、设备等报不是普通文件 */
+function regularFile(s: Stats): void {
   if (s.isDirectory()) throw new TextError(t('readDirectory'));
   if (!s.isFile()) throw new TextError(t('notRegularFile'));
+}
+
+/**
+ * 按判过的真实路径打开要读的文件。命名管道打开时要等写入方、设备读不到头，打开之前按类型拒掉；以不阻塞的方式打开、再按打开的
+ * 描述符核一次类型：判过之后换进来的命名管道打开不挂住，照样拒
+ */
+async function openRegular(real: string): Promise<FileHandle> {
+  regularFile(await stat(noFollow(real)));
+  const file = await open(noFollow(real), constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    regularFile(await file.stat());
+    return file;
+  } catch (err) {
+    await file.close();
+    throw err;
+  }
 }
 
 function localEntry(name: string, path: string, s: Stats): LocalEntry {
@@ -664,8 +693,8 @@ function localEntry(name: string, path: string, s: Stats): LocalEntry {
 
 /**
  * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是判过的那个路径：
- * 判过之后路径里哪一级换成了链接，读的跟随它重取、再判，写的落点按上级的真实路径取，最后一段是链接时写入拒、移动与删除动的是
- * 链接本身
+ * 判过之后的系统调用都经 {@link noFollow}，这期间路径上哪一级被换成链接就报错、什么都不动。写的落点按上级的真实路径取，最后一段
+ * 是链接时写入拒、移动与删除动的是链接本身
  */
 class LocalView implements LocalFiles {
   constructor(
@@ -677,14 +706,14 @@ class LocalView implements LocalFiles {
 
   async list(path: string): Promise<LocalEntry[]> {
     const dir = await this.readable(path);
-    if (!(await stat(dir)).isDirectory()) throw new TextError(t('notDirectory'));
+    if (!(await stat(noFollow(dir))).isDirectory()) throw new TextError(t('notDirectory'));
     const entries: LocalEntry[] = [];
-    for (const name of await readdir(dir)) {
+    for (const name of await readdir(noFollow(dir))) {
       const child = join(dir, name);
       // 断掉的链接、读不了的跳过；跟随链接后读不得的（读写都要批的、指到范围外的）不列
       const real = await realpath(child).catch(() => undefined);
       if (real === undefined || !(await this.credential.allows('read', real))) continue;
-      const s = await stat(real).catch(() => undefined);
+      const s = await stat(noFollow(real)).catch(() => undefined);
       if (s) entries.push(localEntry(name, child, s));
     }
     return entries.sort((a, b) =>
@@ -694,20 +723,21 @@ class LocalView implements LocalFiles {
 
   async stat(path: string): Promise<LocalStat> {
     const real = await this.readable(path);
-    const s = await stat(real);
+    const s = await stat(noFollow(real));
     return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString(), mode: s.mode & 0o777 };
   }
 
   async readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer> {
-    const real = await this.readable(path);
-    await regularFile(real);
-    return encoding ? readFile(real, encoding) : readFile(real);
+    const file = await openRegular(await this.readable(path));
+    try {
+      return encoding ? await file.readFile(encoding) : await file.readFile();
+    } finally {
+      await file.close();
+    }
   }
 
   async createReadStream(path: string) {
-    const real = await this.readable(path);
-    await regularFile(real);
-    return createReadStream(real);
+    return (await openRegular(await this.readable(path))).createReadStream();
   }
 
   async writeFile(
@@ -726,7 +756,7 @@ class LocalView implements LocalFiles {
     await this.makeDir(dirname(target));
     await this.snapshot(target, 'write');
     // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；新建时用调用方给的（检查点恢复删掉的文件）
-    await atomicWrite(target, data, existing ? existing.mode & 0o777 : options?.mode);
+    await atomicWrite(noFollow(target), data, existing ? existing.mode & 0o777 : options?.mode);
     this.logger.info(`storage.local.write ${target} size=${Buffer.byteLength(data)}`);
     return target;
   }
@@ -742,7 +772,7 @@ class LocalView implements LocalFiles {
     if (await lstatOf(target)) throw new TextError(t('targetExists'));
     await this.makeDir(dirname(target));
     await this.snapshot(source, 'rename', target);
-    await rename(source, target);
+    await rename(noFollow(source), noFollow(target));
     this.logger.info(`storage.local.move ${source} -> ${target}`);
     return { from: source, to: target };
   }
@@ -762,7 +792,7 @@ class LocalView implements LocalFiles {
     await this.permit(target, true);
     await this.guard.check(target, 'write', true);
     await this.snapshot(target, 'delete');
-    await rm(target, { recursive: true, force: false });
+    await rm(noFollow(target), { recursive: true, force: false });
     this.logger.info(`storage.local.delete ${target}`);
     return target;
   }
@@ -773,9 +803,10 @@ class LocalView implements LocalFiles {
     await this.permit(target, true);
     await this.guard.check(target, 'write', true);
     if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
-    if ((await readdir(target)).length > 0) throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
+    if ((await readdir(noFollow(target))).length > 0)
+      throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
     await this.snapshot(target, 'delete');
-    await rmdir(target);
+    await rmdir(noFollow(target));
     this.logger.info(`storage.local.rmdir ${target}`);
   }
 
@@ -798,7 +829,7 @@ class LocalView implements LocalFiles {
     const missing: string[] = [];
     for (let at = dir; !(await lstatOf(at)); at = dirname(at)) missing.unshift(at);
     for (const path of missing) await this.snapshot(path, 'mkdir');
-    await mkdir(dir, { recursive: true });
+    await mkdir(noFollow(dir), { recursive: true });
   }
 
   /**

@@ -214,6 +214,52 @@ export function withRealRoots(lists: ProtectedLists, realOf: (path: string) => s
   return { ...lists, guardReadWrite: expand(lists.guardReadWrite), guardWrite: expand(lists.guardWrite) };
 }
 
+/**
+ * rest 开头整段的几级（不含最后一级）各是只中那一级的余下一截，从上往下：每级是固定的名字或任一个名字 `[^/]+`，遇到别的写法就停。
+ * `^/packages/[^/]+/(dist|node_modules)(/|$)` 是 `^/packages$` 与 `^/packages/[^/]+$`
+ */
+function leadingRests(rest: string): string[] {
+  const segment = /\/([^/.*+?^${}()|[\]\\]+|\[\^\/\]\+)(?=\/)/y;
+  segment.lastIndex = 1;
+  const segments: string[] = [];
+  for (let found = segment.exec(rest); found; found = segment.exec(rest)) segments.push(found[1]);
+  return segments.map((_, i) => `^/${segments.slice(0, i + 1).join('/')}$`);
+}
+
+/**
+ * 整个换掉 path 就换掉了 rule 管的那一截：rule 写成具体位置（按名字匹配的、整条正则的不算），path 是具体路径或目录加余下一截的
+ * 那个目录本身或它的上级，或是余下一截开头整段的几级之一（{@link leadingRests}）
+ */
+function holds(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
+  if (rule.byName || 'pattern' in rule) return false;
+  if (hit({ path }, 'path' in rule ? rule.path : rule.under, platform)) return true;
+  return 'under' in rule && leadingRests(rule.rest).some(rest => hit({ under: rule.under, rest }, path, platform));
+}
+
+/** path 的各级上级，由近到远；不含它自己与根目录（根目录改不了名、删不掉） */
+function ancestorsOf(path: string): string[] {
+  const out: string[] = [];
+  for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) out.push(path.slice(0, at));
+  return out;
+}
+
+/**
+ * 写成具体位置的规则 rules 在 {@link holds} 里的那些位置各给一条只中那一处的规则：沙箱里拒写它们，就改不了名、删不掉、建不出，
+ * 里面照写。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里的，根外本来写不了；
+ * 余下一截开头整段的几级照给
+ */
+function holdersIn(rules: readonly PathRule[], write: readonly string[], platform: NodeJS.Platform): PathRule[] {
+  const holders = new Map<string, PathRule>();
+  const add = (under: string, rest: string) => holders.set(`${under}\n${rest}`, { under, rest });
+  for (const rule of rules) {
+    if ('pattern' in rule) continue;
+    const dirs = 'path' in rule ? ancestorsOf(rule.path) : [rule.under, ...ancestorsOf(rule.under)];
+    for (const dir of dirs) if (write.some(root => hit({ path: root }, dir, platform))) add(dir, '^$');
+    if ('under' in rule) for (const rest of leadingRests(rule.rest)) add(rule.under, rest);
+  }
+  return [...holders.values()];
+}
+
 // ════════════════════════════════════════════════════════════
 // 触及
 // ════════════════════════════════════════════════════════════
@@ -377,8 +423,8 @@ const BY_ID_ROOTS = ['/.vol', '/.resolve'];
  * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
  * - 两张清单不论在不在围栏内都要问：读写都要批的（本会话临时区除外）读与写都问，排在只有写要批的与可写的根之前；只有写要批的
  *   写要问；读环境变量与读「读写都要批」里的同样问（里面有密钥）；
- * - 整个换掉一个路径（whole）时，它是某张清单里一条写成具体位置的规则（{ path }）的根本身或上级的，按那张清单问：换掉上级就
- *   换掉了里面受保护的那一条，不用写它本身。
+ * - 整个换掉一个路径（whole）时，它装着某张清单里一条写成具体位置的规则管的那一截的（{@link holds}：具体路径或目录加余下一截的
+ *   那个目录本身与上级，余下一截开头整段的几级），按那张清单问：换掉它就换掉了里面受保护的那一截，不用写它本身。
  */
 export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   if (reach.exec === 'none') return { verdict: 'deny', rule: 'no-local-effect' };
@@ -391,9 +437,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const listed = (rules: readonly PathRule[], path: string) =>
     rules.some(rule => matchesRule(rule, path, lists.platform));
   const guarded = (path: string) => !within(reach.sessionTmp, path) && listed(lists.guardReadWrite, path);
-  /** 整个换掉 path 就换掉了 rules 里一条写成具体位置的规则：path 是它的根本身或上级 */
-  const replaces = (rules: readonly PathRule[], path: string) =>
-    rules.some(rule => 'path' in rule && within(path, rule.path));
+  const replaces = (rules: readonly PathRule[], path: string) => rules.some(rule => holds(rule, path, lists.platform));
   if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
     return { verdict: 'deny', rule: 'by-id-path' };
   switch (request.effect) {
@@ -446,7 +490,10 @@ export interface SandboxPolicy {
   readonly writeDeny: readonly PathRule[];
   /** 拒写之后放回：锚定在可写范围各根下的项目内 node_modules */
   readonly writeExceptions: readonly PathRule[];
-  /** 两张清单里写成具体位置的拒写（同样不算本会话临时区），排在上面各段之后 */
+  /**
+   * 两张清单里写成具体位置的拒写（同样不算本会话临时区），连同整个换掉就换掉了它们管的那一截的位置（只中那一处的规则，具体的几级
+   * 只列在可写的根里的），排在上面各段之后
+   */
   readonly locatedDeny: readonly PathRule[];
   /** 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径 */
   readonly writeAllow: readonly PathRule[];
@@ -498,14 +545,16 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
     })),
     ...reach.lists.guardWrite,
   ];
+  const write = [...reach.writable, ...paths('write', true)];
+  const located = writeGuards.filter(rule => !rule.byName);
   return {
     ...(reach.traits.read === 'fence' && { readWithin: [...(reach.readRoots ?? []), ...paths('read', true)] }),
     readDeny: reach.lists.guardReadWrite,
     readAllow: [{ path: reach.sessionTmp }, ...exact('read')],
-    write: [...reach.writable, ...paths('write', true)],
+    write,
     writeDeny: writeGuards.filter(rule => rule.byName),
     writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
-    locatedDeny: writeGuards.filter(rule => !rule.byName),
+    locatedDeny: [...located, ...holdersIn(located, write, reach.lists.platform)],
     writeAllow: exact('write'),
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
@@ -572,10 +621,10 @@ export interface ReachCredential {
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
   sandboxPolicy(): SandboxPolicy;
   /**
-   * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉本实例的变量
-   * （api-host-paths 的 envPrefix 开头的）、SSH_AUTH_SOCK 与代理变量一族（api-process 的 withoutProxyVariables），再注入沙箱要的
-   * 几项，这条命令的沙箱策略联网时另写上指向公网代理的代理变量。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻
-   * 命令在哪跑对不对得上（批准过的宿主执行要用完整的）：等的期间会话的设置可能变了，执行之前按此刻的 exec 与 require 再判
+   * 子进程环境：取自 owner 的 login shell（工作区在场所的主目录下、聊天窗口在用户主目录下各取一次），宿主执行用完整的；沙箱内
+   * 是同一份，只去掉本实例的变量（api-host-paths 的 envPrefix 开头的）、SSH_AUTH_SOCK 与代理变量一族（api-process 的
+   * withoutProxyVariables），再注入沙箱要的几项，这条命令的沙箱策略联网时另写上指向公网代理的代理变量。此刻没有本地效果的抛错，
+   * 取的期间关掉的同样抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用完整的）
    */
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }

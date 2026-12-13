@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { judgeReach, type ProtectedLists, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import { judgeReach, type ProtectedLists, type Reach, type ReachRequest } from '../../packages/api-reach/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { type GuardList, guardField, guardRules } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
@@ -344,6 +344,34 @@ describe('写成具体位置的条目：上面各级目录整个换掉也要批'
     expect(code(whole('/opt/plugins'))).toBe('ask:guard-write'); // 装着安装集外加载的插件
     expect(code(write('/u/.config'))).toBe('ask:write-path'); // 只写装着它的目录本身不算
     expect(code(write('/u/.config/zz-app.json'))).toBe('ask:write-path');
+  });
+
+  it('目录加余下一截的条目同样：源码形态下各包的目录与 packages 本身、不叫 .git 的 git 目录的上级，整个换掉要批；包里别的照常', () => {
+    const code = (reach: Reach, request: ReachRequest) => codeOf(judgeReach(reach, request));
+    const running = reachOf({ place: { home: PATHS.app } });
+    for (const path of [`${PATHS.app}/packages/core`, `${PATHS.app}/packages`])
+      expect(code(running, whole(path)), path).toBe('ask:guard-write');
+    expect(code(running, whole(`${PATHS.app}/packages/core/src`))).toBe('allow');
+    expect(code(running, write(`${PATHS.app}/packages/core`))).toBe('allow'); // 只写目录本身不算
+    const repo = reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] });
+    for (const path of ['/u/code/proj/meta', '/u/code/proj/meta/gitdir'])
+      expect(code(repo, whole(path)), path).toBe('ask:guard-write');
+    expect(code(repo, whole('/u/code/proj/src'))).toBe('allow');
+  });
+
+  it('按名字匹配的（byName）、余下一截里不是整段的名字不算：整个换掉照写判', () => {
+    const lists = {
+      platform: 'linux' as const,
+      guardReadWrite: [],
+      guardWrite: [
+        { under: '/u/code/proj/d', rest: '^/(.*/)?x$', byName: true as const },
+        { under: '/u/code/proj', rest: '^/zz(a|b)/c$' },
+      ],
+    };
+    const reach = reachOf({ place: { home: '/u/code/proj' }, lists });
+    expect(codeOf(judgeReach(reach, whole('/u/code/proj/d')))).toBe('allow');
+    expect(codeOf(judgeReach(reach, whole('/u/code/proj/zz')))).toBe('allow');
+    expect(codeOf(judgeReach(reach, write('/u/code/proj/d/x')))).toBe('ask:guard-write');
   });
 });
 

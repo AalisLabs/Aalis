@@ -277,14 +277,15 @@ describe('写：按档位', () => {
     );
   });
 
-  it('整个换掉一个路径（改名、删除、移走）：是某条写成具体位置的规则的根本身或它的上级的，按那张清单问；别的照写判', () => {
+  it('整个换掉一个路径（改名、删除、移走）：装着某条写成具体位置的规则管的那一截的，按那张清单问；别的照写判', () => {
     const whole = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
     expectRows(
       [
         ['数据目录的上级（用户主目录）', whole('/u'), NONE, R, R, R, A],
-        ['安装集的上级', whole('/opt'), NONE, G, G, G, A],
+        ['安装集的上级：装着同一部署下其他实例的数据目录（目录加余下一截的条目）', whole('/opt'), NONE, R, R, R, A],
         ['安装集外的插件目录本身', whole('/opt/plugins/zz-ext'), NONE, G, G, G, A],
-        ['登记的目录的上级（不装着写成具体位置的条目）', whole('/u/code'), NONE, W, W, W, A],
+        ['装着触及的 git 目录（目录加余下一截的条目）', whole('/u/code'), NONE, G, G, G, A],
+        ['不装着写成具体位置的条目', whole('/u/elsewhere'), NONE, W, W, W, A],
         ['登记的目录里的文件', whole('/u/code/proj/src/a.ts'), NONE, W, A, A, A],
         ['数据目录里放行的默认工作区本身', whole(PATHS.workspace), NONE, W, W, W, A],
       ],

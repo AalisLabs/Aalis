@@ -16,8 +16,10 @@ import { withoutProxyVariables } from '../../packages/api-process/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { sandboxEnv } from '../../packages/plugin-reach/src/process-env.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import {
+  dir,
   OWNER_QQ,
   OWNER_TURN,
   ownerTurn,
@@ -160,6 +162,15 @@ describe('取 login shell 的环境', () => {
     mkdirSync(proj, { recursive: true });
     await (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).processEnv('host');
     expect(shellCalls()).toEqual([dirs.user, proj]);
+  });
+
+  it('聊天窗口的会话在用户主目录下取：窗口的文件夹沙箱里可写，交互式 shell 的提示符与钩子会读当前目录里的文件', async () => {
+    process.env.SHELL = fakeShell();
+    const group = 'onebot:10000:group:20001';
+    const started = await startReach(dirs, { rooms: { [group]: undefined } });
+    apps.push(started.app);
+    await (await started.host.reach.use.forCall(ownerTurn(group))).processEnv('host');
+    expect(shellCalls()).toEqual([dirs.user]);
   });
 
   it('login shell 失败时用守护进程的环境，1 分钟后再取一次；取到的一直用', async () => {
@@ -534,7 +545,8 @@ describe('沙箱环境的 npm 配置副本', () => {
     expect(readFileSync(npmrc, 'utf8')).toContain('registry=https://registry.npmmirror.com/');
   });
 
-  it('本会话临时区本身被换成符号链接时拒绝，不往链接指向的目录里写', async () => {
+  // 只在 macOS 上：别的系统上没有沙箱，没有往本会话临时区里换链接的命令
+  it.skipIf(process.platform !== 'darwin')('本会话临时区本身被换成符号链接时拒绝，不往链接指向的目录里写', async () => {
     process.env.SHELL = fakeShell();
     const { svc, webui } = await start();
     const cred = await svc.forCall(ownerTurn(webui));
@@ -543,7 +555,68 @@ describe('沙箱环境的 npm 配置副本', () => {
     mkdirSync(elsewhere);
     rmSync(tmp, { recursive: true });
     symlinkSync(elsewhere, tmp);
-    await expect(cred.processEnv('sandbox')).rejects.toThrow('本会话临时区');
+    await expect(cred.processEnv('sandbox')).rejects.toThrow();
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    '建副本的那一刻临时区被换成符号链接（之前看它还是目录）：不往链接指向的目录里写',
+    async () => {
+      const tmp = dir(join(dirs.base, 'tmp-x'));
+      const elsewhere = dir(join(dirs.base, 'elsewhere'));
+      const uuid = crypto.randomUUID.bind(crypto);
+      // 副本的随机名在建副本之前取：在这一步换掉临时区
+      const spy = vi.spyOn(crypto, 'randomUUID').mockImplementationOnce(() => {
+        rmSync(tmp, { recursive: true });
+        symlinkSync(elsewhere, tmp);
+        return uuid();
+      });
+      try {
+        await expect(
+          sandboxEnv({ PATH: '/usr/bin:/bin' }, tmp, dirs.user, 'AALIS_', false, undefined),
+        ).rejects.toThrow();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(readdirSync(elsewhere)).toEqual([]);
+    },
+  );
+
+  it('npm 认得出的认证键各种写法都去掉：带引号的、引号里转义的、带转义的、键名后接注释的、[] 结尾的、只用回车分行的；npm 不当作认证键的照留', async () => {
+    writeFileSync(
+      join(dirs.user, '.npmrc'),
+      [
+        'registry=https://registry.npmmirror.com/',
+        '"//registry.npmjs.org/:_authToken" = zz-q1',
+        `'//r2.zz.invalid/:_password'="zz-q2"`,
+        '"//r3.zz.invalid/:\\u005fauthToken"=zz-q3',
+        '//r4.zz.invalid/:_authToken;note=zz-q4',
+        '//r5.zz.invalid/:_auth[]=zz-q5',
+        'strict-ssl=false\r_authToken=zz-q6',
+        '  //r7.zz.invalid/:certfile = /zz/zz-q7.pem',
+        '//r8.zz.invalid/a\\#b/:_authToken=zz-q8',
+        '//r9.zz.invalid/:_authToken ;note=zz-q9',
+        '@zz:registry=https://npm.zz.invalid/',
+        'init-author-name=zz password _authToken',
+        '_auth\\Token=zz-not-a-key',
+        '@zz:keyword=zz',
+      ].join('\n'),
+    );
+    const env = await sandboxEnv(
+      { PATH: '/usr/bin:/bin' },
+      dir(join(dirs.base, 'tmp-q')),
+      dirs.user,
+      'AALIS_',
+      false,
+      undefined,
+    );
+    expect(readFileSync(env.npm_config_userconfig, 'utf8').split('\n')).toEqual([
+      'registry=https://registry.npmmirror.com/',
+      'strict-ssl=false',
+      '@zz:registry=https://npm.zz.invalid/',
+      'init-author-name=zz password _authToken',
+      '_auth\\Token=zz-not-a-key',
+      '@zz:keyword=zz',
+    ]);
   });
 });

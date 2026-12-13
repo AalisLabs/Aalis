@@ -253,7 +253,9 @@ describe('一次调用的全部目标一起交判定', () => {
     await tier('off');
     expect(String((await call('cwd', {})).error)).toContain('没有本地效果');
     const marker = join(sub, 'ran.txt');
-    expect(String((await call('exec', { command: `touch ${marker}` })).error)).toContain('没有本地效果');
+    expect(String((await call('exec', { command: `touch ${marker}` })).error)).toContain(
+      '这个会话关掉了本机的读写与执行，没有本地效果',
+    );
     expect(existsSync(marker)).toBe(false);
     expect(String((await call('file_list', {})).error)).toContain('没有本地效果');
   });

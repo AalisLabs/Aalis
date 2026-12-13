@@ -469,6 +469,12 @@
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-session-manager、@aalis/plugin-session-manager、@aalis/plugin-scheduler、@aalis/plugin-subagent、@aalis/plugin-image-sender、@aalis/plugin-tool-system、@aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：取别的会话的范围按场所判，去掉了主人这一层：判定不带主人，一对一窗口与 owner 的面不再按「这一轮的人是不是它的主人」算在范围内。同一会话、同一棵会话树、同一个场所（同一个聊天窗口，或网页、终端里同一个工作区；子任务按根会话算）读与操作都在范围内；别的场所读时多方的会话按当前会话的「能读到的会话」判，一对一窗口与 owner 的面在范围外，操作一律在范围外。原先一对一窗口按对端、owner 的面按 owner 当主人，这一轮的人就是主人时在范围内（如定时任务的目标是一对一窗口、这一轮恰好是窗口另一端那个人）。
 - @aalis/plugin-webui-server：`access.txt` 的「Token 模式」一行写实际生效的模式：配置为 `fixed` 而没填 `fixedToken`、实际按 `persist` 运行时写 `persist`，原先照配置写 `fixed`，与 `GET /api/auth/token` 报的模式对不上。
+- @aalis/plugin-storage-local、@aalis/plugin-reach：macOS 上本机文件视图的读写、列目录、移动、删除与建目录，以及读项目指令文件，判过之后的系统调用不跟随路径上任何一级的符号链接：判过之后有一级被换成链接时报错，不读写链接指到的地方。原先照路径再解析一次，判与用之间换成的链接会被跟过去。
+- @aalis/plugin-reach：沙箱里 npm 用户配置的副本，认证键照 npm 读配置的规则认，带引号、带转义、带行内注释写的同样去掉，原先这几种写法照留。副本的独占创建与改名都不跟随路径上的符号链接，本会话临时区或它的上级被换成链接时报错、不往别处写；原先只在写之前看一次临时区本身是不是目录。
+- @aalis/api-reach、@aalis/plugin-sandbox-os：整个换掉一个路径的判定与沙箱规则同样算锚在目录上的正则（`{ under, rest }`）：装着它的那个目录与上级、正则开头整段的几级（如源码形态的 `packages`、`packages/<包>`，同一部署下其他实例数据目录所在的部署目录与上级，不叫 `.git` 的 git 目录的上级）整个换掉要问，沙箱里这几级不能改名、删除、新建，里面照写。原先只算以具体路径为根的规则。`SandboxPolicy.locatedDeny` 连同这几级一起给出，沙箱翻译器只照策略翻。
+- @aalis/plugin-sandbox-os：沙箱里找不到主机名解析的系统服务 `com.apple.dnssd.service`，联网开关都一样：主机名交给代理解析，命令自己不解析。
+- @aalis/plugin-reach：聊天窗口里的命令取 owner 的登录环境时，login shell 在用户主目录下跑，原先在窗口的文件夹里跑；工作区照旧在场所的主目录下。
+- @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。
 - @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数。
 - @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
 - @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。

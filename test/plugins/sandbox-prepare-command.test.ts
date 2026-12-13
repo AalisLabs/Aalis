@@ -22,9 +22,9 @@ import { textLines } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 起命令的共用步骤 prepareCommand：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
-// 在沙箱里的交「在沙箱里执行」、申请的读写（路径经凭据的 at 取）与联网、工具自己的目标，start 经沙箱起；在本机的先取凭据的
-// 宿主环境，再交「在沙箱外执行」与工具自己的目标（申请的读写与联网不交），start 在本机起。全部一起交一次；不准时抛出它回的话，
-// 什么都不起。凭据、沙箱与进程服务都是替身，记下调用的先后
+// 在沙箱里的交「在沙箱里执行」、申请的读写（路径经凭据的 at 取）与联网、工具自己的目标，start 经沙箱起；在本机的交「在沙箱外
+// 执行」与工具自己的目标（申请的读写与联网不交），准了再取凭据的宿主环境，start 在本机起。全部一起交一次；不准时抛出它回的话，
+// 不取环境、什么都不起。凭据、沙箱与进程服务都是替身，记下调用的先后
 // ════════════════════════════════════════════════════════════
 
 const HANDLE = {
@@ -132,7 +132,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
       { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus },
       { host: true } as const,
     ],
-  ])('%s：先取宿主环境，再交在沙箱外执行与工具自己的目标（申请的读写与联网不交），start 在本机起', async (_label, opts, host) => {
+  ])('%s：交在沙箱外执行与工具自己的目标（申请的读写与联网不交），准了再取宿主环境，start 在本机起', async (_label, opts, host) => {
     const f = fakes(opts);
     const start = await prepareCommand(f.services, {
       credential: f.credential,
@@ -141,8 +141,9 @@ describe('prepareCommand：先交判定，准了再起', () => {
       requests: OWN,
     });
     expect(f.judged).toEqual([[{ effect: 'exec', host: true }, ...OWN]]);
+    expect(f.order).toEqual(['require', 'env:host']);
     expect(await start(COMMAND)).toBe(HANDLE);
-    expect(f.order).toEqual(['env:host', 'require', 'host']);
+    expect(f.order).toEqual(['require', 'env:host', 'host']);
     expect(f.procCalls).toEqual([
       { cmd: '/bin/sh', args: ['-c', 'true'], opts: { cwd: '/zz/w', env: { ZZ_HOST_ENV: '1' }, signal } },
     ]);
@@ -182,9 +183,10 @@ describe('prepareCommand：先交判定，准了再起', () => {
   it.each([
     ['在沙箱里', { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus }],
     ['在本机', { exec: 'host' as const }],
-  ])('判定不准（%s）：抛出它回的话，什么都不起', async (_label, opts) => {
+  ])('判定不准（%s）：抛出它回的话，不取环境，什么都不起', async (_label, opts) => {
     const f = fakes({ ...opts, allowed: false });
     await expect(prepareCommand(f.services, { credential: f.credential, approve })).rejects.toThrow('<不准的原因>');
+    expect(f.order).toEqual(['require']);
     expect(f.sandboxCalls).toEqual([]);
     expect(f.procCalls).toEqual([]);
   });

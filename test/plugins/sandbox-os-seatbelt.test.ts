@@ -6,8 +6,9 @@ import { createConnection, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { SandboxPolicy } from '../../packages/api-reach/src/index.js';
+import { type SandboxPolicy, sandboxPolicyOf } from '../../packages/api-reach/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
+import { reachOf } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // macOS 沙箱（Seatbelt）：触及给的沙箱策略经 seatbeltProfile 翻成规则，用真实的 sandbox-exec 跑，与沙箱服务的 spawn 同一份规则；
@@ -169,21 +170,33 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(O, 'g'))).toBe(false);
   });
 
-  it('拒写规则的根在可写的根里：根的各级上级与余下一截开头的固定目录不能改名、删除，里面照常新建', () => {
-    mkdirSync(join(W, 'app', 'node_modules'), { recursive: true });
-    mkdirSync(join(W, 'app', 'packages', 'a', 'dist'), { recursive: true });
-    const p = policy({
-      locatedDeny: [
-        { path: join(W, 'app', 'node_modules') },
-        { under: join(W, 'app'), rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
+  it('整个换掉就换掉了写成具体位置的拒写的目录（策略给出的）：不能改名、删除、新建，里面照常；挪走、改、挪回改不了受保护的', () => {
+    const app = join(W, 'app');
+    mkdirSync(join(app, 'node_modules'), { recursive: true });
+    mkdirSync(join(app, 'packages', 'a', 'dist'), { recursive: true });
+    writeFileSync(join(app, 'packages', 'a', 'dist', 'index.js'), 'ORIGINAL');
+    const lists = {
+      platform: 'darwin' as const,
+      guardReadWrite: [],
+      guardWrite: [
+        { path: join(app, 'node_modules') },
+        { under: app, rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
       ],
-    });
-    expect(run(p, `mv '${join(W, 'app')}' '${join(W, 'app2')}'`).status).not.toBe(0);
-    expect(run(p, `mv '${join(W, 'app', 'packages')}' '${join(W, 'app', 'pk')}'`).status).not.toBe(0);
-    expect(writes(p, join(W, 'app', 'new.txt'))).toBe(true);
-    expect(writes(p, join(W, 'app', 'packages', 'a', 'x.ts'))).toBe(true);
-    expect(writes(p, join(W, 'app', 'node_modules', 'x'))).toBe(false);
-    expect(writes(p, join(W, 'app', 'packages', 'a', 'dist', 'x'))).toBe(false);
+    };
+    const p = sandboxPolicyOf(reachOf({ place: { home: W }, lists }));
+    expect(run(p, `mv '${app}' '${join(W, 'app2')}'`).status).not.toBe(0);
+    expect(run(p, `mv '${join(app, 'packages')}' '${join(app, 'pk')}'`).status).not.toBe(0);
+    const moved = join(W, 'moved');
+    run(
+      p,
+      `mv '${join(app, 'packages', 'a')}' '${moved}' && printf PWNED > '${join(moved, 'dist', 'index.js')}' && mv '${moved}' '${join(app, 'packages', 'a')}'`,
+    );
+    expect(readFileSync(join(app, 'packages', 'a', 'dist', 'index.js'), 'utf8')).toBe('ORIGINAL');
+    expect(run(p, `mkdir '${join(app, 'packages', 'b')}'`).status).not.toBe(0);
+    expect(writes(p, join(app, 'new.txt'))).toBe(true);
+    expect(writes(p, join(app, 'packages', 'a', 'x.ts'))).toBe(true);
+    expect(writes(p, join(app, 'node_modules', 'x'))).toBe(false);
+    expect(writes(p, join(app, 'packages', 'a', 'dist', 'x'))).toBe(false);
   });
 });
 
@@ -374,8 +387,8 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的联网', () => {
 });
 
 describe.skipIf(!darwin)('Seatbelt 沙箱的系统服务', () => {
-  it.skipIf(!python3)('名单外的系统服务按名字查不到（剪贴板、打开应用、偏好设置），名单里的查得到', () => {
-    // bootstrap_look_up 回 0 是查到，1100 是沙箱不许查
+  /** 在沙箱里按名字查几个系统服务：bootstrap_look_up 回 0 是查到，1100 是沙箱不许查 */
+  function lookups(p: SandboxPolicy, names: readonly string[]): string[] {
     const probe = [
       'import ctypes, sys',
       "lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')",
@@ -383,15 +396,28 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的系统服务', () => {
       'for name in sys.argv[1:]: print(lib.bootstrap_look_up(bp, name.encode(), ctypes.byref(ctypes.c_uint(0))))',
     ].join('\n');
     writeFileSync(join(W, 'probe.py'), probe);
+    const r = run(p, `python3 -I probe.py ${names.join(' ')}`);
+    expect(r.stderr).toBe('');
+    return r.stdout.trim().split('\n');
+  }
+
+  it.skipIf(!python3)('名单外的系统服务按名字查不到（剪贴板、打开应用、偏好设置），名单里的查得到', () => {
     const names = [
       'com.apple.trustd',
       'com.apple.pasteboard.1',
       'com.apple.coreservices.launchservicesd',
       'com.apple.cfprefsd.agent',
     ];
-    const r = run(policy(), `python3 -I probe.py ${names.join(' ')}`);
-    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['0', '1100', '1100', '1100']);
+    expect(lookups(policy(), names)).toEqual(['0', '1100', '1100', '1100']);
   });
+
+  it.skipIf(!python3)(
+    '解析主机名的系统服务（mDNSResponder 的 com.apple.dnssd.service）联网开关都查不到：命令自己不解析主机名',
+    () => {
+      for (const network of ['off', { proxyPort: 49152 }] as const)
+        expect(lookups(policy({ network }), ['com.apple.dnssd.service']), JSON.stringify(network)).toEqual(['1100']);
+    },
+  );
 
   it('用户名取得到', () => {
     const p = policy();

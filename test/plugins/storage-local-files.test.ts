@@ -14,9 +14,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import {
   type AccessTier,
@@ -25,7 +27,11 @@ import {
   type ReachInput,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
-import { type StorageService, storage as storageService } from '../../packages/api-storage/src/index.js';
+import {
+  type LocalFiles,
+  type StorageService,
+  storage as storageService,
+} from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import type { ReachPaths } from '../../packages/plugin-reach/src/guards.js';
@@ -57,6 +63,41 @@ let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */
 let mutations: Array<[string, string, string?]>;
+/** 检查点替身收到改动时另做的一步（判过之后、落盘之前），收操作名 */
+let duringSnapshot: ((op: string) => void) | undefined;
+/** 凭据规整要判的路径时另做的一步（取过真实路径之后、判之前），收规整后的路径 */
+let duringJudge: ((path: string) => void) | undefined;
+/**
+ * 系统调用的替身照真实实现做，另记下打开的文件，查属性、列目录之后另做 after（收调用名与交给它的路径）：在视图的两个系统调用
+ * 之间插进一步
+ */
+const fsCalls = vi.hoisted(() => ({
+  after: undefined as ((call: 'stat' | 'readdir', path: string) => void) | undefined,
+  opened: [] as FileHandle[],
+}));
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    stat: (async (...args: Parameters<typeof fs.stat>) => {
+      const result = await fs.stat(...args);
+      fsCalls.after?.('stat', String(args[0]));
+      return result;
+    }) as typeof fs.stat,
+    readdir: (async (...args: Parameters<typeof fs.readdir>) => {
+      const result = await fs.readdir(...args);
+      fsCalls.after?.('readdir', String(args[0]));
+      return result;
+    }) as typeof fs.readdir,
+    open: (async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      fsCalls.opened.push(handle);
+      return handle;
+    }) as typeof fs.open,
+  };
+});
+/** 打开过、还没关的文件 */
+const stillOpen = () => fsCalls.opened.filter(handle => handle.fd !== -1);
 
 beforeEach(async () => {
   raw = mkdtempSync(join(tmpdir(), 'aalis-local-files-'));
@@ -78,9 +119,14 @@ beforeEach(async () => {
     codeDirs: [join(plugins, 'zz-ext')],
   });
   mutations = [];
+  duringSnapshot = undefined;
+  duringJudge = undefined;
+  fsCalls.after = undefined;
+  fsCalls.opened = [];
   app.bind({ provide }).provide.use(checkpoint, {
     async beforeMutate(path: string, op: string, _load: unknown, toPath?: string) {
       mutations.push(toPath === undefined ? [path, op] : [path, op, toPath]);
+      duringSnapshot?.(op);
     },
   } as never);
   await app.plugins.register(storageLocal, {});
@@ -122,10 +168,20 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
       instancePrefix: 'AALIS_',
       owner: true,
       baseEnv: async () => ({}),
-      canonical: path => realOf(path, process.platform),
+      canonical: async path => {
+        const real = await realOf(path, process.platform);
+        duringJudge?.(real);
+        return real;
+      },
       noSandbox: () => undefined,
     },
   );
+}
+
+/** 把路径上的这一级换成指向 target 的符号链接：沙箱里的命令在围栏里做得到的那一步 */
+function swapForLink(path: string, target: string): void {
+  rmSync(path, { recursive: true });
+  symlinkSync(target, path);
 }
 
 describe('本机文件视图', () => {
@@ -138,6 +194,7 @@ describe('本机文件视图', () => {
     expect(await files.writeFile(join(raw, 'u', 'proj', 'a.md'), 'hello')).toBe(join(project, 'a.md'));
     expect(readFileSync(join(project, 'a.md'), 'utf8')).toBe('hello');
     expect(await files.readFile(join(project, 'a.md'), 'utf8')).toBe('hello');
+    expect(stillOpen()).toEqual([]);
     expect(await text(await files.createReadStream(join(project, 'a.md')))).toBe('hello');
     expect(await files.mkdir(join(raw, 'u', 'proj', 'd'))).toBe(join(project, 'd'));
     expect(await files.move(join(raw, 'u', 'proj', 'a.md'), join(raw, 'u', 'proj', 'd', 'b.md'))).toEqual({
@@ -155,17 +212,22 @@ describe('本机文件视图', () => {
   });
 
   // 命名管道打开时要等写入方，等不到就一直挂着
-  it.skipIf(process.platform === 'win32')('只读普通文件：目录、命名管道拒读，不打开', async () => {
+  // unix socket 打开就报错（不是这一句）
+  it.skipIf(process.platform === 'win32')('只读普通文件：目录、命名管道、unix socket 拒读，不打开', async () => {
     const files = storage.local!(credentialOf('isolated'));
     const fifo = join(project, 'pipe');
     execFileSync('mkfifo', [fifo]);
+    const socket = createServer();
+    await new Promise<void>(resolve => socket.listen(join(project, 'sock'), resolve));
     try {
       const notRegular = '不是普通文件（命名管道、设备等），不读';
       await expect(within(files.readFile(fifo), 2000)).rejects.toThrow(notRegular);
       await expect(within(files.createReadStream(fifo), 2000)).rejects.toThrow(notRegular);
+      await expect(files.readFile(join(project, 'sock'))).rejects.toThrow(notRegular);
       await expect(files.readFile(project)).rejects.toThrow('不能读取目录');
       await expect(files.createReadStream(project)).rejects.toThrow('不能读取目录');
     } finally {
+      await new Promise(resolve => socket.close(resolve));
       // 打开了它、等着写入方的读端：开一次写端放开它（没人等时打开报错，不管）
       try {
         closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
@@ -299,6 +361,148 @@ describe('本机文件视图', () => {
     chmodSync(join(project, 'run.sh'), 0o755);
     await files.writeFile(join(project, 'run.sh'), 'y', { mode: 0o600 });
     expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o755);
+  });
+});
+
+// 沙箱里的命令在判定与系统调用之间把围栏里的一级换成指向围栏外的链接。用例在判定那一步（凭据规整路径时）或交检查点那一步换。
+// 只在 macOS 上：别的系统上没有沙箱，没有能在这段时间里换链接的命令
+describe.skipIf(process.platform !== 'darwin')('判过之后路径上哪一级换成了链接：不跟过去', () => {
+  const sub = () => join(project, 'sub');
+  /** 判到 path 时把 from 换成指向 to 的链接，只换一次 */
+  const swapWhenJudging = (path: string, from: string, to: string) => {
+    duringJudge = judged => {
+      if (judged !== path) return;
+      duringJudge = undefined;
+      swapForLink(from, to);
+    };
+  };
+  /** 交检查点 op 时把 sub 换成指向围栏外的链接，只换一次 */
+  const swapWhenSnapshotting = (op: string) => {
+    duringSnapshot = got => {
+      if (got !== op) return;
+      duringSnapshot = undefined;
+      swapForLink(sub(), outside);
+    };
+  };
+  beforeEach(() => {
+    mkdirSync(sub());
+  });
+
+  it.each([
+    ['读文件', (files: LocalFiles, path: string) => files.readFile(path, 'utf8')],
+    ['读成流', async (files: LocalFiles, path: string) => text(await files.createReadStream(path))],
+    ['取属性', (files: LocalFiles, path: string) => files.stat(path)],
+  ])('%s：不读链接指向的', async (_name, read) => {
+    writeFileSync(join(sub(), 'x'), 'IN');
+    writeFileSync(join(outside, 'x'), 'OUTSIDE');
+    swapWhenJudging(join(sub(), 'x'), sub(), outside);
+    await expect(read(storage.local!(credentialOf('isolated')), join(sub(), 'x'))).rejects.toThrow();
+  });
+
+  it.each([
+    ['读文件', (files: LocalFiles, path: string) => files.readFile(path, 'utf8')],
+    ['读成流', async (files: LocalFiles, path: string) => text(await files.createReadStream(path))],
+  ])('%s：查过是普通文件之后换成命名管道：不挂住、不读，打开的关掉', async (_name, read) => {
+    const x = join(project, 'x');
+    writeFileSync(x, 'IN');
+    fsCalls.after = (call, path) => {
+      if (call !== 'stat' || path !== `/.nofollow${x}`) return;
+      fsCalls.after = undefined;
+      rmSync(x);
+      execFileSync('mkfifo', [x]);
+    };
+    try {
+      await expect(within(read(storage.local!(credentialOf('isolated')), x), 2000)).rejects.toThrow(
+        '不是普通文件（命名管道、设备等），不读',
+      );
+      expect(stillOpen()).toEqual([]);
+    } finally {
+      try {
+        closeSync(openSync(x, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
+  });
+
+  it('列目录：判过之后目录本身换成链接，或查过是目录之后换成链接：报错，不跟过去', async () => {
+    writeFileSync(join(outside, 'x'), 'OUTSIDE');
+    const files = storage.local!(credentialOf('workspace'));
+    swapWhenJudging(sub(), sub(), join(outside, 'x'));
+    await expect(files.list(sub())).rejects.toMatchObject({ code: 'ELOOP' });
+    rmSync(sub());
+    mkdirSync(sub());
+    fsCalls.after = (call, path) => {
+      if (call !== 'stat' || path !== `/.nofollow${sub()}`) return;
+      fsCalls.after = undefined;
+      swapForLink(sub(), outside);
+    };
+    await expect(files.list(sub())).rejects.toMatchObject({ code: 'ELOOP' });
+  });
+
+  it('列目录：判过之后换成链接的那一项不列', async () => {
+    writeFileSync(join(project, 'f'), 'IN');
+    writeFileSync(join(outside, 'x'), 'OUTSIDE');
+    swapWhenJudging(join(project, 'f'), join(project, 'f'), join(outside, 'x'));
+    const entries = await storage.local!(credentialOf('isolated')).list(project);
+    expect(entries.map(entry => entry.name)).toEqual(['sub']);
+  });
+
+  it('写入：不落到链接指向的目录里', async () => {
+    swapWhenSnapshotting('write');
+    await expect(storage.local!(credentialOf('isolated')).writeFile(join(sub(), 'w.txt'), 'PWNED')).rejects.toThrow();
+    expect(existsSync(join(outside, 'w.txt'))).toBe(false);
+  });
+
+  it('移动的目标一端：不挪到链接指向的目录里', async () => {
+    writeFileSync(join(project, 'a.txt'), 'a');
+    swapWhenSnapshotting('rename');
+    await expect(
+      storage.local!(credentialOf('isolated')).move(join(project, 'a.txt'), join(sub(), 'a.txt')),
+    ).rejects.toThrow();
+    expect(existsSync(join(outside, 'a.txt'))).toBe(false);
+  });
+
+  it('移动的源一端：不把链接指向的目录里的同名文件挪进来', async () => {
+    writeFileSync(join(sub(), 's.txt'), 'IN');
+    writeFileSync(join(outside, 's.txt'), 'OUTSIDE');
+    swapWhenSnapshotting('rename');
+    await expect(
+      storage.local!(credentialOf('isolated')).move(join(sub(), 's.txt'), join(project, 't.txt')),
+    ).rejects.toThrow();
+    expect(readFileSync(join(outside, 's.txt'), 'utf8')).toBe('OUTSIDE');
+    expect(existsSync(join(project, 't.txt'))).toBe(false);
+  });
+
+  it('删除：不删链接指向的目录里的同名目录', async () => {
+    mkdirSync(join(sub(), 'v'));
+    mkdirSync(join(outside, 'v'));
+    writeFileSync(join(outside, 'v', 'keep'), 'K');
+    swapWhenSnapshotting('delete');
+    await expect(storage.local!(credentialOf('isolated')).delete(join(sub(), 'v'))).rejects.toThrow();
+    expect(readFileSync(join(outside, 'v', 'keep'), 'utf8')).toBe('K');
+  });
+
+  it('只删空目录：不删链接指向的目录里的同名空目录', async () => {
+    mkdirSync(join(sub(), 'e'));
+    mkdirSync(join(outside, 'e'));
+    swapWhenSnapshotting('delete');
+    await expect(storage.local!(credentialOf('isolated')).rmdir(join(sub(), 'e'))).rejects.toThrow();
+    expect(existsSync(join(outside, 'e'))).toBe(true);
+  });
+
+  it('只删空目录：判过之后换成链接的，不看链接指向的目录空不空', async () => {
+    mkdirSync(join(sub(), 'e'));
+    mkdirSync(join(outside, 'e'));
+    writeFileSync(join(outside, 'e', 'keep'), 'K');
+    swapWhenJudging(join(sub(), 'e'), sub(), outside);
+    await expect(storage.local!(credentialOf('isolated')).rmdir(join(sub(), 'e'))).rejects.toMatchObject({
+      code: 'ELOOP',
+    });
+  });
+
+  it('建目录：不建到链接指向的目录里', async () => {
+    swapWhenSnapshotting('mkdir');
+    await expect(storage.local!(credentialOf('isolated')).mkdir(join(sub(), 'n', 'm'))).rejects.toThrow();
+    expect(existsSync(join(outside, 'n'))).toBe(false);
   });
 });
 

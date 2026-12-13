@@ -1,21 +1,22 @@
 // ============================================================
 // 子进程环境：owner 的 login shell 环境，沙箱内另去掉两样并注入沙箱要的几项
 //
-// 环境在场所的主目录下用 owner 的 login shell 取一次（项目的 .nvmrc、venv 这类按目录选的工具链与 owner 自己的终端一致），
-// 缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让这个主目录一直用守护进程的环境）。
+// 环境用 owner 的 login shell 在一个目录下取一次，缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让
+// 这个目录一直用守护进程的环境）。在哪个目录下取由调用方定：工作区在场所的主目录下取（项目的 .nvmrc、venv 这类按目录选的工具链
+// 与 owner 自己的终端一致），聊天窗口在用户主目录下取（见插件入口的 forCall）。
 // owner 自己的一轮拿到登录环境，不按名字或值猜凭据：密钥不靠出口过滤，靠只给 owner。别人的一轮与读限在围栏内的档位只留找命令
 // 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量、ssh-agent 的 socket 与代理变量一族，临时目录指向本会话临时区，git 的
 // 命令行配置接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本，联网时代理变量指向公网代理。
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 读用户主目录的 .npmrc、在本会话临时区写去掉认证键的副本（不跟随链接）、按 PATH 找本机 Node 的头文件，这些路径不在存储根里
-import { access, lstat, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { access, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { type ProcessService, withoutProxyVariables } from '@aalis/api-process';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { isMissing } from './host-dirs.js';
+import { isMissing, noFollow } from './host-dirs.js';
 
 type Env = Record<string, string>;
 
@@ -34,10 +35,35 @@ const RETRY_AFTER_MS = 60_000;
 /** ssh-agent 的 socket：ssh-agent 不对沙箱开放，经 SSH 的推送要宿主执行 */
 const SSH_AGENT_SOCK = 'SSH_AUTH_SOCK';
 /**
- * npm 定义的认证键：令牌、用户名与密码、客户端证书与私钥（文件或内联）。~/.npmrc 读写都要批，沙箱里的 npm 读的是去掉这些键
- * 的副本
+ * npm 定义的认证键：令牌、用户名与密码、客户端证书与私钥（文件或内联），对 {@link npmrcKey} 读出的键比。~/.npmrc 读写都要批，
+ * 沙箱里的 npm 读的是去掉这些键的副本
  */
-const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|key)(file)?)\s*=/i;
+const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|key)(file)?)$/i;
+/**
+ * 一行里 npm 读出的键，照它读用户配置的 ini 解析：第一个等号之前的那一截去掉首尾空白；两头是同一种引号的按 JSON 解开（单引号
+ * 先去掉），不是的到第一个没转义的分号或井号为止，转义的分号、井号与反斜杠换成它本身；末尾的 [] 是数组的写法，不算在键里
+ */
+function npmrcKey(line: string): string {
+  const at = line.indexOf('=');
+  let key = (at < 0 ? line : line.slice(0, at)).trim();
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    if (key.startsWith("'")) key = key.slice(1, -1);
+    try {
+      key = String(JSON.parse(key));
+    } catch {
+      // 解不开的照原样，同 npm
+    }
+  } else {
+    let plain = '';
+    for (let i = 0; i < key.length && !';#'.includes(key[i]); i++) {
+      if (key[i] === '\\' && i + 1 < key.length) plain += '\\;#'.includes(key[++i]) ? key[i] : `\\${key[i]}`;
+      else plain += key[i];
+    }
+    key = plain.trim();
+  }
+  return key.endsWith('[]') ? key.slice(0, -2) : key;
+}
+
 /** SSH 地址的拉取改走 HTTPS（沙箱里没有 SSH 凭据），推送仍是 SSH（沙箱里推不了，要宿主执行） */
 const HTTPS_HOSTS = ['github.com', 'gitlab.com'];
 
@@ -135,15 +161,12 @@ export async function sandboxEnv(
     if (isMissing(err)) return '';
     throw err;
   });
-  // 临时区在沙箱里可写，沙箱里的命令能把 npmrc、甚至临时区本身换成符号链接，骗守护进程去改写别处：临时区本身要是目录，
-  // 副本先以随机名独占创建（不跟随链接），再改名盖过去（换掉的是链接本身）
-  if (!(await lstat(sessionTmp)).isDirectory()) {
-    throw new Error(`本会话临时区 ${sessionTmp} 不是目录（可能被换成了符号链接），不往里写 npm 的用户配置`);
-  }
+  // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
+  // 再改名盖过去，两步都不跟随路径上的链接（noFollow）：npmrc 是链接时换掉的是链接本身。npm 按回车或换行分行
   const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
-  const kept = owned.split('\n').filter(line => !NPMRC_SECRET.test(line.trim()));
-  await writeFile(staging, kept.join('\n'), { mode: 0o600, flag: 'wx' });
-  await rename(staging, npmrc);
+  const kept = owned.split(/[\r\n]+/).filter(line => !NPMRC_SECRET.test(npmrcKey(line)));
+  await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
+  await rename(noFollow(staging), noFollow(npmrc));
   const nodeDir = await nodeDirOf(env.PATH);
   const injected: Env = {
     TMPDIR: sessionTmp,

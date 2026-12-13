@@ -130,6 +130,34 @@ describe('工作区档', () => {
     expect(canWrite(running, '/opt/aalis/packages/core/dist/index.js')).toBe(false);
   });
 
+  it('整个换掉就换掉了写成具体位置的条目的目录写不了（改名、删除、新建）：安装集、packages 与各包的目录、git 目录的上级；里面照写，可写的根外的不列', () => {
+    const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
+    for (const path of ['/opt/aalis', '/opt/aalis/packages', '/opt/aalis/packages/core'])
+      expect(canWrite(running, path), path).toBe(false);
+    expect(canWrite(running, '/opt/aalis/packages/core/src')).toBe(true);
+    const repo = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] }));
+    expect(canWrite(repo, '/u/code/proj/meta')).toBe(false);
+    expect(canWrite(repo, '/u/code/proj/src')).toBe(true);
+    expect(repo.locatedDeny.some(rule => 'under' in rule && rule.under === '/u/code')).toBe(false);
+  });
+
+  it('目录加余下一截的条目：那个目录本身同样写不了；余下一截里不是整段的名字（zz(a|b) 的 zz）不算；整条正则的只拒它中的', () => {
+    const lists = {
+      platform: 'linux' as const,
+      guardReadWrite: [],
+      guardWrite: [
+        { under: '/u/code/proj/app', rest: '^/packages/[^/]+/dist(/|$)' },
+        { under: '/u/code/proj', rest: '^/zz(a|b)/c$' },
+        { pattern: '^/u/code/proj/p/q$' },
+      ],
+    };
+    const policy = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj' }, lists }));
+    expect(canWrite(policy, '/u/code/proj/app')).toBe(false);
+    expect(canWrite(policy, '/u/code/proj/zz')).toBe(true);
+    expect(canWrite(policy, '/u/code/proj/p/q')).toBe(false);
+    expect(canWrite(policy, '/u/code/proj/p')).toBe(true);
+  });
+
   it('git 目录不叫 .git 时按这份触及的 git 目录拒写钩子与配置，它里面的 HEAD 照常可写', () => {
     const bare = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] }));
     expect(canWrite(bare, '/u/code/proj.git/hooks/pre-commit')).toBe(false);

@@ -78,7 +78,6 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
       return commandResult(
         async () => {
           const local = await localCall(config, callCtx);
-          if (local.credential.cwd === undefined) throw new Error('这个会话没有本地效果，不能执行命令');
           const cwd = local.credential.at(typeof args.cwd === 'string' ? args.cwd : undefined);
           logger.debug(`exec: ${command} (cwd: ${cwd})`);
           // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 按进程组停掉命令；已中止时起进程抛出

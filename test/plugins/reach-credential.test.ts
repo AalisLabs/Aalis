@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -85,8 +94,9 @@ describe('凭据按会话当时的触及', () => {
 
   describe('沙箱里的那一份还要往本会话临时区写 npm 的用户配置', () => {
     let sessionTmp: string;
+    // 插件给的本会话临时区是真实路径（激活时取临时区根的真实路径），macOS 的系统临时目录经 /var 这个链接
     beforeEach(() => {
-      sessionTmp = mkdtempSync(join(tmpdir(), 'zz-reach-env-'));
+      sessionTmp = realpathSync(mkdtempSync(join(tmpdir(), 'zz-reach-env-')));
     });
     afterEach(() => rmSync(sessionTmp, { recursive: true, force: true }));
 

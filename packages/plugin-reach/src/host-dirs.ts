@@ -48,6 +48,12 @@ export const DATA_VOLUME = '/System/Volumes/Data';
 const NOFOLLOW = '/.nofollow';
 
 /**
+ * 判过的路径照这个写法交给系统调用：macOS 上带 {@link NOFOLLOW} 前缀，路径上任何一级是符号链接时调用报 ELOOP（作用在最后一项本身
+ * 的调用对它照常），判过之后被沙箱里的命令换成的链接跟不过去。别的系统上没有沙箱，没有能在判过之后换链接的命令，原样交
+ */
+export const noFollow = (path: string) => (process.platform === 'darwin' ? `${NOFOLLOW}${path}` : path);
+
+/**
  * 规整后的真实路径：符号链接解开。macOS 上同一个目录另有不经符号链接的写法，取真实路径不会换回来，这里换：
  * - `/.nofollow` 前缀去掉；
  * - 落在数据卷的写法里的，去掉那段前缀之后还是同一个目录、短的写法自己也是真实路径（根目录下指到数据卷里的链接不算，

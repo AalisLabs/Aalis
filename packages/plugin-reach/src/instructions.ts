@@ -6,7 +6,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { TextRef } from '@aalis/schema-i18n';
-import { isMissing } from './host-dirs.js';
+import { isMissing, noFollow } from './host-dirs.js';
 import { t } from './texts.js';
 
 /** 列表里的一条写得对不对：只收单段的文件名。对的为 undefined，不对的给原因 */
@@ -27,7 +27,8 @@ export function layersBelow(root: string, cwd: string): string[] {
 
 /**
  * 项目指令：layers 的各层目录按先后，每层取 names 里第一个存在的文件（链接按指向的算）。readable 给出这个会话读得到时要读的
- * 真实路径，读不到的那一层不带、也不改取列表里的下一个。按层次给出路径与正文
+ * 真实路径，读不到的那一层不带、也不改取列表里的下一个；读的就是那个路径，判过之后路径上哪一级被换成链接时报错（{@link noFollow}）。
+ * 按层次给出路径与正文
  */
 export async function projectInstructions(
   layers: readonly string[],
@@ -38,7 +39,7 @@ export async function projectInstructions(
   for (const layer of layers) {
     const path = await firstFileIn(layer, names);
     const real = path && (await readable(path));
-    if (path && real) found.push({ path, text: await readFile(real, 'utf8') });
+    if (path && real) found.push({ path, text: await readFile(noFollow(real), 'utf8') });
   }
   return found;
 }

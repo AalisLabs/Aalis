@@ -36,7 +36,8 @@ const SYSTEM_READ = [
 const ROOT_LINKS = ['/etc', '/tmp', '/var'];
 
 /**
- * 沙箱里找得到的系统服务：证书校验、用户与组的名字、系统日志与通知、网络配置与主机名解析。别的一律找不到：系统服务在沙箱外
+ * 沙箱里找得到的系统服务：证书校验、用户与组的名字、系统日志与通知、网络配置。主机名解析的服务不在里面：主机名交给代理解析，
+ * 命令自己不解析。别的一律找不到：系统服务在沙箱外
  * 替调用方做事，做不做由服务自己判，不归这里的规则管（打开应用、剪贴板、给别的应用发事件都经系统服务）
  */
 const MACH_SERVICES = [
@@ -48,7 +49,6 @@ const MACH_SERVICES = [
   'com.apple.system.notification_center',
   'com.apple.system.logger',
   'com.apple.SystemConfiguration.configd',
-  'com.apple.dnssd.service',
 ];
 
 /** 写得进的设备 */
@@ -72,8 +72,6 @@ function ruleFilter(rule: PathRule): string {
   return `(require-all ${own} ${rule.except.map(each => `(require-not ${filter(each)})`).join(' ')})`;
 }
 
-const within = (root: string, path: string) => path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
-
 /** path 的各级上级（不含 path 自己），由近到远 */
 function ancestorsOf(path: string): string[] {
   const out: string[] = [];
@@ -93,21 +91,6 @@ function fixedHead(rest: string): string {
   return head;
 }
 
-/**
- * 拒写规则的根在可写的根里时不能改名、删除的目录：根的各级上级，目录加余下一截的规则另加余下一截开头的固定目录（规则本身不含
- * 它）。整个换掉其中一个就换掉了规则管的那一截，不用写它本身；在它们里面新建、改别的照常
- */
-function pinned(rules: readonly PathRule[], write: readonly string[]): string[] {
-  const out = new Set<string>();
-  for (const rule of rules) {
-    if ('pattern' in rule) continue;
-    const base = 'path' in rule ? rule.path : `${rule.under}${fixedHead(rule.rest)}`;
-    const dirs = 'path' in rule || base === rule.under ? ancestorsOf(base) : [base, ...ancestorsOf(base)];
-    for (const dir of dirs) if (write.some(root => within(root, dir))) out.add(dir);
-  }
-  return [...out];
-}
-
 /** 一条放行或拒绝，filters 为空时不写 */
 const clause = (action: 'allow' | 'deny', operation: string, filters: readonly string[]) =>
   filters.length > 0 ? [`(${action} ${operation} ${filters.join(' ')})`] : [];
@@ -115,7 +98,7 @@ const clause = (action: 'allow' | 'deny', operation: string, filters: readonly s
 const literals = (paths: readonly string[]) => paths.map(path => `(literal ${quote(path)})`);
 const subpaths = (paths: readonly string[]) => paths.map(path => `(subpath ${quote(path)})`);
 
-/** 规则能算出的那个目录（同 pinned）：目录写法是它本身，目录加余下一截是目录接上余下一截开头的固定目录；整条正则算不出 */
+/** 规则能算出的那个目录：目录写法是它本身，目录加余下一截是目录接上余下一截开头的固定目录；整条正则算不出 */
 function baseOf(matcher: PathMatcher): string | undefined {
   if ('pattern' in matcher) return undefined;
   return 'path' in matcher ? matcher.path : `${matcher.under}${fixedHead(matcher.rest)}`;
@@ -150,15 +133,9 @@ function writeClauses(policy: SandboxPolicy): string[] {
   return [
     ...clause('allow', 'file-write*', subpaths(policy.write)),
     ...clause('allow', 'file-write-data', literals(DEVICES)),
-    ...clause('deny', 'file-write*', [
-      ...policy.writeDeny.map(ruleFilter),
-      ...literals(pinned(policy.writeDeny, policy.write)),
-    ]),
+    ...clause('deny', 'file-write*', policy.writeDeny.map(ruleFilter)),
     ...clause('allow', 'file-write*', policy.writeExceptions.map(ruleFilter)),
-    ...clause('deny', 'file-write*', [
-      ...policy.locatedDeny.map(ruleFilter),
-      ...literals(pinned(policy.locatedDeny, policy.write)),
-    ]),
+    ...clause('deny', 'file-write*', policy.locatedDeny.map(ruleFilter)),
     ...clause('allow', 'file-write*', policy.writeAllow.map(ruleFilter)),
   ];
 }

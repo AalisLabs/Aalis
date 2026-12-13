@@ -10,6 +10,7 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { projectInstructions } from '../../packages/plugin-reach/src/instructions.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import {
@@ -297,6 +298,19 @@ describe('项目指令文件', () => {
     expect(await instructions()).toEqual([`全局指令（${global}）：\n全局的指令`]);
     expect(await dirInstructions()).toBeNull();
   });
+});
+
+// 只在 macOS 上：别的系统上没有沙箱，没有能在判定与读之间换链接的命令
+it.skipIf(process.platform !== 'darwin')('判过之后那一层目录被换成指向别处的链接：不读链接指向的文件', async () => {
+  const layer = dir(join(dirs.base, 'proj', 'sub'));
+  put(join(layer, 'AGENTS.md'), '项目里的');
+  put(join(dirs.base, 'elsewhere', 'AGENTS.md'), '别处的');
+  const found = await projectInstructions([layer], ['AGENTS.md'], async path => {
+    rmSync(layer, { recursive: true });
+    symlinkSync(join(dirs.base, 'elsewhere'), layer);
+    return path;
+  }).catch(() => []);
+  expect(found.map(each => each.text)).not.toContain('别处的');
 });
 
 describe('项目指令文件名的配置', () => {
