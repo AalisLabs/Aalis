@@ -1,8 +1,9 @@
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, basename } from 'node:path'
+import { promisify } from 'node:util'
 
 // 文档根 = site/（config 在 site/.vitepress/）。副本预览，真仓 docs/ 不受影响。
 const ROOT = join(import.meta.dirname, '..')
@@ -159,7 +160,13 @@ export default withMermaid(defineConfig({
   description: '忒修斯之船式的 LLM 助手框架 — 极简内核，万物皆插件',
   lang: 'zh-CN',
   cleanUrls: true,
-  lastUpdated: true,
+  // 每页标题上方的「最近改动」：构建时取最后一次改这篇文件的提交，链到仓库里的那次提交；没进过提交的页不写
+  async transformPageData({ filePath }) {
+    if (!filePath) return
+    const { stdout } = await promisify(execFile)('git', ['log', '-1', '--format=%H %h %as', '--', filePath], { cwd: ROOT })
+    const [hash, short, date] = stdout.trim().split(' ')
+    if (hash) return { commit: { url: `https://github.com/AalisLabs/Aalis/commit/${hash}`, short, date } }
+  },
   // 构建时生成 sitemap.xml，供搜索引擎收录
   sitemap: { hostname: 'https://aalis.acenyan.com' },
   // 只预加载框架、主题与页面自身；mermaid 的图表模块与 katex 只有两篇用到，降为空闲时的 prefetch
@@ -194,7 +201,6 @@ export default withMermaid(defineConfig({
     sidebarMenuLabel: '菜单',
     returnToTopLabel: '回到顶部',
     langMenuLabel: '语言',
-    lastUpdated: { text: '最后更新', formatOptions: { dateStyle: 'medium', forceLocale: true } },
     footer: {
       message:
         `${buildSource()}<br>` +
