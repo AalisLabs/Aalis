@@ -646,6 +646,21 @@ describe('流式回复', () => {
     expect(usages).toHaveLength(1);
   });
 
+  it('推理条目不给文字：条目开始与结束各交出一次 hiddenReasoning，排在正文之前', async () => {
+    const { handles, state } = await start({ credentials: signedIn() });
+    state.reply = () => sse(textReply(['你', '好']));
+
+    const chunks = await collect(first(handles()), ASK);
+
+    expect(
+      chunks.flatMap(c => [
+        ...(c.hiddenReasoning ? [`思考${c.hiddenReasoning}`] : []),
+        ...(c.contentDelta ? [`正文 ${c.contentDelta}`] : []),
+        ...(c.done ? ['done'] : []),
+      ]),
+    ).toEqual(['思考start', '思考end', '正文 你', '正文 好', 'done']);
+  });
+
   it('函数调用：边生成边报进度，done 带工具调用、结束原因为 tool_calls', async () => {
     const { handles, state } = await start({ credentials: signedIn() });
     state.reply = () => sse(callReply('weather', ['{"ci', 'ty":"杭州"}']));

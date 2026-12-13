@@ -62,6 +62,7 @@ interface ChatModelRequest {
 
 `ChatStreamChunk`：流式增量。字段互斥语义要点——
 - `contentDelta` / `reasoningDelta`：正文 / 思考增量。
+- `hiddenReasoning`（`'start' | 'end'`）：服务商不给思考文字时，一段思考开始与结束各报一次，调用方据此计时；给文字的思考用 `reasoningDelta`，不报它。它单独成一片，不算交出了内容，之后遇到瞬时失败照样重发。
 - `toolCallProgress`（`{ index, name, charsAccumulated }`）：工具调用**生成进度**，仅供 UI 渲染「正在生成工具调用」，与最终的 `toolCalls` 互斥。
 - `toolCalls`：**最终**组装好的工具调用，应随 `done: true` 一起 yield。
 - `usage`：可在末帧给出。

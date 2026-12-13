@@ -15,8 +15,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// agent 记下每一步思考想了多久、用了多少 token：时间线里的思考段带它第一段与最后一段增量到的时刻；服务商报了这次调用里思考用的
-// token 的，记在这次调用的最后一段思考上，并在这次调用的增量都推完之后单独推一次。没推过思考的调用、没报或报的不是非负有限数的，
+// agent 记下每一步思考想了多久、用了多少 token：时间线里的思考段带它第一段与最后一段增量到的时刻；服务商不给思考文字、只报开始与
+// 结束的，记成一段空文字的思考，时刻取开始与结束。服务商报了这次调用里思考用的 token、这次调用只有一段思考的，记在这一段上，并在
+// 这次调用的增量都推完之后单独推一次；不止一段时分不出各段用了多少，不记也不推。没推过思考的调用、没报或报的不是非负有限数的，
 // 不记也不推；不推流式片段的调用不推它。模型替身按脚本流式作答，每一段到之前把时钟拨到脚本写的时刻。
 // ════════════════════════════════════════════════════════════
 
@@ -107,15 +108,16 @@ const usage = (reasoningTokens?: number) => ({
 
 /** 流式片段里与这一步有关的：思考、正文、工具调用的进度与思考用的 token，按推出的先后 */
 const steps = (streams: readonly StreamChunkMessage[]) =>
-  streams.flatMap(({ reasoningDelta, contentDelta, toolCallProgress, reasoningTokens }) => [
+  streams.flatMap(({ reasoningDelta, hiddenReasoning, contentDelta, toolCallProgress, reasoningTokens }) => [
     ...(reasoningDelta ? [`思考 ${reasoningDelta}`] : []),
+    ...(hiddenReasoning ? [`思考${hiddenReasoning === 'start' ? '开始' : '结束'}`] : []),
     ...(contentDelta ? [`正文 ${contentDelta}`] : []),
     ...(toolCallProgress ? [`工具 ${toolCallProgress.name}`] : []),
     ...(reasoningTokens === undefined ? [] : [`token ${reasoningTokens}`]),
   ]);
 
 describe('思考这一步的用时与 token', () => {
-  it('每段思考记下第一段与最后一段增量到的时刻；各次调用报的思考 token 记在这次调用的最后一段思考上，增量推完之后推一次', async () => {
+  it('每段思考记下第一段与最后一段增量到的时刻；各次调用报的思考 token 记在这次调用唯一的那段思考上，增量推完之后推一次', async () => {
     const { streams, archived, say } = await start([
       [
         { at: 1000, chunk: { reasoningDelta: '查' } },
@@ -155,6 +157,67 @@ describe('思考这一步的用时与 token', () => {
       { type: 'tool_call' },
       { type: 'reasoning_text', content: '好了吧', startTime: 3000, endTime: 3500, tokens: 20 },
       { type: 'text', content: '查好了' },
+    ]);
+  });
+
+  it('看不到文字的思考（服务商只报开始与结束）：记成一段空文字的思考，时刻取开始与结束；开始与结束各推一次，这次调用报的 token 记在它上面', async () => {
+    const { streams, archived, say } = await start([
+      [
+        { at: 1000, chunk: { hiddenReasoning: 'start' } },
+        { at: 1800, chunk: { hiddenReasoning: 'end' } },
+        { at: 1900, chunk: { contentDelta: '查好了' } },
+        { at: 2000, chunk: { done: true, usage: usage(42) } },
+      ],
+    ]);
+    await say();
+
+    expect(steps(streams)).toEqual(['思考开始', '思考结束', '正文 查好了', 'token 42']);
+    const reply = archived.find(m => m.role === 'assistant' && m.segments);
+    expect(reply?.segments).toEqual([
+      { type: 'reasoning_text', content: '', startTime: 1000, endTime: 1800, tokens: 42 },
+      { type: 'text', content: '查好了' },
+    ]);
+  });
+
+  it('看不到文字的思考没结束就又报开始（模型断开后重发）：接着同一段算，时刻取第一次开始与结束', async () => {
+    const { archived, say } = await start([
+      [
+        { at: 1000, chunk: { hiddenReasoning: 'start' } },
+        { at: 3000, chunk: { hiddenReasoning: 'start' } },
+        { at: 3800, chunk: { hiddenReasoning: 'end' } },
+        { at: 3900, chunk: { contentDelta: '查好了' } },
+        { at: 4000, chunk: { done: true, usage: usage(42) } },
+      ],
+    ]);
+    await say();
+
+    const reply = archived.find(m => m.role === 'assistant' && m.segments);
+    expect(reply?.segments).toEqual([
+      { type: 'reasoning_text', content: '', startTime: 1000, endTime: 3800, tokens: 42 },
+      { type: 'text', content: '查好了' },
+    ]);
+  });
+
+  it('一次调用里不止一段思考：分不出各段用了多少 token，不记也不推；各段照样记时刻', async () => {
+    const { streams, archived, say } = await start([
+      [
+        { at: 1000, chunk: { reasoningDelta: '先想' } },
+        { at: 1100, chunk: { contentDelta: '稍等' } },
+        { at: 1200, chunk: { hiddenReasoning: 'start' } },
+        { at: 1500, chunk: { hiddenReasoning: 'end' } },
+        { at: 1600, chunk: { contentDelta: '好了' } },
+        { at: 1700, chunk: { done: true, usage: usage(30) } },
+      ],
+    ]);
+    await say();
+
+    expect(steps(streams)).toEqual(['思考 先想', '正文 稍等', '思考开始', '思考结束', '正文 好了']);
+    const reply = archived.find(m => m.role === 'assistant' && m.segments);
+    expect(reply?.segments).toEqual([
+      { type: 'reasoning_text', content: '先想', startTime: 1000, endTime: 1000 },
+      { type: 'text', content: '稍等' },
+      { type: 'reasoning_text', content: '', startTime: 1200, endTime: 1500 },
+      { type: 'text', content: '好了' },
     ]);
   });
 

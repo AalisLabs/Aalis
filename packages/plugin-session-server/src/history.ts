@@ -665,7 +665,10 @@ function mergeGroup(
     }
     if (segment.type === 'tool_call') version.length = 0;
   }
-  const shown = items.filter(i => !((i.kind === 'agent-message' || i.kind === 'reasoning') && i.text === ''));
+  // 空的正文与思考不画；空文字的思考记了用时的是服务商不给文字的那种，留下
+  const shown = items.filter(
+    i => !((i.kind === 'agent-message' || (i.kind === 'reasoning' && i.durationMs === undefined)) && i.text === ''),
+  );
   const lastCall = shown.map(i => i.kind).lastIndexOf('tool-call');
   const said = shown.flatMap((item, index) => (item.kind === 'agent-message' ? [{ item, index }] : []));
   const final = said.at(-1);

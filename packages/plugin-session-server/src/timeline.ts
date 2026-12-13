@@ -148,7 +148,7 @@ interface Turn {
   replied: number;
   /** 正在流式输出的思考或正文 */
   streaming?: Streamed;
-  /** 它最近一个增量到的时刻：思考收尾时用时算到这里 */
+  /** 它最近一个增量到的时刻：给文字的思考收尾时用时算到这里 */
   lastDelta: number;
   /** 最近的一段思考：这次模型调用里思考用的 token 后到，记在它上面 */
   thought?: Item<'reasoning'>;
@@ -300,12 +300,15 @@ export function createTimeline(deps: TimelineDeps) {
     turn.unlanded = [];
   }
 
-  /** 流式中的那条收尾：思考带上用时，从第一个到最后一个增量 */
+  /**
+   * 流式中的那条收尾：思考带上用时，给文字的从第一个到最后一个增量；不给文字的（空文字）从开始到收尾这一刻，平常是它结束的那一片
+   * 到时，回合在它想完之前停下的是停下时
+   */
   function closeStream(turn: Turn): void {
     const open = turn.streaming;
     if (!open) return;
     turn.streaming = undefined;
-    if (open.kind === 'reasoning') open.durationMs = turn.lastDelta - open.at;
+    if (open.kind === 'reasoning') open.durationMs = (open.text ? turn.lastDelta : Date.now()) - open.at;
     complete(turn, open);
   }
 
@@ -530,10 +533,13 @@ export function createTimeline(deps: TimelineDeps) {
     const turn = live(chunk.turnId);
     if (!turn) return;
     if (chunk.reasoningDelta) append(turn, 'reasoning', chunk.reasoningDelta);
+    // 不给文字的思考：开始时开一条空文字的思考，结束时收尾
+    if (chunk.hiddenReasoning === 'start') append(turn, 'reasoning', '');
+    if (chunk.hiddenReasoning === 'end') closeStream(turn);
     if (chunk.contentDelta) append(turn, 'agent-message', chunk.contentDelta);
     if (chunk.toolCallProgress) generating(turn, chunk.toolCallProgress);
     if (chunk.rejected !== undefined) rejected(turn, chunk.rejected);
-    // 这次模型调用里思考用的 token：记在最近的一段思考上（就是这次调用推的最后一段），已收尾的再推一次
+    // 这次模型调用里思考用的 token：只在这次调用只推过一段思考时推，记在最近的一段思考上（就是那一段），已收尾的再推一次
     const { thought } = turn;
     if (chunk.reasoningTokens !== undefined && thought) {
       thought.tokens = chunk.reasoningTokens;

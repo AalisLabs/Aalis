@@ -59,6 +59,12 @@ export interface ToolCallProgress {
 export interface ChatStreamChunk {
   contentDelta?: string;
   reasoningDelta?: string;
+  /**
+   * 模型在思考、服务商却不给思考的文字时（只有加密内容或什么都没有），一段思考开始时报 'start'、结束时报 'end'，调用方据此计时。
+   * 给文字的思考用 reasoningDelta，不报这个。它单独成一片，这样的片不算交出了内容：{@link retrying} 之后遇到瞬时失败照样重发，
+   * 重发的那次再报一次开始，调用方接着同一段思考算
+   */
+  hiddenReasoning?: 'start' | 'end';
   toolCalls?: ToolCall[];
   /** 工具调用生成进度（与 toolCalls 互斥：前者是增量提示，后者是最终结果） */
   toolCallProgress?: ToolCallProgress;
@@ -316,8 +322,8 @@ function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 /**
  * 给登记的模型包上瞬时失败的重试：调用抛出 {@link TransientError} 时，等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误；
- * 别的错误照原样抛出。等的时候 request.signal 中止即以它的中止原因结束。chatStream 只在这一次还没往外交出任何一块时重发，交出
- * 之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
+ * 别的错误照原样抛出。等的时候 request.signal 中止即以它的中止原因结束。chatStream 只在这一次还没往外交出带内容的块时重发（只报
+ * 思考起止的 hiddenReasoning 不算），交出之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
  * `provide(llm, metered(retrying(model, events), events), { entryId })`，没成的几次不记账。
  * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
  * 又失败或等的时候中止时以 error 结束
@@ -366,7 +372,7 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
             for await (const chunk of chatStream.call(model, request)) {
               if (step) report(request, step, 'done', t('retryRecovered'));
               step = undefined;
-              yielded = true;
+              if (chunk.hiddenReasoning === undefined) yielded = true;
               yield chunk;
             }
             if (step) report(request, step, 'done', t('retryRecovered'));

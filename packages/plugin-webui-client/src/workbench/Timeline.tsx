@@ -666,7 +666,7 @@ interface ReasoningProps {
 
 /**
  * 思考：在想时写从开始想起走着的用时，想完写用了多久，没记用时的（旧的历史）只写「思考」；后面写 token，服务商报了思考用的 token 的
- * 写它，没报的（在想时还没报）写按收到的字数估的
+ * 写它，没报的（在想时还没报）写按收到的字数估的。服务商不给思考文字的没有可展开的内容，只写一行，没报 token 的不写
  */
 function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
   const now = useNow(streaming);
@@ -677,10 +677,13 @@ function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
       ? tr('reasoning')
       : tr('reasoningDone', { duration: duration(durationMs) });
   const count =
-    tokens === undefined
-      ? tr('reasoningTokensAbout', { tokens: compactNumber(approxTokens(item.text)) })
-      : tr('reasoningTokens', { tokens: compactNumber(tokens) });
+    tokens !== undefined
+      ? tr('reasoningTokens', { tokens: compactNumber(tokens) })
+      : item.text
+        ? tr('reasoningTokensAbout', { tokens: compactNumber(approxTokens(item.text)) })
+        : '';
   const label = time + count;
+  if (!item.text) return <p className="reasoning">{label}</p>;
   return (
     <div className="reasoning">
       <Disclosure expanded={open} onToggle={onToggle}>

@@ -48,7 +48,8 @@ export interface ToolCall {
  * 内容时间线分段（按到达顺序记录助手输出的真实结构）。
  * - text：正常对话文本
  * - reasoning_text：思考/推理文本（部分模型如 DeepSeek-R1、Ollama thinking 会产出）；startTime/endTime 是这一段第一个与最后一个
- *   增量到的时刻（用于显示想了多久），tokens 是这次模型调用里思考用的 token（服务商报了才有，记在这次调用的最后一段思考上）
+ *   增量到的时刻（用于显示想了多久），服务商不给思考文字的是空串，时刻取它报的开始与结束；tokens 是这次模型调用里思考用的
+ *   token（服务商报了、这次调用只有这一段思考时才有）
  * - tool_call：工具调用片段（startTime/endTime 用于时长展示；callId 同这次调用的 ToolCallContext.callId，
  *   历史里的工具卡据它与实时推送对上，参数没解析成、没有执行的调用没有）
  * - rejected：上一版回复没过定稿校验（如结构化输出解不开），记在那一版之后；reason 是给人看的一句原因。上一个 rejected 或
@@ -606,6 +607,8 @@ export interface StreamChunkMessage {
   platform?: string;
   contentDelta?: string;
   reasoningDelta?: string;
+  /** 不给文字的一段思考开始（'start'）与结束（'end'），见 api-llm 的 ChatStreamChunk.hiddenReasoning：各推一次 */
+  hiddenReasoning?: 'start' | 'end';
   /**
    * 工具调用的生成进度：模型生成工具调用的参数时，provider 每收到一段增量上报一次（api-llm 的 ToolCallProgress），
    * agent 转发时带上这次调用的 callId，与之后执行它时 tool:execute 的 callId 相同，界面据此在参数生成期间就画出它的
@@ -620,8 +623,7 @@ export interface StreamChunkMessage {
     callId: string;
   };
   /**
-   * 这次模型调用里思考用的 token：服务商报了、这次调用推过思考时，在这次调用的增量都推完之后单独推一次，算在这次调用推的最后一段
-   * 思考上
+   * 这次模型调用里思考用的 token：服务商报了、这次调用只推过一段思考时，在这次调用的增量都推完之后单独推一次，算在那一段思考上
    */
   reasoningTokens?: number;
   /** 这一版回复没过定稿校验，见 {@link ContentSegment} 的 rejected：判出时单独推一次 */

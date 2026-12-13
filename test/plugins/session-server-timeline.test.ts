@@ -910,6 +910,52 @@ describe('条目', () => {
     await t.finish('silent');
   });
 
+  it('看不到文字的思考：开始时推出一条空文字的思考，结束时收尾、用时从开始到结束；之后到的 token 照常记上再推一次', async () => {
+    const clock = { now: 1000 };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const thoughts = () =>
+      c.timeline(s.id, sub).flatMap(i => (i.kind === 'reasoning' ? [[i.text, i.durationMs, i.tokens]] : []));
+    const started = () =>
+      c.notifications('item/started').flatMap(({ item }) => (item.kind === 'reasoning' ? [item.text] : []));
+
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.stream({ hiddenReasoning: 'start' });
+    expect(started()).toEqual(['']);
+    expect(thoughts(), '还在想：没有用时').toEqual([['', undefined, undefined]]);
+    clock.now = 2200;
+    await t.stream({ hiddenReasoning: 'end' });
+    expect(thoughts(), '想完：用时到结束').toEqual([['', 1200, undefined]]);
+    clock.now = 2500;
+    await t.text('查到了');
+    await t.stream({ reasoningTokens: 42 });
+    expect(thoughts()).toEqual([['', 1200, 42]]);
+    await t.finish('silent');
+  });
+
+  it('看不到文字的思考没等到结束回合就停了：用时算到停下时', async () => {
+    const clock = { now: 1000 };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.stream({ hiddenReasoning: 'start' });
+    clock.now = 4000;
+    await t.finish('aborted');
+    const thoughts = c.timeline(s.id, sub).flatMap(i => (i.kind === 'reasoning' ? [[i.text, i.durationMs]] : []));
+    expect(thoughts).toEqual([['', 3000]]);
+  });
+
   it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文、raw 带信封原样（回复之前说的别的话不带）；刷新后的快照与历史里同样是存档记的可见正文与信封', async () => {
     const { server, sm, openTurn } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -3565,6 +3611,46 @@ describe('历史', () => {
       ['tool-call', 'c3', 600],
       ['user-message', '<第二步当中>'],
       ['reasoning', '想好了', 100, undefined],
+      ['agent-message', '<答>'],
+    ]);
+  });
+
+  it('存档里看不到文字的思考（空文字、记了开始与结束）：照样是一条思考，带用时与 token；没记时刻的空思考不画', async () => {
+    const { server, sm, archive } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    await archive.saveMessage(s.id, {
+      role: 'user',
+      content: '<问>',
+      timestamp: 1,
+      metadata: { turnId: 't1', turnEntry: 'opened' },
+    });
+    await archive.saveMessage(s.id, {
+      role: 'assistant',
+      content: '<答>',
+      timestamp: 2,
+      metadata: { turnId: 't1', turnRecord: { outcome: 'replied' } },
+      segments: [
+        { type: 'reasoning_text', content: '', startTime: 1000, endTime: 1800, tokens: 42 },
+        { type: 'text', content: '先说一句' },
+        { type: 'reasoning_text', content: '' },
+        { type: 'text', content: '<答>' },
+      ],
+    });
+    const c = client(server());
+    await c.init();
+    const { items } = await c.call('session/history', { sessionId: s.id });
+    expect(
+      items.flatMap(i =>
+        i.kind === 'reasoning'
+          ? [['reasoning', i.text, i.durationMs, i.tokens]]
+          : i.kind === 'user-message' || i.kind === 'agent-message'
+            ? [[i.kind, i.text]]
+            : [],
+      ),
+    ).toEqual([
+      ['user-message', '<问>'],
+      ['reasoning', '', 800, 42],
+      ['agent-message', '先说一句'],
       ['agent-message', '<答>'],
     ]);
   });

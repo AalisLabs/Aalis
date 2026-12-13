@@ -207,6 +207,22 @@ describe('时间线', () => {
     expect(labels()).toEqual(['思考 · 约 2 token', '思考了 1 分 15 秒 · 1.2k token', '正在思考 0.0 秒 · 约 1 token']);
   });
 
+  it('没有文字的思考：在想时写「正在思考」与用时，想完写「思考了」与用时，服务商报了 token 的带上、没报的不写估的；没有可展开的内容，不是按钮', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+    const log = within(await timeline());
+    const line = () => log.queryByText(/思考/);
+    vi.setSystemTime(AT + 3_000);
+    act(() => push('started', reasoning('r1', '')));
+    expect(line()?.textContent).toBe('正在思考 3.0 秒');
+    expect(log.queryByRole('button', { name: /思考/ })).toBeNull();
+    act(() => push('completed', reasoning('r1', '', { durationMs: 2_500 })));
+    expect(line()?.textContent).toBe('思考了 2.5 秒');
+    act(() => push('completed', reasoning('r1', '', { durationMs: 2_500, tokens: 420 })));
+    expect(line()?.textContent).toBe('思考了 2.5 秒 · 420 token');
+    expect(log.queryByRole('button', { name: /思考/ })).toBeNull();
+  });
+
   it('快照里还在流式的思考（streaming 里有的）写「正在思考」并计时；收尾之后照常', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(AT + 2_000);

@@ -236,8 +236,9 @@ export class ResponsesClient {
   }
 
   /**
-   * 流式事件交成契约的增量：正文与函数调用的名字、参数逐段交出并重新计时，结局（completed 或 incomplete）写成 done 那一段；
-   * 流里报错按错误抛，没有结局就断了报可以重发的错。别的事件（推理条目、元数据等）不交出，推理条目随结局的输出带回
+   * 流式事件交成契约的增量：正文与函数调用的名字、参数逐段交出并重新计时；推理条目不给文字，开始与结束各交出一次 hiddenReasoning，
+   * 不重新计时（没有生成的内容）。结局（completed 或 incomplete）写成 done 那一段；流里报错按错误抛，没有结局就断了报可以重发的错。
+   * 别的事件（元数据等）不交出，推理条目的内容随结局的输出带回
    */
   private async *read(
     body: ReadableStream<Uint8Array>,
@@ -266,12 +267,16 @@ export class ResponsesClient {
           break;
         case 'response.output_item.added': {
           const item = record(event.item);
+          if (item.type === 'reasoning') yield { hiddenReasoning: 'start' };
           if (item.type !== 'function_call') break;
           calls.set(event.output_index, { name: String(item.name), args: '' });
           timer.touch();
           yield progress(event.output_index);
           break;
         }
+        case 'response.output_item.done':
+          if (record(event.item).type === 'reasoning') yield { hiddenReasoning: 'end' };
+          break;
         case 'response.function_call_arguments.delta': {
           const call = calls.get(event.output_index);
           if (!call || typeof event.delta !== 'string' || !event.delta) break;

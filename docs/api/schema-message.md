@@ -197,7 +197,9 @@ interface OutgoingMessage {
 
 模型生成工具调用的参数时，片段带 `toolCallProgress { index, name, charsAccumulated, callId }`：`index` 是这次模型回复里的第几个调用，`charsAccumulated` 是已生成的参数字数，`callId` 是 agent 给这次调用配的 id，与之后执行它的 `tool:execute` 的 `callId` 相同，同一个调用的几次进度 `callId` 不变。会话服务据此在参数生成期间就给出工具卡。
 
-服务商报了一次模型调用里思考用的 token、这次调用推过思考时，agent 在这次调用的增量都推完之后另推一片 `reasoningTokens`，算在这次调用推的最后一段思考上。存档的时间线（`Message.segments`）里思考段（`reasoning_text`）同样记着它（`tokens`），另记这一段第一个与最后一个增量到的时刻（`startTime`、`endTime`）；会话服务据此给思考条目带上用时与 token。
+服务商不给思考文字时（`ChatStreamChunk.hiddenReasoning`，见 [api-llm](./api-llm.md)），agent 在一段思考开始与结束时各推一片 `hiddenReasoning`（`'start'`、`'end'`）。
+
+服务商报了一次模型调用里思考用的 token、这次调用只推过一段思考时，agent 在这次调用的增量都推完之后另推一片 `reasoningTokens`，算在那一段思考上；不止一段时分不出各段用了多少，不推。存档的时间线（`Message.segments`）里思考段（`reasoning_text`）同样记着它（`tokens`），另记这一段第一个与最后一个增量到的时刻（`startTime`、`endTime`），不给文字的思考是一段空串，时刻取它的开始与结束；会话服务据此给思考条目带上用时与 token。
 
 一版回复没过定稿校验时，agent 单独推一片 `rejected`（给人看的一句原因，可以是文字对象），时间线里这一版之后同样记一段 `rejected`（`reason`）；上一个 `rejected` 或工具调用之后说的话就是这一版。
 

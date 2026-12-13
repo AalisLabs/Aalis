@@ -11,6 +11,7 @@
 ## 未发布
 
 - @aalis/plugin-webui-client：回合在跑时，时间线最后一行写「正在处理」与这一轮开始以来的用时（一分钟内带一位小数，与思考那行同一个写法），不论她在想、在调工具还是在输出，回合停下就没有这一行。回复末尾原先的转圈去掉，在输出的回复改标 aria-busy。
+- @aalis/api-llm、@aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-llm-openai-account：服务商不给思考文字时也显示思考的用时。流式增量加 `hiddenReasoning`（一段思考的开始与结束），OpenAI 账号插件在推理条目开始与结束时交出它；时间线上是一行「正在思考」或「思考了」与用时，服务商报了思考 token 的带上，没有可展开的内容，刷新后照样在。一次模型调用的思考 token 只在这次调用只有一段思考时记上，原先记在最后一段上：不止一段时分不出各段用了多少。
 - @aalis/plugin-llm-openai-account（新包）、create-aalis：用 OpenAI 账号登录、花 ChatGPT 订阅额度的对话模型提供者。登录在 WebUI 插件详情的「OpenAI 账号」页上做，登录链接要在运行 Aalis 的机器的浏览器里打开；模型、能力与推理档位取账号的模型列表。create-aalis 的 full 档装上它。
 - @aalis/kernel（破坏性）、@aalis/core、@aalis/api-webui：插件定义的类型里内核只声明它读的 `name`、`uses`、`apply`。`displayName` 改由 @aalis/core 声明，类型是字符串或文字对象，原先是 `unknown`；`subsystem` 改由 @aalis/api-webui 声明，写它的包要引入 @aalis/api-webui 才通得过类型检查（只为类型时写 `import type {} from '@aalis/api-webui'`、把它列进 `devDependencies`）。运行时没有变化。
 - @aalis/kernel（破坏性）：`plugins.getStatus()` 各条的 `uses` 不再带 `key`（`apply` 的参数名），只有 `service` 与 `kind`。

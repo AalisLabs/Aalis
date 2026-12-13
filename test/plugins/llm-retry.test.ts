@@ -22,7 +22,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 模型请求的退避重试（api-llm 的 retrying）：服务商把连接没建立或中途断开、按停顿计的时限到了、服务端 5xx 报成 TransientError，
 // retrying 只认它，失败后最多再发 3 次，前后等 2、4、8 秒；等的时候调用方的 signal 中止即以中止原因结束。流式请求只在还没交出
-// 任何一块时重发，交出之后断了照抛。请求带会话 id 时每次重发报一步 session:step（kind llm-retry），等的时候开始，这一次有了结果
+// 带内容的块时重发（只报思考起止的不算），交出之后断了照抛。请求带会话 id 时每次重发报一步 session:step（kind llm-retry），等的时候开始，这一次有了结果
 // 时结束。等待用假时钟推，不真等（服务商那几组经 skipRetryWaits）
 // ════════════════════════════════════════════════════════════
 
@@ -185,6 +185,21 @@ describe('chatStream 的重试', () => {
     expect(chunks).toEqual([{ contentDelta: '半' }]);
     expect(calls()).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('只交出不给文字的思考的开始之后瞬时失败：照样重发，调用方先后拿到两次交出的块', async () => {
+    const start: ChatStreamChunk = { hiddenReasoning: 'start' };
+    const { model, calls } = scripted([
+      { chunks: [start], fail: cut() },
+      { chunks: [start, { hiddenReasoning: 'end' }, { contentDelta: '好' }, { done: true }] },
+    ]);
+    const chunks: ChatStreamChunk[] = [];
+    const pending = outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks));
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await pending).toEqual({ value: undefined });
+    expect(chunks).toEqual([start, start, { hiddenReasoning: 'end' }, { contentDelta: '好' }, { done: true }]);
+    expect(calls()).toBe(2);
   });
 
   it('等的时候调用方中止：立刻以中止原因结束', async () => {

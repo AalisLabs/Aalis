@@ -55,7 +55,7 @@ OpenAI 不对中国大陆、香港与澳门提供服务。在这些地区部署�
 - **流的读法**: 应答按 SSE 读，换行认 LF 与 CRLF；流在一段事件中间结束的，这段不算，没收到结局（`response.completed` 或 `response.incomplete`）就报「OpenAI 的回复没收完连接就断了」（可以重发）；认不出的一段报错、不重发。调用方中途不读了时放掉应答的连接
 - **请求**: 一律流式，`POST /v1/responses`，带 `store: false` 与 `include: ["reasoning.encrypted_content"]`（不在服务端存，推理条目靠加密内容带回下一轮）；`chat` 经同一条流式请求收齐了交回。能推理的模型写 `reasoning.effort`。不发 `temperature`、`top_p` 与输出上限，订阅额度下不收
 - **消息的写法**: 开头连续的 system 消息并成顶层 `instructions`；之后的 system 消息写成 `developer` 条目（不收 system 角色的条目）。tool 消息写成 `function_call_output`；工具写成顶层函数工具，没写 `strict` 的写 `false`（服务端缺省按严格校验参数形状）。空白的正文不写
-- **推理与带回**: 推理的摘要不返回，没有 `reasoningContent` 与 `reasoningDelta`。`done` 那一段带 `replay`（`format` 为 `openai-responses`，`data` 是这次回复按顺序的输出条目：带加密内容的推理、回答与函数调用）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的条目，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带推理。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）
+- **推理与带回**: 推理的摘要不返回，没有 `reasoningContent` 与 `reasoningDelta`；推理条目开始与结束时各交一个 `hiddenReasoning`（`start`、`end`），界面据此显示想了多久。`done` 那一段带 `replay`（`format` 为 `openai-responses`，`data` 是这次回复按顺序的输出条目：带加密内容的推理、回答与函数调用）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的条目，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带推理。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）
 - **工具调用的进度**: 函数调用开始与每段参数各交一个 `toolCallProgress`
 - **用量**: `promptTokens` 取 `input_tokens`，`cachedPromptTokens` 与 `cacheWritePromptTokens` 取其中读缓存与写缓存的部分，`reasoningTokens` 取输出里推理的部分
 - **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是正文、函数调用的开始和参数；超时报「OpenAI 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」
