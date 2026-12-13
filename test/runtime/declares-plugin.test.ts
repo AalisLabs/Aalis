@@ -7,8 +7,8 @@ import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
 
 describe('declaresPlugin（纯 aalis-plugin 关键词正向门）', () => {
   it('收录：keywords 含 aalis-plugin（@aalis 或社区均可）', () => {
-    expect(declaresPlugin({ keywords: ['aalis', 'aalis-plugin'] })).toBe(true);
-    expect(declaresPlugin({ keywords: ['aalis-plugin'] })).toBe(true);
+    expect(declaresPlugin({ name: '@aalis/plugin-example', keywords: ['aalis', 'aalis-plugin'] })).toBe(true);
+    expect(declaresPlugin({ name: 'community-plugin-example', keywords: ['aalis-plugin'] })).toBe(true);
     // 以关键词为准：带 service/subsystem 的真插件本就都带 aalis-plugin，仍是关键词收录
     expect(declaresPlugin({ keywords: ['aalis-plugin'], aalis: { subsystem: 'agent' } })).toBe(true);
   });

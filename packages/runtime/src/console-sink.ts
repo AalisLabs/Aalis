@@ -42,8 +42,8 @@ const palette = new Chalk({ level: 1 });
 
 function formatEntry(entry: LogEntry, colorize: boolean): string {
   const paint = (name: ForegroundColorName, s: string) => (colorize ? palette[name](s) : s);
-  // LogEntry.timestamp 是完整 ISO（YYYY-MM-DDTHH:mm:ss.sssZ）；stdout 只看当前运行，
-  // 取 HH:mm:ss.sss 部分即可（与原有显示一致），完整日期保留在 file/webui。
+  // LogEntry.timestamp 是带时区偏移的本地时间（YYYY-MM-DDTHH:mm:ss.sss±HH:MM）；stdout 只看当前运行，
+  // 取 HH:mm:ss.sss 部分即可，完整日期保留在 file/webui。
   const shortTs = entry.timestamp.slice(11, 23);
   const level = paint(LEVEL_COLORS[entry.level], entry.level.toUpperCase().padEnd(5));
   return `${paint('gray', shortTs)} ${level} ${paint('magenta', entry.scope)} ${entry.message}`;

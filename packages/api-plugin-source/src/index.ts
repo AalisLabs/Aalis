@@ -54,8 +54,8 @@ export interface PluginSourceService {
    */
   loadFailure(name: string): string | TextRef | undefined;
   /**
-   * 重新导入名为 name 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：配置先按新定义的 schema
-   * 同步，再各自关掉这一次激活、按新定义再起，与 plugins 服务的 reload 换定义同一语义（停用着的只换不起）。只换经本来源
+   * 重新导入名为 name 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：宿主接了配置同步的，配置先按
+   * 新定义的 schema 同步；再各自关掉这一次激活、按新定义再起，与 plugins 服务的 reload 换定义同一语义（停用着的只换不起）。只换经本来源
    * 加载的包。resolve 时各实例这一次重载已落定，全部实例都换上了新定义为 true。false 是没换成或没全换成，原因已记日志：
    * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义、重新导入途中它的各实例已卸掉、新定义没有声明
    * reusable（在册的 `name:suffix` 实例不换上它），或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入

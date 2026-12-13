@@ -62,9 +62,6 @@ import {
 // monorepo 自托管（src/index.ts）传仓库根与 monorepo 风味的加载器：
 //   start({ name: 'MyApp', appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) });
 //
-// 命令行只认宿主参数（`--data`、`--profile`、`--init`、`--service`），用来定数据目录与运行形态；出现别的参数报错退出（exit 2），
-// 不启动。宿主自己解析命令行时传 `argv: []` 或显式数组。
-//
 // 数据目录没初始化就拒绝启动，只提示怎样初始化：绝不在找不到数据目录时静默创建一个空的家。
 //
 // 宿主的「I/O 那一层」（日志 sink）全在本包，日志器只产生 LogEntry。
@@ -294,7 +291,6 @@ export async function start(opts: StartOptions): Promise<App> {
   process.on('exit', () => instanceLock.release());
 
   // ── 最早期：任何日志之前先装 console sink ──
-  // console sink 在 App 之前装：早期的启动日志也要打印。
   // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，这类错误要出声。
   installConsoleSink(consoleSink ? {} : { target: 'stderr', minLevel: 'warn' });
 

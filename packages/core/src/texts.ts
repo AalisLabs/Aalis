@@ -35,9 +35,10 @@ const SOURCE = {
   disabledPluginsLabel: '停用的插件',
   disabledPluginsDescription: '列在这里的实例登记但不激活',
   servicePreferencesLabel: '服务偏好',
-  servicePreferencesDescription: '同一个服务有几家提供时用哪一家，写成「服务名: 实例 id」',
+  servicePreferencesDescription:
+    '同一个服务有几家提供时用哪一家，写成「服务名: 提供者 id」（缺省是提供它的实例 id，一个实例提供几个的各有自己的 id）',
   pluginServicePreferencesLabel: '各插件的服务偏好',
-  pluginServicePreferencesDescription: '只对一个插件生效的服务偏好：先写这个插件的实例 id，下面写「服务名: 实例 id」',
+  pluginServicePreferencesDescription: '只对一个插件生效的服务偏好：先写这个插件的实例 id，下面写「服务名: 提供者 id」',
 } as const;
 export type Source = typeof SOURCE;
 

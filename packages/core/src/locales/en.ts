@@ -35,8 +35,8 @@ export default defineLocale<Source>()({
   disabledPluginsDescription: 'Instances listed here are registered but not activated',
   servicePreferencesLabel: 'Service preferences',
   servicePreferencesDescription:
-    'Which provider to use when several provide the same service, written as "service name: instance id"',
+    'Which provider to use when several provide the same service, written as "service name: provider id" (by default the id of the providing instance; an instance that provides several gives each its own id)',
   pluginServicePreferencesLabel: 'Per-plugin service preferences',
   pluginServicePreferencesDescription:
-    'Service preferences that apply to one plugin only: the instance id of that plugin first, then "service name: instance id" under it',
+    'Service preferences that apply to one plugin only: the instance id of that plugin first, then "service name: provider id" under it',
 });

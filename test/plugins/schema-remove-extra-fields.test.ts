@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { deepMergeDefaults, removeExtraFields } from '../../packages/schema-config/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// removeExtraFields：按 schema 键集裁未知字段。runtime config-sync 与
-// webui PUT 都导入这一份——白名单与嵌套前缀一旦漂移，两边政策会各裁各的。
+// removeExtraFields 按 schema 的键裁未知字段，deepMergeDefaults 把默认值深合并进配置。@aalis/core 的配置同步与
+// host-config 的 applyPluginConfig 补默认值、裁剪都用这两个。
 // ════════════════════════════════════════════════════════════
 
 describe('removeExtraFields', () => {

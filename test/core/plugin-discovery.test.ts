@@ -965,17 +965,18 @@ describe('给已登记的包换代码', () => {
     expect(warnings.filter(w => w.includes('"zz-hot:2"') && w.includes('不是经插件来源加载的'))).toHaveLength(1);
   });
 
-  it('停用着的实例只换定义、保持停用，启用时按新定义起', async () => {
+  it('停用着的实例换上新定义与文档里现在的配置、保持停用，启用时按它们起', async () => {
     const ran: string[] = [];
     const { app, store } = world({ plugins: { 'zz-hot': { a: 1 } }, disabledPlugins: ['zz-hot'] });
     const { pkg, loader } = swappable(version('v1', ran, a));
     const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
     await discovery.loadAll();
     pkg.now = version('v2', ran, a);
+    store.setPluginConfig('zz-hot', { a: 2 });
     expect(await discovery.reload('zz-hot')).toBe(true);
     expect(app.plugins.getPlugin('zz-hot')?.state).toBe('disabled');
     await app.plugins.enable('zz-hot');
-    expect(ran).toEqual(['v2:{"a":1}']);
+    expect(ran).toEqual(['v2:{"a":2}']);
   });
 
   it('换不成的各种情形都交回 false，在册的定义不动', async () => {

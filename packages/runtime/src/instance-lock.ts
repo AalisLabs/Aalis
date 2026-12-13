@@ -240,7 +240,7 @@ export function acquireInstanceLock(
         // 刚被释放：重读一遍
         if (holder === 'gone') continue;
         if (blocks(holder)) return { ok: false, holder, file };
-        // 代号到了 2^53 及以上，加一不再变大：link 会一直撞上已有的文件
+        // 代号加一之后不比它大（2^53 及以上的数加一按浮点舍入）：link 会一直撞上已有的文件
         if (next <= top.n) {
           throw new Error(
             `The generation number of lock file ${file} is too large to allocate the next one; once you are sure no instance is running, delete it and start again`,

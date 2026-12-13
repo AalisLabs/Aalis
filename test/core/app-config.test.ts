@@ -239,7 +239,6 @@ describe('实例离开注册表之后清掉', () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugins.register(reader('p', seen), { v: 1 });
-    // 挂在卸载结果上的回调是公开接口上最早能重新登记的时刻
     await accepted(app.plugins.unload('p')).then(() => accepted(app.plugins.register(reader('p', seen), { v: 2 })));
     for (const id of ['q', 'r']) await app.plugins.register(reader(id, []), { id });
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });

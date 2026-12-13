@@ -87,8 +87,7 @@ export interface RespawnOptions {
   /**
    * 等待子进程 IPC ready 的超时（毫秒，默认 30000）。
    *
-   * **超时按成功处理**——不发 ready 的旧 runtime 必须仍能重启。真正的失败信号是
-   * 「子进程在 ready 之前退出」，不是超时。
+   * **超时按成功处理**：真正的失败信号是「子进程在 ready 之前退出」，不是超时。
    */
   readyTimeoutMs?: number;
   /**
