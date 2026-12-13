@@ -459,14 +459,16 @@ export function toManifest(
 
 /**
  * 构造单个类型关键词的 npm registry 检索 URL，base 是去过结尾斜杠的检索源，from 是这一页的起点。纯函数，便于单测。
- * 注意：npm search 的 `keywords:a,b` 是 **AND**（须同时含），不是 OR——故四类关键词不能逗号合并成一条查询
- * （会要求一个包同时是 plugin+util+api+interface → 0 结果）。改为每类发一条、调用方合并，见 registerMarketplaceRoutes。
+ * 注意：npm search 的 `keywords:a,b` 是 **AND**（须同时含），不是 OR——故五类关键词不能逗号合并成一条查询
+ * （会要求一个包同时是 plugin+util+api+schema+interface → 0 结果）。改为每类发一条、调用方合并，见 registerMarketplaceRoutes。
  */
 export function buildSearchUrl(keyword: string, base: string, from: number): string {
   return `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=100${from ? `&from=${from}` : ''}`;
 }
 
-type MarketChannel = 'stable' | 'beta' | 'prerelease';
+/** 市场的渠道，请求里只认这几个 */
+const MARKET_CHANNELS = ['stable', 'beta', 'prerelease'] as const;
+type MarketChannel = (typeof MARKET_CHANNELS)[number];
 /** 请求里的渠道：beta 与 prerelease 照用，别的按 stable */
 const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value === 'prerelease' ? value : 'stable');
 /** 市场列表带 page 时每页的条数 */
@@ -531,10 +533,10 @@ async function fetchLatest(
         : body;
     if (!packument) return undefined;
     const version = selectMarketVersion(packument, channel);
-    const manifest = packument.versions?.[version ?? ''] as { version?: unknown } | undefined;
-    if (manifest) manifest.version = version;
-    return manifest && typeof manifest.version === 'string'
-      ? { version: manifest.version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
+    if (version === undefined) return undefined;
+    const manifest = packument.versions?.[version];
+    return typeof manifest === 'object' && manifest !== null
+      ? { version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
       : undefined;
   } catch {
     return undefined;
@@ -581,7 +583,7 @@ export function registerMarketplaceRoutes(
     name: string,
     signal: AbortSignal,
     channel: MarketChannel,
-    fresh = false,
+    fresh: boolean,
   ) => {
     const key = `${base}|${name}|${channel}`;
     const cached = manifestCache.get(key);
@@ -621,26 +623,25 @@ export function registerMarketplaceRoutes(
     const channel = channelOf(req.query.channel);
     const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
     const publisher = typeof req.query.publisher === 'string' ? req.query.publisher : 'all';
-    const matchesPublisher = (name: string) =>
-      publisher === 'all' ||
-      (publisher === 'official'
-        ? name.startsWith('@aalis/')
-        : publisher === 'third-party'
-          ? !name.startsWith('@aalis/')
-          : true);
     const filterStatus = typeof req.query.status === 'string' ? req.query.status : 'all';
+    /** 类型、安装状态与发布者三项筛选：离线降级的卡片与在线的检索结果共用 */
+    const wanted = (pkg: Pick<MarketplacePackage, 'category' | 'installed' | 'name'>) =>
+      (kind === 'all' ||
+        (kind === 'system' ? pkg.category !== 'plugin' && pkg.category !== 'interface' : pkg.category === kind)) &&
+      (filterStatus === 'all' || (filterStatus === 'installed' ? pkg.installed : !pkg.installed)) &&
+      (publisher === 'official'
+        ? pkg.name.startsWith('@aalis/')
+        : publisher === 'third-party'
+          ? !pkg.name.startsWith('@aalis/')
+          : true);
     const paged = req.query.page !== undefined;
     const page = Math.max(1, Math.min(10000, Number.parseInt(String(req.query.page ?? '1'), 10) || 1));
+    /** 带 page 时只给这一页 */
+    const pageOf = <T>(items: T[]) => (paged ? items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : items);
     const paginate = (packages_: MarketplacePackage[]) => {
-      const filtered = packages_.filter(
-        pkg =>
-          (kind === 'all' ||
-            (kind === 'system' ? pkg.category !== 'plugin' && pkg.category !== 'interface' : pkg.category === kind)) &&
-          (filterStatus === 'all' || (filterStatus === 'installed' ? pkg.installed : !pkg.installed)) &&
-          matchesPublisher(pkg.name),
-      );
+      const filtered = packages_.filter(wanted);
       return {
-        packages: paged ? filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : filtered,
+        packages: pageOf(filtered),
         total: filtered.length,
         page,
         pageSize: PAGE_SIZE,
@@ -753,20 +754,13 @@ export function registerMarketplaceRoutes(
     // 先用检索元数据缩小候选；搜索词还可能命中清单中的显示名和服务名，随后才补候选清单。
     const source = await versionSource();
     const latest = new Map<string, LatestManifest>();
-    const eligible = [...byName.values()]
-      .filter(
-        o =>
-          kind === 'all' ||
-          (kind === 'system'
-            ? !['plugin', 'interface'].includes(classifyPackage(o.package.keywords ?? []))
-            : classifyPackage(o.package.keywords ?? []) === kind),
-      )
-      .filter(
-        o =>
-          filterStatus === 'all' ||
-          (filterStatus === 'installed' ? installed.has(o.package.name) : !installed.has(o.package.name)),
-      )
-      .filter(o => matchesPublisher(o.package.name));
+    const eligible = [...byName.values()].filter(o =>
+      wanted({
+        category: classifyPackage(o.package.keywords ?? []),
+        installed: installed.has(o.package.name),
+        name: o.package.name,
+      }),
+    );
     // 清单有短时缓存；未缓存的查询由同一个有界并发原语调度。
     if (q && 'base' in source) {
       await mapMarketplace(eligible, gone, async o => {
@@ -787,7 +781,7 @@ export function registerMarketplaceRoutes(
         q,
       ),
     );
-    const candidatePage = paged ? candidateAll.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : candidateAll;
+    const candidatePage = pageOf(candidateAll);
     const candidateNames = candidatePage.map(o => o.package.name);
     if ('base' in source && !q) {
       await mapMarketplace(candidateNames, gone, async n => {
@@ -1136,7 +1130,7 @@ export function registerMarketplaceRoutes(
         ? 'packageNameInvalid'
         : typeof version !== 'string' || compareVersions(version, version) === undefined
           ? 'marketVersionInvalid'
-          : !['stable', 'beta', 'prerelease'].includes(requestedChannel)
+          : !MARKET_CHANNELS.includes(requestedChannel)
             ? 'marketChannelInvalid'
             : undefined;
       if (invalid) {
@@ -1202,7 +1196,7 @@ export function registerMarketplaceRoutes(
   route(expressApp, 'POST /api/marketplace/update', async (req, res) => {
     const raw = req.body?.targets;
     const requestedChannel = req.body?.channel;
-    if (requestedChannel !== undefined && !['stable', 'beta', 'prerelease'].includes(requestedChannel)) {
+    if (requestedChannel !== undefined && !MARKET_CHANNELS.includes(requestedChannel)) {
       res.status(400).json({ error: t('marketChannelInvalid') });
       return;
     }
