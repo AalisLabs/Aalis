@@ -45,7 +45,7 @@ register(definition, config?, instanceId?, { disabled? })
   ├─ 读登记选项、校验 definition（取定 uses 里的 required / optional）、拷配置（任一步失败 → false）
   ├─ 停机中、实例 id 已被占用 → false
   ├─ 记下这条登记（配置原样挂上；以 { disabled: true } 登记则显示 disabled，否则 pending）
-  └─ 请求一次评估
+  └─ 请求一次评估（只看 pending 的登记，disabled 的不动）
         required 服务都有没在关的提供者 → 激活（activatePlugin：建激活、装配能力并调用 apply）
         否则保持 pending，等待服务变更
 ```

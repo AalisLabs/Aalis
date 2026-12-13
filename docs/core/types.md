@@ -105,7 +105,7 @@ interface ServiceView<T = unknown> {
 
 interface BindingPort<P> { /* id, identity, seat, present, provider, registrar */ }
 interface Registrar<Item> {
-  add(item: Item): () => void;
+  add(item: Item): () => void | Promise<void>;
 }
 
 function defineService<P>(name: string): ServiceDescriptor<P, P>;
@@ -127,7 +127,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 值导出（插件放进 `uses`）：`lifecycle`、`logger`、`config`、`provide`、`services`。`events` / `hooks` / `contributions` 不在 core，从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入。
 
-宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记，共用同一套服务协议，都须显式 `uses`；上面五项里 `lifecycle`、`provide`、`services` 由内核登记、提供者按调用方的激活交出接口，`config`、`logger` 由 `App` 登记、提供者按实例 id 交出，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
+宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记（`provide` 自己由内核直接登记在根激活上），共用同一套服务协议，都须显式 `uses`；上面五项里 `lifecycle`、`provide`、`services` 由内核登记、提供者按调用方的激活交出接口，`config`、`logger` 由 `App` 登记、提供者按实例 id 交出，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
 
 ```typescript
 interface LifecycleCap {

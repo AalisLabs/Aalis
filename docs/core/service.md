@@ -109,14 +109,15 @@ interface ServiceView<T = unknown> {
 管理、展示面用。插件在 `uses` 里声明 `services` 后经 `services.use` 拿到：
 
 ```typescript
+// ServiceKey 是描述符或服务名；给描述符时 get / all 的结果带它的提供者类型，给名字时是 unknown
 interface Services {
-  get(key: ServiceDescriptor | string): unknown | undefined;
-  all(key: ServiceDescriptor | string): ServiceView[];
-  inspect(key: ServiceDescriptor | string, scope?: { for?: string }): ServiceInfo[];
+  get<K extends ServiceKey>(key: K): ProviderOf<K> | undefined;
+  all<K extends ServiceKey>(key: K): ServiceView<ProviderOf<K>>[];
+  inspect(key: ServiceKey, scope?: PreferenceScope): ServiceInfo[];
   names(): string[];
-  preferred(key: ServiceDescriptor | string, scope?: { for?: string }): string | undefined;
-  prefer(key: ServiceDescriptor | string, contextId: string, scope?: { for?: string }): void;
-  unprefer(key: ServiceDescriptor | string, scope?: { for?: string }): void;
+  preferred(key: ServiceKey, scope?: PreferenceScope): string | undefined;
+  prefer(key: ServiceKey, contextId: string, scope?: PreferenceScope): void;
+  unprefer(key: ServiceKey, scope?: PreferenceScope): void;
 }
 ```
 
