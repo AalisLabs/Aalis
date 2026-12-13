@@ -414,7 +414,7 @@ describe('对别的会话做事：会话管理的 canAccess', () => {
 });
 
 describe('会话设置不在', () => {
-  it('跨会话一律算范围外、被动的不取：某个会话收窄过的范围读不到，不退回全局；同一会话、同一棵会话树照常在范围内', async () => {
+  it('别的场所算范围外，被动的只取同一会话与同一棵会话树里的：某个会话收窄过的范围读不到，不退回全局；同一个场所照常在范围内', async () => {
     const started = await start({ writes: [atG1('readScope', [])] });
     expect(started.sm.canAccess(G1, G2, 'read')).toEqual({ ok: true, inRange: false, passive: true });
 
@@ -427,6 +427,11 @@ describe('会话设置不在', () => {
     });
     expect(started.sm.canAccess(G1, G1, 'read')).toEqual({ ok: true, inRange: true, passive: true });
     expect(started.sm.canAccess(CHILD, G1, 'read')).toEqual({ ok: true, inRange: true, passive: true });
+    expect(started.sm.canAccess(G1, G1B, 'read'), '同一个窗口里的另一段会话').toEqual({
+      ok: true,
+      inRange: true,
+      passive: false,
+    });
   });
 });
 

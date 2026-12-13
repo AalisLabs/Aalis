@@ -240,7 +240,7 @@ const uses = {
   process: optional(processService),
   /** /session 的连接接到它；每条连接到达时现取，不在时关闭连接并写明原因。会话文件的下载请它核验句柄 */
   sessionProtocol: optional(sessionProtocol),
-  /** 登记 webui 审批面：/session 连接上的在场上报与应答记在这个登记身份名下。推出未结的审批进「需要处理」 */
+  /** 登记 webui 审批面：/session 连接上的在场上报与应答记在这个登记身份名下 */
   approvals: optional(approvals),
   /** 会话面板：调用前核会话存在、按会话种类判断适用的页面 */
   sessions: optional(sessionManager),
@@ -841,9 +841,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     res.json({ themes });
   });
 
-  // 前端切换已统一到「服务偏好」：前端是 webui-client 服务的多 provider，切换走
-  // POST /api/services/webui-client/prefer（见上），webui-server 在该偏好变更时重挂 + 广播刷新。
-  // 故不再有独立的 /api/clients* 路由。
+  // 切换前端走「服务偏好」：前端是 webui-client 服务的多 provider，切换走
+  // POST /api/services/webui-client/prefer（见上），webui-server 在该偏好变更时重挂 + 广播刷新，
+  // 不另设切换前端的路由。
 
   // 获取所有平台适配器及其连接状态
   route(expressApp, 'GET /api/platforms', gate(), (_req, res) => {
@@ -1118,8 +1118,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
    * 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis + 根 deps）。
    *
    * **幂等**，可重复调用：装完一个 `aalis-interface` 包后要立刻重跑，否则它不会出现在服务偏好
-   * 的下拉里、必须重启才看得见。幂等是硬要求而非优化——重复 `fork().provide()` 会在服务
-   * 容器里堆同名重复项。已登记过的 id 直接跳过。
+   * 的下拉里、必须重启才看得见。幂等是硬要求而非优化：同一个条目 id 再代登记一次（provide.use）
+   * 不会顶掉前一条，服务容器里会堆出重复的条目。已登记过的 id 直接跳过（pickFreshClients）。
    *
    * 只登记新候选，**不切换活跃前端**：换前端是用户在服务偏好里的显式选择，装了个新的不该把
    * 他正在用的顶掉。
@@ -1147,7 +1147,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
     const scanned = discoverClients(scanDirs, depIds, env);
 
-    // 核对：本轮扫不到的候选要摘掉，不能只增不删。卸载现在会真删 node_modules，
+    // 核对：本轮扫不到的候选要摘掉，不能只增不删。卸载会删掉 node_modules 里的包，
     // 留着的候选指向一个已不存在的目录——它仍在服务池里，被解析到就是整站 404。
     const scannedIds = new Set(scanned.map(c => c.id));
     let removed = 0;
@@ -1163,7 +1163,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     // 摘掉 provider 只改了「服务解析结果」，**真正服务 HTTP 的是 clientDist / staticMiddleware**，
     // 它们在开门时绑定、之后只由 remountActiveClient 更新。不重挂的话，被摘掉的正好是当前
     // 活跃前端时，express.static 仍指向已删目录 —— 请求落到 SPA 兜底、`index.html` 不存在
-    // → 整站 404，而服务池里明明还有别的可用前端。切换偏好那条路径早就这么做了，这里对齐。
+    // → 整站 404，而服务池里明明还有别的可用前端。
     if (removed > 0) remountActiveClient();
 
     const fresh = pickFreshClients(
@@ -1287,7 +1287,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }),
   );
   // 通配绑定地址（0.0.0.0 / ::）是"听在哪"，不是"从哪访问"——直接拼进 URL 会让
-  // autoOpen 打开空白页、access.txt 给出不可点的链接（host 改 0.0.0.0 后实测）。
+  // autoOpen 打开空白页、access.txt 给出不可点的链接。
   // 展示/打开一律用回环；局域网访问地址由用户按本机 IP 自行替换。
   const displayHost = uiConfig.host === '0.0.0.0' || uiConfig.host === '::' ? '127.0.0.1' : uiConfig.host;
   // 端口取实际监听的：配成 0 时由系统挑。IPv6 地址在 URL 里要加方括号
@@ -1315,7 +1315,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   accessWrite = (async () => {
     // 先把文件写出来，再解析它的绝对路径：resolveLocalPath 走 realpath，文件尚未落盘会抛
     // ENOENT 被吞掉，于是「绝对路径」退化成原样重复一遍 URI——偏偏首启（新用户唯一需要
-    // 这行的时刻）必然命中，二次启动因文件已在反而正常。两者原先都是 void，谁先到看调度。
+    // 这行的时刻）必然命中，二次启动因文件已在反而正常。
     if (!(await writeAccessFile(url))) {
       // 写失败上面已 warn 过；再打一条「已写入」只会让人去找一个不存在的文件
       logger.use.warn(

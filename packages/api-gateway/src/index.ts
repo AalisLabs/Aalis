@@ -143,8 +143,7 @@ export interface GatewayService {
  * 第三方插件可以注册到任一相位以获得清晰的语义位置，
  * 无需理解优先级数字、无需与其他插件协商占位。
  *
- * @note 该常量原位于 @aalis/core，cleanup-7 后迁到此处——入站相位是 gateway 的概念，
- *       core 不应知晓。
+ * @note 入站相位是 gateway 的概念，放在网关的契约里，core 不知道它。
  */
 export const INBOUND_PHASE = {
   COMMAND: 'inbound:command',

@@ -64,4 +64,4 @@ interface SessionHistoryService {
 }
 ```
 
-读别的会话的结果：守卫放行时照常读出；不放行时回 `{ error: 原因 }`：判不出来历的是会话管理给的一句，门槛不够、出不了卡或卡没批的是守卫给的原因。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话；会话设置不在时，当前会话所在会话树以外的都按范围外判。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。
+读别的会话的结果：守卫放行时照常读出；不放行时回 `{ error: 原因 }`：判不出来历的是会话管理给的一句，门槛不够、出不了卡或卡没批的是守卫给的原因。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话；会话设置不在时，别的场所的都按范围外判，同一个场所与当前会话所在会话树里的照常在范围内。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。
