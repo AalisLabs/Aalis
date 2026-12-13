@@ -1033,6 +1033,43 @@ describe('给已登记的包换代码', () => {
     expect(app.plugins.getPlugin('zz-hot:2')).toMatchObject({ definition: first, state: 'active' });
     expect(warnings).toEqual(['插件 "zz-hot" 的新定义没有声明 reusable，实例 "zz-hot:2" 不换上它']);
   });
+
+  it('同名的包发现了几份、头一份导入不成：与冷启动同一口径，换上头一份导入成的，再后面的不导入；都不成才交回 false', async () => {
+    const ran: string[] = [];
+    const { app, store } = world();
+    const later = { now: version('v1', ran, undefined) as PluginDefinition | Error };
+    const load = async ({ source }: { source: string }): Promise<PluginDefinition> => {
+      if (source === 'broken') throw new Error('头一份导入不成');
+      if (source === 'last') return version('last', ran, undefined);
+      if (later.now instanceof Error) throw later.now;
+      return later.now;
+    };
+    const loader: PluginLoader = {
+      discover: async () => [
+        { name: 'zz-hot', source: 'broken' },
+        { name: 'zz-hot', source: 'mem' },
+        ...(later.now instanceof Error ? [] : [{ name: 'zz-hot', source: 'last' }]),
+      ],
+      load,
+      reload: load,
+    };
+    const discovery = createPluginDiscovery(app, loader, store);
+    await discovery.loadAll();
+    expect(ran).toEqual(['v1:{}']);
+
+    const second = version('v2', ran, undefined);
+    later.now = second;
+    expect(await discovery.reload('zz-hot')).toBe(true);
+    expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: second, state: 'active' });
+    expect(discovery.loadFailure('zz-hot')).toBeUndefined();
+
+    expect(ran).toEqual(['v1:{}', 'v2:{}']);
+
+    later.now = new Error('后一份也导入不成');
+    expect(await discovery.reload('zz-hot')).toBe(false);
+    expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: second, state: 'active' });
+    expect(discovery.loadFailure('zz-hot')).toBe('后一份也导入不成');
+  });
 });
 
 describe('没加载上的原因', () => {

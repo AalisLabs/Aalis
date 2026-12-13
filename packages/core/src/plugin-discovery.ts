@@ -269,7 +269,7 @@ export function createPluginDiscovery(
    */
   function configuredInstances(batch: ReadonlyMap<string, PluginDefinition> = new Map()): Registration[] {
     const items: Registration[] = [];
-    for (const configKey of Object.keys(doc.get('plugins') ?? {})) {
+    for (const configKey of Object.keys(doc.get('plugins'))) {
       const { moduleName, suffix } = parseInstanceId(configKey);
       if (!suffix || app.plugins.getPlugin(configKey)) continue;
       const definition = batch.get(moduleName) ?? moduleDefinitionOf(app, moduleName);
@@ -329,13 +329,18 @@ export function createPluginDiscovery(
         log.warn(`插件 "${name}" 不是经插件来源加载的，无法重新导入`);
         return false;
       }
-      // 入口与包清单以盘上现在的为准
-      const desc = (await loader.discover(loaderLog)).find(d => d.name === name);
-      if (!desc) {
+      // 入口与包清单以盘上现在的为准。同名的包发现了几份时与冷启动同一口径：前面的没导入成就试后面的，换上头一份导入成的
+      const found = (await loader.discover(loaderLog)).filter(d => d.name === name);
+      if (found.length === 0) {
         log.warn(`没有发现插件 "${name}" 的包，无法重新导入`);
         return false;
       }
-      const imported = await importDefinition(desc, true);
+      let desc = found[0];
+      let imported: PluginDefinition | undefined;
+      for (desc of found) {
+        imported = await importDefinition(desc, true);
+        if (imported) break;
+      }
       if (!imported) return false;
       if (loader.stale?.(imported)) {
         log.warn(`插件 "${name}" 的来源已撤掉，不换上新导入的定义`);
