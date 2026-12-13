@@ -4,12 +4,14 @@ import {
   type ExecutionGuardContext,
   hashedName,
   type Judgment,
+  needsAuthority,
   type OperationPolicy,
   thresholdRank,
   UNDECLARED_POLICY,
   type Verdict,
 } from '@aalis/api-authority';
 import {
+  APPROVAL_PARAM,
   type RegisteredTool,
   type SandboxEscape,
   type ToolCallContext,
@@ -64,18 +66,11 @@ function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: 
   return key === undefined ? inGroups(entry.tool, groups) : switches[key] === 'on';
 }
 
-/** 按声明可能要人批：门槛高于默认等级，或声明了确认 */
-function mayAsk(policy: OperationPolicy): boolean {
-  return policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY;
-}
-
-/** 申请写在调用里的保留参数：要人批的调用在这里写原因，起命令的工具另写出沙箱的申请。工具自己的参数表里不能有它 */
-const APPROVAL_PARAM = '_approval';
 /** 申请参数的写法：格式不对时原样报给模型 */
 const APPROVAL_USAGE = `${APPROVAL_PARAM} 的写法："${APPROVAL_PARAM}": {"reason": "<为什么要这样做>"}`;
 /** 起命令的工具的申请参数的写法 */
 const SANDBOXED_USAGE = `${APPROVAL_USAGE}；命令要出沙箱时另写 "request": {"host": true} 或 {"read": ["<路径>"], "write": ["<路径>"], "network": true}（写要的几项）`;
-/** 给按声明可能要人批的工具（{@link mayAsk}）补上的申请参数 */
+/** 给按声明可能要人批的工具（{@link needsAuthority}）补上的申请参数 */
 const APPROVAL_SCHEMA = {
   type: 'object',
   description: '这次调用要人批准时写：reason 写为什么要这样做，会写在审批卡上。不用批准的调用不写',
@@ -365,7 +360,7 @@ export class ToolRegistry implements ToolService {
     const fn = tool.definition.function;
     const added: Record<string, unknown> = tool.sandboxed
       ? { [APPROVAL_PARAM]: SANDBOXED_APPROVAL_SCHEMA }
-      : mayAsk(policyOf(tool))
+      : needsAuthority(policyOf(tool))
         ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA }
         : {};
     let yieldSeconds: number | undefined;
@@ -412,7 +407,7 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 这个会话看得见的登记里选上的（{@link isSelected}）。没给 selection 即只给不属于任何分组的工具——多人平台上 public 工具的可达性
+   * 这个会话看得见的登记里选上的（{@link isSelected}）。没给 selection 即只给不属于任何分组的工具——多人平台上门槛低的工具够不够得着
    * 靠这道闸（docs/concepts/security-model.md）；分组哪一层都没设时给什么见插件入口的 unsetGroups。选上的工具里有可转后台的，
    * 才连同四个后台任务工具里选上的
    */
@@ -525,7 +520,7 @@ export class ToolRegistry implements ToolService {
     const { tool } = entry;
 
     // 执行闸：与列举面（filtered）同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为
-    // 不可信）；「没选上故不可达」正是 http_request 等 public 破坏性工具在多人平台上的前提判据，单独关掉的工具也靠它。
+    // 不可信）；门槛低的工具在多人平台上不被够得着，靠的就是「没选上故不可达」，单独关掉的工具也靠它。
     // 只在调用方给出 selection 时生效：mcp-server 与编排的 tool 节点不给，各自另有暴露面控制。
     if (callCtx.selection && !isSelected(entry, callCtx.selection)) {
       // 与「未找到」同形：不向闸外的调用者确认该工具存在
@@ -660,7 +655,7 @@ export class ToolRegistry implements ToolService {
       // 判不出来历的拒与权限无关，没有守卫照样拒
       const refused = judgments?.find(judgment => !judgment.ok);
       if (refused) return refused;
-      if (mayAsk(policyOf(tool))) {
+      if (needsAuthority(policyOf(tool))) {
         // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
         // 需要更高等级或需要确认的工具一律拒绝，默认等级可用且无需确认的照常执行。
         const refusal = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
@@ -786,26 +781,20 @@ function takeFlags(
  * 返回错误字符串（有问题时），或 null（通过）。
  */
 function validateToolArgs(toolName: string, definition: ToolDefinition, args: Record<string, unknown>): string | null {
-  const params = definition.function.parameters;
-  if (!params || typeof params !== 'object') return null;
-
-  const properties = params.properties as Record<string, unknown> | undefined;
-  const required = params.required as string[] | undefined;
-  const noExtra = params.additionalProperties === false;
+  // 登记时已确认参数表带 properties（见 register 里保留参数的检查）
+  const { properties, required, additionalProperties } = definition.function.parameters;
 
   const errors: string[] = [];
 
   // 必填项缺失
-  if (required && properties) {
-    for (const key of required) {
-      if (!(key in args)) {
-        errors.push(`缺少必填参数 "${key}"`);
-      }
+  for (const key of required ?? []) {
+    if (!(key in args)) {
+      errors.push(`缺少必填参数 "${key}"`);
     }
   }
 
   // 多余/未知参数（仅在 additionalProperties: false 时）
-  if (noExtra && properties) {
+  if (additionalProperties === false) {
     const knownKeys = Object.keys(properties);
     const extraKeys = Object.keys(args).filter(k => !knownKeys.includes(k));
     if (extraKeys.length > 0) {

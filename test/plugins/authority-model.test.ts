@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { thresholdRank } from '../../packages/api-authority/src/index.js';
+import { DEFAULT_AUTHORITY, thresholdRank } from '../../packages/api-authority/src/index.js';
 import {
-  DEFAULT_AUTHORITY,
   isGrantEntry,
   isGroupName,
   isThreshold,
@@ -38,7 +37,6 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行
   const base = {
     level: DEFAULT_AUTHORITY,
     minLevel: DEFAULT_AUTHORITY,
-    isOwner: false,
     capability: 'tool:weather',
     granted: [],
   };
@@ -48,11 +46,11 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行
     expect(resolveAccess({ ...base, level: 4, minLevel: 5 })).toBe('below');
   });
   it('owner(∞) 放行（等级无关，永不被有限门槛锁出）', () => {
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, minLevel: 999 })).toBe('allow');
+    expect(resolveAccess({ ...base, level: OWNER_RANK, minLevel: 999 })).toBe('allow');
   });
   it('全局硬禁 deniedCapabilities 压过 owner（deny>owner 不变量）', () => {
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:weather'] })).toBe('refuse');
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:*'] })).toBe('refuse');
+    expect(resolveAccess({ ...base, level: OWNER_RANK, denied: ['tool:weather'] })).toBe('refuse');
+    expect(resolveAccess({ ...base, level: OWNER_RANK, denied: ['tool:*'] })).toBe('refuse');
   });
   it('封禁(负数) 压过 0 级门槛：连门槛 0 的操作也拒', () => {
     expect(resolveAccess({ ...base, level: -1, minLevel: DEFAULT_AUTHORITY })).toBe('refuse');

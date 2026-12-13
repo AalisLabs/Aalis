@@ -4,31 +4,28 @@
 // 单 owner 个人 bot 的「好管」权限：每个外部身份一个**整数等级**（越大越高，默认 0，
 // 封禁=负数），每个操作一个**门槛**（操作声明的，owner 可逐条覆盖成任意整数或只有 owner）；
 // 另可属于任意几个**权限组**（具名的放行集合，只加放行，组之间合起来算）。
-// owner = ∞（不在等级轴上，靠 owners 列表归属），永不被任何门槛锁出。
-// 裁决优先级（首个命中即定，硬禁先于 owner 与等级放行）：
+// owner = ∞（不在等级轴上，靠 owners 列表归属），落不进封禁，任何门槛都压不过它，永不被锁出。
+// 裁决优先级（首个命中即定，硬禁先于等级放行）：
 //   1. 全局硬禁 deniedCapabilities  → 拒（压过 owner，保 deny>owner 不变量；配置总闸，非 per-user）
-//   2. owner                        → 放行
-//   3. 封禁（等级小于 0）            → 拒（负数的门槛与权限组都不放行）
-//   4. 等级 level >= 操作门槛        → 放行
-//   5. 所属组里有条目覆盖这个操作    → 放行；否则门槛不够
+//   2. 封禁（等级小于 0）            → 拒（负数的门槛与权限组都不放行）
+//   3. 等级 level >= 操作门槛        → 放行（owner 的 ∞ 在这一步放行）
+//   4. 所属组里有条目覆盖这个操作    → 放行；否则门槛不够
 // 拒的不出审批卡；门槛不够的工具调用可以出卡，由够门槛的人批。
 // 确认轴（confirm/HITL）正交，不在此函数（owner 也受它约束，防注入借权）。
 // 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind。
 // ════════════════════════════════════════════════════════════
 
-/** owner 等级（∞）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
-export const OWNER_RANK = Number.POSITIVE_INFINITY;
-
 import {
-  DEFAULT_AUTHORITY,
   type InboundTurn,
   type OriginKind,
   type OriginTurn,
   type Threshold,
+  thresholdRank,
 } from '@aalis/api-authority';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
 
-export { DEFAULT_AUTHORITY };
+/** owner 等级（∞，与门槛只有 owner 同一个数）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
+export const OWNER_RANK = thresholdRank('owner');
 
 // ── glob（`*` 通配任意字符段）──────────────
 function capMatches(pattern: string, value: string): boolean {
@@ -85,7 +82,6 @@ interface AccessInput {
   level: number;
   /** 操作最低等级 */
   minLevel: number;
-  isOwner: boolean;
   /** 全局硬禁 glob（config.deniedCapabilities，配置总闸，非 per-user） */
   denied?: readonly string[];
   /** 被裁决的能力串（command:x / tool:x） */
@@ -102,10 +98,9 @@ interface AccessInput {
 export function resolveAccess(input: AccessInput): 'allow' | 'refuse' | 'below' {
   const capabilities = input.alias === undefined ? [input.capability] : [input.capability, input.alias];
   if (capabilities.some(cap => matchAnyCap(input.denied ?? [], cap))) return 'refuse'; // 1. 全局硬禁，压过 owner
-  if (input.isOwner) return 'allow'; // 2. owner（∞）
-  if (input.level < 0) return 'refuse'; // 3. 封禁，负数的门槛也不放行
-  if (input.level >= input.minLevel) return 'allow'; // 4. 等级门槛
-  // 5. 所属组覆盖
+  if (input.level < 0) return 'refuse'; // 2. 封禁，负数的门槛也不放行
+  if (input.level >= input.minLevel) return 'allow'; // 3. 等级门槛，owner（∞）在这里放行
+  // 4. 所属组覆盖
   return capabilities.some(cap => grantsCover(input.granted, cap, input.toolGroups)) ? 'allow' : 'below';
 }
 

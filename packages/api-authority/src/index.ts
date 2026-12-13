@@ -49,6 +49,14 @@ export function thresholdRank(threshold: Threshold): number {
 /** 未登记外部身份的默认等级。 */
 export const DEFAULT_AUTHORITY = 0;
 
+/**
+ * 按声明，默认等级的人不经权限插件用不了的操作：门槛高于默认等级，或要确认。没有权限插件时这类操作一律执行不了（等同人人都是
+ * 默认等级、没人能确认）；有权限插件时它们可能要人批。工具执行器与指令表同一个判据
+ */
+export function needsAuthority(policy: OperationPolicy): boolean {
+  return policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY;
+}
+
 // ============================================================
 // 执行守卫（跨切面：commands / tools 服务通过 setExecutionGuard 注入）
 // ============================================================
@@ -239,7 +247,7 @@ export function originTurnOf(inputs: readonly [IncomingMessage, ...IncomingMessa
 export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 // ============================================================
-// 能力统一闸（裁决序：deniedCapabilities 硬禁 > owner(∞) > 封禁 > 用户 level >= 操作门槛 > 所属权限组覆盖）
+// 能力统一闸
 // ============================================================
 
 /**
@@ -302,12 +310,6 @@ export interface AuthorityService {
    * 恒为 owner，但不是登记的账号，不算
    */
   ownerOn(platform: string): UserIdentity | undefined;
-
-  /**
-   * 这一轮从哪里来（{@link OriginKind}）：只看消息事实（来源、发起它的那一轮、这一轮有没有人），不看会话类型与受众，
-   * 不判是不是 owner，不按这一轮是谁判
-   */
-  originOf(turn: OriginTurn): OriginKind;
 
   /**
    * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人

@@ -1,11 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { type OriginKind, type OriginTurn, originTurnOf, peopleOf } from '../../packages/api-authority/src/index.js';
 import { markTriggered } from '../../packages/api-trigger/src/index.js';
-import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { originKind } from '../../packages/plugin-authority/src/authority-model.js';
 import { type FromTurn, type IncomingMessage, onePerson } from '../../packages/schema-message/src/index.js';
-import { mkConfig, noFileStorage } from '../fixtures/authority.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 发起回合的类别：按这一轮从哪里来判，不看会话类型与受众，也不判是不是 owner。
@@ -135,18 +132,10 @@ const rows: Array<[string, OriginTurn, OriginKind]> = [
   ],
 ];
 
-describe('权限服务的 originOf', () => {
-  // 判据是 authority-model 的 originKind：不读会话记录，权限服务不用会话管理
-  const manager = new AuthorityManager(mkConfig({ owners: [OWNER_ON_QQ] }), silentLogger(), noFileStorage);
-
+describe('发起回合的类别 originKind', () => {
+  // 只看消息事实：不读会话记录，不判是不是 owner
   it.each(rows)('%s', (_label, turn, kind) => {
-    expect(manager.originOf(turn)).toBe(kind);
-  });
-
-  it('类别只看消息事实，不收 isOwner', () => {
-    const turn: OriginTurn = { sessionId: GROUP, ...MEMBER, people: [MEMBER], inbound: {} };
-    // @ts-expect-error originKind 只收这一轮，不收判 owner 的函数
-    expect(originKind(turn, () => true)).toBe('hand');
+    expect(originKind(turn)).toBe(kind);
   });
 
   it('类别只有 hand 与 autonomous 两值：子任务与续做一样随发起它的那一轮，不单设一类（类型层断言，带测试的类型检查守着）', () => {

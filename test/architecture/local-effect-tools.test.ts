@@ -134,15 +134,8 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
 };
 
-/** 准许出现 `_approval` 的包 */
-const APPROVAL_PACKAGES = new Set([
-  'api-authority',
-  'api-tools',
-  'plugin-authority',
-  'plugin-custom-tools',
-  'plugin-reach',
-  'plugin-tools',
-]);
+/** 准许写出 `_approval` 的包：工具契约定义常量，权限契约的说明与触及给模型的环境说明提到它；别处一律经常量引用 */
+const APPROVAL_PACKAGES = new Set(['api-authority', 'api-tools', 'plugin-reach']);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -201,7 +194,7 @@ describe('碰本机的第一方工具', () => {
     expect(touching).toEqual(judging);
   });
 
-  it('`_approval` 只在执行器、工具契约与权限契约、权限插件、校验用户工具参数名与触及的环境说明里出现', () => {
+  it('`_approval` 只在工具契约、权限契约与触及的环境说明里写出，别处经工具契约的常量引用', () => {
     const found = new Set(PACKAGES.filter(pkg => packageSources(pkg).some(({ text }) => text.includes('_approval'))));
     expect(found).toEqual(APPROVAL_PACKAGES);
   });

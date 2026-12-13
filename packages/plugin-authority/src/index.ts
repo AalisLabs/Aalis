@@ -1,13 +1,13 @@
 import { approvals } from '@aalis/api-approval';
 import type { ExecutionGuardContext, OperationPolicy, Threshold, UserIdentity, Verdict } from '@aalis/api-authority';
-import { authority as authorityService, withinScope } from '@aalis/api-authority';
+import { authority as authorityService, DEFAULT_AUTHORITY, withinScope } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { reach } from '@aalis/api-reach';
 import { layerLabel, SETTINGS_ABSENT, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
-import { tools as toolsService } from '@aalis/api-tools';
+import { APPROVAL_PARAM, tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
@@ -23,7 +23,7 @@ import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { onePerson } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
-import { DEFAULT_AUTHORITY, isGrantEntry, isGroupName } from './authority-model.js';
+import { isGrantEntry, isGroupName, originKind } from './authority-model.js';
 import { t } from './texts.js';
 
 // ===== 插件入口 =====
@@ -184,13 +184,13 @@ async function run(caps: Caps): Promise<void> {
       ok: false,
       reason: t(key, { need }),
     });
-    if (manager.originOf(g) !== 'hand') return refuse('noCardAutonomous');
+    if (originKind(g) !== 'hand') return refuse('noCardAutonomous');
     if (boundary?.onBoundary === 'deny') return refuse('noCardBoundary');
     if (!caps.approvals.present) return refuse('approvalsAbsent');
     if (!g.reason) {
       const example = JSON.stringify({
         ...g.args,
-        _approval: { reason: '…', ...(g.request && { request: g.request }) },
+        [APPROVAL_PARAM]: { reason: '…', ...(g.request && { request: g.request }) },
       });
       return { ok: false, reason: t('noCardReason', { need, example }) };
     }
@@ -686,7 +686,14 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       );
     };
   const IDENTITY_INPUT = {
-    platform: { type: 'string', label: t('platform'), required: true, description: t('platformHint') },
+    // 表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号就拆不回原样
+    platform: {
+      type: 'string',
+      label: t('platform'),
+      required: true,
+      pattern: '^[^:]+$',
+      description: t('platformHint'),
+    },
     userId: { type: 'string', label: t('userId'), required: true },
   } as const;
   const GRANTS = {
@@ -919,7 +926,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                   .map(u => ({
                     identity: `${u.platform}:${u.userId}`,
                     level: u.level,
-                    memberOf: u.groups.length > 0 ? t('groupList', { groups: memberGroups(manager, u.groups) }) : '',
+                    memberOf: u.groups.length > 0 ? t('list', { items: memberGroups(manager, u.groups) }) : '',
                     // 不显示，与「设权限组」的输入项同名，表单按它预填
                     groups: u.groups,
                     note: u.note ?? '',
@@ -1048,6 +1055,8 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                       .filter(op => op.pluginName === rowKey)
                       .map(op => {
                         const entry = set[op.capability];
+                        const policy = effectiveOf(op);
+                        const effective = policyText(policy, rowsOf(op, policy));
                         return {
                           capability: op.capability,
                           display: op.display,
@@ -1060,11 +1069,8 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
                           effective:
                             op.byName !== undefined && Object.hasOwn(set, op.byName)
-                              ? textClauses([
-                                  policyText(effectiveOf(op), rowsOf(op, effectiveOf(op))),
-                                  t('sharedOverride', { capability: op.byName }),
-                                ])
-                              : policyText(effectiveOf(op), rowsOf(op, effectiveOf(op))),
+                              ? textClauses([effective, t('sharedOverride', { capability: op.byName })])
+                              : effective,
                           tool: op.type === 'tool',
                           command: op.type === 'command',
                           setting: op.type === 'setting',

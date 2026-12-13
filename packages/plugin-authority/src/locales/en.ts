@@ -68,7 +68,7 @@ export default defineLocale<Source>()({
   sharedOverride: 'an override without hash, {capability}, also applies to everything with this name',
   commandOperation: '{command} ({plugin})',
   platform: 'Platform',
-  platformHint: 'e.g. onebot',
+  platformHint: 'e.g. onebot, no colon',
   userId: 'User ID',
   pageTitle: 'Permissions',
   setLevel: 'Set level',
@@ -153,7 +153,6 @@ export default defineLocale<Source>()({
   unknownGroups: 'No such permission groups: {groups, list}; existing groups: {known, list}',
   noGroupsDefined: 'No such permission groups: {groups, list}; no group has been created yet',
   undefinedGroup: '{name} (undefined)',
-  groupList: '{groups, list}',
   memberOf: 'Permission groups: {groups, list}',
   permDescription:
     "Set a user's permission groups; replaces the current ones, and giving no group names clears them. Groups are created on the permissions page in the WebUI",

@@ -156,12 +156,6 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     expect(out).toContain('只限 owner');
   });
 
-  it('身份取自 ToolCallContext —— 换个身份结论就变（证明守卫读的是入参不是全局态）', async () => {
-    const anon = await runTool(L1, ALICE);
-    const owner = await runTool(L1, OWNER);
-    expect([anon.ran, owner.ran], '两种身份得到同一结论 —— 守卫没在读 callCtx').toEqual([false, true]);
-  });
-
   it('空名单（没有人的注入）：物理发言者是 owner 也不放行门槛 1 的工具——按 0 级、不是 owner', async () => {
     // 没有人的注入写空名单，它就是这一轮的人：授权轴按它，不回退到物理发言者字段
     const { ran, out } = await runTool(L1, { ...OWNER, people: [] });

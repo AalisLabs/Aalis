@@ -19,7 +19,7 @@ import { type ReachRequest, reach } from '@aalis/api-reach';
 import { commandResult, prepareCommand, sandbox } from '@aalis/api-sandbox';
 import { sessionManager } from '@aalis/api-session-manager';
 import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
-import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
+import { APPROVAL_PARAM, type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -45,8 +45,6 @@ const NEXT_TURN = '下一回合生效';
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** 参数名要能当环境变量名的一段 */
 const PARAM = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** 执行器给声明了 sandboxed 的工具补上的出沙箱申请参数 */
-const APPROVAL_PARAM = '_approval';
 const isWin = process.platform === 'win32';
 
 const configSchema = defineConfig({

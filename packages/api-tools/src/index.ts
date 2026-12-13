@@ -488,6 +488,9 @@ export type BackgroundTaskChange = { task: BackgroundTask } | { removed: string;
  */
 export const BACKGROUND_TASK_NOTICE = 'background-task';
 
+/** 申请写在调用里的保留参数：要人批的调用在这里写原因，起命令的工具另写出沙箱的申请。工具自己的参数表里不能有它 */
+export const APPROVAL_PARAM = '_approval';
+
 /** 结束通知带给界面的事实：工具名、结局与用时（毫秒），失败的命令取得到退出码时带上 */
 export type BackgroundTaskNoticeFacts = {
   tool: string;

@@ -2,9 +2,8 @@ import {
   type AuthorityService,
   type AuthorityUserEntry,
   type AuthorizeRequest,
+  DEFAULT_AUTHORITY,
   type OperationPolicy,
-  type OriginKind,
-  type OriginTurn,
   type Threshold,
   type TurnPeople,
   thresholdRank,
@@ -14,14 +13,7 @@ import type { StorageService } from '@aalis/api-storage';
 import type { HostConfig, Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { identityKey } from '@aalis/schema-message';
-import {
-  DEFAULT_AUTHORITY,
-  isThreshold,
-  matchAnyCap,
-  OWNER_RANK,
-  originKind,
-  resolveAccess,
-} from './authority-model.js';
+import { isThreshold, matchAnyCap, OWNER_RANK, resolveAccess } from './authority-model.js';
 import { t } from './texts.js';
 import { type UserRecord, UserStore } from './user-store.js';
 
@@ -33,8 +25,7 @@ const everyone = (people: TurnPeople): ReadonlyArray<UserIdentity | undefined> =
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
 // owner=∞；每个外部身份一个登记等级（缺省 0，封禁=负数），可属于任意几个权限组；操作一个门槛（声明的，owner 在
-// authorityOverrides 里改过的按改过的）；裁决 deniedCapabilities(全局硬禁) > owner > 封禁 > 等级不低于门槛 >
-// 所属组覆盖（纯函数在 authority-model）。一轮带的是人：名单里每个人各自过，人人都过才放行，等级与组每次判时现查。
+// authorityOverrides 里改过的按改过的）；裁决的先后见 authority-model 的 resolveAccess。一轮带的是人：名单里每个人各自过，人人都过才放行，等级与组每次判时现查。
 // 组定义在宿主配置 authorityGroups，成员关系记在用户记录里，读写只在本类上。
 // confirm 轴另在执行守卫里（plugin-authority 的 index.ts），要不要确认由这里叠上覆盖之后给出（policyOf）。
 // 数据层（users.json v5 的等级与组成员存储）委托给 UserStore。
@@ -70,10 +61,6 @@ export class AuthorityManager implements AuthorityService {
 
   ownerOn(platform: string): UserIdentity | undefined {
     return (this.config.get('owners') ?? []).find((o: UserIdentity) => o.platform === platform);
-  }
-
-  originOf(turn: OriginTurn): OriginKind {
-    return originKind(turn);
   }
 
   /**
@@ -129,7 +116,6 @@ export class AuthorityManager implements AuthorityService {
       const verdict = resolveAccess({
         level,
         minLevel,
-        isOwner: person !== undefined && this.isOwner(person.platform, person.userId),
         denied,
         capability,
         alias,

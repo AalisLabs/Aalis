@@ -452,6 +452,16 @@ describe('Owner', () => {
     expect(manager.isOwner('onebot', 'boss')).toBe(false);
     await expect(act('removeOwner', { rowKey: 'onebot:boss' })).rejects.toThrow('500 onebot:boss 不是 owner');
   });
+
+  it('平台里带冒号的身份不收：表格的行键按第一个冒号拆回，收下就移除不掉、还会与别的身份撞键', async () => {
+    const { manager, act, config } = await boot();
+    await expect(act('addOwner', { input: { platform: 'onebot:main', userId: '42' } })).rejects.toThrow(/^400/);
+    await expect(act('addUser', { input: { platform: 'onebot:main', userId: '42', level: 1 } })).rejects.toThrow(
+      /^400/,
+    );
+    expect(config.get('owners') ?? []).toEqual([]);
+    expect(manager.listUsers()).toEqual([]);
+  });
 });
 
 describe('操作门槛', () => {

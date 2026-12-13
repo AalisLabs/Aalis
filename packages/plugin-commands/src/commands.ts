@@ -1,8 +1,8 @@
 import {
   type AuthorityService,
-  DEFAULT_AUTHORITY,
   type ExecutionGuard,
   hashedName,
+  needsAuthority,
   thresholdRank,
   UNDECLARED_POLICY,
 } from '@aalis/api-authority';
@@ -443,7 +443,7 @@ export class CommandRegistry implements CommandService {
         confirmIntent: input.confirmIntent,
       });
       if (!verdict.ok) return verdict.reason;
-    } else if (needsAuthority(cmd)) {
+    } else if (needsAuthority(cmd.policy)) {
       return t('needsAuthority', { command: `${this.prefix}${cmd.exposed}` });
     }
 
@@ -600,7 +600,7 @@ export class CommandRegistry implements CommandService {
    * 没有时按执行时同样的 fail-closed
    */
   private permits(cmd: Command, caller: Caller): boolean {
-    if (!this.authority.present) return !needsAuthority(cmd);
+    if (!this.authority.present) return !needsAuthority(cmd.policy);
     return (
       this.authority.use.authorize(caller.people, {
         capability: `command:${cmd.name}`,
@@ -755,14 +755,6 @@ export function continues(result: unknown): result is CommandContinuation {
 function asksHelp(tokens: string[]): boolean {
   const end = tokens.indexOf('--');
   return (end < 0 ? tokens : tokens.slice(0, end)).some(t => t === '-h' || t === '--help');
-}
-
-/**
- * 没有权限插件时执行不了的指令：要比默认等级高，或要人确认。没有守卫时 fail-closed，口径与 plugin-tools 相同：
- * 等同人人都是默认等级、没人能确认
- */
-function needsAuthority(cmd: Command): boolean {
-  return cmd.policy.confirm || thresholdRank(cmd.policy.level) > DEFAULT_AUTHORITY;
 }
 
 type Quote = '"' | "'";
