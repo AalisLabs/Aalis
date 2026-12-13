@@ -29,9 +29,7 @@ export default defineLocale<Source>()({
   notSnapshotDirectory: 'Not snapshotted (a directory, or reading failed)',
   tooLarge: 'File too large ({size} > {max})',
   noCheckpoint: 'The checkpoint does not exist',
-  noLocalFiles:
-    'Not written back: no reach credential from whoever is rewinding, or the storage has no local file view',
-  noMemory: 'No memory service, so the conversation was not rolled back',
+  noCredential: 'Not written back: no reach credential from whoever is rewinding',
   deleteMessagesFailed: 'Deleting messages failed: {error}',
   messagesNotCaptured:
     "This turn's messages were not captured when it was committed; the conversation was not rolled back",

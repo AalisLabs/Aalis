@@ -128,7 +128,6 @@ export const InitializeParamsSchema = z.object({
 export const FeaturesSchema = z.object({
   send: z.boolean(),
   rewind: z.boolean(),
-  rewindRange: z.boolean().optional(),
   compress: z.boolean(),
   settings: z.boolean(),
   workspaces: z.boolean(),
@@ -952,7 +951,10 @@ export const CommandsListResultSchema = z.object({
 /** 停止：带 turnId 时只停那一轮，不是正在跑的那一轮回 expected-turn-mismatch */
 export const TurnAbortParamsSchema = z.object({ sessionId: z.string(), turnId: z.string().optional() });
 
-/** 回滚一轮：code 只回滚文件，chat 只删这一轮的对话，code-and-chat 两样都做 */
+/**
+ * 回滚一轮：code 只回滚文件，chat 只删这一轮的对话，code-and-chat 两样都做。带 expectedRevision（turn/rewind/preview 给的
+ * revision）的是范围回滚：从这一轮回滚到会话末尾，只限 owner 自己的会话
+ */
 export const TurnRewindParamsSchema = z.object({
   sessionId: z.string(),
   turnId: z.string(),
@@ -960,6 +962,7 @@ export const TurnRewindParamsSchema = z.object({
   expectedRevision: z.string().optional(),
 });
 
+/** 范围回滚的预览：执行时要交回的修订号、牵涉的回合、文件数、消息数、能不能执行，同 api-checkpoint 的 RangePreview */
 export const TurnRewindPreviewResultSchema = z.object({
   revision: z.string(),
   turnIds: z.array(z.string()),
@@ -970,7 +973,8 @@ export const TurnRewindPreviewResultSchema = z.object({
 
 /**
  * 回滚与撤销回滚的结果，含义同 api-checkpoint 的 RollbackResult（删掉的各条不上线）；删掉的输入里有 owner 发的提问时另有 prompt：
- * 它们的文字（同时间线上提问条目的文字），空行连起来，客户端放回输入框
+ * 它们的文字（同时间线上提问条目的文字），空行连起来，客户端放回输入框。范围回滚与它的撤销同 RangeRollbackResult：另带 turnIds
+ * 与存下了恢复记录时的 rangeId，ok 要 errors 与 conflicts 都为空，prompt 只取目标那一轮的
  */
 export const TurnRewindResultSchema = z.object({
   ok: z.boolean(),
@@ -1207,7 +1211,7 @@ export const sessionMethods = {
   'session/compress': { params: SessionTargetSchema, result: EmptySchema },
   'turn/rewind': { params: TurnRewindParamsSchema, result: TurnRewindResultSchema },
   'turn/rewind/preview': { params: TurnRewindParamsSchema, result: TurnRewindPreviewResultSchema },
-  /** 撤销这一轮上一次回滚对文件做的改动；没有可撤销的回滚时结果里写原因 */
+  /** 撤销这一轮上一次回滚对文件做的改动，带 rangeId 时撤销那次范围回滚；没有可撤销的回滚时结果里写原因 */
   'turn/rewind/undo': {
     params: z.object({ sessionId: z.string(), turnId: z.string(), rangeId: z.string().optional() }),
     result: TurnRewindResultSchema,

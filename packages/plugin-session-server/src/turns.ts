@@ -40,25 +40,6 @@ const RESUME_PROMPT =
 
 type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
 
-type RangeCheckpoint = CheckpointService &
-  Required<Pick<CheckpointService, 'previewRange' | 'rollbackRange' | 'undoRange'>>;
-
-/** 旧提供者只有单轮方法。对选中登记的句柄核对范围方法，调用期间固定这一家。 */
-export function selectedRangeCheckpoint(selection: ServiceSelection<CheckpointService>): RangeCheckpoint | undefined {
-  const provider = selection.list().find(entry => entry.selected)?.use;
-  if (!provider) return undefined;
-  try {
-    return typeof provider.previewRange === 'function' &&
-      typeof provider.rollbackRange === 'function' &&
-      typeof provider.undoRange === 'function'
-      ? (provider as RangeCheckpoint)
-      : undefined;
-  } catch (err) {
-    if (err instanceof Error && err.name === 'ServiceUnavailableError') return undefined;
-    throw err;
-  }
-}
-
 interface TurnControlDeps {
   events: Events;
   /** 发出的入站消息只有它收 */
@@ -212,12 +193,6 @@ export function createTurnControl(deps: TurnControlDeps) {
     return { checkpoint, credential };
   }
 
-  function rangeRewinder() {
-    const provider = selectedRangeCheckpoint(deps.checkpoint);
-    if (!provider) throw failure('unsupported', t('noCheckpointRange'));
-    return provider;
-  }
-
   function requireRangeIdle(sessionId: string, peer: SessionPeer) {
     const { platform, userId } = peer.identity;
     if (!deps.isOwner(platform, userId) || sessionKind(requireSession(sessionId)) !== 'owner')
@@ -233,17 +208,12 @@ export function createTurnControl(deps: TurnControlDeps) {
       throw failure('conflict', t('rangeWait'));
   }
 
-  async function withRangeGuard<T>(sessionId: string, peer: SessionPeer, run: () => Promise<T>): Promise<T> {
-    requireRangeIdle(sessionId, peer);
-    rangeBusy.add(sessionId);
-    try {
-      return await run();
-    } finally {
-      rangeBusy.delete(sessionId);
-    }
-  }
-  async function withLegacyRewindGuard<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
-    ensureNotRangeBusy(sessionId);
+  /**
+   * 回滚、撤销与范围预览期间挡住这个会话的发送、压缩与别的回滚；ready 先核能不能开始：范围的用 requireRangeIdle，单轮的只要没有
+   * 范围操作在跑
+   */
+  async function withRewindGuard<T>(sessionId: string, ready: () => void, run: () => Promise<T>): Promise<T> {
+    ready();
     rangeBusy.add(sessionId);
     try {
       return await run();
@@ -304,21 +274,23 @@ export function createTurnControl(deps: TurnControlDeps) {
       }
       return {};
     },
-    'turn/rewind/preview': async ({ sessionId, turnId, scope }, conn) => {
-      return withRangeGuard(sessionId, conn.peer, async () => {
-        const checkpoint = rangeRewinder();
-        return checkpoint.previewRange(sessionId, turnId, scope);
-      });
-    },
+    'turn/rewind/preview': ({ sessionId, turnId, scope }, conn) =>
+      withRewindGuard(
+        sessionId,
+        () => requireRangeIdle(sessionId, conn.peer),
+        async () => {
+          if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
+          return deps.checkpoint.use.previewRange(sessionId, turnId, scope);
+        },
+      ),
     'turn/rewind': async ({ sessionId, turnId, scope, expectedRevision }, conn) => {
       const run = async () => {
         const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
-        const range = expectedRevision === undefined ? undefined : rangeRewinder();
         // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
         const { removedMessages, ...result } =
           expectedRevision === undefined
             ? await checkpoint.rollback(sessionId, turnId, scope, credential)
-            : await range!.rollbackRange(sessionId, turnId, scope, expectedRevision, credential);
+            : await checkpoint.rollbackRange(sessionId, turnId, scope, expectedRevision, credential);
         const draftMessages =
           expectedRevision === undefined
             ? removedMessages
@@ -326,21 +298,28 @@ export function createTurnControl(deps: TurnControlDeps) {
         const prompt = deps.ownerPrompt(sessionId, draftMessages);
         return prompt === undefined ? result : { ...result, prompt };
       };
-      return expectedRevision === undefined
-        ? withLegacyRewindGuard(sessionId, run)
-        : withRangeGuard(sessionId, conn.peer, run);
+      return withRewindGuard(
+        sessionId,
+        expectedRevision === undefined
+          ? () => ensureNotRangeBusy(sessionId)
+          : () => requireRangeIdle(sessionId, conn.peer),
+        run,
+      );
     },
     'turn/rewind/undo': async ({ sessionId, turnId, rangeId }, conn) => {
       const run = async () => {
         const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
-        const range = rangeId === undefined ? undefined : rangeRewinder();
         const { removedMessages: _none, ...result } =
           rangeId === undefined
             ? await checkpoint.undoRollback(sessionId, turnId, credential)
-            : await range!.undoRange(sessionId, rangeId, credential);
+            : await checkpoint.undoRange(sessionId, rangeId, credential);
         return result;
       };
-      return rangeId === undefined ? withLegacyRewindGuard(sessionId, run) : withRangeGuard(sessionId, conn.peer, run);
+      return withRewindGuard(
+        sessionId,
+        rangeId === undefined ? () => ensureNotRangeBusy(sessionId) : () => requireRangeIdle(sessionId, conn.peer),
+        run,
+      );
     },
     'plan/clear': async ({ sessionId }) => {
       requireSession(sessionId);

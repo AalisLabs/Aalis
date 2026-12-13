@@ -74,6 +74,8 @@ afterEach(() => {
 });
 
 const timeline = () => main().findByRole('region', { name: '对话' });
+/** 不是 owner 自己的会话（子会话）：owner 自己的会话里回滚走范围回滚，单轮回滚的入口与菜单用它 */
+const SUBTASK = { session: { kind: 'task' } } as const;
 /** 差异里某段文字所在的那一行：增删与各格的文字（有行号栏时先是两侧的行号，再是增删标记与这一行） */
 const diffRow = (text: HTMLElement) => {
   const row = text.closest<HTMLElement>('[data-op]');
@@ -641,17 +643,20 @@ describe('时间线', () => {
     const rewound: unknown[] = [];
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '改一下配置'),
-          turn('t1', { outcome: 'aborted' }),
-          agentMessage('a1', '好的，我先改', { turnId: 't1' }),
-          userMessage('u2', '再试一次'),
-          turn('t2', { outcome: 'error' }),
-          agentMessage('a2', '出错前说的', { turnId: 't2' }),
-          userMessage('u3', '还在吗'),
-          turn('t3'),
-          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '改一下配置'),
+            turn('t1', { outcome: 'aborted' }),
+            agentMessage('a1', '好的，我先改', { turnId: 't1' }),
+            userMessage('u2', '再试一次'),
+            turn('t2', { outcome: 'error' }),
+            agentMessage('a2', '出错前说的', { turnId: 't2' }),
+            userMessage('u3', '还在吗'),
+            turn('t3'),
+            rewind([{ turnId: 't1' }, { turnId: 't2' }]),
+          ],
+          SUBTASK,
+        ),
       'turn/rewind': params => {
         rewound.push(params);
         return {
@@ -728,7 +733,6 @@ describe('时间线', () => {
       }),
     });
     const log = within(await timeline());
-    act(() => server().notify('features/changed', { features: { ...INIT.features, rewindRange: true } }));
     const open = () => {
       fireEvent.click(log.getByRole('button', { name: '回到这一轮之前' }));
       fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的对话' }));
@@ -761,15 +765,18 @@ describe('时间线', () => {
     ];
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          ...[1, 2, 3, 4, 5].flatMap(asked),
-          rewind([
-            { turnId: 't1' },
-            { turnId: 't2', files: false },
-            { turnId: 't3', undo: true },
-            { turnId: 't4', chat: false },
-          ]),
-        ]),
+        snapshot(
+          [
+            ...[1, 2, 3, 4, 5].flatMap(asked),
+            rewind([
+              { turnId: 't1' },
+              { turnId: 't2', files: false },
+              { turnId: 't3', undo: true },
+              { turnId: 't4', chat: false },
+            ]),
+          ],
+          SUBTASK,
+        ),
       'turn/rewind/undo': () => ({
         ok: true,
         restored: ['/w/a.ts'],
@@ -807,11 +814,14 @@ describe('时间线', () => {
   it('rewind 条目推来之后回滚入口随之出现、消失', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '改一下'),
-          turn('t1', { outcome: 'replied' }),
-          agentMessage('a1', '改好了', { turnId: 't1' }),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '改一下'),
+            turn('t1', { outcome: 'replied' }),
+            agentMessage('a1', '改好了', { turnId: 't1' }),
+          ],
+          SUBTASK,
+        ),
     });
     const log = within(await timeline());
     expect(log.queryByRole('button', { name: '回滚这一轮' })).toBeNull();
@@ -824,13 +834,16 @@ describe('时间线', () => {
   it('只回对话的确认写明删掉的不能恢复，不写文件那两句（这一轮有转到后台的调用时也不写），确认发 scope chat', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '起开发服务器'),
-          turn('t1', { outcome: 'replied' }),
-          toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
-          agentMessage('a1', '放到后台了', { turnId: 't1' }),
-          rewind([{ turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '起开发服务器'),
+            turn('t1', { outcome: 'replied' }),
+            toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
+            agentMessage('a1', '放到后台了', { turnId: 't1' }),
+            rewind([{ turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
       'turn/rewind': () => ({ ok: true, restored: [], deleted: [], errors: [], conflicts: [], deletedMessages: 2 }),
     });
     const log = within(await timeline());
@@ -865,12 +878,15 @@ describe('时间线', () => {
       '/s/s1',
       {
         'session/subscribe': () =>
-          snapshot([
-            userMessage('u1', '改一下'),
-            turn('t1', { outcome: 'replied' }),
-            agentMessage('a1', '改好了', { turnId: 't1' }),
-            rewind([{ turnId: 't1' }]),
-          ]),
+          snapshot(
+            [
+              userMessage('u1', '改一下'),
+              turn('t1', { outcome: 'replied' }),
+              agentMessage('a1', '改好了', { turnId: 't1' }),
+              rewind([{ turnId: 't1' }]),
+            ],
+            SUBTASK,
+          ),
         'turn/rewind': () => ({
           ok: true,
           restored: ['/w/a.ts'],
@@ -926,12 +942,15 @@ describe('时间线', () => {
     ];
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '改一下'),
-          turn('t1', { outcome: 'replied' }),
-          agentMessage('a1', '改好了', { turnId: 't1' }),
-          rewind([{ turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '改一下'),
+            turn('t1', { outcome: 'replied' }),
+            agentMessage('a1', '改好了', { turnId: 't1' }),
+            rewind([{ turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
       'turn/rewind': () => results.shift() as (typeof results)[number],
     });
     const log = within(await timeline());
@@ -949,17 +968,20 @@ describe('时间线', () => {
   it('回滚确认：这一轮有转到后台的调用（工具卡带 taskId）时写明它们在这一轮结束之后写的文件不会撤回，没有时不写', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '起开发服务器'),
-          turn('t1', { outcome: 'replied' }),
-          toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
-          agentMessage('a1', '放到后台了', { turnId: 't1' }),
-          userMessage('u2', '再改一下'),
-          turn('t2', { outcome: 'replied' }),
-          toolCall('c2', 'exec', { turnId: 't2' }),
-          agentMessage('a2', '改好了', { turnId: 't2' }),
-          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '起开发服务器'),
+            turn('t1', { outcome: 'replied' }),
+            toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
+            agentMessage('a1', '放到后台了', { turnId: 't1' }),
+            userMessage('u2', '再改一下'),
+            turn('t2', { outcome: 'replied' }),
+            toolCall('c2', 'exec', { turnId: 't2' }),
+            agentMessage('a2', '改好了', { turnId: 't2' }),
+            rewind([{ turnId: 't1' }, { turnId: 't2' }]),
+          ],
+          SUBTASK,
+        ),
     });
     const log = within(await timeline());
     const note = '这一轮有转到后台的调用，它们在这一轮结束之后写的文件不会撤回。';
@@ -979,14 +1001,17 @@ describe('时间线', () => {
   it('回滚确认按整轮判：一轮被插话隔成两段，从后一段回滚，前一段里转到后台的调用照样写明', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '起开发服务器'),
-          turn('t1', { outcome: 'replied' }),
-          toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
-          userMessage('u2', '顺便看看日志'),
-          agentMessage('a1', '放到后台了', { turnId: 't1' }),
-          rewind([{ turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '起开发服务器'),
+            turn('t1', { outcome: 'replied' }),
+            toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
+            userMessage('u2', '顺便看看日志'),
+            agentMessage('a1', '放到后台了', { turnId: 't1' }),
+            rewind([{ turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
     });
     const log = within(await timeline());
     const buttons = log.getAllByRole('button', { name: '回滚这一轮' });
@@ -1001,13 +1026,16 @@ describe('时间线', () => {
     const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '<先说>', { turnId: 't1', entry: 'opened' }),
-          userMessage('x1', '<别人的话>', { speaker: other }),
-          userMessage('u2', '<又说>', { turnId: 't1', entry: 'joined' }),
-          turn('t1', { outcome: 'silent' }),
-          rewind([{ turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '<先说>', { turnId: 't1', entry: 'opened' }),
+            userMessage('x1', '<别人的话>', { speaker: other }),
+            userMessage('u2', '<又说>', { turnId: 't1', entry: 'joined' }),
+            turn('t1', { outcome: 'silent' }),
+            rewind([{ turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
     });
     const log = within(await timeline());
     expect(log.getByText('没有回复')).toBeTruthy();
@@ -1414,14 +1442,17 @@ describe('时间线', () => {
       userMessage(itemId, text, { turnId, entry: 'opened' });
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          asked('u1', '第一句', 't1'),
-          turn('t1', { outcome: 'silent' }),
-          asked('u2', '第二句', 't2'),
-          notice('step/2', '正在识图', { turnId: 't2', topic: 'command-reply', step: 'running' }),
-          turn('t2', { outcome: 'silent' }),
-          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
-        ]),
+        snapshot(
+          [
+            asked('u1', '第一句', 't1'),
+            turn('t1', { outcome: 'silent' }),
+            asked('u2', '第二句', 't2'),
+            notice('step/2', '正在识图', { turnId: 't2', topic: 'command-reply', step: 'running' }),
+            turn('t2', { outcome: 'silent' }),
+            rewind([{ turnId: 't1' }, { turnId: 't2' }]),
+          ],
+          SUBTASK,
+        ),
     });
     const region = await timeline();
     const log = within(region);
@@ -1512,13 +1543,16 @@ describe('时间线', () => {
   it('会话里的一步：整段只有步骤的一段不出回滚（这一轮被清掉、识图还在做时只剩这一行），步骤不进聊天记录，这一段没有可回滚的', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u0', '上一句', { turnId: 't0', entry: 'opened' }),
-          agentMessage('a0', '上一句的回复', { turnId: 't0' }),
-          turn('t0', { outcome: 'replied' }),
-          notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }),
-          rewind([{ turnId: 't0' }, { turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u0', '上一句', { turnId: 't0', entry: 'opened' }),
+            agentMessage('a0', '上一句的回复', { turnId: 't0' }),
+            turn('t0', { outcome: 'replied' }),
+            notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }),
+            rewind([{ turnId: 't0' }, { turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
     });
     const region = await timeline();
     const log = within(region);
@@ -2356,14 +2390,17 @@ describe('回滚放回输入框', () => {
     const prompt = '把配置改成生产的\n\n顺便把日志级别也调低';
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([
-          userMessage('u1', '把配置改成生产的', { attachments: [{ kind: 'file', name: '配置.yaml' }] }),
-          turn('t1', { outcome: 'replied' }),
-          userMessage('u2', '别人插的话', { speaker: { platform: 'onebot', userId: '20001', owner: false } }),
-          userMessage('u3', '顺便把日志级别也调低'),
-          agentMessage('a1', '改好了', { turnId: 't1' }),
-          rewind([{ turnId: 't1' }]),
-        ]),
+        snapshot(
+          [
+            userMessage('u1', '把配置改成生产的', { attachments: [{ kind: 'file', name: '配置.yaml' }] }),
+            turn('t1', { outcome: 'replied' }),
+            userMessage('u2', '别人插的话', { speaker: { platform: 'onebot', userId: '20001', owner: false } }),
+            userMessage('u3', '顺便把日志级别也调低'),
+            agentMessage('a1', '改好了', { turnId: 't1' }),
+            rewind([{ turnId: 't1' }]),
+          ],
+          SUBTASK,
+        ),
       'turn/rewind': ({ scope }) => ({
         ok: true,
         restored: [],

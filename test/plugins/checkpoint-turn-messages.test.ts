@@ -27,6 +27,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { readEntriesOf } from '../fixtures/checkpoint-disk.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -258,36 +259,38 @@ describe('停机时还在跑的回合', () => {
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
-    const at = Date.now();
+    const stored: Message[] = [];
     await app.plugins.register(
       definePlugin({
         name: 'zz-memory-cycle',
         uses: { provide, checkpoint: optional(checkpoint) },
         apply(caps) {
-          caps.provide.use(memory, {
-            getMessagesBySessionRange: async () => [
-              { role: 'user', content: '<A>', timestamp: at, metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-turn' } },
-            ],
-          } as never);
+          caps.provide.use(memory, { readEntries: readEntriesOf(stored) } as never);
         },
       }),
     );
     await pluginsSettled(app);
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
-    // 默认动作不落定：这一轮停机时还在跑
+    // 默认动作记一条这一轮的消息、不落定：这一轮停机时还在跑
     void app
       .bind({ hooks })
-      .hooks.use.run(
-        'agent:turn:before',
-        { turnId: 'zz-turn', sessionId: SESSION, inputs: [input] },
-        () => new Promise<void>(() => {}),
-      );
+      .hooks.use.run('agent:turn:before', { turnId: 'zz-turn', sessionId: SESSION, inputs: [input] }, () => {
+        stored.push({
+          role: 'user',
+          content: '<A>',
+          timestamp: Date.now(),
+          metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-turn' },
+        });
+        return new Promise<void>(() => {});
+      });
     await tick();
 
     await app.stop();
     const manifests = readdirSync(base, { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('manifest.json'));
     expect(manifests, '这一轮没有提交').toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual([at]);
+    expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual(
+      stored.map(m => m.timestamp),
+    );
   });
 
   // required checkpoint 的插件关完它才开始关：那些插件关的时候 checkpoint 的回合钩子照常包着新开的一轮，这一轮由清理提交
@@ -300,17 +303,13 @@ describe('停机时还在跑的回合', () => {
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
-    const at = Date.now();
+    const stored: Message[] = [];
     await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
         apply(caps) {
-          caps.provide.use(memory, {
-            getMessagesBySessionRange: async () => [
-              { role: 'user', content: '<A>', timestamp: at, metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-late' } },
-            ],
-          } as never);
+          caps.provide.use(memory, { readEntries: readEntriesOf(stored) } as never);
         },
       }),
     );
@@ -329,6 +328,12 @@ describe('停机时还在跑的回合', () => {
                   'agent:turn:before',
                   { turnId: 'zz-late', sessionId: SESSION, inputs: [input] },
                   () => {
+                    stored.push({
+                      role: 'user',
+                      content: '<A>',
+                      timestamp: Date.now(),
+                      metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-late' },
+                    });
                     entered();
                     return new Promise<void>(() => {});
                   },
@@ -344,7 +349,9 @@ describe('停机时还在跑的回合', () => {
     await app.stop();
     const manifests = readdirSync(base, { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('manifest.json'));
     expect(manifests, '这一轮没有提交').toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual([at]);
+    expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual(
+      stored.map(m => m.timestamp),
+    );
   });
 });
 
@@ -370,6 +377,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
         uses: { provide },
         apply(caps) {
           caps.provide.use(memory, {
+            readEntries: readEntriesOf(stored),
             getMessagesBySessionRange: async (_sessionId: string, from: number, to: number) =>
               stored.filter(m => m.timestamp >= from && m.timestamp <= to),
             deleteMessagesByTimestamps: async (_sessionId: string, timestamps: number[]) => {
@@ -440,6 +448,7 @@ describe('记忆的提供者自己撤回登记', () => {
         uses: { provide },
         apply(caps) {
           withdraw = caps.provide.use(memory, {
+            readEntries: readEntriesOf(stored),
             getMessagesBySessionRange: async (_sessionId: string, from: number, to: number) =>
               stored.filter(m => m.timestamp >= from && m.timestamp <= to),
             deleteMessagesByTimestamps: async () => 0,
@@ -520,10 +529,10 @@ describe('记忆的提供者自己撤回登记', () => {
 
 describe('连对话回滚读要删的各条', () => {
   /**
-   * 存储、记忆提供者与 checkpoint；消息存在提供者之外。range 是按时间段取消息的写法：limit 截到按时间升序的前几条（同 sqlite 与
-   * mongodb 的 rangeQueryLimit），throws 为真时抓取被拒，absent 为真时记忆后端没有这个方法
+   * 存储、记忆提供者与 checkpoint；消息存在提供者之外。range.limit 是按时间段取消息截到按时间升序的前几条（同 sqlite 与 mongodb 的
+   * rangeQueryLimit），range.throws 为真时提交回合读这一轮的消息被拒
    */
-  async function world(range: { limit?: number; throws?: boolean; absent?: boolean } = {}) {
+  async function world(range: { limit?: number; throws?: boolean } = {}) {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
     const app = new App({ logger: silentLogger() });
@@ -533,17 +542,20 @@ describe('连对话回滚读要删的各条', () => {
     const file = join(storageDirsIn(base).workspace, 'a.txt');
     await app.plugins.register(storageLocalPlugin, {});
     const stored: Array<Message & { timestamp: number }> = [];
-    const getMessagesBySessionRange = async (_sessionId: string, from: number, to: number) => {
-      if (range.throws) throw new Error('抓取被拒');
-      return stored.filter(m => m.timestamp >= from && m.timestamp <= to).slice(0, range.limit ?? Infinity);
-    };
+    const readEntries = readEntriesOf(stored);
     await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
         apply(caps) {
           caps.provide.use(memory, {
-            ...(range.absent ? {} : { getMessagesBySessionRange }),
+            readEntries: range.throws
+              ? async () => {
+                  throw new Error('抓取被拒');
+                }
+              : readEntries,
+            getMessagesBySessionRange: async (_sessionId: string, from: number, to: number) =>
+              stored.filter(m => m.timestamp >= from && m.timestamp <= to).slice(0, range.limit ?? Infinity),
             deleteMessagesByTimestamps: async (_sessionId: string, timestamps: number[]) => {
               const before = stored.length;
               stored.splice(0, before, ...stored.filter(m => !timestamps.includes(m.timestamp)));
@@ -599,11 +611,8 @@ describe('连对话回滚读要删的各条', () => {
     expect(stored.map(m => m.content)).toEqual(['<别人>']);
   });
 
-  it.each([
-    ['抓取被拒', { throws: true }],
-    ['记忆后端没有按时间段取消息的方法', { absent: true }],
-  ])('提交时没取到这一轮的消息（%s）：对话不报删成，写明原因；文件照样回滚', async (_name, range) => {
-    const { host, credential, turn, file } = await world(range);
+  it('提交时没取到这一轮的消息（抓取被拒）：对话不报删成，写明原因；文件照样回滚', async () => {
+    const { host, credential, turn, file } = await world({ throws: true });
     await turn([{ message: say('<A>') }]);
     const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
     expect(result).toMatchObject({ ok: false, deletedMessages: 0, restored: [] });

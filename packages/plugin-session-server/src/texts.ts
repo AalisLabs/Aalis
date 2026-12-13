@@ -34,7 +34,6 @@ const SOURCE = {
   resumeNotice: '接着做被打断的那一轮',
   noCompression: '没有压缩服务',
   noCheckpoint: '没有检查点服务，不能回滚或撤销回滚',
-  noCheckpointRange: '当前检查点服务不支持范围回滚',
   noCheckpointForChanges: '没有检查点服务，列不出改动',
   rangeBusy: '范围回滚正在进行',
   rangeOwnerOnly: '范围回滚只限 owner 自己的会话',

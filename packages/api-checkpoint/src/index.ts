@@ -7,7 +7,8 @@
  * 两类使用方：
  * - 本机文件视图在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；
  * - 会话服务读这个会话能回滚的回合（turns，变了时有 checkpoint:changed），按回合回滚与撤销回滚（会话协议的 turn/rewind、
- *   turn/rewind/undo），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
+ *   turn/rewind/undo），从某一轮回滚到会话末尾与撤销这次回滚（会话协议的 turn/rewind/preview，turn/rewind 带 expectedRevision、
+ *   turn/rewind/undo 带 rangeId），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
  */
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
@@ -18,18 +19,30 @@ import type { TextRef } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 
 export interface CheckpointService {
-  /** Preview a suffix of the session, beginning before the target turn's first input. */
-  previewRange?(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview>;
-  /** Execute only if the preview still describes the current history and manifests. */
-  rollbackRange?(
+  /**
+   * 范围回滚的预览：会话历史里从目标回合的第一条消息起到末尾的这一段，与它牵涉的回合（这一段里的消息所属的，与目标回合开始之后
+   * 改过文件的）。目标回合没有记下消息、它的消息已不在历史里时抛错。执行时把交回的 revision 原样交给 {@link rollbackRange}
+   */
+  previewRange(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview>;
+  /**
+   * 回滚预览的那一段：scope 同 {@link rollback}，文件按回合从新到旧回滚（比与写回同 {@link rollback}），对话删掉这一段的全部消息。
+   * 此刻的预览不完整或 revision 不等于 expectedRevision、回滚文件而牵涉的回合有文件回滚过还没撤销时什么都不做，结果里只有一条
+   * 整轮的错误。动手之前先存下恢复记录（结果的 rangeId）；文件回滚有错误或冲突、期间历史变了时不删对话。同一会话的范围回滚与撤销
+   * 同一时刻只跑一个
+   */
+  rollbackRange(
     sessionId: string,
     targetTurnId: string,
     scope: RollbackScope,
     expectedRevision: string,
     credential?: ReachCredential,
   ): Promise<RangeRollbackResult>;
-  /** Undo the last range rewind, including its removed chat messages. */
-  undoRange?(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
+  /**
+   * 撤销一次范围回滚，rangeId 是 {@link rollbackRange} 交回的：删掉的消息照原样（时间戳与内容）放回，回滚过的文件按
+   * {@link undoRollback} 撤销。撤销完删掉恢复记录，只能撤销一次。回滚之后会话历史另有变动（上一次撤销中断前已放回的不算）、恢复
+   * 记录不在（撤销过、会话清掉了、它牵涉的回合被淘汰）时什么都不做，结果里只有一条整轮的错误
+   */
+  undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
   /**
    * 本机文件视图即将改动 path（真实路径）时调用，是 op 执行前的一次性快照机会。改动记进调用所在的那一轮：
    * 同一会话里同时有几轮在跑时，按写入发生在哪一轮的异步上下文里归属，不在任何一轮里的改动不记。
@@ -76,16 +89,30 @@ export interface CheckpointService {
   changes(sessionId: string): Promise<CheckpointChange[]>;
 }
 
+/** 范围回滚的预览（{@link CheckpointService.previewRange}） */
 export interface RangePreview {
+  /** 这一段历史与这个会话各回合清单此刻的指纹：执行时原样交回，变了就不执行 */
   revision: string;
+  /** 牵涉的回合：这一段里的消息按先后所属的回合，再按开始的时刻接上没有消息在这一段里的 */
   turnIds: string[];
+  /** 牵涉的回合改过的路径数（改名按目标路径算） */
   fileCount: number;
+  /** 这一段的消息条数 */
   messageCount: number;
+  /**
+   * 能执行：牵涉的回合都有检查点，记下了这一轮的消息与结束时的样子（回滚文件的另要没有跳过备份的条目）；这个会话没有回合在跑；
+   * 这一段开头那一毫秒只有目标回合的消息。删对话的另要这一段的消息没有压缩归档、这个会话没有压缩摘要
+   */
   complete: boolean;
 }
 
+/** 范围回滚与撤销的结果 */
 export interface RangeRollbackResult extends RollbackResult {
+  /** errors 与 conflicts 都为空：这一段整个回滚（或撤销）完了。冲突也算没做完：范围回滚的文件有冲突时不删对话 */
+  ok: boolean;
+  /** 恢复记录的 id，交给 {@link CheckpointService.undoRange}；没存下恢复记录（动手之前就停下了）的没有 */
   rangeId?: string;
+  /** 牵涉的回合 */
   turnIds: string[];
 }
 

@@ -4,7 +4,7 @@ import { CREDENTIAL, makeCheckpointService, manifestOf, soleTurnId, TMP_DIR } fr
 
 // ════════════════════════════════════════════════════════════
 // 检查点按真实路径记：改动由存储的本机文件视图交来；数据目录的 tmp 下的不记，其余记。回滚经回滚方交来的凭据开的本机文件视图
-// 写回，没给凭据或存储没有本机文件视图时每条如实报错、文件不动。
+// 写回，没给凭据或开不出本机文件视图（存储不支持）时每条如实报错、文件不动，不抛。
 // ════════════════════════════════════════════════════════════
 
 describe('检查点按真实路径', () => {
@@ -63,7 +63,7 @@ describe('检查点按真实路径', () => {
     expect(disk.get('/w/keep.txt')).toBe('k');
   });
 
-  it('没给凭据、或存储没有本机文件视图：每条报错进 errors，文件不动', async () => {
+  it('没给凭据、或开不出本机文件视图（存储不支持）：回滚与撤销每条报错进 errors、不抛，文件不动', async () => {
     const { svc, disk, files, storage } = makeCheckpointService();
     disk.set('/w/a.txt', 'old');
     await svc.runTurn('t1', 's1', async () => {
@@ -71,18 +71,40 @@ describe('检查点按真实路径', () => {
       await files.writeFile('/w/b.txt', 'b');
     });
     const turnId = soleTurnId(disk, 's1');
+    const reasons = (result: { errors: Array<{ path: string; reason: unknown }> }) =>
+      result.errors.map(({ path, reason }) => [path, toSource(reason as string)]);
     const unopened = await svc.rollback('s1', turnId, 'code');
     expect(unopened).toMatchObject({ ok: false, restored: [], deleted: [] });
-    const noLocal = (result: typeof unopened) => result.errors.map(({ path, reason }) => [path, toSource(reason)]);
-    const reason = '没有写回：没有回滚方的触及凭据，或存储没有本机文件视图';
-    expect(noLocal(unopened)).toEqual([
-      ['/w/b.txt', reason],
-      ['/w/a.txt', reason],
+    const noCredential = '没有写回：没有回滚方的触及凭据';
+    expect(reasons(unopened)).toEqual([
+      ['/w/b.txt', noCredential],
+      ['/w/a.txt', noCredential],
     ]);
-    delete (storage as { local?: unknown }).local;
-    const absent = await svc.rollback('s1', turnId, 'code', CREDENTIAL);
-    expect(noLocal(absent)).toEqual(noLocal(unopened));
+    // 存储的业务层对不支持本机文件视图的提供者：开视图的调用本身抛错
+    const local = storage.local;
+    const unsupported = () => {
+      throw new Error('存储提供者不支持 local');
+    };
+    storage.local = unsupported;
+    const notOpened = await svc.rollback('s1', turnId, 'code', CREDENTIAL);
+    expect(notOpened).toMatchObject({ ok: false, restored: [], deleted: [] });
+    expect(reasons(notOpened)).toEqual([
+      ['/w/b.txt', '存储提供者不支持 local'],
+      ['/w/a.txt', '存储提供者不支持 local'],
+    ]);
     expect(disk.get('/w/a.txt')).toBe('new');
     expect(disk.get('/w/b.txt')).toBe('b');
+
+    storage.local = local;
+    expect(await svc.rollback('s1', turnId, 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    storage.local = unsupported;
+    const undone = await svc.undoRollback('s1', turnId, CREDENTIAL);
+    expect(undone).toMatchObject({ ok: false, restored: [], deleted: [] });
+    expect(reasons(undone)).toEqual([
+      ['/w/a.txt', '存储提供者不支持 local'],
+      ['/w/b.txt', '存储提供者不支持 local'],
+    ]);
+    expect(disk.get('/w/a.txt')).toBe('old');
+    expect(disk.has('/w/b.txt')).toBe(false);
   });
 });

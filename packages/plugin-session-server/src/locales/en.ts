@@ -33,7 +33,6 @@ export default defineLocale<Source>()({
   resumeNotice: 'Resume the interrupted turn',
   noCompression: 'No compaction service',
   noCheckpoint: 'No checkpoint service, so the turn cannot be rewound or the rewind undone',
-  noCheckpointRange: 'The current checkpoint service does not support range rewind',
   noCheckpointForChanges: 'No checkpoint service, so changes cannot be listed',
   rangeBusy: 'A range rewind is in progress',
   rangeOwnerOnly: "Range rewind is limited to the owner's own sessions",

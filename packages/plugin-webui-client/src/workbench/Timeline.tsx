@@ -217,7 +217,6 @@ interface EntriesProps extends TimelineProps {
 
 export function Timeline(props: TimelineProps) {
   const { items, before, loadEarlier } = props;
-  const { rewindRange } = useFeatures();
   const { blocks, silent } = useMemo(() => {
     const all = toBlocks(items);
     const counts = silentCounts(all);
@@ -260,7 +259,7 @@ export function Timeline(props: TimelineProps) {
                 setRewinding({
                   turnId: block.turnId as string,
                   scope,
-                  range: Boolean(rewindRange && props.personal),
+                  range: props.personal === true,
                   // 按整轮判：一轮在跑时插进来的消息把它隔成几段，回滚撤销的是整轮
                   backgrounded: items.some(
                     item => item.turnId === block.turnId && item.kind === 'tool-call' && item.taskId !== undefined,
@@ -340,7 +339,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
   // 改过文件、没回滚过的能回滚文件，回滚过、没撤销的能撤销，有对话的能删对话
   const files = checkpoint?.files === true && !checkpoint.undo;
-  const range = features.rewindRange === true && props.personal === true;
+  const range = props.personal === true;
   const canRewindFiles = files || (range && checkpoint?.chat);
   const choices = [
     ...(canRewindFiles ? [{ label: tr(range ? 'rangeCode' : 'rewindCode'), onSelect: () => onRewind('code') }] : []),

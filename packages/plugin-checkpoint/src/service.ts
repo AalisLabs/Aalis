@@ -12,12 +12,12 @@ import type {
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
 import {
+  type BoundStorage,
   isStorageNotFound,
   isStorageUri,
   type LocalFiles,
   type LocalStat,
   type StorageEntry,
-  type StorageService,
 } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
@@ -60,7 +60,7 @@ export interface TurnManifest {
   files: CheckpointFileRecord[];
   /**
    * 这一轮对话消息的时间戳（只记属于这一轮的，见 persistTurn），删对话的回滚据此删除消息与向量条目；提交时没取到（抓取被拒、
-   * 记忆后端没有按时间段取消息的方法、提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
+   * 提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
    */
   messageTimestamps?: number[];
   /** 这一轮结束时回滚要动的各路径的样子，回滚前据此判它们之后被改过没有；没有这一项的（升级前的清单）一律按改过处理 */
@@ -143,7 +143,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   constructor(
     private readonly cfg: ServiceConfig,
     private readonly logger: Logger,
-    private readonly storage: StorageService,
+    private readonly storage: BoundStorage,
   ) {}
 
   // ──────────── 生命周期 ────────────
@@ -214,34 +214,25 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 在持久化前抓取本轮对话的消息时间戳（供删对话的回滚使用）；即使无文件改动，只要有消息就持久化。
     // memory 的提供者自己撤回登记之后、本插件关完之前取不到它（访问句柄的成员就抛）：同样算抓取失败，改过文件的照写清单
     try {
-      const memory = this._memory?.use;
-      if (memory) {
-        // 从这一轮开始时的墙钟（放宽 200ms 容纳各方取时间的先后）读到末尾：这一轮写下的各条，存档给的时间戳不早于这一轮里的时刻，
-        // 却可能远晚于结束时的墙钟（存档按会话错开，这个会话存着的最后一条晚于此刻时之后各条都排在它后面，如重启之前墙钟偏快、
-        // 重启之后被校回），按结束时的墙钟截会漏掉
-        // readEntries 从 after 排他起读，并把页尾同毫秒的整组读完；不必每轮扫全会话。
-        const msgs: Message[] = [];
-        if (memory.readEntries) {
-          let after = m.startedAt - 201;
-          for (;;) {
-            const page = await memory.readEntries(m.sessionId, { after, limit: 256 });
-            if (!page.length) break;
-            msgs.push(...page.map(entry => entry.message));
-            const next = page[page.length - 1].message.timestamp;
-            if (typeof next !== 'number' || next <= after) throw new Error('Invalid memory page timestamp');
-            after = next;
-            if (page.length < 256) break;
-          }
-        } else {
-          // 旧记忆替身没有分页接口时仍按时间段取；received 另补本轮更早的输入。
-          msgs.push(
-            ...(await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, Number.POSITIVE_INFINITY)),
-          );
-        }
-        const ours = msgs.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.TurnId] === m.turnId);
-        const stamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
-        m.messageTimestamps = [...new Set([...turn.received(), ...stamps])];
+      const memory = this._memory.use;
+      // 从这一轮开始时的墙钟（放宽 200ms 容纳各方取时间的先后）读到末尾：这一轮写下的各条，存档给的时间戳不早于这一轮里的时刻，
+      // 却可能远晚于结束时的墙钟（存档按会话错开，这个会话存着的最后一条晚于此刻时之后各条都排在它后面，如重启之前墙钟偏快、
+      // 重启之后被校回），按结束时的墙钟截会漏掉
+      // readEntries 从 after 排他起读，并把页尾同毫秒的整组读完；不必每轮扫全会话。
+      const msgs: Message[] = [];
+      let after = m.startedAt - 201;
+      for (;;) {
+        const page = await memory.readEntries(m.sessionId, { after, limit: 256 });
+        if (!page.length) break;
+        msgs.push(...page.map(entry => entry.message));
+        const next = page[page.length - 1].message.timestamp;
+        if (typeof next !== 'number' || next <= after) throw new Error('Invalid memory page timestamp');
+        after = next;
+        if (page.length < 256) break;
       }
+      const ours = msgs.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.TurnId] === m.turnId);
+      const stamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
+      m.messageTimestamps = [...new Set([...turn.received(), ...stamps])];
     } catch (err) {
       this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
     }
@@ -454,8 +445,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 回滚 ────────────
 
   async previewRange(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview> {
-    const memory = this._memory?.use;
-    if (!memory) throw new TextError(t('noMemory'));
+    const memory = this._memory.use;
     const history = await memory.getFullHistory(sessionId, Infinity);
     const manifests = await this.manifests(sessionId);
     const target = manifests.find(m => m.turnId === targetTurnId);
@@ -484,7 +474,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       if (!ordered.includes(m.turnId)) ordered.push(m.turnId);
     }
     let archived = false;
-    if (scope !== 'code' && memory.readEntries) {
+    if (scope !== 'code') {
       let after: number | undefined;
       for (;;) {
         const page = await memory.readEntries(sessionId, { after, limit: 256 });
@@ -496,7 +486,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         after = page[page.length - 1].message.timestamp;
       }
     }
-    const hasSummary = scope !== 'code' && !!(await memory.getMetadata?.('summary', sessionId));
+    const hasSummary = scope !== 'code' && !!(await memory.getMetadata('summary', sessionId));
     const complete =
       !ambiguousBoundary &&
       !archived &&
@@ -545,8 +535,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         };
       const result: RangeRollbackResult = { ...rollbackResult(), turnIds: preview.turnIds };
       inProgress = result;
-      const memory = this._memory?.use;
-      const history = scope === 'code' ? [] : await memory!.getFullHistory(sessionId, Infinity);
+      const memory = this._memory.use;
+      const history = scope === 'code' ? [] : await memory.getFullHistory(sessionId, Infinity);
       const firstStamps = new Set(manifests[0]!.messageTimestamps!);
       const start = this.rangeStart(history, targetTurnId, firstStamps);
       const removed = start < 0 ? [] : history.slice(start);
@@ -569,21 +559,20 @@ export class CheckpointServiceImpl implements CheckpointService {
       result.rangeId = rangeId;
       if (scope !== 'chat') for (const m of [...manifests].reverse()) await this.rollbackFiles(m!, credential, result);
       if (scope !== 'code' && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
-        if (JSON.stringify(await memory!.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
+        if (JSON.stringify(await memory.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
           result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
-        }
-      }
-      if (scope !== 'code' && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
-        const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
-        try {
-          result.deletedMessages = await memory!.deleteMessagesByTimestamps(sessionId, timestamps);
-          result.removedMessages = removed;
-          if (result.deletedMessages !== timestamps.length)
-            result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
-          this._emitMessagesDeleted?.(sessionId, timestamps);
-          this._emitHistoryChanged?.(sessionId);
-        } catch (err) {
-          result.errors.push({ path: '', reason: textOf(err) });
+        } else {
+          const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
+          try {
+            result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
+            result.removedMessages = removed;
+            if (result.deletedMessages !== timestamps.length)
+              result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
+            this._emitMessagesDeleted?.(sessionId, timestamps);
+            this._emitHistoryChanged?.(sessionId);
+          } catch (err) {
+            result.errors.push({ path: '', reason: textOf(err) });
+          }
         }
       }
       result.ok = result.errors.length === 0 && result.conflicts.length === 0;
@@ -625,13 +614,8 @@ export class CheckpointServiceImpl implements CheckpointService {
     this.rangeRewinding.add(sessionId);
     const result: RangeRollbackResult = { ...rollbackResult(), turnIds: record.turnIds };
     try {
-      const memory = this._memory?.use;
-      if (record.messages.length && !memory)
-        return {
-          ...rollbackResult([{ path: '', reason: t('noMemory') }]),
-          turnIds: record.turnIds,
-        };
-      if (memory && record.messages.length) {
+      const memory = this._memory.use;
+      if (record.messages.length) {
         const existing = await memory.getFullHistory(sessionId, Infinity);
         const removedStamps = new Set(record.messages.map(m => m.timestamp));
         const originals = new Map<string, number>();
@@ -656,7 +640,7 @@ export class CheckpointServiceImpl implements CheckpointService {
             turnIds: record.turnIds,
           };
       }
-      for (const id of record.fileTurnIds ?? []) {
+      for (const id of record.fileTurnIds) {
         if (!(await this.getManifest(sessionId, id))?.undo) continue;
         const undone = await this.undoRollback(sessionId, id, credential);
         result.restored.push(...undone.restored);
@@ -664,7 +648,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         result.errors.push(...undone.errors);
         result.conflicts.push(...undone.conflicts);
       }
-      if (memory && record.messages.length) {
+      if (record.messages.length) {
         const existing = new Map<string, number>();
         for (const m of await memory.getFullHistory(sessionId, Infinity)) {
           const key = JSON.stringify(m);
@@ -735,7 +719,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       const undoDir = joinUri(this.turnDir(sessionId, turnId), 'undo');
       const result = rollbackResult();
       // 撤销不开记录：没有撤销的撤销
-      await this.revert(manifest.undo, undoDir, credential && this.storage.local?.(credential), result);
+      await this.revert(manifest.undo, undoDir, credential, result);
       // 只能撤销一次：比不了、写不成的也不留着重试，重试时撤销过的路径都成了「之后又被改过」
       delete manifest.undo;
       try {
@@ -782,9 +766,8 @@ export class CheckpointServiceImpl implements CheckpointService {
     const turnDir = this.turnDir(manifest.sessionId, manifest.turnId);
     const undo = recording(joinUri(turnDir, 'undo'), []);
     // 写回按回滚方此刻能改的范围：经它的凭据开本机文件视图，写不了的照实报错，不另开后门
-    const files = credential && this.storage.local?.(credential);
     await this.scope.run(undo, () =>
-      this.revert({ files: manifest.files, after: manifest.after ?? {} }, turnDir, files, result),
+      this.revert({ files: manifest.files, after: manifest.after ?? {} }, turnDir, credential, result),
     );
     undo.open = false;
     if (undo.files.length === 0) return;
@@ -798,17 +781,25 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 按逆序撤掉 files 记下的改动，备份在 dir 下。先逐个比要动的路径与 after 记下的样子：之后又被改过的进 conflicts，比不了的原因进
-   * errors，牵涉它们的条目都不动
+   * 按逆序撤掉 files 记下的改动，备份在 dir 下，经 credential 开的本机文件视图比与写回：没给凭据、开不出视图（存储不支持时开视图的
+   * 调用就抛）的，每一条报进 errors，什么都不动。先逐个比要动的路径与 after 记下的样子：之后又被改过的进 conflicts，比不了的原因
+   * 进 errors，牵涉它们的条目都不动
    */
   private async revert(
     { files, after }: { files: CheckpointFileRecord[]; after: PathStates },
     dir: string,
-    view: LocalFiles | undefined,
+    credential: ReachCredential | undefined,
     result: RollbackResult,
   ): Promise<void> {
+    let view: LocalFiles | undefined;
+    let reason: string | TextRef = t('noCredential');
+    try {
+      view = credential && this.storage.local(credential);
+    } catch (err) {
+      reason = textOf(err);
+    }
     if (!view) {
-      for (const file of [...files].reverse()) result.errors.push({ path: file.path, reason: t('noLocalFiles') });
+      for (const file of [...files].reverse()) result.errors.push({ path: file.path, reason });
       return;
     }
     const held = new Set<string>();
@@ -903,7 +894,8 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   // ──────────── 依赖注入 ────────────
-  private _memory?: ServiceSelection<MemoryService>;
+  /** 插件构造服务之后当即调 setDeps 注入，用到之前总在 */
+  private _memory!: ServiceSelection<MemoryService>;
   private _emitMessagesDeleted?: (sessionId: string, timestamps: number[]) => void;
   private _emitHistoryChanged?: (sessionId: string) => void;
   private _emitChanged?: (sessionId?: string) => void;
@@ -938,11 +930,7 @@ export class CheckpointServiceImpl implements CheckpointService {
 
     // memory 取不到时（提供者自己撤回了登记）访问句柄的成员就抛：与删除失败一样报在结果里，文件回滚已经做完
     try {
-      const memory = this._memory?.use;
-      if (!memory) {
-        result.errors.push({ path: '', reason: t('noMemory') });
-        return;
-      }
+      const memory = this._memory.use;
       // 删之前按时间先后逐条读出要删的各条，交给调用方：按整段时间一次读会被记忆后端的条数上限截断，这一轮的输入可能远早于它结束，
       // 中间夹着的别的消息多了，靠后的就读不到
       const removed: Message[] = [];

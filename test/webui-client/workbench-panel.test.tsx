@@ -1863,7 +1863,7 @@ describe('右侧面板与会话头', () => {
         .map(tab => tab.textContent),
     ).toEqual(['设置']);
     expect(main().queryByRole('button', { name: /上下文已用/ })).toBeNull();
-    expect(main().queryByRole('button', { name: '回滚这一轮' })).toBeNull();
+    expect(main().queryByRole('button', { name: '回到这一轮之前' })).toBeNull();
     fireEvent.click(main().getByRole('button', { name: '更多' }));
     expect(screen.queryByRole('menuitem', { name: '压缩对话' })).toBeNull();
     expect(await panel().findByText('这个会话没有可以设置的项')).toBeTruthy();

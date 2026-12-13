@@ -4,6 +4,7 @@ import { expect } from 'vitest';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import type { LocalStat } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
+import type { Message } from '../../packages/schema-message/src/index.js';
 
 /** checkpoint 自己的备份与清单所在的存储地址 */
 export const CHECKPOINT_ROOT = 'ws:/checkpoints';
@@ -18,7 +19,8 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
  * 一份内存「磁盘」+ storage 的假实现，配一个直接构造的 checkpoint 服务。磁盘的键：checkpoint 自己的备份与清单是存储地址，
  * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
  * 的写前快照（每次实际改动前调 beforeMutate），`opened` 记下开视图用的凭据。
- * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。
+ * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。记忆替身里没有消息：提交时这一轮的
+ * 消息时间戳只有 runTurn 的 received 交出的，用例要别的记忆时另调 setDeps。
  * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
  */
 export function makeCheckpointService({
@@ -129,8 +131,13 @@ export function makeCheckpointService({
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
   const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions, keepTurns };
-  // 不注入 memory：commitTurn 跳过消息时间戳，仅凭文件改动判断是否落盘
   svc = new CheckpointServiceImpl(cfg, logger as never, storage as never);
+  svc.setDeps({
+    memory: { use: { readEntries: readEntriesOf([]) } } as never,
+    emitMessagesDeleted() {},
+    emitHistoryChanged() {},
+    emitChanged() {},
+  });
   return { svc, disk, storage, files, opened, unreadable, warns };
 }
 
@@ -154,4 +161,18 @@ export function manifestOf(disk: Map<string, string>, sessionId: string, turnId:
 export function blobOf(disk: Map<string, string>, sessionId: string, turnId: string, path: string): string | undefined {
   const blob = manifestOf(disk, sessionId, turnId)?.files.find(f => f.path === path)?.blob;
   return blob === undefined ? undefined : disk.get(`${CHECKPOINT_ROOT}/${sessionId}/${turnId}/blobs/${blob}`);
+}
+
+/**
+ * 记忆的 readEntries 照 stored 现读（替身用）：按时间戳排，晚于 after 的前 limit 条，最后一条所在那一毫秒的整组都带上，都不是
+ * 归档的
+ */
+export function readEntriesOf(stored: readonly Message[]) {
+  return async (_sessionId: string, { after, limit }: { after?: number; limit: number }) => {
+    const later = stored
+      .filter(m => after === undefined || (m.timestamp as number) > after)
+      .sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
+    const last = later[limit - 1]?.timestamp;
+    return later.filter((m, i) => i < limit || m.timestamp === last).map(message => ({ message, archived: false }));
+  };
 }

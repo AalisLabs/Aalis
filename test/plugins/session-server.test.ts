@@ -249,7 +249,6 @@ describe('握手', () => {
       features: {
         send: false,
         rewind: false,
-        rewindRange: false,
         compress: false,
         settings: true,
         workspaces: false,

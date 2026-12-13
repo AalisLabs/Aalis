@@ -41,7 +41,7 @@ import { openSeenStore } from './seen.js';
 import { createSessions } from './sessions.js';
 import { t } from './texts.js';
 import { createTimeline } from './timeline.js';
-import { createTurnControl, selectedRangeCheckpoint } from './turns.js';
+import { createTurnControl } from './turns.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-session-server — 会话协议的服务端（契约见 @aalis/api-session-protocol）
@@ -252,7 +252,6 @@ async function run(caps: Caps): Promise<void> {
   const currentFeatures = (): Features => ({
     send: caps.agent.present,
     rewind: caps.checkpoint.present,
-    rewindRange: selectedRangeCheckpoint(caps.checkpoint) !== undefined,
     compress: caps.compression.present,
     settings: caps.sessionSettings.present,
     workspaces: caps.reach.present,

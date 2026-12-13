@@ -18,11 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { type Hooks, hooks as hooksCap } from '../../packages/api-hooks/src/index.js';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
-import {
-  type LocalFiles,
-  type StorageService,
-  storage as storageService,
-} from '../../packages/api-storage/src/index.js';
+import { type BoundStorage, type LocalFiles, storage as storageService } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { configSchema } from '../../packages/plugin-checkpoint/src/config.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
@@ -55,7 +51,7 @@ describe('checkpoint × storage (真 fs)', () => {
   let base: string;
   let ws: string;
   let app: App;
-  let storage: StorageService;
+  let storage: BoundStorage;
   let hooks: Hooks;
   let svc: CheckpointServiceImpl;
   let credential: ReachCredential;
@@ -83,7 +79,7 @@ describe('checkpoint × storage (真 fs)', () => {
     // runTurn 是实现类上的驱动面，不在对外服务契约里
     svc = host.checkpoint.use as CheckpointServiceImpl;
     credential = fullCredential();
-    files = storage.local!(credential);
+    files = storage.local(credential);
   });
 
   afterEach(async () => {
@@ -384,7 +380,7 @@ describe('checkpoint × storage (真 fs)', () => {
         throw err;
       },
     });
-    const faulty: StorageService = Object.assign(Object.create(storage) as StorageService, {
+    const faulty: BoundStorage = Object.assign(Object.create(storage) as BoundStorage, {
       local: () => faultyFiles,
     });
     const logger = { debug() {}, info() {}, warn() {}, error() {} };

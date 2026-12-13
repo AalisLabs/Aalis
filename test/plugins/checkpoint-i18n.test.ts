@@ -88,17 +88,20 @@ describe('回滚结果里的原因按全局层的语言', () => {
     apps.push(app);
     provideHostPaths(app, paths.dir);
     await registerHubs(app);
-    // 记忆替身：会话管理用的几项，加上提交回合时 checkpoint 读的消息（一条，属于回合 zz-chat）；删消息时报错
+    // 记忆替身：会话管理用的几项，加上提交回合时 checkpoint 读的这一轮开始之后的消息（一条，属于回合 zz-chat）与回滚删之前读的
+    // 要删的那一条；删消息时报错
+    const chatMessage = (timestamp: number) => ({
+      role: 'user',
+      content: '<A>',
+      timestamp,
+      metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-chat' },
+    });
     const standIn = {
       ...fakeMemory(),
-      getMessagesBySessionRange: async (_sessionId: string, from: number) => [
-        {
-          role: 'user',
-          content: '<A>',
-          timestamp: from + 200,
-          metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-chat' },
-        },
+      readEntries: async (_sessionId: string, { after }: { after?: number }) => [
+        { message: chatMessage((after ?? 0) + 201), archived: false },
       ],
+      getMessagesBySessionRange: async (_sessionId: string, from: number) => [chatMessage(from)],
       deleteMessagesByTimestamps: async () => {
         throw new Error('<删不了>');
       },
