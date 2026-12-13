@@ -238,7 +238,9 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     nextOutcome: 'success',
     pageSize: 25,
     addDeployment(branch) {
-      const d: FakeDeployment = { id: randomUUID(), branch, manifest: {}, polls: 0, outcome: 'success' };
+      // 创建时间在加的时候定下、按加的先后递增：列部署时现取时钟的话，负载高时两条的先后会颠倒
+      const createdOn = new Date(Date.now() + fake.deployments.length).toISOString();
+      const d: FakeDeployment = { id: randomUUID(), branch, manifest: {}, polls: 0, outcome: 'success', createdOn };
       fake.deployments.push(d);
       return d;
     },
