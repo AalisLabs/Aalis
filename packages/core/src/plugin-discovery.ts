@@ -67,7 +67,7 @@ export interface PluginDiscovery extends PluginSourceService {
   loadAll(): Promise<void>;
   /**
    * 登记配置文档里尚未注册的 `name:suffix` 实例，模块取注册表里该模块在册实例的定义（主实例优先）；判据与冷启动、热扫描相同。
-   * 配置热重载在同步文档之后调用。返回时新登记的各自这一次初始化已落定（缺 required 服务的留在 pending，不等），别的插件不等。
+   * 配置热重载在同步文档之后调用。返回时新登记的各自这一次初始化已落定（内核评估过之后还没起激活的不等，留在 pending，如缺 required 服务的），别的插件不等。
    */
   registerConfiguredInstances(): Promise<void>;
   /** 本驱动总是提供：导入走加载器的 `reload`，加载器没有时退化为 `load()`，与热扫描相同 */
@@ -131,7 +131,7 @@ export function createPluginDiscovery(
 
   /**
    * 在同一个同步段里逐个登记，它们各自起、同时初始化。返回值与 items 逐项对应，各等自己这一次初始化落定；
-   * 登记时 required 服务还没有提供者的不等，之后条件成立时它自己起
+   * 内核评估过之后还没起激活的不等（如它 required 的服务还没有提供者），之后条件成立时它自己起
    */
   const register = (items: Registration[]): Promise<boolean[]> =>
     Promise.all(
@@ -263,7 +263,7 @@ export function createPluginDiscovery(
   /**
    * 配置键里的 `name:suffix` 实例：模块查得到定义、定义声明了 reusable 才登记，已在注册表的跳过。模块的定义取这一批新登记的（`batch`），
    * 没有就取注册表里该模块在册实例的（{@link moduleDefinitionOf}）：插件名已登记的包不再导入，
-   * 它的后缀实例跟已登记的定义走，与主实例跑同一份代码。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），
+   * 它的后缀实例跟已登记的定义走（主实例优先；主实例换过定义之后，两边可以不是同一份）。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），
    * 到时随热扫描登记。
    * 冷启动、热扫描与热重载共用，任何一处都不得少收
    */
@@ -369,7 +369,7 @@ export function createPluginDiscovery(
     loadFailure: name => failures.get(name),
 
     declaredProvides(name) {
-      // 插件名即包名：后缀实例与主实例跑同一份定义，主实例卸载后取同模块在册实例的；不是经本驱动登记的读不到包清单
+      // 插件名即包名：取这个模块在册实例的定义，主实例优先；不是经本驱动登记的读不到包清单
       const definition = moduleDefinitionOf(app, name);
       const declared = definition && ours.get(definition);
       return declared && [...declared];
