@@ -346,21 +346,6 @@ export function accessOf(
     : { ok: false, reason: ACCESS_UNKNOWN };
 }
 
-/**
- * IM 的一对一窗口是不是 principal 这个人自己与她的私聊：出生平台的适配器明确声明了这个窗口的类型为一对一（declared，由调用方按
- * 适配器的声明算；推断出的不算：没声明类型的平台整个按一对一记，记下的对端是适配器建档时给的目标），并且对端就是他的账号、他的
- * 平台就是出生平台。没有账号的不算。room 是根会话
- */
-export function oneToOneWith(
-  room: Pick<SessionInfo, 'originPlatform' | 'originChat'>,
-  principal: { platform: string; userId: string },
-  declared: boolean,
-): boolean {
-  const { originPlatform, originChat } = room;
-  if (!declared || !principal.userId || originPlatform === undefined || !originChat) return false;
-  return principal.platform === originPlatform && principal.userId === originChat.targetId;
-}
-
 /** 改会话时调用方能给的字段：metadata 合并式改（顶层键整键替换） */
 export type SessionUpdates = Partial<Pick<SessionInfo, 'name' | 'status' | 'metadata'>>;
 
