@@ -10,8 +10,8 @@ import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片代理替浏览器的那次请求取图：客户端断开（换页、图片滚出视野被取消）时，连上游与读文件头这一段也随之停下，不等满
-// 15 秒时限；客户端已经不在，不记「图片代理失败」的告警。上游是本机桩，经网络服务取（只放行公网地址这一条为此关掉）；
-// 客户端断开用路由夹具的连接事件源 emit('close') 模拟。
+// 15 秒时限；客户端已经不在，不记「图片代理失败」的告警。上游拒绝（不是 2xx）时状态码转给浏览器，并记一条带网址与状态码的告警。
+// 上游是本机桩，经网络服务取（只放行公网地址这一条为此关掉）；客户端断开用路由夹具的连接事件源 emit('close') 模拟。
 // ════════════════════════════════════════════════════════════
 
 let network: Network;
@@ -80,5 +80,24 @@ describe('图片代理随客户端断开中止', () => {
     await expect.poll(() => up.seen.closed).toBe(true);
     await reply;
     expect(warns).toEqual([]);
+  });
+});
+
+describe('图片代理遇上游拒绝', () => {
+  it('上游回 403：状态码转给浏览器，记一条带网址与状态码的告警', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(403);
+      res.end('forbidden');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(async () => {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    });
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/a.png`;
+    const { warns, invoke } = mount();
+    const reply = await invoke('GET /api/proxy/image', { query: { url } });
+    expect(reply.status).toBe(403);
+    expect(warns).toEqual([`图片代理失败 url=${url} err=上游返回 403`]);
   });
 });

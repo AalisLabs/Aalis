@@ -83,7 +83,9 @@ export function registerProxyRoutes(
         },
       });
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: t('upstreamStatus', { status: upstream.status }) });
+        const error = t('upstreamStatus', { status: upstream.status });
+        logger.warn(`图片代理失败 url=${raw} err=${toSource(error)}`);
+        res.status(upstream.status).json({ error });
         return;
       }
       const lenHeader = upstream.headers.get('content-length');
