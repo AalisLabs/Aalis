@@ -2617,14 +2617,18 @@ function runAdapter(caps: Caps): void {
         // 反查与入档排在这个会话先收到的入站交出之后。被撤回的那条刚交出、还没入档时反查不到，照没有原文写
         return async () => {
           // 反查被撤回的归档原文：入站消息归档时带 metadata.messageId（archive:meta.messageId）。
-          // 显式传 500 条扫描窗（活跃群百条几分钟即滚过，撤回常发生在更久之后）。
+          // 显式传 2000 条扫描窗（活跃群百条几分钟即滚过，撤回常发生在更久之后；存档在含压缩归档的完整历史里找）。
           // 查不到（未归档/超窗）或反查抛错都退回旧文案，不阻塞通知入档。
           let original: { content: string; timestamp?: number; senderLabel?: string } | undefined;
+          // 找到原文时通知记下它的时间戳：读历史的一方据此指回那一条、标出它被撤回了，原文不动。被撤回那条的平台 id 不记在
+          // 登记的消息 id 键上：按消息 id 反查的（引用回填、再来一次的同一撤回事件）会先撞上这条通知
+          let target: number | undefined;
           if (messageId) {
             try {
               const found = await (messageArchive.present
-                ? messageArchive.use.findByMessageId?.(sessionId, messageId, 500)
+                ? messageArchive.use.findByMessageId?.(sessionId, messageId, 2000)
                 : undefined);
+              target = found?.timestamp;
               if (found && typeof found.content === 'string' && found.content) {
                 const label = found.metadata?.[WellKnownMetadataKeys.SenderLabel];
                 original = {
@@ -2650,7 +2654,10 @@ function runAdapter(caps: Caps): void {
             userId: notice.userId,
             groupId: notice.groupId,
             operatorId,
-            data: { messageId },
+            data: {
+              recalledMessageId: messageId,
+              ...(target === undefined ? {} : { [WellKnownMetadataKeys.RecallTarget]: target }),
+            },
           });
         };
       });

@@ -117,9 +117,9 @@ export interface MessageArchiveService {
    */
   backfillIncoming?(sessionId: string, entries: ReadonlyArray<{ message: IncomingMessage; at: number }>): Promise<void>;
   /**
-   * 在指定会话最近 `scanLimit` 条历史中查找 metadata.messageId 命中的归档消息。
-   * 用于"引用回复"反查我方原文（含图片描述等富信息），避免远端再拉一次。
-   * 命中返回归档消息；缺省 scanLimit=100。
+   * 在指定会话完整历史（含压缩归档掉的）最近 `scanLimit` 条里从新往旧查找 metadata.messageId 命中的归档消息。
+   * 用于"引用回复"反查我方原文（含图片描述等富信息），避免远端再拉一次，以及撤回通知找被撤回的那条。
+   * 命中返回归档消息；缺省 scanLimit=100，最多 2000。
    */
   findByMessageId?(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null>;
 }

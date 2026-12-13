@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
-import type { SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
+import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -1105,6 +1105,164 @@ describe('时间线', () => {
     fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
     await log.findByText('更早的一句');
     expect(log.queryByRole('alert')).toBeNull();
+  });
+
+  describe('被撤回的消息', () => {
+    const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
+    const recall = (itemId: string, target: string) =>
+      notice(itemId, '小林 撤回了一条消息', { topic: 'group_recall', target });
+    /** 条目 id 为 itemId 的消息头部一行的各段，时间写成「<时间>」 */
+    const head = (log: HTMLElement, itemId: string) =>
+      [...(log.querySelector(`[data-item="${itemId}"] .message-head`)?.children ?? [])].map(part =>
+        part.tagName === 'TIME' ? '<时间>' : part.textContent,
+      );
+
+    it('撤回通知的 target 指着的提问与她的消息（含只有附件的）在房间里时间旁边写「已撤回」；没被指着的不写', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () =>
+          snapshot(
+            [
+              userMessage('u1', '<撤回了的话>', { speaker: other }),
+              userMessage('u2', '<还在的话>', { speaker: other }),
+              agentMessage('a1', '<她撤回的话>'),
+              agentMessage('a2', '', { attachments: [{ kind: 'file', name: '清理记录.txt' }] }),
+              agentMessage('a3', '<她还在的话>'),
+              recall('n1', 'u1'),
+              recall('n2', 'a1'),
+              recall('n3', 'a2'),
+            ],
+            { session: room('s1', 'im-a') },
+          ),
+      });
+      const log = await timeline();
+      expect(head(log, 'u1')).toEqual(['小林', '<时间>', '已撤回']);
+      expect(head(log, 'u2')).toEqual(['小林', '<时间>']);
+      expect(head(log, 'a1')).toEqual(['Aalis', '<时间>', '已撤回']);
+      expect(head(log, 'a2')).toEqual(['Aalis', '<时间>', '已撤回']);
+      expect(head(log, 'a3')).toEqual(['Aalis', '<时间>']);
+    });
+
+    it('实时推来的撤回通知：已加载的那一条当场写上「已撤回」', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () =>
+          snapshot([userMessage('u1', '<撤回了的话>', { speaker: other })], { session: room('s1', 'im-a') }),
+      });
+      const log = await timeline();
+      expect(head(log, 'u1')).toEqual(['小林', '<时间>']);
+      act(() => push('completed', recall('n1', 'u1')));
+      await within(log).findByText('小林 撤回了一条消息');
+      expect(head(log, 'u1')).toEqual(['小林', '<时间>', '已撤回']);
+    });
+  });
+
+  describe('撤回通知的「查看原消息」', () => {
+    const recalled = userMessage('100', '<被撤回的那句>');
+    const recall = notice('n1', '小林 撤回了一条消息', { topic: 'group_recall', target: '100' });
+    /** 按游标回的几页历史：cursor-2 回一句别的、接着翻 cursor-1；cursor-1 回 pages 给的 */
+    const pages = (last: SessionItem[]) => ({
+      'session/history': ({ before }: { before?: string }) =>
+        before === 'cursor-2' ? { items: [userMessage('150', '<中间的话>')], before: 'cursor-1' } : { items: last },
+    });
+    /** scrollIntoView 被调到的元素的文字 */
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+      scrolled.mockReset();
+      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+        scrolled(this.textContent);
+      });
+    });
+
+    it('那一条已加载：滚到它并短暂高亮（动画放完拿掉）；没带 target 的通知没有这个按钮', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () =>
+          snapshot([recalled, recall, notice('n2', '别的通知')], { session: room('s1', 'im-a') }),
+      });
+      const log = within(await timeline());
+      expect(log.getAllByRole('button', { name: '查看原消息' })).toHaveLength(1);
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      const message = log.getByText('<被撤回的那句>').closest('.message') as HTMLElement;
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('<被撤回的那句>')));
+      expect(message.hasAttribute('data-flash')).toBe(true);
+      fireEvent.animationEnd(message);
+      expect(message.hasAttribute('data-flash')).toBe(false);
+      expect(requests('session/history')).toEqual([]);
+    });
+
+    it('那一条还没加载：往前一页页翻，直到翻出它，再滚到它', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () => snapshot([recall], { session: room('s1', 'im-a'), before: 'cursor-2' }),
+        ...pages([recalled]),
+      });
+      const log = within(await timeline());
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('<被撤回的那句>')));
+      expect(requests('session/history')).toEqual([
+        { sessionId: 's1', before: 'cursor-2' },
+        { sessionId: 's1', before: 'cursor-1' },
+      ]);
+      expect(log.queryByText('原消息已不在会话里')).toBeNull();
+    });
+
+    it('翻到底还没有：按钮换成「原消息已不在会话里」；本来就没有更早的历史时不翻', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () => snapshot([recall], { session: room('s1', 'im-a'), before: 'cursor-2' }),
+        ...pages([]),
+      });
+      let log = within(await timeline());
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      expect(await log.findByText('原消息已不在会话里')).toBeTruthy();
+      expect(log.queryByRole('button', { name: '查看原消息' })).toBeNull();
+      expect(requests('session/history')).toHaveLength(2);
+      expect(scrolled).not.toHaveBeenCalled();
+      app.close();
+
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () => snapshot([recall], { session: room('s1', 'im-a') }),
+      });
+      log = within(await timeline());
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      expect(await log.findByText('原消息已不在会话里')).toBeTruthy();
+      expect(requests('session/history')).toEqual([]);
+    });
+
+    it('翻页途中又推来新的条目：同一个游标不重复取，那一页回来再接着找', async () => {
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () => snapshot([recall], { session: room('s1', 'im-a'), before: 'cursor-1' }),
+      });
+      const log = within(await timeline());
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      await vi.waitFor(() => expect(requests('session/history')).toHaveLength(1));
+      act(() => push('completed', userMessage('u9', '<新来的话>')));
+      await log.findByText('<新来的话>');
+      expect(requests('session/history')).toHaveLength(1);
+      act(() => server().reply('session/history', { items: [recalled] }));
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('<被撤回的那句>')));
+      expect(requests('session/history')).toHaveLength(1);
+    });
+
+    it('翻页没取到：提示写原因，按钮回到能点，再点从没取到的那一页重新取', async () => {
+      let fail = true;
+      app = await renderApp('/s/s1', {
+        'session/subscribe': () => snapshot([recall], { session: room('s1', 'im-a'), before: 'cursor-1' }),
+        'session/history': () => {
+          if (fail) throw new Error('存档读不出来');
+          return { items: [recalled] };
+        },
+      });
+      const log = within(await timeline());
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      const toasts = within(screen.getByRole('region', { name: '通知' }));
+      expect(await toasts.findByText('查看原消息失败：存档读不出来')).toBeTruthy();
+      expect((log.getByRole('button', { name: '查看原消息' }) as HTMLButtonElement).disabled).toBe(false);
+      fail = false;
+      fireEvent.click(log.getByRole('button', { name: '查看原消息' }));
+      await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('<被撤回的那句>')));
+      expect(requests('session/history')).toEqual([
+        { sessionId: 's1', before: 'cursor-1' },
+        { sessionId: 's1', before: 'cursor-1' },
+      ]);
+    });
   });
 
   it('看着工作区的会话时清掉完成未读；会话被删掉时回首页', async () => {

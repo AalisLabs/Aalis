@@ -1,10 +1,32 @@
-import { describe, expect, it } from 'vitest';
-import { buildRecallNoticeContent } from '../../packages/plugin-adapter-onebot/src/index.js';
+import type { Buffer } from 'node:buffer';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
+import onebotPlugin, { buildRecallNoticeContent } from '../../packages/plugin-adapter-onebot/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
+import { roomsDouble } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 撤回通知文案（纯函数）。存在理由：撤回通知若只带平台 msg id，LLM 对应不上
+// 撤回通知。文案（纯函数）存在理由：撤回通知若只带平台 msg id，LLM 对应不上
 // 被撤回的是哪句话（历史呈现不含 messageId）——附上归档原文的时间与摘录后，
 // 「谁在何时撤回了哪句话」才成为模型可用的信息。
+// 适配器按消息 id 在存档里找到原文时，通知另记原文的时间戳（界面据此指回那一条、标出它被撤回了），原文不动；找不到的照旧。
+// 本地起一个假的 OneBot 实现端，存档与记忆用真的插件。
 // ════════════════════════════════════════════════════════════
 
 /** 固定"当前时间"：2026-01-15 20:00 本地时区（消除测试的时间依赖） */
@@ -110,5 +132,154 @@ describe('buildRecallNoticeContent', () => {
     // 摘录部分不超过 60 码元 + 省略号
     const excerpt = out.slice(out.indexOf('「') + 1, out.indexOf('」'));
     expect(excerpt.length).toBeLessThanOrEqual(61);
+  });
+});
+
+type WsServer = {
+  on(event: 'connection', cb: (socket: WsSocket) => void): void;
+  once(event: 'listening', cb: () => void): void;
+  address(): AddressInfo;
+  clients: Set<WsSocket>;
+  close(cb: () => void): void;
+};
+type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
+
+const { WebSocketServer } = createRequire(
+  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
+)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
+
+const SELF = '10000';
+const GROUP = `onebot:${SELF}:group:20001`;
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 8000): Promise<void> {
+  const start = Date.now();
+  while (!(await cond())) {
+    if (Date.now() - start > ms) throw new Error('等待超时');
+    await new Promise(r => setTimeout(r, 10));
+  }
+}
+
+/**
+ * 假实现端 + 内存记忆 + 存档 + onebot 适配器。before 在装适配器之前往群的会话历史里写东西；recall 推一条群撤回通知，交回入档的
+ * 那条通知；rewrites 是收到的 memory:messages-rewritten
+ */
+async function boot(before: (store: MemoryService) => Promise<void>) {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(r => server.once('listening', r));
+  cleanups.push(
+    () =>
+      new Promise<void>(r => {
+        for (const c of server.clients) c.terminate();
+        server.close(() => r());
+      }),
+  );
+  server.on('connection', ws => {
+    ws.on('message', buf => {
+      const req = JSON.parse(buf.toString()) as { echo?: string };
+      if (req.echo)
+        ws.send(JSON.stringify({ status: 'ok', retcode: 0, data: { user_id: Number(SELF) }, echo: req.echo }));
+    });
+  });
+  const app = new App({ logger: silentLogger() });
+  cleanups.push(() => app.stop());
+  await registerHubs(app);
+  await registerNetwork(app);
+  provideGateway(app);
+  const host = app.bind({ provide, events, hooks, memory });
+  const store = {} as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, roomsDouble() as never);
+  await app.plugins.register(memoryInMemoryPlugin, {});
+  await app.plugins.register(messageArchivePlugin, {});
+  await before(host.memory.use);
+  const rewrites: Array<{ sessionId: string; messages: Message[] }> = [];
+  host.events.use.on('memory:messages-rewritten', payload => void rewrites.push(payload));
+  await app.plugins.register(onebotPlugin, {
+    connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
+  });
+  if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
+  await until(() => server.clients.size > 0);
+  const notices = async () => (await host.memory.use.getFullHistory(GROUP, Infinity)).filter(m => m.role === 'notice');
+  const recall = async (messageId: number) => {
+    const before = (await notices()).length;
+    for (const c of server.clients) {
+      c.send(
+        JSON.stringify({
+          time: 0,
+          self_id: Number(SELF),
+          post_type: 'notice',
+          notice_type: 'group_recall',
+          group_id: 20001,
+          user_id: 30001,
+          operator_id: 30001,
+          message_id: messageId,
+        }),
+      );
+    }
+    await until(async () => (await notices()).length > before);
+    return (await notices()).at(-1) as Message;
+  };
+  return { store: host.memory.use, recall, rewrites };
+}
+
+/** 群里张三发的一句：消息 id 与时间戳 */
+const said = (messageId: string, timestamp: number): Message => ({
+  role: 'user',
+  content: `[张三(30001)]: 第 ${messageId} 句`,
+  timestamp,
+  metadata: {
+    [WellKnownMetadataKeys.MessageId]: messageId,
+    [WellKnownMetadataKeys.UserId]: '30001',
+    [WellKnownMetadataKeys.SenderLabel]: '张三(30001)',
+  },
+});
+
+describe('撤回通知指回原文', () => {
+  it('找到原文：通知记下原文的时间戳与被撤回那条的平台 id（不占登记的消息 id 键）；原文的正文与元数据逐字不变，不发改写通知', async () => {
+    const at = Date.now() - 60_000;
+    const original = said('555', at);
+    const t = await boot(store => store.saveMessage(GROUP, original));
+    const notice = await t.recall(555);
+    expect(notice.content).toContain('第 555 句');
+    expect(notice.metadata).toMatchObject({ [WellKnownMetadataKeys.RecallTarget]: at, recalledMessageId: '555' });
+    expect(notice.metadata).not.toHaveProperty(WellKnownMetadataKeys.MessageId);
+    expect(await t.store.getMessagesBySessionRange(GROUP, at, at)).toEqual([original]);
+    expect(t.rewrites).toEqual([]);
+  });
+
+  it('同一撤回事件收到两次：两条通知都指向原文', async () => {
+    const at = Date.now() - 60_000;
+    const t = await boot(store => store.saveMessage(GROUP, said('555', at)));
+    const first = await t.recall(555);
+    const second = await t.recall(555);
+    expect([first, second].map(notice => notice.metadata?.[WellKnownMetadataKeys.RecallTarget])).toEqual([at, at]);
+    expect(second.content).toContain('第 555 句');
+  });
+
+  it('找不到原文：通知照旧，不记时间戳，不改写', async () => {
+    const t = await boot(store => store.saveMessage(GROUP, said('555', Date.now() - 60_000)));
+    const notice = await t.recall(777);
+    expect(notice.content).toContain('msg=777');
+    expect(notice.metadata?.[WellKnownMetadataKeys.RecallTarget]).toBeUndefined();
+    expect(t.rewrites).toEqual([]);
+  });
+
+  it('原文在完整历史最近 2000 条里、已被压缩归档：照样指回，归档与否不变', async () => {
+    const at = Date.now() - 60_000;
+    const t = await boot(async store => {
+      await store.saveMessage(GROUP, said('555', at));
+      for (let i = 1; i <= 1500; i++) await store.saveMessage(GROUP, said(`n${i}`, at + i));
+      await store.archiveSpan(GROUP, { count: 1000, keep: [] });
+    });
+    const notice = await t.recall(555);
+    expect(notice.metadata?.[WellKnownMetadataKeys.RecallTarget]).toBe(at);
+    expect((await t.store.getHistory(GROUP, Infinity)).some(m => m.timestamp === at)).toBe(false);
   });
 });

@@ -254,8 +254,8 @@ function noticeFacts(value: unknown): Record<string, string | number> | undefine
  * 的推送重叠时按 id 合并；正文与元数据改写之后 id 不变。成组归并的条目在这一组第一条消息的 id 后面加序号；读回的一段里同一时间戳
  * 有几条的见 {@link itemIdsOf}
  */
-function archivedItemId(message: Message): string {
-  return String(message.timestamp ?? 0);
+function archivedItemId({ timestamp }: Pick<Message, 'timestamp'>): string {
+  return String(timestamp ?? 0);
 }
 
 /**
@@ -342,7 +342,8 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
 /**
  * 单独成条的存档消息：提问、通知（含压缩分隔线、指令的回复与平台事件合成的入站）、发出的附件（她发的是只有附件的她的消息，
  * 插件发的是带附件的通知，topic 同事件标记按来源取）。都带归进的回合 id（{@link turnOf}），与实时推送一样并进回合；进了一轮的
- * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。她的回复
+ * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。通知记了被撤回那一条的
+ * 时间戳的带 target（按 {@link archivedItemId} 换成那一条的 itemId）。她的回复
  * 与工具调用要成组归并，带回合记录的（记录它的事件标记）、聊天窗口里发的审批卡与它的结局（带审批 id：卡已画在工具卡上）、
  * 其余系统消息与组外的工具结果不显示，都回 undefined。itemId 缺省按 {@link archivedItemId}
  */
@@ -399,6 +400,7 @@ export function archivedItem(
     message.role === 'notice' ||
     (message.role === 'system' && message.kind === WellKnownKinds.EventMarker)
   ) {
+    const target = finite(meta?.[WellKnownMetadataKeys.RecallTarget]);
     return {
       kind: 'notice',
       itemId,
@@ -416,6 +418,7 @@ export function archivedItem(
       attachments: [],
       noticeId: text(meta?.[WellKnownMetadataKeys.HostNoticeId]),
       facts: noticeFacts(meta?.[WellKnownMetadataKeys.HostNoticeFacts]),
+      ...(target === undefined ? {} : { target: archivedItemId({ timestamp: target }) }),
     };
   }
   return undefined;

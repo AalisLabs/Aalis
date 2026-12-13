@@ -32,6 +32,7 @@ import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { registerRelationPages } from '../../packages/plugin-user-relation/src/webui.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { fieldsPlugin } from '../fixtures/session-settings.js';
 import {
@@ -674,6 +675,39 @@ const sideways = (page: Page) =>
     );
   });
 
+/** 撤回通知的用例里的群 */
+const RECALL_ROOM = 'onebot:10000:group:20001';
+
+/**
+ * 群里存下一条被撤回的话、其后 150 条别的话（多于历史的一页）与指回它的撤回通知：打开会话时那一条在更早的一页里
+ */
+async function seedRecall(stack: Stack): Promise<void> {
+  const store = stack.app.bind({ memory }).memory.use;
+  const start = Date.now() - 3_600_000;
+  const speaker = { platform: 'onebot', userId: '30001', nickname: '张三' };
+  await store.saveMessage(RECALL_ROOM, {
+    role: 'user',
+    content: '<被撤回的那句>',
+    timestamp: start,
+    metadata: speaker,
+  });
+  for (let i = 1; i <= 150; i++) {
+    await store.saveMessage(RECALL_ROOM, {
+      role: 'user',
+      content: `第 ${i} 句`,
+      timestamp: start + i * 1000,
+      metadata: speaker,
+    });
+  }
+  await store.saveMessage(RECALL_ROOM, {
+    role: 'notice',
+    kind: 'group_recall',
+    content: '张三 撤回了一条消息',
+    timestamp: start + 151_000,
+    metadata: { [WellKnownMetadataKeys.RecallTarget]: start },
+  });
+}
+
 /** 显示着的列 */
 const shownColumns = (page: Page, scope: string) =>
   page.$$eval(`${scope} .table th[data-column]`, cells =>
@@ -1299,6 +1333,28 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     }));
     if (phone) expect(width).toBeLessThanOrEqual(36);
     expect(columns).toEqual(width <= 36 ? ['name', 'status'] : ['name', 'type', 'status', 'active', 'replied']);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('撤回通知的「查看原消息」：被撤回的那一条在更早的一页里，点了往前翻出它、滚进视野并短暂高亮（动画放完拿掉），它的时间旁边写「已撤回」', async () => {
+    const stack = await startStack({}, [], { [RECALL_ROOM]: '读书会' });
+    await seedRecall(stack);
+    const { page, problems } = await openPage(stack, viewport, `/s/${encodeURIComponent(RECALL_ROOM)}`);
+    await page.waitForSelector(aria('查看原消息', 'button'));
+    expect(await page.$(text('<被撤回的那句>')), '打开时它还在没翻出的更早历史里').toBeNull();
+    await page.locator(aria('查看原消息', 'button')).click();
+    const original = await page.waitForSelector(`.message[data-flash] ${text('<被撤回的那句>')}`);
+    const placed = await original?.evaluate(node => {
+      const message = node.closest('.message') as Element;
+      const box = message.getBoundingClientRect();
+      const body = (message.closest('.panel-body') as Element).getBoundingClientRect();
+      return {
+        inView: box.top >= body.top && box.bottom <= body.bottom,
+        head: message.querySelector('.message-recalled')?.textContent,
+      };
+    });
+    expect(placed).toEqual({ inView: true, head: '已撤回' });
+    await page.waitForFunction(() => !document.querySelector('.message[data-flash]'));
     expect(problems).toEqual([]);
   }, 60_000);
 
@@ -3739,7 +3795,7 @@ describe('控件与文字的比例', () => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
+  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、房间里的撤回通知（带「查看原消息」）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
     const stack = await startStack(
       {},
       [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools],
@@ -3796,6 +3852,11 @@ describe('控件与文字的比例', () => {
     await page.locator('tbody .table-check label').click();
     await page.waitForSelector('.table-batch');
     await audit('房间表');
+
+    await seedRecall(stack);
+    await page.goto(`${stack.origin}/s/${encodeURIComponent(RECALL_ROOM)}`);
+    await page.waitForSelector(aria('查看原消息', 'button'));
+    await audit('房间里的撤回通知');
 
     await page.goto(`${stack.origin}${pagePath(schedulerPlugin.name, 'scheduler')}`);
     await page.waitForSelector(text('还没有计划任务'));
@@ -3860,6 +3921,7 @@ describe('控件与文字的比例', () => {
       会话设置的多选: [],
       会话默认的一层: [],
       房间表: [],
+      房间里的撤回通知: [],
       计划任务: [],
       插件前端: [],
       插件前端的确认框: [],

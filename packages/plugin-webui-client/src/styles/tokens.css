@@ -80,6 +80,8 @@
   --duration-base: 160ms;
   /* 运行中图标转一圈 */
   --duration-spin: 1s;
+  /* 「查看原消息」滚到的那一条高亮淡出 */
+  --duration-flash: 1.6s;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 

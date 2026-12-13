@@ -658,7 +658,9 @@ const itemBase = {
  *   外发消息（schema-message 的 OutgoingMessage.source 不是 agent）也是 notice：指令的回复（source 为 command）的 topic 是
  *   {@link COMMAND_REPLY_TOPIC}，text 是整段回复，其余（宿主提示等）的 topic 是 WellKnownKinds.EventMarker；它们在发出时推出，
  *   送达之后才记进存档（schema-message 的 outboundMarkerMessage），送达之前订阅的快照里没有，送达之后的历史里同样还原；平台
- *   没收下时、房间没装 message-archive 时不落库，只在实时推送里；
+ *   没收下时、房间没装 message-archive 时不落库，只在实时推送里。撤回通知在存档里找到了原文的带 target：被撤回的那一条的
+ *   itemId（存档记的 schema-message 的 RecallTarget 按存档消息的 itemId 同一种算法换算），它指的那一条在平台上被撤回了，读者
+ *   据此标出；那一条可能在还没翻出的更早历史里；
  * - plan：待办，整份替换；每个会话一条，itemId 固定为 plan；
  * - usage：最近一次的 token 用量与分项；每个会话一条，itemId 固定为 usage。它不是时间线上的一条，界面画在会话头部；
  *   parts 是产出方给的拆分表，显示名与次序照它，界面不认分项；compressAt 是实际压缩的使用率（会话服务取压缩服务给的
@@ -762,6 +764,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     step: z.enum(['running', 'ended']).optional(),
     noticeId: z.string().optional(),
     facts: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+    target: z.string().optional(),
   }),
   z.object({
     kind: z.literal('plan'),

@@ -1,7 +1,7 @@
 import { sanitizeForCard } from '@aalis/api-approval';
 import { BACKGROUND_TASK_NOTICE, type BackgroundTaskNoticeFacts } from '@aalis/api-tools';
 import { Info, LoaderCircle, RotateCcw } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ENDING_TONES, endingText, useNow } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
@@ -35,6 +35,7 @@ import './Timeline.css';
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
+// 撤回通知指回了被撤回的那一条（target）时末尾有「查看原消息」，被它指着的消息在时间旁边写「已撤回」。
 // 提问随附的转发按事实画成默认收起的块，没有事实的写一行
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -208,6 +209,12 @@ interface TimelineProps {
   openLog(taskId: string): void;
 }
 
+/** 时间线里各层共用的参数：Timeline 收到的，加上由条目得出的 */
+interface EntriesProps extends TimelineProps {
+  /** 被撤回的消息：已加载的撤回通知的 target */
+  recalled: ReadonlySet<string>;
+}
+
 export function Timeline(props: TimelineProps) {
   const { items, before, loadEarlier } = props;
   const { rewindRange } = useFeatures();
@@ -217,6 +224,11 @@ export function Timeline(props: TimelineProps) {
     const shown = all.flatMap((block, index) => (drawn(block, counts[index]) ? [index] : []));
     return { blocks: shown.map(index => all[index] as Block), silent: shown.map(index => counts[index]) };
   }, [items]);
+  // 时间线从最新往前连续加载：一条消息出现时，比它晚的撤回通知都已加载
+  const recalled = useMemo(
+    () => new Set(items.flatMap(item => (item.kind === 'notice' && item.target !== undefined ? [item.target] : []))),
+    [items],
+  );
   const lastTurn = useMemo(() => items.findLast(item => item.kind === 'turn'), [items]);
   const latest = lastTurn?.turnId;
   const [rewinding, setRewinding] = useState<RewindTarget>();
@@ -237,6 +249,7 @@ export function Timeline(props: TimelineProps) {
             )}
             <TurnBlock
               {...props}
+              recalled={recalled}
               block={block}
               last={index === blocks.length - 1}
               latestTurn={latest}
@@ -305,7 +318,7 @@ function Earlier({ load }: { load(): Promise<void> }) {
   );
 }
 
-interface TurnBlockProps extends TimelineProps {
+interface TurnBlockProps extends EntriesProps {
   block: Block;
   last: boolean;
   /** 时间线里最近一轮的回合 id */
@@ -388,7 +401,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   );
 }
 
-interface EntryProps extends TimelineProps {
+interface EntryProps extends EntriesProps {
   item: Exclude<TimelineItem, Item<'turn'>>;
   last: boolean;
 }
@@ -403,7 +416,7 @@ function TurnEntries({
   taskVisible,
   last,
   ...props
-}: TimelineProps & {
+}: EntriesProps & {
   entries: Block['items'];
   finished: boolean;
   live: boolean;
@@ -475,7 +488,7 @@ function TurnEntries({
 }
 
 /** 收成一行的一批工具调用：点开才渲染里面的条目，开合与工具卡一样跟着「全部展开」「全部折叠」 */
-function CallGroup({ group, last, ...props }: TimelineProps & { group: Item<'tool-call'>[]; last: boolean }) {
+function CallGroup({ group, last, ...props }: EntriesProps & { group: Item<'tool-call'>[]; last: boolean }) {
   const key = `calls/${group[0].itemId}`;
   const open = props.fold.isOpen(key);
   const kinds = new Set(group.map(kindOf));
@@ -501,12 +514,21 @@ function Entry({ item, last, ...props }: EntryProps) {
   const { sessionId, room, streaming, fold } = props;
   switch (item.kind) {
     case 'user-message':
-      return <UserMessage item={item} room={room} sessionId={sessionId} fold={fold} />;
+      return (
+        <UserMessage
+          item={item}
+          room={room}
+          recalled={props.recalled.has(item.itemId)}
+          sessionId={sessionId}
+          fold={fold}
+        />
+      );
     case 'agent-message':
       return (
         <AgentMessage
           item={item}
           room={room}
+          recalled={props.recalled.has(item.itemId)}
           sessionId={sessionId}
           streaming={streaming.has(item.itemId)}
           fold={fold}
@@ -550,6 +572,8 @@ function Entry({ item, last, ...props }: EntryProps) {
           sessionId={sessionId}
           fold={fold}
           continuable={item.canContinue === true && last && !props.running}
+          before={props.before}
+          loadEarlier={props.loadEarlier}
         />
       );
     }
@@ -559,17 +583,26 @@ function Entry({ item, last, ...props }: EntryProps) {
 interface UserMessageProps {
   item: Item<'user-message'>;
   room: boolean;
+  /** 撤回通知指着它 */
+  recalled: boolean;
   sessionId: string;
   fold: Fold;
 }
 
-function UserMessage({ item, room, sessionId, fold }: UserMessageProps) {
+function UserMessage({ item, room, recalled, sessionId, fold }: UserMessageProps) {
   return (
-    <div className="message" data-from="user" data-room={room || undefined} title={clockTime(item.at)}>
+    <div
+      className="message"
+      data-from="user"
+      data-room={room || undefined}
+      data-item={item.itemId}
+      title={clockTime(item.at)}
+    >
       {room && (
         <p className="message-head">
           <span className="message-speaker">{speakerName(item.speaker)}</span>
           <time>{clockTime(item.at)}</time>
+          {recalled && <span className="message-recalled">{tr('recalled')}</span>}
         </p>
       )}
       {item.speaker.source && <p className="message-meta">{tr('messageFrom', { source: item.speaker.source })}</p>}
@@ -586,12 +619,14 @@ function UserMessage({ item, room, sessionId, fold }: UserMessageProps) {
 interface AgentMessageProps {
   item: Item<'agent-message'>;
   room: boolean;
+  /** 撤回通知指着它 */
+  recalled: boolean;
   sessionId: string;
   streaming: boolean;
   fold: Fold;
 }
 
-function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessageProps) {
+function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: AgentMessageProps) {
   const { model, promptTokens, cachedPromptTokens, completionTokens } = item.model ?? {};
   const meta = [
     model,
@@ -608,6 +643,7 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
       className="message"
       data-from="agent"
       data-undelivered={item.undelivered ? '' : undefined}
+      data-item={item.itemId}
       aria-busy={streaming || undefined}
       title={clockTime(item.at)}
     >
@@ -615,6 +651,7 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
         <p className="message-head">
           <span className="message-speaker">{appDisplayName()}</span>
           <time>{clockTime(item.at)}</time>
+          {recalled && <span className="message-recalled">{tr('recalled')}</span>}
         </p>
       )}
       {/* 结构化输出的一轮里还没定的话是信封原样，只写「正在生成」，发出时换成正文 */}
@@ -781,9 +818,12 @@ interface NoticeProps {
   fold: Fold;
   /** 工具调用达到上限、可以让她继续：只给最后一段里的，回合不在跑时 */
   continuable: boolean;
+  /** 更早一页历史的游标与取它的办法：「查看原消息」往前翻页找被撤回的那一条 */
+  before?: string;
+  loadEarlier(): Promise<void>;
 }
 
-function Notice({ item, sessionId, fold, continuable }: NoticeProps) {
+function Notice({ item, sessionId, fold, continuable, before, loadEarlier }: NoticeProps) {
   const features = useFeatures();
   const spinning = item.step === 'running';
   const Icon = spinning ? LoaderCircle : Info;
@@ -794,8 +834,57 @@ function Notice({ item, sessionId, fold, continuable }: NoticeProps) {
         <p>{item.text}</p>
         <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
       </div>
+      {item.target !== undefined && <ViewOriginal target={item.target} before={before} loadEarlier={loadEarlier} />}
       {continuable && features.send && <ContinueButton sessionId={sessionId} method="turn/continue" />}
     </div>
+  );
+}
+
+/**
+ * 「查看原消息」：被撤回的那一条（条目 id 为 target）画出来了就滚到它、短暂高亮；还没加载时往前一页页翻，每个游标只取一次，
+ * 取回的一页画出之后再找；翻到底还没有时换成一句它已不在会话里。翻页没取到时提示原因，可以再点
+ */
+function ViewOriginal({
+  target,
+  before,
+  loadEarlier,
+}: Pick<NoticeProps, 'before' | 'loadEarlier'> & { target: string }) {
+  const toast = useToast();
+  const sessions = useProvider(SESSION_PROTOCOL);
+  const button = useRef<HTMLButtonElement>(null);
+  const requested = useRef<string>(undefined);
+  const [seeking, setSeeking] = useState(false);
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!seeking) return;
+    const shown = button.current?.closest('.timeline')?.querySelectorAll<HTMLElement>('[data-item]') ?? [];
+    const original = [...shown].find(element => element.dataset.item === target);
+    if (original) {
+      setSeeking(false);
+      original.scrollIntoView({ block: 'center' });
+      original.setAttribute('data-flash', '');
+      original.addEventListener('animationend', () => original.removeAttribute('data-flash'), { once: true });
+    } else if (before === undefined) {
+      setSeeking(false);
+      setGone(true);
+    } else if (requested.current !== before) {
+      requested.current = before;
+      loadEarlier().catch((err: Error) => {
+        requested.current = undefined;
+        setSeeking(false);
+        toast({
+          kind: 'danger',
+          text: tr('actionFailed', { action: t('viewOriginal'), error: err.message }),
+          source: sessions,
+        });
+      });
+    }
+  }, [seeking, target, before, loadEarlier, toast, sessions]);
+  if (gone) return <p>{tr('originalGone')}</p>;
+  return (
+    <Button ref={button} variant="text" busy={seeking} onClick={() => setSeeking(true)}>
+      {tr('viewOriginal')}
+    </Button>
   );
 }
 

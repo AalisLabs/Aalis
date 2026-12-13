@@ -270,6 +270,7 @@ interface MessageUnit {
 | `SentPieces` | `sentPieces` | 平台适配器写在投递失败记录上：逐条发出停在中途时与投递结果同一个已发出条数，一条都没发出时不写 | 数字 | 会话服务写出回复只发出了前几条 |
 | `Unconfirmed` | `unconfirmed` | 平台适配器写在投递失败记录上：已经发出、没等到平台确认的各项（如「消息（第 2 条）」「文件 a.html」） | 字符串数组 | 会话服务写出回复可能已经发出 |
 | `Text` | `text` | 写通知与事件标记的一方：宿主通知的 `hostNotice.text`、平台通知的文字、平台事件合成的入站的 `IncomingMessage.text`、不是她回复的出站按 `outboundMarkerMessage` 记成事件标记时的 `OutgoingMessage.text`，没有地址的出站附件记成的事件标记、压缩分隔线同样 | 文字对象（@aalis/schema-i18n），`content` 是写给模型的话或它按原文渲染的整句 | 会话服务按读者语言显示（合成的入站画成通知），没有时显示 `content` |
+| `RecallTarget` | `recallTarget` | 平台适配器写在撤回通知上：在存档里找到被撤回的原文时，那一条在这个会话历史里的时间戳。撤回只记在通知上 | 数字 | 会话服务给通知条目带上指回那一条的 `target` |
 
 ```ts
 interface ArchivedAttachment {

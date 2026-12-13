@@ -132,6 +132,22 @@
   color: var(--color-text-2);
 }
 
+.message-recalled {
+  color: var(--color-text-2);
+}
+
+/* 「查看原消息」滚到的那一条：浅底连同四周一圈淡出 */
+.message[data-flash] {
+  animation: message-flash var(--duration-flash) var(--ease-out);
+}
+
+@keyframes message-flash {
+  from {
+    background-color: var(--color-accent-subtle);
+    box-shadow: 0 0 0 var(--space-2) var(--color-accent-subtle);
+  }
+}
+
 .reasoning,
 .forwarded,
 .message-raw {

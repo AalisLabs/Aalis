@@ -874,6 +874,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   宿主通知的 `hostNotice.text`、平台通知的文字、平台事件合成的入站的 {@link IncomingMessage}.text、不是她回复的出站按
  *   {@link outboundMarkerMessage} 记成事件标记时的 {@link OutgoingMessage}.text 由写方记下，没有地址的出站附件记成的事件标记、
  *   压缩分隔线同样；会话服务据此按读者语言显示（合成的入站画成通知），没有时显示 `content`。
+ * - `RecallTarget`：撤回通知里被撤回的那一条在这个会话历史里的时间戳（数字），平台适配器在存档里找到原文时写；会话服务据此给
+ *   通知条目指回那一条。撤回只记在通知上。
  */
 export const WellKnownMetadataKeys = {
   VisibleContent: 'visibleContent',
@@ -910,6 +912,7 @@ export const WellKnownMetadataKeys = {
   SentPieces: 'sentPieces',
   Unconfirmed: 'unconfirmed',
   Text: 'text',
+  RecallTarget: 'recallTarget',
 } as const;
 
 /**

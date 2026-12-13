@@ -778,6 +778,39 @@ describe('条目', () => {
     expect(c.timeline(ROOM, sub)).toHaveLength(1);
   });
 
+  it('撤回通知指回被撤回的那一条：通知带 target（那一条的条目 id，记的不是数字的不带）；刷新后的历史一样', async () => {
+    const { server, host, archive } = await setup();
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    await archive.saveMessage(ROOM, {
+      role: 'user',
+      content: '说错了',
+      timestamp: Date.now(),
+      metadata: { platform: 'onebot', userId: '7' },
+    });
+    const [said] = (await host.memory.use.getFullHistory(ROOM, Infinity)) as [Message & { timestamp: number }];
+    const recall = (target: unknown) =>
+      archive.archiveNotice?.({
+        sessionId: ROOM,
+        noticeType: 'group_recall',
+        content: '[notice/group_recall] 阿七 撤回了一条消息',
+        data: { [WellKnownMetadataKeys.RecallTarget]: target },
+      });
+    await recall(said.timestamp);
+    await recall(String(said.timestamp));
+    const items = c.timeline(ROOM, sub);
+    expect(items.map(item => [item.kind, 'target' in item ? item.target : undefined])).toEqual([
+      ['user-message', undefined],
+      ['notice', String(said.timestamp)],
+      ['notice', undefined],
+    ]);
+    expect(items[0]).toMatchObject({ itemId: String(said.timestamp), text: '说错了' });
+    const fresh = client(server());
+    await fresh.init();
+    expect((await fresh.subscribe(ROOM)).snapshot.items, '刷新后的历史与实时推送一样').toEqual(items);
+  });
+
   it('没一到就记的那一条在附件识别落定之后补上落盘的地址与识别描述：按同一个 itemId 重推，订着的客户端原地换掉', async () => {
     const { server, sm, host, archive } = await setup();
     const landed = 'data:/images/s/media/cat.png';

@@ -657,10 +657,10 @@ function createArchiveService(
 
     async findByMessageId(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null> {
       if (!messageId) return null;
-      // 缺省 100；撤回反查按需显式传大窗（见 onebot 撤回处）。不把缺省抬到 500：
-      // 引用回填热路径也调本方法并按 maxDepth 递归，抬缺省会让它每层多扫 400 条。
-      const limit = Math.max(1, Math.min(500, Math.floor(scanLimit ?? 100)));
-      const history = await memory.use.getHistory(sessionId, limit);
+      // 缺省 100；撤回反查按需显式传大窗（见 onebot 撤回处）。不抬缺省：
+      // 引用回填热路径也调本方法并按 maxDepth 递归，缺省窗口抬多少，它每层就多扫多少条。
+      const limit = Math.max(1, Math.min(2000, Math.floor(scanLimit ?? 100)));
+      const history = await memory.use.getFullHistory(sessionId, limit);
       // 从最新往旧找：引用通常指向最近发的消息
       for (let i = history.length - 1; i >= 0; i -= 1) {
         const m = history[i];
