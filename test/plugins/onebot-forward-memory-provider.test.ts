@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -12,6 +10,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -22,18 +21,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 都存得下。记忆后端是替身：表放在插件之外，像库文件一样跨重启留着；提供它的插件激活时打开、关闭时关上，关上之后的调用报错。
 // 重启是同一张表上新起一个 App，连上新的假实现端。
 // ════════════════════════════════════════════════════════════
-
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const MEMORY = 'zz-memory';

@@ -1,6 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
@@ -14,6 +12,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
@@ -25,18 +24,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 外来消息，只放行公网地址为此关掉。在本机回环上的假实现端照常直连。连接动作前拒绝本机回环以外的目标：实现退回直连时，
 // 用例也不出本机
 // ════════════════════════════════════════════════════════════
-
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 

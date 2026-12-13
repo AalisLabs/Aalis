@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
@@ -27,6 +26,7 @@ import {
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -39,19 +39,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 归档文本拼回原位、与展开写在正文里逐字相同，点名、禁言关键词与 @ 只看正文。
 // 本地启动一个假的 OneBot 实现端（WebSocket 服务），附件的地址是 data URI，落进内存 storage。
 // ════════════════════════════════════════════════════════════
-
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);

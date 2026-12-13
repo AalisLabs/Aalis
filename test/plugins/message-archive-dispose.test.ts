@@ -14,7 +14,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 消息归档停用时，清理等本插件自己发起的后台写（送达之后记出站、她发的网址图片补描述）落定：已经开始的写入写完，
-// 停用落定之后不再有写入。识图替身在信号断开时才回（恰在这时回来，照常往下改写）；记忆后端的指定写入卡在一道闸上，用例
+// 停用落定之后不再有写入。记忆后端的指定写入卡在一道闸上，用例
 // 放行；order 记下写入开始、写完与停用落定的先后。
 // ════════════════════════════════════════════════════════════
 
@@ -33,16 +33,8 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks });
   await app.plugins.register(memoryInMemoryPlugin);
-  /** 识图开始了 */
-  const describing = deferred<void>();
   host.provide.use(media, {
-    // 在识图时停用：信号断开时这张图恰好识别回来。开始关之后才发起的识图拿到已断开的信号，与真的 media 一样当场以中止原因拒绝
-    describeImage: (_url: string, opts?: { signal?: AbortSignal }) =>
-      new Promise<string>((resolve, reject) => {
-        if (opts?.signal?.aborted) return reject(opts.signal.reason);
-        describing.resolve();
-        opts?.signal?.addEventListener('abort', () => resolve('一只橘猫'), { once: true });
-      }),
+    describeImage: async () => '一只橘猫',
   } as never);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // 记忆后端的这一种写入：第一次卡在闸上
@@ -66,16 +58,16 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
   }) as never);
   /** 停用：写入到了闸上再放行，停用落定时记下 */
   const disableWhileGated = async () => {
+    await vi.waitFor(() => expect(reached).toBe(true));
     const disabled = accepted(app.plugins.disable(messageArchivePlugin.name)).then(() => {
       order.push('停用落定');
     });
-    await vi.waitFor(() => expect(reached).toBe(true));
     await new Promise(resolve => setImmediate(resolve));
     gate.resolve();
     await disabled;
     await new Promise(resolve => setTimeout(resolve, 20));
   };
-  return { app, host, order, describing: describing.promise, disableWhileGated };
+  return { app, host, order, disableWhileGated };
 }
 
 const delivered = (): OutgoingMessage => ({
@@ -95,10 +87,9 @@ describe('消息归档停用时等在途的后台写', () => {
     expect(t.order.at(-1)).toBe('停用落定');
   });
 
-  it('补描述的识图途中停用：识图这时回来、开始改写正文，停用等写完才落定，之后不再有写入', async () => {
+  it('补描述已开始写回时停用，停用等写完才落定，之后不再有写入', async () => {
     const t = await boot('replaceMessageAt');
     await t.host.events.use.emit('outbound:delivered', delivered());
-    await t.describing;
     await t.disableWhileGated();
     expect(t.order).toContain('写完');
     expect(t.order.at(-1)).toBe('停用落定');

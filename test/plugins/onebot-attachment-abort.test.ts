@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
@@ -14,6 +13,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -23,19 +23,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ffmpeg 随之停下，不等各自的时限（下载 30 秒、转码 60 秒）。本地启动假的 OneBot v11 实现端（WebSocket 服务）推消息、
 // 回动作；附件地址指向本机一个只收不回的上游桩，转码的 process 服务是替身，不启动真实子进程。
 // ════════════════════════════════════════════════════════════
-
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const PRIVATE = `onebot:${SELF}:private:30001`;

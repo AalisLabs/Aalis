@@ -1,25 +1,11 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach } from 'vitest';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import { WebSocketServer, type WsSocket } from './onebot-ws.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 集成用例共用：每个在线账号一个进程内在 127.0.0.1 启动的假 OneBot 实现端，不连任何外部服务；一个 OneBot 插件装成
 // 两个实例时两个实例的 id；等条件成立。
 // ════════════════════════════════════════════════════════════
-
-/** 用到的 ws 服务端面（ws 是 onebot 包的依赖，test/ 解析不到它的类型） */
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 /** 一个 OneBot 插件装成两个实例时两个实例的 id */
 export const A = `${onebotPlugin.name}:a`;
@@ -46,8 +32,9 @@ export function useFakeOnebot() {
 }
 
 /**
- * 假 OneBot 实现端：记下收到的 action，一律回成功（发消息类回一个 message_id）；held 里的动作先不回，release 补回；reply 定一个动作
- * 回什么；drop 断开连接（适配器过 5 秒重连），connections 是被连上的次数
+ * 假 OneBot 实现端：记下收到的 action，一律回成功（列表类动作即名字以 _list 结尾的回空列表，与真实实现端一样是数组；其余回一个
+ * message_id）；held 里的动作先不回，release 补回；reply 定一个动作回什么；drop 断开连接（适配器过 5 秒重连），connections 是被连上
+ * 的次数
  */
 async function fakeImplementation(selfId: string, cleanups: Array<() => Promise<void>>) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -75,7 +62,11 @@ async function fakeImplementation(selfId: string, cleanups: Array<() => Promise<
       actions.push({ action: req.action, params: req.params });
       const data =
         replies.get(req.action) ??
-        (req.action === 'get_login_info' ? { user_id: selfId } : { message_id: nextMessageId++ });
+        (req.action === 'get_login_info'
+          ? { user_id: selfId }
+          : req.action.endsWith('_list')
+            ? []
+            : { message_id: nextMessageId++ });
       const answer = () => ws.send(JSON.stringify({ status: 'ok', retcode: 0, data, echo: req.echo }));
       if (held.has(req.action)) waiting.push(answer);
       else answer();

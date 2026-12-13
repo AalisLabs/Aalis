@@ -320,7 +320,7 @@ describe('吞掉时不等识别', () => {
     const msg = imageMsg('chain-policy-swallow');
 
     await h.send(msg);
-    expect(h.vision.calls, '识别在途').toBe(1);
+    expect(await eventually(() => h.vision.calls === 1), '识别在途').toBe(true);
     const [arrived] = await h.history();
     expect(arrived.content).not.toContain('一只橘猫');
 

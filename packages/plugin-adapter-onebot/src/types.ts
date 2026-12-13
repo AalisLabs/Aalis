@@ -1,3 +1,4 @@
+import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
 import { forwardPlaceholder } from '@aalis/schema-message';
 
 /** OneBot 连接配置 */
@@ -49,9 +50,8 @@ export interface NormalizedMessageEvent {
   /** 统一附件列表（image/record/video/file 等） */
   attachments?: Array<{
     kind: 'image' | 'audio' | 'video' | 'file';
-    /** 来源（见 {@link segmentSource}），没有可用来源的为空串 */
+    /** 来源由 `@aalis/api-platform` 的 `segmentSource` 判定，没有可用来源时为空串 */
     url: string;
-    mimeType?: string;
     name?: string;
     /** 来源的消息段：落盘后按段把引用写回正文的这个位置 */
     segment: OneBotMessageSegment;
@@ -122,7 +122,7 @@ export interface OneBotActionResponse {
 }
 
 /** 协议层解析出的机器人自身账号信息 */
-export interface OneBotSelfInfo {
+interface OneBotSelfInfo {
   userId?: string;
   nickname?: string;
 }
@@ -158,7 +158,7 @@ export interface OneBotProtocol {
   parseMessageEvent(
     raw: OneBotRawEvent,
     fallbackSelfId: string,
-    nicknameMap?: Map<string, string>,
+    nicknameMap?: Pick<Map<string, string>, 'get'>,
     channelSelfId?: string,
   ): NormalizedMessageEvent | null;
 
@@ -166,7 +166,7 @@ export interface OneBotProtocol {
   parseMetaEvent(raw: OneBotRawEvent): NormalizedMetaEvent;
 
   /** 解析通知事件为标准化格式 */
-  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent | null;
+  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent;
 
   /** 解析请求事件为标准化格式 */
   parseRequestEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedRequestEvent | null;
@@ -219,7 +219,7 @@ export function joinRendered(parts: RenderedPart[]): string {
 export function segmentsToText(
   segments: OneBotMessageSegment[],
   selfId?: string,
-  nicknameMap?: Map<string, string>,
+  nicknameMap?: Pick<Map<string, string>, 'get'>,
   media?: (seg: OneBotMessageSegment) => string | undefined,
 ): string {
   return joinRendered(
@@ -227,15 +227,10 @@ export function segmentsToText(
       switch (seg.type) {
         case 'text':
           return { user: String(seg.data.text ?? '') };
-        case 'at': {
-          const qq = String(seg.data.qq ?? '');
-          if (qq === 'all') return '<at>all</at>';
-          const nick = escapeMarkup(nicknameMap?.get(qq) ?? qq);
-          const selfAttr = selfId && qq === selfId ? ' self' : '';
-          return `<at${selfAttr} id="${qq}">${nick}</at>`;
-        }
+        case 'at':
         case 'mention': {
-          const uid = String(seg.data.user_id ?? '');
+          const uid = String((seg.type === 'at' ? seg.data.qq : seg.data.user_id) ?? '');
+          if (seg.type === 'at' && uid === 'all') return '<at>all</at>';
           const nick = escapeMarkup(nicknameMap?.get(uid) ?? uid);
           const selfAttr = selfId && uid === selfId ? ' self' : '';
           return `<at${selfAttr} id="${uid}">${nick}</at>`;
@@ -276,18 +271,6 @@ export function segmentsToText(
   );
 }
 
-/** 网址，或 base64 的 data URL：`data:` 后面紧跟 MIME 类型（`data:/` 开头的是存储地址，带着「;base64,」也不算） */
-const SEGMENT_SOURCE = /^(?:https?:\/\/|data:[\w.+-]+\/[\w.+-]+(?:;[^;,]*)*;base64,)/i;
-
-/**
- * 消息段里能当来源读的地址：网址与 base64 的 data URL（{@link SEGMENT_SOURCE}），别的（本机路径、file://、存储地址）一律为空串。
- * file 字段是文件名或实现端的文件 id，只当名字、只交给 get_record 这类动作换地址：群友能给文件起名，按它读就是让她读本机的
- * 文件或 Aalis 的存储。没有可用来源的附件照留，由下游写取不到
- */
-export function segmentSource(value: unknown): string {
-  return typeof value === 'string' && SEGMENT_SOURCE.test(value) ? value : '';
-}
-
 /** 入群邀请卡片的应用名（群分享卡片是 com.tencent.troopsharecard，不算） */
 const GROUP_INVITE_CARD_APP = 'com.tencent.qun.invite';
 
@@ -310,33 +293,11 @@ export function isGroupInviteCard(segments: OneBotMessageSegment[]): boolean {
  * CQ 转义还原（纯文本三项；参数值另含 `&#44;`，见 {@link parseCqParams}）。
  *
  * 顺序固定为 `&#91;` → `&#93;` → `&amp;`：`&amp;` 必须最后还原。否则原文里的字面量
- * `&amp;#91;`（发送方想表达的就是六个字符 `&#91;`）会先被还原成 `&#91;`，再被当成方括号
+ * `&amp;#91;`（发送方想表达的就是字面量 `&#91;`）会先被还原成 `&#91;`，再被当成方括号
  * 转义还原成 `[`，凭空变出一个段边界字符。
  */
 function unescapeCqText(s: string): string {
   return s.replace(/&#91;/g, '[').replace(/&#93;/g, ']').replace(/&amp;/g, '&');
-}
-
-/**
- * 解析 CQ 段参数体（`,k=v,k=v`），含 CQ 转义还原。
- *
- * 参数值沿用历史还原顺序（`&amp;` 先于方括号与 `&#44;`），不跟随 {@link unescapeCqText} 调整：
- * 参数体是先按字面 `,` 切分、后还原的，逗号转义本就只能近似处理，改顺序解决不了这一层，
- * 只会动到既有实现端上游已验过的参数解析结果。
- */
-export function parseCqParams(body: string): Record<string, string> {
-  const params: Record<string, string> = {};
-  for (const part of body.replace(/^,/, '').split(',')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    params[part.slice(0, eq)] = part
-      .slice(eq + 1)
-      .replace(/&amp;/g, '&')
-      .replace(/&#91;/g, '[')
-      .replace(/&#93;/g, ']')
-      .replace(/&#44;/g, ',');
-  }
-  return params;
 }
 
 /**
@@ -360,7 +321,7 @@ export function parseCqMessageToSegments(raw: string): OneBotMessageSegment[] {
   let match: RegExpExecArray | null = regex.exec(raw);
   while (match !== null) {
     pushText(raw.slice(lastIndex, match.index));
-    segments.push({ type: match[1], data: parseCqParams(match[2] ?? '') });
+    segments.push({ type: match[1], data: parseCqParams(match[2]) });
     lastIndex = match.index + match[0].length;
     match = regex.exec(raw);
   }
@@ -456,7 +417,7 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
   while (match !== null) {
     if (match.index > lastIndex) {
       const text = content.slice(lastIndex, match.index);
-      if (text) segments.push({ type: 'text', data: { text } });
+      segments.push({ type: 'text', data: { text } });
     }
     if (match[1] !== undefined || match[2] !== undefined) {
       // at 标签：优先用 id 属性（新格式，标签内容是名字），回退到标签内容（旧格式/纯ID）
@@ -475,10 +436,10 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
 
   if (lastIndex < content.length) {
     const text = content.slice(lastIndex);
-    if (text) segments.push({ type: 'text', data: { text } });
+    segments.push({ type: 'text', data: { text } });
   }
 
-  return segments.length > 0 ? segments : [{ type: 'text', data: { text: content } }];
+  return segments;
 }
 
 /** 出站正文切出的一条：原文（记发出记录、算分条延迟用）与解析出的消息段 */
@@ -502,7 +463,7 @@ export function toV11Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
         result.push({ type: 'text', data: { text: seg.data.text } });
         break;
       case 'at':
-        result.push({ type: 'at', data: { qq: seg.data.id === 'all' ? 'all' : Number(seg.data.id) || seg.data.id } });
+        result.push({ type: 'at', data: { qq: Number(seg.data.id) || seg.data.id } });
         break;
       case 'image':
         result.push({ type: 'image', data: { file: seg.data.url } });
@@ -514,7 +475,7 @@ export function toV11Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
         result.push({ type: 'video', data: { file: seg.data.url } });
         break;
       case 'reply':
-        result.push({ type: 'reply', data: { id: Number(seg.data.id) || seg.data.id } });
+        result.push({ type: 'reply', data: { id: oneBotMessageId(String(seg.data.id)) } });
         break;
     }
   }
@@ -551,4 +512,37 @@ export function toV12Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
     }
   }
   return result;
+}
+
+export function memberInfo(sender?: Record<string, unknown>): {
+  role?: NormalizedMessageEvent['senderRole'];
+  title?: string;
+} {
+  const role = sender?.role;
+  const title = sender?.title;
+  return {
+    role: role === 'owner' || role === 'admin' || role === 'member' ? role : undefined,
+    title: typeof title === 'string' && title ? title : undefined,
+  };
+}
+
+export function parseRequest(raw: OneBotRawEvent, selfId: string, requestType: string): NormalizedRequestEvent | null {
+  const userId = raw.user_id != null ? String(raw.user_id) : '';
+  const flag = raw.flag != null ? String(raw.flag) : '';
+  const comment = raw.comment != null ? String(raw.comment) : undefined;
+
+  if (!userId || !flag) return null;
+
+  if (requestType === 'friend') {
+    return { selfId, requestType: 'friend', userId, flag, comment };
+  }
+
+  if (requestType === 'group') {
+    const subType = raw.sub_type === 'add' || raw.sub_type === 'invite' ? raw.sub_type : undefined;
+    const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
+    if (!subType || !groupId) return null;
+    return { selfId, requestType: 'group', subType, userId, groupId, flag, comment };
+  }
+
+  return null;
 }

@@ -1,3 +1,4 @@
+import { segmentSource } from '@aalis/api-platform';
 import { WellKnownNoticeTypes } from '@aalis/schema-message';
 import type {
   NormalizedMessageEvent,
@@ -9,7 +10,7 @@ import type {
   ParsedSegment,
   SendMessageParams,
 } from './types.js';
-import { normalizeOneBotMessage, segmentSource, segmentsToText, toV11Segments } from './types.js';
+import { memberInfo, normalizeOneBotMessage, parseRequest, segmentsToText, toV11Segments } from './types.js';
 
 /**
  * OneBot v11 协议处理器
@@ -92,7 +93,7 @@ export class OneBotV11 implements OneBotProtocol {
   parseMessageEvent(
     raw: OneBotRawEvent,
     fallbackSelfId: string,
-    nicknameMap?: Map<string, string>,
+    nicknameMap?: Pick<Map<string, string>, 'get'>,
     channelSelfId?: string,
   ): NormalizedMessageEvent | null {
     const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
@@ -122,7 +123,7 @@ export class OneBotV11 implements OneBotProtocol {
         // 放宽 URL/file 约束：部分 OneBot 实现（如 NapCat 在 某些场景）不会同步返回 URL，
         // 此时仍保留 attachment 让下游 media 能输出「无法获取」描述，避免静默丢失
         attachments.push({ kind: 'video', url, name, segment: seg });
-      } else if (seg.type === 'file' && (seg.data.url || seg.data.file)) {
+      } else if (seg.type === 'file' && (seg.data.url || seg.data.file || seg.data.file_id)) {
         attachments.push({ kind: 'file', url, name, segment: seg });
       }
     }
@@ -141,18 +142,7 @@ export class OneBotV11 implements OneBotProtocol {
     const nickname = (sender?.card as string) || (sender?.nickname as string) || undefined;
 
     // 群消息：提取发送者群角色 (owner/admin/member) 与专属头衔
-    let senderRole: 'owner' | 'admin' | 'member' | undefined;
-    let senderTitle: string | undefined;
-    if (detailType === 'group' && sender) {
-      const role = sender.role;
-      if (role === 'owner' || role === 'admin' || role === 'member') {
-        senderRole = role;
-      }
-      const title = sender.title;
-      if (typeof title === 'string' && title.length > 0) {
-        senderTitle = title;
-      }
-    }
+    const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
 
     return {
       selfId,
@@ -183,7 +173,7 @@ export class OneBotV11 implements OneBotProtocol {
     };
   }
 
-  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent | null {
+  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent {
     const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
     const noticeType = (raw.notice_type ?? '') as string;
     const subType = (raw.sub_type ?? '') as string;
@@ -211,7 +201,6 @@ export class OneBotV11 implements OneBotProtocol {
           ? {
               fileId: file.id,
               fileName: file.name,
-              fileSize: file.size,
               busid: file.busid,
             }
           : undefined,
@@ -302,24 +291,7 @@ export class OneBotV11 implements OneBotProtocol {
   parseRequestEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedRequestEvent | null {
     const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
     const requestType = (raw.request_type ?? '') as string;
-    const userId = raw.user_id != null ? String(raw.user_id) : '';
-    const flag = raw.flag != null ? String(raw.flag) : '';
-    const comment = raw.comment != null ? String(raw.comment) : undefined;
-
-    if (!userId || !flag) return null;
-
-    if (requestType === 'friend') {
-      return { selfId, requestType: 'friend', userId, flag, comment };
-    }
-
-    if (requestType === 'group') {
-      const subType = raw.sub_type === 'add' || raw.sub_type === 'invite' ? raw.sub_type : undefined;
-      const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
-      if (!subType || !groupId) return null;
-      return { selfId, requestType: 'group', subType, userId, groupId, flag, comment };
-    }
-
-    return null;
+    return parseRequest(raw, selfId, requestType);
   }
 }
 

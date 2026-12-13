@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -10,6 +8,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -20,18 +19,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 之后不再有写入。本地启动假的 OneBot v11 实现端推一条带内嵌合并转发的私聊消息（不用拉取），记忆后端是替身，读或写转发原文
 // 卡在一道闸上，用例放行；order 记下写入开始、写完与停用落定的先后。
 // ════════════════════════════════════════════════════════════
-
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 

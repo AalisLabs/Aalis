@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { App, type Logger, provide } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
@@ -12,6 +10,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -21,17 +20,6 @@ import { provideRooms } from '../fixtures/rooms.js';
 // 正是这两处检查守的窗口。
 // 连的是进程内在 127.0.0.1 启动的 ws 服务端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
-
-/** 用到的 ws 服务端面（ws 是 onebot 包的依赖，test/ 解析不到它的类型） */
-interface WsServer {
-  once(event: 'listening', listener: () => void): void;
-  on(event: 'connection', listener: (socket: { terminate(): void }) => void): void;
-  address(): AddressInfo;
-  close(callback: () => void): void;
-}
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (options: { port: number; host: string }) => WsServer };
 
 // 轮询用 setImmediate：第二个用例假了 setTimeout
 async function until(cond: () => boolean, what: string, ms = 3000): Promise<void> {

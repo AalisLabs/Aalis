@@ -19,10 +19,6 @@
 // file 附件与改走上传的媒体不走消息段，经群文件、私聊文件上传，收 base64:// 与分块上传交回的路径，不收透传的宿主路径
 // （见 materializeAttachments）。
 //
-// file:// 与本地绝对路径不再由本插件直接读取（避免依赖 node:fs），原样透传
-// 给 daemon。生产侧 attachments 几乎都来自 plugin-media / plugin-image-sender
-// 产出的 storage URI / data URI，故此回归仅在裸 file:// 用例下生效。
-//
 // 她回复正文里的媒体标记只发网址的，同样经网络服务下载后内联（inlineMarkupMedia），不交给 daemon 去下载；其余地址的去掉。
 // 一条回复里的媒体（正文的媒体段与 plugin-image-sender 把存储地址的标记转成的附件）合计有上限（capReplyMedia）。
 // 下载接调用方给的中止信号（本插件这次激活的）：停用、停机时随之停下，不等 30 秒的时限。
@@ -149,6 +145,26 @@ interface OneBotFile {
   uploadExt?: string;
 }
 
+/** 网址附件在缓存和发送前只取一次，体积上限由发送规则决定。 */
+export async function downloadForInline(
+  data: string,
+  network: Pick<Network, 'fetchUntrusted'>,
+  signal: AbortSignal,
+  logger?: Logger,
+) {
+  logger?.debug?.(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
+  // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
+  const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`download failed (${res.status}): ${data}`);
+  }
+  // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
+  const capped = await readBodyCapped(res, MAX_INLINE_BYTES);
+  if (!capped) throw new TextError(t('tooLargeToInline'));
+  return capped;
+}
+
 /**
  * 把附件物化为 OneBot 消息段 `file` 字段或上传接口可接受的字符串，媒介附件同时按文件头分流。upload 是超过内联上限的 storage
  * 文件分块交给实现端的通道：只有附件（materializeAttachments）给，她回复里的网址（inlineMarkupMedia）用不到
@@ -184,14 +200,7 @@ async function attachmentToOneBotFile(
 
   // http(s):// → 下载后 base64 内联
   if (isWebUrl(data)) {
-    logger?.debug?.(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
-    // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
-    const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-    if (!res.ok) throw new Error(`download failed (${res.status}): ${data}`);
-    // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
-    const capped = await readBodyCapped(res, MAX_INLINE_BYTES);
-    if (!capped) throw new TextError(t('tooLargeToInline'));
-    return fromBytes(capped);
+    return fromBytes(await downloadForInline(data, network, signal, logger));
   }
 
   // storage URI（如 data:/images/xxx）→ storage.readFile → base64

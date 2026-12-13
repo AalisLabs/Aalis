@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -14,6 +12,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -22,19 +21,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 没有 replyTo 的不加；她的回复（markup）正文里模型已经写了引用标记的，不再加第二个。投递结果带各分条的平台消息 id。
 // 本地启动一个假的 OneBot 实现端记录发出的 action，发消息的 action 回一个递增的消息 id。
 // ════════════════════════════════════════════════════════════
-
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;

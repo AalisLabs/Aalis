@@ -8,9 +8,9 @@
 // 键按识别它的模型分开：`<模型条目 id>\n<来源键>`，前台的识图模型与后台识图模型各存各的，换了模型的不拿别的模型写的描述。
 // 来源键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
 // 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
-// 做键，让表情包这类高频重复内容跨会话只识别一次；不是会话附件的存储地址原样做键。**带会话上下文**的描述（contextHistory
+// 做键，让表情包这类高频重复内容跨会话只识别一次；其他存储地址按完整来源区分。**带会话上下文**的描述（contextHistory
 // 开启、识别时带上了会话语境）只用这个会话附件目录下的存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
-// 网址与 data URI 原样做键；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
+// 网址与 data URI 按完整来源区分；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
 // （见 rememberDescriptionAlias），此后按原始来源串查也落到落盘地址的键上。
 //
 // 落盘：一次识别少则十几秒、动图要一分钟，而纯内存缓存进程一重启就全丢。
@@ -112,11 +112,6 @@ export function rememberDescriptionAlias(source: string, landedRef: string): voi
   aliases.set(source, landedRef);
 }
 
-/** 来源串登记过落盘 ref 就换成后者，否则原样。读写共用，两侧必须一致。 */
-function resolveAlias(source: string): string {
-  return aliases.get(source) ?? source;
-}
-
 /**
  * 写入缓存（空串不缓存）。只交识别出的描述：识别失败的说明由调用方挡在外面（见 {@link VIDEO_FAILURE_TEXTS}）。
  *
@@ -162,12 +157,15 @@ function cacheKey(
   contextSession: string | undefined,
   variant?: string,
 ): string | undefined {
-  const src = resolveAlias(key);
+  const src = aliases.get(key) ?? key;
   let base: string;
   if (contextSession === undefined) base = descriptionKey(src);
   else if (src.startsWith(`${sessionAttachmentsUri(contextSession)}/`)) base = src;
   else return undefined;
-  return `${model}\n${variant ? `${base}#${variant}` : base}`;
+  // 来源中的网址片段不能与档位或视频后缀混淆。
+  const source = base.replaceAll('%', '%25').replaceAll('#', '%23');
+  const id = model.replaceAll('%', '%25').replaceAll('\n', '%0A');
+  return `${id}\n${variant ? `${source}#${variant}` : source}`;
 }
 
 /**
@@ -186,7 +184,7 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       let n = 0;
       for (const pair of parsed) {
         if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
-        if (!isDurableKey(pair[0])) continue;
+        if (!isDurableKey(pair[0]) || cache.get(pair[0]) !== undefined) continue;
         cache.set(pair[0], pair[1]);
         n++;
       }

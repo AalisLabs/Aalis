@@ -1,6 +1,3 @@
-import type { Buffer } from 'node:buffer';
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -21,6 +18,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
 import { fixedRef, PNG_BYTES, ref } from '../fixtures/service-ref.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
@@ -36,19 +34,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 同一条连接上登录之后（实现端不断开重连），心跳转为在线时接着补、补取自己的账号信息。
 // 本地启动一个假的 OneBot 实现端（WebSocket 服务），历史按 message_id 往前翻页、从早到晚排；附件的地址是 data URI，落进内存 storage。
 // ════════════════════════════════════════════════════════════
-
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;

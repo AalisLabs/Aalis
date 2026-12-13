@@ -38,7 +38,7 @@ describe('SentMessageTracker', () => {
     expect(t.recent(SID, 10, T0)).toEqual([]);
   });
 
-  it('每会话条数上限（默认 20）：只保留最近 20 条', () => {
+  it('每会话条数上限（20）：只保留最近 20 条', () => {
     const t = new SentMessageTracker();
     for (let i = 0; i < 25; i++) t.record(SID, String(i), `m${i}`, T0 + i);
     const recent = t.recent(SID, 100, T0 + 25);
@@ -47,10 +47,17 @@ describe('SentMessageTracker', () => {
     expect(recent[recent.length - 1].messageId).toBe('5'); // 最旧保留的
   });
 
-  it('超出保留时窗（默认 30min）→ 不返回', () => {
+  it('超出保留时窗（30min）→ 不返回', () => {
     const t = new SentMessageTracker();
     t.record(SID, '1', 'old', T0);
     expect(t.recent(SID, 10, T0 + 31 * 60_000)).toEqual([]);
+  });
+
+  it('写入另一会话时回收过期会话，时钟回拨也读不到已清记录', () => {
+    const t = new SentMessageTracker();
+    t.record(SID, '1', '甲', T0);
+    t.record('onebot:111:group:333', '2', '乙', T0 + 31 * 60_000);
+    expect(t.recent(SID, 1, T0)).toEqual([]);
   });
 
   it('forget 移除一条，使「撤回最近一条」可重复往前走', () => {
@@ -70,14 +77,5 @@ describe('SentMessageTracker', () => {
     t.record('onebot:111:group:B', '2', 'b', T0);
     expect(t.recent('onebot:111:group:A', 10, T0).map(r => r.messageId)).toEqual(['1']);
     expect(t.recent('onebot:111:group:B', 10, T0).map(r => r.messageId)).toEqual(['2']);
-  });
-
-  it('记录新消息时清理整体过期的会话', () => {
-    const t = new SentMessageTracker();
-    t.record('stale', '1', 'old', T0);
-    // 30min 后在另一会话写入，触发 prune → stale 会话被丢弃
-    t.record('fresh', '2', 'new', T0 + 31 * 60_000);
-    expect(t.recent('stale', 10, T0 + 31 * 60_000)).toEqual([]);
-    expect(t.recent('fresh', 10, T0 + 31 * 60_000).map(r => r.messageId)).toEqual(['2']);
   });
 });

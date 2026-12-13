@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
@@ -17,6 +15,7 @@ import { buildIncomingContent, type IncomingMessage } from '../../packages/schem
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -34,7 +33,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 群会话里写明 self_id 时动作发给写明的账号，不被会话的账号盖掉。
 // - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；适配器没收到过申请事件的，在实现端待处理的列表里按
 //   群号、申请人与类型找，用实现端给的标识处理；都没有时报错。
-// - 合并转发里的图经 get_image 换成存储地址时，读出来按文件头认：是图片才转成 data URI（类型取判定结果），不是的交原地址。
+// - 合并转发里的图经 get_image 换成存储地址时，工具把原地址交给媒体服务读取与识别。
 //   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
 // - 停下之后不再发出变更：查权限之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
 //   撤回自己的消息撤过之后停下，不再撤下一条，撤过的照实交回、写明剩下的没撤；一条都还没撤时以中止原因结束。
@@ -925,18 +924,6 @@ describe('停下之后不再发出变更', () => {
     expect(actions).toEqual(['group_poke']);
   });
 });
-
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 /**
  * 真适配器连本地的假实现端（failing 里的动作回失败、带给定的原话，其余回成功，data 里有的动作回给定的数据），push 以这个账号推一个

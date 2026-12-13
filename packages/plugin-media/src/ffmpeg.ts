@@ -37,7 +37,7 @@ export async function readSourceBytes(data: string, signal?: AbortSignal): Promi
     const dataUri = data.match(/^data:[^;]+;base64,(.+)$/);
     if (dataUri) return Buffer.from(dataUri[1], 'base64');
     if (data.startsWith('file://')) return await getMediaRuntime().proc.readExternalFile(data);
-    if (isWebUrl(data)) return await safeFetchBuffer(data, { signal });
+    if (isWebUrl(data)) return await safeFetchBuffer(data, signal);
     if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
     return null;
   } catch {
@@ -48,9 +48,8 @@ export async function readSourceBytes(data: string, signal?: AbortSignal): Promi
 }
 
 export function selectFrameIndices(totalFrames: number, maxFrames: number): number[] {
-  if (totalFrames <= 0) return [];
-  if (totalFrames === 1) return [0];
   if (totalFrames <= maxFrames) return Array.from({ length: totalFrames }, (_, i) => i);
+  if (maxFrames === 1) return [0];
   const indices: number[] = [0];
   const innerCount = maxFrames - 2;
   for (let i = 1; i <= innerCount; i++) {
@@ -213,23 +212,19 @@ export async function materializeAttachment(
   data: string,
   signal?: AbortSignal,
 ): Promise<{ path: string; uri?: string; cleanup: () => Promise<void> } | null> {
-  const { proc, storage } = getMediaRuntime();
+  const { storage } = getMediaRuntime();
   try {
     // data URI（必须带 `;base64,`）：区分于 storage URI `data:/...`
-    const dataUriMatch = data.match(/^data:([^;]+);base64,(.+)$/);
+    const dataUriMatch = data.match(/^data:[^;]+;base64,(.+)$/);
     if (dataUriMatch) {
-      const ext = dataUriMatch[1].split('/')[1] || 'bin';
-      const tmp = await proc.makeTempDir('media-att');
-      const uri = `${tmp.uri}/att.${ext}`;
-      await storage.writeFile(uri, Buffer.from(dataUriMatch[2], 'base64'));
-      return { path: `${tmp.path}/att.${ext}`, uri, cleanup: tmp.cleanup };
+      return await materializeBytes(Buffer.from(dataUriMatch[1], 'base64'));
     }
     if (data.startsWith('file://')) {
       return { path: data.slice('file://'.length), cleanup: async () => {} };
     }
     // 网址：受保护的下载（SSRF 防护、20 MiB 上限、15 秒超时）读进内存再落临时文件
     if (isWebUrl(data)) {
-      return await materializeBytes(await safeFetchBuffer(data, { signal }));
+      return await materializeBytes(await safeFetchBuffer(data, signal));
     }
     // storage URI（如 attachments:/...）→ 解析到本地路径。
     if (isStorageUri(data)) {

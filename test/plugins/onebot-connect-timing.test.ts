@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getPlatformAdapters, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -11,6 +9,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -20,17 +19,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // error，它在连接列表里是离线，别的连接照常连上。
 // 连的是进程内在 127.0.0.1 启动的 ws 服务端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
-
-/** 用到的 ws 服务端面（ws 是 onebot 包的依赖，test/ 解析不到它的类型） */
-interface WsServer {
-  once(event: 'listening', listener: () => void): void;
-  on(event: 'connection', listener: () => void): void;
-  address(): AddressInfo;
-  close(callback: () => void): void;
-}
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (options: { port: number; host: string }) => WsServer };
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

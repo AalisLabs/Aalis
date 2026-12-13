@@ -11,7 +11,7 @@
 // - 单文件 size cap 由调用方传入，超限直接返回 null
 // - 文件名带内容哈希，同名同内容的自然去重（会话附件的命名约定）
 // - 返回落盘的存储地址，写进附件引用
-// - loadAttachmentBuffer 各分支的来源写在分支上；入站消息段的来源解析时已滤过（见 types.ts 的 segmentSource）
+// - loadAttachmentBuffer 各分支的来源写在分支上；入站消息段的来源解析时已滤过（见 api-platform 的 segmentSource）
 // ============================================================
 
 import { Buffer } from 'node:buffer';
@@ -30,7 +30,10 @@ export type StoreAttachment = (file: AttachmentInput) => Promise<string>;
  */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer<ArrayBuffer> | null> {
   const len = Number(res.headers.get('content-length'));
-  if (Number.isFinite(len) && len > maxBytes) return null;
+  if (!res.ok || len > maxBytes) {
+    await res.body?.getReader().cancel();
+    return null;
+  }
   if (!res.body) {
     const buf = Buffer.from(await res.arrayBuffer());
     return buf.byteLength > maxBytes ? null : buf;
@@ -81,12 +84,11 @@ async function loadAttachmentBuffer(
       if (!m) return null;
       return Buffer.from(m[1], 'base64');
     }
-    // 网址来自外来消息与出站附件：经网络服务当不可信网址取
+    // 通过网络服务按不可信网址下载
     if (isWebUrl(source)) {
       const res = await network.fetchUntrusted(source, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
-      if (!res.ok) return null;
       return readBodyCapped(res, maxBytes);
     }
     // file:// 或绝对路径：get_record 交回的本机路径（适配器自己发起的请求的应答）与插件代码直接发出的出站附件。走
@@ -112,14 +114,15 @@ export async function cacheOneAttachment(
   proc: ProcessService,
   network: Pick<Network, 'fetchUntrusted'>,
   kind: AttachmentInput['kind'],
-  source: string,
+  source: string | Buffer<ArrayBuffer>,
   name: string | undefined,
   store: StoreAttachment,
   maxBytes: number,
   logger: { warn: (msg: string) => void },
   signal: AbortSignal,
 ): Promise<string | null> {
-  const buf = await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal);
+  const buf =
+    typeof source === 'string' ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal) : source;
   if (!buf) return null;
   const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
   if (kind === 'audio') {

@@ -15,7 +15,7 @@
 
 删过、不会再回来的会话（可选依赖 `session-manager` 的 `isRetired`）不往里添：往会话历史里添一条的入口（一到就记、补成最终样子时改不到另记的、影子归档、`saveMessage`、`recordOutbound`、`archiveNotice`、`backfillIncoming`）轮到写时问它，删过的不写、不发写完与归档的通知，`recordArrival` 不写 `recordedAt`、不识别，`archiveIncoming` 回 `undefined`，`archiveNotice` 回 `null`：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。按时间戳改写已有的一条照常改。
 
-归档文本是给模型看的。元数据按 schema-message 登记的键（`WellKnownMetadataKeys`，见 [schema-message 的「存档元数据的键」](../api/schema-message.md#存档元数据的键)）另记说话人（`Platform`、`UserId`、`Nickname`）、加了发送者前缀时用的标签（`SenderLabel`）、发言人自己写的话里 @ 的账号（`Mentions`，引用、附件描述与转发里的不算）、来源（`Source`）、宿主通知的子类、id 与给界面的事实（`HostNoticeKind`、`HostNoticeId`、`HostNoticeFacts`），给人看的那句文字对象（`Text`：平台事件合成的入站的 `IncomingMessage.text`、宿主通知的 `hostNotice.text`、`archiveNotice` 的 `text`，参数截到 200 字），以及给人看的三样：发言人写的话（`SpokenContent`，入站消息的 `content`，在与归档文本不同时记；补成最终样子时元数据整份重算，附件描述补进正文之后就有了）、附件清单（`Attachments`，每项是种类、名字、地址与预处理识别出的描述 `description`）与转发（`Forwards`，入站消息 `forwards` 各项的 id 与事实，展开已按原位置拼进归档文本，不另存）。附件的地址先取它的 `data`：网址原样记，存储地址只在根是存储服务登记过的根时记（合并各提供者的根，存储按根逐条提供；存储服务不在时一个也不记）。`data` 不是地址时（内联数据、本机路径），按同样的规则取预处理时写在附件 `ref` 上的落盘地址（媒体识别存下上传的图片时写的）；附件描述里的引用不取：描述里有群友起的文件名，这份清单是附件判据认的系统记下的引用。都没有时只记种类与名字。会话服务回看历史与实时推送的提问取这三样。
+归档文本是给模型看的。元数据按 schema-message 登记的键（`WellKnownMetadataKeys`，见 [schema-message 的「存档元数据的键」](../api/schema-message.md#存档元数据的键)）另记说话人（`Platform`、`UserId`、`Nickname`）、加了发送者前缀时用的标签（`SenderLabel`）、发言人自己写的话里 @ 的账号（`Mentions`，引用、附件描述与转发里的不算）、来源（`Source`）、宿主通知的子类、id 与给界面的事实（`HostNoticeKind`、`HostNoticeId`、`HostNoticeFacts`），给人看的那句文字对象（`Text`：平台事件合成的入站的 `IncomingMessage.text`、宿主通知的 `hostNotice.text`、`archiveNotice` 的 `text`，参数截到 200 字），以及给人看的三样：发言人写的话（`SpokenContent`，入站消息的 `content`，在与归档文本不同时记；补成最终样子时元数据整份重算，附件描述补进正文之后就有了）、附件清单（`Attachments`，每项是种类、名字、地址与预处理识别出的描述 `description`）与转发（`Forwards`，入站消息 `forwards` 各项的 id 与事实，展开已按原位置拼进归档文本，不另存）。附件的地址先取它的 `data`：网址原样记，存储地址由 `storageRootOf` 按地址语法识别。`data` 不是地址时（内联数据、本机路径），按同样的规则取预处理时写在附件 `ref` 上的落盘地址（媒体识别存下上传的图片时写的）；附件描述里的引用不取：描述里有群友起的文件名，这份清单是附件判据认的系统记下的引用。都没有时只记种类与名字。会话服务回看历史与实时推送的提问取这三样。
 
 记下时附件描述还没写好的图（识别还没落定，或媒体服务不在）在归档文本里先写成它的引用 `[图片 | ref:<地址>]`，写在它的描述位上：读上文的一方看得到这里有张图、按需看找得到它，识别落定之后补成带描述的样子。地址同附件清单的取法；地址不明的（内联数据），与正文里已有它的引用的（适配器按消息段写下的，如 OneBot 的图）不写。
 
@@ -28,7 +28,7 @@
 - 不是她回复的文字（指令的回复、宿主提示等，`OutgoingMessage.source` 不是 `agent`）按 schema-message 的 `outboundMarkerMessage` 记一条事件标记，不进模型的上下文，会话服务据此在历史里还原成通知（指令的回复是 `command-reply`）。她的回复由 agent 存档，这里不记。
 - 附件逐个记，不分来源、种类，也不分是否随她的回复发出（重发的、回复里转出的都记）。地址按 api-message-archive 的 `outboundAddress` 取：附件的 `ref`，没有时 `data` 是存储地址或网址的取 `data`。有地址的按 `outboundMediaMessage` 记：她发的（`source` 为 `agent`）是 `role: 'assistant'`，照常发 `assistant:message:archived`，向量记忆据此收作她的发言；插件发的是 `role: 'notice'`，进模型时是一条系统通知，不发这个事件。元数据带原样的地址（`SentRef`），文件的描述位写文件名、另带 `SentName`。没有地址的（data URL、`file://` 与本机路径）记成事件标记「[图片] 名字」一类（api-message-archive 的 `unaddressedText`，没有名字时只写种类），元数据带同一句的文字对象，按读者语言显示，内容本身不进历史。
 - 每条记录（文字的事件标记、附件与没有地址的标记）的元数据带出站的 `Source`、`TurnId` 与 `CallId`，都是有才记。要记的内容在调用时取走，调用之后对消息的改写不算。
-- 图、音、视频的描述取附件带的，发出即记、不等识图。她发的网址图片与视频没带描述时，记完、这一条的 `assistant:message:archived` 派发完（向量记忆据此收录原来那条，改写通知赶在它前面就删不到旧条目）之后在后台调 `media` 的 `describeImage`（带 `background` 与这个会话：后台识别，用这个会话的后台识图模型，不识别时回空串、不补）/ `describeVideo`（带这个会话）（图片限时 25 秒，视频 30 秒；时限与本插件这次激活的中止信号一起交给识别，到时或停用时识别随之停下），补到后按这一条的时间戳经记忆的 `replaceMessageAt` 把正文换成带描述的，改到了就发 `memory:messages-rewritten`，向量记忆据此按带描述的正文重收录。`media` 不在时不补，也不报错；识图超时或失败记一条 warn，这一条保持不带描述。插件发的只记不识别。停用、停机时，开始关的那一刻监听与服务已撤、识图随中止信号停下，清理等在途的出站记录与补描述落定：已经开始的写入写完，之后不再有写入。
+- 图、音、视频的描述取附件带的，发出即记、不等识图。她发的网址图片与视频没带描述时，记完、这一条的 `assistant:message:archived` 派发完（向量记忆据此收录原来那条，改写通知赶在它前面就删不到旧条目）之后在后台调 `media` 的 `describeImage`（带 `background` 与这个会话：后台识别，用这个会话的后台识图模型，不识别时回空串、不补）/ `describeVideo`（带这个会话）（图片限时 25 秒，视频 30 秒；时限与本插件这次激活的中止信号一起交给识别，到时或停用时存档停止等待，随后返回的描述不写入），补到后按这一条的时间戳经记忆的 `replaceMessageAt` 把正文换成带描述的，改到了就发 `memory:messages-rewritten`，向量记忆据此按带描述的正文重收录。`media` 不在时不补，也不报错；识图超时或失败记一条 warn，这一条保持不带描述。插件发的只记不识别。停用、停机时，开始关的那一刻监听与服务已撤、识图随中止信号停下，清理等在途的出站记录与补描述落定：已经开始的写入写完，之后不再有写入。
 
 谁来调：送达之后发 `outbound:delivered` 的适配器（如 onebot）由本插件监听它调，记录写失败时记一条 warn，不阻塞同一事件的其它监听；送达本身就是写进会话历史的适配器（WebUI）直接调、等它兑现，写失败时回执没发出。子会话没有窗口，任何适配器都不认领它的出站：本插件监听 `outbound:message`，还没人认领、会话记录有 `parentId` 的同步认领，记进子会话自己的历史即算送达（写失败时回执带原因）。有窗口的会话没人认领时（适配器不在）照旧算没发出；会话管理不在时判不出是不是子会话，不认领。
 
@@ -42,7 +42,6 @@ export default definePlugin({
   uses: {
     memory,
     media: optional(media),
-    storage: optional(storage),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
     events,
@@ -69,5 +68,5 @@ export default definePlugin({
 - 服务契约 `@aalis/api-message-archive`：[services/message-archive.md](../services/message-archive.md)
 - 底层存储 `memory` 服务：[api/api-memory.md](../api/api-memory.md)
 - 附件识别 `media` 服务：[plugins/plugin-media.md](./plugin-media.md)
-- 存储地址的根表 `storage` 服务：[concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)
+- 存储地址的语法：[concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)
 - 消息到 LLM 的处理流水线：[concepts/message-llm-pipeline.md](../concepts/message-llm-pipeline.md)

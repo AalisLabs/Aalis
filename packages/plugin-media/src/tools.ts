@@ -1,7 +1,7 @@
 // ============================================================
 // tools.ts — analyze_image / update_image_description 工具
 //
-// 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（会话里的附件引用 / URL / data URI，或本机文件），
+// 让 agent 主动分析图片（会话里的附件引用 / URL / data URI，或本机文件），
 // 以及把识别结果写回调用所在会话的历史消息。会话里的图先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的
 // 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明碰读别的会话与读本机，网址与 data URI 交
 // 空列表），过了再读一次、按文件头认格式。
@@ -10,7 +10,7 @@
 import { Buffer } from 'node:buffer';
 import type { Events } from '@aalis/api-events';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
-import type { MemoryService } from '@aalis/api-memory';
+import { type MemoryService, replaceLiteral } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { AccessVerdict, SessionManagerService } from '@aalis/api-session-manager';
 import { type BoundStorage, isStorageNotFound, isStorageUri, isWebUrl, localCall } from '@aalis/api-storage';
@@ -74,23 +74,26 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
 
   /**
    * 这次调用要看的图：path 是本机文件，按读交判定（门槛与出卡由权限守卫判），过了经本机文件视图读；image 只按取出的引用判一次，
-   * 网址与 data URI（`data:/…` 是存储地址）原样交出，会话里的图先判后读，别的会话的经取用判定，不取别的会话的东西的交空列表。
+   * 网址与 data URI 交识图模型时原样交出，直通主模型时先验图片内容，会话里的图先判后读，别的会话的经取用判定，不取别的会话的东西的交空列表。
    * 读出的按文件头认是图片后换成 data URI。判定不许、读不到或不是图片的交回给模型的话
    */
   async function imageOf(
     args: Record<string, unknown>,
     callCtx: ToolCallContext,
+    inline: boolean,
   ): Promise<{ url: string } | { error: string }> {
     const path = args.path as string | undefined;
     const image = args.image as string | undefined;
-    let bytes: Uint8Array;
+    let bytes: Uint8Array | null;
+    let web = false;
     if (path) {
       const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
       const target = local.credential.at(path);
       bytes = (await (await local.open([{ effect: 'read', path: target }])).readFile(target)) as Uint8Array;
     } else if (image) {
       const ref = imageRefOf(image);
-      const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
+      web = isWebUrl(ref);
+      const direct = web || (ref.startsWith('data:') && !isStorageUri(ref));
       const uri = direct ? undefined : attachmentRef(ref);
       if (!direct && !uri) return { error: 'image 要写会话里的附件引用或网址；本机文件用 path' };
       const take: readonly AccessVerdict[] | undefined = uri
@@ -99,18 +102,23 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       if (!take) return { error: OUT_OF_SCOPE };
       const verdict = await callCtx.approveFor(take);
       if (!verdict.ok) return { error: toSource(verdict.reason) };
-      if (!uri) return { url: ref };
-      try {
-        bytes = (await caps.storage.use.readFile(uri)) as Uint8Array;
-      } catch (err) {
-        if (!isStorageNotFound(err)) throw err;
-        return { error: `找不到 ${uri}` };
+      if (!uri) {
+        if (!inline) return { url: ref };
+        bytes = await readSourceBytes(ref, callCtx.signal);
+      } else {
+        try {
+          bytes = (await caps.storage.use.readFile(uri)) as Uint8Array;
+        } catch (err) {
+          if (!isStorageNotFound(err)) throw err;
+          return { error: `找不到 ${uri}` };
+        }
       }
     } else {
       return { error: '必须提供 image 或 path' };
     }
-    const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-    if (format?.kind !== 'image') return { error: '目标不是图片（文件内容不是受支持的图片格式）' };
+    const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
+    if (!bytes || format?.kind !== 'image')
+      return { error: web ? '图片无法下载，或目标不是图片' : '目标不是图片（文件内容不是受支持的图片格式）' };
     return { url: `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}` };
   }
 
@@ -189,25 +197,12 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
 
-        const source = await imageOf(args, callCtx);
+        const source = await imageOf(args, callCtx, route === 'images');
         if ('error' in source) return JSON.stringify(source);
         const imageUrl = source.url;
 
         if (route === 'images') {
-          // 先在工具层读到字节、按文件头认是图片（data URI 写的类型不看）：原样交给主请求的话，链接失效 / 不是图片会变成
-          // 整轮 400，模型没有机会纠正；读不到或不是图片留在工具层返回错误，模型可换路。网址经受保护的下载读进内存，不落临时文件
-          const web = isWebUrl(imageUrl);
-          const bytes = await readSourceBytes(imageUrl, callCtx.signal);
-          const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-          if (!bytes || format?.kind !== 'image') {
-            return JSON.stringify({
-              error: web ? '图片无法下载，或目标不是图片' : '目标不是图片（文件内容不是受支持的图片格式）',
-            });
-          }
-          const { images, failures } = await svc.transformModelImages(
-            [`data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`],
-            callCtx.signal,
-          );
+          const { images, failures } = await svc.transformModelImages([imageUrl], callCtx.signal);
           if (images.length === 0) {
             return JSON.stringify({ error: `图片交不出：${failures.map(failure => failure.reason).join('；')}` });
           }
@@ -284,7 +279,10 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       if (updated === 0) return `未找到匹配的图片引用（session=${sessionId}，可能引用路径不匹配或描述已相同）`;
       // 改写通知带改写后的整条：按改写前读到的这段历史、同一替换算出（更早的消息改到了也不在其中）
       const rewritten = history.flatMap(message => {
-        const content = replaced.reduce((text, oldText) => text.replaceAll(oldText, newText), message.content ?? '');
+        const content = replaced.reduce(
+          (text, oldText) => replaceLiteral(text, oldText, newText),
+          message.content ?? '',
+        );
         return content === (message.content ?? '') ? [] : [{ ...message, content }];
       });
       if (rewritten.length > 0) {

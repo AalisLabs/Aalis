@@ -6,10 +6,6 @@
 //   2. 内置 LLM-as-Processor adapter：自动把所有 vision/audio LLM 包装为 MediaProcessor
 //   3. 挂 agent:input:before 中间件，归一化 IncomingMessage.attachments 并写描述
 //   4. 视频处理编排：ffmpeg 抽帧 + ASR 抽音轨 → 拼综合描述
-//
-// 与 plugin-image-recognition 的关系：
-//   - plugin-image-recognition 已被本插件取代并删除
-//   - 所有图片/动图/视频/音频路径统一走 attachments[]
 // ============================================================
 
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子）——删掉会丢键类型，不可删
@@ -442,13 +438,10 @@ function run(caps: Caps): void {
   // getStatus 读的是 module.configSchema 的 live 对象，故 mutate 即可被前端配置页读到；
   // 随 asr/llm 注册/注销刷新（媒体可能先于其可选依赖加载，apply 时池可能还空）。
   const refreshAudioPrefer = (): void => {
-    const group = configSchema.audio;
-    if (group && 'fields' in group && group.fields.prefer) {
-      (group.fields.prefer as SchemaField).options = [
-        { label: t('audioPreferAuto'), value: '' },
-        ...svc.listProcessors('audio').map(p => ({ label: p.displayName ?? p.name, value: p.name })),
-      ];
-    }
+    (configSchema.audio.fields.prefer as SchemaField).options = [
+      { label: t('audioPreferAuto'), value: '' },
+      ...svc.listProcessors('audio').map(p => ({ label: p.displayName ?? p.name, value: p.name })),
+    ];
   };
   refreshAudioPrefer();
   caps.asr.watch(refreshAudioPrefer);

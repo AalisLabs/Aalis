@@ -19,7 +19,7 @@ export interface ArchiveNoticeOptions {
   noticeType: string;
   /** 通知子类型（如 v11 group_ban 的 ban / lift_ban） */
   subType?: string;
-  /** 人类可读的描述文本，将作为 system 消息内容写入记忆 */
+  /** 人类可读的描述文本，将作为 notice 消息内容写入记忆 */
   content: string;
   /**
    * 描述是要翻译的文字时，它的文字对象（content 写它按原文渲染的整句）：记进元数据的 WellKnownMetadataKeys.Text，

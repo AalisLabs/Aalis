@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { getPlatformSelfIdentity, platform } from '../../packages/api-platform/src/index.js';
@@ -12,6 +10,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -20,18 +19,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 换号，旧号的昵称与频道成员 id 作废、按新号重取，往新号的窗口发得出去，旧号的窗口不再经这条连接发。0 是没登录、离线心跳报的账号
 // 不算换号；换号之前发出、之后才回来的取账号信息与频道成员 id 不写。
 // ════════════════════════════════════════════════════════════
-
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 interface Account {
   id: string;

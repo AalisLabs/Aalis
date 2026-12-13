@@ -1,3 +1,4 @@
+import { segmentSource } from '@aalis/api-platform';
 import type {
   NormalizedMessageEvent,
   NormalizedMetaEvent,
@@ -7,7 +8,7 @@ import type {
   OneBotRawEvent,
   SendMessageParams,
 } from './types.js';
-import { escapeMarkup, segmentSource, segmentsToText, toV12Segments } from './types.js';
+import { escapeMarkup, memberInfo, parseRequest, segmentsToText, toV12Segments } from './types.js';
 
 /**
  * OneBot v12 协议处理器
@@ -74,7 +75,7 @@ export class OneBotV12 implements OneBotProtocol {
   parseMessageEvent(
     raw: OneBotRawEvent,
     fallbackSelfId: string,
-    nicknameMap?: Map<string, string>,
+    nicknameMap?: Pick<Map<string, string>, 'get'>,
   ): NormalizedMessageEvent | null {
     const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
     const detailType = (raw.detail_type ?? 'private') as string;
@@ -92,27 +93,20 @@ export class OneBotV12 implements OneBotProtocol {
     for (const seg of message) {
       const data = seg.data as Record<string, unknown>;
       const given = data.url ?? data.file_id;
+      if (!given && seg.type !== 'video') continue;
       const url = segmentSource(data.url);
-      if (seg.type === 'image') {
-        if (!given) continue;
-        attachments.push({ kind: 'image', url, segment: seg });
-      } else if (seg.type === 'voice' || seg.type === 'audio') {
-        if (!given) continue;
-        attachments.push({ kind: 'audio', url, segment: seg });
-      } else if (seg.type === 'video') {
-        // 放宽 URL 约束：保留 attachment 避免静默丢失
-        attachments.push({ kind: 'video', url, segment: seg });
-      } else if (seg.type === 'file') {
-        if (!given) continue;
-        attachments.push({ kind: 'file', url, segment: seg });
+      const kind = seg.type === 'voice' ? 'audio' : seg.type;
+      if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'file') {
+        attachments.push({ kind, url, segment: seg });
       }
     }
 
     // 提取引用回复的消息 ID
     let replyToMessageId: string | undefined;
     for (const seg of message) {
-      if (seg.type === 'reply' && (seg.data.message_id ?? seg.data.id) != null) {
-        replyToMessageId = String(seg.data.message_id ?? seg.data.id);
+      const id = seg.data.message_id ?? seg.data.id;
+      if (seg.type === 'reply' && id != null) {
+        replyToMessageId = String(id);
         break;
       }
     }
@@ -123,18 +117,7 @@ export class OneBotV12 implements OneBotProtocol {
       (sender?.card as string) || (sender?.nickname as string) || (sender?.user_name as string) || undefined;
 
     // 群消息：兼容部分实现的 sender.role/sender.title（v12 标准未要求，但常见扩展）
-    let senderRole: 'owner' | 'admin' | 'member' | undefined;
-    let senderTitle: string | undefined;
-    if (detailType === 'group' && sender) {
-      const role = sender.role;
-      if (role === 'owner' || role === 'admin' || role === 'member') {
-        senderRole = role;
-      }
-      const title = sender.title;
-      if (typeof title === 'string' && title.length > 0) {
-        senderTitle = title;
-      }
-    }
+    const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
 
     return {
       selfId,
@@ -174,7 +157,7 @@ export class OneBotV12 implements OneBotProtocol {
     };
   }
 
-  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent | null {
+  parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent {
     const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
     const detailType = (raw.detail_type ?? '') as string;
     const subType = (raw.sub_type ?? '') as string;
@@ -188,6 +171,7 @@ export class OneBotV12 implements OneBotProtocol {
       targetId: raw.target_id != null ? String(raw.target_id) : undefined,
       groupId: raw.group_id != null ? String(raw.group_id) : undefined,
       data: {
+        messageId: raw.message_id == null ? undefined : String(raw.message_id),
         operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
         duration: raw.duration != null ? Number(raw.duration) : undefined,
       },
@@ -198,23 +182,6 @@ export class OneBotV12 implements OneBotProtocol {
     const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
     // v12 中 request 事件的字段与 v11 基本相同
     const requestType = (raw.request_type ?? raw.detail_type ?? '') as string;
-    const userId = raw.user_id != null ? String(raw.user_id) : '';
-    const flag = raw.flag != null ? String(raw.flag) : '';
-    const comment = raw.comment != null ? String(raw.comment) : undefined;
-
-    if (!userId || !flag) return null;
-
-    if (requestType === 'friend') {
-      return { selfId, requestType: 'friend', userId, flag, comment };
-    }
-
-    if (requestType === 'group') {
-      const subType = raw.sub_type === 'add' || raw.sub_type === 'invite' ? raw.sub_type : undefined;
-      const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
-      if (!subType || !groupId) return null;
-      return { selfId, requestType: 'group', subType, userId, groupId, flag, comment };
-    }
-
-    return null;
+    return parseRequest(raw, selfId, requestType);
   }
 }

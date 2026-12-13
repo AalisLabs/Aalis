@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module';
-import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -13,6 +11,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -22,18 +21,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 是频道成员 id，按连上后经 get_guild_service_profile 取到的自己的成员 id 认出提及她的。发送走 send_guild_channel_msg，
 // 实现端只收文字：提及写成「@名字」的文字，引用段不发；别的段原样交给实现端，由它拒。
 // ════════════════════════════════════════════════════════════
-
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 /** 自己的频道成员 id：超出安全整数，按数字读会变 */

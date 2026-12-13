@@ -5,11 +5,12 @@
 // （转写与抽帧的结果要写进正文），agent 停下时不再等。图不在这里等：这一轮交原图时不等描述；要识图模型描述的由 agent 在交给
 // 模型之前带上这一轮等（这里还不知道这条进哪一轮、那一轮的主模型是哪个）。
 // 注意：不修改 message.content；content 拼接由 plugin-message-archive 在归档阶段统一负责，
-// 避免双轨制导致的描述重复（这里与 archive 之前都会拼描述 → 出现两遍）。
+// 避免双轨制导致的描述重复。
 // ============================================================
 
 import type { HookContextMap, MiddlewareFn } from '@aalis/api-hooks';
-import { type MediaServiceImpl, settleBy } from './service.js';
+import { settleBy } from '@aalis/api-media';
+import type { MediaServiceImpl } from './service.js';
 
 export function buildInputMiddleware(svc: MediaServiceImpl): MiddlewareFn<HookContextMap['agent:input:before']> {
   return async function mediaInputMiddleware({ message, signal }, next) {

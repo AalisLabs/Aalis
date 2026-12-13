@@ -19,7 +19,7 @@ const v11 = new OneBotV11();
 /** 触发插件的 @ 判定（只认 <at self>；名字表为空，只看 @） */
 const mentionsSelf = (content: string) => isAddressed({ content }, [], { triggerOnAt: true, triggerOnPoke: true });
 
-function parseString(message: string) {
+function parse(message: string | Array<{ type: string; data: Record<string, unknown> }>, raw = false) {
   return v11.parseMessageEvent(
     {
       time: 0,
@@ -28,38 +28,7 @@ function parseString(message: string) {
       self_id: Number(SELF),
       group_id: 20002,
       user_id: 30003,
-      message,
-    },
-    SELF,
-  );
-}
-
-/** 实现端只给 raw_message 原文（没有 message 字段）的回退路径。 */
-function parseRawOnly(rawMessage: string) {
-  return v11.parseMessageEvent(
-    {
-      time: 0,
-      post_type: 'message',
-      message_type: 'group',
-      self_id: Number(SELF),
-      group_id: 20002,
-      user_id: 30003,
-      raw_message: rawMessage,
-    },
-    SELF,
-  );
-}
-
-function parseArray(message: Array<{ type: string; data: Record<string, unknown> }>) {
-  return v11.parseMessageEvent(
-    {
-      time: 0,
-      post_type: 'message',
-      message_type: 'group',
-      self_id: Number(SELF),
-      group_id: 20002,
-      user_id: 30003,
-      message,
+      ...(raw ? { raw_message: message } : { message }),
     },
     SELF,
   );
@@ -67,7 +36,7 @@ function parseArray(message: Array<{ type: string; data: Record<string, unknown>
 
 describe('OneBot v11 字符串消息格式入站规范化', () => {
   it('@别人：不产生 <at self>，@ 判定不触发', () => {
-    const ev = parseString('[CQ:at,qq=99999] 你好');
+    const ev = parse('[CQ:at,qq=99999] 你好');
     expect(ev).not.toBeNull();
     expect(ev?.text).toBe('<at id="99999">99999</at> 你好');
     expect(ev?.text).not.toContain('CQ:');
@@ -75,14 +44,14 @@ describe('OneBot v11 字符串消息格式入站规范化', () => {
   });
 
   it('@self：产生 <at self>，@ 判定触发', () => {
-    const ev = parseString(`[CQ:at,qq=${SELF}] 在吗`);
+    const ev = parse(`[CQ:at,qq=${SELF}] 在吗`);
     expect(ev?.text).toBe(`<at self id="${SELF}">${SELF}</at> 在吗`);
     expect(mentionsSelf(ev?.text ?? '')).toBe(true);
   });
 
   it('@self 与数组格式逐字一致（同一条 segmentsToText 路径）', () => {
-    const fromString = parseString(`[CQ:at,qq=${SELF}] 在吗`);
-    const fromArray = parseArray([
+    const fromString = parse(`[CQ:at,qq=${SELF}] 在吗`);
+    const fromArray = parse([
       { type: 'at', data: { qq: SELF } },
       { type: 'text', data: { text: ' 在吗' } },
     ]);
@@ -90,8 +59,8 @@ describe('OneBot v11 字符串消息格式入站规范化', () => {
   });
 
   it('图片 CQ：附件与数组格式一致', () => {
-    const fromString = parseString('看这个[CQ:image,file=a.jpg,url=http://example.invalid/a.jpg]');
-    const fromArray = parseArray([
+    const fromString = parse('看这个[CQ:image,file=a.jpg,url=http://example.invalid/a.jpg]');
+    const fromArray = parse([
       { type: 'text', data: { text: '看这个' } },
       { type: 'image', data: { file: 'a.jpg', url: 'http://example.invalid/a.jpg' } },
     ]);
@@ -103,8 +72,8 @@ describe('OneBot v11 字符串消息格式入站规范化', () => {
   });
 
   it('回复 CQ：replyToMessageId 与数组格式一致，回复段不进文本', () => {
-    const fromString = parseString('[CQ:reply,id=888][CQ:at,qq=99999] 收到');
-    const fromArray = parseArray([
+    const fromString = parse('[CQ:reply,id=888][CQ:at,qq=99999] 收到');
+    const fromArray = parse([
       { type: 'reply', data: { id: '888' } },
       { type: 'at', data: { qq: '99999' } },
       { type: 'text', data: { text: ' 收到' } },
@@ -115,13 +84,13 @@ describe('OneBot v11 字符串消息格式入站规范化', () => {
   });
 
   it('语音 CQ + CQ 转义还原（&#91; &#93; &amp;）', () => {
-    const ev = parseString('&#91;不是段&#93; a&amp;b[CQ:record,url=http://example.invalid/v.amr]');
+    const ev = parse('&#91;不是段&#93; a&amp;b[CQ:record,url=http://example.invalid/v.amr]');
     expect(ev?.text).toBe('[不是段] a&b[语音]');
     expect(ev?.attachments).toMatchObject([{ kind: 'audio', url: 'http://example.invalid/v.amr' }]);
   });
 
   it('反转义顺序：&amp; 最后还原，字面量 &amp;#91; 不被二次还原成方括号', () => {
-    const ev = parseString('写法是 &amp;#91;CQ:at&amp;#93;');
+    const ev = parse('写法是 &amp;#91;CQ:at&amp;#93;');
     expect(ev?.text).toBe('写法是 &#91;CQ:at&#93;');
   });
 });
@@ -133,7 +102,7 @@ describe('OneBot v11 字符串消息格式入站规范化', () => {
 
 describe('OneBot v11 raw_message 回退路径', () => {
   it('@self 在回退路径同样产生 <at self>，@ 判定触发', () => {
-    const ev = parseRawOnly(`[CQ:at,qq=${SELF}] 在吗`);
+    const ev = parse(`[CQ:at,qq=${SELF}] 在吗`, true);
     expect(ev?.text).toBe(`<at self id="${SELF}">${SELF}</at> 在吗`);
     expect(ev?.text).not.toContain('CQ:');
     expect(mentionsSelf(ev?.text ?? '')).toBe(true);
@@ -141,8 +110,8 @@ describe('OneBot v11 raw_message 回退路径', () => {
 
   it('回退路径与 message 字符串路径逐字一致，附件/引用照常提取', () => {
     const raw = '[CQ:reply,id=888]看这个[CQ:image,file=a.jpg,url=http://example.invalid/a.jpg]';
-    const fromRaw = parseRawOnly(raw);
-    const fromMessage = parseString(raw);
+    const fromRaw = parse(raw, true);
+    const fromMessage = parse(raw);
     expect(fromRaw?.text).toBe(fromMessage?.text);
     expect(fromRaw?.replyToMessageId).toBe('888');
     expect(fromRaw?.attachments).toMatchObject([{ kind: 'image', url: 'http://example.invalid/a.jpg', name: 'a.jpg' }]);
@@ -183,4 +152,10 @@ describe('get_msg 回包的消息载荷归一化', () => {
     expect(normalizeOneBotMessage([], '原文')).toEqual([{ type: 'text', data: { text: '原文' } }]);
     expect(normalizeOneBotMessage(undefined, undefined)).toEqual([]);
   });
+});
+
+it('参数里的转义逗号在拆分字段后还原', () => {
+  expect(normalizeOneBotMessage('[CQ:image,file=a&#44;b,url=https://example.invalid/i]')).toEqual([
+    { type: 'image', data: { file: 'a,b', url: 'https://example.invalid/i' } },
+  ]);
 });

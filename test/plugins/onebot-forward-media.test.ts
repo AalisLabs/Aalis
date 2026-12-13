@@ -240,16 +240,6 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).toBe('1. 甲(1M02): 你好');
     expect(r.participants).toEqual(['甲(1M02)']);
   });
-
-  it('resolveMedia 返回值形态失约（非 Map）→ 占位符兜底，展开不失败', async () => {
-    const nodes = [node('甲', '1', [img('http://a/1.jpg')])];
-    const r = await expandForward('F1', nodes, {
-      ...baseOpts,
-      resolveMedia: (async () => null) as unknown as (typeof baseOpts & { resolveMedia: unknown })['resolveMedia'],
-    } as Parameters<typeof expandForward>[2]);
-    expect(r.fullText).toContain('[图片]');
-    expect(r.fullText).not.toContain('\u0000');
-  });
 });
 
 // ───────────────────── forward-expand 解析器（下载先行） ─────────────────────

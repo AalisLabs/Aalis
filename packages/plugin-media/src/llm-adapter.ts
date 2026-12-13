@@ -159,18 +159,18 @@ interface LlmProcessorOptions {
 /** 原样交给模型的音频格式（文件头判定的格式名）；别的（AMR、SILK、视频容器、认不出的）先经 ffmpeg 转成 WAV */
 const DIRECT_AUDIO: ReadonlySet<MediaFormatName> = new Set(['MP3', 'WAV', 'OGG', 'M4A', 'FLAC']);
 
+function readMaterialized({ uri, path }: { uri?: string; path: string }): Promise<Uint8Array> {
+  const { storage, proc } = getMediaRuntime();
+  return uri ? (storage.readFile(uri) as Promise<Uint8Array>) : proc.readExternalFile(path);
+}
+
 /**
  * 把 image attachment.data 规范化为 `data:image/...;base64,...` 形式，
  * 供 LLM provider 直接消费。处理策略：
  * - 已经是 `data:image/...;base64,...` → 原样返回
  * - http(s) URL → 经网络服务取回（随 signal 停下），读到图片的字节转成 data URL；没读到的抛出（见 staticImageSource），
  *   不把网址交给 provider 去取
- * - 其他形式（storage URI `data:/...`、file://、绝对路径）
- *   → 走 materializeAttachment 物化到 storage，读出字节后转为 data URL
- *
- * 适配器把落盘的存储地址（`attachments:/...`）写进 att.data。ollama provider 的 resolveImage
- * 只认 data URI / http / file:// / 绝对路径，存储地址会被原样当作 base64 送给 Ollama，触发
- * `illegal base64 data at input byte N`。在 media 层统一规范化为 data URL 后，所有 vision provider 都能正确解码。
+ * - 存储地址与 file:// 地址由 materializeAttachment 解析，读出字节后转成 data URL。
  */
 export async function imageToBase64DataUrl(data: string, mimeType?: string, signal?: AbortSignal): Promise<string> {
   if (/^data:image\/[^;]+;base64,/.test(data)) return data;
@@ -178,16 +178,7 @@ export async function imageToBase64DataUrl(data: string, mimeType?: string, sign
   const mat = await materializeAttachment(data);
   if (!mat) throw new Error(`无法物化图片附件: ${data.slice(0, 80)}`);
   try {
-    const { storage } = getMediaRuntime();
-    let buf: Buffer;
-    if (mat.uri) {
-      const raw = (await storage.readFile(mat.uri)) as Uint8Array;
-      buf = Buffer.from(raw);
-    } else {
-      const { proc } = getMediaRuntime();
-      const raw = await proc.readExternalFile(mat.path);
-      buf = Buffer.from(raw);
-    }
+    const buf = Buffer.from(await readMaterialized(mat));
     // 尝试基于扩展名 / 显式 mime 推断；缺省走 png（绝大多数 vision provider 都接受）
     const ext = mat.path.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
     const mime = mimeType ?? (ext ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : 'image/png');
@@ -205,11 +196,7 @@ async function audioToBase64(data: string, signal: AbortSignal): Promise<string>
   const mat = await materializeAttachment(data, signal);
   if (!mat) throw new Error(`无法物化音频附件: ${data.slice(0, 80)}`);
   try {
-    // 落在 storage 根内 → 经 storage 读；file:// / 治外绝对路径 → 经 proc.readExternalFile
-    // 回落（同 imageToBase64DataUrl），不把「没落进 storage」当死路
-    const { storage, proc } = getMediaRuntime();
-    const raw = mat.uri ? ((await storage.readFile(mat.uri)) as Uint8Array) : await proc.readExternalFile(mat.path);
-    const buf = Buffer.from(raw);
+    const buf = Buffer.from(await readMaterialized(mat));
     const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
 
     // 这几种原样交出、写明判定出的类型，不转码；模型插件不收的类型由它自己报错（Ollama 的兼容接口只收 wav 与 mp3）

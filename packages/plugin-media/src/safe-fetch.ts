@@ -15,34 +15,31 @@ export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 /** 上游连接 + 完整下载总超时。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-interface SafeFetchOptions {
-  /** 调用方的中止信号：中止时下载随之停下，不等满总超时 */
-  signal?: AbortSignal;
-}
-
 /**
  * 按出口策略取网址、带体积上限和超时的 HTTP(S) 下载。
  * 仅支持 http/https；其他 scheme 抛错。
  */
-export async function safeFetchBuffer(url: string, opts: SafeFetchOptions = {}): Promise<Buffer> {
+export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Buffer> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), DEFAULT_TIMEOUT_MS);
   try {
     // fetchUntrusted 内含协议/host/逐跳重定向校验（SSRF），杜绝 30x 跳内网。
     const res = await getMediaRuntime().network.fetchUntrusted(url, {
-      signal: opts.signal ? AbortSignal.any([ac.signal, opts.signal]) : ac.signal,
+      signal: signal ? AbortSignal.any([ac.signal, signal]) : ac.signal,
       headers: {
         'user-agent': 'Mozilla/5.0 (Aalis safe-fetch)',
         accept: '*/*',
       },
     });
     if (!res.ok) {
+      ac.abort();
       throw new Error(`上游返回 ${res.status}`);
     }
     const lenHeader = res.headers.get('content-length');
     if (lenHeader) {
       const len = Number(lenHeader);
       if (Number.isFinite(len) && len > DEFAULT_MAX_BYTES) {
+        ac.abort();
         throw new Error(`资源过大 (${len} > ${DEFAULT_MAX_BYTES})`);
       }
     }

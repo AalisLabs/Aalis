@@ -18,6 +18,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -120,6 +121,41 @@ describe('forward-expand: 条目记下收到它的会话', () => {
       signal: new AbortController().signal,
       sendAction,
     });
+
+  it('读取转发期间另一会话完成登记，等待读取的一方也能取得最新收件记录', async () => {
+    const { mem } = await inMemory();
+    const gate = deferred();
+    vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async () => {
+      await gate.promise;
+      return undefined;
+    });
+    const expander = expanderOn(mem);
+    const reading = expander.getOrLoadForward('F-read');
+    await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F-read' } }], G, noForwardMedia);
+    gate.resolve();
+    expect((await reading)?.sessionIds).toEqual([G]);
+    await expander.settled();
+  });
+
+  it('清空转发时等同一条转发排队的写入结束，清空后不能再读到', async () => {
+    const { mem } = await inMemory();
+    const gate = deferred();
+    const save = mem.saveMetadata.bind(mem);
+    vi.spyOn(mem, 'saveMetadata').mockImplementationOnce(async (...args) => {
+      await gate.promise;
+      return save(...args);
+    });
+    const expander = expanderOn(mem);
+    const forward = [{ type: 'forward', data: { id: 'F-clear' } }];
+    await expander.expandForwards(null, forward, P, noForwardMedia);
+    await expander.expandForwards(null, forward, G, noForwardMedia);
+    const clearing = expander.clearAll();
+    await new Promise(resolve => setImmediate(resolve));
+    gate.resolve();
+    await Promise.all([clearing, expander.settled()]);
+    expect(await mem.listMetadata(NS)).toEqual([]);
+    expect(await expander.getOrLoadForward('F-clear')).toBeUndefined();
+  });
 
   it('展开时记下收到它的会话；别的会话再收到同一条时补上并写进持久化层，同一会话不重复记', async () => {
     const { mem } = await inMemory();

@@ -2,8 +2,6 @@
 // normalize.ts — IncomingMessage.attachments 归一化
 //
 // 唯一职责：补齐 attachments 中缺失的 mimeType（按扩展名/data URL 头推断）。
-// 老的 images[]/files[] 字段已从 IncomingMessage 移除，由各适配器在边界
-// 处自行装入 attachments[]。
 // ============================================================
 
 import type { IncomingMessage, MessageAttachment } from '@aalis/schema-message';

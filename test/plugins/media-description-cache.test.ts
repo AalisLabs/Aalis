@@ -105,9 +105,9 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
   });
 });
 
-// 视频取不到或抽不出帧时 describeVideo 回失败说明：失败不进缓存，下次照样重试，否则同一个视频 30 天内永不重试
+// 视频取不到或抽不出帧时 describeVideo 回空串：失败不进缓存，下次照样重试，否则同一个视频 30 天内永不重试
 describe('视频失败不进缓存', () => {
-  it('抽不出帧：回失败说明，再调一次重新抽', async () => {
+  it('抽不出帧：回空串，再调一次重新抽', async () => {
     let probes = 0;
     setMediaRuntime({
       proc: {
@@ -121,8 +121,8 @@ describe('视频失败不进缓存', () => {
     });
     const { svc } = makeSvc();
     const video = 'attachments:/onebot_t_group_1/video.0123456789abcdef.mp4';
-    expect(await svc.describeVideo(video)).toBe(VIDEO_FAILURE_TEXTS.noFrames);
-    expect(await svc.describeVideo(video)).toBe(VIDEO_FAILURE_TEXTS.noFrames);
+    expect(await svc.describeVideo(video)).toBe('');
+    expect(await svc.describeVideo(video)).toBe('');
     expect(probes, '第二次照样去抽帧').toBe(2);
   });
 });

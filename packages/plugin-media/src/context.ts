@@ -1,7 +1,7 @@
 // ============================================================
 // context.ts — 为 vision 识别构造上下文 hint
 //
-// 由 image-rec 的 buildIncomingImageContext 移植而来。把"当前消息 +
+// 把"当前消息 +
 // 引用回复 + 最近历史"压成一段文本，注入 vision LLM 提示词。
 //
 // 设计要点：
@@ -17,8 +17,6 @@ export interface ContextCaps {
   memory: ServiceSelection<MemoryService>;
   logger: Logger;
 }
-
-const HISTORY_LIMIT_DEFAULT = 4;
 
 function compactText(input: string | null | undefined, maxLength = 500): string {
   const value = (input ?? '').replace(/\s+/g, ' ').trim();
@@ -37,7 +35,7 @@ const isChat = (m: Message): m is Message & { role: 'user' | 'assistant' } =>
 export async function buildIncomingImageContext(
   caps: ContextCaps,
   msg: IncomingMessage,
-  beforeLimit = HISTORY_LIMIT_DEFAULT,
+  beforeLimit: number,
 ): Promise<string> {
   const lines: string[] = [];
 

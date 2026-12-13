@@ -19,7 +19,7 @@ interface SentMessageRecord {
 export function extractSentMessageId(data: unknown): string {
   if (data && typeof data === 'object') {
     const mid = (data as Record<string, unknown>).message_id;
-    if (mid != null && mid !== '') return String(mid);
+    if (mid != null) return String(mid);
   }
   return '';
 }
@@ -39,10 +39,8 @@ function toPreview(content: string): string {
 export class SentMessageTracker {
   private store = new Map<string, SentMessageRecord[]>();
 
-  constructor(
-    private readonly perKey = 20,
-    private readonly retentionMs = 30 * 60 * 1000,
-  ) {}
+  private readonly perKey = 20;
+  private readonly retentionMs = 30 * 60 * 1000;
 
   /** 记录一条刚发出的消息。messageId 为空则忽略。 */
   record(key: string, messageId: string, content: string, now: number): void {
@@ -72,10 +70,10 @@ export class SentMessageTracker {
     if (list.length === 0) this.store.delete(key);
   }
 
-  /** 丢弃整体已过期（最新一条都超时）或空的键，避免 Map 无限增长。 */
+  /** 丢弃整体已过期（最新一条都超时）的键，避免 Map 无限增长。 */
   private prune(now: number): void {
     for (const [key, l] of this.store) {
-      if (l.length === 0 || now - l[l.length - 1].ts > this.retentionMs) this.store.delete(key);
+      if (now - l[l.length - 1].ts > this.retentionMs) this.store.delete(key);
     }
   }
 }

@@ -499,6 +499,11 @@
 - @aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-history：内存记忆按时间定位分页起点，读取消息交回副本。文件记忆区分空键与落单代理项，坏行阻止追加，清空与停用等待先发起的写入。SQLite 跨会话查询先过滤再限量，历史工具按整数条数选取。
 - @aalis/plugin-memory-summary：摘要按工具组匹配调用结果，识别全角井号，根据已有摘要预留输入空间。历史错位、流中断或过滤时保留原文。清理会话只标记在途任务。
 - @aalis/plugin-memory-vector：向量记忆清空与回滚阻止在途任务写回，补收与改写在重启后接续。扩窗读取后续页，召回截断保留完整字符，`minScore: 0` 接受负分，调用中止时不交回成功结果。
+- @aalis/plugin-adapter-onebot：断线之后账号照旧归这条连接，会话照旧由它认领、发送报连接不可用；重连之后实现端在新连接上报出账号之前，发消息与按账号做的动作（含分块上传、传文件、处理申请）都不经这条连接，报连接不可用、写明原因，正在输入不显示。实时收到的消息不占每个房间的 100 条限额。适配器按窗口核对历史、过滤无效时间、隔离异常房间，并在补记与实时入站之间去重。
+- @aalis/plugin-adapter-onebot：保留纯文字的缩进与换行，过滤空白正文和单独的表情标记。适配器保留长消息号，按群区分名片，识别只有 `file_id` 的文件和撤回通知的消息号。网址附件发送上限为 10 MiB，超限内联图不落盘。送达记录使用实际上传名，部分送达时回报已发送条数。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot：按收件会话保存转发附件引用、描述与摘要，按顶层节点数截取原文。工具区分加群申请和入群邀请，核对列表格式与撤回账号。调用中止或换号后，适配器停止后续审批。适配器按申请标识处理回执，本地申请记录保留 24 小时。
+- @aalis/plugin-message-archive：写入前复查会话，补记避开待定稿的时间戳。存档在写下消息的记忆提供者中补描述，清除历史后不发迟到的归档通知，停用后不采纳迟到的出站描述。
+- @aalis/plugin-media：按当前模型实例识别，整条识别时限覆盖前文和图片读取。超时后内联图片仍可保留引用。视频识别失败时 `describeVideo` 记 warn 并返回空串。描述缓存区分视频意图与网址片段，启动快照和停用后的结果不会覆盖新描述。图片描述中的美元符号按原文保存。
 - @aalis/plugin-adapter-onebot、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：QQ 连上之后补存档补回的消息照实时收到的样子处理附件：图、语音、视频与文件落盘成会话附件，正文里写成带引用的占位、附件指向存储地址，地址已过期取不到的写占位、附件留原地址；原先补回的一律只写占位、不下载。存档的 `backfillIncoming` 改成带附件的写进之后在后台交给 media 识别，补记的各条不论在哪个会话一条识别落定了才开始下一条，落定之后那一条补上描述、发 `memory:messages-rewritten`；原先补记的不识别。一个房间只补最近 100 条，还有更早的没补上时在补进的最早一条之前记一条通知，她读历史时与 WebUI 上都看得到；原先更早的不补也不提。`backfillIncoming` 为此加第三个参数 `notice`，记法同 `archiveNotice`。
 - @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
 - @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
@@ -1286,6 +1291,9 @@
 - @aalis/core、@aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这一件。
 - @aalis/core：找不到插件的配置段不再告警：冷启动时的「配置段 "<键>" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）」，与冷启动、热扫描、配置热重载时的「多实例配置 "<键>" 对应的模块 "<模块>" 未找到，跳过」都不再有。插件可以晚到（如别的插件接上的目录里的），启动时找不到不等于没装，原先这类插件的配置段每次启动都被报成残留、引导去删。没有装载的插件留下的配置段在 WebUI「插件」区的「没有装载的插件留下的配置」里看与删。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
+- @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
+- @aalis/runtime：找不到插件的配置段不再告警：冷启动时的「配置段 "<键>" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）」，与冷启动、热扫描、配置热重载时的「多实例配置 "<键>" 对应的模块 "<模块>" 未找到，跳过」都不再有。插件可以晚到（如别的插件接上的目录里的），启动时找不到不等于没装，原先这类插件的配置段每次启动都被报成残留、引导去删。没有装载的插件留下的配置段在 WebUI「插件」区的「没有装载的插件留下的配置」里看与删。
+- @aalis/plugin-cli、@aalis/plugin-webui-server：启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
 - @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
 - @aalis/plugin-persona：跟随 storage 扫完人设卡的第一遍才登记服务、贡献与钩子，storage 换人时等最新的那一遍。不声明 `lifecycle`。
@@ -3030,8 +3038,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### QQ 连上之后补存档
 
-- @aalis/plugin-adapter-onebot：每次连上（含重连、启动）之后，在后台对这个账号已有的群与私聊从最新往旧取实现端的历史（`get_group_msg_history`、`get_friend_msg_history`），取到存档里已有的消息为止，每个房间最多 100 条，经消息存档的 `backfillIncoming` 补进历史。补进来的不交给网关，不触发回复、不进这一轮。实现端不认这两个动作时这条连接不再取，记一条 info。原先断开或停机期间群里与私聊里的消息不进存档。
-- @aalis/api-message-archive：`MessageArchiveService` 加可选方法 `backfillIncoming(sessionId, entries)`：按各条的发送时间插进会话历史，只进历史，不发 `message-archive:written` 与 `inbound:message:archived`，写进了时发一次 `history:changed`。@aalis/plugin-message-archive 实现它。
+- @aalis/plugin-adapter-onebot：每次连上（含重连、启动）之后，在后台对这个账号已有的群与私聊从最新往旧取实现端的历史（`get_group_msg_history`、`get_friend_msg_history`），遇到本次恢复连接前已经入档的消息就停，每个房间最多补 100 条漏收的消息，经消息存档的 `backfillIncoming` 补进历史。补进来的不交给网关，不触发回复、不进这一轮。实现端不认这两个动作时这条连接不再取，记一条 info。原先断开或停机期间群里与私聊里的消息不进存档。
+- @aalis/api-message-archive：`MessageArchiveService` 加可选方法 `backfillIncoming(sessionId, entries, notice?)`：按各条的发送时间插进会话历史，只进历史，不发 `message-archive:written` 与 `inbound:message:archived`，写进了时发一次 `history:changed`。@aalis/plugin-message-archive 实现它。
 - @aalis/schema-message：`WellKnownMetadataKeys` 加 `Backfilled`（`backfilled`），标事后补记进历史的入站。
 
 ### 跨站的请求不认登录 cookie

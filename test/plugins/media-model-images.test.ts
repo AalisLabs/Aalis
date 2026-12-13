@@ -49,7 +49,7 @@ function svcWith(): MediaServiceImpl {
 }
 
 describe('transformModelImages：附件引用不得流向 provider', () => {
-  it('已是 data URI 的原样交出（不重复编码）', async () => {
+  it('已是 data URI 的原样交出（输出与规范输入相同）', async () => {
     const out = await svcWith().transformModelImages([DATA_URI]);
     expect(out.images).toEqual([DATA_URI]);
   });

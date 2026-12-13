@@ -27,6 +27,7 @@ export default definePlugin({
     tools: optional(tools),
     memory: optional(memory),
     sessionManager,                     // 看图工具的附件判据按它认别的会话：不在时认不出，本插件停下
+    reach: optional(reach),
     attachments: optional(sessionAttachments), // 内联交来的图存成会话附件：不在时这些图落盘失败
     doctor: optional(doctor),
     contributions: optional(contributions),

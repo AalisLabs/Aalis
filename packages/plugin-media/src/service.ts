@@ -18,6 +18,7 @@ import type {
   TranscribeOptions,
   TurnImages,
 } from '@aalis/api-media';
+import { settleBy } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
@@ -228,19 +229,6 @@ function outcomeText(outcome: Outcome, role: Role): string | undefined {
 }
 
 /**
- * 等 work 落定，signal 先中止时不再等、抛中止原因：处理器可以不理会交给它的中止信号，到了识别上限也不再等它，它之后交回的
- * 结果不用；输入阶段的中间件在 agent 停下时不再等这条的处理，处理照样做完
- */
-export function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    if (signal.aborted) stop();
-    else signal.addEventListener('abort', stop, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
-  });
-}
-
-/**
  * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史；attachments 存内联交来的图（缺席时这些图
  * 存不下，按落盘失败记）。四者都可缺席（各自路径降级）。
  * lifecycle 给本插件这次激活的中止信号：来消息即识别是本插件自己发起的处理，下载、ffprobe、ffmpeg 与模型调用接它；替调用方做的
@@ -311,10 +299,11 @@ export interface MediaConfigResolved {
   contextHistory: { enabled: boolean; maxMessages: number };
 }
 
-export class MediaServiceImpl implements MediaService {
-  /** 上一次扫描得到的 LLM-as-processor 列表（懒计算）。 */
-  private llmCache: { processors: MediaProcessor[]; signature: string } | null = null;
+function frameAttachments(frames: string[]): MessageAttachment[] {
+  return frames.map(data => ({ kind: 'image', data, mimeType: 'image/png' }));
+}
 
+export class MediaServiceImpl implements MediaService {
   private readonly logger: Logger;
   /**
    * 一条消息的处理记在消息对象上，键是这个实例的符号：展开拷贝（`{ ...msg }`）带着它，结构化克隆与 JSON 拷贝不带。同一条消息的
@@ -383,7 +372,7 @@ export class MediaServiceImpl implements MediaService {
   pickProcessor(cap: MediaCapability, prefer?: string): MediaProcessor | null {
     const candidates = this.listProcessors(cap);
     const named = prefer ? candidates.find(p => p.name === prefer) : undefined;
-    return named ?? [...candidates].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0] ?? null;
+    return named ?? candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0] ?? null;
   }
 
   /**
@@ -483,7 +472,7 @@ export class MediaServiceImpl implements MediaService {
    */
   private async cacheImageRef(att: MessageAttachment, msg: IncomingMessage): Promise<string | null> {
     const data = att.data;
-    if (typeof data !== 'string' || !data) return null;
+    if (!data) return null;
     if (isWebUrl(data) || isStorageUri(data)) return data;
     // base64 data URI（入口没先存下、内联交来的图片）
     const m = data.match(/^data:[^;]+;base64,(.*)$/);
@@ -553,7 +542,7 @@ export class MediaServiceImpl implements MediaService {
     const model = hasImage(msg) ? this.backgroundModel(settings) : undefined;
     const images = this.imagesUnit(shared, msg.sessionId, model, deadline);
     const background = this.settle(shared, others, images).then(async settled => {
-      if (settled.shared.attachments.length > 0) {
+      if (settled.shared.attachments.length > 0 && !this.caps.lifecycle.use.signal.aborted) {
         await this.caps.events.use.emit('media:processed', { sessionId: msg.sessionId, report: settled.report });
       }
       return settled;
@@ -656,7 +645,7 @@ export class MediaServiceImpl implements MediaService {
     const report: MediaProcessReport = {
       total: shared.attachments.length,
       successCount: others.success + images.success,
-      items: shared.attachments.map((a, i) => others.items.get(i) ?? images.items.get(i) ?? { kind: a.kind }),
+      items: shared.attachments.map((_, i) => others.items.get(i) ?? images.items.get(i)!),
     };
     return { shared, others, images, report };
   }
@@ -714,6 +703,13 @@ export class MediaServiceImpl implements MediaService {
     return this.caps.events.use.emit('session:step', { sessionId, stepId, kind: 'media', status, text });
   }
 
+  private unitContext(context: Shared['context'], deadline: AbortSignal) {
+    const signal = this.caps.lifecycle.use.signal;
+    const within = AbortSignal.any([signal, deadline]);
+    const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
+    return { signal, within, result, text: settleBy(context, within).catch(() => undefined) };
+  }
+
   /**
    * 语音与视频这一部分（文件交给 file-reader 等插件，本插件不处理）。视频的帧交给后台识图模型（不看后台识图开关），音轨
    * （frames+asr）交给听语音的模型：两样都没有就不用等
@@ -726,10 +722,8 @@ export class MediaServiceImpl implements MediaService {
   ): Unit {
     return this.unit(sessionId, { start: t('recognizing'), done: t('recognized') }, undefined, async working => {
       const { msg, attachments, context } = await sharing;
-      const signal = this.caps.lifecycle.use.signal;
-      const within = AbortSignal.any([signal, deadline]);
-      const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
-      const ctxText = await context;
+      const { signal, within, result, text } = this.unitContext(context, deadline);
+      const ctxText = await text;
       const frames = attachments.some(a => a.kind === 'video') ? this.visionModel('background', settings) : undefined;
       const vision = frames && !('reason' in frames) ? frames.describer : undefined;
       const hears =
@@ -746,8 +740,6 @@ export class MediaServiceImpl implements MediaService {
         const waits = att.kind === 'audio' ? hears : att.kind === 'video' && watches;
         /** 这个附件的处理接的信号：要等模型的受这条消息的识别上限管，不要模型的照旧只随停用停下 */
         const limit = waits ? within : signal;
-        /** 要等模型的到了识别上限就不再等（处理器不理会中止信号时也不等） */
-        const bounded = <T>(work: Promise<T>): Promise<T> => (waits ? settleBy(work, deadline) : work);
         try {
           // 已停用：后面的附件不再发起新的处理
           signal.throwIfAborted();
@@ -758,8 +750,9 @@ export class MediaServiceImpl implements MediaService {
             // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
             if (this.cfg.audio.mode === 'enabled') {
               if (waits) working();
-              const text = await bounded(
+              const text = await settleBy(
                 this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
+                limit,
               );
               item.cap = 'audio';
               if (text) result.success++;
@@ -770,7 +763,7 @@ export class MediaServiceImpl implements MediaService {
             }
           } else if (att.kind === 'video' && this.cfg.video.mode !== 'disabled') {
             if (waits) working();
-            const video = await bounded(this.processVideo(att, limit, vision, ctxText, 'video', msg.sessionId));
+            const video = await settleBy(this.processVideo(att, limit, vision, ctxText, 'video', msg.sessionId), limit);
             item.description = 'text' in video ? video.text : video.failure;
             if ('text' in video) result.success++;
             else if (waits) unrecognized = true;
@@ -800,7 +793,7 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 识图这一部分：model 给了时用它识别这条消息的每张图（描述现成的直接用），没给时只落盘写引用（不识别：关了生成描述或后台识图、
    * 看图方式不识别、后台识图模型用不了；适配器已把引用写进正文的不再写，内联交来的落一份并写引用，否则档案里图片零痕迹、按需看
-   * 无从下手）。识别失败的记原因与引用（写回时按角色写，见 outcomeText），告警一条；停用时中止的只留引用
+   * 无从下手）。识别失败的记原因与引用（写回时按角色写，见 outcomeText），告警一条。停用后不写回消息
    */
   private imagesUnit(
     sharing: Promise<Shared>,
@@ -811,10 +804,8 @@ export class MediaServiceImpl implements MediaService {
     const texts = { start: t('recognizingImage'), done: t('recognizedImage') };
     return this.unit(sessionId, texts, model?.id, async working => {
       const { msg, attachments, context, land } = await sharing;
-      const signal = this.caps.lifecycle.use.signal;
-      const within = AbortSignal.any([signal, deadline]);
-      const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
-      const ctxText = await context;
+      const { signal, within, result, text } = this.unitContext(context, deadline);
+      const ctxText = await text;
       // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用（键只取本会话附件目录下的落盘地址，见 cache 的
       // cacheKey），否则会把 A 群语境搬进 B 群
       const contextSession = ctxText ? msg.sessionId : undefined;
@@ -843,7 +834,6 @@ export class MediaServiceImpl implements MediaService {
         };
         try {
           signal.throwIfAborted();
-          if (waits) deadline.throwIfAborted();
           if (!model) {
             item.description = imagePointer(await land(i));
             result.outcomes.set(i, { text: item.description });
@@ -858,6 +848,7 @@ export class MediaServiceImpl implements MediaService {
             working();
             // 先落盘：识别失败或返回空串时引用照留，原图不丢
             imageRef = await land(i).catch(unstored);
+            within.throwIfAborted();
             began = Date.now();
             item.processor = model.describer.name;
             // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
@@ -867,7 +858,7 @@ export class MediaServiceImpl implements MediaService {
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            rememberDescription(model.id, att.data, raw, contextSession);
+            if (!signal.aborted) rememberDescription(model.id, att.data, raw, contextSession);
           }
           result.outcomes.set(i, { text: item.description, description: raw });
           result.success++;
@@ -881,10 +872,7 @@ export class MediaServiceImpl implements MediaService {
                 ? err.message
                 : String(err);
           item.error = reason;
-          if (signal.aborted) {
-            // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」；已落盘的图只留引用，按需看还找得到它
-            result.outcomes.set(i, { text: imagePointer(imageRef) });
-          } else {
+          if (!signal.aborted) {
             this.logger.warn(`附件处理失败${arrivalTag(msg)} [image]: ${reason}（session=${msg.sessionId}）`);
             result.outcomes.set(i, { failure: reason, ref: imageRef });
           }
@@ -906,10 +894,10 @@ export class MediaServiceImpl implements MediaService {
     within: AbortSignal,
     deadline: AbortSignal,
   ): Promise<string> {
-    const bytes = await readSourceBytes(att.data, within);
+    const bytes = await settleBy(readSourceBytes(att.data, within), within);
     const frames =
       bytes && needsFrames(bytes)
-        ? await settleBy(this.processVideo(att, within, describer, ctxText, 'animated', sessionId, bytes), deadline)
+        ? await settleBy(this.processVideo(att, within, describer, ctxText, 'animated', sessionId, bytes), within)
         : undefined;
     if (frames && 'text' in frames) return frames.text;
     // 自动归档路径：单次自路由推理（模型看图自判类型、按类型给相应详略），不再前置一次分类推理。显式覆盖的 cfg.vision.prompt
@@ -948,6 +936,7 @@ export class MediaServiceImpl implements MediaService {
     others: UnitResult,
     images?: { result: UnitResult; role: Role },
   ): void {
+    if (this.caps.lifecycle.use.signal.aborted) return;
     const current = target.attachments ?? [];
     const unclaimed = new Map<string, number[]>();
     for (const [i, a] of attachments.entries()) unclaimed.set(a.data, [...(unclaimed.get(a.data) ?? []), i]);
@@ -1018,10 +1007,8 @@ export class MediaServiceImpl implements MediaService {
    * 交不出的那一张不交，交回原因与来源（failures），由调用方写给主模型并记日志。要不要抽帧按来源的字节判（见 needsFrames），
    * 网址先下载下来判，静图按读到的字节转成 data URL 交出。
    *
-   * 必须过**形态规范化**：适配器给 attachment.data 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http /
-   * file:// / 绝对路径，原样交出会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮回复失败）。已经是
-   * data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的不交——网址不交给 provider 去取，交不出的留着等于让整轮
-   * 请求被 provider 拒收。规范化出的静图只交完整的 PNG、JPEG、WebP 与 GIF，每张至多 20 MiB、每边至多 8000 像素（见
+   * 读到静图字节时，按文件头确定类型并编码为 data URI。无法取到图片的网址不交给模型。
+   * 规范化出的静图只交完整的 PNG、JPEG、WebP 与 GIF，每张至多 20 MiB、每边至多 8000 像素（见
    * modelImageRejection）；动图只交抽出的帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
@@ -1059,7 +1046,7 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 视频：抽帧（交给 vision；没有时不识别画面）+ 抽音轨转写 → 拼综合描述。
-   * sourceKind: 'video'（默认）用 cfg.video.maxFrames；'animated' 用 cfg.animatedImage.maxFrames
+   * sourceKind: 'video' 用 cfg.video.maxFrames；'animated' 用 cfg.animatedImage.maxFrames
    * （两者独立配置，动图信息量低通常给更小预算）。sessionId 是消息所在的会话，帧识别与音轨转写按它记账。
    * signal 交给下载、ffprobe、ffmpeg 与帧识别：中止时抛中止原因，不等到各自的时限。
    */
@@ -1067,8 +1054,8 @@ export class MediaServiceImpl implements MediaService {
     att: MessageAttachment,
     signal: AbortSignal,
     vision: ImageDescriber | undefined,
-    contextText?: string,
-    sourceKind: 'video' | 'animated' = 'video',
+    contextText: string | undefined,
+    sourceKind: 'video' | 'animated',
     sessionId?: string,
     /** 调用方已读到的字节（判动图时读的），有就不再按 att.data 取一次 */
     bytes?: Uint8Array,
@@ -1077,8 +1064,7 @@ export class MediaServiceImpl implements MediaService {
     if (!local) {
       this.logger.debug('视频无法物化为本地文件，跳过');
       // 显式占位，避免 LLM 看不到"视频曾到达但无法读取内容"这一事实
-      const hasRef = typeof att.data === 'string' && att.data.length > 0;
-      return { failure: hasRef ? VIDEO_FAILURE_TEXTS.unreadable : VIDEO_FAILURE_TEXTS.noUrl };
+      return { failure: att.data.length > 0 ? VIDEO_FAILURE_TEXTS.unreadable : VIDEO_FAILURE_TEXTS.noUrl };
     }
     const t0 = Date.now();
     this.logger.info(`[video] 开始处理 sourceKind=${sourceKind} mode=${this.cfg.video.mode} path=${local.path}`);
@@ -1089,9 +1075,8 @@ export class MediaServiceImpl implements MediaService {
       this.logger.info(`[video] 抽帧采样 ${frames.length}/${maxFrames} 帧（实际抽出/期望上限）`);
       if (frames.length > 0) {
         if (vision) {
-          const frameAtts: MessageAttachment[] = frames.map(d => ({ kind: 'image', data: d, mimeType: 'image/png' }));
           const r = await vision.describe({
-            attachments: frameAtts,
+            attachments: frameAttachments(frames),
             mode: 'combined',
             maxTokens: this.cfg.vision.maxTokens,
             hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
@@ -1139,16 +1124,9 @@ export class MediaServiceImpl implements MediaService {
     }
   }
 
-  /**
-   * 重新扫描 LLM entries（按 entry 列表的签名变化决定是否重建）。
-   * 签名保留 all() 的先后（偏好 > 优先级 > 位次），不排序：LLM processor 的 priority 恒为 0，
-   * audio.prefer 留空时 pickProcessor 就取这个先后，偏好切换也得让缓存重建。
-   */
+  /** 同名模型重新登记时会换句柄，每次按当前登记顺序取处理器。 */
   private refreshLLMProcessors(): MediaProcessor[] {
-    const all = this.caps.llm.list();
-    const sig = all.map(e => `${e.id}:${e.use.capabilities.join(',')}`).join('|');
-    if (this.llmCache?.signature === sig) return this.llmCache.processors;
-    const processors = scanLLMProcessors(
+    return scanLLMProcessors(
       { llm: this.caps.llm, logger: this.logger, signal: this.caps.lifecycle.use.signal },
       {
         vision: {
@@ -1162,8 +1140,6 @@ export class MediaServiceImpl implements MediaService {
         },
       },
     );
-    this.llmCache = { processors, signature: sig };
-    return processors;
   }
 
   // ===== 单图、单视频识别与描述缓存 =====
@@ -1227,13 +1203,8 @@ export class MediaServiceImpl implements MediaService {
 
     if (frames.length > 0) {
       // 动图/视频：抽帧后 combined 描述
-      const frameAtts: MessageAttachment[] = frames.map(d => ({
-        kind: 'image' as const,
-        data: d,
-        mimeType: 'image/png',
-      }));
       const r = await model.describer.describe({
-        attachments: frameAtts,
+        attachments: frameAttachments(frames),
         mode: 'combined',
         maxTokens: opts.maxTokens ?? this.cfg.vision.maxTokens,
         basePrompt: this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT,
@@ -1268,26 +1239,32 @@ export class MediaServiceImpl implements MediaService {
       result = r.descriptions[0] ?? '';
     }
 
+    signal.throwIfAborted();
     if (useCache && result) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant);
     return result;
   }
 
   /**
    * 按 URL（或本地路径）描述单个视频。复用 processVideo 私有路径，帧交给这个会话的后台识图模型（用不了时只转写音轨），
-   * 结果进描述缓存（按后台识图模型分键，键带视频后缀，/clear 里归 video 类型；画面没交给模型识别的不进）。
+   * 只有选中后台识图模型且 hint 为空时才读写描述缓存。缓存按模型分键，键带视频后缀，/clear 里归 video 类型。
    */
   async describeVideo(videoUrl: string, opts: DescribeVideoOptions = {}): Promise<string> {
     if (!videoUrl) return '';
     const model = this.visionModel('background', this.caps.visionSettings(opts.sessionId));
     const vision = 'reason' in model ? undefined : model;
-    const cached = vision && lookupCachedDescription(vision.id, videoUrl, undefined, VIDEO_VARIANT);
+    const cacheModel = !opts.hint && vision;
+    const cached = cacheModel && lookupCachedDescription(vision.id, videoUrl, undefined, VIDEO_VARIANT);
     if (cached) return cached;
     const att: MessageAttachment = { kind: 'video', data: opts.localPath ?? videoUrl };
     const signal = this.callSignal(opts.signal);
     try {
       const result = await this.processVideo(att, signal, vision?.describer, opts.hint, 'video', opts.sessionId);
-      if (!('text' in result)) return result.failure;
-      if (vision) rememberDescription(vision.id, videoUrl, result.text, undefined, VIDEO_VARIANT);
+      signal.throwIfAborted();
+      if ('failure' in result) {
+        this.logger.warn(result.failure);
+        return '';
+      }
+      if (cacheModel) rememberDescription(cacheModel.id, videoUrl, result.text, undefined, VIDEO_VARIANT);
       return result.text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警
@@ -1307,7 +1284,7 @@ async function safeBuildContext(
 ): Promise<string | undefined> {
   try {
     const text = await buildIncomingImageContext(caps, msg, beforeLimit);
-    return text && text.trim().length > 0 ? text : undefined;
+    return text || undefined;
   } catch (err) {
     caps.logger.debug(`识别上下文构造失败，跳过: ${err instanceof Error ? err.message : err}`);
     return undefined;

@@ -1,3 +1,4 @@
+import { participantsForModel, segmentSource } from '@aalis/api-platform';
 /**
  * 合并转发（forward）展开、图片识别，与信封、给界面的事实的构造。
  *
@@ -29,17 +30,16 @@ import {
   getForwardNodes,
   joinRendered,
   parseCqMessageToSegments,
-  segmentSource,
 } from './types.js';
 
 /** 单个转发节点的扁平表示 */
-export interface ForwardLine {
+interface ForwardLine {
   /** 缩进层级（顶层=0，嵌套+1） */
   depth: number;
   index: number;
   nickname: string;
   userId?: string;
-  /** 已替换媒体为 [图片: 描述 | ref:…] / [图片 | ref:…]（落了盘的）或 [图片: 描述] / [图片] 的纯文本 */
+  /** 模板正文，有来源的媒体由 renderForward 按会话替换其中的 token。 */
   text: string;
 }
 
@@ -54,6 +54,9 @@ export interface ExpandedForward {
   unlisted?: number;
   /** 完整渲染文本（用于缓存 / 工具回看 / 摘要输入） */
   fullText: string;
+  /** 每个顶层节点（含其嵌套内容）的结束偏移，供原文查询按条截取。 */
+  ends?: number[];
+  template?: { lines: ForwardLine[]; tasks: ForwardMediaTask[] };
   /** 嵌套转发是否被截断（命中深度上限） */
   truncatedDepth: boolean;
   /** 是否有节点被截断（命中 maxNodesPerLevel） */
@@ -77,7 +80,7 @@ export interface ForwardMediaTask {
   src: string;
 }
 
-export interface ForwardExpandOptions {
+interface ForwardExpandOptions {
   /** 抓取一个 forward id 的原始数据（成功则返回 OneBot 返回的 data） */
   fetchForward: (id: string) => Promise<unknown | null>;
   /**
@@ -112,7 +115,7 @@ function stripNul(s: string): string {
   return s.includes('\u0000') ? s.split('\u0000').join('') : s;
 }
 
-/** 媒体任务收集器：登记任务返回 token；该类未启用或无源时直接返回占位符。 */
+/** 有来源的媒体即使没有解析器也登记任务并返回 token，无来源时直接返回占位符。 */
 type MediaCollector = (kind: ForwardMediaTask['kind'], src: string) => string;
 
 /**
@@ -211,17 +214,17 @@ export async function expandForward(
   topNodes: unknown[] | null,
   opts: ForwardExpandOptions,
 ): Promise<ExpandedForward> {
-  const visited = new Set<string>([topId]);
+  const visited = new Set<string>();
+  const nested = new Set<string>();
   const lines: ForwardLine[] = [];
   const participants = new Map<string, string>(); // userId -> nickname
   let truncatedDepth = false;
   let truncatedNodes = false;
   let topCount = 0;
 
-  // 媒体两阶段：walk 只登记任务放 token，遍历完成后统一交 resolveMedia 再回填。
   const tasks: ForwardMediaTask[] = [];
   const collect: MediaCollector = (kind, src) => {
-    if (!src || !opts.resolveMedia) return MEDIA_LABEL[kind].placeholder;
+    if (!src) return MEDIA_LABEL[kind].placeholder;
     const token = `\u0000M${tasks.length}\u0000`;
     tasks.push({ token, kind, src });
     return token;
@@ -239,6 +242,7 @@ export async function expandForward(
       return;
     }
 
+    visited.add(id);
     let nodes = nodesInput;
     if (!nodes || nodes.length === 0) {
       const data = await opts.fetchForward(id);
@@ -260,11 +264,7 @@ export async function expandForward(
 
     for (let i = 0; i < slice.length; i++) {
       const meta = extractNodeMeta(slice[i]);
-      if (meta.userId) {
-        participants.set(meta.userId, meta.nickname);
-      } else {
-        participants.set(meta.nickname, meta.nickname);
-      }
+      participants.set(meta.userId || meta.nickname, meta.nickname);
 
       const rendered = renderNodeContent(meta.segments, collect);
       lines.push({
@@ -282,7 +282,7 @@ export async function expandForward(
           // 防环
           continue;
         }
-        visited.add(childId);
+        nested.add(childId);
         await walk(childId, child.inlineNodes ?? null, depth + 1);
       }
     }
@@ -290,45 +290,15 @@ export async function expandForward(
 
   await walk(topId, topNodes, 1);
 
-  // 媒体解析回填：遍历已完成、全部任务在手，一次性交给注入方（下载先行、识别受限并发）。
-  // resolveMedia 整体失败按「全部未识别」处理，占位符兜底，不让展开本身失败。
-  if (tasks.length > 0) {
-    let resolved = new Map<string, ResolvedForwardMedia | undefined>();
-    if (opts.resolveMedia) {
-      try {
-        // 返回值形态失约（非 Map）与抛错同罪同罚：占位符兜底，不让展开失败
-        const r = await opts.resolveMedia(tasks);
-        if (r instanceof Map) resolved = r;
-      } catch {
-        resolved = new Map();
-      }
-    }
-    const byToken = new Map(tasks.map(t => [t.token, t] as const));
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
-    const tokenRe = /\u0000M\d+\u0000/g;
-    for (const ln of lines) {
-      if (!ln.text.includes('\u0000')) continue;
-      ln.text = ln.text.replace(tokenRe, tok => {
-        const task = byToken.get(tok);
-        if (!task) return '';
-        // 描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义
-        const { desc, ref } = resolved.get(tok) ?? {};
-        const text = desc?.trim() ? escapeMarkup(desc.trim()) : undefined;
-        if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
-        const label = MEDIA_LABEL[task.kind];
-        return text ? `${label.prefix}${text}${label.suffix}` : label.placeholder;
-      });
+  let resolved: Map<string, ResolvedForwardMedia | undefined> | undefined;
+  if (tasks.length && opts.resolveMedia) {
+    try {
+      resolved = await opts.resolveMedia(tasks);
+    } catch {
+      // 识别失败时各媒体只留占位。
     }
   }
-
-  // 拼接 fullText
-  const indent = (d: number) => '  '.repeat(Math.max(0, d - 1));
-  const fullLines = lines.map(ln => {
-    const prefix = ln.userId ? `${ln.nickname}(${ln.userId})` : ln.nickname;
-    const text = ln.text.trim() || '[空消息]';
-    return `${indent(ln.depth)}${ln.index}. ${prefix}: ${text}`;
-  });
-
+  const template = { lines, tasks };
   const allParticipants = [...participants.entries()];
   const unlisted = allParticipants.length - 8;
 
@@ -337,19 +307,43 @@ export async function expandForward(
     count: topCount,
     participants: allParticipants.slice(0, 8).map(([uid, nick]) => (uid === nick ? nick : `${nick}(${uid})`)),
     ...(unlisted > 0 ? { unlisted } : {}),
-    fullText: fullLines.join('\n'),
+    ...renderForward(template, resolved),
+    ...(tasks.length ? { template } : {}),
     truncatedDepth,
     truncatedNodes,
-    nested: [...visited].slice(1),
+    nested: [...nested],
   };
 }
 
-/** 参与人给模型看的写法：前 8 个用「, 」连起来，有没列出的人时末尾接人数 */
-export function participantsForModel({
-  participants,
-  unlisted,
-}: Pick<ExpandedForward, 'participants' | 'unlisted'>): string {
-  return [...participants, ...(unlisted ? [`...(+${unlisted} 人未列出)`] : [])].join(', ');
+export function renderForward(
+  { lines, tasks }: NonNullable<ExpandedForward['template']>,
+  resolved?: Map<string, ResolvedForwardMedia | undefined>,
+) {
+  const byToken = new Map(tasks.map(t => [t.token, t] as const));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
+  const tokenRe = /\u0000M\d+\u0000/g;
+  const ends: number[] = [];
+  let offset = 0;
+  const fullLines = lines.map(ln => {
+    if (ln.depth === 1 && offset) ends.push(offset - 1);
+    const rendered = ln.text.replace(tokenRe, tok => {
+      const task = byToken.get(tok);
+      if (!task) return '';
+      // 描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义
+      const { desc, ref } = resolved?.get(tok) ?? {};
+      const trimmed = desc?.trim();
+      const text = trimmed && escapeMarkup(trimmed);
+      if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
+      const label = MEDIA_LABEL[task.kind];
+      return text ? `${label.prefix}${text}${label.suffix}` : label.placeholder;
+    });
+    const prefix = ln.userId ? `${ln.nickname}(${ln.userId})` : ln.nickname;
+    const line = `${'  '.repeat(ln.depth - 1)}${ln.index}. ${prefix}: ${rendered.trim() || '[空消息]'}`;
+    offset += line.length + 1;
+    return line;
+  });
+  if (offset) ends.push(offset - 1);
+  return { fullText: fullLines.join('\n'), ends };
 }
 
 /**
