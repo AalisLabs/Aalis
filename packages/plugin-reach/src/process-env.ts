@@ -36,9 +36,14 @@ const RETRY_AFTER_MS = 60_000;
 const SSH_AGENT_SOCK = 'SSH_AUTH_SOCK';
 /**
  * npm 定义的认证键：令牌、用户名与密码、客户端证书与私钥（文件或内联），对 {@link npmrcKey} 读出的键比。~/.npmrc 读写都要批，
- * 沙箱里的 npm 读的是去掉这些键的副本
+ * 沙箱里的 npm 读的是去掉这些键（与网址里的账号密码）的副本
  */
 const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|key)(file)?)$/i;
+/**
+ * 网址里的账号密码（userinfo）：协议的 `//` 之后到主机之前最后一个 `@` 为止的一截，proxy、registry 这类值里可能写着。副本里去掉
+ * 它，网址其余照留
+ */
+const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/gi;
 /**
  * 一行里 npm 读出的键，照它读用户配置的 ini 解析：第一个等号之前的那一截去掉首尾空白；两头是同一种引号的按 JSON 解开（单引号
  * 先去掉），不是的到第一个没转义的分号或井号为止，转义的分号、井号与反斜杠换成它本身；末尾的 [] 是数组的写法，不算在键里
@@ -136,11 +141,11 @@ export function loginEnvs(deps: {
 /**
  * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
  * envPrefix：数据目录这类本实例的配置）、ssh-agent 的 socket 与代理变量一族（沙箱里联网只连得上公网代理，登录环境里的代理连
- * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键的副本，写在本会话临时区）、本机 Node 的头文件、浏览器的缓存
- * 目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS。homeInTmp 时 HOME
- * 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的代理变量，大小写两种与 npm
- * 的，加上让 Node 自带的 fetch 与 http 认代理变量的 NODE_USE_ENV_PROXY，同网络服务给子进程写的；不写 NO_PROXY：本机别的端口
- * 沙箱里本来就连不上
+ * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键与网址里账号密码的副本，写在本会话临时区）、本机 Node 的头
+ * 文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS。
+ * homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的代理
+ * 变量，大小写两种与 npm 的，加上让 Node 自带的 fetch 与 http 认代理变量的 NODE_USE_ENV_PROXY，同网络服务给子进程写的；不写
+ * NO_PROXY：本机别的端口沙箱里本来就连不上
  */
 export async function sandboxEnv(
   given: Readonly<Env>,
@@ -164,7 +169,10 @@ export async function sandboxEnv(
   // 临时区在沙箱里可写，沙箱里的命令随时能把 npmrc、临时区本身换成符号链接，骗守护进程去改写别处：副本先以随机名独占创建，
   // 再改名盖过去，两步都不跟随路径上的链接（noFollow）：npmrc 是链接时换掉的是链接本身。npm 按回车或换行分行
   const staging = join(sessionTmp, `.npmrc-${crypto.randomUUID()}`);
-  const kept = owned.split(/[\r\n]+/).filter(line => !NPMRC_SECRET.test(npmrcKey(line)));
+  const kept = owned
+    .split(/[\r\n]+/)
+    .filter(line => !NPMRC_SECRET.test(npmrcKey(line)))
+    .map(line => line.replace(URL_USERINFO, '$1'));
   await writeFile(noFollow(staging), kept.join('\n'), { mode: 0o600, flag: 'wx' });
   await rename(noFollow(staging), noFollow(npmrc));
   const nodeDir = await nodeDirOf(env.PATH);

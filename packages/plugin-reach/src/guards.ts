@@ -154,6 +154,9 @@ const CATEGORIES: readonly Category[] = [
         '.git-credentials',
         '.docker/config.json',
         '.kube/config',
+        // cargo 的发布令牌：~/.cargo 在 PATH 里时是沙箱放读的工具链目录，这两份另拒
+        '.cargo/credentials.toml',
+        '.cargo/credentials',
       ),
   },
   {

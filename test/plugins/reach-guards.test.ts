@@ -1,10 +1,13 @@
+import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { judgeReach, type ProtectedLists, type Reach, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { type GuardList, guardField, guardRules } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
@@ -103,6 +106,16 @@ describe('内置类别', () => {
       expect(codeOf(judgeReach(reachOf({ tier: 'full', lists }), read(path)))).toBe('allow');
     }
     expect(codeOf(judgeReach(reachOf({ lists }), read('/Users/u/Library/Caches/x')))).toBe('allow');
+  });
+
+  it('凭据：cargo 的发布令牌（~/.cargo 下的 credentials.toml 与旧名 credentials）算，~/.cargo 下别的不算', () => {
+    expectHits('guardReadWrite', [
+      ['/u/.cargo/credentials.toml', true],
+      ['/u/.cargo/credentials', true],
+      ['/u/.cargo/config.toml', false],
+      ['/u/.cargo/bin/cargo', false],
+      ['/u/.cargo/registry/index/x', false],
+    ]);
   });
 
   it('git 的钩子、配置与能把目录变成 git 仓库的文件', () => {
@@ -398,7 +411,12 @@ describe('触及插件的配置', () => {
     apps.push(started.app);
     const project = dir(join(dirs.user, 'proj'));
     const session = await projectSession(started.host.sessionManager.use, project);
-    return { credential: await started.host.reach.use.forCall(ownerTurn(session)), project };
+    return {
+      credential: await started.host.reach.use.forCall(ownerTurn(session)),
+      project,
+      session,
+      app: started.app,
+    };
   }
 
   /** 这个路径读或写时判定的结果：放行，或要问时回给模型的话 */
@@ -441,6 +459,30 @@ describe('触及插件的配置', () => {
     expect(await verdict(again.credential, join(again.project, 'AGENTS.md'))).toContain(WRITE);
     expect(await verdict(again.credential, join(dirs.user, '.aws', 'credentials'), 'read')).toContain(READ_WRITE);
   });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'cargo 的发布令牌：读要问；隔离档的沙箱里 ~/.cargo 作为工具链目录读得到，令牌两份文件读不到',
+    async () => {
+      const cargo = dir(join(dirs.user, '.cargo'));
+      for (const name of ['credentials.toml', 'credentials', 'config.toml']) writeFileSync(join(cargo, name), name);
+      const { credential, session, app } = await projectCredential();
+      expect(await verdict(credential, join(cargo, 'credentials.toml'), 'read')).toContain(READ_WRITE);
+      expect(await verdict(credential, join(cargo, 'credentials'), 'read')).toContain(READ_WRITE);
+      expect(await verdict(credential, join(cargo, 'config.toml'), 'read')).toBe('allow');
+      await app
+        .bind({ sessionSettings })
+        .sessionSettings.use.update(
+          { sessionId: session },
+          { plugin: reachPlugin.name, key: 'tier', value: 'isolated' },
+        );
+      const profile = seatbeltProfile(credential.sandboxPolicy(), [cargo]);
+      const read = (name: string) =>
+        spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/cat', join(cargo, name)], { encoding: 'utf-8' });
+      expect(read('config.toml')).toMatchObject({ status: 0, stdout: 'config.toml' });
+      expect(read('credentials.toml').status).not.toBe(0);
+      expect(read('credentials').status).not.toBe(0);
+    },
+  );
 
   it('只有写要批的清空了，会话的目录所在仓库的 git 目录照样按仓库保护', async () => {
     const git = dir(join(dirs.user, 'proj', '.git'));

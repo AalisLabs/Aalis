@@ -142,7 +142,7 @@ definePlugin({
 | 名字 | 类别 | 包含 | 系统 |
 |---|---|---|---|
 | `@aalis-data` | Aalis 的数据与密钥 | 数据目录里除默认工作区（`workspace/`）、`self/`、日志与主配置以外的全部：`secrets.yaml`、插件状态、缓存、`run`、临时区（包括别的会话的；本会话临时区由触及按会话放回）、聊天窗口的文件夹（`places/`，按会话补上：放窗口文件夹的目录按激活时取的真实路径整个算，本会话的主目录除外，即窗口的会话自己的窗口文件夹）、会话附件；`secrets.yaml` 与布局里的这几处各以自己为根另列一条，链接到别处时按真实路径补上。另有同一部署下其他实例的数据目录（部署目录下的 `data/` 与 `data-*/` 中本实例以外的；用 `--data` 放在别处的实例与别的部署目录里的实例覆盖不到）。去掉它，她在沙箱里能读密钥、改自己的权限状态；目录校验照旧按数据目录的布局拒（见下文「目录校验」） | 全部 |
-| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config` | 全部 |
+| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`、cargo 的发布令牌（`~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`：`~/.cargo` 在 PATH 里时是沙箱放读的工具链目录，这两份照样拒） | 全部 |
 | `@keychain` | 钥匙串 | `~/Library/Keychains` | macOS |
 | `@env` | .env 文件 | 任何目录下的 `.env*`（名为 `.env*` 的目录整棵都算），豁免 `.env.example`、`.env.sample`、`.env.template`；默认工作区等放行的地方里的照样拦 | 全部 |
 | `@browsers` | 浏览器资料 | 常见浏览器的配置与数据目录（macOS 上 Edge 的 Beta、Dev、Canary 各有独立目录，Linux 含 Snap 与 Flatpak 装的） | macOS、Linux |
@@ -250,7 +250,7 @@ definePlugin({
   - 去掉三样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放；代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`）指向登录环境里的代理，沙箱里连不上。
   - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），与网络服务 `childEnv` 写代理的那几个相同；不写 `NO_PROXY`：本机本来就连不上。
   - 注入 `TMPDIR`：本会话临时区。
-  - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，键照 npm 读配置的规则认（带引号的、带转义的、带行内注释的同样去掉），镜像源与作用域注册表照留（`~/.npmrc` 读写都要批，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，两步都不跟随路径上的符号链接：沙箱里的命令把 `npmrc` 换成链接，改名换掉的是链接本身；把临时区或它的上级换成链接，这一步报错、不往别处写。npm 的环境变量不分大小写，同名的旧值先去掉。
+  - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，键照 npm 读配置的规则认（带引号的、带转义的、带行内注释的同样去掉）；留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有）也去掉，网址其余照留；镜像源与作用域注册表照留（`~/.npmrc` 读写都要批，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，两步都不跟随路径上的符号链接：沙箱里的命令把 `npmrc` 换成链接，改名换掉的是链接本身；把临时区或它的上级换成链接，这一步报错、不往别处写。npm 的环境变量不分大小写，同名的旧值先去掉。
   - 注入 `npm_config_nodedir`：这份环境的 PATH 上第一个 `node` 所在的安装，带头文件（`include/node/node.h`）时才给。
   - 注入 `PUPPETEER_CACHE_DIR`（本会话临时区下的 `puppeteer`）与 `npm_config_side_effects_cache=false`（沙箱里构建出的产物不进 pnpm 的共享缓存）。
   - 经 `GIT_CONFIG_COUNT` 与 `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 注入，接在登录环境原有的那组后面编号（原有的与 `GIT_CONFIG_PARAMETERS` 照留）：`github.com`、`gitlab.com` 的 SSH 地址拉取时改走 HTTPS（`insteadOf`，沙箱里没有 SSH 凭据），推送仍是 SSH（`pushInsteadOf`），要宿主执行。

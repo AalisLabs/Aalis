@@ -619,4 +619,42 @@ describe('沙箱环境的 npm 配置副本', () => {
       '@zz:keyword=zz',
     ]);
   });
+
+  it('网址里内嵌的账号密码（proxy、registry 等的值）去掉，网址其余照留；不是网址的 @ 不动', async () => {
+    writeFileSync(
+      join(dirs.user, '.npmrc'),
+      [
+        'proxy=http://zz-user:zz-pass@proxy.zz.invalid:8080/',
+        'https-proxy = https://zz-user:p@ss@proxy.zz.invalid/path?q=1',
+        'registry=https://zz-token@npm.zz.invalid/',
+        '@zz:registry=https://zz-user:zz-pass@npm.zz.invalid/scope/',
+        '@zz2:registry=HTTPS://zz-user:zz-pass@npm2.zz.invalid/',
+        'zz-urls=https://zz-a:zz-p@a.zz.invalid/ https://zz-b@b.zz.invalid/',
+        'noproxy=localhost',
+        'init-author-email=zz@zz.invalid',
+        'init-author-url=https://zz.invalid/a@b',
+        'description=see https://zz.invalid or mail zz@zz.invalid',
+      ].join('\n'),
+    );
+    const env = await sandboxEnv(
+      { PATH: '/usr/bin:/bin' },
+      dir(join(dirs.base, 'tmp-u')),
+      dirs.user,
+      'AALIS_',
+      false,
+      undefined,
+    );
+    expect(readFileSync(env.npm_config_userconfig, 'utf8').split('\n')).toEqual([
+      'proxy=http://proxy.zz.invalid:8080/',
+      'https-proxy = https://proxy.zz.invalid/path?q=1',
+      'registry=https://npm.zz.invalid/',
+      '@zz:registry=https://npm.zz.invalid/scope/',
+      '@zz2:registry=HTTPS://npm2.zz.invalid/',
+      'zz-urls=https://a.zz.invalid/ https://b.zz.invalid/',
+      'noproxy=localhost',
+      'init-author-email=zz@zz.invalid',
+      'init-author-url=https://zz.invalid/a@b',
+      'description=see https://zz.invalid or mail zz@zz.invalid',
+    ]);
+  });
 });
