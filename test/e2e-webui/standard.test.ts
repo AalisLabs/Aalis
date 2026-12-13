@@ -230,7 +230,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     stack.resume();
     await page.waitForSelector(text(GREETING));
     await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
-    await page.waitForSelector('::-p-aria(正在输出)', { hidden: true });
+    await page.waitForSelector('.message[aria-busy="true"]', { hidden: true });
 
     // 工具卡：先用工具搜索找到写文件的工具（只为找工具的调用不占行）；工作区档里写会话的目录不用批准，文件落在默认工作区里
     await send(page, '写周报');

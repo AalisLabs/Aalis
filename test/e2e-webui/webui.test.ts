@@ -711,10 +711,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const timeline = await page.waitForSelector(aria('对话', 'region'));
     // 正在输出时正文已经显示出前半段
     await page.waitForSelector(`${aria('对话', 'region')} ${text('收到，这')}`);
-    expect(await page.$$('::-p-aria(正在输出)')).toHaveLength(1);
+    expect(await page.$$('.message[aria-busy="true"]')).toHaveLength(1);
     expect(await timeline?.evaluate(element => element.textContent ?? '')).not.toContain('流式显示');
     streaming.resolve();
-    await page.waitForSelector('::-p-aria(正在输出)', { hidden: true });
+    await page.waitForSelector('.message[aria-busy="true"]', { hidden: true });
     expect(await timeline?.evaluate(element => element.textContent ?? '')).toContain('用来看流式显示');
 
     const link = await page.waitForSelector(`.message[data-from="agent"] a[href="${EXTERNAL_IMAGE}"]`);
@@ -868,7 +868,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await newSession(page);
     await send(page, '代码');
     const block = await page.waitForSelector('.message[data-from="agent"] .markdown-code');
-    await page.waitForSelector('::-p-aria(正在输出)', { hidden: true });
+    await page.waitForSelector('.message[aria-busy="true"]', { hidden: true });
     /**
      * 标题行的字与高、复制按钮的可见性与上下边、第一行代码的上下边；点按范围按真的命中算：以按钮中心为心、reach 见方的
      * 四边往里 1 像素取点，命中的都要是按钮（被祖先裁掉的点不算），写出没命中的边
@@ -2548,7 +2548,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     // 在第二个会话里说一段停在半截的话，从面板停掉它：会话停下来的状态变化推进了框架，时间线上这一轮写「已停止」
     if (phone) await page.locator(aria('返回', 'button')).click();
     await send(page, '慢慢说');
-    await page.waitForSelector('::-p-aria(正在输出)');
+    await page.waitForSelector('.message[aria-busy="true"]');
     await openPanel(page);
     if (phone) await page.locator(aria('子会话', 'tab')).click();
     frame = await roster(second);

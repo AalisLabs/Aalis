@@ -217,7 +217,8 @@ export function Timeline(props: TimelineProps) {
     const shown = all.flatMap((block, index) => (drawn(block, counts[index]) ? [index] : []));
     return { blocks: shown.map(index => all[index] as Block), silent: shown.map(index => counts[index]) };
   }, [items]);
-  const latest = useMemo(() => items.findLast(item => item.kind === 'turn')?.turnId, [items]);
+  const lastTurn = useMemo(() => items.findLast(item => item.kind === 'turn'), [items]);
+  const latest = lastTurn?.turnId;
   const [rewinding, setRewinding] = useState<RewindTarget>();
   const checkpoints = useMemo(() => new Map(props.rewind?.turns.map(turn => [turn.turnId, turn])), [props.rewind]);
   const undo = useRewindUndo(props.sessionId);
@@ -257,6 +258,7 @@ export function Timeline(props: TimelineProps) {
           </Fragment>
         );
       })}
+      {props.running && <Processing since={lastTurn?.outcome === undefined ? lastTurn?.at : undefined} />}
       <RewindDialog
         sessionId={props.sessionId}
         target={rewinding}
@@ -264,6 +266,22 @@ export function Timeline(props: TimelineProps) {
         onClose={() => setRewinding(undefined)}
       />
     </section>
+  );
+}
+
+/**
+ * 回合在跑时时间线最后一行：「正在处理」与这一轮开始以来的用时（与思考同一个写法），不论她在想、在调工具还是在输出。还没收到这一轮的
+ * 回合条目时不知道从哪一刻算，只写「正在处理」
+ */
+function Processing({ since }: { since: number | undefined }) {
+  const now = useNow(since !== undefined);
+  return (
+    <div className="notice timeline-processing">
+      <LoaderCircle aria-hidden className="spin" />
+      <p>
+        {since === undefined ? tr('processing') : tr('processingFor', { duration: duration(Math.max(0, now - since)) })}
+      </p>
+    </div>
   );
 }
 
@@ -590,6 +608,7 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
       className="message"
       data-from="agent"
       data-undelivered={item.undelivered ? '' : undefined}
+      aria-busy={streaming || undefined}
       title={clockTime(item.at)}
     >
       {room && (
@@ -606,7 +625,6 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
       )}
       {item.raw !== undefined && <RawJson raw={item.raw} />}
       <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
-      {streaming && !item.pending && <LoaderCircle className="spin message-streaming" aria-label={tr('writing')} />}
       {meta.length > 0 && (
         <p className="message-meta">
           {meta.map(text => (

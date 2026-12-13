@@ -132,10 +132,6 @@
   color: var(--color-text-2);
 }
 
-.message-streaming {
-  color: var(--color-text-2);
-}
-
 .reasoning,
 .forwarded,
 .message-raw {

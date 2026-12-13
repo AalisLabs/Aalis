@@ -157,17 +157,17 @@ describe('时间线', () => {
     ).toEqual(['true', 'true']);
   });
 
-  it('流式：started 之后的增量接在正文后面，completed 的全文是正本', async () => {
+  it('流式：started 之后的增量接在正文后面，在输出的回复标 aria-busy，completed 的全文是正本', async () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
     const log = within(await timeline());
     act(() => push('started', agentMessage('a1', '你')));
     act(() => pushDelta('a1', '好'));
     expect(log.getByText('你好')).toBeTruthy();
-    expect(log.getByLabelText('正在输出')).toBeTruthy();
+    expect(log.getByText('你好').closest('.message')?.getAttribute('aria-busy')).toBe('true');
     act(() => push('completed', agentMessage('a1', '你好，在的')));
     expect(log.getByText('你好，在的')).toBeTruthy();
     expect(log.queryByText('你好')).toBeNull();
-    expect(log.queryByLabelText('正在输出')).toBeNull();
+    expect(log.getByText('你好，在的').closest('.message')?.hasAttribute('aria-busy')).toBe(false);
     act(() =>
       push('started', toolCall('c1', 'exec', { status: 'running', display: { kind: 'command', command: 'ls' } })),
     );
@@ -207,7 +207,7 @@ describe('时间线', () => {
     expect(labels()).toEqual(['思考 · 约 2 token', '思考了 1 分 15 秒 · 1.2k token', '正在思考 0.0 秒 · 约 1 token']);
   });
 
-  it('快照里还在流式的思考与回复（streaming 里有的）：思考写「正在思考」并计时、回复带「正在输出」；收尾之后照常', async () => {
+  it('快照里还在流式的思考（streaming 里有的）写「正在思考」并计时；收尾之后照常', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(AT + 2_000);
     app = await renderApp('/s/s1', {
@@ -217,11 +217,53 @@ describe('时间线', () => {
     const log = within(await timeline());
     const label = () => log.getByRole('button', { name: /思考/ }).textContent;
     expect(label()).toMatch(/^正在思考 2\.\d 秒 · 约 2 token$/);
-    expect(log.getByLabelText('正在输出')).toBeTruthy();
     act(() => push('completed', reasoning('r1', '想一想', { durationMs: 1_500 })));
     act(() => push('completed', agentMessage('a1', '我来')));
     expect(label()).toBe('思考了 1.5 秒 · 约 2 token');
-    expect(log.queryByLabelText('正在输出')).toBeNull();
+  });
+
+  it('回合在跑时时间线最后一行写「正在处理」与这一轮开始以来的用时（与思考同一个写法，每 0.1 秒一跳）；开始的时刻比此刻晚时写 0 秒；还没收到这一轮的回合条目时只写「正在处理」；回复在输出时不另带转圈；回合停下就没有这一行', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(AT + 2_000);
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([userMessage('u1', '在吗'), turn('t1', { outcome: 'replied' }), agentMessage('a1', '在')]),
+    });
+    const region = await timeline();
+    const log = within(region);
+    const line = () => log.queryByText(/^正在处理/);
+    const running = (value: boolean) =>
+      act(() =>
+        server().notify('sessions/changed', {
+          upserts: [summary('s1', { running: value })],
+          removes: [],
+          groups: [],
+          workspaces: [HOME_WORKSPACE],
+        }),
+      );
+    expect(line()).toBeNull();
+    running(true);
+    expect(line()?.textContent).toBe('正在处理');
+    vi.setSystemTime(AT + 2_000);
+    act(() => push('started', turn('t2')));
+    expect(line()?.textContent).toBe('正在处理 2.0 秒');
+    vi.setSystemTime(AT + 2_000);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(line()?.textContent).toBe('正在处理 2.1 秒');
+    act(() => push('started', agentMessage('a2', '你')));
+    act(() => pushDelta('a2', '好'));
+    expect(log.getByText('你好').closest('.message')?.querySelector('.spin')).toBeNull();
+    const shown = line() as HTMLElement;
+    expect(log.getByText('你好').compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 回滚的对话框挂在时间线末尾、不占版面：除它之外最后一个是这一行
+    expect([...region.children].filter(child => child.tagName !== 'DIALOG').at(-1)).toBe(
+      region.querySelector('.timeline-processing'),
+    );
+    // 服务端的时钟比这里快：这一轮开始的时刻在此刻之后，用时写 0 秒，不写负数
+    act(() => push('started', turn('t3', { at: AT + 60_000 })));
+    expect(line()?.textContent).toBe('正在处理 0.0 秒');
+    running(false);
+    expect(line()).toBeNull();
   });
 
   it('命令太长的工具卡行：保留首尾，中间写明省略了多少字', async () => {
@@ -241,7 +283,6 @@ describe('时间线', () => {
     act(() => push('started', agentMessage('a1', '{"message":', { pending: true })));
     act(() => pushDelta('a1', '"你好"}'));
     expect(log.getAllByText('正在生成')).toHaveLength(2);
-    expect(log.queryByLabelText('正在输出')).toBeNull();
     act(() => push('completed', agentMessage('a1', '{"message":"你好"}', { pending: true })));
     expect(log.getAllByText('正在生成')).toHaveLength(2);
     expect(log.queryByText(/message/)).toBeNull();
