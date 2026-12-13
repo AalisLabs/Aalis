@@ -157,7 +157,7 @@ export class Account {
   private queue: Promise<unknown> = Promise.resolve();
   /** 续期被拒、登录失效了；退出时清掉，登录着时不看它 */
   private expired = false;
-  /** 上一次点「登录」没成的原因，账号页显示；再点「登录」时清掉 */
+  /** 上一次点「登录」没成的原因，账号页显示；再点「登录」与登录成功时清掉 */
   lastError: string | TextRef | undefined;
 
   constructor(private readonly deps: AccountDeps) {}
@@ -247,10 +247,12 @@ export class Account {
     } catch (err) {
       if (!(err instanceof TokenRejected) || !TERMINAL_REFRESH.has(err.code ?? '')) throw err;
       this.deps.logger.warn(`OpenAI 账号的长期令牌用不了了（${err.code}），要重新登录`);
+      // 先清掉内存里的再写盘：写不进时报存不了凭据，登录照样算失效，之后的请求不再拿用不了的长期令牌续期
       const { session: _dropped, ...registration } = creds;
-      await this.save(registration);
+      this.creds = registration;
       this.expired = true;
       void this.deps.changed();
+      await this.save(registration);
       throw new TextError(t('loginExpired'));
     }
     // 先换上内存里的再写盘：写不进时报存不了凭据，换来的照样用，再续期用的也是它
@@ -395,6 +397,7 @@ export class Account {
     let message = t('callbackDone');
     try {
       await this.exclusive(() => this.complete(pending, url.searchParams));
+      this.lastError = undefined;
     } catch (err) {
       this.deps.logger.warn('OpenAI 账号登录没成:', err);
       this.lastError = err instanceof TextError ? err.text : String(err);
@@ -441,11 +444,11 @@ export class Account {
   }
 
   /**
-   * 退出登录：吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成都清掉本地的令牌、留下登记信息。交回远端
-   * 确认吊销了没有
+   * 退出登录：吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成都清掉本地的令牌、留下登记信息，先清内存
+   * 再写盘，写不进时报存不了凭据、本地照样已退出。交回远端确认吊销了没有
    */
   async signOut(): Promise<boolean> {
-    const revoked = await this.exclusive(async () => {
+    const signedOut = this.exclusive(async () => {
       this.cancel();
       this.expired = false;
       const creds = this.creds;
@@ -459,12 +462,16 @@ export class Account {
         this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
       }
       const { session: _dropped, ...registration } = creds;
+      this.creds = registration;
       await this.save(registration);
       return revoked;
     });
-    // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队
-    await this.deps.changed();
-    return revoked;
+    // 排队之外更新：更新要取模型列表，可能要续期，续期也排这一队。写不进凭据时本地已经退出，同样要撤下模型
+    try {
+      return await signedOut;
+    } finally {
+      await this.deps.changed();
+    }
   }
 
   private async revoke(clientId: string, refreshToken: string): Promise<void> {

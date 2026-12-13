@@ -1292,6 +1292,25 @@ describe('令牌', () => {
     expect(stored().session).toMatchObject({ accessToken: 'at-3', refreshToken: 'rt-3' });
   });
 
+  it('续期被拒、凭据文件写不进：这次报存不了凭据，登录照样算失效，之后的请求报登录失效、不再拿用不了的长期令牌续期，模型撤下', async () => {
+    let full = false;
+    const { handles, sent, state, stored, pages } = await start({ credentials: signedIn(), failWrite: () => full });
+    const handle = first(handles());
+    expireSoon();
+    full = true;
+    state.token = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+
+    const firstTry = await outcome(collect(handle, ASK));
+    const secondTry = await outcome(collect(handle, ASK));
+
+    expect(String(firstTry.error)).toContain('存不了');
+    expect(String(secondTry.error)).toContain('登录失效');
+    expect(sent.filter(s => s.form?.grant_type === 'refresh_token')).toHaveLength(1);
+    expect((await statusOf(pages)).状态).toBe('登录失效了，要重新登录');
+    await vi.waitFor(() => expect(handles()).toEqual([]));
+    expect(stored().session).toMatchObject({ refreshToken: 'rt-1' });
+  });
+
   it('续期请求在途时插件重载：等应答到了、存好再关，重载后续期用换来的长期令牌', async () => {
     const { app, handles, sent, state, stored } = await start({ credentials: signedIn() });
     expireSoon();
@@ -1548,6 +1567,47 @@ describe('账号页', () => {
     expect(await isListening(Number(redirect.port))).toBe(true);
     expect((await statusOf(pages)).状态).toBe('已登录');
     expect(handles().map(h => h.id)).toEqual(['gpt-a', 'gpt-text']);
+  });
+
+  it('前一次登录的回调排在后点的登录之后、换令牌没成：后一次登录成功后页上不再显示上次登录没成的原因', async () => {
+    const { handles, sent, state, pages } = await start({ credentials: signedIn() });
+    const servers = watchServers();
+    const before = await signIn(pages);
+    expireSoon();
+    let release = () => {};
+    const held = new Promise<void>(r => (release = r));
+    let nonce = '';
+    state.token = async request => {
+      if (request.form?.grant_type === 'refresh_token') {
+        await held;
+        return Response.json(tokenBody());
+      }
+      if (request.form?.code === 'code-1') return Response.json({ error: 'invalid_grant' }, { status: 400 });
+      return Response.json(tokenBody({ id_token: idToken({ aud: 'oaiapp_saved', sub: 'user-1', nonce }) }));
+    };
+    // 续期挂着；排在它后面的依次是再点一次登录、前一次登录的回调换令牌
+    const request = outcome(collect(first(handles()), ASK));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+    const clicked = pages.act(PAGE, 'openaiSignIn');
+    let arrived = false;
+    servers[0].once('request', () => {
+      arrived = true;
+    });
+    const answered = callback(before, { code: 'code-1', state: before.searchParams.get('state') ?? '' });
+    await vi.waitFor(() => expect(arrived).toBe(true));
+    release();
+    await Promise.all([request, clicked]);
+    expect((await answered).status).toBe(400);
+    expect((await statusOf(pages)).上次登录).toBeDefined();
+
+    const link = /\((https:[^)]+)\)/.exec(String(await pages.data<string>(PAGE, 'openaiSignInLink')))?.[1] ?? '';
+    const after = new URL(link);
+    nonce = after.searchParams.get('nonce') ?? '';
+    const res = await callback(after, { code: 'code-2', state: after.searchParams.get('state') ?? '' });
+
+    expect(res.status).toBe(200);
+    expect(await statusOf(pages)).toMatchObject({ 状态: '已登录' });
+    expect((await statusOf(pages)).上次登录).toBeUndefined();
   });
 
   it('回调口收到解析不了的请求目标（如 //%zz）：回 404，照样等着登录', async () => {
@@ -1816,6 +1876,23 @@ describe('账号页', () => {
 
     expect(stored().session).toBeUndefined();
     expect(String(plain(replyOf(reply)))).toContain('ChatGPT');
+  });
+
+  it('退出登录时凭据文件写不进：回执报存不了凭据，本地照样已退出：模型撤下，之后调模型报还没登录、请求不发出', async () => {
+    let full = false;
+    const { pages, sent, handles } = await start({ credentials: signedIn(), failWrite: () => full });
+    const handle = first(handles());
+    full = true;
+
+    const reply = await pages.act(PAGE, 'openaiSignOut');
+
+    expect(reply.status).toBe(500);
+    expect(String(plain(replyOf(reply)))).toContain('存不了');
+    expect(sent.some(s => s.url === 'https://auth.openai.com/oauth/revoke')).toBe(true);
+    expect(handles()).toEqual([]);
+    expect(String((await outcome(collect(handle, ASK))).error)).toContain('还没登录');
+    expect(responsesOf(sent)).toEqual([]);
+    expect((await statusOf(pages)).状态).toBe('还没登录');
   });
 
   it('吊销地址不在登录服务上：不把长期令牌发过去，本地照样退出，回执写明远端没确认', async () => {
