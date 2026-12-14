@@ -185,7 +185,12 @@ it('历史里一条缺段数据的消息不影响后一个房间', async () => {
   answer('get_friend_msg_history', { messages: [raw(1), raw(2, [{ type: 'text' }])] });
   await tick();
   if (actions.some(a => a.params.user_id === 30000)) {
-    answer('get_friend_msg_history', { messages: [raw(1), { ...raw(3), user_id: 30000 }] });
+    answer('get_friend_msg_history', {
+      messages: [
+        { ...raw(1), user_id: 30000 },
+        { ...raw(3), user_id: 30000 },
+      ],
+    });
     await tick();
   }
   expect(await s.ids(other)).toEqual(['1', '3']);
@@ -960,4 +965,28 @@ it('取下一页期间第一页有一条实时到达，把名额留给下一页�
   answer('get_friend_msg_history', { messages: [raw(1), raw(2)] });
   await tick();
   expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1)));
+});
+
+it('选满名额之后、落盘期间有一条实时到达：让出的名额往前补，不记截断通知', async () => {
+  const s = await boot();
+  held.add('get_friend_msg_history');
+  held.add('get_private_file_url');
+  await s.login([]);
+  const file = [{ type: 'file', data: { file_id: 'f', file: 'f.txt' } }];
+  answer('get_friend_msg_history', {
+    messages: Array.from({ length: 100 }, (_, i) => raw(i + 3, i === 47 ? file : undefined)),
+  });
+  // 消息 50 落盘取地址时 102 实时到达；取下一页与取地址哪个先发都照答
+  await Promise.all([
+    vi
+      .waitFor(() => expect(actions.some(a => a.action === 'get_private_file_url')).toBe(true))
+      .then(() => {
+        push(raw(102));
+        answer('get_private_file_url', { url: 'data:text/plain;base64,YWJj' });
+      }),
+    vi
+      .waitFor(() => expect(actions.filter(a => a.action === 'get_friend_msg_history')).toHaveLength(2))
+      .then(() => answer('get_friend_msg_history', { messages: [raw(1), raw(2)] })),
+  ]);
+  await vi.waitFor(async () => expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1))));
 });

@@ -124,8 +124,8 @@ export async function cacheOneAttachment(
   const buf =
     typeof source === 'string' ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal) : source;
   if (!buf) return null;
-  const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
   if (kind === 'audio') {
+    const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
     // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
     // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
     // get_record 失败或转发内语音（后者的 get_record 前置尚未实现）。

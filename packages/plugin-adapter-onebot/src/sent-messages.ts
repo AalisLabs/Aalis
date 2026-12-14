@@ -42,9 +42,8 @@ export class SentMessageTracker {
   private readonly perKey = 20;
   private readonly retentionMs = 30 * 60 * 1000;
 
-  /** 记录一条刚发出的消息。messageId 为空则忽略。 */
+  /** 记录一条刚发出的消息：调用方只交实现端给了的 messageId */
   record(key: string, messageId: string, content: string, now: number): void {
-    if (!messageId) return;
     let list = this.store.get(key);
     if (!list) {
       list = [];

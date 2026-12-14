@@ -140,6 +140,8 @@ export default defineLocale<Source>()({
   wsNotConnected: 'WebSocket is not connected',
   actionFailed: 'OneBot action {action} failed (retcode={retcode})',
   actionFailedDetail: 'OneBot action {action} failed (retcode={retcode}): {detail}',
+  receiptUnrecognized:
+    'The receipt for OneBot action {action} was not recognized (status={status}, retcode={retcode}); treated as a failure',
   notRoom: 'Session {sessionId} has no OneBot account and chat on record',
   connectionDownBecause: 'OneBot connection unavailable: selfId={selfId} ({reason})',
   noConnection: 'no matching connection',

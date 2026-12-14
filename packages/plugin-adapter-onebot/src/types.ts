@@ -114,7 +114,7 @@ export interface OneBotMessageSegment {
 
 /** OneBot Action 响应 */
 export interface OneBotActionResponse {
-  status: 'ok' | 'failed';
+  status: 'ok' | 'async' | 'failed';
   retcode: number;
   data: unknown;
   message?: string;
@@ -154,7 +154,13 @@ export interface OneBotProtocol {
   /** 解析原始事件类型 */
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other';
 
-  /** 解析消息事件为标准化格式；channelSelfId 是自己的频道成员 id，v11 频道消息里的提及按它认 */
+  /** 事件上报的账号（v11 的 self_id，v12 的 self.user_id），经 {@link reportedAccount} 认：认不出的算没报 */
+  selfOf(raw: OneBotRawEvent): string | undefined;
+
+  /** 消息事件的类型（v11 的 message_type，频道记成 channel；v12 的 detail_type）：缺失或不是非空字符串时没有 */
+  messageType(raw: OneBotRawEvent): string | undefined;
+
+  /** 解析消息事件为标准化格式，认不出消息类型的不解析；channelSelfId 是自己的频道成员 id，v11 频道消息里的提及按它认 */
   parseMessageEvent(
     raw: OneBotRawEvent,
     fallbackSelfId: string,
@@ -170,6 +176,20 @@ export interface OneBotProtocol {
 
   /** 解析请求事件为标准化格式 */
   parseRequestEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedRequestEvent | null;
+}
+
+/**
+ * 实现端报的账号：正的安全整数，或 0 以外的非空字符串，交回字符串；0（没登录）、空与别的类型都算没报。事件上的账号与取账号
+ * 信息的应答都经它认
+ */
+export function reportedAccount(value: unknown): string | undefined {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  return typeof value === 'string' && value !== '' && value !== '0' ? value : undefined;
+}
+
+/** 实现端给的名字（群名片、昵称）：按先后取第一个非空字符串，别的类型不算 */
+export function nameOf(...candidates: unknown[]): string | undefined {
+  return candidates.find((value): value is string => typeof value === 'string' && value !== '');
 }
 
 /**
@@ -352,6 +372,13 @@ export function normalizeOneBotMessage(message: unknown, rawMessage?: unknown): 
 export interface ParsedSegment {
   type: 'text' | 'at' | 'image' | 'audio' | 'reply' | 'video';
   data: Record<string, unknown>;
+  /** 标记解析出的段在正文里的原文（见 {@link parseContentToSegments}），发出后按它记发出的正文（见 {@link sentText}） */
+  source?: string;
+}
+
+/** 一条发出的正文：文字段的字与标记解析出的段的原文按先后连起来；附件物化出的段、withReply 加的引用不算 */
+export function sentText(segments: ParsedSegment[]): string {
+  return segments.map(seg => (seg.type === 'text' ? String(seg.data.text) : (seg.source ?? ''))).join('');
 }
 
 // ===== 合并转发（forward）解析与格式化 =====
@@ -419,16 +446,16 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
       const text = content.slice(lastIndex, match.index);
       segments.push({ type: 'text', data: { text } });
     }
-    if (match[1] !== undefined || match[2] !== undefined) {
+    // face 标签不转为消息段（防止 LLM 误发 QQ 表情，也兼容v12版本）：正则照样吃掉它
+    const source = match[0];
+    if (match[2] !== undefined) {
       // at 标签：优先用 id 属性（新格式，标签内容是名字），回退到标签内容（旧格式/纯ID）
       const id = (match[1] ?? match[2]).trim();
-      segments.push({ type: 'at', data: match[1] !== undefined && match[2] ? { id, name: match[2] } : { id } });
-    } else if (match[3] !== undefined) {
-      // face 标签：忽略，不转为消息段（防止 LLM 误发 QQ 表情，也兼容v12版本）
+      segments.push({ type: 'at', data: match[1] !== undefined && match[2] ? { id, name: match[2] } : { id }, source });
     } else if (match[4] !== undefined) {
-      segments.push({ type: 'reply', data: { id: match[4] } });
+      segments.push({ type: 'reply', data: { id: match[4] }, source });
     } else if (match[5] !== undefined) {
-      segments.push({ type: MARKER_KINDS[match[5]], data: { url: match[6] } });
+      segments.push({ type: MARKER_KINDS[match[5]], data: { url: match[6] }, source });
     }
     lastIndex = match.index + match[0].length;
     match = regex.exec(content);
@@ -442,7 +469,7 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
   return segments;
 }
 
-/** 出站正文切出的一条：原文（记发出记录、算分条延迟用）与解析出的消息段 */
+/** 出站正文切出的一条：原文（算分条延迟用）与解析出的消息段 */
 export interface OutgoingPiece {
   text: string;
   segments: ParsedSegment[];
@@ -466,13 +493,9 @@ export function toV11Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
         result.push({ type: 'at', data: { qq: Number(seg.data.id) || seg.data.id } });
         break;
       case 'image':
-        result.push({ type: 'image', data: { file: seg.data.url } });
-        break;
       case 'audio':
-        result.push({ type: 'record', data: { file: seg.data.url } });
-        break;
       case 'video':
-        result.push({ type: 'video', data: { file: seg.data.url } });
+        result.push({ type: seg.type === 'audio' ? 'record' : seg.type, data: { file: seg.data.url } });
         break;
       case 'reply':
         result.push({ type: 'reply', data: { id: oneBotMessageId(String(seg.data.id)) } });
@@ -498,13 +521,9 @@ export function toV12Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
         }
         break;
       case 'image':
-        result.push({ type: 'image', data: { file_id: String(seg.data.url) } });
-        break;
       case 'audio':
-        result.push({ type: 'voice', data: { file_id: String(seg.data.url) } });
-        break;
       case 'video':
-        result.push({ type: 'video', data: { file_id: String(seg.data.url) } });
+        result.push({ type: seg.type === 'audio' ? 'voice' : seg.type, data: { file_id: String(seg.data.url) } });
         break;
       case 'reply':
         result.push({ type: 'reply', data: { message_id: String(seg.data.id) } });

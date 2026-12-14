@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
@@ -35,13 +35,19 @@ const SAME_DAY = new Date(2026, 0, 15, 14, 32, 0).getTime();
 const PREV_DAY = new Date(2026, 0, 14, 23, 50, 0).getTime();
 
 describe('buildRecallNoticeContent', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('群聊 + 反查到原文：附时间与摘录，按存档记下的标签剥掉与通知重复的发送者前缀，压平换行', () => {
     const out = buildRecallNoticeContent({
       isGroup: true,
       userLabel: '张三(10001)',
       messageId: '456',
       original: { content: '[张三(10001)]: 今晚八点\n一起打游戏？', timestamp: SAME_DAY, senderLabel: '张三(10001)' },
-      now: NOW,
     });
     expect(out).toBe('[notice/group_recall] 张三(10001) 撤回了一条消息（14:32 发送：「今晚八点 一起打游戏？」）');
   });
@@ -53,7 +59,6 @@ describe('buildRecallNoticeContent', () => {
       opLabel: '李四(10002)',
       messageId: '456',
       original: { content: '钓鱼链接 example.invalid', timestamp: SAME_DAY },
-      now: NOW,
     });
     expect(out).toBe(
       '[notice/group_recall] 李四(10002) 撤回了 张三(10001) 的消息（14:32 发送：「钓鱼链接 example.invalid」）',
@@ -65,7 +70,6 @@ describe('buildRecallNoticeContent', () => {
       isGroup: true,
       userLabel: '张三(10001)',
       messageId: '456',
-      now: NOW,
     });
     expect(out).toBe('[notice/group_recall] 张三(10001) 撤回了一条消息（msg=456）');
   });
@@ -76,7 +80,6 @@ describe('buildRecallNoticeContent', () => {
       userLabel: '张三(10001)',
       messageId: '456',
       original: { content: '[张三(10001)]: ', timestamp: SAME_DAY, senderLabel: '张三(10001)' },
-      now: NOW,
     });
     expect(out).toBe('[notice/group_recall] 张三(10001) 撤回了一条消息（msg=456）');
   });
@@ -87,7 +90,6 @@ describe('buildRecallNoticeContent', () => {
       userLabel: '张三(10001)',
       messageId: '456',
       original: { content: '[公告]: 周五停课', timestamp: SAME_DAY },
-      now: NOW,
     });
     expect(out).toBe('[notice/group_recall] 张三(10001) 撤回了一条消息（14:32 发送：「[公告]: 周五停课」）');
   });
@@ -98,7 +100,6 @@ describe('buildRecallNoticeContent', () => {
       userLabel: '张三(10001)',
       messageId: '789',
       original: { content: '这句话当我没说', timestamp: SAME_DAY },
-      now: NOW,
     });
     expect(out).toBe('[notice/friend_recall] 张三(10001) 撤回了一条私聊消息（14:32 发送：「这句话当我没说」）');
   });
@@ -108,7 +109,6 @@ describe('buildRecallNoticeContent', () => {
       isGroup: true,
       userLabel: '张三(10001)',
       original: { content: '昨晚的话', timestamp: PREV_DAY },
-      now: NOW,
     });
     expect(out).toContain('（1/14 23:50 发送：「昨晚的话」）');
   });
@@ -120,7 +120,6 @@ describe('buildRecallNoticeContent', () => {
       isGroup: true,
       userLabel: '张三(10001)',
       original: { content, timestamp: SAME_DAY },
-      now: NOW,
     });
     expect(out).toContain('…」）');
     // 孤代理检查：高代理后必须跟低代理，低代理前必须有高代理

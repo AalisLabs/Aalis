@@ -137,6 +137,7 @@ const SOURCE = {
   wsNotConnected: 'WebSocket 未连接',
   actionFailed: 'OneBot action {action} 失败（retcode={retcode}）',
   actionFailedDetail: 'OneBot action {action} 失败（retcode={retcode}）：{detail}',
+  receiptUnrecognized: 'OneBot action {action} 的回执认不出（status={status}，retcode={retcode}），按失败处理',
   notRoom: '会话 {sessionId} 没有记下 OneBot 的账号与聊天窗口',
   connectionDownBecause: 'OneBot 连接不可用：selfId={selfId} ({reason})',
   noConnection: '未找到对应连接',

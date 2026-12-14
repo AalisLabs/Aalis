@@ -10,7 +10,15 @@ import type {
   ParsedSegment,
   SendMessageParams,
 } from './types.js';
-import { memberInfo, normalizeOneBotMessage, parseRequest, segmentsToText, toV11Segments } from './types.js';
+import {
+  memberInfo,
+  nameOf,
+  normalizeOneBotMessage,
+  parseRequest,
+  reportedAccount,
+  segmentsToText,
+  toV11Segments,
+} from './types.js';
 
 /**
  * OneBot v11 协议处理器
@@ -70,24 +78,32 @@ export class OneBotV11 implements OneBotProtocol {
   parseSelfInfo(data: unknown) {
     const info = data as { user_id?: number | string; nickname?: string };
     return {
-      userId: info?.user_id != null ? String(info.user_id) : undefined,
+      userId: reportedAccount(info?.user_id),
       nickname: info?.nickname ? String(info.nickname) : undefined,
     };
   }
 
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other' {
-    switch (raw.post_type) {
+    const type = raw.post_type;
+    switch (type) {
       case 'message':
-        return 'message';
+      case 'notice':
+      case 'request':
+        return type;
       case 'meta_event':
         return 'meta';
-      case 'notice':
-        return 'notice';
-      case 'request':
-        return 'request';
       default:
         return 'other';
     }
+  }
+
+  selfOf(raw: OneBotRawEvent): string | undefined {
+    return reportedAccount(raw.self_id);
+  }
+
+  messageType(raw: OneBotRawEvent): string | undefined {
+    if (raw.message_type === 'guild' && raw.sub_type === 'channel') return 'channel';
+    return typeof raw.message_type === 'string' && raw.message_type ? raw.message_type : undefined;
   }
 
   parseMessageEvent(
@@ -96,11 +112,11 @@ export class OneBotV11 implements OneBotProtocol {
     nicknameMap?: Pick<Map<string, string>, 'get'>,
     channelSelfId?: string,
   ): NormalizedMessageEvent | null {
-    const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
-    const channel = raw.message_type === 'guild' && raw.sub_type === 'channel';
-    const detailType = channel ? 'channel' : ((raw.message_type ?? 'private') as string);
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
+    const detailType = this.messageType(raw);
+    if (detailType === undefined) return null;
     // 频道里的提及写的是频道成员 id，不是登录的 QQ 号
-    const mentionSelfId = channel ? channelSelfId : selfId;
+    const mentionSelfId = detailType === 'channel' ? channelSelfId : selfId;
     // 段数组 / CQ 字符串 / 仅 raw_message 原文三种载荷在此归一（见 normalizeOneBotMessage）：
     // 之后附件/回复/富文本只有段数组一条路径——CQ 码不流进文本，<at self> 标记与 selfId
     // 判定只有一处，raw_message 回退路径上同样成立。
@@ -114,7 +130,7 @@ export class OneBotV11 implements OneBotProtocol {
     for (const seg of message) {
       const url = segmentSource(seg.data.url);
       const name = seg.data.file ? String(seg.data.file) : undefined;
-      if (seg.type === 'image' && seg.data.url) {
+      if (seg.type === 'image' && (seg.data.url || seg.data.file)) {
         attachments.push({ kind: 'image', url, name, segment: seg });
       } else if (seg.type === 'record' && (seg.data.url || seg.data.file)) {
         // OneBot v11: 'record' = 语音段
@@ -139,7 +155,7 @@ export class OneBotV11 implements OneBotProtocol {
 
     // 提取发送者昵称（优先群名片，回退到昵称）
     const sender = raw.sender as Record<string, unknown> | undefined;
-    const nickname = (sender?.card as string) || (sender?.nickname as string) || undefined;
+    const nickname = nameOf(sender?.card, sender?.nickname);
 
     // 群消息：提取发送者群角色 (owner/admin/member) 与专属头衔
     const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
@@ -165,7 +181,7 @@ export class OneBotV11 implements OneBotProtocol {
 
   parseMetaEvent(raw: OneBotRawEvent): NormalizedMetaEvent {
     const subType = (raw.meta_event_type ?? '') as string;
-    const selfId = raw.self_id != null ? String(raw.self_id) : undefined;
+    const selfId = this.selfOf(raw);
 
     return {
       subType,
@@ -174,18 +190,20 @@ export class OneBotV11 implements OneBotProtocol {
   }
 
   parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent {
-    const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
     const noticeType = (raw.notice_type ?? '') as string;
     const subType = (raw.sub_type ?? '') as string;
+    const userId = raw.user_id != null ? String(raw.user_id) : undefined;
+    const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
 
     // v11 poke: notice_type='notify', sub_type='poke'
     if (noticeType === 'notify' && subType === 'poke') {
       return {
         selfId,
         noticeType: WellKnownNoticeTypes.Poke,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
+        userId,
         targetId: raw.target_id != null ? String(raw.target_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        groupId,
       };
     }
 
@@ -195,8 +213,8 @@ export class OneBotV11 implements OneBotProtocol {
       return {
         selfId,
         noticeType: 'group_upload',
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
         data: file
           ? {
               fileId: file.id,
@@ -213,8 +231,8 @@ export class OneBotV11 implements OneBotProtocol {
         selfId,
         noticeType,
         subType,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
         data: {
           operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
         },
@@ -227,8 +245,8 @@ export class OneBotV11 implements OneBotProtocol {
         selfId,
         noticeType: 'group_admin',
         subType,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
       };
     }
 
@@ -238,8 +256,8 @@ export class OneBotV11 implements OneBotProtocol {
         selfId,
         noticeType: 'group_ban',
         subType: subType || undefined,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
         data: {
           operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
           duration: raw.duration != null ? Number(raw.duration) : undefined,
@@ -252,8 +270,8 @@ export class OneBotV11 implements OneBotProtocol {
       return {
         selfId,
         noticeType,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
         data: {
           operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
           messageId: raw.message_id != null ? String(raw.message_id) : undefined,
@@ -268,8 +286,8 @@ export class OneBotV11 implements OneBotProtocol {
       return {
         selfId,
         noticeType,
-        userId: raw.user_id != null ? String(raw.user_id) : undefined,
-        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        userId,
+        groupId,
         data: {
           messageId: raw.message_id != null ? String(raw.message_id) : undefined,
           emojiIds: likes.map(like => String(like?.emoji_id ?? '')).filter(id => /^\d+$/.test(id)),
@@ -283,13 +301,13 @@ export class OneBotV11 implements OneBotProtocol {
       selfId,
       noticeType: noticeType || 'unknown',
       subType: subType || undefined,
-      userId: raw.user_id != null ? String(raw.user_id) : undefined,
-      groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+      userId,
+      groupId,
     };
   }
 
   parseRequestEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedRequestEvent | null {
-    const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
     const requestType = (raw.request_type ?? '') as string;
     return parseRequest(raw, selfId, requestType);
   }

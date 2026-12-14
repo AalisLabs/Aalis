@@ -1908,8 +1908,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         only_pending: true,
         count: 100,
       });
-      // 两种回包：{ join_requests, invited_requests }，与平铺的一个数组。申请人多写在 requester_uin，有的实现端写在 invitor_uin
-      const list = Array.isArray(data) ? data : (data as Record<string, unknown> | null)?.join_requests;
+      // 两种回包：{ join_requests, invited_requests }，与平铺的一个数组。申请人多写在 requester_uin，有的实现端写在 invitor_uin。
+      // 平铺的数组不分类型，靠条目写明的入群者（target_uin）认出加群申请：没写的分不出，报返回格式认不出
+      const flat = Array.isArray(data);
+      const list = flat ? data : (data as Record<string, unknown> | null)?.join_requests;
       const requests = listOf(list, '加群申请列表')
         .map(r => ({ r, userId: r.requester_uin ?? r.invitor_uin }))
         .filter(
@@ -1919,7 +1921,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
             (r.target_uin === undefined || String(r.target_uin) === String(userId)),
         )
         .map(({ r, userId }) => {
-          if (userId == null) throw new Error('加群申请列表的返回格式认不出');
+          if (userId == null || (flat && r.target_uin === undefined)) throw new Error('加群申请列表的返回格式认不出');
           return {
             request_id: r.request_id,
             user_id: String(userId),

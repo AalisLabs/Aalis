@@ -773,7 +773,7 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
     }
   });
 
-  it('加群申请：{ join_requests } 与平铺的数组都认，只列这个群里没处理的（没写 checked 的算没处理）；申请人取 requester_uin，没有时取 invitor_uin；请求写明群号、只要没处理的与条数', async () => {
+  it('加群申请：{ join_requests } 与平铺的数组都认，只列这个群里没处理的（没写 checked 的算没处理）；申请人取 requester_uin，没有时取 invitor_uin；平铺的数组里要写明入群者；请求写明群号、只要没处理的与条数', async () => {
     const pending = { group_id: 20002, checked: false, message: '求加' };
     const first = { request_id: 1, user_id: '30001', nickname: '甲', message: '求加' };
     const shapes: Array<[unknown, unknown[]]> = [
@@ -793,7 +793,7 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
         [
           { ...pending, request_id: 1, requester_uin: 30001, requester_nick: '甲', target_uin: 30001, flag: 'zz' },
           { ...pending, request_id: 3, requester_uin: 30003, checked: true },
-          { group_id: 20002, request_id: 6, requester_uin: 30006 },
+          { group_id: 20002, request_id: 6, requester_uin: 30006, target_uin: 30006 },
         ],
         [first, { request_id: 6, user_id: '30006', nickname: '', message: '' }],
       ],
@@ -804,7 +804,12 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
       expect(sent).toEqual([['get_group_system_msg', { group_id: 20002, only_pending: true, count: 100 }]]);
       expect([groupId, count, requests]).toEqual(['20002', expected.length, expected]);
     }
-    for (const bad of [{ invited_requests: [] }, [{ ...pending, request_id: 5, requester_nick: '戊' }]]) {
+    // 平铺的数组里没写入群者的条目分不出是加群申请还是邀请
+    for (const bad of [
+      { invited_requests: [] },
+      [{ ...pending, request_id: 5, requester_nick: '戊' }],
+      [{ ...pending, request_id: 7, requester_uin: 30007 }],
+    ]) {
       const { call } = await recording({ get_group_system_msg: bad });
       await expect(Promise.resolve(call('onebot_get_group_join_requests', {}))).rejects.toThrow('返回格式认不出');
     }

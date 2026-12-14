@@ -103,7 +103,7 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
  * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；onAction 在回
  * 别的动作之前调，交回 false 时不回；retired 是删过的会话（随时可加：会话管理认它删过，会话附件认它换了代）；memory 给了时在记下 anchors
  * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
- * 取自己的账号信息）回返回码 100 与 loginFailureText。account 是实现端那边登录着的账号（缺省 SELF），取账号信息按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
+ * 取自己的账号信息）回返回码 100 与 loginFailureText。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
  * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数，backfillIncoming 观察存档的补记入口
  * （装了存档时），history 读一个会话的全部记录，stored 是一个会话的附件目录里存着的文件，clearAttachments 是会话附件的清理
@@ -158,7 +158,11 @@ async function boot(opts: {
       const start = req.params.message_id
         ? list.findIndex(m => m.message_id === req.params.message_id)
         : list.length - 1;
-      const messages = start < 0 ? [] : list.slice(Math.max(0, start - count + 1), start + 1);
+      // 历史里的收件账号是实现端此刻登录着的账号
+      const messages = (start < 0 ? [] : list.slice(Math.max(0, start - count + 1), start + 1)).map(m => ({
+        ...m,
+        self_id: Number(opts.account ?? SELF),
+      }));
       reply({ status: 'ok', retcode: 0, data: { messages } });
     });
   });

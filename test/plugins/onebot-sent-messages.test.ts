@@ -32,12 +32,6 @@ describe('SentMessageTracker', () => {
     expect(recent[0].preview).toBe('世界');
   });
 
-  it('messageId 为空不记录', () => {
-    const t = new SentMessageTracker();
-    t.record(SID, '', '空 id', T0);
-    expect(t.recent(SID, 10, T0)).toEqual([]);
-  });
-
   it('每会话条数上限（20）：只保留最近 20 条', () => {
     const t = new SentMessageTracker();
     for (let i = 0; i < 25; i++) t.record(SID, String(i), `m${i}`, T0 + i);

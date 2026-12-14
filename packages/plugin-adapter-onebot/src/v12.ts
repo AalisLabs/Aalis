@@ -8,7 +8,15 @@ import type {
   OneBotRawEvent,
   SendMessageParams,
 } from './types.js';
-import { escapeMarkup, memberInfo, parseRequest, segmentsToText, toV12Segments } from './types.js';
+import {
+  escapeMarkup,
+  memberInfo,
+  nameOf,
+  parseRequest,
+  reportedAccount,
+  segmentsToText,
+  toV12Segments,
+} from './types.js';
 
 /**
  * OneBot v12 协议处理器
@@ -52,24 +60,30 @@ export class OneBotV12 implements OneBotProtocol {
   parseSelfInfo(data: unknown) {
     const info = data as { user_id?: string | number; user_name?: string; nickname?: string };
     return {
-      userId: info?.user_id != null ? String(info.user_id) : undefined,
+      userId: reportedAccount(info?.user_id),
       nickname: info?.nickname ? String(info.nickname) : info?.user_name ? String(info.user_name) : undefined,
     };
   }
 
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other' {
-    switch (raw.type) {
+    const type = raw.type;
+    switch (type) {
       case 'message':
-        return 'message';
       case 'meta':
-        return 'meta';
       case 'notice':
-        return 'notice';
       case 'request':
-        return 'request';
+        return type;
       default:
         return 'other';
     }
+  }
+
+  selfOf(raw: OneBotRawEvent): string | undefined {
+    return reportedAccount(raw.self?.user_id);
+  }
+
+  messageType(raw: OneBotRawEvent): string | undefined {
+    return typeof raw.detail_type === 'string' && raw.detail_type ? raw.detail_type : undefined;
   }
 
   parseMessageEvent(
@@ -77,8 +91,9 @@ export class OneBotV12 implements OneBotProtocol {
     fallbackSelfId: string,
     nicknameMap?: Pick<Map<string, string>, 'get'>,
   ): NormalizedMessageEvent | null {
-    const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
-    const detailType = (raw.detail_type ?? 'private') as string;
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
+    const detailType = this.messageType(raw);
+    if (detailType === undefined) return null;
     const message = Array.isArray(raw.message) ? raw.message : [];
     // 优先使用消息段生成富文本，回退到 alt_message（它是用户的字，与文字段同样转义）
     const text =
@@ -113,8 +128,7 @@ export class OneBotV12 implements OneBotProtocol {
 
     // 提取发送者昵称
     const sender = raw.sender as Record<string, unknown> | undefined;
-    const nickname =
-      (sender?.card as string) || (sender?.nickname as string) || (sender?.user_name as string) || undefined;
+    const nickname = nameOf(sender?.card, sender?.nickname, sender?.user_name);
 
     // 群消息：兼容部分实现的 sender.role/sender.title（v12 标准未要求，但常见扩展）
     const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
@@ -140,7 +154,7 @@ export class OneBotV12 implements OneBotProtocol {
 
   parseMetaEvent(raw: OneBotRawEvent): NormalizedMetaEvent {
     const subType = (raw.detail_type ?? '') as string;
-    const selfId = raw.self?.user_id ? String(raw.self.user_id) : undefined;
+    const selfId = this.selfOf(raw);
 
     const version = raw.version as Record<string, unknown> | undefined;
 
@@ -158,7 +172,7 @@ export class OneBotV12 implements OneBotProtocol {
   }
 
   parseNoticeEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedNoticeEvent {
-    const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
     const detailType = (raw.detail_type ?? '') as string;
     const subType = (raw.sub_type ?? '') as string;
 
@@ -179,7 +193,7 @@ export class OneBotV12 implements OneBotProtocol {
   }
 
   parseRequestEvent(raw: OneBotRawEvent, fallbackSelfId: string): NormalizedRequestEvent | null {
-    const selfId = raw.self?.user_id ? String(raw.self.user_id) : fallbackSelfId;
+    const selfId = this.selfOf(raw) ?? fallbackSelfId;
     // v12 中 request 事件的字段与 v11 基本相同
     const requestType = (raw.request_type ?? raw.detail_type ?? '') as string;
     return parseRequest(raw, selfId, requestType);

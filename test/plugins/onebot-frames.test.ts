@@ -1,0 +1,555 @@
+import type { EventEmitter } from 'node:events';
+import { events } from '@aalis/api-events';
+import { sessionAttachments } from '@aalis/api-media';
+import { memory } from '@aalis/api-memory';
+import { messageArchive } from '@aalis/api-message-archive';
+import { network } from '@aalis/api-network';
+import { platform } from '@aalis/api-platform';
+import { processService } from '@aalis/api-process';
+import { sessionManager } from '@aalis/api-session-manager';
+import { storage } from '@aalis/api-storage';
+import { tools } from '@aalis/api-tools';
+import { App, provide } from '@aalis/core';
+import onebot from '@aalis/plugin-adapter-onebot';
+import memoryPlugin from '@aalis/plugin-memory-inmemory';
+import archivePlugin from '@aalis/plugin-message-archive';
+import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
+import { provideGateway } from '../fixtures/gateway.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// 实现端的帧在进程内交给适配器，不开套接字：回执按 reply 当场排进微任务，account 是实现端此刻登录的账号
+vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => ({
+  default: class extends (await import('node:events')).EventEmitter {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      wire = this;
+    }
+    close() {
+      this.readyState = 3;
+    }
+    send(payload: string) {
+      const { action, params, echo } = JSON.parse(payload);
+      actions.push({ action, params, account });
+      const result = reply(action, params);
+      if (result !== undefined) queueMicrotask(() => this.emit('message', JSON.stringify({ echo, ...result })));
+    }
+  },
+}));
+type Frame = Record<string, unknown>;
+let wire: EventEmitter;
+let reply: (action: string, params: Frame) => Frame | undefined;
+let account: number;
+const actions: { action: string; params: Frame; account: number }[] = [];
+const ok = (data: unknown) => ({ status: 'ok', retcode: 0, data });
+const push = (raw: Frame) => wire.emit('message', JSON.stringify(raw));
+const drain = () => new Promise<void>(resolve => setImmediate(resolve));
+const room = 'onebot:10000:group:20001';
+const incoming = (id: number, extra: Frame = {}) => ({
+  post_type: 'message',
+  message_type: 'group',
+  group_id: 20001,
+  user_id: 30001,
+  self_id: 10000,
+  time: 1700000000 + id,
+  message_id: id,
+  message: `话${id}`,
+  ...extra,
+});
+const beat = (online: boolean) =>
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: account, status: { online, good: online } });
+const sentAs = () => actions.filter(a => a.action === 'send_group_msg').map(a => a.account);
+let app: App;
+afterEach(async () => {
+  await app.stop();
+});
+async function start(
+  history?: Frame[],
+  answer?: (action: string, params: Frame) => Frame | undefined,
+  options: { maxBytes?: number; protocol?: string; split?: boolean } = {},
+) {
+  account = 10000;
+  actions.length = 0;
+  reply = (action, params) =>
+    answer?.(action, params) ??
+    ok(
+      action === 'get_login_info' || action === 'get_self_info'
+        ? { user_id: account, nickname: '机器人' }
+        : action === 'get_group_msg_history'
+          ? { messages: history ?? [] }
+          : action === 'get_msg'
+            ? incoming(99, { self_id: account, message: `引文来自${account}` })
+            : action === 'get_group_file_url'
+              ? { url: 'data:text/plain;base64,YWJj' }
+              : { message_id: actions.length },
+    );
+  const warnings: string[] = [];
+  const logger = { ...silentLogger(), warn: (...args: unknown[]) => void warnings.push(args.join(' ')) };
+  logger.child = () => logger;
+  app = new App({ logger });
+  await registerHubs(app);
+  provideGateway(app);
+  const host = app.bind({ provide, events, memory, messageArchive, platform });
+  const files = new Map();
+  const store = memoryStorage(files);
+  host.provide.use(storage, store);
+  host.provide.use(network, {
+    agentFor: () => ({
+      addRequest() {
+        throw new Error('禁止联网');
+      },
+    }),
+  } as never);
+  host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, {
+    ...roomsDouble(),
+    listSessions: () => (history ? [sessionInfoOf(room)] : []),
+  } as never);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  await app.plugins.register(memoryPlugin);
+  await app.plugins.register(archivePlugin);
+  if (history)
+    await host.memory.use.saveMessage(room, {
+      role: 'user',
+      content: '锚点',
+      timestamp: 1700000001000,
+      metadata: { messageId: '1' },
+    });
+  const inbox: IncomingMessage[] = [];
+  const delivered: OutgoingMessage[] = [];
+  host.events.use.on('inbound:message', m => void inbox.push(m));
+  host.events.use.on('outbound:delivered', m => void delivered.push(m));
+  await app.plugins.register(onebot, {
+    connections: [{ url: 'ws://example.invalid', protocol: options.protocol ?? 'v11', selfId: '10000' }],
+    splitMessage: { enabled: options.split ?? false, patterns: ['。'], delayPerChar: 0 },
+    attachmentCache: { maxBytes: options.maxBytes ?? 10 * 1024 * 1024 },
+    forward: { summarize: false },
+  });
+  expect(app.plugins.getPlugin(onebot.name)?.state, String(app.plugins.getPlugin(onebot.name)?.failure)).toBe('active');
+  wire.emit('open');
+  await drain();
+  expect(actions.map(a => a.action)).toContain(options.protocol === 'v12' ? 'get_self_info' : 'get_login_info');
+  const send = async (content: string, markup = false) => {
+    const m: OutgoingMessage = { platform: 'onebot', sessionId: room, content, source: 'system', markup };
+    await host.events.use.emit('outbound:message', m);
+    return m.delivery;
+  };
+  const adapter = () => host.platform.list().find(p => p.use.platform === 'onebot')!.use;
+  const rows = () => host.memory.use.getFullHistory(room, Infinity);
+  const ids = async () => (await rows()).map(m => m.metadata?.messageId);
+  return { inbox, delivered, send, files, store, host, rows, ids, adapter, warnings };
+}
+async function recorder() {
+  const { service, handlers } = recordTools();
+  app.bind({ provide }).provide.use(tools, service);
+  await app.plugins.register(toolOnebot);
+  return (name: string, args: Frame = {}) =>
+    handlers.get(name)!(args, toolContext({ sessionId: room, platform: 'onebot' }));
+}
+
+describe('账号归属：实现端报出账号的证据都经同一个入口认', () => {
+  it('换号后的第一条消息正文为空，也按新号认：之后往原账号的群发的不经这条连接', async () => {
+    const { send } = await start();
+    account = 20000;
+    push(incoming(2, { self_id: account, message: ' ' }));
+    await send('发给原账号的群');
+    expect(sentAs()).toEqual([]);
+  });
+
+  it('换号后的好友申请按新号认', async () => {
+    const { send } = await start();
+    account = 20000;
+    push({ post_type: 'request', request_type: 'friend', self_id: account, user_id: 30001, flag: 'friend' });
+    await drain();
+    await send('给原账号的窗口');
+    expect(sentAs()).toEqual([]);
+  });
+
+  it('换号后的通知按新号认', async () => {
+    const { send } = await start();
+    account = 20000;
+    push({ post_type: 'notice', notice_type: 'group_increase', self_id: account, group_id: 20001, user_id: 30002 });
+    await drain();
+    await send('给原账号的窗口');
+    expect(sentAs()).toEqual([]);
+  });
+
+  it('工具查到的登录信息是另一个账号：按换号认，之后往原账号的群发的不经这条连接', async () => {
+    const { send } = await start();
+    const call = await recorder();
+    account = 20000;
+    expect(JSON.parse(await call('onebot_get_login_info')).user_id).toBe(20000);
+    await send('原账号的消息');
+    expect(sentAs()).toEqual([]);
+  });
+
+  it('准备期间这条连接换了号：引用不再经它取，只留引用号；交出的仍是收件时的账号', async () => {
+    const { inbox } = await start();
+    push(incoming(2, { message: '[CQ:reply,id=99]回复' }));
+    account = 20000;
+    beat(true);
+    await drain();
+    expect(inbox[0]?.selfId).toBe('10000');
+    expect(inbox[0].replyTo).toEqual({ messageId: '99' });
+    expect(actions.filter(a => a.action === 'get_msg' && a.account === 20000)).toEqual([]);
+  });
+
+  it('self_id 为 0 的消息按没带 self_id 认：记在这条连接的账号下', async () => {
+    const { inbox } = await start();
+    push(incoming(2, { self_id: 0 }));
+    await drain();
+    expect(inbox.map(m => m.selfId)).toEqual(['10000']);
+  });
+
+  it('补存档不收解析出的收件账号是别的账号的同群记录', async () => {
+    const { ids } = await start([incoming(1), incoming(2, { self_id: 20000 }), incoming(3, { self_id: 0 })]);
+    expect(await ids()).toEqual(['1', '3']);
+  });
+
+  it('换走又换回之后，本地记着还没到期的禁言按实现端重新核实，已解除的随之解掉', async () => {
+    const { adapter } = await start(undefined, a =>
+      a === 'get_group_member_info' ? ok({ role: 'member', shut_up_timestamp: 0 }) : undefined,
+    );
+    push({
+      post_type: 'notice',
+      notice_type: 'group_ban',
+      sub_type: 'ban',
+      group_id: 20001,
+      self_id: 10000,
+      user_id: 10000,
+      duration: 600,
+    });
+    await drain();
+    const mutes = adapter() as unknown as { getSelfMutes(): unknown[] };
+    expect(mutes.getSelfMutes()).toHaveLength(1);
+    account = 20000;
+    beat(true);
+    await drain();
+    account = 10000;
+    beat(true);
+    await drain();
+    push(incoming(3));
+    await drain();
+    expect(mutes.getSelfMutes()).toHaveLength(0);
+  });
+});
+
+describe('补存档', () => {
+  it('别的群的同号记录不截断本群的历史', async () => {
+    const { ids } = await start([incoming(1), incoming(2), incoming(1, { group_id: 20002 }), incoming(3)]);
+    expect(await ids()).toEqual(['1', '2', '3']);
+  });
+
+  it('发送时间晚于此刻的历史记录不补', async () => {
+    const later = Math.ceil(Date.now() / 1000) + 3600;
+    const { ids } = await start([incoming(1), incoming(2), incoming(3, { time: later })]);
+    expect(await ids()).toEqual(['1', '2']);
+  });
+
+  it('已在线后取历史回未登录：下一次明确在线的心跳重新补', async () => {
+    let n = 0;
+    const { ids } = await start([incoming(1), incoming(2)], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) {
+        beat(true);
+        return { status: 'failed', retcode: 100, message: 'QQ未登录' };
+      }
+    });
+    beat(true);
+    await drain();
+    expect(await ids()).toEqual(['1', '2']);
+  });
+
+  it('补存档没成功之后实时收到并存下的消息不挡住之前的缺口', async () => {
+    let n = 0;
+    const { ids, host, inbox } = await start([incoming(1), incoming(2), incoming(3)], action => {
+      if (action === 'get_group_msg_history' && ++n === 1) return { status: 'failed', retcode: 123 };
+    });
+    push(incoming(3));
+    await drain();
+    await host.messageArchive.use.recordArrival(inbox[0]);
+    beat(false);
+    beat(true);
+    await drain();
+    expect(n).toBe(2);
+    expect(await ids()).toEqual(['1', '2', '3']);
+  });
+
+  it('补完了的会话下次断开之前实时收到的照常算停止点', async () => {
+    // 实现端每页只给起点之前的一条：停在哪一条看翻了几页
+    let pages = 0;
+    const history = [incoming(1), incoming(2)];
+    const { ids, host, inbox } = await start(history, (action, params) => {
+      if (action !== 'get_group_msg_history') return;
+      pages++;
+      const end =
+        params.message_id == null ? history.length : history.findIndex(m => m.message_id === params.message_id);
+      return ok({ messages: history.slice(Math.max(0, end - 1), end) });
+    });
+    push(incoming(3));
+    await drain();
+    await host.messageArchive.use.recordArrival(inbox[0]);
+    history.push(incoming(3), incoming(4));
+    beat(false);
+    beat(true);
+    await drain();
+    // 实时收到的 3 按此刻记，补进的 4 按发送时间记，先后不比
+    expect((await ids()).sort()).toEqual(['1', '2', '3', '4']);
+    // 第一遍取 2、1 两页；第二遍取 4，再取 3 就停
+    expect(pages).toBe(4);
+  });
+});
+
+describe('收件内容', () => {
+  it('同一窗口同一消息号的实时帧只交一次', async () => {
+    const { inbox } = await start();
+    push(incoming(2));
+    push(incoming(2));
+    await drain();
+    expect(inbox.map(m => m.messageId)).toEqual(['2']);
+  });
+
+  it('发送者资料里不是字符串的名片不进昵称缓存、不作昵称，后面的提及照常', async () => {
+    const { inbox } = await start();
+    push(incoming(2, { sender: { card: 123, nickname: '乙' } }));
+    push(incoming(3, { user_id: 30002, message: '[CQ:at,qq=30001]在吗' }));
+    await drain();
+    expect(inbox.map(m => [m.messageId, m.nickname])).toEqual([
+      ['2', '乙'],
+      ['3', undefined],
+    ]);
+    expect(inbox[1].content).toContain('<at id="30001">乙</at>');
+  });
+
+  it('只有文件名的图片段留下附件、data 为空', async () => {
+    const { inbox } = await start();
+    push(incoming(2, { message: '[CQ:image,file=a.png]' }));
+    await drain();
+    expect(inbox[0].attachments).toMatchObject([{ kind: 'image', data: '', name: 'a.png' }]);
+  });
+
+  it('引用查询交回别的群的消息：不拼进正文，只留引用号', async () => {
+    const { inbox } = await start(undefined, a =>
+      a === 'get_msg' ? ok(incoming(99, { group_id: 20002, message: '另一群的发言' })) : undefined,
+    );
+    push(incoming(2, { message: '[CQ:reply,id=99]回复' }));
+    await drain();
+    expect(inbox[0].replyTo).toEqual({ messageId: '99' });
+  });
+
+  it('私聊里引用查询交回第三个人发的私聊消息：同样不拼进正文；对方与自己发的照拼', async () => {
+    const quoted = { 98: 30009, 99: 30001, 97: 10000 } as Record<number, number>;
+    const { inbox } = await start(undefined, (a, p) =>
+      a === 'get_msg'
+        ? ok({ message_type: 'private', user_id: quoted[Number(p.message_id)], message: `引${p.message_id}` })
+        : undefined,
+    );
+    const privateMessage = (id: number, quote: number) =>
+      incoming(id, { message_type: 'private', group_id: undefined, message: `[CQ:reply,id=${quote}]回` });
+    push(privateMessage(2, 98));
+    push(privateMessage(3, 99));
+    push(privateMessage(4, 97));
+    await drain();
+    expect(inbox.map(m => m.replyTo?.content)).toEqual([undefined, '引99', '引97']);
+  });
+
+  it('频道引用里的提及按频道成员号认自己', async () => {
+    const channel = {
+      message_type: 'guild',
+      sub_type: 'channel',
+      guild_id: '700',
+      channel_id: '88',
+      group_id: undefined,
+    };
+    const { inbox } = await start(undefined, a =>
+      a === 'get_guild_service_profile'
+        ? ok({ tiny_id: '800' })
+        : a === 'get_msg'
+          ? ok(incoming(99, { ...channel, message: '[CQ:at,qq=800]你好' }))
+          : undefined,
+    );
+    push(incoming(2, { ...channel, message: '[CQ:reply,id=99][CQ:at,qq=800]回' }));
+    await drain();
+    expect(inbox[0].content).toContain('<at self');
+    expect(inbox[0].replyTo?.content).toContain('<at self');
+  });
+
+  it('缺 message_type 的消息丢弃、记一条 warn，不改投私聊', async () => {
+    const { inbox, warnings } = await start();
+    push(incoming(2, { message_type: undefined }));
+    push(incoming(3, { message_type: 7 }));
+    await drain();
+    expect(inbox).toEqual([]);
+    expect(warnings.filter(w => w.includes('消息类型'))).toHaveLength(2);
+  });
+
+  it('v12 缺 detail_type 的消息同样丢弃、记一条 warn', async () => {
+    const { inbox, warnings } = await start(undefined, undefined, { protocol: 'v12' });
+    push({
+      type: 'message',
+      self: { platform: 'qq', user_id: '10000' },
+      message_id: '2',
+      user_id: '30001',
+      message: [{ type: 'text', data: { text: '你好' } }],
+    });
+    await drain();
+    expect(inbox).toEqual([]);
+    expect(warnings.filter(w => w.includes('消息类型'))).toHaveLength(1);
+  });
+});
+
+describe('发送与动作', () => {
+  it('取群文件等地址期间中止：不写会话目录', async () => {
+    const { adapter, files } = await start();
+    const a = adapter() as unknown as {
+      fetchGroupFile(self: string, session: string, file: Frame, signal: AbortSignal): Promise<string>;
+    };
+    const stop = new AbortController();
+    const job = a.fetchGroupFile('10000', room, { groupId: '20001', fileId: 'f', name: 'f.txt' }, stop.signal);
+    stop.abort();
+    await expect(job).rejects.toThrow();
+    expect([...files.keys()].filter(k => k.startsWith('attachments:/'))).toEqual([]);
+  });
+
+  it('送达快照与存档不记被去掉的媒体标记', async () => {
+    const { send, delivered, rows } = await start();
+    const result = await send('发出的文字<image url="data:image/png;base64,AA=="/>', true);
+    expect(result?.ok).toBe(false);
+    await drain();
+    expect({ delivered: delivered.map(m => m.content), rows: (await rows()).map(m => m.content) }).toEqual({
+      delivered: ['发出的文字'],
+      rows: ['发出的文字'],
+    });
+  });
+
+  it('分条发出第二条失败：送达快照与存档照记已发出的第一条', async () => {
+    let n = 0;
+    const { send, rows, delivered } = await start(
+      undefined,
+      a => (a === 'send_group_msg' && ++n === 2 ? { status: 'failed', retcode: 100, message: '失败' } : undefined),
+      { split: true },
+    );
+    const answer = await send('这是第一条消息。这是第二条消息。', true);
+    await drain();
+    expect(n).toBe(2);
+    expect(answer).toMatchObject({ ok: false, sentPieces: 1 });
+    expect(delivered.map(m => m.content)).toEqual(['这是第一条消息']);
+    expect((await rows()).map(m => m.content)).toEqual(['这是第一条消息']);
+  });
+
+  it('分条都发出时送达快照记各条发出的原文', async () => {
+    const { send, delivered } = await start(undefined, undefined, { split: true });
+    expect(await send('这是第一条消息。这是第二条消息。', true)).toMatchObject({ ok: true });
+    expect(delivered.map(m => m.content)).toEqual(['这是第一条消息\n这是第二条消息']);
+  });
+
+  it('回执 ok 配非 0 的返回码按失败报，原因写明回执认不出', async () => {
+    const { send } = await start(undefined, a =>
+      a === 'send_group_msg' ? { status: 'ok', retcode: 100, message: '发送失败' } : undefined,
+    );
+    const result = await send('测试回执');
+    expect(result).toMatchObject({ ok: false });
+    expect(JSON.stringify(result)).toContain('回执认不出');
+  });
+
+  it('回执 async 配 1 算成功；缺 retcode、failed 配 0 都按回执认不出报失败', async () => {
+    const receipts = [
+      { status: 'async', retcode: 1, data: null },
+      { status: 'ok', data: { message_id: 5 } },
+      { status: 'failed', retcode: 0 },
+    ];
+    let i = 0;
+    const { send } = await start(undefined, a => (a === 'send_group_msg' ? receipts[i++] : undefined));
+    expect(await send('一')).toEqual({ ok: true });
+    for (const content of ['二', '三']) {
+      const result = await send(content);
+      expect(result).toMatchObject({ ok: false });
+      expect(JSON.stringify(result)).toContain('回执认不出');
+    }
+  });
+
+  it('调大缓存上限之后，超过 10 MiB 的存储文件仍不整份读进内存', async () => {
+    const { host, files, store } = await start(
+      undefined,
+      a => (a === 'upload_file_stream' ? ok({ file_path: '/virtual/ready' }) : undefined),
+      { maxBytes: 12 * 1024 * 1024 },
+    );
+    const data = 'data:/large.bin';
+    files.set(data, Buffer.alloc(10 * 1024 * 1024 + 1));
+    store.readFileRange = async (uri, start, end) => Buffer.from(files.get(uri).subarray(start, end));
+    const spy = vi.spyOn(store, 'readFile');
+    const m: OutgoingMessage = {
+      platform: 'onebot',
+      sessionId: room,
+      content: '',
+      attachments: [{ kind: 'file', name: 'a.bin', data }],
+    };
+    await host.events.use.emit('outbound:message', m);
+    expect(await m.delivery).toMatchObject({ ok: true });
+    expect(actions.some(a => a.action === 'upload_file_stream')).toBe(true);
+    expect(spy.mock.calls.map(c => c[0])).not.toContain(data);
+  });
+
+  it('发送回执没带消息号的不进可撤回记录', async () => {
+    const { send, adapter } = await start(undefined, a => (a === 'send_group_msg' ? ok({}) : undefined));
+    expect(await send('没有消息号')).toEqual({ ok: true });
+    const sent = adapter() as unknown as { getSentMessages(session: string): unknown[] };
+    expect(sent.getSentMessages(room)).toEqual([]);
+  });
+});
+
+describe('QQ 工具经适配器', () => {
+  it('合并转发发出后，撤回最近一条撤的是它', async () => {
+    const { send } = await start();
+    const call = await recorder();
+    await send('上一条');
+    const result = await call('onebot_send_forward_msg', { messages: [{ content: '新的合并转发' }] });
+    const id = actions.length;
+    expect(result).toContain(`message_id=${id}`);
+    await call('onebot_recall_self');
+    expect(String(actions.find(a => a.action === 'delete_msg')?.params.message_id)).toBe(String(id));
+  });
+
+  it('平铺的待处理列表里没写入群者的记录：审批加群申请报认不出，不发审批', async () => {
+    await start(undefined, a =>
+      a === 'get_group_system_msg'
+        ? ok([{ group_id: 20001, invitor_uin: 30001, sub_type: 'invite', flag: 'invite-1' }])
+        : undefined,
+    );
+    const call = await recorder();
+    await expect(
+      call('onebot_approve_join_request', { user_id: '30001', group_id: '20001', approve: true }),
+    ).rejects.toThrow(/认不出/);
+    expect(actions.filter(a => a.action === 'set_group_add_request')).toEqual([]);
+  });
+
+  it('平铺的待处理列表里写明了入群者的照常审批，同一人另有一条没写的不挡它', async () => {
+    await start(undefined, a =>
+      a === 'get_group_system_msg'
+        ? ok([
+            { group_id: 20001, requester_uin: 30001, flag: 'unknown' },
+            { group_id: 20001, requester_uin: 30001, target_uin: 30001, flag: 'add-1' },
+          ])
+        : undefined,
+    );
+    const call = await recorder();
+    await call('onebot_approve_join_request', { user_id: '30001', group_id: '20001', approve: true });
+    expect(actions.filter(a => a.action === 'set_group_add_request').map(a => a.params.flag)).toEqual(['add-1']);
+  });
+
+  it('加群申请列表：平铺的数组里没写入群者的记录报返回格式认不出', async () => {
+    await start(undefined, a =>
+      a === 'get_group_system_msg' ? ok([{ group_id: 20001, invitor_uin: 30001, flag: 'x' }]) : undefined,
+    );
+    const call = await recorder();
+    await expect(call('onebot_get_group_join_requests')).rejects.toThrow(/认不出/);
+  });
+});

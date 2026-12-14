@@ -12,8 +12,8 @@
 // 动作时回退到 file:// + warn（见 streamToImplementation）。超过的网址拒发，不交给 daemon 去下载（它再下载一次不经 SSRF 判定）。
 //
 // image、audio、video 按文件头分流（格式签名见 @aalis/util-file-signature）：NapCat 能内联的格式走消息段；
-// 认得出、但不能内联的媒体（如 BMP、HEIC 图片，MKV、AVI 视频）改经文件上传；不是媒体的拒发——发送工具在 owner
-// 自己的会话里能取任意可读的 storage URI，不核对的话任意可读文件（如含密钥的配置）能冒充媒体发出。超过内联上限的
+// 认得出、但不能内联的媒体（如 BMP、HEIC 图片，MKV、AVI 视频）改经文件上传；不是媒体的拒发：不核对的话任意文件（如含
+// 密钥的配置）能冒充媒体发出。超过内联上限的
 // storage 文件分块交给实现端、退回 file://<宿主路径> 之前同样核对（daemon 与 Aalis 共享文件系统时它读得到）。原样透传的
 // file:// 与裸路径不经 storage、也不核对。
 // file 附件与改走上传的媒体不走消息段，经群文件、私聊文件上传，收 base64:// 与分块上传交回的路径，不收透传的宿主路径
@@ -39,7 +39,7 @@ import { t } from './texts.js';
 import type { OutgoingPiece, ParsedSegment } from './types.js';
 
 /** base64 内联上限（10 MiB）。超过的 storage 文件分块上传（实现端不认时降级为 file:// 并记 warn），超过的网址拒发。 */
-const MAX_INLINE_BYTES = 10 * 1024 * 1024;
+export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
 /** 分块上传每块的原始字节数：base64 之后约 5.3 MiB，在实现端的单帧上限之内 */
 const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 /** 她一条回复里最多发几个媒体（正文的媒体段与附件合计）：多出的不读、不下载，去掉 */
@@ -150,9 +150,9 @@ export async function downloadForInline(
   data: string,
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
-  logger?: Logger,
+  logger: Logger,
 ) {
-  logger?.debug?.(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
+  logger.debug(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
   // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
   const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
   if (!res.ok) {
@@ -174,7 +174,7 @@ async function attachmentToOneBotFile(
   storage: StorageService,
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
-  logger?: Logger,
+  logger: Logger,
   upload?: StreamUpload,
 ): Promise<OneBotFile> {
   const data = att.data;
@@ -192,7 +192,7 @@ async function attachmentToOneBotFile(
     if (!m) throw new Error('invalid data URI');
     const buf = Buffer.from(m[1], 'base64');
     if (buf.byteLength > MAX_INLINE_BYTES) {
-      logger?.warn?.(`OneBot 附件超过 ${MAX_INLINE_BYTES} bytes，无法 base64 内联，已跳过`);
+      logger.warn(`OneBot 附件超过 ${MAX_INLINE_BYTES} bytes，无法 base64 内联，已跳过`);
       throw new Error('attachment too large for base64 inline');
     }
     return fromBytes(buf);
@@ -217,7 +217,7 @@ async function attachmentToOneBotFile(
       if (att.kind === 'file' || uploadExt !== undefined) {
         throw new TextError(t('tooLargeToUpload', { size }));
       }
-      logger?.warn?.(
+      logger.warn(
         `OneBot storage 附件 ${size}B 超过内联上限、实现端不认分块上传，改交 file:// 宿主路径（实现端与 Aalis 不共享文件系统时读不到）`,
       );
       try {
@@ -275,11 +275,11 @@ export async function materializeAttachments(
   network: Pick<Network, 'fetchUntrusted'>,
   upload: StreamUpload,
   signal: AbortSignal,
-  logger?: Logger,
+  logger: Logger,
 ): Promise<OneBotOutgoingAttachments> {
   const segments: ParsedSegment[] = [];
   const inlineAttachments: MessageAttachment[] = [];
-  const uploads: Array<{ file: string; name: string; attachment: MessageAttachment }> = [];
+  const uploads: OneBotOutgoingAttachments['uploads'] = [];
   const errors: unknown[] = [];
   for (const att of attachments) {
     try {
@@ -292,7 +292,7 @@ export async function materializeAttachments(
       const name = (att.name ?? '').replace(/[/\\]/g, '');
       uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
     } catch (err) {
-      logger?.warn?.(`OneBot ${LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
+      logger.warn(`OneBot ${LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
       errors.push(err);
     }
   }
@@ -308,7 +308,7 @@ export async function materializeAttachments(
 export function capReplyMedia(
   pieces: OutgoingPiece[],
   attachments: MessageAttachment[],
-  logger?: Logger,
+  logger: Logger,
 ): { pieces: OutgoingPiece[]; attachments: MessageAttachment[]; error?: TextError } {
   let media = 0;
   const keep = (kind: string) =>
@@ -319,7 +319,7 @@ export function capReplyMedia(
   };
   if (media <= MAX_MARKUP_MEDIA) return kept;
   const error = new TextError(t('tooManyMedia', { max: MAX_MARKUP_MEDIA, count: media - MAX_MARKUP_MEDIA }));
-  logger?.warn?.(`OneBot 回复里的媒体未全部发出: ${error.message}`);
+  logger.warn(`OneBot 回复里的媒体未全部发出: ${error.message}`);
   return { ...kept, error };
 }
 
@@ -339,24 +339,25 @@ export function inlineMarkupMedia(
   storage: StorageService,
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
-  logger?: Logger,
+  logger: Logger,
 ): { pieces: Promise<OutgoingPiece | undefined>[]; errors: Promise<unknown[]> } {
   const errors: unknown[] = [];
   const download = createConcurrencyLimited(
     (att: MessageAttachment) => attachmentToOneBotFile(att, storage, network, signal, logger),
     MEDIA_FETCH_CONCURRENCY,
   );
-  /** 一个媒体段换成的段：网址的换成内联后的，发不出的为 undefined */
-  const inline = async (type: MediaKind, address: string): Promise<ParsedSegment | undefined> => {
+  /** 一个媒体段换成的段：网址的换成内联后的（原文照旧），发不出的为 undefined */
+  const inline = async (segment: ParsedSegment, type: MediaKind): Promise<ParsedSegment | undefined> => {
+    const address = String(segment.data.url);
     try {
       // 按网址解析得出 http、https 的才下载：不计首尾空白、不分大小写
       const url = URL.canParse(address) ? new URL(address) : undefined;
       if (!url || !/^https?:$/.test(url.protocol)) throw new TextError(t('notUrl'));
       const { file, uploadExt } = await download({ kind: type, data: url.href });
       if (uploadExt !== undefined) throw new TextError(t('cannotInline', { format: uploadExt }));
-      return { type, data: { url: file } };
+      return { ...segment, data: { url: file } };
     } catch (err) {
-      logger?.warn?.(`OneBot 正文里的${LABELS[type]}标记未发出: ${err instanceof Error ? err.message : err}`);
+      logger.warn(`OneBot 正文里的${LABELS[type]}标记未发出: ${err instanceof Error ? err.message : err}`);
       errors.push(err);
       return undefined;
     }
@@ -366,7 +367,7 @@ export function inlineMarkupMedia(
       segments.map(segment => {
         const { type } = segment;
         if (type !== 'image' && type !== 'audio' && type !== 'video') return segment;
-        return inline(type, String(segment.data.url));
+        return inline(segment, type);
       }),
     ).then(done => {
       const kept = done.filter(segment => segment !== undefined);

@@ -149,10 +149,13 @@ async function boot({
         sender: { user_id: 30001, nickname: '<占位昵称>' },
       }),
     );
-  /** 实现端推一条带图的群消息；replying 为真时它还引用了一条（适配器交出之前取被引用的那条） */
+  /**
+   * 实现端推一条带图的群消息（消息号 1）；replying 为真时推的是另一条（消息号 3），它还引用了一条（适配器交出之前取被引用的那条）
+   */
   function sendImage(replying = false): void {
     const image = { type: 'image', data: { file: 'a.png', url: `data:image/png;base64,${PNG.toString('base64')}` } };
-    groupMessage(1, replying ? [{ type: 'reply', data: { id: '99' } }, image] : [image]);
+    if (replying) groupMessage(3, [{ type: 'reply', data: { id: '99' } }, image]);
+    else groupMessage(1, [image]);
   }
   async function next(send: () => void): Promise<IncomingMessage> {
     const before = inbound.length;
