@@ -36,8 +36,8 @@ function makeFakeStorage(): StorageService {
     async stat() {
       throw new Error('未实现');
     },
-    async delete() {
-      throw new Error('未实现');
+    async delete(uri: string) {
+      throw new Error(`ENOENT: ${uri}`);
     },
     async mkdir() {},
   } as unknown as StorageService;

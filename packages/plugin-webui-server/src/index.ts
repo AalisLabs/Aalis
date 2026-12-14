@@ -22,7 +22,7 @@ import { aggregatePlatformDetails, type PlatformConnection, platform } from '@aa
 import { processService } from '@aalis/api-process';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionProtocol } from '@aalis/api-session-protocol';
-import { storage } from '@aalis/api-storage';
+import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import {
   CLIENT_TEXTS_FILE,
@@ -388,6 +388,17 @@ async function startWebuiServer(caps: Caps): Promise<void> {
         logger.use.warn(`持久化 token 失败，本次仍可使用但重启会再生成: ${(err as Error).message}`);
       }
     }
+  } else {
+    // token 文件只在一直是 persist 时有效：改模式（经配置或改成固定的接口）都按新配置重载，离开 persist 的就是这一次激活。留着它，
+    // 之后回到 persist（含 fixed 而 fixedToken 留空）会读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
+    // 删不掉（不存在的不算）就不起、写明原因：不在别的模式下照常服务而留着它，这次离开不生效，由 owner 删掉它或修好数据目录
+    await storage.delete(tokenFileUri).catch((err: unknown) => {
+      if (isStorageNotFound(err)) return;
+      throw new Error(
+        `token 文件 ${tokenFileUri} 删不掉，WebUI 不起：它存着 persist 模式的口令，留着的话改回 persist 会读回它（${(err as Error).message}）`,
+        { cause: err },
+      );
+    });
   }
   // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
   // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答

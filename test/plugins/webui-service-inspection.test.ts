@@ -49,6 +49,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
   const fakeStorage = {
     readFile: async () => '',
     writeFile: async () => {},
+    delete: async () => {},
     mkdir: async () => {},
     list: async () => ({ entries: [] }),
     resolveLocalPath: async () => '/tmp/aalis-inspection/access.txt',

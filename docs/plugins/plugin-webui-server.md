@@ -79,7 +79,7 @@ WebUI 使用单个访问 token + HttpOnly cookie 认证。HTTP 请求与 WebSock
 | `persist`（默认） | 首次生成后写入 `data:/webui/token`，重启沿用 | 同时写出 `data:/webui/access.txt` |
 | `fixed` | 来自配置 `fixedToken`，不变；至少 32 个字符（去掉首尾空白后计），短了插件激活失败并写明原因；空则降级 persist。`fixedToken` 是密钥字段，值存进 `secrets.yaml`，WebUI 不回显；配置文件不支持环境变量插值，写 `${VAR}` 会被当作字面量 | 同上 |
 
-storage 是必需依赖：它不在时本插件不起，提供它的插件重载时本插件跟着重起，连接断开，网页自动重连。persist 模式在监听、自动打开浏览器、写 `access.txt` 与第一个请求的认证之前读回 `data:/webui/token`，没有 token 文件时把这次生成的写进去。
+storage 是必需依赖：它不在时本插件不起，提供它的插件重载时本插件跟着重起，连接断开，网页自动重连。persist 模式在监听、自动打开浏览器、写 `access.txt` 与第一个请求的认证之前读回 `data:/webui/token`，没有 token 文件时把这次生成的写进去。token 文件只在一直是 `persist` 时沿用：`ephemeral` 与 `fixed` 模式（含经「改成固定」改来的）激活时把它删掉，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令，离开之前的口令与带着它的 cookie 不再能登录。删不掉（不存在的不算）时插件激活失败并写明原因，token 文件原样留着：这次离开没有生效，回到 `persist` 读回的仍是它，要先删掉它或修好数据目录的写权限。
 
 `token` 与 `access.txt` 都按凭据写（存储的 `secret` 写法）：只给运行 Aalis 的系统用户读（0600），数据目录在别人也进得去的位置时同样读不到；读回的 token 文件按凭据重写一遍，原先权限更宽的一并收紧。
 

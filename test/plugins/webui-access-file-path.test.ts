@@ -61,8 +61,8 @@ function makeFakeStorage(
     async stat() {
       throw new Error('未实现');
     },
-    async delete() {
-      throw new Error('未实现');
+    async delete(uri: string) {
+      if (!written.delete(uri)) throw new Error(`ENOENT: ${uri}`);
     },
     async mkdir() {
       /* noop */

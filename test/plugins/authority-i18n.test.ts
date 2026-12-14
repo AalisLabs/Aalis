@@ -181,6 +181,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     host.provide.use(storage, {
       readFile: async () => JSON.stringify({ version: 4, users: {} }),
       writeFile: async () => undefined,
+      delete: async () => undefined,
     } as never);
     host.provide.use(tools, {
       getAll: () => [

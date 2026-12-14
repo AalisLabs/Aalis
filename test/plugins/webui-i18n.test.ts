@@ -245,12 +245,16 @@ function definePages(webui: BoundWebui, frameModule: string) {
   webui.notify({ id: 'todo', level: 'action', title: t('notice', { count: 3 }), detail: t('detail') });
 }
 
-/** 存储的替身：只记下写进去的文件 */
+/** 存储的替身：只记下写进去的文件，读与删都按不存在 */
 function memoryStorage(written: Map<string, string>): StorageService {
+  const notFound = (uri: string) => Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
   return {
     writeFile: async (uri: string, data: string) => void written.set(uri, data),
     readFile: async (uri: string) => {
-      throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+      throw notFound(uri);
+    },
+    delete: async (uri: string) => {
+      throw notFound(uri);
     },
   } as unknown as StorageService;
 }

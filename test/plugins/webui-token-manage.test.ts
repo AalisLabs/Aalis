@@ -8,7 +8,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer as webuiService } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, hostConfig, lifecycle, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
-import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -16,6 +16,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { webuiCookie } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 登录口令的查看、换新与改成固定。看要登录，交回口令与口令模式。换新：ephemeral 与 persist 模式当场换成新的随机口令，persist
@@ -468,5 +469,106 @@ describe('改成固定', () => {
       cleanup.resolve();
       await stopping;
     }
+  });
+});
+
+describe('离开 persist', () => {
+  const TOKEN_FILE = 'data:/webui/token';
+
+  /** 等运行文件换成 settled 认可的那一次激活，交回它的地址与 cookie */
+  const reloaded = (
+    run: () => { url: string; cookie: string },
+    settled: (info: { url: string; cookie: string }) => boolean,
+  ) =>
+    vi.waitFor(() => {
+      const info = run();
+      if (!settled(info)) throw new Error('运行文件还是上一次激活的');
+      return info;
+    }, WAIT);
+
+  /** 经宿主的配置文档改本插件的口令模式，等运行文件换成下一次激活写的 */
+  async function switchMode(
+    app: App,
+    run: () => { url: string; cookie: string },
+    tokenMode: string,
+  ): Promise<{ url: string; cookie: string }> {
+    const before = run().cookie;
+    const doc = app.bind({ hostConfig }).hostConfig.use;
+    const result = await doc.applyPluginConfig(webuiServer.name, {
+      ...doc.getPluginConfig(webuiServer.name),
+      tokenMode,
+      fixedToken: '',
+    });
+    expect(result.status).not.toBe('refused');
+    return reloaded(run, info => info.cookie !== before);
+  }
+
+  /** 这次激活重新生成、存进 token 文件的口令：与离开 persist 之前的不同，旧口令不能登录、新的能 */
+  async function expectRegenerated(files: MemoryFiles, at: { url: string; cookie: string }, leaked: string) {
+    const fresh = String(files.get(TOKEN_FILE));
+    expect(fresh).toMatch(/^[0-9a-f]{48}$/);
+    expect(fresh).not.toBe(leaked);
+    expect(at.cookie).toBe(cookieAt(at.url, fresh));
+    expect(await authed(at.url, leaked)).toBe(false);
+    expect(await authed(at.url, fresh)).toBe(true);
+  }
+
+  it('改成固定之后改回 persist（fixedToken 清空）：token 文件已随改成固定作废，重新生成口令，离开 persist 之前的口令不复活', async () => {
+    const { app, url, files, run, token: leaked } = await start({ tokenMode: 'persist' }, {});
+    expect(files.get(TOKEN_FILE)).toBe(leaked);
+    const fixed = await call(url, 'api/auth/token/fixed', leaked, { method: 'POST', body: { token: NEW_FIXED } });
+    expect(fixed.status).toBe(200);
+    const fixedAt = await reloaded(run, info => info.cookie === cookieAt(info.url, NEW_FIXED));
+    expect(files.has(TOKEN_FILE)).toBe(false);
+    expect(await authed(fixedAt.url, leaked)).toBe(false);
+
+    await expectRegenerated(files, await switchMode(app, run, 'persist'), leaked);
+  });
+
+  it('改成 ephemeral 之后改回 persist：同样重新生成，离开 persist 之前的口令不复活', async () => {
+    const { app, files, run, token: leaked } = await start({ tokenMode: 'persist' }, {});
+    const ephemeralAt = await switchMode(app, run, 'ephemeral');
+    expect(files.has(TOKEN_FILE)).toBe(false);
+    expect(await authed(ephemeralAt.url, leaked)).toBe(false);
+
+    await expectRegenerated(files, await switchMode(app, run, 'persist'), leaked);
+  });
+
+  it('一直是 persist、只是重载：沿用存下的口令', async () => {
+    const { app, url, files, run, token } = await start({ tokenMode: 'persist' }, {});
+    await app.plugins.reload(webuiServer.name);
+    // 端口配的是 0，重载之后重新挑：按运行文件里的新地址
+    const next = await reloaded(run, info => info.url !== url);
+    expect(next.cookie).toBe(cookieAt(next.url, token));
+    expect(files.get(TOKEN_FILE)).toBe(token);
+    expect(await authed(next.url, token)).toBe(true);
+  });
+
+  it('激活时不是 persist 而 token 文件删不掉：插件不起，写明原因，token 文件原样留着', async () => {
+    const app = new App({ logger: new DefaultLogger('app', 'error', new LogHub()) });
+    apps.push(app);
+    provideEvents(app);
+    const files: MemoryFiles = new Map([[TOKEN_FILE, 'zz-left-behind-token']]);
+    const stored = memoryStorage(files);
+    const remove = stored.delete;
+    stored.delete = async uri => {
+      if (uri === TOKEN_FILE) throw Object.assign(new Error(`EACCES: ${uri}`), { code: 'EACCES' });
+      return remove(uri);
+    };
+    const bound = app.bind({ provide });
+    bound.provide.use(storage, stored);
+    bound.provide.use(sessionProtocol, {
+      connect: () => ({ receive: async () => {}, close() {} }),
+      resolveFile: () => undefined,
+    });
+    await registerNetwork(app);
+    await app.plugins.register(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
+    await pluginsSettled(app);
+    const plugin = app.plugins.getPlugin(webuiServer.name);
+    expect(plugin?.state).toBe('error');
+    expect(summarizeError(plugin?.failure)).toContain(TOKEN_FILE);
+    expect(summarizeError(plugin?.failure)).toContain('EACCES');
+    expect(files.get(TOKEN_FILE)).toBe('zz-left-behind-token');
+    expect(files.has('data:/webui/access.txt')).toBe(false);
   });
 });

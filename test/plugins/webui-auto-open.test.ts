@@ -49,6 +49,9 @@ async function opensOverStartAndBounce(
       disk.set(uri, value);
       if (uri === ACCESS) listened++; // listen 回调写 access.txt：据此知道这次监听已走完（打开浏览器在同一回调里）
     },
+    async delete(uri: string) {
+      if (!disk.delete(uri)) throw new Error(`ENOENT: ${uri}`);
+    },
     async resolveLocalPath() {
       return '/tmp/zz-webui-auto-open/access.txt';
     },
