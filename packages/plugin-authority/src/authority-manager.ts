@@ -126,6 +126,11 @@ export class AuthorityManager implements AuthorityService {
     private readonly config: HostConfig,
     private readonly logger: Logger,
     storage: StorageService,
+    /**
+     * 一个不带 hash 的能力串（`tool:<名字>`、`command:<名字>`）此刻登记着的每一条的带 hash 的写法（`<type>:<alias>`），没有登记的
+     * 为空；缺省一条登记都没有。不带 alias 的 authorize 据它判
+     */
+    private readonly aliasesOf: (capability: string) => readonly string[] = () => [],
   ) {
     this.store = new UserStore(storage, this.logger.child('authority'));
   }
@@ -197,10 +202,19 @@ export class AuthorityManager implements AuthorityService {
   }
 
   // ── 统一权限闸（等级与权限组静态判定；确认在执行守卫）──────────
+  /**
+   * 给了 alias 的只判那一条。不给的问的是「这个名字」：这个名字此刻登记着的每一条（aliasesOf）各按自己的 alias 判，全部过了才算过，
+   * 哪一条没过按那一条的原因回。同名的几条里 owner 收紧了任何一条都算没过，失败时关闭；只有一条登记（常见情形）时这一遍就是带上
+   * 它的 alias 判的那一遍，结果相同。这个名字此刻一条登记都没有的（会话设置项、已撤回的工具）只按不带 hash 的写法判
+   */
   authorize(people: TurnPeople, request: AuthorizeRequest): TextRef | null {
-    const threshold = this.overridesOf(request.capability, request.alias).level ?? request.level;
-    const verdict = this.access(people, request.capability, threshold, request.toolGroups, request.alias);
-    return verdict ? ('refused' in verdict ? verdict.refused : verdict.below) : null;
+    const aliases = request.alias === undefined ? this.aliasesOf(request.capability) : [request.alias];
+    for (const alias of aliases.length > 0 ? aliases : [undefined]) {
+      const threshold = this.overridesOf(request.capability, alias).level ?? request.level;
+      const verdict = this.access(people, request.capability, threshold, request.toolGroups, alias);
+      if (verdict) return 'refused' in verdict ? verdict.refused : verdict.below;
+    }
+    return null;
   }
 
   /**

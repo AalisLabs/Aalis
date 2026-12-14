@@ -66,7 +66,7 @@ export interface AuthorityService {
 
 ```ts
 // packages/api-authority/src/index.ts
-interface AuthorizeRequest { capability: CapabilityId; level: Threshold; toolGroups?: readonly string[]; } // level 是声明的普通门槛（会话设置项是字段声明的门槛）
+interface AuthorizeRequest { capability: CapabilityId; alias?: CapabilityId; level: Threshold; toolGroups?: readonly string[]; } // level 是声明的普通门槛（会话设置项是字段声明的门槛）；alias 是只指一条登记的写法，不给时判这个名字登记着的每一条
 interface UserIdentity { platform: string; userId: string; } // 一个人
 type TurnPeople = readonly UserIdentity[]; // 这一轮的人：按先后排、去掉重复的，账号不为空串；空列表即没有人。不带等级
 interface AuthorityUserEntry { platform; userId; isOwner: boolean; level: number; note?: string; }
@@ -299,7 +299,7 @@ auth.save();
 3. `level >= 门槛` → 放行（owner 的 ∞ 在这一步放行，任何门槛都压不过它）。
 4. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
 
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）；会话开了「免确认」、判定里有要问的，取只有 owner。名单里每个人各自按上面四步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides` 里这个能力的 `level` 写了且写对时取它（带 alias 的那条压过不带的），否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）；会话开了「免确认」、判定里有要问的，取只有 owner。名单里每个人各自按上面四步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。请求不带 alias 时按这个名字此刻登记着的每一条（权限页列的指令与工具的登记）各带上它的 alias 判一遍，全部过了才放行，同名的几条里收紧了任何一条都不过；一条登记都没有的只按不带 hash 的写法判（见 [api-authority 的两种写法](../api/api-authority.md#两种写法)）。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 

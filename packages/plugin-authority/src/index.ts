@@ -77,7 +77,9 @@ async function run(caps: Caps): Promise<void> {
   const { commands, contributions, events, lifecycle, logger, storage, tools, webui } = caps;
   const config = caps.hostConfig.use;
 
-  const manager = new AuthorityManager(config, logger.use, storage.use);
+  const manager = new AuthorityManager(config, logger.use, storage.use, capability =>
+    registrations(caps).flatMap(op => (op.byName === capability ? [`${op.type}:${op.name}`] : [])),
+  );
   const page = defineAuthorityPage({
     webui,
     commands,
@@ -429,6 +431,36 @@ function identityOf(key: string): UserIdentity {
   return identity;
 }
 
+/**
+ * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法；指令的
+ * 自动分组没有层，name 就是它的名字、没有 byName。权限页按它列操作，不带 alias 的 authorize 按它找同名的各条
+ */
+function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
+  const prefix = commands.present ? commands.use.prefix : '/';
+  return [
+    ...(commands.present ? commands.use.getAll() : []).map(n => {
+      const command = `${prefix}${n.name.split('.').join(' ')}`;
+      return {
+        type: 'command' as const,
+        name: n.alias,
+        byName: n.isGroup ? undefined : `command:${n.name}`,
+        display: n.isGroup ? command : t('commandOperation', { command, plugin: n.pluginName }),
+        pluginName: n.pluginName,
+        policy: n.policy as OperationPolicy,
+      };
+    }),
+    ...(tools.present ? tools.use.getAll() : []).map(tool => ({
+      type: 'tool' as const,
+      name: tool.alias,
+      byName: `tool:${tool.name}`,
+      display: t('toolOperation', { name: tool.name, plugin: tool.pluginName, place: tool.place ?? 'none' }),
+      pluginName: tool.pluginName,
+      policy: tool.policy,
+      touches: tool.touches,
+    })),
+  ];
+}
+
 /** 门槛的显示：只有 owner 的不写 Infinity */
 const thresholdText = (level: Threshold) => (level === 'owner' ? t('ownerOnlyLevel') : level);
 
@@ -456,32 +488,11 @@ const thresholdInput = (text: string | undefined): Threshold | undefined =>
 function defineAuthorityPage({ webui, commands, tools, sessionSettings, contributions, config, manager }: PageDeps) {
   /**
    * 指令、工具与设置项统一成「操作」：能力键、所属插件（设置项是实例）、声明（指令与工具按各自的权限声明，设置项按字段声明的
-   * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）。工具与指令每条登记（指令的每一层）一个操作，能力键是只指它的带
-   * hash 的写法，byName 是同时管着它的不带 hash 的写法；指令的自动分组没有层，能力键就是它的名字
+   * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）。指令与工具见 registrations，能力键是 name 那一种写法
    */
-  const operations = () => {
-    const prefix = commands.present ? commands.use.prefix : '/';
-    return [
-      ...(commands.present ? commands.use.getAll() : []).map(n => {
-        const command = `${prefix}${n.name.split('.').join(' ')}`;
-        return {
-          type: 'command' as const,
-          name: n.alias,
-          byName: n.isGroup ? undefined : `command:${n.name}`,
-          display: n.isGroup ? command : t('commandOperation', { command, plugin: n.pluginName }),
-          pluginName: n.pluginName,
-          policy: n.policy as OperationPolicy,
-        };
-      }),
-      ...(tools.present ? tools.use.getAll() : []).map(tool => ({
-        type: 'tool' as const,
-        name: tool.alias,
-        byName: `tool:${tool.name}`,
-        display: t('toolOperation', { name: tool.name, plugin: tool.pluginName, place: tool.place ?? 'none' }),
-        pluginName: tool.pluginName,
-        policy: tool.policy,
-        touches: tool.touches,
-      })),
+  const operations = () =>
+    [
+      ...registrations({ commands, tools }),
       ...(sessionSettings.present ? sessionSettings.use.getAll() : []).map(entry => ({
         type: 'setting' as const,
         name: `${entry.plugin}/${entry.key}`,
@@ -491,7 +502,6 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         policy: { level: entry.minLevel ?? 'owner', confirm: false } as OperationPolicy,
       })),
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
-  };
   type Operation = ReturnType<typeof operations>[number];
   /** 分范围内、范围外两行显示的：碰范围或有范围内门槛的工具 */
   const rowsOf = (op: Operation, policy: OperationPolicy) =>

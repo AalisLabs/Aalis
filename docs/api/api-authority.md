@@ -132,9 +132,10 @@ interface AuthorityService {
   // capability 统一闸：null 放行；否则是拒绝原因（字符串或文字对象，读法同 ExecutionGuard 的拒绝原因）
   // 裁决：全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个
   // 操作），人人都过才放行。空名单按一个查不到记录的人算（0 级、没有组、不是 owner）。等级与组每次判时现查。
-  // 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level；组的放行条目取自 config.authorityGroups。
+  // 门槛取 config.authorityOverrides 里这个能力的 level（带 hash 的那条压过不带的），没有时取 request.level；组的放行条目取自
+  // config.authorityGroups。不带 alias 的请求按这个名字此刻登记着的每一条各判一遍，全部过了才放行（见下文「两种写法」）。
   // 门槛不够时拒绝语的当前等级写没过的人里最低的；门槛为只有 owner 时拒绝语写只限 owner
-  authorize(people: TurnPeople, request: AuthorizeRequest): string | TextRef | null; // request: { capability, level, toolGroups? }
+  authorize(people: TurnPeople, request: AuthorizeRequest): string | TextRef | null; // request: { capability, alias?, level, toolGroups? }
 
   // 名单里每个人的等级都够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过；空名单按 0 级；门槛为 'owner'
   // 即只有 owner，meetsLevel(people, 'owner') 就是这一轮的人都是 owner 的账号。不看能力、权限组与硬禁（那些归 authorize），给会话
@@ -193,7 +194,7 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 ```ts
 interface AuthorizeRequest {
   capability: CapabilityId;        // 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>）
-  alias?: CapabilityId;            // 只指这一条登记的能力串（tool:<alias> / command:<alias>）：给了的两种写法都认
+  alias?: CapabilityId;            // 只指一条登记的能力串（tool:<alias> / command:<alias>）：给了的只判那一条，两种写法都认；不给的判这个名字登记着的每一条
   level: Threshold;                 // 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 authorityOverrides 里改过的按改过的
   toolGroups?: readonly string[];   // 被裁决的工具所属的工具分组（工具一路由执行器填）：权限组的 tool-group: 条目按它覆盖，权限服务不反查工具表
 }
@@ -215,6 +216,8 @@ interface AuthorizeRequest {
 - 全局禁用：任一个命中即拒；
 - 权限组放行：任一个命中即放；
 - 门槛覆盖：先叠不带 hash 的，再叠带 hash 的，带 hash 的那条的各项压过不带的。
+
+`authorize` 的请求不带 `alias` 时问的是这个名字：参考实现按这个名字此刻登记着的每一条（权限页列的那些登记）各带上它的 alias 照上面判一遍，全部过了才放行，哪一条没过按那一条的原因拒。同名的几条里 owner 在页上收紧了任何一条都不过，失败时关闭；只有一条登记时与带上它的 alias 判的结果相同。这个名字此刻一条登记都没有的（会话设置项、已撤回的工具）只按不带 hash 的写法判。
 
 插件卸掉以后，存下的带 hash 的写法不会落到同名的另一条上：另一条的 alias 由它自己的实例 id 算。
 

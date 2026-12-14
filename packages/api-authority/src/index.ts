@@ -259,8 +259,9 @@ export interface AuthorizeRequest {
   /** 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>） */
   capability: CapabilityId;
   /**
-   * 只指这一条登记的能力串（`<type>:<alias>`，见 {@link ExecutionGuardContext.alias}）：给了的两种写法都认，全局禁用与权限组放行
-   * 任一个命中即算，门槛覆盖带 hash 的压过不带的
+   * 只指一条登记的能力串（`<type>:<alias>`，见 {@link ExecutionGuardContext.alias}）：给了的只判那一条，两种写法都认，全局禁用与
+   * 权限组放行任一个命中即算，门槛覆盖带 hash 的压过不带的。不给时问的是 capability 这个名字：它此刻登记着的每一条各按自己的
+   * alias 这样判，全部过了才算过（同名的几条里收紧了任何一条都不过）；一条登记都没有的只按 capability 判
    */
   alias?: CapabilityId;
   /** 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 config.authorityOverrides 里改过的按改过的 */
@@ -315,8 +316,8 @@ export interface AuthorityService {
    * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人
    * 各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行。空名单按一个查不到记录的人算（0 级、没有组、
    * 不是 owner）。等级与组每次判时现查。
-   * 门槛取 config.authorityOverrides 里这个能力的 level（给了 alias 的，带 hash 的那条压过不带的），没有时取 request.level，组的放行
-   * 条目取自 config.authorityGroups。
+   * 门槛取 config.authorityOverrides 里这个能力的 level（带 hash 的那条压过不带的；不带 alias 的按这个名字登记着的每一条各判一遍，
+   * 见 {@link AuthorizeRequest.alias}），没有时取 request.level，组的放行条目取自 config.authorityGroups。
    * 门槛不够时拒绝语的当前等级写没过的人里最低的；门槛为只有 owner 时拒绝语写只限 owner，不写 Infinity。
    * @returns null 放行；否则为拒绝原因，可以是文字对象（读法同 {@link ExecutionGuard} 的返回值）
    */

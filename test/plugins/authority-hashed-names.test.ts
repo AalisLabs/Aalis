@@ -175,6 +175,25 @@ describe('authorize 带 alias', () => {
   });
 });
 
+describe('authorize 不带 alias：按这个名字此刻登记着的每一条判', () => {
+  it('同名两条只收紧一条即不过；那一条卸掉后照剩下的一条判，页上对它的改动与禁用都生效', async () => {
+    const { app, manager, act } = await boot({ authorityOverrides: { [`tool:${ALIAS_B}`]: { level: 3 } } });
+    manager.setUserLevel(ALICE, 1);
+    expect(toSource(manager.authorize([ALICE], { capability: 'tool:same', level: 1 }))).toContain('需等级 3');
+    await app.plugins.unload(B);
+    expect(manager.authorize([ALICE], { capability: 'tool:same', level: 1 })).toBeNull();
+
+    const request = { capability: 'tool:same', level: 'owner' as const };
+    expect(manager.authorize([ALICE], request)).not.toBeNull();
+    await act('setToolPolicy', { rowKey: `tool:${ALIAS_A}`, input: { level: '1' } });
+    expect(manager.authorize([ALICE], request)).toBeNull();
+    await act('denyCapability', { input: { pattern: `tool:${ALIAS_A}` } });
+    expect(toSource(manager.authorize([{ platform: 'webui', userId: 'console' }], request))).toContain(
+      `tool:${ALIAS_A}`,
+    );
+  });
+});
+
 describe('指令', () => {
   /** A、B 两个插件各登记一条 /status，门槛都是 1 */
   async function bootCommands(config: Record<string, unknown> = {}) {
@@ -204,6 +223,13 @@ describe('指令', () => {
     expect(await run('status')).toContain('需等级 3');
     expect(await run(STATUS_A)).toContain('需等级 3');
     expect(await run(STATUS_B)).toBe(`来自 ${B}`);
+  });
+
+  it('authorize 不带 alias 时每一层各按自己的写法判：只收紧一层即不过，带 alias 的只看那一层', async () => {
+    const { manager } = await bootCommands({ authorityOverrides: { [`command:${STATUS_B}`]: { level: 3 } } });
+    const request = { capability: 'command:status', level: 1 };
+    expect(toSource(manager.authorize([ALICE], request))).toContain('需等级 3');
+    expect(manager.authorize([ALICE], { ...request, alias: `command:${STATUS_A}` })).toBeNull();
   });
 
   it('权限页每层一行，行键 command:<alias>，显示带所属插件；不带 hash 的覆盖同时生效时写明', async () => {

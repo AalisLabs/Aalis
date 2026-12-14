@@ -55,7 +55,7 @@ export default definePlugin({
   3. `level >= 门槛` → 放行（owner 的 ∞ 在这一步放行）
   4. 所属权限组里有条目覆盖这个操作 → 放行；否则拒
 
-纯判定逻辑见 `packages/plugin-authority/src/authority-model.ts`（`resolveAccess`，纯函数、无副作用）。能力串形如 `command:<name>` / `tool:<name>`，管所有叫这个名字的；另有只指一条登记的 `command:<alias>` / `tool:<alias>`（`名字_hash`，见 [api-authority 的「两种写法」](../api/api-authority.md#两种写法)）。一次裁决两种写法都看：全局禁用与组的放行条目任一个命中即算，门槛覆盖带 hash 的那条压过不带的。
+纯判定逻辑见 `packages/plugin-authority/src/authority-model.ts`（`resolveAccess`，纯函数、无副作用）。能力串形如 `command:<name>` / `tool:<name>`，管所有叫这个名字的；另有只指一条登记的 `command:<alias>` / `tool:<alias>`（`名字_hash`，见 [api-authority 的「两种写法」](../api/api-authority.md#两种写法)）。一次裁决两种写法都看：全局禁用与组的放行条目任一个命中即算，门槛覆盖带 hash 的那条压过不带的。`authorize` 的请求不带 alias 时（范围外记录的裁决、编排节点送进已有会话之前的判定），按这个名字此刻登记着的每一条（与「操作门槛」页列的同一份登记）各带上它的 alias 判一遍，全部过了才放行，同名的几条里 owner 收紧了任何一条都不过；一条登记都没有的只看不带 hash 的写法。
 
 拒绝时 `authorize` 返回可直接展示的原因：硬禁命中返回 `已被系统禁用：<cap>`；等级不足（所属组也不覆盖）返回 `权限不足："<cap>" 需等级 N（当前 M）`，门槛只有 owner 的返回 `权限不足："<cap>" 只限 owner`。
 
