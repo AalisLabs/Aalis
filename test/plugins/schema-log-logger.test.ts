@@ -103,7 +103,7 @@ describe('LogHub', () => {
     expect(seen).toEqual(['a']);
   });
 
-  it('timestamp 是带本地时区偏移的 ISO-8601（非裸 Z），且可被 Date 解析回相同瞬间', () => {
+  it('timestamp 是带本地时区偏移的 ISO-8601（偏移为 0 时写 Z），解析出的时刻与此刻相差不到 1 秒', () => {
     const hub = new LogHub();
     const captured: string[] = [];
     hub.onEntry(e => captured.push(e.timestamp));

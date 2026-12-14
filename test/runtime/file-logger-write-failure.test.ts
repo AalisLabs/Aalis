@@ -136,7 +136,7 @@ describe('文件日志写失败', () => {
     try {
       await expect(setupFileLogger(file, 'aalis:runtime')).rejects.toMatchObject({ code: 'ENAMETOOLONG' });
       pumping = false;
-      // 排着的那几条各自失败一次，等它们都过完
+      // 清空失败后排着的那几条都不写（拒绝沿队列传下去，由没装上的那一支接住）；多等几拍，确认没有另记写失败
       for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
       expect(reported).toEqual([]);
     } finally {

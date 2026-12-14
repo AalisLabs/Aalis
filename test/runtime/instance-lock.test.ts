@@ -279,8 +279,14 @@ describe('acquireInstanceLock', () => {
   it.each([0, -200, 1.5])('锁里的 pid 是 %s（不是正整数）：按坏锁处理，不拿它去探测进程', pid => {
     writeLock(1, holder({ pid }));
     // 对 0 与负数发探测信号问的是进程组，总是「在」
-    const r = acquireInstanceLock(run, { probe: probe({ [SELF]: 'start-self' }, { exists: () => true }) });
+    const asked: number[] = [];
+    const exists = (asking: number): boolean => {
+      asked.push(asking);
+      return true;
+    };
+    const r = acquireInstanceLock(run, { probe: probe({ [SELF]: 'start-self' }, { exists }) });
     expect(r.ok).toBe(true);
+    expect(asked).toEqual([]);
     expect(files()).toEqual(['instance.2.lock']);
   });
 

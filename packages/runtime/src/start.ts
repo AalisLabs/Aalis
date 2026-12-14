@@ -234,7 +234,7 @@ export async function start(opts: StartOptions): Promise<App> {
   // 交给插件的数据目录是真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个路径
   // （记忆库按它记归属）
   const paths = derivePaths(realpathSync.native(declared.data), appDir, { ...names, profile: resolved.profile });
-  // 默认加载器从安装集的 package.json 找插件：缺了它会一个插件都不加载、照样启动，只留一行「发现 0 个插件」
+  // 默认加载器从安装集的 package.json 找插件：没有它一个插件都装不上，在这里写明原因、不启动
   if (!opts.pluginLoader && !existsSync(join(paths.app, 'package.json'))) {
     console.error(
       `${tag} The install directory ${paths.app} has no package.json, so there are no plugins to load.\n` +
@@ -297,7 +297,7 @@ export async function start(opts: StartOptions): Promise<App> {
   const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
   const runtimeScope = `${name}:runtime`;
 
-  // ── fatal handler（覆盖整个 async 启动过程）──
+  // ── fatal handler（此后的异步启动过程都由它接住）──
   let fileLogger: FileLoggerHandle | undefined;
   let handlingFatal = false;
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
@@ -375,7 +375,7 @@ export async function start(opts: StartOptions): Promise<App> {
   app.logger.info(versionLine('Aalis Core', '@aalis/core', coreManifest));
   app.logger.info(versionLine('Aalis Kernel', '@aalis/kernel', '@aalis/kernel/package.json', coreManifest));
 
-  // 宿主的根绑定：事件订阅、服务查询与宿主服务登记都经它，随 App 停止撤回
+  // 宿主的根绑定：服务查询与宿主服务登记都经它，随 App 停止撤回
   const host = app.bind({ provide, services });
   // 初始化或关闭迟迟不结束的插件由宿主点出来（内核不计时），先于任何插件登记接上
   reportSlowPlugins(app);

@@ -299,7 +299,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         };
         // 新进程报就绪、退出或被打断时摘掉监听（超时与就绪一样随即退出本进程，不必摘）：它已退出之后（回滚途中）再来的 abort
         // 不该再给它的进程组号发信号，那个号可能已归别的进程
-        const done = (o: 'ready' | 'timeout' | 'died' | 'interrupted') => {
+        const done = (o: 'ready' | 'died' | 'interrupted') => {
           clearTimeout(timer);
           opts.signal?.removeEventListener('abort', onAbort);
           resolveOutcome(o);
