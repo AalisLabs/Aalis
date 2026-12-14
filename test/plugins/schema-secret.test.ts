@@ -5,6 +5,7 @@ import {
   isSecretRef,
   mapSecretFields,
   parseConfig,
+  type SecretPosition,
   validateConfig,
 } from '../../packages/schema-config/src/index.js';
 
@@ -68,6 +69,24 @@ describe('mapSecretFields', () => {
     expect(mapSecretFields(SCHEMA, config, value => value)).toBe(config);
   });
 
+  it('位置带逐层的键：字段名里的点不切开，数组元素里的不带下标，path 是逐层的键用点拼起来的', () => {
+    const schema = {
+      'api.key': { type: 'string', label: 'K', secret: true },
+      group: { label: 'G', fields: { 'a.b': { type: 'string', label: 'T', secret: true } } },
+      list: { type: 'array', label: 'L', items: { token: { type: 'string', label: 'T', secret: true } } },
+    } satisfies ConfigSchema;
+    const seen: SecretPosition[] = [];
+    mapSecretFields(schema, { 'api.key': 'a', group: { 'a.b': 'b' }, list: [{ token: 'c' }] }, (value, at) => {
+      seen.push(at);
+      return value;
+    });
+    expect(seen).toEqual([
+      { path: 'api.key', keys: ['api.key'], inArray: false },
+      { path: 'group.a.b', keys: ['group', 'a.b'], inArray: false },
+      { path: 'list.token', keys: ['list', 'token'], inArray: true },
+    ]);
+  });
+
   it('回调返回 undefined 时删掉这个键', () => {
     expect(mapSecretFields(SCHEMA, { apiKey: 'a', plain: {} }, () => undefined)).toEqual({ plain: {} });
   });
@@ -88,7 +107,7 @@ describe('validateConfig 与 parseConfig 对引用的处理', () => {
 
   it('parseConfig：顶层密钥字段上还是引用时拒绝，即使有 default 也不回落，消息点名键名', () => {
     expect(() => parseConfig(SCHEMA, { apiKey: 'sk-PLACEHOLDER', uri: { $secret: 'mongo.uri' } })).toThrow(
-      '配置项 uri 引用的密钥 mongo.uri 不在宿主的密钥存储里',
+      '配置项 uri 引用的密钥 mongo.uri 不在宿主的密钥存储里，或在里面但值是空的',
     );
     let thrown: Error | undefined;
     try {

@@ -193,6 +193,19 @@ describe('applyPluginConfig', () => {
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
   });
 
+  it('字段名里带点的顶层密钥字段：同样写进原处引用的键，共用它的实例按新值重载', async () => {
+    const schema = { 'api.key': { type: 'string', label: 'Key', secret: true } } satisfies ConfigSchema;
+    const shared = { 'api.key': { $secret: 'shared' } };
+    const w = world({ plugins: { a: { ...shared }, b: { ...shared } } }, { shared: 'old-PLACEHOLDER' });
+    await registerFromDoc(w.app, w.store, definePlugin({ name: 'a', configSchema: schema, apply() {} }));
+    await registerFromDoc(w.app, w.store, definePlugin({ name: 'b', configSchema: schema, apply() {} }));
+
+    await w.host().applyPluginConfig('a', { 'api.key': 'new-PLACEHOLDER' });
+    expect(w.store.getPluginConfig('a')).toEqual(shared);
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('b')?.config).toEqual({ 'api.key': 'new-PLACEHOLDER' });
+  });
+
   it('共用这个键的实例处于禁用态：只换上新值、保持禁用，日志与热重载同一说法', async () => {
     const shared = { apiKey: { $secret: 'shared' } };
     const w = world(
@@ -421,6 +434,18 @@ describe('applyPluginConfig', () => {
     expect(kept.status).toBe('applied');
   });
 
+  it('本次提交新引入的引用指向值是空的键（null、空串）：同样算悬空、拒收，运行态与文档都不动', async () => {
+    const w = world({ plugins: { p: { model: 'm1' } } }, { n: null, e: '' });
+    const p = probe('p');
+    await registerFromDoc(w.app, w.store, p.definition);
+    await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'n' } })).rejects.toThrow(
+      'p 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：apiKey（键 n）',
+    );
+    await expect(w.host().applyPluginConfig('p', { apiKey: { $secret: 'e' } })).rejects.toThrow('apiKey（键 e）');
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1' });
+    expect(p.seen).toEqual([{ model: 'm1' }]);
+  });
+
   it('未登记、也没有可用定义的实例抛错（PUT 不经这里新建主实例）', async () => {
     const w = world({});
     await expect(w.host().applyPluginConfig('nobody', {})).rejects.toThrow('nobody 不存在');
@@ -435,6 +460,23 @@ describe('applyPluginConfig', () => {
     expect(result.status).toBe('applied');
     expect((result as { saveError?: Error }).saveError?.message).toBe('写盘失败');
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+  });
+
+  it('提交里新引入、指向缺省新键名的悬空引用照样拒收，不被同一次提交新建的键接上', async () => {
+    const schema = {
+      apiKey: { type: 'string', label: 'K', secret: true },
+      token: { type: 'string', label: 'T', secret: true },
+    } satisfies ConfigSchema;
+    const w = world({ plugins: { p: {} } });
+    await registerFromDoc(
+      w.app,
+      w.store,
+      definePlugin({ name: 'p', configSchema: schema, uses: { config }, apply() {} }),
+    );
+    await expect(
+      w.host().applyPluginConfig('p', { apiKey: 'k-PLACEHOLDER', token: { $secret: 'p.apiKey' } }),
+    ).rejects.toThrow('token（键 p.apiKey）');
+    expect(w.store.getPluginConfig('p')).toEqual({});
   });
 });
 
@@ -576,6 +618,48 @@ describe('孤儿键', () => {
     await w.store.persist(NO_NOTES);
     expect(w.savedSecrets.at(-1)).toEqual({ old: 'o' });
   });
+
+  it('密钥存储不落盘的宿主：落盘时删掉的孤儿键不因密钥文件之后的外部变更回到存储里', async () => {
+    let push!: (next: Record<string, unknown>) => void;
+    const store = createConfigStore({ plugins: {} }, undefined, {
+      values: {},
+      provider: {
+        watch: onChange => {
+          push = onChange;
+          return () => {};
+        },
+      },
+    });
+    store.watch(() => {});
+    store.commitSecrets(new Map([['k', 'k-PLACEHOLDER']]));
+    store.setPluginConfig('p', { apiKey: { $secret: 'k' } });
+    store.removePluginConfig('p');
+    await store.persist(NO_NOTES);
+    expect(store.unreferencedSecrets()).toEqual([]);
+    push({ other: 'o-PLACEHOLDER' });
+    expect(store.unreferencedSecrets()).toEqual(['other']);
+  });
+
+  it('删孤儿键的那次写密钥文件失败：键放回去，删的时候还没写进密钥文件的照旧算没写成，之后又被引用时随那次保存写出', async () => {
+    const w = world({ plugins: {} });
+    const gate = deferred();
+    w.hold.config = gate.promise;
+    const saving = w.store.persist(NO_NOTES);
+    // 写主配置途中提交键 k、引用它又去掉引用：k 成了孤儿候选，这时还没写进密钥文件
+    w.store.commitSecrets(new Map([['k', 'k-PLACEHOLDER']]));
+    w.store.setPluginConfig('q', { apiKey: { $secret: 'k' } });
+    w.store.removePluginConfig('q');
+    w.failSecretsSave.times = 1;
+    w.failSecretsSave.refused = false;
+    gate.resolve();
+    await saving;
+    expect(w.savedSecrets).toEqual([]);
+
+    w.store.setPluginConfig('q', { apiKey: { $secret: 'k' } });
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1), '主配置引用着的键写进了密钥文件').toEqual({ k: 'k-PLACEHOLDER' });
+    expect(w.savedConfigs.at(-1)?.plugins.q).toEqual({ apiKey: { $secret: 'k' } });
+  });
 });
 
 describe('没人引用的密钥', () => {
@@ -655,6 +739,152 @@ describe('写密钥文件途中的提交', () => {
   });
 });
 
+describe('主配置有尚未生效的外部修改，与之后按文件换下文档', () => {
+  const BASE = {
+    apiKey: { type: 'string', label: 'Key', secret: true },
+    baseUrl: { type: 'string', label: 'Base' },
+  } satisfies ConfigSchema;
+  const refusal = () => new ConfigSaveRefusedError('配置文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
+
+  it('provider 的 assertSavable 抛拒写错误：密钥文件一次都不写；之后文档按文件换下，没写成的密钥作废，运行态回到文件上的文档配旧密钥，再保存也不写进密钥文件', async () => {
+    const savedConfigs: ConfigDocument[] = [];
+    const savedSecrets: Record<string, unknown>[] = [];
+    const refuse = { on: false };
+    let emitConfig: ((next: ConfigDocument) => void) | undefined;
+    const fileDoc = (): ConfigDocument => ({
+      logLevel: 'error',
+      plugins: { p: { apiKey: { $secret: 'p.apiKey' }, baseUrl: 'https://a.example' } },
+    });
+    const { app, store } = hostedApp(fileDoc(), {
+      provider: {
+        save: snapshot => {
+          if (refuse.on) throw refusal();
+          savedConfigs.push(structuredClone(snapshot));
+        },
+        assertSavable: () => {
+          if (refuse.on) throw refusal();
+        },
+        watch: cb => {
+          emitConfig = cb;
+          return () => {};
+        },
+      },
+      secrets: {
+        values: { 'p.apiKey': 'sk-test-A-000' },
+        provider: { save: values => void savedSecrets.push(structuredClone(values)), watch: () => () => {} },
+      },
+    });
+    apps.push(app);
+    await registerFromDoc(app, store, definePlugin({ name: 'p', configSchema: BASE, apply() {} }));
+    installConfigHotReload(app, store, { registerConfiguredInstances: async () => {} });
+    const host = app.bind({ hostConfig }).hostConfig.use;
+
+    refuse.on = true;
+    const result = await host.applyPluginConfig('p', { apiKey: 'sk-test-B-000', baseUrl: 'https://b.example' });
+    expect(isConfigSaveRefused((result as { saveError?: unknown }).saveError)).toBe(true);
+    expect(savedSecrets, '密钥文件没写').toEqual([]);
+    expect(savedConfigs).toEqual([]);
+
+    // 外部修改热重载进来（没碰 p）：文档按文件换下
+    refuse.on = false;
+    emitConfig?.(fileDoc());
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ apiKey: 'sk-test-A-000', baseUrl: 'https://a.example' });
+    await host.save();
+    expect(savedSecrets, '被拒的那次提交的密钥不再写出').toEqual([]);
+    expect(savedConfigs.at(-1)?.plugins.p).toEqual(fileDoc().plugins.p);
+  });
+
+  it('没有待写的密钥时不问 assertSavable，有待写的密钥时写密钥文件之前问一次', async () => {
+    let checks = 0;
+    const store = createConfigStore(
+      { plugins: {} },
+      { save: () => {}, assertSavable: () => void checks++ },
+      { values: {}, provider: { save: () => {} } },
+    );
+    await store.persist(NO_NOTES);
+    expect(checks).toBe(0);
+    store.commitSecrets(new Map([['k', 'sk-test-000']]));
+    await store.persist(NO_NOTES);
+    expect(checks).toBe(1);
+  });
+
+  it('密钥存储不落盘的宿主：主配置热重载不作废还没写成的密钥', () => {
+    let emitConfig: ((next: ConfigDocument) => void) | undefined;
+    const store = createConfigStore(
+      { plugins: {} },
+      {
+        watch: cb => {
+          emitConfig = cb;
+          return () => {};
+        },
+      },
+      { values: {} },
+    );
+    store.watch(() => {});
+    store.commitSecrets(new Map([['p.apiKey', 'sk-test-000']]));
+    store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
+    emitConfig?.({ logLevel: 'error', plugins: { p: { apiKey: { $secret: 'p.apiKey' } } } });
+    expect(store.resolvePluginConfig('p', SCHEMA)).toEqual({ config: { apiKey: 'sk-test-000' }, dangling: [] });
+  });
+
+  it('按文件换下文档时密钥退回密钥文件上最后写出的那一份（写出待写的密钥、删掉孤儿键之后），之后才提交的不留', async () => {
+    const w = world(
+      { plugins: { p: { apiKey: { $secret: 'gone' } } } },
+      { gone: 'g-PLACEHOLDER', kept: 'k-PLACEHOLDER' },
+    );
+    w.store.watch(() => {});
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('q', { apiKey: { $secret: 'a' } });
+    await w.store.persist(NO_NOTES);
+    w.store.commitSecrets(new Map([['x', 'x-PLACEHOLDER']]));
+    w.emit.config?.({
+      logLevel: 'error',
+      plugins: { p: { apiKey: { $secret: 'gone' } }, q: { apiKey: { $secret: 'a' } } },
+    });
+    expect(w.store.resolvePluginConfig('q', SCHEMA).dangling).toEqual([]);
+    expect(w.host().unreferencedSecrets()).toEqual(['kept']);
+
+    w.store.removePluginConfig('p');
+    await w.store.persist(NO_NOTES);
+    expect(w.savedSecrets.at(-1)).toEqual({ kept: 'k-PLACEHOLDER', a: 'a-PLACEHOLDER' });
+    w.store.commitSecrets(new Map([['y', 'y-PLACEHOLDER']]));
+    w.emit.config?.({ logLevel: 'error', plugins: { q: { apiKey: { $secret: 'a' } } } });
+    expect(w.host().unreferencedSecrets(), '删掉的孤儿键不回来').toEqual(['kept']);
+  });
+
+  it('按文件换下文档时密钥退回密钥文件上最后读入的那一份：读入的值不退回旧值，读入时并进来的待写密钥不留', () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'v1-PLACEHOLDER' });
+    w.store.watch(() => {});
+    w.store.commitSecrets(new Map([['typed', 'typed-PLACEHOLDER']]));
+    w.emit.secrets?.({ k: 'v2-PLACEHOLDER' });
+    w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: { $secret: 'k' } } } });
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ apiKey: 'v2-PLACEHOLDER' });
+    expect(w.store.resolvePluginConfig('x', SCHEMA, { apiKey: { $secret: 'typed' } }).dangling).toHaveLength(1);
+  });
+
+  it('写密钥文件途中又有提交：按文件换下文档时密钥只留这次写出去的，途中提交的还没写进密钥文件，一并作废', async () => {
+    const w = world({ plugins: {} });
+    w.store.watch(() => {});
+    const gate = deferred();
+    w.hold.secrets = gate.promise;
+    w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
+    w.store.setPluginConfig('p', { apiKey: { $secret: 'a' } });
+    const saving = w.store.persist(NO_NOTES);
+    w.store.commitSecrets(new Map([['b', 'b-PLACEHOLDER']]));
+    w.store.setPluginConfig('q', { apiKey: { $secret: 'b' } });
+    gate.resolve();
+    await saving;
+    w.emit.config?.({
+      logLevel: 'error',
+      plugins: { p: { apiKey: { $secret: 'a' } }, q: { apiKey: { $secret: 'b' } } },
+    });
+    expect(w.store.resolvePluginConfig('p', SCHEMA).dangling).toEqual([]);
+    expect(w.store.resolvePluginConfig('q', SCHEMA).dangling).toEqual([{ path: 'apiKey', key: 'b' }]);
+  });
+});
+
 describe('登记、同步与热重载', () => {
   function loaderOf(definitions: PluginDefinition[]): PluginLoader {
     return {
@@ -663,7 +893,7 @@ describe('登记、同步与热重载', () => {
     };
   }
 
-  it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名（有 default 也不回落）', async () => {
+  it('悬空引用：登记时记 error 点名键，插件激活失败、消息点名键名', async () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'missing-key' } } } });
     const p = probe('p');
     const discovery = createPluginDiscovery(w.app, loaderOf([p.definition]), w.store);
@@ -697,6 +927,19 @@ describe('登记、同步与热重载', () => {
     ]);
     await w.host().applyPluginConfig('p', { apiKey: 'fixed-PLACEHOLDER', conns: [] });
     expect(w.host().danglingSecrets()).toEqual([]);
+  });
+
+  it.each([
+    null,
+    '',
+  ])('密钥存储里键在、值是 %j：与键不在一样，登记时记 error 点名键、插件激活失败，danglingSecrets 列出', async empty => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: empty });
+    const p = probe('p');
+    await createPluginDiscovery(w.app, loaderOf([p.definition]), w.store).loadAll();
+    expect(w.lines.filter(l => l.startsWith('error') && l.includes('apiKey（键 k）'))).toHaveLength(1);
+    expect(w.app.plugins.getPlugin('p')?.state).toBe('error');
+    expect(p.seen).toEqual([]);
+    expect(w.host().danglingSecrets()).toEqual([{ instanceId: 'p', refs: [{ path: 'apiKey', key: 'k' }] }]);
   });
 
   it('配置同步把文档里的明文移进密钥存储：插件拿到原值，落盘的文档只有引用，日志只写路径与键', async () => {

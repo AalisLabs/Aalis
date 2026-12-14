@@ -60,6 +60,11 @@ export interface ConfigProvider {
    * 跨 await 使用须自行复制；写的原子性与外部编辑的合并由实现自负。
    */
   save?(config: ConfigDocument, notes: ConfigNotes): void | Promise<void>;
+  /**
+   * 此刻 save 会被拒写时抛出与 save 相同的拒写错误，不写任何东西；不提供表示不会拒写。宿主在写密钥文件之前问它，
+   * 会拒写时密钥文件也不写。save 会拒写的实现须同时提供它，否则被拒的那次保存已经把密钥写出去了
+   */
+  assertSavable?(): void;
   /** 订阅外部对配置源的变更；返回 dispose */
   watch?(onChange: (next: ConfigDocument) => void): () => void;
 }
@@ -98,6 +103,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   notesChanged(notes: ConfigNotes): boolean;
   /**
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
+   * 配置文件的变更换下文档时，还没写成的密钥一并作废（密钥存储不落盘的宿主照旧留着）。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份。
    * 配置不落盘的宿主没有那一份可退：还没写成的密钥照写入失败时那样并进读入的内容，下次保存再写
    */
@@ -171,8 +177,11 @@ export function createConfigStore(
   let config = normalize(initial);
   // 配置文件上的那一份（最后读入或写出的）：密钥文件拒写之后按文件核对时，文档退回这一份
   let fileDoc = intoDocument(config);
-  let values = secretMap(secrets?.values ?? {});
-  // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们
+  // 密钥文件上的那一份（启动时读入、最后写出或读入的）：主配置按文件换下文档时，values 退回这一份
+  let fileSecrets = secretMap(secrets?.values ?? {});
+  let values = new Map(fileSecrets);
+  // 已提交、还没写进密钥文件的值：密钥文件在这期间被外部改动重新读入时并进新内容，文档里的引用可能正指着它们；
+  // 密钥存储能落盘时，主配置按文件换下文档就作废（见 watch）
   const pending = new Map<string, unknown>();
   // 密钥文件拒写过：配置落盘的宿主上，下一次密钥文件变更按文件核对，不再并进 pending（见 watch）。refusedGen 是拒写的代数：
   // 写成的那次保存只在它写盘期间没有新的拒写时清标志，并发的另一次保存被拒时标志留着
@@ -298,11 +307,15 @@ export function createConfigStore(
     persist: async notes => {
       const secretProvider = secrets?.provider;
       if (pending.size > 0 && secretProvider?.save) {
+        // 主配置这次会拒写时先抛，密钥文件也不写：否则这次提交只落盘一半，原处引用的键已换成新值、主配置还是旧的。
+        // 问过之后、写完密钥文件之前主配置文件又被别的进程改了的窗口消除不了，那时照旧只写成密钥文件
+        provider?.assertSavable?.();
         // 写盘途中可能有新的提交：写成后只清掉这次写出去、之后没再改过的
         const flushing = new Map(pending);
+        const writing = new Map(values);
         const gen = refusedGen;
         try {
-          await secretProvider.save(Object.fromEntries(values));
+          await secretProvider.save(Object.fromEntries(writing));
         } catch (err) {
           if (isConfigSaveRefused(err)) {
             refusedGen++;
@@ -310,6 +323,7 @@ export function createConfigStore(
           }
           throw err;
         }
+        fileSecrets = writing;
         // 写成了：盘上已是内存里的内容，不必再按文件核对（文件被原样改回后保存就会走到这里）
         if (refusedGen === gen) secretsRefused = false;
         for (const [key, value] of flushing) if (pending.get(key) === value) pending.delete(key);
@@ -328,6 +342,8 @@ export function createConfigStore(
         const onDisk = referencedKeys(written.plugins);
         const live = referencedKeys(config.plugins);
         const removed = new Map<string, unknown>();
+        // 其中删的时候还没写进密钥文件的：一并从 pending 里拿掉（留着的话密钥文件下一次变更会把它并回来），放回去时照旧算没写成
+        const unwritten = new Set<string>();
         for (const key of orphanCandidates) {
           // 刚写出的文档与内存文档对它的引用不一致（落盘途中才去掉或才引用的）：留作候选，下次落盘后再判
           if (onDisk.has(key) !== live.has(key)) continue;
@@ -335,13 +351,17 @@ export function createConfigStore(
           if (live.has(key) || !values.has(key)) continue;
           removed.set(key, values.get(key));
           values.delete(key);
+          if (pending.delete(key)) unwritten.add(key);
         }
         if (removed.size > 0 && secretProvider?.save) {
+          const writing = new Map(values);
           try {
-            await secretProvider.save(Object.fromEntries(values));
+            await secretProvider.save(Object.fromEntries(writing));
+            fileSecrets = writing;
           } catch {
             for (const [key, value] of removed) {
               values.set(key, value);
+              if (unwritten.has(key)) pending.set(key, value);
               orphanCandidates.add(key);
             }
           }
@@ -363,13 +383,20 @@ export function createConfigStore(
         const doc = intoDocument(normalized);
         config = normalized;
         fileDoc = doc;
+        // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
+        // 改动已经不在了，同密钥文件拒写之后按文件核对，一并作废、values 退回密钥文件上那一份。密钥存储不落盘的宿主没有那一份，照旧
+        if (secrets?.provider?.save) {
+          pending.clear();
+          values = new Map(fileSecrets);
+        }
         onChangeCallback?.(previous);
       });
       const secretsWatch = secrets?.provider?.watch?.(next => {
         // 这一支多半不换文档对象，回调里的同步就地改它：交出去的是改动前的一份拷贝，回调才比得出文档变没变
         const previous = intoDocument(config);
         // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
-        values = secretMap(next);
+        fileSecrets = secretMap(next);
+        values = new Map(fileSecrets);
         // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
         // 配置不落盘的宿主没有那一份可退，作废了密钥文档里的引用就悬空：照没被拒时的做法，没写成的并进读入的内容，下次保存再写
         const reconcile = secretsRefused && provider?.save !== undefined;

@@ -165,7 +165,15 @@ export function isSecretRef(value: unknown): value is SecretRef {
 
 /** 密钥字段在 schema 里的位置，交给 {@link mapSecretFields} 的回调 */
 export interface SecretPosition {
-  /** 点号路径，数组元素里的字段不带下标：`apiKey`、`auth.token`、`connections.accessToken` */
+  /**
+   * 逐层的键，数组元素里的字段同样不带下标：`['apiKey']`、`['auth', 'token']`、`['connections', 'accessToken']`。
+   * 字段名本身带点时不切开（`['api.key']`），按位置找值用它
+   */
+  keys: readonly string[];
+  /**
+   * keys 用点拼起来的路径：`apiKey`、`auth.token`、`connections.accessToken`。只用来给人看与起名：字段名带点时
+   * 不同位置可能拼出同一个路径（顶层的 `auth.token` 与分组 auth 下的 token）
+   */
   path: string;
   /** 字段在数组元素里（同一个 path 对应多个值） */
   inArray: boolean;
@@ -184,7 +192,7 @@ export function mapSecretFields(
   const visit = (
     fields: Record<string, unknown>,
     source: Record<string, unknown>,
-    prefix: string,
+    prefix: readonly string[],
     inArray: boolean,
   ): Record<string, unknown> => {
     let out = source;
@@ -198,23 +206,25 @@ export function mapSecretFields(
       const value = source[key];
       if ('fields' in entry) {
         if (isRecord(value) && isRecord(entry.fields)) {
-          const next = visit(entry.fields, value, `${prefix}${key}.`, inArray);
+          const next = visit(entry.fields, value, [...prefix, key], inArray);
           if (next !== value) put(key, next);
         }
       } else if (entry.type === 'array') {
         if (Array.isArray(value) && isRecord(entry.items)) {
           const items = entry.items;
-          const next = value.map(item => (isRecord(item) ? visit(items, item, `${prefix}${key}.`, true) : item));
+          const keys = [...prefix, key];
+          const next = value.map(item => (isRecord(item) ? visit(items, item, keys, true) : item));
           if (next.some((item, i) => item !== value[i])) put(key, next);
         }
       } else if (entry.secret === true && value !== undefined) {
-        const next = fn(value, { path: prefix + key, inArray });
+        const keys = [...prefix, key];
+        const next = fn(value, { keys, path: keys.join('.'), inArray });
         if (next !== value) put(key, next);
       }
     }
     return out;
   };
-  return visit(isRecord(schema) ? schema : {}, config, '', false);
+  return visit(isRecord(schema) ? schema : {}, config, [], false);
 }
 
 export interface SchemaGroup {
@@ -630,25 +640,9 @@ export function removeExtraFields(
       removed?.push(prefix + key);
       continue;
     }
-    const schemaDef = schema[key] as Record<string, unknown>;
-    if (schemaDef.type === 'array') {
-      result[key] = value;
-    } else if (
-      schemaDef.fields &&
-      typeof schemaDef.fields === 'object' &&
-      value !== null &&
-      typeof value === 'object' &&
-      !Array.isArray(value)
-    ) {
-      result[key] = removeExtraFields(
-        value as Record<string, unknown>,
-        schemaDef.fields as Record<string, unknown>,
-        removed,
-        `${prefix + key}.`,
-      );
-    } else {
-      result[key] = value;
-    }
+    const { fields } = schema[key] as Record<string, unknown>;
+    result[key] =
+      isRecord(fields) && isRecord(value) ? removeExtraFields(value, fields, removed, `${prefix + key}.`) : value;
   }
   return result;
 }

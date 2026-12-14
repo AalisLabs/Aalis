@@ -50,6 +50,8 @@ interface YamlFile<T> {
    * 拒写，抛 {@link ConfigSaveRefusedError}（只带路径）。沿用原文件权限位的文件，生成的文本与盘上相同时不重写
    */
   save(render: (previous: string | null) => string): void;
+  /** 此刻 {@link save} 会拒写时抛出同样的错误，不写任何东西：与 save 走同一道写前比对 */
+  assertSavable(): void;
   /**
    * 监听文件所在目录（按文件名过滤）+ 300ms 去抖，按与上次读入或写出的内容比对去重（自写回不触发）；
    * 拒写之后的下一次变更不去重；武装后立即核对一次。返回退订
@@ -159,24 +161,35 @@ export function openYamlFile<T extends object>(givenPath: string, opts: YamlFile
 
   const initial = load();
 
+  /**
+   * 写前比对磁盘实况，返回盘上的文本（没有文件时为 null）：盘上内容必须仍是本进程最后读入或写出的那份。不是，就有尚未生效的
+   * 外部修改（去抖窗口内、监听未武装、解析失败被搁置、另一个进程写过），整份覆写会把它静默丢弃，所以拒写。
+   * 文件不存在时没有可保护的内容，照写。
+   */
+  function checkSavable(): string | null {
+    let onDisk: string | null = null;
+    try {
+      onDisk = readFileSync(absPath, 'utf-8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    if (onDisk !== null && onDisk !== raw) {
+      reconcilePending = true;
+      const reason = t('saveRefused', { file: label, path: absPath });
+      throw withText(new ConfigSaveRefusedError(reason.source), reason);
+    }
+    return onDisk;
+  }
+
   return {
     initial,
 
+    assertSavable() {
+      checkSavable();
+    },
+
     save(render) {
-      // 写前比对磁盘实况：盘上内容必须仍是本进程最后读入或写出的那份。不是，就有尚未生效的外部修改
-      // （去抖窗口内、监听未武装、解析失败被搁置、另一个进程写过），整份覆写会把它静默丢弃，所以拒写。
-      // 文件不存在时没有可保护的内容，照写。
-      let onDisk: string | null = null;
-      try {
-        onDisk = readFileSync(absPath, 'utf-8');
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      }
-      if (onDisk !== null && onDisk !== raw) {
-        reconcilePending = true;
-        const reason = t('saveRefused', { file: label, path: absPath });
-        throw withText(new ConfigSaveRefusedError(reason.source), reason);
-      }
+      const onDisk = checkSavable();
       const text = render(onDisk);
       // 文本与盘上相同：不重写，盘上已是内存里的内容，也不必再按文件核对。固定权限位的文件照写：重写顺带把权限位收回来
       if (text === onDisk && opts.mode === undefined) {

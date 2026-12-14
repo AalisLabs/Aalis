@@ -72,7 +72,7 @@ export function splitSecrets(
   const placed: SplitSecrets['placed'] = [];
   const doc = mapSecretFields(schema, submitted, (value, at) => {
     if (!isSecretValue(value)) return value;
-    const held = at.inArray ? undefined : refAt(base, at.path);
+    const held = at.inArray ? undefined : refAt(base, at.keys);
     const clash =
       held !== undefined && [writes, earlier].some(w => w.has(held) && !sameConfigValue(w.get(held), value));
     const key =
@@ -86,13 +86,14 @@ export function splitSecrets(
 
 export interface ResolvedSecrets {
   config: Record<string, unknown>;
-  /** 引用的键不在密钥存储里：引用原样留在 config 里，插件的 parseConfig 会拒绝激活 */
+  /** 引用的键不在密钥存储里，或在、值是空的：引用原样留在 config 里，插件的 parseConfig 会拒绝激活 */
   dangling: Array<{ path: string; key: string }>;
 }
 
 /**
  * 文档形态解析成运行态：密钥字段上的引用换成密钥存储里的值。键不在存储里时不回落任何东西，引用原样留着，
- * 让插件激活失败、点名键名（回落默认值会悄悄连上别的东西，例如默认的本机数据库）。
+ * 让插件激活失败、点名键名（回落默认值会悄悄连上别的东西，例如默认的本机数据库）。键在、值却是 isSecretValue 不认的
+ * 空值（手改 secrets.yaml 清空或写成 `''`，宿主自己不这样写）同样处理：交出去插件的 parseConfig 会把它当没填、取默认值。
  */
 export function resolveSecrets(
   schema: ConfigSchema | undefined,
@@ -103,7 +104,7 @@ export function resolveSecrets(
   const config = mapSecretFields(schema, doc, (value, at) => {
     if (!isSecretRef(value)) return value;
     const hit = lookup(value.$secret);
-    if (hit) return hit.value;
+    if (hit && isSecretValue(hit.value)) return hit.value;
     dangling.push({ path: at.path, key: value.$secret });
     return value;
   });
@@ -120,12 +121,15 @@ export function secretPlaces(places: ResolvedSecrets['dangling']): TextRef[] {
   return places.map(({ path, key }) => t('secretAt', { path, key }));
 }
 
-/** 按点号路径取顶层或分组里那个位置上的、可以往里写的引用键：危险键名不算 */
-function refAt(config: Record<string, unknown>, path: string): string | undefined {
+/**
+ * 按逐层的键（SecretPosition 的 keys）取顶层或分组里那个位置上的、可以往里写的引用键：危险键名不算。
+ * 不按 path 切点号：字段名本身带点时会切错层
+ */
+function refAt(config: Record<string, unknown>, keys: readonly string[]): string | undefined {
   let value: unknown = config;
-  for (const part of path.split('.')) {
+  for (const key of keys) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    value = Object.hasOwn(value, part) ? (value as Record<string, unknown>)[part] : undefined;
+    value = Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
   }
   return isSecretRef(value) && !isUnsafeConfigKey(value.$secret) ? value.$secret : undefined;
 }

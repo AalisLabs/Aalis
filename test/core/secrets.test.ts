@@ -111,6 +111,33 @@ describe('splitSecrets', () => {
     expect([...writes.keys()]).toEqual(['p.conns.token-3', 'p.conns.token-4']);
   });
 
+  it('字段名里带点：按逐层的键找原处的引用；顶层的 auth.token 与分组 auth 下的 token 各写各的键', () => {
+    const schema = {
+      'api.key': { type: 'string', label: 'K', secret: true },
+      'auth.token': { type: 'string', label: 'T', secret: true },
+      auth: { label: 'A', fields: { token: { type: 'string', label: 'T', secret: true } } },
+    } satisfies ConfigSchema;
+    const base = {
+      'api.key': { $secret: 'k' },
+      'auth.token': { $secret: 'top' },
+      auth: { token: { $secret: 'grouped' } },
+    };
+    const inUse = new Set(['k', 'top', 'grouped']);
+    const { doc, writes } = splitSecrets(
+      schema,
+      'p',
+      { 'api.key': 'v0', 'auth.token': 'v1', auth: { token: 'v2' } },
+      base,
+      key => inUse.has(key),
+    );
+    expect(doc).toEqual(base);
+    expect([...writes]).toEqual([
+      ['k', 'v0'],
+      ['top', 'v1'],
+      ['grouped', 'v2'],
+    ]);
+  });
+
   it('map 整个值是一个密钥', () => {
     const { doc, writes } = splitSecrets(SCHEMA, 'mcp', { env: { TOKEN: 'v' } }, {}, free);
     expect(doc).toEqual({ env: { $secret: 'mcp.env' } });
@@ -133,8 +160,14 @@ describe('resolveSecrets', () => {
     });
     expect(dangling).toEqual([{ path: 'conns.token', key: 'gone' }]);
     expect(describeDangling('p', dangling).source).toBe(
-      'p 引用的密钥不在 secrets.yaml 里：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
+      'p 引用的密钥不在 secrets.yaml 里，或在里面但值是空的：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
     );
+  });
+
+  it.each([[null], [''], [{}], [[]]])('键在、值是 %j（没填的值）：与键不在一样，引用原样留着并列进 dangling', empty => {
+    const { config, dangling } = resolveSecrets(SCHEMA, { apiKey: { $secret: 'k' } }, () => ({ value: empty }));
+    expect(config).toEqual({ apiKey: { $secret: 'k' } });
+    expect(dangling).toEqual([{ path: 'apiKey', key: 'k' }]);
   });
 });
 

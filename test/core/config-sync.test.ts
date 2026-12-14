@@ -386,7 +386,7 @@ describe('syncPluginDefaults 政策', () => {
   });
 
   // configSchema 是唯一声明来源：默认值从 field.default 派生（defaultsFrom），
-  // 白名单就是 schema 的键集。以下覆盖用户点名的三条底线行为。
+  // 白名单就是 schema 的键集。
   it('schema 派生默认值回填缺失字段（深合并，已有值不覆盖）', async () => {
     const { app, store } = makeApp({ p2: { b: 2 } });
     const mod = definePlugin({

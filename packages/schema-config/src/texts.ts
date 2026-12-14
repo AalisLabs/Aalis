@@ -34,7 +34,7 @@ const SOURCE = {
   executable: '须为绝对路径或命令名（不含路径分隔符）',
   baseUrl: '须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码',
   reservedKey: '保留键不可用',
-  secretUnresolved: '引用的密钥 {key} 不在宿主的密钥存储里',
+  secretUnresolved: '引用的密钥 {key} 不在宿主的密钥存储里，或在里面但值是空的',
   validateFailed: '{reason}',
   validateError: '校验时出错',
   notObject: '配置整体期望对象，改正后生效',

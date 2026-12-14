@@ -37,6 +37,7 @@ interface FsYamlConfigProviderResult {
  * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警并以内存默认配置启动
  * - `save()` 原子写回：键上方的整行注释按交来的说明生成，盘上那一份里各键的次序与行尾注释留着（见 config-text.ts）；
  *   写前比对盘上内容，有尚未生效的外部修改时拒写（抛 `ConfigSaveRefusedError`，只带路径）；生成的文本与盘上相同时不重写
+ * - `assertSavable()` 走同一道比对、不写：宿主写密钥文件之前先问，主配置会拒写时密钥文件也不写
  * - `watch()` 监听配置文件所在目录（按文件名过滤）+ 300ms 去抖，按内容比对去重，避免自激；武装后立即核对一次
  *
  * 读写与监听的细节见 {@link openYamlFile}，与密钥文件共用。
@@ -57,6 +58,7 @@ export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsY
     config: file.initial,
     provider: {
       save: (config, notes) => file.save(previous => renderConfigText(fileDocument(config), previous, notes)),
+      assertSavable: file.assertSavable,
       watch: file.watch,
     },
   };

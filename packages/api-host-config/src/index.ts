@@ -121,7 +121,7 @@ export interface HostConfig {
    * 重载受理之后、返回之前运行态已被后受理的另一次提交取代（如重载叫停的那次激活在取消时又提交了同一个实例）时，以后受理的
    * 那一份为准：这一次返回 `applied`、`changed` 为 false，不写文档与密钥、不落盘，也不记裁剪的告警。
    * 参数不合法时抛错：id 不合法，submitted 不是纯对象（null、数组、标量），或实例没登记、也没有可用来新建它的同模块定义（模块须已登记且声明 reusable）。
-   * 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）同样抛错，运行态与文档都不动；提交前就悬空、原样带回的放行。
+   * 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的，或在存储里但值是空的）同样抛错，运行态与文档都不动；提交前就悬空、原样带回的放行。
    */
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
   /** 删掉实例的配置段，只改文档；落盘之后，不再被任何配置引用的密钥由宿主从密钥存储里一并删掉 */
@@ -134,7 +134,7 @@ export interface HostConfig {
    */
   removeSecret(key: string): void;
   /**
-   * 配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。
+   * 配置里引用了密钥存储里没有的键（或键在、值是空的）的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。
    * 这样的引用宿主原样交给插件：经 `parseConfig` 读配置的插件激活失败，不经它的照常激活、拿到的是引用对象
    */
   danglingSecrets(): Array<{ instanceId: string; refs: Array<{ path: string; key: string }> }>;

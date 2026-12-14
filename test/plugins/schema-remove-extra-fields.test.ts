@@ -24,6 +24,15 @@ describe('removeExtraFields', () => {
     expect(removed.sort()).toEqual(['g.deepJunk', 'keep']);
   });
 
+  it('SchemaGroup 字段的值不是纯对象（字符串、数字、null、数组）：原样保留，不往里裁', () => {
+    const removed: string[] = [];
+    const schema = { g: { label: 'G', fields: { in: { type: 'number', label: 'I' } } } };
+    for (const value of ['ab', 5, null, [{ junk: 1 }]]) {
+      expect(removeExtraFields({ g: value }, schema, removed)).toEqual({ g: value });
+    }
+    expect(removed).toEqual([]);
+  });
+
   it('map 字段的值整体保留，不按键裁剪', () => {
     const removed: string[] = [];
     const out = removeExtraFields({ env: { TOKEN: 'x', OTHER: 'y' } }, { env: { type: 'map', label: 'E' } }, removed);
