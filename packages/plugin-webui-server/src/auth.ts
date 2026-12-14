@@ -170,9 +170,10 @@ interface AuthSystem {
  * - 请求的主机名与来源已由网络服务在入站时核对（见 @aalis/api-network 的 serve）：DNS 重绑定的网页与跨源的改状态请求到不了
  *   这里，不进登录的比对与计数，带着 cookie 也不放行
  * - `?token=` 与登录接口按来源地址限速：失败计数见 LOGIN_MAX_FAILURES、LOGIN_FAILURE_WINDOW_MS，成功清零。
- *   别的站点打开的 `?token=` 不比对也不计数，免得别人借 owner 的浏览器替 owner 把地址锁住。带 cookie 的请求不计数，带着有效
- *   cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32 个字符），
- *   按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住
+ *   别的站点打开的 `?token=` 不比对也不计数，免得别人借 owner 的浏览器替 owner 把地址锁住。按 cookie 认证不计数、不受锁定，
+ *   带着有效 cookie 打开的 `?token=` 也不比对、不计数、不受锁定：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32
+ *   个字符），按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。
+ *   登录接口不看 cookie，带着有效 cookie 提交的照样计数、受锁定
  * - 身份恒为 `webui:console`（owner 级，单人模式语义）
  * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名
  * - cookie 名按应用名与端口（`<应用名>_webui_token_<端口>`）：cookie 不分端口，同一台机器上的实例只要应用名或端口不同，

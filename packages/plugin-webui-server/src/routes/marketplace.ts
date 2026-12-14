@@ -30,14 +30,14 @@ const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 // 每类单独检索；搜索源的全文/相似词结果仍须核对声明的关键词。
 const AALIS_KEYWORDS = ['aalis-plugin', 'aalis-util', 'aalis-api', 'aalis-schema', 'aalis-interface'];
 const SEARCH_TIMEOUT_MS = 8000;
-// 依赖图端点专用：这里的 name 被拼进 **registry URL 的路径段**（`${base}/${name}`），
-// 需要挡的是 `..` / 查询串注入，不是 npm 的 argv 面。
-// 装/卸/更新三条路径的包名校验都在 package-manager 服务层（validatePackageSpec /
-// buildUpdateSpecs）——那里是所有调用方的必经之路，路由不再自带第二份 argv 面校验。
+// 纯包名的写法：包名拼进 **安装源地址的路径段**（`${base}/${name}` 的 packument 与 `/latest`）或安装集里
+// `node_modules/<包名>` 的路径之前先过它，需要挡的是 `..` / 查询串注入，不是 npm 的 argv 面；远端清单里的依赖键也按它筛。
+// 装/卸/更新交给 npm 的包名规格由 package-manager 服务层（validatePackageSpec / buildUpdateSpecs）
+// 校验——那里是所有调用方的必经之路，路由不再自带第二份 argv 面校验。
 //
 // 这一份**不含版本段**，与服务层那份（`validatePackageSpec`，允许 `name@version` 因为它要过 npm argv）
-// 刻意不同：packument URL 是 `${base}/${name}`，带上 `@1.2.3` 必然 404，而 404 只会让
-// `if (r.ok)` 静默跳过、前端拿到一张空图而不是 400。收成纯包名后这类输入直接被拒。
+// 刻意不同：packument URL 是 `${base}/${name}`，带上 `@1.2.3` 必然 404，而 404 只会被当成没取到
+// （如依赖图给一张空图），不是 400。收成纯包名后这类输入直接被拒。
 const PKG_NAME_RE = /^(@[a-z0-9][a-z0-9\-_.]*\/)?[a-z0-9][a-z0-9\-_.]*$/i;
 
 /**
@@ -1105,8 +1105,9 @@ export function registerMarketplaceRoutes(
   });
 
   // 安装：owner 级（安装第三方代码 = 高危）。
-  // 形状校验只做「是不是字符串」；包名的安全校验在 package-manager 的 validatePackageSpec
-  // 里统一做——那里是所有调用方（含直接拿服务的插件）的必经之路，也只有那一份实现。
+  // 交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
+  // 的必经之路；不带版本时这里只判「是不是字符串」。带版本时先校验包名（拼进安装源地址之前，见 PKG_NAME_RE）、版本与渠道，
+  // 再向安装源核这个版本在不在、属不属于所选渠道、比不比已装的新。
   route(expressApp, 'POST /api/marketplace/install', async (req, res) => {
     const npmPkg = req.body?.name;
     if (typeof npmPkg !== 'string') {
