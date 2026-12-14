@@ -306,6 +306,37 @@ describe('写：按档位', () => {
     expect(codeOf(judgeReach(darwin('workspace'), { effect: 'read', path: '/u/.volume/a' }))).toBe('allow');
   });
 
+  it('macOS 上的终端设备（新旧两种伪终端的从端与主端、ptmx、控制终端、控制台）命令在沙箱里跑的档位读写直接拒，不可申请；全机照常放行，别的系统上照常判；命令要用的设备不在里面', () => {
+    const darwin = (tier: AccessTier) => reachOf({ tier, lists: { ...LISTS, platform: 'darwin' } });
+    const terminals = [
+      '/dev/ttys004',
+      '/dev/ttys1000',
+      '/dev/ttyp0',
+      '/dev/ttywf',
+      '/dev/ptyqa',
+      '/dev/ptmx',
+      '/dev/tty',
+    ];
+    for (const path of [...terminals, '/dev/console'])
+      for (const effect of ['read', 'write'] as const)
+        for (const tier of ['readonly', 'isolated', 'workspace'] as const)
+          expect(codeOf(judgeReach(darwin(tier), { effect, path })), `${tier} ${effect} ${path}`).toBe(
+            'deny:terminal-device',
+          );
+    expect(codeOf(judgeReach(darwin('full'), { effect: 'read', path: '/dev/ttys004' }))).toBe('allow');
+    expect(codeOf(judgeReach(reachOf(), { effect: 'read', path: '/dev/ttys004' }))).toBe('allow');
+    for (const path of [
+      '/dev/null',
+      '/dev/zero',
+      '/dev/urandom',
+      '/dev/fd/0',
+      '/dev/tty.debug-console',
+      '/dev/ttysx',
+      '/u/dev/tty',
+    ])
+      expect(codeOf(judgeReach(darwin('workspace'), { effect: 'read', path })), path).toBe('allow');
+  });
+
   it('伪装裸仓库要的 HEAD 只有写要批，仓库的 git 目录里的除外', () => {
     expectRows(
       [

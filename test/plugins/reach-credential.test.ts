@@ -434,6 +434,20 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     expect(g.judged).toEqual([]);
     expect(await darwin.allows('read', '/.vol/16777220/2')).toBe(false);
   });
+
+  it('macOS 上的终端设备：直接拒，不交守卫，回话写明读写不了', async () => {
+    const darwin = issueCredential(
+      () => reachOf({ ...PROJECT, tier: 'workspace', lists: { ...LISTS, platform: 'darwin' } }),
+      { ...deps, canonical: async (path: string) => path },
+    );
+    const g = guard();
+    expect(await darwin.require([{ effect: 'read', path: '/dev/ttys004' }], g.approve)).toEqual({
+      allowed: false,
+      message: '读 /dev/ttys004：终端设备，命令在沙箱里跑的档位读写不了',
+    });
+    expect(g.judged).toEqual([]);
+    expect(await darwin.allows('write', '/dev/ttys004')).toBe(false);
+  });
 });
 
 describe('命令的上限：凭据带此刻档位的上限，执行命令之前量上限里的文件夹', () => {

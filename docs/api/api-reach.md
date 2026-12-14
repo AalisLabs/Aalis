@@ -122,13 +122,14 @@ type ReachAskReason =
 type ReachDecision =
   | { verdict: 'allow' }
   | { verdict: 'ask'; reason: ReachAskReason }
-  | { verdict: 'deny'; rule: 'no-local-effect' | 'by-id-path' }      // 没有本地效果，或按编号够到文件的写法；不可申请
+  | { verdict: 'deny'; rule: 'no-local-effect' | 'by-id-path' | 'terminal-device' } // 没有本地效果、按编号够到文件的写法或终端设备；不可申请
   | { verdict: 'deny'; rule: 'boundary-policy'; reason: ReachAskReason }; // 要人批时直接拒绝
 ```
 
 各条怎么判：没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，受保护清单也不拦。命令在沙箱里跑的档位：
 
 - macOS 上按卷与文件编号够到文件的两种写法（`/.vol`、`/.resolve` 下的路径）取不到真实路径、判不出是哪个路径，读写一律拒（`by-id-path`）。
+- macOS 上的终端设备读写一律拒（`terminal-device`）：打开别的终端就读得走那里敲的字（关了回显的口令也一样）、写得进那个终端。按 `/dev` 下终端设备的全部写法列：新式伪终端的从端 `ttys` 加编号，旧式伪终端的从端 `tty` 与主端 `pty` 各接 `p` 到 `w` 与一位十六进制数，`ptmx`，控制终端 `tty`，控制台 `console`；串口（`tty.*`、`cu.*`）不在里面，命令要用的 `/dev/null`、`/dev/zero`、`/dev/random`、`/dev/urandom`、`/dev/fd`、`/dev/std*` 也不在。沙箱策略的 `alwaysDeny` 是同一份。
 - 写一个路径依次看：读写都要批的，本会话临时区除外（问，`guard-read-write`，与读同样）→ 只有写要批的（问，`guard-write`）→ 在不问就能写的根里放行 → 其余为范围外写（`write-path`）。整个换掉一个路径时，它装着哪张清单里某条写成具体位置的规则管的那一截，就按那张清单同样问：换掉它就换掉了里面受保护的那一截，不用写它本身。装着的位置：以具体路径为根的规则（`{ path }`），是根本身或上级；目录加余下一截的规则（`{ under, rest }`），是那个目录本身或上级，以及余下一截开头整段的几级（每级是固定的名字或任一个名字 `[^/]+`，遇到别的写法就停，如 `^/packages/[^/]+/(dist|node_modules)(/|$)` 是 `packages` 与 `packages/<包>`）。按名字匹配的、整条正则的规则不这样算。
 - 读：本会话临时区总读得到；读写都要批的要问（`guard-read-write`）；属性写着读限在围栏内（`read: 'fence'`）的，路径不在 `readRoots` 里要问（`read-path`；没有 `readRoots` 按一个根都没有算）；其余放行。
 - 执行：申请在宿主上执行的要问（`host-exec`）；其余放行。
@@ -175,6 +176,7 @@ interface SandboxPolicy {
   writeExceptions: readonly PathRule[]; // 拒写之后放回：锚定在围栏各根下的 node_modules
   locatedDeny: readonly PathRule[];     // 两张清单里写成具体位置的拒写（同样不算本会话临时区），连同装着它们的那几级，排在上面各段之后
   writeAllow: readonly PathRule[];      // 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径
+  alwaysDeny: readonly PathRule[];      // 排在读写各段之后、读写一律拒：macOS 上的终端设备（判定的 terminal-device 同一份），别的系统上为空
   network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：围栏各根（workRoots）与本会话临时区
 }
@@ -186,7 +188,8 @@ function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean
 各段的先后（后面的压过前面的），沙箱的生成器照这个顺序翻译：
 
 - 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒 → `readAllow` 放回；
-- 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `locatedDeny` 拒 → `writeAllow` 放回。
+- 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `locatedDeny` 拒 → `writeAllow` 放回；
+- 最后 `alwaysDeny` 读写一律拒，前面放的（含生成器另放的系统目录）都放不回。
 
 `locatedDeny` 里装着各条规则的那几级（与判定里整个换掉要问的同一组位置）各是一条只中那一处的规则（`{ under: 那一级, rest: '^$' }`），拒写它就是它本身不能改名、删除、新建，里面照写；具体的几级（具体路径的上级，目录加余下一截的那个目录与它的上级）只列在 `write` 的根里的，根外本来写不了。
 
@@ -235,7 +238,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取；整个换掉的取上级的真实路径接上最后一段，最后一段是链接时不跟随，判的是链接本身，与存储移动、删除的是同一个路径），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为档位许可这一项（判定放行），要问的不在范围内、带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
 - `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件的大小合计（不跟符号链接，`folders` 本身被换成链接的同样不跟、不计；目录不在、量的期间删掉的不计），合计一超过 `bytes` 就停下不再往下量，判不行，回量了哪些、上限、先删掉用不着的文件；读不了的目录（没有权限等）量不出，判不行并写明是哪一个。同时在量的项有上限，判定交回时没有还在走的量。
 - `allows` 同样先规整路径（`whole` 的同样只取上级的真实路径），按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进受保护清单等要按别的原因问的不认）；拒的不认。
-- `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
+- `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；「要人批时」为直接拒绝的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径；终端设备写明命令在沙箱里跑的档位读写不了。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境（工作区在场所的主目录下取，聊天窗口在用户主目录下取），别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。
 - `networkUnavailable`：按此刻的触及与这次调用批过的目标现算：沙箱里的命令该联网（`commandOnline`）而触及的 `proxy` 给不出端口时是它的原因，这时命令按断网起，起命令的把它写进回给模型的结果（[sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；不该联网、有代理或命令不在沙箱里跑时没有。

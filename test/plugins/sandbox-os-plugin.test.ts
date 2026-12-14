@@ -139,6 +139,7 @@ const POLICY: SandboxPolicy = {
   writeExceptions: [],
   locatedDeny: [],
   writeAllow: [],
+  alwaysDeny: [],
   network: 'off',
   unixSockets: [],
 };

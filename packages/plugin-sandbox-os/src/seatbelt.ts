@@ -5,6 +5,7 @@
 //   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回 → 读得到的
 //   地方（读的根、拒读规则自带的例外、放回的）的各级上级只放查属性，读限在根里时另放根目录下的链接；
 //   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
+//   读写各段之后 alwaysDeny 读写一律拒，前面放的（含系统目录里的 /dev）都放不回；
 //   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
 //   能监听、应答。
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
@@ -140,6 +141,10 @@ function writeClauses(policy: SandboxPolicy): string[] {
   ];
 }
 
+/** 排在读写各段之后：读、写都拒 */
+const alwaysDenyClauses = (policy: SandboxPolicy) =>
+  clause('deny', 'file-read* file-write*', policy.alwaysDeny.map(ruleFilter));
+
 function networkClauses(policy: SandboxPolicy): string[] {
   // unix socket 的 local、remote 两种写法都按 socket 的路径比，建与连都管，写一种就够
   const unix = clause(
@@ -181,6 +186,7 @@ export function seatbeltProfile(policy: SandboxPolicy, toolchain: readonly strin
     `(allow mach-lookup (global-name ${MACH_SERVICES.map(quote).join(' ')}))`,
     ...readClauses(policy, toolchain),
     ...writeClauses(policy),
+    ...alwaysDenyClauses(policy),
     ...networkClauses(policy),
   ].join('\n')}\n`;
 }

@@ -59,6 +59,7 @@ const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   writeExceptions: [],
   locatedDeny: [],
   writeAllow: [],
+  alwaysDeny: [],
   network: 'off',
   unixSockets: [],
   ...over,
@@ -168,6 +169,19 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(W, 'denied', 'a'))).toBe(false);
     expect(writes(p, join(O, 'f'))).toBe(true);
     expect(writes(p, join(O, 'g'))).toBe(false);
+  });
+
+  it('一律拒的排在读写各段之后：可写的根、放回的读与最后放回的写都放不回，读写都拒', () => {
+    const blocked = join(W, 'blocked');
+    writeFileSync(blocked, 'x');
+    const p = policy({
+      readAllow: [{ under: blocked, rest: '^$' }],
+      writeAllow: [{ under: blocked, rest: '^$' }],
+      alwaysDeny: [{ under: blocked, rest: '^$' }],
+    });
+    expect(reads(p, blocked)).toBe(false);
+    expect(writes(p, blocked)).toBe(false);
+    expect(writes(p, join(W, 'other'))).toBe(true);
   });
 
   it('整个换掉就换掉了写成具体位置的拒写的目录（策略给出的）：不能改名、删除、新建，里面照常；挪走、改、挪回改不了受保护的', () => {

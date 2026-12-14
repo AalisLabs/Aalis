@@ -10,14 +10,15 @@ import {
   type SandboxPolicy,
   sandboxPolicyOf,
 } from '../../packages/api-reach/src/index.js';
-import { DEFAULT_PLACE, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { DEFAULT_PLACE, LISTS, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
 // - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（读写都要批的，规则自带例外）拒 → readAllow（本会话临时区、
 //   这条命令批过的确切路径）放回；
 // - 写：默认拒 → write 放 → writeDeny（两张清单里按名字匹配写的）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
-//   → locatedDeny（两张清单里写成具体位置的）拒 → writeAllow（这条命令批过的确切路径）放回。
+//   → locatedDeny（两张清单里写成具体位置的）拒 → writeAllow（这条命令批过的确切路径）放回；
+// - 最后 alwaysDeny（macOS 上的终端设备）读写一律拒，前面放的都放不回。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
 // ════════════════════════════════════════════════════════════
 
@@ -30,7 +31,7 @@ const under = (roots: readonly string[], path: string) =>
 
 function canRead(policy: SandboxPolicy, path: string): boolean {
   const within = policy.readWithin === undefined || under(policy.readWithin, path);
-  return (within && !hit(policy.readDeny, path)) || hit(policy.readAllow, path);
+  return ((within && !hit(policy.readDeny, path)) || hit(policy.readAllow, path)) && !hit(policy.alwaysDeny, path);
 }
 
 function canWrite(policy: SandboxPolicy, path: string): boolean {
@@ -38,7 +39,7 @@ function canWrite(policy: SandboxPolicy, path: string): boolean {
   if (hit(policy.writeDeny, path)) ok = false;
   if (hit(policy.writeExceptions, path)) ok = true;
   if (hit(policy.locatedDeny, path)) ok = false;
-  return ok || hit(policy.writeAllow, path);
+  return (ok || hit(policy.writeAllow, path)) && !hit(policy.alwaysDeny, path);
 }
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
@@ -208,6 +209,29 @@ describe('工作区档', () => {
   it('联网只连得上公网代理的端口；unix socket 只在可写范围与本会话临时区', () => {
     expect(policy.network).toEqual({ proxyPort: PROXY.port });
     expect([...policy.unixSockets].sort()).toEqual(['/u/code/proj', '/u/extra', SESSION_TMP].sort());
+  });
+});
+
+describe('终端设备', () => {
+  const darwin = { ...LISTS, platform: 'darwin' as const };
+
+  it('macOS 上读写一律拒，排在各段之后：可读可写的根与这条命令批过的都放不回；命令要用的设备照常；别的系统上没有这一段', () => {
+    const approved: ReachRequest[] = [
+      { effect: 'write', path: '/dev' },
+      { effect: 'read', path: '/dev/ttys004' },
+    ];
+    for (const tier of ['readonly', 'isolated', 'workspace'] as const) {
+      const policy = sandboxPolicyOf(reachOf({ ...PROJECT, tier, lists: darwin }), approved);
+      for (const path of ['/dev/ttys004', '/dev/ttyp0', '/dev/ptyp0', '/dev/ptmx', '/dev/tty', '/dev/console']) {
+        expect(canRead(policy, path), `${tier} 读 ${path}`).toBe(false);
+        expect(canWrite(policy, path), `${tier} 写 ${path}`).toBe(false);
+      }
+      expect(canWrite(policy, '/dev/null'), tier).toBe(true);
+    }
+    expect(canRead(sandboxPolicyOf(reachOf({ ...PROJECT, tier: 'readonly', lists: darwin })), '/dev/urandom')).toBe(
+      true,
+    );
+    expect(sandboxPolicyOf(reachOf(PROJECT)).alwaysDeny).toEqual([]);
   });
 });
 

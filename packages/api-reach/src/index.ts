@@ -404,12 +404,13 @@ export type ReachAskReason =
   | { readonly kind: 'guard-read-write' | 'guard-write' };
 
 /**
- * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），或要人批时直接拒绝（带着本来要问的原因）
+ * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），终端设备（不可申请），或要人批时
+ * 直接拒绝（带着本来要问的原因）
  */
 export type ReachDecision =
   | { readonly verdict: 'allow' }
   | { readonly verdict: 'ask'; readonly reason: ReachAskReason }
-  | { readonly verdict: 'deny'; readonly rule: 'no-local-effect' | 'by-id-path' }
+  | { readonly verdict: 'deny'; readonly rule: 'no-local-effect' | 'by-id-path' | 'terminal-device' }
   | { readonly verdict: 'deny'; readonly rule: 'boundary-policy'; readonly reason: ReachAskReason };
 
 const ALLOW: ReachDecision = { verdict: 'allow' };
@@ -420,8 +421,23 @@ const GUARD_READ_WRITE: ReachAskReason = { kind: 'guard-read-write' };
 const BY_ID_ROOTS = ['/.vol', '/.resolve'];
 
 /**
+ * macOS 上的终端设备：打开别的终端的从端就读得走那里敲的字（关了回显的口令也一样）、写得进那个终端，主端、ptmx 与控制台同理。
+ * 依据是 macOS 的 /dev 下终端设备的全部写法：新式伪终端的从端 ttys 加编号（经 ptmx 分配），旧式伪终端是内核静态建好的 128 对，
+ * 从端 tty、主端 pty 各接字母 p 到 w 与一位十六进制数；ptmx 分配新的伪终端；tty 是进程的控制终端；console 是控制台。串口
+ * （tty.*、cu.*）不是终端，不在里面；命令要用的 /dev/null、/dev/zero、/dev/random、/dev/urandom、/dev/fd 与 /dev/std* 也不在。
+ * 判定与沙箱策略（alwaysDeny）用这同一份
+ */
+const TERMINAL_DEVICES: PathRule = {
+  pattern: '^/dev/(ttys[0-9]+|tty[p-w][0-9a-f]|pty[p-w][0-9a-f]|ptmx|tty|console)$',
+};
+
+/** 读写一律拒的：macOS 上的终端设备，别的系统上没有 */
+const alwaysDenied = (platform: NodeJS.Platform): readonly PathRule[] =>
+  platform === 'darwin' ? [TERMINAL_DEVICES] : [];
+
+/**
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：
- * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
+ * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）与终端设备（{@link TERMINAL_DEVICES}）读写一律拒；
  * - 两张清单不论在不在围栏内都要问：读写都要批的（本会话临时区除外）读与写都问，排在只有写要批的与可写的根之前；只有写要批的
  *   写要问；读环境变量与读「读写都要批」里的同样问（里面有密钥）；
  * - 整个换掉一个路径（whole）时，它装着某张清单里一条写成具体位置的规则管的那一截的（{@link holds}：具体路径或目录加余下一截的
@@ -441,6 +457,8 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const replaces = (rules: readonly PathRule[], path: string) => rules.some(rule => holds(rule, path, lists.platform));
   if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
     return { verdict: 'deny', rule: 'by-id-path' };
+  if ('path' in request && listed(alwaysDenied(lists.platform), request.path))
+    return { verdict: 'deny', rule: 'terminal-device' };
   switch (request.effect) {
     case 'read': {
       if ('env' in request) return ask(GUARD_READ_WRITE);
@@ -472,7 +490,8 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
  * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒 →
  *   readAllow 放回；
- * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回。
+ * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
+ * - 最后 alwaysDeny 读写一律拒，前面放的都放不回。
  */
 export interface SandboxPolicy {
   /**
@@ -497,6 +516,8 @@ export interface SandboxPolicy {
   readonly locatedDeny: readonly PathRule[];
   /** 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径 */
   readonly writeAllow: readonly PathRule[];
+  /** 排在读写各段之后、读写一律拒的：macOS 上的终端设备，与判定直接拒的是同一份；别的系统上为空 */
+  readonly alwaysDeny: readonly PathRule[];
   /**
    * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。两种都不管命令自己起的
    * 服务：联网时能监听、应答，不联网时监听不了
@@ -559,6 +580,7 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
     writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
     locatedDeny: [...located, ...holdersIn(located, write, reach.lists.platform)],
     writeAllow: exact('write'),
+    alwaysDeny: alwaysDenied(reach.lists.platform),
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
   };
