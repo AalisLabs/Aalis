@@ -177,10 +177,12 @@ async function run(caps: Caps): Promise<void> {
     const alias = `${g.type}:${g.alias}`;
     // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
     // 交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），有在范围外的按普通门槛
+    const thresholdOf = (effective: OperationPolicy): Threshold =>
+      g.judgments !== undefined && !out ? (effective.inScope ?? effective.level) : effective.level;
     const policy = manager.policyOf(capability, g.policy, alias);
     const boundary = boundaryOf(g);
     const noConfirm = boundary?.noConfirm === true && boundary.onBoundary !== 'deny';
-    const level: Threshold = g.judgments !== undefined && !out ? (policy.inScope ?? policy.level) : policy.level;
+    const level = thresholdOf(policy);
     const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 会话开了免确认（要人批时不是直接拒绝）的不出卡。判定要问的只有这一轮的人全是 owner 时直接做：与卡上「只有 owner 能批」
@@ -206,7 +208,8 @@ async function run(caps: Caps): Promise<void> {
 
     // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；别的由够这次门槛的人批
     //（批的那一刻按等级算，名单里的人也算）
-    const approver: Threshold = asks.length > 0 ? 'owner' : level;
+    const approverOf = (threshold: Threshold): Threshold => (asks.length > 0 ? 'owner' : threshold);
+    const approver = approverOf(level);
     const need = access && !confirm ? access.below : t('needsConfirm', { capability });
     const refuse = (key: 'noCardAutonomous' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
       ok: false,
@@ -222,7 +225,20 @@ async function run(caps: Caps): Promise<void> {
       });
       return { ok: false, reason: t('noCardReason', { need, example }) };
     }
-    const stale = staleWatch(g, boundary);
+    // 卡在等时出这张卡的依据变了就撤：会话的档位与审批设置与出卡时的不同，或按此刻的名单与门槛重判，有人被拒（封禁、硬禁）或要
+    // 什么人批变了（owner 调了门槛）。批下来的卡一定还是此刻该出的那张
+    const stale = staleWatch(() => {
+      const now = boundaryOf(g);
+      if (
+        now?.tier !== boundary?.tier ||
+        now?.onBoundary !== boundary?.onBoundary ||
+        now?.noConfirm !== boundary?.noConfirm
+      )
+        return false;
+      const threshold = thresholdOf(manager.policyOf(capability, g.policy, alias));
+      const verdict = manager.access(g.people, capability, threshold, g.toolGroups, alias);
+      return !(verdict && 'refused' in verdict) && approverOf(threshold) === approver;
+    });
     try {
       const outcome = await caps.approvals.use.request(
         {
@@ -258,19 +274,18 @@ async function run(caps: Caps): Promise<void> {
   };
 
   /**
-   * 卡没结时盯着这个会话的档位与审批设置：会话与场所层的设置（session-settings:changed）或宿主文档（host-config 的 watch）变了
-   * 之后重读，与出卡时的不同就断开 signal，审批服务按撤销结算这张卡
+   * 卡没结时盯着出卡的依据：会话与场所层的设置（session-settings:changed）、宿主文档（host-config 的 watch：门槛覆盖、权限组、owner
+   * 与禁用都在里面）或等级表（watchUsers）变了之后重判，holds 不再成立就断开 signal，审批服务按撤销结算这张卡
    */
-  const staleWatch = (g: ExecutionGuardContext, at: ReturnType<typeof boundaryOf>) => {
+  const staleWatch = (holds: () => boolean) => {
     const controller = new AbortController();
     const recheck = () => {
-      const now = boundaryOf(g);
-      if (now?.tier !== at?.tier || now?.onBoundary !== at?.onBoundary || now?.noConfirm !== at?.noConfirm)
-        controller.abort();
+      if (!holds()) controller.abort();
     };
     const offs = [
       events.use.on('session-settings:changed', recheck),
       caps.hostConfig.follow(config => config.watch(recheck)),
+      manager.watchUsers(recheck),
     ];
     return {
       signal: controller.signal,

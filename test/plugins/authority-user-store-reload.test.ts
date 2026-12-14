@@ -303,6 +303,26 @@ describe('UserStore 的权限组', () => {
   });
 });
 
+describe('等级表变了的通知', () => {
+  it('设等级、设组、删记录与重读落定之后各调一次 watchUsers 交的回调；删不存在的记录不调；摘掉之后不再调', async () => {
+    const disk = memStorage({ 'onebot:a': { level: 2 } });
+    const m = new AuthorityManager(mkConfig({ authorityGroups: { ops: ['tool:x'] } }), silentLogger(), disk.storage);
+    let calls = 0;
+    const off = m.watchUsers(() => void calls++);
+    await m.init();
+    expect(calls, '重读落定').toBe(1);
+    m.setUserLevel({ platform: 'onebot', userId: 'b' }, -1);
+    m.setUserGroups({ platform: 'onebot', userId: 'b' }, ['ops']);
+    m.removeUser('onebot', 'a');
+    m.removeUser('onebot', 'zz');
+    expect(calls).toBe(4);
+    off();
+    m.setUserLevel({ platform: 'onebot', userId: 'b' }, 1);
+    await m.init();
+    expect(calls).toBe(4);
+  });
+});
+
 describe('UserStore 的等级与备注', () => {
   it('坏值丢弃：不是整数的等级、不是字符串的备注；什么都不剩的记录不载入', async () => {
     const disk = memStorage({

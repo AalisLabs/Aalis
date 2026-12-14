@@ -709,6 +709,59 @@ describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
   });
 });
 
+describe('卡没结时名单或门槛覆盖变了：按此刻重判，有人被拒或要什么人批变了就撤卡', () => {
+  /** 门槛 1 级、要确认的探针：1 级的群友调，出一张 1 级以上能批的卡 */
+  async function pending() {
+    const s = await setup({ level: 1, confirm: true });
+    const manager = s.host.authority.use as AuthorityManager;
+    manager.setUserLevel(L1_QQ, 1);
+    manager.setUserLevel(L2_QQ, 1);
+    const { result } = s.call(hand(ROOM, L1_QQ));
+    expect(await s.card()).toMatchObject({ approver: 1 });
+    let settled = false;
+    void result.then(() => {
+      settled = true;
+    });
+    /** owner 在 WebUI 上批这张卡：卡已撤掉时应答被拒（这个审批已经结算）；交回回给模型的话 */
+    const approved = async () => {
+      const answered = await s.answer(s.pushed()[0], 'approve')?.then(
+        () => 'ok',
+        (err: Error) => err.message,
+      );
+      return `${answered}\n${(await result).content}`;
+    };
+    return { ...s, manager, approved, settled: () => settled, config: s.app.bind({ hostConfig }).hostConfig.use };
+  }
+
+  it('提请求的人被封禁：撤卡，不执行', async () => {
+    const s = await pending();
+    s.manager.setUserLevel(L1_QQ, -1);
+    expect(await s.approved()).toMatch(/approval-settled[\s\S]*这张卡已撤掉/);
+    expect(s.runs()).toBe(0);
+  });
+
+  it('owner 把这个工具的门槛调成只有 owner：撤卡；与这张卡无关的改动（别的工具的覆盖、给别人设等级）不撤', async () => {
+    const s = await pending();
+    s.config.set('authorityOverrides', { 'tool:zz_other': { level: 'owner' } });
+    s.manager.setUserLevel(MEMBER_QQ, 2);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(s.settled()).toBe(false);
+    s.config.set('authorityOverrides', { [`tool:${PROBE}`]: { level: 'owner' } });
+    // watch 在改动之后的下一个微任务里调
+    await Promise.resolve();
+    expect(await s.approved()).toMatch(/approval-settled[\s\S]*这张卡已撤掉/);
+    expect(s.runs()).toBe(0);
+  });
+
+  it('能力被全局禁用：撤卡', async () => {
+    const s = await pending();
+    s.config.set('deniedCapabilities', [`tool:${PROBE}`]);
+    await Promise.resolve();
+    expect(await s.approved()).toMatch(/approval-settled[\s\S]*这张卡已撤掉/);
+    expect(s.runs()).toBe(0);
+  });
+});
+
 describe('群里没点名、被频率触发挑中的话按说话的人算', () => {
   /** 群里一句没点名的话，触发器挑中放行，agent 按它拼这一轮 */
   const interjection = (who: { platform: string; userId: string }): Ctx => {

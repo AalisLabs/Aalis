@@ -128,6 +128,8 @@ export class AuthorityManager implements AuthorityService {
   private store: UserStore;
   /** configProblems 上次交出时三项读到的原值 */
   private reported?: readonly unknown[];
+  /** watchUsers 交来的回调 */
+  private readonly watchers = new Set<() => void>();
 
   constructor(
     private readonly config: HostConfig,
@@ -142,8 +144,19 @@ export class AuthorityManager implements AuthorityService {
     this.store = new UserStore(storage, this.logger.child('authority'));
   }
 
+  /** 读等级表；读落定之后（读成读不成都算）通知 watchUsers 交来的回调：重读可能整份换掉名单 */
   init(): Promise<void> {
-    return this.store.load();
+    return this.store.load().finally(() => this.usersChanged());
+  }
+
+  /** 等级表每次变了（设等级、设组、删掉记录、重读落定）之后调 listener；交回摘掉它的函数 */
+  watchUsers(listener: () => void): () => void {
+    this.watchers.add(listener);
+    return () => void this.watchers.delete(listener);
+  }
+
+  private usersChanged(): void {
+    for (const listener of this.watchers) listener();
   }
 
   // ── 宿主配置里的 owners、deniedCapabilities、authorityOverrides ──
@@ -324,11 +337,14 @@ export class AuthorityManager implements AuthorityService {
     const empty = (record.level ?? DEFAULT_AUTHORITY) === DEFAULT_AUTHORITY && !record.note && !record.groups?.length;
     if (empty && !this.store.persistBlocked) this.store.delete(key);
     else this.store.set(key, record);
+    this.usersChanged();
   }
 
   removeUser(platform: string, userId: string): void {
     const key = identityKey(platform, userId);
-    if (this.store.delete(key)) this.logger.debug(`删除用户记录: ${key}`);
+    if (!this.store.delete(key)) return;
+    this.logger.debug(`删除用户记录: ${key}`);
+    this.usersChanged();
   }
 
   // ── 列表 ──────────────────────────────────────────────────
