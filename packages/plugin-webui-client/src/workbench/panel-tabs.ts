@@ -9,7 +9,7 @@ import {
 import type { Localized, TextRef } from '@aalis/schema-i18n';
 import { useEffect, useReducer, useRef } from 'react';
 import { type NavigateOptions, useNavigate } from 'react-router';
-import { useBack } from '../back';
+import { useBack, useStillHere } from '../back';
 import { useToast } from '../components/Toast';
 import { useAdminRefresh, useConnection } from '../connection';
 import { text, tr } from '../language';
@@ -156,18 +156,11 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
     (sessionPages ?? []).filter(page => applicable.value?.some(sameRef(refOf(page)))),
   );
 
-  // 写入回来之前可能已经切到别的会话（工作台随之卸载），那时不再跳转
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const stillHere = useStillHere();
   const change = (op: 'open-tab' | 'close-tab', tab: PanelTabRef, then: () => void) =>
     void changeLayout({ op, tab }).then(
       () => {
-        if (mounted.current) then();
+        if (stillHere()) then();
       },
       (err: Error) =>
         toast({

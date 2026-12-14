@@ -73,7 +73,7 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
 
     const offChanged = client.on('background/changed', change => {
       if (pending) pending.push(change);
-      else if (tasks) {
+      if (tasks) {
         apply(tasks, change);
         publish();
       }

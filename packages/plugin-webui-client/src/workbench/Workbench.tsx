@@ -7,9 +7,9 @@ import {
   PanelRight,
   SlidersHorizontal,
 } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { useBack } from '../back';
+import { useBack, useStillHere } from '../back';
 import { TaskLog, taskName } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
@@ -36,10 +36,10 @@ import { typeText, useLayers } from '../settings/layers';
 import { SessionSettings } from '../settings/SessionSettings';
 import { editKey, type SettingEdit, useNewSessionSettings, useSettingRows } from '../settings/setting-rows';
 import { SessionGate } from '../shell/SessionGate';
-import { Aside, Main, usePhone, useShell } from '../shell/Shell';
+import { Aside, Main, phoneColumn, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
-import { Composer, type ComposerHandle, ComposerSettings, type OutgoingAttachment, Queued } from './Composer';
-import { NEW_SESSION } from './drafts';
+import { Composer, ComposerSettings, type OutgoingAttachment, Queued } from './Composer';
+import { NEW_SESSION, restoreDraft } from './drafts';
 import { useLiveSession } from './live-session';
 import { useSessionTabs } from './panel-tabs';
 import { SessionPanel } from './SessionPanel';
@@ -112,16 +112,16 @@ const NewSessionPage = memo(function NewSessionPage({
   const features = useFeatures();
   const place = target ?? home;
   const settings = useNewSessionSettings(place);
-  const location = useLocation();
-  const active = useRef<typeof location>(undefined);
-  useLayoutEffect(() => {
-    active.current = location;
-    return () => {
-      active.current = undefined;
-    };
-  }, [location]);
+  const stillHere = useStillHere();
+  useEffect(
+    () =>
+      client.on('sessions/changed', ({ removes }) => {
+        created.current = created.current.filter(each => !removes.includes(each.id));
+      }),
+    [client],
+  );
   const [dialog, setDialog] = useState(false);
-  const send = async (content: string, attachments: OutgoingAttachment[]) => {
+  const send = async (content: string, attachments: OutgoingAttachment[], forward: (id: string) => void) => {
     let made = created.current.find(each => each.asked === target || each.place === place);
     if (!made) {
       const { session } = await client.request('session/create', target === undefined ? {} : { workspace: target });
@@ -130,7 +130,11 @@ const NewSessionPage = memo(function NewSessionPage({
     }
     await writeEdits(client, made.id, settings.edits, made.written);
     await client.request('turn/send', { sessionId: made.id, content, attachments });
-    if (active.current !== location) return;
+    const index = created.current.indexOf(made);
+    if (index === -1) return;
+    created.current.splice(index, 1);
+    if (!stillHere()) return;
+    forward(made.id);
     // 新会话页换成这个会话，不另加一层：后退回到进新会话页之前的那一层，不再先退到空的新会话页
     navigate(paths.session(made.id), { replace: true });
   };
@@ -277,7 +281,6 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   const settings = useSettingRows(
     useMemo(() => (features.settings ? { sessionId } : undefined), [features.settings, sessionId]),
   );
-  const composer = useRef<ComposerHandle>(null);
   const fold = useFold();
   const { summary, usage, plan } = live;
   const { tasks, error: backgroundError } = useBackground();
@@ -324,7 +327,8 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   }, [canStop, stop]);
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
-  const unread = summary?.unread === true;
+  const { pathname } = useLocation();
+  const unread = summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
   useEffect(() => {
     if (!unread) return;
     const markSeen = () => {
@@ -333,7 +337,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
     markSeen();
     document.addEventListener('visibilitychange', markSeen);
     return () => document.removeEventListener('visibilitychange', markSeen);
-  }, [client, sessionId, unread, live.snapshotId]);
+  }, [client, sessionId, unread, summary?.lastReplyAt, live.snapshotId]);
 
   if (live.removed) return <Navigate to={paths.home} replace />;
 
@@ -424,7 +428,6 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
             <>
               <Queued queue={live.queue} />
               <Composer
-                ref={composer}
                 sessionId={sessionId}
                 send={send}
                 onStop={canStop ? stop : undefined}
@@ -466,7 +469,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   before={live.before}
                   loadEarlier={live.loadEarlier}
                   rewind={live.rewind}
-                  restore={prompt => composer.current?.restore(prompt)}
+                  restore={prompt => restoreDraft(sessionId, prompt)}
                   openLog={openLog}
                 />
               )

@@ -18,7 +18,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
-import { isRecord, pageBase, postJson, useJson } from '../rest';
+import { isRecord, messageOf, pageBase, postJson, useJson } from '../rest';
 import { t } from '../texts';
 import { ActionForm } from './ActionForm';
 
@@ -147,9 +147,8 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
           ...(target === undefined ? {} : { rowKey: target.rowKey }),
           ...(input === undefined ? {} : { input }),
         };
-        const reply = await postJson(`${pageBase(page)}/actions/${enc(name)}`, body);
-        const message = isRecord(reply) ? reply.message : undefined;
-        if (typeof message === 'string') toast({ kind: 'success', text: message });
+        const message = messageOf(await postJson(`${pageBase(page)}/actions/${enc(name)}`, body));
+        if (message !== undefined) toast({ kind: 'success', text: message });
       } finally {
         setBusy(current => {
           const next = new Set(current);
@@ -270,6 +269,7 @@ function ActionDialog({
           id={formId}
           warning={warning}
           fields={action.input}
+          busy={busy}
           row={pending?.target?.row}
           submit={submit}
         />

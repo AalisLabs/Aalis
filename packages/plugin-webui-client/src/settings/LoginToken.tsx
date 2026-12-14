@@ -118,6 +118,7 @@ export function LoginToken() {
               autoComplete="off"
               spellCheck={false}
               value={fixed}
+              disabled={busy !== undefined}
               placeholder={tr('fixedTokenHint')}
               onChange={event => setFixed(event.target.value)}
             />

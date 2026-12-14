@@ -32,6 +32,16 @@ const pkg = (name: string) => ({
   provides: [],
 });
 
+function emptyGraph(name: string) {
+  const node = { name, children: [] };
+  return {
+    upstream: node,
+    downstream: node,
+    services: { required: [], provides: [] },
+    serviceDependents: [],
+  };
+}
+
 const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
 const second = first.replace('page=1', 'page=2');
 const all = first.replace('page=1&kind=plugin', 'kind=all');
@@ -438,19 +448,13 @@ it.each([
   ['{}', '市场的回应不是预期的形状'],
 ])('安装回执 %s 无法确认成功时保留对话框并提示原因', async (body, reason) => {
   const item = pkg('zz-package');
-  const node = { name: item.name, children: [] };
   app = await renderApp(
     '/market',
     {},
     {
       [first]: { packages: [item], total: 1 },
       [`${first}&fresh=1`]: { packages: [{ ...item, description: '刷新后的包说明' }], total: 1 },
-      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': {
-        upstream: node,
-        downstream: node,
-        services: { required: [], provides: [] },
-        serviceDependents: [],
-      },
+      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': emptyGraph(item.name),
       '/api/marketplace/install': () => new Response(body, { status: 200 }),
     },
   );
@@ -462,4 +466,179 @@ it.each([
   expect(screen.getByRole('dialog')).toBeTruthy();
   expect(screen.getByText(new RegExp(reason))).toBeTruthy();
   expect(await screen.findByText('刷新后的包说明')).toBeTruthy();
+});
+
+const marketRow = (name: string, origin = 'registry') => ({
+  ...pkg(name),
+  version: '2.0.0',
+  resolved: '1.0.0',
+  origin,
+  installed: true,
+  updatable: origin === 'registry',
+});
+const versions = {
+  installed: '1.0.0',
+  versions: [
+    { version: '2.0.0', channel: 'stable', upgradable: true },
+    { version: '1.0.0', channel: 'stable', upgradable: false },
+  ],
+};
+const details = (version: string) => ({ version, dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
+const versionsOf = (name: string) => ({
+  [`/api/marketplace/versions?name=${name}`]: versions,
+  [`/api/marketplace/versions?name=${name}&version=1.0.0`]: details('1.0.0'),
+  [`/api/marketplace/versions?name=${name}&version=2.0.0`]: details('2.0.0'),
+});
+async function openUpgrade() {
+  fireEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]);
+  choose(await screen.findByRole('combobox', { name: '选择版本' }), /2\.0\.0/);
+  return screen.getByRole('button', { name: '更新到此版本' }) as HTMLButtonElement;
+}
+
+it('安装期间关掉确认框并返回其他页面，成功回执不跳回插件区', async () => {
+  const post = deferred<unknown>();
+  const name = 'zz-package';
+  app = await renderApp(
+    ['/health', '/market'],
+    {},
+    {
+      [first]: {
+        packages: [pkg(name)],
+        total: 1,
+      },
+      '/api/marketplace/depgraph?name=zz-package&version=1.0.0': emptyGraph(name),
+      '/api/marketplace/install': () => post.promise,
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '安装' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: '安装' }));
+  fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+  app.back();
+  await vi.waitFor(() => expect(app?.where()).toBe('/health'));
+  await act(async () => post.resolve({ ok: true, plugin: name, message: '已安装' }));
+  expect(app.where()).toBe('/health');
+});
+
+it.each(['pkg-a', 'pkg-b'])('更新甲时关掉详情再打开 %s，回执保留新开的详情', async name => {
+  const updating = deferred<unknown>();
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [marketRow('pkg-a'), marketRow('pkg-b')] },
+      ...versionsOf('pkg-a'),
+      ...versionsOf('pkg-b'),
+      '/api/marketplace/update': () => updating.promise,
+    },
+  );
+  fireEvent.click(await openUpgrade());
+  expect(restCalls().some(call => call.path === '/api/marketplace/update')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '详情' })[name === 'pkg-a' ? 0 : 1]);
+  await screen.findByRole('dialog', { name: `「${name}」详情` });
+  await act(async () => updating.resolve({ ok: false, message: '甲更新失败' }));
+  expect(screen.queryByRole('dialog')?.textContent ?? '').toContain(name);
+});
+
+it('非 registry 来源即使源上有新版本，详情也不提供不可用的更新按钮', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [marketRow('pkg-a', 'link')] },
+      ...versionsOf('pkg-a'),
+    },
+  );
+  const update = await openUpgrade();
+  expect(update.disabled).toBe(true);
+});
+
+it.each([
+  'name',
+  'version',
+  'description',
+  'installed',
+  'official',
+  'updatable',
+  'category',
+  'origin',
+  'displayName',
+  'author',
+  'resolved',
+  'license',
+  'updated',
+  'downloads',
+  'insecure',
+  'links',
+])('市场字段 %s 被填入对象时显示取数错误，并保留重试入口', async key => {
+  const invalid = { ...marketRow('pkg-a'), [key]: key === 'links' ? { homepage: {} } : {} };
+  app = await renderApp('/market', {}, { [first]: { packages: [invalid] } });
+  expect((await main().findByRole('alert')).textContent).toContain('市场的回应不是预期的形状');
+  expect(main().getByRole('button', { name: '重试' })).toBeTruthy();
+});
+
+it.each([
+  'name',
+  'kind',
+  'origin',
+  'updatable',
+  'description',
+])('系统组件的 %s 异常时显示来源错误，仍能查看市场结果', async key => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('zz-first')] },
+      [all]: { packages: [pkg('zz-market')] },
+      '/api/system-components': {
+        components: [
+          {
+            name: 'zz-core',
+            kind: 'core',
+            origin: 'registry',
+            updatable: false,
+            [key]: key === 'kind' ? 'unknown' : {},
+          },
+        ],
+      },
+    },
+  );
+  await screen.findByText('zz-first');
+  choose(screen.getByRole('combobox', { name: '类型' }), '全部');
+  await screen.findByText('zz-market');
+  expect(main().getByText('系统组件没取到：市场的回应不是预期的形状')).toBeTruthy();
+});
+
+it.each([{}, '完成'])('卸载回执缺少成功标志时不报已卸载 %#', async reply => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [marketRow('pkg-a')] },
+      '/api/marketplace/depgraph?name=pkg-a': emptyGraph('pkg-a'),
+      '/api/marketplace/uninstall': reply,
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '卸载' }));
+  await act(async () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '卸载' })));
+  expect(restCalls().some(call => call.path === '/api/marketplace/uninstall')).toBe(true);
+  expect(screen.queryByText('已卸载 pkg-a')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('市场的回应不是预期的形状');
+});
+
+it('从详情指定版本更新，预检失败时应能逐条看到冲突', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [marketRow('pkg-a')] },
+      ...versionsOf('pkg-a'),
+      '/api/marketplace/update': { ok: false, message: '预检失败', conflicts: ['依赖甲版本不符', '依赖乙版本不符'] },
+    },
+  );
+  fireEvent.click(await openUpgrade());
+  await screen.findByText('预检失败');
+  expect(document.body.textContent).toContain('依赖甲版本不符');
+  expect(document.body.textContent).toContain('依赖乙版本不符');
 });

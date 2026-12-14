@@ -39,34 +39,58 @@ function writeDraft(sessionId: string, text: string): void {
 
 // 发送可以跨过输入框的挂载期。回执只通知此刻打开的输入框，切走时照样清理存储。
 const pending = new Set<string>();
-const mounted = new Map<string, (sent?: string) => void>();
+const mounted = new Map<
+  string,
+  {
+    text: string;
+    setText: React.Dispatch<React.SetStateAction<string>>;
+    setBusy(busy: boolean): void;
+    setError(error: string): void;
+  }
+>();
 
-export function useDraft(sessionId: string) {
-  const [text, setText] = useState(() => readDrafts()[sessionId]?.text ?? '');
+/** 回滚的提问归发起回滚的会话，即使这个输入框已经卸载。 */
+export function restoreDraft(sessionId: string, prompt: string) {
+  const prepend = (text: string) => (text.trim() ? `${prompt}\n\n${text}` : prompt);
+  const editor = mounted.get(sessionId);
+  if (editor) editor.setText(prepend);
+  else writeDraft(sessionId, prepend(readDrafts()[sessionId]?.text ?? ''));
+}
+
+export function useDraft(sessionId: string, initial?: string) {
+  const [text, setText] = useState(() => initial ?? readDrafts()[sessionId]?.text ?? '');
   const [busy, setBusy] = useState(() => pending.has(sessionId));
+  const [error, setError] = useState<string>();
   useEffect(() => writeDraft(sessionId, text), [sessionId, text]);
   useLayoutEffect(() => {
-    mounted.set(sessionId, sent => {
-      setBusy(false);
-      if (sent !== undefined) setText(current => (current === sent ? '' : current));
-    });
+    mounted.set(sessionId, { text, setText, setBusy, setError });
     return () => {
       mounted.delete(sessionId);
     };
-  }, [sessionId]);
+  }, [sessionId, text]);
+
+  // 首发成功并自动打开会话时，接着输入的文字归新会话，首页不再留一份。
+  const takeRemainder = () => {
+    const current = mounted.get(sessionId)?.text;
+    if (current === text) return;
+    writeDraft(sessionId, '');
+    return current;
+  };
 
   const sendDraft = async (send: () => Promise<void>) => {
     pending.add(sessionId);
     setBusy(true);
-    let sent: string | undefined;
+    setError(undefined);
     try {
       await send();
-      sent = text;
       if (readDrafts()[sessionId]?.text === text) writeDraft(sessionId, '');
+      mounted.get(sessionId)?.setText(current => (current === text ? '' : current));
+    } catch (err) {
+      mounted.get(sessionId)?.setError((err as Error).message);
     } finally {
       pending.delete(sessionId);
-      mounted.get(sessionId)?.(sent);
+      mounted.get(sessionId)?.setBusy(false);
     }
   };
-  return { text, setText, busy, sendDraft };
+  return { text, setText, busy, error, setError, sendDraft, takeRemainder };
 }

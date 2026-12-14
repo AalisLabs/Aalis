@@ -69,6 +69,8 @@ export function SettingRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [unsaved, setUnsaved] = useState<string>();
+  // 层写入成功后会话行可能仍在重取。连续勾选从刚保存的值接着选，新行到达即以它为准。
+  const [selection, setSelection] = useState<{ field: Field; value: unknown }>();
 
   /** 写进去；keepOpen 时写完编辑控件留着（多选一项一项地勾） */
   const commit = (next: unknown, keepOpen = false) => {
@@ -79,7 +81,8 @@ export function SettingRow({
       written => {
         setBusy(false);
         setUnsaved(typeof written === 'string' ? written : undefined);
-        if (!keepOpen) setEditing(false);
+        if (keepOpen) setSelection({ field, value: next });
+        else setEditing(false);
       },
       (err: Error) => {
         setBusy(false);
@@ -152,7 +155,7 @@ export function SettingRow({
             <Editor
               ref={leave}
               field={field}
-              value={current}
+              value={selection?.field === field ? selection.value : current}
               options={choices}
               labelId={labelId}
               busy={busy}
@@ -280,7 +283,7 @@ function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, on
         onChange={next => (instant ? onCommit(next ?? null, field.type === 'multiselect') : setDraft(next))}
         common={{ id, 'aria-labelledby': labelId }}
         options={options}
-        emptyChoice={field.session?.unset ?? (isModelField(field) ? tr('followDefault') : tr('selectNone'))}
+        emptyChoice={field.session?.unset}
       />
       {field.type === 'multiselect' && (
         <Button variant="text" onClick={onClose}>

@@ -85,7 +85,6 @@ function Search({ onClose }: { onClose(): void }) {
   }, [client, query]);
 
   const needle = lower(query.trim());
-  const matches = (...texts: string[]) => texts.some(text => lower(text).includes(needle));
   const sections = [
     {
       label: tr('sessions'),
@@ -106,7 +105,9 @@ function Search({ onClose }: { onClose(): void }) {
             .flatMap((page): Option[] => {
               const to = pageAddress(page);
               const title = pageName(page);
-              return to && matches(title) ? [{ key: to, title, where: instances.get(page.instance)?.label, to }] : [];
+              return to && lower(title).includes(needle)
+                ? [{ key: to, title, where: instances.get(page.instance)?.label, to }]
+                : [];
             })
             .slice(0, RESULT_LIMIT)
         : [],

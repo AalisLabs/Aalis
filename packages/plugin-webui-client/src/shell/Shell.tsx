@@ -269,7 +269,7 @@ function areaOf(pathname: string): Area | undefined {
 /**
  * 手机上占满一屏的一栏：第一层、插件树与设置目录是左栏；会话面板的标签与插件的会话面板是右侧面板（用量从底部弹出，不算）
  */
-function phoneColumn(pathname: string): Side | 'main' {
+export function phoneColumn(pathname: string): Side | 'main' {
   if (pathname === routes.home || pathname === routes.plugins || pathname === routes.settings) return 'left';
   const tab = matchPath(routes.sessionTab, pathname)?.params.tab;
   if (matchPath(routes.sessionPanel, pathname) || (tab !== undefined && tab !== ('usage' satisfies HostPanelTab))) {

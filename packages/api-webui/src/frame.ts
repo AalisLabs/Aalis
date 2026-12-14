@@ -14,6 +14,7 @@
 
 import type { SessionMethodParams, SessionMethodResult, SessionNotificationParams } from '@aalis/api-session-protocol';
 import type { CatalogEntry, Localized, TextParam } from '@aalis/schema-i18n';
+import { isRecord } from './record.js';
 import type { PackedText } from './rest.js';
 import type { ThemeKind, ThemeToken } from './theme.js';
 
@@ -239,9 +240,6 @@ export type FrameParseResult<T> = { ok: true; message: T } | { ok: false; id?: n
 
 /** 一个字段的规则：合格回 undefined，不合格回原因 */
 type Rule = (value: unknown) => string | undefined;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const text =
   (max: number): Rule =>

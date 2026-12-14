@@ -8,15 +8,15 @@ import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
 import { StatusText } from '../components/StatusText';
-import { useToast } from '../components/Toast';
 import { type Approval, useSessionClient } from '../connection';
 import { clockTime, duration, partsText, speakerName } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
-import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import { type BackgroundTask, RequestError, type SessionItem } from '../protocol/session-client';
+import { type BackgroundTask, RequestError } from '../protocol/session-client';
 import { t } from '../texts';
 import { awaitingApproval, displayOf, kindOf } from './fold';
+import type { Item } from './live-session';
+import { useSessionAction } from './session-action';
 import './ToolCall.css';
 
 // 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看。
@@ -30,7 +30,7 @@ import './ToolCall.css';
 // （超出保留被清掉的）只画这次调用本身。在前台跑、可以转后台的调用（带 canBackground）行下面同一处是「转到后台」。
 // 卡上来自参数的文字一律经审批契约的清洗（控制符、双向控制符、零宽字符都显示出来），免得看到的和要执行的不一样
 
-type ToolCallItem = Extract<SessionItem, { kind: 'tool-call' }>;
+type ToolCallItem = Item<'tool-call'>;
 type Settlement = NonNullable<ToolCallItem['settlement']>;
 
 /** 一行里命令最多显示这么多个字，完整的在细节里 */
@@ -138,29 +138,12 @@ export function ToolCall({ item, sessionId, open, onToggle, approval, openLog }:
  * 卡片照推来的样子画
  */
 function MoveToBackground({ sessionId, callId }: { sessionId: string; callId: string }) {
-  const client = useSessionClient();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [busy, setBusy] = useState(false);
+  const action = useSessionAction(t('moveToBackground'), client =>
+    client.request('background/move', { sessionId, itemId: callId }),
+  );
   return (
     <div className="task-foot">
-      <Button
-        variant="text"
-        busy={busy}
-        onClick={() => {
-          setBusy(true);
-          client
-            .request('background/move', { sessionId, itemId: callId })
-            .catch((err: Error) =>
-              toast({
-                kind: 'danger',
-                text: tr('actionFailed', { action: t('moveToBackground'), error: err.message }),
-                source: sessions,
-              }),
-            )
-            .finally(() => setBusy(false));
-        }}
-      >
+      <Button variant="text" {...action}>
         {tr('moveToBackground')}
       </Button>
     </div>

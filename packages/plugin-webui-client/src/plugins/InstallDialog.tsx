@@ -4,9 +4,9 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
-import { isRecord, messageOf, postJson } from '../rest';
+import { messageOf } from '../rest';
 import { paths } from '../routes';
-import type { PluginAction } from './action';
+import { changePackage, type PluginAction } from './action';
 import { InstallDisclosure } from './disclosure';
 import { usePackageManager } from './list';
 
@@ -29,11 +29,7 @@ export function InstallDialog({ pkg, channel, action, onClose, onSettled }: Inst
     await action.run(
       `install:${name}`,
       tr('installPackage', { name }),
-      async () => {
-        const reply = await postJson('/api/marketplace/install', { name, version, channel: channel ?? 'stable' });
-        if (!isRecord(reply) || typeof reply.ok !== 'boolean') throw new Error(tr('marketMalformed'));
-        return reply;
-      },
+      () => changePackage('install', { name, version, channel: channel ?? 'stable' }),
       reply => {
         onClose();
         toast({ kind: 'success', text: messageOf(reply) ?? tr('installedPackage', { name }) });

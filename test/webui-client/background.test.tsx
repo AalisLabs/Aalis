@@ -707,6 +707,20 @@ describe('时间线里转了后台的工具卡', () => {
     expect(statusTitle(main().getByRole('button', { name: /执行 make/ }))).toBe('退出码 2，3.0 秒');
   });
 
+  it.each([
+    ['没有批次', undefined, undefined],
+    ['批次不同', 'b1', 'b2'],
+  ])('相邻调用%s，后台任务完成后仍在处理过程中列出两条调用', async (_, first, second) => {
+    const items = [
+      turn('t1', { outcome: 'replied' }),
+      toolCall('call-a', 'exec', { batch: first }),
+      toolCall('call-t-dev', 'exec', { batch: second, taskId: DEV.id, display: command }),
+    ];
+    const tasks = [{ ...DEV, status: 'completed' as const, endedAt: AT + 62_000 }];
+    app = await renderApp('/s/s1', handlers({ tasks, items }));
+    expect(await main().findByRole('button', { name: /处理过程.*2 次工具调用/ })).toBeTruthy();
+  });
+
   it('收起规则：后台还在跑的卡不收，结束后照收', async () => {
     const items = [
       turn('t1', { outcome: 'replied' }),
@@ -914,4 +928,23 @@ it.each(['留在日志', '回到列表'])('输出请求期间多次推送，%s �
     expect(requests('background/output')[1]).toMatchObject({ after: 1 });
     expect(screen.getByText('ab')).toBeTruthy();
   }
+});
+
+it('重连时先收到后台任务移除，重取失败也不再提供该任务的停止按钮', async () => {
+  const task = backgroundTask('done', { label: '已移除任务' });
+  let background = 2;
+  app = await renderApp('/s/s1/background', {
+    'session/subscribe': () => snapshot([], { session: { background } }),
+    'background/watch': () => ({}),
+  });
+  await act(async () => server().reply('background/list', { tasks: [task, backgroundTask('running')] }));
+  const stop = { name: '停止「已移除任务」' };
+  await screen.findByRole('button', stop);
+  background = 1;
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  act(() => pushTasks([], [task.id]));
+  await act(async () => server().fail('background/list', '后台重取失败'));
+  expect(document.body.textContent).toContain('后台重取失败');
+  expect(screen.queryAllByRole('button', stop).length).toBe(0);
 });

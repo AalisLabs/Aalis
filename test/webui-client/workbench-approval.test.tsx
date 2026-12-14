@@ -594,3 +594,22 @@ it('拒绝理由里用 Esc 取消组字，不丢已经写的理由', async () =>
   fireEvent.keyDown(editReason(), { key: 'Escape', isComposing: true, keyCode: 229 });
   expect(Boolean(screen.queryByDisplayValue('只针对本次申请'))).toBe(true);
 });
+
+it('快照里的审批收到结算，工具条目更新丢失时也收起审批卡', async () => {
+  const request = approval('ap1', { expiresAt: Date.now() + 30000 });
+  const call = toolCall('c1', 'exec', { status: 'running', approvalId: 'ap1' });
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([turn('t1'), call], { session: { running: true }, approvals: [request] }),
+  });
+  await main().findByRole('region', { name: '审批' });
+  act(() =>
+    server().notify('approval/settled', { approvalId: 'other', state: 'approved', source: 'answer', at: Date.now() }),
+  );
+  expect(main().getByRole('region', { name: '审批' })).toBeTruthy();
+  act(() => server().notify('approval/requested', { approval: request }));
+  await main().findByRole('region', { name: '审批' });
+  act(() =>
+    server().notify('approval/settled', { approvalId: 'ap1', state: 'approved', source: 'answer', at: Date.now() }),
+  );
+  expect(main().queryAllByRole('region', { name: '审批' }).length).toBe(0);
+});

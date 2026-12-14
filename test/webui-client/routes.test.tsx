@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import { paths, routes, useSessionAddress } from '../../packages/plugin-webui-client/src/routes.js';
+import { pageAt, paths, routes, useSessionAddress } from '../../packages/plugin-webui-client/src/routes.js';
 
 // 地址表：当前会话与右侧面板的标签由地址决定，会话 id 里的冒号等字符编码进路径，读出时还原
 
@@ -50,4 +50,10 @@ describe('地址表', () => {
     cleanup();
     expect(at('/rooms?platform=onebot')).toBe('none');
   });
+});
+
+it('页面地址含不完整的百分号编码时按无法识别处理', () => {
+  expect(pageAt('/p/zz/%')).toBeUndefined();
+  expect(pageAt('/p/%/zz')).toBeUndefined();
+  expect(pageAt(paths.page({ instance: '@test/a', pageKey: '一' }))).toEqual({ instance: '@test/a', pageKey: '一' });
 });

@@ -1,21 +1,18 @@
 import type { HostPanelTab, PageRef } from '@aalis/api-webui';
 import { Circle, CircleAlert, CircleCheck, CircleDot, Plus, RotateCw } from 'lucide-react';
-import { useReducer, useState } from 'react';
+import { useReducer } from 'react';
 import { BackgroundTab } from '../background/Background';
 import { Button } from '../components/Button';
 import { IconButton } from '../components/IconButton';
 import { Menu } from '../components/Menu';
 import { Panel } from '../components/Panel';
 import { Tabs } from '../components/Tabs';
-import { useToast } from '../components/Toast';
-import { useSessionClient } from '../connection';
 import { FramePage } from '../frame/FramePage';
 import { text, tr } from '../language';
 import { PageContent } from '../pages/PageContent';
 import { PageGone } from '../pages/PluginPage';
 import { refOf, sameRef, usePages } from '../pages/registry';
 import { PageScope } from '../pages/scope';
-import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { BackgroundTask, SessionSummary } from '../protocol/session-client';
 import { paths } from '../routes';
 import { SessionSettings } from '../settings/SessionSettings';
@@ -25,6 +22,7 @@ import { t } from '../texts';
 import { ChangesTab } from './Changes';
 import type { PlanItem, RewindItem, UsageItem } from './live-session';
 import type { SessionTabs } from './panel-tabs';
+import { useSessionAction } from './session-action';
 import { UsageTable } from './Usage';
 import './SessionPanel.css';
 
@@ -147,10 +145,7 @@ const PLAN_STATUS = {
 };
 
 function PlanTab({ sessionId, plan }: { sessionId: string; plan: PlanItem }) {
-  const client = useSessionClient();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [busy, setBusy] = useState(false);
+  const action = useSessionAction(t('clear'), client => client.request('plan/clear', { sessionId }));
   return (
     <div className="session-panel-section">
       <ul className="plan" aria-label={tr('plan')}>
@@ -165,23 +160,7 @@ function PlanTab({ sessionId, plan }: { sessionId: string; plan: PlanItem }) {
           );
         })}
       </ul>
-      <Button
-        variant="text"
-        busy={busy}
-        onClick={() => {
-          setBusy(true);
-          client
-            .request('plan/clear', { sessionId })
-            .catch((err: Error) =>
-              toast({
-                kind: 'danger',
-                text: tr('actionFailed', { action: t('clear'), error: err.message }),
-                source: sessions,
-              }),
-            )
-            .finally(() => setBusy(false));
-        }}
-      >
+      <Button variant="text" {...action}>
         {tr('clear')}
       </Button>
     </div>

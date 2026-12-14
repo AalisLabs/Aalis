@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { useStillHere } from '../back';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
-import { isRecord } from '../rest';
+import { isRecord, postJson } from '../rest';
 import { useHost, usePlugins } from './list';
 
 // 插件的管理动作（启停、重载、实例增删、装卸）：同一时刻只做一个，出错用 Toast 报；市场的装卸以 HTTP 200 回
@@ -9,6 +10,12 @@ import { useHost, usePlugins } from './list';
 // 正在做的按动作的 id 认（按钮按它判断转不转圈），名字只用来写出错的 Toast。
 // 出错的 Toast 链到这个插件的日志（插件详情里），没给插件时链到提供界面的实例的日志（扫描、新建实例）；
 // 一次动作的来源另有其人时由 run 指定：在别的实例的详情里移除、启用依赖链上的根插件，以及装卸（记在包管理的日志里）
+
+export async function changePackage(path: 'install' | 'uninstall', body: unknown) {
+  const reply = await postJson(`/api/marketplace/${path}`, body);
+  if (!isRecord(reply) || typeof reply.ok !== 'boolean') throw new Error(tr('marketMalformed'));
+  return reply;
+}
 
 export interface PluginAction {
   /** 正在做的动作的 id */
@@ -20,6 +27,7 @@ export interface PluginAction {
 export function usePluginAction(plugin?: string): PluginAction {
   const { refresh } = usePlugins();
   const host = useHost();
+  const stillHere = useStillHere();
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
   const run = async <T>(
@@ -42,7 +50,7 @@ export function usePluginAction(plugin?: string): PluginAction {
     }
     await refresh();
     setBusy(undefined);
-    if (done) then?.(done.reply);
+    if (done && stillHere()) then?.(done.reply);
   };
   return { busy, run };
 }

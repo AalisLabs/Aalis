@@ -87,8 +87,8 @@ export function useSessionList(query: SessionListQuery) {
     let generation = 0;
     let disposed = false;
 
-    const publish = (error?: Error) =>
-      setState({ key, sessions: rows && sorted(scope, rows.values()), groups, workspaces, error });
+    let error: Error | undefined;
+    const publish = () => setState({ key, sessions: rows && sorted(scope, rows.values()), groups, workspaces, error });
 
     const apply = (change: Change, into: Map<string, SessionSummary>) => {
       for (const s of change.upserts) {
@@ -111,11 +111,12 @@ export function useSessionList(query: SessionListQuery) {
           for (const s of sessions) fetched.set(s.id, s);
         };
         const cursors: Array<string | undefined> = [];
+        let page: Awaited<ReturnType<typeof fetchPage>>;
         let processed = 0;
         let cursor: string | undefined;
         try {
           do {
-            const page = await fetchPage(cursor);
+            page = await fetchPage(cursor);
             if (stale()) return;
             // 最后一遍不能靠增量补齐跨页前移的行。已读项删除或换位时，按受影响的行数向前覆盖页界，
             // 只用服务端给过的游标。按 id 合并，随后照常应用全部增量。
@@ -131,10 +132,14 @@ export function useSessionList(query: SessionListQuery) {
                 if (stale()) return;
                 merge(overlap.sessions);
               }
+              // 补读时新增或换位的行可能把漏项挤回当前页，页界两侧都要覆盖。
+              if (pending.length > processed) {
+                merge(page.sessions);
+                page = await fetchPage(cursor);
+                if (stale()) return;
+              }
             }
             merge(page.sessions);
-            groups = page.groups;
-            workspaces = page.workspaces;
             cursors.push(cursor);
             cursor = page.nextCursor;
           } while (cursor !== undefined);
@@ -142,10 +147,16 @@ export function useSessionList(query: SessionListQuery) {
           if (stale()) return;
           pending = undefined;
           // 断线时等重连以后重取
-          if (!(err instanceof ConnectionLostError)) publish(err as Error);
+          if (!(err instanceof ConnectionLostError)) {
+            error = err as Error;
+            publish();
+          }
           return;
         }
         if (cursors.length > 1 && pending.length > 0 && round < FETCH_ATTEMPTS) continue;
+        error = undefined;
+        groups = page.groups;
+        workspaces = page.workspaces;
         rows = fetched;
         for (const change of pending) apply(change, fetched);
         pending = undefined;
@@ -155,10 +166,7 @@ export function useSessionList(query: SessionListQuery) {
     }
 
     const offChanged = client.on('sessions/changed', change => {
-      if (pending) {
-        pending.push(change);
-        return;
-      }
+      if (pending) pending.push(change);
       // 还没取到过（取数出错了，或还没开始取）：下一次取数会带上最新的，错误照旧留着
       if (!rows) return;
       apply(change, rows);

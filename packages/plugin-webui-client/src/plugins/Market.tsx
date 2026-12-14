@@ -18,7 +18,7 @@ import { getJson, isRecord, messageOf, postJson, strings } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
-import { usePluginAction } from './action';
+import { changePackage, usePluginAction } from './action';
 import { UninstallWarning } from './disclosure';
 import { InstallDialog } from './InstallDialog';
 import { labelOf, useHost, usePackageManager } from './list';
@@ -88,8 +88,7 @@ const ORIGINS: Record<Exclude<Origin, 'registry'>, TextRef> = {
   transitive: t('originTransitive'),
 };
 
-const CATEGORY_NAMES: Record<Category, TextRef> = {
-  plugin: t('categoryPlugin'),
+const CATEGORY_NAMES: Record<Exclude<Category, 'plugin'>, TextRef> = {
   interface: t('categoryInterface'),
   api: t('categoryApi'),
   schema: t('categorySchema'),
@@ -98,12 +97,37 @@ const CATEGORY_NAMES: Record<Category, TextRef> = {
   runtime: t('categoryRuntime'),
 };
 
+function optionalStrings(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every(key => record[key] === undefined || typeof record[key] === 'string');
+}
+
+function validOrigin(origin: unknown): boolean {
+  return origin === 'registry' || (typeof origin === 'string' && Object.hasOwn(ORIGINS, origin));
+}
+
 /** GET /api/marketplace 的回应；「开始使用」也用它。缺少 provides 时，按没有声明提供服务处理 */
 export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string; total: number } {
   if (
     !isRecord(body) ||
     !Array.isArray(body.packages) ||
-    !body.packages.every(pkg => isRecord(pkg) && typeof pkg.name === 'string')
+    !body.packages.every(
+      pkg =>
+        isRecord(pkg) &&
+        typeof pkg.name === 'string' &&
+        typeof pkg.version === 'string' &&
+        typeof pkg.description === 'string' &&
+        typeof pkg.installed === 'boolean' &&
+        typeof pkg.official === 'boolean' &&
+        typeof pkg.updatable === 'boolean' &&
+        (pkg.category === 'plugin' ||
+          (typeof pkg.category === 'string' && Object.hasOwn(CATEGORY_NAMES, pkg.category))) &&
+        (pkg.origin === undefined || validOrigin(pkg.origin)) &&
+        optionalStrings(pkg, ['displayName', 'author', 'resolved', 'license', 'updated']) &&
+        (pkg.downloads === undefined || typeof pkg.downloads === 'number') &&
+        (pkg.insecure === undefined || typeof pkg.insecure === 'boolean') &&
+        (pkg.links === undefined ||
+          (isRecord(pkg.links) && optionalStrings(pkg.links, ['homepage', 'repository', 'npm']))),
+    )
   ) {
     throw new Error(tr('marketMalformed'));
   }
@@ -118,9 +142,22 @@ export function parseMarket(body: unknown): { packages: MarketplacePackage[]; wa
 async function systemComponents(signal: AbortSignal): Promise<{ packages: MarketItem[]; warning?: string }> {
   try {
     const body = await getJson('/api/system-components', signal);
-    const components = (isRecord(body) && Array.isArray(body.components)
-      ? body.components.filter(isRecord)
-      : []) as unknown as SystemComponent[];
+    if (
+      !isRecord(body) ||
+      !Array.isArray(body.components) ||
+      !body.components.every(
+        component =>
+          isRecord(component) &&
+          typeof component.name === 'string' &&
+          typeof component.updatable === 'boolean' &&
+          validOrigin(component.origin) &&
+          typeof component.kind === 'string' &&
+          Object.hasOwn(CATEGORY_NAMES, component.kind) &&
+          optionalStrings(component, ['version', 'latest', 'description']),
+      )
+    )
+      throw new Error(tr('marketMalformed'));
+    const components = body.components as SystemComponent[];
     return {
       packages: components.map(component => ({
         name: component.name,
@@ -134,7 +171,7 @@ async function systemComponents(signal: AbortSignal): Promise<{ packages: Market
         category: component.kind,
         provides: [],
       })),
-      warning: isRecord(body) && typeof body.warning === 'string' ? body.warning : undefined,
+      warning: typeof body.warning === 'string' ? body.warning : undefined,
     };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -260,20 +297,19 @@ export function Market() {
     setPage(next);
   };
 
-  // 装卸做完连同市场一起重取
-  const uninstall = async ({ pkg, removeConfig }: NonNullable<typeof uninstalling>) => {
-    await action.run(
+  // 卸载成功后关闭确认框并刷新市场
+  const uninstall = ({ pkg, removeConfig }: NonNullable<typeof uninstalling>) =>
+    action.run(
       `uninstall:${pkg.name}`,
       tr('uninstallPackage', { name: pkg.name }),
-      () => postJson('/api/marketplace/uninstall', { name: pkg.name, removeConfig }),
+      () => changePackage('uninstall', { name: pkg.name, removeConfig }),
       reply => {
         setUninstalling(undefined);
+        reload();
         toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: pkg.name }) });
       },
       packageManager,
     );
-    reload();
-  };
 
   // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
   // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
@@ -494,7 +530,7 @@ export function Market() {
                             setInstalling(pkg);
                           } else setUninstalling({ pkg, removeConfig: false });
                         }}
-                        onDetail={() => setDetail(pkg)}
+                        onDetail={() => setDetail({ ...pkg })}
                       />
                     ))}
                   </ul>
@@ -601,7 +637,7 @@ export function Market() {
       </Dialog>
       <VersionDialog
         pkg={detail}
-        canChoose={!!detail && (detail.installed || INSTALLABLE.has(detail.category))}
+        canChoose={!!detail && (detail.installed ? detail.origin === 'registry' : INSTALLABLE.has(detail.category))}
         busy={busy !== undefined}
         onClose={() => setDetail(undefined)}
         onChoose={(version, selectedChannel) => {
@@ -612,24 +648,9 @@ export function Market() {
             setDetail(undefined);
             return;
           }
-          setUpdating(true);
-          void postJson('/api/marketplace/update', {
-            channel: selectedChannel,
-            targets: [{ name: detail.name, version }],
-          })
-            .then(reply => {
-              const body = isRecord(reply) ? reply : {};
-              toast({
-                kind: body.ok === true ? 'success' : 'danger',
-                text: typeof body.message === 'string' ? body.message : tr('updateFailed'),
-              });
-              if (body.ok === true && body.restarting !== true) reload();
-            })
-            .catch(err => toast({ kind: 'danger', text: (err as Error).message }))
-            .finally(() => {
-              setUpdating(false);
-              setDetail(undefined);
-            });
+          void applyUpdates([{ name: detail.name, version }], selectedChannel).finally(() =>
+            setDetail(current => (current === detail ? undefined : current)),
+          );
         }}
       />
       <Dialog

@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
+
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ActionInputFields, DeclarativePageView } from '../../packages/api-webui/src/index.js';
+import { Cell } from '../../packages/plugin-webui-client/src/pages/cells.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
@@ -957,4 +962,52 @@ describe('标签页', () => {
     app.back();
     expect(app.where()).toBe('/');
   });
+});
+
+async function openSaveForm(input: ActionInputFields, reply: unknown = {}) {
+  const page: DeclarativePageView = {
+    instance: 'zz',
+    key: 'demo',
+    title: '示例',
+    placement: 'plugin',
+    content: [{ type: 'actions', actions: ['save'] }],
+    actions: { save: { label: '应用', effect: 'write', input } },
+  };
+  const path = actionPath(page, 'save');
+  app = await renderApp(pagePath(page), {}, { '/api/pages': { pages: [page] }, [path]: reply });
+  fireEvent.click(await screen.findByRole('button', { name: '应用' }));
+  return { dialog: within(screen.getByRole('dialog')), path };
+}
+
+it('页面动作显式选了空字符串选项，提交时不能省略成默认项', async () => {
+  const { dialog, path } = await openSaveForm({
+    mode: {
+      type: 'select',
+      label: '模式',
+      options: [
+        { value: '', label: '自动' },
+        { value: 'x', label: '固定' },
+      ],
+      default: 'x',
+    },
+  });
+  choose(dialog.getByRole('combobox'), '自动');
+  fireEvent.click(dialog.getByRole('button', { name: '应用' }));
+  expect(posts(path)[0]?.body).toEqual({ input: { mode: '' } });
+});
+
+it('页面动作在提交期间锁定输入，成功后关闭表单', async () => {
+  const saving = deferred<unknown>();
+  const { dialog, path } = await openSaveForm({ name: { type: 'string', label: '名称' } }, () => saving.promise);
+  const field = dialog.getByRole<HTMLInputElement>('textbox');
+  fireEvent.change(field, { target: { value: '第一版' } });
+  fireEvent.click(dialog.getByRole('button', { name: '应用' }));
+  expect(posts(path)[0]?.body).toEqual({ input: { name: '第一版' } });
+  expect(field.matches(':disabled')).toBe(true);
+  await act(async () => saving.resolve({}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it.each(['time', 'countdown'] as const)('时间字段 %s 收到超出日期范围的有限数字时按文字显示', kind => {
+  expect(renderToStaticMarkup(<Cell kind={kind} value={1e18} label="时间" />)).toContain('1000000000000000000');
 });

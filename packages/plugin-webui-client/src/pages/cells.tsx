@@ -22,7 +22,7 @@ const ZONED_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\
 /** 时间值：毫秒时间戳或带时区偏移的 ISO 串；认不出时为 undefined，按文字显示 */
 function timeOf(value: unknown): number | undefined {
   const at = typeof value === 'string' && ZONED_ISO.test(value) ? Date.parse(value) : value;
-  return typeof at === 'number' && Number.isFinite(at) ? at : undefined;
+  return typeof at === 'number' && Number.isFinite(new Date(at).getTime()) ? at : undefined;
 }
 
 /** 单元格写成一句：搜索与详情的标题用它。真假与数组按界面的语言写 */
@@ -111,15 +111,16 @@ export function Cell({
     );
   }
   const text = cellText(value);
-  const at = kind === 'time' || kind === 'countdown' ? timeOf(value) : undefined;
-  if (kind === 'time' && at !== undefined) {
+  if (kind === 'time' || kind === 'countdown') {
+    const at = timeOf(value);
+    if (at === undefined) return text;
+    if (kind === 'countdown') return <Countdown at={at} />;
     return (
       <time dateTime={new Date(at).toISOString()} title={fullTime(at)}>
         {clockTime(at)}
       </time>
     );
   }
-  if (kind === 'countdown' && at !== undefined) return <Countdown at={at} />;
   if (kind === 'link' && isWebUrl(text)) {
     return (
       <a href={text} target="_blank" rel="noopener noreferrer">

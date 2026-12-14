@@ -1,4 +1,4 @@
-import { HOST_PANEL_TABS, type HostPanelTab, type LogFilter, type PageRef } from '@aalis/api-webui';
+import { HOST_PANEL_TABS, type HostPanelTab, LOG_LEVELS, type LogFilter, type PageRef } from '@aalis/api-webui';
 import { matchPath, useParams, useSearchParams } from 'react-router';
 
 type LogLevel = NonNullable<LogFilter['level']>;
@@ -74,7 +74,7 @@ export function useFilterParams(keys: readonly string[]) {
 }
 
 /** 地址里认的级别：debug 是最低一级，按它筛与不筛一样，不认 */
-const LOG_LEVELS: ReadonlySet<string> = new Set(['info', 'warn', 'error'] satisfies LogLevel[]);
+const FILTER_LEVELS: ReadonlySet<string> = new Set(LOG_LEVELS.filter(level => level !== 'debug'));
 
 /** 日志筛选的查询串：按级别、插件、文字的顺序，空的不写。地址与取历史都用它 */
 export function logQuery({ level, plugin, text }: LogFilter): string {
@@ -90,7 +90,7 @@ export function logFilterFrom(params: URLSearchParams): LogFilter {
   const plugin = params.get('plugin');
   const text = params.get('text');
   return {
-    ...(level !== null && LOG_LEVELS.has(level) ? { level: level as LogLevel } : {}),
+    ...(level !== null && FILTER_LEVELS.has(level) ? { level: level as LogLevel } : {}),
     ...(plugin ? { plugin } : {}),
     ...(text ? { text } : {}),
   };
@@ -130,7 +130,11 @@ export const paths = {
 export function pageAt(pathname: string): PageRef | undefined {
   const params = matchPath(routes.page, pathname)?.params;
   if (params?.instance === undefined || params.pageKey === undefined) return undefined;
-  return { instance: decodeURIComponent(params.instance), pageKey: decodeURIComponent(params.pageKey) };
+  try {
+    return { instance: decodeURIComponent(params.instance), pageKey: decodeURIComponent(params.pageKey) };
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -494,7 +494,7 @@ describe('Panel、EmptyState 与 Badge', () => {
     );
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('会话列表读取失败');
-    expect(alert.dataset.tone).toBe('danger');
+    expect(alert.querySelector('svg.lucide-circle-alert')).toBeTruthy();
     expect(within(alert).getByRole('button', { name: '重试' })).toBeTruthy();
   });
 

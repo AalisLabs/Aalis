@@ -25,18 +25,6 @@
   padding: 0 var(--space-4);
 }
 
-.plugin-tree-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-1) var(--space-4);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--color-text-3);
-  overflow-wrap: anywhere;
-}
-
 .plugin-tree-removable {
   padding: 0 var(--space-4);
 }

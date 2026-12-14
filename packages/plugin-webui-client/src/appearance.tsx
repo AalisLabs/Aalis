@@ -25,6 +25,7 @@ import {
   useLayoutEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -77,7 +78,11 @@ const builtins = (): ThemeEntry[] =>
     origin: { kind: 'builtin' },
   }));
 
-const importedId = (theme: Theme) => `imported:${theme.kind}:${theme.name}`;
+const importedEntry = (theme: Theme): ThemeEntry => ({
+  id: `imported:${theme.kind}:${theme.name}`,
+  theme,
+  origin: { kind: 'imported' },
+});
 
 const fileOf = (theme: Theme): ThemeFile => ({
   format: THEME_FILE_FORMAT,
@@ -131,7 +136,7 @@ function storedImports(): ThemeEntry[] {
   const stored = readStored('themes');
   return (Array.isArray(stored) ? stored : []).flatMap(file => {
     const parsed = parseTheme(file);
-    return parsed.ok ? [{ id: importedId(parsed.theme), theme: parsed.theme, origin: { kind: 'imported' } }] : [];
+    return parsed.ok ? [importedEntry(parsed.theme)] : [];
   });
 }
 
@@ -204,6 +209,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [choice, setChoice] = useState(storedChoice);
   const [size, chooseSize] = useState(storedSize);
   const [imported, setImported] = useState(storedImports);
+  const latest = useRef(imported);
   const [cached] = useState(storedPalettes);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
@@ -244,6 +250,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, [choice, shown, size]);
 
   const saveImports = useCallback((next: ThemeEntry[]) => {
+    latest.current = next;
     setImported(next);
     writeStored(
       'themes',
@@ -264,17 +271,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       }
       const parsed = parseTheme(value);
       if (!parsed.ok) return parsed;
-      const entry: ThemeEntry = { id: importedId(parsed.theme), theme: parsed.theme, origin: { kind: 'imported' } };
-      const replaced = imported.some(existing => existing.id === entry.id);
-      saveImports([...imported.filter(existing => existing.id !== entry.id), entry]);
+      const entry = importedEntry(parsed.theme);
+      const replaced = latest.current.some(existing => existing.id === entry.id);
+      saveImports([...latest.current.filter(existing => existing.id !== entry.id), entry]);
       return { ok: true, entry, replaced, issues: themeContrastIssues(parsed.theme) };
     },
-    [imported, saveImports],
+    [saveImports],
   );
 
   const removeImported = useCallback(
-    (id: string) => saveImports(imported.filter(entry => entry.id !== id)),
-    [imported, saveImports],
+    (id: string) => saveImports(latest.current.filter(entry => entry.id !== id)),
+    [saveImports],
   );
 
   const value = useMemo<Appearance>(

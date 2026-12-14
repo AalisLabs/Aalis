@@ -4,6 +4,7 @@ import { useSessionClient } from '../connection';
 import { lower } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
+import { useLatestRequest } from '../requests';
 
 // 输入框的指令菜单：开头敲指令前缀时列出这条连接在这个会话里能用的指令（会话服务的 commands/list，过滤同 /help），写法与一句
 // 说明；按前缀之后打的字筛选，写法开头对上的在前、含着它的在后。上下键选，回车或 Tab 补全成写法加一个空格（补全成分组的写法时
@@ -17,6 +18,7 @@ type Entry = Listing['commands'][number];
 /** sessionId 不给（首页的新会话还没有会话）时不取、不弹 */
 export function useCommandMenu(sessionId: string | undefined, text: string, setText: (text: string) => void) {
   const client = useSessionClient();
+  const begin = useLatestRequest();
   const listId = useId();
   const [listing, setListing] = useState<Listing>();
   const [dismissed, setDismissed] = useState(false);
@@ -31,16 +33,26 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
     if (!asking) return;
     setDismissed(false);
     return client.onReady(() => {
-      client.request('commands/list', { sessionId }).then(setListing, () => setListing(undefined));
+      const current = begin();
+      const accept = (result?: Listing) => {
+        if (current()) setListing(result);
+      };
+      client.request('commands/list', { sessionId }).then(accept, () => accept());
     });
-  }, [asking, client, sessionId]);
+  }, [asking, client, sessionId, begin]);
 
   const prefix = listing?.prefix ?? '';
   const query = lower(text.slice(prefix.length));
-  const matched =
-    asking && listing && !dismissed ? listing.commands.filter(entry => lower(entry.name).includes(query)) : [];
-  const leading = (entry: Entry) => lower(entry.name).startsWith(query);
-  const found = [...matched.filter(leading), ...matched.filter(entry => !leading(entry))];
+  const leading: Entry[] = [];
+  const rest: Entry[] = [];
+  if (asking && listing && !dismissed) {
+    for (const entry of listing.commands) {
+      const position = lower(entry.name).indexOf(query);
+      if (position === 0) leading.push(entry);
+      else if (position > 0) rest.push(entry);
+    }
+  }
+  const found = [...leading, ...rest];
   const index = pick.query === query ? Math.min(pick.index, found.length - 1) : 0;
   const optionId = (i: number) => `${listId}-${i}`;
 
@@ -54,7 +66,7 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
       setPick({ query, index: next });
       document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' });
     } else if (event.key === 'Tab' || (event.key === 'Enter' && lower(found[index].name) !== query)) {
-      complete(found[index]);
+      if (event.key !== 'Enter' || !event.repeat) complete(found[index]);
     } else if (event.key === 'Escape') setDismissed(true);
     else return false;
     event.preventDefault();

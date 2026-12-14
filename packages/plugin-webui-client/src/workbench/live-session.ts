@@ -7,7 +7,7 @@ import { RequestError, type SessionItem, type SessionSummary } from '../protocol
 // 摘要随 sessions/changed 更新。计划、用量、排着的输入与能回滚的回合每个会话一条、整份替换，不进时间线。重新订阅（重连、epoch
 // 变了、resync）时快照整份取代，之前翻出的更早历史一并丢掉。更早的历史按游标翻页，接在前面
 
-type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
+export type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 /** 每个会话一条、整份替换、不进时间线的几种 */
 const ASIDE = ['plan', 'usage', 'queue', 'rewind'] as const;
 export type TimelineItem = Exclude<SessionItem, { kind: (typeof ASIDE)[number] }>;
@@ -107,6 +107,14 @@ export function useLiveSession(sessionId: string) {
           error instanceof RequestError && error.reason === 'not-found' ? { ...EMPTY, error } : { ...current, error },
         ),
     });
+    const offSettled = client.on('approval/settled', ({ approvalId }) => {
+      setState(current => {
+        if (!current.approvals.has(approvalId)) return current;
+        const approvals = new Map(current.approvals);
+        approvals.delete(approvalId);
+        return { ...current, approvals };
+      });
+    });
     const offChanged = client.on('sessions/changed', change => {
       const summary = change.upserts.find(s => s.id === sessionId);
       const removed = change.removes.includes(sessionId);
@@ -115,6 +123,7 @@ export function useLiveSession(sessionId: string) {
     return () => {
       unsubscribe();
       offChanged();
+      offSettled();
     };
   }, [client, sessionId, attempt]);
 

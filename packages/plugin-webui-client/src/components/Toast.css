@@ -26,10 +26,6 @@
   pointer-events: auto;
 }
 
-.toast > .lucide {
-  color: var(--color-text-2);
-}
-
 .toast[data-kind="success"] > .lucide {
   color: var(--color-success-text);
 }

@@ -39,6 +39,7 @@
   padding: 0 var(--space-2);
 }
 
+.composer-command,
 .quick-switch-option {
   display: flex;
   flex-shrink: 0;
@@ -53,6 +54,7 @@
   background: none;
 }
 
+.composer-command[aria-selected="true"],
 .quick-switch-option[aria-selected="true"] {
   background: var(--color-fill-2);
 }

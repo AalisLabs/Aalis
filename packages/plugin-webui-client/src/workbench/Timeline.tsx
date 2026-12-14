@@ -9,19 +9,19 @@ import { Disclosure } from '../components/Disclosure';
 import { Menu } from '../components/Menu';
 import { StatusText } from '../components/StatusText';
 import { useToast } from '../components/Toast';
-import { type Approval, appDisplayName, useFeatures, useSessionClient } from '../connection';
+import { type Approval, appDisplayName, useFeatures } from '../connection';
 import { clockTime, compactNumber, duration, speakerName } from '../format';
 import { text, tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import type { SessionItem } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
 import { awaitingApproval, groupSummary, hidden, kindOf, rowsOf } from './fold';
-import type { RewindItem, TimelineItem } from './live-session';
+import type { Item, RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { rawJsonOpen } from './raw-json';
+import { useSessionAction } from './session-action';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
 import './Timeline.css';
 
@@ -37,8 +37,6 @@ import './Timeline.css';
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
 // 撤回通知指回了被撤回的那一条（target）时末尾有「查看原消息」，被它指着的消息在时间旁边写「已撤回」；补存档补回的提问写「后补」。
 // 提问随附的转发按事实画成默认收起的块，没有事实的写一行
-
-type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 
 /** 指令回复的通知种类：api-session-protocol 的 COMMAND_REPLY_TOPIC */
 const COMMAND_REPLY = 'command-reply';
@@ -431,11 +429,13 @@ function TurnEntries({
   const flush = () => {
     if (!run.length) return;
     const batch = run[0].kind === 'tool-call' ? run[0].batch : undefined;
-    const completedBackgroundBatch =
-      batch !== undefined &&
-      run.some(item => item.kind === 'tool-call' && item.taskId !== undefined) &&
-      run.every(item => item.kind === 'tool-call' && item.batch === batch);
-    if ((run.length === 1 && !hidden(run[0])) || completedBackgroundBatch) {
+    const showRows =
+      run.length === 1
+        ? !hidden(run[0])
+        : batch !== undefined &&
+          run.some(item => item.kind === 'tool-call' && item.taskId !== undefined) &&
+          run.every(item => item.kind === 'tool-call' && item.batch === batch && !hidden(item));
+    if (showRows) {
       parts.push(...rows(run));
     } else {
       const key = `process/${run[0].itemId}`;
@@ -905,28 +905,6 @@ function ViewOriginal({
  * 「继续」：工具调用达到上限后请她接着做（turn/continue），或接着做被打断的一轮（turn/resume）。请求在途时不能再点，没成时提示原因
  */
 function ContinueButton({ sessionId, method }: { sessionId: string; method: 'turn/continue' | 'turn/resume' }) {
-  const client = useSessionClient();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Button
-      busy={busy}
-      onClick={() => {
-        setBusy(true);
-        client
-          .request(method, { sessionId })
-          .catch((err: Error) =>
-            toast({
-              kind: 'danger',
-              text: tr('actionFailed', { action: t('continueTurn'), error: err.message }),
-              source: sessions,
-            }),
-          )
-          .finally(() => setBusy(false));
-      }}
-    >
-      {tr('continueTurn')}
-    </Button>
-  );
+  const action = useSessionAction(t('continueTurn'), client => client.request(method, { sessionId }));
+  return <Button {...action}>{tr('continueTurn')}</Button>;
 }

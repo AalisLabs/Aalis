@@ -16,6 +16,7 @@ import {
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { resolveText } from '../../packages/schema-i18n/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
@@ -814,6 +815,23 @@ describe('外观', () => {
     );
   });
 
+  it('两份主题文件先后导入，后选的先读完，最终两份都应保留', async () => {
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    await section().findByLabelText('导入主题文件');
+    const first = deferred<string>();
+    const second = deferred<string>();
+    for (const content of [first, second]) {
+      await importFile(Object.assign(fileOf(''), { text: () => content.promise }));
+    }
+    await act(async () => second.resolve(JSON.stringify(theme('乙', 'dark'))));
+    await act(async () => first.resolve(JSON.stringify(theme('甲', 'dark'))));
+    expect(
+      stored('themes')
+        .map((entry: ThemeFile) => entry.name)
+        .sort(),
+    ).toEqual(['乙', '甲'].sort());
+  });
+
   it('导入：只写了几个令牌的主题按同种类的偏中性补齐，出现在主题文件与选择里，选中后逐个写进令牌；对比度不达标的列出来，仍可使用', async () => {
     app = await renderApp('/settings/appearance', {}, settingsRest());
     await section().findByRole('switch', { name: '跟随系统' });
@@ -1492,4 +1510,31 @@ it.each(['点击恢复默认', '离开整行'])('编辑后焦点移到恢复按�
   expect(requests('session/config/layer/update')).toMatchObject([
     { value: action === '点击恢复默认' ? null : '不要写入' },
   ]);
+});
+
+it('保存固定口令时锁定输入，成功后清空已提交的内容', async () => {
+  const saved = deferred<void>();
+  let current = { token: 'zz-before-placeholder', mode: 'persist' };
+  app = await renderApp(
+    '/settings/system',
+    {},
+    {
+      '/api/config': { config: {}, schema: {}, restartKeys: [] },
+      '/api/auth/token': () => current,
+      '/api/auth/token/fixed': async () => {
+        await saved.promise;
+        current = { token: 'zz-first-placeholder'.repeat(2), mode: 'fixed' };
+        return current;
+      },
+    },
+  );
+  const field = await screen.findByLabelText<HTMLInputElement>('固定口令');
+  fireEvent.change(field, { target: { value: 'zz-first-placeholder'.repeat(2) } });
+  fireEvent.click(screen.getByRole('button', { name: '改成固定口令' }));
+  expect(restCalls().some(call => call.path === '/api/auth/token/fixed')).toBe(true);
+  expect(field.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '换新' }).disabled).toBe(true);
+  await act(async () => saved.resolve());
+  await screen.findByText('配置里写定的固定口令');
+  expect(field.value).toBe('');
 });

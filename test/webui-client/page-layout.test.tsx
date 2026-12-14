@@ -3,8 +3,10 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeclarativePageView } from '../../packages/api-webui/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  type FakeRequest,
   type FakeRest,
   type Harness,
   installDialog,
@@ -621,4 +623,54 @@ describe('会话面板', () => {
     act(() => admin().push({ type: 'page.invalidate', instance: NOTES.instance, pageKey: NOTES.key, sessionId: 'a' }));
     await vi.waitFor(() => expect(count()).toBe(2));
   });
+});
+
+it('先关「计划」再关「设置」，先发出的布局写入回执不能把设置重新打开', async () => {
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  const layout = (plan: boolean, settings: boolean) => ({
+    pinned: [],
+    panelTabs: [hostTab('plan', plan), hostTab('settings', settings)],
+  });
+  let writes = 0;
+  app = await renderApp(
+    '/settings/appearance',
+    {},
+    {
+      '/api/layout': (req: FakeRequest) =>
+        req.method === 'GET' ? layout(true, true) : (++writes === 1 ? first : second).promise,
+    },
+  );
+  const settings = await screen.findByRole('switch', { name: '显示设置' });
+  act(() => FakeWebSocket.at('/admin').drop());
+  fireEvent.click(screen.getByRole('switch', { name: '显示计划' }));
+  fireEvent.click(settings);
+  expect(writes).toBe(2);
+  await act(async () => second.resolve(layout(false, false)));
+  expect(settings.getAttribute('aria-checked')).toBe('false');
+  await act(async () => first.resolve(layout(false, true)));
+  expect(settings.getAttribute('aria-checked')).toBe('false');
+});
+
+it.each([
+  { pinned: [null], panelTabs: [] },
+  { pinned: [{}], panelTabs: [] },
+  { pinned: [{ instance: 'zz' }], panelTabs: [] },
+  { pinned: [], panelTabs: [null] },
+  { pinned: [], panelTabs: [{ open: true }] },
+  { pinned: [], panelTabs: [{ open: true, tab: { host: 3 } }] },
+  { pinned: [], panelTabs: [{ open: true, tab: { pageKey: 'zz' } }] },
+  { pinned: [], panelTabs: [{ open: 1, tab: { host: 'settings' } }] },
+])('布局记录不完整时提示取数失败，仍能使用会话页 %#', async layout => {
+  const pending = deferred<unknown>();
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) }, { '/api/layout': () => pending.promise });
+  const input = await screen.findByRole('textbox', { name: '消息' });
+  await act(async () => pending.resolve(layout));
+  expect(input.isConnected).toBe(true);
+  expect(rail().getByRole('button', { name: /布局记录的回应不是预期的形状/ })).toBeTruthy();
+  expect(
+    rail()
+      .getByText(/布局记录的回应不是预期的形状/)
+      .getAttribute('aria-live'),
+  ).toBe('polite');
 });

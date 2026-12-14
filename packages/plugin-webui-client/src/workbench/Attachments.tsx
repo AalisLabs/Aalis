@@ -9,15 +9,15 @@ import { download } from '../download';
 import { tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
 import { isWebUrl, mediaUrl } from '../media';
-import type { SessionItem } from '../protocol/session-client';
 import { isRecord } from '../rest';
+import type { Item } from './live-session';
 import './Attachments.css';
 
 // 条目里的附件（提问、回复与通知带的附件同一种画法）：图片、音频、视频按媒体地址取，外站图片经图片代理；
 // 其余是一行图标、名字与类型，有句柄的点开时弹框、取来按内容判：文本在对话框里预览，不是文本的与太大的关掉对话框、直接下载；
 // 网址的链到网址，没有句柄的只写名字。带描述的附件下面一行折叠，点开是描述，开合随时间线的折叠
 
-type Attachment = Extract<SessionItem, { kind: 'user-message' }>['attachments'][number];
+type Attachment = Item<'user-message'>['attachments'][number];
 
 /** 内容判不出是不是 Markdown：名字只决定预览怎么渲染（这两种渲染出来、别的原样），不决定能不能预览 */
 const MARKDOWN_TYPES = new Set(['md', 'markdown']);
@@ -151,7 +151,7 @@ function FileAttachment({ name, href }: { name: string; href: string }) {
       <button type="button" className="attachment-file" onClick={() => setOpen(true)}>
         <FileLine name={name} />
       </button>
-      {open && <FilePreview name={name} href={href} onClose={close} />}
+      {open && <FilePreview key={href} name={name} href={href} onClose={close} />}
     </>
   );
 }

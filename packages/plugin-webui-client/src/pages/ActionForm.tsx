@@ -23,10 +23,10 @@ function initialValue(field: Field, rowValue: unknown): unknown {
   return field.type === 'boolean' ? value === true : value;
 }
 
-/** 空着：没填、只有空白、空的列表与映射 */
-const blank = (value: unknown) =>
+/** 单选的空串是有效选项。其他输入没有填写、只有空白或列表与映射为空时，交给服务端补默认值。 */
+const blank = (field: Field, value: unknown) =>
   value === undefined ||
-  (typeof value === 'string' && value.trim() === '') ||
+  (field.type !== 'select' && typeof value === 'string' && value.trim() === '') ||
   (Array.isArray(value) && value.length === 0) ||
   (isRecord(value) && Object.keys(value).length === 0);
 
@@ -36,13 +36,14 @@ interface ActionFormProps {
   /** destructive 动作写在表单开头的警示 */
   warning?: string;
   fields: Localized<ActionInputFields>;
+  busy: boolean;
   /** 行动作：这一行的值，给同名的输入项预填 */
   row?: Localized<PageRow>;
   /** 送出去，成功时由它关上表单；失败时抛错（输入没过校验时是带逐项问题的 RestError） */
   submit(input: Record<string, unknown>): Promise<void>;
 }
 
-export function ActionForm({ id, warning, fields, row, submit }: ActionFormProps) {
+export function ActionForm({ id, warning, fields, row, busy, submit }: ActionFormProps) {
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, initialValue(field, row?.[key])])),
   );
@@ -55,7 +56,7 @@ export function ActionForm({ id, warning, fields, row, submit }: ActionFormProps
     setError(undefined);
     if (Object.values(values).includes(UNREADABLE)) return;
     try {
-      await submit(Object.fromEntries(Object.entries(values).filter(([, value]) => !blank(value))));
+      await submit(Object.fromEntries(Object.entries(values).filter(([key, value]) => !blank(fields[key], value))));
     } catch (err) {
       const issues = err instanceof RestError ? err.issues.filter(issue => Object.hasOwn(fields, issue.path)) : [];
       if (issues.length > 0) setProblems(Object.fromEntries(issues.map(issue => [issue.path, issue.message])));
@@ -64,26 +65,28 @@ export function ActionForm({ id, warning, fields, row, submit }: ActionFormProps
   };
 
   return (
-    <form id={id} className="page-form" noValidate onSubmit={onSubmit}>
-      {warning && <p>{warning}</p>}
-      {Object.entries(fields).map(([key, field], index) => (
-        <FieldRow key={key} field={field} problem={problems[key]} autofocus={index === 0}>
-          {common => (
-            <FieldInput
-              field={field}
-              value={values[key]}
-              onChange={value => setValues(current => ({ ...current, [key]: value }))}
-              common={common}
-              masked={field.secret === true}
-            />
-          )}
-        </FieldRow>
-      ))}
-      {error && (
-        <p className="page-form-error" role="alert">
-          {error}
-        </p>
-      )}
+    <form id={id} noValidate onSubmit={onSubmit}>
+      <fieldset className="page-form" disabled={busy}>
+        {warning && <p>{warning}</p>}
+        {Object.entries(fields).map(([key, field], index) => (
+          <FieldRow key={key} field={field} problem={problems[key]} autofocus={index === 0}>
+            {common => (
+              <FieldInput
+                field={field}
+                value={values[key]}
+                onChange={value => setValues(current => ({ ...current, [key]: value }))}
+                common={common}
+                masked={field.secret === true}
+              />
+            )}
+          </FieldRow>
+        ))}
+        {error && (
+          <p className="page-form-error" role="alert">
+            {error}
+          </p>
+        )}
+      </fieldset>
     </form>
   );
 }

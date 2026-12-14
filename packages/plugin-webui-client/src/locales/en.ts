@@ -120,7 +120,6 @@ export default defineLocale<Source>()({
   originGit: 'Installed from git or a URL',
   originAlias: 'npm alias',
   originTransitive: 'Brought in by another package',
-  categoryPlugin: 'Plugin',
   categoryInterface: 'Frontend',
   categoryApi: 'Contract',
   categorySchema: 'Schema',

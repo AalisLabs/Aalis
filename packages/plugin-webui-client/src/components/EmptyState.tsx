@@ -16,7 +16,7 @@ interface EmptyStateProps {
 /** 区域里没有内容或没取到内容时，放在内容原本的位置 */
 export function EmptyState({ title, description, action, tone }: EmptyStateProps) {
   return (
-    <div className="empty-state" data-tone={tone} role={tone === 'danger' ? 'alert' : undefined}>
+    <div className="empty-state" role={tone === 'danger' ? 'alert' : undefined}>
       {tone === 'danger' && <CircleAlert aria-hidden />}
       <p className="empty-state-title">{title}</p>
       {description && <p className="empty-state-description">{description}</p>}

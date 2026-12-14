@@ -1778,6 +1778,21 @@ describe('工作区', () => {
       expect(retry.isConnected, '原来的那一行已经卸下，是重新出现的一行').toBe(false);
     });
 
+    function expectEmptyWorkspaceDialog() {
+      const shown: unknown[] = [];
+      const show = HTMLDialogElement.prototype.showModal;
+      vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
+        shown.push([
+          this.querySelector('input')?.value,
+          this.querySelectorAll('[role="alert"]').length,
+          this.querySelectorAll('.folder-list button').length,
+        ]);
+        show.call(this);
+      });
+      fireEvent.click(within(region()).getByRole('button', { name: '新建工作区' }));
+      expect(shown).toEqual([['', 0, 0]]);
+    }
+
     it('关掉再打开：显示出来的那一刻框里已经是空的，不带着上一次的路径、原因与文件夹', async () => {
       app = await renderApp('/', {
         'sessions/list': lists(() => []),
@@ -1794,18 +1809,7 @@ describe('工作区', () => {
       fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
       await vi.waitFor(() => expect(within(dialog()).getAllByRole('alert')).toHaveLength(2));
       fireEvent.click(within(dialog()).getByRole('button', { name: '取消' }));
-      const shown: unknown[] = [];
-      const show = HTMLDialogElement.prototype.showModal;
-      vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
-        shown.push([
-          this.querySelector('input')?.value,
-          this.querySelectorAll('[role="alert"]').length,
-          this.querySelectorAll('.folder-list button').length,
-        ]);
-        show.call(this);
-      });
-      fireEvent.click(within(region()).getByRole('button', { name: '新建工作区' }));
-      expect(shown).toEqual([['', 0, 0]]);
+      expectEmptyWorkspaceDialog();
     });
 
     it.each([
@@ -1821,18 +1825,7 @@ describe('工作区', () => {
       fireEvent.click(within(dialog()).getByRole('button', { name: '取消' }));
       late();
       await act(async () => {});
-      const shown: unknown[] = [];
-      const show = HTMLDialogElement.prototype.showModal;
-      vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
-        shown.push([
-          this.querySelector('input')?.value,
-          this.querySelectorAll('[role="alert"]').length,
-          this.querySelectorAll('.folder-list button').length,
-        ]);
-        show.call(this);
-      });
-      fireEvent.click(within(region()).getByRole('button', { name: '新建工作区' }));
-      expect(shown).toEqual([['', 0, 0]]);
+      expectEmptyWorkspaceDialog();
     });
 
     it('同一句原因再出现：同一个进不去的文件夹再点一次、同一个写法再交一次被拒，原因那一行都是重新出现的（读屏才会再播报），不是原样留着', async () => {
@@ -2134,8 +2127,11 @@ describe('工作区', () => {
   });
 });
 
+const pagingRows = () =>
+  Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
+
 it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列出始终在列表中的会话', async change => {
-  const rows = Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
+  const rows = pagingRows();
   let changes = 0;
   app = await renderApp('/', {
     'sessions/list': p => {
@@ -2158,4 +2154,62 @@ it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列�
   expect(screen.getByText('会话202')).toBeTruthy();
   expect(screen.queryByText('会话2')).toBeNull();
   expect(changes).toBe(3);
+});
+
+it.each(['补读前插入', '补读后删除'])('连续三轮翻页时删行，%s，始终在列的会话仍应显示', async change => {
+  const rows = pagingRows();
+  let changes = 0;
+  app = await renderApp('/', {
+    'sessions/list': p => {
+      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+      if (p.section !== 'owner') return { ...meta, sessions: [] };
+      if (p.cursor && (changes < 3 || (changes === 4 && change === '补读后删除'))) {
+        changes++;
+        const removed = rows.shift();
+        server().notify('sessions/changed', { ...meta, removes: [removed?.id], upserts: [] });
+      } else if (!p.cursor && changes === 3) {
+        changes++;
+        if (change === '补读前插入') {
+          const added = summary('new', { title: '刚加入', updatedAt: 400 });
+          rows.unshift(added);
+          server().notify('sessions/changed', { ...meta, removes: [], upserts: [added] });
+        } else {
+          server().notify('sessions/changed', { ...meta, removes: ['other'], upserts: [] });
+        }
+      }
+      const offset = Number(p.cursor ?? 0);
+      const end = offset + 200;
+      return { ...meta, sessions: rows.slice(offset, end), nextCursor: end < rows.length ? String(end) : undefined };
+    },
+  });
+  await screen.findByText('会话203');
+  // 三轮翻页后还要补读一次第二页。
+  expect(listRequests().filter(p => p.section === 'owner' && p.cursor === '200')).toHaveLength(4);
+  if (change === '补读前插入') expect(screen.getByText('刚加入')).toBeTruthy();
+  else {
+    expect(changes).toBe(5);
+    expect(screen.queryByText('会话3')).toBeNull();
+  }
+  expect(screen.queryByText('会话202')?.textContent).toBe('会话202');
+});
+
+it('重连重取失败，在途删除仍生效，之后的增量保留重试入口', async () => {
+  const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+  app = await renderApp('/', {});
+  expect(server().request('sessions/list').params.section).toBe('owner');
+  await act(async () => server().reply('sessions/list', { ...meta, sessions: [summary('deleted'), summary('kept')] }));
+  await screen.findByText('deleted');
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  expect(server().request('sessions/list').params.section).toBe('owner');
+  act(() => server().notify('sessions/changed', { ...meta, removes: ['deleted'], upserts: [] }));
+  expect(screen.queryByText('deleted')).toBeNull();
+  expect(screen.getByText('kept')).toBeTruthy();
+  await act(async () => server().fail('sessions/list', '列表重取失败'));
+  expect(document.body.textContent).toContain('列表重取失败');
+  act(() =>
+    server().notify('sessions/changed', { ...meta, removes: [], upserts: [summary('kept', { title: '已改名' })] }),
+  );
+  expect(screen.queryByText('deleted')).toBeNull();
+  expect(document.body.textContent).toContain('列表重取失败');
 });

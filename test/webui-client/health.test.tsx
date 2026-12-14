@@ -25,6 +25,7 @@ import {
   pluginRow as plugin,
   renderApp,
   requests,
+  restCalls,
   server,
   summary,
 } from './harness.js';
@@ -746,3 +747,58 @@ it('向前翻日志也只留两千条', async () => {
   expect(screen.getByText('记录202')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '更早的日志' })).toBeNull();
 }, 15000);
+
+it.each([1999, 2002])('历史请求未完成时，实时缓存也只保留最近两千条（推送 %i 条）', async count => {
+  const tail = deferred<unknown>();
+  app = await renderApp('/health/logs', {}, { '/api/logs/tail?limit=200': () => tail.promise });
+  const admin = FakeWebSocket.at('/admin');
+  const records = Array.from({ length: count + 2 }, (_, i) => entry(i + 1, 'info', 'aalis:capacity', `记录${i + 1}`));
+  act(() => {
+    for (const entry of records.slice(2)) admin.push({ type: 'log', entry });
+  });
+  await act(async () => tail.resolve(records.slice(0, 2)));
+  const list = screen.getByRole('list', { name: '日志' });
+  expect(list.childElementCount).toBe(2000);
+  expect(
+    within(list)
+      .getAllByText(/^记录/)
+      .map(line => line.textContent),
+  ).toEqual(records.slice(-2000).map(line => line.message));
+});
+
+it('历史日志加载期间同一序号推送两次，只显示一次', async () => {
+  const tail = deferred<unknown>();
+  app = await renderApp('/health/logs', {}, { '/api/logs/tail?limit=200': () => tail.promise });
+  const second = entry(2, 'info', 'aalis:zz', '第二条');
+  act(() => {
+    const admin = FakeWebSocket.at('/admin');
+    admin.push({ type: 'log', entry: second });
+    admin.push({ type: 'log', entry: second });
+  });
+  await act(async () => tail.resolve([entry(1, 'info', 'aalis:zz', '第一条')]));
+  expect(Array.from(document.querySelectorAll('.log-message'), e => e.textContent)).toEqual(['第一条', '第二条']);
+});
+
+it('管理连接断开时发起前翻，重连后翻页结果只属于发起时的筛选', async () => {
+  const older = deferred<unknown>();
+  app = await renderApp(
+    '/health/logs',
+    {},
+    {
+      '/api/logs/tail?limit=200': Array.from({ length: 200 }, (_, i) => entry(201 + i, 'info', 'aalis:zz', '普通记录')),
+      '/api/logs/range?limit=200&before=201': () => older.promise,
+      '/api/logs/tail?level=error&limit=200': [entry(401, 'error', 'aalis:zz', '错误记录')],
+    },
+  );
+  const earlier = await screen.findByRole('button', { name: '更早的日志' });
+  act(() => FakeWebSocket.at('/admin').drop());
+  fireEvent.click(earlier);
+  expect(restCalls().some(call => call.path.includes('/logs/range'))).toBe(true);
+  fireEvent.click(screen.getByRole('link', { name: '只看错误' }));
+  await vi.waitFor(() => expect(app?.where()).toContain('level=error'));
+  act(() => window.dispatchEvent(new Event('online')));
+  await act(async () => FakeWebSocket.at('/admin').open());
+  await screen.findByText('错误记录');
+  await act(async () => older.resolve([entry(1, 'info', 'aalis:zz', '前一页普通记录')]));
+  expect(Array.from(document.querySelectorAll('.log-message'), e => e.textContent)).toEqual(['错误记录']);
+});

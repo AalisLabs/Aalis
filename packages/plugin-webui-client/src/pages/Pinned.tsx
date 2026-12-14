@@ -21,11 +21,12 @@ function usePinned(): { pinned: Localized<PageView>[]; error?: Error; retry(): v
     pages && layout
       ? layout.pinned.flatMap(ref => pages.filter(page => page.placement === 'plugin' && sameRef(ref)(refOf(page))))
       : [];
-  return { pinned, error: pagesError ?? layoutError, retry };
+  return { pinned, error: layoutError ?? pagesError, retry };
 }
 
 export function PinnedRail() {
   const { pinned, error, retry } = usePinned();
+  const failure = error && tr('pinnedFailed', { error: error.message });
   const open = pageAt(useLocation().pathname);
   if (pinned.length === 0 && !error) return null;
   return (
@@ -50,7 +51,14 @@ export function PinnedRail() {
           </Link>
         );
       })}
-      {error && <IconButton icon={CircleAlert} label={tr('pinnedFailed', { error: error.message })} onClick={retry} />}
+      {failure && (
+        <>
+          <span className="visually-hidden" aria-live="polite">
+            {failure}
+          </span>
+          <IconButton icon={CircleAlert} label={failure} onClick={retry} />
+        </>
+      )}
     </div>
   );
 }

@@ -2,16 +2,14 @@
 import type { ConfigSchema } from '@aalis/schema-config';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type App, config, definePlugin, hostConfig, pluginsService, services } from '../../packages/core/src/index.js';
+import { type App, config, definePlugin, hostConfig } from '../../packages/core/src/index.js';
 import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
-import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
-import { ref } from '../fixtures/service-ref.js';
-import { captureRoutes } from '../fixtures/webui-routes.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { choose, type Harness, installDialog, optionsOf, renderApp } from './harness.js';
+import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件详情的配置：按 schema 画的整张表，接到真实的插件路由与宿主（host-config 加密钥存储）上，列表、草稿、保存、拆出密钥、
@@ -99,21 +97,8 @@ async function boot(
     }),
   );
   await pluginsSettled(app);
-  const bound = app.bind({ plugins: pluginsService, hostConfig, services });
-  const { expressApp, invoke } = captureRoutes();
-  registerPluginRoutes(expressApp, {
-    restart: { use: { restart() {} } },
-    source: ref(),
-    plugins: bound.plugins,
-    hostConfig: bound.hostConfig,
-    tools: ref(),
-    commands: ref(),
-    services: bound.services.use,
-    self: 'zz-webui',
-    versions: () => () => undefined,
-  });
+  const { invoke, list } = pluginRoutes(app);
   const puts: Array<Record<string, unknown>> = [];
-  const list = async () => JSON.parse(JSON.stringify((await invoke('GET /api/plugins')).body));
   ui = await renderApp(
     `/plugins/${name}`,
     {},
@@ -204,7 +189,7 @@ describe('密钥：文档里是引用，页面不见原值', () => {
     const { app, list } = await bootVault();
     expect(app.plugins.getPlugin('vault')?.config, '插件拿到的是解析后的原值').toEqual(RESOLVED);
     const body = await list();
-    expect(body.plugins.find((p: { instanceId: string }) => p.instanceId === 'vault').config).toEqual(DOC);
+    expect(body.plugins.find(p => p.instanceId === 'vault')?.config).toEqual(DOC);
     expect(body.secretRefCounts).toEqual({
       'vault.signingKey': 1,
       'shared.credential': 2,
@@ -604,4 +589,28 @@ it('逐行编辑列表与映射时保留数字和布尔的文字，嵌套值只�
   expect(linesExpressible(map, { a: 0, b: false })).toBe(true);
   expect(linesExpressible(list, [['a']])).toBe(false);
   expect(linesExpressible(map, { a: ['b'] })).toBe(false);
+});
+
+it('未设置的单选项可以选中并保存空字符串', async () => {
+  const { puts, list } = await boot(
+    'zz-config',
+    {
+      mode: {
+        type: 'select',
+        label: '模式',
+        options: [
+          { value: '', label: '自动' },
+          { value: 'x', label: '指定' },
+        ],
+      },
+    },
+    {},
+  );
+  const select = form().getByRole('combobox', { name: /模式/ });
+  expect(select.textContent).toContain('不选');
+  choose(select, '自动');
+  expect(select.textContent).toContain('自动');
+  await save(puts);
+  expect(puts).toEqual([{ mode: '' }]);
+  expect((await list()).plugins.find(p => p.instanceId === 'zz-config')?.config).toMatchObject({ mode: '' });
 });

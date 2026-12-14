@@ -1,3 +1,5 @@
+.tabs,
+.frame-page,
 .panel {
   display: flex;
   flex-direction: column;
@@ -51,6 +53,7 @@
   color: var(--color-text-2);
 }
 
+.frame-source,
 .panel-banner {
   flex-shrink: 0;
   padding: var(--space-2) var(--space-4);
@@ -60,6 +63,7 @@
   color: var(--color-text-2);
 }
 
+.tabs-panel,
 .panel-body {
   flex: 1;
   min-height: 0;

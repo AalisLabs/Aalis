@@ -254,13 +254,6 @@
   }
 }
 
-/* 动作的表单：单列，标签在上 */
-.page-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .page-form-error {
   font-size: var(--text-xs);
   line-height: var(--leading-xs);

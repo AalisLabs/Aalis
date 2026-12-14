@@ -5,12 +5,12 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
+import type { Item } from '../../packages/plugin-webui-client/src/workbench/live-session.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { summary } from './harness.js';
 
 // 会话工作台用例的条目、快照、设置行与后台任务，以及服务端推送的写法
 
-type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 type Approval = SessionSnapshot['approvals'][number];
 
 const EPOCH = 'epoch-1';

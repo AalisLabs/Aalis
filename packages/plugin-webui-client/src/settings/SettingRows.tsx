@@ -54,7 +54,7 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
     const resettable = authored ? showDefault : (row.source === layer && !isDefault) || invalid(row);
     return (
       <SettingRow
-        key={editKey(row)}
+        key={JSON.stringify([layer, editKey(row)])}
         field={row.field}
         plugin={plugin}
         value={row.effective}

@@ -1,4 +1,4 @@
-/* 插件配置：宽时标签一列、控件一列、撤销与恢复默认并排在行尾，窄时标签在控件上面 */
+.page-form,
 .config-form {
   min-width: 0;
   border: 0;
@@ -7,6 +7,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+/* 插件配置：宽时标签一列、控件一列、撤销与恢复默认并排在行尾，窄时标签在控件上面 */
+.config-form {
   container-type: inline-size;
 }
 

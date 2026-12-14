@@ -13,6 +13,7 @@
 
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type { TextRef } from '@aalis/schema-i18n';
+import { isRecord } from './record.js';
 import { t } from './texts.js';
 import aalisDark from './themes/aalis-dark.json' with { type: 'json' };
 import aalisLight from './themes/aalis-light.json' with { type: 'json' };
@@ -185,9 +186,6 @@ export const DEFAULT_THEMES: Readonly<Record<ThemeKind, BuiltinThemeId>> = { dar
 
 const TOKEN_SET: ReadonlySet<string> = new Set(THEME_TOKENS);
 const FILE_FIELDS = new Set(['format', 'version', 'name', 'kind', 'colors']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 校验一份主题文件（已按 JSON 解析）：不合格式的列出全部原因 */
 export function parseTheme(value: unknown): ThemeParseResult {

@@ -118,7 +118,7 @@ function OptionsError({ error }: { error: Error }) {
   return <p className="field-note">{tr('optionsFailed', { error: error.message })}</p>;
 }
 
-/** 选择：不是必填的可以选空的一项（交出 undefined）；empty 是空的那一项的名字 */
+/** 选择：不是必填的可以选空的一项（交出 undefined） */
 function Choices({ field, value, onChange, common, options, emptyChoice = tr('selectNone') }: ChoiceProps) {
   const choices = withCurrent(field, options.options, value, options.names);
   // 空字符串是作者可声明的合法取值，不能拿它代表「未设置」。

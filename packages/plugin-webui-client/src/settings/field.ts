@@ -53,7 +53,7 @@ export const optionLabel = (option: Option) => {
  * 一行没有生效值时写的一句：声明给的「没设时」，全局层由服务偏好承担的项（global 为真时）写跟随全局偏好；声明字段的插件给了
  * 此刻实际在用的值时另写它（「跟随服务偏好（此刻：<模型名>）」）
  */
-export function unsetOf(row: Row, global = false): string | undefined {
+export function unsetOf(row: Row, global: boolean): string | undefined {
   const unset =
     global && row.field.session.preference !== undefined ? tr('followGlobalPreference') : row.field.session.unset;
   const now = actualOf(row);
@@ -183,9 +183,9 @@ export function parseOptions(models: boolean, body: unknown): Option[] {
   return names.map(name => ({ key: name, label: name, value: name }));
 }
 
-/** 两个取值一样没有：空串与没填算一样，值为 undefined 的键当作没有（JSON 丢掉它们） */
+/** 两个取值一样没有：值为 undefined 的键当作没有（JSON 丢掉它们） */
 export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b || ((a === '' || a === undefined) && (b === '' || b === undefined))) return true;
+  if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
   if (isRecord(a) && isRecord(b)) {
     const keys = (value: Record<string, unknown>) => Object.keys(value).filter(key => value[key] !== undefined);

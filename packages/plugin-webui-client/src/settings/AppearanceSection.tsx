@@ -244,24 +244,6 @@ function ThemeFiles() {
   );
 }
 
-/** 改布局记录，写不进去时用 Toast 报；label 是按钮上的字，也是 Toast 里的动作名 */
-function useLayoutChange() {
-  const { changeLayout } = usePages();
-  const toast = useToast();
-  const host = useHost();
-  return (operation: LayoutOperation, label: string) =>
-    void changeLayout(operation).catch((err: Error) =>
-      toast({ kind: 'danger', text: tr('actionFailed', { action: label, error: err.message }), source: host }),
-    );
-}
-
-/** 所属插件没启用的页面：只知道实例与页面 key */
-function useMissingName(): (ref: PageRef) => string {
-  const { instances } = usePluginNames();
-  return ref =>
-    tr('qualifiedName', { name: instances.get(ref.instance)?.label ?? ref.instance, qualifier: ref.pageKey });
-}
-
 interface OrderRowProps {
   name: string;
   /** 所属插件没启用 */
@@ -295,10 +277,16 @@ function OrderRow({ name, missing, first, last, up, down, extra, children }: Ord
 }
 
 function useOrder() {
-  const { pages, layout, layoutError, retry } = usePages();
+  const { pages, layout, layoutError, retry, changeLayout } = usePages();
   const host = useHost();
-  const change = useLayoutChange();
-  const missingName = useMissingName();
+  const toast = useToast();
+  const { instances } = usePluginNames();
+  const change = (operation: LayoutOperation, label: string) =>
+    void changeLayout(operation).catch((err: Error) =>
+      toast({ kind: 'danger', text: tr('actionFailed', { action: label, error: err.message }), source: host }),
+    );
+  const missingName = (ref: PageRef) =>
+    tr('qualifiedName', { name: instances.get(ref.instance)?.label ?? ref.instance, qualifier: ref.pageKey });
   const error = layoutError && (
     <FetchError
       what={tr('layoutRecord')}

@@ -6,6 +6,7 @@ import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   lists,
@@ -16,7 +17,7 @@ import {
   server,
   summary,
 } from './harness.js';
-import { row, snapshot, turn, userMessage } from './items.js';
+import { agentMessage, rewind, row, snapshot, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
 // 输入框：Enter 发送、Shift+Enter 换行，输入法组字的回车（isComposing 与 keyCode 229）不发送，触屏上回车换行、按钮发送；
@@ -149,16 +150,22 @@ describe('输入框', () => {
     stubViewport(1440);
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([userMessage('u1', '在吗')]) });
     await main().findByRole('region', { name: '对话' });
-    type('第一句');
-    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
-    await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(1));
-    type('第二句');
     const picker = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(picker, { target: { files: [new File(['one'], 'first.txt')] } });
+    type('第一句');
+    await vi.waitFor(() =>
+      expect(main().getByRole<HTMLButtonElement>('button', { name: '发送' }).disabled).toBe(false),
+    );
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    expect(requests('turn/send')).toMatchObject([{ attachments: [{ name: 'first.txt' }] }]);
+    type('第二句');
     fireEvent.change(picker, { target: { files: [new File(['hello'], 'note.txt', { type: 'text/plain' })] } });
     await main().findByRole('list', { name: '附件' });
     act(() => server().reply('turn/send', {}));
     await vi.waitFor(() => expect(main().getByRole('button', { name: '发送' }).getAttribute('aria-busy')).toBeNull());
     expect(input().value).toBe('第二句');
+    expect(main().queryByText('first.txt')).toBeNull();
+    expect(main().getByText('note.txt')).toBeTruthy();
     expect(JSON.parse(localStorage.getItem('aalis.drafts') ?? '{}').s1?.text).toBe('第二句');
     expect(within(main().getByRole('list', { name: '附件' })).getAllByRole('listitem')).toHaveLength(1);
   });
@@ -357,6 +364,7 @@ describe('输入框', () => {
 
   it('快捷切换里不能就地选的项按可选项的标签显示；没有生效值的写声明给的「没设时」，都没有才写名字', async () => {
     stubViewport(1440);
+    let groupLabel = '全部分组';
     const rows = [
       row('groups', {
         field: { type: 'multiselect', label: '工具分组', dynamicOptions: 'toolGroups' },
@@ -370,11 +378,14 @@ describe('输入框', () => {
     app = await renderApp(
       '/s/s1',
       { ...session, 'session/config/get': () => ({ items: rows }) },
-      { '/api/models/toolGroups': { details: [{ value: '*', label: '全部分组' }] } },
+      { '/api/models/toolGroups': () => ({ details: [{ value: '*', label: groupLabel }] }) },
     );
     expect((await main().findByRole('link', { name: '工具分组：全部分组' })).textContent).toBe('全部分组');
     expect(main().getByRole('link', { name: '备注' }).textContent).toBe('备注');
     expect(main().getByRole('link', { name: '上限：<不限>' }).textContent).toBe('<不限>');
+    groupLabel = '所有工具';
+    await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+    expect((await main().findByRole('link', { name: '工具分组：所有工具' })).textContent).toBe('所有工具');
   });
 
   it('草稿按会话存在本浏览器：切会话、刷新后还在，发出去就清掉；首页的新会话也一样', async () => {
@@ -761,5 +772,286 @@ describe('连接与会话切换期间的输入', () => {
     await visit('s2');
     await act(async () => server().reply('turn/send', {}));
     expect(app.where()).toBe('/s/s2');
+  });
+  const mode = (effective?: string) =>
+    row('mode', {
+      field: {
+        type: 'select',
+        label: '模式',
+        options: [
+          { value: '', label: '自动' },
+          { value: 'a', label: '模式甲' },
+          { value: 'b', label: '模式乙' },
+        ],
+        session: { unset: '跟随上级' },
+      },
+      prominence: 'composer',
+      effective,
+    });
+
+  it('发送还没回时切走又切回，失败原因写在当前会话的输入框下', async () => {
+    app = await renderApp('/s/s1', existing);
+    type('第一条');
+    enter();
+    await visit('s2');
+    await visit('s1');
+    await act(async () => server().fail('turn/send', '服务暂不可用', 'unsupported'));
+    expect(input().value).toBe('第一条');
+    expect(document.querySelector('.composer')?.textContent).toContain('服务暂不可用');
+  });
+
+  it('新会话首条发送期间新加的附件在打开建好的会话后仍能发送', async () => {
+    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary('s3') }) });
+    type('开场');
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send')).toEqual([{ sessionId: 's3', content: '开场', attachments: [] }]);
+    type('下一条');
+    const picker = document.querySelector('.composer input[type=file]') as HTMLInputElement;
+    fireEvent.change(picker, { target: { files: [new File(['new'], 'next.txt')] } });
+    await screen.findByText('next.txt');
+    await vi.waitFor(() => expect(document.querySelector('.composer-files .spin')).toBeNull());
+    await act(async () => server().reply('turn/send', {}));
+    expect(app.where()).toBe('/s/s3');
+    expect(input().value).toBe('下一条');
+    expect(document.querySelector('.composer')?.textContent).toContain('next.txt');
+    enter();
+    expect(requests('turn/send').at(-1)).toMatchObject({
+      sessionId: 's3',
+      attachments: [{ name: 'next.txt', data: 'data:application/octet-stream;base64,bmV3' }],
+    });
+    await act(async () => server().reply('turn/send', {}));
+  });
+
+  it('首发失败后收到会话删除事件，重发时重新创建会话', async () => {
+    let count = 0;
+    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary(`made${++count}`) }) });
+    type('开场');
+    enter();
+    await act(async () => {});
+    const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+    act(() => server().notify('sessions/changed', { ...meta, upserts: [summary('made1')], removes: [] }));
+    await act(async () => server().fail('turn/send', '无法发送', 'unsupported'));
+    await screen.findByText('无法发送');
+    act(() => server().notify('sessions/changed', { ...meta, upserts: [], removes: ['made1'] }));
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send')).toHaveLength(2);
+    expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2' });
+  });
+
+  it('首发在途时切到同一工作区的新会话页，上一条成功后新消息要另建会话', async () => {
+    let count = 0;
+    app = await renderApp(['/?workspace=workspace%3Adefault', '/'], {
+      ...existing,
+      'session/create': () => ({ session: summary(`made${++count}`) }),
+    });
+    type('上一段对话');
+    enter();
+    await act(async () => {});
+    app.back();
+    await vi.waitFor(() => expect(app?.where()).toContain('?workspace='));
+    await act(async () => server().reply('turn/send', {}));
+    expect(input().value).toBe('');
+    type('另外一段对话');
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2', content: '另外一段对话' });
+  });
+
+  it.each(['切回前', '切回后'])('回滚对话后切走，%s收到回执都把提问放回原会话草稿', async when => {
+    let deleted = false;
+    app = await renderApp('/s/s1', {
+      ...existing,
+      'session/subscribe': ({ sessionId }) =>
+        snapshot(
+          sessionId === 's1' && !deleted
+            ? [
+                userMessage('u1', '原提问', { turnId: 't1', entry: 'opened' }),
+                turn('t1', { outcome: 'replied' }),
+                agentMessage('a1', '答复'),
+                rewind([{ turnId: 't1' }]),
+              ]
+            : [],
+          { session: { id: sessionId } },
+        ),
+      'turn/rewind/preview': () => ({ revision: 'r1', turnIds: ['t1'], fileCount: 0, messageCount: 2, complete: true }),
+    });
+    type('后续编辑');
+    fireEvent.click(await main().findByRole('button', { name: '回到这一轮之前' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的对话' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const confirm = dialog.getByRole<HTMLButtonElement>('button', { name: '回滚' });
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(requests('turn/rewind')).toHaveLength(1);
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    await visit('s2');
+    deleted = true;
+    if (when === '切回后') await visit('s1');
+    await act(async () =>
+      server().reply('turn/rewind', {
+        ok: true,
+        restored: [],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 2,
+        rangeId: 'r1',
+        prompt: '原提问',
+      }),
+    );
+    if (when === '切回前') {
+      expect(input().value).toBe('');
+      await visit('s1');
+    }
+    expect(input().value).toBe('原提问\n\n后续编辑');
+  });
+
+  it('指令菜单第二次请求先回，第一次请求的结果不能覆盖它', async () => {
+    app = await renderApp('/s/s1', existing);
+    type('/');
+    const old = server().request('commands/list').id;
+    type('');
+    type('/h');
+    expect(requests('commands/list')).toHaveLength(2);
+    await act(async () => server().reply('commands/list', listing('help')));
+    expect(main().getByRole('option').textContent).toContain('/help');
+    await act(async () => server().push({ jsonrpc: '2.0', id: old, result: listing('history') }));
+    expect(main().getByRole('option').textContent).toContain('/help');
+  });
+
+  it('按住回车补全分组，松开前不替用户再选一个子命令', async () => {
+    app = await renderApp('/s/s1', {
+      ...existing,
+      'commands/list': () => ({
+        prefix: '/',
+        commands: [
+          { name: 'model', summary: '选择模型' },
+          { name: 'model show', summary: '查看模型' },
+        ],
+      }),
+    });
+    type('/mo');
+    await main().findAllByRole('option');
+    enter();
+    expect(input().value).toBe('/model ');
+    enter(true);
+    fireEvent.keyUp(input(), { key: 'Enter', code: 'Enter' });
+    expect(input().value).toBe('/model ');
+  });
+
+  it('快捷切换没有生效值时也能选中合法的空字符串', async () => {
+    app = await renderApp('/s/s1', { ...existing, 'session/config/get': () => ({ items: [mode()] }) });
+    choose(await main().findByRole('combobox', { name: '模式' }), '自动');
+    expect(requests('session/config/update')).toMatchObject([{ key: 'mode', value: '' }]);
+  });
+
+  async function openModeSelector() {
+    const config = { items: [mode('')] };
+    app = await renderApp('/s/s1', { ...existing, 'session/config/get': () => config });
+    const selector = await main().findByRole('combobox', { name: '模式' });
+    return { config, selector };
+  }
+
+  it('连续两次改快捷项，第一份回执不覆盖已重取的最新值', async () => {
+    const { config, selector } = await openModeSelector();
+    choose(selector, '模式甲');
+    const id = server().request('session/config/update').id;
+    choose(selector, '模式乙');
+    expect(requests('session/config/update')).toMatchObject([{ value: 'a' }, { value: 'b' }]);
+    config.items = [mode('b')];
+    await act(async () => {
+      server().reply('session/config/update', config);
+      server().notify('session/config/changed', {});
+    });
+    expect(selector.textContent).toContain('模式乙');
+    await act(async () => server().push({ jsonrpc: '2.0', id, result: { items: [mode('a')] } }));
+    expect(selector.textContent).toContain('模式乙');
+  });
+
+  it('新模型服务上线，插件与配置均已刷新，快捷切换应列出新模型', async () => {
+    const providers = [{ contextId: 'zz-provider', provider: '示例', model: 'alpha', capabilities: ['chat'] }];
+    const model = row('llm', {
+      field: { type: 'llm-ref', label: '模型' },
+      prominence: 'composer',
+      effective: { provider: 'zz-provider', model: 'alpha' },
+    });
+    app = await renderApp(
+      '/s/s1',
+      { ...existing, 'session/config/get': () => ({ items: [model] }) },
+      { '/api/models/llm': () => ({ providers }) },
+    );
+    const select = await main().findByRole('combobox', { name: '模型' });
+    expect(optionsOf(select)).toContain('alpha');
+    providers.push({ contextId: 'zz-provider-b', provider: '示例乙', model: 'beta', capabilities: ['chat'] });
+    await act(async () => {
+      FakeWebSocket.at('/admin').push({ type: 'plugins.changed' });
+      server().notify('session/config/changed', {});
+    });
+    expect(requests('session/config/get').length).toBeGreaterThan(1);
+    expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).toContain('beta');
+  });
+
+  it('本会话设置的失败回执不能在后来切换的全局层上报错', async () => {
+    app = await renderApp('/s/s1/settings', { ...existing, 'session/config/get': () => ({ items: [mode('a')] }) });
+    const panel = within(screen.getByRole('complementary'));
+    fireEvent.click(await panel.findByText('模式甲'));
+    choose(panel.getByRole('combobox', { name: '模式' }), '模式乙');
+    expect(requests('session/config/update')).toHaveLength(1);
+    choose(panel.getByRole('combobox', { name: '改到' }), '全局（插件配置）');
+    await act(async () => server().fail('session/config/update', '本会话已失效', 'not-found'));
+    expect(panel.queryByText('本会话已失效')).toBeNull();
+  });
+
+  it.each(['成功', '失败'])('配置重取后，第一次读取迟到的%s回执不影响当前面板', async outcome => {
+    app = await renderApp('/s/s1/settings', existing);
+    const id = server().request('session/config/get').id;
+    await act(async () => server().notify('session/config/changed', {}));
+    expect(requests('session/config/get')).toHaveLength(2);
+    await act(async () => server().reply('session/config/get', { items: [mode('b')] }));
+    const panel = within(screen.getByRole('complementary'));
+    await panel.findByText('模式乙');
+    const reply =
+      outcome === '成功' ? { result: { items: [mode('a')] } } : { error: { code: -32000, message: '首次取数失败' } };
+    await act(async () => server().push({ jsonrpc: '2.0', id, ...reply }));
+    expect(panel.queryByText('模式乙')).not.toBeNull();
+    expect(panel.queryByText(/首次取数失败/)).toBeNull();
+  });
+
+  it('配置刷新时断线，面板保留已取到的行，重连后采用新数据', async () => {
+    app = await renderApp('/s/s1/settings', existing);
+    await act(async () => server().reply('session/config/get', { items: [mode('a')] }));
+    const panel = within(screen.getByRole('complementary'));
+    await panel.findByText('模式甲');
+    await act(async () => server().notify('session/config/changed', {}));
+    await act(async () => server().drop());
+    expect(panel.queryByText('模式甲')).not.toBeNull();
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+    await act(async () => server().reply('session/config/get', { items: [mode('b')] }));
+    expect(panel.getByText('模式乙')).toBeTruthy();
+  });
+
+  it('写入之后重取的配置优先于在途写入回执', async () => {
+    const { config, selector } = await openModeSelector();
+    choose(selector, '模式甲');
+    config.items = [mode('b')];
+    await act(async () => server().notify('session/config/changed', {}));
+    expect(selector.textContent).toContain('模式乙');
+    await act(async () => server().reply('session/config/update', { items: [mode('a')] }));
+    expect(selector.textContent).toContain('模式乙');
+  });
+
+  it('首发成功前会话已删除，回执不打开已删除的会话', async () => {
+    app = await renderApp('/', { ...existing, 'session/create': () => ({ session: summary('made') }) });
+    type('开场');
+    enter();
+    await act(async () => {});
+    act(() =>
+      server().notify('sessions/changed', { groups: [], workspaces: [HOME_WORKSPACE], upserts: [], removes: ['made'] }),
+    );
+    await act(async () => server().reply('turn/send', {}));
+    expect(app.where()).toBe('/');
   });
 });

@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router';
 
 // 回上一层：上一条历史就是上一层时退回去，系统返回与浏览器后退就不会再回到刚离开的这一层；否则换掉当前这条。
@@ -10,11 +10,28 @@ interface Entry {
   path: string;
 }
 
+const CurrentLocation = createContext<() => ReturnType<typeof useLocation> | undefined>(() => undefined);
+
+/** 只有发起操作时的地址仍是当前这一条，回执才能接着导航。列表刷新可能先卸载发起操作的组件。 */
+export function useStillHere() {
+  const location = useLocation();
+  const current = useContext(CurrentLocation);
+  return () => current() === location;
+}
+
 const PreviousPath = createContext<() => string | undefined>(() => undefined);
 
 export function HistoryTrail({ children }: { children: ReactNode }) {
   const location = useLocation();
   const type = useNavigationType();
+  const active = useRef<typeof location>(undefined);
+  useLayoutEffect(() => {
+    active.current = location;
+    return () => {
+      active.current = undefined;
+    };
+  }, [location]);
+  const current = useCallback(() => active.current, []);
   const trail = useRef<Entry[]>([]);
 
   useEffect(() => {
@@ -33,7 +50,11 @@ export function HistoryTrail({ children }: { children: ReactNode }) {
   }, [location, type]);
 
   const previous = useCallback(() => trail.current.at(-2)?.path, []);
-  return <PreviousPath.Provider value={previous}>{children}</PreviousPath.Provider>;
+  return (
+    <CurrentLocation.Provider value={current}>
+      <PreviousPath.Provider value={previous}>{children}</PreviousPath.Provider>
+    </CurrentLocation.Provider>
+  );
 }
 
 /** 回到上一层的地址 to */

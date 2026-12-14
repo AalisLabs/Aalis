@@ -119,7 +119,6 @@ const SOURCE = {
   originGit: '从 git 或网址装的',
   originAlias: 'npm 别名',
   originTransitive: '随别的包带入',
-  categoryPlugin: '插件',
   categoryInterface: '前端界面',
   categoryApi: '契约',
   categorySchema: '数据规范',

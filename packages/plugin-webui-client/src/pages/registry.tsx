@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { useConnection } from '../connection';
 import { tr } from '../language';
+import { useLatestRequest } from '../requests';
 import { isRecord, postJson, useJson } from '../rest';
 import { paths } from '../routes';
 
@@ -73,7 +74,20 @@ function parsePages(body: unknown): Localized<PageView>[] {
 }
 
 function parseLayout(body: unknown): LayoutRecords {
-  if (!isRecord(body) || !Array.isArray(body.pinned) || !Array.isArray(body.panelTabs)) {
+  const page = (ref: Record<string, unknown>) => typeof ref.instance === 'string' && typeof ref.pageKey === 'string';
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.pinned) ||
+    !body.pinned.every(ref => isRecord(ref) && page(ref)) ||
+    !Array.isArray(body.panelTabs) ||
+    !body.panelTabs.every(
+      entry =>
+        isRecord(entry) &&
+        typeof entry.open === 'boolean' &&
+        isRecord(entry.tab) &&
+        ('host' in entry.tab ? typeof entry.tab.host === 'string' : page(entry.tab)),
+    )
+  ) {
     throw new Error(tr('layoutMalformed'));
   }
   return { pinned: body.pinned, panelTabs: body.panelTabs };
@@ -103,12 +117,14 @@ export function PagesProvider({ children }: { children: ReactNode }) {
   }, [admin]);
 
   const base = fetched.value;
+  const begin = useLatestRequest();
   const changeLayout = useCallback(
     async (operation: LayoutOperation) => {
+      const current = begin();
       const layout = parseLayout(await postJson('/api/layout', operation));
-      setWritten({ base, layout });
+      if (current()) setWritten({ base, layout });
     },
-    [base],
+    [base, begin],
   );
 
   const retry = useCallback(() => {

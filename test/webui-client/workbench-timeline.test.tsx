@@ -5,6 +5,7 @@ import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
@@ -16,6 +17,7 @@ import {
   pluginRow,
   renderApp,
   requests,
+  restCalls,
   room,
   server,
   summary,
@@ -23,6 +25,7 @@ import {
 import {
   AT,
   agentMessage,
+  backgroundTask,
   notice,
   push,
   pushDelta,
@@ -2590,4 +2593,85 @@ it('快照还没到时，收到运行中摘要也不发不指定轮次的停止'
   );
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(requests('turn/abort')).toEqual([]);
+});
+
+it('手机会话设置占满屏幕时，新到回复留到返回聊天后才标已读', async () => {
+  stubViewport(390, { coarse: true });
+  app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
+  expect(document.querySelector('.shell')?.getAttribute('data-phone')).toBe('right');
+  act(() =>
+    server().notify('sessions/changed', {
+      upserts: [summary('s1', { unread: true, lastReplyAt: 100 })],
+      removes: [],
+      groups: [],
+      workspaces: [HOME_WORKSPACE],
+    }),
+  );
+  expect(requests('session/markSeen')).toEqual([]);
+  fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '返回' }));
+  await vi.waitFor(() => expect(requests('session/markSeen')).toEqual([{ sessionId: 's1' }]));
+});
+
+it.each([
+  '/s/s1',
+  '/s/s1/settings',
+])('桌面前台 %s 连续收到两条未读摘要，中间没有已读推送，第二条也应标记已读', async path => {
+  app = await renderApp(path, { 'session/subscribe': () => snapshot([]), 'session/markSeen': () => ({}) });
+  for (const lastReplyAt of [AT, AT + 1000]) {
+    await act(async () =>
+      server().notify('sessions/changed', {
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+        removes: [],
+        upserts: [summary('s1', { unread: true, lastReplyAt })],
+      }),
+    );
+  }
+  expect(requests('session/markSeen')).toHaveLength(2);
+});
+
+it('已结束的同批调用含一个已完成后台任务时，全部展开仍能看到成功的查找记录', async () => {
+  app = await renderApp('/s/s1', {
+    'background/list': () => ({
+      tasks: [
+        backgroundTask('job', {
+          status: 'completed',
+          endedAt: AT + 1000,
+          call: { tool: 'zz_job', turnId: 't1', callId: 'call-job' },
+        }),
+      ],
+    }),
+    'session/subscribe': () =>
+      snapshot([
+        turn('t1', { outcome: 'replied' }),
+        toolCall('l', 'zz_lookup', { batch: 'b1', lookup: true }),
+        toolCall('call-job', 'zz_job', { batch: 'b1', taskId: 'job' }),
+      ]),
+  });
+  fireEvent.click(await main().findByRole('button', { name: '全部展开' }));
+  expect(main().getByRole('region', { name: '对话' }).textContent).toContain('zz_lookup');
+});
+
+it('重新订阅时同一条目换了附件，读取期间只展示当前文件的内容', async () => {
+  const next = deferred<unknown>();
+  const withFile = (file: string) =>
+    snapshot([userMessage('u1', '文档', { attachments: [{ kind: 'file', name: `${file}.txt`, src: file }] })]);
+  const head = withFile('old');
+  app = await renderApp(
+    '/s/s1',
+    { 'session/subscribe': () => head },
+    {
+      '/api/session-file?sessionId=s1&handle=old': () => new Response('文件甲正文'),
+      '/api/session-file?sessionId=s1&handle=new': () => next.promise,
+    },
+  );
+  fireEvent.click(await main().findByRole('button', { name: /old\.txt/ }));
+  await screen.findByText('文件甲正文');
+  server().serve({ 'session/subscribe': () => withFile('new') });
+  await resync(head);
+  expect(restCalls().some(call => call.path.endsWith('handle=new'))).toBe(true);
+  const preview = screen.getByRole('dialog', { name: 'new.txt' });
+  expect(preview.textContent).not.toContain('文件甲正文');
+  await act(async () => next.resolve(new Response('文件乙正文')));
+  expect(await within(preview).findByText('文件乙正文')).toBeTruthy();
 });

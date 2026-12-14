@@ -14,7 +14,7 @@ export function trackPresence(client: SessionClient): () => void {
   let lastActivity = Number.NEGATIVE_INFINITY;
   /** 这条连接上最近一次报在场的时刻；报过不在场或换了连接后为空 */
   let reportedAt: number | undefined;
-  /** 报在场之后，到最近一次活动满 10 分钟的那一刻 */
+  /** 下一次续报或最近一次活动满 10 分钟的时刻 */
   let lapse: ReturnType<typeof setTimeout> | undefined;
 
   const visible = () => document.visibilityState === 'visible';
@@ -23,24 +23,31 @@ export function trackPresence(client: SessionClient): () => void {
   function report(active: boolean): void {
     reportedAt = active ? Date.now() : undefined;
     clearTimeout(lapse);
-    if (active) arm();
+    if (active)
+      lapse = setTimeout(
+        () => {
+          if (client.state.status === 'open') report(false);
+        },
+        lastActivity + PRESENCE_WINDOW_MS - Date.now() + 1,
+      );
     client.request('presence/update', { active }).catch(unlessLost);
   }
 
-  function arm(): void {
-    const lapsed = () => {
-      // 连接断了：服务端已不算这条连接在场，重连时重新判
-      if (client.state.status !== 'open') return;
-      if (recentlyActive()) arm();
-      else report(false);
-    };
-    lapse = setTimeout(lapsed, lastActivity + PRESENCE_WINDOW_MS - Date.now() + 1);
-  }
-
   const onActivity = () => {
+    const previous = lastActivity;
     lastActivity = Date.now();
     if (!visible() || client.state.status !== 'open') return;
     if (reportedAt === undefined || lastActivity - reportedAt >= REFRESH_MS) report(true);
+    else if (previous <= reportedAt && lastActivity > reportedAt) {
+      // 限频期间的最后一次活动也要覆盖到，按上报时间定时，不随活动向后推。
+      clearTimeout(lapse);
+      lapse = setTimeout(
+        () => {
+          if (client.state.status === 'open') report(recentlyActive());
+        },
+        reportedAt + REFRESH_MS - lastActivity,
+      );
+    }
   };
 
   const onVisibility = () => {

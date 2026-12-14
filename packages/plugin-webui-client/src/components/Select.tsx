@@ -21,7 +21,7 @@ interface SelectOption {
 const FILTER_FROM = 10;
 
 interface SelectProps {
-  value: string;
+  value: string | undefined;
   options: readonly SelectOption[];
   onChange(value: string): void;
   /** 没选（value 不在选项里）时按钮上的字 */

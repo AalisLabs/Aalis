@@ -166,24 +166,6 @@
   overflow-y: auto;
 }
 
-.composer-command {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--row-1line);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  text-align: left;
-  background: none;
-}
-
-.composer-command[aria-selected="true"] {
-  background: var(--color-fill-2);
-}
-
 .composer-command-name,
 .composer-command-summary {
   overflow: hidden;

@@ -27,7 +27,7 @@ import { SettingRow } from '../settings/SettingRow';
 import { savePreference, serviceField, useServices } from '../settings/services';
 import { Main, useShell } from '../shell/Shell';
 import { t } from '../texts';
-import { type PluginAction, usePluginAction } from './action';
+import { changePackage, type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallWarning } from './disclosure';
 import { labelOf, type PluginRow, useFindPlugin, useHost, usePackageManager, usePlugins } from './list';
@@ -139,7 +139,7 @@ function Summary({ row }: { row: PluginRow }) {
     run(
       'uninstall',
       tr('uninstall'),
-      () => postJson('/api/marketplace/uninstall', { name: row.name, removeConfig }),
+      () => changePackage('uninstall', { name: row.name, removeConfig }),
       reply => {
         setUninstalling(undefined);
         toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: labelOf(row) }) });

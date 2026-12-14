@@ -124,13 +124,13 @@ describe('在场上报', () => {
     document.dispatchEvent(new Event('keydown'));
     await vi.waitFor(() => expect(reports(again)).toEqual([true, false, true, true]));
 
-    // 报在场之后不到一分钟的活动不另报，满 10 分钟按这次活动算
+    // 限频期间的活动在满一分钟时续报，满 10 分钟按这次活动算
     await vi.advanceTimersByTimeAsync(30_000);
     document.dispatchEvent(new Event('keydown'));
     await vi.advanceTimersByTimeAsync(PRESENCE_WINDOW_MS - 30_000 + 1);
-    expect(reports(again)).toEqual([true, false, true, true]);
+    expect(reports(again)).toEqual([true, false, true, true, true]);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(reports(again)).toEqual([true, false, true, true, false]);
+    expect(reports(again)).toEqual([true, false, true, true, true, false]);
   });
 
   it('重连时最近一次活动已超过 10 分钟，或页面不可见，就不报，等下一次活动', async () => {
@@ -148,4 +148,29 @@ describe('在场上报', () => {
     const third = await connect();
     expect(reports(third)).toEqual([]);
   });
+});
+
+it('第 59 秒的活动在限频结束时续报，最后一次活动满十分钟才离场', async () => {
+  await connect();
+  document.dispatchEvent(new Event('pointerdown'));
+  await vi.advanceTimersByTimeAsync(59_000);
+  document.dispatchEvent(new Event('pointermove'));
+  expect(reports()).toEqual([true]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(reports()).toEqual([true, true]);
+  await vi.advanceTimersByTimeAsync(PRESENCE_WINDOW_MS - 1000);
+  expect(reports()).toEqual([true, true]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(reports()).toEqual([true, true, false]);
+});
+
+it('限频结束时仍在重连，握手后只报一次在场', async () => {
+  await connect();
+  document.dispatchEvent(new Event('keydown'));
+  await vi.advanceTimersByTimeAsync(58_000);
+  document.dispatchEvent(new Event('pointerdown'));
+  FakeWebSocket.last.drop();
+  await vi.advanceTimersByTimeAsync(2000);
+  const again = await connect();
+  expect(reports(again)).toEqual([true]);
 });

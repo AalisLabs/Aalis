@@ -4,9 +4,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
+  type FakeRequest,
   type FakeRest,
   type Harness,
   HOME_WORKSPACE,
@@ -27,7 +29,7 @@ import {
   workspace,
 } from './harness.js';
 import { plan, push, row, snapshot, toolCall, turn, usage, userMessage } from './items.js';
-import { hostTab, layoutStore } from './pages.js';
+import { hostTab, hostTabs, layoutStore } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
 // 右侧面板与会话头：设置（只列服务端给的行，composer 与 common 在前，advanced 收进默认折叠的「高级」按插件实例分组，
@@ -420,7 +422,7 @@ describe('右侧面板与会话头', () => {
     expect(settingRow('额外提示').getByText(/^这里还被/).textContent).toBe('这里还被工作区「app（work）」（场所）覆盖');
   });
 
-  it('改时选写到哪一层：只这个会话、这个场所（工作区、群、私聊）、全局（插件配置），平台档与平台类型档不在选项里；选哪个写进哪一层，生效值出自那一层的行有「恢复继承」，全局层的叫「恢复默认」', async () => {
+  function layeredSettings() {
     const rows = [
       row('extra', { field: { type: 'string', label: '额外提示' }, effective: '<场所的>', source: 'place' }),
       row('persona', {
@@ -432,6 +434,11 @@ describe('右侧面板与会话头', () => {
       row('style', { field: { type: 'string', label: '风格' }, effective: '<全局的>', source: 'global' }),
     ];
     const place = { key: 'workspace:p1', kind: 'workspace', name: '论文' } as const;
+    return { rows, place };
+  }
+
+  it('改时选写到哪一层：只这个会话、这个场所（工作区、群、私聊）、全局（插件配置），平台档与平台类型档不在选项里；选哪个写进哪一层，生效值出自那一层的行有「恢复继承」，全局层的叫「恢复默认」', async () => {
+    const { rows, place } = layeredSettings();
     app = await renderApp('/s/s1/settings', {
       'session/subscribe': () => snapshot([], { session: { place } }),
       'session/config/get': () => ({ items: rows }),
@@ -568,17 +575,7 @@ describe('右侧面板与会话头', () => {
   });
 
   it('选的那一层被更窄的层盖住时，行下写「这里还被<层>覆盖」：本会话盖过场所与全局，场所盖过全局', async () => {
-    const rows = [
-      row('extra', { field: { type: 'string', label: '额外提示' }, effective: '<场所的>', source: 'place' }),
-      row('persona', {
-        field: { type: 'string', label: '人设' },
-        value: '<自己的>',
-        effective: '<自己的>',
-        source: 'session',
-      }),
-      row('style', { field: { type: 'string', label: '风格' }, effective: '<全局的>', source: 'global' }),
-    ];
-    const place = { key: 'workspace:p1', kind: 'workspace', name: '论文' } as const;
+    const { rows, place } = layeredSettings();
     app = await renderApp('/s/s1/settings', {
       'session/subscribe': () => snapshot([], { session: { place } }),
       'session/config/get': () => ({ items: rows }),
@@ -2209,4 +2206,55 @@ it.each(['成功', '失败'])('上次改名%s时不关闭后来重新打开的�
   });
   expect(screen.queryByText('第一次保存失败')).toBeNull();
   expect((screen.queryByRole('textbox', { name: '会话名' }) as HTMLInputElement | null)?.value).toBe('第二版');
+});
+
+it('关掉「计划」后立即切换到用量，关闭回执不重置当前标签', async () => {
+  const post = deferred<unknown>();
+  const before = { pinned: [], panelTabs: hostTabs() };
+  app = await renderApp(
+    '/s/s1/plan',
+    {
+      'session/subscribe': () => snapshot([plan([{ id: 1, title: '任务', status: 'in-progress' }]), usage()]),
+    },
+    {
+      '/api/layout': (req: FakeRequest) => (req.method === 'GET' ? before : post.promise),
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '关闭「计划」' }));
+  expect(restCalls().some(c => c.path === '/api/layout' && c.method === 'POST')).toBe(true);
+  fireEvent.click(screen.getByRole('tab', { name: '用量' }));
+  await vi.waitFor(() => expect(app?.where()).toBe('/s/s1/usage'));
+  await act(async () =>
+    post.resolve({ pinned: [], panelTabs: [hostTab('plan', false), hostTab('settings'), hostTab('usage')] }),
+  );
+  expect(app.where()).toBe('/s/s1/usage');
+});
+
+it('多选写到全局，前一次写入成功、会话行还在刷新时，继续勾选不能丢掉第一项', async () => {
+  const field = row('tags', {
+    field: {
+      type: 'multiselect',
+      label: '标签',
+      options: [
+        { value: 'x', label: '甲' },
+        { value: 'y', label: '乙' },
+      ],
+    },
+    effective: [],
+    source: 'global',
+  });
+  app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
+  await act(async () => server().reply('session/config/get', { items: [field] }));
+  choose(screen.getByRole('combobox', { name: '改到' }), '全局（插件配置）');
+  fireEvent.click(screen.getByText('标签'));
+  fireEvent.click(screen.getByRole('checkbox', { name: '甲' }));
+  expect(requests('session/config/layer/update')).toMatchObject([{ value: ['x'] }]);
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () =>
+    server().reply('session/config/layer/update', { items: [{ ...field, effective: ['x'], value: ['x'] }] }),
+  );
+  const next = screen.getByRole('checkbox', { name: '乙' });
+  expect(next.matches(':disabled')).toBe(false);
+  fireEvent.click(next);
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['x', 'y'] });
 });

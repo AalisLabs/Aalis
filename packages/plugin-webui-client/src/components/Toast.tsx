@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Info, X } from 'lucide-react';
+import { Check, CircleAlert, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { tr } from '../language';
 import { Button } from './Button';
@@ -10,7 +10,7 @@ import './Toast.css';
 
 interface ToastInput {
   /** 语气：与颜色令牌同名 */
-  kind: 'success' | 'danger' | 'info';
+  kind: 'success' | 'danger';
   text: string;
   /** 撤销一类的后续操作 */
   action?: { label: string; run(): void };
@@ -21,13 +21,13 @@ interface ToastInput {
 const LIMIT = 3;
 const DURATION_MS = 4_000;
 const ACTION_DURATION_MS = 8_000;
-const ICONS = { success: Check, danger: CircleAlert, info: Info };
+const ICONS = { success: Check, danger: CircleAlert };
 
 const ShowToast = createContext<(toast: ToastInput) => void>(() => {
   throw new Error(tr('toastOutsideProvider'));
 });
 
-/** 弹一条 Toast：成功与信息 4 秒后消失，带动作的 8 秒，出错的不自动消失 */
+/** 弹一条 Toast：成功 4 秒后消失，带动作的 8 秒，出错的不自动消失 */
 export const useToast = () => useContext(ShowToast);
 
 export function ToastProvider({ children }: { children: ReactNode }) {

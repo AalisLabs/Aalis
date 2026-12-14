@@ -42,6 +42,12 @@ const LEVEL_FILTERS: ReadonlyArray<{ value: LogLevel | ''; label: TextRef }> = [
   { value: 'error', label: t('logErrorsOnly') },
 ];
 
+// 等待历史的缓存和已显示的列表共用同一个序号边界与容量。
+function appendLog(entries: LogEntry[], entry: LogEntry): LogEntry[] {
+  if (entry.seq <= (entries.at(-1)?.seq ?? Number.NEGATIVE_INFINITY)) return entries;
+  return [...entries, entry].slice(-KEEP);
+}
+
 function parseEntries(body: unknown): LogEntry[] {
   const valid =
     Array.isArray(body) &&
@@ -87,20 +93,22 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
   const older = useRef<AbortController>(undefined);
 
   useEffect(() => {
-    if (!open) return;
+    // 断线期间仍能经 HTTP 前翻，换筛选或重连时也要取消它。
+    const cancelOlder = () => older.current?.abort();
+    if (!open) return cancelOlder;
     const controller = new AbortController();
     /** 历史取回之前推来的先暂存 */
     let early: LogEntry[] | undefined = [];
     // 推送与历史走两条连接，先后不定：比历史里最后一条旧的已经在里面了
     const off = admin.on('log', ({ entry }) => {
       if (!matches(entry)) return;
-      if (early) early.push(entry);
+      if (early) early = appendLog(early, entry);
       else
-        setState(last =>
-          last.loaded && entry.seq > (last.loaded.entries.at(-1)?.seq ?? Number.NEGATIVE_INFINITY)
-            ? { ...last, loaded: { ...last.loaded, entries: [...last.loaded.entries, entry].slice(-KEEP) } }
-            : last,
-        );
+        setState(last => {
+          if (!last.loaded) return last;
+          const entries = appendLog(last.loaded.entries, entry);
+          return entries === last.loaded.entries ? last : { ...last, loaded: { ...last.loaded, entries } };
+        });
     });
     admin.send({ type: 'log.subscribe', filter });
     getJson(historyPath(query), controller.signal)
@@ -109,7 +117,9 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
         tail => {
           if (controller.signal.aborted) return;
           const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
-          const entries = [...tail, ...(early ?? []).filter(entry => entry.seq > last)].slice(-KEEP);
+          const live = (early ?? []).filter(entry => entry.seq > last);
+          // 实时缓存已限长，历史只补剩余的位置。
+          const entries = [...tail.slice(Math.max(0, tail.length + live.length - KEEP)), ...live];
           early = undefined;
           setState({ query, loaded: { entries, more: tail.length === PAGE } });
         },
@@ -121,7 +131,7 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
     return () => {
       off();
       controller.abort();
-      older.current?.abort();
+      cancelOlder();
       admin.send({ type: 'log.unsubscribe' });
     };
   }, [admin, open, query, version]);

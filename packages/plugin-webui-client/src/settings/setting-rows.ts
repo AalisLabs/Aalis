@@ -2,6 +2,7 @@ import type { SettingLayer } from '@aalis/api-session-protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFeatures, useSessionClient } from '../connection';
 import { ConnectionLostError, type SessionClient } from '../protocol/session-client';
+import { useLatestRequest } from '../requests';
 import type { Row } from './field';
 
 // 会话设置的各行：一个会话适用的（会话的「设置」标签与输入框旁的快捷切换共用），会话之上的一层（设置的「会话默认」），或新会话页
@@ -17,40 +18,38 @@ type SettingsTarget = { sessionId: string } | { layer: SettingLayer };
 export function useSessionQuery<T>(
   request: ((client: SessionClient) => Promise<T>) | undefined,
   more?: (load: () => void) => Array<() => void>,
-): { value?: T; error?: Error; set(value: T): void; retry(): void } {
+): { value?: T; error?: Error; begin(): () => boolean; set(value: T): void; retry(): void } {
   const client = useSessionClient();
   const [state, setState] = useState<{ value?: T; error?: Error }>({});
+  const begin = useLatestRequest();
   const reload = useRef<() => void>(() => {});
 
   useEffect(() => {
-    let latest = 0;
-    let disposed = false;
     setState({});
     reload.current = () => {};
     if (!request) return;
     const load = () => {
-      const mine = ++latest;
-      const stale = () => disposed || mine !== latest;
+      const current = begin();
       request(client).then(
         value => {
-          if (!stale()) setState({ value });
+          if (current()) setState({ value });
         },
         (error: Error) => {
-          if (!stale() && !(error instanceof ConnectionLostError)) setState(current => ({ ...current, error }));
+          if (current() && !(error instanceof ConnectionLostError)) setState(current => ({ ...current, error }));
         },
       );
     };
     reload.current = load;
     const offs = [client.onReady(load), client.on('session/config/changed', load), ...(more?.(load) ?? [])];
     return () => {
-      disposed = true;
+      begin();
       for (const off of offs) off();
     };
-  }, [client, request, more]);
+  }, [client, request, more, begin]);
 
   const set = useCallback((value: T) => setState({ value }), []);
   const retry = useCallback(() => reload.current(), []);
-  return { ...state, set, retry };
+  return { ...state, set, begin, retry };
 }
 
 /** target 没有时不取（会话设置服务不在）。会话的各行另带 platform：平台档按哪个平台取 */
@@ -65,21 +64,22 @@ export function useSettingRows(target: SettingsTarget | undefined) {
           : session.request('session/config/layer/get', target)),
     [target],
   );
-  const { value: result, error, set, retry } = useSessionQuery<{ items: Row[]; platform?: string }>(request);
+  const { value: result, error, set, begin, retry } = useSessionQuery<{ items: Row[]; platform?: string }>(request);
 
   /** 改这个会话或这一层的一项：给值即写入，null 恢复继承（全局层恢复默认）；写不进去时抛错，没落盘时交回那一句 */
   const update = useCallback(
     async (row: Pick<Row, 'plugin' | 'key'>, value: unknown) => {
       if (!target) return undefined;
+      const current = begin();
       const item = { plugin: row.plugin, key: row.key, value };
       const { unsaved, ...rows } =
         'sessionId' in target
           ? await client.request('session/config/update', { ...target, ...item })
           : await client.request('session/config/layer/update', { ...target, ...item });
-      set(rows);
+      if (current()) set(rows);
       return unsaved;
     },
-    [client, target, set],
+    [client, target, set, begin],
   );
 
   return { rows: result?.items, platform: result?.platform, error, update, retry };
