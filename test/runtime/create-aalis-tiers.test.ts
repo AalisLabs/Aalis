@@ -189,7 +189,9 @@ describe('create-aalis 生成的项目', () => {
     const dir = await mkdtemp(join(tmpdir(), 'aalis-tier-'));
     const registry = createServer((request, response) => {
       response.setHeader('content-type', 'application/json');
-      const stale = { objects: [{ package: { name: '@aalis/plugin-tool-math', version: '0.10.1' } }] };
+      const stale = {
+        objects: [{ package: { name: '@aalis/plugin-tool-math', keywords: ['aalis-plugin'], version: '0.10.1' } }],
+      };
       response.end(JSON.stringify(request.url?.startsWith('/-/v1/search') ? stale : { version: '0.11.0' }));
     });
     try {

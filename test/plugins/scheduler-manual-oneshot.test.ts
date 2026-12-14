@@ -7,7 +7,7 @@ import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { cronEngineStub, provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,11 +40,7 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
   app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, events, services });
-  host.provide.use(cronEngine, {
-    subscribe: () => () => {},
-    validate: () => ({ ok: true }),
-    nextFireTime: () => null,
-  } as never);
+  host.provide.use(cronEngine, cronEngineStub);
   host.provide.use(storage, mem.service as never);
   await provideSchedulerDeps(app);
   const started: string[] = [];

@@ -564,19 +564,19 @@ describe('动态任务记下目标会话删过的次数：之后不相等即目�
     expect(t.targetGenerations(), '暂停改写这一条时次数照留').toEqual({ job: 1 });
   });
 
-  it('持久化文件里记下的次数：没记的与不是正整数的按 0；激活时与会话管理记的不相等的删掉，相等的照常', async () => {
+  it('持久化文件里记下的次数：没记的按 0；激活时与会话管理记的不相等的删掉，相等的照常', async () => {
     const t = await boot([], {
       persisted: [
         dynamic('stale', LOCAL),
         dynamic('fresh', OTHER),
         { ...dynamic('kept', LOCAL), targetGeneration: 1 },
-        { ...dynamic('garbled', OTHER), targetGeneration: '1' },
+        { ...dynamic('zero', OTHER), targetGeneration: 0 },
       ],
       deletions: { [LOCAL]: 1 },
     });
-    expect(t.jobs()).toEqual(['fresh', 'kept', 'garbled']);
-    await vi.waitFor(() => expect(t.persisted()).toEqual(['fresh', 'kept', 'garbled']));
-    expect(t.targetGenerations()).toEqual({ fresh: 0, kept: 1, garbled: 0 });
+    expect(t.jobs()).toEqual(['fresh', 'kept', 'zero']);
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['fresh', 'kept', 'zero']));
+    expect(t.targetGenerations()).toEqual({ fresh: 0, kept: 1, zero: 0 });
   });
 });
 

@@ -7,7 +7,7 @@ import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { cronEngineStub, provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -22,12 +22,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const WRITE_MS = 50;
-
-const cronEngineStub = {
-  subscribe: () => () => {},
-  validate: () => ({ ok: true }),
-  nextFireTime: () => null,
-};
 
 let app: App | undefined;
 afterEach(async () => {
@@ -60,7 +54,7 @@ async function start(slowWrites = false) {
     : mem.service;
   const host = app.bind({ provide, services, events });
   host.provide.use(storage, service as never);
-  host.provide.use(cronEngine, cronEngineStub as never);
+  host.provide.use(cronEngine, cronEngineStub);
   await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(schedulerPlugin, { jobs: [] });
@@ -145,14 +139,18 @@ describe('动态一次性任务执行途中', () => {
     await s.delivering.promise;
     expect(s.svcOf().getJobs(), '执行中在计划任务页上显示为在跑').toMatchObject([{ name: 'zz-once', running: true }]);
 
-    await s.app.plugins.reload(schedulerPlugin.name);
+    let done = false;
+    const reloading = Promise.resolve(s.app.plugins.reload(schedulerPlugin.name)).then(() => {
+      done = true;
+    });
+    await settle();
+    const early = done;
+    s.release.resolve();
+    await reloading;
+    expect(early).toBe(false);
     s.svcOf().addJob({ ...job('zz-kept'), interval: 3600 });
     await expect.poll(() => savedNames(s.mem)).toEqual(['zz-kept']);
-    s.release.resolve();
-    await settle();
-
     expect(s.started, '新实例读到了还没删掉的任务，又执行了一遍').toEqual(['zz-once']);
-    expect(savedNames(s.mem), '旧实例执行完按它的内存整表写盘').toEqual(['zz-kept']);
   });
 
   it('执行途中同名重建：执行完不撤重建的那条', async () => {

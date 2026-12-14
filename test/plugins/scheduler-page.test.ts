@@ -595,23 +595,21 @@ describe('存量持久化任务', () => {
     );
   });
 
-  it('已过期的 runAt 暂停时不立刻补跑：过期分支与未到点分支同一判据', async () => {
+  it('存档混填 cron 和过期的 runAt 时提示互斥，不排程也不执行', async () => {
     await withScheduler(
-      async ({ jobs }) => {
-        // 过期的排 0ms 定时器：等一个更晚的定时器，它已跑过
-        await new Promise(r => setTimeout(r, 20));
-        const job = jobs().find(j => j.name === 'due-paused');
-        expect(job?.paused, '带 cron 的任务可以暂停，暂停态应保留').toBe(true);
-        expect(job?.runCount, '过期分支没看 paused，暂停的任务启动即被补跑一次').toBe(0);
+      async ({ jobs, pages }) => {
+        expect(jobs().find(j => j.name === 'conflicting-schedules')).toMatchObject({ nextRun: 0, runCount: 0 });
+        expect(toSource(pages.notices())).toMatchObject([
+          { id: 'unscheduled:conflicting-schedules', detail: expect.stringContaining('互斥') },
+        ]);
       },
       {
         persisted: {
           jobs: [
             {
-              name: 'due-paused',
+              name: 'conflicting-schedules',
               cron: '0 0 * * *',
               runAt: new Date(Date.now() - 3_600_000).toISOString(),
-              paused: true,
               enabled: true,
               sessionId: 'internal',
               platform: 'internal',

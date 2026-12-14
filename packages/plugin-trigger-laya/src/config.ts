@@ -91,7 +91,8 @@ export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
     sidecarDir: cfg.sidecarDir.trim().replace(/(.)\/+$/, '$1'),
     triggerNames: splitNames(cfg.triggerNames),
     muteKeywords: splitNames(cfg.muteKeywords),
-    muteTimeSeconds: cfg.muteTimeSeconds > 0 ? Math.floor(cfg.muteTimeSeconds) : configSchema.muteTimeSeconds.default,
+    muteTimeSeconds:
+      cfg.muteTimeSeconds > 0 ? Math.max(1, Math.floor(cfg.muteTimeSeconds)) : configSchema.muteTimeSeconds.default,
     timeoutMs:
       cfg.timeoutMs > 0 && cfg.timeoutMs <= 2 ** 31 - 1 ? Math.ceil(cfg.timeoutMs) : configSchema.timeoutMs.default,
     historyRows:

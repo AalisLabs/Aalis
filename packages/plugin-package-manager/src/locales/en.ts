@@ -38,11 +38,15 @@ export default defineLocale<Source>()({
   interruptedRestoreFailed:
     'Stopped, but these files could not be restored to how they were before and must be restored by hand: {items, list}; node_modules may not match package.json and the lockfile, so after restoring them run npm install in the install directory to bring it in line',
   installedNeedsRestart:
-    'Installed {target}. Restart to load the installed version. The previous version is still running.',
+    'Installed {target}. The running version could not be matched to the installed version. Restart to load it.',
   npmRestoreFailed: '{reason}. Restore these files manually because rollback failed: {items, list}',
   restoreFailedItem: '{path} ({error})',
-  snapshotUnreadable:
-    'Nothing changed: {path} exists but could not be read; npm is not run without its pre-operation copy',
+  directoryBusy: 'Another instance is changing this installation directory. Try again later.',
+  snapshotUnreadable: 'No changes made. Could not save a rollback snapshot of {path} because of {error}',
+  installMismatch: 'Could not confirm that {spec} is installed and listed as a root dependency.',
+  updateMismatch: 'Could not confirm that {name} is at version {version}. No restart was requested.',
+  uninstallMismatch:
+    'Could not confirm removal of {name} from root dependencies. Instances and configuration are unchanged.',
   opUpdate: 'updating {names, list}',
   opInstall: 'installing {name}',
   opUninstall: 'uninstalling {name}',

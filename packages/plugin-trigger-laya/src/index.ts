@@ -372,7 +372,8 @@ function run(caps: Caps): void {
       recentImages.push(pointerOnly);
       if (recentImages.length > IMAGE_WINDOW) recentImages.shift();
     }
-    // 取历史与等识别期间可能已熔断：熔断期不发请求
+    // 等历史、附件或响应时侧车可能已退出，迟到的结果不参与下一进程的熔断计数。
+    if (sidecar?.state !== state) return fallback('侧车重启中');
     if (circuitOpen()) return fallback('侧车熔断中');
     const cur = buildIncomingContent(
       message,
@@ -424,12 +425,14 @@ function run(caps: Caps): void {
     } catch (err) {
       // 停用、停机时中止不是侧车的故障：不计失败
       if (caps.lifecycle.use.signal.aborted) return fallback('已中止');
+      if (sidecar?.state !== state) return fallback('侧车重启中');
       fail(controller.signal.aborted ? t('timeout', { ms: cfg.timeoutMs }) : textOf(err));
       return fallback('侧车请求失败');
     } finally {
       clearTimeout(timer);
     }
 
+    if (sidecar?.state !== state) return fallback('侧车重启中');
     // 422：这条消息不适合交给模型（系统通知、空消息等）；413：请求体超限（发前已按上限判过，这里兜底）。
     // 侧车本身正常，不计失败，失败计数清零；这条没有经过推理，不算成功的判定，不清除判定不可用
     if (status === 422 || status === 413) {
@@ -532,7 +535,9 @@ function run(caps: Caps): void {
       });
       const text = await res.text();
       if (!res.ok) return { error: `HTTP ${res.status}${errorCode(text)}` };
-      return { version: str((JSON.parse(text) as { version?: unknown }).version) ?? '?' };
+      const health = JSON.parse(text);
+      if (health?.ok !== true) return { error: 'health.ok !== true' };
+      return { version: str(health.version) ?? '?' };
     } catch (err) {
       return { error: `${err}` };
     }

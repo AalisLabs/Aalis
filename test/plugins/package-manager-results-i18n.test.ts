@@ -10,6 +10,7 @@ import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { fileBytes } from '../fixtures/package-manager.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -102,10 +103,11 @@ describe('包管理自己的失败原因按全局层的语言', () => {
   const real = (npm: Npm, files: Record<string, unknown>, deps: Partial<PackageManagerDeps> = {}) =>
     createPackageManager({
       proc: {
+        readExternalFile: async (path: string) => fileBytes(JSON.stringify(files[path])),
         makeTempDir: async () => ({ path: '/zz-preflight', cleanup: async () => {} }),
         execFile: async (cmd: string, args: readonly string[]) => {
-          if (cmd === 'test') throw new Error('test: exit 1');
-          const out = cmd === 'npm' ? npm(args) : {};
+          if (cmd === 'test') throw Object.assign(new Error('test: exit 1'), { result: { code: 1 } });
+          const out = cmd === 'npm' ? npm(args) : { stdout: cmd === 'mktemp' ? args[0] : '' };
           const result = { stdout: out.stdout ?? '', stderr: out.stderr ?? '', code: out.fail ? 1 : 0 };
           if (out.fail) throw Object.assign(new Error('npm exit 1'), { result });
           return result;

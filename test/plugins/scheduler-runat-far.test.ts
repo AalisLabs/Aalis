@@ -9,7 +9,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { cronEngineStub, provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -19,12 +19,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const DAY = 86_400_000;
-
-const cronEngineStub = {
-  subscribe: () => () => {},
-  validate: () => ({ ok: true }),
-  nextFireTime: () => null,
-};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -36,7 +30,7 @@ describe('scheduler 一次性任务的远期 runAt', () => {
     provideEvents(app);
     const host = app.bind({ provide, services, events });
     host.provide.use(storage, memoryStorage().service as never);
-    host.provide.use(cronEngine, cronEngineStub as never);
+    host.provide.use(cronEngine, cronEngineStub);
     await provideSchedulerDeps(app);
     // 计划任务页的「新建」经 webui-server 的真实登记表调用
     const pages = pageHost();

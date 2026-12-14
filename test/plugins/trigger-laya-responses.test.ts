@@ -47,7 +47,12 @@ it('三次收到不带分数的 JSON null 后第四条应走熔断', async () =>
   expect(calls).toBe(3);
 });
 
-it('正数小数毫秒的超时不会让健康探测在发送前直接报错', async () => {
+it.each([
+  [true, 'ok'],
+  [false, 'error'],
+  ['true', 'error'],
+  [undefined, 'error'],
+])('小数毫秒超时下健康探测只接受布尔真，ok 为 %s 时诊断为 %s', async (ok, level) => {
   const { app, host } = await boot();
   let check!: CheckSpec;
   host.provide.use(doctor, {
@@ -60,12 +65,12 @@ it('正数小数毫秒的超时不会让健康探测在发送前直接报错', a
   host.provide.use(network, {
     fetchFixed: async () => {
       calls++;
-      return Response.json({ ok: true, version: 'v1' });
+      return Response.json({ ok, version: 'v1' });
     },
   } as never);
   await app.plugins.register(laya, { externalSidecar: true, timeoutMs: 1000.5 });
   const result = (await check.run()) as CheckResult;
-  expect({ count: calls, level: result.level }).toEqual({ count: 1, level: 'ok' });
+  expect({ count: calls, level: result.level }).toEqual({ count: 1, level });
 });
 
 it('托管地址显式指定 HTTP 的默认端口时保留 80', () => {

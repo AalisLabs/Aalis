@@ -206,6 +206,15 @@ describe('终端提问', () => {
     t.prompter.close();
   });
 
+  it('单选只输入分隔符时重新提问', async () => {
+    const t = terminal();
+    const chosen = t.prompter.choose('对话模型', CHAT_MODELS, DEEPSEEK);
+    await t.type(',,');
+    await t.type('2');
+    expect(await chosen).toEqual(CHAT_MODELS[1]);
+    t.prompter.close();
+  });
+
   it('多选与是否：回车取默认，序号与 y/n 照输入', async () => {
     const t = terminal();
     const platforms = t.prompter.chooseMany('接入平台', PLATFORMS, ['@aalis/plugin-webui-server']);

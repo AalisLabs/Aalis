@@ -249,6 +249,7 @@ function createService(caps: Caps): PackageManagerService {
     },
     // 宿主不提供插件来源（打包宿主）时视同本次没有新插件
     rescanPlugins: async () => (await (caps.source.present ? caps.source.use.rescan() : undefined)) ?? [],
+    definition: name => caps.plugins.use.getPlugin(name)?.definition,
     // 宿主不提供插件来源时没有经它登记的插件：已登记的同名插件一律不是这次装的包
     loaded: name => caps.source.present && caps.source.use.loaded(name),
     loadFailure: name => (caps.source.present ? caps.source.use.loadFailure(name) : undefined),
@@ -340,6 +341,8 @@ export interface PackageManagerDeps {
    * 插件名即包名，传入的就是 npm 包名。
    */
   loaded(name: string): boolean;
+  /** 当前登记的定义对象。重载包管理服务不会替换其他插件的定义。 */
+  definition?(name: string): object | undefined;
   /** 名为 name 的包上一次导入没成的原因（插件来源的 `loadFailure`）；宿主不提供插件来源、或没记下原因时为 undefined */
   loadFailure(name: string): string | TextRef | undefined;
   /**
@@ -464,6 +467,10 @@ export function buildUpdateSpecs(
   return { specs };
 }
 
+function cleanNpmLine(line: string): string {
+  return line.replace(/^npm (ERR!|error|warn)\s*/i, '').trim();
+}
+
 /**
  * 从 npm 的失败输出里摘出冲突要点，供前端直接展示。保留根项目的声明行（`… from the root project`），看得出冲突由
  * 哪条根依赖引起；完整报告的路径行（`…-eresolve-report.txt`）随不分大小写的 ERESOLVE 一并保留。纯函数，便于单测。
@@ -473,7 +480,7 @@ export function extractPeerConflicts(output: string): string[] {
   const picked = lines.filter(l =>
     /ERESOLVE|peer |Conflicting peer|Found:|Could not resolve|from the root project/i.test(l),
   );
-  return picked.map(l => l.replace(/^npm (ERR!|error|warn)\s*/i, '').trim()).filter(l => l.length > 0);
+  return picked.map(cleanNpmLine).filter(l => l.length > 0);
 }
 
 /**
@@ -532,8 +539,8 @@ export function describeNpmFailure(output: string): TextRef {
     .split('\n')
     .map(line => /^npm (?:error|ERR!)\s*(.*)$/.exec(line.trim())?.[1]?.trim())
     .filter((line): line is string => !!line && !line.startsWith('A complete log of this run'));
-  const last = errors.at(-1) ?? output.trim().split('\n').at(-1)?.trim();
-  return t('npmOther', { error: String(last) });
+  const last = errors.at(-1) ?? output.trim().split('\n').at(-1)!.trim();
+  return t('npmOther', { error: last });
 }
 
 /**
@@ -553,7 +560,7 @@ export function findUnmetPeers(output: string, targetNames: readonly string[]): 
   // npm 会把同一条 peer 冲突在不同上下文里重复打印，去重后再给用户。
   const out = new Map<string, TextRef>();
   for (const raw of output.split('\n')) {
-    const line = raw.replace(/^npm (ERR!|error|warn)\s*/i, '').trim();
+    const line = cleanNpmLine(raw);
     const m = /^peer\s+(\S+?)@"([^"]+)"\s+from\s+(.+)$/.exec(line);
     if (!m) continue;
     if (!names.has(m[1])) continue;
@@ -561,6 +568,9 @@ export function findUnmetPeers(output: string, targetNames: readonly string[]): 
   }
   return [...out.values()];
 }
+
+type Snapshot = Array<{ path: string; content: Uint8Array | undefined }>;
+const runningVersions = new WeakMap<object, string | null>();
 
 /**
  * 包管理核心：install/uninstall 的纯依赖实现（不碰服务选择，可单测）。
@@ -592,7 +602,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    */
   let terminal = false;
   /** 在途操作落定（npm 退出，被打断的已还原两份文件）；本激活关闭时清理等它，见 settled */
-  let current: Promise<void> = Promise.resolve();
+  let current: Promise<unknown> | undefined;
 
   /**
    * 串行闸：占用中直接**拒绝**而非排队。
@@ -610,15 +620,71 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       return { ok: false, message: t('busy', { operation: inflight }) } as T;
     }
     inflight = what;
-    const running = run();
-    current = running.then(
-      () => {},
-      () => {},
-    );
+    const running = withDirectoryLock(run).catch(err => ({ ok: false, message: textOf(err) }) as T);
+    current = running;
     try {
       return await running;
     } finally {
+      current = undefined;
       if (!terminal) inflight = null;
+    }
+  }
+
+  /** 临时文件和目标放在同一目录，mktemp 独占创建，只有创建成功后才能写入或清理。 */
+  async function temporary(path: string) {
+    const { stdout } = await proc.execFile('mktemp', [`${path}.XXXXXXXX`], { timeout: 10_000 });
+    const file = stdout.trimEnd();
+    if (!file.startsWith(`${path}.`) || file.slice(path.length + 1).includes('/')) throw new Error(`mktemp: ${path}`);
+    return file;
+  }
+
+  const removeFile = (path: string) => proc.execFile('rm', ['-f', path], { timeout: 10_000 });
+
+  /** ln 独占发布完整的 PID 文件。回收时先独占回收权再复核 PID，避免两个回收者先后删掉对方刚拿到的锁。 */
+  async function acquire(path: string, candidate: string): Promise<boolean> {
+    try {
+      await proc.execFile('ln', [candidate, path], { timeout: 10_000 });
+      return true;
+    } catch (err) {
+      const owner = await deps.readText(path);
+      const pid = Number(owner);
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw err;
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
+      }
+      const reclaim = `${path}.reclaim`;
+      if (!(await acquire(reclaim, candidate))) return false;
+      let moved = false;
+      try {
+        if ((await deps.readText(path)) !== owner) return false;
+        await proc.execFile('mv', ['-f', reclaim, path], { timeout: 10_000 });
+        moved = true;
+        return true;
+      } finally {
+        if (!moved) await removeFile(reclaim);
+      }
+    }
+  }
+
+  async function withDirectoryLock<T extends Pick<InstallResult, 'ok' | 'message'>>(run: () => Promise<T>): Promise<T> {
+    const path = `${deps.projectRoot()}/.aalis-package-manager.lock`;
+    let locked = false;
+    try {
+      const candidate = await temporary(path);
+      try {
+        await proc.execFile('tee', [candidate], { input: String(process.pid), timeout: 10_000 });
+        locked = await acquire(path, candidate);
+      } finally {
+        await removeFile(candidate);
+      }
+      if (!locked) return { ok: false, message: t('directoryBusy') } as T;
+      if (signal.aborted) return { ok: false, message: t('abortedNoChange') } as T;
+      return await run();
+    } finally {
+      if (locked) await removeFile(path);
     }
   }
 
@@ -675,7 +741,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       // 与 install / update 同一 cwd：项目根的 .npmrc 一并生效
       registryUrl = runNpm(['config', 'get', 'registry'], deps.projectRoot()).then(({ stdout: out }) => {
         const url = out.trim().replace(/\/+$/, '');
-        if (!/^https?:\/\/\S+$/i.test(url)) {
+        if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) {
           throw new Error(`npm config get registry 的输出不是 http(s) 地址: ${JSON.stringify(out.trim())}`);
         }
         return url;
@@ -695,7 +761,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       await proc.execFile('test', ['-f', absPath], { cwd: deps.projectRoot(), timeout: 10_000, signal });
       return true;
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || (err as { result?: ExecResult }).result?.code !== 1) throw err;
       return false;
     }
   }
@@ -711,28 +777,35 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     }
   }
 
+  async function rootHas(root: string, target: string): Promise<boolean | undefined> {
+    const pkg = await readJson(`${root}/package.json`);
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return undefined;
+    const { dependencies } = pkg;
+    if (dependencies === undefined) return false;
+    if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) return undefined;
+    if (!Object.hasOwn(dependencies, target)) return false;
+    const value = (dependencies as Record<string, unknown>)[target];
+    return typeof value === 'string' && value.trim() ? true : undefined;
+  }
+
   const readInstalled = (root: string, name: string) => readJson(`${root}/node_modules/${name}/package.json`);
 
+  function snapshotUnreadable(path: string, err: unknown): TextRef {
+    return t('snapshotUnreadable', { path, error: textOf(err) });
+  }
+
   /**
-   * 操作前的 package.json 与锁文件（RestartRollback 的 restore 形状）：被打断时由本插件写回，更新成功时原样交给宿主作回滚。
-   * 原本没有的记为「写回时删掉」：npm install 会新建锁文件，回滚只写回不删的话，留着它会让 postRestore 判定新版仍满足
-   * 还原后的范围、`up to date` 什么都不做；用空内容占位也不行（会得到坏 JSON）。readText 不分不存在与读失败：读不到的再看
-   * 在不在，在而读不出的不启动 npm，免得记成「原本没有」、还原时把它删掉。取不到快照（在而读不出，或查在不在时被中止）时交回
-   * 回执，与 npmOnTree 同一口径：都还没动文件
+   * 快照保留原始字节，只有明确的 ENOENT 才能在回滚时删除文件。
    */
-  async function snapshotProject(root: string): Promise<RestartRollback['restore'] | TextRef> {
-    const files: RestartRollback['restore'] = [];
+  async function snapshotProject(root: string): Promise<Snapshot | TextRef> {
+    const files: Snapshot = [];
     for (const path of [`${root}/package.json`, `${root}/package-lock.json`]) {
-      const content = await deps.readText(path);
-      if (content !== undefined) {
-        files.push({ path, content });
-        continue;
+      try {
+        files.push({ path, content: await proc.readExternalFile(path) });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return snapshotUnreadable(path, err);
+        files.push({ path, content: undefined });
       }
-      // fileExists 只在被中止时抛
-      const exists = await fileExists(path).catch(() => null);
-      if (exists === null) return t('abortedNoChange');
-      if (exists) return t('snapshotUnreadable', { path });
-      files.push({ path, content: '', deleteIfEmpty: true });
     }
     return files;
   }
@@ -741,23 +814,23 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 把 snapshot 写回（npm 已退出，不会在写回之后再写一遍）。经 process 服务：先 tee 到临时文件再 mv 换上，写到一半出错时
    * 目标仍是 npm 留下的那份、不是半截。这几条命令不接中止信号：写回本身就是中止之后的收尾。返回没还原成的那几份与原因
    */
-  async function restoreProject(snapshot: RestartRollback['restore'], root: string): Promise<TextRef[]> {
-    const run = (cmd: string, args: string[], input?: string) =>
-      proc.execFile(cmd, args, { cwd: root, timeout: 10_000, ...(input === undefined ? {} : { input }) });
+  async function restoreProject(snapshot: Snapshot, root: string): Promise<TextRef[]> {
     const failed: TextRef[] = [];
-    for (const file of snapshot) {
-      const tmp = `${file.path}.aalis-restore`;
+    for (const { path, content } of snapshot) {
       try {
-        if (file.deleteIfEmpty && file.content === '') await run('rm', ['-f', file.path]);
+        if (content === undefined) await removeFile(path);
         else {
-          await run('tee', [tmp], file.content);
-          await run('mv', ['-f', tmp, file.path]);
+          const tmp = await temporary(`${path}.aalis-restore`);
+          try {
+            await proc.execFile('tee', [tmp], { cwd: root, timeout: 10_000, input: content });
+            await proc.execFile('mv', ['-f', tmp, path], { cwd: root, timeout: 10_000 });
+          } catch (err) {
+            await removeFile(tmp);
+            throw err;
+          }
         }
       } catch (err) {
-        failed.push(
-          t('restoreFailedItem', { path: file.path, error: err instanceof Error ? err.message : String(err) }),
-        );
-        await run('rm', ['-f', tmp]).catch(() => {});
+        failed.push(t('restoreFailedItem', { path, error: textOf(err) }));
       }
     }
     return failed;
@@ -770,7 +843,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   async function npmOnTree(
     args: string[],
     root: string,
-    snapshot: RestartRollback['restore'],
+    snapshot: Snapshot,
     extraEnv?: Record<string, string>,
   ): Promise<TextRef | undefined> {
     if (signal.aborted) return t('abortedNoChange');
@@ -831,6 +904,18 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     return t(kind === 'other' ? 'installUnmarked' : 'installBundled', { name: npmPkg, kind: KIND_NAMES[kind] });
   }
 
+  /** 同一个插件定义在重扫或市场重载后仍执行原代码。只在首次见到该定义时记录版本，换定义才重新取值。 */
+  function runningVersion(name: string, disk: unknown) {
+    const definition = deps.definition?.(name);
+    if (!definition) return disk;
+    const known = runningVersions.get(definition);
+    if (known !== undefined) return known;
+    // 首次核对时缺少包清单，不能拿随后安装的版本推断进程已经加载的版本。
+    const version = typeof disk === 'string' ? disk : null;
+    runningVersions.set(definition, version);
+    return version;
+  }
+
   /**
    * 扫描后检查目标包本身的登记与激活状态。
    * 「声明了插件却没被发现」正是那条静默假成功——必须报失败，否则用户看到 ok 却什么也没装上。
@@ -842,13 +927,12 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 本激活开始关闭就不等 rescan（{@link untilClosing}），按那时的状态说明；那时目标还没登记、名字也没被宿主占着的，
    * 扫描可能还没走到登记这一步，加载不加载得上还说不准，回 ok 并写明没等到它加载。
    */
-  async function settleInstall(target: string, root: string, before: unknown): Promise<InstallResult> {
+  async function settleInstall(target: string, meta: Record<string, unknown>, before: unknown): Promise<InstallResult> {
     // rescan 只当副作用用（让加载器发现新包），**不看返回值**——判据是目标自身是否就位。
     const scanned = await untilClosing(deps.rescanPlugins());
     const where = 'node_modules';
-    const meta = await readInstalled(root, target);
     if (deps.loaded(target)) {
-      if (before !== undefined && meta?.version !== before)
+      if (meta.version !== runningVersion(target, before ?? meta.version))
         return { ok: false, message: t('installedNeedsRestart', { target }) };
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
@@ -918,10 +1002,22 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const snapshot = await snapshotProject(root);
     if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
     const target = stripVersion(npmPkg);
-    const before = deps.loaded(target) ? (await readInstalled(root, target))?.version : undefined;
+    const before = deps.loaded(target)
+      ? runningVersion(target, (await readInstalled(root, target))?.version)
+      : undefined;
     const stopped = await npmOnTree(['install', npmPkg, '--no-audit', '--no-fund'], root, snapshot, STRICT_PEERS_ENV);
     if (stopped) return { ok: false, message: stopped };
-    return settleInstall(target, root, before);
+    const meta = await readInstalled(root, target);
+    const requested = npmPkg.slice(target.length + 1);
+    if (
+      meta?.name !== target ||
+      typeof meta.version !== 'string' ||
+      !meta.version ||
+      (/^\d+\.\d+\.\d+/.test(requested) && meta.version !== requested) ||
+      !(await rootHas(root, target))
+    )
+      return { ok: false, message: t('installMismatch', { spec: npmPkg }) };
+    return settleInstall(target, meta, before);
   }
 
   /**
@@ -935,13 +1031,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    *    空转却报成功。副本里跑则 live tree 分毫未动，无需事后补救。
    * 2. 用户 `.npmrc` 里的 `legacy-peer-deps=true`（React 生态常见 workaround）会让 npm
    *    **完全不报** peer 告警，唯一的护栏静默失效。副本在项目树之外，天然不继承项目级
-   *    配置；再用 `npm_config_legacy_peer_deps=false` 压掉用户级与全局配置（已实测：
-   *    即便副本里放了 `legacy-peer-deps=true` 的 `.npmrc`，该环境变量也能翻回来）。
+   *    配置，再用 npm_config_legacy_peer_deps=false 压掉用户级与全局配置。
    *
-   * 项目 `.npmrc` 目前不拷进副本。代价：私有源用户的预检会跑去公共源解析（包只在私有源上
-   * 就 404/401 → 更新被挡住且报错文不对题）。早先 `test/integration/install-chain.test.ts` 的
-   * 真实 npm 用例显示「带上 `.npmrc` 后第 2 条护栏失效」，成因是当时测试夹具的进程桩没有转发
-   * `opts.env`，并非环境变量压不过项目级 `.npmrc`（见 STRICT_PEERS_ENV）。是否拷入另议。
+   * 副本不带项目的 .npmrc，只在项目里指定的私有源不参与预检，私有包可能因此解析失败。
    *
    * 判据只能是解析告警文本：`--dry-run --json` 实测只给 `{added, removed, changed,
    * audited, funding}`，无任何冲突信息；退出码在本场景恒为 0（npm 把命令行显式 spec
@@ -1012,6 +1104,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     for (const target of targets) {
       const version = (await readInstalled(root, target.name))?.version;
       if (typeof version === 'string') installedVersions.set(target.name, version);
+      if (deps.loaded(target.name)) runningVersion(target.name, version);
     }
 
     // ── 降级守卫 ──
@@ -1030,11 +1123,6 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // ── 预检：整组一次，不逐个 ──
     // 逐个预检发现不了「A@new 要 core>=0.10、B@new 要 core<0.10」这类只在合并时冲突的组合。
     log.info(`更新预检: ${specs.join(' ')}`);
-    const reject = (conflicts: Array<string | TextRef>): UpdateResult => ({
-      ok: false,
-      message: t('preflightRejected'),
-      conflicts,
-    });
     let verdict: Array<string | TextRef> | undefined;
     try {
       verdict = await preflightInSandbox(specs, root);
@@ -1042,12 +1130,25 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       if (signal.aborted) return { ok: false, message: t('abortedNoChange') };
       return { ok: false, message: t('preflightFailed', { error: textOf(err) }) };
     }
-    if (verdict) return reject(verdict);
+    if (verdict) return { ok: false, message: t('preflightRejected'), conflicts: verdict };
 
     // ── 快照：预检过了才有必要 ──
     // lockfile 与 package.json 必须一起回退，否则还原后的树是「声明旧版、锁定新版」。被打断时本插件按它写回，装完交给宿主
-    const restore = await snapshotProject(root);
-    if (!Array.isArray(restore)) return { ok: false, message: restore };
+    const snapshot = await snapshotProject(root);
+    if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
+    // 宿主接口收 UTF-8 字符串，保留 BOM。不能无损传给宿主的文件在安装前拒绝。
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+    const restore: RestartRollback['restore'] = [];
+    for (const { path, content } of snapshot) {
+      if (content === undefined) restore.push({ path, content: '', deleteIfEmpty: true });
+      else {
+        try {
+          restore.push({ path, content: decoder.decode(content) });
+        } catch (err) {
+          return { ok: false, message: snapshotUnreadable(path, err) };
+        }
+      }
+    }
 
     // 装之前记下整棵树的实装版本。回滚不能只钉被点名的包：npm 会顺带把**传递依赖**升上去
     // （新版把某个依赖的下界抬高了），而回滚时 `npm install <被点名的包>@<旧版>` 只会
@@ -1063,10 +1164,16 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // ── 提交 ──
     // 预检在副本里做，live tree 此刻**未被任何 dry-run 触碰**，可以直接装。
     try {
-      const stopped = await npmOnTree(['install', ...specs, '--no-audit', '--no-fund'], root, restore);
+      const stopped = await npmOnTree(['install', ...specs, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
     } catch (err) {
       return { ok: false, message: t('installFailedRetry', { error: textOf(err) }) };
+    }
+
+    for (const { name, version } of targets) {
+      const installed = await readInstalled(root, name);
+      if (installed?.name !== name || installed.version !== version)
+        return { ok: false, message: t('updateMismatch', { name, version }) };
     }
 
     // 被这次安装顺带改了版本的包：只看本来就在的（新增的之前没加载过；去掉的是只有点名的包的旧版用着，npm 才去掉它）
@@ -1121,7 +1228,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
           name,
           reason,
           targets.slice(0, swapped).map(target => target.name),
-          rollback,
+          snapshot,
+          rollback.postRestore,
         );
       }
     }
@@ -1169,7 +1277,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     name: string,
     reason: string | TextRef,
     swapped: string[],
-    { restore, postRestore }: RestartRollback & Required<Pick<RestartRollback, 'postRestore'>>,
+    restore: Snapshot,
+    postRestore: NonNullable<RestartRollback['postRestore']>,
   ): Promise<UpdateResult> {
     log.warn(`更新途中 ${name} 的新代码没导入成（${toSource(reason)}），装回更新前的版本`);
     const command = [postRestore.cmd, ...postRestore.args].join(' ');
@@ -1233,7 +1342,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
 
     registry,
 
-    settled: () => current,
+    async settled() {
+      await Promise.allSettled([current, registryUrl]);
+    },
   };
 
   /**
@@ -1327,6 +1438,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
       const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
+      if ((await rootHas(root, pluginName)) !== false)
+        return { ok: false, message: t('uninstallMismatch', { name: pluginName }) };
       // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
       // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
       for (const id of instanceIds) deps.unloadPlugin(id);

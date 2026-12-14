@@ -168,7 +168,11 @@ describe('托管侧车：被选中后按需启动', () => {
     },
   });
 
-  async function setup({ withMemory = true, scoreStatus = 200 } = {}) {
+  async function setup({
+    withMemory = true,
+    history = async (): Promise<never[]> => [],
+    score = async () => Response.json({ logit: 1, threshold: 0 }),
+  } = {}) {
     const hub = new LogHub();
     const logs: LogEntry[] = [];
     hub.onEntry(entry => logs.push(entry));
@@ -182,7 +186,7 @@ describe('托管侧车：被选中后按需启动', () => {
     await registerHubs(app);
     const host = app.bind({ provide, hooks, services });
     host.provide.use(processService, service);
-    if (withMemory) host.provide.use(memory, { getFullHistory: async () => [] } as never);
+    if (withMemory) host.provide.use(memory, { getFullHistory: history } as never);
     const archived: string[] = [];
     host.provide.use(messageArchive, {
       async archiveIncoming(message: IncomingMessage) {
@@ -195,7 +199,7 @@ describe('托管侧车：被选中后按需启动', () => {
         const path = new URL(url).pathname;
         requests.push(`${init?.method ?? 'GET'} ${path}`);
         if (path === '/health') return new Response(null, { status: 503 });
-        return Response.json({ logit: 1, threshold: 0 }, { status: scoreStatus });
+        return score();
       },
     } as never);
     let check: CheckSpec | undefined;
@@ -225,6 +229,56 @@ describe('托管侧车：被选中后按需启动', () => {
     const diagnose = async () => (await check!.run()) as CheckResult;
     return { app, host, children, requests, archived, logs, send, diagnose };
   }
+
+  it('查询历史期间退出，退避中按后备判定且不发评分请求', async () => {
+    const history = deferred<never[]>();
+    const started = deferred();
+    const { children, requests, send } = await setup({
+      history: () => {
+        started.resolve();
+        return history.promise;
+      },
+    });
+    await send();
+    children[0].ready();
+    const pending = send();
+    await started.promise;
+    children[0].exit(1);
+    await settle();
+    history.resolve([]);
+    expect(await pending).toBe(false);
+    expect(requests).toEqual(['GET /health']);
+  });
+
+  it.each(['响应', '异常', '成功'])('上一进程的迟到%s不改变当前进程的熔断计数', async kind => {
+    const gate = deferred();
+    let delayed = true;
+    const score = vi.fn(async () => {
+      if (delayed) {
+        await gate.promise;
+        if (kind === '异常') throw new Error('断开');
+        if (kind === '成功') return Response.json({ logit: 1, threshold: 0 });
+      }
+      return new Response(null, { status: 503 });
+    });
+    const { children, send } = await setup({ score });
+    await send();
+    children[0].ready();
+    const pending = [send(), send(), send()];
+    await settle();
+    expect(score).toHaveBeenCalledTimes(3);
+    children[0].exit(1);
+    await vi.advanceTimersByTimeAsync(1001);
+    children[1].ready();
+    delayed = false;
+    await send();
+    await send();
+    gate.resolve();
+    await Promise.all(pending);
+    await send();
+    await send();
+    expect(score).toHaveBeenCalledTimes(6);
+  });
 
   it('首批消息并发到达时只启动一次，只回点名，诊断不重复探活', async () => {
     const { children, requests, archived, logs, send, diagnose } = await setup();
@@ -291,7 +345,9 @@ describe('托管侧车：被选中后按需启动', () => {
   });
 
   it('切走时停掉侧车，切回后熔断期内不启动，熔断到期后的首条才重新启动', async () => {
-    const { app, host, children, requests, send } = await setup({ scoreStatus: 500 });
+    const { app, host, children, requests, send } = await setup({
+      score: async () => Response.json({ logit: 1, threshold: 0 }, { status: 500 }),
+    });
     await send();
     children[0].ready();
     await settle();
@@ -548,9 +604,21 @@ describe('托管侧车：退出与重启', () => {
     expect(h.children[0].signals).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(h.children[0].signals).toEqual(['SIGKILL']);
+    h.children[0].ready();
+    expect(h.sc.state.kind).toBe('starting');
     h.children[0].exit(null, 'SIGKILL');
     await settle();
     expect(h.exits).toEqual([['侧车退出（启动超时：120s 内没有就绪），1s 后重启', true]]);
+  });
+
+  it('标准错误末行没有换行也作为退出原因', async () => {
+    const h = start();
+    await settle();
+    h.children[0].stderr.end('loading\nmodel missing');
+    await settle();
+    h.children[0].exit(1);
+    await settle();
+    expect(h.exits[0][0]).toContain('model missing');
   });
 
   it('就绪后不再有启动超时', async () => {

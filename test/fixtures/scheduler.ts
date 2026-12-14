@@ -1,3 +1,4 @@
+import type { CronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import { provideAgent } from './agent.js';
 import { provideGateway } from './gateway.js';
@@ -12,3 +13,9 @@ export async function provideSchedulerDeps(app: App, { agent: withAgent = true }
   if (withAgent) provideAgent(app.bind({ provide }).provide.use);
   await app.plugins.register(sessionValuesPlugin({}));
 }
+
+export const cronEngineStub: CronEngine = {
+  subscribe: () => () => {},
+  validate: normalized => ({ ok: true, kind: 'cron', normalized }),
+  nextFireTime: () => null,
+};

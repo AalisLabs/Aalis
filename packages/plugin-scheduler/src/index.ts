@@ -1,5 +1,5 @@
 import { agent } from '@aalis/api-agent';
-import { authority, type Judgment, type TurnPeople } from '@aalis/api-authority';
+import { authority, type Judgment, type TurnPeople, type UserIdentity } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
@@ -75,6 +75,8 @@ interface SchedulerJobConfig {
 /** 调度表里的任务：动态任务另记收下时目标会话删过的次数（见 targetDeleted），随任务落盘；配置文件里的任务没有这一项 */
 interface JobConfig extends SchedulerJobConfig {
   targetGeneration?: number;
+  /** 仅非 owner 经工具建立的周期任务记下实际投递时刻，null 表示还没有投递过。 */
+  lastTrigger?: number | null;
 }
 
 interface SchedulerConfig {
@@ -115,14 +117,12 @@ interface JobRuntime {
   nextRun: number;
   /** 正在执行 */
   running: boolean;
-  /** 等待本轮结束的 cron 到点次数 */
+  /** 等待本轮结束的周期任务 到点次数 */
   pendingTicks: number;
   /** 累计执行次数 */
   runCount: number;
   /** 最近执行结果：还没执行过时为空串 */
   lastResult: string | TextRef;
-  /** 是否暂停（运行时可临时暂停，不改配置） */
-  paused: boolean;
 }
 
 // ──────────── 调度器服务接口 ────────────
@@ -135,6 +135,7 @@ export interface SchedulerService {
   getJobs(): Array<{
     name: string;
     cron?: string;
+    timeZone?: string;
     interval?: number;
     runAt?: string;
     sessionId: string;
@@ -243,6 +244,7 @@ export const configSchema = defineConfig({
 
 /** 新建与编辑共用的输入：调度方式（四选一）、目标会话与内容。新建另收任务名，编辑的任务名取这一行 */
 const JOB_FIELDS = defineConfig({
+  timeZone: { ...configSchema.jobs.items.timeZone },
   cron: {
     type: 'string',
     label: t('cronLabel'),
@@ -275,6 +277,56 @@ const JOB_FIELDS = defineConfig({
   },
 });
 type JobInput = ConfigOf<typeof JOB_FIELDS>;
+
+/** Date.parse 还接受数字、非 ISO 日期，并会把不存在的月末日期推进到下个月。工具另要求绝对时间。 */
+function validTime(value: unknown, absolute = false): boolean {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
+  if (!match || (absolute && !match[2]) || !Number.isFinite(Date.parse(value))) return false;
+  return new Date(match[1]).toISOString().startsWith(match[1]);
+}
+
+function scheduleChoiceProblem(...values: unknown[]): TextRef | undefined {
+  const count = values.filter(value => value !== undefined).length;
+  if (!count) return t('scheduleMissing');
+  if (count > 1) return t('scheduleConflict');
+}
+
+function createJobError(err: unknown): string {
+  return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+}
+
+function scheduleInput({
+  cron,
+  interval,
+  delaySeconds,
+  runAt,
+}: {
+  cron?: unknown;
+  interval?: unknown;
+  delaySeconds?: unknown;
+  runAt?: unknown;
+}) {
+  const problem = scheduleChoiceProblem(cron, interval, delaySeconds, runAt);
+  if (problem) throw new TextError(problem);
+  if (delaySeconds !== undefined) {
+    if (typeof delaySeconds !== 'number' || !(delaySeconds > 0)) throw new TextError(t('invalidTime'));
+    // 2.007 * 1000 稍大于 2007，直接向上取整会多等一毫秒。换回秒比较，只进位真正不足一毫秒的部分。
+    const ms = Math.round(delaySeconds * 1000);
+    const delay = ms / 1000 < delaySeconds ? ms + 1 : ms;
+    return { runAt: new Date(Date.now() + delay).toISOString() };
+  }
+  if (interval !== undefined) {
+    if (typeof interval !== 'number') throw new TextError(t('invalidInterval'));
+    return { interval };
+  }
+  if (cron !== undefined) {
+    if (typeof cron !== 'string') throw new TextError(t('scheduleMissing'));
+    return { cron: cron.trim() };
+  }
+  if (typeof runAt !== 'string') throw new TextError(t('invalidTime'));
+  return { runAt: runAt.trim() };
+}
 
 /** 单个会话最多几个计划任务（防资源耗尽）；编辑已有任务不计入 */
 const MAX_JOBS_PER_SESSION = 20;
@@ -393,16 +445,15 @@ async function run(caps: Caps): Promise<void> {
    * 工具路径同一条判据与同一份 delaySeconds 换算。执行身份取闸门放行后的调用者，不从输入读，免得伪造他人身份
    */
   function saveJob(name: string, input: JobInput, caller: PageContext['caller'], creating: boolean): TextRef {
-    const cron = input.cron?.trim() || undefined;
-    const interval = input.interval !== undefined && input.interval > 0 ? input.interval : undefined;
-    const delaySeconds =
-      input.delaySeconds !== undefined && input.delaySeconds > 0 ? Math.floor(input.delaySeconds) : undefined;
-    const rawRunAt = input.runAt?.trim() || undefined;
-    const provided = [cron, interval, delaySeconds, rawRunAt].filter(v => v !== undefined).length;
-    if (provided === 0) throw new TextError(t('scheduleMissing'));
-    if (provided > 1) throw new TextError(t('scheduleConflict'));
-    const runAt = delaySeconds !== undefined ? new Date(Date.now() + delaySeconds * 1000).toISOString() : rawRunAt;
-    if (input.paused && runAt) throw new TextError(t('pauseOneShot'));
+    const schedule = scheduleInput(input);
+    const timeZone = input.timeZone?.trim() ?? runtimes.get(name)?.config.timeZone;
+    if (schedule.cron && timeZone) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone });
+      } catch {
+        throw new TextError(t('invalidZone', { timeZone }));
+      }
+    }
     const sessionId = input.sessionId.trim();
     if (!sessionId) throw new TextError(t('sessionIdEmpty'));
     const content = input.content.trim();
@@ -415,9 +466,8 @@ async function run(caps: Caps): Promise<void> {
     }
     service.setJob({
       name,
-      cron,
-      interval,
-      runAt,
+      ...schedule,
+      timeZone,
       sessionId,
       platform: input.platform,
       people: [identityKey(caller.platform, caller.userId)],
@@ -534,6 +584,7 @@ async function run(caps: Caps): Promise<void> {
             return {
               name: j.name,
               cron: j.cron,
+              timeZone: j.timeZone,
               interval: j.interval,
               runAt: j.runAt,
               sessionId: j.sessionId,
@@ -588,7 +639,7 @@ async function run(caps: Caps): Promise<void> {
         !isRecord(data) ||
         !Array.isArray(data.jobs) ||
         !isRecord(data.onceFired) ||
-        !Object.values(data.onceFired).every(at => typeof at === 'string')
+        !Object.values(data.onceFired).every(at => validTime(at))
       ) {
         throw new TextError(t('badShape'));
       }
@@ -605,6 +656,8 @@ async function run(caps: Caps): Promise<void> {
           (j.cron !== undefined && typeof j.cron !== 'string') ||
           (j.interval !== undefined && typeof j.interval !== 'number') ||
           (j.runAt !== undefined && typeof j.runAt !== 'string') ||
+          (j.targetGeneration !== undefined && (!isSafeInteger(j.targetGeneration) || j.targetGeneration < 0)) ||
+          (j.lastTrigger !== undefined && j.lastTrigger !== null && !isSafeInteger(j.lastTrigger)) ||
           (j.timeZone !== undefined && typeof j.timeZone !== 'string')
         )
           throw new TextError(t('badShape'));
@@ -628,10 +681,8 @@ async function run(caps: Caps): Promise<void> {
           content: j.content,
           enabled: j.enabled ?? true,
           paused: j.paused,
-          targetGeneration:
-            typeof j.targetGeneration === 'number' && Number.isSafeInteger(j.targetGeneration) && j.targetGeneration > 0
-              ? j.targetGeneration
-              : 0,
+          targetGeneration: j.targetGeneration ?? 0,
+          lastTrigger: j.lastTrigger,
         };
       });
       return { jobs, onceFired };
@@ -655,7 +706,21 @@ async function run(caps: Caps): Promise<void> {
     return runtimes.get(rt.config.name) === rt && !skipDeletedTarget(rt);
   }
 
+  let disposed = false;
+  const deliveries = new Set<Promise<boolean>>();
   async function executeJob(rt: JobRuntime): Promise<boolean> {
+    if (disposed) return false;
+    const delivery = deliver(rt);
+    if (!rt.config.runAt) return delivery;
+    deliveries.add(delivery);
+    try {
+      return await delivery;
+    } finally {
+      deliveries.delete(delivery);
+    }
+  }
+
+  async function deliver(rt: JobRuntime): Promise<boolean> {
     if (rt.running) return true;
     if (!canDeliver(rt)) return false;
 
@@ -701,6 +766,15 @@ async function run(caps: Caps): Promise<void> {
         people: parsePeople(rt.config.people) ?? [],
       };
 
+      if (rt.config.lastTrigger !== undefined) {
+        const now = Date.now();
+        if (rt.config.lastTrigger !== null && now - rt.config.lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
+          logger.use.warn(`任务 "${jobName}" 距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
+          return false;
+        }
+        rt.config.lastTrigger = now;
+        writes.request();
+      }
       await events.use.emit('inbound:message', message);
 
       rt.lastRun = Date.now();
@@ -856,8 +930,12 @@ async function run(caps: Caps): Promise<void> {
       running: false,
       runCount: 0,
       lastResult: '',
-      // 优先采用持久化的 paused 字段；若未设置则回落到 enabled 状态（禁用即视作暂停）
-      paused: jobCfg.paused === true || !jobCfg.enabled,
+    };
+
+    const tick = () => {
+      if (jobCfg.paused) return;
+      if (rt.running) rt.pendingTicks++;
+      else void executeJob(rt);
     };
 
     // 固定间隔调度。间隔无效（见 intervalProblem）的不排、发提示：服务入口已当场拒收，这里只剩配置文件与存量文件里的任务
@@ -867,10 +945,11 @@ async function run(caps: Caps): Promise<void> {
         logger.use.warn(`任务 ${jobCfg.name} 的固定间隔无效: ${toSource(problem)}`);
         markUnscheduled(jobCfg.name, problem);
       } else {
+        const period = jobCfg.interval * 1000;
         rt.timer = setInterval(() => {
-          rt.nextRun = estimateNextRun(rt.config);
-          if (!rt.paused) void executeJob(rt);
-        }, jobCfg.interval * 1000);
+          rt.nextRun = Date.now() + period;
+          tick();
+        }, period);
       }
     }
 
@@ -881,10 +960,8 @@ async function run(caps: Caps): Promise<void> {
         rt.cronDispose = cronEngine.use.subscribe(
           jobCfg.cron,
           () => {
-            if (rt.paused) return;
             rt.nextRun = estimateNextRun(rt.config);
-            if (rt.running) rt.pendingTicks++;
-            else void executeJob(rt);
+            tick();
           },
           tz ? { timeZone: tz } : undefined,
         );
@@ -938,7 +1015,6 @@ async function run(caps: Caps): Promise<void> {
     }
     // 静态配置任务：不删，仅标记 enabled=false（yaml 才是权威源）
     rt.config.enabled = false;
-    rt.paused = true;
     logger.use.info(`一次性任务已执行完毕并停用（静态）: ${jobName}`);
   }
 
@@ -989,24 +1065,15 @@ async function run(caps: Caps): Promise<void> {
   // ── 注册 scheduler 服务 ──
 
   function scheduleProblem(job: SchedulerJobConfig): TextRef | undefined {
-    const count = [job.cron, job.interval, job.runAt].filter(v => v !== undefined).length;
-    if (!count) return t('scheduleMissing');
-    if (count > 1) return t('scheduleConflict');
-    if (job.runAt !== undefined && !Number.isFinite(Date.parse(job.runAt))) return t('invalidTime');
+    const problem = scheduleChoiceProblem(job.cron, job.interval, job.runAt);
+    if (problem) return problem;
+    if (job.runAt !== undefined && !validTime(job.runAt)) return t('invalidTime');
     if (job.cron !== undefined && !job.cron.trim()) return t('scheduleMissing');
   }
-
-  /**
-   * 清理段开始之后置位，新建与修改一律拒收：拿着旧服务对象的调用方此时再交来任务，会在本实例上挂清理不再撤的定时器与
-   * cron 订阅、照常触发，还按本实例的内存整表写盘，盖掉新实例的文件。删除、暂停与恢复不用拦：清理段清空了调度表，
-   * 它们找不到任务，不写盘
-   */
-  let disposed = false;
 
   function setPaused(name: string, paused: boolean) {
     const rt = runtimes.get(name);
     if (!rt?.config.enabled || rt.config.runAt) return false;
-    rt.paused = paused;
     rt.config.paused = paused;
     if (paused) rt.pendingTicks = 0;
     else if (rt.config.cron) rt.nextRun = estimateNextRun(rt.config);
@@ -1016,7 +1083,7 @@ async function run(caps: Caps): Promise<void> {
     return true;
   }
 
-  function accept(job: SchedulerJobConfig, replace: boolean) {
+  function accept(job: JobConfig, replace: boolean) {
     if (disposed) throw new TextError(t('disposed', { name: job.name }));
     // 配置文件中的任务即使未能载入，也保留名称。
     if (configJobNames.has(job.name)) throw new TextError(t('fromConfig', { name: job.name }));
@@ -1056,13 +1123,14 @@ async function run(caps: Caps): Promise<void> {
       return [...runtimes.values()].map(rt => ({
         name: rt.config.name,
         cron: rt.config.cron,
+        timeZone: rt.config.timeZone,
         interval: rt.config.interval,
         runAt: rt.config.runAt,
         sessionId: rt.config.sessionId,
         platform: rt.config.platform,
         content: rt.config.content,
         enabled: rt.config.enabled,
-        paused: rt.paused,
+        paused: rt.config.paused === true,
         running: rt.running,
         lastRun: rt.lastRun,
         nextRun: rt.nextRun,
@@ -1080,7 +1148,7 @@ async function run(caps: Caps): Promise<void> {
     setJob: job => accept(job, true),
     removeJob(jobName) {
       const rt = runtimes.get(jobName);
-      if (!rt) return false;
+      if (disposed || !rt) return false;
       const persisted = dynamicJobs.has(jobName);
       dropJob(rt);
       if (persisted) writes.request();
@@ -1090,11 +1158,15 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
+  function stopSchedule(rt: JobRuntime) {
+    if (rt.timer) clearInterval(rt.timer);
+    rt.cronDispose?.();
+  }
+
   /** 撤掉一条任务：停掉计时与 cron 订阅，从调度表与动态任务里摘掉，撤回它的提示。写盘、页面重取与日志由调用方做 */
   function dropJob(rt: JobRuntime): void {
     const { name } = rt.config;
-    if (rt.timer) clearInterval(rt.timer);
-    if (rt.cronDispose) rt.cronDispose();
+    stopSchedule(rt);
     runtimes.delete(name);
     dynamicJobs.delete(name);
     clearUnscheduled(name);
@@ -1158,13 +1230,13 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 注册 AI 工具：让 Agent 可以自主创建/管理任务 ──
 
+  const isOwner = (who: TurnPeople) => caps.authority.present && caps.authority.use.meetsLevel(who, 'owner');
+
   /**
    * 不是 owner 建的任务的上限（配置 limits），超了交回原因：重复的任务相邻两次触发不短于最短间隔（见 shortestGapSeconds），这一轮
    * 每个人名下的任务不超过每人的上限，不是 owner 建的合计不超过合计的上限。这一轮的人都是 owner 时不受限
    */
   function overLimit(job: SchedulerJobConfig, people: TurnPeople): TextRef | undefined {
-    const isOwner = (who: TurnPeople) => caps.authority.present && caps.authority.use.meetsLevel(who, 'owner');
-    if (isOwner(people)) return undefined;
     const { minIntervalMinutes, perPerson, total } = cfg.limits;
     const gap = shortestGapSeconds(job);
     if (gap !== undefined && gap < minIntervalMinutes * 60) return t('limitInterval', { minutes: minIntervalMinutes });
@@ -1201,10 +1273,10 @@ async function run(caps: Caps): Promise<void> {
         name: 'scheduler_create_job',
         description:
           '创建一个新的定时/周期/一次性自主行动计划。务必按"用户意图"选择参数：\n' +
-          '  • interval=N → 每 N 秒重复执行（循环任务，不会自动停）；\n' +
-          '  • delaySeconds=N → N 秒后执行一次后自动停止（"X 分钟后提醒我"用这个）；\n' +
-          '  • runAt="2026-05-19T15:46:44+08:00" → 指定 ISO 时间执行一次后停止；\n' +
-          '  • cron="0 9 * * *" → 按 cron 周期重复（每天 9 点之类）。\n' +
+          '  - interval=N → 每 N 秒重复执行（循环任务，不会自动停）；\n' +
+          '  - delaySeconds=N → N 秒后执行一次后自动停止（"X 分钟后提醒我"用这个）；\n' +
+          '  - runAt="2026-05-19T15:46:44+08:00" → 指定 ISO 时间执行一次后停止；\n' +
+          '  - cron="0 9 * * *" → 按 cron 周期重复（每天 9 点之类）。\n' +
           '四者互斥、必须恰好提供一个。不传 sessionId 和 platform 时，默认使用当前会话。',
         parameters: {
           type: 'object',
@@ -1243,24 +1315,24 @@ async function run(caps: Caps): Promise<void> {
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
-      // 互斥校验：cron / interval / delaySeconds / runAt 必须恰好提供一个
-      const hasCron = typeof args.cron === 'string' && args.cron.trim().length > 0;
-      const hasInterval = typeof args.interval === 'number' && args.interval > 0;
-      const hasDelay = typeof args.delaySeconds === 'number' && args.delaySeconds > 0;
-      const hasRunAt = typeof args.runAt === 'string' && args.runAt.trim().length > 0;
-      const provided = [hasCron, hasInterval, hasDelay, hasRunAt].filter(Boolean).length;
-      if (provided === 0) {
-        return JSON.stringify({ error: '必须指定 cron / interval / delaySeconds / runAt 其中之一' });
+      const { name, content, platform, sessionId: targetId } = args;
+      if (
+        typeof name !== 'string' ||
+        typeof content !== 'string' ||
+        (platform !== undefined && typeof platform !== 'string') ||
+        (targetId !== undefined && typeof targetId !== 'string')
+      ) {
+        return JSON.stringify({ error: 'name、content、platform 和 sessionId 必须是字符串' });
       }
-      if (provided > 1) {
-        return JSON.stringify({ error: 'cron / interval / delaySeconds / runAt 互斥，只能提供一个' });
+      let schedule: ReturnType<typeof scheduleInput>;
+      try {
+        schedule = scheduleInput(args);
+      } catch (err) {
+        return createJobError(err);
       }
-      // delaySeconds → runAt 转换
-      let runAt = hasRunAt ? (args.runAt as string).trim() : undefined;
-      if (hasDelay) {
-        runAt = new Date(Date.now() + Math.floor(args.delaySeconds as number) * 1000).toISOString();
-      }
-      const target = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
+      if (schedule.runAt !== undefined && !validTime(schedule.runAt, true))
+        return JSON.stringify({ error: 'runAt 必须是 ISO 8601 绝对时间' });
+      const target = targetId?.trim();
       const here = sessionManager.present ? sessionManager.use.getSession(callCtx.sessionId) : undefined;
       // 子会话没有窗口，删掉时指着它的任务随之删掉：在子会话里不按默认发回当前会话，要写明目标；根会话的 id 作候选
       if (!target && here?.parentId) {
@@ -1276,24 +1348,25 @@ async function run(caps: Caps): Promise<void> {
       // 安全关键：执行身份强制取这次调用那一轮的人（工具调用上下文的 people），不从 args 读取：即使 LLM 在 prompt 中尝试
       // 伪造身份也会被忽略。代人执行的回合（如子任务链、workflow 或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
       // 匿名运行，实现权限的自然传递与不可提升
-      const job: SchedulerJobConfig = {
-        name: args.name as string,
-        cron: hasCron ? (args.cron as string).trim() : undefined,
-        interval: hasInterval ? (args.interval as number) : undefined,
-        runAt,
+      const job: JobConfig = {
+        name,
+        ...schedule,
         sessionId,
-        platform: (args.platform as string) || callCtx.platform || 'internal',
+        platform: platform || callCtx.platform || 'internal',
         people: callCtx.people.map(who => identityKey(who.platform, who.userId)),
-        content: args.content as string,
+        content,
         enabled: true,
       };
       if (runtimes.has(job.name)) return JSON.stringify({ error: `任务 "${job.name}" 已存在` });
-      const over = overLimit(job, callCtx.people);
-      if (over) return JSON.stringify({ error: toSource(over) });
+      if (!isOwner(callCtx.people)) {
+        const over = overLimit(job, callCtx.people);
+        if (over) return JSON.stringify({ error: toSource(over) });
+        if (!job.runAt) job.lastTrigger = null;
+      }
       try {
         service.addJob(job);
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return createJobError(err);
       }
       const scheduleDesc = job.cron
         ? `cron="${job.cron}"`
@@ -1429,10 +1502,12 @@ async function run(caps: Caps): Promise<void> {
 
   lifecycle.use.onDispose(async () => {
     disposed = true;
-    for (const rt of runtimes.values()) {
-      if (rt.timer) clearInterval(rt.timer);
-      if (rt.cronDispose) rt.cronDispose();
+    // 已开始的一次性投递可能已经记账，保留到投递结束，让 canDeliver 仍能辨认这一次。
+    for (const [name, rt] of runtimes) {
+      stopSchedule(rt);
+      if (!rt.config.runAt || !rt.running) runtimes.delete(name);
     }
+    await Promise.allSettled(deliveries);
     runtimes.clear();
     // 等排队中的写盘落定再结束拆卸：否则重启时新实例读到的文件还没有这次改动，app.stop() 返回后也仍有写在飞
     await writes.flushed();
@@ -1443,10 +1518,10 @@ async function run(caps: Caps): Promise<void> {
 
 // ──────────── 辅助函数 ────────────
 
+const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-type Person = { platform: string; userId: string };
 
 /**
  * 对一个任务做的事（删、停、恢复）的判定：建它的那一轮的人都是主人，这一轮的人都在主人里才在范围内（api-authority 的
@@ -1460,7 +1535,7 @@ function jobJudgment(people: readonly string[] | undefined): Judgment {
 /**
  * 重复的任务相邻两次触发最短隔多少秒，一次性的与写错的（由收下时拒）没有：固定间隔与 @every 就是间隔；cron 由分钟与小时两栏算，
  * 取同一小时里相邻两个分钟的差，与相邻两个小时（含 23 点到次日 0 点）之间跨整点的一段。日与星期只会让两次触发隔得更远，不看：
- * 算出来的不长于真实的最短间隔
+ * 这里按钟面时间估算，不计夏令时跳变或补发。实际投递前再按时间戳核对间隔。
  */
 function shortestGapSeconds(job: Pick<SchedulerJobConfig, 'interval' | 'cron'>): number | undefined {
   if (job.interval) return job.interval;
@@ -1482,10 +1557,10 @@ function shortestGapSeconds(job: Pick<SchedulerJobConfig, 'interval' | 'cron'>):
  * 把存的名单（`平台:账号` 列表）拆回身份。不是字符串列表、或有一项拆不出不为空的平台与账号时给 undefined：丢掉拆不开的那一项
  * 会把名单变成别人（剩下的可能正好是 owner），所以整份不认
  */
-function parsePeople(value: unknown): Person[] | undefined {
+function parsePeople(value: unknown): UserIdentity[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const people = value.map(key => (typeof key === 'string' ? parseIdentityKey(key) : undefined));
-  return people.every((who): who is Person => who !== undefined && who.platform !== '' && who.userId !== '')
+  return people.every((who): who is UserIdentity => who !== undefined && who.platform !== '' && who.userId !== '')
     ? people
     : undefined;
 }

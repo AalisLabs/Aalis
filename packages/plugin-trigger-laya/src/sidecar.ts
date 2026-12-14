@@ -55,6 +55,7 @@ interface SidecarOptions {
 }
 
 export interface Sidecar {
+  /** 每次切换状态都创建新对象，评分请求据此识别等待期间的退出和重启。 */
   readonly state: SidecarState;
   /** 停掉侧车并等它退出；可重复调用。停止标记是同步打上的，之后的退出不再当成意外退出 */
   stop(): Promise<void>;
@@ -96,6 +97,10 @@ function eachLine(stream: SpawnHandle['stdout'], fn: (line: string) => void): vo
       i = buf.indexOf('\n');
     }
     if (buf.length > LINE_MAX) buf = buf.slice(0, LINE_MAX);
+  });
+  stream.on('end', () => {
+    const tail = (buf + decoder.decode()).trim();
+    if (tail) fn(tail);
   });
 }
 
@@ -189,6 +194,7 @@ export function superviseSidecar(o: SidecarOptions): Sidecar {
     let timedOut = false;
     const startTimer = setTimeout(() => {
       timedOut = true;
+      child = undefined;
       handle.kill('SIGKILL');
     }, STARTUP_TIMEOUT_MS);
 

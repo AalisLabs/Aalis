@@ -112,6 +112,13 @@ describe('生成的依赖', () => {
 });
 
 describe('生成的源码', () => {
+  it('作用域包的两种页面键都取末段并去掉 plugin- 前缀', () => {
+    for (const webui of ['declarative', 'frame'] as const) {
+      const a = { ...answers({ ...ALL, webui }), packageName: '@sample/plugin-example' };
+      expect(renderIndexTs(a)).toContain("key: 'example'");
+    }
+  });
+
   it('示例工具显式写权限声明，注释写明门槛与确认各管什么与可转后台的声明', () => {
     const source = renderIndexTs(answers({ tool: true, command: false, webui: false, sessionSetting: false }));
     expect(source).toContain('policy: { level: 0, confirm: false },');
@@ -472,6 +479,12 @@ it.each([
   'not-a-version',
   '1.0.0',
   '0.1.0-a.01',
+  `0.1.2-${'a'.repeat(251)}`,
+  '0.9007199254740992.0',
+  '0.1.9007199254740992',
+  '0.1.2-9007199254740992',
+  '0.01.2',
+  '0.1.2-01',
   ['0.2.0'],
   '0.2.1-rc.1+build.01',
 ])('源返回 %j 时只按有效的 0.x 版本声明依赖', async version => {
@@ -482,10 +495,13 @@ it.each([
     preload,
     `globalThis.fetch = async url => Response.json({ version: url.includes('/core/') ? ${JSON.stringify(version)} : '0.9.0' })`,
   );
-  const result = run(process.execPath, ['--import', preload, '--import', tsx, cli, 'demo', '--yes'], {
-    cwd: dir,
-    env: envOf('zh_CN.UTF-8'),
-  });
+  const result = run(
+    process.execPath,
+    ['--import', preload, '--import', tsx, cli, 'demo', '--yes', '--lang', 'zh-CN'],
+    {
+      cwd: dir,
+    },
+  );
   if (version === '0.2.1-rc.1+build.01') {
     await result;
     expect(JSON.parse(await readFile(join(dir, 'demo', 'package.json'), 'utf8')).devDependencies['@aalis/core']).toBe(
@@ -493,6 +509,18 @@ it.each([
     );
     return;
   }
-  await expect(result).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('@aalis/core') });
+  await expect(result).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(/@aalis\/core.*适用的 0\.x 版本号/),
+  });
   expect(existsSync(join(dir, 'demo'))).toBe(false);
+});
+
+it('目标文件在写入时已存在，插件脚手架停止且保留其原文', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aalis-plugin-file-'));
+  dirs.push(dir);
+  await writeFile(join(dir, 'tsconfig.json'), 'keep');
+  await expect(generate(dir, answers(ALL), VERSIONS)).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await readFile(join(dir, 'tsconfig.json'), 'utf8')).toBe('keep');
+  expect(existsSync(join(dir, 'src/index.ts'))).toBe(false);
 });

@@ -7,7 +7,7 @@ import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { cronEngineStub, provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -21,12 +21,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const JOBS = 'data:/scheduler-jobs.json';
 const PAST = '2026-01-01T00:00:00.000Z';
 const PAST_2 = '2026-02-01T00:00:00.000Z';
-
-const cronEngineStub = {
-  subscribe: () => () => {},
-  validate: () => ({ ok: true }),
-  nextFireTime: () => null,
-};
 
 const oneShot = (runAt: string) => ({ name: 'once', runAt, content: 'x', sessionId: 'internal', platform: 'internal' });
 
@@ -44,7 +38,7 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
   app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, events });
-  host.provide.use(cronEngine, cronEngineStub as never);
+  host.provide.use(cronEngine, cronEngineStub);
   await provideSchedulerDeps(app);
   await app.plugins.register(
     definePlugin({

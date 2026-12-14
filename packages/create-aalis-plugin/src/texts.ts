@@ -5,6 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   nonTty: '检测到非交互式环境（stdin 不是 TTY），无法进入交互。请改用：',
   nonTtyYes: '  create-aalis-plugin <包名> --yes    # 全默认（tool 模板）',
+  missingValue: '参数 {flag} 缺少值',
   badLanguage: '--lang 只收 zh-CN 或 en（插件的原文语言），不收「{value}」',
   packageNamePrompt: '包名（如 my-plugin 或 @scope/my-plugin）',
   sourceLanguagePrompt: '原文语言（zh-CN 或 en）',

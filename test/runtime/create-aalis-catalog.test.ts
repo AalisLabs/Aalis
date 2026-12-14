@@ -9,8 +9,8 @@ describe('toPluginCatalog（npm search → 插件目录）', () => {
   it('映射 name + @aalis scope 判官方', () => {
     const data = {
       objects: [
-        { package: { name: '@aalis/plugin-office', description: 'Office 文档' } },
-        { package: { name: 'someone-aalis-plugin-fun' } }, // 社区，无描述
+        { package: { keywords: ['aalis-plugin'], name: '@aalis/plugin-office', description: 'Office 文档' } },
+        { package: { keywords: ['aalis-plugin'], name: 'someone-aalis-plugin-fun' } }, // 社区，无描述
       ],
     };
     expect(toPluginCatalog(data)).toEqual([
@@ -27,30 +27,24 @@ describe('toPluginCatalog（npm search → 插件目录）', () => {
   it('剔除系统沙箱基建（不该单独可选），连同改名前的旧包', () => {
     const data = {
       objects: [
-        { package: { name: '@aalis/plugin-llm-openai', description: 'LLM' } },
-        { package: { name: '@aalis/plugin-sandbox-os', description: '系统沙箱' } },
-        { package: { name: '@aalis/plugin-code-sandbox-os', description: 'OS 沙箱' } },
-        { package: { name: '@aalis/plugin-mcp-client', description: 'MCP 客户端' } }, // 功能插件，保留
+        { package: { keywords: ['aalis-plugin'], name: '@aalis/plugin-llm-openai', description: 'LLM' } },
+        { package: { keywords: ['aalis-plugin'], name: '@aalis/plugin-sandbox-os', description: '系统沙箱' } },
+        { package: { keywords: ['aalis-plugin'], name: '@aalis/plugin-code-sandbox-os', description: 'OS 沙箱' } },
+        { package: { keywords: ['aalis-plugin'], name: '@aalis/plugin-mcp-client', description: 'MCP 客户端' } }, // 功能插件，保留
       ],
     };
     expect(toPluginCatalog(data).map(e => e.name)).toEqual(['@aalis/plugin-llm-openai', '@aalis/plugin-mcp-client']);
   });
 
-  it('契约/前端/工具库不必剔除——它们带的是 aalis-api / aalis-interface / aalis-util，根本不进检索结果', () => {
-    // 判据是**关键词**不是包名。此前按 `/-api$/` 与 `/webui-client/` 剔名，是关键词收敛之前的
-    // 遗留；收敛后即成死代码，且改名（plugin-*-api → api-*）会让按名判定整体失配。
-    // 这里断言的是「即便它们真的混进来了，也不该靠包名去挡」——挡它们的是检索关键词。
-    const data = {
-      objects: [
-        { package: { name: '@aalis/api-tools', description: '契约' } },
-        { package: { name: '@aalis/plugin-webui-client', description: '前端' } },
-        { package: { name: '@aalis/util-cron', description: '工具库' } },
-      ],
-    };
-    expect(toPluginCatalog(data).map(e => e.name)).toEqual([
-      '@aalis/api-tools',
-      '@aalis/plugin-webui-client',
-      '@aalis/util-cron',
-    ]);
+  it('按条目的关键词确认插件身份，包名和检索条件不能代替关键词', () => {
+    expect(
+      toPluginCatalog({
+        objects: [
+          { package: { name: '@aalis/plugin-example' } },
+          { package: { name: '@aalis/plugin-fake', keywords: ['aalis-plugin-other'] } },
+          { package: { name: '@aalis/api-example', keywords: ['extra', 'aalis-plugin'] } },
+        ],
+      }),
+    ).toEqual([{ name: '@aalis/api-example', official: true }]);
   });
 });

@@ -39,6 +39,7 @@ const SOURCE = {
   packSearchEmptyMirror:
     '{registry} 上没有检索到 {name}（{tag}）的语言包；这个源可能不支持检索，可以加 --registry https://registry.npmjs.org 重试',
   languageUnprovided: '没有插件提供 {name}（{tag}），语言列表里不写它',
+  missingValue: '参数 {flag} 缺少值',
   badLanguage: '--lang 里的「{item}」不是语言标签：写 zh-CN、en 这类标签，多项用逗号分隔',
   optionsTitle: '{title}：',
   chooseOne: '选一个（序号，回车 = {shown}）：',

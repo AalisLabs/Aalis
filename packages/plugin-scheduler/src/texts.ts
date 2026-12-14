@@ -76,6 +76,8 @@ const SOURCE = {
   targetDeletedDropped: '任务 {name} 的目标会话已删除，这次没有执行，任务已删掉',
   triggered: '已执行 {name}',
   pause: '暂停',
+  invalidInterval: '固定间隔必须是数字',
+  invalidZone: '无效时区 {timeZone}',
   invalidTime: '一次性运行时间无效',
   cannotResume: '任务不存在或未启用，不能恢复',
   triggerFailed: '任务 {name} 未能投递，请检查任务状态与持久化文件',

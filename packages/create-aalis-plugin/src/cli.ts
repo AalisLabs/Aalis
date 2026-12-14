@@ -9,7 +9,7 @@
  *   --registry <源地址>                  → 查依赖最新版本用的 npm 源（默认官方源）
  *   --lang zh-CN|en                     → 插件的原文语言，也是终端的显示语言（缺省按系统语言）
  *
- * 输出：在 cwd 下创建 `<name>/` 目录，含完整 package.json / tsconfig.json / src/index.ts、给人看的文字的字典
+ * 输出：在 cwd 下以包名最后一段创建目录，含完整 package.json / tsconfig.json / src/index.ts、给人看的文字的字典
  * （src/texts.ts 与另一种语言的 src/locales/）与字典自检用例。依赖的 @aalis 包按源上的最新版写下界。生成完毕后打印下一步命令。
  * 终端里的文字取自本包的字典（中文、英文）。
  */
@@ -92,8 +92,14 @@ const VALUE_FLAGS = new Set(['--registry', '--lang']);
 export function positionalArgs(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    if (!args[i].startsWith('-')) out.push(args[i]);
-    else if (VALUE_FLAGS.has(args[i])) i++;
+    const arg = args[i];
+    if (!arg.startsWith('-')) out.push(arg);
+    else {
+      const flag = arg.split('=', 1)[0];
+      if (!VALUE_FLAGS.has(flag)) continue;
+      const value = arg === flag ? args[++i] : arg.slice(flag.length + 1);
+      if (!value?.trim() || value.startsWith('-')) throw new TextError(t('missingValue', { flag }));
+    }
   }
   return out;
 }
@@ -137,10 +143,14 @@ async function latestVersion(registry: string, pkg: string): Promise<string> {
   // 依赖范围的上界是 1.0.0，下界须为可用的 0.x 版本。
   const match =
     typeof version === 'string' &&
-    /^0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(
-      version,
-    );
-  if (!match || match[1]?.split('.').some(part => /^0\d+$/.test(part)))
+    /^0\.(\d+)\.(\d+)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(version);
+  if (
+    !match ||
+    match[0].length > 256 ||
+    [match[1], match[2], ...(match[3]?.split('.') ?? [])].some(
+      part => /^\d+$/.test(part) && (/^0\d/.test(part) || !Number.isSafeInteger(Number(part))),
+    )
+  )
     throw new TextError(t('versionMissing', { pkg, url }));
   return match[0];
 }
@@ -159,8 +169,13 @@ async function main(): Promise<void> {
   // 显示语言：--lang 给的原文语言，没给时按系统语言；不合法的 --lang 按系统语言报错
   const display = lang ?? systemLanguage();
   const show = (text: string | TextRef) => (typeof text === 'string' ? text : resolveText(text, [display]));
+  let cliName: string | undefined;
+  try {
+    cliName = positionalArgs(args)[0];
+  } catch (err) {
+    fail(show(textOf(err)));
+  }
   if (langFlag !== undefined && lang === undefined) fail(show(t('badLanguage', { value: langFlag })));
-  const cliName = positionalArgs(args)[0];
 
   // 非交互终端下进交互会在 readline 遇 EOF 时静默空退；提前拦截并给指引（与 create-aalis 一致）。
   if (!skipPrompts && !stdin.isTTY) fail(show(textLines(['', t('nonTty'), t('nonTtyYes'), ''])));
@@ -256,8 +271,7 @@ function defaultDisplayName(pkg: string): string {
 }
 
 function shortName(pkg: string): string {
-  const slash = pkg.lastIndexOf('/');
-  return slash >= 0 ? pkg.slice(slash + 1) : pkg;
+  return pkg.slice(pkg.lastIndexOf('/') + 1);
 }
 
 /** 页面键取包名最后一段。仅当 plugin- 后还有字符时才去掉这个前缀。 */
@@ -273,17 +287,18 @@ export async function generate(dir: string, a: Answers, versions: Versions): Pro
   await mkdir(resolve(dir, 'src/locales'), { recursive: true });
   await mkdir(resolve(dir, 'test'));
 
-  await writeFile(resolve(dir, 'package.json'), renderPackageJson(a, versions));
-  await writeFile(resolve(dir, 'tsconfig.json'), renderTsconfig());
-  await writeFile(resolve(dir, 'src/index.ts'), renderIndexTs(a));
-  await writeFile(resolve(dir, 'src/texts.ts'), renderTexts(a));
-  await writeFile(resolve(dir, `src/locales/${other}.ts`), renderLocale(a));
-  await writeFile(resolve(dir, 'test/texts.test.js'), renderTextsTest(a));
-  await writeFile(resolve(dir, 'README.md'), renderReadme(a));
+  const write = (file: string, content: string) => writeFile(resolve(dir, file), content, { flag: 'wx' });
+  await write('package.json', renderPackageJson(a, versions));
+  await write('tsconfig.json', renderTsconfig());
+  await write('src/index.ts', renderIndexTs(a));
+  await write('src/texts.ts', renderTexts(a));
+  await write(`src/locales/${other}.ts`, renderLocale(a));
+  await write('test/texts.test.js', renderTextsTest(a));
+  await write('README.md', renderReadme(a));
   if (a.features.webui === 'frame') {
     await mkdir(resolve(dir, 'webui'));
-    await writeFile(resolve(dir, 'webui/index.html'), renderFrameHtml(a));
-    await writeFile(resolve(dir, 'webui/main.js'), FRAME_SCRIPT);
+    await write('webui/index.html', renderFrameHtml(a));
+    await write('webui/main.js', FRAME_SCRIPT);
   }
 }
 
@@ -643,11 +658,10 @@ ${handler}
       .command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } })
       .action(async () => t('commandReply'));`);
   }
-  const pageKey = pageKeyOf(a.packageName);
   if (a.features.webui === 'declarative') {
     body.push(`${copy.registerPage}
     webui.use.definePage({
-      key: '${pageKey}',
+      key: '${pageKeyOf(a.packageName)}',
       title: t('displayName'),
       content: [
         {
@@ -663,7 +677,7 @@ ${handler}
     body.push(`${copy.registerFrame}
     const items = [${copy.items.map(quote).join(', ')}];
     const page = webui.use.definePage({
-      key: '${pageKey}',
+      key: '${pageKeyOf(a.packageName)}',
       title: t('displayName'),
 ${copy.frameModule}
       frame: { module: import.meta.url },

@@ -53,6 +53,7 @@ function isolateNpm(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 isolateNpm(process.env);
 
 interface ExecOpts {
+  input?: string | Uint8Array;
   cwd?: string;
   timeout?: number;
   env?: Record<string, string | undefined>;
@@ -62,12 +63,14 @@ interface ExecOpts {
 const realProc = {
   async execFile(cmd: string, args: readonly string[], opts?: ExecOpts) {
     try {
-      const { stdout, stderr } = await pexec(cmd, [...args], {
+      const child = pexec(cmd, [...args], {
         cwd: opts?.cwd,
         timeout: opts?.timeout,
         env: { ...process.env, ...opts?.env },
         maxBuffer: 32 * 1024 * 1024,
       });
+      child.child.stdin?.end(opts?.input);
+      const { stdout, stderr } = await child;
       return { stdout, stderr, code: 0 };
     } catch (e) {
       const err = new Error((e as Error).message) as Error & { result?: unknown };

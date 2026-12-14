@@ -256,8 +256,15 @@ export async function askPicks(
   if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), o.ollama))) {
     const fallback = embeddingFor(chat, o.ollama);
     const embedding = o.advanced ? (await p.choose(t('embeddingTitle'), EMBEDDINGS, fallback)).name : fallback;
-    const stores = VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB);
-    const vectorstore = o.advanced ? (await p.choose(t('vectorstoreTitle'), stores, FLAT)).name : FLAT;
+    const vectorstore = o.advanced
+      ? (
+          await p.choose(
+            t('vectorstoreTitle'),
+            VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB),
+            FLAT,
+          )
+        ).name
+      : FLAT;
     picks.semantic = { embedding, vectorstore };
   }
   return picks;
@@ -289,7 +296,7 @@ export function pluginSet(plan: Plan, lancedb: boolean): Set<string> {
   // 选了 WebUI 后端就自动带上前端 + 安装引擎：
   // - webui-client：webui-server 仅托管前端静态资源，自身不含；缺它会 404
   //   「请安装 webui-client 插件」。它非运行时插件（无 apply），装上即被自动发现挂载。
-  // - package-manager：否则市场页"安装"会报 503（webui-server 仅把它列为 dev 依赖）。
+  // - package-manager：为市场页提供安装服务，webui-server 只声明可选的服务依赖。
   if (set.has(WEBUI)) {
     set.add('@aalis/plugin-webui-client');
     set.add('@aalis/plugin-package-manager');
@@ -388,8 +395,7 @@ const AALIS_KEYWORD = 'aalis-plugin';
  * 装进依赖、但不是「可加载插件」的伴生包。
  *
  * webui-client 带的是 `aalis-interface` 关键词（纯前端静态资源，无 apply），
- * 加载器的关键词硬门不认它。计数时若不排除，README 与终端提示会比运行时实际
- * 加载数多一个（standard 档实测：README 说 41，运行时「发现 40 个插件」）。
+ * 加载器不加载静态资源包，插件计数也排除它。
  */
 const NON_PLUGIN_COMPANIONS = new Set(['@aalis/plugin-webui-client']);
 
@@ -431,26 +437,19 @@ interface Found {
   package: { name: string; keywords?: string[] };
 }
 
+function namesWithKeyword(objects: Found[], keyword: string): string[] {
+  return objects.filter(o => o.package.keywords?.includes(keyword)).map(o => o.package.name);
+}
+
 /**
  * npm search 响应 → 插件目录条目。脚手架只收**可装功能插件**。
  *
- * 类型区分完全靠关键词，**不看包名**：检索用的是 `keywords:aalis-plugin`，而契约包带
- * `aalis-api`、前端带 `aalis-interface`、工具库带 `aalis-util`——它们根本不会出现在结果里。
- * 故此处不按包名剔除 `*-api` 与 `webui-client*`：关键词收敛（包按类型打词）之后那就是死代码，
- * 且按名判定会被改名打穿：`plugin-*-api` → `api-*` 之后 `/-api$/` 全部失配。
- *
- * 剩下的系统沙箱是**真功能插件**（带 aalis-plugin），排除理由与类型无关：它是隔离执行的
- * 基建，随 standard 档装上，不是用户「选功能」时该看到的条目。改名前的 plugin-code-sandbox-os
- * 在 npm 上标了弃用，检索结果里仍可能有，一并剔除。
- * 纯函数，便于单测。
+ * 逐条核对关键词。系统沙箱随模板安装，不列为可选功能。
  */
-export function toPluginCatalog(data: { objects?: Array<{ package: { name: string } }> }): CatalogEntry[] {
-  return (data.objects ?? [])
-    .filter(o => !/^plugin-(code-)?sandbox-/.test(o.package.name.replace(/^@[^/]+\//, '')))
-    .map(o => ({
-      name: o.package.name,
-      official: o.package.name.startsWith('@aalis/'),
-    }));
+export function toPluginCatalog(data: { objects?: Found[] }): CatalogEntry[] {
+  return namesWithKeyword(data.objects ?? [], AALIS_KEYWORD)
+    .filter(name => !/^plugin-(code-)?sandbox-/.test(name.replace(/^@[^/]+\//, '')))
+    .map(name => ({ name, official: name.startsWith('@aalis/') }));
 }
 
 // ── 输入校验（纯函数，便于单测；交互层在出错时重问而非静默吞）──────────
@@ -475,7 +474,7 @@ export function parseIndexSelection(
     if (indices.includes(n)) return { ok: false, error: t('duplicate', { n }) };
     indices.push(n);
   }
-  if (mode === 'exclusive' && indices.length > 1) return { ok: false, error: t('singleChoice') };
+  if (mode === 'exclusive' && raw.trim() && indices.length !== 1) return { ok: false, error: t('singleChoice') };
   return { ok: true, indices };
 }
 
@@ -662,7 +661,7 @@ async function findLanguagePacks(registry: string, tag: string): Promise<{ langu
     const keyword = `aalis-lang-${language.toLowerCase()}`;
     const found = await search(registry, keyword);
     if (!found) return null;
-    const names = found.filter(o => o.package.keywords?.includes(keyword)).map(o => o.package.name);
+    const names = namesWithKeyword(found, keyword);
     if (names.length > 0) return { language, names };
   }
   return { language: tag, names: [] };
@@ -688,7 +687,16 @@ async function fetchTagVersion(registry: string, pkg: string, tag: string): Prom
     const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
     const j = (await r.json()) as { version?: unknown };
-    return typeof j.version === 'string' && VERSION.test(j.version) ? j.version : null;
+    if (typeof j.version !== 'string' || j.version.length > 256) return null;
+    const match = VERSION.exec(j.version);
+    if (
+      !match ||
+      [match[1], match[2], match[3], ...(match[4]?.split('.') ?? [])].some(
+        part => /^\d+$/.test(part) && (/^0\d/.test(part) || !Number.isSafeInteger(Number(part))),
+      )
+    )
+      return null;
+    return j.version;
   } catch {
     return null;
   }
@@ -1093,12 +1101,14 @@ const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang']);
 export function positionalArgs(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a.startsWith('-')) {
-      if (VALUE_FLAGS.has(a)) i++;
-      continue;
+    const arg = args[i];
+    if (!arg.startsWith('-')) out.push(arg);
+    else {
+      const flag = arg.split('=', 1)[0];
+      if (!VALUE_FLAGS.has(flag)) continue;
+      const value = arg === flag ? args[++i] : arg.slice(flag.length + 1);
+      if (!value?.trim() || value.startsWith('-')) throw new TextError(t('missingValue', { flag }));
     }
-    out.push(a);
   }
   return out;
 }
@@ -1117,6 +1127,7 @@ const NO_PACK = '';
 
 /** 提问得到的答案 */
 interface Answers {
+  force?: boolean;
   projectName: string;
   plan: Plan;
   /** 要装的插件：档与所选，加上一起装的语言包 */
@@ -1163,11 +1174,10 @@ export async function collect(
   if (existsSync(targetDir) && readdirSync(targetDir).length > 0 && !o.force) {
     fail(show(t('dirNotEmpty', { dir: targetDir })));
   }
-  const advanced = prompter !== undefined && o.advanced;
-  if (prompter && !advanced) console.log(show(t('advancedHint')));
+  if (prompter && !o.advanced) console.log(show(t('advancedHint')));
   const tier =
     o.tier ??
-    (prompter && advanced ? (await prompter.choose(t('tierTitle'), TIER_OPTIONS, 'standard')).name : 'standard');
+    (prompter && o.advanced ? (await prompter.choose(t('tierTitle'), TIER_OPTIONS, 'standard')).name : 'standard');
 
   let plan: Plan = { tier: 'bare' };
   let probe: OllamaProbe | null = null;
@@ -1183,15 +1193,16 @@ export async function collect(
     if (probe) console.log(show(t(probe.chat ? 'ollamaFound' : 'ollamaFoundNoChat', { base: probe.base })));
     const ollama = probe !== null;
     const picks = prompter
-      ? await askPicks(prompter, { tier, advanced, ollama, lancedb: o.lancedb })
+      ? await askPicks(prompter, { tier, advanced: o.advanced, ollama, lancedb: o.lancedb })
       : defaultPicks(tier, ollama);
     plan = { tier, picks };
   }
   const enabled = pluginSet(plan, o.lancedb);
-  if (!enabled.has(I18N)) return { projectName, plan, enabled, probe, ui };
+  const answers = { projectName, plan, enabled, probe, ui, force: o.force };
+  if (!enabled.has(I18N)) return answers;
 
   // 没给 --lang、系统语言又没有插件提供时：交互模式按关键词找语言包，问是否一起装；非交互不检索，只提示
-  if (o.languages) return { projectName, plan, enabled, probe, ui, languages: [...o.languages] };
+  if (o.languages) return { ...answers, languages: [...o.languages] };
   const provided = [...FIRST_PARTY_LANGUAGES];
   let at = matchLanguage([o.system], provided);
   const language = { name: selfName(o.system), tag: o.system };
@@ -1215,7 +1226,7 @@ export async function collect(
   // 默认的语言列表：系统语言有插件提供时排第一（写成提供它的那种，如 zh-TW 写 zh-CN），其后是安装界面的语言与其余
   const defaults = [...new Set([...(at === undefined ? [] : [provided[at]]), ui, ...provided])];
   const languages = prompter ? await orderLanguages(prompter, defaults) : defaults;
-  return { projectName, plan, enabled, probe, ui, languages };
+  return { ...answers, languages };
 }
 
 /** 排语言列表：列出各语言的自称，排好后显示整条链再确认，不确认就重排 */
@@ -1241,16 +1252,17 @@ export async function writeProject(
   const self = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string })
     .version;
   const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), self);
-  writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), 'utf-8');
-  writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), 'utf-8');
+  const flag = answers.force ? 'w' : 'wx';
+  writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), { flag });
+  writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), { flag });
   // 数据目录：配置文件存在即算初始化过（runtime 的判据），目录与两个文件都收紧权限
   const homeDir = resolve(o.dir, 'data');
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-  writeFileSync(resolve(homeDir, 'secrets.yaml'), '', { encoding: 'utf-8', mode: 0o600 });
+  writeFileSync(resolve(homeDir, 'secrets.yaml'), '', { flag, mode: 0o600 });
   const config = renderConfig(pluginSettings(enabled, o.host), ui, answers.languages);
-  writeFileSync(resolve(homeDir, 'aalis.config.yaml'), config, { encoding: 'utf-8', mode: 0o600 });
-  writeFileSync(resolve(o.dir, '.gitignore'), renderGitignore(), 'utf-8');
-  writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), 'utf-8');
+  writeFileSync(resolve(homeDir, 'aalis.config.yaml'), config, { flag, mode: 0o600 });
+  writeFileSync(resolve(o.dir, '.gitignore'), renderGitignore(), { flag });
+  writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), { flag });
 }
 
 async function main(): Promise<void> {
@@ -1265,11 +1277,16 @@ async function main(): Promise<void> {
 
   const node = checkNodeVersion(version);
   if (!node.ok) fail(show(node.error));
+  let name: string | undefined;
+  try {
+    name = positionalArgs(args)[0];
+  } catch (err) {
+    fail(show(textOf(err)));
+  }
   if (parsed && !parsed.ok) fail(show(parsed.error));
   const tierFlag = argValue('--tier');
   const interactive = !(args.includes('--yes') || args.includes('-y') || tierFlag !== undefined);
   const registry = argValue('--registry') ?? DEFAULT_REGISTRY;
-  const name = positionalArgs(args)[0];
   if (interactive && !stdin.isTTY) fail(show(NON_TTY_GUIDE));
   if (name !== undefined) {
     const r = validateNpmName(name);

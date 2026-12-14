@@ -4,6 +4,7 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   nonTty: 'This is not an interactive terminal (stdin is not a TTY), so the questions cannot be asked. Use instead:',
   nonTtyYes: '  create-aalis-plugin <package name> --yes    # all defaults (tool template)',
+  missingValue: 'Missing value for {flag}',
   badLanguage: '--lang only accepts zh-CN or en (the source language of the plugin), not “{value}”',
   packageNamePrompt: 'Package name (such as my-plugin or @scope/my-plugin)',
   sourceLanguagePrompt: 'Source language (zh-CN or en)',

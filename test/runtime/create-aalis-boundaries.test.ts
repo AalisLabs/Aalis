@@ -1,6 +1,9 @@
-import { expect, it, vi } from 'vitest';
-import { collect, ollamaHost } from '../../packages/create-aalis/src/cli.js';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { collect, ollamaHost, resolveDepRanges, writeProject } from '../../packages/create-aalis/src/cli.js';
 import { renderIndexTs, validateNpmName } from '../../packages/create-aalis-plugin/src/cli.js';
+import { deferred } from '../helpers/deferred.js';
 
 it('插件名排除加载器明令不收的名字', () => {
   expect(['root', 'constructor', 'prototype'].filter(name => validateNpmName(name).ok)).toEqual([]);
@@ -50,7 +53,9 @@ it('full 只收目录中的官方插件并保留显式指定的语言顺序', as
     Response.json({
       objects: [
         { package: { name: '@aalis/plugin-sample', keywords: ['aalis-plugin'] } },
-        { package: { name: '@sample/plugin-demo' } },
+        { package: { name: '@sample/plugin-demo', keywords: ['aalis-plugin'] } },
+        { package: { name: '@aalis/api-tools', keywords: ['aalis-api'] } },
+        { package: { name: '@aalis/plugin-unknown' } },
       ],
     }),
   );
@@ -65,4 +70,52 @@ it('full 只收目录中的官方插件并保留显式指定的语言顺序', as
 
 it.each(['ftp://localhost:11434', 'http://['])('OLLAMA_HOST 拒绝下游无法使用的地址 %s', host => {
   expect(() => ollamaHost(host)).toThrow(/OLLAMA_HOST/);
+});
+
+it.each([
+  '0.01.2',
+  `0.1.2-${'a'.repeat(251)}`,
+  '0.1.2-01',
+  '9007199254740992.0.0',
+  '0.9007199254740992.0',
+  '0.0.9007199254740992',
+  '0.1.2-9007199254740992',
+])('项目脚手架查不到有效版本 %s 时使用 latest', async version => {
+  vi.stubGlobal('fetch', async () => Response.json({ version }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const deps = await resolveDepRanges('https://example.invalid', ['@aalis/example'], '0.1.0');
+  expect(deps.get('@aalis/example')).toBe('latest');
+});
+
+it('项目脚手架未获覆盖许可时保留查询期间出现的用户文件', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'zz-scaffold-'));
+  const file = join(dir, 'package.json');
+  const registry = 'https://example.invalid';
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const answers = await collect(undefined, {
+    name: basename(dir),
+    tier: 'bare',
+    advanced: false,
+    force: false,
+    lancedb: false,
+    system: 'zh-CN',
+    registry,
+  });
+  const gate = deferred();
+  vi.stubGlobal('fetch', async () => {
+    await gate.promise;
+    return Response.json({ version: '0.1.0' });
+  });
+  const generating = writeProject(answers, { dir, registry });
+  await writeFile(file, 'keep', { flag: 'wx' });
+  gate.resolve();
+  await expect(generating).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await readFile(file, 'utf8')).toBe('keep');
+  await writeProject({ ...answers, force: true }, { dir, registry });
+  expect(JSON.parse(await readFile(file, 'utf8')).name).toBe(answers.projectName);
 });

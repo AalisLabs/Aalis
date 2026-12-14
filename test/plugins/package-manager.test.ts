@@ -1,5 +1,6 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { getEventListeners } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +37,7 @@ import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src
 import { hostedApp, NO_CONFIG_SYNC } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { fileBytes, isMarketTempCommand, marketFileCommand } from '../fixtures/package-manager.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -126,11 +128,22 @@ function makeHarness(
   } = {},
 ): Harness {
   const execCalls: Harness['execCalls'] = [];
+  const files = new Map([
+    ...Object.entries(opts.json ?? {}).map(([key, value]) => [key, JSON.stringify(value)] as const),
+    ...Object.entries(opts.text ?? {}),
+  ]);
   const proc = {
+    readExternalFile: async (path: string) => fileBytes(files.get(path)),
     // 预检在副本目录里跑，避免 --dry-run 污染 live tree 的 hidden lockfile
     makeTempDir: vi.fn(async () => ({ path: '/tmp/fake-preflight', cleanup: async () => {} })),
     execFile: vi.fn(
-      async (cmd: string, args: readonly string[], o?: { env?: Record<string, string> }): Promise<ExecResult> => {
+      async (
+        cmd: string,
+        args: readonly string[],
+        o?: { env?: Record<string, string>; input?: string | Uint8Array },
+      ): Promise<ExecResult> => {
+        if (isMarketTempCommand(cmd, args))
+          return { stdout: marketFileCommand(files, cmd, args, o?.input), stderr: '', code: 0, signal: null };
         execCalls.push({ cmd, args: [...args], env: o?.env });
         if (cmd === 'test') {
           const e = new Error('test: 不存在') as Error & { result?: ExecResult };
@@ -150,6 +163,23 @@ function makeHarness(
           err.result = { stdout: '', stderr: opts.failStderr ?? `${cmd} 模拟失败`, code: 1 } as ExecResult;
           throw err;
         }
+        if (cmd === 'npm' && ['install', 'uninstall'].includes(args[0]) && !args.includes('--dry-run')) {
+          const path = `${ROOT}/package.json`;
+          const root = JSON.parse(files.get(path) ?? '{}');
+          root.dependencies ??= {};
+          for (const spec of args.slice(1).filter(arg => !arg.startsWith('-'))) {
+            const name = stripVersion(spec);
+            if (args[0] === 'uninstall') delete root.dependencies[name];
+            else {
+              const target = `${ROOT}/node_modules/${name}/package.json`;
+              const meta = JSON.parse(files.get(target) ?? '{}');
+              const version = spec.slice(name.length + 1) || meta.version || '1.0.0';
+              files.set(target, JSON.stringify({ ...meta, name, version }));
+              root.dependencies[name] = version;
+            }
+          }
+          files.set(path, JSON.stringify(root));
+        }
         return { stdout: '', stderr: '', code: 0 } as ExecResult;
       },
     ),
@@ -168,11 +198,7 @@ function makeHarness(
     signal: new AbortController().signal,
     npmEnv: () => ({ ZZ_NPM_ENV: 'from-network' }),
     projectRoot: () => ROOT,
-    readText: async abs => {
-      if (opts.text && abs in opts.text) return opts.text[abs];
-      const j = opts.json?.[abs];
-      return j === undefined ? undefined : JSON.stringify(j);
-    },
+    readText: async abs => files.get(abs),
     rescanPlugins: async () => opts.rescan ?? ['@scope/foo'],
     // 默认认为目标已就位（多数用例走成功路径）；需要测失败态的用例显式传 registered: []
     isPluginRegistered: loaded,
@@ -367,7 +393,6 @@ describe('install（只有一条路径：写根依赖）', () => {
 
   it('走 npm install 写根依赖，不碰 packages/ 与 npm pack', async () => {
     const h = makeHarness({
-      rescan: ['@scope/foo'],
       json: { [rootPkg]: { dependencies: { '@aalis/core': '^0.9.0' } } },
     });
     const r = await createPackageManager(h.deps).install('@scope/foo');
@@ -899,6 +924,18 @@ describe('update — 流程', () => {
       ...extra,
     });
 
+  it('预检检查文件时发生 I/O 错误则停止，不在副本上继续解析', async () => {
+    const { deps, execCalls } = okHarness();
+    const execute = deps.proc.execFile;
+    deps.proc.execFile = async (cmd, args, opts) => {
+      if (cmd === 'test') throw new Error('EIO');
+      return execute(cmd, args, opts);
+    };
+    const result = await createPackageManager(deps).update([{ name: '@aalis/core', version: '0.9.1' }]);
+    expect(toSource(result.message)).toContain('EIO');
+    expect(execCalls.some(c => c.cmd === 'npm')).toBe(false);
+  });
+
   it('预检在副本目录里跑，真装在项目根——live tree 不被 --dry-run 触碰', async () => {
     const restarts: Array<{
       reason: string;
@@ -1047,7 +1084,6 @@ describe('update — 流程', () => {
         },
         registered: opts.registered ?? [PLUGIN],
         failOn: opts.failOn,
-        errors: [],
       });
       const before = 'before' in opts ? opts.before : { [PLUGIN]: '1.0.0', lib: '2.0.0' };
       const after = 'after' in opts ? opts.after : { [PLUGIN]: '1.1.0', lib: '2.0.0' };
@@ -1091,7 +1127,7 @@ describe('update — 流程', () => {
         .slice(
           h.execCalls.findIndex(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run')) + 1,
         )
-        .map(c => [c.cmd, ...c.args].join(' '));
+        .map(c => [c.cmd, ...c.args].join(' ').replace(/(\.aalis-restore)\.[\da-f-]+/g, '$1'));
     const restoreCommands = [
       `tee ${rootPkgPath}.aalis-restore`,
       `mv -f ${rootPkgPath}.aalis-restore ${rootPkgPath}`,
@@ -1700,7 +1736,11 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
         if (!hit) throw new Error('ENOENT');
         return new TextEncoder().encode(CHANNEL_PKGS[hit]);
       },
-      execFile: async () => ({ stdout: '', stderr: '', code: 0 }),
+      execFile: async (cmd: string, args: string[]) => ({
+        stdout: cmd === 'mktemp' ? args[0] : '',
+        stderr: '',
+        code: 0,
+      }),
       makeTempDir: async () => ({ path: '/tmp/fake', cleanup: async () => undefined }),
     });
     // 安装集只用来拼路径，读写都走上面的假 process 服务
@@ -1768,11 +1808,26 @@ afterEach(async () => {
   for (const app of productionApps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 读真实文件的 process 替身里，test -f 按真实文件系统答（不在时以 1 退出），与 readExternalFile 读到的一致 */
-function testOnDisk(cmd: string, args: readonly string[]): void {
-  if (cmd === 'test' && !existsSync(args[1] ?? '')) {
-    throw Object.assign(new Error('test: 不存在'), { result: { stdout: '', stderr: '', code: 1 } });
-  }
+function diskProcess(proj: string, npmCalls?: string[][]) {
+  return {
+    readExternalFile: async (abs: string) => readFileSync(abs),
+    execFile: async (cmd: string, args: readonly string[], opts?: { input?: Uint8Array | string }) => {
+      if (cmd !== 'npm')
+        return {
+          stdout: execFileSync(cmd, args, { cwd: proj, input: opts?.input, encoding: 'utf8' }),
+          stderr: '',
+          code: 0,
+        };
+      npmCalls?.push([...args]);
+      if (args[0] === 'uninstall') {
+        const path = join(proj, 'package.json');
+        const pkg = JSON.parse(readFileSync(path, 'utf8'));
+        delete pkg.dependencies[args[1]];
+        writeFileSync(path, JSON.stringify(pkg));
+      }
+      return { stdout: args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '', code: 0 };
+    },
+  };
 }
 
 /**
@@ -1791,16 +1846,21 @@ function provideLoadedSource(app: App, declared: Record<string, string[]> = {}) 
 function mockProcess(files: Record<string, string>) {
   return {
     readExternalFile: async (abs: string) => {
-      const text = files[abs];
-      if (text === undefined) throw new Error(`ENOENT ${abs}`);
-      return new TextEncoder().encode(text);
+      return fileBytes(files[abs]);
     },
-    // test -f 按同一张文件表答（不在时以 1 退出），其余命令一律成功
     execFile: async (cmd: string, args: readonly string[]) => {
-      if (cmd === 'test' && files[args[1] ?? ''] === undefined) {
-        throw Object.assign(new Error('test: 不存在'), { result: { stdout: '', stderr: '', code: 1 } });
+      if (cmd === 'npm' && args[0] === 'install' && !args.includes('--dry-run')) {
+        const name = stripVersion(args[1]);
+        const path = Object.keys(files).find(key => key.endsWith(`/node_modules/${name}/package.json`))!;
+        files[path] = JSON.stringify({ ...JSON.parse(files[path]), version: args[1].slice(name.length + 1) });
       }
-      return { stdout: '', stderr: '', code: 0 };
+      if (cmd === 'npm' && args[0] === 'uninstall') {
+        const root = Object.keys(files).find(key => key.endsWith('/package.json') && !key.includes('/node_modules/'))!;
+        const pkg = JSON.parse(files[root]);
+        delete pkg.dependencies[args[1]];
+        files[root] = JSON.stringify(pkg);
+      }
+      return { stdout: cmd === 'mktemp' ? args[0] : '', stderr: '', code: 0 };
     },
     makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
   };
@@ -2034,20 +2094,8 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       productionApps.push(app);
       const host = app.bind({ provide, services });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
-      host.provide.use(pluginSource, {
-        rescan: () => discovery.rescan(),
-        loaded: name => discovery.loaded(name),
-        declaredProvides: name => discovery.declaredProvides(name),
-        loadFailure: name => discovery.loadFailure(name),
-      });
-      host.provide.use(defineService<object>('process'), {
-        readExternalFile: async (abs: string) => readFileSync(abs),
-        execFile: async (cmd: string, args: readonly string[]) => {
-          testOnDisk(cmd, args);
-          return { stdout: args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '', code: 0 };
-        },
-        makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
-      });
+      host.provide.use(pluginSource, discovery);
+      host.provide.use(defineService<object>('process'), diskProcess(proj));
       await discovery.rescan();
       await app.plugins.register(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
       provideHostPaths(app, proj);
@@ -2103,22 +2151,9 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       const host = app.bind({ provide, services });
       await app.plugins.register(definePlugin({ name: pkg, apply() {} }), { token: 'keep-me' });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
-      host.provide.use(pluginSource, {
-        rescan: () => discovery.rescan(),
-        loaded: name => discovery.loaded(name),
-        declaredProvides: name => discovery.declaredProvides(name),
-        loadFailure: () => undefined,
-      });
+      host.provide.use(pluginSource, discovery);
       const npmCalls: string[][] = [];
-      host.provide.use(defineService<object>('process'), {
-        readExternalFile: async (abs: string) => readFileSync(abs),
-        execFile: async (cmd: string, args: readonly string[]) => {
-          npmCalls.push([...args]);
-          testOnDisk(cmd, args);
-          return { stdout: '', stderr: '', code: 0 };
-        },
-        makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
-      });
+      host.provide.use(defineService<object>('process'), diskProcess(proj, npmCalls));
       await discovery.rescan();
       provideHostPaths(app, proj);
       await registerNetwork(app);
@@ -2165,20 +2200,8 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       productionApps.push(app);
       const host = app.bind({ provide, services });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
-      host.provide.use(pluginSource, {
-        rescan: () => discovery.rescan(),
-        loaded: name => discovery.loaded(name),
-        declaredProvides: name => discovery.declaredProvides(name),
-        loadFailure: () => undefined,
-      });
-      host.provide.use(defineService<object>('process'), {
-        readExternalFile: async (abs: string) => readFileSync(abs),
-        execFile: async (cmd: string, args: readonly string[]) => {
-          testOnDisk(cmd, args);
-          return { stdout: args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '', code: 0 };
-        },
-        makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
-      });
+      host.provide.use(pluginSource, discovery);
+      host.provide.use(defineService<object>('process'), diskProcess(proj));
       provideHostPaths(app, proj);
       await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
@@ -2310,9 +2333,9 @@ describe('registry()：安装实际使用的 npm 源', () => {
     expect(seen, '没有缓存被中止的那次：再查一遍').toHaveLength(2);
   });
 
-  it('输出不是 http(s) 地址：拒绝并说明，同样不缓存', async () => {
-    const { pm, calls } = withNpmConfig(['undefined\n', 'https://registry.npmjs.org']);
-    await expect(pm.registry()).rejects.toThrow('npm config get registry 的输出不是 http(s) 地址: "undefined"');
+  it.each(['undefined', 'https://example.invalid:bad/'])('安装源 %s 无效时拒绝并说明，下次重新查询', async url => {
+    const { pm, calls } = withNpmConfig([`${url}\n`, 'https://registry.npmjs.org']);
+    await expect(pm.registry()).rejects.toThrow(`npm config get registry 的输出不是 http(s) 地址: "${url}"`);
     expect(await pm.registry()).toBe('https://registry.npmjs.org');
     expect(calls).toHaveLength(2);
   });
@@ -2336,6 +2359,7 @@ function interruptibleNpm(
   root: string,
   opts: {
     lock?: boolean;
+    lockReadError?: Error;
     exitMs?: number;
     lateWrite?: boolean;
     hangOn?: string;
@@ -2369,9 +2393,8 @@ function interruptibleNpm(
     });
   const proc = {
     readExternalFile: async (abs: string) => {
-      const text = files.get(abs);
-      if (text === undefined) throw new Error(`ENOENT ${abs}`);
-      return new TextEncoder().encode(text);
+      if (abs === lockPath && opts.lockReadError) throw opts.lockReadError;
+      return fileBytes(files.get(abs));
     },
     makeTempDir: async () => ({ path: '/tmp/fake-pm', uri: 'tmp:/fake-pm', cleanup: async () => {} }),
     execFile: async (
@@ -2379,6 +2402,7 @@ function interruptibleNpm(
       args: readonly string[],
       o: { signal?: AbortSignal; input?: string | Uint8Array } = {},
     ): Promise<ExecResult> => {
+      if (isMarketTempCommand(cmd, args)) return ok(marketFileCommand(files, cmd, args, o.input));
       const line = [cmd, ...args].join(' ');
       commands.push(line);
       if (line === opts.hangOn) {
@@ -2390,16 +2414,23 @@ function interruptibleNpm(
         o.signal?.throwIfAborted();
         signals.push(o.signal);
         log.push(`npm ${args[0]} ${args[1]}`);
-        files.set(pkgPath, 'npm 改过的 package.json');
         files.set(lockPath, 'npm 改过的锁文件');
-        if (opts.npmSucceeds) return ok();
+        if (opts.npmSucceeds) {
+          files.set(pkgPath, '{"dependencies":{"foo":"^1.0.0","bar":"1.0.0"}}');
+          files.set(
+            `${root}/node_modules/bar/package.json`,
+            '{"name":"bar","version":"1.0.0","keywords":["aalis-plugin"]}',
+          );
+          return ok();
+        }
+        files.set(pkgPath, 'npm 改过的 package.json');
         return untilAborted(o.signal, () => {
           if (opts.lateWrite) files.set(pkgPath, 'npm 退出之前又写了一遍的 package.json');
           log.push('npm 退出');
         });
       }
       if (cmd === 'tee') {
-        files.set(args[0] ?? '', String(o.input));
+        marketFileCommand(files, cmd, args, o.input);
         return ok();
       }
       if (cmd === 'mv') {
@@ -2445,39 +2476,40 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
   const settleWithin = <T>(work: false | Promise<T>) =>
     Promise.race([work, new Promise<string>(r => setTimeout(() => r('2 秒后仍在跑'), 2000))]);
 
-  it('取快照时锁文件在却读不出：不启动 npm，回执写明没有改动，不把它当成原本没有、被打断时删掉', async () => {
-    const fake = interruptibleNpm(ROOT);
-    const { pm } = pmWith(fake, { readText: async abs => (abs === fake.lockPath ? undefined : fake.files.get(abs)) });
+  it.each([
+    ['普通错误', new Error('EACCES')],
+    ['含错误码', Object.assign(new Error('EACCES'), { code: 'EACCES' })],
+  ] as const)('安装时锁文件读取失败（%s），保留原文件并说明原因，不启动安装', async (_, lockReadError) => {
+    const fake = interruptibleNpm(ROOT, { lockReadError });
+    const { pm } = pmWith(fake);
     const result = await settleWithin(pm.install('bar'));
     expect(fake.log).toEqual([]);
     expect(toSource(result)).toEqual({
       ok: false,
-      message: `没有改动：${fake.lockPath} 在却读不出，取不到操作前的那份就不启动 npm`,
+      message: `没有改动，无法保存 ${fake.lockPath} 的回滚快照，原因是 EACCES`,
     });
     expect(fake.files.get(fake.lockPath)).toBe(LOCK_BEFORE);
   });
 
-  it('取快照时查锁文件在不在途中中止：回执已中止、没有改动，不启动 npm，不记安装失败', async () => {
-    const fake = interruptibleNpm(ROOT, { lock: false, hangOn: `test -f ${ROOT}/package-lock.json` });
-    const errors: string[] = [];
-    const { pm, abort } = pmWith(fake, {
-      log: { info: () => {}, warn: () => {}, error: msg => void errors.push(msg) },
-    });
-    const installing = pm.install('bar');
-    await vi.waitFor(() => expect(fake.signals).toHaveLength(1));
-    abort();
-    expect(toSource(await settleWithin(installing))).toEqual({ ok: false, message: '已中止，没有改动' });
+  it('等待锁文件快照时中止，不启动安装', async () => {
+    const fake = interruptibleNpm(ROOT);
+    const { pm, abort } = pmWith(fake);
+    const read = fake.proc.readExternalFile;
+    fake.proc.readExternalFile = async path => {
+      if (path === fake.lockPath) abort();
+      return read(path);
+    };
+    expect(toSource(await pm.install('bar'))).toEqual({ ok: false, message: '已中止，没有改动' });
     expect(fake.log).toEqual([]);
-    expect(errors).toEqual([]);
   });
 
-  it('更新：取快照时锁文件在却读不出，回执写明没有改动，不启动 npm', async () => {
-    const fake = interruptibleNpm(ROOT);
-    const { pm } = pmWith(fake, { readText: async abs => (abs === fake.lockPath ? undefined : fake.files.get(abs)) });
+  it('更新时锁文件读取失败，回执写明没有改动，不启动正式安装', async () => {
+    const fake = interruptibleNpm(ROOT, { lockReadError: new Error('EACCES') });
+    const { pm } = pmWith(fake);
     const result = await settleWithin(pm.update([{ name: 'foo', version: '1.0.1' }]).catch(err => `拒绝: ${err}`));
     expect(toSource(result)).toEqual({
       ok: false,
-      message: `没有改动：${fake.lockPath} 在却读不出，取不到操作前的那份就不启动 npm`,
+      message: `没有改动，无法保存 ${fake.lockPath} 的回滚快照，原因是 EACCES`,
     });
     expect(fake.log).toEqual([]);
   });
@@ -2614,7 +2646,10 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
         'Permission denied）；node_modules 可能与 package.json、锁文件不一致，恢复之后在安装目录执行 npm install 即可对齐',
     });
     expect(fake.files.get(fake.pkgPath)).toBe(PKG_BEFORE);
-    expect(fake.files.has(`${ROOT}/package-lock.json.aalis-restore`), '没换上的临时文件删掉').toBe(false);
+    expect(
+      [...fake.files.keys()].some(path => path.includes('.aalis-restore')),
+      '没换上的临时文件删掉',
+    ).toBe(false);
     expect(warned.join('\n')).toContain(`${ROOT}/package-lock.json`);
   });
 
@@ -2643,7 +2678,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     abort = doAbort;
     const r = await settleWithin(pm.install('bar'));
     expect(toSource(r)).toEqual({ ok: true, message: '已安装并加载：bar', plugin: 'bar' });
-    expect(fake.files.get(fake.pkgPath)).toBe('npm 改过的 package.json');
+    expect(JSON.parse(fake.files.get(fake.pkgPath)!).dependencies.bar).toBe('1.0.0');
   });
 
   /**
@@ -2652,7 +2687,6 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
    */
   async function installWhileScanning(when: 'before' | 'during', hostHeld = false) {
     const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
-    fake.files.set(`${ROOT}/node_modules/bar/package.json`, '{"name":"bar","keywords":["aalis-plugin"]}');
     const scanning = deferred();
     let abort = () => {};
     const { pm, abort: doAbort } = pmWith(fake, {
@@ -2691,17 +2725,14 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
 
   it('扫描结束之后本激活才开始关闭：照扫描的结果判，声明为插件却没加载上的照样报失败', async () => {
     const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
-    const manifest = `${ROOT}/node_modules/bar/package.json`;
-    fake.files.set(manifest, '{"name":"bar","keywords":["aalis-plugin"]}');
     let abort = () => {};
     const { pm, abort: doAbort } = pmWith(fake, {
       rescanPlugins: async () => [],
-      loaded: () => false,
-      isPluginRegistered: () => false,
-      readText: async abs => {
-        if (abs === manifest) abort();
-        return fake.files.get(abs);
+      loaded: () => {
+        if (fake.log.length) abort();
+        return false;
       },
+      isPluginRegistered: () => false,
     });
     abort = doAbort;
     expect(toSource(await settleWithin(pm.install('bar')))).toMatchObject({
@@ -2799,4 +2830,117 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       expect(toSource(await installing)).toEqual({ ok: false, message: STOPPED });
     });
   });
+});
+
+it('停用时等待安装源查询退出', async () => {
+  const { deps } = makeHarness();
+  const gate = deferred();
+  const controller = new AbortController();
+  deps.signal = controller.signal;
+  let exited = false;
+  deps.proc.execFile = async () => {
+    await gate.promise;
+    exited = true;
+    return { stdout: 'https://example.invalid/', code: 0, stderr: '', signal: null };
+  };
+  const pm = createPackageManager(deps);
+  const query = pm.registry();
+  controller.abort();
+  const stopped = pm.settled().then(() => exited);
+  await new Promise(resolve => setImmediate(resolve));
+  gate.resolve();
+  await query;
+  expect(await stopped).toBe(true);
+});
+
+it('安装目录的锁拒绝另一个实例并在进程退出后回收', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-pm-lock-'));
+  const lock = join(dir, '.aalis-package-manager.lock');
+  const gate = deferred();
+  const entered = deferred();
+  function instance(afterLink?: () => void) {
+    const { deps } = makeHarness();
+    deps.projectRoot = () => dir;
+    deps.readText = async path => (existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+    const execute = deps.proc.execFile;
+    deps.proc.readExternalFile = async path => readFileSync(path);
+    deps.proc.execFile = async (cmd, args, o) => {
+      if (cmd === 'npm') {
+        entered.resolve();
+        await gate.promise;
+        return execute(cmd, args, o);
+      }
+      const stdout = execFileSync(cmd, args, { cwd: dir, input: o?.input, encoding: 'utf8', stdio: 'pipe' });
+      if (cmd === 'ln' && args[1] === `${lock}.reclaim`) afterLink?.();
+      return {
+        stdout,
+        stderr: '',
+        code: 0,
+        signal: null,
+      };
+    };
+    return createPackageManager(deps);
+  }
+  try {
+    const first = instance().install('foo');
+    await entered.promise;
+    const pid = existsSync(lock) ? readFileSync(lock, 'utf8').trim() : '';
+    const other = instance().install('bar');
+    const busy = await Promise.race([other, new Promise<undefined>(resolve => setTimeout(resolve, 500))]);
+    gate.resolve();
+    await Promise.all([first, other]);
+    expect(pid).toBe(String(process.pid));
+    expect(toSource(busy)).toEqual({ ok: false, message: '另一个实例正在改这个安装目录，稍后再试' });
+    expect(readdirSync(dir)).toEqual([]);
+    writeFileSync(lock, 'invalid');
+    expect(toSource((await instance().install('foo')).message)).toContain('ln');
+    expect(readFileSync(lock, 'utf8')).toBe('invalid');
+    const child = spawnSync(process.execPath, ['-e', '']);
+    writeFileSync(lock, String(process.ppid));
+    expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    writeFileSync(lock, String(child.pid));
+    writeFileSync(`${lock}.reclaim`, String(process.ppid));
+    expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(readFileSync(lock, 'utf8')).toBe(String(child.pid));
+    rmSync(`${lock}.reclaim`);
+    const lost = instance(() => writeFileSync(lock, String(process.ppid)));
+    expect(toSource((await lost.install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
+    expect(readFileSync(lock, 'utf8')).toBe(String(process.ppid));
+    expect(readdirSync(dir)).toEqual(['.aalis-package-manager.lock']);
+    writeFileSync(lock, String(child.pid));
+    writeFileSync(`${lock}.reclaim`, String(child.pid));
+    const receipt = await instance().install('--bad');
+    expect(toSource(receipt.message)).toContain('包名');
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(`${lock}.reclaim`)).toBe(false);
+  } finally {
+    gate.resolve();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('创建临时文件返回了目录外的路径时不写入也不删除', async () => {
+  const { deps } = makeHarness();
+  const exec = vi.fn(async () => ({
+    code: 0,
+    stdout: `${ROOT}/.aalis-package-manager.lock.x/other`,
+    stderr: '',
+    signal: null,
+  }));
+  deps.proc.execFile = exec;
+  expect(toSource((await createPackageManager(deps).install('foo')).message)).toContain('mktemp');
+  expect(exec).toHaveBeenCalledTimes(1);
+});
+
+it('取安装目录锁时停用则释放锁，不查询包也不安装', async () => {
+  const { deps, execCalls } = makeHarness();
+  const controller = new AbortController();
+  deps.signal = controller.signal;
+  const execute = deps.proc.execFile;
+  deps.proc.execFile = async (cmd, args, opts) => {
+    if (cmd === 'ln') controller.abort();
+    return execute(cmd, args, opts);
+  };
+  expect((await createPackageManager(deps).install('foo')).ok).toBe(false);
+  expect(execCalls).toEqual([]);
 });

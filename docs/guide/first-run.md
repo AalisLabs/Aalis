@@ -80,7 +80,7 @@ npm start
 
 ### 终端：日志照常滚动
 
-`npm start` 的终端只显示日志，启动日志、报错都在这里；聊天在 WebUI 里。在终端里聊天的[终端客户端](./terminal.md)这一版还没有发布，目前只在仓库里的部署能用。
+`npm start` 的终端只显示日志，启动日志、报错都在这里；聊天在 WebUI 里。脚手架生成的项目含 WebUI 服务时，你也能在项目目录另开一个终端，运行 `npm run aalis`，用[终端客户端](./terminal.md)聊天。
 
 ### 浏览器：WebUI 需要 token
 

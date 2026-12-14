@@ -164,3 +164,17 @@ describe('renderIndexTs：生成的入口', () => {
     expect(full).not.toMatch(/export const (name|actions|inject)\b/);
   });
 });
+
+it.each([
+  ['--lang'],
+  ['--registry'],
+  ['--registry='],
+  ['--lang', '--yes'],
+  ['--registry', ' '],
+])('两个脚手架都拒绝缺值参数 %j', (...args) => {
+  for (const parse of [positionalArgs, pluginPositionalArgs])
+    expect(() => parse(['demo', ...args])).toThrow(args[0].split('=')[0]);
+});
+it('模板档参数缺值时报错', () => {
+  expect(() => positionalArgs(['demo', '--yes', '--tier'])).toThrow('--tier');
+});

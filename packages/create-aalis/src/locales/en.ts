@@ -43,6 +43,7 @@ export default defineLocale<Source>()({
   packSearchEmptyMirror:
     'No language pack for {name} ({tag}) was found on {registry}; this registry may not support search, so you can retry with --registry https://registry.npmjs.org',
   languageUnprovided: 'No plugin provides {name} ({tag}), so it is left out of the language list',
+  missingValue: 'Missing value for {flag}',
   badLanguage: '“{item}” in --lang is not a language tag: write tags such as zh-CN and en, separated by commas',
   optionsTitle: '{title}:',
   chooseOne: 'Choose one (number; Enter = {shown}): ',

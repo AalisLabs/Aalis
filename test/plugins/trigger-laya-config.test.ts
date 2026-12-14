@@ -43,6 +43,10 @@ describe('trigger-laya 配置解析', () => {
     });
   });
 
+  it('小于一秒的正禁言时长至少禁言一秒', () => {
+    expect(readConfig({ muteTimeSeconds: 0.5 }).muteTimeSeconds).toBe(1);
+  });
+
   it('坏地址提前拒绝', () => {
     for (const endpoint of [{ host: 'bad' }, 'ftp://localhost/path']) {
       const err = (() => {
