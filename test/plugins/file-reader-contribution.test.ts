@@ -191,7 +191,10 @@ async function setup(
   if (owners) {
     const isOwner = (platform: string, userId: string) =>
       owners.some(o => o.platform === platform && o.userId === userId);
-    host.provide.use(authority, { isOwner } as never);
+    host.provide.use(authority, {
+      isOwner,
+      policies: () => (_capability: string, declared: unknown) => declared,
+    } as never);
   }
 
   await app.plugins.register(fileReaderPlugin, config);

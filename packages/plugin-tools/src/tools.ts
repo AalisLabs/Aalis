@@ -627,7 +627,10 @@ export class ToolRegistry implements ToolService {
         if (!verdict.ok) return failure(toSource(verdict.reason));
       }
 
-      if (thresholdRank(policyOf(tool).level) > DEFAULT_AUTHORITY) {
+      // 受限按此刻的生效声明判（插件的声明叠上 owner 的门槛覆盖），与守卫判门槛同一份
+      const name = tool.definition.function.name;
+      const effective = this.policies()(`tool:${name}`, policyOf(tool), `tool:${entry.alias}`);
+      if (thresholdRank(effective.level) > DEFAULT_AUTHORITY) {
         this.logger.info(
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );

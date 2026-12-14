@@ -80,6 +80,7 @@ async function withScheduler(
   host.provide.use(authority, {
     meetsLevel: (people: Array<{ userId: string }>, level: unknown) =>
       level === 'owner' && people.length > 0 && people.every(p => p.userId === OWNER_ID),
+    policies: () => (_capability: string, declared: unknown) => declared,
   } as never);
   await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});

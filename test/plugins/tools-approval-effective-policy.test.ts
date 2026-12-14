@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 交给模型的声明按此刻的生效声明补申请参数 `_approval`：owner 调高了门槛或改成要确认的工具，严格模式下（`strict: true`、参数表
@@ -47,7 +48,7 @@ const strictTool = (policy: OperationPolicy = OPEN): Omit<RegisteredTool, 'plugi
 const ALIAS = `tool:${hashedName('web_search', '@test/strict')}`;
 
 /** 直接构造的注册表，生效声明按 overrides（能力串 → 覆盖）叠在插件的声明上 */
-function registry(overrides: Record<string, Partial<OperationPolicy>>) {
+function registry(overrides: Record<string, Partial<OperationPolicy>>, logger: Logger = silent) {
   const tasks = new BackgroundTasks({
     logger: silent,
     events: { emit: async () => {} },
@@ -57,7 +58,7 @@ function registry(overrides: Record<string, Partial<OperationPolicy>>) {
   });
   const seen: Array<[string, string]> = [];
   const registry = new ToolRegistry(
-    silent,
+    logger,
     tasks,
     () => ({ groups: [], switches: {} }),
     () => ({ clear() {} }),
@@ -120,6 +121,22 @@ describe('注册表：按此刻的生效声明补 `_approval`', () => {
     const lowered = registry({ 'tool:web_search': { level: 0, confirm: false } });
     lowered.registry.register(strictTool({ level: 1, confirm: true }), '@test/strict', '@test/strict');
     expect(paramsOf(lowered.registry)).not.toHaveProperty('_approval');
+  });
+
+  it('「受限工具执行」的日志按此刻的生效声明记：owner 调高到 1 级的记，把 1 级调低到 0 级的不记', async () => {
+    const infos: string[] = [];
+    const record: Logger = { ...silent, info: (...args: unknown[]) => void infos.push(args.join(' ')) };
+    record.child = () => record;
+    const run = async (declared: OperationPolicy, overrides: Record<string, Partial<OperationPolicy>>) => {
+      infos.length = 0;
+      const { registry: r } = registry(overrides, record);
+      r.setExecutionGuard(async () => ({ ok: true }));
+      r.register(strictTool(declared), '@test/strict', '@test/strict');
+      expect((await r.execute('web_search', { query: 'q' }, toolRequest({ sessionId: 's' }))).content).toBe('ran');
+      return infos.filter(line => line.includes('受限工具执行'));
+    };
+    expect(await run(OPEN, { [ALIAS]: { level: 1 } })).toHaveLength(1);
+    expect(await run({ level: 1, confirm: false }, { 'tool:web_search': { level: 0 } })).toEqual([]);
   });
 });
 
