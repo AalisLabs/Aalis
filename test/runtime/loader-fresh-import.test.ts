@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withGeneration } from '../../packages/runtime/src/node-modules-loader.js';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
@@ -132,6 +133,13 @@ describe('重新导入：插件自己的查询参数（真实子进程）', () =
     expect(observed.first).toMatchObject({ search: '', flagSearch: '?flag' });
     expect(observed.second.search).toMatch(/^\?host-generation=[^&]+$/);
     expect(observed.second.flagSearch).toMatch(/^\?flag&host-generation=[^&]+$/);
+  });
+
+  // 子进程经 tsx 跑，tsx 自己会把查询串里第二个问号之后的截掉，到不了加载器：这一种直接对着给地址带代号的函数查
+  it('名字以问号打头的查询参数（`?host-generation`）不是代号，原文留着', () => {
+    expect(withGeneration('file:///p/part.js?a=1&?host-generation=x', '7')).toBe(
+      'file:///p/part.js?a=1&?host-generation=x&host-generation=7',
+    );
   });
 });
 

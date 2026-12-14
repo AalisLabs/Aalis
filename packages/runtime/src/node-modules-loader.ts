@@ -262,13 +262,14 @@ const generations = new Map<string, string>();
 /**
  * 地址 `href` 带上代号 `generation`：查询串按 `&` 拆开，去掉名字是 {@link GENERATION} 的项，末尾接上这一代的，别的项
  * 原文不动（交给 URLSearchParams 整串重写的话，`?flag` 与 `?flag=` 都写成 `?flag=`，两个模块并成一个）。名字与解析钩子
- * 读代号时一样按 URLSearchParams 的解法认，百分号写法也算
+ * 读代号时一样按 URLSearchParams 的解法认，百分号写法也算；每一项前面补一个问号再交给它：它把字符串开头的一个问号当成
+ * 查询串的前缀去掉，不补的话名字自己以问号打头的一项（`?host-generation`）会被认成代号
  */
-function withGeneration(href: string, generation: string): string {
+export function withGeneration(href: string, generation: string): string {
   const url = new URL(href);
   const params = url.search ? url.search.slice(1).split('&') : [];
   url.search = [
-    ...params.filter(param => !new URLSearchParams(param).has(GENERATION)),
+    ...params.filter(param => !new URLSearchParams(`?${param}`).has(GENERATION)),
     `${GENERATION}=${generation}`,
   ].join('&');
   return url.href;
