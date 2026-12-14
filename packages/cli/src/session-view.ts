@@ -96,8 +96,10 @@ export class SessionView {
   private sessionId?: string;
   /** 最近一次快照的位置；没订上或正在订时为空，这期间的推送都丢掉 */
   private position?: { epoch: string; seq: number };
-  /** 每次订阅加一，只认最后一次订阅回来的快照 */
+  /** 切换会话、重新同步和断线时递增，重连订阅沿用握手开始时的代次 */
   private generation = 0;
+  private handshake?: Promise<void>;
+  private subscription?: Promise<void>;
   private readonly tasks = new Set<string>();
   /** 取后台任务列表期间到的增量，取完以后补上 */
   private listing?: BackgroundChange[];
@@ -120,8 +122,13 @@ export class SessionView {
    * 接上一条连接：握手，跟上后台任务，订着会话的重新订阅。握手被拒时以 RequestFailed 失败，连接在这期间断开时以 ConnectionLost
    * 失败；重新订阅被拒不算握手失败，交给 sink.lost
    */
-  async attach(link: FrameSender): Promise<void> {
+  attach(link: FrameSender): Promise<void> {
     this.link = link;
+    this.handshake = this.initialize(this.generation);
+    return this.handshake;
+  }
+
+  private async initialize(generation: number): Promise<void> {
     await this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT });
     await this.request('background/watch', {});
     this.listing = [];
@@ -138,23 +145,24 @@ export class SessionView {
     for (const change of this.listing) this.apply(change);
     this.listing = undefined;
     this.sink.tasks();
-    if (this.sessionId !== undefined) void this.subscribe(true);
+    if (generation === this.generation && this.sessionId !== undefined) void this.subscribe(true, generation);
   }
 
   /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
   drop(): void {
     this.link = undefined;
     this.position = undefined;
-    this.generation++;
     this.listing = undefined;
     this.tasks.clear();
     for (const waiting of this.pending.values()) waiting.reject(new ConnectionLost());
     this.pending.clear();
+    // 当前这一代要收到断线失败，只有被另一次切换取代的订阅才可忽略。
+    this.generation++;
   }
 
   /**
    * 换到这个会话：退订原来的、订上它；不给会话时只退订，没有当前会话（下一句话再建）。订不上时以 RequestFailed 失败、不再跟着
-   * 它；没有连接时以 ConnectionLost 失败，照样跟着它，接上新连接时再订
+   * 它。发出后断线也不保留未确认的目标。离线时指定的目标留到重连时订
    */
   async open(sessionId: string | undefined): Promise<void> {
     const previous = this.sessionId;
@@ -166,16 +174,24 @@ export class SessionView {
     if (sessionId === undefined) {
       // 重连时发出、还没回的订阅：回来的快照不再交给聊天区
       this.generation++;
+      this.position = undefined;
       return;
     }
     await this.subscribe(false);
   }
 
   /** 发一个请求，回应之后的下一拍落定；没有连接时以 ConnectionLost 失败 */
-  request<M extends SessionMethod>(
+  async request<M extends SessionMethod>(
     method: M,
     params: SessionMethodParams<M>,
   ): Promise<Localized<SessionMethodResult<M>>> {
+    // 重连握手完成时才发起重订阅，等这一代快照落地后才能发送。
+    if (method === 'turn/send' && this.link && !this.position) {
+      const generation = this.generation;
+      await this.handshake;
+      if (generation === this.generation) await this.subscription;
+      if (generation !== this.generation || !this.position) throw new ConnectionLost();
+    }
     return new Promise((resolve, reject) =>
       this.send(method, params, {
         resolve: result => resolve(result as Localized<SessionMethodResult<M>>),
@@ -201,11 +217,11 @@ export class SessionView {
   }
 
   /** 订阅当前会话：快照在回应到达的那一拍交给聊天区、写上位置。被后来的订阅取代的照常落定 */
-  private subscribe(resuming: boolean): Promise<void> {
+  private subscribe(resuming: boolean, generation = ++this.generation): Promise<void> {
     const sessionId = this.sessionId as string;
-    const generation = ++this.generation;
     this.position = undefined;
-    return new Promise<void>((settled, failed) =>
+    const connected = this.link !== undefined;
+    this.subscription = new Promise<void>((settled, failed) =>
       this.send(
         'session/subscribe',
         { sessionId, env: this.env },
@@ -220,16 +236,16 @@ export class SessionView {
           },
           reject: err => {
             if (generation !== this.generation) return settled();
-            if (err instanceof RequestFailed) {
-              this.sessionId = undefined;
-              if (resuming) this.sink.lost(sessionId, err);
-            }
+            const refused = err instanceof RequestFailed;
+            if (refused || (!resuming && connected)) this.sessionId = undefined;
+            if (resuming && refused) this.sink.lost(sessionId, err);
             if (resuming) settled();
             else failed(err);
           },
         },
       ),
     );
+    return this.subscription;
   }
 
   /** 发一个请求，回应到达的那一拍交给 waiting；没有连接时以 ConnectionLost 失败 */

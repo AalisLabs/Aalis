@@ -11,7 +11,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { todoList } from '../../packages/api-todo-list/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import type { Language } from '../../packages/cli/src/language.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -24,9 +24,10 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
-import { openTerminal, settle } from '../fixtures/terminal.js';
+import { ANSI_RE, openTerminal, settle } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端聊天区按会话协议的条目画她的输出：一轮里的每段回复另起一块，工具调用一行（做了什么、状态或用时），模型一次回复里发出的
@@ -43,9 +44,6 @@ vi.hoisted(() => {
 });
 /** 基本 16 色里染成 code 这种前景色的文字 */
 const painted = (code: number, text: string) => `\x1b[${code}m${text}\x1b[39m`;
-
-const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const PROBE = 'zz_probe';
 /** 声明了命令展示的工具 */
@@ -82,7 +80,7 @@ async function setup(
 ) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-turn-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const model: StepModel = new StepModel(

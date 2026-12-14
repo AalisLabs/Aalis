@@ -18,7 +18,7 @@ import { DETACHED_SURFACE } from './session-client.js';
 
 /** 一帧的开头：光标归位 */
 const FRAME_SPLIT = '\x1b[?25l\x1b[H';
-const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
+export const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
 
 /** 等两拍：渲染排在 setImmediate 上 */
 export const settle = (): Promise<void> => new Promise(resolve => setImmediate(() => setImmediate(resolve)));

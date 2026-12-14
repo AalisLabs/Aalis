@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 输入框里按 Tab 补全指令名：光标前的文字是某条指令写法的开头时才补。候选是会话服务 commands/list 给的（前缀加名字，分组指令的
@@ -287,4 +288,43 @@ describe('输入框的 Tab 补全指令名', () => {
     await term.ctrl('g');
     expect(term.frame()).toMatch(/Tab\s+补全指令名/);
   });
+});
+
+it.each(['左右移动', '增删', '首尾移动', '原位按 End'])('补全期间%s，只有输入和光标都没变过才补', async action => {
+  const gate = deferred<unknown>();
+  const term = await setup(() => gate.promise);
+  await term.type('/fox');
+  await term.tab();
+  if (action === '左右移动') {
+    await term.key('left');
+    await term.key('right');
+  }
+  if (action === '增删') {
+    await term.type('y');
+    await term.key('backspace');
+  }
+  if (action === '首尾移动') await term.key('home');
+  if (action === '首尾移动' || action === '原位按 End') await term.key('end');
+  gate.resolve(listing('/', ['foxy']));
+  await settle();
+  expect(term.input()).toBe(action === '原位按 End' ? '/foxy' : '/fox');
+});
+
+it('三个候选在共同开头之后分叉，补全到分叉处', async () => {
+  const term = await setup(() => listing('/', ['bluebird', 'bluebell', 'bluejay']));
+  await term.type('/bl');
+  await term.tab();
+  expect(term.input()).toBe('/blue');
+});
+
+it('等待补全期间在原位向后删除，光标没动也不补', async () => {
+  const gate = deferred<unknown>();
+  const term = await setup(() => gate.promise);
+  await term.type('/fox!');
+  await term.key('left');
+  await term.tab();
+  await term.key('delete');
+  gate.resolve(listing('/', ['foxy']));
+  await settle();
+  expect(term.input()).toBe('/fox');
 });

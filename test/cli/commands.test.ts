@@ -24,6 +24,7 @@ describe('客户端自己处理的指令', () => {
   });
 
   it.each([
+    '   ',
     '/help',
     '/newer',
     '/resumes 2',
@@ -31,7 +32,7 @@ describe('客户端自己处理的指令', () => {
     '/stop',
     '你好 /new',
     '/session.set llm x',
-  ])('%j 照原样发给实例', line => {
+  ])('%j 不属于本地指令', line => {
     expect(parseLocal(line)).toBeUndefined();
   });
 });

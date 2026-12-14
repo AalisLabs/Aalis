@@ -26,22 +26,14 @@ import { reach } from '@aalis/api-reach';
 import { isStorageNotFound, type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { definePlugin, lifecycle, logger, optional, type ProviderEntry, services } from '@aalis/core';
+import { definePlugin, lifecycle, logger, optional, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
 import { createUploadPage } from './upload.js';
-import { registerWorksPage } from './webui.js';
+import { checkedSite, registerWorksPage } from './webui.js';
 
 const GROUP = 'works-publish';
-function destination(
-  site: { list(): ProviderEntry<WorksSite>[] },
-  preferred: readonly (string | undefined)[],
-  target?: unknown,
-) {
-  return selectDestination(site.list(), preferred, target === undefined ? undefined : String(target));
-}
-
 type Holders = readonly [UserIdentity, ...UserIdentity[]];
 /** 一件作品的主人记录在私有目录里的位置：按远端身份（十六进制，身份里可能有斜杠）与作品名各一份 */
 const holdingPath = (identity: string, name: string) =>
@@ -69,16 +61,11 @@ const workJudgment = (holders: Holders | undefined): Judgment => ({
   ...(holders && { holders }),
 });
 
-/** 字节数写成给人看的大小 */
-function sizeOf(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+const sizeLimit = `${(LIMITS.bytes / 1024 / 1024).toFixed(1)} MB`;
 
 interface Listed {
-  /** 能发的文件：相对文件夹的路径、真实路径与大小 */
-  files: Array<{ rel: string; path: string; size: number }>;
+  /** 能发的文件：相对文件夹的路径与真实路径 */
+  files: Array<{ rel: string; path: string }>;
   /** 不能发的，一条一句 */
   problems: string[];
 }
@@ -86,6 +73,7 @@ interface Listed {
 /** 列出文件夹 root（真实路径）里要发到目的地 site 的文件；数过上限就不再往下列 */
 async function listFiles(view: LocalFiles, root: string, site: WorksSite): Promise<Listed> {
   const listed: Listed = { files: [], problems: [] };
+  let total = 0;
   const walk = async (dir: string, prefix: string): Promise<void> => {
     for (const entry of await view.list(dir)) {
       if (listed.files.length + listed.problems.length > LIMITS.files) return;
@@ -97,7 +85,11 @@ async function listFiles(view: LocalFiles, root: string, site: WorksSite): Promi
       else {
         const problem = sitePathProblem(rel, site);
         if (problem) listed.problems.push(`${rel}：${problem}`);
-        else listed.files.push({ rel, path: entry.path, size: entry.size });
+        else {
+          total += entry.size;
+          if (total > LIMITS.bytes) throw new Error(`文件合计超过 ${sizeLimit}，没有发`);
+          listed.files.push({ rel, path: entry.path });
+        }
       }
     }
   };
@@ -126,8 +118,12 @@ export default definePlugin({
       services.use.preferred(worksSite, { for: lifecycle.use.id }),
       services.use.preferred(worksSite),
     ];
-    registerWorksPage(webui.use, () => site.list(), preferred);
-    lifecycle.use.onDispose(createUploadPage(webui.use, () => site.list(), preferred));
+    const entries = () => site.list();
+    const destination = (id?: string) => selectDestination(entries(), preferred(), id);
+    const currentSite = (id: string, identity: string) =>
+      checkedSite(entries, id, identity, '目的地已变化，请重新操作').management;
+    registerWorksPage(webui.use, entries, preferred);
+    lifecycle.use.onDispose(createUploadPage(webui.use, entries, preferred));
     // 更新与下线按作品的主人判：说明交给权限的实现列出
     if (contributions.present)
       contributions.use.contribute('authority:scope', {
@@ -152,7 +148,7 @@ export default definePlugin({
      * 发出去之后记下主人与这次写入的版本（publish 交回的，不另读：另读到的可能已是别处写的）；记不下只记 warn：作品已经发出去了，
      * 之后这件作品只是没有主人
      */
-    async function recordHolders(identity: string, name: string, holders: Holders, version: string) {
+    async function recordHolders(identity: string, name: string, holders: readonly UserIdentity[], version: string) {
       try {
         const people = holders.map(who => identityKey(who.platform, who.userId));
         await storage.use.own.writeFile(holdingPath(identity, name), JSON.stringify({ people, version }));
@@ -173,7 +169,7 @@ export default definePlugin({
       properties: Record<string, unknown>,
       required: string[],
       policy: OperationPolicy,
-      handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string>,
+      handler: (args: Record<string, string>, ctx: ToolCallContext) => Promise<string>,
       scope: { touches?: readonly [string, ...string[]] } = {},
     ) {
       tools.use.register({
@@ -188,7 +184,14 @@ export default definePlugin({
         policy,
         ...scope,
         groups: [GROUP],
-        handler,
+        async handler(args, ctx) {
+          // 作品工具的参数都是字符串，按声明检查必填项与传入的可选项。
+          for (const key of Object.keys(properties)) {
+            if ((required.includes(key) || Object.hasOwn(args, key)) && typeof args[key] !== 'string')
+              throw new Error(`${key} 要是字符串`);
+          }
+          return handler(args as Record<string, string>, ctx);
+        },
       });
     }
     register(
@@ -197,7 +200,7 @@ export default definePlugin({
       {},
       [],
       { level: 0, confirm: false },
-      async () => JSON.stringify(listDestinations(site.list(), preferred())),
+      async () => JSON.stringify(listDestinations(entries(), preferred())),
     );
     register(
       'site_list',
@@ -206,7 +209,7 @@ export default definePlugin({
       [],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(site, preferred(), args.destination);
+        const entry = destination(args.destination);
         const result = await entry.use.management.list(ctx.signal);
         return JSON.stringify(result);
       },
@@ -218,8 +221,8 @@ export default definePlugin({
       ['name'],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(site, preferred(), args.destination);
-        return JSON.stringify((await entry.use.management.get(String(args.name), ctx.signal)) ?? null);
+        const entry = destination(args.destination);
+        return JSON.stringify((await entry.use.management.get(args.name, ctx.signal)) ?? null);
       },
     );
     // 下线：新建它的那一轮的人动自己的作品在范围内，0 级；别人的作品在范围外，只限 owner（范围外一律要确认）
@@ -230,29 +233,27 @@ export default definePlugin({
       ['name'],
       { level: 'owner', inScope: 0, confirm: false },
       async (args, ctx) => {
-        const name = String(args.name);
+        const name = args.name;
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
-        const entry = destination(site, preferred(), args.destination),
+        const entry = destination(args.destination),
           m = entry.use.management;
         const identity = m.identity;
         const before = await m.get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
         const verdict = await ctx.approveFor([workJudgment(await holdersOf(identity, name, before.version))]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
-        const current = entry.use.management;
-        if (current.identity !== identity) throw new Error('目的地已变化，请重新操作');
-        await current.unpublish(name, before.version, ctx.signal);
+        await currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal);
         return JSON.stringify({ removed: before.url });
       },
       { touches: ['work:operate'] },
     );
 
     /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
-    async function publishFolder(args: Record<string, unknown>, ctx: ToolCallContext, mode: 'create' | 'update') {
-      const entry = destination(site, preferred(), args.destination);
+    async function publishFolder(args: Record<string, string>, ctx: ToolCallContext, mode: 'create' | 'update') {
+      const entry = destination(args.destination);
       const initial = entry.use.management;
       const initialIdentity = initial.identity;
-      const name = String(args.name);
+      const name = args.name;
       if (!WORK_NAME.test(name)) {
         throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
       }
@@ -262,10 +263,10 @@ export default definePlugin({
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
       if (mode === 'update' && (!before || before.version !== args.expectedVersion))
         throw new Error('作品版本不匹配；请重新查询后更新');
-      const holders = mode === 'update' && before ? await holdersOf(initialIdentity, name, before.version) : undefined;
+      const holders = before ? await holdersOf(initialIdentity, name, before.version) : undefined;
 
       const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
-      const dir = local.credential.at(String(args.path));
+      const dir = local.credential.at(args.path);
       let judgments: readonly Judgment[] = [];
       const view = await local.credential.require([{ effect: 'read', path: dir }], async j => {
         judgments = j;
@@ -278,9 +279,6 @@ export default definePlugin({
       if (files.length + problems.length > LIMITS.files) throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
       if (problems.length > 0) throw new Error(`这些文件发不了，整个文件夹没有发：\n${problems.join('\n')}`);
       if (!files.some(file => file.rel === 'index.html')) throw new Error('文件夹根上没有 index.html，没有发');
-      if (files.reduce((sum, file) => sum + file.size, 0) > LIMITS.bytes) {
-        throw new Error(`文件合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
-      }
 
       // 文件夹在范围内、不用问时，每个要发的真实文件也要这样：受保护的文件不借文件夹的判定发出去。不给批准函数，有一个要问的
       // 就整个不发，不另出卡
@@ -293,23 +291,25 @@ export default definePlugin({
       const read: SiteFile[] = [];
       for (const file of files) read.push({ path: file.rel, bytes: (await fs.readFile(file.path)) as Buffer });
       const total = read.reduce((sum, file) => sum + file.bytes.byteLength, 0);
-      if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
+      if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeLimit}，没有发`);
 
-      const current = entry.use.management;
-      if (current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
-      const latest = await current.get(name, ctx.signal);
+      const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
       if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
       if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
-      const published = await current.publish(name, read, before?.version ?? null, ctx.signal);
-      const [first, ...rest] = ctx.people;
-      const owners = mode === 'create' ? first && ([first, ...rest] as Holders) : holders;
-      if (owners) await recordHolders(current.identity, name, owners, published.version);
+      const published = await currentSite(entry.id, initialIdentity).publish(
+        name,
+        read,
+        before?.version ?? null,
+        ctx.signal,
+      );
+      const owners = before ? holders : ctx.people;
+      if (owners?.length) await recordHolders(initialIdentity, name, owners, published.version);
       return JSON.stringify({ url: published.url, files: read.length });
     }
 
     const fileRule =
       `只发网页、样式、脚本与图片（${STATIC_EXTENSIONS.join('、')}），文件夹根上要有 index.html；以点开头的文件与文件夹不发；` +
-      `有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeOf(LIMITS.bytes)} 时整个不发并写明原因。`;
+      `有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeLimit} 时整个不发并写明原因。`;
     const folder = {
       path: { type: 'string', description: '要发的文件夹：绝对路径，或相对当前目录的路径' },
       name: {

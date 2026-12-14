@@ -17,7 +17,7 @@ export type LocalCommand =
 
 /** 这一行是客户端自己的指令时交回它 */
 export function parseLocal(line: string): LocalCommand | undefined {
-  const [word, ...args] = line.trim().split(/\s+/);
+  const [word, ...args] = line.match(/\S+/g) ?? [];
   if (word === '/new') return args.length === 0 ? { name: 'new' } : { name: 'usage' };
   if (word === '/continue') return args.length === 0 ? { name: 'continue' } : { name: 'usage' };
   if (word === '/resume') return args.length <= 1 ? { name: 'resume', target: args[0] } : { name: 'usage' };

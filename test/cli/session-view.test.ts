@@ -367,6 +367,10 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.open(undefined);
     expect(v.fake.requests.at(-1)).toEqual({ method: 'session/unsubscribe', params: { sessionId: SESSION } });
     expect(v.view.current()).toBeUndefined();
+    await expect(v.view.request('turn/send', { sessionId: SESSION, content: '退订后的话' })).rejects.toBeInstanceOf(
+      ConnectionLost,
+    );
+    expect(v.fake.called('turn/send')).toBe(0);
     v.fake.push('item/started', pushed(1, said('a1', '<原来的>')));
     expect(v.items).toEqual([]);
     v.view.drop();
@@ -384,8 +388,12 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     });
     await expect(v.view.open('gone')).rejects.toBeInstanceOf(RequestFailed);
     expect(v.view.current()).toBeUndefined();
+    expect(v.lost).toEqual([]);
 
     v.view.drop();
+    await expect(v.view.request('turn/send', { sessionId: 'gone', content: '断线后的话' })).rejects.toBeInstanceOf(
+      ConnectionLost,
+    );
     await expect(v.view.open('s3')).rejects.toBeInstanceOf(ConnectionLost);
     expect(v.view.current()).toBe('s3');
     const again = fakeServer(v.view);
@@ -394,4 +402,50 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
       .poll(() => again.requests.find(r => r.method === 'session/subscribe')?.params)
       .toEqual({ sessionId: 's3', env: TERMINAL_ENV });
   });
+});
+
+it.each(['切换', '拒绝', '断线'])('发送等待重订阅时遇到%s，消息不落到未订上或已离开的会话', async action => {
+  const { view } = await following();
+  view.drop();
+  const gate = deferred();
+  const again = fakeServer(view, {
+    'session/subscribe': async ({ sessionId }) => {
+      if (sessionId === SESSION) {
+        await gate.promise;
+        if (action === '拒绝') throw new RequestFailed('订阅被拒');
+      }
+      return { epoch: EPOCH, seq: 0, items: [], approvals: [] };
+    },
+  });
+  await view.attach(again.link);
+  const sent = view.request('turn/send', { sessionId: SESSION, content: '等待中的话' });
+  if (action === '切换') {
+    await Promise.resolve();
+    await view.open('s2');
+  }
+  if (action === '断线') view.drop();
+  gate.resolve();
+  await expect(sent).rejects.toBeInstanceOf(ConnectionLost);
+  expect(again.called('turn/send')).toBe(0);
+  if (action === '断线') expect(view.current()).toBe(SESSION);
+});
+
+it('重连握手时切换会话，握手结束后不重复订阅，排队的消息不等新会话', async () => {
+  const { view } = await following();
+  view.drop();
+  const list = deferred<{ tasks: [] }>();
+  const snapshot = deferred();
+  const again = fakeServer(view, {
+    'background/list': () => list.promise,
+    'session/subscribe': () => snapshot.promise,
+  });
+  const connected = view.attach(again.link);
+  const sent = view.request('turn/send', { sessionId: SESSION, content: '等待中的话' });
+  const switched = view.open('s2');
+  list.resolve({ tasks: [] });
+  await connected;
+  await expect(sent).rejects.toBeInstanceOf(ConnectionLost);
+  expect(again.called('session/subscribe')).toBe(1);
+  view.drop();
+  await expect(switched).rejects.toBeInstanceOf(ConnectionLost);
 });

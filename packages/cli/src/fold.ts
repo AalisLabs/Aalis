@@ -112,6 +112,8 @@ function durationOf(ms: number, language: string): TextRef {
 /** 一行里的文字：审批契约的清洗保留换行与制表符，终端的一行装不下它们，同样写成 `\x0A` 的样子 */
 const inline = (text: string) => text.replace(/[\n\t]/g, char => (char === '\n' ? '\\x0A' : '\\x09'));
 
+export const sanitizeInline = (text: string) => inline(sanitizeForCard(text));
+
 /** 工具调用的状态：等审批的与失败的要醒目；完成的写用时，转到后台、任务还在跑的写明（这一组因此不收） */
 function statusOf(
   call: ToolCallItem,
@@ -157,10 +159,10 @@ export function toolLine(call: ToolCallItem, taskRunning: (taskId: string) => bo
         ? t('toolRun', { command: inline(head) })
         : t('toolRunClipped', { head: inline(head), count: omitted, tail: inline(tail) });
   } else if (display?.kind === 'file-change') {
-    const path = inline(sanitizeForCard(display.path));
+    const path = sanitizeInline(display.path);
     // 改前那一侧有内容（差异里有删的行或上下文行）是修改，全是加的行是写入
     const edits = display.hunks.some(hunk => hunk.lines.some(line => line.op !== 'added'));
     summary = edits ? t('toolEdit', { path }) : t('toolWrite', { path });
-  } else summary = t('toolCall', { tool: inline(sanitizeForCard(call.name)) });
+  } else summary = t('toolCall', { tool: sanitizeInline(call.name) });
   return { summary, status: statusOf(call, display, taskRunning, language) };
 }

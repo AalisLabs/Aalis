@@ -29,7 +29,7 @@ function setup() {
         actions = page.actions;
       },
     } as never,
-    () => entries as never,
+    () => [...entries] as never,
     () => [],
   );
   const target = { name: 'work', destination: 'demo', identity: 'site' };
@@ -54,6 +54,13 @@ it('九个同时开始的上传至多成功八个', async () => {
   expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(8);
 });
 
+it('超过空闲期限时，即使计时器还没触发也不再接受上传', async () => {
+  const { act, startUpload } = setup();
+  const uploadId = await startUpload();
+  vi.setSystemTime(Date.now() + 600001);
+  await expect(act('empty', { uploadId, path: 'style.css' })).rejects.toThrow('过期');
+});
+
 it('未列出的扩展名 constructor 没有 MIME 类型也不能发布', () => {
   expect([typeof contentTypeOf('note.constructor'), !!sitePathProblem('note.constructor')]).toEqual([
     'undefined',
@@ -70,16 +77,6 @@ it('上传完成前站点更改了路径限制时只交付最终仍合规的文�
   expect(publish).not.toHaveBeenCalled();
 });
 
-it('取消正在查询版本的上传不能回报已取消后继续发布', async () => {
-  const { act, startUpload, publishPending, publish } = setup();
-  const uploadId = await startUpload();
-  const { read, done } = publishPending(uploadId);
-  await expect(act('cancelUpload', { uploadId })).rejects.toThrow('正在完成');
-  read.resolve(undefined);
-  await done;
-  expect(publish).toHaveBeenCalledOnce();
-});
-
 async function installReview() {
   const dispose: Array<() => unknown> = [];
   const stop = async () => {
@@ -87,21 +84,28 @@ async function installReview() {
   };
   onTestFinished(stop);
   let actions!: Record<string, { handler: (arg: object) => Promise<string> }>;
-  let create!: (args: object, ctx: object) => Promise<string>;
-  const saved: string[] = [];
+  const tools = new Map<string, (args: object, ctx: object) => Promise<string>>();
+  const saved: Array<{ people: string[]; version: string }> = [];
+  const readFile = vi.fn(async () => Buffer.from('a'));
   const url = 'https://example.invalid/';
   let remote: string | undefined;
   const management = {
     identity: 'site',
-    get: async () => (remote ? { version: remote, name: 'work', url } : undefined),
-    async publish() {
+    get: vi.fn(async () => (remote ? { version: remote, name: 'work', url } : undefined)),
+    unpublish: vi.fn(),
+    list: vi.fn(),
+    publish: vi.fn(async () => {
       remote = 'created';
       queueMicrotask(() => {
         remote = 'other';
       });
       return { url, version: 'created' };
-    },
+    }),
   };
+  const entries = [{ id: 'demo', use: { management, urlOf: async () => url } }];
+  const list = vi.fn(async (path: string) => [
+    { path: `${path}/index.html`, name: 'index.html', size: 1, isDirectory: false },
+  ]);
   await publishReview.apply({
     webui: {
       use: {
@@ -114,12 +118,15 @@ async function installReview() {
     tools: {
       use: {
         registerGroup() {},
-        register(t: { definition: { function: { name: string } }; handler: typeof create }) {
-          if (t.definition.function.name === 'site_publish') create = t.handler;
+        register(t: {
+          definition: { function: { name: string } };
+          handler: (args: object, ctx: object) => Promise<string>;
+        }) {
+          tools.set(t.definition.function.name, t.handler);
         },
       },
     },
-    site: { list: () => [{ id: 'demo', use: { management, urlOf: async () => url } }] },
+    site: { list: () => [...entries] },
     services: { use: { preferred: () => undefined } },
     lifecycle: { use: { id: publishReview.name, onDispose: (fn: () => unknown) => dispose.push(fn) } },
     contributions: { present: false },
@@ -129,12 +136,13 @@ async function installReview() {
       use: {
         local: () => ({
           stat: async (path: string) => ({ path }),
-          list: async () => [{ path: '/demo/index.html', name: 'index.html', size: 1, isDirectory: false }],
-          readFile: async () => Buffer.from('a'),
+          list,
+          readFile,
         }),
         own: {
+          readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
           writeFile: async (_path: string, text: string) => {
-            saved.push(JSON.parse(text).version);
+            saved.push(JSON.parse(text));
           },
         },
       },
@@ -142,7 +150,9 @@ async function installReview() {
   } as never);
   const ctx = { caller: { platform: 'webui', userId: 'console' } };
   const begin = () => actions.begin.handler({ input: { name: 'work', destination: 'demo', identity: 'site' }, ctx });
-  return { stop, actions, ctx, begin, create, saved };
+  const call = (tool: string, args: object, people: object[] = []) =>
+    tools.get(tool)!(args, { people, approveFor: async () => ({ ok: true }) });
+  return { stop, actions, ctx, begin, call, saved, management, entries, list, readFile };
 }
 
 it('停用插件时撤下正在暂存文件的批次计时器', async () => {
@@ -165,22 +175,87 @@ it('停用后等待版本查询的请求不能再建上传批次', async () => {
 });
 
 it('创建完成后其他写入者换了版本时不能把它记在原创建者名下', async () => {
-  const { create, saved } = await installReview();
-  const result = await create(
-    { name: 'work', path: '/demo' },
-    { people: [{ platform: 'test', userId: 'a' }], approveFor: async () => ({ ok: true }) },
-  );
+  const { call, saved } = await installReview();
+  const result = await call('site_publish', { name: 'work', path: '/demo' }, [{ platform: 'test', userId: 'a' }]);
   expect(JSON.parse(result).files).toBe(1);
-  expect(saved).toEqual(['created']);
+  expect(saved).toEqual([{ people: ['test:a'], version: 'created' }]);
 });
 
-it('查询版本期间批次过期不交付文件', async () => {
-  const { startUpload, publishPending, publish } = setup();
-  const { read, done } = publishPending(await startUpload());
-  vi.advanceTimersByTime(600001);
+it.each([
+  [0, 0],
+  [599000, 2000],
+])('上传后 %i 毫秒确认发布，等待版本 %i 毫秒期间不能取消，最终只交付一次', async (idle, wait) => {
+  const { startUpload, publishPending, publish, act } = setup();
+  const uploadId = await startUpload();
+  vi.advanceTimersByTime(idle);
+  const { read, done } = publishPending(uploadId);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(wait);
+  await expect(act('cancelUpload', { uploadId })).rejects.toThrow('正在完成');
   read.resolve(undefined);
-  await expect(done).rejects.toThrow('过期');
-  expect(publish).not.toHaveBeenCalled();
+  await done;
+  expect(publish).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['site_list', { destination: 1 }],
+  ['site_get', { name: null }],
+  ['site_unpublish', { name: null }],
+  ['site_publish', { name: 1, path: '/demo' }],
+  ['site_publish', { name: 'work', path: [] }],
+  ['site_update', { name: 'work', path: '/demo', expectedVersion: 1 }],
+  ['site_update', { name: 'work', path: '/demo' }],
+] as const)('%s 在查询作品前拒绝非字符串或缺失的参数 %j', async (tool, args) => {
+  const { call, management } = await installReview();
+  await expect(call(tool, args)).rejects.toThrow('字符串');
+  expect(management.get).not.toHaveBeenCalled();
+  expect(management.list).not.toHaveBeenCalled();
+  expect(management.unpublish).not.toHaveBeenCalled();
+});
+
+it.each(['site_publish', 'site_update', 'site_unpublish'])('%s 查版本期间更换目的地时不交付', async tool => {
+  const { call, management, entries } = await installReview();
+  const work = tool === 'site_publish' ? undefined : { name: 'work', version: '1', url: 'https://example.invalid/' };
+  if (tool !== 'site_unpublish') management.get.mockResolvedValueOnce(work);
+  management.get.mockImplementationOnce(async () => {
+    entries[0] = { ...entries[0], use: { ...entries[0].use, management: { ...management, identity: 'another' } } };
+    return work;
+  });
+  await expect(call(tool, { name: 'work', path: '/demo', expectedVersion: '1' })).rejects.toThrow('目的地');
+  expect(management.publish).not.toHaveBeenCalled();
+  expect(management.unpublish).not.toHaveBeenCalled();
+});
+
+it.each([0, 1])('目录合计达到 25 MB 后再多 %i 字节，只有超限才停止枚举', async extra => {
+  const { call, list, management } = await installReview();
+  list.mockResolvedValueOnce(
+    ['a', 'b', 'c'].map(name => ({ name, path: `/demo/${name}`, isDirectory: true, size: 0 })),
+  );
+  for (const [name, size] of [
+    ['a', 1024 * 1024],
+    ['b', 24 * 1024 * 1024 + extra],
+  ] as const)
+    list.mockResolvedValueOnce([{ name: 'x.js', path: `/demo/${name}/x.js`, size, isDirectory: false }]);
+  list.mockResolvedValueOnce([]);
+  await expect(call('site_publish', { name: 'work', path: '/demo' })).rejects.toThrow(extra ? '25.0 MB' : 'index.html');
+  expect(list).toHaveBeenCalledTimes(extra ? 3 : 4);
+  expect(management.publish).not.toHaveBeenCalled();
+});
+
+it('目的地撤下后再次列举，不再返回该站', async () => {
+  const { call, entries } = await installReview();
+  expect(JSON.parse(await call('site_destinations', {}))).toMatchObject([{ id: 'demo', identity: 'site' }]);
+  entries.pop();
+  expect(JSON.parse(await call('site_destinations', {}))).toEqual([]);
+});
+
+it('确认发布前目的地被替换，不向新站查询作品', async () => {
+  const { act, startUpload, target, site, entries } = setup();
+  const uploadId = await startUpload();
+  const get = vi.fn(async () => undefined);
+  entries[0].use = { ...site, management: { ...site.management, identity: 'other', get } };
+  await expect(act('publish', { uploadId, ...target })).rejects.toThrow('目的地已改变');
+  expect(get).not.toHaveBeenCalled();
 });
 
 it('等待版本查询时目的地被替换不能继续发布', async () => {
@@ -197,4 +272,27 @@ it('同一目的地有多个提供者时无法读取版本或创建批次', asyn
   entries.push({ ...entries[0] });
   await expect(current({ input: target })).rejects.toThrow('目的地不可用');
   await expect(act('begin', target)).rejects.toThrow('目的地已改变');
+});
+
+it('更新沿用匹配版本的主人，无主的作品不把更新人记为主人', async () => {
+  const { call, management, saved } = await installReview();
+  const args = { name: 'work', path: '/demo' };
+  const people = [{ platform: 'test', userId: 'editor' }];
+  management.get.mockResolvedValue({ ...args, version: 'v1', url: 'https://example.invalid/' });
+  await call('site_update', { ...args, expectedVersion: 'v1' }, people);
+  expect(saved).toEqual([]);
+  saved.push({ people: ['test:author'], version: 'v1' });
+  await call('site_update', { ...args, expectedVersion: 'v1' }, people);
+  expect(saved.at(-1)).toEqual({ people: ['test:author'], version: 'created' });
+});
+
+it('读取期间目的地身份变化，不向原站查询最终版本', async () => {
+  const { call, readFile, management } = await installReview();
+  readFile.mockImplementation(async () => {
+    management.identity = 'another';
+    return Buffer.from('x');
+  });
+  await expect(call('site_publish', { name: 'work', path: '/demo' })).rejects.toThrow('目的地');
+  expect(management.get).toHaveBeenCalledOnce();
+  expect(management.publish).not.toHaveBeenCalled();
 });

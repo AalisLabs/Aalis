@@ -97,6 +97,15 @@ describe('作品管理页', () => {
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/目的地/);
   });
 
+  it('下线查询版本期间目的地身份变化，两个站点都不下线', async () => {
+    const { page, unpublish, management } = fixture();
+    const row = (await component(page, 'works').data({}))[0];
+    const pending = page.actions.unpublish.handler({ rowKey: row.id });
+    management.identity = 'another/site';
+    await expect(pending).rejects.toThrow('目的地');
+    expect(unpublish).not.toHaveBeenCalled();
+  });
+
   it('行键里的作品名不合作品名的写法时按选择失效回拒，不查也不下线', async () => {
     const { page, get, unpublish } = fixture();
     for (const name of ['a/b', '..', 'Demo', 'a'.repeat(29), '']) {

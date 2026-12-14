@@ -251,3 +251,16 @@ describe('终端界面按全局层的语言', () => {
     for (const line of continued) expect(line.indexOf('x')).toBe(valueColumn('Command'));
   });
 });
+
+it.each([
+  ['zh-CN', '还有 1 张', '未选中时按回车不算应答', '这一轮都批', '选中后按回车'],
+  ['en', '1 more', 'Enter does nothing without a selection', 'Approve for this turn', 'confirm'],
+])('%s 帮助写明回车与整轮批准，40 列卡片保留排队张数', async (lang, count, idle, turn, confirm) => {
+  const s = await setup({ language: [lang], rows: 60, columns: 120 });
+  await s.ctrl('g');
+  for (const text of [idle, turn, confirm]) expect(s.frame()).toContain(text);
+  s.tty.output.columns = 40;
+  await s.request({ tool: 'custom_tool_update', sessionId: 'session-0000aaaa' });
+  await s.request({ sessionId: 'second' });
+  expect(s.frame()).toContain(count);
+});

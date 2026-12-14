@@ -10,10 +10,9 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
@@ -25,6 +24,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { openTerminal, settle } from '../fixtures/terminal.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端的审批：终端客户端经 WebUI 服务的会话连接接入，审批面是 webui，身份是 WebUI 控制台。有按键才上报在场；审批推来时
@@ -32,7 +32,6 @@ import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 // 启动真的会话服务（审批服务）与终端客户端（假 TTY，收集写出的帧），审批直接经 approvals 发起。
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const CONSOLE = { platform: 'webui', userId: 'console' };
 /** 浏览器里的另一个 WebUI 客户端：用来让审批在终端不在场时也保持未决 */
 const BROWSER = { platform: 'webui', userId: 'browser' };
@@ -47,14 +46,14 @@ afterEach(async () => {
 async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: string) => boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-approvals-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
   await app.plugins.register(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const state = join(home, 'state');
-  const host = app.bind({ provide, events, approvals, tools, sessionManager });
+  const host = app.bind({ provide, events, approvals, tools });
   host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: owner } as never);
   // 卡上的事实按工具声明的展示种类取
@@ -68,7 +67,6 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
 
   const inbound: string[] = [];
   host.events.use.on('inbound:message', msg => void inbound.push(msg.content));
-  const press = (name: string, mods: { ctrl?: boolean } = {}) => term.key(name, mods);
   const request = (over: Partial<ApprovalRequest> = {}, signal?: AbortSignal) => {
     const box: { outcome?: ApprovalOutcome } = {};
     const promise = host.approvals.use.request(
@@ -112,15 +110,12 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
   const rawFrame = () => term.rawLines().join('\n');
   return {
     ...term,
-    writes: term.tty.writes,
     rawFrame,
-    press,
     request,
     pending,
     inbound,
     audit,
     browserPresent,
-    sm: host.sessionManager.use,
   };
 }
 
@@ -143,7 +138,7 @@ describe('在场：终端最近有输入才算在场', () => {
     s.request();
     await s.shown('需要批准');
     expect(s.frame()).toContain('[HELP]');
-    await s.press('y', { ctrl: true });
+    await s.ctrl('y');
     expect(s.frame()).not.toContain('需要批准');
     expect(s.frame()).toContain('CHAT(1)');
   });
@@ -157,12 +152,12 @@ describe('在场：终端最近有输入才算在场', () => {
     expect(s.frame()).not.toContain('需要批准');
 
     // 终端不在场时按下的 ←：补推来的卡这时才出现，owner 还没看到它，← 不选批准
-    await s.press('left');
+    await s.key('left');
     await s.shown('需要批准');
     expect(s.frame()).not.toContain('❯ 批准');
-    await s.press('return');
+    await s.key('return');
     expect(r.outcome).toBeUndefined();
-    await s.press('left');
+    await s.key('left');
     expect(s.frame()).toContain('❯ 批准');
   });
 
@@ -200,7 +195,7 @@ describe('在场：终端最近有输入才算在场', () => {
     }
     await s.shown('已连接');
     await s.shown('需要批准');
-    await s.press('y', { ctrl: true });
+    await s.ctrl('y');
     expect(r.outcome).toMatchObject({ approved: true });
   });
 });
@@ -217,7 +212,7 @@ describe('卡片显示', () => {
     expect(frame).toContain('{"timeout":5}');
     expect(frame).toContain('exec');
     expect(frame).toContain('session-a');
-    const raw = s.writes.join('');
+    const raw = s.tty.writes.join('');
     expect(raw).not.toContain('build\x1b[2J');
     expect(raw).not.toContain('\u202E');
     // 卡片在时输入框让位，不显示光标
@@ -271,7 +266,7 @@ describe('卡片显示', () => {
         .split('\n')
         .find(line => line.includes('申请的项')),
     ).toContain('读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
-    await s.press('y', { ctrl: true });
+    await s.ctrl('y');
     await settle();
     expect(s.frame()).not.toContain('申请的项');
   });
@@ -320,15 +315,15 @@ describe('卡片显示', () => {
     expect(s.frame()).toContain('还有 1 张');
     expect(s.frame()).not.toContain('echo second');
 
-    await s.press('left');
-    await s.press('return');
+    await s.key('left');
+    await s.key('return');
     expect(first.outcome).toMatchObject({ approved: true });
     expect(s.frame()).toContain('echo second');
     expect(s.frame()).toContain('session-b');
     expect(s.frame()).not.toContain('还有');
     // 下一张从不选中开始：上一张的选择不带过来，回车不算应答
     expect(s.frame()).not.toContain('❯ 批准');
-    await s.press('return');
+    await s.key('return');
     expect(second.outcome).toBeUndefined();
   });
 });
@@ -339,15 +334,15 @@ describe('模态应答', () => {
     await s.type('a');
     const r = s.request();
     await settle();
-    await s.press('return');
+    await s.key('return');
     expect(r.outcome, '没选就按回车不得应答').toBeUndefined();
     expect(s.pending()).toHaveLength(1);
 
-    await s.press('right');
+    await s.key('right');
     expect(s.frame()).toContain('❯ 拒绝');
-    await s.press('left');
+    await s.key('left');
     expect(s.frame()).toContain('❯ 批准');
-    await s.press('return');
+    await s.key('return');
     expect(r.outcome).toMatchObject({ approved: true });
     expect(s.frame()).not.toContain('需要批准');
     expect(s.frame()).toContain('审批 exec：已批准');
@@ -366,16 +361,16 @@ describe('模态应答', () => {
     await s.type('a');
     const r = s.request({ turnId: 'turn-a' });
     await settle();
-    await s.press('left');
+    await s.key('left');
     expect(s.frame()).toContain('❯ 批准');
-    await s.press('right');
+    await s.key('right');
     expect(s.frame()).toContain('❯ 这一轮都批');
-    await s.press('right');
-    await s.press('right');
+    await s.key('right');
+    await s.key('right');
     expect(s.frame()).toContain('❯ 拒绝');
-    await s.press('left');
+    await s.key('left');
     expect(s.frame()).toContain('❯ 这一轮都批');
-    await s.press('return');
+    await s.key('return');
     expect(r.outcome).toMatchObject({ approved: true });
     expect(s.frame()).toContain('审批 exec：已批准（这一轮都批）');
     const again = s.request({ turnId: 'turn-a', args: { command: 'pwd' } });
@@ -392,7 +387,7 @@ describe('模态应答', () => {
     await s.type('a');
     const r = s.request();
     await settle();
-    await s.press(key, { ctrl: true });
+    await s.ctrl(key);
     expect(r.outcome).toMatchObject(outcome);
     expect(s.frame()).not.toContain('需要批准');
   });
@@ -403,14 +398,14 @@ describe('模态应答', () => {
     const r = s.request();
     await settle();
     await s.type('y');
-    await s.press('return');
+    await s.key('return');
     await s.type('yes');
-    await s.press('return');
+    await s.key('return');
     expect(r.outcome).toBeUndefined();
     expect(s.pending()).toHaveLength(1);
     expect(s.inbound).toEqual([]);
 
-    await s.press('y', { ctrl: true });
+    await s.ctrl('y');
     expect(r.outcome).toMatchObject({ approved: true });
     // 卡片之前打的字还在输入框里，卡片在时打的字没进去
     expect(s.frame()).toContain('You ab');
@@ -428,7 +423,7 @@ describe('模态应答', () => {
     await settle();
     expect(s.frame()).toContain('需要批准');
     terminalIsOwner = false;
-    await s.press('y', { ctrl: true });
+    await s.ctrl('y');
     expect(s.frame()).not.toContain('需要批准');
     expect(s.frame()).toContain('审批 exec：应答没有生效：只有 owner 能批这一张');
     expect(r.outcome).toBeUndefined();

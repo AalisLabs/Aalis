@@ -2,6 +2,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { runTerminal } from '../../packages/cli/src/client.js';
 import { SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
+import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { said, scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 import { fakeTerminal } from '../helpers/tty.js';
@@ -193,6 +194,9 @@ it('跨屏的回复能翻到开头再回到末尾', async () => {
   expect(s.frame()).toContain('开头');
   await s.key('pagedown');
   expect(s.frame()).toContain('结尾');
+  await s.key('pageup');
+  await s.key('return');
+  expect(s.frame(), '提交空行也回到末尾').toContain('结尾');
 });
 it.each([
   [13, 80],
@@ -264,4 +268,259 @@ it('窄屏帮助页折行后仍能读到翻页提示的后半句', async () => {
       .map(line => line.trim())
       .join(''),
   ).toContain('选择和复制用终端原生操作');
+});
+
+it('时间线将正文、昵称和附件名里的控制字符画成可见文字', async () => {
+  const s = await open();
+  await s.say('开始');
+  s.instance.push('item/completed', {
+    sessionId: 's1',
+    epoch: 'e1',
+    seq: 1,
+    item: {
+      ...said('u', '甲\r乙\n第二行\u202e'),
+      kind: 'user-message',
+      speaker: { owner: false, nickname: '名\x1b[2J\n字' },
+      attachments: [{ kind: 'file', name: '附\x07件' }],
+    },
+  });
+  await settle();
+  expect(s.frame()).toContain('甲\\x0D乙');
+  expect(s.frame()).toContain('第二行⟨U+202E⟩');
+  expect(s.frame()).toContain('名\\x1B[2J\\x0A字');
+  expect(s.frame()).toContain('附\\x07件');
+});
+
+it.each([10, 20, 24])('48 列下昵称占 %i 个汉字，正文按首行余宽和续行宽度完整折行', async n => {
+  const s = await open(scriptedInstance(), 24, 48);
+  await s.say('开始');
+  s.instance.push('item/completed', {
+    sessionId: 's1',
+    epoch: 'e1',
+    seq: 1,
+    item: {
+      ...said('u', n === 24 ? '正文应可见' : `正文应可见${'甲'.repeat(5)}X${'甲'.repeat(17)}\n末行`),
+      kind: 'user-message',
+      speaker: { owner: false, nickname: '长'.repeat(n) },
+    },
+  });
+  await settle();
+  const first = s.lines().find(line => line.includes('长'))!;
+  if (n === 10) expect(first).toContain(`正文应可见${'甲'.repeat(5)}X`);
+  else expect(first).not.toContain('正');
+  expect(s.frame()).toContain('正文应可见');
+  if (n !== 24) {
+    expect(s.frame().match(/甲/g)).toHaveLength(22);
+    expect(s.frame()).toContain('│ 末行');
+  }
+});
+
+it.each(['粘贴中断后按 Ctrl+C', '标准输入结束'])('%s 时关闭连接、复原终端并退出', async action => {
+  const s = await open();
+  if (action === '标准输入结束') {
+    s.tty.input.end();
+    await settle();
+  } else {
+    await s.write('\x1b[200~abc');
+    await s.ctrl('c');
+  }
+  expect(s.instance.live()).toBe(0);
+  expect(await s.exited).toBe(0);
+  expect(s.tty.writes.join('')).toContain('\x1b[?1049l');
+  if (action !== '标准输入结束') expect(s.tty.input.listenerCount('end')).toBe(0);
+});
+
+it('制表位从终端第一列起每八列一个，移动光标不改变对齐和发出的内容', async () => {
+  const s = await open();
+  const text = '甲\t乙\t丙\nA\tB';
+  await s.write(`\x1b[200~${text}\x1b[201~`);
+  expect(s.frame()).toContain('甲       乙      丙');
+  expect(s.frame()).toMatch(/A {8}B +│/);
+  expect(s.tty.writes.at(-1)).toContain(';18H');
+  await s.key('left');
+  await s.key('left');
+  expect(s.frame()).toContain('A        B');
+  expect(s.tty.writes.at(-1)).toContain(';9H');
+  await s.key('return');
+  expect(s.instance.called('turn/send')[0].params.content).toBe(text);
+});
+
+const waitForOther =
+  (pending: Promise<void>) =>
+  ({ sessionId }: Record<string, unknown>) =>
+    sessionId === 'other' ? pending : { epoch: 'e1', seq: 0, items: [] };
+
+it('等待切换快照时断线，提示未订上，重连时不把未确认的目标当成当前会话', async () => {
+  const gate = deferred();
+  const s = await open(
+    scriptedInstance({
+      'session/subscribe': waitForOther(gate.promise),
+    }),
+  );
+  await s.say('开始');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await s.say('/resume other');
+  s.instance.drop();
+  await settle();
+  expect(s.frame()).toContain('没能订上会话 other');
+  await vi.advanceTimersByTimeAsync(1001);
+  await settle();
+  expect(s.instance.called('session/subscribe')).toHaveLength(2);
+  await s.say('下一句');
+  expect(s.instance.called('session/create')).toHaveLength(2);
+});
+
+it.each(['/new', '/resume other'])('等待上一句回执后执行 %s，退订时清掉屏幕上的会话内容', async command => {
+  const gate = deferred();
+  const next = deferred();
+  const s = await open(
+    scriptedInstance({
+      'turn/send': () => gate.promise,
+      'session/subscribe': waitForOther(next.promise),
+    }),
+  );
+  await s.say('开始');
+  s.instance.push('item/completed', { sessionId: 's1', epoch: 'e1', seq: 1, item: said('a', '会话正文') });
+  await s.say(command);
+  expect(s.frame()).toContain('会话正文');
+  gate.resolve();
+  await settle();
+  expect(s.instance.called('session/unsubscribe')).toHaveLength(1);
+  expect(s.frame()).not.toContain('会话正文');
+});
+
+it('重连期间提交的消息在当前会话快照返回后才发送', async () => {
+  const list = deferred<unknown>();
+  const snapshot = deferred<unknown>();
+  let reconnect = false;
+  const s = await open(
+    scriptedInstance({
+      'background/list': () => (reconnect ? list.promise : { tasks: [] }),
+      'session/subscribe': () => (reconnect ? snapshot.promise : { epoch: 'e1', seq: 0, items: [] }),
+    }),
+  );
+  await s.say('第一句');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  reconnect = true;
+  s.instance.drop();
+  await vi.advanceTimersByTimeAsync(1001);
+  await settle();
+  expect(s.instance.connects()).toBe(2);
+  await s.say('第二句');
+  expect(s.instance.called('turn/send')).toHaveLength(1);
+  list.resolve({ tasks: [] });
+  await settle();
+  expect(s.instance.called('session/subscribe')).toHaveLength(2);
+  expect(s.instance.called('turn/send')).toHaveLength(1);
+  snapshot.resolve({ epoch: 'e2', seq: 0, items: [] });
+  await settle();
+  expect(s.instance.called('turn/send').map(r => r.params.content)).toEqual(['第一句', '第二句']);
+});
+
+const card = (id: string) => ({
+  id,
+  sessionId: 'session-0000aaaa',
+  tool: 'custom_tool_update',
+  approver: 'owner',
+  contentHash: id,
+  options: ['approve', 'approve-turn', 'deny'],
+  reason: '说明',
+  facts: { params: {} },
+});
+
+it('审批结算到下一帧之间按快捷键不应答，下一帧只应答画出的卡片', async () => {
+  const s = await open(scriptedInstance(), 24, 48);
+  for (const id of ['a', 'b']) s.instance.push('approval/requested', { approval: card(id) });
+  await settle();
+  expect(s.frame()).toMatch(/custom.*会话 sess.*还有 1 张/);
+  s.instance.push('approval/settled', { approvalId: 'a', state: 'denied', source: 'answer', at: 0 });
+  await s.ctrl('y');
+  expect(s.instance.called('approval/respond')).toEqual([]);
+  await s.ctrl('n');
+  expect(s.instance.called('approval/respond').map(r => r.params)).toEqual([
+    { approvalId: 'b', contentHash: 'b', decision: 'deny' },
+  ]);
+});
+
+it('已显示的卡片被替换时丢弃过期按键和迟到的应答错误', async () => {
+  const reply = deferred();
+  const s = await open(scriptedInstance({ 'approval/respond': () => reply.promise }));
+  const push = (hash: string) =>
+    s.instance.push('approval/requested', { approval: { ...card('a'), contentHash: hash, reason: hash } });
+  push('第一版');
+  await s.ctrl('y');
+  expect(s.instance.called('approval/respond')).toHaveLength(0);
+  await s.ctrl('y');
+  push('第二版');
+  await s.ctrl('n');
+  expect(s.instance.called('approval/respond')).toHaveLength(1);
+  reply.reject(new RequestFailed('应答已失效'));
+  await settle();
+  expect(s.frame()).toContain('第二版');
+  expect(s.frame()).not.toContain('应答已失效');
+});
+
+it('最后一张卡结算到画面刷新之间按回车不会发送草稿', async () => {
+  const s = await open();
+  await s.type('草稿');
+  s.instance.push('approval/requested', { approval: card('a') });
+  await settle();
+  s.instance.push('approval/settled', { approvalId: 'a', state: 'approved' });
+  await s.key('return');
+  expect(s.instance.called('turn/send')).toEqual([]);
+  expect(s.frame()).toContain('草稿');
+});
+
+it('队尾增加或结算其他审批，不清掉当前卡片上的选择', async () => {
+  const s = await open();
+  s.instance.push('approval/requested', { approval: card('a') });
+  await settle();
+  await s.key('left');
+  s.instance.push('approval/requested', { approval: card('b') });
+  s.instance.push('approval/settled', { approvalId: 'b', state: 'denied' });
+  await s.key('return');
+  expect(s.instance.called('approval/respond').map(r => r.params.approvalId)).toEqual(['a']);
+});
+
+it('断线撤卡到刷新之间的回车不发送草稿，按键仍可退出', async () => {
+  const s = await open();
+  await s.type('草稿');
+  s.instance.push('approval/requested', { approval: card('a') });
+  await settle();
+  s.instance.drop();
+  await s.key('return');
+  expect(s.frame()).toContain('草稿');
+  expect(await s.exit()).toBe(0);
+});
+
+it('移动到末尾再前移并删除字符，光标位置与提交内容一致', async () => {
+  const s = await open();
+  await s.type('甲乙丙');
+  for (const key of ['home', 'end', 'left', 'left', 'right', 'delete', 'return']) await s.key(key);
+  expect(s.instance.called('turn/send')[0].params.content).toBe('甲乙');
+});
+
+it('窄窗里保留超长译文折行的尾词和审批卡的排队张数', async () => {
+  const instance = scriptedInstance({}, () => ({
+    chain: ['fr'],
+    packs: new Map([
+      [
+        '@aalis/cli',
+        new Map([
+          ['helpChat', [{ language: 'fr', text: `${'x'.repeat(26)} fin`, from: fingerprint('聊天与指令输入') }]],
+          [
+            'cardHeading',
+            [{ language: 'fr', text: 'Confirmation de la demande en attente', from: fingerprint('需要批准') }],
+          ],
+        ]),
+      ],
+    ]),
+  }));
+  const s = await open(instance, 24, 40);
+  await s.ctrl('g');
+  expect(s.frame()).toContain('xx fin');
+  for (const id of ['a', 'b']) instance.push('approval/requested', { approval: card(id) });
+  await settle();
+  expect(s.frame()).toContain('Confirmation');
+  expect(s.frame()).toContain('1 more');
 });

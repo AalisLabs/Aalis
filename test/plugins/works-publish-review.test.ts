@@ -99,13 +99,15 @@ describe('新建', () => {
     expect(await update()).toMatchObject({ files: 4 });
   });
 
-  it('文件在列出后变大时按实读字节拒绝', async () => {
+  it.each([25 * 1024 * 1024 + 1, 26 * 1024 * 1024])('文件列出后增至 %i 字节，按实读大小拒绝发布', async size => {
+    const send = vi.spyOn(h.site.management, 'publish');
     site({ 'project/game/index.html': 'x' });
     h.onRequire = paths => {
       if (paths.length === 1 && paths[0].endsWith('index.html'))
-        h.write('project/game/index.html', new Uint8Array(26 * 1024 * 1024));
+        h.write('project/game/index.html', new Uint8Array(size));
     };
-    expect((await publish()).error).toMatch(/实际合计超过/);
+    expect((await publish()).error).toContain('实际合计超过 25.0 MB');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('回合中止时停下：查网址时与发的时候都是', async () => {

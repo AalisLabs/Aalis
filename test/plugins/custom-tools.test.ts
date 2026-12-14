@@ -310,6 +310,7 @@ describe('tool.yaml 登记成工具', () => {
 describe('不合法的 tool.yaml', () => {
   it('不登记，「需要处理」写明文件与原因；改对之后清掉并登记上', async () => {
     const bad = {
+      zz_cycle: 'name: zz_cycle\ndescription: 说明\ncommand: echo\nparameters: &p {type: object, properties: {x: *p}}',
       zz_nocmd: echo('zz_nocmd', { command: '' }),
       zz_badparam: echo('zz_badparam', {
         parameters: { type: 'object', properties: { 'bad-name': { type: 'string' } } },
@@ -343,6 +344,7 @@ describe('不合法的 tool.yaml', () => {
     const reasons = Object.fromEntries(notices().map(notice => [notice.title, notice.detail ?? '']));
     const of = (folder: string) =>
       reasons[Object.keys(reasons).find(title => title.includes(join(folder, 'tool.yaml'))) ?? ''];
+    expect(of('zz_cycle')).toContain('JSON');
     expect(of('zz_nocmd')).toContain('command');
     expect(of('zz_badparam')).toContain('bad-name');
     expect(of('zz_array')).toContain('parameters');
@@ -352,12 +354,12 @@ describe('不合法的 tool.yaml', () => {
     expect(of('zz_noprops')).toContain('parameters');
     expect(of('zz_shorthand')).toContain('text');
     expect(of('bad name')).toContain('name');
-    expect(notices()).toHaveLength(9);
+    expect(notices()).toHaveLength(10);
 
     writeTool(roots.global, 'zz_nocmd', echo('zz_nocmd'));
     await again(sessions.plain);
     expect(specs.has('zz_nocmd\u0000')).toBe(true);
-    expect(notices()).toHaveLength(8);
+    expect(notices()).toHaveLength(9);
   });
 
   it('同一级两个文件夹写了同一个名字：登记文件夹名在前的，后一个「需要处理」', async () => {
@@ -539,6 +541,52 @@ describe('管理页的钩子', () => {
 });
 
 describe('写工具的工具', () => {
+  it('别名只在本会话看得见的登记中查找', async () => {
+    const { call, sessions, placeOf, cards } = await start({
+      seed: at => void writeTool(at.p, 'local', echo('local')),
+    });
+    const name = hashedName('local', `${PLUGIN}\u0000${placeOf(sessions.p)}`);
+    expect(await call('custom_tool_show', { name }, sessions.q)).toEqual({ ok: false, message: '工具不存在' });
+    expect(cards).toHaveLength(0);
+    expect(await call('custom_tool_show', { name }, sessions.p)).toMatchObject({ name: 'local' });
+  });
+
+  it.each([
+    '写附件',
+    '删附件',
+    '删除',
+    '提升',
+    '管理页删除',
+    '管理页提升',
+  ])('%s 前目录中的工具被替换时，不动另一份工具和附件', async action => {
+    const { call, sessions, specs, placeOf, roots } = await start({
+      seed: at => void writeTool(at.p, 'demo', echo('demo'), { data: 'keep' }),
+    });
+    const folder = specs.get(`demo\u0000${placeOf(sessions.p)}`)!.folder!;
+    const replace = () => writeTool(join(roots.p, '.aalis/tools'), 'demo', echo('other'));
+    if (action.startsWith('管理页')) {
+      replace();
+      await expect(action === '管理页删除' ? folder.remove() : folder.promote!()).rejects.toThrow('工具定义已变化');
+    } else {
+      const tool = action === '删除' ? 'delete' : action === '提升' ? 'promote' : 'update';
+      const args = {
+        name: 'demo',
+        ...(action === '写附件' && { files: [{ relPath: 'data', content: 'changed' }] }),
+        ...(action === '删附件' && { removeFiles: ['data'] }),
+      };
+      const result = await call(`custom_tool_${tool}`, args, sessions.p, undefined, {
+        approveFor: async () => {
+          replace();
+          return { ok: true };
+        },
+      });
+      expect(result.error).toContain('工具定义已变化');
+    }
+    expect(readFileSync(join(folder.dir, 'data'), 'utf8')).toBe('keep');
+    expect(readFileSync(join(folder.dir, 'tool.yaml'), 'utf8')).toContain('name: other');
+    expect(existsSync(join(roots.global, 'demo'))).toBe(false);
+  });
+
   it('五个工具在「工具编写」组，看的声明碰本机的读、其余碰本机的写，只限 owner、不确认', async () => {
     const { specs } = await start();
     for (const name of AUTHORING) {
@@ -643,10 +691,9 @@ describe('写工具的工具', () => {
       expect(out.error, tool).toContain('只读');
       expect(out.error, tool).toContain('zz-tools');
     }
-    expect(await call('custom_tool_delete', { name: 'zz_none' }, sessions.plain)).toEqual({
-      ok: false,
-      message: '工具不存在',
-    });
+    for (const name of ['zz_none', 'custom_tool_delete']) {
+      expect(await call('custom_tool_delete', { name }, sessions.plain)).toEqual({ ok: false, message: '工具不存在' });
+    }
 
     const alias = hashedName('zz_shared', PLUGIN);
     const updated = await call(

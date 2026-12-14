@@ -27,12 +27,11 @@ export async function runClient(options: ClientOptions): Promise<number> {
       process.stdout.write(helpText({ name, displayName }));
       return 0;
     }
-    // 启动目录可能已被删除，这时 process.cwd() 会抛错；只有遇到相对路径才需要它
     let cwd: string | undefined;
     try {
       cwd = process.cwd();
     } catch {
-      cwd = undefined;
+      // 启动目录可能已被删除，只有遇到相对路径才需要它。
     }
     const { startTerminal } = await import('./client.js');
     return await startTerminal({ name, displayName, appDir, args, cwd });

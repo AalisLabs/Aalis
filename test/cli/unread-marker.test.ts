@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineItem } from '../../packages/cli/src/session-view.js';
-import { scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
+import { said, scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
 // 停在帮助页时进了聊天区的新消息：标题栏的 CHAT 页签带计数，切回聊天页即清。她带正文的回复与画出来的通知各计一条，流式写出的
@@ -33,27 +33,19 @@ describe('非聊天页的新消息提示', () => {
     await settle();
     expect(term.frame()).toContain('CHAT(1)');
 
-    const reply = (itemId: string, text: string): TimelineItem => ({
-      kind: 'agent-message',
-      itemId,
-      turnId: 't1',
-      at: 0,
-      text,
-      attachments: [],
-    });
-    instance.push('item/started', { ...at(2), item: reply('t1/1', '') });
+    instance.push('item/started', { ...at(2), item: said('t1/1', '') });
     await settle();
     expect(term.frame(), '还没有正文的回复不计').toContain('CHAT(1)');
     instance.push('item/delta', { ...at(3), itemId: 't1/1', text: '整条' });
     instance.push('item/delta', { ...at(4), itemId: 't1/1', text: '回复' });
-    instance.push('item/completed', { ...at(5), item: reply('t1/1', '整条回复') });
+    instance.push('item/completed', { ...at(5), item: said('t1/1', '整条回复') });
     instance.push('item/started', {
       ...at(6),
       item: { kind: 'tool-call', itemId: 'c1', turnId: 't1', at: 0, name: 'zz_probe', args: {}, status: 'running' },
     });
     await settle();
     expect(term.frame(), '流式写出的回复计一次，工具调用不计').toContain('CHAT(2)');
-    instance.push('item/completed', { ...at(7), item: reply('t1/3', '<第二条>') });
+    instance.push('item/completed', { ...at(7), item: said('t1/3', '<第二条>') });
     await settle();
     expect(term.frame()).toContain('CHAT(3)');
 

@@ -38,12 +38,14 @@ export function managedSite(entries: Entries, id: string) {
   return site && { site, management: site.management };
 }
 
+export function checkedSite(entries: Entries, id: string, identity: string, message: string) {
+  const target = managedSite(entries, id);
+  if (!target || target.management.identity !== identity) throw new Error(message);
+  return target;
+}
+
 function destinationOf(entries: Entries, key: WorkKey) {
-  const target = managedSite(entries, key.destination);
-  if (!target || target.management.identity !== key.identity) {
-    throw new Error('目的地已改变，请刷新页面后重新选择');
-  }
-  return target.management;
+  return checkedSite(entries, key.destination, key.identity, '目的地已改变，请刷新页面后重新选择').management;
 }
 
 /** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。 */
@@ -61,10 +63,9 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
         row: true,
         async handler({ rowKey }) {
           const key = parseKey(rowKey);
-          const management = destinationOf(entries, key);
-          const current = await management.get(key.name);
+          const current = await destinationOf(entries, key).get(key.name);
           if (!current || current.version !== key.version) throw new Error('作品版本已变化，请刷新页面后重新选择');
-          await management.unpublish(key.name, key.version);
+          await destinationOf(entries, key).unpublish(key.name, key.version);
           page.invalidate('works');
           return t('unpublished', { name: key.name, url: current.url });
         },

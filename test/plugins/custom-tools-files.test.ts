@@ -68,7 +68,8 @@ it('附件之间有文件和目录冲突时新建失败不留下生效的工具'
       { relPath: 'data/list', content: 'y' },
     ],
   });
-  expect(result.error).toMatch(/EEXIST|ENOTDIR/);
+  expect(result.error).toContain('冲突');
+  await expect(readFile(join(dir, 'other/data'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(readFile(join(dir, 'other/tool.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
@@ -91,4 +92,69 @@ it('刚创建的工具尚未登记时重名新建不覆盖其附件', async () =
   expect(await create('first')).toMatchObject({ ok: true });
   expect((await create('second')).error).toBeDefined();
   expect(await readFile(join(dir, 'extra/data'), 'utf8')).toBe('first');
+});
+
+it.each([
+  {},
+  { content: null },
+  { content: 1 },
+  { relPath: 1, content: 'x' },
+])('附件字段缺失或不是字符串时整批拒绝，保留定义与原文件 %j', async fields => {
+  const { call, file, dir } = await boot();
+  const data = join(dir, 'demo/data');
+  await writeFile(data, 'keep');
+  const result = await call('update', {
+    name: 'demo',
+    description: '新说明',
+    files: [{ relPath: 'data', ...fields }],
+  });
+  expect(result.error).toContain('字符串');
+  expect(await readFile(data, 'utf8')).toBe('keep');
+  expect(parse(await readFile(file, 'utf8'))).toEqual(base);
+});
+
+it.each([
+  [['data', 'data/item'], []],
+  [['data/part/item', 'data'], []],
+  [['data', 'data'], []],
+  [['data', 'Data/item'], []],
+  [['data', 'data\\x'], []],
+  [['data', 'tool.yaml/item'], []],
+  [['data'], ['data/item']],
+  [['data/item'], ['data']],
+  [['data'], ['data']],
+] as const)('更新前拒绝冲突的附件路径，写 %j，删 %j', async (writes, removeFiles) => {
+  const { call, dir } = await boot();
+  const file = join(dir, 'demo/data');
+  await writeFile(file, 'keep');
+  const result = await call('update', {
+    name: 'demo',
+    files: writes.map(relPath => ({ relPath, content: 'changed' })),
+    removeFiles,
+  });
+  expect(result.error).toContain('冲突');
+  expect(await readFile(file, 'utf8')).toBe('keep');
+});
+
+it('允许同一子目录下的不同文件与空字符串内容', async () => {
+  const { call, dir } = await boot();
+  const files = ['a/x', 'a/y', 'ab'].map(relPath => ({ relPath, content: '' }));
+  expect(await call('update', { name: 'demo', files })).toMatchObject({ ok: true });
+  for (const file of files) expect(await readFile(join(dir, 'demo', file.relPath), 'utf8')).toBe('');
+});
+
+it.each([{ files: null }, { removeFiles: 'x' }])('附件清单不是数组时不写定义 %j', async args => {
+  const { call, file } = await boot();
+  const result = await call('update', { name: 'demo', description: '新说明', ...args });
+  expect(result.error).toContain('数组');
+  expect(parse(await readFile(file, 'utf8'))).toEqual(base);
+});
+
+it.each(['缺失', '无效'])('更新时目录中的定义%s，不创建附件', async state => {
+  const { call, file, dir } = await boot();
+  if (state === '缺失') await rm(file);
+  else await writeFile(file, '{}');
+  const result = await call('update', { name: 'demo', files: [{ relPath: 'data', content: 'x' }] });
+  expect(result.error).toContain('工具定义已变化');
+  await expect(readFile(join(dir, 'demo/data'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
