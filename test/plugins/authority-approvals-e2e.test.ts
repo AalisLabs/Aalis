@@ -18,6 +18,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { markTriggered } from '../../packages/api-trigger/src/index.js';
 import { type App, definePlugin, hostConfig, optional, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -603,6 +604,26 @@ describe('免确认：够门槛的直接做，不够门槛的直接拒、不出�
     expect(s.runs()).toBe(0);
     expect((await s.call(hand(MINE, OWNER)).result).content).toBe('ran');
     expect(s.pushed()).toEqual([]);
+  });
+
+  it('开了免确认：判定要问的只看这一轮的人是不是全是 owner，权限组与门槛覆盖都不放宽：组员与门槛调到 0 之后的群友都直接拒', async () => {
+    const s = await setup({
+      level: 1,
+      confirm: false,
+      judgments: [{ ok: true, inRange: true, ask: '<写受保护的路径>' }],
+      boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true },
+      appConfig: {
+        authorityGroups: { helpers: [`tool:${PROBE}`] },
+        authorityOverrides: { [`tool:${PROBE}`]: { level: 0, inScope: 0 } },
+      },
+    });
+    (s.host.authority.use as AuthorityManager).setUserGroups(MEMBER_QQ, ['helpers']);
+    expect((await s.call(hand(ROOM, MEMBER_QQ)).result).content).toContain('refused');
+    expect((await s.call(hand(ROOM, L1_QQ)).result).content).toContain('refused');
+    expect((await s.call(several(ROOM, [OWNER_QQ, MEMBER_QQ])).result).content).toContain('refused');
+    expect(s.pushed()).toEqual([]);
+    expect(s.runs()).toBe(0);
+    expect((await s.call(several(ROOM, [OWNER_QQ, OWNER])).result).content).toBe('ran');
   });
 
   it('全机档没开免确认：确认照问', async () => {

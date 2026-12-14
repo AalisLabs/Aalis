@@ -176,27 +176,26 @@ async function run(caps: Caps): Promise<void> {
     const capability = `${g.type}:${g.name}`;
     const alias = `${g.type}:${g.alias}`;
     // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
-    // 交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），有在范围外的按普通门槛。会话开了免确认（要人批时不是直接拒绝）
-    // 的不出卡：判定要问的本该只有 owner 批，门槛就按 owner
+    // 交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），有在范围外的按普通门槛
     const policy = manager.policyOf(capability, g.policy, alias);
     const boundary = boundaryOf(g);
     const noConfirm = boundary?.noConfirm === true && boundary.onBoundary !== 'deny';
-    const level: Threshold =
-      noConfirm && asks.length > 0
-        ? 'owner'
-        : g.judgments !== undefined && !out
-          ? (policy.inScope ?? policy.level)
-          : policy.level;
+    const level: Threshold = g.judgments !== undefined && !out ? (policy.inScope ?? policy.level) : policy.level;
     const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
+    // 会话开了免确认（要人批时不是直接拒绝）的不出卡。判定要问的只有这一轮的人全是 owner 时直接做：与卡上「只有 owner 能批」
+    // 同一个判据，权限组与门槛覆盖都不放宽它；其余够门槛的直接做，不够的直接拒
+    if (noConfirm) {
+      if (asks.length > 0 && !manager.meetsLevel(g.people, 'owner')) {
+        return { ok: false, reason: t('ownerOnlyCapability', { capability }) };
+      }
+      return access ? { ok: false, reason: access.below } : { ok: true };
+    }
     // 要确认：判定要问的（越界或碰受保护的路径）与有在范围外的一律要；全部在范围内的按声明（owner 也受它约束，防注入借权），没人
-    // 可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免。开了免确认的全都免
+    // 可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免
     const confirm =
-      !noConfirm &&
-      (asks.length > 0 || out || (policy.confirm && !(g.skipConfirm && manager.meetsLevel(g.people, 'owner'))));
+      asks.length > 0 || out || (policy.confirm && !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
     if (!access && !confirm) return { ok: true };
-    // 免确认时不出卡：门槛不够的直接拒
-    if (noConfirm && access) return { ok: false, reason: access.below };
 
     // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
     if (g.type === 'command') {
