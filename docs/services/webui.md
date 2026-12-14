@@ -21,7 +21,7 @@ WebUI 是 Aalis 的 **Web 管理后台**：启动一个 HTTP 服务器，提供 
 
 ```ts
 export interface WebUIService {
-  getPort(): number;
+  getPort(): number | undefined; // 实际监听的端口（配 0 时是系统挑的）；还没开始监听、监听没成时为 undefined
   getHost(): string;
   addPage(page: PageDefinition, instance: string): () => void;
   invalidate(instance: string, pageKey: string, componentId?: string, sessionId?: string): void;

@@ -16,7 +16,7 @@
 
 ```ts
 interface WebUIService {
-  getPort(): number;
+  getPort(): number | undefined;
   getHost(): string;
   addPage(page: PageDefinition, instance: string): () => void;
   invalidate(instance: string, pageKey: string, componentId?: string, sessionId?: string): void;
@@ -24,6 +24,7 @@ interface WebUIService {
 }
 ```
 
+- `getPort`：HTTP 服务实际监听的端口，`port` 配 0 时是系统挑的那个。服务在开始监听之前就发布，要用它的插件这时已能调它：还没开始监听、监听没成时为 `undefined`。
 - `addPage`：登记一个页面，归属插件实例 `instance`；同一实例同一 key 再登记就是替换。按质量门槛校验（见下文），不过就不登记并记一条错误日志。返回的撤回只撤这一次登记。
 - `invalidate`：页面数据变了，推给打开着它的界面，按实例、页面、组件与会话合并短时间内的连发。
 - `addNotice`：登记一条提示，归属 `instance`；同一实例同一 id 再登记就是替换。`open` 指向的不是本实例位置为 `plugin` 或 `settings` 的已登记页面时不登记，记一条错误日志。

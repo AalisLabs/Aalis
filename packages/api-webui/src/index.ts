@@ -22,8 +22,8 @@ import { t } from './texts.js';
  * {@link BoundWebui} 的 definePage 与 notify 登记，归属与撤回由门面管。
  */
 export interface WebUIService {
-  /** 获取 HTTP 服务监听端口 */
-  getPort(): number;
+  /** HTTP 服务实际监听的端口（配置为 0 时是系统挑的那个）；还没开始监听、监听没成时为 undefined */
+  getPort(): number | undefined;
   /** 获取 HTTP 服务监听地址 */
   getHost(): string;
   /**

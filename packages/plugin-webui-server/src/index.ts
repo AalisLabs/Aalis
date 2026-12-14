@@ -404,9 +404,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
   // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
   lifecycle.use.signal.throwIfAborted();
-  /** 实际监听的端口，开始监听时取定：登录 cookie 的名字并进它 */
-  let listenPort: number;
-  const auth = createAuthSystem(authToken, localizer, names, () => listenPort);
+  /** 实际监听的端口，开始监听时取定，之前没有：登录 cookie 的名字并进它（开始监听之后才有请求，认证取它时一定有） */
+  let listenPort: number | undefined;
+  const auth = createAuthSystem(authToken, localizer, names, () => listenPort!);
 
   const expressApp = express();
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
@@ -1236,8 +1236,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   // === 注册 WebUI 服务 ===
+  // 在开始监听之前发布：服务一发布，要用它的插件就可以起、可以调它（页面登记不等监听）。端口报实际监听的，配成 0 时是系统挑的
+  // 那个；还没开始监听、监听没成时没有，报 undefined
   const webuiService: WebUIService = {
-    getPort: () => uiConfig.port,
+    getPort: () => listenPort,
     getHost: () => uiConfig.host,
     addPage: pages.addPage,
     invalidate: pages.invalidate,

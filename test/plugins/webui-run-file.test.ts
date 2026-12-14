@@ -14,7 +14,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostPaths } from '../../packages/api-host-paths/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { webuiServer as webuiService } from '../../packages/api-webui/src/index.js';
+import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -45,9 +46,9 @@ const WAIT = { timeout: 3000, interval: 20 };
 
 /**
  * webui-server 加上它要的最少几样：host-paths（临时数据目录）、事件、内存 storage、什么都不做的会话服务替身。
- * prepare 在启用 webui-server 之前对数据目录做手脚
+ * prepare 在启用 webui-server 之前对数据目录做手脚、登记别的插件
  */
-async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) {
+async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths, app: App) => unknown) {
   const infos: string[] = [];
   const warns: string[] = [];
   const logger: Logger = {
@@ -62,7 +63,7 @@ async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) 
   const home = mkdtempSync(join(tmpdir(), 'aalis-run-file-'));
   homes.push(home);
   const paths = provideHostPaths(app, home);
-  prepare?.(paths);
+  await prepare?.(paths, app);
   provideEvents(app);
   const files: MemoryFiles = new Map();
   const bound = app.bind({ provide });
@@ -77,8 +78,8 @@ async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) 
 }
 
 /** 启动并等运行文件写出 */
-async function start(host?: string) {
-  const launched = await launch(host);
+async function start(host?: string, prepare?: Parameters<typeof launch>[1]) {
+  const launched = await launch(host, prepare);
   const runFile = join(launched.paths.run, 'webui.json');
   const info = await vi.waitFor(() => JSON.parse(readFileSync(runFile, 'utf-8')) as Record<string, string>, WAIT);
   return { ...launched, runDir: launched.paths.run, runFile, info };
@@ -116,6 +117,27 @@ describe('WebUI 服务的运行文件', () => {
     expect(Number(new URL(info.url).port)).toBeGreaterThan(0);
     await vi.waitFor(() => expect(String(files.get('data:/webui/access.txt'))).toContain(`URL: ${info.url}`), WAIT);
     expect(infos).toContain(`WebUI 已启动: ${info.url}`);
+  });
+
+  it('端口配 0 时，交出的服务报的端口是实际监听的：开始监听之前没有（undefined），之后不是 0', async () => {
+    // 服务一发布，要用它的插件就可以起：这时还没开始监听
+    const before: Array<number | undefined> = [];
+    const { app, info } = await start(undefined, async (_paths, app) => {
+      await app.plugins.register(
+        definePlugin({
+          name: 'zz-port-reader',
+          uses: { webui: webuiService },
+          apply({ webui }) {
+            before.push(webui.use.getPort());
+          },
+        }),
+      );
+    });
+    expect(before).toEqual([undefined]);
+    const port = app.bind({ webui: webuiService }).webui.use.getPort();
+    expect(port).not.toBe(0);
+    expect(port).toBe(Number(new URL(info.url).port));
+    expect((await fetch(`http://127.0.0.1:${port}/api/auth/status`)).ok).toBe(true);
   });
 
   it('运行文件写不进去时记一条告警，不留临时文件，WebUI 照常运行', async () => {
