@@ -125,6 +125,19 @@ describe('内置类别', () => {
     ]);
   });
 
+  it('凭据：RubyGems 的发布令牌 ~/.gem/credentials 与 uv 的凭据库 ~/.local/share/uv/credentials 算，同目录下别的不算', () => {
+    expectHits('guardReadWrite', [
+      ['/u/.gem/credentials', true],
+      ['/u/.gem/bin/rake', false],
+      ['/u/.gem/specs/x', false],
+      ['/u/.local/share/uv/credentials', true],
+      ['/u/.local/share/uv/credentials/credentials.toml', true],
+      ['/u/.local/share/uv/python/x', false],
+      ['/u/.local/share/uv/tools/x', false],
+      ['/u/.local/bin/uv', false],
+    ]);
+  });
+
   it('git 的钩子、配置与能把目录变成 git 仓库的文件', () => {
     expectHits('guardWrite', [
       ['/u/code/proj/.git/hooks/pre-commit', true],
@@ -562,6 +575,41 @@ describe('触及插件的配置', () => {
       expect(read('config.toml')).toMatchObject({ status: 0, stdout: 'config.toml' });
       expect(read('credentials.toml').status).not.toBe(0);
       expect(read('credentials').status).not.toBe(0);
+    },
+  );
+
+  it.skipIf(process.platform !== 'darwin')(
+    'RubyGems 与 uv 的凭据：读要问；隔离档的沙箱里 ~/.gem、~/.local 作为工具链目录读得到，凭据读不到',
+    async () => {
+      const gem = dir(join(dirs.user, '.gem'));
+      const local = dir(join(dirs.user, '.local'));
+      const uvCredentials = dir(join(local, 'share', 'uv', 'credentials'));
+      const uvTool = dir(join(local, 'share', 'uv', 'tools'));
+      const files = {
+        gemCredentials: join(gem, 'credentials'),
+        gemOther: join(gem, 'specs.txt'),
+        uvCredentials: join(uvCredentials, 'credentials.toml'),
+        uvOther: join(uvTool, 'receipt.toml'),
+      };
+      for (const [name, path] of Object.entries(files)) writeFileSync(path, name);
+      const { credential, session, app } = await projectCredential();
+      expect(await verdict(credential, files.gemCredentials, 'read')).toContain(READ_WRITE);
+      expect(await verdict(credential, files.uvCredentials, 'read')).toContain(READ_WRITE);
+      expect(await verdict(credential, files.gemOther, 'read')).toBe('allow');
+      expect(await verdict(credential, files.uvOther, 'read')).toBe('allow');
+      await app
+        .bind({ sessionSettings })
+        .sessionSettings.use.update(
+          { sessionId: session },
+          { plugin: reachPlugin.name, key: 'tier', value: 'isolated' },
+        );
+      const profile = seatbeltProfile(credential.sandboxPolicy(), [gem, local]);
+      const read = (path: string) =>
+        spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/cat', path], { encoding: 'utf-8' });
+      expect(read(files.gemOther)).toMatchObject({ status: 0, stdout: 'gemOther' });
+      expect(read(files.uvOther)).toMatchObject({ status: 0, stdout: 'uvOther' });
+      expect(read(files.gemCredentials).status).not.toBe(0);
+      expect(read(files.uvCredentials).status).not.toBe(0);
     },
   );
 

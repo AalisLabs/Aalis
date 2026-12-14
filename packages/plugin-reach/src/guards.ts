@@ -154,9 +154,12 @@ const CATEGORIES: readonly Category[] = [
         '.git-credentials',
         '.docker/config.json',
         '.kube/config',
-        // cargo 的发布令牌：~/.cargo 在 PATH 里时是沙箱放读的工具链目录，这两份另拒
+        // 放在工具链目录里的凭据：所在目录的 bin 在 PATH 里时整个目录是沙箱放读的工具链目录，这几份另拒。cargo 的发布令牌，
+        // RubyGems 的发布令牌（~/.gem/bin），uv 的凭据库（~/.local/bin 在 PATH 里时放读整个 ~/.local）
         '.cargo/credentials.toml',
         '.cargo/credentials',
+        '.gem/credentials',
+        '.local/share/uv/credentials',
       ),
   },
   {

@@ -151,7 +151,7 @@ definePlugin({
 | 名字 | 类别 | 包含 | 系统 |
 |---|---|---|---|
 | `@aalis-data` | Aalis 的数据与密钥 | 数据目录里除默认工作区（`workspace/`）、`self/`、日志与主配置以外的全部：`secrets.yaml`、插件状态、缓存、`run`、临时区（包括别的会话的；本会话临时区由触及按会话放回）、聊天窗口的文件夹（`places/`，按会话补上：放窗口文件夹的目录按激活时取的真实路径整个算，本会话的主目录除外，即窗口的会话自己的窗口文件夹）、会话附件；`secrets.yaml` 与布局里的这几处各以自己为根另列一条，链接到别处时按真实路径补上。另有同一部署下其他实例的数据目录（部署目录下的 `data/` 与 `data-*/` 中本实例以外的；用 `--data` 放在别处的实例与别的部署目录里的实例覆盖不到）。去掉它，她在沙箱里能读密钥、改自己的权限状态；目录校验照旧按数据目录的布局拒（见下文「目录校验」） | 全部 |
-| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`、cargo 的发布令牌（`~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`：`~/.cargo` 在 PATH 里时是沙箱放读的工具链目录，这两份照样拒） | 全部 |
+| `@credentials` | 凭据 | `~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`、cargo 的发布令牌（`~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`）、RubyGems 的发布令牌 `~/.gem/credentials`、uv 的凭据库 `~/.local/share/uv/credentials`（所在目录的 `bin` 在 PATH 里时 `~/.cargo`、`~/.gem`、`~/.local` 是沙箱放读的工具链目录，这几份照样拒） | 全部 |
 | `@keychain` | 钥匙串 | `~/Library/Keychains` | macOS |
 | `@env` | .env 文件 | 任何目录下的 `.env*`（名为 `.env*` 的目录整棵都算），豁免 `.env.example`、`.env.sample`、`.env.template`；默认工作区等放行的地方里的照样拦 | 全部 |
 | `@browsers` | 浏览器资料 | 常见浏览器的配置与数据目录（macOS 上 Edge 的 Beta、Dev、Canary 各有独立目录，Linux 含 Snap 与 Flatpak 装的） | macOS、Linux |

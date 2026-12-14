@@ -67,7 +67,7 @@ const SOURCE = {
     '数据目录里除默认工作区、self、日志与主配置以外的全部：secrets.yaml、插件状态、缓存、运行中的文件、临时区、聊天窗口的文件夹（本会话所在窗口的除外）、会话附件；同一部署下别的实例的数据目录',
   guardCredentials: '凭据',
   guardCredentialsNote:
-    '~/.ssh、~/.aws、~/.config/gh、~/.gnupg、~/.npmrc、~/.netrc、~/.git-credentials、~/.docker/config.json、~/.kube/config、~/.cargo/credentials.toml、~/.cargo/credentials',
+    '~/.ssh、~/.aws、~/.config/gh、~/.gnupg、~/.npmrc、~/.netrc、~/.git-credentials、~/.docker/config.json、~/.kube/config、~/.cargo/credentials.toml、~/.cargo/credentials、~/.gem/credentials、~/.local/share/uv/credentials',
   guardKeychain: '钥匙串',
   guardKeychainNote: '~/Library/Keychains',
   guardEnv: '.env 文件',

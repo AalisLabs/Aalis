@@ -72,7 +72,7 @@ export default defineLocale<Source>()({
     'Everything in the data folder except the default workspace, self, the logs and the main config: secrets.yaml, plugin state, caches, runtime files, the temp area, the chat window folders (except the one the session is in) and session attachments; the data folders of other instances in the same deployment',
   guardCredentials: 'Credentials',
   guardCredentialsNote:
-    '~/.ssh, ~/.aws, ~/.config/gh, ~/.gnupg, ~/.npmrc, ~/.netrc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config, ~/.cargo/credentials.toml, ~/.cargo/credentials',
+    '~/.ssh, ~/.aws, ~/.config/gh, ~/.gnupg, ~/.npmrc, ~/.netrc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config, ~/.cargo/credentials.toml, ~/.cargo/credentials, ~/.gem/credentials, ~/.local/share/uv/credentials',
   guardKeychain: 'Keychain',
   guardKeychainNote: '~/Library/Keychains',
   guardEnv: '.env files',
