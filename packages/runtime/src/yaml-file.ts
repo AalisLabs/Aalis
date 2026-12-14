@@ -5,6 +5,7 @@ import {
   type FSWatcher,
   watch as fsWatch,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -13,8 +14,8 @@ import {
 import { basename, dirname } from 'node:path';
 import { ConfigSaveRefusedError } from '@aalis/api-host-config';
 import { describeNonMapping, type Logger } from '@aalis/core';
-import { resolveText, type TextRef, toSource, withText } from '@aalis/schema-i18n';
-import { parseDocument } from 'yaml';
+import { isTextError, resolveText, TextError, type TextRef, toSource, withText } from '@aalis/schema-i18n';
+import { isPair, isScalar, isSeq, LineCounter, parseDocument, visit } from 'yaml';
 import { t } from './texts.js';
 
 // ============================================================
@@ -59,9 +60,10 @@ interface YamlFile<T> {
 /**
  * yaml 解析错误的可公开描述：只给错误码与行列。yaml 的报错 message 可能带原文（例如
  * `Unexpected ${token.source} in …`、block scalar 头部的多余字符），配置与密钥文件的原文可能就是密钥，
- * 随日志进 latest.log 与 WebUI 日志页就是泄漏。
+ * 随日志进 latest.log 与 WebUI 日志页就是泄漏。读入时拒收的写法（见 {@link parseYamlText}）自带说法与行列，原样交出。
  */
 function describeYamlError(err: unknown): string | TextRef {
+  if (isTextError(err)) return err.text;
   const e = err as { code?: unknown; linePos?: ReadonlyArray<{ line: number; col: number }> } | null;
   const code = typeof e?.code === 'string' ? e.code : t('yamlSyntax');
   const at = e?.linePos?.[0];
@@ -76,18 +78,61 @@ function english(text: string | TextRef): string {
 /**
  * 解析 YAML 文本：错误抛出，警告（例如把 `!xxx` 当成标签、值变成空）记一行错误码与行列。不用 yaml 的 parse()：
  * 它把警告连同原文经 process.emitWarning 打到 stderr。toJS() 遇到以集合作键时同样会这样打（不进 doc.warnings），
- * logLevel 设为 error 关掉
+ * logLevel 设为 error 关掉。
+ *
+ * 写成整数、超出能精确表示范围的数同样当写坏抛出（说法里点名键路径与行列，不带值）：toJS() 把它舍入成最接近的双精度数，
+ * 之后整份落盘就把舍入后的数写回文件。判据是解析成整数的标量，原文按整数读（BigInt）与解析出的值不相等；原文不是 BigInt
+ * 认的整数写法（带小数点、指数、下划线）的不查。安全整数不查：BigInt 与 YAML 读法相同的写法（十进制、0x、0o）读出安全整数时
+ * 不可能是舍入出来的，而 YAML 1.1 里 0 开头的八进制（`0755` 是 493）BigInt 按十进制读，查了会误报
  */
 function parseYamlText(text: string, label: string, logger: Logger): unknown {
-  const doc = parseDocument(text, { logLevel: 'error' });
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(text, { logLevel: 'error', lineCounter });
   if (doc.errors.length > 0) throw doc.errors[0];
   for (const warning of doc.warnings) logger.warn(`${label}有可疑写法：${toSource(describeYamlError(warning))}`);
+  visit(doc, {
+    Scalar(_key, node, ancestors) {
+      const { value } = node;
+      if (typeof value !== 'number' || !Number.isInteger(value) || Number.isSafeInteger(value)) return;
+      let exact: bigint;
+      try {
+        exact = BigInt(node.source as string);
+      } catch {
+        return;
+      }
+      if (exact === BigInt(value)) return;
+      const { line, col } = lineCounter.linePos(node.range![0]);
+      throw new TextError(
+        t('yamlPosition', { code: t('yamlInexactInteger', { path: keyPath(ancestors, node) }), line, col }),
+      );
+    },
+  });
   return doc.toJS();
 }
 
-export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOptions<T>): YamlFile<T> {
+/**
+ * 节点在文档里的键路径，写法同配置的拷贝报错：键用点接，下标写成 [i]。节点是映射的键时点名它所在的映射，不带键本身
+ */
+function keyPath(ancestors: readonly unknown[], node: unknown): string {
+  let path = '';
+  ancestors.forEach((parent, i) => {
+    const child = ancestors[i + 1] ?? node;
+    if (isSeq(parent)) path += `[${parent.items.indexOf(child)}]`;
+    else if (isPair(parent) && child === parent.value)
+      path += `${path ? '.' : ''}${String(isScalar(parent.key) ? parent.key.value : parent.key)}`;
+  });
+  return path;
+}
+
+/**
+ * 打开数据目录里的一个 YAML 文档文件。`givenPath` 是符号链接时打开那一刻取一次它指向的真实路径，此后读、写前比对、原子写、
+ * 监听与给人看的路径都用它：保存之后链接还在、指向的那份是新内容，别处改了那份热重载收得到。运行中把文件换成链接或改了
+ * 链接的指向不跟踪；文件不存在或链接断着时照给的路径
+ */
+export function openYamlFile<T extends object>(givenPath: string, opts: YamlFileOptions<T>): YamlFile<T> {
   const { label, logger } = opts;
-  const dataDir = dirname(absPath);
+  const absPath = existsSync(givenPath) ? realpathSync(givenPath) : givenPath;
+  const fileDir = dirname(absPath);
   let raw: string | null = null;
   // 拒写之后调用方手里的文档（常连同运行态）已领先于文件：下一次文件变更不论内容是否等于 raw 都要投递，
   // 让宿主按文件重新核对。否则把文件原样改回的「修好」会被当成空变更跳过，文档与运行态从此偏离文件，
@@ -103,7 +148,7 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
     try {
       parsed = parseYamlText(raw, label.source, logger) ?? {};
     } catch (err) {
-      // 启动时语法错误照样响亮拒启，消息里只有错误码与行列（崩溃日志同为暴露面）
+      // 启动时语法错误与拒收的大整数照样响亮拒启，消息里只有错误码或说法与行列，不带原文（崩溃日志同为暴露面）
       throw new Error(`Could not parse the ${english(label)} ${absPath}: ${english(describeYamlError(err))}`);
     }
     // 「解析成功但不是映射」同样上抛，不能放进下游摊开再写回磁盘。空文件视同空映射（?? {} 已兜）
@@ -140,7 +185,8 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
       }
       // 原子写：先写临时文件再 rename（同目录同分区，rename 原子覆盖）。直接 writeFileSync 是 O_CREAT|O_TRUNC，
       // 写中断（磁盘写满、进程被杀）时盘上留下 0 字节或半截 YAML，空文件还会被当成空文档放行。
-      // watch() 守的是目录，rename 换 inode 不会打断监听。
+      // absPath 是链接指向的真实路径：临时文件建在那份旁边，rename 换掉的是那份而不是链接，链接指向别的磁盘时也不跨分区。
+      // watch() 守的是那份所在的目录，rename 换 inode 不会打断监听。
       const tmp = `${absPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
       // 临时文件建出来就是收紧的权限：按默认 umask 建出再 chmod，其间或进程在 rename 前被杀时，目录里就有一份
       // 权限更宽的副本；rename 让目标继承 tmp 的权限
@@ -177,7 +223,7 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
     watch(onChange) {
       if (watcher) return () => {};
       // 守目录而非文件：文件可能尚未落盘，建出来时也要能接上
-      if (!existsSync(dataDir)) return () => {};
+      if (!existsSync(fileDir)) return () => {};
       const fileName = basename(absPath);
       try {
         const schedule = () => {
@@ -228,8 +274,9 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
           }, 300);
         };
         // 必须监听目录，不能监听文件本身：fs.watch 绑的是那一刻的 inode，编辑器保存与本模块的 save
-        // 都是「写临时文件 → rename」，换了 inode 之后绑在旧 inode 上的 watcher 永不触发，也没有任何报错
-        watcher = fsWatch(dataDir, (_event, filename) => {
+        // 都是「写临时文件 → rename」，换了 inode 之后绑在旧 inode 上的 watcher 永不触发，也没有任何报错。
+        // 监听的是链接指向的那份所在的目录：别处改了那份，链接所在的目录里没有事件
+        watcher = fsWatch(fileDir, (_event, filename) => {
           // filename 平台不保证非空；为空时不过滤，交给内容比对兜底
           if (filename && basename(filename.toString()) !== fileName) return;
           schedule();

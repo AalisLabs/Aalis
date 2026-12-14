@@ -1106,7 +1106,7 @@ function fallBack(
 ): unknown {
   if (entry.onInvalid === 'error') throw new UnrecoverableField(path, safeInvalidReason(reason), false);
   if (entry.default !== undefined) {
-    warn(`配置项 ${path} ${reason.text.source}，改用默认值 ${describeDefault(entry.default)}`);
+    warn(`配置项 ${path} ${reason.text.source}，改用默认值 ${JSON.stringify(entry.default)}`);
     return cloneConfigValue(entry.default);
   }
   if (entry.required) throw new UnrecoverableField(path, reason.text, false);
@@ -1122,14 +1122,6 @@ function safeInvalidReason({ code, text }: Reason): TextRef {
   if (code === 'not-option') return t('notOptionHidden');
   if (code === 'pattern') return t('patternHidden');
   return text;
-}
-
-function describeDefault(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
 }
 
 const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -1246,15 +1238,13 @@ export function sameConfigValue(a: unknown, b: unknown): boolean {
   );
 }
 
-// PluginMeta.configSchema 由本包经 declaration merging 挂上。
-// type-only import 仅作模块增强的解析锚点，编译后擦除——本包不依赖内核的运行时。
+// ============================================================
+// PluginMeta.configSchema 与 reusable 由本包经 declaration merging 挂上：内核对表单词汇与配置段的写法零感知，
+// 插件拿到的却是强类型（写错 type、漏 label 在编译期即报）。type-only import 只作模块增强的解析锚点，编译后擦除，
+// 本包不依赖内核的运行时。
+// ============================================================
 import type {} from '@aalis/kernel';
 
-// ============================================================
-// PluginMeta.configSchema 与 reusable 由本包经 declaration merging 挂上——
-// 内核对表单词汇与配置段的写法零感知（词汇出核），插件拿到的却是强类型（写错
-// type / 漏 label 在编译期即报），而非以前内核声明的 opaque Record。
-// ============================================================
 declare module '@aalis/kernel' {
   interface PluginMeta {
     /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */

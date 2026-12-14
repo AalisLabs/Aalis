@@ -50,7 +50,7 @@ export interface ConfigNotes {
 }
 
 /**
- * 配置提供者：负责持久化层。文档由宿主在构造前自己加载好传入，provider 不必提供 load()。
+ * 配置提供者：负责持久化层。文档由宿主在构造前自己加载好传入。
  */
 export interface ConfigProvider {
   /**

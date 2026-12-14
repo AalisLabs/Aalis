@@ -157,6 +157,33 @@ describe('配置无法拷贝时管理动作返回 false', () => {
   });
 });
 
+describe('嵌套至多 64 层：配置本身是第 1 层', () => {
+  /** depth 层的纯对象：最里面一层是 { leaf: 1 } */
+  const nested = (depth: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = { leaf: 1 };
+    for (let i = 1; i < depth; i++) value = { a: value };
+    return value;
+  };
+
+  it('register：64 层的配置受理，65 层的返回 false、不登记，error 点名过深', async () => {
+    const { app, log } = mk();
+    expect(await accepted(app.plugins.register(definePlugin({ name: 'deep', apply() {} }), nested(64)))).toBe(true);
+    expect(app.plugins.getPlugin('deep')?.config).toEqual(nested(64));
+    expect(app.plugins.register(definePlugin({ name: 'deeper', apply() {} }), nested(65))).toBe(false);
+    expect(app.plugins.getPlugin('deeper')).toBeUndefined();
+    expect(log.records.some(r => r.level === 'error' && r.message.includes('nested deeper than 64 levels'))).toBe(true);
+  });
+
+  it('reload：64 层的新配置受理并换上，65 层的返回 false、旧配置留着', async () => {
+    const { app } = mk();
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }), { v: 1 });
+    expect(await accepted(app.plugins.reload('p', { config: nested(64) }))).toBe(true);
+    expect(app.plugins.getPlugin('p')?.config).toEqual(nested(64));
+    expect(app.plugins.reload('p', { config: nested(65) })).toBe(false);
+    expect(app.plugins.getPlugin('p')?.config).toEqual(nested(64));
+  });
+});
+
 describe('拒收日志的错误', () => {
   it('配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息；登记被拒记 error，重载被拒记 warn，都记在那个实例名下', async () => {
     const calls: Array<{ scope: string; level: string; message: string; args: unknown[] }> = [];

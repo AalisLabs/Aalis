@@ -70,9 +70,10 @@ interface FsSecretsProviderResult {
 
 /**
  * 创建基于数据目录 `secrets.yaml` 的密钥存储：顶层是「键 → 值」的映射。读写、拒写与监听同配置文件，
- * 另有四处不同：文件不存在时按空映射处理、不告警（第一次保存时建出）；运行中改成空文件或只剩注释时按空映射处理；
+ * 另有五处不同：文件不存在时按空映射处理、不告警（第一次保存时建出）；运行中改成空文件或只剩注释时按空映射处理；
  * 原子写的临时文件一律以 0600 创建，不沿用原文件的权限位；每次保存按交来的键值整份重新生成，不沿用盘上那一份：
- * 手写的注释（行尾注释也算）不保留，键按交来的次序写。
+ * 手写的注释（行尾注释也算）不保留，键按交来的次序写；生成的文本与盘上相同时也照写，顺带把权限位收回 0600
+ * （配置文件这种情况不重写）。
  */
 export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecretsProviderResult {
   assertAbsolute('Secrets file path', absPath);

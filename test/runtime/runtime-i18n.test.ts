@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -49,7 +49,8 @@ describe('拒写说明', () => {
     ['aalis.config.yaml', createFsYamlConfigProvider, 'config file'],
     ['secrets.yaml', createFsSecretsProvider, 'secrets file'],
   ] as const)('%s：英文读者看到英文的文件称呼，中文读者看到原文；仍是 ConfigSaveRefusedError', (name, open, label) => {
-    const dir = mkdtempSync(join(tmpdir(), 'aalis-runtime-i18n-'));
+    // 说明里给的是实际读写的那份的真实路径：系统临时目录本身可能经链接到达，这里先取真实路径
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-runtime-i18n-')));
     dirs.push(dir);
     const file = join(dir, name);
     writeFileSync(file, 'mark: a\n');

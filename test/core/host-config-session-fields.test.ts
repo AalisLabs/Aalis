@@ -331,37 +331,6 @@ describe('host-config 的 watch', () => {
     expect(w.seen.calls).toBe(0);
   });
 
-  it('两个写入口同一个口径：外来对象里 JSON 解出的 __proto__ 等键不进文档，函数在写入方抛', () => {
-    const w = world({ plugins: { p: { v: 1 } } });
-    const polluted = JSON.parse('{"a":{"__proto__":{"x":1},"b":[{"constructor":2,"c":3}]}}') as Record<string, unknown>;
-    w.host.set('zz-key', polluted);
-    w.host.setPluginConfig('p', polluted);
-    for (const doc of [w.store.get('zz-key'), w.store.getPluginConfig('p')]) {
-      expect(JSON.stringify(doc)).toBe('{"a":{"b":[{"c":3}]}}');
-    }
-    expect(() => w.host.setPluginConfig('p', { fn: () => {} })).toThrow();
-    expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
-  });
-
-  it('applyPluginConfig 提交的配置与写文档同一个口径：JSON 解出的 __proto__ 等键进不了运行态，运行态与文档一致；函数当场抛，两边都不动', async () => {
-    const w = world({ plugins: { p: {} } });
-    const seen: unknown[] = [];
-    const plain = definePlugin({ name: 'p', uses: { config }, apply: ({ config: own }) => void seen.push(own.use) });
-    await registerFromDoc(w.app, w.store, plain);
-    const submitted = JSON.parse('{"__proto__":{"x":1},"a":{"b":[{"constructor":2,"c":3}]}}');
-    expect((await w.host.applyPluginConfig('p', submitted)).status).toBe('applied');
-    await pluginsSettled(w.app);
-    for (const got of [seen.at(-1), w.app.plugins.getPlugin('p')?.config, w.store.getPluginConfig('p')]) {
-      expect(JSON.stringify(got)).toBe('{"a":{"b":[{"c":3}]}}');
-    }
-    expect(configToReload(w.app, w.store, 'p', 'zz-sync')).toBeUndefined();
-
-    await expect(w.host.applyPluginConfig('p', { fn: () => {} })).rejects.toThrow();
-    await pluginsSettled(w.app);
-    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ a: { b: [{ c: 3 }] } });
-    expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
-  });
-
   it('applyPluginConfig 受理且文档变了时通知一次，落盘失败也通知；文档没变、refused 都不通知', async () => {
     let failSave = false;
     const w = world(
@@ -423,6 +392,39 @@ describe('host-config 的 watch', () => {
     await notified();
     expect(w.store.getPluginConfig('r')).toEqual({ known: 0, mood: 'calm' });
     expect(w.seen.calls).toBe(2);
+  });
+});
+
+describe('写入口的拷贝口径', () => {
+  it('两个写入口同一个口径：外来对象里 JSON 解出的 __proto__ 等键不进文档，函数在写入方抛', () => {
+    const w = world({ plugins: { p: { v: 1 } } });
+    const polluted = JSON.parse('{"a":{"__proto__":{"x":1},"b":[{"constructor":2,"c":3}]}}') as Record<string, unknown>;
+    w.host.set('zz-key', polluted);
+    w.host.setPluginConfig('p', polluted);
+    for (const doc of [w.store.get('zz-key'), w.store.getPluginConfig('p')]) {
+      expect(JSON.stringify(doc)).toBe('{"a":{"b":[{"c":3}]}}');
+    }
+    expect(() => w.host.setPluginConfig('p', { fn: () => {} })).toThrow();
+    expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
+  });
+
+  it('applyPluginConfig 提交的配置与写文档同一个口径：JSON 解出的 __proto__ 等键进不了运行态，运行态与文档一致；函数当场抛，两边都不动', async () => {
+    const w = world({ plugins: { p: {} } });
+    const seen: unknown[] = [];
+    const plain = definePlugin({ name: 'p', uses: { config }, apply: ({ config: own }) => void seen.push(own.use) });
+    await registerFromDoc(w.app, w.store, plain);
+    const submitted = JSON.parse('{"__proto__":{"x":1},"a":{"b":[{"constructor":2,"c":3}]}}');
+    expect((await w.host.applyPluginConfig('p', submitted)).status).toBe('applied');
+    await pluginsSettled(w.app);
+    for (const got of [seen.at(-1), w.app.plugins.getPlugin('p')?.config, w.store.getPluginConfig('p')]) {
+      expect(JSON.stringify(got)).toBe('{"a":{"b":[{"c":3}]}}');
+    }
+    expect(configToReload(w.app, w.store, 'p', 'zz-sync')).toBeUndefined();
+
+    await expect(w.host.applyPluginConfig('p', { fn: () => {} })).rejects.toThrow();
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ a: { b: [{ c: 3 }] } });
+    expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
   });
 });
 
@@ -547,7 +549,7 @@ describe('热重载', () => {
   });
 });
 
-it('回归钉：reload 进行中经 setPluginConfig 写同一实例的带标记字段，不再调一次 reload，运行态不变', async () => {
+it('setPluginConfig 只写文档：不调 reload，运行态不变（插件正在重载时写同一个实例也是）', async () => {
   const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
   let hold: Promise<void> | undefined;
   const entered = deferred();

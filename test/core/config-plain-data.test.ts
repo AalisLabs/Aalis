@@ -26,9 +26,11 @@ afterEach(async () => {
 
 function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = {}) {
   const emit: { config?: (next: ConfigDocument) => void; secrets?: (next: Record<string, unknown>) => void } = {};
+  // 每次落盘收到的文档：交来的是活对象，拷一份记下
+  const saved: ConfigDocument[] = [];
   const { app, store } = hostedApp(doc, {
     provider: {
-      save: () => {},
+      save: config => void saved.push(structuredClone(config)),
       watch: cb => {
         emit.config = cb;
         return () => {};
@@ -51,7 +53,7 @@ function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = 
   const notified = { file: 0, written: 0 };
   store.watch(() => notified.file++);
   store.subscribe(() => notified.written++);
-  return { app, store, host, emit, notified };
+  return { app, store, host, emit, notified, saved };
 }
 
 describe('读入：配置文档与密钥文件', () => {
@@ -187,6 +189,7 @@ describe('写入：host-config 的三个写方法', () => {
       const w = world({ plugins: {} });
       w.host().set('notes', nested(63));
       await expect(w.host().save()).resolves.toBeUndefined();
+      expect(w.saved.at(-1)?.notes).toEqual(nested(63));
       expect(() => w.host().set('notes', nested(64))).toThrow(tooDeep(63));
       expect(w.host().get('notes')).toEqual(nested(63));
     });
@@ -195,6 +198,7 @@ describe('写入：host-config 的三个写方法', () => {
       const w = world({ plugins: { p: { model: 'x' } } });
       w.host().setPluginConfig('p', nested(62));
       await expect(w.host().save()).resolves.toBeUndefined();
+      expect(w.saved.at(-1)?.plugins.p).toEqual(nested(62));
       expect(() => w.host().setPluginConfig('p', nested(63))).toThrow(tooDeep(62));
       expect(w.host().getPluginConfig('p')).toEqual(nested(62));
     });
@@ -208,6 +212,7 @@ describe('写入：host-config 的三个写方法', () => {
         changed: true,
         trimmed: [],
       });
+      expect(w.saved.at(-1)?.plugins.p).toEqual(nested(62));
       await expect(w.host().applyPluginConfig('p', nested(63))).rejects.toThrow(tooDeep(62));
       await pluginsSettled(w.app);
       expect(w.app.plugins.getPlugin('p')?.config).toEqual(nested(62));
@@ -222,6 +227,7 @@ describe('写入：host-config 的三个写方法', () => {
     expect(Object.getPrototypeOf(w.store.getAll())).toBe(Object.prototype);
     expect(w.store.getAll()).toStrictEqual(before);
     await expect(w.store.persist({ header: [], keys: [] })).resolves.toBe(true);
+    expect(w.saved.at(-1)).toStrictEqual(before);
     expect(w.notified.written).toBe(0);
   });
 });

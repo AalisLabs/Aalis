@@ -221,7 +221,10 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   applyServicePreferences(host.services.use, store.getAll());
 }
 
-/** host-config 写插件配置的入口与读入同一规则；写进文档的数组、标量、null 会让下次读入失败 */
+/**
+ * host-config 写插件配置的入口只收映射：内存里的文档不能有不是映射的插件段，别处按映射读它。数组、标量与 null 都拒收
+ * （读入时留空的段当作 {}，写入不做这一步转换）
+ */
 function assertPluginSection(instanceId: string, value: unknown): void {
   if (describeNonMapping(value)) throw new TextError(t('notMapping', { instance: instanceId }));
 }
