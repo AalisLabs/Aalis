@@ -465,8 +465,8 @@ function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
 const thresholdText = (level: Threshold) => (level === 'owner' ? t('ownerOnlyLevel') : level);
 
 /**
- * 一份权限声明的显示：门槛与要不要确认。rows 为真（碰范围或有范围内门槛的工具）时分范围内、范围外两行写：范围内按范围内门槛（没写
- * 的按普通门槛）与声明的确认，范围外按普通门槛、一律要确认
+ * 一份权限声明的显示：门槛与要不要确认。rows 为真（碰范围的工具）时分范围内、范围外两行写：范围内按范围内门槛（没写的按普通门槛）
+ * 与声明的确认，范围外按普通门槛、一律要确认
  */
 const policyText = (policy: OperationPolicy, rows: boolean) =>
   rows
@@ -503,9 +503,11 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       })),
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   type Operation = ReturnType<typeof operations>[number];
-  /** 分范围内、范围外两行显示的：碰范围或有范围内门槛的工具 */
-  const rowsOf = (op: Operation, policy: OperationPolicy) =>
-    op.type === 'tool' && (op.touches !== undefined || policy.inScope !== undefined);
+  /**
+   * 一项操作在页上的种类：碰范围的工具单成一种，显示分范围内、范围外两行，表单多一项范围内门槛；不碰范围的工具从不交判定，守卫只用
+   * 普通门槛与确认，与别的操作一样按类型
+   */
+  const formOf = (op: Operation) => (op.type === 'tool' && op.touches !== undefined ? 'scopedTool' : op.type);
   /**
    * 设置项的可选项：静态选项，加动态来源（贡献点 webui:options 里同名的、全局键最前的那家，与界面取的同一份）交的；带分组的
    * 写「组名（项名）」
@@ -675,14 +677,16 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     ],
     description: t('confirmHint'),
   } as const;
-  /** 各种操作改得了的项：指令没有范围内门槛，设置项只有门槛（写入不经确认） */
+  const LEVEL_AND_CONFIRM = { ...THRESHOLD, confirm: CONFIRM_FIELD } as const;
+  /** 各种操作改得了的项：碰范围的工具三项，不碰范围的工具与指令没有范围内门槛，设置项只有门槛（写入不经确认） */
   const POLICY_INPUTS = {
-    tool: {
+    scopedTool: {
       ...THRESHOLD,
       inScope: { ...THRESHOLD_FIELD, label: t('inScopeLevel'), description: t('inScopeHint') },
       confirm: CONFIRM_FIELD,
     },
-    command: { ...THRESHOLD, confirm: CONFIRM_FIELD },
+    tool: LEVEL_AND_CONFIRM,
+    command: LEVEL_AND_CONFIRM,
     setting: THRESHOLD,
   } as const;
   /** 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有覆盖时带 hash 的压过不带的 */
@@ -691,14 +695,14 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       op.byName === undefined
         ? manager.policyOf(op.capability, op.policy)
         : manager.policyOf(op.byName, op.policy, op.capability);
-    const keys = Object.keys(POLICY_INPUTS[op.type]) as Array<keyof OperationPolicy>;
+    const keys = Object.keys(POLICY_INPUTS[formOf(op)]) as Array<keyof OperationPolicy>;
     return { ...op.policy, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
   };
-  /** 改一项操作的声明：只认这一种操作的行；留空的项按插件的声明，全留空即删掉这一条 */
+  /** 改一项操作的声明：只认这一种操作的行；留空的项（含这一种没有的项）按插件的声明，全留空即删掉这一条 */
   const setPolicy =
-    (type: Operation['type']) =>
+    (form: ReturnType<typeof formOf>) =>
     ({ rowKey, input }: { rowKey: string; input: { level?: string; inScope?: string; confirm?: string } }) => {
-      const op = operations().find(entry => entry.capability === rowKey && entry.type === type);
+      const op = operations().find(entry => entry.capability === rowKey && formOf(entry) === form);
       if (!op) throw new TextError(t('noOperation', { capability: rowKey }));
       const values = {
         level: thresholdInput(input.level),
@@ -716,7 +720,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         values,
         reset
           ? t('operationReset', { capability: rowKey })
-          : t('operationPolicySet', { capability: rowKey, policy: policyText(after, rowsOf(op, after)) }),
+          : t('operationPolicySet', { capability: rowKey, policy: policyText(after, form === 'scopedTool') }),
       );
     };
   const IDENTITY_INPUT = {
@@ -896,6 +900,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         input: POLICY_INPUTS.tool,
         handler: setPolicy('tool'),
       },
+      setScopedToolPolicy: {
+        label: t('setOperationPolicy'),
+        effect: 'write',
+        row: true,
+        input: POLICY_INPUTS.scopedTool,
+        handler: setPolicy('scopedTool'),
+      },
       setCommandPolicy: {
         label: t('setOperationPolicy'),
         effect: 'write',
@@ -1073,6 +1084,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                   ],
                   rowActions: [
                     { action: 'setToolPolicy', visibleWhen: 'tool' },
+                    { action: 'setScopedToolPolicy', visibleWhen: 'scopedTool' },
                     { action: 'setCommandPolicy', visibleWhen: 'command' },
                     { action: 'setSettingLevel', visibleWhen: 'setting' },
                   ],
@@ -1089,8 +1101,8 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                       .filter(op => op.pluginName === rowKey)
                       .map(op => {
                         const entry = set[op.capability];
-                        const policy = effectiveOf(op);
-                        const effective = policyText(policy, rowsOf(op, policy));
+                        const form = formOf(op);
+                        const effective = policyText(effectiveOf(op), form === 'scopedTool');
                         return {
                           capability: op.capability,
                           display: op.display,
@@ -1099,15 +1111,16 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                             op.type === 'tool' && op.touches
                               ? t('list', { items: op.touches.map(id => labels.get(id) ?? id) })
                               : '',
-                          declared: policyText(op.policy, rowsOf(op, op.policy)),
+                          declared: policyText(op.policy, form === 'scopedTool'),
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
                           effective:
                             op.byName !== undefined && Object.hasOwn(set, op.byName)
                               ? textClauses([effective, t('sharedOverride', { capability: op.byName })])
                               : effective,
-                          tool: op.type === 'tool',
-                          command: op.type === 'command',
-                          setting: op.type === 'setting',
+                          tool: form === 'tool',
+                          scopedTool: form === 'scopedTool',
+                          command: form === 'command',
+                          setting: form === 'setting',
                           // 表单按它们预填：只有改过的项才有
                           level: entry?.level === undefined ? undefined : String(entry.level),
                           inScope: entry?.inScope === undefined ? undefined : String(entry.inScope),

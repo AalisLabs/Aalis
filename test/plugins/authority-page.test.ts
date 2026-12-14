@@ -483,7 +483,12 @@ describe('操作门槛', () => {
   const CRES = commandKey('res', 'zz-a');
   const OPS: OpNode[] = [
     { name: 'pub', pluginName: 'zz-a', policy: { level: 0, confirm: true } },
-    { name: 'res', pluginName: 'zz-a', policy: { level: 'owner', inScope: 0, confirm: false } },
+    {
+      name: 'res',
+      pluginName: 'zz-a',
+      policy: { level: 'owner', inScope: 0, confirm: false },
+      touches: ['local:read'],
+    },
     { name: 'sen', pluginName: 'zz-b', policy: { level: 1, confirm: false } },
   ];
   const rowsOf = async (pages: PageHost, plugin: string) =>
@@ -549,9 +554,9 @@ describe('操作门槛', () => {
     expect(await set({ level: '3' })).toBe(`${PUB} 现在是：3；要确认`);
     expect(config.get('authorityOverrides')).toEqual({ [PUB]: { level: 3 } });
     // 表单里没填的门槛交上来是空串，与没交一样按插件的声明
-    expect(await set({ level: '', inScope: '' })).toBe(`${PUB} 已恢复插件的声明`);
+    expect(await set({ level: '' })).toBe(`${PUB} 已恢复插件的声明`);
     expect(config.get('authorityOverrides')).toEqual({});
-    expect(await act('setToolPolicy', { rowKey: RES, input: { inScope: '2' } })).toBe(
+    expect(await act('setScopedToolPolicy', { rowKey: RES, input: { inScope: '2' } })).toBe(
       `${RES} 现在是：范围内 2；范围外 只有 owner，要确认`,
     );
     expect(config.get('authorityOverrides')).toEqual({ [RES]: { inScope: 2 } });
@@ -564,7 +569,7 @@ describe('操作门槛', () => {
 
   it('确认管的是范围内那一行：写进 authorityOverrides 的 confirm，表单按它预填，显示在范围内那一行；范围外那一行一律要确认', async () => {
     const { pages, act, config } = await boot({ operations: OPS });
-    expect(await act('setToolPolicy', { rowKey: RES, input: { confirm: 'yes' } })).toBe(
+    expect(await act('setScopedToolPolicy', { rowKey: RES, input: { confirm: 'yes' } })).toBe(
       `${RES} 现在是：范围内 0，要确认；范围外 只有 owner，要确认`,
     );
     expect(config.get('authorityOverrides')).toEqual({ [RES]: { confirm: true } });
@@ -573,6 +578,28 @@ describe('操作门槛', () => {
       effective: '范围内 0，要确认；范围外 只有 owner，要确认',
       confirm: 'yes',
     });
+  });
+
+  it('不碰范围的工具只显示守卫用的那一行：声明与覆盖里的范围内门槛都不显示，表单没有这一项，写进来的不生效也不显示', async () => {
+    const plain = toolKey('plain', 'zz-a');
+    const { pages, act, config } = await boot({
+      operations: [{ name: 'plain', pluginName: 'zz-a', policy: { level: 1, inScope: 0, confirm: false } }],
+      config: { authorityOverrides: { [plain]: { inScope: 0 } } },
+    });
+    expect((await rowsOf(pages, 'zz-a')).find(row => row.capability === plain)).toMatchObject({
+      declared: '1',
+      effective: '1',
+      tool: true,
+      scopedTool: false,
+    });
+    await expect(act('setToolPolicy', { rowKey: plain, input: { inScope: '0' } })).rejects.toThrow(/^400 /);
+    await expect(act('setScopedToolPolicy', { rowKey: plain, input: { level: '2' } })).rejects.toThrow(
+      `500 没有操作 ${plain}`,
+    );
+    expect(await act('setToolPolicy', { rowKey: plain, input: { level: '2', confirm: 'yes' } })).toBe(
+      `${plain} 现在是：2；要确认`,
+    );
+    expect(config.get('authorityOverrides')).toEqual({ [plain]: { level: 2, confirm: true } });
   });
 
   it('碰范围、没声明范围内门槛的工具也分两行：范围内按普通门槛', async () => {
@@ -586,7 +613,7 @@ describe('操作门槛', () => {
     });
   });
 
-  it('每种操作只改得了生效的项：工具三项，指令没有范围内那一行，设置项只有门槛；行上只出对应的动作，手写在别处的覆盖项不显示', async () => {
+  it('每种操作只改得了生效的项：碰范围的工具三项，不碰范围的工具与指令没有范围内那一行，设置项只有门槛；行上只出对应的动作，手写在别处的覆盖项不显示', async () => {
     const { pages, act, config } = await boot({
       operations: OPS,
       settings: [{ plugin: 'zz-a', key: 'llm', label: '模型', minLevel: 1 }],
@@ -606,8 +633,9 @@ describe('操作门槛', () => {
         .filter(entry => entry.visibleWhen && row[entry.visibleWhen] === true)
         .map(entry => entry.action);
     };
-    expect([shown(PUB), shown(CPUB), shown('setting:zz-a/llm')]).toEqual([
+    expect([shown(PUB), shown(RES), shown(CPUB), shown('setting:zz-a/llm')]).toEqual([
       ['setToolPolicy'],
+      ['setScopedToolPolicy'],
       ['setCommandPolicy'],
       ['setSettingLevel'],
     ]);
