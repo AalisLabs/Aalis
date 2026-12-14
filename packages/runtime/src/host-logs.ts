@@ -84,12 +84,12 @@ export function createHostLogs(
       let closed = false;
       const deliver = (entry: LogEntry) => {
         if (closed) return;
-        // 订阅者就是日志的去处，它的错误（含返回被拒的 Promise）无处可报
+        // 补发历史和排队条目时由这里接住订阅者的同步抛错和被拒的 Promise，实时分发时由中枢接住
         try {
-          Promise.resolve(listener(entry) as unknown).catch(() => {});
+          Promise.resolve(listener(entry)).catch(() => {});
         } catch {}
       };
-      const off = hub.onEntry(entry => (live ? deliver(entry) : queued.push(entry)));
+      const off = hub.onEntry(entry => (live ? listener(entry) : queued.push(entry)));
       // 中枢按序分发，回调里再记的也排在当前条目之后。历史只取排着的第一条之前的，两边不重不漏。
       // 实时条目先在这里排队，文件日志才写入。队列还空着时，文件里只有订阅前的记录。
       void recent(history, { match: entry => entry.seq < (queued[0]?.seq ?? Number.POSITIVE_INFINITY) })

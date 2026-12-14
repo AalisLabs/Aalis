@@ -128,9 +128,9 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   return {
     path: logFile,
     flush,
-    async dispose() {
+    dispose() {
       off();
-      await flush();
+      return queue;
     },
   };
 }

@@ -204,26 +204,31 @@ export async function start(opts: StartOptions): Promise<App> {
   }
   const appDir = normalize(opts.appDir);
   const declared = derivePaths(resolved.dir, appDir, { ...names, profile: resolved.profile });
-  if (hostArgs.init) {
+  // 数据目录初始化不了、进不去，配置或密钥文件读不进来（格式有误、读不了、插件配置段不是映射）都是环境问题：一行报错退出，
+  // 不带调用栈（消息不含文件内容）。这时插件还没加载、没有读者语言，文字对象取英文
+  const loadOrExit = <T>(load: () => T, prefix = ''): T => {
     try {
-      initDataDir(declared);
+      return load();
     } catch (err) {
-      console.error(`${tag} ${err instanceof Error ? err.message : String(err)}`);
+      const message = isTextError(err)
+        ? resolveText(err.text, ['en'])
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      console.error(`${tag} ${prefix}${message}`);
       process.exit(1);
     }
+  };
+  if (hostArgs.init) {
+    loadOrExit(() => initDataDir(declared));
     console.log(`${tag} Initialized the data directory: ${declared.data}`);
     process.exit(0);
   }
-  let initialized: boolean;
-  try {
-    initialized = isDataDirInitialized(declared);
-  } catch (err) {
-    // 目录进不去这类错误照实报，不说成没初始化
-    console.error(
-      `${tag} Cannot read the data directory ${declared.data}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    process.exit(1);
-  }
+  // 目录进不去这类错误照实报，不说成没初始化
+  const initialized = loadOrExit(
+    () => isDataDirInitialized(declared),
+    `Cannot read the data directory ${declared.data}: `,
+  );
   if (!initialized) {
     console.error(
       `${tag} The data directory is not initialized: ${declared.data}\n` +
@@ -324,21 +329,6 @@ export async function start(opts: StartOptions): Promise<App> {
   if (fileLogTarget) fileLogger = await setupFileLogger(fileLogTarget, runtimeScope);
 
   // ── 组装 App：YAML 配置文档与密钥文件、按 loader 发现插件、用 spawn 重启 ──
-  // 配置或密钥文件读不进来（格式有误、读不了、插件配置段不是映射）是环境问题：一行报错退出，不带调用栈（消息不含文件内容）。
-  // 这时插件还没加载、没有读者语言，文字对象取英文
-  const loadOrExit = <T>(load: () => T): T => {
-    try {
-      return load();
-    } catch (err) {
-      const message = isTextError(err)
-        ? resolveText(err.text, ['en'])
-        : err instanceof Error
-          ? err.message
-          : String(err);
-      console.error(`${tag} ${message}`);
-      process.exit(1);
-    }
-  };
   // 配置读进来之前就要记日志的几处（配置与密钥文件的读写、核心键的告警）用它：级别用 info，App 的日志器要读到 logLevel 才建
   const early = new DefaultLogger(name, 'info', logHub);
   const configLogger = early.child('config');
@@ -413,11 +403,11 @@ export async function start(opts: StartOptions): Promise<App> {
   host.provide.use(
     pluginSource,
     {
-      rescan: () => discovery.rescan(),
-      loaded: name => discovery.loaded(name),
-      declaredProvides: name => discovery.declaredProvides(name),
-      loadFailure: name => discovery.loadFailure(name),
-      reload: name => discovery.reload(name),
+      rescan: discovery.rescan,
+      loaded: discovery.loaded,
+      declaredProvides: discovery.declaredProvides,
+      loadFailure: discovery.loadFailure,
+      reload: discovery.reload,
       addDirectory: (dir, options) => attachPluginDirectory(app, discovery, loader, dir, options),
     },
     { exclusive: true },

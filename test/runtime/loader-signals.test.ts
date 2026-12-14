@@ -5,14 +5,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { pluginDefinitionOf } from '../../packages/api-plugin-source/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginDescriptor } from '../../packages/core/src/plugin-discovery.js';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
 import { createFsPluginLoader } from '../../packages/runtime/src/fs-loader.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
-import { createNodeModulesPluginLoader, loadPluginDefinition } from '../../packages/runtime/src/node-modules-loader.js';
+import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -170,46 +169,22 @@ describe('加载链信号', () => {
     expect(warns.filter(w => w.includes('plugin-default'))).toEqual([]);
   });
 
-  it('pluginDefinitionOf：仅具名导出、无 default → warn 出声并跳过', async () => {
-    expect(pluginDefinitionOf({ name: 'plugin-named', apply() {} })).toBeNull();
-    const { logger, warns: local } = capturingLogger();
-    expect(loadPluginDefinition({ name: 'plugin-named', apply() {} }, 'plugin-named', logger)).toBeNull();
-    expect(local.some(w => w.includes('plugin-named') && w.includes('没有默认导出插件定义'))).toBe(true);
-
+  it.each([
+    { shape: '只有具名导出', name: 'plugin-named' },
+    { shape: '默认导出是函数', name: 'plugin-fn', source: 'export default function pluginFn() {}\n' },
+    { shape: '默认导出是类', name: 'plugin-cls', source: 'export default class ClsPlugin {}\n' },
+    {
+      shape: '默认导出是没有 apply 的普通对象',
+      name: 'plugin-plain',
+      source: 'export default { name: "plugin-plain" };\n',
+    },
+  ])('加载时$shape，跳过插件并记一条点名该包的告警', async ({ name, source }) => {
+    if (source) writePkg(join(proj, 'node_modules'), name, { main: 'index.mjs', keywords: ['aalis-plugin'] }, source);
+    writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'proj', dependencies: { [name]: '1.0.0' } }));
     const loader = createNodeModulesPluginLoader(proj);
-    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-named');
-    const def = await loader.load?.(desc as never, loaderLogger);
-    expect(def).toBeNull();
-    expect(warns.some(w => w.includes('plugin-named') && w.includes('没有默认导出插件定义'))).toBe(true);
-  });
-
-  it('pluginDefinitionOf：default 是函数或非定义对象 → warn 出声并跳过', async () => {
-    const { logger, warns: local } = capturingLogger();
-    function fnPlugin() {}
-    expect(pluginDefinitionOf({ default: fnPlugin })).toBeNull();
-    expect(loadPluginDefinition({ default: fnPlugin }, 'plugin-fn', logger)).toBeNull();
-    class ClsPlugin {}
-    expect(pluginDefinitionOf({ default: ClsPlugin })).toBeNull();
-    expect(loadPluginDefinition({ default: ClsPlugin }, 'plugin-cls', logger)).toBeNull();
-    expect(pluginDefinitionOf({ default: { foo: 1 } })).toBeNull();
-    expect(loadPluginDefinition({ default: { foo: 1 } }, 'plugin-plain', logger)).toBeNull();
-    expect(local.some(w => w.includes('plugin-fn') && w.includes('没有默认导出插件定义'))).toBe(true);
-    expect(local.some(w => w.includes('plugin-cls') && w.includes('没有默认导出插件定义'))).toBe(true);
-    expect(local.some(w => w.includes('plugin-plain') && w.includes('没有默认导出插件定义'))).toBe(true);
-
-    // 端到端：export default function 的包必须发「没有默认导出插件定义」告警（而非假激活）
-    writePkg(
-      join(proj, 'node_modules'),
-      'plugin-fn',
-      { main: 'index.mjs', keywords: ['aalis-plugin'] },
-      'export default function pluginFn() {}\n',
-    );
-    writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'proj', dependencies: { 'plugin-fn': '1.0.0' } }));
-    const loader = createNodeModulesPluginLoader(proj);
-    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-fn');
-    const def = await loader.load?.(desc as never, loaderLogger);
-    expect(def).toBeNull();
-    expect(warns.some(w => w.includes('plugin-fn') && w.includes('没有默认导出插件定义'))).toBe(true);
+    const [desc] = await loader.discover(silentLogger());
+    expect(await loader.load(desc, loaderLogger)).toBeNull();
+    expect(warns).toEqual([expect.stringContaining(`插件 "${name}" 的入口没有默认导出插件定义`)]);
   });
 
   it('仓库自托管入口（安装集是仓库根，扫 packages/）：本仓的包都不触发疑似缺关键词告警', async () => {
@@ -387,6 +362,10 @@ describe('插件入口按 import 条件解析', () => {
       expect(found.some(d => d.name === name)).toBe(false);
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
     }
+  });
+
+  it('扫 packages 目录的加载器：根目录读不了（不存在）时一个包也没有，不抛错', async () => {
+    expect(await createFsPluginLoader(join(proj, 'no-such-dir')).discover(loaderLogger)).toEqual([]);
   });
 
   it('扫 packages 目录的加载器按同一份规则解析入口：与 node_modules 加载器得到同样的入口，解不出的同样 warn 并跳过', async () => {

@@ -579,6 +579,7 @@ describe('start 数据目录（真实子进程）', () => {
         const init = await run(dir, ['--init'], { AALIS_DATA: dataDir });
         expect(init.code).toBe(1);
         expect(init.stderr).toContain(`EACCES: permission denied, stat '${join(dataDir, 'aalis.config.yaml')}'`);
+        expect(init.stderr).not.toMatch(/^\s+at /m);
       } finally {
         chmodSync(dataDir, 0o700);
       }
@@ -592,6 +593,7 @@ describe('start 数据目录（真实子进程）', () => {
     const r = await run(dir, ['--init']);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('already initialized');
+    expect(r.stderr).not.toMatch(/^\s+at /m);
     expect(readFileSync(join(dir, 'aalis.config.yaml'), 'utf-8')).toBe('logLevel: warn\nplugins: {}\n');
   });
 

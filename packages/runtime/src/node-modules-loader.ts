@@ -25,20 +25,6 @@ export function readManifest(dir: string): Record<string, unknown> | null {
 }
 
 /**
- * 从已导入模块取出定义，形状不对必须 warn（定义 name 与包名不一致由发现驱动拒载）。
- * 判定本身在 `@aalis/api-plugin-source` 的 `pluginDefinitionOf`；两加载器共用本包装，告警文案只有这一份。
- */
-export function loadPluginDefinition(ns: unknown, pkgName: string, logger: Logger): PluginDefinition | null {
-  const def = pluginDefinitionOf(ns);
-  if (!def) {
-    logger.warn(
-      `插件 "${pkgName}" 的入口没有默认导出插件定义，将被跳过——入口须 \`export default definePlugin({ … })\``,
-    );
-  }
-  return def;
-}
-
-/**
  * 按 Node 的 node_modules 逐级上溯规则，找出从 `start` 目录解析到的包 `name` 的目录（realpath）：最近的那个存在的文件夹
  * （跟随符号链接之后是目录）就是，不看里面有没有包清单。与 Node 一样，查不到的（不存在、不是目录、读不了、查的途中被移走）
  * 当作这一层没有，接着上溯；不存在是常态（没装的依赖逐层都没有），这一种不经异常。只看目录布局、不走 exports，结果不受
@@ -310,6 +296,8 @@ function freshEntry(entry: string, dir: string): string {
 
 /**
  * 两加载器共用的 load / reload：先经 {@link assertSameCore} 核对 core 是宿主那份，再动态 import 入口并取出定义。
+ * `@aalis/api-plugin-source` 的 `pluginDefinitionOf` 判定入口形状，形状不对必须 warn，两加载器共用这里的告警文案。
+ * 定义的 name 与包名不一致时由发现驱动拒载。
  * `fresh`（reload）时经 {@link freshEntry} 导入：包可能在本进程导入过，按原地址再导入拿到的是缓存里的旧模块。
  * 包目录由两加载器的 discover 写在描述符的 `metadata.dir`
  */
@@ -322,7 +310,13 @@ export async function importPluginDefinition(
   const dir = desc.metadata?.dir;
   assertSameCore(hostCoreDir, dir, desc.name);
   const url = fresh ? freshEntry(desc.source, dir as string) : pathToFileURL(desc.source).href;
-  return loadPluginDefinition(await import(url), desc.name, logger);
+  const def = pluginDefinitionOf(await import(url));
+  if (!def) {
+    logger.warn(
+      `插件 "${desc.name}" 的入口没有默认导出插件定义，将被跳过——入口须 \`export default definePlugin({ … })\``,
+    );
+  }
+  return def;
 }
 
 /**
