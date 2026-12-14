@@ -445,7 +445,6 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
     case 'read': {
       if ('env' in request) return ask(GUARD_READ_WRITE);
       const { path } = request;
-      if (within(reach.sessionTmp, path)) return ALLOW;
       if (guarded(path)) return ask(GUARD_READ_WRITE);
       return traits.read === 'fence' && !reach.readRoots?.some(root => within(root, path))
         ? ask({ kind: 'boundary', target: 'read-path' })

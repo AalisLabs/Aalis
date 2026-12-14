@@ -135,6 +135,23 @@ export function withoutProxyVariables(
   return Object.fromEntries(Object.entries(env).filter(([name]) => !PROXY_VARIABLES.has(name.toLowerCase())));
 }
 
+/**
+ * 让子进程经 url 这个 HTTP 代理出网的代理变量：大小写两种的 HTTP_PROXY、HTTPS_PROXY 与 npm 的 npm_config_proxy、
+ * npm_config_https_proxy 都是 url，NODE_USE_ENV_PROXY 为 1（Node 自带的 fetch 与 http 才认代理变量）。不含 NO_PROXY：要的调用方
+ * 自己写
+ */
+export function proxyVariables(url: string): Record<string, string> {
+  return {
+    HTTP_PROXY: url,
+    HTTPS_PROXY: url,
+    http_proxy: url,
+    https_proxy: url,
+    npm_config_proxy: url,
+    npm_config_https_proxy: url,
+    NODE_USE_ENV_PROXY: '1',
+  };
+}
+
 // 给本地实现使用的辅助：基于 storage 的 makeTempDir 默认骨架
 export async function makeTempDirViaStorage(storage: StorageService, prefix: string): Promise<TempDirHandle> {
   if (!storage.resolveLocalPath) {

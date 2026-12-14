@@ -14,7 +14,7 @@ import { access, readFile, realpath, rename, stat, writeFile } from 'node:fs/pro
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { type ProcessService, withoutProxyVariables } from '@aalis/api-process';
+import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { isMissing, noFollow } from './host-dirs.js';
 
@@ -144,8 +144,7 @@ export function loginEnvs(deps: {
  * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键与网址里账号密码的副本，写在本会话临时区）、本机 Node 的头
  * 文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS。
  * homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的代理
- * 变量，大小写两种与 npm 的，加上让 Node 自带的 fetch 与 http 认代理变量的 NODE_USE_ENV_PROXY，同网络服务给子进程写的；不写
- * NO_PROXY：本机别的端口沙箱里本来就连不上
+ * 变量（api-process 的 proxyVariables，网络服务给子进程写的也是这一份）；不写 NO_PROXY：本机别的端口沙箱里本来就连不上
  */
 export async function sandboxEnv(
   given: Readonly<Env>,
@@ -183,15 +182,7 @@ export async function sandboxEnv(
     npm_config_side_effects_cache: 'false',
     PUPPETEER_CACHE_DIR: join(sessionTmp, 'puppeteer'),
     ...(nodeDir ? { npm_config_nodedir: nodeDir } : {}),
-    ...(proxy && {
-      HTTP_PROXY: proxy,
-      HTTPS_PROXY: proxy,
-      http_proxy: proxy,
-      https_proxy: proxy,
-      npm_config_proxy: proxy,
-      npm_config_https_proxy: proxy,
-      NODE_USE_ENV_PROXY: '1',
-    }),
+    ...(proxy && proxyVariables(proxy)),
   };
   // npm 的环境变量不分大小写：同名的旧值去掉，免得两份打架
   for (const name of Object.keys(env)) {

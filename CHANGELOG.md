@@ -471,6 +471,7 @@
 - @aalis/plugin-checkpoint：写前快照读原文件只读到 `maxFileSize`，判过大小之后文件变大的，读到超过上限就停下，同样只记为跳过（文件过大）；原先判过之后整份读。
 - @aalis/api-storage：加 `readLocalFileWithin(files, path, limit)`：经本机文件视图读一个文件，最多读进 `limit` 个字节，超过时停下、交回已读到的字节数。
 
+- @aalis/api-process：导出 `proxyVariables(url)`（让子进程经这个 HTTP 代理出网的代理变量），网络服务的 `childEnv` 与触及给沙箱里的命令写的代理变量都用它，键与值不变。
 - @aalis/plugin-reach：沙箱里 npm 读的用户配置副本另去掉留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有），网址其余照留；原先只去掉认证键，这些账号密码照样交给沙箱里的命令。「凭据」类别（`@credentials`）加上 cargo 的发布令牌 `~/.cargo/credentials.toml` 与旧名 `~/.cargo/credentials`：读写要批，沙箱里拒读；原先 `~/.cargo/bin` 在 PATH 里时 `~/.cargo` 是隔离档放读的工具链目录，沙箱里的命令读得到令牌，判定也不问。
 - @aalis/plugin-reach：删除与移动的两端（判定与存储兜底里的 `whole`）判的是要动的那个路径：上级的真实路径接上最后一段，最后一段是链接时判的是链接本身，审批卡上写的也是它，与存储动的是同一个路径。原先顺着最后一段的链接（含断掉的链接）判它指向的地方：工作区里指到外面的链接删、挪都要批，卡上写的是指向处；范围外或受保护的目录（如 `~/.ssh`）里指进围栏的链接，删、挪它不问。
 - @aalis/api-process、@aalis/plugin-process-local：POSIX 上中止（`SpawnOptions.signal`）管到进程组空了为止：直接子进程先退出、组里还有成员（`cmd &` 留下的后台进程）时照样整组停，组空了才摘监听。原先直接子进程一退出就摘，之后的中止对留下的后台进程不起作用。隔离档命令的时长上限因此管整组：到时连同命令留下的后台进程一起停下，原先它们活到 Aalis 停机。中止信号连着插件激活的（如 @aalis/plugin-sandbox-os 起的沙箱命令连着它自己的激活），这个插件停用、重启时留下的后台进程同样停下。没设时长上限的照旧到停机由进程服务收掉；Windows 上与以 `detached: true` 起的在子进程退出后摘，原先出错时也摘（有 pid 的子进程出错时，如结束失败，进程可能还在）。

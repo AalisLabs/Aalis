@@ -10,7 +10,7 @@ import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
 import type { Route } from '@aalis/api-network';
-import { withoutProxyVariables } from '@aalis/api-process';
+import { proxyVariables, withoutProxyVariables } from '@aalis/api-process';
 import { TextError } from '@aalis/schema-i18n';
 import { Agent, ProxyAgent } from 'undici';
 import { bareHost, isLoopbackHost } from './addresses.js';
@@ -183,18 +183,7 @@ export class Egresses {
     const env = withoutProxyVariables(base);
     if (egress.kind === 'direct') return env;
     const { url } = egress;
-    return {
-      ...env,
-      HTTP_PROXY: url,
-      HTTPS_PROXY: url,
-      http_proxy: url,
-      https_proxy: url,
-      npm_config_proxy: url,
-      npm_config_https_proxy: url,
-      NODE_USE_ENV_PROXY: '1',
-      NO_PROXY,
-      no_proxy: NO_PROXY,
-    };
+    return { ...env, ...proxyVariables(url), NO_PROXY, no_proxy: NO_PROXY };
   }
 
   /** 关掉各出口的连接器，在途的请求随之失败 */

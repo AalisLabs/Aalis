@@ -364,15 +364,19 @@ async function run(caps: Caps): Promise<void> {
    * 断了）附加目录为空
    */
   function dirsOf(sessionId: string) {
-    const root = rootSessionOf(sm.getSession(sessionId), lookup);
-    const extraRoots = root ? extraOf(sm.placeOf(root.id)) : [];
-    return { home: service.homeOf(sm.placeOf(sessionId)), extraRoots };
+    const place = rootedPlace(sessionId);
+    return { home: service.homeOf(sm.placeOf(sessionId)), extraRoots: place ? extraOf(place) : [] };
   }
 
   /** 场所记录上的附加目录；这个键上记录的种类与给的对不上时不是这个场所的，没有 */
   function extraOf(place: SessionPlace): readonly string[] {
     const record = sm.getPlace(place.key);
     return (record?.kind === place.kind && record.extraRoots) || [];
+  }
+
+  /** 场所对应的登记的工作区；聊天窗口与没登记的工作区键没有 */
+  function workspaceOf(place: SessionPlace) {
+    return sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`);
   }
 
   /** 会话所在的场所；找不到根会话的（不在会话表里或父会话链断了）没有，不能把它的附加目录记到别的场所上 */
@@ -473,7 +477,7 @@ async function run(caps: Caps): Promise<void> {
         if (!parts) throw new Error(`场所键不是窗口键（平台:类型:目标）：${place.key}`);
         return join(placesDir, ...windowDirSegments(parts));
       }
-      const workspace = sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`);
+      const workspace = workspaceOf(place);
       if (!workspace) throw new Error(`没有登记这个工作区：${place.key}`);
       return workspace.root ?? workspaceDir;
     },
@@ -596,8 +600,7 @@ async function run(caps: Caps): Promise<void> {
   function projectRootOf(sessionId: string): string | undefined {
     const session = sm.getSession(sessionId);
     if (session !== undefined && detached(session)) return undefined;
-    const place = sm.placeOf(sessionId);
-    return sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`)?.root;
+    return workspaceOf(sm.placeOf(sessionId))?.root;
   }
 
   /** 这个会话在 platform 上读得到的项目指令（layers 各层的），每个文件一块；读不到的（关闭档、指向读写都要批的）不带 */

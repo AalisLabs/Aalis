@@ -248,7 +248,7 @@ definePlugin({
 - **沙箱内**（`sandbox`）：
   - 上一条给的那份；HOME 是 owner 的，读限在围栏内的档位改指本会话临时区（沙箱里读不到用户主目录，随 HOME 走的配置与缓存一起过去）。
   - 去掉三样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放；代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`）指向登录环境里的代理，沙箱里连不上。
-  - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），与网络服务 `childEnv` 写代理的那几个相同；不写 `NO_PROXY`：本机本来就连不上。
+  - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），即 `@aalis/api-process` 的 `proxyVariables`；不写 `NO_PROXY`：本机本来就连不上。
   - 注入 `TMPDIR`：本会话临时区。
   - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，键照 npm 读配置的规则认（带引号的、带转义的、带行内注释的同样去掉）；留下的行里网址内嵌的账号密码（`https://user:pass@host` 里 `//` 之后到 `@` 的一截，proxy、registry 等的值里会有）也去掉，网址其余照留；镜像源与作用域注册表照留（`~/.npmrc` 读写都要批，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，两步都不跟随路径上的符号链接：沙箱里的命令把 `npmrc` 换成链接，改名换掉的是链接本身；把临时区或它的上级换成链接，这一步报错、不往别处写。npm 的环境变量不分大小写，同名的旧值先去掉。
   - 注入 `npm_config_nodedir`：这份环境的 PATH 上第一个 `node` 所在的安装，带头文件（`include/node/node.h`）时才给。
