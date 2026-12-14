@@ -221,7 +221,7 @@ interface BackgroundTasksDeps {
   gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const optionalOf = <T>(value: unknown, type: 'string' | 'number'): T | undefined =>
   typeof value === type ? (value as T) : undefined;

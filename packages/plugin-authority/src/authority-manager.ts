@@ -272,7 +272,7 @@ export class AuthorityManager implements AuthorityService {
   meetsLevel(people: TurnPeople, threshold: Threshold): boolean {
     return everyone(people).every(person => {
       const level = this.level(person);
-      return level === OWNER_RANK || (level >= 0 && level >= thresholdRank(threshold));
+      return level >= 0 && level >= thresholdRank(threshold);
     });
   }
 

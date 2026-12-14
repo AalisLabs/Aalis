@@ -30,7 +30,15 @@ import {
 import type { Notice, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, toSource } from '@aalis/schema-i18n';
-import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, errorIn, exitCodeOf, inTurn, type Plan } from './background.js';
+import {
+  type BackgroundTasks,
+  DEFAULT_YIELD_SECONDS,
+  errorIn,
+  exitCodeOf,
+  inTurn,
+  isRecord,
+  type Plan,
+} from './background.js';
 import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
 
@@ -739,9 +747,6 @@ export class ToolRegistry implements ToolService {
 }
 
 const failure = (message: string): ToolExecutionResult => ({ content: JSON.stringify({ error: message }) });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * 取出申请参数并核对写法：回剩下的参数与写了的申请（原因去掉首尾空白，空的算没写；出沙箱的申请只有起命令的工具收），写法不对

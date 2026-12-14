@@ -37,6 +37,7 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行
   const base = {
     level: DEFAULT_AUTHORITY,
     minLevel: DEFAULT_AUTHORITY,
+    denied: [],
     capability: 'tool:weather',
     granted: [],
   };

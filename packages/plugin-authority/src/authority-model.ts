@@ -94,7 +94,7 @@ interface AccessInput {
   /** 操作最低等级 */
   minLevel: number;
   /** 全局硬禁 glob（config.deniedCapabilities，配置总闸，非 per-user） */
-  denied?: readonly string[];
+  denied: readonly string[];
   /** 被裁决的能力串（command:x / tool:x） */
   capability: string;
   /** 只指这一条登记的能力串（command:x_hash / tool:x_hash）：硬禁与组条目命中它与 capability 任一个即算 */
@@ -108,7 +108,7 @@ interface AccessInput {
 /** 等级与权限组裁决（见文件头优先级）：放行（allow）、拒（refuse：硬禁与封禁）或门槛不够（below） */
 export function resolveAccess(input: AccessInput): 'allow' | 'refuse' | 'below' {
   const capabilities = input.alias === undefined ? [input.capability] : [input.capability, input.alias];
-  if (capabilities.some(cap => matchAnyCap(input.denied ?? [], cap))) return 'refuse'; // 1. 全局硬禁，压过 owner
+  if (capabilities.some(cap => matchAnyCap(input.denied, cap))) return 'refuse'; // 1. 全局硬禁，压过 owner
   if (input.level < 0) return 'refuse'; // 2. 封禁，负数的门槛也不放行
   if (input.level >= input.minLevel) return 'allow'; // 3. 等级门槛，owner（∞）在这里放行
   // 4. 所属组覆盖
