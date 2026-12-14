@@ -73,8 +73,9 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
           return error('after 要是不小于 0 的整数');
         }
         const task = find(ctx, args.taskId);
-        const output = task && tasks.output(task.id, after as number | undefined);
-        if (!task || !output) return missing(args.taskId);
+        if (!task) return missing(args.taskId);
+        // 刚同步找到的任务，记录同一拍还在
+        const output = tasks.output(task.id, after as number | undefined)!;
         return withResults(
           { ...viewOf(task), output: output.text, end: output.end, truncated: output.truncated, ...resultOf(task) },
           [task],
@@ -118,8 +119,8 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
         const task = find(ctx, args.taskId);
         if (!task) return missing(args.taskId);
         if (task.status !== 'running') return JSON.stringify({ ...viewOf(task), message: '任务已结束' });
-        const after = await tasks.stop(task.id);
-        if (!after) return missing(args.taskId);
+        // stop 在第一个 await 之前取记录，刚找到的任务记录还在
+        const after = (await tasks.stop(task.id))!;
         return JSON.stringify({
           ...viewOf(after),
           message: after.status === 'running' ? '已发出停止，3 秒内还没停下；它停下后记为已停止，不会通知你' : '已停止',
