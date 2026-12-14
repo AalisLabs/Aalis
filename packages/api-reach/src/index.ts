@@ -489,7 +489,7 @@ export interface SandboxPolicy {
   readonly write: readonly string[];
   /** 两张清单里按名字匹配写的（byName）拒写（本会话临时区不算在读写都要批的里） */
   readonly writeDeny: readonly PathRule[];
-  /** 拒写之后放回：锚定在可写范围各根下的项目内 node_modules */
+  /** 拒写之后放回：锚定在围栏各根（workRoots，写不限在围栏内的档位为空）下的项目内 node_modules */
   readonly writeExceptions: readonly PathRule[];
   /**
    * 两张清单里写成具体位置的拒写（同样不算本会话临时区），连同整个换掉就换掉了它们管的那一截的位置（只中那一处的规则，具体的几级
@@ -503,7 +503,10 @@ export interface SandboxPolicy {
    * 服务：联网时能监听、应答，不联网时监听不了
    */
   readonly network: 'off' | { readonly proxyPort: number };
-  /** 可连的 unix socket 所在的目录：可写范围与本会话临时区，其余一律拒连，与 network 无关 */
+  /**
+   * 可连的 unix socket 所在的目录：围栏各根（workRoots，不含仓库的 git 目录与批过的写）与本会话临时区，其余一律拒连，与 network
+   * 无关
+   */
   readonly unixSockets: readonly string[];
 }
 

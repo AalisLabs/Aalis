@@ -176,7 +176,7 @@ interface SandboxPolicy {
   locatedDeny: readonly PathRule[];     // 两张清单里写成具体位置的拒写（同样不算本会话临时区），连同装着它们的那几级，排在上面各段之后
   writeAllow: readonly PathRule[];      // 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径
   network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
-  unixSockets: readonly string[];       // 可连的 unix socket 所在目录：可写范围与本会话临时区
+  unixSockets: readonly string[];       // 可连的 unix socket 所在目录：围栏各根（workRoots）与本会话临时区
 }
 
 function sandboxPolicyOf(reach: Reach, approved?: readonly ReachRequest[]): SandboxPolicy;

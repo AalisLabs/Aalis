@@ -104,7 +104,7 @@ interface TempDirHandle {
 
 ## 4. 写一个 provider
 
-接口四个方法**都必须实现**，`SpawnOptions.signal` 的中止语义（§2.2）同样要实现，否则停止键无法停止 exec 与代码执行。`makeTempDir` 可转发 `makeTempDirViaStorage`。替换默认实现时用 `priority` 抬高。
+接口四个方法**都必须实现**，`SpawnOptions.signal` 的中止语义（§2.2）同样要实现，否则停止键无法停止 exec 与用户工具起的命令。`makeTempDir` 可转发 `makeTempDirViaStorage`。替换默认实现时用 `priority` 抬高。
 
 ```ts
 import { makeTempDirViaStorage, processService, type ExecResult, type ProcessService, type SpawnHandle, type SpawnOptions, type TempDirHandle } from '@aalis/api-process';
