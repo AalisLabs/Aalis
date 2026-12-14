@@ -33,7 +33,7 @@ import {
 import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
-// 子进程环境只从凭据来：在场所的主目录下用 owner 的 login shell 取完整环境（同一个主目录取到一次就一直用），取不到时用守护
+// 子进程环境只从凭据来：在用户主目录下用 owner 的 login shell 取完整环境（取到一次就一直用），取不到时用守护
 // 进程的、1 分钟后再取；宿主执行用完整的，沙箱内同样是完整的登录环境，不按名字或值猜凭据，只去掉本实例的变量（应用名的前缀，
 // 缺省 AALIS_*）与 SSH_AUTH_SOCK，注入沙箱要的几项（git 的命令行配置接在原有的后面编号）。login shell 用一个假 shell：它记下
 // 每次被调用时所在的目录、模拟 rc 文件的输出与导出（全是占位值），再照常执行取环境的命令。
@@ -146,22 +146,19 @@ async function start(logger?: Logger, name?: string, authority?: false) {
 const shellCalls = () => readFileSync(log, 'utf8').trim().split('\n');
 
 describe('取 login shell 的环境', () => {
-  it('在场所的主目录下取（主目录不在时在用户主目录下取），同一个主目录只取一次；宿主执行用完整的环境', async () => {
+  it('工作区与项目的会话同样在用户主目录下取：场所的主目录沙箱里可写，交互式 shell 的提示符与钩子会读当前目录里的文件；只取一次，宿主执行用完整的环境', async () => {
     process.env.SHELL = fakeShell();
     const { paths, sm, svc, webui } = await start();
-    // 默认工作区目录由 runtime 初始化时建；不在（如被删掉）时与新开一个终端相同
-    rmSync(paths.workspace, { recursive: true, force: true });
+    expect(existsSync(paths.workspace), '默认工作区目录在').toBe(true);
     const cred = await svc.forCall(ownerTurn(webui));
     const host = await cred.processEnv('host');
     expect(host).toMatchObject({ ...RC_DROPPED, ...RC_KEPT, ZZ_DAEMON_ONLY: '1', HOME: dirs.user });
     await cred.processEnv('sandbox');
-    await (await svc.forCall(ownerTurn(webui))).processEnv('host');
-    expect(shellCalls(), '默认工作区目录不在').toEqual([dirs.user]);
 
     const proj = join(dirs.base, 'code', 'proj');
     mkdirSync(proj, { recursive: true });
     await (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).processEnv('host');
-    expect(shellCalls()).toEqual([dirs.user, proj]);
+    expect(shellCalls()).toEqual([dirs.user]);
   });
 
   it('聊天窗口的会话在用户主目录下取：窗口的文件夹沙箱里可写，交互式 shell 的提示符与钩子会读当前目录里的文件', async () => {

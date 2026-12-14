@@ -429,14 +429,10 @@ async function run(caps: Caps): Promise<void> {
       const deps = {
         userHome,
         instancePrefix,
-        // 快照在取环境的那一刻读：签发之后才报的同样用上。工作区的 login shell 在场所的主目录下取，按目录选的工具链（.nvmrc 等）
-        // 才生效；聊天窗口没有这种工具链，它的文件夹沙箱里可写，交互式 shell 的提示符与钩子会读、执行当前目录里的文件，login
-        // shell 却在沙箱外跑，所以在用户主目录下取
-        baseEnv: async (home: string) => {
+        // 快照在取环境的那一刻读：签发之后才报的同样用上
+        baseEnv: async () => {
           const root = rootSessionOf(sm.getSession(call.sessionId), lookup);
-          return (
-            (root && snapshots.get(root.id)) ?? loginEnv(sm.placeOf(call.sessionId).kind === 'window' ? userHome : home)
-          );
+          return (root && snapshots.get(root.id)) ?? loginEnv();
         },
         owner: caps.authority.present && caps.authority.use.meetsLevel(call.people, 'owner'),
         canonical: (path: string) => realOf(path, lists.platform),
