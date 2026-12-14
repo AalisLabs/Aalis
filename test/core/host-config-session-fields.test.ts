@@ -38,7 +38,7 @@ const hub = new LogHub();
 const apps: App[] = [];
 const temps: TempConfigHandle[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
   for (const temp of temps.splice(0)) temp.cleanup();
   vi.restoreAllMocks();
 });

@@ -20,7 +20,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
 });
 function makeApp(): App {
   const app = new App({ logger: silentLogger() });

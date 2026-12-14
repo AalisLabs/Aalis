@@ -29,7 +29,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
 });
 function world(doc: Partial<ConfigDocument> = {}, logger: Logger = silentLogger()) {
   const store = createConfigStore(doc);
@@ -1047,7 +1047,9 @@ describe('给已登记的包换代码', () => {
     const ran: string[] = [];
     const { app, store } = world();
     const later = { now: version('v1', ran, undefined) as PluginDefinition | Error };
+    const imported: string[] = [];
     const load = async ({ source }: { source: string }): Promise<PluginDefinition> => {
+      imported.push(source);
       if (source === 'broken') throw new Error('头一份导入不成');
       if (source === 'last') return version('last', ran, undefined);
       if (later.now instanceof Error) throw later.now;
@@ -1068,7 +1070,9 @@ describe('给已登记的包换代码', () => {
 
     const second = version('v2', ran, undefined);
     later.now = second;
+    imported.length = 0;
     expect(await discovery.reload('zz-hot')).toBe(true);
+    expect(imported).toEqual(['broken', 'mem']);
     expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: second, state: 'active' });
     expect(discovery.loadFailure('zz-hot')).toBeUndefined();
 

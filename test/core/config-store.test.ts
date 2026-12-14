@@ -26,7 +26,7 @@ const UNSAFE_IDS = ['__proto__', 'constructor', 'prototype'] as const;
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
 });
 function track<T extends { app: App }>(world: T): T {
   apps.push(world.app);

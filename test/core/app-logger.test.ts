@@ -5,7 +5,7 @@ import { App, definePlugin, type Logger, lifecycle, logger, provide, services } 
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
 });
 
 /** 把每条日志连同作用域、附带的值记进 lines 的日志器，给了 extras 时另把附带的原值记进去；child 派生的把作用域接在后面 */
@@ -32,7 +32,7 @@ function makeApp(lines: string[], extras?: unknown[][]): { app: App; injected: L
 }
 
 describe('内核报出来的交给注入的日志器', () => {
-  it('内核自己起停的交给它自己，说某个实例的交给按实例 id 派生的子日志器，附带的值原样跟着', async () => {
+  it('内核停机的两条交给它自己，说某个实例的交给按实例 id 派生的子日志器，附带的值原样跟着', async () => {
     const lines: string[] = [];
     const extras: unknown[][] = [];
     const { app, injected } = makeApp(lines, extras);
@@ -50,6 +50,7 @@ describe('内核报出来的交给注入的日志器', () => {
     );
     await app.stop();
 
+    expect(lines).toContain('host|info|正在停止...');
     expect(lines).toContain('host|info|已停止');
     expect(lines).toContain('host:p1|info|插件已注册: p1');
     expect(lines).toContain('host:p1|warn|清理 [tidy] 抛错（已忽略）: Error: boom');

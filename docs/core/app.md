@@ -21,7 +21,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `logger` | `Logger` | 宿主的 Logger 实现。core 只定接口、不带实现，也不读时钟：级别、去处与时间戳都是这个 logger 的事（`@aalis/schema-log` 有现成的 `DefaultLogger`，写进它的 `LogHub`）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger，并且 `child` 不记状态、调多少次都行；`app.logger` 就是注入的这个对象。插件拿到的是 `child(实例 id)`，每次激活装配时取一个；内核往外报的由 `App` 转过来：说某个实例的（登记、启停、卸载、激活失败这些插件管理的经过，关闭里的告警、服务登记的调试行）交给同样取来的 `child(实例 id)`，每报一条取一次；内核起停与不针对某一个实例的交给注入的这个对象。其中插件管理器发出的推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟 |
+| `logger` | `Logger` | 宿主的 Logger 实现。core 只定接口、不带实现，也不读时钟：级别、去处与时间戳都是这个 logger 的事（`@aalis/schema-log` 有现成的 `DefaultLogger`，写进它的 `LogHub`）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger，并且 `child` 不记状态、调多少次都行；`app.logger` 就是注入的这个对象。插件拿到的是 `child(实例 id)`，每次激活装配时取一个；内核往外报的由 `App` 转过来：说某个实例的（登记、启停、卸载、激活失败这些插件管理的经过，关闭里的告警、服务登记的调试行）交给同样取来的 `child(实例 id)`，每报一条取一次；内核停机的两条（「正在停止...」「已停止」）与不针对某一个实例的交给注入的这个对象。其中插件管理器发出的推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟 |
 
 构造时：
 
@@ -51,7 +51,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 import { lifecycle, logger } from '@aalis/core';
 
 const { logger: log, lifecycle: life } = app.bind({ logger, lifecycle });
-life.use.onDispose(() => log.use.info('已停止'));
+life.use.onDispose(() => log.use.info('宿主自己的清理在这里做'));
 ```
 
 ### `app.stop()`

@@ -21,7 +21,7 @@ const SCHEMA = { apiKey: { type: 'string', label: 'Key', secret: true } } satisf
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) await app.stop();
 });
 
 function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = {}) {
