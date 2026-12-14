@@ -50,6 +50,19 @@ interface Credentials {
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
+/** Bearer 令牌的写法（RFC 6750 第 2.1 节的 b64token），整串匹配：夹了换行等字符的放进请求头时，fetch 的报错会带出原值 */
+const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/;
+
+/** 等 promise 落定；signal 先结束时随即按它的原因抛出，promise 照旧做完 */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 /** 读回的凭据文件没人核：形状不对的字段当没有，hostId 都没有的整份不认 */
 function credentialsOf(raw: unknown): Credentials | undefined {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -71,12 +84,21 @@ function credentialsOf(raw: unknown): Credentials | undefined {
   };
 }
 
-/** 令牌端点的应答写成 session：refresh_token 没给时沿用上一份（续期可以不换），access_token 与正数的 expires_in 必须有 */
+/**
+ * 令牌端点的应答写成 session：refresh_token 没给时沿用上一份（续期可以不换），合 Bearer 令牌写法的 access_token 与正数的
+ * expires_in 必须有
+ */
 function sessionOf(body: unknown, previous?: Session): Session {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const accessToken = text(b.access_token);
   const refreshToken = text(b.refresh_token) ?? previous?.refreshToken;
-  if (!accessToken || !refreshToken || typeof b.expires_in !== 'number' || !(b.expires_in > 0)) {
+  if (
+    !accessToken ||
+    !BEARER_TOKEN.test(accessToken) ||
+    !refreshToken ||
+    typeof b.expires_in !== 'number' ||
+    !(b.expires_in > 0)
+  ) {
     throw new TextError(t('tokenMalformed'));
   }
   return { accessToken, refreshToken, expiresAt: Date.now() + b.expires_in * 1000 };
@@ -217,12 +239,16 @@ export class Account {
     return AbortSignal.any([AbortSignal.timeout(AUTH_TIMEOUT_MS), this.deps.signal]);
   }
 
-  /** 模型请求用的 access token：快到期时排队续期（几个请求同时碰上时，排在后面的轮到时已是新令牌，不再续期）；没登录、登录失效时抛给人看的错 */
-  async token(): Promise<string> {
+  /**
+   * 模型请求用的 access token：快到期时排队续期（几个请求同时碰上时，排在后面的轮到时已是新令牌，不再续期）；没登录、登录失效
+   * 时抛给人看的错。signal 先结束时不再等，按它的原因抛出，续期照旧做完、存好
+   */
+  async token(signal?: AbortSignal): Promise<string> {
     const session = this.creds?.session;
     if (!session) throw new TextError(t(this.expired ? 'loginExpired' : 'notSignedIn'));
     if (session.expiresAt - Date.now() > REFRESH_AHEAD_MS) return session.accessToken;
-    return (await this.exclusive(() => this.refresh())).accessToken;
+    const refreshed = this.exclusive(() => this.refresh());
+    return (await (signal ? abortable(refreshed, signal) : refreshed)).accessToken;
   }
 
   /**
@@ -444,8 +470,9 @@ export class Account {
   }
 
   /**
-   * 退出登录：吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成都清掉本地的令牌、留下登记信息，先清内存
-   * 再写盘，写不进时报存不了凭据、本地照样已退出。交回远端确认吊销了没有
+   * 退出登录：吊销长期令牌（吊销地址取自登录服务的 OpenID 配置），不管吊销成没成（含插件停下、吊销的请求随之中止）都清掉
+   * 本地的令牌、留下登记信息，先清内存再写盘，写不进时报存不了凭据、本地照样已退出；停下时 close 等这次写盘落定。交回远端
+   * 确认吊销了没有
    */
   async signOut(): Promise<boolean> {
     const signedOut = this.exclusive(async () => {
@@ -458,7 +485,6 @@ export class Account {
         await this.revoke(creds.clientId, creds.session.refreshToken);
         revoked = true;
       } catch (err) {
-        this.deps.signal.throwIfAborted();
         this.deps.logger.warn('吊销 OpenAI 长期令牌没成，本地照样退出:', err);
       }
       const { session: _dropped, ...registration } = creds;

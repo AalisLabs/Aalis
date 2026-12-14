@@ -221,7 +221,7 @@ export class ResponsesClient {
     const timer = idleTimeout(this.timeout, this.signalOf(request));
     let received = false;
     try {
-      const token = await this.account.token();
+      const token = await this.account.token(timer.signal);
       const res = await this.network.fetchFixed(`${RESOURCE}/responses`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },

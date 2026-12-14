@@ -199,7 +199,8 @@ function stubFetch(timeline: string[]) {
     models: (): Response | Promise<Response> => Response.json({ models: MODELS }),
     reply: (_sent: Sent): Response | Promise<Response> => sse(textReply(['好'])),
     revoke: (): Response => new Response(null, { status: 200 }),
-    openid: (): Response => Response.json({ revocation_endpoint: 'https://auth.openai.com/oauth/revoke' }),
+    openid: (_sent: Sent): Response | Promise<Response> =>
+      Response.json({ revocation_endpoint: 'https://auth.openai.com/oauth/revoke' }),
     image: (): Response => new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } }),
   };
   vi.stubGlobal(
@@ -229,7 +230,7 @@ function stubFetch(timeline: string[]) {
         timeline.push(`responses:${headers.get('authorization')}`);
         return state.reply(record);
       }
-      if (url === 'https://auth.openai.com/.well-known/openid-configuration') return state.openid();
+      if (url === 'https://auth.openai.com/.well-known/openid-configuration') return state.openid(record);
       if (url === 'https://auth.openai.com/oauth/revoke') return state.revoke();
       if (url === 'http://192.0.2.2/cat.png') return state.image();
       throw new Error(`替身没有这个地址: ${url}`);
@@ -1132,6 +1133,48 @@ describe('令牌', () => {
     expect(responsesOf(sent).map(s => s.headers.get('authorization'))).toEqual(['Bearer at-2', 'Bearer at-2']);
   });
 
+  it('请求在等续期时调用方中止（含发请求时已经中止的）：随即按调用方的原因结束，续期照旧做完、存好', async () => {
+    const { handles, sent, state, stored } = await start({ credentials: signedIn() });
+    expireSoon();
+    let release = () => {};
+    state.token = () => new Promise<Response>(resolve => (release = () => resolve(Response.json(tokenBody()))));
+    const controller = new AbortController();
+    const reason = new Error('不要了');
+    const waiting = outcome(collect(first(handles()), { ...ASK, signal: controller.signal }));
+    await vi.waitFor(() => expect(sent.some(s => s.form?.grant_type === 'refresh_token')).toBe(true));
+
+    controller.abort(reason);
+    const ended = await Promise.race([waiting, sleep(1000, undefined)]);
+    const late = outcome(collect(first(handles()), { ...ASK, signal: controller.signal }));
+    const lateEnded = await Promise.race([late, sleep(1000, undefined)]);
+    release();
+
+    expect(ended?.error).toBe(reason);
+    expect(lateEnded?.error).toBe(reason);
+    await vi.waitFor(() => expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-2' }));
+    expect(responsesOf(sent)).toEqual([]);
+  });
+
+  it('请求在等续期时停顿超时：照常报超时，不等续期请求自己的时限', async () => {
+    const { app, handles, sent, state, stored } = await start({ credentials: signedIn(), config: { timeout: 1 } });
+    // 先装上接管 Date 的假时钟、把时钟拨后 56 分钟：skipRetryWaits 在已有假时钟时不重装，只推它
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    vi.setSystemTime(Date.now() + 56 * 60_000);
+    restore.push(skipRetryWaits(app));
+    let release = () => {};
+    state.token = () => new Promise<Response>(resolve => (release = () => resolve(Response.json(tokenBody()))));
+
+    const ended = await Promise.race([
+      outcome(collect(first(handles()), { ...ASK, sessionId: 's1' })),
+      sleep(10_000, undefined),
+    ]);
+    release();
+
+    expect(String(ended?.error)).toContain('1 秒内没有收到新的生成内容');
+    await vi.waitFor(() => expect(stored().session).toMatchObject({ accessToken: 'at-2' }));
+    expect(responsesOf(sent)).toEqual([]);
+  });
+
   it('续期被拒（invalid_grant）：登录失效，请求报要重新登录，模型随后撤下，凭据只留登记信息', async () => {
     const { handles, state, stored, pages } = await start({ credentials: signedIn() });
     expireSoon();
@@ -1281,6 +1324,23 @@ describe('令牌', () => {
     await refreshOf(first(handles()));
 
     expect(stored().session).toMatchObject({ accessToken: 'at-2', refreshToken: 'rt-1' });
+  });
+
+  it('令牌端点交回的 access token 不合 Bearer 令牌的写法（如夹了换行）：报应答认不出，报错里不带它，凭据不动；写法里的字符都收', async () => {
+    const credentials = signedIn();
+    const { handles, state, stored, sent } = await start({ credentials });
+    expireSoon();
+    state.token = () => Response.json(tokenBody({ access_token: 'at-2\nat-2' }));
+
+    const { error } = await outcome(refreshOf(first(handles())));
+
+    expect(String(error)).toContain('令牌端点的应答');
+    expect(String(error)).not.toContain('at-2');
+    expect(stored()).toEqual(credentials);
+
+    state.token = () => Response.json(tokenBody({ access_token: 'aZ09-._~+/at==' }));
+    await collect(first(handles()), ASK);
+    expect(responsesOf(sent).at(-1)?.headers.get('authorization')).toBe('Bearer aZ09-._~+/at==');
   });
 
   it('续期换来的令牌写不进凭据文件：报存不了凭据，新令牌留在内存里照样用，再续期用换来的长期令牌', async () => {
@@ -1886,6 +1946,23 @@ describe('账号页', () => {
     expect(handles()).toEqual([]);
     expect(stored().session).toBeUndefined();
     expect(stored().clientId).toBe('oaiapp_saved');
+    expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('退出登录途中插件重载：吊销的请求随之停下，本地照样清掉令牌并存好，回执写明远端没确认；重载后还没登录', async () => {
+    const { app, pages, sent, state, handles, stored } = await start({ credentials: signedIn() });
+    state.openid = held;
+    const reply = pages.act(PAGE, 'openaiSignOut');
+    await vi.waitFor(() => expect(sent.some(s => s.url.endsWith('/.well-known/openid-configuration'))).toBe(true));
+
+    await app.plugins.reload(account.name, { config: { timeout: 60 } });
+    const answered = await reply;
+
+    expect(answered.status).toBe(200);
+    expect(String(plain(replyOf(answered)))).toContain('ChatGPT');
+    expect(stored().session).toBeUndefined();
+    expect(stored().clientId).toBe('oaiapp_saved');
+    expect(handles()).toEqual([]);
     expect((await statusOf(pages)).状态).toBe('还没登录');
   });
 
