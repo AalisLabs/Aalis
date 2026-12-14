@@ -57,7 +57,8 @@ export interface PluginSourceService {
    * 重新导入名为 name 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：宿主接了配置同步的，配置先按
    * 新定义的 schema 同步；再各自关掉这一次激活、按新定义再起，与 plugins 服务的 reload 换定义同一语义（停用着的只换不起）。只换经本来源
    * 加载的包。resolve 时各实例这一次重载已落定，全部实例都换上了新定义为 true。false 是没换成或没全换成，原因已记日志：
-   * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义、重新导入途中它的各实例已卸掉、新定义没有声明
+   * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义、重新导入成功后加载器判定来源已撤掉、
+   * 重新导入途中它的各实例已卸掉、宿主的配置同步没放行新定义、新定义没有声明
    * reusable（在册的 `name:suffix` 实例不换上它），或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入
    * 代码时不提供本方法。
    */
@@ -101,8 +102,8 @@ export function declaresPlugin(manifest: unknown): boolean {
  * 插件包的入口约定：模块的 default 须是 `definePlugin` 的产物（带非空 name 与 apply 的对象）。
  * 对不上返回 null。两个加载器共用这一份判定；包是不是插件先看 {@link declaresPlugin}。
  *
- * default 为函数或类不算：它们天然继承 Function.prototype.apply，只查 `.apply` 会把
- * `export default function` 误当插件，随后被调用的是 Function.prototype.apply——插件体空跑却被标记已激活。
+ * default 为函数或类时不算插件定义。它们继承了 `Function.prototype.apply`，只查 `.apply` 会误判。
+ * 对普通函数 `fn` 调用 `fn.apply(caps)` 时，能力对象 `caps` 用作 `this`，函数体会执行，但函数收不到任何实参。
  */
 export function pluginDefinitionOf(mod: unknown): PluginDefinition | null {
   const candidate = (mod as { default?: unknown } | null)?.default as Partial<PluginDefinition> | null | undefined;

@@ -216,9 +216,7 @@ export function createPluginDiscovery(
         isUnsafeConfigKey(desc.name)
       ) {
         failures.set(desc.name, t('unusablePackageName'));
-        log.error(
-          `插件包 "${desc.name}" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载`,
-        );
+        log.error(`插件包 "${desc.name}" 已拒绝加载：${t('unusablePackageName').source}`);
         continue;
       }
       if (app.plugins.getPlugin(desc.name)) {

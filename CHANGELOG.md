@@ -198,7 +198,7 @@
 - @aalis/plugin-i18n：`uses` 加 `logger`。create-aalis-plugin 生成的按会话设置示例把 `logger` 交给 `fields()`。
 - @aalis/plugin-webui-server：宿主不提供配置文档时，插件列表给出与校验的运行态配置改经 `config` 的提供者读。
 - @aalis/core、@aalis/runtime（破坏性）：不依赖平台的宿主件从 @aalis/runtime 搬到 @aalis/core，@aalis/runtime 不再导出它们。从 @aalis/core 引入的有：`createConfigStore`、`installHostConfig`、`ConfigStore`、`ConfigProvider`、`SecretProvider`、`SecretStoreInit`；`withPluginConfigSync`、`syncPluginDefaults`、`handleConfigChanged`、`installConfigHotReload`、`alignConfigFile`、`ConfigSyncOptions`；`describeConfig`、`ConfigNotes`、`KeyNote`；`createPluginDiscovery`、`PluginDiscovery`、`PluginDiscoveryOptions`、`PluginLoader`、`PluginDescriptor`。@aalis/core 另新导出 `moduleDefinitionOf`、`reportSlowPlugins`、`stopWithin`、`describeNonMapping`。`start`、两种加载器、YAML 文件的两个 provider、重启策略、数据目录、日志中枢 `logHub` 与各日志 sink 仍在 @aalis/runtime。
-- @aalis/core、@aalis/runtime：上面搬走的宿主件用到的 28 条文字（配置文档的报错、插件包没加载上的原因、密钥引用的说明、写进配置文件的说明）改在 @aalis/core 的字典里，文字对象的名字空间由 `@aalis/runtime` 变为 `@aalis/core`；@aalis/runtime 的字典留 5 条（两个文件的称呼、YAML 报错位置、拒写说明）。
+- @aalis/core、@aalis/runtime：上面搬走的宿主件用到的 28 条文字（配置文档的报错、插件包没加载上的原因、密钥引用的说明、写进配置文件的说明）改在 @aalis/core 的字典里，文字对象的名字空间由 `@aalis/runtime` 变为 `@aalis/core`；@aalis/runtime 的字典留 6 条（两个文件的称呼、YAML 报错的说法与位置、拒写说明）。
 - @aalis/schema-config：新导出 `sameConfigValue(a, b)`：两个配置值是否相同，纯对象与普通数组逐层比，其余的值只看是不是同一个。
 - @aalis/core：判断配置变没变改用 `sameConfigValue`，原先用 Node 的 `isDeepStrictEqual`。配置只收纯数据（见上），在这样的值上两者结果相同。
 
@@ -207,7 +207,7 @@
 - @aalis/core（破坏性）：激活不再按依赖排成一队逐个起。一条登记在目标是启用、没有记着失败、同一个 id 没有活着的激活、没在停机，并且每个 required 服务都有站得住的提供者时就起；条件成立的各自起、同时初始化，谁先起不作保证。服务从 `provide` 起就算有人提供，发布它的插件还在初始化也算，required 它的插件随即可以起：没准备好的服务先不发布。发布之后初始化失败的被定下要关：靠它的服务起来的插件先关完，它才开始关。`apply` 不在登记调用的同步段里执行，原先内核没在等别的激活或关闭时当场执行。原先排激活次序时遇到 required 依赖成环记的 warn「topoSortByDeps: 检测到 required 依赖环…」不再有。
 - @aalis/core：还在 `pending` 的插件，它 required 的服务此刻为它选中的那一家已被定下要关、另有一家站得住的提供者时照常起，被定下要关的那一家撤回登记之前，它的调用仍打到那一家；原先等那一家关完才起，起来之后用的是剩下的那一家。
 - @aalis/core（破坏性）：删 `App.start()` 与 `lifecycle.onReady`，内核不再记「正在启动...」「启动完成」。插件在 `apply` 里做完自己的事。
-- @aalis/core（破坏性）：删 `App.pluginAll`、类型 `PluginRegistration` 与 `plugins.idle()`。`plugins.register` 只等这条登记这一次激活落定（成功；初始化失败，不等它关完；或 `apply` 还没返回就被拿下），不等别的插件；登记时条件没成立的不等，之后条件成立时它自己起；连着登记的各自起。依赖方起的时候用的是此刻已发布的提供者里选中的那一家：排在后面的提供者先发布时，依赖方在 `apply` 里用上的是它，排在前面的那一家发布之后按挑选规则换过去，依赖方不重启；原先 `pluginAll`（宿主冷启动与热扫描都走它）让依赖方等声明提供者里排第一的那一家激活完成，直接挂到它上面。`enable` 对已经启用的插件同样等它这一次落定，`disable` 对已经停用、还没关完的插件等它关完，原先都当场返回。
+- @aalis/core（破坏性）：删 `App.pluginAll`、类型 `PluginRegistration` 与 `plugins.idle()`。`plugins.register` 只等这条登记这一次激活落定（成功；初始化失败，不等它关完；或 `apply` 还没返回就被拿下），不等别的插件；受理之后评估过一遍还没起激活的（停用着的、缺条件的）不等，之后条件成立时它自己起；连着登记的各自起。依赖方起的时候用的是此刻已发布的提供者里选中的那一家：排在后面的提供者先发布时，依赖方在 `apply` 里用上的是它，排在前面的那一家发布之后按挑选规则换过去，依赖方不重启；原先 `pluginAll`（宿主冷启动与热扫描都走它）让依赖方等声明提供者里排第一的那一家激活完成，直接挂到它上面。`enable` 对已经启用的插件同样等它这一次落定，`disable` 对已经停用、还没关完的插件等它关完，原先都当场返回。
 - @aalis/core（破坏性）：`register` 的第 4 参（登记选项）读不了时记 error、返回 false，原先把错抛给调用方。定义、登记选项无效时的那条 error 由「插件定义校验失败，拒绝注册」改为「插件的定义或登记选项无效，拒绝注册」。
 - @aalis/core：拿下依赖丢失的插件时的日志由「依赖 X 不可用，停用插件」改为「依赖 X 不可用，插件回到等待」。
 - @aalis/core：「插件已禁用: X」「插件已卸载: X」两条 info 改在停用、卸载被受理的那一刻记，不等它关完；原先关完之后才记，停用还没关完又启用的，「插件已启用」记在「插件已禁用」之前。

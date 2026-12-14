@@ -30,5 +30,6 @@ describe('pluginDefinitionOf：模块的 default 是不是插件定义', () => {
       apply,
     };
     expect(pluginDefinitionOf({ default: definition })).toBeNull();
+    expect(names).toEqual(['p']);
   });
 });

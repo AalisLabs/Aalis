@@ -559,9 +559,7 @@ describe('插件名即包名', () => {
     expect(imports.get('/squatter')).toBeUndefined();
     expect(app.plugins.getPlugin('zz-multi:b')?.definition).toBe(multi);
     expect(app.plugins.getPlugin('zz-multi:b')?.config).toEqual({ apiKey: 'K' });
-    expect(errors).toEqual([
-      '插件包 "zz-multi:b" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载',
-    ]);
+    expect(errors).toEqual([`插件包 "zz-multi:b" 已拒绝加载：${coreText('unusablePackageName').source}`]);
     expect(resolveText(source.loadFailure('zz-multi:b') as TextRef, ['en'])).toBe(
       'the package name cannot be a plugin name: it must not contain ":" and must not be "root", blank, or one of "__proto__" / "constructor" / "prototype"',
     );
@@ -588,9 +586,7 @@ describe('插件名即包名', () => {
     expect(imports.get('/reserved')).toBeUndefined();
     expect(store.get('plugins')).toEqual({});
     expect(warnings).toEqual([]);
-    expect(errors).toEqual([
-      `插件包 "${name}" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载`,
-    ]);
+    expect(errors).toEqual([`插件包 "${name}" 已拒绝加载：${coreText('unusablePackageName').source}`]);
     expect(source.loadFailure(name)).toBeDefined();
   });
 
@@ -945,6 +941,34 @@ describe('给已登记的包换代码', () => {
     expect(store.getPluginConfig('zz-hot:2')).toEqual({ a: 2, b: 'new' });
     expect(discovery.loaded('zz-hot')).toBe(true);
     expect(discovery.declaredProvides('zz-hot')).toEqual(['zz-new']);
+  });
+
+  it('主实例的清理还没返回时，后缀实例已经在跑新定义', async () => {
+    const held = deferred();
+    const first = definePlugin({
+      name: 'zz-hot',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        if (lifecycle.use.id === 'zz-hot') lifecycle.use.onDispose(() => held.promise);
+      },
+    });
+    const { pkg, loader } = swappable(first);
+    const w = world({ plugins: { 'zz-hot:2': { a: 2 } } });
+    const discovery = w.discovery(loader);
+    await discovery.loadAll();
+
+    const ran: string[] = [];
+    pkg.now = version('v2', ran, a);
+    const reloading = discovery.reload('zz-hot');
+    await macrotask();
+    try {
+      expect(w.app.plugins.getPlugin('zz-hot')?.state).toBe('deactivating');
+      expect([...ran]).toEqual(['v2:{"a":2}']);
+    } finally {
+      held.resolve();
+      await reloading;
+    }
   });
 
   it('给的名字是某个后缀实例的 id、盘上又有一个包叫这个名字：它不是已加载的包，不导入、交回 false', async () => {
