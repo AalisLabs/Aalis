@@ -303,6 +303,25 @@ describe('UserStore 的权限组', () => {
   });
 });
 
+describe('UserStore 的等级与备注', () => {
+  it('坏值丢弃：不是整数的等级、不是字符串的备注；什么都不剩的记录不载入', async () => {
+    const disk = memStorage({
+      'onebot:a': { level: 1.5, note: '老朋友' },
+      'onebot:b': { level: 2, note: 42 },
+      'onebot:c': { level: 1.5 },
+      'onebot:d': { note: { text: '老朋友' } },
+      'onebot:e': { level: -1, note: '' },
+    });
+    const m = new AuthorityManager(mkConfig(), silentLogger(), disk.storage);
+    await m.init();
+    expect(m.listUsers().map(({ userId, level, note }) => ({ userId, level, note }))).toEqual([
+      { userId: 'a', level: 0, note: '老朋友' },
+      { userId: 'b', level: 2, note: undefined },
+      { userId: 'e', level: -1, note: undefined },
+    ]);
+  });
+});
+
 describe('UserStore 的身份键', () => {
   it('拆不出「平台:用户 ID」的键（没有冒号、平台为空）不载入，各记一条 warn；别的照常载入、按第一个冒号拆', async () => {
     const disk = memStorage({ zz: { level: 3 }, ':123': { level: 2 }, 'onebot:a:b': { level: 1 } });

@@ -214,10 +214,11 @@ export class UserStore {
             continue;
           }
           if (!record || typeof record !== 'object') continue;
-          const r = record as UserRecord;
+          // 字段同样是外来数据：等级要整数，备注与组名要非空字符串，不合的那一项不载入
+          const r = record as Record<keyof UserRecord, unknown>;
           const clean: UserRecord = {};
-          if (typeof r.level === 'number' && Number.isFinite(r.level)) clean.level = r.level;
-          if (r.note) clean.note = r.note;
+          if (Number.isInteger(r.level)) clean.level = r.level as number;
+          if (typeof r.note === 'string' && r.note) clean.note = r.note;
           const groups = Array.isArray(r.groups) ? r.groups.filter(g => typeof g === 'string' && g !== '') : [];
           if (groups.length > 0) clean.groups = [...new Set(groups)];
           if (hasContent(clean)) next.set(key, clean);
