@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,9 +7,11 @@ import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
+import { guardField } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sandboxOsPlugin from '../../packages/plugin-sandbox-os/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import {
   dir,
@@ -25,7 +28,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 沙箱里的命令碰到的几处边角，起真的触及、系统沙箱与系统工具，命令经 exec 在真的 sandbox-exec 里跑（只在 macOS 上测）：
 // - 别的终端设备：三个命令在沙箱里跑的档位都读写不了，读不走别的终端里敲的字；/dev/null、/dev/urandom 照常。终端用自建的
-//   伪终端代替，不碰别的 /dev/ttys*。
+//   伪终端代替，不碰别的 /dev/ttys*；
+// - 自己加的正则受保护路径：沙箱认不出的写法入口拒收、报配置问题；收下的写法判定与沙箱两边都拦。
 // ════════════════════════════════════════════════════════════
 
 loopbackOnly();
@@ -128,5 +132,39 @@ describe.skipIf(!python3)('别的终端设备', () => {
       });
       expect(devices, value).toMatchObject({ exitCode: 0, stdout: '4\nok\n' });
     }
+  });
+});
+
+describe.skipIf(!darwin)('自己加的正则受保护路径', () => {
+  it('沙箱认不出的写法（\\d、{n} 量词）入口拒收，报配置问题，插件不激活', async () => {
+    for (const [list, entry, form] of [
+      ['guardReadWrite', 'secret\\d$', '\\d'],
+      ['guardWrite', 'deploy_[a-z]{2}\\.sh$', '{'],
+    ] as const) {
+      const defaults = guardField(list, process.platform).default;
+      const { app } = await startReach(dirs, { reach: { [list]: [...defaults, entry] } });
+      apps.push(app);
+      await pluginsSettled(app);
+      const plugin = app.plugins.getPlugin(reachPlugin.name);
+      expect(plugin?.state, entry).toBe('error');
+      expect(summarizeError(plugin?.failure), entry).toContain(entry);
+      expect(summarizeError(plugin?.failure), entry).toContain(form);
+      for (const done of apps.splice(0)) await done.stop();
+    }
+  });
+
+  it('收下的写法判定与沙箱两边都拦：读写都要批的沙箱里读不到，只有写要批的沙箱里写不进', async () => {
+    const { project, call, cards } = await start({
+      guardReadWrite: [...guardField('guardReadWrite', process.platform).default, 'secret[0-9]$'],
+      guardWrite: [...guardField('guardWrite', process.platform).default, 'deploy_[a-z]+\\.sh$'],
+    });
+    writeFileSync(join(project, 'secret1'), 'TOPSECRET');
+    expect(await call('file_read', { path: join(project, 'secret1') })).toMatchObject({ error: '没批' });
+    expect(cards.at(-1)?.some(card => card.ok && card.ask !== undefined)).toBe(true);
+    expect((await call('exec', { command: `cat '${join(project, 'secret1')}'` })).stdout).not.toContain('TOPSECRET');
+    const target = join(project, 'deploy_ab.sh');
+    expect(await call('file_write', { path: target, content: 'x' })).toMatchObject({ error: '没批' });
+    await call('exec', { command: `echo pwned > '${target}'` });
+    expect(existsSync(target)).toBe(false);
   });
 });

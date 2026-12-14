@@ -364,6 +364,12 @@ describe('只看某个目录下面的正则', () => {
       hits({ under: 'C:\\Users\\u', rest: '^/x$' }, ['c:/users/U/x', 'C:\\Users\\u\\X', 'C:\\Users\\ux'], 'win32'),
     ).toEqual(['c:/users/U/x', 'C:\\Users\\u\\X']);
   });
+
+  it('点号也中换行与回车，与沙箱一致：名字里带换行的目录不因此漏掉', () => {
+    const rule: PathRule = { under: '/a', rest: '^/(.*/)?\\.git/config$' };
+    expect(hits(rule, ['/a/x\ny/.git/config', '/a/x\ry/.git/config', '/a/x/.git/config'])).toHaveLength(3);
+    expect(matchesRule({ pattern: '/k.+y$' }, '/k\ny', 'darwin')).toBe(true);
+  });
 });
 
 describe('大小写与分隔符', () => {

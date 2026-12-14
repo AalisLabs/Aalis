@@ -502,6 +502,7 @@
 - @aalis/plugin-reach：沙箱里 npm 用户配置的副本，认证键照 npm 读配置的规则认，带引号、带转义、带行内注释写的同样去掉，原先这几种写法照留。副本的独占创建与改名都不跟随路径上的符号链接，本会话临时区或它的上级被换成链接时报错、不往别处写；原先只在写之前看一次临时区本身是不是目录。
 - @aalis/api-reach、@aalis/plugin-sandbox-os：整个换掉一个路径的判定与沙箱规则同样算锚在目录上的正则（`{ under, rest }`）：装着它的那个目录与上级、正则开头整段的几级（如源码形态的 `packages`、`packages/<包>`，同一部署下其他实例数据目录所在的部署目录与上级，不叫 `.git` 的 git 目录的上级）整个换掉要问，沙箱里这几级不能改名、删除、新建，里面照写。原先只算以具体路径为根的规则。`SandboxPolicy.locatedDeny` 连同这几级一起给出，沙箱翻译器只照策略翻。
 - @aalis/api-reach、@aalis/plugin-reach、@aalis/plugin-sandbox-os：macOS 上命令在沙箱里跑的档位读写不了终端设备（别的终端 `/dev/ttys*`、旧式伪终端的从端 `/dev/tty[p-w]*` 与主端 `/dev/pty[p-w]*`、`/dev/ptmx`、控制终端 `/dev/tty`、控制台 `/dev/console`）：沙箱里拒（`SandboxPolicy` 新加的 `alwaysDeny`，排在读写各段之后，什么都放不回），判定直接拒（`ReachDecision` 新加的规则 `terminal-device`），不可申请。原先隔离档经放读的 `/dev`、只读与工作区档经整机可读，沙箱里的命令读得走别的终端里敲的字（含关了回显输入的口令）。`/dev/null`、`/dev/urandom` 等命令要用的设备照常。
+- @aalis/plugin-reach、@aalis/api-reach：两项受保护路径里自己加的正则只收判定与沙箱意思相同的写法（逐种用 `sandbox-exec` 核过，列在 plugin-reach 文档与配置说明里）：`\d`、`\w` 这类反斜杠接字母或数字的、`{n}` 计数、`(?` 开头的分组、`^`、懒惰量词、单独的点号与取反的方括号（后面不接 `*`、`+`）等报配置问题，写明哪一条、哪种写法，插件不激活。原先照收，判定拦，沙箱里的规则悄悄不中，沙箱里的命令照读照写。判定的正则点号也中换行与回车，与沙箱一致，原先名字里带换行的目录下的路径判定漏掉、沙箱拦。
 - @aalis/plugin-sandbox-os：沙箱里找不到主机名解析的系统服务 `com.apple.dnssd.service`，联网开关都一样：主机名交给代理解析，命令自己不解析。
 - @aalis/plugin-reach：聊天窗口里的命令取 owner 的登录环境时，login shell 在用户主目录下跑，原先在窗口的文件夹里跑；工作区照旧在场所的主目录下。
 - @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。

@@ -313,6 +313,82 @@ const isHomeEntry = (entry: string) => entry.startsWith('~/');
 /** ~/ 后面的那一截，去掉末尾的斜杠 */
 const homeRel = (entry: string) => entry.slice(2).replace(/\/+$/, '');
 
+/** 反斜杠后面接它就是它本身的 ASCII 符号 */
+const ESCAPABLE = /^[!-/:-@[-`{-~]$/;
+/** 不是元字符、原样就是它本身的 ASCII 可见字符 */
+const LITERAL = /^[ -~]$/;
+const META = '\\[]{}()|.*+?^$';
+
+/** 方括号里的一项范围两头在同一类里：都是数字、都是小写字母或都是大写字母 */
+const sameClass = (from: string, to: string) =>
+  [/[0-9]/, /[a-z]/, /[A-Z]/].some(kind => kind.test(from) && kind.test(to)) && from <= to;
+
+/**
+ * 正则里判定（JS 正则，macOS 上不分大小写，点号也中换行）与沙箱（macOS 的 Seatbelt 原样拿去比）意思不同的写法：有的回第一处
+ * （原样的那一截），没有的为 undefined。只收两边意思相同的，逐种用 sandbox-exec 核过：
+ * - 不是元字符的 ASCII 可见字符；非 ASCII 的字，后面不接量词（沙箱按字节比，量词只管它最后一个字节）；
+ * - 反斜杠接一个 ASCII 符号（`\.`、`\/`、`\-`、`\(` 这类）就是那个符号；接字母或数字的（`\d`、`\w`、`\s`、`\b`、`\1`、`\x41`、
+ *   `\t`）沙箱当成别的意思或不中；
+ * - 方括号里只有 ASCII 可见字符与两头在同一类（数字、小写字母、大写字母）里的范围，`-` 只放在开头（`^` 之后也算），不带反斜杠
+ *   与 `[`（`[[:digit:]]` 沙箱当字符类名）；方括号里的非 ASCII 字沙箱按字节算；
+ * - 点号与取反的方括号后面接 `*` 或 `+`：单独一个时沙箱只中一个字节，碰到多字节的字中的长度不同；
+ * - 圆括号分组（`(` 后面不接 `?`）、`|`、`$`，接在一个字、方括号或分组后面的 `*`、`+`、`?`。
+ * 不收的另有：`^`（插件接在斜杠后面，中间的 `^` 沙箱当成空）、`{`、`}`（计数量词沙箱不中）、单独的 `]`、量词后面再接量词
+ * （懒惰量词）
+ */
+export function sandboxUnsupported(source: string): string | undefined {
+  const chars = [...source];
+  /** 上一个记号能不能接量词：atom 接 * + ?，wide（点号、取反的方括号）只接 * +（且一定要接），none 都不接 */
+  type Token = 'atom' | 'wide' | 'none';
+  let prev: Token = 'none';
+  let prevText = '';
+  for (let at = 0; at < chars.length; ) {
+    const char = chars[at];
+    let end = at + 1;
+    let kind: Token;
+    if ('*+?'.includes(char)) {
+      if (prev === 'none' || (prev === 'wide' && char === '?')) return prevText + char;
+      kind = 'none';
+    } else {
+      if (prev === 'wide') return prevText;
+      if (char === '\\') {
+        if (!ESCAPABLE.test(chars[at + 1] ?? '')) return chars.slice(at, at + 2).join('');
+        end = at + 2;
+        kind = 'atom';
+      } else if (char === '[') {
+        const close = chars.indexOf(']', at + 1);
+        const body = chars.slice(at + 1, close);
+        const negated = body[0] === '^';
+        let i = negated ? 1 : 0;
+        if (body[i] === '-') i++;
+        const bad = () => chars.slice(at, close + 1).join('');
+        if (i === body.length) return bad();
+        while (i < body.length) {
+          const item = body[i];
+          if (!LITERAL.test(item) || item === '\\' || item === '[' || item === '-') return bad();
+          if (body[i + 1] === '-') {
+            if (i + 2 >= body.length || !sameClass(item, body[i + 2])) return bad();
+            i += 3;
+          } else i++;
+        }
+        end = close + 1;
+        kind = negated ? 'wide' : 'atom';
+      } else if (char === '.') kind = 'wide';
+      else if (char === ')') kind = 'atom';
+      // ( 后面接 ? 的分组与非 ASCII 的字接量词，都落在上面「量词前面不能接」那一条
+      else if ('(|$'.includes(char)) kind = 'none';
+      else if (META.includes(char)) return char;
+      else if (LITERAL.test(char)) kind = 'atom';
+      else if (char.codePointAt(0)! >= 0x80) kind = 'none';
+      else return char;
+    }
+    prev = kind;
+    prevText = chars.slice(at, end).join('');
+    at = end;
+  }
+  return prev === 'wide' ? prevText : undefined;
+}
+
 /** 一条写得对不对：对的为 undefined，不对的给原因。按 guardRules 认的先后判 */
 function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform): TextRef | undefined {
   const label = LABELS[list];
@@ -326,10 +402,11 @@ function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform)
   if (isStorageUri(entry)) return storageRootOf(entry) ? undefined : t('guardNoRoot', { label, entry });
   try {
     new RegExp(`/(${entry})`);
-    return undefined;
   } catch {
     return t('guardBadPattern', { label, entry });
   }
+  const form = sandboxUnsupported(entry);
+  return form === undefined ? undefined : t('guardSandboxPattern', { label, form, entry });
 }
 
 /**

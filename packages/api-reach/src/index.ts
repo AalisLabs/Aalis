@@ -114,8 +114,8 @@ export type NetworkSetting = 'tier' | 'on' | 'off';
  * - `under` 加 `rest`：只看 under 这个目录与它下面的，`rest` 是对去掉 under 之后余下那一截的正则（就是它时是空串，否则
  *   以斜杠开头）。要锚在某个目录上的正则用这一种给，不把路径拼进 `pattern`：目录才能按真实路径补（withRealRoots）。
  *
- * 正则只用锚点、字符类、分组与选择、量词，`rest` 以 ^ 开头，沙箱的生成器才翻译得了。macOS 与 Windows 上不分大小写，Windows 上
- * 反斜杠按斜杠比较
+ * 判定按 JS 正则比，点号也中换行；macOS 与 Windows 上不分大小写，Windows 上反斜杠按斜杠比较。沙箱的生成器把同一条原样交给系统，
+ * 只用两边意思相同的写法（`\d` 这类、`{n}` 计数、`(?` 开头的分组、中间的 `^` 在 macOS 的沙箱里意思不同），`rest` 以 ^ 开头
  */
 export type PathMatcher =
   | { readonly path: string }
@@ -135,7 +135,8 @@ export function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platf
 
 function hit(matcher: PathMatcher, path: string, platform: NodeJS.Platform): boolean {
   const key = keyOf(path, platform);
-  const matches = (source: string, text: string) => new RegExp(source, foldsCase(platform) ? 'i' : '').test(text);
+  // 点号也中换行：沙箱里的点号中任一个字节，名字里带换行的路径两边才对得上
+  const matches = (source: string, text: string) => new RegExp(source, foldsCase(platform) ? 'si' : 's').test(text);
   if ('pattern' in matcher) return matches(matcher.pattern, key);
   if ('path' in matcher) return below(keyOf(matcher.path, platform), key) !== undefined;
   const rest = below(keyOf(matcher.under, platform), key);

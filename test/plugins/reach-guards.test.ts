@@ -2,10 +2,17 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { judgeReach, type ProtectedLists, type Reach, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import {
+  judgeReach,
+  type PathMatcher,
+  type ProtectedLists,
+  type Reach,
+  type ReachRequest,
+  sandboxPolicyOf,
+} from '../../packages/api-reach/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
-import { type GuardList, guardField, guardRules } from '../../packages/plugin-reach/src/guards.js';
+import { type GuardList, guardField, guardRules, sandboxUnsupported } from '../../packages/plugin-reach/src/guards.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
@@ -326,6 +333,80 @@ describe('自己加的路径', () => {
     expect(problem('guardReadWrite', '(x')).toBe('读写都要批的路径：不是合法的正则：(x');
     for (const entry of ['/etc/x', 'C:\\x', 'self:/skills', '~/.zz', 'zz\\.md$'])
       for (const list of ['guardReadWrite', 'guardWrite'] as const) expect(problem(list, entry), entry).toBeUndefined();
+  });
+
+  it('正则只收判定与沙箱意思相同的写法，别的报出是哪一条、哪种写法（各种写法两边中不中由 sandbox-exec 逐种核过）', () => {
+    const problem = (entry: string) => {
+      const issues = validateConfig(reachPlugin.configSchema, { guardReadWrite: [entry] });
+      return issues.length === 0 ? undefined : toSource(issues[0].text);
+    };
+    for (const [entry, form] of [
+      ['secret\\d$', '\\d'],
+      ['\\w+$', '\\w'],
+      ['k\\s$', '\\s'],
+      ['\\bword$', '\\b'],
+      ['t\\x41$', '\\x'],
+      ['(a)\\1b$', '\\1'],
+      ['(?:foo|bar)\\.txt$', '(?'],
+      ['(?=a)a9$', '(?'],
+      ['deploy_[a-z]{2}\\.sh$', '{'],
+      ['^nope', '^'],
+      ['(^|/)top$', '^'],
+      ['z+?$', '+?'],
+      ['b(cy??)d$', '??'],
+      ['u[a\\-z]$', '[a\\-z]'],
+      ['secret[[:digit:]]$', '[[:digit:]'],
+      ['h[a-]$', '[a-]'],
+      ['x[a-c-e]$', '[a-c-e]'],
+      ['q[Z-a]$', '[Z-a]'],
+      ['caf[é]$', '[é]'],
+      ['x[\\.]y', '[\\.]'],
+      ['a\tb', '\t'],
+      ['r.$', '.'],
+      ['a.?b', '.?'],
+      ['s[^/]$', '[^/]'],
+      ['i[^-a]$', '[^-a]'],
+      ['秘密?$', '密?'],
+      ['a]b', ']'],
+      ['x[]y', '[]'],
+      ['ab.', '.'],
+    ])
+      expect(problem(entry), entry).toBe(`读写都要批的路径：沙箱不认正则里的 ${form}，只用说明里列的写法：${entry}`);
+    for (const entry of [
+      '\\.secret$',
+      'secret[0-9]$',
+      '(foo|bar)\\.txt$',
+      '[^/]+\\.pem$',
+      '.+\\.key$',
+      'x.*y',
+      'ab?c$',
+      '(ab)+$',
+      '(秘)?x$',
+      '秘密$',
+      '\\(x\\)\\[y\\]\\{z\\}\\-\\/\\_\\\\$',
+      '[-a-z0-9_.]+$',
+      '[^-a]+$',
+      '[A-Z]y$',
+      'x$|y$',
+      '(e|)f$',
+      'c$d',
+    ])
+      expect(problem(entry), entry).toBeUndefined();
+  });
+
+  it('内置类别与触及补的规则里的正则都在这些写法里', async () => {
+    const forms = (matcher: PathMatcher) =>
+      'path' in matcher ? [] : [('pattern' in matcher ? matcher.pattern : matcher.rest).replace(/^\^/, '')];
+    for (const deployment of [LINUX, MAC])
+      for (const list of ['guardReadWrite', 'guardWrite'] as const) {
+        const rules = await guardRules(list, guardField(list, deployment.platform).default, contextOf(deployment));
+        for (const rule of rules)
+          for (const matcher of [rule, ...(rule.except ?? [])])
+            for (const source of forms(matcher)) expect(sandboxUnsupported(source), source).toBeUndefined();
+      }
+    const policy = sandboxPolicyOf(reachOf({ ...PROJECT, gitDirs: ['/u/code/proj.git'] }));
+    for (const rule of [...policy.writeDeny, ...policy.writeExceptions, ...policy.locatedDeny])
+      for (const source of forms(rule)) expect(sandboxUnsupported(source), source).toBeUndefined();
   });
 });
 
