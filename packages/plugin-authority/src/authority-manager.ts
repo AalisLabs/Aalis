@@ -13,7 +13,7 @@ import type { StorageService } from '@aalis/api-storage';
 import type { HostConfig, Logger } from '@aalis/core';
 import { sameConfigValue } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import { identityKey } from '@aalis/schema-message';
+import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { isThreshold, matchAnyCap, OWNER_RANK, resolveAccess } from './authority-model.js';
 import { t } from './texts.js';
 import { type UserRecord, UserStore } from './user-store.js';
@@ -335,9 +335,8 @@ export class AuthorityManager implements AuthorityService {
   /** 带所属组的用户记录：权限页与 /authority 用，契约的 AuthorityUserEntry 不带组 */
   listUsers(): Array<AuthorityUserEntry & { groups: string[] }> {
     return [...this.store.entries()].map(([key, record]) => {
-      const idx = key.indexOf(':');
-      const platform = key.slice(0, idx);
-      const userId = key.slice(idx + 1);
+      // 键都带冒号：读入时滤掉了拆不出的，写入的由 identityKey 拼
+      const { platform, userId } = parseIdentityKey(key)!;
       return {
         platform,
         userId,

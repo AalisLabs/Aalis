@@ -2,6 +2,7 @@ import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { createWriteChain } from '@aalis/util-write-chain';
+import { identityOfKey } from './authority-model.js';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -207,6 +208,11 @@ export class UserStore {
         // 重建而非并入：运行中从文件里删掉的记录随重读生效
         const next = new Map<string, UserRecord>();
         for (const [key, record] of Object.entries(data.users)) {
+          // 键是外来数据（文件可以手改）：拆不出身份的那条对不上任何人，权限页上也删不掉它
+          if (!identityOfKey(key)) {
+            this.logger.warn(`users.json 里的键 "${key}" 不是「平台:用户 ID」，这条记录不载入，下次保存时不写回`);
+            continue;
+          }
           if (!record || typeof record !== 'object') continue;
           const r = record as UserRecord;
           const clean: UserRecord = {};

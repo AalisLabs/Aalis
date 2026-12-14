@@ -23,7 +23,7 @@ import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { onePerson } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
-import { isGrantEntry, isGroupName, originKind } from './authority-model.js';
+import { identityOfKey, isGrantEntry, isGroupName, originKind } from './authority-model.js';
 import { t } from './texts.js';
 
 // ===== 插件入口 =====
@@ -323,7 +323,7 @@ async function run(caps: Caps): Promise<void> {
         return textLines([line, t('memberOf', { groups: memberGroups(manager, entry.groups) })]);
       };
       if (target) {
-        const identity = targetOf(String(target));
+        const identity = identityOfKey(String(target));
         if (!identity) return t('targetFormat');
         return describe(identity.platform, identity.userId, false);
       }
@@ -340,7 +340,7 @@ async function run(caps: Caps): Promise<void> {
     .example('/level onebot:12345 5')
     .action(async (_argv, target, level) => {
       const spec = String(target);
-      const identity = targetOf(spec);
+      const identity = identityOfKey(spec);
       if (!identity) return t('targetFormat');
       const lv = Number(level);
       if (!Number.isInteger(lv)) return t('levelNotInteger');
@@ -359,7 +359,7 @@ async function run(caps: Caps): Promise<void> {
     .example('/perm onebot:12345 helpers')
     .action(async (_argv, target, groups) => {
       const spec = String(target);
-      const identity = targetOf(spec);
+      const identity = identityOfKey(spec);
       if (!identity) return t('targetFormat');
       const names = [...new Set(String(groups ?? '').match(/\S+/g))];
       try {
@@ -418,15 +418,9 @@ function sameIdentity(a: UserIdentity, b: UserIdentity): boolean {
   return a.platform === b.platform && a.userId === b.userId;
 }
 
-/** 「平台:用户 ID」按第一个冒号拆开；没有冒号或平台为空时取不到 */
-function targetOf(spec: string): UserIdentity | undefined {
-  const sep = spec.indexOf(':');
-  return sep < 1 ? undefined : { platform: spec.slice(0, sep), userId: spec.slice(sep + 1) };
-}
-
 /** 表格里的身份写成「平台:用户 ID」，按第一个冒号拆回 */
 function identityOf(key: string): UserIdentity {
-  const identity = targetOf(key);
+  const identity = identityOfKey(key);
   if (!identity) throw new TextError(t('badIdentity', { key }));
   return identity;
 }

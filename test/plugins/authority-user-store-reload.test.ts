@@ -302,3 +302,16 @@ describe('UserStore 的权限组', () => {
     expect(disk.users()).toEqual({ 'onebot:y': { level: 1 } });
   });
 });
+
+describe('UserStore 的身份键', () => {
+  it('拆不出「平台:用户 ID」的键（没有冒号、平台为空）不载入，各记一条 warn；别的照常载入、按第一个冒号拆', async () => {
+    const disk = memStorage({ zz: { level: 3 }, ':123': { level: 2 }, 'onebot:a:b': { level: 1 } });
+    const warnings: string[] = [];
+    const logger: Logger = { ...silentLogger(), warn: (...args: unknown[]) => void warnings.push(args.join(' ')) };
+    logger.child = () => logger;
+    const m = new AuthorityManager(mkConfig(), logger, disk.storage);
+    await m.init();
+    expect(m.listUsers().map(u => [u.platform, u.userId, u.level])).toEqual([['onebot', 'a:b', 1]]);
+    expect(warnings).toEqual([expect.stringContaining('"zz"'), expect.stringContaining('":123"')]);
+  });
+});

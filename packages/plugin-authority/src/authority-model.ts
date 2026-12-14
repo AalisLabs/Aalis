@@ -21,8 +21,10 @@ import {
   type OriginTurn,
   type Threshold,
   thresholdRank,
+  type UserIdentity,
 } from '@aalis/api-authority';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
+import { parseIdentityKey } from '@aalis/schema-message';
 
 /** owner 等级（∞，与门槛只有 owner 同一个数）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
 export const OWNER_RANK = thresholdRank('owner');
@@ -45,6 +47,15 @@ export function matchAnyCap(patterns: readonly string[], value: string): boolean
 /** 门槛的写法：整数，或只有 owner（'owner'）。owner 手写的覆盖经它校验 */
 export function isThreshold(value: unknown): value is Threshold {
   return value === 'owner' || Number.isInteger(value);
+}
+
+/**
+ * 「平台:用户 ID」拆成身份：按第一个冒号拆（schema-message 的 parseIdentityKey），没有冒号或平台为空的拆不出。指令与权限页写的
+ * 身份、users.json 的键都按它认
+ */
+export function identityOfKey(key: string): UserIdentity | undefined {
+  const identity = parseIdentityKey(key);
+  return identity?.platform ? identity : undefined;
 }
 
 // ── 权限组的写法 ──────────────
