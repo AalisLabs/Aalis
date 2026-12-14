@@ -249,12 +249,18 @@ export function createAuthSystem(
 
   const addressOf = (req: express.Request) => req.socket.remoteAddress ?? '';
 
-  /** 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留 */
+  /**
+   * 302 到同一路径，只去掉 token，其余查询串（如日志的筛选）照留。路径开头连着的斜杠与反斜杠并成一个斜杠，去处一律是本服务
+   * 自己的路径：按 WHATWG URL 标准的解析（relative slash state），http 与 https 下以斜杠或反斜杠开头、第二个字符又是斜杠或
+   * 反斜杠的地址是协议相对的，浏览器跳到它写的主机（`//evil.example/`、`/\evil.example/`）。标准另把地址里的制表与换行去掉
+   * 再解析，这些字符到不了这里：Node 的 HTTP 解析拒收请求行里带空白与控制字符的
+   */
   function redirectWithoutToken(req: express.Request, res: express.Response): void {
     const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
     rest.delete('token');
     const search = rest.toString();
-    res.redirect(302, search ? `${req.path}?${search}` : req.path);
+    const path = `/${req.path.replace(/^[/\\]+/, '')}`;
+    res.redirect(302, search ? `${path}?${search}` : path);
   }
 
   function install(expressApp: express.Express): void {

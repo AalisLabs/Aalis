@@ -106,7 +106,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 
 ### 登录方式
 
-1. **一键登录 URL**：浏览器打开 `http://host:port/?token=<TOKEN>` → 服务端校验后 `Set-Cookie` 并 302 到同一路径，只去掉 `token`，其余查询串（如日志的筛选）照留。已登录（带着有效 cookie）时不校验 URL 里的 `token`，同样 302 去掉它。
+1. **一键登录 URL**：浏览器打开 `http://host:port/?token=<TOKEN>` → 服务端校验后 `Set-Cookie` 并 302 到同一路径，只去掉 `token`，其余查询串（如日志的筛选）照留。已登录（带着有效 cookie）时不校验 URL 里的 `token`，同样 302 去掉它。302 的去处一律是本服务自己的路径：路径开头连着的斜杠与反斜杠并成一个（`//evil.example/?token=…` 跳到 `/evil.example/`），浏览器不会把它当成别的站点的地址。
 2. **手动登录**：访问 `http://host:port/`，在登录页粘贴 token → POST `/api/auth/login` `{ token }`，请求体至多 16 KB（登录之后每个请求都在 Cookie 头里带着 token，Node 的 HTTP 服务默认请求头合计不过 16 KB），超过的回 413。登录页写明 token 在哪：数据目录的 `state/webui/access.txt`（启动日志「访问凭据已写入」那行给出完整路径；日志本身不打印 token），用固定 Token 时值在数据目录的 `secrets.yaml` 里（`fixed` 模式的配置项 `fixedToken` 是密钥字段，启动后值移进 `secrets.yaml`，配置文件里是引用）。登录页不带内联脚本，脚本由不需登录的 `GET /api/auth/login.js` 给出（见下文「文档级 CSP」）。登录页的颜色取默认主题（偏中性深色与浅色，`@aalis/api-webui` 的 `DEFAULT_THEMES`）的令牌，深浅跟随系统，与前端同一套写法：不用卡片、不加阴影，圆角用小档。
 3. **登出**：POST `/api/auth/logout` 清除 cookie。
 
