@@ -1332,7 +1332,7 @@ class SessionManager implements SessionManagerService {
 
   // ---- 标题管理 ----
 
-  /** 唯一的调用方（自动标题的钩子）刚同步判过这个会话在表里、还没有标题 */
+  /** 唯一的调用方（自动标题的钩子）刚同步判过这个会话在表里、还没有标题；等模型之后写入之前再判一次 */
   async generateTitle(sessionId: string, userMessage?: string): Promise<void> {
     const session = this.sessions.get(sessionId)!;
 
@@ -1387,8 +1387,9 @@ class SessionManager implements SessionManagerService {
       if (this.caps.lifecycle.use.signal.aborted) return;
       this.caps.logger.use.warn(`自动生成标题失败 [${sessionId}]:`, err);
     }
-    // 等模型期间会话可能被删、会话表可能整体换过：对象已不在表里就不写标题、不发更新
-    if (this.sessions.get(sessionId) !== session) return;
+    // 等模型期间会话可能被删、会话表可能整体换过：对象已不在表里就不写标题、不发更新。标题也可能已由别处定下（owner 改名等）：
+    // 自动标题只给此刻仍没有标题的会话写，生成的丢掉，兜底那一支同样
+    if (this.sessions.get(sessionId) !== session || session.title) return;
 
     // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
     if (!title && userMessage?.trim()) {

@@ -45,7 +45,8 @@ async function setup(chat: Chat = async () => ({ content: '装修预算' }), lan
   );
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, sessionManager });
-  host.provide.use(memory, fakeMemory() as never);
+  const stored = fakeMemory();
+  host.provide.use(memory, stored as never);
   const llmCalls = { chats: 0 };
   host.provide.use(llm, {
     id: 'mock',
@@ -69,7 +70,7 @@ async function setup(chat: Chat = async () => ({ content: '装修预算' }), lan
     await host.events.use.emit('inbound:message', message);
     await host.hooks.use.run('agent:turn:before', { turnId: `t${++turns}`, sessionId, inputs: [{ message }] });
   };
-  return { app, host, sm, llmCalls, say };
+  return { app, host, sm, llmCalls, say, stored };
 }
 
 /** 标题生成是脱离事件链的异步任务，轮询等它落地（失败路径下会等满超时） */
@@ -291,6 +292,50 @@ describe('同一会话同时只生成一份标题', () => {
 
     expect(title).toBe('装修预算');
     expect(llmCalls.chats).toBe(1);
+  });
+});
+
+describe('标题生成期间标题被别处定下', () => {
+  /** 第一轮发出、模型被叫到之后改名，再让模型交回 settle 给的结果；交回改名之后发出的 session:updated 与落盘的标题 */
+  async function renameWhileTitling(settle: (reply: ReturnType<typeof deferred<{ content: string }>>) => void) {
+    const reply = deferred<{ content: string }>();
+    const { app, host, sm, llmCalls, say, stored } = await setup(() => reply.promise);
+    const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
+    await say(session.id, '帮我算下装修预算');
+    await expect.poll(() => llmCalls.chats).toBe(1);
+    await sm.updateSessionTitle(session.id, '<owner 起的标题>');
+    const updated: Array<string | undefined> = [];
+    host.events.use.on('session:updated', info => void updated.push(info.title));
+    settle(reply);
+    // 停机时清理先等在途的标题生成落定，再整批落盘
+    await app.stop();
+    return { title: stored.meta.get(session.id)?.title, updated };
+  }
+
+  it('模型交回之前 owner 改了名：留下 owner 起的，生成的丢掉、不发 session:updated', async () => {
+    expect(await renameWhileTitling(reply => reply.resolve({ content: '装修预算' }))).toEqual({
+      title: '<owner 起的标题>',
+      updated: [],
+    });
+  });
+
+  it('模型出错、本该拿用户消息兜底时 owner 已改了名：同样不盖', async () => {
+    expect(await renameWhileTitling(reply => reply.reject(new Error('模型不可用')))).toEqual({
+      title: '<owner 起的标题>',
+      updated: [],
+    });
+  });
+
+  it('模型出错、期间没人改名：照旧拿用户消息兜底写上', async () => {
+    const { app, sm, say } = await setup(async () => {
+      throw new Error('模型不可用');
+    });
+    const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
+    await say(session.id, '帮我算下装修预算');
+    const title = await waitTitle(sm, session.id);
+    await app.stop();
+
+    expect(title).toBe('帮我算下装修预算');
   });
 });
 
