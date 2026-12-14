@@ -30,7 +30,7 @@ const posts = () => h.fake.requests.filter(r => r.method === 'POST');
 const A = { platform: 'onebot', userId: '30001' };
 const B = { platform: 'onebot', userId: '30002' };
 const IN_RANGE = { ok: true, inRange: true };
-const versionOf = async () => (await h.site.management?.get('my-game'))?.version;
+const versionOf = async () => (await h.site.management.get('my-game'))?.version;
 const update = async (people?: readonly { platform: string; userId: string }[]) =>
   h.call('site_update', { path: 'game', name: 'my-game', expectedVersion: await versionOf() }, people);
 
@@ -80,7 +80,6 @@ describe('新建', () => {
   it('判定期间同一提供方的远端身份改变即停止发布', async () => {
     site();
     const management = h.site.management;
-    if (!management) throw new Error('测试站点未提供管理能力');
     h.approveFor = () => {
       Object.assign(management, { identity: 'different-remote' });
       return { ok: true };
@@ -155,7 +154,6 @@ describe('作品的主人', () => {
     site();
     await h.call('site_publish', { path: 'game', name: 'my-game' }, [A]);
     const management = h.site.management;
-    if (!management) throw new Error('测试站点未提供管理能力');
     await management.publish('my-game', [{ path: 'index.html', bytes: Buffer.from('y') }], (await versionOf()) ?? null);
     await update([A]);
     expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false }]);
@@ -197,6 +195,17 @@ describe('作品的主人', () => {
     h.approveFor = () => ({ ok: false, reason: '<不许>' });
     expect(await h.call('site_unpublish', { name: 'my-game' })).toEqual({ error: '<不许>' });
     expect(await h.call('site_get', { name: 'my-game' })).toMatchObject({ name: 'my-game' });
+  });
+
+  it('下线的判定期间同一提供方的远端身份改变即停下，不下线', async () => {
+    site();
+    await publish();
+    h.approveFor = () => {
+      Object.assign(h.site.management, { identity: 'different-remote' });
+      return { ok: true };
+    };
+    expect((await h.call('site_unpublish', { name: 'my-game' })).error).toMatch(/目的地已变化/);
+    expect(h.fake.deployments).toHaveLength(1);
   });
 
   it('真实站点链路：下线删光部署；删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
@@ -277,6 +286,13 @@ describe('只发静态网页', () => {
     site();
     expect((await publish({ name: 'My Game' })).error).toContain('作品名');
     expect(h.judged).toEqual([]);
+  });
+
+  it('目的地发不了的名字（与生产分支同名）不交判定、不读', async () => {
+    site();
+    expect((await publish({ name: 'main' })).error).toMatch(/生产分支/);
+    expect(h.judged).toEqual([]);
+    expect(h.listed).toEqual([]);
   });
 
   it('Cloudflare 回错时把原因交给模型，令牌不进结果与日志', async () => {

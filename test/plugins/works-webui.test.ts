@@ -38,7 +38,7 @@ function fixture() {
     label: 'Pages',
     selected: true,
     priority: 0,
-    use: { management, urlOf: async () => current.url, deploy: async () => current.url },
+    use: { management, urlOf: async () => current.url },
   } satisfies ProviderEntry<WorksSite>;
   const webui = {
     definePage: (value: unknown) => {

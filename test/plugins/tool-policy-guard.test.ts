@@ -66,7 +66,7 @@ const vectorBackends: Around = {
 const worksHost: Around = {
   async before(app) {
     const host = app.bind({ provide }).provide;
-    host.use(worksSite, { urlOf: async () => '', deploy: async () => '' });
+    host.use(worksSite, { urlOf: async () => '', management: {} as never });
   },
 };
 

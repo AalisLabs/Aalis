@@ -46,9 +46,7 @@ async function startSite(fetchFixed: (url: string, init?: RequestInit) => Promis
     apiToken: h.fake.token,
     apiBase: h.fake.url,
   });
-  const management = host.site.use.management;
-  if (!management) throw new Error('缺少作品管理服务');
-  return { app, site: host.site.use, management };
+  return { app, site: host.site.use, management: host.site.use.management };
 }
 
 describe('Cloudflare Pages 发布', () => {
@@ -60,9 +58,8 @@ describe('Cloudflare Pages 发布', () => {
 
   it('分页列出合法作品预览，忽略生产、非法分支与没有成功部署的分支', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
-    await h.site.deploy('first', [{ path: 'index.html', bytes: text('one') }]);
-    await h.site.deploy('second', [{ path: 'index.html', bytes: text('two') }]);
+    await m.publish('first', [{ path: 'index.html', bytes: text('one') }], null);
+    await m.publish('second', [{ path: 'index.html', bytes: text('two') }], null);
     h.fake.addDeployment('main');
     h.fake.addDeployment('Bad_Name');
     h.fake.addDeployment('broken').outcome = 'failure';
@@ -74,14 +71,12 @@ describe('Cloudflare Pages 发布', () => {
 
   it('列部署每页最多要 25 条：再多 Cloudflare 回 8000024', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     for (let i = 0; i < 26; i++) h.fake.addDeployment(`w${i}`);
     expect(await m.list()).toHaveLength(26);
   });
 
   it('翻页期间别的作品新建了部署：照常列全；翻页期间有部署被删、可能漏掉一项时报列表不完整', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.addDeployment('w1');
     h.fake.addDeployment('w2');
     h.fake.pageSize = 1;
@@ -103,7 +98,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('按远端版本创建、更新与下线：更新成功后只留新的部署，部署失败的留着、照样能再更新；下线删光这个分支的部署，不碰其他作品', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const files = [{ path: 'index.html', bytes: text('one') }];
     expect(await m.publish('first', files, null)).toMatchObject({ url: 'https://first.works.pages.dev' });
     const first = (await m.get('first'))?.version;
@@ -134,7 +128,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('拒绝清理生产分支和别名指向其他分支的部署', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     await expect(m.publish('main', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(/生产分支/);
     const d = h.fake.addDeployment('safe');
     d.aliases = ['https://other.works.pages.dev'];
@@ -144,7 +137,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const old = h.fake.addDeployment('retry').id;
     const version = h.fake.addDeployment('retry').id;
     h.fake.fail(`/deployments/${old}?force=true`, 500, 'temporary');
@@ -158,7 +150,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('最新部署失败或仍在运行时使用已成功版本，并拒绝写入', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const old = h.fake.addDeployment('pending');
     const current = h.fake.addDeployment('pending');
     current.outcome = 'failure';
@@ -173,7 +164,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('删的过程中别处发了新版本：删在线的那次之前停下报冲突，在线的版本不删', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const old = h.fake.addDeployment('race').id;
     const version = h.fake.addDeployment('race').id;
     h.fake.onDelete = () => {
@@ -188,7 +178,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('分页提前截断时不报告作品不存在，也不发布或下线', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const first = h.fake.addDeployment('first');
     h.fake.addDeployment('second');
     h.fake.pageSize = 1;
@@ -201,7 +190,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('末页被截断时也拒绝报告完整结果', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.addDeployment('first');
     h.fake.addDeployment('second');
     h.fake.listLimit = 1;
@@ -290,7 +278,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('翻到报的总页数就停，不多要一页', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.addDeployment('only');
     h.fake.pageSize = 1;
     h.fake.fail('&page=2&', 500, 'no such page');
@@ -299,7 +286,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('只给页码和页内数量时仍完整翻页', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.addDeployment('first');
     h.fake.addDeployment('second');
     h.fake.omitTotals = true;
@@ -309,7 +295,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('其他分支占用作品别名时拒绝修改该作品，问网址时同样报发不了', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const d = h.fake.addDeployment('other');
     d.aliases = ['https://target.works.pages.dev'];
     await expect(h.site.urlOf('target')).rejects.toThrow(/别名/);
@@ -318,7 +303,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('被别的别名占着的名字不进作品表：自定义域名指着这个分支最新的部署、别的分支拿走了它的分支别名，都不列、get 当作没有', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.addDeployment('foo');
     h.fake.addDeployment('foo').aliases = ['https://foo.works.pages.dev', 'https://custom.example.com'];
     // 不合作品名写法的分支 Foo_Bar 后部署，拿走了 foo-bar 的分支别名
@@ -335,7 +319,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('更新成功后删掉这件作品更早的部署（含部署失败的），不碰别的作品；删到一半失败照样交回入口，下次更新接着删', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     await m.publish('other', FILES, null);
     await m.publish('page', FILES, null);
     const [first] = branch('page');
@@ -363,7 +346,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('更新的部署还没落定就交回（读部署状态失败）：更早的部署照留，新部署万一失败作品仍按原版本在线', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.queuedPolls = 1;
     await m.publish('page', FILES, null);
     const [first] = branch('page');
@@ -377,7 +359,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('发布交回网址与这次新建的部署：部署还没落定就交回时，版本也是它，不是此刻在线的那次', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.queuedPolls = 1;
     const created = await m.publish('page', FILES, null);
     const [first] = branch('page');
@@ -392,7 +373,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('下线一件有多个部署的作品：列一遍部署按它删，删在线的那次之前再核一次，列部署的请求不随要删的个数增加', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.pageSize = 10;
     for (let i = 0; i < 30; i++) h.fake.addDeployment(`w${i}`);
     for (let i = 0; i < 6; i++) h.fake.addDeployment('big');
@@ -458,7 +438,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('同实例同名创建串行，上传时外部新增版本则拒绝建立本次部署', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const files = [{ path: 'index.html', bytes: text('x') }];
     const results = await Promise.allSettled([m.publish('same', files, null), m.publish('same', files, null)]);
     expect(results.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected']);
@@ -469,17 +448,8 @@ describe('Cloudflare Pages 发布', () => {
     expect(h.fake.deployments.filter(d => d.branch === 'external')).toHaveLength(1);
   });
 
-  it('作品名不合写法：不发布、不下线', async () => {
-    const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
-    await expect(m.publish('Bad_Name', FILES, null)).rejects.toThrow(/不合法/);
-    await expect(m.unpublish('Bad_Name', 'x')).rejects.toThrow(/不合法/);
-    expect(creates()).toEqual([]);
-  });
-
   it('上传期间同名作品有了进行中的部署：不建这次部署', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.onUpload = () => {
       h.fake.addDeployment('busy');
       h.fake.queuedPolls = 1;
@@ -494,11 +464,15 @@ describe('Cloudflare Pages 发布', () => {
   });
 
   it('把文件按类型传上去，在作品同名的分支上建部署，交回它的网址', async () => {
-    const url = await h.site.deploy('my-game', [
-      { path: 'index.html', bytes: text('<h1>hi</h1>') },
-      { path: 'img/logo.png', bytes: PNG },
-      { path: 'copy.html', bytes: text('<h1>hi</h1>') },
-    ]);
+    const { url } = await h.site.management.publish(
+      'my-game',
+      [
+        { path: 'index.html', bytes: text('<h1>hi</h1>') },
+        { path: 'img/logo.png', bytes: PNG },
+        { path: 'copy.html', bytes: text('<h1>hi</h1>') },
+      ],
+      null,
+    );
     expect(url).toBe('https://my-game.works.pages.dev');
     expect(h.fake.deployments.map(d => d.branch)).toEqual(['my-game']);
     const files = h.fake.filesOf(h.fake.deployments[0]);
@@ -512,32 +486,32 @@ describe('Cloudflare Pages 发布', () => {
 
   it('同样的字节每次发都换新的资产键：别人预先传上去的内容顶替不了', async () => {
     const files = [{ path: 'index.html', bytes: text('<h1>hi</h1>') }];
-    await h.site.deploy('a', files);
-    await h.site.deploy('a', files);
-    const [first, second] = h.fake.deployments.map(d => d.manifest['/index.html']);
-    expect(first).not.toBe(second);
+    const { version } = await h.site.management.publish('a', files, null);
+    const [first] = h.fake.deployments;
+    await h.site.management.publish('a', files, version);
+    const [second] = h.fake.deployments;
+    expect(second.manifest['/index.html']).not.toBe(first.manifest['/index.html']);
   });
 
   it('部署排着队时等到它完成', async () => {
     h.fake.queuedPolls = 2;
-    await expect(h.site.deploy('slow', [{ path: 'index.html', bytes: text('x') }])).resolves.toBe(
-      'https://slow.works.pages.dev',
-    );
+    await expect(
+      h.site.management.publish('slow', [{ path: 'index.html', bytes: text('x') }], null),
+    ).resolves.toMatchObject({ url: 'https://slow.works.pages.dev' });
     expect(h.fake.deployments[0].polls).toBe(2);
   });
 
   it('中止：建部署之前当即停下、不建部署；建部署之后不再等它，照样按发布成功交回入口，日志写明还在部署', async () => {
     const files = [{ path: 'index.html', bytes: text('x') }];
+    const m = h.site.management;
     const inRequest = new AbortController();
     h.fake.stall('/upload-token');
-    const stuck = h.site.deploy('a', files, inRequest.signal);
+    const stuck = m.publish('a', files, null, inRequest.signal);
     await vi.waitFor(() => expect(h.fake.requests.some(r => r.path.endsWith('/upload-token'))).toBe(true));
     inRequest.abort();
     await expect(stuck).rejects.toThrow(/abort/i);
     expect(creates()).toEqual([]);
 
-    const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     const inWait = new AbortController();
     h.fake.queuedPolls = 100;
     const waiting = m.publish('late', files, null, inWait.signal);
@@ -552,23 +526,29 @@ describe('Cloudflare Pages 发布', () => {
 
   it('建部署是提交点：建之前最后一个应答收齐之后才中止的照样不建；建部署的请求发出之后中止，这一请求不跟着断', async () => {
     const late = new AbortController();
-    const { app, site } = await startSite(async (url, init) => {
+    let uploaded = false;
+    const { app, management } = await startSite(async (url, init) => {
       const res = await fetch(url, init);
-      if (!url.endsWith('/pages/assets/upload')) return res;
+      if (url.endsWith('/pages/assets/upload')) uploaded = true;
+      // 传完文件之后建部署之前的最后一个应答：再核一次版本时列部署的那一页
+      if (!uploaded || !url.includes('/deployments?')) return res;
       const body = await res.json();
       late.abort();
       return Response.json(body);
     });
     try {
-      await expect(site.deploy('after', FILES, late.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(management.publish('after', FILES, null, late.signal)).rejects.toMatchObject({ name: 'AbortError' });
       expect(creates()).toEqual([]);
     } finally {
       await app.stop();
     }
 
     const inCreate = new AbortController();
-    h.fake.onUpload = () => h.fake.stall('/works/deployments');
-    const creating = h.site.deploy('held', FILES, inCreate.signal).then(
+    // 传完文件之后先列一遍部署再核版本，列完才建部署：让列完之后的下一个请求（建部署）不应答
+    h.fake.onUpload = () => {
+      h.fake.onList = () => h.fake.stall('/works/deployments');
+    };
+    const creating = h.site.management.publish('held', FILES, null, inCreate.signal).then(
       () => 'settled',
       () => 'settled',
     );
@@ -581,7 +561,6 @@ describe('Cloudflare Pages 发布', () => {
 
   it('建部署之后不再读项目；等满时限或读部署状态失败照样交回入口，日志写明还在部署', async () => {
     const m = h.site.management;
-    if (!m) throw new Error('缺少作品管理服务');
     h.fake.queuedPolls = 1;
     const publishing = m.publish('flaky', FILES, null);
     await vi.waitFor(() => expect(branch('flaky')).toHaveLength(1));
@@ -595,10 +574,10 @@ describe('Cloudflare Pages 发布', () => {
 
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
     h.fake.queuedPolls = 1000;
-    const slow = h.site.deploy('slow', FILES);
+    const slow = m.publish('slow', FILES, null);
     await vi.waitFor(() => expect(branch('slow')).toHaveLength(1));
     vi.setSystemTime(Date.now() + 121_000);
-    await expect(slow).resolves.toBe('https://slow.works.pages.dev');
+    await expect(slow).resolves.toMatchObject({ url: 'https://slow.works.pages.dev' });
     expect(h.logs.some(line => line.includes('slow') && line.includes('还在部署'))).toBe(true);
   });
 
@@ -606,7 +585,9 @@ describe('Cloudflare Pages 发布', () => {
     for (const outcome of ['failure', 'canceled', 'skipped'] as const) {
       h.fake.nextOutcome = outcome;
       const at = Date.now();
-      await expect(h.site.deploy(`end-${outcome}`, FILES)).rejects.toThrow(new RegExp(`部署没成功.*${outcome}`));
+      await expect(h.site.management.publish(`end-${outcome}`, FILES, null)).rejects.toThrow(
+        new RegExp(`部署没成功.*${outcome}`),
+      );
       expect(Date.now() - at).toBeLessThan(1000);
     }
   });
@@ -629,7 +610,7 @@ describe('Cloudflare Pages 发布', () => {
       h.fake.onDelete = () => {
         disabled = app.plugins.disable(sitePlugin.name);
       };
-      await expect(site.management?.unpublish('gone', version)).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(site.management.unpublish('gone', version)).rejects.toMatchObject({ name: 'AbortError' });
       await disabled;
       expect(h.fake.requests.filter(r => r.method === 'DELETE')).toHaveLength(1);
       expect(branch('gone')).toHaveLength(2);
@@ -641,26 +622,30 @@ describe('Cloudflare Pages 发布', () => {
 
   it('作品名与项目的生产分支同名时不发：那会换掉整个项目的主站', async () => {
     await expect(h.site.urlOf('main')).rejects.toThrow(/生产分支/);
-    await expect(h.site.deploy('main', [{ path: 'index.html', bytes: text('x') }])).rejects.toThrow(/生产分支/);
+    await expect(h.site.management.publish('main', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(
+      /生产分支/,
+    );
     expect(h.fake.requests.filter(r => r.method === 'POST')).toEqual([]);
   });
 
   it('Cloudflare 回错时报出它的原因，令牌去掉', async () => {
     h.fake.fail('/upload-token', 403, `Invalid API Token ${h.fake.token}`);
-    const message = await h.site.deploy('a', [{ path: 'index.html', bytes: text('x') }]).catch(err => err.message);
+    const message = await h.site.management
+      .publish('a', [{ path: 'index.html', bytes: text('x') }], null)
+      .catch(err => err.message);
     expect(message).toMatch(/403.*Invalid API Token/);
     expect(message).not.toContain(h.fake.token);
   });
 
   it('传文件时 Cloudflare 回的错误原文里的上传凭据同样去掉', async () => {
     let jwt = '';
-    const { app, site } = await startSite(async (url, init) => {
+    const { app, management } = await startSite(async (url, init) => {
       if (!url.endsWith('/pages/assets/upload')) return fetch(url, init);
       jwt = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
       return Response.json({ success: false, errors: [{ code: 8000000, message: `bad jwt ${jwt}` }] }, { status: 401 });
     });
     try {
-      const message = await site.deploy('a', FILES).catch((err: Error) => err.message);
+      const message = await management.publish('a', FILES, null).catch((err: Error) => err.message);
       expect(jwt).not.toBe('');
       expect(message).toMatch(/上传文件失败.*401.*bad jwt/);
       expect(message).not.toContain(jwt);

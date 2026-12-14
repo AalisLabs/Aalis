@@ -152,7 +152,7 @@ describe('范围的说明', () => {
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide });
-    host.provide.use(worksSite, { urlOf: async () => '', deploy: async () => '' });
+    host.provide.use(worksSite, { urlOf: async () => '', management: {} as never });
     host.provide.use(reach, {} as never);
     host.provide.use(storage, {} as never);
     host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);

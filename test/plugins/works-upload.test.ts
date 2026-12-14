@@ -34,7 +34,6 @@ function fixture() {
     use: {
       management,
       urlOf: async () => '',
-      deploy: async () => '',
       pathProblem: (path: string) => (path === 'reserved.js' ? '<目的地不收>' : undefined),
     },
   } satisfies ProviderEntry<WorksSite>;

@@ -33,7 +33,7 @@ function parseKey(value: string): WorkKey {
 export function managedSite(entries: Entries, id: string) {
   const matches = entries().filter(entry => entry.id === id);
   const site = matches.length === 1 ? matches[0].use : undefined;
-  return site?.management ? { site, management: site.management } : undefined;
+  return site && { site, management: site.management };
 }
 
 function destinationOf(entries: Entries, key: WorkKey) {
@@ -135,9 +135,7 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
         ],
         async data() {
           const providers = entries();
-          const managed = providers.flatMap(entry =>
-            entry.use.management ? [{ entry, management: entry.use.management }] : [],
-          );
+          const managed = providers.map(entry => ({ entry, management: entry.use.management }));
           const lists = await Promise.allSettled(managed.map(({ management }) => management.list()));
           return lists.flatMap<TableRow>((result, index) => {
             const { entry, management } = managed[index];

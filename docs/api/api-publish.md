@@ -12,20 +12,18 @@
 
 ```typescript
 interface WorksSite {
-  readonly management?: WorksManagement;
+  readonly management: WorksManagement;
   pathProblem?(path: string): string | undefined;
   urlOf(name: string, signal?: AbortSignal): Promise<string>;
-  deploy(name: string, files: readonly SiteFile[], signal?: AbortSignal): Promise<string>;
 }
 ```
 
 - `urlOf`：作品发出去之后的网址；这个名字发不了时抛错，消息交给模型。
-- `deploy`：把文件作为作品发出去，换掉这个名字原有的内容，交回网址。只实现这两项的目的地无法核对远端是否已有同名作品。
-- `pathProblem`：这个目的地在共用规则之外另不收的路径，不收时交回原因；没有另外限制的不写。发布方经 `sitePathProblem(path, site)` 与共用规则一起判，交给 `deploy` 与 `publish` 的文件都过了这一关。
+- `pathProblem`：这个目的地在共用规则之外另不收的路径，不收时交回原因；没有另外限制的不写。发布方经 `sitePathProblem(path, site)` 与共用规则一起判，交给 `publish` 的文件都过了这一关。
 - `management`：管理已部署的作品。查询以远端为准，写入前核对调用方看到的版本：
   - `identity`：远端站点的非密钥标识。改指到别的站点时变，只改显示名称时不变。
   - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version` 与可选的 `updatedAt`）。
-  - `publish(name, files, expectedVersion)`：`expectedVersion` 为 `null` 时只许新建；成功时交回 `{ url, version }`：作品的稳定入口（更新后网址不变）与这次写入的版本，这次写入在线时 `list`、`get` 报的就是它。
+  - `publish(name, files, expectedVersion)`：`files` 是审核过的一件作品，路径与类型按 `sitePathProblem`（带上这个目的地）都合规、不超过 `LIMITS`；`expectedVersion` 为 `null` 时只许新建；成功时交回 `{ url, version }`：作品的稳定入口（更新后网址不变）与这次写入的版本，这次写入在线时 `list`、`get` 报的就是它。
   - `unpublish(name, expectedVersion)`：删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。
 
 ## 目的地
@@ -38,7 +36,7 @@ interface WorksSite {
 
 ## 文件与名字
 
-- `WORK_NAME`：作品名，小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符。作品站拿它当网址的一段。
+- `WORK_NAME`：作品名，小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符。作品站拿它当网址的一段；交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合它。
 - `LIMITS`：一件作品最多 200 个文件、合计 25 MiB。
 - `contentTypeOf(path)`：能发的类型（html、htm、css、js、mjs、png、jpg、jpeg、gif、webp、avif、svg、ico）的内容类型，别的为 `undefined`。`STATIC_EXTENSIONS` 是这些扩展名。
 - `sitePathProblem(path, site?)`：路径不能发的原因。路径段只能有字母、数字、点、下划线与连字符，不能是 `.` 或 `..`；类型要能发；给了目的地时再按它的 `pathProblem` 判。

@@ -29,30 +29,28 @@ export interface WorksManagement {
   readonly identity: string;
   list(signal?: AbortSignal): Promise<readonly PublishedWork[]>;
   get(name: string, signal?: AbortSignal): Promise<PublishedWork | undefined>;
-  /** 成功时交回作品的稳定入口（更新后仍使用这个网址）与这次写入的版本：这次写入在线时 list、get 报的就是它。 */
+  /**
+   * 把 files 作为作品 name（合 {@link WORK_NAME}）发出去，成功时交回作品的稳定入口（更新后仍使用这个网址）与这次写入的版本：
+   * 这次写入在线时 list、get 报的就是它。files 是审核过的一件作品：路径与类型按 {@link sitePathProblem}（带上这个目的地）
+   * 都合规、不超过 {@link LIMITS}
+   */
   publish(
     name: string,
     files: readonly SiteFile[],
     expectedVersion: string | null,
     signal?: AbortSignal,
   ): Promise<{ url: string; version: string }>;
-  /** 删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。 */
+  /** 删掉作品 name（合 {@link WORK_NAME}）在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。 */
   unpublish(name: string, expectedVersion: string, signal?: AbortSignal): Promise<void>;
 }
 
 /** 作品站：把一件作品发到它自己的网址 */
 export interface WorksSite {
-  /** 早期只支持发布的目的地没有这组接口。 */
-  readonly management?: WorksManagement;
+  readonly management: WorksManagement;
   /** 这个目的地在共用规则之外另不收的路径：不收时交回原因，收时为 undefined；没有另外限制的不写。发布方经 {@link sitePathProblem} 一起判 */
   pathProblem?(path: string): string | undefined;
   /** 作品 name（合 {@link WORK_NAME}）发出去之后的网址；这个名字发不了时抛错，消息交给模型 */
   urlOf(name: string, signal?: AbortSignal): Promise<string>;
-  /**
-   * 把 files 作为作品 name 发出去，换掉这个名字原有的内容，交回网址；失败时抛错，消息交给模型。files 是审核过的一件作品：
-   * 路径与类型按 {@link sitePathProblem}（带上这个目的地）都合规、不超过 {@link LIMITS}
-   */
-  deploy(name: string, files: readonly SiteFile[], signal?: AbortSignal): Promise<string>;
 }
 
 export const worksSite = defineService<WorksSite>('works-site');

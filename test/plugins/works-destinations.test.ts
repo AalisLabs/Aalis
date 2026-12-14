@@ -14,7 +14,7 @@ function entry(id: string, selected = false): ProviderEntry<WorksSite> {
     label: '作品站',
     selected,
     priority: 0,
-    use: { urlOf: async name => name, deploy: async name => name },
+    use: { urlOf: async name => name, management: {} as never },
   };
 }
 
@@ -40,8 +40,8 @@ describe('部署目的地', () => {
         .map(item => item.id),
     ).toEqual([b.id]);
     expect(listDestinations([a, b], []).map(p => [p.id, p.label, p.managed])).toEqual([
-      [a.id, '作品站', false],
-      [b.id, '作品站', false],
+      [a.id, '作品站', true],
+      [b.id, '作品站', true],
     ]);
   });
   it('无可用目标或登记 ID 冲突时停止，避免写入意外站点', () => {

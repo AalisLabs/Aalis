@@ -34,9 +34,6 @@ import { createUploadPage } from './upload.js';
 import { registerWorksPage } from './webui.js';
 
 const GROUP = 'works-publish';
-function managed(entry: ProviderEntry<WorksSite>) {
-  return entry.use.management;
-}
 function destination(
   site: { list(): ProviderEntry<WorksSite>[] },
   preferred: readonly (string | undefined)[],
@@ -210,9 +207,7 @@ export default definePlugin({
       { level: 0, confirm: false },
       async (args, ctx) => {
         const entry = destination(site, preferred(), args.destination);
-        const m = managed(entry);
-        if (!m) throw new Error('这个目的地不支持列出作品');
-        const result = await m.list(ctx.signal);
+        const result = await entry.use.management.list(ctx.signal);
         return JSON.stringify(result);
       },
     );
@@ -224,9 +219,7 @@ export default definePlugin({
       { level: 0, confirm: false },
       async (args, ctx) => {
         const entry = destination(site, preferred(), args.destination);
-        const m = managed(entry);
-        if (!m) throw new Error('这个目的地不支持查询作品');
-        return JSON.stringify((await m.get(String(args.name), ctx.signal)) ?? null);
+        return JSON.stringify((await entry.use.management.get(String(args.name), ctx.signal)) ?? null);
       },
     );
     // 下线：新建它的那一轮的人动自己的作品在范围内，0 级；别人的作品在范围外，只限 owner（范围外一律要确认）
@@ -240,15 +233,14 @@ export default definePlugin({
         const name = String(args.name);
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
         const entry = destination(site, preferred(), args.destination),
-          m = managed(entry);
-        if (!m) throw new Error('这个目的地不支持下线');
+          m = entry.use.management;
         const identity = m.identity;
         const before = await m.get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
         const verdict = await ctx.approveFor([workJudgment(await holdersOf(identity, name, before.version))]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
-        const current = managed(entry);
-        if (!current || current.identity !== identity) throw new Error('目的地已变化，请重新操作');
+        const current = entry.use.management;
+        if (current.identity !== identity) throw new Error('目的地已变化，请重新操作');
         await current.unpublish(name, before.version, ctx.signal);
         return JSON.stringify({ removed: before.url });
       },
@@ -258,22 +250,19 @@ export default definePlugin({
     /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
     async function publishFolder(args: Record<string, unknown>, ctx: ToolCallContext, mode: 'create' | 'update') {
       const entry = destination(site, preferred(), args.destination);
-      const initial = managed(entry);
-      const initialIdentity = initial?.identity;
+      const initial = entry.use.management;
+      const initialIdentity = initial.identity;
       const name = String(args.name);
       if (!WORK_NAME.test(name)) {
         throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
       }
-      if (mode === 'update' && !initial) throw new Error('这个目的地不支持更新');
-      const url = await entry.use.urlOf(name, ctx.signal);
-      const before = initial ? await initial.get(name, ctx.signal) : undefined;
+      // 这个目的地发不了这个名字的（如与生产分支同名），交判定、读文件之前就拒
+      await entry.use.urlOf(name, ctx.signal);
+      const before = await initial.get(name, ctx.signal);
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
       if (mode === 'update' && (!before || before.version !== args.expectedVersion))
         throw new Error('作品版本不匹配；请重新查询后更新');
-      const holders =
-        mode === 'update' && initialIdentity !== undefined && before
-          ? await holdersOf(initialIdentity, name, before.version)
-          : undefined;
+      const holders = mode === 'update' && before ? await holdersOf(initialIdentity, name, before.version) : undefined;
 
       const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
       const dir = local.credential.at(String(args.path));
@@ -306,22 +295,16 @@ export default definePlugin({
       const total = read.reduce((sum, file) => sum + file.bytes.byteLength, 0);
       if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
 
-      const current = managed(entry);
-      if (initial) {
-        if (!current || current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
-        const latest = await current.get(name, ctx.signal);
-        if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
-        if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
-        const published = await current.publish(name, read, before?.version ?? null, ctx.signal);
-        const [first, ...rest] = ctx.people;
-        const owners = mode === 'create' ? first && ([first, ...rest] as Holders) : holders;
-        if (owners) await recordHolders(current.identity, name, owners, published.version);
-        return JSON.stringify({ url: published.url, files: read.length });
-      }
-      // 只能发布的旧目的地查不了同名作品，发出去就换掉这个名字原有的内容
-      if (current) throw new Error('目的地能力已变化，请重新操作');
-      if ((await entry.use.urlOf(name, ctx.signal)) !== url) throw new Error('目的地网址已变化，请重新操作');
-      return JSON.stringify({ url: await entry.use.deploy(name, read, ctx.signal), files: read.length });
+      const current = entry.use.management;
+      if (current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
+      const latest = await current.get(name, ctx.signal);
+      if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
+      if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
+      const published = await current.publish(name, read, before?.version ?? null, ctx.signal);
+      const [first, ...rest] = ctx.people;
+      const owners = mode === 'create' ? first && ([first, ...rest] as Holders) : holders;
+      if (owners) await recordHolders(current.identity, name, owners, published.version);
+      return JSON.stringify({ url: published.url, files: read.length });
     }
 
     const fileRule =

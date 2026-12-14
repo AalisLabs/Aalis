@@ -218,11 +218,10 @@ function pagesSite(
   }
 
   /**
-   * 读远端状态，核这个名字此刻能不能动：合作品名的写法、不是生产分支、没有别的分支或自定义域名的别名指着它。交回这件作品的
-   * 部署（新的在前）、在线的那次（最新一次成功的）与网址
+   * 读远端状态，核这个名字此刻能不能动：不是生产分支、没有别的分支或自定义域名的别名指着它（名字合作品名的写法由调用方保证）。
+   * 交回这件作品的部署（新的在前）、在线的那次（最新一次成功的）与网址
    */
   async function usable(name: string, signal: AbortSignal) {
-    if (!WORK_NAME.test(name)) throw new Error('作品名不合法');
     const { byName, unsafe, workUrl, production_branch } = await state(signal);
     if (name === production_branch) throw new Error(`作品名 ${name} 与 Pages 项目的生产分支同名，换一个名字`);
     if (unsafe.has(name)) throw new Error('作品分支存在其他别名，不能操作');
@@ -275,7 +274,7 @@ function pagesSite(
     name: string,
     files: readonly SiteFile[],
     signal: AbortSignal,
-    beforeCreate?: () => Promise<void>,
+    beforeCreate: () => Promise<void>,
   ): Promise<{ id: string; live: boolean }> {
     const { jwt } =
       (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
@@ -299,7 +298,7 @@ function pagesSite(
     const form = new FormData();
     form.set('manifest', JSON.stringify(Object.fromEntries(keyed.map(({ file, key }) => [`/${file.path}`, key]))));
     form.set('branch', name);
-    await beforeCreate?.();
+    await beforeCreate();
     signal.throwIfAborted();
     const created = await call<Deployment | null>('建部署', `${project}/deployments`, cfg.apiToken, undefined, {
       method: 'POST',
@@ -324,12 +323,6 @@ function pagesSite(
     },
     // 根上名为 _worker.js 的文件或文件夹是 Cloudflare Pages 留给服务端脚本的名字
     pathProblem: path => (path.split('/')[0] === '_worker.js' ? '是 Cloudflare Pages 的特殊文件名' : undefined),
-    async deploy(name, files, signal) {
-      const op = signalOf(signal);
-      const { url } = await usable(name, op);
-      await upload(name, files, op);
-      return url;
-    },
     management: {
       identity: `cloudflare-pages:${apiIdentity.origin}${apiIdentity.pathname}:${cfg.accountId}:${cfg.projectName}`,
       async list(signal) {
