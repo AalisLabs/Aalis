@@ -28,6 +28,11 @@ import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';
 
+/** Bearer 令牌的写法（RFC 6750 第 2.1 节的 b64token）：夹了换行等字符的放进请求头时，fetch 的报错会带出原值 */
+const B64TOKEN = '[A-Za-z0-9._~+/-]+=*';
+/** Cloudflare 交回的上传凭据整串按它核 */
+const BEARER_TOKEN = new RegExp(`^${B64TOKEN}$`);
+
 const configSchema = defineConfig({
   accountId: {
     type: 'string',
@@ -56,6 +61,8 @@ const configSchema = defineConfig({
     required: true,
     secret: true,
     onInvalid: 'error',
+    // 首尾的空白（如密钥文件里块写法带的换行）照收，激活时去掉（见 apply，\s 与 trim 认的是同一组字符）；中间不许有
+    pattern: `^\\s*${B64TOKEN}\\s*$`,
     description: t('apiTokenDescription'),
   },
   apiBase: {
@@ -95,6 +102,16 @@ interface PageInfo {
 }
 
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/** 等 promise 落定；signal 先结束时随即按它的原因抛出，promise 照旧做完 */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 const successful = (d: Deployment) => d.latest_stage?.name === 'deploy' && d.latest_stage.status === 'success';
 /** 还没落定：没成功，也没停在失败、取消、跳过这几种终态 */
 const pending = (d: Deployment) =>
@@ -173,7 +190,10 @@ function pagesSite(
         throw new Error('Cloudflare 部署分页信息缺失或不一致');
       if (page === 1) expected = total;
       for (const d of batch) {
-        if (!d || typeof d.id !== 'string') throw new Error('Cloudflare 部署列表里有一项认不出');
+        // id 会拼进删除部署的地址：只认字母、数字与连字符，.. 之类会被 URL 规整成项目本身的地址
+        if (!d || typeof d.id !== 'string' || !/^[A-Za-z0-9-]+$/.test(d.id)) {
+          throw new Error('Cloudflare 部署列表里有一项认不出');
+        }
         listed.set(d.id, d);
       }
       if (pages !== undefined ? page >= pages : batch.length < perPage) {
@@ -242,16 +262,25 @@ function pagesSite(
     }
   }
 
+  /**
+   * 同名的操作一个接一个做。排队时 signal 结束的这一次随即按它的原因抛出、不再做，排在它后面的照样等前一个做完；锁表在
+   * 这一次轮完时删掉自己那项
+   */
   const locks = new Map<string, Promise<unknown>>();
-  async function serialized<T>(name: string, operation: () => Promise<T>): Promise<T> {
-    const previous = locks.get(name) ?? Promise.resolve();
-    const current = previous.catch(() => {}).then(operation);
+  async function serialized<T>(name: string, signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+    const previous = (locks.get(name) ?? Promise.resolve()).catch(() => {});
+    const current = previous.then(() => {
+      signal.throwIfAborted();
+      return operation();
+    });
     locks.set(name, current);
-    try {
-      return await current;
-    } finally {
-      if (locks.get(name) === current) locks.delete(name);
-    }
+    void current
+      .catch(() => {})
+      .then(() => {
+        if (locks.get(name) === current) locks.delete(name);
+      });
+    await abortable(previous, signal);
+    return current;
   }
 
   /** 隔 POLL_MS 查一次，直到部署落定（成功或别的终态）；等满 DEPLOY_TIMEOUT_MS、中止或读状态失败时抛错 */
@@ -278,7 +307,7 @@ function pagesSite(
   ): Promise<{ id: string; live: boolean }> {
     const { jwt } =
       (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
-    if (!filled(jwt)) throw new Error('Cloudflare 上传凭据认不出');
+    if (typeof jwt !== 'string' || !BEARER_TOKEN.test(jwt)) throw new Error('Cloudflare 上传凭据认不出');
     const keyed = files.map(file => ({
       file,
       key: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex'),
@@ -344,8 +373,8 @@ function pagesSite(
         return (await this.list(signal)).find(work => work.name === name);
       },
       publish(name, files, expectedVersion, signal) {
-        return serialized(name, async () => {
-          const op = signalOf(signal);
+        const op = signalOf(signal);
+        return serialized(name, op, async () => {
           const { group, latest, url } = await usable(name, op);
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能发布');
           if ((latest?.id ?? null) !== expectedVersion) throw new Error('作品版本已变化或已存在');
@@ -363,8 +392,8 @@ function pagesSite(
         });
       },
       unpublish(name, expectedVersion, signal) {
-        return serialized(name, async () => {
-          const op = signalOf(signal);
+        const op = signalOf(signal);
+        return serialized(name, op, async () => {
           const { group, latest } = await usable(name, op);
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能下线');
           if (latest && latest.id !== expectedVersion) throw new Error('作品版本已变化');
@@ -389,8 +418,8 @@ export default definePlugin({
   uses: { config, network, provide, lifecycle, logger },
   apply({ config, network, provide, lifecycle, logger }) {
     const cfg = parseConfig(configSchema, config.use);
-    provide.use(worksSite, pagesSite(cfg, network.use, lifecycle.use.signal, logger.use), {
-      label: cfg.label || cfg.projectName,
-    });
+    // 令牌去掉首尾空白只在这里做一次：发请求与打码都用 pagesSite 拿到的这一份
+    const site = pagesSite({ ...cfg, apiToken: cfg.apiToken.trim() }, network.use, lifecycle.use.signal, logger.use);
+    provide.use(worksSite, site, { label: cfg.label || cfg.projectName });
   },
 });

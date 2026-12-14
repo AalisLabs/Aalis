@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import sitePlugin from '../../packages/plugin-publish-cloudflare/src/index.js';
 import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from '../fixtures/fake-pages.js';
 import { type Harness, startHarness } from '../fixtures/works-harness.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -628,6 +630,77 @@ describe('Cloudflare Pages 发布', () => {
     expect(h.fake.requests.filter(r => r.method === 'POST')).toEqual([]);
   });
 
+  it('API 令牌只收 Bearer 令牌的写法：中间夹了换行或空白的插件转 error 态，报错与日志里不带令牌，不发请求；写法里的字符都收', async () => {
+    const hub = new LogHub();
+    const logs: string[] = [];
+    hub.onEntry(entry => void logs.push(entry.message));
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
+    try {
+      app.bind({ provide }).provide.use(network, {
+        fetchFixed: (_caller: string, url: string, init?: RequestInit) => fetch(url, init),
+      } as never);
+      const config = { accountId: h.fake.accountId, projectName: h.fake.projectName, apiBase: h.fake.url };
+      const before = h.fake.requests.length;
+
+      const bad = ['cf-test-aaaa\ncf-test-bbbb', 'cf-test-aaaa cf-test-bbbb'];
+      for (const [i, apiToken] of bad.entries()) {
+        await app.plugins.register(sitePlugin, { ...config, apiToken }, `${sitePlugin.name}:bad${i}`);
+      }
+      await app.plugins.register(sitePlugin, { ...config, apiToken: 'aZ09-._~+/tok==' }, `${sitePlugin.name}:good`);
+
+      for (const i of bad.keys()) {
+        const plugin = app.plugins.getPlugin(`${sitePlugin.name}:bad${i}`);
+        expect(plugin?.state).toBe('error');
+        expect(summarizeError(plugin?.failure)).toContain('apiToken');
+        for (const text of [summarizeError(plugin?.failure), ...logs]) expect(text).not.toMatch(/cf-test-(aaaa|bbbb)/);
+      }
+      expect(h.fake.requests.slice(before)).toEqual([]);
+      expect(app.plugins.getPlugin(`${sitePlugin.name}:good`)?.state).toBe('active');
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('API 令牌首尾的空白与换行去掉再用：插件照常起来，请求头里是去掉后的令牌，Cloudflare 回显的令牌在报错与日志里照样打码', async () => {
+    const hub = new LogHub();
+    const logs: string[] = [];
+    hub.onEntry(entry => void logs.push(entry.message));
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
+    const auth: string[] = [];
+    try {
+      const host = app.bind({ provide, site: worksSite });
+      host.provide.use(network, {
+        fetchFixed: (_caller: string, url: string, init?: RequestInit) => {
+          auth.push(new Headers(init?.headers).get('authorization') ?? '');
+          return fetch(url, init);
+        },
+      } as never);
+      await app.plugins.register(sitePlugin, {
+        accountId: h.fake.accountId,
+        projectName: h.fake.projectName,
+        apiToken: ` ${h.fake.token}\n`,
+        apiBase: h.fake.url,
+      });
+      const m = host.site.use.management;
+
+      await m.publish('page', FILES, null);
+      const [first] = branch('page');
+      h.fake.fail(`/deployments/${first}?force=true`, 500, `bad token ${h.fake.token}`);
+      await m.publish('page', FILES, first);
+      h.fake.fail('/upload-token', 403, `Invalid API Token ${h.fake.token}`);
+      const message = await m.publish('other', FILES, null).catch((err: Error) => err.message);
+
+      const viaToken = auth.filter(value => value.includes(h.fake.token));
+      expect(viaToken.length).toBeGreaterThan(0);
+      expect(new Set(viaToken)).toEqual(new Set([`Bearer ${h.fake.token}`]));
+      expect(message).toMatch(/403.*Invalid API Token <令牌>/);
+      expect(logs.some(line => line.includes('bad token <令牌>'))).toBe(true);
+      for (const text of [message, ...logs]) expect(text).not.toContain(h.fake.token);
+    } finally {
+      await app.stop();
+    }
+  });
+
   it('Cloudflare 回错时报出它的原因，令牌去掉', async () => {
     h.fake.fail('/upload-token', 403, `Invalid API Token ${h.fake.token}`);
     const message = await h.site.management
@@ -651,6 +724,96 @@ describe('Cloudflare Pages 发布', () => {
       expect(message).not.toContain(jwt);
     } finally {
       await app.stop();
+    }
+  });
+
+  it('上传凭据不合 Bearer 令牌的写法（如夹了换行）：报认不出，报错里不带它，不传文件', async () => {
+    const { app, management } = await startSite(async (url, init) => {
+      const res = await fetch(url, init);
+      if (!url.endsWith('/upload-token')) return res;
+      const body = (await res.json()) as { result: { jwt: string } };
+      return Response.json({ ...body, result: { jwt: `${body.result.jwt}\n${body.result.jwt}` } });
+    });
+    try {
+      const message = await management.publish('a', FILES, null).catch((err: Error) => err.message);
+      expect(message).toMatch(/上传凭据认不出/);
+      expect(message).not.toContain('eyJ.');
+      expect(h.fake.requests.some(r => r.path.endsWith('/pages/assets/upload'))).toBe(false);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('部署列表里部署的 ID 不是只含字母、数字与连字符（如 ..）：报认不出，不拿它拼删除的地址；只含这几种的照认', async () => {
+    const m = h.site.management;
+    for (const id of ['..', 'abc/..', '../abc']) {
+      h.fake.deployments.length = 0;
+      h.fake.addDeployment('gone').id = id;
+      await expect(m.unpublish('gone', id)).rejects.toThrow(/部署列表里有一项认不出/);
+    }
+    expect(h.fake.requests.filter(r => r.method === 'DELETE')).toEqual([]);
+
+    h.fake.deployments.length = 0;
+    h.fake.addDeployment('kept').id = 'Az-09';
+    expect((await m.get('kept'))?.version).toBe('Az-09');
+  });
+
+  it('同名作品的前一个操作还没做完时调用方中止（含排队时已经中止的）：这一次随即按中止结束、不发请求，前一个照常做完；之后再来的同名操作照常排在前一个后面', async () => {
+    const attempted: string[] = [];
+    const { app, management } = await startSite((url, init) => {
+      attempted.push(`${init?.method ?? 'GET'} ${url}`);
+      return fetch(url, init);
+    });
+    try {
+      h.fake.stall('/pages/assets/upload');
+      const first = new AbortController();
+      const publishing = management.publish('same', FILES, null, first.signal).catch(() => {});
+      await vi.waitFor(() => expect(h.fake.requests.some(r => r.path.endsWith('/pages/assets/upload'))).toBe(true));
+      const before = attempted.length;
+
+      const caller = new AbortController();
+      const reason = new Error('调用方中止');
+      const queued = management.unpublish('same', 'v', caller.signal).catch((err: unknown) => err);
+      caller.abort(reason);
+      expect(await Promise.race([queued, sleep(1000, '还在等')])).toBe(reason);
+      const late = management.publish('same', FILES, null, caller.signal).catch((err: unknown) => err);
+      expect(await Promise.race([late, sleep(1000, '还在等')])).toBe(reason);
+
+      const after = management.unpublish('same', 'v');
+      await sleep(200);
+      expect(attempted.length).toBe(before);
+      first.abort();
+      await publishing;
+      await after;
+      const project = `${h.fake.url}/accounts/${h.fake.accountId}/pages/projects/${h.fake.projectName}`;
+      expect(attempted.slice(before)).toEqual([
+        `GET ${project}`,
+        `GET ${project}/deployments?env=preview&page=1&per_page=25`,
+      ]);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('排队等前一个时挂在信号上的监听，轮到时摘掉：不带信号的操作做几次，哪个信号上都不越积越多', async () => {
+    const added = vi.spyOn(EventTarget.prototype, 'addEventListener');
+    const removed = vi.spyOn(EventTarget.prototype, 'removeEventListener');
+    try {
+      for (let i = 0; i < 5; i++) await h.site.management.unpublish(`w${i}`, 'v');
+      const left = new Map<unknown, number>();
+      for (const [spy, step] of [
+        [added, 1],
+        [removed, -1],
+      ] as const) {
+        spy.mock.calls.forEach(([type], i) => {
+          const target = spy.mock.contexts[i];
+          if (type === 'abort') left.set(target, (left.get(target) ?? 0) + step);
+        });
+      }
+      expect(Math.max(0, ...left.values())).toBeLessThan(5);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
     }
   });
 

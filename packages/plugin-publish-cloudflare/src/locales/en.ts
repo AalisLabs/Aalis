@@ -10,7 +10,8 @@ export default defineLocale<Source>()({
   labelLabel: 'Destination name',
   labelDescription: 'The name shown when several Pages projects are in use',
   apiTokenLabel: 'API token',
-  apiTokenDescription: 'Grants Cloudflare Pages edit permission for this account only',
+  apiTokenDescription:
+    'Grants Cloudflare Pages edit permission for this account only. ASCII letters, digits and -._~+/, optionally ending in =; leading and trailing whitespace is removed, none is allowed inside',
   apiBaseLabel: 'API base URL',
   apiBaseDescription: 'Usually left as is; tests point it at a local stand-in. No trailing /',
 });
