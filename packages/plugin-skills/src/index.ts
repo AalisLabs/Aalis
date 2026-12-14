@@ -77,8 +77,8 @@ interface DirState {
   /** 上一次读成的技能；读目录失败时不换 */
   skills: Skill[];
   readonly follower: DirFollower;
-  /** 撤掉给命令只读的根 */
-  readonly unshare: () => void;
+  /** 撤掉给命令只读的根；只在某个场所可见的目录没登记，没有这一项 */
+  readonly unshare?: () => void;
 }
 
 interface SourceState {
@@ -236,13 +236,15 @@ async function run(caps: Caps): Promise<void> {
     return found;
   }
 
-  /** 接上一个目录：登记成给命令只读的根，跟着它读（挂不上监听的每回合开始时比对、再试挂监听），读成的整体换掉这个目录的技能 */
+  /**
+   * 接上一个目录：跟着它读（挂不上监听的每回合开始时比对、再试挂监听），读成的整体换掉这个目录的技能。
+   * 处处可见的目录登记成给命令只读的根。只在某个场所可见的不登记：登记的根不分场所，登记了别的场所的隔离档会话也读得到；
+   * 项目的 .aalis/skills 本来就在那个项目的会话的围栏里
+   */
   function attachDir(dir: string, place: string | undefined): DirState {
-    const unshare = caps.reach.use.shareReadRoot(dir);
     const state: DirState = {
-      ...(place !== undefined && { place }),
+      ...(place === undefined ? { unshare: caps.reach.use.shareReadRoot(dir) } : { place }),
       skills: [],
-      unshare,
       follower: followDir(dir, {
         file: 'SKILL.md',
         includeFiles: true,
@@ -264,7 +266,7 @@ async function run(caps: Caps): Promise<void> {
 
   function detachDir(state: DirState): void {
     state.follower.close();
-    state.unshare();
+    state.unshare?.();
   }
 
   /** 按来源此刻的 dirs() 接上多出来的目录、撤下少了的；dirs() 抛错时不动并告警 */

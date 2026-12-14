@@ -34,7 +34,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 插件交包里的目录，停用后它的技能当场不再出现；限场所的技能只在场所是它的会话里；
 // - 同名时让位的、位次在后的以名字加短 hash 露出，两种写法都能加载，排前的撤掉后回原名；enabledSkills 两种写法都认；
 // - 每个目录先挂监听再扫，变了只重读这一个；挂不上的每回合比对，目录建出来后读到并改挂监听；读目录失败保留上一版；
-// - 每回合重取各来源的目录；设置页列全部登记、标来源，来源给了删除的行才有删除；每个目录登记成给命令只读的根。
+// - 每回合重取各来源的目录；设置页列全部登记、标来源，来源给了删除的行才有删除；处处可见的目录登记成给命令只读的根。
 // 监听换成替身（记下挂在哪些目录上，用例手动发变动；refuse 里的目录挂不上）；读目录记次数、可以停住；目录是临时目录里的
 // 真实文件。
 // ════════════════════════════════════════════════════════════
@@ -641,9 +641,10 @@ describe('设置页', () => {
 });
 
 describe('给命令只读的根', () => {
-  it('每个来源目录登记一次，来源撤掉时撤回', async () => {
+  it('处处可见的来源目录各登记一次，来源撤掉时撤回；只在某个场所可见的不登记', async () => {
     const one = temp();
     const two = temp();
+    const local = temp();
     const shared: string[] = [];
     const s = await boot({
       reach: {
@@ -653,7 +654,7 @@ describe('给命令只读的根', () => {
           return () => shared.splice(shared.indexOf(path), 1);
         },
       },
-      sources: [['zz-a', { dirs: () => [{ dir: one }, { dir: two }] }]],
+      sources: [['zz-a', { dirs: () => [{ dir: one }, { dir: two }, { dir: local, place: 'workspace:w' }] }]],
     });
     expect([...shared].sort()).toEqual([one, two].sort());
     await s.app.plugins.unload('zz-a');
