@@ -3,7 +3,7 @@
 // 不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
 // 卡上写工具、要什么人批、原因、申请的项（审批带它时），再列事实，然后写还剩几秒与怎么回；有「这一轮都批」时最后一行是它的回法。
 // 在这个窗口里亲手回「同意」「这一轮都同意」（卡上有这一项时）即批：引用那条审批消息的批那一张；不引用（或引用的认不出）的批这个
-// 窗口里在等的那张，私聊里直接回就算，群里要 @ 她。应答带上回复的人，由审批服务核他能不能批；回复不交给 agent。别的话不截下、照常
+// 窗口里送达了、在等的那张，私聊里直接回就算，群里要 @ 她。应答带上回复的人，由审批服务核他能不能批；回复不交给 agent。别的话不截下、照常
 // 往下，卡在等时叫到她的由审批服务按拒绝结算。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
 // 删掉之后，经会话管理按地址找或建的会话接着用。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
 // ════════════════════════════════════════════════════════════
@@ -148,10 +148,13 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     return address?.platform === from ? address : undefined;
   }
 
-  /** 这个聊天窗口里推出、还没结的那张审批 */
+  /**
+   * 这个聊天窗口里送达了、还没结的那张审批。没送达、结果未知与还在发的那里的人看不到，窗口里的应答不认它：在 WebUI 或终端处理，
+   * 否则等满时限过期
+   */
   function waitingIn(address: RoomAddress): string | undefined {
     const key = roomKey(address);
-    for (const entry of shown.values()) if (roomKey(entry.address) === key) return entry.approval.id;
+    for (const entry of shown.values()) if (entry.delivered && roomKey(entry.address) === key) return entry.approval.id;
     return undefined;
   }
 
@@ -193,9 +196,9 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
   }
 
   /**
-   * 推一张审批：发到它的聊天窗口（发起它的会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，在 WebUI 或终端
-   * 处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复，不给的照样能按这个窗口里在等的那张回。送达之前已经结了
-   * 的只记下消息 id（引用它的回复回「已经处理过」）
+   * 推一张审批：发到它的聊天窗口（发起它的会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，窗口里的应答不认它，
+   * 在 WebUI 或终端处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复，不给的照样能按这个窗口里在等的那张回。
+   * 送达之前已经结了的只记下消息 id（引用它的回复回「已经处理过」）
    */
   async function push(entry: Shown): Promise<void> {
     const { approval, address } = entry;
@@ -243,9 +246,9 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     await Promise.all(notices);
   });
 
-  // 应答：在聊天窗口里亲手发的、正文（对她的 @ 不算）是应答词的，引用了那里的审批消息就回那一张，否则回这个窗口里在等的那张
-  // （群里要 @ 她），在指令相位截下，不进指令解析、不交给 agent；别的（不是应答词的、群里没引用审批消息也没 @ 她的、没有卡在等
-  // 的）照常往下，是交给这一轮的普通消息。应答带上回复的人，能不能批由审批服务核
+  // 应答：在聊天窗口里亲手发的、正文（对她的 @ 不算）是应答词的，引用了那里的审批消息就回那一张，否则回这个窗口里送达了、在等的
+  // 那张（群里要 @ 她），在指令相位截下，不进指令解析、不交给 agent；别的（不是应答词的、群里没引用审批消息也没 @ 她的、没有送达了
+  // 的卡在等的）照常往下，是交给这一轮的普通消息。应答带上回复的人，能不能批由审批服务核
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
     const who = handOf(message);

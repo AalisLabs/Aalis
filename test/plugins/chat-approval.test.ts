@@ -915,6 +915,15 @@ describe('没送达', () => {
     expect(s.requests()).toHaveLength(1);
     expect(s.lines('已过期')).toEqual([]);
   });
+
+  it.each(undelivered)('%s：窗口里不引用的「同意」不认这张看不到的卡，不批，照常交给这一轮', async (_, deliver) => {
+    const s = await setup({ deliver });
+    const r = s.ask();
+    await s.requested();
+    const answer = await s.say(atInside('', ' 同意'), { ...group(), userId: L1.userId });
+    expect(r.outcome?.approved).not.toBe(true);
+    expect(s.received.map(m => m.messageId)).toContain(answer.messageId);
+  });
 });
 
 describe('发不出去与停用', () => {
