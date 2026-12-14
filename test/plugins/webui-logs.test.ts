@@ -11,7 +11,7 @@ import {
 import { App, definePlugin } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
-import { parseLogFilter, logMatcher as serverMatcher } from '../../packages/plugin-webui-server/src/logs.js';
+import { parseLogFilter } from '../../packages/plugin-webui-server/src/logs.js';
 import {
   DefaultLogger,
   formatLogLine,
@@ -86,7 +86,7 @@ describe('日志筛选规则', () => {
 
   it('服务端沿用同一订阅时也按当前登记表区分后缀实例与子作用域', () => {
     const names = new Set(['zz-log-a']);
-    const match = serverMatcher(name => names.has(name))({ plugin: 'zz-log-a' });
+    const match = logMatcher(name => names.has(name))({ plugin: 'zz-log-a' });
     expect(HISTORY.filter(match)).toEqual(HISTORY.slice(0, 4));
     names.add('zz-log-a:2');
     expect(HISTORY.filter(match)).toEqual(HISTORY.slice(0, 2));

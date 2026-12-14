@@ -1050,18 +1050,13 @@ export function registerMarketplaceRoutes(
     // target 本地没有（装前浏览）→ 向安装源下载 packument 取 latest 的直接依赖 + 服务，注入工作图当根种子。
     let rootServices: { provides: string[]; requires: string[] } | undefined;
     let upstreamMap = depMap;
-    const source = depMap.has(name) && !version ? undefined : await versionSource();
-    if (source && 'base' in source) {
+    if (!depMap.has(name) || version) {
       try {
-        const r = await caps.network.fetchFixed(`${source.base}/${name.replace('/', '%2F')}`, {
-          signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), clientGone(res)]),
-        });
-        if (r.ok) {
-          const m = toManifest((await r.json()) as Parameters<typeof toManifest>[0], version);
-          if (m) {
-            upstreamMap = new Map(depMap).set(name, m.dependencies ?? []);
-            if (m.service) rootServices = { provides: m.service.provides ?? [], requires: m.service.required ?? [] };
-          }
+        const packument = await fetchPackument(name, clientGone(res));
+        const m = packument && toManifest(packument as Parameters<typeof toManifest>[0], version);
+        if (m) {
+          upstreamMap = new Map(depMap).set(name, m.dependencies ?? []);
+          if (m.service) rootServices = { provides: m.service.provides ?? [], requires: m.service.required ?? [] };
         }
       } catch {
         /* 获取失败就给空根，不阻断 */
@@ -1124,7 +1119,6 @@ export function registerMarketplaceRoutes(
     }
     const version = req.body?.version;
     const requestedChannel = req.body?.channel;
-    const channel = channelOf(requestedChannel);
     if (version !== undefined) {
       const invalid = !PKG_NAME_RE.test(npmPkg)
         ? 'packageNameInvalid'
@@ -1145,7 +1139,7 @@ export function registerMarketplaceRoutes(
         const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(npmPkg) : undefined;
         if (
           !packument?.versions?.[version] ||
-          !allowedInChannel(version, channel) ||
+          !allowedInChannel(version, requestedChannel) ||
           (local?.version && !isUpgrade(local.version, version))
         ) {
           res.status(409).json({ error: t('marketInstallVersionUnavailable') });

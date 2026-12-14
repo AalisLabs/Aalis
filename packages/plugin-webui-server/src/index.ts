@@ -27,6 +27,7 @@ import { tools } from '@aalis/api-tools';
 import {
   CLIENT_TEXTS_FILE,
   type ErrorResponse,
+  logMatcher,
   type OkResponse,
   type OptionDetail,
   type PluginTheme,
@@ -75,7 +76,7 @@ import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from 
 import { pageLanguageOf, withAppName, withPageLanguage } from './html.js';
 import { createLayoutStore } from './layout.js';
 import { createLocalizer } from './localize.js';
-import { logMatcher, parseLogFilter } from './logs.js';
+import { parseLogFilter } from './logs.js';
 import { createPageFiles } from './page-files.js';
 import { createPageRegistry } from './pages.js';
 import { route } from './route.js';

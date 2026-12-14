@@ -143,7 +143,7 @@ export function ownerIdentity(): UserIdentity {
   return { platform: 'webui', userId: 'console' };
 }
 
-export interface AuthSystem {
+interface AuthSystem {
   /**
    * 挂上认证，要在通用的请求体解析与其余路由之前：登录页的脚本、`?token=` 一键登录、登录、登录状态与注销，其余未登录的请求
    * 一律拦下（API 回 401，GET 页面回登录页），不读请求体

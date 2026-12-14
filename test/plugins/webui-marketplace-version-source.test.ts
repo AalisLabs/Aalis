@@ -647,6 +647,19 @@ describe('市场的版本来源与安装源一致', () => {
     expect(requested).toContain(`${INSTALL}/zz-plugin-remote`);
   });
 
+  it('依赖图里本地已有的包：不带版本时只按本地图、不向安装源取；带版本时取安装源上那一版的直接依赖', async () => {
+    const { get } = mount(installSource, ['zz-plugin-c']);
+    type Graph = { upstream: { children: Array<{ name: string }> } };
+    const local = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-c' })).body as Graph;
+    expect(local.upstream.children).toEqual([]);
+    expect(requested).toEqual([]);
+
+    const pinned = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-c', version: '2.1.0-beta.10' }))
+      .body as Graph;
+    expect(pinned.upstream.children.map(c => c.name).sort()).toEqual(['@aalis/api-network', '@aalis/core']);
+    expect(requested).toEqual([`${INSTALL}/zz-plugin-c`]);
+  });
+
   it('系统组件页列出 exports 没列 ./package.json 的已装包', async () => {
     writeFileSync(
       join(project, 'package.json'),
