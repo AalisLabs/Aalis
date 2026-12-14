@@ -508,6 +508,34 @@ describe('市场的版本来源与安装源一致', () => {
     ).toEqual({ status: 409, body: { error: '所选的更新版本已不在这个渠道里' } });
     expect(update).not.toHaveBeenCalled();
   });
+  it('带版本的安装：安装源查不了（非 2xx、包管理查不出安装源、连不上）回 502 写明哪个包，不装；版本真不在的照旧 409', async () => {
+    const install = vi.fn(async () => ({ ok: true }));
+    const body = { name: 'zz-plugin-c', version: '2.1.0-beta.10', channel: 'beta' };
+    const unknown = { status: 502, body: { error: '无法查询 zz-plugin-c 的可用版本' } };
+    const { post } = mount({ ...installSource, install } as never);
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response('busy', { status: 503 }));
+    expect(await post('/api/marketplace/install', body)).toEqual(unknown);
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(await post('/api/marketplace/install', body)).toEqual(unknown);
+    const noSource = mount({
+      registry: async () => {
+        throw new Error('npm config 读不出');
+      },
+      serviceDependents: () => [],
+      install,
+    } as never);
+    expect(await noSource.post('/api/marketplace/install', body)).toEqual(unknown);
+    expect(install).not.toHaveBeenCalled();
+
+    vi.mocked(globalThis.fetch).mockImplementation(async input => json(PACKUMENTS[String(input)]));
+    expect(await post('/api/marketplace/install', { ...body, version: '2.1.9' })).toEqual({
+      status: 409,
+      body: { error: '所选版本在安装源上不存在、不属于所选渠道，或不比已装的版本新' },
+    });
+    expect(install).not.toHaveBeenCalled();
+  });
   it('带渠道的更新：向安装源取包信息最多同时 8 个', async () => {
     let active = 0;
     let peak = 0;

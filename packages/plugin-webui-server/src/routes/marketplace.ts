@@ -1112,7 +1112,7 @@ export function registerMarketplaceRoutes(
   // 安装：owner 级（安装第三方代码 = 高危）。
   // 交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
   // 的必经之路；不带版本时这里只判「是不是字符串」。带版本时先校验包名（拼进安装源地址之前，见 PKG_NAME_RE）、版本与渠道，
-  // 再向安装源核这个版本在不在、属不属于所选渠道、比不比已装的新。
+  // 再向安装源核这个版本在不在、属不属于所选渠道、比不比已装的新；安装源查不了时回 502，不装。
   route(expressApp, 'POST /api/marketplace/install', async (req, res) => {
     const npmPkg = req.body?.name;
     if (typeof npmPkg !== 'string') {
@@ -1141,10 +1141,15 @@ export function registerMarketplaceRoutes(
     const pkgMgr = caps.packageManager.use;
     try {
       if (version !== undefined) {
-        const packument = await fetchPackument(npmPkg, clientGone(res));
+        // 包信息取不到（安装源查不到、非 2xx、连不上）回 502 说查不到，与带渠道的批量更新同一条，不说成版本不可用
+        const packument = await fetchPackument(npmPkg, clientGone(res)).catch(() => undefined);
+        if (!packument) {
+          res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: npmPkg }) });
+          return;
+        }
         const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(npmPkg) : undefined;
         if (
-          !packument?.versions?.[version] ||
+          !packument.versions?.[version] ||
           !allowedInChannel(version, requestedChannel) ||
           (local?.version && !isUpgrade(local.version, version))
         ) {
