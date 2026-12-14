@@ -729,10 +729,12 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         confirm: input.confirm ? input.confirm === 'yes' : undefined,
       };
       const reset = Object.values(values).every(value => value === undefined);
+      // 回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖，没有的按插件的声明
+      const base = op.byName === undefined ? op.policy : manager.policyOf(op.byName, op.policy);
       const after: OperationPolicy = {
-        level: values.level ?? op.policy.level,
-        inScope: values.inScope ?? op.policy.inScope,
-        confirm: values.confirm ?? op.policy.confirm,
+        level: values.level ?? base.level,
+        inScope: values.inScope ?? base.inScope,
+        confirm: values.confirm ?? base.confirm,
       };
       return setOverrides(
         [rowKey],

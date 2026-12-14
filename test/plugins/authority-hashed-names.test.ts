@@ -146,6 +146,15 @@ describe('权限页「操作门槛」', () => {
     expect(rowB.effective).toMatch(/^3[；;].*tool:same/);
   });
 
+  it('不带 hash 的覆盖管着这一行时，改这一行的回执写的是守卫实际用的生效声明：留空的项按不带 hash 的覆盖', async () => {
+    const { pages, act } = await boot({ authorityOverrides: { 'tool:same': { confirm: true } } });
+    expect(await act('setToolPolicy', { rowKey: `tool:${ALIAS_B}`, input: { level: '3' } })).toBe(
+      `tool:${ALIAS_B} 现在是：3；要确认`,
+    );
+    const [rowB] = await rowsOf(pages, B);
+    expect(rowB.effective).toMatch(/^3；要确认；.*tool:same/);
+  });
+
   it('卸掉排前的一家后，页面存的 alias 键不落到另一家头上', async () => {
     const { app, act, manager, run } = await boot();
     manager.setUserLevel(ALICE, 1);
