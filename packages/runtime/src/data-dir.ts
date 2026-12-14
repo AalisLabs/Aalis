@@ -3,10 +3,10 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   rmSync,
   statSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -49,6 +49,12 @@ const SECRETS_FILE = 'secrets.yaml';
  * 主配置不在而它们在，是一个用过的数据目录丢了主配置，不往上面铺默认配置
  */
 const LAYOUT_ENTRIES: ReadonlySet<string> = new Set(['logs', 'run', SECRETS_FILE, '.DS_Store']);
+
+/**
+ * 每次初始化在数据目录里建一个只属于这一次的临时目录，名字以它打头，主配置先写在里面。上次初始化断在发布之前留下的
+ * 也是宿主自己的条目：留着不删，也不沿用
+ */
+const STAGING_PREFIX = '.init-';
 
 /**
  * 绝对路径。Windows 上还要带盘符或 UNC 前缀：`\aalis` 这类按当前盘解析，仍然依赖 cwd。
@@ -203,18 +209,18 @@ export function isDataDirInitialized(paths: HostPaths): boolean {
 
 /**
  * 建数据目录：目录 0700，写默认主配置与空的密钥文件（0600），建宿主自己用的子目录。主配置只有日志级别与空的插件段。
- * 已初始化时拒绝，不覆盖任何文件：主配置以「不存在才建」的原子操作发布，两次初始化交叠时后做完的一次也报已初始化，
- * 不盖掉先做完的那一份。目录已存在时只接受空目录，或只有宿主自己条目的目录（上次初始化中途失败），
- * 沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
+ * 已初始化时拒绝，不覆盖任何文件：主配置先写进这一次独有的临时目录，再以「不存在才建」的原子操作发布，两次初始化交叠时
+ * 各写各的，后做完的一次报已初始化，不盖掉先做完的那一份。目录已存在时只接受空目录，或只有宿主自己条目的目录
+ * （上次初始化中途失败），沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
  * 已有的同名条目类型不对时拒绝：`logs`、`run` 是文件时建目录那一步就失败，`secrets.yaml` 不是文件时不改它的权限
  */
 export function initDataDir(paths: HostPaths): void {
   const alreadyInitialized = () => new HostArgsError(`The data directory is already initialized: ${paths.data}`);
   if (isDataDirInitialized(paths)) throw alreadyInitialized();
-  // 主配置先写进它、写完再 link 成主配置。名字固定：断在发布之前留下的那份也是宿主自己的条目，下次初始化先删掉它再建
-  const staged = `${paths.config}.tmp`;
   if (existsSync(paths.data)) {
-    const foreign = readdirSync(paths.data).filter(name => !LAYOUT_ENTRIES.has(name) && name !== basename(staged));
+    const foreign = readdirSync(paths.data).filter(
+      name => !LAYOUT_ENTRIES.has(name) && !name.startsWith(STAGING_PREFIX),
+    );
     if (foreign.length > 0) {
       const shown = foreign.slice(0, 3).join(', ') + (foreign.length > 3 ? ' and more' : '');
       throw new HostArgsError(
@@ -230,18 +236,20 @@ export function initDataDir(paths: HostPaths): void {
   if (secrets === undefined) writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
   else if (secrets.isFile()) chmodSync(paths.secrets, 0o600);
   else throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
-  // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整。已有的临时文件先删掉再独占创建：
-  // 沿用它的话 mode 不生效（主配置会是原来的权限位），它是别的文件的硬链接时还会把那个文件盖掉
+  // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整。不论成败都删掉这一次的临时目录
   const { logLevel } = defaultsFrom(CORE_CONFIG_SCHEMA);
-  rmSync(staged, { force: true });
-  writeFileSync(staged, stringifyYaml({ logLevel, plugins: {} }), { mode: 0o600, flag: 'wx' });
-  // link 在主配置已存在时原子失败：交叠的另一次初始化先发布了主配置（之后可能已被改过），不盖掉它
+  const staging = mkdtempSync(join(paths.data, STAGING_PREFIX));
   try {
-    linkSync(staged, paths.config);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    unlinkSync(staged);
-    throw alreadyInitialized();
+    const staged = join(staging, basename(paths.config));
+    writeFileSync(staged, stringifyYaml({ logLevel, plugins: {} }), { mode: 0o600, flag: 'wx' });
+    // link 在主配置已存在时原子失败：交叠的另一次初始化先发布了主配置（之后可能已被改过），不盖掉它
+    try {
+      linkSync(staged, paths.config);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      throw alreadyInitialized();
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
   }
-  unlinkSync(staged);
 }

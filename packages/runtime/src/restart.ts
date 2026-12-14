@@ -8,8 +8,8 @@ import type { App } from '@aalis/core';
 // ============================================================
 
 /**
- * 子进程加载完插件、没有正在初始化的插件之后经 IPC 回传的握手消息。子进程启动途中自己又受理了重启的，在它确认接手者起来、
- * 以 0 退出之前回传（见 {@link createProcessRespawnStrategy}）：上一代看到的就不是「报就绪之前就退出」
+ * 子进程加载完插件、没有正在初始化的插件之后经 IPC 回传的握手消息。子进程启动途中自己又受理了重启的，在它把数据目录交给
+ * 已经建出来的后继进程、退出之前回传（见 {@link createProcessRespawnStrategy}）：上一代看到的就不是「报就绪之前就退出」
  */
 export const READY_MESSAGE = 'aalis:ready';
 
@@ -215,9 +215,10 @@ export function createServiceRestartStrategy(
  *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则记 fatal 后 `exit(1)`。夭折有三种来路，同样处理：
  *      就绪前退出、`error` 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出容量等）
  *
- * 以 0 退出的两处（第 2 步建出了新进程、第 4 步等到 ready 或超时）退出之前先向本进程的父进程报就绪（{@link reportReady}），
- * 等发送落定：本进程自己也是重启出来的、启动途中又受理了重启时，还没向上一代报过就绪，上一代看到的只有它的退出，会把它当成
- * 没起来，去回滚安装集、再启动旧版，而接手者正跑在新版上。夭折、被打断与回滚的各支不报。
+ * 本进程把数据目录交给了一个已经建出来的后继进程，退出之前就先向本进程的父进程报就绪（{@link reportReady}），等发送落定：
+ * 第 2 步建出了新进程、第 4 步等到 ready 或超时、回滚之后建出了旧版进程，这三处。本进程自己也是重启出来的、启动途中又受理了
+ * 重启时，还没向上一代报过就绪，上一代看到的只有它的退出，会把它当成没起来，去回滚安装集、再启动一份，而后继进程正跑在
+ * 盘上那一版上。没有后继进程的各支（新进程夭折而没有回滚凭据、还原失败、重装失败、旧版进程建不出、被停机打断）不报。
  *
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
@@ -397,6 +398,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         ? `${tag} Rolled back, but the old version could not be started again (${failure.message}); start it by hand.`
         : `${tag} Rolled back and started the old version again.`,
     );
+    if (!failure) await reportReady();
     process.exit(1);
   });
 }

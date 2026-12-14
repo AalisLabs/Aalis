@@ -21,8 +21,8 @@ import {
 // - 启动新进程之前一律先等宿主的收尾落定（文件日志写完）：新进程一起来就轮转日志，旧一轮的尾声不能写进新一轮的文件；
 // - 新进程没启动起来有三种来路，同样处理：就绪前退出、'error' 事件（操作系统没建出进程）、spawn 当场抛错（参数与环境超出
 //   容量等）。不等它报就绪就退出的两处（停机没停完、回滚之后）也要等到进程建出或建不出，建不出的照实报。
-// - 本进程自己也是被重启出来、还没向上一代报就绪的（启动途中又重启）：确认接手者起来、要以 0 退出之前先向自己的父进程报就绪，
-//   等发送的回调回来再退出；接手者夭折、回滚的各支不报。
+// - 本进程自己也是被重启出来、还没向上一代报就绪的（启动途中又重启）：把数据目录交给了一个已经建出来的后继进程（接手者起来了，
+//   或回滚之后建出了旧版进程）时，退出之前先向自己的父进程报就绪，等发送的回调回来再退出；没有后继进程的各支不报。
 // 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
 // 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。每次启动的下场由 fates 按次给出，缺省是建出了。
 // 本进程与父进程之间的 IPC 换成替身：缺省没有 process.send（不连着父进程），就绪消息不会发进测试框架自己的通道。
@@ -342,14 +342,47 @@ describe('createProcessRespawnStrategy', () => {
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
 
-  it.each<[string, RestartRollback | undefined]>([
-    ['没有回滚凭据', undefined],
-    ['带回滚凭据', { reason: 't', restore: [] }],
+  it('本进程连着父进程、新进程在就绪前夭折、回滚之后建出了旧版进程：向父进程报就绪，等发送的回调回来才 exit(1)', async () => {
+    connectToParent();
+    spawned.scripts.push(child => child.emit('exit', 1));
+    await expect(restart({ reason: 't', restore: [{ path: file, content: 'OLD' }] })).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(spawned.calls).toBe(2);
+    expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
+    expect(ipc.ackedAtExit).toBe(true);
+  }, 3000);
+
+  it.each<[string, () => RestartRollback | undefined]>([
+    ['没有回滚凭据', () => undefined],
+    [
+      '回滚时有文件还原失败',
+      () => ({ reason: 't', restore: [{ path: join(dir, 'missing', 'package.json'), content: 'OLD' }] }),
+    ],
+    [
+      '回滚的重装失败',
+      () => {
+        spawned.scripts.push(child => child.emit('exit', 1));
+        return {
+          reason: 't',
+          restore: [{ path: file, content: 'OLD' }],
+          postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+        };
+      },
+    ],
+    [
+      '回滚之后操作系统没建出旧版进程',
+      () => {
+        spawned.fates.push(undefined, new Error('spawn /missing/node ENOENT'));
+        return { reason: 't', restore: [{ path: file, content: 'OLD' }] };
+      },
+    ],
   ])(
-    '本进程连着父进程、新进程在就绪前夭折（%s）：不向父进程报就绪',
-    async (_label, rollback) => {
+    '本进程连着父进程、新进程在就绪前夭折、没有后继进程（%s）：不向父进程报就绪',
+    async (_label, arrange) => {
       connectToParent();
       spawned.scripts.push(child => child.emit('exit', 1));
+      const rollback = arrange();
       const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
       await expect((async () => strategy.restart({ stop: async () => true, rollback }))()).rejects.toMatchObject({
         code: 1,
@@ -358,6 +391,51 @@ describe('createProcessRespawnStrategy', () => {
     },
     3000,
   );
+
+  // 最老的一代跑着 A，盘上换成 B 后带着还原成 A 的凭据重启、启动了中间一代；中间一代启动途中盘上又换成 C，它带着还原成 B 的凭据
+  // 重启，它启动的接手者在就绪前夭折，它把盘上还原成 B、启动 B 的进程后退出
+  it('三代：中间一代回滚并启动了旧版进程，最老的一代收到它报的就绪，不再回滚、不再启动进程', async () => {
+    const options = { name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 };
+    const request = (content: string) => ({
+      stop: async () => true,
+      rollback: { reason: 't', restore: [{ path: file, content }] },
+    });
+    writeFileSync(file, 'B');
+    const middleSpawned = new Promise<EventEmitter>(resolve => {
+      spawned.scripts.push(resolve);
+    });
+    const oldest = (async () => createProcessRespawnStrategy(options).restart(request('A')))().catch((e: unknown) => e);
+    const middle = await middleSpawned;
+    // 中间一代向父进程报的就绪，最老的一代从中间一代的进程上收到。最老的一代退出前向它自己的父进程报的也走这里，
+    // 这时它的等待已经落定，不受影响
+    process.send = ((
+      message: unknown,
+      _handle: unknown,
+      _options: unknown,
+      callback?: (error: Error | null) => void,
+    ) => {
+      middle.emit('message', message);
+      setImmediate(() => callback?.(null));
+      return true;
+    }) as typeof process.send;
+    writeFileSync(file, 'C');
+    spawned.scripts.push(child => child.emit('exit', 1));
+    const middleEnd = await (async () => createProcessRespawnStrategy(options).restart(request('B')))().catch(
+      (e: unknown) => e,
+    );
+    expect(middleEnd).toMatchObject({ code: 1 });
+    expect(readFileSync(file, 'utf-8')).toBe('B');
+    // 中间一代的进程就此退出
+    process.send = undefined;
+    middle.emit('exit', 1);
+    const oldestEnd = (await oldest) as Exit;
+    // 最老的一代以 0 退出；启动过的只有它启动的中间一代，加中间一代启动的接手者与旧版进程；盘上仍是 B
+    expect({ code: oldestEnd.code, spawns: spawned.calls, version: readFileSync(file, 'utf-8') }).toEqual({
+      code: 0,
+      spawns: 3,
+      version: 'B',
+    });
+  });
 
   it('回滚时有一个文件还原失败：不跑重装、报还原没做完（点明几个）并 exit(1)', async () => {
     spawned.scripts.push(child => child.emit('exit', 1)); // 新进程在 ready 前夭折

@@ -11,16 +11,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
 // 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）。
-// afterWrite、afterRm 在一次写入、删除照常做完之后调用，用来在两步文件操作之间安排另一个写入方
+// disk.paused 为真时有内容的写入只建出空文件就抛 paused：一次初始化建出了自己的临时主配置、还没写内容，停在这里。
+// afterWrite、afterMkdtemp 在一次写入、建临时目录照常做完之后调用，用来在两步文件操作之间安排另一个写入方
 const disk = vi.hoisted(() => ({
   full: false,
+  paused: false,
   afterWrite: undefined as ((file: string) => void) | undefined,
-  afterRm: undefined as ((file: string) => void) | undefined,
+  afterMkdtemp: undefined as ((dir: string) => void) | undefined,
 }));
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -32,12 +34,17 @@ vi.mock('node:fs', async importOriginal => {
         fs.writeFileSync(file, data.slice(0, data.length >> 1), options);
         throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
       }
+      if (disk.paused && typeof data === 'string' && data !== '') {
+        fs.writeFileSync(file, '', options);
+        throw new Error('paused');
+      }
       fs.writeFileSync(...args);
       disk.afterWrite?.(String(file));
     },
-    rmSync(...args: Parameters<typeof fs.rmSync>) {
-      fs.rmSync(...args);
-      disk.afterRm?.(String(args[0]));
+    mkdtempSync(...args: Parameters<typeof fs.mkdtempSync>) {
+      const dir = fs.mkdtempSync(...args);
+      disk.afterMkdtemp?.(String(dir));
+      return dir;
     },
   };
 });
@@ -408,46 +415,67 @@ describe('initDataDir', () => {
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
-  it('已有一份 0644 的临时主配置（上次初始化断在发布之前）：初始化出来的主配置仍是 0600', () => {
+  it('上次初始化断在发布之前留下的临时目录（名字以 .init- 打头）不挡初始化，也不沿用：主配置是 0600 的默认内容，留下的那份不改、不删', () => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
-    const staged = `${paths.config}.tmp`;
-    writeFileSync(staged, 'unfinished');
-    chmodSync(staged, 0o644);
+    const leftover = join(paths.data, '.init-leftover', 'aalis.config.yaml');
+    mkdirSync(dirname(leftover));
+    writeFileSync(leftover, 'unfinished');
+    chmodSync(leftover, 0o644);
     initDataDir(paths);
     expect(statSync(paths.config).mode & 0o777).toBe(0o600);
     expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+    expect(readFileSync(leftover, 'utf-8')).toBe('unfinished');
+    expect(statSync(leftover).mode & 0o777).toBe(0o644);
+    expect(readdirSync(paths.data).sort()).toEqual([
+      '.init-leftover',
+      'aalis.config.yaml',
+      'logs',
+      'run',
+      'secrets.yaml',
+    ]);
   });
 
-  it('临时主配置与 secrets.yaml 是同一个文件的两个硬链接：初始化不改 secrets.yaml 的内容', () => {
+  it('两次初始化交叠：第一次写完临时主配置、发布之前，第二次建出了自己的临时主配置、还没写内容：第一次发布出来的是完整的默认内容', () => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
-    writeFileSync(paths.secrets, 'k: v\n');
-    linkSync(paths.secrets, `${paths.config}.tmp`);
-    initDataDir(paths);
-    expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
-    expect(isDataDirInitialized(paths)).toBe(true);
-  });
-
-  it('删掉旧的临时主配置之后、建出新的之前，同名的又出现了（secrets.yaml 的硬链接）：独占创建失败、报错，不写进那个文件', () => {
-    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
-    const staged = `${paths.config}.tmp`;
-    writeFileSync(paths.secrets, 'k: v\n');
-    disk.afterRm = file => {
-      if (file === staged) linkSync(paths.secrets, staged);
+    disk.afterWrite = file => {
+      if (file === paths.secrets) return;
+      disk.afterWrite = undefined;
+      disk.paused = true;
+      try {
+        expect(() => initDataDir(paths)).toThrow('paused');
+      } finally {
+        disk.paused = false;
+      }
     };
+    try {
+      initDataDir(paths);
+    } finally {
+      disk.afterWrite = undefined;
+    }
+    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
+  });
+
+  it('建出这一次的临时目录之后、写主配置之前，里面出现了同名文件（secrets.yaml 的硬链接）：独占创建失败、报错，不写进那个文件，临时目录照样删掉', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    writeFileSync(paths.secrets, 'k: v\n');
+    disk.afterMkdtemp = dir => linkSync(paths.secrets, join(dir, 'aalis.config.yaml'));
     try {
       expect(() => initDataDir(paths)).toThrow('EEXIST');
     } finally {
-      disk.afterRm = undefined;
+      disk.afterMkdtemp = undefined;
     }
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
     expect(isDataDirInitialized(paths)).toBe(false);
+    expect(readdirSync(paths.data).sort()).toEqual(['logs', 'run', 'secrets.yaml']);
   });
 
-  it('写完临时主配置、发布之前主配置出现了（另一次初始化先做完、已被改过）：报已初始化，不盖掉它，不留临时文件', () => {
+  it('写完临时主配置、发布之前主配置出现了（另一次初始化先做完、已被改过）：报已初始化，不盖掉它，这一次的临时目录不留', () => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
-    const staged = `${paths.config}.tmp`;
     disk.afterWrite = file => {
-      if (file === staged) writeFileSync(paths.config, 'logLevel: warn\nplugins: {}\n');
+      if (file === paths.secrets) return;
+      disk.afterWrite = undefined;
+      writeFileSync(paths.config, 'logLevel: warn\nplugins: {}\n');
     };
     try {
       expect(() => initDataDir(paths)).toThrow(`The data directory is already initialized: ${paths.data}`);
@@ -455,7 +483,7 @@ describe('initDataDir', () => {
       disk.afterWrite = undefined;
     }
     expect(readFileSync(paths.config, 'utf-8')).toBe('logLevel: warn\nplugins: {}\n');
-    expect(existsSync(staged)).toBe(false);
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
   // 靠权限位制造进不去：root 不受权限位限制，Windows 的 chmod 只切换只读属性
