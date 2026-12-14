@@ -350,13 +350,18 @@ async function run(caps: Caps): Promise<void> {
       return describe(me?.platform ?? argv.session.platform, me?.userId, true);
     });
 
-  // /level <target> <整数> — owner 给外部身份设等级（越大越高，0=默认，负数=封禁）。权限管理只有 owner（防自授）
+  // /level、/perm：权限管理只有 owner（防自授）。指令的门槛能被权限组（如 command:*）与门槛覆盖放开，两条指令的处理函数因此
+  // 自己核这一轮的人全是 owner，不是就拒，什么都不改
+
+  // /level <target> <整数> — owner 给外部身份设等级（越大越高，0=默认，负数=封禁）
   commands.use
     .command('level <target:string> <level:number>', t('levelDescription'), {
       policy: { level: 'owner', confirm: false },
     })
     .example('/level onebot:12345 5')
-    .action(async (_argv, target, level) => {
+    .action(async (argv, target, level) => {
+      if (!manager.meetsLevel(argv.session.people, 'owner'))
+        return t('ownerOnlyCapability', { capability: 'command:level' });
       const spec = String(target);
       const identity = identityOfKey(spec);
       if (!identity) return t('targetFormat');
@@ -375,7 +380,9 @@ async function run(caps: Caps): Promise<void> {
   commands.use
     .command('perm <target:string> [groups:text]', t('permDescription'), { policy: { level: 'owner', confirm: false } })
     .example('/perm onebot:12345 helpers')
-    .action(async (_argv, target, groups) => {
+    .action(async (argv, target, groups) => {
+      if (!manager.meetsLevel(argv.session.people, 'owner'))
+        return t('ownerOnlyCapability', { capability: 'command:perm' });
       const spec = String(target);
       const identity = identityOfKey(spec);
       if (!identity) return t('targetFormat');

@@ -244,6 +244,8 @@ owner 仅管理权限（无自授）：
 - **`/level`** 指令 —— 设某用户的等级
 - **`/perm`** 指令 —— 设某用户所属的权限组
 
+两条指令的处理函数自己核这一轮的人全是 owner：权限组与门槛覆盖放得开指令的门槛，放不开它们。
+
 ## 实现者
 
 - [@aalis/plugin-authority](../plugins/plugin-authority.md)

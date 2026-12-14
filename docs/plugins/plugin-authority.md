@@ -67,6 +67,7 @@ export default definePlugin({
 - **组名**只收字母、数字、连字符、下划线与中文，不以连字符开头；不收空白与 `<>`；`__proto__`、`constructor`、`prototype` 是保留名，不能作组名。组没有备注。
 - **只加放行**：等级不够的操作，所属组里有一条覆盖它即放行；硬禁与封禁照旧先拒。按这一轮的人判（守卫上下文的 `people`），与等级一样每个人各自判、人人都过才放行：组只放行名单里一部分人时整轮过不了。组不放宽确认：要确认的工具照旧出卡，由够门槛的人批。
 - **组不开工具分组闸**：分组闸在守卫之前，会话没开某个工具分组时，组里写了 `tool-group:` 也看不到那组工具。
+- **组放不开权限管理**：`/level`、`/perm` 的处理函数自己核这一轮的人全是 owner，组里写了 `command:*`、`command:level` 之类覆盖它们的条目，组员过了守卫也照样被拒（见下文「指令」）。
 - **本地效果**：组能放行普通门槛只有 owner 的本机工具：成员在开了 `system`、`skill-authoring` 等分组的会话里，所属组有条目覆盖不需确认的本机工具（如 `file_read`、`skill_create`）时就能用，等级给不到这些。接了触及判定的（文件工具、`cd`、技能的写入与删除等，见 [plugin-reach](plugin-reach.md)）照样按会话的档位判，判定要问的仍只有 owner 能批。
 - 通配与 `tool-group:` 会纳入以后新登记的工具。
 - **写法不对与没定义的组失败关闭**：权限页写入时，写法不对的条目与这次新加的、没定义的组当场报错；手改配置写错的条目不命中任何操作，不做运行期告警。成员记录指向没定义的组时，那个组不放行任何东西。
@@ -102,7 +103,7 @@ export default definePlugin({
 
 - `config.owners`（`UserIdentity[]`）：owner 身份列表（owner = ∞，不在等级表内）。不是列表的整项按没有登记的 owner 算，缺字符串的 `platform` 或 `userId` 的项不算。
 - `config.deniedCapabilities`（glob 列表）：全局硬禁用，命中即拒，连 owner 都压过（配置总闸，非 per-user）。不是列表的整项按没有禁用算，不是字符串的项不算。
-- `config.authorityOverrides`（能力键 `type:name` → `{ level?, inScope?, confirm? }`）：owner 逐条改单条操作的权限声明，无需改插件。写了的项代替插件的声明（门槛写整数或 `'owner'`，确认写真假，只管范围内与不碰范围的那一次，范围外一律要确认），没写的项照声明，写坏的项（不认的键、门槛与确认的写法不对）不算，不是映射的整项或条目不算；不分人，对所有会话生效。如 `"tool:http_request": { level: 1 }` 让 1 级起的人能用 `http_request`。把碰本机的工具的普通门槛调低，够这个等级的人就能让她在范围外读写文件、跑命令。
+- `config.authorityOverrides`（能力键 `type:name` → `{ level?, inScope?, confirm? }`）：owner 逐条改单条操作的权限声明，无需改插件。写了的项代替插件的声明（门槛写整数或 `'owner'`，确认写真假，只管范围内与不碰范围的那一次，范围外一律要确认），没写的项照声明，写坏的项（不认的键、门槛与确认的写法不对）不算，不是映射的整项或条目不算；不分人，对所有会话生效。如 `"tool:http_request": { level: 1 }` 让 1 级起的人能用 `http_request`。`command:level`、`command:perm` 的门槛调低了也放不开这两条指令：它们的处理函数只认这一轮的人全是 owner。把碰本机的工具的普通门槛调低，够这个等级的人就能让她在范围外读写文件、跑命令。
 - `config.authorityGroups`（组名 → 放行条目列表）：权限组的定义，见上文「权限组」。成员在 users.json 里设，经 `/perm` 或权限页。
 - 这四个键写在配置文档顶层，本插件在定义的 `hostConfigKeys` 里声明它们的标签与说明（中英两份），宿主写配置文件时把说明写在键的上方（见 [宿主配置文档契约](../core/host-config.md#顶层键的说明)）。
 - 前三个键是手写的外来数据，裁决与权限页读的都是校验之后的值：没写与写成 `null` 的按空，写坏的部分照上面说的不算。有写坏的，本插件记一条 warn，写明哪一项、怎么坏的，并发一条「需要处理」的提示（id `config-invalid`，级别 `action`）；改对之后撤回提示。只在三项读到的值变了时报：激活时看一次，配置文档改了（写方法、热重载）之后再看，裁决与页面取数不报。
@@ -111,7 +112,7 @@ export default definePlugin({
 
 ## 指令
 
-权限管理仅 owner 可达（防自授 / 防自我提权）。
+权限管理仅 owner 可达（防自授 / 防自我提权）：`/level`、`/perm` 声明的门槛是只有 owner，处理函数另外自己核这一轮的人全是 owner（`meetsLevel(people, 'owner')`），不是就回「权限不足："command:level" 只限 owner」（`/perm` 同样），什么都不改。指令的门槛能被权限组与 `authorityOverrides` 放开，这一道不能。
 
 - `/authority [target]` — 查看自己或指定用户（`<platform:userId>`）的权限等级（owner 显示「等级 ∞」）；有所属组时多一行「所属权限组」，没定义的组标「未定义」。1 级，不确认：会披露他人的等级。
 - `/level <target> <整数>` — owner 给外部身份设等级（越大越高，`0` 默认，负数封禁）。只有 owner（`{ level: 'owner', confirm: false }`）。例：`/level onebot:12345 5`、封禁 `/level onebot:12345 -1`。
