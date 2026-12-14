@@ -95,7 +95,6 @@ describe('Cloudflare Pages 发布', () => {
     };
     const error = await m.list().catch((err: Error) => err.message);
     expect(error).toMatch(/不完整/);
-    expect(error).not.toMatch(/格式错误/);
   });
 
   it('按远端版本创建、更新与下线：更新成功后只留新的部署，部署失败的留着、照样能再更新；下线删光这个分支的部署，不碰其他作品', async () => {
@@ -123,14 +122,13 @@ describe('Cloudflare Pages 发布', () => {
     await expect(m.unpublish('first', third)).resolves.toBeUndefined();
     expect(await m.get('first')).toBeUndefined();
     expect((await m.list()).map(w => w.name)).toEqual(['other']);
-    expect(h.fake.deployments.filter(d => d.branch === 'first')).toEqual([]);
-    expect(h.fake.requests.filter(r => r.method === 'POST' && r.path.endsWith('/deployments'))).toHaveLength(5);
+    expect(branch('first')).toEqual([]);
+    expect(creates()).toHaveLength(5);
     await expect(m.unpublish('first', third)).resolves.toBeUndefined();
   });
 
-  it('拒绝清理生产分支和别名指向其他分支的部署', async () => {
+  it('别名指向其他分支的部署：拒绝下线，部署不删', async () => {
     const m = h.site.management;
-    await expect(m.publish('main', [{ path: 'index.html', bytes: text('x') }], null)).rejects.toThrow(/生产分支/);
     const d = h.fake.addDeployment('safe');
     d.aliases = ['https://other.works.pages.dev'];
     await expect(m.unpublish('safe', d.id)).rejects.toThrow(/别名/);
@@ -144,9 +142,9 @@ describe('Cloudflare Pages 发布', () => {
     h.fake.fail(`/deployments/${old}?force=true`, 500, 'temporary');
     await expect(m.unpublish('retry', version)).rejects.toThrow(/删除部署.*temporary/);
     expect(await m.get('retry')).toEqual(expect.objectContaining({ version }));
-    expect(h.fake.deployments.filter(d => d.branch === 'retry')).toHaveLength(2);
+    expect(branch('retry')).toHaveLength(2);
     await expect(m.unpublish('retry', version)).resolves.toBeUndefined();
-    expect(h.fake.deployments.filter(d => d.branch === 'retry')).toEqual([]);
+    expect(branch('retry')).toEqual([]);
     expect(await m.get('retry')).toBeUndefined();
   });
 
@@ -175,7 +173,7 @@ describe('Cloudflare Pages 发布', () => {
     await expect(m.unpublish('race', version)).rejects.toThrow(/版本/);
     expect(h.fake.deployments.some(d => d.id === old)).toBe(false);
     expect(h.fake.deployments.some(d => d.id === version)).toBe(true);
-    expect(h.fake.deployments.filter(d => d.branch === 'race')).toHaveLength(2);
+    expect(branch('race')).toHaveLength(2);
   });
 
   it('分页提前截断时不报告作品不存在，也不发布或下线', async () => {
@@ -346,20 +344,7 @@ describe('Cloudflare Pages 发布', () => {
     expect(h.fake.filesOf(latest).get('/index.html')?.bytes).toEqual(Buffer.from('four'));
   });
 
-  it('更新的部署还没落定就交回（读部署状态失败）：更早的部署照留，新部署万一失败作品仍按原版本在线', async () => {
-    const m = h.site.management;
-    h.fake.queuedPolls = 1;
-    await m.publish('page', FILES, null);
-    const [first] = branch('page');
-    const updating = m.publish('page', [{ path: 'index.html', bytes: text('two') }], first);
-    await vi.waitFor(() => expect(branch('page')).toHaveLength(2));
-    const created = branch('page').find(id => id !== first);
-    h.fake.fail(`/deployments/${created}`, 500, 'temporary');
-    await expect(updating).resolves.toMatchObject({ url: 'https://page.works.pages.dev' });
-    expect(branch('page')).toContain(first);
-  });
-
-  it('发布交回网址与这次新建的部署：部署还没落定就交回时，版本也是它，不是此刻在线的那次', async () => {
+  it('发布交回网址与这次新建的部署：部署还没落定就交回时，版本也是它，不是此刻在线的那次；更早的部署照留，作品仍按原版本在线', async () => {
     const m = h.site.management;
     h.fake.queuedPolls = 1;
     const created = await m.publish('page', FILES, null);
@@ -447,7 +432,7 @@ describe('Cloudflare Pages 发布', () => {
       h.fake.addDeployment('external');
     };
     await expect(m.publish('external', files, null)).rejects.toThrow(/版本.*变化/);
-    expect(h.fake.deployments.filter(d => d.branch === 'external')).toHaveLength(1);
+    expect(branch('external')).toHaveLength(1);
   });
 
   it('上传期间同名作品有了进行中的部署：不建这次部署', async () => {

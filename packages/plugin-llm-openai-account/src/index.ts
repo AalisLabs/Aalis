@@ -57,22 +57,17 @@ function modelOf(raw: unknown): ModelInfo | 'hidden' | undefined {
     ),
   ];
   const vision = Array.isArray(info.input_modalities) && info.input_modalities.includes('image');
-  const fallback = levels[0];
-  const thinking =
-    fallback === undefined
-      ? undefined
-      : thinkingLevelsOf({
-          levels: levels.join(', '),
-          default: levels.includes(String(info.default_reasoning_level))
-            ? String(info.default_reasoning_level)
-            : fallback,
-          background: fallback,
-        });
+  // 一档都没有时 thinkingLevelsOf 交回 undefined，default 与 background 不查
+  const thinking = thinkingLevelsOf({
+    levels: levels.join(', '),
+    default: levels.includes(String(info.default_reasoning_level)) ? String(info.default_reasoning_level) : levels[0],
+    background: levels[0],
+  });
   return {
     id: info.slug,
     contextLength: contextLength as number,
     capabilities: [Chat, ToolCalling, Streaming, ...(vision ? [Vision] : []), ...(thinking ? [Thinking] : [])],
-    ...(thinking ? { thinking } : {}),
+    thinking,
   };
 }
 
