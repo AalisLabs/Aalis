@@ -60,7 +60,7 @@ import { createTurnControl } from './turns.js';
 // ════════════════════════════════════════════════════════════
 
 const uses = {
-  /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入 */
+  /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入；读回已读记录时判哪些会话已经删掉 */
   sessionManager,
   /**
    * 已读时间落在本插件的插件数据里；签发文件句柄时按存储根的名字挡掉插件状态；审批的审计写在 data:/audit 下
@@ -133,7 +133,13 @@ async function run(caps: Caps): Promise<void> {
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
-  const seen = await openSeenStore(store.own, logger.use);
+  // 已删的会话只认会话表里没有、会话管理又记着删过（generationOf 不是 0）的。删过的次数跟会话表存在同一个后端里，会话表没读
+  // 出来时（读表失败）会话管理既没有会话、次数也都是 0：这时一条都不丢，不把读不出来当成全被删了
+  const seen = await openSeenStore(
+    store.own,
+    logger.use,
+    id => sm.getSession(id) === undefined && sm.generationOf(id) !== 0,
+  );
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);

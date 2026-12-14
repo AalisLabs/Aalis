@@ -470,6 +470,7 @@
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
 - @aalis/plugin-webui-server：一键登录（`?token=`）去掉地址里的 token 时，302 的去处一律是本服务自己的路径：路径开头连着的斜杠与反斜杠并成一个，`//evil.example/?token=…` 跳到 `/evil.example/`。原先把请求的路径原样写进 Location，以两个斜杠或斜杠加反斜杠开头的被浏览器当成协议相对的地址，跳到别的站点：owner 点开别人发来的这种链接，带着有效 cookie 或口令对的都会被送去别的站点。
 - @aalis/plugin-webui-server：离开 `persist` 模式（改成 `ephemeral` 或 `fixed`，含经「改成固定」）的那一次激活删掉 `data:/webui/token`，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令；删不掉（不存在的不算）时插件激活失败并写明原因。原先 token 文件一直留着，回到 `persist` 时读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
+- @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。
 - @aalis/plugin-publish-review：新建、更新作品之后按作品站 `publish` 交回的版本记主人。原先发布成功之后另查一次版本，期间别处改了同名作品时，主人记在别人写的版本上。
 - @aalis/plugin-publish-review：「作品管理」页的下线与作品详情按 `WORK_NAME` 核请求行键里的作品名，不合的与认不出的行键一样回「作品选择已失效」，不查作品、不下线。原先只核字段类型，名字的写法靠作品站 `get` 顺带的过滤：作品站对不合写法的名字也交回作品时，这个名字会交给 `unpublish`。

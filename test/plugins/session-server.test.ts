@@ -905,6 +905,62 @@ describe('已读', () => {
     await d.call('session/delete', { sessionId: other.id });
     await vi.waitFor(() => expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 2_000 } }));
   });
+
+  it('会话服务停用期间删掉的会话：重新启用时读回已读记录就丢掉它，下次落盘不写回；在的会话照旧已读', async () => {
+    const { app, server, sm, turn, files } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const other = await sm.createSession({ name: 'T' });
+    await turn(s.id, 'replied');
+    const c = client(server());
+    await c.init();
+    clock(2_000);
+    await c.call('session/markSeen', { sessionId: s.id });
+    await c.call('session/markSeen', { sessionId: other.id });
+
+    await app.plugins.disable(sessionServerPlugin.name);
+    await sm.deleteSession(other.id);
+    expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 2_000, [other.id]: 2_000 } });
+    await app.plugins.enable(sessionServerPlugin.name);
+    await pluginsSettled(app);
+
+    const third = await sm.createSession({ name: 'U' });
+    const d = client(server());
+    await d.init();
+    expect((await d.summary(s.id)).unread).toBe(false);
+    clock(3_000);
+    await d.call('session/markSeen', { sessionId: third.id });
+    expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 2_000, [third.id]: 3_000 } });
+  });
+
+  it('按同一个 id 删掉又补建的会话：重新激活时照旧保留它的已读记录', async () => {
+    const { app, server, sm, files } = await setup();
+    await sm.ensureSession('zz-fixed-id', { name: 'F' });
+    await sm.deleteSession('zz-fixed-id');
+    await sm.ensureSession('zz-fixed-id', { name: 'F' });
+    expect(sm.generationOf('zz-fixed-id')).not.toBe(0);
+    const c = client(server());
+    await c.init();
+    clock(2_000);
+    await c.call('session/markSeen', { sessionId: 'zz-fixed-id' });
+
+    await app.plugins.reload(sessionServerPlugin.name);
+    const other = await sm.createSession({ name: 'T' });
+    const d = client(server());
+    await d.init();
+    clock(3_000);
+    await d.call('session/markSeen', { sessionId: other.id });
+    expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { 'zz-fixed-id': 2_000, [other.id]: 3_000 } });
+  });
+
+  it('读回时会话表里没有、会话管理也没记着删过的记录照留：会话表没读出来时每条都是这样，不当成都删了', async () => {
+    const files = new Map<string, string | Uint8Array>([[SEEN_URI, '{"seen":{"session-elsewhere":5}}']]);
+    const { server, sm } = await setup({ files });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    await c.call('session/markSeen', { sessionId: s.id });
+    expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { 'session-elsewhere': 5, [s.id]: 1_000 } });
+  });
 });
 
 describe('已读记录的读取', () => {
