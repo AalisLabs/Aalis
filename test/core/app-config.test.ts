@@ -245,6 +245,15 @@ describe('实例离开注册表之后清掉', () => {
     expect(seen).toEqual([{ v: 1 }, { v: 2 }]);
   });
 
+  it('被拒的换配置不动表：给不在册的实例 id 换配置返回 false，条数过了门槛也不清，卸掉的那一份照旧留着', async () => {
+    const app = makeApp();
+    // 写进 p 时清过一遍，门槛 2；p、q 两条正好到门槛
+    for (const id of ['p', 'q']) await app.plugins.register(reader(id, []), { id });
+    await app.plugins.unload('p');
+    expect(app.plugins.reload('absent', { config: { v: 1 } })).toBe(false);
+    expect([effective(app, 'p'), effective(app, 'absent')]).toEqual([{ id: 'p' }, {}]);
+  });
+
   it('卸载之后、清表之前经交给插件的管理面用同一个 id 再登记：新实例读到上一个实例的配置，之后清表时它在册、这一份留着', async () => {
     const app = makeApp();
     const seen: unknown[] = [];

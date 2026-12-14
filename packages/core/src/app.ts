@@ -101,19 +101,18 @@ export class App {
     this.#kernel = kernel;
     const manage = kernel.plugins;
 
-    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记、换配置两处，都经 record。
+    // 各实例已生效的配置：实例 id → App 自己的一份拷贝。写表只有登记、换配置两处，内核收下之后各收一次表（见 trim）。
     const configs = new Map<string, Config>();
     const effective = (instanceId: string): Config => cloneConfigValue(configs.get(instanceId) ?? {}) as Config;
     const publish = kernel.bind({ provide }).provide.use;
     publish(logger, scoped, { exclusive: true });
     publish(config, effective, { exclusive: true });
 
-    // 卸掉的实例不当场清：经交给插件的管理面卸载的，App 看不到。表只在写进一个新 id 时变大，就在这里收：写完条数超过
-    // 上次清完时的两倍，拿整张表对一遍注册表、删掉不在册的。记着的条数因此不超过上次清完时的两倍，对一遍的花费摊到每次
-    // 写是常数次查询，与在册的实例数无关。对的时候按那一刻的注册表判，刚写的这一条也一样：同一个 id 又登记了的在册，不动
+    // 卸掉的实例不当场清：经交给插件的管理面卸载的，App 看不到。表只在写进一个新 id 时变大，内核收下那一次写之后在这里收：
+    // 条数超过上次清完时的两倍，拿整张表对一遍注册表、删掉不在册的。记着的条数因此不超过上次清完时的两倍，对一遍的花费摊到
+    // 每次写是常数次查询，与在册的实例数无关。对的时候按那一刻的注册表判，刚写的这一条也一样：同一个 id 又登记了的在册，不动
     let limit = 0;
-    const record = (instanceId: string, own: Config): void => {
-      configs.set(instanceId, own);
+    const trim = (): void => {
       if (configs.size <= limit) return;
       for (const id of configs.keys()) if (!manage.getPlugin(id)) configs.delete(id);
       limit = 2 * configs.size;
@@ -135,7 +134,10 @@ export class App {
           return false;
         }
         const accepted = manage.register(definition, id, options);
-        if (accepted !== false) record(id, own);
+        if (accepted !== false) {
+          configs.set(id, own);
+          trim();
+        }
         return accepted;
       },
       reload: (instanceId, change) => {
@@ -148,10 +150,11 @@ export class App {
           return false;
         }
         const before = configs.get(instanceId);
-        if (next) record(instanceId, next);
+        if (next) configs.set(instanceId, next);
         const accepted = manage.reload(instanceId, change);
-        if (accepted === false && next) {
-          if (before) configs.set(instanceId, before);
+        if (next) {
+          if (accepted !== false) trim();
+          else if (before) configs.set(instanceId, before);
           else configs.delete(instanceId);
         }
         return accepted;
