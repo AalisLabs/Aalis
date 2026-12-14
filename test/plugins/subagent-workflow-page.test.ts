@@ -214,7 +214,7 @@ describe('工作流页', () => {
     expect(toSource((broken.body as { error: string }).error)).toMatch(/^YAML 解析失败/);
     expect(toSource(await pages.act('workflows', 'defineWorkflow', { input: { yaml: 'id: x' } }))).toEqual({
       status: 500,
-      body: { error: '定义不合法：缺少 trigger 或 nodes' },
+      body: { error: '定义不合法：缺少必填字段或字段类型不符' },
     });
   });
 

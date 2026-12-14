@@ -5,6 +5,8 @@
 
 import type { TextRef } from '@aalis/schema-i18n';
 
+export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
 export type TriggerSpec =
   | { type: 'cron'; expr: string }
   | { type: 'interval'; seconds: number }
@@ -69,10 +71,12 @@ export interface WorkflowDef {
   enabled?: boolean;
 }
 
+export const NODE_STATUSES = ['pending', 'running', 'success', 'failed', 'skipped'] as const;
+
 export interface NodeRunInfo {
   id: string;
   type: NodeSpec['type'];
-  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
+  status: (typeof NODE_STATUSES)[number];
   startedAt?: number;
   finishedAt?: number;
   /** agent 节点送达的会话：节点子代理或写明的会话 */
@@ -83,10 +87,12 @@ export interface NodeRunInfo {
   error?: string | TextRef;
 }
 
+export const RUN_STATUSES = ['pending', 'running', 'success', 'failed', 'cancelled'] as const;
+
 export interface WorkflowRun {
   runId: string;
   workflowId: string;
-  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
+  status: (typeof RUN_STATUSES)[number];
   /** 触发来源（cron、interval、event、manual 等） */
   triggerSource: string;
   startedAt: number;

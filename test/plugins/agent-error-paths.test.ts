@@ -14,7 +14,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message, OutgoingMessage, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -55,16 +55,6 @@ function observeCalls(app: App) {
     policy: OPEN,
   });
   return ctxIds;
-}
-
-/**
- * 装一个插件并确认它真的激活了。激活闸会把缺 required 依赖的插件静静留在 pending 且不报错，
- * 不核一下的话「插件根本没跑」会伪装成用例通过。
- */
-async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
-  await app.plugins.register(module, config);
-  const state = app.plugins.getPlugin(module.name)?.state;
-  if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
 }
 
 /**

@@ -11,7 +11,7 @@
 - 工具数据结构（`RegisteredTool` / `ToolGroupInfo` / `ToolSummary`），可转后台的执行器参数名判据 `takenBackgroundParams`
 - 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的人
 - 工具执行通知（`ToolExecuteMessage`）与执行中的流式输出（`ToolOutputMessage`）
-- 工具结果的结局：`toolFailed`、`integerIn`
+- 工具结果的结局：`integerIn`、`exitCodeOf`、`toolFailed`
 - 服务接口 `ToolService`、描述符 `tools`、绑定接口 `BoundTools`、`withToolGroups`
 - 后台任务登记：`BackgroundTask`、`BackgroundTaskService`、描述符 `backgroundTasks`；结束通知的种类 `BACKGROUND_TASK_NOTICE` 与事实 `BackgroundTaskNoticeFacts`
 - 申请参数名 `APPROVAL_PARAM`（`'_approval'`，见下文「申请参数」）
@@ -259,12 +259,15 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 ```ts
 function integerIn(result: string, key: string): number | undefined;
+function exitCodeOf(display: ToolDisplay | undefined, content: string): number | undefined;
 function toolFailed(result: string, exitCode?: number): boolean;
 ```
 
 `integerIn`：结果（JSON 对象）里 `key` 那一项的整数值，`a.b` 取嵌套的键；结果不是 JSON、那一项不是整数时没有。
 
-`toolFailed`：结果是带 `error` 的 JSON 对象（工具与执行器报失败的约定），或退出码不为 0，即为失败。退出码按展示种类取：`command` 种类写明了取自结果的哪个键时，用 `integerIn(result, display.result.exitCode)` 取。执行器判后台任务的结局、记每次调用的执行日志（失败按 warn 记「执行失败」与原因（失败的结果交回模型处理，被拒的审批、退出码不为 0 的命令都走这里），成功才记「执行成功」；调用已中止的，如停掉的后台命令，记「执行中止」，与后台任务落成 `stopped` 同一口径）与会话服务判工具卡的状态共用这一份，模型、日志与界面看到同一个结局。
+`exitCodeOf` 只为 `command` 类工具读取退出码。展示声明给出 `result.exitCode` 时，它用 `integerIn` 从工具结果中读取该路径的整数。没有展示声明、没有指定路径或取不到整数时返回 `undefined`。
+
+`toolFailed` 在结果是带 `error` 的 JSON 对象或退出码非零时判为失败。工作流据此判定工具节点的结果。执行器判后台任务的结局、记每次调用的执行日志（失败按 warn 记「执行失败」与原因（失败的结果交回模型处理，被拒的审批、退出码不为 0 的命令都走这里），成功才记「执行成功」；调用已中止的，如停掉的后台命令，记「执行中止」，与后台任务落成 `stopped` 同一口径）与会话服务判工具卡的状态共用这一份，模型、日志与界面看到同一个结局。
 
 ## 后台任务登记
 

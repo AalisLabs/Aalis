@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { App, type Logger, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
+import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, MockLLMService } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
@@ -25,12 +25,6 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
-
-async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
-  await app.plugins.register(module, config);
-  const state = app.plugins.getPlugin(module.name)?.state;
-  if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
-}
 
 /** 记下告警的 App，装好 agent 跑回合要的插件 */
 async function boot(responses: string[]) {

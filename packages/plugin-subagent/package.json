@@ -68,6 +68,7 @@
         "hooks",
         "lifecycle",
         "logger",
+        "services",
         "storage"
       ],
       "optional": [

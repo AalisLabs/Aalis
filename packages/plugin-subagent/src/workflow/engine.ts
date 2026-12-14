@@ -7,7 +7,15 @@ import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import { MAX_INTERVAL_SECONDS } from '@aalis/util-cron';
 import { t } from '../texts.js';
-import type { AgentNodeSpec, NodeRunInfo, NodeSpec, ToolNodeSpec, WaitNodeSpec, WorkflowDef } from './spec.js';
+import {
+  type AgentNodeSpec,
+  isObject,
+  type NodeRunInfo,
+  type NodeSpec,
+  type ToolNodeSpec,
+  type WaitNodeSpec,
+  type WorkflowDef,
+} from './spec.js';
 
 const MAX_OUTPUT_PREVIEW = 1000;
 /** 原因最多多少字：文字对象的参数截到它（上游的整段报错可能在参数里），随运行历史落盘 */
@@ -98,6 +106,7 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
   if (node.out !== undefined && !filled(node.out)) return missing('out');
   switch (node.type) {
     case 'tool':
+      if (node.args !== undefined && !isObject(node.args)) return missing('args');
       return filled(r.tool) ? null : missing('tool');
     case 'send-message':
       if (!filled(r.content)) return missing('content');
@@ -107,6 +116,9 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
       if (typeof r.seconds !== 'number' || !Number.isFinite(r.seconds)) return t('missingSeconds', { id });
       return tooLong('seconds', r.seconds);
     case 'agent':
+      if (node.timeoutSeconds !== undefined && !Number.isFinite(node.timeoutSeconds)) return missing('timeoutSeconds');
+      if (node.sessionId !== undefined && !filled(node.sessionId)) return missing('sessionId');
+      if (node.subagent !== undefined && !filled(node.subagent)) return missing('subagent');
       return filled(r.instruction) ? tooLong('timeoutSeconds', r.timeoutSeconds) : missing('instruction');
     default:
       return t('unknownNodeType', { id, type: String(r.type ?? '?') });
@@ -148,16 +160,13 @@ export function validateGraph(def: WorkflowDef): TextRef | null {
   // Kahn 检测环
   const { indeg, fan } = graphOf(def);
   const q = [...indeg.entries()].filter(([, v]) => v === 0).map(([k]) => k);
-  let visited = 0;
-  while (q.length) {
-    const id = q.shift()!;
-    visited++;
+  for (const id of q) {
     for (const c of fan.get(id)!) {
       indeg.set(c, indeg.get(c)! - 1);
       if (indeg.get(c) === 0) q.push(c);
     }
   }
-  if (visited < def.nodes.length) return t('dependencyCycle');
+  if (q.length < def.nodes.length) return t('dependencyCycle');
   return null;
 }
 
@@ -295,7 +304,7 @@ export async function runDag(opts: RunOptions): Promise<{
     if (info.status === 'pending') info.status = 'skipped';
   }
 
-  const allNodes = def.nodes.map(n => nodeRuns.get(n.id)!);
+  const allNodes = [...nodeRuns.values()];
   if (signal.aborted) return { status: 'cancelled', nodes: allNodes, error: firstError ?? undefined };
   if (firstError) return { status: 'failed', nodes: allNodes, error: firstError };
   return { status: 'success', nodes: allNodes };

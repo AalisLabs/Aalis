@@ -1,6 +1,6 @@
 import { App, type Logger } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { type ToolService, tools as toolsService } from '../../packages/api-tools/src/index.js';
+import { exitCodeOf, type ToolService, tools as toolsService } from '../../packages/api-tools/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -83,6 +83,18 @@ describe('ToolService.execute 结果归一', () => {
       expect(JSON.parse(thrown.content).error).toBe('boom');
     });
   });
+});
+
+it('只按命令展示声明的结果路径读取整数退出码', () => {
+  const display = { kind: 'command', command: 'run', result: { exitCode: 'process.code' } } as const;
+  const content = '{"exitCode":1,"process":{"code":0}}';
+  expect(exitCodeOf(display, content)).toBe(0);
+  expect(exitCodeOf(display, '{"process":{"code":"2"}}')).toBeUndefined();
+  expect(exitCodeOf({ kind: 'command', command: 'run' }, content)).toBeUndefined();
+  expect(
+    exitCodeOf({ kind: 'file-change', fields: { path: 'file' }, result: { line: 'exitCode' } }, content),
+  ).toBeUndefined();
+  expect(exitCodeOf(undefined, content)).toBeUndefined();
 });
 
 describe('执行层的结局日志按 toolFailed 记', () => {

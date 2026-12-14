@@ -2,21 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
-import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
-import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
-import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { passingReach } from '../fixtures/reach.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { registerWorkflow } from '../fixtures/workflow.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -69,16 +61,7 @@ async function boot(): Promise<void> {
   app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
-  app.bind({ provide }).provide.use(webuiServer, pages.service);
-  provideHostPaths(app, base);
-  await app.plugins.register(storageLocalPlugin);
-  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugins.register(sessionValuesPlugin({}));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(cronEnginePlugin, {});
-  // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
-  app.bind({ provide }).provide.use(reach, passingReach);
-  await app.plugins.register(subagentPlugin, {});
+  await registerWorkflow(app, pages, base);
   app.bind({ tools: toolsService }).tools.use.setExecutionGuard(async () => ({ ok: true }));
 }
 

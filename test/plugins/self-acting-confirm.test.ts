@@ -115,12 +115,11 @@ async function boot(
   const host = app.bind({ tools: toolsService, backgroundTasks, services, provide, authority });
   /** 子代理插件经替身做的事，按先后 */
   const did: string[] = [];
-  let childAlive = true;
-  const parent = { id: PARENT, status: 'active' };
-  const child = { id: CHILD, parentId: PARENT, status: 'active' };
+  const parent = { id: PARENT, children: [CHILD], status: 'active' };
+  const child = { id: CHILD, name: 'general-1', parentId: PARENT, children: [], status: 'active' };
   host.provide.use(sessionManager, {
-    getSession: (id: string) => (id === PARENT ? parent : id === CHILD && childAlive ? child : undefined),
-    getChildren: (id: string) => (id === PARENT && childAlive ? [child] : []),
+    getSession: (id: string) => (id === PARENT ? parent : id === CHILD && parent.children.length ? child : undefined),
+    getChildren: (id: string) => (id === PARENT && parent.children.length ? [child] : []),
     canAccess: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     isRetired: () => false,
@@ -136,7 +135,7 @@ async function boot(
     updateSession: async () => {},
     deleteSession: async (id: string) => {
       did.push(`delete ${id}`);
-      childAlive = false;
+      parent.children.length = 0;
     },
   } as never);
   host.provide.use(sessionSettings, {
@@ -252,7 +251,7 @@ afterEach(async () => {
 describe('owner 的一轮', () => {
   it('owner 在覆盖里关掉了这些工具的确认：不要审批，照常生效', async () => {
     const s = await boot(CONFIRM_OFF);
-    expect((await s.call('subagent_create', { task: '<任务>' }, OWNER)).id).toBe(CHILD);
+    expect(await s.call('subagent_create', { task: '<任务>' }, OWNER)).toMatchObject({ id: CHILD, name: 'general-2' });
     await s.call('session_send', { to: CHILD, message: '<追问>' }, OWNER);
     await s.call('subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
     expect((await s.call('subagent_delete', { id: CHILD }, OWNER)).deleted).toBe(true);

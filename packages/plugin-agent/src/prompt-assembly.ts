@@ -4,7 +4,7 @@
 // 贡献点服务（@aalis/api-contributions）只管登记与确定性枚举；如何执行 build（并行、错误隔离、
 // 幂等重跑、锚位排布、物化形态）全在这里——这是贡献点 owner 的策略层。
 //
-// 每次 LLM 调用前运行（含工具循环各轮）。幂等靠全局键：messages 中已带
+// 回合内各次调用与快照组装时运行，followUp 复用请求时跳过。幂等靠全局键：messages 中已带
 // 同一全局键的贡献默认不再 build（向量检索等昂贵构建
 // 物化一次后不再重跑）；返回 null 的贡献因键未物化，下一轮会再试——与旧
 // middleware 的逐轮重查行为一致。回合中途才交料的贡献（如 load_skill
@@ -16,7 +16,7 @@ import type { Contributions } from '@aalis/api-contributions';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { DIRECTIVE_KINDS, type Message } from '@aalis/schema-message';
 
-/** 锚位排布次序（同一轮组装内生效；语义见 agent-api 的 PromptAnchor 文档） */
+/** 锚位排布次序（同一轮组装内生效；语义见 api-agent 的 PromptAnchor 文档） */
 const ANCHOR_ORDER: readonly PromptAnchor[] = ['identity', 'knowledge', 'context', 'turn-context', 'turn-hint'];
 
 /**
@@ -90,10 +90,8 @@ function isDirective(m: Message): boolean {
 /** 各锚位在 messages 中的插入位置；返回 -1 = 本轮弃置该槽 */
 function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): number {
   switch (anchor) {
-    case 'identity': {
-      const idx = messages.findIndex(m => m.role === 'system');
-      return idx >= 0 ? idx + 1 : 0;
-    }
+    case 'identity':
+      return messages.findIndex(m => m.role === 'system') + 1;
     case 'knowledge':
     case 'context': {
       // 头部 system 区末尾：第一条非 system 或第一条本轮块（易变块、指令块）之前，历史为空时

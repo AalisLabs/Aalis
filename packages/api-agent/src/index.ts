@@ -20,7 +20,7 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  * 负责接收用户消息并编排完整的对话流程：
  * 组装系统提示、加载历史、调用 LLM、执行工具调用循环、发出回复。
  *
- * 外部插件可以注册自己的 AgentService 来完全接管或扩展对话编排逻辑。实现者守三条约定，会话服务回看历史、标「未发出」
+ * 外部插件可以注册自己的 AgentService 来完全接管或扩展对话编排逻辑。实现者遵守以下约定，会话服务回看历史、标「未发出」
  * 依据它们：
  * - 落库的回复与工具结果在元数据里按 schema-message 登记的键（WellKnownMetadataKeys）记下回合与调用的 id、
  *   这一轮的模型与 token、她在这个平台上的身份；
@@ -240,7 +240,7 @@ declare module '@aalis/api-hooks' {
       /** 这一轮的中止信号：这一轮被停下时，钩子里替它做的下载、抽帧等随之停下，抛中止原因；不在回合里的干跑不带 */
       signal?: AbortSignal;
       /**
-       * 干跑标记:本次只为估算上下文体积(token:request 快照),不会真正调用 LLM。
+       * 干跑标记表示在回合外组装快照，可用于 token:request 估算或 followUp 重建模型请求。
        * 昂贵/有副作用的注入者(向量检索、档案加载)据此跳过——代价是快照略微
        * 低估这些块的体积,真实回合的统计不受影响。
        */
@@ -291,7 +291,7 @@ export type PromptAnchor = 'identity' | 'knowledge' | 'context' | 'turn-context'
 /**
  * build 的只读视图——贡献者能看到的全部信息。
  *
- * 贡献者不掌握控制流：看不到其他贡献的产出，不能改写 messages，
+ * 贡献者不掌握控制流：看不到同批新产出，快照保留无需重建的贡献，不能改写 messages，
  * 不能影响排布；只能决定"这一轮交不交料、交什么"。
  *
  * `messages` 是组装开始时的浅拷贝快照：build 之间并行执行，禁止（也无法
@@ -300,12 +300,12 @@ export type PromptAnchor = 'identity' | 'knowledge' | 'context' | 'turn-context'
 export interface PromptContributionView {
   readonly sessionId?: string;
   readonly platform?: string;
-  /** 这一轮的输入（与 agent:turn:before 的同一份，已归档的带 archived）；不在回合里的估算（token:request 的快照）为空 */
+  /** 这一轮的输入（与 agent:turn:before 的同一份，已归档的带 archived）；回合外的快照为空 */
   readonly inputs: readonly TurnInput[];
   /** 本贡献构建超时或所属回合取消时中止；应传至底层请求，并在异步步骤之间检查。 */
   readonly signal?: AbortSignal;
   /**
-   * 干跑标记：本次只为估算上下文体积（token:request 快照），不会真正调用 LLM。
+   * 干跑标记表示在回合外组装快照，可用于 token:request 估算或 followUp 重建模型请求。
    * 昂贵/有副作用的构建（向量检索、档案加载）据此返回 null 跳过——代价是
    * 快照略微低估这些块的体积，真实回合的统计不受影响。
    */

@@ -166,7 +166,7 @@ async function boot(hold?: Parameters<typeof models>[1]) {
     (await host.memory.use.getHistory(SESSION, Infinity)).filter(m => !CONTROL_KINDS.includes(m.kind ?? ''));
   const follow = (ask: Partial<FollowUpAsk> = {}) =>
     host.agent.use.followUp(SESSION, { purpose: '摘要', compose: () => ({ prompt: ASK, maxTokens: 100 }), ...ask });
-  return { app, host, sent, usages, streams, outcomes, say, turnCalls, stored, follow };
+  return { host, sent, usages, streams, outcomes, say, turnCalls, stored, follow };
 }
 
 /** 发出的是真实回合里记下的那一份 */

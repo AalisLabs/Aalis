@@ -157,11 +157,11 @@ export function tokenPrefixLength(text: string, maxTokens: number): number {
 // ----- 发给模型的会话历史 -----
 
 /**
- * 发给模型的会话历史丢掉活跃历史里最早的几条对话消息：条数线为 0、或对话消息不超过它时为 0；超过时按半条线成段前移。
+ * 发给模型的会话历史丢掉活跃历史里最早的几条对话消息：对话消息不超过它时为 0；超过时按半条线成段前移。
  * 只由对话消息的条数与条数线决定，两次前移之间不变：发出的开头逐字不变，服务商的前缀缓存才命中
  */
 export function historyStart(count: number, limit: number): number {
-  if (!limit || count <= limit) return 0;
+  if (count <= limit) return 0;
   const step = Math.ceil(limit / 2);
   return Math.ceil((count - limit) / step) * step;
 }
@@ -169,24 +169,28 @@ export function historyStart(count: number, limit: number): number {
 /**
  * 读发给模型的会话历史：活跃历史丢掉最早的 historyStart 条对话消息，余下的到末尾；count 是活跃历史里对话消息的条数（条数只数
  * 对话消息，与 api-memory 的 countHistory 同一口径；真实回合与 token:request 的快照共用）。条数线为 0 时读全部、不另数；不为 0 时
- * 先数再按条数只读起点之后的那一段（没超线时读最近条数线那么多条：数完到读之间进来的消息不会挤掉最早那条）
+ * 先数再按条数只读起点之后的那一段（未超线时也按条数线取尾部，容纳统计后到达的消息）
  */
 export async function readHistory(
   memory: Pick<MemoryService, 'getHistory' | 'countHistory'>,
   sessionId: string,
   limit = 0,
 ): Promise<{ messages: Message[]; count: number }> {
-  if (!limit) {
-    const messages = await memory.getHistory(sessionId, Infinity);
-    return { messages, count: messages.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length };
+  const initial = limit ? await memory.countHistory(sessionId) : 0;
+  const start = historyStart(initial, limit);
+  const size = start ? initial - start : limit || Infinity;
+  const messages = await memory.getHistory(sessionId, size);
+  // 统计和读取之间可能有新到的插话。尾部读满且含待处理的到达记录时，不能从尾部长度推出总数。
+  let count = initial;
+  if (!start) count = messages.reduce((n, m) => (CONTROL_KINDS.includes(m.kind ?? '') ? n : n + 1), 0);
+  if ((start || count === size) && messages.some(m => m.metadata?.[WellKnownMetadataKeys.Arrived])) {
+    count = await memory.countHistory(sessionId);
   }
-  const count = await memory.countHistory(sessionId);
-  const start = historyStart(count, limit);
-  const messages = await memory.getHistory(sessionId, start ? count - start : limit);
+  if (!start) return { messages, count };
   // 起点落在工具调用组中间：组首在起点之前已经丢掉，这一组留下的结果（第一组之前组外的结果）随它一起丢，夹在其间的别的消息照留。
   // 之后组外的结果不是起点切出来的，与起点在不在 0 无关，照旧交给读的一方（真实回合的清洗跳过并告警）
   const leftover = new Set<number>();
-  for (const { at, shape } of start > 0 ? groupToolCalls(messages) : []) {
+  for (const { at, shape } of groupToolCalls(messages)) {
     if (shape === 'complete' || shape === 'partial') break;
     if (shape === 'loose') leftover.add(at[0]);
   }

@@ -138,6 +138,11 @@ it('等待、传话与空闲通知拒绝类型不符的目标和消息', async (
   }
   expect((await s.call('session_notify_idle', { to: [to] })).error).toBeDefined();
   expect((await s.call('subagent_wait', { ids: [to, 1] })).error).toBeDefined();
+  for (const seconds of ['1', -1, Infinity])
+    expect((await s.call('subagent_wait', { ids: [to], timeout_seconds: seconds })).error).toBeDefined();
+  for (const fields of [{ key: ['model'] }, { value: [] }, { id: [to] }]) {
+    expect((await s.call('subagent_set_setting', { id: to, key: 'model', value: '', ...fields })).error).toBeDefined();
+  }
   expect(hub.delivered).toHaveLength(1);
 });
 
@@ -329,16 +334,49 @@ it('同层第二个节点等待名额超过 timeoutSeconds 后不应再派发', 
   expect({ deliveries: hub.delivered.length, status: out.status }).toEqual({ deliveries: 1, status: 'failed' });
 });
 
-it('无法转为时间的单条记录应跳过而不影响其他运行', async () => {
-  const entry = { runId: 'r', workflowId: 'f', status: 'success', nodes: [], startedAt: 1 };
+it('运行或节点的字段无效时只跳过这一条记录', async () => {
+  const entry = {
+    runId: 'r',
+    workflowId: 'f',
+    status: 'success',
+    nodes: [],
+    startedAt: 1,
+    vars: {},
+    triggerSource: 'manual',
+  };
   const s = await setup({
     uris: {
       [runs]: JSON.stringify({
-        runs: [entry, { ...entry, runId: 'bad', startedAt: 1e20 }, { ...entry, runId: 'end', finishedAt: 1e20 }],
+        runs: [
+          entry,
+          { ...entry, runId: 'cancelled', status: 'cancelled', nodes: [{ id: 'a', type: 'wait', status: 'skipped' }] },
+          ...[
+            { status: 'mystery', nodes: [{}], triggerSource: undefined, vars: undefined },
+            { status: 'done' },
+            { status: 'skipped' },
+            { triggerSource: [] },
+            { vars: [] },
+            { error: {} },
+            { workflowId: '' },
+            ...[
+              { id: '' },
+              { type: 'unknown' },
+              { status: 'done' },
+              { status: 'cancelled' },
+              { startedAt: '1' },
+              { finishedAt: 1e20 },
+              { error: {} },
+              { output: 1 },
+              { sessionId: [] },
+            ].map(fields => ({ nodes: [{ id: 'a', type: 'wait', status: 'success', ...fields }] })),
+          ].map((fields, i) => ({ ...entry, runId: `invalid-${i}`, ...fields })),
+          { ...entry, runId: 'bad', startedAt: 1e20 },
+          { ...entry, runId: 'end', finishedAt: 1e20 },
+        ],
       }),
     },
   });
-  expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['r']);
+  expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['r', 'cancelled']);
 });
 
 it('多个文件声明同一编排时不加载，删除返回 ok 为 false，重新定义返回错误', async () => {

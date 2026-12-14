@@ -252,10 +252,15 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(await injected(assembly, 's-wx')).toEqual([]);
   });
 
-  it('激活块附带 scripts/references/assets 资源清单与技能目录的真实路径', async () => {
-    const files = { 'scripts/run.sh': 'echo hi', 'references/api.md': '# api', 'assets/tpl.json': '{}' };
+  it('激活块列出分类资源、其他附属文件与技能目录的真实路径', async () => {
+    const files = {
+      'scripts/run.sh': 'echo hi',
+      'references/api.md': '# api',
+      'assets/tpl.json': '{}',
+      'LICENSE.txt': '许可',
+    };
     const { assembly, load, dir } = await setup({}, { skills: [{ ...ALPHA, files }] });
-    await load('alpha', 's-1');
+    expect((await load('alpha', 's-1')).other).toEqual(['LICENSE.txt']);
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
@@ -263,6 +268,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(content).toContain('scripts/: run.sh（可用 exec 执行）');
     expect(content).toContain('references/: api.md');
     expect(content).toContain('assets/: tpl.json');
+    expect(content).toContain('LICENSE.txt');
     expect(content, '位置给真实路径').toContain(`附属资源（位于 ${join(dir, 'alpha')}）`);
   });
 

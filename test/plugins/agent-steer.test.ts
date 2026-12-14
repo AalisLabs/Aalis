@@ -1114,8 +1114,10 @@ describe('能停下一轮的', () => {
     s.host.provide.use(
       sessionManager,
       {
-        getSession: (id: string) => sessionInfoOf(id, id === child ? WEBUI.sessionId : undefined),
-        getChildren: (id: string) => (id === WEBUI.sessionId ? [sessionInfoOf(child, WEBUI.sessionId)] : []),
+        getSession: (id: string) => ({
+          ...sessionInfoOf(id, id === child ? WEBUI.sessionId : undefined),
+          children: id === WEBUI.sessionId ? [child] : [],
+        }),
         canAccess: () => ({ ok: true, inRange: true }),
         listSessions: () => [],
         recordInbound: async () => true,

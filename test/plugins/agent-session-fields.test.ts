@@ -143,7 +143,6 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
     await admin().update({ sessionId }, { plugin: agentPlugin.name, key, value });
   };
   return {
-    app,
     host,
     sent,
     usages,

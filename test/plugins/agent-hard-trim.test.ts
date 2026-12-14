@@ -7,7 +7,12 @@ import {
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type ChatModelRequest, type ChatResponse, estimateMsgTokens } from '../../packages/api-llm/src/index.js';
+import {
+  type ChatModelRequest,
+  type ChatResponse,
+  estimateMsgTokens,
+  estimateTextTokens,
+} from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
@@ -378,9 +383,10 @@ it('单条工具结果按估算的 token 截到窗口的 toolResultMaxRatio：�
   s.tool(async () => '汉'.repeat(1000));
   await s.say('<问>');
 
-  // 1000 个汉字约 1500 token，上限 614：留 409 字
-  const result = s.model.requests[1].messages.find(m => m.role === 'tool')?.content;
-  expect(result).toBe(`${'汉'.repeat(409)}\n... [工具输出已截断，原始长度 1000 字符]`);
+  const result = s.model.requests[1].messages.find(m => m.role === 'tool')!.content!;
+  expect(result).toMatch(/^汉+\n\.\.\. \[工具输出已截断，原始长度 1000 字符\]$/);
+  expect(estimateTextTokens(result)).toBeLessThanOrEqual(614);
+  expect(estimateTextTokens(`汉${result}`)).toBeGreaterThan(614);
 });
 
 describe('最后一组本身超预算：最后手段才截短它', () => {

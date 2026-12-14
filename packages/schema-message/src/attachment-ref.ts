@@ -78,10 +78,10 @@ function sanitizeDesc(desc: string | undefined): string {
     .trim();
 }
 
+const escapeLiteral = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // 内部：把所有 kind 拼成 alternation `图片|音频|视频|文件`
-const KIND_ALTERNATION = Object.values(AttachmentRefKind)
-  .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  .join('|');
+const KIND_ALTERNATION = Object.values(AttachmentRefKind).map(escapeLiteral).join('|');
 
 /**
  * 在文本中扫描所有形如 `[<kind>(: <desc>)? | ref:<ref>]` 的占位符。
@@ -107,8 +107,6 @@ export function parseAttachmentRefs(text: string): AttachmentRef[] {
  * 主要给改写图片描述的工具用，让它不必重新硬编码格式。
  */
 export function buildAttachmentRefMatcher(kind: AttachmentRefKind, ref: string): RegExp {
-  const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const escapedRef = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // desc 字符类与 parseAttachmentRefs 相同：排除 `|`、`]` 与换行（formatAttachmentRef 写入时已净化）。
-  return new RegExp(`\\[${escapedKind}(?:: [^\\]\\n|]*?)? \\| ref:${escapedRef}\\]`, 'g');
+  return new RegExp(`\\[${escapeLiteral(kind)}(?:: [^\\]\\n|]*?)? \\| ref:${escapeLiteral(ref)}\\]`, 'g');
 }

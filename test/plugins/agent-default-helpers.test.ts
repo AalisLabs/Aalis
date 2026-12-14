@@ -45,8 +45,8 @@ describe('tokenPrefixLength', () => {
 });
 
 describe('historyStart', () => {
-  it('条数线为 0、或活跃条数不超过它时为 0', () => {
-    expect([historyStart(0, 20), historyStart(20, 20), historyStart(600, 0)]).toEqual([0, 0, 0]);
+  it('活跃条数不超过它时为 0', () => {
+    expect([historyStart(0, 20), historyStart(20, 20)]).toEqual([0, 0]);
   });
 
   it('超过条数线时按半条线成段前移，两次前移之间不变；一次跨好几段时落在半条线的整数倍上', () => {
@@ -142,6 +142,19 @@ describe('readHistory', () => {
     expect(await readHistory(store(list).memory, 's', 0)).toEqual({ count: 2, messages: list });
   });
 
+  it('历史读满或只读到尾段时，统计后到达的插话也计入总数', async () => {
+    for (const n of [20, 25]) {
+      const messages = users(n);
+      const memory: Pick<MemoryService, 'getHistory' | 'countHistory'> = {
+        getHistory: async (_, limit = 50) => {
+          messages.push({ ...user(n), metadata: { arrived: true } });
+          return messages.slice(-limit);
+        },
+        countHistory: async () => messages.length,
+      };
+      expect((await readHistory(memory, 's', 20)).count).toBe(n + 1);
+    }
+  });
   it('没超线时照读最近条数线那么多条：数完到读之间进来的新消息不会把最早那条挤出去', async () => {
     const messages = users(3);
     const memory: Pick<MemoryService, 'getHistory' | 'countHistory'> = {
@@ -153,7 +166,7 @@ describe('readHistory', () => {
       },
     };
 
-    expect(await readHistory(memory, 's', 20)).toEqual({ count: 3, messages: users(4) });
+    expect(await readHistory(memory, 's', 20)).toEqual({ count: 4, messages: users(4) });
   });
 });
 

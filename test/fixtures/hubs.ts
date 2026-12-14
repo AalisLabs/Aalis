@@ -1,5 +1,5 @@
 import { events } from '../../packages/api-events/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
@@ -21,4 +21,11 @@ export async function registerHubs(app: App): Promise<void> {
  */
 export function provideEvents(app: App): void {
   app.bind({ provide }).provide.use(events, new Bus(app.logger));
+}
+
+/** 缺少依赖的插件会停在 pending，登记后核实它确实参与测试。 */
+export async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
+  await app.plugins.register(module, config);
+  const state = app.plugins.getPlugin(module.name)?.state;
+  if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
 }

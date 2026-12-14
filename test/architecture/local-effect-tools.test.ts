@@ -86,6 +86,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach'],
     why: '建任务对目标会话交操作的判定；删、停、恢复任务交任务的判定（建它的那一轮的人都是主人），不碰本机',
   },
+  'plugin-skills/src/index.ts': {
+    kinds: ['fs'],
+    why: '技能来源交来的目录仅供读取，按本会话启用的技能清单逐字匹配附属文件，核对真实路径与普通文件类型',
+  },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
     why: 'session_send 对目标会话交读与操作两项判定，session_notify_idle 交读的判定，不碰本机',

@@ -1,5 +1,5 @@
 // ============================================================
-// 编排的触发源：cron 与 interval 经定时引擎订阅（与定时任务共用一个整分钟的节拍），once 用 setTimeout，event 经事件总线订阅
+// 编排的触发源：cron 与 interval 经定时引擎订阅（cron 按整分钟检查，interval 独立计时），once 用 setTimeout，event 经事件总线订阅
 // ============================================================
 
 import type { CronEngine } from '@aalis/api-cron-engine';
@@ -86,11 +86,6 @@ export interface TriggerCaps {
 }
 
 export class TriggerManager {
-  private cronEngine: ServiceSelection<CronEngine>;
-  private events: Events;
-  private logger: Logger;
-  private signal: AbortSignal;
-  private triggerError: TriggerCaps['triggerError'];
   private fire: FireFn;
   private once: OnceLedger;
 
@@ -98,12 +93,11 @@ export class TriggerManager {
   private onceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private eventDisposers = new Map<string, () => void>();
 
-  constructor(caps: TriggerCaps, fire: FireFn, once: OnceLedger) {
-    this.cronEngine = caps.cronEngine;
-    this.events = caps.events;
-    this.logger = caps.logger;
-    this.signal = caps.signal;
-    this.triggerError = caps.triggerError;
+  constructor(
+    private readonly caps: TriggerCaps,
+    fire: FireFn,
+    once: OnceLedger,
+  ) {
     this.fire = fire;
     this.once = once;
   }
@@ -114,10 +108,10 @@ export class TriggerManager {
    */
   register(def: WorkflowDef): void {
     this.unregister(def.id);
-    if (this.signal.aborted || def.enabled === false) return;
-    const reason = this.triggerError(def.trigger);
+    if (this.caps.signal.aborted || def.enabled === false) return;
+    const reason = this.caps.triggerError(def.trigger);
     if (reason !== null) {
-      this.logger.warn(
+      this.caps.logger.warn(
         `workflow "${def.id}" 的触发器写错了，不注册、不会触发：${toSource(reason)}；改掉触发器重新保存，或删掉这个定义`,
       );
       return;
@@ -129,19 +123,19 @@ export class TriggerManager {
         const schedule = t.type === 'cron' ? t.expr : `${Math.max(1, Math.floor(t.seconds))}s`;
         const expr = t.type === 'cron' ? schedule : `@every ${schedule}`;
         try {
-          const dispose = this.cronEngine.use.subscribe(expr, () => {
+          const dispose = this.caps.cronEngine.use.subscribe(expr, () => {
             this.fire(def.id, `${t.type}:${schedule}`);
           });
           this.cronDisposers.set(def.id, dispose);
         } catch (err) {
-          this.logger.warn(`workflow ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
+          this.caps.logger.warn(`workflow ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
         }
         break;
       }
       case 'once': {
         // 记录读不出时「从未触发过」无从判断：宁可这次不触发，也不重放已触发过的一次性工作流
         if (!this.once.onceLedgerReadable()) {
-          this.logger.warn(
+          this.caps.logger.warn(
             `workflow ${def.id} 的 once 记录读取失败，本次运行不安排触发（避免重放已触发过的一次性工作流）；修复运行历史文件后重启，或用 workflow_run 手动执行`,
           );
           break;
@@ -150,7 +144,7 @@ export class TriggerManager {
         // 这道闸只是省掉一个空转 timer，正确性由 fireOnce 的记录兜。
         const firedAt = this.once.onceFiredAt(def.id);
         if (firedAt !== undefined) {
-          this.logger.info(
+          this.caps.logger.info(
             `workflow ${def.id} 的 once 触发器已于 ${new Date(firedAt).toISOString()} 触发过，本次注册跳过（once 一生只触发一次）`,
           );
           break;
@@ -165,11 +159,11 @@ export class TriggerManager {
         // runAt 已过的排 0ms，下一轮定时器就补触发（负数延迟会引来运行时告警）；与远期的同记在 onceTimers，
         // unregister / dispose 一并撤掉。
         // 远期 runAt 分段重排：setTimeout 的 delay 超过 2^31-1ms（约 24.8 天）会溢出成立即触发，把"一个月后跑"变成
-        // "现在就跑"。每段最多排到上限，段末若离 runAt 还有 1s 以上就续排下一段、不记录，直到真正到点才 fireOnce。
+        // "现在就跑"。每段最多排到上限，段末若还没到 runAt 就续排下一段、不记录，直到真正到点才 fireOnce。
         const arm = (wait: number) => {
           const timer = setTimeout(() => {
             const remain = targetMs - Date.now();
-            if (remain > 1000) {
+            if (remain > 0) {
               arm(Math.min(remain, MAX_ONCE_TIMEOUT_MS));
               return;
             }
@@ -185,7 +179,7 @@ export class TriggerManager {
         const evtName = t.event;
         const filter = t.filter ?? {};
         // biome-ignore lint/suspicious/noExplicitAny: 动态事件订阅，事件名不在编译期可知
-        const dispose = this.events.on(evtName as any, (...args: unknown[]) => {
+        const dispose = this.caps.events.on(evtName as any, (...args: unknown[]) => {
           if (!matchFilter(args[0], filter)) return;
           this.fire(def.id, `event:${evtName}`, { args });
         });

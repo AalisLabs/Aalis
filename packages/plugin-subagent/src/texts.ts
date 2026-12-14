@@ -12,7 +12,7 @@ const SOURCE = {
   displayName: '子代理与工作流',
   groupLabel: '子代理与会话间传话',
   groupSummary: '派子代理并行做事，会话之间传话',
-  enabledLabel: '启用子代理工具',
+  enabledLabel: '启用子代理与工作流',
   maxWaitMsLabel: '单次等待最大时长 (ms)',
   modelLabel: '子代理模型',
   modelDescription: '派子代理时子会话用的模型，按派它的会话取，能按群设；子代理类型写了模型的用类型的',
@@ -57,7 +57,8 @@ const SOURCE = {
   persistLabel: '写入磁盘',
   persistDescription: '关闭后只在内存里注册，重启后丢失',
   yamlFailed: 'YAML 解析失败：{error}',
-  badDefinition: '定义不合法：缺少 trigger 或 nodes',
+  invalidTrigger: '触发器类型或字段无效',
+  badDefinition: '定义不合法：缺少必填字段或字段类型不符',
   badId: '工作流 id 只能用字母、数字、下划线与连字符（它是定义文件的文件名）：{id}',
   fileTaken:
     '定义文件 {file} 已被工作流 {other} 占用，请给工作流 {id} 换一个 id（文件系统不分大小写或字形时，看着不同的 id 也会落到同一个文件）',

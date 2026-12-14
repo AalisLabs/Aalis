@@ -215,6 +215,31 @@ describe('锚会话与节点子代理', () => {
     expect(groups).toEqual({ 'a-1': ['web', 'browser'], 'a-2': ['web'] });
   });
 
+  it('命令工具回报非零退出码时节点失败', async () => {
+    const { hub, define, run } = await setup({
+      listed: [
+        {
+          name: 'exit',
+          alias: 'exit-hash',
+          exposed: 'exit',
+          pluginName: 'test',
+          description: '命令',
+          policy: { level: 0, confirm: false },
+          display: { kind: 'command', command: 'exit', result: { exitCode: 'status.code' } },
+        },
+      ],
+    });
+    hub.app.bind({ tools }).tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'exit', description: '命令', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => JSON.stringify({ status: { code: 1 } }),
+    });
+    await define(flow('  - {id: a, type: tool, tool: exit}'));
+    expect((await run()).status).toBe('failed');
+  });
+
   it('tool 节点在锚会话里调：会话是锚会话，名单是运行身份，不带入站回合与工具分组', async () => {
     const { hub, define, run, anchorOf } = await setup();
     hub.app.bind({ tools }).tools.use.register({
@@ -487,7 +512,7 @@ describe('写了 sessionId 的节点驱动已有会话', () => {
     await define(flow(agentNode('a', extra)));
     expect((await run()).status).toBe('failed');
     expect(hub.delivered).toEqual([]);
-    expect(hub.sm.getChildren(anchorOf()!.id)).toEqual([]);
+    await vi.waitFor(() => expect(hub.sm.getChildren(anchorOf()!.id)).toEqual([]));
   });
 
   it('编排不能指名把消息送进锚会话', async () => {

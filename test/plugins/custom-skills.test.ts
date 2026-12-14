@@ -118,7 +118,6 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
   const asksOf = (card: Judgment[] | undefined) =>
     (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   return {
-    app,
     registered,
     sessions,
     roots: { p, q, global },

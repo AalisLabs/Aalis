@@ -5,7 +5,7 @@
 // ============================================================
 
 import type { TurnPeople } from '@aalis/api-authority';
-import type { ToolCallContext } from '@aalis/api-tools';
+import { exitCodeOf, type ToolCallContext, toolFailed } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode } from '@aalis/api-webui';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { identityKey } from '@aalis/schema-message';
@@ -18,7 +18,7 @@ import { GENERAL } from '../types.js';
 import { errorReason, type NodeRunner, runDag, validateGraph } from './engine.js';
 import { normalizeDef, validateId, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
-import type { NodeRunInfo, TriggerSpec, WorkflowDef, WorkflowRun } from './spec.js';
+import { isObject, type NodeRunInfo, type TriggerSpec, type WorkflowDef, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
 
 // ─── 工具函数（工作流页与工具共用） ───
@@ -99,7 +99,7 @@ interface Workflows {
   /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
   triggerError(trigger: TriggerSpec): string | TextRef | null;
   /** 删掉已载入的定义连同它的锚会话；不存在回 false */
-  remove(id: string): Promise<boolean>;
+  remove(id: string, caller?: string): Promise<boolean>;
   /** 手动运行一次。定义的 once 还没触发过的，这次算它触发过，到点不再触发 */
   run(
     id: string,
@@ -213,7 +213,11 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         if (!caps.tools.present) throw new TextError(t('noTools'));
         const { sessionId } = await from();
         // 节点产出是文本：工具交给主模型看的图（images）没有消费者，只取 content
-        return (await caps.tools.use.execute(node.tool, args, { sessionId, people, signal })).content;
+        const tools = caps.tools.use;
+        const display = tools.getAll().find(entry => entry.exposed === node.tool || entry.alias === node.tool)?.display;
+        const { content } = await tools.execute(node.tool, args, { sessionId, people, signal });
+        if (toolFailed(content, exitCodeOf(display, content))) throw new Error(content);
+        return content;
       },
       async send(sessionId, content) {
         mayDrive(sessionId);
@@ -230,17 +234,22 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         const timer = setTimeout(() => timeout.abort(), timeoutMs);
         const deadline = AbortSignal.any([signal, timeout.signal]);
         try {
-          const caller = await from();
-          const delivery =
-            sessionId === undefined
-              ? await nodes.createSubagent(
-                  caller,
-                  { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId, waiting: true },
-                  deadline,
-                )
-              : deadline.aborted
-                ? CANCELLED
+          // 建档和写设置也在节点的期限内。底层操作落定后由创建方收回未派发的子会话。
+          const delivery = await Promise.race([
+            from().then(caller => {
+              if (deadline.aborted) return CANCELLED;
+              return sessionId === undefined
+                ? nodes.createSubagent(
+                    caller,
+                    { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId },
+                    deadline,
+                  )
                 : nodes.send(caller, sessionId, instruction, true);
+            }),
+            new Promise<string>(resolve => {
+              deadline.addEventListener('abort', () => resolve(CANCELLED), { once: true });
+            }),
+          ]);
           if (typeof delivery === 'string') {
             if (signal.aborted) throw new TextError(t('cancelled'));
             if (timeout.signal.aborted)
@@ -343,19 +352,29 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   function triggerError(trigger: TriggerSpec): string | TextRef | null {
     switch (trigger.type) {
       case 'cron': {
-        const checked = caps.cronEngine.use.validate(String(trigger.expr ?? ''));
+        const { expr = '' } = trigger;
+        if (typeof expr !== 'string') return t('invalidTrigger');
+        const checked = caps.cronEngine.use.validate(expr);
         return checked.ok ? null : checked.text;
       }
       case 'interval':
         return validateIntervalSeconds(trigger.seconds);
       case 'once':
-        return Number.isFinite(Date.parse(String(trigger.runAt)))
+        return typeof trigger.runAt === 'string' && Number.isFinite(Date.parse(trigger.runAt))
           ? null
           : t('badRunAt', { runAt: String(trigger.runAt) });
       case 'event':
+        if (
+          typeof trigger.event !== 'string' ||
+          !trigger.event.trim() ||
+          (trigger.filter !== undefined && !isObject(trigger.filter))
+        )
+          return t('invalidTrigger');
         return BLOCKED_EVENT_TRIGGERS.has(trigger.event) ? t('blockedEventTrigger', { event: trigger.event }) : null;
-      default:
+      case 'manual':
         return null;
+      default:
+        return t('invalidTrigger');
     }
   }
 
@@ -374,7 +393,12 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         validateGraph(def) ??
         (def.enabled === false ? null : triggerError(def.trigger));
       if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
-      if (persist) runStore.recordDefiner(def.id, definer, await loader.saveDef(def));
+      if (persist) {
+        lifecycle.use.signal.throwIfAborted();
+        const digest = await loader.saveDef(def);
+        lifecycle.use.signal.throwIfAborted();
+        runStore.recordDefiner(def.id, definer, digest);
+      }
       loader.putMemory(def, definer);
       triggers.register(def);
       page.invalidate();
@@ -382,11 +406,14 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     definedBy: id => loader.definedBy(id),
     triggerError,
-    async remove(id) {
+    async remove(id, caller) {
       // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
       if (!loader.get(id)) return false;
       // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
+      if (caller && nodes.belongsTo(caller, id)) throw new Error('不能在编排自己的会话里删除该编排');
+      lifecycle.use.signal.throwIfAborted();
       await loader.removeDef(id);
+      lifecycle.use.signal.throwIfAborted();
       triggers.unregister(id);
       for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
       runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
@@ -542,7 +569,7 @@ function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
         id: 'summary',
         data() {
           const defs = workflows.list();
-          const recent = workflows.runs(200).filter(r => Date.now() - r.startedAt < 86_400_000);
+          const recent = workflows.runs().filter(r => Date.now() - r.startedAt < 86_400_000);
           return [
             { label: t('definitions'), value: defs.length },
             { label: t('stateEnabled'), value: defs.filter(d => d.enabled !== false).length },
@@ -689,14 +716,16 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
+      if (typeof args.yaml !== 'string' || (args.persist !== undefined && typeof args.persist !== 'boolean'))
+        return JSON.stringify({ error: 'yaml 须为文字，persist 须为布尔值' });
       let raw: unknown;
       try {
-        raw = parse(String(args.yaml ?? ''));
+        raw = parse(args.yaml);
       } catch (e) {
         return JSON.stringify({ error: `YAML 解析失败: ${e instanceof Error ? e.message : e}` });
       }
       const def = normalizeDef(raw, `wf-${Date.now()}`);
-      if (!def) return JSON.stringify({ error: '定义不合法：缺少 trigger 或 nodes' });
+      if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
       const persist = args.persist !== false;
       try {
         const refused = await refusedDefinitionWrite(callCtx, def.id);
@@ -760,6 +789,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
+      const { id, vars = {} } = args;
+      if (typeof id !== 'string' || !isObject(vars)) return JSON.stringify({ error: 'id 须为文字，vars 须为对象' });
       const { signal } = callCtx;
       const aborted = JSON.stringify({ error: '调用已中止，不再等' });
       if (signal?.aborted) return aborted;
@@ -771,7 +802,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
           const stop = () => resolve(undefined);
           signal?.addEventListener('abort', stop, { once: true });
           workflows
-            .run(String(args.id), (args.vars as Record<string, unknown>) ?? {}, 'manual:tool', {
+            .run(id, vars, 'manual:tool', {
               people: callCtx.people,
               sessionId: callCtx.sessionId,
             })
@@ -812,10 +843,14 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async args => {
-      const runs = workflows.runs(
-        typeof args.limit === 'number' ? args.limit : 20,
-        typeof args.workflowId === 'string' ? args.workflowId : undefined,
-      );
+      const { limit = 20, workflowId } = args;
+      if (
+        typeof limit !== 'number' ||
+        !Number.isFinite(limit) ||
+        (workflowId !== undefined && typeof workflowId !== 'string')
+      )
+        return JSON.stringify({ error: 'limit 须为数字，workflowId 须为文字' });
+      const runs = workflows.runs(limit, workflowId);
       return JSON.stringify({
         total: runs.length,
         runs: runs.map(r => ({
@@ -850,13 +885,14 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
-      const id = String(args.id);
+      const { id } = args;
+      if (typeof id !== 'string') return JSON.stringify({ error: 'id 须为文字' });
       // 不存在的不交判定：没有要删的文件
       if (!workflows.get(id)) return JSON.stringify({ ok: false, message: '不存在' });
       try {
         const refused = await refusedDefinitionWrite(callCtx, id);
         if (refused) return JSON.stringify({ error: refused });
-        const ok = await workflows.remove(id);
+        const ok = await workflows.remove(id, callCtx.sessionId);
         return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
       } catch (e) {
         return JSON.stringify({ error: toSource(textOf(e)) });

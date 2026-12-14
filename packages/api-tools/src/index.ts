@@ -6,7 +6,7 @@
 // - 会话选的工具（ToolSelection：分组与单个工具的开关）
 // - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的人
 // - 工具执行通知（ToolExecuteMessage）与执行中的流式输出（ToolOutputMessage）
-// - 工具结果的结局（toolFailed、integerIn）
+// - 工具结果的结局（integerIn、exitCodeOf、toolFailed）
 // - 服务接口（ToolService）
 // - 服务描述符 `tools`（按激活绑定的登记门面）与 `withToolGroups`
 // - 后台任务登记（BackgroundTask、BackgroundTaskService、描述符 `backgroundTasks`）与结束通知（BACKGROUND_TASK_NOTICE）
@@ -390,7 +390,7 @@ export function wrapUntrustedContent(content: string, source: string): string {
 }
 
 // ===== 工具结果的结局 =====
-// 执行器（后台任务的结局）与会话服务（工具卡的状态）共用，模型与界面看到同一个结局。
+// 执行器、编排节点与会话服务共用同一套结果判定。
 
 /** 结果（JSON 对象）里 key 那一项的整数值，`a.b` 取嵌套的键；结果不是 JSON、那一项不是整数时没有 */
 export function integerIn(result: string, key: string): number | undefined {
@@ -404,6 +404,11 @@ export function integerIn(result: string, key: string): number | undefined {
     value = typeof value === 'object' && value !== null ? Reflect.get(value, part) : undefined;
   }
   return Number.isInteger(value) ? (value as number) : undefined;
+}
+
+/** 命令工具按展示声明的结果路径取整数退出码，没有声明或取不到整数时返回 undefined */
+export function exitCodeOf(display: ToolDisplay | undefined, content: string): number | undefined {
+  return display?.kind === 'command' && display.result ? integerIn(content, display.result.exitCode) : undefined;
 }
 
 /**

@@ -4,14 +4,14 @@ import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { isSessionSettingsError, sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, type BoundOf, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, type BoundOf } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 
@@ -22,16 +22,6 @@ import { recordingLogger } from '../fixtures/session-settings.js';
 // - llm：字段类型 llm-ref 不经 schema-config 校验，形状由字段展开的 MODEL_REF_TEXT 核：服务与模型都是非空字符串。
 // ════════════════════════════════════════════════════════════
 
-/**
- * 装一个插件并确认它真的激活了。激活闸会把缺 required 依赖的插件静静留在 pending 且不报错，
- * 不核一下的话「插件根本没跑」会伪装成用例通过。
- */
-async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
-  await app.plugins.register(module, config);
-  const state = app.plugins.getPlugin(module.name)?.state;
-  if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
-}
-
 const uses = { agent, sessionManager, sessionSettings, tools };
 type Host = BoundOf<typeof uses>;
 
@@ -40,7 +30,6 @@ async function boot(calls = 1): Promise<{
   app: App;
   host: Host;
   executed: () => number;
-  reset: () => void;
   warns: string[];
 }> {
   const warns: string[] = [];
@@ -79,9 +68,6 @@ async function boot(calls = 1): Promise<{
     app,
     host,
     executed: () => n,
-    reset: () => {
-      n = 0;
-    },
     warns,
   };
 }

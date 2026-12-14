@@ -41,6 +41,7 @@ interface IncomingMessage {
   noticeTargetIsSelf?: boolean;        // poke 是否指向机器人；false 按未点名互动判断，省略沿用戳机器人的语义
   text?: TextRef;                      // 平台事件合成或转成的入站给人看的那句（如好友申请、戳一戳），不进模型，存档记成 Text
   triggerType?: 'direct' | 'immediate' | 'interval' | 'idle' | 'proactive';
+  oneWay?: boolean; // 单向跨会话委派，发件方不接收这轮回复
   people?: ReadonlyArray<{ platform: string; userId: string }>; // 代谁执行：注入方写的这一轮的人，不带等级；不给时是发言者，[] 即没有人
   fromTurn?: FromTurn;                 // 发起它的那一轮：续做与子任务带着，见下文
   hostNotice?: {                       // 宿主撰写的事件通知，见下文

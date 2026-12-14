@@ -340,7 +340,6 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
 
   return {
     ...started,
-    hooks: host.hooks,
     registered,
     fieldsOf,
     order,

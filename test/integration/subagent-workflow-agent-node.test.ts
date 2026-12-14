@@ -5,6 +5,7 @@ import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -40,21 +41,6 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
-
-/** 只有一个 agent 节点的编排，指令发往 sessionId */
-const nodeTo = (sessionId: string, timeoutSeconds = 60) =>
-  [
-    `id: ${WORKFLOW}`,
-    'trigger:',
-    '  type: manual',
-    'nodes:',
-    '  - id: a',
-    '    type: agent',
-    '    instruction: <指令>',
-    `    sessionId: ${sessionId}`,
-    `    timeoutSeconds: ${timeoutSeconds}`,
-    '    out: r',
-  ].join('\n');
 
 /** 让排着的微任务与 I/O 回调执行完毕 */
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -94,16 +80,31 @@ async function boot() {
   for (const plugin of [gatewayPlugin, agentPlugin, flowControlPlugin, subagentPlugin]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');
   }
-  const host = app.bind({ tools, hooks, agent, flowControl });
+  const host = app.bind({ tools, hooks, agent, flowControl, sessionManager });
   host.tools.use.setExecutionGuard(async () => ({ ok: true }));
   const call = async (name: string, args: Record<string, unknown>, sessionId = 'zz-console') =>
     JSON.parse(
       (await host.tools.use.execute(name, args, toolRequest({ sessionId, platform: 'webui', userId: 'console' })))
         .content,
     );
-  /** 定义（只在内存里）并跑一次；caller 是调用 workflow_run 的会话 */
-  const define = async (yaml: string) =>
+  /** 在内存中定义单个 agent 节点，指令发往目标会话 */
+  const define = async (target: string, timeoutSeconds = 60) => {
+    await host.sessionManager.use.ensureSession(target);
+    const yaml = [
+      `id: ${WORKFLOW}`,
+      'trigger:',
+      '  type: manual',
+      'nodes:',
+      '  - id: a',
+      '    type: agent',
+      '    instruction: <指令>',
+      `    sessionId: ${target}`,
+      `    timeoutSeconds: ${timeoutSeconds}`,
+      '    out: r',
+    ].join('\n');
     expect(await call('workflow_define', { yaml, persist: false })).toMatchObject({ ok: true });
+  };
+  /** caller 是调用 workflow_run 的会话 */
   const run = (caller?: string): Promise<{ runId: string; status: string; nodes: Array<{ error?: string }> }> =>
     call('workflow_run', { id: WORKFLOW }, caller);
   /** 运行历史里这次运行的节点输出 */
@@ -118,7 +119,7 @@ async function boot() {
 describe('编排的 agent 节点经网关送达', () => {
   it('指向一个有真人回合在跑的会话：排在它之后，捕获的是节点自己那一轮', async () => {
     const s = await boot();
-    await s.define(nodeTo('zz-busy'));
+    await s.define('zz-busy');
     const first = s.model.hold(1);
     const second = s.model.hold(2);
     const human = s.human('zz-busy');
@@ -136,7 +137,7 @@ describe('编排的 agent 节点经网关送达', () => {
 
   it('同一编排两次运行的同名节点各认各的', async () => {
     const s = await boot();
-    await s.define(nodeTo('zz-twice'));
+    await s.define('zz-twice');
     const results = await Promise.all([s.run(), s.run()]);
     expect(results.map(r => r.status)).toEqual(['success', 'success']);
     await expect.poll(() => results.map(r => s.outputOf(r.runId)).sort()).toEqual(['回1', '回2']);
@@ -144,7 +145,7 @@ describe('编排的 agent 节点经网关送达', () => {
 
   it('经 workflow_run 调用、agent 节点指向调用者所在的会话：立即失败，不送达', async () => {
     const s = await boot();
-    await s.define(nodeTo('zz-caller'));
+    await s.define('zz-caller');
     const out = await s.run('zz-caller');
     expect(out.status).toBe('failed');
     expect(out.nodes[0].error).toContain('发起这次运行的会话');
@@ -153,7 +154,7 @@ describe('编排的 agent 节点经网关送达', () => {
 
   it('指令在网关相位被吞：立即失败，不等满节点超时', async () => {
     const s = await boot();
-    await s.define(nodeTo('zz-swallowed', 5));
+    await s.define('zz-swallowed', 5);
     s.host.hooks.use.middleware(INBOUND_PHASE.FLOW, async (data, next) => {
       if (data.message.source === 'subagent:message') return;
       await next();
@@ -167,7 +168,7 @@ describe('编排的 agent 节点经网关送达', () => {
 
   it('排着的指令被禁言放掉：立即失败，不等满节点超时', async () => {
     const s = await boot();
-    await s.define(nodeTo('zz-muted', 5));
+    await s.define('zz-muted', 5);
     const first = s.model.hold(1);
     const human = s.human('zz-muted');
     await first.entered;

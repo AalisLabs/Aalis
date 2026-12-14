@@ -163,10 +163,10 @@ async function boot({
     JSON.parse(
       (await host.tools.use.execute(name, args, { sessionId: 'internal', ...who, people, inbound: {} })).content,
     );
-  /** 调工作流页的一个动作：不是 200 就失败 */
-  const act = async (action: string, body: Record<string, unknown>) => {
+  const act = async (action: string, body: Record<string, unknown>, expected = 200) => {
     const reply = await pages.act('workflows', action, body);
-    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    expect(reply.status, JSON.stringify(reply.body)).toBe(expected);
+    return reply.body;
   };
   /** owner 看到的定义与最近一次运行 */
   const listed = async (): Promise<Array<{ id: string }>> => (await tool('workflow_list', {}, OWNER)).workflows;
@@ -241,7 +241,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
     const s = await boot({ owners: [OWNER, MEMBER] });
     await s.tool('workflow_define', { yaml: MANUAL }, MEMBER);
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
-    await s.act('runWorkflow', { rowKey: ID });
+    expect(JSON.stringify(await s.act('runWorkflow', { rowKey: ID }, 500))).toContain('未安装权限插件');
     expect(actors).toEqual([[]]);
   });
 
@@ -249,7 +249,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
     const s = await boot();
     await s.act('defineWorkflow', { input: { yaml: MANUAL } });
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
-    await s.act('runWorkflow', { rowKey: ID });
+    expect(JSON.stringify(await s.act('runWorkflow', { rowKey: ID }, 500))).toContain('未安装权限插件');
     expect(actors).toEqual([[CONSOLE]]);
   });
 

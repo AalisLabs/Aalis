@@ -83,7 +83,7 @@ async function boot({
 
 describe('技能的设置页', () => {
   it('过登记门槛、放在设置里；表格一行一条登记，详情给属性（空的不列）与正文', async () => {
-    const { demo, bundled } = await boot();
+    const { demo, bundled } = await boot({ files: { 'LICENSE.txt': '许可' } });
     expect(pages.logs).toEqual([]);
     expect(toSource(pages.view('skills'))).toMatchObject({ title: '技能', placement: 'settings', icon: 'sparkles' });
     expect(toSource(await pages.data('skills', 'skills'))).toEqual([
@@ -101,7 +101,7 @@ describe('技能的设置页', () => {
         name: 'zz-demo',
         description: '演示技能',
         source: 'zz-user/skills',
-        files: '脚本 1 / 引用 0 / 资源 0',
+        files: '脚本 1 / 引用 0 / 资源 1',
         removable: true,
         promotable: false,
       },
@@ -114,6 +114,7 @@ describe('技能的设置页', () => {
       { label: '来源', value: 'zz-user/skills' },
       { label: '位置', value: demo, kind: 'code' },
       { label: '脚本', value: 'run.sh' },
+      { label: '附属文件', value: 'LICENSE.txt' },
     ]);
     expect(await pages.data('skills', 'body', { rowKey: demo })).toBe('# 用法\n\n照做即可\n');
     await expect(pages.data('skills', 'body', { rowKey: join(demo, 'none') })).rejects.toThrow('500');

@@ -92,6 +92,7 @@ async function observedAgentTurn(incoming: IncomingMessage) {
   await host.agent.use.handleMessage(incoming);
   expect(seen, '探针工具应在本回合被调用').toBeDefined();
   const history = (await host.memory.use.getHistory(incoming.sessionId, 20)) as Message[];
+  expect(seen?.selection).toEqual(host.tools.use.selectionOf(incoming.sessionId, incoming.platform));
   return { ctx: seen, llmBeforeSources, llmBeforeSignals, history };
 }
 

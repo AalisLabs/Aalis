@@ -50,7 +50,7 @@ definePlugin({
 | `systemPrompt` | textarea | `''` | 行为准则提示词：定义 Agent 的行为准则。当人设插件存在时，身份描述由人设提供，此处仅作为行为指令追加。 |
 | `memoryTokenBudget` | number | `0.03` | 长期记忆预留（占模型窗口的比例）：注入的系统消息（技能、摘要、记忆等）合计（按 token 估）最多占这次所用模型窗口的多少 (0~1)，常用的 128K 窗口下约 3900 token。只在裁掉历史后仍超预算时起作用：超出时按比例缩减，仍超就删除（见「上下文裁剪算法」） |
 | `promptBuildTimeoutMs` | number | `10000` | 提示词贡献构建超时 (ms)：组装提示词时等每一块内容的上限，超时的那块本轮不加入，其余照常。0 表示不设限。 |
-| `toolResultMaxRatio` | number | `0.15` | 工具结果最大比例：单条工具结果（按 token 估，与用量统计同一个估算 api-llm 的 `estimateTextTokens`）占上下文窗口的最大比例 (0~1)，超出则截到不超过它的最长前缀，后面注明原始长度。例如 0.15 表示 15% |
+| `toolResultMaxRatio` | number | `0.15` | 工具结果最大比例：单条工具结果（按 token 估，与用量统计同一个估算 api-llm 的 `estimateTextTokens`）占上下文窗口的最大比例 (0~1)，包括错误文本与截断说明。超出时为原始长度说明预留额度，说明放不下时只留正文前缀。例如 0.15 表示 15% |
 | `trimThresholdRatio` | number | `1` | 裁剪触发比例：裁剪预算占上下文窗口的比例，再扣去最大输出与安全余量。默认 1.0 用满窗口，调低可提前裁剪。压缩时机在会话设置的「自动压缩线」与「历史条数上限」里调（见「上下文裁剪算法」）。 |
 | `think` | select | 不设 | 深度思考的档位 id；可按会话设，见下文 |
 | `whileBusy` | select | `join` | 新消息进来的方式；可按会话设，见下文 |
@@ -111,9 +111,9 @@ definePlugin({
    - 工具调用循环（最多会话设置 `maxToolIterations` 次，没设时不限）:
      - 这次回复作为 assistant 消息交给下一次请求，模型服务随回复交了 `replay`（要原样带回的数据，见 [schema-message](../api/schema-message.md#概述)）的一并带上；落库的那条不带：每轮的易变块不落库，上一轮回复里带签名的思考块到下一轮总对不上
      - `agent:tool:before` → 执行工具 → `agent:tool:after`（中间件写进 `metadata` 的键随这次工具结果落库）
-     - 参数不是合法的 JSON 对象（坏 JSON，或顶层是 `null`、数组、原始值）时不执行，把错误作为这次调用的结果回给模型重新生成，错误里带原文的前 200 字；写进本回合消息与存档的那次调用的 `arguments` 换成 `{}`，坏 JSON 不随 assistant 消息落库、下一轮不会被原样发回模型服务；空串按无参处理、原样保留
+     - 参数不是合法的 JSON 对象（坏 JSON，或顶层是 `null`、数组、原始值）时不执行，把错误作为这次调用的结果回给模型重新生成，错误里最多带原文的前 200 字，整条结果仍受 `toolResultMaxRatio` 限制；写进本回合消息与存档的那次调用的 `arguments` 换成 `{}`，坏 JSON 不随 assistant 消息落库、下一轮不会被原样发回模型服务；空串按无参处理、原样保留
      - 每次调用都发一对 `tool:execute`（开始与结束）：没有执行就失败的（参数不合法、`agent:tool:before` 出错）同样发，结束带回给模型的错误，会话里的工具卡据此收尾
-   - `agent:reply:before` — 后处理回复内容
+   - `agent:reply:before` — 后处理回复内容。格式重试前重新组装标有 `rebuildEachCall` 的贡献。达到工具迭代上限时不把未执行调用的前言交给回复钩子或作为最终回复发出
    - `agent:turn:after` — 消息处理完成通知
 6. **保存**: 输入在 `agent:turn:before` 的默认动作里逐条处理完之后经 message-archive 归档，元数据记这一轮的回合 id 与进入方式（`TurnId`、`TurnEntry`；群里一到就记过的只补那一条，不记）；发出工具调用时先写下带调用的那条 assistant，这一批工具都返回之后再写下各次的 tool 结果（工具执行当中写进存档的条目，如经工具发出的文件、别人这时说的话，因此排在调用之后），最终助手回复同样经 message-archive 的 `saveMessage` 写入（结构化输出的回复落库存信封原文，解码后的可见正文另记在元数据的 `VisibleContent`），`metadata.turnId` 是这一轮的回合 id（会话服务据此把存档归回所在的回合，在途回合落了库的消息不重复进历史）；每次工具调用另记这次调用的 `callId`（tool 结果的 `metadata.callId` 与时间线的 `tool_call` 段，没有执行就失败的调用同样记），历史里的工具卡据此与实时推送对上；`agent:tool:after` 中间件写进 `metadata` 的键（如会话服务记下的审批结算）并进 tool 结果的元数据；空回复不保存。每一轮在 `agent:turn:after` 之前写一条回合记录（结局与这一轮的来源，登记的键 `TurnRecord`）：回复了的记在最后那条回复的元数据上（之后外发或 `agent:turn:after` 的中间件出错不再另记），没有落库回复的（静默、被停下、被打断、出错）另落一条带回合 id、记录与这一轮时间线的事件标记，不进模型、不进摘要；会话服务据此在历史里还原这一轮的结局。被停下的一轮在历史里已有这一轮的输入或工具调用组时，回合记录之前另落一条停下标记（`role: 'system'`、`kind: 'turn-stopped'`，元数据带回合 id）：正文是写给下一轮模型的一句原文，以「[已停下]」开头，说这一轮没答完就停了、没说完的话没有留下、已执行的工具调用以记录为准，有停下的人时写是谁（称呼与发送者前缀同一条规则：owner 自己的会话里不写，owner 从别的平台停房间里的一轮写他在房间所在平台登记的账号，其余写停下的人的账号）；它进下一轮的上下文、占一条历史条数，界面不显示。这一轮在历史里什么也没留下时（空闲开话题还没调工具就被停下）不写，免得下一轮把之前答完的一轮读成没发出。被打断的一轮按同样的条件落一条同一种的被打断标记，以「[被打断]」开头，说这一轮没答完就断了与原因，其余同停下标记
 7. **发送**: 经 gateway 服务的 `dispatchOutbound` 分发（经过出站中间件链）；gateway 缺失时回退为直接发出 `outbound:message` 事件。回复与回合里发出的 `[错误]`、`[系统]` 提示带这一轮的 `turnId`：平台适配器记回复的投递失败时带上它，提示记成事件标记时同样记下；回复宿主通知时带上通知的 `hostNotice`（只有 `kind`、`id`），通知带 `replyTo` 的另带出站的 `replyTo`，支持引用的平台据此引用发起那次工具调用的消息
@@ -130,7 +130,7 @@ definePlugin({
 
 三类入站消息不是任何人的发言，以 system 指令块呈现，不推当前 user 消息；前两类也不推易变上下文与群聊焦点指引：
 
-- **别的会话写来的**（`triggerType: 'proactive'`：子代理的任务、会话之间传的话、workflow 的 agent 节点）：以 `[跨会话委派]` 任务块呈现，写明这是她在另一个会话写给这个会话的、不是用户的请求、不带任何授权，这一轮的回复交回发件的会话；`metadata.injector` 为 `cross-session-delegation`。
+- **别的会话写来的**（`triggerType: 'proactive'`：子代理的任务、会话之间传的话、workflow 的 agent 节点）：以 `[跨会话委派 — 非用户消息]` 任务块呈现，写明这是她在另一个会话写给这个会话的、不是用户的请求、不带任何授权，并说明回复是否交回发件会话。编排的 `send-message` 带 `oneWay: true`，发件方不接收回复。`metadata.injector` 为 `cross-session-delegation`。
 - **宿主通知**（带 `hostNotice`，见 [schema-message](../api/schema-message.md)）：内容为 `[宿主通知]`、宿主正文，再接注入方包好的不可信段（`hostNotice.untrusted`），`metadata.injector` 为 `host-notice`。不可信段只在这一轮出现；归档只留宿主正文，之后的回合从历史里看不到它。
 - **空闲开话题**（`triggerType: 'idle'`）：以 system 交出宿主写的提示（`(时间) <提示>`），`metadata.injector` 为 `idle-prompt`；照常带易变上下文，开话题要看当前时间与会话环境。存档不落档，之后的回合从历史里看不到它。
 

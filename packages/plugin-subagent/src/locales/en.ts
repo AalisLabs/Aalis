@@ -5,7 +5,7 @@ export default defineLocale<Source>()({
   displayName: 'Subagents and workflows',
   groupLabel: 'Subagents and messages between sessions',
   groupSummary: 'Dispatch subagents to work in parallel, and pass messages between sessions',
-  enabledLabel: 'Enable subagent tools',
+  enabledLabel: 'Enable subagents and workflows',
   maxWaitMsLabel: 'Max wait per call (ms)',
   modelLabel: 'Subagent model',
   modelDescription:
@@ -54,7 +54,8 @@ export default defineLocale<Source>()({
   persistLabel: 'Write to disk',
   persistDescription: 'When off, it is only registered in memory and lost after a restart',
   yamlFailed: 'Failed to parse the YAML: {error}',
-  badDefinition: 'Invalid definition: trigger or nodes is missing',
+  invalidTrigger: 'Invalid trigger type or fields',
+  badDefinition: 'Invalid workflow definition: missing fields or incorrect field types',
   badId:
     'A workflow id may only use letters, digits, underscores and hyphens (it is the file name of the definition): {id}',
   fileTaken:

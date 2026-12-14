@@ -7,27 +7,45 @@
 import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
+import { isTextRef } from '@aalis/schema-i18n';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from '../texts.js';
-import type { WorkflowRun } from './spec.js';
+import { isObject, NODE_STATUSES, RUN_STATUSES, type WorkflowRun } from './spec.js';
 
 /** 运行历史文件（相对私有目录） */
 const FILE = 'workflow-runs.json';
 
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const timestamp = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(new Date(v).getTime());
-/** 运行历史里的一条读得懂：列出、按开始时刻排序与收口要用到的字段都在 */
+function validTimesAndError(v: Record<string, unknown>): boolean {
+  return (
+    (v.finishedAt === undefined || timestamp(v.finishedAt)) &&
+    (v.error === undefined || typeof v.error === 'string' || isTextRef(v.error))
+  );
+}
+
 const isRun = (v: unknown): v is WorkflowRun =>
   isObject(v) &&
   filled(v.runId) &&
-  typeof v.workflowId === 'string' &&
-  typeof v.status === 'string' &&
+  filled(v.workflowId) &&
+  filled(v.triggerSource) &&
+  isObject(v.vars) &&
+  RUN_STATUSES.some(status => status === v.status) &&
   timestamp(v.startedAt) &&
-  (v.finishedAt === undefined || timestamp(v.finishedAt)) &&
+  validTimesAndError(v) &&
   Array.isArray(v.nodes) &&
-  v.nodes.every(isObject);
+  v.nodes.every(
+    node =>
+      isObject(node) &&
+      filled(node.id) &&
+      ['tool', 'send-message', 'wait', 'agent'].includes(node.type as string) &&
+      NODE_STATUSES.some(status => status === node.status) &&
+      (node.startedAt === undefined || timestamp(node.startedAt)) &&
+      validTimesAndError(node) &&
+      (node.sessionId === undefined || filled(node.sessionId)) &&
+      (node.output === undefined || typeof node.output === 'string'),
+  );
 
 export class RunStore {
   private storage: PluginDirStorage;

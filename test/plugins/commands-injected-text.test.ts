@@ -49,9 +49,9 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
   await registerHubs(app);
   const host = app.bind({ events, hooks, services, commands, provide, tools, gateway, agent });
   host.provide.use(storage, memoryStorage().service as never);
-  const sessions: Record<string, { id: string; parentId?: string; status: string }> = {
-    [PARENT]: { id: PARENT, status: 'active' },
-    [CHILD]: { id: CHILD, parentId: PARENT, status: 'active' },
+  const sessions: Record<string, { id: string; parentId?: string; children: string[]; status: string }> = {
+    [PARENT]: { id: PARENT, children: [CHILD], status: 'active' },
+    [CHILD]: { id: CHILD, parentId: PARENT, children: [], status: 'active' },
   };
   host.provide.use(sessionManager, {
     getSession: (id: string) => sessions[id],

@@ -119,8 +119,9 @@ export class SessionQueues {
     let release!: () => void;
     const hold = { sessions: sessionIds && new Set(sessionIds), released: new Promise<void>(r => (release = r)) };
     this.#holds.add(hold);
+    // 等待者恢复前才撤下入口，交接期间新到的输入也排在同一条 Promise 上。
+    void hold.released.then(() => this.#holds.delete(hold));
     return () => {
-      this.#holds.delete(hold);
       // 先让 clearing 的调用方完成这次交接，紧接着发起的清理也能在入口复查前按住会话。
       queueMicrotask(release);
     };
@@ -285,7 +286,10 @@ export class SessionQueues {
         entry.conclude();
       }
       // 进了这一轮、还没归档的随之作废，移出等候的集合
-      if (channel.entering.splice(0).length > 0) this.#report(sessionId, channel);
+      if (channel.entering.length) {
+        channel.entering.length = 0;
+        this.#report(sessionId, channel);
+      }
     }
     return running !== undefined;
   }
@@ -330,7 +334,8 @@ export class SessionQueues {
     if (!channel || running?.turn !== turn) return;
     for (const entry of running.members) entry.wake(undefined);
     // 这一轮里还没归档的（被拦下的一轮里的）随这一轮落定移出等候的集合
-    const left = channel.entering.splice(0).length > 0;
+    const left = channel.entering.length > 0;
+    channel.entering.length = 0;
     channel.running = undefined;
     running.resolve();
     const [head] = channel.queue;
@@ -339,8 +344,16 @@ export class SessionQueues {
       if (left) this.#report(turn.sessionId, channel);
       return;
     }
-    const batch = head.message.source ? [head] : channel.queue.filter(entry => !entry.message.source).sort(bySeq);
-    channel.queue = channel.queue.filter(entry => !batch.includes(entry));
+    const batch: Entry[] = [];
+    if (head.message.source) {
+      channel.queue.shift();
+      batch.push(head);
+    } else {
+      const pending = channel.queue;
+      channel.queue = [];
+      for (const entry of pending) (entry.message.source ? channel.queue : batch).push(entry);
+      batch.sort(bySeq);
+    }
     const next = this.#open(channel, batch, ran);
     // 这一批里已经处理完的本来就列着，接着列到归档
     channel.entering.push(...batch.filter(entry => entry.kept));
@@ -435,7 +448,8 @@ export class SessionQueues {
     if (processed) entry.message = processed;
     entry.conclude();
     if (processed) {
-      if (channel && [...channel.queue, ...channel.joining].includes(entry)) this.#report(sessionId, channel);
+      if (channel && (channel.queue.includes(entry) || channel.joining.includes(entry)))
+        this.#report(sessionId, channel);
       return;
     }
     if (channel) {

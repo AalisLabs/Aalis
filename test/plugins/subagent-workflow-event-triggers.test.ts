@@ -2,25 +2,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
-import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
-import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
-import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import { App, type Logger, services } from '../../packages/core/src/index.js';
 import type { TriggerSpec, WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import { TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { passingReach } from '../fixtures/reach.js';
 import { ref } from '../fixtures/service-ref.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { registerWorkflow } from '../fixtures/workflow.js';
 
 // ════════════════════════════════════════════════════════════
 // 触发器写错的（触发器校验给得出原因的，如订阅不可作触发源的事件）注册时记一条 warn，不碰事件总线；写对的照常订阅。哪些事件不可
@@ -109,16 +101,7 @@ describe('订阅不可作触发源的事件的定义', () => {
     app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
     await registerHubs(app);
     pages = pageHost();
-    app.bind({ provide }).provide.use(webuiServer, pages.service);
-    provideHostPaths(app, base);
-    await app.plugins.register(storageLocalPlugin);
-    // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-    await app.plugins.register(sessionValuesPlugin({}));
-    await app.plugins.register(toolsPlugin, {});
-    await app.plugins.register(cronEnginePlugin, {});
-    // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
-    app.bind({ provide }).provide.use(reach, passingReach);
-    await app.plugins.register(subagentPlugin, {});
+    await registerWorkflow(app, pages, base);
     const toolSvc = app.bind({ services }).services.use.get(toolsService);
     if (!toolSvc) throw new Error('tools 服务未注册');
     toolSvc.setExecutionGuard(async () => ({ ok: true })); // workflow_define 要 owner 审批，放行权限闸：这里只看定义口（回执）

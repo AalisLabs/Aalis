@@ -10,27 +10,36 @@ import { parse, stringify } from 'yaml';
 import { t } from '../texts.js';
 import { validName } from '../types.js';
 import { validateGraph } from './engine.js';
-import type { WorkflowDef } from './spec.js';
+import { isObject, type WorkflowDef } from './spec.js';
 
 /** 定义所在的目录：内容目录下的 workflows/ */
 const DIR = 'workflows';
 
 /** 把 raw YAML 对象规范化为 WorkflowDef；返回 null 表示非法 */
 export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  const id = String(r.id ?? fallbackId);
-  const trigger = r.trigger as WorkflowDef['trigger'] | undefined;
-  const nodes = Array.isArray(r.nodes) ? (r.nodes as WorkflowDef['nodes']) : [];
-  if (!trigger?.type || nodes.length === 0) return null;
+  if (!isObject(raw)) return null;
+  const { id = fallbackId, enabled = true, vars = {}, trigger, nodes, name = id, description } = raw;
+  if (
+    typeof id !== 'string' ||
+    typeof name !== 'string' ||
+    (description !== undefined && typeof description !== 'string') ||
+    typeof enabled !== 'boolean' ||
+    !isObject(vars) ||
+    !isObject(trigger) ||
+    typeof trigger.type !== 'string' ||
+    !trigger.type ||
+    !Array.isArray(nodes) ||
+    !nodes.length
+  )
+    return null;
   return {
     id,
-    name: typeof r.name === 'string' ? r.name : id,
-    description: typeof r.description === 'string' ? r.description : undefined,
-    vars: r.vars && typeof r.vars === 'object' ? (r.vars as Record<string, unknown>) : {},
-    trigger,
+    name,
+    description,
+    vars,
+    trigger: trigger as WorkflowDef['trigger'],
     nodes,
-    enabled: r.enabled !== false,
+    enabled,
   };
 }
 
@@ -40,18 +49,6 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
  */
 export function validateId(id: string): TextRef | null {
   return validName(id) ? null : t('badId', { id });
-}
-
-/** 定义文件里写的 id，与载入同一条：没写的取文件名；不是 YAML 的同样取文件名 */
-function declaredId(text: string, fallbackId: string): string {
-  let raw: unknown;
-  try {
-    raw = parse(text);
-  } catch {
-    return fallbackId;
-  }
-  const id = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).id : undefined;
-  return String(id ?? fallbackId);
 }
 
 async function sha256(text: string): Promise<string> {
@@ -114,6 +111,7 @@ export class WorkflowLoader {
       this.logger.warn(`扫描目录失败: ${err}`);
       return false;
     }
+    const declared = new Set<string>();
     let complete = true;
     for (const e of entries) {
       try {
@@ -121,6 +119,18 @@ export class WorkflowLoader {
         const text = String(await this.storage.readFile(path, 'utf-8'));
         const raw = parse(text);
         const fallbackId = e.name.replace(/\.(yaml|yml)$/i, '');
+        // 图或开关有误的文件也占用标识，冲突与扫描顺序无关。
+        const id = isObject(raw) ? (raw.id ?? fallbackId) : undefined;
+        if (typeof id === 'string') {
+          if (declared.has(id)) {
+            this.conflicts.add(id);
+            this.removeMemory(id);
+            this.logger.warn(`多个文件声明同一编排，不载入：${id}`);
+            complete = false;
+            continue;
+          }
+          declared.add(id);
+        }
         const def = normalizeDef(raw, fallbackId);
         if (!def) {
           this.logger.warn(`workflow 文件格式不合法: ${e.name}`);
@@ -129,13 +139,6 @@ export class WorkflowLoader {
         }
         if (!def.id || /[/\\\0]/.test(def.id)) {
           this.logger.warn(`workflow 文件 ${e.name} 的 id 为空或带 /、\\、NUL，不载入: ${JSON.stringify(def.id)}`);
-          complete = false;
-          continue;
-        }
-        if (this.files.has(def.id) || this.conflicts.has(def.id)) {
-          this.conflicts.add(def.id);
-          this.removeMemory(def.id);
-          this.logger.warn(`多个文件声明同一编排，不载入：${def.id}`);
           complete = false;
           continue;
         }
@@ -180,7 +183,20 @@ export class WorkflowLoader {
       if (isStorageNotFound(err)) return path;
       throw err;
     }
-    const other = declaredId(text, id);
+    let raw: unknown;
+    try {
+      raw = parse(text);
+    } catch {
+      /* 不能解析的文件按目录项判归属 */
+    }
+    let other = isObject(raw) && typeof raw.id === 'string' ? raw.id : undefined;
+    if (other === undefined) {
+      const { entries } = await this.storage.list(DIR);
+      const actual =
+        entries.find(e => e.name === file) ??
+        entries.find(e => e.name.normalize().toLowerCase() === file.normalize().toLowerCase());
+      other = actual?.name.replace(/\.yaml$/i, '') ?? '?';
+    }
     if (other !== id) throw new TextError(t('fileTaken', { file, other, id }));
     return path;
   }

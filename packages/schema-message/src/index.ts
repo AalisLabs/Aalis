@@ -308,6 +308,9 @@ export interface IncomingMessage {
    * 未设置时下游插件按 'direct' 兼容处理。
    */
   triggerType?: 'direct' | 'immediate' | 'interval' | 'idle' | 'proactive';
+  /** 跨会话委派的发件方不接收这轮回复时设为 true。 */
+  oneWay?: boolean;
+
   /**
    * 代谁执行（与 platform/userId 解耦）：注入方写的这一轮的人，平台与账号（账号不为空串），不带等级。取这条输入的人时优先于
    * 发言者（api-authority 的 peopleOf），权限服务每次判时按名单里各人此刻的等级与权限组裁决。
@@ -1018,24 +1021,10 @@ export function isDialogue(message: Message): boolean {
   );
 }
 
-/** 自定义 role 转译为 LLM 接受的 WellKnownRole 的默认映射。 */
-const CUSTOM_ROLE_MAP: Record<string, WellKnownRole> = {
-  notice: 'system',
-};
-
-/** 自定义 role 在 LLM 视角下的内容前缀（仅当转译为 system 时使用）。 */
-const CUSTOM_ROLE_PREFIX: Record<string, string> = {
-  notice: '[系统通知]',
-};
-
-/**
- * Kind 级别的内容前缀（优先级高于 role 前缀）。当 message.kind 命中时，
- * 用此前缀替换 role 前缀，从而精确表达子语义（例如「跨会话委派」与普通通知区分）。
- */
-const KIND_PREFIX: Record<string, string> = {
-  [WellKnownKinds.CrossSessionDelegation]: '[跨会话委派]',
-  [WellKnownKinds.HostNotice]: '[宿主通知]',
-};
+const KIND_PREFIX = new Map<string, string>([
+  [WellKnownKinds.CrossSessionDelegation, '[跨会话委派]'],
+  [WellKnownKinds.HostNotice, '[宿主通知]'],
+]);
 
 /**
  * 把 Aalis 内部 role 转译为 LLM 协议接受的 WellKnownRole。
@@ -1045,7 +1034,7 @@ export function toLLMRole(role: MessageRole): WellKnownRole {
   if (role === 'system' || role === 'user' || role === 'assistant' || role === 'tool') {
     return role as WellKnownRole;
   }
-  return CUSTOM_ROLE_MAP[role as string] ?? 'system';
+  return 'system';
 }
 
 /**
@@ -1062,9 +1051,9 @@ export function toLLMRole(role: MessageRole): WellKnownRole {
  *
  * 不修改原对象；返回新数组与必要时的消息浅拷贝。
  */
-export function prepareLLMMessages<
-  T extends Pick<Message, 'role' | 'content' | 'kind'> & Pick<Message, 'images' | 'toolCallId'>,
->(messages: T[]): T[] {
+export function prepareLLMMessages<T extends Pick<Message, 'role' | 'content' | 'kind' | 'images' | 'toolCallId'>>(
+  messages: T[],
+): T[] {
   const out: T[] = [];
   let pendingImages: string[] = [];
   let pendingCallIds: string[] = [];
@@ -1096,7 +1085,7 @@ export function prepareLLMMessages<
 /** 单条消息的协议归一：自定义 role 转译 + 可读前缀 + 良构 UTF-16。 */
 function normalizeForLLM<T extends Pick<Message, 'role' | 'content' | 'kind'>>(m: T): T {
   const llmRole = toLLMRole(m.role);
-  const prefix = (m.kind && KIND_PREFIX[m.kind]) ?? CUSTOM_ROLE_PREFIX[m.role as string];
+  const prefix = KIND_PREFIX.get(m.kind ?? '') ?? (m.role === 'notice' ? '[系统通知]' : undefined);
   const needsRoleRewrite = llmRole !== m.role;
   // 边界硬保证：所有发往 LLM 的 string content 先规整成良构 UTF-16（孤代理→�）。杜绝孤代理经
   // JSON.stringify 编成 `\ud83d`（半个代理对）被严格 JSON 解析器（如 DeepSeek 服务端）拒收、
@@ -1108,7 +1097,7 @@ function normalizeForLLM<T extends Pick<Message, 'role' | 'content' | 'kind'>>(m
   // 二次调用会把 `[跨会话委派]` 叠成两遍——用 startsWith 兜住，两条路径都真幂等。
   const needsPrefix = !!prefix && typeof content === 'string' && content.length > 0 && !content.startsWith(prefix);
   if (!needsRoleRewrite && !needsPrefix && !contentChanged) return m;
-  const newContent = needsPrefix ? `${prefix} ${content}` : (content ?? null);
+  const newContent = needsPrefix ? `${prefix} ${content}` : content;
   return { ...m, role: llmRole, content: newContent } as T;
 }
 

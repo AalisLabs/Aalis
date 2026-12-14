@@ -12,7 +12,7 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, services } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { registerSubagents } from './subagents.js';
 import { t } from './texts.js';
@@ -83,8 +83,9 @@ const uses = {
    * 读回
    */
   storage,
-  /** 编排的 cron 与 interval 触发器经它订阅（与定时任务共用一个整分钟的节拍），cron 表达式经它校验 */
+  /** 编排的 cron 与 interval 触发器经它订阅（cron 按整分钟检查，interval 独立计时），cron 表达式经它校验 */
   cronEngine,
+  services,
   sessionManager: optional(sessionManager),
   /** 给子会话写类型或子代理模型（assignModel），停下用完预算的回合，空闲通知等它的 idle；不在时这几样做不了 */
   agent: optional(agent),

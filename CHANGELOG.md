@@ -472,6 +472,12 @@
 - @aalis/plugin-webui-server：离开 `persist` 模式（改成 `ephemeral` 或 `fixed`，含经「改成固定」）的那一次激活删掉 `data:/webui/token`，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令；删不掉（不存在的不算）时插件激活失败并写明原因。原先 token 文件一直留着，回到 `persist` 时读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
 - @aalis/plugin-webui-server：带渠道的批量更新向安装源取包信息最多同时 8 个，与市场的其余查询一样；取不到包信息（安装源查不到、包名不合法、非 2xx、连不上）时回 502「无法查询 <包名> 的可用版本」。原先所有目标同时取，安装源限流时取不到的包被报成「所选的更新版本已不在这个渠道里」（409），连不上时回 500。
 - @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
+- @aalis/plugin-agent、@aalis/schema-message：清理期间的输入按到达顺序恢复。无对话模型时先结束流，再报错。格式重试重新组装动态贡献，请求前检查中止信号。模型请求与用量事件采用同一个回复上限，历史条数包含读取前到达的插话，会话清除后丢弃迟到的用量快照。
+- @aalis/plugin-agent、@aalis/schema-message：自定义角色和消息种类可以与对象内置属性同名。空工具调用 id 在执行和归档前补齐，达到迭代上限的工具前言不作为回复发出。`followUp` 能按归档时间识别请求中的跨会话委派。
+- @aalis/plugin-skills、@aalis/plugin-custom-skills：创建时保留已登记的 alias，同一目录的更新依次读取与写入。技能文件头损坏、名称不符或附属路径与目录冲突时拒绝覆盖。清单统计全部附属文件，工具按清单里的原始路径读取。一次提示组装中的激活块共用按会话、平台和窗口筛选的结果。
+- @aalis/plugin-subagent：插件重载期间的回合和送达计入忙闲，结果只交回原发件会话。等待只取最近一轮，卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
+- @aalis/plugin-subagent、@aalis/schema-message：编排拒绝重名定义、字段类型错误和无效的启用触发器，保留其他文件占用的名称，读历史时跳过损坏的运行。远期一次性触发器等到指定时刻，概况统计保留范围内近一天的全部运行。停用后返回的保存和删除结果不再写入运行历史。
+- @aalis/plugin-subagent：编排传话核实目标会话、预算与并发名额，单向传话注明发件方不接收回复。节点超时包含建档时间，工具返回失败时依赖节点跳过。编排自己的会话不能删除该编排。技能、子代理与编排工具按参数表拒绝类型不符的输入。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。
 - @aalis/plugin-publish-review：新建、更新作品之后按作品站 `publish` 交回的版本记主人。原先发布成功之后另查一次版本，期间别处改了同名作品时，主人记在别人写的版本上。
 - @aalis/plugin-publish-review：「作品管理」页的下线与作品详情按 `WORK_NAME` 核请求行键里的作品名，不合的与认不出的行键一样回「作品选择已失效」，不查作品、不下线。原先只核字段类型，名字的写法靠作品站 `get` 顺带的过滤：作品站对不合写法的名字也交回作品时，这个名字会交给 `unpublish`。
@@ -1107,7 +1113,7 @@
 - @aalis/schema-message、@aalis/api-message-archive、@aalis/plugin-message-archive、@aalis/plugin-adapter-onebot、@aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：撤回通知指回被撤回的那一条。`findByMessageId` 改在完整历史（含压缩归档掉的）里找，窗口上限从 500 条加到 2000 条，缺省仍是 100；QQ 适配器的撤回反查传 2000，原先只在活跃历史最近 500 条里找。找到原文时通知的元数据记下它的时间戳（新的元数据键 `RecallTarget`），原文不动。撤回通知元数据里被撤回那条的平台消息 id 改记在 `recalledMessageId` 上：原先记在与登记的消息 id 键同名的 `messageId` 上，之后按这个 id 反查（引用了被撤回的那条、同一撤回事件再收到一次）先撞上撤回通知，再收到一次时第二条通知的摘录取自第一条通知。会话协议的通知加 `target`（被撤回那一条的 `itemId`）。WebUI 的撤回通知末尾有「查看原消息」，点了滚到那一条并短暂高亮，没加载的往前翻页找，翻到底还没有时写「原消息已不在会话里」；已加载的撤回通知指着的消息在时间旁边写「已撤回」。给模型看的通知正文不变。
 - @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-commands、@aalis/plugin-authority、@aalis/plugin-i18n、@aalis/plugin-session-settings、@aalis/plugin-tools、@aalis/plugin-media、@aalis/plugin-webui-server、@aalis/plugin-user-relation：界面、终端与回给人的文字不再用间隔号分隔。标签与内容之间写冒号（「新会话：<名字>」「要执行一条命令：exec」），并列的几项写逗号（「已拒绝，<人>，14:02」「思考了 2.5 秒，420 token」），标题后的计数与名字后面限定它的名字写括号（「已结束（3）」「显示名（实例名）」「平台类型档「onebot（群）」」「组名（项名）」），按键提示之间空两格；英文界面同样换成对应的写法。代码里拼接的分隔取各包字典，跟着界面语言。WebUI 左栏组头的区分段与会话数、后台面板子会话的状态、用时与 token 之间只靠间距隔开。
 - @aalis/plugin-webui-client：回合在跑时，时间线最后一行写「正在处理」与这一轮开始以来的用时（一分钟内带一位小数，与思考那行同一个写法），不论她在想、在调工具还是在输出，回合停下就没有这一行。回复末尾原先的转圈去掉，在输出的回复改标 aria-busy。
-- @aalis/api-llm、@aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-llm-openai-account：服务商不给思考文字时也显示思考的用时。流式增量加 `hiddenReasoning`（一段思考的开始与结束），OpenAI 账号插件在推理条目开始与结束时交出它；时间线上是一行「正在思考」或「思考了」与用时，服务商报了思考 token 的带上，没有可展开的内容，刷新后照样在。一次模型调用的思考 token 只在这次调用只有一段思考时记上，原先记在最后一段上：不止一段时分不出各段用了多少。
+- @aalis/api-llm、@aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-llm-openai-account：服务商不给思考文字时也显示思考的用时。流式增量加 `hiddenReasoning`（一段思考的开始与结束），OpenAI 账号插件在推理条目开始与结束时交出它；时间线上是一行「正在思考」或「思考了」与用时，服务商报了思考 token 的带上，没有可展开的内容，刷新后照样在。一次模型调用只有一段思考时才记录这次调用的思考 token。
 - @aalis/plugin-llm-openai-account（新包）、create-aalis：用 OpenAI 账号登录、花 ChatGPT 订阅额度的对话模型提供者。登录在 WebUI 插件详情的「OpenAI 账号」页上做，登录链接要在运行 Aalis 的机器的浏览器里打开；模型、能力与推理档位取账号的模型列表。create-aalis 的 full 档装上它。
 - @aalis/kernel（破坏性）、@aalis/core、@aalis/api-webui：插件定义的类型里内核只声明它读的 `name`、`uses`、`apply`。`displayName` 改由 @aalis/core 声明，类型是字符串或文字对象，原先是 `unknown`；`subsystem` 改由 @aalis/api-webui 声明，写它的包要引入 @aalis/api-webui 才通得过类型检查（只为类型时写 `import type {} from '@aalis/api-webui'`、把它列进 `devDependencies`）。运行时没有变化。
 - @aalis/kernel（破坏性）：`plugins.getStatus()` 各条的 `uses` 不再带 `key`（`apply` 的参数名），只有 `service` 与 `kind`。
@@ -1598,8 +1604,8 @@
 - @aalis/api-tools：`RegisteredTool` 加 `direct`（总是直接给模型：工具多、只把一部分直接给模型的一层也带着完整定义直接给它，分组没开的照旧不给），`ToolSummary` 带着它。
 - @aalis/plugin-tools：`getSummaries` 的结果带 `direct`。
 - @aalis/plugin-tool-search：登记时声明了 `direct` 的工具与 `alwaysDirectTools` 里的一样直出。
-- @aalis/plugin-skills：提示词里的技能贡献（`discoveryEnabled`）从一行叫模型先 `list_skills` 再 `load_skill` 的路标改成技能清单：这个会话能用的技能每个一行「名称：描述」，描述照原样，不设预算。能用的技能是会话看得见 `load_skill`（工具服务在、会话启用的工具分组里有它）时它启用的技能，看不见时不列；原先只看启用的技能，没开技能分组的会话也叫模型去调它看不见的工具。组装时没有会话不再注入。已加载技能的正文也只注入能用的：加载之后在这个会话停用了它、或关了技能分组的不再注入，也不占已加载技能的总量上限，再启用时照常；原先一直注入到 `/clear`。`discoveryEnabled` 的标签改为「在提示词里列出技能」。`load_skill` 声明 `direct`，工具多时不被折进工具搜索。
-- @aalis/plugin-skills：新增 `/skills` 指令（0 级、不确认，不带参数）：列出这个会话能用的技能（与清单同一份）的名称与描述，不加载。可选依赖 `commands`，依赖加 `@aalis/api-commands`。
+- @aalis/plugin-skills：`discoveryEnabled` 开启时，提示词按会话列出能用的技能，每行写名称与描述。工具服务在且会话按分组和单项开关能看见 `load_skill` 时，清单列出该会话启用的技能。正文注入与已加载技能的总量上限只计算能用的技能。`load_skill` 声明 `direct`，工具多时不折进搜索。
+- @aalis/plugin-skills：可选依赖 `commands`。`/skills [name] [message]` 为 0 级指令，无需确认。无参数时列出这个会话能用的技能，带名字时加载，另有附言时按附言继续处理。
 
 ### 已加载技能的总量上限，按模型窗口的比例限量
 
@@ -1607,8 +1613,8 @@
 - @aalis/api-tools：工具调用上下文 `ToolCallContext` 加 `contextWindow`（这次调用的主模型的上下文窗口，token），agent 工具循环填，不在模型回合里的调用方没有。
 - @aalis/plugin-agent：组装提示词贡献（真实回合与 `token:request` 的快照）与构造工具调用上下文时填 `contextWindow`，取这一轮的模型的 `contextLength`。
 - @aalis/plugin-agent（破坏性）：配置项 `memoryTokenBudget` 改成比例：注入的系统消息合计的额度是这次所用模型窗口乘它，默认 `0.03`（128K 窗口下约 3900 token），可设 0 到 1；原先是固定的 token 数，默认 4096。写着原先那种 token 数（大于 1）的配置校验不过，按默认值处理并记一条告警。标签改为「长期记忆预留（占模型窗口的比例）」。
-- @aalis/plugin-agent：单条工具结果的上限按估算的 token 算：结果的 `estimateTextTokens` 超过窗口乘 `toolResultMaxRatio` 时截到不超过它的最长前缀。原先按每 token 3.5 个字符换成字数截，中文每字约 1.5 token，一条中文结果最多能占到窗口的约 5 倍于设定的比例。截断那一行 info 日志写估算的 token 数与留下的字数。
-- @aalis/plugin-skills：新增配置项 `loadedMaxRatio`（已加载技能的总量上限，占模型窗口的比例，默认 0.1，可设 0.01 到 0.5）：每个会话已加载的技能激活块合计（按 token 估）不超过这次调用的模型窗口乘它。`load_skill` 加上之后超了就从最久没用的起卸（加载与读它的附属文件都算用过），结果的 `unloaded` 与说明里写明卸了哪几个；单个技能就超了的不加载、回错误；注入时按那次调用的窗口只放最近用过、放得下的几个，经 `loadSkillForSession` 加载的也受这一道限。`/clear` 与删除会话（`memory:clear` 不带类型或类型含 `context`）清空这个会话已加载的技能，原先一直留到插件重启。依赖加 `@aalis/api-llm`。
+- @aalis/plugin-agent：单条工具结果的 `estimateTextTokens` 不超过窗口乘 `toolResultMaxRatio`，包括参数错误与执行异常。截断时先给原始长度说明留出额度，说明本身放不下时只留正文前缀。
+- @aalis/plugin-skills：新增配置项 `loadedMaxRatio`（已加载技能的总量上限，占模型窗口的比例，默认 0.1，可设 0.01 到 0.5）：每个会话已加载的技能激活块合计（按 token 估）不超过这次调用的模型窗口乘它。`load_skill` 加上之后超了就从最久没用的起卸（加载与读它的附属文件都算用过），结果的 `unloaded` 与说明里写明卸了哪几个；单个技能就超了的不加载、回错误；注入时按那次调用的窗口只放最近用过、放得下的几个，指令加载的技能也按这次调用的窗口裁剪。`/clear` 与删除会话时清空这个会话已加载的技能。
 
 ### 技能不再按触发词自动加载
 
@@ -2132,7 +2138,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`ReachService` 新增 `guardLocalPort`（命令在沙箱里拒连的本机端口）与 `shareReadRoot`（读限在围栏内的档位里命令可读、不可写的根），经描述符的绑定登记、归属登记者这次激活；`ReachInput` 新增必填的 `sharedReadRoots`，并进隔离档可读的根；新增 `loopbackPort`（连的地址是本机回环时取端口）。
 - @aalis/plugin-reach：记下登记的端口与只读根，签发凭据时取快照（只读根取真实路径）；沙箱里拒连的本机端口原先恒为空。
 - @aalis/plugin-network：`serve` 开出的监听端口登记给触及，服务关闭时撤回；可选依赖 reach。
-- @aalis/plugin-skills：处处可见的技能目录登记成给命令只读的根，隔离档里命令读得到技能自带的脚本；存储给不出本机路径时记一条警告、不登记。项目的 `.aalis/skills` 只在那个项目的会话里可见，不登记（它在那个项目的会话的围栏里），别的场所的隔离档会话读它要问。
+- @aalis/plugin-skills：注册表把 `skills:source` 交来的技能目录登记为命令的只读根，隔离档里的命令也能读到技能自带的脚本。项目的 `.aalis/skills` 只在那个项目的会话里可见，不登记（它在那个项目的会话的围栏里），别的场所的隔离档会话读它要问。
 - @aalis/plugin-memory-mongodb：连接串里在本机回环上的数据库主机，逐台把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-embedding-ollama：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-embedding-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
@@ -2627,7 +2633,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-commands（破坏性）：`CommandHandler` 的返回多了一种 `CommandContinuation`（`{ continueWith }`）：入站消息里的这条指令以那段话为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、来源与平台不变，指令服务不回话；真人敲的预设 `triggerType = 'immediate'`，按点名她算；只对声明了 `immediate` 的指令生效。直接调处理函数的一方要处理它；`execute` 对它回空。`PositionalArgType` 加 `raw`：收余下的原文，从它的第一个词起到行尾照 `ExecutionInput.raw` 里敲的原样，只能写在最后，带它的指令不收选项。
 - @aalis/schema-message、@aalis/api-gateway、@aalis/api-trigger：写明预设了 `triggerType = 'immediate'` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设，平台适配器仍不设；触发插件对它不再判要不要开口，禁言期与禁言关键词照查。
 - @aalis/plugin-commands：处理函数交回接着走时，在 `inbound:command` 相位把消息的正文换成那段话、接着走后面的相位，真人敲的预设 `triggerType = 'immediate'`（群里不点名敲的照样开口，流控对它不查冷却与限速），聊天记录、时间线与交给她的都是这段话，指令那一截不记；排队的指令交回它不往下走，记一条错误。引号没闭合改在执行时按 `ExecutionInput.raw` 判，开在 `raw` 参数那一段里的照收；直接调 `execute` 的也按它给的 `raw` 判，原先只在入站相位判。
-- @aalis/plugin-skills：`/skills 名字` 给这个会话加载那个技能（露出的名字或 alias，只认 `/skills` 列出的那些；与 `load_skill` 同一份，指令没有模型窗口，加载时不按上限判），回一句已加载；`/skills 名字 后面的话` 加载之后让这条消息以后面的话接着走；认不出的名字回原因并提示用 `/skills` 看能用的。`/skills` 改为不排队：一轮在跑时也当场执行。原先 `/skills` 后面带词回多余参数。
+- @aalis/plugin-skills：`/skills 名字` 给这个会话加载那个技能（露出的名字或 alias，只认 `/skills` 列出的那些；与 `load_skill` 同一份，指令没有模型窗口，加载时不按上限判），回一句已加载；`/skills 名字 后面的话` 加载之后让这条消息以后面的话接着走；认不出的名字回原因并提示用 `/skills` 看能用的。`/skills` 不排队，一轮正在执行时也当场处理。
 - @aalis/plugin-trigger-policy：预设了 `immediate` 的消息按点名放行，不再按正文识别点名。
 - @aalis/plugin-trigger-laya：预设了 `immediate` 的消息不问模型、直接放行；禁言关键词照查。
 
@@ -2852,7 +2858,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-llm：`ChatResponse.usage` 与 `ChatStreamChunk.usage` 加可选的 `reasoningTokens`：`completionTokens` 里思考用的部分，服务商不报时没有。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：用量取应答的 `completion_tokens_details.reasoning_tokens` 填 `reasoningTokens`，流式与非流式都是。Ollama 的接口不报这一项，不变。
 - @aalis/schema-message：时间线的思考段（`reasoning_text`）加可选的 `startTime`、`endTime`（这一段第一个与最后一个增量到的时刻）与 `tokens`（这次模型调用里思考用的 token）；`StreamChunkMessage` 加可选的 `reasoningTokens`。
-- @aalis/plugin-agent：时间线的思考段记下第一个与最后一个增量到的时刻；服务商报了思考用的 token、这次调用推过思考时，记在这次调用的最后一段思考上，并在这次调用的增量推完之后另推一片 `reasoningTokens`。报的不是非负有限数的当没报。
+- @aalis/plugin-agent：时间线记录每段思考的起止时刻。一次调用恰有一段思考且服务商提供了非负有限的思考 token 数时，agent 把用量记在该段，调用的增量结束后另推一片 `reasoningTokens`。
 - @aalis/api-session-protocol：`reasoning` 条目加可选的 `durationMs`（第一个到最后一个思考增量到的间隔）与 `tokens`。
 - @aalis/plugin-session-server：思考收尾时带上用时；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。历史里时间线记了时刻的思考段各是一条、带用时与 token，没记的旧数据照旧接在前一段思考后面。
 - @aalis/plugin-webui-client：思考的标题在想时写「正在思考 N 秒」、每秒走一次，想完写「思考了 N 秒」，有 token 的带上 token 数；没记用时的写「思考」。

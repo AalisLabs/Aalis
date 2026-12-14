@@ -15,7 +15,7 @@ import {
   type BackgroundTaskOutput,
   type BackgroundTaskService,
   type BackgroundTaskStatus,
-  integerIn,
+  exitCodeOf,
   type ToolCallContext,
   type ToolCallRequest,
   type ToolDisplay,
@@ -273,11 +273,6 @@ export function errorIn(content: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** 命令类工具的退出码：按展示种类写明的键从结果里取，别的种类没有 */
-export function exitCodeOf(display: ToolDisplay | undefined, content: string): number | undefined {
-  return display?.kind === 'command' && display.result ? integerIn(content, display.result.exitCode) : undefined;
 }
 
 /** 等 promise 落定，最多等 ms，中止信号到达即返回 */
