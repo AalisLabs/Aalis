@@ -160,7 +160,7 @@ interface AuthorityService {
 }
 ```
 
-`OriginTurn` 是判发起类别要的回合信息，取执行守卫上下文的五项。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
+`OriginTurn` 是一轮的事实，取执行守卫上下文的五项：判发起类别只用 `people` 与 `inbound`，`sessionId`、`platform`、`userId` 是这一轮的事实，给工具调用上下文、触及与子任务用。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
 
 ```ts
 type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子任务），或其余

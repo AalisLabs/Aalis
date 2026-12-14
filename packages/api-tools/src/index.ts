@@ -13,7 +13,7 @@
 // - 通过 declaration merging 向 EventMap 注入 'tool:execute'、'tool:output' 与 'background:changed'
 //
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
-// 与 Message 同源同生命周期。本包不依赖 message-api（双向解耦）。
+// 与 Message 同源同生命周期。本包不直接依赖 schema-message。
 
 import type { ExecutionGuard, InboundTurn, Judgment, OperationPolicy, TurnPeople, Verdict } from '@aalis/api-authority';
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）

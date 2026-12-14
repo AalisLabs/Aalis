@@ -10,7 +10,7 @@
 
 ## 关键类型
 
-指令层级用 **name 的点路径**表达（`'memory.clear.all'`），位置参数写在 inline DSL 里：`'memory.set <key:string> [value:text]'`。handler 形参是 `(argv, ...positionals)`，不是对象式 `CommandDefinition`。
+指令层级用 **name 的点路径**表达（`'memory.clear.all'`），位置参数写在 inline DSL 里：`'memory.set <key:string> [value:text]'`。handler 形参是 `(argv, ...positionals)`。
 
 ```ts
 interface CommandArgv {

@@ -342,7 +342,7 @@ describe('设置项的门槛（setting: 能力）', () => {
   const owners = [{ platform: 'onebot', userId: 'boss' }];
   const cap = 'setting:zz-agent/groups';
 
-  it('meetsLevel：owner 恒过，封禁恒不过，其余按登记等级；门槛为 Infinity 时只有 owner', () => {
+  it('meetsLevel：owner 恒过，封禁恒不过，其余按登记等级；门槛为 owner 时只有 owner', () => {
     const m = new AuthorityManager(mkConfig({ owners }), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('1'), 1);
     m.setUserLevel(onebot('2'), 2);

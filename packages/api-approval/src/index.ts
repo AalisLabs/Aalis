@@ -3,7 +3,7 @@
  *
  * 模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批对象推给审批面，能批的人应答，结果回给
  * 发起方。审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的「要什么人批」（approver）。本包只有类型、服务描述符
- * `approvals`、卡片清洗函数 `sanitizeForCard`、`clipForCard` 与打字应答的识别 `answerWordOf`。
+ * `approvals`、卡片清洗函数 `sanitizeForCard`、`clipForCard`、参数在卡上的写法 `paramsForCard` 与打字应答的识别 `answerWordOf`。
  *
  * 三类使用方：
  * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话。能不能出卡（这一轮是不是

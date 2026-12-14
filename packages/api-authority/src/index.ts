@@ -201,7 +201,10 @@ export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
  */
 export type OriginKind = 'hand' | 'autonomous';
 
-/** 判发起回合的类别要的信息：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}） */
+/**
+ * 一轮的事实：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}）。判发起回合的类别只用 people 与
+ * inbound；sessionId、platform、userId 是这一轮的事实，给工具调用上下文、触及与子任务用
+ */
 export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound'>;
 
 /**
