@@ -2543,6 +2543,45 @@ describe('条目', () => {
     ]);
   });
 
+  it('rewind：取能回滚的回合出错时错误照旧交给调用方（记一条告警），之后的回滚照常推出', async () => {
+    const warns: string[] = [];
+    const logger: Logger = { ...silent, warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')) };
+    logger.child = () => logger;
+    const { server, sm, host, rewindable } = await setup({ logger });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const failing = deferred();
+    rewindable.holds.push(failing.promise);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    failing.reject(new Error('检查点读不出'));
+    await vi.waitFor(() => expect(warns.join('\n')).toContain('检查点读不出'));
+    const listed: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: false }];
+    rewindable.turns.set(s.id, listed);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    await vi.waitFor(() => expect(c.timeline(s.id, sub).map(shape)).toEqual([{ kind: 'rewind', turns: listed }]));
+  });
+
+  it('rewind：先开始取的一份出错时，之后开始取的新的一份照常推出', async () => {
+    const { server, sm, host, rewindable } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const failing = deferred();
+    const slow = deferred();
+    rewindable.holds.push(failing.promise, slow.promise);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    const newer: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: true }];
+    rewindable.turns.set(s.id, newer);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    failing.reject(new Error('检查点读不出'));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    slow.resolve();
+    await vi.waitFor(() => expect(c.timeline(s.id, sub).map(shape)).toEqual([{ kind: 'rewind', turns: newer }]));
+  });
+
   it('usage：推最新的用量，分项照 token:usage 原样放进条目；快照带上；没有用量的会话订阅后请求一次', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });

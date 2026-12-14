@@ -820,7 +820,14 @@ export function createTimeline(deps: TimelineDeps) {
     if (!deps.checkpoint.present) return;
     const read = ++rewindRead;
     rewindReads.set(sessionId, read);
-    const turns = await deps.checkpoint.use.turns(sessionId);
+    let turns: CheckpointTurn[];
+    try {
+      turns = await deps.checkpoint.use.turns(sessionId);
+    } catch (err) {
+      // 取出错也去掉自己这一条，被更新的读取取代了的不动；错误照旧交给调用方
+      if (rewindReads.get(sessionId) === read) rewindReads.delete(sessionId);
+      throw err;
+    }
     if (rewindReads.get(sessionId) !== read) return;
     rewindReads.delete(sessionId);
     emit(sessionId, 'item/completed', rewindItem(turns));
