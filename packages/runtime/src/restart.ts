@@ -22,7 +22,7 @@ export const READY_MESSAGE = 'aalis:ready';
  */
 export function reportReady(): Promise<void> {
   return new Promise(resolve => {
-    if (process.send) process.send({ type: READY_MESSAGE }, undefined, undefined, () => resolve());
+    if (process.send) process.send({ type: READY_MESSAGE }, () => resolve());
     else resolve();
   });
 }
@@ -291,15 +291,15 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
     if (child instanceof Error) spawnError = ` (${child.message})`;
     else {
       const outcome = await new Promise<'ready' | 'timeout' | 'died' | 'interrupted'>(resolveOutcome => {
-        const timer = setTimeout(() => resolveOutcome('timeout'), readyTimeoutMs);
+        const timer = setTimeout(() => done('timeout'), readyTimeoutMs);
         // 新进程还没报就绪时宿主发起了停机：当场让它停下（宿主的停机随后就退出本进程），不等它就绪
         const onAbort = (): void => {
           terminate(child);
           done('interrupted');
         };
-        // 新进程报就绪、退出或被打断时摘掉监听（超时与就绪一样随即退出本进程，不必摘）：它已退出之后（回滚途中）再来的 abort
-        // 不该再给它的进程组号发信号，那个号可能已归别的进程
-        const done = (o: 'ready' | 'died' | 'interrupted') => {
+        // 等待结束就摘掉监听。报就绪或超时后再来的 abort 不该停掉接手的新进程，
+        // 新进程已退出时也不该再给它的进程组号发信号，那个号可能已归别的进程
+        const done = (o: 'ready' | 'timeout' | 'died' | 'interrupted') => {
           clearTimeout(timer);
           opts.signal?.removeEventListener('abort', onAbort);
           resolveOutcome(o);

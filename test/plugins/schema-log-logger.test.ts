@@ -36,14 +36,21 @@ describe('LogHub', () => {
   });
 
   it('每个 LogHub 实例独立分配 seq（从 0 起单调递增）', () => {
-    const hub = new LogHub();
-    const seen: number[] = [];
-    hub.onEntry(e => seen.push(e.seq));
-    const log = new DefaultLogger('t', 'debug', hub);
-    log.info('a');
-    log.info('b');
-    log.info('c');
-    expect(seen).toEqual([0, 1, 2]);
+    const hubA = new LogHub();
+    const hubB = new LogHub();
+    const a: number[] = [];
+    const b: number[] = [];
+    hubA.onEntry(e => a.push(e.seq));
+    hubB.onEntry(e => b.push(e.seq));
+    const logA = new DefaultLogger('a', 'debug', hubA);
+    const logB = new DefaultLogger('b', 'debug', hubB);
+    logA.info('第一条');
+    logB.info('第一条');
+    logA.info('第二条');
+    logB.info('第二条');
+    logA.info('第三条');
+    expect(a).toEqual([0, 1, 2]);
+    expect(b).toEqual([0, 1]);
   });
 
   it('allocSeq() 与 Logger.log 共用同一计数器', () => {
@@ -130,13 +137,16 @@ describe('日志分发', () => {
     const logger = new DefaultLogger('t', 'info', hub);
     const seen: number[] = [];
     const joined: number[] = [];
+    let got = 0;
     const off = hub.onEntry(() => {
+      if (++got > 1) return;
       off();
       logger.info('回调里记的');
       hub.onEntry(next => void joined.push(next.seq));
     });
     hub.onEntry(entry => void seen.push(entry.seq));
     logger.info('第一条');
+    expect(got).toBe(1);
     expect(seen).toEqual([0, 1]);
     expect(joined).toEqual([1]);
   });
@@ -341,6 +351,13 @@ describe('DefaultLogger 附加参数与时间戳渲染', () => {
     const values = Array<string>(80000).fill('x');
     expect(() => new DefaultLogger('t', 'info', hub).info('items', ...values)).not.toThrow();
     expect(lengths).toEqual([160005]);
+  });
+
+  it('附加参数拼起来超过字符串上限时不抛错，中枢只收到一条正文', () => {
+    const { log, entries } = collect();
+    const piece = 'x'.repeat(1024 * 1024);
+    expect(() => log.info('正文', ...Array<string>(513).fill(piece))).not.toThrow();
+    expect(entries.map(entry => entry.message)).toEqual(['正文']);
   });
 
   it('没有 stack 的 Error 退化为 name: message', () => {

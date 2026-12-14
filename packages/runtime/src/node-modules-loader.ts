@@ -218,7 +218,7 @@ export const HOST_CORE_DIR: string | undefined = (() => {
  * 依赖树允许同名包存在多份，两份 core 同处一个进程时，一份造的服务描述符另一份不认，错误类的
  * instanceof 也对不上。最常见的来路是本地插件目录被装成符号链接：插件目录自带的
  * devDependencies 里那份 core 成了它运行时解析到的那份。错误由宿主的插件发现（createPluginDiscovery
- * 的 importAll）逐插件接住并记 error，其余插件照常加载。两加载器共用。
+ * 的 importDefinition）逐插件接住并记 error，其余插件照常加载。两加载器共用。
  *
  * @param hostCoreDir 宿主那份 core 的包目录（realpath）；undefined 时跳过
  * @param pluginDir 插件包目录，即两加载器 discover 写进描述符的 `metadata.dir`；缺失时跳过
@@ -266,8 +266,8 @@ export function withGeneration(href: string, generation: string): string {
  * 这一代的包目录里时，给结果带上同一个代号。于是这一代从入口起、包目录里的 ES 模块（含嵌在里面的 node_modules）
  * 全部重新求值，读的是盘上现在的文件；包目录之外的依赖照常解析，全进程仍只有一份。CommonJS 模块按文件名记在 `require`
  * 的缓存里，地址上的代号管不到：开新的一代时把文件落在包目录里的从缓存里删掉，这一代里同样从盘上重新求值。CommonJS 模块里
- * 用动态 import() 引的包内 ES 模块不在其内：发起导入的 CommonJS 模块的地址上不带代号，钩子认不出它属于哪一代，拿到的仍是
- * 上一次的那一份。
+ * 用动态 import() 或 require() 引的包内 ES 模块不在其内。发起导入的 CommonJS 模块的地址上不带代号，钩子认不出它属于哪一代，
+ * 拿到的仍是上一次的那一份。
  *
  * @param dir 包目录；解析结果与 `require` 缓存里的文件名都是解开符号链接之后的，所以取它的真实路径
  */

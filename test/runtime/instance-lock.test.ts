@@ -38,7 +38,6 @@ const SELF = 100;
 function probe(alive: Record<number, string | undefined> = {}, over: Partial<ProcessProbe> = {}): ProcessProbe {
   return {
     pid: SELF,
-    now: () => Date.now(),
     bootId: () => BOOT,
     pidNs: () => undefined,
     exists: pid => pid in alive,
@@ -240,7 +239,7 @@ describe('acquireInstanceLock', () => {
     expect(files()).toEqual(['instance.3.lock']);
   });
 
-  it('核对其余代号之后、清理之前另一个进程才建出更低代号的锁：清理只删核对过的，它留着', () => {
+  it('列出其余代号后、逐个核对尚未结束时另一个进程才建出更低代号的锁：清理只删核对过的，它留着', () => {
     writeLock(2, holder({ pid: 201 }));
     const late = join(run, 'instance.1.lock');
     const mine = probe(

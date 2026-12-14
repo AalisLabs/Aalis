@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -26,6 +27,7 @@ import {
   directorySync,
   withPluginDirectories,
 } from '../../packages/runtime/src/plugin-directories.js';
+import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -996,6 +998,17 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
   };
   const bare = (name: string): string => `export default { name: ${JSON.stringify(name)}, apply() {} };\n`;
 
+  it('撤掉之后再导入先前从它发现的包：不装载，包里的模块也不执行', async () => {
+    const evaluated = vi.fn();
+    vi.stubGlobal('zzEvaluated', evaluated);
+    plugin('late', { name: 'zz-late' }, `globalThis.zzEvaluated();\n${bare('zz-late')}`);
+    const directory = attach();
+    const [desc] = await loader.discover(silentLogger());
+    await directory.remove();
+    await expect(loader.load(desc, silentLogger())).rejects.toThrow('已不是插件来源，不装载');
+    expect(evaluated).not.toHaveBeenCalled();
+  });
+
   it('导入到一半时撤掉、删掉这个包再接上同一个目录：那一次导入出来的定义不登记', async () => {
     let reached = false;
     let release!: () => void;
@@ -1024,10 +1037,19 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
       join(root, 'gated', 'package.json'),
       JSON.stringify({ type: 'module', main: 'index.js', ...manifest }),
     );
-  // 那一遍对的时候包还没登记，无从卸下；导入落定之后，发现驱动登记前问加载器来源撤掉了没有：包的文件夹此刻的包清单读不出、
+  // 那一遍对的时候包还没登记，无从卸下。导入落定之后，发现驱动登记前问加载器来源撤掉了没有。文件夹不再是真实目录、包清单读不出、
   // 不再声明是插件、不再是这个名字（与对一遍时卸下的判据相同），或入口文件不在了，都算撤掉
   it.each([
     ['它的文件夹删了', () => rmSync(join(root, 'gated'), { recursive: true })],
+    [
+      '它的文件夹换成了指向原目录的符号链接',
+      () => {
+        const folder = join(root, 'gated');
+        const moved = join(mkdtempSync(join(root, 'moved-')), 'gated');
+        renameSync(folder, moved);
+        symlinkSync(moved, folder);
+      },
+    ],
     ['包清单删了 aalis-plugin 关键词', () => rewrite({ name: 'zz-gated' })],
     ['包清单改了名字', () => rewrite({ name: 'zz-renamed', keywords: ['aalis-plugin'] })],
     ['入口文件删了', () => rmSync(join(root, 'gated', 'index.js'))],
@@ -1051,6 +1073,31 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     await directory.sync();
     release();
     await scanning;
+    expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
+  });
+
+  it('撤掉再接上同一个目录，两次导入交出同一份定义：先前的导入晚落定，后接的句柄仍能卸下插件', async () => {
+    const started = deferred();
+    const gate = deferred();
+    vi.stubGlobal('zzPluginGate', () => {
+      started.resolve();
+      return gate.promise;
+    });
+    vi.stubGlobal('zzSharedDefinition', { name: 'zz-gated', apply() {} });
+    const source = 'export default globalThis.zzSharedDefinition;';
+    plugin('gated', { name: 'zz-gated' }, `await globalThis.zzPluginGate();\n${source}`);
+    const first = attach();
+    const syncing = first.sync();
+    await started.promise;
+    await first.remove();
+    rewrite({ name: 'zz-gated', main: 'new.js', keywords: ['aalis-plugin'] });
+    writeFileSync(join(root, 'gated', 'new.js'), source);
+    const second = attach();
+    await second.sync();
+    expect(app.plugins.getPlugin('zz-gated')?.state).toBe('active');
+    gate.resolve();
+    await syncing;
+    await second.remove();
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
   });
 

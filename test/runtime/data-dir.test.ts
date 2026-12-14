@@ -415,6 +415,16 @@ describe('initDataDir', () => {
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
   });
 
+  it('以 .init- 打头的普通文件挡住初始化，目录权限与内容不变', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    chmodSync(paths.data, 0o755);
+    writeFileSync(join(paths.data, '.init-settings'), 'x');
+    expect(() => initDataDir(paths)).toThrow(HostArgsError);
+    expect(() => initDataDir(paths)).toThrow('not empty (it contains .init-settings)');
+    expect(statSync(paths.data).mode & 0o777).toBe(0o755);
+    expect(readdirSync(paths.data)).toEqual(['.init-settings']);
+  });
+
   it('上次初始化断在发布之前留下的临时目录（名字以 .init- 打头）不挡初始化，也不沿用：主配置是 0600 的默认内容，留下的那份不改、不删', () => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     const leftover = join(paths.data, '.init-leftover', 'aalis.config.yaml');

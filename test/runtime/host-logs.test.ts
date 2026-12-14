@@ -91,6 +91,16 @@ describe('host-logs：补发途中到的实时记录', () => {
     return { path, log, logs: createHostLogs(hub, { path, flush: async () => {} }, log) };
   }
 
+  it('以最近一页最小的 seq 为 before 取上一页，两页各自升序，上一页不含分界那一条', async () => {
+    const { log, logs } = direct();
+    for (let i = 0; i < 5; i++) log.info(`日志 ${i}`);
+    const latest = await logs.recent(2);
+    expect(latest.map(entry => entry.seq)).toEqual([3, 4]);
+    const before = latest[0].seq;
+    const previous = await logs.recent(2, { before });
+    expect(previous.map(entry => entry.seq)).toEqual([1, 2]);
+  });
+
   it('比要补发的条数多：历史仍是订阅之前的，之后来的一条不少', async () => {
     const { log, logs } = direct();
     log.info('历史');

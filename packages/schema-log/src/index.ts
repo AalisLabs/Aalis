@@ -3,7 +3,7 @@
 
 import type { LogEntry } from './logger.js';
 
-export { DefaultLogger, type LogEntry, type Logger, LogHub, type LogLevel } from './logger.js';
+export { DefaultLogger, formatLocalIso, type LogEntry, type Logger, LogHub, type LogLevel } from './logger.js';
 export { summarizeError } from './render.js';
 
 // ----- 单行日志序列化契约（format ↔ parse 对偶） -----

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { inspect } from 'node:util';
-import { DefaultLogger, formatLogLine } from '@aalis/schema-log';
+import { DefaultLogger, formatLocalIso, formatLogLine } from '@aalis/schema-log';
 import { assertAbsolute } from './data-dir.js';
 import { logHub } from './log-hub.js';
 
@@ -35,7 +35,7 @@ export async function appendCrashLog(label: string, err: unknown, logFile: strin
   await mkdir(dirname(logFile), { recursive: true });
   const line = formatLogLine({
     seq: logHub.allocSeq(),
-    timestamp: new Date().toISOString(),
+    timestamp: formatLocalIso(new Date()),
     level: 'error',
     scope,
     message: `${label}: ${formatUnknownError(err)}`,

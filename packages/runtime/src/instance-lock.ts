@@ -58,7 +58,6 @@ export interface LockHolder {
 export interface ProcessProbe {
   /** 本进程的 pid */
   pid: number;
-  now(): number;
   /** 本次开机的标识：Linux 的 boot_id、macOS 的 kern.bootsessionuuid；别的平台没有 */
   bootId(): string | undefined;
   /** 本进程的 pid 命名空间（Linux）；别的平台没有 */
@@ -88,7 +87,6 @@ function run(cmd: string, args: string[]): string | undefined {
 
 export const nodeProcessProbe: ProcessProbe = {
   pid: process.pid,
-  now: () => Date.now(),
   bootId() {
     if (process.platform === 'linux') {
       try {
@@ -259,7 +257,7 @@ export function acquireInstanceLock(
       // 其余的代号里还有活着的持有者：让出刚建的这一代（读锁出错时同样先让出再抛）
       const checked = otherBlocker(runDir, blocks, file, next);
       if ('holder' in checked) return { ok: false, ...checked };
-      cleanup(runDir, checked.stale, probe);
+      cleanup(runDir, checked.stale);
       return {
         ok: true,
         lock: {
@@ -320,7 +318,7 @@ function otherBlocker(
 }
 
 /** 删掉核对过的更低代号的锁（此时都已确认不是活着的持有者），以及取锁中途退出留下的旧临时文件 */
-function cleanup(runDir: string, stale: readonly string[], probe: ProcessProbe): void {
+function cleanup(runDir: string, stale: readonly string[]): void {
   for (const file of stale) {
     try {
       unlinkSync(file);
@@ -331,7 +329,7 @@ function cleanup(runDir: string, stale: readonly string[], probe: ProcessProbe):
   for (const name of readdirSync(runDir)) {
     const path = join(runDir, name);
     try {
-      if (TEMP_PATTERN.test(name) && probe.now() - statSync(path).mtimeMs > TEMP_STALE_MS) unlinkSync(path);
+      if (TEMP_PATTERN.test(name) && Date.now() - statSync(path).mtimeMs > TEMP_STALE_MS) unlinkSync(path);
     } catch {
       /* 并发清理时可能已被删掉 */
     }

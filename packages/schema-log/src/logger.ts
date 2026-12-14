@@ -148,13 +148,18 @@ export class DefaultLogger implements Logger {
     // 将额外参数（错误对象 / 上下文等）序列化并拼到 message 末尾，
     // 避免 sink 只读 message 时丢失错误细节。**保持运行时中立**：只用纯 ES
     // 原语，不依赖 node:util / window 等任何宿主 API。
-    const tail = args.length === 0 ? '' : ` ${args.map(stringifyArg).join(' ')}`;
+    let text = message;
+    try {
+      if (args.length > 0) text = `${message} ${args.map(stringifyArg).join(' ')}`;
+    } catch {
+      // 拼出来超过引擎的字符串上限：附加参数不带，正文照记
+    }
     const entry: LogEntry = {
       seq: this.#hub.allocSeq(),
       timestamp,
       level,
       scope: this.#scope,
-      message: `${message}${tail}`,
+      message: text,
     };
     this.#hub.push(entry);
   }
@@ -168,7 +173,7 @@ export class DefaultLogger implements Logger {
  * 偏移段保证仍是合法 ISO-8601，下游解析器 (`new Date(...)`) 也能精确还原。
  * 偏移 0 时输出 `Z` 以贴近通用习惯。零运行时依赖。
  */
-function formatLocalIso(d: Date): string {
+export function formatLocalIso(d: Date): string {
   const pad = (n: number, w = 2): string => String(n).padStart(w, '0');
   const offMin = -d.getTimezoneOffset();
   const sign = offMin >= 0 ? '+' : '-';

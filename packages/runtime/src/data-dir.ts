@@ -218,9 +218,11 @@ export function initDataDir(paths: HostPaths): void {
   const alreadyInitialized = () => new HostArgsError(`The data directory is already initialized: ${paths.data}`);
   if (isDataDirInitialized(paths)) throw alreadyInitialized();
   if (existsSync(paths.data)) {
-    const foreign = readdirSync(paths.data).filter(
-      name => !LAYOUT_ENTRIES.has(name) && !name.startsWith(STAGING_PREFIX),
-    );
+    const foreign = readdirSync(paths.data, { withFileTypes: true })
+      .filter(
+        entry => !LAYOUT_ENTRIES.has(entry.name) && !(entry.name.startsWith(STAGING_PREFIX) && entry.isDirectory()),
+      )
+      .map(entry => entry.name);
     if (foreign.length > 0) {
       const shown = foreign.slice(0, 3).join(', ') + (foreign.length > 3 ? ' and more' : '');
       throw new HostArgsError(

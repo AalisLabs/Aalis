@@ -174,7 +174,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 
-日志：接口 `Logger`（四个日志方法与 `child`）定义在 `@aalis/schema-log`，core 带出它的类型；实现由宿主经 `AppOptions.logger` 注入。现成的实现与记录类型也在 `@aalis/schema-log`：`DefaultLogger` / `LogHub`、`LogEntry` / `LogLevel`、行编解码 `formatLogLine` / `parseLogLine` 与抛出值的摘要 `summarizeError`，各自的行为见该包的 README。
+日志：接口 `Logger`（四个日志方法与 `child`）定义在 `@aalis/schema-log`，core 带出它的类型；实现由宿主经 `AppOptions.logger` 注入。现成的实现与记录类型也在 `@aalis/schema-log`：`DefaultLogger` / `LogHub`、`LogEntry` / `LogLevel`、行编解码 `formatLogLine` / `parseLogLine`、时间戳的写法 `formatLocalIso` 与抛出值的摘要 `summarizeError`，各自的行为见该包的 README。
 
 ---
 

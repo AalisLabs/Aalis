@@ -30,7 +30,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 | `createFsPluginLoader(packagesDir)` | **monorepo 自托管**加载器：扫给定的 packages 目录（绝对路径，本仓库入口传 `<仓库>/packages`），复用同一 `aalis-plugin` 纯关键词正向门，入口与 node_modules 加载器同一份解析。 |
 | `createFsYamlConfigProvider(configPath, logger)` | 文件系统 + YAML 配置 provider（`configPath` 为绝对路径，读写与监听中的告警记在 `logger` 上；返回 `{config, provider}`，交给 `createConfigStore`）。保存时重新生成文件：键上方的整行注释按交来的说明写，盘上那一份里各键的次序与写在行尾的注释留着，别的整行注释不保留；生成的文本与盘上相同时不重写。 |
 | `createFsSecretsProvider(secretsPath, logger)` | 文件系统 + YAML 密钥存储（`secretsPath` 为绝对路径，`start` 传数据目录里的 `secrets.yaml`，告警记在 `logger` 上；返回 `{values, provider}`，作为 `createConfigStore` 的第三个参数）。读写、拒写与监听同配置文件，另有五处不同：文件不存在时按空映射处理、第一次保存时建出；运行中改成空文件或只剩注释时按空映射处理；临时文件一律以 0600 创建；每次保存按交来的键值整份重新生成，不沿用盘上那一份：手写的注释（行尾注释也算）不保留，键按交来的次序写；生成的文本与盘上相同时也照写，顺带把权限位收回 0600（配置文件这种情况不重写）。类型 `SecretProvider`、`SecretStoreInit` 由 `@aalis/core` 导出。 |
-| `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir` | 数据目录的解析、路径派生与初始化，`start` 用的就是这一套；参数有误时抛 `HostArgsError`（见「数据目录」）。 |
+| `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir` | 数据目录的解析、路径派生与初始化（见「数据目录」）。启动参数有误时，`parseHostArgs` 或 `resolveDataDir` 抛 `HostArgsError`。`derivePaths` 不检查参数，`start` 已校验应用名，`resolveDataDir` 已校验部署目录并把数据目录解析成绝对路径。 |
 | `createHostRestart(app, stop, strategy)` | `host-restart` 服务的实现（`@aalis/api-host-restart`）：受理一次重启请求，下一个微任务里把控制交给重启策略 `strategy.restart({ stop, rollback })`，停机与换新实例的时序由策略决定。`stop` 是宿主交来的停机函数，交回停完了没有；`start` 交的是至多等 `stopTimeoutSeconds` 的那一个，到时还没停完的交回 false。只受理一次：已受理过的再调记 debug 后返回；未受理过而停机已开始时抛错；策略失败只记 error。 |
 | `createProcessRespawnStrategy({ name, cwd })` | 进程级重启策略（子进程重生：新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时也一样；打到终端的提示以 `[<name>]` 打头，`name` 是应用名）。可选的 `signal` 由宿主在因终止信号、输出断开或插件请求的关机（`host-shutdown`）发起停机时 abort：重启途中收到这些的，还没启动新进程就不再启动，已启动、还没报就绪的让它停下（给它的进程组发 SIGTERM；Windows 上是强制结束），进程由那次停机结束，不等新进程退出：它在后台停下，这期间还占着实例锁；回滚途中收到的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版，`start` 的那次停机等策略返回才退出。停机之后、启动新进程之前等可选的 `beforeExit` 落定（出错时记一条、照样往下走）：`start` 在这里把文件日志写完，新进程一起来就轮转日志，旧一轮的尾声要先写进去。新进程没启动起来有三种来路，同样处理（有回滚凭据就回滚）：就绪前退出、操作系统没建出进程、`spawn` 当场抛错。等新进程报就绪至多等可选的 `readyTimeoutMs`（缺省 30 秒），到时按接手成功处理、本进程退出：此后新进程没报过就绪就退出的，不再回滚。回滚时的依赖重装命令自成进程组、标准输入不接终端，在终端按 Ctrl+C 打断不了它。本进程自己也是重启出来的、启动途中又受理了重启时，把数据目录交给了一个已经建出来的后继进程（接手的进程起来了，或回滚之后建出了旧版进程）就在退出之前向上一代报就绪；没有后继进程的各种结局不报。交来的 `stop` 没停完（交回 false 或抛错）时，本进程里还有没关完的插件，不与新进程并存：启动新进程，等操作系统建出它就退出（建不出的写一句原因、以 1 退出），不等它报就绪，新进程起不来也不回滚；这时交给新进程的是可选的 `unstoppedEnv`、不是 `env`（实例锁不当场交出去，见下文「前台重启的交接」）。 |
 | `createServiceRestartStrategy(hooks)` / `SERVICE_RESTART_EXIT_CODE` | 服务形态的重启策略：停掉 App 后以 75 退出，由服务管理器重新启动进程（见「实例锁」的服务形态重启）。`hooks.name` 是应用名，打到终端的提示以 `[<name>]` 打头。`hooks.beforeExit` 在退出前等到落定（被拒时记一条、照样退出），`start` 在这里把文件日志写完；`hooks.signal` 同上，退出之前 abort 了就不以 75 退出。 |
@@ -80,7 +80,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 ## 数据目录
 
-数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。它缺省放在部署目录（安装集 `appDir`）里，不在用户主目录下：没另行指定时，一个部署的配置、数据与日志都在它自己的目录里。runtime 在启动时解析一次，之后不变；进程的 cwd 不带任何语义，`start` 也不切换 cwd。覆盖顺序：
+数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。它缺省放在部署目录（安装集 `appDir`）里，不在用户主目录下：没另行指定时，一个部署的配置、数据与日志都在它自己的目录里。runtime 在启动时解析一次，之后不变。解析数据目录时，只有相对路径要用启动时的 cwd，`start` 不切换 cwd。覆盖顺序：
 
 1. 命令行 `--data <目录>`；
 2. 环境变量 `AALIS_DATA`；
@@ -214,8 +214,9 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   构建产物变了才算，改 `src/` 不算；入口就在包根的，整个包目录都算。
 - 重新导入时包目录里的模块整份重新求值、读盘上现在的文件（CommonJS 模块先从 `require` 的缓存里删掉），但包清单的
   `imports`（`#` 打头的包内别名）改了映射、包里的符号链接改了指向、包目录里嵌着的私有依赖的包清单改了入口（`exports`、
-  `main`）的，仍按本进程第一次解析的结果走：Node 自己记着这三样。CommonJS 模块里用动态 `import()` 引的包内 ES 模块
-  也仍是上一次的那一份：发起导入的 CommonJS 模块的地址上不带这一代的代号，宿主认不出它属于哪一代。这几样要生效就重启。
+  `main`）时，Node 仍沿用本进程第一次的解析结果。主包的包清单改了 `type` 也不生效，Node 记着每个文件按哪种模块格式加载。
+  CommonJS 模块里用动态 `import()` 或 `require()` 引的包内 ES 模块仍是上一次的那一份。发起导入的 CommonJS 模块的地址上
+  不带这一代的代号，宿主认不出它属于哪一代。上述改动要在重启后才生效。
 - 装载、重新导入或卸下失败只记一条错误日志，`sync()` 不拒绝，之后照常对。开始停机之后、`remove()` 之后调的不对，当场兑现。
 - `remove()` 当即摘掉目录（之后的发现不再看它，它的模块解析钩子注销），卸下调用之后在册的、定义出自这次接上的目录的各实例：
   卸的途中又有这样的实例登记上的（如热扫描从还在册的定义登记后缀实例）接着卸，resolve 时注册表里没有这样的实例。

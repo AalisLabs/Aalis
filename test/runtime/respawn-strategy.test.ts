@@ -1,3 +1,4 @@
+import type { SpawnOptions } from 'node:child_process';
 import type { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,7 +33,9 @@ const spawned = vi.hoisted(() => ({
   calls: 0,
   kills: 0,
   pid: undefined as number | undefined,
-  cwds: [] as Array<string | undefined>,
+  cwds: [] as Array<SpawnOptions['cwd']>,
+  detached: [] as Array<SpawnOptions['detached']>,
+  stdio: [] as Array<SpawnOptions['stdio']>,
   handoffs: [] as Array<string | undefined>,
   waits: [] as Array<string | undefined>,
   paths: [] as Array<string | undefined>,
@@ -45,18 +48,19 @@ vi.mock('node:child_process', async importOriginal => {
   const { EventEmitter } = await import('node:events');
   return {
     ...cp,
-    spawn: (_cmd: string, _args: string[], opts?: { cwd?: string; env?: Record<string, string | undefined> }) => {
+    spawn: (_cmd: string, _args: string[], opts?: SpawnOptions) => {
       spawned.calls++;
       const fate = spawned.fates.shift();
       if (fate && 'throws' in fate) throw fate.throws;
       spawned.cwds.push(opts?.cwd);
+      spawned.detached.push(opts?.detached);
+      spawned.stdio.push(opts?.stdio);
       spawned.handoffs.push(opts?.env?.AALIS_LOCK_HANDOFF);
       spawned.waits.push(opts?.env?.AALIS_LOCK_WAIT);
       spawned.paths.push(opts?.env?.PATH);
       const child = Object.assign(new EventEmitter(), {
         pid: spawned.pid,
         disconnect() {},
-        unref() {},
         kill() {
           spawned.kills++;
         },
@@ -82,14 +86,13 @@ let errors: string[];
 /** 发给父进程的消息；acked 是发送的回调回来了没有，ackedAtExit 是 process.exit 被调的那一刻它回来了没有 */
 const ipc = { sent: [] as unknown[], acked: false, ackedAtExit: undefined as boolean | undefined };
 const realSend = process.send;
-const realConnected = Object.getOwnPropertyDescriptor(process, 'connected');
 
-/** 让本进程连着父进程：process.connected 为真，process.send 记下消息、下一拍才回调 */
-function connectToParent(): void {
-  Object.defineProperty(process, 'connected', { value: true, configurable: true, writable: true });
-  process.send = ((message: unknown, _handle: unknown, _options: unknown, callback?: (error: Error | null) => void) => {
+/** 让本进程连着父进程，process.send 记下消息、下一拍才回调 */
+function connectToParent(beforeAck?: () => void): void {
+  process.send = ((message: unknown, callback?: (error: Error | null) => void) => {
     ipc.sent.push(message);
     setImmediate(() => {
+      beforeAck?.();
       ipc.acked = true;
       callback?.(null);
     });
@@ -102,6 +105,8 @@ beforeEach(() => {
   spawned.kills = 0;
   spawned.pid = undefined;
   spawned.cwds = [];
+  spawned.detached = [];
+  spawned.stdio = [];
   spawned.handoffs = [];
   spawned.waits = [];
   spawned.paths = [];
@@ -127,8 +132,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   process.send = realSend;
-  if (realConnected) Object.defineProperty(process, 'connected', realConnected);
-  else delete (process as { connected?: boolean }).connected;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -334,6 +337,20 @@ describe('createProcessRespawnStrategy', () => {
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
 
+  it('等就绪超时后、向父进程报就绪的回调回来之前收到停机请求，接手的新进程照常运行，本进程以 0 退出', async () => {
+    const terminating = new AbortController();
+    connectToParent(() => terminating.abort());
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 10,
+      signal: terminating.signal,
+    });
+    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    expect(ipc.ackedAtExit).toBe(true);
+    expect(spawned.kills).toBe(0);
+  });
+
   it('本进程连着父进程、停机没停完：新进程建出之后向自己的父进程报就绪，等发送的回调回来才 exit(0)', async () => {
     connectToParent();
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
@@ -408,12 +425,7 @@ describe('createProcessRespawnStrategy', () => {
     const middle = await middleSpawned;
     // 中间一代向父进程报的就绪，最老的一代从中间一代的进程上收到。最老的一代退出前向它自己的父进程报的也走这里，
     // 这时它的等待已经落定，不受影响
-    process.send = ((
-      message: unknown,
-      _handle: unknown,
-      _options: unknown,
-      callback?: (error: Error | null) => void,
-    ) => {
+    process.send = ((message: unknown, callback?: (error: Error | null) => void) => {
       middle.emit('message', message);
       setImmediate(() => callback?.(null));
       return true;
@@ -580,6 +592,8 @@ describe('createProcessRespawnStrategy', () => {
     await interruptedReinstall(0);
     // 新进程与重装命令，没有第三次（旧版）
     expect(spawned.calls).toBe(2);
+    expect(spawned.detached).toEqual([true, true]);
+    expect(spawned.stdio[1]).toEqual(['ignore', 'inherit', 'inherit']);
     expect(spawned.kills).toBe(0);
     expect(readFileSync(file, 'utf-8')).toBe('OLD');
     expect(errors.join('\n')).toContain(
@@ -587,7 +601,7 @@ describe('createProcessRespawnStrategy', () => {
     );
   });
 
-  // Ctrl+C 同时发给前台进程组里的重装命令，它多半就此失败
+  // 重装命令自成进程组，终端的 Ctrl+C 不会打断它。这里让它在宿主停机时因其他信号退出
   it('回滚的重装途中宿主发起了停机而重装失败：照实报依赖重装失败并 exit(1)', async () => {
     await expect(interruptedReinstall(null)).rejects.toMatchObject({ code: 1 });
     expect(spawned.calls).toBe(2);

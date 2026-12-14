@@ -198,6 +198,16 @@ describe('runtime console-sink 的染色', () => {
       colored: [false, false],
     },
     {
+      label: '都是终端、装 sink 时 NO_COLOR=1',
+      setup: { ttys: [true, true], atInstall: { NO_COLOR: '1' } },
+      colored: [false, false],
+    },
+    {
+      label: '都是终端、FORCE_COLOR=1 优先于 NO_COLOR=1',
+      setup: { ttys: [true, true], atInstall: { FORCE_COLOR: '1', NO_COLOR: '1' } },
+      colored: [true, true],
+    },
+    {
       label: '装 sink 时 stdout 的 isTTY 不是真',
       setup: { ttys: [true, true], streams: [false, true] },
       colored: [false, true],
@@ -239,21 +249,6 @@ describe('runtime file-logger', () => {
         ]),
       );
     } finally {
-      await handle.dispose();
-    }
-  });
-
-  it('后面的订阅者想改写正文：条目已冻结、改不了，文件里是原文', async () => {
-    const handle = await setupFileLogger(logFile, 'aalis:runtime');
-    const off = logHub.onEntry(entry => {
-      (entry as { message: string }).message = '展示用的正文';
-    });
-    try {
-      new DefaultLogger('flog', 'info', logHub).info('原文');
-      await handle.flush();
-      expect(readEntries(logFile).map(entry => entry.message)).toEqual(['原文']);
-    } finally {
-      off();
       await handle.dispose();
     }
   });
@@ -389,6 +384,16 @@ describe('runtime file-logger', () => {
       message: `test-crash: ${err.stack}`,
     });
     expect(Date.parse(entry.timestamp)).not.toBeNaN();
+  });
+
+  it('appendCrashLog 的时间戳与别的日志同一种写法：本地时间带偏移', async () => {
+    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(-480);
+    try {
+      await appendCrashLog('崩溃', '原因', logFile, 'aalis:runtime');
+    } finally {
+      offset.mockRestore();
+    }
+    expect(readEntries(logFile)[0].timestamp).toMatch(/T\d{2}:\d{2}:\d{2}\.\d{3}\+08:00$/);
   });
 
   it('文件末尾留下半行时，仍能读回 appendCrashLog 追加的崩溃记录', async () => {

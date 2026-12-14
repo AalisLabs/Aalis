@@ -36,7 +36,7 @@
 //                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
 //                      （验证加载完之后的告警：点名没有提供者的服务）
 //   AALIS_E2E_REJECT   设了就在 start 返回后留下一个未处理的拒绝，原因是打印不出的值（配 AALIS_E2E_SIGNAL 为空，不另发信号）：
-//                      验证崩溃记录照样写进日志文件
+//                      验证崩溃记录照样写进日志文件。'twice' 是同一拍里留下两个，原因是普通的 Error：验证两个都打印、崩溃记录照样留下
 //   AALIS_E2E_PLUGINS_DIR  设了才多登记两个：真的 plugin-custom-plugins，与只够它用的存储替身（self:/custom-plugins 落在数据目录的
 //                      self/custom-plugins）。验证数据目录里的插件包经插件来源的 addDirectory 装载、换新与卸下
 //
@@ -367,7 +367,10 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
     app.logger.info('e2e 写出错已处理');
   }
   // 自定义检查函数抛错的值：console 与 util.inspect 都打印不出它
-  if (process.env.AALIS_E2E_REJECT) {
+  if (process.env.AALIS_E2E_REJECT === 'twice') {
+    void Promise.reject(new Error('e2e 头一个'));
+    void Promise.reject(new Error('e2e 后一个'));
+  } else if (process.env.AALIS_E2E_REJECT) {
     void Promise.reject({
       [inspect.custom]: () => {
         throw new Error('e2e 打印不出');

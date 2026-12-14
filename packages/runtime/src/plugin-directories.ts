@@ -1,4 +1,4 @@
-import { type Dirent, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isBuiltin, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -97,9 +97,10 @@ function foldersIn(root: string): Folder[] {
  * - `discover()`：先 `primary` 的，再各目录下的（{@link foldersIn}；同一个目录里同名的只交出排在前面的那一份，后面的告警）。
  *   插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下同名的包顶掉。
  * - 每接一次是一个来源：描述符与导入出来的定义记的是这一次，不是目录的路径。撤掉之后同一个目录再接上是新的一次，先前那一次
- *   发现的包不再导入、导入出来的定义算来源已撤掉（`stale`），在途的导入落定时也一样。导入它的包的文件夹此刻按对一遍时卸下的
- *   判据已认不出它（文件夹删了、包清单读不出、不再带 aalis-plugin 关键词或不再是这个名字），或入口文件已不在盘上的，同样算
- *   来源已撤掉：别处在途的导入落定之前目录对过一遍的，那时它还没登记，无从卸下。同名的几份里谁占住名字不在这里看，由对一遍处理。
+ *   发现的包不再导入，已导入的定义算来源已撤掉（`stale`）。在途的导入落定时这一次已被撤掉的，导入失败。
+ *   按对一遍时卸下的判据已认不出这个包（文件夹删了、换成了符号链接、包清单读不出、不再带 aalis-plugin 关键词或不再是这个名字），
+ *   或入口文件已不在盘上的，同样算来源已撤掉。别处在途的导入落定之前目录对过一遍的，那时它还没登记，无从卸下。
+ *   同名的几份里谁占住名字不在这里看，由对一遍处理。
  * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
  *   发起导入的模块在这个目录里时，依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包
  *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才从发起导入的模块照常解析。于是宿主解析得到的包，包自己文件夹
@@ -123,12 +124,14 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
   const live = (source: Source): boolean => attached.get(source.dir) === source;
 
   const importFrom = async (source: Source, desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
-    if (!live(source)) throw new Error(`插件 "${desc.name}" 所在的目录 ${source.dir} 已不是插件来源，不装载`);
+    const detached = () => new Error(`插件 "${desc.name}" 所在的目录 ${source.dir} 已不是插件来源，不装载`);
+    if (!live(source)) throw detached();
     const entry = realpathSync(desc.source);
     if (!pathToFileURL(entry).href.startsWith(source.rootUrl)) {
       throw new Error(`插件 "${desc.name}" 的入口不在 ${source.dir} 里（${entry}），不装载`);
     }
     const definition = await importPluginDefinition(desc, undefined, logger, fresh);
+    if (!live(source)) throw detached();
     if (definition) origin.set(definition, { source, desc });
     return definition;
   };
@@ -168,7 +171,9 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       if (from === undefined) return primary.stale?.(definition) ?? false;
       if (!live(from.source)) return true;
       const { name, source: entry, metadata } = from.desc;
-      const manifest = readManifest(metadata?.dir as string);
+      const dir = metadata?.dir as string;
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return true;
+      const manifest = readManifest(dir);
       return !declaresPlugin(manifest) || manifest?.name !== name || !existsSync(entry);
     },
     attach(given, shared) {

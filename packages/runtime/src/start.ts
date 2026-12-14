@@ -86,8 +86,8 @@ export interface StartOptions {
   pluginLoader?: PluginLoader;
   /**
    * 彩色控制台日志，默认 true（独立部署即有全量级别）。webui-only/嵌入式/测试夹具可传 false：
-   * 此时仍把 warn/error 打到 stderr（「装了没反应」与插件解析到「另一份 @aalis/core」被拒载必须出声），
-   * 不写 info/debug、不占 stdout。
+   * 此时仍把进了日志中枢的 warn/error 打到 stderr（插件解析到「另一份 @aalis/core」被拒载这类 error 要出声；
+   * 被 `logLevel` 滤掉的 warn 不在其内），不写 info/debug、不占 stdout。
    */
   consoleSink?: boolean;
   /**
@@ -304,10 +304,8 @@ export async function start(opts: StartOptions): Promise<App> {
 
   // ── fatal handler（此后的异步启动过程都由它接住）──
   let fileLogger: FileLoggerHandle | undefined;
-  let handlingFatal = false;
+  // 崩溃记录还没写完又来一个的：各自打印、各自写崩溃记录，先写完的那一个结束进程
   const exitWithFatalLog = async (label: string, err: unknown): Promise<never> => {
-    if (handlingFatal) process.exit(1);
-    handlingFatal = true;
     // 原因是外来的值，打印它也可能抛错（会抛错的访问器、自定义检查函数）：打印不出的写一句占位，崩溃记录照写
     try {
       console.error(`${label}:`, err);
