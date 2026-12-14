@@ -31,7 +31,7 @@ function fixture() {
     list,
     get: async () => current,
     unpublish,
-    publish: async () => 'https://example.test/demo',
+    publish: async () => ({ url: 'https://example.test/demo', version: 'v1' }),
   };
   const entry = {
     id: 'pages:one',

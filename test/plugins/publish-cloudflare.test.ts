@@ -105,7 +105,7 @@ describe('Cloudflare Pages 发布', () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
     const files = [{ path: 'index.html', bytes: text('one') }];
-    expect(await m.publish('first', files, null)).toBe('https://first.works.pages.dev');
+    expect(await m.publish('first', files, null)).toMatchObject({ url: 'https://first.works.pages.dev' });
     const first = (await m.get('first'))?.version;
     if (!first) throw new Error('缺少首次版本');
     await expect(m.publish('first', files, null)).rejects.toThrow(/版本|已存在/);
@@ -340,18 +340,18 @@ describe('Cloudflare Pages 发布', () => {
     await m.publish('page', FILES, null);
     const [first] = branch('page');
     h.fake.addDeployment('page').outcome = 'failure';
-    expect(await m.publish('page', [{ path: 'index.html', bytes: text('two') }], first)).toBe(
-      'https://page.works.pages.dev',
-    );
+    expect(await m.publish('page', [{ path: 'index.html', bytes: text('two') }], first)).toMatchObject({
+      url: 'https://page.works.pages.dev',
+    });
     const [second] = branch('page');
     expect(branch('page')).toHaveLength(1);
     expect(second).not.toBe(first);
     expect(branch('other')).toHaveLength(1);
 
     h.fake.fail(`/deployments/${second}?force=true`, 500, 'temporary');
-    expect(await m.publish('page', [{ path: 'index.html', bytes: text('three') }], second)).toBe(
-      'https://page.works.pages.dev',
-    );
+    expect(await m.publish('page', [{ path: 'index.html', bytes: text('three') }], second)).toMatchObject({
+      url: 'https://page.works.pages.dev',
+    });
     const third = (await m.get('page'))?.version;
     expect(branch('page')).toEqual([second, third]);
     expect(h.logs.some(line => line.includes('page') && line.includes('temporary'))).toBe(true);
@@ -371,8 +371,23 @@ describe('Cloudflare Pages 发布', () => {
     await vi.waitFor(() => expect(branch('page')).toHaveLength(2));
     const created = branch('page').find(id => id !== first);
     h.fake.fail(`/deployments/${created}`, 500, 'temporary');
-    await expect(updating).resolves.toBe('https://page.works.pages.dev');
+    await expect(updating).resolves.toMatchObject({ url: 'https://page.works.pages.dev' });
     expect(branch('page')).toContain(first);
+  });
+
+  it('发布交回网址与这次新建的部署：部署还没落定就交回时，版本也是它，不是此刻在线的那次', async () => {
+    const m = h.site.management;
+    if (!m) throw new Error('缺少作品管理服务');
+    h.fake.queuedPolls = 1;
+    const created = await m.publish('page', FILES, null);
+    const [first] = branch('page');
+    expect(created).toEqual({ url: 'https://page.works.pages.dev', version: first });
+    const updating = m.publish('page', [{ path: 'index.html', bytes: text('two') }], first);
+    await vi.waitFor(() => expect(branch('page')).toHaveLength(2));
+    const [, second] = branch('page');
+    h.fake.fail(`/deployments/${second}`, 500, 'temporary');
+    expect(await updating).toEqual({ url: 'https://page.works.pages.dev', version: second });
+    expect((await m.get('page'))?.version).toBe(first);
   });
 
   it('下线一件有多个部署的作品：列一遍部署按它删，删在线的那次之前再核一次，列部署的请求不随要删的个数增加', async () => {
@@ -529,7 +544,7 @@ describe('Cloudflare Pages 发布', () => {
     await vi.waitFor(() => expect(branch('late')).toHaveLength(1));
     const at = Date.now();
     inWait.abort();
-    await expect(waiting).resolves.toBe('https://late.works.pages.dev');
+    await expect(waiting).resolves.toMatchObject({ url: 'https://late.works.pages.dev' });
     expect(Date.now() - at).toBeLessThan(500);
     expect(h.fake.deployments[0].polls).toBe(0);
     expect(h.logs.some(line => line.includes('late') && line.includes('还在部署'))).toBe(true);
@@ -572,7 +587,7 @@ describe('Cloudflare Pages 发布', () => {
     await vi.waitFor(() => expect(branch('flaky')).toHaveLength(1));
     const created = h.fake.requests.length;
     h.fake.fail(`/deployments/${branch('flaky')[0]}`, 500, 'temporary');
-    await expect(publishing).resolves.toBe('https://flaky.works.pages.dev');
+    await expect(publishing).resolves.toMatchObject({ url: 'https://flaky.works.pages.dev' });
     expect(h.logs.some(line => line.includes('flaky') && line.includes('还在部署'))).toBe(true);
     expect(h.fake.requests.slice(created).some(r => r.method === 'GET' && r.path.endsWith('/projects/works'))).toBe(
       false,

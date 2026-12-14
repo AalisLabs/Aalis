@@ -3,7 +3,7 @@
 //
 // 改动的工具三个：site_publish 新建、site_update 按版本更新、site_unpublish 下线。要不要人批由权限守卫按门槛判，工具只交一次
 // 判定：读文件夹的那一项（与文件工具同一种判定），更新与下线另加这件作品的判定。作品的主人是新建它的那一轮的人，记在本插件的
-// 私有目录（不发到作品站），连同记下时的版本：版本对不上（在别处改过）的不算。文件夹在范围内、不用问时，每个要发的文件也要这样，
+// 私有目录（不发到作品站），连同发布写入的版本：版本对不上（在别处改过）的不算。文件夹在范围内、不用问时，每个要发的文件也要这样，
 // 否则整个不发、不再交判定（受保护的文件不借文件夹的判定发出去）。读出要发的文件：以点开头的不发；其余的都要是静态网页的类型、
 // 不是符号链接（它可以指到文件夹之外），合计不超过上限，根上要有 index.html，有不合的整个不发并写明是哪些。令牌在作品站的配置里，
 // 本插件与模型都碰不到。
@@ -19,7 +19,6 @@ import {
   selectDestination,
   sitePathProblem,
   WORK_NAME,
-  type WorksManagement,
   type WorksSite,
   worksSite,
 } from '@aalis/api-publish';
@@ -50,7 +49,7 @@ type Holders = readonly [UserIdentity, ...UserIdentity[]];
 /** 一件作品的主人记录在私有目录里的位置：按远端身份（十六进制，身份里可能有斜杠）与作品名各一份 */
 const holdingPath = (identity: string, name: string) =>
   `uploaders/${Buffer.from(identity).toString('hex')}/${name}.json`;
-/** 读出的主人记录：people 是「平台:账号」、至少一个，version 是记下时的版本（由调用方与现在的版本比）；形状不对的当作没有 */
+/** 读出的主人记录：people 是「平台:账号」、至少一个，version 是那次发布写入的版本（由调用方与现在的版本比）；形状不对的当作没有 */
 function parseHolding(raw: string): { holders: Holders; version: unknown } | undefined {
   let value: unknown;
   try {
@@ -152,16 +151,14 @@ export default definePlugin({
       const holding = parseHolding(raw);
       return holding?.version === version ? holding.holders : undefined;
     }
-    /** 发出去之后记下主人与新的版本；记不下只记 warn：作品已经发出去了，之后这件作品只是没有主人 */
-    async function recordHolders(management: WorksManagement, name: string, holders: Holders, signal?: AbortSignal) {
+    /**
+     * 发出去之后记下主人与这次写入的版本（publish 交回的，不另读：另读到的可能已是别处写的）；记不下只记 warn：作品已经发出去了，
+     * 之后这件作品只是没有主人
+     */
+    async function recordHolders(identity: string, name: string, holders: Holders, version: string) {
       try {
-        const work = await management.get(name, signal);
-        if (!work) return;
         const people = holders.map(who => identityKey(who.platform, who.userId));
-        await storage.use.own.writeFile(
-          holdingPath(management.identity, name),
-          JSON.stringify({ people, version: work.version }),
-        );
+        await storage.use.own.writeFile(holdingPath(identity, name), JSON.stringify({ people, version }));
       } catch (err) {
         logger.use.warn(`作品 ${name} 已发出，主人没有记下：${err instanceof Error ? err.message : String(err)}`);
       }
@@ -318,8 +315,8 @@ export default definePlugin({
         const published = await current.publish(name, read, before?.version ?? null, ctx.signal);
         const [first, ...rest] = ctx.people;
         const owners = mode === 'create' ? first && ([first, ...rest] as Holders) : holders;
-        if (owners) await recordHolders(current, name, owners, ctx.signal);
-        return JSON.stringify({ url: published, files: read.length });
+        if (owners) await recordHolders(current.identity, name, owners, published.version);
+        return JSON.stringify({ url: published.url, files: read.length });
       }
       // 只能发布的旧目的地查不了同名作品，发出去就换掉这个名字原有的内容
       if (current) throw new Error('目的地能力已变化，请重新操作');

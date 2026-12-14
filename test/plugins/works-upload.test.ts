@@ -18,7 +18,7 @@ interface TestPage {
 
 function fixture() {
   let page: TestPage | undefined;
-  const publish = vi.fn(async () => 'https://example.test/demo');
+  const publish = vi.fn(async () => ({ url: 'https://example.test/demo', version: 'v1' }));
   const management = {
     identity: 'account/site',
     get: async () => undefined,
@@ -142,10 +142,10 @@ describe('浏览器上传页', () => {
 
   it('慢速发布期间拒绝重复提交与修改，同批次只能完成一次', async () => {
     const { call, publish } = fixture();
-    let finish: (url: string) => void = () => {};
+    let finish: (published: { url: string; version: string }) => void = () => {};
     publish.mockImplementation(
       () =>
-        new Promise<string>(resolve => {
+        new Promise(resolve => {
           finish = resolve;
         }),
     );
@@ -158,7 +158,7 @@ describe('浏览器上传页', () => {
       call('append', { uploadId, path: 'style.css', offset: 0, data: Buffer.from('x').toString('base64') }),
     ).toThrow(/完成/);
     await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/完成/);
-    finish('https://example.test/demo');
+    finish({ url: 'https://example.test/demo', version: 'v1' });
     expect(toSource(await first)).toContain('https://example.test/demo');
     await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/过期/);
     expect(publish).toHaveBeenCalledTimes(1);

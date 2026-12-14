@@ -29,13 +29,13 @@ export interface WorksManagement {
   readonly identity: string;
   list(signal?: AbortSignal): Promise<readonly PublishedWork[]>;
   get(name: string, signal?: AbortSignal): Promise<PublishedWork | undefined>;
-  /** 成功时交回作品的稳定入口，更新后仍使用这个网址。 */
+  /** 成功时交回作品的稳定入口（更新后仍使用这个网址）与这次写入的版本：这次写入在线时 list、get 报的就是它。 */
   publish(
     name: string,
     files: readonly SiteFile[],
     expectedVersion: string | null,
     signal?: AbortSignal,
-  ): Promise<string>;
+  ): Promise<{ url: string; version: string }>;
   /** 删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。 */
   unpublish(name: string, expectedVersion: string, signal?: AbortSignal): Promise<void>;
 }

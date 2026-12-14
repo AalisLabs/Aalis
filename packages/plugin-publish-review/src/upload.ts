@@ -220,7 +220,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
               checkPath(path, site);
               return { path, bytes: Buffer.concat(chunks) };
             });
-            const url = await management.publish(batch.name, files, batch.expectedVersion);
+            const { url } = await management.publish(batch.name, files, batch.expectedVersion);
             return t('published', { name: batch.name, url });
           } finally {
             discard(input.uploadId);

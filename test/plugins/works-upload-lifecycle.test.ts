@@ -16,7 +16,7 @@ function setup() {
   type Action = { handler(call: unknown): string | undefined | Promise<unknown> };
   let actions!: Record<string, Action>;
   let current!: (call: object) => Promise<unknown>;
-  const publish = vi.fn(async () => 'https://example.invalid/');
+  const publish = vi.fn(async () => ({ url: 'https://example.invalid/', version: 'v1' }));
   const site = {
     management: { identity: 'site', get: async () => undefined, publish },
     pathProblem: (_path: string): string | undefined => undefined,
@@ -88,6 +88,7 @@ async function installReview() {
   onTestFinished(stop);
   let actions!: Record<string, { handler: (arg: object) => Promise<string> }>;
   let create!: (args: object, ctx: object) => Promise<string>;
+  const saved: string[] = [];
   const url = 'https://example.invalid/';
   let remote: string | undefined;
   const management = {
@@ -95,7 +96,10 @@ async function installReview() {
     get: async () => (remote ? { version: remote, name: 'work', url } : undefined),
     async publish() {
       remote = 'created';
-      return url;
+      queueMicrotask(() => {
+        remote = 'other';
+      });
+      return { url, version: 'created' };
     },
   };
   await publishReview.apply({
@@ -128,13 +132,17 @@ async function installReview() {
           list: async () => [{ path: '/demo/index.html', name: 'index.html', size: 1, isDirectory: false }],
           readFile: async () => Buffer.from('a'),
         }),
-        own: { writeFile: async () => {} },
+        own: {
+          writeFile: async (_path: string, text: string) => {
+            saved.push(JSON.parse(text).version);
+          },
+        },
       },
     },
   } as never);
   const ctx = { caller: { platform: 'webui', userId: 'console' } };
   const begin = () => actions.begin.handler({ input: { name: 'work', destination: 'demo', identity: 'site' }, ctx });
-  return { stop, actions, ctx, begin, create };
+  return { stop, actions, ctx, begin, create, saved };
 }
 
 it('停用插件时撤下正在暂存文件的批次计时器', async () => {
@@ -154,6 +162,16 @@ it('停用后等待版本查询的请求不能再建上传批次', async () => {
   await stop();
   await expect(start).rejects.toThrow();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('创建完成后其他写入者换了版本时不能把它记在原创建者名下', async () => {
+  const { create, saved } = await installReview();
+  const result = await create(
+    { name: 'work', path: '/demo' },
+    { people: [{ platform: 'test', userId: 'a' }], approveFor: async () => ({ ok: true }) },
+  );
+  expect(JSON.parse(result).files).toBe(1);
+  expect(saved).toEqual(['created']);
 });
 
 it('查询版本期间批次过期不交付文件', async () => {

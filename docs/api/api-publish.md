@@ -25,7 +25,7 @@ interface WorksSite {
 - `management`：管理已部署的作品。查询以远端为准，写入前核对调用方看到的版本：
   - `identity`：远端站点的非密钥标识。改指到别的站点时变，只改显示名称时不变。
   - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version` 与可选的 `updatedAt`）。
-  - `publish(name, files, expectedVersion)`：`expectedVersion` 为 `null` 时只许新建；成功时交回作品的稳定入口，更新后网址不变。
+  - `publish(name, files, expectedVersion)`：`expectedVersion` 为 `null` 时只许新建；成功时交回 `{ url, version }`：作品的稳定入口（更新后网址不变）与这次写入的版本，这次写入在线时 `list`、`get` 报的就是它。
   - `unpublish(name, expectedVersion)`：删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。
 
 ## 目的地

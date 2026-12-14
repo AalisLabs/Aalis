@@ -7,8 +7,9 @@
 // 全部部署，网址随之打不开。生产分支不发作品：发到它上面会换掉项目的主站，网址也不是分支别名。
 //
 // 发一次：读远端状态 → 取上传凭据 → 传文件 → 建部署 → 等部署落定。建部署是提交点：之前调用方中止、插件停用或重载都放弃、
-// 不建；之后一律按发布成功交回网址，等部署落定只为报告状态。文件在资产存储里的键每次都随机取：服务端不核对键与内容、
-// 同一个键以第一次写入为准，按内容算的键别人能预先算出、抢先传别的内容上去。键不复用，所以不登记已传的键，也不先问缺哪些。
+// 不建；之后一律按发布成功交回网址与新建的部署（作为版本），等部署落定只为报告状态。文件在资产存储里的键每次都随机取：
+// 服务端不核对键与内容、同一个键以第一次写入为准，按内容算的键别人能预先算出、抢先传别的内容上去。键不复用，所以不登记
+// 已传的键，也不先问缺哪些。
 // 令牌只进发往 API 的请求头；Cloudflare 回的错误原文交出去之前去掉令牌与上传凭据。
 // ============================================================
 
@@ -266,16 +267,16 @@ function pagesSite(
   }
 
   /**
-   * 传文件、建部署、等它落定，交回部署成功了没有。建部署是提交点：之前 signal 中止就放弃、不建，建部署的请求本身不接 signal
-   * （发出去了由服务端定）；之后等部署落定只为报告状态，落在别的终态报没成功，等满时限、中止或读状态失败时记一条日志、交回
-   * false，不报失败
+   * 传文件、建部署、等它落定，交回新建的部署的 id 与它成功了没有。建部署是提交点：之前 signal 中止就放弃、不建，建部署的请求
+   * 本身不接 signal（发出去了由服务端定）；之后等部署落定只为报告状态，落在别的终态报没成功，等满时限、中止或读状态失败时记
+   * 一条日志、交回没成功，不报失败
    */
   async function upload(
     name: string,
     files: readonly SiteFile[],
     signal: AbortSignal,
     beforeCreate?: () => Promise<void>,
-  ): Promise<boolean> {
+  ): Promise<{ id: string; live: boolean }> {
     const { jwt } =
       (await call<Record<string, unknown> | null>('取上传凭据', `${project}/upload-token`, cfg.apiToken, signal)) ?? {};
     if (!filled(jwt)) throw new Error('Cloudflare 上传凭据认不出');
@@ -310,9 +311,9 @@ function pagesSite(
       deployment = await settled(created, signal);
     } catch (err) {
       log.warn(`作品 ${name} 的部署 ${created.id} 已建好、还在部署，没等到结果，照样按发布成功交回网址:`, err);
-      return false;
+      return { id: created.id, live: false };
     }
-    if (successful(deployment)) return true;
+    if (successful(deployment)) return { id: created.id, live: true };
     const { name: stage, status } = deployment.latest_stage ?? {};
     throw new Error(`部署没成功：停在 ${stage} 阶段（${status}）`);
   }
@@ -356,7 +357,7 @@ function pagesSite(
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能发布');
           if ((latest?.id ?? null) !== expectedVersion) throw new Error('作品版本已变化或已存在');
           let older: readonly Deployment[] = [];
-          const live = await upload(name, files, op, async () => {
+          const { id, live } = await upload(name, files, op, async () => {
             older = await unchanged(name, latest, '上传', op);
           });
           // 新部署成功之后删掉更早的：旧部署各有自己的网址，不删旧内容照样能打开。删不完不算发布失败，下次更新或下线接着删
@@ -365,7 +366,7 @@ function pagesSite(
               log.warn(`作品 ${name} 已更新，更早的部署没删完，下次更新或下线时接着删:`, err),
             );
           }
-          return url;
+          return { url, version: id };
         });
       },
       unpublish(name, expectedVersion, signal) {
