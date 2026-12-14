@@ -3,6 +3,8 @@
  * 支持：四则运算、幂运算、括号、常量、数学函数
  */
 
+import { finite } from './numeric.js';
+
 // ===== 常量 =====
 const CONSTANTS: Record<string, number> = {
   pi: Math.PI,
@@ -68,10 +70,11 @@ const FUNCTIONS_2: Record<string, (a: number, b: number) => number> = {
 };
 
 // ===== 可变参数函数 =====
+const average = (args: number[]) => args.reduce((a, b) => a + b, 0) / args.length;
 const FUNCTIONS_VAR: Record<string, (args: number[]) => number> = {
   sum: args => args.reduce((a, b) => a + b, 0),
-  avg: args => args.reduce((a, b) => a + b, 0) / args.length,
-  mean: args => args.reduce((a, b) => a + b, 0) / args.length,
+  avg: average,
+  mean: average,
   product: args => args.reduce((a, b) => a * b, 1),
 };
 
@@ -185,8 +188,8 @@ function tokenize(expr: string): Token[] {
         if (i < len && /[+-]/.test(expr[i])) num += expr[i++];
         while (i < len && /[0-9]/.test(expr[i])) num += expr[i++];
       }
-      const val = parseFloat(num);
-      if (Number.isNaN(val)) throw new Error(`无效数字: ${num}`);
+      const val = Number(num);
+      if (!Number.isFinite(val)) throw new Error(`无效数字: ${num}`);
       tokens.push({ type: 'number', value: num, num: val });
       continue;
     }
@@ -236,13 +239,9 @@ class Parser {
   private vars: ReadonlyMap<string, number>;
   private pos = 0;
 
-  constructor(tokens: Token[], vars: ReadonlyMap<string, number> = new Map()) {
+  constructor(tokens: Token[], vars: ReadonlyMap<string, number>) {
     this.tokens = tokens;
     this.vars = vars;
-  }
-
-  private peek(): Token {
-    return this.tokens[this.pos];
   }
 
   /** 返回当前未消费的 token（用于外部检查表达式是否已完全解析） */
@@ -254,31 +253,28 @@ class Parser {
     return this.tokens[this.pos++];
   }
 
-  private expect(type: TokenType, value?: string): Token {
+  private closeParen() {
     const tok = this.consume();
-    if (tok.type !== type || (value !== undefined && tok.value !== value)) {
-      throw new Error(`期望 ${type}${value ? `(${value})` : ''}，得到 ${tok.type}(${tok.value})`);
-    }
-    return tok;
+    if (tok.type !== 'rparen') throw new Error(`期望 rparen，得到 ${tok.type}(${tok.value})`);
   }
 
   // expr = term (('+' | '-') term)*
   parseExpr(): number {
     let result = this.parseTerm();
-    while (this.peek().type === 'op' && (this.peek().value === '+' || this.peek().value === '-')) {
+    while (this.current().type === 'op' && (this.current().value === '+' || this.current().value === '-')) {
       const op = this.consume().value;
       const right = this.parseTerm();
-      result = op === '+' ? result + right : result - right;
+      result = finite(op === '+' ? result + right : result - right);
     }
     return result;
   }
 
-  // term = power (('*' | '/' | '%') power)*
+  // term = unary (('*' | '/' | '%') unary)*
   private parseTerm(): number {
-    let result = this.parsePower();
-    while (this.peek().type === 'op' && '*/%'.includes(this.peek().value)) {
+    let result = this.parseUnary();
+    while (this.current().type === 'op' && '*/%'.includes(this.current().value)) {
       const op = this.consume().value;
-      const right = this.parsePower();
+      const right = this.parseUnary();
       if (op === '*') result *= right;
       else if (op === '/') {
         if (right === 0) throw new Error('除以零');
@@ -287,34 +283,35 @@ class Parser {
         if (right === 0) throw new Error('模零');
         result %= right;
       }
+      finite(result);
     }
     return result;
   }
 
-  // power = unary ('^' power)?   (右结合)
+  // power = atom ('^' unary)?   (右结合)
   private parsePower(): number {
-    let base = this.parseUnary();
-    if (this.peek().type === 'op' && this.peek().value === '^') {
+    let base = this.parseAtom();
+    if (this.current().type === 'op' && this.current().value === '^') {
       this.consume();
-      const exp = this.parsePower(); // 右结合递归
-      base = base ** exp;
+      const exp = this.parseUnary(); // 右结合递归
+      base = finite(base ** exp);
     }
     return base;
   }
 
-  // unary = ('+' | '-') unary | atom
+  // unary = ('+' | '-') unary | power
   private parseUnary(): number {
-    if (this.peek().type === 'op' && (this.peek().value === '+' || this.peek().value === '-')) {
+    if (this.current().type === 'op' && (this.current().value === '+' || this.current().value === '-')) {
       const op = this.consume().value;
       const val = this.parseUnary();
       return op === '-' ? -val : val;
     }
-    return this.parseAtom();
+    return this.parsePower();
   }
 
   // atom = number | ident | ident '(' args ')' | '(' expr ')'
   private parseAtom(): number {
-    const tok = this.peek();
+    const tok = this.current();
 
     // 数字
     if (tok.type === 'number') {
@@ -328,18 +325,18 @@ class Parser {
       const name = tok.value;
 
       // 函数调用
-      if (this.peek().type === 'lparen') {
+      if (this.current().type === 'lparen') {
         this.consume(); // (
         const args: number[] = [];
-        if (this.peek().type !== 'rparen') {
+        if (this.current().type !== 'rparen') {
           args.push(this.parseExpr());
-          while (this.peek().type === 'comma') {
+          while (this.current().type === 'comma') {
             this.consume();
             args.push(this.parseExpr());
           }
         }
-        this.expect('rparen');
-        return this.callFunction(name, args);
+        this.closeParen();
+        return finite(this.callFunction(name, args));
       }
 
       // 变量优先于常量
@@ -353,7 +350,7 @@ class Parser {
     if (tok.type === 'lparen') {
       this.consume();
       const val = this.parseExpr();
-      this.expect('rparen');
+      this.closeParen();
       return val;
     }
 
@@ -398,10 +395,11 @@ export function compileExpression(expression: string, varNames: readonly string[
 
     // 确保整个表达式已消费
     const remaining = parser.current();
-    if (remaining && remaining.type !== 'eof') {
+    if (remaining.type !== 'eof') {
       throw new Error(`表达式末尾有多余内容: '${remaining.value}'`);
     }
 
+    if (!Number.isFinite(result)) throw new Error('计算结果不是有限数');
     return result;
   };
 }

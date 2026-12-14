@@ -11,18 +11,29 @@ export interface OfficeLocal {
 }
 
 /** 保存工具的可选参数 filename：给了存到它，没给存到建文档时给的位置（没批的保存文档留着，可以换个位置再存） */
-export const SAVE_FILENAME = {
-  type: 'string',
-  description: '保存到哪：文件名或相对当前目录的路径，或绝对路径；不给时存到建文档时给的位置',
-};
+export function saveParameters() {
+  return {
+    type: 'object' as const,
+    properties: {
+      docId: { type: 'string', description: '文档会话 ID' },
+      filename: {
+        type: 'string',
+        description: '保存文件名、相对当前目录的路径或绝对路径。省略时使用创建文档时指定的位置',
+      },
+    },
+    required: ['docId'],
+  };
+}
 
 /** 把文档存到本机：文件名接在当前目录后（绝对路径原样），按写交判定；交回写入的真实路径 */
 export async function saveLocal(
   local: OfficeLocal,
   ctx: ToolCallContext,
-  filename: string,
+  original: string,
   data: Buffer,
+  filename: unknown = original,
 ): Promise<string> {
+  if (typeof filename !== 'string' || !filename.trim()) throw new Error('保存路径不能为空');
   const call = await localCall(local, ctx);
   const path = call.credential.at(filename);
   return (await call.open([{ effect: 'write', path }])).writeFile(path, data);
@@ -34,8 +45,7 @@ const DOWNLOAD_TIMEOUT_MS = 15_000;
 
 /**
  * 从网址或本机路径加载图片，格式按文件头认（不看扩展名与 Content-Type），内容不是图片的抛错。
- * - http/https 网址：外部网址没有范围管，先按范围外交判定（按普通门槛判、要确认），没放行抛它的原因；过了经网络服务当不可信网址
- *   下载，带超时，按流式累计限额读取响应体；这次工具调用中止时随之停下，抛中止原因
+ * - http/https 网址按联网条件交触及判定，再限时、限量下载。
  * - 其它是本机路径：接在当前目录后，按读交判定，经本机文件视图读
  */
 export async function loadImage(

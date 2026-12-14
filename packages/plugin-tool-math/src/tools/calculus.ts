@@ -1,5 +1,6 @@
 import type { BoundTools } from '@aalis/api-tools';
 import { compileExpression } from '../lib/expression.js';
+import { finite, readOperation, resultJson } from '../lib/numeric.js';
 
 /** 积分分段数上限：与同包 primes_in_range 的范围上限一致，远超 Simpson 法实际所需 */
 const MAX_INTEGRAL_N = 1_000_000;
@@ -41,8 +42,9 @@ export function registerCalculusTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
-        const expr = String(args.expression);
+        const op = readOperation(args);
+        const expr = args.expression;
+        if (typeof expr !== 'string') throw new Error('表达式必须为字符串');
         const compiled = compileExpression(expr, ['x']);
         // 每次求值前查一次总时长，超出即抛错，由下方 catch 转成 error 返回。
         // 只有积分的求值次数随 n 增长，其余操作的次数固定，提示里不提 n
@@ -57,27 +59,28 @@ export function registerCalculusTools(tools: BoundTools): void {
 
         switch (op) {
           case 'derivative': {
-            const xVal = Number(args.x ?? 0);
-            const order = Number(args.order ?? 1);
+            const xVal = finite(args.x);
+            const order = finite(args.order, 1);
             if (order === 1) {
               const h = 1e-7;
               // 五点差分公式 (更精确)
               const d =
                 (-evalFn(xVal + 2 * h) + 8 * evalFn(xVal + h) - 8 * evalFn(xVal - h) + evalFn(xVal - 2 * h)) / (12 * h);
-              return JSON.stringify({ expression: expr, x: xVal, derivative: d, order: 1 });
+              return resultJson({ expression: expr, x: xVal, derivative: d, order: 1 });
             }
             if (order === 2) {
               const h = 1e-5;
               const d2 = (evalFn(xVal + h) - 2 * evalFn(xVal) + evalFn(xVal - h)) / (h * h);
-              return JSON.stringify({ expression: expr, x: xVal, derivative: d2, order: 2 });
+              return resultJson({ expression: expr, x: xVal, derivative: d2, order: 2 });
             }
             return JSON.stringify({ error: '仅支持 1 阶和 2 阶导数' });
           }
 
           case 'integral': {
-            const a = Number(args.a ?? 0);
-            const b = Number(args.b ?? 1);
-            const n = Math.round(Number(args.n ?? 1000));
+            const a = finite(args.a);
+            const b = finite(args.b);
+            const n = finite(args.n, 1000);
+            if (a > b) throw new Error('积分区间逆序');
             if (n < 2 || n % 2 !== 0) {
               return JSON.stringify({ error: 'n 必须为 ≥2 的偶数' });
             }
@@ -92,47 +95,52 @@ export function registerCalculusTools(tools: BoundTools): void {
               sum += (i % 2 === 0 ? 2 : 4) * evalFn(xi);
             }
             const result = (h / 3) * sum;
-            return JSON.stringify({ expression: expr, a, b, n, integral: result });
+            return resultJson({ expression: expr, a, b, n, integral: result });
           }
 
           case 'find_root': {
-            const method = String(args.method ?? 'newton');
+            const { method = 'newton' } = args;
 
             if (method === 'bisection') {
-              const a = Number(args.a ?? -10);
-              const b = Number(args.b ?? 10);
+              const a = finite(args.a);
+              const b = finite(args.b);
               const root = bisection(evalFn, a, b);
               if (root === null) return JSON.stringify({ error: '在给定区间内未找到根（需要 f(a) 和 f(b) 异号）' });
-              return JSON.stringify({ expression: expr, method: 'bisection', root, f_root: evalFn(root) });
+              return resultJson({ expression: expr, method: 'bisection', root, f_root: evalFn(root) });
             }
 
             // Newton-Raphson
-            let x = Number(args.x ?? 0);
+            if (method !== 'newton') throw new Error('无效的求根方法');
+            const rootResult = (root: number, iterations: number, f_root: number) =>
+              resultJson({ expression: expr, method, root, iterations, f_root });
+            let x = finite(args.x, 0);
             const h = 1e-8;
             for (let i = 0; i < 1000; i++) {
               const fx = evalFn(x);
-              if (Math.abs(fx) < 1e-12) {
-                return JSON.stringify({ expression: expr, method: 'newton', root: x, iterations: i, f_root: fx });
-              }
-              const dfx = (evalFn(x + h) - evalFn(x - h)) / (2 * h);
-              if (Math.abs(dfx) < 1e-15) {
+              if (fx === 0) return rootResult(x, i, fx);
+              const dfx = finite((evalFn(x + h) - evalFn(x - h)) / (2 * h));
+              if (dfx === 0) {
                 return JSON.stringify({ error: '导数为零，牛顿法无法继续。试试 bisection 方法或换一个初始点' });
               }
-              x = x - fx / dfx;
+              // 仅凭函数值小无法判断收敛，缩放后的方程在初值处就可能满足它。
+              const step = finite(fx / dfx);
+              if (Math.abs(step) < 1e-12 && Math.abs(fx) < 1e-12) return rootResult(x, i, fx);
+              x = finite(x - step);
             }
             return JSON.stringify({ error: `牛顿法未收敛（1000 次迭代），当前 x = ${x}` });
           }
 
           case 'limit_sequence': {
             // 代入递增的大 n（仍以 x 为变量）近似极限
-            const steps = Number(args.n ?? 100);
+            const steps = finite(args.n, 100);
+            if (!Number.isSafeInteger(steps) || steps < 1) throw new Error('数列项数必须是正整数');
             const values: { n: number; value: number }[] = [];
             for (const n of [10, 100, 1000, 10000, 100000, steps]) {
               values.push({ n, value: evalFn(n) });
             }
             // 取最后一个作为近似极限
             const approx = values[values.length - 1].value;
-            return JSON.stringify({ expression: expr, approximateLimit: approx, convergence: values });
+            return resultJson({ expression: expr, approximateLimit: approx, convergence: values });
           }
 
           default:
@@ -147,20 +155,23 @@ export function registerCalculusTools(tools: BoundTools): void {
 
 // 二分法求根
 function bisection(f: (x: number) => number, a: number, b: number): number | null {
-  let fa = f(a),
-    fb = f(b);
-  if (fa * fb > 0) return null;
+  if (a > b) throw new Error('求根区间逆序');
+  let fa = f(a);
+  const fb = f(b);
+  if (fa === 0) return a;
+  if (fb === 0) return b;
+  if (Math.sign(fa) === Math.sign(fb)) return null;
   for (let i = 0; i < 100; i++) {
-    const mid = (a + b) / 2;
+    const mid = a / 2 + b / 2;
     const fm = f(mid);
-    if (Math.abs(fm) < 1e-12 || (b - a) / 2 < 1e-12) return mid;
-    if (fa * fm < 0) {
+    if (fm === 0) return mid;
+    if (mid === a || mid === b) return Math.abs(fm) < 1e-12 ? mid : null;
+    if (Math.sign(fa) !== Math.sign(fm)) {
       b = mid;
-      fb = fm;
     } else {
       a = mid;
       fa = fm;
     }
   }
-  return (a + b) / 2;
+  return null;
 }

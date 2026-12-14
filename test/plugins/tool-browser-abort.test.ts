@@ -29,8 +29,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   关掉之后、还没有步骤发给新页面时停下的，也照停下的结果交回（steps 为空），不报成一件都没做。
 // - 页数到上限时只关没有调用在用的页面（其中最久没访问的那个）；开着的页面都有调用在用时一页不关，这次开新页面报错。
 //   browser_navigate 取到页面（复用的或新开登记的）与记上在用在同一拍里，同一拍里另一次导航要开新页面时不会把它当成没人在用。
-//   正在开、还没登记进页面表的页面也算进页数（算在用），几次导航同时开新页面时开出来的页数不超过上限；开页失败、停下或登记
-//   进页面表时不再算正在开。
+//   正在开、还没登记进页面表的页面也算进页数（算在用），几次导航同时开新页面时开出来的页数不超过上限；发出开页请求后停下的，
+//   迟到的页面关闭后才释放名额。
 // - browser_navigate 开了新页面之后出错：pageId 没有交出，这一页没有别的调用在用就关掉、从页面表里摘掉，不占页数；
 //   复用的页面出错时照旧开着。
 // 插件停用时浏览器还在启动：插件把这次激活的信号交给启动器，启动器随之强杀正在启动的浏览器，发起启动的调用报已停用；启动完成
@@ -688,15 +688,16 @@ describe('页数到上限时只关没有调用在用的页面', () => {
     expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
   });
 
-  it('开页途中停下之后不再算正在开：下一次开新页面照常开', async () => {
+  it('发出开页请求前停下会释放名额，下一次导航可以开页', async () => {
     const { call } = await start({ maxPages: 1 });
-    fake.ctl.opening = deferred().promise;
+    const launching = deferred();
+    fake.ctl.launching = launching.promise;
     const ac = new AbortController();
     const stopped = call('browser_navigate', { url: URL }, ac.signal);
-    await macrotask();
+    await vi.waitFor(() => expect(fake.launch).toHaveBeenCalled());
     ac.abort();
     expect(await within(stopped, 500)).toEqual({ error: 'This operation was aborted' });
-    fake.ctl.opening = null;
+    launching.resolve();
 
     expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
   });

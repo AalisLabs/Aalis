@@ -1,4 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
+import { finite, readOperation } from '../lib/numeric.js';
 export function registerBaseConvertTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -26,25 +27,23 @@ export function registerBaseConvertTools(tools: BoundTools): void {
             },
             value2: { type: 'string', description: '第二个操作数 / 移位位数' },
           },
-          required: ['operation'],
+          required: ['operation', 'value'],
         },
       },
     },
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
+        const op = readOperation(args);
 
+        const { value } = args;
+        if (typeof value !== 'string' || !value.trim()) throw new Error('需要非空数值字符串');
+        const fromBase = finite(args.fromBase, 10);
         switch (op) {
           case 'convert': {
-            const value = String(args.value ?? '0');
-            const fromBase = Number(args.fromBase ?? 10);
-            const toBase = Number(args.toBase ?? 10);
-            if (fromBase < 2 || fromBase > 36 || toBase < 2 || toBase > 36) {
-              return JSON.stringify({ error: '进制范围 2-36' });
-            }
-            const decimal = parseInt(value, fromBase);
-            if (Number.isNaN(decimal)) return JSON.stringify({ error: `无效的 ${fromBase} 进制数: ${value}` });
+            const toBase = finite(args.toBase, 10);
+            checkBase(toBase);
+            const decimal = parseInteger(value, fromBase);
             return JSON.stringify({
               input: value,
               fromBase,
@@ -55,10 +54,7 @@ export function registerBaseConvertTools(tools: BoundTools): void {
           }
 
           case 'to_all': {
-            const value = String(args.value ?? '0');
-            const fromBase = Number(args.fromBase ?? 10);
-            const decimal = parseInt(value, fromBase);
-            if (Number.isNaN(decimal)) return JSON.stringify({ error: `无效的 ${fromBase} 进制数: ${value}` });
+            const decimal = parseInteger(value, fromBase);
             return JSON.stringify({
               input: value,
               fromBase,
@@ -70,10 +66,8 @@ export function registerBaseConvertTools(tools: BoundTools): void {
           }
 
           case 'bitwise': {
-            const bitwiseOp = String(args.bitwiseOp ?? 'AND');
-            const a = parseInt(String(args.value ?? '0'), Number(args.fromBase ?? 10));
-            if (Number.isNaN(a)) return JSON.stringify({ error: '无效的数值 a' });
-
+            const { bitwiseOp } = args;
+            const a = parseInteger(value, fromBase);
             if (bitwiseOp === 'NOT') {
               const result = ~a;
               return JSON.stringify({
@@ -83,9 +77,7 @@ export function registerBaseConvertTools(tools: BoundTools): void {
               });
             }
 
-            const b = parseInt(String(args.value2 ?? '0'), Number(args.fromBase ?? 10));
-            if (Number.isNaN(b)) return JSON.stringify({ error: '无效的数值 b' });
-
+            const b = parseInteger(args.value2, fromBase);
             let result: number;
             let symbol: string;
             switch (bitwiseOp) {
@@ -122,28 +114,26 @@ export function registerBaseConvertTools(tools: BoundTools): void {
           }
 
           case 'float_analyze': {
-            const value = parseFloat(String(args.value ?? '0'));
-            if (Number.isNaN(value)) return JSON.stringify({ error: '无效的浮点数' });
-            const buf = new ArrayBuffer(8);
-            new Float64Array(buf)[0] = value;
-            const view = new DataView(buf);
+            const number = finite(Number(value));
+            const view = new DataView(new ArrayBuffer(8));
+            view.setFloat64(0, number);
             const hi = view.getUint32(0);
             const lo = view.getUint32(4);
             const bits = hi.toString(2).padStart(32, '0') + lo.toString(2).padStart(32, '0');
             const sign = bits[0];
             const exponent = bits.slice(1, 12);
             const mantissa = bits.slice(12);
-            const expValue = parseInt(exponent, 2) - 1023;
+            const expValue = Math.max(1, parseInt(exponent, 2)) - 1023;
             return JSON.stringify({
-              value,
+              value: number,
               sign: sign === '0' ? '+' : '-',
               exponentBits: exponent,
               exponentValue: expValue,
               mantissaBits: mantissa,
-              isNaN: Number.isNaN(value),
-              isFinite: Number.isFinite(value),
-              isInteger: Number.isInteger(value),
-              isSafeInteger: Number.isSafeInteger(value),
+              isNaN: false,
+              isFinite: true,
+              isInteger: Number.isInteger(number),
+              isSafeInteger: Number.isSafeInteger(number),
               epsilon: Number.EPSILON,
               maxSafeInteger: Number.MAX_SAFE_INTEGER,
             });
@@ -157,4 +147,17 @@ export function registerBaseConvertTools(tools: BoundTools): void {
       }
     },
   });
+}
+
+function checkBase(base: number) {
+  if (!Number.isInteger(base) || base < 2 || base > 36) throw new Error('进制范围 2-36');
+}
+
+function parseInteger(input: unknown, base: number) {
+  checkBase(base);
+  if (typeof input !== 'string' || !/^[-+]?[0-9a-z]+$/i.test(input)) throw new Error('无效整数');
+  const value = Number.parseInt(input, base);
+  if (!Number.isSafeInteger(value) || [...input.replace(/^[+-]/, '')].some(ch => Number.parseInt(ch, 36) >= base))
+    throw new Error('数位无效或超出安全整数范围');
+  return value;
 }

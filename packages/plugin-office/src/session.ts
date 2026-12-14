@@ -16,7 +16,7 @@ interface DocSession {
  */
 export class DocSessionManager {
   // 有界：max 50 + 30min 滑动 TTL（每次 require 刷新存活）。
-  // 活跃文档（持续 add → 持续 require）不会被逐出；只清理 >30min 未操作的废弃（创建后从未 save）会话。
+  // 超过容量时，逐出最久未访问的文档。
   private sessions = createBoundedMap<string, DocSession>({ max: 50, ttlMs: 30 * 60 * 1000 });
 
   create(type: DocType, filename: string, doc: unknown): string {
@@ -37,7 +37,8 @@ export class DocSessionManager {
   /** 获取会话或抛出错误（简化工具代码） */
   require(id: string, expectedType?: DocType): DocSession {
     const session = this.sessions.get(id);
-    if (!session) throw new Error(`文档不存在或已过期（超 30 分钟未操作会自动释放）；请重新 create: ${id}`);
+    if (!session)
+      throw new Error(`文档不存在或已过期（30 分钟未操作或超过 50 份时释放最久未访问的文档）；请重新 create: ${id}`);
     if (expectedType && session.type !== expectedType) {
       throw new Error(`文档类型不匹配: 期望 ${expectedType}，实际 ${session.type}`);
     }

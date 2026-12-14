@@ -1,4 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
+import { finite, resultJson } from '../lib/numeric.js';
 
 // ===== 单位转换映射 =====
 
@@ -196,14 +197,13 @@ export function registerConversionTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const value = Number(args.value);
-        const from = String(args.from);
-        const to = String(args.to);
-
+        const value = finite(args.value);
+        const { from, to } = args;
+        if (typeof from !== 'string' || typeof to !== 'string') throw new Error('单位必须为字符串');
         // 温度特殊处理
         if (isTemperature(from) && isTemperature(to)) {
           const result = convertTemperature(value, from, to);
-          return JSON.stringify({ value, from, to, result });
+          return resultJson({ value, from, to, result });
         }
 
         // 查找单位所属分类
@@ -216,11 +216,9 @@ export function registerConversionTools(tools: BoundTools): void {
           return JSON.stringify({ error: `单位不兼容: ${from}(${fromCat.cat.label}) 和 ${to}(${toCat.cat.label})` });
         }
 
-        // base = value * fromFactor, result = base / toFactor
-        const base = value * fromCat.cat.units[from].factor;
-        const result = base / toCat.cat.units[to].factor;
+        const result = value * (fromCat.cat.units[from].factor / toCat.cat.units[to].factor);
 
-        return JSON.stringify({
+        return resultJson({
           value,
           from: `${from} (${fromCat.cat.units[from].label})`,
           to: `${to} (${toCat.cat.units[to].label})`,

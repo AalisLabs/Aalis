@@ -52,7 +52,7 @@ export default definePlugin({
 | `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素 |
 | `browser_click` | 点击页面元素 |
 | `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交） |
-| `browser_screenshot` | 对指定页面截图（可截整页或指定元素）。PNG 一律先落在 `tmp` 根，文本结果恒带 `ref`；这次调用的主模型能看图时，PNG 同时随工具结果的 `images` 交出。两种情况下文本结果都不含 base64（见下节） |
+| `browser_screenshot` | 对指定页面截图（可截整页或指定元素）。PNG 存为会话附件，存储成功时文本结果带 `ref`；这次调用的主模型能看图时，PNG 同时随工具结果的 `images` 交出。两种情况下文本结果都不含 base64（见下节） |
 | `browser_get_links` | 获取页面上的链接（href 与文本，默认上限 50） |
 | `browser_close_page` | 关闭指定页面 |
 
@@ -84,7 +84,7 @@ Chrome 自带的本地网络访问限制只对浏览器直连的请求起作用�
 
 ## 截图的交付形态
 
-`browser_screenshot` 的 PNG **一律先落盘**：经会话附件服务存成调用所在会话的附件 `attachments:/{会话目录}/screenshot.{内容哈希}.png`（[会话附件](../services/media.md#会话附件)，来历记本插件的名字），文本结果里恒带 `ref`，附带的说明按两条路分写：这次调用的主模型能看图时（`acceptsImages`，agent 按模型服务登记的能力填），PNG 随结果的 `images` 一并交出，说明是「图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment」；主模型不能看图、或调用方只读 `content`（mcp-server、workflow）时拿不到 `images`，说明是「图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送」。
+`browser_screenshot` 优先通过会话附件服务把 PNG 存到调用所在会话的 `attachments:/{会话目录}/screenshot.{内容哈希}.png`（[会话附件](../services/media.md#会话附件)，来历记本插件的名字），存储成功时文本结果里带 `ref`，附带的说明按两条路分写：这次调用的主模型能看图时（`acceptsImages`，agent 按模型服务登记的能力填），PNG 随结果的 `images` 一并交出，说明是「图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment」；主模型不能看图、或调用方只读 `content`（mcp-server、workflow）时拿不到 `images`，说明是「图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送」。
 
 base64 任何情况下都不进文本结果：整张 PNG 的 base64 有几十万字符，主模型看不到图，还会灌满上下文并落进历史。落盘失败时（会话附件服务不在也算）才退回「只给 `images`」；若此时调用方也接不住图，工具直接返回错误。
 

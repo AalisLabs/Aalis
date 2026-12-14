@@ -3,7 +3,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
+import { loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -38,14 +38,15 @@ function clampBounds(
   let ew = w != null ? Number(w) : defaults.w;
   let eh = h != null ? Number(h) : defaults.h;
 
+  if (![ex, ey, ew, eh].every(Number.isFinite) || ew < 0 || eh < 0) throw new Error('坐标必须有限，宽高不能为负');
   // 确保宽高不超过幻灯片尺寸
   ew = Math.min(ew, state.slideW);
   eh = Math.min(eh, state.slideH);
 
   // 确保 x+w 不超出右边界
-  if (ex + ew > state.slideW) ex = Math.max(0, state.slideW - ew);
+  if (ex + ew > state.slideW) ex = state.slideW - ew;
   // 确保 y+h 不超出下边界
-  if (ey + eh > state.slideH) ey = Math.max(0, state.slideH - eh);
+  if (ey + eh > state.slideH) ey = state.slideH - eh;
 
   // 确保起点非负
   ex = Math.max(0, ex);
@@ -280,9 +281,10 @@ export function registerPptTools(
   }
 
   function getSlide(state: PptState, slideNumber?: number): PptxGenJS.Slide {
-    const idx = (slideNumber ? slideNumber : state.slides.length) - 1;
-    if (idx < 0 || idx >= state.slides.length) throw new Error(`幻灯片 ${idx + 1} 不存在`);
-    return state.slides[idx];
+    const number = slideNumber === undefined ? state.slides.length : slideNumber;
+    if (!Number.isInteger(number) || number < 1 || number > state.slides.length)
+      throw new Error(`幻灯片 ${number} 不存在`);
+    return state.slides[number - 1];
   }
 
   // ---- ppt_list_templates ----
@@ -410,7 +412,10 @@ export function registerPptTools(
                 color: { type: 'string', description: '背景色（十六进制如 "003366"）' },
               },
             },
-            count: { type: 'number', description: '批量添加的幻灯片数量（默认 1）。用于子任务协作前预创建所有页面。' },
+            count: {
+              type: 'number',
+              description: '批量添加的幻灯片数量（1 到 50 的整数，默认 1）。用于子任务协作前预创建所有页面。',
+            },
           },
           required: ['docId'],
         },
@@ -419,7 +424,9 @@ export function registerPptTools(
     policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
-      const count = Math.max(1, Math.min(Number(args.count) || 1, 50));
+      const { count = 1 } = args;
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 50)
+        throw new Error('幻灯片数量必须是 1 到 50 的整数');
       const opts: PptxGenJS.AddSlideProps = {};
       if (args.masterName) opts.masterName = String(args.masterName);
       const bg = args.background as Record<string, unknown> | undefined;
@@ -969,14 +976,7 @@ export function registerPptTools(
       function: {
         name: 'ppt_save',
         description: '保存 PPT 演示文稿到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            filename: SAVE_FILENAME,
-          },
-          required: ['docId'],
-        },
+        parameters: saveParameters(),
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
@@ -985,7 +985,7 @@ export function registerPptTools(
       const session = sessions.require(String(args.docId), 'pptx');
       const state = session.doc as PptState;
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), buffer);
+      const path = await saveLocal(local, callCtx, session.filename, buffer, args.filename);
       const slideCount = state.slides.length;
       sessions.remove(session.id);
       return JSON.stringify({

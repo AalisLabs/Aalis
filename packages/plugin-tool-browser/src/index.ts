@@ -172,9 +172,9 @@ function runBrowserTools(caps: Caps): void {
   }
 
   /** 调用所在的根会话打开的页面；别的会话打开的与不存在的一样，取不到 */
-  function ownPage(pageId: unknown, sessionId: string): PageSlot | undefined {
+  function ownPage(pageId: unknown, owner: string): PageSlot | undefined {
     const slot = pages.get(pageId as string);
-    return slot?.owner === ownerOf(sessionId) ? slot : undefined;
+    return slot?.owner === owner ? slot : undefined;
   }
 
   /** 这个根会话的浏览器上下文，没有就建；建不成的不留，下次调用重建 */
@@ -189,15 +189,18 @@ function runBrowserTools(caps: Caps): void {
     return created;
   }
 
+  function forgetPage(id: string) {
+    if (pages.delete(id)) browserPage.invalidate();
+  }
+  function discardPage(id: string) {
+    void closePage(id).catch(err => logger.warn('关闭页面失败', err));
+  }
   /** 关掉一个页面；不在表里回 false。先从表里摘掉，关闭落定之前就已取不到 */
   async function closePage(id: string): Promise<boolean> {
     const slot = pages.get(id);
     if (!slot) return false;
-    pages.delete(id);
-    browserPage.invalidate();
-    try {
-      await slot.page.close();
-    } catch {}
+    forgetPage(id);
+    await slot.page.close();
     return true;
   }
 
@@ -217,11 +220,10 @@ function runBrowserTools(caps: Caps): void {
   ): Promise<T> {
     // 停下的那一刻就不算在用：同一信号一起停下的几次调用，最后一次看到没人在用、关掉这一页
     const stop = () => {
-      if (--slot.users === 0) void closePage(id);
+      if (--slot.users === 0) discardPage(id);
     };
-    slot.users++;
-    if (signal?.aborted) stop();
     signal?.throwIfAborted();
+    slot.users++;
     signal?.addEventListener('abort', stop, { once: true });
     const steps: string[] = [];
     const send: Send = (name, run) => {
@@ -419,8 +421,8 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 在调用所在的根会话打开的这个页面上做事（见 usePage）；没有给、不存在或是别的会话打开的，开一个新页面在上面做。取到页面
    * （复用的，或新开、登记进页面表的）与 usePage 记上在用在同一拍里，中间不等待：别的调用为开新页面腾位置时，不会把它当成没有
-   * 调用在用。页数是页面表里的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败、
-   * 停下或登记进页面表的同一拍里摘掉，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的
+   * 调用在用。页数是页面表里的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败或登记进页面表时摘掉。
+   * 开页中止时，等实际开页失败或关掉迟到的页面再释放名额，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的
    * 页面中最久没访问的那一页（正在开的不在页面表里，算在用），经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已
    * 关掉；挑不出能关的就一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
    * 只随 work 的结果交出：出错时没有交出，这一页没有别的调用在用就关掉，不留在页面表里占着页数（停下的已在 usePage 里关过）
@@ -432,14 +434,17 @@ function runBrowserTools(caps: Caps): void {
     closed: (oldest: string) => void,
     work: (send: Send, id: string, slot: PageSlot) => Promise<T>,
   ): Promise<T> {
-    const own = ownPage(id, sessionId);
+    signal?.throwIfAborted();
+    const owner = ownerOf(sessionId);
+    const own = ownPage(id, owner);
     if (id && own) {
       own.lastAccess = Date.now();
       return usePage(id, own, signal, send => work(send, id, own));
     }
 
     // 所属的根会话先定下：下面要等关页面、启动浏览器、建上下文与开页面，这期间会话可能被删
-    const pending = { owner: ownerOf(sessionId), deleted: false };
+    const pending = { owner, deleted: false };
+    let closingLate = false;
     opening.add(pending);
     try {
       if (pages.size + opening.size > config.maxPages) {
@@ -469,7 +474,14 @@ function runBrowserTools(caps: Caps): void {
       const opened = (await abortable(contextOf(b, pending.owner), signal)).newPage({ type: 'window' });
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
       const page = await abortable(opened, signal).catch((err: unknown) => {
-        void opened.then(late => late.close()).catch(() => {});
+        closingLate = true;
+        void opened
+          .then(
+            late => late.close(),
+            () => {},
+          )
+          .catch(err => logger.warn('关闭迟到的页面失败', err))
+          .finally(() => opening.delete(pending));
         throw err;
       });
       // 开页途中会话被删：删除时已关掉它的上下文，这一页随之关闭，不登记
@@ -490,17 +502,25 @@ function runBrowserTools(caps: Caps): void {
         lastAccess: Date.now(),
         users: 0,
       };
+      page.on('close', () => forgetPage(newId));
       pages.set(newId, slot);
       browserPage.invalidate();
       // 不等 work 做完：finally 在登记的同一拍里把它从 opening 摘掉，这一页不会在页面表与 opening 里重复算
       return usePage(newId, slot, signal, send => work(send, newId, slot)).catch((err: unknown) => {
-        if (slot.users === 0) void closePage(newId);
+        if (slot.users === 0) discardPage(newId);
         throw err;
       });
     } finally {
-      opening.delete(pending);
+      if (!closingLate) opening.delete(pending);
     }
   }
+
+  async function refreshPageInfo(slot: PageSlot, send: Send) {
+    slot.url = slot.page.url();
+    slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+  }
+
+  const bodyText = () => document.body?.innerText ?? '';
 
   // ── 截断文本 ──
 
@@ -564,14 +584,14 @@ function runBrowserTools(caps: Caps): void {
               slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
             );
             if (args.waitFor) {
-              await send('waitForSelector', () =>
+              const element = await send('waitForSelector', () =>
                 slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout }),
               );
+              await element?.dispose();
             }
-            slot.url = slot.page.url();
-            slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+            await refreshPageInfo(slot, send);
             browserPage.invalidate();
-            const text = await send('evaluate', () => slot.page.evaluate(() => document.body?.innerText ?? ''));
+            const text = await send('evaluate', () => slot.page.evaluate(bodyText));
             return JSON.stringify({
               pageId: id,
               closedPageId,
@@ -612,7 +632,7 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, callCtx.sessionId);
+      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         const text = await usePage(args.pageId as string, slot, callCtx.signal, send =>
@@ -622,7 +642,7 @@ function runBrowserTools(caps: Caps): void {
                   const el = document.querySelector(sel) as HTMLElement | null;
                   return el?.innerText ?? `未找到元素: ${sel}`;
                 }, args.selector as string)
-              : slot.page.evaluate(() => document.body?.innerText ?? ''),
+              : slot.page.evaluate(bodyText),
           ),
         );
         slot.lastAccess = Date.now();
@@ -654,7 +674,7 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, callCtx.sessionId);
+      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         await usePage(args.pageId as string, slot, callCtx.signal, async send => {
@@ -662,8 +682,7 @@ function runBrowserTools(caps: Caps): void {
           await send('bringToFront', () => slot.page.bringToFront());
           await send('click', () => slot.page.click(args.selector as string));
           await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
-          slot.url = slot.page.url();
-          slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+          await refreshPageInfo(slot, send);
         });
         slot.lastAccess = Date.now();
         browserPage.invalidate();
@@ -698,13 +717,16 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, callCtx.sessionId);
+      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         const selector = args.selector as string;
         await usePage(args.pageId as string, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
-          if (args.clear !== false) await send('click', () => slot.page.click(selector, { clickCount: 3 }));
+          if (args.clear !== false) {
+            await send('click', () => slot.page.click(selector, { clickCount: 3 }));
+            if (args.text === '') await send('press', () => slot.page.keyboard.press('Backspace'));
+          }
           // 同 page.type 先聚焦、再逐字发键，每个字之前看信号：同一页上还有别的调用在用时停下不关页，整段输入会把余下的字敲完
           await send('type', async () => {
             await slot.page.focus(selector);
@@ -716,6 +738,8 @@ function runBrowserTools(caps: Caps): void {
           if (args.submit) {
             await send('press', () => slot.page.keyboard.press('Enter'));
             await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+            await refreshPageInfo(slot, send);
+            browserPage.invalidate();
           }
         });
         slot.lastAccess = Date.now();
@@ -748,12 +772,12 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, callCtx.sessionId);
+      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         // 停下时截图卡住的，照旧由截图时限关掉这一代浏览器：不再等的只是这次调用
-        const buffer = await usePage(args.pageId as string, slot, callCtx.signal, send =>
-          withScreenshotTimeout(
+        return await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+          const buffer = await withScreenshotTimeout(
             slot,
             (async () => {
               await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click：按选择器截图同样先等元素进入视口
@@ -763,56 +787,62 @@ function runBrowserTools(caps: Caps): void {
                 );
               }
               const el = await send('$', () => slot.page.$(args.selector as string));
-              return el ? send('screenshot', () => el.screenshot({ encoding: 'binary' })) : null;
+              if (!el) return null;
+              try {
+                return await send('screenshot', () => el.screenshot({ encoding: 'binary' }));
+              } finally {
+                await el.dispose();
+              }
             })(),
-          ),
-        );
-        if (!buffer) return JSON.stringify({ error: `未找到元素: ${args.selector}` });
-        slot.lastAccess = Date.now();
-        const png = Buffer.from(buffer);
-        // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
-        // 模型看不到图，还会灌满上下文并落进历史。所以一律先存成调用所在会话的附件拿 URI，
-        // content 恒带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
-        // note 按两条路分别写实：接得住写「图已随结果附上」，接不住写「图未随结果附上」。
-        // 同一张图重截是同一份附件，零增量。只有落盘失败才退回只给 images。base64 只在真要交图的分支上现算。
-        let storedUri: string | undefined;
-        try {
-          storedUri = await caps.attachments.use.write(
-            callCtx.sessionId,
-            { kind: 'image', bytes: png, name: 'screenshot' },
-            { from: NAME },
           );
-        } catch (err) {
-          logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
-        }
-        if (storedUri) {
-          const meta = { ok: true, url: slot.url, size: png.length, ref: storedUri };
+          callCtx.signal?.throwIfAborted();
+          if (!buffer) return JSON.stringify({ error: `未找到元素: ${args.selector}` });
+          slot.lastAccess = Date.now();
+          const png = Buffer.from(buffer);
+          // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
+          // 模型看不到图，还会灌满上下文并落进历史。所以一律先存成调用所在会话的附件拿 URI，
+          // 存成功时 content 带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
+          // note 按两条路分别写实：接得住写「图已随结果附上」，接不住写「图未随结果附上」。
+          // 同一张图重截是同一份附件，零增量。只有落盘失败才退回只给 images。base64 只在真要交图的分支上现算。
+          let storedUri: string | undefined;
+          try {
+            storedUri = await caps.attachments.use.write(
+              callCtx.sessionId,
+              { kind: 'image', bytes: png, name: 'screenshot' },
+              { from: NAME },
+            );
+          } catch (err) {
+            logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          if (storedUri) {
+            const meta = { ok: true, url: slot.url, size: png.length, ref: storedUri };
+            if (callCtx.acceptsImages) {
+              return {
+                content: JSON.stringify({
+                  ...meta,
+                  note: '图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment',
+                }),
+                images: [`data:image/png;base64,${png.toString('base64')}`],
+              };
+            }
+            return JSON.stringify({
+              ...meta,
+              note: '图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送',
+            });
+          }
           if (callCtx.acceptsImages) {
             return {
               content: JSON.stringify({
-                ...meta,
-                note: '图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment',
+                ok: true,
+                url: slot.url,
+                size: png.length,
+                note: '截图落盘失败，图仅在本回合随结果呈现；历史中不保留图片本身，需要时重新截图',
               }),
               images: [`data:image/png;base64,${png.toString('base64')}`],
             };
           }
-          return JSON.stringify({
-            ...meta,
-            note: '图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送',
-          });
-        }
-        if (callCtx.acceptsImages) {
-          return {
-            content: JSON.stringify({
-              ok: true,
-              url: slot.url,
-              size: png.length,
-              note: '截图落盘失败，图仅在本回合随结果呈现；历史中不保留图片本身，需要时重新截图',
-            }),
-            images: [`data:image/png;base64,${png.toString('base64')}`],
-          };
-        }
-        return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
+          return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
+        });
       } catch (err) {
         return failed(err);
       }
@@ -839,10 +869,12 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, callCtx.sessionId);
+      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        const limit = (args.limit as number) || 50;
+        const { limit = 50 } = args;
+        if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0)
+          return JSON.stringify({ error: '链接数量上限须为非负整数' });
         const links = await usePage(args.pageId as string, slot, callCtx.signal, send =>
           send('evaluate', () =>
             slot.page.evaluate((max: number) => {
@@ -882,13 +914,13 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      if (!ownPage(args.pageId, callCtx.sessionId)) return JSON.stringify({ error: '页面不存在' });
-      // 页面先从表里摘掉、随即发出关闭（closePage 不抛错，失败只能是停下）；关闭一直不返回时（同一上下文里有截图在做、浏览器
-      // 卡住）停下即不再等，交回关闭已发出
+      if (!ownPage(args.pageId, ownerOf(callCtx.sessionId))) return JSON.stringify({ error: '页面不存在' });
       try {
+        callCtx.signal?.throwIfAborted();
         await abortable(closePage(args.pageId as string), callCtx.signal);
         return JSON.stringify({ ok: true });
-      } catch {
+      } catch (err) {
+        if (!callCtx.signal?.aborted || pages.has(args.pageId as string)) return failed(err);
         return JSON.stringify(stoppedReport(callCtx.signal?.reason, ['close'], true));
       }
     },

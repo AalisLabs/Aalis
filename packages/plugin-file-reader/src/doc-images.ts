@@ -42,8 +42,8 @@ export async function recognizeImages(
       const i = next++;
       if (i >= targets.length) return;
       try {
-        const desc = await describe(targets[i], signal);
-        if (desc?.trim()) slots[i] = desc.trim();
+        const desc = (await describe(targets[i], signal))?.trim();
+        if (desc) slots[i] = desc;
       } catch {
         // 单张识别失败：跳过，不影响其余
       }

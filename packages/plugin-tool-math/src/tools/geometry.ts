@@ -1,4 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
+import { assertMatrix, finite, readOperation, resultJson, vector } from '../lib/numeric.js';
 export function registerGeometryTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -41,64 +42,57 @@ export function registerGeometryTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
+        const op = readOperation(args);
 
         switch (op) {
-          case 'distance': {
-            const p1 = args.point1 as number[];
-            const p2 = args.point2 as number[];
-            if (!p1 || !p2 || p1.length !== p2.length) {
-              return JSON.stringify({ error: '需要维度相同的 point1 和 point2' });
-            }
-            const d = Math.sqrt(p1.reduce((s, v, i) => s + (v - p2[i]) ** 2, 0));
-            return JSON.stringify({ distance: d });
-          }
-
+          case 'distance':
           case 'midpoint': {
-            const p1 = args.point1 as number[];
-            const p2 = args.point2 as number[];
-            if (!p1 || !p2 || p1.length !== p2.length) {
-              return JSON.stringify({ error: '需要维度相同的 point1 和 point2' });
-            }
-            return JSON.stringify({ midpoint: p1.map((v, i) => (v + p2[i]) / 2) });
+            const p1 = vector(args.point1);
+            const p2 = vector(args.point2);
+            if (![2, 3].includes(p1.length) || p1.length !== p2.length) throw new Error('需要两个同维的二维或三维点');
+            return op === 'distance'
+              ? resultJson({ distance: Math.hypot(...p1.map((v, i) => v - p2[i])) })
+              : resultJson({ midpoint: p1.map((v, i) => v / 2 + p2[i] / 2) });
           }
 
           case 'triangle_area': {
             // 方式1: 三个顶点坐标
-            const p1 = args.point1 as number[] | undefined;
-            const p2 = args.point2 as number[] | undefined;
-            const p3 = args.point3 as number[] | undefined;
-            if (p1 && p2 && p3) {
+            if (args.point1 !== undefined || args.point2 !== undefined || args.point3 !== undefined) {
+              const p1 = vector(args.point1),
+                p2 = vector(args.point2),
+                p3 = vector(args.point3);
+              if (![2, 3].includes(p1.length) || p1.length !== p2.length || p1.length !== p3.length)
+                throw new Error('需要三个同维的二维或三维点');
+              let area: number;
               if (p1.length === 2) {
                 // 2D Shoelace
-                const area = Math.abs(
-                  (p1[0] * (p2[1] - p3[1]) + p2[0] * (p3[1] - p1[1]) + p3[0] * (p1[1] - p2[1])) / 2,
-                );
-                return JSON.stringify({ area });
+                area = Math.abs((p1[0] * (p2[1] - p3[1]) + p2[0] * (p3[1] - p1[1]) + p3[0] * (p1[1] - p2[1])) / 2);
+              } else {
+                // 3D cross product
+                const u = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+                const v = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
+                const cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                area = Math.sqrt(cross[0] ** 2 + cross[1] ** 2 + cross[2] ** 2) / 2;
               }
-              // 3D cross product
-              const u = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-              const v = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
-              const cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-              const area = Math.sqrt(cross[0] ** 2 + cross[1] ** 2 + cross[2] ** 2) / 2;
-              return JSON.stringify({ area });
+              if (area === 0) throw new Error('三点不能共线');
+              return resultJson({ area });
             }
             // 方式2: 三边长 (海伦公式)
-            const a = Number(args.a ?? 0),
-              b = Number(args.b ?? 0),
-              c = Number(args.c ?? 0);
-            if (a > 0 && b > 0 && c > 0) {
+            const a = finite(args.a),
+              b = finite(args.b),
+              c = finite(args.c);
+            if (a + b > c && a + c > b && b + c > a) {
               const s = (a + b + c) / 2;
               const area = Math.sqrt(s * (s - a) * (s - b) * (s - c));
-              return JSON.stringify({ area, semiPerimeter: s });
+              return resultJson({ area, semiPerimeter: s });
             }
             return JSON.stringify({ error: '需要 (point1, point2, point3) 或 (a, b, c) 三边长' });
           }
 
           case 'circle': {
-            const r = Number(args.radius ?? 0);
+            const r = finite(args.radius);
             if (r <= 0) return JSON.stringify({ error: '半径必须为正数' });
-            return JSON.stringify({
+            return resultJson({
               radius: r,
               area: Math.PI * r * r,
               circumference: 2 * Math.PI * r,
@@ -107,10 +101,10 @@ export function registerGeometryTools(tools: BoundTools): void {
           }
 
           case 'rectangle': {
-            const w = Number(args.width ?? 0),
-              h = Number(args.height ?? 0);
+            const w = finite(args.width),
+              h = finite(args.height);
             if (w <= 0 || h <= 0) return JSON.stringify({ error: '宽度和高度必须为正数' });
-            return JSON.stringify({
+            return resultJson({
               area: w * h,
               perimeter: 2 * (w + h),
               diagonal: Math.sqrt(w * w + h * h),
@@ -118,19 +112,19 @@ export function registerGeometryTools(tools: BoundTools): void {
           }
 
           case 'sphere': {
-            const r = Number(args.radius ?? 0);
+            const r = finite(args.radius);
             if (r <= 0) return JSON.stringify({ error: '半径必须为正数' });
-            return JSON.stringify({
+            return resultJson({
               volume: (4 / 3) * Math.PI * r ** 3,
               surfaceArea: 4 * Math.PI * r * r,
             });
           }
 
           case 'cylinder': {
-            const r = Number(args.radius ?? 0),
-              h = Number(args.height ?? 0);
+            const r = finite(args.radius),
+              h = finite(args.height);
             if (r <= 0 || h <= 0) return JSON.stringify({ error: '半径和高度必须为正数' });
-            return JSON.stringify({
+            return resultJson({
               volume: Math.PI * r * r * h,
               lateralArea: 2 * Math.PI * r * h,
               totalSurfaceArea: 2 * Math.PI * r * (r + h),
@@ -138,11 +132,12 @@ export function registerGeometryTools(tools: BoundTools): void {
           }
 
           case 'cone': {
-            const r = Number(args.radius ?? 0),
-              h = Number(args.height ?? 0);
+            const r = finite(args.radius),
+              h = finite(args.height);
             if (r <= 0 || h <= 0) return JSON.stringify({ error: '半径和高度必须为正数' });
-            const slant = Number(args.slantHeight) || Math.sqrt(r * r + h * h);
-            return JSON.stringify({
+            const slant = finite(args.slantHeight, Math.hypot(r, h));
+            if (slant <= 0) throw new Error('斜高须为正数');
+            return resultJson({
               volume: (1 / 3) * Math.PI * r * r * h,
               slantHeight: slant,
               lateralArea: Math.PI * r * slant,
@@ -152,7 +147,8 @@ export function registerGeometryTools(tools: BoundTools): void {
 
           case 'polygon_area': {
             const pts = args.points as number[][];
-            if (!pts || pts.length < 3) return JSON.stringify({ error: '至少需要 3 个顶点' });
+            assertMatrix(pts);
+            if (pts.length < 3 || pts[0].length !== 2) return JSON.stringify({ error: '至少需要 3 个顶点' });
             // Shoelace 公式
             let area = 0;
             const n = pts.length;
@@ -168,22 +164,22 @@ export function registerGeometryTools(tools: BoundTools): void {
               const j = (i + 1) % n;
               perimeter += Math.sqrt((pts[j][0] - pts[i][0]) ** 2 + (pts[j][1] - pts[i][1]) ** 2);
             }
-            return JSON.stringify({ area, perimeter, vertices: n });
+            return resultJson({ area, perimeter, vertices: n });
           }
 
           case 'angle_between_vectors': {
-            const v1 = args.vector1 as number[];
-            const v2 = args.vector2 as number[];
-            if (!v1 || !v2 || v1.length !== v2.length) {
+            const v1 = vector(args.vector1);
+            const v2 = vector(args.vector2);
+            if (v1.length !== v2.length) {
               return JSON.stringify({ error: '需要维度相同的 vector1 和 vector2' });
             }
-            const dot = v1.reduce((s, a, i) => s + a * v2[i], 0);
-            const m1 = Math.sqrt(v1.reduce((s, x) => s + x * x, 0));
-            const m2 = Math.sqrt(v2.reduce((s, x) => s + x * x, 0));
+            const m1 = finite(Math.hypot(...v1)),
+              m2 = finite(Math.hypot(...v2));
             if (m1 === 0 || m2 === 0) return JSON.stringify({ error: '向量模不能为零' });
-            const cosA = Math.max(-1, Math.min(1, dot / (m1 * m2)));
+            const dot = v1.reduce((sum, x, i) => sum + (x / m1) * (v2[i] / m2), 0);
+            const cosA = Math.max(-1, Math.min(1, dot));
             const radians = Math.acos(cosA);
-            return JSON.stringify({
+            return resultJson({
               radians,
               degrees: (radians * 180) / Math.PI,
               cosine: cosA,
@@ -191,26 +187,26 @@ export function registerGeometryTools(tools: BoundTools): void {
           }
 
           case 'line_intersection': {
-            const l1 = args.line1 as number[];
-            const l2 = args.line2 as number[];
-            if (!l1 || !l2 || l1.length !== 3 || l2.length !== 3) {
+            const l1 = vector(args.line1);
+            const l2 = vector(args.line2);
+            if (l1.length !== 3 || l2.length !== 3) {
               return JSON.stringify({ error: '需要 line1=[a,b,c] 和 line2=[a,b,c]，表示 ax+by+c=0' });
             }
             const det = l1[0] * l2[1] - l2[0] * l1[1];
-            if (Math.abs(det) < 1e-12) return JSON.stringify({ error: '两直线平行或重合' });
+            if (finite(det) === 0) return JSON.stringify({ error: '两直线平行或重合' });
             const x = (l1[1] * l2[2] - l2[1] * l1[2]) / det;
             const y = (l2[0] * l1[2] - l1[0] * l2[2]) / det;
-            return JSON.stringify({ intersection: [x, y] });
+            return resultJson({ intersection: [x, y] });
           }
 
           case 'point_to_line_distance': {
-            const pt = args.point as number[];
-            const ln = args.line as number[];
-            if (!pt || !ln || pt.length < 2 || ln.length !== 3) {
+            const pt = vector(args.point);
+            const ln = vector(args.line);
+            if (pt.length !== 2 || ln.length !== 3) {
               return JSON.stringify({ error: '需要 point=[x,y] 和 line=[a,b,c]' });
             }
-            const dist = Math.abs(ln[0] * pt[0] + ln[1] * pt[1] + ln[2]) / Math.sqrt(ln[0] ** 2 + ln[1] ** 2);
-            return JSON.stringify({ distance: dist });
+            const dist = Math.abs(ln[0] * pt[0] + ln[1] * pt[1] + ln[2]) / finite(Math.hypot(ln[0], ln[1]));
+            return resultJson({ distance: dist });
           }
 
           default:

@@ -44,6 +44,25 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+async function expectDisableAfterWrite(
+  app: App,
+  order: string[],
+  calls: ChatModelRequest[],
+  { gate, reached }: ReturnType<typeof gateWrites>,
+  reply: Promise<unknown>,
+) {
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  const disabled = disable(app, order);
+  await vi.waitFor(() => expect(reached()).toBe(true));
+  await new Promise(resolve => setImmediate(resolve));
+  gate.resolve();
+  await disabled;
+  await reply;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(order).toContain('写完');
+  expect(order.at(-1)).toBe('停用落定');
+}
+
 /** 存储的写入都经 put：第一次卡在闸上；order 记下每次写入的开始与写完 */
 function gateWrites(order: string[]) {
   const gate = deferred<void>();
@@ -182,7 +201,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       consolidationModel: { provider: 'zz', model: 'model' },
     });
     for (let i = 0; i < 2; i++) await store.upsertEntity(entityNode(`zz-entity-${i}`, '三角洲行动', 'work'));
-    const { gate, reached } = gateWrites(order);
+    const writes = gateWrites(order);
     const reply = registry.run('relation.consolidate', {
       args: ['--auto-link'],
       raw: '/relation consolidate --auto-link',
@@ -192,16 +211,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
-    const disabled = disable(app, order);
-    await vi.waitFor(() => expect(reached()).toBe(true));
-    await new Promise(resolve => setImmediate(resolve));
-    gate.resolve();
-    await disabled;
-    await reply;
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(order).toContain('写完');
-    expect(order.at(-1)).toBe('停用落定');
+    await expectDisableAfterWrite(app, order, calls, writes, reply);
   });
 
   it('/relation event-duplicates 的核验途中停用：核验这时回来、写下否决缓存，停用等写完才落定，之后不再有写入', async () => {
@@ -226,7 +236,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       };
       await store.upsertEvent(node);
     }
-    const { gate, reached } = gateWrites(order);
+    const writes = gateWrites(order);
     const reply = registry.run('relation.event-duplicates', {
       args: [],
       raw: '/relation event-duplicates',
@@ -236,16 +246,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
-    const disabled = disable(app, order);
-    await vi.waitFor(() => expect(reached()).toBe(true));
-    await new Promise(resolve => setImmediate(resolve));
-    gate.resolve();
-    await disabled;
-    await reply;
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(order).toContain('写完');
-    expect(order.at(-1)).toBe('停用落定');
+    await expectDisableAfterWrite(app, order, calls, writes, reply);
   });
 
   it.each([

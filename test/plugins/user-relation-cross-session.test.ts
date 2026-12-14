@@ -615,6 +615,19 @@ const readCalls: Array<[string, Record<string, unknown>, string]> = [
 ];
 
 describe('plugin-user-relation：关系图工具按这一轮的人过取用判定', () => {
+  it('路径与评分检查两端，边列表只列指定人物发出的边并保留角色', async () => {
+    const { call } = await relationHost();
+    for (const name of ['user_relation_find_path', 'user_relation_score']) {
+      for (const side of ['from_node_id', 'to_node_id']) {
+        const raw = await call(OWNER, name, { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3', [side]: 'missing' });
+        expect(JSON.parse(raw).error).toMatch(/missing.*不存在/);
+      }
+    }
+    const { edges } = JSON.parse(await call(OWNER, 'user_relation_list_edges', { from_id: ' onebot:u1 ' }));
+    expect(edges).toContainEqual(expect.objectContaining({ kind: 'person-event', role: 'participant' }));
+    expect(edges.every((e: { from: string }) => e.from === 'onebot:u1')).toBe(true);
+  });
+
   it('读图的每个工具：0 级的群成员取不到只从范围外的会话来的事件、实体、边与人，owner 取得到', async () => {
     const { call } = await relationHost();
     for (const [name, args, outside] of readCalls) {

@@ -232,12 +232,12 @@ export class OfflineRenderer {
    * 开页、加载照常，截图命令要等卡住的页面关掉才返回）。超时抛 StepTimeoutError，由 withPage 关掉这一代浏览器。
    */
   private withTimeout<T>(p: Promise<T>, label: string): Promise<T> {
-    return Promise.race([
-      p,
-      new Promise<T>((_r, reject) =>
-        setTimeout(() => reject(new StepTimeoutError(`渲染步骤超时（${label}）`)), this.stepTimeoutMs).unref?.(),
-      ),
-    ]);
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new StepTimeoutError(`渲染步骤超时（${label}）`)), this.stepTimeoutMs);
+      timer.unref();
+    });
+    return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
   private async acquireSlot(): Promise<void> {

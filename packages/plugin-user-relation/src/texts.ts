@@ -227,7 +227,7 @@ const SOURCE = {
   noLlmOption: '跳过「整理使用的模型」做的增强（A 核验 + B 摘要重写）',
   rewriteWeightsDescription:
     '把关系图的权重回写为衰减后的值。event/entity/edge 的 weight 字段物理回写为当前 effectiveWeight（时间衰减落地）',
-  eventDuplicatesDescription: '扫描事件节点的重复合并候选，不修改图。三段式：embedding/jaccard + 结构相似 + 模型终判',
+  eventDuplicatesDescription: '按文本、结构和模型判定查找重复事件。查重不合并节点，可能更新向量、节点哈希和否决缓存',
   compressDescription: '手动触发关系图的容量淘汰。按 PageRank 低分删 events/entities/edges',
   maintainDescription: '关系图体检：先整理再压缩，报告全过程。整理含别名、part-of、层级与侧向父，压缩即容量淘汰',
   maintainNoLlmOption: '跳过 consolidate 阶段的模型增强',

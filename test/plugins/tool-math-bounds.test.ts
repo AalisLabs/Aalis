@@ -563,13 +563,16 @@ describe('math_eval 的整数函数算准，超出安全整数时报错', () => 
       ['gcd', 'gcd(9007199254740993, 3)'],
       ['perm', 'perm(1e18, 2)'],
       ['lcm', 'lcm(2, inf)'],
-      ['gcd', 'gcd(3, sqrt(-1))'],
     ] as const) {
       expect(await call(expression)).toEqual({
         expression,
         error: `${name} 的参数必须是有限数，取整后绝对值不超过 ${MAX}`,
       });
     }
+  });
+
+  it('内层函数的结果不是有限数时立即报错', async () => {
+    expect(await call('gcd(3, sqrt(-1))')).toEqual({ expression: 'gcd(3, sqrt(-1))', error: '需要有限数' });
   });
 
   // 各数量级的参数都取得到；结果在安全整数以内的交回精确值，超出的回错误，都与 BigInt 算出的核对

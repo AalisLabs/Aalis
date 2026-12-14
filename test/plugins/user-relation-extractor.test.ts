@@ -20,6 +20,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { deferred } from '../helpers/deferred.js';
 
 /**
  * ExtractorConfig 中测试用例普遍不关心的字段，统一从 extractor.ts 导出的单一真源
@@ -100,10 +101,12 @@ function extractNow(extractor: RelationExtractor, sessionId: string): Promise<bo
 async function setup(llmContent: string | ChatResponse[], cfg: Partial<ExtractorConfig> = {}) {
   const hub = new LogHub();
   const warns: string[] = [];
+  const infos: string[] = [];
   hub.onEntry(entry => {
+    if (entry.level === 'info') infos.push(entry.message);
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   const host = bindHost(app);
   await app.plugins.register(memoryInMemory, {});
@@ -132,7 +135,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
     everySession,
   );
   extractor.start();
-  return { app, host, mem, store, service, extractor, calls, fail, hold, warns };
+  return { app, host, mem, store, service, extractor, calls, fail, hold, warns, infos };
 }
 
 const mkUserMsg = (messageId: string, userId: string, content: string, nickname?: string): Message => ({
@@ -186,6 +189,21 @@ const EMPTY_EXTRACTION = JSON.stringify({
 });
 
 describe('plugin-user-relation: extractor', () => {
+  it.each([
+    [false, 0, true],
+    [true, 0, false],
+    [true, 20, true],
+  ] as const)('提取后按清理开关 %s 和实体配额 %i 处理孤立实体', async (evictionEnabled, maxEntities, keep) => {
+    const { mem, service, extractor } = await setup(
+      JSON.stringify({ persons: [{ platform: 'onebot', userId: 'a' }] }),
+      { evictionEnabled, maxEntities },
+    );
+    const node = await service.createEntity({ name: '孤立实体', entityKind: 'thing', evidence: [] });
+    await mem.saveMessage('sess1', line(1));
+    await extractNow(extractor, 'sess1');
+    expect(!!(await service.getEntity(node.id))).toBe(keep);
+  });
+
   it('LLM 输出落到关系图（人物 / 事件 / 人-事件 / 人-人 边）', async () => {
     const llmJson = JSON.stringify({
       persons: [
@@ -229,7 +247,7 @@ describe('plugin-user-relation: extractor', () => {
         },
       ],
     });
-    const { mem, service, extractor, calls } = await setup(llmJson);
+    const { mem, service, extractor, calls, infos } = await setup(llmJson);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '我们安排一下本周直播', 'Alice'));
     await mem.saveMessage('sess1', mkUserMsg('m2', 'b', '好啊，我也来', 'Bob'));
     await extractNow(extractor, 'sess1');
@@ -238,6 +256,7 @@ describe('plugin-user-relation: extractor', () => {
     const snap = await service.loadAll();
     expect(snap.persons).toHaveLength(2);
     expect(snap.events).toHaveLength(1);
+    expect(infos).toContainEqual(expect.stringContaining('persons=2, events=1, entities=0, edges=3'));
     expect(snap.events[0].title).toBe('讨论直播计划');
     expect(snap.events[0].evidence[0]?.quote).toBe('本周直播');
 
@@ -1202,4 +1221,29 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
     expect(prompt).toContain('<真人的话>');
     expect(prompt).not.toContain('<入群申请>');
   });
+});
+
+it('模型未返回时关系提取也只留两批，完成在途批次不会回退下界', async () => {
+  const ctx = await setup(EMPTY_EXTRACTION);
+  const hold = deferred<void>();
+  ctx.hold.promise = hold.promise;
+  for (let i = 1; i <= 3; i++) await say(ctx, 's', line(i));
+  await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+  for (let i = 4; i <= 12; i++) await say(ctx, 's', line(i));
+  const warnings = [...ctx.warns];
+  hold.resolve();
+  await ctx.extractor.settled();
+  expect(warnings.filter(w => w.includes('丢掉最早'))).toHaveLength(2);
+  const { window } = sections(ctx.calls[1]);
+  expect(window).not.toContain('<第6句>');
+  expect(window).toContain('<第7句>');
+  expect(window).toContain('<第12句>');
+});
+it('删除会话清掉没攒够一批的关系提取进度', async () => {
+  const ctx = await setup(EMPTY_EXTRACTION);
+  for (const i of [1, 2]) await say(ctx, 's', line(i));
+  await ctx.host.events.use.emit('session:deleted', 's');
+  await say(ctx, 's', line(3));
+  await ctx.extractor.settled();
+  expect(ctx.calls).toHaveLength(0);
 });

@@ -190,9 +190,11 @@ async function run(caps: Caps): Promise<void> {
   const nameOf = (file: SessionAttachment): string =>
     sanitizeFileName(file.name ?? file.uri.slice(file.uri.lastIndexOf('/') + 1));
 
+  const fileRef = (ref: string) => attachmentRef(ref.trim().replace(/^ref:/, ''));
+
   /** 这个会话自己收到的一份文件：引用规整后在这个会话的附件目录里、种类是文件的；别的没有 */
   async function ownFile(sessionId: string, ref: string): Promise<SessionAttachment | undefined> {
-    const uri = attachmentRef(ref.trim().replace(/^ref:/, ''));
+    const uri = fileRef(ref);
     if (!uri?.startsWith(`${sessionAttachmentsUri(sessionId)}/`)) return undefined;
     const file = await attachments.get(uri);
     return file?.kind === 'file' ? file : undefined;
@@ -271,12 +273,15 @@ async function run(caps: Caps): Promise<void> {
   async function attachmentBytes(data: string, signal: AbortSignal): Promise<Source> {
     const dataUrl = /^data:[^,]*;base64,/.exec(data);
     if (dataUrl) {
-      const bytes = Buffer.from(data.slice(dataUrl[0].length), 'base64');
+      const encoded = data.slice(dataUrl[0].length);
+      const bytes = Buffer.from(encoded, 'base64');
+      if (bytes.toString('base64') !== encoded) return { unreadable: 'base64 编码无效' };
       return bytes.length > maxFileSize ? { tooLarge: bytes.length } : { bytes };
     }
     if (isStorageUri(data)) {
       const { size } = await storage.stat(data);
       if (size > maxFileSize) return { tooLarge: size };
+      signal.throwIfAborted();
       const raw = await storage.readFile(data);
       return { bytes: typeof raw === 'string' ? Buffer.from(raw, 'utf-8') : raw };
     }
@@ -343,8 +348,16 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 按判过的格式提取：只看字节就有结论的直接用，PDF 与 DOCX 解析；signal 交给解析，中止时抛中止原因 */
-  const extract = async (content: Content, signal: AbortSignal | undefined): Promise<Extraction> =>
-    'extraction' in content ? content.extraction : content.parse(signal);
+  function extract(content: Content, signal: AbortSignal | undefined): Promise<Extraction>;
+  function extract(content: Content, signal: AbortSignal | undefined, inline: boolean): Promise<Extraction | undefined>;
+  async function extract(content: Content, signal: AbortSignal | undefined, inline = true) {
+    signal?.throwIfAborted();
+    if ('extraction' in content) return content.extraction;
+    if (!inline) return;
+    const result = await content.parse(signal);
+    signal?.throwIfAborted();
+    return result;
+  }
 
   /**
    * 逐页取文字，每页之前让出一次事件循环、看 signal：pdf.js 在 Node 里经微任务传消息，一次取全部页时整份解析都不让出事件循环，
@@ -449,7 +462,6 @@ async function run(caps: Caps): Promise<void> {
       (uri, stop) => mediaService.describeImage(uri, { detailLevel: 'detailed', signal: stop }),
       {
         maxImages: maxDocImages,
-        concurrency: 3,
         timeoutMs: 30_000,
         signal,
       },
@@ -514,7 +526,7 @@ async function run(caps: Caps): Promise<void> {
         throw new Error('maxLength 要是正整数');
       }
       const maxLength = (given as number | undefined) ?? (toolDefaultMaxLength || Number.POSITIVE_INFINITY);
-      const uri = attachmentRef(String(args.ref).trim().replace(/^ref:/, ''));
+      const uri = fileRef(String(args.ref));
       const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : undefined;
       if (!uri || !take) throw new Error(READ_OUT_OF_SCOPE);
       const verdict = await callCtx.approveFor(take);
@@ -628,22 +640,19 @@ async function run(caps: Caps): Promise<void> {
     const inline = inlinesIn(msg.sessionId);
     /** 下载与解析随本插件或 agent 停下而停下 */
     const signal = AbortSignal.any([lifecycle.use.signal, agentSignal]);
-    /** 描述用的提取结果：只看字节就有结论的直接用；PDF 与 DOCX 内联的会话当场解析，不内联的不解析 */
-    const known = async (content: Content): Promise<Extraction | undefined> => {
-      if ('extraction' in content) return content.extraction;
-      return inline ? content.parse(signal) : undefined;
-    };
     // 本插件写的描述先按下标记下，结尾写进那一刻的 _attachmentDescriptions，只动自己负责的位：
     // 媒体识别可能与本函数并发（触发判定启动的识别，放行时不等它执行完毕），开头取的快照里
     // 没有其间写好的图片描述，整表写回会把它冲掉
     const own = new Map<number, string>();
     let received = false;
     for (let i = 0; i < msg.attachments.length; i++) {
+      if (signal.aborted) break;
       const att = msg.attachments[i];
       if (att.kind !== 'file') continue;
       const fileName = sanitizeFileName(att.name ?? `file-${i}`);
       try {
         const source = await attachmentBytes(att.data, signal);
+        if (signal.aborted) break;
         if ('unreadable' in source) {
           own.set(i, fileHead(`${fileName} — 读不出内容：${source.unreadable}`));
           continue;
@@ -667,13 +676,12 @@ async function run(caps: Caps): Promise<void> {
               { from: msg.platform, sender: msg.userId },
             );
         received = true;
-        own.set(
-          i,
-          buildAttachmentDesc(fileName, source.bytes.length, await known(detectFormat(source.bytes)), inline, landed),
-        );
         // data 换成附件地址，下游不再带着整份内容，存档的附件清单按 data 记它。按写回这一刻的附件展开：存盘期间
         // 并发的媒体识别可能已补上 mimeType，展开开头取的 att 会把它丢掉
         if (landed !== att.data) msg.attachments[i] = { ...msg.attachments[i], data: landed };
+        const extraction = await extract(detectFormat(source.bytes), signal, inline);
+        if (signal.aborted) break;
+        own.set(i, buildAttachmentDesc(fileName, source.bytes.length, extraction, inline, landed));
       } catch (err) {
         // 本插件或 agent 停用、停机时中止不是处理失败：不写描述、不告警，后面的附件不再处理，已写的描述照写，消息照常往下交
         if (signal.aborted) break;

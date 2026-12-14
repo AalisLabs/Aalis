@@ -12,7 +12,7 @@ pnpm add @aalis/plugin-user-relation
 
 `definePlugin` 默认导出：
 
-- uses：`memory`、`logger`、`lifecycle`、`config`、`events`、`hooks`、`contributions`；可选 `llm`、`persona`、`platform`、`tools`、`commands`、`webui`（`webui-server`）、`embedding`、`sessionManager`（`session-manager`）、`authority`、`sessionFields`（`session-settings`）、`document`（`host-config`）、`i18n`
+- uses：`memory`、`logger`、`lifecycle`、`config`、`events`、`hooks`、`contributions`；可选 `llm`、`persona`、`tools`、`commands`、`webui`（`webui-server`）、`embedding`、`sessionManager`（`session-manager`）、`authority`、`sessionFields`（`session-settings`）、`document`（`host-config`）、`gateway`
 
 ## 文档
 

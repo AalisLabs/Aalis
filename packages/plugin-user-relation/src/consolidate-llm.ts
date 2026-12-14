@@ -7,7 +7,7 @@
  * 各函数的 signal 交给模型调用：中止时抛中止原因，不按调用失败回保守结果。
  */
 
-import { LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
+import { type ChatModelRequest, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
 
 import type { EntityNode, EventNode, PersonNode } from './types.js';
@@ -40,7 +40,17 @@ export interface PairScores {
   fusedScore?: number;
 }
 
-interface AliasPairContext {
+async function chatText(
+  model: LLMModel,
+  messages: ChatModelRequest['messages'],
+  temperature: number,
+  signal?: AbortSignal,
+) {
+  const { content } = await model.chat({ messages, temperature, think: model.thinking?.background, signal });
+  return typeof content === 'string' ? content : JSON.stringify(content);
+}
+
+interface PairContext {
   /** A 节点 ≤3 条 evidence 文本片段（已截断） */
   aEvidenceQuotes?: string[];
   /** B 节点 ≤3 条 evidence 文本片段 */
@@ -116,7 +126,7 @@ export async function verifyAliasPair(
   a: EntityNode,
   b: EntityNode,
   signal?: AbortSignal,
-  context?: AliasPairContext,
+  context?: PairContext,
 ): Promise<AliasPairResult> {
   const prompt = [
     {
@@ -174,13 +184,7 @@ export async function verifyAliasPair(
     },
   ];
   try {
-    const resp = await model.chat({
-      messages: prompt,
-      temperature: 0,
-      think: model.thinking?.background,
-      signal,
-    });
-    const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
+    const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as { verdict?: unknown; reason?: unknown; parent?: unknown } | undefined;
     if (!parsed) return { isSame: false, reason: 'LLM 输出无法解析' };
     const reason = typeof parsed.reason === 'string' ? parsed.reason : '';
@@ -200,17 +204,6 @@ export async function verifyAliasPair(
   }
 }
 
-interface EventPairContext {
-  aEvidenceQuotes?: string[];
-  bEvidenceQuotes?: string[];
-  /** A 事件邻居剖面（计数 + top-K 名字+权重） */
-  aNeighbors?: PairNeighborProfile;
-  /** B 事件邻居剖面 */
-  bNeighbors?: PairNeighborProfile;
-  /** 候选对相似度分数 */
-  scores?: PairScores;
-}
-
 /**
  * (A2) 判断两个事件是否为同一事件。LLM 输出 JSON：{"isSame": boolean, "reason": string}
  * 类比 verifyAliasPair，针对 EventNode 字段（title/summary/category/aliases）。
@@ -225,7 +218,7 @@ export async function verifyEventPair(
   a: EventNode,
   b: EventNode,
   signal?: AbortSignal,
-  context?: EventPairContext,
+  context?: PairContext,
 ): Promise<{ isSame: boolean; reason: string; failed?: true }> {
   const prompt = [
     {
@@ -270,13 +263,7 @@ export async function verifyEventPair(
     },
   ];
   try {
-    const resp = await model.chat({
-      messages: prompt,
-      temperature: 0,
-      think: model.thinking?.background,
-      signal,
-    });
-    const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
+    const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as { isSame?: unknown; reason?: unknown } | undefined;
     if (!parsed || typeof parsed.isSame !== 'boolean') return { isSame: false, reason: 'LLM 输出无法解析' };
     return { isSame: parsed.isSame, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };
@@ -329,13 +316,7 @@ export async function rewriteEntitySummary(
     },
   ];
   try {
-    const resp = await model.chat({
-      messages: prompt,
-      temperature: 0.2,
-      think: model.thinking?.background,
-      signal,
-    });
-    const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
+    const raw = await chatText(model, prompt, 0.2, signal);
     const cleaned = raw
       .trim()
       .replace(/^```(?:text|markdown)?\s*/i, '')
@@ -381,13 +362,7 @@ export async function inferEntityHierarchy(
     },
   ];
   try {
-    const resp = await model.chat({
-      messages: prompt,
-      temperature: 0,
-      think: model.thinking?.background,
-      signal,
-    });
-    const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
+    const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as Array<{ index?: number; isPartOf?: unknown; reason?: unknown }> | undefined;
     if (!Array.isArray(parsed)) {
       logger?.warn('[user-relation] inferEntityHierarchy: LLM 输出无法解析为数组');
@@ -463,13 +438,7 @@ export async function inferMissingParent(
     },
   ];
   try {
-    const resp = await model.chat({
-      messages: prompt,
-      temperature: 0,
-      think: model.thinking?.background,
-      signal,
-    });
-    const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
+    const raw = await chatText(model, prompt, 0, signal);
     const parsed = tryParseJson(raw) as { accept?: unknown; suggestedName?: unknown; reason?: unknown } | undefined;
     if (!parsed || typeof parsed.accept !== 'boolean') {
       return { accept: false, reason: 'LLM 输出解析失败' };

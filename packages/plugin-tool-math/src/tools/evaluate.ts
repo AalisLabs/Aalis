@@ -30,15 +30,14 @@ export function registerEvaluateTools(tools: BoundTools): void {
     },
     policy: { level: 0, confirm: false },
     handler: async args => {
-      const expr = String(args.expression ?? '');
+      const expr = args.expression;
+      if (typeof expr !== 'string') return JSON.stringify({ error: '表达式必须为字符串' });
       try {
         const result = safeEval(expr);
         return JSON.stringify({
           expression: expr,
           result,
-          resultStr: Number.isInteger(result)
-            ? String(result)
-            : result.toPrecision(15).replace(/0+$/, '').replace(/\.$/, ''),
+          resultStr: String(result),
         });
       } catch (err: unknown) {
         return JSON.stringify({ error: (err as Error).message, expression: expr });

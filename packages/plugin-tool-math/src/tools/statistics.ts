@@ -1,4 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
+import { finite, readOperation, resultJson, vector } from '../lib/numeric.js';
 export function registerStatisticsTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -49,53 +50,41 @@ export function registerStatisticsTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
-        const data = args.data as number[];
-        if (!Array.isArray(data) || data.length === 0) {
-          return JSON.stringify({ error: '数据数组不能为空' });
-        }
-        // 验证所有元素都是数字
-        for (let i = 0; i < data.length; i++) {
-          if (typeof data[i] !== 'number' || Number.isNaN(data[i])) {
-            return JSON.stringify({ error: `data[${i}] 不是有效数字` });
-          }
-        }
-
+        const op = readOperation(args);
+        const data = vector(args.data);
         switch (op) {
           case 'summary':
           case 'describe':
-            return JSON.stringify(describeSummary(data));
+            return resultJson(describeSummary(data));
           case 'mean':
-            return JSON.stringify({ mean: mean(data) });
+            return resultJson({ mean: mean(data) });
           case 'median':
-            return JSON.stringify({ median: median(data) });
+            return resultJson({ median: median(sortedData(data)) });
           case 'mode':
-            return JSON.stringify({ mode: mode(data) });
+            return resultJson({ mode: mode(data) });
           case 'variance':
-            return JSON.stringify({ variance: variance(data), sampleVariance: sampleVariance(data) });
-          case 'stdev':
-            return JSON.stringify({ stdev: stdev(data), sampleStdev: sampleStdev(data) });
+          case 'stdev': {
+            if (data.length < 2) throw new Error('样本至少需要两项');
+            const { variance, sampleVariance } = moments(data);
+            return resultJson(
+              op === 'variance'
+                ? { variance, sampleVariance }
+                : { stdev: Math.sqrt(variance), sampleStdev: Math.sqrt(sampleVariance) },
+            );
+          }
           case 'percentile': {
-            const p = Number(args.percentile ?? 50);
+            const p = finite(args.percentile);
             if (p < 0 || p > 100) return JSON.stringify({ error: '百分位数应在 0-100 之间' });
-            return JSON.stringify({ percentile: p, value: percentile(data, p) });
+            return resultJson({ percentile: p, value: percentile(sortedData(data), p) });
           }
-          case 'correlation': {
-            const data2 = args.data2 as number[] | undefined;
-            if (!data2 || data2.length !== data.length) {
-              return JSON.stringify({ error: 'correlation 需要长度相同的两组数据 (data, data2)' });
-            }
-            return JSON.stringify({ correlation: pearsonCorrelation(data, data2) });
-          }
+          case 'correlation':
           case 'linear_regression': {
-            const data2 = args.data2 as number[] | undefined;
-            if (!data2 || data2.length !== data.length) {
-              return JSON.stringify({ error: 'linear_regression 需要长度相同的两组数据 (data=x, data2=y)' });
-            }
-            return JSON.stringify(linearRegression(data, data2));
+            const data2 = vector(args.data2);
+            if (data2.length !== data.length) throw new Error('需要两组等长的数据');
+            return resultJson(regression(data, data2, op === 'correlation'));
           }
           case 'zscore':
-            return JSON.stringify({ zscores: zscores(data) });
+            return resultJson({ zscores: zscores(data) });
           default:
             return JSON.stringify({ error: `未知操作: ${op}` });
         }
@@ -112,8 +101,10 @@ function mean(data: number[]): number {
   return data.reduce((a, b) => a + b, 0) / data.length;
 }
 
-function median(data: number[]): number {
-  const sorted = [...data].sort((a, b) => a - b);
+function sortedData(data: number[]) {
+  return [...data].sort((a, b) => a - b);
+}
+function median(sorted: number[]): number {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
@@ -125,27 +116,13 @@ function mode(data: number[]): number[] {
   return [...freq.entries()].filter(([, f]) => f === maxFreq).map(([v]) => v);
 }
 
-function variance(data: number[]): number {
-  const m = mean(data);
-  return data.reduce((sum, x) => sum + (x - m) ** 2, 0) / data.length;
+function moments(data: number[]) {
+  const sum = data.reduce((a, b) => a + b, 0),
+    m = sum / data.length;
+  const squares = finite(data.reduce((s, x) => s + (x - m) ** 2, 0));
+  return { sum, mean: m, variance: squares / data.length, sampleVariance: squares / (data.length - 1) };
 }
-
-function sampleVariance(data: number[]): number {
-  if (data.length < 2) return 0;
-  const m = mean(data);
-  return data.reduce((sum, x) => sum + (x - m) ** 2, 0) / (data.length - 1);
-}
-
-function stdev(data: number[]): number {
-  return Math.sqrt(variance(data));
-}
-
-function sampleStdev(data: number[]): number {
-  return Math.sqrt(sampleVariance(data));
-}
-
-function percentile(data: number[], p: number): number {
-  const sorted = [...data].sort((a, b) => a - b);
+function percentile(sorted: number[], p: number) {
   const idx = (p / 100) * (sorted.length - 1);
   const lo = Math.floor(idx);
   const hi = Math.ceil(idx);
@@ -153,28 +130,7 @@ function percentile(data: number[], p: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
 }
 
-function pearsonCorrelation(x: number[], y: number[]): number {
-  const n = x.length;
-  const mx = mean(x),
-    my = mean(y);
-  let num = 0,
-    dx = 0,
-    dy = 0;
-  for (let i = 0; i < n; i++) {
-    const a = x[i] - mx,
-      b = y[i] - my;
-    num += a * b;
-    dx += a * a;
-    dy += b * b;
-  }
-  const denom = Math.sqrt(dx * dy);
-  return denom === 0 ? 0 : num / denom;
-}
-
-function linearRegression(
-  x: number[],
-  y: number[],
-): { slope: number; intercept: number; rSquared: number; equation: string } {
+function regression(x: number[], y: number[], correlationOnly: boolean) {
   const n = x.length;
   const mx = mean(x),
     my = mean(y);
@@ -188,60 +144,58 @@ function linearRegression(
     ssxx += dx * dx;
     ssyy += dy * dy;
   }
-  const slope = ssxx === 0 ? 0 : ssxy / ssxx;
+  if (finite(ssxx) === 0 || finite(ssyy) === 0) throw new Error('常量序列的相关系数或决定系数无定义');
+  const correlation = ssxy / Math.sqrt(ssxx) / Math.sqrt(ssyy);
+  if (correlationOnly) return { correlation };
+  const slope = ssxy / ssxx;
   const intercept = my - slope * mx;
-  const rSquared = ssxx === 0 || ssyy === 0 ? 0 : (ssxy * ssxy) / (ssxx * ssyy);
+  const rSquared = correlation ** 2;
   const sign = intercept >= 0 ? '+' : '-';
   const equation = `y = ${slope.toFixed(6)}x ${sign} ${Math.abs(intercept).toFixed(6)}`;
   return { slope, intercept, rSquared, equation };
 }
 
 function zscores(data: number[]): number[] {
-  const m = mean(data);
-  const s = stdev(data);
-  if (s === 0) return data.map(() => 0);
+  const { mean: m, variance } = moments(data);
+  const s = Math.sqrt(variance);
+  if (!s) throw new Error('常量序列无法标准化');
   return data.map(x => (x - m) / s);
 }
 
 function describeSummary(data: number[]) {
-  const sorted = [...data].sort((a, b) => a - b);
+  const sorted = sortedData(data);
+  const n = data.length;
+  const { mean: m, sum, variance, sampleVariance } = moments(data);
+  const q1 = percentile(sorted, 25),
+    q3 = percentile(sorted, 75);
+  const sampleStdev = Math.sqrt(sampleVariance);
   return {
-    count: data.length,
-    mean: mean(data),
-    median: median(data),
+    count: n,
+    mean: m,
+    sum,
+    median: median(sorted),
     mode: mode(data),
     min: sorted[0],
-    max: sorted[sorted.length - 1],
-    range: sorted[sorted.length - 1] - sorted[0],
-    sum: data.reduce((a, b) => a + b, 0),
-    variance: variance(data),
-    sampleVariance: sampleVariance(data),
-    stdev: stdev(data),
-    sampleStdev: sampleStdev(data),
-    q1: percentile(data, 25),
-    q3: percentile(data, 75),
-    iqr: percentile(data, 75) - percentile(data, 25),
-    skewness: skewness(data),
-    kurtosis: kurtosis(data),
+    max: sorted[n - 1],
+    range: sorted[n - 1] - sorted[0],
+    variance,
+    stdev: Math.sqrt(variance),
+    q1,
+    q3,
+    iqr: q3 - q1,
+    ...(n >= 2 ? { sampleVariance, sampleStdev } : {}),
+    ...(n >= 3 && sampleStdev > 0 ? { skewness: skewness(data, m, sampleStdev) } : {}),
+    ...(n >= 4 && sampleStdev > 0 ? { kurtosis: kurtosis(data, m, sampleStdev) } : {}),
   };
 }
-
-function skewness(data: number[]): number {
+function skewness(data: number[], m: number, s: number) {
   const n = data.length;
-  if (n < 3) return 0;
-  const m = mean(data),
-    s = sampleStdev(data);
-  if (s === 0) return 0;
   const sum = data.reduce((acc, x) => acc + ((x - m) / s) ** 3, 0);
   return (n / ((n - 1) * (n - 2))) * sum;
 }
 
-function kurtosis(data: number[]): number {
+function kurtosis(data: number[], m: number, s: number) {
   const n = data.length;
-  if (n < 4) return 0;
-  const m = mean(data),
-    s = sampleStdev(data);
-  if (s === 0) return 0;
   const sum = data.reduce((acc, x) => acc + ((x - m) / s) ** 4, 0);
   const excess = ((n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))) * sum - (3 * (n - 1) ** 2) / ((n - 2) * (n - 3));
   return excess;

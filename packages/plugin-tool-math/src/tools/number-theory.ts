@@ -1,5 +1,6 @@
 import type { BoundTools } from '@aalis/api-tools';
 import { combination, factorial, gcd, gcdBig, lcm, permutation } from '../lib/expression.js';
+import { readOperation } from '../lib/numeric.js';
 
 type IntegerParam = 'n' | 'k' | 'm' | 'start' | 'end' | 'numbers';
 
@@ -15,9 +16,9 @@ function integerParams(op: string, args: Record<string, unknown>): readonly Inte
   switch (op) {
     case 'gcd':
     case 'lcm':
-      return args.numbers != null ? ['numbers'] : ['n', 'k'];
+      return args.numbers !== undefined ? ['numbers'] : ['n', 'k'];
     case 'primes_in_range':
-      return ['start', args.end != null ? 'end' : 'n'];
+      return ['start', args.end !== undefined ? 'end' : 'n'];
     case 'combination':
     case 'permutation':
       return ['n', 'k'];
@@ -79,8 +80,8 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
-        const safe = (value: unknown) => Number.isSafeInteger(Math.round(Number(value)));
+        const op = readOperation(args);
+        const safe = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(Math.round(value));
         for (const key of integerParams(op, args)) {
           const value = args[key];
           if (key === 'numbers') {
@@ -91,14 +92,12 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
                 error: `numbers 的每一项必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}`,
               });
             }
-          } else if (value != null && !safe(value)) {
+          } else if (!(key === 'start' && value === undefined) && !safe(value)) {
             return JSON.stringify({ error: `${key} 必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}` });
           }
         }
         // n、k、m 回显调用方给的值。各运算先规整（取整；阶乘不取整，收到小数报错），再拿规整后的值查范围、计算，查的与算的是同一个数
-        const n = Number(args.n ?? 0);
-        const k = Number(args.k ?? 0);
-        const m = Number(args.m ?? 0);
+        const { n, k, m } = args as { n: number; k: number; m: number };
 
         switch (op) {
           case 'gcd': {
@@ -123,8 +122,9 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
             return JSON.stringify({ n, prime: nthPrime(index) });
           }
           case 'primes_in_range': {
-            const start = Math.round(Number(args.start ?? 2));
-            const end = Math.round(Number(args.end ?? n));
+            const start = Math.round((args.start as number | undefined) ?? 2);
+            const end = Math.round((args.end as number | undefined) ?? n);
+            if (start > end) throw new Error('素数区间逆序');
             if (end - start > 1000000) return JSON.stringify({ error: '范围过大（最大 1000000）' });
             return JSON.stringify({ start, end, primes: sieve(start, end) });
           }

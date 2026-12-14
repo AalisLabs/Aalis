@@ -365,3 +365,30 @@ describe('plugin-user-profile: 提取在跑、失败与结转', () => {
     expect(run.calls.map(c => c.overlapped)).toEqual([false, false]);
   });
 });
+
+it('模型未返回时也只留两批发言，丢弃告警不带身份', async () => {
+  const run = await setup({ extractEveryNMessages: 1, extractionContextMessages: 0 });
+  const lines = chat(5, [0, 1, 2, 3, 4]);
+  await run.save(lines);
+  await run.announce(lines[0]);
+  await run.calledTimes(1);
+  for (const msg of lines.slice(1)) await run.announce(msg);
+  const dropped = run.warns.filter(w => w.includes('丢掉最早'));
+  expect(dropped).toHaveLength(3);
+  expect(dropped.join('')).not.toContain('onebot');
+  run.calls[0].resolve({ content: '{}' });
+  await run.calledTimes(2);
+  expect(run.prompt(1)).toContain('<m03>');
+  expect(run.prompt(1)).toContain('<m04>');
+  expect(run.prompt(1)).not.toContain('<m02>');
+});
+it('删除会话会丢弃未满一批的画像提取进度', async () => {
+  const run = await setup({ extractEveryNMessages: 2 });
+  const lines = chat(2, [0, 1]);
+  await run.save(lines);
+  await run.announce(lines[0]);
+  await run.app.bind({ events }).events.use.emit('session:deleted', SESSION);
+  await run.announce(lines[1]);
+  await new Promise(r => setImmediate(r));
+  expect(run.calls).toHaveLength(0);
+});

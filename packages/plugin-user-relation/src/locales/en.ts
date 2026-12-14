@@ -238,7 +238,7 @@ export default defineLocale<Source>()({
   rewriteWeightsDescription:
     'Write decayed weights back to the graph. The weight field of events, entities and edges is physically set to the current effectiveWeight (applying the time decay)',
   eventDuplicatesDescription:
-    'Scan for duplicate events (dry run). Three stages: embedding/jaccard + structural similarity + model verdict',
+    'Find duplicate events without merging nodes. This may update vectors, node hashes and cached rejections.',
   compressDescription: 'Run capacity eviction on the relation graph. Deletes events/entities/edges with low PageRank',
   maintainDescription:
     'Graph checkup: consolidate, then compress. Reports every step; consolidation covers aliases, part-of, hierarchies and lateral parents, and compression is capacity eviction',

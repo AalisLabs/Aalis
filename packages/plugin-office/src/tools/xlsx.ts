@@ -1,7 +1,7 @@
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
+import { type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -89,6 +89,12 @@ function checkWorkbookSize(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, top: num
 }
 
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
+  function worksheet(args: Record<string, unknown>, showName = false) {
+    const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
+    const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
+    if (!ws) throw new Error(showName ? `工作表不存在: ${args.sheet || '(默认)'}` : '工作表不存在');
+    return { wb, ws };
+  }
   // ---- excel_create ----
   tools.register({
     definition: {
@@ -182,16 +188,25 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在: ${args.sheet || '(默认)'}`);
+      const { wb, ws } = worksheet(args, true);
 
-      let row = Number(args.startRow || 1);
-      const startCol = Number(args.startCol || 1);
-      const headers = args.headers as string[] | undefined;
-      const data = args.data as unknown[][];
+      const { startRow = 1, startCol = 1, headers, data } = args;
+      if (
+        typeof startRow !== 'number' ||
+        !Number.isInteger(startRow) ||
+        startRow < 1 ||
+        typeof startCol !== 'number' ||
+        !Number.isInteger(startCol) ||
+        startCol < 1 ||
+        startCol > MAX_COL
+      )
+        throw new Error('起始行列必须是有效的正整数');
+      if (!Array.isArray(data) || !data.every(Array.isArray) || (headers !== undefined && !Array.isArray(headers)))
+        throw new Error('表头须为数组，数据须为二维数组');
+      let row = startRow;
       // 表头单占一行，数据从下一行起，各行从 startCol 起写
       const lastCols = (headers ? [headers, ...data] : data).map(cells => cells.length && startCol + cells.length - 1);
+      if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
       checkWorkbookSize(wb, ws, row, lastCols);
 
       if (headers) {
@@ -207,8 +222,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         const wsRow = ws.getRow(row);
         rowData.forEach((val, i) => {
           const cell = wsRow.getCell(startCol + i);
-          if (typeof val === 'number') cell.value = val;
-          else if (typeof val === 'boolean') cell.value = val;
+          if (typeof val === 'number' || typeof val === 'boolean') cell.value = val;
           else cell.value = val == null ? '' : String(val);
         });
         row++;
@@ -238,9 +252,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在`);
+      const { wb, ws } = worksheet(args);
       const { start, end } = parseRange(String(args.range), 'merge');
       checkWorkbookSize(wb, ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
       ws.mergeCells(start.row, start.col, end.row, end.col);
@@ -269,9 +281,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在`);
+      const { wb, ws } = worksheet(args);
       const { row, col } = parseAddr(String(args.cell));
       checkWorkbookSize(wb, ws, row, [col]);
       ws.getCell(row, col).value = { formula: String(args.formula) } as ExcelJS.CellFormulaValue;
@@ -333,9 +343,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在`);
+      const { wb, ws } = worksheet(args);
 
       const rangeStr = String(args.range);
       const fontArg = args.font as Record<string, unknown> | undefined;
@@ -371,7 +379,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               wrapText: alignArg.wrapText as boolean | undefined,
             };
           }
-          if (args.border && args.border !== 'none') {
+          if (args.border === 'none') cell.border = {};
+          else if (args.border) {
             const style = String(args.border) as 'thin' | 'medium' | 'thick';
             cell.border = {
               top: { style },
@@ -415,11 +424,10 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       },
     },
     policy: { level: 0, confirm: false },
-    async handler(args) {
-      // ExcelJS 不支持原生图表嵌入，记录信息并返回提示
+    async handler() {
       return JSON.stringify({
         success: false,
-        message: `ExcelJS 暂不支持直接嵌入图表。数据已在 ${args.dataRange} 准备就绪，请在 Excel 中手动插入 ${args.chartType} 类型图表，数据源: ${args.dataRange}，标题: "${args.title || ''}"。或使用 PPT 的 ppt_add_chart 工具生成带图表的幻灯片。`,
+        message: '暂不支持直接嵌入图表。请核对数据后手动插入图表，或使用 ppt_add_chart 生成带图表的幻灯片。',
       });
     },
   });
@@ -450,9 +458,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在`);
+      const { wb, ws } = worksheet(args);
 
       const validation: ExcelJS.DataValidation = {
         type: String(args.type) as 'list' | 'whole' | 'decimal' | 'textLength',
@@ -466,12 +472,21 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         error: args.error ? String(args.error) : undefined,
       };
 
-      if (args.type === 'list' && args.values) {
-        validation.formulae = [(args.values as string[]).map(v => `"${v}"`).join(',')];
-      } else if (args.min != null || args.max != null) {
-        validation.operator = 'between' as ExcelJS.DataValidationOperator;
-        // biome-ignore lint/suspicious/noExplicitAny: ExcelJS formulae 接受 number|string 联合数组，类型签名过严
-        validation.formulae = [args.min ?? 0, args.max ?? 999999] as any[];
+      if (args.type === 'list') {
+        if (
+          !Array.isArray(args.values) ||
+          !args.values.length ||
+          args.values.some(v => typeof v !== 'string' || v.includes(','))
+        )
+          throw new Error('请提供不含逗号的候选值列表');
+        validation.formulae = [`"${args.values.join(',').replaceAll('"', '""')}"`];
+      } else {
+        const { min, max } = args;
+        const bounds = [min, max].filter(v => v !== undefined);
+        if (!bounds.length || !bounds.every(Number.isFinite)) throw new Error('请提供有效的验证边界');
+        validation.operator =
+          min === undefined ? 'lessThanOrEqual' : max === undefined ? 'greaterThanOrEqual' : 'between';
+        validation.formulae = bounds;
       }
 
       // 应用到范围内的所有单元格
@@ -525,9 +540,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-      const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-      if (!ws) throw new Error(`工作表不存在`);
+      const { ws } = worksheet(args);
 
       const style = args.style as Record<string, unknown> | undefined;
       ws.addConditionalFormatting({
@@ -535,10 +548,17 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         rules: [
           {
             priority: 1,
-            type: 'cellIs',
-            // biome-ignore lint/suspicious/noExplicitAny: ExcelJS 条件格式 operator 联合类型由用户输入运行时校验
-            operator: String(args.rule) as any,
-            formulae: (args.values as unknown[]).map(v => String(v)),
+            ...(args.rule === 'containsText'
+              ? {
+                  type: 'containsText' as const,
+                  operator: 'containsText' as const,
+                  text: String((args.values as unknown[])[0]),
+                }
+              : {
+                  type: 'cellIs' as const,
+                  operator: args.rule as 'greaterThan' | 'lessThan' | 'between' | 'equal',
+                  formulae: (args.values as unknown[]).map(String),
+                }),
             style: {
               font: {
                 bold: style?.bold as boolean | undefined,
@@ -567,14 +587,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       function: {
         name: 'excel_save',
         description: '保存 Excel 工作簿到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            filename: SAVE_FILENAME,
-          },
-          required: ['docId'],
-        },
+        parameters: saveParameters(),
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
@@ -583,7 +596,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const session = sessions.require(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
-      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), Buffer.from(buffer));
+      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(buffer), args.filename);
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,

@@ -44,7 +44,7 @@ import { t } from './texts.js';
 //     direct（私聊）        + relationIncrementDirect    默认 1.0
 //     immediate（@/呼名）   + relationIncrementImmediate 默认 1.5
 //     interval（被动触发）  + relationIncrementInterval  默认 0.5
-// - 每日衰减：(now - lastInteractionAt) 天数 × relationScoreDecayPerDay（默认 0.5/天）
+// - 每日衰减：(now - 最近计分时间) 天数 × relationScoreDecayPerDay（默认 0.5/天）
 // - 上限 100，下限 0
 // 例：群聊纯旁观一条 = +0.1；群聊被 @ 并回复 = +0.1 + 1.5 = +1.6；私聊一条 = +0.1 + 1.0 = +1.1
 // ════════════════════════════════════════════════════════════
@@ -54,7 +54,7 @@ const PROFILE_NS = 'user:profile';
 /** 人设服务不在、或卡没取名时，提取提示里对机器人的称呼 */
 const BOT_FALLBACK_NAME = '机器人';
 
-/** 一个人在一个会话里待提取的发言最多留几批（每批 extractEveryNMessages 条）：开跑时多出来的丢掉最早的，记 warn */
+/** 一个人在一个会话里待提取的发言最多留几批（每批 extractEveryNMessages 条）：入队时丢掉超限的最早发言，记 warn */
 const MAX_PENDING_BATCHES = 2;
 
 const configSchema = defineConfig({
@@ -184,6 +184,8 @@ interface UserProfile {
   interactionCount?: number;
   /** 最近一次互动时间 */
   lastInteractionAt?: number;
+  /** 上次结算关系分的时间。触发回复与归档的先后顺序不固定。 */
+  scoreAt?: number;
   /** 上次提取/合并的时间戳 */
   updatedAt: number;
 }
@@ -191,7 +193,7 @@ interface UserProfile {
 type UserProfileConfig = ConfigOf<typeof configSchema>;
 
 /** 生成事实的稳定短 ID（前缀 f 加 5 位 base36，对 30 条以内规模碰撞概率极低） */
-function genShortId(existing: Set<string>): string {
+function genShortId(existing: Pick<Set<string>, 'has'>): string {
   for (let i = 0; i < 8; i++) {
     const id = `f${Math.random().toString(36).slice(2, 7)}`;
     if (!existing.has(id)) return id;
@@ -213,9 +215,12 @@ function decimalPlaces(value: number): number {
   return text.split('.')[1]?.replace(/0+$/, '').length ?? 0;
 }
 
+function trimmed(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 function metadataString(message: Message, key: string): string | undefined {
-  const value = message.metadata?.[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  return trimmed(message.metadata?.[key]) || undefined;
 }
 
 function getMessageUserId(message: Message): string | undefined {
@@ -312,7 +317,7 @@ function renderHistoryForExtract(passages: Passage[], userId: string, platform: 
 /** 解析一次提取的回复：在输出上限处停下的不完整，看着是合法 JSON 也不收。不能用时交回原因，写进日志与重试提示 */
 function readExtractReply(resp: ChatResponse): { parsed: Record<string, unknown> } | { why: string } {
   if (resp.finishReason === 'length') return { why: '在长度上限处被截断，不完整' };
-  const { parsed } = parseLLMJsonObject((resp.content ?? '').trim());
+  const { parsed } = parseLLMJsonObject(resp.content ?? '');
   return parsed ? { parsed } : { why: '不是合法的 JSON 对象' };
 }
 
@@ -365,7 +370,7 @@ function registerUserProfile({
     ...parsed,
     extractionContextMessages: Math.max(0, Math.floor(parsed.extractionContextMessages)),
     maxFactsPerUser: Math.max(5, parsed.maxFactsPerUser),
-    maxFactCharsPerItem: Math.max(20, parsed.maxFactCharsPerItem),
+    maxFactCharsPerItem: Math.max(1, Math.floor(parsed.maxFactCharsPerItem)),
     maxOtherParticipants: Math.max(0, parsed.maxOtherParticipants),
     maxFactsForOthers: Math.max(1, parsed.maxFactsForOthers),
     temporaryFactMaxAgeDays: Math.max(0, parsed.temporaryFactMaxAgeDays),
@@ -377,10 +382,19 @@ function registerUserProfile({
   };
 
   /**
-   * 每个会话里每个人的提取进度（键见 extractionCountKeyOf）：targets 是还没提取成的发言的时间戳（按到的先后），fresh 是上次开跑
+   * 每个会话里每个人的提取进度：targets 是还没提取成的发言的时间戳（按到的先后），fresh 是上次开跑
    * 之后又到的条数，running 是这个人在这个会话里的提取正在跑
    */
-  const pending = new Map<string, { targets: number[]; fresh: number; running: boolean }>();
+  interface Pending {
+    sessionId: string;
+    targets: number[];
+    fresh: number;
+    running: boolean;
+  }
+  const pending = new Map<string, Pending>();
+  events.use.on('session:deleted', sessionId => {
+    for (const [key, state] of pending) if (state.sessionId === sessionId) pending.delete(key);
+  });
   /** 同一个人（userKey）的提取一前一后跑：读档案、等模型、合并写回不交错。值是排在最后的那一次 */
   const chains = new Map<string, Promise<boolean>>();
   /** 提取模型：llm 服务给本插件挑的能对话的那一个（见 chatModelPicker） */
@@ -392,6 +406,7 @@ function registerUserProfile({
       decimalPlaces(cfg.relationIncrementDirect),
       decimalPlaces(cfg.relationIncrementImmediate),
       decimalPlaces(cfg.relationIncrementInterval),
+      decimalPlaces(cfg.relationIncrementWitness),
     ),
   );
 
@@ -399,8 +414,17 @@ function registerUserProfile({
     return identityKey(platform ?? '', userId);
   }
 
-  function extractionCountKeyOf(sessionId: string, platform: string | undefined, userId: string): string {
-    return `${sessionId}:${userKeyOf(platform, userId)}`;
+  // 按用户串行化短的读改写，等待提取模型期间仍允许旁观计数和手动删除。
+  const writes = new Map<string, Promise<unknown>>();
+  async function editProfile<T>(key: string, edit: () => Promise<T>): Promise<T> {
+    const previous = writes.get(key);
+    const turn = previous ? previous.then(edit, edit) : edit();
+    writes.set(key, turn);
+    try {
+      return await turn;
+    } finally {
+      if (writes.get(key) === turn) writes.delete(key);
+    }
   }
 
   function normalizeTemporality(v: unknown, category?: FactCategory): FactTemporality {
@@ -409,9 +433,7 @@ function registerUserProfile({
   }
 
   function normalizeTextField(v: unknown): string | undefined {
-    if (typeof v !== 'string') return undefined;
-    const s = v.trim();
-    return s.length > 0 ? s.slice(0, 40) : undefined;
+    return trimmed(v).slice(0, 40) || undefined;
   }
 
   /** 解析 metadata 中的事实数组；缺正文、id、时效或时间戳的条目跳过 */
@@ -421,28 +443,23 @@ function registerUserProfile({
     for (const item of raw) {
       if (!item || typeof item !== 'object') continue;
       const obj = item as Record<string, unknown>;
-      const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+      let id = trimmed(obj.id);
+      const text = trimmed(obj.text);
       if (
         !text ||
-        typeof obj.id !== 'string' ||
-        !obj.id.trim() ||
+        !id ||
         (obj.temporality !== 'permanent' && obj.temporality !== 'temporary') ||
         typeof obj.observedAt !== 'number' ||
         typeof obj.updatedAt !== 'number'
       ) {
         continue;
       }
-      let id = obj.id.trim();
       while (usedIds.has(id)) id = genShortId(usedIds);
       usedIds.add(id);
-      const cat =
-        typeof obj.category === 'string' && (KNOWN_CATEGORIES as string[]).includes(obj.category)
-          ? (obj.category as FactCategory)
-          : undefined;
       facts.push({
         id,
         text,
-        category: cat,
+        category: normalizeCategory(obj.category),
         temporality: obj.temporality,
         observedAt: obj.observedAt,
         timeHint: normalizeTextField(obj.timeHint),
@@ -453,7 +470,8 @@ function registerUserProfile({
   }
 
   /** 一段先读后写或先查后删的操作固定在开头选中的那一家（见 {@link loadProfile}）；选不到时访问抛错，同 memory.use */
-  const pinnedMemory = (): MemoryService => memory.list().find(p => p.selected)?.use ?? memory.use;
+  const selectedMemory = () => memory.list().find(p => p.selected)?.use;
+  const pinnedMemory = (): MemoryService => selectedMemory() ?? memory.use;
 
   /**
    * 读取一个用户的现有档案（getMetadata 返回空才算不存在，返回 undefined）。
@@ -478,6 +496,7 @@ function registerUserProfile({
       facts: Array.isArray(doc.facts) ? parseFactArray(doc.facts as unknown[]) : [],
       relationScore: typeof doc.relationScore === 'number' ? Math.min(100, Math.max(0, doc.relationScore)) : 0,
       interactionCount: typeof doc.interactionCount === 'number' ? Math.max(0, Math.floor(doc.interactionCount)) : 0,
+      scoreAt: typeof doc.scoreAt === 'number' ? doc.scoreAt : undefined,
       lastInteractionAt: typeof doc.lastInteractionAt === 'number' ? doc.lastInteractionAt : undefined,
       updatedAt: typeof doc.updatedAt === 'number' ? doc.updatedAt : 0,
     };
@@ -501,6 +520,7 @@ function registerUserProfile({
       relationScore: profile.relationScore ?? 0,
       interactionCount: profile.interactionCount ?? 0,
       lastInteractionAt: profile.lastInteractionAt,
+      scoreAt: profile.scoreAt,
       updatedAt: profile.updatedAt,
     };
     await mem.saveMetadata(PROFILE_NS, userKey, payload);
@@ -534,16 +554,18 @@ function registerUserProfile({
         async handler({ rowKey }) {
           const [userKey, factId] = parseFactRef(rowKey);
           const mem = pinnedMemory();
-          const profile = await loadProfile(mem, userKey);
-          const hit = profile?.facts.find(f => f.id === factId);
-          if (!profile || !hit) throw new TextError(t('factGone'));
-          await saveProfile(mem, userKey, {
-            ...profile,
-            facts: profile.facts.filter(f => f !== hit),
-            updatedAt: Date.now(),
+          return await editProfile(userKey, async () => {
+            const profile = await loadProfile(mem, userKey);
+            const hit = profile?.facts.find(f => f.id === factId);
+            if (!profile || !hit) throw new TextError(t('factGone'));
+            await saveProfile(mem, userKey, {
+              ...profile,
+              facts: profile.facts.filter(f => f !== hit),
+              updatedAt: Date.now(),
+            });
+            page.invalidate();
+            return t('forgotten', { text: hit.text });
           });
-          page.invalidate();
-          return t('forgotten', { text: hit.text });
         },
       },
       clearProfile: {
@@ -553,10 +575,12 @@ function registerUserProfile({
         row: true,
         async handler({ rowKey }) {
           const mem = pinnedMemory();
-          if (!(await mem.getMetadata(PROFILE_NS, rowKey))) throw new TextError(t('profileGone', { key: rowKey }));
-          await mem.deleteMetadata(PROFILE_NS, rowKey);
-          page.invalidate();
-          return t('profileCleared', { key: rowKey });
+          return await editProfile(rowKey, async () => {
+            if (!(await mem.getMetadata(PROFILE_NS, rowKey))) throw new TextError(t('profileGone', { key: rowKey }));
+            await mem.deleteMetadata(PROFILE_NS, rowKey);
+            page.invalidate();
+            return t('profileCleared', { key: rowKey });
+          });
         },
       },
     },
@@ -646,17 +670,17 @@ function registerUserProfile({
     return (KNOWN_CATEGORIES as string[]).includes(v) ? (v as FactCategory) : undefined;
   }
 
-  /** 解析 LLM 输出里的 add / update / remove 三类事实操作。sourceQuote 原样带出，由调用方校验；它不入库（mergeFactList 逐字段构造 Fact） */
+  /** 解析 LLM 输出里的 add / update / remove 三类事实操作。sourceQuote 去除首尾空白，由调用方校验；它不入库（mergeFactList 逐字段构造 Fact） */
   function parseFactOps(parsed: unknown): ExtractResult {
     const obj = parsed as { add?: unknown; update?: unknown; remove?: unknown };
     const add: ExtractAddItem[] = Array.isArray(obj.add)
       ? (obj.add as unknown[]).flatMap(x => {
           if (!x || typeof x !== 'object') return [];
           const o = x as Record<string, unknown>;
-          const text = typeof o.text === 'string' ? o.text.trim() : '';
+          const text = trimmed(o.text);
           if (!text) return [];
           const category = normalizeCategory(o.category);
-          const sourceQuote = typeof o.sourceQuote === 'string' ? o.sourceQuote.trim() : '';
+          const sourceQuote = trimmed(o.sourceQuote);
           return [
             {
               text,
@@ -672,11 +696,11 @@ function registerUserProfile({
       ? (obj.update as unknown[]).flatMap(x => {
           if (!x || typeof x !== 'object') return [];
           const o = x as Record<string, unknown>;
-          const id = typeof o.id === 'string' ? o.id.trim() : '';
-          const text = typeof o.text === 'string' ? o.text.trim() : '';
+          const id = trimmed(o.id);
+          const text = trimmed(o.text);
           if (!id || !text) return [];
           const category = normalizeCategory(o.category);
-          const sourceQuote = typeof o.sourceQuote === 'string' ? o.sourceQuote.trim() : '';
+          const sourceQuote = trimmed(o.sourceQuote);
           return [
             {
               id,
@@ -695,9 +719,9 @@ function registerUserProfile({
           const item = typeof x === 'string' ? { id: x } : x;
           if (!item || typeof item !== 'object') return [];
           const o = item as Record<string, unknown>;
-          const id = typeof o.id === 'string' ? o.id.trim() : '';
+          const id = trimmed(o.id);
           if (!id) return [];
-          const sourceQuote = typeof o.sourceQuote === 'string' ? o.sourceQuote.trim() : '';
+          const sourceQuote = trimmed(o.sourceQuote);
           return [{ id, sourceQuote }];
         })
       : [];
@@ -782,9 +806,9 @@ function registerUserProfile({
         think: extractLlm.thinking?.background,
         signal: lifecycle.use.signal,
       });
-      const text = (resp.content ?? '').trim();
       let reply = readExtractReply(resp);
       if ('why' in reply) {
+        const text = (resp.content ?? '').trim();
         // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算：提示词要求没有事实也回三个空数组）：给一次
         // 显式反馈再来一次，避免一次失败丢失整批事实
         logger.use.warn(`[user-profile] LLM 输出${reply.why}，尝试重试一次。原文前 200 字：${text.slice(0, 200)}`);
@@ -855,7 +879,7 @@ function registerUserProfile({
   }
 
   function clipText(s: string): string {
-    return s.length > cfg.maxFactCharsPerItem ? `${s.slice(0, cfg.maxFactCharsPerItem)}…` : s;
+    return s.length > cfg.maxFactCharsPerItem ? `${s.slice(0, cfg.maxFactCharsPerItem - 1)}…` : s;
   }
 
   function clampRelationScore(score: number): number {
@@ -875,19 +899,17 @@ function registerUserProfile({
     triggerType: IncomingMessage['triggerType'] | 'witness',
     options: { countInteraction?: boolean } = {},
   ): UserProfile {
-    // countInteraction：是否计入互动计数与更新 lastInteractionAt。
-    // 同一条入站消息会先走 witness 路径，若被触发插件判为需回复又会走
-    // agent:input:before 路径。为避免 interactionCount/lastInteractionAt 被同一条
-    // 消息计两次，计数与时戳只由 witness 路径负责，agent:input:before 仅叠加 score。
+    // 只有归档计互动次数，两个入口结算衰减后都推进计分时间。
     const countInteraction = options.countInteraction ?? true;
     const now = Date.now();
-    const last = profile.lastInteractionAt;
+    const last = profile.scoreAt ?? profile.lastInteractionAt;
     const daysSinceLast = last ? Math.max(0, (now - last) / 86_400_000) : 0;
     const decayed = clampRelationScore((profile.relationScore ?? 0) - daysSinceLast * cfg.relationScoreDecayPerDay);
     const nextScore = clampRelationScore(decayed + relationIncrementFor(triggerType));
     return {
       ...profile,
       relationScore: nextScore,
+      scoreAt: now,
       interactionCount: (profile.interactionCount ?? 0) + (countInteraction ? 1 : 0),
       lastInteractionAt: countInteraction ? now : profile.lastInteractionAt,
       updatedAt: now,
@@ -909,7 +931,6 @@ function registerUserProfile({
     for (const id of remove) byId.delete(id);
 
     // 2. update
-    const usedIds = new Set(byId.keys());
     for (const u of update) {
       const text = clipText(u.text);
       if (byId.has(u.id)) {
@@ -924,8 +945,7 @@ function registerUserProfile({
           updatedAt: now,
         });
       } else {
-        const id = genShortId(usedIds);
-        usedIds.add(id);
+        const id = genShortId(byId);
         byId.set(id, {
           id,
           text,
@@ -943,8 +963,7 @@ function registerUserProfile({
     for (const a of add) {
       const text = clipText(a.text);
       if (textSet.has(text)) continue;
-      const id = genShortId(usedIds);
-      usedIds.add(id);
+      const id = genShortId(byId);
       byId.set(id, {
         id,
         text,
@@ -997,7 +1016,7 @@ function registerUserProfile({
     const userKey = userKeyOf(platform, userId);
     try {
       // 读档案、等模型、重读再写回固定同一家记忆后端：途中换了人也不会读一家、写另一家
-      const mem = memory.list().find(p => p.selected)?.use;
+      const mem = selectedMemory();
       if (!mem) return true;
       const k = cfg.extractionContextMessages;
       const { lead, window } = await readSince(mem, sessionId, {
@@ -1026,25 +1045,27 @@ function registerUserProfile({
       if (!hasFactOps) return true;
       // 以 LLM 返回后重读的档案为合并基底：调用期间档案可能被清空或删了事实，以调用前的快照
       // 为基底会把删掉的内容整份写回；重读也保住期间写入的 relationScore 等字段
-      const fresh = (await loadProfile(mem, userKey)) ?? { facts: [], updatedAt: 0 };
-      const { facts: newFacts, evicted } = mergeFactList(
-        fresh.facts,
-        ops.add,
-        dropUpdatesOfDeletedFacts(ops.update, snapshotFacts, fresh.facts),
-        ops.remove.map(r => r.id),
-      );
-      await saveProfile(mem, userKey, {
-        ...fresh,
-        facts: newFacts,
-        updatedAt: Date.now(),
+      return await editProfile(userKey, async () => {
+        const fresh = (await loadProfile(mem, userKey)) ?? { facts: [], updatedAt: 0 };
+        const { facts: newFacts, evicted } = mergeFactList(
+          fresh.facts,
+          ops.add,
+          dropUpdatesOfDeletedFacts(ops.update, snapshotFacts, fresh.facts),
+          ops.remove.map(r => r.id),
+        );
+        await saveProfile(mem, userKey, {
+          ...fresh,
+          facts: newFacts,
+          updatedAt: Date.now(),
+        });
+        page.invalidate();
+        // 只记条数：事实是用户的个人信息，不进日志
+        if (evicted > 0) logger.use.info(`用户档案超过上限 ${cfg.maxFactsPerUser} 条，淘汰 ${evicted} 条`);
+        logger.use.debug(
+          `用户档案已更新 (${userKey}): facts +${ops.add.length} ~${ops.update.length} -${ops.remove.length} → ${newFacts.length} 条`,
+        );
+        return true;
       });
-      page.invalidate();
-      // 只记条数：事实是用户的个人信息，不进日志
-      if (evicted > 0) logger.use.info(`用户档案超过上限 ${cfg.maxFactsPerUser} 条，淘汰 ${evicted} 条 (${userKey})`);
-      logger.use.debug(
-        `用户档案已更新 (${userKey}): facts +${ops.add.length} ~${ops.update.length} -${ops.remove.length} → ${newFacts.length} 条`,
-      );
-      return true;
     } catch (err) {
       logger.use.debug(`事实提取失败 (${userKey}): ${err instanceof Error ? err.message : String(err)}`);
       return false;
@@ -1052,38 +1073,34 @@ function registerUserProfile({
   }
 
   /**
-   * 开跑这个人在这个会话里攒着的待提取发言：超过上限的先丢掉最早的，再排进这个人的链里提取这一批；成了从待提取里去掉这一批，
+   * 开跑这个人在这个会话里攒着的待提取发言：排进这个人的链里提取这一批；成了从待提取里去掉这一批，
    * 没成留到下一次一起提取。跑的途中又满 N 条的，跑完立刻再跑；停用、停机时不再跑
    */
   function startExtraction(
     countKey: string,
-    state: { targets: number[]; fresh: number; running: boolean },
-    sessionId: string,
+    state: Pending,
     userId: string,
     platform: string,
     nickname: string | undefined,
   ): void {
-    const over = state.targets.length - MAX_PENDING_BATCHES * cfg.extractEveryNMessages;
-    if (over > 0) {
-      state.targets.splice(0, over);
-      logger.use.warn(`事实提取攒下的发言超过 ${MAX_PENDING_BATCHES} 批，丢掉最早的 ${over} 条 (${countKey})`);
-    }
     state.running = true;
     state.fresh = 0;
     const batch = state.targets.slice();
     const userKey = userKeyOf(platform, userId);
     const turn = (chains.get(userKey) ?? Promise.resolve(true)).then(() =>
-      extractBatch(sessionId, userId, platform, nickname, batch),
+      pending.get(countKey) === state ? extractBatch(state.sessionId, userId, platform, nickname, batch) : true,
     );
     chains.set(userKey, turn);
     track(
       turn.then(done => {
         if (chains.get(userKey) === turn) chains.delete(userKey);
-        // 跑的途中新到的只会接在后面，开头的 batch.length 条就是这一批
-        if (done) state.targets.splice(0, batch.length);
+        if (pending.get(countKey) !== state) return;
+        // 在途批次的开头可能已被淘汰，完成时只移走尚存的那一段。
+        if (done) state.targets.splice(0, state.targets.length - state.fresh);
+        if (!state.targets.length) pending.delete(countKey);
         state.running = false;
         if (state.fresh >= cfg.extractEveryNMessages && !lifecycle.use.signal.aborted)
-          startExtraction(countKey, state, sessionId, userId, platform, nickname);
+          startExtraction(countKey, state, userId, platform, nickname);
       }),
     );
   }
@@ -1093,14 +1110,16 @@ function registerUserProfile({
     triggerType: IncomingMessage['triggerType'] | 'witness',
     options?: { countInteraction?: boolean },
   ): Promise<void> {
-    const mem = memory.list().find(p => p.selected)?.use;
-    const profile = (await loadProfile(mem, userKey)) ?? {
-      facts: [],
-      relationScore: 0,
-      interactionCount: 0,
-      updatedAt: 0,
-    };
-    await saveProfile(mem, userKey, applyRelationUpdate(profile, triggerType, options));
+    const mem = selectedMemory();
+    await editProfile(userKey, async () => {
+      const profile = (await loadProfile(mem, userKey)) ?? {
+        facts: [],
+        relationScore: 0,
+        interactionCount: 0,
+        updatedAt: 0,
+      };
+      await saveProfile(mem, userKey, applyRelationUpdate(profile, triggerType, options));
+    });
   }
 
   // ─── 关系分数：在 agent 触发回复路径上更新 ───
@@ -1146,7 +1165,7 @@ function registerUserProfile({
     // 旁观档位：每条入站消息都加 witness 增量（默认 0.1），与 agent 是否回复无关。
     // agent:input:before 中间件在触发回复时会再叠加 direct/immediate/interval 增量。
     // 刻意不按 relationIncrementWitness > 0 设门：本路径同时是 interactionCount 与
-    // lastInteractionAt 的唯一写点，设门会连带关掉计数与时戳（衰减基准、最近互动
+    // lastInteractionAt 的唯一写点，设门会连带关掉计数与时戳（最近互动
     // 排序全失效）。增量为 0 时 relationIncrementFor 自然返回 0，不加分即可。
     const userKey = userKeyOf(platform, userId);
     track(
@@ -1156,13 +1175,18 @@ function registerUserProfile({
     );
 
     if (cfg.extractEveryNMessages <= 0) return;
-    const countKey = extractionCountKeyOf(sessionId, platform, userId);
-    const state = pending.get(countKey) ?? { targets: [], fresh: 0, running: false };
+    const countKey = JSON.stringify([sessionId, userKey]);
+    const state: Pending = pending.get(countKey) ?? { sessionId, targets: [], fresh: 0, running: false };
     pending.set(countKey, state);
     state.targets.push(data.archivedMessage.timestamp);
     state.fresh += 1;
+    const over = state.targets.length - MAX_PENDING_BATCHES * cfg.extractEveryNMessages;
+    if (over > 0) {
+      state.targets.splice(0, over);
+      logger.use.warn(`事实提取攒下的发言超过 ${MAX_PENDING_BATCHES} 批，丢掉最早的 ${over} 条`);
+    }
     if (!state.running && state.fresh >= cfg.extractEveryNMessages)
-      startExtraction(countKey, state, sessionId, userId, platform ?? '', nickname);
+      startExtraction(countKey, state, userId, platform, nickname);
   });
 
   function isFactActive(fact: Fact): boolean {
@@ -1281,7 +1305,7 @@ function registerUserProfile({
       //    - 再从跨会话 user:profile metadata 中按 lastInteractionAt 倒序补齐
       //    - 排除主发言者；没有主发言者时（interval/idle）所有人平等显示
       if (cfg.maxOtherParticipants > 0) {
-        const others = new Map<string, { userId: string; nickname?: string; platform?: string }>();
+        const others = new Map<string, { userId: string; nickname?: string }>();
         const candidateLimit = Math.max(cfg.maxOtherParticipants * 5, cfg.maxOtherParticipants + 10);
 
         function addOther(userId: string, platform?: string, nickname?: string): boolean {
@@ -1290,7 +1314,7 @@ function registerUserProfile({
           const userKey = userKeyOf(platform, uid);
           if (primaries.has(userKey)) return false;
           if (others.has(userKey)) return false;
-          others.set(userKey, { userId: uid, nickname, platform });
+          others.set(userKey, { userId: uid, nickname });
           return others.size >= candidateLimit;
         }
 
@@ -1503,11 +1527,13 @@ function registerUserProfile({
       const userKey = userKeyOf(me.platform, me.userId);
       const mem = pinnedMemory();
       try {
-        const existed = await mem.getMetadata(PROFILE_NS, userKey);
-        if (!existed) return t('noOwnProfile', { key: userKey });
-        await mem.deleteMetadata(PROFILE_NS, userKey);
-        page.invalidate();
-        return t('ownCleared', { key: userKey });
+        return await editProfile(userKey, async () => {
+          const existed = await mem.getMetadata(PROFILE_NS, userKey);
+          if (!existed) return t('noOwnProfile', { key: userKey });
+          await mem.deleteMetadata(PROFILE_NS, userKey);
+          page.invalidate();
+          return t('ownCleared', { key: userKey });
+        });
       } catch (err) {
         return t('ownClearFailed', { error: textOf(err) });
       }
@@ -1525,25 +1551,27 @@ function registerUserProfile({
       const target = String(targetArg ?? '');
       const factId = String(factIdArg ?? '');
       const userKey = target.includes(':') ? target : userKeyOf(argv.session.platform, target);
-      const mem = memory.list().find(p => p.selected)?.use;
+      const mem = selectedMemory();
       try {
-        const profile = await loadProfile(mem, userKey);
-        if (!profile || profile.facts.length === 0) return t('noProfile', { key: userKey });
-        const hit = profile.facts.find(f => f.id === factId);
-        if (!hit) {
-          const listing = profile.facts
-            .slice(0, 20)
-            .map(f => `  [${f.id}] ${f.text.slice(0, 50)}`)
-            .join('\n');
-          return t('factNotFound', { factId, key: userKey, count: profile.facts.length, listing });
-        }
-        await saveProfile(mem, userKey, {
-          ...profile,
-          facts: profile.facts.filter(f => f.id !== factId),
-          updatedAt: Date.now(),
+        return await editProfile(userKey, async () => {
+          const profile = await loadProfile(mem, userKey);
+          if (!profile || profile.facts.length === 0) return t('noProfile', { key: userKey });
+          const hit = profile.facts.find(f => f.id === factId);
+          if (!hit) {
+            const listing = profile.facts
+              .slice(0, 20)
+              .map(f => `  [${f.id}] ${f.text.slice(0, 50)}`)
+              .join('\n');
+            return t('factNotFound', { factId, key: userKey, count: profile.facts.length, listing });
+          }
+          await saveProfile(mem, userKey, {
+            ...profile,
+            facts: profile.facts.filter(f => f.id !== factId),
+            updatedAt: Date.now(),
+          });
+          page.invalidate();
+          return t('factForgotten', { key: userKey, factId, text: hit.text.slice(0, 60) });
         });
-        page.invalidate();
-        return t('factForgotten', { key: userKey, factId, text: hit.text.slice(0, 60) });
       } catch (err) {
         return t('forgetFailed', { error: textOf(err) });
       }

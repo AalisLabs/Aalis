@@ -36,19 +36,8 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
-import type {
-  EntityEntityEdge,
-  EntityNode,
-  EventEntityEdge,
-  EventEventEdge,
-  EventNode,
-  PersonEntityEdge,
-  PersonEventEdge,
-  PersonNode,
-  PersonPersonEdge,
-  RelationEdge,
-  RelationGraphSnapshot,
-} from './types.js';
+import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
+import { edgeEndpoints } from './utils.js';
 
 /** 读图的工具：取得到的照取（范围内门槛 0），范围外的只给够普通门槛的人，都不确认 */
 const READ_POLICY: OperationPolicy = { level: 'owner', inScope: 0, confirm: false };
@@ -123,8 +112,7 @@ export function registerRelationTools(
     });
 
   /** 这次调用的会话作用域：照模型传的，不传不过滤 */
-  const scopeOf = (args: Record<string, unknown>): string | undefined =>
-    typeof args.session_scope === 'string' && args.session_scope.trim() ? args.session_scope.trim() : undefined;
+  const scopeOf = (args: Record<string, unknown>): string | undefined => optionalText(args.session_scope);
 
   tools.registerGroup({
     name: groupName,
@@ -316,13 +304,9 @@ export function registerRelationTools(
       },
     },
     handler: async (args, graph) => {
-      const from = String(args.from_node_id ?? '').trim();
-      const to = String(args.to_node_id ?? '').trim();
-      if (!from || !to) return JSON.stringify({ error: 'from_node_id / to_node_id 不能为空' });
-      const fromErr = validateNodeId(graph, from, 'from_node_id');
-      if (fromErr) return fromErr;
-      const toErr = validateNodeId(graph, to, 'to_node_id');
-      if (toErr) return toErr;
+      const endpoints = parseEndpoints(args, graph);
+      if (typeof endpoints === 'string') return endpoints;
+      const { from, to } = endpoints;
       const depth = clampNum(args.max_depth, cfg.findPathDefaultMaxDepth, 1, cfg.findPathHardMaxDepth);
       const path = await service.findPath(from, to, depth, graph);
       if (!path) return JSON.stringify({ found: false });
@@ -330,8 +314,8 @@ export function registerRelationTools(
         {
           found: true,
           length: path.edges.length,
-          nodes: path.nodes.map(n => serializeNode(n)),
-          edges: path.edges.map(e => serializeEdge(e)),
+          nodes: path.nodes.map(serializeNode),
+          edges: path.edges.map(serializeEdge),
         },
         null,
         2,
@@ -399,13 +383,9 @@ export function registerRelationTools(
       },
     },
     handler: async (args, graph) => {
-      const from = String(args.from_node_id ?? '').trim();
-      const to = String(args.to_node_id ?? '').trim();
-      if (!from || !to) return JSON.stringify({ error: 'from_node_id / to_node_id 不能为空' });
-      const fromErr = validateNodeId(graph, from, 'from_node_id');
-      if (fromErr) return fromErr;
-      const toErr = validateNodeId(graph, to, 'to_node_id');
-      if (toErr) return toErr;
+      const endpoints = parseEndpoints(args, graph);
+      if (typeof endpoints === 'string') return endpoints;
+      const { from, to } = endpoints;
       const maxDepth = clampNum(args.max_depth, 4, 1, 6);
       const topPaths = clampNum(args.top_paths, 3, 1, 20);
       const rawMode = String(args.mode ?? 'symmetric').trim();
@@ -430,14 +410,10 @@ export function registerRelationTools(
             length: p.length,
             weight_product: Number(p.weightProduct.toFixed(4)),
             contribution: Number(p.contribution.toFixed(4)),
-            nodes: p.nodes.map(n => serializeNode(n)),
-            edges: p.edges.map(e => serializeEdge(e)),
+            nodes: p.nodes.map(serializeNode),
+            edges: p.edges.map(serializeEdge),
           })),
-          common_neighbors: r.commonNeighbors.slice(0, topPaths).map(c => ({
-            degree: c.degree,
-            aa_contribution: Number(c.aaContribution.toFixed(4)),
-            node: serializeNode(c.node),
-          })),
+          common_neighbors: r.commonNeighbors.slice(0, topPaths).map(serializeNeighbor),
         },
         null,
         2,
@@ -466,7 +442,7 @@ export function registerRelationTools(
     },
     handler: async (args, graph) => {
       const keyword = typeof args.keyword === 'string' ? args.keyword : undefined;
-      const platform = typeof args.platform === 'string' && args.platform.trim() ? args.platform.trim() : undefined;
+      const platform = optionalText(args.platform);
       // service 层拉满池子（硬上限），handler 再分页。这样 pagination.total 反映实际池子大小。
       const pool = await service.searchPersons({
         keyword,
@@ -635,9 +611,9 @@ export function registerRelationTools(
       const roles = Array.isArray(args.roles)
         ? (args.roles as unknown[]).filter((k): k is string => typeof k === 'string')
         : undefined;
-      const nodeId = typeof args.node_id === 'string' && args.node_id.trim() ? args.node_id.trim() : undefined;
-      const fromId = typeof args.from_id === 'string' && args.from_id.trim() ? args.from_id.trim() : undefined;
-      const toId = typeof args.to_id === 'string' && args.to_id.trim() ? args.to_id.trim() : undefined;
+      const nodeId = optionalText(args.node_id);
+      const fromId = optionalText(args.from_id);
+      const toId = optionalText(args.to_id);
       const days = typeof args.days === 'number' && args.days > 0 ? args.days : undefined;
       const pool = await service.listEdges({
         kinds,
@@ -758,7 +734,7 @@ export function registerRelationTools(
     },
     handler: async (args, graph) => {
       const nodeId = String(args.node_id ?? '').trim();
-      if (!nodeId?.includes(':')) {
+      if (!nodeId.includes(':')) {
         return JSON.stringify({ error: 'node_id 必须是 person（platform:userId）' });
       }
       const poolSize = clampNum(args.candidate_pool, 20, 1, 50);
@@ -778,9 +754,8 @@ export function registerRelationTools(
       const directLinked = new Set<string>();
       for (const e of sub.edges) {
         if (e.kind !== 'person-person') continue;
-        const pp = e as PersonPersonEdge;
-        if (pp.fromPersonId === nodeId) directLinked.add(pp.toPersonId);
-        if (pp.toPersonId === nodeId) directLinked.add(pp.fromPersonId);
+        if (e.fromPersonId === nodeId) directLinked.add(e.toPersonId);
+        if (e.toPersonId === nodeId) directLinked.add(e.fromPersonId);
       }
       const candidates = sub.persons.filter(p => p.id !== nodeId && !directLinked.has(p.id)).slice(0, poolSize);
 
@@ -814,15 +789,11 @@ export function registerRelationTools(
             top_path: top
               ? {
                   length: top.length,
-                  nodes: top.nodes.map(n => serializeNode(n)),
-                  edges: top.edges.map(e => serializeEdge(e)),
+                  nodes: top.nodes.map(serializeNode),
+                  edges: top.edges.map(serializeEdge),
                 }
               : undefined,
-            common_neighbors: r.commonNeighbors.slice(0, 3).map(c => ({
-              degree: c.degree,
-              aa_contribution: Number(c.aaContribution.toFixed(4)),
-              node: serializeNode(c.node),
-            })),
+            common_neighbors: r.commonNeighbors.slice(0, 3).map(serializeNeighbor),
           });
         } catch {
           // 单个候选打分失败不影响整体
@@ -952,11 +923,7 @@ export function registerRelationTools(
           a_id: a,
           b_id: b,
           pagination,
-          shared: top.map(c => ({
-            degree: c.degree,
-            aa_contribution: Number(c.aaContribution.toFixed(4)),
-            node: serializeNode(c.node),
-          })),
+          shared: top.map(serializeNeighbor),
         },
         null,
         2,
@@ -998,7 +965,7 @@ export function registerRelationTools(
       if (err) return err;
       // service 拉满硬上限池子，handler 再分页
       const r = await service.getCommunityPeers(id, 20, graph);
-      const { items: peers, pagination } = paginate(r.peers ?? [], args.offset, args.limit, 5, 20, '同社群成员');
+      const { items: peers, pagination } = paginate(r.peers, args.offset, args.limit, 5, 20, '同社群成员');
       return JSON.stringify({ ...r, pagination, peers }, null, 2);
     },
   });
@@ -1623,7 +1590,7 @@ function paginate<T>(
   rawLimit: unknown,
   defaultLimit: number,
   hardMaxLimit: number,
-  label = '条目',
+  label: string,
 ): { items: T[]; pagination: PaginationMeta } {
   const off = clampNum(rawOffset, 0, 0, Number.MAX_SAFE_INTEGER);
   const lim = clampNum(rawLimit, defaultLimit, 1, hardMaxLimit);
@@ -1659,7 +1626,7 @@ function paginate<T>(
 /**
  * 在工具 schema 中复用的 limit / offset 字段定义生成器。返回 `{ limit, offset }` 两个 property。
  */
-function paginationSchema(defaultLimit: number, hardMaxLimit: number, label = '条目'): Record<string, unknown> {
+function paginationSchema(defaultLimit: number, hardMaxLimit: number, label: string): Record<string, unknown> {
   return {
     limit: {
       type: 'number',
@@ -1677,7 +1644,7 @@ function paginationSchema(defaultLimit: number, hardMaxLimit: number, label = '�
  * 主要解决 LLM 把 person 裸 userId（如 "123456"）当成完整 node_id 用导致后续接口
  * 沉默返回空结果的问题——把"节点不存在"显式抛回去，并提示先调 resolve_node。
  */
-function validateNodeId(graph: RelationGraphSnapshot, id: string, paramName = 'node_id'): string | null {
+function validateNodeId(graph: RelationGraphSnapshot, id: string, paramName: string): string | null {
   if (!id) return JSON.stringify({ error: `${paramName} 不能为空` });
   if ([graph.persons, graph.events, graph.entities].some(nodes => nodes.some(n => n.id === id))) return null;
   const hasColon = id.includes(':');
@@ -1687,12 +1654,23 @@ function validateNodeId(graph: RelationGraphSnapshot, id: string, paramName = 'n
   return JSON.stringify({ error: `节点 "${id}" 不存在`, hint });
 }
 
-function serializeSubgraph(sub: {
-  persons: PersonNode[];
-  events: EventNode[];
-  entities?: EntityNode[];
-  edges: RelationEdge[];
-}) {
+function optionalText(value: unknown) {
+  return typeof value === 'string' ? value.trim() || undefined : undefined;
+}
+function parseEndpoints(args: Record<string, unknown>, graph: RelationGraphSnapshot) {
+  const from = String(args.from_node_id ?? '').trim();
+  const to = String(args.to_node_id ?? '').trim();
+  if (!from || !to) return JSON.stringify({ error: 'from_node_id / to_node_id 不能为空' });
+  const fromErr = validateNodeId(graph, from, 'from_node_id');
+  if (fromErr) return fromErr;
+  const toErr = validateNodeId(graph, to, 'to_node_id');
+  if (toErr) return toErr;
+  return { from, to };
+}
+function serializeNeighbor(c: { degree: number; aaContribution: number; node: PersonNode | EventNode | EntityNode }) {
+  return { degree: c.degree, aa_contribution: Number(c.aaContribution.toFixed(4)), node: serializeNode(c.node) };
+}
+function serializeSubgraph(sub: RelationGraphSnapshot) {
   return {
     persons: sub.persons.map(serializePerson),
     events: sub.events.map(e => ({
@@ -1703,7 +1681,7 @@ function serializeSubgraph(sub: {
       summary: e.summary,
       lastReinforcedAt: e.lastReinforcedAt,
     })),
-    entities: (sub.entities ?? []).map(serializeEntity),
+    entities: sub.entities.map(serializeEntity),
     edges: sub.edges.map(serializeEdge),
   };
 }
@@ -1742,87 +1720,16 @@ function serializeNode(n: PersonNode | EventNode | EntityNode) {
 }
 
 function serializeEdge(e: RelationEdge) {
-  if (e.kind === 'person-event') {
-    const pe = e as PersonEventEdge;
-    return {
-      kind: 'person-event',
-      id: pe.id,
-      from: pe.fromPersonId,
-      to: pe.toEventId,
-      role: pe.role,
-      sentiment: pe.sentiment,
-      weight: pe.weight,
-      description: pe.description,
-      lastReinforcedAt: pe.lastReinforcedAt,
-    };
-  }
-  if (e.kind === 'person-entity') {
-    const pe = e as PersonEntityEdge;
-    return {
-      kind: 'person-entity',
-      id: pe.id,
-      from: pe.fromPersonId,
-      to: pe.toEntityId,
-      role: pe.role,
-      sentiment: pe.sentiment,
-      weight: pe.weight,
-      description: pe.description,
-      lastReinforcedAt: pe.lastReinforcedAt,
-    };
-  }
-  if (e.kind === 'event-event') {
-    const ee = e as EventEventEdge;
-    return {
-      kind: 'event-event',
-      id: ee.id,
-      from: ee.fromEventId,
-      to: ee.toEventId,
-      relation: ee.relationType,
-      directed: ee.directed,
-      weight: ee.weight,
-      description: ee.description,
-      lastReinforcedAt: ee.lastReinforcedAt,
-    };
-  }
-  if (e.kind === 'event-entity') {
-    const ee = e as EventEntityEdge;
-    return {
-      kind: 'event-entity',
-      id: ee.id,
-      from: ee.fromEventId,
-      to: ee.toEntityId,
-      relation: ee.relationType,
-      directed: ee.directed,
-      weight: ee.weight,
-      description: ee.description,
-      lastReinforcedAt: ee.lastReinforcedAt,
-    };
-  }
-  if (e.kind === 'entity-entity') {
-    const ee = e as EntityEntityEdge;
-    return {
-      kind: 'entity-entity',
-      id: ee.id,
-      from: ee.fromEntityId,
-      to: ee.toEntityId,
-      relation: ee.relationType,
-      directed: ee.directed,
-      weight: ee.weight,
-      description: ee.description,
-      lastReinforcedAt: ee.lastReinforcedAt,
-    };
-  }
-  const pp = e as PersonPersonEdge;
+  const [from, to] = edgeEndpoints(e);
   return {
-    kind: 'person-person',
-    id: pp.id,
-    from: pp.fromPersonId,
-    to: pp.toPersonId,
-    relation: pp.relationType,
-    directed: pp.directed,
-    weight: pp.weight,
-    description: pp.description,
-    lastReinforcedAt: pp.lastReinforcedAt,
+    kind: e.kind,
+    id: e.id,
+    from,
+    to,
+    ...('role' in e ? { role: e.role, sentiment: e.sentiment } : { relation: e.relationType, directed: e.directed }),
+    weight: e.weight,
+    description: e.description,
+    lastReinforcedAt: e.lastReinforcedAt,
   };
 }
 

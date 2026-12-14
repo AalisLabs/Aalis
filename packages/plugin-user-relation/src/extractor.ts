@@ -29,19 +29,21 @@ import type {
   EvidenceRef,
   PersonEntityRole,
   PersonEventRole,
+  PersonHierarchy,
   PersonNode,
   RelationEdge,
   RelationGraphSnapshot,
   Sentiment,
 } from './types.js';
 import {
+  PersonHierarchyValues,
   RecommendedEntityEntityRelationTypes,
   RecommendedEventEntityRelationTypes,
   RecommendedEventEventRelationTypes,
   RecommendedPersonEntityRoles,
   RecommendedPersonRelationTypes,
 } from './types.js';
-import { normalizeName, normalizeRelationType } from './utils.js';
+import { hasGraphQuota, normalizeName, normalizeRelationType } from './utils.js';
 
 export interface ExtractorConfig {
   triggerEveryNMessages: number;
@@ -70,7 +72,7 @@ export interface ExtractorConfig {
   pagerankIterations: number;
   /** PageRank 收敛阈值（L1 误差），达到即提前停止。默认 1e-4 */
   pagerankEpsilon: number;
-  /** 淘汰滞回：count > quota·(1+pct) 才触发；用以避免每写一条都裁。默认 0.2 */
+  /** 淘汰滞回：count >= ceil(quota * (1+pct)) 才触发；用以避免每写一条都裁。默认 0.2 */
   evictHysteresisPct: number;
   /** 触发后裁到 floor(quota·pct)。默认 0.8，配合 hysteresis=0.2 → 单次清理 ~40% quota */
   evictTargetPct: number;
@@ -104,19 +106,7 @@ export interface ExtractorConfig {
   debug: boolean;
 }
 
-/**
- * `ExtractorConfig` 的单一默认值真源。
- *
- * 用途：
- * - 测试构造 extractor 时直接 spread，避免每次新增字段都要在多份 fixture 里手补默认值；
- * - `index.ts` apply() 的 `numCfg(config.x, DEFAULT)` 默认值也应优先从此处取（人工同步即可，因为 apply 路径有 string→number 解析需求）。
- *
- * **约束**：必须包含 `ExtractorConfig` 所有必填字段。`satisfies` 在编译期保证遗漏即报错——
- * 给 `ExtractorConfig` 加新必填字段时，TS 会直接拒绝编译，倒逼此处同步，根治"测试 / 运行时
- * 默认值漂移"问题。
- *
- * 可选字段（`?:`）默认留空（运行时按需启用）。
- */
+/** 配置表与直接构造提取器共用的必填字段默认值。 */
 export const EXTRACTOR_CONFIG_DEFAULTS = {
   triggerEveryNMessages: 20,
   candidateEventDays: 7,
@@ -155,6 +145,10 @@ interface SenderNeighborhood {
   personById: Map<string, PersonNode>;
 }
 
+interface ExtractedEvidence {
+  messageIds?: string[];
+  quote?: string;
+}
 interface LLMExtraction {
   persons?: Array<{ platform: string; userId: string; displayName?: string }>;
   events?: Array<{
@@ -163,7 +157,7 @@ interface LLMExtraction {
     title: string;
     summary?: string;
     category?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   entities?: Array<{
     refKey: string;
@@ -172,7 +166,7 @@ interface LLMExtraction {
     aliases?: string[];
     summary?: string;
     entityKind?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   personEventEdges?: Array<{
     personPlatform: string;
@@ -181,7 +175,7 @@ interface LLMExtraction {
     role: string;
     sentiment?: string;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   personEntityEdges?: Array<{
     personPlatform: string;
@@ -190,7 +184,7 @@ interface LLMExtraction {
     role: string;
     sentiment?: string;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   personPersonEdges?: Array<{
     fromPlatform: string;
@@ -200,9 +194,9 @@ interface LLMExtraction {
     relationType: string;
     directed?: boolean;
     /** 从 from 视角看 to 的层级：superior=对方更高(对方是师/上级), peer, subordinate=对方更低, unknown */
-    hierarchy?: 'superior' | 'peer' | 'subordinate' | 'unknown';
+    hierarchy?: PersonHierarchy;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   eventEventEdges?: Array<{
     fromEventRefKey: string;
@@ -210,14 +204,14 @@ interface LLMExtraction {
     relationType: string;
     directed?: boolean;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   eventEntityEdges?: Array<{
     eventRefKey: string;
     entityRefKey: string;
     relationType: string;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
   entityEntityEdges?: Array<{
     fromEntityRefKey: string;
@@ -225,7 +219,7 @@ interface LLMExtraction {
     relationType: string;
     directed?: boolean;
     description?: string;
-    evidence?: { messageIds?: string[]; quote?: string };
+    evidence?: ExtractedEvidence;
   }>;
 }
 
@@ -249,6 +243,7 @@ const LEAD_MESSAGES = 2;
 interface SessionBatches {
   /** 下一次提取的窗口从这个时间戳起 */
   since: number;
+  firstBatch: boolean;
   /** 满了还没提取成的各批的批尾（批里最大的时间戳），按到的先后 */
   ends: number[];
   /** 正在攒的这一批已有几条、其中最大的时间戳 */
@@ -275,6 +270,7 @@ export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
   /** 归档事件监听的退订；stop() 之后不再计数 */
   private off?: () => void;
+  private offDeleted?: () => void;
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
 
@@ -287,6 +283,9 @@ export class RelationExtractor {
   ) {}
 
   start(): void {
+    this.offDeleted = this.caps.events.use.on('session:deleted', id => {
+      this.sessions.delete(id);
+    });
     this.off = this.caps.events.use.on('inbound:message:archived', ({ sessionId, incoming, archivedMessage }) => {
       // 只算真人的话，与用户档案同一判据（有账号且不带来源）：宿主通知与别的带来源的注入不是谁在会话里说话，不计数，
       // 子任务会话就不会凭任务消息提取、建出 parent:<父会话> 这个「人」
@@ -295,14 +294,22 @@ export class RelationExtractor {
       const ts = archivedMessage.timestamp;
       let batches = this.sessions.get(sessionId);
       if (!batches) {
-        batches = { since: ts, ends: [], count: 0, batchMax: 0, fresh: false, running: false };
+        batches = { since: ts, firstBatch: true, ends: [], count: 0, batchMax: 0, fresh: false, running: false };
         this.sessions.set(sessionId, batches);
       }
+      // 首批取最早的归档时间。之后以已处理的窗口为准，迟到的归档事件不能回退下界。
+      if (batches.firstBatch) batches.since = Math.min(batches.since, ts);
       batches.count += 1;
       // 批尾取这一批里最大的时间戳，不取第 N 条自己的：识别完才补发事件的那一句，时间戳早于它之后到的话
       batches.batchMax = Math.max(batches.batchMax, ts);
       if (batches.count < this.cfg.triggerEveryNMessages) return;
+      batches.firstBatch = false;
       batches.ends.push(batches.batchMax);
+      if (batches.ends.length > MAX_PENDING_BATCHES) {
+        batches.since = Math.max(batches.since, (batches.ends.shift() as number) + 1);
+        this.caps.logger.use.warn(`[user-relation] 关系图提取攒了两批以上，丢掉最早的一批 (${sessionId})`);
+      }
+
       batches.count = 0;
       batches.batchMax = 0;
       batches.fresh = true;
@@ -318,23 +325,22 @@ export class RelationExtractor {
   stop(): void {
     this.off?.();
     this.off = undefined;
+    this.offDeleted?.();
+    this.offDeleted = undefined;
     this.sessions.clear();
   }
 
   /**
-   * 提取到最新的批尾。攒着的批多于两批时先丢掉最早的。成功的下一次从批尾之后起（同一会话的时间戳是唯一的整数毫秒），
+   * 提取到最新的批尾。成功的下一次从批尾之后起（同一会话的时间戳是唯一的整数毫秒），
    * 失败的留着、下一批到时一起重跑；跑的时候又满了一批的，跑完立刻补。停用、停机时中止的不算失败、不告警，之后也不再补
    */
   private run(sessionId: string, batches: SessionBatches): void {
-    while (batches.ends.length > MAX_PENDING_BATCHES) {
-      batches.since = (batches.ends.shift() as number) + 1;
-      this.caps.logger.use.warn(`[user-relation] 关系图提取攒了两批以上，丢掉最早的一批 (${sessionId})`);
-    }
     const end = batches.ends[batches.ends.length - 1];
     batches.fresh = false;
     batches.running = true;
     const { signal } = this.caps.lifecycle.use;
-    const work = this.extractWindow(sessionId, { since: batches.since, end })
+    const work = this.service
+      .withGraph(() => this.extractWindow(sessionId, { since: batches.since, end }))
       .catch(err => {
         if (!signal.aborted) {
           this.caps.logger.use.warn(`[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`);
@@ -343,11 +349,12 @@ export class RelationExtractor {
       })
       .then(done => {
         if (done) {
-          batches.since = end + 1;
+          batches.since = Math.max(batches.since, end + 1);
           batches.ends = batches.ends.filter(e => e > end);
         }
         batches.running = false;
-        if (batches.fresh && batches.ends.length > 0 && !signal.aborted) this.run(sessionId, batches);
+        if (this.sessions.get(sessionId) === batches && batches.fresh && batches.ends.length > 0 && !signal.aborted)
+          this.run(sessionId, batches);
       });
     this.running.add(work);
     void work.then(() => this.running.delete(work));
@@ -355,7 +362,7 @@ export class RelationExtractor {
 
   /**
    * 提取一个窗口：时间戳从 since 到 end 的对话，开头带 since 之前的 {@link LEAD_MESSAGES} 条只作上文。交回 true 是这一批提取成了
-   * （窗口里没有可提取的、没有可用模型、模型回空的也算），false 是重试后仍不是合法的 JSON；模型调用出错照常抛出
+   * （窗口里没有可提取的内容、没有可用模型或模型明确返回空结果也算）。重试后仍截断、无法解析为 JSON 对象或字段类型不符时返回 false。模型调用出错时抛出异常。
    */
   private async extractWindow(sessionId: string, { since, end }: { since: number; end: number }): Promise<boolean> {
     if (!this.caps.memory.present) {
@@ -400,8 +407,7 @@ export class RelationExtractor {
     const first = await callLLM(modelEntry.use, promptMessages, signal);
     let result = readExtraction(first);
     if (result.kind === 'parse-error') {
-      // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算）：给模型一次明确反馈再来一次，
-      // 避免一窗对话因为一次输出失败而完全丢失关系信号。
+      // 输出截断、无法解析为 JSON 对象或字段类型不符时，向模型说明原因并重试一次。
       this.caps.logger.use.warn(
         `[user-relation] LLM 输出${result.why}（model=${modelEntry.id}），尝试重试一次。原文前 200 字：${first.text.slice(0, 200)}`,
       );
@@ -434,6 +440,7 @@ export class RelationExtractor {
       return true;
     }
 
+    if (this.service.cleared) return true;
     await this.applyExtraction(result.value, {
       sessionId,
       platform,
@@ -451,8 +458,7 @@ export class RelationExtractor {
    * **实体**：在事件策略基础上再叠加一层"名字命中"召回，解决"窗口里又提了某个老实体（已过 7 天活跃窗口）
    * 而 LLM 看不到候选 → 重新建一份同名 entity 导致重复"的问题：
    * 1. 近 N 天活跃 entity（按 lastReinforcedAt desc，取 `candidateEventLimit * 2`）
-   * 2. 在当前消息窗口文本里以子串方式出现 normalize 后 name 或 aliases 的全库 entity（O(n) 扫描，
-   *    n ≤ maxEntities ≈ 250，可忽略）。只对 normalize 长度 ≥2 的名字/别名做匹配，避免单字撞名。
+   * 2. 在当前消息窗口文本里以子串方式出现 normalize 后 name 或 aliases 的全库 entity（扫描全部实体）。只对 normalize 长度 ≥2 的名字/别名做匹配，避免单字撞名。
    * 两路按 id 去重后总长度截断到 `candidateEventLimit * 4`，避免 token 爆掉。
    * 注：名字命中路径**带 id 一起塞**，保证 LLM 能直接填 `existingEntityId` 复用。
    */
@@ -527,7 +533,7 @@ export class RelationExtractor {
       });
       if (edges.length === 0) continue;
       // 按 weight 降序，取 top N
-      const top = [...edges].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0)).slice(0, limit);
+      const top = edges.sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0)).slice(0, limit);
       out.push({
         personId: key,
         platform: s.platform,
@@ -551,16 +557,14 @@ export class RelationExtractor {
       /** 这次的窗口（不含只作上文的上一批末尾）：证据认的消息 id、发言的人都只从这里取 */
       history: Message[];
       /** 本轮快照里图中已有的人物 id（写入守卫认的第三种人） */
-      graphPersonIds: ReadonlySet<string>;
+      graphPersonIds: Set<string>;
     },
   ): Promise<void> {
-    const validMessageIds = new Set<string>();
     const contentBySid = new Map<string, string>();
     const senderBySid = new Map<string, string>(); // messageId -> "platform:userId"
     for (const m of ctxInfo.history) {
       const sid = metaString(m, WellKnownMetadataKeys.MessageId);
       if (sid) {
-        validMessageIds.add(sid);
         contentBySid.set(sid, typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
         const { platform, userId } = senderOf(m);
         if (m.role === 'user' && userId) senderBySid.set(sid, identityKey(platform ?? ctxInfo.platform, userId));
@@ -582,7 +586,7 @@ export class RelationExtractor {
     // ── 写入守卫：人物只认确定的事实——窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（按那条消息的平台）、
     //    本轮快照里图中已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
     //    不看名字，也不看此刻登记了哪些平台
-    const allowedPersons = new Set(ctxInfo.graphPersonIds);
+    const allowedPersons = ctxInfo.graphPersonIds;
     for (const m of ctxInfo.history) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const { platform, userId } = senderOf(m);
@@ -657,8 +661,7 @@ export class RelationExtractor {
     // 只删提示里的说法挡不住，规整后是这两个词的人际关系在这里丢掉，也就不算引用了两端的人
     if (parsed.personPersonEdges?.length) {
       const kept = parsed.personPersonEdges.filter(
-        pp =>
-          typeof pp.relationType !== 'string' || !PERSON_ALIAS_RELATIONS.has(normalizeRelationType(pp.relationType)),
+        pp => !PERSON_ALIAS_RELATIONS.has(normalizeRelationType(pp.relationType)),
       );
       const dropped = parsed.personPersonEdges.length - kept.length;
       if (dropped > 0) this.caps.logger.use.debug(`[user-relation] LLM 输出含 ${dropped} 条人物之间的别名关系，已丢弃`);
@@ -666,10 +669,10 @@ export class RelationExtractor {
     }
     // 证据核对：消息 id 要在这次窗口里，给了 quote 的要是这些消息之一的子串（去掉空白比），否则这条证据作废（模型会编消息 id
     // 和引文）。作废只丢证据：人际关系边（strictSelfAssertion）因此不建，其余节点和边照建，只是不带证据
-    const mkEvidence = (raw?: { messageIds?: string[]; quote?: string }): EvidenceRef | null => {
+    const mkEvidence = (raw?: ExtractedEvidence): EvidenceRef | null => {
       if (!raw) return null;
-      const ids = (raw.messageIds ?? []).filter(id => validMessageIds.has(id));
-      if (ids.length === 0) return null;
+      const ids = raw.messageIds;
+      if (!ids?.length || !ids.every(id => contentBySid.has(id))) return null;
       const quote = raw.quote?.trim();
       if (quote) {
         const normalizedQuote = quote.replace(/\s+/g, '');
@@ -688,14 +691,15 @@ export class RelationExtractor {
     //    未被任何边引用的"裸节点"不予落库——既节省存储，也避免 evictByQuota 周期性回收噪声。
     //    existingEventId/existingEntityId 视为已在库的强化操作，豁免（即便本轮没新增边也合理）。
     //    Person 没有 refKey 体系，按 `${platform}:${userId}` 作集合 key；person-person 边的双向端点都计入。
-    const referencedPersonIds = new Set<string>();
+    const referencedPersons = new Map<string, { platform: string; userId: string }>();
+    function reference(platform: string, userId: string) {
+      referencedPersons.set(identityKey(platform, userId), { platform, userId });
+    }
     const referencedEventRefKeys = new Set<string>();
     const referencedEntityRefKeys = new Set<string>();
     for (const pe of parsed.personEventEdges ?? []) {
       if (pe.eventRefKey) referencedEventRefKeys.add(pe.eventRefKey);
-      if (pe.personPlatform && pe.personUserId) {
-        referencedPersonIds.add(identityKey(pe.personPlatform, pe.personUserId));
-      }
+      reference(pe.personPlatform, pe.personUserId);
     }
     for (const ee of parsed.eventEventEdges ?? []) {
       if (ee.fromEventRefKey) referencedEventRefKeys.add(ee.fromEventRefKey);
@@ -707,28 +711,21 @@ export class RelationExtractor {
     }
     for (const pe of parsed.personEntityEdges ?? []) {
       if (pe.entityRefKey) referencedEntityRefKeys.add(pe.entityRefKey);
-      if (pe.personPlatform && pe.personUserId) {
-        referencedPersonIds.add(identityKey(pe.personPlatform, pe.personUserId));
-      }
+      reference(pe.personPlatform, pe.personUserId);
     }
     for (const ee of parsed.entityEntityEdges ?? []) {
       if (ee.fromEntityRefKey) referencedEntityRefKeys.add(ee.fromEntityRefKey);
       if (ee.toEntityRefKey) referencedEntityRefKeys.add(ee.toEntityRefKey);
     }
     for (const pp of parsed.personPersonEdges ?? []) {
-      if (pp.fromPlatform && pp.fromUserId) {
-        referencedPersonIds.add(identityKey(pp.fromPlatform, pp.fromUserId));
-      }
-      if (pp.toPlatform && pp.toUserId) {
-        referencedPersonIds.add(identityKey(pp.toPlatform, pp.toUserId));
-      }
+      reference(pp.fromPlatform, pp.fromUserId);
+      reference(pp.toPlatform, pp.toUserId);
     }
 
     // 1) persons：只 observe 被边引用的；未被引用的旁观者跳过，避免孤儿人永久积累
     for (const p of parsed.persons ?? []) {
-      if (!p.platform || !p.userId) continue;
       const pid = identityKey(p.platform, p.userId);
-      if (!referencedPersonIds.has(pid)) {
+      if (!referencedPersons.delete(pid)) {
         if (this.cfg.debug) {
           this.caps.logger.use.debug(`[user-relation] 跳过孤立人物 "${p.displayName ?? pid}"（${pid} 无任何边引用）`);
         }
@@ -736,6 +733,9 @@ export class RelationExtractor {
       }
       await this.service.observePerson(p.platform, p.userId, p.displayName);
     }
+
+    // 身份已经通过窗口核对。模型漏列的人物也要有节点，关系才能落到实处。
+    for (const { platform, userId } of referencedPersons.values()) await this.service.observePerson(platform, userId);
 
     // 2) events: refKey → real eventId
     const refToEventId = new Map<string, string>();
@@ -832,7 +832,6 @@ export class RelationExtractor {
     for (const pe of parsed.personEventEdges ?? []) {
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
-      if (!pe.personPlatform || !pe.personUserId) continue;
       const role = VALID_ROLES.includes(pe.role as PersonEventRole) ? (pe.role as PersonEventRole) : 'participant';
       const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
       const ev = mkEvidence(pe.evidence);
@@ -852,7 +851,6 @@ export class RelationExtractor {
     for (const pe of parsed.personEntityEdges ?? []) {
       const entityId = refToEntityId.get(pe.entityRefKey);
       if (!entityId) continue;
-      if (!pe.personPlatform || !pe.personUserId) continue;
       const role = RecommendedPersonEntityRoles.includes(pe.role as PersonEntityRole)
         ? (pe.role as PersonEntityRole)
         : 'mentioned';
@@ -874,10 +872,10 @@ export class RelationExtractor {
     // 构建 personId → displayName 索引，便于严格自证丢弃日志输出可读姓名
     const personIdToName = new Map<string, string>();
     for (const p of parsed.persons ?? []) {
-      if (p.platform && p.userId) personIdToName.set(identityKey(p.platform, p.userId), p.displayName ?? '');
+      personIdToName.set(identityKey(p.platform, p.userId), p.displayName ?? '');
     }
     for (const pp of parsed.personPersonEdges ?? []) {
-      if (!pp.fromPlatform || !pp.fromUserId || !pp.toPlatform || !pp.toUserId || !pp.relationType) continue;
+      if (!pp.relationType) continue;
       if (pp.fromPlatform === pp.toPlatform && pp.fromUserId === pp.toUserId) continue; // 自环
       const ev = mkEvidence(pp.evidence);
       const fromPersonId = identityKey(pp.fromPlatform, pp.fromUserId);
@@ -915,6 +913,10 @@ export class RelationExtractor {
       }
     }
 
+    // 合并会删除别名节点，同批中指向它的所有引用随之改指主节点。
+    function redirect(refs: Map<string, string>, from: string, to: string) {
+      for (const [key, id] of refs) if (id === from) refs.set(key, to);
+    }
     // 5) event-event edges
     for (const ee of parsed.eventEventEdges ?? []) {
       const fromId = refToEventId.get(ee.fromEventRefKey);
@@ -922,7 +924,7 @@ export class RelationExtractor {
       if (!fromId || !toId || fromId === toId) continue;
       if (!ee.relationType) continue;
       const ev = mkEvidence(ee.evidence);
-      await this.service.addEventEventEdge({
+      const written = await this.service.addEventEventEdge({
         fromEventId: fromId,
         toEventId: toId,
         relationType: ee.relationType,
@@ -930,6 +932,7 @@ export class RelationExtractor {
         description: ee.description,
         evidence: ev ? [ev] : [],
       });
+      if (written.relationType === 'is-alias-of') redirect(refToEventId, fromId, toId);
     }
 
     // 5b) event-entity edges
@@ -954,7 +957,7 @@ export class RelationExtractor {
       if (!fromId || !toId || fromId === toId || !ee.relationType) continue;
       const ev = mkEvidence(ee.evidence);
       try {
-        await this.service.addEntityEntityEdge({
+        const written = await this.service.addEntityEntityEdge({
           fromEntityId: fromId,
           toEntityId: toId,
           relationType: ee.relationType,
@@ -962,6 +965,7 @@ export class RelationExtractor {
           description: ee.description,
           evidence: ev ? [ev] : [],
         });
+        if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
       } catch (err) {
         debugSkip('entity-entity', stringifyErr(err));
       }
@@ -969,31 +973,23 @@ export class RelationExtractor {
 
     // 提取完成后打一条 info 级日志。这里用「解析出的数量」作为近似，
     // 零变动时不打（避免闹日志）。
-    const total =
-      (parsed.persons?.length ?? 0) +
-      (parsed.events?.length ?? 0) +
-      (parsed.entities?.length ?? 0) +
-      (parsed.personEventEdges?.length ?? 0) +
-      (parsed.personEntityEdges?.length ?? 0) +
-      (parsed.personPersonEdges?.length ?? 0) +
-      (parsed.eventEventEdges?.length ?? 0) +
-      (parsed.eventEntityEdges?.length ?? 0) +
-      (parsed.entityEntityEdges?.length ?? 0);
+    const total = extractionCount(parsed);
     if (total > 0) {
+      const persons = parsed.persons?.length ?? 0;
+      const events = parsed.events?.length ?? 0;
+      const entities = parsed.entities?.length ?? 0;
+      const edges = total - persons - events - entities;
       this.caps.logger.use.info(
-        `[user-relation] 关系图已更新 (session=${ctxInfo.sessionId}): persons=${parsed.persons?.length ?? 0}, events=${parsed.events?.length ?? 0}, entities=${parsed.entities?.length ?? 0}, edges=${(parsed.personEventEdges?.length ?? 0) + (parsed.personEntityEdges?.length ?? 0) + (parsed.personPersonEdges?.length ?? 0) + (parsed.eventEventEdges?.length ?? 0) + (parsed.eventEntityEdges?.length ?? 0) + (parsed.entityEntityEdges?.length ?? 0)}`,
+        `[user-relation] 关系图已更新 (session=${ctxInfo.sessionId}): persons=${persons}, events=${events}, entities=${entities}, edges=${edges}`,
       );
     } else if (this.cfg.debug) {
       this.caps.logger.use.debug(`[user-relation] ${ctxInfo.sessionId} 提取完成，本批次无变动`);
     }
 
     // 写后随即老化（模仿 profile 风格，不开独立调度器）。
-    // 孤儿清理与配额无关——总是同时扫一遍。注意：evictByQuota 内部已自带孤儿清理，
-    // 配了配额时不要重复调用 pruneOrphans。
-    const hasQuota =
-      this.cfg.evictionEnabled &&
-      (this.cfg.maxPersons > 0 || this.cfg.maxEvents > 0 || this.cfg.maxEntities > 0 || this.cfg.maxEdges > 0);
-    if (this.cfg.evictionEnabled && !hasQuota) {
+    // 没有配额时单独清理孤儿。有配额时由触发的淘汰流程清理。
+    if (!this.cfg.evictionEnabled) return;
+    if (!hasGraphQuota(this.cfg)) {
       try {
         const orphans = await this.service.pruneOrphans();
         if (
@@ -1007,8 +1003,7 @@ export class RelationExtractor {
       } catch (err) {
         if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] 孤儿清理失败: ${stringifyErr(err)}`);
       }
-    }
-    if (hasQuota) {
+    } else {
       // 节流：仅在「下一次 evictByQuota 真的会删东西」时才走 consolidate → evict 双步。
       // - isOverQuota 与 evictByQuota 共用滞回公式（count >= ceil(cap·(1+hysteresisPct))），
       //   不会和 evict 的内部判定漂移。
@@ -1531,50 +1526,66 @@ async function callLLM(
   return { text, finishReason: resp.finishReason };
 }
 
-export type ParseResult =
-  | { kind: 'ok'; value: LLMExtraction }
-  | { kind: 'empty' } // LLM 明确表达"无可提取"（null / 空对象 / 所有数组为空）
-  | { kind: 'parse-error' };
+const extractionFields = {
+  persons: ['platform', 'userId'],
+  events: ['refKey', 'title'],
+  entities: ['refKey', 'name'],
+  personEventEdges: ['personPlatform', 'personUserId', 'eventRefKey', 'role'],
+  personEntityEdges: ['personPlatform', 'personUserId', 'entityRefKey', 'role'],
+  personPersonEdges: ['fromPlatform', 'fromUserId', 'toPlatform', 'toUserId', 'relationType'],
+  eventEventEdges: ['fromEventRefKey', 'toEventRefKey', 'relationType'],
+  eventEntityEdges: ['eventRefKey', 'entityRefKey', 'relationType'],
+  entityEntityEdges: ['fromEntityRefKey', 'toEntityRefKey', 'relationType'],
+} satisfies Record<keyof LLMExtraction, string[]>;
+const sections = Object.keys(extractionFields) as (keyof LLMExtraction)[];
 
-/**
- * 读一次提取的回复：在输出上限处停下的不完整，看着是合法 JSON 也按解析失败处理。解析失败时带上原因，写进日志与重试提示
- */
+function extractionCount(obj: LLMExtraction): number {
+  return sections.reduce((sum, key) => sum + (obj[key]?.length ?? 0), 0);
+}
+
+function stringList(value: unknown) {
+  return Array.isArray(value) && value.every(item => typeof item === 'string');
+}
+
+/** 先核完整批次的字段类型，再让写图阶段处理身份、引文和引用关系。 */
+function validExtraction(obj: Record<string, unknown>): obj is LLMExtraction & Record<string, unknown> {
+  return sections.every(key => {
+    const items = obj[key];
+    if (items === undefined) return true;
+    return (
+      Array.isArray(items) &&
+      items.every(item => {
+        if (!item || typeof item !== 'object' || !extractionFields[key].every(k => typeof item[k] === 'string'))
+          return false;
+        for (const k of ['displayName', 'summary', 'category', 'entityKind', 'sentiment', 'description']) {
+          if (item[k] !== undefined && typeof item[k] !== 'string') return false;
+        }
+        for (const k of ['existingEventId', 'existingEntityId'])
+          if (item[k] != null && typeof item[k] !== 'string') return false;
+        if (item.directed !== undefined && typeof item.directed !== 'boolean') return false;
+        if (item.hierarchy !== undefined && !PersonHierarchyValues.includes(item.hierarchy)) return false;
+        if (item.aliases !== undefined && !stringList(item.aliases)) return false;
+        const ev = item.evidence;
+        return (
+          ev === undefined ||
+          (!!ev &&
+            typeof ev === 'object' &&
+            !Array.isArray(ev) &&
+            (ev.quote === undefined || typeof ev.quote === 'string') &&
+            (ev.messageIds === undefined || stringList(ev.messageIds)))
+        );
+      })
+    );
+  });
+}
+
 function readExtraction(reply: {
   text: string;
   finishReason: ChatResponse['finishReason'];
-}): Exclude<ParseResult, { kind: 'parse-error' }> | { kind: 'parse-error'; why: string } {
+}): { kind: 'ok'; value: LLMExtraction } | { kind: 'empty' } | { kind: 'parse-error'; why: string } {
   if (reply.finishReason === 'length') return { kind: 'parse-error', why: '在长度上限处被截断，不完整' };
-  const result = parseExtraction(reply.text);
-  return result.kind === 'parse-error' ? { kind: 'parse-error', why: '不是合法的 JSON 对象' } : result;
-}
-
-/**
- * 从 LLM 文本中解析提取结果。区分三种情况：
- * - ok：成功解析出含内容的对象
- * - empty：解析成功但表达为空（LLM 主动指出没什么可提取，属于正常路径）
- * - parse-error：LLM 输出无法解析或不是对象（需 warn）
- */
-export function parseExtraction(text: string): ParseResult {
-  if (!text) return { kind: 'parse-error' };
-  const trimmed = text.trim();
-  if (!trimmed) return { kind: 'parse-error' };
-
-  // 走共享 util：剥 ```json fence、配平 {}、修字符串内裸引号、去尾逗号。
-  const { parsed } = parseLLMJsonObject(trimmed);
-  if (!parsed) return { kind: 'parse-error' };
-
-  // 共享 util 已保证 parsed 是非空对象（非数组、非 null、非原始值）。
-  const obj = parsed as unknown as LLMExtraction;
-  const totalCount =
-    (obj.persons?.length ?? 0) +
-    (obj.events?.length ?? 0) +
-    (obj.entities?.length ?? 0) +
-    (obj.personEventEdges?.length ?? 0) +
-    (obj.personEntityEdges?.length ?? 0) +
-    (obj.personPersonEdges?.length ?? 0) +
-    (obj.eventEventEdges?.length ?? 0) +
-    (obj.eventEntityEdges?.length ?? 0) +
-    (obj.entityEntityEdges?.length ?? 0);
-  if (totalCount === 0) return { kind: 'empty' };
-  return { kind: 'ok', value: obj };
+  const { parsed } = parseLLMJsonObject(reply.text);
+  if (!parsed) return { kind: 'parse-error', why: '不是合法的 JSON 对象' };
+  if (!validExtraction(parsed)) return { kind: 'parse-error', why: '提取字段类型不正确' };
+  return extractionCount(parsed) ? { kind: 'ok', value: parsed } : { kind: 'empty' };
 }

@@ -33,7 +33,7 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHos
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
 import { type EvictionConfig, registerRelationCommands } from './commands.js';
-import { RelationExtractor } from './extractor.js';
+import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from './extractor.js';
 import { registerRelationContribution } from './middleware.js';
 import { startRenameWatcher } from './rename-watcher.js';
 import { RelationService } from './service.js';
@@ -57,25 +57,25 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('triggerLabel'),
     description: t('triggerDescription'),
-    default: 20,
+    default: EXTRACTOR_CONFIG_DEFAULTS.triggerEveryNMessages,
   },
   candidateEventDays: {
     type: 'number',
     label: t('candidateDaysLabel'),
     description: t('candidateDaysDescription'),
-    default: 7,
+    default: EXTRACTOR_CONFIG_DEFAULTS.candidateEventDays,
   },
   candidateEventLimit: {
     type: 'number',
     label: t('candidateLimitLabel'),
     description: t('candidateLimitDescription'),
-    default: 20,
+    default: EXTRACTOR_CONFIG_DEFAULTS.candidateEventLimit,
   },
   senderNeighborhoodEdgeLimit: {
     type: 'number',
     label: t('neighborLimitLabel'),
     description: t('neighborLimitDescription'),
-    default: 8,
+    default: EXTRACTOR_CONFIG_DEFAULTS.senderNeighborhoodEdgeLimit,
   },
   extractionModel: {
     type: 'llm-ref',
@@ -94,26 +94,26 @@ const configSchema = defineConfig({
     onInvalid: 'error',
     label: 'Consolidate autoLink',
     description: t('autoLinkDescription'),
-    default: false,
+    default: EXTRACTOR_CONFIG_DEFAULTS.consolidateAutoLink,
   },
   consolidationSkipLowScorePairs: {
     type: 'boolean',
     label: t('skipLowLabel'),
     description: t('skipLowDescription'),
-    default: true,
+    default: EXTRACTOR_CONFIG_DEFAULTS.consolidateSkipLowScorePairs,
   },
   consolidationLowScoreThreshold: {
     type: 'number',
     label: t('lowThresholdLabel'),
     description: t('lowThresholdDescription'),
-    default: 0.2,
+    default: EXTRACTOR_CONFIG_DEFAULTS.consolidateLowScoreThreshold,
   },
   consolidateAfterEviction: {
     type: 'boolean',
     onInvalid: 'error',
     label: t('consolidateAfterEvictionLabel'),
     description: t('consolidateAfterEvictionDescription'),
-    default: true,
+    default: EXTRACTOR_CONFIG_DEFAULTS.consolidateAfterEviction,
   },
 
   // ────── 自动老化（写后随即扫描，profile 风格，不开独立调度器）──────
@@ -122,49 +122,49 @@ const configSchema = defineConfig({
     onInvalid: 'error',
     label: t('evictionLabel'),
     description: t('evictionDescription'),
-    default: true,
+    default: EXTRACTOR_CONFIG_DEFAULTS.evictionEnabled,
   },
   maxPersons: {
     type: 'number',
     label: t('maxPersonsLabel'),
     description: t('maxPersonsDescription'),
-    default: 1500,
+    default: EXTRACTOR_CONFIG_DEFAULTS.maxPersons,
   },
   maxEvents: {
     type: 'number',
     label: t('maxEventsLabel'),
     description: t('maxEventsDescription'),
-    default: 2500,
+    default: EXTRACTOR_CONFIG_DEFAULTS.maxEvents,
   },
   maxEntities: {
     type: 'number',
     label: t('maxEntitiesLabel'),
     description: t('maxEntitiesDescription'),
-    default: 1500,
+    default: EXTRACTOR_CONFIG_DEFAULTS.maxEntities,
   },
   maxEdges: {
     type: 'number',
     label: t('maxEdgesLabel'),
     description: t('maxEdgesDescription'),
-    default: 10000,
+    default: EXTRACTOR_CONFIG_DEFAULTS.maxEdges,
   },
   pagerankDamping: {
     type: 'number',
     label: t('dampingLabel'),
     description: t('dampingDescription'),
-    default: 0.85,
+    default: EXTRACTOR_CONFIG_DEFAULTS.pagerankDamping,
   },
   pagerankIterations: {
     type: 'number',
     label: t('iterationsLabel'),
     description: t('iterationsDescription'),
-    default: 20,
+    default: EXTRACTOR_CONFIG_DEFAULTS.pagerankIterations,
   },
   pagerankEpsilon: {
     type: 'number',
     label: t('epsilonLabel'),
     description: t('epsilonDescription'),
-    default: 0.0001,
+    default: EXTRACTOR_CONFIG_DEFAULTS.pagerankEpsilon,
   },
   communityAlgorithm: {
     type: 'select',
@@ -175,31 +175,31 @@ const configSchema = defineConfig({
       { value: 'leiden', label: t('communityLeiden') },
       { value: 'slpa', label: t('communitySlpa') },
     ],
-    default: 'louvain',
+    default: EXTRACTOR_CONFIG_DEFAULTS.communityAlgorithm,
   },
   evictHysteresisPct: {
     type: 'number',
     label: t('hysteresisLabel'),
     description: t('hysteresisDescription'),
-    default: 0.2,
+    default: EXTRACTOR_CONFIG_DEFAULTS.evictHysteresisPct,
   },
   evictTargetPct: {
     type: 'number',
     label: t('targetLabel'),
     description: t('targetDescription'),
-    default: 0.8,
+    default: EXTRACTOR_CONFIG_DEFAULTS.evictTargetPct,
   },
   weightDecayHalfLifeDays: {
     type: 'number',
     label: t('halfLifeLabel'),
     description: t('halfLifeDescription'),
-    default: 180,
+    default: EXTRACTOR_CONFIG_DEFAULTS.weightDecayHalfLifeDays,
   },
   weightDecayFloor: {
     type: 'number',
     label: t('floorLabel'),
     description: t('floorDescription'),
-    default: 0.3,
+    default: EXTRACTOR_CONFIG_DEFAULTS.weightDecayFloor,
   },
   // ────── Middleware 注入侧 ──────
   // 按会话字段：坏值原样交来，按关着处理
@@ -285,7 +285,7 @@ const configSchema = defineConfig({
     onInvalid: 'error',
     label: t('strictLabel'),
     description: t('strictDescription'),
-    default: true,
+    default: EXTRACTOR_CONFIG_DEFAULTS.strictSelfAssertion,
   },
   digToolDefaultMaxDepth: {
     type: 'number',
@@ -344,13 +344,13 @@ const configSchema = defineConfig({
     type: 'boolean',
     label: t('debugLabel'),
     description: t('debugDescription'),
-    default: false,
+    default: EXTRACTOR_CONFIG_DEFAULTS.debug,
   },
 });
 
 function start(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-  const store = new RelationStore(caps.memory.use);
+  const store = new RelationStore(caps.memory);
   const service = new RelationService(store, caps.logger.use, caps.embedding, caps.lifecycle.use.signal);
   // 清理：等在途的整理与事件查重落定（/relation 指令、工具与抽取器调进来的都在内）
   caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');

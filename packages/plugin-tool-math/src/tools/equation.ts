@@ -1,4 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
+import { assertMatrix, finite, readOperation, resultJson } from '../lib/numeric.js';
 export function registerEquationTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -33,37 +34,37 @@ export function registerEquationTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const op = String(args.operation);
+        const op = readOperation(args);
 
         switch (op) {
           case 'linear': {
-            const a = Number(args.a ?? 0),
-              b = Number(args.b ?? 0);
+            const a = finite(args.a),
+              b = finite(args.b);
             if (a === 0) {
-              return JSON.stringify(
+              return resultJson(
                 b === 0
                   ? { equation: '0 = 0', solutions: 'infinite', hint: '恒成立' }
                   : { equation: `${b} = 0`, solutions: 'none', hint: '无解' },
               );
             }
             const x = -b / a;
-            return JSON.stringify({ equation: `${a}x + ${b} = 0`, x });
+            return resultJson({ equation: `${a}x + ${b} = 0`, x });
           }
 
           case 'quadratic': {
-            const a = Number(args.a ?? 0),
-              b = Number(args.b ?? 0),
-              c = Number(args.c ?? 0);
+            const a = finite(args.a),
+              b = finite(args.b),
+              c = finite(args.c);
             if (a === 0) {
               // 退化为一次
               if (b === 0) return JSON.stringify({ error: '不是方程（a=0, b=0）' });
-              return JSON.stringify({ equation: `${b}x + ${c} = 0`, x: -c / b });
+              return resultJson({ equation: `${b}x + ${c} = 0`, x: -c / b });
             }
             const disc = b * b - 4 * a * c;
             const equation = `${a}x² + ${b}x + ${c} = 0`;
             if (disc > 0) {
               const sqrtD = Math.sqrt(disc);
-              return JSON.stringify({
+              return resultJson({
                 equation,
                 discriminant: disc,
                 x1: (-b + sqrtD) / (2 * a),
@@ -72,7 +73,7 @@ export function registerEquationTools(tools: BoundTools): void {
               });
             }
             if (disc === 0) {
-              return JSON.stringify({
+              return resultJson({
                 equation,
                 discriminant: 0,
                 x: -b / (2 * a),
@@ -82,7 +83,7 @@ export function registerEquationTools(tools: BoundTools): void {
             // disc < 0 —— 复数根
             const real = -b / (2 * a);
             const imag = Math.sqrt(-disc) / (2 * a);
-            return JSON.stringify({
+            return resultJson({
               equation,
               discriminant: disc,
               x1: `${real} + ${imag}i`,
@@ -92,13 +93,13 @@ export function registerEquationTools(tools: BoundTools): void {
           }
 
           case 'cubic': {
-            const a = Number(args.a ?? 1),
-              b = Number(args.b ?? 0);
-            const c = Number(args.c ?? 0),
-              d = Number(args.d ?? 0);
+            const a = finite(args.a),
+              b = finite(args.b, 0);
+            const c = finite(args.c, 0),
+              d = finite(args.d);
             if (a === 0) return JSON.stringify({ error: '三次项系数 a 不能为 0' });
             const roots = solveCubic(a, b, c, d);
-            return JSON.stringify({
+            return resultJson({
               equation: `${a}x³ + ${b}x² + ${c}x + ${d} = 0`,
               roots,
             });
@@ -106,20 +107,19 @@ export function registerEquationTools(tools: BoundTools): void {
 
           case 'system_linear': {
             const aug = args.coefficients as number[][];
-            if (!aug || aug.length === 0) {
-              return JSON.stringify({ error: '需要增广矩阵 coefficients' });
-            }
+            assertMatrix(aug);
+            if (aug[0].length < 2) throw new Error('增广矩阵至少需要两列');
             const result = solveLinearSystem(aug);
-            return JSON.stringify(result);
+            return resultJson(result);
           }
 
           case 'proportion': {
-            const a = Number(args.a ?? 0),
-              b = Number(args.b ?? 0),
-              c = Number(args.c ?? 0);
-            if (a === 0) return JSON.stringify({ error: 'a 不能为 0（a:b = c:x）' });
+            const a = finite(args.a),
+              b = finite(args.b),
+              c = finite(args.c);
+            if (a === 0 || b === 0 || c === 0) throw new Error('比例式各项不能为零');
             const x = (b * c) / a;
-            return JSON.stringify({ proportion: `${a}:${b} = ${c}:${x}`, x });
+            return resultJson({ proportion: `${a}:${b} = ${c}:${x}`, x });
           }
 
           default:
@@ -151,7 +151,7 @@ function solveCubic(a: number, b: number, c: number, d: number): { real: number;
     const r1 = S + T - p1 / 3;
     roots.push({ real: r1 });
 
-    if (Math.abs(D) < 1e-10) {
+    if (D === 0) {
       // 重根
       const r2 = -(S + T) / 2 - p1 / 3;
       roots.push({ real: r2 });
@@ -188,7 +188,7 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
     for (let row = pivotRow + 1; row < m; row++) {
       if (Math.abs(a[row][col]) > Math.abs(a[maxRow][col])) maxRow = row;
     }
-    if (Math.abs(a[maxRow][col]) < 1e-12) continue;
+    if (finite(a[maxRow][col]) === 0) continue;
     [a[pivotRow], a[maxRow]] = [a[maxRow], a[pivotRow]];
 
     // 消元
@@ -206,7 +206,7 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
   const rank = pivotRow;
   // 检查是否有矛盾行（0 0 ... 0 | non-zero）
   for (let row = rank; row < m; row++) {
-    if (Math.abs(a[row][n]) > 1e-10) {
+    if (finite(a[row][n]) !== 0) {
       return { type: '无解（矛盾方程）' };
     }
   }

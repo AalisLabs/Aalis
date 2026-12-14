@@ -492,6 +492,12 @@
 - @aalis/plugin-trigger-laya：侧车返回 JSON `null` 计入连续失败。插件把有效范围内的正小数超时向上取整到毫秒，接受托管地址显式指定的 HTTP 端口 80。
 - @aalis/api-publish、@aalis/plugin-publish-review：发布只接受静态资源表列出的扩展名。并发上传最多暂存八批，发布前再次核对目的地和路径限制。上传进入发布阶段后不能取消，插件停用时清掉暂存批次和计时器。
 - @aalis/plugin-custom-tools：工具修改按文件中的最新定义合并，新建时先写附件再登记定义。`parameters.required` 只接受字符串数组。
+- @aalis/plugin-office：表格写入先核完整范围，列表、单边数值验证、清除边框和包含文本的条件格式按参数生效。幻灯片检查页码、数量与尺寸。PDF 支持常用颜色名，多行文字编码失败时保留页面和光标。保存拒绝空路径。
+- @aalis/plugin-image-sender、@aalis/plugin-file-reader：发送只接受一个来源，按存储引用发普通文件须查到附件记录。读取拒绝损坏的 base64，收到中止信号后停止处理，已存好的附件保留引用。
+- @aalis/plugin-tool-browser、@aalis/util-chromium：中止后尚在打开的页面仍占名额，手动关闭的页面立即移出列表。截图写入期间可以停止等待，表单提交后刷新页面地址，支持清空输入和零条链接。渲染步骤结束时释放计时器。
+- @aalis/plugin-user-relation：提取覆盖首批乱序消息，整批检查字段，证据只接受窗口内的消息。合并保留别名和证据，并更新同批引用。新增证据触发重新核验。并发写入保留提及计数，删除与清空阻止在途操作写回失效记录，一次操作使用同一记忆提供者。
+- @aalis/plugin-user-profile、@aalis/plugin-user-relation：模型运行时待提取消息也只保留两批，删除会话时清理进度。画像按用户依次写入，关系分保留旁观增量精度，同一段时间只衰减一次。事实长度包含省略号，积压和淘汰日志只记条数。
+- @aalis/plugin-tool-math：数值输入和计算结果须有限，缺项、逆序区间、无效三角形、除零和无定义的相关系数返回错误。浮点分析按位读取，进制转换要求完整的安全整数。求值保留科学记数法的指数，二分法保留端点根。矩阵和方程保留微小的非零主元与判别式，矩阵乘积限十万项，符号工具支持二项和的立方展开。
 - @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
 - @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。
 - @aalis/api-webui（破坏性）：安装请求指定版本时必须同时给出渠道。卸载请求只声明包名和可选的 `removeConfig`。依赖预检支持按版本查询。整批更新回执的 `restarting` 表明是否重启。
@@ -2145,7 +2151,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-ollama（破坏性）：删配置项 `thinking`（默认思考档位，关或开，出厂开）；新增 `thinkingLevels`（出厂 `off, on`）、`thinkingDefault`（出厂 `on`）与 `thinkingBackground`（出厂 `off`）。`off`、`on` 以外的值原样写进 `think`，带音频的请求写成 `reasoning_effort`。
 - @aalis/api-llm（破坏性）：删 `lightestThinking`（模型最浅的一档）。后台调用方改带模型的后台调用档位 `thinking.background`。
 - @aalis/plugin-memory-summary、@aalis/plugin-session-manager、@aalis/plugin-user-profile、@aalis/plugin-adapter-onebot：摘要、会话标题、画像提取（含重试）与合并转发的摘要带模型的后台调用档位，原先带模型声明的最浅一档。
-- @aalis/plugin-user-relation：「提取：禁用思考模式」「整理：禁用思考模式」开着时，提取与整理的模型调用带模型的后台调用档位，原先带最浅一档；关着时照旧不带档位。
+- @aalis/plugin-user-relation：提取和整理使用模型的后台调用档位。
 - @aalis/plugin-media：`vision.think`、`audio.think` 关着时，识图与转写带模型的后台调用档位，原先带最浅一档；开着时照旧不带档位。
 - @aalis/plugin-websearch-serper：压缩搜索结果的那次模型调用带模型的后台调用档位，原先不带档位（按模型的默认档）。
 - @aalis/api-llm：新增 `reasoningSplitter` 与 `splitReasoning`，把回复拆成正文与思考：服务商单独给的思考字段与正文开头的一段 `<think>…</think>` 算思考，正文已经开始之后出现的 `<think>` 照原样是正文。
@@ -2241,7 +2247,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：提取的窗口改成这个会话上一批之后到这一批最后一条为止的全部对话：每满 `triggerEveryNMessages` 条真人入站记一批，压缩归档过的也读；开头另带上一批末尾两条对话，标明只作上文，证据与发言人不认它们。窗口里只有真人的发言、她的可见回复与平台通知，她调工具时说的话、插件与指令发的附件不再进窗口。原先每次读最近 `readWindowSize`（默认 30）条未归档的消息（`mode` 为 `all-new` 时读 `allNewMaxMessages` 条，默认 200），相邻两次靠重叠衔接，两次之间多出窗口的部分不提取。
 - @aalis/plugin-user-relation：同一会话的提取在跑时又满了一批，跑完立刻补一次；原先这一次不提取。提取失败（模型调用出错、重试后仍不是合法 JSON）的一批记一条告警，留到下一批一起提取；攒着没提取成的多于两批时丢掉最早的一批，告警「关系图提取攒了两批以上，丢掉最早的一批 (<会话>)」。原先模型调用出错后跳过之后的 1、3、7 次触发（逐次加倍，封顶每 8 次试一次），成功一次复原，出错的那一批不补；重试后仍不合法的一批放弃。
 - @aalis/plugin-user-relation：受众只有 owner 的会话（WebUI 与终端建的会话、对端是 owner 的平台私聊）里的话不计数，也不提取进关系图；按会话管理记下的房间类别判，新增可选依赖 `authority`，判私聊的对端是不是 owner。会话管理不在时判不出，照常提取。图里已有的不删。原先所有会话都计数、提取。
-- @aalis/plugin-user-relation：注入的关系图速览里，每位主发言者的末尾多一节「同社群活跃成员」：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节，「仅本会话」的会话里照出；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节，原先这样的人不注入速览。
+- @aalis/plugin-user-relation：注入的关系图速览里，每位主发言者的末尾多一节「同社群活跃成员」：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节，原先这样的人不注入速览。
 - @aalis/plugin-user-profile：注入的档案里不再有「同社群活跃成员」一行，不再声明可选依赖 `user-relation`；原先关系图插件在时，有生效事实的主发言者的档案块里另写一行「同社群活跃成员（共 N 人）：…。」。
 - @aalis/plugin-user-relation、@aalis/api-user-relation（破坏性）：关系图插件不再提供服务 `user-relation`，契约包 `@aalis/api-user-relation`（描述符 `userRelation` 与只有 `getCommunityPeers` 一个方法的接口 `UserRelationService`）删掉。
 - @aalis/plugin-user-relation：账号里带冒号的人，人物 id 按第一个冒号拆出平台与账号：`/relation cleanup person <平台>:<账号>` 删的是这个人，提取提示的「窗口内已知参与者」与注入速览里不在图中的关系另一端写全账号；原先账号只取到它自己的第一个冒号之前，`cleanup person` 删的是账号为这一段的另一个人，回执照样写给的 id。

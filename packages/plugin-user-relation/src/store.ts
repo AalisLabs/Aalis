@@ -16,11 +16,13 @@
  * 不维护倒排索引：关系图体量预期 < 数千节点，全量加载完全可接受；
  * 真要扩到 10k+ 再加索引（届时换 namespace 划分即可）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
-import type { Logger } from '@aalis/core';
+import type { Logger, ServiceSelection } from '@aalis/core';
 import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
 
+import { edgeReferences, type NodeKind } from './utils.js';
 export const RELATION_NAMESPACE = 'user-relation';
 /**
  * embedding 向量的独立命名空间（2026-08 OOM 事故后拆出）。
@@ -61,10 +63,7 @@ function vectorKey(kind: 'entity' | 'event', nodeId: string): string {
  * mergeReject 持久化缓存的 key：把两端 id 排序，得到对称稳定键。
  * 用于 consolidate LLM 否决合并的去重缓存——下次 maintain 时若双方"真新关系"指标未变即可跳过 LLM。
  *
- * **失效信号（2026-05 改造）**：采用 `evidence.length` 作为"是否有新关系/新提及"的稳定信号。
- * 旧版用 `lastReinforcedAt`，但该字段会被 evictByQuota → rewriteWeights 的衰减回写批量刷新，
- * 导致缓存全量失效、连续 maintain 重复调 LLM。evidence.length 仅在节点真新增 evidence 时增长，
- * 与衰减回写解耦，是更稳定的"分别没有新关系产生"指标。
+ * 证据摘要参与失效判断，衰减回写不影响否决记录。
  */
 function mergeRejectKey(aId: string, bId: string): string {
   const [x, y] = aId < bId ? [aId, bId] : [bId, aId];
@@ -77,10 +76,8 @@ export interface MergeRejectRecord {
   aId: string;
   /** 排序后的较大 id */
   bId: string;
-  /** 决策时 a 节点的 evidence 数量。当前值改变 → 节点产生了新关系/新提及 → 缓存失效需重判。 */
-  aEvidenceCount: number;
-  /** 决策时 b 节点的 evidence 数量；与 aEvidenceCount 同语义。 */
-  bEvidenceCount: number;
+  aEvidenceHash: string;
+  bEvidenceHash: string;
   /** LLM 给出的理由 */
   reason: string;
   /** 决策时间戳 */
@@ -92,25 +89,47 @@ export interface MergeRejectRecord {
 }
 
 export class RelationStore {
-  /** `memory` 是活的业务句柄：每次调用都打到此刻选中的那一家，提供者重启或换人后不会打到已关闭的旧实例 */
-  constructor(private readonly memory: MemoryService) {}
+  constructor(private readonly source: MemoryService | ServiceSelection<MemoryService>) {}
+
+  // 解析一次胜者。模型调用可以跨越多次异步读写，子操作仍在同一份图上完成。
+  private readonly context = new AsyncLocalStorage<{ memory: MemoryService; writing: boolean; generation: number }>();
+  private tail: Promise<void> = Promise.resolve();
+
+  private get memory(): MemoryService {
+    const current = this.context.getStore();
+    if (current) return current.memory;
+    if (!('list' in this.source)) return this.source;
+    const selected = this.source.list().find(p => p.selected);
+    if (!selected) throw new Error('没有可用的记忆服务');
+    return selected.use;
+  }
+
+  operation<T>(run: () => Promise<T>, write = false): Promise<T> {
+    const current = this.context.getStore();
+    if (current && (!write || current.writing)) return run();
+    const context = { memory: this.memory, writing: write, generation: current?.generation ?? this.clearGen };
+    if (!write) return this.context.run(context, run);
+    // 只串行化读改写，模型推理和整图扫描不占写入队列。失败交还调用方，后续写仍可继续。
+    const result = this.tail.then(() => this.context.run(context, run));
+    this.tail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  get cleared(): boolean {
+    const current = this.context.getStore();
+    return !!current && current.generation !== this.clearGen;
+  }
 
   private clearGen = 0;
   /** 已发出、尚未落定的写入。清空先等它们落定再列举删除，否则晚到的一条会落在删除之后 */
   private readonly inflightPuts = new Set<Promise<void>>();
 
-  /**
-   * 清空代数：clearAll 开始与结束（含失败）各加一。按快照逐条回写的长循环（rewriteWeights）开头记下它、
-   * 每次落笔前比对，变了即停——开始时加一拦住清空前已在跑的循环，结束时加一拦住清空进行中才启动、
-   * 读到清空前全图的循环；否则它们会把快照里剩下的节点与边写回。比对之后已发出的那一条由 clearAll
-   * 等它落定再删。
-   */
-  get clearGeneration(): number {
-    return this.clearGen;
-  }
-
   /** 本类的 saveMetadata 都经这里发出，登记在 inflightPuts 直到落定 */
   private put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
+    if (this.cleared) throw new Error('关系图已清空，取消写入');
     const p = this.memory.saveMetadata(namespace, key, data);
     this.inflightPuts.add(p);
     const settle = () => this.inflightPuts.delete(p);
@@ -250,11 +269,12 @@ export class RelationStore {
    * 读不出的条目一并删除，计入返回的条数；logger 记下它们（见 clearMetadataNamespaces）。
    */
   async clearAll(logger: Pick<Logger, 'info'>): Promise<number> {
+    const memory = this.memory;
     this.clearGen++;
     try {
       await Promise.allSettled(this.inflightPuts);
       const [graphKeys] = await clearMetadataNamespaces(
-        this.memory,
+        memory,
         [RELATION_NAMESPACE, RELATION_VECTOR_NAMESPACE],
         logger,
       );
@@ -267,18 +287,7 @@ export class RelationStore {
   /** 级联删除人物：移除该人物所有相关边，然后删除人物本身 */
   async deletePersonCascade(platform: string, userId: string): Promise<{ deletedEdges: number }> {
     const id = identityKey(platform, userId);
-    const snapshot = await this.loadAll();
-    let deletedEdges = 0;
-    for (const edge of snapshot.edges) {
-      const involved =
-        (edge.kind === 'person-event' && edge.fromPersonId === id) ||
-        (edge.kind === 'person-entity' && edge.fromPersonId === id) ||
-        (edge.kind === 'person-person' && (edge.fromPersonId === id || edge.toPersonId === id));
-      if (involved) {
-        await this.deleteEdge(edge.id);
-        deletedEdges++;
-      }
-    }
+    const deletedEdges = await this.deleteIncidentEdges(id, 'person');
     await this.deletePerson(platform, userId);
     // 同时清掉这个人的 mergeReject 缓存（pair metadata 会变孤儿）
     await this.deleteMergeRejectsByNode(id);
@@ -287,18 +296,7 @@ export class RelationStore {
 
   /** 级联删除事件：移除所有指向该事件的边，然后删除事件本身 */
   async deleteEventCascade(eventId: string): Promise<{ deletedEdges: number }> {
-    const snapshot = await this.loadAll();
-    let deletedEdges = 0;
-    for (const edge of snapshot.edges) {
-      const involved =
-        (edge.kind === 'person-event' && edge.toEventId === eventId) ||
-        (edge.kind === 'event-event' && (edge.fromEventId === eventId || edge.toEventId === eventId)) ||
-        (edge.kind === 'event-entity' && edge.fromEventId === eventId);
-      if (involved) {
-        await this.deleteEdge(edge.id);
-        deletedEdges++;
-      }
-    }
+    const deletedEdges = await this.deleteIncidentEdges(eventId, 'event');
     await this.deleteEvent(eventId);
     await this.deleteMergeRejectsByNode(eventId);
     return { deletedEdges };
@@ -306,21 +304,21 @@ export class RelationStore {
 
   /** 级联删除实体：移除所有指向该实体的 person-entity / event-entity / entity-entity 边 */
   async deleteEntityCascade(entityId: string): Promise<{ deletedEdges: number }> {
-    const snapshot = await this.loadAll();
-    let deletedEdges = 0;
-    for (const edge of snapshot.edges) {
-      const involved =
-        (edge.kind === 'person-entity' && edge.toEntityId === entityId) ||
-        (edge.kind === 'event-entity' && edge.toEntityId === entityId) ||
-        (edge.kind === 'entity-entity' && (edge.fromEntityId === entityId || edge.toEntityId === entityId));
-      if (involved) {
-        await this.deleteEdge(edge.id);
-        deletedEdges++;
-      }
-    }
+    const deletedEdges = await this.deleteIncidentEdges(entityId, 'entity');
     await this.deleteEntity(entityId);
     await this.deleteMergeRejectsByNode(entityId);
     return { deletedEdges };
+  }
+
+  private async deleteIncidentEdges(id: string, kind: NodeKind) {
+    const { edges } = await this.loadAll();
+    let deleted = 0;
+    for (const edge of edges) {
+      if (!edgeReferences(edge, id, kind)) continue;
+      await this.deleteEdge(edge.id);
+      deleted++;
+    }
+    return deleted;
   }
 
   // ----- embedding 向量（独立命名空间，仅 consolidate 相似度召回按需读取）-----

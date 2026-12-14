@@ -58,6 +58,7 @@ const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
 const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video', record: 'audio' };
 /** send_attachment 能发的附件种类：媒体按文件头核对格式，文件任何格式都照原样发 */
 type SendKind = MediaKind | 'file';
+const SOURCE_ERROR = JSON.stringify({ error: '必须提供 url / ref / path 之一' });
 const SEND_KINDS: readonly SendKind[] = ['image', 'audio', 'video', 'file'];
 
 /** 文件头与 kind 不符时的拒发说明；文件不核 */
@@ -277,6 +278,7 @@ function registerImageSender(caps: Caps): void {
       if (!SEND_KINDS.includes(kind)) {
         return JSON.stringify({ error: `kind 必须是 ${SEND_KINDS.join(' / ')} 之一` });
       }
+      if ([args.url, args.ref, args.path].filter(v => v !== undefined).length !== 1) return SOURCE_ERROR;
       const url = (args.url as string)?.trim();
       const ref = (args.ref as string)?.trim().replace(/^ref:/, '');
       const path = args.path as string | undefined;
@@ -300,18 +302,22 @@ function registerImageSender(caps: Caps): void {
           if (!uri)
             return JSON.stringify({ error: 'ref 要写会话里的附件引用（工具结果或历史里的 ref）；本机文件用 path' });
           let take: readonly AccessVerdict[] = [];
-          if (isStorageUri(uri)) {
+          const stored = isStorageUri(uri);
+          if (stored) {
             const judged = await attachmentScopeOf(callCtx, scopeServices)(uri);
             if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });
             take = judged;
           }
           const verdict = await callCtx.approveFor(take);
           if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-          const rejection = isStorageUri(uri) && (await storageMediaRejection(uri, kind));
-          if (rejection) return JSON.stringify({ error: rejection });
+          if (stored) {
+            const rejection = await storageMediaRejection(uri, kind);
+            if (rejection) return JSON.stringify({ error: rejection });
+            const file = caps.attachments.present ? await caps.attachments.use.get(uri) : undefined;
+            if (kind === 'file' && !file) return JSON.stringify({ error: '找不到会话附件' });
+            name = file?.name;
+          }
           data = uri;
-          name =
-            isStorageUri(uri) && caps.attachments.present ? (await caps.attachments.use.get(uri))?.name : undefined;
           via = 'ref';
         } else if (path) {
           // 本机文件按读交判定（门槛与出卡由权限守卫判），拷成会话附件再发
@@ -321,7 +327,7 @@ function registerImageSender(caps: Caps): void {
           name = copied.name;
           via = 'path';
         } else {
-          return JSON.stringify({ error: '必须提供 url / ref / path 之一' });
+          return SOURCE_ERROR;
         }
 
         // 等待传输确认，不等识图：送达之后由 message-archive 记进会话历史，网址的图在后台补描述。

@@ -6,7 +6,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
+import { type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 // pdf-lib 仅支持 ASCII 标准字体，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
@@ -29,15 +29,10 @@ export function registerPdfTools(
   /** 沙箱；不在时转换要在沙箱外执行，按档位要问 */
   sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>,
 ) {
-  // 辅助：获取或新建页面
-  function ensurePage(state: PdfState): ReturnType<PDFDocument['addPage']> {
-    const pages = state.pdfDoc.getPages();
-    if (pages.length === 0 || state.cursorY < state.margin) {
-      const page = state.pdfDoc.addPage([state.pageWidth, state.pageHeight]);
-      state.cursorY = state.pageHeight - state.margin;
-      return page;
-    }
-    return pages[pages.length - 1];
+  function addPage(state: PdfState) {
+    const page = state.pdfDoc.addPage([state.pageWidth, state.pageHeight]);
+    state.cursorY = state.pageHeight - state.margin;
+    return page;
   }
 
   // ---- pdf_create ----
@@ -110,7 +105,10 @@ export function registerPdfTools(
             fontSize: { type: 'number', description: '字号（磅），默认 12' },
             bold: { type: 'boolean', description: '加粗' },
             x: { type: 'number', description: '自定义 X 坐标（覆盖默认边距）' },
-            color: { type: 'string', description: '颜色：hex如 "#FF0000" 或名称 "red"' },
+            color: {
+              type: 'string',
+              description: '六位十六进制颜色（如 #FF0000），或 red、black、white、green、blue、yellow',
+            },
           },
           required: ['docId', 'text'],
         },
@@ -120,33 +118,31 @@ export function registerPdfTools(
     async handler(args) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
-      let page = ensurePage(state);
 
       const fontSize = args.fontSize ? Number(args.fontSize) : state.fontSize;
       const fontKey = args.bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
       const font = await state.pdfDoc.embedFont(fontKey);
 
-      let color = rgb(0, 0, 0);
-      if (args.color) {
-        const hex = String(args.color).replace('#', '');
-        if (hex.length === 6) {
-          color = rgb(
-            parseInt(hex.slice(0, 2), 16) / 255,
-            parseInt(hex.slice(2, 4), 16) / 255,
-            parseInt(hex.slice(4, 6), 16) / 255,
-          );
-        }
-      }
-
-      const text = String(args.text);
-      const lines = text.split('\n');
+      const colors: Record<string, string> = {
+        red: 'ff0000',
+        black: '000000',
+        white: 'ffffff',
+        green: '008000',
+        blue: '0000ff',
+        yellow: 'ffff00',
+      };
+      const input = String(args.color ?? 'black').toLowerCase();
+      const hex = colors[input] ?? input.replace(/^#/, '');
+      if (!/^[0-9a-f]{6}$/.test(hex)) throw new Error('无效的文字颜色');
+      const value = Number.parseInt(hex, 16);
+      const color = rgb((value >> 16) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255);
+      const lines = String(args.text).split(/\r\n?|\n/);
       const x = args.x != null ? Number(args.x) : state.margin;
-
+      // 全部行都能编码后才允许翻页和绘制。
+      for (const line of lines) font.encodeText(line);
+      let page = state.pdfDoc.getPage(state.pdfDoc.getPageCount() - 1);
       for (const line of lines) {
-        if (state.cursorY < state.margin) {
-          page = state.pdfDoc.addPage([state.pageWidth, state.pageHeight]);
-          state.cursorY = state.pageHeight - state.margin;
-        }
+        if (state.cursorY < state.margin) page = addPage(state);
         page.drawText(line, { x, y: state.cursorY, size: fontSize, font, color });
         state.cursorY -= fontSize * 1.4;
       }
@@ -175,8 +171,7 @@ export function registerPdfTools(
     async handler(args) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
-      state.pdfDoc.addPage([state.pageWidth, state.pageHeight]);
-      state.cursorY = state.pageHeight - state.margin;
+      addPage(state);
       return JSON.stringify({ success: true, message: '新页面已添加' });
     },
   });
@@ -188,14 +183,7 @@ export function registerPdfTools(
       function: {
         name: 'pdf_save',
         description: '保存 PDF 文档到文件并释放会话。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            filename: SAVE_FILENAME,
-          },
-          required: ['docId'],
-        },
+        parameters: saveParameters(),
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
@@ -204,7 +192,7 @@ export function registerPdfTools(
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
-      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), Buffer.from(pdfBytes));
+      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(pdfBytes), args.filename);
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,

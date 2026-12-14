@@ -42,7 +42,7 @@ export default definePlugin({
 
 每满 N 条记一批，批尾取这 N 条里最大的时间戳（识别完附件才补发事件的那一句，时间戳早于它之后到的话）。提取的窗口是这个会话上一批之后到这一批批尾为止的全部对话，经 api-memory 的 `readSince` 按时间往后读，压缩归档过的也读到。对话按 `isDialogue` 认（见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人的发言、她的可见回复与平台通知；工具记录、指令的回复、插件与指令发的附件和带来源的输入不算，它们不是谁在会话里说话，不交给模型抽关系：子任务会话不会凭任务消息建出 `<平台>:parent:<父会话>` 这个人。窗口开头另带上一批末尾的两条对话，放在只作上文的标题下：证据与发言人只认窗口里的。提取新建的事件都属于这个会话（`sessionScope` 是它），图里已有的全局事件照常可以按 id 复用强化。
 
-同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到最新的批尾；停用、停机时中止的不补。模型调用出错、重试后仍不是合法 JSON 的一批算失败，记一条告警，留到下一批一起提取；攒着没提取成的多于两批时丢掉最早的一批，记一条告警。
+同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到最新的批尾；停用、停机时中止的不补。模型调用出错，或重试后输出仍被截断、无法解析为 JSON 对象或字段类型不符时，插件记一条告警，把这一批留到下一批一起提取。每满一批就检查积压，即使模型还在运行也只保留最近两批，丢掉最早一批时记一条告警。删除会话时清除该会话的提取进度。
 
 提取写入时人物只认确定的事实：窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（元数据的 `Mentions`，按那条消息的平台拼成 `<平台>:<账号>`）、这一轮读到的图里已有的人。模型输出的其余人物不落库，引用他们的边一起丢掉，不按名字或此刻登记了哪些平台认。提取提示里对她的称呼取人设名（按触发提取的会话取一次 `getPersonaName`），人设服务缺席或卡没取名时用「机器人」。
 
@@ -313,7 +313,7 @@ $$
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor`：衰减后的权重 `effW = raw × max(0.5^(天数/halfLife), floor)`。长期不被强化的高权重节点因此逐渐让出保护名额；下限保留"老朋友"的底色，不至于完全忘掉。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
-- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
+- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。
 - `strictSelfAssertion` 只约束人物之间的边：证据里至少一条消息（`evidence.messageId`）的发言者是 from 方本人。无论开关，人物之间的边的 to 方都须已有人物节点，免得留下孤儿边。
 
 ## 7. WebUI 页面

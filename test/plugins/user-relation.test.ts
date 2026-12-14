@@ -20,9 +20,8 @@ import type { RelationGraphSnapshot } from '../../packages/plugin-user-relation/
 import {
   clamp01,
   clusterEntitiesByPairs,
-  computeEntityEdgeStats,
+  computeEdgeStats,
   computeEntityEmbeddingHash,
-  computeEventEdgeStats,
   computeEventEmbeddingHash,
   computePageRank,
   cosineSimilarity,
@@ -926,10 +925,10 @@ describe('plugin-user-relation: pickCanonicalByMergeScore', () => {
   });
 });
 
-describe('plugin-user-relation: computeEntityEdgeStats', () => {
+describe('plugin-user-relation: 实体端点统计', () => {
   it('entity-entity 边两端均计入；person-entity / event-entity 只 entity 端计入', () => {
     const now = Date.now();
-    const stats = computeEntityEdgeStats([
+    const stats = computeEdgeStats('entity', [
       {
         id: 'e1',
         kind: 'entity-entity',
@@ -2263,8 +2262,8 @@ describe('plugin-user-relation: event duplicate utils (pure)', () => {
     expect(h1.length).toBeGreaterThan(0);
   });
 
-  it('computeEventEdgeStats: 三种 event 边 weightSum/edgeCount 正确累加', () => {
-    const stats = computeEventEdgeStats([
+  it('三种事件边的权重和边数按事件端点累加', () => {
+    const stats = computeEdgeStats('event', [
       {
         id: 'e1',
         kind: 'event-event',
@@ -2300,7 +2299,7 @@ describe('plugin-user-relation: event duplicate utils (pure)', () => {
         lastReinforcedAt: 0,
         evidence: [],
       },
-    ] as unknown as Parameters<typeof computeEventEdgeStats>[0]);
+    ]);
     expect(stats.get('A')).toEqual({ weightSum: 0.4 + 0.6 + 0.2, edgeCount: 3 });
     expect(stats.get('B')).toEqual({ weightSum: 0.4, edgeCount: 1 });
   });
@@ -2506,16 +2505,13 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
 
   it('embedding 路径：cos+struct 融合达阈值 → 合并', async () => {
     const { service } = await makeService();
-    // 注意：title 差异较大让 jaccard 不直接达 0.4；
-    // fused = 0.7·cos + 0.3·struct，两事件刚建立无连接边 struct≈0，
-    // 所以传 fusedThreshold:0.3 让 cos=1 单独达标验证 embedding 路径可用。
     await service.createEvent({
-      title: 'A 事件',
+      title: '夏日游泳',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
     await service.createEvent({
-      title: 'B 事件',
+      title: '秋天散步',
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
@@ -2531,7 +2527,6 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       llmModel: model,
       embedding,
       dryRun: false,
-      fusedThreshold: 0.3,
     });
     expect(calls.length).toBe(1);
     expect(r.llmVerified).toBe(1);
@@ -2553,7 +2548,6 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       sessionScope: 'S1',
       evidence: [ev({ sessionId: 'S1' })],
     });
-    // mock embedding 返回略有差异的向量（cos≈0.9 < fusedThreshold/0.7=1.0）
     const embedding = {
       async embed(t: string) {
         // 两文本映射到几乎同向但非全等的向量
@@ -2566,7 +2560,6 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       llmModel: model,
       embedding,
       dryRun: false,
-      // 默认 fusedThreshold=0.7、jaccardThreshold=0.4；不覆盖
     });
     expect(calls.length).toBe(1);
     expect(r.llmVerified).toBe(1);

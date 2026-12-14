@@ -248,7 +248,7 @@ async function personSection(
 
   // ---- 直接人际关系 ----
   if (selfPpEdges.length > 0) {
-    const sorted = [...selfPpEdges].sort((a, b) => b.weight - a.weight).slice(0, cfg.maxRelations);
+    const sorted = selfPpEdges.sort((a, b) => b.weight - a.weight).slice(0, cfg.maxRelations);
     lines.push(heading('与其他人的关系'));
     for (const edge of sorted) {
       const otherId = edge.fromPersonId === personId ? edge.toPersonId : edge.fromPersonId;
@@ -264,7 +264,7 @@ async function personSection(
 
   // ---- 关注/合作的事物实体 ----
   if (selfPentEdges.length > 0) {
-    const sorted = [...selfPentEdges].sort((a, b) => b.weight - a.weight).slice(0, cfg.maxRelations);
+    const sorted = selfPentEdges.sort((a, b) => b.weight - a.weight).slice(0, cfg.maxRelations);
     lines.push(heading('关注/参与的事物'));
     for (const edge of sorted) {
       const ent = entityById.get(edge.toEntityId);
@@ -301,13 +301,10 @@ async function personSection(
       .slice(0, cfg.maxCooccurrencePartners);
     if (ranked.length > 0) {
       lines.push(heading('高频共现伙伴（基于事件，非直接声明的关系）'));
+      const selfEntIds = new Set(selfPentEdges.filter(e => e.role !== 'mentioned').map(e => e.toEntityId));
       for (const [otherId, v] of ranked) {
         const label = displayLabel(personById.get(otherId), otherId);
         const sampleTitles = v.eventTitles.slice(0, 2).join('、');
-        // 共同关注的实体：自己 & 对方都 person-entity 指向的实体（除去 mentioned 仅提及）
-        const selfEntIds = new Set(
-          personEntityEdges.filter(e => e.fromPersonId === personId && e.role !== 'mentioned').map(e => e.toEntityId),
-        );
         const sharedEntities = personEntityEdges
           .filter(e => e.fromPersonId === otherId && e.role !== 'mentioned' && selfEntIds.has(e.toEntityId))
           .map(e => entityById.get(e.toEntityId))

@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecResult, ProcessService, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
 import type { ReachRequest } from '../../packages/api-reach/src/index.js';
@@ -6,6 +6,7 @@ import type { SandboxCommand, SandboxService } from '../../packages/api-sandbox/
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerPdfTools } from '../../packages/plugin-office/src/tools/pdf.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { textPdf } from '../fixtures/file-heads.js';
 import { NO_SANDBOX } from '../fixtures/local-deps.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -51,6 +52,7 @@ function localDouble(
 
 /** 替身进程服务：记下 spawn 的命令与选项；hang 时一直不结束，中止后按中止契约以终止信号结束；missing 是起不来（命令不在） */
 function fakeProcess(mode: 'ok' | 'hang' | 'fail' | 'missing') {
+  const outputs = new Map<string, Buffer>();
   const calls: Array<{ cmd: string; args: readonly string[]; opts?: SpawnOptions }> = [];
   const result = (over: Partial<ExecResult>): ExecResult => ({
     code: 0,
@@ -62,6 +64,11 @@ function fakeProcess(mode: 'ok' | 'hang' | 'fail' | 'missing') {
   const proc = {
     spawn: (cmd: string, args: readonly string[], opts?: SpawnOptions) => {
       calls.push({ cmd, args, opts });
+      if (mode === 'ok') {
+        const input = args[args.length - 1];
+        const path = join(args[args.indexOf('--outdir') + 1], `${basename(input, extname(input))}.pdf`);
+        outputs.set(path, textPdf(['sample']));
+      }
       const done =
         mode === 'ok'
           ? Promise.resolve(result({}))
@@ -75,7 +82,7 @@ function fakeProcess(mode: 'ok' | 'hang' | 'fail' | 'missing') {
       return { wait: () => done } as unknown as SpawnHandle;
     },
   } as unknown as ProcessService;
-  return { proc, calls };
+  return { proc, calls, outputs };
 }
 
 function register(
@@ -106,7 +113,7 @@ const PROFILE = '-env:UserInstallation=file:///t/libreoffice';
 
 describe('pdf_convert 起转换', () => {
   it('声明起命令、可转后台（让出时限用执行器的默认）；在本机起时带凭据的宿主环境、调用的中止信号，不带超时，工作目录是输出目录', async () => {
-    const { proc, calls } = fakeProcess('ok');
+    const { proc, calls, outputs } = fakeProcess('ok');
     const convert = register(proc);
     expect(convert.background).toEqual({});
     expect(convert.sandboxed).toBe(true);
@@ -115,6 +122,7 @@ describe('pdf_convert 起转换', () => {
       await convert.handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's', signal: ac.signal })),
     );
     expect(out).toMatchObject({ success: true, path: '/real/w/a.pdf' });
+    expect(outputs.get(String(out.path))?.subarray(0, 5).toString()).toBe('%PDF-');
     expect(calls).toEqual([
       {
         cmd: 'soffice',

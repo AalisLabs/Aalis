@@ -23,7 +23,7 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
+import { loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -303,7 +303,7 @@ export function registerDocxTools(
       const defaultFontOpt = state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined;
       const defaultSizeHalf = state.styles.defaultFontSize ? state.styles.defaultFontSize * 2 : undefined;
 
-      if (args.runs && Array.isArray(args.runs)) {
+      if (Array.isArray(args.runs)) {
         for (const r of args.runs as Array<Record<string, unknown>>) {
           const runOpts = {
             bold: r.bold as boolean | undefined,
@@ -332,13 +332,11 @@ export function registerDocxTools(
       // 计算行距 / 首行缩进 / 段距：调用时显式参数 > paragraphDefaults > 不设置
       const paraDef = state.styles.paragraphDefaults;
       const spacing = (args.spacing ?? {}) as Record<string, number>;
-      const effLineHeight = typeof args.lineHeight === 'number' ? Number(args.lineHeight) : paraDef.lineHeight;
-      const effSpaceBefore = typeof spacing.before === 'number' ? Number(spacing.before) : paraDef.spaceBefore;
-      const effSpaceAfter = typeof spacing.after === 'number' ? Number(spacing.after) : paraDef.spaceAfter;
+      const effLineHeight = typeof args.lineHeight === 'number' ? args.lineHeight : paraDef.lineHeight;
+      const effSpaceBefore = typeof spacing.before === 'number' ? spacing.before : paraDef.spaceBefore;
+      const effSpaceAfter = typeof spacing.after === 'number' ? spacing.after : paraDef.spaceAfter;
       const effFirstLineChars =
-        typeof args.firstLineIndentChars === 'number'
-          ? Number(args.firstLineIndentChars)
-          : paraDef.firstLineIndentChars;
+        typeof args.firstLineIndentChars === 'number' ? args.firstLineIndentChars : paraDef.firstLineIndentChars;
 
       // 首行缩进：字符数 × 字号磅值 = 磅；转 twip（1 磅 = 20 twip）
       const baseFontSize = state.styles.defaultFontSize ?? 12;
@@ -651,11 +649,11 @@ export function registerDocxTools(
       if (args.defaultColor) state.styles.defaultColor = String(args.defaultColor);
       const pd = state.styles.paragraphDefaults;
       if (typeof args.defaultFirstLineIndentChars === 'number') {
-        pd.firstLineIndentChars = Number(args.defaultFirstLineIndentChars);
+        pd.firstLineIndentChars = args.defaultFirstLineIndentChars;
       }
-      if (typeof args.defaultLineHeight === 'number') pd.lineHeight = Number(args.defaultLineHeight);
-      if (typeof args.defaultSpaceBefore === 'number') pd.spaceBefore = Number(args.defaultSpaceBefore);
-      if (typeof args.defaultSpaceAfter === 'number') pd.spaceAfter = Number(args.defaultSpaceAfter);
+      if (typeof args.defaultLineHeight === 'number') pd.lineHeight = args.defaultLineHeight;
+      if (typeof args.defaultSpaceBefore === 'number') pd.spaceBefore = args.defaultSpaceBefore;
+      if (typeof args.defaultSpaceAfter === 'number') pd.spaceAfter = args.defaultSpaceAfter;
       return JSON.stringify({ success: true, message: '样式已更新', styles: { ...state.styles } });
     },
   });
@@ -667,14 +665,7 @@ export function registerDocxTools(
       function: {
         name: 'doc_save',
         description: '保存 Word 文档到文件并释放文档会话。在子任务里不调用，由派发方在全部子任务完成后保存。',
-        parameters: {
-          type: 'object',
-          properties: {
-            docId: { type: 'string', description: '文档会话 ID' },
-            filename: SAVE_FILENAME,
-          },
-          required: ['docId'],
-        },
+        parameters: saveParameters(),
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
@@ -750,7 +741,7 @@ export function registerDocxTools(
       });
 
       const buffer = await Packer.toBuffer(doc);
-      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), buffer);
+      const path = await saveLocal(local, callCtx, session.filename, buffer, args.filename);
       sessions.remove(session.id);
       return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
     },

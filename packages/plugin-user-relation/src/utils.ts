@@ -463,8 +463,8 @@ export function trimEvidence(list: EvidenceRef[]): EvidenceRef[] {
 }
 
 /** 两条 evidence 是否识别为「同一条」（来自同会话 + 同批 messageIds）。 */
-function evidenceKey(e: EvidenceRef): string {
-  return `${e.sessionId}|${[...e.messageIds].sort().join(',')}`;
+export function evidenceKey(e: EvidenceRef): string {
+  return `${e.sessionId}|${[...(e.messageIds ?? [])].sort().join(',')}`;
 }
 
 /** quote 归一化去重键：仅当 quote 存在且非空时返回 `${sessionId}|q:${stripped}`；否则返回 undefined。 */
@@ -539,22 +539,9 @@ export function isAliasMarkerEdge(e: RelationEdge): boolean {
   return (e.kind === 'entity-entity' || e.kind === 'event-event') && e.relationType === 'is-alias-of';
 }
 
-/** 判断边是否在任意字段引用了某 id（覆盖 6 种 edge kind） */
-export function edgeReferences(e: RelationEdge, id: string): boolean {
-  switch (e.kind) {
-    case 'person-event':
-      return e.fromPersonId === id || e.toEventId === id;
-    case 'person-person':
-      return e.fromPersonId === id || e.toPersonId === id;
-    case 'person-entity':
-      return e.fromPersonId === id || e.toEntityId === id;
-    case 'event-event':
-      return e.fromEventId === id || e.toEventId === id;
-    case 'event-entity':
-      return e.fromEventId === id || e.toEntityId === id;
-    case 'entity-entity':
-      return e.fromEntityId === id || e.toEntityId === id;
-  }
+/** 按节点类型和 id 判断边是否引用该节点。 */
+export function edgeReferences(e: RelationEdge, id: string, kind: NodeKind): boolean {
+  return edgeEndpoints(e).some((v, i) => v === id && EDGE_ENDPOINT_KINDS[e.kind][i] === kind);
 }
 
 /** 边的 [from, to] 端点 id（覆盖 6 种 edge kind） */
@@ -636,7 +623,7 @@ function latestTaken(
   return latest;
 }
 
-type NodeKind = 'person' | 'event' | 'entity';
+export type NodeKind = 'person' | 'event' | 'entity';
 
 /** 各 edge kind 的 [from 端, to 端] 节点类别 */
 const EDGE_ENDPOINT_KINDS: Record<RelationEdge['kind'], readonly [NodeKind, NodeKind]> = {
@@ -685,10 +672,6 @@ export function findOrphans(snap: RelationGraphSnapshot): {
   };
 }
 
-export function edgeInvolvesBoth(e: RelationEdge, a: string, b: string): boolean {
-  return edgeReferences(e, a) && edgeReferences(e, b);
-}
-
 /**
  * 给定一条边和"我方 nodeId"，解析出"对端 id + 对端 kind + 我方是否为 to 端（incoming）"。
  * 不匹配（边不引用 nodeId）时返回 null。
@@ -701,32 +684,11 @@ export function getEdgeOtherEnd(
   e: RelationEdge,
   nodeId: string,
 ): { otherId: string; otherKind: 'person' | 'event' | 'entity'; isIncoming: boolean } | null {
-  switch (e.kind) {
-    case 'person-event':
-      if (e.fromPersonId === nodeId) return { otherId: e.toEventId, otherKind: 'event', isIncoming: false };
-      if (e.toEventId === nodeId) return { otherId: e.fromPersonId, otherKind: 'person', isIncoming: true };
-      return null;
-    case 'person-person':
-      if (e.fromPersonId === nodeId) return { otherId: e.toPersonId, otherKind: 'person', isIncoming: false };
-      if (e.toPersonId === nodeId) return { otherId: e.fromPersonId, otherKind: 'person', isIncoming: true };
-      return null;
-    case 'person-entity':
-      if (e.fromPersonId === nodeId) return { otherId: e.toEntityId, otherKind: 'entity', isIncoming: false };
-      if (e.toEntityId === nodeId) return { otherId: e.fromPersonId, otherKind: 'person', isIncoming: true };
-      return null;
-    case 'event-event':
-      if (e.fromEventId === nodeId) return { otherId: e.toEventId, otherKind: 'event', isIncoming: false };
-      if (e.toEventId === nodeId) return { otherId: e.fromEventId, otherKind: 'event', isIncoming: true };
-      return null;
-    case 'event-entity':
-      if (e.fromEventId === nodeId) return { otherId: e.toEntityId, otherKind: 'entity', isIncoming: false };
-      if (e.toEntityId === nodeId) return { otherId: e.fromEventId, otherKind: 'event', isIncoming: true };
-      return null;
-    case 'entity-entity':
-      if (e.fromEntityId === nodeId) return { otherId: e.toEntityId, otherKind: 'entity', isIncoming: false };
-      if (e.toEntityId === nodeId) return { otherId: e.fromEntityId, otherKind: 'entity', isIncoming: true };
-      return null;
-  }
+  const [from, to] = edgeEndpoints(e);
+  const [fromKind, toKind] = EDGE_ENDPOINT_KINDS[e.kind];
+  if (from === nodeId) return { otherId: to, otherKind: toKind, isIncoming: false };
+  if (to === nodeId) return { otherId: from, otherKind: fromKind, isIncoming: true };
+  return null;
 }
 
 export function isAliasEdgeDirectionCorrect(e: RelationEdge, aliasId: string, canonicalId: string): boolean {
@@ -761,40 +723,18 @@ export function rewriteEdgeIds(e: RelationEdge, aliasId: string, canonicalId: st
 }
 
 export function isEdgeSelfLoop(e: RelationEdge): boolean {
-  switch (e.kind) {
-    case 'person-event':
-      return false; // 跨类型，不可能自环
-    case 'person-person':
-      return e.fromPersonId === e.toPersonId;
-    case 'person-entity':
-      return false;
-    case 'event-event':
-      return e.fromEventId === e.toEventId;
-    case 'event-entity':
-      return false;
-    case 'entity-entity':
-      return e.fromEntityId === e.toEntityId;
-  }
+  const [from, to] = edgeEndpoints(e);
+  const [a, b] = EDGE_ENDPOINT_KINDS[e.kind];
+  return a === b && from === to;
 }
 
 /** 边的去重键（用于合并冲突检测）。无向边按字典序规范化端点。角色边不按键去重，按 foldRoleEdges 折叠 */
 export function edgeDedupKey(e: Exclude<RelationEdge, RoleEdge>): string {
-  switch (e.kind) {
-    case 'person-person': {
-      const [a, b] = e.directed ? [e.fromPersonId, e.toPersonId] : [e.fromPersonId, e.toPersonId].sort();
-      return `pp|${a}|${b}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
-    }
-    case 'event-event': {
-      const [a, b] = e.directed ? [e.fromEventId, e.toEventId] : [e.fromEventId, e.toEventId].sort();
-      return `ee|${a}|${b}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
-    }
-    case 'event-entity':
-      return `eent|${e.fromEventId}|${e.toEntityId}|${e.relationType}`;
-    case 'entity-entity': {
-      const [a, b] = e.directed ? [e.fromEntityId, e.toEntityId] : [e.fromEntityId, e.toEntityId].sort();
-      return `entent|${a}|${b}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
-    }
-  }
+  const ends = edgeEndpoints(e);
+  if (e.kind === 'event-entity') return `eent|${ends[0]}|${ends[1]}|${e.relationType}`;
+  if (!e.directed) ends.sort();
+  const prefix = { 'person-person': 'pp', 'event-event': 'ee', 'entity-entity': 'entent' }[e.kind];
+  return `${prefix}|${ends[0]}|${ends[1]}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
 }
 
 /** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、weight 取强化、时间取较新 */
@@ -1574,14 +1514,10 @@ export function pickCanonicalByMergeScore(
   return canonicalId;
 }
 
-/**
- * 一次扫边表，为每个 entity 节点聚合 weightSum + edgeCount，供 pickCanonicalByMergeScore 使用。
- *
- * 统计范围：所有涉及 entity 的边（entity-entity 两端均计入；person-entity / event-entity 的 entity 端计入）。
- * Person/event 节点不需要聚合（不会作为合并 canonical 候选）。
- */
-export function computeEntityEdgeStats(
-  edges: ReadonlyArray<RelationEdge>,
+/** 一次遍历按指定类型汇总端点的权重和边数，同类边的两端都计入。 */
+export function computeEdgeStats(
+  kind: 'entity' | 'event',
+  edges: readonly RelationEdge[],
 ): Map<string, { weightSum: number; edgeCount: number }> {
   const stats = new Map<string, { weightSum: number; edgeCount: number }>();
   const bump = (id: string, w: number) => {
@@ -1592,14 +1528,9 @@ export function computeEntityEdgeStats(
   };
   for (const e of edges) {
     const w = typeof e.weight === 'number' ? e.weight : 0;
-    if (e.kind === 'entity-entity') {
-      bump(e.fromEntityId, w);
-      bump(e.toEntityId, w);
-    } else if (e.kind === 'person-entity') {
-      bump(e.toEntityId, w);
-    } else if (e.kind === 'event-entity') {
-      bump(e.toEntityId, w);
-    }
+    edgeEndpoints(e).forEach((id, i) => {
+      if (EDGE_ENDPOINT_KINDS[e.kind][i] === kind) bump(id, w);
+    });
   }
   return stats;
 }
@@ -1668,7 +1599,7 @@ export function eventPairJaccard(
  * embedding 指纹：fnv1a-64 与 djb2-64 各 16 hex 拼接，共 32 位 hex
  * （避免在浏览器/node 都依赖 crypto；第二段用于提高抗碰撞性）。
  */
-function hash64x2(input: string): string {
+export function hash64x2(input: string): string {
   // fnv1a-64
   let h1 = 0xcbf29ce484222325n;
   const prime = 0x100000001b3n;
@@ -1710,30 +1641,6 @@ export function embeddingHashFor(textHash: string, modelId: string | undefined):
   return modelId ? `${textHash}@${modelId}` : textHash;
 }
 
-/**
- * 一次扫边表，为每个 event 节点聚合 weightSum + edgeCount，供 pickCanonicalByMergeScore 使用。
- * 统计范围：所有涉及 event 的边（event-event 两端均计入；person-event / event-entity 的 event 端计入）。
- */
-export function computeEventEdgeStats(
-  edges: ReadonlyArray<RelationEdge>,
-): Map<string, { weightSum: number; edgeCount: number }> {
-  const stats = new Map<string, { weightSum: number; edgeCount: number }>();
-  const bump = (id: string, w: number) => {
-    const cur = stats.get(id) ?? { weightSum: 0, edgeCount: 0 };
-    cur.weightSum += w;
-    cur.edgeCount += 1;
-    stats.set(id, cur);
-  };
-  for (const e of edges) {
-    const w = typeof e.weight === 'number' ? e.weight : 0;
-    if (e.kind === 'event-event') {
-      bump(e.fromEventId, w);
-      bump(e.toEventId, w);
-    } else if (e.kind === 'person-event') {
-      bump(e.toEventId, w);
-    } else if (e.kind === 'event-entity') {
-      bump(e.fromEventId, w);
-    }
-  }
-  return stats;
+export function hasGraphQuota(q: { maxPersons: number; maxEvents: number; maxEntities: number; maxEdges: number }) {
+  return q.maxPersons > 0 || q.maxEvents > 0 || q.maxEntities > 0 || q.maxEdges > 0;
 }

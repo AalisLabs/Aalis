@@ -12,15 +12,26 @@ const math = create(all, {
 
 function compute(args: Record<string, unknown>): string {
   try {
-    const op = String(args.operation);
-    const expr = String(args.expression);
+    const { operation: op, expression: expr } = args;
+    if (typeof expr !== 'string' || typeof op !== 'string') throw new Error('需要操作与表达式字符串');
     if (!expr.trim()) return JSON.stringify({ error: 'expression 不能为空' });
 
+    if ((op === 'evaluate' || op === 'substitute') && args.scope !== undefined) {
+      if (
+        !args.scope ||
+        typeof args.scope !== 'object' ||
+        Array.isArray(args.scope) ||
+        Object.values(args.scope).some(v => typeof v !== 'string' && !Number.isFinite(v))
+      )
+        throw new Error('变量赋值须为有限数或表达式');
+    }
     switch (op) {
       case 'derivative': {
-        const variable = String(args.variable ?? '').trim();
+        const variable = typeof args.variable === 'string' ? args.variable.trim() : '';
         if (!variable) return JSON.stringify({ error: 'derivative 操作必须提供 variable' });
-        const order = Math.max(1, Math.min(10, Math.floor(Number(args.order ?? 1))));
+        const { order = 1 } = args;
+        if (typeof order !== 'number' || !Number.isInteger(order) || order < 1 || order > 10)
+          throw new Error('阶数须为 1 到 10 的整数');
         let node: MathNode = math.parse(expr);
         for (let i = 0; i < order; i++) {
           node = math.derivative(node, variable);
@@ -60,13 +71,29 @@ function compute(args: Record<string, unknown>): string {
       }
 
       case 'expand': {
-        // mathjs 没有独立 expand，simplify 加 expand 友好规则
-        const node = math.simplify(expr, [
+        const distribute = [
           { l: 'n1*(n2+n3)', r: 'n1*n2 + n1*n3' },
           { l: '(n1+n2)*n3', r: 'n1*n3 + n2*n3' },
+          { l: 'n1*(n2-n3)', r: 'n1*n2 - n1*n3' },
+          { l: '(n1-n2)*n3', r: 'n1*n3 - n2*n3' },
+        ];
+        const simplified = math.simplify(expr, [
+          ...distribute,
+          { l: '(n1+n2)^3', r: 'n1^3 + 3*n1^2*n2 + 3*n1*n2^2 + n2^3' },
           { l: '(n1+n2)^2', r: 'n1^2 + 2*n1*n2 + n2^2' },
           ...math.simplify.rules,
         ]);
+        // 化简会提取公因式，最后单独应用分配律。
+        const node = math.simplify(simplified, distribute);
+        node.traverse(part => {
+          if (
+            math.isOperatorNode(part) &&
+            part.op === '^' &&
+            math.isOperatorNode(part.args[0]) &&
+            ['+', '-'].includes(part.args[0].op)
+          )
+            throw new Error('不支持该多项式幂的展开');
+        });
         return JSON.stringify({
           expression: expr,
           expanded: node.toString(),
@@ -82,7 +109,7 @@ function compute(args: Record<string, unknown>): string {
         // 把每个变量替换为对应表达式 (字符串或数字都允许)
         const subs: Record<string, MathNode> = {};
         for (const [k, v] of Object.entries(scope)) {
-          subs[k] = typeof v === 'string' ? math.parse(v) : math.parse(String(v));
+          subs[k] = math.parse(String(v));
         }
         let node = math.parse(expr);
         node = node.transform(child => {
@@ -114,13 +141,18 @@ function compute(args: Record<string, unknown>): string {
         // 数值化所有 scope 值（字符串也允许，mathjs 会自己求值）
         const numericScope: Record<string, number> = {};
         for (const [k, v] of Object.entries(scope)) {
-          const evaluated = typeof v === 'number' ? v : math.evaluate(String(v));
+          if (typeof v === 'number') {
+            numericScope[k] = v;
+            continue;
+          }
+          const evaluated = math.evaluate(String(v));
           if (typeof evaluated !== 'number' || !Number.isFinite(evaluated)) {
             return JSON.stringify({ error: `scope.${k} 求值非有限数: ${evaluated}` });
           }
           numericScope[k] = evaluated;
         }
         const result = math.evaluate(expr, numericScope);
+        if (typeof result === 'number' && !Number.isFinite(result)) throw new Error('求值结果不是有限数');
         return JSON.stringify({
           expression: expr,
           scope: numericScope,

@@ -12,7 +12,7 @@
  * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（只有 owner）
  * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（只有 owner）
  * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（只有 owner）
- * - `relation event-duplicates`：扫描事件重复合并候选，不修改图（只有 owner）
+ * - `relation event-duplicates`：查找重复事件，不合并节点，可能更新向量、哈希和否决缓存（只有 owner）
  * - `relation compress`：手动触发容量淘汰（只有 owner）
  * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（只有 owner）
  */
@@ -35,7 +35,7 @@ import type {
   RelationEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { findOrphans } from './utils.js';
+import { findOrphans, hasGraphQuota } from './utils.js';
 import { ENTITY_KIND_NAMES, nameIn } from './webui.js';
 
 /** /relation 指令用到的能力 */
@@ -510,7 +510,7 @@ export function registerRelationCommands(
         let deletedEvents = 0;
         let deletedEntities = 0;
         let deletedEdges = 0;
-        if (ev.maxPersons > 0 || ev.maxEvents > 0 || ev.maxEntities > 0 || ev.maxEdges > 0) {
+        if (hasGraphQuota(ev)) {
           // evictByQuota 内部已经先做 pruneOrphans，再做配额淘汰；不要在外面重复调
           const r = await service.evictByQuota(buildEvictQuota(ev));
           deletedPersons = r.deletedPersons;
@@ -584,7 +584,7 @@ export function registerRelationCommands(
 
         // step 2: compress
         let evictionMode: 'quota' | 'orphans-only' = 'orphans-only';
-        if (ev.maxPersons > 0 || ev.maxEvents > 0 || ev.maxEntities > 0 || ev.maxEdges > 0) {
+        if (hasGraphQuota(ev)) {
           evictionMode = 'quota';
           await service.evictByQuota(buildEvictQuota(ev));
         } else {

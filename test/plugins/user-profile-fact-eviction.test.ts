@@ -22,6 +22,7 @@ interface SeedFact {
   text: string;
   temporality: 'permanent' | 'temporary';
   daysAgo: number;
+  timeHint?: string;
 }
 
 const apps: App[] = [];
@@ -144,11 +145,23 @@ describe('plugin-user-profile: 事实超过上限时先淘汰已不注入的近�
       addsWork,
     );
     await vi.waitFor(() => expect(run.infos.some(line => line.includes('淘汰 1 条'))).toBe(true));
-    expect(run.infos.some(line => line.includes('最近在备考'))).toBe(false);
+    expect(run.infos.some(line => line.includes('最近在备考') || line.includes('onebot:u1'))).toBe(false);
   });
 });
 
 describe('plugin-user-profile: 改写事实时没写时效', () => {
+  it('空白时间线索不覆盖已有线索，保留的文字去掉首尾空白并限制为四十个字符', async () => {
+    const run = await extract(
+      [{ id: 'f0', text: '最近在找房', temporality: 'temporary', daysAgo: 3, timeHint: `  ${'甲'.repeat(41)}  ` }],
+      {
+        update: [{ id: 'f0', text: '最近在搬家', sourceQuote: '最近在搬家', timeHint: '  ' }],
+      },
+    );
+    await vi.waitFor(async () =>
+      expect(await run.stored()).toMatchObject([{ text: '最近在搬家', timeHint: '甲'.repeat(40) }]),
+    );
+  });
+
   it('改写一条近况时没写时效：仍是近况', async () => {
     const run = await extract([{ id: 'f0', text: '最近在找房', temporality: 'temporary', daysAgo: 3 }], {
       add: [],

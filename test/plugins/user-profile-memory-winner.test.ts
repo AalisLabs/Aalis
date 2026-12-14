@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { type MemoryService, type MetadataOp, memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
@@ -24,34 +24,15 @@ class StubMemory {
   readonly metadata = new Map<string, Record<string, unknown>>();
   constructor(readonly history: Message[] = []) {}
 
-  async saveMessage(_sessionId: string, message: Message): Promise<void> {
-    this.history.push(message);
-  }
   async getFullHistory(): Promise<Message[]> {
     return [...this.history];
   }
-  async clearSession(): Promise<void> {}
   async saveMetadata(ns: string, key: string, data: Record<string, unknown>): Promise<void> {
     this.metadata.set(`${ns}/${key}`, data);
   }
   async getMetadata(ns: string, key: string): Promise<Record<string, unknown> | undefined> {
     return this.metadata.get(`${ns}/${key}`);
   }
-  async deleteMetadata(ns: string, key: string): Promise<void> {
-    this.metadata.delete(`${ns}/${key}`);
-  }
-  async listMetadata(ns: string) {
-    return [...this.metadata]
-      .filter(([k]) => k.startsWith(`${ns}/`))
-      .map(([k, data]) => ({ key: k.slice(ns.length + 1), data, updatedAt: 0 }));
-  }
-  async commitMetadata(ops: readonly MetadataOp[]): Promise<void> {
-    for (const op of ops) {
-      if (op.op === 'put') this.metadata.set(`${op.namespace}/${op.key}`, op.data);
-      else this.metadata.delete(`${op.namespace}/${op.key}`);
-    }
-  }
-
   texts(ns: string, key: string): string[] {
     const list = (this.metadata.get(`${ns}/${key}`)?.facts ?? []) as Array<{ text: string }>;
     return list.map(item => item.text);
