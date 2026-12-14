@@ -1,13 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
 import {
   type ChatModelRequest,
   type ChatStreamChunk,
   idleTimeout,
   type LLMModel,
+  type LLMUsageEvent,
   llm,
   responseLines,
 } from '../../packages/api-llm/src/index.js';
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
+import { type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { App, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
@@ -34,19 +37,24 @@ const lookupTools = (): ChatModelRequest['tools'] => [
 ];
 async function setup(
   plugin: PluginDefinition,
-  reply: () => Response,
+  reply: (signal: AbortSignal) => Response,
   show?: (id: string) => Promise<Response>,
   modelInfo: object = { id: 'm' },
+  timeout?: number,
 ) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   provideEvents(app);
-  const host = app.bind({ provide, services });
+  const host = app.bind({ provide, services, events });
+  const readExternalFile = vi.fn<ProcessService['readExternalFile']>();
+  if (plugin === ollama) host.provide.use(processService, { readExternalFile } as unknown as ProcessService);
+  const usages: LLMUsageEvent[] = [];
+  host.events.use.on('llm:usage', u => void usages.push(u));
   const tags = ['m'];
   const sent: Record<string, unknown>[] = [];
   host.provide.use(network, {
-    async fetchUntrusted() {
-      return new Response('gone', { status: 404 });
+    async fetchUntrusted(_caller: string, url: string) {
+      return url.endsWith('/empty') ? new Response(null, { status: 204 }) : new Response('gone', { status: 404 });
     },
     async fetchFixed(_caller: string, url: string | URL, init?: RequestInit) {
       const path = new URL(url).pathname;
@@ -57,14 +65,14 @@ async function setup(
       if (path === '/api/show')
         return show ? show(body.model) : Response.json({ capabilities: ['completion', 'tools', 'audio'] });
       sent.push(body);
-      return reply();
+      return reply(init!.signal!);
     },
   } as unknown as NetworkProvider);
-  await app.plugins.register(plugin, { baseUrl: 'https://example.invalid', apiKey: 'test', models: 'm' });
+  await app.plugins.register(plugin, { baseUrl: 'https://example.invalid', apiKey: 'test', models: 'm', timeout });
   const list = () => host.services.use.all(llm).map(e => e.instance);
   const model = list()[0];
   if (!model) throw new Error('未登记模型');
-  return { app, model, sent, tags, list };
+  return { app, model, sent, tags, list, usages, readExternalFile };
 }
 async function chunks(model: LLMModel, request = ask) {
   const result: ChatStreamChunk[] = [];
@@ -609,3 +617,354 @@ for (const [name, plugin, wire] of [
     }
   });
 }
+
+const withAudio = { messages: [{ role: 'user', content: '问题', audios: ['data:audio/wav;base64,YQ=='] }] };
+it('Anthropic 破损事件的原文不能作为错误信息返回', async () => {
+  const { model } = await setup(anthropic, () => sse(`${begin}event: content_block_start\ndata: RAW-BODY\n\n`));
+  const error = await chunks(model).then(
+    () => null,
+    err => err,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).not.toContain('RAW-BODY');
+});
+it.each([
+  [openai, { content: [] }],
+  [deepseek, { content: [] }],
+  [ollama, { content: [] }],
+  [openai, { content: '' }],
+  [openai, { tool_calls: [{ function: { arguments: '' } }] }],
+] as const)('没有新增内容的帧不能延长停顿时限 %#', async (plugin, empty) => {
+  const piece = plugin === ollama ? (message: unknown) => nd({ message, done: false }) : frame;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const encoder = new TextEncoder();
+  const { model } = await setup(
+    plugin,
+    signal =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
+            c.enqueue(encoder.encode(piece({ content: '首段' })));
+            for (const ms of [60, 120, 180])
+              setTimeout(() => {
+                if (!signal.aborted) c.enqueue(encoder.encode(piece(empty)));
+              }, ms);
+            setTimeout(() => {
+              if (!signal.aborted) {
+                c.enqueue(encoder.encode(plugin === ollama ? nd({ done: true }) : end));
+                c.close();
+              }
+            }, 240);
+          },
+        }),
+      ),
+    undefined,
+    undefined,
+    0.1,
+  );
+  const result = chunks(model).then(
+    () => '成功',
+    e => e.message,
+  );
+  await vi.advanceTimersByTimeAsync(250);
+  expect(await result).toContain('超时');
+});
+it('Ollama 带音频又带 JPEG 不能把 JPEG 改标成 PNG', async () => {
+  const { model, sent } = await setup(ollama, () => Response.json({ choices: [{ message: { content: '答' } }] }));
+  const image = 'data:image/jpeg;base64,/9j/4AAQ';
+  await model.chat({ messages: [{ ...withAudio.messages[0], images: [image] }] });
+  expect(JSON.stringify(sent[0])).toContain(image);
+});
+it('Ollama 发送文件内容、跳过空文件，读不到的斜杠开头图片按裸 base64 发送', async () => {
+  const { model, sent, readExternalFile } = await setup(ollama, () =>
+    Response.json({ message: { content: '答' }, done: true }),
+  );
+  readExternalFile
+    .mockResolvedValueOnce(Uint8Array.of(1))
+    .mockResolvedValueOnce(new Uint8Array())
+    .mockRejectedValueOnce(new Error('无此文件'));
+  await model.chat({
+    messages: [{ role: 'user', content: '图', images: ['file:///a.png', '/empty.png', '/9j/\nAA=='] }],
+  });
+  expect(sent[0].messages).toMatchObject([{ images: ['AQ==', '/9j/AA=='] }]);
+});
+it('Ollama 内联图片换行时只发送去掉空白的 base64', async () => {
+  const { model, sent } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true }));
+  await model.chat({ messages: [{ role: 'user', content: '图', images: ['data:image/png;base64,iVBO\nRw0KGgo='] }] });
+  expect(sent[0].messages).toMatchObject([{ images: ['iVBORw0KGgo='] }]);
+});
+for (const plugin of providers) {
+  it(`${plugin.name} 拒绝同一回复中重复的工具调用 id`, async () => {
+    const body = {
+      choices: [{ message: { content: null, tool_calls: [call('a', 0, 'foo', '{}'), call('a', 0, 'bar', '{}')] } }],
+    };
+    const tool = { type: 'tool_use', id: 'a', name: 'foo', input: {} };
+    const { model } = await setup(plugin, () =>
+      plugin === anthropic
+        ? sse(begin + block(0, tool) + block(1, { ...tool, name: 'bar' }) + stop('tool_use'))
+        : Response.json(body),
+    );
+    await expect(model.chat(plugin === ollama ? withAudio : ask)).rejects.toThrow();
+  });
+  it.each([
+    ['唯一图片返回 204', 'https://example.invalid/empty'],
+    ['内联图片数据为空', 'data:image/png;base64,  '],
+  ])(`${plugin.name} %s 时不能发送要求图片的请求`, async (_, image) => {
+    const { model, sent } = await setup(plugin, () => Response.json({}, { status: 400 }));
+    await expect(
+      model.chat({
+        messages: [{ role: 'user', content: '看图', images: [image] }],
+        requireImages: true,
+      }),
+    ).rejects.toThrow();
+    expect(sent).toHaveLength(0);
+  });
+}
+it('同一位次同一 id 的工具名冲突时不能把前一个工具的参数交给后一个', async () => {
+  const wire =
+    frame({ tool_calls: [call('a', 0, 'foo', '{"x":')] }) + frame({ tool_calls: [call('a', 0, 'bar', '1}')] }) + end;
+  const { model } = await setup(openai, () => sse(wire));
+  await expect(chunks(model)).rejects.toThrow();
+});
+it('对象类型的参数增量不能被隐式转成字符串', async () => {
+  const { model } = await setup(deepseek, () =>
+    sse(frame({ tool_calls: [{ function: { name: 'foo', arguments: { x: 1 } } }] }) + end),
+  );
+  await expect(chunks(model)).rejects.toThrow();
+});
+it('原生 Ollama 不交付缺名字的工具', async () => {
+  const { model } = await setup(ollama, () =>
+    Response.json({ message: { content: '', tool_calls: [{ function: { arguments: {} } }] }, done: true }),
+  );
+  await expect(chunks(model)).rejects.toThrow();
+});
+it('兼容流不能把非对象的 delta 当空帧跳过再报成功', async () => {
+  const { model } = await setup(openai, () =>
+    sse(frame({ content: '前' }) + frame('中') + frame({ content: '后' }) + end),
+  );
+  await expect(chunks(model)).rejects.toThrow();
+});
+it('Ollama 不接受非对象的中间 message', async () => {
+  const { model } = await setup(ollama, () => new Response('{"message":"中","done":false}\n{"done":true}\n'));
+  await expect(chunks(model)).rejects.toThrow();
+});
+it('Anthropic 工具参数落到不存在的块时不应交出空参数调用', async () => {
+  const wire =
+    begin +
+    event('content_block_start', {
+      index: 0,
+      content_block: { type: 'tool_use', id: 'a', name: 'lookup', input: {} },
+    }) +
+    event('content_block_delta', { index: 1, delta: { type: 'input_json_delta', partial_json: '{"key":1}' } }) +
+    event('content_block_stop', { index: 0 }) +
+    stop('tool_use');
+  const { model } = await setup(anthropic, () => sse(wire));
+  await expect(chunks(model)).rejects.toThrow('不完整');
+});
+it('Anthropic 非法负缓存不能抵扣输入或产生负用量', async () => {
+  const wire =
+    event('message_start', {
+      message: {
+        role: 'assistant',
+        usage: { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: -4, cache_creation_input_tokens: -2 },
+      },
+    }) +
+    block(0, { type: 'text', text: '答' }) +
+    event('message_delta', {
+      delta: { stop_reason: 'end_turn' },
+      usage: { output_tokens: 4, cache_read_input_tokens: -4, cache_creation_input_tokens: -2 },
+    }) +
+    event('message_stop');
+  const { model, usages } = await setup(anthropic, () => sse(wire));
+  const { usage } = await model.chat(ask);
+  expect([usage, usages.map(u => u.inputTokens)]).toEqual([
+    { promptTokens: 10, completionTokens: 4, totalTokens: 14 },
+    [10],
+  ]);
+});
+it('Anthropic 消费者在首段后退出也按已报告的用量记账', async () => {
+  const { model, usages } = await setup(anthropic, () => sse(begin + block(0, { type: 'text', text: '答' }) + stop()));
+  for await (const c of model.chatStream!(ask)) if (c.contentDelta) break;
+  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 1 }]);
+});
+it('Anthropic 已收到 401 后读错误正文超时仍按 401 报错且不重试', async () => {
+  const { app, model, sent } = await setup(
+    anthropic,
+    signal =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
+          },
+        }),
+        { status: 401 },
+      ),
+    undefined,
+    undefined,
+    0.05,
+  );
+  const restore = skipRetryWaits(app);
+  try {
+    const message = await model.chat({ ...ask, sessionId: 's' }).then(
+      () => '',
+      err => err.message,
+    );
+    expect([sent.length, message]).toEqual([1, expect.stringContaining('401')]);
+  } finally {
+    restore();
+  }
+});
+it('非流式 Ollama 明说 done 为 false 不能交出成功的回复', async () => {
+  const { model } = await setup(ollama, () => Response.json({ message: { content: '半截' }, done: false }));
+  await expect(model.chat(ask)).rejects.toThrow();
+});
+it('非流式应答的两个计数相加溢出时不交出无穷大的总用量', async () => {
+  const { model } = await setup(openai, () =>
+    Response.json({
+      choices: [{ message: { content: '答' } }],
+      usage: { prompt_tokens: 1e308, completion_tokens: 1e308 },
+    }),
+  );
+  const { usage } = await model.chat(ask);
+  expect(usage?.totalTokens).not.toBe(Infinity);
+});
+it('Ollama 音频路径拆完思考后保留缩进和换行', async () => {
+  const { model } = await setup(ollama, () =>
+    Response.json({
+      choices: [{ message: { content: '  <think>想</think>  code\n' } }],
+    }),
+  );
+  const result = await model.chat(withAudio);
+  expect([result.reasoningContent, result.content]).toEqual(['想', '    code\n']);
+});
+it('Anthropic 合并连续同角色消息时，四倍输入耗时不应超过八倍', async () => {
+  const { model, sent } = await setup(anthropic, () => sse(begin + block(0, { type: 'text', text: '答' }) + stop()));
+  async function run(size: number) {
+    const messages = Array.from({ length: size }, () => ({ role: 'user' as const, content: '句' }));
+    const start = performance.now();
+    await model.chat({ messages });
+    const time = performance.now() - start;
+    const outgoing = sent.pop()?.messages as { role: string; content: unknown[] }[];
+    expect(outgoing).toHaveLength(1);
+    expect(outgoing[0].content).toHaveLength(size);
+    return time;
+  }
+  await run(5000);
+  const small = [],
+    large = [];
+  for (let i = 0; i < 3; i++) {
+    small.push(await run(5000));
+    large.push(await run(20000));
+  }
+  const median = (values: number[]) => values.sort((a, b) => a - b)[1];
+  expect(median(large) / median(small)).toBeLessThanOrEqual(8);
+});
+
+it.each([
+  { id: ' ', function: { name: 'a', arguments: '{}' } },
+  { id: 'a', function: { name: ' ', arguments: '{}' } },
+  { id: 'a', function: { name: 'a', arguments: {} } },
+  { id: 'a', type: 'other', function: { name: 'a', arguments: '{}' } },
+])('兼容应答拒绝畸形工具调用 %j', async tool => {
+  const { model } = await setup(openai, () => Response.json({ choices: [{ message: { tool_calls: [tool] } }] }));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+});
+it.each([
+  null,
+  [],
+  call('b', -1, 'foo', '{}'),
+  call('b', 1.5, 'foo', '{}'),
+  call('b', 2 ** 53, 'foo', '{}'),
+  { index: null },
+  { id: 'b' },
+  { id: 4 },
+  { function: false },
+  { function: { name: 3 } },
+  { function: { arguments: 1 } },
+  { type: 'other' },
+])('工具增量不能借前一帧的身份拼入坏字段 %j', async tool => {
+  const { model } = await setup(openai, () => sse(prefix + frame({ tool_calls: [tool] }) + end));
+  await expect(chunks(model)).rejects.toThrow('不完整');
+});
+it.each([
+  block(0, { type: 'tool_use', id: 'a', name: '', input: {} }),
+  block(0, { type: 'tool_use', id: 'a', name: 'a', input: [] }),
+  block(0, []),
+  block(0, { type: 'text', text: 1 }),
+  block(0.5, { type: 'text', text: 'a' }),
+  block(-1, { type: 'tool_use', id: 'a', name: 'a', input: {} }),
+  block(0, { type: 'tool_use', id: 'a', name: 'a', input: {} }) +
+    block(0, { type: 'tool_use', id: 'b', name: 'b', input: {} }),
+  event('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'a', name: 'a', input: {} } }),
+  event('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'a', name: 'a', input: {} } }) +
+    event('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: {} } }) +
+    event('content_block_stop', { index: 0 }),
+])('Anthropic 拒绝损坏或未闭合的工具块 %#', async wire => {
+  const { model } = await setup(anthropic, () => sse(begin + wire + stop('tool_use')));
+  await expect(chunks(model)).rejects.toThrow('不完整');
+});
+
+it('兼容端点刷新时撤下不在新列表里的模型', async () => {
+  const { model, tags, list } = await setup(openai, () => sse(end));
+  tags[0] = 'new-model';
+  await model.refresh!();
+  expect(list().map(m => m.id)).toEqual(tags);
+});
+for (const plugin of [openai, ollama]) {
+  it.each([
+    [new TypeError('terminated'), '连接中途断开', 4],
+    [new Error('terminated'), 'terminated', 1],
+  ] as const)(`${plugin.name} 按传输错误类型决定是否重试 %#`, async (error, text, attempts) => {
+    const { app, model, sent } = await setup(plugin, () => {
+      throw error;
+    });
+    const restore = skipRetryWaits(app);
+    try {
+      await expect(model.chat({ ...ask, sessionId: 's' })).rejects.toThrow(text);
+      expect(sent).toHaveLength(attempts);
+    } finally {
+      restore();
+    }
+  });
+}
+it('非流式兼容应答保留完整的工具调用', async () => {
+  const tool = { type: 'function', id: 'a', function: { name: 'foo', arguments: '{}' } };
+  const { model } = await setup(openai, () => Response.json({ choices: [{ message: { tool_calls: [tool] } }] }));
+  expect((await model.chat(ask)).toolCalls).toEqual([tool]);
+});
+it.each([
+  [openai, ask],
+  [ollama, ask],
+  [ollama, withAudio],
+] as const)('消息与工具列表的容器类型必须正确 %#', async (plugin, request) => {
+  for (const message of [[], { tool_calls: {} }]) {
+    const { model } = await setup(plugin, () =>
+      Response.json(plugin === ollama && request === ask ? { message, done: true } : { choices: [{ message }] }),
+    );
+    await expect(model.chat(request)).rejects.toThrow('不完整');
+  }
+});
+it('原生工具参数必须是对象', async () => {
+  const { model } = await setup(ollama, () =>
+    Response.json({ message: { tool_calls: [{ function: { name: 'foo', arguments: '{}' } }] }, done: true }),
+  );
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+});
+it.each([
+  { tool_calls: {} },
+  { tool_calls: [call('a', 0, '   ', '{}')] },
+])('兼容流拒绝错误的工具列表或空白工具名 %j', async delta => {
+  const { model } = await setup(openai, () => sse(frame(delta) + end));
+  await expect(chunks(model)).rejects.toThrow('不完整');
+});
+it('空的工具参数增量不产生新的生成进度', async () => {
+  const wire =
+    begin +
+    event('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'a', name: 'foo', input: {} } }) +
+    event('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '' } }) +
+    event('content_block_stop', { index: 0 }) +
+    stop('tool_use');
+  const { model } = await setup(anthropic, () => sse(wire));
+  expect((await chunks(model)).filter(c => c.toolCallProgress)).toHaveLength(1);
+});

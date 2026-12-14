@@ -20,7 +20,7 @@ definePlugin({
 })
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 `provide.use(llm, metered(retrying(handle, events.use), events.use), { entryId: \`${lifecycle.use.id}/${modelId}\`, label })`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、5xx 与流里报的过载或服务端内部错误报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx（含 429）不重发。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 `provide.use(llm, metered(retrying(handle, events.use), events.use, { finalUsageOnly: true }), { entryId: \`${lifecycle.use.id}/${modelId}\`, label })`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、5xx 与流里报的过载或服务端内部错误报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx（含 429）不重发。
 
 ## 配置
 
@@ -46,6 +46,7 @@ definePlugin({
 - **消息的写法**: 开头连续的 system 消息进顶层 `system`；之后的 system 消息（历史之后的易变块、本轮材料、指令块）写成 user 消息里的一段 `[系统提示]`，Messages API 的 system 只在顶层。tool 消息写成 user 消息里的 `tool_result`；相邻同角色的并成一条，并行的工具结果因此在同一条 user 消息里。第一条不是 user 时（历史按条数截断、从 assistant 开始）前面补一条「更早的对话不在上下文里」。空白的正文不写
 - **思考与带回**: 思考的摘要非流式通过 `reasoningContent` 返回，流式通过 `reasoningDelta` 逐段返回。`done` 那一段带 `replay`（`format` 为 `anthropic-messages`，`data` 是这次回复按顺序的内容块：正文、带签名的思考、加密的思考、工具调用与回退块）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的块，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带思考。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）。思考块的签名连着它之前的 system、工具与消息：前面的内容改过时，服务端按 `drop_block` 丢掉对不上的那一块与之后的思考块，不报错
 - **提示缓存**: 请求带顶层 `cache_control: {type: "ephemeral"}`（缓存断点随对话往后挪，工具循环里下一次请求读得到上一次的），顶层 `system` 的最后一块另设一个断点：每轮插在历史之后的内容会变，跨轮能命中的只有工具定义与开头的 system。用量里 `promptTokens` 是未缓存的输入、读缓存与写缓存三项之和，`cachedPromptTokens` 是读缓存的部分，`cacheWritePromptTokens` 是写缓存的部分
+- 插件只接受归属于打开的工具块的参数增量。工具标识重复、参数错位或事件数据损坏时，调用失败，异常中不附带事件原文。插件按有效的非负计数累计用量，消费者在内容中途停止时按已收到的用量记账。已收到状态码时，读取错误正文超时仍按状态码处理。
 - **拒答与服务端回退**: `stop_reason` 为 `refusal` 时结束原因为 `content_filter`，不交工具调用与 `replay`（拒答可能把工具调用截在半途），记一条带类别与说明的 warn。`fallbacks` 打开时请求带 `fallbacks: "default"` 与 beta `server-side-fallback-2026-07-01`：模型拒答时服务端换备用模型在同一次回复里接着写，回复里出现回退块，插件保留正文与回退块，丢弃回退之前的工具调用。`chat().reasoningContent` 与 `replay` 只保留回退后的思考。`chatStream` 在回退之前已交给调用方的思考增量无法撤回。插件在回退时记一条 info
 - **工具参数边生成边发**: `eagerToolInput` 打开时工具定义带 `eager_input_streaming: true`，不开时服务端把每个参数整个生成完才发出，长参数（如写文件的内容）会静默很久、按停顿计的时限会当它超时。工具定义的 `strict` 照传。工具调用开始与每段参数各交一个 `toolCallProgress`
 - **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是正文、思考与工具调用的开始和参数；超时报「Anthropic 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。SDK 自带的时限设成定时器上限，`fetchFixed` 不设等响应头与读响应体的时限，时限只有这一个

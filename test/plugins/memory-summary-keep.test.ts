@@ -81,8 +81,7 @@ const cost = (...messages: Message[]) => messages.reduce((sum, m) => sum + estim
 /** 有编号的单位在摘要输入里的写法 */
 const labeled = (id: number, text: string, ...messages: Message[]) => `#${id}〔约 ${cost(...messages)} token〕${text}`;
 /**
- * 每次请求放对话的字数（容量），从一次带已有摘要 previous 的请求倒推：(窗口 − 物理上限 − 输出上限) / 2，减去系统提示与请求里的
- * 固定文字
+ * 此处已有摘要的长度乘二不超过物理上限，续写预留等于物理上限。扣掉这份预留、输出上限与固定提示后得到对话容量。
  */
 function capacityOf(request: ChatModelRequest, previous: string, contextLength: number, physical: number): number {
   const fixed = String(request.messages[1].content).length - previous.length - conversationOf(request).length;
@@ -181,10 +180,14 @@ describe('plugin-memory-summary: 单位与编号', () => {
 
   const SUMMARY = '【目标】S';
   it('第一个单位就装不下（一条很长的消息）：截到装得下、不编号，这次只压它；之后的单位留在活跃历史里，下一次压缩接着压', async () => {
-    const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
-      contextLength: 6000,
-      maxOutputTokens: 1024,
-    });
+    const { memory, compression, llm } = await setup(
+      () => `【保留原文】无\n${SUMMARY}`,
+      {
+        contextLength: 6000,
+        maxOutputTokens: 1024,
+      },
+      { summaryBudgetRatio: 0.1 },
+    );
     await memory.saveMetadata('summary', 's', { summary: SUMMARY });
     const long = user(`长消息${'甲'.repeat(3000)}完`);
     await seed(memory, [long, user('后一问')]);
@@ -196,6 +199,8 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect(conversation.startsWith(userLine('长消息甲'))).toBe(true);
     expect(conversation).not.toContain('完');
     expect(conversation).not.toContain('后一问');
+    const cap = Math.min(budgetOf(llm.requests[0]), Math.floor(estimateTextTokens(conversation) * 0.1));
+    expect(systemOf(llm.requests[0])).toContain(`其中保留的原文合计不超过 ${cap} tokens`);
     expect(await shapes(memory)).toEqual(['user:后一问', MARKER]);
 
     await compression.compress('s', { reason: 'manual' });
@@ -274,12 +279,15 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect(conversation.length).toBeLessThanOrEqual(capacityOf(llm.requests[0], SUMMARY, 6000, 1024) - 1);
   });
 
-  it('装到工具组为止、夹在组里的那条没装下：归档段截到组的最后一条，夹进来的与之后的（含事件标记）都留在活跃历史里', async () => {
+  it('只装下工具组时，夹在组里的入站保留原文和已有判定，组后的消息与标记留在活跃历史里', async () => {
     const { memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
       contextLength: 6000,
       maxOutputTokens: 1024,
     });
     const big = user(`夹进来的长消息${'x'.repeat(3000)}`);
+    big.metadata = { arrived: true };
+    const turnRecord = { from: BASE_TIMESTAMP + 1, outcome: 'replied' };
+    await memory.saveMetadata('summary', 's', { summary: '前文', turnRecord });
     const marker: Message = { role: 'system', kind: 'event-marker', content: '旧的分隔' };
     await seed(memory, [user('第一问'), calling('a'), big, result('a'), marker, user('后一问')]);
 
@@ -288,6 +296,7 @@ describe('plugin-memory-summary: 单位与编号', () => {
     const conversation = conversationOf(llm.requests[0]);
     expect(conversation).toContain('调用 probe_a');
     expect(conversation).not.toContain('夹进来的');
+    expect(await memory.getMetadata('summary', 's')).toMatchObject({ turnRecord });
     expect(conversation).not.toContain('后一问');
     expect(await shapes(memory)).toEqual([`user:${big.content}`, 'system:旧的分隔', 'user:后一问', MARKER]);
   });

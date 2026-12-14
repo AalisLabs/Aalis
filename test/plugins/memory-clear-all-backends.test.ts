@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
-import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
-import { openFilesMemory } from '../fixtures/files-memory.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { MEMORY_BACKENDS } from '../fixtures/memory-backends.js';
 
 // ════════════════════════════════════════════════════════════
 // clearAll 只清消息（含归档），不碰元数据。
@@ -14,8 +10,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 后端分不出哪个命名空间属于哪一层，此前 clearAll 连元数据一起删，`/clear all -t context`
 // 就连带清掉了用户没选的档案、关系图与绑定。改后各命名空间由归属插件经 memory:clear 自行清理。
 // ════════════════════════════════════════════════════════════
-
-const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 const msg = (content: string, timestamp: number) => ({ role: 'user' as const, content, timestamp });
 
@@ -40,26 +34,8 @@ async function expectMessagesGoneMetadataKept(mem: MemoryService): Promise<void>
 }
 
 describe('clearAll 只清消息与归档', () => {
-  it('sqlite', async () => {
-    const mem = new SQLiteMemoryService(new DatabaseSync(':memory:'), { logger: { warn() {} } });
-    await seed(mem);
-    expect(await mem.getFullHistory('s1')).toHaveLength(3);
-    await expectMessagesGoneMetadataKept(mem);
-  });
-
-  it('inmemory', async () => {
-    const app = new App({ logger: silentLogger() });
-    await app.plugins.register(memoryInMemory);
-    const mem = app.bind({ services }).services.use.get(memory);
-    if (!mem) throw new Error('memory 服务未就绪');
-    await seed(mem);
-    expect(await mem.getFullHistory('s1')).toHaveLength(3);
-    await expectMessagesGoneMetadataKept(mem);
-    await app.stop();
-  });
-
-  it('files：删掉各会话的消息文件，元数据文件不动', async () => {
-    const { mem, stop } = await openFilesMemory();
+  it.each(MEMORY_BACKENDS)('%s', async (_, open) => {
+    const { mem, stop } = await open();
     try {
       await seed(mem);
       expect(await mem.getFullHistory('s1')).toHaveLength(3);

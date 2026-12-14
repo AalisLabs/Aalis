@@ -694,3 +694,84 @@ describe('plugin-memory-summary: 摘要输入里的通知', () => {
     expect(llm.text()).not.toContain('对话已压缩');
   });
 });
+
+const say = (timestamp: number, content = '正文') => ({ role: 'user' as const, content, timestamp });
+const manual = { reason: 'manual' as const };
+it('提取摘要模型收到的对话时应保留正文中出现的摘要二字之前的内容', async () => {
+  const model = fakeSummaryLLM();
+  const { memory: mem, compression } = await setup({}, model.model);
+  const content = '请看这份摘要：\n结论';
+  await mem.saveMessage('s', say(1, content));
+  await compression.compress('s', manual);
+  expect(conversationOf(model.requests[0])).toContain(content);
+});
+it.each([
+  '参数',
+  '名称',
+  '标识',
+  '数量',
+  '结果名称',
+])('压缩期间替换了同时间戳工具组的%s，不应归档新调用', async field => {
+  const llm = gatedLLM();
+  const { compression, memory: mem } = await setup({}, llm.model);
+  async function group(changed = false) {
+    const differs = (key: string) => changed && field === key;
+    const fn = { name: differs('名称') ? 'bar' : 'foo', arguments: JSON.stringify({ x: differs('参数') ? 2 : 1 }) };
+    await mem.saveMessage('s', {
+      timestamp: 1,
+      role: 'assistant',
+      content: null,
+      toolCalls: [
+        { id: differs('标识') ? 'b' : 'a', type: 'function', function: fn },
+        ...(differs('数量') ? [{ id: 'b', type: 'function' as const, function: fn }] : []),
+      ],
+    });
+    await mem.saveMessage('s', {
+      timestamp: 2,
+      role: 'tool',
+      toolCallId: 'a',
+      name: differs('结果名称') ? 'bar' : undefined,
+      content: '成功',
+    });
+  }
+  await group();
+  const result = compression.compress('s', manual);
+  await expect.poll(() => llm.requests.length).toBe(1);
+  await mem.deleteMessagesByTimestamps('s', [1, 2]);
+  await group(true);
+  llm.release();
+  await expect(result).rejects.toThrow('历史被改动');
+  expect((await mem.getHistory('s')).map(m => m.role)).toEqual(['assistant', 'tool']);
+  expect(await mem.getMetadata('summary', 's')).toBeUndefined();
+});
+it('选留已越过截断点的 arrived 原文后，再压缩仍能接着压', async () => {
+  const model = fakeSummaryLLM({ reply: (_, i) => (i === 0 ? '第一份\n【保留原文】#1' : '第二份') });
+  const { memory: mem, compression } = await setup({}, model.model);
+  await mem.saveMessage('s', { ...say(1), metadata: { arrived: true } });
+  await mem.saveMessage('s', say(2, '话'.repeat(200)));
+  await mem.saveMessage('s', {
+    role: 'assistant',
+    content: '答',
+    timestamp: 3,
+    metadata: { turnRecord: { from: 2, outcome: 'replied' } },
+  });
+  await compression.compress('s', manual);
+  expect(await mem.countHistory('s')).toBe(1);
+  expect(await mem.getMetadata('summary', 's')).toMatchObject({ turnRecord: { from: 2, outcome: 'replied' } });
+  await mem.saveMessage('s', say(Date.now() + 100, '新输入'));
+  await compression.compress('s', manual);
+  expect(model.requests).toHaveLength(2);
+  expect((await mem.getMetadata('summary', 's'))?.turnRecord).toBeUndefined();
+});
+it.each([
+  { summary: { text: '决定' } },
+  { summary: '决定', turnRecord: { from: '1' } },
+])('已有摘要字段损坏时不续写、不覆盖 %j', async data => {
+  const model = fakeSummaryLLM();
+  const { memory: mem, compression } = await setup({}, model.model);
+  await mem.saveMetadata('summary', 's', data);
+  await mem.saveMessage('s', say(1));
+  await expect(compression.compress('s', manual)).rejects.toThrow('损坏');
+  expect(model.requests).toHaveLength(0);
+  expect(await mem.getMetadata('summary', 's')).toMatchObject(data);
+});

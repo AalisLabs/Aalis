@@ -550,6 +550,10 @@
 - @aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-history：内存记忆按时间定位分页起点，读取消息交回副本。文件记忆区分空键与落单代理项，坏行阻止追加，清空与停用等待先发起的写入。SQLite 跨会话查询先过滤再限量，历史工具按整数条数选取。
 - @aalis/plugin-memory-summary：摘要按工具组匹配调用结果，识别全角井号，根据已有摘要预留输入空间。历史错位、流中断或过滤时保留原文。清理会话只标记在途任务。
 - @aalis/plugin-memory-vector：向量记忆清空与回滚阻止在途任务写回，补收与改写在重启后接续。扩窗读取后续页，召回截断保留完整字符，`minScore: 0` 接受负分，调用中止时不交回成功结果。
+- @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：模型插件拒绝重复标识、错位或畸形的工具调用和损坏的消息，空图片不计入必需图片，空增量不延长停顿时限。用量合计溢出时不记账。Anthropic 在消费中断时保留已报告的用量，错误正文读取超时仍按已收到的状态码处理。Ollama 的音频请求保留图片类型与正文空白。
+- @aalis/api-memory、@aalis/plugin-memory-files、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-sqlite：文件与 SQLite 后端校验消息字段，查询上限向下取整且至少为 1。文件后端拒绝非法 UTF-8，停用等待清空完成，顺序追加按需扩容。查询可排除空字符串类型，空串替换保留完整字符。
+- @aalis/plugin-memory-summary：归档前核对工具名与参数，保留入站原文时一并保存回合判定依据。损坏的摘要阻止续写，切换后端后跳过压缩分隔事件。
+- @aalis/plugin-memory-vector：切换记忆后端后重新补收，清历史时释放未完成记录，删除会话时一并清除已存进度。补收采用改写后的正文，入站附件落定时更新已收录内容。扩窗按相邻条数取消息，拒绝不能推进分页的时间戳。
 - @aalis/plugin-adapter-onebot：断线之后账号照旧归这条连接，会话照旧由它认领、发送报连接不可用；重连之后实现端在新连接上报出账号之前，发消息与按账号做的动作（含分块上传、传文件、处理申请）都不经这条连接，报连接不可用、写明原因，正在输入不显示。实时收到的消息不占每个房间的 100 条限额。适配器按窗口核对历史、过滤无效时间、隔离异常房间，并在补记与实时入站之间去重。
 - @aalis/plugin-adapter-onebot：保留纯文字的缩进与换行，过滤空白正文和单独的表情标记。适配器保留长消息号，按群区分名片，识别只有 `file_id` 的文件和撤回通知的消息号。网址附件发送上限为 10 MiB，超限内联图不落盘。送达记录使用实际上传名，部分送达时回报已发送条数。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot：按收件会话保存转发附件引用、描述与摘要，按顶层节点数截取原文。工具区分加群申请和入群邀请，核对列表格式与撤回账号。调用中止或换号后，适配器停止后续审批。适配器按申请标识处理回执，本地申请记录保留 24 小时。
@@ -1564,7 +1568,7 @@
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
-- @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
+- @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。跨会话时先取候选，再逐条按会话管理给出的范围筛选。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
 - @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：非流式请求的应答是 2xx，应答体是 `null`，或 `choices` 缺失、不是数组或为空时，一律报「LLM 返回了空的 choices」（DeepSeek 写「DeepSeek 返回了空的 choices」）。原先只有空数组报这一句，其余几种报读不到属性的内部错误，如「Cannot read properties of undefined (reading '0')」。
@@ -2478,7 +2482,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 能从哪些会话取东西只看会话管理的「取别的会话的范围」一处；用不用某种取法由提供它的插件各自开关，开关一律按会话。
 
-- @aalis/plugin-memory-vector（破坏性）：去掉 `crossSessionMode`（跨会话检索模式：不互通、同用户增强、同平台、全部打通，默认全部打通），加按会话设的开关 `crossSessionRecall`（跨会话召回，默认开）。开着时被动召回与 `memory_recall` 里别的会话的命中逐条按会话管理的取用判定（`takeFrom`）判：被动召回只留在取用范围内的，不看主人，与跨会话历史的被动注入同一判法；`memory_recall` 照旧按这一轮的人判。关着只召回本会话树（本会话、父会话与它派出的子任务），本会话的照旧由存储只在本会话的向量里找。某一层填错的值按关着。默认从全部打通收成取用范围的默认（同平台）：别的平台的会话（群里的一轮召回不到 owner 的 WebUI 与终端会话）、会话表里没有或判不出窗口的会话不再召回，取用范围设成本会话时被动召回也只取本会话树；同平台的一对一窗口（别人与她的私聊）在范围内，被动召回照带，与跨会话历史的被动注入一样。会话管理不在时只召回本会话的。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中一律乘这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
+- @aalis/plugin-memory-vector（破坏性）：按会话设置的 `crossSessionRecall` 默认开启。插件按会话管理的 `accessOf` 判定跨会话命中，被动召回看 `passive`（默认全部），`memory_recall` 看 `inRange` 与额外授权。关掉或值无效时只召回本会话树。会话管理不在时只召回本会话。`search.userPriorityBoost` 不再只在「同用户增强」档生效：这一轮说话的人自己说的或 @ 到他的命中一律乘这个系数（默认 2，设 1 即不加权），只管排序，不放宽能取的会话。`memory_recall` 的 `scope` 去掉 `platform`，只剩 `session`（只在本会话树里找）与 `all`；结果里的 `scope` 是实际用的那一个。
 - @aalis/plugin-memory-history（破坏性）：去掉 `toolEnabled`（注册 recent_messages 工具）：`recent_messages` 总是登记，用不用由「会话历史读取」工具分组按会话开关。`injectEnabled`（被动注入）改成按会话设的字段，插件配置里的是全局层，某一层填错的值按关着；原先整个插件一份。新可选依赖 `session-settings`、`host-config`。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写明它管读历史、最近消息、向量召回、文件与媒体，被动注入只取范围内的。
 
@@ -2979,7 +2983,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 记忆摘要的输出上限取物理上限
 
-- @aalis/plugin-memory-summary：摘要请求的 `maxTokens` 由预算的 1.5 倍改为物理上限（摘要模型的 `maxOutputTokens`，没声明时按 4096，与它窗口的四分之一，取小），不随预算变；预算照旧只管写进提示词的长度。会思考的模型把思考也算在输出上限里，预算小时（如下限 1000，上限 1500）会被后台档位的思考用光、正文为空，这次压缩以「在输出上限处停下」没压成。每次请求放对话的字数随之按（窗口 − 2 × 物理上限）÷ 2 − 提示词字数算，请求的输入加输出上限仍装得进摘要模型的窗口；预算没顶到物理上限的三分之二时，每次请求放的对话比原先少（物理上限 − 原先的输出上限）÷ 2 个字左右，要压的内容多时分块随之多一些；窗口不到 2734 token 的摘要模型，这样的几次可能由装得下变为以窗口装不下拒绝。
+- @aalis/plugin-memory-summary：摘要请求的 `maxTokens` 取物理上限，即摘要模型的 `maxOutputTokens`（未声明时取 4096）与窗口四分之一中的较小值。预算只管提示中的目标长度。每次能放的对话字数为 `floor((窗口 − 物理上限 − max(物理上限, 2 × 已有摘要长度)) / 2) − 固定提示字数`。
 
 ### 识图与转写的输出上限缺省不设
 

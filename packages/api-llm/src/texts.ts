@@ -19,6 +19,7 @@ const SOURCE = {
   noSuchLevel: '模型 {model} 没有思考档位「{level}」',
   badModelRef: '要是带 provider 与 model 的对象，两项都是非空字符串',
   imageStatus: '取图片的应答是 {status}',
+  imageEmpty: '图片应答正文为空',
   imageTooLarge: '图片超过 {max} 字节的上限',
   retryWaiting: '模型连接中断，{seconds} 秒后第 {n} 次重试',
   retryRecovered: '模型连接已恢复',

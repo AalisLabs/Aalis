@@ -69,6 +69,10 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
       provide.use(llm, metered(model, events.use), { entryId: 'fake-llm/m' });
     },
   });
+  return { ...(await observe(provider)), seen };
+}
+
+async function observe(provider: PluginDefinition, config?: Record<string, unknown>) {
   let bound: ServiceSelection<LLMModel> | undefined;
   const consumer = definePlugin({
     name: 'consumer',
@@ -79,14 +83,14 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
   });
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
-  await registerNetwork(app);
+  if (config) await registerNetwork(app);
   apps.push(app);
   const usages: LLMUsageEvent[] = [];
   app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
-  await app.plugins.register(provider, {});
+  await app.plugins.register(provider, config);
   await app.plugins.register(consumer, {});
   if (!bound) throw new Error('consumer 没有激活');
-  return { bound, seen, usages };
+  return { bound, usages };
 }
 
 describe('模型调用的记账', () => {
@@ -184,23 +188,8 @@ describe('第一方服务商登记的模型都记账', () => {
     ['Ollama', ollamaPlugin, { baseUrl: 'http://127.0.0.1:1', discoverModels: false, customModels: 'm1' }],
   ] as Array<[string, PluginDefinition, Record<string, unknown>]>)('%s', async (_name, plugin, config) => {
     stubFetch('m1');
-    let bound: ServiceSelection<LLMModel> | undefined;
-    const consumer = definePlugin({
-      name: 'consumer',
-      uses: { llm },
-      apply(caps) {
-        bound = caps.llm;
-      },
-    });
-    const app = new App({ logger: silentLogger() });
-    provideEvents(app);
-    await registerNetwork(app);
-    apps.push(app);
-    const usages: LLMUsageEvent[] = [];
-    app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
-    await app.plugins.register(plugin, config);
-    await app.plugins.register(consumer, {});
-    await bound?.use.chat({ messages: [{ role: 'user', content: '在吗' }], purpose: '对话', sessionId: 's1' });
+    const { bound, usages } = await observe(plugin, config);
+    await bound.use.chat({ messages: [{ role: 'user', content: '在吗' }], purpose: '对话', sessionId: 's1' });
     expect(usages).toEqual([
       expect.objectContaining({
         provider: plugin.name,

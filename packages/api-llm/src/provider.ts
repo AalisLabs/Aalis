@@ -7,16 +7,60 @@ export function isNonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-/** 解析自定义模型列表：支持逗号分隔和换行分隔；重复的 id 只留第一次出现的那个，登记与计数都按它 */
+export function splitModels(raw: string): string[] {
+  return raw
+    .split(/[,\n]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
 export function parseModels(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[,\n]/)
-        .map(s => s.trim())
-        .filter(Boolean),
-    ),
-  ];
+  return [...new Set(splitModels(raw))];
+}
+
+export function networkFailure(err: unknown) {
+  if (err instanceof DOMException && err.name === 'TimeoutError') return 'requestTimeout';
+  if (err instanceof TypeError) {
+    if (err.message === 'fetch failed') return 'unreachable';
+    if (err.message === 'terminated') return 'connectionLost';
+  }
+}
+
+export function isResponseObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isFunctionCallType(value: unknown): boolean {
+  return value === undefined || value === 'function';
+}
+
+export function isResponseIndex(index: number): boolean {
+  return Number.isSafeInteger(index) && index >= 0;
+}
+
+export function hasText(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0;
+}
+
+export function acceptToolId(ids: Set<string>, id: string) {
+  if (!isNonBlank(id) || ids.has(id)) throw incompleteStream();
+  ids.add(id);
+}
+
+export function readToolCalls(calls: ToolCall[] | undefined): ToolCall[] | undefined {
+  if (calls === undefined) return;
+  if (!Array.isArray(calls)) throw incompleteStream();
+  const ids = new Set<string>();
+  return calls.map(call => {
+    if (
+      !isFunctionCallType(call?.type) ||
+      !isNonBlank(call?.function?.name) ||
+      typeof call.function.arguments !== 'string'
+    )
+      throw incompleteStream();
+    acceptToolId(ids, call.id);
+    return copyToolCall(call);
+  });
 }
 
 /**

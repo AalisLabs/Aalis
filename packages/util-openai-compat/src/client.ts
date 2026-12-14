@@ -1,15 +1,22 @@
 // OpenAI 兼容的对话客户端：/chat/completions 的请求、流式解析与报错，/models 的模型发现。服务之间的差异由 Dialect 给
 import type { ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
 import {
+  acceptToolId,
   copyToolCall,
   errorDetail,
   fetchImageAsDataUrl,
   finishReasonOf,
+  hasText,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
   imageCount,
   incompleteStream,
+  isFunctionCallType,
   isNonBlank,
+  isResponseIndex,
+  isResponseObject,
+  networkFailure,
+  readToolCalls,
   reasoningSplitter,
   requestSignal,
   responseErrors,
@@ -256,15 +263,9 @@ export class CompatClient {
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped', { provider }));
     this.logger.warn(`${provider} 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
-    if (err instanceof DOMException && err.name === 'TimeoutError') {
-      return new TransientError(t('requestTimeout', { provider, seconds: this.timeout / 1000 }));
-    }
-    if (err instanceof TypeError && err.message === 'fetch failed') {
-      return new TransientError(t('unreachable', { provider }));
-    }
-    if (err instanceof TypeError && err.message === 'terminated') {
-      return new TransientError(t('connectionLost', { provider }));
-    }
+    const key = networkFailure(err);
+    if (key === 'requestTimeout') return new TransientError(t(key, { provider, seconds: this.timeout / 1000 }));
+    if (key) return new TransientError(t(key, { provider }));
     return err;
   }
 
@@ -317,7 +318,7 @@ export class CompatClient {
   }
 
   /**
-   * chat / chatStream 共用的请求体（两侧只差 stream 标志；分开写曾让两侧漂移）。level 是这次的思考档位，不能调的模型
+   * chat / chatStream 共用的请求体（流式差异字段由方言提供）。level 是这次的思考档位，不能调的模型
    * 没有，不写思考字段
    */
   private async buildRequestBody(
@@ -397,14 +398,15 @@ export class CompatClient {
       throw new TextError(t('emptyChoices', { provider: this.dialect.provider }));
     }
 
+    if (!isResponseObject(choice.message)) throw incompleteStream();
+    const calls = readToolCalls(choice.message.tool_calls);
+    const hasCalls = Boolean(calls?.length);
     const parts = splitReasoning({
       content: choice.message.content,
       reasoning: choice.message.reasoning_content ?? choice.message.reasoning,
     });
     const content =
-      parts.content && this.dialect.content
-        ? this.dialect.content.whole(parts.content, Boolean(choice.message.tool_calls?.length))
-        : parts.content;
+      parts.content && this.dialect.content ? this.dialect.content.whole(parts.content, hasCalls) : parts.content;
 
     const result: ChatResponse = {
       content: content || null,
@@ -412,10 +414,7 @@ export class CompatClient {
       finishReason: finishReasonOf(choice.finish_reason),
     };
 
-    if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
-      result.toolCalls = choice.message.tool_calls.map(copyToolCall);
-    }
-
+    if (hasCalls) result.toolCalls = calls;
     if (data.usage) result.usage = this.usageOf(data.usage);
 
     return result;
@@ -480,6 +479,7 @@ export class CompatClient {
       throw this.apiError(response.status, errorText, model, level);
     }
 
+    const ids = new Set<string>();
     const toolCallBuffers = new Map<number, { id: string; name: string; args: string }>();
     let finishReason: ChatStreamChunk['finishReason'];
     const split = reasoningSplitter();
@@ -517,7 +517,12 @@ export class CompatClient {
               content?: string;
               reasoning?: string;
               reasoning_content?: string;
-              tool_calls?: Array<{ index?: number; id?: string; function?: Partial<ToolCall['function']> }>;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                type?: string;
+                function?: Partial<ToolCall['function']>;
+              }>;
             };
           }>;
           usage?: APIUsage;
@@ -528,36 +533,48 @@ export class CompatClient {
         const choice = data.choices?.[0];
         finishReason = finishReasonOf(choice?.finish_reason) ?? finishReason;
         if (data.usage) chunk.usage = this.usageOf(data.usage);
+        const progress: ToolCallProgress[] = [];
         const delta = choice?.delta;
-        if (delta) {
+        if (delta !== undefined) {
+          if (!isResponseObject(delta) || (delta.tool_calls !== undefined && !Array.isArray(delta.tool_calls)))
+            throw incompleteStream();
           const reasoning = delta.reasoning_content ?? delta.reasoning;
-          if (delta.content || reasoning) timer.touch();
+          if (hasText(delta.content) || hasText(reasoning)) timer.touch();
           const parts = split.push({ content: delta.content, reasoning });
           if (parts.content) {
             const content = filter.push(parts.content);
             if (content) chunk.contentDelta = content;
           }
           if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
-        }
-        const progress: ToolCallProgress[] = [];
-        for (const tc of delta?.tool_calls ?? []) {
-          const index = tc.index ?? 0;
-          if (!Number.isInteger(index) || index < 0) throw incompleteStream();
-          const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '' };
-          if (tc.id) {
-            if (
-              (entry.id && entry.id !== tc.id) ||
-              [...toolCallBuffers].some(([i, b]) => i !== index && b.id === tc.id)
-            )
-              throw incompleteStream();
-            entry.id = tc.id;
+          for (const tc of delta.tool_calls ?? []) {
+            if (!isResponseObject(tc)) throw incompleteStream();
+            const { index = 0 } = tc;
+            if (!isFunctionCallType(tc.type) || !isResponseIndex(index)) throw incompleteStream();
+            const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '' };
+            if (tc.id !== undefined && tc.id !== entry.id) {
+              if (entry.id) throw incompleteStream();
+              acceptToolId(ids, tc.id);
+              entry.id = tc.id;
+            }
+            const fn = tc.function;
+            if (fn !== undefined) {
+              if (!isResponseObject(fn)) throw incompleteStream();
+              const named = fn.name !== undefined && fn.name !== entry.name;
+              if (named) {
+                if (entry.name || !isNonBlank(fn.name)) throw incompleteStream();
+                entry.name = fn.name;
+              }
+              if (fn.arguments !== undefined) {
+                if (typeof fn.arguments !== 'string') throw incompleteStream();
+                entry.args += fn.arguments;
+              }
+              if (named || fn.arguments) {
+                timer.touch();
+                progress.push({ index, name: entry.name, charsAccumulated: entry.args.length });
+              }
+            }
+            toolCallBuffers.set(index, entry);
           }
-          const fn = tc.function;
-          if (fn?.name || fn?.arguments) timer.touch();
-          if (fn?.name) entry.name = fn.name;
-          if (fn?.arguments) entry.args += fn.arguments;
-          toolCallBuffers.set(index, entry);
-          progress.push({ index, name: entry.name, charsAccumulated: entry.args.length });
         }
         if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;
         for (const toolCallProgress of progress) yield { toolCallProgress };
@@ -577,6 +594,7 @@ export class CompatClient {
   private async inlineImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const inlined = await Promise.all(
       images.map(async image => {
+        if (!image.trim() || /^data:[^,]*;base64,\s*$/i.test(image)) return undefined;
         if (!/^https?:\/\//i.test(image)) return image;
         try {
           return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, requestSignal(request, this.activation));

@@ -74,7 +74,12 @@ export const budgetOf = (request: ChatModelRequest) => Number(/合计约 (\d+) t
 /** 请求里交给摘要模型的这一块对话（不含提示语与已有摘要） */
 export const conversationOf = (request: ChatModelRequest) => {
   const content = String(request.messages.at(-1)?.content ?? '');
-  return content.slice(content.lastIndexOf('摘要：\n') + 4);
+  const first = '请为以下对话生成摘要：\n';
+  if (content.startsWith(first)) return content.slice(first.length);
+  const marker = '输出完整的新摘要：\n';
+  const at = content.indexOf(marker);
+  if (at < 0) throw new Error('找不到对话起点');
+  return content.slice(at + marker.length);
 };
 
 /** 一次请求按每字 2 token 折算的输入，加上它的输出上限 */

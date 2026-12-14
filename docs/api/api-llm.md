@@ -43,7 +43,9 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 
 **这一次不许调工具**：`toolChoice: 'none'` 时工具定义照带（请求开头不变，服务商的前缀缓存照常命中），这一次不许模型调用。只在请求带了工具定义时写进请求体：OpenAI 与 DeepSeek（经 util-openai-compat）、OpenAI 账号（Responses 接口）写 `tool_choice: 'none'`，Anthropic 写 `tool_choice: { type: 'none' }`；Ollama 的接口没有这个选项，不写，照常带工具定义。接口不认这个选项的服务商不保证模型不调用。
 
-**用量**：`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
+OpenAI 和 DeepSeek 兼容端点的工具调用在一次回复内各有唯一标识。同一位次的工具名、标识发生冲突，或消息、工具名、参数增量的类型错误时，插件报告应答不完整。空图片不计入 `requireImages`。
+
+**用量**：输入与输出的合计溢出时不交出用量。`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
 
 **要带回的数据**：`replay`（类型 `ProviderReplay`，在 `@aalis/schema-message`）是服务商在一次回复里交出、要原样带回同一个服务商的数据，如带签名的思考块。调用方把这次回复作为 assistant 消息再交给模型时写进消息的 `replay`；认得它的 `format` 的服务商按它还原这次回复，别的服务商忽略。调用方要让服务商看到改过的正文或工具调用时去掉它，存不存由调用方定。
 
@@ -217,7 +219,7 @@ export function fetchImageAsDataUrl(
 
 服务商取回消息里一张网址形式的图片，交回内联的 `data:<类型>;base64,…`：交给模型服务的是图片本身，不把网址交给服务商去取。`fetchUntrusted` 传网络服务的同名方法，按调用方插件实例的出口与出口策略取；`signal` 是这次请求的，与 30 秒时限谁先到按谁停。类型取应答的 `Content-Type`，不是 `image/` 开头的按 `image/png` 写。
 
-- 应答不是 2xx、正文超过 20 MiB 时抛给人看的错（`TextError`）：`Content-Length` 先报超限的不读正文，没报的边读边计、超限即断。
+- 应答不是 2xx、正文为空或超过 20 MiB 时抛给人看的错（`TextError`）：`Content-Length` 先报超限的不读正文，没报的边读边计、超限即断。
 - 取的途中抛出的原样抛出（被出口策略拒绝、连不上等），`signal` 中止时是它的中止原因。
 - 取不到的那张怎么办由服务商定。OpenAI、DeepSeek、Ollama 与 Anthropic 会丢掉取不到的图片并记一条 warn。请求带 `requireImages` 时，只有整份请求一张都没留下才报错。中止不算取不到，这次调用随之停下。
 

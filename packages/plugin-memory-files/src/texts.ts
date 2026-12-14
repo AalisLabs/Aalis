@@ -11,7 +11,7 @@ const SOURCE = {
   crossSessionMaxLimitLabel: '跨会话查询返回上限',
   crossSessionMaxLimitDescription: '跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限',
   pathUnresolvable: '无法解析存放位置 {uri}（检查配置项 path）：{error}',
-  lineUnreadable: '消息文件 {file} 第 {line} 行不是带数字 timestamp 的 JSON 对象',
+  lineUnreadable: '消息文件 {file} 第 {line} 行不是有效的消息记录',
   fileChanged: '消息文件 {file} 在改动途中被改过，这次改动没有写入',
   metadataUnreadable: '元数据 {namespace}/{key} 读不出：文件 {file} 不是 data 为对象的 JSON 对象',
 } as const;

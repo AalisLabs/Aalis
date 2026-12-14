@@ -155,9 +155,7 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
         },
         end(rest) {
           // 流结束后尾缓冲已不可能是 DSML 起始（DSML 都没等到下一帧），按合法字符交出；DSML 泄漏之后的正文不交
-          const content = dsmlDetected ? '' : pendingTail + rest;
-          pendingTail = '';
-          return content;
+          return dsmlDetected ? '' : pendingTail + rest;
         },
       };
     },

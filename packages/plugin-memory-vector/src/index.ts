@@ -4,7 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
+import { historyCleared, memory, type MemoryService, recentBefore, visibleText } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { type AccessVerdict, accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
@@ -26,7 +26,7 @@ import {
 } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf, toSource } from '@aalis/schema-i18n';
-import type { Message } from '@aalis/schema-message';
+import type { IncomingMessage, Message } from '@aalis/schema-message';
 import {
   afterCut,
   CONTROL_KINDS,
@@ -42,7 +42,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { createProgress } from './progress.js';
+import { createProgress, isTimestamp } from './progress.js';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -545,7 +545,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 按会话逐页读取覆盖全部命中点的时间窗，前后各扩展 4 小时。定位命中点时优先取同时间戳的 user 消息，
+   * 按会话逐页读到命中点前后有足够的邻居。定位命中点时优先取同时间戳的 user 消息，
    * 找不到时取同时间戳的任意角色。
    * `crossSession` 为 false 时只取当前会话的命中。memory 不在时返回空表；
    * 单个会话查询失败只记告警、该会话缺席，中止则原样抛出。
@@ -563,15 +563,14 @@ async function run(caps: Caps): Promise<void> {
     const sessionPivots = new Map<string, number[]>();
     for (const r of hits) {
       const sid = r.metadata.sessionId as string | undefined;
-      const ts = r.metadata.timestamp as number | undefined;
-      if (!sid || ts === undefined) continue;
+      const ts = r.metadata.timestamp;
+      if (!sid || !isTimestamp(ts)) continue;
       if (!crossSession && sid !== curSessionId) continue;
       const arr = sessionPivots.get(sid) ?? [];
       arr.push(ts);
       sessionPivots.set(sid, arr);
     }
 
-    const bufferMs = 4 * 60 * 60 * 1000;
     for (const [sid, pivots] of sessionPivots) {
       signal?.throwIfAborted();
       const minTs = Math.min(...pivots);
@@ -579,19 +578,40 @@ async function run(caps: Caps): Promise<void> {
       try {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
-        const sorted: Message[] = [];
-        const end = maxTs + bufferMs;
-        for (let from = minTs - bufferMs; from <= end; ) {
-          const page = await mem.getMessagesBySessionRange(sid, from, end, undefined, [...CONTROL_KINDS]);
-          signal?.throwIfAborted();
-          if (!page.length) break;
-          for (const m of page) if (m.role !== 'system') sorted.push(m);
-          from = page[page.length - 1].timestamp! + 1;
+        const count = cfg.contextExpand.window;
+        // 后端按升序分页。向前分段扩读，稀疏会话也能取到隔天的邻居；向后读够就停。
+        async function range(start: number, end: number) {
+          const messages: Message[] = [];
+          let after = 0;
+          for (let from = start; from <= end && after < count; ) {
+            const page = await mem.getMessagesBySessionRange(sid, from, end, undefined, [...CONTROL_KINDS]);
+            signal?.throwIfAborted();
+            if (!page.length) break;
+            for (const m of page) {
+              const ts = m.timestamp;
+              if (!isTimestamp(ts) || ts < from || ts > end) throw new Error('历史时间戳无效');
+              if (m.role === 'system') continue;
+              messages.push(m);
+              if (ts > maxTs) after++;
+            }
+            from = page[page.length - 1].timestamp! + 1;
+          }
+          return messages;
+        }
+        let start = Math.max(Number.MIN_SAFE_INTEGER, minTs - 3600000);
+        let sorted = await range(start, Number.MAX_SAFE_INTEGER);
+        let before = sorted.filter(m => m.timestamp! < minTs).length;
+        while (before < count && start > Number.MIN_SAFE_INTEGER) {
+          const earlier = Math.max(Number.MIN_SAFE_INTEGER, minTs - (minTs - start) * 16);
+          const previous = await range(earlier, start - 1);
+          before += previous.length;
+          sorted = previous.concat(sorted);
+          start = earlier;
         }
         const idxByPivot = new Map<number, number>();
         for (const pivotTs of pivots) {
-          const userIdx = sorted.findIndex(m => (m.timestamp ?? 0) === pivotTs && m.role === 'user');
-          idxByPivot.set(pivotTs, userIdx >= 0 ? userIdx : sorted.findIndex(m => (m.timestamp ?? 0) === pivotTs));
+          const userIdx = sorted.findIndex(m => m.timestamp === pivotTs && m.role === 'user');
+          idxByPivot.set(pivotTs, userIdx >= 0 ? userIdx : sorted.findIndex(m => m.timestamp === pivotTs));
         }
         windows.set(sid, { sorted, idxByPivot });
       } catch (err) {
@@ -647,7 +667,7 @@ async function run(caps: Caps): Promise<void> {
         logger.use.warn('删除向量改写记录失败:', err);
       }
     }
-    if (item.kind !== 'rewritten' && item.message.timestamp !== undefined)
+    if (!item.cancelled && item.kind !== 'rewritten' && item.message.timestamp !== undefined)
       progress.settled(item.sessionId, item.message.timestamp);
   }
 
@@ -687,6 +707,7 @@ async function run(caps: Caps): Promise<void> {
     for (let i = pendingIndexMessages.length - 1; i >= 0; i--) {
       const item = pendingIndexMessages[i];
       if (matches(item)) {
+        item.cancelled = true;
         pendingIndexMessages.splice(i, 1);
         writes.push(finishItem(item));
       }
@@ -796,14 +817,20 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 收录事件带来的一条：该收录、补收没处理过的排进队列 */
-  function indexLive(sessionId: string, message: Message): void {
-    if (!indexable(message) || !progress.live(sessionId, message.timestamp)) return;
+  function indexLive(sessionId: string, message: Message, incoming?: IncomingMessage) {
+    if (!indexable(message)) return;
+    if (!progress.live(sessionId, message.timestamp)) {
+      // 判定完成不代表附件识别已落定。归档带来补齐后的正文时，按改写替换扫描得到的条目。
+      if (incoming && (incoming.attachments?.length || incoming.content !== message.content))
+        return reindex(sessionId, [message]);
+      return;
+    }
     enqueueIndexMessage({ kind: 'live', sessionId, message });
   }
 
   // 与 plugin-user-profile 等「派生持久数据」插件统一锚点：仅对已成功落库的入站消息建索引，
   // 避免归档失败的消息进入向量库，也消除归档前/后两套订阅时机的不一致。
-  events.use.on('inbound:message:archived', data => indexLive(data.sessionId, data.archivedMessage));
+  events.use.on('inbound:message:archived', data => indexLive(data.sessionId, data.archivedMessage, data.incoming));
 
   // assistant 自身发言入库（2026-08-27，recallRoles 双模式的存储侧）：
   // 经 archive.saveMessage 落库的 assistant 回复（含她发出的附件的记录）。
@@ -851,11 +878,13 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // 改写可能早于收录进度，只记位置，重启时读最新正文。按事件顺序入队，不能让位置写入的先后改变收录次序。
-  events.use.on('memory:messages-rewritten', async ({ sessionId, messages }) => {
+  events.use.on('memory:messages-rewritten', ({ sessionId, messages }) => reindex(sessionId, messages));
+  async function reindex(sessionId: string, messages: readonly Message[]) {
     const mem = selectedMemory();
     const saves: Promise<void>[] = [];
     for (const message of messages) {
       if (message.timestamp === undefined || (message.role !== 'assistant' && message.role !== 'user')) continue;
+      progress.rewritten(sessionId, message.timestamp, message);
       let rewrite: Rewrite | undefined;
       if (mem) {
         const key = crypto.randomUUID();
@@ -868,44 +897,64 @@ async function run(caps: Caps): Promise<void> {
       enqueueIndexMessage({ kind: 'rewritten', sessionId, message, rewrite });
     }
     await Promise.all(saves);
-  });
+  }
 
-  async function resumeRewrites(mem: MemoryService) {
+  async function resumeRewrites(mem: MemoryService, signal: AbortSignal) {
     for (const { key, data } of await mem.listMetadata(REWRITES)) {
       const { sessionId, timestamp } = data;
       if (typeof sessionId !== 'string' || typeof timestamp !== 'number') continue;
       const [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
       if (signal.aborted) return;
       if (!message) await mem.deleteMetadata(REWRITES, key);
-      else await scheduleBackfill({ kind: 'rewritten', sessionId, message, rewrite: { mem, key } });
+      else await scheduleBackfill(signal, () => ({ kind: 'rewritten', sessionId, message, rewrite: { mem, key } }));
     }
   }
   // 两类补收共用并发余量。确认空位和入队之间不让出执行权。
-  async function scheduleBackfill(item: PendingIndexItem, valid?: () => boolean) {
+  async function scheduleBackfill(signal: AbortSignal, current: () => PendingIndexItem | undefined) {
     while (!canBackfill() && !signal.aborted) await new Promise<void>(wake => roomWaiters.push(wake));
-    if (!signal.aborted && (!valid || valid())) enqueueIndexMessage(item);
+    if (signal.aborted) return;
+    const item = current();
+    if (item) enqueueIndexMessage(item);
   }
 
-  // 收录进度与启动后的补收（见 progress.ts）。补收读到的一条等队列空着时才放进去，不经「队满丢最旧」
-  const progress = createProgress({
-    memory: selectedMemory,
-    canReplace: () => typeof pinned(vectorstore).deleteByFilter === 'function',
-    listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
-    indexable,
-    backfill: (sessionId, message, valid) => scheduleBackfill({ kind: 'backfill', sessionId, message }, valid),
-    logger: logger.use,
-    signal,
-  });
-  // 启动后的补收在后台做，不挡激活；记忆晚到的，它上线时再起
-  let replaying = false;
-  const replay = () => {
-    if (replaying || !memory.present) return;
-    replaying = true;
-    void resumeRewrites(pinned(memory)).catch(err => logger.use.warn('恢复向量改写失败:', err));
+  // 每次选中记忆后端都单独读取它的进度。换后端时，上一轮扫描和等待中的工作一并作废。
+  let progress: ReturnType<typeof createProgress>;
+  let backend: MemoryService | undefined;
+  let controller: AbortController | undefined;
+  function replay() {
+    const mem = selectedMemory();
+    if (controller) {
+      if (mem === backend) return;
+      controller.abort();
+      for (const wake of roomWaiters.splice(0)) wake();
+      void discard(() => true);
+    }
+    backend = mem;
+    controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    progress = createProgress({
+      memory: mem,
+      canReplace: () => typeof pinned(vectorstore).deleteByFilter === 'function',
+      listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
+      indexable,
+      backfill: (sessionId, current) =>
+        scheduleBackfill(active, () => {
+          const message = current();
+          return message && { kind: 'backfill', sessionId, message };
+        }),
+      logger: logger.use,
+      signal: active,
+    });
+    if (!mem) return;
+    void resumeRewrites(mem, active).catch(err => logger.use.warn('恢复向量改写失败:', err));
     void progress.start().catch(err => logger.use.warn('向量补收失败:', err));
-  };
+  }
   replay();
   memory.watch(replay);
+
+  events.use.on('session:deleted', async id => {
+    await Promise.all([discard(item => item.sessionId === id), progress.forget(id)]);
+  });
 
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
   events.use.on('memory:messages-deleted', async data => {
@@ -945,15 +994,17 @@ async function run(caps: Caps): Promise<void> {
 
   contributions.use.contribute('memory:clear-type', { id: 'vector', label: t('displayName') });
   hooks.use.middleware('memory:clear', async (data, next) => {
-    if (data.types && !data.types.includes('vector')) {
+    const tracker = progress;
+    const finish = async () => {
       await next();
-      return;
-    }
+      if (historyCleared(data)) await tracker.historyCleared(data.scope === 'all' ? undefined : data.sessionId);
+    };
+    if (data.types && !data.types.includes('vector')) return finish();
 
     try {
       if (data.scope === 'all') {
         const store = pinned(vectorstore);
-        await progress.clear();
+        await tracker.clear();
         await discard(() => true);
         await store.clear();
         await store.save();
@@ -963,7 +1014,7 @@ async function run(caps: Caps): Promise<void> {
       } else if (data.sessionId) {
         const currentStore = pinned(vectorstore);
         if (currentStore.deleteByFilter) {
-          await progress.clear(data.sessionId);
+          await tracker.clear(data.sessionId, !data.types || data.types.includes('context'));
           await discard(item => item.sessionId === data.sessionId);
           const deleted = await currentStore.deleteByFilter({ sessionId: data.sessionId });
           await currentStore.save();
@@ -995,7 +1046,7 @@ async function run(caps: Caps): Promise<void> {
       logger.use.warn('向量清空失败:', err);
     }
 
-    await next();
+    await finish();
   });
 
   // === 检索并注入上下文（agent:prompt 贡献 / turn-context 槽：按这一轮的输入检索、每轮必变，落历史后护前缀缓存）===
@@ -1048,7 +1099,12 @@ async function run(caps: Caps): Promise<void> {
         const collected = new Map<string, Message>();
         // 命中元数据与历史中的角色可能不同，按会话与时间戳去重，避免同一条消息注入两次。
         const collectedSidTs = new Set<string>();
-        const markSidTs = (sid: string, ts: number | undefined) => collectedSidTs.add(`${sid}|${ts ?? 0}`);
+        const collect = (sid: string, message: Message) => {
+          const key = messageKey(sid, message);
+          if (collected.has(key)) return;
+          collected.set(key, message);
+          collectedSidTs.add(`${sid}|${message.timestamp}`);
+        };
 
         // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
         // 输入带时间标注、回复取可见正文，与记下的正文对不上）
@@ -1067,12 +1123,7 @@ async function run(caps: Caps): Promise<void> {
               // pivot 在 messages 表里找不到（消息表已清理），从向量 metadata 兜底插入
               const cand = topResults.find(r => r.metadata.sessionId === sid && r.metadata.timestamp === pivotTs);
               if (cand && !excluded.has(`${sid}|${pivotTs}`)) {
-                const fakeMsg = hitMessage(cand, pivotTs);
-                const key = messageKey(sid, fakeMsg);
-                if (!collected.has(key)) {
-                  collected.set(key, fakeMsg);
-                  markSidTs(sid, pivotTs);
-                }
+                collect(sid, hitMessage(cand, pivotTs));
               }
               continue;
             }
@@ -1084,11 +1135,7 @@ async function run(caps: Caps): Promise<void> {
               // 指令类消息只在命中点保留，按历史中的角色显示。
               if (i !== idx && DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
               if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
-              const key = messageKey(sid, m);
-              if (!collected.has(key)) {
-                collected.set(key, m);
-                markSidTs(sid, m.timestamp);
-              }
+              collect(sid, m);
             }
           }
         }
@@ -1100,10 +1147,10 @@ async function run(caps: Caps): Promise<void> {
           if (!sid || ts === undefined) continue;
           // 注：索引侧只写 user 入站与 assistant 落库回复（event-marker/压缩标记是
           // role:system，进不了任一写口），这里无需额外过滤控制消息。
+          const stamp = `${sid}|${ts}`;
+          if (excluded.has(stamp) || collectedSidTs.has(stamp)) continue;
           const fakeMsg = hitMessage(r, ts);
           if (!fakeMsg.content) continue;
-          if (excluded.has(`${sid}|${ts}`)) continue;
-          if (collectedSidTs.has(`${sid}|${ts}`)) continue;
           const key = messageKey(sid, fakeMsg);
           if (!collected.has(key)) collected.set(key, fakeMsg);
         }

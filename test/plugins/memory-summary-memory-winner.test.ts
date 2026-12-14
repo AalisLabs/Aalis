@@ -6,6 +6,7 @@ import { LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { compression, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
+import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { endTurn } from '../fixtures/memory-summary.js';
@@ -58,6 +59,9 @@ class StubMemory {
   async saveMessage(_sessionId: string, message: Message): Promise<void> {
     this.history.push(message);
   }
+  async getFullHistory(): Promise<Message[]> {
+    return this.history;
+  }
   async getHistory(): Promise<Message[]> {
     return [...this.history];
   }
@@ -106,6 +110,7 @@ async function setup(first: StubMemory, model: LLMModel) {
   const host = app.bind({ provide, events, hooks, compression });
   host.provide.use(memory, first as unknown as MemoryService);
   host.provide.use(llm, model);
+  await app.plugins.register(messageArchive, { debugLogs: false });
   await app.plugins.register(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   return { app, host };
@@ -149,6 +154,7 @@ describe.each(paths)('plugin-memory-summary %s：一次操作只认开头取到�
     expect(first.summary(), '摘要应写在 A').toBe('SUMMARY-FROM-A');
     expect(second.summary(), 'B 不得出现摘要').toBeUndefined();
     expect(second.spans).toEqual([]);
+    expect(second.history).toEqual([]);
   });
 
   it('归档失败：摘要回滚在 A 上，B 原有摘要不被覆盖', async () => {

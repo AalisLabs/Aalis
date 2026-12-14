@@ -24,6 +24,7 @@ const SOURCE = {
   emptySummary: '摘要模型返回了空内容',
   windowTooSmall: '摘要模型的上下文窗口（{contextLength}）装不下提示词、已有摘要与摘要的输出上限（{maxTokens}）',
   clearedDuring: '压缩期间会话被清空',
+  invalidSummary: '会话摘要或判定记录损坏',
   historyChanged: '压缩期间历史被改动',
   busy: '这个会话正在压缩，稍后再试',
   noMemory: 'memory 服务不可用',

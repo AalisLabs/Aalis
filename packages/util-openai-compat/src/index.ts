@@ -142,18 +142,18 @@ export async function provideModels(
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
-    registered.set(modelId, dispose);
+    if (refresh) registered.set(modelId, dispose);
   }
 
   /** 自动发现的模型（重复的 id 只留一个）并上 customModels（与自动发现重复的告警） */
-  function withCustomModels(remoteIds: string[]): string[] {
+  function withCustomModels(remoteIds: string[]): Set<string> {
     const remoteSet = new Set(remoteIds);
     for (const cm of customModels) {
       if (remoteSet.has(cm)) {
         logger.use.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
-      }
+      } else remoteSet.add(cm);
     }
-    return [...remoteSet, ...customModels.filter(id => !remoteSet.has(id))];
+    return remoteSet;
   }
 
   // 初次登记。发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），err 交给 logger 会按因果链把原因再记一遍
@@ -168,7 +168,7 @@ export async function provideModels(
   const initialIds = withCustomModels(remoteIds);
   // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
-  if (initialIds.length === 0) {
+  if (initialIds.size === 0) {
     throw configError(
       discoveryError
         ? t('noModelsDiscoveryFailed', { error: discoveryError })
@@ -179,10 +179,10 @@ export async function provideModels(
   for (const modelId of initialIds) registerOne(modelId);
   logger.use.info(
     !config.discoverModels
-      ? `未开启模型发现: ${config.baseUrl}，注册 customModels 里的 ${initialIds.length} 个 model entry`
+      ? `未开启模型发现: ${config.baseUrl}，注册 customModels 里的 ${initialIds.size} 个 model entry`
       : discoveryError
-        ? `模型发现失败: ${config.baseUrl}，注册 customModels 里的 ${initialIds.length} 个 model entry`
-        : `已连接: ${config.baseUrl}，注册 ${initialIds.length} 个 model entry`,
+        ? `模型发现失败: ${config.baseUrl}，注册 customModels 里的 ${initialIds.size} 个 model entry`
+        : `已连接: ${config.baseUrl}，注册 ${initialIds.size} 个 model entry`,
   );
 
   /**
@@ -192,7 +192,6 @@ export async function provideModels(
   async function refreshModels(): Promise<RefreshResult> {
     const next = withCustomModels(await client.fetchRemoteModelIds());
     lifecycle.use.signal.throwIfAborted();
-    const nextSet = new Set(next);
     const added: string[] = [];
     const removed: string[] = [];
     for (const id of next) {
@@ -202,7 +201,7 @@ export async function provideModels(
       }
     }
     for (const [id, withdraw] of [...registered]) {
-      if (!nextSet.has(id)) {
+      if (!next.has(id)) {
         withdraw();
         registered.delete(id);
         removed.push(id);

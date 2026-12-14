@@ -348,7 +348,7 @@ describe('请求体', () => {
         {
           role: 'user',
           content: '看图',
-          images: ['data:image/png;base64,iVBO', 'http://192.0.2.2/cat.jpg', 'data:image/bmp;base64,Qk0='],
+          images: ['data:image/png;base64, iVBO\n', 'http://192.0.2.2/cat.jpg', 'data:image/bmp;base64,Qk0='],
         },
       ],
     });
@@ -358,7 +358,7 @@ describe('请求体', () => {
         role: 'user',
         content: [
           { type: 'text', text: '看图' },
-          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: ' iVBO\n' } },
           { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AQID' } },
         ],
       },

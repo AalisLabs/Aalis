@@ -246,7 +246,8 @@ function withCalls(model: LLMModel, calls: { chat: LLMModel['chat']; chatStream:
   } satisfies Record<keyof LLMModel, unknown>;
 }
 
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+export const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** 输入和输出都已报告才有用量，子项至多为所属项的数量。 */
 export function tokenUsage(
@@ -256,10 +257,12 @@ export function tokenUsage(
   reasoning?: unknown,
 ): ChatResponse['usage'] {
   if (!isCount(promptTokens) || !isCount(completionTokens)) return undefined;
+  const totalTokens = promptTokens + completionTokens;
+  if (!Number.isFinite(totalTokens)) return undefined;
   return {
     promptTokens,
     completionTokens,
-    totalTokens: promptTokens + completionTokens,
+    totalTokens,
     ...(isCount(cached) ? { cachedPromptTokens: Math.min(cached, promptTokens) } : {}),
     ...(isCount(reasoning) ? { reasoningTokens: Math.min(reasoning, completionTokens) } : {}),
   };
@@ -270,7 +273,11 @@ export function tokenUsage(
  * 服务商登记模型时套一层，`provide(llm, metered(model, events), { entryId })`，自己的 chat 与 chatStream 不用管记账。
  * 记账时校验模型报告的用量。输入和输出都为非负有限数才记账，缓存命中无效时省略，超过输入时按输入计。
  */
-export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
+export function metered(
+  model: LLMModel,
+  events: Pick<Events, 'emit'>,
+  options?: { finalUsageOnly: boolean },
+): LLMModel {
   const report = (request: ChatModelRequest, raw: ChatResponse['usage']) => {
     const usage = raw && tokenUsage(raw.promptTokens, raw.completionTokens, raw.cachedPromptTokens);
     if (!usage) return;
@@ -299,7 +306,10 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
         try {
           for await (const chunk of chatStream.call(model, request)) {
             if (chunk.usage) usage = chunk.usage;
-            yield chunk;
+            if (options?.finalUsageOnly && chunk.usage && !chunk.done) {
+              const { usage: _, ...delta } = chunk;
+              yield delta;
+            } else yield chunk;
           }
         } finally {
           report(request, usage);
@@ -473,7 +483,7 @@ const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 /**
  * 取回消息里一张网址形式的图片，交回内联的 data URL，给服务商用：交给模型服务的是图片本身，不把网址交给服务商去取。
  * fetchUntrusted 传网络服务（@aalis/api-network）的同名方法，按调用方插件实例的出口与出口策略取；signal 是这次请求的，与 30 秒
- * 时限谁先到按谁停。类型取应答的 Content-Type，不是 image/ 开头的按 image/png 写。应答不是 2xx、正文超过 20 MiB（Content-Length
+ * 时限谁先到按谁停。类型取应答的 Content-Type，不是 image/ 开头的按 image/png 写。应答不是 2xx、正文为空或超过 20 MiB（Content-Length
  * 先报超限的不读正文，没报的边读边计、超限即断）时抛给人看的错（TextError）；取的途中抛出的原样抛出，signal 中止时是它的中止原因
  */
 export async function fetchImageAsDataUrl(
@@ -490,8 +500,10 @@ export async function fetchImageAsDataUrl(
   }
   const chunks = await readCapped(res);
   if (!chunks) throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
+  const bytes = Buffer.concat(chunks);
+  if (!bytes.length) throw new TextError(t('imageEmpty'));
   const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-  return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${Buffer.concat(chunks).toString('base64')}`;
+  return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${bytes.toString('base64')}`;
 }
 
 /** 边读边计地读完应答正文，超过 IMAGE_MAX_BYTES 时断开、交回 undefined；Content-Length 先报超限的不读 */

@@ -4,13 +4,18 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import {
   type ArchiveVerifier,
   type HistoryEntry,
+  isRecord,
+  isStoredMessage,
   type MemoryService,
   type MetadataEntry,
   type MetadataOp,
   memory,
+  queryLimit,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  recentQuery,
   replaceLiteral,
+  storedEntries,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -19,7 +24,7 @@ import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字�
 import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type ContentSegment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 /** 配置的 path 归一为 storage URI；留空按实例派生：主实例 data:/aalis.db，`name:b` 实例 data:/aalis-b.db */
@@ -105,10 +110,6 @@ const configSchema = defineConfig({
 
 // ===== SQLite MemoryService 实现 =====
 
-/** 元数据条目的 data 读得出：是对象（不是 null、数组与别的值） */
-const isMetadataObject = (data: unknown): data is Record<string, unknown> =>
-  typeof data === 'object' && data !== null && !Array.isArray(data);
-
 export class SQLiteMemoryService implements MemoryService {
   private db: DatabaseSync;
   private readonly rangeQueryLimit: number;
@@ -122,8 +123,8 @@ export class SQLiteMemoryService implements MemoryService {
   ) {
     this.db = db;
     this.logger = opts.logger;
-    this.rangeQueryLimit = Math.max(1, opts.rangeQueryLimit ?? 500);
-    this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit ?? 1000);
+    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit ?? 500);
+    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit ?? 1000);
 
     // 创建表（如果不存在）
     this.db.exec(`
@@ -158,20 +159,9 @@ export class SQLiteMemoryService implements MemoryService {
     `);
   }
 
-  private static parseMetadata(raw: string | null): Record<string, unknown> | undefined {
-    if (!raw) return undefined;
+  private static parseMetadata(raw: string): unknown {
     try {
-      return JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      return undefined;
-    }
-  }
-
-  private static parseSegments(raw: string | null): ContentSegment[] | undefined {
-    if (!raw) return undefined;
-    try {
-      const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? (arr as ContentSegment[]) : undefined;
+      return JSON.parse(raw);
     } catch {
       return undefined;
     }
@@ -190,18 +180,28 @@ export class SQLiteMemoryService implements MemoryService {
     metadata: string | null;
     segments: string | null;
   }): Message {
-    return {
-      role: row.role as Message['role'],
+    const unreadable = () => t('messageUnreadable', { timestamp: row.timestamp });
+    const parse = (raw: string | null): unknown => {
+      try {
+        return raw === null ? undefined : JSON.parse(raw);
+      } catch (cause) {
+        throw new TextError(unreadable(), { cause });
+      }
+    };
+    const message = {
+      role: row.role,
       kind: row.kind ?? undefined,
       content: row.content,
-      toolCalls: row.toolCalls ? JSON.parse(row.toolCalls) : undefined,
+      toolCalls: parse(row.toolCalls),
       toolCallId: row.toolCallId ?? undefined,
       name: row.name ?? undefined,
       timestamp: row.timestamp,
       reasoningContent: row.reasoningContent ?? undefined,
-      segments: SQLiteMemoryService.parseSegments(row.segments),
-      metadata: SQLiteMemoryService.parseMetadata(row.metadata),
+      segments: parse(row.segments),
+      metadata: parse(row.metadata),
     };
+    if (!isStoredMessage(message)) throw new TextError(unreadable());
+    return message;
   }
 
   /**
@@ -236,7 +236,7 @@ export class SQLiteMemoryService implements MemoryService {
 
   async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
     // 一个事务，全成或全不成；id 自增，同毫秒的读回时就是给的先后。一批只编译一次语句
-    const stored = entries.map(({ message, archived }) => ({ message: storedMessage(message), archived }));
+    const stored = storedEntries(entries);
     const statement = this.db.prepare(INSERT_MESSAGE);
     inTransaction(this.db, () => {
       for (const { message, archived } of stored) SQLiteMemoryService.insert(statement, sessionId, message, archived);
@@ -332,8 +332,7 @@ export class SQLiteMemoryService implements MemoryService {
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const limit = Math.max(0, Math.min(query.limit, this.crossSessionMaxLimit));
-    const roles = query.roles && query.roles.length > 0 ? query.roles : (['user', 'assistant'] as Message['role'][]);
+    const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
     let sql = `SELECT sessionId, ${MESSAGE_COLUMNS}
                FROM messages
                WHERE archived = 0
@@ -423,7 +422,7 @@ export class SQLiteMemoryService implements MemoryService {
     if (!row) return undefined;
     // 读不出的行（手改或损坏）报错点名：当作没有的话，调用方随后的保存会把这一行盖掉
     const data: unknown = SQLiteMemoryService.parseMetadata(row.data);
-    if (!isMetadataObject(data)) throw new TextError(t('metadataUnreadable', { namespace, key }));
+    if (!isRecord(data)) throw new TextError(t('metadataUnreadable', { namespace, key }));
     return data;
   }
 
@@ -438,7 +437,7 @@ export class SQLiteMemoryService implements MemoryService {
     const entries: MetadataEntry[] = [];
     for (const row of rows) {
       const data: unknown = SQLiteMemoryService.parseMetadata(row.data);
-      if (!isMetadataObject(data)) {
+      if (!isRecord(data)) {
         this.logger.warn(`元数据 ${namespace}/${row.key} 不是 JSON 对象，已跳过`);
         continue;
       }

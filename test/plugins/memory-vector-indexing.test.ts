@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -15,6 +15,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
@@ -123,17 +124,26 @@ async function setup() {
     const bus = host.events.use;
     return {
       bus,
+      host,
+      app,
       gate,
       stop: async () => {
         await app.stop();
         apps.splice(apps.indexOf(app), 1);
       },
-      async live(timestamp: number, content: string) {
+      async live(timestamp: number, content: string, store = mem) {
         const message = reply(timestamp, content);
-        await mem.saveMessage(sessionId, message);
+        await store.saveMessage(sessionId, message);
         await bus.emit('message-archive:written', { sessionId, message });
         await bus.emit('assistant:message:archived', { sessionId, message });
         await flush();
+      },
+      async clearHistory(types?: string[]) {
+        const results: HookContextMap['memory:clear']['results'] = [];
+        await host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types, results }, async () => {
+          await mem.clearSession(sessionId);
+          results.push({ source: 'memory', type: types ? 'context' : undefined, success: true, message: '已清理' });
+        });
       },
       async clear(scope: 'all' | 'session' = 'session') {
         const results: { success: boolean }[] = [];
@@ -314,7 +324,7 @@ it('最低相似度为零表示不过滤，负余弦的唯一候选也应返回'
   await w.live(2, '唯一候选');
   expect((await w.recall()).results).toHaveLength(1);
 });
-it('清掉有未补完记录的历史后，后续新消息的进度应能前进', async () => {
+it('回滚删除未补完记录后，后续新消息的进度应能前进', async () => {
   const { start, mem, contents } = await setup();
   const w = await start();
   const message = { role: 'user' as const, content: '尚未判定', timestamp: 2, metadata: { arrived: true } };
@@ -449,4 +459,185 @@ it('补收等待空位时清空向量，空位出现后不再写入这一页', a
   w.gate.release();
   await flush();
   expect(contents()).toEqual([]);
+});
+
+it('删除会话并清空历史与向量后不留下此会话的补收进度', async () => {
+  const { mem, start, contents } = await setup();
+  const w = await start();
+  await w.live(2, '已删');
+  await w.bus.emit('session:deleted', sessionId);
+  await w.clearHistory();
+  expect(await mem.listSessions()).toEqual([]);
+  expect(contents()).toEqual([]);
+  expect(await mem.listMetadataKeys('memory-vector-progress')).toEqual([]);
+});
+
+it('会话在等待启动补收时被删除，轮到时跳过', async () => {
+  const { start, mem, holdFirstPage } = await setup();
+  await mem.saveMetadata('memory-vector-progress', 'first', { upTo: 1 });
+  const page = holdFirstPage();
+  const w = await start();
+  await page.entered;
+  await w.bus.emit('session:deleted', sessionId);
+  page.release();
+  await flush();
+  expect(vi.mocked(mem.getMessagesBySessionRange).mock.calls.map(([sid]) => sid)).toEqual(['first']);
+});
+
+it('删除一个会话不清其他会话的补收进度', async () => {
+  const { mem, start } = await setup();
+  await mem.saveMetadata('memory-vector-progress', 'other', { upTo: 5 });
+  const w = await start();
+  await w.live(2, '移除');
+  await w.bus.emit('session:deleted', sessionId);
+  expect(await mem.listMetadataKeys('memory-vector-progress')).toEqual(['other']);
+});
+
+it('换记忆后端时不能用旧后端上已读完的状态越过新后端的存量', async () => {
+  const { start, contents } = await setup();
+  const { mem: b } = await setup();
+  await b.saveMessage(sessionId, reply(2, '乙的存量'));
+  const w = await start();
+  w.host.provide.use(memory, b, { entryId: 'other', priority: 10 });
+  await pluginsSettled(w.app);
+  await w.live(3, '乙的新消息', b);
+  expect([(await b.getMetadata('memory-vector-progress', sessionId))?.upTo, contents().sort()]).toEqual([
+    3,
+    ['乙的新消息', '乙的存量'].sort(),
+  ]);
+});
+
+it('补收读过旧正文后等待队列，此时到来的改写不能被旧正文盖回去', async () => {
+  const { mem, start, contents } = await setup();
+  await mem.saveMessage(sessionId, reply(2, '占位'));
+  await mem.saveMessage(sessionId, reply(3, '旧正文'));
+  const w = await start({ block: '占位' });
+  await w.gate.entered;
+  await mem.replaceMessageAt(sessionId, 3, '新正文', {});
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(3, '新正文')] });
+  w.gate.release();
+  await flush();
+  expect(contents()).toEqual(['占位', '新正文']);
+});
+
+it('只清历史时保留会话的已存进度', async () => {
+  const { start, mem } = await setup();
+  const w = await start();
+  await w.live(2, '已收录');
+  await w.clearHistory(['context']);
+  expect(await mem.getHistory(sessionId)).toEqual([]);
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 2 });
+});
+it('只清历史时被清掉的待补入站不应永久挡住后续收录进度', async () => {
+  const { mem, start, contents } = await setup();
+  const w = await start();
+  const message = { role: 'user' as const, timestamp: 2, content: '等待识别' };
+  await mem.saveMessage(sessionId, message);
+  await w.bus.emit('message-archive:written', { sessionId, message });
+  await w.clearHistory(['context']);
+  await w.live(3, '清空后');
+  expect(contents()).toEqual(['清空后']);
+  expect((await mem.getMetadata('memory-vector-progress', sessionId))?.upTo).toBe(3);
+});
+
+it('召回扩窗取前后相邻消息，不能跳过隔夜的直接邻居', async () => {
+  const { mem, start } = await setup();
+  const w = await start({ window: 1 });
+  await mem.saveMessage(sessionId, { role: 'notice', timestamp: 1, content: '前一条' });
+  await mem.saveMessage(sessionId, { role: 'system', timestamp: 2, content: '内部投递回报' });
+  await w.live(86400001, '命中');
+  await mem.saveMessage(sessionId, { role: 'notice', timestamp: 2 * 86400000 + 1, content: '后一条' });
+  const output = JSON.stringify(await w.recall());
+  expect(output).toContain('命中');
+  expect(output).toContain('前一条');
+  expect(output).not.toContain('内部投递回报');
+  expect(output).toContain('后一条');
+});
+
+it('入站已判定但识别未完成时启用向量记忆，最终正文仍需被收录', async () => {
+  const { mem, start, contents } = await setup();
+  const initial = { role: 'user' as const, content: '图片等待识别', timestamp: 2 };
+  await mem.saveMessage(sessionId, initial);
+  const w = await start();
+  await mem.replaceMessageAt(sessionId, 2, '图片描述已补齐', {});
+  await w.bus.emit('inbound:message:archived', {
+    sessionId,
+    incoming: { sessionId, platform: 'webui', content: initial.content },
+    archivedMessage: { ...initial, content: '图片描述已补齐' },
+  });
+  await flush();
+  expect(contents()).toEqual(['图片描述已补齐']);
+});
+it('相邻记录的时间戳大到加一不变时，扩窗应能结束', async () => {
+  const { mem, start } = await setup();
+  const w = await start({ window: 1 });
+  await w.live(2 ** 53 - 2, '命中');
+  await mem.saveMessage(sessionId, { role: 'notice', timestamp: 2 ** 53, content: '坏时间' });
+  const controller = new AbortController();
+  const starts: number[] = [];
+  const range = mem.getMessagesBySessionRange.bind(mem);
+  mem.getMessagesBySessionRange = async (...args) => {
+    starts.push(args[1]);
+    // 发现分页停在原地时中止，避免挂住用例。
+    if (new Set(starts).size < starts.length) controller.abort();
+    return range(...args);
+  };
+  const output = await w.recall(controller.signal);
+  expect(output.results[0].text).toContain('命中');
+  expect(JSON.stringify(output)).not.toContain('坏时间');
+  expect(starts.length).toBeGreaterThan(0);
+  expect(starts).toEqual([...new Set(starts)]);
+});
+
+it('切换记忆后端后，前一家已读到的页和在途向量化不能写进后一家的进度', async () => {
+  const { mem, start, contents } = await setup();
+  const { mem: other } = await setup();
+  await mem.saveMessage(sessionId, reply(2, '在途'));
+  await mem.saveMessage(sessionId, reply(3, '排队'));
+  await other.saveMessage(sessionId, reply(2, '乙'));
+  const w = await start({ block: '在途' });
+  await w.gate.entered;
+  w.host.provide.use(memory, other, { priority: 10, entryId: 'b' });
+  await pluginsSettled(w.app);
+  w.gate.release();
+  await flush();
+  expect(contents()).toEqual(['乙']);
+  expect((await other.getMetadata('memory-vector-progress', sessionId))?.upTo).toBe(2);
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toBeUndefined();
+});
+it('会话删除时撤销在途向量化，进度不能被迟到结果重建', async () => {
+  const { mem, start, contents } = await setup();
+  const w = await start({ block: '在途' });
+  await w.live(2, '在途');
+  await w.gate.entered;
+  await w.bus.emit('session:deleted', sessionId);
+  w.gate.release();
+  await flush();
+  expect(contents()).toEqual([]);
+  expect(await mem.listMetadataKeys('memory-vector-progress')).toEqual([]);
+});
+it('同一时刻有多条历史时，召回以用户消息为中心取邻居', async () => {
+  const { mem, start } = await setup();
+  const w = await start({ window: 1 });
+  await w.live(2, '命中');
+  await mem.saveMessage(sessionId, { role: 'user', timestamp: 2, content: '同刻发言' });
+  await mem.saveMessage(sessionId, reply(3, '下一条'));
+  const result = await w.recall();
+  expect(result.results[0].context).toMatchObject([
+    { role: 'assistant' },
+    { role: 'assistant', text: expect.stringContaining('下一条') },
+  ]);
+});
+
+it.each([2 ** 53, 2.5])('邻居时间戳 %s 非法时，召回只保留命中并停止翻页', async timestamp => {
+  const { mem, start } = await setup();
+  const w = await start({ window: 1 });
+  await w.live(2, '命中');
+  const read = vi
+    .spyOn(mem, 'getMessagesBySessionRange')
+    .mockResolvedValueOnce([reply(2, '命中'), reply(timestamp, '坏时间')]);
+  const result = await w.recall();
+  expect(result.results[0].text).toContain('命中');
+  expect(result.results[0].context).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
 });

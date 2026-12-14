@@ -58,13 +58,13 @@ interface Wire {
   provider: string;
   config: (baseUrl: string) => Record<string, unknown>;
   /** 一段正文 */
-  text: (s: string) => string;
+  text: (s: string, index: number) => string;
   /** 一段思考 */
-  thinking: (s: string) => string;
+  thinking: (s: string, index: number) => string;
   /** 第 i 个工具调用的全部帧：OpenAI 协议先一帧名字，再一段段参数（写完比时限久）；Ollama 一帧给全 */
   toolCall: (i: number) => string[];
   /** 没有生成内容的帧：保活注释、空行、只有角色、只报用量或内容为空的帧 */
-  idle: string;
+  idle: (index: number) => string;
   end: string;
   /** 不流式的调用 */
   wholeCalls: Call[];
@@ -96,7 +96,7 @@ const openaiFrames = {
     ...Array.from({ length: SEGMENTS }, () => openaiArgs(i, 'x')),
     openaiArgs(i, '"}'),
   ],
-  idle:
+  idle: () =>
     `: keepalive\n\n\n${sse({ choices: [{ delta: { role: 'assistant' } }] })}` +
     sse({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } }),
   end: 'data: [DONE]\n\n',
@@ -139,7 +139,7 @@ const ollamaWire: Wire = {
       done: false,
     }),
   ],
-  idle: `\n${ndjson({ message: { role: 'assistant', content: '' }, done: false })}`,
+  idle: () => `\n${ndjson({ message: { role: 'assistant', content: '' }, done: false })}`,
   end: ndjson({ message: { role: 'assistant', content: '' }, done: true }),
   wholeCalls: [
     { ...CHAT, whole: s => ({ model: 'm', message: { role: 'assistant', content: s }, done: true }) },
@@ -150,10 +150,10 @@ const ollamaWire: Wire = {
 };
 /** Anthropic 的流式事件：每段是一个内容块的开始、增量与结束 */
 const event = (data: Record<string, unknown>) => `event: ${String(data.type)}\ndata: ${JSON.stringify(data)}\n\n`;
-const block = (start: Record<string, unknown>, delta: Record<string, unknown>) =>
-  event({ type: 'content_block_start', index: 0, content_block: start }) +
-  event({ type: 'content_block_delta', index: 0, delta }) +
-  event({ type: 'content_block_stop', index: 0 });
+const block = (index: number, start: Record<string, unknown>, delta: Record<string, unknown>) =>
+  event({ type: 'content_block_start', index, content_block: start }) +
+  event({ type: 'content_block_delta', index, delta }) +
+  event({ type: 'content_block_stop', index });
 const anthropicArgs = (i: number, json: string) =>
   event({ type: 'content_block_delta', index: i, delta: { type: 'input_json_delta', partial_json: json } });
 const anthropicWire: Wire = {
@@ -161,8 +161,9 @@ const anthropicWire: Wire = {
   plugin: anthropic,
   provider: 'Anthropic',
   config: baseUrl => ({ apiKey: 'k', baseUrl, models: 'm' }),
-  text: s => block({ type: 'text', text: '' }, { type: 'text_delta', text: s }),
-  thinking: s => block({ type: 'thinking', thinking: '', signature: '' }, { type: 'thinking_delta', thinking: s }),
+  text: (s, i) => block(i, { type: 'text', text: '' }, { type: 'text_delta', text: s }),
+  thinking: (s, i) =>
+    block(i, { type: 'thinking', thinking: '', signature: '' }, { type: 'thinking_delta', thinking: s }),
   toolCall: i => [
     event({
       type: 'content_block_start',
@@ -173,9 +174,9 @@ const anthropicWire: Wire = {
     ...Array.from({ length: SEGMENTS }, () => anthropicArgs(i, 'x')),
     anthropicArgs(i, '"}') + event({ type: 'content_block_stop', index: i }),
   ],
-  idle:
+  idle: i =>
     `: keepalive\n\n${event({ type: 'ping' })}` +
-    block({ type: 'text', text: '' }, { type: 'text_delta', text: '' }) +
+    block(i, { type: 'text', text: '' }, { type: 'text_delta', text: '' }) +
     event({ type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 1 } }),
   end:
     event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }) +
@@ -337,7 +338,7 @@ describe('流式：一直在输出就不超时', () => {
 
   it('llm-deepseek / 为防 DSML 泄漏不交出的正文也算在输出', async () => {
     const { handle, state } = await start(deepseekWire, LIMIT);
-    const dsml = [deepseekWire.text('<｜DSML｜tool_calls>'), ...segments(SEGMENTS).map(deepseekWire.text)];
+    const dsml = [deepseekWire.text('<｜DSML｜tool_calls>', 0), ...segments(SEGMENTS).map(deepseekWire.text)];
     state.reply = stream([...dsml, deepseekWire.end]);
 
     const result = await read(streamOf(handle, ASK));
@@ -367,7 +368,7 @@ describe('流式：停住超过时限即中止', () => {
   it.each(wires)('$name / 输出一阵后停住、只发保活注释与空帧：已到的照常交出，再报超时', async wire => {
     const { handle, state } = await start(wire, LIMIT);
     const parts = segments(3);
-    const idles = Array.from({ length: (2 * LIMIT * 1000) / STEP }, () => wire.idle);
+    const idles = Array.from({ length: (2 * LIMIT * 1000) / STEP }, (_, i) => wire.idle(parts.length + i));
     state.reply = stream([...parts.map(wire.text), ...idles]);
 
     const result = await read(streamOf(handle, ASK));
@@ -453,7 +454,7 @@ describe('时限只有 timeout：底层的默认时限不截断生成请求', ()
       (['等响应头', '读流中途'] as const).map(at => ({
         case: `流式 / timeout ${timeout} / 停在${at}`,
         timeout,
-        reply: stalled(at, [wire.text('前'), wire.text('后'), wire.end]),
+        reply: stalled(at, [wire.text('前', 0), wire.text('后', 1), wire.end]),
         run: async (handle: LLMModel) => {
           const result = await read(streamOf(handle, ASK));
           return result.error ? messageOf(result.error) : result.text;
@@ -489,7 +490,7 @@ describe('时限只有 timeout：底层的默认时限不截断生成请求', ()
 describe('timeout 为 0：不限', () => {
   it.each(wires)('$name / 流式照常读完', async wire => {
     const { handle, state } = await start(wire, 0);
-    state.reply = stream([wire.text('前'), wire.text('后'), wire.end]);
+    state.reply = stream([wire.text('前', 0), wire.text('后', 1), wire.end]);
 
     const result = await read(streamOf(handle, ASK));
 
@@ -501,7 +502,7 @@ describe('timeout 为 0：不限', () => {
     const { handle } = await start(wire, 0);
     const armed = vi.spyOn(globalThis, 'setTimeout');
 
-    vi.stubGlobal('fetch', async () => new Response(wire.text('好') + wire.end));
+    vi.stubGlobal('fetch', async () => new Response(wire.text('好', 0) + wire.end));
     await read(streamOf(handle, ASK));
     for (const call of wire.wholeCalls) {
       vi.stubGlobal('fetch', async () => Response.json(call.whole('好')));
@@ -535,7 +536,7 @@ describe('流读到一半时调用方中止', () => {
 describe('生成请求的连接池', () => {
   it.each(wires)('$name / 经网络服务的固定服务连接器发：等响应头与读响应体都不设时限', async wire => {
     const { handle, state } = await start(wire, LIMIT);
-    state.reply = stream([wire.text('好'), wire.end]);
+    state.reply = stream([wire.text('好', 0), wire.end]);
     const sent = vi.spyOn(globalThis, 'fetch');
 
     await read(streamOf(handle, ASK));

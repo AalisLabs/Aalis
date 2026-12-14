@@ -75,3 +75,35 @@ describe('SQLiteMemoryService 同毫秒排序稳定性', () => {
     expect(history.map(m => m.content)).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
   });
 });
+
+it.each(['rangeQueryLimit', 'crossSessionMaxLimit'])('配置 %s 只取完整条数', async key => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const svc = new SQLiteMemoryService(db, { logger: { warn() {} }, [key]: 1.5 });
+    await seedSameMsToolPair(svc);
+    if (key === 'rangeQueryLimit')
+      expect((await svc.getMessagesBySessionRange(SESSION, 0, 4000)).map(m => m.timestamp)).toEqual([1000]);
+    else
+      expect((await svc.getRecentMessagesAcrossSessions({ limit: 10 })).map(r => r.message.timestamp)).toEqual([3000]);
+  } finally {
+    db.close();
+  }
+});
+it.each([
+  ['toolCalls', '{}'],
+  ['toolCalls', '[{}]'],
+  ['metadata', '{'],
+  ['metadata', '[]'],
+  ['segments', '[{}]'],
+  ['segments', 'false'],
+])('消息列 %s 的坏数据 %s 使读取失败', async (column, value) => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const svc = new SQLiteMemoryService(db, { logger: { warn() {} } });
+    await svc.saveMessage(SESSION, { role: 'user', content: '正文', timestamp: 1 });
+    db.prepare(`UPDATE messages SET ${column} = ?`).run(value);
+    await expect(svc.getHistory(SESSION)).rejects.toThrow('时间戳 1 的消息字段损坏');
+  } finally {
+    db.close();
+  }
+});

@@ -59,7 +59,7 @@ type MetadataOp =
   - `content` 没给时存 `null`；`timestamp` 没给时补写入时刻。其余字段为 `undefined` 或 `null` 时不存，读回时值为 `undefined`；空串、空数组、空对象照存。
   - 值按 JSON 存：嵌套里值为 `undefined` 的键去掉、数组里的 `undefined` 成 `null`、`Date` 成 ISO 字符串、`NaN` 与 `Infinity` 成 `null`。
   - 字符串（含嵌套的值与对象的键）里落单的代理项（半个 UTF-16 字符）换成 U+FFFD；成对的（如 emoji）照存。
-  - 改写已有消息的 `replaceMessageAt`（正文与元数据）、`updateMessageContent`（要换的与换成的文字）照同一规则存。单个值的规则是导出的 `storedValue(value)`，交出的是拷贝，不可序列化的（循环引用、BigInt）抛错。
+  - `updateMessageContent` 按字面替换，匹配串为空时在首尾和 Unicode 码点之间插入，不拆开代理对。改写已有消息的 `replaceMessageAt`（正文与元数据）、`updateMessageContent`（要换的与换成的文字）照同一规则存。单个值的规则是导出的 `storedValue(value)`，交出的是拷贝，不可序列化的（循环引用、BigInt）抛错。
   - 元数据的 `data`（`saveMetadata`、`commitMetadata`）照 `storedValue` 的规则存，四家读回的一样；有不可序列化的值时抛错，`commitMetadata` 整批不生效。
 
 - **带条数的读法**（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到后端配置的上限）。

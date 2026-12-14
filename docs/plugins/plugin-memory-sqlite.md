@@ -41,6 +41,8 @@ export default definePlugin({
 | `rangeQueryLimit` | number | `500` | 范围查询返回上限：区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断 |
 | `crossSessionMaxLimit` | number | `1000` | 跨会话查询返回上限：跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限 |
 
+两项查询上限都向下取整，最小为 1，最大为 `Number.MAX_SAFE_INTEGER`。
+
 ## 特性
 
 - `path` 按 storage URI 解析：首段路径视为存储根名（如 `data/aalis.db` 即 `data:/aalis.db`），单段裸名归 `data` 根，也可以直接写 `data:/xxx.db`；对应存储根须支持写入和本地路径解析（`resolveLocalPath`），否则启动时报错。写成本机路径（如 `/private/tmp/aalis.db`、`~/aalis.db`）时拒绝激活，报一行 `ConfigError`，写明要填 storage URI 并举例；存储根是固定的几个，数据库只能放在其中某个根里
@@ -51,6 +53,7 @@ export default definePlugin({
 - 消息存成 api-memory 规定的样子（`storedMessage`，见 [api-memory](../api/api-memory.md) 的「存的字段」）：没有的字段那一列是 NULL，读回时没有这个字段；工具调用、元数据与分段存成 JSON 文本
 - `readEntries` 先按 `(sessionId, timestamp)` 索引从 `after` 之后跳过 `limit - 1` 条，找到这一页最后一毫秒，再读到它为止（同毫秒按自增 id，即写入序），不从会话开头数；`appendEntries` 在一个事务里逐条插入，插入语句只编译一次
 - `metadata` 表的 `updatedAt` 列是 UTC 文本，精确到毫秒（如 `2026-08-01 03:04:05.123`）；`commitMetadata` 的 `put` 给了 `updatedAt` 时写成这个格式
+- 消息的时间戳必须是安全整数。正文、工具调用、分段或元数据等字段损坏时，读取消息报错。
 - `listMetadata` 逐行解析：`data` 不是 JSON 对象的行（手改或损坏）跳过并记一条 warn，点名命名空间与键，同一命名空间的其余条目照常返回。`listMetadataKeys` 只取键、不读 `data`，跳过的行也在其中：各插件经 `/clear` 整体清空命名空间时连同它们一并删除。`updatedAt` 读不出（被改成无法解析的文本或 BLOB）的行照常返回，`updatedAt` 记为 0
 - 开库后设 WAL 日志模式与 NORMAL 同步级别：读写互不阻塞；NORMAL 只在检查点时刷盘，系统崩溃或断电可能丢掉最后几次提交，库文件不会损坏。遇锁（别的进程正在写这个库）最多等 5 秒
 - `commitMetadata`、`appendEntries` 与 `deleteMessagesByTimestamps` 各在一个事务里执行，中途出错整批回滚

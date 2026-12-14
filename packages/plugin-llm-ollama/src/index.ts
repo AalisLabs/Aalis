@@ -12,16 +12,20 @@ import {
   errorDetail,
   fetchImageAsDataUrl,
   finishReasonOf,
+  hasText,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
   imageCount,
   incompleteStream,
   isNonBlank,
+  isResponseObject,
   LLMCapabilities,
   llm,
   metered,
+  networkFailure,
   parseModelCapabilities,
   parseProviderCapabilities,
+  readToolCalls,
   reasoningSplitter,
   requestedThinking,
   requestSignal,
@@ -29,6 +33,7 @@ import {
   responseLines,
   responseText,
   retrying,
+  splitModels,
   splitReasoning,
   statusHint,
   TransientError,
@@ -57,12 +62,8 @@ function describeError(err: unknown) {
  * （不是 JSON 或没有说明字段）写「详情见日志」。这次请求写了思考字段（sent 是写进去的档位与模型）、端点回 400 或 422 时，
  * 末尾再写明模型、档位与怎么改；不按上游说明的字面去猜是不是思考字段的事。响应体本身只进日志，由调用方记
  */
-function httpErrorMessage(
-  provider: string,
-  status: number,
-  body: string,
-  sent?: { model: string; level: string },
-): TextRef {
+function httpErrorMessage(status: number, body: string, sent?: { model: string; level: string }): TextRef {
+  const provider = 'Ollama';
   const key = statusHint(status);
   const hint = key && t(key);
   const message = upstreamMessage(body);
@@ -221,7 +222,28 @@ function finalizeToolCalls(calls: OllamaToolCall[] | undefined): ToolCall[] | un
 
 // ===== Ollama 客户端（共享底层 fetch 封装，多个 ModelHandle 复用） =====
 
+const hasAudio = (request: ChatModelRequest) => request.messages.some(m => m.audios?.length);
+
+function checkMessage(message: OllamaChatResponse['message']) {
+  if (!isResponseObject(message)) throw incompleteStream();
+  const calls = message.tool_calls;
+  if (
+    calls !== undefined &&
+    (!Array.isArray(calls) ||
+      calls.some(c => !isNonBlank(c?.function?.name) || !isResponseObject(c.function.arguments)))
+  )
+    throw incompleteStream();
+}
+
 class OllamaClient {
+  private post(path: string, body: object, request: ChatModelRequest, timer?: ReturnType<typeof idleTimeout>) {
+    return this.network.fetchFixed(this.baseUrl + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: (timer ?? idleTimeout(this.timeout, requestSignal(request, this.activation))).signal,
+    });
+  }
   readonly baseUrl: string;
   private timeout: number;
   readonly temperature: number;
@@ -267,7 +289,7 @@ class OllamaClient {
   private apiError(status: number, body: string, model: string, level: string | undefined): Error {
     this.logger.warn(`Ollama API 错误 (${status}): ${bodyExcerpt(body)}`);
     const Failure = status >= 500 ? TransientError : TextError;
-    return new Failure(httpErrorMessage('Ollama', status, body, level === undefined ? undefined : { model, level }));
+    return new Failure(httpErrorMessage(status, body, level === undefined ? undefined : { model, level }));
   }
 
   /** 本插件已停用或重载（停用之后还拿着旧句柄发来的请求）：不发，报插件已停用或重载、这次请求没有发出 */
@@ -290,11 +312,9 @@ class OllamaClient {
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn(`Ollama 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
-    if (err instanceof DOMException && err.name === 'TimeoutError') {
-      return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
-    }
-    if (err instanceof TypeError && err.message === 'fetch failed') return new TransientError(t('unreachable'));
-    if (err instanceof TypeError && err.message === 'terminated') return new TransientError(t('connectionLost'));
+    const key = networkFailure(err);
+    if (key === 'requestTimeout') return new TransientError(t(key, { seconds: this.timeout / 1000 }));
+    if (key) return new TransientError(t(key));
     return err;
   }
 
@@ -409,7 +429,7 @@ class OllamaClient {
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
     // 包含音频输入 → 改走 OpenAI 兼容的 /v1/chat/completions（/api/chat 不支持 audios）
-    if (request.messages.some(m => m.audios && m.audios.length > 0)) {
+    if (hasAudio(request)) {
       return this.chatOpenAIWithAudio(model, request, level);
     }
     const { body, messages, tools } = await this.buildRequestBody(model, request, level, false);
@@ -422,12 +442,7 @@ class OllamaClient {
     let response: Response;
     let text: string;
     try {
-      response = await this.network.fetchFixed(`${this.baseUrl}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
-      });
+      response = await this.post('/api/chat', body, request);
       text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, startedAt);
@@ -438,6 +453,8 @@ class OllamaClient {
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
     if (data?.error) throw this.streamError(text);
+    if (data?.done !== undefined && data.done !== true) throw incompleteStream();
+    checkMessage(data?.message);
     const parts = splitReasoning({ content: data.message.content, reasoning: data.message.thinking });
     const result: ChatResponse = {
       content: parts.content || null,
@@ -459,7 +476,7 @@ class OllamaClient {
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
     // 包含音频输入 → 回退为非流式（OpenAI compat 路径不支持 SSE 交互）后以单 chunk 交付。
-    if (request.messages.some(m => m.audios && m.audios.length > 0)) {
+    if (hasAudio(request)) {
       const r = await this.chatOpenAIWithAudio(model, request, level);
       yield {
         contentDelta: r.content ?? '',
@@ -500,12 +517,7 @@ class OllamaClient {
 
     let response: Response;
     try {
-      response = await this.network.fetchFixed(`${this.baseUrl}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: timer.signal,
-      });
+      response = await this.post('/api/chat', body, request, timer);
     } catch (err) {
       clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
@@ -539,8 +551,8 @@ class OllamaClient {
         const data = this.parseJsonBody(response.status, line) as OllamaChatResponse;
         if (data?.error) throw this.streamError(line);
         const message = data?.message;
-        if (!message && data?.done !== true) throw incompleteStream();
-        if (message?.content || message?.thinking || message?.tool_calls?.length) timer.touch();
+        if (message !== undefined || data?.done !== true) checkMessage(message);
+        if (hasText(message?.content) || hasText(message?.thinking) || message?.tool_calls?.length) timer.touch();
         for (const tc of message?.tool_calls ?? []) {
           const index = toolCallBuffers.push(tc) - 1;
           yield {
@@ -574,29 +586,21 @@ class OllamaClient {
   }
 
   /**
-   * 将图片字符串解析为 Ollama 所需的纯 base64 格式。
+   * 图片统一为 data URL，原生接口只取逗号后的数据。
    * 支持 data URI、HTTP(S) URL、纯 base64、文件路径。返回 null 表示图片无法获取。
-   * 所有返回都会去除空白字符（Ollama 校验时不容忍 base64 内的换行/空格，
-   * 否则会返回 `illegal base64 data at input byte N` 错误）。
+   * 仅去除 base64 数据中的空白，保留 data URL 头部。
    * 网址经网络服务取回（见 fetchImageAsDataUrl），随这次请求的中止信号（见 requestSignal）停下，中止时按 throwIfAborted 抛出。
    */
   private async resolveImage(img: string, request: ChatModelRequest): Promise<string | null> {
-    const sanitize = (b64: string) => b64.replace(/[\s\r\n]+/g, '');
     const trimmed = img.trim();
-
-    // data URI → 提取 base64（兼容多参数格式如 data:image/png;charset=utf-8;base64,...）
-    const dataMatch = trimmed.match(/^data:[^,]*;base64,(.+)$/);
-    if (dataMatch) return sanitize(dataMatch[1]);
+    const clean = (s: string) => s.replace(/\s+/g, '');
+    const head = /^data:[^,]*;base64,/i.exec(trimmed)?.[0];
+    if (head) return head + clean(trimmed.slice(head.length));
 
     // HTTP(S) URL → 取回并转 base64
     if (/^https?:\/\//i.test(trimmed)) {
       try {
-        const dataUrl = await fetchImageAsDataUrl(
-          this.network.fetchUntrusted,
-          trimmed,
-          requestSignal(request, this.activation),
-        );
-        return dataUrl.slice(dataUrl.indexOf(',') + 1);
+        return await fetchImageAsDataUrl(this.network.fetchUntrusted, trimmed, requestSignal(request, this.activation));
       } catch (err) {
         // 中止不是图片取不到：这次调用随之停下
         this.throwIfAborted(request);
@@ -605,20 +609,17 @@ class OllamaClient {
       }
     }
 
-    // 其他情况：可能是本地文件路径（file:// 或绝对路径），或者已经是裸 base64。
-    // 走 ProcessService.readExternalFile 探测是否为文件，避免把路径当作 base64 送给 Ollama
-    // 触发 `illegal base64 data` 错误。读盘失败则按裸 base64 透传。
-    // 注意：不治「相对 cwd 路径」场景——该场景脆弱且需要插件层读 process.cwd，
-    // 请上游只传绝对路径或 file://。
+    // 裸 base64 也可能以斜杠开头，绝对路径和 file:// 地址先按文件读取。
+    let data: string | undefined;
     if (this.proc && (trimmed.startsWith('file://') || trimmed.startsWith('/'))) {
       try {
         const bytes = await this.proc.readExternalFile(trimmed);
-        return Buffer.from(bytes).toString('base64');
+        data = Buffer.from(bytes).toString('base64');
       } catch {
-        return sanitize(trimmed);
+        // 读取失败时按裸 base64 处理。
       }
     }
-    return sanitize(trimmed);
+    return `data:image/png;base64,${data ?? clean(trimmed)}`;
   }
 
   /**
@@ -627,7 +628,7 @@ class OllamaClient {
    */
   private async resolveImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const resolved = await Promise.all(images.map(img => this.resolveImage(img, request)));
-    const valid = resolved.filter((r): r is string => r !== null);
+    const valid = resolved.filter((r): r is string => r !== null && !r.endsWith(','));
     if (valid.length === images.length) return valid;
     this.logger.warn(`图片获取失败 ${images.length - valid.length}/${images.length} 张，按剩余的继续`);
     return valid;
@@ -654,7 +655,7 @@ class OllamaClient {
     // 多模态：Ollama 支持 images 字段（base64 或文件路径）
     if (msg.images && msg.images.length > 0 && msg.role === 'user') {
       const valid = await this.resolveImages(msg.images, request);
-      if (valid.length > 0) ollamaMsg.images = valid;
+      if (valid.length > 0) ollamaMsg.images = valid.map(url => url.slice(url.indexOf(',') + 1));
     }
 
     // 传递工具调用（assistant 消息中的）
@@ -707,9 +708,9 @@ class OllamaClient {
         // Modality order：Ollama 官方 best practice 要求 image/audio content
         // 必须在 text 之前。
         if (m.images && m.images.length > 0 && m.role === 'user') {
-          for (const b64 of await this.resolveImages(m.images, request)) {
+          for (const url of await this.resolveImages(m.images, request)) {
             hasImage = true;
-            blocks.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } });
+            blocks.push({ type: 'image_url', image_url: { url } });
           }
         }
         if (m.audios && m.audios.length > 0 && m.role === 'user') {
@@ -755,12 +756,7 @@ class OllamaClient {
     let resp: Response;
     let respText: string;
     try {
-      resp = await this.network.fetchFixed(`${this.baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
-      });
+      resp = await this.post('/v1/chat/completions', body, request);
       respText = await responseText(resp, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, httpT0);
@@ -768,7 +764,7 @@ class OllamaClient {
     if (!resp.ok) {
       this.logger.warn(`[ollama-audio] HTTP ${resp.status} 失败 ${Date.now() - httpT0}ms: ${bodyExcerpt(respText)}`);
       const Failure = resp.status >= 500 ? TransientError : TextError;
-      throw new Failure(httpErrorMessage('Ollama', resp.status, respText, sent));
+      throw new Failure(httpErrorMessage(resp.status, respText, sent));
     }
     const data = this.parseJsonBody(resp.status, respText) as {
       error?: unknown;
@@ -784,30 +780,28 @@ class OllamaClient {
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     if (data?.error) throw this.streamError(respText);
-    const choice = data.choices?.[0];
-    const message = choice?.message;
-    if (!message) throw incompleteStream();
+    const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
+    const { message, finish_reason: finishReason } = choice ?? {};
+    if (!isResponseObject(message)) throw incompleteStream();
     const rawContent = message.content ?? '';
-    const finishReason = choice.finish_reason;
     // 与 /api/chat 同一条规则：思考字段与正文开头 <think> 标签里的都算思考
     const { reasoning, content } = splitReasoning({
       content: rawContent,
       reasoning: message.reasoning_content ?? message.reasoning,
     });
-    const text = content.trim();
     if (audioCount > 0) {
       this.logger.info(
         `[ollama-audio] ${model} HTTP ${Date.now() - httpT0}ms, finish=${finishReason ?? '?'}, ` +
-          `raw=${rawContent.length}字 trim=${text.length}字, ` +
+          `raw=${rawContent.length}字 正文=${content.length}字, ` +
           `tokens prompt=${data.usage?.prompt_tokens ?? '?'} completion=${data.usage?.completion_tokens ?? '?'}`,
       );
     }
     const result: ChatResponse = {
-      content: text || null,
+      content: content || null,
       reasoningContent: reasoning || undefined,
       finishReason: finishReasonOf(finishReason),
     };
-    result.toolCalls = message.tool_calls?.map(copyToolCall);
+    result.toolCalls = readToolCalls(message.tool_calls);
     result.usage = tokenUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens);
     const total = data.usage?.total_tokens;
     if (result.usage && typeof total === 'number' && Number.isFinite(total) && total >= result.usage.totalTokens)
@@ -899,14 +893,6 @@ function resolveCapabilities(
 
 // ===== 插件入口 =====
 
-/** 解析自定义模型列表：支持逗号分隔和换行分隔 */
-function parseCustomModels(raw: string): string[] {
-  return raw
-    .split(/[,\n]/)
-    .map(s => s.trim())
-    .filter(Boolean);
-}
-
 // ===== Per-model handle：每个 model 独立的 LLMModel entry =====
 
 class OllamaModelHandle implements LLMModel {
@@ -962,7 +948,7 @@ export default definePlugin({
 
 async function start({ config, logger, lifecycle, provide, events, network, proc }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
-  const customModels = parseCustomModels(cfg.customModels);
+  const customModels = splitModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
@@ -1020,26 +1006,16 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     return true;
   }
 
-  function unregisterOne(modelId: string): void {
-    const d = registered.get(modelId);
-    if (!d) return;
-    try {
-      d.dispose();
-    } catch (err) {
-      logger.use.warn(`卸载 model entry "${modelId}" 失败: ${err}`);
-    }
-    registered.delete(modelId);
-  }
-
   /** 自动发现的模型并上 customModels（与自动发现重复的告警） */
   function withCustomModels(remoteIds: string[]): string[] {
+    const ids = [...remoteIds];
     const remoteSet = new Set(remoteIds);
     for (const cm of customModels) {
       if (remoteSet.has(cm)) {
         logger.use.warn(`自定义模型 "${cm}" 与自动发现的模型重复，请在配置中去重`);
-      }
+      } else ids.push(cm);
     }
-    return [...remoteIds, ...customModels.filter(id => !remoteSet.has(id))];
+    return ids;
   }
 
   // 初次注册。停用或停机时中止探测：模型发现中止即抛出，能力探测把中止吞成空结果，所以每次 await 之后自己查。
@@ -1102,9 +1078,14 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     for (let i = 0; i < next.length; i++) {
       if (registerOne(next[i], detectedCaps[i])) added.push(next[i]);
     }
-    for (const id of [...registered.keys()]) {
+    for (const [id, { dispose }] of [...registered]) {
       if (!nextSet.has(id)) {
-        unregisterOne(id);
+        try {
+          dispose();
+        } catch (err) {
+          logger.use.warn(`卸载 model entry "${id}" 失败: ${err}`);
+        }
+        registered.delete(id);
         removed.push(id);
       }
     }

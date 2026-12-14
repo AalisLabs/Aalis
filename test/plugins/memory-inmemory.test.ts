@@ -179,7 +179,7 @@ describe('plugin-memory-inmemory: metadata 契约', () => {
   });
 });
 
-describe('plugin-memory-inmemory: 与另两家后端的语义对齐', () => {
+describe('plugin-memory-inmemory: 消息与元数据的存取', () => {
   let app: App;
   let mem: MemoryService;
   beforeEach(async () => {
@@ -233,7 +233,7 @@ describe('plugin-memory-inmemory: 与另两家后端的语义对齐', () => {
     expect((await mem.listMetadata('ns')).map(e => e.key)).toEqual(['pre']);
   });
 
-  it('listMetadata 按 key 升序（与另两家的索引扫顺序一致）', async () => {
+  it('listMetadata 按 key 升序', async () => {
     for (const k of ['c', 'a', 'b']) await mem.saveMetadata('ord', k, { k });
     expect((await mem.listMetadata('ord')).map(e => e.key)).toEqual(['a', 'b', 'c']);
   });

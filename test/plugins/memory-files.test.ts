@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
@@ -404,19 +405,48 @@ describe('消息文件', () => {
     // 位置表建好之后那一行被改坏（核过文件之后、读之前被手改）：报错点名文件与这个位置此刻所在的行
     sameStamp(archive, '"m2",', '"m2" ');
     await expect(mem.getMessagesBySessionRange('s', 3000, 3000)).rejects.toThrow(
-      `消息文件 ${archive} 第 3 行不是带数字 timestamp 的 JSON 对象`,
+      `消息文件 ${archive} 第 3 行不是有效的消息记录`,
     );
   });
 
-  it('一行读不出（不是 JSON、不是对象、没有数字 timestamp）时报错点名文件与行号，不跳过，改动也不写', async () => {
+  it('一行的编码、格式或消息字段无效时报错点名文件与行号，不跳过，改动也不写', async () => {
     const { mem, dir } = await open();
     await mem.saveMessage('s', msg('m0', 1000));
     const file = messagesFile(dir, 's');
 
-    for (const bad of ['{"role":"user"', 'null', '[1]', '{"role":"user","content":"x","timestamp":"1000"}']) {
+    for (const bad of [
+      '{"role":"user"',
+      'null',
+      '[1]',
+      '{"role":"user","content":"x","timestamp":"1000"}',
+      '{"role":"user","content":"甲","timestamp":1e400}',
+      '{"role":"assistant","content":null,"timestamp":1,"toolCalls":{}}',
+      ...[
+        { role: 1 },
+        { content: false },
+        { kind: 1 },
+        { metadata: [] },
+        { archived: 1 },
+        { segments: [null] },
+        { segments: [{ type: 'text', content: 7 }] },
+        { segments: [{ type: 'other', name: 'a', args: {} }] },
+        { segments: [{ type: 'tool_call', name: 4, args: {} }] },
+        { segments: [{ type: 'tool_call', name: 'a', args: {}, result: 1 }] },
+        { segments: [{ type: 'tool_call', name: 'a', args: {}, callId: 1 }] },
+        { segments: [{ type: 'reasoning_text', content: 2 }] },
+        { toolCalls: [{ type: 'other', id: 'x', function: { name: 'a', arguments: '{}' } }] },
+        { toolCalls: [{ type: 'function', id: 1, function: { name: 'a', arguments: '{}' } }] },
+        { toolCalls: [{ type: 'function', id: 'x', function: { name: 2, arguments: '{}' } }] },
+        { segments: [{ type: 'reasoning_text', content: 'a', tokens: '2' }] },
+        { segments: [{ type: 'rejected', reason: 3 }] },
+        { segments: [{ type: 'tool_call', name: 'a', args: {}, endTime: 'x' }] },
+        { segments: [{ type: 'tool_call', name: 'a', args: [] }] },
+        { toolCalls: [{ type: 'function', id: 'x', function: { name: 'a', arguments: {} } }] },
+      ].map(fields => JSON.stringify({ ...msg('x', 1), ...fields })),
+    ]) {
       const text = `${JSON.stringify(msg('m0', 1000))}\n\n${bad}\n`;
       writeFileSync(file, text);
-      const named = `消息文件 ${file} 第 3 行不是带数字 timestamp 的 JSON 对象`;
+      const named = `消息文件 ${file} 第 3 行不是有效的消息记录`;
       await expect(mem.getHistory('s')).rejects.toThrow(named);
       await expect(mem.archiveSpan('s', { count: 1, keep: [] })).rejects.toThrow(named);
       expect(readFileSync(file, 'utf8')).toBe(text);
@@ -445,7 +475,7 @@ describe('消息文件', () => {
 
     // 第 250 条前面有 5 个空行
     writeFileSync(file, text(rows.map((row, i) => (i === 250 ? '[1]' : row))));
-    await expect(mem.getHistory('s')).rejects.toThrow(`消息文件 ${file} 第 256 行不是带数字 timestamp 的 JSON 对象`);
+    await expect(mem.getHistory('s')).rejects.toThrow(`消息文件 ${file} 第 256 行不是有效的消息记录`);
   });
 
   it('归档文件里一行读不出时，用到归档的读法报错点名文件与行号；取历史与数条数只读活跃文件，照常', async () => {
@@ -454,7 +484,7 @@ describe('消息文件', () => {
     const archive = archiveFile(dir, 's');
     mkdirSync(join(dir, 'archive'));
     writeFileSync(archive, `${JSON.stringify(msg('a0', 500))}\n\n[1]\n`);
-    const named = `消息文件 ${archive} 第 3 行不是带数字 timestamp 的 JSON 对象`;
+    const named = `消息文件 ${archive} 第 3 行不是有效的消息记录`;
 
     await expect(mem.getFullHistory('s')).rejects.toThrow(named);
     await expect(mem.getMessagesBySessionRange('s', 0, 9999)).rejects.toThrow(named);
@@ -969,4 +999,57 @@ describe('存放位置', () => {
     );
     expect(mem).toBeUndefined();
   });
+});
+
+it('停用必须等已发起的 clearAll 实际删完消息文件', async () => {
+  const { app, mem, dir } = await open();
+  await mem.saveMessage('s', msg('正文', 1));
+  const clearing = mem.clearAll();
+  await app.stop();
+  const remained = existsSync(messagesFile(dir, 's'));
+  await clearing;
+  expect(remained).toBe(false);
+});
+it.each([0.5, 1.5])('跨会话上限 %s 时应按整条读取最新一条', async crossSessionMaxLimit => {
+  const { mem } = await open({ crossSessionMaxLimit });
+  for (const ts of [1, 2, 3]) await mem.saveMessage('s', msg('正文', ts));
+  const recent = await mem.getRecentMessagesAcrossSessions({ limit: 10 });
+  expect(recent.map(r => r.message.timestamp)).toEqual([3]);
+});
+it('顺序追加 128 条不应反复拷贝整份旧索引', async () => {
+  const { mem, dir } = await open();
+  mkdirSync(join(dir, 'messages'), { recursive: true });
+  const file = messagesFile(dir, 's');
+  const count = 50000;
+  writeFileSync(file, `${JSON.stringify(msg('正文', 1))}\n`.repeat(count));
+  expect(await mem.countHistory('s')).toBe(count);
+  let bytes = 0;
+  const copy = vi.spyOn(Float64Array.prototype, 'set');
+  try {
+    for (let i = 0; i < 128; i++) {
+      await mem.saveMessage('s', msg('正文', i + 2));
+      for (const [source] of copy.mock.calls) {
+        if (source instanceof Float64Array) bytes += source.byteLength;
+      }
+      copy.mockClear();
+    }
+  } finally {
+    copy.mockRestore();
+  }
+  expect(await mem.countHistory('s')).toBe(count + 128);
+  expect((await mem.getHistory('s', 129)).map(m => m.timestamp)).toEqual(Array.from({ length: 129 }, (_, i) => i + 1));
+  // 当前每行四个 double，预留搬两次全表的余量给扩容。
+  expect(bytes).toBeLessThanOrEqual(2 * (count + 128) * 4 * 8);
+});
+
+it('非法 UTF-8 的正文拒绝归档，原字节保留', async () => {
+  const { mem, dir } = await open();
+  await mem.saveMessage('s', msg('x', 1));
+  const file = messagesFile(dir, 's');
+  const bytes = readFileSync(file);
+  bytes[bytes.indexOf('x')] = 255;
+  writeFileSync(file, bytes);
+  await expect(mem.archiveSpan('s', { count: 1, keep: [] })).rejects.toThrow('第 1 行');
+  await expect(mem.getFullHistory('s')).rejects.toThrow('第 1 行');
+  expect(readFileSync(file)).toEqual(bytes);
 });

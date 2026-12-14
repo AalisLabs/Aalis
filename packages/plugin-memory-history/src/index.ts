@@ -7,7 +7,7 @@
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
  *   - 能取哪些会话的消息按会话管理给的判定逐条判（accessOf）：被动注入只取被动的取法能取的（在会话管理的「自动带进来的
  *     会话」里）；recent_messages 取在范围内的，够工具普通门槛的人范围外的也取。
- *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用判定。
+ *   - 注入不注入按会话设（injectEnabled）。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
  *
@@ -168,7 +168,7 @@ export default definePlugin({
     logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
     /**
-     * 当前会话之外的近期消息，按时间升序。超取（limit 的十倍、封顶 1000）后从新到旧逐条取会话管理给的判定（同一会话只判一次），
+     * 近期消息按时间升序，默认排除当前会话，关闭 excludeCurrentSession 时可包含当前会话。超取（limit 的十倍、封顶 1000）后从新到旧逐条取会话管理给的判定（同一会话只判一次），
      * keep 不留的不占名额，留下的再按每会话上限与总数截
      */
     async function queryRecent(

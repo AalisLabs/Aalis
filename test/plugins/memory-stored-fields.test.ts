@@ -207,6 +207,13 @@ describe.each(MEMORY_BACKENDS)('%s：存的字段与读回', (_name, open) => {
     return opened.mem;
   }
 
+  it('空串替换只在完整字符之间插入', async () => {
+    const mem = await fresh();
+    await mem.saveMessage('s', { role: 'user', timestamp: 1, content: '𠀀甲' });
+    await mem.updateMessageContent('s', '', 'X');
+    expect((await mem.getHistory('s'))[0].content).toBe('X𠀀X甲X');
+  });
+
   it('saveMessage 之后各种读法读回的都是规则里的样子；没给时间戳的补写入时刻', async () => {
     const mem = await fresh();
     for (const c of CASES) await mem.saveMessage('s', written(c));
@@ -337,4 +344,22 @@ describe('mongodb：以前写下的文档', () => {
     expect(await mem.getFullHistory('s', Infinity)).toEqual([expected]);
     expect(await mem.readEntries('s', { limit: 10 })).toEqual([{ message: expected, archived: false }]);
   });
+});
+
+it.each(MEMORY_BACKENDS)('%s 按空串 kind 筛选与排除，缺省 kind 单独处理', async (_, open) => {
+  const { mem, stop } = await open();
+  try {
+    const message = { role: 'user' as const, timestamp: 1, content: '正文' };
+    await mem.saveMessage('s', { ...message, kind: '' });
+    await mem.saveMessage('s', { ...message, timestamp: 2 });
+    expect((await mem.getMessagesBySessionRange('s', 0, 3, undefined, [''])).map(m => m.timestamp)).toEqual([2]);
+    expect((await mem.getMessagesBySessionRange('s', 0, 1)).map(m => m.timestamp)).toEqual([1]);
+    expect(await mem.getRecentMessagesAcrossSessions({ limit: 2, roles: ['assistant'] })).toEqual([]);
+    for (const key of ['kinds', 'excludeKinds']) {
+      const records = await mem.getRecentMessagesAcrossSessions({ limit: 2, [key]: [''] });
+      expect(records.map(r => r.message.timestamp)).toEqual([key === 'kinds' ? 1 : 2]);
+    }
+  } finally {
+    await stop();
+  }
 });

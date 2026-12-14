@@ -1,5 +1,6 @@
 import { events } from '@aalis/api-events';
 import {
+  acceptToolId,
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
@@ -8,6 +9,10 @@ import {
   idleTimeout,
   imageCount,
   incompleteStream,
+  isCount,
+  isNonBlank,
+  isResponseIndex,
+  isResponseObject,
   LLMCapabilities,
   type LLMCapability,
   type LLMModel,
@@ -23,6 +28,7 @@ import {
   type ThinkingLevels,
   TransientError,
   thinkingLevelsOf,
+  tokenUsage,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -182,7 +188,7 @@ const textBlocks = (text: string | null | undefined): BetaTextBlockParam[] =>
 function inputOf(args: string): Record<string, unknown> {
   try {
     const input: unknown = JSON.parse(args);
-    if (typeof input === 'object' && input !== null && !Array.isArray(input)) return input as Record<string, unknown>;
+    if (isResponseObject(input)) return input as Record<string, unknown>;
   } catch {}
   return {};
 }
@@ -227,16 +233,15 @@ function reportOf(info: unknown): ModelReport {
   return {
     contextLength: count(data.max_input_tokens),
     maxOutputTokens: count(data.max_tokens),
-    capabilities:
-      typeof caps === 'object' && caps !== null && !Array.isArray(caps)
-        ? [
-            Chat,
-            ToolCalling,
-            Streaming,
-            ...(caps.image_input?.supported === true ? [Vision] : []),
-            ...(caps.thinking?.types?.adaptive?.supported === true ? [Thinking] : []),
-          ]
-        : undefined,
+    capabilities: isResponseObject(caps)
+      ? [
+          Chat,
+          ToolCalling,
+          Streaming,
+          ...(caps.image_input?.supported === true ? [Vision] : []),
+          ...(caps.thinking?.types?.adaptive?.supported === true ? [Thinking] : []),
+        ]
+      : undefined,
   };
 }
 
@@ -318,12 +323,14 @@ class AnthropicClient {
     if (request.signal?.aborted) return request.signal.reason;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn('Anthropic 请求失败:', err);
-    if (timer.aborted) return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
+    if (timer.aborted && !(err instanceof APIError && err.status !== undefined))
+      return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
     if (err instanceof APIConnectionError) {
       // SDK 把读应答体途中的断开（底层报 terminated）也包成 APIConnectionError，原始错误在 cause
       const lost = err.cause instanceof Error && err.cause.message === 'terminated';
       return new TransientError(t(lost ? 'connectionLost' : 'unreachable'));
     }
+    if (err instanceof SyntaxError) return incompleteStream();
     if (!(err instanceof APIError)) return err;
     const upstream = err.apiMessage ? t('upstreamMessage', { message: bodyExcerpt(err.apiMessage) }) : t('seeLogs');
     if (err.status === undefined) {
@@ -368,17 +375,20 @@ class AnthropicClient {
 
   /**
    * 一次回复的流式事件交成契约的增量：正文、思考、工具调用的名字与参数逐段交出并重新计时，done 那一段带工具调用、结束原因、
-   * 用量与 replay（用量只在这里交一次：交过一段的流不再重发，开头就交的话紧跟着的过载就重试不了）。读流途中中止时 SDK 不抛、
+   * 用量与 replay。累计用量随下一段交给记账层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
    * 静默结束迭代，读完先按信号抛出中止原因
    */
   private async *read(
     stream: AsyncIterable<BetaRawMessageStreamEvent>,
     timer: ReturnType<typeof idleTimeout>,
   ): AsyncIterable<ChatStreamChunk> {
-    /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，args 是工具调用的参数原文 */
+    /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，tools 记录工具调用的位次与参数原文 */
     let blocks: ReplayBlock[] = [];
+    const seen = new Set<number>();
     const open = new Map<number, ReplayBlock>();
-    const args = new Map<BetaToolUseBlockParam, string>();
+    const tools = new Map<BetaToolUseBlockParam, { index: number; json: string }>();
+    const ids = new Set<string>();
+    let snapshot: ChatResponse['usage'];
     const usage: { input?: number; output?: number; read?: number; write?: number } = {};
     let stopReason: BetaStopReason | null = null;
     let stopDetails: BetaRefusalStopDetails | null = null;
@@ -390,29 +400,30 @@ class AnthropicClient {
       cache_creation_input_tokens?: number | null;
     }) => {
       // message_delta 里的是累计值，没报的字段为 null，照 message_start 的
-      usage.input = u.input_tokens ?? usage.input;
-      usage.output = u.output_tokens ?? usage.output;
-      usage.read = u.cache_read_input_tokens ?? usage.read;
-      usage.write = u.cache_creation_input_tokens ?? usage.write;
+      if (isCount(u.input_tokens)) usage.input = u.input_tokens;
+      if (isCount(u.output_tokens)) usage.output = u.output_tokens;
+      if (isCount(u.cache_read_input_tokens)) usage.read = u.cache_read_input_tokens;
+      if (isCount(u.cache_creation_input_tokens)) usage.write = u.cache_creation_input_tokens;
+      const prompt = usage.input === undefined ? undefined : usage.input + (usage.read ?? 0) + (usage.write ?? 0);
+      snapshot = tokenUsage(prompt, usage.output, usage.read);
+      if (snapshot && usage.write !== undefined) snapshot.cacheWritePromptTokens = usage.write;
     };
     /** 工具调用的生成进度：序号是它在留下的工具调用里的位置 */
-    const progress = (block: BetaToolUseBlockParam): ChatStreamChunk => ({
-      toolCallProgress: {
-        index: blocks.filter(b => b.type === 'tool_use').indexOf(block),
-        name: block.name,
-        charsAccumulated: args.get(block)?.length ?? 0,
-      },
-    });
+    const progress = (block: BetaToolUseBlockParam): ChatStreamChunk => {
+      const { index, json } = tools.get(block)!;
+      return { usage: snapshot, toolCallProgress: { index, name: block.name, charsAccumulated: json.length } };
+    };
     /** 正文或思考的一段写进它的块，不是空的就重新计时并交出 */
     function* append(block: BetaTextBlockParam | BetaThinkingBlockParam, text: string): Generator<ChatStreamChunk> {
+      if (typeof text !== 'string') throw incompleteStream();
       if (!text) return;
       timer.touch();
       if (block.type === 'text') {
         block.text += text;
-        yield { contentDelta: text };
+        yield { contentDelta: text, usage: snapshot };
       } else {
         block.thinking += text;
-        yield { reasoningDelta: text };
+        yield { reasoningDelta: text, usage: snapshot };
       }
     }
 
@@ -434,9 +445,15 @@ class AnthropicClient {
           break;
         case 'content_block_start': {
           const start = event.content_block;
+          if (!isResponseIndex(event.index) || seen.has(event.index) || !isResponseObject(start))
+            throw incompleteStream();
+          seen.add(event.index);
           if (start.type === 'fallback') {
             // 服务端回退：回退之前的思考与工具调用不带回、不执行（只有文本作为接着写的上文交给备用模型），回退块留在原处，
             // 服务端靠它核对两边的思考
+            tools.clear();
+            ids.clear();
+            open.clear();
             blocks = blocks.filter(b => b.type === 'text' || b.type === 'fallback');
             blocks.push({ type: 'fallback', from: start.from, to: start.to, trigger: start.trigger });
             this.logger.info(
@@ -455,8 +472,11 @@ class AnthropicClient {
             yield* append(keep({ type: 'thinking', thinking: '', signature: start.signature }), start.thinking);
           } else if (start.type === 'redacted_thinking') keep({ type: 'redacted_thinking', data: start.data });
           else if (start.type === 'tool_use') {
+            if (!isNonBlank(start.name) || !isResponseObject(start.input)) throw incompleteStream();
+            acceptToolId(ids, start.id);
             const block = keep({ type: 'tool_use', id: start.id, name: start.name, input: start.input });
 
+            tools.set(block, { index: tools.size, json: '' });
             timer.touch();
             yield progress(block);
           }
@@ -468,8 +488,10 @@ class AnthropicClient {
           if (delta.type === 'text_delta' && block?.type === 'text') yield* append(block, delta.text);
           else if (delta.type === 'thinking_delta' && block?.type === 'thinking') yield* append(block, delta.thinking);
           else if (delta.type === 'signature_delta' && block?.type === 'thinking') block.signature += delta.signature;
-          else if (delta.type === 'input_json_delta' && block?.type === 'tool_use' && delta.partial_json) {
-            args.set(block, (args.get(block) ?? '') + delta.partial_json);
+          else if (delta.type === 'input_json_delta') {
+            if (block?.type !== 'tool_use' || typeof delta.partial_json !== 'string') throw incompleteStream();
+            if (!delta.partial_json) break;
+            tools.get(block)!.json += delta.partial_json;
             timer.touch();
             yield progress(block);
           }
@@ -490,40 +512,25 @@ class AnthropicClient {
         `Anthropic 拒答（${stopDetails?.category ?? '未分类'}）${stopDetails?.explanation ? `：${stopDetails.explanation}` : ''}`,
       );
     }
-    const toolUses = blocks.filter(b => b.type === 'tool_use');
-    for (const block of toolUses) {
-      const json = args.get(block);
-      if (json !== undefined) block.input = inputOf(json);
-      else if (block.input && typeof block.input === 'object' && Object.keys(block.input).length)
-        args.set(block, JSON.stringify(block.input));
+    const calls: ToolCall[] = [];
+    if (!refused) {
+      if (open.size) throw incompleteStream();
+      for (const [block, { json }] of tools) {
+        if (json) block.input = inputOf(json);
+        const args = json || (Object.keys(block.input as object).length ? JSON.stringify(block.input) : '');
+        calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: args } });
+      }
     }
-    const promptTokens = usage.input === undefined ? undefined : usage.input + (usage.read ?? 0) + (usage.write ?? 0);
     yield {
       done: true,
-      toolCalls:
-        refused || toolUses.length === 0
-          ? undefined
-          : toolUses.map(block => ({
-              id: block.id,
-              type: 'function',
-              function: { name: block.name, arguments: args.get(block) ?? '' },
-            })),
+      toolCalls: calls.length ? calls : undefined,
       finishReason:
         stopReason === null
           ? undefined
           : Object.hasOwn(FINISH_REASONS, stopReason)
             ? FINISH_REASONS[stopReason]
             : 'other',
-      usage:
-        promptTokens === undefined || usage.output === undefined
-          ? undefined
-          : {
-              promptTokens,
-              completionTokens: usage.output,
-              totalTokens: promptTokens + usage.output,
-              cachedPromptTokens: usage.read,
-              cacheWritePromptTokens: usage.write,
-            },
+      usage: snapshot,
       replay: refused
         ? undefined
         : { format: REPLAY_FORMAT, data: blocks.filter(b => b.type !== 'text' || b.text.trim()) },
@@ -591,9 +598,10 @@ class AnthropicClient {
     for (const [role, content] of turns) {
       if (content.length === 0) continue;
       const last = messages.at(-1);
-      // 并成新数组，不改原数组：内容可能就是调用方消息上的 replay
-      if (last?.role === role) last.content = [...last.content, ...content];
-      else messages.push({ role, content });
+      // 首块也复制，追加时不改调用方的 replay。
+      if (last?.role === role) {
+        for (const block of content) last.content.push(block);
+      } else messages.push({ role, content: [...content] });
     }
     if (messages[0]?.role !== 'user') messages.unshift({ role: 'user', content: textBlocks(EARLIER_CONTEXT) });
     return { system, messages };
@@ -652,14 +660,15 @@ class AnthropicClient {
             return undefined;
           }
         }
-        const head = /^data:image\/(jpe?g|png|gif|webp);base64,/i.exec(url);
-        if (!head) {
+        const match = /^data:image\/(jpe?g|png|gif|webp);base64,(.*)$/is.exec(url);
+        if (!match?.[2].trim()) {
           this.logger.warn(`模型服务不收这种图片，这张不交给模型: ${url.slice(0, 40)}`);
           return undefined;
         }
-        const type = head[1].toLowerCase();
+        const [, format, data] = match;
+        const type = format.toLowerCase();
         const media_type = `image/${type === 'jpg' ? 'jpeg' : type}` as BetaBase64ImageSource['media_type'];
-        return { type: 'image', source: { type: 'base64', media_type, data: url.slice(head[0].length) } };
+        return { type: 'image', source: { type: 'base64', media_type, data } };
       }),
     );
     return blocks.filter(block => block !== undefined);
@@ -750,7 +759,7 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
       capabilities,
       capabilities.includes(Thinking) ? thinking : undefined,
     );
-    provide.use(llm, metered(retrying(handle, events.use), events.use), {
+    provide.use(llm, metered(retrying(handle, events.use), events.use, { finalUsageOnly: true }), {
       label: `${baseLabel} / ${id}`,
       entryId: `${lifecycle.use.id}/${id}`,
     });

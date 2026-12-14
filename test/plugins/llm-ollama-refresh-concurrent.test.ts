@@ -19,6 +19,32 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+async function setup(tags: () => string[], show: (model: string) => Promise<void>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/api/tags')) return Response.json({ models: tags().map(name => ({ name })) });
+      if (u.endsWith('/api/show')) {
+        const { model } = JSON.parse(String(init?.body)) as { model: string };
+        await show(model);
+        return Response.json({ capabilities: ['completion'] });
+      }
+      throw new Error(`意外的请求 ${u}`);
+    }),
+  );
+
+  const app = new App({ logger: silentLogger() });
+  provideEvents(app);
+  await registerNetwork(app);
+  apps.push(app);
+  await app.plugins.register(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
+  const [entry] = app.bind({ services }).services.use.all(llm);
+  if (!entry?.instance.refresh) throw new Error('ollama 未登记可刷新的条目');
+
+  return entry.instance.refresh;
+}
+
 describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
   it('两次刷新同时发现同一个新模型，added 合计只有一次', async () => {
     let tags = ['qwen3:8b'];
@@ -27,33 +53,17 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const u = String(url);
-        if (u.endsWith('/api/tags')) return Response.json({ models: tags.map(name => ({ name })) });
-        if (u.endsWith('/api/show')) {
-          const { model } = JSON.parse(String(init?.body)) as { model: string };
-          if (model === 'llama3:8b') {
-            showCallsForNew++;
-            await gate;
-          }
-          return Response.json({ capabilities: ['completion'] });
+    const refresh = await setup(
+      () => tags,
+      async model => {
+        if (model === 'llama3:8b') {
+          showCallsForNew++;
+          await gate;
         }
-        throw new Error(`意外的请求 ${u}`);
-      }),
+      },
     );
-
-    const app = new App({ logger: silentLogger() });
-    provideEvents(app);
-    await registerNetwork(app);
-    apps.push(app);
-    await app.plugins.register(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
-    const [entry] = app.bind({ services }).services.use.all(llm);
-    if (!entry?.instance.refresh) throw new Error('ollama 未登记可刷新的条目');
-
     tags = ['qwen3:8b', 'llama3:8b'];
-    const both = Promise.all([entry.instance.refresh(), entry.instance.refresh()]);
+    const both = Promise.all([refresh(), refresh()]);
     // 两次刷新都停在新模型的能力探测上，再一起放行
     await vi.waitFor(() => expect(showCallsForNew).toBe(2));
     release();
@@ -69,33 +79,17 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
     let tags = ['qwen3:8b'];
     let inflight = 0;
     const releases = new Map<string, () => void>();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const u = String(url);
-        if (u.endsWith('/api/tags')) return Response.json({ models: tags.map(name => ({ name })) });
-        if (u.endsWith('/api/show')) {
-          const { model } = JSON.parse(String(init?.body)) as { model: string };
-          if (fresh.includes(model)) {
-            inflight++;
-            await new Promise<void>(resolve => releases.set(model, resolve));
-          }
-          return Response.json({ capabilities: ['completion'] });
+    const refresh = await setup(
+      () => tags,
+      async model => {
+        if (fresh.includes(model)) {
+          inflight++;
+          await new Promise<void>(resolve => releases.set(model, resolve));
         }
-        throw new Error(`意外的请求 ${u}`);
-      }),
+      },
     );
-
-    const app = new App({ logger: silentLogger() });
-    provideEvents(app);
-    await registerNetwork(app);
-    apps.push(app);
-    await app.plugins.register(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
-    const [entry] = app.bind({ services }).services.use.all(llm);
-    if (!entry?.instance.refresh) throw new Error('ollama 未登记可刷新的条目');
-
     tags = ['qwen3:8b', ...fresh];
-    const pending = entry.instance.refresh();
+    const pending = refresh();
     // 串行探测时同一时刻只有一个在飞，到不了 3
     await vi.waitFor(() => expect(inflight).toBe(3));
     // 倒序放行：登记不能跟着探测的完成顺序走

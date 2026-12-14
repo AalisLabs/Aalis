@@ -3,7 +3,7 @@ import type {} from '@aalis/api-contributions'; // declaration merging 锚点（
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
-import type { TextRef } from '@aalis/schema-i18n';
+import { isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 
 /** 优先使用消息的可见正文，避免把结构化回复的外层字段当作正文。 */
@@ -14,7 +14,7 @@ export function visibleText(m: Message): string {
 
 /** 按字面替换正文，替换文本中的美元符也原样写入。 */
 export function replaceLiteral(content: string, from: string, to: string): string {
-  return content.replaceAll(from, () => to);
+  return content.replaceAll(from || /(?:)/gu, () => to);
 }
 
 export function unreadableKeys(keys: string[], entries: MetadataEntry[]): string[] {
@@ -78,6 +78,64 @@ export type MetadataOp =
 export interface HistoryEntry {
   message: Message;
   archived: boolean;
+}
+
+export function storedEntries(entries: readonly HistoryEntry[]) {
+  return entries.map(({ message, archived }) => ({ message: storedMessage(message), archived }));
+}
+
+export const last = <T>(items: readonly T[], n: number) => items.slice(Math.max(0, items.length - n));
+
+export function queryLimit(value: number) {
+  return Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value)));
+}
+
+export function recentQuery(query: RecentMessagesAcrossSessionsQuery, max: number) {
+  const roles: Message['role'][] = query.roles?.length ? query.roles : ['user', 'assistant'];
+  return { roles, limit: Math.max(0, Math.min(query.limit, max)) };
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const optionalString = (value: unknown) => value === undefined || typeof value === 'string';
+
+function segment(value: unknown) {
+  if (!isRecord(value)) return false;
+  if (value.type === 'text') return typeof value.content === 'string';
+  if (value.type === 'rejected') return typeof value.reason === 'string' || isTextRef(value.reason);
+  if ([value.startTime, value.endTime].some(n => n !== undefined && !Number.isFinite(n))) return false;
+  if (value.type === 'reasoning_text')
+    return typeof value.content === 'string' && (value.tokens === undefined || Number.isFinite(value.tokens));
+  return (
+    value.type === 'tool_call' &&
+    typeof value.name === 'string' &&
+    isRecord(value.args) &&
+    optionalString(value.result) &&
+    optionalString(value.callId)
+  );
+}
+
+/** 从持久化记录读回的消息。工具参数保留原串，调用方按工具定义解析。 */
+export function isStoredMessage(m: unknown): m is Message & { timestamp: number } {
+  return (
+    isRecord(m) &&
+    Number.isSafeInteger(m.timestamp) &&
+    typeof m.role === 'string' &&
+    (typeof m.content === 'string' || m.content === null) &&
+    [m.kind, m.reasoningContent, m.toolCallId, m.name].every(optionalString) &&
+    (m.metadata === undefined || isRecord(m.metadata)) &&
+    (m.segments === undefined || (Array.isArray(m.segments) && m.segments.every(segment))) &&
+    (m.toolCalls === undefined ||
+      (Array.isArray(m.toolCalls) &&
+        m.toolCalls.every(
+          c =>
+            c?.type === 'function' &&
+            typeof c.id === 'string' &&
+            typeof c.function?.name === 'string' &&
+            typeof c.function.arguments === 'string',
+        )))
+  );
 }
 
 export type ArchiveVerifier = (selected: readonly Message[]) => void;
@@ -421,7 +479,7 @@ export async function readSince(
     const reached = messages.length > 0 && (messages[0].timestamp ?? 0) < since;
     if (exhausted || (reached && before.length >= lead)) {
       return {
-        lead: before.slice(Math.max(0, before.length - lead)),
+        lead: last(before, lead),
         window: messages.filter(m => (m.timestamp ?? 0) >= since && keep(m)),
       };
     }

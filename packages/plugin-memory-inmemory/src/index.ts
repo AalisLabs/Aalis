@@ -1,13 +1,17 @@
 import {
   type ArchiveVerifier,
   type HistoryEntry,
+  last,
   type MemoryService,
   type MetadataEntry,
   type MetadataOp,
   memory,
+  queryLimit,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  recentQuery,
   replaceLiteral,
+  storedEntries,
   storedMessage,
   storedValue,
 } from '@aalis/api-memory';
@@ -19,18 +23,15 @@ import { t } from './texts.js';
 
 // ===== InMemoryFallbackService 实现 =====
 
-/** 最近 limit 条：limit 为 0 时为空（slice(-0) 是全部），为 Infinity 时为全部 */
-function recent<T>(items: T[], limit: number): T[] {
-  return items.slice(Math.max(0, items.length - limit));
-}
+type StoredEntry = ReturnType<typeof storedEntries>[number];
 
 /** 历史按时间升序，找满足下界的第一条。 */
-function lowerBound(history: HistoryEntry[], timestamp: number, exclusive = false) {
+function lowerBound(history: StoredEntry[], timestamp: number, exclusive = false) {
   let lo = 0,
     hi = history.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    const ts = history[mid].message.timestamp!;
+    const ts = history[mid].message.timestamp;
     if (exclusive ? ts <= timestamp : ts < timestamp) lo = mid + 1;
     else hi = mid;
   }
@@ -42,19 +43,19 @@ class InMemoryFallbackService implements MemoryService {
    * 每个会话一个按时间排（同毫秒按写入序）的数组：留下的原文早于之后归档的消息，活跃与归档分两个数组就只能表达「归档的都在
    * 前面」，完整历史的次序会错。写入按时间戳插到位置上，getHistory、getFullHistory 与 archiveSpan 数位置都按这个次序
    */
-  private sessions = new Map<string, HistoryEntry[]>();
+  private sessions = new Map<string, StoredEntry[]>();
   /** namespace → key → { data, updatedAt }。 */
   private metadata = new Map<string, Map<string, { data: Record<string, unknown>; updatedAt: number }>>();
   private readonly rangeQueryLimit: number;
   private readonly crossSessionMaxLimit: number;
 
   constructor(opts: { rangeQueryLimit: number; crossSessionMaxLimit: number }) {
-    this.rangeQueryLimit = Math.max(1, Math.floor(opts.rangeQueryLimit));
-    this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit);
+    this.rangeQueryLimit = queryLimit(opts.rangeQueryLimit);
+    this.crossSessionMaxLimit = queryLimit(opts.crossSessionMaxLimit);
   }
 
   /** 这个会话的条目，没有时建一个空的 */
-  private history(sessionId: string): HistoryEntry[] {
+  private history(sessionId: string): StoredEntry[] {
     let history = this.sessions.get(sessionId);
     if (!history) {
       history = [];
@@ -68,7 +69,7 @@ class InMemoryFallbackService implements MemoryService {
     const history = this.history(sessionId);
     // 插在最后一条不晚于它的之后：同毫秒的按写入序
     const entry = { archived: false, message: stored };
-    if (history.length && history[history.length - 1].message.timestamp! > stored.timestamp)
+    if (history.length && history[history.length - 1].message.timestamp > stored.timestamp)
       history.splice(lowerBound(history, stored.timestamp, true), 0, entry);
     else history.push(entry);
   }
@@ -76,7 +77,7 @@ class InMemoryFallbackService implements MemoryService {
   async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
     if (entries.length === 0) return;
     // 先把整批存成要存的样子：不可序列化的让整批不生效
-    const stored = entries.map(({ message, archived }) => ({ message: storedMessage(message), archived }));
+    const stored = storedEntries(entries);
     const history = this.history(sessionId);
     for (const entry of stored) history.push(entry);
   }
@@ -96,7 +97,7 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   /** 这个会话的活跃（未归档）条目，按时间（同毫秒按写入序） */
-  private active(sessionId: string): HistoryEntry[] {
+  private active(sessionId: string): StoredEntry[] {
     return (this.sessions.get(sessionId) ?? []).filter(e => !e.archived);
   }
 
@@ -138,7 +139,7 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
-    return structuredClone(recent(this.sessions.get(sessionId) ?? [], limit).map(e => e.message));
+    return structuredClone(last(this.sessions.get(sessionId) ?? [], limit).map(e => e.message));
   }
 
   async getMessagesBySessionRange(
@@ -153,32 +154,30 @@ class InMemoryFallbackService implements MemoryService {
     const result: Message[] = [];
     for (let i = lowerBound(history, fromTs); i < history.length && result.length < this.rangeQueryLimit; i++) {
       const m = history[i].message;
-      if (m.timestamp! > toTs) break;
+      if (m.timestamp > toTs) break;
       if (roles?.length && !roles.includes(m.role)) continue;
-      if (m.kind && excludeKindSet?.has(m.kind)) continue;
+      if (m.kind !== undefined && excludeKindSet?.has(m.kind)) continue;
       result.push(m);
     }
     return structuredClone(result);
   }
 
   async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const limit = Math.max(0, Math.min(query.limit, this.crossSessionMaxLimit));
-    const roles = query.roles && query.roles.length > 0 ? query.roles : (['user', 'assistant'] as Message['role'][]);
+    const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
     const roleSet = new Set(roles);
     const excludeSet =
       query.excludeSessionIds && query.excludeSessionIds.length > 0 ? new Set(query.excludeSessionIds) : null;
     const kindSet = query.kinds && query.kinds.length > 0 ? new Set(query.kinds) : null;
     const excludeKindSet = query.excludeKinds && query.excludeKinds.length > 0 ? new Set(query.excludeKinds) : null;
 
-    const all: RecentMessageRecord[] = [];
+    const all: { sessionId: string; message: StoredEntry['message'] }[] = [];
     for (const sessionId of this.sessions.keys()) {
       if (excludeSet?.has(sessionId)) continue;
       for (const { message: m } of this.active(sessionId)) {
         if (!roleSet.has(m.role)) continue;
-        if (kindSet && (!m.kind || !kindSet.has(m.kind))) continue;
-        if (excludeKindSet && m.kind && excludeKindSet.has(m.kind)) continue;
-        const ts = m.timestamp ?? 0;
-        if (typeof query.sinceTs === 'number' && ts < query.sinceTs) continue;
+        if (kindSet && (m.kind === undefined || !kindSet.has(m.kind))) continue;
+        if (excludeKindSet && m.kind !== undefined && excludeKindSet.has(m.kind)) continue;
+        if (typeof query.sinceTs === 'number' && m.timestamp < query.sinceTs) continue;
         if (typeof query.platform === 'string') {
           const p = m.metadata?.[WellKnownMetadataKeys.Platform];
           if (p !== query.platform) continue;
@@ -186,7 +185,7 @@ class InMemoryFallbackService implements MemoryService {
         all.push({ sessionId, message: m });
       }
     }
-    all.sort((a, b) => (b.message.timestamp ?? 0) - (a.message.timestamp ?? 0));
+    all.sort((a, b) => b.message.timestamp - a.message.timestamp);
     return structuredClone(all.slice(0, limit).reverse());
   }
 
@@ -218,9 +217,7 @@ class InMemoryFallbackService implements MemoryService {
   }
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
-    const d = this.metadata.get(namespace)?.get(key)?.data;
-    // 调用方修改读回的对象不影响存储。
-    return d === undefined ? undefined : (JSON.parse(JSON.stringify(d)) as Record<string, unknown>);
+    return structuredClone(this.metadata.get(namespace)?.get(key)?.data);
   }
 
   async listMetadata(namespace: string): Promise<MetadataEntry[]> {
@@ -230,7 +227,7 @@ class InMemoryFallbackService implements MemoryService {
     return [...ns.entries()]
       .map(([key, e]) => ({
         key,
-        data: JSON.parse(JSON.stringify(e.data)) as Record<string, unknown>,
+        data: structuredClone(e.data),
         updatedAt: e.updatedAt,
       }))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -295,7 +292,7 @@ class InMemoryFallbackService implements MemoryService {
     const history = this.sessions.get(sessionId);
     if (!history || timestamps.length === 0) return 0;
     const tsSet = new Set(timestamps);
-    const kept = history.filter(e => e.message.timestamp === undefined || !tsSet.has(e.message.timestamp));
+    const kept = history.filter(e => !tsSet.has(e.message.timestamp));
     if (kept.length > 0) this.sessions.set(sessionId, kept);
     else this.sessions.delete(sessionId);
     return history.length - kept.length;
