@@ -106,14 +106,8 @@ export function declaresPlugin(manifest: unknown): boolean {
  */
 export function pluginDefinitionOf(mod: unknown): PluginDefinition | null {
   const candidate = (mod as { default?: unknown } | null)?.default as Partial<PluginDefinition> | null | undefined;
-  if (
-    typeof candidate !== 'object' ||
-    candidate === null ||
-    typeof candidate.name !== 'string' ||
-    candidate.name === '' ||
-    typeof candidate.apply !== 'function'
-  ) {
-    return null;
-  }
-  return candidate as PluginDefinition;
+  if (typeof candidate !== 'object' || candidate === null) return null;
+  const { name } = candidate;
+  const ok = typeof name === 'string' && name !== '' && typeof candidate.apply === 'function';
+  return ok ? (candidate as PluginDefinition) : null;
 }

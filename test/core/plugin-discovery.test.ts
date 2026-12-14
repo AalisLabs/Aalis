@@ -295,6 +295,14 @@ describe('热扫描', () => {
     expect(w.app.plugins.getPlugin('zz-refused')).toBeUndefined();
   });
 
+  it('同一批里还登记了配置里的后缀实例：名单仍与主实例逐项对应，被拒的主实例不因后缀实例登记上而报进去', async () => {
+    const w = world({ plugins: { 'zz-accepted:two': {} } });
+    const refused = { name: 'zz-refused', uses: { x: {} }, apply() {} } as unknown as PluginDefinition;
+    const accepted = definePlugin({ name: 'zz-accepted', reusable: true, apply() {} });
+    expect(await w.discovery(memoryLoader([refused, accepted])).rescan()).toEqual(['zz-accepted']);
+    expect(w.app.plugins.getPlugin('zz-accepted:two')?.state).toBe('active');
+  });
+
   it('插件在 apply 里触发热扫描不自锁', async () => {
     const w = world();
     const { app } = w;

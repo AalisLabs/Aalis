@@ -129,15 +129,18 @@ export function createPluginDiscovery(
   };
 
   /**
-   * 在同一个同步段里逐个登记，它们各自起、同时初始化。返回值与 items 逐项对应，各等自己这一次初始化落定；
+   * 登记这一批导入出来的主实例（`loaded`），连同配置里还没登记的后缀实例（{@link configuredInstances}）：在同一个同步段里
+   * 逐个登记，它们各自起、同时初始化。返回值的前几项与 loaded 逐项对应，各等自己这一次初始化落定；
    * 内核评估过之后还没起激活的不等（如它 required 的服务还没有提供者），之后条件成立时它自己起
    */
-  const register = (items: Registration[]): Promise<boolean[]> =>
-    Promise.all(
-      items.map(item =>
+  const register = (loaded: Registration[] = []): Promise<boolean[]> => {
+    const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
+    return Promise.all(
+      [...loaded, ...configuredInstances(known)].map(item =>
         app.plugins.register(item.definition, item.config, item.instanceId, { disabled: item.disabled }),
       ),
     );
+  };
 
   /**
    * 经本驱动交给 App 的定义，与它所在包的包清单声明要提供的服务（登记时从加载器交来的包清单取定）。插件来源据此回答注册表里
@@ -266,7 +269,7 @@ export function createPluginDiscovery(
    * 到时随热扫描登记。
    * 冷启动、热扫描与热重载共用，任何一处都不得少收
    */
-  function configuredInstances(batch: ReadonlyMap<string, PluginDefinition> = new Map()): Registration[] {
+  function configuredInstances(batch: ReadonlyMap<string, PluginDefinition>): Registration[] {
     const items: Registration[] = [];
     for (const configKey of Object.keys(doc.get('plugins'))) {
       const { moduleName, suffix } = parseInstanceId(configKey);
@@ -286,9 +289,7 @@ export function createPluginDiscovery(
     async loadAll() {
       const discovered = await loader.discover(loaderLog);
       log.info(`发现 ${discovered.length} 个插件`);
-      const loaded = registrations(await importAll(discovered, false));
-      const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
-      await register([...loaded, ...configuredInstances(known)]);
+      await register(registrations(await importAll(discovered, false)));
       // 调用方接着报没起来的插件，要等到没有正在初始化的插件。登记只等各自这一次初始化，靠别的插件在初始化里发布的服务
       // 才起的插件起在那之后，只有插件状态的通知看得到：通知到时条件成立的都已在初始化中，读到没有 activating 就是它们
       // 都起来过了。正在关的不等：关不完的插件不该挡住冷启动。停机开始之后通知不再来：开始了就不再等，正等着的那一次由
@@ -310,8 +311,7 @@ export function createPluginDiscovery(
 
     async rescan() {
       const loaded = registrations(await importAll(await loader.discover(loaderLog), true));
-      const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
-      const results = await register([...loaded, ...configuredInstances(known)]);
+      const results = await register(loaded);
       // App 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
       const names = loaded.filter((_, i) => results[i]).map(item => item.definition.name);
       for (const name of names) log.info(`热加载插件: ${name}`);
@@ -320,7 +320,7 @@ export function createPluginDiscovery(
 
     async registerConfiguredInstances() {
       // 主实例已卸载时用同模块任一在册实例的定义，与冷启动时这一段照常登记一致
-      await register(configuredInstances());
+      await register();
     },
 
     async reload(name) {
