@@ -6,7 +6,7 @@ import { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 
 /**
  * 插件之外直接构造的工具注册表：后台任务登记不发事件、只记在内存，上限取默认；各会话选的工具按 selectionOf，缺省分组都没开、没有开关；
- * 会话的场所键按 placeOf，缺省都不在项目工作区里；「需要处理」交给 notify，缺省不记
+ * 会话的场所键按 placeOf，缺省都不在项目工作区里；「需要处理」交给 notify，缺省不记；没有权限服务，生效声明就是插件的声明
  */
 export function makeToolRegistry(
   logger: Logger,
@@ -26,5 +26,13 @@ export function makeToolRegistry(
     signal: new AbortController().signal,
     gateway: { present: true },
   });
-  return new ToolRegistry(logger, tasks, selectionOf, notify, placeOf, () => {});
+  return new ToolRegistry(
+    logger,
+    tasks,
+    selectionOf,
+    notify,
+    placeOf,
+    () => {},
+    () => (_capability, declared) => declared,
+  );
 }

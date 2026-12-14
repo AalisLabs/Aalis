@@ -103,6 +103,7 @@ function world(opts: WorldOptions = {}) {
     () => ({ clear() {} }),
     () => undefined,
     () => {},
+    () => (_capability, declared) => declared,
   );
   const guarded: ExecutionGuardContext[] = [];
   registry.setExecutionGuard(async ctx => {

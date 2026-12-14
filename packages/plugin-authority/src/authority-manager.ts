@@ -107,6 +107,13 @@ const CHECKS: { [K in CheckedKey]: (raw: unknown, problems?: TextRef[]) => Check
   },
 };
 
+/** overrides（校验过的覆盖）里对这个能力写的，两种写法的叠起来：先叠不带 hash 的，再叠带 hash 的 */
+const overridesIn = (
+  overrides: Checked['authorityOverrides'],
+  capability: string,
+  alias: string | undefined,
+): Partial<OperationPolicy> => ({ ...overrides[capability], ...(alias === undefined ? {} : overrides[alias]) });
+
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
@@ -209,8 +216,9 @@ export class AuthorityManager implements AuthorityService {
    */
   authorize(people: TurnPeople, request: AuthorizeRequest): TextRef | null {
     const aliases = request.alias === undefined ? this.aliasesOf(request.capability) : [request.alias];
+    const overrides = this.checked('authorityOverrides');
     for (const alias of aliases.length > 0 ? aliases : [undefined]) {
-      const threshold = this.overridesOf(request.capability, alias).level ?? request.level;
+      const threshold = overridesIn(overrides, request.capability, alias).level ?? request.level;
       const verdict = this.access(people, request.capability, threshold, request.toolGroups, alias);
       if (verdict) return 'refused' in verdict ? verdict.refused : verdict.below;
     }
@@ -270,13 +278,13 @@ export class AuthorityManager implements AuthorityService {
 
   /** 操作的生效声明：owner 在 authorityOverrides 里写了的那几项代替声明的（给了 alias 的，带 hash 的那条压过不带的） */
   policyOf(capability: string, declared: OperationPolicy, alias?: string): OperationPolicy {
-    return { ...declared, ...this.overridesOf(capability, alias) };
+    return this.policies()(capability, declared, alias);
   }
 
-  /** owner 对这个能力写的覆盖（校验过的，写坏的项不算），两种写法的叠起来：先叠不带 hash 的，再叠带 hash 的 */
-  private overridesOf(capability: string, alias: string | undefined): Partial<OperationPolicy> {
+  /** 读一次覆盖，交回按这一份查生效声明的函数（叠法同 policyOf）；配置之后改了要重新取 */
+  policies(): (capability: string, declared: OperationPolicy, alias?: string) => OperationPolicy {
     const overrides = this.checked('authorityOverrides');
-    return { ...overrides[capability], ...(alias === undefined ? {} : overrides[alias]) };
+    return (capability, declared, alias) => ({ ...declared, ...overridesIn(overrides, capability, alias) });
   }
 
   // ── 等级与组成员设置（owner 管理）──────────

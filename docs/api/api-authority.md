@@ -142,6 +142,12 @@ interface AuthorityService {
   // 设置按层固定的门槛用。提供者要实现它
   meetsLevel(people: TurnPeople, threshold: Threshold): boolean;
 
+  // 读一次 owner 在 authorityOverrides 里写的覆盖，交回按这一份查生效声明的函数：一条登记的生效声明是 declared（插件的声明）
+  // 叠上覆盖，capability 是不带 hash 的写法、alias 是只指这一条的写法，带 hash 的那条的各项压过不带的。执行守卫判门槛与确认按
+  // 的是同一种叠法；工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的函数是调用这一刻的快照，配置之后
+  // 改了要重新取。提供者要实现它
+  policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
+
   // 设置 target 外部身份的等级（覆盖式整数；level=0 默认值且记录里没有备注等别的内容则清记录）。
   // 单 owner 终态：权限只由 owner 管理。调用方自行确保仅 owner 可达（防自授）。
   setUserLevel(target: UserIdentity, level: number): void;

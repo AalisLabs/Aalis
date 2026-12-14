@@ -72,7 +72,8 @@
         "host-config",
         "session-manager",
         "gateway",
-        "webui-server"
+        "webui-server",
+        "authority"
       ]
     }
   }

@@ -30,6 +30,7 @@ export default definePlugin({
     contributions: optional(contributions),
     gateway: optional(gateway),
     webui: optional(webuiServer),
+    authority: optional(authority),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -42,6 +43,7 @@ export default definePlugin({
 - 可选 `sessionManager`：工具分组哪一层都没设时看根会话从哪里建的（见下文「配置」）；缺席时这种会话一律不开。
 - 可选 `storage`：后台任务登记写进插件数据 `pluginData:/tools/background-tasks.json`；没有时只记在内存里。存储可能晚于本插件上线，有了插件数据根时读回一次。
 - 可选 `gateway`：后台任务的结束通知只有它收；缺席时结束通知不发，日志写明没送到。
+- 可选 `authority`：交给模型的声明按它的 `policies` 查到的生效声明（插件的声明叠上 owner 的覆盖）补申请参数，每次取声明时取一个查的函数、覆盖只读一次；缺席时按插件的声明。权限插件也可选地依赖本插件的工具服务，只靠可选依赖连成的环不排上下线的先后，哪边先上、先下都照此办。
 - 可选 `webui`：设置里的「工具」一节（见下文「工具页」）与会话右侧的「工具」页（见下文）；参数表里有保留参数 `_approval`、登记没生效的工具列在「需要处理」。缺席时只记日志，它上线后补上。
 
 权限钩子由消费方通过 `setExecutionGuard()` 注入。
@@ -71,7 +73,7 @@ export default definePlugin({
 - **权限声明**：工具的门槛与要不要确认由作者写在 `policy` 里（`{ level, inScope?, confirm }`），没写的按 `UNDECLARED_POLICY`
   （只有 owner、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
   逐项改写，无需改插件。碰的范围写在 `touches` 里（「对象:动作」，见 [api-tools](../api/api-tools.md)），`getAll()` 照登记交出。
-- **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）与声明了 `touches` 的工具的参数表补 `_approval`（`{ reason }`），声明了 `sandboxed`
+- **申请参数**：按此刻的生效声明可能要人批的工具（门槛高于默认等级，或要确认；生效声明取自权限服务，见上文可选的 `authority`）与声明了 `touches` 的工具的参数表补 `_approval`（`{ reason }`），声明了 `sandboxed`
   的起命令的工具不论门槛都补、另多一个出沙箱的申请 `request`。执行时任何调用里的这一项都先取出，写法不对回正确写法，原因交给守卫、
   不交给工具，出沙箱的申请经调用上下文的 `escape` 交给工具、也交给守卫，规则见 [api-tools](../api/api-tools.md#申请参数)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority

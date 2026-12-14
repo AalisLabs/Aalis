@@ -81,7 +81,11 @@ async function boot() {
   const files: MemoryFiles = new Map();
   const root = app.bind({ provide }).provide;
   root.use(storage, { ...memoryStorage(files), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
-  root.use(authority, { authorize: () => null, meetsLevel: () => true } as never);
+  root.use(authority, {
+    authorize: () => null,
+    meetsLevel: () => true,
+    policies: () => (_capability: string, declared: unknown) => declared,
+  } as never);
   root.use(reach, allowAll);
   await app.plugins.register(flowControlPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});

@@ -55,6 +55,7 @@ function setup() {
     },
     () => undefined,
     () => {},
+    () => (_capability, declared) => declared,
   );
   const guarded: Array<Pick<ExecutionGuardContext, 'args' | 'reason' | 'request'>> = [];
   tools.setExecutionGuard(async ({ args, reason, request }) => {

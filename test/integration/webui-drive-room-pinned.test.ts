@@ -80,6 +80,7 @@ async function loadStack() {
     ownerOn: () => undefined,
     authorize: () => null,
     meetsLevel: () => true,
+    policies: () => (_capability: string, declared: unknown) => declared,
   } as never);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const recorder: ChatModelRequest[] = [];

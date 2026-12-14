@@ -1,3 +1,4 @@
+import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
@@ -89,6 +90,11 @@ export default definePlugin({
     gateway: optional(gateway),
     /** 工具页；参数表里有保留参数、登记没生效的工具与同名工具列在「需要处理」。缺席时只记日志，它上线后补上 */
     webui: optional(webuiServer),
+    /**
+     * 交给模型的声明按它给的生效声明补申请参数（每次取声明时现问）；缺席时按插件的声明。权限插件可选地依赖本插件的工具服务，只靠
+     * 可选依赖连成的环不排上下线的先后，哪边先上、先下都不出错
+     */
+    authority: optional(authority),
   },
   apply(caps) {
     const { logger, events, lifecycle } = caps;
@@ -160,6 +166,7 @@ export default definePlugin({
         page.invalidate();
         panel.invalidate();
       },
+      () => (caps.authority.present ? caps.authority.use.policies() : (_capability, declared) => declared),
     );
     const page = defineToolsPage(caps.webui.use, registry);
     /** 会话右侧的工具页每个标签写到哪：同会话的设置标签，子会话只有本会话，场所要根会话不是空记录、场所有记录 */

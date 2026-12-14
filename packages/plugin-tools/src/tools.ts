@@ -71,7 +71,7 @@ function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: 
 const APPROVAL_USAGE = `${APPROVAL_PARAM} 的写法："${APPROVAL_PARAM}": {"reason": "<为什么要这样做>"}`;
 /** 起命令的工具的申请参数的写法 */
 const SANDBOXED_USAGE = `${APPROVAL_USAGE}；命令要出沙箱时另写 "request": {"host": true} 或 {"read": ["<路径>"], "write": ["<路径>"], "network": true}（写要的几项）`;
-/** 给按声明可能要人批的工具（{@link needsAuthority}）与声明了 touches 的工具（碰的有在范围外的就要人批）补上的申请参数 */
+/** 给按此刻的生效声明可能要人批的工具（{@link needsAuthority}）与声明了 touches 的工具（碰的有在范围外的就要人批）补上的申请参数 */
 const APPROVAL_SCHEMA = {
   type: 'object',
   description: '这次调用要人批准时写：reason 写为什么要这样做，会写在审批卡上。不用批准的调用不写',
@@ -216,6 +216,11 @@ export class ToolRegistry implements ToolService {
     private readonly placeOf: (sessionId: string) => string | undefined,
     /** 工具或分组的登记有增减：两个工具页重取 */
     private readonly changed: () => void,
+    /**
+     * 取一个按此刻的覆盖查生效声明的函数（权限服务的 policies：插件的声明叠上 owner 的覆盖，与守卫判门槛与确认的同一种叠法）；
+     * 权限服务不在时查到的就是插件的声明。每次取声明取一个
+     */
+    private readonly policies: () => (capability: string, declared: OperationPolicy, alias: string) => OperationPolicy,
   ) {
     this.logger = logger.child('tools');
     this.tasks = tasks;
@@ -352,16 +357,16 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 发给模型的声明与让出时限：按声明可能要人批的与声明了 touches 的补上申请参数；声明了 background、参数表里没有
-   * 同名项的补上两项参数，有同名项的当作没声明
+   * 登记时定下的发给模型的声明与让出时限：起命令的与声明了 touches 的补上申请参数（别的按此刻的生效声明在取声明时补，见
+   * definitionOf）；声明了 background、参数表里没有同名项的补上两项参数，有同名项的当作没声明
    */
   private declare(
-    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background' | 'sandboxed' | 'touches'>,
+    tool: Pick<RegisteredTool, 'definition' | 'background' | 'sandboxed' | 'touches'>,
   ): Pick<Entry, 'definition' | 'yieldSeconds'> {
     const fn = tool.definition.function;
     const added: Record<string, unknown> = tool.sandboxed
       ? { [APPROVAL_PARAM]: SANDBOXED_APPROVAL_SCHEMA }
-      : needsAuthority(policyOf(tool)) || tool.touches !== undefined
+      : tool.touches !== undefined
         ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA }
         : {};
     let yieldSeconds: number | undefined;
@@ -391,11 +396,27 @@ export class ToolRegistry implements ToolService {
   // ---- 查询 ----
 
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[] {
-    return this.filtered(filter).map(({ entry: { definition }, exposed }) =>
-      exposed === definition.function.name
-        ? definition
-        : { ...definition, function: { ...definition.function, name: exposed } },
-    );
+    const effective = this.policies();
+    return this.filtered(filter).map(exposure => this.definitionOf(exposure, effective));
+  }
+
+  /**
+   * 发给模型的这一条的声明，名字写露出的。起命令的与声明了 touches 的登记时已补上申请参数；别的按这一条此刻的生效声明（含 owner 的
+   * 门槛覆盖与要不要确认）可能要人批（{@link needsAuthority}）时补上，与守卫判要不要人批同一个口径：owner 调高了门槛或改成要确认
+   * 的工具，严格模式下（服务商按参数表约束输出）模型也写得出它。每次取声明时现算，不一律补：多出的声明随工具数增长
+   */
+  private definitionOf(
+    { entry: { tool, definition, alias }, exposed }: Exposure,
+    effective: ReturnType<typeof this.policies>,
+  ): ToolDefinition {
+    const fn = definition.function;
+    const asks =
+      !tool.sandboxed &&
+      tool.touches === undefined &&
+      needsAuthority(effective(`tool:${fn.name}`, policyOf(tool), `tool:${alias}`));
+    if (!asks) return exposed === fn.name ? definition : { ...definition, function: { ...fn, name: exposed } };
+    const properties = { ...fn.parameters.properties, [APPROVAL_PARAM]: APPROVAL_SCHEMA };
+    return { ...definition, function: { ...fn, name: exposed, parameters: { ...fn.parameters, properties } } };
   }
 
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[] {

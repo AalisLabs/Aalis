@@ -53,6 +53,10 @@ export interface AuthorityService {
   //（会话设置的层）。meetsLevel(people, 'owner') 即这一轮的人都是 owner 的账号
   meetsLevel(people: TurnPeople, threshold: Threshold): boolean;
 
+  // 读一次 owner 的覆盖，交回按这一份查生效声明的函数：插件的声明叠上覆盖（带 hash 的那条压过不带的），执行守卫判门槛与确认按
+  // 同一种叠法。工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的是调用这一刻的快照，配置改了要重新取
+  policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
+
   // 设 target 外部身份等级（覆盖式整数；level=0 且记录里没有备注等别的内容则清记录）。调用方自保仅 owner 可达。
   setUserLevel(target: UserIdentity, level: number): void;
   removeUser(platform: string, userId: string): void;
@@ -145,9 +149,9 @@ type Judgment =
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入，按条过滤的检索工具据它定范围外的记录给不给，编排的节点往已有会话送消息前据它判运行身份）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner），其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入，按条过滤的检索工具据它定范围外的记录给不给，编排的节点往已有会话送消息前据它判运行身份）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner）、`policies`（工具执行器据它定交给模型的声明里补不补申请参数），其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
 
-- **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
+- **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`policies`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
 - **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批；范围外一律要确认；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免，或会话开了「免确认」时不出卡、门槛不够即拒；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡，子任务里的由审批服务当场拒；批过的调用照这一轮的人执行，不换成批的人。
 
@@ -184,6 +188,7 @@ import type {
   AuthorityUserEntry,
   AuthorizeRequest,
   ExecutionGuardContext,
+  OperationPolicy,
   Threshold,
   TurnPeople,
   UserIdentity,
@@ -205,6 +210,10 @@ class MyAuthority implements AuthorityService {
   meetsLevel(people: TurnPeople, threshold: Threshold): boolean {
     // 名单里每个人：owner 恒过，封禁恒不过，其余等级不低于门槛（'owner' 即只有 owner）；空名单按 0 级
     return false;
+  }
+  policies(): (capability: string, declared: OperationPolicy, alias: string) => OperationPolicy {
+    // 读一次你记的覆盖，交回按它把插件的声明叠上覆盖的函数：守卫判门槛与确认、工具执行器补不补申请参数都按这种叠法
+    return (_capability, declared) => declared;
   }
   setUserLevel(_t: UserIdentity, _l: number) {}
   removeUser(_p: string, _u: string) {}
