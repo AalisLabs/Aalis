@@ -25,7 +25,6 @@ import { mapMarketplace } from './marketplace-concurrency.js';
 // （marketplaceRegistry），默认官方源；国内用户可配代理/支持 search 的镜像。
 // 检索源只管「有哪些包」：卡片上的最新版、可更新、提供的服务、系统组件的 latest 与装前依赖图，一律按包名向
 // 安装实际使用的源（package-manager 报告的 npm registry）查，否则两源版本不同步时会显示装不到的版本。
-const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 // 市场收录五类：功能插件 aalis-plugin / 工具库 aalis-util / 契约 aalis-api / 数据规范 aalis-schema / 前端 aalis-interface。
 // 每类单独检索；搜索源的全文/相似词结果仍须核对声明的关键词。
 const AALIS_KEYWORDS = ['aalis-plugin', 'aalis-util', 'aalis-api', 'aalis-schema', 'aalis-interface'];
@@ -496,11 +495,37 @@ export function selectMarketVersion(
     .sort((a, b) => compareVersions(b, a) ?? 0)[0];
 }
 
+/** 源上一个包的文档：整份 packument，或 latest 标签那一版的清单。远端给的，字段用之前都要核 */
+interface RegistryDoc {
+  version?: unknown;
+  versions?: Record<string, unknown>;
+  'dist-tags'?: Record<string, string>;
+}
+
+/**
+ * 按包名向源取一份文档：整份 packument（`{源}/{包}`），`latest` 时取 latest 标签那一版的清单（`{源}/{包}/latest`）。向源取包信息
+ * 一律经这里，包名拼进地址只有一种写法：带作用域的包名原样带着斜杠（`@scope/name`），两种请求一致，一个源要么都认、要么都不认。
+ * 不用转义的写法（npm 客户端取整份 packument 时把斜杠写成 `%2f`）：`/latest` 这一条 npm 客户端不用，转义写法在它上面没有客户端
+ * 的用法可依，原样斜杠是它在官方源上的写法。包名由调用方先过 {@link PKG_NAME_RE}。带时限，客户端断开时随 signal 停下（见
+ * route.ts 的 clientGone）。非 2xx 时为 undefined；连不上、超时、被中止、回的不是 JSON 时抛错
+ */
+async function fetchPackageDoc(
+  network: Pick<Network, 'fetchFixed'>,
+  base: string,
+  name: string,
+  signal: AbortSignal,
+  latest = false,
+): Promise<RegistryDoc | undefined> {
+  const r = await network.fetchFixed(`${base}/${name}${latest ? '/latest' : ''}`, {
+    signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
+  });
+  return r.ok ? ((await r.json()) as RegistryDoc) : undefined;
+}
+
 /**
  * 稳定版先取 `/{包}/latest`；它指向预发布时再读完整版本表，选最高正式版。显式预发布渠道直接读版本表。
  * 查不到（离线、源上没有该包、非 2xx、超时、格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。
- * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}；带作用域的包名不转义斜杠，各源都认这种写法。客户端断开时随
- * signal 停下（见 route.ts 的 clientGone）
+ * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}
  */
 async function fetchLatest(
   network: Pick<Network, 'fetchFixed'>,
@@ -511,26 +536,12 @@ async function fetchLatest(
 ): Promise<LatestManifest | undefined> {
   if (!PKG_NAME_RE.test(name)) return undefined;
   try {
-    const r = await network.fetchFixed(`${base}/${name}${channel === 'stable' ? '/latest' : ''}`, {
-      signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
-    });
-    if (!r.ok) return undefined;
-    const body = (await r.json()) as {
-      version?: unknown;
-      versions?: Record<string, unknown>;
-      'dist-tags'?: Record<string, string>;
-    };
+    const body = await fetchPackageDoc(network, base, name, signal, channel === 'stable');
+    if (!body) return undefined;
     if (channel === 'stable' && typeof body.version === 'string' && versionChannel(body.version) === 'stable') {
       return { version: body.version, displayName: displayNameOf(body), provides: declaredProvidesOf(body) };
     }
-    const packument =
-      channel === 'stable'
-        ? ((await network
-            .fetchFixed(`${base}/${name}`, {
-              signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
-            })
-            .then(r => (r.ok ? r.json() : undefined))) as typeof body | undefined)
-        : body;
+    const packument = channel === 'stable' ? await fetchPackageDoc(network, base, name, signal) : body;
     if (!packument) return undefined;
     const version = selectMarketVersion(packument, channel);
     if (version === undefined) return undefined;
@@ -575,7 +586,7 @@ export function registerMarketplaceRoutes(
    */
   rediscoverClients: () => void,
 ): void {
-  const searchBase = registryBase.replace(/\/+$/, '') || DEFAULT_REGISTRY;
+  const searchBase = registryBase.replace(/\/+$/, '');
   const manifestCache = new Map<string, { until: number; value: LatestManifest | undefined }>();
   const indexCache = new Map<string, { until: number; retryAt: number; value?: NpmSearchResponse }>();
   const cachedLatest = async (
@@ -607,14 +618,12 @@ export function registerMarketplaceRoutes(
       return { error: t('noInstallSource', { error: reason }) };
     }
   };
+  /** 向查版本用的源取这个包的整份 packument：包名不合法、安装源查不到、非 2xx 时为 undefined，连不上等照 fetchPackageDoc 抛错 */
   const fetchPackument = async (name: string, signal: AbortSignal) => {
     if (!PKG_NAME_RE.test(name)) return undefined;
     const source = await versionSource();
     if ('error' in source) return undefined;
-    const r = await caps.network.fetchFixed(`${source.base}/${name.replace('/', '%2F')}`, {
-      signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
-    });
-    return r.ok ? ((await r.json()) as Parameters<typeof selectMarketVersion>[0]) : undefined;
+    return fetchPackageDoc(caps.network, source.base, name, signal);
   };
   // 市场列表：npm registry keyword 检索 + 标注已装。各类型目录都取不到、也没有上次成功的快照时降级为只列本地已装的包
   // + warning，不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
@@ -851,11 +860,7 @@ export function registerMarketplaceRoutes(
     // 单包 packument 能区分“该渠道没有版本”与源故障；并发由市场查询共用入口限制。
     const latest = await mapMarketplace(candidates, gone, async ({ name }) => {
       try {
-        const response = await caps.network.fetchFixed(`${source.base}/${name}`, {
-          signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const packument = (await response.json()) as Parameters<typeof selectMarketVersion>[0];
+        const packument = await fetchPackageDoc(caps.network, source.base, name, gone);
         if (
           !packument ||
           typeof packument !== 'object' ||

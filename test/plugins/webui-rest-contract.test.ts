@@ -407,13 +407,12 @@ describe('管理面 REST 的回应与契约', () => {
         });
       }
       if (url === `${INSTALL}/@zz/api-probe/latest`) return reply({ name: '@zz/api-probe', version: '0.2.0' });
-      if (url === `${INSTALL}/@zz/api-probe`)
-        return reply({ 'dist-tags': { latest: '0.2.0' }, versions: { '0.2.0': { version: '0.2.0' } } });
-      if (url === `${INSTALL}/@zz%2Fapi-probe`) {
+      if (url === `${INSTALL}/@zz/api-probe`) {
         return reply({
           'dist-tags': { latest: '0.2.0' },
           versions: {
             '0.2.0': {
+              version: '0.2.0',
               dependencies: { '@aalis/zz-dep': '^1.0.0' },
               aalis: { service: { provides: ['zz-svc'], required: ['events'] } },
             },

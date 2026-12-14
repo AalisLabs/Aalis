@@ -134,6 +134,24 @@ describe('市场替前端做的请求随客户端断开中止', () => {
     await reply;
   });
 
+  it('到源取包信息带 8 秒时限：时限到了请求随之中止', async () => {
+    const timeAbort = AbortSignal.timeout;
+    const limits: AbortController[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      if (ms !== 8000) return timeAbort.call(AbortSignal, ms);
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    });
+    hang = () => true;
+    const { reply } = mount()('/api/marketplace/depgraph', { name: 'zz-plugin-remote' });
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0].signal.aborted).toBe(false);
+    for (const limit of limits) limit.abort(new DOMException('时限到了', 'TimeoutError'));
+    expect(sent[0].signal.aborted).toBe(true);
+    await reply;
+  });
+
   it('带渠道的批量更新取包信息途中客户端断开：到源的请求随之中止，不再回应，也不交给更新服务', async () => {
     hang = () => true;
     const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };

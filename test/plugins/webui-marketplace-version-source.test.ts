@@ -545,6 +545,21 @@ describe('市场的版本来源与安装源一致', () => {
       (await post('/api/marketplace/install', { name: 'zz-plugin-a', version: '0.9.0', channel: 'stable' })).status,
     ).toBe(409);
   });
+  it('带作用域的包：版本列表与卡片、可更新预览向安装源取包信息用同一种写法，包名原样带斜杠', async () => {
+    const { get } = mount(installSource);
+    const detail = (await get('/api/marketplace/versions', { name: '@zz/api-b' })).body as {
+      versions: Array<{ version: string }>;
+    };
+    expect(detail.versions.map(row => row.version)).toEqual(['0.2.0']);
+    expect(requested).toEqual([`${INSTALL}/@zz/api-b`]);
+  });
+  it('版本列表：安装源回非 2xx 时按取不到处理，回带的 JSON 正文（如 404 的 `{ error }`）不当包信息读', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async () => Response.json({ error: 'Not found' }, { status: 404 }));
+    expect(await mount(installSource).get('/api/marketplace/versions', { name: 'zz-plugin-c' })).toEqual({
+      status: 503,
+      body: { error: '暂时无法读取安装源的版本信息' },
+    });
+  });
   it('只按所选版本返回发布日期、依赖区间与服务声明', async () => {
     const { get } = mount(installSource);
     const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.1.0-beta.10' });
