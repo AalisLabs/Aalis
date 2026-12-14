@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
 import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
+import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
@@ -1947,6 +1948,19 @@ describe('账号页', () => {
     expect(stored().session).toBeUndefined();
     expect(stored().clientId).toBe('oaiapp_saved');
     expect((await statusOf(pages)).状态).toBe('还没登录');
+  });
+
+  it('退出登录：取吊销地址与吊销长期令牌都经网络服务的 fetchFixed 发出', async () => {
+    const { app, pages } = await start({ credentials: signedIn() });
+    const provider = app.bind({ services }).services.use.all(network)[0]?.instance as NetworkProvider;
+    const fixed = vi.spyOn(provider, 'fetchFixed');
+
+    await pages.act(PAGE, 'openaiSignOut');
+
+    expect(fixed.mock.calls.map(([caller, url]) => [caller, String(url)])).toEqual([
+      [account.name, 'https://auth.openai.com/.well-known/openid-configuration'],
+      [account.name, 'https://auth.openai.com/oauth/revoke'],
+    ]);
   });
 
   it('退出登录途中插件重载：吊销的请求随之停下，本地照样清掉令牌并存好，回执写明远端没确认；重载后还没登录', async () => {
