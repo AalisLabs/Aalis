@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,13 +39,19 @@ export function loadPluginDefinition(ns: unknown, pkgName: string, logger: Logge
 }
 
 /**
- * 按 Node 的 node_modules 逐级上溯规则，找出从 `start` 目录解析到的包 `name` 的目录（realpath）。
- * 只看目录布局、不走 exports，结果不受入口条件与 exports 是否开放 `./package.json` 影响；找不到返回 undefined。
+ * 按 Node 的 node_modules 逐级上溯规则，找出从 `start` 目录解析到的包 `name` 的目录（realpath）：最近的那个存在的文件夹
+ * （跟随符号链接之后是目录）就是，不看里面有没有包清单。与 Node 一样，查不到的（不存在、不是目录、读不了、查的途中被移走）
+ * 当作这一层没有，接着上溯；不存在是常态（没装的依赖逐层都没有），这一种不经异常。只看目录布局、不走 exports，结果不受
+ * 入口条件与 exports 是否开放 `./package.json` 影响；找不到返回 undefined。
  */
 function packageDirFrom(start: string, name: string): string | undefined {
   for (let dir = realpathSync(start); ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', name);
-    if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+    try {
+      if (statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return realpathSync(candidate);
+    } catch {
+      // 读不了，或查到一半被移走：这一层没有
+    }
     if (dirname(dir) === dir) return undefined;
   }
 }
@@ -81,17 +87,27 @@ const INVALID_SEGMENT =
   /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;
 
 /**
- * exports 的一个目标按 import 条件取值，照 Node 的规则交回三种结果：目标解析出的地址（命中）、null（到此为止，没有入口）、
- * undefined（这一支没有匹配的条件，接着看下一支）。
+ * 条件对象里使包配置无效的数字键：转成数再转回字符串还是它本身、不小于 0、小于 2^32−1 的，小数也算（如 `0`、`1.5`）。
+ * 与 Node 判这种键用的是同一个式子
+ */
+const isNumericKey = (key: string): boolean => {
+  const value = Number(key);
+  return String(value) === key && value >= 0 && value < 0xffff_ffff;
+};
+
+/**
+ * exports 的一个目标按 import 条件取值，照 Node 的规则交回四种结果：目标解析出的地址（命中）、null（到此为止，没有入口）、
+ * undefined（这一支没有匹配的条件，接着看下一支）、false（无效的包配置，整次解析失败）。
  *
  * - 字符串目标是相对包目录 `home`（以 / 结尾的地址）的地址（%20 是空格），须以 `./` 开头、其后没有不许有的路径段
  *   （{@link INVALID_SEGMENT}）、解析出来落在包目录里，否则是无效目标；null 与字符串、数组、对象之外的值（数字、布尔）
  *   同样到此为止
- * - 条件对象依键序看匹配的条件，第一个结果不是 undefined 的算数
- * - 数组依次回退，null（含无效目标）与 undefined 的项都接着看下一项；都没命中时，各项全是 undefined 的这一支算没有匹配，
- *   否则（含空数组）到此为止
+ * - 条件对象先看键：有数字键（{@link isNumericKey}）的是无效的包配置；没有就依键序看匹配的条件，第一个结果不是 undefined
+ *   的算数。只有解析走到的条件对象才看，没走到的分支里有数字键不算
+ * - 数组依次回退，null（含无效目标）与 undefined 的项都接着看下一项，无效的包配置就此停下；都没命中时，各项全是 undefined
+ *   的这一支算没有匹配，否则（含空数组）到此为止
  */
-function exportTarget(target: unknown, home: string): URL | null | undefined {
+function exportTarget(target: unknown, home: string): URL | null | undefined | false {
   if (typeof target === 'string') {
     if (!target.startsWith('./') || INVALID_SEGMENT.test(target.slice(2))) return null;
     const url = new URL(target, home);
@@ -101,12 +117,13 @@ function exportTarget(target: unknown, home: string): URL | null | undefined {
     let end = target.length === 0;
     for (const item of target) {
       const hit = exportTarget(item, home);
-      if (hit) return hit;
+      if (hit || hit === false) return hit;
       end ||= hit === null;
     }
     return end ? null : undefined;
   }
   if (target === null || typeof target !== 'object') return null;
+  if (Object.keys(target).some(isNumericKey)) return false;
   for (const [condition, value] of Object.entries(target)) {
     if (!IMPORT_CONDITIONS.has(condition)) continue;
     const hit = exportTarget(value, home);
@@ -119,7 +136,8 @@ const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false
 
 /**
  * 包入口的绝对路径；import() 对包名解析得出入口时，与它解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标，
- * exports 同一层既有以 `.` 打头的键又有不以 `.` 打头的没有入口（Node 判为无效的包配置）；没有 exports 时与 Node 同一次序，
+ * exports 同一层既有以 `.` 打头的键又有不以 `.` 打头的、或解析走到的条件对象里有数字键的没有入口（Node 判为无效的包配置，
+ * 见 {@link exportTarget}）；没有 exports 时与 Node 同一次序，
  * 依次试 main、main.js、main.json、main.node、main/index.js、main/index.json、main/index.node，再试包根的 index.js、
  * index.json、index.node（取到 .json、.node 的，导入时与 Node 一样失败）。文件不存在返回 undefined。
  */
@@ -260,7 +278,9 @@ function withGeneration(href: string, generation: string): string {
  * 给包开新的一代，交回带代号的入口地址。模块解析钩子在第一次开代时登记：发起导入的模块带着某一代的代号、解析结果又落在
  * 这一代的包目录里时，给结果带上同一个代号。于是这一代从入口起、包目录里的 ES 模块（含嵌在里面的 node_modules）
  * 全部重新求值，读的是盘上现在的文件；包目录之外的依赖照常解析，全进程仍只有一份。CommonJS 模块按文件名记在 `require`
- * 的缓存里，地址上的代号管不到：开新的一代时把文件落在包目录里的从缓存里删掉，这一代里同样从盘上重新求值。
+ * 的缓存里，地址上的代号管不到：开新的一代时把文件落在包目录里的从缓存里删掉，这一代里同样从盘上重新求值。CommonJS 模块里
+ * 用动态 import() 引的包内 ES 模块不在其内：发起导入的 CommonJS 模块的地址上不带代号，钩子认不出它属于哪一代，拿到的仍是
+ * 上一次的那一份。
  *
  * @param dir 包目录；解析结果与 `require` 缓存里的文件名都是解开符号链接之后的，所以取它的真实路径
  */

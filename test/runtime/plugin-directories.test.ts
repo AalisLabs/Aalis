@@ -1018,14 +1018,28 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
   });
 
-  // 那一遍对的时候包还没登记，无从卸下；导入落定之后，发现驱动登记前问加载器来源撤掉了没有
-  it('别处的热扫描正导入一个包时它的文件夹删了、目录对过一遍：导入落定之后不登记', async () => {
+  /** 改写 gated 文件夹里那个插件包的包清单 */
+  const rewrite = (manifest: Record<string, unknown>): void =>
+    writeFileSync(
+      join(root, 'gated', 'package.json'),
+      JSON.stringify({ type: 'module', main: 'index.js', ...manifest }),
+    );
+  // 那一遍对的时候包还没登记，无从卸下；导入落定之后，发现驱动登记前问加载器来源撤掉了没有：包的文件夹此刻的包清单读不出、
+  // 不再声明是插件、不再是这个名字（与对一遍时卸下的判据相同），或入口文件不在了，都算撤掉
+  it.each([
+    ['它的文件夹删了', () => rmSync(join(root, 'gated'), { recursive: true })],
+    ['包清单删了 aalis-plugin 关键词', () => rewrite({ name: 'zz-gated' })],
+    ['包清单改了名字', () => rewrite({ name: 'zz-renamed', keywords: ['aalis-plugin'] })],
+    ['入口文件删了', () => rmSync(join(root, 'gated', 'index.js'))],
+  ])('别处的热扫描正导入一个包时%s、目录对过一遍：导入落定之后不登记', async (_label, change) => {
     let reached = false;
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
+    // 只拦头一次导入：改了名字的，对一遍时按新名字热扫描，再导入一次这个包
     vi.stubGlobal('zzPluginGate', () => {
+      if (reached) return;
       reached = true;
       return gate;
     });
@@ -1033,7 +1047,7 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     const directory = attach();
     const scanning = discovery.rescan();
     await expect.poll(() => reached).toBe(true);
-    rmSync(join(root, 'gated'), { recursive: true });
+    change();
     await directory.sync();
     release();
     await scanning;

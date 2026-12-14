@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -280,6 +281,18 @@ describe('插件入口按 import 条件解析', () => {
       { exports: ['./%6Eode_modules/dep/wrong.mjs', './esm.mjs'] },
       ['node_modules/dep/wrong.mjs', 'esm.mjs'],
     ],
+    // 数字键只在解析走到的条件对象里才使包配置无效：没走到的分支里有不算
+    [
+      'plugin-numeric-key-unreached',
+      { exports: { require: { '0': './cjs.cjs' }, import: './esm.mjs' } },
+      ['cjs.cjs', 'esm.mjs'],
+    ],
+    // 像数字、但转成数再转回字符串不是它本身（01）、是负数或不小于 2^32−1 的键，只是不匹配的条件
+    [
+      'plugin-numeric-like-keys',
+      { exports: { '01': './cjs.cjs', '-1': './cjs.cjs', '4294967295': './cjs.cjs', import: './esm.mjs' } },
+      ['cjs.cjs', 'esm.mjs'],
+    ],
   ];
   /** 入口解不出的写法：[包名, package.json 字段]，包内都有 index.mjs */
   const unresolvable: Array<[string, Record<string, unknown>]> = [
@@ -298,6 +311,11 @@ describe('插件入口按 import 条件解析', () => {
     ['plugin-target-escapes', { exports: './../plugin-dual/esm.mjs' }],
     // 同一层既有以 . 打头的键又有不以 . 打头的：无效的包配置
     ['plugin-mixed-keys', { exports: { '.': './index.mjs', default: './index.mjs' } }],
+    // 解析走到的条件对象里有数字键（转成数再转回字符串还是它本身、不小于 0、小于 2^32−1，小数也算）：无效的包配置，
+    // 整次解析失败，数组的回退也不越过它
+    ['plugin-numeric-key', { exports: { '0': './index.mjs', default: './index.mjs' } }],
+    ['plugin-numeric-key-fraction', { exports: { import: { '1.5': './index.mjs', default: './index.mjs' } } }],
+    ['plugin-numeric-key-in-array', { exports: [{ '0': './index.mjs' }, './index.mjs'] }],
   ];
 
   beforeEach(() => {
@@ -352,7 +370,7 @@ describe('插件入口按 import 条件解析', () => {
     expect(warns.filter(w => !unresolvable.some(([name]) => w.includes(`"${name}"`)))).toEqual([]);
   });
 
-  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头、命中的条件值是 null 或无效、目标落到包目录之外、同一层两种键混着）：Node 同样导入不了，逐个 warn 入口无法解析并跳过', async () => {
+  it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头、命中的条件值是 null 或无效、目标落到包目录之外、同一层两种键混着、解析走到的条件对象里有数字键）：Node 同样导入不了，逐个 warn 入口无法解析并跳过', async () => {
     const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
     const names = unresolvable.map(([name]) => name);
     const script = `for (const n of ${JSON.stringify(names)}) console.log(await import(n).then(() => 'imported', e => e.code))`;
@@ -570,6 +588,92 @@ describe('一个读坏的包不连累同一次发现', () => {
     expect(warns).toHaveLength(1);
     expect(warns[0]).toContain('"zz-keywords"');
     expect(warns[0]).toContain('缺 "aalis-plugin"');
+  });
+});
+
+// 按安装集定位包目录与 Node 的 node_modules 上溯同一规则：最近的那个存在的文件夹就是这个包
+describe('按安装集定位包目录', () => {
+  let proj: string;
+
+  beforeEach(() => {
+    proj = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-loader-locate-')));
+    writePkg(
+      join(proj, 'node_modules'),
+      'zz-good',
+      { main: 'index.mjs', keywords: ['aalis-plugin'] },
+      'export default { name: "zz-good", apply() {} };\n',
+    );
+  });
+
+  afterEach(() => {
+    rmSync(proj, { recursive: true, force: true });
+  });
+
+  it('最近的同名文件夹就是这个包：没有包清单的不是插件、安静跳过，不接着上溯装更上层的那一份；同名的是文件时接着上溯', async () => {
+    const child = join(proj, 'child');
+    const nearest = join(child, 'node_modules', 'zz-good');
+    mkdirSync(join(child, 'node_modules'), { recursive: true });
+    writeFileSync(join(child, 'package.json'), JSON.stringify({ name: 'child', dependencies: { 'zz-good': '1.0.0' } }));
+    const byNode = (): string =>
+      execFileSync(process.execPath, ['--input-type=module', '-e', 'console.log(import.meta.resolve("zz-good"))'], {
+        cwd: child,
+        encoding: 'utf-8',
+      }).trim();
+    const { logger, warns, errors } = capturingLogger();
+    const discover = async () =>
+      (await createNodeModulesPluginLoader(child).discover(logger)).map(d => pathToFileURL(d.source).href);
+
+    writeFileSync(nearest, '');
+    expect(await discover()).toEqual([byNode()]);
+    expect(byNode()).toBe(pathToFileURL(join(proj, 'node_modules', 'zz-good', 'index.mjs')).href);
+
+    rmSync(nearest);
+    mkdirSync(nearest);
+    writeFileSync(join(nearest, 'index.js'), 'module.exports = "local";\n');
+    expect(byNode()).toBe(pathToFileURL(join(nearest, 'index.js')).href);
+    expect(await discover()).toEqual([]);
+    expect([...warns, ...errors]).toEqual([]);
+  });
+
+  // 正在卸载或替换的包：定位它的两次文件操作之间文件夹被移走
+  it('定位一个依赖的途中它的文件夹被移走：只少了这一个，别的包照常交出', async () => {
+    writePkg(
+      join(proj, 'node_modules'),
+      'zz-moving',
+      { main: 'index.mjs', keywords: ['aalis-plugin'] },
+      'export default { name: "zz-moving", apply() {} };\n',
+    );
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: { 'zz-moving': '1.0.0', 'zz-good': '1.0.0' } }),
+    );
+    const moving = join(proj, 'node_modules', 'zz-moving');
+    const originals = { existsSync: fs.existsSync, realpathSync: fs.realpathSync, statSync: fs.statSync };
+    let moved = false;
+    // 头一次碰到这个文件夹的文件操作做完，就把它移走
+    for (const [name, original] of Object.entries(originals)) {
+      Object.assign(fs, {
+        [name]: (path: fs.PathLike, ...rest: unknown[]) => {
+          const result = (original as (...args: unknown[]) => unknown)(path, ...rest);
+          if (!moved && String(path).startsWith(moving)) {
+            moved = true;
+            rmSync(moving, { recursive: true });
+          }
+          return result;
+        },
+      });
+    }
+    syncBuiltinESMExports();
+    let found: Promise<PluginDescriptor[]>;
+    // discover 里没有等待：换掉的文件操作只在这一段同步代码里生效，不碰到用例运行器自己的
+    try {
+      found = createNodeModulesPluginLoader(proj).discover(capturingLogger().logger);
+    } finally {
+      Object.assign(fs, originals);
+      syncBuiltinESMExports();
+    }
+    expect((await found).map(d => d.name)).toEqual(['zz-good']);
+    expect(moved).toBe(true);
   });
 });
 
