@@ -433,6 +433,17 @@ describe('登记模型', () => {
     expect(text.thinking).toBeUndefined();
   });
 
+  it('模型报的默认档不在深浅档里：默认档取第一档', async () => {
+    const { handles } = await start({
+      credentials: signedIn(),
+      answers: state => {
+        state.models = () => Response.json({ models: [{ ...MODEL, default_reasoning_level: 'ultra' }] });
+      },
+    });
+
+    expect(first(handles()).thinking?.default).toBe('low');
+  });
+
   it('上下文长度不是正整数的模型不登记，记一条告警', async () => {
     const { handles, logs } = await start({ credentials: signedIn() });
 
