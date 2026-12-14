@@ -1273,7 +1273,7 @@
 - @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint、@aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：可以从某一轮回滚到会话末尾。`CheckpointService` 加必须实现的 `previewRange`、`rollbackRange`、`undoRange`，类型加 `RangePreview`、`RangeRollbackResult`：预览交回这一段的修订号、牵涉的回合、文件数、消息数与能不能执行（检查点不完整、有回合在跑、开头那一毫秒分不清、删对话而有压缩归档或压缩摘要时不能）；执行要交回预览的修订号，对不上就不做，动手之前先存恢复记录，文件按回合从新到旧回滚，文件有错误或冲突时不删对话，结果的 `ok` 要错误与冲突都为空；撤销把删掉的消息照原样放回、回滚过的文件撤销，只能一次，回滚之后历史另有变动时不撤销；恢复记录在它牵涉的回合被淘汰时删掉。会话协议加 `turn/rewind/preview`，`turn/rewind` 加参数 `expectedRevision`、结果加 `rangeId` 与 `turnIds`，`turn/rewind/undo` 加参数 `rangeId`，协议版本不变；这三个只限 owner 在自己的会话里用，别的回 `forbidden`，这个会话有回合、后台工作、在发的消息、接着做或经会话协议发起的压缩没完时回 `conflict`。回滚、撤销与范围预览进行期间（单轮的也算），这个会话的发送、继续、接着做、压缩与别的回滚回 `conflict`。WebUI 在个人会话里回合上的回滚是「回到这一轮之前」，确认前列出这一段的轮数、消息数与文件数，回滚后可以撤销；别的会话按单轮回滚。
 - 回复结束后可以展开处理过程查看思考与工具记录。
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。
-- @aalis/plugin-reach、@aalis/api-reach：工作区档里读写的路径在会话的范围里（围栏、仓库的 git 目录、本会话临时区、插件登记的只读目录）也算在范围内，按工具的范围内门槛（读写文件、发文件、看图、Office 读图这些是 0 级），原先只有隔离档算；跑命令在工作区档照旧算范围外（沙箱读得到全机、默认联网）。`readRoots` 在写限在围栏内的档位都有，原先只有读限在围栏内的档位有。
+- @aalis/plugin-reach、@aalis/api-reach：本机按档位给读、写、跑命令与联网各自的许可，档位许可的（判定放行的）在范围内，按工具的范围内门槛（读写文件、发文件、看图、Office 读图这些是 0 级），要问的在范围外；原先只有隔离档里读写会话范围里（围栏、仓库的 git 目录、本会话临时区、插件登记的只读目录）的路径才算。工作区档里读全机、写围栏、在沙箱里跑命令因此都在范围内，联网设置开着时联网也在，两张清单里要问的读写不在。
 - @aalis/plugin-llm-deepseek（破坏性）：历史之后的 system 消息原样按 system 发，不再改写成带「[系统提示]」标记的 user 消息；导出的 `normalizeSystemPlacement` 删掉。现在的 DeepSeek 模型按数组位置渲染这些消息，不把它们挪到历史之前，改写已没有缓存上的收益。
 - @aalis/api-authority：新贡献点 `authority:scope`（`ScopeContribution`：范围管的是什么、怎么算在范围内、随它变的会话设置字段、去哪改），判范围的插件经它把范围的说明交给权限的实现。贡献的 id 按「对象:动作」写（如 `local:read`、`session:operate`），与工具登记的 `touches` 对应。
 - @aalis/plugin-authority：权限页「操作门槛」最前面加「范围」表，照 `authority:scope` 每种一行：规则、现在的设置（随设置变的写全局与各平台档、平台类型档的值，场所与会话另设过的写处数；值按可选项的称呼写，多选逐项写名字，勾着「全部」时只写它，一项不勾的写明，不在可选项里的原样写）与去哪改。会话设置改用管理面 `sessionSettings`。
@@ -2111,7 +2111,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 命令按档位进沙箱，环境按这一轮是谁给
 
 - @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
-- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
+- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，档位许可的按范围内门槛：在沙箱里跑的（只读、隔离、工作区档）与全权档里在本机跑的都是，要问的（申请在沙箱外执行、沙箱不在或不能用）按普通门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
 - @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
 

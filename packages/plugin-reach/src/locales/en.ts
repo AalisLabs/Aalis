@@ -50,7 +50,7 @@ export default defineLocale<Source>()({
   networkOff: 'Off',
   limitSecondsLabel: 'Isolated tier: time limit per command (seconds)',
   limitSecondsDescription:
-    'How long one command may run in the isolated tier, counting on after it moves to the background; it is stopped when the time is up',
+    'How long one command may run in the isolated tier, counting on after it moves to the background; when the time is up its process group is stopped, and descendants that leave the process group on their own are not in it and cannot be stopped',
   limitCpuLabel: 'Isolated tier: CPU limit per process (seconds)',
   limitCpuDescription:
     'How many CPU seconds each process started by a command may use in the isolated tier before the system ends it; not limited on Windows',

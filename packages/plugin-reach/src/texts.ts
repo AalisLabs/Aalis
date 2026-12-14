@@ -45,7 +45,8 @@ const SOURCE = {
   networkOn: '开',
   networkOff: '关',
   limitSecondsLabel: '隔离档：单条命令的时长上限（秒）',
-  limitSecondsDescription: '隔离档里一条命令从起到停最多多少秒，转到后台的接着算；到时停下',
+  limitSecondsDescription:
+    '隔离档里一条命令从起到停最多多少秒，转到后台的接着算；到时停下命令的进程组，命令自己脱离进程组的后代不在组里，停不掉',
   limitCpuLabel: '隔离档：每个进程的 CPU 上限（秒）',
   limitCpuDescription: '隔离档里命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限',
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
