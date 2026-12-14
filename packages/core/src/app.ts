@@ -149,14 +149,13 @@ export class App {
           scoped(instanceId).warn(`reload: 插件 "${instanceId}" 的新配置无效，不重载:`, err);
           return false;
         }
+        if (!next) return manage.reload(instanceId, change);
         const before = configs.get(instanceId);
-        if (next) configs.set(instanceId, next);
+        configs.set(instanceId, next);
         const accepted = manage.reload(instanceId, change);
-        if (next) {
-          if (accepted !== false) trim();
-          else if (before) configs.set(instanceId, before);
-          else configs.delete(instanceId);
-        }
+        if (accepted !== false) trim();
+        else if (before) configs.set(instanceId, before);
+        else configs.delete(instanceId);
         return accepted;
       },
       getPlugin: instanceId => {

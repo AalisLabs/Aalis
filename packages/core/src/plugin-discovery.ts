@@ -36,8 +36,7 @@ export interface PluginDescriptor {
  *
  * - `discover()` 列出当前可用的插件条目
  * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null，并由加载器自己记一条告警
- * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入（两个内置加载器把包目录里的模块整份
- *   重新求值：ES 模块换一个模块地址导入，CommonJS 模块先从 `require` 的缓存里删掉）；热扫描时用，不提供时退化为 `load()`
+ * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入；热扫描时用，不提供时退化为 `load()`
  * - `stale(definition)` 可选：本加载器导入出来的这份定义，它的来源是不是已经撤掉。导入到登记之间隔着同一批里别的包的
  *   导入，发现驱动在登记（或给已登记的包换上）之前问一次，撤掉了的不登记；不提供时都登记
  *
@@ -164,12 +163,21 @@ export function createPluginDiscovery(
       .filter(status => status.name === name && ourDefinition(status.instanceId))
       .map(status => status.instanceId);
 
-  /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
+  /** 宿主的配置同步政策放行的定义；没接政策时原样放行。停机开始之后一份也不放行：登记与换上这时一律被拒，不再按它们同步配置 */
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
-    options ? options.prepare(definitions) : definitions;
+    app.stopping ? [] : options ? options.prepare(definitions) : definitions;
 
   /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
   const failures = new Map<string, string | TextRef>();
+
+  /**
+   * 各包名开始过几次导入，与导入成了的各定义出自其中第几次。同一个包的导入交叠时以后开始的那一次为准（它读到的盘上内容
+   * 更新）：先开始的落定得再晚，登记或换上之前核对到这期间同名的又开始过一次导入，就不用它
+   */
+  const started = new Map<string, number>();
+  const attemptOf = new WeakMap<PluginDefinition, number>();
+  const superseded = (definition: PluginDefinition): boolean =>
+    attemptOf.get(definition) !== started.get(definition.name);
 
   /**
    * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
@@ -177,12 +185,15 @@ export function createPluginDiscovery(
    * 后落定的那一次的结果
    */
   async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
+    const attempt = (started.get(desc.name) ?? 0) + 1;
+    started.set(desc.name, attempt);
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
       if (!definition) failures.set(desc.name, t('noPluginDefinition'));
       else if (definition.name === desc.name) {
         failures.delete(desc.name);
+        attemptOf.set(definition, attempt);
         return definition;
       } else {
         failures.set(desc.name, t('definitionNameMismatch', { name: definition.name }));
@@ -238,15 +249,15 @@ export function createPluginDiscovery(
   }
 
   /**
-   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间来源撤掉了的、
-   * 名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记没有间隙。
+   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
+   * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记没有间隙。
    * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 App 去拒收为时已晚，
    * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
   function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {
     const loaded: Registration[] = [];
     const fresh = [...imported.keys()].filter(
-      definition => !loader.stale?.(definition) && !app.plugins.getPlugin(definition.name),
+      definition => !superseded(definition) && !loader.stale?.(definition) && !app.plugins.getPlugin(definition.name),
     );
     for (const definition of prepare(fresh)) {
       try {
@@ -339,6 +350,10 @@ export function createPluginDiscovery(
         if (imported) break;
       }
       if (!imported) return false;
+      if (superseded(imported)) {
+        log.warn(`插件 "${name}" 重新导入途中又开始了一次导入，以后开始的那一次为准，不换上这一份`);
+        return false;
+      }
       if (loader.stale?.(imported)) {
         log.warn(`插件 "${name}" 的来源已撤掉，不换上新导入的定义`);
         return false;

@@ -669,7 +669,7 @@ describe('插件名即包名', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('两次热扫描并发：后一次导入完时前一次已登记，不交给 core，不告警', async () => {
+  it('两次热扫描并发导入同一个包：只登记后开始导入的那一次，先开始的那一次不交给 core，不告警', async () => {
     const { logger, warnings } = recording();
     const w = world({}, logger);
     let release!: () => void;
@@ -688,9 +688,10 @@ describe('插件名即包名', () => {
     });
     const first = discovery.rescan();
     const second = discovery.rescan();
-    expect(await first).toEqual(['zz-twice']);
+    expect(await first).toEqual([]);
+    expect(w.app.plugins.getPlugin('zz-twice')).toBeUndefined();
     release();
-    expect(await second).toEqual([]);
+    expect(await second).toEqual(['zz-twice']);
     expect(imports).toBe(2);
     expect(warnings).toEqual([]);
   });
@@ -1309,5 +1310,94 @@ describe('导入途中注册表变了', () => {
     gates[1].resolve();
     expect(await second).toEqual(['p']);
     expect(d.loadFailure('p')).toBeUndefined();
+  });
+});
+
+describe('同一个包的导入交叠：以后开始的那一次为准', () => {
+  const tagged = (name: string, tag: string, ran: string[]) => definePlugin({ name, apply: () => void ran.push(tag) });
+
+  it('两次换代码交叠，先开始的那一次导入落定得晚：不把后开始的那一次换上的定义换回去，交回 false 并告警', async () => {
+    const { logger, warnings } = recording();
+    const w = world({}, logger);
+    const ran: string[] = [];
+    const slow = deferred<PluginDefinition>();
+    const reloads = [slow.promise, Promise.resolve(tagged('zz-twice', 'v3', ran))];
+    const discovery = w.discovery({
+      async discover() {
+        return [{ name: 'zz-twice', source: 'mem' }];
+      },
+      async load() {
+        return tagged('zz-twice', 'v1', ran);
+      },
+      reload: () => reloads.shift() as Promise<PluginDefinition>,
+    });
+    await discovery.loadAll();
+    const early = discovery.reload('zz-twice');
+    await macrotask();
+    expect(await discovery.reload('zz-twice')).toBe(true);
+    expect(ran).toEqual(['v1', 'v3']);
+
+    slow.resolve(tagged('zz-twice', 'v2', ran));
+    expect(await early).toBe(false);
+    expect(ran).toEqual(['v1', 'v3']);
+    expect(warnings.some(line => line.includes('以后开始的那一次为准'))).toBe(true);
+  });
+
+  it('两遍热扫描交叠，前一遍导入出来、还没登记时后一遍又开始导入同一个包：前一遍不登记它，等后一遍的', async () => {
+    const w = world();
+    const ran: string[] = [];
+    const other = deferred<PluginDefinition>();
+    const later = deferred<PluginDefinition>();
+    const imports = [Promise.resolve(tagged('zz-both', 'first', ran)), later.promise];
+    const discovery = w.discovery({
+      async discover() {
+        return [
+          { name: 'zz-both', source: 'mem' },
+          { name: 'zz-other', source: 'mem' },
+        ];
+      },
+      load: desc => (desc.name === 'zz-both' ? (imports.shift() as Promise<PluginDefinition>) : other.promise),
+    });
+    // 前一遍：zz-both 导入出来了，卡在同一批的 zz-other 上；后一遍这时开始导入 zz-both
+    const first = discovery.rescan();
+    await macrotask();
+    const second = discovery.rescan();
+    await macrotask();
+    other.resolve(tagged('zz-other', 'other', ran));
+    expect(await first).toEqual(['zz-other']);
+    expect(w.app.plugins.getPlugin('zz-both')).toBeUndefined();
+
+    later.resolve(tagged('zz-both', 'second', ran));
+    expect(await second).toEqual(['zz-both']);
+    expect(ran).toEqual(['other', 'second']);
+  });
+
+  it('导入途中开始停机：落定的定义不交给配置同步', async () => {
+    const w = world();
+    const gate = deferred<PluginDefinition>();
+    const prepared: PluginDefinition[] = [];
+    const discovery = createPluginDiscovery(
+      w.app,
+      {
+        async discover() {
+          return [{ name: 'zz-late', source: 'mem' }];
+        },
+        load: () => gate.promise,
+      },
+      w.store,
+      {
+        prepare(definitions) {
+          prepared.push(...definitions);
+          return definitions;
+        },
+      },
+    );
+    const scanning = discovery.rescan();
+    await macrotask();
+    const stopping = w.app.stop();
+    gate.resolve(definePlugin({ name: 'zz-late', apply() {} }));
+    expect(await scanning).toEqual([]);
+    await stopping;
+    expect(prepared).toEqual([]);
   });
 });
