@@ -125,6 +125,8 @@ describe('本会话临时区的删除在后台跑', () => {
     expect(sm.getSession(id)).toBeUndefined();
     expect(warns).toEqual([]);
 
+    // 删除先经存储解析地址、走一遍目录，才走到 rm
+    await vi.waitFor(() => expect(removing).toContain(tmp));
     gate.fail(Object.assign(new Error('<删不掉>'), { code: 'EACCES' }));
     await vi.waitFor(() => expect(warns).toHaveLength(1));
     expect(warns[0]).toContain(id);

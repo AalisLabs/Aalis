@@ -510,10 +510,33 @@ describe('命令的上限：凭据带此刻档位的上限，执行命令之前�
     try {
       expect(await limited('isolated', 1 << 30).require([EXEC])).toEqual({
         allowed: false,
-        message: `执行命令：量不出 ${locked} 的大小（EACCES），请 owner 处理之后再执行`,
+        message: `执行命令：量不出 ${locked} 的大小（EACCES）：用文件工具删掉 ${locked} 之后再执行，删不掉的请 owner 处理`,
       });
     } finally {
       chmodSync(locked, 0o700);
+    }
+  });
+
+  it.skipIf(asRoot)('读不了的在深处时，回话里要删的是它在文件夹下的第一层；文件夹本身读不了时是文件夹', async () => {
+    const locked = join(dir, 'a', 'b');
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0);
+    try {
+      expect(await limited('isolated', 1 << 30).require([EXEC])).toEqual({
+        allowed: false,
+        message: `执行命令：量不出 ${locked} 的大小（EACCES）：用文件工具删掉 ${join(dir, 'a')} 之后再执行，删不掉的请 owner 处理`,
+      });
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+    chmodSync(dir, 0);
+    try {
+      expect(await limited('isolated', 1 << 30).require([EXEC])).toEqual({
+        allowed: false,
+        message: `执行命令：量不出 ${dir} 的大小（EACCES）：用文件工具删掉 ${dir} 之后再执行，删不掉的请 owner 处理`,
+      });
+    } finally {
+      chmodSync(dir, 0o700);
     }
   });
 });

@@ -358,6 +358,40 @@ describe('本机文件视图', () => {
     expect(mutations).toEqual([[join(project, 'empty'), 'delete']]);
   });
 
+  it('文件视图与存储地址的删除删得掉按相对路径建出、合起来超过路径长度上限的目录树，链接只删链接本身', async () => {
+    // 文件视图那一棵的每层是 8 个汉字（24 个字节）：长度按字节算，按字符数算时 60 层只有 540 个字符
+    const ascii = 'a'.repeat(20);
+    const wide = '目'.repeat(8);
+    /** 在 top 下按相对路径建 60 层名叫 segment 的目录（合计超过 macOS 的 1024 字节），最深处放一个文件与一个指到外面的链接 */
+    const deepTree = (top: string, segment: string) => {
+      mkdirSync(top, { recursive: true });
+      execFileSync('/bin/sh', [
+        '-c',
+        `cd '${top}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf && ln -s '${outside}' out`,
+      ]);
+    };
+    /** 删不掉时收尾：在第 30 层切开挪到上面，两半都在上限内，afterEach 删得掉 */
+    const cut = (top: string, segment: string) => {
+      const middle = join(top, ...new Array<string>(30).fill(segment));
+      if (existsSync(middle)) execFileSync('/bin/mv', [middle, join(top, 'cut')]);
+    };
+    writeFileSync(join(outside, 'keep.txt'), 'k');
+    const viaView = join(project, 'deep');
+    const viaUri = join(paths.tmp, 'zz-deep');
+    try {
+      deepTree(viaView, wide);
+      deepTree(viaUri, ascii);
+      expect(await storage.local!(credentialOf('isolated')).delete(viaView)).toBe(viaView);
+      await storage.delete('tmp:/zz-deep');
+    } finally {
+      cut(viaView, wide);
+      cut(viaUri, ascii);
+    }
+    expect(existsSync(viaView)).toBe(false);
+    expect(existsSync(viaUri)).toBe(false);
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('k');
+  });
+
   it('stat 带权限位；新建文件可指定权限位，覆写已有文件照旧沿用它的', async () => {
     const files = storage.local!(credentialOf('isolated'));
     await files.writeFile(join(project, 'run.sh'), 'x', { mode: 0o700 });

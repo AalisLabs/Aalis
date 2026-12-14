@@ -128,7 +128,7 @@ describe('量的操作有界、不留在后台', () => {
     try {
       expect(await limited(1 << 30, [dir]).require([EXEC])).toEqual({
         allowed: false,
-        message: `执行命令：量不出 ${locked} 的大小（EACCES），请 owner 处理之后再执行`,
+        message: `执行命令：量不出 ${locked} 的大小（EACCES）：用文件工具删掉 ${locked} 之后再执行，删不掉的请 owner 处理`,
       });
       const atReturn = calls.length;
       expect(flight.now).toBe(0);

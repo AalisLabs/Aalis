@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
@@ -20,6 +20,7 @@ import {
   type ReachDirs,
   reachDirs,
   removeDirs,
+  sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
@@ -29,7 +30,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 沙箱里的命令碰到的几处边角，起真的触及、系统沙箱与系统工具，命令经 exec 在真的 sandbox-exec 里跑（只在 macOS 上测）：
 // - 别的终端设备：三个命令在沙箱里跑的档位都读写不了，读不走别的终端里敲的字；/dev/null、/dev/urandom 照常。终端用自建的
 //   伪终端代替，不碰别的 /dev/ttys*；
-// - 自己加的正则受保护路径：沙箱认不出的写法入口拒收、报配置问题；收下的写法判定与沙箱两边都拦。
+// - 自己加的正则受保护路径：沙箱认不出的写法入口拒收、报配置问题；收下的写法判定与沙箱两边都拦；
+// - 超过路径长度上限的目录树：删会话删得掉本会话临时区；量上限量不出时回话写明用文件工具删掉，删掉之后命令照常跑。
 // ════════════════════════════════════════════════════════════
 
 loopbackOnly();
@@ -166,5 +168,43 @@ describe.skipIf(!darwin)('自己加的正则受保护路径', () => {
     expect(await call('file_write', { path: target, content: 'x' })).toMatchObject({ error: '没批' });
     await call('exec', { command: `echo pwned > '${target}'` });
     expect(existsSync(target)).toBe(false);
+  });
+});
+
+/** 深目录树的一节名字与切开的层数：60 层合计超过 macOS 的路径长度上限（1024），切在第 30 层两半各自删得掉 */
+const SEGMENT = 'aaaaaaaaaaaaaaaaaaaa';
+const CUT_AT = 30;
+const DEEP = `i=0; while [ $i -lt 60 ]; do mkdir ${SEGMENT} && cd ${SEGMENT} || exit 1; i=$((i+1)); done; echo x > leaf`;
+
+describe.skipIf(!darwin)('超过路径长度上限的目录树', () => {
+  /** 收尾：深树还在时在第 30 层切开挪到上面，两半都在路径上限内，afterEach 的 removeDirs 删得掉 */
+  const cutLater = (top: string) =>
+    cleanups.push(() => {
+      const middle = join(top, ...new Array<string>(CUT_AT).fill(SEGMENT));
+      if (existsSync(middle)) renameSync(middle, join(top, 'cut'));
+    });
+
+  it('删会话时删得掉本会话临时区：沙箱里的命令在里面建出这样的树之后也一样', async () => {
+    const { tier, call, sm, session } = await start();
+    await tier('isolated');
+    const tmp = sessionTmpIn(dirs.data, session);
+    cutLater(tmp);
+    expect(await call('exec', { command: `cd "$TMPDIR" && ${DEEP}` })).toMatchObject({ exitCode: 0 });
+    await sm.deleteSession(session);
+    await vi.waitFor(() => expect(existsSync(tmp)).toBe(false), { timeout: 5000 });
+  });
+
+  it('量上限量不出时下一条命令不执行，回话写明用文件工具删掉哪一项；用文件工具删掉之后照常量、照常跑', async () => {
+    const { tier, call, session } = await start();
+    await tier('isolated');
+    const tmp = sessionTmpIn(dirs.data, session);
+    cutLater(tmp);
+    expect(await call('exec', { command: `cd "$TMPDIR" && ${DEEP}` })).toMatchObject({ exitCode: 0 });
+    const refused = await call('exec', { command: 'echo ok' });
+    expect(refused.exitCode).toBe(-1);
+    expect(refused.error).toContain(`用文件工具删掉 ${join(tmp, SEGMENT)}`);
+    expect(await call('file_delete', { path: join(tmp, SEGMENT) })).not.toHaveProperty('error');
+    expect(existsSync(join(tmp, SEGMENT))).toBe(false);
+    expect(await call('exec', { command: 'echo ok' })).toMatchObject({ exitCode: 0, stdout: 'ok\n' });
   });
 });

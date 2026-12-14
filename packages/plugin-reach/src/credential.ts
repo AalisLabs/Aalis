@@ -160,8 +160,9 @@ const MEASURE_WIDTH = 8;
 /**
  * 量上限里的目录：合计超过上限、或量不出来时回原因。量的是 folders 下普通文件的大小合计，不跟符号链接：folders 是激活时定下的
  * 真实路径，读盘经 noFollow，文件夹本身被沙箱里的命令换成链接的同样不跟、不计（与围栏不跟过去是同一件事），量不到围栏外。合计
- * 超过上限就停下不再往下量。不存在的、量的期间被删掉的不计；别的读不了（没有权限、量的期间被换成链接等）回量不出：读不了的目录
- * 不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，一批都落定才看下一批：回原因时没有还在走的量
+ * 超过上限就停下不再往下量。不存在的、量的期间被删掉的不计；别的读不了（没有权限、路径超过长度上限、量的期间被换成链接等）回
+ * 量不出，写明用文件工具删掉它在文件夹下的第一层：读不了的目录不能当成空的放过。同时在量的至多 MEASURE_WIDTH 项，一批都落定才
+ * 看下一批：回原因时没有还在走的量
  */
 async function overLimit({ bytes, folders }: CommandLimits): Promise<string | undefined> {
   let used = 0;
@@ -180,12 +181,18 @@ async function overLimit({ bytes, folders }: CommandLimits): Promise<string | un
     );
     if (failed >= 0) {
       const { code } = (settled[failed] as PromiseRejectedResult).reason as NodeJS.ErrnoException;
-      return `量不出 ${batch[failed]} 的大小（${code}），请 owner 处理之后再执行`;
+      return `量不出 ${batch[failed]} 的大小（${code}）：用文件工具删掉 ${topEntry(folders, batch[failed])} 之后再执行，删不掉的请 owner 处理`;
     }
   }
   if (used <= bytes) return undefined;
   const size = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
   return `上限量的文件夹（${folders.join('、')}）合计超过上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
+}
+
+/** path 所在的那个上限文件夹下的第一层（path 就是文件夹本身时是它）：量不出的路径常长得没法交给工具，删这一层就删掉了它 */
+function topEntry(folders: readonly string[], path: string): string {
+  const folder = folders.find(each => path.startsWith(`${each}${sep}`)) ?? path;
+  return join(folder, path.slice(folder.length + 1).split(sep)[0]);
 }
 
 /** 回给模型的话：要做什么、为什么不行 */

@@ -1,5 +1,3 @@
-// biome-ignore lint/style/noRestrictedImports: 本会话临时区随会话删
-import { rm } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -46,7 +44,7 @@ import { type GuardContext, guardField, guardRules, type ReachPaths } from './gu
 import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { loginEnvs } from './process-env.js';
-import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
+import { SWEEP_EVERY_MS, sessionTmpOf, sessionTmpUri, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
 import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js';
 
@@ -743,12 +741,17 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
+  /** 删本会话临时区：经存储的 tmp 根删，与文件工具的删除同一份实现；不在的不算错 */
+  const removeTmp = (sessionId: string) =>
+    caps.storage.use.delete(sessionTmpUri(sessionId)).catch(err => {
+      if (!isStorageNotFound(err)) throw err;
+    });
+
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。它是根会话时连同环境快照
   events.use.on('session:deleted', sessionId => {
     snapshots.delete(sessionId);
-    const dir = sessionTmpOf(tmpDir, sessionId);
-    const done = rm(dir, { recursive: true, force: true })
-      .catch(err => logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${dir}:`, err))
+    const done = removeTmp(sessionId)
+      .catch(err => logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${sessionTmpOf(tmpDir, sessionId)}:`, err))
       .finally(() => {
         if (deleting.get(sessionId) === done) deleting.delete(sessionId);
       });
@@ -759,7 +762,7 @@ async function run(caps: Caps): Promise<void> {
   let sweeping = Promise.resolve();
   const sweep = () => {
     sweeping = sweeping
-      .then(() => sweepSessionTmp(tmpDir, lookup, Date.now(), logger.use, lifecycle.use.signal))
+      .then(() => sweepSessionTmp(tmpDir, lookup, removeTmp, Date.now(), logger.use, lifecycle.use.signal))
       .then(removed => {
         if (removed.length > 0) logger.use.debug(`清掉 ${removed.length} 个会话的临时区`);
       })

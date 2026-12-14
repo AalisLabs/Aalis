@@ -431,7 +431,7 @@ class ScopedStorageService implements StorageService {
     // （isInside 对 rel==='' 判内、normalizeRelPath 不中和 `..`）。
     if (abs === this.root.realPath) throw new TextError(t('deleteRoot'));
     await this.guard.check(abs, 'write', true);
-    await rm(abs, { recursive: true, force: false });
+    await removeTree(abs);
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
   }
 
@@ -615,6 +615,36 @@ class ScopedStorageService implements StorageService {
   }
 }
 
+/**
+ * 删时要进的目录最长这么多字节：再接一段名字（最长 255 字节）也在 macOS 的路径长度上限（1024 字节，含结尾的空字节）以内。
+ * 本机文件视图交来的路径已带 /.nofollow 前缀，算在里面
+ */
+const DEEP_DIR_BYTES = 1023 - 1 - 255;
+
+/**
+ * 删一个路径，是目录的连同其下一起删，不跟随链接（链接删的是链接本身）。沙箱里的命令按相对路径建得出合起来超过路径长度上限的
+ * 目录树，递归删按整条路径进到深处会报 ENAMETOOLONG：先把路径超过 DEEP_DIR_BYTES 的目录逐个改名挪到 top 下面（挪的目标在要删的
+ * 这棵树里），挪完树里每条路径都在上限以内，再交给递归删。挪之前不进那个目录：它下面的路径还没拼出来就挪到了浅处
+ */
+async function removeTree(top: string): Promise<void> {
+  if ((await lstat(top)).isDirectory()) {
+    const pending = [top];
+    for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const path = join(dir, entry.name);
+        if (Buffer.byteLength(path) <= DEEP_DIR_BYTES) pending.push(path);
+        else {
+          const shallow = join(top, randomBytes(8).toString('hex'));
+          await rename(path, shallow);
+          pending.push(shallow);
+        }
+      }
+    }
+  }
+  await rm(top, { recursive: true, force: false });
+}
+
 /** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
 async function atomicWrite(abs: string, data: string | Buffer, mode: number | undefined): Promise<void> {
   // 随机段避免同进程同毫秒并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）
@@ -783,7 +813,7 @@ class LocalView implements LocalFiles {
     await this.permit(target, true);
     await this.guard.check(target, 'write', true);
     await this.snapshot(target, 'delete');
-    await rm(noFollow(target), { recursive: true, force: false });
+    await removeTree(noFollow(target));
     this.logger.info(`storage.local.delete ${target}`);
     return target;
   }

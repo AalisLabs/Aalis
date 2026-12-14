@@ -1,4 +1,16 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type OriginTurn, originTurnOf } from '../../packages/api-authority/src/index.js';
@@ -864,8 +876,17 @@ describe('本会话临时区', () => {
     );
   });
 
-  it('有本地效果时建好（0700），没有本地效果不建；删会话时删', async () => {
-    const { sm, svc, webui } = await start({
+  it('有本地效果时建好（0700），没有本地效果不建；删会话时删，没建过的不算删不掉', async () => {
+    const warns: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
+      error() {},
+      child: () => logger,
+    };
+    const { app, sm, svc, webui } = await start({
+      logger,
       stored: {
         'zz-orphan': {
           id: 'zz-orphan',
@@ -886,6 +907,10 @@ describe('本会话临时区', () => {
     await sm.deleteSession(webui);
     // 删临时区在后台跑
     await vi.waitFor(() => expect(existsSync(tmpOf(webui))).toBe(false));
+    await sm.deleteSession('zz-orphan');
+    // 停下时等在删的临时区删完
+    await app.stop();
+    expect(warns.filter(warn => warn.includes('临时区'))).toEqual([]);
   });
 
   it('取消登记工作区：它下面的会话树的临时区随后删掉，项目文件夹原样在', async () => {
@@ -969,6 +994,48 @@ describe('本会话临时区', () => {
     }
   });
 
+  it('清扫删得掉按相对路径建出、合起来超过路径长度上限的目录树；上限以外那一截量不到修改时间，按没改过算', async () => {
+    const stored = {
+      'session-deep-tree': {
+        id: 'session-deep-tree',
+        name: 'session-deep-tree',
+        children: [],
+        status: 'completed',
+        config: {},
+        createdAt: 0,
+        updatedAt: 0,
+        createdFrom: 'webui',
+      },
+    };
+    const dir = tmpOf('session-deep-tree');
+    const segment = 'a'.repeat(20);
+    mkdirSync(dir, { recursive: true });
+    // 60 层每层 20 个字符，合计超过 macOS 的 1024：最深处的文件是新的，各层目录改成 8 天前（按相对路径改）
+    execFileSync('/bin/sh', [
+      '-c',
+      `cd '${dir}' && i=0; while [ $i -lt 60 ]; do mkdir ${segment} && cd ${segment} || exit 1; i=$((i+1)); done; echo x > leaf; while [ $i -gt 0 ]; do cd .. && touch -t 202001010000 ${segment}; i=$((i-1)); done`,
+    ]);
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    utimesSync(dir, old, old);
+    const debugs: string[] = [];
+    const logger: Logger = {
+      debug: (...args: unknown[]) => void debugs.push(args.map(String).join(' ')),
+      info() {},
+      warn() {},
+      error() {},
+      child: () => logger,
+    };
+    try {
+      const { app } = await start({ stored, logger });
+      await vi.waitFor(() => expect(debugs).toContain('清掉 1 个会话的临时区'));
+      await app.stop();
+    } finally {
+      const middle = join(dir, ...new Array<string>(30).fill(segment));
+      if (existsSync(middle)) renameSync(middle, join(dir, 'cut'));
+    }
+    expect(existsSync(dir)).toBe(false);
+  });
+
   describe('清扫与并发', () => {
     const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     const stale = (id: string) => {
@@ -979,8 +1046,9 @@ describe('本会话临时区', () => {
     const session = (status: string) => ({ status }) as SessionInfo;
     const warns: string[] = [];
     const logger = { warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')) };
+    const remove = (id: string) => rm(tmpOf(id), { recursive: true, force: true });
     const sweep = (sessionOf: (id: string) => SessionInfo | undefined) =>
-      sweepSessionTmp(join(dirs.data, 'tmp'), sessionOf, Date.now(), logger, new AbortController().signal);
+      sweepSessionTmp(join(dirs.data, 'tmp'), sessionOf, remove, Date.now(), logger, new AbortController().signal);
     beforeEach(() => {
       warns.length = 0;
     });
