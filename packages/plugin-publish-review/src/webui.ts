@@ -1,4 +1,4 @@
-import { destinationLabel, listDestinations, type PublishedWork, type WorksSite } from '@aalis/api-publish';
+import { destinationLabel, listDestinations, type PublishedWork, WORK_NAME, type WorksSite } from '@aalis/api-publish';
 import type { BoundWebui, TableRow } from '@aalis/api-webui';
 import type { ProviderEntry } from '@aalis/core';
 import { t } from './texts.js';
@@ -11,6 +11,7 @@ function workKey(destination: string, identity: string, work: PublishedWork): st
   return JSON.stringify({ destination, identity, name: work.name, version: work.version } satisfies WorkKey);
 }
 
+/** 解析请求带来的行键；作品名不合 WORK_NAME 的同样认不出：交给作品站的名字由这里保证合写法 */
 function parseKey(value: string): WorkKey {
   let key: Partial<WorkKey>;
   try {
@@ -23,6 +24,7 @@ function parseKey(value: string): WorkKey {
     typeof key.destination !== 'string' ||
     typeof key.identity !== 'string' ||
     typeof key.name !== 'string' ||
+    !WORK_NAME.test(key.name) ||
     typeof key.version !== 'string'
   ) {
     throw new Error('作品选择已失效，请刷新页面');

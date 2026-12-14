@@ -470,6 +470,7 @@
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。
 - @aalis/plugin-publish-review：新建、更新作品之后按作品站 `publish` 交回的版本记主人。原先发布成功之后另查一次版本，期间别处改了同名作品时，主人记在别人写的版本上。
+- @aalis/plugin-publish-review：「作品管理」页的下线与作品详情按 `WORK_NAME` 核请求行键里的作品名，不合的与认不出的行键一样回「作品选择已失效」，不查作品、不下线。原先只核字段类型，名字的写法靠作品站 `get` 顺带的过滤：作品站对不合写法的名字也交回作品时，这个名字会交给 `unpublish`。
 - @aalis/plugin-tool-system：`file_edit`、`file_append` 的原文超过 `file.maxWriteSize` 时不读，回「原文过大，超过限制 N 字节，不能编辑」（追加是「不能追加」）；原先整份读进内存、读完才按写回的大小判，几百 MB 的文件每次调用都分配同样大的内存，超过约 512 MB 时回「Invalid string length」。`file_read` 整份读与这两个工具读原文时只读到上限，判过大小之后文件变大的，读到超过上限就停下、同样按过大回（`file_read` 报的大小是读到的字节数）；原先判过之后整份读。
 - @aalis/plugin-checkpoint：写前快照读原文件只读到 `maxFileSize`，判过大小之后文件变大的，读到超过上限就停下，同样只记为跳过（文件过大）；原先判过之后整份读。
 - @aalis/api-storage：加 `readLocalFileWithin(files, path, limit)`：经本机文件视图读一个文件，最多读进 `limit` 个字节，超过时停下、交回已读到的字节数。

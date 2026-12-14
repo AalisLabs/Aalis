@@ -26,10 +26,12 @@ function fixture() {
   };
   const unpublish = vi.fn(async () => {});
   const list = vi.fn(async () => [current]);
+  // 不按名字过滤：问什么名字都交回这件作品
+  const get = vi.fn(async (_name: string) => current);
   const management = {
     identity: 'account/site',
     list,
-    get: async () => current,
+    get,
     unpublish,
     publish: async () => ({ url: 'https://example.test/demo', version: 'v1' }),
   };
@@ -58,6 +60,7 @@ function fixture() {
     management,
     unpublish,
     list,
+    get,
     setCurrent: (value: PublishedWork) => {
       current = value;
     },
@@ -92,6 +95,16 @@ describe('作品管理页', () => {
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/版本/);
     management.identity = 'another/site';
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/目的地/);
+  });
+
+  it('行键里的作品名不合作品名的写法时按选择失效回拒，不查也不下线', async () => {
+    const { page, get, unpublish } = fixture();
+    for (const name of ['a/b', '..', 'Demo', 'a'.repeat(29), '']) {
+      const rowKey = JSON.stringify({ destination: 'pages:one', identity: 'account/site', name, version: 'v1' });
+      await expect(page.actions.unpublish.handler({ rowKey }), name).rejects.toThrow('作品选择已失效');
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(unpublish).not.toHaveBeenCalled();
   });
 
   it('目的地读取失败时那一行写出原因', async () => {
