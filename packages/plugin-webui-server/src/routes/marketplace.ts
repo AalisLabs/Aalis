@@ -1219,7 +1219,17 @@ export function registerMarketplaceRoutes(
     const pkgMgr = caps.packageManager.use;
     try {
       if (requestedChannel !== undefined) {
-        const chosen = await Promise.all(targets.map(target => fetchPackument(target.name, clientGone(res))));
+        // 包信息取不到（安装源查不到、包名不合法、非 2xx、连不上）回 502 说查不到，不说成版本不可用；并发由市场查询共用入口限制
+        const gone = clientGone(res);
+        const chosen = await mapMarketplace(targets, gone, target =>
+          fetchPackument(target.name, gone).catch(() => undefined),
+        );
+        if (!chosen) return;
+        const unknown = targets.find((_, index) => !chosen[index]);
+        if (unknown) {
+          res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: unknown.name }) });
+          return;
+        }
         if (
           targets.some(
             (target, index) =>

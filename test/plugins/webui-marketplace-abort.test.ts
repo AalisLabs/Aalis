@@ -7,7 +7,7 @@ import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
-import { ref } from '../fixtures/service-ref.js';
+import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
 
@@ -132,5 +132,33 @@ describe('市场替前端做的请求随客户端断开中止', () => {
     connection.emit('close');
     expect(sent[0].signal.aborted).toBe(true);
     await reply;
+  });
+
+  it('带渠道的批量更新取包信息途中客户端断开：到源的请求随之中止，不再回应，也不交给更新服务', async () => {
+    hang = () => true;
+    const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
+    const update = vi.fn(async () => ({ ok: true }));
+    const { expressApp, invoke } = captureRoutes();
+    registerMarketplaceRoutes(
+      expressApp as never,
+      {
+        logger,
+        plugins: ref(),
+        services: { inspect: () => [] },
+        packageManager: fixedRef({ registry: async () => SEARCH, update } as never),
+        network,
+      },
+      SEARCH,
+      () => new Map(),
+      () => {},
+    );
+    const connection = new EventEmitter();
+    const body = { targets: [{ name: 'zz-plugin-a', version: '1.0.0' }], channel: 'stable' };
+    const reply = invoke('POST /api/marketplace/update', { body }, connection);
+    await expect.poll(() => sent.length).toBe(1);
+    connection.emit('close');
+    expect(sent[0].signal.aborted).toBe(true);
+    expect(await reply).toEqual({ status: 200 });
+    expect(update).not.toHaveBeenCalled();
   });
 });

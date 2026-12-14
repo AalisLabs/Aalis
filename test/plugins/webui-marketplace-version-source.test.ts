@@ -489,6 +489,42 @@ describe('市场的版本来源与安装源一致', () => {
       body: { error: 'name 必须是合法 npm 包名' },
     });
   });
+  it('带渠道的更新：安装源上取不到包信息（非 2xx、连不上）回 502 写明哪个包，不说成版本不可用；版本真不在的照旧 409', async () => {
+    const update = vi.fn(async () => ({ ok: true }));
+    const { post } = mount({ ...installSource, update } as never);
+    const targets = [{ name: 'zz-plugin-c', version: '2.1.0-beta.10' }];
+    const unknown = { status: 502, body: { error: '无法查询 zz-plugin-c 的可用版本' } };
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response('too many requests', { status: 429 }));
+    expect(await post('/api/marketplace/update', { targets, channel: 'beta' })).toEqual(unknown);
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(await post('/api/marketplace/update', { targets, channel: 'beta' })).toEqual(unknown);
+    expect(update).not.toHaveBeenCalled();
+
+    vi.mocked(globalThis.fetch).mockImplementation(async input => json(PACKUMENTS[String(input)]));
+    expect(
+      await post('/api/marketplace/update', { targets: [{ name: 'zz-plugin-c', version: '2.1.9' }], channel: 'beta' }),
+    ).toEqual({ status: 409, body: { error: '所选的更新版本已不在这个渠道里' } });
+    expect(update).not.toHaveBeenCalled();
+  });
+  it('带渠道的更新：向安装源取包信息最多同时 8 个', async () => {
+    let active = 0;
+    let peak = 0;
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active--;
+      return json({ versions: { '1.1.0': { version: '1.1.0' } } });
+    });
+    const update = vi.fn(async () => ({ ok: true }));
+    const { post } = mount({ ...installSource, update } as never);
+    const targets = Array.from({ length: 12 }, (_, i) => ({ name: `zz-plugin-many-${i}`, version: '1.1.0' }));
+    expect((await post('/api/marketplace/update', { targets, channel: 'stable' })).status).toBe(200);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(update).toHaveBeenCalledWith(targets);
+  });
   it('详情按需列出安装源所有正式与 beta 版本，并禁止已装包降级', async () => {
     const { get, post } = mount({ ...installSource, install: vi.fn(async () => ({ ok: true })) } as never);
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
