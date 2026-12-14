@@ -442,7 +442,6 @@ export class CommandRegistry implements CommandService {
         policy: cmd.policy,
         sessionId: input.sessionId,
         platform: input.platform,
-        userId: input.userId,
         people: input.people,
         skipConfirm: input.skipConfirm,
         confirmIntent: input.confirmIntent,

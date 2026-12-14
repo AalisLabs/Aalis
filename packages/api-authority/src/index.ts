@@ -99,8 +99,6 @@ export interface ExecutionGuardContext {
   sessionId: string;
   /** 来源平台（会话语义；等级判定见 people） */
   platform: string;
-  /** 用户 ID（物理发言者；等级判定见 people） */
-  userId?: string;
   /**
    * 这一轮的人：入站回合里由 {@link originTurnOf} 拼，指令一路是发出者，不在入站回合里的调用方填它代谁执行的名单，没有人的是空名单；
    * 等级裁决（authorize）、免确认与审批都按它，每次判时现查
@@ -202,10 +200,12 @@ export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
 export type OriginKind = 'hand' | 'autonomous';
 
 /**
- * 一轮的事实：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}）。判发起回合的类别只用 people 与
- * inbound；sessionId、platform、userId 是这一轮的事实，给工具调用上下文、触及与子任务用
+ * 一轮的事实：执行守卫上下文的这几项加物理发言者 userId，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}）。判发起回合的
+ * 类别只用 people 与 inbound；sessionId、platform、userId 是这一轮的事实，给工具调用上下文、触及与子任务用
  */
-export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound'>;
+export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'people' | 'inbound'> & {
+  userId?: string;
+};
 
 /**
  * 一条输入的人：带发起它的那一轮的（续做与子任务）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是

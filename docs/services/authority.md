@@ -87,7 +87,7 @@ interface AuthorityUserEntry { platform; userId; isOwner: boolean; level: number
 interface ExecutionGuardContext {
   name; type: 'command'|'tool';
   policy: OperationPolicy;           // 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 的覆盖由守卫叠上
-  sessionId; platform; userId?; args?;
+  sessionId; platform; args?;
   people: TurnPeople;                // 这一轮的人（入站回合里由 api-authority 的 originTurnOf 拼）：按它裁决，每次判时现查；指令一路是发出者
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填）：原样转给 authorize，权限组的 tool-group: 条目按它覆盖
   skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：仍走 authorize；已授权且这一轮的人都是 owner 的账号时跳过确认

@@ -675,7 +675,6 @@ export class ToolRegistry implements ToolService {
       policy: policyOf(tool),
       sessionId: callCtx.sessionId,
       platform: callCtx.platform ?? 'unknown',
-      userId: callCtx.userId,
       people: callCtx.people,
       toolGroups: tool.groups,
       args,

@@ -68,9 +68,9 @@ describe('守卫上下文的这一轮的人', () => {
     await events.use.emit('inbound:message', message);
     await vi.waitFor(() => expect(seen).toHaveLength(2));
     await app.stop();
-    expect(seen.map(g => [g.people, g.platform, g.userId])).toEqual([
-      [[{ platform: 'onebot', userId: '30001' }], 'onebot', '30001'],
-      [[], 'onebot', undefined],
+    expect(seen.map(g => [g.people, g.platform])).toEqual([
+      [[{ platform: 'onebot', userId: '30001' }], 'onebot'],
+      [[], 'onebot'],
     ]);
   });
 

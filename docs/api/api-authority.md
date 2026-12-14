@@ -49,7 +49,6 @@ interface ExecutionGuardContext {
   policy: OperationPolicy;           // 操作的权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在 authorityOverrides 里改的由守卫叠上
   sessionId: string;
   platform: string;
-  userId?: string;                   // 物理发言者（会话语义），不参与裁决
   people: TurnPeople;                // 这一轮的人（入站回合里由 originTurnOf 拼，见下文）：按它裁决，每次判时现查；指令一路是发出者，不在入站回合里的调用方填它代谁执行的名单，没有人的是空名单
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize
   args?: Record<string, unknown>;
@@ -160,11 +159,11 @@ interface AuthorityService {
 }
 ```
 
-`OriginTurn` 是一轮的事实，取执行守卫上下文的五项：判发起类别只用 `people` 与 `inbound`，`sessionId`、`platform`、`userId` 是这一轮的事实，给工具调用上下文、触及与子任务用。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
+`OriginTurn` 是一轮的事实，取执行守卫上下文的四项加物理发言者 `userId`：判发起类别只用 `people` 与 `inbound`，`sessionId`、`platform`、`userId` 是这一轮的事实，给工具调用上下文、触及与子任务用。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
 
 ```ts
 type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子任务），或其余
-type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound'>;
+type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'people' | 'inbound'> & { userId?: string };
 
 // 一条输入的人：带发起它的那一轮的（续做与子任务）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
 // 发言者（插话不带名单，就是发言者），没有发言者的是空名单
