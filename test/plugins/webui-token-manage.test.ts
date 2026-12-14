@@ -175,6 +175,7 @@ describe('换新', () => {
     expect(setCookie, '回执带上新口令的登录 cookie').toBe(cookieAt(url, next));
     expect(files.get('data:/webui/token')).toBe(next);
     expect(accessToken()).toBe(next);
+    expect(String(files.get('data:/webui/access.txt')), '一键登录地址带的也是新口令').toContain(`?token=${next}`);
     expect(run().cookie).toBe(cookieAt(url, next));
     await closed();
     expect(await authed(url, token)).toBe(false);

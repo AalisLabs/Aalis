@@ -348,8 +348,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       t('accessMode', { mode: tokenMode }),
       '',
       `URL: ${url}`,
-      `Token: ${authToken}`,
-      t('accessLogin', { url: `${url}?token=${authToken}` }),
+      `Token: ${auth.token}`,
+      t('accessLogin', { url: `${url}?token=${auth.token}` }),
       '',
       t('accessHint'),
     ]);
@@ -459,7 +459,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** access.txt 与运行文件里写的地址：开始监听之后才有 */
   let listenUrl: string | undefined;
   route(expressApp, 'GET /api/auth/token', (_req, res) => {
-    res.json({ token: authToken, mode: tokenMode });
+    res.json({ token: auth.token, mode: tokenMode });
   });
   route(expressApp, 'POST /api/auth/token/regenerate', async (_req, res) => {
     const next = randomToken();
@@ -477,7 +477,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
           return;
         }
       }
-      authToken = next;
       auth.setToken(next);
       for (const ws of wss.clients) ws.close(1008, '登录口令换了');
       if (listenUrl !== undefined) {
@@ -515,7 +514,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
         res.status(409).json({ error: t('refused', { instance: self, action: 'config' }) });
         return;
       }
-      authToken = next;
       tokenMode = 'fixed';
       auth.setToken(next);
       auth.grant(res);
@@ -1305,7 +1303,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 端口取实际监听的：配成 0 时由系统挑。IPv6 地址在 URL 里要加方括号
   listenPort = (server.address() as AddressInfo).port;
   const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${listenPort}/`;
-  const accessUrl = `${url}?token=${authToken}`;
+  const accessUrl = `${url}?token=${auth.token}`;
   listenUrl = url;
   if (runFile !== undefined) runFileWrite = writeRunFile(runFile, url);
   logger.use.info(`WebUI 已启动: ${url}`);

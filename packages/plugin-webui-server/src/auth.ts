@@ -154,6 +154,8 @@ interface AuthSystem {
    * 未认证 → undefined。
    */
   identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined;
+  /** 此刻认的 token：只经 setToken 换 */
+  readonly token: string;
   /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了 token 跟着换 */
   readonly cookie: string;
   /** 换 token：之后的请求与升级只认新的，带旧 cookie 的不再算已认证；已建立的连接由调用方断开 */
@@ -345,6 +347,9 @@ export function createAuthSystem(
   return {
     install,
     identify,
+    get token() {
+      return token;
+    },
     get cookie() {
       return `${tokenCookie()}=${encodeURIComponent(token)}`;
     },
