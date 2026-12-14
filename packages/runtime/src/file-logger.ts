@@ -11,6 +11,7 @@ const LOG_HISTORY_COUNT = 5;
 export interface FileLoggerHandle {
   /** 日志文件的绝对路径 */
   readonly path: string;
+  /** 等调用这一刻已记下的写完（写不进去的，等到点出这种失败的那条也写过）；此后才记的不等 */
   flush(): Promise<void>;
   /**
    * 退订 LogHub，再等已排着的写完 —— 与 ConsoleSinkHandle.dispose 对称。调用之后记的不再写进来，兑现之后文件不再变。
@@ -67,7 +68,7 @@ async function rotateLogs(logFile: string): Promise<void> {
 /**
  * 装文件日志：先把上一轮的日志改名保留（见 rotateLogs），再清空 logFile，之后实时追加。
  * 轮转失败不拦启动：照旧覆盖写 logFile，并记一条告警写明原因。不接在原内容后面写：一个文件只装一轮，
- * seq 从 0 起随文件位置单调递增，webui 的历史分页以此为前提。清空写不成时以拒绝传出、不留订阅。
+ * seq 随文件位置单调递增（序号由日志中枢按进程发，不随文件从 0 起），webui 的历史分页以此为前提。清空写不成时以拒绝传出、不留订阅。
  * 之后某一条写不进去时记一条 error 点出来（经日志中枢进控制台与日志页），同一种失败只记一条。
  * `scope` 是它自己记的这两种日志的作用域。
  */
@@ -116,12 +117,12 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   }
 
   const flush = async (): Promise<void> => {
-    // 等到队列不再变长：追加失败引出的诊断是等的途中才排进来的
-    let pending: Promise<void>;
+    // 等调用这一刻排着的写完，不追着此后才来的等。等的途中点出了新的一种写失败的，那条诊断是这时才排进来的，再等一轮
+    let seen: number;
     do {
-      pending = queue;
-      await pending;
-    } while (pending !== queue);
+      seen = reported.size;
+      await queue;
+    } while (reported.size !== seen);
   };
 
   return {

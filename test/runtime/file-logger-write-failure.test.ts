@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { DefaultLogger, type LogEntry } from '../../packages/schema-log/src/index.js';
@@ -11,6 +11,62 @@ import { DefaultLogger, type LogEntry } from '../../packages/schema-log/src/inde
 // 同一种失败只记一条：这条 error 自己也要写进文件、同样会失败，不能由此一直记下去。换一种失败再记一条。
 // 写得进去之后照常写。清空就失败、没装上的不记这一条：那次失败已经抛给调用方。
 // ════════════════════════════════════════════════════════════
+
+// 每追加成一条之后调一次 afterAppend：用来造「一直有新日志进来」。failOnce 给了就让下一次追加以它失败
+const hook = vi.hoisted(() => ({
+  afterAppend: undefined as undefined | (() => void),
+  failOnce: undefined as undefined | Error,
+}));
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    async appendFile(...args: Parameters<typeof fs.appendFile>) {
+      const failure = hook.failOnce;
+      hook.failOnce = undefined;
+      if (failure) throw failure;
+      await fs.appendFile(...args);
+      hook.afterAppend?.();
+    },
+  };
+});
+
+describe('文件日志的冲洗', () => {
+  it('只等调用那一刻排着的：每写完一条又来一条时也返回', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-filelog-'));
+    const handle = await setupFileLogger(join(dir, 'latest.log'), 'aalis:runtime');
+    const log = new DefaultLogger('file-log-probe', 'info', logHub);
+    let written = 0;
+    hook.afterAppend = () => {
+      if (++written < 200) log.info('next');
+    };
+    try {
+      log.info('first');
+      await handle.flush();
+      expect(written).toBeLessThan(200);
+      expect(readFileSync(handle.path, 'utf-8')).toContain('first');
+    } finally {
+      hook.afterAppend = undefined;
+      await handle.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('等的途中点出了一种写失败：点出它的那条写完才返回', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-filelog-'));
+    const handle = await setupFileLogger(join(dir, 'latest.log'), 'aalis:runtime');
+    try {
+      hook.failOnce = Object.assign(new Error('写满了'), { code: 'ENOSPC' });
+      new DefaultLogger('file-log-probe', 'info', logHub).info('lost');
+      await handle.flush();
+      expect(readFileSync(handle.path, 'utf-8')).toContain('ENOSPC');
+    } finally {
+      hook.failOnce = undefined;
+      await handle.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('文件日志写失败', () => {
   it('记一条 error 点出来，同一种失败不再记；换一种失败再记一条；恢复后照常写', async () => {

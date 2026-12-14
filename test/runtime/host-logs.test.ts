@@ -135,6 +135,25 @@ describe('host-logs：补发途中到的实时记录', () => {
     expect(seen).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
+  it('别的订阅者改不了排着的条目：带历史的订阅照样收到历史一次、实时一次', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-host-logs-'));
+    dirs.push(dir);
+    const path = join(dir, 'latest.log');
+    const hub = new LogHub();
+    hub.onEntry(entry => appendFileSync(path, formatLogLine(entry)));
+    const log = new DefaultLogger('aalis:zz-probe', 'info', hub);
+    const logs = createHostLogs(hub, { path, flush: async () => {} }, log);
+    log.info('订阅之前');
+    const seen: string[] = [];
+    logs.subscribe(entry => void seen.push(entry.message), { history: 1 });
+    hub.onEntry(entry => {
+      (entry as { seq: number }).seq += 100;
+    });
+    log.info('订阅之后');
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen).toEqual(['订阅之前', '订阅之后']);
+  });
+
   it('盘上历史里有一条序号异常大的，不挡之后的实时记录', async () => {
     const { path, log, logs } = direct();
     appendFileSync(

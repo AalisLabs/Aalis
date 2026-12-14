@@ -20,15 +20,16 @@ export interface Logger {
   child(scope: string): Logger;
 }
 
+/** 一条日志记录。各订阅者收到的是同一个对象，日志中枢交出之前已把它冻结 */
 export interface LogEntry {
   /** 进程内单调递增的稳定序号（每个 LogHub 实例独立计数）。用作下游 React/UI key 与分页 cursor。 */
-  seq: number;
+  readonly seq: number;
   /** 本地时区 ISO-8601 时间戳（如 `2026-05-27T09:09:16.028+01:00`）。
    *  保留完整日期与偏移，便于人读与机器解析；sink 按需截取显示。 */
-  timestamp: string;
-  level: LogLevel;
-  scope: string;
-  message: string;
+  readonly timestamp: string;
+  readonly level: LogLevel;
+  readonly scope: string;
+  readonly message: string;
 }
 
 const LEVEL_PRIORITY: Record<LogLevel, number> = {
@@ -72,7 +73,8 @@ export class LogHub {
 
   /** 接收一条日志（Logger 内部调用） */
   push(entry: LogEntry): void {
-    if (this.#pending.push(entry) > 1) return;
+    // 冻结之后才交出去：订阅者与排着它的各处（文件日志、补发历史的分界）看到的都是记下时的那一份
+    if (this.#pending.push(Object.freeze(entry)) > 1) return;
     for (const current of this.#pending) {
       for (const sub of [...this.#listeners]) {
         if (!this.#listeners.has(sub)) continue;
@@ -122,22 +124,22 @@ export class DefaultLogger implements Logger {
   }
 
   debug(message: string, ...args: unknown[]): void {
-    this.#log('debug', message, ...args);
+    this.#log('debug', message, args);
   }
 
   info(message: string, ...args: unknown[]): void {
-    this.#log('info', message, ...args);
+    this.#log('info', message, args);
   }
 
   warn(message: string, ...args: unknown[]): void {
-    this.#log('warn', message, ...args);
+    this.#log('warn', message, args);
   }
 
   error(message: string, ...args: unknown[]): void {
-    this.#log('error', message, ...args);
+    this.#log('error', message, args);
   }
 
-  #log(level: LogLevel, message: string, ...args: unknown[]): void {
+  #log(level: LogLevel, message: string, args: unknown[]): void {
     if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.#minLevel]) return;
 
     // 本地时区 ISO 时间戳（YYYY-MM-DDTHH:mm:ss.sss±HH:mm）——信息保真且贴近人读。

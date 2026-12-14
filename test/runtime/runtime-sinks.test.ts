@@ -243,10 +243,10 @@ describe('runtime file-logger', () => {
     }
   });
 
-  it('后面的订阅者改写正文时，文件仍保留收到条目时的原文', async () => {
+  it('后面的订阅者想改写正文：条目已冻结、改不了，文件里是原文', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     const off = logHub.onEntry(entry => {
-      entry.message = '展示用的正文';
+      (entry as { message: string }).message = '展示用的正文';
     });
     try {
       new DefaultLogger('flog', 'info', logHub).info('原文');

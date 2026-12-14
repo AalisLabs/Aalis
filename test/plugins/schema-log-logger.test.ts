@@ -171,6 +171,17 @@ describe('日志分发', () => {
     expect(got).toEqual(['first']);
   });
 
+  it('条目交给订阅者之前已冻结：前一个订阅者改不了它，后一个收到的是原样的', () => {
+    const hub = new LogHub();
+    const seen: unknown[] = [];
+    hub.onEntry(e => {
+      (e as { seq: number }).seq += 100;
+    });
+    hub.onEntry(e => seen.push([e.seq, e.message, Object.isFrozen(e)]));
+    new DefaultLogger('t', 'info', hub).info('x');
+    expect(seen).toEqual([[0, 'x', true]]);
+  });
+
   it('同一函数订阅两次各收一份，各自退订', () => {
     const hub = new LogHub();
     const logger = new DefaultLogger('t', 'info', hub);
@@ -321,6 +332,15 @@ describe('DefaultLogger 附加参数与时间戳渲染', () => {
     const { log, entries } = collect();
     log.info('vals', 'plain', null, undefined, 42, true, 10n, Symbol('s'));
     expect(entries[0].message).toBe('vals plain null undefined 42 true 10 Symbol(s)');
+  });
+
+  it('附加参数多到八万个：传得进日志方法的就记得下，不抛错', () => {
+    const hub = new LogHub();
+    const lengths: number[] = [];
+    hub.onEntry(e => lengths.push(e.message.length));
+    const values = Array<string>(80000).fill('x');
+    expect(() => new DefaultLogger('t', 'info', hub).info('items', ...values)).not.toThrow();
+    expect(lengths).toEqual([160005]);
   });
 
   it('没有 stack 的 Error 退化为 name: message', () => {
