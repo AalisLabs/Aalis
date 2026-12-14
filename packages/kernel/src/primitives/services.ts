@@ -96,8 +96,8 @@ export class ServiceContainer {
       throw new Error(`provide 的 priority 必须是有限数字（收到 ${String(options.priority)}）`);
     }
     let list = this.#entries.get(name);
-    // 独占的条目在场时名下只有它一条，看头一条就够
-    if (list?.length && (options.exclusive || list[0].exclusive)) {
+    // 表里的数组不会是空的（空了就摘掉）。独占的条目在场时名下只有它一条，看头一条就够
+    if (list && (options.exclusive || list[0].exclusive)) {
       const code: KernelFailureCode = 'exclusive-conflict';
       throw Object.assign(new Error(`服务 "${name}" 为独占登记，不能添加另一个提供者`), { code, service: name });
     }
@@ -121,13 +121,12 @@ export class ServiceContainer {
     list.sort((a, b) => b.priority - a.priority || (a.seat < b.seat ? -1 : a.seat > b.seat ? 1 : 0));
 
     return () => {
-      // 查 registry 当前数组而非闭包捕获的 list：服务名空掉时表项会被删，再注册会新建数组
-      const current = this.#entries.get(name);
-      const idx = current?.indexOf(entry) ?? -1;
-      if (!current || idx < 0) return false;
-      current.splice(idx, 1);
-      if (current.length === 0) this.#entries.delete(name);
-      if (!current.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
+      // 就用登记时的这个数组：它空掉时从表里摘掉、之后再登记的另建一个，被换下的数组一定是空的，条目不在里面
+      const idx = list.indexOf(entry);
+      if (idx < 0) return false;
+      list.splice(idx, 1);
+      if (list.length === 0) this.#entries.delete(name);
+      if (!list.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
       return true;
     };
   }

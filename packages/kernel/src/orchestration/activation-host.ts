@@ -5,7 +5,7 @@ import { Resources } from '../resources/resources.js';
 
 import { createSelection } from '../composition/binding.js';
 import { builtinProviders, provide } from '../composition/builtins.js';
-import { type BoundOf, dependencies, type Uses } from '../composition/descriptors.js';
+import { type BoundOf, type Dependency, dependencies, type Uses } from '../composition/descriptors.js';
 import type { ServiceChange, ServiceRuntime } from '../composition/runtime.js';
 
 import { Activation } from './activation.js';
@@ -89,11 +89,12 @@ export class ActivationHost {
   #make(id: string, seat: string, closed?: () => void, progressed?: () => void): Activation {
     const owner = Symbol(id);
     const runtime = this.runtime;
-    let removed: string[] = [];
     const resources = new Resources(id, new Reporter(this.#report, seat), {
+      // 先把服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用。
       // 切断项执行期间引出的服务变更只排着，全部执行完才送：本激活的原语与归属表条目一并撤掉之后，下游才收敛。
       // 随后、提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理
       cut: (cuts): Promise<unknown> | undefined => {
+        const removed = runtime.services.unregisterByOwner(owner);
         this.#gather(cuts);
         const settling = activation.handover(this.#gather);
         for (const name of removed) runtime.serviceChanged(name);
@@ -105,17 +106,17 @@ export class ActivationHost {
         closed?.();
       },
     });
-    // 第一个切断项：服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用
-    resources.onCut(() => {
-      removed = runtime.services.unregisterByOwner(owner);
-    });
     const activation = new Activation(id, owner, resources, seat, progressed);
     this.owners.set(owner, activation);
     return activation;
   }
 
   bind<U extends Uses>(activation: Activation, uses: U): BoundOf<U> {
-    const deps = dependencies(uses);
+    return this.assemble(activation, dependencies(uses)) as BoundOf<U>;
+  }
+
+  /** 按解析好的各项依赖装配：插件激活用取定的定义里的那一份（见 DefinitionSpec.deps），不回到声明表上再解析 */
+  assemble(activation: Activation, deps: readonly Dependency[]): Record<string, unknown> {
     const binding = {
       id: activation.id,
       owner: activation.owner,
@@ -128,6 +129,6 @@ export class ActivationHost {
     };
     const caps: Record<string, unknown> = {};
     for (const { key, descriptor, required } of deps) caps[key] = createSelection(binding, descriptor, required);
-    return caps as BoundOf<U>;
+    return caps;
   }
 }

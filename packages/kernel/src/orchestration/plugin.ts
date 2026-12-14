@@ -127,13 +127,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    */
   #retire(): void {
     while (this.#withdrawn.size > 0) {
-      const retiring = this.#closure([]);
+      const { retiring, unmet } = this.#closure([]);
       if (retiring.length === 0) continue;
-      // 点名每个插件缺的服务：这一批 required 的服务各判一次，不逐个插件重判
-      const leaving = new Set(retiring.map(entry => entry.activation!.owner));
-      const unmet = new Set(retiring.flatMap(entry => entry.spec.required));
-      for (const name of unmet) if (!this.#lost(name, leaving)) unmet.delete(name);
       for (const entry of retiring) {
+        // 点名这个插件缺的服务
         const lacks = entry.spec.required.find(name => unmet.has(name));
         this.#report('info', entry.instanceId, `依赖 "${lacks}" 不可用，插件回到等待: ${entry.instanceId}`);
       }
@@ -272,7 +269,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    */
   async #takeDown(entry: PluginRecord): Promise<void> {
     this.#host.order.decide(
-      this.#closure([entry]).flatMap(item => item.activation ?? []),
+      this.#closure([entry]).retiring.flatMap(item => item.activation ?? []),
       this.#report,
     );
     this.#request();
@@ -329,25 +326,32 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 在受牵连的插件里，从 seeds 与它们的登记都不算数起往外证明：每个插件记还缺几个服务，一个不缺的
    * 站得住，它登记的服务就此有人提供，等这个服务的插件各少缺一个。每个变动过的服务看一遍它的登记（离了这一批就没人提供的再取一遍归属），
    * 受牵连插件的每条 required 声明数进、数出至多各一次：代价随受牵连的插件与它们的声明、登记的条数涨，不随登记的总数涨
+   *
+   * 交回这一批（retiring）与这一批走了之后没人提供的服务（unmet，成批拿下时据此点名每个插件缺的是哪个）。unmet 就是证明
+   * 做完时 waiting 里剩下的：这一批之外没有站得住的提供者（建 waiting 时判的），这一批里站得住的也没有哪一家登记着它
+   * （有的话那一刻已经删掉），与拿这一批的清理归属当 leaving 现判一遍 {@link #lost} 相同。被拿下的活插件还缺的个数大于零，
+   * 缺的每一个都还在其中，所以它 required 的服务里至少点得出一个。没变动过的服务不会在其中：它的提供者都不在这一批里
    */
-  #closure(seeds: PluginRecord[]): PluginRecord[] {
+  #closure(seeds: PluginRecord[]): { retiring: PluginRecord[]; unmet: { has(name: string): boolean } } {
     const { services } = this.#host.runtime;
     // 变动过的服务名，边找边添（Set 的遍历会走到途中添进来的）
     const shaken = new Set(this.#withdrawn);
     this.#withdrawn.clear();
-    for (const seed of seeds)
-      if (seed.activation) for (const name of services.offered(seed.activation.owner)) shaken.add(name);
-    const reached = new Set<PluginRecord>();
+    // 这一批里可能离开的激活（seeds 的与受牵连的活插件的），各记它登记了哪些离了这一批就没人提供的服务。
+    // 收进一个，它登记着的服务就都算变动过
+    const offers = new Map<symbol, string[]>();
+    const take = (owner: symbol): void => {
+      offers.set(owner, []);
+      for (const name of services.offered(owner)) shaken.add(name);
+    };
+    for (const seed of seeds) if (seed.activation) take(seed.activation.owner);
+    const live: PluginRecord[] = [];
     for (const name of shaken)
       for (const entry of this.#requirers.get(name) ?? [])
-        if (running(entry) && !seeds.includes(entry) && !reached.has(entry)) {
-          reached.add(entry);
-          for (const more of services.offered(entry.activation!.owner)) shaken.add(more);
+        if (running(entry) && !offers.has(entry.activation!.owner)) {
+          live.push(entry);
+          take(entry.activation!.owner);
         }
-    const live = [...reached];
-    // 这一批里可能离开的激活，各记它登记了哪些离了这一批就没人提供的服务
-    const offers = new Map<symbol, string[]>();
-    for (const entry of [...seeds, ...live]) if (entry.activation) offers.set(entry.activation.owner, []);
     // 离了这一批就没人提供的服务，名下记等它的活插件
     const waiting = new Map<string, PluginRecord[]>();
     for (const name of shaken) {
@@ -363,12 +367,15 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     }
     const standing = live.filter(entry => lacking.get(entry) === 0);
     for (const entry of standing)
-      for (const name of offers.get(entry.activation!.owner)!)
-        for (const waiter of waiting.get(name)!.splice(0)) {
+      for (const name of offers.get(entry.activation!.owner)!) {
+        for (const waiter of waiting.get(name) ?? []) {
           lacking.set(waiter, lacking.get(waiter)! - 1);
           if (lacking.get(waiter) === 0) standing.push(waiter);
         }
-    return [...seeds, ...live.filter(entry => lacking.get(entry)! > 0)];
+        // 有站得住的一家提供了：这个服务不再缺。剩在 waiting 里的就是这一批走了之后没人提供的
+        waiting.delete(name);
+      }
+    return { retiring: [...seeds, ...live.filter(entry => lacking.get(entry)! > 0)], unmet: waiting };
   }
 
   /** 启用：停用着的、记着失败的改回启用并清掉失败；已经启用的不改（见 {@link PluginManagerService}） */
@@ -409,7 +416,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         name: entry.spec.name,
         instanceId: entry.instanceId,
         state,
-        uses: entry.spec.deps.map(dep => ({ ...dep })),
+        uses: entry.spec.deps.map(dep => ({
+          service: dep.descriptor.name,
+          kind: dep.required ? 'required' : 'optional',
+        })),
         waitingFor: state === 'deactivating' ? entry.activation!.waitingFor : undefined,
         failure: entry.failure,
       };

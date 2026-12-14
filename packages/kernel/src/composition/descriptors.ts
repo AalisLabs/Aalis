@@ -185,11 +185,15 @@ export function isOwnDescriptor(value: unknown): value is ServiceDescriptor<unkn
   return ours.has(value as object) && !isOptional(value);
 }
 
+/**
+ * 一项依赖：apply 里的键、描述符、是否 required（计入激活条件与关闭的先后）
+ * @internal
+ */
 // biome-ignore lint/suspicious/noExplicitAny: 与 Uses 的 any 载体一致
-type Dependency = { key: string; descriptor: ServiceDescriptor<any, any>; required: boolean };
+export type Dependency = { key: string; descriptor: ServiceDescriptor<any, any>; required: boolean };
 
 /**
- * 声明表里的各项依赖：apply 里的键、描述符、是否 required（计入激活条件与关闭的先后）。所有服务共用这一套
+ * 声明表里的各项依赖。所有服务共用这一套
  * @internal
  */
 export function dependencies(uses: Uses): Dependency[] {

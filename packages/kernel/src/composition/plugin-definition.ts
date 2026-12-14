@@ -5,7 +5,8 @@
 // 每次激活：按 uses 装配选择层 → 调 apply。
 // ============================================================
 
-import { type BoundOf, type CheckedUses, dependencies, isOptional, isOwnDescriptor, type Uses } from './descriptors.js';
+import type { BoundOf, CheckedUses, Dependency, Uses } from './descriptors.js';
+import { dependencies, isOptional, isOwnDescriptor } from './descriptors.js';
 
 /**
  * 插件元数据的扩展点。内核只声明它自己读的三项（name、uses、apply）；别的字段（给人看的名字、配置表单、管理界面的分组等）
@@ -26,9 +27,6 @@ export interface PluginDefinition<U = {}> extends PluginMeta {
   apply(caps: BoundOf<U>): void | Promise<void>;
 }
 
-/** 一项依赖：服务名、是否 required */
-type Dep = { readonly service: string; readonly kind: 'required' | 'optional' };
-
 /**
  * 取定的定义：内核用到的字段在校验时读一次（登记时，或 `reload` 换定义时），之后各处都读这一份，不回到定义对象上现读。
  * 之后再改定义对象不生效；要换定义，`reload` 时交一份新的。
@@ -36,10 +34,8 @@ type Dep = { readonly service: string; readonly kind: 'required' | 'optional' };
 export interface DefinitionSpec {
   readonly name: string;
   readonly apply: PluginDefinition['apply'];
-  /** uses 的拷贝：表是新的，各项就是定义里的那个对象（描述符与 optional 包装造出即冻结） */
-  readonly uses: Uses;
-  /** 各项依赖的服务名与是否 required（管理面的状态读它） */
-  readonly deps: readonly Dep[];
+  /** uses 里的各项依赖，解析一次：描述符就是定义里的那个对象（造出即冻结）。激活的装配与管理面的状态都读它 */
+  readonly deps: readonly Dependency[];
   /** 计入激活条件的服务名 */
   readonly required: readonly string[];
 }
@@ -73,14 +69,12 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
     }
     copy[key] = use as Uses[string];
   }
-  const deps = dependencies(copy).map(({ descriptor, required }): Dep => {
-    return { service: descriptor.name, kind: required ? 'required' : 'optional' };
-  });
+  const deps = dependencies(copy);
   if (typeof apply !== 'function') {
     throw new Error(`插件 "${name}" 的 apply 必须是函数`);
   }
-  const required = deps.filter(dep => dep.kind === 'required').map(dep => dep.service);
-  return { name, apply, uses: copy, deps, required };
+  const required = deps.filter(dep => dep.required).map(dep => dep.descriptor.name);
+  return { name, apply, deps, required };
 }
 
 /**

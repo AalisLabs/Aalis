@@ -199,6 +199,31 @@ describe('开始关的那一刻撤回对外登记途中，撤回的回调里又�
     await app.plugins.disable('p');
     expect(log).toEqual(['attach A live 1,2', 'cleanup A live ', 'attach B live ']);
   });
+
+  it('经 registrar 登记的各项撤回时，这次激活发布的条目已经撤了：撤回的回调里读不到它（规则 12）', async () => {
+    const app = kernel();
+    const root = app.bind({ x: optional(X), provide });
+    const present: boolean[] = [];
+    const TABLE = defineService<object, Registrar<string>>('t:reentry-state:table-order', port =>
+      port.registrar<string>({
+        key: item => item,
+        register: () => () => void present.push(root.x.present),
+      }),
+    );
+    root.provide.use(TABLE, {});
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { table: TABLE, provide },
+        apply({ table, provide }) {
+          table.use.add('1');
+          provide.use(X, { id: 'A' });
+        },
+      }),
+    );
+    await app.plugins.disable('p');
+    expect(present).toEqual([false]);
+  });
 });
 
 describe('跟随的挂载回调里连着改偏好', () => {

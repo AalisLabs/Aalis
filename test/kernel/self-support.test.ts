@@ -37,6 +37,7 @@ interface Callable {
 }
 const S = defineService<Callable>('t:standing:s');
 const T = defineService<Callable>('t:standing:t');
+const U = defineService<Callable>('t:standing:u');
 
 interface World {
   app: Kernel;
@@ -268,5 +269,31 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     withdraw();
     await pluginsSettled(app);
     expect(infos.filter(line => line.includes('回到等待: d'))).toEqual([`依赖 "${T.name}" 不可用，插件回到等待: d`]);
+  });
+
+  it('同一个服务在这一批里有两家站得住的提供者：等它的插件只少缺一个，另缺一个没人提供的照样被拿下', async () => {
+    const infos: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info: (...args) => void infos.push(args.map(String).join(' ')),
+      warn() {},
+      error() {},
+      child: () => logger,
+    };
+    const app = new Kernel({ report: reportTo(logger) });
+    apps.push(app);
+    // 宿主根撤回 S 的后备那一条与 T：S 还有一家，T 没人提供了。s1、s2 必需 S（受牵连、站得住），各登记一条 U；w 必需 U 与 T
+    const root = app.bind({ provide }).provide;
+    root.use(S, { call: () => 'root' });
+    const dropSpare = root.use(S, { call: () => 'spare' }, { entryId: 'spare' });
+    const dropT = root.use(T, { call: () => 'root' });
+    for (const definition of [plain('s1', [U], [S]), plain('s2', [U], [S]), plain('w', [], [U, T])])
+      await app.plugins.register(definition);
+    dropSpare();
+    dropT();
+    await pluginsSettled(app);
+    const states = Object.fromEntries(app.plugins.getStatus().map(entry => [entry.instanceId, entry.state]));
+    expect(states).toEqual({ s1: 'active', s2: 'active', w: 'pending' });
+    expect(infos.filter(line => line.includes('回到等待: w'))).toEqual([`依赖 "${T.name}" 不可用，插件回到等待: w`]);
   });
 });

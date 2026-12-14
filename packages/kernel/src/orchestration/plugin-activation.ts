@@ -79,8 +79,8 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   entry.activation = activation;
   for (const name of spec.required) activation.required.add(name);
   try {
-    // 按取定的 uses 装配。装配函数里已被定下要关的不调 apply，由下方让位
-    const caps = host.bind(activation, spec.uses);
+    // 按取定的各项依赖装配。装配函数里已被定下要关的不调 apply，由下方让位
+    const caps = host.assemble(activation, spec.deps);
     if (!activation.resources.disposed) {
       // this 仍是定义对象。交回的值接成内核自己的 Promise（见 adopt），交给资源记录再 await：关闭要等 apply 落定才清理
       // （见 Resources.trackInitialization）

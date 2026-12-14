@@ -170,7 +170,7 @@ function createTarget<P, B>(
     cleanup?: () => unknown;
     /** 跟随边：挂上时登记，该次挂载的撤回落定后释放 */
     releaseEdge?: (settling?: Promise<void>) => void;
-    /** 正在执行旧清理的同步段、等它的 Promise 落定，或 attach 回调正在执行：期间重入的 pump 让步，由这一次收敛 */
+    /** 一次收敛正在进行（含等旧清理的 Promise 落定）：期间重入的 pump 让步，由这一次收敛 */
     busy: boolean;
   }
   const followers = new Set<Follower>();
@@ -184,47 +184,45 @@ function createTarget<P, B>(
   /**
    * 让一个跟随者向「当前应挂的那一条」收敛；任何状态变化后都调它。一圈做一步（清掉挂着的，或挂上应挂的），每圈现看应挂
    * 的是谁：清理与挂载的回调可以同步改偏好、退订或把本激活定下要关，下一圈按改过之后的走，刚拿到的清理器不会丢。
-   * 写成循环、不调自己：回调里连着换多少次人，内核自己的调用栈都不涨
+   * 写成循环、不调自己：回调里连着换多少次人，内核自己的调用栈都不涨。
+   * 一个跟随者同一时刻只有一次收敛在做（busy）：清理与挂载的回调里重入的让步，它们同步改的选择由这一次的下一圈看到；
+   * 旧清理交回 Promise、要等它落定才挂新的时，这一次停在这里、标记留着，落定之后接着做
    */
   const pump = (follower: Follower): void => {
+    if (follower.busy) return;
+    follower.busy = true;
     for (;;) {
-      if (follower.busy) return;
       const next = desired(follower);
-      if (follower.attached === next) return;
+      if (follower.attached === next) break;
       if (follower.attached !== undefined) {
         const cleanup = follower.cleanup;
         const releaseEdge = follower.releaseEdge;
         follower.attached = undefined;
         follower.cleanup = undefined;
         follower.releaseEdge = undefined;
-        // 旧清理同步段内的重入 pump 让步：它可能同步改选择，新的一家须等本次收敛决定
-        follower.busy = true;
         const settled = cleanup && scope.resources.withdraw(cleanup, name);
-        follower.busy = false;
         // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
         releaseEdge!(settled);
         if (settled && !follower.overlap) {
-          follower.busy = true;
           settled.then(() => {
             follower.busy = false;
             pump(follower);
           });
+          return;
         }
       } else {
         // 没挂着、又与应挂的不同：应挂的一定有
         const entry = next!;
         follower.attached = entry;
         follower.releaseEdge = scope.retainBinding(entry.owner, () => pump(follower));
-        follower.busy = true;
         try {
           follower.cleanup = follower.attach(entry);
         } catch (err) {
           scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
-        } finally {
-          follower.busy = false;
         }
       }
     }
+    follower.busy = false;
   };
 
   const follow = (attach: Follower['attach'], overlap: boolean): (() => void) => {
