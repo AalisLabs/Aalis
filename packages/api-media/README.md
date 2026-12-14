@@ -21,7 +21,7 @@ import { media } from '@aalis/api-media';
 另导出（不依赖 `media` 服务在场）：
 
 - 会话附件：服务描述符 `sessionAttachments`（服务名 `session-attachments`）与布局的纯函数 `sessionDirName`、`sessionAttachmentsUri`、`isAttachmentName`、`contentHashOf`。会话收发与产生的附件存在 `attachments:/<会话目录>/`，文件名是「原文件名.内容哈希.扩展名」，旁边一份同名加 `.json` 的元信息；写入方经服务写，说明、清理与保留期归服务的提供者。
-- 附件判据：`attachmentScopeOf`、`attachmentInScope`、`attachmentForOwner`、`attachmentRef`、`historyAttachmentRefs`。只认会话附件目录里的：本会话的附件能取，别的会话的附件交还调用方去过取用判定，不在会话附件目录下的存储地址不能取（本机文件写真实路径，经触及判定）。`attachmentScopeOf` 按一次调用给出第一方的判据：交还的会话换成会话管理读的判定（`accessOf`）；按地址取会话附件的工具用它，把交还的判定交给工具调用上下文的 `approveFor`。`attachmentForOwner` 给 owner 的界面签发下载句柄时同步判：别的会话的附件判得出来历就签，不看在不在范围内。
+- 附件判据：`attachmentScopeOf`、`attachmentInScope`、`attachmentForOwner`、`attachmentRef`。只认会话附件目录里的：本会话的附件能取，别的会话的附件交还调用方去过取用判定，不在会话附件目录下的存储地址不能取（本机文件写真实路径，经触及判定）。`attachmentScopeOf` 按一次调用给出第一方的判据：交还的会话换成会话管理读的判定（`accessOf`）；按地址取会话附件的工具用它，把交还的判定交给工具调用上下文的 `approveFor`。`attachmentForOwner` 给 owner 的界面签发下载句柄时同步判：别的会话的附件判得出来历就签，不看在不在范围内。
 
 ## 文档
 

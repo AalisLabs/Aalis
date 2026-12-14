@@ -117,7 +117,7 @@ function normalizeRelPath(relPath: string): string {
 }
 
 function toUri(root: string, relPath: string): string {
-  const normalized = normalizeRelPath(relPath).replace(/\\/g, '/');
+  const normalized = relPath.replace(/\\/g, '/');
   return `${root}:/${normalized}`;
 }
 
@@ -285,7 +285,7 @@ class ScopedStorageService implements StorageService {
     result.sort(dirsFirstByName);
 
     return {
-      path: normalizeRelPath(relPath),
+      path: relPath,
       entries: result,
     };
   }
@@ -454,8 +454,8 @@ class ScopedStorageService implements StorageService {
    * - 事件路径会归一化为相对该 URI 的 storage URI 路径并去抖（同一相对路径 50ms 内只触发一次）。
    */
   watch(uri: string, listener: StorageWatchListener): StorageUnwatch {
-    const relPath = this.parseSelfUri(uri);
-    const absBase = resolve(this.root.realPath, normalizeRelPath(relPath));
+    const baseRelToRoot = this.parseSelfUri(uri);
+    const absBase = resolve(this.root.realPath, baseRelToRoot);
     if (!isInside(this.root.realPath, absBase)) {
       throw new TextError(t('badPath'));
     }
@@ -466,7 +466,7 @@ class ScopedStorageService implements StorageService {
 
     const emit = (eventRelToRoot: string): void => {
       if (closed) return;
-      const norm = normalizeRelPath(eventRelToRoot).replace(/\\/g, '/');
+      const norm = eventRelToRoot.replace(/\\/g, '/');
       const existing = pending.get(norm);
       if (existing) clearTimeout(existing);
       const timer = setTimeout(() => {
@@ -487,7 +487,6 @@ class ScopedStorageService implements StorageService {
     };
 
     let watcher: FSWatcher;
-    const baseRelToRoot = normalizeRelPath(relPath);
     // 文件 URI：监听父目录并按文件名过滤，不直接 watch 文件本身——后者回调给的 filename 是文件自己的
     // 名字（拼到 baseRelToRoot 后路径翻倍），且绑定 inode，原子写（临时文件 rename 覆盖）之后再无事件
     const fileName = statSync(absBase).isFile() ? basename(absBase) : null;
@@ -560,7 +559,7 @@ class ScopedStorageService implements StorageService {
   }
 
   private async resolveExisting(relPath: string): Promise<string> {
-    const lexical = resolve(this.root.realPath, normalizeRelPath(relPath));
+    const lexical = resolve(this.root.realPath, relPath);
     if (!isInside(this.root.realPath, lexical)) throw new TextError(t('badPath'));
     const resolved = await realpath(lexical);
     if (!isInside(this.root.realPath, resolved)) throw new TextError(t('badPath'));
@@ -568,8 +567,7 @@ class ScopedStorageService implements StorageService {
   }
 
   private async resolveForWrite(relPath: string): Promise<string> {
-    const normalized = normalizeRelPath(relPath);
-    const lexical = resolve(this.root.realPath, normalized);
+    const lexical = resolve(this.root.realPath, relPath);
     if (!isInside(this.root.realPath, lexical)) throw new TextError(t('badPath'));
     const existingParent = await this.findExistingParent(dirname(lexical));
     const parent = await realpath(existingParent);
@@ -601,7 +599,7 @@ class ScopedStorageService implements StorageService {
 
   private async statFromAbs(abs: string, relPath: string): Promise<StorageStat> {
     const s = await stat(abs);
-    const path = normalizeRelPath(relPath || relative(this.root.realPath, abs));
+    const path = relPath || relative(this.root.realPath, abs);
     return {
       name: basename(abs),
       path,

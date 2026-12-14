@@ -247,7 +247,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 能回滚的回合变了：回收跑完再告知，删掉的回合不在里面
     this.gc(m.sessionId)
       .catch(err => this.logger.warn(`checkpoint GC 失败: ${(err as Error).message}`))
-      .then(() => this._emitChanged?.(m.sessionId));
+      .then(() => this._emitChanged(m.sessionId));
   }
 
   // ──────────── beforeMutate ────────────
@@ -571,8 +571,8 @@ export class CheckpointServiceImpl implements CheckpointService {
             result.removedMessages = removed;
             if (result.deletedMessages !== timestamps.length)
               result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
-            this._emitMessagesDeleted?.(sessionId, timestamps);
-            this._emitHistoryChanged?.(sessionId);
+            this._emitMessagesDeleted(sessionId, timestamps);
+            this._emitHistoryChanged(sessionId);
           } catch (err) {
             result.errors.push({ path: '', reason: textOf(err) });
           }
@@ -664,7 +664,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           else await memory.saveMessage(sessionId, message);
         }
       }
-      if (record.messages.length) this._emitHistoryChanged?.(sessionId);
+      if (record.messages.length) this._emitHistoryChanged(sessionId);
       await this.storage.delete(this.rangeUndoUri(sessionId, rangeId));
       result.ok = result.errors.length === 0 && result.conflicts.length === 0;
       return result;
@@ -727,7 +727,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       delete manifest.undo;
       try {
         await this.writeManifest(manifest);
-        this._emitChanged?.(sessionId);
+        this._emitChanged(sessionId);
         await this.storage.delete(undoDir).catch(err => {
           if (!isStorageNotFound(err)) {
             this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
@@ -777,7 +777,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     manifest.undo = { files: undo.files, after: await this.statesOf(undo) };
     try {
       await this.writeManifest(manifest);
-      this._emitChanged?.(manifest.sessionId);
+      this._emitChanged(manifest.sessionId);
     } catch (err) {
       result.errors.push({ path: '', reason: t('undoNotSaved', { error: textOf(err) }) });
     }
@@ -899,9 +899,9 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 依赖注入 ────────────
   /** 插件构造服务之后当即调 setDeps 注入，用到之前总在 */
   private _memory!: ServiceSelection<MemoryService>;
-  private _emitMessagesDeleted?: (sessionId: string, timestamps: number[]) => void;
-  private _emitHistoryChanged?: (sessionId: string) => void;
-  private _emitChanged?: (sessionId?: string) => void;
+  private _emitMessagesDeleted!: (sessionId: string, timestamps: number[]) => void;
+  private _emitHistoryChanged!: (sessionId: string) => void;
+  private _emitChanged!: (sessionId?: string) => void;
 
   /**
    * 注入 memory 引用（每次用时解析当前提供者；提交回合时取消息时间戳、删对话）与事件发出器：删对话的两个，与能回滚的回合变了的
@@ -949,13 +949,13 @@ export class CheckpointServiceImpl implements CheckpointService {
 
     // 通知向量插件清理同时间戳的向量条目
     try {
-      this._emitMessagesDeleted?.(sessionId, timestamps);
+      this._emitMessagesDeleted(sessionId, timestamps);
     } catch (err) {
       this.logger.warn(`emit memory:messages-deleted 失败: ${(err as Error).message}`);
     }
     // 通知前端刷新历史
     try {
-      this._emitHistoryChanged?.(sessionId);
+      this._emitHistoryChanged(sessionId);
     } catch (err) {
       this.logger.warn(`emit history:changed 失败: ${(err as Error).message}`);
     }
@@ -1046,7 +1046,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       }
     }
     // 回收按目录删，不把目录名反解回会话 id：按哪个会话都可能变了告知
-    if (toDelete.length > 0) this._emitChanged?.();
+    if (toDelete.length > 0) this._emitChanged();
   }
 
   private turnDir(sessionId: string, turnId: string): string {
@@ -1062,7 +1062,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       const listed = await this.storage.list(sessionDir);
       const count = listed.entries.filter(e => e.isDirectory).length;
       await this.storage.delete(sessionDir);
-      this._emitChanged?.(sessionId);
+      this._emitChanged(sessionId);
       if (count > 0) this.logger.info(`checkpoint 清理 session=${sessionId} 共 ${count} 个 turn`);
       return count;
     } catch (err) {
@@ -1085,7 +1085,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       }
       if (sessions.length > 0) {
         this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
-        this._emitChanged?.();
+        this._emitChanged();
       }
       return sessions.length;
     } catch (err) {

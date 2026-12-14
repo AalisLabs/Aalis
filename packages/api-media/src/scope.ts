@@ -54,7 +54,7 @@ export function attachmentRef(input: string): string | undefined {
  * 历史里系统记下的附件引用（经 {@link attachmentRef} 规整）：入站附件清单（metadata 的 Attachments 各项的 ref）与发出的附件
  * （SentRef）。不读正文里的占位符：群友能打出伪造的
  */
-export function historyAttachmentRefs(messages: readonly Message[]): string[] {
+function historyAttachmentRefs(messages: readonly Message[]): string[] {
   const refs: string[] = [];
   for (const { metadata } of messages) {
     const attachments = metadata?.[WellKnownMetadataKeys.Attachments];
