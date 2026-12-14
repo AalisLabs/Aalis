@@ -278,7 +278,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const i18nDeps = { i18n: caps.i18n, contributions: caps.contributions, localizer };
 
   // ---- Token 解析 ----
-  // - ephemeral：每次启动随机生成（旧行为）
+  // - ephemeral：每次激活随机生成，进程重启、插件重载都换
   // - persist：首次生成后写入 storage data:/webui/token，重启复用（默认）
   // - fixed：使用 fixedToken 配置项，至少 FIXED_TOKEN_MIN_LENGTH 个字符；为空时降级为 persist
   // 所有模式都会写出 data:/webui/access.txt 便于查找访问 URL

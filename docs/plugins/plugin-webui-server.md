@@ -75,7 +75,7 @@ WebUI 使用单个访问 token + HttpOnly cookie 认证。HTTP 请求与 WebSock
 
 | 模式 | token 生命周期 | 文件 |
 |---|---|---|
-| `ephemeral` | 每次进程启动随机生成，重启失效 | 仅写出 `data:/webui/access.txt` |
+| `ephemeral` | 每次激活随机生成：进程重启、插件重载都换新的，旧口令与带着它的 cookie 随之失效 | 不存 token 文件，口令写进 `data:/webui/access.txt` 与运行文件 |
 | `persist`（默认） | 首次生成后写入 `data:/webui/token`，重启沿用 | 同时写出 `data:/webui/access.txt` |
 | `fixed` | 来自配置 `fixedToken`，不变；至少 32 个字符（去掉首尾空白后计），短了插件激活失败并写明原因；空则降级 persist。`fixedToken` 是密钥字段，值存进 `secrets.yaml`，WebUI 不回显；配置文件不支持环境变量插值，写 `${VAR}` 会被当作字面量 | 同上 |
 
@@ -173,7 +173,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 - 名称：`<应用名>_webui_token_<端口>`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`），端口是实际监听的（配成 0 时是系统挑的那个）。cookie 不分端口，名字里并进端口，同一台机器上的实例只要应用名或端口有一样不同，登录就互不顶掉。改了端口（含配成 0 时重载挑到另一个）之后，原先的 cookie 不再认，要重新登录一次
 - 属性：`HttpOnly; SameSite=Strict; Path=/; Max-Age=30d`
 - 跨站的请求不认：`Sec-Fetch-Site` 为 `cross-site` 的请求与 WebSocket 升级带着它也按没登录处理（回 401）。`SameSite=Strict` 本就不让它随跨站请求发出，WebKit 上插件前端的框架（不透明来源）发往宿主的请求却照样带着；`same-site`、`same-origin`、`none` 与不带这个头的照常认。
-- 进程重启且 tokenMode=ephemeral 时 cookie 自动失效。
+- tokenMode=ephemeral 时每次激活换新口令（进程重启、插件重载都算），原先的 cookie 随之失效。
 
 ### 自动打开浏览器
 
@@ -217,7 +217,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/marketplace`、`/api/marketplace/depgraph` | GET | 市场搜索 / 依赖图。市场搜索的查询参数：`q` 搜索词；`channel` 渠道，`stable`（正式版，缺省）、`beta`（另含 beta 版）或 `prerelease`（再含 alpha 版），别的值按 `stable`，带别的预发布标记（如 rc）的版本不进任何渠道；`kind` 类型，`all`（缺省）、`plugin`、`interface`、`api`、`schema`、`util` 或 `system`（插件与前端界面以外的）；`status` 安装状态，`all`（缺省）、`installed` 或 `available`（没装的）；`publisher=all|official|third-party` 按 npm 作用域筛选，`@aalis/` 归为官方；`page` 页码，给了按每页 10 条分页，不给交回全部，回执都带 `total`、`page` 与 `pageSize`；`fresh=1` 不用缓存，重新检索类型目录、重取最新版的清单。来源、类型和安装状态在分页前生效。部分关键词索引读取失败时结果带警告。检索走 `marketplaceRegistry`，结果再按搜索词在包名、显示名、描述、发布者、关键词与提供的服务上过滤（不区分大小写，空格分隔的每个词都要命中）。每个类型目录缓存 60 秒。打开插件列表只查插件目录，翻页与搜索复用该目录。手动刷新会重新检索；收到 429 后遵守 `Retry-After`（未提供有效值时等 30 秒）。有上次成功的目录时返回快照并提示可能过期，本次运行尚无可用目录时显示本地已装的包，响应带 `warning`。卡片的最新版（`version`）、`updatable` 与没装的包提供的服务（`provides`）、`/api/system-components` 的 `latest`、依赖图里未安装包的依赖与服务，都按包名向安装实际使用的源（`package-manager` 报告的 npm registry）查：稳定渠道每包取 `/{包}/latest`，它指向预发布版时再取整份 packument、选其中最高的正式版；`beta` 与 `prerelease` 渠道取整份 packument、选渠道里最高的版本；系统组件按稳定渠道取；依赖图另收 `version`：给了按安装源上那一版的依赖与服务（已装的包也是），不给时未安装的包按 `latest` 标签的那一版；`package-manager` 缺席时退回检索源；安装源查不到时不给最新版与可更新，响应带 `warning` 说明原因。已装的包提供的服务取本地 package.json 的 `aalis.service.provides`，与卡片上的本地版本对得上。卡片的显示名（`displayName`）取 package.json 顶层的 `displayName`，同样是已装的取本地这份、没装的取安装源上的最新版。到检索源与安装源的请求经网络服务的 `fetchFixed`、按本实例的出口走，各有 8 秒时限，客户端断开（换页、刷新）时随之中止 |
 | `/api/marketplace/install`、`/api/marketplace/uninstall` | POST | 体为 `{ name }`，卸载另收 `removeConfig`（布尔值，不给为 `false`，别的类型回 400）；需 `package-manager` 服务（缺失时 503）。安装另收 `version` 与 `channel`：带 `version` 时装这一版，`channel`（`stable`、`beta` 或 `prerelease`）必填，包名、版本号或渠道不合法回 400 并写明是哪一项；装之前向安装源核对，这一版在源上不存在、不属于所选渠道，或不比已装的版本新时回 409，不装；安装源查不了（查不到安装源、非 2xx、连不上）时回 502「无法查询 <包名> 的可用版本」，不装。安装后热加载，卸载后热卸载（发起卸下各实例，不等它们关完就整理配置并回执）；卸载默认留着配置段与密钥，`removeConfig` 为 `true` 时一并删掉配置段与只有它用的密钥，停用标记都清掉；插件装上但激活失败、转为 `error` 态时仍返回 `{ ok: true }`，`message` 说明激活失败及原因；还在激活、或在等 required 依赖时同样返回 `{ ok: true }`，`message` 说明尚未激活；处于停用状态、或包管理正在停用而没等到它加载时也返回 `{ ok: true }`，`message` 各自说明。装卸只接受插件与前端界面包；若有其它插件依赖该包正在提供的服务，且没有别的插件正在提供该服务，卸载被拒绝（该包自己激活失败、待配置或已停用时没在提供，卸掉它断不了谁，不拦）；正在提供这个界面（WebUI 服务端、前端、包管理）的包也不能卸。这些拒绝来自 `package-manager` 服务层，以 HTTP 200 返回 `{ ok: false, message }`。装上的是插件且已登记时，回执另带 `plugin`（它的主实例 id），界面据此打开它的详情 |
 | `/api/marketplace/updates` | GET | 按 `channel` 预览根项目已直接安装、可由包管理器独立升级的市场包与系统组件。返回 `targets: [{name, from, version}]`，按包名排序。已是最新版或仅在其他渠道有版本的包跳过，安装集或版本源读取失败时报错。 |
-| `/api/marketplace/update` | POST | 体为 `{ targets: [{ name, version }], channel? }`，整批更新，成功后重启进程；需 `package-manager` 服务（缺失时 503）。给了 `channel`（`stable`、`beta` 或 `prerelease`，别的值回 400）时，更新之前向安装源核对每个目标，有一个版本已不在源上或不属于这个渠道就回 409，有一个的包信息取不到（查不到安装源、包名不合法、非 2xx、连不上）就回 502「无法查询 <包名> 的可用版本」，整批都不更新 |
+| `/api/marketplace/update` | POST | 体为 `{ targets: [{ name, version }], channel? }`，整批更新，回执的 `restarting` 指明进程是否重启（原地换上新代码的不重启，见 api-package-manager 的 `update`）；需 `package-manager` 服务（缺失时 503）。给了 `channel`（`stable`、`beta` 或 `prerelease`，别的值回 400）时，更新之前向安装源核对每个目标，有一个版本已不在源上或不属于这个渠道就回 409，有一个的包信息取不到（查不到安装源、包名不合法、非 2xx、连不上）就回 502「无法查询 <包名> 的可用版本」，整批都不更新 |
 | `/api/logs/tail`、`/api/logs/range` | GET | 日志的历史，经宿主的 `host-logs`（[宿主日志契约](../core/host-logs.md)）读：最后 N 条（`?limit=`，默认 200，上限 5000）/ 往前翻（`?before=<seq>&limit=`，seq 小于 before 的最后 N 条）。两条都收筛选 `level`、`plugin`、`text`（api-webui 的 `LogFilter`，见下文「日志的筛选」），回的是符合筛选的最后 N 条；筛选写法不对（级别不是四种之一、同一项给了几次）回 400；宿主不提供 `host-logs` 时回 503。Node 宿主从 `logs/latest.log` 末尾往前最多扫 16 MiB，更早的去看文件本体。实时日志在 `/admin` 上订阅 |
 | `/api/proxy/image` | GET | 图片代理：网址经网络服务的 `fetchUntrusted` 取，目标按网络服务的出口策略判、跳转逐跳重判、按本实例的出口走，被拒或连不上时回 502。先读够文件头按内容认图，放行与 `/api/media` 同一份图片格式（PNG、JPEG、GIF、WebP），类型取判定结果，不看上游的 Content-Type；SVG 与不是图片的回 415。到上游连接加读完共 15 秒时限；客户端断开时连上游、读文件头与转发都随之中止，不记告警 |
 | `/api/media` | GET | 聊天里的图片、视频、音频按存储地址取（`?uri=attachments:/<会话目录>/x.<内容哈希>.png` 这类）：按文件头判定类型，只提供 PNG、JPEG、GIF、WebP、MP4、WebM 与 MP3、WAV、OGG、M4A，其余（含 HTML、SVG、JSON）回 415；响应带 `nosniff` 与 `sandbox` CSP。文件不存在回 404；其余读不出的（含存储拒绝的越界路径）回 500 并记告警。客户端把消息与会话历史里的存储地址换成这条路由 |

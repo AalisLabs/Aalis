@@ -629,7 +629,7 @@ interface MessageResponse extends OkResponse { message: string }
 | `POST /api/auth/token/regenerate` | — | `TokenResponse`：换成的新口令，设新口令的登录 cookie。`ephemeral` 与 `persist` 模式当场换，`persist` 的先存起来，存不进去回 500、不换；`fixed` 模式回 409 |
 | `POST /api/auth/token/fixed` | `FixedTokenRequest` | `TokenResponse`：改成的固定口令，设新口令的登录 cookie；宿主受理了就回，不等本插件按新配置重载做完。去掉两头的空白后不到 32 个字符回 400，宿主没有配置文档回 503 |
 
-`identity` 是 `UserIdentity`（api-authority），单 owner 下恒为 `{ platform: 'webui', userId: 'console' }`。页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一地址，只去掉 `token`，其余查询串照留。
+`identity` 是 `UserIdentity`（api-authority），单 owner 下恒为 `{ platform: 'webui', userId: 'console' }`。页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一路径，只去掉 `token`，其余查询串照留；路径开头连着的斜杠与反斜杠并成一个，去处一律是本服务自己的路径。
 
 ```ts
 interface TokenResponse {
@@ -811,14 +811,16 @@ interface PageActionRequest {
 
 | 路由 | 请求 | 返回 |
 |---|---|---|
-| `GET /api/marketplace` | 查询参数 `q?`：空格分隔的每个词都要在包名、显示名、描述、关键词或提供的服务里 | `{ packages: MarketplacePackage[], warning? }` |
+| `GET /api/marketplace` | 查询参数 `q?` 搜索词、`channel?` 渠道、`kind?` 类型、`status?` 安装状态、`publisher?` 发布者、`page?` 页码、`fresh?`（`1` 不用缓存） | `MarketplaceResponse`：`{ packages: MarketplacePackage[], total?, page?, pageSize?, warning? }` |
+| `GET /api/marketplace/updates` | 查询参数 `channel?` | `{ targets: [{ name, from, version }] }`：根项目直接装的、可由包管理独立升级的市场包与系统组件里这个渠道有新版的，按包名排 |
+| `GET /api/marketplace/versions` | 查询参数 `name` 包名、`version?` | 不给 `version`：`{ versions: [{ version, channel, upgradable }], installed? }`；给了：这一版的 `{ version, publishedAt?, dependencies, peerDependencies, optionalDependencies, service? }` |
 | `GET /api/system-components` | — | `{ components: SystemComponent[], warning? }` |
-| `GET /api/marketplace/depgraph` | 查询参数 `name`：包名 | `DependencyGraphResponse` |
-| `POST /api/marketplace/install` | `{ name }` | `InstallResult`（api-package-manager） |
+| `GET /api/marketplace/depgraph` | 查询参数 `name` 包名、`version?` | `DependencyGraphResponse` |
+| `POST /api/marketplace/install` | `{ name, version?, channel? }`（`PackageRequest`），给了 `version` 时 `channel` 必填 | `InstallResult`（api-package-manager） |
 | `POST /api/marketplace/uninstall` | `{ name, removeConfig? }`（`UninstallRequest`），`removeConfig` 不给为 `false` | `{ ok, message }` |
-| `POST /api/marketplace/update` | `{ targets: [{ name, version }] }`，整批 | `UpdateResult`（api-package-manager），成功后进程重启 |
+| `POST /api/marketplace/update` | `{ targets: [{ name, version }], channel? }`（`UpdateRequest`），整批 | `UpdateResult`（api-package-manager），`restarting` 指明进程是否重启 |
 
-装卸与更新被包管理拒绝时也回 200，`ok` 为 `false`、`message` 写原因；`warning` 是检索源或安装源查不到时的说明。
+渠道是 `stable`、`beta` 或 `prerelease`。各参数的取值、装与更新之前向安装源的核对、失败时回什么，见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「REST API」。装卸与更新被包管理拒绝时也回 200，`ok` 为 `false`、`message` 写原因；`warning` 是检索源或安装源查不到时的说明。
 
 ```ts
 interface MarketplacePackage {
