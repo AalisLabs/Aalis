@@ -266,6 +266,24 @@ describe('写入（write）', () => {
     expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(80)));
   });
 
+  it('文件名第一个点之前不落在 Windows 的保留设备名上（不分大小写，原名去掉扩展名后仍带点、点前带空格的也算）：在它后面加 `_`', async () => {
+    const { attachments } = await boot();
+    const write = (name: string) => attachments.write(GROUP, { kind: 'file', bytes: BLOB, name }, { from: 'webui' });
+    const file = (stem: string, ext: string) => `${dirOf(GROUP)}/${stem}.${hash(BLOB)}.${ext}`;
+    expect(await write('con.png')).toBe(file('con_', 'png'));
+    expect(await write('NUL.txt')).toBe(file('NUL_', 'txt'));
+    expect(await write('Com1.tar.gz')).toBe(file('Com1_.tar', 'gz'));
+    expect(await write('con.backup.png')).toBe(file('con_.backup', 'png'));
+    expect(await write('lpt²')).toBe(file('lpt²_', 'bin'));
+    expect(await write('aux .x.png')).toBe(file('aux_ .x', 'png'));
+    // 不是保留名的照旧
+    expect(await write('console.png')).toBe(file('console', 'png'));
+    expect(await write('com10.png')).toBe(file('com10', 'png'));
+    expect(await write('com0.png')).toBe(file('com0', 'png'));
+    expect(await write('nul_.png')).toBe(file('nul_', 'png'));
+    expect(await write('falcon.png')).toBe(file('falcon', 'png'));
+  });
+
   it('旁边一份同名 .json 的元信息：原文件名、大小、种类、判出的格式、从哪来、谁发的、收到的时间；同一份再写一次改写元信息', async () => {
     const { attachments, files } = await boot();
     const before = Date.now();

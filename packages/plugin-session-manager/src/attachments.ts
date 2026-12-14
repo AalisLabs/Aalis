@@ -38,6 +38,13 @@ const STEM_MAX = 80;
 /** 文件名里不能有的字符：控制字符、Unicode 行段分隔符与 Windows 文件名的保留字符 */
 const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*]/gu;
 /**
+ * 文件名开头的 Windows 保留设备名。依据是 Windows 的文件命名规则（Naming Files, Paths, and Namespaces）：CON、PRN、AUX、NUL、
+ * COM1 至 COM9、LPT1 至 LPT9，以及 COM、LPT 跟上标的 ¹ ² ³，不分大小写；后面跟扩展名的同样是设备（`NUL.txt`、`NUL.tar.gz` 都是
+ * NUL）。设备名与点之间隔着空格的也算（`nul .txt`）：Windows 认设备名时去掉名字尾部的空格。窗口目录段的同类规则在 api-gateway 的
+ * windowDirSegments，那里的段已转义成小写、整段比对，这里比对的是文件名第一个点之前的部分
+ */
+const RESERVED_STEM = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?= *(?:\.|$))/i;
+/**
  * 建索引时一批同时读的元信息份数。一个目录可以有上万份附件：逐份等着读，第一次用到要好几秒；一次全发出去又会同时打开上万个文件。
  * 读文件在 Node 的文件线程池里排队，量过 4、8、16、32、64 份一批，16 起不再变快
  */
@@ -503,11 +510,17 @@ function extOf(name: string | undefined): string | undefined {
   return /^[a-z0-9]{1,10}$/.test(ext) ? ext : undefined;
 }
 
-/** 文件名的前一段：原文件名去掉路径与扩展名，换掉不能用的字符，去掉首尾的点与空白，过长截断；剩不下什么时用种类名 */
+/**
+ * 文件名的前一段：原文件名去掉路径与扩展名，换掉不能用的字符，去掉首尾的点与空白，第一个点之前是保留设备名的在它后面加 `_`，
+ * 过长截断；剩不下什么时用种类名
+ */
 function stemOf({ name, kind }: AttachmentInput): string {
   const base = baseName(name);
   const dot = base.lastIndexOf('.');
-  const stem = (dot > 0 ? base.slice(0, dot) : base).replace(UNSAFE_NAME, '_').replace(/^[\s.]+|[\s.]+$/g, '');
+  const stem = (dot > 0 ? base.slice(0, dot) : base)
+    .replace(UNSAFE_NAME, '_')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .replace(RESERVED_STEM, '$&_');
   return Array.from(stem).slice(0, STEM_MAX).join('') || kind;
 }
 
