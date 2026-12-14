@@ -708,12 +708,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     command: LEVEL_AND_CONFIRM,
     setting: THRESHOLD,
   } as const;
-  /** 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有覆盖时带 hash 的压过不带的 */
-  const effectiveOf = (op: Operation): OperationPolicy => {
+  /**
+   * 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有覆盖时带 hash 的压过不带的。
+   * policyOf 是 manager.policies() 交回的查找函数，取一次数只读一次覆盖
+   */
+  const effectiveOf = (op: Operation, policyOf: ReturnType<AuthorityManager['policies']>): OperationPolicy => {
     const merged =
-      op.byName === undefined
-        ? manager.policyOf(op.capability, op.policy)
-        : manager.policyOf(op.byName, op.policy, op.capability);
+      op.byName === undefined ? policyOf(op.capability, op.policy) : policyOf(op.byName, op.policy, op.capability);
     const keys = Object.keys(POLICY_INPUTS[formOf(op)]) as Array<keyof OperationPolicy>;
     return { ...op.policy, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
   };
@@ -1111,6 +1112,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                   ],
                   data({ rowKey }) {
                     const set = overrides();
+                    const policyOf = manager.policies();
                     // 工具碰的范围按登记的称呼写，没登记的写原样
                     const labels = new Map(
                       (contributions.present ? contributions.use.collect('authority:scope') : []).map(({ spec }) => [
@@ -1123,7 +1125,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                       .map(op => {
                         const entry = set[op.capability];
                         const form = formOf(op);
-                        const effective = policyText(effectiveOf(op), form === 'scopedTool');
+                        const effective = policyText(effectiveOf(op, policyOf), form === 'scopedTool');
                         return {
                           capability: op.capability,
                           display: op.display,

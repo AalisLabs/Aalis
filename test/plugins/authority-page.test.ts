@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type AuthorityService,
   authority,
@@ -14,6 +14,7 @@ import {
   commands,
 } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import type { HostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   type SessionFieldEntry,
   type SessionSettingsService,
@@ -546,6 +547,17 @@ describe('操作门槛', () => {
       inScope: '2',
     });
     expect(zzA.find(row => row.capability === CPUB)).toMatchObject({ display: '/pub（zz-a）', level: undefined });
+  });
+
+  it('取一个插件的详情读覆盖的次数不随行数涨', async () => {
+    const { app, pages } = await boot({ operations: OPS, config: { authorityOverrides: { [PUB]: { level: 4 } } } });
+    const get = vi.spyOn(app.bind({ services }).services.use.get(hostConfig) as HostConfig, 'get');
+    const reads = async (plugin: string) => {
+      get.mockClear();
+      await rowsOf(pages, plugin);
+      return get.mock.calls.filter(([key]) => key === 'authorityOverrides').length;
+    };
+    expect(await reads('zz-a')).toBe(await reads('zz-b'));
   });
 
   it('改门槛与确认写进 authorityOverrides；留空的项按插件的声明，全留空即删掉这一条；写法不对与不认识的操作回错误', async () => {
