@@ -18,17 +18,17 @@ describe('stable marketplace selection', () => {
   });
   it('keeps alpha behind explicit prerelease opt-in and ignores unrelated prerelease tags', () => {
     const packument = {
-      'dist-tags': { latest: '2.0.0-rc.1' },
+      'dist-tags': { latest: '2.2.0-rc.1' },
       versions: {
         '1.0.0': {},
-        '2.0.0-alpha.10': {},
         '2.0.0-beta.2': {},
-        '2.0.0-rc.1': {},
+        '2.1.0-alpha.1': {},
+        '2.2.0-rc.1': {},
       },
     };
     expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
     expect(selectMarketVersion(packument, 'beta')).toBe('2.0.0-beta.2');
-    expect(selectMarketVersion(packument, 'prerelease')).toBe('2.0.0-beta.2');
+    expect(selectMarketVersion(packument, 'prerelease')).toBe('2.1.0-alpha.1');
   });
 });
 
