@@ -117,7 +117,9 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   }
 
   const flush = async (): Promise<void> => {
-    // 等调用这一刻排着的写完，不追着此后才来的等。等的途中点出了新的一种写失败的，那条诊断是这时才排进来的，再等一轮
+    // 先让出一拍：在订阅日志的回调里调的，调用之前记的日志可能还在中枢里等着分发，本同步段结束时才排进来
+    await undefined;
+    // 等此刻排着的写完，不追着此后才来的等。等的途中点出了新的一种写失败的，那条诊断是这时才排进来的，再等一轮
     let seen: number;
     do {
       seen = reported.size;

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { logHub } from '../../packages/runtime/src/log-hub.js';
-import { DefaultLogger, type LogEntry } from '../../packages/schema-log/src/index.js';
+import { DefaultLogger, type LogEntry, parseLogLine } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件日志写不进去时：经日志管线记一条 error 点出来（控制台与界面的日志页看得到），写明哪个文件、什么原因。
@@ -47,6 +47,28 @@ describe('文件日志的冲洗', () => {
       expect(readFileSync(handle.path, 'utf-8')).toContain('first');
     } finally {
       hook.afterAppend = undefined;
+      await handle.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('订阅日志的回调里记一条再冲洗：兑现时这一条也写完了', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-filelog-'));
+    const handle = await setupFileLogger(join(dir, 'latest.log'), 'aalis:runtime');
+    const log = new DefaultLogger('file-log-probe', 'info', logHub);
+    let flushed!: Promise<void>;
+    const off = logHub.onEntry(entry => {
+      if (entry.message !== 'outer') return;
+      log.info('inner');
+      flushed = handle.flush();
+    });
+    try {
+      log.info('outer');
+      await flushed;
+      const lines = readFileSync(handle.path, 'utf-8').trim().split('\n');
+      expect(lines.map(line => parseLogLine(line)?.message)).toEqual(['outer', 'inner']);
+    } finally {
+      off();
       await handle.dispose();
       rmSync(dir, { recursive: true, force: true });
     }
