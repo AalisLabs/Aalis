@@ -1,3 +1,4 @@
+import { constants } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 
@@ -53,7 +54,7 @@ describe('LogHub', () => {
     expect(b).toEqual([0, 1]);
   });
 
-  it('allocSeq() 与 Logger.log 共用同一计数器', () => {
+  it('allocSeq() 与日志方法共用同一计数器', () => {
     const hub = new LogHub();
     expect(hub.allocSeq()).toBe(0);
     const seen: number[] = [];
@@ -233,18 +234,18 @@ describe('DefaultLogger 时钟注入（确定性时间戳）', () => {
 });
 
 describe('附加参数渲染（core 记错误一律把错误对象作附加参数，靠这里带出 stack）', () => {
-  it('Error 渲染成 stack（含 message 与调用帧），跨 realm 的带 stack 对象同样打 stack', () => {
+  it('Error 渲染成 stack（含 message 与调用帧），带字符串 stack 的普通对象同样打 stack', () => {
     const hub = new LogHub();
     const messages: string[] = [];
     hub.onEntry(e => messages.push(e.message));
     const log = new DefaultLogger('t', 'debug', hub);
     log.error('加载失败:', new Error('boom'));
-    log.warn('跨 realm:', { stack: 'FakeError: far\n    at somewhere' });
+    log.warn('普通对象:', { stack: 'FakeError: far\n    at somewhere' });
     expect(messages[0]).toContain('加载失败:');
     expect(messages[0]).toContain('Error: boom');
     expect(messages[0], '内插 message 会丢掉调用帧，附加参数不会').toMatch(/\n\s+at /);
     // 鸭子分支把 stack 原样打出；退化到 JSON.stringify 会变成 {"stack":"…\\n…"}，换行成字面量
-    expect(messages[1]).toMatch(/跨 realm: FakeError: far\n\s+at somewhere$/);
+    expect(messages[1]).toMatch(/普通对象: FakeError: far\n\s+at somewhere$/);
   });
 
   it('JSON.stringify 失败后 String(v) 也抛的对象（null 原型带循环引用 / BigInt）不让日志调用抛出', () => {
@@ -358,6 +359,14 @@ describe('DefaultLogger 附加参数与时间戳渲染', () => {
     const piece = 'x'.repeat(1024 * 1024);
     expect(() => log.info('正文', ...Array<string>(513).fill(piece))).not.toThrow();
     expect(entries.map(entry => entry.message)).toEqual(['正文']);
+  });
+
+  it('子日志器的作用域拼起来超过字符串上限时 child 不抛错，交回的日志器记在本级的作用域下', () => {
+    const hub = new LogHub();
+    const scopes: string[] = [];
+    hub.onEntry(entry => void scopes.push(entry.scope));
+    new DefaultLogger('t', 'info', hub).child('x'.repeat(constants.MAX_STRING_LENGTH)).info('正文');
+    expect(scopes).toEqual(['t']);
   });
 
   it('没有 stack 的 Error 退化为 name: message', () => {

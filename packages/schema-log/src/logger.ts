@@ -120,7 +120,12 @@ export class DefaultLogger implements Logger {
   }
 
   child(scope: string): Logger {
-    return new DefaultLogger(`${this.#scope}:${scope}`, this.#minLevel, this.#hub, this.#now);
+    try {
+      return new DefaultLogger(`${this.#scope}:${scope}`, this.#minLevel, this.#hub, this.#now);
+    } catch {
+      // 作用域拼出来超过引擎的字符串上限：记在本级的作用域下
+      return this;
+    }
   }
 
   debug(message: string, ...args: unknown[]): void {
