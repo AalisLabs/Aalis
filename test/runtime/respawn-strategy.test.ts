@@ -3,6 +3,7 @@ import type { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { format, inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RestartRollback } from '../../packages/api-host-restart/src/index.js';
 import {
@@ -135,7 +136,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function restart(rollback: RestartRollback): Promise<void> {
+async function restart(rollback: RestartRollback): Promise<void> {
   const strategy = createProcessRespawnStrategy({
     name: 'aalis',
     cwd: '/launch-dir',
@@ -143,7 +144,7 @@ function restart(rollback: RestartRollback): Promise<void> {
     unstoppedEnv: { AALIS_LOCK_WAIT: '1' },
     readyTimeoutMs: 10,
   });
-  return (async () => strategy.restart({ stop: async () => true, rollback }))();
+  return strategy.restart({ stop: async () => true, rollback });
 }
 
 describe('createProcessRespawnStrategy', () => {
@@ -164,7 +165,7 @@ describe('createProcessRespawnStrategy', () => {
   it('新进程启动出错、没有回滚凭据：报重启失败并写出启动出错的原因，exit(1)', async () => {
     spawned.fates.push(new Error('spawn /missing/node ENOENT'));
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 10_000 });
-    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 1 });
+    await expect(strategy.restart({ stop: async () => true })).rejects.toMatchObject({ code: 1 });
     expect(spawned.calls).toBe(1);
     expect(errors.filter(line => line.includes('Restart failed'))).toEqual([
       expect.stringContaining('spawn /missing/node ENOENT'),
@@ -193,7 +194,7 @@ describe('createProcessRespawnStrategy', () => {
     // 等就绪的时限远长于用例的：不认就绪、靠超时放手的走不到 exit
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
     await expect(
-      (async () => strategy.restart({ stop: async () => true, rollback: { reason: 't', restore: [] } }))(),
+      strategy.restart({ stop: async () => true, rollback: { reason: 't', restore: [] } }),
     ).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
     expect(writes).toEqual([]);
@@ -212,7 +213,7 @@ describe('createProcessRespawnStrategy', () => {
         order.push(`收尾时已启动 ${spawned.calls} 个进程`);
       },
     });
-    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    await expect(strategy.restart({ stop: async () => true })).rejects.toMatchObject({ code: 0 });
     expect(order).toEqual(['收尾时已启动 0 个进程']);
     expect(spawned.calls).toBe(1);
   });
@@ -226,7 +227,7 @@ describe('createProcessRespawnStrategy', () => {
         throw new Error('flush failed');
       },
     });
-    await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 0 });
+    await expect(strategy.restart({ stop: async () => false })).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
     expect(errors.join('\n')).toContain('flush failed');
   }, 3000);
@@ -239,7 +240,7 @@ describe('createProcessRespawnStrategy', () => {
     async (_label, fate) => {
       spawned.fates.push(fate);
       const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
-      await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 1 });
+      await expect(strategy.restart({ stop: async () => false })).rejects.toMatchObject({ code: 1 });
       expect(spawned.calls).toBe(1);
       const reason = fate instanceof Error ? fate.message : fate.throws.message;
       expect(errors.filter(line => line.includes('Restart failed'))).toEqual([expect.stringContaining(reason)]);
@@ -300,11 +301,10 @@ describe('createProcessRespawnStrategy', () => {
         order.push(`收尾时已启动 ${spawned.calls} 个进程`);
       },
     });
-    const restarting = (async () =>
-      strategy.restart({
-        stop: async () => false,
-        rollback: { reason: 't', restore: [{ path: file, content: 'OLD' }] },
-      }))();
+    const restarting = strategy.restart({
+      stop: async () => false,
+      rollback: { reason: 't', restore: [{ path: file, content: 'OLD' }] },
+    });
     await expect(restarting).rejects.toMatchObject({ code: 0 });
     expect(order).toEqual(['收尾时已启动 0 个进程']);
     expect(spawned.calls).toBe(1);
@@ -321,7 +321,7 @@ describe('createProcessRespawnStrategy', () => {
       env: { AALIS_LOCK_HANDOFF: 'token' },
       readyTimeoutMs: 600_000,
     });
-    const restarting = (async () => strategy.restart({ stop: async () => false }))();
+    const restarting = strategy.restart({ stop: async () => false });
     await expect(restarting).rejects.toMatchObject({ code: 0 });
     expect(spawned.calls).toBe(1);
     expect(spawned.handoffs).toEqual([undefined]);
@@ -332,7 +332,7 @@ describe('createProcessRespawnStrategy', () => {
     connectToParent();
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
-    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    await expect(strategy.restart({ stop: async () => true })).rejects.toMatchObject({ code: 0 });
     expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
@@ -346,7 +346,7 @@ describe('createProcessRespawnStrategy', () => {
       readyTimeoutMs: 10,
       signal: terminating.signal,
     });
-    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 0 });
+    await expect(strategy.restart({ stop: async () => true })).rejects.toMatchObject({ code: 0 });
     expect(ipc.ackedAtExit).toBe(true);
     expect(spawned.kills).toBe(0);
   });
@@ -354,7 +354,7 @@ describe('createProcessRespawnStrategy', () => {
   it('本进程连着父进程、停机没停完：新进程建出之后向自己的父进程报就绪，等发送的回调回来才 exit(0)', async () => {
     connectToParent();
     const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
-    await expect((async () => strategy.restart({ stop: async () => false }))()).rejects.toMatchObject({ code: 0 });
+    await expect(strategy.restart({ stop: async () => false })).rejects.toMatchObject({ code: 0 });
     expect(ipc.sent).toEqual([{ type: READY_MESSAGE }]);
     expect(ipc.ackedAtExit).toBe(true);
   }, 3000);
@@ -401,7 +401,7 @@ describe('createProcessRespawnStrategy', () => {
       spawned.scripts.push(child => child.emit('exit', 1));
       const rollback = arrange();
       const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 600_000 });
-      await expect((async () => strategy.restart({ stop: async () => true, rollback }))()).rejects.toMatchObject({
+      await expect(strategy.restart({ stop: async () => true, rollback })).rejects.toMatchObject({
         code: 1,
       });
       expect(ipc.sent).toEqual([]);
@@ -537,7 +537,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(0);
   });
 
-  // 替身进程缺省没有 pid，让它停下走的是 child.kill() 那一支（见下一条）；这里给它一个，看按进程组发的那一支
+  // 替身进程缺省没有 pid，让它停下走的是 child.kill() 那一支；这里给它一个，看按进程组发的那一支
   it.skipIf(process.platform === 'win32')(
     '新进程有 pid 时让它停下：向它的进程组发 SIGTERM（它已启动的子进程一起收到），不只发给它自己',
     async () => {
@@ -562,7 +562,7 @@ describe('createProcessRespawnStrategy', () => {
   );
 
   /** 新进程在就绪前退出、回滚的重装途中宿主因终止信号发起了停机，重装以 code 退出 */
-  function interruptedReinstall(code: number | null): Promise<void> {
+  async function interruptedReinstall(code: number | null): Promise<void> {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -577,15 +577,14 @@ describe('createProcessRespawnStrategy', () => {
         child.emit('exit', code);
       },
     );
-    return (async () =>
-      strategy.restart({
-        stop: async () => true,
-        rollback: {
-          reason: 't',
-          restore: [{ path: file, content: 'OLD' }],
-          postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
-        },
-      }))();
+    return strategy.restart({
+      stop: async () => true,
+      rollback: {
+        reason: 't',
+        restore: [{ path: file, content: 'OLD' }],
+        postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
+      },
+    });
   }
 
   it('回滚的重装途中宿主因终止信号发起了停机：重装做完不再启动旧版，也不自行退出，说明一句；不向已退出的新进程发信号', async () => {
@@ -725,5 +724,20 @@ describe('createServiceRestartStrategy', () => {
       code: SERVICE_RESTART_EXIT_CODE,
     });
     expect(errors.join('\n')).toContain('flush failed');
+  });
+
+  it('收尾被拒的原因打印不出来（它的检查方法抛错）：只记前一句，照样以服务重启的退出码结束', async () => {
+    // 照控制台那样格式化：对象参数经它自己的检查方法
+    vi.mocked(console.error).mockImplementation((...args: unknown[]) => void errors.push(format(...args)));
+    const reason = {
+      [inspect.custom]() {
+        throw new Error('cannot format');
+      },
+    };
+    const strategy = createServiceRestartStrategy({ name: 'aalis', beforeExit: () => Promise.reject(reason) });
+    await expect(strategy.restart({ stop: async () => true })).rejects.toMatchObject({
+      code: SERVICE_RESTART_EXIT_CODE,
+    });
+    expect(errors).toEqual(['[aalis] Error in the pre-exit step; restarting anyway:']);
   });
 });

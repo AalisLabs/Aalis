@@ -156,17 +156,25 @@ async function stopAndSettle(
   stop: () => Promise<boolean>,
   beforeExit: RespawnOptions['beforeExit'],
 ): Promise<boolean> {
+  /** 记一条；原因打印不出来（外来对象的检查方法抛错）时只记前一句，记不下原因不拦住重启 */
+  const report = (message: string, err: unknown): void => {
+    try {
+      console.error(message, err);
+    } catch {
+      console.error(message);
+    }
+  };
   let stopped = false;
   try {
     stopped = await stop();
   } catch (err) {
     // 无法完全停止也要往下走：僵尸态比一次不完全的重启更糟
-    console.error(`${tag} Error while stopping the app; restarting anyway:`, err);
+    report(`${tag} Error while stopping the app; restarting anyway:`, err);
   }
   try {
     await beforeExit?.();
   } catch (err) {
-    console.error(`${tag} Error in the pre-exit step; restarting anyway:`, err);
+    report(`${tag} Error in the pre-exit step; restarting anyway:`, err);
   }
   return stopped;
 }
