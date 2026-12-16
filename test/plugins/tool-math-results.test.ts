@@ -37,16 +37,25 @@ function calculate(tool: string, args: Record<string, unknown>) {
 }
 
 it.each([
-  'base_convert',
-  'calculus',
-  'equation',
-  'financial',
-  'geometry',
-  'matrix',
-  'statistics',
-  'number_theory',
-])('%s 在分派前拒绝非字符串操作名', async tool => {
-  expect((await calculate(tool, { operation: ['add'] })).error).toBe('operation 必须是字符串');
+  ['base_convert', ['fromBase', 'toBase']],
+  ['calculus', ['order', 'n']],
+  ['financial', ['periodsPerYear']],
+  ['matrix', ['size']],
+  ['symbolic', ['order']],
+] as const)('%s 的整数参数由执行器核对', (tool, keys) => {
+  const { properties } = tools.get(`math_${tool}`)!.definition.function.parameters;
+  for (const key of keys) expect(properties[key]).toMatchObject({ type: 'integer' });
+});
+it.each([
+  ['matrix', 'matrix'],
+  ['matrix', 'matrix2'],
+  ['equation', 'coefficients'],
+  ['geometry', 'points'],
+])('%s 的 %s 声明每一行的元素为数值', (tool, key) => {
+  expect(tools.get(`math_${tool}`)!.definition.function.parameters.properties[key]).toMatchObject({
+    type: 'array',
+    items: { type: 'array', items: { type: 'number' } },
+  });
 });
 
 it('IEEE 754 的负一', async () => {
@@ -58,6 +67,37 @@ it('IEEE 754 的负一', async () => {
     exponentValue: 0,
     mantissaBits: '0'.repeat(52),
   });
+});
+it.each([{ fromBase: 1 }, { toBase: 37 }])('进制超出范围时说明上下界 %o', async args => {
+  expect((await calculate('base_convert', { operation: 'convert', value: '1', ...args })).error).toMatch(/2-36/);
+});
+it('回归与比例式返回算出的数值', async () => {
+  expect(await calculate('statistics', { operation: 'linear_regression', data: [1, 3], data2: [5, 9] })).toMatchObject({
+    slope: 2,
+    intercept: 3,
+  });
+  expect(await calculate('equation', { operation: 'proportion', a: 2, b: 3, c: 4 })).toMatchObject({ x: 6 });
+});
+it('金融计算按操作选用本金与终值，月数取最近的整数', async () => {
+  const run = (operation: string) =>
+    calculate('financial', {
+      operation,
+      principal: 10,
+      initialInvestment: 4,
+      finalValue: 20,
+      payment: 3,
+      rate: 0,
+      periods: 1.5,
+    });
+  expect(await run('present_value')).toMatchObject({ futureValue: 20 });
+  expect(await run('roi')).toMatchObject({ initialInvestment: 4 });
+  expect(await run('cagr')).toMatchObject({ beginValue: 10 });
+  expect(await run('loan_payment')).toMatchObject({ monthlyPayment: 5 });
+  expect(await run('loan_payment_principal')).toMatchObject({ firstMonthPayment: 5 });
+});
+it('双操作数位运算缺第二个数时按无效整数处理', async () => {
+  const args = { operation: 'bitwise', bitwiseOp: 'AND', fromBase: 36, value: '12' };
+  expect((await calculate('base_convert', args)).error).toMatch(/无效整数/);
 });
 it('进制转换拒绝非法尾数', async () => {
   expect(await calculate('base_convert', { operation: 'convert', value: '102', fromBase: 2 })).toHaveProperty('error');
@@ -83,20 +123,13 @@ it('二分法端点逆序不能把中点当根', async () => {
   });
   expect(out).toHaveProperty('error');
 });
-it('现金流中的缺失值不应按零处理', async () => {
-  expect(await calculate('financial', { operation: 'npv', cashflows: [-1, null, 2], rate: 0 })).toHaveProperty('error');
-});
-it('数论参数中的空数组不应按零处理', async () => {
-  expect(await calculate('number_theory', { operation: 'gcd', numbers: [[], 4] })).toHaveProperty('error');
-});
 it('长周期贷款用折现率计算月供', async () => {
   const out = await calculate('financial', { operation: 'loan_payment', principal: 100, periods: 100000, rate: 0.12 });
   expect(out.monthlyPayment).toBeCloseTo(1);
 });
-it('折旧年限按最近的整数计算，拒绝数字字符串', async () => {
+it('折旧年限按最近的整数计算', async () => {
   const args = { operation: 'depreciation', assetCost: 12, salvageValue: 2 };
   expect(await calculate('financial', { ...args, usefulLife: 1.5 })).toMatchObject({ annualDepreciation: 5 });
-  expect(await calculate('financial', { ...args, usefulLife: '2' })).toHaveProperty('error');
 });
 it('三角形三边不成立须报错', async () => {
   expect(await calculate('geometry', { operation: 'triangle_area', a: 1, b: 2, c: 4 })).toHaveProperty('error');
@@ -112,12 +145,14 @@ it('高斯消元不接受缺项的增广矩阵', async () => {
     }),
   ).toHaveProperty('error');
 });
-it('矩阵加法不把字符串拼接成数值结果', async () => {
-  expect(await calculate('matrix', { operation: 'add', matrix: [[1]], matrix2: [['2']] })).toHaveProperty('error');
+it('矩阵加法拒绝非有限元素', async () => {
+  expect(await calculate('matrix', { operation: 'add', matrix: [[1]], matrix2: [[Number.NaN]] })).toHaveProperty(
+    'error',
+  );
 });
 it('回归同样要校验第二列', async () => {
   expect(
-    await calculate('statistics', { operation: 'linear_regression', data: [1, 2], data2: [1, null] }),
+    await calculate('statistics', { operation: 'linear_regression', data: [1, 2], data2: [1, Number.NaN] }),
   ).toHaveProperty('error');
 });
 it('缩放不改变满秩', async () => {
@@ -153,35 +188,37 @@ it('多项式立方展开不能照抄未展开的表达式', async () => {
 });
 it.each([
   ['base_convert', { operation: 'to_all', value: '12A' }],
-  ['base_convert', { operation: 'bitwise', value: '12' }],
+  ['base_convert', { operation: 'bitwise', value: '12', value2: '2' }],
+  ['financial', { operation: 'compound_interest', principal: 1, rate: 0, periods: 1, periodsPerYear: 0 }],
+  ['financial', { operation: 'npv', rate: 0, cashflows: [] }],
+  ['financial', { operation: 'irr', cashflows: [1] }],
+  ['matrix', { operation: 'identity', size: 0 }],
+  ['matrix', { operation: 'identity', size: 101 }],
+  ['matrix', { operation: 'norm', vector: [] }],
+  ['matrix', { operation: 'rank', matrix: [] }],
+  ['matrix', { operation: 'rank', matrix: [[1, Number.NaN]] }],
+  ['symbolic', { operation: 'derivative', expression: 'x', variable: 'x', order: 0 }],
+  ['symbolic', { operation: 'derivative', expression: 'x', variable: 'x', order: 11 }],
   ['base_convert', { operation: 'float_analyze', value: '1e-' }],
   ['eval', { expression: '1e+' }],
   ['eval', { expression: 'sqrt(-1)' }],
   ['eval', { expression: '1e308*2' }],
-  ['eval', { expression: [1] }],
   ['eval', { expression: '1/(1e308*2)' }],
   ['eval', { expression: '1/(1e308+1e308)' }],
   ['eval', { expression: '1/exp(1000)' }],
   ['eval', { expression: '1/(10^400)' }],
-  ['symbolic', { operation: 'derivative', expression: 'x', variable: ['x'] }],
   ['symbolic', { operation: 'expand', expression: '(x+1)^4' }],
   ['calculus', { operation: 'find_root', expression: 'x+1', method: 'bisection', a: -3 }],
   ['calculus', { operation: 'integral', expression: 'x', a: 5, b: 0 }],
   ['number_theory', { operation: 'primes_in_range', start: 5, end: 2 }],
   ['number_theory', { operation: 'gcd', n: 3 }],
   ['financial', { operation: 'simple_interest', principal: 5, periods: 2 }],
-  ['financial', { operation: 'compound_interest', principal: 5, periods: 2, rate: '1' }],
   ['geometry', { operation: 'triangle_area', a: 1, b: 1, c: 2 }],
   ['geometry', { operation: 'triangle_area', point1: [1, 1], point2: [2, 2], point3: [3, 3] }],
-  ['geometry', { operation: 'distance', point1: [1, null], point2: [2, 2] }],
   ['geometry', { operation: 'circle', radius: 1e300 }],
-  ['unit_convert', { from: 'km', to: 'm', value: null }],
   ['equation', { operation: 'linear' }],
-  ['equation', { operation: 'system_linear', coefficients: [[1, null]] }],
-  ['matrix', { operation: 'identity', size: 2.5 }],
-  ['matrix', { operation: 'norm', vector: ['3'] }],
   ['statistics', { operation: 'linear_regression', data: [1, 1], data2: [1, 2] }],
-  ['statistics', { operation: 'correlation', data: [1, 2], data2: [1, null] }],
+  ['statistics', { operation: 'correlation', data: [1, 2], data2: [1, Number.NaN] }],
 ] as const)('%s 拒绝缺项、非法数值或无定义的计算 %o', async (name, args) => {
   expect(await calculate(name, args)).toHaveProperty('error');
 });
@@ -243,10 +280,7 @@ it('常量列的相关系数和标准分数分别指出无定义原因', async (
 });
 
 it.each([
-  [
-    'financial',
-    { operation: 'depreciation', assetCost: 10, salvageValue: 1, usefulLife: 2, method: ['straight_line'] },
-  ],
+  ['financial', { operation: 'depreciation', assetCost: 10, salvageValue: 1, usefulLife: 2, method: 'unknown' }],
   ['financial', { operation: 'present_value', finalValue: 100, rate: 1, periods: 1100 }],
   ['financial', { operation: 'npv', cashflows: [1, 1, 1], rate: 1e200 }],
   ['financial', { operation: 'loan_payment', principal: 43, periods: 3, rate: -12 }],
@@ -257,7 +291,6 @@ it.each([
   ['calculus', { operation: 'limit_sequence', expression: 'x', n: 0 }],
   ['calculus', { operation: 'find_root', expression: 'x', method: 'secant' }],
   ['statistics', { operation: 'correlation', data: [1, 2], data2: [1, 2, 3] }],
-  ['base_convert', { operation: 'convert', fromBase: 10.5, value: '10' }],
   ['symbolic', { operation: 'substitute', expression: 'x+1', scope: { x: [2] } }],
 ] as const)('%s 遇到非法参数或中间溢出须报错 %o', async (name, args) => {
   expect(await calculate(name, args)).toHaveProperty('error');
@@ -291,8 +324,6 @@ it('非零导数和微小函数值不能把牛顿法初值当成根', async () =
 });
 
 it.each([
-  ['financial', { operation: 'compound_interest', principal: 1, rate: 0.1, periods: 1, periodsPerYear: 1.5 }],
-  ['financial', { operation: 'npv', rate: null, cashflows: [5] }],
   ['financial', { operation: 'npv', rate: -1, cashflows: [1, 2] }],
   ['equation', { operation: 'system_linear', coefficients: [[1]] }],
   [
@@ -311,8 +342,6 @@ it.each([
   ['geometry', { operation: 'angle_between_vectors', vector1: [1], vector2: [0] }],
   ['base_convert', { operation: 'convert', value: '12.5' }],
   ['base_convert', { operation: 'float_analyze', value: ' ' }],
-  ['base_convert', { operation: 'convert', value: 12 }],
-  ['symbolic', { operation: 'derivative', expression: 'x', variable: 'x', order: 1.5 }],
 ] as const)('%s 校验参数形状和计算定义域 %o', async (name, args) => {
   expect(await calculate(name, args)).toHaveProperty('error');
 });
@@ -569,7 +598,7 @@ it('矩阵运算分别使用对应的维度和结果字段', async () => {
   });
   expect(await run('multiply', { matrix2: [[1], [0]] })).toEqual({ result: [[1], [3]] });
   expect(await run('dot_product', { vector: [1, 2], vector2: [2, 1] })).toEqual({ dot_product: 4 });
-  expect(await run('cross_product', { vector: [1, 0, 0], vector2: [0, 1, 0] })).toEqual({ cross_product: [0, 0, 1] });
+  expect(await run('cross_product', { vector: [1, 2, 3], vector2: [4, 5, 6] })).toEqual({ cross_product: [-3, 6, -3] });
   expect(await run('norm', { vector: [-3, 4] })).toEqual({ l1_norm: 7, l2_norm: 5, linf_norm: 4 });
 });
 it.each([
@@ -615,4 +644,126 @@ it('大自变量处的周期函数仍按局部采样求导', async () => {
   expect(
     (await calculate('calculus', { operation: 'derivative', x, expression: 'sin(x)', order: 2 })).derivative,
   ).toBeCloseTo(-Math.sin(x), 5);
+});
+
+it('单位换算按分类区分质量与长度，未知单位单独报错', async () => {
+  const convert = (to: string) => calculate('unit_convert', { value: 2, from: 'kg', to });
+  expect(await convert('g')).toMatchObject({ result: 2000, category: '质量' });
+  expect((await convert('m')).error).toMatch(/单位不兼容/);
+  expect((await convert('unknown')).error).toMatch(/未知单位/);
+});
+it('重复小数的方差为零，标准化、相关系数与回归无定义', async () => {
+  const data = [0.1, 0.1, 0.1];
+  const other = [1, 2, 3];
+  for (const operation of ['correlation', 'linear_regression']) {
+    for (const [x, y] of [
+      [data, other],
+      [other, data],
+      [data, data],
+    ])
+      expect((await calculate('statistics', { operation, data: x, data2: y })).error).toMatch(/常量/);
+  }
+  expect(await calculate('statistics', { operation: 'variance', data })).toMatchObject({
+    variance: 0,
+    sampleVariance: 0,
+  });
+  expect(await calculate('statistics', { operation: 'zscore', data })).toHaveProperty('error');
+});
+
+it('二分法对整体放大的函数仍返回相同的根', async () => {
+  const solve = async (expression: string) =>
+    (await calculate('calculus', { operation: 'find_root', method: 'bisection', a: 1, b: 2, expression })).root;
+  const root = await solve('x^2-2');
+  expect(root).toBeCloseTo(Math.SQRT2, 12);
+  expect(await solve('1000000*(x^2-2)')).toBe(root);
+  expect(await solve('1000000*(x^2-2.8)')).toBeCloseTo(Math.sqrt(2.8), 12);
+});
+
+it('行列式计入交换行的符号和各个主元', async () => {
+  const matrix = [
+    [0, 3, 1],
+    [2, 1, 1],
+    [0, 0, 4],
+  ];
+  expect(await calculate('matrix', { operation: 'determinant', matrix })).toMatchObject({ determinant: -24 });
+});
+it('二次方程的判别式溢出时返回错误', async () => {
+  expect(await calculate('equation', { operation: 'quadratic', a: 1, b: 1e200, c: 1 })).toHaveProperty('error');
+});
+it('二次方程保留重根及共轭复根，拒绝非有限根', async () => {
+  const solve = (a: number, b: number, c: number) => calculate('equation', { operation: 'quadratic', a, b, c });
+  expect(await solve(1, -3, 2)).toMatchObject({ x1: 2, x2: 1, discriminant: 1 });
+  expect(await solve(1, 2, 1)).toMatchObject({ x: -1, discriminant: 0 });
+  expect(await solve(-1, -2, -2)).toMatchObject({ x1: '-1 + 1i', x2: '-1 - 1i' });
+  expect(await solve(1, 2, 2)).toMatchObject({ x1: '-1 + 1i', x2: '-1 - 1i', discriminant: -4 });
+  expect(await solve(1e-310, 1, 1)).toHaveProperty('error');
+  expect(await solve(1e-310, 0, 1e308)).toHaveProperty('error');
+  expect(await solve(1e-310, 0.1999, 1e308)).toHaveProperty('error');
+});
+
+type Root = { real: number; imag?: number };
+async function cubic(a: number, b: number, c: number, d: number) {
+  return (await calculate('equation', { operation: 'cubic', a, b, c, d })).roots as Root[];
+}
+function expectRoots(roots: Root[], ...expected: number[]) {
+  const ascending = (a: number, b: number) => a - b;
+  expect(roots.map(x => x.real).sort(ascending)).toEqual(expected.sort(ascending).map(x => expect.closeTo(x, 8)));
+}
+it.each([
+  [1, 2, 1e9],
+  [-1, -2, -1e9],
+  [1, 2, -1e9],
+  [-3, 0, 2],
+  [-9, 1, 4],
+  [1, 2, 3],
+  [0, 0, 0],
+  [1, 1, 2],
+  [-4, -4, 1],
+  [-15, -15, -8],
+  [2, 2, 2],
+])('三次方程保留实根 %s、%s、%s', async (u, v, w) => {
+  const roots = await cubic(1, -(u + v + w), u * v + (u + v) * w, -u * v * w);
+  expect(roots.every(x => !x.imag)).toBe(true);
+  if (u * v * w !== 0) expect(Math.abs(roots[0].real)).toBeCloseTo(Math.max(Math.abs(u), Math.abs(v), Math.abs(w)), 8);
+  expectRoots(roots, u, v, w);
+});
+it.each([-1, 1])('三次方程 x³+x=%s 唯一实根满足原方程', async rhs => {
+  const [x] = await cubic(1, 0, 1, -rhs);
+  expect(x.real ** 3 + x.real).toBeCloseTo(rhs, 14);
+});
+it.each([-1, 6])('三次方程系数含小数时，修正实根不把重根拆开，单根为 %s', async w => {
+  const a = 0.1;
+  const roots = await cubic(a, (12 - w) * a, (36 - 12 * w) * a, -36 * w * a);
+  for (const root of roots) expect(root.imag ?? 0).toBeCloseTo(0, 8);
+  expectRoots(roots, -6, -6, w);
+});
+it('三次方程有微小实根时仍保留共轭复根', async () => {
+  expect(await cubic(1, -1e-12, 1, -1e-12)).toEqual([
+    { real: expect.closeTo(1e-12, 22) },
+    { real: expect.closeTo(0, 12), imag: expect.closeTo(1, 12) },
+    { real: expect.closeTo(0, 12), imag: expect.closeTo(-1, 12) },
+  ]);
+});
+it('三角形平移到大坐标后与多边形的面积一致', async () => {
+  const x = 4e15;
+  const points = [
+    [x, 0],
+    [x + 1, 1],
+    [x + 2, 3],
+  ];
+  const { area } = await calculate('geometry', { operation: 'polygon_area', points });
+  expect(area).toBe(0.5);
+  expect(
+    await calculate('geometry', {
+      operation: 'triangle_area',
+      point1: points[0],
+      point2: points[1],
+      point3: points[2],
+    }),
+  ).toMatchObject({ area });
+});
+it.each(['roi', 'cagr'])('%s 百分数溢出时返回错误', async operation => {
+  expect(
+    await calculate('financial', { operation, initialInvestment: 1, finalValue: 1e307, periods: 1 }),
+  ).toHaveProperty('error');
 });

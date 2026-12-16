@@ -201,8 +201,7 @@ function registerImageSender(caps: Caps): void {
       },
       policy: { level: 0, confirm: false },
       handler: async (args, callCtx) => {
-        const urls = Array.isArray(args.urls) ? (args.urls as unknown[]).map(String) : [];
-        const hint = (args.hint as string) || undefined;
+        const { urls, hint } = args as { urls: string[]; hint?: string };
         if (urls.length === 0) return JSON.stringify({ error: 'urls 不能为空' });
         if (urls.length > PREVIEW_MAX_CANDIDATES) {
           return JSON.stringify({ error: `最多 ${PREVIEW_MAX_CANDIDATES} 张` });
@@ -213,6 +212,7 @@ function registerImageSender(caps: Caps): void {
         // detailLevel='casual'：preview 只为"挑图"，短 prompt 短输出即可，不需要 auto 档的详尽路由。
         const results: Array<Record<string, unknown>> = [];
         for (let index = 0; index < urls.length; index++) {
+          callCtx.signal?.throwIfAborted();
           const trimmed = urls[index].trim();
           if (!isWebUrl(trimmed)) {
             results.push({ index, url: trimmed, ok: false, error: 'url 必须是 http/https' });
@@ -222,8 +222,9 @@ function registerImageSender(caps: Caps): void {
           const deadline = AbortSignal.timeout(PREVIEW_TIMEOUT_MS);
           const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, deadline]) : deadline;
           try {
-            const desc = await service.describeImage(trimmed, { hint, detailLevel: 'casual', signal });
-            const description = (desc ?? '').trim();
+            const description = (
+              await service.describeImage(trimmed, { hint: hint || undefined, detailLevel: 'casual', signal })
+            ).trim();
             results.push(
               description
                 ? { index, url: trimmed, ok: true, description }
@@ -284,14 +285,11 @@ function registerImageSender(caps: Caps): void {
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read', 'local:read'],
     handler: async (args, callCtx) => {
-      const kind = (args.kind as string)?.trim() as SendKind;
-      if (!SEND_KINDS.includes(kind)) {
-        return JSON.stringify({ error: `kind 必须是 ${SEND_KINDS.join(' / ')} 之一` });
-      }
-      if ([args.url, args.ref, args.path].filter(v => v !== undefined).length !== 1) return SOURCE_ERROR;
-      const url = (args.url as string)?.trim();
-      const ref = (args.ref as string)?.trim().replace(/^ref:/, '');
-      const path = args.path as string | undefined;
+      type SendArgs = { kind: SendKind; url?: string; ref?: string; path?: string };
+      const { kind, url: sourceUrl, ref: sourceRef, path } = args as SendArgs;
+      if ([sourceUrl, sourceRef, path].filter(v => v !== undefined).length !== 1) return SOURCE_ERROR;
+      const url = sourceUrl?.trim();
+      const ref = sourceRef?.trim().replace(/^ref:/, '');
 
       /** 要发的：网址，或会话附件的存储地址（判过、核过文件头的） */
       let data: string;

@@ -79,14 +79,6 @@ it('读图期间调用已取消，不能开始发送', async () => {
   expect(JSON.parse(await sending)).toHaveProperty('error');
   expect(sent).toEqual([]);
 });
-it('读取和删除拒绝数组形式的 ref 并保留原附件', async () => {
-  const { handlers, files, add } = await setup();
-  const uri = await add(10);
-  for (const name of ['read_uploaded_file', 'delete_uploaded_file']) {
-    await expect(handlers.get(name)!({ ref: [uri] }, toolContext({ sessionId }))).rejects.toThrow(/ref 必须是字符串/);
-  }
-  expect(await files.get(uri)).toBeDefined();
-});
 it('预先存入会话的超限文件也要触发文件面板刷新', async () => {
   const { host, add } = await setup();
   expect(await pages.panels(sessionId)).toEqual([]);

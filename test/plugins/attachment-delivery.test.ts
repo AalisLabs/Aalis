@@ -107,7 +107,7 @@ async function setup(plugin: typeof reader | typeof sender | typeof browser, aft
     await host.hooks.use.run('agent:input:before', { message, signal }, async () => {});
     return message;
   };
-  return { call, upload, outgoing, attachments, landed, pages };
+  return { handlers, call, upload, outgoing, attachments, landed, pages };
 }
 it('开页途中停止后，未完成的开页仍占名额', async () => {
   const { call } = await setup(browser);
@@ -255,7 +255,10 @@ it('用户手动关闭窗口后页面编号失效，页面列表随即刷新', a
   expect(await call('browser_close_page', { pageId })).toHaveProperty('error');
 });
 it('链接上限为零不应返回链接', async () => {
-  const { call } = await setup(browser);
+  const { call, handlers } = await setup(browser);
+  expect(handlers.get('browser_get_links')!.definition.function.parameters.properties.limit).toMatchObject({
+    type: 'integer',
+  });
   class Anchor {
     innerText = '样本链接';
     href = url;
@@ -270,8 +273,7 @@ it('链接上限为零不应返回链接', async () => {
     expect(result.links).toBeDefined();
     expect(String(result.links)).not.toContain('样本链接');
     expect(String((await call('browser_get_links', { pageId, limit: 1 })).links)).toContain('样本链接');
-    for (const limit of [-1, 0.5, '1'])
-      expect(await call('browser_get_links', { pageId, limit })).toHaveProperty('error');
+    expect(await call('browser_get_links', { pageId, limit: -1 })).toHaveProperty('error');
   } finally {
     vi.unstubAllGlobals();
   }

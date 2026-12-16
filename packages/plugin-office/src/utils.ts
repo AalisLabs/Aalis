@@ -3,6 +3,7 @@ import type { ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
+import type { DocSessionManager } from './session.js';
 
 /** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
 export interface OfficeLocal {
@@ -25,8 +26,8 @@ export function saveParameters() {
   };
 }
 
-export function documentPath(filename: unknown): string {
-  if (typeof filename !== 'string' || !filename.trim()) throw new Error('保存路径不能为空');
+export function documentPath(filename: string): string {
+  if (!filename.trim()) throw new Error('保存路径不能为空');
   return filename;
 }
 
@@ -34,14 +35,17 @@ export function documentPath(filename: unknown): string {
 export async function saveLocal(
   local: OfficeLocal,
   ctx: ToolCallContext,
-  original: string,
+  session: ReturnType<DocSessionManager['beginSave']>,
   data: Buffer,
-  filename?: unknown,
+  filename?: string,
 ): Promise<string> {
-  const target = filename === undefined ? original : documentPath(filename);
+  const target = filename === undefined ? session.filename : documentPath(filename);
   const call = await localCall(local, ctx);
   const path = call.credential.at(target);
-  return (await call.open([{ effect: 'write', path }])).writeFile(path, data);
+  const files = await call.open([{ effect: 'write', path }]);
+  ctx.signal?.throwIfAborted();
+  session.assertCurrent();
+  return files.writeFile(path, data);
 }
 
 /** 远程图片下载与 plugin-media、ASR 同口径：20 MiB 上限，连接加读完响应体共 15 秒。 */

@@ -197,9 +197,8 @@ export function registerConversionTools(tools: BoundTools): void {
     policy: { level: 0, confirm: false },
     handler: async args => {
       try {
-        const value = finite(args.value);
-        const { from, to } = args;
-        if (typeof from !== 'string' || typeof to !== 'string') throw new Error('单位必须为字符串');
+        const { value, from, to } = args as { value: number; from: string; to: string };
+        finite(value);
         // 温度特殊处理
         if (isTemperature(from) && isTemperature(to)) {
           const celsius = from === 'F' ? ((value - 32) * 5) / 9 : from === 'K' ? value - 273.15 : value;
@@ -213,18 +212,18 @@ export function registerConversionTools(tools: BoundTools): void {
 
         if (!fromCat) return JSON.stringify({ error: `未知单位: ${from}` });
         if (!toCat) return JSON.stringify({ error: `未知单位: ${to}` });
-        if (fromCat.key !== toCat.key) {
-          return JSON.stringify({ error: `单位不兼容: ${from}(${fromCat.cat.label}) 和 ${to}(${toCat.cat.label})` });
+        if (fromCat !== toCat) {
+          return JSON.stringify({ error: `单位不兼容: ${from}(${fromCat.label}) 和 ${to}(${toCat.label})` });
         }
 
-        const result = value * (fromCat.cat.units[from].factor / toCat.cat.units[to].factor);
+        const result = value * (fromCat.units[from].factor / toCat.units[to].factor);
 
         return resultJson({
           value,
-          from: `${from} (${fromCat.cat.units[from].label})`,
-          to: `${to} (${toCat.cat.units[to].label})`,
+          from: `${from} (${fromCat.units[from].label})`,
+          to: `${to} (${toCat.units[to].label})`,
           result,
-          category: fromCat.cat.label,
+          category: fromCat.label,
         });
       } catch (err: unknown) {
         return JSON.stringify({ error: (err as Error).message });
@@ -237,9 +236,9 @@ function isTemperature(unit: string): boolean {
   return ['C', 'F', 'K'].includes(unit);
 }
 
-function findCategory(unit: string): { key: string; cat: UnitCategory } | null {
-  for (const [key, cat] of Object.entries(CATEGORIES)) {
-    if (unit in cat.units) return { key, cat };
+function findCategory(unit: string): UnitCategory | null {
+  for (const cat of Object.values(CATEGORIES)) {
+    if (unit in cat.units) return cat;
   }
   return null;
 }

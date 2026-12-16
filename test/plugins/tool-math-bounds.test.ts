@@ -65,17 +65,17 @@ describe('math_number_theory 的取整与取绝对值', () => {
 
 // ════════════════════════════════════════════════════════════
 // 数论与金融的算法都是同步循环：一次调用跑不完就占住整个进程，停机的计时器也不动。入口限规模：
-// 数论的整数参数须是安全整数，入口以内的数都算得完（见下一组）；金融的期数、年限须在上界以内；当成数组用的参数须是数组。
+// 数论的整数参数须是安全整数，入口以内的数都算得完（见下一组）；金融的期数、年限须在上界以内。
 // ════════════════════════════════════════════════════════════
 
 describe('math_number_theory 在入口限规模', () => {
-  // 模型写 1e999 时参数解析出 Infinity，不是数字的字符串取出来是 NaN：扩展欧几里得永不结束，别的运算交回不对的结果或报出与参数
+  // 模型写 1e999 时参数解析出 Infinity：扩展欧几里得永不结束，别的运算交回不对的结果或报出与参数
   // 对不上的错。超过安全整数的数加 1 不再变大，它经 JSON 传进来时也不一定是调用方写的那个数，模幂照算会交回不是原题的结果，
   // 能精确表示的（如 1e20）同样拒绝
   it.each([
     ['is_prime', { n: Number.POSITIVE_INFINITY }],
     ['mod_inverse', { n: 3, m: Number.POSITIVE_INFINITY }],
-    ['mod_inverse', { n: 'x', m: 7 }],
+    ['mod_inverse', { n: Number.NaN, m: 7 }],
   ])('%s %o：当场回错误，不进循环', async (operation, extra) => {
     const out = await callWithin(1000, numberTheory(), { operation, ...extra });
     expect(out.error).toMatch(/^\w+ 必须是有限数，取整后绝对值不超过 9007199254740991$/);
@@ -141,7 +141,7 @@ describe('math_number_theory 在入口限规模', () => {
   // 与 math_financial 同一口径：入口只查这种运算用到的参数，用不到的带着什么都照常算
   it.each([
     ['gcd 给了 numbers，不用 n', { operation: 'gcd', numbers: [12, 18], n: 1e20 }, { gcd: 6 }],
-    ['is_prime 不用 numbers', { operation: 'is_prime', n: 7, numbers: '7' }, { n: 7, isPrime: true }],
+    ['is_prime 不用 numbers', { operation: 'is_prime', n: 7, numbers: [1e20] }, { n: 7, isPrime: true }],
     [
       'primes_in_range 给了 end，不用 n',
       { operation: 'primes_in_range', start: 2, end: 10, n: Number.POSITIVE_INFINITY },
@@ -157,16 +157,6 @@ describe('math_number_theory 在入口限规模', () => {
   ])('%s 的 numbers %o：多数版本的各项同样须是安全整数', async (operation, numbers) => {
     const out = await callWithin(1000, numberTheory(), { operation, numbers });
     expect(out.error).toBe('numbers 的每一项必须是有限数，取整后绝对值不超过 9007199254740991');
-  });
-
-  // 执行器不按声明查类型：带 length 的对象让循环按 length 走（1e15 走不完），字符串按字符取项，都绕过逐项的检查
-  it.each([
-    ['gcd', { 0: 12, 1: 18, length: 1e15 }],
-    ['lcm', { 0: Number.POSITIVE_INFINITY, 1: 3, length: 2 }],
-    ['gcd', '1e999'],
-  ])('%s 的 numbers 不是数组 %o：当场回错误', async (operation, numbers) => {
-    const out = await callWithin(1000, numberTheory(), { operation, numbers });
-    expect(out).toEqual({ error: 'numbers 必须是数组' });
   });
 
   it('安全整数以内照常算，上限本身也收', async () => {
@@ -618,7 +608,7 @@ describe('math_eval 的整数函数算准，超出安全整数时报错', () => 
 describe('math_financial 的期数、年限与现金流在入口限规模', () => {
   const financial = () => registered(registerFinancialTools);
 
-  it.each([Number.POSITIVE_INFINITY, 1201, 0, 'x'])('等额本金的期数 %s：当场回错误', async periods => {
+  it.each([Number.POSITIVE_INFINITY, 1201, 0])('等额本金的期数 %s：当场回错误', async periods => {
     const out = await callWithin(1000, financial(), {
       operation: 'loan_payment_principal',
       principal: 120000,
@@ -629,7 +619,7 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
   });
 
   // 期数为 0 时月供是本金除以 0，不是有限数，序列化成 null 当结果交回
-  it.each([0, 0.4, -12, 'x'])('等额本息的期数 %s：当场回错误', async periods => {
+  it.each([0, 0.4, -12])('等额本息的期数 %s：当场回错误', async periods => {
     for (const rate of [0, 0.05]) {
       const out = await callWithin(1000, financial(), { operation: 'loan_payment', principal: 120000, rate, periods });
       expect(out).toEqual({ error: '期数（月）取整后必须至少为 1' });
@@ -650,17 +640,12 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
     expect(out.error).toBe('使用年限取整后必须在 1 到 100 之间');
   });
 
-  // npv 逐项累加，irr 每次迭代逐项走一遍、最多 1000 次：带 length 的对象让循环按 length 走（1e15 走不完），字符串按字符取项，
-  // 不是有限数的项让结果成了 NaN 或无穷，交回 null
   it.each([
-    ['npv', { length: 1e15 }],
-    ['irr', { 0: -100, 1: 110, length: 1e15 }],
-    ['npv', '-100,110'],
     ['npv', [-100, Number.POSITIVE_INFINITY]],
-    ['irr', [-100, 'x']],
+    ['irr', [-100, Number.NaN]],
   ])('%s 的 cashflows %o：当场回错误', async (operation, cashflows) => {
     const out = await callWithin(1000, financial(), { operation, rate: 0.1, cashflows });
-    expect(out).toEqual({ error: 'cashflows 必须是数组，最多 100000 项，每一项是有限数' });
+    expect(out).toEqual({ error: 'cashflows 最多 100000 项，每一项是有限数' });
   });
 
   // 这一组现金流第一步就把牛顿迭代的利率带到 -0.5 附近，后面的 0 项除以下溢成 0 的幂得 NaN，之后每次迭代都走满：
@@ -669,7 +654,7 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
 
   it.each(['npv', 'irr'])('%s 的 cashflows 超过 100000 项：当场回错误', async operation => {
     const out = await callWithin(1000, financial(), { operation, rate: 0.1, cashflows: neverConverges(100001) });
-    expect(out).toEqual({ error: 'cashflows 必须是数组，最多 100000 项，每一项是有限数' });
+    expect(out).toEqual({ error: 'cashflows 最多 100000 项，每一项是有限数' });
   });
 
   it('irr 的 cashflows 正好 100000 项、迭代走满 1000 次：2 秒内算完', async () => {
@@ -677,14 +662,14 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
     expect(out).toEqual({ error: '无法收敛计算 IRR' });
   });
 
-  it('别的操作不用 cashflows，不查它：带着格式不对的 cashflows 照常算', async () => {
+  it('别的操作不用 cashflows，不查它：带着非有限数的 cashflows 照常算', async () => {
     const out = await callWithin(1000, financial(), {
       operation: 'compound_interest',
       principal: 100,
       rate: 0.12,
       periods: 1,
       periodsPerYear: 1,
-      cashflows: 'x',
+      cashflows: [Number.NaN],
     });
     expect(out.futureValue).toBeCloseTo(112, 9);
   });
@@ -698,7 +683,7 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
   it.each([
     ['累加溢出', 0, [1e308, 1e308]],
     ['折现因子为 0', -1, [-100, 110]],
-    ['rate 不是数', 'x', [-100, 110]],
+    ['rate 非有限', Number.POSITIVE_INFINITY, [-100, 110]],
   ])('npv %s：回错误，不交回 null', async (_, rate, cashflows) => {
     const out = await callWithin(1000, financial(), { operation: 'npv', rate, cashflows });
     expect(out).toEqual({ error: 'NPV 算出来不是有限数（数额溢出，或 rate 不是有效的数），算不出结果' });

@@ -1,5 +1,30 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { assertMatrix, finite, pivotIndex, readOperation, resultJson, vector, vectorLength } from '../lib/numeric.js';
+import {
+  assertMatrix,
+  crossProduct,
+  finite,
+  operationHandler,
+  pivotIndex,
+  resultJson,
+  vector,
+  vectorLength,
+} from '../lib/numeric.js';
+
+const operations = [
+  'add',
+  'subtract',
+  'multiply',
+  'scalar_multiply',
+  'transpose',
+  'determinant',
+  'inverse',
+  'trace',
+  'rank',
+  'identity',
+  'dot_product',
+  'cross_product',
+  'norm',
+] as const;
 export function registerMatrixTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -14,28 +39,16 @@ export function registerMatrixTools(tools: BoundTools): void {
             operation: {
               type: 'string',
               description: '矩阵操作类型',
-              enum: [
-                'add',
-                'subtract',
-                'multiply',
-                'scalar_multiply',
-                'transpose',
-                'determinant',
-                'inverse',
-                'trace',
-                'rank',
-                'identity',
-                'dot_product',
-                'cross_product',
-                'norm',
-              ],
+              enum: operations,
             },
             matrix: {
               type: 'array',
+              items: { type: 'array', items: { type: 'number' } },
               description: '主矩阵（二维数组）',
             },
             matrix2: {
               type: 'array',
+              items: { type: 'array', items: { type: 'number' } },
               description: '第二个矩阵（用于 add、subtract、multiply）',
             },
             scalar: {
@@ -43,7 +56,7 @@ export function registerMatrixTools(tools: BoundTools): void {
               description: '标量值（用于 scalar_multiply）',
             },
             size: {
-              type: 'number',
+              type: 'integer',
               description: '矩阵大小（用于 identity）',
             },
             vector: {
@@ -62,92 +75,79 @@ export function registerMatrixTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
-      try {
-        const op = readOperation(args);
-        const m = args.matrix as number[][] | undefined;
-        const m2 = args.matrix2 as number[][] | undefined;
-
-        switch (op) {
-          case 'add':
-          case 'subtract':
-          case 'multiply': {
-            if (!m || !m2) return JSON.stringify({ error: '需要 matrix 和 matrix2' });
-            assertMatrix(m);
-            assertMatrix(m2);
-            if (op !== 'multiply') {
-              if (m.length !== m2.length || m[0].length !== m2[0].length) {
-                return JSON.stringify({ error: '矩阵维度不匹配' });
-              }
-              const result = m.map((row, i) => row.map((v, j) => (op === 'add' ? v + m2[i][j] : v - m2[i][j])));
-              return resultJson({ result });
+    handler: operationHandler((op: (typeof operations)[number], args) => {
+      const { matrix, matrix2, scalar, size, vector: first, vector2 } = args;
+      const m = matrix as number[][] | undefined;
+      const m2 = matrix2 as number[][] | undefined;
+      switch (op) {
+        case 'add':
+        case 'subtract':
+        case 'multiply': {
+          if (!m || !m2) return JSON.stringify({ error: '需要 matrix 和 matrix2' });
+          assertMatrix(m);
+          assertMatrix(m2);
+          if (op !== 'multiply') {
+            if (m.length !== m2.length || m[0].length !== m2[0].length) {
+              return JSON.stringify({ error: '矩阵维度不匹配' });
             }
-            if (m[0].length !== m2.length) {
-              return resultJson({
-                error: `矩阵维度不兼容: ${m.length}×${m[0].length} × ${m2.length}×${m2[0].length}`,
-              });
-            }
-            return resultJson({ result: matmul(m, m2) });
+            const result = m.map((row, i) => row.map((v, j) => (op === 'add' ? v + m2[i][j] : v - m2[i][j])));
+            return resultJson({ result });
           }
-          case 'transpose':
-          case 'rank':
-          case 'scalar_multiply':
-          case 'determinant':
-          case 'trace':
-          case 'inverse': {
-            if (!m) return JSON.stringify({ error: '需要 matrix' });
-            assertMatrix(m);
-            if (op === 'transpose') return resultJson({ result: transpose(m) });
-            if (op === 'rank') return resultJson({ rank: rank(m) });
-            if (op === 'scalar_multiply') {
-              const s = finite(args.scalar);
-              return resultJson({ result: m.map(row => row.map(v => v * s)) });
-            }
-            if (m.length !== m[0].length) throw new Error(`需要方阵，当前为 ${m.length}×${m[0].length}`);
-            if (op === 'determinant') return resultJson({ determinant: determinant(m) });
-            if (op === 'trace') return resultJson({ trace: m.reduce((sum, row, i) => sum + row[i], 0) });
-            const inv = inverse(m);
-            if (!inv) return JSON.stringify({ error: '矩阵不可逆（行列式为 0）' });
-            return resultJson({ result: inv });
-          }
-          case 'identity': {
-            const n = finite(args.size);
-            if (!Number.isInteger(n) || n < 1 || n > 100) return JSON.stringify({ error: '大小应在 1-100 之间' });
-            const id = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
-            return resultJson({ result: id });
-          }
-          case 'dot_product':
-          case 'cross_product': {
-            const v1 = vector(args.vector);
-            const v2 = vector(args.vector2);
-            if (op === 'dot_product') {
-              if (v1.length !== v2.length) return JSON.stringify({ error: '向量长度不匹配' });
-              const dot = v1.reduce((s, a, i) => s + a * v2[i], 0);
-              return resultJson({ dot_product: dot });
-            }
-            if (v1.length !== 3 || v2.length !== 3) return JSON.stringify({ error: '叉积仅支持三维向量' });
+          if (m[0].length !== m2.length) {
             return resultJson({
-              cross_product: [
-                v1[1] * v2[2] - v1[2] * v2[1],
-                v1[2] * v2[0] - v1[0] * v2[2],
-                v1[0] * v2[1] - v1[1] * v2[0],
-              ],
+              error: `矩阵维度不兼容: ${m.length}×${m[0].length} × ${m2.length}×${m2[0].length}`,
             });
           }
-          case 'norm': {
-            const v = vector(args.vector);
-            const l2 = vectorLength(v);
-            const l1 = v.reduce((s, x) => s + Math.abs(x), 0);
-            const linf = v.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
-            return resultJson({ l1_norm: l1, l2_norm: l2, linf_norm: linf });
-          }
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
+          return resultJson({ result: matmul(m, m2) });
         }
-      } catch (err: unknown) {
-        return JSON.stringify({ error: (err as Error).message });
+        case 'transpose':
+        case 'rank':
+        case 'scalar_multiply':
+        case 'determinant':
+        case 'trace':
+        case 'inverse': {
+          if (!m) return JSON.stringify({ error: '需要 matrix' });
+          assertMatrix(m);
+          if (op === 'transpose') return resultJson({ result: transpose(m) });
+          if (op === 'rank') return resultJson({ rank: rank(m) });
+          if (op === 'scalar_multiply') {
+            const s = finite(scalar);
+            return resultJson({ result: m.map(row => row.map(v => v * s)) });
+          }
+          if (m.length !== m[0].length) throw new Error(`需要方阵，当前为 ${m.length}×${m[0].length}`);
+          if (op === 'determinant') return resultJson({ determinant: determinant(m) });
+          if (op === 'trace') return resultJson({ trace: m.reduce((sum, row, i) => sum + row[i], 0) });
+          const inv = inverse(m);
+          if (!inv) return JSON.stringify({ error: '矩阵不可逆（行列式为 0）' });
+          return resultJson({ result: inv });
+        }
+        case 'identity': {
+          const n = finite(size);
+          if (n < 1 || n > 100) return JSON.stringify({ error: '大小应在 1-100 之间' });
+          const id = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+          return resultJson({ result: id });
+        }
+        case 'dot_product':
+        case 'cross_product': {
+          const v1 = vector(first);
+          const v2 = vector(vector2);
+          if (op === 'dot_product') {
+            if (v1.length !== v2.length) return JSON.stringify({ error: '向量长度不匹配' });
+            const dot = v1.reduce((s, a, i) => s + a * v2[i], 0);
+            return resultJson({ dot_product: dot });
+          }
+          if (v1.length !== 3 || v2.length !== 3) return JSON.stringify({ error: '叉积仅支持三维向量' });
+          return resultJson({ cross_product: crossProduct(v1, v2) });
+        }
+        case 'norm': {
+          const v = vector(first);
+          const l2 = vectorLength(v);
+          const l1 = v.reduce((s, x) => s + Math.abs(x), 0);
+          const linf = v.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
+          return resultJson({ l1_norm: l1, l2_norm: l2, linf_norm: linf });
+        }
       }
-    },
+    }),
   });
 }
 

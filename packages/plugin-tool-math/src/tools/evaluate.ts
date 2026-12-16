@@ -30,8 +30,7 @@ export function registerEvaluateTools(tools: BoundTools): void {
     },
     policy: { level: 0, confirm: false },
     handler: async args => {
-      const expr = args.expression;
-      if (typeof expr !== 'string') return JSON.stringify({ error: '表达式必须为字符串' });
+      const expr = args.expression as string;
       try {
         const result = compileExpression(expr, [])();
         return JSON.stringify({

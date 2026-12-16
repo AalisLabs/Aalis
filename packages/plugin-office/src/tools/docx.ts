@@ -120,6 +120,9 @@ function splitTextToRuns(text: string, runOpts: Omit<IRunOptions, 'text' | 'brea
   );
 }
 
+const LIST_LEVELS = 5;
+const listReference = (ordered = false) => (ordered ? 'aalis-ordered-list' : 'aalis-unordered-list');
+type FontDefaults = { defaultFont?: string; defaultFontSize?: number; defaultColor?: string };
 const headingMap: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
   '1': HeadingLevel.HEADING_1,
   '2': HeadingLevel.HEADING_2,
@@ -144,8 +147,8 @@ export function registerDocxTools(
   network: Pick<Network, 'fetchUntrusted'>,
   author: string,
 ) {
-  function documentOf(id: unknown) {
-    return sessions.require(String(id), 'docx').doc as WordDocument;
+  function documentOf(id: string) {
+    return sessions.require(id, 'docx').doc as WordDocument;
   }
 
   // ---- doc_create ----
@@ -174,6 +177,7 @@ export function registerDocxTools(
                 '排版预设：chinese-report=中文报告(微软雅黑/1.5行距/首行缩进2字符/段后6pt，推荐)；chinese-academic=中文学术(宋体/1.5行距/首行缩进2字符)；minimal=极简(无缩进/1.15行距)。不传则保留 Word 空默认。',
             },
             defaultFont: { type: 'string', description: '默认字体（覆盖 preset 设置）' },
+            defaultColor: { type: 'string', description: '默认文字颜色（十六进制如 "000000"）' },
             defaultFontSize: { type: 'number', description: '默认字号（磅，覆盖 preset 设置）' },
           },
           required: ['filename'],
@@ -182,23 +186,21 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = documentPath(args.filename);
-      const presetName = args.preset ? (String(args.preset) as DocPresetName) : undefined;
-      const preset = presetName && presetName in DOC_PRESETS ? DOC_PRESETS[presetName] : undefined;
+      type Create = FontDefaults & { filename: string; preset?: DocPresetName; title?: string; author?: string };
+      const { filename, preset: presetName, title, author, ...defaults } = args as Create;
+      documentPath(filename);
+      const preset = presetName && DOC_PRESETS[presetName];
       const state: DocState = {
         sections: [],
         styles: {
-          defaultFontFamily: args.defaultFont ? String(args.defaultFont) : preset?.defaultFontFamily,
-          defaultFontSize: args.defaultFontSize ? Number(args.defaultFontSize) : preset?.defaultFontSize,
-          defaultColor: args.defaultColor ? String(args.defaultColor) : undefined,
+          defaultFontFamily: defaults.defaultFont || preset?.defaultFontFamily,
+          defaultFontSize: defaults.defaultFontSize || preset?.defaultFontSize,
+          defaultColor: defaults.defaultColor || undefined,
           paragraphDefaults: { ...(preset?.paragraphDefaults ?? {}) },
         },
       };
       // 存储元数据，最终 save 时构建 Document
-      const meta = {
-        title: args.title ? String(args.title) : undefined,
-        author: args.author ? String(args.author) : undefined,
-      };
+      const meta = { title: title || undefined, author: author || undefined };
       const docId = sessions.create('docx', filename, { state, meta } satisfies WordDocument);
       return JSON.stringify({
         docId,
@@ -230,17 +232,18 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
-      const level = headingMap[String(args.level || '1')] || HeadingLevel.HEADING_1;
+      type HeadingArgs = { docId: string; text: string; alignment?: string; level?: number };
+      const { docId, text, alignment, level = 1 } = args as HeadingArgs;
+      const { state } = documentOf(docId);
       const para = new Paragraph({
-        heading: level,
-        alignment: args.alignment ? alignMap[String(args.alignment)] : undefined,
-        children: splitTextToRuns(String(args.text), {
+        heading: headingMap[level] || HeadingLevel.HEADING_1,
+        alignment: alignment ? alignMap[alignment] : undefined,
+        children: splitTextToRuns(text, {
           font: state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined,
         }),
       });
       state.sections.push(para);
-      return JSON.stringify({ success: true, message: `标题已添加: "${args.text}"` });
+      return JSON.stringify({ success: true, message: `标题已添加: "${text}"` });
     },
   });
 
@@ -305,31 +308,44 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
+      type Run = Pick<
+        IRunOptions,
+        'bold' | 'italics' | 'color' | 'strike' | 'superScript' | 'subScript' | 'highlight'
+      > & { text: string; font?: string; size?: number; underline?: boolean };
+      type ParagraphArgs = {
+        docId: string;
+        runs?: Run[];
+        text?: string;
+        alignment?: string;
+        spacing?: { before?: number; after?: number };
+        lineHeight?: number;
+        firstLineIndentChars?: number;
+      };
+      const { docId, runs: parts, text, alignment, spacing, lineHeight, firstLineIndentChars } = args as ParagraphArgs;
+      const { state } = documentOf(docId);
       const runs: TextRun[] = [];
-
       const defaultFontOpt = state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined;
       const defaultSizeHalf = state.styles.defaultFontSize ? state.styles.defaultFontSize * 2 : undefined;
 
-      if (Array.isArray(args.runs)) {
-        for (const r of args.runs as Array<Record<string, unknown>>) {
+      if (parts) {
+        for (const r of parts) {
           const runOpts = {
-            bold: r.bold as boolean | undefined,
-            italics: r.italics as boolean | undefined,
+            bold: r.bold,
+            italics: r.italics,
             underline: r.underline ? {} : undefined,
-            color: r.color ? String(r.color) : state.styles.defaultColor,
-            size: r.size ? Number(r.size) * 2 : defaultSizeHalf,
-            font: r.font ? { name: String(r.font) } : defaultFontOpt,
-            strike: r.strike as boolean | undefined,
-            superScript: r.superScript as boolean | undefined,
-            subScript: r.subScript as boolean | undefined,
-            highlight: r.highlight ? (String(r.highlight) as IRunOptions['highlight']) : undefined,
+            color: r.color || state.styles.defaultColor,
+            size: r.size ? r.size * 2 : defaultSizeHalf,
+            font: r.font ? { name: r.font } : defaultFontOpt,
+            strike: r.strike,
+            superScript: r.superScript,
+            subScript: r.subScript,
+            highlight: r.highlight || undefined,
           } satisfies Omit<IRunOptions, 'text' | 'break'>;
-          runs.push(...splitTextToRuns(String(r.text ?? ''), runOpts));
+          runs.push(...splitTextToRuns(r.text, runOpts));
         }
-      } else if (args.text !== undefined && args.text !== null) {
+      } else if (text !== undefined) {
         runs.push(
-          ...splitTextToRuns(String(args.text), {
+          ...splitTextToRuns(text, {
             font: defaultFontOpt,
             size: defaultSizeHalf,
             color: state.styles.defaultColor,
@@ -339,12 +355,10 @@ export function registerDocxTools(
 
       // 计算行距 / 首行缩进 / 段距：调用时显式参数 > paragraphDefaults > 不设置
       const paraDef = state.styles.paragraphDefaults;
-      const spacing = (args.spacing ?? {}) as Record<string, number>;
-      const effLineHeight = typeof args.lineHeight === 'number' ? args.lineHeight : paraDef.lineHeight;
-      const effSpaceBefore = typeof spacing.before === 'number' ? spacing.before : paraDef.spaceBefore;
-      const effSpaceAfter = typeof spacing.after === 'number' ? spacing.after : paraDef.spaceAfter;
-      const effFirstLineChars =
-        typeof args.firstLineIndentChars === 'number' ? args.firstLineIndentChars : paraDef.firstLineIndentChars;
+      const effLineHeight = lineHeight ?? paraDef.lineHeight;
+      const effSpaceBefore = spacing?.before ?? paraDef.spaceBefore;
+      const effSpaceAfter = spacing?.after ?? paraDef.spaceAfter;
+      const effFirstLineChars = firstLineIndentChars ?? paraDef.firstLineIndentChars;
 
       // 首行缩进：字符数 × 字号磅值 = 磅；转 twip（1 磅 = 20 twip）
       const baseFontSize = state.styles.defaultFontSize ?? 12;
@@ -356,7 +370,7 @@ export function registerDocxTools(
 
       const para = new Paragraph({
         children: runs,
-        alignment: args.alignment ? alignMap[String(args.alignment)] : undefined,
+        alignment: alignment ? alignMap[alignment] : undefined,
         indent: firstLineTwip ? { firstLine: firstLineTwip } : undefined,
         spacing:
           effSpaceBefore !== undefined || effSpaceAfter !== undefined || lineTwip !== undefined
@@ -395,13 +409,19 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
-      const headers = (args.headers as string[] | undefined) || [];
-      const rows = args.rows as string[][];
-      const headerBold = args.headerBold !== false;
-      const showBorders = args.borders !== false;
+      type TableArgs = {
+        docId: string;
+        headers?: string[];
+        rows: string[][];
+        headerBold?: boolean;
+        columnWidths?: number[];
+        borders?: boolean;
+      };
+      const { docId, headers = [], rows, headerBold = true, columnWidths: widths, borders = true } = args as TableArgs;
+      const { state } = documentOf(docId);
+      if (widths?.some(w => !Number.isFinite(w) || w < 0 || w > 100)) throw new Error('列宽百分比须在 0 到 100 之间');
 
-      const borderStyle = showBorders
+      const borderStyle = borders
         ? { style: BorderStyle.SINGLE, size: 1, color: '000000' }
         : { style: BorderStyle.NONE, size: 0 };
       const border = { top: borderStyle, bottom: borderStyle, left: borderStyle, right: borderStyle };
@@ -409,8 +429,9 @@ export function registerDocxTools(
       const makeRow = (cells: string[], bold = false) =>
         new TableRow({
           children: cells.map(
-            text =>
+            (text, col) =>
               new TableCell({
+                width: widths?.[col] === undefined ? undefined : { size: widths[col], type: WidthType.PERCENTAGE },
                 children: [
                   new Paragraph({
                     children: splitTextToRuns(text, {
@@ -464,18 +485,20 @@ export function registerDocxTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:read', 'local:network'],
     async handler(args, callCtx) {
-      documentOf(args.docId);
-      const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);
+      type ImageArgs = { docId: string; source: string; width?: number; height?: number; alignment?: string };
+      const { docId, source, width: w, height: h, alignment } = args as ImageArgs;
+      documentOf(docId);
+      const { buffer, format } = await loadImage(local, network, source, callCtx);
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
-      const width = Number(args.width || 400);
-      const height = Number(args.height || 300);
+      const width = w || 400;
+      const height = h || 300;
 
       const para = new Paragraph({
-        alignment: args.alignment ? alignMap[String(args.alignment)] : AlignmentType.CENTER,
+        alignment: alignment ? alignMap[alignment] : AlignmentType.CENTER,
         children: [new ImageRun({ data: buffer, transformation: { width, height }, type: imgType })],
       });
-      documentOf(args.docId).state.sections.push(para);
+      documentOf(docId).state.sections.push(para);
       return JSON.stringify({ success: true, message: `图片已添加 (${width}×${height})` });
     },
   });
@@ -493,7 +516,7 @@ export function registerDocxTools(
             docId: { type: 'string', description: '文档会话 ID' },
             items: { type: 'array', items: { type: 'string' }, description: '列表项' },
             ordered: { type: 'boolean', description: '是否有序列表，默认 false' },
-            level: { type: 'number', description: '缩进级别 0-4，默认 0' },
+            level: { type: 'integer', description: `缩进级别 0-${LIST_LEVELS - 1}，默认 0` },
           },
           required: ['docId', 'items'],
         },
@@ -501,13 +524,11 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
-      const { items } = args;
-      if (!Array.isArray(items) || !items.every(item => typeof item === 'string'))
-        throw new Error('列表项必须是字符串数组');
-      const ordered = !!args.ordered;
-      const level = Number(args.level || 0);
-      const reference = ordered ? 'aalis-ordered-list' : 'aalis-unordered-list';
+      type ListArgs = { docId: string; items: string[]; ordered?: boolean; level?: number };
+      const { docId, items, ordered, level = 0 } = args as ListArgs;
+      const { state } = documentOf(docId);
+      if (level < 0 || level >= LIST_LEVELS) throw new Error(`缩进级别须为 0 到 ${LIST_LEVELS - 1} 的整数`);
+      const reference = listReference(ordered);
 
       for (const item of items) {
         state.sections.push(
@@ -542,7 +563,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
+      const { state } = documentOf(args.docId as string);
       state.sections.push(new Paragraph({ children: [new PageBreak()] }));
       return JSON.stringify({ success: true, message: '分页符已插入' });
     },
@@ -568,18 +589,18 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
-      const title = String(args.title || '目录');
+      const { docId, title, maxLevel } = args as { docId: string; title?: string; maxLevel?: number };
+      const { state } = documentOf(docId);
       state.sections.push(
         new Paragraph({
           heading: HeadingLevel.HEADING_1,
-          children: [new TextRun({ text: title })],
+          children: [new TextRun({ text: title || '目录' })],
         }),
       );
       state.sections.push(
         new TableOfContents('TOC', {
           hyperlink: true,
-          headingStyleRange: `1-${args.maxLevel || 3}`,
+          headingStyleRange: `1-${maxLevel || 3}`,
         }),
       );
       return JSON.stringify({ success: true, message: '目录已添加（在 Word 中打开后请更新域以显示页码）' });
@@ -609,13 +630,13 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const internal = documentOf(args.docId);
-      // 存储 header/footer 信息，在 save 时构建
-      internal.meta.headerText = args.header ? String(args.header) : undefined;
-      internal.meta.footerText = args.footer ? String(args.footer) : undefined;
-      internal.meta.headerAlignment = args.headerAlignment ? String(args.headerAlignment) : 'center';
-      internal.meta.footerAlignment = args.footerAlignment ? String(args.footerAlignment) : 'center';
-      internal.meta.showPageNumber = !!args.showPageNumber;
+      const { docId, header, footer, headerAlignment, footerAlignment, showPageNumber } = args;
+      const { meta } = documentOf(docId as string);
+      meta.headerText = header || undefined;
+      meta.footerText = footer || undefined;
+      meta.headerAlignment = headerAlignment ?? 'center';
+      meta.footerAlignment = footerAlignment ?? 'center';
+      meta.showPageNumber = showPageNumber ?? false;
       return JSON.stringify({ success: true, message: '页眉/页脚设置已保存' });
     },
   });
@@ -650,17 +671,24 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = documentOf(args.docId);
-      if (args.defaultFont) state.styles.defaultFontFamily = String(args.defaultFont);
-      if (args.defaultFontSize) state.styles.defaultFontSize = Number(args.defaultFontSize);
-      if (args.defaultColor) state.styles.defaultColor = String(args.defaultColor);
+      type StyleArgs = FontDefaults & {
+        docId: string;
+        defaultFirstLineIndentChars?: number;
+        defaultLineHeight?: number;
+        defaultSpaceBefore?: number;
+        defaultSpaceAfter?: number;
+      };
+      const { docId, defaultFont, defaultFontSize, defaultColor, ...paragraph } = args as StyleArgs;
+      const { state } = documentOf(docId);
+      if (defaultFont) state.styles.defaultFontFamily = defaultFont;
+      if (defaultFontSize) state.styles.defaultFontSize = defaultFontSize;
+      if (defaultColor) state.styles.defaultColor = defaultColor;
       const pd = state.styles.paragraphDefaults;
-      if (typeof args.defaultFirstLineIndentChars === 'number') {
-        pd.firstLineIndentChars = args.defaultFirstLineIndentChars;
-      }
-      if (typeof args.defaultLineHeight === 'number') pd.lineHeight = args.defaultLineHeight;
-      if (typeof args.defaultSpaceBefore === 'number') pd.spaceBefore = args.defaultSpaceBefore;
-      if (typeof args.defaultSpaceAfter === 'number') pd.spaceAfter = args.defaultSpaceAfter;
+      if (paragraph.defaultFirstLineIndentChars !== undefined)
+        pd.firstLineIndentChars = paragraph.defaultFirstLineIndentChars;
+      if (paragraph.defaultLineHeight !== undefined) pd.lineHeight = paragraph.defaultLineHeight;
+      if (paragraph.defaultSpaceBefore !== undefined) pd.spaceBefore = paragraph.defaultSpaceBefore;
+      if (paragraph.defaultSpaceAfter !== undefined) pd.spaceAfter = paragraph.defaultSpaceAfter;
       return JSON.stringify({ success: true, message: '样式已更新', styles: { ...state.styles } });
     },
   });
@@ -678,7 +706,8 @@ export function registerDocxTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      using session = sessions.beginSave(String(args.docId), 'docx');
+      const { docId, filename } = args as { docId: string; filename?: string };
+      using session = sessions.beginSave(docId, 'docx');
       const { state, meta } = session.doc as WordDocument;
 
       // 构建 header/footer
@@ -717,26 +746,15 @@ export function registerDocxTools(
         title: meta.title ? String(meta.title) : undefined,
         creator: meta.author ? String(meta.author) : author,
         numbering: {
-          config: [
-            {
-              reference: 'aalis-ordered-list',
-              levels: Array.from({ length: 5 }, (_, i) => ({
-                level: i,
-                format: LevelFormat.DECIMAL,
-                text: `%${i + 1}.`,
-                alignment: AlignmentType.LEFT,
-              })),
-            },
-            {
-              reference: 'aalis-unordered-list',
-              levels: Array.from({ length: 5 }, (_, i) => ({
-                level: i,
-                format: LevelFormat.BULLET,
-                text: '\u2022',
-                alignment: AlignmentType.LEFT,
-              })),
-            },
-          ],
+          config: [true, false].map(ordered => ({
+            reference: listReference(ordered),
+            levels: Array.from({ length: LIST_LEVELS }, (_, level) => ({
+              level,
+              format: ordered ? LevelFormat.DECIMAL : LevelFormat.BULLET,
+              text: ordered ? `%${level + 1}.` : '\u2022',
+              alignment: AlignmentType.LEFT,
+            })),
+          })),
         },
         sections: [
           {
@@ -748,7 +766,7 @@ export function registerDocxTools(
       });
 
       const buffer = await Packer.toBuffer(doc);
-      const path = await saveLocal(local, callCtx, session.filename, buffer, args.filename);
+      const path = await saveLocal(local, callCtx, session, buffer, filename);
       sessions.remove(session.id);
       return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
     },

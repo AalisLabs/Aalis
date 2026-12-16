@@ -45,7 +45,8 @@ interface PageSlot {
   owner: string;
   title: string;
   lastAccess: number;
-  /** 正在这一页上做事、还没停下的调用数，见 usePage；页数到上限时只关它为 0 的页面，见 useOrOpenPage */
+  tail: Promise<void>;
+  /** 正在这一页上执行或排队、还没停下的调用数，见 usePage；页数到上限时只关它为 0 的页面，见 useOrOpenPage */
   users: number;
 }
 
@@ -173,8 +174,8 @@ function runBrowserTools(caps: Caps): void {
   }
 
   /** 调用所在的根会话打开的页面；别的会话打开的与不存在的一样，取不到 */
-  function ownPage(pageId: unknown, owner: string): PageSlot | undefined {
-    const slot = pages.get(pageId as string);
+  function ownPage(pageId: string, owner: string): PageSlot | undefined {
+    const slot = pages.get(pageId);
     return slot?.owner === owner ? slot : undefined;
   }
 
@@ -207,12 +208,9 @@ function runBrowserTools(caps: Caps): void {
   }
 
   /**
-   * 在这一页上做事，理会调用的中止信号：断开时这次调用不再等，这一页没有别的调用在用就关掉（先从页面表里摘掉）。页面按根会话
-   * 共用，子会话、MCP 的调用、编排节点可能同时在同一页上做事：还有别的调用在用时只停止等待、不关页，已经发给页面的操作不撤回。
-   * 关页让未返回的导航、取文本、点击、输入随之失败；截图期间关页面要等截图做完（puppeteer 关页面前等同一上下文里的截图），
-   * 所以还要停止等待。页面不马上关的这两种情形下 work 照样往下走，所以 work 的每一步都经 send 发：先看信号，断开了就不再发
-   * （输入之后的按回车、点击之后取标题都不发给页面），发出的记下名字。进来之前就已停下的以停下的原因结束；进来之后停下的已有
-   * 步骤发出（work 的第一步随调用同步发出），抛 StoppedOnPage 照实交回
+   * 同一页的调用按顺序执行，避免聚焦与逐字输入之间被另一次操作切走焦点。
+   * 调用停下时立即返回，只有最后一个使用者停下才关页。在途步骤可能仍在执行，
+   * 所以下一次操作等 work 落定。每一步经 send 检查中止信号并记下已发出的步骤。
    */
   async function usePage<T>(
     id: string,
@@ -234,10 +232,20 @@ function runBrowserTools(caps: Caps): void {
       return run();
     };
     try {
-      return await abortable(work(send), signal);
+      const pending = slot.tail.then(() => {
+        if (pages.get(id) !== slot) throw new Error('页面不存在');
+        return work(send);
+      });
+      // 结果与错误交给各自的调用方，队尾只记录完成时机。
+      slot.tail = pending.then(
+        () => {},
+        () => {},
+      );
+      return await abortable(pending, signal);
     } catch (err) {
       // 页面关没关按交回这一刻的页面表算：同一信号一起停下的几次调用，最后一次停下时关页，这时都已关
-      if (signal?.aborted) throw new StoppedOnPage(stoppedReport(signal.reason, steps, pages.get(id) !== slot));
+      if (signal?.aborted && steps.length)
+        throw new StoppedOnPage(stoppedReport(signal.reason, steps, pages.get(id) !== slot));
       throw err;
     } finally {
       signal?.removeEventListener('abort', stop);
@@ -439,8 +447,8 @@ function runBrowserTools(caps: Caps): void {
   ): Promise<T> {
     signal?.throwIfAborted();
     const owner = ownerOf(sessionId);
-    const own = ownPage(id, owner);
-    if (id && own) {
+    const own = id && ownPage(id, owner);
+    if (own) {
       own.lastAccess = Date.now();
       return usePage(id, own, signal, send => work(send, id, own));
     }
@@ -506,6 +514,7 @@ function runBrowserTools(caps: Caps): void {
         title: '',
         lastAccess: Date.now(),
         users: 0,
+        tail: Promise.resolve(),
       };
       occupied.add(slot);
       page.on('close', () => {
@@ -582,14 +591,14 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
+      const { url: targetUrl, pageId, waitFor } = args as { url: string; pageId?: string; waitFor?: string };
       // 为开新页面关掉的最早页面（可能是别的会话的）：成功、停下与出错的结果里都写明，不让模型以为它还开着
       let closedPageId: string | undefined;
       try {
-        const targetUrl = args.url as string;
         const urlError = validateUrl(targetUrl, config);
         if (urlError) return JSON.stringify({ error: urlError });
         return await useOrOpenPage(
-          args.pageId as string | undefined,
+          pageId,
           callCtx.sessionId,
           callCtx.signal,
           oldest => {
@@ -599,9 +608,9 @@ function runBrowserTools(caps: Caps): void {
             await send('goto', () =>
               slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
             );
-            if (args.waitFor) {
+            if (waitFor) {
               const element = await send('waitForSelector', () =>
-                slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout }),
+                slot.page.waitForSelector(waitFor, { timeout: config.defaultTimeout }),
               );
               await element?.dispose();
             }
@@ -649,21 +658,22 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
+      const { pageId, selector } = args as { pageId: string; selector?: string };
+      const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        const text = await usePage(args.pageId as string, slot, callCtx.signal, send =>
-          send('evaluate', () =>
-            args.selector
+        return await usePage(pageId, slot, callCtx.signal, async send => {
+          const text = await send('evaluate', () =>
+            selector
               ? slot.page.evaluate((sel: string) => {
                   const el = document.querySelector(sel) as HTMLElement | null;
                   return el?.innerText ?? `未找到元素: ${sel}`;
-                }, args.selector as string)
+                }, selector)
               : slot.page.evaluate(bodyText),
-          ),
-        );
-        slot.lastAccess = Date.now();
-        return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.page.url()}`) });
+          );
+          slot.lastAccess = Date.now();
+          return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.page.url()}`) });
+        });
       } catch (err) {
         return failed(err);
       }
@@ -691,19 +701,20 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
+      const { pageId, selector } = args as { pageId: string; selector: string };
+      const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+        return await usePage(pageId, slot, callCtx.signal, async send => {
           // 页面自己开出的窗口或标签页会把它压到后台，后台页不执行渲染，puppeteer 的点击等它进入视口会一直阻塞
           await send('bringToFront', () => slot.page.bringToFront());
-          await send('click', () => slot.page.click(args.selector as string));
+          await send('click', () => slot.page.click(selector));
           await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
           await refreshTitle(slot, send);
+          slot.lastAccess = Date.now();
+          browserPage.invalidate();
+          return JSON.stringify({ ok: true, url: slot.page.url(), title: slot.title });
         });
-        slot.lastAccess = Date.now();
-        browserPage.invalidate();
-        return JSON.stringify({ ok: true, url: slot.page.url(), title: slot.title });
       } catch (err) {
         return failed(err);
       }
@@ -734,28 +745,26 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
+      type TypeArgs = { pageId: string; selector: string; text: string; clear?: boolean; submit?: boolean };
+      const { pageId, selector, text, clear = true, submit } = args as TypeArgs;
+      const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        for (const key of ['clear', 'submit']) {
-          if (args[key] !== undefined && typeof args[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`);
-        }
-        const selector = args.selector as string;
-        await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+        await usePage(pageId, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
-          if (args.clear !== false) {
+          if (clear) {
             await send('click', () => slot.page.click(selector, { clickCount: 3 }));
-            if (args.text === '') await send('press', () => slot.page.keyboard.press('Backspace'));
+            if (text === '') await send('press', () => slot.page.keyboard.press('Backspace'));
           }
           // 同 page.type 先聚焦、再逐字发键，每个字之前看信号：同一页上还有别的调用在用时停下不关页，整段输入会把余下的字敲完
           await send('type', async () => {
             await slot.page.focus(selector);
-            for (const char of args.text as string) {
+            for (const char of text) {
               callCtx.signal?.throwIfAborted();
               await slot.page.keyboard.type(char);
             }
           });
-          if (args.submit) {
+          if (submit) {
             await send('press', () => slot.page.keyboard.press('Enter'));
             await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
             await refreshTitle(slot, send);
@@ -792,10 +801,9 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
+      const { pageId, selector, fullPage = false } = args as { pageId: string; selector?: string; fullPage?: boolean };
+      const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
-      if (args.fullPage !== undefined && typeof args.fullPage !== 'boolean')
-        return JSON.stringify({ error: 'fullPage 必须是布尔值' });
       // 子会话共享根会话的页面，截图却写进调用所在会话。任一方删除都不再写入。
       let deleted = false;
       const unsubscribe = caps.events.use.on('session:deleted', id => {
@@ -803,17 +811,15 @@ function runBrowserTools(caps: Caps): void {
       });
       try {
         // 停下时截图卡住的，照旧由截图时限关掉这一代浏览器：不再等的只是这次调用
-        return await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+        return await usePage(pageId, slot, callCtx.signal, async send => {
           const buffer = await withScreenshotTimeout(
             slot,
             (async () => {
               await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click：按选择器截图同样先等元素进入视口
-              if (!args.selector) {
-                return send('screenshot', () =>
-                  slot.page.screenshot({ fullPage: args.fullPage === true, encoding: 'binary' }),
-                );
+              if (!selector) {
+                return send('screenshot', () => slot.page.screenshot({ fullPage, encoding: 'binary' }));
               }
-              const el = await send('$', () => slot.page.$(args.selector as string));
+              const el = await send('$', () => slot.page.$(selector));
               if (!el) return null;
               try {
                 return await send('screenshot', () => el.screenshot({ encoding: 'binary' }));
@@ -824,7 +830,7 @@ function runBrowserTools(caps: Caps): void {
           );
           callCtx.signal?.throwIfAborted();
           if (deleted) throw new Error('会话已删除');
-          if (!buffer) return JSON.stringify({ error: `未找到元素: ${args.selector}` });
+          if (!buffer) return JSON.stringify({ error: `未找到元素: ${selector}` });
           slot.lastAccess = Date.now();
           const png = Buffer.from(buffer);
           const url = slot.page.url();
@@ -882,21 +888,20 @@ function runBrowserTools(caps: Caps): void {
           type: 'object',
           properties: {
             pageId: { type: 'string', description: '页面 ID' },
-            limit: { type: 'number', description: '返回链接数量上限（默认 50）' },
+            limit: { type: 'integer', description: '返回链接数量上限（默认 50）' },
           },
           required: ['pageId'],
         },
       },
     },
     handler: async (args, callCtx) => {
-      const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
+      const { pageId, limit = 50 } = args as { pageId: string; limit?: number };
+      const slot = ownPage(pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        const { limit = 50 } = args;
-        if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0)
-          return JSON.stringify({ error: '链接数量上限须为非负整数' });
-        const links = await usePage(args.pageId as string, slot, callCtx.signal, send =>
-          send('evaluate', () =>
+        if (limit < 0) return JSON.stringify({ error: '链接数量上限须为非负整数' });
+        return await usePage(pageId, slot, callCtx.signal, async send => {
+          const links = await send('evaluate', () =>
             slot.page.evaluate((max: number) => {
               const anchors = Array.from(document.querySelectorAll('a[href]'));
               return anchors.slice(0, max).map(a => {
@@ -910,10 +915,10 @@ function runBrowserTools(caps: Caps): void {
                 };
               });
             }, limit),
-          ),
-        );
-        slot.lastAccess = Date.now();
-        return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
+          );
+          slot.lastAccess = Date.now();
+          return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
+        });
       } catch (err) {
         return failed(err);
       }
@@ -940,13 +945,14 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
-      if (!ownPage(args.pageId, ownerOf(callCtx.sessionId))) return JSON.stringify({ error: '页面不存在' });
+      const { pageId } = args as { pageId: string };
+      if (!ownPage(pageId, ownerOf(callCtx.sessionId))) return JSON.stringify({ error: '页面不存在' });
       try {
         callCtx.signal?.throwIfAborted();
-        await abortable(closePage(args.pageId as string), callCtx.signal);
+        await abortable(closePage(pageId), callCtx.signal);
         return JSON.stringify({ ok: true });
       } catch (err) {
-        if (!callCtx.signal?.aborted || pages.has(args.pageId as string)) return failed(err);
+        if (!callCtx.signal?.aborted || pages.has(pageId)) return failed(err);
         return JSON.stringify(stoppedReport(callCtx.signal?.reason, ['close'], true));
       }
     },

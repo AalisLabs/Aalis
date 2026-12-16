@@ -1,22 +1,32 @@
-export function readOperation({ operation }: Record<string, unknown>): string {
-  if (typeof operation !== 'string') throw new Error('operation 必须是字符串');
-  return operation;
+export function operationHandler<Op extends string>(run: (op: Op, args: Record<string, unknown>) => string) {
+  return async (args: Record<string, unknown>) => {
+    try {
+      return run(args.operation as Op, args);
+    } catch (err) {
+      return JSON.stringify({ error: (err as Error).message });
+    }
+  };
+}
+
+export function crossProduct(u: number[], v: number[]) {
+  return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 }
 
 /** 只在省略可选参数时采用默认值。 */
 export function finite(value: unknown, fallback?: number): number {
   if (value === undefined && fallback !== undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('需要有限数');
+  if (!Number.isFinite(value)) throw new Error('需要有限数');
+  return value as number;
+}
+
+export function vector(input: unknown): number[] {
+  const value = input as number[] | undefined;
+  if (!value?.length || !value.every(Number.isFinite)) throw new Error('需要非空的有限数数组');
   return value;
 }
 
-export function vector(value: unknown): number[] {
-  if (!Array.isArray(value) || !value.length || !value.every(Number.isFinite)) throw new Error('需要非空的有限数数组');
-  return value;
-}
-
-export function assertMatrix(m: number[][]): void {
-  if (!Array.isArray(m) || !m.length) throw new Error('需要非空矩阵');
+export function assertMatrix(m: number[][] | undefined): asserts m is number[][] {
+  if (!m?.length) throw new Error('需要非空矩阵');
   for (const row of m) if (vector(row).length !== m[0].length) throw new Error('矩阵行长度不一致');
 }
 

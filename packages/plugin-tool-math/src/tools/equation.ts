@@ -1,5 +1,7 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { assertMatrix, columnTolerance, finite, pivotIndex, readOperation, resultJson } from '../lib/numeric.js';
+import { assertMatrix, columnTolerance, finite, operationHandler, pivotIndex, resultJson } from '../lib/numeric.js';
+
+const operations = ['linear', 'quadratic', 'cubic', 'system_linear', 'proportion'] as const;
 export function registerEquationTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -14,7 +16,7 @@ export function registerEquationTools(tools: BoundTools): void {
             operation: {
               type: 'string',
               description: '操作类型',
-              enum: ['linear', 'quadratic', 'cubic', 'system_linear', 'proportion'],
+              enum: operations,
             },
             // 多项式系数
             a: { type: 'number', description: '系数 a' },
@@ -24,6 +26,7 @@ export function registerEquationTools(tools: BoundTools): void {
             // 线性方程组
             coefficients: {
               type: 'array',
+              items: { type: 'array', items: { type: 'number' } },
               description: '线性方程组增广矩阵 [[a1,b1,...,r1], [a2,b2,...,r2], ...]，最后一列为等号右侧值',
             },
           },
@@ -32,147 +35,157 @@ export function registerEquationTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
-      try {
-        const op = readOperation(args);
-
-        switch (op) {
-          case 'linear': {
-            const a = finite(args.a),
-              b = finite(args.b);
-            if (a === 0) {
-              return resultJson(
-                b === 0
-                  ? { equation: '0 = 0', solutions: 'infinite', hint: '恒成立' }
-                  : { equation: `${b} = 0`, solutions: 'none', hint: '无解' },
-              );
-            }
-            const x = -b / a;
-            return resultJson({ equation: `${a}x + ${b} = 0`, x });
+    handler: operationHandler((op: (typeof operations)[number], args) => {
+      const { a: rawA, b: rawB, c: rawC, d: rawD, coefficients } = args;
+      switch (op) {
+        case 'linear': {
+          const a = finite(rawA),
+            b = finite(rawB);
+          if (a === 0) {
+            return resultJson(
+              b === 0
+                ? { equation: '0 = 0', solutions: 'infinite', hint: '恒成立' }
+                : { equation: `${b} = 0`, solutions: 'none', hint: '无解' },
+            );
           }
-
-          case 'quadratic': {
-            const a = finite(args.a),
-              b = finite(args.b),
-              c = finite(args.c);
-            if (a === 0) {
-              // 退化为一次
-              if (b === 0) return JSON.stringify({ error: '不是方程（a=0, b=0）' });
-              return resultJson({ equation: `${b}x + ${c} = 0`, x: -c / b });
-            }
-            const disc = b * b - 4 * a * c;
-            const equation = `${a}x² + ${b}x + ${c} = 0`;
-            if (disc > 0) {
-              // 同号相加得到绝对值较大的根，另一根由根的乘积求出。
-              const negative = b < 0;
-              const sqrt = Math.sqrt(disc);
-              const q = -0.5 * (b + (negative ? -sqrt : sqrt));
-              const large = q / a;
-              const small = c / q;
-              const x1 = negative ? large : small;
-              const x2 = negative ? small : large;
-              return resultJson({ equation, discriminant: disc, x1, x2, type: '两个不等实根' });
-            }
-            if (disc === 0) {
-              return resultJson({
-                equation,
-                discriminant: 0,
-                x: -b / (2 * a),
-                type: '两个相等实根',
-              });
-            }
-            // disc < 0 —— 复数根
-            const real = -b / (2 * a);
-            const imag = Math.sqrt(-disc) / (2 * a);
-            return resultJson({
-              equation,
-              discriminant: disc,
-              x1: `${real} + ${imag}i`,
-              x2: `${real} - ${imag}i`,
-              type: '两个共轭复根',
-            });
-          }
-
-          case 'cubic': {
-            const a = finite(args.a),
-              b = finite(args.b, 0);
-            const c = finite(args.c, 0),
-              d = finite(args.d);
-            if (a === 0) return JSON.stringify({ error: '三次项系数 a 不能为 0' });
-            const roots = solveCubic(a, b, c, d);
-            return resultJson({
-              equation: `${a}x³ + ${b}x² + ${c}x + ${d} = 0`,
-              roots,
-            });
-          }
-
-          case 'system_linear': {
-            const aug = args.coefficients as number[][];
-            assertMatrix(aug);
-            if (aug[0].length < 2) throw new Error('增广矩阵至少需要两列');
-            const result = solveLinearSystem(aug);
-            return resultJson(result);
-          }
-
-          case 'proportion': {
-            const a = finite(args.a),
-              b = finite(args.b),
-              c = finite(args.c);
-            if (a === 0 || b === 0 || c === 0) throw new Error('比例式各项不能为零');
-            const x = (b * c) / a;
-            return resultJson({ proportion: `${a}:${b} = ${c}:${x}`, x });
-          }
-
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
+          const x = -b / a;
+          return resultJson({ equation: `${a}x + ${b} = 0`, x });
         }
-      } catch (err: unknown) {
-        return JSON.stringify({ error: (err as Error).message });
+
+        case 'quadratic': {
+          const a = finite(rawA),
+            b = finite(rawB),
+            c = finite(rawC);
+          if (a === 0) {
+            // 退化为一次
+            if (b === 0) return JSON.stringify({ error: '不是方程（a=0, b=0）' });
+            return resultJson({ equation: `${b}x + ${c} = 0`, x: -c / b });
+          }
+          const {
+            roots: [first, second],
+            discriminant,
+          } = solveQuadratic(a, b, c);
+          const equation = `${a}x² + ${b}x + ${c} = 0`;
+          if (discriminant === 0) return resultJson({ equation, discriminant, x: first.real, type: '两个相等实根' });
+          if (discriminant > 0)
+            return resultJson({ equation, discriminant, x1: first.real, x2: second.real, type: '两个不等实根' });
+          return resultJson({
+            equation,
+            discriminant,
+            x1: `${first.real} + ${first.imag}i`,
+            x2: `${first.real} - ${first.imag}i`,
+            type: '两个共轭复根',
+          });
+        }
+
+        case 'cubic': {
+          const a = finite(rawA),
+            b = finite(rawB, 0);
+          const c = finite(rawC, 0),
+            d = finite(rawD);
+          if (a === 0) return JSON.stringify({ error: '三次项系数 a 不能为 0' });
+          const roots = solveCubic(a, b, c, d);
+          return resultJson({
+            equation: `${a}x³ + ${b}x² + ${c}x + ${d} = 0`,
+            roots,
+          });
+        }
+
+        case 'system_linear': {
+          const aug = coefficients as number[][] | undefined;
+          assertMatrix(aug);
+          if (aug[0].length < 2) throw new Error('增广矩阵至少需要两列');
+          const result = solveLinearSystem(aug);
+          return resultJson(result);
+        }
+
+        case 'proportion': {
+          const a = finite(rawA),
+            b = finite(rawB),
+            c = finite(rawC);
+          if (a === 0 || b === 0 || c === 0) throw new Error('比例式各项不能为零');
+          const x = (b * c) / a;
+          return resultJson({ proportion: `${a}:${b} = ${c}:${x}`, x });
+        }
       }
-    },
+    }),
   });
 }
 
-// ===== 三次方程 (卡尔丹公式 + 数值修正) =====
-function solveCubic(a: number, b: number, c: number, d: number): { real: number; imag?: number }[] {
-  // 转为 depressed cubic: t³ + pt + q = 0
+interface Root {
+  real: number;
+  imag?: number;
+}
+
+function solveQuadratic(a: number, b: number, c: number) {
+  const discriminant = finite(b * b - 4 * a * c);
+  let roots: Root[];
+  if (discriminant > 0) {
+    // 同号相加避免相消，另一根由两根之积求出。
+    const negative = b < 0;
+    const q = -0.5 * (b + (negative ? -1 : 1) * Math.sqrt(discriminant));
+    const large = { real: q / a },
+      small = { real: c / q };
+    roots = negative ? [large, small] : [small, large];
+  } else {
+    const real = finite(-b / (2 * a));
+    if (discriminant === 0) roots = [{ real }, { real }];
+    else {
+      const imag = finite(Math.sqrt(-discriminant) / (2 * Math.abs(a)));
+      roots = [
+        { real, imag },
+        { real, imag: -imag },
+      ];
+    }
+  }
+  return { roots, discriminant };
+}
+
+function solveCubic(a: number, b: number, c: number, d: number): Root[] {
+  if (d === 0) return [{ real: 0 }, ...solveQuadratic(a, b, c).roots];
   const p1 = b / a,
     p2 = c / a,
     p3 = d / a;
-  const Q = (3 * p2 - p1 * p1) / 9;
-  const R = (9 * p1 * p2 - 27 * p3 - 2 * p1 * p1 * p1) / 54;
+  // 令 y=3t+p1，得到 y³+3Qy-2R=0。最后再除以 3，避免重根处提前舍入。
+  const Q = 3 * p2 - p1 * p1;
+  const R = (9 * p1 * p2 - 27 * p3 - 2 * p1 * p1 * p1) / 2;
   const D = Q * Q * Q + R * R;
-
-  const roots: { real: number; imag?: number }[] = [];
-
-  if (D >= 0) {
-    const sqrtD = Math.sqrt(D);
-    const S = Math.cbrt(R + sqrtD);
-    const T = Math.cbrt(R - sqrtD);
-    const r1 = S + T - p1 / 3;
-    roots.push({ real: r1 });
-
-    if (D === 0) {
-      // 重根
-      const r2 = -(S + T) / 2 - p1 / 3;
-      roots.push({ real: r2 });
-    } else {
-      // 复数根
-      const realPart = -(S + T) / 2 - p1 / 3;
-      const imagPart = (Math.sqrt(3) / 2) * (S - T);
-      roots.push({ real: realPart, imag: imagPart });
-      roots.push({ real: realPart, imag: -imagPart });
-    }
+  const larger = (x: number, y: number) => (Math.abs(x) > Math.abs(y) ? x : y);
+  let t: number;
+  if (D > 0) {
+    const s = Math.cbrt(R + (R < 0 ? -Math.sqrt(D) : Math.sqrt(D)));
+    t = (s - Q / s - p1) / 3;
+  } else if (D === 0) {
+    const s = Math.cbrt(R);
+    t = larger((2 * s - p1) / 3, (-s - p1) / 3);
   } else {
-    // 三个实根 (casus irreducibilis)
+    // 三个实根只需比较最左与最右两个。
     const theta = Math.acos(R / Math.sqrt(-Q * Q * Q));
-    const sq = 2 * Math.sqrt(-Q);
-    roots.push({ real: sq * Math.cos(theta / 3) - p1 / 3 });
-    roots.push({ real: sq * Math.cos((theta + 2 * Math.PI) / 3) - p1 / 3 });
-    roots.push({ real: sq * Math.cos((theta + 4 * Math.PI) / 3) - p1 / 3 });
+    const radius = 2 * Math.sqrt(-Q);
+    const right = (radius * Math.cos(theta / 3) - p1) / 3;
+    const left = (radius * Math.cos((theta + 2 * Math.PI) / 3) - p1) / 3;
+    t = larger(left, right);
   }
-
-  return roots;
+  // 用原多项式作牛顿修正，避免从近似大根相减得到两个小根。
+  const value = (x: number) => ((x + p1) * x + p2) * x + p3;
+  for (let i = 0; i < 3; i++) {
+    const slope = (3 * t + 2 * p1) * t + p2;
+    const residual = value(t);
+    const next = slope === 0 ? t : t - residual / slope;
+    if (Math.abs(value(next)) >= Math.abs(residual)) break;
+    t = next;
+  }
+  // 除以 (x-t)。大根从常数项反推，小根从最高次项顺推，再由三根之积还原。
+  let linear: number, constant: number;
+  if (Math.abs(t) >= Math.sqrt(Math.abs(p2))) {
+    constant = -d / t;
+    linear = (constant - c) / t;
+  } else {
+    linear = b + a * t;
+    constant = c + linear * t;
+    t = -d / constant;
+  }
+  return [{ real: t }, ...solveQuadratic(a, finite(linear), finite(constant)).roots];
 }
 
 // ===== 高斯消元法解线性方程组 =====

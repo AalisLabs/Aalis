@@ -195,14 +195,13 @@ export class OfflineRenderer {
   }
 
   async dispose(): Promise<void> {
-    this.stopping.abort();
+    this.stopping.abort(new Error('离线渲染已停用'));
     if (this.idleTimer) clearTimeout(this.idleTimer);
     await this.holder.dispose();
   }
 
   private async run<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
     checkRequest(req);
-    req.signal?.throwIfAborted();
     return abortable(this.withPage(req, fn), req.signal);
   }
 
@@ -240,25 +239,37 @@ export class OfflineRenderer {
     return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
-  private async acquireSlot(): Promise<void> {
+  private async acquireSlot(signal?: AbortSignal): Promise<void> {
+    const stop = signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal;
+    stop.throwIfAborted();
     if (this.active < this.maxConcurrency) {
       this.active++;
       return;
     }
-    await new Promise<void>(resolve => this.waiters.push(resolve));
-    this.active++;
+    return new Promise<void>((resolve, reject) => {
+      const resume = () => {
+        stop.removeEventListener('abort', cancel);
+        resolve();
+      };
+      const cancel = () => {
+        this.waiters.splice(this.waiters.indexOf(resume), 1);
+        reject(stop.reason);
+      };
+      this.waiters.push(resume);
+      stop.addEventListener('abort', cancel, { once: true });
+    });
   }
 
   private releaseSlot(): void {
-    this.active--;
+    // 直接交给队首，等待者恢复执行之前这个名额仍在使用。
     const next = this.waiters.shift();
-    if (next) next();
-  }
-
-  /** 每次渲染结束时重设空闲计时；到点时还有渲染在跑就不关，等它结束再重新计时 */
-  private touchIdle(): void {
+    if (next) {
+      next();
+      return;
+    }
+    this.active--;
+    if (this.stopping.signal.aborted || this.idleShutdownMs <= 0) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    if (this.idleShutdownMs <= 0) return;
     this.idleTimer = setTimeout(() => {
       if (this.active > 0) return;
       const b = this.holder.current;
@@ -273,7 +284,7 @@ export class OfflineRenderer {
 
   /** 新建上下文、开页面、加载入口并量好截图范围，执行 fn 后关掉上下文；步骤超时时关掉这一代浏览器。 */
   private async withPage<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
-    await this.acquireSlot();
+    await this.acquireSlot(req.signal);
     let browser: Browser | null = null;
     let context: BrowserContext | null = null;
     // 取消时关掉上下文，未返回的 CDP 调用随之失败
@@ -309,7 +320,6 @@ export class OfflineRenderer {
       req.signal?.removeEventListener('abort', stop);
       if (context) await context.close().catch(() => {});
       this.releaseSlot();
-      this.touchIdle();
     }
   }
 

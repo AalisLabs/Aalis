@@ -59,8 +59,8 @@ describe('preview_image 跟随 media 在场', () => {
   });
 });
 
-/** 真插件装进 App，识图替身一直不回、只在收到的信号断开时按中止原因落定（收到时已断的立即落定），记下收到的信号 */
-async function bootPreview() {
+/** 记录每次识图的信号，默认等到中止才返回。 */
+async function bootPreview(describe?: (url: string, hint?: string) => Promise<string>) {
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide });
@@ -75,8 +75,9 @@ async function bootPreview() {
   } as never);
   const signals: Array<AbortSignal | undefined> = [];
   host.provide.use(media, {
-    describeImage: (_url: string, opts?: { signal?: AbortSignal }) => {
+    describeImage: (_url: string, opts?: { signal?: AbortSignal; hint?: string }) => {
       signals.push(opts?.signal);
+      if (describe) return describe(_url, opts?.hint);
       if (opts?.signal?.aborted) return Promise.reject(opts.signal.reason);
       return new Promise<string>((_, reject) =>
         opts?.signal?.addEventListener('abort', () => reject(opts.signal?.reason), { once: true }),
@@ -105,6 +106,25 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
       expect(signals[0]?.aborted).toBe(true);
       await expect(pending).rejects.toBe(ac.signal.reason);
       expect(signals).toHaveLength(1);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('识图服务正常返回时调用已中止，不再识别下一张', async () => {
+    const ac = new AbortController();
+    const seen: [string, string | undefined][] = [];
+    const { app, preview } = await bootPreview(async (url, hint) => {
+      seen.push([url, hint]);
+      ac.abort();
+      return '图';
+    });
+    try {
+      const urls = ['https://example.invalid/a', 'https://example.invalid/b'];
+      await expect(preview({ urls, hint: '内容' }, toolContext({ sessionId: 's', signal: ac.signal }))).rejects.toBe(
+        ac.signal.reason,
+      );
+      expect(seen).toEqual([[urls[0], '内容']]);
     } finally {
       await app.stop();
     }

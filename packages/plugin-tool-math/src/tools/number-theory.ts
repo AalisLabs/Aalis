@@ -1,13 +1,13 @@
 import type { BoundTools } from '@aalis/api-tools';
 import { combination, factorial, gcd, gcdBig, lcm, permutation } from '../lib/expression.js';
-import { readOperation } from '../lib/numeric.js';
+import { operationHandler } from '../lib/numeric.js';
 
 type IntegerParam = 'n' | 'k' | 'm' | 'start' | 'end' | 'numbers';
 
 /**
  * 这种运算用到的、取整后须是安全整数的参数（numbers 查的是各项），入口只查这些：用不到的参数不影响结果，查了会拒掉原本能算的
  * 调用。gcd、lcm 给了 numbers 时只用它，没给时用 n、k；primes_in_range 没给 end 时拿 n 当 end。
- * 须是安全整数：Infinity 与 NaN（不是数字的字符串）让扩展欧几里得（模逆元）永不结束，让别的运算交回不对的结果或报出与参数
+ * 须是安全整数：Infinity 与 NaN 让扩展欧几里得（模逆元）永不结束，让别的运算交回不对的结果或报出与参数
  * 对不上的错；超出安全整数的数加 1 不再变大，区间筛分不出相邻的整数。超出安全整数的数经 JSON 传进来时也不一定是调用方写的那个数
  * （相邻的几个整数取出来是同一个值），这里分不出，模幂、最大公约数、最小公倍数照算会把不是原题的结果当成功交回，所以能精确表示的
  * 大数（如 1e18）也一并拒绝。
@@ -47,6 +47,12 @@ function integerParams(op: string, args: Record<string, unknown>): readonly Inte
  */
 const MAX_RESULT = BigInt(Number.MAX_VALUE);
 
+function positiveModulus(m: number) {
+  const modulus = BigInt(Math.round(m));
+  if (modulus <= 0n) throw new Error('模数 m 必须为正整数');
+  return modulus;
+}
+
 export function registerNumberTheoryTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -78,103 +84,93 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
-      try {
-        const op = readOperation(args);
-        const safe = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(Math.round(value));
-        for (const key of integerParams(op, args)) {
-          const value = args[key];
-          if (key === 'numbers') {
-            // 执行器不按声明查类型：不是数组的（带 length 的对象、字符串）下面照样按 length 走循环、按下标取项，绕过逐项的检查
-            if (!Array.isArray(value)) return JSON.stringify({ error: 'numbers 必须是数组' });
-            if (!value.every(safe)) {
-              return JSON.stringify({
-                error: `numbers 的每一项必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}`,
-              });
-            }
-          } else if (!(key === 'start' && value === undefined) && !safe(value)) {
-            return JSON.stringify({ error: `${key} 必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}` });
-          }
-        }
-        // n、k、m 回显调用方给的值。各运算先规整（取整；阶乘不取整，收到小数报错），再拿规整后的值查范围、计算，查的与算的是同一个数
-        const { n, k, m } = args as { n: number; k: number; m: number };
-
-        switch (op) {
-          case 'gcd':
-          case 'lcm': {
-            const nums = (args.numbers as number[]) ?? [n, k];
-            if (nums.length < 2) return JSON.stringify({ error: '至少需要 2 个数字' });
-            if (op === 'lcm') return JSON.stringify({ lcm: lcm(nums, MAX_RESULT).toString() });
-            return JSON.stringify({ gcd: nums.reduce(gcd) });
-          }
-          case 'is_prime':
-            return JSON.stringify({ n, isPrime: isPrime(Math.round(n)) });
-          case 'prime_factors':
-            return JSON.stringify({ n, factors: primeFactors(Math.round(n)) });
-          case 'nth_prime': {
-            const index = Math.round(n);
-            if (index < 1 || index > 100000) return JSON.stringify({ error: 'n 应在 1-100000 之间' });
-            return JSON.stringify({ n, prime: nthPrime(index) });
-          }
-          case 'primes_in_range': {
-            const start = Math.round((args.start as number | undefined) ?? 2);
-            const end = Math.round((args.end as number | undefined) ?? n);
-            if (start > end) throw new Error('素数区间逆序');
-            if (end - start > 1000000) return JSON.stringify({ error: '范围过大（最大 1000000）' });
-            return JSON.stringify({ start, end, primes: sieve(start, end) });
-          }
-          case 'fibonacci': {
-            const index = Math.round(n);
-            if (index < 0 || index > 1000) return JSON.stringify({ error: 'n 应在 0-1000 之间' });
-            return JSON.stringify({ n, fibonacci: fibonacci(index) });
-          }
-          case 'factorial':
-            return JSON.stringify({ n, factorial: factorial(n, MAX_RESULT).toString() });
-          case 'combination':
-            return JSON.stringify({ n, k, result: combination(Math.round(n), Math.round(k), MAX_RESULT).toString() });
-          case 'permutation':
-            return JSON.stringify({ n, k, result: permutation(Math.round(n), Math.round(k), MAX_RESULT).toString() });
-          case 'mod_pow': {
-            const modulus = BigInt(Math.round(m));
-            if (modulus <= 0n) return JSON.stringify({ error: '模数 m 必须为正整数' });
-            let base = BigInt(Math.round(n));
-            let exponent = BigInt(Math.round(k));
-            if (exponent < 0n) {
-              // n^k = (n 的逆元)^(−k)；没有逆元时负指数的幂没有定义
-              const inv = modInverse(base, modulus);
-              if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元，指数不能为负` });
-              [base, exponent] = [inv, -exponent];
-            }
+    handler: operationHandler((op, args) => {
+      type IntegerArgs = { n: number; k: number; m: number; start?: number; end?: number; numbers?: number[] };
+      const { n, k, m, start: first = 2, end: last = n, numbers } = args as IntegerArgs;
+      const safe = (value: number) => Number.isSafeInteger(Math.round(value));
+      for (const key of integerParams(op, args)) {
+        if (key === 'numbers') {
+          if (!numbers?.every(safe)) {
             return JSON.stringify({
-              base: n,
-              exponent: k,
-              modulus: m,
-              result: modPow(base, exponent, modulus).toString(),
+              error: `numbers 的每一项必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}`,
             });
           }
-          case 'mod_inverse': {
-            const modulus = BigInt(Math.round(m));
-            if (modulus <= 0n) return JSON.stringify({ error: '模数 m 必须为正整数' });
-            const inv = modInverse(BigInt(Math.round(n)), modulus);
-            if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元` });
-            // 逆元小于模数，模数在安全整数以内，转回浮点精确
-            return JSON.stringify({ n, modulus: m, inverse: Number(inv) });
-          }
-          case 'euler_totient':
-            return JSON.stringify({ n, totient: eulerTotient(Math.round(n)) });
-          case 'is_perfect':
-            return JSON.stringify({ n, isPerfect: isPerfect(Math.round(n)) });
-          case 'divisors':
-            return JSON.stringify({ n, divisors: divisors(Math.round(n)) });
-          case 'digital_root':
-            return JSON.stringify({ n, digitalRoot: digitalRoot(Math.round(n)) });
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
+        } else if (!(key === 'start' && args.start === undefined) && !safe(args[key] as number)) {
+          return JSON.stringify({ error: `${key} 必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}` });
         }
-      } catch (err: unknown) {
-        return JSON.stringify({ error: (err as Error).message });
       }
-    },
+      // n、k、m 回显调用方给的值。各运算先规整（取整；阶乘不取整，收到小数报错），再拿规整后的值查范围、计算，查的与算的是同一个数
+      switch (op) {
+        case 'gcd':
+        case 'lcm': {
+          const nums = numbers ?? [n, k];
+          if (nums.length < 2) return JSON.stringify({ error: '至少需要 2 个数字' });
+          if (op === 'lcm') return JSON.stringify({ lcm: lcm(nums, MAX_RESULT).toString() });
+          return JSON.stringify({ gcd: nums.reduce(gcd) });
+        }
+        case 'is_prime':
+          return JSON.stringify({ n, isPrime: isPrime(Math.round(n)) });
+        case 'prime_factors':
+          return JSON.stringify({ n, factors: primeFactors(Math.round(n)) });
+        case 'nth_prime': {
+          const index = Math.round(n);
+          if (index < 1 || index > 100000) return JSON.stringify({ error: 'n 应在 1-100000 之间' });
+          return JSON.stringify({ n, prime: nthPrime(index) });
+        }
+        case 'primes_in_range': {
+          const start = Math.round(first);
+          const end = Math.round(last);
+          if (start > end) throw new Error('素数区间逆序');
+          if (end - start > 1000000) return JSON.stringify({ error: '范围过大（最大 1000000）' });
+          return JSON.stringify({ start, end, primes: sieve(start, end) });
+        }
+        case 'fibonacci': {
+          const index = Math.round(n);
+          if (index < 0 || index > 1000) return JSON.stringify({ error: 'n 应在 0-1000 之间' });
+          return JSON.stringify({ n, fibonacci: fibonacci(index) });
+        }
+        case 'factorial':
+          return JSON.stringify({ n, factorial: factorial(n, MAX_RESULT).toString() });
+        case 'combination':
+          return JSON.stringify({ n, k, result: combination(Math.round(n), Math.round(k), MAX_RESULT).toString() });
+        case 'permutation':
+          return JSON.stringify({ n, k, result: permutation(Math.round(n), Math.round(k), MAX_RESULT).toString() });
+        case 'mod_pow': {
+          const modulus = positiveModulus(m);
+          let base = BigInt(Math.round(n));
+          let exponent = BigInt(Math.round(k));
+          if (exponent < 0n) {
+            // n^k = (n 的逆元)^(−k)；没有逆元时负指数的幂没有定义
+            const inv = modInverse(base, modulus);
+            if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元，指数不能为负` });
+            [base, exponent] = [inv, -exponent];
+          }
+          return JSON.stringify({
+            base: n,
+            exponent: k,
+            modulus: m,
+            result: modPow(base, exponent, modulus).toString(),
+          });
+        }
+        case 'mod_inverse': {
+          const modulus = positiveModulus(m);
+          const inv = modInverse(BigInt(Math.round(n)), modulus);
+          if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元` });
+          // 逆元小于模数，模数在安全整数以内，转回浮点精确
+          return JSON.stringify({ n, modulus: m, inverse: Number(inv) });
+        }
+        case 'euler_totient':
+          return JSON.stringify({ n, totient: eulerTotient(Math.round(n)) });
+        case 'is_perfect':
+          return JSON.stringify({ n, isPerfect: isPerfect(Math.round(n)) });
+        case 'divisors':
+          return JSON.stringify({ n, divisors: divisors(Math.round(n)) });
+        case 'digital_root':
+          return JSON.stringify({ n, digitalRoot: digitalRoot(Math.round(n)) });
+        default:
+          return JSON.stringify({ error: `未知操作: ${op}` });
+      }
+    }),
   });
 }
 

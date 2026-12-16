@@ -217,7 +217,6 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     expect((await send({ kind: 'file', ref: `${RECEIVED}/missing.txt` })).error).toBe(
       `存储资源不存在: ${RECEIVED}/missing.txt`,
     );
-    expect((await send({ kind: 'doc', ref: uri })).error).toBe('kind 必须是 image / audio / video / file 之一');
     expect(outbound).toHaveLength(0);
   });
 

@@ -1,5 +1,19 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { finite, readOperation, resultJson, vector } from '../lib/numeric.js';
+import { finite, operationHandler, resultJson, vector } from '../lib/numeric.js';
+
+const operations = [
+  'summary',
+  'mean',
+  'median',
+  'mode',
+  'variance',
+  'stdev',
+  'percentile',
+  'correlation',
+  'linear_regression',
+  'zscore',
+  'describe',
+] as const;
 export function registerStatisticsTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -14,19 +28,7 @@ export function registerStatisticsTools(tools: BoundTools): void {
             operation: {
               type: 'string',
               description: '统计操作类型',
-              enum: [
-                'summary',
-                'mean',
-                'median',
-                'mode',
-                'variance',
-                'stdev',
-                'percentile',
-                'correlation',
-                'linear_regression',
-                'zscore',
-                'describe',
-              ],
+              enum: operations,
             },
             data: {
               type: 'array',
@@ -48,50 +50,44 @@ export function registerStatisticsTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
-      try {
-        const op = readOperation(args);
-        const data = vector(args.data);
-        switch (op) {
-          case 'summary':
-          case 'describe':
-            return resultJson(describeSummary(data));
-          case 'mean':
-            return resultJson({ mean: mean(data) });
-          case 'median':
-            return resultJson({ median: median(sortedData(data)) });
-          case 'mode':
-            return resultJson({ mode: mode(data) });
-          case 'variance':
-          case 'stdev': {
-            if (data.length < 2) throw new Error('样本至少需要两项');
-            const { variance, sampleVariance } = moments(data);
-            return resultJson(
-              op === 'variance'
-                ? { variance, sampleVariance }
-                : { stdev: Math.sqrt(variance), sampleStdev: Math.sqrt(sampleVariance) },
-            );
-          }
-          case 'percentile': {
-            const p = finite(args.percentile);
-            if (p < 0 || p > 100) return JSON.stringify({ error: '百分位数应在 0-100 之间' });
-            return resultJson({ percentile: p, value: percentile(sortedData(data), p) });
-          }
-          case 'correlation':
-          case 'linear_regression': {
-            const data2 = vector(args.data2);
-            if (data2.length !== data.length) throw new Error('需要两组等长的数据');
-            return resultJson(regression(data, data2, op === 'correlation'));
-          }
-          case 'zscore':
-            return resultJson({ zscores: zscores(data) });
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
+    handler: operationHandler((op: (typeof operations)[number], args) => {
+      const { data: first, data2: other, percentile: quantile } = args;
+      const data = vector(first);
+      switch (op) {
+        case 'summary':
+        case 'describe':
+          return resultJson(describeSummary(data));
+        case 'mean':
+          return resultJson({ mean: mean(data) });
+        case 'median':
+          return resultJson({ median: median(sortedData(data)) });
+        case 'mode':
+          return resultJson({ mode: mode(data) });
+        case 'variance':
+        case 'stdev': {
+          if (data.length < 2) throw new Error('样本至少需要两项');
+          const { variance, sampleVariance } = moments(data);
+          return resultJson(
+            op === 'variance'
+              ? { variance, sampleVariance }
+              : { stdev: Math.sqrt(variance), sampleStdev: Math.sqrt(sampleVariance) },
+          );
         }
-      } catch (err: unknown) {
-        return JSON.stringify({ error: (err as Error).message });
+        case 'percentile': {
+          const p = finite(quantile);
+          if (p < 0 || p > 100) return JSON.stringify({ error: '百分位数应在 0-100 之间' });
+          return resultJson({ percentile: p, value: percentile(sortedData(data), p) });
+        }
+        case 'correlation':
+        case 'linear_regression': {
+          const data2 = vector(other);
+          if (data2.length !== data.length) throw new Error('需要两组等长的数据');
+          return resultJson(regression(data, data2, op === 'correlation'));
+        }
+        case 'zscore':
+          return resultJson({ zscores: zscores(data) });
       }
-    },
+    }),
   });
 }
 
@@ -120,9 +116,11 @@ function mode(data: number[]): number[] {
   return [...freq.entries()].filter(([, f]) => f === maxFreq).map(([v]) => v);
 }
 
+const isConstant = (data: number[]) => data.every(x => x === data[0]);
+
 function moments(data: number[]) {
-  const sum = data.reduce((a, b) => a + b, 0),
-    m = sum / data.length;
+  const sum = data.reduce((a, b) => a + b, 0);
+  const m = isConstant(data) ? data[0] : sum / data.length;
   const squares = finite(data.reduce((s, x) => s + (x - m) ** 2, 0));
   return { sum, mean: m, variance: squares / data.length, sampleVariance: squares / (data.length - 1) };
 }
@@ -135,6 +133,7 @@ function percentile(sorted: number[], p: number) {
 }
 
 function regression(x: number[], y: number[], correlationOnly: boolean) {
+  if (isConstant(x) || isConstant(y)) throw new Error('常量序列的相关系数或决定系数无定义');
   const n = x.length;
   const mx = mean(x),
     my = mean(y);
@@ -148,8 +147,7 @@ function regression(x: number[], y: number[], correlationOnly: boolean) {
     ssxx += dx * dx;
     ssyy += dy * dy;
   }
-  if (finite(ssxx) === 0 || finite(ssyy) === 0) throw new Error('常量序列的相关系数或决定系数无定义');
-  const correlation = ssxy / Math.sqrt(ssxx) / Math.sqrt(ssyy);
+  const correlation = ssxy / Math.sqrt(finite(ssxx)) / Math.sqrt(finite(ssyy));
   if (correlationOnly) return { correlation };
   const slope = ssxy / ssxx;
   const intercept = my - slope * mx;

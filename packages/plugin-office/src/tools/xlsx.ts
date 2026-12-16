@@ -49,7 +49,7 @@ function rangeEnds(range: string) {
 }
 
 /** 逐格操作先取左上角和右下角，再限制格数。设置可以分批，合并必须整块执行。 */
-function parseRange(range: string, use: 'set' | 'merge') {
+function parseRange(ws: ExcelJS.Worksheet, range: string, use: 'style' | 'validation' | 'merge') {
   const { a, b } = rangeEnds(range);
   const start = { row: Math.min(a.row, b.row), col: Math.min(a.col, b.col) };
   const end = { row: Math.max(a.row, b.row), col: Math.max(a.col, b.col) };
@@ -61,16 +61,33 @@ function parseRange(range: string, use: 'set' | 'merge') {
         : `区域 ${range} 有 ${cells} 格，超过单次上限 ${MAX_RANGE_CELLS} 格，请分批处理`,
     );
   }
+  // 保存时向右合并数据验证需要读下一列，XFD 右边没有列。
+  if (use === 'validation' && end.col === MAX_COL)
+    throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${range}`);
+  checkWorkbookSize(ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
   return { start, end };
+}
+
+function forEachCell(
+  ws: ExcelJS.Worksheet,
+  range: string,
+  use: 'style' | 'validation',
+  apply: (cell: ExcelJS.Cell) => void,
+) {
+  const bounds = parseRange(ws, range, use);
+  for (let r = bounds.start.row; r <= bounds.end.row; r++) {
+    for (let c = bounds.start.col; c <= bounds.end.col; c++) apply(ws.getCell(r, c));
+  }
+  return bounds;
 }
 
 /**
  * 写入之前按整本的格数把关（算法见 MAX_WORKBOOK_CELLS），超过上限就抛错，什么都不写。这次写在 ws 上，从第 top 行起逐行
  * 写到 lastCols 里的那一列（0 是这一行不写格）；已有的格再写不另算。数到超过上限即停
  */
-function checkWorkbookSize(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, top: number, lastCols: number[]): void {
+function checkWorkbookSize(ws: ExcelJS.Worksheet, top: number, lastCols: number[]): void {
   let cells = 0;
-  for (const sheet of wb.worksheets) {
+  for (const sheet of ws.workbook.worksheets) {
     const target = sheet === ws;
     const rows = target ? Math.max(sheet.rowCount, top + lastCols.length - 1) : sheet.rowCount;
     for (let r = 1; r <= rows; r++) {
@@ -88,10 +105,11 @@ function checkWorkbookSize(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, top: num
 
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
   function worksheet(args: Record<string, unknown>, showName = false) {
-    const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
-    const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
-    if (!ws) throw new Error(showName ? `工作表不存在: ${args.sheet || '(默认)'}` : '工作表不存在');
-    return { wb, ws };
+    const { docId, sheet } = args as { docId: string; sheet?: string };
+    const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
+    const ws = sheet ? wb.getWorksheet(sheet) : wb.worksheets[0];
+    if (!ws) throw new Error(showName ? `工作表不存在: ${sheet || '(默认)'}` : '工作表不存在');
+    return ws;
   }
   // ---- excel_create ----
   tools.register({
@@ -117,11 +135,12 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = documentPath(args.filename);
+      const { filename, author, sheetName } = args as { filename: string; author?: string; sheetName?: string };
+      documentPath(filename);
       const wb = new ExcelJS.Workbook();
-      if (args.author) wb.creator = String(args.author);
+      if (author) wb.creator = author;
       wb.created = new Date();
-      wb.addWorksheet(String(args.sheetName || 'Sheet1'));
+      wb.addWorksheet(sheetName || 'Sheet1');
       const docId = sessions.create('xlsx', filename, wb);
       return JSON.stringify({ docId, filename, message: `Excel 工作簿已创建` });
     },
@@ -147,11 +166,12 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
+      const { docId, name, tabColor } = args as { docId: string; name: string; tabColor?: string };
+      const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
       const opts: Partial<ExcelJS.AddWorksheetOptions> = {};
-      if (args.tabColor) opts.properties = { tabColor: { argb: String(args.tabColor) } };
-      wb.addWorksheet(String(args.name), opts);
-      return JSON.stringify({ success: true, message: `工作表 "${args.name}" 已添加` });
+      if (tabColor) opts.properties = { tabColor: { argb: tabColor } };
+      wb.addWorksheet(name, opts);
+      return JSON.stringify({ success: true, message: `工作表 "${name}" 已添加` });
     },
   });
 
@@ -167,8 +187,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             sheet: { type: 'string', description: '工作表名称，默认第一个工作表' },
-            startRow: { type: 'number', description: '起始行号（从 1 开始），默认 1' },
-            startCol: { type: 'number', description: '起始列号（从 1 开始），默认 1' },
+            startRow: { type: 'integer', description: '起始行号（从 1 开始），默认 1' },
+            startCol: { type: 'integer', description: '起始列号（从 1 开始），默认 1' },
             data: {
               type: 'array',
               description: '二维数据数组，行→列',
@@ -186,26 +206,15 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { wb, ws } = worksheet(args, true);
+      const ws = worksheet(args, true);
 
-      const { startRow = 1, startCol = 1, headers, data } = args;
-      if (
-        typeof startRow !== 'number' ||
-        !Number.isInteger(startRow) ||
-        startRow < 1 ||
-        typeof startCol !== 'number' ||
-        !Number.isInteger(startCol) ||
-        startCol < 1 ||
-        startCol > MAX_COL
-      )
-        throw new Error('起始行列必须是有效的正整数');
-      if (!Array.isArray(data) || !data.every(Array.isArray) || (headers !== undefined && !Array.isArray(headers)))
-        throw new Error('表头须为数组，数据须为二维数组');
-      if (headers && !headers.every(h => typeof h === 'string')) throw new Error('表头必须是字符串数组');
+      type Cells = { startRow?: number; startCol?: number; headers?: string[]; data: unknown[][] };
+      const { startRow = 1, startCol = 1, headers, data } = args as Cells;
+      if (startRow < 1 || startCol < 1 || startCol > MAX_COL) throw new Error('起始行列必须是有效的正整数');
       const rows = headers ? [headers, ...data] : data;
       const lastCols = rows.map(cells => cells.length && startCol + cells.length - 1);
       if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
-      checkWorkbookSize(wb, ws, startRow, lastCols);
+      checkWorkbookSize(ws, startRow, lastCols);
 
       // 任一单元格转换失败时，表头与前面的行也不能写入。
       const values = rows.map(row =>
@@ -243,11 +252,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { wb, ws } = worksheet(args);
-      const { start, end } = parseRange(String(args.range), 'merge');
-      checkWorkbookSize(wb, ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
+      const ws = worksheet(args);
+      const range = args.range as string;
+      const { start, end } = parseRange(ws, range, 'merge');
       ws.mergeCells(start.row, start.col, end.row, end.col);
-      return JSON.stringify({ success: true, message: `已合并: ${args.range}` });
+      return JSON.stringify({ success: true, message: `已合并: ${range}` });
     },
   });
 
@@ -272,11 +281,12 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { wb, ws } = worksheet(args);
-      const { row, col } = parseAddr(String(args.cell));
-      checkWorkbookSize(wb, ws, row, [col]);
-      ws.getCell(row, col).value = { formula: String(args.formula) } as ExcelJS.CellFormulaValue;
-      return JSON.stringify({ success: true, message: `公式已设置: ${args.cell} = ${args.formula}` });
+      const ws = worksheet(args);
+      const { cell, formula } = args as { cell: string; formula: string };
+      const { row, col } = parseAddr(cell);
+      checkWorkbookSize(ws, row, [col]);
+      ws.getCell(row, col).value = { formula } as ExcelJS.CellFormulaValue;
+      return JSON.stringify({ success: true, message: `公式已设置: ${cell} = ${formula}` });
     },
   });
 
@@ -334,68 +344,61 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { wb, ws } = worksheet(args);
+      const ws = worksheet(args);
 
-      const rangeStr = String(args.range);
-      const fontArg = args.font as Record<string, unknown> | undefined;
-      const fillArg = args.fill as Record<string, unknown> | undefined;
-      const alignArg = args.alignment as Record<string, unknown> | undefined;
-
-      // 应用到范围内的所有单元格
-      const { start: s, end: e } = parseRange(rangeStr, 'set');
-      checkWorkbookSize(wb, ws, s.row, Array<number>(e.row - s.row + 1).fill(e.col));
-      for (let r = s.row; r <= e.row; r++) {
-        for (let c = s.col; c <= e.col; c++) {
-          const cell = ws.getCell(r, c);
-          if (fontArg) {
-            cell.font = {
-              name: fontArg.name ? String(fontArg.name) : undefined,
-              size: fontArg.size ? Number(fontArg.size) : undefined,
-              bold: fontArg.bold as boolean | undefined,
-              italic: fontArg.italic as boolean | undefined,
-              color: fontArg.color ? { argb: String(fontArg.color) } : undefined,
-            };
-          }
-          if (fillArg?.color) {
-            cell.fill = {
-              type: 'pattern',
-              pattern: 'solid',
-              fgColor: { argb: String(fillArg.color) },
-            };
-          }
-          if (alignArg) {
-            cell.alignment = {
-              horizontal: alignArg.horizontal as 'left' | 'center' | 'right' | undefined,
-              vertical: alignArg.vertical as 'top' | 'middle' | 'bottom' | undefined,
-              wrapText: alignArg.wrapText as boolean | undefined,
-            };
-          }
-          if (args.border === 'none') cell.border = {};
-          else if (args.border) {
-            const style = String(args.border) as 'thin' | 'medium' | 'thick';
-            cell.border = {
-              top: { style },
-              bottom: { style },
-              left: { style },
-              right: { style },
-            };
-          }
-          if (args.numberFormat) {
-            cell.numFmt = String(args.numberFormat);
-          }
+      type StyleArgs = {
+        range: string;
+        font?: { name?: string; size?: number; bold?: boolean; italic?: boolean; color?: string };
+        fill?: { color?: string };
+        alignment?: Partial<ExcelJS.Alignment>;
+        border?: 'none' | 'thin' | 'medium' | 'thick';
+        numberFormat?: string;
+        columnWidth?: number;
+        rowHeight?: number;
+      };
+      const { range, font, fill, alignment, border, numberFormat, columnWidth, rowHeight } = args as StyleArgs;
+      const { start: s, end: e } = forEachCell(ws, range, 'style', cell => {
+        if (font) {
+          cell.font = {
+            name: font.name || undefined,
+            size: font.size || undefined,
+            bold: font.bold,
+            italic: font.italic,
+            color: font.color ? { argb: font.color } : undefined,
+          };
         }
+        if (fill?.color) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: fill.color },
+          };
+        }
+        if (alignment) {
+          const { horizontal, vertical, wrapText } = alignment;
+          cell.alignment = { horizontal, vertical, wrapText };
+        }
+        if (border === 'none') cell.border = {};
+        else if (border) {
+          const style = border;
+          cell.border = {
+            top: { style },
+            bottom: { style },
+            left: { style },
+            right: { style },
+          };
+        }
+        if (numberFormat) cell.numFmt = numberFormat;
+      });
+
+      if (columnWidth !== undefined) {
+        for (let c = s.col; c <= e.col; c++) ws.getColumn(c).width = columnWidth;
+      }
+      if (rowHeight !== undefined) {
+        for (let r = s.row; r <= e.row; r++) ws.getRow(r).height = rowHeight;
       }
 
-      if (args.columnWidth !== undefined) {
-        const width = Number(args.columnWidth);
-        for (let c = s.col; c <= e.col; c++) ws.getColumn(c).width = width;
-      }
-      if (args.rowHeight !== undefined) {
-        const height = Number(args.rowHeight);
-        for (let r = s.row; r <= e.row; r++) ws.getRow(r).height = height;
-      }
-
-      return JSON.stringify({ success: true, message: `样式已应用到 ${rangeStr}` });
+      return JSON.stringify({ success: true, message: `样式已应用到 ${range}` });
     },
   });
 
@@ -455,30 +458,33 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { wb, ws } = worksheet(args);
+      const ws = worksheet(args);
 
+      const { range, type, values, min, max, prompt, error } = args as {
+        range: string;
+        type: 'list' | 'whole' | 'decimal' | 'textLength';
+        values?: string[];
+        min?: number;
+        max?: number;
+        prompt?: string;
+        error?: string;
+      };
       const validation: ExcelJS.DataValidation = {
-        type: String(args.type) as 'list' | 'whole' | 'decimal' | 'textLength',
+        type,
         allowBlank: true,
         formulae: [],
-        showInputMessage: !!args.prompt,
-        promptTitle: args.prompt ? '输入提示' : undefined,
-        prompt: args.prompt ? String(args.prompt) : undefined,
-        showErrorMessage: !!args.error,
-        errorTitle: args.error ? '输入错误' : undefined,
-        error: args.error ? String(args.error) : undefined,
+        showInputMessage: !!prompt,
+        promptTitle: prompt ? '输入提示' : undefined,
+        prompt: prompt || undefined,
+        showErrorMessage: !!error,
+        errorTitle: error ? '输入错误' : undefined,
+        error: error || undefined,
       };
 
-      if (args.type === 'list') {
-        if (
-          !Array.isArray(args.values) ||
-          !args.values.length ||
-          args.values.some(v => typeof v !== 'string' || v.includes(','))
-        )
-          throw new Error('请提供不含逗号的候选值列表');
-        validation.formulae = [`"${args.values.join(',').replaceAll('"', '""')}"`];
+      if (type === 'list') {
+        if (!values?.length || values.some(v => v.includes(','))) throw new Error('请提供不含逗号的候选值列表');
+        validation.formulae = [`"${values.join(',').replaceAll('"', '""')}"`];
       } else {
-        const { min, max } = args;
         const bounds = [min, max].filter(v => v !== undefined);
         if (!bounds.length || !bounds.every(Number.isFinite)) throw new Error('请提供有效的验证边界');
         validation.operator =
@@ -486,19 +492,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         validation.formulae = bounds;
       }
 
-      // 应用到范围内的所有单元格
-      const { start: s, end: e } = parseRange(String(args.range), 'set');
-      // ExcelJS 保存时把相同的数据验证往右合并，要取区域右边一列的列名：最后一列 XFD 右边没有列，取的时候抛错，这份工作簿
-      // 之后每次保存都失败
-      if (e.col === MAX_COL) throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${args.range}`);
-      checkWorkbookSize(wb, ws, s.row, Array<number>(e.row - s.row + 1).fill(e.col));
-      for (let r = s.row; r <= e.row; r++) {
-        for (let c = s.col; c <= e.col; c++) {
-          ws.getCell(r, c).dataValidation = validation;
-        }
-      }
+      forEachCell(ws, range, 'validation', cell => {
+        cell.dataValidation = validation;
+      });
 
-      return JSON.stringify({ success: true, message: `数据验证已设置: ${args.range} (${args.type})` });
+      return JSON.stringify({ success: true, message: `数据验证已设置: ${range} (${type})` });
     },
   });
 
@@ -508,7 +506,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       type: 'function',
       function: {
         name: 'excel_set_conditional_format',
-        description: '为 Excel 区域设置条件格式（高亮规则、数据条等）。',
+        description: '为 Excel 区域设置条件格式（大于、小于、介于、等于或包含文本）。',
         parameters: {
           type: 'object',
           properties: {
@@ -520,7 +518,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               enum: ['greaterThan', 'lessThan', 'between', 'equal', 'containsText'],
               description: '规则类型',
             },
-            values: { type: 'array', items: {}, description: '规则参数值（如阈值、比较值）' },
+            values: { type: 'array', items: {}, description: 'between 需要两个界值，其余规则需要一个比较值或搜索词' },
             style: {
               type: 'object',
               description: '满足条件时的样式',
@@ -537,38 +535,44 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { ws } = worksheet(args);
+      const ws = worksheet(args);
 
-      if (typeof args.range !== 'string') throw new Error('区域必须是字符串');
-      rangeEnds(args.range);
-      const style = args.style as Record<string, unknown> | undefined;
+      const { range, rule, values, style } = args as {
+        range: string;
+        rule: 'greaterThan' | 'lessThan' | 'between' | 'equal' | 'containsText';
+        values: unknown[];
+        style?: { bold?: boolean; fontColor?: string; bgColor?: string };
+      };
+      rangeEnds(range);
+      const count = rule === 'between' ? 2 : 1;
+      if (values.length !== count) throw new Error(`条件格式需要 ${count} 个参数`);
       ws.addConditionalFormatting({
-        ref: args.range.replaceAll('$', '').toUpperCase(),
+        ref: range.replaceAll('$', '').toUpperCase(),
         rules: [
           {
             priority: 1,
-            ...(args.rule === 'containsText'
+            ...(rule === 'containsText'
               ? {
                   type: 'containsText' as const,
                   operator: 'containsText' as const,
                   // 写出时文本直接嵌进 SEARCH 的字符串字面量。
-                  text: String((args.values as unknown[])[0]).replaceAll('"', '""'),
+                  text: String(values[0]).replaceAll('"', '""'),
                 }
               : {
                   type: 'cellIs' as const,
-                  operator: args.rule as 'greaterThan' | 'lessThan' | 'between' | 'equal',
-                  formulae: (args.values as unknown[]).map(String),
+                  operator: rule,
+                  formulae: values.map(String),
                 }),
             style: {
               font: {
-                bold: style?.bold as boolean | undefined,
-                color: style?.fontColor ? { argb: String(style.fontColor) } : undefined,
+                bold: style?.bold,
+                color: style?.fontColor ? { argb: style.fontColor } : undefined,
               },
               fill: style?.bgColor
                 ? {
                     type: 'pattern',
                     pattern: 'solid',
-                    bgColor: { argb: String(style.bgColor) },
+                    bgColor: { argb: style.bgColor },
                   }
                 : undefined,
             },
@@ -576,7 +580,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         ],
       });
 
-      return JSON.stringify({ success: true, message: `条件格式已设置: ${args.range}` });
+      return JSON.stringify({ success: true, message: `条件格式已设置: ${range}` });
     },
   });
 
@@ -593,10 +597,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      using session = sessions.beginSave(String(args.docId), 'xlsx');
+      const { docId, filename } = args as { docId: string; filename?: string };
+      using session = sessions.beginSave(docId, 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
-      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(buffer), args.filename);
+      const path = await saveLocal(local, callCtx, session, Buffer.from(buffer), filename);
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,

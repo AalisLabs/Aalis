@@ -10,6 +10,9 @@ const WORKER_URL = import.meta.url.endsWith('.ts')
   ? new URL('./symbolic-worker.ts', import.meta.url)
   : new URL('./symbolic-worker.js', import.meta.url);
 
+const operations = ['derivative', 'simplify', 'rationalize', 'expand', 'substitute', 'to_latex', 'evaluate'] as const;
+export type SymbolicOperation = (typeof operations)[number];
+
 const failure = (message: string): string => JSON.stringify({ error: `符号计算失败: ${message}` });
 
 /**
@@ -86,7 +89,7 @@ export function registerSymbolicTools(tools: BoundTools, lifecycle: Pick<Lifecyc
           properties: {
             operation: {
               type: 'string',
-              enum: ['derivative', 'simplify', 'rationalize', 'expand', 'substitute', 'to_latex', 'evaluate'],
+              enum: operations,
               description: '操作类型',
             },
             expression: {
@@ -98,7 +101,7 @@ export function registerSymbolicTools(tools: BoundTools, lifecycle: Pick<Lifecyc
               description: 'derivative 必填，求导自变量名 (如 "x")。其他操作忽略。',
             },
             order: {
-              type: 'number',
+              type: 'integer',
               description: 'derivative 阶数，默认 1。高阶通过重复求导实现。',
             },
             scope: {

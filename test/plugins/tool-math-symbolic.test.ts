@@ -93,7 +93,6 @@ describe('math_symbolic 交回的结果', () => {
     ],
     [{ operation: 'simplify', expression: '   ' }, { error: 'expression 不能为空' }],
     [{ operation: 'derivative', expression: 'x^2' }, { error: 'derivative 操作必须提供 variable' }],
-    [{ operation: 'integrate', expression: 'x' }, { error: '未知操作: integrate' }],
     [{ operation: 'simplify', expression: '2x +* 3' }, { error: '符号计算失败: Value expected (char 5)' }],
     [{ operation: 'substitute', expression: 'x + 1' }, { error: 'substitute 需要 scope 提供变量赋值' }],
     [{ operation: 'evaluate', expression: 'x + 1', scope: { x: '1/0' } }, { error: 'scope.x 求值非有限数: Infinity' }],

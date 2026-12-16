@@ -293,9 +293,11 @@ async function run(caps: Caps): Promise<void> {
     const dataUrl = /^data:[^,]*;base64,/.exec(data);
     if (dataUrl) {
       const encoded = data.slice(dataUrl[0].length);
+      const size = Buffer.byteLength(encoded, 'base64');
+      if (size > maxFileSize) return { tooLarge: size };
       const bytes = Buffer.from(encoded, 'base64');
       if (bytes.toString('base64') !== encoded) return { unreadable: 'base64 编码无效' };
-      return bytes.length > maxFileSize ? { tooLarge: bytes.length } : { bytes };
+      return { bytes };
     }
     if (isStorageUri(data)) return storedBytes(data, signal);
     if (isWebUrl(data)) return download(data, signal);
@@ -419,6 +421,7 @@ async function run(caps: Caps): Promise<void> {
     try {
       const mammoth = await import('mammoth');
       const result = await mammoth.extractRawText({ buffer });
+      signal?.throwIfAborted();
       const images = await describeDocxImages(mammoth, buffer, signal);
       if (!result.value.trim() && !images) return { unreadable: 'DOCX 里没有文字' };
       return { text: result.value + images };
@@ -438,9 +441,8 @@ async function run(caps: Caps): Promise<void> {
     buffer: Buffer,
     signal: AbortSignal | undefined,
   ): Promise<string> {
-    if (!recognizeDocImages || maxDocImages <= 0) return '';
-    const mediaService = media.present ? media.use : undefined;
-    if (!mediaService?.describeImage) return '';
+    if (!recognizeDocImages || maxDocImages <= 0 || !media.present) return '';
+    const mediaService = media.use;
 
     const uris: string[] = [];
     try {
@@ -534,12 +536,12 @@ async function run(caps: Caps): Promise<void> {
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:read'],
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
-      const given = args.maxLength;
-      if (given !== undefined && !(Number.isInteger(given) && (given as number) >= 1)) {
-        throw new Error('maxLength 要是正整数');
-      }
-      const maxLength = (given as number | undefined) ?? (toolDefaultMaxLength || Number.POSITIVE_INFINITY);
-      const uri = fileRef(args.ref);
+      const { ref, maxLength = toolDefaultMaxLength || Number.POSITIVE_INFINITY } = args as {
+        ref: string;
+        maxLength?: number;
+      };
+      if (maxLength < 1) throw new Error('maxLength 要是正整数');
+      const uri = fileRef(ref);
       const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : undefined;
       if (!uri || !take) throw new Error(READ_OUT_OF_SCOPE);
       const verdict = await callCtx.approveFor(take);
@@ -776,7 +778,8 @@ async function run(caps: Caps): Promise<void> {
             .join('\n');
         const omitted = files.length - listed.length;
         const more = omitted > 0 ? `\n更早的 ${omitted} 个文件没有列出，用 ${TOOL_LIST} 查看。` : '';
-        const turnCount = files.filter(file => turnRefs.has(file.uri)).length;
+        let turnCount = 0;
+        for (const file of files) if (turnRefs.has(file.uri)) turnCount++;
         const hasNewUpload = turnCount > 0;
         let block: string;
         if (hasNewUpload) {

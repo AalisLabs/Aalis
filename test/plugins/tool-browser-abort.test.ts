@@ -246,6 +246,12 @@ const inFlight = (index: number, name: string) =>
   vi.waitFor(() => expect(fake.pages[index].hung.at(-1)?.name).toBe(name));
 
 /** 等第 index 个页面上在途的 name 这一步，放行它 */
+async function checkReading(reading: Promise<unknown>, sent: readonly string[]) {
+  await release(0, 'evaluate');
+  expect(await reading).toHaveProperty('text');
+  expect(fake.pages[0].sent).toEqual([...sent, 'evaluate']);
+  expect(fake.pages[0].closed).toBe(false);
+}
 async function release(index: number, name: string): Promise<void> {
   await inFlight(index, name);
   fake.pages[index].hung.pop()?.resolve();
@@ -312,16 +318,14 @@ describe('浏览器工具理会停下', () => {
     await vi.waitFor(() => expect(fake.pages[0].hung).toHaveLength(1));
     const ac = new AbortController();
     const stopped = call('browser_get_text', { pageId }, ac.signal);
-    await vi.waitFor(() => expect(fake.pages[0].hung).toHaveLength(2));
+    await macrotask();
+    expect(fake.pages[0].hung).toHaveLength(1);
     ac.abort();
 
-    expect(await within(stopped, 500)).toEqual(stoppedAfter(['evaluate'], false));
+    expect(await within(stopped, 500)).toEqual({ error: 'This operation was aborted' });
     await macrotask();
     expect(otherSettled()).toBe(false);
     expect(fake.pages[0].closed).toBe(false);
-    fake.ctl.hang = false;
-    expect(await call('browser_get_text', { pageId })).not.toHaveProperty('error');
-
     acOther.abort();
     expect(await within(other, 500)).toEqual(stoppedAfter(['goto'], true));
     await vi.waitFor(() => expect(fake.pages[0].closed).toBe(true));
@@ -334,41 +338,36 @@ describe('浏览器工具理会停下', () => {
     const { call, open } = await start();
     const pageId = await open();
     fake.ctl.hang = true;
-    void call('browser_get_text', { pageId });
-    await inFlight(0, 'evaluate');
     fake.pages[0].sent.length = 0;
     const ac = new AbortController();
     const pending = call(name, { ...args, pageId }, ac.signal);
     for (const step of sent.slice(0, -1)) await release(0, step);
     await inFlight(0, stopAt);
+    const reading = call('browser_get_text', { pageId });
     ac.abort();
 
     expect(await within(pending, 500)).toEqual(stoppedAfter(sent, false));
-    await release(0, stopAt);
-    await macrotask();
     expect(fake.pages[0].sent).toEqual(sent);
-    expect(fake.pages[0].closed).toBe(false);
+    await release(0, stopAt);
+    await checkReading(reading, sent);
   });
 
   it('browser_type 输入途中停下，同一页上还有别的调用在用（不关页）：在途的那个字返回之后，余下的字不再敲', async () => {
     const { call, open } = await start();
     const pageId = await open();
     fake.ctl.hang = true;
-    void call('browser_get_text', { pageId });
-    await inFlight(0, 'evaluate');
     fake.pages[0].sent.length = 0;
     const ac = new AbortController();
     const typing = call('browser_type', { pageId, selector: '#q', text: 'zzz', clear: false }, ac.signal);
     await release(0, 'bringToFront');
     await release(0, 'type');
     await inFlight(0, 'type');
+    const reading = call('browser_get_text', { pageId });
     ac.abort();
 
     expect(await within(typing, 500)).toEqual(stoppedAfter(['bringToFront', 'type'], false));
     await release(0, 'type');
-    await macrotask();
-    expect(fake.pages[0].sent).toEqual(['bringToFront', 'type', 'type']);
-    expect(fake.pages[0].closed).toBe(false);
+    await checkReading(reading, ['bringToFront', 'type', 'type']);
   });
 
   it.each(
@@ -414,18 +413,19 @@ describe('浏览器工具理会停下', () => {
     await vi.waitFor(() => expect(fake.pages[1].closed).toBe(true));
   });
 
-  it('同一页上的两次调用一起停下（同一个信号）：这一页关掉，两次调用交回的都是已关', async () => {
+  it('同一页上的两次调用一起停下（同一个信号）：这一页关掉，在途调用报告已关，排队调用只报中止', async () => {
     const { call, open } = await start();
     const pageId = await open();
     fake.ctl.hang = true;
     const ac = new AbortController();
     const first = call('browser_get_text', { pageId }, ac.signal);
     const second = call('browser_get_links', { pageId }, ac.signal);
-    await vi.waitFor(() => expect(fake.pages[0].hung).toHaveLength(2));
+    await macrotask();
+    expect(fake.pages[0].hung).toHaveLength(1);
     ac.abort();
 
     expect(await within(first, 500)).toEqual(stoppedAfter(['evaluate'], true));
-    expect(await within(second, 500)).toEqual(stoppedAfter(['evaluate'], true));
+    expect(await within(second, 500)).toEqual({ error: 'This operation was aborted' });
     await vi.waitFor(() => expect(fake.pages[0].closed).toBe(true));
   });
 
@@ -743,7 +743,7 @@ describe('browser_navigate 开了新页面之后出错', () => {
     await inFlight(0, 'goto');
     const [pageId] = await listed();
     const reading = call('browser_get_text', { pageId });
-    await inFlight(0, 'evaluate');
+    expect(fake.pages[0].hung).toHaveLength(1);
     fake.pages[0].hung.shift()?.reject(new Error('zz-导航失败'));
 
     expect(await failing).toEqual({ error: 'zz-导航失败' });

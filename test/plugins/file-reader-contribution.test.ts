@@ -171,6 +171,7 @@ async function setup(
     sessions?: Record<string, unknown>[];
     owners?: Array<{ platform: string; userId: string }>;
     network?: Record<string, unknown>;
+    signal?: AbortSignal;
     take?: AccessVerdict;
   } = {},
 ): Promise<Fixture> {
@@ -200,7 +201,11 @@ async function setup(
   await app.plugins.register(fileReaderPlugin, config);
 
   const preprocess = async (message: IncomingMessage, next: () => Promise<void>): Promise<void> => {
-    await host.hooks.use.run('agent:input:before', { message, signal: new AbortController().signal }, next);
+    await host.hooks.use.run(
+      'agent:input:before',
+      { message, signal: opts.signal ?? new AbortController().signal },
+      next,
+    );
   };
 
   return {
@@ -700,6 +705,24 @@ describe('plugin-file-reader: PDF 抽文本（unpdf）', () => {
   });
 });
 
+const docx = vi.hoisted(() => ({ textReady: vi.fn(), images: vi.fn() }));
+vi.mock('../../packages/plugin-file-reader/node_modules/mammoth/lib/index.js', async importOriginal => {
+  const m =
+    await importOriginal<typeof import('../../packages/plugin-file-reader/node_modules/mammoth/lib/index.js')>();
+  return {
+    ...m,
+    async extractRawText(...args: Parameters<typeof m.extractRawText>) {
+      const result = await m.extractRawText(...args);
+      docx.textReady();
+      return result;
+    },
+    convertToHtml(...args: Parameters<typeof m.convertToHtml>) {
+      docx.images();
+      return m.convertToHtml(...args);
+    },
+  };
+});
+
 const DOCX_NS = [
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',
   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
@@ -806,14 +829,22 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     }
   });
 
-  it('上传的 data URL 超过大小上限：写超过大小限制，不存不读', async () => {
-    const fx = await setup({ maxFileSizeMB: 0.001 });
+  it('按 data URL 编码长度和填充判定上限，超限不解码、不存储', async () => {
+    const fx = await setup({ maxFileSizeMB: 1 });
+    const max = 1024 * 1024;
+    const bytes = Buffer.alloc(max + 1, 120);
+    const encoded = bytes.toString('base64');
+    const decode = vi.spyOn(Buffer, 'from');
     try {
-      const { ref, desc } = await fx.upload('s-t', 'big.txt', 'x'.repeat(2000));
+      const { ref, desc } = await fx.upload('s-t', 'big.txt', bytes);
+      expect(decode.mock.calls.some(args => args[0] === encoded)).toBe(false);
+      const atLimit = await fx.upload('s-t', 'limit.txt', bytes.subarray(0, max));
+      expect(atLimit.ref).toMatch(/^attachments:/);
       expect(desc).toContain('[文件: big.txt - 超过大小限制');
       expect(desc).not.toContain('--- 文件内容 ---');
       expect(ref, '没存成会话附件，data 照旧').toMatch(/^data:/);
     } finally {
+      decode.mockRestore();
       await fx.dispose();
     }
   });
@@ -824,6 +855,40 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
       const { desc } = await fx.upload('s-t', 'notes.txt', '[不支持的写法] 列在这里');
       expect(desc).toContain('--- 文件内容 ---');
       expect(desc).toContain('[不支持的写法] 列在这里');
+    } finally {
+      await fx.dispose();
+    }
+  });
+
+  it.each([
+    { recognizeDocImages: false },
+    { maxDocImages: 0 },
+    {},
+  ])('未启用识图、张数为零或没有识图服务时只解析正文 %o', async config => {
+    const fx = await setup(config, Object.keys(config).length ? { media: { describeImage: async () => '图' } } : {});
+    docx.images.mockClear();
+    try {
+      const { desc } = await fx.upload(
+        's-t',
+        'sample.docx',
+        minimalDocx(['文档正文'], { 'image1.png': JPEG_HEAD }),
+        DOCX_MIME,
+      );
+      expect(desc).toContain('文档正文');
+      expect(docx.images).not.toHaveBeenCalled();
+    } finally {
+      await fx.dispose();
+    }
+  });
+  it('提取 DOCX 正文时中止，不再开始图片解析', async () => {
+    const ac = new AbortController();
+    const fx = await setup({}, { signal: ac.signal, media: { describeImage: async () => '图' } });
+    docx.textReady.mockImplementationOnce(() => ac.abort());
+    docx.images.mockClear();
+    try {
+      await fx.upload('s-t', 'sample.docx', minimalDocx(['正文'], { 'image1.png': JPEG_HEAD }), DOCX_MIME);
+      expect(ac.signal.aborted).toBe(true);
+      expect(docx.images).not.toHaveBeenCalled();
     } finally {
       await fx.dispose();
     }

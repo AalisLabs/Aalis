@@ -48,7 +48,9 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   let url = a,
     open = 0;
   const pressed: string[] = [];
-  const capture = deferred(),
+  let focused = '';
+  const inputs: Record<string, string> = {};
+  const capture = deferred<boolean>(),
     resume = deferred();
   const close = vi.fn(async () => {
     open--;
@@ -56,7 +58,6 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   const closeContext = vi.fn(async () => {
     open--;
   });
-  const front = vi.fn(async () => {});
   const main = {};
   let navigated: (frame: object) => void;
   let closed: () => void;
@@ -73,22 +74,26 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     url: () => url,
     title: async () => url,
     evaluate: async (fn: (n: number) => unknown, n?: number) => (n === undefined ? `正文 ${url}` : fn(n)),
-    bringToFront: front,
+    async bringToFront() {},
     waitForSelector: async () => {
       throw new Error('等待超时');
     },
-    focus: async () => {},
+    focus: async (selector: string) => {
+      focused = selector;
+    },
     waitForNetworkIdle: async () => {},
     keyboard: {
-      type: async () => {},
+      type: async (char: string) => {
+        inputs[focused] = (inputs[focused] ?? '') + char;
+      },
       press: async (k: string) => {
         pressed.push(k);
       },
     },
     close,
     browser: () => browser,
-    screenshot: async () => {
-      capture.resolve();
+    screenshot: async ({ fullPage }: { fullPage: boolean }) => {
+      capture.resolve(fullPage);
       await resume.promise;
       return png();
     },
@@ -115,7 +120,8 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     pageId,
     call,
     pressed,
-    front,
+    inputs,
+    type: (selector: string, text = 'a', id = pageId) => call('type', { pageId: id, selector, clear: false, text }),
     newPage,
     createBrowserContext,
     closeWindow: () => {
@@ -150,22 +156,6 @@ it('导航完成后等选择器超时，读取的正文仍标注跳转地址', a
   const { text } = await call('get_text', { pageId });
   expect(text).toContain(`正文 ${b}`);
   expect(text).not.toContain(a);
-});
-it.each([
-  ['type', 'submit'],
-  ['type', 'clear'],
-  ['screenshot', 'fullPage'],
-])('%s 的 %s 拒绝字符串且不操作页面', async (name, key) => {
-  const { call, pageId, pressed, front, resume } = await setup();
-  resume.resolve();
-  const result = await call(name, {
-    pageId,
-    ...(name === 'type' ? { selector: 'input', text: 'x' } : {}),
-    [key]: 'false',
-  });
-  expect(result.error).toContain(key);
-  expect(front).not.toHaveBeenCalled();
-  expect(pressed).toEqual([]);
 });
 it('页面含 SVG 链接仍可读出普通链接', async () => {
   const { call, pageId, navigate } = await setup();
@@ -312,7 +302,7 @@ it.each([false, true])('删除会话后上下文关闭完成才释放页数名�
 it('删除没有浏览器上下文的其他会话时不告警，截图和布尔提交选项照常生效', async () => {
   const { call, pageId, host, capture, resume, pressed } = await setup();
   const shot = call('screenshot', { pageId });
-  await capture.promise;
+  expect(await capture.promise).toBe(false);
   const warn = vi.spyOn(app.logger, 'warn');
   await host.events.use.emit('session:deleted', 'other');
   expect(warn).not.toHaveBeenCalled();
@@ -329,4 +319,29 @@ it('内容恰好达到码点上限时不标为截断', async () => {
   const { text } = await call('get_text', { pageId });
   expect(text).toContain('正文 𠀀');
   expect(text).not.toContain('已截断');
+});
+
+it('同一页并发输入的每个字都进指定的字段', async () => {
+  const { type, inputs } = await setup();
+  expect(await Promise.all([type('#a', 'xy'), type('#b', '12')])).toEqual([{ ok: true }, { ok: true }]);
+  expect(inputs).toEqual({ '#a': 'xy', '#b': '12' });
+});
+it('同页导航等待读取完成，正文保留读取时的地址', async () => {
+  const { pageId, call } = await setup();
+  const [read] = await Promise.all([call('get_text', { pageId }), call('navigate', { pageId, url: b })]);
+  expect(read.text).toContain(a);
+  expect(read.text).not.toContain(b);
+});
+it('截图只阻塞本页，排队期间页面关闭就不再输入', async () => {
+  const { pageId, call, inputs, capture, resume, type } = await setup({ maxPages: 2 });
+  const shot = call('screenshot', { pageId });
+  await capture.promise;
+  const queued = type('#a');
+  const other = await call('navigate', { url: b });
+  expect(await type('#b', 'a', other.pageId)).toEqual({ ok: true });
+  await call('close_page', { pageId });
+  resume.resolve();
+  await shot;
+  expect(await queued).toHaveProperty('error');
+  expect(inputs).toEqual({ '#b': 'a' });
 });

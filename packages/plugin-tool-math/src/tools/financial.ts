@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { finite, readOperation, resultJson } from '../lib/numeric.js';
+import { finite, operationHandler, resultJson } from '../lib/numeric.js';
 
 /**
  * 等额本金期数（月）的上界：100 年。常见最长的房贷在 30 到 50 年，100 年已包住。表逐期算到最后一期，不设上界时
@@ -18,19 +18,8 @@ const MAX_USEFUL_LIFE = 100;
  */
 const MAX_CASHFLOWS = 100000;
 
-/**
- * npv 与 irr 的 cashflows 不给，或是不超过 MAX_CASHFLOWS 项、每一项都是有限数的数组。它们逐项走 cashflows，执行器不按声明
- * 查类型：带 length 的对象让循环按 length 走，字符串按字符取项；不是有限数的项让结果成了 NaN 或无穷，序列化成 null 当结果交回
- */
-function isCashflows(value: unknown): value is number[] | null | undefined {
-  return value == null || (Array.isArray(value) && value.length <= MAX_CASHFLOWS && value.every(Number.isFinite));
-}
-const CASHFLOWS_INVALID = JSON.stringify({
-  error: `cashflows 必须是数组，最多 ${MAX_CASHFLOWS} 项，每一项是有限数`,
-});
-
-function roundedPeriods(value: unknown): number {
-  return typeof value === 'number' ? Math.round(value) : Number.NaN;
+function percent(value: number) {
+  return `${finite(value * 100).toFixed(4)}%`;
 }
 
 export function registerFinancialTools(tools: BoundTools): void {
@@ -48,7 +37,7 @@ export function registerFinancialTools(tools: BoundTools): void {
             principal: { type: 'number', description: '本金/初始金额' },
             rate: { type: 'number', description: '年利率（小数形式，如 0.05 表示 5%）' },
             periods: { type: 'number', description: '期数（年/月，视操作而定）' },
-            periodsPerYear: { type: 'number', description: '每年复利次数（默认 12）' },
+            periodsPerYear: { type: 'integer', description: '每年复利次数（默认 12）' },
             payment: { type: 'number', description: '每期付款' },
             cashflows: { type: 'array', items: { type: 'number' }, description: '现金流序列（NPV/IRR）' },
             initialInvestment: { type: 'number', description: '初始投资' },
@@ -66,233 +55,240 @@ export function registerFinancialTools(tools: BoundTools): void {
       },
     },
     policy: { level: 0, confirm: false },
-    handler: async args => {
-      try {
-        const op = readOperation(args);
+    handler: operationHandler((op, args) => {
+      const {
+        cashflows: flows,
+        method = 'straight_line',
+        periodsPerYear = 12,
+        periods,
+        usefulLife,
+        rate,
+        principal,
+        finalValue,
+        payment,
+        initialInvestment,
+        fixedCosts,
+        pricePerUnit,
+        costPerUnit,
+        assetCost,
+        salvageValue,
+      } = args;
+      switch (op) {
+        case 'compound_interest': {
+          const P = finite(principal);
+          const r = finite(rate);
+          const t = finite(periods);
+          const n = periodsPerYear as number;
+          if (n <= 0) throw new Error('每年期数必须为正整数');
+          const A = P * (1 + r / n) ** (n * t);
+          return resultJson({
+            principal: P,
+            rate: r,
+            periods: t,
+            periodsPerYear: n,
+            futureValue: A,
+            interestEarned: A - P,
+          });
+        }
 
-        switch (op) {
-          case 'compound_interest': {
-            const P = finite(args.principal);
-            const r = finite(args.rate);
-            const t = finite(args.periods);
-            const n = finite(args.periodsPerYear, 12);
-            if (!Number.isInteger(n) || n <= 0) throw new Error('每年期数必须为正整数');
-            const A = P * (1 + r / n) ** (n * t);
-            return resultJson({
-              principal: P,
-              rate: r,
-              periods: t,
-              periodsPerYear: n,
-              futureValue: A,
-              interestEarned: A - P,
-            });
+        case 'simple_interest': {
+          const P = finite(principal);
+          const r = finite(rate);
+          const t = finite(periods);
+          const interest = P * r * t;
+          return resultJson({
+            principal: P,
+            rate: r,
+            periods: t,
+            interest,
+            total: P + interest,
+          });
+        }
+
+        case 'loan_payment': {
+          // 等额本息
+          const P = finite(principal);
+          const annualRate = finite(rate);
+          const months = Math.round(periods as number);
+          if (!Number.isSafeInteger(months) || months < 1)
+            return JSON.stringify({ error: '期数（月）取整后必须至少为 1' });
+          const r = annualRate / 12;
+          if (r === 0) {
+            const monthly = P / months;
+            return resultJson({ monthlyPayment: monthly, totalPayment: P, totalInterest: 0 });
           }
+          const monthly = (P * r) / -finite(Math.expm1(-months * Math.log1p(r)));
+          const total = monthly * months;
+          return resultJson({
+            monthlyPayment: monthly,
+            totalPayment: total,
+            totalInterest: total - P,
+          });
+        }
 
-          case 'simple_interest': {
-            const P = finite(args.principal);
-            const r = finite(args.rate);
-            const t = finite(args.periods);
-            const interest = P * r * t;
-            return resultJson({
-              principal: P,
-              rate: r,
-              periods: t,
-              interest,
-              total: P + interest,
-            });
+        case 'loan_payment_principal': {
+          // 等额本金
+          const P = finite(principal);
+          const annualRate = finite(rate);
+          const months = Math.round(periods as number);
+          if (!(months >= 1 && months <= MAX_LOAN_MONTHS)) {
+            return JSON.stringify({ error: `期数（月）取整后必须在 1 到 ${MAX_LOAN_MONTHS} 之间` });
           }
-
-          case 'loan_payment': {
-            // 等额本息
-            const P = finite(args.principal);
-            const annualRate = finite(args.rate);
-            const months = roundedPeriods(args.periods);
-            if (!Number.isSafeInteger(months) || months < 1)
-              return JSON.stringify({ error: '期数（月）取整后必须至少为 1' });
-            const r = annualRate / 12;
-            if (r === 0) {
-              const monthly = P / months;
-              return resultJson({ monthlyPayment: monthly, totalPayment: P, totalInterest: 0 });
+          const r = annualRate / 12;
+          const principalPart = P / months;
+          let totalInterest = 0;
+          const schedule: {
+            month: number;
+            payment: number;
+            principal: number;
+            interest: number;
+            remaining: number;
+          }[] = [];
+          for (let i = 1; i <= months; i++) {
+            const remaining = P - principalPart * (i - 1);
+            const interest = remaining * r;
+            totalInterest += interest;
+            if (i <= 12 || i === months) {
+              // 只输出前12个月和最后一个月
+              schedule.push({
+                month: i,
+                payment: principalPart + interest,
+                principal: principalPart,
+                interest,
+                remaining: remaining - principalPart,
+              });
             }
-            const monthly = (P * r) / -finite(Math.expm1(-months * Math.log1p(r)));
-            const total = monthly * months;
-            return resultJson({
-              monthlyPayment: monthly,
-              totalPayment: total,
-              totalInterest: total - P,
-            });
           }
+          return resultJson({
+            firstMonthPayment: principalPart + P * r,
+            lastMonthPayment: principalPart + principalPart * r,
+            totalPayment: P + totalInterest,
+            totalInterest,
+            schedule,
+          });
+        }
 
-          case 'loan_payment_principal': {
-            // 等额本金
-            const P = finite(args.principal);
-            const annualRate = finite(args.rate);
-            const months = roundedPeriods(args.periods);
-            if (!(months >= 1 && months <= MAX_LOAN_MONTHS)) {
-              return JSON.stringify({ error: `期数（月）取整后必须在 1 到 ${MAX_LOAN_MONTHS} 之间` });
-            }
-            const r = annualRate / 12;
-            const principalPart = P / months;
-            let totalInterest = 0;
-            const schedule: {
-              month: number;
-              payment: number;
-              principal: number;
-              interest: number;
-              remaining: number;
-            }[] = [];
-            for (let i = 1; i <= months; i++) {
-              const remaining = P - principalPart * (i - 1);
-              const interest = remaining * r;
-              totalInterest += interest;
-              if (i <= 12 || i === months) {
-                // 只输出前12个月和最后一个月
-                schedule.push({
-                  month: i,
-                  payment: principalPart + interest,
-                  principal: principalPart,
-                  interest,
-                  remaining: remaining - principalPart,
-                });
-              }
-            }
-            return resultJson({
-              firstMonthPayment: principalPart + P * r,
-              lastMonthPayment: principalPart + principalPart * r,
-              totalPayment: P + totalInterest,
-              totalInterest,
-              schedule,
-            });
-          }
+        case 'present_value': {
+          const FV = finite(finalValue ?? payment);
+          const r = finite(rate);
+          const t = finite(periods);
+          const PV = FV / finite((1 + r) ** t);
+          return resultJson({ futureValue: FV, rate: r, periods: t, presentValue: PV });
+        }
 
-          case 'present_value': {
-            const FV = finite(args.finalValue === undefined ? args.payment : args.finalValue);
-            const r = finite(args.rate);
-            const t = finite(args.periods);
-            const PV = FV / finite((1 + r) ** t);
-            return resultJson({ futureValue: FV, rate: r, periods: t, presentValue: PV });
-          }
+        case 'future_value': {
+          const PV = finite(principal);
+          const r = finite(rate);
+          const t = finite(periods);
+          const FV = PV * (1 + r) ** t;
+          return resultJson({ presentValue: PV, rate: r, periods: t, futureValue: FV });
+        }
 
-          case 'future_value': {
-            const PV = finite(args.principal);
-            const r = finite(args.rate);
-            const t = finite(args.periods);
-            const FV = PV * (1 + r) ** t;
-            return resultJson({ presentValue: PV, rate: r, periods: t, futureValue: FV });
-          }
-
-          case 'npv': {
-            const { cashflows } = args;
-            if (!isCashflows(cashflows)) return CASHFLOWS_INVALID;
-            if (!cashflows || cashflows.length === 0) {
-              return JSON.stringify({ error: '需要 cashflows 数组' });
-            }
-            const invalid = 'NPV 算出来不是有限数（数额溢出，或 rate 不是有效的数），算不出结果';
-            const r = args.rate;
-            if (typeof r !== 'number' || !Number.isFinite(r)) throw new Error(invalid);
-            let npv = 0;
-            for (let i = 0; i < cashflows.length; i++) {
-              const discount = (1 + r) ** i;
-              if (!Number.isFinite(discount) || discount === 0) throw new Error(invalid);
-              npv += cashflows[i] / discount;
-            }
-            if (!Number.isFinite(npv)) throw new Error(invalid);
-            return resultJson({ rate: r, npv, cashflows: cashflows.length });
-          }
-
-          case 'irr': {
-            const { cashflows } = args;
-            if (!isCashflows(cashflows)) return CASHFLOWS_INVALID;
-            if (!cashflows || cashflows.length < 2) {
-              return JSON.stringify({ error: '至少需要 2 个现金流' });
-            }
+        case 'irr':
+        case 'npv': {
+          const cashflows = (flows as number[] | undefined) ?? [];
+          if (cashflows.length > MAX_CASHFLOWS || !cashflows.every(Number.isFinite))
+            throw new Error(`cashflows 最多 ${MAX_CASHFLOWS} 项，每一项是有限数`);
+          if (op === 'irr') {
+            if (cashflows.length < 2) return JSON.stringify({ error: '至少需要 2 个现金流' });
             const irr = computeIRR(cashflows);
             if (irr === null) return JSON.stringify({ error: '无法收敛计算 IRR' });
-            return resultJson({ irr, irrPercent: `${(irr * 100).toFixed(4)}%` });
+            return resultJson({ irr, irrPercent: percent(irr) });
           }
-
-          case 'roi': {
-            const initial = finite(args.initialInvestment === undefined ? args.principal : args.initialInvestment);
-            const final_ = finite(args.finalValue);
-            if (initial === 0) return JSON.stringify({ error: '初始投资不能为 0' });
-            const roi = (final_ - initial) / initial;
-            return resultJson({
-              initialInvestment: initial,
-              finalValue: final_,
-              roi,
-              roiPercent: `${(roi * 100).toFixed(4)}%`,
-            });
+          if (!cashflows.length) {
+            return JSON.stringify({ error: '需要 cashflows 数组' });
           }
-
-          case 'cagr': {
-            const begin = finite(args.principal === undefined ? args.initialInvestment : args.principal);
-            const end = finite(args.finalValue);
-            const t = finite(args.periods);
-            if (begin <= 0 || t <= 0) return JSON.stringify({ error: '初始值和期数必须为正数' });
-            const cagr = (end / begin) ** (1 / t) - 1;
-            return resultJson({
-              beginValue: begin,
-              endValue: end,
-              periods: t,
-              cagr,
-              cagrPercent: `${(cagr * 100).toFixed(4)}%`,
-            });
+          const invalid = 'NPV 算出来不是有限数（数额溢出，或 rate 不是有效的数），算不出结果';
+          const r = rate as number;
+          if (!Number.isFinite(r)) throw new Error(invalid);
+          let npv = 0;
+          for (let i = 0; i < cashflows.length; i++) {
+            const discount = (1 + r) ** i;
+            if (!Number.isFinite(discount) || discount === 0) throw new Error(invalid);
+            npv += cashflows[i] / discount;
           }
-
-          case 'break_even': {
-            const fc = finite(args.fixedCosts);
-            const price = finite(args.pricePerUnit);
-            const vc = finite(args.costPerUnit);
-            if (price <= vc) return JSON.stringify({ error: '单价必须大于单位变动成本' });
-            const units = fc / (price - vc);
-            const revenue = units * price;
-            return resultJson({ breakEvenUnits: units, breakEvenRevenue: revenue });
-          }
-
-          case 'depreciation': {
-            const cost = finite(args.assetCost);
-            const salvage = finite(args.salvageValue);
-            const life = roundedPeriods(args.usefulLife);
-            const { method = 'straight_line' } = args;
-
-            if (!(life >= 1 && life <= MAX_USEFUL_LIFE)) {
-              return JSON.stringify({ error: `使用年限取整后必须在 1 到 ${MAX_USEFUL_LIFE} 之间` });
-            }
-
-            if (method === 'straight_line') {
-              const annual = (cost - salvage) / life;
-              const schedule = Array.from({ length: life }, (_, i) => ({
-                year: i + 1,
-                depreciation: annual,
-                bookValue: cost - annual * (i + 1),
-              }));
-              return resultJson({ method: '直线法', annualDepreciation: annual, schedule });
-            }
-
-            if (method === 'double_declining') {
-              const rate = 2 / life;
-              const schedule: { year: number; depreciation: number; bookValue: number }[] = [];
-              let bv = cost;
-              for (let y = 1; y <= life; y++) {
-                let dep = bv * rate;
-                if (bv - dep < salvage) dep = bv - salvage;
-                if (dep < 0) dep = 0;
-                bv -= dep;
-                schedule.push({ year: y, depreciation: dep, bookValue: bv });
-              }
-              return resultJson({ method: '双倍余额递减法', schedule });
-            }
-
-            return JSON.stringify({ error: `未知折旧方法: ${method}` });
-          }
-
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
+          if (!Number.isFinite(npv)) throw new Error(invalid);
+          return resultJson({ rate: r, npv, cashflows: cashflows.length });
         }
-      } catch (err: unknown) {
-        return JSON.stringify({ error: (err as Error).message });
+
+        case 'roi': {
+          const initial = finite(initialInvestment ?? principal);
+          const final_ = finite(finalValue);
+          if (initial === 0) return JSON.stringify({ error: '初始投资不能为 0' });
+          const roi = (final_ - initial) / initial;
+          return resultJson({
+            initialInvestment: initial,
+            finalValue: final_,
+            roi,
+            roiPercent: percent(roi),
+          });
+        }
+
+        case 'cagr': {
+          const begin = finite(principal ?? initialInvestment);
+          const end = finite(finalValue);
+          const t = finite(periods);
+          if (begin <= 0 || t <= 0) return JSON.stringify({ error: '初始值和期数必须为正数' });
+          const cagr = (end / begin) ** (1 / t) - 1;
+          return resultJson({
+            beginValue: begin,
+            endValue: end,
+            periods: t,
+            cagr,
+            cagrPercent: percent(cagr),
+          });
+        }
+
+        case 'break_even': {
+          const fc = finite(fixedCosts);
+          const price = finite(pricePerUnit);
+          const vc = finite(costPerUnit);
+          if (price <= vc) return JSON.stringify({ error: '单价必须大于单位变动成本' });
+          const units = fc / (price - vc);
+          const revenue = units * price;
+          return resultJson({ breakEvenUnits: units, breakEvenRevenue: revenue });
+        }
+
+        case 'depreciation': {
+          const cost = finite(assetCost);
+          const salvage = finite(salvageValue);
+          const life = Math.round(usefulLife as number);
+
+          if (!(life >= 1 && life <= MAX_USEFUL_LIFE)) {
+            return JSON.stringify({ error: `使用年限取整后必须在 1 到 ${MAX_USEFUL_LIFE} 之间` });
+          }
+
+          if (method === 'straight_line') {
+            const annual = (cost - salvage) / life;
+            const schedule = Array.from({ length: life }, (_, i) => ({
+              year: i + 1,
+              depreciation: annual,
+              bookValue: cost - annual * (i + 1),
+            }));
+            return resultJson({ method: '直线法', annualDepreciation: annual, schedule });
+          }
+
+          if (method === 'double_declining') {
+            const rate = 2 / life;
+            const schedule: { year: number; depreciation: number; bookValue: number }[] = [];
+            let bv = cost;
+            for (let y = 1; y <= life; y++) {
+              let dep = bv * rate;
+              if (bv - dep < salvage) dep = bv - salvage;
+              if (dep < 0) dep = 0;
+              bv -= dep;
+              schedule.push({ year: y, depreciation: dep, bookValue: bv });
+            }
+            return resultJson({ method: '双倍余额递减法', schedule });
+          }
+
+          return JSON.stringify({ error: `未知折旧方法: ${method}` });
+        }
+
+        default:
+          return JSON.stringify({ error: `未知操作: ${op}` });
       }
-    },
+    }),
   });
 }
 

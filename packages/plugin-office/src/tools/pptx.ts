@@ -17,26 +17,24 @@ interface PptState {
   slideH: number;
 }
 
+const chartTypes = ['bar', 'bar3d', 'line', 'pie', 'doughnut', 'area', 'scatter'] as const;
+
+const shapes = ['rect', 'ellipse', 'roundRect', 'triangle', 'diamond', 'line', 'arrow'] as const;
+
 /** 各 layout 对应的尺寸（英寸） */
 const LAYOUT_DIMS: Record<string, [number, number]> = {
-  LAYOUT_16x9: [10, 5.63],
+  LAYOUT_16x9: [10, 5.625],
   LAYOUT_4x3: [10, 7.5],
   LAYOUT_WIDE: [13.33, 7.5],
 };
 
-/** 将元素位置/尺寸钳制在幻灯片可见区域内 */
-function clampBounds(
-  state: PptState,
-  x: number | null | undefined,
-  y: number | null | undefined,
-  w: number | null | undefined,
-  h: number | null | undefined,
-  defaults: { x: number; y: number; w: number; h: number },
-) {
-  let ex = x != null ? Number(x) : defaults.x;
-  let ey = y != null ? Number(y) : defaults.y;
-  let ew = w != null ? Number(w) : defaults.w;
-  let eh = h != null ? Number(h) : defaults.h;
+type Bounds = { x: number; y: number; w: number; h: number };
+type TextStyle = Pick<PptxGenJS.TextPropsOptions, 'color' | 'fontSize' | 'bold'>;
+type ElementArgs = { docId: string; slideNumber?: number } & Partial<Bounds>;
+
+/** 将元素位置和尺寸限制在幻灯片可见区域内 */
+function clampBounds(state: PptState, bounds: Partial<Bounds>, defaults: Bounds) {
+  let { x: ex = defaults.x, y: ey = defaults.y, w: ew = defaults.w, h: eh = defaults.h } = bounds;
 
   if (![ex, ey, ew, eh].every(Number.isFinite) || ew < 0 || eh < 0) throw new Error('坐标必须有限，宽高不能为负');
   // 确保宽高不超过幻灯片尺寸
@@ -86,7 +84,7 @@ interface PresetTemplate {
 
 /**
  * 根据颜色主题生成标准母版集（title / content / section / end）
- * 所有坐标基于 16:9 (10×5.63")，创建时会自适应
+ * 母版使用基于 16:9 页面的固定英寸坐标，不随布局缩放
  */
 function buildTemplateMasters(c: TemplateColors): PresetTemplate['masters'] {
   return [
@@ -257,9 +255,8 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
 };
 
 /** 把预设模板的母版注册到 pptx 实例上 */
-function applyTemplate(pptx: PptxGenJS, templateName: string): PresetTemplate | null {
+function applyTemplate(pptx: PptxGenJS, templateName: string): PresetTemplate {
   const tpl = PRESET_TEMPLATES[templateName];
-  if (!tpl) return null;
   for (const master of tpl.masters) {
     pptx.defineSlideMaster({
       title: master.title,
@@ -282,8 +279,7 @@ export function registerPptTools(
 
   function getSlide(state: PptState, slideNumber?: number): PptxGenJS.Slide {
     const number = slideNumber === undefined ? state.slides.length : slideNumber;
-    if (!Number.isInteger(number) || number < 1 || number > state.slides.length)
-      throw new Error(`幻灯片 ${number} 不存在`);
+    if (number < 1 || number > state.slides.length) throw new Error(`幻灯片 ${number} 不存在`);
     return state.slides[number - 1];
   }
 
@@ -352,21 +348,20 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = documentPath(args.filename);
+      type Create = { filename: string; title?: string; author?: string; layout?: string; template?: string };
+      const { filename, title, author, layout = 'LAYOUT_16x9', template } = args as Create;
+      documentPath(filename);
       const pptx = new PptxGenJS();
-      if (args.title) pptx.title = String(args.title);
-      if (args.author) pptx.author = String(args.author);
-      const layout = String(args.layout || 'LAYOUT_16x9');
+      if (title) pptx.title = title;
+      if (author) pptx.author = author;
       pptx.layout = layout;
-      const [slideW, slideH] = LAYOUT_DIMS[layout] || LAYOUT_DIMS.LAYOUT_16x9;
+      const [slideW, slideH] = LAYOUT_DIMS[layout];
 
       // 应用预设模板
       let templateInfo: string | undefined;
-      if (args.template) {
-        const tpl = applyTemplate(pptx, String(args.template));
-        if (tpl) {
-          templateInfo = `已应用模板 "${tpl.name}"（${tpl.description}）。可用母版：${tpl.masters.map(m => m.title).join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
-        }
+      if (template) {
+        const tpl = applyTemplate(pptx, template);
+        templateInfo = `已应用模板 "${tpl.name}"（${tpl.description}）。可用母版：${tpl.masters.map(m => m.title).join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
       }
 
       const state: PptState = { pptx, slides: [], slideW, slideH };
@@ -413,7 +408,7 @@ export function registerPptTools(
               },
             },
             count: {
-              type: 'number',
+              type: 'integer',
               description: '批量添加的幻灯片数量（1 到 50 的整数，默认 1）。用于子任务协作前预创建所有页面。',
             },
           },
@@ -423,18 +418,16 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const { count = 1 } = args;
-      if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 50)
-        throw new Error('幻灯片数量必须是 1 到 50 的整数');
-      const opts: PptxGenJS.AddSlideProps = {};
-      if (args.masterName) opts.masterName = String(args.masterName);
-      const bg = args.background as Record<string, unknown> | undefined;
+      type SlideArgs = { docId: string; count?: number; masterName?: string; background?: { color?: string } };
+      const { docId, count = 1, masterName, background } = args as SlideArgs;
+      const state = requireState(docId);
+      if (count < 1 || count > 50) throw new Error('幻灯片数量必须是 1 到 50 的整数');
+      const opts = masterName ? { masterName } : {};
 
       const added: number[] = [];
       for (let i = 0; i < count; i++) {
         const slide = state.pptx.addSlide(opts);
-        if (bg?.color) slide.background = { color: String(bg.color) };
+        if (background?.color) slide.background = { color: background.color };
         state.slides.push(slide);
         added.push(state.slides.length);
       }
@@ -456,13 +449,12 @@ export function registerPptTools(
       type: 'function',
       function: {
         name: 'ppt_add_text',
-        description:
-          '在 PPT 幻灯片上添加文本框。坐标/尺寸以英寸为单位，会自动钳制到幻灯片范围内。16:9 页面为 10×5.63 英寸。建议标题 y=0.3~0.5，正文 y=1.5~2，留 0.3~0.5 英寸页边距。',
+        description: `在 PPT 幻灯片上添加文本框。坐标/尺寸以英寸为单位，会自动钳制到幻灯片范围内。16:9 页面为 ${LAYOUT_DIMS.LAYOUT_16x9.join('×')} 英寸。建议标题 y=0.3~0.5，正文 y=1.5~2，留 0.3~0.5 英寸页边距。`,
         parameters: {
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号（从 1 开始），默认最后一张' },
+            slideNumber: { type: 'integer', description: '幻灯片编号（从 1 开始），默认最后一张' },
             text: { type: 'string', description: '文本内容（简单文本时使用）' },
             richText: {
               type: 'array',
@@ -497,47 +489,45 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const slide = getSlide(state, args.slideNumber as number | undefined);
-
-      const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {
-        x: 0.5,
-        y: 0.5,
-        w: 9,
-        h: 1,
-      });
-
+      type TextArgs = ElementArgs &
+        TextStyle &
+        Pick<PptxGenJS.TextPropsOptions, 'align' | 'valign' | 'fontFace'> & {
+          text?: string;
+          richText?: (TextStyle & { text?: string; fontFace?: string; italic?: boolean; breakLine?: boolean })[];
+        };
+      const { docId, slideNumber, text = '', richText, ...options } = args as TextArgs;
+      const state = requireState(docId);
+      const slide = getSlide(state, slideNumber);
+      const bounds = clampBounds(state, options, { x: 0.5, y: 0.5, w: 9, h: 1 });
       const opts: PptxGenJS.TextPropsOptions = {
         ...bounds,
-        align: (args.align as PptxGenJS.HAlign) || undefined,
-        valign: (args.valign as PptxGenJS.VAlign) || undefined,
-        fontSize: args.fontSize ? Number(args.fontSize) : undefined,
-        fontFace: args.fontFace ? String(args.fontFace) : undefined,
-        color: args.color ? String(args.color) : undefined,
-        bold: args.bold as boolean | undefined,
+        align: options.align,
+        valign: options.valign,
+        fontSize: options.fontSize || undefined,
+        fontFace: options.fontFace || undefined,
+        color: options.color || undefined,
+        bold: options.bold,
       };
-
-      const richText = args.richText as Array<Record<string, unknown>> | undefined;
       if (richText) {
         const parts: PptxGenJS.TextProps[] = richText.map(rt => ({
-          text: String(rt.text || ''),
+          text: rt.text ?? '',
           options: {
-            bold: rt.bold as boolean | undefined,
-            italic: rt.italic as boolean | undefined,
-            fontSize: rt.fontSize ? Number(rt.fontSize) : undefined,
-            fontFace: rt.fontFace ? String(rt.fontFace) : undefined,
-            color: rt.color ? String(rt.color) : undefined,
-            breakLine: rt.breakLine as boolean | undefined,
+            bold: rt.bold,
+            italic: rt.italic,
+            fontSize: rt.fontSize || undefined,
+            fontFace: rt.fontFace || undefined,
+            color: rt.color || undefined,
+            breakLine: rt.breakLine,
           },
         }));
         slide.addText(parts, opts);
       } else {
-        slide.addText(String(args.text || ''), opts);
+        slide.addText(text, opts);
       }
 
       return JSON.stringify({
         success: true,
-        message: `文本已添加到幻灯片 ${args.slideNumber || state.slides.length}`,
+        message: `文本已添加到幻灯片 ${slideNumber || state.slides.length}`,
       });
     },
   });
@@ -554,7 +544,7 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号' },
+            slideNumber: { type: 'integer', description: '幻灯片编号' },
             source: {
               type: 'string',
               description: '图片来源（PNG、JPEG、GIF）：网址，或本机的绝对路径、相对当前目录的路径',
@@ -571,19 +561,15 @@ export function registerPptTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:read', 'local:network'],
     async handler(args, callCtx) {
-      const state = requireState(String(args.docId));
-      const slide = getSlide(state, args.slideNumber as number | undefined);
-      const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);
+      const { docId, slideNumber, source, ...position } = args as ElementArgs & { source: string };
+      const state = requireState(docId);
+      const slide = getSlide(state, slideNumber);
+      const { buffer, format } = await loadImage(local, network, source, callCtx);
       if (!PPTX_IMAGE_FORMATS.has(format.format)) throw new Error(`PPT 不支持 ${format.format} 图片`);
 
-      const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {
-        x: 0.5,
-        y: 0.5,
-        w: 5,
-        h: 3.75,
-      });
+      const bounds = clampBounds(state, position, { x: 0.5, y: 0.5, w: 5, h: 3.75 });
 
-      sessions.require(String(args.docId));
+      sessions.require(docId);
       slide.addImage({
         data: `${format.mime};base64,${buffer.toString('base64')}`,
         ...bounds,
@@ -604,10 +590,10 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号' },
+            slideNumber: { type: 'integer', description: '幻灯片编号' },
             shape: {
               type: 'string',
-              enum: ['rect', 'ellipse', 'roundRect', 'triangle', 'diamond', 'line', 'arrow'],
+              enum: shapes,
               description: '形状类型',
             },
             x: { type: 'number', description: 'X 位置（英寸），默认 1' },
@@ -624,51 +610,33 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const slide = getSlide(state, args.slideNumber as number | undefined);
-
-      const shapeMap: Record<string, PptxGenJS.ShapeType> = {
-        rect: state.pptx.ShapeType.rect,
-        ellipse: state.pptx.ShapeType.ellipse,
-        roundRect: state.pptx.ShapeType.roundRect,
-        triangle: state.pptx.ShapeType.triangle,
-        diamond: state.pptx.ShapeType.diamond,
-        line: state.pptx.ShapeType.line,
-        arrow: state.pptx.ShapeType.rightArrow,
+      type ShapeArgs = ElementArgs & {
+        shape: (typeof shapes)[number];
+        line?: { color?: string; width?: number };
+        fill?: string;
+        text?: string;
       };
-
-      const shapeType = shapeMap[String(args.shape)] || state.pptx.ShapeType.rect;
-      const lineArg = args.line as Record<string, unknown> | undefined;
-
-      const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {
-        x: 1,
-        y: 1,
-        w: 2,
-        h: 2,
-      });
-
+      const { docId, slideNumber, shape, line, fill, text, ...position } = args as ShapeArgs;
+      const state = requireState(docId);
+      const slide = getSlide(state, slideNumber);
+      const shapeType = state.pptx.ShapeType[shape === 'arrow' ? 'rightArrow' : shape];
+      const bounds = clampBounds(state, position, { x: 1, y: 1, w: 2, h: 2 });
       const opts: PptxGenJS.ShapeProps = {
         ...bounds,
-        fill: args.fill ? { color: String(args.fill) } : undefined,
-        line: lineArg
-          ? {
-              color: lineArg.color ? String(lineArg.color) : undefined,
-              width: lineArg.width ? Number(lineArg.width) : undefined,
-            }
-          : undefined,
+        fill: fill ? { color: fill } : undefined,
+        line: line ? { color: line.color || undefined, width: line.width || undefined } : undefined,
       };
-
       slide.addShape(shapeType, opts);
 
-      if (args.text) {
-        slide.addText(String(args.text), {
+      if (text) {
+        slide.addText(text, {
           ...bounds,
           align: 'center',
           valign: 'middle',
         });
       }
 
-      return JSON.stringify({ success: true, message: `形状 ${args.shape} 已添加`, position: bounds });
+      return JSON.stringify({ success: true, message: `形状 ${shape} 已添加`, position: bounds });
     },
   });
 
@@ -683,10 +651,10 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号' },
+            slideNumber: { type: 'integer', description: '幻灯片编号' },
             chartType: {
               type: 'string',
-              enum: ['bar', 'bar3d', 'line', 'pie', 'doughnut', 'area', 'scatter'],
+              enum: chartTypes,
               description: '图表类型',
             },
             title: { type: 'string', description: '图表标题' },
@@ -715,37 +683,24 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const slide = getSlide(state, args.slideNumber as number | undefined);
-
-      const chartTypeMap: Record<string, PptxGenJS.CHART_NAME> = {
-        bar: state.pptx.ChartType.bar,
-        bar3d: state.pptx.ChartType.bar3d,
-        line: state.pptx.ChartType.line,
-        pie: state.pptx.ChartType.pie,
-        doughnut: state.pptx.ChartType.doughnut,
-        area: state.pptx.ChartType.area,
-        scatter: state.pptx.ChartType.scatter,
+      type ChartArgs = ElementArgs & {
+        chartType: (typeof chartTypes)[number];
+        data: { name: string; labels: string[]; values: number[] }[];
+        title?: string;
+        showLegend?: boolean;
+        showValue?: boolean;
       };
-
-      const type = chartTypeMap[String(args.chartType)] || state.pptx.ChartType.bar;
-      const data = args.data as Array<{ name: string; labels: string[]; values: number[] }>;
-
-      const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {
-        x: 0.5,
-        y: 1,
-        w: 9,
-        h: 5,
-      });
-
-      slide.addChart(type, data, {
+      const { docId, slideNumber, chartType, data, title, showLegend, showValue, ...position } = args as ChartArgs;
+      const state = requireState(docId);
+      const slide = getSlide(state, slideNumber);
+      const bounds = clampBounds(state, position, { x: 0.5, y: 1, w: 9, h: 5 });
+      slide.addChart(state.pptx.ChartType[chartType], data, {
         ...bounds,
-        showTitle: !!args.title,
-        title: args.title ? String(args.title) : undefined,
-        showLegend: args.showLegend !== false,
-        showValue: args.showValue === true,
+        showTitle: !!title,
+        title: title || undefined,
+        showLegend: showLegend ?? true,
+        showValue: showValue ?? false,
       });
-
       return JSON.stringify({ success: true, message: `图表已添加`, position: bounds });
     },
   });
@@ -761,7 +716,7 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号' },
+            slideNumber: { type: 'integer', description: '幻灯片编号' },
             headers: { type: 'array', items: { type: 'string' }, description: '表头' },
             rows: { type: 'array', items: { type: 'array', items: {} }, description: '数据行' },
             x: { type: 'number', description: 'X 位置（英寸），默认 0.5' },
@@ -777,21 +732,37 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const slide = getSlide(state, args.slideNumber as number | undefined);
-
-      const headers = args.headers as string[] | undefined;
-      const rows = args.rows as unknown[][];
+      type TableArgs = ElementArgs & {
+        headers?: string[];
+        rows: unknown[][];
+        headerColor?: string;
+        headerFontColor?: string;
+        fontSize?: number;
+      };
+      const {
+        docId,
+        slideNumber,
+        headers,
+        rows,
+        headerColor,
+        headerFontColor,
+        fontSize: size,
+        x,
+        y,
+        w,
+      } = args as TableArgs;
+      const state = requireState(docId);
+      const slide = getSlide(state, slideNumber);
       const tableRows: PptxGenJS.TableRow[] = [];
 
       if (headers) {
         tableRows.push(
           headers.map(h => ({
-            text: String(h),
+            text: h,
             options: {
               bold: true,
-              fill: { color: args.headerColor ? String(args.headerColor) : '4472C4' },
-              color: args.headerFontColor ? String(args.headerFontColor) : 'FFFFFF',
+              fill: { color: headerColor || '4472C4' },
+              color: headerFontColor || 'FFFFFF',
             },
           })),
         );
@@ -802,13 +773,17 @@ export function registerPptTools(
       }
 
       // 每行按一行文字加上下各 0.05 英寸的默认内边距估算，表头也占一行。
-      const fontSize = args.fontSize ? Number(args.fontSize) : 12;
-      const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, undefined, {
-        x: 0.5,
-        y: 1,
-        w: 9,
-        h: tableRows.length * (fontSize / 72 + 0.1),
-      });
+      const fontSize = size || 12;
+      const bounds = clampBounds(
+        state,
+        { x, y, w },
+        {
+          x: 0.5,
+          y: 1,
+          w: 9,
+          h: tableRows.length * (fontSize / 72 + 0.1),
+        },
+      );
 
       slide.addTable(tableRows, {
         x: bounds.x,
@@ -838,7 +813,7 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number', description: '幻灯片编号' },
+            slideNumber: { type: 'integer', description: '幻灯片编号' },
             type: { type: 'string', enum: ['fade', 'push', 'wipe', 'zoom', 'none'], description: '切换类型' },
             speed: { type: 'number', description: '切换速度（秒），默认 1' },
           },
@@ -867,7 +842,7 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            slideNumber: { type: 'number' },
+            slideNumber: { type: 'integer' },
             effect: { type: 'string', enum: ['appear', 'fadeIn', 'flyIn', 'zoomIn'] },
           },
           required: ['docId', 'effect'],
@@ -923,14 +898,18 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const state = requireState(String(args.docId));
-      const bg = args.background as Record<string, unknown> | undefined;
-      const objects = args.objects as Array<Record<string, unknown>> | undefined;
-
+      type MasterArgs = {
+        docId: string;
+        name: string;
+        background?: { color?: string };
+        objects?: (Partial<Bounds> & TextStyle & { type?: 'text' | 'rect'; text?: string; fill?: string })[];
+      };
+      const { docId, name, background, objects } = args as MasterArgs;
+      const state = requireState(docId);
       const masterObjects: PptxGenJS.SlideMasterProps['objects'] = [];
       if (objects) {
         for (const obj of objects) {
-          const b = clampBounds(state, obj.x as number, obj.y as number, obj.w as number, obj.h as number, {
+          const b = clampBounds(state, obj, {
             x: 0,
             y: 0,
             w: state.slideW,
@@ -939,12 +918,12 @@ export function registerPptTools(
           if (obj.type === 'text') {
             masterObjects.push({
               text: {
-                text: String(obj.text || ''),
+                text: obj.text ?? '',
                 options: {
                   ...b,
-                  color: obj.color ? String(obj.color) : undefined,
-                  fontSize: obj.fontSize ? Number(obj.fontSize) : undefined,
-                  bold: obj.bold as boolean | undefined,
+                  color: obj.color || undefined,
+                  fontSize: obj.fontSize || undefined,
+                  bold: obj.bold,
                 },
               },
             });
@@ -952,7 +931,7 @@ export function registerPptTools(
             masterObjects.push({
               rect: {
                 ...b,
-                fill: obj.fill ? { color: String(obj.fill) } : undefined,
+                fill: obj.fill ? { color: obj.fill } : undefined,
               },
             });
           }
@@ -960,14 +939,14 @@ export function registerPptTools(
       }
 
       state.pptx.defineSlideMaster({
-        title: String(args.name),
-        background: bg?.color ? { color: String(bg.color) } : undefined,
+        title: name,
+        background: background?.color ? { color: background.color } : undefined,
         objects: masterObjects.length > 0 ? masterObjects : undefined,
       });
 
       return JSON.stringify({
         success: true,
-        message: `母版 "${args.name}" 已定义。添加幻灯片时可通过 masterName 参数引用。`,
+        message: `母版 "${name}" 已定义。添加幻灯片时可通过 masterName 参数引用。`,
       });
     },
   });
@@ -985,10 +964,11 @@ export function registerPptTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      using session = sessions.beginSave(String(args.docId), 'pptx');
+      const { docId, filename } = args as { docId: string; filename?: string };
+      using session = sessions.beginSave(docId, 'pptx');
       const state = session.doc as PptState;
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-      const path = await saveLocal(local, callCtx, session.filename, buffer, args.filename);
+      const path = await saveLocal(local, callCtx, session, buffer, filename);
       const slideCount = state.slides.length;
       sessions.remove(session.id);
       return JSON.stringify({

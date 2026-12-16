@@ -60,19 +60,20 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = documentPath(args.filename);
-      const pdfDoc = await PDFDocument.create();
-      if (args.title) pdfDoc.setTitle(String(args.title));
-      if (args.author) pdfDoc.setAuthor(String(args.author));
-      pdfDoc.setCreationDate(new Date());
-
-      const sizes: Record<string, [number, number]> = {
-        A4: PageSizes.A4,
-        Letter: PageSizes.Letter,
-        Legal: PageSizes.Legal,
+      type Create = {
+        filename: string;
+        title?: string;
+        author?: string;
+        pageSize?: 'A4' | 'Letter' | 'Legal';
+        margin?: number;
       };
-      const [w, h] = sizes[String(args.pageSize || 'A4')] || PageSizes.A4;
-      const margin = args.margin != null ? Number(args.margin) : 50;
+      const { filename, title, author, pageSize = 'A4', margin = 50 } = args as Create;
+      documentPath(filename);
+      const pdfDoc = await PDFDocument.create();
+      if (title) pdfDoc.setTitle(title);
+      if (author) pdfDoc.setAuthor(author);
+      pdfDoc.setCreationDate(new Date());
+      const [w, h] = PageSizes[pageSize];
 
       const state: PdfState = {
         pdfDoc,
@@ -116,11 +117,13 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const session = sessions.require(String(args.docId), 'pdf');
+      type TextArgs = { docId: string; text: string; fontSize?: number; bold?: boolean; color?: string; x?: number };
+      const { docId, text, fontSize: size, bold, color: ink = 'black', x: left } = args as TextArgs;
+      const session = sessions.require(docId, 'pdf');
       const state = session.doc as PdfState;
 
-      const fontSize = args.fontSize ? Number(args.fontSize) : 12;
-      const fontKey = args.bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
+      const fontSize = size || 12;
+      const fontKey = bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
       const font = await state.pdfDoc.embedFont(fontKey);
       sessions.require(session.id);
 
@@ -132,13 +135,13 @@ export function registerPdfTools(
         blue: '0000ff',
         yellow: 'ffff00',
       };
-      const input = String(args.color ?? 'black').toLowerCase();
+      const input = ink.toLowerCase();
       const hex = colors[input] ?? input.replace(/^#/, '');
       if (!/^[0-9a-f]{6}$/.test(hex)) throw new Error('无效的文字颜色');
       const value = Number.parseInt(hex, 16);
       const color = rgb((value >> 16) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255);
-      const lines = String(args.text).split(/\r\n?|\n/);
-      const x = args.x != null ? Number(args.x) : state.margin;
+      const lines = text.split(/\r\n?|\n/);
+      const x = left ?? state.margin;
       // 全部行都能编码后才允许翻页和绘制。
       for (const line of lines) font.encodeText(line);
       let page = state.pdfDoc.getPage(state.pdfDoc.getPageCount() - 1);
@@ -170,7 +173,7 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const session = sessions.require(String(args.docId), 'pdf');
+      const session = sessions.require(args.docId as string, 'pdf');
       const state = session.doc as PdfState;
       addPage(state);
       return JSON.stringify({ success: true, message: '新页面已添加' });
@@ -190,10 +193,11 @@ export function registerPdfTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      using session = sessions.beginSave(String(args.docId), 'pdf');
+      const { docId, filename } = args as { docId: string; filename?: string };
+      using session = sessions.beginSave(docId, 'pdf');
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
-      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(pdfBytes), args.filename);
+      const path = await saveLocal(local, callCtx, session, Buffer.from(pdfBytes), filename);
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,
@@ -231,13 +235,14 @@ export function registerPdfTools(
     touches: ['local:exec', 'local:read', 'local:write', 'local:network'],
     sandboxed: true,
     async handler(args, ctx) {
+      const { inputPath, outputDir } = args as { inputPath: string; outputDir?: string };
       if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');
       // 写许可只认批过的路径，输出目录和文件都要随命令一起交判定。
       const credential = await local.reach.forCall(ctx);
       const { sessionTmp } = credential;
       if (sessionTmp === undefined) throw new Error('这个会话没有本地效果，不能转换');
-      const input = credential.at(String(args.inputPath));
-      const outDir = args.outputDir ? credential.at(String(args.outputDir)) : dirname(input);
+      const input = credential.at(inputPath);
+      const outDir = outputDir ? credential.at(outputDir) : dirname(input);
       const pdfName = (path: string) => `${parse(path).name}.pdf`;
       const targetName = pdfName(input);
       const start = await prepareCommand(

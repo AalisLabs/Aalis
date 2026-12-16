@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { all, create, type MathNode } from 'mathjs';
+import type { SymbolicOperation } from './symbolic.js';
 
 // math_symbolic 的计算线程：每次调用起一个，算完即终止，实例各建各的，调用之间不串状态。
 // 只引 mathjs 与 node 内置模块：从源码跑时由 node 自带的剥类型直接执行本文件，它不把 './x.js' 映射到同名的 .ts，
@@ -10,28 +11,27 @@ const math = create(all, {
   number: 'number',
 });
 
-function compute(args: Record<string, unknown>): string {
+function compute(args: {
+  operation: SymbolicOperation;
+  expression: string;
+  scope?: Record<string, unknown>;
+  variable?: string;
+  order?: number;
+}): string {
   try {
-    const { operation: op, expression: expr } = args;
-    if (typeof expr !== 'string' || typeof op !== 'string') throw new Error('需要操作与表达式字符串');
+    const { operation: op, expression: expr, scope = {}, variable: name, order = 1 } = args;
     if (!expr.trim()) return JSON.stringify({ error: 'expression 不能为空' });
 
-    if ((op === 'evaluate' || op === 'substitute') && args.scope !== undefined) {
-      if (
-        !args.scope ||
-        typeof args.scope !== 'object' ||
-        Array.isArray(args.scope) ||
-        Object.values(args.scope).some(v => typeof v !== 'string' && !Number.isFinite(v))
-      )
-        throw new Error('变量赋值须为有限数或表达式');
-    }
+    if (
+      (op === 'evaluate' || op === 'substitute') &&
+      Object.values(scope).some(v => typeof v !== 'string' && !Number.isFinite(v))
+    )
+      throw new Error('变量赋值须为有限数或表达式');
     switch (op) {
       case 'derivative': {
-        const variable = typeof args.variable === 'string' ? args.variable.trim() : '';
+        const variable = name?.trim();
         if (!variable) return JSON.stringify({ error: 'derivative 操作必须提供 variable' });
-        const { order = 1 } = args;
-        if (typeof order !== 'number' || !Number.isInteger(order) || order < 1 || order > 10)
-          throw new Error('阶数须为 1 到 10 的整数');
+        if (order < 1 || order > 10) throw new Error('阶数须为 1 到 10 的整数');
         let node: MathNode = math.parse(expr);
         for (let i = 0; i < order; i++) {
           node = math.derivative(node, variable);
@@ -101,7 +101,6 @@ function compute(args: Record<string, unknown>): string {
       }
 
       case 'substitute': {
-        const scope = (args.scope ?? {}) as Record<string, unknown>;
         if (Object.keys(scope).length === 0) {
           return JSON.stringify({ error: 'substitute 需要 scope 提供变量赋值' });
         }
@@ -136,7 +135,6 @@ function compute(args: Record<string, unknown>): string {
       }
 
       case 'evaluate': {
-        const scope = (args.scope ?? {}) as Record<string, unknown>;
         // 数值化所有 scope 值（字符串也允许，mathjs 会自己求值）
         const numericScope: Record<string, number> = {};
         for (const [k, v] of Object.entries(scope)) {
@@ -158,9 +156,6 @@ function compute(args: Record<string, unknown>): string {
           value: typeof result === 'number' ? result : String(result),
         });
       }
-
-      default:
-        return JSON.stringify({ error: `未知操作: ${op}` });
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
