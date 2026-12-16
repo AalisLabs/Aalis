@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, estimateMsgTokens, estimateTextTokens, llm } from '../../packages/api-llm/src/index.js';
 import { compression, compressionDue, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -19,6 +19,7 @@ import {
   usageEvent,
   userLine,
 } from '../fixtures/memory-summary.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -63,7 +64,7 @@ async function setup(reply: Reply, limits: Limits = {}, config: Record<string, u
   apps.push(env.app);
   const statuses: string[] = [];
   env.host.events.use.on('session:step', info => void statuses.push(info.status));
-  return { ...env, llm, warns, debugs, statuses };
+  return { ...env, llm, logger, warns, debugs, statuses };
 }
 
 const call = (id: string) => ({ id, type: 'function' as const, function: { name: `probe_${id}`, arguments: '{}' } });
@@ -100,8 +101,7 @@ const TAIL = `答完${'。'.repeat(200)}`;
 
 /** 摘要模型挂在闸门上：放行前可以往会话里写消息 */
 function gated(reply: string) {
-  let release!: () => void;
-  const gate = new Promise<void>(r => (release = r));
+  const { promise: gate, resolve: release } = deferred();
   return {
     release,
     reply: async () => {
@@ -365,6 +365,26 @@ describe('plugin-memory-summary: 保留原文', () => {
     await endTurn(host, 's', due);
     await expect.poll(() => statuses).toEqual(['start', 'done', 'start', 'done']);
     expect(llm.requests).toHaveLength(2);
+  });
+
+  it('处理模型结果时清空会话，不写入已作废的摘要', async () => {
+    const { host, memory, compression, logger } = await setup(() => '摘要');
+    await seed(memory, conversation);
+    let clearing: Promise<unknown> | undefined;
+    logger.warn = line => {
+      if (String(line).includes('保留原文'))
+        clearing = host.hooks.use.run('memory:clear', {
+          scope: 'session',
+          sessionId: 's',
+          types: ['summary'],
+          results: [],
+        });
+    };
+    const writes = vi.spyOn(memory, 'saveMetadata');
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('压缩期间会话被清空');
+    await clearing;
+    expect(writes).not.toHaveBeenCalled();
+    expect(await summaryOf(memory)).toBeUndefined();
   });
 
   it('模型回复前已清空会话时，作废的摘要不再核对保留编号或发出格式告警', async () => {

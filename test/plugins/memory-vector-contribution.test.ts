@@ -10,7 +10,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { tools } from '../../packages/api-tools/src/index.js';
 import type { VectorSearchResult, VectorStoreService } from '../../packages/api-vectorstore/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
-import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
+import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
@@ -21,7 +21,7 @@ import {
   type Message,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { anchorProbe, registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { recordToolCalls } from '../fixtures/tool-call.js';
@@ -30,10 +30,6 @@ import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
-
-// 从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration merging 不在
-// 该路径生效——vitest 不做类型检查，用 never 断言绕过贡献点键约束（同 prompt-assembly.test.ts）。
-const POINT = 'agent:prompt' as never;
 
 /** 固定时间戳基准（2026-01-01 12:00 UTC），避免依赖当前时间 */
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -199,17 +195,6 @@ function baseMessages(userText = '还记得我上次说的吗'): Message[] {
 
 function injectedBlock(messages: Message[]): Message | undefined {
   return messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'));
-}
-
-/** 对照探针：用真插件登记一条贡献，全局键前缀即插件名（码元序可控）。 */
-function anchorProbe(name: string, id: string, anchor: string, out: string) {
-  return definePlugin({
-    name,
-    uses: { contributions },
-    apply(caps) {
-      caps.contributions.use.contribute(POINT, { id, anchor, build: () => out } as never);
-    },
-  });
 }
 
 describe('plugin-memory-vector: agent:prompt 贡献', () => {
@@ -582,12 +567,9 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
 
   it('索引侧：带 source 的内部注入（代发任务、定时任务、编排、子任务、平台事件合成的通知）不入向量库', async () => {
     const { host, store } = await setup({});
-    // 事件键经 declaration merging 声明，测试从源码路径导入拿不到增广——
-    // 以宽签名断言 emit（同文件 POINT 常量的 never 技法对双参 emit 会把实参也打成 never）
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
     // 存档把入站的 source 记在归档消息的元数据里（schema-message 的 Source），收录按归档消息判
-    const emitArchived = (incoming: Record<string, unknown>) =>
-      emitLoose('inbound:message:archived', {
+    const emitArchived = (incoming: IncomingMessage) =>
+      host.events.use.emit('inbound:message:archived', {
         sessionId: incoming.sessionId,
         incoming,
         archivedMessage: {
@@ -727,9 +709,8 @@ describe('索引文本 = 归档文本', () => {
     // 断链形态（2026-09 核实）：lancedb 中 15995 条裸 [图片] 占位符 vs 20 条带描述——
     // 索引侧 embed 的是 incoming.content，plugin-media 识别出的描述只进了归档，从未进向量空间。
     const { host, store, embedder } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
     const archivedText = '[小明(u1)]: 看这个\n[图片 | ref:abc123]\n[图片描述] 一只橘猫趴在键盘上';
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: {
         content: '看这个\n[图片 | ref:abc123]',
@@ -753,8 +734,7 @@ describe('索引文本 = 归档文本', () => {
 describe('索引侧取存档记下的说话事实', () => {
   it('被 @ 的人取存档的 Mentions（只算发言人自己写的），不从归档正文抽；发送者前缀的标签随条目记下', async () => {
     const { host, store } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: '<at id="u2">乙</at> 你看', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: {
@@ -772,8 +752,7 @@ describe('索引侧取存档记下的说话事实', () => {
 
   it('存档没记标签（没加发送者前缀）的入站条目不写标签键', async () => {
     const { host, store } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: '你好', sessionId: 's1', platform: 'webui', userId: 'u1' },
       archivedMessage: { role: 'user', content: '你好', timestamp: BASE_TS },
@@ -786,8 +765,7 @@ describe('索引侧取存档记下的说话事实', () => {
   it('她的回复里 @全体（<at id="all">）不是账号：assistant 条目与 extractMentions 都不算它', async () => {
     const reply = '<at id="u2">乙</at> <at id="all">全体成员</at> 开会了';
     const { host, store } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('assistant:message:archived', {
+    await host.events.use.emit('assistant:message:archived', {
       sessionId: 's1',
       message: { role: 'assistant', content: reply, timestamp: BASE_TS, metadata: { userId: 'bot1' } },
     });
@@ -802,16 +780,15 @@ describe('索引文本长度上限', () => {
     // 改取归档文本后，file-reader 烘进的 `--- 文件内容 ---` 块可达数万字，
     // embedder 超限抛错 → 只留一条 warn，消息从此不可召回。
     const { host, store, embedder } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
     const body = `[u1]: 看下这个配置\n--- 文件内容 ---\n${'配置行；'.repeat(3000)}`;
     // 让上限边界恰好落在一个代理对中间：前 3999 个 UTF-16 单元后接一个 emoji
     const boundaryBody = `${'x'.repeat(3999)}😀${'y'.repeat(50)}`;
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: '看下这个配置', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: body, timestamp: BASE_TS },
     });
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: 'x', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: boundaryBody, timestamp: BASE_TS + 1 },
@@ -830,13 +807,12 @@ describe('索引文本长度上限', () => {
 describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
   it('索引侧：assistant 落库事件入库带 role=assistant，user 入库带 role=user', async () => {
     const { host, store } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
     });
-    await emitLoose('assistant:message:archived', {
+    await host.events.use.emit('assistant:message:archived', {
       sessionId: 'onebot:1:group:2',
       message: {
         role: 'assistant',
@@ -859,10 +835,9 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
 
   it('索引侧：平台记的是这一轮的入口平台，与 user 侧同一口径，不从会话 id 取', async () => {
     const { host, store } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
     // WebUI 自己的会话，与 owner 从 WebUI 往群里插话那一轮的回复
     for (const sessionId of ['session-abcd1234', 'onebot:1:group:2']) {
-      await emitLoose('assistant:message:archived', {
+      await host.events.use.emit('assistant:message:archived', {
         sessionId,
         message: {
           role: 'assistant',
@@ -1088,8 +1063,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
 
   it('索引侧：assistant 落库内容是信封时，embed 与兜底 content 都取可见正文', async () => {
     const { host, store, embedder } = await setup({});
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('assistant:message:archived', {
+    await host.events.use.emit('assistant:message:archived', {
       sessionId: 'onebot:1:group:2',
       message: {
         role: 'assistant',

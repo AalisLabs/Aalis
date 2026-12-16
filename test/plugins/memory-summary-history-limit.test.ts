@@ -13,6 +13,7 @@ import { CONTROL_KINDS, type Message, WellKnownKinds } from '../../packages/sche
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { conversationOf, endTurn, fakeSummaryLLM, usageEvent } from '../fixtures/memory-summary.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 条数线是 agent 按会话解析好、记在这一轮用量事件里的 historyLimit：回合结束时的会话条数（这一轮最后一次调用的用量里会话
@@ -207,8 +208,7 @@ describe('plugin-memory-summary: 压完的条数', () => {
    * 形状
    */
   async function compressWithLate(historyLimit: number, count: number, markers = 0) {
-    let release!: () => void;
-    const gate = new Promise<void>(r => (release = r));
+    const { promise: gate, resolve: release } = deferred();
     const { host, id, save, shapes, summaryLLM } = await session(historyLimit, async request => {
       await gate;
       return keepAll(request);

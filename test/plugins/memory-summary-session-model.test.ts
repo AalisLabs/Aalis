@@ -72,7 +72,7 @@ async function setup({
   const composed: Array<{ prompt: string; maxTokens: number }> = [];
   const stub = {
     /** 请求里有的存档消息 */
-    inRequest: (history: Message[]) => history.slice(-4),
+    inRequest: (history: Message[]): Message[] | Promise<Message[]> => history.slice(-4),
     room: 1_000_000,
     reply: async (): Promise<FollowUpReply> => ({ content: '【保留原文】无\n【目标】ZZ 摘要', finishReason: 'stop' }),
   };
@@ -80,7 +80,7 @@ async function setup({
     host.provide.use(agent, {
       async followUp(sessionId: string, ask: FollowUpAsk) {
         asks.push(ask);
-        const history = stub.inRequest(await host.memory.use.getHistory(sessionId, Infinity));
+        const history = await stub.inRequest(await host.memory.use.getHistory(sessionId, Infinity));
         composed.push(ask.compose({ history, model: sessionLLM.model, room: stub.room }));
         return stub.reply();
       },
@@ -102,7 +102,6 @@ async function setup({
     seed(Array.from({ length: count }, (_, i) => ({ role: i % 2 === 0 ? 'user' : 'assistant', content: long(i) })));
   const active = () => host.memory.use.getHistory(session.id, Infinity);
   const summaryOf = async () => (await host.memory.use.getMetadata('summary', session.id))?.summary;
-  const compress = (sessionId = session.id) => host.compression.use.compress(sessionId, { reason: 'manual' });
   return {
     host,
     session,
@@ -117,7 +116,8 @@ async function setup({
     conversation,
     active,
     summaryOf,
-    compress,
+    compress: (sessionId = session.id) => host.compression.use.compress(sessionId, { reason: 'manual' }),
+    clear: () => host.hooks.use.run('memory:clear', { scope: 'session', sessionId: session.id, results: [] }),
   };
 }
 
@@ -280,12 +280,38 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     ]);
   });
 
+  it('读取待办时清空会话，不再向会话模型续问', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    s.host.provide.use(todoList, {
+      async get() {
+        await s.clear();
+        return [];
+      },
+      async clear() {},
+    });
+    await expect(s.compress()).rejects.toThrow('清空');
+    expect(s.asks).toHaveLength(0);
+  });
+
+  it('续问组装上文时清空会话，不再把压缩请求交给模型', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(4);
+    s.stub.inRequest = async messages => {
+      await s.clear();
+      return messages;
+    };
+    await expect(s.compress()).rejects.toThrow(/^压缩期间会话被清空$/);
+    expect(s.asks).toHaveLength(1);
+    expect(s.composed).toHaveLength(0);
+  });
+
   it('请求期间会话被清空：没压成，不写摘要', async () => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     await s.conversation(4);
     s.stub.reply = async () => {
-      await s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: s.session.id, results: [] });
-      return { content: '【保留原文】无\n【目标】ZZ 摘要', finishReason: 'stop' };
+      await s.clear();
+      return { content: '已截断', finishReason: 'length' };
     };
     await expect(s.compress()).rejects.toThrow('压缩期间会话被清空');
     expect(await s.summaryOf()).toBeUndefined();

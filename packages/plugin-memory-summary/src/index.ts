@@ -252,7 +252,12 @@ function summaryOf(text: string, finishReason: ChatResponse['finishReason']): { 
 
 function fitting(units: Unit[], room: number, weight: (unit: Unit) => number) {
   let start = units.length;
-  while (start > 0 && weight(units[start - 1]) <= room) room -= weight(units[--start]);
+  while (start > 0) {
+    const cost = weight(units[start - 1]);
+    if (!(cost <= room)) break;
+    room -= cost;
+    start--;
+  }
   return units.slice(start);
 }
 const transcriptTokens = (units: Unit[], todo?: string) =>
@@ -400,7 +405,7 @@ function followUpRequest(
 //
 // 通过 MemoryService 的 metadata API 持久化摘要，让摘要与对话历史共享同一存储后端。
 // namespace 固定为 'summary'，key 为 sessionId。
-// 保留尚带 Arrived 的原文时，摘要一并保存证明已判定的回合记录，不必留下整条回复。
+// 摘要带上较晚的回合记录，没装进这次请求的入站也能在下一次压缩时判定。
 type SummaryData = Record<string, unknown> & { summary: string; turnRecord?: Record<string, unknown> };
 
 const SUMMARY_NAMESPACE = 'summary';
@@ -504,8 +509,18 @@ async function run(caps: Caps): Promise<void> {
   logger.use.info('会话摘要插件已启动（摘要持久化经由 memory.metadata）');
 
   // 清理标记在途压缩，等它正在读的快照或正在提交的写入，不等模型返回。
-  type PendingCompression = { cleared: boolean; storage?: Promise<unknown> };
+  type PendingCompression = { cleared: boolean; storage?: Promise<unknown>; commit?: Promise<void> };
+  const clearing = new Set<(sessionId: string) => boolean>();
+  function isClearing(sessionId: string) {
+    for (const matches of clearing) if (matches(sessionId)) return true;
+    return false;
+  }
   const summarizing = new Map<string, PendingCompression>();
+  // 清理结束后只有未作废的任务还占用会话。
+  const busy = (id: string) => summarizing.get(id)?.cleared === false;
+  function checkActive(pending: PendingCompression) {
+    if (pending.cleared) throw new TextError(t('clearedDuring'));
+  }
 
   /** 每个会话最近一条真实回合的用量（带 turnId）：回合结束时只认这一轮的那条做判定 */
   const turnUsages = new Map<string, TokenUsageEvent>();
@@ -716,6 +731,7 @@ async function run(caps: Caps): Promise<void> {
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
+    checkActive(pending);
     const physical = physicalOf(model);
     /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
     const planOf = (tokens: number) => {
@@ -750,7 +766,7 @@ async function run(caps: Caps): Promise<void> {
     if (tail) lines.push(tail);
     const conversation = lines.join('\n');
     const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation);
-    if (pending.cleared) throw new TextError(t('clearedDuring'));
+    checkActive(pending);
     const kept = keptOf(reply, offered, budget, keepCap, sessionId);
     return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
   }
@@ -760,8 +776,8 @@ async function run(caps: Caps): Promise<void> {
    * 那条用户消息由 compose 按这次请求写（followUpRequest）。单位里每条的时间戳与正文都和请求一致的是「在上文里的」，其余是「更早的」：
    * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
    * 会话的模型；末尾这条消息的估算超过 room（装不下）时同样。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，
-   * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。请求期间被清空过的由调用方作废，
-   * pending 只交给改走的 summarize
+   * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。续问现组上文也会等待，
+   * 在 compose 交出请求前再看一次清理标记
    */
   async function summarizeFollowingUp(
     service: AgentService,
@@ -773,9 +789,11 @@ async function run(caps: Caps): Promise<void> {
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
+    checkActive(pending);
     /** compose 定下的这次请求能挑的单位、预算与保留上限 */
     let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
     const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
+      checkActive(pending);
       const sent = new Map(history.map(m => [m.timestamp, m.content]));
       const now = Date.now();
       const inside = (unit: Unit) =>
@@ -806,10 +824,12 @@ async function run(caps: Caps): Promise<void> {
     try {
       reply = await service.followUp(sessionId, { purpose: '摘要', signal: lifecycle.use.signal, compose });
     } catch (err) {
+      checkActive(pending);
       if (!(err instanceof CannotFollowUp)) modelFailure(err);
       logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
       return summarize(err.model, sessionId, span, units, previous, pending);
     }
+    checkActive(pending);
     const parsed = summaryOf(reply.content, reply.finishReason);
     const { offered, budget, keepCap } = offer!;
     const kept = keptOf(parsed, offered, budget, keepCap, sessionId);
@@ -831,7 +851,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 落定：写摘要 → 重读活跃历史 → 按压完的活跃条数（归档段之后的、段里照留的 stay）套条数规则
-   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）→ 写分隔标记。核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
+   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）。核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
    * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
    * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
    * 原样抛出。清空会话时由清理钩子等写入结束后删除摘要，不再写回上一份。
@@ -843,17 +863,12 @@ async function run(caps: Caps): Promise<void> {
     span: Message[],
     kept: Unit[],
     stay: readonly number[],
-    { data: previous, prior }: { data: SummaryData | undefined; prior: number },
+    { data: previous, prior, history }: Awaited<ReturnType<SummaryStore['snapshot']>>,
     summary: string,
     pending: PendingCompression,
   ): Promise<void> {
-    const at = Date.now();
-    const arrived = (i: number) => span[i].metadata?.[WellKnownMetadataKeys.Arrived] === true;
-    let record: unknown;
-    if (kept.some(unit => unit.at.some(arrived)) || stay.some(arrived)) {
-      const later = [...span].reverse().find(m => settledBefore([m]) > prior);
-      record = later?.metadata?.[WellKnownMetadataKeys.TurnRecord] ?? previous?.turnRecord;
-    }
+    const later = history.findLast(m => settledBefore([m]) > prior);
+    const record = later?.metadata?.[WellKnownMetadataKeys.TurnRecord] ?? previous?.turnRecord;
     await store.upsertSummary(sessionId, {
       summary,
       updatedAt: new Date().toISOString(),
@@ -863,7 +878,7 @@ async function run(caps: Caps): Promise<void> {
     let archived: number;
     try {
       const current = await provider.getHistory(sessionId, Infinity);
-      if (pending.cleared) throw new TextError(t('clearedDuring'));
+      checkActive(pending);
       lifecycle.use.signal.throwIfAborted();
 
       const after =
@@ -885,16 +900,6 @@ async function run(caps: Caps): Promise<void> {
       throw err;
     }
     logger.use.info(`会话已压缩: session=${sessionId}, 归档 ${archived} 条，保留 ${keep.length} 条原文`);
-    // 系统事件消息，供前端持久化显示压缩分隔线：正文是原文，文字对象另记，界面按读者语言显示
-    if (!messageArchive.present || selectedMemory() !== provider) return;
-    const compacted = t('compacted');
-    await messageArchive.use.saveMessage(sessionId, {
-      role: 'system',
-      kind: WellKnownKinds.EventMarker,
-      content: toSource(compacted),
-      timestamp: at,
-      metadata: { [WellKnownMetadataKeys.Text]: compacted },
-    });
   }
 
   // 在途的压缩（后台与手动）：清理等它们落定（见文末）
@@ -905,7 +910,7 @@ async function run(caps: Caps): Promise<void> {
    * summarize），写摘要、核对快照前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 withinHalfLine）、
    * 这次没装下的与切分点之后的消息（快照之后到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:step（kind 为 compress）报 start、done、error，报 done
    * 才算压成（界面据此写「对话已压缩」）。没压成（没有能对话的模型、模型失败、期间被清空或历史被改动、归档之前本插件开始关）时以原因拒绝，
-   * 不留下写入（已写的摘要回滚）；待摘要部分没有对话时什么都不做、不报进度；开始之前就失败的（正在压缩、记忆不在、读不出
+   * 归档失败时回滚摘要，清理期间由清理钩子等读写结束后删除摘要；待摘要部分没有对话时什么都不做、不报进度；开始之前就失败的（正在压缩、记忆不在、读不出
    * 历史）只拒绝，也不报。在途时记着，关闭时清理等它落定
    */
   function compressHistory(sessionId: string): Promise<void> {
@@ -917,7 +922,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   async function runCompression(sessionId: string): Promise<void> {
-    if (summarizing.has(sessionId)) throw new TextError(t('busy'));
+    if (isClearing(sessionId)) throw new TextError(t('clearedDuring'));
+    if (busy(sessionId)) throw new TextError(t('busy'));
     const now = Date.now();
     const pending: PendingCompression = { cleared: false };
     summarizing.set(sessionId, pending);
@@ -943,7 +949,7 @@ async function run(caps: Caps): Promise<void> {
       const reading = store.snapshot(sessionId);
       pending.storage = reading;
       const snapshot = await reading;
-      if (pending.cleared) throw new TextError(t('clearedDuring'));
+      checkActive(pending);
       const from = Math.max(settledBefore(snapshot.history), snapshot.prior);
       const span = snapshot.history.slice(0, cutPoint(snapshot.history, from));
       if (!span.some(entersSummary)) return;
@@ -958,10 +964,11 @@ async function run(caps: Caps): Promise<void> {
         sessionModel && agent.present
           ? await summarizeFollowingUp(agent.use, sessionId, span, units, previous, pending)
           : await summarize(summaryModel(), sessionId, span, units, previous, pending);
-      if (pending.cleared) throw new TextError(t('clearedDuring'));
+      checkActive(pending);
       // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空不会更新任务标记（写摘要之后才开始关的见 commitCompression）
       lifecycle.use.signal.throwIfAborted();
-      pending.storage = commitCompression(
+      const at = Date.now();
+      pending.commit = commitCompression(
         provider,
         store,
         sessionId,
@@ -972,6 +979,18 @@ async function run(caps: Caps): Promise<void> {
         summary,
         pending,
       );
+      pending.storage = pending.commit.then(async () => {
+        // 系统事件消息，供前端持久化显示压缩分隔线：正文是原文，文字对象另记，界面按读者语言显示
+        if (!messageArchive.present || selectedMemory() !== provider) return;
+        const compacted = t('compacted');
+        await messageArchive.use.saveMessage(sessionId, {
+          role: 'system',
+          kind: WellKnownKinds.EventMarker,
+          content: toSource(compacted),
+          timestamp: at,
+          metadata: { [WellKnownMetadataKeys.Text]: compacted },
+        });
+      });
       await pending.storage;
       compressions.set(sessionId, (compressions.get(sessionId) ?? 0) + 1);
       failures.delete(sessionId);
@@ -983,7 +1002,7 @@ async function run(caps: Caps): Promise<void> {
       if (started) await report('error');
       throw err;
     } finally {
-      summarizing.delete(sessionId);
+      if (summarizing.get(sessionId) === pending) summarizing.delete(sessionId);
     }
   }
 
@@ -994,6 +1013,11 @@ async function run(caps: Caps): Promise<void> {
     anchor: 'context',
     async build(view) {
       if (!view.sessionId) return null;
+      // 只等写摘要、核对与归档或回滚。这段只访问记忆后端，不组装提示；模型续问与分隔标记的事件派发都在它之外。
+      const commit = summarizing.get(view.sessionId)?.commit;
+      if (commit) await Promise.allSettled([commit]);
+      // 清理中止核对时，由清理钩子稍后删除临时摘要，这里不能把它放进提示。
+      if (isClearing(view.sessionId)) return null;
       const existing = (await new SummaryStore(memory.use).getSummary(view.sessionId))?.summary;
       return existing
         ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing}`
@@ -1042,7 +1066,7 @@ async function run(caps: Caps): Promise<void> {
     const start = turnStarts.get(data.turnId);
     if (usage?.turnId !== data.turnId || !start || start.cleared) return;
     if (start.compressions !== (compressions.get(sessionId) ?? 0)) return;
-    if (summarizing.has(sessionId)) return;
+    if (busy(sessionId) || isClearing(sessionId)) return;
     const failure = failures.get(sessionId);
     if (failure && ++failure.turns < Math.min(2 ** failure.count, MAX_RETRY_INTERVAL_TURNS)) return;
     const amounts = {
@@ -1073,15 +1097,10 @@ async function run(caps: Caps): Promise<void> {
       await next();
       return;
     }
-    const settle = async () => {
-      const storage: Promise<unknown>[] = [];
-      for (const [id, task] of summarizing) {
-        if (data.scope !== 'all' && id !== data.sessionId) continue;
-        task.cleared = true;
-        if (task.storage) storage.push(task.storage);
-      }
-      for (const turn of turnStarts.values())
-        if (data.scope === 'all' || turn.sessionId === data.sessionId) turn.cleared = true;
+    // 每次清理独立登记，同一范围的清理重叠时最后一个退出才放开。
+    const matches = (id: string) => data.scope === 'all' || id === data.sessionId;
+    const resetTurns = () => {
+      for (const turn of turnStarts.values()) if (matches(turn.sessionId)) turn.cleared = true;
       if (data.scope === 'all') {
         turnUsages.clear();
         lastUsages.clear();
@@ -1093,32 +1112,42 @@ async function run(caps: Caps): Promise<void> {
         failures.delete(data.sessionId);
         compressions.delete(data.sessionId);
       }
-      await Promise.allSettled(storage);
     };
-    await settle();
-    await next();
-    // 下游清历史期间也可能有人发起压缩。删摘要前要把这批读写一起收住。
-    await settle();
-
+    clearing.add(matches);
     try {
-      const store = new SummaryStore(memory.use);
-      if (data.scope === 'all') {
-        await store.clearAll(logger.use);
-        data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedAll') });
-        logger.use.info('所有会话摘要已清空');
-      } else if (data.sessionId) {
-        await store.clearSession(data.sessionId);
-        data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedSession') });
-        logger.use.info(`会话摘要已清空: session=${data.sessionId}`);
+      const storage: Promise<unknown>[] = [];
+      for (const [id, task] of summarizing) {
+        if (!matches(id)) continue;
+        task.cleared = true;
+        if (task.storage) storage.push(task.storage);
       }
-    } catch (err) {
-      data.results.push({
-        source: 'summary',
-        type: 'summary',
-        success: false,
-        message: t('clearFailed', { error: textOf(err) }),
-      });
-      logger.use.warn('摘要清空失败:', err);
+      resetTurns();
+      await Promise.allSettled(storage);
+      await next();
+      resetTurns();
+
+      try {
+        const store = new SummaryStore(memory.use);
+        if (data.scope === 'all') {
+          await store.clearAll(logger.use);
+          data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedAll') });
+          logger.use.info('所有会话摘要已清空');
+        } else if (data.sessionId) {
+          await store.clearSession(data.sessionId);
+          data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedSession') });
+          logger.use.info(`会话摘要已清空: session=${data.sessionId}`);
+        }
+      } catch (err) {
+        data.results.push({
+          source: 'summary',
+          type: 'summary',
+          success: false,
+          message: t('clearFailed', { error: textOf(err) }),
+        });
+        logger.use.warn('摘要清空失败:', err);
+      }
+    } finally {
+      clearing.delete(matches);
     }
   });
 

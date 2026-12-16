@@ -1,19 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import { LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
-import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
+import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
+import { anchorProbe, registerHubs } from '../fixtures/hubs.js';
+import { fakeSummaryLLM, holdStep, setupSummary } from '../fixtures/memory-summary.js';
 import { silentLogger } from '../helpers/silent-logger.js';
-
-// 测试从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration merging
-// 不在此路径生效，用 never 断言绕过键约束。
-const POINT = 'agent:prompt' as never;
 
 /** 摘要落库的 namespace（与插件内 SummaryStore 约定一致，经 memory 服务公开面种入） */
 const SUMMARY_NAMESPACE = 'summary';
@@ -58,17 +55,6 @@ async function setup() {
     throw new Error('plugin-memory-summary 未激活');
   }
   return { app, assembly, memory: store };
-}
-
-/** 换个身份往 agent:prompt 交一块固定文本的探针插件（登记自动归属这次激活，键前缀即插件名） */
-function anchorProbe(name: string, id: string, anchor: string, text: string) {
-  return definePlugin({
-    name,
-    uses: { contributions },
-    apply({ contributions }) {
-      contributions.use.contribute(POINT, { id, anchor, build: () => text } as never);
-    },
-  });
 }
 
 async function seedSummary(store: MemoryService, sessionId: string, summary: string): Promise<void> {
@@ -213,4 +199,65 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
     expect(summaryBlocks(messages)).toHaveLength(1);
     expect(messages).toHaveLength(lenAfterFirst);
   });
+});
+
+it.each(['回滚', '清理'])('生成期间提示照读上一份摘要，%s时不注入核对失败的摘要', async action => {
+  const generating = holdStep();
+  const checking = holdStep();
+  const model = fakeSummaryLLM({
+    reply: async () => {
+      await generating.wait();
+      return '回滚的旧内容';
+    },
+  });
+  const { app, host, memory, compression } = await setupSummary({}, model.model);
+  started.push(app);
+  await seedSummary(memory, 's', '已核实的摘要');
+  const prompt = async () => {
+    const messages: Message[] = [{ role: 'user', content: '下一轮' }];
+    await assemblePromptContributions(app.bind({ contributions, logger }), { sessionId: 's', messages }, []);
+    return messages.map(m => m.content).join('\n');
+  };
+  await memory.saveMessage('s', { role: 'user', timestamp: 10, content: '回滚的旧内容' });
+  const work = expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow(
+    action === '清理' ? '清空' : '历史被改动',
+  );
+  await generating.entered;
+  expect(await prompt()).toContain('已核实的摘要');
+  await memory.deleteMessagesByTimestamps('s', [10]);
+  const read = memory.getHistory.bind(memory);
+  vi.spyOn(memory, 'getHistory').mockImplementationOnce(async (...args) => {
+    await checking.wait();
+    return read(...args);
+  });
+  generating.release();
+  await checking.entered;
+  const next = prompt();
+  await new Promise(resolve => setImmediate(resolve));
+  const clearing =
+    action === '清理'
+      ? host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', types: ['summary'], results: [] })
+      : undefined;
+  checking.release();
+  const [text] = await Promise.all([next, work, clearing]);
+  if (action === '清理') return expect(text).toBe('下一轮');
+  expect(text).toContain('已核实的摘要');
+  expect(text).not.toContain('回滚的旧内容');
+});
+
+it('压缩分隔标记的监听方能在事件返回前组装包含已核实摘要的提示', async () => {
+  const { app, host, memory, compression } = await setupSummary();
+  started.push(app);
+  await memory.saveMessage('s', { role: 'user', content: '正文' });
+  const gate = holdStep();
+  host.events.use.on('message-archive:written', gate.wait);
+  const work = compression.compress('s', { reason: 'manual' });
+  await gate.entered;
+  const messages = baseMessages();
+  const prompt = assemblePromptContributions(app.bind({ contributions, logger }), { sessionId: 's', messages }, []);
+  await new Promise(resolve => setImmediate(resolve));
+  const text = findSummaryBlock(messages)?.content;
+  gate.release();
+  await Promise.all([prompt, work]);
+  expect(text).toContain('SUMMARY-TEXT');
 });

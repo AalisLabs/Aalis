@@ -10,13 +10,14 @@ import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { endTurn } from '../fixtures/memory-summary.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次摘要只认开头取到的 memory 实例。
 //
-// 读历史 → 调 LLM（数十秒到数分钟）→ 核对 → 写摘要 → 归档（失败则回滚摘要），中间 memory 胜者
+// 读历史 → 调 LLM（数十秒到数分钟）→ 写摘要 → 核对 → 归档（失败则回滚摘要），中间 memory 胜者
 // 可能换人，本插件不重启。摘要若每步现取胜者，就会从 A 读历史、在 A 上归档，摘要却写进 B；
 // 归档失败时的回滚也落到 B，把 A 的旧摘要盖在 B 上。
 // ════════════════════════════════════════════════════════════
@@ -25,14 +26,8 @@ const SESSION = 's-1';
 
 /** 挂起的 LLM：chat 被调用时通知测试，直到测试放行才返回摘要 */
 function gatedLLM() {
-  let release!: () => void;
-  const gate = new Promise<void>(r => {
-    release = r;
-  });
-  let called!: () => void;
-  const calledOnce = new Promise<void>(r => {
-    called = r;
-  });
+  const { promise: gate, resolve: release } = deferred();
+  const { promise: calledOnce, resolve: called } = deferred();
   const model: LLMModel = {
     id: 'gated',
     providerId: 'gated',
@@ -59,13 +54,9 @@ class StubMemory {
   async saveMessage(_sessionId: string, message: Message): Promise<void> {
     this.history.push(message);
   }
-  async getFullHistory(): Promise<Message[]> {
-    return this.history;
-  }
   async getHistory(): Promise<Message[]> {
     return [...this.history];
   }
-  async clearSession(): Promise<void> {}
   async archiveSpan(_sessionId: string, span: { count: number; keep: readonly number[] }): Promise<number> {
     this.spans.push(span);
     if (this.archiveError) throw this.archiveError;
@@ -80,10 +71,6 @@ class StubMemory {
   async deleteMetadata(ns: string, key: string): Promise<void> {
     this.metadata.delete(`${ns}/${key}`);
   }
-  async listMetadata(): Promise<never[]> {
-    return [];
-  }
-  async commitMetadata(): Promise<void> {}
 
   summary(): unknown {
     return this.metadata.get(`summary/${SESSION}`)?.summary;

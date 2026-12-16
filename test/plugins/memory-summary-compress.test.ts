@@ -13,6 +13,7 @@ import {
   startTurn,
   usageEvent,
 } from '../fixtures/memory-summary.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 压缩：切分点之前的活跃历史压成一份摘要（一次请求装不下时只压最早的那些），切分点之后到达的消息原样留在活跃历史里。
@@ -50,8 +51,7 @@ const settle = () => new Promise<void>(r => setTimeout(r, 20));
 
 /** 摘要模型挂在闸门上：放行前可以往会话里写消息、改历史 */
 function gatedLLM() {
-  let release!: () => void;
-  const gate = new Promise<void>(r => (release = r));
+  const { promise: gate, resolve: release } = deferred();
   const llm = fakeSummaryLLM({
     reply: async () => {
       await gate;
@@ -77,7 +77,7 @@ describe('plugin-memory-summary: 压缩随停用中止', () => {
       error() {},
       child: () => logger,
     };
-    const { app, memory, compression } = await setup({}, llm.model, logger as never);
+    const { app, memory, compression } = await setup({}, llm.model, logger);
     await seed(memory, 's', 3);
     const failure = compression.compress('s', { reason: 'manual' }).then(
       () => undefined,
@@ -129,8 +129,7 @@ describe('plugin-memory-summary: 手动压缩', () => {
   it('排在前面的监听方处理开始很慢：后面的监听方照样先收到开始、再收到结束', async () => {
     const { host, memory, compression } = await setup({}, fakeSummaryLLM().model);
     await seed(memory, 's', 3);
-    let release!: () => void;
-    const slow = new Promise<void>(r => (release = r));
+    const { promise: slow, resolve: release } = deferred();
     host.events.use.on('session:step', async info => {
       if (info.status === 'start') await slow;
     });
@@ -766,7 +765,7 @@ it('选留已越过截断点的 arrived 原文后，再压缩仍能接着压', a
   await mem.saveMessage('s', say(Date.now() + 100, '新输入'));
   await compression.compress('s', manual);
   expect(model.requests).toHaveLength(2);
-  expect((await mem.getMetadata('summary', 's'))?.turnRecord).toBeUndefined();
+  expect((await mem.getMetadata('summary', 's'))?.turnRecord).toEqual({ from: 2, outcome: 'replied' });
 });
 it.each([
   { summary: { text: '决定' } },
@@ -779,4 +778,28 @@ it.each([
   await expect(compression.compress('s', manual)).rejects.toThrow('损坏');
   expect(model.requests).toHaveLength(0);
   expect(await mem.getMetadata('summary', 's')).toMatchObject(data);
+});
+
+it.each([15, 30])('分块压缩保留较晚的截断点，下一次能继续压缩本次没装下的入站，摘要里的起点为 %i', async from => {
+  const model = fakeSummaryLLM({ contextLength: 6000, maxOutputTokens: 1024 });
+  const { memory, compression } = await setup({}, model.model);
+  await memory.saveMetadata('summary', 's', { summary: '前文', turnRecord: { from, outcome: 'replied' } });
+  await memory.saveMessage('s', { role: 'user', timestamp: 10, content: '长'.repeat(3000) });
+  await memory.saveMessage('s', { role: 'user', timestamp: 20, content: '已判定', metadata: { arrived: true } });
+  if (from < 30)
+    await memory.saveMessage('s', {
+      role: 'assistant',
+      timestamp: 40,
+      content: '答',
+      metadata: { turnRecord: { from: 30, outcome: 'replied' } },
+    });
+  await compression.compress('s', manual);
+  expect(model.text(0)).not.toContain('已判定');
+  const record = (await memory.getMetadata('summary', 's'))?.turnRecord;
+  await compression.compress('s', manual);
+  expect({ record, sent: model.text(1).includes('已判定'), left: await memory.countHistory('s') }).toEqual({
+    record: { from: 30, outcome: 'replied' },
+    sent: true,
+    left: 0,
+  });
 });

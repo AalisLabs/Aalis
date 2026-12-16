@@ -1,5 +1,7 @@
+import type { PromptAnchor } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
@@ -28,4 +30,15 @@ export async function use(app: App, module: PluginDefinition, config?: Record<st
   await app.plugins.register(module, config);
   const state = app.plugins.getPlugin(module.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
+}
+
+/** 在指定的提示槽位登记固定文本，供组装顺序的断言定位。 */
+export function anchorProbe(name: string, id: string, anchor: PromptAnchor, text: string) {
+  return definePlugin({
+    name,
+    uses: { contributions },
+    apply({ contributions }) {
+      contributions.use.contribute('agent:prompt', { id, anchor, build: () => text });
+    },
+  });
 }

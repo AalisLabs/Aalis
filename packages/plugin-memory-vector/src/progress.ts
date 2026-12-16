@@ -16,7 +16,7 @@
 
 import type { MemoryService } from '@aalis/api-memory';
 import type { Logger } from '@aalis/core';
-import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { type Message, settledBefore, WellKnownMetadataKeys } from '@aalis/schema-message';
 
 const PROGRESS_NAMESPACE = 'memory-vector-progress';
 const FLOOR_NAMESPACE = 'memory-vector';
@@ -48,6 +48,10 @@ interface ProgressDeps {
 interface SessionProgress {
   /** 该收录、还没落定的记录的时间戳 */
   pending: Set<number>;
+  /** 上次计算进度时最早的未完成位置。 */
+  earliest?: number;
+  /** 扫描与实时写入见过的最晚回合截断点。 */
+  cut: number;
   /** 见过的最后一条记录的时间戳 */
   last: number;
   /** 本次运行第一次见到的写入的时间戳：存量读到它之前为止 */
@@ -61,6 +65,8 @@ interface SessionProgress {
   /** 按时间顺序扫描，已扫描区间内只有尚未补完的消息还需要实时事件。 */
   scanned?: number;
   arrived: Set<number>;
+  /** 清空后按原时间戳重新写入，虽在已读区间内仍要收录。 */
+  reinserted?: Set<number>;
   /** 仅在读取存量期间保留已删除或已由实时事件接手的位置。 */
   skipped?: Set<number>;
   /** 扫描读页或等待队列时到达的改写，入队时取最后一份。 */
@@ -82,7 +88,7 @@ export function createProgress(deps: ProgressDeps) {
   function stateOf(sessionId: string): SessionProgress {
     let state = sessions.get(sessionId);
     if (!state) {
-      state = { pending: new Set(), last: Number.NEGATIVE_INFINITY, ready: false, arrived: new Set() };
+      state = { pending: new Set(), last: Number.NEGATIVE_INFINITY, ready: false, arrived: new Set(), cut: -Infinity };
       sessions.set(sessionId, state);
     }
     return state;
@@ -132,6 +138,29 @@ export function createProgress(deps: ProgressDeps) {
     return state.scan;
   }
 
+  /** 扫描与实时写入可交错。截断点只放行尚未定稿的入站，已经交给收录队列的仍由队列落定。 */
+  function track(state: SessionProgress, message: Message, timestamp: number) {
+    state.last = Math.max(state.last, timestamp);
+    const cut = settledBefore([message]);
+    if (cut > state.cut) {
+      state.cut = cut;
+      for (const ts of state.arrived) {
+        if (ts >= cut) continue;
+        state.arrived.delete(ts);
+        state.pending.delete(ts);
+      }
+    }
+    if (!deps.indexable(message)) return false;
+    const arrived = message.metadata?.[WellKnownMetadataKeys.Arrived] === true;
+    if (arrived) {
+      if (!(timestamp >= state.cut)) return false;
+      state.arrived.add(timestamp);
+    }
+    state.pending.add(timestamp);
+    if (state.earliest !== undefined && timestamp < state.earliest) state.earliest = timestamp;
+    return !arrived;
+  }
+
   async function scan(
     mem: MemoryService,
     sessionId: string,
@@ -156,13 +185,7 @@ export function createProgress(deps: ProgressDeps) {
         for (const message of rows) {
           if (skipped.has(message.timestamp)) continue;
           state.scanned = message.timestamp;
-          state.last = Math.max(state.last, message.timestamp);
-          if (!deps.indexable(message)) continue;
-          state.pending.add(message.timestamp);
-          if (message.metadata?.[WellKnownMetadataKeys.Arrived] === true) {
-            state.arrived.add(message.timestamp);
-            continue;
-          }
+          if (!track(state, message, message.timestamp)) continue;
           await deps.backfill(sessionId, () =>
             state.pending.has(message.timestamp) ? (state.rewritten!.get(message.timestamp) ?? message) : undefined,
           );
@@ -176,9 +199,12 @@ export function createProgress(deps: ProgressDeps) {
   }
 
   function target(state: SessionProgress) {
-    let upTo = state.last;
-    for (const timestamp of state.pending) upTo = Math.min(upTo, timestamp - 1);
-    return upTo;
+    if (!state.pending.size) return state.last;
+    if (state.earliest !== undefined && state.pending.has(state.earliest)) return state.earliest - 1;
+    let earliest = Infinity;
+    for (const timestamp of state.pending) earliest = Math.min(earliest, timestamp);
+    state.earliest = earliest;
+    return earliest - 1;
   }
 
   /**
@@ -234,6 +260,10 @@ export function createProgress(deps: ProgressDeps) {
         await ensureScan(id, stateOf(id));
       }
     },
+    /** 定稿事件到达就从未定稿集合取出，等进度期间也不能被后来的截断点放行。 */
+    takeArrival(sessionId: string, timestamp: number | undefined) {
+      return timestamp !== undefined && sessions.get(sessionId)?.arrived.delete(timestamp);
+    },
     /** 实时事件只等进度读回，不等全部存量补收。 */
     get loaded() {
       return loading;
@@ -241,7 +271,8 @@ export function createProgress(deps: ProgressDeps) {
     /** 已补收的区间不再逐条记键。扫描还在读这一页时，实时消息先接手就由扫描跳过。 */
     live(sessionId: string, timestamp: number | undefined) {
       const state = sessions.get(sessionId);
-      if (timestamp === undefined || state?.arrived.delete(timestamp)) return true;
+      if (timestamp === undefined || state?.reinserted?.delete(timestamp) || state?.arrived.delete(timestamp))
+        return true;
       if (covered(sessionId, state, timestamp)) return false;
       if (state?.skipped && timestamp < (state.firstWritten ?? Infinity)) {
         state.skipped.add(timestamp);
@@ -255,6 +286,7 @@ export function createProgress(deps: ProgressDeps) {
       if (!state) return;
       for (const ts of timestamps) {
         state.skipped?.add(ts);
+        state.reinserted?.delete(ts);
         state.arrived.delete(ts);
         state.pending.delete(ts);
       }
@@ -293,6 +325,7 @@ export function createProgress(deps: ProgressDeps) {
         state.last = Math.max(last ?? -Infinity, state.last);
         state.scanned = state.last;
         state.arrived.clear();
+        state.reinserted?.clear();
         state.pending.clear();
         state.ready = true;
         await advance(id, state);
@@ -304,11 +337,9 @@ export function createProgress(deps: ProgressDeps) {
       if (typeof timestamp !== 'number') return;
       const state = stateOf(sessionId);
       state.firstWritten ??= timestamp;
-      state.last = Math.max(state.last, timestamp);
-      if (deps.indexable(message)) {
-        state.pending.add(timestamp);
-        // 清空之后，判定才结束的入站可能以原来的时间戳重新写入。
-        if (covered(sessionId, state, timestamp)) state.arrived.add(timestamp);
+      if (track(state, message, timestamp) && covered(sessionId, state, timestamp)) {
+        state.reinserted ??= new Set();
+        state.reinserted.add(timestamp);
       }
       void ensureScan(sessionId, state);
       record(sessionId, state);

@@ -211,10 +211,11 @@ function parseLine(bytes: Uint8Array, file: string, n: number): Entry | undefine
     throw new TextError(unreadable(), { cause });
   }
   if (!isRecord(value)) throw new TextError(unreadable());
-  const { archived, ...message } = value;
-  // 可选字段写 null 与省略同义。
+  const { archived, role, content, timestamp } = value;
+  // 只取 storedMessage 保存的字段。可选字段写 null 与省略同义。
+  const message: Record<string, unknown> = { role, content, timestamp };
   for (const key of ['kind', 'name', 'toolCallId', 'reasoningContent', 'toolCalls', 'metadata', 'segments']) {
-    if (message[key] === null) delete message[key];
+    if (value[key] != null) message[key] = value[key];
   }
   if (!isStoredMessage(message) || (archived !== undefined && typeof archived !== 'boolean'))
     throw new TextError(unreadable());
@@ -360,11 +361,6 @@ class LineIndex {
     return lo;
   }
 
-  /** 时间在 [from, to] 之间的行 */
-  between(from: number, to: number): Row[] {
-    return this.rows(this.search(from), this.search(to, true));
-  }
-
   /** 文件末尾追加了 rows（按时间排好）之后的表：同毫秒的排在已有的之后。不晚于每一新行的已有行整段搬过去 */
   appended(rows: readonly Row[], stamp: Stamp | undefined): LineIndex {
     const length = this.data.length + rows.length * STRIDE;
@@ -394,6 +390,11 @@ class LineIndex {
     data.set(this.data.subarray(i * STRIDE), at);
     return new LineIndex(this.file, data, stamp);
   }
+}
+
+/** 同一毫秒的全部记录，归档在前，活跃在后。 */
+function atTimestamp(archive: LineIndex, active: LineIndex, ts: number): Row[] {
+  return [archive, active].flatMap(index => index.rows(index.search(ts), index.search(ts, true)));
 }
 
 /**
@@ -476,11 +477,12 @@ async function scanBack(
   index: LineIndex,
   { from = 0, chunk, limit }: { from?: number; chunk: number; limit: number },
   keep: (message: Stored) => boolean,
-  wanted: (row: Row) => boolean = () => true,
+  wanted?: (row: Row) => boolean,
 ): Promise<Array<{ row: Row; message: Stored }>> {
   const found: Array<{ row: Row; message: Stored }> = [];
   for (let end = index.size; end > from && found.length < limit; end -= chunk) {
-    const rows = index.rows(Math.max(from, end - chunk), end).filter(wanted);
+    const batch = index.rows(Math.max(from, end - chunk), end);
+    const rows = wanted ? batch.filter(wanted) : batch;
     const messages = await readRows(rows);
     for (let i = rows.length - 1; i >= 0 && found.length < limit; i--) {
       if (keep(messages[i])) found.push({ row: rows[i], message: messages[i] });
@@ -979,7 +981,7 @@ class FilesMemoryService implements MemoryService {
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
-      const hits = [...archive.between(timestamp, timestamp), ...active.between(timestamp, timestamp)];
+      const hits = atTimestamp(archive, active, timestamp);
       const old = await readRows(hits);
       await this.rewriteBoth(
         session,
@@ -996,7 +998,7 @@ class FilesMemoryService implements MemoryService {
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
-      const hits = [...doomed].flatMap(ts => [...archive.between(ts, ts), ...active.between(ts, ts)]);
+      const hits = [...doomed].flatMap(ts => atTimestamp(archive, active, ts));
       await this.rewriteBoth(session, active, archive, new Map(hits.map(row => [row, undefined])));
       return hits.length;
     });

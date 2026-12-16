@@ -23,6 +23,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 向量只能与同一 embedding 模型算出的向量比较。换成同维度的另一模型后，
@@ -218,13 +219,12 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
   it('索引：新写入的 user 与 assistant 向量都带提供者的 modelId；提供者未声明时不带该键', async () => {
     for (const modelId of ['test:A', undefined]) {
       const { host, added } = await setup({ modelId });
-      const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-      await emitLoose('inbound:message:archived', {
+      await host.events.use.emit('inbound:message:archived', {
         sessionId: 's1',
         incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
         archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
       });
-      await emitLoose('assistant:message:archived', {
+      await host.events.use.emit('assistant:message:archived', {
         sessionId: 's1',
         message: { role: 'assistant', content: '我自己的回复', timestamp: BASE_TS + 1 },
       });
@@ -239,10 +239,8 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
   });
 
   it('算向量途中同一个 id 换了新实例：记下的 modelId 出自算这条向量的那一家', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(r => (release = r));
-    let entered!: () => void;
-    const started = new Promise<void>(r => (entered = r));
+    const { promise: gate, resolve: release } = deferred();
+    const { promise: started, resolve: entered } = deferred();
     const slow: EmbeddingService = {
       modelId: 'test:A',
       async embed() {
@@ -252,8 +250,7 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
       },
     };
     const { host, offEmbedding, added } = await setup({ embedder: slow });
-    const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
-    await emitLoose('inbound:message:archived', {
+    await host.events.use.emit('inbound:message:archived', {
       sessionId: 's1',
       incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
@@ -577,10 +574,8 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
  * entered 在阻塞时兑现，release 后继续
  */
 function holdFirst(service: MemoryService, method: 'getMetadata' | 'saveMetadata') {
-  let release!: () => void;
-  const gate = new Promise<void>(r => (release = r));
-  let enter!: () => void;
-  const entered = new Promise<void>(r => (enter = r));
+  const { promise: gate, resolve: release } = deferred();
+  const { promise: entered, resolve: enter } = deferred();
   const target = service as unknown as Record<typeof method, (...args: unknown[]) => Promise<unknown>>;
   const original = target[method].bind(service);
   target[method] = async (...args: unknown[]) => {

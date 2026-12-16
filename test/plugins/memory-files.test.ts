@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { copyMemory } from '../../packages/api-memory/src/copy.js';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { isStoredMessage, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
@@ -554,6 +554,9 @@ describe('消息文件', () => {
       msg('b2', 2000),
     ]);
     expect(await mem.readEntries('s', { limit: 10 })).toEqual(entries);
+    // 分页：取够条数后取完那一毫秒，下一页从晚于它的起，两个文件里同一毫秒的都不再交回
+    expect(await mem.readEntries('s', { limit: 1 })).toEqual(entries.slice(0, 3));
+    expect(await mem.readEntries('s', { after: 1000, limit: 1 })).toEqual(entries.slice(3));
     const cold = await reopen(dir);
     expect(await cold.mem.readEntries('s', { limit: 10 })).toEqual(entries);
     expect(contents(await cold.mem.getHistory('s', Infinity))).toEqual(['a2', 'b2']);
@@ -1085,13 +1088,20 @@ it.each([
   expect(atClose).toBe(true);
 });
 
-it.each([{ images: { length: 1 } }, { images: [42] }])('图片字段损坏时指出文件和行号，拒绝 $images', async ({
-  images,
-}) => {
+it.each([
+  { images: { length: 1 } },
+  { images: [42] },
+  { audios: [7] },
+  { replay: { format: 'f', data: {} } },
+  { extra: true },
+])('读消息时略去存储字段之外的内容，保留这一行 %j', async extra => {
   const { mem, dir } = await open();
   await mkdir(join(dir, 'messages'), { recursive: true });
-  await writeFile(messagesFile(dir, 's'), `${JSON.stringify({ ...msg('图', 1), images })}\n`, { flag: 'wx' });
-  await expect(mem.getHistory('s', 10)).rejects.toThrow(/s\.jsonl.*1/);
+  const message = msg('样本', 1);
+  const row = { ...message, ...extra };
+  expect(isStoredMessage(row)).toBe(true);
+  await writeFile(messagesFile(dir, 's'), `${JSON.stringify(row)}\n`, { flag: 'wx' });
+  expect(await mem.getHistory('s')).toStrictEqual([message]);
 });
 
 it('元数据的更新时间溢出时应按无效时间处理', async () => {

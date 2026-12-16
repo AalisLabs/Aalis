@@ -15,8 +15,22 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import type { Message, TurnRecord } from '../../packages/schema-message/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 import { registerHubs } from './hubs.js';
+
+export function holdStep() {
+  const entered = deferred();
+  const gate = deferred();
+  return {
+    entered: entered.promise,
+    wait() {
+      entered.resolve();
+      return gate.promise;
+    },
+    release: gate.resolve,
+  };
+}
 
 /** 固定本地时间，用户行的预期值独立于生产代码的时间格式化 */
 export const BASE_TIMESTAMP = new Date(2001, 0, 2, 3, 4).getTime();
@@ -114,7 +128,7 @@ export async function setupSummary(
 }
 
 /** 判定用到的量；没给的取窗口 1000、裁剪预算 1000（默认压缩线 0.8 下有效阈值为 800）、会话条数 0 */
-export interface TurnAmounts {
+interface TurnAmounts {
   used: number;
   compressible: number;
   contextWindow?: number;
@@ -175,8 +189,7 @@ export function startTurn(host: Host, sessionId: string, options: TurnOptions = 
   const turnId = `turn-${++turns}`;
   const platform = options.platform ?? 'webui';
   const inputs = [{ message: { content: '', sessionId, platform } }];
-  let finish!: (amounts?: TurnAmounts) => void;
-  const ending = new Promise<TurnAmounts | undefined>(r => (finish = r));
+  const { promise: ending, resolve: finish } = deferred<TurnAmounts | undefined>();
   const running = host.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs }, async () => {
     const amounts = await ending;
     if (amounts) await host.events.use.emit('token:usage', usageEvent(sessionId, amounts, { turnId, platform }));

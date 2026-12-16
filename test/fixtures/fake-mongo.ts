@@ -70,7 +70,7 @@ const upserted = (filter: Filter, update: Update) => ({
  * 认不了的写法：投影（project）只支持列出要取的顶层字段；不建索引、不查唯一约束；批量写只认 updateOne（可带 upsert）与 deleteOne；
  * 不模拟写入出错（文档过大、连接断开），insertMany、bulkWrite 有序与无序的分别看不出。这些在真库上的表现由真库核对
  */
-export function fakeCollection() {
+function fakeCollection() {
   const docs: Doc[] = [];
   let next = 0;
   const insert = (doc: Record<string, unknown>) => {

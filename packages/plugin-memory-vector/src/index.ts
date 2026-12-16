@@ -641,6 +641,7 @@ async function run(caps: Caps): Promise<void> {
     sessionId: string;
     message: Message;
     rewrite?: Rewrite;
+    ready?: Promise<void>;
     cancelled?: 'switch' | 'removed';
     writing?: boolean;
   };
@@ -659,7 +660,7 @@ async function run(caps: Caps): Promise<void> {
   let takenOver: Set<string> | undefined;
   const { signal } = lifecycle.use;
 
-  async function finishItem(item: PendingIndexItem) {
+  async function finishItem(item: PendingIndexItem, tracker = progress) {
     if (item.rewrite && item.cancelled !== 'switch' && !signal.aborted) {
       const { mem, key, saved } = item.rewrite;
       await saved;
@@ -670,7 +671,7 @@ async function run(caps: Caps): Promise<void> {
       }
     }
     if (!item.cancelled && item.kind !== 'rewritten' && item.message.timestamp !== undefined)
-      progress.settled(item.sessionId, item.message.timestamp);
+      tracker.settled(item.sessionId, item.message.timestamp);
   }
 
   function enqueueIndexMessage(item: PendingIndexItem): void {
@@ -678,8 +679,9 @@ async function run(caps: Caps): Promise<void> {
     if (cfg.indexing.maxQueueSize > 0 && pendingIndexMessages.length > cfg.indexing.maxQueueSize) {
       const dropped = pendingIndexMessages.splice(0, pendingIndexMessages.length - cfg.indexing.maxQueueSize);
       logger.use.warn(`向量索引队列过长，已丢弃 ${dropped.length} 条最旧待索引消息`);
-      // 丢掉的算落定，不留到下次启动补收
-      for (const old of dropped) void finishItem(old);
+      // 丢掉的算落定。等进度时可能切换后端，出队的任务只能更新原后端的进度。
+      const tracker = progress;
+      for (const old of dropped) void (old.ready ?? Promise.resolve()).then(() => finishItem(old, tracker));
     }
     drainIndexQueue();
   }
@@ -743,6 +745,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 同一条按到达次序写。改写只替换存在的向量，补收则无论原来有没有都写。 */
   async function indexEntry(item: PendingIndexItem, previous?: Promise<void>) {
+    if (item.ready) await item.ready;
     const { kind, sessionId, message } = item;
     const { timestamp } = message;
     try {
@@ -751,7 +754,7 @@ async function run(caps: Caps): Promise<void> {
       const entry = await (message.role === 'assistant'
         ? assistantEntry(sessionId, message)
         : userEntry(sessionId, message));
-      if (!entry || item.cancelled || signal.aborted) return;
+      if (item.cancelled || signal.aborted || (!entry && kind !== 'rewritten')) return;
       const store = pinned(vectorstore);
       item.writing = true;
       if (kind !== 'live') {
@@ -761,7 +764,7 @@ async function run(caps: Caps): Promise<void> {
         }
         if ((await store.deleteByFilter({ sessionId, timestamp })) === 0 && kind === 'rewritten') return;
       }
-      await store.add(entry.vec, entry.metadata);
+      if (entry) await store.add(entry.vec, entry.metadata);
       await store.save();
     } catch (err) {
       if (!signal.aborted)
@@ -818,19 +821,30 @@ async function run(caps: Caps): Promise<void> {
     return { vec, metadata };
   }
 
-  /** 收录事件带来的一条：该收录、补收没处理过的排进队列 */
-  async function indexLive(sessionId: string, message: Message, incoming?: IncomingMessage) {
+  /** 先占住队列和同一位置的次序，等进度时回滚、清空与切换后端也能作废这条收录。 */
+  function indexLive(sessionId: string, message: Message, incoming?: IncomingMessage) {
     if (!indexable(message)) return;
+    const item: PendingIndexItem = { kind: 'live', sessionId, message };
     const tracker = progress;
-    await tracker.loaded;
-    if (tracker !== progress || signal.aborted) return;
-    if (!tracker.live(sessionId, message.timestamp)) {
-      // 判定完成不代表附件识别已落定。归档带来补齐后的正文时，按改写替换扫描得到的条目。
-      if (incoming && (incoming.attachments?.length || incoming.content !== message.content))
-        return reindex(sessionId, [message]);
-      return;
-    }
-    enqueueIndexMessage({ kind: 'live', sessionId, message });
+    const arrived = tracker.takeArrival(sessionId, message.timestamp);
+    item.ready = Promise.resolve(tracker.loaded).then(async () => {
+      if (
+        item.cancelled ||
+        signal.aborted ||
+        tracker !== progress ||
+        arrived ||
+        tracker.live(sessionId, message.timestamp)
+      )
+        return;
+      // 已扫描的入站补齐了附件或正文，按改写处理，仍排在后续改写之前。
+      if (incoming && (incoming.attachments?.length || incoming.content !== message.content)) {
+        item.kind = 'rewritten';
+        item.rewrite = recordRewrite(sessionId, message);
+        await item.rewrite?.saved;
+      } else item.cancelled = 'removed';
+    });
+    enqueueIndexMessage(item);
+    return item.ready;
   }
 
   // 与 plugin-user-profile 等「派生持久数据」插件统一锚点：仅对已成功落库的入站消息建索引，
@@ -883,27 +897,29 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // 改写可能早于收录进度，只记位置，重启时读最新正文。按事件顺序入队，不能让位置写入的先后改变收录次序。
-  events.use.on('memory:messages-rewritten', ({ sessionId, messages }) => reindex(sessionId, messages));
-  async function reindex(sessionId: string, messages: readonly Message[]) {
+  function recordRewrite(sessionId: string, message: Message) {
+    const timestamp = message.timestamp!;
+    takenOver?.add(position(sessionId, timestamp));
+    progress.rewritten(sessionId, timestamp, message);
     const mem = selectedMemory();
+    if (!mem) return;
+    const key = crypto.randomUUID();
+    const saved = mem
+      .saveMetadata(REWRITES, key, { sessionId, timestamp })
+      .catch(err => logger.use.warn('记下向量改写位置失败:', err));
+    return { mem, key, saved };
+  }
+
+  events.use.on('memory:messages-rewritten', async ({ sessionId, messages }) => {
     const saves: Promise<void>[] = [];
     for (const message of messages) {
       if (message.timestamp === undefined || (message.role !== 'assistant' && message.role !== 'user')) continue;
-      takenOver?.add(position(sessionId, message.timestamp));
-      progress.rewritten(sessionId, message.timestamp, message);
-      let rewrite: Rewrite | undefined;
-      if (mem) {
-        const key = crypto.randomUUID();
-        const saved = mem
-          .saveMetadata(REWRITES, key, { sessionId, timestamp: message.timestamp })
-          .catch(err => logger.use.warn('记下向量改写位置失败:', err));
-        rewrite = { mem, key, saved };
-        saves.push(saved);
-      }
+      const rewrite = recordRewrite(sessionId, message);
+      if (rewrite) saves.push(rewrite.saved);
       enqueueIndexMessage({ kind: 'rewritten', sessionId, message, rewrite });
     }
     await Promise.all(saves);
-  }
+  });
 
   async function resumeRewrites(mem: MemoryService, signal: AbortSignal) {
     const live = new Set<string>();
@@ -1242,7 +1258,7 @@ async function run(caps: Caps): Promise<void> {
                 '这个会话关了跨会话召回时只能是 session。',
             },
             contextWindow: {
-              type: 'number',
+              type: 'integer',
               description:
                 `命中后是否再取该消息在原会话中前后 N 条相邻消息（含 user/assistant/notice/tool）还原情景。` +
                 `0 = 仅命中本身。建议 2~5。负数会报错。` +
@@ -1262,27 +1278,30 @@ async function run(caps: Caps): Promise<void> {
     policy: RECALL_POLICY,
     touches: ['session:read'],
     handler: async (args, callCtx): Promise<string> => {
-      const query = String(args.query ?? '').trim();
+      const {
+        query: rawQuery,
+        topK,
+        contextWindow = cfg.contextExpand.window,
+        crossSession = true,
+        scope: requestedScope,
+      } = args as {
+        query: string;
+        topK?: number;
+        contextWindow?: number;
+        crossSession?: boolean;
+        scope?: 'session' | 'all';
+      };
+      const query = rawQuery.trim();
       if (!query) return JSON.stringify({ error: 'query 不能为空' });
 
-      const requestedTopK = Math.min(15, Math.max(1, Number(args.topK) || cfg.search.topK));
-
-      // contextWindow：默认沿用插件配置；提供时校验非负整数，取 min(cfg, requested)
-      let effectiveWindow = cfg.contextExpand.window;
-      if (args.contextWindow !== undefined && args.contextWindow !== null) {
-        const w = Number(args.contextWindow);
-        if (w < 0 || !Number.isInteger(w)) {
-          return JSON.stringify({ error: 'contextWindow 必须是非负整数（0 表示仅命中本身）' });
-        }
-        effectiveWindow = Math.min(cfg.contextExpand.window, w);
-      }
-      // crossSession：取 cfg AND requested（任一为 false 都收紧到 false）
-      const effectiveCrossSession =
-        cfg.contextExpand.crossSession && (args.crossSession === undefined ? true : Boolean(args.crossSession));
+      const requestedTopK = Math.min(15, Math.max(1, topK || cfg.search.topK));
+      if (contextWindow < 0) return JSON.stringify({ error: 'contextWindow 必须是非负整数（0 表示仅命中本身）' });
+      const effectiveWindow = Math.min(cfg.contextExpand.window, contextWindow);
+      const effectiveCrossSession = cfg.contextExpand.crossSession && crossSession;
 
       const curSessionId = callCtx.sessionId;
       // scope 只能收窄：传 session 或这个会话关了跨会话召回时只在本会话树里找
-      const crossRecall = args.scope !== 'session' && crossSessionRecallOf(curSessionId, callCtx.platform);
+      const crossRecall = requestedScope !== 'session' && crossSessionRecallOf(curSessionId, callCtx.platform);
       const scope = crossRecall ? 'all' : 'session';
 
       // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。别的会话的命中按会话管理给的判定逐条留：对这一轮的

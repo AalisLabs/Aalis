@@ -5,13 +5,14 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import vector from '../../packages/plugin-memory-vector/src/index.js';
 import * as progress from '../../packages/plugin-memory-vector/src/progress.js';
-import { recordTools } from '../fixtures/bound-tools.js';
+import type { Message } from '../../packages/schema-message/src/index.js';
+import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -54,6 +55,7 @@ async function setup() {
   async function start(
     opts: {
       block?: string;
+      withoutMemory?: boolean;
       embedded?: string[];
       writing?: ReturnType<typeof hold>;
       warn?: (...args: unknown[]) => void;
@@ -76,7 +78,7 @@ async function setup() {
     await registerHubs(app);
     const host = app.bind({ provide, events, hooks });
     const gate = hold();
-    host.provide.use(memory, mem);
+    if (!opts.withoutMemory) host.provide.use(memory, mem);
     host.provide.use(sessionManager, { getSession: () => undefined, listSessions: () => [{ id: sessionId }] } as never);
     host.provide.use(embedding, {
       modelId: 'test:A',
@@ -115,8 +117,8 @@ async function setup() {
         return size - kept.length;
       },
     });
-    const { handlers, service } = recordTools();
-    host.provide.use(tools, service);
+    const registered: Omit<RegisteredTool, 'pluginName'>[] = [];
+    host.provide.use(tools, stubBoundTools({ onRegister: tool => registered.push(tool) }));
     await app.plugins.register(sessionValuesPlugin({}));
     await app.plugins.register(vector, {
       search: { perItemMaxChars: opts.chars ?? 0, minScore: 0 },
@@ -126,8 +128,10 @@ async function setup() {
     if (app.plugins.getPlugin(vector.name)?.state !== 'active') throw new Error('向量记忆未激活');
     await flush();
     const bus = host.events.use;
+    const recall = registered.find(tool => tool.definition.function.name === 'memory_recall')!;
     return {
       bus,
+      parameters: recall.definition.function.parameters,
       host,
       app,
       gate,
@@ -142,6 +146,13 @@ async function setup() {
         await bus.emit('assistant:message:archived', { sessionId, message });
         await flush();
       },
+      inbound(archivedMessage: Message & { content: string; timestamp: number }) {
+        return bus.emit('inbound:message:archived', {
+          sessionId,
+          incoming: { sessionId, platform: 'webui', content: archivedMessage.content },
+          archivedMessage,
+        });
+      },
       async clearHistory(types?: string[]) {
         const results: HookContextMap['memory:clear']['results'] = [];
         await host.hooks.use.run('memory:clear', { scope: 'session', sessionId, types, results }, async () => {
@@ -150,24 +161,29 @@ async function setup() {
         });
       },
       async clear(scope: 'all' | 'session' = 'session') {
-        const results: { success: boolean }[] = [];
+        const results: HookContextMap['memory:clear']['results'] = [];
         await host.hooks.use.run('memory:clear', {
           scope,
           sessionId,
           types: ['vector'],
-          results: results as never[],
+          results,
         });
         expect(results.map(r => r.success)).toContain(true);
       },
-      async recall(signal?: AbortSignal, contextWindow?: number) {
-        return JSON.parse(
-          await handlers.get('memory_recall')!(
-            { query: '检索', scope: 'session', contextWindow },
-            toolContext({ sessionId, signal }),
-          ),
-        );
+      async recall(signal?: AbortSignal, contextWindow?: number, query = '检索') {
+        const args = { query, scope: 'session', contextWindow };
+        return JSON.parse((await recall.handler(args, toolContext({ sessionId, signal }))) as string);
       },
     };
+  }
+  function holdProgressRead() {
+    const gate = hold();
+    const list = mem.listMetadata.bind(mem);
+    vi.spyOn(mem, 'listMetadata').mockImplementation(async ns => {
+      if (ns === 'memory-vector-progress') await gate.wait();
+      return list(ns);
+    });
+    return gate;
   }
   function holdFirstPage() {
     const page = hold();
@@ -179,7 +195,7 @@ async function setup() {
     });
     return page;
   }
-  return { mem, entries, start, hold, holdFirstPage, contents: () => entries.map(e => e.content) };
+  return { mem, entries, start, hold, holdFirstPage, holdProgressRead, contents: () => entries.map(e => e.content) };
 }
 
 it('存量收录落定后释放在途任务表中的全部记录', async () => {
@@ -213,14 +229,10 @@ for (const action of ['清空', '回滚']) {
 }
 it('启动读到未补完的入站，补完后收录中止，下次应补收', async () => {
   const { start, mem, contents } = await setup();
-  await mem.saveMessage(sessionId, { role: 'user', content: '初稿', timestamp: 2, metadata: { arrived: true } });
+  await mem.saveMessage(sessionId, arrived(2, '初稿'));
   const w = await start({ block: '定稿' });
   await mem.replaceMessageAt(sessionId, 2, '定稿', {});
-  await w.bus.emit('inbound:message:archived', {
-    sessionId,
-    incoming: { content: '定稿', sessionId, platform: 'webui' },
-    archivedMessage: { role: 'user', content: '定稿', timestamp: 2 },
-  });
+  await w.inbound({ role: 'user', content: '定稿', timestamp: 2 });
   await w.gate.entered;
   await w.stop();
   await start();
@@ -229,7 +241,7 @@ it('启动读到未补完的入站，补完后收录中止，下次应补收', a
 it('进度之前仍有未落定输入时，只清向量也应在重启后保持清空', async () => {
   const { start, mem, contents } = await setup();
   const w = await start();
-  const message = { role: 'user' as const, content: '未判定', timestamp: 2, metadata: { arrived: true } };
+  const message = arrived(2, '未判定');
   await mem.saveMessage(sessionId, message);
   await w.bus.emit('message-archive:written', { sessionId, message });
   await w.live(3, '已清内容');
@@ -331,7 +343,7 @@ it('最低相似度为零表示不过滤，负余弦的唯一候选也应返回'
 it('回滚删除未补完记录后，后续新消息的进度应能前进', async () => {
   const { start, mem, contents } = await setup();
   const w = await start();
-  const message = { role: 'user' as const, content: '尚未判定', timestamp: 2, metadata: { arrived: true } };
+  const message = arrived(2, '尚未判定');
   await mem.saveMessage(sessionId, message);
   await w.bus.emit('message-archive:written', { sessionId, message });
   await mem.deleteMessagesByTimestamps(sessionId, [2]);
@@ -361,17 +373,13 @@ it('全局清空同时撤掉等待中的向量任务，重启不补收已清消�
 
 it('扫描取回前由实时事件补完的入站，在收录完成前挡住后续进度', async () => {
   const { start, mem, holdFirstPage, contents } = await setup();
-  await mem.saveMessage(sessionId, { role: 'user', content: '初稿', timestamp: 2, metadata: { arrived: true } });
+  await mem.saveMessage(sessionId, arrived(2, '初稿'));
   await mem.saveMessage(sessionId, reply(3, '后续'));
   const page = holdFirstPage();
   const w = await start({ block: '定稿', concurrency: 2 });
   await page.entered;
   await mem.replaceMessageAt(sessionId, 2, '定稿', {});
-  await w.bus.emit('inbound:message:archived', {
-    sessionId,
-    incoming: { content: '定稿', sessionId, platform: 'webui' },
-    archivedMessage: { role: 'user', content: '定稿', timestamp: 2 },
-  });
+  await w.inbound({ role: 'user', content: '定稿', timestamp: 2 });
   await w.gate.entered;
   page.release();
   await flush();
@@ -393,12 +401,23 @@ it('清空时已有写入进入向量库，等写入结束再删除', async () =
   await flush();
   expect(contents()).toEqual([]);
 });
-it('召回工具拒绝小数扩窗，允许零窗口', async () => {
+it('召回工具声明整数扩窗，拒绝负数并允许零窗口', async () => {
+  const { start, mem } = await setup();
+  const w = await start({ window: 1 });
+  await mem.saveMessage(sessionId, reply(1, '较早'));
+  await mem.saveMessage(sessionId, reply(2, '相邻'));
+  await w.live(3, '命中');
+  expect(w.parameters).toMatchObject({ properties: { contextWindow: { type: 'integer' } } });
+  expect(await w.recall(undefined, -1)).toMatchObject({ error: expect.stringContaining('非负整数') });
+  const result = await w.recall(undefined, 0);
+  expect(result).toMatchObject({ ok: true, results: [{ text: expect.stringContaining('命中') }] });
+  expect(result.results[0].context).toBeUndefined();
+  expect((await w.recall(undefined, 5)).results[0].context).toMatchObject([{ text: expect.stringContaining('相邻') }]);
+});
+it('召回工具拒绝仅有空白字符的查询', async () => {
   const { start } = await setup();
   const w = await start();
-  await w.live(2, '命中');
-  expect(await w.recall(undefined, 1.5)).toMatchObject({ error: expect.stringContaining('非负整数') });
-  expect(JSON.stringify(await w.recall(undefined, 0))).toContain('命中');
+  expect(await w.recall(undefined, undefined, '  ')).toEqual({ error: 'query 不能为空' });
 });
 it('收录写入失败的告警区分补收与实时回复', async () => {
   const warn = vi.fn();
@@ -742,19 +761,17 @@ it('空库也应返回实际检索范围', async () => {
 it('四倍条数的输入裁到4000字符，拼接的字符总数应在八倍以内', async () => {
   const { start } = await setup();
   const w = await start();
-  const all: ReadonlyArray<{ spec: { id: string; build(data: unknown): Promise<unknown> } }> = w.app
-    .bind({ contributions })
-    .contributions.use.collect('agent:prompt' as never);
+  const all = w.app.bind({ contributions }).contributions.use.collect('agent:prompt');
   const spec = all.find(v => v.spec.id === 'memory-vector')!.spec;
   async function measure(n: number) {
-    const archived = { role: 'user', content: 'x'.repeat(40) };
+    const archived = { role: 'user' as const, content: 'x'.repeat(40) };
     const inputs = Array.from({ length: n }, () => ({
       archived,
       message: { sessionId, platform: 'webui', content: archived.content },
     }));
     const join = vi.spyOn(Array.prototype, 'join');
     try {
-      await spec.build({ sessionId, inputs, messages: [], platform: 'webui' });
+      await spec.build({ sessionId, inputs, messages: [], platform: 'webui', dryRun: false });
       return join.mock.results.reduce(
         (sum, r) =>
           sum +
@@ -823,16 +840,11 @@ it.each(['清空', '删会话'])('%s 作废在途改写时移除恢复记录', a
 });
 
 it('读取落库进度期间收到上一轮已收录的归档事件，不重复入库', async () => {
-  const { start, mem, entries, contents, hold } = await setup();
+  const { start, mem, entries, contents, holdProgressRead } = await setup();
   const message = reply(2, '原文');
   entries.push({ sessionId, ...message });
   await mem.saveMetadata('memory-vector-progress', sessionId, { upTo: 2 });
-  const gate = hold();
-  const list = mem.listMetadata.bind(mem);
-  vi.spyOn(mem, 'listMetadata').mockImplementation(async ns => {
-    if (ns === 'memory-vector-progress') await gate.wait();
-    return list(ns);
-  });
+  const gate = holdProgressRead();
   const w = await start();
   await gate.entered;
   const event = w.bus.emit('assistant:message:archived', { sessionId, message });
@@ -931,3 +943,218 @@ it('前一后端结束恢复时，后一后端正在恢复的改写仍由实时�
   await flush();
   expect(embedded).toEqual(['定稿']);
 });
+
+it.each(['回滚', '改写', '清空'])('进度尚未读回时收到的收录事件仍受后续%s约束', async action => {
+  const { start, mem, contents, holdProgressRead } = await setup();
+  const gate = holdProgressRead();
+  const w = await start({ concurrency: 2 });
+  await gate.entered;
+  const live = w.live(2, '原文');
+  await flush();
+  expect(await mem.countHistory(sessionId)).toBe(1);
+  let clearing: Promise<void> | undefined;
+  if (action === '回滚') {
+    await mem.deleteMessagesByTimestamps(sessionId, [2]);
+    await w.bus.emit('memory:messages-deleted', { sessionId, timestamps: [2] });
+  } else if (action === '改写') {
+    await mem.replaceMessageAt(sessionId, 2, '新正文', {});
+    await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '新正文')] });
+  } else clearing = w.clear();
+  await flush();
+  expect(contents()).toEqual([]);
+  gate.release();
+  await Promise.all([live, clearing]);
+  await flush();
+  expect(contents()).toEqual(action === '改写' ? ['新正文'] : []);
+});
+
+it('没有记忆后端时改写仍替换向量，不依赖改写位置落库', async () => {
+  const { start, contents } = await setup();
+  const w = await start({ withoutMemory: true });
+  await w.bus.emit('assistant:message:archived', { sessionId, message: reply(2, '原文') });
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, '新正文')] });
+  await flush();
+  expect(contents()).toEqual(['新正文']);
+});
+
+it('消息改写成空白时删除已有向量，召回不再返回原文', async () => {
+  const { start, mem, contents } = await setup();
+  const embedded: string[] = [];
+  const warn = vi.fn();
+  const w = await start({ embedded, warn });
+  await w.live(2, '原文');
+  expect(contents()).toEqual(['原文']);
+  expect(await mem.replaceMessageAt(sessionId, 2, ' ', {})).toBe(1);
+  await w.bus.emit('memory:messages-rewritten', { sessionId, messages: [reply(2, ' ')] });
+  await flush();
+  expect(embedded).toEqual(['原文']);
+  expect(warn).not.toHaveBeenCalled();
+  expect((await w.recall()).results).toEqual([]);
+});
+
+const arrived = (timestamp: number, content = '未定稿') => ({
+  role: 'user' as const,
+  content,
+  timestamp,
+  metadata: { arrived: true },
+});
+const turn = (timestamp: number, from: number) => ({
+  role: 'system' as const,
+  content: '',
+  timestamp,
+  metadata: { turnRecord: { from, outcome: 'silent' } },
+});
+
+it('补收跳过已判定不交付的入站，重启后不重复收录后续回复', async () => {
+  const { start, mem, contents } = await setup();
+  await mem.saveMessage(sessionId, arrived(2));
+  await mem.saveMessage(sessionId, { ...reply(4, '答'), metadata: { turnRecord: { from: 3, outcome: 'replied' } } });
+  const first = await start();
+  expect(contents()).toEqual(['答']);
+  await first.stop();
+  const embedded: string[] = [];
+  await start({ embedded });
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 4 });
+  expect(embedded).toEqual([]);
+});
+
+it('实时截断点只放行更早的未定稿入站，等于截断点的仍挡住进度', async () => {
+  const { start, mem, contents } = await setup();
+  const w = await start();
+  for (const message of [arrived(2), arrived(3), turn(4, 3)])
+    await w.bus.emit('message-archive:written', { sessionId, message });
+  await flush();
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 2 });
+  await w.bus.emit('message-archive:written', { sessionId, message: turn(5, 4) });
+  await flush();
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 5 });
+  await w.inbound({ role: 'user', content: '迟到', timestamp: 2 });
+  await flush();
+  expect(contents()).toEqual([]);
+});
+
+it('补收读回未定稿入站与定稿事件同时到达，收录一次并更新进度', async () => {
+  const { start, mem, contents } = await setup();
+  const page = deferred<ReturnType<typeof arrived>[]>();
+  vi.spyOn(mem, 'getMessagesBySessionRange').mockReturnValueOnce(page.promise);
+  const w = await start();
+  page.resolve([arrived(2)]);
+  await w.inbound({ role: 'user', content: '定稿', timestamp: 2 });
+  await flush();
+  expect(contents()).toEqual(['定稿']);
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 2 });
+});
+
+it.each([2, 3])('补收读页期间写下截断点 3，按入站时间戳 %i 推进进度', async timestamp => {
+  const { start, mem, holdFirstPage, contents } = await setup();
+  await mem.saveMessage(sessionId, arrived(timestamp));
+  const gate = holdFirstPage();
+  const w = await start();
+  await gate.entered;
+  await w.bus.emit('message-archive:written', { sessionId, message: turn(4, 3) });
+  gate.release();
+  await flush();
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: timestamp === 2 ? 4 : 2 });
+  expect(contents()).toEqual([]);
+});
+
+it('截断点不能越过正在收录的定稿，排队的回复照常写入', async () => {
+  const { start, mem, contents, holdProgressRead } = await setup();
+  const gate = holdProgressRead();
+  const w = await start({ block: '定稿' });
+  await gate.entered;
+  await w.bus.emit('message-archive:written', { sessionId, message: arrived(2) });
+  const final = w.inbound({ role: 'user', content: '定稿', timestamp: 2 });
+  await w.bus.emit('message-archive:written', { sessionId, message: turn(3, 3) });
+  gate.release();
+  await final;
+  await w.gate.entered;
+  await w.live(4, '排队');
+  await w.bus.emit('message-archive:written', { sessionId, message: turn(5, 4) });
+  await flush();
+  expect((await mem.getMetadata('memory-vector-progress', sessionId))?.upTo).toBe(1);
+  w.gate.release();
+  await flush();
+  expect(contents()).toEqual(['定稿', '排队']);
+  expect((await mem.getMetadata('memory-vector-progress', sessionId))?.upTo).toBe(5);
+});
+
+it.each(['回滚', '队满'])('进度尚未读回，%s移除的收录项不能在读回后再挡住进度', async action => {
+  const { start, mem, holdProgressRead, contents } = await setup();
+  const gate = holdProgressRead();
+  const w = await start({ max: 1 });
+  await gate.entered;
+  const first = w.live(3, '在途');
+  await flush();
+  const late = w.bus.emit('assistant:message:archived', { sessionId, message: reply(2, '迟到') });
+  if (action === '回滚') await w.bus.emit('memory:messages-deleted', { sessionId, timestamps: [2] });
+  const last = w.live(4, '排队');
+  await flush();
+  gate.release();
+  await Promise.all([first, late, last]);
+  expect(contents()).toEqual(['在途', '排队']);
+  expect(await mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 4 });
+});
+
+it('队满丢弃的消息等到进度时后端已切换，不能放行新后端同一位置的入站', async () => {
+  const a = await setup();
+  const b = await setup();
+  const gate = a.holdProgressRead();
+  const w = await a.start({ max: 1 });
+  await gate.entered;
+  const events = [w.live(2, '在途'), w.live(3, '队满时丢弃'), w.live(4, '排队')];
+  await flush();
+  await b.mem.saveMessage(sessionId, arrived(3));
+  w.host.provide.use(memory, b.mem, { priority: 10, entryId: 'b' });
+  await pluginsSettled(w.app);
+  await flush();
+  expect(await b.mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 2 });
+  gate.release();
+  await Promise.all(events);
+  await flush();
+  expect(await b.mem.getMetadata('memory-vector-progress', sessionId)).toEqual({ upTo: 2 });
+});
+
+it.each(['回滚', '清空'])('清历史后按原位置重写的消息被%s，迟到的归档事件不再收录', async action => {
+  const { start, mem, contents } = await setup();
+  const w = await start();
+  await w.live(4, '已收录');
+  await w.clearHistory(['context']);
+  const message = { role: 'user' as const, timestamp: 2, content: '定稿' };
+  await mem.saveMessage(sessionId, message);
+  await w.bus.emit('message-archive:written', { sessionId, message });
+  if (action === '回滚') {
+    await mem.deleteMessagesByTimestamps(sessionId, [2]);
+    await w.bus.emit('memory:messages-deleted', { sessionId, timestamps: [2] });
+  } else await w.clear();
+  await w.inbound(message);
+  await flush();
+  expect(contents()).not.toContain('定稿');
+});
+
+it('未补完入站增加四倍，进度维护耗时不应超过八倍', async () => {
+  const { mem } = await setup();
+  async function measure(n: number) {
+    const tracker = progress.createProgress({
+      memory: mem,
+      canReplace: () => true,
+      listSessions: () => [sessionId],
+      indexable: () => true,
+      backfill: async () => {},
+      logger: silentLogger(),
+      signal: new AbortController().signal,
+    });
+    await tracker.start();
+    const start = performance.now();
+    for (let i = 1; i <= n; i++) {
+      tracker.written(sessionId, arrived(i));
+      await Promise.resolve();
+    }
+    return performance.now() - start;
+  }
+  await measure(2000);
+  const median = async (n: number) => [await measure(n), await measure(n), await measure(n)].sort((a, b) => a - b)[1];
+  const small = await median(4000);
+  const large = await median(16000);
+  expect(large, `4000 条 ${small} ms，16000 条 ${large} ms`).toBeLessThanOrEqual(8 * small);
+}, 20000);

@@ -284,7 +284,7 @@ describe('memory-vector 按改写通知重收录', () => {
     expect(entries).toHaveLength(1);
   });
 
-  it('向量存储没有 deleteByFilter：记一条 warn，条目不变', async () => {
+  it('向量存储没有 deleteByFilter 时分别报告无法补收和改写，条目不变', async () => {
     const { host, entries, warns } = await setup({ withDelete: false });
     await host.events.use.emit('assistant:message:archived', {
       sessionId: SESSION,
@@ -295,7 +295,9 @@ describe('memory-vector 按改写通知重收录', () => {
       sessionId: SESSION,
       messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
     });
-    await vi.waitFor(() => expect(warns).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(warns).toEqual([expect.stringContaining('不补收'), expect.stringContaining('改写过的消息不重收录')]),
+    );
     expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
   });
 });

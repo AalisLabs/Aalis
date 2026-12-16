@@ -125,7 +125,6 @@ export function isStoredMessage(m: unknown): m is Message & { timestamp: number 
     (typeof m.content === 'string' || m.content === null) &&
     [m.kind, m.reasoningContent, m.toolCallId, m.name].every(optionalString) &&
     (m.metadata === undefined || isRecord(m.metadata)) &&
-    (m.images === undefined || (Array.isArray(m.images) && m.images.every(image => typeof image === 'string'))) &&
     (m.segments === undefined || (Array.isArray(m.segments) && m.segments.every(segment))) &&
     (m.toolCalls === undefined ||
       (Array.isArray(m.toolCalls) &&
