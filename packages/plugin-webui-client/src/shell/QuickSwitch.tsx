@@ -9,6 +9,7 @@ import { pageAddress, pageName, usePages, withInstance } from '../pages/registry
 import { labelOf, pluginMatches, usePluginNames, usePlugins } from '../plugins/list';
 import { statusOf } from '../plugins/status';
 import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
+import { useLatestRequest } from '../requests';
 import { addressOf, inGroup, paths } from '../routes';
 import { placeText } from '../sessions/workspaces';
 import './QuickSwitch.css';
@@ -45,7 +46,7 @@ function where(session: SessionSummary, groups: RoomGroup[], workspaces: Workspa
 export function QuickSwitch({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <Dialog open={open} title={tr('search')} onClose={onClose}>
-      {open && <Search onClose={onClose} />}
+      <Search onClose={onClose} />
     </Dialog>
   );
 }
@@ -60,6 +61,7 @@ function Search({ onClose }: { onClose(): void }) {
   const navigate = useNavigate();
   const listId = useId();
   const [query, setQuery] = useState('');
+  const begin = useLatestRequest();
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState<Error>();
   const [active, setActive] = useState(0);
@@ -68,50 +70,53 @@ function Search({ onClose }: { onClose(): void }) {
     if (!open) {
       setFound(undefined);
       setError(undefined);
+      setActive(0);
       return;
     }
-    let stale = false;
     const removed = new Set<string>();
     const remaining = (session: SessionSummary) => !removed.has(session.id);
-    const off = client.on('sessions/changed', ({ removes }) => {
-      if (!removes.length) return;
-      for (const id of removes) removed.add(id);
-      setFound(current => current && { ...current, sessions: current.sessions.filter(remaining) });
-    });
     const typed = query.trim();
     const search = (archived?: true) =>
       client.request('sessions/list', { query: typed || undefined, archived, limit: RESULT_LIMIT });
-    Promise.all([search(), typed ? search(true) : undefined]).then(
-      ([next, archived]) => {
-        if (stale) return;
-        setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining) });
-        setError(undefined);
-        setActive(0);
-      },
-      (err: Error) => {
-        if (!stale) setError(err);
-      },
-    );
+    const load = () => {
+      const current = begin();
+      Promise.all([search(), typed ? search(true) : undefined]).then(
+        ([next, archived]) => {
+          if (!current()) return;
+          setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining) });
+          setError(undefined);
+        },
+        (err: Error) => {
+          if (current()) setError(err);
+        },
+      );
+    };
+    load();
+    const off = client.on('sessions/changed', ({ removes, upserts }) => {
+      // 删除立即生效，匹配、排序和截取由会话服务按当前搜索词重算。
+      for (const id of removes) removed.add(id);
+      for (const session of upserts) removed.delete(session.id);
+      if (removes.length) setFound(list => list && { ...list, sessions: list.sessions.filter(remaining) });
+      load();
+    });
     return () => {
-      stale = true;
+      begin();
       off();
     };
-  }, [client, query, open]);
+  }, [client, query, open, begin]);
 
   const needle = lower(query.trim());
+  const sessions = found?.sessions.map((session): Option => {
+    const place = where(session, found.groups, found.workspaces);
+    return {
+      key: session.id,
+      title: session.title,
+      where: session.archived ? partsText([tr('archived'), place]) : place,
+      to: paths.session(session.id),
+    };
+  });
   const sections = [
-    {
-      label: tr('sessions'),
-      options: (found?.sessions ?? []).map((session): Option => {
-        const place = where(session, found?.groups ?? [], found?.workspaces ?? []);
-        return {
-          key: session.id,
-          title: session.title,
-          where: session.archived ? partsText([tr('archived'), place]) : place,
-          to: paths.session(session.id),
-        };
-      }),
-    },
+    { label: tr('sessions'), options: sessions ?? [] },
     {
       label: tr('pages'),
       options: needle

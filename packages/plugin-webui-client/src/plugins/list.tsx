@@ -18,7 +18,7 @@ import { lower } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord, issuesOf, strings } from '../rest';
 
-// 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
+// 插件列表：整页取一份，插件登记表变了（plugins.changed）或每次管理连接建立后重取。插件区、各处的插件显示名、
 // 「会话服务未启用」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
 
 type PluginState = PluginListItem['state'];
@@ -288,7 +288,7 @@ export function useFindPlugin(): (instance: string) => PluginRow | undefined {
   }, [plugins]);
 }
 
-/** 实例 id → 包名与显示名：会话设置「高级」里的分组名、用量里按插件合并的行名、插件前端的出处都取它 */
+/** 实例 id → 包名与显示名：用量里按插件合并的行名、插件前端的出处都取它 */
 export function usePluginNames(): {
   instances: ReadonlyMap<string, { name: string; label: string }>;
   error?: Error;

@@ -8,7 +8,7 @@ import {
   type SessionSummary,
   type WorkspaceGroup,
 } from '../protocol/session-client';
-import { inGroup } from '../routes';
+import { inGroup, type RoomGroupAddress } from '../routes';
 import { talkedAt } from './archive';
 import { STATUS_ORDER, statusOf } from './status';
 
@@ -21,8 +21,7 @@ import { STATUS_ORDER, statusOf } from './status';
  */
 type SessionListQuery =
   | { section: 'owner' }
-  | { instance: string }
-  | { platform: string }
+  | RoomGroupAddress
   | { archived: true; from?: number; to?: number }
   | { parentId: string; archived: boolean }
   | { background: true };

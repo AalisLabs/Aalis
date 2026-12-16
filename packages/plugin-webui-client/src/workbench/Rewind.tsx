@@ -7,9 +7,10 @@ import { useSessionClient } from '../connection';
 import { text, tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { t } from '../texts';
+import type { TimelineItem } from './live-session';
 
 // 回滚一轮：只回滚文件、只删这一轮的对话，或两样都做。先确认，焦点落在「取消」上。回滚文件的两种固定写明只撤回经存储的文件改动，
-// 命令与外部工具的效果撤不回；这一轮有转到后台的调用的另写明它们在这一轮结束之后写的文件不会撤回（回合提交之后的写入不进这一轮的
+// 命令与外部工具的效果撤不回；回滚范围内有转到后台的调用时另写明它们在各自回合结束之后写的文件不会撤回（回合提交之后的写入不进该回合的
 // 检查点）。只回对话的写明删掉的不能恢复。
 // 结果如实回报：恢复与删除了几个文件、删掉几条消息；这一轮之后又被改过、没有动的文件另起一条不自动消失的提示，点名写出；没能回滚的
 // 写原因。改了文件的成功提示上有「撤销文件回滚」，撤销的结果同样回报。
@@ -18,8 +19,6 @@ import { t } from '../texts';
 export interface RewindTarget {
   turnId: string;
   scope: SessionMethodParams<'turn/rewind'>['scope'];
-  /** 这一轮有转到后台的调用（工具卡带 taskId） */
-  backgrounded: boolean;
   range?: boolean;
 }
 
@@ -87,11 +86,13 @@ export function useRewindUndo(sessionId: string) {
 export function RewindDialog({
   sessionId,
   target,
+  items,
   restore,
   onClose,
 }: {
   sessionId: string;
   target?: RewindTarget;
+  items: readonly TimelineItem[];
   restore(prompt: string): void;
   onClose(): void;
 }) {
@@ -166,6 +167,9 @@ export function RewindDialog({
   };
 
   const files = target !== undefined && target.scope !== 'chat';
+  const turns = files && new Set<string | undefined>(preview?.turnIds ?? [target.turnId]);
+  const backgrounded =
+    turns && items.some(item => item.kind === 'tool-call' && item.taskId !== undefined && turns.has(item.turnId));
   return (
     <Dialog
       open={target !== undefined}
@@ -214,7 +218,7 @@ export function RewindDialog({
         target && <p>{text(TEXT[target.scope].body)}</p>
       )}
       {files && <p>{tr('rewindLimits')}</p>}
-      {files && target.backgrounded && <p>{tr('rewindBackgrounded')}</p>}
+      {backgrounded && <p>{tr(target.range ? 'rangeBackgrounded' : 'rewindBackgrounded')}</p>}
     </Dialog>
   );
 }

@@ -7,9 +7,10 @@ import {
   type PanelTabRef,
 } from '@aalis/api-webui';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
-import { useEffect, useReducer, useRef } from 'react';
+import { type MouseEvent, useEffect, useReducer, useRef } from 'react';
 import { type NavigateOptions, useNavigate } from 'react-router';
 import { useBack, useStillHere } from '../back';
+import { isPlainClick } from '../components/gesture';
 import { useToast } from '../components/Toast';
 import { useAdminRefresh, useConnection } from '../connection';
 import { text, tr } from '../language';
@@ -23,7 +24,7 @@ import type { PlanItem, UsageItem } from './live-session';
 
 // 会话右侧面板的标签：宿主的标签与插件的会话面板走同一张表（布局记录的 panelTabs，按 owner 排的顺序、各带开关），
 // 由一个合成函数按「此刻可用」排成标签栏与「+」。宿主标签按数据出现；插件标签要这个会话适用，适用与否由 webui-server
-// 按会话算好，插件启停、适用与否随会话而定的会话面板页面（conditional）带本会话或不带会话的 page.invalidate、管理连接重连后
+// 按会话算好，插件启停、适用与否随会话而定的会话面板页面（conditional）带本会话或不带会话的 page.invalidate、每次管理连接建立后
 // 重取；适用于全部会话的页面推来的 invalidate 只是它的数据变了，不重取
 
 interface HostData {
@@ -68,12 +69,10 @@ interface PanelTab {
 const sameTab = (a: PanelTabRef) => (b: PanelTabRef) =>
   'host' in a ? 'host' in b && a.host === b.host : !('host' in b) && sameRef(a)(b);
 
-const pageTab = (page: Localized<PageView>): PanelTab => ({
-  ref: refOf(page),
-  key: paths.page(refOf(page)),
-  title: pageName(page),
-  page,
-});
+function pageTab(page: Localized<PageView>): PanelTab {
+  const ref = refOf(page);
+  return { ref, key: paths.page(ref), title: pageName(page), page };
+}
 
 /**
  * 标签栏：表里开着、此刻可用的，按表的顺序。「+」：表里关着、此刻可用的，加上适用、还不在表里的插件页面（按页面的先后）
@@ -123,13 +122,55 @@ export interface SessionTabs {
   close(ref: PanelTabRef): void;
 }
 
+function useTabChange(changeLayout: ReturnType<typeof usePages>['changeLayout']) {
+  const toast = useToast();
+  const host = useHost();
+  const stillHere = useStillHere();
+  const beginNavigation = useLatestRequest();
+  return (op: 'open-tab' | 'close-tab', tab: PanelTabRef, then: () => void) => {
+    const current = beginNavigation();
+    void changeLayout({ op, tab }).then(
+      () => {
+        if (current() && stillHere()) then();
+      },
+      (err: Error) =>
+        toast({
+          kind: 'danger',
+          text: tr('actionFailed', {
+            action: t(op === 'open-tab' ? 'panelTabOpen' : 'panelTabClose'),
+            error: err.message,
+          }),
+          source: host,
+        }),
+    );
+  };
+}
+
+/** 从会话以外的页面直达宿主标签。普通点击先写布局，直接访问地址仍按布局选择标签。 */
+export function usePanelLink() {
+  const { layout, changeLayout } = usePages();
+  const change = useTabChange(changeLayout);
+  const navigate = useNavigate();
+  return (sessionId: string, host: HostPanelTab) => {
+    const to = paths.session(sessionId, host);
+    const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+      if (!isPlainClick(event)) return;
+      const ref = { host };
+      const matches = sameTab(ref);
+      if (layout?.panelTabs.some(({ tab, open }) => open && matches(tab))) return;
+      event.preventDefault();
+      change('open-tab', ref, () => navigate(to));
+    };
+    return { to, onClick };
+  };
+}
+
 export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
   const navigate = useNavigate();
   const goBack = useBack();
-  const toast = useToast();
-  const host = useHost();
   const { admin } = useConnection();
   const { pages, pagesError, layout, layoutError, retry: retryPages, changeLayout } = usePages();
+  const change = useTabChange(changeLayout);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const sessionPages = pages?.filter(page => page.placement === 'session');
   const latest = useRef(sessionPages);
@@ -155,25 +196,6 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
     (sessionPages ?? []).filter(page => applicable.value?.some(sameRef(refOf(page)))),
   );
 
-  const stillHere = useStillHere();
-  const beginNavigation = useLatestRequest();
-  const change = (op: 'open-tab' | 'close-tab', tab: PanelTabRef, then: () => void) => {
-    const current = beginNavigation();
-    void changeLayout({ op, tab }).then(
-      () => {
-        if (current() && stillHere()) then();
-      },
-      (err: Error) =>
-        toast({
-          kind: 'danger',
-          text: tr('actionFailed', {
-            action: t(op === 'open-tab' ? 'panelTabOpen' : 'panelTabClose'),
-            error: err.message,
-          }),
-          source: host,
-        }),
-    );
-  };
   const pathOf = (ref: PanelTabRef) =>
     'host' in ref ? paths.session(sessionId, ref.host) : paths.sessionPanel(sessionId, ref);
 

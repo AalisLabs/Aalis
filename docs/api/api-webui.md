@@ -344,7 +344,7 @@ webui.use.definePage({
 | `init` | `protocol`、`experimental: true`、`sessionId?`（会话面板）、`theme`；`languages` 与 `timeZone`（界面的语言链与服务进程的时区，与宿主界面同一份，链为空是 i18n 不在）、`texts` 与 `packs`（这一页所属插件的字典与语言包给它补的译文，即 `FrameTexts`） | 握手时随端口交出；全局语言变了宿主重新挂载 |
 | `result` | `id`，以及 `ok: true, value` 或 `ok: false, error: { code, message }` | 回每个请求 |
 | `theme` | `kind`（`dark`、`light`）、`tokens`（主题令牌名到值） | 主题切换，或跟随系统时深浅变了 |
-| `invalidate` | `source?` | 数据变了；带 `source` 时只重取这个数据源。会话或管理连接重连后宿主推一次不带 `source` 的，意思是全部重取（含会话列表） |
+| `invalidate` | `source?` | 数据变了；带 `source` 时只重取这个数据源。通道建立后，每次会话握手完成或管理连接建立时，宿主都推一次不带 `source` 的，意思是全部重取（含会话列表） |
 | `sessions.changed` | `upserts`、`removes` | 申请了 `sessions:read` 的框架挂载起就收 |
 
 **错误码**（`FrameErrorCode`，封闭集合）：
@@ -584,7 +584,7 @@ type WebuiAdminEvent =
 | `server.closing` | 无 | 全部连接 | 提供管理面的插件正在关闭（应用停机、重启，或它单独停用、重启），连接随后断开：重连上以后整页重新加载 |
 | `client.reload` | 无 | 全部连接 | 前端偏好改了、有前端包被卸载，或提供前端的插件上线、下线，活跃前端可能换了：整页重新加载 |
 
-- **断线重连**：事件只是「变了」的信号，断线期间丢的不补发。重连后重取插件与页面、「需要处理」、布局记录和当前打开的页面；日志页开着时重新订阅。
+- **管理连接**：事件只是「变了」的信号，连接建立前与断线期间丢的不补发。每次管理连接建立后重取插件与页面、「需要处理」、布局记录和当前打开的页面；日志页开着时重新订阅。
 - **日志**：日志页打开时发 `{ type: 'log.subscribe', filter }`，离开时发 `{ type: 'log.unsubscribe' }`；订阅与退订不回执，筛选变了再订阅一次就换掉，不带 `filter` 推全部。先发订阅、再带同一份筛选取 `GET /api/logs/tail`，两边按 `seq` 去重；更早的日志用 `GET /api/logs/range` 带同一份筛选往前翻。按插件筛时怎样认作用域见 [plugin-webui-server](../plugins/plugin-webui-server.md) 的「日志的筛选」。
 - **认不出的消息**（不是 JSON、`type` 不认识，或筛选写法不对）：服务端记一行告警后忽略，连接与之前的订阅照常。
 - 平台连接状态没有变化事件，页面打开时取一次 `GET /api/platforms`，配手动刷新。

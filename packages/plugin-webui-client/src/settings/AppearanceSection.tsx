@@ -253,7 +253,7 @@ function ThemeFiles() {
 interface OrderRowProps {
   name: string;
   /** 所属插件没启用 */
-  missing?: boolean;
+  missing: boolean;
   first: boolean;
   last: boolean;
   up(): void;
@@ -309,7 +309,7 @@ function PinnedOrder() {
             const page = pages?.find(matchesPage('plugin', ref));
             return (
               <OrderRow
-                key={`${ref.instance}\n${ref.pageKey}`}
+                key={tabKey(ref)}
                 name={page ? pageName(page) : missingName(ref)}
                 missing={pages !== undefined && !page}
                 first={index === 0}

@@ -23,8 +23,9 @@ export const appDisplayName = () =>
 interface Connection {
   session: SessionClient;
   admin: AdminClient;
-  /** 收到 server.closing，等管理连接重连上以后重新加载 */
+  /** 服务端通知关闭或更新回执要求重启时，等管理连接重连后重新加载 */
   serverClosed: boolean;
+  waitForRestart(): void;
   /** 握手之前全是 false */
   features: Features;
   /** 握手完成过（之后断线重连也算） */
@@ -54,10 +55,10 @@ export function useAdminRefresh(event: 'plugins.changed' | 'attention.changed', 
   const { admin } = useConnection();
   useEffect(() => {
     const offEvent = admin.on(event, refresh);
-    const offReconnect = admin.onReconnect(refresh);
+    const offOpen = admin.onOpen(refresh);
     return () => {
       offEvent();
-      offReconnect();
+      offOpen();
     };
   }, [admin, event, refresh]);
 }
@@ -135,7 +136,7 @@ export function ConnectionProvider({
 
   useEffect(() => {
     if (!serverClosed) return;
-    return admin.onReconnect(() => location.reload());
+    return admin.onOpen(() => location.reload());
   }, [admin, serverClosed]);
 
   return (
@@ -144,6 +145,7 @@ export function ConnectionProvider({
         session,
         admin,
         serverClosed,
+        waitForRestart: () => setServerClosed(true),
         features: features ?? NO_FEATURES,
         ready: features !== undefined,
         approvals,

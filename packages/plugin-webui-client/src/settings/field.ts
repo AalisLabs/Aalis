@@ -257,12 +257,7 @@ const unlisted = (field: Field, options: readonly Option[], value: unknown): Opt
 });
 
 /** 当前值不在选项里（服务不在了、手写的值）时也列出来，免得看起来像选了别的；names 是不在选项里的取值的名字 */
-export function withCurrent(
-  field: Field,
-  options: Option[],
-  current: unknown,
-  names: readonly Option[] = [],
-): Option[] {
+export function withCurrent(field: Field, options: Option[], current: unknown, names: readonly Option[]): Option[] {
   if (current === undefined || findOption(field, options, current)) return options;
   return [unlisted(field, [...options, ...names], current), ...options];
 }

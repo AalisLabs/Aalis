@@ -37,7 +37,7 @@ import { readStored, writeStored } from './storage';
 import { t } from './texts';
 
 // 外观：主题的选择、导入的主题与插件经贡献点提供的主题，以及界面大小。选择、界面大小与导入的主题存本浏览器（首帧主题脚本
-// 读 appearance）；插件提供的主题取自 GET /api/themes，插件启停、管理连接重连后重取。正在用的主题不在了（导入的移除、
+// 读 appearance）；插件提供的主题取自 GET /api/themes，插件启停、每次管理连接建立后重取。正在用的主题不在了（导入的移除、
 // 插件停用）时用同深浅的偏中性，回来了就回到它。内置主题的颜色在页面头部的规则里，只换 data-theme；导入与插件提供的另把
 // 令牌逐个写进根元素的内联样式，首帧脚本照存着的令牌做同样的事
 
@@ -100,8 +100,7 @@ function themeOf(value: unknown): Theme | undefined {
   return parsed?.ok ? parsed.theme : undefined;
 }
 
-function storedChoice(): Choice {
-  const stored = readStored('appearance');
+function storedChoice(stored: unknown): Choice {
   if (!isRecord(stored)) return DEFAULT_CHOICE;
   if (stored.follow === false && typeof stored.theme === 'string') {
     const builtin = builtins().find(entry => entry.id === stored.theme);
@@ -113,15 +112,8 @@ function storedChoice(): Choice {
   return { follow: true, dark: slot('dark'), light: slot('light') };
 }
 
-/** 存着的界面大小：认不出的按标准 */
-function storedSize(): Size {
-  const size = (readStored('appearance') as { size?: unknown } | undefined)?.size;
-  return SIZES.find(each => each === size) ?? 'standard';
-}
-
 /** 上次存下的插件主题：插件主题取回之前先用它们，页面不会先闪成偏中性 */
-function storedPalettes(): ThemeEntry[] {
-  const palettes = (readStored('appearance') as { palettes?: unknown } | undefined)?.palettes;
+function storedPalettes(palettes: unknown): ThemeEntry[] {
   if (!isRecord(palettes)) return [];
   return Object.entries(palettes).flatMap(([id, value]) => {
     const theme = id.startsWith('plugin:') ? themeOf(value) : undefined;
@@ -206,13 +198,17 @@ export function useAppearance(): Appearance {
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
-  const [choice, setChoice] = useState(storedChoice);
-  const [size, chooseSize] = useState(storedSize);
+  const [initial] = useState(() => {
+    const stored = readStored('appearance') as { size?: unknown; palettes?: unknown } | undefined;
+    const size: Size = SIZES.find(each => each === stored?.size) ?? 'standard';
+    return { choice: storedChoice(stored), size, cached: storedPalettes(stored?.palettes) };
+  });
+  const [choice, setChoice] = useState(initial.choice);
+  const [size, chooseSize] = useState(initial.size);
   const [imported, setImported] = useState(storedImports);
   const latest = useRef(imported);
   // 文件读完才知道主题标识。只在并发读取期间记住每个标识最后一次成功导入的选择顺序。
   const imports = useRef({ next: 0, reading: 0, applied: new Map<string, number>() });
-  const [cached] = useState(storedPalettes);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
   const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
@@ -220,8 +216,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   useAdminRefresh('plugins.changed', refetch);
 
   const themes = useMemo(
-    () => [...builtins(), ...imported, ...(plugin.value ?? cached)],
-    [imported, plugin.value, cached],
+    () => [...builtins(), ...imported, ...(plugin.value ?? initial.cached)],
+    [imported, plugin.value, initial.cached],
   );
   const find = useCallback(
     (id: string, kind: ThemeKind) =>

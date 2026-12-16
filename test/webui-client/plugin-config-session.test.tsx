@@ -23,6 +23,8 @@ import {
   setupDialogs,
   workspace,
 } from './harness.js';
+import { snapshot } from './items.js';
+import { hostTab, layoutStore } from './pages.js';
 import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -142,11 +144,13 @@ async function boot({
   put = run => run(),
   models = ['zz-llm/m1', 'zz-llm/m2'],
   schema = SCHEMA,
+  layout,
 }: {
   handlers?: FakeHandlers;
   put?: (run: () => Promise<Response>) => Promise<Response>;
   models?: string[];
   schema?: ConfigSchema;
+  layout?: ReturnType<typeof layoutStore>;
 } = {}) {
   const { app, store } = hostedApp({ plugins: { [NAME]: structuredClone(STORED) } });
   apps.push(app);
@@ -159,6 +163,7 @@ async function boot({
   const { invoke, list } = pluginRoutes(app);
   const rest: FakeRest = {
     '/api/plugins': list,
+    ...(layout && { '/api/layout': layout.route }),
     '/api/services': {
       services: {
         llm: {
@@ -250,6 +255,23 @@ describe('作者默认', () => {
 });
 
 describe('可按会话设置的项', () => {
+  it('从另有设置的子会话进入已关闭的设置标签，先打开标签再定位会话', async () => {
+    await boot({
+      handlers: { 'session/subscribe': () => snapshot([], { session: { id: 's2' } }) },
+      layout: layoutStore({ panelTabs: [hostTab('settings', false)] }),
+    });
+    const row = rowOf('最大工具迭代');
+    fireEvent.click(await row.findByRole('button', { name: '另有 3 处设置' }));
+    fireEvent.click(row.getByRole('link', { name: /子会话/ }));
+    expect((await screen.findByRole('tab', { selected: true })).textContent).toBe('设置');
+    expect(ui?.where()).toBe('/s/s2/settings');
+    expect(
+      restCalls()
+        .filter(r => r.method === 'POST' && r.path === '/api/layout')
+        .map(r => r.body),
+    ).toEqual([{ op: 'open-tab', tab: { host: 'settings' } }]);
+  });
+
   it('写过的各处没取到：名字旁写原因、点按重取，取到之后照常标「另有 N 处设置」', async () => {
     let fail = true;
     await boot({

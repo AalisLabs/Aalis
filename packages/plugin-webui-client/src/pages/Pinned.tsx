@@ -1,5 +1,3 @@
-import type { PageView } from '@aalis/api-webui';
-import type { Localized } from '@aalis/schema-i18n';
 import { CircleAlert } from 'lucide-react';
 import { useId } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -10,14 +8,19 @@ import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { pageAt, paths } from '../routes';
 import { PageIcon } from './PageIcon';
-import { matchesPage, pageName, refOf, sameRef, usePages } from './registry';
+import { matchesPage, pageName, sameRef, usePages } from './registry';
 
 // 固定的页面：按 owner 排的顺序，只列此刻登记着、位置为插件详情的页面；所属插件停用时不出现，记录保留。
 // 桌面上在图标栏里，手机上没有图标栏，列在第一层的会话列表上面。页面表或布局记录没取到时在同一处写明原因，可以重试
 
-function usePinned(): { pinned: Localized<PageView>[]; error?: Error; retry(): void } {
+function usePinned() {
   const { pages, pagesError, layout, layoutError, retry } = usePages();
-  const pinned = pages && layout ? layout.pinned.flatMap(ref => pages.filter(matchesPage('plugin', ref))) : [];
+  const pinned =
+    layout && pages
+      ? layout.pinned.flatMap(ref =>
+          pages.filter(matchesPage('plugin', ref)).map(page => ({ page, ref, to: paths.page(ref) })),
+        )
+      : [];
   return { pinned, error: layoutError ?? pagesError, retry };
 }
 
@@ -28,10 +31,9 @@ export function PinnedRail() {
   if (pinned.length === 0 && !error) return null;
   return (
     <div className="shell-rail-pinned">
-      {pinned.map(page => {
+      {pinned.map(({ page, ref, to }) => {
         const name = pageName(page);
-        const to = paths.page(refOf(page));
-        const current = open !== undefined && sameRef(open)(refOf(page));
+        const current = open !== undefined && sameRef(open)(ref);
         return (
           <Link
             key={to}
@@ -73,10 +75,10 @@ export function PinnedList() {
       {error && <FetchError what={tr('pinnedPages')} error={error} retry={retry} inline source={host} />}
       {pinned.length > 0 && (
         <List label={tr('pinnedPages')}>
-          {pinned.map(page => (
+          {pinned.map(({ page, to }) => (
             <ListItem
-              key={paths.page(refOf(page))}
-              to={paths.page(refOf(page))}
+              key={to}
+              to={to}
               title={
                 <span className="pinned-title">
                   <PageIcon name={page.icon} />

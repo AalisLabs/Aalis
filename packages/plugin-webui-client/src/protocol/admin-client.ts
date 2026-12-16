@@ -2,7 +2,7 @@ import type { WebuiAdminClientMessage, WebuiAdminEvent } from '@aalis/api-webui'
 import { type ConnectionState, openSocket } from './socket';
 
 // 管理面的客户端：/admin 推来的事件按名字分给登记的处理函数。事件只是「变了」的信号，断线期间丢的不补发，
-// 重连上以后经 onReconnect 通知调用方重取。
+// 连上以后经 onOpen 通知调用方重取。
 
 type AdminEventType = WebuiAdminEvent['type'];
 
@@ -10,8 +10,8 @@ export interface AdminClient {
   readonly state: ConnectionState;
   onState(listener: (state: ConnectionState) => void): () => void;
   on<T extends AdminEventType>(type: T, handler: (event: Extract<WebuiAdminEvent, { type: T }>) => void): () => void;
-  /** 重连上以后调用，第一次连上不算 */
-  onReconnect(listener: () => void): () => void;
+  /** 每次连上都重取，补齐连接建立前的变化 */
+  onOpen(listener: () => void): () => void;
   /** 发一条消息；没连上时不发，订阅方按连接状态在连上后重发 */
   send(message: WebuiAdminClientMessage): void;
   close(): void;
@@ -19,13 +19,11 @@ export interface AdminClient {
 
 export function createAdminClient(): AdminClient {
   const handlers = new Map<AdminEventType, Set<(event: WebuiAdminEvent) => void>>();
-  const reconnectListeners = new Set<() => void>();
-  let connectedBefore = false;
+  const openListeners = new Set<() => void>();
 
   const socket = openSocket('/admin', {
     opened() {
-      if (connectedBefore) for (const listener of reconnectListeners) listener();
-      connectedBefore = true;
+      for (const listener of openListeners) listener();
     },
     message(text) {
       const event = JSON.parse(text) as WebuiAdminEvent;
@@ -44,9 +42,9 @@ export function createAdminClient(): AdminClient {
       set.add(handler as (event: WebuiAdminEvent) => void);
       return () => set.delete(handler as (event: WebuiAdminEvent) => void);
     },
-    onReconnect(listener) {
-      reconnectListeners.add(listener);
-      return () => reconnectListeners.delete(listener);
+    onOpen(listener) {
+      openListeners.add(listener);
+      return () => openListeners.delete(listener);
     },
     send: message => void socket.send(JSON.stringify(message)),
     close: () => socket.close(),

@@ -330,10 +330,14 @@ type Rgba = [number, number, number, number];
 
 const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)`;
 const HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const FUNCTION = new RegExp(
-  String.raw`^(rgba?|hsla?)\(\s*(${NUMBER})(%|deg)?\s*[,\s]\s*(${NUMBER})(%?)\s*[,\s]\s*(${NUMBER})(%?)\s*(?:[,/]\s*(${NUMBER})(%?)\s*)?\)$`,
-  'i',
-);
+const colorFunction = (separator: string, opacity: string) =>
+  new RegExp(
+    String.raw`^(rgba?|hsla?)\(\s*(${NUMBER})(%|deg)?${separator}(${NUMBER})(%?)${separator}(${NUMBER})(%?)\s*(?:${opacity}\s*(${NUMBER})(%?)\s*)?\)$`,
+    'i',
+  );
+
+const COMMA_COLOR = colorFunction(String.raw`\s*,\s*`, ',');
+const SPACE_COLOR = colorFunction(String.raw`\s+`, '/');
 
 const clamp = (value: number, max: number) => Math.min(max, Math.max(0, value));
 
@@ -345,7 +349,7 @@ function parseColor(value: string): Rgba | undefined {
     const [r, g, b, a = 'ff'] = digits;
     return [r, g, b].map(d => Number.parseInt(d, 16)).concat(Number.parseInt(a, 16) / 255) as Rgba;
   }
-  const match = FUNCTION.exec(value);
+  const match = COMMA_COLOR.exec(value) ?? SPACE_COLOR.exec(value);
   if (!match) return undefined;
   const [, fn, first, firstUnit, second, secondUnit, third, thirdUnit, alpha, alphaUnit] = match;
   const a = alpha === undefined ? 1 : clamp(Number(alpha) / (alphaUnit ? 100 : 1), 1);

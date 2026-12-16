@@ -11,9 +11,11 @@ import { IconButton } from '../components/IconButton';
 import { Panel } from '../components/Panel';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
+import { useConnection } from '../connection';
 import { compactNumber, listTime, lower, partsText } from '../format';
 import { text, tr } from '../language';
 import { isWebUrl } from '../media';
+import { useLatestRequest } from '../requests';
 import { getJson, isRecord, messageOf, postJson, strings } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
@@ -240,7 +242,8 @@ export function Market() {
   const [publisher, setPublisher] = useState<Publisher>('all');
   const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
   const [updating, setUpdating] = useState(false);
-  const busy = action.busy ?? (updating ? 'update' : undefined);
+  const { serverClosed, waitForRestart } = useConnection();
+  const busy = action.busy ?? (updating || serverClosed ? 'update' : undefined);
   const [installing, setInstalling] = useState<{ pkg: MarketItem; channel: string }>();
   const [detail, setDetail] = useState<MarketItem>();
   const [uninstalling, setUninstalling] = useState<string>();
@@ -319,8 +322,15 @@ export function Market() {
 
   // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
   // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
+  const beginUpdate = useLatestRequest();
   const applyUpdates = async (targets: { name: string; version: string }[], selectedChannel = channel) => {
     if (submitting.current) return;
+    const current = beginUpdate();
+    const report = (result: NonNullable<typeof update>) => {
+      if (current()) setUpdate(result);
+      else if (!result.ok)
+        toast({ kind: 'danger', text: partsText([result.message, ...result.conflicts]), source: packageManager });
+    };
     submitting.current = true;
     setUpdating(true);
     setUpdate(undefined);
@@ -331,14 +341,15 @@ export function Market() {
       });
       const body = isRecord(reply) ? reply : {};
       const ok = body.ok === true;
-      setUpdate({
+      report({
         ok,
         message: typeof body.message === 'string' ? body.message : tr(ok ? 'updateSubmitted' : 'updateFailed'),
         conflicts: strings(body.conflicts),
       });
-      if (ok && body.restarting !== true) reload();
+      if (body.restarting === true) waitForRestart();
+      else if (ok) reload();
     } catch (err) {
-      setUpdate({ ok: false, message: (err as Error).message, conflicts: [] });
+      report({ ok: false, message: (err as Error).message, conflicts: [] });
     } finally {
       submitting.current = false;
       setUpdating(false);

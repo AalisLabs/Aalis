@@ -19,7 +19,7 @@ import {
   setupDialogs,
   summary,
 } from './harness.js';
-import { snapshot } from './items.js';
+import { backgroundTask, snapshot } from './items.js';
 import {
   actionPath,
   BOARD,
@@ -43,7 +43,7 @@ import {
 // 页面在外壳里的位置：位置为插件详情的页面可以从标题栏固定到图标栏（记录跟着 owner 存在服务端，layout.changed 推来后重取），
 // 图标栏按记录的顺序列出登记着的页面，所属插件停用时图标不出现、记录保留；手机上没有图标栏，固定的页面列在第一层。
 // 会话面板：宿主标签与插件标签同一张表，按表的顺序排；开着的在标签栏里，关着的与适用、还没进表的插件页面在「+」里，
-// 关闭按钮只关当前标签；记录在所有适用的会话里生效。适用与否按会话从服务端取，插件启停、相关的 page.invalidate 与重连后重取
+// 关闭按钮只关当前标签；记录在所有适用的会话里生效。适用与否按会话从服务端取，插件启停、相关的 page.invalidate 与每次管理连接建立后重取
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
@@ -356,6 +356,15 @@ describe('固定到图标栏', () => {
     expect(await header('计划').findByRole('button', { name: '固定到图标栏' })).toBeTruthy();
   });
 
+  it('首页先收到固定记录，页面表到达后才在图标栏列出对应页面', async () => {
+    const pages = deferred<unknown>();
+    const rest = pageRest(layoutStore({ pinned: [refOf(JOBS)] }), { '/api/pages': () => pages.promise });
+    app = await renderApp('/', { 'sessions/list': lists(() => []) }, rest);
+    expect(rail().queryByRole('link', { name: '计划（night）' })).toBeNull();
+    await act(async () => pages.resolve({ pages: [JOBS] }));
+    expect(await rail().findByRole('link', { name: '计划（night）' })).toBeTruthy();
+  });
+
   it('布局记录没取到：首页的图标栏写明原因，点它重试', async () => {
     const { state, rest } = failingLayout();
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, rest);
@@ -576,6 +585,39 @@ describe('会话面板', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('打开标签失败：会话面板最多记 50 个标签');
     expect(app.where()).toBe('/s/a');
     expect(tabs()).toEqual(['设置']);
+  });
+
+  it.each([true, false])('打开笔记期间转向文件，笔记的回执不抢回当前标签，文件标签已开为 %s', async open => {
+    const layout = layoutStore({ panelTabs: [...hostTabs(), pageTab(FILES, open)] });
+    const writes = open ? [deferred()] : [deferred(), deferred()];
+    const filesPath = `/s/a/p/${FILES.instance}/${FILES.key}`;
+    app = await renderApp(
+      '/s/a',
+      handlers,
+      panelRest(
+        layout,
+        { a: [refOf(NOTES), refOf(FILES)] },
+        {
+          '/api/layout': async (request: FakeRequest) => {
+            if (request.method === 'POST') await writes[posts('/api/layout').length - 1].promise;
+            return layout.route(request);
+          },
+          [dataPath(FILES, 'files', { sessionId: 'a' })]: data([]),
+        },
+      ),
+    );
+    await addMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: '笔记' }));
+    if (!open) await addMenu();
+    fireEvent.click(screen.getByRole(open ? 'tab' : 'menuitem', { name: '上传的文件' }));
+    expect(posts('/api/layout')).toHaveLength(open ? 1 : 2);
+    const [first, second] = writes;
+    await act(async () => first.resolve());
+    if (second) {
+      expect(app.where()).toBe('/s/a');
+      await act(async () => second.resolve());
+    }
+    expect(app.where()).toBe(filesPath);
   });
 
   it('写入还没回来就切到别的会话：回来后不把人拉回原来的会话', async () => {
@@ -851,4 +893,53 @@ it.each(['成功', '失败'])('固定成功后，先发起的布局读取%s都�
   );
   expect(screen.queryByText(/取不到布局/)).toBeNull();
   expect(screen.getByRole('button', { name: '固定到图标栏' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it.each([true, false])('运行状况直达会话后台，按标签开关决定是否写入布局，已打开为 %s', async open => {
+  const panelTabs = hostTabs();
+  for (const t of panelTabs) if (t.tab.host === 'background') t.open = open;
+  const job = summary('s1', { title: '整理周报', background: 1 });
+  app = await renderApp(
+    '/health',
+    {
+      'sessions/list': lists(p => (p.background || (!p.parentId && !p.archived) ? [job] : [])),
+      'background/list': () => ({ tasks: [backgroundTask('job')] }),
+      'session/subscribe': () => snapshot([], { session: job }),
+      'session/config/get': () => ({ items: [] }),
+    },
+    {
+      '/api/platforms': { platforms: [] },
+      '/api/plugins': {
+        plugins: [pluginRow('zz-session', { providing: { 'session-protocol': 1 } })],
+        secretRefCounts: {},
+      },
+      '/api/layout': layoutStore({ panelTabs }).route,
+    },
+  );
+  const link = await main().findByRole('link', { name: /整理周报/ });
+  for (const options of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    document.addEventListener('click', e => e.preventDefault(), { once: true });
+    fireEvent.click(link, options);
+  }
+  await act(async () => {});
+  expect(posts('/api/layout')).toEqual([]);
+  expect(app.where()).toBe('/health');
+  fireEvent.click(link);
+  await act(async () => {});
+  expect(posts('/api/layout').map(r => r.body)).toEqual(open ? [] : [{ op: 'open-tab', tab: { host: 'background' } }]);
+  expect(app.where()).toBe('/s/s1/background');
+  expect(screen.queryByRole('tab', { selected: true })?.textContent).toBe('后台');
+});
+
+it('地址栏访问关闭的后台标签只回退到可用标签，不写布局', async () => {
+  app = await renderApp(
+    '/s/s1/background',
+    {
+      'session/subscribe': () => snapshot([]),
+      'background/list': () => ({ tasks: [backgroundTask('job')] }),
+    },
+    { '/api/layout': layoutStore({ panelTabs: [hostTab('settings'), hostTab('background', false)] }).route },
+  );
+  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('设置');
+  expect(posts('/api/layout')).toEqual([]);
 });

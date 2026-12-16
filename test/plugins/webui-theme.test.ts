@@ -107,6 +107,15 @@ describe('解析与校验', () => {
     expect(light.theme.colors).toEqual(BUILTIN_THEMES['calm-light'].colors);
   });
 
+  it.each([
+    'rgb(10, 20 30)',
+    'hsl(10 20%, 30%)',
+    'rgba(10 20 30, .5)',
+    'hsla(10, 20%, 30% / .5)',
+  ])('通道和不透明度的分隔符须符合同一种写法，拒收 %s', color => {
+    expect(errorsOf(file({ colors: { '--color-text': color } }))).toEqual([`--color-text 的值不是颜色：${color}`]);
+  });
+
   it('认十六进制、rgb() 与 hsl() 的各种写法', () => {
     const colors = {
       '--color-bg': '#abc',

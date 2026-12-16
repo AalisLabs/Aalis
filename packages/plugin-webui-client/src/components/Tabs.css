@@ -22,7 +22,6 @@
  * 补到 --hit 见方时，相邻两个不重叠
  */
 .tabs-tab {
-  position: relative;
   flex-shrink: 0;
   align-self: stretch;
   min-width: calc(var(--hit) - var(--space-4));

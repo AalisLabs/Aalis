@@ -9,10 +9,10 @@ import { IconButton } from '../components/IconButton';
 import { useFeatures } from '../connection';
 import { tr } from '../language';
 import type { SessionClient } from '../protocol/session-client';
-import { paths } from '../routes';
 import { type Field, formatValue } from '../settings/field';
 import { type LayerInfo, type LayerOrder, labelIn, layerAddress, layerTitle, useLayers } from '../settings/layers';
 import { useSessionQuery } from '../settings/setting-rows';
+import { usePanelLink } from '../workbench/panel-tabs';
 import './session-marks.css';
 
 // 插件详情里可按会话设置的项：配置表另标明改了不重载；全局之外另有设过的，再标「另有 N 处设置」，点开在这一项下面逐个
@@ -60,8 +60,11 @@ function whereOf(target: Override['target'], order: LayerOrder, layers: readonly
     : tr('sessionEntry', { title: target.title });
 }
 
-const addressOf = (target: Override['target']) =>
-  'layer' in target ? layerAddress(target.layer) : paths.session(target.sessionId, 'settings');
+function OverrideLink({ target, children }: { target: Override['target']; children: ReactNode }) {
+  const link = usePanelLink();
+  const props = 'layer' in target ? { to: layerAddress(target.layer) } : link(target.sessionId, 'settings');
+  return <Link {...props}>{children}</Link>;
+}
 
 /**
  * 一项（字段名 key）的两个标记与展开的列表：badges 放在名字旁，list 放在这一项下面。不是可按会话设置的项、会话设置服务不在时
@@ -100,7 +103,7 @@ export function useSessionMarks(
       <ul className="session-marks" aria-label={tr('otherPlaces', { count })}>
         {entries.map(entry => (
           <li key={JSON.stringify(entry.target)}>
-            <Link to={addressOf(entry.target)}>{whereOf(entry.target, found.order, found.layers)}</Link>
+            <OverrideLink target={entry.target}>{whereOf(entry.target, found.order, found.layers)}</OverrideLink>
             <span className="session-marks-value">{formatValue(field, entry.value)}</span>
           </li>
         ))}

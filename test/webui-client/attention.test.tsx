@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { act, screen, within } from '@testing-library/react';
+import { act, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '../../packages/api-webui/src/index.js';
+import { ConnectionProvider } from '../../packages/plugin-webui-client/src/connection.js';
+import { AttentionProvider, useAttention } from '../../packages/plugin-webui-client/src/health/attention.js';
+import { createAdminClient } from '../../packages/plugin-webui-client/src/protocol/admin-client.js';
+import { createSessionClient } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -20,7 +24,7 @@ import {
 import { JOBS, SETTINGS_PAGE } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
-// 「需要处理」：GET /api/attention 一个列表（插件故障、插件的提示），收到 attention.changed 或管理连接重连后
+// 「需要处理」：GET /api/attention 一个列表（插件故障、插件的提示），收到 attention.changed 或每次管理连接建立后
 // 重取。首页（手机上是第一层顶部）的摘要最多五条，标题写总数，「全部」链到运行状况，空了整条不出现；插件详情头部之后
 // 是这个插件的提示；标签页标题是这个数加工作区里完成未读的会话数，都为 0 时只有 Aalis。跳转按钮由宿主推出
 // ════════════════════════════════════════════════════════════
@@ -570,4 +574,29 @@ describe('标签页标题', () => {
     );
     expect(document.title).toBe('示例应用');
   });
+});
+
+it('管理连接首次建立前提醒已变，连接成功后应显示当前提醒', async () => {
+  const session = createSessionClient();
+  const admin = createAdminClient();
+  let items: AttentionItem[] = [];
+  vi.stubGlobal('fetch', async () => Response.json({ items }));
+  const view = renderHook(useAttention, {
+    wrapper: ({ children }) => (
+      <ConnectionProvider session={session} admin={admin}>
+        <AttentionProvider>{children}</AttentionProvider>
+      </ConnectionProvider>
+    ),
+  });
+  try {
+    await act(async () => {});
+    expect(view.result.current.items).toEqual([]);
+    items = [{ kind: 'notice', instance: 'demo', id: 'new', level: 'action', title: '需要处理的新项' }];
+    await act(async () => FakeWebSocket.at('/admin').open());
+    expect(view.result.current.items).toEqual(items);
+  } finally {
+    view.unmount();
+    admin.close();
+    session.close();
+  }
 });

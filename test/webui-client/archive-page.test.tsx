@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DateGroup, SessionMethodParams } from '../../packages/api-session-protocol/src/index.js';
 import { placeText } from '../../packages/plugin-webui-client/src/sessions/workspaces.js';
 import {
+  archiveDates,
   choose,
   type Harness,
   HOME_WORKSPACE,
   listRequests,
+  local,
+  NOW,
   optionsOf,
   placeIn,
   renderApp,
@@ -24,25 +27,7 @@ import {
 // 只有恢复与删除，全选只作用于筛选结果。左栏归档区展开后底下有「全部归档」进这一页
 // ════════════════════════════════════════════════════════════
 
-/** 服务进程时区里的时刻：年、月（1–12）、日、时 */
-const local = (year: number, month: number, date = 1, hours = 0) => new Date(year, month - 1, date, hours).getTime();
-const NOW = local(2026, 10, 3, 15);
-const TODAY = local(2026, 10, 3);
-const DATES: DateGroup[] = [
-  { span: 'today', from: TODAY },
-  { span: 'yesterday', from: local(2026, 10, 2), to: TODAY },
-  { span: 'last7', from: local(2026, 9, 27), to: local(2026, 10, 2) },
-  { span: 'last30', from: local(2026, 9, 4), to: local(2026, 9, 27) },
-  { span: 'month', month: 8, from: local(2026, 8), to: local(2026, 9, 4) },
-  {
-    span: 'year',
-    year: 2025,
-    from: local(2025, 1),
-    to: local(2026, 1),
-    months: [{ month: 12, from: local(2025, 12), to: local(2026, 1) }],
-  },
-];
-
+const DATES = archiveDates();
 const PROJECT = workspace('proj');
 const WORKSPACES = [HOME_WORKSPACE, PROJECT];
 const ARCHIVED = [

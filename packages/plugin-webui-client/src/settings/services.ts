@@ -3,7 +3,7 @@ import { useAdminRefresh } from '../connection';
 import { tr } from '../language';
 import { deleteJson, isRecord, postJson, useJson } from '../rest';
 
-// 服务列表（GET /api/services）：设置的「系统」与插件详情的服务偏好都读它。插件启停、管理连接重连后重取
+// 服务列表（GET /api/services）：设置的「系统」与插件详情的服务偏好都读它。插件启停、每次管理连接建立后重取
 
 interface ServiceView {
   name: string;

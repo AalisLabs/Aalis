@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useState,
@@ -19,10 +20,11 @@ import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { isRecord, messageOf, pageBase, postJson, useJson } from '../rest';
+import { sameValue } from '../settings/field';
 import { t } from '../texts';
 import { ActionForm } from './ActionForm';
 
-// 一个打开着的声明式页面：取数与动作都按它的实例、key 与会话（会话面板）走。整页在手动刷新与管理连接重连后重取；
+// 一个打开着的声明式页面：取数与动作都按它的实例、key 与会话（会话面板）走。整页在手动刷新与每次管理连接建立后重取；
 // 一个组件在插件推来的 page.invalidate 指到它时重取（带会话的只认打开着这个会话的面板）。
 // 动作按 effect 推出交互：带输入的弹表单，destructive 先确认，其余直接调；发出后到回来这个动作在这一行上算进行中。
 // 成功时插件给的一句结果用 Toast 显示，失败按用户操作的失败显示（开着的表单写在表单上）。结果变了由插件 invalidate，
@@ -32,14 +34,14 @@ interface Scope {
   page: Localized<DeclarativePageView>;
   /** 会话面板的会话 */
   sessionId?: string;
-  /** 整页重取的计数：PageScope 收的是手动刷新的次数，给组件的另加上管理连接重连的次数 */
+  /** 整页重取的计数：PageScope 收的是手动刷新的次数，给组件的另加上管理连接建立的次数 */
   version: number;
 }
 
 /** 动作作用的那一行：行动作的 rowKey，以及给表单预填的这一行的值 */
 export interface ActionTarget {
   rowKey: string;
-  row?: Localized<PageRow>;
+  row: Localized<PageRow>;
 }
 
 interface Running {
@@ -76,7 +78,7 @@ const PARSERS: { [T in keyof PageData]: (body: unknown) => PageData[T] } = {
   markdown: body => dataOf(body, data => typeof data === 'string', t('shapeText')) as string,
 };
 
-function dataOf(body: unknown, test: (data: unknown) => boolean, shape: string | TextRef): unknown {
+function dataOf(body: unknown, test: (data: unknown) => boolean, shape: TextRef): unknown {
   const data = isRecord(body) ? body.data : undefined;
   if (!test(data)) throw new Error(tr('pageDataShape', { shape }));
   return data;
@@ -123,14 +125,21 @@ const keyOf = (name: string, target?: ActionTarget) => JSON.stringify([name, tar
 
 export function PageScope({ page, sessionId, version, children }: Scope & { children: ReactNode }) {
   const { admin } = useConnection();
-  const [reconnects, reconnected] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => admin.onReconnect(reconnected), [admin]);
+  const [opens, opened] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => admin.onOpen(opened), [admin]);
   const toast = useToast();
   const host = useHost();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<Pending>();
   const begin = useLatestRequest(pending);
   const actions: Readonly<Record<string, Localized<ActionView>>> = page.actions ?? {};
+
+  useLayoutEffect(() => {
+    if (pending && !sameValue(pending.action, actions[pending.name])) {
+      setPending(undefined);
+      toast({ kind: 'danger', text: tr('pageActionChanged', { action: pending.action.label }) });
+    }
+  }, [pending, actions, toast]);
 
   /** 调一个动作，回来之前这个动作在这一行上算进行中；成功时 Toast 写插件给的结果，失败时把错误交给调用方 */
   const call = useCallback(
@@ -197,10 +206,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
     [begin, call, failed],
   );
 
-  const scope = useMemo(
-    () => ({ page, sessionId, version: version + reconnects }),
-    [page, sessionId, version, reconnects],
-  );
+  const scope = useMemo(() => ({ page, sessionId, version: version + opens }), [page, sessionId, version, opens]);
   return (
     <ScopeContext.Provider value={scope}>
       <RunningContext.Provider value={running}>
@@ -260,14 +266,14 @@ function ActionDialog({
         )
       }
     >
-      {action?.input ? (
+      {pending?.action.input ? (
         <ActionForm
-          key={keyOf(pending?.name ?? '', pending?.target)}
+          key={keyOf(pending.name, pending.target)}
           id={formId}
           warning={warning}
-          fields={action.input}
+          fields={pending.action.input}
           busy={busy}
-          row={pending?.target?.row}
+          row={pending.target?.row}
           submit={submit}
         />
       ) : (

@@ -72,8 +72,8 @@ export function SessionPanel({
   const gone = panel && pages && !pages.some(page => sameRef(panel)(refOf(page))) ? panel : undefined;
   const current = gone ? undefined : (tabs.bar.find(item => item.key === addressed) ?? tabs.bar[0]);
   const host = current && 'host' in current.ref ? current.ref.host : undefined;
-  const items = gone ? [...tabs.bar, { ref: gone, key: paths.page(gone), title: tr('stateDisabled') }] : tabs.bar;
-  const selected = gone ? paths.page(gone) : current?.key;
+  const items = gone ? [...tabs.bar, { ref: gone, key: addressed!, title: tr('stateDisabled') }] : tabs.bar;
+  const selected = gone ? addressed : current?.key;
   const shownRef = gone ?? current?.ref;
 
   const body = (

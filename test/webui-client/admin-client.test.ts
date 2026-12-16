@@ -4,7 +4,7 @@ import { type AdminClient, createAdminClient } from '../../packages/plugin-webui
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 
 // 管理面客户端：连 /admin，按事件名分给登记的处理函数；事件只是「变了」的信号，断线期间丢的不补发，
-// 所以重连上以后通知调用方重取
+// 所以每次管理连接建立后都通知调用方重取
 
 let client: AdminClient;
 
@@ -41,20 +41,20 @@ describe('管理面客户端', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('重连上以后通知调用方重取，第一次连上不算', async () => {
+  it('首次连接和重连成功时都通知调用方重取', async () => {
     client = createAdminClient();
     const reconnected = vi.fn();
-    client.onReconnect(reconnected);
+    client.onOpen(reconnected);
     FakeWebSocket.last.open();
     await vi.waitFor(() => expect(client.state.status).toBe('open'));
-    expect(reconnected).not.toHaveBeenCalled();
+    expect(reconnected).toHaveBeenCalledTimes(1);
 
     FakeWebSocket.last.drop(1006);
     expect(client.state.status).toBe('retrying');
     await vi.advanceTimersByTimeAsync(1_000);
     FakeWebSocket.last.open();
     await vi.waitFor(() => expect(client.state.status).toBe('open'));
-    expect(reconnected).toHaveBeenCalledTimes(1);
+    expect(reconnected).toHaveBeenCalledTimes(2);
   });
 
   it('连接状态的变化通知订阅者', async () => {

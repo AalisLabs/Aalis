@@ -8,15 +8,17 @@ import {
   HOME_WORKSPACE,
   listRequests,
   lists,
+  main,
   placeIn,
   pluginRow as plugin,
   renderApp,
+  requests,
   server,
   setupDialogs,
   summary,
   workspace,
 } from './harness.js';
-import { snapshot } from './items.js';
+import { plan, push, snapshot, turn } from './items.js';
 import { JOBS, NOTES, SETTINGS_PAGE } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
@@ -319,6 +321,9 @@ describe('布局与层级', () => {
     toggle();
     expect(shell().dataset.drawer).toBe('left');
     expect(document.activeElement).toBe(left);
+    left.addEventListener('keydown', event => event.preventDefault(), { once: true });
+    fireEvent.keyDown(left, { key: 'Escape' });
+    expect(shell().dataset.drawer).toBe('left');
     fireEvent.keyDown(left, { key: 'Escape', isComposing: true });
     expect(shell().dataset.drawer).toBe('left');
     fireEvent.keyDown(left, { key: 'Escape' });
@@ -613,6 +618,15 @@ describe('搜索', () => {
     expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(false);
     expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    await act(async () =>
+      server.notify('sessions/changed', {
+        upserts: [summary('c')],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
+    );
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
     expect(app.where()).toBe('/');
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
@@ -941,4 +955,84 @@ it('快速搜索中输入法组字时向下选择候选不能切换选中的会�
   expect(current).toBeTruthy();
   const allowed = fireEvent.keyDown(box, { key: 'ArrowDown', isComposing: true, keyCode: 229 });
   expect([allowed, box.getAttribute('aria-activedescendant')]).toEqual([true, current]);
+});
+
+it('抽屉里获得焦点的标签被推送移除后 Esc 先关抽屉', async () => {
+  stubViewport(1100);
+  const task = plan([{ id: 1, title: '整理资料', status: 'in-progress' }]);
+  app = await renderApp('/s/s1/plan', {
+    'session/subscribe': () => snapshot([turn('t1'), task], { session: { running: true } }),
+  });
+  fireEvent.click(main().getByRole('button', { name: '会话面板' }));
+  screen.getByRole('tab', { name: '计划' }).focus();
+  act(() => push('completed', plan([])));
+  expect(shell().dataset.drawer).toBe('right');
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true });
+  expect(shell().dataset.drawer).toBe('right');
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape', isComposing: true });
+  expect(shell().dataset.drawer).toBe('right');
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(requests('turn/abort')).toEqual([]);
+  expect(document.querySelector('.shell-scrim')).toBeNull();
+});
+
+it.each([900, 1440])('没有侧栏的页面在宽度 %i 下按侧栏快捷键不显示遮罩也不改布局', async width => {
+  stubViewport(width);
+  app = await renderApp('/pages', {});
+  expect(document.querySelector('.shell-right')).toBeNull();
+  expect(fireEvent.keyDown(document, { key: 'b', altKey: true, metaKey: true })).toBe(true);
+  expect(fireEvent.keyDown(document, { key: 'b', metaKey: true })).toBe(true);
+  expect(document.querySelector('.shell-scrim')).toBeNull();
+  expect(localStorage.getItem('aalis.panels')).toBeNull();
+});
+
+it('快速搜索中的命中改名后仍匹配时显示新标题', async () => {
+  stubViewport(1440);
+  let hit = summary('s2', { title: '报告初稿' });
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([]),
+    'sessions/list': lists(p => (p.archived ? [] : [hit])),
+  });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '报告' } });
+  await act(async () => {});
+  expect(screen.getByRole('option').textContent).toContain('报告初稿');
+  const notify = (upserts: (typeof hit)[], removes: string[]) =>
+    act(async () =>
+      server().notify('sessions/changed', { upserts, removes, groups: [], workspaces: [HOME_WORKSPACE] }),
+    );
+  hit = { ...hit, title: '报告定稿' };
+  await notify([hit], []);
+  expect(screen.getByRole('option').textContent).toContain('报告定稿');
+  await notify([], [hit.id]);
+  expect(screen.queryByRole('option')).toBeNull();
+  await notify([hit], []);
+  expect(screen.getByRole('option').textContent).toContain('报告定稿');
+});
+
+it('对话框打开时，焦点落在正文也不会用 Esc 关掉下面的抽屉', async () => {
+  stubViewport(900);
+  app = await renderApp('/', handlers);
+  fireEvent.keyDown(document, { key: 'b', metaKey: true });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(shell().dataset.drawer).toBe('left');
+});
+
+it.each(['成功', '失败'])('快速搜索忽略会话变化前才发出、变化后才返回的%s回执', async result => {
+  stubViewport(1440);
+  app = await renderApp('/', {});
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  const id = server().request('sessions/list').id;
+  const hit = summary('target', { title: '新名称' });
+  act(() =>
+    server().notify('sessions/changed', { upserts: [hit], removes: [], groups: [], workspaces: [HOME_WORKSPACE] }),
+  );
+  await act(async () => server().reply('sessions/list', lists(() => [hit])({})));
+  const response =
+    result === '成功' ? { result: lists(() => [])({}) } : { error: { code: -32603, message: '查询过期' } };
+  await act(async () => server().push({ jsonrpc: '2.0', id, ...response }));
+  expect(screen.getByRole('option').textContent).toContain('新名称');
+  expect(screen.queryByText(/查询过期/)).toBeNull();
 });

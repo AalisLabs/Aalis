@@ -4,6 +4,7 @@ import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
+import { useLatestRequest } from '../requests';
 import { messageOf } from '../rest';
 import { paths } from '../routes';
 import { changePackage, type PluginAction } from './action';
@@ -25,14 +26,17 @@ export function InstallDialog({ pkg, channel, action, onClose, onSettled }: Inst
   const toast = useToast();
   const navigate = useNavigate();
   const source = usePackageManager();
+  const begin = useLatestRequest(pkg);
   const install = async (name: string, version: string) => {
+    const current = begin();
     await action.run(
       `install:${name}`,
       tr('installPackage', { name }),
       () => changePackage('install', { name, version, channel: channel ?? 'stable' }),
       reply => {
-        onClose();
         toast({ kind: 'success', text: messageOf(reply) ?? tr('installedPackage', { name }) });
+        if (!current()) return;
+        onClose();
         if (typeof reply.plugin === 'string') navigate(paths.plugin(reply.plugin, 'config'));
       },
       source,

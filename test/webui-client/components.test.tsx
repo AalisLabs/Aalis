@@ -13,6 +13,7 @@ import { IconButton } from '../../packages/plugin-webui-client/src/components/Ic
 import { List, ListItem } from '../../packages/plugin-webui-client/src/components/List.js';
 import { Menu } from '../../packages/plugin-webui-client/src/components/Menu.js';
 import { Panel } from '../../packages/plugin-webui-client/src/components/Panel.js';
+import { Picture } from '../../packages/plugin-webui-client/src/components/Picture.js';
 import { Select } from '../../packages/plugin-webui-client/src/components/Select.js';
 import { TABLE_PAGE_SIZE, Table, type TableColumn } from '../../packages/plugin-webui-client/src/components/Table.js';
 import { Tabs } from '../../packages/plugin-webui-client/src/components/Tabs.js';
@@ -1033,6 +1034,7 @@ describe('Table', () => {
       sortValue: row => row.active,
     },
   ];
+  const roomTable = { label: '房间', columns, rowKey: (row: Room) => row.id, search: (row: Room) => row.name };
   const rooms = (n: number): Room[] =>
     Array.from({ length: n }, (_, i) => ({
       id: `r${i}`,
@@ -1047,7 +1049,7 @@ describe('Table', () => {
       .map(row => row.querySelector('td[data-column="name"]')?.textContent);
 
   it('点表头排序，aria-sort 跟着变；不可排序的列表头不是按钮', () => {
-    render(<Table label="房间" rows={rooms(3)} rowKey={row => row.id} columns={columns} empty="还没有房间" />);
+    render(<Table {...roomTable} rows={rooms(3)} empty="还没有房间" />);
     expect(screen.queryByRole('button', { name: '类型' })).toBeNull();
     const header = screen.getByRole('columnheader', { name: '最后活动' });
     fireEvent.click(within(header).getByRole('button'));
@@ -1059,29 +1061,11 @@ describe('Table', () => {
   });
 
   it('不超过一页时没有搜索框与分页，超过一页才出现；搜索在客户端做，换页按页显示', () => {
-    const { rerender } = render(
-      <Table
-        label="房间"
-        rows={rooms(TABLE_PAGE_SIZE)}
-        rowKey={row => row.id}
-        columns={columns}
-        empty="还没有房间"
-        search={row => row.name}
-      />,
-    );
+    const { rerender } = render(<Table {...roomTable} rows={rooms(TABLE_PAGE_SIZE)} empty="还没有房间" />);
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.queryByRole('navigation', { name: '分页' })).toBeNull();
 
-    rerender(
-      <Table
-        label="房间"
-        rows={rooms(TABLE_PAGE_SIZE + 5)}
-        rowKey={row => row.id}
-        columns={columns}
-        empty="还没有房间"
-        search={row => row.name}
-      />,
-    );
+    rerender(<Table {...roomTable} rows={rooms(TABLE_PAGE_SIZE + 5)} empty="还没有房间" />);
     expect(screen.getAllByRole('row')).toHaveLength(TABLE_PAGE_SIZE + 1);
     const pager = screen.getByRole('navigation', { name: '分页' });
     fireEvent.click(within(pager).getByRole('button', { name: '下一页' }));
@@ -1107,14 +1091,7 @@ describe('Table', () => {
       onChange,
     };
     const { rerender } = render(
-      <Table
-        label="房间"
-        rows={rooms(4)}
-        rowKey={row => row.id}
-        columns={columns}
-        empty="还没有房间"
-        filter={{ ...filter, values: { type: 'private' } }}
-      />,
+      <Table {...roomTable} rows={rooms(4)} empty="还没有房间" filter={{ ...filter, values: { type: 'private' } }} />,
     );
     expect(names()).toEqual(['房间 001', '房间 003']);
     choose(screen.getByRole('combobox', { name: '类型' }), '群');
@@ -1122,10 +1099,8 @@ describe('Table', () => {
 
     rerender(
       <Table
-        label="房间"
+        {...roomTable}
         rows={rooms(4).filter(row => row.type === 'group')}
-        rowKey={row => row.id}
-        columns={columns}
         empty="还没有房间"
         filter={{ ...filter, values: { type: 'private' } }}
       />,
@@ -1136,7 +1111,7 @@ describe('Table', () => {
   });
 
   it('没有数据时保留表头，正文写空状态', () => {
-    render(<Table label="房间" rows={[]} rowKey={row => row.id} columns={columns} empty="这一组还没有房间" />);
+    render(<Table {...roomTable} rows={[]} empty="这一组还没有房间" />);
     expect(screen.getAllByRole('columnheader')).toHaveLength(3);
     expect(screen.getByText('这一组还没有房间')).toBeTruthy();
   });
@@ -1147,10 +1122,8 @@ describe('Table', () => {
       const [values, setValues] = useState<Record<string, string>>({ type: 'group' });
       return (
         <Table
-          label="房间"
+          {...roomTable}
           rows={rooms(6)}
-          rowKey={row => row.id}
-          columns={columns}
           empty="还没有房间"
           filter={{
             fields: [
@@ -1201,10 +1174,8 @@ describe('Table', () => {
       const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
       return (
         <Table
-          label="房间"
+          {...roomTable}
           rows={rooms(3)}
-          rowKey={row => row.id}
-          columns={columns}
           empty="还没有房间"
           selection={{
             selected,
@@ -1251,4 +1222,14 @@ it('选择器开着时可选项从十项减至一项，隐藏的筛选词不能�
   view.rerender(show(1));
   expect(screen.queryByRole('searchbox')).toBeNull();
   expect(screen.queryAllByRole('option').map(node => node.textContent)).toEqual(['型号0']);
+});
+
+it('图片取不到后换成另一张再换回，重新请求当前图片', () => {
+  const view = render(<Picture src="/a.png" alt="封面" />);
+  fireEvent.error(view.container.querySelector('img')!);
+  expect(view.container.querySelector('img')).toBeNull();
+  view.rerender(<Picture src="/b.png" alt="封面" />);
+  fireEvent.load(view.container.querySelector('img')!);
+  view.rerender(<Picture src="/a.png" alt="封面" />);
+  expect(view.container.querySelector('img')?.getAttribute('src')).toBe('/a.png');
 });

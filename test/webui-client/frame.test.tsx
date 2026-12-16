@@ -306,7 +306,7 @@ function countHandlers(harness: Harness) {
   count(harness.session, 'on');
   count(harness.session, 'onState');
   count(harness.admin, 'on');
-  count(harness.admin, 'onReconnect');
+  count(harness.admin, 'onOpen');
   return () => ({
     listeners: messageListeners.size,
     subscriptions,

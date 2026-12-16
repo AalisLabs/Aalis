@@ -2,7 +2,8 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../helpers/deferred.js';
-import { choose, type Harness, main, renderApp, restCalls, setupDesktop, setupDialogs } from './harness.js';
+import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { choose, type Harness, main, pluginRow, renderApp, restCalls, setupDesktop, setupDialogs } from './harness.js';
 
 let app: Harness | undefined;
 setupDialogs();
@@ -687,4 +688,88 @@ it('刷新后只取消目标版本变化的勾选，更新所选只提交仍被�
     channel: 'stable',
     targets: [{ name: 'zz-other', version: '2.1.0' }],
   });
+});
+
+async function startUpdate() {
+  const result = deferred<unknown>();
+  const target = marketRow('zz-example');
+  app = await renderApp(
+    ['/pages', '/market'],
+    {},
+    {
+      [first]: { packages: [target], total: 1 },
+      [`${first}&fresh=1`]: { packages: [{ ...target, description: '已更新的包说明' }], total: 1 },
+      '/api/marketplace/update': () => result.promise,
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '全选本页' }));
+  fireEvent.click(screen.getByRole('button', { name: '更新所选（1）' }));
+  expect(restCalls().some(r => r.path === '/api/marketplace/update')).toBe(true);
+  return { result, market: app };
+}
+
+it('更新所选后离开市场，失败原因仍须可见', async () => {
+  const { result, market } = await startUpdate();
+  market.back();
+  await act(async () => {});
+  expect(market.where()).toBe('/pages');
+  await act(async () => result.resolve({ ok: false, message: '更新预检失败', conflicts: ['依赖版本不符'] }));
+  const notice = screen.getByRole('region', { name: '通知' });
+  expect(notice.textContent).toContain('更新预检失败');
+  expect(notice.textContent).toContain('依赖版本不符');
+});
+
+it.each([false, true])('更新回执要求等待重启时不能重复提交，ok=%s', async ok => {
+  const { result } = await startUpdate();
+  act(() => FakeWebSocket.at('/admin').drop());
+  await act(async () => result.resolve({ ok, restarting: true, message: '正在重启应用' }));
+  expect(document.body.textContent).toContain('正在重启应用');
+  expect(screen.getByText('服务端已关闭，连上后自动刷新页面')).toBeTruthy();
+  const update = screen.getByRole<HTMLButtonElement>('button', { name: '更新所选（1）' });
+  expect(update.disabled).toBe(true);
+  fireEvent.click(update);
+  await act(async () => {});
+  expect(restCalls().filter(r => r.path === '/api/marketplace/update')).toHaveLength(1);
+});
+
+it('在市场里关掉甲的安装确认并打开乙详情，甲的成功回执不能带走乙详情', async () => {
+  const post = deferred<unknown>();
+  let installed = false;
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('zz-a'), pkg('zz-b')], total: 2 },
+      '/api/marketplace/depgraph?name=zz-a&version=1.0.0': emptyGraph('zz-a'),
+      ...versionsOf('zz-b'),
+      '/api/marketplace/install': () => post.promise,
+      '/api/plugins': () => ({ plugins: installed ? [pluginRow('zz-a')] : [], secretRefCounts: {} }),
+    },
+  );
+  fireEvent.click((await screen.findAllByRole('button', { name: '安装' }))[0]);
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: '安装' }));
+  expect(restCalls().some(r => r.path === '/api/marketplace/install')).toBe(true);
+  fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '详情' })[1]);
+  await screen.findByRole('dialog', { name: '「zz-b」详情' });
+  installed = true;
+  await act(async () => post.resolve({ ok: true, plugin: 'zz-a', message: '已安装' }));
+  expect(app.where()).toBe('/market');
+  expect(screen.queryByRole('dialog', { name: '「zz-b」详情' })).toBeTruthy();
+});
+
+it.each([true, false])('离开市场后只将失败回执写进通知，更新成功为 %s', async ok => {
+  const { market, result } = await startUpdate();
+  market.back();
+  await act(async () => {});
+  const message = '更新请求已处理';
+  await act(async () => result.resolve(ok ? { ok, message } : Response.json({ error: message }, { status: 500 })));
+  expect(screen.queryByText(new RegExp(message)) !== null).toBe(!ok);
+});
+
+it('更新成功且无需重启时显示刷新后的包信息', async () => {
+  const { result } = await startUpdate();
+  await act(async () => result.resolve({ ok: true, message: '更新成功' }));
+  expect(await screen.findByText('已更新的包说明')).toBeTruthy();
 });

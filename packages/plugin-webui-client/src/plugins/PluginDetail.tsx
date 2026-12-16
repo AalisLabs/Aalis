@@ -557,6 +557,7 @@ function Instances({ row }: { row: PluginRow }) {
   const navigate = useNavigate();
   const inputId = useId();
   const [suffix, setSuffix] = useState('');
+  const begin = useLatestRequest();
   const [problem, setProblem] = useState<string>();
   const [removing, setRemoving] = useState<PluginRow>();
   const instances = (plugins ?? [])
@@ -566,6 +567,7 @@ function Instances({ row }: { row: PluginRow }) {
     );
 
   const create = () => {
+    const current = begin();
     setProblem(undefined);
     void run(
       'create-instance',
@@ -575,7 +577,7 @@ function Instances({ row }: { row: PluginRow }) {
           return await postJson(`/api/plugins/${enc(row.name)}/instances`, { suffix: suffix.trim() });
         } catch (err) {
           // 写法不对、已存在这类可以就地改正的写在输入框下，其余（实例已登记、只是没写进文件）照常报
-          if (err instanceof RestError && err.status === 400) {
+          if (current() && err instanceof RestError && err.status === 400) {
             setProblem(err.message);
             return undefined;
           }

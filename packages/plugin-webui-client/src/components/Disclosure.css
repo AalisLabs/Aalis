@@ -6,9 +6,7 @@
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  font: inherit;
   text-align: left;
-  color: inherit;
   background: none;
 }
 

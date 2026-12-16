@@ -17,6 +17,7 @@ const field = {
   ],
 } as Field;
 const options = {
+  names: [],
   options: [
     { key: '', value: '', label: '自动' },
     { key: 'asr', value: 'asr', label: '语音识别' },

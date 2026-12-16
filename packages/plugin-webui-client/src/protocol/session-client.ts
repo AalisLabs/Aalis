@@ -280,7 +280,7 @@ export function createSessionClient(): SessionClient {
       }
       // id 为空的错误帧：服务端认不出这一帧是哪个请求（不是 JSON、不合帧格式），只会是客户端的缺陷
       if (frame.id === null) throw new Error(tr('frameRejected', { message: frame.error.message }));
-      const waiting = pending.get(frame.id) as { resolve(result: unknown): void; reject(error: Error): void };
+      const waiting = pending.get(frame.id)!;
       pending.delete(frame.id);
       if ('error' in frame) {
         waiting.reject(new RequestError(frame.error.message, frame.error.code, frame.error.data?.code));

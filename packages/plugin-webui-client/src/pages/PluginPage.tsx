@@ -19,7 +19,7 @@ import { instanceName, matchesPage, refOf, sameRef, usePages } from './registry'
 import { PageScope } from './scope';
 
 // 打开一个页面：标题栏写标题（多实例插件另写实例名）与手动刷新，位置为插件详情的页面另有「固定」。声明式页面在打开时、
-// 手动刷新与管理连接重连后整页重取；插件前端的手动刷新是重新挂载。地址里的页面不在页面表里（所属插件停用）时显示占位，
+// 手动刷新与每次管理连接建立后整页重取；插件前端的手动刷新是重新挂载。地址里的页面不在页面表里（所属插件停用）时显示占位，
 // 页面重新登记后自动回到原页
 
 export function PluginPage() {

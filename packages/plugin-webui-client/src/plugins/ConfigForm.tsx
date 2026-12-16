@@ -156,7 +156,8 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
   const [revisions, setRevisions] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const [issues, setIssues] = useState<readonly Issue[]>([]);
+  const [rejected, setRejected] = useState<{ issues: readonly Issue[]; draft: typeof draft }>();
+  const issues = rejected?.issues ?? [];
   /** 一项的问题：保存被拒时服务端报的在前；配置里已有的不合法值只写在没改过的项上，改过的值由保存时的校验另报 */
   const issuesFor = (changed: boolean): readonly Issue[] => (changed ? issues : [...issues, ...row.invalid]);
   /** 别处改了这个实例的配置，而草稿有改动 */
@@ -204,7 +205,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
     setDraft(next);
     setEpoch(n => n + 1);
     setError(undefined);
-    setIssues([]);
+    setRejected(undefined);
   };
   const load = (config: Record<string, unknown>) => {
     setStored(config);
@@ -242,7 +243,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
     const current = begin();
     setSaving(true);
     setError(undefined);
-    setIssues([]);
+    setRejected(undefined);
     try {
       const reply = await putJson(`/api/plugins/${encodeURIComponent(row.instanceId)}/config`, { config: patch });
       await onSaved(messageOf(reply) ?? tr('saved'));
@@ -250,7 +251,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
       const error = (err as Error).message;
       if (current()) {
         setError(error);
-        if (err instanceof RestError) setIssues(err.issues);
+        if (err instanceof RestError) setRejected({ issues: err.issues, draft });
       } else {
         const action = tr('qualifiedName', { name: tr('configuration'), qualifier: row.instanceId });
         toast({ kind: 'danger', text: tr('actionFailed', { action, error }), source: row.instanceId });
@@ -286,6 +287,11 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
               {Object.entries(entry.fields).map(([name, field]) => {
                 const path = `${key}.${name}`;
                 const changed = groups[key].has(name);
+                const restore = (value: unknown) =>
+                  revert(path, current => ({
+                    ...current,
+                    [key]: { ...(current[key] as Record<string, unknown>), [name]: value },
+                  }));
                 return (
                   <ConfigRow
                     key={keyOf(path)}
@@ -296,18 +302,8 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
                     changed={changed}
                     refCount={secretCount(secretRefCounts, group[name], saved[name])}
                     onChange={value => setDraft(current => ({ ...current, [key]: { ...group, [name]: value } }))}
-                    onRevert={() =>
-                      revert(path, current => ({
-                        ...current,
-                        [key]: { ...(current[key] as Record<string, unknown>), [name]: saved[name] },
-                      }))
-                    }
-                    onDefault={() =>
-                      revert(path, current => ({
-                        ...current,
-                        [key]: { ...(current[key] as Record<string, unknown>), [name]: structuredClone(field.default) },
-                      }))
-                    }
+                    onRevert={() => restore(saved[name])}
+                    onDefault={() => restore(structuredClone(field.default))}
                   />
                 );
               })}
@@ -330,7 +326,8 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
               {...common}
               entry={entry}
               items={draft[key] as unknown[]}
-              issues={issuesFor(changed)}
+              issues={changed ? issues : row.invalid}
+              submitted={changed ? (rejected?.draft[key] as unknown[] | undefined) : undefined}
             />
           );
         }
@@ -429,6 +426,7 @@ interface ArrayBlockProps {
   items: unknown[];
   changed: boolean;
   issues: readonly Issue[];
+  submitted?: unknown[];
   onChange(items: unknown[]): void;
   onRevert(): void;
 }
@@ -437,7 +435,9 @@ interface ArrayBlockProps {
  * 对象数组：整块算一项，与作者默认不同时写「默认：N 项」；新条目只预填有默认值的字段，密钥字段不预填（默认值会被当成新密钥
  * 存起来）
  */
-function ArrayBlock({ name, entry, items, changed, issues, onChange, onRevert }: ArrayBlockProps) {
+function ArrayBlock({ name, entry, items, changed, issues, submitted, onChange, onRevert }: ArrayBlockProps) {
+  // 校验路径里的下标属于提交时的数组。按条目身份找回它，新增的条目没有对应的问题。
+  const positions = useMemo(() => submitted && new Map(submitted.map((item, i) => [itemKey(item, i), i])), [submitted]);
   const defaults = entry.default ?? [];
   const add = () => {
     const item: Record<string, unknown> = {};
@@ -466,8 +466,10 @@ function ArrayBlock({ name, entry, items, changed, issues, onChange, onRevert }:
       {items.length === 0 && <p className="field-note">{tr('configNoEntries')}</p>}
       {items.map((item, index) => {
         const record = isRecord(item) ? item : {};
+        const key = itemKey(item, index);
+        const position = positions ? positions.get(key) : index;
         return (
-          <div key={itemKey(item, index)} className="config-item">
+          <div key={key} className="config-item">
             <div className="config-head">
               <span className="config-item-title">{tr('configEntry', { index: index + 1 })}</span>
               <Button
@@ -480,14 +482,13 @@ function ArrayBlock({ name, entry, items, changed, issues, onChange, onRevert }:
               </Button>
             </div>
             {Object.entries(entry.items).map(([field, spec]) => {
-              const path = `${name}[${index}].${field}`;
               return (
                 <ConfigRow
                   key={field}
                   name={field}
                   field={spec}
                   value={record[field]}
-                  problem={problemAt(issues, path)}
+                  problem={position === undefined ? undefined : problemAt(issues, `${name}[${position}].${field}`)}
                   refCount={0}
                   inArray
                   onChange={value =>
@@ -641,7 +642,7 @@ function SecretInput({ field, value, onChange, common, refCount, inArray }: Secr
     if (replacing) document.getElementById(common.id)?.focus();
   }, [replacing, common.id]);
 
-  const editor = (shown: unknown, placeholder?: string) => (
+  const editor = (shown: unknown, placeholder: string) => (
     <FieldInput
       field={lines || field.type === 'textarea' ? field : { ...field, type: 'string' }}
       value={shown}

@@ -22,7 +22,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { AttentionSummary } from '../health/AttentionList';
 import { GetStarted } from '../health/GetStarted';
-import { composing, shortcutLabel } from '../keys';
+import { isPageEscape, shortcutLabel } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import {
@@ -41,7 +41,7 @@ import { placeText, workspaceHints, workspaceLabel } from '../sessions/workspace
 import { typeText, useLayers } from '../settings/layers';
 import { SessionSettings } from '../settings/SessionSettings';
 import { type SettingEdit, useNewSessionSettings, useSettingRows } from '../settings/setting-rows';
-import { SessionGate } from '../shell/SessionGate';
+import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Aside, Main, phoneColumn, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
 import { ApprovalCard } from './ApprovalCard';
@@ -72,6 +72,11 @@ function PanelToggle() {
       onClick={() => shell.toggle('right')}
     />
   );
+}
+
+function WorkspaceError() {
+  const { error, retry } = useMine();
+  return error && <SessionsFetchError what={tr('sessionList')} error={error} retry={retry} />;
 }
 
 export function NewSession() {
@@ -150,7 +155,7 @@ const NewSessionPage = memo(function NewSessionPage({
     navigate(paths.session(made.id), { replace: true });
   };
   const openSettings = () => (phone ? setDialog(true) : shell.reveal('right'));
-  const tab = place !== undefined && <SessionSettings settings={settings} newIn={place} />;
+  const tab = place === undefined ? <WorkspaceError /> : <SessionSettings settings={settings} newIn={place} />;
   return (
     <>
       <Main>
@@ -223,11 +228,13 @@ async function writeEdits(
   { edits, keys }: ReturnType<typeof useNewSessionSettings>['draft'],
   written: Map<string, SettingEdit>,
 ): Promise<void> {
-  const changes = [...edits].filter(([id, edit]) => written.get(id)?.value !== edit.value);
-  for (const [id, old] of written) if (!edits.has(id)) changes.push([id, { ...old, value: null }]);
-  for (const [id, change] of changes) {
-    // 写前一项时，配置推送可能已经撤下这一项。
+  for (const id of [...keys]) {
+    // 等待上一项时，用户可能继续编辑或恢复继承，配置推送也可能撤下这一项。
     if (!keys.has(id)) continue;
+    const old = written.get(id);
+    const edit = edits.get(id);
+    const change = edit ?? (old && { ...old, value: null });
+    if (!change || (edit && edit.value === old?.value)) continue;
     const { plugin, key, value, label } = change;
     try {
       await client.request('session/config/update', { sessionId, plugin, key, value });
@@ -323,20 +330,17 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
     });
   }, [client, sessionId, turnId, toast, sessions]);
 
-  // Esc 停止正在跑的一轮；弹层先拦下自己的 Esc：菜单、抽屉自己取消这次按键；模态对话框开着时这次 Esc 归它，不论焦点在哪
-  // （焦点可以落在页面上：框里按下的按钮随即不可用、有焦点的元素被移走、人点了框里不能聚焦的文字，这时按键的目标是 body）。
-  // 按住不放的自动重复不算：第一下关掉了弹层，后面的几下落在页面上，不是来停这一轮的
+  // 抽屉打开时，Esc 只关抽屉。
   useEffect(() => {
-    if (!canStop) return;
+    if (!canStop || shell.drawer) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || composing(event)) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (!isPageEscape(event)) return;
       event.preventDefault();
       stop();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [canStop, stop]);
+  }, [canStop, stop, shell.drawer]);
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
   const { pathname } = useLocation();

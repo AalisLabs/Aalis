@@ -19,7 +19,7 @@ import { getJson, isRecord, postJson, useJson } from '../rest';
 import { paths } from '../routes';
 
 // 插件登记的页面与 owner 的布局记录（固定的页面、会话面板的标签）：整页各取一份，页面表在插件登记表变了（plugins.changed）、
-// 布局记录在别处改了（layout.changed）时重取，管理连接重连后两样都重取
+// 布局记录在别处改了（layout.changed）时重取，每次管理连接建立后两样都重取
 
 interface Pages {
   /** 登记着的页面，按位置内的先后排好；没取到之前为 undefined，重取失败时留着上一次的 */
@@ -172,7 +172,7 @@ export function PagesProvider({ children }: { children: ReactNode }) {
     const offs = [
       admin.on('plugins.changed', reloadPages),
       admin.on('layout.changed', reloadLayout),
-      admin.onReconnect(retry),
+      admin.onOpen(retry),
     ];
     return () => {
       for (const off of offs) off();

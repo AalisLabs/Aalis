@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
-import type { SessionMethodParams, SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
+import type {
+  DateGroup,
+  SessionMethodParams,
+  SessionMethodResult,
+} from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import { PAGE_LANGUAGE_ID, type PageLanguage } from '../../packages/api-webui/src/index.js';
 import { App } from '../../packages/plugin-webui-client/src/App.js';
@@ -124,6 +128,26 @@ export function workspace(id: string, fields: Partial<WorkspaceGroup> = {}): Wor
 }
 
 type ListParams = SessionMethodParams<'sessions/list'>;
+
+/** 服务进程时区里的时刻：年、月（1–12）、日、时 */
+export const local = (year: number, month: number, date = 1, hours = 0) =>
+  new Date(year, month - 1, date, hours).getTime();
+export const NOW = local(2026, 10, 3, 15);
+export const TODAY = local(2026, 10, 3);
+export const archiveDates = (...months: number[]): DateGroup[] => [
+  { span: 'today', from: TODAY },
+  { span: 'yesterday', from: local(2026, 10, 2), to: TODAY },
+  { span: 'last7', from: local(2026, 9, 27), to: local(2026, 10, 2) },
+  { span: 'last30', from: local(2026, 9, 4), to: local(2026, 9, 27) },
+  { span: 'month', month: 8, from: local(2026, 8), to: local(2026, 9, 4) },
+  {
+    span: 'year',
+    year: 2025,
+    from: local(2025, 1),
+    to: local(2026, 1),
+    months: [12, ...months].map(month => ({ month, from: local(2025, month), to: local(2025, month + 1) })),
+  },
+];
 
 /** 假的 sessions/list：按参数取用例给的那一组，一页回完；工作区缺省只有默认工作区 */
 export function lists(

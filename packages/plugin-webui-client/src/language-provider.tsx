@@ -119,7 +119,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       }),
       session.on('session/config/changed', () => void load()),
       admin.on('plugins.changed', () => void load()),
-      admin.onReconnect(() => void load()),
+      admin.onOpen(() => void load()),
     ];
     return () => {
       controller.abort();

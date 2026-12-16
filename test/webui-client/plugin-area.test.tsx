@@ -13,6 +13,7 @@ import {
   type Harness,
   language,
   lists,
+  main,
   pluginRow as plugin,
   renderApp,
   restCalls,
@@ -1766,4 +1767,24 @@ it('刷新配置声明后丢弃被撤掉或类型变化的编辑，不能提交�
   for (const name of ['开关', '组内开关'])
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name }).checked).toBe(false);
   expect(screen.queryByText(/项未保存/)).toBeNull();
+});
+
+it('新实例创建在返回列表后被拒绝，错误仍须可见', async () => {
+  const result = deferred<Response>();
+  app = await renderApp(
+    ['/plugins', '/plugins/zz'],
+    {},
+    {
+      '/api/plugins': { plugins: [plugin('zz', { reusable: true })], secretRefCounts: {} },
+      '/api/plugins/zz/instances': () => result.promise,
+    },
+  );
+  fireEvent.change(await main().findByLabelText('新实例的名字'), { target: { value: 'bad name' } });
+  fireEvent.click(main().getByRole('button', { name: '新建实例' }));
+  expect(restCalls().some(r => r.path === '/api/plugins/zz/instances')).toBe(true);
+  app.back();
+  await act(async () => {});
+  expect(app.where()).toBe('/plugins');
+  await act(async () => result.resolve(Response.json({ error: '实例名不能含空格' }, { status: 400 })));
+  expect(screen.getByRole('region', { name: '通知' }).textContent).toContain('实例名不能含空格');
 });

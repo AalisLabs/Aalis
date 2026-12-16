@@ -40,25 +40,6 @@ export function UsageMeter({ usage, onOpen }: { usage: UsageItem; onOpen(): void
 
 type UsagePart = UsageItem['parts'][number];
 
-/** 注入者明细按插件合并：注入者的键是「插件实例 id/局部 id」，同一插件的几个实例合在一起 */
-function byPlugin(part: UsagePart, names: ReturnType<typeof usePluginNames>): Array<{ label: string; tokens: number }> {
-  const merged = new Map<string, { label: string; tokens: number }>();
-  let others = part.tokens;
-  for (const [key, count] of Object.entries(part.injectors ?? {})) {
-    const instance = key.slice(0, key.lastIndexOf('/'));
-    const plugin = names.instances.get(instance);
-    const label = plugin?.label ?? (names.error ? instance : undefined);
-    if (label === undefined) continue;
-    const group = plugin?.name ?? instance;
-    const entry = merged.get(group) ?? { label, tokens: 0 };
-    entry.tokens += count;
-    merged.set(group, entry);
-    others -= count;
-  }
-  const rows = [...merged.values()].sort((a, b) => b.tokens - a.tokens);
-  return others > 0 ? [...rows, { label: tr('other'), tokens: others }] : rows;
-}
-
 const Swatch = ({ swatch }: { swatch: string }) => <span className="usage-swatch" data-swatch={swatch} aria-hidden />;
 
 export function UsageTable({ usage, session }: { usage: UsageItem; session?: SessionSummary }) {
@@ -75,6 +56,24 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
     const rank = bySize.indexOf(part);
     return rank < CHART_COLORS ? String(rank + 1) : 'other';
   };
+  /** 注入者明细按插件合并：注入者的键是「插件实例 id/局部 id」，同一插件的几个实例合在一起 */
+  function byPlugin(others: number, injectors: NonNullable<UsagePart['injectors']>) {
+    const merged = new Map<string, { label: string; tokens: number }>();
+    for (const [key, count] of Object.entries(injectors)) {
+      const instance = key.slice(0, key.lastIndexOf('/'));
+      const plugin = names.instances.get(instance);
+      const label = plugin?.label ?? (names.error ? instance : undefined);
+      if (label === undefined) continue;
+      const group = plugin?.name ?? instance;
+      const entry = merged.get(group) ?? { label, tokens: 0 };
+      entry.tokens += count;
+      merged.set(group, entry);
+      others -= count;
+    }
+    const rows = [...merged.values()].sort((a, b) => b.tokens - a.tokens);
+    return others > 0 ? [...rows, { label: tr('other'), tokens: others }] : rows;
+  }
+
   const row = (label: string, count: number, swatch?: string, nested = false) =>
     count > 0 && (
       <tr key={label} data-nested={nested || undefined}>
@@ -138,7 +137,7 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
                   <td>{share(part.tokens)}</td>
                 </tr>
                 {expanded === part.label &&
-                  byPlugin(part, names).map(plugin => row(plugin.label, plugin.tokens, undefined, true))}
+                  byPlugin(part.tokens, part.injectors).map(p => row(p.label, p.tokens, undefined, true))}
               </Fragment>
             ) : (
               row(part.label, part.tokens, swatchOf(part))

@@ -52,8 +52,8 @@ interface TableProps<Row> {
   columns: ReadonlyArray<TableColumn<Row>>;
   /** 一行数据都没有时写的一句 */
   empty: string;
-  /** 给出时可以搜索，按它取的文字匹配 */
-  search?(row: Row): string;
+  /** 搜索时按它取的文字匹配 */
+  search(row: Row): string;
   filter?: TableFilter<Row>;
   selection?: TableSelection<Row>;
   /** 行尾的操作，窄时也在 */
@@ -92,7 +92,7 @@ export function Table<Row>({
     filter || needle
       ? rows.filter(row => {
           if (filter?.fields.some(f => filter.values[f.key] && !f.matches(row, filter.values[f.key]))) return false;
-          return !needle || lower(search!(row)).includes(needle);
+          return !needle || lower(search(row)).includes(needle);
         })
       : rows;
   const sortValue = columns.find(column => column.key === sort?.key)?.sortValue;
@@ -105,7 +105,7 @@ export function Table<Row>({
   const shownPage = Math.min(page, pageCount - 1);
   const visible = sorted.slice(shownPage * TABLE_PAGE_SIZE, (shownPage + 1) * TABLE_PAGE_SIZE);
   // 搜索框在行数超过一页时出现；正在搜索时留着，好把搜索清掉
-  const searchable = search !== undefined && (rows.length > TABLE_PAGE_SIZE || query !== '');
+  const searchable = rows.length > TABLE_PAGE_SIZE || query !== '';
 
   const filteredKeys = selection ? filtered.map(rowKey) : [];
   const chosen = selection ? filteredKeys.filter(key => selection.selected.has(key)) : [];

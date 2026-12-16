@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, type LinkProps } from 'react-router';
 import { text } from '../language';
 import { t } from '../texts';
 import './List.css';
@@ -17,6 +17,7 @@ export function List({ label, children }: { label: string; children: ReactNode }
 
 interface ListItemProps {
   to: string;
+  onClick?: LinkProps['onClick'];
   title: ReactNode;
   /** 第二行：状态句或摘要；有它就是双行 */
   detail?: ReactNode;
@@ -34,7 +35,7 @@ interface ListItemProps {
 }
 
 /** 列表的一行：整行是一个链接 */
-export function ListItem({ to, title, detail, meta, marker, current, menu, action, children }: ListItemProps) {
+export function ListItem({ to, onClick, title, detail, meta, marker, current, menu, action, children }: ListItemProps) {
   return (
     <li>
       <div
@@ -43,7 +44,7 @@ export function ListItem({ to, title, detail, meta, marker, current, menu, actio
         data-marker={marker}
         data-lines={detail ? 2 : 1}
       >
-        <Link className="list-item-link" to={to} aria-current={current ? 'page' : undefined}>
+        <Link className="list-item-link" to={to} onClick={onClick} aria-current={current ? 'page' : undefined}>
           <span className="list-item-marker" aria-hidden />
           {marker && <span className="visually-hidden">{text(MARKERS[marker])}</span>}
           <span className="list-item-text">

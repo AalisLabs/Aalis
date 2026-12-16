@@ -90,10 +90,9 @@ const sameTheme = (a: FrameTheme, b: FrameTheme) =>
   a.kind === b.kind && THEME_TOKENS.every(token => a.tokens[token] === b.tokens[token]);
 
 /** 输入要能写成 JSON：服务端收的是 JSON，确认框里列的也是写成 JSON 之后的值 */
-function jsonInput(input: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (input === undefined) return undefined;
+function jsonInput(input: Record<string, unknown> | undefined): string | undefined {
   try {
-    return JSON.parse(JSON.stringify(input));
+    return JSON.stringify(input);
   } catch {
     throw new FrameFailure('invalid', '输入要能写成 JSON');
   }
@@ -219,10 +218,10 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     throw new FrameFailure('cancelled', tr('frameCancelled'));
   }
 
-  async function data(source: string, input?: Record<string, unknown>): Promise<unknown> {
+  async function data(source: string, input?: string): Promise<unknown> {
     const query = new URLSearchParams();
     if (sessionId !== undefined) query.set('sessionId', sessionId);
-    if (input !== undefined) query.set('input', JSON.stringify(input));
+    if (input !== undefined) query.set('input', input);
     const search = query.toString();
     const path = `${base}/data/${enc(source)}${search ? `?${search}` : ''}`;
     const body = await rest(() => getJson(path, closed.signal));
@@ -230,7 +229,8 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
     return body.data;
   }
 
-  async function action(name: string, input?: Record<string, unknown>): Promise<string | null> {
+  async function action(name: string, json?: string): Promise<string | null> {
+    const input = json === undefined ? undefined : JSON.parse(json);
     const actions = page.actions ?? {};
     if (!Object.hasOwn(actions, name)) throw new FrameFailure('not-found', `这一页没有动作 ${name}`);
     const declared = actions[name];
@@ -345,7 +345,7 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
       if (event.sessionId !== undefined && event.sessionId !== sessionId) return;
       invalidate(event.componentId);
     }),
-    admin.onReconnect(() => invalidate()),
+    admin.onOpen(() => invalidate()),
     // 通道建立之后的每次握手：建立时已握手完的那一次不算，框架这时还没取过数
     session.onState(state => {
       if (state.status === 'open') invalidate();

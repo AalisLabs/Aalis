@@ -19,7 +19,7 @@ export function LayerRows({
 }: {
   layer: SettingLayer;
   order: LayerOrder;
-  at?: SourceContext;
+  at: SourceContext;
   what: string;
 }) {
   // 按层的写法比较：同一层换了对象（层表重取）不算换层

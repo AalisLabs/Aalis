@@ -6,10 +6,12 @@ import { type App, config, definePlugin, hostConfig } from '../../packages/core/
 import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
+import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import {
   choose,
   type Harness,
+  main,
   optionsOf,
   pluginRow,
   renderApp,
@@ -589,6 +591,8 @@ it('逐行编辑列表与映射时保留数字和布尔的文字，嵌套值只�
   expect(linesExpressible(map, { a: 0, b: false })).toBe(true);
   expect(linesExpressible(list, [['a']])).toBe(false);
   expect(linesExpressible(map, { a: ['b'] })).toBe(false);
+  expect(linesExpressible(map, null)).toBe(true);
+  expect(linesExpressible(map, { '': '空键' })).toBe(false);
 });
 
 it('未设置的单选项可以选中并保存空字符串', async () => {
@@ -669,4 +673,116 @@ it('插件配置已提交，离开详情后回来的保存失败仍应有提示'
   expect(ui.where()).toBe('/');
   await act(async () => reply.resolve(Response.json({ error: '配置文件写入失败' }, { status: 500 })));
   expect(screen.getByRole('region', { name: '通知' }).textContent).toMatch(/配置.*zz-test.*配置文件写入失败/);
+});
+
+it('声明更新时未设置的数字、列表和映射跟随默认值，正在编辑的数字保留写法', async () => {
+  let count = 10;
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          pluginRow('zz', {
+            configSchema: {
+              limit: { type: 'number', label: '上限', default: count },
+              names: { type: 'list', label: '名单', default: [String(count)] },
+              map: { type: 'map', label: '映射', default: { k: String(count) } },
+              amount: { type: 'number', label: '数量', default: count },
+            },
+            defaultConfig: { limit: count },
+          }),
+        ],
+        secretRefCounts: {},
+      }),
+    },
+  );
+  const box = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name });
+  const values = () => ['上限', '名单', '映射', '数量'].map(name => box(name).value);
+  expect(values()).toEqual(['10', '10', 'k=10', '10']);
+  fireEvent.change(box('上限'), { target: { value: '10.' } });
+  fireEvent.change(box('名单'), { target: { value: '10\n' } });
+  fireEvent.change(box('数量'), { target: { value: '3.' } });
+  expect(values()).toEqual(['10.', '10\n', 'k=10', '3.']);
+  count = 20;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(values()).toEqual(['20', '20', 'k=20', '3.']);
+});
+
+it('映射缺键或键重复时提示原因，重复键不能提交', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [pluginRow('zz', { configSchema: { labels: { type: 'map', label: '别名' } } })],
+        secretRefCounts: {},
+      },
+    },
+  );
+  const input = await main().findByRole('textbox', { name: '别名' });
+  fireEvent.change(input, { target: { value: '=甲' } });
+  expect(main().getByText('「=甲」要写成「键=值」')).toBeTruthy();
+  fireEvent.change(input, { target: { value: 'name=甲\n name =乙' } });
+  expect(main().getByText('键「name」重复了')).toBeTruthy();
+  fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  await act(async () => {});
+  expect(restCalls().filter(r => r.path === '/api/plugins/zz/config')).toEqual([]);
+});
+
+it.each([0, 1])('删除首项并追加后，数组下标 %i 的校验问题随条目保留或消失', async invalid => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { group: [{ count: 1 }, { count: 2 }] },
+            configSchema: {
+              group: { type: 'array', label: '分组', items: { count: { type: 'number', label: '个数', min: 1 } } },
+            },
+          }),
+        ],
+        secretRefCounts: {},
+      },
+      '/api/plugins/zz/config': () =>
+        Response.json(
+          {
+            error: '配置错误',
+            issues: [{ path: `group[${invalid}].count`, kind: 'invalid', code: 'min', message: '小于下限 1' }],
+          },
+          { status: 400 },
+        ),
+    },
+  );
+  const counts = () => main().getAllByRole<HTMLInputElement>('textbox', { name: '个数' });
+  fireEvent.change(counts()[invalid], { target: { value: '0' } });
+  fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  await main().findByText('小于下限 1');
+  fireEvent.click(main().getByRole('button', { name: '删除第 1 项' }));
+  fireEvent.click(main().getByRole('button', { name: '添加' }));
+  expect(counts().map(c => c.value)).toEqual([invalid ? '0' : '2', '']);
+  expect(counts().map(c => c.getAttribute('aria-invalid'))).toEqual([invalid ? 'true' : null, null]);
+  expect(main().queryByText('小于下限 1') !== null).toBe(invalid === 1);
+});
+
+it('分组字段恢复默认再撤销只影响该字段，保留同组其余编辑', async () => {
+  await boot(
+    'zz-group',
+    {
+      group: {
+        label: '一组',
+        fields: { limit: { type: 'number', label: '上限', default: 10 }, note: { type: 'string', label: '备注' } },
+      },
+    },
+    { group: { limit: 20 } },
+  );
+  fireEvent.change(await screen.findByLabelText('备注'), { target: { value: '留着' } });
+  fireEvent.click(screen.getByRole('button', { name: '上限恢复默认' }));
+  const limit = () => screen.getByLabelText<HTMLInputElement>('上限').value;
+  expect(limit()).toBe('10');
+  fireEvent.click(screen.getByRole('button', { name: '撤销上限' }));
+  expect(limit()).toBe('20');
+  expect(screen.getByLabelText<HTMLInputElement>('备注').value).toBe('留着');
 });

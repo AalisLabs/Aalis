@@ -13,6 +13,7 @@ import {
   type FakeRest,
   type Harness,
   language,
+  main,
   optionsOf,
   pluginRow,
   renderApp,
@@ -25,7 +26,7 @@ import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePat
 // ════════════════════════════════════════════════════════════
 // 声明式页面：/p/:instance/:pageKey 的标题栏（标题、实例名、刷新、固定）；四样组件按声明取数并显示，单元格按显示种类；
 // 表格在客户端排序与搜索，行数超过一页才有搜索框与分页，行动作按 visibleWhen 显示；带详情的表选中后在详情里看，
-// 选中写进地址；动作按 effect 推出按钮与确认，带输入的弹表单（行动作按行预填）；按 page.invalidate、手动刷新与重连重取；
+// 选中写进地址；动作按 effect 推出按钮与确认，带输入的弹表单（行动作按行预填）；收到 page.invalidate、手动刷新与每次管理连接建立后重取；
 // 一块取数失败只影响这一块；页面所属的插件停用时显示占位，回来后自动回到原页
 // ════════════════════════════════════════════════════════════
 
@@ -1077,4 +1078,49 @@ it('行字段与数字控件类型不符，空白的可选项不能暗中提交�
     fireEvent.click(dialog.getByRole('button', { name: '编辑' }));
   });
   expect(posts(path)[0]?.body).toEqual({ rowKey: '周报', input: {} });
+});
+
+it('重载时保留声明相同的动作表单和输入，声明变化时关闭并提示重新打开', async () => {
+  let version = 1;
+  const page = () => ({
+    ...GRAPH,
+    title: `关系版本${version}`,
+    actions: {
+      interval: {
+        label: '设置刷新间隔',
+        effect: 'write',
+        input: { every: { type: 'number', label: version === 1 ? '间隔（秒）' : '间隔（分）' } },
+      },
+    },
+    content: [
+      { type: 'markdown', id: 'about' },
+      { type: 'actions', actions: ['interval'] },
+    ],
+  });
+  const path = actionPath(GRAPH, 'interval');
+  app = await renderApp(
+    pagePath(GRAPH),
+    {},
+    {
+      '/api/pages': () => ({ pages: [page()] }),
+      [dataPath(GRAPH, 'about')]: () => data(`说明版本${version}`),
+    },
+  );
+  await main().findByText('说明版本1');
+  fireEvent.click(main().getByRole('button', { name: '设置刷新间隔' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByRole('textbox', { name: '间隔（秒）' }), { target: { value: '60' } });
+  const reload = () => act(async () => admin().push({ type: 'plugins.changed' }));
+  await reload();
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（秒）' }).value).toBe('60');
+  version++;
+  await act(async () => admin().push({ type: 'page.invalidate', instance: GRAPH.instance, pageKey: GRAPH.key }));
+  await reload();
+  expect(main().getByText('关系版本2')).toBeTruthy();
+  expect(main().queryByText('说明版本2')?.textContent).toBe('说明版本2');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('region', { name: '通知' }).textContent).toContain('「设置刷新间隔」已变更，请重新打开');
+  expect(posts(path)).toEqual([]);
+  fireEvent.click(main().getByRole('button', { name: '设置刷新间隔' }));
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（分）' }).value).toBe('');
 });

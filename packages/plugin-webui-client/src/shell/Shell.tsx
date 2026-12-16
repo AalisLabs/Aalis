@@ -17,7 +17,7 @@ import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 import { useMediaQuery } from '../appearance';
 import { Badge } from '../components/Badge';
 import { appDisplayName } from '../connection';
-import { composing, shortcutLabel, shortcutOf } from '../keys';
+import { isPageEscape, shortcutLabel, shortcutOf } from '../keys';
 import { text, tr } from '../language';
 import { PinnedRail } from '../pages/Pinned';
 import { pageAt, paths, routes } from '../routes';
@@ -172,16 +172,25 @@ export function Shell() {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const shortcut = event.defaultPrevented ? undefined : shortcutOf(event);
+      if (drawer && isPageEscape(event)) {
+        event.preventDefault();
+        setDrawer(undefined);
+        return;
+      }
+      const shortcut = shortcutOf(event);
       if (!shortcut) return;
-      event.preventDefault();
       if (shortcut === 'search') setSearching(true);
       else if (shortcut === 'newSession') navigate(paths.newSession);
-      else toggle(shortcut === 'toggleLeft' ? 'left' : 'right');
+      else {
+        const side = shortcut === 'toggleLeft' ? 'left' : 'right';
+        if (!document.querySelector(`.shell-${side}`)) return;
+        toggle(side);
+      }
+      event.preventDefault();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [navigate, toggle]);
+  }, [drawer, navigate, toggle]);
 
   const area = areaOf(location.pathname);
   // 每一区最近一次的地址：从别处点回这一区时回到它。只当记录用，改它不重画
@@ -309,7 +318,7 @@ function RailItem({ label, icon: Icon, count, current, to, toggleLeft }: RailIte
 
 /** 抽屉打开时焦点移进去，Esc 关上；关上时焦点在里面就还给打开前的元素 */
 function useDrawer(side: Side) {
-  const { drawer, closeDrawer } = useShell();
+  const { drawer } = useShell();
   const ref = useRef<HTMLElement>(null);
   const open = drawer === side;
   useEffect(() => {
@@ -320,12 +329,7 @@ function useDrawer(side: Side) {
       if (ref.current?.contains(document.activeElement)) opener?.focus();
     };
   }, [open]);
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (!open || event.key !== 'Escape' || event.defaultPrevented || composing(event.nativeEvent)) return;
-    event.preventDefault();
-    closeDrawer();
-  };
-  return { ref, onKeyDown };
+  return ref;
 }
 
 const SEPARATOR_LABEL = { left: t('resizeLeft'), right: t('resizeRight') };
@@ -409,7 +413,7 @@ function Separator({ side, onDrag }: SeparatorProps) {
 
 /** 左栏，内容跟着图标栏的当前项 */
 export function Left({ label, children }: { label: string; children: ReactNode }) {
-  const { ref, onKeyDown } = useDrawer('left');
+  const ref = useDrawer('left');
   const [dragged, setDragged] = useState<number>();
   return (
     <>
@@ -418,7 +422,6 @@ export function Left({ label, children }: { label: string; children: ReactNode }
         className="shell-left"
         aria-label={label}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
         style={{ '--left-w': dragged === undefined ? undefined : `${dragged}rem` } as CSSProperties}
       >
         {children}
@@ -434,7 +437,7 @@ export function Main({ children }: { children: ReactNode }) {
 
 /** 右侧面板，只跟着会话出现 */
 export function Aside({ label, children }: { label: string; children: ReactNode }) {
-  const { ref, onKeyDown } = useDrawer('right');
+  const ref = useDrawer('right');
   const [dragged, setDragged] = useState<number>();
   return (
     <>
@@ -444,7 +447,6 @@ export function Aside({ label, children }: { label: string; children: ReactNode 
         className="shell-right"
         aria-label={label}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
         style={{ '--right-w': dragged === undefined ? undefined : `${dragged}rem` } as CSSProperties}
       >
         {children}

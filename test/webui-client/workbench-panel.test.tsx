@@ -214,6 +214,17 @@ describe('右侧面板与会话头', () => {
     expect(within(panel().getByRole('region', { name: '跨会话历史（two）' })).getByText('<第二个实例>')).toBeTruthy();
   });
 
+  it('高级设置取不到插件显示名时写明原因，分组仍用实例名', async () => {
+    app = await renderApp(
+      '/s/s1/settings',
+      { ...subscribe(), 'session/config/get': () => ({ items: ROWS }) },
+      { '/api/plugins': () => Response.json({ error: '列表不可用' }, { status: 500 }) },
+    );
+    fireEvent.click(await panel().findByRole('button', { name: '高级' }));
+    expect(await panel().findByText(/插件的显示名没取到.*列表不可用/)).toBeTruthy();
+    expect(panel().getByRole('region', { name: '@aalis/plugin-a' })).toBeTruthy();
+  });
+
   it('设置：常用的几行里名字相同的，名字旁写声明它的插件实例；名字不撞的不写', async () => {
     const audience = (plugin: string, effective: string) =>
       row('audience', {
@@ -2363,4 +2374,30 @@ it.each(['服务上线', '手动刷新'])('%s后设置面板和快捷选择器�
   });
   expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).toContain('beta');
   expect(optionsOf(selector())).toContain('beta');
+});
+
+it.each([
+  { value: {}, note: '此刻 zz-chat，没设，跟随服务偏好' },
+  { value: { effective: { provider: 'zz-llm', model: 'zz-chat' }, source: 'default' as const }, note: '来自：默认' },
+  {
+    value: { effective: { provider: 'zz-llm', model: 'zz-chat' }, source: 'global' as const },
+    note: '来自：全局（插件配置）',
+  },
+])('模型快捷选择只为配置层来源读取层表，显示「$note」', async ({ value, note }) => {
+  const model = row('llm', {
+    field: { type: 'llm-ref', label: '模型', session: { preference: 'llm', unset: '跟随服务偏好' } },
+    prominence: 'composer',
+    actual: { value: { provider: 'zz-llm', model: 'zz-chat' }, label: 'zz-chat' },
+    ...value,
+  });
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([]),
+    'session/config/get': () => ({ items: [model] }),
+    'session/config/layers': () => ({ layers: [], order: LAYER_ORDER }),
+  });
+  const box = await main().findByRole('combobox', { name: '模型' });
+  const before = requests('session/config/layers').length;
+  await act(async () => fireEvent.click(box));
+  expect(popupNote()).toBe(note);
+  expect(requests('session/config/layers')).toHaveLength(before + (model.source === 'global' ? 1 : 0));
 });

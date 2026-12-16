@@ -24,8 +24,9 @@ function readDrafts(): Drafts {
 }
 
 /** 记下一个会话的草稿；空的删掉，没变的不动（打开不算改过） */
-function writeDraft(sessionId: string, text: string): void {
+function writeDraft(sessionId: string, update: string | ((text: string) => string)): void {
   const drafts = readDrafts();
+  const text = typeof update === 'string' ? update : update(drafts[sessionId]?.text ?? '');
   if (text === '') {
     if (!Object.hasOwn(drafts, sessionId)) return;
     delete drafts[sessionId];
@@ -55,7 +56,7 @@ export function restoreDraft(sessionId: string, prompt: string) {
   const prepend = (text: string) => (text.trim() ? `${prompt}\n\n${text}` : prompt);
   const editor = mounted.get(sessionId);
   if (editor) editor.setText(prepend);
-  else writeDraft(sessionId, prepend(readDrafts()[sessionId]?.text ?? ''));
+  else writeDraft(sessionId, prepend);
 }
 
 export function useDraft(sessionId: string, initial?: string) {
@@ -86,8 +87,7 @@ export function useDraft(sessionId: string, initial?: string) {
     setError(undefined);
     try {
       await send();
-      const stored = readDrafts()[sessionId];
-      if (stored) writeDraft(sessionId, remainder(stored.text));
+      writeDraft(sessionId, remainder);
       mounted.get(sessionId)?.setText(remainder);
     } catch (err) {
       const message = (err as Error).message;

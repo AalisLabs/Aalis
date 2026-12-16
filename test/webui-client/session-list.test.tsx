@@ -6,6 +6,7 @@ import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins
 import { stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  archiveDates,
   group,
   type Harness,
   HOME_WORKSPACE,
@@ -13,7 +14,9 @@ import {
   language,
   listRequests,
   lists,
+  local,
   main,
+  NOW,
   placeIn,
   pluginRow,
   renderApp,
@@ -23,6 +26,7 @@ import {
   setupDesktop,
   setupDialogs,
   summary,
+  TODAY,
   workspace,
 } from './harness.js';
 import { snapshot, turn, userMessage } from './items.js';
@@ -35,29 +39,7 @@ import { snapshot, turn, userMessage } from './items.js';
 // ════════════════════════════════════════════════════════════
 
 const DAY = 24 * 60 * 60_000;
-const NOW = new Date(2026, 9, 3, 15, 0).getTime();
-
-/** 服务进程时区里的时刻：年、月（1–12）、日、时 */
-const local = (year: number, month: number, date = 1, hours = 0) => new Date(year, month - 1, date, hours).getTime();
-const TODAY = local(2026, 10, 3);
-/** 已归档的日期组：今天、昨天、近 7 天、近 30 天、今年的 8 月，与往年的 2025 年（12 月、3 月） */
-const DATES: DateGroup[] = [
-  { span: 'today', from: TODAY },
-  { span: 'yesterday', from: local(2026, 10, 2), to: TODAY },
-  { span: 'last7', from: local(2026, 9, 27), to: local(2026, 10, 2) },
-  { span: 'last30', from: local(2026, 9, 4), to: local(2026, 9, 27) },
-  { span: 'month', month: 8, from: local(2026, 8), to: local(2026, 9, 4) },
-  {
-    span: 'year',
-    year: 2025,
-    from: local(2025, 1),
-    to: local(2026, 1),
-    months: [
-      { month: 12, from: local(2025, 12), to: local(2026, 1) },
-      { month: 3, from: local(2025, 3), to: local(2025, 4) },
-    ],
-  },
-];
+const DATES = archiveDates(3);
 
 /** 假的 sessions/list，已归档的列表另带日期组 */
 const withDates =

@@ -19,7 +19,7 @@ import { logFilterFrom, logQuery, paths } from '../routes';
 import { t } from '../texts';
 
 // 日志标签：筛选写在地址里，服务端按它筛历史与实时推送。先订阅、再取最后一页历史，取回之前推来的按序号接在后面；
-// 管理连接重连或筛选变了就重新订阅、重取，离开时退订。最新的在底部，停在底部时新来的出现在视野里
+// 每次管理连接建立或筛选变了就重新订阅、重取，离开时退订。最新的在底部，停在底部时新来的出现在视野里
 
 type LogEntry = Extract<WebuiAdminEvent, { type: 'log' }>['entry'];
 type LogLevel = LogEntry['level'];
@@ -117,7 +117,7 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
         tail => {
           if (controller.signal.aborted) return;
           const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
-          const live = (early ?? []).filter(entry => entry.seq > last);
+          const live = early!.filter(entry => entry.seq > last);
           // 实时缓存已限长，历史只补剩余的位置。
           const entries = [...tail.slice(Math.max(0, tail.length + live.length - KEEP)), ...live];
           early = undefined;

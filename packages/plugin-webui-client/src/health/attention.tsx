@@ -6,7 +6,7 @@ import { tr } from '../language';
 import { unmetOf } from '../plugins/list';
 import { isRecord, issuesOf, useJson } from '../rest';
 
-// 「需要处理」：整页取一份，收到 attention.changed 或管理连接重连后重取。首页摘要、插件详情、运行状况与标签页标题都读它
+// 「需要处理」：整页取一份，收到 attention.changed 或每次管理连接建立后重取。首页摘要、插件详情、运行状况与标签页标题都读它
 
 interface Attention {
   /** 没取到之前为 undefined；重取失败时留着上一次的 */

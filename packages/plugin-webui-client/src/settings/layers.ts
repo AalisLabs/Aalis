@@ -103,20 +103,6 @@ export const contextOf = (
   place: place === undefined ? undefined : labelIn(layers, { scope: 'place', key: place }),
 });
 
-/**
- * 来源的称呼，按这个会话取的是哪一份写（同设置里的「来自」，见 {@link contextOf}）：给输入框旁的快捷切换点开的弹层用，
- * 弹层打开着才取层表。层表没取到时按层名写
- */
-export function useSourceTitle(
-  summary: SessionSummary | undefined,
-  platform: string | undefined,
-  place?: string,
-): (source: string) => string {
-  const { value } = useLayers();
-  const at = contextOf(summary, value?.layers ?? [], platform, place);
-  return source => sourceTitle(value?.order ?? [], source, at);
-}
-
 /** 平台类型在称呼里的写法：层的列表里这个平台类型档带的显示名，没有时写类型名；不知道类型时为 undefined */
 export function typeText(layers: readonly LayerInfo[], platform?: string, type?: string): string | undefined {
   if (type === undefined) return undefined;
@@ -130,7 +116,7 @@ export function typeText(layers: readonly LayerInfo[], platform?: string, type?:
  * 来源的称呼（也是一层的标题）：层表里的称呼；平台档、平台类型档后面写取的是哪一份，场所写「<场所的称呼>（场所）」，不带平台；
  * 不知道是哪一份时只写层的称呼。作者默认写「默认」
  */
-export function sourceTitle(order: LayerOrder, source: string, at: SourceContext = {}): string {
+export function sourceTitle(order: LayerOrder, source: string, at: SourceContext): string {
   if (source === 'default') return tr('sourceDefault');
   const name = labelOf(order, source);
   if (source === 'place') return at.place ? tr('placeLayer', { place: at.place, layer: name }) : name;

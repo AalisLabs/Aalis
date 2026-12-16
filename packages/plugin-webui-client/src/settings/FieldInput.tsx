@@ -42,7 +42,7 @@ export interface FieldCommon {
  */
 export interface FieldOptions {
   options: Option[];
-  names?: readonly Option[];
+  names: readonly Option[];
   others?: Others;
   error?: Error;
   refetch(): void;
@@ -388,9 +388,16 @@ function Members({ text, label, members }: { text: string; label?: string; membe
   );
 }
 
+// 编辑框保留正在输入的写法，外部换值时按传入的值重新显示。
+function useTypedValue(value: unknown) {
+  const [typed, setTyped] = useState<{ value: unknown; text: string; problem?: string }>();
+  if (typed && typed.value !== value) setTyped(undefined);
+  return [typed, setTyped] as const;
+}
+
 /** 数字：清空即不填；写到一半（「0.」）照样交出读得出的数，框里留着原样 */
 function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) {
-  const [text, setText] = useState(() => (typeof value === 'number' ? String(value) : ''));
+  const [typed, setTyped] = useTypedValue(value);
   const unreadable = value === UNREADABLE;
   return (
     <>
@@ -398,13 +405,14 @@ function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) 
         {...common}
         aria-invalid={unreadable || common['aria-invalid']}
         inputMode="decimal"
-        value={text}
+        value={typed?.text ?? (typeof value === 'number' ? String(value) : '')}
         placeholder={placeholder}
         onChange={e => {
           const next = e.target.value;
           const number = Number(next.trim());
-          setText(next);
-          onChange(next.trim() === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE);
+          const parsed = next.trim() === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE;
+          setTyped({ text: next, value: parsed });
+          onChange(parsed);
         }}
       />
       {unreadable && <p className="field-problem">{tr('needNumber')}</p>}
@@ -412,27 +420,19 @@ function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) 
   );
 }
 
-/** 列表与映射写成编辑框里的文字：列表一行一项，映射一行一个「键=值」 */
-function toText(field: Field, value: unknown): string {
-  if (field.type === 'list') return Array.isArray(value) ? value.join('\n') : '';
-  return isRecord(value)
-    ? Object.entries(value)
-        .map(([key, item]) => `${key}=${String(item)}`)
-        .join('\n')
-    : '';
-}
-
-/** 编辑框里的文字读回列表或映射；读不出（映射有一行没写等号）时抛错，原因给人看 */
+/** 编辑框里的文字读回列表或映射；读不出（映射格式错误或键重复）时抛错，原因给人看 */
 function fromText(field: Field, text: string): string[] | Record<string, string> {
   const lines = text.split('\n').filter(line => line.trim() !== '');
   if (field.type === 'list') return lines.map(line => line.trim());
-  return Object.fromEntries(
-    lines.map(line => {
-      const at = line.indexOf('=');
-      if (at <= 0) throw new Error(tr('mapLineInvalid', { line }));
-      return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-    }),
-  );
+  const entries = new Map<string, string>();
+  for (const line of lines) {
+    const at = line.indexOf('=');
+    if (at <= 0) throw new Error(tr('mapLineInvalid', { line }));
+    const key = line.slice(0, at).trim();
+    if (entries.has(key)) throw new Error(tr('mapDuplicateKey', { key }));
+    entries.set(key, line.slice(at + 1).trim());
+  }
+  return Object.fromEntries(entries);
 }
 
 /** 数字与布尔写成文字：逐行编辑时它们回来都是文字，不算改动 */
@@ -442,21 +442,29 @@ const asText = (value: object): unknown =>
     ? value.map(scalarText)
     : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scalarText(item)]));
 
-/** 逐行写得出来：写成文字再读回来与原值相同（项里有换行、空白项、嵌套的对象等写不出） */
-export function linesExpressible(field: Field, value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return true;
+// 逐行写成文字再读回来与原值相同才可编辑。空串可编辑，undefined 表示无法逐行表达。
+function editableLines(field: Field, value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return '';
   try {
-    return JSON.stringify(fromText(field, toText(field, value))) === JSON.stringify(asText(value));
+    const text = Array.isArray(value)
+      ? value.join('\n')
+      : Object.entries(value)
+          .map(([key, item]) => `${key}=${String(item)}`)
+          .join('\n');
+    return JSON.stringify(fromText(field, text)) === JSON.stringify(asText(value)) ? text : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
+export const linesExpressible = (field: Field, value: unknown) => editableLines(field, value) !== undefined;
+
 /** 列表一行一项，映射一行一个「键=值」。逐行写不出的值只读，在配置文件里改，免得一改就连带改写没动过的行 */
 function LinesInput({ field, value, onChange, common, placeholder }: FieldInputProps) {
-  const [text, setText] = useState(() => (value === UNREADABLE ? '' : toText(field, value)));
-  const [problem, setProblem] = useState<string>();
-  if (!linesExpressible(field, value)) {
+  const [typed, setTyped] = useTypedValue(value);
+  const problem = typed?.problem;
+  const lines = editableLines(field, value);
+  if (lines === undefined) {
     return (
       <>
         <textarea {...common} rows={3} readOnly value={JSON.stringify(value, null, 2)} />
@@ -470,17 +478,19 @@ function LinesInput({ field, value, onChange, common, placeholder }: FieldInputP
         {...common}
         aria-invalid={problem !== undefined || common['aria-invalid']}
         rows={3}
-        value={text}
+        value={typed?.text ?? lines}
         placeholder={placeholder ?? (field.type === 'map' ? tr('mapPlaceholder') : tr('listPlaceholder'))}
         onChange={e => {
-          setText(e.target.value);
+          const text = e.target.value;
+          let parsed: unknown;
           try {
-            onChange(fromText(field, e.target.value));
-            setProblem(undefined);
+            parsed = fromText(field, text);
+            setTyped({ text, value: parsed });
           } catch (err) {
-            onChange(UNREADABLE);
-            setProblem((err as Error).message);
+            parsed = UNREADABLE;
+            setTyped({ text, value: parsed, problem: (err as Error).message });
           }
+          onChange(parsed);
         }}
       />
       {problem && <p className="field-problem">{problem}</p>}

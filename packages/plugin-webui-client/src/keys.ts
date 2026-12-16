@@ -27,6 +27,7 @@ export function shortcutLabel(name: ShortcutName): string {
 }
 
 export function shortcutOf(event: KeyboardEvent): ShortcutName | undefined {
+  if (event.defaultPrevented) return undefined;
   const mac = isMac();
   if (!(mac ? event.metaKey : event.ctrlKey) || (mac ? event.ctrlKey : event.metaKey)) return undefined;
   const letter = /^[a-z]$/i.test(event.key)
@@ -56,6 +57,17 @@ export function moveOption(key: string, at: number, size: number, id: (i: number
 /** 输入法组字时的按键（回车上屏、Esc 取消候选）不算：Safari 在组字结束后仍会送出这次按键的 keydown，keyCode 是 229 */
 export function composing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
+}
+
+// 模态对话框打开时，即使焦点落到正文，Esc 也归它。按住 Esc 关掉弹层后，自动重复的按键不再作用于下层。
+export function isPageEscape(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Escape' &&
+    !event.repeat &&
+    !event.defaultPrevented &&
+    !composing(event) &&
+    !document.querySelector('dialog[open]')
+  );
 }
 
 /**

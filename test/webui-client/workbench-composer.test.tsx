@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { restoreDraft, useDraft } from '../../packages/plugin-webui-client/src/workbench/drafts.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   choose,
@@ -766,6 +768,37 @@ describe('连接与会话切换期间的输入', () => {
     expect(requests('turn/send')).toEqual([]);
   });
 
+  it.each(['空输入', '正在写指令', '未匹配的输入'])('前缀变更时按新配置补全，%s', async when => {
+    let prefix = '/';
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix }) });
+    type('/');
+    await main().findByRole('option');
+    if (when !== '正在写指令') type(when === '空输入' ? '' : '!h');
+    prefix = '!';
+    await act(async () => server().notify('session/config/changed', {}));
+    expect(main().queryByText('/help')).toBeNull();
+    type('!h');
+    expect((await main().findByRole('option')).textContent).toBe('!help查看信息');
+    // 输入仍是斜杠时，配置推送先刷新一次，键入新前缀另开一轮补全。
+    expect(requests('commands/list')).toHaveLength(when === '正在写指令' ? 3 : 2);
+  });
+
+  it('空前缀时清空输入不补全，Esc 关闭后清空再输入会重新打开', async () => {
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix: '' }) });
+    type('h');
+    await main().findByRole('option');
+    type('');
+    enter();
+    expect(input().value).toBe('');
+    type('h');
+    await main().findByRole('option');
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect(main().queryByRole('option')).toBeNull();
+    type('');
+    type('h');
+    expect((await main().findByRole('option')).textContent).toBe('help查看信息');
+  });
+
   it('另一窗口更换指令前缀后，重连能用新前缀唤出菜单', async () => {
     let prefix = '/';
     app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix }) });
@@ -1172,4 +1205,35 @@ describe('连接与会话切换期间的输入', () => {
     expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2' });
     await act(async () => server().reply('turn/send', {}));
   });
+});
+
+it('输入框已卸载，回滚的提问并入原会话草稿只需读取一次', () => {
+  const key = 'aalis.drafts';
+  localStorage.setItem(key, JSON.stringify({ s1: { text: '继续编辑', at: 1 }, s2: { text: '另一个会话', at: 2 } }));
+  const read = vi.spyOn(Storage.prototype, 'getItem');
+  restoreDraft('s1', '原提问');
+  const calls = read.mock.calls.filter(([name]) => name === key);
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    s1: { text: '原提问\n\n继续编辑' },
+    s2: { text: '另一个会话', at: 2 },
+  });
+  expect(calls).toHaveLength(1);
+});
+
+it('发送后切走，收到成功回执只需读一次草稿就能保留新写的部分', async () => {
+  const key = 'aalis.drafts';
+  const editor = renderHook(() => useDraft('s1', '已发送'));
+  const sent = deferred();
+  let request!: Promise<void>;
+  act(() => {
+    request = editor.result.current.sendDraft(() => sent.promise);
+    editor.result.current.setText('已发送新输入');
+  });
+  editor.unmount();
+  const read = vi.spyOn(Storage.prototype, 'getItem');
+  sent.resolve();
+  await request;
+  const calls = read.mock.calls.filter(([name]) => name === key);
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ s1: { text: '新输入' } });
+  expect(calls).toHaveLength(1);
 });

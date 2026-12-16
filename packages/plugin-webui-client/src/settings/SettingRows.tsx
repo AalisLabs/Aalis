@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
 import { tr } from '../language';
-import { withInstance } from '../pages/registry';
-import { usePluginNames } from '../plugins/list';
+import { useFindPlugin, usePlugins } from '../plugins/list';
+import { pluginName } from '../plugins/status';
 import { authorDefault, dependencyOf, type Row, unsetOf } from './field';
 import { SettingRow } from './SettingRow';
 import { editKey } from './setting-rows';
@@ -33,7 +33,8 @@ interface SettingRowsProps {
 }
 
 export function SettingRows({ rows, layer, layerLabel, own = false, originOf, invalidOf, update }: SettingRowsProps) {
-  const names = usePluginNames();
+  const find = useFindPlugin();
+  const { error } = usePlugins();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const global = layer === 'global';
   // 全局层自己的各行写作者默认，其余写来源
@@ -79,30 +80,29 @@ export function SettingRows({ rows, layer, layerLabel, own = false, originOf, in
     : new Set(shown.map(row => row.field.label).filter((label, i, labels) => labels.indexOf(label) !== i));
   const groups = new Map<string, Row[]>();
   for (const row of advanced) groups.set(row.plugin, [...(groups.get(row.plugin) ?? []), row]);
-  const pluginLabel = (plugin: string) => {
-    const named = names.instances.get(plugin);
-    return named ? withInstance(named.label, plugin) : plugin;
-  };
   return (
     <>
-      {shown.map(row => line(row, !shared || shared.has(row.field.label) ? pluginLabel(row.plugin) : undefined))}
+      {shown.map(row => line(row, !shared || shared.has(row.field.label) ? pluginName(row.plugin, find) : undefined))}
       {advanced.length > 0 && (
         <div className="settings-advanced">
           <Disclosure expanded={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
             {tr('advanced')}
           </Disclosure>
-          {advancedOpen && names.error && (
+          {advancedOpen && error && (
             <p className="settings-advanced-note" role="alert">
-              {tr('pluginNamesFailedGroup', { error: names.error.message })}
+              {tr('pluginNamesFailedGroup', { error: error.message })}
             </p>
           )}
           {advancedOpen &&
-            [...groups].map(([plugin, group]) => (
-              <section key={plugin} aria-label={pluginLabel(plugin)}>
-                <h3 className="settings-group">{pluginLabel(plugin)}</h3>
-                {group.map(row => line(row))}
-              </section>
-            ))}
+            [...groups].map(([plugin, group]) => {
+              const name = pluginName(plugin, find);
+              return (
+                <section key={plugin} aria-label={name}>
+                  <h3 className="settings-group">{name}</h3>
+                  {group.map(row => line(row))}
+                </section>
+              );
+            })}
         </div>
       )}
     </>

@@ -1,5 +1,5 @@
 import type { SessionMethodResult } from '@aalis/api-session-protocol';
-import { type KeyboardEvent, useEffect, useId, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useReducer, useState } from 'react';
 import { useSessionClient } from '../connection';
 import { lower } from '../format';
 import { moveOption } from '../keys';
@@ -9,8 +9,7 @@ import { useLatestRequest } from '../requests';
 // 输入框的指令菜单：开头敲指令前缀时列出这条连接在这个会话里能用的指令（会话服务的 commands/list，过滤同 /help），写法与一句
 // 说明；按前缀之后打的字筛选，写法开头对上的在前、含着它的在后。上下键选，回车或 Tab 补全成写法加一个空格（补全成分组的写法时
 // 接着列它下面的；打的字已与选中的一项相同时回车照常发出），点一项同样补全；Esc 关上，删掉前缀再敲才重新弹出。指令随插件上下线
-// 增减，会话服务没有变更通知：每次弹出时现取；还没取到过前缀（或上次没取到）时，打第一个字时取。取不到（没有指令服务、断线）时
-// 不弹。写法里没有换行，多行的对不上
+// 增减，每次弹出时现取。设置变了或重连时作废前缀；还不知道前缀时，打第一个字时取。取不到时不弹，多行的对不上。
 
 type Listing = SessionMethodResult<'commands/list'>;
 type Entry = Listing['commands'][number];
@@ -24,24 +23,33 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   const [dismissed, setDismissed] = useState(false);
   /** 选中的一项：打的字变了回到第一项 */
   const [pick, setPick] = useState({ query: '', index: 0 });
-  const asking = sessionId !== undefined && (listing ? text.startsWith(listing.prefix) : text !== '');
+  const prefix = listing?.prefix ?? '';
+  const asking = sessionId !== undefined && text !== '' && text.startsWith(prefix);
+  const [version, refresh] = useReducer(n => n + 1, 0);
 
-  useEffect(() => client.onReady(() => setListing(undefined)), [client]);
+  useEffect(() => {
+    const invalidate = () => {
+      begin();
+      setListing(undefined);
+    };
+    if (sessionId === undefined) return invalidate();
+    return client.on('session/config/changed', () => {
+      invalidate();
+      refresh();
+    });
+  }, [client, sessionId, begin]);
 
   // 回来时菜单已经关了的照样收下：前缀与列表都还是新的
   useEffect(() => {
     if (!asking) return;
     setDismissed(false);
-    return client.onReady(() => {
-      const current = begin();
-      const accept = (result?: Listing) => {
-        if (current()) setListing(result);
-      };
-      client.request('commands/list', { sessionId }).then(accept, () => accept());
-    });
-  }, [asking, client, sessionId, begin]);
+    const current = begin();
+    const accept = (result?: Listing) => {
+      if (current()) setListing(result);
+    };
+    client.request('commands/list', { sessionId }).then(accept, () => accept());
+  }, [asking, client, sessionId, begin, version]);
 
-  const prefix = listing?.prefix ?? '';
   const query = lower(text.slice(prefix.length));
   const leading: Entry[] = [];
   const rest: Entry[] = [];

@@ -14,5 +14,6 @@ export function Picture({ src, alt, className }: { src: string; alt: string; cla
       </span>
     );
   }
-  return <img className={className} src={src} alt={alt} loading="lazy" onError={() => setFailed(src)} />;
+  if (failed !== undefined) setFailed(undefined);
+  return <img key={src} className={className} src={src} alt={alt} loading="lazy" onError={() => setFailed(src)} />;
 }

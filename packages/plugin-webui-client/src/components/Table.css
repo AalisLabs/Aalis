@@ -112,8 +112,6 @@
   gap: var(--space-1);
   padding: 0;
   border: 0;
-  font: inherit;
-  color: inherit;
   background: none;
 }
 

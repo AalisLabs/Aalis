@@ -112,7 +112,7 @@ function HostConfig({ view, saved }: { view: HostConfigView; saved(): void }) {
   );
 }
 
-/** 有几个提供者（或写过偏好）的服务：选用哪一个，改了立即生效并写进配置文件。插件启停、管理连接重连后重取 */
+/** 有几个提供者（或写过偏好）的服务：选用哪一个，改了立即生效并写进配置文件。插件启停、每次管理连接建立后重取 */
 function ServicePreferences() {
   const host = useHost();
   const { services: value, error, refetch } = useServices();

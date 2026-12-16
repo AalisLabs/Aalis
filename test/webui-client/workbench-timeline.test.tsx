@@ -2708,3 +2708,40 @@ it('撤回查找的历史页没有推进游标，按钮不能一直忙碌', asyn
   await act(async () => {});
   expect(requests('session/history')).toHaveLength(2);
 });
+
+it('范围回滚的起点没有后台调用，后续受影响的回合有时也要说明撤回限制', async () => {
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () =>
+      snapshot([
+        userMessage('u1', '整理', { turnId: 't1', entry: 'opened' }),
+        turn('t1', { outcome: 'replied' }),
+        agentMessage('a1', '已整理', { turnId: 't1' }),
+        userMessage('u2', '生成文档', { turnId: 't2', entry: 'opened' }),
+        turn('t2', { outcome: 'replied' }),
+        toolCall('c2', 'exec', { turnId: 't2', taskId: 'job' }),
+        agentMessage('a2', '已转后台', { turnId: 't2' }),
+        rewind([{ turnId: 't2' }, { turnId: 't1' }]),
+      ]),
+    'background/list': () => ({
+      tasks: [
+        backgroundTask('job', {
+          call: { tool: 'exec', turnId: 't2', callId: 'c2' },
+          status: 'completed',
+          endedAt: Date.now(),
+        }),
+      ],
+    }),
+    'turn/rewind/preview': () => ({
+      revision: 'r1',
+      turnIds: ['t1', 't2'],
+      messageCount: 4,
+      fileCount: 2,
+      complete: true,
+    }),
+  });
+  fireEvent.click((await main().findAllByRole('button', { name: '回到这一轮之前' }))[0]);
+  fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的文件改动' }));
+  await screen.findByText(/预览范围含 2 轮/);
+  expect(requests('turn/rewind/preview')).toMatchObject([{ turnId: 't1' }]);
+  expect(screen.getByRole('dialog').textContent).toContain('范围内有转到后台的调用');
+});

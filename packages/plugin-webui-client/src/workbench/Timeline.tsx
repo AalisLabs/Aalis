@@ -176,7 +176,7 @@ interface TimelineProps {
   sessionId: string;
   /** 房间：逐条写说话人与时间 */
   room: boolean;
-  personal?: boolean;
+  personal: boolean;
   items: readonly TimelineItem[];
   streaming: ReadonlySet<string>;
   running: boolean;
@@ -249,11 +249,7 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
                 setRewinding({
                   turnId: block.turnId as string,
                   scope,
-                  range: props.personal === true,
-                  // 按整轮判：一轮在跑时插进来的消息把它隔成几段，回滚撤销的是整轮
-                  backgrounded: items.some(
-                    item => item.turnId === block.turnId && item.kind === 'tool-call' && item.taskId !== undefined,
-                  ),
+                  range: props.personal,
                 })
               }
             />
@@ -264,6 +260,7 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
       <RewindDialog
         sessionId={props.sessionId}
         target={rewinding}
+        items={items}
         restore={restore}
         onClose={() => setRewinding(undefined)}
       />
@@ -328,7 +325,7 @@ function TurnBlock({
   checkpoint,
   onRewind,
   onUndo,
-  personal,
+  personal: range,
   interrupted,
   reason,
   ...props
@@ -340,7 +337,6 @@ function TurnBlock({
   const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
   // 改过文件、没回滚过的能回滚文件，回滚过、没撤销的能撤销，有对话的能删对话
   const files = checkpoint?.files === true && !checkpoint.undo;
-  const range = personal === true;
   const canRewindFiles = files || (range && checkpoint?.chat);
   const choices = [
     ...(canRewindFiles ? [{ label: tr(range ? 'rangeCode' : 'rewindCode'), onSelect: () => onRewind('code') }] : []),
@@ -399,6 +395,14 @@ interface EntryProps extends EntriesProps {
 
 type ProcessEntry = Item<'reasoning'> | Item<'tool-call'>;
 
+const processEntries = (items: readonly ProcessEntry[], last: boolean, props: EntriesProps) => (
+  <div className="tool-group-items">
+    {items.map(item => (
+      <Entry key={item.itemId} item={item} last={last} {...props} />
+    ))}
+  </div>
+);
+
 /** 只收起已结束回合里相邻的思考和工具。正文、审批、后台任务都保留在原位。 */
 function TurnEntries({
   entries,
@@ -448,13 +452,7 @@ function TurnEntries({
             {tr('turnProcess', { thoughts, calls: run.length - thoughts })}
             {failures > 0 && <span className="process-failures">{tr('processFailures', { count: failures })}</span>}
           </Disclosure>
-          {open && (
-            <div className="tool-group-items">
-              {run.map(item => (
-                <Entry key={item.itemId} item={item} last={last} {...props} />
-              ))}
-            </div>
-          )}
+          {open && processEntries(run, last, props)}
         </div>,
       );
     }
@@ -493,13 +491,7 @@ function CallGroup({ group, last, ...props }: EntriesProps & { group: Item<'tool
         <Icon aria-hidden />
         <span className="tool-line-text">{groupSummary(group)}</span>
       </button>
-      {open && (
-        <div className="tool-group-items">
-          {group.map(item => (
-            <Entry key={item.itemId} item={item} last={last} {...props} />
-          ))}
-        </div>
-      )}
+      {open && processEntries(group, last, props)}
     </div>
   );
 }

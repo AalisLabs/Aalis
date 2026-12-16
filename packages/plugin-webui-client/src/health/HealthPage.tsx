@@ -21,6 +21,7 @@ import { useSessionList } from '../sessions/live-list';
 import { BackgroundStatus } from '../sessions/status';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
+import { usePanelLink } from '../workbench/panel-tabs';
 import { AttentionList } from './AttentionList';
 import { useAttention } from './attention';
 import { Logs } from './Logs';
@@ -122,9 +123,10 @@ function Running() {
 
 /** 一个有后台工作的会话：链到它的「后台」标签，行尾停它下面的全部后台工作 */
 function RunningSession({ session }: { session: SessionSummary }) {
+  const link = usePanelLink();
   return (
     <ListItem
-      to={paths.session(session.id, 'background')}
+      {...link(session.id, 'background')}
       title={session.title}
       detail={<BackgroundStatus count={session.background} />}
       meta={session.archived && tr('archived')}

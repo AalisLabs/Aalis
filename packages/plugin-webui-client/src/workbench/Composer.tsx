@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { Link, Outlet, useOutletContext } from 'react-router';
 import { Button } from '../components/Button';
-import { firstClick } from '../components/gesture';
+import { firstClick, isPlainClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
@@ -34,7 +34,7 @@ import {
   valueKey,
   withCurrent,
 } from '../settings/field';
-import { useSourceTitle } from '../settings/layers';
+import { contextOf, sourceTitle, useLayers } from '../settings/layers';
 import { useFieldOptions } from '../settings/options';
 import { editKey } from '../settings/setting-rows';
 import { useCommandMenu } from './CommandMenu';
@@ -382,8 +382,12 @@ function settingText(row: Row, options: readonly Option[]) {
 
 /** 弹层顶上的一句：值从哪来。设了的写「来自：<来源>」，没设的写此刻的值与声明给的「没设时」 */
 function SourceNote({ row, now, at }: { row: Row; now?: string; at: ComposerSettingsProps['at'] }) {
-  const sourceTitle = useSourceTitle(at.summary, at.platform, at.place);
-  if (row.effective !== undefined) return tr('originFrom', { layer: sourceTitle(row.source ?? 'default') });
+  const source = row.source ?? 'default';
+  const { value } = useLayers(row.effective !== undefined && source !== 'default');
+  if (row.effective !== undefined) {
+    const context = contextOf(at.summary, value?.layers ?? [], at.platform, at.place);
+    return tr('originFrom', { layer: sourceTitle(value?.order ?? [], source, context) });
+  }
   const unset = row.field.session.unset ?? '';
   return now === undefined ? tr('composerUnset', { unset }) : tr('composerNow', { now, unset });
 }
@@ -426,8 +430,7 @@ function SettingLink({
       aria-label={name}
       title={name}
       onClick={event => {
-        // 不是左键、按着修饰键的交给浏览器（新标签页、新窗口打开），与链接自己的判定一致
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (!isPlainClick(event)) return;
         event.preventDefault();
         openSettings();
       }}

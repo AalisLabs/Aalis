@@ -159,7 +159,7 @@ export type FrameThemeChange = { type: 'theme' } & FrameTheme;
 
 /**
  * 数据变了，重取：带 source 时只重取这个数据源。插件调了 invalidate 时推，带会话的只推给挂在那个会话上的框架；
- * 会话或管理连接断线重连后，给每个框架推一次不带 source 的，意思是全部重取（含会话列表）
+ * 通道建立后，每次会话握手完成或管理连接建立时，给每个框架推一次不带 source 的，意思是全部重取（含会话列表）
  */
 export interface FrameInvalidate {
   type: 'invalidate';

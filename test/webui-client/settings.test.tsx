@@ -1543,3 +1543,13 @@ it('保存固定口令时锁定输入，成功后清空已提交的内容', asyn
   await screen.findByText('配置里写定的固定口令');
   expect(field.value).toBe('');
 });
+
+it('一次挂载从一份外观记录恢复固定主题和字号', async () => {
+  const key = 'aalis.appearance';
+  localStorage.setItem(key, JSON.stringify({ follow: false, theme: 'brand-light', kind: 'light', size: 'large' }));
+  const read = vi.spyOn(Storage.prototype, 'getItem');
+  app = await renderApp('/settings/appearance', {});
+  expect(document.documentElement.dataset.theme).toBe('brand-light');
+  expect(document.documentElement.dataset.size).toBe('large');
+  expect(read.mock.calls.filter(([name]) => name === key)).toHaveLength(1);
+});

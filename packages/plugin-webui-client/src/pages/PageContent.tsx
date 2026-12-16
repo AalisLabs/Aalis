@@ -196,6 +196,7 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
   });
   const selectedRow =
     selection.selected === undefined ? undefined : rows.find(row => keyOf(row) === selection.selected);
+  const { rowActions } = component;
   const table = (
     <Table
       label={component.label ?? page.title}
@@ -205,9 +206,7 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
       empty={component.empty ?? tr('noContent')}
       search={row => component.columns.map(column => cellText(row[column.key])).join(' ')}
       rowActions={
-        component.rowActions && component.rowActions.length > 0
-          ? row => <RowActions entries={component.rowActions ?? []} target={{ rowKey: keyOf(row), row }} />
-          : undefined
+        rowActions?.length ? row => <RowActions entries={rowActions} target={{ rowKey: keyOf(row), row }} /> : undefined
       }
       current={selectedRow ? selection.selected : undefined}
       onRowClick={detail ? row => selection.select(keyOf(row)) : undefined}
@@ -236,7 +235,7 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
 function RowActions({ entries, target }: { entries: readonly RowAction[]; target: ActionTarget }) {
   const { actions, run, busy } = useActions();
   const visible = entries
-    .filter(entry => entry.visibleWhen === undefined || target.row?.[entry.visibleWhen] === true)
+    .filter(entry => entry.visibleWhen === undefined || target.row[entry.visibleWhen] === true)
     .map(entry => ({ name: entry.action, action: actions[entry.action] }));
   if (visible.some(({ name }) => busy(name, target))) {
     return (

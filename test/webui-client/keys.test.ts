@@ -45,6 +45,13 @@ describe('快捷键', () => {
     expect(shortcutOf(key({ key: 'x', code: 'KeyB', ctrlKey: true }))).toBeUndefined();
   });
 
+  it('控件已处理的按键不再触发页面快捷键', () => {
+    stubPlatform('Win32');
+    const event = key({ key: 'k', ctrlKey: true, cancelable: true });
+    event.preventDefault();
+    expect(shortcutOf(event)).toBeUndefined();
+  });
+
   it('不占浏览器保留的键', () => {
     stubPlatform('MacIntel');
     for (const letter of ['n', 't', 'w']) {
