@@ -199,7 +199,7 @@ try {
 
 ### 流式消费
 
-agent 按 `resolveLLMModel(this.caps.llm, ref, ['chat'])` 只要求 `chat` 能力，对解析到的条目取 `use` 后直接调 `chatStream!`（`packages/plugin-agent/src/index.ts`），不检查 `streaming`。自己写的消费方要流式时，按 `streaming` 能力筛选，或对 `chatStream` 存在性做判定后回退 `chat`。流中要尊重 `signal.aborted`。
+agent 按 `resolveLLMModel(this.caps.llm, ref, ['chat'])` 只要求 `chat` 能力，对解析到的条目取 `use` 后看它的能力：有 `streaming` 的调 `chatStream`，没有的调 `chat`、收齐的回复按一段增量推；没有 `tool_calling` 的不给工具定义（`packages/plugin-agent/src/index.ts`）。自己写的消费方同样按这两项能力决定走不走流式、带不带 `tools`。流中要尊重 `signal.aborted`。
 
 ### 选默认 model
 
@@ -217,7 +217,7 @@ provider 的出站都经网络服务（[network](network.md)），按本插件�
 
 ### capabilities 是领域元数据，驱动下游发现
 
-`capabilities` 决定 media 是否把该 model 当 vision/audio 处理器（`packages/plugin-media/src/llm-adapter.ts`）。乱标会让不支持的 model 被喂多模态输入而报错；漏标则该能力不可用。第一方的三家都不按模型名猜能力：没写单模型能力覆盖时，DeepSeek 与 OpenAI 兼容给 `chat`、`tool_calling`、`streaming`、`thinking`，Ollama 用 `/api/show` 的真实 `capabilities`、探测不到时只给 `chat`（`packages/plugin-llm-*/src/index.ts`）。
+`capabilities` 决定 media 是否把该 model 当 vision/audio 处理器（`packages/plugin-media/src/llm-adapter.ts`）。乱标会让不支持的 model 被喂多模态输入而报错；漏标则该能力不可用。第一方的三家都不按模型名猜能力：没写单模型能力覆盖时，DeepSeek 与 OpenAI 兼容给 `chat`、`tool_calling`、`streaming`、`thinking`，Ollama 用 `/api/show` 的真实 `capabilities`、探测不到时给 `chat`、`tool_calling`、`streaming`（`packages/plugin-llm-*/src/index.ts`）。
 
 ### 该服务**不涉及** authority/确认/沙盒
 

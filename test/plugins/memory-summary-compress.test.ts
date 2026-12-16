@@ -362,6 +362,7 @@ describe('plugin-memory-summary: 没压成', () => {
     [
       '流式中途断开',
       {
+        capabilities: ['chat', 'streaming'],
         async chat() {
           throw new Error('本用例应走 chatStream');
         },
@@ -386,9 +387,13 @@ describe('plugin-memory-summary: 没压成', () => {
     expect(statuses).toEqual(['s:start', 's:error']);
   });
 
-  it('流式摘要模型：增量拼成整段摘要', async () => {
+  it.each([
+    ['有 streaming：增量拼成整段摘要', ['chat', 'streaming'], '流式摘要'],
+    ['没有 streaming：取整段回复', ['chat'], 'SUMMARY-TEXT'],
+  ])('摘要模型的能力%s', async (_label, capabilities, expected) => {
     const model = {
       ...fakeSummaryLLM().model,
+      capabilities,
       async *chatStream() {
         yield { contentDelta: '流式' };
         yield { contentDelta: '摘要' };
@@ -398,7 +403,7 @@ describe('plugin-memory-summary: 没压成', () => {
     const { memory, compression } = await setup({}, model);
     await seed(memory, 's', 2);
     await compression.compress('s', { reason: 'manual' });
-    expect(await summaryOf(memory, 's')).toBe('流式摘要');
+    expect(await summaryOf(memory, 's')).toBe(expected);
   });
 });
 

@@ -34,7 +34,7 @@ export default definePlugin({
 | `baseUrl` | string | `'https://api.openai.com/v1'` | API 地址：写到版本段为止，如 https://api.openai.com/v1；插件在后面拼 /chat/completions 与 /models。也可填其他兼容服务的地址。 |
 | `customModels` | textarea | `''` | 自定义模型：手动添加的模型名称（每行一个或逗号分隔）。用于补充自动发现列表中未出现的模型。与自动发现重复时会提示去重。 |
 | `discoverModels` | boolean | `true` | 自动发现模型：启动时向服务查询可用模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。 |
-| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：gpt-4o: chat,tool_calling,streaming,vision 可用能力：chat / tool_calling / vision / streaming / thinking 等。 |
+| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。没有 tool_calling 的不给工具，没有 streaming 的不走流式。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：gpt-4o: chat,tool_calling,streaming,vision 可用能力：chat / tool_calling / vision / streaming / thinking 等。 |
 | `providerCapabilities` | string | `''` | 适配器默认能力：给所有模型额外加上的能力，逗号分隔。例：chat,tool_calling,streaming |
 | `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出不算；不流式的请求要在这段时间内收到完整回复。模型不输出思考内容或输入很长时宜调大。0 为不限。 |
 | `temperature` | number | 不设 | 温度：0-2，越高越随机。不填就不发温度，后台任务在请求里自带的温度也不发，一律按端点自己的默认；填了之后，自带温度的请求按它自带的发，其余按这里的。OpenAI 官方的推理模型只收默认温度，要空着。 |

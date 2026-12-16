@@ -76,8 +76,8 @@ interface LLMModel {
 
 ```
 chat            必须 —— 提供 .chat()
-tool_calling    支持 tools 字段
-streaming       提供 .chatStream()
+tool_calling    支持 tools 字段；没有这一项的，调用方不带 tools
+streaming       提供 .chatStream()；没有这一项的，调用方调 .chat()
 vision          支持 image 内容段
 thinking        会思考（产出 reasoning_content）；能不能按请求调档看 thinking 档位
 ```

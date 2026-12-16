@@ -105,7 +105,7 @@ definePlugin({
    - `agent:llm:before` — 拦截、修改消息列表或工具列表（如工具搜索过滤、媒体规范化）
    - 插入点：真人消息开的一轮在这里取走待插入的输入（见「新消息怎么处理」），只取不用等描述的前缀（不带图、交原图、看不了或描述已写回的；按入队先后，取到第一条还要等的为止，还在等识别模型的报成这一轮里的一步），不在这里等：没落定的留在待插入里，之后的调用再取，这一轮收尾时转为排队、开下一轮（开轮时等它的识别）；取到的逐条归档（进入方式 `joined`）、追加到消息末尾、挂上各自的图（群里一到就记的读上文时还没补成最终的样子、在截断点之后，不在历史那一段里；读历史时已记下的都已算在用量的历史条数里，不重复计），再增量组装、重跑 `agent:llm:before`，取空为止；格式重试的那几次调用不插
    - `trimMessages()` — 按 token 预算裁剪上下文
-   - `chatStream()` — 流式调用 LLM；模型生成工具调用的参数时，每个调用配一个 `callId` 随流式片段的工具调用进度推出（`outbound:stream` 的 `toolCallProgress`），执行它时用同一个。拿到完整回复后剥掉服务端漏进正文的工具调用标记（util-text-normalize 的 `stripLeakedSpecialTokens`）：经 OpenAI 兼容接口接入时只有这一层会剥，只剥不执行，落库的正文与时间线都过它；正文不另改写，表格分隔行照原样（WebUI 渲染时修）
+   - `chatStream()` — 流式调用 LLM；能力里没有 `streaming` 的模型调 `chat()`，收齐的回复按思考、正文各一段推；能力里没有 `tool_calling` 的模型，请求不带工具定义；模型生成工具调用的参数时，每个调用配一个 `callId` 随流式片段的工具调用进度推出（`outbound:stream` 的 `toolCallProgress`），执行它时用同一个。拿到完整回复后剥掉服务端漏进正文的工具调用标记（util-text-normalize 的 `stripLeakedSpecialTokens`）：经 OpenAI 兼容接口接入时只有这一层会剥，只剥不执行，落库的正文与时间线都过它；正文不另改写，表格分隔行照原样（WebUI 渲染时修）
    - 调用返回之后发 `token:usage`（见下文「Token 预算追踪与日志」）；调用抛错时不发
    - `agent:llm:after` — 处理 LLM 响应
    - 工具调用循环（最多会话设置 `maxToolIterations` 次，没设时不限）:

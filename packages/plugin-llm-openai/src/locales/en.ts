@@ -16,7 +16,7 @@ export default defineLocale<Source>()({
     'Query the service for available models at startup; the WebUI can refresh them later. Turn it off when the service has no model list; only custom models (then required) are used and refreshing is not available.',
   modelCapabilitiesLabel: 'Per-model capability overrides',
   modelCapabilitiesDescription:
-    'Capabilities per model. A model not listed gets chat, tool_calling, streaming and thinking; a listed model gets the capabilities written here; both also get the adapter default capabilities. A model that does not take thinking fields is written without thinking, and no thinking fields are sent to it; a model that can see images must be written with vision.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line. For example: gpt-4o: chat,tool_calling,streaming,vision\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking and so on.',
+    'Capabilities per model. A model not listed gets chat, tool_calling, streaming and thinking; a listed model gets the capabilities written here; both also get the adapter default capabilities. Without tool_calling a model gets no tools; without streaming its replies are not streamed. A model that does not take thinking fields is written without thinking, and no thinking fields are sent to it; a model that can see images must be written with vision.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line. For example: gpt-4o: chat,tool_calling,streaming,vision\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking and so on.',
   providerCapabilitiesLabel: 'Adapter default capabilities',
   providerCapabilitiesDescription:
     'Capabilities added to every model, comma-separated. For example: chat,tool_calling,streaming',

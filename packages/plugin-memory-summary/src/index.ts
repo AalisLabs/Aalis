@@ -5,7 +5,14 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
-import { chatModelPicker, estimateMsgTokens, estimateTextTokens, incompleteStream, llm } from '@aalis/api-llm';
+import {
+  chatModelPicker,
+  estimateMsgTokens,
+  estimateTextTokens,
+  incompleteStream,
+  LLMCapabilities,
+  llm,
+} from '@aalis/api-llm';
 import type { CompressionLines, MemoryService } from '@aalis/api-memory';
 import {
   clearMetadataNamespaces,
@@ -597,7 +604,7 @@ async function run(caps: Caps): Promise<void> {
     let text = '';
     let finishReason: ChatResponse['finishReason'];
     try {
-      const stream = model.chatStream?.(request);
+      const stream = model.capabilities.includes(LLMCapabilities.Streaming) ? model.chatStream?.(request) : undefined;
       if (stream) {
         let complete = false;
         for await (const chunk of stream) {

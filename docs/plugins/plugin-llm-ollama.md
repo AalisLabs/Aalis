@@ -25,11 +25,11 @@ export default definePlugin({
 });
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered` 与 `retrying`：拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)；连不上、超时、读应答途中断开与 5xx，含带音频的请求，报成 `TransientError` 退避重试，见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered` 与 `retrying`：拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)；连不上、超时、读应答途中断开与 5xx，含带音频的请求，报成 `TransientError` 退避重试，见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时为 `chat`、`tool_calling`、`streaming` 加 `providerCapabilities`，不按模型名推断。
 
 `/api/show` 探测到能力但其中没有对话能力的模型（如只报 `embedding` 的嵌入模型）不注册条目，不会出现在 `/model` 与 WebUI 的模型列表里；确需注册可用 `modelCapabilities` 显式声明能力。
 
-`/api/show` 报告了能力、其中没有 `tools`，并且解析出的能力里也没有 `tool_calling` 的模型，发给它的请求不带工具定义（Ollama 对带工具定义的请求回 400），登记时记一条 info 写明模型名；要强制带上，在 `modelCapabilities` 里给它写上 `tool_calling`。`/api/show` 没有报告能力（老版本不报）的模型照旧带。
+`/api/show` 报告了能力、其中没有 `tools`，并且解析出的能力里也没有 `tool_calling` 的模型，对话代理不给它工具（Ollama 对带工具定义的请求回 400），登记时记一条 info 写明模型名；要强制给，在 `modelCapabilities` 里给它写上 `tool_calling`。
 
 `modelCapabilities` 每行按**最后一个**冒号切分模型 id 与能力段——Ollama 模型 id 自带 tag（`qwen3:8b`、`bge-m3:latest`），带 tag 的 id 照原样写即可（`bge-m3:latest: chat,streaming`）。
 
@@ -40,8 +40,8 @@ export default definePlugin({
 | `baseUrl` | string | `'http://localhost:11434'` | Ollama 地址：本地 Ollama 服务的 HTTP 地址 |
 | `customModels` | textarea | `''` | 自定义模型：手动添加的模型名称（每行一个或逗号分隔）。用于补充自动发现列表中未出现的模型。与自动发现重复时会提示去重。 |
 | `discoverModels` | boolean | `true` | 自动发现模型：启动时向 Ollama 查询已安装的模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。 |
-| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，优先于自动探测，能力为这里写的加上适配器默认能力。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：nemotron3:33b: chat,vision,tool_calling |
-| `providerCapabilities` | string | `''` | 适配器默认能力：探测不到模型能力时用的能力（另加 chat），逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming |
+| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，优先于自动探测，能力为这里写的加上适配器默认能力。没写 tool_calling 的不给工具，没写 streaming 的不走流式。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：nemotron3:33b: chat,tool_calling,streaming,vision |
+| `providerCapabilities` | string | `''` | 适配器默认能力：探测不到能力的模型有 chat、tool_calling、streaming，这里写另加的；写了单模型能力覆盖的模型也加。逗号分隔，通常留空，填了可能给模型标上它没有的能力。例：vision |
 | `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。 |
 | `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
 | `maxTokens` | number | `8192` | 最大 Token：单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少 |

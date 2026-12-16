@@ -56,7 +56,7 @@ export function fakeSummaryLLM(
     providerId: 'fake',
     contextLength: options.contextLength ?? 8192,
     maxOutputTokens: options.maxOutputTokens,
-    capabilities: [LLMCapabilities.Chat],
+    capabilities: [LLMCapabilities.Chat, ...(options.stream ? [LLMCapabilities.Streaming] : [])],
     chat: respond,
     ...(options.stream ? { chatStream } : {}),
   };

@@ -13,7 +13,7 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway as gatewayService } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
-import type { ChatModelRequest, ChatResponse, LLMModel, ModelRef } from '@aalis/api-llm';
+import type { ChatModelRequest, ChatResponse, ChatStreamChunk, LLMModel, ModelRef } from '@aalis/api-llm';
 import {
   estimateMsgTokens,
   estimateTextTokens,
@@ -188,6 +188,14 @@ const refOf = (entry: ProviderEntry<LLMModel>): ModelRef => ({ provider: entry.u
 
 /** 这条输入带图 */
 const hasImage = (message: IncomingMessage): boolean => message.attachments?.some(a => a.kind === 'image') === true;
+
+/** 整段回复按流式的片段交出：思考一段、正文一段，其余随 done 那一段 */
+async function* wholeReply(reply: Promise<ChatResponse>): AsyncIterable<ChatStreamChunk> {
+  const { content, reasoningContent, ...rest } = await reply;
+  if (reasoningContent) yield { reasoningDelta: reasoningContent };
+  if (content) yield { contentDelta: content };
+  yield { ...rest, done: true };
+}
 
 /** 等 work 落定，signal 先中止时不再等（work 照样跑完，结果不用）；work 不拒绝 */
 function untilStopped(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
@@ -467,65 +475,6 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 入口平台：调用方给了按给的；没给时 IM 房间按会话管理记下的出生平台（子会话取根会话的），其余按 'webui'。它还是提示词贡献方的
-   * 「当前平台」（按平台取跨会话料），不能缺省成空
-   */
-  entryPlatform(sessionId: string, platform?: string): string {
-    const sm = this.caps.sessionManager.use;
-    return platform ?? rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id))?.originPlatform ?? 'webui';
-  }
-
-  /**
-   * 接着这个会话最近一次请求问一句（见 AgentService.followUp）。模型按会话现读，记下的那次请求不是这个模型的、或没有记下的时
-   * 现组（snapshot）。compose 抛错、交回的输出上限超过上限时不调模型
-   */
-  async followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply> {
-    if (this.clearsOf(sessionId).length > 0) throw staleFollowUp();
-    const platform = this.entryPlatform(sessionId);
-    const settings = this.fields.get(sessionId, { platform });
-    const resolved = this.resolveLLM(settings.llm);
-    if (!resolved) throw new TextError(this.explainLLMFailure(settings.llm));
-    const llm = resolved.use;
-    const slot = this.requestSlot(sessionId);
-    const last = slot.last?.model === resolved.id ? slot.last : undefined;
-    const request = last ?? (await this.snapshot(sessionId, platform, settings.historyLimit, resolved));
-    if (this.requestInvalid(sessionId, slot)) throw staleFollowUp();
-    const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
-    const { tools } = request;
-    const outputCap = getModelMaxOutput(llm);
-    const measure = this.measureOf(sessionId, messages);
-    // 比值不记图的用量（见 Measure），图贵的照那次实报的，接上照比值折算的回复
-    const replied = last?.reply ? estimateMsgTokens(last.reply) * Math.min(densityOf(measure), MAX_DENSITY) : 0;
-    const used = Math.max(
-      usedOf(measure, estimateTokens(messages) + estimateToolTokens(tools)),
-      Math.ceil((last?.used ?? 0) + replied),
-    );
-    const room = llm.contextLength - used;
-    const history = messages.flatMap(m => {
-      if (last?.notice && m.metadata?.injector === WellKnownKinds.HostNotice) return last.notice;
-      return m.timestamp === undefined ? [] : m;
-    });
-    const { prompt, maxTokens } = ask.compose({ history, model: llm, room, density: spareDensity(measure) });
-    if (maxTokens > outputCap) throw new RangeError(`followUp 的输出上限 ${maxTokens} 超过了 ${outputCap}`);
-    const reply = await this.consumeStream(
-      llm,
-      {
-        messages: [...messages, { role: 'user', content: prompt }],
-        tools: tools.length > 0 ? tools : undefined,
-        toolChoice: 'none',
-        maxTokens,
-        think: ask.think ?? llm.thinking?.background,
-        sessionId,
-        purpose: ask.purpose,
-        signal: ask.signal,
-      },
-      platform,
-    );
-    if (attemptedTools(reply)) throw new Error('续问禁止工具调用');
-    return { content: reply.content, finishReason: reply.finishReason };
-  }
-
-  /**
    * 调用模型，累积完整响应，同时向前端推送增量事件。能力里没有 streaming 的模型发整段请求，收齐的回复按一段增量推（wholeReply）。
    *
    * 同时构建本轮调用的 segments 时间线（按 chunk 到达顺序记录 text / reasoning_text，
@@ -574,10 +523,9 @@ class DefaultAgent implements AgentService {
       else segments.push(segment);
     };
 
-    for await (const chunk of llm.chatStream!({
-      ...request,
-      purpose: request.purpose ?? this.purposeOf(sessionId),
-    })) {
+    const billed = { ...request, purpose: request.purpose ?? this.purposeOf(sessionId) };
+    const stream = llm.capabilities.includes(LLMCapabilities.Streaming) ? llm.chatStream?.(billed) : undefined;
+    for await (const chunk of stream ?? wholeReply(llm.chat(billed))) {
       // 检查中止信号
       if (request.signal?.aborted) {
         throw new DOMException('Generation aborted', 'AbortError');
@@ -1086,8 +1034,11 @@ class DefaultAgent implements AgentService {
         ? this.caps.tools.use.selectionOf(sessionId, platform)
         : { groups: [], switches: {} };
       this.logger.debug(`选的工具: platform=${platform}, selection=${JSON.stringify(selection)}`);
+      // 能力里没有 tool_calling 的模型不给工具
       const tools =
-        reportOnly || !this.caps.tools.present ? [] : this.caps.tools.use.getDefinitions({ selection, sessionId });
+        !reportOnly && this.caps.tools.present && llm.capabilities.includes(LLMCapabilities.ToolCalling)
+          ? this.caps.tools.use.getDefinitions({ selection, sessionId })
+          : [];
 
       // 保存原始完整工具列表，后续迭代均以此为基础（避免被 hooks 修改后丢失）
       const originalTools = [...tools];
@@ -1991,12 +1942,13 @@ class DefaultAgent implements AgentService {
     ];
     const history = await this.modelHistory(sessionId, historyLimit);
     for (const m of history.messages) messages.push(m);
-    const tools = this.caps.tools.present
-      ? this.caps.tools.use.getDefinitions({
-          selection: this.caps.tools.use.selectionOf(sessionId, platform),
-          sessionId,
-        })
-      : [];
+    const tools =
+      this.caps.tools.present && llm.capabilities.includes(LLMCapabilities.ToolCalling)
+        ? this.caps.tools.use.getDefinitions({
+            selection: this.caps.tools.use.selectionOf(sessionId, platform),
+            sessionId,
+          })
+        : [];
     const llmBeforeData = {
       messages,
       tools,

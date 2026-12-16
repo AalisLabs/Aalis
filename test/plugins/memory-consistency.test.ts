@@ -219,7 +219,7 @@ for (const [kind, title] of [
 }
 
 it('摘要流没有给出结束块就结束时保留活跃历史', async () => {
-  const { model } = fakeSummaryLLM();
+  const { model } = fakeSummaryLLM({ stream: true });
   model.chatStream = async function* () {
     yield { contentDelta: '未完成' };
   };

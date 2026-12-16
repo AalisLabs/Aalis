@@ -74,12 +74,14 @@ describe('Ollama model entry 注册', () => {
     expect(ids).toEqual(['bge-m3:latest']);
   });
 
-  it('探测失败：只有 chat 加适配器默认能力，不按名字带 vision、thinking、audio', async () => {
+  it('探测失败：chat、tool_calling、streaming 加适配器默认能力，不按名字带 vision、thinking、audio', async () => {
     const probeFailed = { 'qwen3:8b': null, 'llava:7b': null, 'gemma4:e4b': null, 'llama3.2-vision:11b': null };
     const ids = Object.keys(probeFailed);
-    expect(await registeredEntries(probeFailed)).toEqual(ids.map(id => ({ id, capabilities: ['chat'] })));
-    expect(await registeredEntries(probeFailed, { providerCapabilities: 'tool_calling,streaming' })).toEqual(
-      ids.map(id => ({ id, capabilities: ['tool_calling', 'streaming', 'chat'] })),
+    expect(await registeredEntries(probeFailed)).toEqual(
+      ids.map(id => ({ id, capabilities: ['chat', 'tool_calling', 'streaming'] })),
+    );
+    expect(await registeredEntries(probeFailed, { providerCapabilities: 'vision' })).toEqual(
+      ids.map(id => ({ id, capabilities: ['chat', 'tool_calling', 'streaming', 'vision'] })),
     );
   });
 });
