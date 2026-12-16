@@ -258,8 +258,8 @@ export async function start(opts: StartOptions): Promise<App> {
   /** respawn 时把实例锁的交接令牌交给新进程的环境变量 */
   const handoffEnv = `${envPrefix(name)}LOCK_HANDOFF`;
   /**
-   * 上一个实例停机没停完、启动本进程后当即退出时设的环境变量：它里面还有没关完的插件，退出之前锁还是它的。本进程等它不在了
-   * 再取锁，两个进程不同时用一个数据目录
+   * 上一个实例停机没停完、启动本进程后当即退出时设的环境变量：它里面还有没关完的插件，退出之前锁还是它的。本进程等它退出时
+   * 放了锁再取：放锁在它的 exit 监听里，那之后它不再跑异步代码，只剩排在后面登记的 exit 监听
    */
   const waitEnv = `${envPrefix(name)}LOCK_WAIT`;
   const handoffToken = process.env[handoffEnv];

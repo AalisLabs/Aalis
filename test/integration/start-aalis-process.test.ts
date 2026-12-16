@@ -772,11 +772,11 @@ describe('start 数据目录（真实子进程）', () => {
     45_000,
   );
 
-  it('/restart 时第一代等到上限还没停完：写完日志、启动第二代后当即退出；第二代等它彻底不在了才取锁，照常持锁运行', async () => {
+  it('/restart 时第一代等到上限还没停完：写完日志、启动第二代后当即退出；第二代等它退出时放了锁才取锁，照常持锁运行', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
     // 两代的插件清理都要一分钟：第一代的重启、第二代收到终止信号后的停机都只等 1 秒。第一代发起第二代之后退出得慢（多活 3 秒，
-    // 这段时间锁还是它的）：第二代早就起来了，要等到它不在了才取锁
+    // 这段时间锁还是它的）：第二代早就起来了，要等到它放了锁才取锁
     const r = await run(
       dir,
       [],
