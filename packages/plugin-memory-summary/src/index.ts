@@ -62,13 +62,6 @@ const MIN_BUDGET = 1000;
 const MAX_RETRY_INTERVAL_TURNS = 32;
 
 /**
- * 进摘要输入的消息：对话、工具回合与通知（宿主通知、编排或定时任务派来的指令、平台通知）。system 消息不进，压缩分隔
- * 这类事件标记因此也不进
- */
-const entersSummary = (m: Message) =>
-  m.role === 'user' || m.role === 'assistant' || m.role === 'tool' || m.role === 'notice';
-
-/**
  * 摘要文字稿沿用模型历史的写法，用户消息带时间标注，助手回复保留存下的整段正文（含结构化输出的 JSON 信封）。
  * 摘要用消息格式化：content 已含 [昵称(ID)] 前缀，故不再叠加 m.name（否则双重身份 用户[123]: [Alice(123)]:）。
  *
@@ -95,22 +88,6 @@ function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, s
     return `助手: ${preamble ? `${preamble} ` : ''}调用 ${calls}`;
   }
   return `${m.role === 'user' ? '用户' : '助手'}: ${modelContent(m, now) || '(空)'}`;
-}
-
-/**
- * 切分点：先停在最后一条回合记录的截断点（schema-message 的 settledBefore）之后第一条一到就记下、还没补成最终样子的话之前
- * （afterCut）：截断点之前到的话在那一轮开出时都已交给过她或定了不交，补成了最终样子的也已判完；其余的可能还在判定、排着或要插进
- * 一轮，之后作为一轮的输入交给模型，压进摘要的话它在那一轮出现两次。没有时到快照末尾。只看存下来的记录：存档不在、重载过都一样。
- * 这一段里最后一条回合记录之后有没写全的工具调用组（按 groupToolCalls 归组：agent 发出调用时先写调用，工具都返回之后才写结果，
- * 快照读在这之间；或这一组的结果在那条输入之后）时，再退到这组的 assistant 之前，它、执行当中写进存档的别的消息与随后写入的结果
- * 都留在活跃历史里。回合记录之前的没写全的组是执行当中进程退出留下的，结果不会再来，照常压
- */
-function cutPoint(snapshot: Message[], from: number): number {
-  const first = snapshot.findIndex(m => afterCut(m, from));
-  const head = first < 0 ? snapshot : snapshot.slice(0, first);
-  const recorded = head.findLastIndex(m => isRecord(m.metadata?.[WellKnownMetadataKeys.TurnRecord]));
-  const open = groupToolCalls(head).find(({ at, shape }) => shape === 'partial' && at[0] > recorded);
-  return open ? open.at[0] : head.length;
 }
 
 /** 落定前逐条核对消息与工具调用，调用顺序、工具名与参数原文都影响摘要。 */
@@ -157,11 +134,27 @@ interface Unit {
   id?: number;
 }
 
-/** 把归档段分成单位，次序同 groupToolCalls：不进摘要的（system）跳过，照常归档 */
-function buildUnits(span: Message[], now: number): Unit[] {
-  return groupToolCalls(span).flatMap(({ at, shape }) => {
+/**
+ * 归档段停在截断点后第一条还没补全的入站之前（afterCut），避免同一轮既读到摘要又收到这条输入。
+ * 最后一条回合记录之后还有未写全的工具组时，退到这组的调用之前，连同夹在其中的消息一起留在活跃历史。
+ * 工具组不会跨过下一次调用，切分点之前的分组可直接用作摘要单位。回合记录之前的残缺组不会再有结果，照常压。
+ */
+function buildUnits(snapshot: Message[], from: number, now: number) {
+  const first = snapshot.findIndex(m => afterCut(m, from));
+  const head = first < 0 ? snapshot : snapshot.slice(0, first);
+  const recorded = head.findLastIndex(m => isRecord(m.metadata?.[WellKnownMetadataKeys.TurnRecord]));
+  const groups = groupToolCalls(head);
+  const open = groups.findIndex(({ at, shape }) => shape === 'partial' && at[0] > recorded);
+  let span = head;
+  if (open >= 0) {
+    span = head.slice(0, groups[open].at[0]);
+    groups.length = open;
+  }
+  const units = groups.flatMap(({ at, shape }) => {
     const messages = at.map(i => span[i]);
-    if (!entersSummary(messages[0])) return [];
+    // system 消息（含压缩分隔标记）随段归档，不进摘要。
+    const { role } = messages[0];
+    if (role !== 'user' && role !== 'assistant' && role !== 'tool' && role !== 'notice') return [];
     const names = new Map(messages[0].toolCalls?.map(tc => [tc.id, tc.function.name]));
     return {
       at,
@@ -170,6 +163,7 @@ function buildUnits(span: Message[], now: number): Unit[] {
       whole: shape === 'complete' || shape === 'single',
     };
   });
+  return { span, units };
 }
 
 /** 编号为 id 的单位在摘要输入里的写法：开头加「#编号〔约 N token〕」，N 是 cost */
@@ -509,7 +503,7 @@ async function run(caps: Caps): Promise<void> {
 
   logger.use.info('会话摘要插件已启动（摘要持久化经由 memory.metadata）');
 
-  // 清理中止在途压缩，等它正在读的快照或正在提交的写入，不等模型返回。
+  // 清理中止在途压缩，等待已开始的存储读写（含续问前的归档记录读取），不等模型返回。
   type PendingCompression = {
     clear: AbortController;
     signal: AbortSignal;
@@ -778,32 +772,51 @@ async function run(caps: Caps): Promise<void> {
     service: AgentService,
     sessionId: string,
     span: Message[],
-    firstAfter: number,
+    afterSpan: Message | undefined,
+    provider: MemoryService,
     units: Unit[],
     previous: string | undefined,
     pending: PendingCompression,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
+    const firstAfter = afterSpan?.timestamp;
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
     pending.signal.throwIfAborted();
+    // 快照全部入选时，末条同毫秒或更晚的上文还可能是保留原文旁边已归档的消息。
+    // 只把归档记录算入边界，读取期间新写的活跃消息不属于快照。
+    const last = span.at(-1)!.timestamp!;
+    const boundary = firstAfter ?? last;
+    const counts = new Map<number, number>();
+    const count = (at: number) => counts.set(at, (counts.get(at) ?? 0) + 1);
+    for (const m of span) count(m.timestamp!);
+    if (firstAfter === undefined) {
+      const tail = provider.readEntries(sessionId, { after: last - 1, limit: Number.MAX_SAFE_INTEGER });
+      pending.storage = tail;
+      for (const { message, archived } of await tail) {
+        if (archived) count(message.timestamp!);
+      }
+      pending.signal.throwIfAborted();
+    }
     /** compose 定下的这次请求能挑的单位、预算与保留上限 */
     let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
     const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
       pending.signal.throwIfAborted();
-      // 续问会压整段上文。切分点前可能有已归档的消息，两侧同毫秒时还要核对条数。
-      const last = span.at(-1)!.timestamp!;
-      if (
-        history.some(m => m.timestamp! >= firstAfter && m.timestamp! > last) ||
-        (firstAfter === last &&
-          history.filter(m => m.timestamp === last).length > span.filter(m => m.timestamp === last).length)
-      )
-        throw new CannotFollowUp(model, '请求里有切分点之后的对话');
-      const sent = new Map(history.map(m => [m.timestamp, m.content]));
+      const sent = new Map<number, Message['content']>();
+      for (const m of history) {
+        const at = m.timestamp!;
+        // 补记按发送时间插入，可能早于切分点。
+        if (at >= boundary || m.metadata?.[WellKnownMetadataKeys.Backfilled]) {
+          const left = counts.get(at);
+          if (!left) throw new CannotFollowUp(model, '请求里有切分点之后的对话');
+          counts.set(at, left - 1);
+        }
+        sent.set(at, m.content);
+      }
       const now = Date.now();
       const inside = (unit: Unit) =>
         unit.at.every(i => {
           const m = span[i];
-          const body = sent.get(m.timestamp);
+          const body = sent.get(m.timestamp!);
           return body === m.content || body === modelContent(m, now);
         });
       const first = units.findIndex(inside);
@@ -884,7 +897,7 @@ async function run(caps: Caps): Promise<void> {
         if (!samePrefix(span, selected)) throw new TextError(t('historyChanged'));
       });
     } catch (err) {
-      // 历史没归档，先在写入的后端撤回摘要。清理等这一步完成后才删除当前后端的摘要，两次选中的后端可能不同。
+      // 历史没归档，先在写入的后端撤回摘要。清理等这一步完成后才删除清理开始时选定的后端的摘要，两次选中的后端可能不同。
       try {
         if (previous) await store.upsertSummary(sessionId, previous);
         else await store.clearSession(sessionId);
@@ -946,20 +959,17 @@ async function run(caps: Caps): Promise<void> {
       const snapshot = await reading;
       pending.signal.throwIfAborted();
       const { history } = snapshot;
-      const cut = cutPoint(history, Math.max(settledBefore(history), snapshot.prior));
-      const span = history.slice(0, cut);
-      if (!span.some(entersSummary)) return;
+      const { span, units } = buildUnits(history, Math.max(settledBefore(history), snapshot.prior), now);
+      if (!units.length) return;
       await report('start');
       started = true;
       const previous = snapshot.data?.summary;
       const sessionModel = fields.get(sessionId, {
         platform: lastUsages.get(sessionId)?.platform,
       }).compressWithSessionModel;
-      const units = buildUnits(span, now);
-      // 快照全部入选时，续问现组的上文还可能带上压缩开始后到达的消息。
       const { summary, kept, count, stay } =
         sessionModel && agent.present
-          ? await followUpSummary(agent.use, sessionId, span, history[cut]?.timestamp ?? now, units, previous, pending)
+          ? await followUpSummary(agent.use, sessionId, span, history[span.length], provider, units, previous, pending)
           : await summarize(summaryModel(), sessionId, span, units, previous, pending);
       pending.signal.throwIfAborted();
       const at = Date.now();
@@ -1010,10 +1020,10 @@ async function run(caps: Caps): Promise<void> {
       // 只等写摘要、核对与归档或回滚。这段只访问记忆后端，不组装提示；模型续问与分隔标记的事件派发都在它之外。
       const commit = summarizing.get(view.sessionId)?.commit;
       if (commit) await Promise.allSettled([commit]);
-      // 清理钩子还要删除当前后端的摘要，清理期间不把摘要放进提示。
+      // 清理钩子还要删除选定后端的摘要，清理期间不把摘要放进提示。
       if (isClearing(view.sessionId)) return null;
       const existing = (await new SummaryStore(memory.use).getSummary(view.sessionId))?.summary;
-      return existing
+      return existing && !isClearing(view.sessionId)
         ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing}`
         : null;
     },
@@ -1109,6 +1119,7 @@ async function run(caps: Caps): Promise<void> {
         compressions.delete(data.sessionId);
       }
     };
+    const provider = selectedMemory();
     clearing.add(matches);
     try {
       const storage: Promise<unknown>[] = [];
@@ -1123,7 +1134,8 @@ async function run(caps: Caps): Promise<void> {
       resetTurns();
 
       try {
-        const store = new SummaryStore(memory.use);
+        if (!provider) throw new TextError(t('noMemory'));
+        const store = new SummaryStore(provider);
         if (data.scope === 'all') {
           await store.clearAll(logger.use);
           data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedAll') });

@@ -855,10 +855,10 @@ describe('出错与重试', () => {
     expect(doneOf(chunks)?.toolCalls?.map(call => call.id)).toEqual(['t1']);
   });
 
-  it('停用时请求在飞（不限时）：在飞的请求随之中止，报插件中途停下', async () => {
+  it.each(['取图', '生成'])('停用插件时中止%s请求', async phase => {
     stubFetch();
     const { app, handle } = await start({ timeout: 0 });
-    // 登记之后换掉替身：生成请求挂着不回，直到请求中止
+    // 登记之后换掉替身，请求挂着不回，直到请求中止
     let arrived = 0;
     vi.stubGlobal(
       'fetch',
@@ -866,15 +866,24 @@ describe('出错与重试', () => {
         new Promise((_resolve, reject) => {
           arrived++;
           const signal = init?.signal;
+          signal?.throwIfAborted();
           signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
         }),
     );
 
-    const pending = outcome(collect(handle, ASK));
+    const request: ChatModelRequest =
+      phase === '生成'
+        ? ASK
+        : {
+            messages: [{ role: 'user', content: '看图', images: ['http://192.0.2.2/cat.jpg'] }],
+            requireImages: true,
+          };
+    const pending = outcome(collect(handle, request));
     await vi.waitFor(() => expect(arrived).toBe(1));
     await app.plugins.disable(anthropic.name);
 
     expect(String(((await pending).error as Error).message)).toBe('Anthropic 插件已停用或重载，这次请求中途停下');
+    if (phase === '生成') await expect(collect(handle, ASK)).rejects.toThrow('这次请求没有发出');
   });
 
   it('连不上：报成可以重发的错误', async () => {

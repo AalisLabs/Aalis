@@ -7,6 +7,7 @@ import { compression, type MemoryService, memory } from '../../packages/api-memo
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { endTurn } from '../fixtures/memory-summary.js';
@@ -95,14 +96,22 @@ async function setup(first: StubMemory, model: LLMModel) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, compression });
-  host.provide.use(memory, first as unknown as MemoryService);
+  const removeMemory = host.provide.use(memory, first as unknown as MemoryService);
   host.provide.use(llm, model);
   await app.plugins.register(messageArchive, { debugLogs: false });
   await app.plugins.register(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
-  return { app, host };
+  return { app, host, removeMemory };
 }
 type Booted = Awaited<ReturnType<typeof setup>>;
+
+it('清理开始时后端已撤下，报告记忆服务不可用', async () => {
+  const { host, removeMemory } = await setup(new StubMemory(), gatedLLM().model);
+  removeMemory();
+  const data = { scope: 'all' as const, types: ['summary'], results: [] };
+  await host.hooks.use.run('memory:clear', data);
+  expect(toSource(data.results)).toMatchObject([{ success: false, message: '摘要清空失败：memory 服务不可用' }]);
+});
 
 /** LLM 挂起期间让更高优先级的 B 上线成为胜者，再放行 */
 async function switchWinnerMidway({ app, host }: Booted, gated: ReturnType<typeof gatedLLM>, second: StubMemory) {

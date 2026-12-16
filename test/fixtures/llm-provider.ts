@@ -1,4 +1,4 @@
-import { afterEach } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -51,4 +51,21 @@ export function providerFixture() {
   }
 
   return { apps, start, requestBoth, sendBoth };
+}
+
+export function testToolChoice(send: (request: Partial<ChatModelRequest>) => Promise<Record<string, unknown>[]>) {
+  it('仅在请求带工具且指定禁用工具调用时发送 tool_choice none', async () => {
+    const tools: ChatModelRequest['tools'] = [
+      {
+        type: 'function',
+        function: { name: 'zz_a', description: 'a', parameters: { type: 'object', properties: {} } },
+      },
+    ];
+    for (const body of await send({ tools, toolChoice: 'none' })) {
+      expect(body.tool_choice).toBe('none');
+      expect(body.tools).toMatchObject([{ function: { name: 'zz_a' } }]);
+    }
+    for (const body of await send({ tools })) expect('tool_choice' in body).toBe(false);
+    for (const body of await send({ toolChoice: 'none' })) expect('tool_choice' in body).toBe(false);
+  });
 }

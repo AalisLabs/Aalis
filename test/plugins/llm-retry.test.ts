@@ -7,7 +7,14 @@ import type {
   LLMModel,
   LLMUsageEvent,
 } from '../../packages/api-llm/src/index.js';
-import { isTransient, llm, retrying, TransientError } from '../../packages/api-llm/src/index.js';
+import {
+  ChatFailureWithUsage,
+  isTransient,
+  llm,
+  metered,
+  retrying,
+  TransientError,
+} from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
@@ -62,12 +69,12 @@ function scripted(attempts: Attempt[]): { model: LLMModel; calls: () => number }
   return { model, calls: () => n };
 }
 
-function recorder(): { events: Pick<Events, 'emit'>; steps: SessionStepMessage[] } {
+function recorder() {
   const steps: SessionStepMessage[] = [];
-  const emit = (async (name: string, step: SessionStepMessage) => {
+  const emit = vi.fn(async (name: string, step: SessionStepMessage) => {
     if (name === 'session:step') steps.push(step);
-  }) as Events['emit'];
-  return { events: { emit }, steps };
+  });
+  return { events: { emit: emit as Events['emit'] }, steps };
 }
 
 async function outcome<T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> {
@@ -87,6 +94,32 @@ async function collect(stream: AsyncIterable<ChatStreamChunk>, into: ChatStreamC
 }
 
 const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+
+it.each(['整段应答', '整段失败', '正文', '流结束'])('调用方在交付%s前中止，只记已报告的用量，不再交付', async mode => {
+  const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
+  const ctrl = new AbortController();
+  const model: LLMModel = {
+    ...scripted([{}]).model,
+    async chat() {
+      ctrl.abort();
+      if (mode === '整段失败') throw new ChatFailureWithUsage(new Error('上游失败'), usage);
+      return { content: '回复', usage };
+    },
+    async *chatStream() {
+      yield { usage };
+      ctrl.abort();
+      if (mode === '正文') yield { contentDelta: '回复' };
+    },
+  };
+  const { events: bus } = recorder();
+  const wrapped = metered(retrying(model, bus), bus);
+  const request = { ...REQUEST, signal: ctrl.signal };
+  const chunks: ChatStreamChunk[] | undefined = mode.startsWith('整段') ? undefined : [];
+  const result = await outcome<unknown>(chunks ? collect(streamOf(wrapped, request), chunks) : wrapped.chat(request));
+  expect(result.error).toBe(ctrl.signal.reason);
+  if (chunks) expect(chunks).toEqual([]);
+  expect(vi.mocked(bus.emit).mock.calls).toMatchObject([['llm:usage', { inputTokens: 2, outputTokens: 3 }]]);
+});
 
 describe('chat 的重试', () => {
   beforeEach(() => {
@@ -142,6 +175,26 @@ describe('chat 的重试', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(['整段', '流式'])('等待结束但%s请求尚未重发时中止，仍只记上次用量', async mode => {
+    const usage = { promptTokens: 2, completionTokens: 3, totalTokens: 5 };
+    const { model, calls } = scripted([
+      { fail: mode === '整段' ? new ChatFailureWithUsage(cut(), usage) : cut(), chunks: [{ usage }] },
+      {},
+    ]);
+    const { events: bus } = recorder();
+    const wrapped = metered(retrying(model, bus), bus);
+    const ctrl = new AbortController();
+    const request = { ...REQUEST, signal: ctrl.signal };
+    const pending = outcome<unknown>(mode === '整段' ? wrapped.chat(request) : drain(streamOf(wrapped, request)));
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(2_000);
+    await Promise.resolve();
+    ctrl.abort(new Error('停止'));
+    expect((await pending).error).toBe(ctrl.signal.reason);
+    expect(calls()).toBe(1);
+    expect(vi.mocked(bus.emit).mock.calls).toMatchObject([['llm:usage', { inputTokens: 2, outputTokens: 3 }]]);
+  });
+
   it('失败交回之前调用方已中止：不等，以中止原因结束', async () => {
     const controller = new AbortController();
     let calls = 0;
@@ -184,10 +237,54 @@ describe('chatStream 的重试', () => {
       { chunks: [{ contentDelta: '好' }, { done: true }] },
     ]);
     const chunks: ChatStreamChunk[] = [];
-    const pending = outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks));
+    const { events: bus } = recorder();
+    const pending = outcome(collect(streamOf(metered(retrying(model, bus), bus), REQUEST), chunks));
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await pending).toEqual({ value: undefined });
     expect(chunks).toEqual([{ hiddenReasoning: 'start' }, { contentDelta: '好' }, { done: true }]);
+    expect(bus.emit).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, new Error('上游失败')])('只交出用量后中止，中止原因优先于结束或失败 %#', async fail => {
+    const usage = { promptTokens: 1, completionTokens: 2, totalTokens: 3 };
+    const { model } = scripted([{ chunks: [{ usage }], fail }]);
+    const ctrl = new AbortController();
+    const stream = streamOf(retrying(model, recorder().events), { ...REQUEST, signal: ctrl.signal })[
+      Symbol.asyncIterator
+    ]();
+    expect((await stream.next()).value).toEqual({ usage });
+    ctrl.abort(new Error('停止'));
+    await expect(stream.next()).rejects.toBe(ctrl.signal.reason);
+  });
+
+  it('收到正文就中止，不再向上游请求下一块', async () => {
+    const more = vi.fn();
+    const { model } = scripted([{}]);
+    model.chatStream = async function* () {
+      yield { contentDelta: '答' };
+      more();
+    };
+    const ctrl = new AbortController();
+    const stream = streamOf(retrying(model, recorder().events), { ...REQUEST, signal: ctrl.signal })[
+      Symbol.asyncIterator
+    ]();
+    await stream.next();
+    ctrl.abort();
+    await expect(stream.next()).rejects.toBe(ctrl.signal.reason);
+    expect(more).not.toHaveBeenCalled();
+  });
+
+  it('已收到正文，等下一块时中止，调用方拿到自己的中止原因', async () => {
+    const ctrl = new AbortController();
+    const { model } = scripted([{}]);
+    model.chatStream = async function* () {
+      yield { contentDelta: '答' };
+      ctrl.abort();
+      throw new Error('上游断开');
+    };
+    const wrapped = retrying(model, recorder().events);
+    const pending = drain(streamOf(wrapped, { ...REQUEST, signal: ctrl.signal }));
+    await expect(pending).rejects.toSatisfy(error => error === ctrl.signal.reason);
   });
 
   it('已交出正文后，重试层直接转交后续块，不再读取结束标记', async () => {

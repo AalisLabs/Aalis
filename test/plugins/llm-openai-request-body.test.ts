@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
-import { providerFixture } from '../fixtures/llm-provider.js';
+import { providerFixture, testToolChoice } from '../fixtures/llm-provider.js';
 
 // plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，锚定输出上限字段与温度。插件不按模型名认推理模型：
 // 输出上限写进哪个字段由实例的 maxTokensParam 定，温度只在实例填了时发（端点收不收温度交给实例配置）。
@@ -85,20 +85,7 @@ describe('流式、工具与思考的写法', () => {
     }
   });
 
-  it('请求带 toolChoice none 与工具时写 tool_choice: none；不带 toolChoice、或没带工具时不写', async () => {
-    const tools: ChatModelRequest['tools'] = [
-      {
-        type: 'function',
-        function: { name: 'zz_a', description: 'a', parameters: { type: 'object', properties: {} } },
-      },
-    ];
-    for (const body of await bodiesOf('gpt-4o', {}, { tools, toolChoice: 'none' })) {
-      expect(body.tool_choice).toBe('none');
-      expect(body.tools).toHaveLength(1);
-    }
-    for (const body of await bodiesOf('gpt-4o', {}, { tools })) expect('tool_choice' in body).toBe(false);
-    for (const body of await bodiesOf('gpt-4o', {}, { toolChoice: 'none' })) expect('tool_choice' in body).toBe(false);
-  });
+  testToolChoice(request => bodiesOf('gpt-4o', {}, request));
 });
 
 describe('温度：实例不填就不发，填了发请求带的、没带用实例的', () => {

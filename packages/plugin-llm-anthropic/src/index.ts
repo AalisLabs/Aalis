@@ -280,17 +280,6 @@ class AnthropicClient {
     this.eagerToolInput = cfg.eagerToolInput;
   }
 
-  /** 本插件已停用或重载（停用之后还拿着旧句柄发来的请求）：不发，报插件已停用或重载、这次请求没有发出 */
-  private refuseIfClosed(): void {
-    if (this.activation.aborted) throw new TextError(t('pluginClosed'));
-  }
-
-  /** 这次请求已中止时抛出：调用方中止的抛它的中止原因，本插件停用或重载的报中途停下 */
-  private throwIfAborted(request: ChatModelRequest): void {
-    request.signal?.throwIfAborted();
-    if (this.activation.aborted) throw new TextError(t('pluginStopped'));
-  }
-
   /**
    * Models API 报的这个模型的上下文、输出上限与能力，登记时用。10 秒内没应答、应答不是 2xx 时记 warn、交回空的报告（按配置登记）；
    * signal（这次激活的）中止时抛它的中止原因
@@ -356,7 +345,7 @@ class AnthropicClient {
     whole = false,
   ): AsyncIterable<ChatStreamChunk> {
     const level = requestedThinking(model, request);
-    this.refuseIfClosed();
+    if (this.activation.aborted) throw new TextError(t('pluginClosed'));
     const final: Pick<ChatStreamChunk, 'usage'> | undefined = whole ? {} : undefined;
     const params = await this.params(model, request, level);
     this.logger.debug(
@@ -488,6 +477,7 @@ class AnthropicClient {
           } else if (start.type === 'redacted_thinking') {
             if (typeof start.data !== 'string') throw incompleteStream();
             keep({ type: 'redacted_thinking', data: start.data });
+            yield { hiddenReasoning: 'start' };
           } else if (start.type === 'tool_use') {
             if (!isNonBlank(start.name) || !isResponseObject(start.input)) throw incompleteStream();
             acceptToolId(ids, start.id);
@@ -524,6 +514,7 @@ class AnthropicClient {
           break;
         }
         case 'content_block_stop':
+          if (open.get(event.index)?.type === 'redacted_thinking') yield { hiddenReasoning: 'end' };
           open.delete(event.index);
           break;
       }
@@ -680,7 +671,8 @@ class AnthropicClient {
               requestSignal(request, this.activation),
             );
           } catch (err) {
-            this.throwIfAborted(request);
+            request.signal?.throwIfAborted();
+            if (this.activation.aborted) throw new TextError(t('pluginStopped'));
             this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
             return undefined;
           }

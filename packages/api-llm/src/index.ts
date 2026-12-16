@@ -299,27 +299,32 @@ export function metered(
       try {
         response = await model.chat(request);
       } catch (err) {
-        if (!(err instanceof ChatFailureWithUsage)) throw err;
-        report(request, err.usage);
-        throw err.cause;
+        const hasUsage = err instanceof ChatFailureWithUsage;
+        if (hasUsage) report(request, err.usage);
+        request.signal?.throwIfAborted();
+        throw hasUsage ? err.cause : err;
       }
       report(request, response.usage);
+      request.signal?.throwIfAborted();
       return response;
     },
     chatStream:
       chatStream &&
       async function* (request) {
-        let usage: ChatResponse['usage'];
+        // 重试层可能已预读下一块，甚至在交出第一份用量前就被关闭。记账以它读到的为准。
+        const stream: AsyncIterable<ChatStreamChunk> & { retryUsage?: Pick<ChatStreamChunk, 'usage'> } =
+          chatStream.call(model, request);
+        const current = stream.retryUsage ?? {};
         try {
-          for await (const chunk of chatStream.call(model, request)) {
-            if (chunk.usage) usage = chunk.usage;
+          for await (const chunk of stream) {
+            if (!stream.retryUsage && chunk.usage) current.usage = chunk.usage;
             if (options?.finalUsageOnly && chunk.usage && !chunk.done) {
               const { usage: _, ...delta } = chunk;
               if (Object.keys(delta).length) yield delta;
             } else yield chunk;
           }
         } finally {
-          report(request, usage);
+          report(request, current.usage);
         }
       },
   });
@@ -343,13 +348,13 @@ export function isTransient(error: unknown): boolean {
 /** 瞬时失败之后重发之前等的毫秒数：第 n 次重发之前等第 n 项，用完不再重发 */
 const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 
-/** 等 ms 毫秒；signal 中止时以它的中止原因提前结束 */
+/** 等 ms 毫秒或等到中止，重发前由调用处检查中止原因 */
 function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve();
     const abort = () => {
       clearTimeout(timer);
-      reject(signal?.reason);
+      resolve();
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', abort);
@@ -360,10 +365,10 @@ function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 /**
- * 给登记的模型包上瞬时失败的重试：调用抛出 {@link TransientError} 时，等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误；
- * 别的错误照原样抛出。等的时候 request.signal 中止即以它的中止原因结束。chatStream 只在这一次还没往外交出带内容的块时重发（只报
- * 思考起止的 hiddenReasoning 和只报用量的块不算），交出之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
- * `provide(llm, metered(retrying(model, events), events), { entryId })`，重发时丢弃上一次的用量。
+ * 模型抛出 {@link TransientError} 时，重试层依次等 2、4、8 秒各重发一次，耗尽后抛出最后一次的错误。其他错误原样抛出。
+ * 等待重发时若 request.signal 中止，重试层把整段调用的 {@link ChatFailureWithUsage} 原样抛给 {@link metered}，由它记账后抛出中止原因。
+ * 没有这类错误时，重试层直接抛出中止原因。chatStream 交出内容后不再重发，因为调用方可能已处理它。只报思考起止的 hiddenReasoning 和只报用量的块不算内容。
+ * 服务商用 `provide(llm, metered(retrying(model, events), events), { entryId })` 登记模型，实际重发时才丢弃上一次的用量。
  * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
  * 又失败或等的时候中止时以 error 结束
  */
@@ -383,78 +388,95 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
         report('done', t('retryRecovered'));
         stepId = undefined;
       },
-      async retry(attempt: number, err: unknown) {
+      async waitForRetry(attempt: number, err: unknown) {
         if (stepId) report('error', t('retryFailed', { n: attempt }));
         const delay = RETRY_DELAYS_MS[attempt];
         if (delay === undefined || !isTransient(err)) throw err;
         stepId = crypto.randomUUID();
         report('start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
-        try {
-          await backOff(delay, signal);
-        } catch (abort) {
-          report('error', t('retryStopped'));
-          throw abort;
-        }
+        await backOff(delay, signal);
+      },
+      // 定时器到点与调用方恢复执行之间也可能中止。检查之后同步重发，才可丢弃上次用量。
+      resume(err: unknown) {
+        if (!signal?.aborted) return;
+        report('error', t('retryStopped'));
+        // 整段调用由外层记完这次用量，再抛调用方的中止原因。
+        throw err instanceof ChatFailureWithUsage ? err : signal.reason;
       },
     };
   }
   const { chatStream } = model;
+  async function* stream(request: ChatModelRequest, current: Pick<ChatStreamChunk, 'usage'>) {
+    const { done, waitForRetry, resume } = retries(request);
+    for (let attempt = 0; ; attempt++) {
+      current.usage = undefined;
+      let yielded = false;
+      let pending: ChatStreamChunk | undefined;
+      try {
+        for await (const chunk of chatStream!.call(model, request)) {
+          if (chunk.usage) current.usage = chunk.usage;
+          request.signal?.throwIfAborted();
+          yielded ||= Boolean(
+            chunk.done ||
+              chunk.contentDelta ||
+              chunk.reasoningDelta ||
+              chunk.toolCallProgress ||
+              chunk.toolCalls?.length,
+          );
+          // 用量是累计值。首次交付前只暂存本次的最新用量，重发时随本次尝试一起丢弃。
+          if (!yielded && chunk.usage) {
+            pending = chunk;
+            continue;
+          }
+          done();
+          if (yielded && pending) {
+            yield pending;
+            request.signal?.throwIfAborted();
+            pending = undefined;
+          }
+          yield chunk;
+          request.signal?.throwIfAborted();
+        }
+        done();
+        if (pending && !request.signal?.aborted) yield pending;
+        request.signal?.throwIfAborted();
+        return;
+      } catch (err) {
+        if (yielded) {
+          request.signal?.throwIfAborted();
+          throw err;
+        }
+        try {
+          await waitForRetry(attempt, err);
+          resume(err);
+        } catch (failure) {
+          if (pending && !request.signal?.aborted) yield pending;
+          request.signal?.throwIfAborted();
+          throw failure;
+        }
+      }
+    }
+  }
   return withCalls(model, {
     async chat(request) {
-      const { done, retry } = retries(request);
+      const { done, waitForRetry, resume } = retries(request);
       for (let attempt = 0; ; attempt++) {
         try {
           const response = await model.chat(request);
           done();
           return response;
         } catch (err) {
-          await retry(attempt, err);
+          await waitForRetry(attempt, err);
+          resume(err);
         }
       }
     },
     chatStream:
       chatStream &&
-      async function* (request) {
-        const { done, retry } = retries(request);
-        for (let attempt = 0; ; attempt++) {
-          let yielded = false;
-          let pending: ChatStreamChunk | undefined;
-          try {
-            for await (const chunk of chatStream.call(model, request)) {
-              yielded ||= Boolean(
-                chunk.done ||
-                  chunk.contentDelta ||
-                  chunk.reasoningDelta ||
-                  chunk.toolCallProgress ||
-                  chunk.toolCalls?.length,
-              );
-              // 用量是累计值。首次交付前只暂存本次的最新用量，重发时随本次尝试一起丢弃。
-              if (!yielded && chunk.usage) {
-                pending = chunk;
-                continue;
-              }
-              done();
-              if (yielded && pending) {
-                yield pending;
-                pending = undefined;
-              }
-              yield chunk;
-            }
-            done();
-            if (pending) yield pending;
-            return;
-          } catch (err) {
-            if (yielded) throw err;
-            try {
-              await retry(attempt, err);
-            } catch (failure) {
-              // 未重发（包括退避期间中止），这仍是最后一次实际请求的用量。
-              if (pending) yield pending;
-              throw failure;
-            }
-          }
-        }
-      },
+      (request => {
+        const retryUsage: Pick<ChatStreamChunk, 'usage'> = {};
+        return Object.assign(stream(request, retryUsage), { retryUsage });
+      }),
   });
 }
 

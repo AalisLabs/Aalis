@@ -4,10 +4,11 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { estimateMsgTokens, estimateTextTokens, llm } from '../../packages/api-llm/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive as archive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { todoList } from '../../packages/api-todo-list/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
@@ -17,6 +18,8 @@ import { type Message, WellKnownMetadataKeys } from '../../packages/schema-messa
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { BASE_TIMESTAMP, fakeSummaryLLM, userLine } from '../fixtures/memory-summary.js';
+import { holdStep } from '../helpers/hold-step.js';
+import { settledFlag } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 「用会话的模型压缩」（按会话字段 compressWithSessionModel，缺省关）：开着且 agent 在场时，压缩请 agent 接着这个会话最近一次
@@ -61,7 +64,17 @@ async function setup({
   await registerHubs(app);
   const summaryLLM = fakeSummaryLLM();
   const sessionLLM = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 2000 });
-  const host = app.bind({ provide, events, hooks, memory, compression, sessionManager, sessionSettings });
+  const host = app.bind({
+    provide,
+    events,
+    hooks,
+    memory,
+    compression,
+    sessionManager,
+    sessionSettings,
+    archive,
+    services,
+  });
   await app.plugins.register(memoryInMemory);
   await app.plugins.register(messageArchive, { debugLogs: false });
   await app.plugins.register(sessionManagerPlugin);
@@ -293,6 +306,51 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(await s.summaryOf()).toBe('【目标】ZZ 摘要');
   });
 
+  async function withBackfill(content: string, offset: number) {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.seed([{ role: 'user', content: '第一条' }]);
+    s.stub.inRequest = async () => {
+      await s.host.archive.use.backfillIncoming!(s.session.id, [
+        { message: { sessionId: s.session.id, platform: 'webui', content }, at: BASE_TIMESTAMP + offset },
+      ]);
+      return s.active();
+    };
+    return s;
+  }
+
+  it('快照全部入选后补记的消息早于压缩开始时间，续问上文含它时只普通压缩快照', async () => {
+    const s = await withBackfill('后来补入', 1);
+    await s.compress();
+    expect(s.composed).toHaveLength(0);
+    expect(s.sessionLLM.text()).toContain('第一条');
+    expect(s.sessionLLM.text()).not.toContain('后来补入');
+    expect(await s.summaryOf()).toBe('SUMMARY-TEXT');
+    expect((await s.active()).map(m => m.content)).toEqual(['后来补入', MARKER.content]);
+  });
+
+  it('补记插入快照前部时，普通压缩只看快照，归档核对发现错位就回滚', async () => {
+    const s = await withBackfill('补记', -1);
+    await expect(s.compress()).rejects.toThrow('历史被改动');
+    expect(s.composed).toHaveLength(0);
+    expect(s.sessionLLM.text()).toContain('第一条');
+    expect(s.sessionLLM.text()).not.toContain('补记');
+    expect(await s.summaryOf()).toBeUndefined();
+    expect((await s.active()).map(m => m.content)).toEqual(['补记', '第一条']);
+  });
+
+  it('快照末条所在的同一毫秒追加消息时，续问上文超出快照条数就走普通压缩', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const [msg] = await s.seed([{ role: 'user', content: '同毫秒' }]);
+    s.stub.inRequest = async () => {
+      await s.host.memory.use.saveMessage(s.session.id, msg);
+      return s.active();
+    };
+    await s.compress();
+    expect(s.composed).toHaveLength(0);
+    expect(await s.summaryOf()).toBe('SUMMARY-TEXT');
+    expect((await s.active()).map(shape)).toEqual([shape(msg), MARKER]);
+  });
+
   it('快照之后写入的消息出现在续问上文时只压快照里的对话', async () => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     await s.conversation(2);
@@ -360,6 +418,28 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       async clear() {},
     });
     await expect(s.compress()).rejects.toThrow('清空');
+    expect(s.asks).toHaveLength(0);
+  });
+
+  it('清理等待续问的边界读取，读取完成后不发起续问', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(2);
+    const store = s.host.services.use.get(memory)!;
+    const gate = holdStep();
+    const read = store.readEntries.bind(store);
+    store.readEntries = async (...args) => {
+      await gate.wait();
+      return read(...args);
+    };
+    const pending = expect(s.compress()).rejects.toThrow('清空');
+    await gate.entered;
+    const clearing = s.clear();
+    const cleared = settledFlag(clearing);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const early = cleared();
+    gate.release();
+    await Promise.all([pending, clearing]);
+    expect(early).toBe(false);
     expect(s.asks).toHaveLength(0);
   });
 

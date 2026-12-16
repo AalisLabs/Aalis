@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
-import { providerFixture } from '../fixtures/llm-provider.js';
+import { providerFixture, testToolChoice } from '../fixtures/llm-provider.js';
 
 // plugin-llm-deepseek 的请求体里 DeepSeek 自己的字段：用桩 fetch 截下 chat 与 chatStream 各一次的请求体。强制 JSON 输出只对
 // 不带工具的请求生效（json_object 与工具调用互斥）；strictToolCalls 开着时工具定义一律 strict，关着时沿用工具自己声明的；
@@ -82,14 +82,7 @@ describe('strictToolCalls', () => {
   });
 });
 
-it('请求带 toolChoice none 与工具时写 tool_choice: none；不带 toolChoice、或没带工具时不写', async () => {
-  for (const body of await bodiesOf({}, { tools: [tool('zz_a')], toolChoice: 'none' })) {
-    expect(body.tool_choice).toBe('none');
-    expect(body.tools?.map(t => t.function.name)).toEqual(['zz_a']);
-  }
-  for (const body of await bodiesOf({}, { tools: [tool('zz_a')] })) expect('tool_choice' in body).toBe(false);
-  for (const body of await bodiesOf({}, { toolChoice: 'none' })) expect('tool_choice' in body).toBe(false);
-});
+testToolChoice(request => bodiesOf({}, request));
 
 it('消息里的思考写成 reasoning_content 交回去', async () => {
   const messages: ChatModelRequest['messages'] = [

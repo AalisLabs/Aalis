@@ -229,6 +229,30 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     return { host, memory, compress, clear };
   }
 
+  it.each(['下游清理', '枚举摘要键'])('全部清空在%s期间切换后端，只删除开始时选中的后端的摘要', async stage => {
+    const first = await prepare();
+    const second = await prepare();
+    await first.memory.saveMetadata('summary', '甲', { summary: '甲' });
+    await second.memory.saveMetadata('summary', '乙', { summary: '乙' });
+    const switchMemory = () =>
+      first.host.provide.use(memoryService, second.memory, { priority: 10, entryId: 'second' });
+    if (stage === '枚举摘要键') {
+      const list = first.memory.listMetadataKeys.bind(first.memory);
+      vi.spyOn(first.memory, 'listMetadataKeys').mockImplementationOnce(async ns => {
+        const keys = await list(ns);
+        switchMemory();
+        return keys;
+      });
+    }
+    const results: HookContextMap['memory:clear']['results'] = [];
+    await first.host.hooks.use.run('memory:clear', { scope: 'all', types: ['summary'], results }, async () => {
+      if (stage === '下游清理') switchMemory();
+    });
+    expect(results).toMatchObject([{ type: 'summary', success: true }]);
+    expect(await first.memory.listMetadataKeys('summary')).toEqual([]);
+    expect((await second.memory.listMetadataKeys('summary')).toSorted()).toEqual(['s', '乙']);
+  });
+
   it('模型交回答复后、压缩落定前清空会话，作废的任务不开始写摘要', async () => {
     const entered = deferred();
     const reply = deferred<{ content: string }>();

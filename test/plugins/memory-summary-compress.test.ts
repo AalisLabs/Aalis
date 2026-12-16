@@ -44,6 +44,7 @@ async function seed(memory: MemoryService, sessionId: string, count: number): Pr
 const active = (memory: MemoryService, sessionId: string) => memory.getHistory(sessionId, Infinity);
 const summaryOf = async (memory: MemoryService, sessionId: string) =>
   (await memory.getMetadata('summary', sessionId))?.summary;
+const call = (id: string) => ({ id, type: 'function' as const, function: { name: `probe_${id}`, arguments: '{}' } });
 const MARKER = { role: 'system', kind: 'event-marker', content: '对话已压缩' };
 const shape = (m: Message) => ({ role: m.role, kind: m.kind, content: m.content });
 /** 没有触发的后台压缩不会有任何动静：等几拍再看 */
@@ -142,10 +143,13 @@ describe('plugin-memory-summary: 手动压缩', () => {
     expect(seen).toEqual(['start', 'done']);
   });
 
-  it('历史为空、或只剩分隔标记时什么都不做，不报进度、不调模型', async () => {
+  it('空历史、仅有分隔标记或首组工具调用未完成时，不报进度、不调模型', async () => {
     const llm = fakeSummaryLLM();
     const { memory, compression, statuses } = await setup({}, llm.model);
     await compression.compress('s', { reason: 'manual' });
+    await memory.saveMessage('t', { role: 'assistant', content: '', toolCalls: [call('a')] });
+    await compression.compress('t', { reason: 'manual' });
+    expect(await active(memory, 't')).toMatchObject([{ toolCalls: [call('a')] }]);
     expect(statuses).toEqual([]);
 
     await seed(memory, 's', 2);
@@ -192,8 +196,6 @@ describe('plugin-memory-summary: 手动压缩', () => {
 });
 
 describe('plugin-memory-summary: 切分点', () => {
-  const call = (id: string) => ({ id, type: 'function' as const, function: { name: `probe_${id}`, arguments: '{}' } });
-
   it.each([
     ['只写了 assistant', [] as string[]],
     ['结果只写了一部分', ['a']],

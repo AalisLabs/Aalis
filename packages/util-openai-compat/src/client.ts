@@ -494,30 +494,30 @@ export class CompatClient {
                 break;
               }
             if (index === undefined) throw incompleteStream();
-            const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '', index: toolCallBuffers.size };
+            let entry = toolCallBuffers.get(index);
+            if (!entry) {
+              entry = { id: '', name: '', args: '', index: toolCallBuffers.size };
+              toolCallBuffers.set(index, entry);
+            }
             if (tc.id !== undefined && tc.id !== entry.id) {
               if (entry.id) throw incompleteStream();
               acceptToolId(ids, tc.id);
               entry.id = tc.id;
             }
             const fn = tc.function;
-            if (fn !== undefined) {
-              if (!isResponseObject(fn)) throw incompleteStream();
-              const named = fn.name !== undefined && fn.name !== entry.name;
-              if (named) {
-                if (entry.name || !isNonBlank(fn.name)) throw incompleteStream();
-                entry.name = fn.name;
-              }
-              if (fn.arguments !== undefined) {
-                if (typeof fn.arguments !== 'string') throw incompleteStream();
-                entry.args += fn.arguments;
-              }
-              if (named || fn.arguments) {
-                timer.touch();
-                progress.push({ index: entry.index, name: entry.name, charsAccumulated: entry.args.length });
-              }
+            if (fn === undefined) continue;
+            if (!isResponseObject(fn)) throw incompleteStream();
+            const named = fn.name !== undefined && fn.name !== entry.name;
+            if (named) {
+              if (entry.name || !isNonBlank(fn.name)) throw incompleteStream();
+              entry.name = fn.name;
             }
-            toolCallBuffers.set(index, entry);
+            if (fn.arguments !== undefined && typeof fn.arguments !== 'string') throw incompleteStream();
+            if (fn.arguments) entry.args += fn.arguments;
+            if (named || fn.arguments) {
+              timer.touch();
+              progress.push({ index: entry.index, name: entry.name, charsAccumulated: entry.args.length });
+            }
           }
         }
         if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;

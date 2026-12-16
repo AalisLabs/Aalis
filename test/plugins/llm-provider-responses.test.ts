@@ -95,7 +95,7 @@ const stop = (stop_reason = 'end_turn') =>
   event('message_delta', { delta: { stop_reason }, usage: { output_tokens: 4 } }) + event('message_stop');
 const sse = (body: string | ReadableStream<Uint8Array>) =>
   new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-const call = (id: string, index: number, name: string, args: string) => ({
+const call = (id: string, index: number | undefined, name: string, args: string) => ({
   id,
   index,
   type: 'function' as const,
@@ -990,6 +990,14 @@ it('Anthropic 流式调用在首段前中止，按开始帧的输入、缓存和
   expect(usages).toMatchObject([{ inputTokens: 10, cachedTokens: 2, outputTokens: 1 }]);
 });
 
+function abortOnRetry(app: App, reason: Error) {
+  const ctrl = new AbortController();
+  app.bind({ events }).events.use.on('session:step', step => {
+    if (step.kind === 'llm-retry' && step.status === 'start') ctrl.abort(reason);
+  });
+  return { ...ask, sessionId: 's', signal: ctrl.signal };
+}
+
 it('兼容流只报用量后断线，等待重发时中止仍按这次用量记一次账', async () => {
   const { app, model, sent, usages } = await setup(openai, () =>
     sse(
@@ -1003,12 +1011,8 @@ it('兼容流只报用量后断线，等待重发时中止仍按这次用量记�
       }),
     ),
   );
-  const ctrl = new AbortController();
   const stopped = new DOMException('停止', 'AbortError');
-  app.bind({ events }).events.use.on('session:step', step => {
-    if (step.kind === 'llm-retry' && step.status === 'start') ctrl.abort(stopped);
-  });
-  await expect(chunks(model, { ...ask, sessionId: 's', signal: ctrl.signal })).rejects.toBe(stopped);
+  await expect(chunks(model, abortOnRetry(app, stopped))).rejects.toBe(stopped);
   expect(sent).toHaveLength(1);
   expect(usages).toMatchObject([{ inputTokens: 14, outputTokens: 0 }]);
 });
@@ -1205,10 +1209,10 @@ it.each([
   await expect(chunks(model)).rejects.toThrow('不完整');
 });
 
-it.each([undefined, 7])('首个位次为 %j，省略位次时按唯一调用或已知编号续接', async index => {
+it.each([undefined, 7])('首个增量只给编号，位次为 %j，省略位次时按唯一调用或已知编号续接', async index => {
   const wire =
-    frame({ tool_calls: [{ id: 'a', index, function: { name: 'left', arguments: '{' } }] }) +
-    frame({ tool_calls: [{ function: { arguments: '}' } }, call('b', 2, 'right', '{')] }) +
+    frame({ tool_calls: [{ id: 'a', index }, call('a', index, 'left', '{')] }) +
+    frame({ tool_calls: [{ function: { name: 'left', arguments: '}' } }, call('b', 2, 'right', '{')] }) +
     frame({ tool_calls: [{ id: 'b', function: { arguments: '}' } }] }) +
     end;
   const { model } = await setup(deepseek, () => sse(wire));
@@ -1524,11 +1528,72 @@ it('Anthropic 工具开始块内的非空参数计入首次进度，空增量不
 });
 
 const busy = event('error', { error: { type: 'overloaded_error', message: 'busy' } });
+const overloaded = (output: number) =>
+  begin + event('message_delta', { delta: {}, usage: { output_tokens: output } }) + busy;
+it.each(['整段', '流式'])('等待重发时中止%s调用，保留中止原因并按最后一次请求的累计用量记一次账', async mode => {
+  const { app, model, usages, sent } = await setup(anthropic, () => sse(overloaded(9)));
+  const reason = new Error('停止');
+  const request = abortOnRetry(app, reason);
+  await expect(mode === '整段' ? model.chat(request) : chunks(model, request)).rejects.toBe(reason);
+  expect(sent).toHaveLength(1);
+  expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
+});
+
+it.each(['中止', '退出', '读完'])('拿到暂存用量后%s，按已读到的最新用量记一次账', async action => {
+  const { model, usages } = await setup(openai, () =>
+    sse(
+      'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\n' +
+        'data: {"choices":[{"delta":{"content":"甲"}}],"usage":{"prompt_tokens":2,"completion_tokens":8}}\n\n' +
+        end,
+    ),
+  );
+  const ctrl = new AbortController();
+  const stream = model.chatStream!({ ...ask, signal: ctrl.signal })[Symbol.asyncIterator]();
+  try {
+    expect((await stream.next()).value).toMatchObject({ usage: { completionTokens: 1 } });
+    if (action === '中止') {
+      ctrl.abort(new Error('停止'));
+      await expect(stream.next()).rejects.toBe(ctrl.signal.reason);
+    } else if (action === '读完') {
+      expect((await stream.next()).value).toMatchObject({ contentDelta: '甲', usage: { completionTokens: 8 } });
+      expect((await stream.next()).value.done).toBe(true);
+      expect((await stream.next()).done).toBe(true);
+    }
+  } finally {
+    await stream.return?.();
+  }
+  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 8 }]);
+});
+
+it('加密思考单独报告起止，文字思考只交出文字', async () => {
+  const wire =
+    begin +
+    block(0, { type: 'redacted_thinking', data: 'opaque' }) +
+    block(1, { type: 'thinking', thinking: '思路', signature: 'sig' }) +
+    block(2, { type: 'text', text: '回答' }) +
+    stop();
+  const { model } = await setup(anthropic, () => sse(wire));
+  expect((await chunks(model)).slice(0, -1)).toEqual([
+    { hiddenReasoning: 'start' },
+    { hiddenReasoning: 'end' },
+    { reasoningDelta: '思路' },
+    { contentDelta: '回答' },
+  ]);
+});
+
+it('收到加密思考开始就退出，仍记录开始帧的用量', async () => {
+  const { model, usages } = await setup(anthropic, () =>
+    sse(begin + block(0, { type: 'redacted_thinking', data: 'opaque' }) + stop()),
+  );
+  const stream = model.chatStream!(ask)[Symbol.asyncIterator]();
+  const first = await stream.next();
+  await stream.return?.();
+  expect(first.value).toEqual({ hiddenReasoning: 'start' });
+  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 1 }]);
+});
+
 it('Anthropic 流只报用量就过载时重试，只交出和记录成功的用量', async () => {
-  const replies = [
-    begin + event('message_delta', { delta: {}, usage: { output_tokens: 9 } }) + busy,
-    textStart + stop(),
-  ];
+  const replies = [overloaded(9), textStart + stop()];
   const { app, model, usages, sent } = await setup(anthropic, () => sse(replies.shift()!));
   const restore = skipRetryWaits(app);
   try {
@@ -1557,9 +1622,7 @@ it('Anthropic 整段调用重试成功时只按最终回复记一次账', async 
 
 it.each(['整段', '流式'])('Anthropic %s调用重试耗尽时保留最后一次的最终用量和错误', async mode => {
   let attempt = 0;
-  const { app, model, usages } = await setup(anthropic, () =>
-    sse(begin + event('message_delta', { delta: {}, usage: { output_tokens: ++attempt + 5 } }) + busy),
-  );
+  const { app, model, usages } = await setup(anthropic, () => sse(overloaded(++attempt + 5)));
   const restore = skipRetryWaits(app);
   try {
     const request = { ...ask, sessionId: 's' };

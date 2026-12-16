@@ -1,5 +1,9 @@
 # Changelog
 
+- @aalis/api-llm 按开始、结束的顺序派发重试进度，不延迟交付模型内容。整段和流式调用在等待重发时中止，仍按最后一次实际请求报告的用量记一次账。流式调用方收到暂存用量后中止或退出，记账包含已预读的累计用量。中止后调用方收到自己的中止原因，模型不再交出预读的内容。@aalis/plugin-llm-anthropic 在首段内容之前中止流式调用时也记录开始帧的用量。
+- @aalis/plugin-llm-anthropic 对只有加密内容的思考块分别报告思考开始和结束。
+- @aalis/plugin-memory-summary 在清理开始时选定记忆后端，清理期间跳过正在读取的摘要。快照全部入选且续问上文包含随后补记的消息时，插件用会话模型普通压缩快照里的对话。
+
 - @aalis/plugin-session-manager 停用时等整批删除完成再收口落盘。固定 ID 的会话等删除清理完才重新建档，写入新会话的附件随之保留。各清理方通过 `memory:clear` 报告的失败与抛错一并交给调用方。
 - @aalis/plugin-gateway 在等待收录之前按会话排队，同一会话的消息和排队指令按到达顺序交接。未收录的消息在处理结束时交出位置。
 - @aalis/plugin-session-server 按回合记录确定等待送达回执的回复在快照中的位置，翻页不重复，回滚后也不再显示。会话删除时撤销订阅，取快照期间删除或同 ID 重建都回 `not-found`。服务在回合中途重载时，接手的实例在回合结束时推送 `session/resync`。
@@ -510,7 +514,6 @@
 - @aalis/plugin-webui-server 在 `/` 和 `/index.html` 都写入页面语言、界面语言块与应用显示名。服务停用时等待已排队的布局写入结束，重载后保留已保存的布局操作。
 
 - @aalis/plugin-memory-summary 在清理会话时中止压缩请求，包括正在等候重发的请求。续问上文带有切分点之后的消息时，插件用会话模型普通压缩切分点之前的对话。@aalis/plugin-agent 的 `followUp` 收到工具调用或结束原因 `tool_calls` 时以错误拒绝。
-- @aalis/api-llm 按开始、结束的顺序派发重试进度，不延迟交付模型内容。流式调用在等待重发时中止，仍按最后一次实际请求报告的用量记账。@aalis/plugin-llm-anthropic 在首段内容之前中止流式调用时也记录开始帧的用量。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek 和 @aalis/plugin-llm-anthropic 忽略配置中的 `audio` 能力，告警写明模型名和原因。@aalis/plugin-llm-ollama 丢弃无法读取且不可能是裸 base64 的图片路径。要求必须带图时，插件在所有图片都取不到的情况下拒绝请求。
 
 - @aalis/plugin-webui-client 连点审批应答、删除配置条目、移除附件或操作通知时，第二下不会作用于顶上来的另一项。关闭标签、移除主题、取消固定、移出标签、停止后台工作和表格行内操作也只响应第一下。
