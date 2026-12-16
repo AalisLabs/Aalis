@@ -81,17 +81,34 @@ const HOST_ONLY = ['process', 'Buffer', 'require', '__dirname', 'console', 'wind
 
 describe('kernel、core、runtime 三层谁引谁', () => {
   const PACKAGES = join(PKG, '..');
-  /** 各包的源码引了给定的包没有：包目录名 → 是否引了 */
+  /** file 里的模块说明符 spec 指的是不是 target 这个包：包名、它底下的深路径，或落进它目录的相对路径 */
+  const refersTo = (target: string, file: string, spec: string): boolean =>
+    spec === target ||
+    spec.startsWith(`${target}/`) ||
+    (spec.startsWith('.') &&
+      resolve(dirname(file), spec).startsWith(join(PACKAGES, target.replace('@aalis/', '')) + sep));
+  /** 源码引了给定的包的各包，给包目录名（那个包自己的文件互相引用，它也在里面） */
   const importers = (target: string): string[] =>
     readdirSync(PACKAGES).filter(
       name =>
         existsSync(join(PACKAGES, name, 'src')) &&
-        sources(join(PACKAGES, name, 'src')).some(file => specifiers(readFileSync(file, 'utf-8')).includes(target)),
+        sources(join(PACKAGES, name, 'src')).some(file =>
+          specifiers(readFileSync(file, 'utf-8')).some(spec => refersTo(target, file, spec)),
+        ),
     );
   const coreDeps = Object.keys(
     (JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf-8')) as { dependencies: Record<string, string> })
       .dependencies,
   ).map(name => name.replace('@aalis/', ''));
+
+  it('认一个包不只认包名：它底下的深路径、落进它目录的相对路径也算引了它', () => {
+    const from = join(PACKAGES, 'plugin-x', 'src', 'index.ts');
+    const refers = (spec: string) => refersTo('@aalis/runtime', from, spec);
+    expect(['@aalis/runtime', '@aalis/runtime/src/start.js', '../../runtime/src/start.js'].filter(refers)).toHaveLength(
+      3,
+    );
+    expect(['@aalis/runtime-extra', './runtime.js', '../../runtime-extra/src/x.js'].filter(refers)).toEqual([]);
+  });
 
   it('内核只由 core 与 core 依赖的包直接引；core 依赖的包不引 core（引了成环）', () => {
     // 别的包（插件、契约包、runtime）一律从 @aalis/core 引：它把内核的导出原样带出
