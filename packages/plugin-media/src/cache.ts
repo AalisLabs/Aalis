@@ -74,6 +74,35 @@ let snapshotIO: Promise<void> = Promise.resolve();
 export const DESCRIPTION_KINDS = ['image', 'video'] as const;
 type DescriptionKind = (typeof DESCRIPTION_KINDS)[number];
 
+function sessionPrefix(sessionId: string): string {
+  return `${sessionAttachmentsUri(sessionId)}/`;
+}
+
+// 同一类、同一会话的在途识别共用一代。主动描述时即使没有会话参数，也能从附件来源认出会话目录。
+type Generation = { controller: AbortController; active: number };
+const generations = { image: new Map<string, Generation>(), video: new Map<string, Generation>() };
+
+export function descriptionGeneration(kind: DescriptionKind, target: { sessionId: string } | { source: string }) {
+  const directory =
+    'sessionId' in target
+      ? sessionPrefix(target.sessionId)
+      : (/^attachments:\/[^/]+\//.exec(aliases.get(target.source) ?? target.source)?.[0] ?? '');
+  const current = generations[kind];
+  let generation = current.get(directory);
+  if (!generation) {
+    generation = { controller: new AbortController(), active: 0 };
+    current.set(directory, generation);
+  }
+  generation.active++;
+  const { signal } = generation.controller;
+  return {
+    signal,
+    [Symbol.dispose]() {
+      if (--generation.active === 0 && !signal.aborted) current.delete(directory);
+    },
+  };
+}
+
 /** 视频描述的键后缀，与详略档共用后缀位（见 cacheKey）。 */
 export const VIDEO_VARIANT = 'video';
 
@@ -125,9 +154,12 @@ export function rememberDescription(
   raw: string,
   contextSession?: string,
   variant?: string,
+  cleared?: AbortSignal,
 ): void {
   const k = cacheKey(model, key, contextSession, variant);
   if (!raw || k === undefined) return;
+  // 清理的范围是会话目录（全局清理为空前缀）。内容哈希键跨会话共享，不受单个会话的清理影响。
+  if (cleared?.aborted && sourceKeyOf(k).startsWith(cleared.reason)) return;
   cache.set(k, raw);
   schedulePersist();
 }
@@ -160,7 +192,7 @@ function cacheKey(
   const src = aliases.get(key) ?? key;
   let base: string;
   if (contextSession === undefined) base = descriptionKey(src);
-  else if (src.startsWith(`${sessionAttachmentsUri(contextSession)}/`)) base = src;
+  else if (src.startsWith(sessionPrefix(contextSession))) base = src;
   else return undefined;
   // 来源中的网址片段不能与档位或视频后缀混淆。
   const source = base.replaceAll('%', '%25').replaceAll('#', '%23');
@@ -181,19 +213,22 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       const text = await storage.readFile(SNAPSHOT_URI, 'utf8');
       const parsed: unknown = JSON.parse(typeof text === 'string' ? text : text.toString('utf8'));
       if (!Array.isArray(parsed)) return 0;
-      let n = 0;
+      // 快照按最久未访问的在前。只取空位装得下的最近条目，启动期间的读写排在它们之后。
+      const live = new Map(cache.entries());
+      const saved = new Map<string, string>();
       for (const pair of parsed) {
         if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
-        if (!isDurableKey(pair[0]) || cache.get(pair[0]) !== undefined) continue;
-        cache.set(pair[0], pair[1]);
-        n++;
+        if (isDurableKey(pair[0]) && !live.has(pair[0])) saved.set(pair[0], pair[1]);
       }
+      const restored = [...saved].slice(Math.max(0, saved.size + live.size - MAX_ENTRIES));
+      for (const [key, value] of restored) cache.set(key, value);
+      for (const key of live.keys()) cache.get(key);
       if (closes === opened) writes = snapshotWrites(logger); // 读成功才开落盘
-      return n;
+      return restored.length;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // 首次运行读不到文件是正常的；其余错因（存储根未就绪、权限、JSON 损坏）要能被看见，
-      // 否则表现只是「重启后缓存莫名从头开始」。两种情况都不开落盘，宁可不复用也不覆盖。
+      // 否则表现只是「重启后缓存莫名从头开始」。
       if (isStorageNotFound(err)) {
         if (closes === opened) writes = snapshotWrites(logger);
         logger.debug(`图片描述缓存快照不存在，按首次运行处理: ${msg}`);
@@ -249,8 +284,15 @@ export function clearDescriptionCache(
 ): Promise<Record<DescriptionKind, number>> {
   return queueSnapshotIO(async () => {
     signal.throwIfAborted();
-    const prefix = sessionId === undefined ? undefined : `${sessionAttachmentsUri(sessionId)}/`;
-    const inScope = (landed: string) => prefix === undefined || landed.startsWith(prefix);
+    const prefix = sessionId === undefined ? '' : sessionPrefix(sessionId);
+    const inScope = (landed: string) => landed.startsWith(prefix);
+    for (const kind of kinds) {
+      for (const [directory, generation] of generations[kind]) {
+        if (!inScope(directory)) continue;
+        generation.controller.abort(prefix);
+        generations[kind].delete(directory);
+      }
+    }
     const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
     for (const [key] of cache.entries()) {
       const kind = kindOfKey(key);

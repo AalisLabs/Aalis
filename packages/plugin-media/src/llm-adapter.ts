@@ -12,7 +12,6 @@ import type {
   TranscribeInput,
   TranscribeResult,
 } from '@aalis/api-media';
-import { isWebUrl } from '@aalis/api-storage';
 import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
 import { asText, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -135,8 +134,7 @@ export const DEFAULT_VISION_BATCH_PROMPT =
   '画面中若有数字（分数、价格、计数、天数等）务必按实际像素逐位读准，不受上下文旧数字影响。' +
   '控制在 250 字以内，不要 markdown，不要按 1)2)3) 列点，写成连贯文字。';
 
-// 全能音频 prompt：语音转写为原文 + 音乐/环境音描述。不限长度；思考默认开，与正文共用输出上限（audio.maxTokens，不填用模型
-// 自己的）。
+// 语音转写为原文，音乐与环境音给描述。思考档位由模型提供者决定。
 export const DEFAULT_AUDIO_PROMPT =
   '请用中文描述这段音频的内容：' +
   '若含语音/对话则转写为原文（中文用中文写，英文保留英文）；' +
@@ -164,28 +162,10 @@ function readMaterialized({ uri, path }: { uri?: string; path: string }): Promis
   return uri ? (storage.readFile(uri) as Promise<Uint8Array>) : proc.readExternalFile(path);
 }
 
-/**
- * 把 image attachment.data 规范化为 `data:image/...;base64,...` 形式，
- * 供 LLM provider 直接消费。处理策略：
- * - 已经是 `data:image/...;base64,...` → 原样返回
- * - http(s) URL → 经网络服务取回（随 signal 停下），读到图片的字节转成 data URL；没读到的抛出（见 staticImageSource），
- *   不把网址交给 provider 去取
- * - 存储地址与 file:// 地址由 materializeAttachment 解析，读出字节后转成 data URL。
- */
-export async function imageToBase64DataUrl(data: string, mimeType?: string, signal?: AbortSignal): Promise<string> {
-  if (/^data:image\/[^;]+;base64,/.test(data)) return data;
-  if (isWebUrl(data)) return staticImageSource(data, await readSourceBytes(data, signal));
-  const mat = await materializeAttachment(data);
-  if (!mat) throw new Error(`无法物化图片附件: ${data.slice(0, 80)}`);
-  try {
-    const buf = Buffer.from(await readMaterialized(mat));
-    // 尝试基于扩展名 / 显式 mime 推断；缺省走 png（绝大多数 vision provider 都接受）
-    const ext = mat.path.match(/\.([a-zA-Z0-9]+)$/)?.[1]?.toLowerCase();
-    const mime = mimeType ?? (ext ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : 'image/png');
-    return `data:${mime};base64,${buf.toString('base64')}`;
-  } finally {
-    await mat.cleanup();
-  }
+/** 识图处理器直接收到的附件也按实际字节判定图片类型。 */
+async function imageToBase64DataUrl(data: string, signal: AbortSignal): Promise<string> {
+  const inline = /^data:[^;]+;base64,/.exec(data);
+  return staticImageSource(data, inline ? data.slice(inline[0].length) : await readSourceBytes(data, signal));
 }
 
 /**
@@ -264,7 +244,7 @@ function wrapLLMAsProcessor(
 
       // 图片走 images[] 字段；视频帧已被预处理拆为图片再调用本方法。
       const images = await Promise.all(
-        input.attachments.map(a => imageToBase64DataUrl(a.data, a.mimeType, input.signal ?? signal)),
+        input.attachments.map(a => imageToBase64DataUrl(a.data, input.signal ?? signal)),
       );
       const sizes = images.map(s => `${Math.round((s.length * 3) / 4 / 1024)}KB`);
       const messages: Message[] = [{ role: 'user', content: prompt, images }];

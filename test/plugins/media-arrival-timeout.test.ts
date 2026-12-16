@@ -7,7 +7,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { type IncomingMessage, parseAttachmentRefs } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
-import { ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 一条消息的识别共用一个上限（recognitionTimeoutMs，默认 60 秒）：从开始处理这条消息算，图、语音、视频要等模型的都接它（图与
@@ -31,9 +31,9 @@ function cfg(): MediaConfigResolved {
 }
 
 /** 描述缓存是模块级的：每个用例各用一张图 */
-const png = (seed: string) => `data:image/png;base64,${Buffer.from(`png-timeout-${seed}`).toString('base64')}`;
+const png = (seed: string) =>
+  `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from(seed)]).toString('base64')}`;
 const VIDEO = 'data:video/mp4;base64,AAAAIGZ0eXBpc29t';
-const FRAME = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(24)]);
 
 /** 存储与进程服务的替身：写下的地址记在 written；ffprobe 数出一帧，ffmpeg 照常写出这一帧 */
 function landInMemory(): string[] {
@@ -51,7 +51,7 @@ function landInMemory(): string[] {
         const out = String(args[args.length - 1])
           .replace('%04d', '0001')
           .replace('/zz-virtual', 'tmp:');
-        files.set(out, FRAME);
+        files.set(out, PNG_BYTES);
         return { code: 0, signal: null, stdout: '', stderr: '' };
       },
     } as never,

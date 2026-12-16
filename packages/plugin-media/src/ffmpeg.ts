@@ -7,7 +7,7 @@
 
 import { Buffer } from 'node:buffer';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
-import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage } from '@aalis/util-file-signature';
+import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatName } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
 import { safeFetchBuffer } from './safe-fetch.js';
 
@@ -16,22 +16,27 @@ export function needsFrames(bytes: Uint8Array): boolean {
   return detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.kind === 'video' || isAnimatedImage(bytes);
 }
 
-/**
- * 静图交出的形态：读到了字节、按文件头判定是图片的，一律按这些字节转成 data URL，类型取判定结果：存储地址与 data URL 也不按
- * 扩展名或写着的类型猜。网址没读到图片的字节时抛出：不把网址交给识别模型或主模型的提供方去取（取的地方不受出口策略管），
- * 调用方丢掉这张；别的读不到与不是图片的照原样，由识别与直通的规范化去读
- */
-export function staticImageSource(data: string, bytes: Uint8Array | null): string {
-  const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-  if (bytes && format?.kind === 'image') return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
+/** 静图只按文件头确定类型。处理器收到内联的 base64 时只解码文件头，避免把整张图反复解码再编码。 */
+export function staticImageSource<T extends Uint8Array | string>(
+  data: string,
+  bytes: T | null,
+  validate?: (bytes: T, format: MediaFormatName) => void,
+): string {
+  const head =
+    typeof bytes === 'string'
+      ? Buffer.from(bytes.slice(0, Math.ceil(FILE_HEAD_BYTES / 3) * 4), 'base64')
+      : bytes?.subarray(0, FILE_HEAD_BYTES);
+  const format = head && detectMediaFormat(head);
+  if (bytes && format?.kind === 'image') {
+    validate?.(bytes, format.format);
+    const base64 = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('base64');
+    return `data:${format.mime};base64,${base64}`;
+  }
   if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型: ${data}`);
-  return data;
+  throw new Error('认不出格式或未读到图片，这张不交给模型');
 }
 
-/**
- * 来源的字节：base64 data URL 解码，file:// 经 process 读，网址经 safeFetchBuffer 下载（20 MiB 上限，随 signal 停下），
- * 存储地址经 storage 读。别的形态与读不出的为 null：调用方按静图交给识别或规范化，取不到由它们报出；中止时抛中止原因
- */
+/** 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。读不出返回 null，中止时抛中止原因。 */
 export async function readSourceBytes(data: string, signal?: AbortSignal): Promise<Uint8Array | null> {
   try {
     const dataUri = data.match(/^data:[^;]+;base64,(.+)$/);
@@ -41,7 +46,7 @@ export async function readSourceBytes(data: string, signal?: AbortSignal): Promi
     if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
     return null;
   } catch {
-    // 中止不是读不出：抛中止原因，调用方停下，不按读不出把来源原样交给识别
+    // 中止时向调用方抛出中止原因。
     signal?.throwIfAborted();
     return null;
   }

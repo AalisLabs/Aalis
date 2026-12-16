@@ -61,7 +61,7 @@ export interface MessageArchiveService {
   /**
    * 话一到就记：记的是调用时它的样子（不等附件识别）、不带回合，元数据带 Arrived（schema-message）；记下之后把这一条的时间戳写在消息的
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
-   * 不另记，兑现之前交给 archiveIncoming 的另记一条。带附件的在记下之后（不记的照样）交给媒体服务开始识别（api-media 的
+   * 不另记，兑现之前交给 archiveIncoming 的另记一条。有附件的消息只有记下之后才交给媒体服务开始识别（api-media 的
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
    * 这一次。
    *
@@ -78,6 +78,7 @@ export interface MessageArchiveService {
    * - 带 recordedAt 的按那一条的时间戳把它补成现在的样子（记忆的 replaceMessageAt）：正文与元数据，不再带 Arrived（交到这里的都已
    *   判完）、不记回合（turn 不起作用），不发 memory:messages-rewritten。那一条已被删掉（清了消息历史，按时间戳改不到）时在它到的位置
    *   另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合。
+   *   定稿、原位另记与补描述都用到达时写入的那家记忆。提供者撤回后定稿拒绝，后台补描述失败记告警。
    * 交回兑现时记下的那一条：识别还没落定的不带描述。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 undefined，不发

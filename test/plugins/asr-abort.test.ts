@@ -200,7 +200,7 @@ describe('plugin-media 经 asr 桥接转写', () => {
         video: { maxTokens: 300 },
       } as unknown as MediaConfigResolved,
     );
-    const bridge = service.pickProcessor('audio');
+    const [bridge] = service.listProcessors('audio');
     expect((await bridge?.transcribe?.({ attachment: { kind: 'audio', data: WAV } }))?.text).toBe('听到了');
     activation.abort();
     expect(received[0]?.signal?.aborted).toBe(true);

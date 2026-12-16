@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { afterEach, describe, expect, it } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { media as mediaService } from '../../packages/api-media/src/index.js';
@@ -11,7 +10,7 @@ import media from '../../packages/plugin-media/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { visionLLM } from '../fixtures/service-ref.js';
+import { PNG_BYTES, visionLLM } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -69,7 +68,7 @@ describe('plugin-media: 识图不带发送者画像', () => {
       sessionId: 'onebot:g1',
       platform: 'onebot',
       userId: 'u1',
-      attachments: [{ kind: 'image', data: `data:image/png;base64,${Buffer.from('png-sender').toString('base64')}` }],
+      attachments: [{ kind: 'image', data: `data:image/png;base64,${PNG_BYTES.toString('base64')}` }],
     });
 
     expect(prompts).toHaveLength(1);

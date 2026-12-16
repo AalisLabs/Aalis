@@ -11,7 +11,7 @@ import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { gif } from '../fixtures/file-heads.js';
+import { gif, png } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -28,7 +28,7 @@ const FRAMES = 3;
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(300)]);
 /** 两帧的 GIF：按字节判为动图 */
 const ANIMATED_GIF = Buffer.from(gif(2));
-const PNG = Buffer.from('frame');
+const PNG = Buffer.from(png());
 /** 等这条消息的一轮：识别的进度只对它报 */
 const WAITED = { turn: { id: 'turn-1' } };
 

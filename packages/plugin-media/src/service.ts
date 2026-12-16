@@ -16,6 +16,7 @@ import type {
   SessionAttachmentsService,
   TranscribeInput,
   TranscribeOptions,
+  TranscribeResult,
   TurnImages,
 } from '@aalis/api-media';
 import { settleBy } from '@aalis/api-media';
@@ -31,14 +32,10 @@ import {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
-import {
-  completeImageSize,
-  detectMediaFormat,
-  FILE_HEAD_BYTES,
-  type MediaFormatName,
-} from '@aalis/util-file-signature';
+import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signature';
 
 import {
+  descriptionGeneration,
   lookupCachedDescription,
   rememberDescription,
   rememberDescriptionAlias,
@@ -63,7 +60,6 @@ import {
   DEFAULT_VISION_DETAILED_PROMPT,
   DEFAULT_VISION_PROFESSIONAL_PROMPT,
   DEFAULT_VISION_PROMPT,
-  imageToBase64DataUrl,
   scanLLMProcessors,
 } from './llm-adapter.js';
 import { normalizeAttachments } from './normalize.js';
@@ -143,7 +139,7 @@ interface Shared {
   /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.rememberDescription） */
   context: Promise<string | undefined>;
   /** 落盘第 i 个附件（同一个附件只落一次），交回写进描述位的引用：正文里已有的不再写，为 null */
-  land: (i: number) => Promise<string | null>;
+  land: (i: number, limit: AbortSignal) => Promise<string | null>;
   /** 内联数据落了盘的地址：写回时补到附件的 ref 上，存档的附件清单按它记（不读描述） */
   landed: Array<string | undefined>;
 }
@@ -179,26 +175,18 @@ const MODEL_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG'
 /** 直通给主模型的静图每边至多这么多像素：更大的服务商多半拒收，一张就让整轮请求被拒 */
 const MODEL_IMAGE_MAX_SIDE = 8000;
 
-/**
- * 直通给主模型的一张静图（data URL）不能交的原因，能交为 undefined。格式按 base64 开头解出的文件头判，不看 data URL
- * 写着的类型：物化那条路的类型是按扩展名猜的。体积按 base64 的长度算出解码后的字节数，超过上限的不解码；上限与下载的同一个。
- * 没超的整段解码，按格式看是否完整、任一边是否超过 MODEL_IMAGE_MAX_SIDE（completeImageSize）：截断的图与边太长的图过得了格式与
- * 体积，服务商照样拒收
- */
-function modelImageRejection(dataUrl: string): string | undefined {
-  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  const format = detectMediaFormat(Buffer.from(base64.slice(0, Math.ceil(FILE_HEAD_BYTES / 3) * 4), 'base64'));
-  if (!format || !MODEL_IMAGE_FORMATS.has(format.format)) {
-    return `${format ? `格式是 ${format.format}` : '认不出格式'}，主模型只收 PNG、JPEG、WebP 与 GIF`;
+/** 静图编码前按文件头认出的格式和原始字节检查主模型的交付限制。 */
+function checkModelImage(bytes: Uint8Array, format: MediaFormatName): void {
+  if (!MODEL_IMAGE_FORMATS.has(format)) {
+    throw new Error(`格式是 ${format}，主模型只收 PNG、JPEG、WebP 与 GIF`);
   }
-  const size = Buffer.byteLength(base64, 'base64');
-  if (size > DEFAULT_MAX_BYTES) return `有 ${size} 字节，超过每张 ${DEFAULT_MAX_BYTES} 字节的上限`;
-  const image = completeImageSize(Buffer.from(base64, 'base64'));
-  if (!image) return `${format.format} 文件不完整（可能下载或保存时被截断）或读不出宽高`;
+  if (bytes.byteLength > DEFAULT_MAX_BYTES)
+    throw new Error(`有 ${bytes.byteLength} 字节，超过每张 ${DEFAULT_MAX_BYTES} 字节的上限`);
+  const image = completeImageSize(bytes);
+  if (!image) throw new Error(`${format} 文件不完整（可能下载或保存时被截断）或读不出宽高`);
   if (Math.max(image.width, image.height) > MODEL_IMAGE_MAX_SIDE) {
-    return `宽高 ${image.width}×${image.height}，超过每边 ${MODEL_IMAGE_MAX_SIDE} 像素的上限`;
+    throw new Error(`宽高 ${image.width}×${image.height}，超过每边 ${MODEL_IMAGE_MAX_SIDE} 像素的上限`);
   }
-  return undefined;
 }
 
 /**
@@ -299,8 +287,12 @@ export interface MediaConfigResolved {
   contextHistory: { enabled: boolean; maxMessages: number };
 }
 
+function localSource(source: string, localPath?: string): string {
+  return localPath ? `file://${localPath}` : source;
+}
+
 function frameAttachments(frames: string[]): MessageAttachment[] {
-  return frames.map(data => ({ kind: 'image', data, mimeType: 'image/png' }));
+  return frames.map(data => ({ kind: 'image', data }));
 }
 
 export class MediaServiceImpl implements MediaService {
@@ -342,7 +334,7 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 把核心 `asr` 服务的每个 provider（whisper-cpp / 云 ASR…）包成 cap='audio' 的 MediaProcessor，
-   * 与「audio 能力的 LLM」同池，供 pickProcessor('audio', prefer) 统一仲裁。transcribe 直接转调 asr 服务，交它收到的中止信号；
+   * 与「audio 能力的 LLM」同池，供 pickAudioProcessor 按配置选择。transcribe 直接转调 asr 服务，交它收到的中止信号；
    * 没给的交本插件这次激活的，停用、停机时随之停下。
    */
   private asrProcessors(): MediaProcessor[] {
@@ -369,8 +361,9 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /** 按 prefer（processor.name）选一个处理器，没给或不在时按 priority 取最高的；音频用（识图只用配置里选的模型，见 visionModel） */
-  pickProcessor(cap: MediaCapability, prefer?: string): MediaProcessor | null {
-    const candidates = this.listProcessors(cap);
+  private pickAudioProcessor(): MediaProcessor | null {
+    const { prefer } = this.cfg.audio;
+    const candidates = this.listProcessors('audio');
     const named = prefer ? candidates.find(p => p.name === prefer) : undefined;
     return named ?? candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0] ?? null;
   }
@@ -437,26 +430,28 @@ export class MediaServiceImpl implements MediaService {
   ): Promise<string | undefined> {
     if (this.cfg.audio.mode === 'disabled') return undefined;
     // 音频后端=统一池（whisper/ASR 与 audio LLM），由 audio.prefer > 优先级选一个 processor
-    const proc = this.pickProcessor('audio', this.cfg.audio.prefer);
+    const proc = this.pickAudioProcessor();
     if (!proc?.transcribe) {
       this.logger.debug('无音频处理器可用（asr / audio LLM 均未注册）');
       return undefined;
     }
     const signal = this.callSignal(opts.signal);
+    let result: TranscribeResult;
     try {
-      const r = await proc.transcribe({
+      result = await proc.transcribe({
         attachment,
         language: opts.language ?? this.cfg.audio.language,
         context: opts.context,
         sessionId: opts.sessionId,
         signal,
       });
-      return r.text;
     } catch (err) {
       signal.throwIfAborted();
       this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
       return undefined;
     }
+    signal.throwIfAborted();
+    return result.text;
   }
 
   /**
@@ -464,8 +459,6 @@ export class MediaServiceImpl implements MediaService {
    *
    * - `data:` URI（内联交来的 base64，入口没先存下的）→ 解码后存成这个会话的附件（来历记这条消息的平台与发来的人），
    *   并登记「来源 → 落盘地址」描述缓存别名（见 cache.rememberDescriptionAlias）。
-   * - `http(s)://` URL → 直接返回原 URL（analyze_image 可直接处理）。
-   * - 已是存储地址（如适配器已落盘）→ 原样返回。
    * - 其它无法处理的格式 → 返回 null（描述仍写入，不含 ref）。
    * - 落盘失败（磁盘满、没有写权限、会话附件服务不在）→ 抛出，消息以「图片落盘失败」开头：无法识别时调用方整条按失败写，
    *   还能识别时照常识别、描述不带引用。
@@ -473,7 +466,6 @@ export class MediaServiceImpl implements MediaService {
   private async cacheImageRef(att: MessageAttachment, msg: IncomingMessage): Promise<string | null> {
     const data = att.data;
     if (!data) return null;
-    if (isWebUrl(data) || isStorageUri(data)) return data;
     // base64 data URI（入口没先存下、内联交来的图片）
     const m = data.match(/^data:[^;]+;base64,(.*)$/);
     if (!m) return null;
@@ -569,18 +561,22 @@ export class MediaServiceImpl implements MediaService {
         : Promise.resolve(undefined);
     // 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写
     const contentRefs = new Set(parseAttachmentRefs(msg.content).map(r => r.ref));
+    const missingRef = (ref: string | null) => (ref && !contentRefs.has(ref) ? ref : null);
     const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const landing = new Map<number, Promise<string | null>>();
-    const land = (i: number): Promise<string | null> => {
+    const land: Shared['land'] = (i, limit) => {
+      // 已有地址的图不用等落盘，即使轮到时已超时，失败说明里也能保留引用。
+      const { data } = attachments[i];
+      if (isWebUrl(data) || isStorageUri(data)) return Promise.resolve(missingRef(data));
       let pending = landing.get(i);
       if (!pending) {
         pending = this.cacheImageRef(attachments[i], msg).then(ref => {
-          if (ref && ref !== attachments[i].data) landed[i] = ref;
-          return ref && !contentRefs.has(ref) ? ref : null;
+          if (ref) landed[i] = ref;
+          return missingRef(ref);
         });
         landing.set(i, pending);
       }
-      return pending;
+      return settleBy(pending, limit);
     };
     return { msg, attachments, context, land, landed };
   }
@@ -706,8 +702,14 @@ export class MediaServiceImpl implements MediaService {
   private unitContext(context: Shared['context'], deadline: AbortSignal) {
     const signal = this.caps.lifecycle.use.signal;
     const within = AbortSignal.any([signal, deadline]);
+    const failureReason = (err: unknown, waits: boolean) =>
+      waits && deadline.aborted
+        ? `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`
+        : err instanceof Error
+          ? err.message
+          : String(err);
     const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
-    return { signal, within, result, text: settleBy(context, within).catch(() => undefined) };
+    return { signal, within, failureReason, result, text: settleBy(context, within).catch(() => undefined) };
   }
 
   /**
@@ -722,12 +724,11 @@ export class MediaServiceImpl implements MediaService {
   ): Unit {
     return this.unit(sessionId, { start: t('recognizing'), done: t('recognized') }, undefined, async working => {
       const { msg, attachments, context } = await sharing;
-      const { signal, within, result, text } = this.unitContext(context, deadline);
+      const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
       const ctxText = await text;
       const frames = attachments.some(a => a.kind === 'video') ? this.visionModel('background', settings) : undefined;
       const vision = frames && !('reason' in frames) ? frames.describer : undefined;
-      const hears =
-        this.cfg.audio.mode === 'enabled' && !!this.pickProcessor('audio', this.cfg.audio.prefer)?.transcribe;
+      const hears = this.cfg.audio.mode === 'enabled' && !!this.pickAudioProcessor()?.transcribe;
       const watches =
         this.cfg.video.mode !== 'disabled' && (!!vision || (this.cfg.video.mode === 'frames+asr' && hears));
       let unrecognized = false;
@@ -741,10 +742,7 @@ export class MediaServiceImpl implements MediaService {
         /** 这个附件的处理接的信号：要等模型的受这条消息的识别上限管，不要模型的照旧只随停用停下 */
         const limit = waits ? within : signal;
         try {
-          // 已停用：后面的附件不再发起新的处理
-          signal.throwIfAborted();
-          // 到了这条消息的识别上限：要等模型的不再开始
-          if (waits) deadline.throwIfAborted();
+          limit.throwIfAborted();
           if (att.kind === 'audio') {
             // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。空串补上占位让主 LLM 知情有附件但未能识别，避免幻觉。
             // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
@@ -761,23 +759,18 @@ export class MediaServiceImpl implements MediaService {
               item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
               result.outcomes.set(i, { text: item.description });
             }
-          } else if (att.kind === 'video' && this.cfg.video.mode !== 'disabled') {
-            if (waits) working();
+          } else if (waits) {
+            working();
             const video = await settleBy(this.processVideo(att, limit, vision, ctxText, 'video', msg.sessionId), limit);
             item.description = 'text' in video ? video.text : video.failure;
             if ('text' in video) result.success++;
-            else if (waits) unrecognized = true;
+            else unrecognized = true;
             result.outcomes.set(i, { text: item.description });
             item.cap = 'vision';
           }
         } catch (err) {
           if (waits) unrecognized = true;
-          item.error =
-            waits && deadline.aborted
-              ? `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`
-              : err instanceof Error
-                ? err.message
-                : String(err);
+          item.error = failureReason(err, waits);
           // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」
           if (!signal.aborted) {
             this.logger.warn(`附件处理失败${arrivalTag(msg)} [${att.kind}]: ${item.error}（session=${msg.sessionId}）`);
@@ -803,8 +796,9 @@ export class MediaServiceImpl implements MediaService {
   ): Unit {
     const texts = { start: t('recognizingImage'), done: t('recognizedImage') };
     return this.unit(sessionId, texts, model?.id, async working => {
+      using generation = model ? descriptionGeneration('image', { sessionId }) : undefined;
       const { msg, attachments, context, land } = await sharing;
-      const { signal, within, result, text } = this.unitContext(context, deadline);
+      const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
       const ctxText = await text;
       // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用（键只取本会话附件目录下的落盘地址，见 cache 的
       // cacheKey），否则会把 A 群语境搬进 B 群
@@ -824,53 +818,45 @@ export class MediaServiceImpl implements MediaService {
         let imageRef: string | null = null;
         /** 这张图开始识别的时刻：结束时记一行耗时与成败 */
         let began: number | undefined;
-        /** 这张图要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
-        const waits = !!model && !lookupCachedDescription(model.id, att.data, contextSession);
-        /** 落盘失败但还能识别：记进条目并告警，描述照写、只是不带引用 */
-        const unstored = (err: unknown): null => {
-          item.error = err instanceof Error ? err.message : String(err);
-          this.logger.warn(`${item.error}，描述不带引用（session=${msg.sessionId}）`);
-          return null;
-        };
+        let raw = model && lookupCachedDescription(model.id, att.data, contextSession);
+        const waits = !!model && !raw;
+        const limit = waits ? within : signal;
         try {
           signal.throwIfAborted();
           if (!model) {
-            item.description = imagePointer(await land(i));
+            item.description = imagePointer(await land(i, signal));
             result.outcomes.set(i, { text: item.description });
             continue;
           }
           item.cap = 'vision';
-          // 缓存里是裸描述（hint/上下文为空时），按新鲜识别的形态重新包装
-          let raw = lookupCachedDescription(model.id, att.data, contextSession);
-          if (raw) {
-            item.description = imageDescription(raw, await land(i).catch(unstored));
-          } else {
-            working();
-            // 先落盘：识别失败或返回空串时引用照留，原图不丢
-            imageRef = await land(i).catch(unstored);
-            within.throwIfAborted();
+          if (waits) working();
+          // 先落盘，识别失败时也能保留引用。等待结束后才处理写入错误，迟到的失败不能改动报告。
+          imageRef = await land(i, limit).catch(err => {
+            if (limit.aborted) return null;
+            item.error = failureReason(err, false);
+            this.logger.warn(`${item.error}，描述不带引用（session=${msg.sessionId}）`);
+            return null;
+          });
+          limit.throwIfAborted();
+          if (!raw) {
             began = Date.now();
             item.processor = model.describer.name;
             // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
             this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
-            raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within, deadline);
-            item.description = imageDescription(raw, imageRef);
+            raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within);
+            within.throwIfAborted();
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            if (!signal.aborted) rememberDescription(model.id, att.data, raw, contextSession);
+            rememberDescription(model.id, att.data, raw, contextSession, undefined, generation?.signal);
           }
+          item.description = imageDescription(raw, imageRef);
           result.outcomes.set(i, { text: item.description, description: raw });
           result.success++;
         } catch (err) {
           if (began !== undefined) recognitionEnded(began, '失败');
           if (waits) unrecognized = true;
-          const reason =
-            waits && deadline.aborted
-              ? `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`
-              : err instanceof Error
-                ? err.message
-                : String(err);
+          const reason = failureReason(err, waits);
           item.error = reason;
           if (!signal.aborted) {
             this.logger.warn(`附件处理失败${arrivalTag(msg)} [image]: ${reason}（session=${msg.sessionId}）`);
@@ -892,7 +878,6 @@ export class MediaServiceImpl implements MediaService {
     ctxText: string | undefined,
     sessionId: string,
     within: AbortSignal,
-    deadline: AbortSignal,
   ): Promise<string> {
     const bytes = await settleBy(readSourceBytes(att.data, within), within);
     const frames =
@@ -906,7 +891,7 @@ export class MediaServiceImpl implements MediaService {
     this.logger.info(`[vision.describe] source=auto promptChars=${basePrompt.length} (session=${sessionId})`);
     const r = await settleBy(
       describer.describe({
-        attachments: [{ ...att, data: staticImageSource(att.data, bytes) }],
+        attachments: [{ kind: 'image', data: staticImageSource(att.data, bytes) }],
         mode: 'single',
         maxTokens: this.cfg.vision.maxTokens,
         basePrompt,
@@ -914,7 +899,7 @@ export class MediaServiceImpl implements MediaService {
         sessionId,
         signal: within,
       }),
-      deadline,
+      within,
     );
     const raw = r.descriptions[0];
     if (!raw) throw new Error('识别模型没有返回内容');
@@ -924,8 +909,8 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件地址、写好
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
-   * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按 data 对上这次处理的
-   * 附件（同一个 data 出现几次的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
+   * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
+   * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
    * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补 mimeType、落盘的地址（ref）与识图识别出的描述
    * （description），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图位与图的描述：前台的写回照写，后台的写回不盖前台
    * 落定过的对象
@@ -939,9 +924,15 @@ export class MediaServiceImpl implements MediaService {
     if (this.caps.lifecycle.use.signal.aborted) return;
     const current = target.attachments ?? [];
     const unclaimed = new Map<string, number[]>();
-    for (const [i, a] of attachments.entries()) unclaimed.set(a.data, [...(unclaimed.get(a.data) ?? []), i]);
+    const keyOf = (a: MessageAttachment) => `${a.kind}:${a.data}`;
+    for (let i = attachments.length - 1; i >= 0; i--) {
+      const key = keyOf(attachments[i]);
+      const indices = unclaimed.get(key);
+      if (indices) indices.push(i);
+      else unclaimed.set(key, [i]);
+    }
     /** 写回这一刻的各个附件是这次处理的第几个；对不上的没有 */
-    const origin = current.map(a => unclaimed.get(a.data)?.shift());
+    const origin = current.map(a => unclaimed.get(keyOf(a))?.pop());
     const slots = current.map((_, j) => target._attachmentDescriptions?.[j]);
     const described = new Map<number, string>();
     const fill = (result: UnitResult, role: Role) => {
@@ -1009,7 +1000,7 @@ export class MediaServiceImpl implements MediaService {
    *
    * 读到静图字节时，按文件头确定类型并编码为 data URI。无法取到图片的网址不交给模型。
    * 规范化出的静图只交完整的 PNG、JPEG、WebP 与 GIF，每张至多 20 MiB、每边至多 8000 像素（见
-   * modelImageRejection）；动图只交抽出的帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
+   * checkModelImage）；动图只交抽出的帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
@@ -1030,16 +1021,11 @@ export class MediaServiceImpl implements MediaService {
         } else out.failures.push({ reason: '动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图', source });
         continue;
       }
-      let url: string;
       try {
-        url = await imageToBase64DataUrl(staticImageSource(source, bytes));
+        out.images.push(staticImageSource(source, bytes, checkModelImage));
       } catch (err) {
         out.failures.push({ reason: err instanceof Error ? err.message : String(err), source });
-        continue;
       }
-      const rejection = modelImageRejection(url);
-      if (rejection) out.failures.push({ reason: rejection, source });
-      else out.images.push(url);
     }
     return out;
   }
@@ -1195,8 +1181,9 @@ export class MediaServiceImpl implements MediaService {
     }
 
     const signal = this.callSignal(opts.signal);
+    using generation = useCache ? descriptionGeneration('image', { source: imageUrl }) : undefined;
     // 有本地缓存路径时从它读，不再下载；按读到的字节判动图，抽不出帧的退回整图识别，与直通同一条规则
-    const bytes = await readSourceBytes(opts.localPath ? `file://${opts.localPath}` : imageUrl, signal);
+    const bytes = await readSourceBytes(localSource(imageUrl, opts.localPath), signal);
     const frames =
       bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
     let result = '';
@@ -1240,7 +1227,7 @@ export class MediaServiceImpl implements MediaService {
     }
 
     signal.throwIfAborted();
-    if (useCache && result) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant);
+    if (generation) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant, generation.signal);
     return result;
   }
 
@@ -1252,10 +1239,12 @@ export class MediaServiceImpl implements MediaService {
     if (!videoUrl) return '';
     const model = this.visionModel('background', this.caps.visionSettings(opts.sessionId));
     const vision = 'reason' in model ? undefined : model;
+    if (!vision && this.cfg.video.mode === 'frames-only') return '';
     const cacheModel = !opts.hint && vision;
     const cached = cacheModel && lookupCachedDescription(vision.id, videoUrl, undefined, VIDEO_VARIANT);
     if (cached) return cached;
-    const att: MessageAttachment = { kind: 'video', data: opts.localPath ?? videoUrl };
+    using generation = cacheModel ? descriptionGeneration('video', { source: videoUrl }) : undefined;
+    const att: MessageAttachment = { kind: 'video', data: localSource(videoUrl, opts.localPath) };
     const signal = this.callSignal(opts.signal);
     try {
       const result = await this.processVideo(att, signal, vision?.describer, opts.hint, 'video', opts.sessionId);
@@ -1264,7 +1253,8 @@ export class MediaServiceImpl implements MediaService {
         this.logger.warn(result.failure);
         return '';
       }
-      if (cacheModel) rememberDescription(cacheModel.id, videoUrl, result.text, undefined, VIDEO_VARIANT);
+      if (cacheModel)
+        rememberDescription(cacheModel.id, videoUrl, result.text, undefined, VIDEO_VARIANT, generation?.signal);
       return result.text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警

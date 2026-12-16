@@ -120,7 +120,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     expect(m._attachmentDescriptions).toEqual([undefined]);
   });
 
-  it('关 + WebUI 上传（base64、正文无 ref）：自己落盘并写指针，档案不留零痕迹', async () => {
+  it('关闭识别时内联图仍落盘，正文已有落盘引用时描述位不再重复写', async () => {
     const written: string[] = [];
     setMediaRuntime({
       proc: {} as never,
@@ -132,6 +132,10 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     await svc.processMessage(m);
     expect(written).toHaveLength(1);
     expect(m._attachmentDescriptions?.[0]).toMatch(/^\[图片 \| ref:attachments:\/s\/image\.[0-9a-f]{16}\.png\]$/);
+    const referenced = { ...msg(), content: `[图片 | ref:${written[0]}]` };
+    await svc.processMessage(referenced);
+    expect(referenced.attachments?.[0].ref).toBe(written[0]);
+    expect(referenced._attachmentDescriptions).toEqual([undefined]);
   });
 
   it('内联交来的图存成这个会话的附件：带原文件名，来历记这条消息的平台与发来的人', async () => {

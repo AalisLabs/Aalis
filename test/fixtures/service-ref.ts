@@ -123,6 +123,7 @@ export function fixedRef<P>(current: P | undefined): ServiceSelection<P> {
 
 /** 一张最小的 PNG（签名与 IHDR 块头）：按文件头认得出是 PNG */
 export const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+export const PNG_DATA_URL = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
 
 /**
  * 媒体运行时：存储里的任何地址读出来都是 {@link PNG_BYTES}（识图模型替身取图要读得出字节），写入的地址记进 written；不跑子进程、

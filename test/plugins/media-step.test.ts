@@ -35,7 +35,7 @@ interface Options {
   hearGate?: Promise<void>;
   /** 没有识图模型 */
   blind?: boolean;
-  video?: string;
+  video?: MediaConfigResolved['video']['mode'];
   /** 订阅方处理开始那次上报时，在它落定前不返回 */
   startGate?: Promise<void>;
   signal?: AbortSignal;
@@ -301,13 +301,8 @@ describe('识别的进度', () => {
     expect(log).toEqual(['describe', 'start', 'done']);
   });
 
-  it('语音开了这一步，视频不用等（看帧与听音轨的模型都没有）而没读出来：不算没识别出来', async () => {
-    setMediaRuntime({
-      proc: {} as never,
-      storage: { resolveLocalPath: async () => undefined } as never,
-      network: {} as never,
-    });
-    const { svc, steps, log } = makeSvc({ blind: true, video: 'frames' });
+  it('没有识图模型时跳过只看帧的视频，语音转写的进度正常结束', async () => {
+    const { svc, steps, log } = makeSvc({ blind: true, video: 'frames-only' });
     await svc.processMessage(message([voice('step-16'), { kind: 'video', data: 'data:/videos/step-16.mp4' }]), IN_TURN);
     expect(log).toContain('transcribe');
     expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
@@ -319,25 +314,22 @@ describe('识别的进度', () => {
       storage: { resolveLocalPath: async () => undefined } as never,
       network: {} as never,
     });
-    const { svc, steps } = makeSvc({ video: 'frames' });
+    const { svc, steps } = makeSvc({ video: 'frames-only' });
     await svc.processMessage(message([{ kind: 'video', data: 'data:/videos/step-video-unread.mp4' }]), IN_TURN);
     expect(steps.map(step => step.status)).toEqual(['start', 'error']);
     expect(said(steps.at(-1) as SessionStepMessage)).toBe('有附件没识别出来');
   });
 
-  it('识别途中被停用、要等的都识别完了，后面只剩不用等模型的附件：结束报完成', async () => {
+  it('停用后模型才交回唯一一张图的描述，这一步报识别出错', async () => {
     const gate = deferred<void>();
     const activation = new AbortController();
     const { svc, log } = makeSvc({ gate: gate.promise, signal: activation.signal });
-    const done = svc.processMessage(
-      message([image('step-15'), { kind: 'file', data: 'https://example.invalid/a.txt' }]),
-      IN_TURN,
-    );
+    const done = svc.processMessage(message([image('step-15')]), IN_TURN);
     await expect.poll(() => log).toEqual(['start', 'describe']);
     activation.abort();
     gate.resolve();
-    await done;
-    expect(log).toEqual(['start', 'describe', 'done']);
+    expect((await done).successCount).toBe(0);
+    expect(log).toEqual(['start', 'describe', 'error']);
   });
 
   it('识别途中这个插件被停用：还没开始的附件不再识别，这一步照样报结束（出错）', async () => {

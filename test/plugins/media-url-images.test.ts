@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
-import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -93,9 +93,7 @@ it('media 读不到字节的网址图不交给模型', async () => {
 
 it('识别处理器取网址图时随调用方的中止信号停下，抛中止原因', async () => {
   const { svc, requests } = await mediaWithVision();
-  const vision = (svc as unknown as { pickProcessor(cap: 'vision'): MediaProcessor | undefined }).pickProcessor(
-    'vision',
-  );
+  const vision = svc.listProcessors('vision')[0];
   const reason = new Error('调用方不等了');
   await expect(
     vision?.describe?.({

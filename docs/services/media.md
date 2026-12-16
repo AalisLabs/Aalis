@@ -27,7 +27,7 @@ export interface MediaService {
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
   // ----- 一站式：处理整条入站消息（输入阶段的中间件、触发插件、存档与 agent 用）-----
-  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象，按它此刻的附件逐个按 data 对上（处理途中删掉、新加与换了 data 的不写）；options.turn：等它的一轮，要识图模型描述时开始前台识图，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象，按当前附件的 kind 与 data 匹配，两者都相同的按出现次序一一对应，删除或匹配不到的不写；options.turn：等它的一轮，要识图模型描述时开始前台识图，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
   turnImages(msg: IncomingMessage, acceptsImages: boolean): TurnImages;          // 这一轮怎么看这条的图：交原图（都不给）、等描述（wait）或看不了（note 是写给主模型的一行原因）
 
   // ----- 单图/单视频主动识别 + 描述缓存 -----
@@ -327,7 +327,7 @@ export default definePlugin({
 - **网址**：按完整来源区分。落盘方登记别名后，缓存按落盘地址查找（见下文「来源 → 落盘 ref 别名」）。
 - **data URI**：按完整来源区分。media 落盘后登记别名，同上。
 
-**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时只补入内存里尚无的条目。本插件这次激活关掉时落盘一次，停用后晚到的识别结果不回写消息和描述缓存，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不带内容哈希的会话附件与别的存储地址上的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（键带 `#video` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的，删掉了条目时重写快照。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
+**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时只用剩余容量补入内存里尚无的条目，优先保留启动期间写下的描述。清理会话描述后，清理前开始的识别不能再写入该会话所清类型的地址键。本插件这次激活关掉时落盘一次，停用后晚到的识别结果不回写消息和描述缓存，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不带内容哈希的会话附件与别的存储地址上的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（键带 `#video` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的，删掉了条目时重写快照。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
 
 **来源 → 落盘 ref 别名**：网址与 data URI 本身不是存储地址，落盘后才有存储地址。落盘方在落盘成功时登记一次「来源 → 落盘 ref」别名——本服务的 `cacheImageRef` 落 base64 data-URI 时自登记，服务外的落盘方（适配器把 QQ 媒体直链落进会话附件）经 `rememberDescriptionAlias(source, landedRef)` 登记。此后按原始来源串读写描述都落到落盘地址的那条键上——**OneBot 引用消息只拿得到原始 URL**（适配器那条路径只查缓存、不主动触发识别）时经此命中，同一张图换来源进来也不重认，描述还进得了快照（快照不收原始来源串做键，见上段）。别名按来源串相等命中；QQ 直链里的 rkey 是访问密钥，定期轮换但不改变文件，适配器登记时同时登记剥掉 rkey 的键，引用消息查询时也按剥掉 rkey 的键再查一次，轮换后仍命中。带会话语境的描述只在别名指到本会话附件目录时经原始来源命中；适配器按原始来源查（`lookupDescription`）只查不带语境的描述。别名表纯派生、不落盘，重启后由新一轮落盘重新登记；键空间不变，别名只把来源映到落盘地址的键。登记之前已按原始来源串写入的条目不迁移（窄场景，代价只是多识别一次）。
 
@@ -335,7 +335,7 @@ export default definePlugin({
 
 ### storage URI 用法（provider 与调度器都要懂）
 
-内部的 `cacheImageRef` 在三种字符串形态间分流，顺序很重要：
+服务按以下顺序判断图片来源。
 
 1. `http(s)://` → 原样保留（下载经网络服务的 `fetchUntrusted`，见下）。
 2. `isStorageUri(data)` 命中（即 storage 路径，含 `data:/...`，适配器已落盘）→ 原样保留。
@@ -344,7 +344,7 @@ export default definePlugin({
 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写。第 3 种落了盘的，地址另写在附件的 `ref` 上，message-archive 的附件清单按它记（不读描述）。图识别出的描述本身另写在附件的 `description` 上（只写引用的与识别失败的不写），附件清单照记。
 
 ::: warning 先问 isStorageUri，再问 startsWith('data:')
-`data:/images/x.jpg`（storage 根 `data`）与 `data:image/png;base64,...`（浏览器 data-URI）只靠冒号后是否紧跟 `/` 区分。判定顺序反了，会把 data-URI 误判成 storage 路径。完整文法见 [docs/concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)（§3 `data:/` 与 data-URI），它直接以本服务为示例。
+`data:/images/x.jpg`（storage 根 `data`）与 `data:image/png;base64,...`（浏览器 data-URI）只靠冒号后是否紧跟 `/` 区分。先判 `startsWith('data:')` 会把存储地址 `data:/images/x.jpg` 误判成 data-URI。完整文法见 [docs/concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)（§3 `data:/` 与 data-URI），它直接以本服务为示例。
 :::
 
 临时帧与下载产物经 `proc.makeTempDir` 加 `tmp.uri` 写盘，用完 `cleanup`。

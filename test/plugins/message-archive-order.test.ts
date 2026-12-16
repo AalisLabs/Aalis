@@ -207,3 +207,48 @@ it('部分补记失败后，没有排入识别的条目不再占住时间戳', a
   await archive.backfillIncoming!(room, [{ message: msg('补记'), at: 1000 }]);
   expect((await inner.getFullHistory(room)).map(row => row.timestamp)).toEqual([1000]);
 });
+
+it.each(['原位定稿', '清空后原位补记'])('%s和补描述都用到达时的记忆提供者', async mode => {
+  const a = await setup();
+  const b = await setup();
+  const gate = deferred();
+  a.host.provide.use(media, {
+    processMessage: async (message: IncomingMessage) => {
+      await gate.promise;
+      message._attachmentDescriptions = ['花'];
+      return { total: 1, successCount: 1 };
+    },
+  } as never);
+  const incoming = msg('到达');
+  incoming.attachments = [{ kind: 'image', data: 'data:/flower.png' }];
+  await a.archive.recordArrival(incoming);
+  const timestamp = incoming.recordedAt;
+  if (mode === '清空后原位补记') await a.inner.clearSession(room);
+  await b.inner.saveMessage(room, { timestamp, role: 'assistant', content: '乙' });
+  a.host.provide.use(memory, b.inner, { priority: 100 });
+  try {
+    await a.archive.archiveIncoming({ ...incoming, content: '定稿' });
+    expect(await b.history()).toEqual(['乙']);
+    expect(await a.history()).toEqual(['定稿\n[图片 | ref:data:/flower.png]']);
+  } finally {
+    gate.resolve();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  expect(await b.history()).toEqual(['乙']);
+  expect(await a.inner.getFullHistory(room)).toMatchObject([{ content: '定稿\n花', timestamp }]);
+});
+
+it('到达时的记忆提供者撤回后，定稿报错，不在同名的新登记里补写', async () => {
+  const a = await setup();
+  const b = await setup();
+  const off = a.host.provide.use(memory, b.inner, { priority: 100 });
+  const incoming = msg('到达');
+  await a.archive.recordArrival(incoming);
+  off();
+  a.host.provide.use(memory, a.inner, { priority: 100 });
+  await expect(a.archive.archiveIncoming({ ...incoming, content: '定稿' })).rejects.toMatchObject({
+    name: 'ServiceUnavailableError',
+  });
+  expect(await a.history()).toEqual([]);
+  expect(await b.history()).toEqual(['到达']);
+});

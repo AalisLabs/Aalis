@@ -15,7 +15,14 @@ import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { fixedRef, pngMediaRuntime, recognitionCaps, ref, visionMediaCaps } from '../fixtures/service-ref.js';
+import {
+  fixedRef,
+  PNG_BYTES,
+  pngMediaRuntime,
+  recognitionCaps,
+  ref,
+  visionMediaCaps,
+} from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 描述缓存的键空间一致性——「缓存只存裸描述，包装在消费点重建」。
@@ -158,17 +165,16 @@ describe('说明不点名平台', () => {
 describe('来源 → 落盘 ref 别名', () => {
   it('引用消息带原始图片 URL 时命中已有描述', async () => {
     const { svc, describeCount } = makeSvc();
-    const bytes = Buffer.from('alias-case-fake-png-bytes');
+    const bytes = Buffer.concat([PNG_BYTES, Buffer.from('alias')]);
     const sourceUrl = `data:image/png;base64,${bytes.toString('base64')}`;
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 
     // 到达路径：识别一次 + 落盘（落盘处登记别名）
     await svc.processMessage(msgWith(sourceUrl));
     expect(describeCount()).toBe(1);
-    expect(
-      written.includes(`attachments:/onebot_t_group_1/image.${hash}.bin`),
-      '落进会话附件，文件名带内容哈希（内容认不出格式，扩展名是 bin）',
-    ).toBe(true);
+    expect(written.includes(`attachments:/onebot_t_group_1/image.${hash}.png`), '落进会话附件，文件名带内容哈希').toBe(
+      true,
+    );
 
     // 同一张图换来源（适配器已落盘的存储地址）、换会话再进来：模型零新调用
     const second = await svc.processMessage({

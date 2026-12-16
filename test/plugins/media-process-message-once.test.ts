@@ -28,7 +28,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 触发判定启动的识别，宿主放行时不等它执行完毕，识别可能与输入阶段的处理并发：两边的写回都按
 // 写回那一刻的消息只补不换，file-reader 换好的附件地址与另一方的描述都保留。
 //
-// 识别途中输入阶段的中间件可能增、删或换了附件的顺序：写回按附件的 data 对上，描述写到它自己身上；
+// 识别途中输入阶段的中间件可能增、删或换了附件的顺序：写回按附件种类与来源对上，描述写到它自己身上；
 // 删掉的不写，新加的不写。
 // ════════════════════════════════════════════════════════════
 
@@ -284,7 +284,7 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
   });
 });
 
-describe('识别途中附件列表变了：写回按附件的 data 对上', () => {
+describe('识别途中附件列表变了：写回按附件种类与来源对上', () => {
   const stored = (name: string) => ({
     kind: 'image' as const,
     data: `data:/images/onebot_10000_group_20001/onebot/${name}.jpg`,
@@ -356,7 +356,23 @@ describe('识别途中附件列表变了：写回按附件的 data 对上', () =
     expect(msg._attachmentDescriptions).toEqual([undefined, expect.stringContaining('图一')]);
   });
 
-  it('同一个 data 出现两次：按先后一一对上，各写各的结果', async () => {
+  it('识别途中移除图片，同一来源的文件保留自己的描述', async () => {
+    const vision = deferred();
+    const { svc, calls } = makeSvc(vision.promise);
+    const image = stored('shared');
+    const file = { kind: 'file' as const, data: image.data, name: 'shared.jpg' };
+    const msg = message([image, file]);
+    const work = svc.processMessage(msg);
+    await vi.waitFor(() => expect(calls.vision).toBe(1));
+    msg.attachments = [file];
+    msg._attachmentDescriptions = ['文件说明'];
+    vision.resolve();
+    await work;
+    expect(msg._attachmentDescriptions).toEqual(['文件说明']);
+    expect(msg.attachments?.[0].description).toBeUndefined();
+  });
+
+  it('种类与来源都相同的附件出现两次：按先后一一对上，各写各的结果', async () => {
     // 第一次识别没返回内容（失败不进描述缓存），第二张照常识别
     const { svc } = makeSvc(undefined, ['', '图二']);
     const twice = stored('twice');

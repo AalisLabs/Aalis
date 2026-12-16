@@ -319,13 +319,13 @@ describe('按类型对称（视频描述归 video）', () => {
     expect(snapshotKeys(files), '只清图片时重写快照，视频描述留在里面').toEqual([
       keyOf(`5555bbbb6666cccc#${VIDEO_VARIANT}`),
     ]);
-    // 指向 images/ 的别名已删、指向 videos/ 的保留
+    // 别名按落盘地址的扩展名分类，图片的已删，视频的保留
     rememberDescription(M, remoteImageRef, '图片描述（再识别）');
     expect(lookupCachedDescription(M, remoteImage)).toBeNull();
     rememberDescription(M, remoteVideoRef, '经别名的视频描述', undefined, VIDEO_VARIANT);
     expect(lookupCachedDescription(M, remoteVideo, undefined, VIDEO_VARIANT)).toBe('经别名的视频描述');
 
-    // 会话级 -t video：视频描述按内容哈希跨会话共享、不删；指向本会话 videos/ 的别名删掉，别的会话的保留；
+    // 会话级 -t video：视频描述按内容哈希跨会话共享、不删；指向本会话视频的别名删掉，别的会话的保留；
     // 带语境的图片描述不动
     const bRemoteVideo = 'https://example.invalid/b.mp4';
     const bVideoRef = 'attachments:/onebot_t_group_B/video.abab0000cdcd1111.mp4';

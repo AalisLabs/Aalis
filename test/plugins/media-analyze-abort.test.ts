@@ -139,9 +139,7 @@ describe('analyze_image 可转后台', () => {
 
   it('动图走抽帧合并识别时，同样把中止信号交给识图的模型调用', async () => {
     const { requests, svc } = setup();
-    vi.spyOn(svc as unknown as { framesOf(): Promise<string[]> }, 'framesOf').mockResolvedValue([
-      'data:image/png;base64,AAAA',
-    ]);
+    vi.spyOn(svc as unknown as { framesOf(): Promise<string[]> }, 'framesOf').mockResolvedValue([PNG]);
     const ac = new AbortController();
     const pending = svc.describeImage(ANIMATED_GIF, { noCache: true, signal: ac.signal });
     await vi.waitFor(() => expect(requests).toHaveLength(1));

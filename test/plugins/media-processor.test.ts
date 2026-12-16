@@ -12,7 +12,7 @@ import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
-import { emptyMediaCaps, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, PNG_DATA_URL, ref } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -34,8 +34,7 @@ const cfg = {
 } as unknown as MediaConfigResolved;
 
 // ════════════════════════════════════════════════════════════
-// 音频统一池：Whisper/ASR（核心 asr 服务桥接）与「音频 LLM」同池，
-// pickProcessor('audio', prefer) 统一仲裁 → 保证「选到的后端真被调用」。
+// 音频统一池：转写结果能区分实际调用的是 ASR 桥接还是音频模型。
 // ════════════════════════════════════════════════════════════
 
 describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () => {
@@ -90,8 +89,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     expect(await audioSvc().transcribe(audioAtt('W'))).toBe('[whisper] W');
   });
 
-  it('真·scanLLMProcessors 路径：声明 audio 能力的 LLM 自动进池、带 transcribe、可被 prefer 钉中（非手搓）', () => {
-    // 一个声明 audio 能力的真 LLM 服务（chat 被 transcribe 内部调用；本测只验「进池 + 选中」，不触发到 chat/ffmpeg）
+  it('声明 audio 能力的模型自动进入音频池，只提供转写', () => {
     const audioLLM = {
       id: 'gemma:e4b',
       capabilities: ['audio'],
@@ -106,12 +104,10 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       { ...cfg, audio: { mode: 'enabled', maxTokens: 1024 } } as unknown as MediaConfigResolved,
     );
     const llmProc = s.listProcessors('audio').find(p => p.name.startsWith('llm:'));
-    expect(llmProc).toBeDefined(); // scanLLMProcessors 确实把 audio LLM 包进了 audio 池
-    expect(typeof llmProc?.transcribe).toBe('function'); // 真 proc 带 transcribe（曾经那段「死代码」的归宿）
+    expect(llmProc).toBeDefined();
+    expect(typeof llmProc?.transcribe).toBe('function');
     // 音频处理器不挂 describe（调用只会抛错），与 asr 桥接出的音频处理器同形
     expect(llmProc?.describe).toBeUndefined();
-    // 下拉项 value = 此 name，pickProcessor 也按 name 命中 → 名字一致由同一 listProcessors 来源构造保证
-    expect(s.pickProcessor('audio', llmProc?.name)?.name).toBe(llmProc?.name);
   });
 
   it('消息里的语音转写时带上消息所在的会话，供记账', async () => {
@@ -138,13 +134,10 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
 });
 
 // ════════════════════════════════════════════════════════════
-// LLM processor 缓存跟随偏好切换：LLM processor 的 priority 恒为 0，audio.prefer 留空时
-// pickProcessor 靠稳定排序取 llm.list() 的先后（偏好 > 优先级 > 位次）。缓存签名曾把条目
-// 排序后拼接，偏好一换签名不变、缓存不重建，自动选择停在旧模型上。
-// llm.list() 取自真 App 容器 + services.prefer，不手搓顺序。
+// 音频模型的优先级相同时，自动选择按 llm.list() 给出的偏好与位次排序。
 // ════════════════════════════════════════════════════════════
 
-describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
+describe('音频处理器的自动选择跟随模型偏好切换', () => {
   const llmProvider = (name: string) =>
     definePlugin({
       name,
@@ -155,23 +148,25 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
           providerId: name,
           contextLength: 8192,
           capabilities: ['audio'],
-          chat: async () => ({ content: '' }),
+          chat: async () => ({ content: name }),
         } as unknown as LLMModel);
       },
     });
 
   it('偏好切到 B 后，prefer 留空的自动选择跟着换到 B', async () => {
+    stubMediaRuntime();
+    const voice: MessageAttachment = { kind: 'audio', data: WAV_DATA_URL };
     const app = new App({ logger: silentLogger() });
     try {
       await app.plugins.register(llmProvider('zz-llm-a'));
       await app.plugins.register(llmProvider('zz-llm-b'));
       const host = app.bind({ llm, services });
-      const s = new MediaServiceImpl(caps({ llm: host.llm }), cfg);
-      // 同优先级按位次，A 在前；这一次调用同时建起缓存
-      expect(s.pickProcessor('audio')?.name).toBe('llm:zz-llm-a#audio');
+      const s = new MediaServiceImpl(caps({ llm: host.llm }), { ...cfg, audio: { mode: 'enabled' } });
+      // 同优先级按位次，A 在前
+      expect(await s.transcribe(voice)).toBe('zz-llm-a');
       host.services.use.prefer(llm, 'zz-llm-b');
       expect(host.llm.list()[0]?.id, '前提：容器已按偏好把 B 排到最前').toBe('zz-llm-b');
-      expect(s.pickProcessor('audio')?.name).toBe('llm:zz-llm-b#audio');
+      expect(await s.transcribe(voice)).toBe('zz-llm-b');
     } finally {
       await app.stop();
     }
@@ -204,9 +199,6 @@ const WAV_DATA_URL = `data:audio/wav;base64,${Buffer.concat([
   Buffer.from('WAVE'),
   Buffer.alloc(8),
 ]).toString('base64')}`;
-
-/** 识图的输入：data URL 原样交给模型，不用取 */
-const IMAGE_DATA_URL = 'data:image/png;base64,AAAA';
 
 describe('LLM 识别在长度上限处停下', () => {
   const CUT_OFF = '半截描述（已在长度上限处截断）';
@@ -242,7 +234,7 @@ describe('LLM 识别在长度上限处停下', () => {
     [undefined, '半截描述'],
   ] as const)('识图：结束原因 %s → %s', async (finishReason, expected) => {
     const r = await processor('vision', finishReason).describe?.({
-      attachments: [{ kind: 'image', data: IMAGE_DATA_URL }],
+      attachments: [{ kind: 'image', data: PNG_DATA_URL }],
       mode: 'single',
     });
     expect(r?.descriptions[0]).toBe(expected);
@@ -260,7 +252,7 @@ describe('LLM 识别在长度上限处停下', () => {
 
   it('在上限处停下、正文为空：不加标记，仍是空的识别结果', async () => {
     const described = await processor('vision', 'length', '  ').describe?.({
-      attachments: [{ kind: 'image', data: IMAGE_DATA_URL }],
+      attachments: [{ kind: 'image', data: PNG_DATA_URL }],
       mode: 'single',
     });
     const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(8)]);
@@ -304,7 +296,7 @@ describe('LLM 识别的思考档位', () => {
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
     );
     if (cap === 'vision') {
-      await found?.describe?.({ attachments: [{ kind: 'image', data: IMAGE_DATA_URL }], mode: 'single' });
+      await found?.describe?.({ attachments: [{ kind: 'image', data: PNG_DATA_URL }], mode: 'single' });
     } else {
       await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL } });
     }
