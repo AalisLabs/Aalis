@@ -104,7 +104,6 @@ export default defineLocale<Source>()({
   agentNoTurn:
     "The agent node's instruction did not start a turn: it was blocked or dropped in the gateway phase (session={session})",
   nodeFailed: 'Node “{id}” failed: {error}',
-  statusPending: 'Pending',
   statusRunning: 'Running',
   statusSuccess: 'Succeeded',
   statusFailed: 'Failed',

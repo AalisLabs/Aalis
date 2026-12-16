@@ -31,7 +31,7 @@ const storagePlugin = () =>
   definePlugin({
     name: 'zz-files',
     uses: { provide },
-    apply: ({ provide }) => void provide.use(storage, memoryStorage(new Map()) as never),
+    apply: ({ provide }) => void provide.use(storage, memoryStorage(new Map())),
   });
 
 const apps: App[] = [];

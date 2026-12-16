@@ -674,7 +674,7 @@ it('排到时判定拒绝的覆盖和删除不改文件或定义', async () => {
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample', name: 'sample' }]);
 });
 
-it.each([true, false])('中止排队的保存时立即退出，轮到时也不写入，入队前中止为 %s', async before => {
+it.each([true, false])('中止排队的保存和删除时立即退出，轮到时也不改文件，入队前中止为 %s', async before => {
   const release = deferred();
   const { h, call, ctx } = await setup();
   const backend = h.host.services.use.get(storage)!;
@@ -688,30 +688,31 @@ it.each([true, false])('中止排队的保存时立即退出，轮到时也不�
   const first = h.call('workflow_define', { yaml: manual(wait) }, { ...ctx, signal: writing.signal });
   const controller = new AbortController();
   if (before) controller.abort();
-  const save = h.call(
-    'workflow_define',
-    { yaml: `${manual(wait)}\nname: 后写` },
-    { ...ctx, signal: controller.signal },
-  );
+  const queued = { ...ctx, signal: controller.signal };
+  const save = h.call('workflow_define', { yaml: `${manual(wait)}\nname: 后写` }, queued);
+  const remove = h.call('workflow_remove', { id: 'sample' }, queued);
   controller.abort();
   await h.tick();
   try {
-    expect(await Promise.race([save, undefined])).toMatchObject({ error: '运行已取消' });
+    for (const request of [save, remove])
+      expect(await Promise.race([request, undefined])).toMatchObject({ error: '运行已取消' });
   } finally {
     release.resolve();
     delayed.mockRestore();
   }
   expect((await first).ok).toBe(true);
-  await h.tick();
+  // 等后续请求出队再检查，确认取消的操作没有在轮到时执行。
+  expect((await call('workflow_remove', { id: 'missing' })).ok).toBe(false);
   expect((await call('workflow_list')).workflows).toMatchObject([{ name: 'sample' }]);
   expect(h.files.get('self:/subagent/workflows/sample.yaml')).not.toContain('后写');
 });
 
-it('同名写入排队时，页面停用取最新定义，其他编排可独立写入', async () => {
+it('保存、页面停用和其他编排的删除依次执行，停用取最新定义', async () => {
   const entered = deferred(),
     release = deferred();
   let checks = 0;
   const { h, call } = await setup({
+    files: { 'workflows/other.yaml': manual(wait, 'other') },
     reach: reachWith(async ([request]) => {
       if (request.effect === 'write' && request.path.endsWith('sample.yaml') && ++checks === 2) {
         entered.resolve();
@@ -729,10 +730,14 @@ it('同名写入排队时，页面停用取最新定义，其他编排可独立�
     expect((await first).ok).toBe(true);
     await entered.promise;
     const disable = pages.act('workflows', 'disableWorkflow', { rowKey: 'sample' });
-    expect((await call('workflow_define', { yaml: manual(wait, 'other') })).ok).toBe(true);
+    const remove = call('workflow_remove', { id: 'other' });
+    await h.tick();
+    expect(h.files.has('self:/subagent/workflows/other.yaml')).toBe(true);
     release.resolve();
     expect((await save).ok).toBe(true);
     expect((await disable).status).toBe(200);
+    expect((await remove).ok).toBe(true);
+    expect(h.files.has('self:/subagent/workflows/other.yaml')).toBe(false);
     const file = String(h.files.get('self:/subagent/workflows/sample.yaml'));
     expect(file).toContain('name: 示例');
     expect(file).toContain('enabled: false');

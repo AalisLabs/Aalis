@@ -103,7 +103,6 @@ const SOURCE = {
   agentTimeout: 'agent 节点超时（{seconds}s 内那一轮没有结束，已停下，会话={session}）',
   agentNoTurn: 'agent 节点的指令没开轮：在网关相位被挡下或被放掉（会话={session}）',
   nodeFailed: '节点 "{id}" 失败：{error}',
-  statusPending: '等待',
   statusRunning: '运行中',
   statusSuccess: '成功',
   statusFailed: '失败',

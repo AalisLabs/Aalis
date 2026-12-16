@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -134,6 +135,35 @@ it('检查新定义文件归属时停用，插件不开始写入', async () => {
   } finally {
     ownership.release();
     paused.mockRestore();
+  }
+});
+
+it('原文件移走后并发补写与同路径新建，只有先提交的定义保存成功并在重载后保留', async () => {
+  const { h, call } = await setup({ files: { 'workflows/a.yaml': yaml('sample') } });
+  expect(h.files.delete('self:/subagent/workflows/a.yaml')).toBe(true);
+  const backend = h.host.services.use.get(storage)!;
+  const checks = vi.spyOn(h.host.services.use.get(reach)!, 'forCall');
+  const write = backend.writeFile.bind(backend);
+  const saving = holdStep();
+  const paused = vi.spyOn(backend, 'writeFile').mockImplementationOnce(async (uri, data, options) => {
+    await saving.wait();
+    return write(uri, data, options);
+  });
+  try {
+    const first = call('workflow_define', { yaml: yaml('sample') });
+    await saving.entered;
+    const second = call('workflow_define', { yaml: yaml('a') });
+    await h.tick();
+    expect(checks).toHaveBeenCalledTimes(1);
+    saving.release();
+    expect(await first).toMatchObject({ ok: true, id: 'sample' });
+    expect((await second).error).toContain('已被工作流 sample 占用');
+    await app.plugins.reload(subagent.name);
+    expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample' }]);
+  } finally {
+    saving.release();
+    paused.mockRestore();
+    checks.mockRestore();
   }
 });
 

@@ -23,15 +23,11 @@ async function setup(opts: SubagentHubOptions = {}) {
     (await call('subagent_create', { task: '一' }, parent.id, turnId)).id as string;
   const check = async (id: string, turnId?: string) =>
     (await call('subagent_wait', { ids: [id], timeout_seconds: 0 }, parent.id, turnId)).subagents[0];
-  const usage = async (sessionId: string, inputTokens: number) => {
-    await hub.host.events.use.emit('llm:usage', { provider: 'p', model: 'm', sessionId, inputTokens, outputTokens: 0 });
-    await hub.tick();
-  };
   const define = async (body: string) =>
     expect(await call('workflow_define', { yaml: body })).toMatchObject({ ok: true });
   const run = () => call('workflow_run', { id: 'f' });
   const history = async () => (await call('workflow_get_runs', { limit: 100 })).runs;
-  return { parent, call, create, check, usage, define, run, history };
+  return { parent, call, create, check, define, run, history };
 }
 
 it('等待优先给出本轮回复，插件重载后按会话记录取结果', async () => {
@@ -128,9 +124,9 @@ it('删除孙代理后它已用的 token 仍应计入单位预算', async () => 
   const id = await s.create();
   await hub.deliveryTurn();
   const sub = await hub.sm.createChildSession(id, { name: '孙' });
-  await hub.turn(sub.id, 'replied', { during: () => s.usage(sub.id, 80) });
+  await hub.turn(sub.id, 'replied', { during: () => hub.usage(sub.id, 80) });
   await hub.sm.deleteSession(sub.id);
-  await hub.turn(id, 'replied', { during: () => s.usage(id, 30) });
+  await hub.turn(id, 'replied', { during: () => hub.usage(id, 30) });
   expect(hub.sm.getSession(id)?.metadata?.subagent).toMatchObject({ exhausted: true });
 });
 
@@ -140,8 +136,8 @@ it('用完预算时还在网关等待的送达不能再执行默认动作', asyn
   await hub.deliveryTurn('aborted', {
     during: async () => {
       expect((await s.call('session_send', { to: id, message: '排队' })).sent).toBe(true);
-      await s.usage(id, 10);
-      await s.usage(id, 1);
+      await hub.usage(id, 10);
+      await hub.usage(id, 1);
     },
   });
   expect(hub.sm.getSession(id)?.metadata?.subagent).toMatchObject({ exhausted: true });
@@ -326,11 +322,11 @@ it('后续节点开建且前一节点的会话被删除时，运行仍累计两�
   await s.define(yaml([agent, { ...agent, id: 'b', deps: ['a'] }]));
   const work = s.run();
   await vi.waitFor(() => expect(hub.delivered).toHaveLength(1));
-  await s.usage(hub.delivered[0].message.sessionId, 60);
+  await hub.usage(hub.delivered[0].message.sessionId, 60);
   await hub.deliveryTurn();
   await vi.waitFor(() => expect(hub.delivered).toHaveLength(2));
   await hub.sm.deleteSession(hub.delivered[0].message.sessionId);
-  await s.usage(hub.delivered[1].message.sessionId, 40);
+  await hub.usage(hub.delivered[1].message.sessionId, 40);
   await hub.deliveryTurn('aborted');
   expect((await work).status).toBe('cancelled');
 });

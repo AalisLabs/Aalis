@@ -218,11 +218,10 @@ describe('经工具注册表与权限守卫', () => {
   const L2 = { platform: 'onebot', userId: '30002' };
 
   async function guarded(doc: Record<string, unknown> = {}) {
-    const files = new Map<string, string | Uint8Array>();
     const storagePlugin = definePlugin({
       name: 'zz-storage',
       uses: { provide },
-      apply: ({ provide }) => void provide.use(storage, memoryStorage(files) as never),
+      apply: ({ provide }) => void provide.use(storage, memoryStorage(new Map())),
     });
     const started = await startSettings({
       doc: { owners: [OWNER], ...doc },

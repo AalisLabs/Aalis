@@ -87,7 +87,7 @@ export interface NodeRunInfo {
   error?: string | TextRef;
 }
 
-export const RUN_STATUSES = ['pending', 'running', 'success', 'failed', 'cancelled'] as const;
+export const RUN_STATUSES = ['running', 'success', 'failed', 'cancelled'] as const;
 
 export interface WorkflowRun {
   runId: string;

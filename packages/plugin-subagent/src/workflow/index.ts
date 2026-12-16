@@ -16,7 +16,7 @@ import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
 import { errorReason, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
-import { fileNameKey, type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
+import { type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
 import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
@@ -89,7 +89,6 @@ function onceSkippedNote(
 const withNote = (receipt: TextRef, note: TextRef | undefined) => (note ? textClauses([receipt, note]) : receipt);
 
 const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | 'running' | 'inactive' }> = {
-  pending: { text: t('statusPending'), state: 'inactive' },
   running: { text: t('statusRunning'), state: 'running' },
   success: { text: t('statusSuccess') },
   failed: { text: t('statusFailed'), state: 'error' },
@@ -387,26 +386,22 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     }
   }
 
-  // 同一文件可能有不同的大小写与字形。按归一化的 id 排队，文件归属仍按实际读到的内容判断。
-  const edits = new Map<string, Promise<void>>();
-  function edit<T>(id: string, signal: AbortSignal | undefined, change: () => Promise<T>): Promise<T> {
+  // 文件名可以与编排 id 不同，所有定义共用一条队列，轮到时才核对文件归属。
+  let edits = Promise.resolve();
+  function edit<T>(signal: AbortSignal | undefined, change: () => Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
       // 删锚会话要等节点回合结束。节点排队期间被叫停须立即退出，否则两边互等。
       const cancel = () => reject(new TextError(t('cancelled')));
       if (signal?.aborted) return cancel();
       signal?.addEventListener('abort', cancel, { once: true });
-      const key = fileNameKey(id);
-      const previous = edits.get(key) ?? Promise.resolve();
-      const pending = previous.then(async () => {
+      edits = edits.then(async () => {
         signal?.removeEventListener('abort', cancel);
         try {
           if (!signal?.aborted) resolve(await change());
         } catch (err) {
           reject(err);
         }
-        if (edits.get(key) === pending) edits.delete(key);
       });
-      edits.set(key, pending);
     });
   }
 
@@ -429,7 +424,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       if (signal.aborted) return;
     }
     loader.putMemory(def, definer);
-    triggers.register(def);
+    triggers.register(def, 'saved');
     page.invalidate();
     logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
   }
@@ -442,7 +437,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       return def;
     },
     define: (def, persist, definer, callCtx) =>
-      edit(def.id, callCtx?.signal, async () => {
+      edit(callCtx?.signal, async () => {
         if (callCtx) await requireWrite(def.id, callCtx);
         loader.assertDefinable(def.id);
         const err = validateGraph(def);
@@ -450,7 +445,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         return save(def, persist, definer);
       }),
     setEnabled: (id, enabled) =>
-      edit(id, undefined, async () => {
+      edit(undefined, async () => {
         const next = { ...workflows.get(id), enabled };
         await save(next, true, loader.definedBy(id));
         return next;
@@ -458,7 +453,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     definedBy: id => loader.definedBy(id),
     triggerError,
     remove: (id, callCtx) =>
-      edit(id, callCtx?.signal, async () => {
+      edit(callCtx?.signal, async () => {
         // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
         if (!loader.get(id)) return false;
         // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
@@ -833,12 +828,12 @@ function registerTools(caps: Caps, workflows: Workflows): void {
         });
         if (!run) return aborted;
         return JSON.stringify({
-          ok: true,
+          ok: run.status === 'success',
           runId: run.runId,
           status: run.status,
+          error: toSource(run.error) ?? (run.status === 'cancelled' ? CANCELLED : undefined),
           durationMs: elapsed(run),
           nodes: run.nodes.map(n => ({ id: n.id, status: n.status, error: toSource(n.error) })),
-          error: toSource(run.error),
         });
       } catch (e) {
         return JSON.stringify({ error: toSource(textOf(e)) });

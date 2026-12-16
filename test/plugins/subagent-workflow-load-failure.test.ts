@@ -97,23 +97,20 @@ describe('RunStore 加载三态', () => {
 });
 
 describe('RunStore 运行历史里的坏条目', () => {
-  it('runs 里有 null 与缺字段的条目：只留读得懂的，记一条告警，列出与 once 记录照常', async () => {
+  it('运行历史跳过 null、缺字段和整次运行标为 pending 的条目，保留有效运行与 once 记录', async () => {
     const warns: string[] = [];
     const recording = {
       ...logger,
       warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
     } as Logger;
-    const good = {
-      runId: 'r1',
-      workflowId: 'w',
-      status: 'success',
-      triggerSource: 'manual',
-      startedAt: 1,
-      vars: {},
-      nodes: [],
-    };
+    const details = { triggerSource: 'manual', startedAt: 1, vars: {}, nodes: [] };
     const file = JSON.stringify({
-      runs: [null, { runId: 'r2', workflowId: 'w', status: 'success', startedAt: 'yesterday', nodes: [] }, good],
+      runs: [
+        null,
+        { runId: 'r2', workflowId: 'w', status: 'success', startedAt: 'yesterday', nodes: [] },
+        { runId: 'r3', workflowId: 'w', status: 'pending', ...details },
+        { runId: 'r1', workflowId: 'w', status: 'success', ...details },
+      ],
       onceFired: { 'zz-a': 5 },
     });
     const store = new RunStore(

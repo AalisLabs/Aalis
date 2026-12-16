@@ -101,14 +101,11 @@ export class TriggerManager {
     this.once = once;
   }
 
-  /**
-   * 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册。触发器写错的不注册、记一条 warn：定义时同一条
-   * 规则已经拒收，走到这里的是从定义目录载入的
-   */
-  register(def: WorkflowDef): void {
+  /** 保存时已校验触发器，只有从目录载入的定义需要在登记时校验。 */
+  register(def: WorkflowDef, source: 'loaded' | 'saved' = 'loaded'): void {
     this.unregister(def.id);
     if (this.caps.signal.aborted || def.enabled === false) return;
-    const reason = this.caps.triggerError(def.trigger);
+    const reason = source === 'loaded' ? this.caps.triggerError(def.trigger) : null;
     if (reason !== null) {
       this.caps.logger.warn(
         `workflow "${def.id}" 的触发器写错了，不注册、不会触发：${toSource(reason)}；改掉触发器重新保存，或删掉这个定义`,

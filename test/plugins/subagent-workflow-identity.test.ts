@@ -316,7 +316,7 @@ nodes:
 `;
     expect((await s.tool('workflow_define', { yaml }, OWNER)).ok).toBe(true);
     const run = await s.tool('workflow_run', { id: ID, _approval: { reason: '<原因>' } }, OWNER, [OWNER, MEMBER]);
-    expect(run.ok).toBe(true);
+    expect(run).toMatchObject({ ok: false, status: 'failed', error: expect.stringContaining('lvl1') });
     expect(requests.map(({ tool, people }) => ({ tool, people }))).toEqual([
       { tool: 'workflow_run', people: [OWNER, MEMBER] },
     ]);

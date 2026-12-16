@@ -1,13 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { ReachService } from '../../packages/api-reach/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import type { WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
-import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { startSubagentHub } from '../fixtures/subagent.js';
+import { pageHost } from '../fixtures/page-host.js';
+import { type SubagentHub, startSubagentHub } from '../fixtures/subagent.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 拆卸时在飞 run 必须真被取消：只清掉登记表的话，在飞 run 手里仍握着自己的取消信号，它会在已关闭的激活上执行完剩余节点，并把
@@ -23,11 +24,8 @@ const RUNS = 'pluginData:/subagent/workflow-runs.json';
 const CALLER = { sessionId: 'zz-caller', platform: 'webui', userId: 'console', people: [] };
 
 const apps: App[] = [];
-let pages: PageHost | undefined;
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
-  pages?.dispose();
-  pages = undefined;
 });
 
 const tool = (name: string, handler: RegisteredTool['handler']): Omit<RegisteredTool, 'pluginName'> => ({
@@ -92,7 +90,7 @@ describe('拆卸取消在飞 run', () => {
     const out = await running;
     expect(downstreamRuns, '拆卸后不应再调度新节点').toBe(0);
     expect(out.nodes.find(n => n.id === 'b')?.status).toBe('skipped');
-    expect(out.status).toBe('cancelled');
+    expect(out).toMatchObject({ ok: false, status: 'cancelled', error: '运行已取消' });
   });
 
   const blocking: Array<[string, string]> = [
@@ -193,18 +191,54 @@ describe('拆卸取消在飞 run', () => {
 });
 
 describe('工作流页的取消运行', () => {
+  function mountPage(hub: SubagentHub) {
+    const { service, act, dispose } = pageHost();
+    onTestFinished(dispose);
+    hub.host.provide.use(webuiServer, service);
+    return async (rowKey?: string) => expect((await act('workflows', 'cancelRun', { rowKey })).status).toBe(200);
+  }
+
+  it('取消内层编排后即使工具正常返回，外层调用节点也失败，依赖节点跳过', async () => {
+    const gate = holdStep();
+    const { hub, define, run, recorded } = await boot([
+      tool('zz_check', async () => {
+        await gate.wait();
+        return '检查完成';
+      }),
+    ]);
+    const cancel = mountPage(hub);
+    const next = '  - {id: next, type: wait, seconds: 0, deps: [first]}';
+    await define(manual('inner', toolNode('first', 'zz_check'), next));
+    await define(manual('outer', '  - {id: first, type: tool, tool: workflow_run, args: {id: inner}}', next));
+    const running = run('outer');
+    await gate.entered;
+    try {
+      const { runs } = await hub.call('workflow_get_runs', { workflowId: 'inner' }, CALLER);
+      await cancel(runs[0].runId);
+    } finally {
+      gate.release();
+    }
+    expect(await running).toMatchObject({
+      ok: false,
+      status: 'failed',
+      error: expect.stringContaining('first'),
+      nodes: [{ status: 'failed', error: expect.stringContaining('运行已取消') }, { status: 'skipped' }],
+    });
+    expect(recorded('inner')).toMatchObject({
+      status: 'cancelled',
+      nodes: [{ status: 'success' }, { status: 'skipped' }],
+    });
+  });
+
   it('打断阻塞中的 wait 节点：run 当即记 cancelled，节点记失败', async () => {
     const { hub, define, run, recorded } = await boot();
-    pages = pageHost();
-    hub.app.bind({ provide }).provide.use(webuiServer, pages.service);
+    const cancel = mountPage(hub);
     await define(manual('zz-wait', ['  - id: a', '    type: wait', '    seconds: 3600'].join('\n')));
     const running = run('zz-wait');
     await expect.poll(() => recorded('zz-wait')?.status).toBe('running');
-
-    const runId = recorded('zz-wait')?.runId;
-    expect((await pages.act('workflows', 'cancelRun', { rowKey: runId })).status).toBe(200);
+    await cancel(recorded('zz-wait')?.runId);
     const out = await running;
-    expect(out.status).toBe('cancelled');
+    expect(out).toMatchObject({ ok: false, status: 'cancelled', error: expect.stringContaining('节点 "a" 失败') });
     expect(out.nodes[0]).toMatchObject({ status: 'failed', error: '运行已取消' });
   });
 });

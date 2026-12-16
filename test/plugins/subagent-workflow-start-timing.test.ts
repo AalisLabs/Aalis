@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
@@ -64,12 +64,13 @@ async function boot(files: MemoryFiles, slow = false) {
   host.provide.use(storage, { ...memoryStorage(files), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
   host.provide.use(reach, passingReach);
   const subscribed = new Map<() => void, string>();
+  const validate = vi.fn(() => ({ ok: true }));
   host.provide.use(cronEngine, {
     subscribe: (expr: string, fn: () => void) => {
       subscribed.set(fn, expr);
       return () => subscribed.delete(fn);
     },
-    validate: () => ({ ok: true }),
+    validate,
     nextFireTime: () => null,
   } as never);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
@@ -102,6 +103,7 @@ async function boot(files: MemoryFiles, slow = false) {
   if (slow && instance.plugins.getPlugin('zz-slow')?.state !== 'activating') throw new Error('前置：zz-slow 在初始化');
   return {
     app: instance,
+    validate,
     /** 只在内存里定义或覆盖 */
     define: async (d: WorkflowDef) =>
       expect(await call('workflow_define', { yaml: JSON.stringify(d), persist: false })).toMatchObject({ ok: true }),
@@ -156,15 +158,16 @@ describe('工作流：定时与事件触发不等别的插件', () => {
     expect(await booted.ran()).toEqual(['zz-back']);
   });
 
-  it('把同一个 id 覆盖成另一种定时触发：按新的触发器触发，旧的不触发，各只排一份', async () => {
+  it('载入和保存的 cron 各校验一次，覆盖后每个编排只按当前的触发器触发', async () => {
     const booted = await boot(
       dir(
         def('zz-later', { type: 'once', runAt: '2099-01-01T00:00:00.000Z' }),
-        def('zz-cron', { type: 'cron', expr: '* * * * *' }),
+        def('zz-cron', { type: 'cron', expr: '0 * * * *' }),
       ),
     );
     await booted.define(def('zz-later', { type: 'cron', expr: '* * * * *' }));
     await booted.define(def('zz-cron', { type: 'interval', seconds: 60 }));
+    expect(booted.validate.mock.calls).toEqual([['0 * * * *'], ['* * * * *']]);
     expect(booted.subscriptions()).toEqual(['* * * * *', '@every 60s']);
 
     booted.tick();

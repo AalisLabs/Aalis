@@ -18,7 +18,7 @@ const YAML_EXT = /\.ya?ml$/i;
 const fileOf = (path: string) => path.slice(DIR.length + 1);
 const idFromFile = (file: string) => file.replace(YAML_EXT, '');
 
-export const fileNameKey = (name: string) => name.normalize().toLowerCase();
+const fileNameKey = (name: string) => name.normalize().toLowerCase();
 
 export type LoadedDef = WorkflowDef & { name: string };
 export function normalizeDef(raw: unknown, fallbackId?: string): LoadedDef | null {
