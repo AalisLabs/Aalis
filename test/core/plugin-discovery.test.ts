@@ -1238,6 +1238,54 @@ describe('没加载上的原因', () => {
     expect(await source.reload('zz-hot')).toBe(true);
     expect(source.loadFailure('zz-hot')).toBeUndefined();
   });
+
+  it('两次换代码交叠，后开始的那一次换成了，先开始的那一次落定得晚、没导入成：不留下先开始的那一次的原因', async () => {
+    const { discovery } = world({}, recording().logger);
+    const slow = deferred<PluginDefinition>();
+    const reloads = [slow.promise, Promise.resolve(fine('zz-twice'))];
+    const source = discovery({
+      async discover() {
+        return [{ name: 'zz-twice', source: 'mem' }];
+      },
+      async load() {
+        return fine('zz-twice');
+      },
+      reload: () => reloads.shift() as Promise<PluginDefinition>,
+    });
+    await source.loadAll();
+    const early = source.reload('zz-twice');
+    await macrotask();
+    expect(await source.reload('zz-twice')).toBe(true);
+
+    slow.reject(new Error('先开始的那一次'));
+    expect(await early).toBe(false);
+    expect(source.loadFailure('zz-twice')).toBeUndefined();
+  });
+
+  it('两遍热扫描交叠，后开始的那一遍没导入成，先开始的那一遍落定得晚、导入成了：包没加载上，原因是后开始的那一遍的', async () => {
+    const { app, discovery } = world({}, recording().logger);
+    const slow = deferred<PluginDefinition>();
+    const imports: (() => Promise<PluginDefinition>)[] = [
+      () => slow.promise,
+      async () => {
+        throw new Error('后开始的那一遍');
+      },
+    ];
+    const source = discovery({
+      async discover() {
+        return [{ name: 'zz-both', source: 'mem' }];
+      },
+      load: () => (imports.shift() as () => Promise<PluginDefinition>)(),
+    });
+    const first = source.rescan();
+    await macrotask();
+    expect(await source.rescan()).toEqual([]);
+
+    slow.resolve(fine('zz-both'));
+    expect(await first).toEqual([]);
+    expect(app.plugins.getPlugin('zz-both')).toBeUndefined();
+    expect(source.loadFailure('zz-both')).toBe('后开始的那一遍');
+  });
 });
 
 describe('导入途中注册表变了', () => {
@@ -1318,7 +1366,7 @@ describe('导入途中注册表变了', () => {
     expect(app.plugins.getPlugin('p:x')?.definition).toBe(host);
   });
 
-  it('两次热扫描并发导入同一个包，先落定的那次没成、后落定的成了：没加载上的原因清掉', async () => {
+  it('两次热扫描并发导入同一个包，先开始的那次先落定、没成：不记它的原因，后开始的那次成了也没有原因', async () => {
     const { discovery } = world();
     const gates = [deferred(), deferred()];
     const both = deferred();
@@ -1339,7 +1387,7 @@ describe('导入途中注册表变了', () => {
     await both.promise;
     gates[0].resolve();
     expect(await first).toEqual([]);
-    expect(d.loadFailure('p')).toBe('第一次没成');
+    expect(d.loadFailure('p')).toBeUndefined();
     gates[1].resolve();
     expect(await second).toEqual(['p']);
     expect(d.loadFailure('p')).toBeUndefined();

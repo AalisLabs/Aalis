@@ -50,7 +50,7 @@ export interface PluginSourceService {
    * 名为 name 的包上一次导入没成的原因，一句给人看的话：包名不能作插件名（带 `:`，是 `root`、空白，或 `__proto__` /
    * `constructor` / `prototype`）、导入时抛出的错误信息、入口没有默认导出插件定义、定义的 name 与包名不同，或备它的登记项
    * 时出的错。宿主自己的话是文字对象，按读者的语言渲染；接住的报错带文字对象的给它，否则给 message。上一次导入成了、或
-   * 没有导入过它时为 undefined。包发现了却没加载上（`loaded(name)` 为 false）、`reload(name)` 交回 false 时问它
+   * 没有导入过它时为 undefined；同一个包的导入交叠时，「上一次」是后开始的那一次。包发现了却没加载上（`loaded(name)` 为 false）、`reload(name)` 交回 false 时问它
    */
   loadFailure(name: string): string | TextRef | undefined;
   /**

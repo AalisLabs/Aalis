@@ -186,23 +186,33 @@ export function createPluginDiscovery(
 
   /**
    * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
-   * 定义名与包名不同（拒载，报错）、导入失败（报错）。导入成了才清掉这个包上一次的原因：同一个包并发导入时留下的是
-   * 后落定的那一次的结果
+   * 定义名与包名不同（拒载，报错）、导入失败（报错）。导入成了才清掉这个包上一次的原因。记与清都只在 `mark`（这一次导入的
+   * 记号）还是这个包名最后开始的那一次时做：同一个包的导入交叠时留下的是后开始的那一次的结果，与用不用导入出来的定义同一
+   * 口径。没有交叠时 `mark` 一直是最后开始的那一次（只有 `begin` 改它），每次都记
    */
-  async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
+  async function importDefinition(
+    desc: PluginDescriptor,
+    fresh: boolean,
+    mark: symbol,
+  ): Promise<PluginDefinition | undefined> {
+    const record = (reason?: string | TextRef): void => {
+      if (latest.get(desc.name) !== mark) return;
+      if (reason === undefined) failures.delete(desc.name);
+      else failures.set(desc.name, reason);
+    };
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
-      if (!definition) failures.set(desc.name, t('noPluginDefinition'));
+      if (!definition) record(t('noPluginDefinition'));
       else if (definition.name === desc.name) {
-        failures.delete(desc.name);
+        record();
         return definition;
       } else {
-        failures.set(desc.name, t('definitionNameMismatch', { name: definition.name }));
+        record(t('definitionNameMismatch', { name: definition.name }));
         log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
       }
     } catch (err) {
-      failures.set(desc.name, textOf(err));
+      record(textOf(err));
       log.error(`加载插件 "${desc.name}" 失败:`, err);
     }
     return undefined;
@@ -249,7 +259,7 @@ export function createPluginDiscovery(
         attempt = { mark: begin(desc.name) };
         batch.set(desc.name, attempt);
       }
-      attempt.definition = await importDefinition(desc, fresh);
+      attempt.definition = await importDefinition(desc, fresh, attempt.mark);
       if (attempt.definition) attempt.desc = desc;
     }
     return batch;
@@ -356,7 +366,7 @@ export function createPluginDiscovery(
       let desc = found[0];
       let imported: PluginDefinition | undefined;
       for (desc of found) {
-        imported = await importDefinition(desc, true);
+        imported = await importDefinition(desc, true, mark);
         if (imported) break;
       }
       if (!imported) return false;
