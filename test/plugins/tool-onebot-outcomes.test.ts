@@ -615,11 +615,13 @@ describe('精华与群公告', () => {
   });
 
   it.each([
-    ['onebot_send_group_notice', { content: 'zz' }],
-    ['onebot_delete_group_notice', { notice_id: 'zz' }],
-  ])('%s：机器人不是管理员时报错，不发出动作', async (name, args) => {
-    const { call, sent } = await recording({ get_group_member_info: { role: 'member' } });
-    await expect(Promise.resolve(call(name, args))).rejects.toThrow('不是管理员');
+    ['onebot_send_group_notice', { content: 'zz' }, 'member', '不是管理员'],
+    ['onebot_delete_group_notice', { notice_id: 'zz' }, 'member', '不是管理员'],
+    ['onebot_set_group_special_title', { user_id: '30001', special_title: 'zz' }, 'admin', '仅群主'],
+    ['onebot_set_group_admin', { user_id: '30001', enable: true }, 'admin', '仅群主'],
+  ])('%s：机器人的角色不够时报错，不发出动作', async (name, args, role, error) => {
+    const { call, sent } = await recording({ get_group_member_info: { role } });
+    await expect(Promise.resolve(call(name, args))).rejects.toThrow(error);
     expect(sent.map(([action]) => action)).toEqual(['get_group_member_info']);
   });
 

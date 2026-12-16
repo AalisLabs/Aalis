@@ -786,6 +786,21 @@ export default definePlugin({
 function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
   const { platform, logger, sessionManager } = caps;
   const { group, personal } = bundle;
+
+  /** 一个群管动作发出之前：定账号与群，交判定，核机器人的角色（后两个参数照 assertAdminPermission），停下了就不发 */
+  async function adminTarget(
+    args: Record<string, unknown>,
+    callCtx: ToolCallContext,
+    targetUserId?: string,
+    requireOwner?: boolean,
+  ) {
+    const target = resolveGroupTarget(caps, callCtx, args);
+    await approveWindow(sessionManager, callCtx, 'operate', target.selfId, 'group', target.groupId);
+    await assertAdminPermission(platform, target.selfId, target.groupId, targetUserId, requireOwner);
+    callCtx.signal?.throwIfAborted();
+    return target;
+  }
+
   // ---- 群禁言（单人）----
   group.register({
     definition: {
@@ -806,13 +821,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
+      const { selfId, groupId } = await adminTarget(args, callCtx, String(args.user_id));
       const duration = (args.duration as number | undefined) ?? 60;
-
-      await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
-      callCtx.signal?.throwIfAborted();
-
       const expected = Math.floor(Date.now() / 1000) + duration;
       await callAction(platform, selfId, 'set_group_ban', {
         group_id: Number(groupId),
@@ -857,12 +867,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx);
       await callAction(platform, selfId, 'set_group_whole_ban', {
         group_id: Number(groupId),
         enable: !!args.enable,
@@ -891,12 +896,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx, String(args.user_id));
       await callAction(platform, selfId, 'set_group_kick', {
         group_id: Number(groupId),
         user_id: Number(args.user_id),
@@ -961,12 +961,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx);
       await callAction(platform, selfId, 'set_group_card', {
         group_id: Number(groupId),
         user_id: Number(args.user_id),
@@ -995,12 +990,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx);
       await callAction(platform, selfId, 'set_group_name', {
         group_id: Number(groupId),
         group_name: String(args.group_name),
@@ -1029,12 +1019,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId, undefined, true);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx, undefined, true);
       await callAction(platform, selfId, 'set_group_special_title', {
         group_id: Number(groupId),
         user_id: Number(args.user_id),
@@ -1065,12 +1050,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
     ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId, undefined, true);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx, undefined, true);
       await callAction(platform, selfId, 'set_group_admin', {
         group_id: Number(groupId),
         user_id: Number(args.user_id),
@@ -1255,12 +1235,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     policy: { level: 1, inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx);
       // 可选的开关都写明，不靠实现端的缺省（各家不同）：普通公告，不弹窗，不引导群成员改群名片
       await callAction(platform, selfId, '_send_group_notice', {
         group_id: Number(groupId),
@@ -1296,12 +1271,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     policy: { level: 1, inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-
-      await assertAdminPermission(platform, selfId, groupId);
-      callCtx.signal?.throwIfAborted();
-
+      const { selfId, groupId } = await adminTarget(args, callCtx);
       await callAction(platform, selfId, '_del_group_notice', {
         group_id: Number(groupId),
         notice_id: String(args.notice_id),
