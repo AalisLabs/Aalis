@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import type { MemoryService } from '../../packages/api-memory/src/index.js';
+import { provide } from '../../packages/core/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import {
   eventKey,
@@ -16,7 +15,8 @@ import {
   computeEventEmbeddingHash,
   embeddingHashFor,
 } from '../../packages/plugin-user-relation/src/utils.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { makeStore } from '../fixtures/user-relation.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // embedding 向量拆出节点文档（2026-08 OOM 事故修复）
@@ -32,31 +32,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //  3. 行为等价：hash 命中时召回用的向量与迁移前一致（相似度结果不变）、
 //     不多调 embed；向量丢失时自愈重算，且重算结果不再内嵌回节点。
 // ════════════════════════════════════════════════════════════
-
-const apps: App[] = [];
-
-afterEach(async () => {
-  // 逐个 try/finally：任一 stop 抛错也不能让后面的实例漏掉（数组已 splice，漏了就永久泄漏）
-  for (const a of apps.splice(0)) {
-    try {
-      await a.stop();
-    } catch {
-      /* 无法停止也要继续停下一个 */
-    }
-  }
-});
-
-async function makeStore() {
-  const app = new App({ logger: silentLogger() });
-  apps.push(app);
-  await app.plugins.register(memoryInMemory);
-  // 装载过激活闸：没激活时服务根本不在，后面的断言会以「取不到 memory」的形式含糊失败
-  if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') {
-    throw new Error('memory 插件未激活');
-  }
-  const mem = app.bind({ memory }).memory.use;
-  return { app, mem, store: new RelationStore(mem) };
-}
 
 const VEC = Array.from({ length: 8 }, (_, i) => (i + 1) / 10);
 
@@ -391,4 +366,13 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
     expect(calls).toHaveLength(0);
   });
+});
+
+it('向量哈希相同也要逐项核对有限数，空位和非数值都视作未命中', async () => {
+  const { mem } = await makeStore();
+  // 内存后端保存时会把非有限数和空位序列化为 null，直接提供读回的数组。
+  for (const v of [[1, '2'], [1, NaN], [Infinity], new Array(2), []]) {
+    const store = new RelationStore(wrapMemory(mem, { getMetadata: async () => ({ h: 'h', v }) }));
+    expect(await store.getVector('entity', 'sample', 'h')).toBeUndefined();
+  }
 });

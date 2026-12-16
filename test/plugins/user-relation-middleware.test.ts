@@ -45,6 +45,7 @@ async function runMiddleware(
     inputs: TurnInput[];
     initialMessages?: Message[];
     maxDepth?: number;
+    maxParticipantsPerEvent?: number;
     /** 全局热点的两条上限，缺省各 5；为 0 时不出全局热点 */
     maxGlobalHot?: number;
     /** 取用判定，缺省一律放行 */
@@ -66,7 +67,7 @@ async function runMiddleware(
       maxBreadth: 5,
       maxEvents: 5,
       maxRelations: 5,
-      maxParticipantsPerEvent: 5,
+      maxParticipantsPerEvent: opts.maxParticipantsPerEvent ?? 5,
       maxCooccurrencePartners: 5,
       // 曾漏传这两个必填项 —— 于是全局热点的两条限流在本测试里从未生效
       maxGlobalHotEvents: opts.maxGlobalHot ?? 5,
@@ -262,10 +263,11 @@ describe('plugin-user-relation: middleware', () => {
     expect(content).toContain('## 近期参与的事件（Bob(u2)）\n- 组队开黑');
   });
 
-  it('用户有人-人关系 → 注入关系列表', async () => {
+  it('人际关系显示另一方的昵称、账号和重要性', async () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
-    await service.observePerson('onebot', 'u2', 'Bob');
+    const other = await service.observePerson('onebot', 'u2', 'Bob');
+    await new RelationStore(host.memory.use).upsertPerson({ ...other, lastPageRank: 0.1, lastPageRankAt: 1 });
     await service.addPersonPersonEdge({
       fromPersonId: 'onebot:u1',
       toPersonId: 'onebot:u2',
@@ -279,12 +281,13 @@ describe('plugin-user-relation: middleware', () => {
     expect(injected).toBeDefined();
     const content = typeof injected?.content === 'string' ? injected.content : '';
     expect(content).toContain('friend');
-    expect(content).toContain('u2');
+    expect(content).toContain('Bob(u2) [核心]');
   });
 
-  it('关系的另一端不在图里：按第一个冒号拆出账号来称呼，账号里带冒号的不截断', async () => {
+  it.each([true, false])('另一端存在为 %s 时只注入完整关系，账号里的冒号保留', async present => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');
+    if (present) await service.observePerson('zz-chat', '@<账号>:<服务器>');
     await new RelationStore(host.memory.use).upsertEdge({
       id: 'zz-edge',
       kind: 'person-person',
@@ -298,7 +301,12 @@ describe('plugin-user-relation: middleware', () => {
       evidence: SEEN,
     });
     const messages = await runMiddleware(host, service, { inputs: [said('u1', 'direct')] });
-    expect(messages.map(m => String(m.content)).join('\n')).toContain('- → friend → @<账号>:<服务器>');
+    expect(
+      messages
+        .map(m => String(m.content))
+        .join('\n')
+        .includes('- → friend → @<账号>:<服务器>'),
+    ).toBe(present);
   });
 
   it('实体别名 → 注入显示「（别名: …）」', async () => {
@@ -482,4 +490,26 @@ describe('plugin-user-relation: middleware 的同社群一节', () => {
       loadAll.mockRestore();
     }
   });
+});
+
+it('同一事件的多个角色只占一个同伴名额，只算一次共现，展示权重最高的角色', async () => {
+  const { host, service } = await setup();
+  const a = await service.observePerson('onebot', 'a', '甲');
+  const b = await service.observePerson('onebot', 'b', '乙');
+  const event = await service.createEvent({ title: '春游', evidence: SEEN });
+  for (const [p, role, weight] of [
+    [a, 'participant', 1],
+    [b, 'target', 0.2],
+    [b, 'initiator', 0.9],
+  ] as const)
+    await service.addPersonEventEdge({ fromPersonId: p.id, toEventId: event.id, role, weight, evidence: SEEN });
+  const messages = await runMiddleware(host, service, {
+    inputs: [said('a', 'direct')],
+    maxDepth: 2,
+    maxParticipantsPerEvent: 1,
+  });
+  const text = messages.map(m => m.content).join('\n');
+  expect(text).toContain('春游');
+  expect(text).toContain('乙(b)(initiator)');
+  expect(text).not.toMatch(/共现 2 次|\+1 人/);
 });

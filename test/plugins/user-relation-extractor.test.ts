@@ -11,7 +11,7 @@ import type { ExtractorConfig } from '../../packages/plugin-user-relation/src/ex
 import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
-import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
+import { RELATION_NAMESPACE, RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import {
   type IncomingMessage,
@@ -102,11 +102,13 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   const hub = new LogHub();
   const warns: string[] = [];
   const infos: string[] = [];
+  const debug: string[] = [];
   hub.onEntry(entry => {
+    if (entry.level === 'debug') debug.push(entry.message);
     if (entry.level === 'info') infos.push(entry.message);
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   provideEvents(app);
   const host = bindHost(app);
   await app.plugins.register(memoryInMemory, {});
@@ -135,7 +137,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
     everySession,
   );
   extractor.start();
-  return { app, host, mem, store, service, extractor, calls, fail, hold, warns, infos };
+  return { app, host, mem, store, service, extractor, calls, fail, hold, warns, infos, debug };
 }
 
 const mkUserMsg = (messageId: string, userId: string, content: string, nickname?: string): Message => ({
@@ -189,15 +191,14 @@ const EMPTY_EXTRACTION = JSON.stringify({
 });
 
 describe('plugin-user-relation: extractor', () => {
+  const person = JSON.stringify({ persons: [{ platform: 'onebot', userId: 'a' }] });
   it.each([
-    [false, 0, true],
-    [true, 0, false],
-    [true, 20, true],
-  ] as const)('提取后按清理开关 %s 和实体配额 %i 处理孤立实体', async (evictionEnabled, maxEntities, keep) => {
-    const { mem, service, extractor } = await setup(
-      JSON.stringify({ persons: [{ platform: 'onebot', userId: 'a' }] }),
-      { evictionEnabled, maxEntities },
-    );
+    [false, 0, true, person],
+    [true, 0, false, person],
+    [true, 20, true, person],
+    [true, 0, true, EMPTY_EXTRACTION],
+  ] as const)('清理开关 %s、实体配额 %i 时孤立实体保留 %s，空批次跳过清理', async (evictionEnabled, maxEntities, keep, reply) => {
+    const { mem, service, extractor } = await setup(reply, { evictionEnabled, maxEntities });
     const node = await service.createEntity({ name: '孤立实体', entityKind: 'thing', evidence: [] });
     await mem.saveMessage('sess1', line(1));
     await extractNow(extractor, 'sess1');
@@ -1405,5 +1406,201 @@ it('严格自证只丢弃缺少本人发言的人际边，保留合法地点和�
   await ctx.app.stop();
   expect(graph.entities).toMatchObject([{ name: '花园', entityKind: 'place' }]);
   expect(graph.edges).toMatchObject([{ kind: 'person-entity', role: 'visitor' }]);
+  expect(graph.persons.map(p => p.id)).toEqual(['onebot:a']);
   expect(ctx.infos).toContainEqual(expect.stringMatching(/严格自证.*甲.*乙/));
+});
+
+it('在途提取保留平台已同步的昵称，只给无名人物补名', async () => {
+  const ctx = await setup(
+    JSON.stringify({
+      persons: [
+        { platform: 'onebot', userId: 'a', displayName: '原名' },
+        { platform: 'onebot', userId: 'b', displayName: '乙' },
+      ],
+      events: [{ refKey: 'k', title: '春游' }],
+      personEventEdges: ['a', 'b'].map(personUserId => ({
+        personPlatform: 'onebot',
+        personUserId,
+        eventRefKey: 'k',
+        role: 'participant',
+      })),
+    }),
+    { triggerEveryNMessages: 2 },
+  );
+  await ctx.service.observePerson('onebot', 'a', '原名');
+  await ctx.service.observePerson('onebot', 'b');
+  const gate = deferred();
+  ctx.hold.promise = gate.promise;
+  await say(ctx, 's', line(1));
+  await say(ctx, 's', line(2));
+  await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+  await ctx.service.syncDisplayName('onebot', 'a', '新昵称');
+  gate.resolve();
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(graph.edges).toHaveLength(2);
+  expect(graph.persons).toHaveLength(2);
+  expect(Object.fromEntries(graph.persons.map(p => [p.id, p.displayName]))).toEqual({
+    'onebot:a': '新昵称',
+    'onebot:b': '乙',
+  });
+});
+
+const participant = { personPlatform: 'onebot', personUserId: 'a' };
+const trip = { refKey: 'e', title: '春游' };
+const park = { refKey: 'g', name: '公园', entityKind: 'place' };
+it.each([
+  ['事件引用缺失', { personEventEdges: [{ ...participant, eventRefKey: 'x', role: 'participant' }] }],
+  ['实体引用缺失', { personEntityEdges: [{ ...participant, entityRefKey: 'x', role: 'visitor' }] }],
+  ['事件角色无效', { personEventEdges: [{ ...participant, eventRefKey: 'e', role: 'absent' }] }],
+  ['实体角色无效', { personEntityEdges: [{ ...participant, entityRefKey: 'g', role: 'absent' }] }],
+  [
+    '已有事件已删除',
+    {
+      events: [{ ...trip, existingEventId: 'gone' }],
+      personEventEdges: [{ ...participant, eventRefKey: 'e', role: 'participant' }],
+    },
+  ],
+  [
+    '已有实体已删除',
+    {
+      entities: [{ ...park, existingEntityId: 'gone' }],
+      personEntityEdges: [{ ...participant, entityRefKey: 'g', role: 'visitor' }],
+    },
+  ],
+  [
+    '实体种类无效',
+    {
+      entities: [{ ...park, entityKind: 'invalid' }],
+      personEntityEdges: [{ ...participant, entityRefKey: 'g', role: 'visitor' }],
+      eventEntityEdges: [{ eventRefKey: 'e', entityRefKey: 'g', relationType: 'about' }],
+    },
+  ],
+  [
+    '人物自环',
+    {
+      personPersonEdges: [
+        { fromPlatform: 'onebot', fromUserId: 'a', toPlatform: 'onebot', toUserId: 'a', relationType: 'friend' },
+      ],
+    },
+  ],
+  ...[
+    ['e', 'e'],
+    ['e', 'x'],
+    ['x', 'e'],
+  ].map(
+    ([fromEventRefKey, toEventRefKey]) =>
+      [
+        `事件自环或缺端点 ${fromEventRefKey} → ${toEventRefKey}`,
+        { eventEventEdges: [{ fromEventRefKey, toEventRefKey, relationType: 'related' }] },
+      ] as const,
+  ),
+  ...[
+    ['g', 'g'],
+    ['g', 'x'],
+    ['x', 'g'],
+  ].map(
+    ([fromEntityRefKey, toEntityRefKey]) =>
+      [
+        `实体自环或缺端点 ${fromEntityRefKey} → ${toEntityRefKey}`,
+        { entityEntityEdges: [{ fromEntityRefKey, toEntityRefKey, relationType: 'related' }] },
+      ] as const,
+  ),
+  [
+    '事件名为空',
+    { events: [{ ...trip, title: '' }], personEventEdges: [{ ...participant, eventRefKey: 'e', role: 'participant' }] },
+  ],
+  [
+    '实体名为空',
+    { entities: [{ ...park, name: '' }], personEntityEdges: [{ ...participant, entityRefKey: 'g', role: 'visitor' }] },
+  ],
+  [
+    '引用键为空',
+    {
+      events: [{ ...trip, refKey: '' }],
+      entities: [{ ...park, refKey: '' }],
+      personEventEdges: [{ ...participant, eventRefKey: '', role: 'participant' }],
+      personEntityEdges: [{ ...participant, entityRefKey: '', role: 'visitor' }],
+    },
+  ],
+  [
+    '关系词为空白',
+    {
+      events: [trip, { refKey: 'f', title: '聚会' }],
+      entities: [park, { refKey: 'h', name: '郊外', entityKind: 'place' }],
+      eventEventEdges: [{ fromEventRefKey: 'e', toEventRefKey: 'f', relationType: ' ' }],
+      entityEntityEdges: [{ fromEntityRefKey: 'g', toEntityRefKey: 'h', relationType: ' ' }],
+      eventEntityEdges: [{ eventRefKey: 'e', entityRefKey: 'g', relationType: ' ' }],
+    },
+  ],
+  ['事件至实体缺事件', { eventEntityEdges: [{ eventRefKey: 'x', entityRefKey: 'g', relationType: 'about' }] }],
+] as const)('%s时不写入无效边及仅由它引用的节点', async (label, edges) => {
+  const ctx = await setup(
+    JSON.stringify({ persons: [{ platform: 'onebot', userId: 'a' }], events: [trip], entities: [park], ...edges }),
+    { triggerEveryNMessages: 1 },
+  );
+  await say(ctx, 's', line(1));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(ctx.calls).toHaveLength(1);
+  expect(graph).toEqual({ persons: [], events: [], entities: [], edges: [] });
+  if (label.endsWith('引用缺失') || label.endsWith('角色无效'))
+    expect(ctx.debug).toContainEqual(expect.stringContaining('丢弃 person-'));
+  if (label === '实体种类无效') expect(ctx.debug).toContainEqual(expect.stringContaining('丢弃 entity'));
+});
+
+it('关闭严格自证时仍过滤空关系词，多个有效引用只记一次提及', async () => {
+  const link = { fromPlatform: 'onebot', fromUserId: 'a', toPlatform: 'onebot', toUserId: 'b' };
+  const ctx = await setup(
+    JSON.stringify({
+      events: [trip],
+      personEventEdges: [{ ...participant, eventRefKey: 'e', role: 'participant' }],
+      personPersonEdges: [
+        { ...link, relationType: ' ' },
+        { ...link, relationType: 'friend' },
+      ],
+    }),
+    { triggerEveryNMessages: 2 },
+  );
+  await say(ctx, 's', line(1));
+  await say(ctx, 's', line(2));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(graph.persons).toHaveLength(2);
+  expect(Object.fromEntries(graph.persons.map(p => [p.id, p.mentionCount]))).toEqual({ 'onebot:a': 1, 'onebot:b': 1 });
+  expect(graph.edges.map(e => e.kind).sort()).toEqual(['person-event', 'person-person']);
+});
+
+it('不同引用键落到同一节点时不建立自环，任一端未落库时不写关联边', async () => {
+  const replies: ChatResponse[] = [];
+  const ctx = await setup(replies, { triggerEveryNMessages: 1 });
+  const event = await ctx.service.createEvent({ title: trip.title, sessionScope: 's', evidence: [] });
+  replies.push({
+    content: JSON.stringify({
+      events: [
+        { ...trip, existingEventId: event.id },
+        { ...trip, refKey: 'f', existingEventId: event.id },
+        { ...trip, refKey: 'x', existingEventId: 'gone' },
+      ],
+      entities: [park, { ...park, refKey: 'h' }, { ...park, refKey: 'y', existingEntityId: 'gone' }],
+      eventEventEdges: [{ fromEventRefKey: 'e', toEventRefKey: 'f', relationType: 'related' }],
+      eventEntityEdges: [
+        { eventRefKey: 'x', entityRefKey: 'g', relationType: 'about' },
+        { eventRefKey: 'e', entityRefKey: 'y', relationType: 'about' },
+      ],
+      entityEntityEdges: [{ fromEntityRefKey: 'g', toEntityRefKey: 'h', relationType: 'related' }],
+    }),
+  });
+  await say(ctx, 's', line(1));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  const records = await ctx.mem.listMetadata(RELATION_NAMESPACE);
+  await ctx.app.stop();
+  expect(graph.events).toMatchObject([{ id: event.id }]);
+  expect(graph.entities).toHaveLength(1);
+  // 读图会过滤缺少端点编号的边，直接核对后端记录。
+  expect(records.filter(row => row.key.startsWith('edge:'))).toEqual([]);
 });

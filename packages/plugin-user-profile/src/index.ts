@@ -209,7 +209,6 @@ function genShortId(existing: Pick<Set<string>, 'has'>): string {
 }
 
 function decimalPlaces(value: number): number {
-  if (!Number.isFinite(value)) return 0;
   const text = String(value);
   const exponentIndex = text.indexOf('e');
   if (exponentIndex >= 0) {
@@ -260,8 +259,9 @@ function buildTargetUserCorpus(history: Message[], userId: string, platform: str
   return history
     .filter(m => isTargetUserMessage(m, userId, platform))
     .map(m => {
-      const spoken = m.metadata?.[WellKnownMetadataKeys.SpokenContent];
-      return normalizeForQuoteMatch(typeof spoken === 'string' ? spoken : (m.content ?? ''));
+      const key = WellKnownMetadataKeys.SpokenContent;
+      const spoken = m.metadata && Object.hasOwn(m.metadata, key) ? m.metadata[key] : m.content;
+      return normalizeForQuoteMatch(typeof spoken === 'string' ? spoken : '');
     });
 }
 
@@ -932,7 +932,7 @@ function registerUserProfile({
     add: ExtractAddItem[],
     update: ExtractUpdateItem[],
     remove: string[],
-  ): { facts: Fact[]; evicted: number } {
+  ): { facts: Fact[]; evicted: number } | undefined {
     const now = Date.now();
     const byId = new Map<string, Fact>();
     for (const f of existing) byId.set(f.id, f);
@@ -951,7 +951,8 @@ function registerUserProfile({
     };
 
     // 1. remove
-    for (const id of remove) byId.delete(id);
+    let changed = update.length > 0;
+    for (const id of remove) if (byId.delete(id)) changed = true;
 
     // 2. update
     for (const u of update) {
@@ -979,7 +980,9 @@ function registerUserProfile({
       if (textSet.has(text)) continue;
       insert(a, text);
       textSet.add(text);
+      changed = true;
     }
+    if (!changed) return;
 
     // 4. 总量上限：已不注入的（过期的近况）先走，其余按 updatedAt 升序淘汰最久未更新的
     let merged = Array.from(byId.values());
@@ -1054,12 +1057,14 @@ function registerUserProfile({
       return await editProfile(userKey, async generation => {
         const fresh = (await loadProfile(mem, userKey)) ?? emptyProfile();
         if (!current()) return true;
-        const { facts: newFacts, evicted } = mergeFactList(
+        const merged = mergeFactList(
           fresh.facts,
           ops.add,
           dropUpdatesOfDeletedFacts(ops.update, snapshotFacts, fresh.facts),
           ops.remove.map(r => r.id),
         );
+        if (!merged) return true;
+        const { facts: newFacts, evicted } = merged;
         await saveProfile(generation, mem, userKey, {
           ...fresh,
           facts: newFacts,
@@ -1340,12 +1345,11 @@ function registerUserProfile({
                 return bt - at;
               });
               for (const item of globalRecent) {
-                if (others.size >= candidateLimit) break;
                 const id = parseIdentityKey(item.key);
                 if (!id) continue;
                 // 平台段以 __ 开头的是保留键（如旧版本留下的人格档案），不是真实用户
                 if (id.platform.startsWith('__')) continue;
-                addOther(id.userId, id.platform);
+                if (addOther(id.userId, id.platform)) break;
               }
             } catch (err) {
               logger.use.debug(`加载最近互动用户失败: ${err instanceof Error ? err.message : String(err)}`);

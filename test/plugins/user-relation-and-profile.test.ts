@@ -347,7 +347,7 @@ it('关系图读改写中途换记忆提供者不能把原库的名字写入新�
   expect((await b.service.loadAll()).persons[0].displayName).toBe('新库称呼');
 });
 it('达到证据条数上限后新证据仍应触发重新核验', async () => {
-  const { service, host, calls, store } = await setup({ isSame: false, reason: '两件事' });
+  const { service, host, calls, mem, store } = await setup({ isSame: false, reason: '两件事' });
   const proof = (i: number) => ({ sessionId: 's', messageIds: [`m${i}`], extractedAt: i });
   const a = await service.createEvent({
     title: '夏天炎热',
@@ -359,7 +359,8 @@ it('达到证据条数上限后新证据仍应触发重新核验', async () => {
     service.findEventDuplicates({ llm: { models: host.llm, modelRef: { provider: 'test', model: 'model' } } });
   expect((await check()).llmRejected).toBe(1);
   const [aId, bId] = [a.id, b.id].sort();
-  expect(await store.getMergeReject(b.id, a.id)).toMatchObject({
+  expect(await mem.getMetadata('user-relation', `merge-reject:${aId}|${bId}`)).toBeDefined();
+  expect(await store.getMergeReject(bId, aId)).toMatchObject({
     aId,
     bId,
     kind: 'event',
@@ -552,28 +553,39 @@ it('已删除的人物是唯一端点时，迟到的提取不留下孤立的新�
   expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
 });
 
-it('写入首个人物前删除会话，正在读取的建图任务不再落库', async () => {
+it.each(['查询事件', '读取人物'])('%s 时删除会话，建图任务停止后续写入', async stage => {
   const { service, store, extract, host } = await setup({
     persons: [person],
     events: [event],
     personEventEdges: [edge],
   });
-  const get = store.getPerson.bind(store);
-  vi.spyOn(store, 'getPerson').mockImplementationOnce(async (...args) => {
-    const p = await get(...args);
-    await host.events.use.emit('session:deleted', 's');
-    return p;
-  });
+  const cancel = () => host.events.use.emit('session:deleted', 's');
+  if (stage === '查询事件') {
+    vi.spyOn(service, 'findEventByTitle').mockImplementationOnce(async () => {
+      await cancel();
+      return undefined;
+    });
+  } else {
+    vi.spyOn(store, 'getPerson').mockImplementationOnce(async () => {
+      await cancel();
+      return undefined;
+    });
+  }
   await extract();
-  expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+  expect(await service.loadAll()).toMatchObject({
+    persons: [],
+    events: stage === '查询事件' ? [] : [{ title: event.title }],
+    entities: [],
+    edges: [],
+  });
 });
 
-it('人物与事件写入之间清空全图，下一批不重放失效的窗口', async () => {
+it('事件与人物写入之间清空全图，下一批不重放失效的窗口', async () => {
   const { service, store, extract, mem, line, emit, extractor, calls } = await setup(() =>
     calls.length === 1 ? { persons: [person], events: [event], personEventEdges: [edge] } : {},
   );
-  const save = store.upsertPerson.bind(store);
-  vi.spyOn(store, 'upsertPerson').mockImplementationOnce(async p => {
+  const save = store.upsertEvent.bind(store);
+  vi.spyOn(store, 'upsertEvent').mockImplementationOnce(async p => {
     await save(p);
     await store.clearAll(silentLogger());
   });

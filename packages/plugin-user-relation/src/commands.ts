@@ -35,8 +35,15 @@ import type {
   RelationEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { buildEvictQuota, type EvictionConfig, edgeEndpoints, findOrphans, hasGraphQuota } from './utils.js';
-import { ENTITY_KIND_NAMES, edgeRelation, nameIn } from './webui.js';
+import {
+  buildEvictQuota,
+  type EvictionConfig,
+  edgeEndpoints,
+  edgeReferences,
+  findOrphans,
+  hasGraphQuota,
+} from './utils.js';
+import { ENTITY_KIND_NAMES, edgeRelation } from './webui.js';
 
 /** /relation 指令用到的能力 */
 interface CommandsCaps {
@@ -134,21 +141,16 @@ export function registerRelationCommands(
         const nb = await service.getNeighborhood(id, snap);
         return formatPerson(p, nb.events, nb.entities, nb.edges);
       }
+      const directEdges = (nodeKind: 'event' | 'entity') => snap.edges.filter(ed => edgeReferences(ed, id, nodeKind));
       if (kind === 'event') {
         const e = snap.events.find(x => x.id === id);
         if (!e) return t('nodeNotFound', { kind, id });
-        const edges = snap.edges.filter(
-          ed =>
-            (ed.kind === 'person-event' && ed.toEventId === id) ||
-            (ed.kind === 'event-event' && (ed.fromEventId === id || ed.toEventId === id)),
-        );
-        return formatEvent(e, edges);
+        return formatEvent(e, directEdges(kind));
       }
       if (kind === 'entity') {
         const ent = snap.entities.find(x => x.id === id);
         if (!ent) return t('nodeNotFound', { kind, id });
-        const edges = snap.edges.filter(ed => ed.kind === 'person-entity' && ed.toEntityId === id);
-        return formatEntity(ent, edges);
+        return formatEntity(ent, directEdges(kind));
       }
       return t('unknownKind', { kind });
     });
@@ -173,7 +175,7 @@ export function registerRelationCommands(
       if (entities.length) {
         lines.push(t('orphanSection', { kind: t('entities'), count: entities.length }));
         for (const e of entities) {
-          lines.push(t('orphanEntity', { id: e.id, kind: nameIn(ENTITY_KIND_NAMES, e.entityKind), name: e.name }));
+          lines.push(t('orphanEntity', { id: e.id, kind: ENTITY_KIND_NAMES[e.entityKind], name: e.name }));
         }
       }
       return textLines(lines);
@@ -611,7 +613,7 @@ function formatPerson(p: PersonNode, events: EventNode[], entities: EntityNode[]
   for (const e of events.slice(0, 20)) lines.push(`  - ${e.id}  ${e.title}`);
   lines.push(`entities (${entities.length}):`);
   for (const e of entities.slice(0, 20)) lines.push(`  - ${e.id}  [${e.entityKind}] ${e.name}`);
-  appendEdges(lines, edges, 20);
+  appendEdges(lines, edges);
   return lines.join('\n');
 }
 
@@ -619,7 +621,7 @@ function formatEvent(e: EventNode, edges: RelationEdge[]): string {
   const lines = [`# Event ${e.id}`, `title: ${e.title}`];
   if (e.category) lines.push(`category: ${e.category}`);
   if (e.summary) lines.push(`summary: ${e.summary}`);
-  appendEdges(lines, edges, 30);
+  appendEdges(lines, edges);
   return lines.join('\n');
 }
 
@@ -627,13 +629,13 @@ function formatEntity(ent: EntityNode, edges: RelationEdge[]): string {
   const lines = [`# Entity ${ent.id}`, `name: ${ent.name}`, `kind: ${ent.entityKind}`];
   if (ent.aliases?.length) lines.push(`aliases: ${ent.aliases.join(', ')}`);
   if (ent.summary) lines.push(`summary: ${ent.summary}`);
-  appendEdges(lines, edges, 30);
+  appendEdges(lines, edges);
   return lines.join('\n');
 }
 
-function appendEdges(lines: string[], edges: RelationEdge[], limit: number) {
+function appendEdges(lines: string[], edges: RelationEdge[]) {
   lines.push(`edges (${edges.length}):`);
-  for (const e of edges.slice(0, limit)) {
+  for (const e of edges) {
     const [from, to] = edgeEndpoints(e);
     lines.push(`  - [${e.kind}] ${from} → ${to} (${edgeRelation(e)})`);
   }

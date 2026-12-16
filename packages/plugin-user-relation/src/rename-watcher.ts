@@ -1,9 +1,7 @@
 /**
  * rename-watcher —— 平台 displayName → Person 节点的轻量同步器。
  *
- * 背景：当前 Person.displayName 只在 LLM extractor 命中 persons[] 时更新，
- * 用户在平台改名后可能数天内 webui 关系图仍显示旧名。本 watcher 监听
- * `inbound:message:archived`，从 metadata.nickname 直接同步到已存在的 Person。
+ * 提取只补空名。这里从归档消息的 metadata.nickname 同步已有的昵称。
  *
  * 策略：
  * - 仅同步已存在的 Person（不创建新节点，避免给水群幽灵建图）；

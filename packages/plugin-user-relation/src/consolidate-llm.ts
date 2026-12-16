@@ -30,13 +30,13 @@ export interface PairNeighborProfile {
 
 /** 候选对相似度分数（各项独立可选；缺失字段不渲染） */
 export interface PairScores {
-  /** 余弦相似（embedding 向量内积）0..1 */
+  /** 余弦相似度，范围为 -1 到 1 */
   cosineScore?: number;
   /** 事件计分见 eventPairJaccard。实体宽召回的名称与别名集合无交集。 */
   jaccardScore?: number;
   /** 结构相似（Katz + AA 等图相似度融合）0..1 */
   structuralScore?: number;
-  /** 综合分（例如 0.7·cos + 0.3·struct）0..1 */
+  /** 融合分，可为负 */
   fusedScore?: number;
 }
 
@@ -348,7 +348,6 @@ export async function inferEntityHierarchy(
   candidates: Array<{ parent: EntityNode; child: EntityNode }>,
   signal?: AbortSignal,
 ): Promise<Array<{ parentId: string; childId: string }>> {
-  if (candidates.length === 0) return [];
   const candidateLines = candidates.map(
     (c, i) =>
       `[${i}] 父实体: ${c.parent.name}（${c.parent.entityKind}${c.parent.summary ? `，${c.parent.summary.slice(0, 40)}` : ''}）` +

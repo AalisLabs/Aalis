@@ -20,16 +20,14 @@ import type { ServiceSelection } from '@aalis/core';
 import { identityKey, parseIdentityKey, wasAddressed } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import type {
-  EntityNode,
   EventEventEdge,
-  EventNode,
   PersonEntityEdge,
   PersonEventEdge,
   PersonNode,
   PersonPersonEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { takenGraph, truncate } from './utils.js';
+import { indexNodes, takenGraph, truncate } from './utils.js';
 
 interface MiddlewareConfig {
   /** BFS 最大深度（0=仅起点，1=直接邻居，2=同事件其他参与者 / 朋友的朋友） */
@@ -162,24 +160,26 @@ async function personSection(
   const self = subgraph.persons.find(p => p.id === personId);
   if (!self && subgraph.events.length === 0) return undefined;
 
-  const personById = new Map(subgraph.persons.map(p => [p.id, p]));
-  const entityById = new Map(subgraph.entities.map(e => [e.id, e]));
-  const eventById = new Map(subgraph.events.map(e => [e.id, e]));
+  const { person: personById, event: eventById, entity: entityById } = indexNodes(subgraph);
   const personPersonEdges = subgraph.edges.filter((e): e is PersonPersonEdge => e.kind === 'person-person');
   const personEntityEdges = subgraph.edges.filter((e): e is PersonEntityEdge => e.kind === 'person-entity');
   const eventEventEdges = subgraph.edges.filter((e): e is EventEventEdge => e.kind === 'event-event');
 
   const roleByEventId = new Map<string, PersonEventEdge>();
-  const othersByEventId = new Map<string, PersonEventEdge[]>();
+  const othersByEventId = new Map<string, Map<string, PersonEventEdge>>();
   for (const e of subgraph.edges) {
     if (e.kind !== 'person-event') continue;
     if (e.fromPersonId === personId) {
       const prev = roleByEventId.get(e.toEventId);
       if (!prev || e.lastReinforcedAt > prev.lastReinforcedAt) roleByEventId.set(e.toEventId, e);
     } else {
-      const others = othersByEventId.get(e.toEventId);
-      if (others) others.push(e);
-      else othersByEventId.set(e.toEventId, [e]);
+      let others = othersByEventId.get(e.toEventId);
+      if (!others) {
+        others = new Map();
+        othersByEventId.set(e.toEventId, others);
+      }
+      const prev = others.get(e.fromPersonId);
+      if (!prev || e.weight > prev.weight) others.set(e.fromPersonId, e);
     }
   }
   const selfEvents = subgraph.events.filter(e => roleByEventId.has(e.id));
@@ -217,7 +217,7 @@ async function personSection(
       const aliasTag = ev.aliases && ev.aliases.length > 0 ? `（别名: ${ev.aliases.slice(0, 2).join('/')}）` : '';
       lines.push(`- ${ev.title}${aliasTag}${category}${tierTag} — ${role}${sentiment}${summary}`);
       // 其他参与者
-      const others = [...(othersByEventId.get(ev.id) ?? [])].sort((a, b) => b.weight - a.weight);
+      const others = [...(othersByEventId.get(ev.id)?.values() ?? [])].sort((a, b) => b.weight - a.weight);
       if (others.length > 0) {
         const visible = others.slice(0, cfg.maxParticipantsPerEvent);
         const overflow = others.length - visible.length;
@@ -233,12 +233,11 @@ async function personSection(
       // Hub 事件：该事件 part-of 一个 global hub → 暴露 hub 与其他兄弟子事件
       const partOfEdges = eventEventEdges.filter(e => e.fromEventId === ev.id && e.relationType === 'part-of');
       for (const pe of partOfEdges) {
-        const hub = eventById.get(pe.toEventId);
-        if (!hub || hub.sessionScope !== 'global') continue;
+        const hub = eventById.get(pe.toEventId)!;
+        if (hub.sessionScope !== 'global') continue;
         const siblings = eventEventEdges
           .filter(e => e.toEventId === hub.id && e.relationType === 'part-of' && e.fromEventId !== ev.id)
-          .map(e => eventById.get(e.fromEventId))
-          .filter((x): x is EventNode => !!x)
+          .map(e => eventById.get(e.fromEventId)!)
           .slice(0, 3);
         const siblingTxt = siblings.length > 0 ? `；兄弟会话事件: ${siblings.map(s => s.title).join('、')}` : '';
         lines.push(`  └ 所属跨会话话题: ${hub.title}${siblingTxt}`);
@@ -253,11 +252,9 @@ async function personSection(
     lines.push(heading('与其他人的关系'));
     for (const edge of sorted) {
       const otherId = edge.fromPersonId === personId ? edge.toPersonId : edge.fromPersonId;
-      const other = personById.get(otherId);
+      const other = personById.get(otherId)!;
       const label = displayLabel(other, otherId);
-      const otherTier = other
-        ? quickTier(other.lastPageRank, other.lastPageRankAt, undefined, other.lastSeenAt)
-        : 'normal';
+      const otherTier = quickTier(other.lastPageRank, other.lastPageRankAt, undefined, other.lastSeenAt);
       lines.push(`- ${formatDirection(edge, personId)} ${edge.relationType} → ${label}${tierToTag(otherTier)}`);
     }
     lines.push('');
@@ -268,8 +265,7 @@ async function personSection(
     const sorted = selfPentEdges.sort((a, b) => b.weight - a.weight).slice(0, cfg.maxRelations);
     lines.push(heading('关注/参与的事物'));
     for (const edge of sorted) {
-      const ent = entityById.get(edge.toEntityId);
-      if (!ent) continue;
+      const ent = entityById.get(edge.toEntityId)!;
       const s = edge.sentiment ? ` / ${edge.sentiment}` : '';
       const tier = quickTier(ent.lastPageRank, ent.lastPageRankAt, ent.weight, ent.lastReinforcedAt);
       const aliasTag = ent.aliases && ent.aliases.length > 0 ? `（别名: ${ent.aliases.slice(0, 2).join('/')}）` : '';
@@ -285,7 +281,7 @@ async function personSection(
       selfPpEdges.map(e => (e.fromPersonId === personId ? e.toPersonId : e.fromPersonId)),
     );
     for (const ev of selfEvents) {
-      for (const e of othersByEventId.get(ev.id) ?? []) {
+      for (const e of othersByEventId.get(ev.id)?.values() ?? []) {
         if (directRelated.has(e.fromPersonId)) continue; // 直接关系已覆盖，不重复列
         const c = cooccurrence.get(e.fromPersonId) ?? { count: 0, lastTs: 0, eventTitles: [] };
         c.count++;
@@ -307,8 +303,7 @@ async function personSection(
         const sampleTitles = v.eventTitles.slice(0, 2).join('、');
         const sharedEntities = personEntityEdges
           .filter(e => e.fromPersonId === otherId && e.role !== 'mentioned' && selfEntIds.has(e.toEntityId))
-          .map(e => entityById.get(e.toEntityId))
-          .filter((x): x is EntityNode => !!x)
+          .map(e => entityById.get(e.toEntityId)!)
           .slice(0, 3);
         const sharedTxt = sharedEntities.length > 0 ? `；共同关注: ${sharedEntities.map(s => s.name).join('、')}` : '';
         lines.push(`- ${label} 共现 ${v.count} 次（如：${sampleTitles}）${sharedTxt}`);

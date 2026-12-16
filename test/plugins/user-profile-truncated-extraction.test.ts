@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { settle } from '../fixtures/user-profile.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -66,12 +67,6 @@ async function extract(replies: ChatResponse[] | ((request: ChatModelRequest) =>
       return ((profile?.facts as Array<{ text: string }> | undefined) ?? []).map(f => f.text);
     },
   };
-}
-
-/** 等这一轮提取执行完毕：调够次数之后再让写入落完 */
-async function settle(chat: ReturnType<typeof vi.fn>, calls: number): Promise<void> {
-  await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(calls));
-  await new Promise(resolve => setTimeout(resolve, 50));
 }
 
 describe('plugin-user-profile: 截断的提取不收', () => {

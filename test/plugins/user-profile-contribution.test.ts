@@ -280,11 +280,23 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect(injectedBlocks(messages)).toHaveLength(0);
   });
 
-  it('allowGlobalBackfill 跨会话补齐：上下文里没有发言者时，从全部档案里补进最近互动过的人', async () => {
+  async function backfill(withReservedKey = false, recent = 0) {
     const { host, memory } = await setup({
       allowGlobalBackfill: true,
       maxOtherParticipants: 3,
     });
+    for (let i = 0; i < recent; i++) {
+      await memory.saveMetadata(PROFILE_NS, `onebot:recent${i}`, {
+        facts: [],
+        lastInteractionAt: TS + 1,
+        updatedAt: TS,
+      });
+    }
+    if (withReservedKey)
+      await memory.saveMetadata(PROFILE_NS, '__persona__:Aalis', {
+        facts: [makeFact('s001', '保留键里的私密内容')],
+        updatedAt: TS,
+      });
     await memory.saveMetadata(PROFILE_NS, 'onebot:u2', {
       facts: [makeFact('f201', '常在深夜发言', '其他')],
       relationScore: 3,
@@ -302,7 +314,16 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
       turnInput({ platform: 'onebot', triggerType: 'idle' }),
     ]);
 
-    const blocks = injectedBlocks(messages);
+    return injectedBlocks(messages);
+  }
+
+  it('补齐三人时最多取最近互动的十五人作候选，空档案也占名额', async () => {
+    expect(await backfill(false, 15)).toHaveLength(0);
+    expect((await backfill(false, 14))[0]?.content).toContain('常在深夜发言');
+  });
+
+  it('allowGlobalBackfill 跨会话补齐：上下文里没有发言者时，从全部档案里补进最近互动过的人', async () => {
+    const blocks = await backfill();
     expect(blocks).toHaveLength(1);
     const content = String(blocks[0].content);
     expect(content).toContain('在场参与者背景摘要');
@@ -310,32 +331,8 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect(content).toContain('常在深夜发言');
   });
 
-  it('allowGlobalBackfill 跨会话补齐：平台段以 __ 开头的保留键（如旧版本留下的人格档案）不当作在场参与者', async () => {
-    const { host, memory } = await setup({
-      allowGlobalBackfill: true,
-      maxOtherParticipants: 3,
-    });
-    await memory.saveMetadata(PROFILE_NS, '__persona__:Aalis', {
-      facts: [makeFact('s001', '保留键里的私密内容')],
-      updatedAt: TS,
-    });
-    await memory.saveMetadata(PROFILE_NS, 'onebot:u2', {
-      facts: [makeFact('f201', '常在深夜发言', '其他')],
-      relationScore: 3,
-      interactionCount: 2,
-      lastInteractionAt: TS,
-      updatedAt: TS,
-    });
-
-    const messages: Message[] = [
-      { role: 'system', content: 'persona' },
-      { role: 'user', content: '（群里有人闲聊）' },
-    ];
-    await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
-      turnInput({ platform: 'onebot', triggerType: 'idle' }),
-    ]);
-
-    const content = String(injectedBlocks(messages)[0]?.content);
+  it('allowGlobalBackfill 跨会话补齐：平台段以 __ 开头的保留键不当作在场参与者', async () => {
+    const content = String((await backfill(true))[0]?.content);
     expect(content).toContain('常在深夜发言');
     expect(content).not.toContain('保留键里的私密内容');
     expect(content).not.toContain('### Aalis');

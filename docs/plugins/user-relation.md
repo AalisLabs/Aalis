@@ -166,7 +166,7 @@ $$
 ### 触发路径
 
 - `entityEntityEdges` 含 `relationType = is-alias-of` ⇒ `mergeAlias({kind: 'entity'})`
-- `eventEventEdges` 含 `relationType = is-alias-of` ⇒ `mergeAlias({kind: 'event'})`
+- `eventEventEdges` 含 `relationType = is-alias-of` ⇒ `mergeAlias({kind: 'event'})`。若两个事件分属不同会话且都不属于 `global`，插件保留两个事件，把这条边记为 `related`。
 - consolidate 跑同名核验也走 `mergeAlias`
 
 ### 合并语义 (`mergeAlias`)
@@ -308,7 +308,7 @@ $$
 - `extractionEnabled` 是写入的总开关，只停提取；要彻底不用，停用整个插件。
 - 提取与整理的模型调用都是后台调用，带所选模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。提取是结构化输出任务，思考型模型开着思考时可能把输出上限全花在推理上、返回空内容，后台档位一般设成关闭思考。
 - `consolidationModel` 用于 `/relation consolidate`、`/relation maintain` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型。
-- `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。综合分即节点的 `compositeScore`，两端都低于阈值说明两端都在 edge 档，合并价值低；默认阈值 0.2 与分档（`scoreToTier`）里 edge 档的边界一致。
+- `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。开启时，插件跳过两端的 `compositeScore` 都低于阈值的候选，默认阈值为 0.2。分档还看同类百分位。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
 - `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它。`user_relation_community_peers` 统计可见的全部同社群成员（不含本人）后再分页，每页最多 20 人。`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
@@ -317,7 +317,7 @@ $$
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。
-- `strictSelfAssertion` 只约束人物之间的边：证据里至少一条消息（`evidence.messageId`）的发言者是 from 方本人。无论开关，人物之间的边的 to 方都须已有人物节点，免得留下孤儿边。
+- 开启 `strictSelfAssertion` 时，人物之间的边须在 `evidence.messageIds` 中列出至少一条发起方本人发送的窗口消息。无论开关，插件都先核对双方身份，在写入关系前补齐人物节点。
 
 ## 7. WebUI 页面
 

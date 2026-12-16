@@ -45,7 +45,7 @@ export interface PersonNode {
   id: string;
   platform: string;
   userId: string;
-  /** 显示名（昵称），由入站消息归档时的昵称同步（rename-watcher）并由提取阶段 observePerson 维护 */
+  /** 显示名（昵称），提取只补空名，已有名字由平台昵称同步（rename-watcher） */
   displayName?: string;
   /** 节点首次出现时间 */
   firstSeenAt: number;
@@ -108,7 +108,7 @@ export interface EventNode extends DecayingWeight {
    * 作用：同名事件去重 / 强化匹配时的「硬隔离」键——
    * - 同 title + 同 scope → 强化（同一件事）
    * - 同 title + 不同 scope → 独立节点（避免「约定下周活动」跨群串线）
-   * - 'global' 哨兵 = 不属于哪个会话的事件（提取新建的都属于提取它的会话），与其它 scope 严格隔离；跨会话合并请走 mergeNodes 工具
+   * - 整理时模型确认同一件事后，同名会话事件并入 global 事件。涉及 global 的别名边也允许跨作用域合并。
    */
   sessionScope: string;
   /** 别名 / 历史 title，rename 时原 title 自动落到此处供检索 */

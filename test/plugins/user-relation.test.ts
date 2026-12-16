@@ -1,9 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { App } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { inferEntityHierarchy } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import {
   type EntityEntityEdge,
@@ -13,7 +10,7 @@ import {
   type PersonEventEdge,
   type PersonPersonEdge,
   RelationService,
-  RelationStore,
+  type RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
 import { edgeKey, eventKey, personKey, RELATION_NAMESPACE } from '../../packages/plugin-user-relation/src/store.js';
 import { registerRelationTools } from '../../packages/plugin-user-relation/src/tools.js';
@@ -33,37 +30,12 @@ import {
   normalizeRelationType,
   pickCanonicalByMergeScore,
   reinforceWeight,
+  takenGraph,
   trimEvidence,
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { silentLogger } from '../helpers/silent-logger.js';
-
-const apps: App[] = [];
-
-afterEach(async () => {
-  // 逐个 try/finally：任一 stop 抛错也不能让后面的实例漏掉（数组已 splice，漏了就永久泄漏）
-  for (const a of apps.splice(0)) {
-    try {
-      await a.stop();
-    } catch {
-      /* 无法停止也要继续停下一个 */
-    }
-  }
-});
-
-async function makeService() {
-  const app = new App({ logger: silentLogger() });
-  apps.push(app);
-  await app.plugins.register(memoryInMemory);
-  // 装载过激活闸：没激活时服务根本不在，后面的断言会以「取不到 memory」的形式含糊失败
-  if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') {
-    throw new Error('memory 插件未激活');
-  }
-  const mem = app.bind({ memory }).memory.use;
-  const store = new RelationStore(mem);
-  return { app, mem, store, service: new RelationService(store) };
-}
+import { makeService } from '../fixtures/user-relation.js';
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
   sessionId: 'sess1',
@@ -112,6 +84,31 @@ describe('关系方向和层级', () => {
     );
     return { a, b, x, y };
   }
+
+  it('同句仍是一组时也保存消息并集和提取时间，重见其中一条不加权', async () => {
+    const { service, store } = await makeService();
+    const person = await service.observePerson('p', 'a');
+    const entity = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [] });
+    const record = (messageIds: string[], extractedAt: number) =>
+      service.addPersonEntityEdge({
+        fromPersonId: person.id,
+        toEntityId: entity.id,
+        role: 'mentioned',
+        evidence: [ev({ messageIds, extractedAt })],
+      });
+    const first = await record(['m1'], 1);
+    await record(['m1', 'm2'], 2);
+    expect((await store.getEdge(first.id))?.evidence).toEqual([ev({ messageIds: ['m1', 'm2'], extractedAt: 2 })]);
+    await record(['m2'], 3);
+    expect(await store.getEdge(first.id)).toMatchObject({
+      evidence: [{ extractedAt: 3 }],
+      weight: first.weight,
+      lastReinforcedAt: first.lastReinforcedAt,
+    });
+    const write = vi.spyOn(store, 'upsertEdge');
+    await record(['m2'], 3);
+    expect(write).not.toHaveBeenCalled();
+  });
 
   it('分次写入的同句证据连通多组时，六类边都合并证据且不重复加权', async () => {
     const { service, store, base } = await people();
@@ -459,32 +456,14 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     const { service, store } = await makeService();
     const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
     const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
-    await service.addPersonEventEdge({
-      fromPersonId: P,
-      toEventId: event.id,
-      role: 'participant',
-      evidence: evs('m1'),
-    });
-    await service.addPersonEntityEdge({
-      fromPersonId: P,
-      toEntityId: entity.id,
-      role: 'mentioned',
-      evidence: evs('m2'),
-    });
+    const eventEdge = { fromPersonId: P, toEventId: event.id, role: 'participant' as const, evidence: evs('m1') };
+    const entityEdge = { fromPersonId: P, toEntityId: entity.id, role: 'mentioned' as const, evidence: evs('m2') };
+    await service.addPersonEventEdge(eventEdge);
+    await service.addPersonEntityEdge(entityEdge);
     const upserts = vi.spyOn(store, 'upsertEdge');
     const deletes = vi.spyOn(store, 'deleteEdge');
-    await service.addPersonEventEdge({
-      fromPersonId: P,
-      toEventId: event.id,
-      role: 'participant',
-      evidence: evs('m1'),
-    });
-    await service.addPersonEntityEdge({
-      fromPersonId: P,
-      toEntityId: entity.id,
-      role: 'mentioned',
-      evidence: evs('m2'),
-    });
+    await service.addPersonEventEdge(eventEdge);
+    await service.addPersonEntityEdge(entityEdge);
     expect([upserts.mock.calls.length, deletes.mock.calls.length]).toEqual([0, 0]);
     expect(await links(store, P, event.id)).toEqual(['participant:m1']);
     expect(await links(store, P, entity.id)).toEqual(['mentioned:m2']);
@@ -1838,14 +1817,10 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     expect(snap.entities.find(e => e.name === '三角洲行动')).toBeUndefined();
   });
 
-  // 「事件标题包含实体名 → 自动建 event-entity[part-of]」功能已从 consolidate 中移除，
-  // 原因见 service.ts 注释：consolidate 在初始 snapshot 运行，无法感知本轮 event 合并后的 rewire，
-  // 导致脱名事件的 about 边 rewire 与新建 part-of 并存。part-of 边由 extractor LLM 在提取阶段负责。
-  // 下面三个测试验证：autoLink=true 下事件标题包含实体名仅此一原因，不会自动产生 event-entity[part-of] 边。
-  it('(3f) part-of auto-link 已移除：事件标题包含实体名不再自动建 part-of（不论长子还是短父）', async () => {
+  it('事件标题含长短两个实体名时不自动建立从属边', async () => {
     const { service } = await makeService();
-    const parent = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
-    const child = await service.createEntity({ name: '绝航刀皮', entityKind: 'thing', evidence: [] });
+    await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
+    await service.createEntity({ name: '绝航刀皮', entityKind: 'thing', evidence: [] });
     const evNode = await service.createEvent({ title: '讨论绝航刀皮的属性', evidence: [] });
 
     await service.consolidate({ autoLink: true });
@@ -1853,13 +1828,11 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const snap = await service.loadAll();
     const peoEdges = snap.edges.filter(
       e => e.kind === 'event-entity' && e.fromEventId === evNode.id && e.relationType === 'part-of',
-    ) as EventEntityEdge[];
+    );
     expect(peoEdges).toHaveLength(0);
-    void parent;
-    void child;
   });
 
-  it('(3f) part-of auto-link 已移除：topic 实体同样不被自动锚定', async () => {
+  it('事件标题含主题名称时不自动关联主题', async () => {
     const { service } = await makeService();
     const topic = await service.createEntity({ name: '健康', entityKind: 'topic', evidence: [] });
     const evNode = await service.createEvent({ title: '聊聊健康话题', evidence: [] });
@@ -1872,7 +1845,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     expect(edge).toBeUndefined();
   });
 
-  it('(3f) part-of auto-link 已移除：hierarchy 链上的 leaf 也不再被自动锚定', async () => {
+  it('事件标题含整条层级链的名称时不自动关联末级实体', async () => {
     const { service } = await makeService();
     const grand = await service.createEntity({ name: '绝航', entityKind: 'work', evidence: [] });
     const mid = await service.createEntity({ name: '绝航刀皮', entityKind: 'thing', evidence: [] });
@@ -1895,14 +1868,11 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const snap = await service.loadAll();
     const peoEdges = snap.edges.filter(
       e => e.kind === 'event-entity' && e.fromEventId === evNode.id && e.relationType === 'part-of',
-    ) as EventEntityEdge[];
+    );
     expect(peoEdges).toHaveLength(0);
-    void grand;
-    void mid;
-    void leaf;
   });
 
-  it('(3f) part-of auto-link 已移除：短名 PS5 也不再自动锚到事件（需由 extractor 负责）', async () => {
+  it('事件标题含短名时不自动建立从属边', async () => {
     const { service } = await makeService();
     const ps5 = await service.createEntity({ name: 'PS5', entityKind: 'thing', evidence: [] });
     const evNode = await service.createEvent({ title: '聊 PS5 的体验', evidence: [] });
@@ -2376,6 +2346,7 @@ describe('plugin-user-relation: getCommunityOverview resolution (γ) 调节社�
     const def = await service.getCommunityOverview({});
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
       const r = await service.getCommunityOverview({ resolution: bad });
+      expect(r.effectiveResolution).toBe(1);
       expect(r.numCommunities).toBe(def.numCommunities);
     }
   });
@@ -2479,6 +2450,14 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     return { service, store, call: cap.call };
   }
 
+  it('人物搜索按去掉首尾空白的平台名筛选，空白表示不限平台', async () => {
+    const { service, call } = await graphTools();
+    await service.observePerson('p', '1');
+    await service.observePerson('q', '1');
+    expect((await call('search_persons', { platform: ' p ' })).persons).toMatchObject([{ id: 'p:1' }]);
+    expect((await call('search_persons', { platform: ' ' })).persons).toHaveLength(2);
+  });
+
   it('事件热度默认看七天，零天不限，非有限的页长用默认值', async () => {
     const { service, store, call } = await graphTools();
     const event = await service.createEvent({ title: '聚餐', evidence: [ev()] });
@@ -2521,6 +2500,7 @@ describe('plugin-user-relation: 关系图工具的参数与结果', () => {
     const last = await page(20);
     expect(last.peers).toMatchObject([{ id: 'p:21' }]);
     expect(last.pagination).toMatchObject({ total: 21, hasMore: false });
+    expect((await page(21)).pagination).toMatchObject({ hint: expect.stringContaining('最大可用 offset=20') });
   });
 
   it('社群算法可覆盖配置，只有有限正数才指定分辨率', async () => {
@@ -2693,6 +2673,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(calls.length).toBe(1);
     expect(r.llmVerified).toBe(1);
     expect(r.merged).toBe(1);
+    expect(r.candidates).toMatchObject([{ cosineScore: null, fusedScore: null }]);
     // canonical 留下一个 event
     const remaining = await store.loadAll();
     expect(remaining.events.length).toBe(1);
@@ -2731,6 +2712,13 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(c2.length).toBe(0); // 缓存命中，未调 LLM
     expect(r2.llmRejectCacheHits).toBe(1);
     expect(r2.merged).toBe(0);
+  });
+
+  it('同会话内文本无交集且无向量时，结构分按零算，不列为重复事件', async () => {
+    const { service } = await makeService();
+    for (const title of ['春季远足', '夏日游泳'])
+      await service.createEvent({ title, sessionScope: 's', evidence: [ev({ sessionId: 's' })] });
+    expect((await service.findEventDuplicates()).candidates).toEqual([]);
   });
 
   it('sessionScope 隔离：相同 title 跨 scope 不进同一池 → 无候选', async () => {
@@ -2885,4 +2873,44 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(r.llmVerified).toBe(1);
     expect(r.merged).toBe(1);
   });
+});
+
+it('未知种类的实体不进入节点表，按范围读图时同编号事件不能保留悬空边和孤立人物', async () => {
+  const { service, mem } = await makeService();
+  const p = await service.observePerson('p', 'u');
+  const en = await service.createEntity({ name: '春游', entityKind: 'topic', evidence: [ev()] });
+  await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: en.id, role: 'mentioned', evidence: [ev()] });
+  await mem.saveMetadata(RELATION_NAMESPACE, `entity:${en.id}`, { ...en, entityKind: 'invalid' });
+  const snap = await service.loadAll();
+  expect(snap.entities).toEqual([]);
+  const other = await service.createEvent({ title: '同编号事件', evidence: [ev()] });
+  const graph = takenGraph({ ...snap, events: [{ ...other, id: en.id }] }, () => true).graph;
+  expect(graph).toMatchObject({ persons: [], edges: [], events: [{ id: en.id }] });
+});
+
+it.each(['leiden', 'louvain'] as const)('%s 按实际分辨率划分社群并报告上下限', async algorithm => {
+  const { service } = await makeService();
+  const a = await service.observePerson('p', 'a');
+  const b = await service.observePerson('p', 'b');
+  await service.addPersonPersonEdge({ fromPersonId: a.id, toPersonId: b.id, relationType: 'friend' });
+  for (const [resolution, effectiveResolution, numCommunities] of [
+    [120, 100, 2],
+    [0.001, 0.01, 1],
+    [3, 3, 2],
+  ]) {
+    const report = await service.getCommunityOverview({ algorithm, resolution });
+    expect(report).toMatchObject({ effectiveResolution, numCommunities });
+  }
+});
+
+it('按范围读图时人际边缺发起人也不保留另一端', async () => {
+  const { service } = await makeService();
+  const to = await service.observePerson('p', 'b');
+  await service.addPersonPersonEdge({
+    fromPersonId: 'p:a',
+    toPersonId: to.id,
+    relationType: 'friend',
+    evidence: [ev()],
+  });
+  expect(takenGraph(await service.loadAll(), () => true).graph).toMatchObject({ persons: [], edges: [] });
 });

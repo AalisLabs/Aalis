@@ -77,6 +77,7 @@ import {
   foldRoleEdges,
   getEdgeOtherEnd,
   hash64x2,
+  indexNodes,
   isAliasMarkerEdge,
   isDirectedEntityEntityRelation,
   isDirectedEventEventRelation,
@@ -87,6 +88,7 @@ import {
   type NodeKind,
   normalizeName,
   normalizeRelationType,
+  pairKeyOf,
   pickCanonicalByMergeScore,
   type RoleEdge,
   reinforceWeight,
@@ -139,6 +141,14 @@ interface NodeScore {
   compositeScore: number;
 }
 
+type AliasCandidate = {
+  aId: string;
+  bId: string;
+  aKind: 'person' | 'entity';
+  bKind: 'person' | 'entity';
+  reason: string;
+};
+
 type DirectionStats = Record<
   string,
   {
@@ -176,8 +186,8 @@ function reinforcedFields(edge: RelationEdge, input: EdgeObservation) {
   const incoming = input.evidence ?? [];
   const evidence = trimEvidence([...incoming, ...edge.evidence]);
   if (!input.description && input.sentiment === undefined && isEvidenceFullyCovered(incoming, edge.evidence)) {
-    // 同句证据可能连通几组记录。只合并这些组，不重复加权或刷新强化时间。
-    return evidence.length < edge.evidence.length ? { evidence } : undefined;
+    // 同句证据即使仍是一组，也可能补充消息编号或提取时间。只保存变化，不重复强化。
+    return isDeepStrictEqual(evidence, edge.evidence) ? undefined : { evidence };
   }
   return {
     weight: clamp01(reinforceWeight(edge.weight, input.weight ?? 0.1)),
@@ -197,6 +207,8 @@ function reinforceNode(node: EventNode | EntityNode, now: number) {
     mentionCount: node.mentionCount + 1,
   };
 }
+
+const cutoffForDays = (days = 0) => (days > 0 ? Date.now() - days * 86400_000 : 0);
 
 function pathAdjacency(edges: RelationEdge[]) {
   const adj = new Map<string, Array<{ next: string; edge: RelationEdge }>>();
@@ -222,12 +234,11 @@ function discoverCommunities(
   let effectiveResolution: number | null = null;
   if (algorithm === 'slpa') memberships = computeSlpa(snap);
   else {
-    const resolution = requested === 'auto' ? computeAdaptiveResolution(snap) : requested;
-    effectiveResolution = resolution ?? 1;
-    const partition =
-      algorithm === 'leiden' ? computeLeiden(snap, { resolution }) : computeLouvain(snap, { resolution });
+    const raw = requested === 'auto' ? computeAdaptiveResolution(snap) : (requested ?? 1);
+    effectiveResolution = Number.isFinite(raw) && raw > 0 ? Math.max(0.01, Math.min(raw, 100)) : 1;
+    const partition = algorithm === 'leiden' ? computeLeiden : computeLouvain;
     memberships = new Map();
-    for (const [id, cid] of partition) memberships.set(id, [{ id: cid, weight: 1 }]);
+    for (const [id, cid] of partition(snap, effectiveResolution)) memberships.set(id, [{ id: cid, weight: 1 }]);
   }
   const primary = new Map<string, string>();
   for (const [id, list] of memberships) primary.set(id, list[0].id);
@@ -369,7 +380,7 @@ export class RelationService {
     const node: PersonNode = existing
       ? {
           ...existing,
-          displayName: displayName ?? existing.displayName,
+          displayName: existing.displayName || displayName,
           lastSeenAt: now,
           lastMentionedAt: now,
           mentionCount: existing.mentionCount + 1,
@@ -1626,9 +1637,7 @@ export class RelationService {
   ): Promise<{ nodes: Array<PersonNode | EventNode | EntityNode>; edges: RelationEdge[] } | null> {
     if (maxDepth < 1) return null;
     const snapshot = _snapshot ?? (await this.store.loadAll());
-    const personById = new Map(snapshot.persons.map(p => [p.id, p]));
-    const eventById = new Map(snapshot.events.map(e => [e.id, e]));
-    const entityById = new Map(snapshot.entities.map(e => [e.id, e]));
+    const { person: personById, event: eventById, entity: entityById } = indexNodes(snapshot);
     if (fromNodeId === toNodeId) {
       const n = personById.get(fromNodeId) ?? eventById.get(fromNodeId) ?? entityById.get(fromNodeId);
       return n ? { nodes: [n], edges: [] } : null;
@@ -1738,9 +1747,7 @@ export class RelationService {
     const topK = Math.max(1, Math.min(20, opts.topPaths ?? 3));
 
     const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
-    const personById = new Map(snapshot.persons.map(p => [p.id, p]));
-    const eventById = new Map(snapshot.events.map(e => [e.id, e]));
-    const entityById = new Map(snapshot.entities.map(e => [e.id, e]));
+    const { person: personById, event: eventById, entity: entityById } = indexNodes(snapshot);
     const nodeOf = (id: string) => personById.get(id) ?? eventById.get(id) ?? entityById.get(id);
 
     const empty = (score: number, shortest: number | null) => ({
@@ -1940,7 +1947,7 @@ export class RelationService {
     _snapshot?: RelationGraphSnapshot;
   }): Promise<EventNode[]> {
     const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
-    const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
+    const cutoff = cutoffForDays(opts.days);
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const res = snapshot.events.filter(e => {
       if (e.lastReinforcedAt < cutoff) return false;
@@ -2029,7 +2036,7 @@ export class RelationService {
     _snapshot?: RelationGraphSnapshot;
   }): Promise<RelationEdge[]> {
     const snapshot = opts._snapshot ?? (await this.store.loadAll());
-    const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
+    const cutoff = cutoffForDays(opts.days);
     const kindSet = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : undefined;
     const relSet = opts.relationTypes && opts.relationTypes.length > 0 ? new Set(opts.relationTypes) : undefined;
     const roleSet = opts.roles && opts.roles.length > 0 ? new Set(opts.roles) : undefined;
@@ -2073,7 +2080,7 @@ export class RelationService {
   }): Promise<Array<{ event: EventNode; viaEdge: RelationEdge }>> {
     const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
     const eventById = new Map(snapshot.events.map(e => [e.id, e]));
-    const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
+    const cutoff = cutoffForDays(opts.days);
     const limit = opts.limit && opts.limit > 0 ? opts.limit : 30;
     const collected: Array<{ event: EventNode; viaEdge: RelationEdge }> = [];
     const seen = new Set<string>();
@@ -2129,30 +2136,19 @@ export class RelationService {
     );
   }
 
-  private async runConsolidate(
-    opts: {
-      autoLink?: boolean;
-      /** 可选：传入后 consolidate 末尾会调用 LLM 做别名核验与摘要重写 */
-      llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
-      /** 调用来源标识，仅用于 getLastConsolidateInfo() 报告。默认 api。 */
-      triggerSource?: 'manual' | 'eviction' | 'api';
-      /**
-       * (1.5) 宽召回 LLM 性能优化：
-       * - skipLowScorePairs：若 true，pair 双方 compositeScore 均 < lowScoreThreshold 时跳过 LLM 核验
-       *   （两端都是 edge tier，合并价值低，不值得花 LLM 调用），默认 true。
-       * - lowScoreThreshold：阈值，默认 0.2（与 scoreToTier 的 edge 边界一致）。设 0 = 不跳过。
-       */
-      skipLowScorePairs?: boolean;
-      lowScoreThreshold?: number;
-    } = {},
-  ): Promise<{
-    aliasCandidates: Array<{
-      aId: string;
-      bId: string;
-      aKind: 'person' | 'entity';
-      bKind: 'person' | 'entity';
-      reason: string;
-    }>;
+  private async runConsolidate(opts: {
+    autoLink?: boolean;
+    /** 可选：传入后 consolidate 末尾会调用 LLM 做别名核验与摘要重写 */
+    llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
+    /** 调用来源标识，仅用于 getLastConsolidateInfo() 报告。默认 api。 */
+    triggerSource?: 'manual' | 'eviction' | 'api';
+    /**
+     * 宽召回默认跳过双方综合分均低于阈值的候选，阈值默认 0.2，设为 0 则不跳过。
+     */
+    skipLowScorePairs?: boolean;
+    lowScoreThreshold?: number;
+  }): Promise<{
+    aliasCandidates: AliasCandidate[];
     aliasEdgesCreated: number;
     eventEdgesNormalized: number;
     entityHierarchyCandidates: number;
@@ -2179,13 +2175,7 @@ export class RelationService {
           e.evidence.length >= 1 &&
           ((e.fromEntityId === aId && e.toEntityId === bId) || (e.fromEntityId === bId && e.toEntityId === aId)),
       );
-    const aliasCandidates: Array<{
-      aId: string;
-      bId: string;
-      aKind: 'person' | 'entity';
-      bKind: 'person' | 'entity';
-      reason: string;
-    }> = [];
+    const aliasCandidates: AliasCandidate[] = [];
     let aliasEdgesCreated = 0;
     let eventEdgesNormalized = 0;
     let entityHierarchyCandidates = 0;
@@ -2268,14 +2258,12 @@ export class RelationService {
     const snapshotEntityById = new Map(snapshot.entities.map(e => [e.id, e] as const));
     const snapshotEntityEdgeStats = computeEdgeStats('entity', snapshot.edges);
     for (const [norm, list] of entitiesByNormName.entries()) {
-      if (list.length < 2) continue;
-      // 同 norm 多个实体 → 两两为候选
-      for (let i = 0; i < list.length; i++) {
+      for (let i = 0; i + 1 < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
           const b = list[j];
           if (a.id === b.id) continue;
-          const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+          const k = pairKeyOf(a.id, b.id);
           if (reportedEntityPairs.has(k)) continue;
           reportedEntityPairs.add(k);
           aliasCandidates.push({
@@ -2338,27 +2326,9 @@ export class RelationService {
       }
     }
 
-    // ─── (1.5) 别名候选「宽召回」：仅当启用 LLM 时执行
-    //   目的：让 LLM 看到「绝航」vs「绝航号」、「绝航」vs「Project Juehang」等
-    //         normalize 后不严格相等、但语义上可能同一对象的候选对。
-    //   召回路径（同 entityKind 内）：
-    //     (a) name 子串包含（短名 ⊂ 长名，且短名长度 ≥ 2）
-    //     (b) 向量相似。名称和别名有交集的实体对已由严格等价阶段登记。
-    //
-    //   ── 决策范式：批量决策 → 并查集分簇 → 一次合并 ──
-    //     1) 召回所有 pair 候选
-    //     2) 对每个候选跑 verifyAliasPair（只记结果，不立即合并）
-    //     3) 把所有 LLM 判 yes 的候选丢进并查集 (union-find)，
-    //        自然处理传递闭包：A↔B yes & B↔C yes ⇒ {A,B,C} 一簇
-    //     4) 每个 size≥2 的簇内按 mergeScore 选 canonical
-    //        (mergeScore = 0.5·weightSum + 0.3·edgeCount + 0.2·evidenceCount，
-    //         不含 recency；与 compositeScore 解耦，专为"挑代表"语义)，
-    //        把其它成员逐个 mergeAlias 到 canonical
-    //   动机："判一对合一对"时 snapshot 不刷新会出现悬空合并 / 漏传递闭包。
-    //         本范式让决策与应用分离，所有 LLM 判定基于同一份 snapshot，行为可预测。
-    //   未启用 LLM 时跳过本段（与严格等价段同一条：没有模型只统计候选；严格等价段不分 entityKind，
-    //   经模型判同一的同名不同类会被合并）。
-    if (opts.autoLink && llmModel && opts.llm) {
+    // (1.5) 宽召回先查同类，再用更高门槛跨类查找。严格等价阶段登记过的实体对只核验一次。
+    // 候选共用一份快照，等模型核验完再按簇合并，避免提前删除后续候选的端点。
+    if (opts.autoLink && llmModel) {
       const entitiesByKind = new Map<string, EntityNode[]>();
       for (const e of snapshot.entities) {
         const k = e.entityKind;
@@ -2370,12 +2340,11 @@ export class RelationService {
       // 当 EntityNode.embeddingHash 与
       // embeddingHashFor(computeEntityEmbeddingHash(name, summary, entityKind), modelId)
       // 不一致或缺失时，调 embed 服务一次，写回 store + 同步本地副本。embedding 服务缺失则全部 skip。
-      // Entity 宽召回的 embedding cos 阈值：name+summary embed 后 cos≥该值即作为额外候选
-      const entityCosThreshold = 0.86;
       const embedCache = new Map<string, number[] | null>();
       const ensureEntityEmbedding = async (en: EntityNode): Promise<number[] | null> => {
         if (!embedding) return null;
-        if (embedCache.has(en.id)) return embedCache.get(en.id) ?? null;
+        const cached = embedCache.get(en.id);
+        if (cached !== undefined) return cached;
         const expectedHash = embeddingHashFor(
           computeEntityEmbeddingHash(en.name, en.summary, en.entityKind),
           embedding.modelId,
@@ -2389,7 +2358,7 @@ export class RelationService {
             return stored;
           }
         }
-        const text = `${(en.name || '').trim()}\n${(en.summary || '').trim()}`.trim();
+        const text = `${en.name.trim()}\n${(en.summary || '').trim()}`.trim();
         if (!text) {
           embedCache.set(en.id, null);
           return null;
@@ -2417,9 +2386,7 @@ export class RelationService {
         }
       };
 
-      // ─── F3 候选预收集：先把召回条件命中的 pair 全捞出来，不立刻调 LLM ───
-      // 目的：拿到全集后才能按 compositeScore 排序、按低权阈值跳过，
-      //      避免无脑顺序跑 LLM 把预算花在两端都很 edge 的低价值候选上。
+      // 先收齐候选，才能按双方的综合分排序和筛选。
       type Candidate = {
         a: EntityNode;
         b: EntityNode;
@@ -2429,111 +2396,55 @@ export class RelationService {
         cosineScore: number | null;
       };
       const candidates: Candidate[] = [];
-      const register = (a: EntityNode, b: EntityNode, reason: string, pairKey: string, cosineScore: number | null) => {
-        reportedEntityPairs.add(pairKey);
-        aliasCandidates.push({ aId: a.id, bId: b.id, aKind: 'entity', bKind: 'entity', reason });
-        candidates.push({ a, b, reason, pairKey, cosineScore });
-      };
-
-      for (const list of entitiesByKind.values()) {
-        for (let i = 0; i < list.length; i++) {
+      const collect = async (list: EntityNode[], crossKind: boolean) => {
+        const minLength = crossKind ? 3 : 2;
+        const threshold = crossKind ? 0.9 : 0.86;
+        for (let i = 0; i + 1 < list.length; i++) {
+          const a = list[i];
+          const an = normalizeName(a.name);
+          if (!an) continue;
           for (let j = i + 1; j < list.length; j++) {
-            const a = list[i];
             const b = list[j];
-            const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-            if (reportedEntityPairs.has(k)) continue;
-
-            const an = normalizeName(a.name);
+            if (crossKind && a.entityKind === b.entityKind) continue;
+            const pairKey = pairKeyOf(a.id, b.id);
+            if (reportedEntityPairs.has(pairKey)) continue;
             const bn = normalizeName(b.name);
-            if (!an || !bn) continue;
-            // (a) 子串包含
-            const minSubstrLen = 2;
-            const substring =
-              (an.length >= minSubstrLen && bn.includes(an)) || (bn.length >= minSubstrLen && an.includes(bn));
-            // (b) 文本召回未命中时，尝试 embedding 召回：name+summary cos >= 阈值
-            //     仅在 embedding 服务可用时计算；任一端 embed 失败则跳过本路径。
-            let embedHit = false;
-            let embedCos: number | null = null;
-            if (!substring && embedding) {
+            if (!bn) continue;
+
+            let cosineScore: number | null = null;
+            let reason: string;
+            if ((an.length >= minLength && bn.includes(an)) || (bn.length >= minLength && an.includes(bn))) {
+              reason = crossKind ? `跨 kind 子串包含（${a.entityKind}↔${b.entityKind}）` : '名称子串包含';
+            } else {
+              if (!embedding) continue;
               const va = await ensureEntityEmbedding(a);
               const vb = await ensureEntityEmbedding(b);
-              if (va && vb && va.length === vb.length) {
-                embedCos = cosineSimilarity(va, vb);
-                if (embedCos >= entityCosThreshold) embedHit = true;
-              }
+              if (!va || !vb) continue;
+              cosineScore = cosineSimilarity(va, vb);
+              if (!(cosineScore >= threshold)) continue;
+              const cos = cosineScore.toFixed(2);
+              reason = crossKind
+                ? `跨 kind embedding 相似（${a.entityKind}↔${b.entityKind}，cos=${cos}）`
+                : `embedding 相似（cos=${cos}）`;
             }
-
-            if (!substring && !embedHit) continue;
-
-            const reason = substring
-              ? `名称子串包含：${a.name} ↔ ${b.name}`
-              : `embedding 相似（cos=${(embedCos ?? 0).toFixed(2)}）：${a.name} ↔ ${b.name}`;
-            register(a, b, reason, k, embedCos);
+            reason += `：${a.name} ↔ ${b.name}`;
+            reportedEntityPairs.add(pairKey);
+            aliasCandidates.push({ aId: a.id, bId: b.id, aKind: 'entity', bKind: 'entity', reason });
+            candidates.push({ a, b, reason, pairKey, cosineScore });
           }
         }
-      }
-
-      // ─── 跨 entityKind 宽召回（substring + embedding）────────────────────────────────
-      // 注：跨 kind 同名（精确相等）的情况已由 step (1) entitiesByNormName 覆盖并加入
-      //     reportedEntityPairs，本段只补 step (1) 之外的"名字不完全等价"盲区。
-      //   补充上方"跨 kind 同名"段的盲区：名字不完全相等但子串包含或 embedding 相似的跨 kind 对。
-      //   典型场景：extractor 把「绝航」抽为 thing，把「绝航号行动」抽为 topic → 子串命中。
-      //   阈值比同 kind 更保守（substring ≥ 3，cos ≥ 0.90 vs 0.86），最终仍需 LLM 终判。
-      //   embedCache 与同 kind 段共享（Map 引用），已算过的向量直接复用，不重复调 embedding 服务。
-      {
-        const crossKindCosThreshold = 0.9;
-        const allEntities = snapshot.entities;
-        for (let i = 0; i < allEntities.length; i++) {
-          for (let j = i + 1; j < allEntities.length; j++) {
-            const a = allEntities[i];
-            const b = allEntities[j];
-            if (a.entityKind === b.entityKind) continue; // 同 kind 已被上方循环处理
-            const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-            if (reportedEntityPairs.has(k)) continue; // 精确同名段已覆盖
-
-            const an = normalizeName(a.name);
-            const bn = normalizeName(b.name);
-            if (!an || !bn) continue;
-
-            // 子串包含（保守：最短串 ≥ 3，比同 kind 的 ≥ 2 更严格）
-            const substring = (an.length >= 3 && bn.includes(an)) || (bn.length >= 3 && an.includes(bn));
-
-            // embedding 召回（fallback；阈值更高）
-            let embedHit = false;
-            let embedCos: number | null = null;
-            if (!substring && embedding) {
-              const va = await ensureEntityEmbedding(a);
-              const vb = await ensureEntityEmbedding(b);
-              if (va && vb && va.length === vb.length) {
-                embedCos = cosineSimilarity(va, vb);
-                embedHit = embedCos >= crossKindCosThreshold;
-              }
-            }
-
-            if (!substring && !embedHit) continue;
-
-            const ak = a.entityKind;
-            const bk = b.entityKind;
-            const reason = substring
-              ? `跨 kind 子串包含（${ak}↔${bk}）：${a.name} ↔ ${b.name}`
-              : `跨 kind embedding 相似（${ak}↔${bk}，cos=${(embedCos ?? 0).toFixed(2)}）：${a.name} ↔ ${b.name}`;
-            register(a, b, reason, k, embedCos);
-          }
-        }
-      }
+      };
+      for (const list of entitiesByKind.values()) await collect(list, false);
+      await collect(snapshot.entities, true);
 
       // 给候选里出现过的每个 entity 算一次 compositeScore（snapshot 已固定，避免重复扫边）
       // F2：缓存完整 score 对象（含 compositeScore + 邻居剖面），用于交给 verifyAliasPair 的上下文。
       const scoreCache = new Map<string, { compositeScore: number; neighbor: PairNeighborProfile } | null>();
-      const getScoreInfo = (id: string): { compositeScore: number; neighbor: PairNeighborProfile } | null => {
-        if (scoreCache.has(id)) return scoreCache.get(id) ?? null;
+      const getScoreInfo = (id: string) => {
+        const cached = scoreCache.get(id);
+        if (cached !== undefined) return cached;
         const s = this._computeSingleNodeScore(id, snapshot);
-        const v = s
-          ? {
-              compositeScore: s.compositeScore,
-              neighbor: this._computeNeighborProfile(id, snapshot),
-            }
-          : null;
+        const v = s ? { compositeScore: s.compositeScore, neighbor: this._computeNeighborProfile(id, snapshot) } : null;
         scoreCache.set(id, v);
         return v;
       };
@@ -2548,12 +2459,10 @@ export class RelationService {
         return x.pairKey < y.pairKey ? -1 : 1;
       });
 
-      // F3 阈值跳过：双方都很 edge（compositeScore < threshold）→ 不调 LLM。
-      // 默认 threshold=0.2 与 scoreToTier 的 edge 边界一致；设 0 则全部送 LLM。
       const skipLowScore = opts.skipLowScorePairs !== false;
       const lowScoreThreshold = opts.lowScoreThreshold ?? 0.2;
 
-      // 收集所有 LLM 判 yes 的 pair，连同各自 reason；之后按 entityKind 分簇合并
+      // 同类与跨类的确认对一起分簇
       type YesPair = { aId: string; bId: string; reason: string };
       const yesPairs: YesPair[] = [];
       let lowScoreSkipped = 0;
@@ -2728,9 +2637,7 @@ export class RelationService {
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
     if (summaryModel) {
       const after = await this.store.loadAll();
-      const entityById = new Map(after.entities.map(e => [e.id, e]));
-      const personById = new Map(after.persons.map(p => [p.id, p]));
-      const eventById = new Map(after.events.map(e => [e.id, e]));
+      const { person: personById, event: eventById, entity: entityById } = indexNodes(after);
       for (const ent of after.entities) {
         if (!ent.summaryStale) continue;
         const canonicalId = ent.id;
@@ -2837,7 +2744,7 @@ export class RelationService {
       }
     }
 
-    // ─── (3e) 兄弟实体 → 共同父实体「侧向推断」（仅 LLM 启用时执行）
+    // ─── (3e) 兄弟实体 → 共同父实体「侧向推断」
     //   场景：同 kind 下 ≥2 个实体名共享前缀 ≥3 字（如「三角洲行动刀皮」+「三角洲行动绝密航天」），
     //   但父实体「三角洲行动」尚未作为节点存在 → (3d) 找不到候选。
     //   流程：
@@ -2874,7 +2781,7 @@ export class RelationService {
         const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
         let cur: Cluster = { lcp: '', members: [] };
         const flush = () => {
-          if (cur.members.length >= 2 && cur.lcp.length >= minLcpLen) {
+          if (cur.members.length >= 2) {
             clusters.push({ kind, cluster: { lcp: cur.lcp, members: cur.members } });
           }
         };
@@ -2896,7 +2803,7 @@ export class RelationService {
       }
       lateralParentCandidates = clusters.length;
 
-      if (llmModel && opts.llm) {
+      if (llmModel) {
         for (const { kind, cluster } of clusters) {
           const entityKind = kind as EntityNode['entityKind'];
           // 父名若已作为同 kind 实体存在则跳过（交给 (3d)）
@@ -2948,18 +2855,9 @@ export class RelationService {
       }
     }
 
-    // ─── (3) Event 重复合并 ─────────────────────────────────────────
-    //   触发：autoLink && LLM 已配置（与 entity wide-recall 同口径）
-    //   边界：sessionScope 相同 或 双方均 'global' —— 跨 scope 不进入同池比对（pools 按 sessionScope 分组）
-    //   召回：每个 scope 池内 O(N²) pair；任一阈值达成即进 LLM 评审（OR 关系）：
-    //     有 embedding 服务：fused = 0.7·cos + 0.3·struct ≥ fusedThreshold（文本为主、结构为辅）
-    //     OR jaccard(chars) ≥ 0.4 OR struct ≥ 0.5（无 embedding 或孤立事件的兜底）
-    //   终判：verifyEventPair（必经 LLM；mergeReject 缓存命中跳过）
-    //   合并：并查集 → pickCanonicalByMergeScore → mergeAlias(kind:'event')
-    //   注：本段以前面 entity 合并后的最新 snapshot 为准（重新 loadAll）。
     let eventDuplicateCandidates = 0;
     let eventDuplicatesMerged = 0;
-    if (opts.autoLink && llmModel && opts.llm) {
+    if (opts.autoLink && llmModel) {
       const r = await this._consolidateEventDuplicates({
         llmModel,
         embedding,
@@ -3009,14 +2907,8 @@ export class RelationService {
   /**
    * 内部入口：执行一次 event 重复检测；可选 dryRun 仅返回候选不合并。
    *
-   * 召回融合公式（任一阈值达成即进 LLM，OR 关系）：
-   *  - 有 embedding 时：fused = 0.7·cos + 0.3·struct ≥ fusedThreshold（默认 0.7）；
-   *    任一端 embedding 失败 → 该项不参与 fused，仅看 jaccard / struct
-   *  - 永远兜底：jaccard(chars) ≥ jaccardThreshold(默认 0.4) **或** struct ≥ structuralThreshold(默认 0.5)
-   *
-   *  cos 与 struct 权重对换的原因：标题/语义高度相似但孤立（无共邻边）的事件对在旧公式
-   *  0.3·cos+0.7·struct 下永远 fused≈0 → 阈值不达 → 不进 LLM。文本相似度才是 event 同一性
-   *  的主要信号，结构作为加成。
+   * 融合分、字符 Jaccard、结构分任一达到阈值即为候选。向量缺失时只看后两项。
+   * 文本权重较高，让没有共同邻居的同义事件也能入选。
    *
    * sessionScope 隔离：
    *  - 同 scope 池内才比对（含「都 'global'」、「同 sessionId」）；
@@ -3208,8 +3100,7 @@ export class RelationService {
     const candidates: Candidate[] = [];
 
     for (const [scope, list] of pools.entries()) {
-      if (list.length < 2) continue;
-      for (let i = 0; i < list.length; i++) {
+      for (let i = 0; i + 1 < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const a = list[i];
           const b = list[j];
@@ -3232,23 +3123,12 @@ export class RelationService {
               const sb = await this.scoreBetween(a.id, b.id, { maxDepth: 3, topPaths: 1, _snapshot: workingSnapshot });
               structuralScore = sb.score;
             } catch {
-              structuralScore = 0;
+              // 结构分不可用时按零分参与召回。
             }
           }
-          let fusedScore: number | null = null;
-          if (cosineScore !== null) {
-            // 若用 0.3·cos + 0.7·struct，"标题/语义高度相似但孤立（无共邻边）"的事件对会永远
-            // fused≈0 → 默认阈值 0.7 永远不达 → 永远不进 LLM（如「缸中之脑技术的讨论」与
-            // 「缸中之脑的讨论」）。文本语义本身就是 event 相似度更稳定的信号，结构相似只在
-            // 已经连接到共同实体/人物的场景下才能加成；这里以文本为主、结构为辅。
-            fusedScore = 0.7 * cosineScore + 0.3 * structuralScore;
-          }
-          // 候选判定：fused 或 jaccard 或 struct 任一达阈即可（OR 兜底）。
-          // embedding 可用时若完全忽略 jaccard，高 cos 高 jaccard 但 struct=0 的孤立
-          // 事件对会被丢弃；把 jaccard/struct 兜底显式纳入候选判定，让 LLM 仍有机会评审。
-          const hasEmbed = cosineScore !== null;
+          const fusedScore = cosineScore === null ? null : 0.7 * cosineScore + 0.3 * structuralScore;
           const isCandidate =
-            (hasEmbed && (fusedScore as number) >= fusedThreshold) ||
+            (fusedScore !== null && fusedScore >= fusedThreshold) ||
             jaccardScore >= jaccardThreshold ||
             structuralScore >= structuralThreshold;
           if (!isCandidate) continue;
@@ -3341,9 +3221,9 @@ export class RelationService {
     return this.track(() => this.runFindEventDuplicates(opts));
   }
 
-  private async runFindEventDuplicates(
-    opts: { llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef } } = {},
-  ): Promise<{
+  private async runFindEventDuplicates(opts: {
+    llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
+  }): Promise<{
     candidates: EventDuplicateCandidate[];
     llmVerified: number;
     llmRejected: number;
@@ -3451,7 +3331,7 @@ export class RelationService {
     to: number;
     edge?: RelationEdge;
   }> {
-    const reason = opts.reason?.trim().slice(0, 80);
+    const reason = opts.reason.trim().slice(0, 80);
     if (!reason) throw new Error('correctEdge: reason 必填，请说明修正理由');
 
     const edge = await this.store.getEdge(opts.edgeId);
@@ -3657,7 +3537,7 @@ export class RelationService {
     reason: string;
     by?: string;
   }): Promise<{ kind: 'event' | 'entity'; id: string; deletedEdges: number }> {
-    const reason = opts.reason?.trim().slice(0, 120);
+    const reason = opts.reason.trim().slice(0, 120);
     if (!reason) throw new Error('deleteNode: reason 必填');
     const by = opts.by ?? 'manual';
 
@@ -3744,7 +3624,7 @@ export class RelationService {
     reason: string;
     by?: string;
   }): Promise<{ edgeId: string; kind: string; relationType: string; weight: number }> {
-    const reason = opts.reason?.trim().slice(0, 120);
+    const reason = opts.reason.trim().slice(0, 120);
     if (!reason) throw new Error('deleteEdgeWithGuard: reason 必填');
     const by = opts.by ?? 'manual';
     const edge = await this.store.getEdge(opts.edgeId);
@@ -3767,10 +3647,6 @@ export class RelationService {
   /**
    * 物理合并：把 aliasIds 全部并入 canonicalId，并物理删除 aliasIds。
    * 仅支持 event / entity（人物不合并）。
-   *
-   * 内部分两步：
-   *  1) 复用 mergeAlias 把每个 alias 的边改写到 canonical（保留同名 alias 标记边以便回溯）；
-   *  2) 物理删除 alias 节点本身（cascade 同时清理残留的 alias 标记边）。
    */
   async mergeNodes(opts: {
     kind: 'event' | 'entity';
@@ -3786,10 +3662,10 @@ export class RelationService {
     totalEdgesDeleted: number;
   }> {
     return this.withGraph(async () => {
-      const reason = opts.reason?.trim().slice(0, 120);
+      const reason = opts.reason.trim().slice(0, 120);
       if (!reason) throw new Error('mergeNodes: reason 必填');
       const by = opts.by ?? 'manual';
-      const aliasIds = Array.from(new Set(opts.aliasIds ?? [])).filter(id => id && id !== opts.canonicalId);
+      const aliasIds = Array.from(new Set(opts.aliasIds)).filter(id => id && id !== opts.canonicalId);
       if (aliasIds.length === 0) throw new Error('mergeNodes: aliasIds 至少 1 个且不可等于 canonicalId');
 
       // 校验 canonical 存在
@@ -3846,7 +3722,7 @@ export class RelationService {
     reason: string;
     by?: string;
   }): Promise<{ entityId: string; from: EntityKind; to: EntityKind }> {
-    const reason = opts.reason?.trim().slice(0, 120);
+    const reason = opts.reason.trim().slice(0, 120);
     if (!reason) throw new Error('changeEntityKind: reason 必填');
     const by = opts.by ?? 'manual';
     const node = await this.store.getEntity(opts.entityId);
@@ -3879,9 +3755,9 @@ export class RelationService {
     reason: string;
     by?: string;
   }): Promise<{ entityId: string; removed: string; remainingAliases: string[] }> {
-    const reason = opts.reason?.trim().slice(0, 120);
+    const reason = opts.reason.trim().slice(0, 120);
     if (!reason) throw new Error('splitAlias: reason 必填');
-    const aliasName = opts.aliasName?.trim();
+    const aliasName = opts.aliasName.trim();
     if (!aliasName) throw new Error('splitAlias: aliasName 不能为空');
     const by = opts.by ?? 'manual';
     const node = await this.store.getEntity(opts.entityId);
@@ -4083,9 +3959,7 @@ export class RelationService {
    * - 命中不存在的 otherId（被删/孤立）→ 跳过
    */
   _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, topK = 5): PairNeighborProfile {
-    const personMap = new Map(snap.persons.map(p => [p.id, p] as const));
-    const eventMap = new Map(snap.events.map(e => [e.id, e] as const));
-    const entityMap = new Map(snap.entities.map(e => [e.id, e] as const));
+    const { person: personById, event: eventById, entity: entityById } = indexNodes(snap);
 
     const peopleAgg = new Map<string, number>();
     const eventAgg = new Map<string, number>();
@@ -4120,9 +3994,9 @@ export class RelationService {
       peopleCount: peopleAgg.size,
       eventCount: eventAgg.size,
       entityCount: entityAgg.size,
-      topPeople: toTopK(peopleAgg, id => personMap.get(id)?.displayName ?? id),
-      topEvents: toTopK(eventAgg, id => eventMap.get(id)?.title),
-      topEntities: toTopK(entityAgg, id => entityMap.get(id)?.name),
+      topPeople: toTopK(peopleAgg, id => personById.get(id)?.displayName ?? id),
+      topEvents: toTopK(eventAgg, id => eventById.get(id)?.title),
+      topEntities: toTopK(entityAgg, id => entityById.get(id)?.name),
     };
   }
 
@@ -4396,7 +4270,7 @@ export class RelationService {
     /**
      * 本次实际生效的 γ。SLPA 下为 `null`（不使用）。
      * `resolutionMode='auto'` 时为 `computeAdaptiveResolution(snap)` 的输出；
-     * `'explicit'` 时为调用方传入的数值；`'default'` 时为 1.0。
+     * `'explicit'` 时为规整后的数值，`'default'` 时为 1.0。
      */
     effectiveResolution: number | null;
     resolutionMode: 'auto' | 'explicit' | 'default';
@@ -4526,35 +4400,30 @@ export class RelationService {
       };
     });
 
-    // bridges：对每个 person，累计"邻居外社群"的边权
-    //   外社群定义：邻居的某社群隶属 ∉ 该 person 自身的 memberships id 集合
-    //   weight = ∑(edge_weight × 邻居在该外社群的隶属度)
-    //   - louvain/leiden 下邻居隶属永远 1，退化为"邻居的边权 × 1"，等价于老语义但带权重
-    //   - SLPA 下能反映邻居的多重身份对该 person 跨群强度的真实贡献
-    // 邻接：person-person 直接 + person-event-person 二跳 + person-entity-person 二跳
-    type PersonNbrs = Map<string, number>; // otherPersonId → 累计边权（无向）
-    const personNbrs = new Map<string, PersonNbrs>();
-    const ensureNbrs = (id: string): PersonNbrs => {
-      let m = personNbrs.get(id);
-      if (!m) {
-        m = new Map();
-        personNbrs.set(id, m);
+    // 每个人按对方的社群累计边权，最后排除自己的所有社群。
+    const scores = new Map<string, Map<string, number>>();
+    const scoresOf = (id: string) => {
+      let weights = scores.get(id);
+      if (!weights) {
+        weights = new Map();
+        scores.set(id, weights);
       }
-      return m;
+      return weights;
     };
-    const addNbr = (a: string, b: string, w: number) => {
-      if (a === b) return;
-      const ma = ensureNbrs(a);
-      ma.set(b, (ma.get(b) ?? 0) + w);
-      const mb = ensureNbrs(b);
-      mb.set(a, (mb.get(a) ?? 0) + w);
+    const addDirect = (from: string, to: string, w: number) => {
+      const weights = scoresOf(from);
+      for (const m of memberships.get(to) ?? []) {
+        weights.set(m.id, (weights.get(m.id) ?? 0) + w * m.weight);
+      }
     };
     const personsByEvent = new Map<string, Array<{ id: string; w: number }>>();
     const personsByEntity = new Map<string, Array<{ id: string; w: number }>>();
     for (const e of snap.edges) {
       const w = Math.max(e.weight, 0.05);
-      if (e.kind === 'person-person') addNbr(e.fromPersonId, e.toPersonId, w);
-      else if (e.kind === 'person-event' || e.kind === 'person-entity') {
+      if (e.kind === 'person-person') {
+        addDirect(e.fromPersonId, e.toPersonId, w);
+        addDirect(e.toPersonId, e.fromPersonId, w);
+      } else if (e.kind === 'person-event' || e.kind === 'person-entity') {
         const index = e.kind === 'person-event' ? personsByEvent : personsByEntity;
         const group = edgeEndpoints(e)[1];
         const arr = index.get(group) ?? [];
@@ -4563,16 +4432,33 @@ export class RelationService {
       }
     }
     for (const index of [personsByEvent, personsByEntity]) {
-      for (const arr of index.values()) {
-        for (let i = 0; i < arr.length; i++) {
-          for (let j = i + 1; j < arr.length; j++) {
-            addNbr(arr[i].id, arr[j].id, Math.min(arr[i].w, arr[j].w));
+      for (const group of index.values()) {
+        if (group.every(p => p.id === group[0].id)) continue;
+        const sums = new Map<string, { prefix: number; remaining: number }>();
+        for (const p of group) {
+          scoresOf(p.id); // 同分按人物在组内的出现顺序排列
+          for (const m of memberships.get(p.id) ?? []) {
+            const sum = sums.get(m.id) ?? { prefix: 0, remaining: 0 };
+            sum.remaining += m.weight;
+            sums.set(m.id, sum);
+          }
+        }
+        // 按边权升序，前面各项的较小值是对方边权，余下各项的较小值都是自己的边权。
+        for (const { id, w } of group.sort((a, b) => a.w - b.w)) {
+          const weights = scores.get(id)!;
+          for (const [cid, sum] of sums) {
+            weights.set(cid, (weights.get(cid) ?? 0) + sum.prefix + w * sum.remaining);
+          }
+          for (const m of memberships.get(id) ?? []) {
+            const sum = sums.get(m.id)!;
+            sum.prefix += w * m.weight;
+            sum.remaining -= m.weight;
           }
         }
       }
     }
 
-    const personById = new Map(snap.persons.map(p => [p.id, p]));
+    const personById = new Map(personsInScope.map(p => [p.id, p]));
     const bridgeArr: Array<{
       id: string;
       displayName: string;
@@ -4580,23 +4466,11 @@ export class RelationService {
       communityMemberships: CommunityMembership[];
       communityWeights: Array<{ communityId: string; weight: number }>;
     }> = [];
-    for (const [pid, nbrs] of personNbrs) {
+    for (const [pid, weightByCom] of scores) {
       const p = personById.get(pid);
       if (!p) continue;
-      if (scope && !personsInScope.includes(p)) continue;
-      const myList = memberships.get(pid) ?? [];
-      if (myList.length === 0) continue;
-      const myCom = new Set(myList.map(m => m.id));
-      // 累计邻居外社群的加权得分
-      const weightByCom = new Map<string, number>();
-      for (const [nbId, edgeW] of nbrs) {
-        const nbList = memberships.get(nbId);
-        if (!nbList || nbList.length === 0) continue;
-        for (const m of nbList) {
-          if (myCom.has(m.id)) continue; // 跳过自身社群
-          weightByCom.set(m.id, (weightByCom.get(m.id) ?? 0) + edgeW * m.weight);
-        }
-      }
+      const myList = memberships.get(pid)!;
+      for (const m of myList) weightByCom.delete(m.id);
       if (weightByCom.size === 0) continue;
       const communityWeights = [...weightByCom.entries()]
         .map(([communityId, weight]) => ({ communityId, weight: Number(weight.toFixed(4)) }))

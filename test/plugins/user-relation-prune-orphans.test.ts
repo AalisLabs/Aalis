@@ -1,33 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { BoundCommands, CommandBuilder, CommandHandler } from '../../packages/api-commands/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
-import { App } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/index.js';
-import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EvictionConfig } from '../../packages/plugin-user-relation/src/utils.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { ref } from '../fixtures/service-ref.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { makeService } from '../fixtures/user-relation.js';
 
 // ════════════════════════════════════════════════════════════
 // pruneOrphans 一趟收敛：删完悬空边后，"被引用"的统计必须只看存活边。
 // 用同一份未更新的 snap.edges 统计，会让「只被悬空边引用的节点」本轮逃过
 // 孤儿判定，返回计数偏小，得再跑一次才收敛。
 // ════════════════════════════════════════════════════════════
-
-async function makeService() {
-  const app = new App({ logger: silentLogger() });
-  await app.plugins.register(memoryInMemory);
-  // 激活闸下「没激活」不报错，核一下状态，别让空存储伪装成绿
-  const state = app.plugins.getPlugin(memoryInMemory.name)?.state;
-  if (state !== 'active') throw new Error(`memory-inmemory 插件未激活（state=${state}）`);
-  const ref = app.bind({ memory }).memory.use;
-  const store = new RelationStore(ref);
-  return { app, service: new RelationService(store) };
-}
 
 const ev = (): EvidenceRef => ({
   sessionId: 'sess1',
@@ -38,7 +23,7 @@ const ev = (): EvidenceRef => ({
 
 describe('plugin-user-relation: pruneOrphans 收敛性', () => {
   it('只被悬空边引用的节点同一趟即被判为孤儿（不必再跑一次）', async () => {
-    const { app, service } = await makeService();
+    const { service } = await makeService();
     const orphanOnlyViaDangling = await service.createEvent({ title: '只被悬空边引用', evidence: [] });
     // 悬空边：起点 person 根本不存在（节点被绕过 cascade 删除后的残留形态）
     await service.addPersonEventEdge({
@@ -60,11 +45,10 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
     // 已收敛：第二趟无事可做
     const second = await service.pruneOrphans();
     expect(second).toMatchObject({ deletedDanglingEdges: 0, deletedEvents: 0, deletedPersons: 0, deletedEntities: 0 });
-    await app.stop();
   });
 
   it('被存活边引用的节点不受影响（收紧不误伤）', async () => {
-    const { app, service } = await makeService();
+    const { service } = await makeService();
     await service.observePerson('onebot', 'u1');
     const kept = await service.createEvent({ title: '有真边', evidence: [] });
     await service.addPersonEventEdge({
@@ -81,7 +65,6 @@ describe('plugin-user-relation: pruneOrphans 收敛性', () => {
     const snap = await service.loadAll();
     expect(snap.events).toHaveLength(1);
     expect(snap.edges).toHaveLength(1);
-    await app.stop();
   });
 });
 
@@ -190,11 +173,32 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     });
     // 真孤儿：没有任何边
     const orphan = await service.createEntity({ name: '真孤儿', entityKind: 'topic', evidence: [] });
-    return { app, service, cmd, kept: [onlyEventEntity.id, partOfTarget.id, child.id, parent.id], orphan };
+    return { service, cmd, kept: [onlyEventEntity.id, partOfTarget.id, child.id, parent.id], orphan };
   }
 
+  it('事件与实体、实体与实体的直连边从两端都能看全', async () => {
+    const {
+      service,
+      cmd,
+      kept: [event, entity, child, parent],
+    } = await makeGraph();
+    const show = (kind: string, id: string) => cmd.run('relation.show <kind:string> <id:text>', kind, id);
+    for (const [kind, id] of [
+      ['event', event],
+      ['entity', entity],
+    ])
+      expect(await show(kind, id)).toContain(`[event-entity] ${event} → ${entity}`);
+    for (const id of [child, parent])
+      expect(await show('entity', id)).toContain(`[entity-entity] ${child} → ${parent}`);
+    for (let i = 0; i < 30; i++) {
+      const p = await service.observePerson('p', String(i));
+      await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: entity, role: 'visitor' });
+    }
+    expect(String(await show('entity', entity)).match(/ → /g)).toHaveLength(31);
+  });
+
   it('查看人物时列出各条边的端点，角色边显示角色，人际边显示关系词', async () => {
-    const { app, service, cmd, kept } = await makeGraph();
+    const { service, cmd, kept } = await makeGraph();
     const a = await service.observePerson('p', 'a');
     const b = await service.observePerson('p', 'b');
     await service.addPersonEventEdge({ fromPersonId: a.id, toEventId: kept[0], role: 'initiator' });
@@ -204,39 +208,35 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     expect(result).toContain(`[person-event] p:a → ${kept[0]} (initiator)`);
     expect(result).toContain(`[person-entity] p:a → ${kept[1]} (enthusiast)`);
     expect(result).toContain('[person-person] p:a → p:b (mentor)');
-    await app.stop();
   });
 
   it.each([0, 1])('压缩时实体上限为 %i，先删孤儿，配额启用时再按上限淘汰', async maxEntities => {
-    const { app, service, cmd } = await makeGraph({ ...NO_EVICTION, maxEntities });
+    const { service, cmd } = await makeGraph({ ...NO_EVICTION, maxEntities });
     await cmd.run('relation.compress');
     expect((await service.loadAll()).entities).toHaveLength(maxEntities ? 0 : 3);
-    await app.stop();
   });
 
   it('relation.orphans 只列出不被任何边引用的节点', async () => {
-    const { app, cmd, orphan } = await makeGraph();
+    const { cmd, orphan } = await makeGraph();
     const reply = await cmd.run('relation.orphans');
     // 只列出真孤儿；被 event-entity / entity-entity 边引用的不在列；实体类型显示名按读者的语言（中文界面显示中文名）
     expect([renderIn(reply, 'en'), renderIn(reply, 'zh-CN')]).toEqual([
       `# Isolated nodes\n## Entities (1)\n- ${orphan.id}  [Topic] 真孤儿`,
       `# 孤立点\n## 实体 (1)\n- ${orphan.id}  [话题] 真孤儿`,
     ]);
-    await app.stop();
   });
 
-  it('relation.orphans：落盘的实体类型不在表里（第一方之外写进的值）时显示原值，id 与名字照旧', async () => {
-    const { app, service, cmd } = await makeGraph();
+  it('relation.orphans：不列出未知种类的实体', async () => {
+    const { service, cmd } = await makeGraph();
     const foreign = await service.createEntity({ name: '外来实体', entityKind: 'zz-kind' as never, evidence: [] });
     const reply = await cmd.run('relation.orphans');
     for (const language of ['en', 'zh-CN']) {
-      expect(renderIn(reply, language)?.split('\n'), language).toContain(`- ${foreign.id}  [zz-kind] 外来实体`);
+      expect(renderIn(reply, language), language).not.toContain(foreign.id);
     }
-    await app.stop();
   });
 
   it('relation.cleanup.orphans 只删真孤儿，不误删挂 event-entity / entity-entity 边的节点', async () => {
-    const { app, service, cmd, kept, orphan } = await makeGraph();
+    const { service, cmd, kept, orphan } = await makeGraph();
     // 各项计数互不相同：孤立的人物 1、事件 2、实体 3（连同上面的真孤儿），悬空边 4（两端的节点都不存在）
     await service.observePerson('onebot', 'zz-lonely');
     for (const title of ['孤立事件甲', '孤立事件乙']) await service.createEvent({ title, evidence: [] });
@@ -261,6 +261,5 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     for (const id of kept) expect(alive.has(id), `${id} 被误删`).toBe(true);
     expect(alive.has(orphan.id)).toBe(false);
     expect(snap.edges).toHaveLength(2);
-    await app.stop();
   });
 });

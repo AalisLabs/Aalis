@@ -1,29 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { memory } from '../../packages/api-memory/src/index.js';
-import { App } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
-import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
-import { silentLogger } from '../helpers/silent-logger.js';
-
-/** 每个用例各建自己的 App（图数据彼此隔离），用例结束统一停掉，监听器不外溢 */
-const booted: App[] = [];
-
-afterEach(async () => {
-  for (const app of booted.splice(0)) {
-    await app.stop();
-  }
-});
+import { describe, expect, it } from 'vitest';
+import { makeService } from '../fixtures/user-relation.js';
 
 async function setup() {
-  const app = new App({ logger: silentLogger() });
-  booted.push(app);
-  await app.plugins.register(memoryInMemory);
-  // 激活闸下「没激活」不报错，核一下状态，别让空存储伪装成绿
-  const state = app.plugins.getPlugin(memoryInMemory.name)?.state;
-  if (state !== 'active') throw new Error(`memory-inmemory 插件未激活（state=${state}）`);
-  const ref = app.bind({ memory }).memory.use;
-  return new RelationService(new RelationStore(ref));
+  return (await makeService()).service;
 }
 
 describe('plugin-user-relation: 多层遍历', () => {
@@ -147,26 +126,24 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(r?.edges.length).toBe(1);
     });
 
-    it('通过事件桥连接 → 2 边路径', async () => {
+    async function eventPath(depth: number) {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
       const ev = await svc.createEvent({ title: 'E', evidence: [] });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
-      const r = await svc.findPath('onebot:a', 'onebot:b', 3);
+      for (const userId of ['a', 'b']) {
+        const p = await svc.observePerson('onebot', userId);
+        await svc.addPersonEventEdge({ fromPersonId: p.id, toEventId: ev.id, role: 'participant' });
+      }
+      return svc.findPath('onebot:a', 'onebot:b', depth);
+    }
+
+    it('通过事件桥连接 → 2 边路径', async () => {
+      const r = await eventPath(3);
       expect(r?.edges.length).toBe(2);
       expect(r?.nodes.length).toBe(3); // a, event, b
     });
 
     it('超出 maxDepth → null', async () => {
-      const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      const ev = await svc.createEvent({ title: 'E', evidence: [] });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:a', toEventId: ev.id, role: 'participant' });
-      await svc.addPersonEventEdge({ fromPersonId: 'onebot:b', toEventId: ev.id, role: 'participant' });
-      const r = await svc.findPath('onebot:a', 'onebot:b', 1);
+      const r = await eventPath(1);
       expect(r).toBeNull();
     });
 
@@ -525,7 +502,7 @@ describe('plugin-user-relation: 多层遍历', () => {
     });
 
     it('remove 后 store 中边被物理删除（无脏数据）', async () => {
-      const svc = await setup();
+      const { service: svc, store } = await makeService();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
       const e = await svc.addPersonPersonEdge({
@@ -536,19 +513,15 @@ describe('plugin-user-relation: 多层遍历', () => {
       });
       const r = await svc.correctEdge({ edgeId: e.id, action: 'remove', reason: '幻觉' });
       expect(r.action).toBe('removed');
-      // biome-ignore lint/suspicious/noExplicitAny: 测试中直接访问私有 store 验证物理删除
-      const store = (svc as any).store as RelationStore;
       expect(await store.getEdge(e.id)).toBeUndefined();
     });
 
     it('实体之间的别名边禁操作：修边与删边都拒绝', async () => {
-      const svc = await setup();
+      const { service: svc, store } = await makeService();
       const a = await svc.createEntity({ name: '绝巴', entityKind: 'work', evidence: [] });
       const b = await svc.createEntity({ name: '绝密公司上巴谷', entityKind: 'work', evidence: [] });
       // 直接绕过 addEntityEntityEdge（会触发 mergeAlias 把 alias 边一并 cascade 删掉），
       // 用 store.upsertEdge 直接落一条 alias 边来测拒绝路径。
-      // biome-ignore lint/suspicious/noExplicitAny: 测试中直接访问私有 store
-      const store = (svc as any).store as RelationStore;
       const now = Date.now();
       const e = {
         id: globalThis.crypto.randomUUID(),
@@ -568,11 +541,9 @@ describe('plugin-user-relation: 多层遍历', () => {
     });
 
     it('图里留着的人物之间的别名边当普通关系：修边与删边照常', async () => {
-      const svc = await setup();
+      const { service: svc, store } = await makeService();
       await svc.observePerson('onebot', 'a');
       await svc.observePerson('onebot', 'b');
-      // biome-ignore lint/suspicious/noExplicitAny: 测试中直接访问私有 store
-      const store = (svc as any).store as RelationStore;
       const now = Date.now();
       const [alias, alt] = ['is-alias-of', 'alt-account-of'].map(relationType => ({
         id: globalThis.crypto.randomUUID(),

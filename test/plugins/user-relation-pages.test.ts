@@ -161,6 +161,8 @@ describe('关系图原始数据页', () => {
     expect(toSource(events)).toMatchObject([
       { id: event.id, title: '周末爬山', category: '合作', evidence: '周末去爬山吗', evidenceCount: 1 },
     ]);
+    const detail = await pages.data<{ info: unknown[] }>('user-relation', 'nodeDetail', nodeQuery(entity.id));
+    expect(toSource(detail.info)).toContainEqual({ label: '类型', value: '作品' });
     const entities = await pages.data<TableRow[]>('user-relation-raw', 'entities');
     expect(toSource(entities)).toMatchObject([
       { id: entity.id, name: '三角洲', entityKind: '作品', aliases: '三角洲行动、三角', evidenceCount: 0 },
@@ -172,12 +174,10 @@ describe('关系图原始数据页', () => {
     ]);
   });
 
-  it('落盘的实体类型不在表里（第一方之外写进的值）：类型单元格显示原值', async () => {
+  it('不展示种类不在声明中的实体', async () => {
     const { pages, service } = await boot();
-    const entity = await service.createEntity({ name: '外来实体', entityKind: 'zz-kind' as never, evidence: [] });
-    expect(await pages.data('user-relation-raw', 'entities')).toMatchObject([
-      { id: entity.id, name: '外来实体', entityKind: 'zz-kind' },
-    ]);
+    await service.createEntity({ name: '外来实体', entityKind: 'zz-kind' as never, evidence: [] });
+    expect(await pages.data('user-relation-raw', 'entities')).toEqual([]);
   });
 
   it('删除：连同相关的边，两页都重取；种类不对或已不在的回错误', async () => {
@@ -227,4 +227,14 @@ describe('关系图的疏密配置', () => {
     expect(await spacingWith({})).toBe(120);
     expect(await spacingWith({ graphSpacing: 0 })).toBe(120);
   });
+});
+
+it('图上实体和事件的标签按码点截断，末尾扩展汉字保持完整', async () => {
+  const { pages, service } = await boot();
+  const name = `${'甲'.repeat(15)}𠮷`,
+    title = `${'乙'.repeat(17)}𠮷`;
+  await service.createEntity({ name: `${name}野`, entityKind: 'place', evidence: [] });
+  await service.createEvent({ title: `${title}野`, evidence: [] });
+  const graph = await pages.data<GraphSource>('user-relation', 'graph');
+  expect(graph.nodes.map(node => node.label)).toEqual(expect.arrayContaining([`${name}…`, `${title}…`]));
 });

@@ -4,6 +4,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import type { RelationEdge } from '../../packages/plugin-user-relation/src/types.js';
 import * as graphUtils from '../../packages/plugin-user-relation/src/utils.js';
 import { ref } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
@@ -446,6 +447,7 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
         { id: 'x' },
         { entityKind: null },
         { name: 1 },
+        { name: null },
         { summary: {} },
         { aliases: [0] },
         { nameHistory: {} },
@@ -1016,4 +1018,136 @@ it.each(['人物', '事件', '实体', '边'])('清空后按原样重建的%s不
   });
   expect(await load()).toEqual(first);
   await app.stop();
+});
+
+it('随机重叠社群的桥梁权重与每组人物两两展开一致', async () => {
+  const { service, app } = await setup();
+  const persons = await Promise.all(Array.from({ length: 14 }, (_, i) => service.observePerson('p', String(i))));
+  const event = await service.createEvent({ title: '春游', sessionScope: 's', evidence: [] });
+  const entity = await service.createEntity({ name: '公园', entityKind: 'place', evidence: [] });
+  const events = ['x', 'y'].map(id => ({ ...event, id }));
+  const entities = ['x', 'z'].map(id => ({ ...entity, id }));
+  let seed = 731;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const pick = (n: number) => Math.floor(random() * n);
+  const slpa = vi.spyOn(graphUtils, 'computeSlpa');
+  try {
+    for (let trial = 0; trial < 30; trial++) {
+      const memberships = new Map(
+        persons.map(({ id }, i) => [
+          id,
+          i % 3
+            ? [{ id: `c${pick(4)}`, weight: 1 }]
+            : [
+                { id: `c${pick(4)}`, weight: 0.75 },
+                { id: 'shared', weight: 0.25 },
+              ],
+        ]),
+      );
+      slpa.mockReturnValue(memberships);
+      const edges: RelationEdge[] = [];
+      const expected = new Map<string, Map<string, number>>();
+      const add = (from: string, to: string, w: number) => {
+        const own = memberships.get(from)!;
+        for (const { id, weight } of memberships.get(to)!) {
+          if (own.some(m => m.id === id)) continue;
+          const scores = expected.get(from) ?? new Map<string, number>();
+          scores.set(id, (scores.get(id) ?? 0) + w * weight);
+          expected.set(from, scores);
+        }
+      };
+      const pair = (a: string, b: string, w: number) => {
+        add(a, b, w);
+        add(b, a, w);
+      };
+      const fields = (fromPersonId: string) => ({
+        id: String(edges.length),
+        fromPersonId,
+        firstSeenAt: 1,
+        lastReinforcedAt: 1,
+        evidence: [],
+        weight: random() < 0.15 ? 0 : random(),
+      });
+      for (const { id } of persons) {
+        const toPersonId = persons[pick(persons.length)].id;
+        if (id === toPersonId) continue;
+        const edge = {
+          ...fields(id),
+          kind: 'person-person' as const,
+          toPersonId,
+          directed: true,
+          relationType: 'friend',
+        };
+        edges.push(edge);
+        pair(id, toPersonId, Math.max(edge.weight, 0.05));
+      }
+      for (const node of [...events, ...entities]) {
+        const group = [];
+        for (const { id } of persons) {
+          if (random() < 0.35) continue;
+          for (const role of 'title' in node && random() < 0.3
+            ? (['initiator', 'target'] as const)
+            : (['participant'] as const)) {
+            const edge = fields(id);
+            if ('title' in node) edges.push({ ...edge, kind: 'person-event', toEventId: node.id, role });
+            else edges.push({ ...edge, kind: 'person-entity', toEntityId: node.id, role: 'visitor' });
+            for (const other of group)
+              pair(id, other.fromPersonId, Math.min(Math.max(edge.weight, 0.05), Math.max(other.weight, 0.05)));
+            group.push(edge);
+          }
+        }
+      }
+      const { bridges } = await service.getCommunityOverview({
+        algorithm: 'slpa',
+        topN: 0,
+        _snapshot: { persons, events, entities, edges },
+      });
+      expect(
+        new Map(bridges.map(b => [b.id, new Map(b.communityWeights.map(c => [c.communityId, c.weight]))])),
+      ).toEqual(
+        new Map(
+          [...expected].map(([id, scores]) => [id, new Map([...scores].map(([c, w]) => [c, Number(w.toFixed(4))]))]),
+        ),
+      );
+    }
+  } finally {
+    slpa.mockRestore();
+    await app.stop();
+  }
+});
+
+it('同一话题人数从 160 增至 640 时，社群概览中位耗时不超过八倍', async () => {
+  const { service, app } = await setup();
+  const p = await service.observePerson('p', 'a');
+  const entity = await service.createEntity({ name: '话题', entityKind: 'topic', evidence: [] });
+  const edge = await service.addPersonEntityEdge({ fromPersonId: p.id, toEntityId: entity.id, role: 'mentioned' });
+  const sample = (n: number) => {
+    const persons = Array.from({ length: n }, (_, i) => ({ ...p, id: `p:${i}`, userId: String(i) }));
+    const edges = persons.map(({ id }) => ({ ...edge, id: `e:${id}`, fromPersonId: id }));
+    return { persons, edges, events: [], entities: [entity] };
+  };
+  const measure = async (_snapshot: ReturnType<typeof sample>) => {
+    const start = performance.now();
+    const result = await service.getCommunityOverview({ algorithm: 'louvain', topN: 3, _snapshot });
+    const ms = performance.now() - start;
+    expect(result.totalPersonsInScope).toBe(_snapshot.persons.length);
+    expect(result.bridges).toEqual([]);
+    return ms;
+  };
+  const small = sample(160),
+    large = sample(640);
+  await measure(small);
+  await measure(large);
+  const a: number[] = [],
+    b: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    a.push(await measure(small));
+    b.push(await measure(large));
+  }
+  await app.stop();
+  const median = (xs: number[]) => xs.sort((x, y) => x - y)[3];
+  expect(median(b) / median(a)).toBeLessThanOrEqual(8);
 });

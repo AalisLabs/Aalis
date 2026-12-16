@@ -14,7 +14,7 @@ import { parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { EntityKind, EntityNode, EventCategory, EventNode, PersonNode, RelationEdge } from './types.js';
-import { edgeEndpoints } from './utils.js';
+import { edgeEndpoints, truncate } from './utils.js';
 
 /** 关系名：存储里的英文键 → 字典里的显示名；推荐词表之外自创的关系原样显示 */
 const RELATION_NAMES: Record<string, string | TextRef> = {
@@ -57,7 +57,7 @@ const RELATION_NAMES: Record<string, string | TextRef> = {
 };
 
 /** 落盘值的显示名：表里有的取字典里的名字，表里没有的（第一方之外写进的值、词表之外的关系词）原样显示 */
-export const nameIn = (names: Readonly<Record<string, string | TextRef>>, value: string): string | TextRef =>
+const nameIn = (names: Readonly<Record<string, string | TextRef>>, value: string): string | TextRef =>
   Object.hasOwn(names, value) ? names[value] : value;
 
 /** 边上的关系：人物对事件、实体是角色，其余是关系类型 */
@@ -89,7 +89,6 @@ function previewEvidence(item: RelationEdge | EventNode | EntityNode): string | 
   return recent.quote ?? t('evidenceCount', { count: recent.messageIds.length });
 }
 
-const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const personLabel = (person: PersonNode) => person.displayName?.trim() || person.userId;
 
 /** 删除动作核对的种类：找不到时的报错 */
@@ -173,7 +172,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
     return [
       { label: t('infoKind'), value: t('entity') },
       { label: t('columnName'), value: node.name },
-      { label: t('columnType'), value: nameIn(ENTITY_KIND_NAMES, node.entityKind) },
+      { label: t('columnType'), value: ENTITY_KIND_NAMES[node.entityKind] },
       { label: t('columnAliases'), value: t('aliasList', { aliases: node.aliases ?? [] }) },
       ...common,
     ];
@@ -343,7 +342,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
                 (await service.loadAll()).entities.sort(byRecent).map(e => ({
                   id: e.id,
                   name: e.name,
-                  entityKind: nameIn(ENTITY_KIND_NAMES, e.entityKind),
+                  entityKind: ENTITY_KIND_NAMES[e.entityKind],
                   aliases: t('aliasList', { aliases: e.aliases ?? [] }),
                   summary: e.summary ?? '',
                   evidenceCount: e.evidence.length,

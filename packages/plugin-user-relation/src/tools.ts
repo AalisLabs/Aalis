@@ -115,7 +115,7 @@ export function registerRelationTools(
             level: READ_POLICY.level,
             toolGroups: [groupName],
           }) === null;
-        return handler(args, takenFor(await service.loadAll(), callCtx.sessionId, wide), scope?.trim() || undefined);
+        return handler(args, takenFor(await service.loadAll(), callCtx.sessionId, wide), optionalText(scope));
       },
     });
 
@@ -142,9 +142,9 @@ export function registerRelationTools(
       '- "群里最近的瓜" → `user_relation_gossip`',
       '- "A 的关系网长什么样" → `user_relation_expand_node`（BFS 子图，注意 max_depth/max_breadth）',
       '- "给 A 推荐想认识的人" → `user_relation_recommend_persons`（一次出 top-K，**不要**手撕循环调 score）',
-      '- "A 平时跟谁混 / A 在哪个圈子" → `user_relation_community_peers`（同社群活跃成员；Louvain）',
+      '- "A 平时跟谁混 / A 在哪个圈子" → `user_relation_community_peers`（按缓存的主社群找活跃成员）',
       '- "A 和 B 是不是同一拨人" → `user_relation_community_bridge`（同社群判断 + 各自社群规模）',
-      '- "这群里有几个圈子 / 谁是桥梁人" → `user_relation_community_overview`（全局社群概览 + modularity Q + bridges；支持 algorithm=louvain|leiden 切换）',
+      '- "这群里有几个圈子 / 谁是桥梁人" → `user_relation_community_overview`（全局社群概览 + modularity Q + bridges，支持 algorithm=louvain|leiden|slpa 切换）',
       '',
       '⚠️ 方向语义（写边时必须遵守，本组工具与写边工具共用此约定）：',
       '- person-person 边一律是「主动声明」：必须从主动方写到被动方。',
@@ -171,7 +171,7 @@ export function registerRelationTools(
       '- 返回 JSON 顶层会带 `pagination = { offset, limit, total, returned, hasMore, nextOffset, hint }`。',
       '- 看到 `hasMore=true` 想拿后续结果：再次调用同工具，参数加 `offset=<nextOffset>` 即可；不要把 limit 调得很大去硬拉，每个工具都有硬上限（详见各 limit 描述）。',
       '- `pagination.hint` 是中文人类可读说明（例："共 35 条；当前 1-10；还有 25 条；下一页传 offset=10"），如果不确定怎么翻页直接读 hint。',
-      '- 工具内部为了控制内存只会从底层拉一个硬上限大小的池子（默认 50 / list_edges 等是 100），意味着 `pagination.total` 反映的是"工具可见池子"而不一定是全库总数；池子之外的数据需要换更精准的 filter / 改 days/scope/keyword 收窄。',
+      '- `community_peers` 从全部可见的同社群伙伴中分页，`pagination.total` 是伙伴总数。其余工具的候选池有上限，total 只统计池内结果，可用过滤条件缩小范围。',
     ].join('\n'),
   });
 
@@ -182,7 +182,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_resolve_node',
         description:
-          '把"赵敏 / 三角洲 / 那次吵架"这种自然语言关键词解析成节点 ID。返回多个候选，按相关度+权重排序。后续可把 id 交给 expand_node / find_path / timeline。',
+          '把"赵敏 / 三角洲 / 那次吵架"这种自然语言关键词解析成节点 ID。候选依次列出人物、实体、事件。人物按最近提及时间倒序，实体和事件各按最近强化时间倒序。后续可把 id 交给 expand_node / find_path / timeline。',
         parameters: {
           type: 'object',
           properties: {
@@ -453,7 +453,7 @@ export function registerRelationTools(
       // service 层拉满池子（硬上限），handler 再分页。这样 pagination.total 反映实际池子大小。
       const pool = await service.searchPersons({
         keyword,
-        platform: optionalText(platform),
+        platform,
         limit: hardLimit,
         _snapshot: graph,
       });
@@ -525,7 +525,7 @@ export function registerRelationTools(
       const { keyword, days, offset, limit } = args as PageArgs & { keyword?: string; days?: number };
       const pool = await service.searchEvents({
         keyword,
-        days: positiveDays(days),
+        days,
         sessionScope,
         limit: hardLimit,
         _snapshot: graph,
@@ -602,7 +602,7 @@ export function registerRelationTools(
         nodeId: optionalText(node_id),
         fromId: optionalText(from_id),
         toId: optionalText(to_id),
-        days: positiveDays(days),
+        days,
         limit: hardLimit * 2,
         _snapshot: graph,
       });
@@ -646,7 +646,7 @@ export function registerRelationTools(
       if (err) return err;
       const pool = await service.getTimeline({
         nodeId,
-        days: positiveDays(days),
+        days,
         sessionScope,
         limit: hardLimit * 2,
         _snapshot: graph,
@@ -816,7 +816,7 @@ export function registerRelationTools(
       const { days: requested, offset, limit } = args as PageArgs & { days?: number };
       const days = requested !== undefined && requested >= 0 ? requested : 7;
       const pool = await service.searchEvents({
-        days: positiveDays(days),
+        days,
         sessionScope: scope,
         limit: 200,
         _snapshot: graph,
@@ -913,7 +913,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_community_peers',
         description: [
-          '查"某人所在小圈子里其他活跃成员是谁"。基于 Louvain 社群发现 + PageRank 排序。',
+          '查"某人所在小圈子里其他活跃成员是谁"。按缓存的主社群查找，按 PageRank 降序排列。',
           '典型场景："X 平时跟谁混"、"X 的核心朋友圈"、"找跟 X 同圈子的 KOL"。',
           '注意：',
           '- 社群标签由 evictByQuota 周期性写入，新人/冷门人可能还没有标签，此时返回 communitySize=0、peers=[]。',
@@ -952,7 +952,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_community_bridge',
         description: [
-          '判断两人是否同社群 + 各自社群规模。同社群 = 在 Louvain 标签上一致。',
+          '判断两人是否同社群 + 各自社群规模。同社群 = 缓存的主社群编号一致。',
           '典型场景："X 和 Y 是同一波人吗"、"他俩跨圈了吗"。',
           '想要具体最短路径请改用 user_relation_find_path；本工具只回答"圈层归属"。',
           '注意：未跑过 evictByQuota 的节点 communityId 为 null。',
@@ -1002,7 +1002,7 @@ export function registerRelationTools(
           '  · 不传：per-community 自适应，按各社群规模独立计算 max(3, ceil(log2(comSize+1)))，大社群展示多、小社群展示少，无硬上限。',
           '  · 传 0：不限（全部展示）。',
           '  · 传 >0 整数：一刀切覆盖所有 community / bridges。',
-          '- resolution：Louvain/Leiden 分辨率 γ，默认 1.0（**SLPA 不使用该参数**）。',
+          '- resolution：Louvain/Leiden 分辨率 γ，默认按图中人数自适应（**SLPA 不使用该参数**）。',
           '  · γ > 1（如 1.5 / 2.0 / 3.0）：划得**更细更碎**——社群数变多、单社群更小。',
           '  · γ < 1（如 0.7 / 0.5）：划得**更粗**——社群数变少、单社群更大。',
           '  · 当前划分太松散（社群太多/碎片化）就降到 0.5~0.8；太粗（两群被合一起）就升到 1.5~2.5。建议从 0.5/1.0/1.5/2.0 几个挡位试，配合 modularity Q 看哪个最高。',
@@ -1571,7 +1571,7 @@ function paginate<T>(
   if (total === 0) {
     hint = `${label} 共 0 条。`;
   } else if (off >= total) {
-    hint = `${label} 共 ${total} 条，offset=${off} 已越界（最大可用 offset=${Math.max(0, total - 1)}）。`;
+    hint = `${label} 共 ${total} 条，offset=${off} 已越界（最大可用 offset=${total - 1}）。`;
   } else if (hasMore) {
     hint = `已返回 ${label} 第 ${off + 1}-${off + sliced.length} 条（共 ${total}）；还有 ${remaining} 条未返回。如需更多，传 offset=${off + sliced.length} 翻页，或加大 limit（硬上限 ${hardMaxLimit}）。`;
   } else {
@@ -1623,9 +1623,6 @@ function validateNodeId(graph: RelationGraphSnapshot, id: string, paramName: str
   return JSON.stringify({ error: `节点 "${id}" 不存在`, hint });
 }
 
-function positiveDays(days = 0) {
-  return days > 0 ? days : undefined;
-}
 function optionalText(value: string | undefined) {
   return value?.trim() || undefined;
 }

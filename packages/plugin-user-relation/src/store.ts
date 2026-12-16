@@ -23,13 +23,14 @@ import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
 
 import {
+  EntityKinds,
   EventCategories,
   PersonEventRoles,
   PersonHierarchyValues,
   RecommendedPersonEntityRoles,
   Sentiments,
 } from './types.js';
-import { EDGE_ENDPOINT_KINDS, edgeEndpoints, edgeReferences, type NodeKind, stringList } from './utils.js';
+import { EDGE_ENDPOINT_KINDS, edgeEndpoints, edgeReferences, type NodeKind, pairKeyOf, stringList } from './utils.js';
 export const RELATION_NAMESPACE = 'user-relation';
 /**
  * embedding 向量的独立命名空间（2026-08 OOM 事故后拆出）。
@@ -73,10 +74,7 @@ function vectorKey(kind: 'entity' | 'event', nodeId: string): string {
  *
  * 证据摘要参与失效判断，衰减回写不影响否决记录。
  */
-function mergeRejectKey(aId: string, bId: string): string {
-  const [x, y] = aId < bId ? [aId, bId] : [bId, aId];
-  return `${MERGE_REJECT_PREFIX}${x}|${y}`;
-}
+const mergeRejectKey = (aId: string, bId: string) => MERGE_REJECT_PREFIX + pairKeyOf(aId, bId);
 
 /** consolidate LLM 否决合并的缓存记录。 */
 export interface MergeRejectRecord {
@@ -198,7 +196,9 @@ function validRecord(prefix: string, key: string, data: Record<string, unknown>)
       data.occurrences.every(Number.isFinite)
     );
   return (
-    isText(data.name) && isText(data.entityKind) && (data.summaryStale === undefined || data.summaryStale === true)
+    isText(data.name) &&
+    EntityKinds.some(kind => kind === data.entityKind) &&
+    (data.summaryStale === undefined || data.summaryStale === true)
   );
 }
 
@@ -480,7 +480,8 @@ export class RelationStore {
     const doc = data as { v?: unknown; h?: unknown } | undefined;
     if (!doc || !Array.isArray(doc.v) || doc.v.length === 0) return undefined;
     if (doc.h !== expectedHash) return undefined;
-    return doc.v as number[];
+    for (const value of doc.v) if (!Number.isFinite(value)) return undefined;
+    return doc.v;
   }
 
   async upsertVector(kind: 'entity' | 'event', nodeId: string, vector: number[], hash: string): Promise<void> {

@@ -7,6 +7,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { settle } from '../fixtures/user-profile.js';
 
 // ════════════════════════════════════════════════════════════
 // 画像的增、改、删一律附本人原话，核对只认发言人自己写的话（存档另记的 SpokenContent，没记就是归档正文本身），片段要落在
@@ -19,7 +20,7 @@ const SESSION = 'onebot:g1';
 const PROFILE_NS = 'user:profile';
 
 /** 一条提问：content 是归档正文，spoken 是存档另记的发言人的话（不给就不记） */
-function asked(content: string, spoken?: string, userId = 'u1'): Message {
+function asked(content: string, spoken?: unknown, userId = 'u1'): Message {
   const metadata: Record<string, unknown> = { userId, platform: 'onebot' };
   if (spoken !== undefined) metadata[WellKnownMetadataKeys.SpokenContent] = spoken;
   return { role: 'user', content, metadata };
@@ -88,12 +89,6 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
   };
 }
 
-/** 等这一轮提取执行完毕：调够次数之后再让写入落完 */
-async function settle(chat: ReturnType<typeof vi.fn>, calls: number): Promise<void> {
-  await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(calls));
-  await new Promise(resolve => setTimeout(resolve, 50));
-}
-
 describe('plugin-user-profile: 原话只认发言人自己写的话', () => {
   it('引用的原文不算', async () => {
     const run = await extract(
@@ -153,6 +148,15 @@ describe('plugin-user-profile: 原话只认发言人自己写的话', () => {
     await settle(run.chat, 1);
     expect(await run.facts()).toEqual([]);
     expect(run.warns.some(w => w.includes(NOT_HIS))).toBe(true);
+  });
+
+  it('仅更新一条事实时写入本人确认的新内容', async () => {
+    const run = await extract(
+      [asked('我现在喜欢狗')],
+      { update: [{ id: 'f1', text: '喜欢狗', sourceQuote: '我现在喜欢狗' }] },
+      [{ id: 'f1', text: '喜欢猫' }],
+    );
+    await vi.waitFor(async () => expect(await run.facts()).toEqual(['喜欢狗']));
   });
 
   it('改写事实的原话同样只认他自己写的：只在引用里的不改', async () => {
@@ -258,4 +262,11 @@ describe('plugin-user-profile: 提取提示', () => {
     expect(system).toContain('"remove": [{"id": "已知事实的id", "sourceQuote": "目标用户发言中的原话片段"}]');
     expect(system).not.toContain('不需 sourceQuote');
   });
+});
+
+it('本人发言字段损坏时不从附件正文核对原话', async () => {
+  const run = await extract([asked('请总结附件。文件内容：我喜欢猫', [])], adds('喜欢猫', '我喜欢猫'));
+  await settle(run.chat, 1);
+  expect(await run.facts()).toEqual([]);
+  expect(run.warns.some(w => w.includes(NOT_HIS))).toBe(true);
 });

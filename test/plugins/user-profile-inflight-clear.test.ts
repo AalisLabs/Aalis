@@ -9,7 +9,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -99,14 +99,14 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks, memory });
+  const host = app.bind({ provide, events, hooks, services });
   const llmStub = gatedChat(reply);
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: llmStub.chat } as never);
   const cmd = captureCommands();
   host.provide.use(commands, cmd.service);
   await app.plugins.register(memoryInMemory, {});
-  if (!host.memory.present) throw new Error('memory 服务未就绪');
-  const mem = host.memory.use;
+  const mem = host.services.use.get(memory);
+  if (!mem) throw new Error('memory 服务未就绪');
   await app.plugins.register(userProfile, {
     extractEveryNMessages: 0,
     relationIncrementWitness: 0,
@@ -257,4 +257,31 @@ it('删除会话后丢弃正在提取的事实', async () => {
   llm.release();
   await new Promise(resolve => setImmediate(resolve));
   expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toEqual([]);
+});
+
+it.each(['update', 'remove', 'add'])('清空后失效的操作或重复的新增不写回档案（%s）', async kind => {
+  const { mem, llm, inbound, clearAll } = await setup(
+    { extractEveryNMessages: 1 },
+    {
+      [kind]: [{ id: 'f1', text: '喜欢猫', temporality: 'permanent', sourceQuote: '我喜欢猫' }],
+    },
+  );
+  const read = () => mem.getMetadata(PROFILE_NS, 'onebot:u1');
+  const message = said('我喜欢猫');
+  await mem.saveMessage(SESSION, message);
+  await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
+    facts: [{ id: 'f1', text: '喜欢猫', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
+    updatedAt: 1,
+  });
+  await inbound(message);
+  await llm.entered;
+  await vi.waitFor(async () => expect((await read())?.interactionCount).toBe(1));
+  if (kind !== 'add') await clearAll();
+  const before = await read();
+  const save = vi.spyOn(mem, 'saveMetadata');
+  llm.release();
+  await new Promise(resolve => setImmediate(resolve));
+  if (kind !== 'add') expect(before).toBeUndefined();
+  expect(await read()).toEqual(before);
+  expect(save).not.toHaveBeenCalled();
 });

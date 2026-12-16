@@ -248,6 +248,18 @@ describe('plugin-user-profile: 提取看这个人上次提取之后的全部发�
 });
 
 describe('plugin-user-profile: 提取在跑、失败与结转', () => {
+  it('删除的事实已不存在时本批结束，下一批不带上这句发言', async () => {
+    const run = await setup({ extractEveryNMessages: 1, extractionContextMessages: 0 });
+    const lines = chat(2, [0, 1]);
+    await run.save(lines);
+    await run.announce(lines[0]);
+    await run.calledTimes(1);
+    run.calls[0].resolve({ content: JSON.stringify({ remove: [{ id: 'f1', sourceQuote: '<m00>' }] }) });
+    await run.announce(lines[1]);
+    await run.calledTimes(2);
+    expectExactly(run.prompt(1), 2, [1]);
+  });
+
   it('提取在跑时他又说满 5 条：跑完立刻补一次，第二次只看新的 5 条', async () => {
     const run = await setup();
     const targets = range(0, 9).map(i => i * 6);

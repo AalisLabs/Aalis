@@ -546,20 +546,20 @@ export function takenGraph(
     return ok;
   };
   const seenAt = new Map<string, number>();
-  const dropped = new Set<string>();
   const keep = (node: EventNode | EntityNode) => {
     const at = latestTaken(node.evidence, taken);
-    if (at === undefined) dropped.add(node.id);
-    else seenAt.set(node.id, at);
-    return at !== undefined;
+    if (at === undefined) return false;
+    seenAt.set(node.id, at);
+    return true;
   };
   const events = snapshot.events.filter(keep);
   const entities = snapshot.entities.filter(keep);
+  const nodes = indexNodes({ persons: snapshot.persons, events, entities });
+  const linked = { person: new Set<string>() };
   const edges = snapshot.edges.filter(
-    e => latestTaken(e.evidence, taken) !== undefined && !edgeEndpoints(e).some(id => dropped.has(id)),
+    e => latestTaken(e.evidence, taken) !== undefined && markLiveEndpoints(e, nodes, linked),
   );
-  const linked = new Set(edges.flatMap(edgeEndpoints));
-  return { graph: { persons: snapshot.persons.filter(p => linked.has(p.id)), events, entities, edges }, seenAt };
+  return { graph: { persons: snapshot.persons.filter(p => linked.person.has(p.id)), events, entities, edges }, seenAt };
 }
 
 /** 过得了的证据里最晚的提取时间；一条都过不了（含没有证据）时为 undefined */
@@ -586,6 +586,27 @@ export const EDGE_ENDPOINT_KINDS: Record<RelationEdge['kind'], readonly [NodeKin
   'entity-entity': ['entity', 'entity'],
 };
 
+export function indexNodes(snap: Pick<RelationGraphSnapshot, 'persons' | 'events' | 'entities'>) {
+  return {
+    person: new Map(snap.persons.map(p => [p.id, p])),
+    event: new Map(snap.events.map(e => [e.id, e])),
+    entity: new Map(snap.entities.map(e => [e.id, e])),
+  };
+}
+
+function markLiveEndpoints(
+  edge: RelationEdge,
+  nodes: ReturnType<typeof indexNodes>,
+  linked: Partial<Record<NodeKind, Set<string>>>,
+) {
+  const [from, to] = edgeEndpoints(edge);
+  const [a, b] = EDGE_ENDPOINT_KINDS[edge.kind];
+  if (!nodes[a].has(from) || !nodes[b].has(to)) return false;
+  linked[a]?.add(from);
+  linked[b]?.add(to);
+  return true;
+}
+
 /**
  * 孤儿判定（`pruneOrphans` 与 `/relation orphans` 共用同一口径，后者在这一轮取得到的那部分图上判）：
  * - 悬空边：任一端点指向不存在的节点（节点被绕过级联删除时可能残留）；
@@ -598,23 +619,9 @@ export function findOrphans(snap: RelationGraphSnapshot): {
   events: EventNode[];
   entities: EntityNode[];
 } {
-  const existing: Record<NodeKind, Set<string>> = {
-    person: new Set(snap.persons.map(p => p.id)),
-    event: new Set(snap.events.map(e => e.id)),
-    entity: new Set(snap.entities.map(e => e.id)),
-  };
+  const existing = indexNodes(snap);
   const referenced: Record<NodeKind, Set<string>> = { person: new Set(), event: new Set(), entity: new Set() };
-  const danglingEdges: RelationEdge[] = [];
-  for (const e of snap.edges) {
-    const [fromKind, toKind] = EDGE_ENDPOINT_KINDS[e.kind];
-    const [from, to] = edgeEndpoints(e);
-    if (!existing[fromKind].has(from) || !existing[toKind].has(to)) {
-      danglingEdges.push(e);
-      continue;
-    }
-    referenced[fromKind].add(from);
-    referenced[toKind].add(to);
-  }
+  const danglingEdges = snap.edges.filter(e => !markLiveEndpoints(e, existing, referenced));
   return {
     danglingEdges,
     persons: snap.persons.filter(p => !referenced.person.has(p.id)),
@@ -666,6 +673,8 @@ export function isEdgeSelfLoop(e: RelationEdge): boolean {
   const [a, b] = EDGE_ENDPOINT_KINDS[e.kind];
   return a === b && from === to;
 }
+
+export const pairKeyOf = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 /** 建边与合并共用的去重键。无向边按字典序排列端点，账号与关系词可含分隔符。角色边按 foldRoleEdges 折叠。 */
 export function edgeDedupKey(e: RelationIdentity): string {
@@ -946,21 +955,16 @@ export function computeAdaptiveResolution(snap: RelationGraphSnapshot): number {
 
 /**
  * Louvain 在无向加权图上按邻接表插入顺序做局部移动，再把社群缩成节点做第二轮。
- * 分辨率 γ 默认 1，越大划分越细。非正数或非有限值取默认值，其余限制在 0.01 到 100。
+ * 分辨率 γ 越大划分越细，取值范围为 0.01 到 100。
  */
-export function computeLouvain(snap: RelationGraphSnapshot, opts?: { resolution?: number }): Map<string, string> {
-  return louvainPartition(buildUndirectedAdj(snap), opts);
+export function computeLouvain(snap: RelationGraphSnapshot, gamma: number): Map<string, string> {
+  return louvainPartition(buildUndirectedAdj(snap), gamma);
 }
 
-function louvainPartition(adj: LouvainAdj, opts?: { resolution?: number }): Map<string, string> {
+function louvainPartition(adj: LouvainAdj, gamma: number): Map<string, string> {
   // 单轮局部移动的最大扫描次数与最小 ΔQ 改进阈值
   const maxIter = 10;
   const minImp = 1e-6;
-  const gamma = (() => {
-    const raw = opts?.resolution ?? 1.0;
-    if (!Number.isFinite(raw) || raw <= 0) return 1.0;
-    return Math.max(0.01, Math.min(raw, 100));
-  })();
 
   const allIds = Array.from(adj.keys());
   if (allIds.length === 0) return new Map();
@@ -1084,10 +1088,10 @@ function louvainPartition(adj: LouvainAdj, opts?: { resolution?: number }): Map<
  *
  * Agent 视角：当怀疑 Louvain 把两群明显没交集的人分到同一社群时，换 leiden 跑一次能看到更细的划分。
  */
-export function computeLeiden(snap: RelationGraphSnapshot, opts?: { resolution?: number }): Map<string, string> {
+export function computeLeiden(snap: RelationGraphSnapshot, gamma: number): Map<string, string> {
   // Step 1: 先跑 Louvain
   const adj = buildUndirectedAdj(snap);
-  const louvain = louvainPartition(adj, opts);
+  const louvain = louvainPartition(adj, gamma);
   if (louvain.size === 0) return louvain;
 
   // Step 2: 按 Louvain 社群分组，组内做 BFS 连通分量
@@ -1301,11 +1305,11 @@ export function clusterEntitiesByPairs(
   const rank = new Map<string, number>();
   const find = (x: string): string => {
     let cur = x;
-    while ((parent.get(cur) ?? cur) !== cur) cur = parent.get(cur)!;
+    while (parent.get(cur) !== cur) cur = parent.get(cur)!;
     // 路径压缩
     let p = x;
-    while ((parent.get(p) ?? p) !== cur) {
-      const next = parent.get(p) ?? p;
+    while (parent.get(p) !== cur) {
+      const next = parent.get(p)!;
       parent.set(p, cur);
       p = next;
     }
@@ -1358,7 +1362,6 @@ export function pickCanonicalByMergeScore(
   nodeById: ReadonlyMap<string, { evidence?: readonly unknown[] }>,
   edgeStats: ReadonlyMap<string, { weightSum: number; edgeCount: number }>,
 ): string {
-  if (members.size === 0) return '';
   // 簇内 max 归一化基准
   let maxW = 0;
   let maxE = 0;
@@ -1402,9 +1405,8 @@ export function computeEdgeStats(
     stats.set(id, cur);
   };
   for (const e of edges) {
-    const w = typeof e.weight === 'number' ? e.weight : 0;
     edgeEndpoints(e).forEach((id, i) => {
-      if (EDGE_ENDPOINT_KINDS[e.kind][i] === kind) bump(id, w);
+      if (EDGE_ENDPOINT_KINDS[e.kind][i] === kind) bump(id, e.weight);
     });
   }
   return stats;
@@ -1415,7 +1417,7 @@ export function computeEdgeStats(
  * consolidate event 阶段用于 embedding-based 文本相似度。
  */
 export function cosineSimilarity(a: number[], b: number[]): number {
-  if (!a || !b || a.length === 0 || a.length !== b.length) return 0;
+  if (a.length !== b.length) return 0;
   let dot = 0;
   let na = 0;
   let nb = 0;
@@ -1436,8 +1438,8 @@ export function cosineSimilarity(a: number[], b: number[]): number {
  * 自动 normalizeName（去空白/小写/全半角合并），空串返回 0。
  */
 export function jaccardChars(a: string, b: string): number {
-  const sa = normalizeName(a || '');
-  const sb = normalizeName(b || '');
+  const sa = normalizeName(a);
+  const sb = normalizeName(b);
   if (!sa || !sb) return 0;
   const setA = new Set(Array.from(sa));
   const setB = new Set(Array.from(sb));
@@ -1487,7 +1489,7 @@ export function hash64x2(input: string): string {
  * 当节点的 title/summary 发生变化时，hash 自动变 → consolidate 阶段触发重新 embed。
  */
 export function computeEventEmbeddingHash(title: string, summary?: string): string {
-  return hash64x2(`${(title || '').trim()}\n${(summary || '').trim()}`);
+  return hash64x2(`${title.trim()}\n${(summary || '').trim()}`);
 }
 
 /**
@@ -1496,7 +1498,7 @@ export function computeEventEmbeddingHash(title: string, summary?: string): stri
  * entityKind 加入 hash 是有意为之：同名跨 kind 视为不同实体，各自独立 embed。
  */
 export function computeEntityEmbeddingHash(name: string, summary?: string, entityKind?: string): string {
-  return hash64x2(`${entityKind ?? ''}\n${(name || '').trim()}\n${(summary || '').trim()}`);
+  return hash64x2(`${entityKind ?? ''}\n${name.trim()}\n${(summary || '').trim()}`);
 }
 
 /**
