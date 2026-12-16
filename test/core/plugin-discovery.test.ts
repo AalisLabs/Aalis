@@ -1405,10 +1405,10 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     expect(ran).toEqual(['other', 'second']);
   });
 
-  it('导入途中开始停机：落定的定义不交给配置同步', async () => {
+  it('导入途中开始停机：落定的定义不交给配置同步，prepare 一次也不调', async () => {
     const w = world();
     const gate = deferred<PluginDefinition>();
-    const prepared: PluginDefinition[] = [];
+    const prepared: PluginDefinition[][] = [];
     const discovery = createPluginDiscovery(
       w.app,
       {
@@ -1420,7 +1420,7 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
       w.store,
       {
         prepare(definitions) {
-          prepared.push(...definitions);
+          prepared.push(definitions);
           return definitions;
         },
       },

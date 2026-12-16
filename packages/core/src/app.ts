@@ -121,7 +121,9 @@ export class App {
     // 返回给调用方时表里只有内核收下的：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的已是这里
     // 写下的一份。登记在内核受理之后写。换配置在交给内核之前写、被拒就还原：内核受理重载时当场叫停在跑的那一次，
     // 它的取消监听就在这个调用栈里跑，那时这个实例的定义已经换上，配置也要是新的一份；监听里又受理了一次换配置的，
-    // 那一次写在后，留下的就是它
+    // 那一次写在后，留下的就是它。还原只在表里还是预写的这一份时做：内核读新定义的字段时重入、受理了的另一次写（换配置，
+    // 或卸掉后用同一个 id 再登记）不是这一次的，这一次被拒不动它。没有重入时表里就是预写的这一份（刚拷出来的对象，别处拿不到），
+    // 与无条件还原同一个结果
     this.plugins = {
       ...manage,
       register: (definition, given, instanceId, options) => {
@@ -154,8 +156,10 @@ export class App {
         configs.set(instanceId, next);
         const accepted = manage.reload(instanceId, change);
         if (accepted !== false) trim();
-        else if (before) configs.set(instanceId, before);
-        else configs.delete(instanceId);
+        else if (configs.get(instanceId) === next) {
+          if (before) configs.set(instanceId, before);
+          else configs.delete(instanceId);
+        }
         return accepted;
       },
       getPlugin: instanceId => {

@@ -182,6 +182,24 @@ describe('内核没受理的不记、不换', () => {
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
   });
 
+  it('新定义的字段取值时重入、给同一个实例换了配置，外面这次随后被拒：留下的是里面受理的那一份', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    await app.plugins.register(reader('p', seen), { v: 1 });
+    let inner: false | Promise<true> | undefined;
+    const broken = {
+      name: 'p',
+      get apply() {
+        inner = app.plugins.reload('p', { config: { v: 3 } });
+        throw new Error('新定义读不了');
+      },
+    } as never;
+    expect(app.plugins.reload('p', { definition: broken, config: { v: 2 } })).toBe(false);
+    expect(await inner).toBe(true);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 3 });
+    expect(seen).toEqual([{ v: 1 }, { v: 3 }]);
+  });
+
   it('停机之后的登记与换配置：被拒，记着的不变', async () => {
     const app = makeApp();
     await app.plugins.register(reader('p', []), { v: 1 });
