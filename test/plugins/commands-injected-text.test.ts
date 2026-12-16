@@ -25,7 +25,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 只有人亲手写的文字才执行指令：真人入站（不带 source）照常解析；带 source 的注入只有声明了 ownerApproved 的
-// （定时任务：建任务时 owner 过目过原文）照常解析，其余当普通消息往下走，判据不看 source 的名字。
+// （定时任务：配置文件里的、计划任务页建的）照常解析，其余当普通消息往下走，判据不看 source 的名字。
 // 真实的网关、指令、权限、工具、子代理与定时任务插件（编排的发消息节点与 agent 节点经子代理插件的同一套送达，来源与传话、
 // 任务相同）；指令是两条探针：halt 与 /shutdown 同为 2 级（续做等名单是 owner 的注入以 owner 身份到达），probe 是 0 级、
 // 不确认（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
@@ -148,6 +148,17 @@ describe('其余带 source 的注入：不过指令解析，当普通消息交�
     expect(s.ran).toEqual([]);
     expect(s.passed.map(m => [m.sessionId, m.source])).toEqual([[CHILD, 'subagent:task']]);
     expect(s.passed[0].content).toMatch(/：\/halt$/);
+  });
+
+  it('她替 owner 用工具建的定时任务', async () => {
+    const s = await setup();
+    const job = { name: 'j', interval: 3600, content: '/halt' };
+    await s.host.tools.use.execute('scheduler_create_job', job, ownerCall);
+    const done = s.settled();
+    await s.host.services.use.get(scheduler)!.triggerJob('j');
+    await done;
+    expect(s.ran).toEqual([]);
+    expect(s.passed).toMatchObject([{ content: '/halt', sessionId: PARENT, source: 'scheduler', people: [OWNER] }]);
   });
 
   it('会话之间传的话', async () => {

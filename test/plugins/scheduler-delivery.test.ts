@@ -78,6 +78,43 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
   return { app, pages, messages, mem, host, service, handlers, svc: service() };
 }
 
+it('任务里的指令只在内容是人写下的时候执行：配置文件里的、计划任务页建的与改过的声明 ownerApproved，她用工具建的与服务没写明的不声明；重载之后一样', async () => {
+  const owner = { platform: 'webui', userId: 'console' };
+  const { app, pages, host, handlers, service } = await boot([{ ...basic, name: '配置里的', interval: 3600 }]);
+  const approved: Record<string, boolean | undefined> = {};
+  host.events.use.on('inbound:message', msg => {
+    approved[msg.content] = msg.ownerApproved;
+  });
+  const input = { sessionId: 'target', platform: 'internal', enabled: true, interval: 3600 };
+  for (const name of ['她建的', '她建的页面改过']) {
+    const made = await handlers.get('scheduler_create_job')!(
+      { name, interval: 3600, content: name, sessionId: 'target' },
+      toolContext({ sessionId: 'target', people: [owner] }),
+    );
+    expect(JSON.parse(String(made))).toMatchObject({ ok: true });
+  }
+  await pages.act('scheduler', 'createJob', { input: { ...input, name: '页面建的', content: '页面建的' } });
+  await pages.act('scheduler', 'editJob', { rowKey: '她建的页面改过', input: { ...input, content: '她建的页面改过' } });
+  service().addJob({ ...basic, name: '服务没写明', content: '服务没写明', interval: 3600 });
+  service().addJob({ ...basic, name: '服务写明', content: '服务写明', interval: 3600, ownerApproved: true });
+  const expected = {
+    first: true,
+    她建的: undefined,
+    她建的页面改过: true,
+    页面建的: true,
+    服务没写明: undefined,
+    服务写明: true,
+  };
+  for (const when of ['建好之后', '重载之后']) {
+    for (const job of service().getJobs()) await service().triggerJob(job.name);
+    expect(approved, when).toStrictEqual(expected);
+    for (const key of Object.keys(approved)) delete approved[key];
+    // 不是 owner 经工具建的重复任务，两次投递至少隔 limits.minIntervalMinutes（默认十分钟）；这里没有权限服务，谁都不算 owner
+    await vi.advanceTimersByTimeAsync(600_000);
+    await app.plugins.reload(schedulerPlugin.name);
+  }
+});
+
 it('混填间隔和一次性时间的配置在删除后不再触发', async () => {
   const { svc, messages, pages } = await boot([{ ...basic, interval: 5, runAt: soon }]);
   expect(svc.getJobs()[0].nextRun).toBe(0);
@@ -131,8 +168,8 @@ it('无法解析的 runAt 不能在页面报成功并替换原定时器', async 
   expect({ accepted: result.status === 200, messages }).toEqual({ accepted: false, messages: ['first'] });
 });
 
-it('存档的 enabled 写成字符串时不能按启用执行并覆盖原文件', async () => {
-  const original = JSON.stringify({ jobs: [{ ...basic, runAt: soon, enabled: 'false' }], onceFired: {} });
+it.each(['enabled', 'ownerApproved'])('存档的 %s 写成字符串时不执行这条任务，也不覆盖原文件', async field => {
+  const original = JSON.stringify({ jobs: [{ ...basic, runAt: soon, [field]: 'false' }], onceFired: {} });
   const { messages, mem } = await boot([], memoryStorage({ [path]: original }));
   await vi.advanceTimersByTimeAsync(2000);
   expect({ messages, same: mem.files.get(path) === original }).toEqual({ messages: [], same: true });

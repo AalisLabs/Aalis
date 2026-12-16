@@ -60,6 +60,11 @@ interface SchedulerJobConfig {
   people?: string[];
   /** 发送给 Agent 的消息内容 */
   content: string;
+  /**
+   * 内容是 people 亲手写下的：到点的消息声明 ownerApproved，里面的指令照常解析。配置文件里的任务与计划任务页交来的都算；模型
+   * 写的不算，不给即不算，指令只当普通消息交给她
+   */
+  ownerApproved?: boolean;
   /** 是否启用 */
   enabled: boolean;
   /** 是否处于暂停状态（运行时态，但需要随动态任务持久化，避免重启后自动恢复） */
@@ -128,8 +133,8 @@ interface JobRuntime {
 // ──────────── 调度器服务接口 ────────────
 
 /**
- * 任务触发时的消息声明 ownerApproved：内容里的指令照常解析，按任务的 people（建任务的人）此刻的等级与权限组判，与他们亲手输入的
- * 相同。经 addJob、setJob 交来的 people 要如实写建任务的人
+ * 经 addJob、setJob 交来的 people 要如实写建任务的人，那一轮按他们此刻的等级与权限组判。内容是他们亲手写下的才给 ownerApproved：
+ * 里面的指令照他们亲手输入的执行；别人能左右的文字（聊天内容、模型的产出、抓回来的网页）不给
  */
 export interface SchedulerService {
   getJobs(): Array<{
@@ -465,6 +470,7 @@ async function run(caps: Caps): Promise<void> {
       platform: input.platform,
       people: [identityKey(caller.platform, caller.userId)],
       content,
+      ownerApproved: true,
       enabled: input.enabled,
       paused: input.paused,
     });
@@ -649,6 +655,7 @@ async function run(caps: Caps): Promise<void> {
           typeof j.content !== 'string' ||
           (j.enabled !== undefined && typeof j.enabled !== 'boolean') ||
           (j.paused !== undefined && typeof j.paused !== 'boolean') ||
+          (j.ownerApproved !== undefined && typeof j.ownerApproved !== 'boolean') ||
           (j.cron !== undefined && typeof j.cron !== 'string') ||
           (j.interval !== undefined &&
             (typeof j.interval !== 'number' || !Number.isFinite(j.interval) || j.interval <= 0)) ||
@@ -674,6 +681,7 @@ async function run(caps: Caps): Promise<void> {
           platform: j.platform,
           people: hasPeople ? (j.people as string[]) : [],
           content: j.content,
+          ownerApproved: j.ownerApproved,
           enabled: j.enabled ?? true,
           paused: j.paused,
           targetGeneration: j.targetGeneration ?? 0,
@@ -758,13 +766,12 @@ async function run(caps: Caps): Promise<void> {
       await events.use.emit('scheduler:job:start', jobName);
       if (!canDeliver(rt, once && fromConfig)) return false;
 
-      // 声明 ownerApproved：内容里的指令照常解析，按建任务的人此刻的权限判（见 SchedulerService）
       const message: IncomingMessage = {
         content: rt.config.content,
         sessionId: rt.config.sessionId,
         platform: rt.config.platform,
         source: 'scheduler',
-        ownerApproved: true,
+        ownerApproved: rt.config.ownerApproved,
         // 代谁执行：执行守卫按消息的 people 认这一轮的人，从而让 scheduler 触发的 AI 走**建任务那一轮**的人此刻的权限。
         // **只透传，不发明身份**：没有名单或拆不开即空名单（匿名）。这里回填 `webui:console` 就是 owner 快速通道。
         people: parsePeople(rt.config.people) ?? [],
@@ -1573,7 +1580,7 @@ export function resolveConfig(cfg: ConfigOf<typeof configSchema>): SchedulerConf
   return {
     jobs: cfg.jobs.map(j => {
       const name = j.name ?? 'unnamed';
-      return { ...j, name, sessionId: j.sessionId ?? `scheduler::${name}` };
+      return { ...j, name, sessionId: j.sessionId ?? `scheduler::${name}`, ownerApproved: true };
     }),
     persistPath: resolvePersistPath(cfg.persistPath),
   };
