@@ -3,14 +3,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import * as sessions from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { type Harness, language, main, renderApp, requests, server, setupDialogs } from './harness.js';
-import { agentMessage, approval, push, snapshot, toolCall, turn, userMessage } from './items.js';
+import { agentMessage, approval, push, queue, snapshot, toolCall, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
-// 审批卡：挂在工具卡下面，事实取会话服务按展示种类给出的命令、目录与 diff，没声明的逐字列出全部参数，显示前一律清洗、
-// 完整列出不限高；批准、这一轮都批（卡上有这一项时）与拒绝（拒绝可附理由），不显示倒计时，出现时不抢输入框的焦点；结算后收成工具行上的一句
+// 审批卡：在排队消息和输入框上面，事实取会话服务按展示种类给出的命令、目录与 diff，没声明的逐字列出全部参数，显示前一律清洗、
+// 完整列出，原因、申请项与事实一同滚动；批准、这一轮都批（卡上有这一项时）与拒绝（拒绝可附理由），不显示倒计时，出现时不抢输入框的焦点；结算后收成工具行上的一句
 // （结果、原因与时间），刷新后从条目恢复
 // ════════════════════════════════════════════════════════════
 
@@ -80,7 +81,144 @@ describe('审批卡', () => {
     expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
   });
 
-  it('挂在工具卡下面：标题带工具名，命令与目录，只有批准与拒绝两种决定（拒绝可附理由），没有倒计时；工具行写「等你批准」', async () => {
+  it('只在排队消息和输入框上方按时间线顺序画本会话收到的审批，优先用推送，撤卡不等工具行更新', async () => {
+    const second = toolCall('c2', 'write', { status: 'running', approvalId: 'ap2' });
+    const waiting = toolCall('c3', 'read', { status: 'running', approvalId: 'ap3' });
+    const queued = queue([
+      { speaker: { platform: 'webui', userId: 'console', owner: true }, text: '排着', attachments: 0 },
+    ]);
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec, second, waiting, agentMessage('m1', '后续内容'), queued], {
+          approvals: [approval('ap2', { tool: 'write', callId: 'c2' }), execApproval, approval('other')],
+        }),
+    });
+    const log = within(await timeline());
+    expect(log.queryAllByRole('region', { name: '审批' })).toHaveLength(0);
+    expect(log.getAllByRole('button', { name: /等你批准/ })).toHaveLength(3);
+    const [first, last] = main().getAllByRole('region', { name: '审批' });
+    const list = main().getByRole('list', { name: '排着的消息' });
+    expect(first.previousElementSibling?.matches('.panel-body[data-anchor="end"]')).toBe(true);
+    expect(first.nextElementSibling).toBe(last);
+    expect(last.nextElementSibling).toBe(list);
+    expect(list.nextElementSibling?.matches('form.composer')).toBe(true);
+    expect(first.textContent).toContain('npm run lint');
+    expect(last.textContent).toContain('write');
+    act(() => server().notify('approval/requested', { approval: { ...execApproval, reason: '新原因' } }));
+    expect(first.textContent).toContain('新原因');
+    act(() =>
+      server().notify('approval/settled', { approvalId: 'ap1', state: 'approved', source: 'answer', at: Date.now() }),
+    );
+    expect(main().getAllByRole('region', { name: '审批' })).toEqual([last]);
+  });
+
+  it('卡片最高半屏，长原因、申请项和事实同区滚动，标题、审批人和应答控件留在外面', async () => {
+    const request = approval('ap1', {
+      reason: '需要访问项目目录。'.repeat(80),
+      asks: ['访问目录'],
+      facts: { command: 'make', cwd: '/repo', params: { debug: true } },
+    });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [request] }),
+    });
+    const node = main().getByRole('region', { name: '审批' });
+    const content = card().getByRole('region', { name: '审批内容' });
+    expect(content.tabIndex).toBe(0);
+    expect(content.textContent).toContain(request.reason);
+    expect(content.textContent).toContain('申请的项：访问目录');
+    expect(content.textContent).toContain('make');
+    expect(content.textContent).toContain('/repo');
+    expect(content.textContent).toContain('debug: true');
+    expect(within(content).getByText('其他参数')).toBeTruthy();
+    expect(content.textContent).not.toMatch(/要执行|owner/);
+    expect(within(content).queryByRole('button')).toBeNull();
+    fireEvent.click(card().getByRole('button', { name: '拒绝并附理由' }));
+    expect(content.contains(card().getByRole('textbox', { name: '拒绝的理由' }))).toBe(false);
+    expect(within(content).queryByRole('button')).toBeNull();
+    const style = document.createElement('style');
+    style.textContent = readFileSync(join(CLIENT_SRC, 'workbench/ApprovalCard.css'), 'utf-8');
+    document.head.append(style);
+    onTestFinished(() => style.remove());
+    expect(getComputedStyle(node).display).toBe('flex');
+    expect(getComputedStyle(node).flexDirection).toBe('column');
+    expect(getComputedStyle(node).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(node).maxHeight).toBe('50dvh');
+    expect(getComputedStyle(content).overflowY).toBe('auto');
+  });
+
+  it('只有目录时也能在审批内容区查看，空命令仍按命令展示', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec], { approvals: [approval('ap1', { facts: { cwd: '/repo', params: {} } })] }),
+    });
+    expect(card().getByRole('region', { name: '审批内容' }).textContent).toContain('/repo');
+    act(() =>
+      server().notify('approval/requested', { approval: approval('ap1', { facts: { command: '', params: {} } }) }),
+    );
+    expect(card().getByText('要执行一条命令：exec')).toBeTruthy();
+    expect(card().getByRole('region', { name: '审批内容' }).querySelector('pre')?.textContent).toBe('');
+  });
+
+  it('只在有审批卡时增加会话连接状态监听，撤卡即释放', async () => {
+    const session = sessions.createSessionClient();
+    vi.spyOn(sessions, 'createSessionClient').mockReturnValue(session);
+    const { onState } = session;
+    let active = 0;
+    vi.spyOn(session, 'onState').mockImplementation(listener => {
+      const off = onState(listener);
+      active++;
+      return () => {
+        active--;
+        off();
+      };
+    });
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([turn('t1'), exec]) });
+    await timeline();
+    const before = active;
+    act(() => server().notify('approval/requested', { approval: execApproval }));
+    expect(active).toBe(before + 1);
+    act(() =>
+      server().notify('approval/settled', { approvalId: 'ap1', state: 'approved', source: 'answer', at: Date.now() }),
+    );
+    expect(active).toBe(before);
+  });
+
+  it('会话服务停用时连同时间线收起审批，只显示一次停用原因', async () => {
+    app = await renderApp('/s/s1', { 'session/subscribe': () => waiting('a1') });
+    expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
+    act(() => server().drop(4013, '会话服务不在'));
+    expect(main().getByText('会话服务未启用')).toBeTruthy();
+    expect(main().queryByRole('region', { name: '审批' })).toBeNull();
+  });
+
+  it('重连后订阅失败时不显示快照里的审批', async () => {
+    let fail = false;
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => {
+        if (fail) throw new Error('会话读不了');
+        return waiting('a1');
+      },
+    });
+    expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
+    fail = true;
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+    await main().findByText(/会话读不了/);
+    expect(main().queryByRole('region', { name: '审批' })).toBeNull();
+  });
+
+  it('没有事实时审批内容仍可聚焦并显示原因，提交期间所有应答按钮禁用', async () => {
+    app = await renderApp('/s/s1', { 'session/subscribe': () => waiting('a1') });
+    const content = card().getByRole('region', { name: '审批内容' });
+    expect(content.tabIndex).toBe(0);
+    expect(content.textContent).toBe('原因：申请a1');
+    fireEvent.click(card().getByRole('button', { name: '批准' }));
+    for (const button of card().getAllByRole('button')) expect(button.hasAttribute('disabled')).toBe(true);
+    await act(async () => server().reply('approval/respond', {}));
+    expect(card().getByRole('button', { name: '批准' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('标题带工具名，命令与目录，只有批准与拒绝两种决定（拒绝可附理由），没有倒计时；工具行写「等你批准」', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval] }),
     });
@@ -153,7 +291,7 @@ describe('审批卡', () => {
             approvals: [
               approval('ap1', {
                 tool: 'file_write',
-                facts: { diff: { path: 'src/a.ts', patch: ' keep\n-old\n+new\u202E' }, params: {} },
+                facts: { diff: { path: 'src/a.ts', patch: ' keep\n-old\n+new\u202E' }, params: { encoding: 'utf8' } },
               }),
               approval('ap3', {
                 tool: 'web_fetch',
@@ -168,6 +306,8 @@ describe('审批卡', () => {
     const [diff, generic] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
     expect(diff.getByText('要改动文件：file_write')).toBeTruthy();
     expect(diff.getByText('src/a.ts')).toBeTruthy();
+    expect(diff.getByText('其他参数')).toBeTruthy();
+    expect(diff.getByText('encoding: utf8')).toBeTruthy();
     const rows = [...(diff.getByText('keep').closest('pre')?.children ?? [])];
     expect(rows.map(row => [(row as HTMLElement).dataset.op, row.textContent])).toEqual([
       ['context', ' keep'],
@@ -175,6 +315,7 @@ describe('审批卡', () => {
       ['added', '+new⟨U+202E⟩'],
     ]);
     expect(generic.getByText('要调用 web_fetch')).toBeTruthy();
+    expect(generic.queryByText('其他参数')).toBeNull();
     expect(generic.getByText(/depth: 2/).textContent).toBe(
       'url: https://a.example/⟨U+202E⟩gnp.exe\ndepth: 2\nbody: 第一行\n  第二行',
     );
@@ -195,7 +336,7 @@ describe('审批卡', () => {
     expect(card.querySelector('.diff-view')?.children).toHaveLength(0);
   });
 
-  it('卡上的命令、参数与 diff 完整显示，不设行数上限、不在框内滚动：长串空白后面的半截照样在卡上', async () => {
+  it('卡上的命令、参数与 diff 完整显示，在可聚焦的审批内容区滚动，不截行：长串空白后面的半截照样在卡上', async () => {
     const hidden = `echo ok${' '.repeat(500)}&& rm -rf ~`;
     const script = Array.from({ length: 8 }, (_, i) => `step ${i}`).join('\n');
     const patch = Array.from({ length: 30 }, (_, i) => `+line ${i}`).join('\n');
@@ -226,7 +367,9 @@ describe('审批卡', () => {
     });
     await timeline();
     const cards = screen.getAllByRole('region', { name: '审批' });
-    const [long, lines, diff, generic] = cards.map(node => within(node));
+    const [long, lines, diff, generic] = cards.map(node =>
+      within(within(node).getByRole('region', { name: '审批内容' })),
+    );
     expect(long.getByText(hidden, { normalizer: text => text })).toBeTruthy();
     expect(lines.getByText(script, { normalizer: text => text })).toBeTruthy();
     expect(diff.getAllByText(/^line \d+$/)).toHaveLength(30);
@@ -309,7 +452,9 @@ describe('审批卡', () => {
     });
     await timeline();
     fireEvent.click(card().getByRole('button', { name: '拒绝' }));
-    expect((await card().findByRole('alert')).textContent).toContain('内容哈希对不上');
+    const alert = await card().findByRole('alert');
+    expect(alert.textContent).toContain('内容哈希对不上');
+    expect(card().getByRole('region', { name: '审批内容' }).contains(alert)).toBe(false);
   });
 
   it('推来时不抢输入框的焦点；结算后收成工具行上的一句，卡片消失', async () => {
@@ -516,6 +661,7 @@ describe('审批卡', () => {
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const approvalCard = within(screen.getByRole('region', { name: 'Approval' }));
     expect(log.getByRole('button', { name: /Run npm run lint/ }).textContent).toContain('Awaiting your approval');
+    expect(approvalCard.getByRole('region', { name: 'Approval details' }).tabIndex).toBe(0);
     expect(approvalCard.getByText('Wants to run a command: exec')).toBeTruthy();
     expect(approvalCard.getAllByRole('button').map(button => button.textContent)).toEqual([
       'Approve',

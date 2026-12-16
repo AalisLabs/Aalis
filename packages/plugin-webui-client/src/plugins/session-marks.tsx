@@ -15,7 +15,7 @@ import { type LayerInfo, type LayerOrder, labelIn, layerAddress, layerTitle, use
 import { useSessionQuery } from '../settings/setting-rows';
 import './session-marks.css';
 
-// 插件详情里可按会话设置的项：名字旁标「可按会话设置」；全局之外另有设过的，再标「另有 N 处设置」，点开在这一项下面逐个
+// 插件详情里可按会话设置的项：配置表另标明改了不重载；全局之外另有设过的，再标「另有 N 处设置」，点开在这一项下面逐个
 // 列出在哪（层、会话，子会话带父会话）与设成了什么，每处可点进设置的那一层或那个会话的「设置」标签。数据取自会话协议的
 // session/config/overrides，设置变了（session/config/changed）重取；没取到时名字旁写没取到的原因，点按重取。会话设置服务不在
 // （功能位 settings 为假）时都不出现
@@ -81,7 +81,7 @@ export function useSessionMarks(
   return {
     badges: (
       <>
-        <Badge>{tr('sessionSettable')}</Badge>
+        <Badge>{tr(field.session.preference === undefined ? 'sessionSettableNoReload' : 'sessionSettable')}</Badge>
         {places && 'error' in places && (
           <IconButton
             icon={CircleAlert}

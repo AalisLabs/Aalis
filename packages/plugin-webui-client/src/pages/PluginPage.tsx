@@ -32,7 +32,7 @@ export function PluginPage() {
       {page ? (
         <OpenPage key={paths.page(refOf(page))} page={page} />
       ) : (
-        <Panel title={tr('pageHeading')} back={paths.home}>
+        <Panel title={tr('pageHeading')} back={paths.pages}>
           <PageMissing instance={instance} />
         </Panel>
       )}
@@ -65,7 +65,7 @@ function OpenPage({ page }: { page: Localized<PageView> }) {
     <Panel
       title={page.title}
       meta={instanceName(page.instance)}
-      back={paths.home}
+      back={paths.pages}
       actions={
         <>
           <IconButton icon={RotateCw} label={tr('refresh')} onClick={reload} />
@@ -85,7 +85,7 @@ function OpenPage({ page }: { page: Localized<PageView> }) {
 }
 
 /** 固定到图标栏：再按一次取消；布局记录没取到时写明原因，点它重试 */
-function PinButton({ page }: { page: Localized<PageView> }) {
+export function PinButton({ page }: { page: Localized<PageView> }) {
   const { layout, layoutError, retry, changeLayout } = usePages();
   const toast = useToast();
   const host = useHost();

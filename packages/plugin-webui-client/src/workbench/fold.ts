@@ -18,8 +18,11 @@ export function displayOf({ display }: ToolCallItem): Display | undefined {
   return display?.kind === 'command' || display?.kind === 'file-change' ? display : undefined;
 }
 
-/** 等人批准：收起会把审批卡藏起来 */
-export const awaitingApproval = (item: ToolCallItem) => item.approvalId !== undefined && item.settlement === undefined;
+/** 等人批准的调用要在时间线上单独占一行 */
+export const awaitingApproval = (
+  item: ToolCallItem,
+): item is ToolCallItem & { approvalId: string; settlement?: undefined } =>
+  item.approvalId !== undefined && item.settlement === undefined;
 
 /** 不占行的条目：只为找工具、本身不做事的调用（lookup），也不把一批隔开；失败的与等审批的照常显示 */
 export const hidden = (item: Entry) =>

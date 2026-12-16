@@ -9,7 +9,7 @@ import { Disclosure } from '../components/Disclosure';
 import { Menu } from '../components/Menu';
 import { StatusText } from '../components/StatusText';
 import { useToast } from '../components/Toast';
-import { type Approval, appDisplayName, useFeatures } from '../connection';
+import { appDisplayName, useFeatures } from '../connection';
 import { clockTime, compactNumber, duration, speakerName } from '../format';
 import { text, tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
@@ -188,8 +188,6 @@ interface TimelineProps {
   personal?: boolean;
   items: readonly TimelineItem[];
   streaming: ReadonlySet<string>;
-  /** 按 id 找这次调用未结的审批：推给这条连接的，或订阅快照里带来的 */
-  approvalOf(approvalId: string): Approval | undefined;
   running: boolean;
   /** 最近一轮被打断、没在跑（会话摘要的 interrupted） */
   interrupted: boolean;
@@ -553,7 +551,6 @@ function Entry({ item, last, ...props }: EntryProps) {
           sessionId={sessionId}
           open={fold.isOpen(item.itemId)}
           onToggle={() => fold.toggle(item.itemId)}
-          approval={item.approvalId === undefined ? undefined : props.approvalOf(item.approvalId)}
           openLog={props.openLog}
         />
       );

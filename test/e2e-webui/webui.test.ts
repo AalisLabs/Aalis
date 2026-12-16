@@ -83,9 +83,11 @@ const CHUNK_MS = 60;
 const EXTERNAL_IMAGE = 'https://img.example.invalid/cat.png';
 const DEPLOY = 'zz_deploy';
 const COMMAND = 'deploy --prod';
+const LONG_COMMAND = `${COMMAND} ${'x'.repeat(180)}\n${'echo step\n'.repeat(40)}echo end`;
 const DEPLOYED = '部署完成';
 /** 假模型调要批准的工具时写的原因 */
 const REASON = '<原因>';
+const LONG_REASON = '本次部署需要更新项目依赖。'.repeat(40);
 /** 经工作流页「新建或覆盖」填进去的定义 */
 const WORKFLOW = `id: zz-daily
 name: 每日整理
@@ -153,8 +155,11 @@ function script(replies: Record<string, string>) {
       return { content: text.includes(DEPLOYED) ? '部署好了。' : '好的，不部署了。' };
     }
     if (text.startsWith('[宿主通知]')) return { content: NOTICED };
-    if (text.includes('部署'))
-      return { content: null, toolCalls: [call(DEPLOY, { command: COMMAND, _approval: { reason: REASON } })] };
+    if (text.includes('部署')) {
+      const command = text.includes('长命令') ? LONG_COMMAND : COMMAND;
+      const reason = text.includes('长原因') ? LONG_REASON : REASON;
+      return { content: null, toolCalls: [call(DEPLOY, { command, _approval: { reason } })] };
+    }
     const job = /(后台)?跑 ([\w-]+)/.exec(text);
     if (job) {
       return {
@@ -659,9 +664,18 @@ const toolLine = (page: Page) => page.$eval('.tool-line', element => element.tex
 const pagePath = (instance: string, pageKey: string) =>
   `/p/${encodeURIComponent(instance)}/${encodeURIComponent(pageKey)}`;
 
+const HOST_ENTRIES = ['页面', '运行状况', '插件', '设置'];
+
 /** 图标栏里各项的名字（桌面） */
 const railNames = (page: Page) =>
   page.$$eval('.shell-rail a', links => links.map(link => link.getAttribute('aria-label')));
+
+const waitForPinnedCount = (page: Page, pinned: number) =>
+  page.waitForFunction(
+    count => document.querySelectorAll('.shell-rail a').length === count,
+    {},
+    1 + pinned + HOST_ENTRIES.length,
+  );
 
 /** 插件区左栏里一个实例的链接 */
 const pluginLink = (instance: string) => `nav[aria-label="插件"] a[href="/plugins/${encodeURIComponent(instance)}"]`;
@@ -995,6 +1009,91 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     );
     expect(said).toEqual(['你好', '部署一下']);
     await page.waitForSelector(text('先说一句。'));
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('审批卡出现时贴底，往上翻之后仍能批，长原因不挤走按钮，卡片收放不移动阅读位置', async () => {
+    const stack = await startStack({ 分段: LONG_REPLY.split('\n\n').slice(0, 60).join('\n\n') });
+    const { page, problems } = await openPage(stack, phone ? { ...viewport, width: 320 } : viewport);
+    await newSession(page);
+    await send(page, '分段');
+    await page.waitForSelector(text('第 60 段。'));
+    await send(page, '部署长命令');
+    const card = aria('审批', 'region');
+    await page.waitForSelector(card);
+    const body = 'main .panel-body';
+    const top = () => page.$eval('main .panel-content', content => content.getBoundingClientRect().top);
+    expect(await page.$eval(body, scroller => Math.round(scroller.scrollTop))).toBe(0);
+    expect(
+      await page.$eval(
+        'main .tool-line',
+        line =>
+          line.getBoundingClientRect().bottom <=
+          (document.querySelector('main .panel-body') as HTMLElement).getBoundingClientRect().bottom,
+      ),
+    ).toBe(true);
+    await page.$eval(body, scroller => scroller.scrollBy(0, -900));
+    await page.waitForSelector(aria('回到最新', 'button'));
+    const reading = await top();
+    expect(
+      await page.$eval(body, scroller => {
+        const line = scroller.querySelector('.tool-line') as HTMLElement;
+        return line.getBoundingClientRect().top > scroller.getBoundingClientRect().bottom;
+      }),
+    ).toBe(true);
+    expect(
+      await page.$eval('main .approval', node => {
+        const box = node.getBoundingClientRect();
+        const composer = (document.querySelector('main .composer') as HTMLElement).getBoundingClientRect();
+        return box.height <= innerHeight / 2 + 1 && box.top >= 0 && box.bottom <= composer.top;
+      }),
+    ).toBe(true);
+    const content = 'main .approval-content';
+    await page.focus(content);
+    await page.keyboard.press('End');
+    await page.waitForFunction(
+      selector => {
+        const area = document.querySelector(selector) as HTMLElement;
+        return area.scrollTop > 0 && area.scrollTop + area.clientHeight >= area.scrollHeight - 1;
+      },
+      {},
+      content,
+    );
+    expect(await top()).toBe(reading);
+    expect(await sideways(page)).toEqual([]);
+    await page.locator(aria('批准', 'button')).click();
+    await page.waitForSelector(text('部署好了。'));
+    expect(stack.runs).toEqual([LONG_COMMAND]);
+    expect(await top()).toBe(reading);
+    await send(page, '再部署，长原因');
+    await page.waitForSelector(card);
+    expect(await top()).toBe(reading);
+    expect(await page.$eval(content, area => area.textContent)).toContain(LONG_REASON);
+    expect(await page.$eval(content, area => area.clientHeight > 0 && area.scrollHeight > area.clientHeight)).toBe(
+      true,
+    );
+    expect(
+      await page.$eval('main .approval', node => {
+        const box = node.getBoundingClientRect();
+        const buttons = [...node.querySelectorAll('button')];
+        return (
+          box.height <= innerHeight / 2 + 1 &&
+          buttons.length > 0 &&
+          buttons.every(button => {
+            const { left, right, top, bottom } = button.getBoundingClientRect();
+            return (
+              top >= box.top &&
+              bottom <= box.bottom &&
+              bottom <= innerHeight &&
+              button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+            );
+          })
+        );
+      }),
+    ).toBe(true);
+    expect(await sideways(page)).toEqual([]);
+    await page.locator(aria('拒绝', 'button')).click();
+    await page.waitForSelector(text('好的，不部署了。'));
     expect(problems).toEqual([]);
   }, 60_000);
 
@@ -1444,7 +1543,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子任务展开', async () => {
+  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是页面、运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子任务展开', async () => {
     const stack = await startStack({ 你好: '好的。' });
     const { page, problems } = await openPage(stack, viewport);
     await networkIdle(page, { idleTime: 300 });
@@ -1460,13 +1559,11 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(list.map(entry => entry.title)).not.toContain('用量统计');
     if (phone) {
       expect(await page.$$(aria('固定的页面', 'list'))).toHaveLength(0);
-      expect(await page.$$eval('[aria-label="入口"] a', links => links.map(link => link.textContent))).toEqual([
-        '运行状况',
-        '插件',
-        '设置',
-      ]);
+      expect(await page.$$eval('[aria-label="入口"] a', links => links.map(link => link.textContent))).toEqual(
+        HOST_ENTRIES,
+      );
     } else {
-      expect(await railNames(page)).toEqual(['会话', '运行状况', '插件', '设置']);
+      expect(await railNames(page)).toEqual(['会话', ...HOST_ENTRIES]);
       expect(await page.$$('.shell-rail .badge')).toHaveLength(0);
     }
     await newSession(page);
@@ -1539,14 +1636,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const { page, problems } = await openPage(stack, viewport);
     if (phone) {
       const entries = await page.waitForSelector(aria('入口', 'list'));
-      expect(await entries?.$$eval('a', links => links.map(link => link.textContent))).toEqual([
-        '运行状况',
-        '插件',
-        '设置',
-      ]);
+      expect(await entries?.$$eval('a', links => links.map(link => link.textContent))).toEqual(HOST_ENTRIES);
       await page.locator(`[aria-label="入口"] ${aria('插件', 'link')}`).click();
     } else {
-      expect(await railNames(page)).toEqual(['会话', '运行状况', '插件', '设置']);
+      expect(await railNames(page)).toEqual(['会话', ...HOST_ENTRIES]);
       await page.locator(`.shell-rail ${aria('插件', 'link')}`).click();
     }
     await page.waitForFunction(() => location.pathname === '/plugins');
@@ -1616,7 +1709,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector(size);
     expect(await page.$eval(size, element => element.textContent)).toBe('特大');
     expect(await measure()).toEqual(after);
-    for (const path of ['/', `/s/${encodeURIComponent(session.id)}`, '/plugins', '/settings/appearance']) {
+    for (const path of ['/', `/s/${encodeURIComponent(session.id)}`, '/pages', '/plugins', '/settings/appearance']) {
       await page.goto(`${stack.origin}${path}`);
       await networkIdle(page);
       expect(await sideways(page), path).toEqual([]);
@@ -2312,7 +2405,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       );
     /** 固定着的页面：桌面看图标栏；手机回第一层看「固定的页面」，再回到看板 */
     async function pinned(): Promise<Array<string | null>> {
-      if (!phone) return (await railNames(page)).slice(1, -3);
+      if (!phone) return (await railNames(page)).slice(1, -HOST_ENTRIES.length);
+      await page.locator(aria('返回', 'button')).click();
+      await page.waitForFunction(() => location.pathname === '/pages');
       await page.locator(aria('返回', 'button')).click();
       await page.waitForFunction(() => location.pathname === '/');
       await networkIdle(page, { idleTime: 300 });
@@ -2336,7 +2431,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(await page.$eval(`main ${aria('去插件详情', 'link')}`, link => link.getAttribute('href'))).toBe(
       `/plugins/${PAGES_PROBE}`,
     );
-    if (!phone) await page.waitForFunction(() => document.querySelectorAll('.shell-rail a').length === 4);
+    if (!phone) await waitForPinnedCount(page, 0);
     await stack.app.plugins.enable(PAGES_PROBE);
     await page.waitForSelector(`td[data-column="name"] ${text('整理周报')}`);
     expect(await pinned()).toEqual(['看板']);
@@ -2950,25 +3045,39 @@ describe('页面数据', () => {
 describe('页面在外壳里的位置', () => {
   const desktop = VIEWPORTS.desktop;
 
+  it('从图标栏进「页面」，打开看板并固定，图标栏出现看板', async () => {
+    const stack = await startStack({}, [probePages]);
+    const { page, problems } = await openPage(stack, desktop);
+    await page.locator(`.shell-rail ${aria('页面', 'link')}`).click();
+    await page.waitForSelector(`main ${aria('页面', 'heading')}`);
+    const path = pagePath(PAGES_PROBE, 'board');
+    await page.locator(`main a[href="${path}"]`).click();
+    await page.waitForSelector(`main ${aria('看板', 'heading')}`);
+    await page.locator(aria('固定到图标栏', 'button')).click();
+    await page.waitForSelector(`.shell-rail a[href="${path}"][aria-current="page"]`);
+    expect(await railNames(page)).toEqual(['会话', '看板', ...HOST_ENTRIES]);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('固定：两台设备同时从标题栏固定不同页面，两项都在、互相推到；换一个浏览器仍在，顺序一致', async () => {
     const stack = await startStack({}, [probePages]);
     const first = await openPage(stack, desktop, pagePath(PAGES_PROBE, 'board'));
     const second = await openPage(stack, desktop, pagePath(PAGES_PROBE, 'stats'));
     await first.page.waitForSelector(aria('看板', 'heading'));
     await second.page.waitForSelector(text('总数'));
-    expect(await railNames(first.page)).toEqual(['会话', '运行状况', '插件', '设置']);
+    expect(await railNames(first.page)).toEqual(['会话', ...HOST_ENTRIES]);
 
     await Promise.all([
       first.page.locator(aria('固定到图标栏', 'button')).click(),
       second.page.locator(aria('固定到图标栏', 'button')).click(),
     ]);
     for (const { page } of [first, second]) {
-      await page.waitForFunction(() => document.querySelectorAll('.shell-rail a').length === 6);
-      expect((await railNames(page)).sort()).toEqual(['会话', '看板', '统计', '运行状况', '插件', '设置'].sort());
+      await waitForPinnedCount(page, 2);
+      expect((await railNames(page)).sort()).toEqual(['会话', '看板', '统计', ...HOST_ENTRIES].sort());
     }
     const order = await railNames(first.page);
     const third = await openPage(stack, desktop);
-    await third.page.waitForFunction(() => document.querySelectorAll('.shell-rail a').length === 6);
+    await waitForPinnedCount(third.page, 2);
     expect(await railNames(third.page)).toEqual(order);
     for (const { problems } of [first, second, third]) expect(problems).toEqual([]);
   }, 60_000);
@@ -3128,15 +3237,15 @@ describe('连着的输入', () => {
 });
 
 describe('插件区', () => {
-  it('详情的页面块列出全部页面与位置，插件前端另写申请的宿主数据能力；插件页面可以点开', async () => {
+  it('详情的页面块只列页面名，插件页面可以点开', async () => {
     const stack = await startStack({}, [framesPlugin()]);
     const { page, problems } = await openPage(stack, VIEWPORTS.desktop, `/plugins/${FRAMES}`);
     await page.waitForSelector(`main ${aria('页面', 'heading')}`);
     expect(await page.$$eval('.plugin-pages li', items => items.map(item => item.textContent))).toEqual([
-      '控件插件页面，打开后可以固定到图标栏；插件前端，不申请宿主数据',
-      '探针插件页面，打开后可以固定到图标栏；插件前端，不申请宿主数据',
-      '不用助手插件页面，打开后可以固定到图标栏；插件前端，不申请宿主数据',
-      '子会话会话面板，在会话右侧面板的「+」里打开；插件前端，申请宿主数据：读会话树与状态、停止会话的回合',
+      '控件',
+      '探针',
+      '不用助手',
+      '子会话',
     ]);
     await page.locator(`.plugin-pages ${aria('探针', 'link')}`).click();
     await page.waitForFunction(path => location.pathname === path, {}, pagePath(FRAMES, 'probe'));

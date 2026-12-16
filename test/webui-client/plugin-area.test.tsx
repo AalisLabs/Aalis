@@ -23,7 +23,7 @@ import { BOARD, NOTES, ROSTER, SETTINGS_PAGE } from './pages.js';
 // ════════════════════════════════════════════════════════════
 // 插件区：左栏是实例树（按子系统分组到插件、再到实例，组名与顺序取子系统目录，顶上是市场与「只看有问题的」）；
 // 详情由宿主拼装：头部（包名、版本、状态与原因，启停、重载、卸载）、依赖与贡献（缺的服务写链与根：根停用可以一键启用，
-// 根失败去处理它，没有提供者写说明，在等写等待谁启动）、页面（全部页面与位置，插件前端另列申请的宿主数据能力）、实例；
+// 根失败去处理它，没有提供者写说明，在等写等待谁启动）、页面（只列页面名）、实例；
 // 界面所在的插件无法停止、无法卸载。会话服务不在时写提供会话协议的插件的链与根、去根插件，没装时链到市场；
 // 市场装完跳到这个插件详情的配置区。
 // 管理动作做完等最新的一次插件列表取回再跳，不闪「没有这个插件」
@@ -461,18 +461,20 @@ describe('详情', () => {
     await act(async () => release());
   });
 
-  it('英文界面：配置表单的标题、密钥一行与未保存的说法按英文', async () => {
+  it('英文界面显示配置表标题、按会话设置不重载的标记、密钥一行与未保存的提示', async () => {
     const conf = plugin('zz-conf', {
       displayName: '配置插件',
       configSchema: {
         apiKey: { type: 'string', label: '密钥', secret: true },
         folder: { type: 'string', label: '目录' },
+        depth: { type: 'number', label: '深度', default: 1, session: { prominence: 'advanced' } },
       },
       config: { apiKey: { $secret: 'conf.apiKey' } },
     });
     app = await renderApp('/plugins/zz-conf', {}, { ...language(['en']), ...pluginRest([conf]) });
     const heading = await detail().findByRole('heading', { name: 'Configuration' });
     const form = within(heading.closest('.config-form') as HTMLElement);
+    expect(form.getByText('Per session, no reload')).toBeTruthy();
     expect(form.getByText('Set (key conf.apiKey)')).toBeTruthy();
     expect(form.getByRole('button', { name: 'Replace 密钥' })).toBeTruthy();
     fireEvent.change(form.getByLabelText('目录'), { target: { value: 'notes' } });
@@ -769,7 +771,7 @@ describe('详情', () => {
     expect(await detail().findByText('这一家现在不在，现在用：看图（全局偏好）')).toBeTruthy();
   });
 
-  it('页面：列出全部页面与位置，插件页面与设置里的一节可以点开；插件前端另写申请的宿主数据能力；没有页面时整块不出现', async () => {
+  it('页面：只列页面名，插件页面与设置里的一节可以点开，会话面板只写名字；没有页面时整块不出现', async () => {
     const pages = [
       { ...BOARD, instance: 'zz-mongo' },
       { ...SETTINGS_PAGE, instance: 'zz-mongo' },
@@ -781,12 +783,7 @@ describe('详情', () => {
     expect(block.getByRole('link', { name: '看板' }).getAttribute('href')).toBe('/p/zz-mongo/board');
     expect(block.getByRole('link', { name: '权限' }).getAttribute('href')).toBe('/settings/p/zz-mongo/auth');
     expect(block.queryByRole('link', { name: '笔记' })).toBeNull();
-    const text = (title: string) => block.getByText(title).parentElement?.textContent;
-    expect(text('看板')).toBe('看板插件页面，打开后可以固定到图标栏；插件前端，不申请宿主数据');
-    expect(text('笔记')).toBe('笔记会话面板，在会话右侧面板的「+」里打开');
-    expect(text('子会话')).toBe(
-      '子会话会话面板，在会话右侧面板的「+」里打开；插件前端，申请宿主数据：读会话树与状态、停止会话的回合',
-    );
+    expect(block.getAllByRole('listitem').map(item => item.textContent)).toEqual(['看板', '权限', '笔记', '子会话']);
     app.close();
 
     app = await renderApp('/plugins/zz-own', {}, pluginRest(undefined, { '/api/pages': { pages } }));

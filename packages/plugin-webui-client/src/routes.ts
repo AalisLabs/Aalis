@@ -1,5 +1,6 @@
 import { HOST_PANEL_TABS, type HostPanelTab, LOG_LEVELS, type LogFilter, type PageRef } from '@aalis/api-webui';
-import { matchPath, useParams, useSearchParams } from 'react-router';
+import { useEffect } from 'react';
+import { matchPath, useLocation, useParams, useSearchParams } from 'react-router';
 
 type LogLevel = NonNullable<LogFilter['level']>;
 
@@ -15,6 +16,7 @@ export const routes = {
   sessionPanel: '/s/:sessionId/p/:instance/:pageKey',
   rooms: '/rooms',
   archive: '/archive',
+  pages: '/pages',
   page: '/p/:instance/:pageKey',
   plugins: '/plugins',
   market: '/market',
@@ -47,6 +49,13 @@ export function groupFromParams(params: URLSearchParams): RoomGroupAddress | und
   if (instance !== null) return { instance };
   const platform = params.get('platform');
   return platform === null ? undefined : { platform };
+}
+
+export function useScrollToHash(id: string) {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === `#${id}`) document.getElementById(id)?.scrollIntoView();
+  }, [hash, id]);
 }
 
 /** 表格的筛选写在查询串里：keys 是各筛选项的键，也是查询串里的名字，空的不写；改筛选替换当前地址，不多一条历史 */
@@ -107,6 +116,7 @@ export const paths = {
   sessionPanel: (sessionId: string, ref: PageRef) => `/s/${encodeURIComponent(sessionId)}/p/${pageSegments(ref)}`,
   rooms: (group: RoomGroupAddress) => `/rooms?${new URLSearchParams(group)}`,
   archive: routes.archive,
+  pages: routes.pages,
   page: (ref: PageRef) => `/p/${pageSegments(ref)}`,
   plugins: routes.plugins,
   market: routes.market,

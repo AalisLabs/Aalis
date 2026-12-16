@@ -10,8 +10,10 @@ import {
   useReducer,
   useState,
 } from 'react';
+import { FetchError } from '../components/FetchError';
 import { useConnection } from '../connection';
 import { tr } from '../language';
+import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { getJson, isRecord, postJson, useJson } from '../rest';
 import { paths } from '../routes';
@@ -39,6 +41,33 @@ export function usePages(): Pages {
   const pages = useContext(Context);
   if (!pages) throw new Error(tr('pagesOutsideProvider'));
   return pages;
+}
+
+export function PageListError({ what }: { what: string }) {
+  const { pages, pagesError, retry } = usePages();
+  const host = useHost();
+  return (
+    pagesError && (
+      <FetchError what={what} error={pagesError} retry={retry} stale={pages !== undefined} inline source={host} />
+    )
+  );
+}
+
+export function LayoutError() {
+  const { layout, layoutError, retry } = usePages();
+  const host = useHost();
+  return (
+    layoutError && (
+      <FetchError
+        what={tr('layoutRecord')}
+        error={layoutError}
+        retry={retry}
+        stale={layout !== undefined}
+        inline
+        source={host}
+      />
+    )
+  );
 }
 
 export const sameRef = (a: PageRef) => (b: PageRef) => a.instance === b.instance && a.pageKey === b.pageKey;

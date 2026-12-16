@@ -1,8 +1,7 @@
-import type { FrameHostCapability, PageView } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
-import { type ReactElement, useEffect, useId, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { type ReactElement, useId, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
@@ -18,11 +17,11 @@ import { useFeatures } from '../connection';
 import { compareText, listText } from '../format';
 import { AttentionList } from '../health/AttentionList';
 import { useAttention } from '../health/attention';
-import { text, tr } from '../language';
+import { tr } from '../language';
 import { instanceName, pageAddress, usePages } from '../pages/registry';
 import { useLatestRequest } from '../requests';
 import { deleteJson, isRecord, messageOf, postJson, RestError } from '../rest';
-import { paths } from '../routes';
+import { paths, useScrollToHash } from '../routes';
 import { type Field, isSessionEntry } from '../settings/field';
 import { SettingRow } from '../settings/SettingRow';
 import { savePreference, serviceField, useServices } from '../settings/services';
@@ -39,18 +38,6 @@ import './PluginDetail.css';
 // 插件详情，由宿主拼装，自上而下：头部（包名、版本、状态与原因，启停、重载、查看日志，主实例卸载、其余实例移除）、需要处理（这个插件的
 // 提示）、配置、依赖与贡献（缺的服务写链与根）、服务偏好（本插件偏好）、页面、实例。没有内容的块不出现。管理动作写进去了就看头部的状态，出错用 Toast 报；
 // 无论成败都重取插件列表
-
-/** 插件前端申请的宿主数据能力怎么写 */
-const CAPABILITIES: Record<FrameHostCapability, TextRef> = {
-  'sessions:read': t('capabilitySessionsRead'),
-  'turn:abort': t('capabilityTurnAbort'),
-};
-
-const PLACEMENTS: Record<PageView['placement'], TextRef> = {
-  plugin: t('placementPlugin'),
-  settings: t('placementSettings'),
-  session: t('placementSession'),
-};
 
 const enc = encodeURIComponent;
 
@@ -101,11 +88,8 @@ export function PluginDetail() {
 }
 
 function Detail({ row }: { row: PluginRow }) {
-  const { hash } = useLocation();
   // 从市场装完跳过来时落在配置区
-  useEffect(() => {
-    if (hash === '#config') document.getElementById('config')?.scrollIntoView();
-  }, [hash]);
+  useScrollToHash('config');
   const schema = row.configSchema && Object.keys(row.configSchema).length > 0 ? row.configSchema : undefined;
   const places = useSessionPlaces(row.instanceId, Object.values(schema ?? {}).some(isSessionEntry));
   return (
@@ -547,7 +531,7 @@ function PreferenceMarks({ name, field, places }: { name: string; field: Field; 
   );
 }
 
-/** 这个插件登记的全部页面与位置；插件前端另写它申请的宿主数据能力 */
+/** 这个插件登记的页面，只有会话面板没有独立地址 */
 function Pages({ row }: { row: PluginRow }) {
   const { pages } = usePages();
   const own = (pages ?? []).filter(page => page.instance === row.instanceId);
@@ -557,22 +541,7 @@ function Pages({ row }: { row: PluginRow }) {
       <ul className="plugin-pages">
         {own.map(page => {
           const to = pageAddress(page);
-          const host = page.frame?.host ?? [];
-          return (
-            <li key={page.key}>
-              {to ? <Link to={to}>{page.title}</Link> : <span>{page.title}</span>}
-              <span>
-                {!page.frame
-                  ? text(PLACEMENTS[page.placement])
-                  : host.length > 0
-                    ? tr('pageFrame', {
-                        placement: PLACEMENTS[page.placement],
-                        capabilities: host.map(capability => CAPABILITIES[capability]),
-                      })
-                    : tr('pageFrameNoHost', { placement: PLACEMENTS[page.placement] })}
-              </span>
-            </li>
-          );
+          return <li key={page.key}>{to ? <Link to={to}>{page.title}</Link> : page.title}</li>;
         })}
       </ul>
     </Block>

@@ -34,6 +34,30 @@
   color: var(--color-text-3);
 }
 
+.page-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--row-2line);
+  padding-block: var(--space-1);
+}
+
+.page-entry-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.page-entry-text > span {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--color-text-2);
+}
+
 /* 键值：名称一列，值一列；数字用等宽数字 */
 .page-info {
   display: grid;

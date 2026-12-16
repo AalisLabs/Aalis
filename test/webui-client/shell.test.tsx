@@ -201,12 +201,13 @@ describe('布局与层级', () => {
     expect(app.where()).toBe('/');
   });
 
-  it('图标栏上方是「会话」、底部是「运行状况」「插件」「设置」；所在的一区是当前项，从别处点回来回到这一区刚才的地址', async () => {
+  it('图标栏上方是「会话」、底部是「页面」「运行状况」「插件」「设置」；所在的一区是当前项，从别处点回来回到这一区刚才的地址', async () => {
     stubViewport(1440);
     app = await renderApp('/s/a', handlers);
     const rail = within(screen.getByRole('navigation', { name: '图标栏' }));
     expect(rail.getAllByRole('link').map(link => link.getAttribute('aria-label'))).toEqual([
       '会话',
+      '页面',
       '运行状况',
       '插件',
       '设置',
@@ -270,11 +271,11 @@ describe('布局与层级', () => {
     expect(app.where()).toBe('/plugins');
   });
 
-  it('手机第一层在会话列表上面列出「运行状况」「插件」「设置」三个入口，点「插件」进插件树', async () => {
+  it('手机第一层在会话列表上面列出「页面」「运行状况」「插件」「设置」四个入口，点「插件」进插件树', async () => {
     stubViewport(390);
     app = await renderApp('/', handlers);
     const entries = within(await screen.findByRole('list', { name: '入口' }));
-    expect(entries.getAllByRole('link').map(link => link.textContent)).toEqual(['运行状况', '插件', '设置']);
+    expect(entries.getAllByRole('link').map(link => link.textContent)).toEqual(['页面', '运行状况', '插件', '设置']);
     fireEvent.click(entries.getByRole('link', { name: '插件' }));
     expect(app.where()).toBe('/plugins');
     expect(shell().dataset.phone).toBe('left');

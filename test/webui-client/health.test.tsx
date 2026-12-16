@@ -150,6 +150,7 @@ describe('入口与角标', () => {
     await icons.findByRole('link', { name: 'Health, 2 need attention' });
     expect(icons.getAllByRole('link').map(link => link.getAttribute('aria-label'))).toEqual([
       'Sessions',
+      'Pages',
       'Health, 2 need attention',
       'Plugins',
       'Settings',

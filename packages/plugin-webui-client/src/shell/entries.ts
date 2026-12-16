@@ -1,5 +1,5 @@
 import type { TextRef } from '@aalis/schema-i18n';
-import { Activity, Blocks, type LucideIcon, Settings } from 'lucide-react';
+import { Activity, Blocks, type LucideIcon, PanelsTopLeft, Settings } from 'lucide-react';
 import { useAttention } from '../health/attention';
 import { tr } from '../language';
 import { paths } from '../routes';
@@ -7,9 +7,10 @@ import { t } from '../texts';
 
 // 宿主的入口：桌面在图标栏底部，手机在第一层的会话列表上面。运行状况带「需要处理」的数，是唯一有角标的一项
 
-export type HostArea = 'health' | 'plugins' | 'settings';
+export type HostArea = 'pages' | 'health' | 'plugins' | 'settings';
 
 export const HOST_ENTRIES: ReadonlyArray<{ area: HostArea; label: TextRef; icon: LucideIcon; path: string }> = [
+  { area: 'pages', label: t('pages'), icon: PanelsTopLeft, path: paths.pages },
   { area: 'health', label: t('health'), icon: Activity, path: paths.health },
   { area: 'plugins', label: t('plugins'), icon: Blocks, path: paths.plugins },
   { area: 'settings', label: t('settings'), icon: Settings, path: paths.settings },

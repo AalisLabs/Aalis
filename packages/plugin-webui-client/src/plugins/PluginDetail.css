@@ -51,19 +51,14 @@
 
 .plugin-pages {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  gap: var(--space-2) var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
-}
-
-.plugin-pages li {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
 }
 
 .plugin-instance-form {

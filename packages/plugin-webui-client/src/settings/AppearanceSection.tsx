@@ -12,9 +12,10 @@ import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { text, tr } from '../language';
-import { matchesPage, pageName, usePages } from '../pages/registry';
+import { LayoutError, matchesPage, pageName, usePages } from '../pages/registry';
 import { useHost, usePluginNames } from '../plugins/list';
 import { useLatestRequest } from '../requests';
+import { useScrollToHash } from '../routes';
 import { t } from '../texts';
 import { hostTabTitle } from '../workbench/panel-tabs';
 import { rawJsonOpen, setRawJsonOpen } from '../workbench/raw-json';
@@ -282,7 +283,7 @@ function OrderRow({ name, missing, first, last, up, down, extra, children }: Ord
 }
 
 function useOrder() {
-  const { pages, layout, layoutError, retry, changeLayout } = usePages();
+  const { pages, layout, changeLayout } = usePages();
   const host = useHost();
   const toast = useToast();
   const { instances } = usePluginNames();
@@ -292,25 +293,16 @@ function useOrder() {
     );
   const missingName = (ref: PageRef) =>
     tr('qualifiedName', { name: instances.get(ref.instance)?.label ?? ref.instance, qualifier: ref.pageKey });
-  const error = layoutError && (
-    <FetchError
-      what={tr('layoutRecord')}
-      error={layoutError}
-      retry={retry}
-      stale={layout !== undefined}
-      inline
-      source={host}
-    />
-  );
-  return { pages, layout, change, missingName, error };
+  return { pages, layout, change, missingName };
 }
 
 function PinnedOrder() {
-  const { pages, layout, change, missingName, error } = useOrder();
+  useScrollToHash('pinned');
+  const { pages, layout, change, missingName } = useOrder();
   return (
-    <Block title={tr('pinnedBar')}>
+    <Block id="pinned" title={tr('pinnedBar')}>
       <p className="settings-note">{tr('pinnedNote')}</p>
-      {error}
+      <LayoutError />
       {layout && layout.pinned.length > 0 && (
         <ul className="settings-list" aria-label={tr('pinnedBar')}>
           {layout.pinned.map((ref, index) => {
@@ -340,11 +332,11 @@ function PinnedOrder() {
 const tabKey = (tab: PanelTabRef) => ('host' in tab ? tab.host : `${tab.instance}\n${tab.pageKey}`);
 
 function PanelTabsOrder() {
-  const { pages, layout, change, missingName, error } = useOrder();
+  const { pages, layout, change, missingName } = useOrder();
   return (
     <Block title={tr('panelTabs')}>
       <p className="settings-note">{tr('panelTabsNote')}</p>
-      {error}
+      <LayoutError />
       {layout && (
         <ul className="settings-list" aria-label={tr('panelTabs')}>
           {layout.panelTabs.map(({ tab, open }, index) => {

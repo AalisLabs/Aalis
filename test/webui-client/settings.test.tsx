@@ -985,14 +985,18 @@ describe('外观', () => {
     expect(stored('appearance')).toMatchObject({ dark: 'plugin:zz-themes/dusk', palettes: {} });
   });
 
-  it('插件提供的主题与布局记录没取到：各写一行原因，可以重试，「查看日志」链到提供界面的实例的日志', async () => {
+  it('插件的设置页、主题与布局记录没取到：各写一行原因，可以重试，「查看日志」链到提供界面的实例的日志', async () => {
     let fail = true;
     const failing = (ok: unknown) => () => (fail ? Response.json({ error: '存储服务不在' }, { status: 500 }) : ok);
     app = await renderApp(
       '/settings/appearance',
       {},
       settingsRest(
-        { '/api/themes': failing({ themes: [] }), '/api/layout': failing({ pinned: [], panelTabs: hostTabs() }) },
+        {
+          '/api/pages': failing({ pages: [SETTINGS_PAGE] }),
+          '/api/themes': failing({ themes: [] }),
+          '/api/layout': failing({ pinned: [], panelTabs: hostTabs() }),
+        },
         [SESSIONS, THEMES, plugin('zz-ui', { self: true })],
       ),
     );
@@ -1001,8 +1005,10 @@ describe('外观', () => {
         .queryAllByRole('alert')
         .map(alert => alert.textContent?.split('：')[0]);
     await vi.waitFor(() => expect(titles()).toEqual(['插件提供的主题没取到', '布局记录没取到', '布局记录没取到']));
+    const pagesError = await directory().findByRole('alert');
+    expect(pagesError.textContent).toContain('插件的设置页没取到：存储服务不在');
     const alerts = section().getAllByRole('alert');
-    for (const alert of alerts) {
+    for (const alert of [pagesError, ...alerts]) {
       expect(within(alert).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
         '/health/logs?plugin=zz-ui',
       );
@@ -1011,10 +1017,13 @@ describe('外观', () => {
     fireEvent.click(within(alerts[0]).getByRole('button', { name: '重试' }));
     fireEvent.click(within(alerts[1]).getByRole('button', { name: '重试' }));
     await vi.waitFor(() => expect(titles()).toEqual([]));
+    expect(await directory().findByRole('link', { name: '权限' })).toBeTruthy();
+    expect(directory().queryByRole('alert')).toBeNull();
     expect(section().getByRole('list', { name: '会话面板标签' })).toBeTruthy();
   });
 
   it('快捷栏：已固定的页面按顺序列出，可以上移、下移、取消固定；所属插件没启用的标「未启用」', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const BOARD_PAGE: DeclarativePageView = { ...NOTES, key: 'board', title: '看板', placement: 'plugin' };
     const layout = layoutStore({
       pinned: [refOf(BOARD_PAGE), { instance: 'zz-gone', pageKey: 'stats' }],
@@ -1028,6 +1037,7 @@ describe('外观', () => {
       }),
     );
     const list = within(await section().findByRole('list', { name: '快捷栏' }));
+    expect(scroll.mock.contexts).not.toContain(section().getByRole('region', { name: '快捷栏' }));
     const items = () => list.getAllByRole('listitem').map(item => item.firstElementChild?.textContent);
     expect(items()).toEqual(['看板', 'zz-gone（stats）未启用']);
     const first = within(list.getAllByRole('listitem')[0]);

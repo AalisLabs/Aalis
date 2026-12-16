@@ -9,6 +9,7 @@ import { AttentionProvider } from './health/attention';
 import { HealthPage } from './health/HealthPage';
 import { watchHeldEnter } from './keys';
 import { LanguageProvider } from './language-provider';
+import { Pages } from './pages/Pages';
 import { PluginPage } from './pages/PluginPage';
 import { PagesProvider } from './pages/registry';
 import { PluginsProvider } from './plugins/list';
@@ -63,6 +64,7 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
                                   <Route path={routes.rooms} element={<RoomsPage />} />
                                   <Route path={routes.archive} element={<ArchivePage />} />
                                 </Route>
+                                <Route path={routes.pages} element={<Pages />} />
                                 <Route path={routes.page} element={<PluginPage />} />
                                 <Route path={routes.health} element={<HealthPage />} />
                                 <Route path={routes.healthLogs} element={<HealthPage />} />

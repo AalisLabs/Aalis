@@ -11,7 +11,7 @@ import { useConnection, useSessionless } from '../connection';
 import { text, tr } from '../language';
 import { PageContent } from '../pages/PageContent';
 import { PageMissing } from '../pages/PluginPage';
-import { instanceName, pageName, refOf, usePages } from '../pages/registry';
+import { instanceName, PageListError, pageName, refOf, usePages } from '../pages/registry';
 import { PageScope } from '../pages/scope';
 import { useHost, usePlugins } from '../plugins/list';
 import { paths } from '../routes';
@@ -71,7 +71,6 @@ function useSections(): SectionEntry[] | undefined {
 
 export function SettingsDirectory() {
   const sections = useSections();
-  const { pages, pagesError, retry } = usePages();
   const { plugins, error: pluginsError, refresh } = usePlugins();
   const host = useHost();
   const { section, instance, pageKey } = useParams();
@@ -91,16 +90,7 @@ export function SettingsDirectory() {
               source={host}
             />
           )}
-          {pagesError && (
-            <FetchError
-              what={tr('pluginSettingsPages')}
-              error={pagesError}
-              retry={retry}
-              stale={pages !== undefined}
-              inline
-              source={host}
-            />
-          )}
+          <PageListError what={tr('pluginSettingsPages')} />
           {sections && (
             <List label={tr('settingsSections')}>
               {sections.map(entry => (

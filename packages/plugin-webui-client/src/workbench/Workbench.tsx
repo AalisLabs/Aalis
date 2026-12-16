@@ -45,8 +45,10 @@ import { editKey, type SettingEdit, useNewSessionSettings, useSettingRows } from
 import { SessionGate } from '../shell/SessionGate';
 import { Aside, Main, phoneColumn, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
+import { ApprovalCard } from './ApprovalCard';
 import { Composer, ComposerSettings, type OutgoingAttachment, Queued } from './Composer';
 import { NEW_SESSION, restoreDraft } from './drafts';
+import { awaitingApproval } from './fold';
 import { useLiveSession } from './live-session';
 import { useSessionTabs } from './panel-tabs';
 import { SessionPanel } from './SessionPanel';
@@ -55,7 +57,7 @@ import { UsageMeter, UsageTable } from './Usage';
 import './Workbench.css';
 
 // 会话工作台：头部（标题、场所与平台、回合进行中的运行指示、后台工作数、用量、全部折叠、会话面板、更多）、时间线、
-// 排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
+// 审批卡、排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
 // 首页与 /new 是空白的新会话：发出第一条消息时先建会话，再打开它；地址带 workspace（场所键）时建在那个工作区里，它已不在
 // 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）。
 // 新会话页的输入框旁照样有快捷切换，右栏只有「设置」一个标签（手机上从头部的「设置」打开对话框），显示新会话会继承的值；
@@ -383,6 +385,16 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
       }),
     );
 
+  // 按时间线排，只画这条连接收到的审批。工具行带上结算或审批从连接与快照撤下，任一边先到都收卡。
+  const cards = [];
+  if (!live.error && (approvals.size || live.approvals.size)) {
+    for (const item of live.items) {
+      if (item.kind !== 'tool-call' || !awaitingApproval(item)) continue;
+      const approval = approvals.get(item.approvalId) ?? live.approvals.get(item.approvalId);
+      if (approval) cards.push(<ApprovalCard key={approval.id} approval={approval} />);
+    }
+  }
+
   const foldLabel = fold.all ? tr('collapseAll') : tr('expandAll');
   const toggleFold = () => fold.setAll(!fold.all);
   // 手机的顶栏右边只放用量与「更多」，全部展开与会话面板收进「更多」
@@ -438,6 +450,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
           }
           footer={
             <>
+              {cards.length > 0 && <SessionGate quiet>{cards}</SessionGate>}
               <Queued queue={live.queue} />
               <Composer
                 sessionId={sessionId}
@@ -473,7 +486,6 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   personal={summary.kind === 'owner'}
                   items={live.items}
                   streaming={live.streaming}
-                  approvalOf={id => approvals.get(id) ?? live.approvals.get(id)}
                   running={running}
                   interrupted={summary.interrupted}
                   reason={summary.reason}

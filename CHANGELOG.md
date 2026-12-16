@@ -468,6 +468,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-client：审批卡固定在排队消息和输入框上方，往上翻看会话时仍能应答。卡片最高占半屏，原因、申请的项与事实在可用键盘聚焦的「审批内容」区内一起滚动，标题、审批人要求、应答控件与出错提示留在外面。时间线里的工具行显示「等你批准」和结算结果。
+- @aalis/plugin-webui-client：图标栏和手机第一层的「页面」按位置列出已登记的插件页面和申请的宿主数据能力。用户可以直接固定插件页面、跳到设置调整顺序。插件详情只列页面名，插件页面标题栏的返回到「页面」。
+- @aalis/plugin-webui-client：插件配置表在可按会话设置的项旁标明「可按会话设置，改了不重载」。服务偏好下的标记只写「可按会话设置」。
 - @aalis/plugin-webui-server：插件前端能用 WebAssembly 与由 blob 起的 Worker：框架 CSP 的 `script-src` 加 `'wasm-unsafe-eval'`，另加 `worker-src blob:`；`webui/` 里的 `.wasm` 文件取得到，原先按白名单外的扩展名回 404。外站脚本、内联脚本与 `eval` 照旧不执行，Worker 里也一样。
 - @aalis/plugin-tools、@aalis/plugin-subagent：她停自己的东西不用批。`background_stop`（停本会话的后台任务）改为 0 级、不确认，原先 2 级、要确认；新增 `subagent_stop`，停一个直接子代理连同它下面各级在跑的一轮、排着的消息与后台任务，不删会话，0 级、不确认，停出来的结果不再通知。删子代理（`subagent_delete`）照旧要 owner 批。`session_list` 给空闲的子代理带上最近一轮怎么结束的（`last`：`completed`、`stopped`、`error`、`interrupted`）。
 - @aalis/plugin-subagent：整棵子代理一起停下时（界面上的「全部停止」、`subagent_stop`），中间一级不再因为下一级停下的通知又自己开一轮。
@@ -1256,7 +1259,7 @@
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：「需要处理」不再列等批的审批，只列插件故障与插件的提示：`AttentionItem` 去掉 `approval` 一类，审批推出与结算不再推 `attention.changed`。等批的审批在各自的会话里批；首页摘要、运行状况、图标栏角标与标签页标题里的数随之不含审批。
 - @aalis/cli、create-aalis：终端客户端带上 `aalis` 命令（`bin`），从当前目录往上找第一个在 `dependencies` 里依赖了 `@aalis/runtime` 的 `package.json` 当部署目录，在项目的任何子目录里都能 `npx aalis`。create-aalis 建的项目里 `npm run aalis` 改成调这个命令，不再生成 `cli.mjs`。
 - @aalis/plugin-adapter-onebot：v11 接上 QQ 频道（实现端的扩展）。`message_type` 为 `guild`、`sub_type` 为 `channel` 的消息原先按未声明的 `guild` 类型记、窗口 id 缺子频道，现在记成 `channel`，窗口 id 是 `{guild_id}:{channel_id}`；连上时取自己的频道成员 id（`get_guild_service_profile`），按它认出提及她的；往频道发走 `send_guild_channel_msg`，提及写成「@名字」、引用段不发（实现端只收文字），id 都照字符串传。
-- @aalis/schema-message、@aalis/plugin-message-archive、@aalis/plugin-chat-approval、@aalis/plugin-session-server：聊天窗口里发的审批卡与它的结局，原先在 WebUI 的房间里另画成一条通知，与工具卡上的同一张卡重复。出站消息加 `approvalId`（元数据键 `ApprovalId`），聊天审批发卡与结局时带上，存档照记，会话服务的房间见到它不另画；回别人应答的话不带，照常显示。
+- @aalis/schema-message、@aalis/plugin-message-archive、@aalis/plugin-chat-approval、@aalis/plugin-session-server：聊天审批发卡与结局时在出站消息里带上 `approvalId`（元数据键 `ApprovalId`），存档照记。会话服务在 WebUI 的房间里不把这些消息另列为通知，避免与会话里的审批卡重复。回复应答人的消息不带这个字段，照常显示。
 - @aalis/plugin-publish-review、@aalis/api-publish：「作品管理」的作品表与读取失败那一行，「目的地」一栏写目的地的名称，原先写登记 ID（详情里照旧有 ID）；名称的取法抽成 `destinationLabel`，目的地表同用它。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare、@aalis/plugin-publish-review：根上不收 `_worker.js` 是 Cloudflare Pages 自己的限制，从共用的 `sitePathProblem` 挪到 Cloudflare 那个目的地：作品站服务加可选的 `pathProblem(path)`，写明这个目的地另外不收的路径；`sitePathProblem` 加第二个参数（目的地），先按共用规则、再按它判。发布审核列文件与浏览器上传页传文件时都带上目的地，照旧在发之前拦下。别家目的地不再被这一条拦住。
 - @aalis/plugin-commands：停用、重载与停机时，等这几次被取消的意图确认把回复经网关发完才算关完；原先结算完就返回，处理函数交回得晚的回复在网关撤掉之后才发，不过出站链。

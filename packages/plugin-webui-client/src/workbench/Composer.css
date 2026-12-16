@@ -1,4 +1,5 @@
-/* 输入框与它上方排着的消息同宽、居中 */
+/* 审批卡、排着的消息与输入框同宽、居中 */
+.approval,
 .composer,
 .queued {
   width: calc(100% - 2 * var(--space-4));

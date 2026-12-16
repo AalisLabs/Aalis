@@ -28,8 +28,7 @@ import { pluginRoutes } from './plugin-routes.js';
 // ════════════════════════════════════════════════════════════
 // 插件详情的配置表与可按会话设置的项，接到真实的插件路由与宿主上：
 // - 每项写作者默认：等于默认标「默认」，不等写「默认：<值>」与「恢复默认」；没有作者默认的项写不设时的含义或「默认：不设」；
-// - 可按会话设置的项标「可按会话设置」，全局之外另有设过的标「另有 N 处设置」，点开逐个列出、能跳到那一层或那个会话；
-//   全局层由服务偏好承担的项不在表里，在服务偏好块里带这两个标记；会话设置服务不在时都不出现；
+// - 配置表和服务偏好分别标明哪些项可按会话设置，能跳到另有设置的层或会话。会话设置服务不在时不显示标记；
 // - 只改了可按会话设置的项时按钮写「保存」；深度思考的可选项按这个实例此刻选中的模型取；
 // - 这个实例的配置在别处改了：草稿没改动时静默换上，有改动时提示并可载入新值，别的插件的变化与自己保存在途时推来的不提示。
 // ════════════════════════════════════════════════════════════
@@ -270,10 +269,10 @@ describe('可按会话设置的项', () => {
     expect(rowOf('最大工具迭代').queryByRole('button', { name: /没取到/ })).toBeNull();
   });
 
-  it('标「可按会话设置」，另有设过的标「另有 N 处设置」，点开逐个列出（场所写称呼与层名、不带平台，子会话带父会话，引号用「」），每处链到那一层或那个会话的设置；模型不在表里，在服务偏好块里带标记', async () => {
+  it('配置表标「可按会话设置，改了不重载」，服务偏好只标「可按会话设置」，另有设过的标「另有 N 处设置」，点开逐个列出（场所写称呼与层名、不带平台，子会话带父会话，引号用「」），每处链到那一层或那个会话的设置', async () => {
     await boot();
-    await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('可按会话设置')).toBeTruthy());
-    expect(rowOf('行为准则').queryByText('可按会话设置')).toBeNull();
+    await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('可按会话设置，改了不重载')).toBeTruthy());
+    expect(rowOf('行为准则').queryByText(/^可按会话设置/)).toBeNull();
     expect(requests('session/config/overrides')).toEqual([{ plugin: NAME }]);
     expect(form().queryByText('模型', { selector: 'label' })).toBeNull();
     const toggle = rowOf('最大工具迭代').getByRole('button', { name: '另有 3 处设置' });
@@ -352,7 +351,7 @@ describe('可按会话设置的项', () => {
   it('会话设置服务不在（功能位 settings 为假）：两个标记都不出现，也不取写过的各处', async () => {
     await boot({ handlers: { initialize: () => ({ ...INIT, features: { ...INIT.features, settings: false } }) } });
     await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('默认：30')).toBeTruthy());
-    expect(form().queryByText('可按会话设置')).toBeNull();
+    expect(form().queryByText(/^可按会话设置/)).toBeNull();
     expect(requests('session/config/overrides')).toEqual([]);
   });
 

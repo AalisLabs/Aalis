@@ -1,0 +1,80 @@
+.approval,
+.approval-content,
+.approval-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.approval {
+  max-height: 50dvh;
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+  padding: var(--space-4);
+  border: 1px solid var(--color-warning-text);
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+}
+
+.approval-title {
+  font-weight: var(--weight-semibold);
+}
+
+/* 原因、申请项和事实一起滚动，标题和应答控件留在外面。 */
+.approval-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.approval-content:focus-visible {
+  outline-offset: -2px;
+}
+
+.approval-command,
+.approval-params {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.approval-command {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.approval-path,
+.approval-params,
+.approval-meta,
+.approval-error {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.approval-meta {
+  color: var(--color-text-2);
+}
+
+.approval-path,
+.approval-meta > span {
+  font-family: var(--font-mono);
+}
+
+.approval-note textarea {
+  min-width: 0;
+  resize: vertical;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.approval-actions .button {
+  min-width: 0;
+  white-space: normal;
+}
+
+.approval-error {
+  color: var(--color-danger-text);
+}

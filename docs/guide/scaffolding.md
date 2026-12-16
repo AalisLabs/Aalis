@@ -365,7 +365,7 @@ export default defineLocale<Source>()({
 
 什么都不写时只有 owner、要确认，所以只读的工具要写明 0 级，别人才用得了。owner 能在权限页逐个改。详见 [安全模型的「插件作者怎么写权限声明」](../concepts/security-model.md#插件作者怎么写权限声明)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。
 
-选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } }).action(async () => t('commandReply'))`（示例指令谁都能用、不确认；没写声明的只有 owner、要确认）。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），页面出现在插件详情里。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
+选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } }).action(async () => t('commandReply'))`（示例指令谁都能用、不确认；没写声明的只有 owner、要确认）。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），用户从「页面」或插件详情里打开它。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
 
 脚手架同时生成 README，其中写明构建命令、装进 Aalis 项目的三种办法、「多语言」一节（字典与译文在哪、改了跑 `npm test`、文档站上[多语言指南](./i18n.md)的地址），以及入口与 `src/index.ts` 一致的 `uses`。
 
@@ -377,7 +377,7 @@ export default defineLocale<Source>()({
 - `uses` 加 `config`、`sessionFields: optional(sessionFields)` 与 `document: optional(ownHostConfig)`（`logger` 模板本来就声明了），`apply` 里调一次 `sessionFields.use.fields(configSchema, { config, document, logger })` 拿读取器。登记随这次激活撤回，会话设置晚上线时自动补上；
 - 同时选了工具时，示例工具按这次调用所在的会话读这一项的生效值：`fields.get(ctx.sessionId, { platform: ctx.platform }).greeting`，本会话、群、平台档等逐层叠出，哪一层都没设时是插件配置里的值；会话设置插件不在时只取插件配置里的值。
 
-这一项出现在插件详情的配置里（标「可按会话设置」），也出现在 WebUI 的会话设置与设置里「会话默认」的各层里。契约见 [api-session-settings](../api/api-session-settings.md)。
+这一项出现在插件详情的配置里（标「可按会话设置，改了不重载」），也出现在 WebUI 的会话设置与设置里「会话默认」的各层里。契约见 [api-session-settings](../api/api-session-settings.md)。
 
 ### 页面用自带前端
 

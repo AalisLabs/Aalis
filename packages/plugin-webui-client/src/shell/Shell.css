@@ -88,7 +88,7 @@
   scrollbar-width: none;
 }
 
-/* 运行状况、插件与设置：贴在图标栏底部 */
+/* 宿主入口贴在图标栏底部 */
 .shell-rail-tail {
   display: flex;
   flex-direction: column;
