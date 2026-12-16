@@ -125,7 +125,7 @@ interface BoundCommands extends CommandService {
 - 提供者换人时整体重挂到新提供者；本次激活关闭时与原语同一拍撤回，不等它所提供服务的下游交接。
 - 同一激活再登记同名指令，替换先前那次（只留一层）；不同激活的同名指令照旧各占一层（见上文「同名」）。
 - 提供者在场时它拒收的登记（如指令名不合法）原样抛给调用方；缺席时登记照收，上线时再登记失败只记 warn（重放到一半压上的那一层随之撤掉）、留待下次换人重试。
-- 撤回时调 `unregister(registryKey, pluginName)`，只摘自己那一层声明。不要自己调不带 `contextId` 的 `unregister`——那会摘掉同名指令的全部层。
+- 撤回时调 `unregister(registryKey, pluginName)`，只摘自己那一层声明。
 
 ## 服务接口（节选）
 
@@ -148,12 +148,8 @@ interface Command {
 interface CommandService {
   prefix: string;
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
-  unregister(name: string, contextId?: string): void;
+  unregister(name: string, contextId: string): void;
   execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
-  parseCommand(input: string): { name: string; args: string[]; raw: string } | null;
-  hasMatch(head: string, tokens?: string[]): boolean;
-  has(name: string): boolean;
-  get(name: string): Command | undefined;      // 原名取节点（栈顶那层），alias 取那一层
   getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层
   aliasesOf(name: string): string[];            // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
   listFor(caller: CommandCaller): CommandListing[];
@@ -170,7 +166,7 @@ interface CommandListing { name: string; summary: string }
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `people` 是 `ExecutionInput.people`（这条指令那一轮的人，同 `CommandArgv.session.people`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
 
-`unregister` 的 `contextId`：**插件自己的清理必须传它**（绑定门面的退订已代传）；缺省会摘掉全部层（管理面用）。注销键是点路径（inline DSL 在注册时被切掉），传 `'memory.clear <key:string>'` 会键不匹配、静默 no-op。
+`unregister` 只摘 `contextId`（登记者的激活 id）在这个名字上的那一层，绑定门面的退订代传。注销键是点路径（inline DSL 在注册时被切掉），传 `'memory.clear <key:string>'` 会键不匹配、静默 no-op。
 
 ## 典型用法
 

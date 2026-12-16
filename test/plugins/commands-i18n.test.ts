@@ -168,7 +168,10 @@ async function setup({
     .action(() => t('hello', { name: 'zz' }));
   host.commands.use.command('zz-long', t('longDescription'), { policy: OPEN }).action(() => 'ok');
   host.commands.use.command('zz-count <n:number>', '计数', { policy: OPEN }).action((_argv, n) => String(n));
-  expect(host.commands.use.get('clear'), '内置指令随 plugin-commands 激活登记，pluginsSettled 之后已在').toBeDefined();
+  expect(
+    host.commands.use.aliasesOf('clear'),
+    '内置指令随 plugin-commands 激活登记，pluginsSettled 之后已在',
+  ).not.toEqual([]);
 
   const sent: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', message => {

@@ -7,6 +7,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, hostRestart, hostShutdown, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -92,7 +93,7 @@ async function boot() {
   (host.authority.use as AuthorityManager).setUserLevel(STRANGER, 0);
   const service = host.commands.use;
   const run = async (who: typeof OWNER, line: string) => {
-    const parsed = service.parseCommand(`/${line}`);
+    const parsed = (service as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
       await service.execute(parsed.name, {
@@ -113,7 +114,7 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
   it('声明：名单里每条的门槛都是只有 owner，确认照原样', async () => {
     const { service } = await boot();
     for (const { name, confirm } of OWNER_ONLY) {
-      expect(service.get(name)?.policy, name).toEqual({ level: 'owner', confirm });
+      expect(service.getAll().find(c => c.name === name)?.policy, name).toEqual({ level: 'owner', confirm });
     }
   });
 
@@ -165,8 +166,8 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
 describe('只删发指令的人自己数据的指令谁都能用', () => {
   it('声明：/profile clear 与 /relation forget-me 都是 0 级、不确认', async () => {
     const { service } = await boot();
-    expect(service.get('profile.clear')?.policy).toEqual({ level: 0, confirm: false });
-    expect(service.get('relation.forget-me')?.policy).toEqual({ level: 0, confirm: false });
+    expect(service.getAll().find(c => c.name === 'profile.clear')?.policy).toEqual({ level: 0, confirm: false });
+    expect(service.getAll().find(c => c.name === 'relation.forget-me')?.policy).toEqual({ level: 0, confirm: false });
   });
 
   it('/profile clear：0 级成员删掉自己的档案，别人的不动', async () => {

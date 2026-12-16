@@ -90,7 +90,7 @@ async function setup() {
     },
     handler: async () => 'ran',
   });
-  await vi.waitFor(() => expect(host.commands.use.get('zz-admin')).toBeDefined());
+  await vi.waitFor(() => expect(host.commands.use.aliasesOf('zz-admin')).not.toEqual([]));
 
   const sent: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', message => {

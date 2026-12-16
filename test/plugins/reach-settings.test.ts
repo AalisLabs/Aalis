@@ -8,6 +8,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { ACCESS_TIERS, type ReachCredential, type ReachRequest } from '../../packages/api-reach/src/index.js';
 import { type SessionSettingsLayer, sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { t } from '../../packages/plugin-reach/src/texts.js';
@@ -97,7 +98,7 @@ async function start() {
     line: string,
     speaker: { platform: string; userId: string } | null = who,
   ) => {
-    const parsed = bound.commands.use.parseCommand(`/${line}`);
+    const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
       await bound.commands.use.execute(parsed.name, {

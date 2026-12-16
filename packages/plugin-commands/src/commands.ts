@@ -237,22 +237,17 @@ export class CommandRegistry implements CommandService {
 
   // ---- 注销 ----
 
-  /**
-   * 注销。
-   *
-   * @param contextId 只摘该激活的那一层声明——下面被它覆盖的声明会自动重新生效。
-   *   缺省则摘掉全部层（管理面用；插件自己的 dispose 必须传名字，否则会连别人的一起删）。
-   */
-  unregister(name: string, contextId?: string): void {
+  /** 摘掉 contextId（登记者的激活 id）在这个名字上的那一层声明，下面被它覆盖的声明自动重新生效 */
+  unregister(name: string, contextId: string): void {
     const stack = this.nodes.get(name);
     if (!stack) return;
-    const dropped = contextId === undefined ? stack.splice(0) : removeWhere(stack, d => d.pluginName === contextId);
+    const dropped = removeWhere(stack, d => d.pluginName === contextId);
     if (dropped.length === 0) return;
     // 栈空但仍有子节点 → 退回自动分组节点（`/parent` 仍可列出子指令），不删。
     if (stack.length === 0 && this.directChildren(name).length === 0) this.nodes.delete(name);
     // 回收随之变空的祖先分组。放在早退之后，只有真摘到东西才扫。
     this.pruneEmptyGroups();
-    this.logger.debug(`注销指令: ${this.prefix}${name} (来自 ${contextId ?? '全部'})`);
+    this.logger.debug(`注销指令: ${this.prefix}${name} (来自 ${contextId})`);
   }
 
   /**
@@ -298,17 +293,9 @@ export class CommandRegistry implements CommandService {
     return { name: head, args: tokens.slice(1), raw: trimmed };
   }
 
-  has(name: string): boolean {
-    return this.nodes.has(name);
-  }
-
+  /** 原名取节点（栈顶那层），alias 取那一层 */
   get(name: string): Command | undefined {
     return this.find(name) ? this.materialize(name) : undefined;
-  }
-
-  getNode(path: string | string[]): Command | undefined {
-    const name = Array.isArray(path) ? path.join('.') : path;
-    return this.get(name);
   }
 
   getAll(): Command[] {
@@ -539,7 +526,7 @@ export class CommandRegistry implements CommandService {
    * 指令登记了 usage 时整段用它。
    */
   detail(path: string[], caller: Caller): string {
-    const cmd = this.getNode(path);
+    const cmd = this.get(path.join('.'));
     if (!cmd || !this.visible(cmd.exposed, caller)) {
       return this.localize(t('noCommand', { path: path.join(' '), prefix: this.prefix }), caller);
     }

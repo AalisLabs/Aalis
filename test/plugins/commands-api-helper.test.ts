@@ -371,7 +371,7 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
             throw new Error('用法被拒');
           },
         }),
-      unregister: (name: string, contextId?: string) => registry.unregister(name, contextId),
+      unregister: (name: string, contextId: string) => registry.unregister(name, contextId),
     } as unknown as CommandService;
     host.provide.use(commands, flaky);
     await settle(app);

@@ -82,7 +82,6 @@ describe('commands v2 — 链式 builder', () => {
   it('注册顶层命令并执行', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('hello', '打招呼').action(async () => 'hi');
-    expect(r.has('hello')).toBe(true);
     expect(await r.execute('hello', input([]))).toBe('hi');
   });
 
@@ -531,13 +530,13 @@ describe('同名指令（声明栈）', () => {
     expect(confirmOf(r, 'sys.exec')).toBe(true);
   });
 
-  it('unregister 带插件名只摘一层；不带则摘全部（管理面）', async () => {
+  it('unregister 只摘给的那个插件的那一层', async () => {
     const r = reg();
     r.command('ping', 'A', { pluginName: 'A' }).action(async () => 'a');
     r.command('ping', 'B', { pluginName: 'B' }).action(async () => 'b');
     r.unregister('ping', 'B');
     expect(await r.execute('ping', input([]))).toBe('a');
-    r.unregister('ping');
+    r.unregister('ping', 'A');
     expect(find(r, 'ping')).toBeUndefined();
   });
 

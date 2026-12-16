@@ -247,31 +247,13 @@ export interface CommandService {
    */
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
 
-  /**
-   * 注销指令。
-   * @param contextId 只摘该登记者的那一层声明，被它覆盖的声明会自动复位。
-   *   **插件自己的清理必须传它**（`commands` 门面的退订已代传）；缺省会摘掉全部层（管理面用）。
-   */
-  unregister(name: string, contextId?: string): void;
+  /** 摘掉 contextId（登记者的激活 id）在这个名字上的那一层声明，被它覆盖的声明自动复位；`commands` 门面的退订代传 */
+  unregister(name: string, contextId: string): void;
 
   /**
    * 执行一条指令，回复按 ctx 的 { sessionId, platform }（会话设置 language）的语言渲染成字符串；处理函数交回接着走的回复为空
    */
   execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
-  parseCommand(input: string): { name: string; args: string[]; raw: string } | null;
-
-  /**
-   * 判断给定 head + tokens 是否能解析到任何已注册指令节点。
-   * inbound middleware 用它区分"已识别的指令"和"碰巧带前缀但无人注册"，
-   * 后者应被放行到普通消息管道（归档 / 触发等），而不是回显"未知指令"。
-   */
-  hasMatch(head: string, tokens?: string[]): boolean;
-
-  /** 顶层段是否存在（含分组节点） */
-  has(name: string): boolean;
-  /** 原名取节点（栈顶那层），alias 取那一层 */
-  get(name: string): Command | undefined;
-  getNode(name: string | string[]): Command | undefined;
   /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下） */
   getAll(): Command[];
   /**
@@ -305,7 +287,7 @@ interface CommandEntry {
   key: string;
   name: string;
   description?: string | TextRef;
-  meta: InternalCommandMeta;
+  meta: InternalCommandMeta & { pluginName: string };
   calls: DeferredCall[];
   /** 当前提供者上的真 builder；撤回后清空 */
   real?: CommandBuilder;
@@ -315,8 +297,6 @@ function registerEntry(svc: CommandService, entry: CommandEntry): () => void {
   const real = svc.command(entry.name, entry.description, entry.meta);
   const off = () => {
     entry.real = undefined;
-    // 必须带上 contextId（meta.pluginName）：只摘自己那一层声明。不带的话会把同名指令的**全部**声明
-    // 一起删掉——包括别的插件先注册的那份，且它不会重新出现。
     svc.unregister(entry.key, entry.meta.pluginName);
   };
   // 重放到一半抛错：已推上去的那一层不留（它不在归属表里，会一直压住同名指令），错误照常交给归属表

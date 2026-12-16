@@ -17,13 +17,8 @@
 export interface CommandService {
   prefix: string;
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
-  unregister(name: string, contextId?: string): void;
+  unregister(name: string, contextId: string): void; // 只摘 contextId 在这个名字上的那一层
   execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
-  parseCommand(input: string): { name: string; args: string[]; raw: string } | null;
-  hasMatch(head: string, tokens?: string[]): boolean;
-  has(name: string): boolean;
-  get(name: string): Command | undefined;
-  getNode(name: string | string[]): Command | undefined;
   getAll(): Command[];
   aliasesOf(name: string): string[]; // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
   setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
@@ -34,7 +29,7 @@ export interface BoundCommands extends CommandService {
 }
 ```
 
-Builder 链式追加 `option / argument / action / usage / example`。`commands.use.command` 把 `pluginName` 填成本次激活 id；撤回时只摘自己那一层。不要自己调不带 `contextId` 的 `unregister`。
+Builder 链式追加 `option / argument / action / usage / example`。`commands.use.command` 把 `pluginName` 填成本次激活 id；撤回时只摘自己那一层。
 
 重要类型：
 
@@ -63,7 +58,7 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 - `command()` 返回可用的 builder，`unregister(name, contextId)` 只摘这一个 `contextId` 那一层。记下 builder 调用、提供者在场时同步转发、换人时重放到新提供者的是绑定门面（经资源口的 `registrar`），provider 不必自己记录；provider 拒收登记时抛错，提供者在场时这个错误原样交给调用方（规则见 [api-commands](../api/api-commands.md)）。
 - `execute()` 在调用 handler 之前必须先执行已注入的 `ExecutionGuard`；handler 交回接着走的回复为空。
 - 入站相位里 handler 交回接着走的，照 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走) 换正文、接着走后面的相位。
-- `parseCommand` / `hasMatch` 要能区分「带前缀但无人注册」与「已命中」。
+- 入站相位要分清「带前缀但没人登记」与「命中了指令」：没人登记的放行给后面的相位，当普通消息走。
 
 ```ts
 import { commands, type CommandService } from '@aalis/api-commands';

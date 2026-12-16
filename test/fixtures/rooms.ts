@@ -159,7 +159,7 @@ export async function roomCommands(
 ): Promise<(content: string) => Promise<OutgoingMessage['content']>> {
   const host = app.bind({ events, commands, gateway });
   host.commands.use.setExecutionGuard(async () => ({ ok: true }));
-  await vi.waitFor(() => expect(host.commands.use.has('clear')).toBe(true));
+  await vi.waitFor(() => expect(host.commands.use.aliasesOf('clear')).not.toEqual([]));
   const sent: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', message => {
     if (message.platform === platform) sent.push(message);

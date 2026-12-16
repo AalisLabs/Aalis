@@ -6,6 +6,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import {
   dir,
@@ -62,7 +63,7 @@ async function start() {
   const sm = host.sessionManager.use;
   /** 以 who 的身份在 sessionId 里执行一行指令，回复取渲染后的文字 */
   const run = async (who: { platform: string; userId: string }, sessionId: string, line: string) => {
-    const parsed = bound.commands.use.parseCommand(`/${line}`);
+    const parsed = (bound.commands.use as CommandRegistry).parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
       await bound.commands.use.execute(parsed.name, {

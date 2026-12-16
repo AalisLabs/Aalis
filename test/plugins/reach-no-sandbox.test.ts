@@ -8,6 +8,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type SandboxStatus, sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -75,7 +76,7 @@ async function start() {
   const tier = (value: string) =>
     bound.sessionSettings.use.update({ sessionId: session }, { plugin: REACH, key: 'tier', value });
   const mode = async () => {
-    const parsed = bound.commands.use.parseCommand('/mode');
+    const parsed = (bound.commands.use as CommandRegistry).parseCommand('/mode');
     if (!parsed) throw new Error('不是指令');
     return String(
       await bound.commands.use.execute(parsed.name, {
