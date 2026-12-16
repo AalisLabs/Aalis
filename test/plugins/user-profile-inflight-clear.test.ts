@@ -14,6 +14,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { accepted } from '../helpers/accepted.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -129,13 +130,41 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
     await host.hooks.use.run('memory:clear', data, async () => {});
     return data.results;
   };
-  return { host, mem, cmd, llm: llmStub, inbound, clearAll };
+  return { app, host, mem, cmd, llm: llmStub, inbound, clearAll };
 }
 
 const factTexts = (doc: Record<string, unknown> | undefined) =>
   ((doc?.facts as Array<{ text: string }> | undefined) ?? []).map(f => f.text);
 
 describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销', () => {
+  it('提取期间清空档案，未知编号的改写与新增一起按正文去重，只写入新事实', async () => {
+    const { mem, llm, inbound, clearAll } = await setup(
+      { extractEveryNMessages: 1 },
+      {
+        update: [
+          { id: '未知一', text: '喜欢猫', sourceQuote: '我喜欢猫' },
+          { id: '未知二', text: '喜欢鸟', sourceQuote: '我喜欢鸟' },
+        ],
+        add: [
+          { text: '喜欢狗', sourceQuote: '我喜欢狗' },
+          { text: '喜欢鸟', sourceQuote: '我喜欢鸟' },
+        ],
+      },
+    );
+    const line = said('我喜欢猫，我喜欢狗，我喜欢鸟');
+    await mem.saveMessage(SESSION, line);
+    const read = () => mem.getMetadata(PROFILE_NS, 'onebot:u1');
+    await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
+      facts: [{ id: 'f', text: '喜欢猫', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
+    });
+    await inbound(line);
+    await llm.entered;
+    await clearAll();
+    expect(await read()).toBeUndefined();
+    llm.release();
+    await vi.waitFor(async () => expect(factTexts(await read())).toEqual(['喜欢鸟', '喜欢狗']));
+  });
+
   it('事实提取挂起期间 /clear all：旧事实、关系分、互动次数不回来', async () => {
     const { mem, llm, inbound, clearAll } = await setup(
       { extractEveryNMessages: 1 },
@@ -292,4 +321,19 @@ it.each([
   if (clear) expect(before).toBeUndefined();
   expect(await read()).toEqual(before);
   expect(save).not.toHaveBeenCalled();
+});
+
+it('提取模型在停用开始后返回，停用结束时新事实已经落库', async () => {
+  const { app, mem, llm, inbound } = await setup(
+    { extractEveryNMessages: 1 },
+    { add: [{ text: '喜欢猫', sourceQuote: '我喜欢猫' }] },
+  );
+  const message = said('我喜欢猫');
+  await mem.saveMessage(SESSION, message);
+  await inbound(message);
+  await llm.entered;
+  const disabled = accepted(app.plugins.disable(userProfile.name)).then(() => mem.getMetadata(PROFILE_NS, 'onebot:u1'));
+  await new Promise(resolve => setImmediate(resolve));
+  llm.release();
+  expect(factTexts(await disabled)).toEqual(['喜欢猫']);
 });

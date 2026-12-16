@@ -50,12 +50,9 @@ export function mergeAliases(
   const primaryKey = primaryName ? normalizeName(primaryName) : '';
   const tryPush = (raw: string | undefined): void => {
     if (!raw) return;
-    const trimmed = String(raw).trim();
-    if (!trimmed) return;
+    const trimmed = raw.trim();
     const key = normalizeName(trimmed);
-    if (!key) return;
-    if (primaryKey && key === primaryKey) return; // 别名 == name 直接丢
-    if (seen.has(key)) return;
+    if (!key || key === primaryKey || seen.has(key)) return;
     seen.add(key);
     out.push(trimmed);
   };
@@ -296,16 +293,9 @@ export function buildAdjacency(edges: RelationEdge[]) {
 
 // ----- 辅助函数 -----
 
-/** 节点名称归一化：用于按名去重和别名匹配。
- *  零风险规则（确定无歧义、不会错合）：
- *    - NFKC 归一化：全角→半角、合字拆分（避免「ＡＢＣ」与「ABC」不等）
- *    - trim + 压缩中间空白
- *    - 小写化（英文）
- *    - 去除外层装饰符号：中英文书名号《》「」『』【】〈〉、引号""''""''、括号（）()[]、空格
- *      （这些只是"装饰"，不改变指代——「《绝航》」与「绝航」是同一对象）
- *    - 内部空格也一并删除：中文为主的场景里 "吐槽 API 调用限流" 与 "吐槽API调用限流"
- *      显然指同一事件；纯英文短语 "open ai" 与 "openai" 也合并到同一节点（影响有限）。
- *  注意：不做后缀剥离（如「OL/手游/PC版」），那种语义合并交给 LLM verifyAliasPair。
+/**
+ * 按名去重与别名匹配使用 NFKC 和小写形式。全名各处的空白、书名号、引号、括号、反引号、
+ * 下划线、间隔号和连字符均按下方字符集删除。规整结果相同不能证明指代相同。
  */
 export function normalizeName(name: string): string {
   return name
@@ -1443,8 +1433,8 @@ export function jaccardChars(a: string, b: string): number {
   const sa = normalizeName(a);
   const sb = normalizeName(b);
   if (!sa || !sb) return 0;
-  const setA = new Set(Array.from(sa));
-  const setB = new Set(Array.from(sb));
+  const setA = new Set(sa);
+  const setB = new Set(sb);
   let inter = 0;
   for (const c of setA) if (setB.has(c)) inter++;
   const uni = setA.size + setB.size - inter;

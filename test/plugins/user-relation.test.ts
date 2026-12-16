@@ -27,6 +27,7 @@ import {
   edgeEndpoints,
   isEvidenceFullyCovered,
   jaccardChars,
+  normalizeName,
   normalizeRelationType,
   pickCanonicalByMergeScore,
   reinforceWeight,
@@ -36,6 +37,7 @@ import {
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { makeService } from '../fixtures/user-relation.js';
+import { mulberry32 } from '../helpers/interleave.js';
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
   sessionId: 'sess1',
@@ -219,12 +221,10 @@ describe('关系方向和层级', () => {
 
 it('实体已有二十个别名时合并保留被并名称，强化后仍可按它检索', async () => {
   const { service } = await makeService();
-  const entity = await service.createEntity({
-    name: '本名',
-    aliases: Array.from({ length: 20 }, (_, i) => `称呼${i}`),
-    entityKind: 'thing',
-    evidence: [ev()],
-  });
+  const expected = Array.from({ length: 20 }, (_, i) => `称呼${i}`);
+  const aliases = ['本-名', ' _ ', ' 称呼0 ', ...expected];
+  const entity = await service.createEntity({ name: '本名', aliases, entityKind: 'thing', evidence: [ev()] });
+  expect(entity.aliases).toEqual(expected);
   const other = await service.createEntity({ name: '旧名', entityKind: 'thing', evidence: [ev()] });
   await service.mergeAlias({ aliasId: other.id, canonicalId: entity.id, kind: 'entity' });
   const search = () => service.searchEntities({ keyword: '旧名' });
@@ -2963,3 +2963,86 @@ it('按范围读图时人际边缺发起人也不保留另一端', async () => {
   });
   expect(takenGraph(await service.loadAll(), () => true).graph).toMatchObject({ persons: [], edges: [] });
 });
+
+it('随机实体的层级候选与逐对匹配的结果和顺序一致，跳过双向已有关系', async () => {
+  const { service, store } = await makeService();
+  const random = mulberry32(612);
+  const base = await service.createEntity({ name: '周刊', entityKind: 'work', evidence: [] });
+  const names = ['Ａ周刊', 'A周刊东版', 'a_周刊西版', '《a周刊》', 'A周刊东版增刊', '短', '南分社'];
+  for (let i = 0; i < 60; i++) {
+    const name = names[Math.floor(random() * names.length)] + ['', '附册', `第${i}期`][i % 3];
+    await store.upsertEntity({ ...base, id: `work-${i}`, name });
+  }
+  for (let i = 0; i < 45; i++) {
+    const a = Math.floor(random() * 60),
+      b = Math.floor(random() * 60);
+    if (a !== b)
+      await service.addEntityEntityEdge({
+        fromEntityId: `work-${a}`,
+        toEntityId: `work-${b}`,
+        relationType: 'related',
+      });
+  }
+  const { entities, edges } = await service.loadAll();
+  const expected: string[][] = [];
+  for (const parent of entities) {
+    const name = normalizeName(parent.name);
+    if (name.length < 3) continue;
+    for (const child of entities) {
+      const other = normalizeName(child.name);
+      if (other.length <= name.length || !other.includes(name)) continue;
+      if (
+        edges.some(
+          e =>
+            e.kind === 'entity-entity' &&
+            ((e.fromEntityId === parent.id && e.toEntityId === child.id) ||
+              (e.fromEntityId === child.id && e.toEntityId === parent.id)),
+        )
+      )
+        continue;
+      expected.push([parent.name, child.name]);
+    }
+  }
+  const actual: string[][] = [];
+  const models = stubLLM(async request => {
+    for (const match of String(request.messages[1].content).matchAll(
+      /父实体: (.*?)（work） ← 子实体候选: (.*?)（work）/g,
+    ))
+      actual.push([match[1], match[2]]);
+    return { content: '[]' };
+  });
+  const report = await service.consolidate({ llm: { models, modelRef: {} } });
+  expect(expected.length).toBeGreaterThan(0);
+  expect(report.entityHierarchyCandidates).toBe(expected.length);
+  expect(actual).toEqual(expected);
+});
+
+it('等长且无包含关系的实体从 300 增至 1200，整理中位耗时不应超过八倍', async () => {
+  const sample = async (n: number) => {
+    const { service, store } = await makeService();
+    const name = (i: number) => `《示例周刊》第${String(i).padStart(4, '0')}期`;
+    const seed = await service.createEntity({ name: name(0), entityKind: 'work', evidence: [] });
+    for (let i = 1; i < n; i++) await store.upsertEntity({ ...seed, id: crypto.randomUUID(), name: name(i) });
+    expect((await service.loadAll()).entities).toHaveLength(n);
+    return async () => {
+      const start = performance.now();
+      const report = await service.consolidate({});
+      const time = performance.now() - start;
+      expect(report.entityHierarchyCandidates).toBe(0);
+      return time;
+    };
+  };
+  const small = await sample(300),
+    large = await sample(1200);
+  await small();
+  await large();
+  const a: number[] = [],
+    b: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    a.push(await small());
+    b.push(await large());
+  }
+  const median = (samples: number[]) => samples.sort((x, y) => x - y)[1];
+  const ratio = median(b) / median(a);
+  expect(ratio, JSON.stringify({ small: a, large: b })).toBeLessThanOrEqual(8);
+}, 30000);

@@ -7,6 +7,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -241,4 +242,77 @@ it('同一用户同时到达的旁观消息各计一次', async () => {
   await tick();
   expect((await mem.getMetadata(ns, key))?.interactionCount).toBe(9);
   await app.stop();
+});
+
+it.each(['触发回复', '全局清空'])('停用等%s写完，再启用后能清空档案', async action => {
+  const { app, host, mem, clear, get } = await setup({ relationScoreDecayPerDay: 0 });
+  const entered = deferred(),
+    release = deferred();
+  const hold = async () => {
+    entered.resolve();
+    await release.promise;
+  };
+  let work: Promise<unknown>;
+  if (action === '触发回复') {
+    vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
+      const doc = await get(...args);
+      await hold();
+      return doc;
+    });
+    work = host.hooks.use.run(
+      'agent:input:before',
+      {
+        message: { userId: 'u', platform: 'test', sessionId: 's', content: '发言', triggerType: 'direct' },
+        signal: new AbortController().signal,
+      },
+      async () => {},
+    );
+  } else {
+    const commit = mem.commitMetadata.bind(mem);
+    vi.spyOn(mem, 'commitMetadata').mockImplementationOnce(async ops => {
+      await hold();
+      return commit(ops);
+    });
+    work = clear();
+  }
+  await entered.promise;
+  const disabled = accepted(app.plugins.disable(userProfile.name)).then(async () => {
+    const doc = await get(ns, key);
+    await accepted(app.plugins.enable(userProfile.name));
+    await clear();
+    expect(await get(ns, key)).toBeUndefined();
+    return doc;
+  });
+  await tick();
+  release.resolve();
+  const [doc] = await Promise.all([disabled, work]);
+  expect(await get(ns, key)).toBeUndefined();
+  await app.stop();
+  if (action === '触发回复') expect(doc?.relationScore).toBe(11);
+  else expect(doc).toBeUndefined();
+});
+
+it('停用期间一笔读取失败，仍要等同一用户排在后面的计数写完', async () => {
+  const { app, mem, inbound, get } = await setup();
+  const failed = deferred(),
+    release = deferred();
+  vi.spyOn(mem, 'getMetadata')
+    .mockImplementationOnce(async () => {
+      await failed.promise;
+      throw new Error('读取失败');
+    })
+    .mockImplementationOnce(async (...args) => {
+      await release.promise;
+      return get(...args);
+    });
+  await inbound();
+  await inbound();
+  const disabled = accepted(app.plugins.disable(userProfile.name)).then(() => get(ns, key));
+  await tick();
+  failed.resolve();
+  await tick();
+  release.resolve();
+  const doc = await disabled;
+  await app.stop();
+  expect(doc?.interactionCount).toBe(8);
 });

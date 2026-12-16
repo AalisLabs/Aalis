@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
-import { App, type Logger } from '../../packages/core/src/index.js';
-import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import type { Logger } from '../../packages/core/src/index.js';
+import { RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
 import { ref } from '../fixtures/service-ref.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { makeStore } from '../fixtures/user-relation.js';
 
 // ════════════════════════════════════════════════════════════
 // consolidate「落笔核实况」不变量——僵尸节点复活 + 重复铸边回归。
@@ -25,13 +23,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 async function makeService(logger?: Logger) {
-  const app = new App({ logger: silentLogger() });
-  const host = app.bind({ memory });
-  await app.plugins.register(memoryInMemory, {});
-  if (!host.memory.present) throw new Error('memory service missing');
-  const mem = host.memory.use;
-  const store = new RelationStore(mem);
-  return { app, store, service: new RelationService(store, logger) };
+  const { store } = await makeStore();
+  return { store, service: new RelationService(store, logger) };
 }
 
 const ev = (overrides: Partial<EvidenceRef> = {}): EvidenceRef => ({
@@ -178,9 +171,7 @@ describe('user-relation _ensureHierarchyEdge（重复铸边回归）', () => {
         evidence: [ev({ messageIds: [`y-${userId}`] })],
       });
     }
-    // 事件对 X 同时挂 part-of 与 about——(3c) 存在的理由，正是事故触发形态
-    // 两条边证据必须**不同**：(3c) 的写回分支仅在"证据合并后有增量"时触发——
-    // 同证据时 stale 写回不会发生，测试会漏掉事故形态（变异验证曾因此没红）。
+    // 两条边各有一条不同的证据，折叠时必须写回，才能检查写回的端点是否仍在图中。
     const e1 = await service.createEvent({ title: '绝密航天翻车对局', evidence: [] });
     await service.addEventEntityEdge({
       fromEventId: e1.id,

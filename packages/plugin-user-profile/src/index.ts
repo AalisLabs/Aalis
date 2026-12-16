@@ -220,6 +220,10 @@ function decimalPlaces(value: number): number {
   return text.split('.')[1]?.length ?? 0;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function trimmed(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -420,21 +424,41 @@ function registerUserProfile({
     return identityKey(platform ?? '', userId);
   }
 
+  // 停用等提取、每个用户排队的编辑和全局清空都落定。单次失败交给调用方处理，不能打断其他写入。
+  const running = new Set<Promise<unknown>>();
+  async function track<T>(work: Promise<T>, active = running): Promise<T> {
+    active.add(work);
+    try {
+      return await work;
+    } finally {
+      active.delete(work);
+    }
+  }
+  lifecycle.use.onDispose(async () => {
+    while (running.size) await Promise.allSettled(running);
+  }, '等在途的档案写入');
+
   // 按用户串行化短的读改写，等待提取模型期间仍允许旁观计数和手动删除。
   const writes = new Map<string, Promise<unknown>>();
   let clearGen = 0;
   let clearing = 0;
-  const inflightPuts = new Set<Promise<void>>();
+  const inflightWrites = new Set<Promise<unknown>>();
 
-  async function clearProfiles(mem: MemoryService) {
+  function clearProfiles(mem: MemoryService) {
     clearing++;
-    try {
-      await Promise.allSettled(inflightPuts);
-      return await clearMetadataNamespaces(mem, [PROFILE_NS], logger.use);
-    } finally {
-      clearing--;
-      clearGen++;
-    }
+    return track(
+      Promise.allSettled(inflightWrites)
+        .then(() => clearMetadataNamespaces(mem, [PROFILE_NS], logger.use))
+        .finally(() => {
+          clearing--;
+          clearGen++;
+        }),
+    );
+  }
+
+  function commitProfile(generation: number, write: () => Promise<void>) {
+    if (clearing || generation !== clearGen) throw new Error('档案已清空，取消写入');
+    return track(write(), inflightWrites);
   }
 
   async function editProfile<T>(key: string, edit: (generation: number) => Promise<T>): Promise<T> {
@@ -444,7 +468,7 @@ function registerUserProfile({
     const turn = previous ? previous.then(run, run) : run();
     writes.set(key, turn);
     try {
-      return await turn;
+      return await track(turn);
     } finally {
       if (writes.get(key) === turn) writes.delete(key);
     }
@@ -526,7 +550,7 @@ function registerUserProfile({
     try {
       return await loadProfile(mem, userKey);
     } catch (err) {
-      logger.use.debug(`加载用户档案失败 (${userKey}): ${err instanceof Error ? err.message : String(err)}`);
+      logger.use.debug(`加载用户档案失败 (${userKey}): ${errorMessage(err)}`);
       return undefined;
     }
   }
@@ -539,7 +563,6 @@ function registerUserProfile({
     profile: UserProfile,
   ): Promise<void> {
     if (!mem) return;
-    if (clearing || generation !== clearGen) throw new Error('档案已清空，取消写入');
     const payload: Record<string, unknown> = {
       facts: profile.facts,
       relationScore: profile.relationScore,
@@ -549,13 +572,16 @@ function registerUserProfile({
       scoreRemainder: profile.scoreRemainder,
       updatedAt: Date.now(),
     };
-    const put = mem.saveMetadata(PROFILE_NS, userKey, payload);
-    inflightPuts.add(put);
-    try {
-      await put;
-    } finally {
-      inflightPuts.delete(put);
-    }
+    await commitProfile(generation, () => mem.saveMetadata(PROFILE_NS, userKey, payload));
+  }
+
+  function deleteProfile(mem: MemoryService, userKey: string) {
+    return editProfile(userKey, async generation => {
+      if (!(await mem.getMetadata(PROFILE_NS, userKey))) return false;
+      await commitProfile(generation, () => mem.deleteMetadata(PROFILE_NS, userKey));
+      page.invalidate();
+      return true;
+    });
   }
 
   // ─── 档案页：插件详情里查看与删除，只删不改。事实变了（这里、指令、提取、全局清理）就 invalidate ───
@@ -605,13 +631,8 @@ function registerUserProfile({
         confirm: t('clearProfileConfirm'),
         row: true,
         async handler({ rowKey }) {
-          const mem = pinnedMemory();
-          return await editProfile(rowKey, async () => {
-            if (!(await mem.getMetadata(PROFILE_NS, rowKey))) throw new TextError(t('profileGone', { key: rowKey }));
-            await mem.deleteMetadata(PROFILE_NS, rowKey);
-            page.invalidate();
-            return t('profileCleared', { key: rowKey });
-          });
+          if (!(await deleteProfile(pinnedMemory(), rowKey))) throw new TextError(t('profileGone', { key: rowKey }));
+          return t('profileCleared', { key: rowKey });
         },
       },
     },
@@ -881,7 +902,7 @@ function registerUserProfile({
       const remove = ops.remove.filter(item => validateSourceQuote(item.sourceQuote, 'remove', `id=${item.id}`));
       return { add, update, remove };
     } catch (err) {
-      logger.use.debug(`事实提取 LLM 调用失败：${err instanceof Error ? err.message : String(err)}`);
+      logger.use.debug(`事实提取 LLM 调用失败：${errorMessage(err)}`);
       return undefined;
     }
   }
@@ -932,33 +953,20 @@ function registerUserProfile({
     const byId = new Map(existing.map(f => [f.id, f]));
     const deletedIds = update.length ? new Set(snapshot.filter(f => !byId.has(f.id)).map(f => f.id)) : undefined;
 
-    const insert = (item: ExtractAddItem, text: string) => {
-      const id = genShortId(byId);
-      byId.set(id, {
-        id,
-        text,
-        category: item.category,
-        temporality: item.temporality ?? (item.category === '近期处境' ? 'temporary' : 'permanent'),
-        observedAt: now,
-        timeHint: item.timeHint,
-        updatedAt: now,
-      });
-    };
-
     // 1. remove
     let changed = false;
     for (const { id } of remove) if (byId.delete(id)) changed = true;
 
-    // 2. update
+    // 2. update。编号不存在的按新增处理，等已知编号都更新后一起查重。
+    const unknown: ExtractAddItem[] = [];
     for (const u of update) {
       if (deletedIds?.has(u.id)) continue;
-      changed = true;
-      const text = clipText(u.text);
       const old = byId.get(u.id);
       if (old) {
+        changed = true;
         byId.set(u.id, {
           id: u.id,
-          text,
+          text: clipText(u.text),
           category: u.category ?? old.category,
           temporality: u.temporality ?? old.temporality,
           observedAt: old.observedAt,
@@ -966,19 +974,28 @@ function registerUserProfile({
           updatedAt: now,
         });
       } else {
-        insert(u, text);
+        unknown.push(u);
       }
     }
 
     // 3. add（按 text 去重）
-    if (add.length) {
+    if (unknown.length || add.length) {
       const textSet = new Set(snapshot.map(f => f.text));
       for (const f of existing) textSet.delete(f.text);
       for (const f of byId.values()) textSet.add(f.text);
-      for (const a of add) {
-        const text = clipText(a.text);
+      for (const item of unknown.concat(add)) {
+        const text = clipText(item.text);
         if (textSet.has(text)) continue;
-        insert(a, text);
+        const id = genShortId(byId);
+        byId.set(id, {
+          id,
+          text,
+          category: item.category,
+          temporality: item.temporality ?? (item.category === '近期处境' ? 'temporary' : 'permanent'),
+          observedAt: now,
+          timeHint: item.timeHint,
+          updatedAt: now,
+        });
         textSet.add(text);
         changed = true;
       }
@@ -1059,7 +1076,7 @@ function registerUserProfile({
         return true;
       });
     } catch (err) {
-      logger.use.debug(`事实提取失败 (${userKey}): ${err instanceof Error ? err.message : String(err)}`);
+      logger.use.debug(`事实提取失败 (${userKey}): ${errorMessage(err)}`);
       return false;
     }
   }
@@ -1086,7 +1103,7 @@ function registerUserProfile({
         : true,
     );
     chains.set(userKey, turn);
-    track(
+    void track(
       turn.then(done => {
         if (chains.get(userKey) === turn) chains.delete(userKey);
         if (!current()) return;
@@ -1125,22 +1142,11 @@ function registerUserProfile({
         // 避免同一条入站消息被计两次 interactionCount。
         await updateRelationForUser(userKey, triggerType);
       } catch (err) {
-        logger.use.debug(`关系强度更新异常 (${userKey}): ${err instanceof Error ? err.message : String(err)}`);
+        logger.use.debug(`关系强度更新异常 (${userKey}): ${errorMessage(err)}`);
       }
     }
     await next();
   });
-
-  // 本插件自己发起的后台写（旁观关系更新、事实提取）记在这里：清理等它们落定。信号在开始关时已断，提取停在当前这一步，已经
-  // 开始的写入写完
-  const running = new Set<Promise<void>>();
-  const track = (work: Promise<void>): void => {
-    running.add(work);
-    void work.then(() => running.delete(work));
-  };
-  lifecycle.use.onDispose(async () => {
-    while (running.size > 0) await Promise.all(running);
-  }, '等在途的档案写入');
 
   // ─── 事实提取触发：每条入站消息落库后立即计数，与 agent 是否回复无关 ───
   // 监听 message-archive 在入站记录定下来时（每条记录一次）发出的 inbound:message:archived 事件，
@@ -1157,10 +1163,8 @@ function registerUserProfile({
     // lastInteractionAt 的唯一写点，设门会连带关掉计数与时戳（最近互动
     // 排序全失效）。增量为 0 时 relationIncrementFor 自然返回 0，不加分即可。
     const userKey = userKeyOf(platform, userId);
-    track(
-      updateRelationForUser(userKey, 'witness').catch((err: unknown) =>
-        logger.use.debug(`witness 关系更新异常 (${userKey}): ${err instanceof Error ? err.message : String(err)}`),
-      ),
+    void updateRelationForUser(userKey, 'witness').catch((err: unknown) =>
+      logger.use.debug(`witness 关系更新异常 (${userKey}): ${errorMessage(err)}`),
     );
 
     if (cfg.extractEveryNMessages <= 0) return;
@@ -1324,7 +1328,7 @@ function registerUserProfile({
                 if (addOther(id.userId, id.platform)) break;
               }
             } catch (err) {
-              logger.use.debug(`加载最近互动用户失败: ${err instanceof Error ? err.message : String(err)}`);
+              logger.use.debug(`加载最近互动用户失败: ${errorMessage(err)}`);
             }
           }
         }
@@ -1506,13 +1510,8 @@ function registerUserProfile({
       const userKey = userKeyOf(me.platform, me.userId);
       const mem = pinnedMemory();
       try {
-        return await editProfile(userKey, async () => {
-          const existed = await mem.getMetadata(PROFILE_NS, userKey);
-          if (!existed) return t('noOwnProfile', { key: userKey });
-          await mem.deleteMetadata(PROFILE_NS, userKey);
-          page.invalidate();
-          return t('ownCleared', { key: userKey });
-        });
+        if (!(await deleteProfile(mem, userKey))) return t('noOwnProfile', { key: userKey });
+        return t('ownCleared', { key: userKey });
       } catch (err) {
         return t('ownClearFailed', { error: textOf(err) });
       }

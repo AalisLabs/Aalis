@@ -551,14 +551,17 @@ export class RelationExtractor {
       graphPersons: Map<string, PersonNode>;
     },
   ): Promise<void> {
-    const messages = new Map<string, { sender?: string; content: string }>();
+    const messages = new Map<string, { sender?: string; content: string; spoken: string }>();
     for (const m of ctxInfo.history) {
       const sid = metaString(m, WellKnownMetadataKeys.MessageId);
       if (!sid) continue;
       const { platform, userId } = senderOf(m);
+      const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      const key = WellKnownMetadataKeys.SpokenContent;
       messages.set(sid, {
         sender: m.role === 'user' && userId ? identityKey(platform ?? ctxInfo.platform, userId) : undefined,
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content,
+        spoken: Object.hasOwn(m.metadata!, key) ? (metaString(m, key) ?? '') : content,
       });
     }
     const debugSkip = (label: string, reason: string) => {
@@ -676,9 +679,9 @@ export class RelationExtractor {
         const normalizedQuote = quote.replace(/\s+/g, '');
         const ok = ids.some(id => {
           const message = messages.get(id)!;
-          return (
-            (!speaker || message.sender === speaker) && message.content.replace(/\s+/g, '').includes(normalizedQuote)
-          );
+          if (speaker && message.sender !== speaker) return false;
+          const text = speaker ? message.spoken : message.content;
+          return text.replace(/\s+/g, '').includes(normalizedQuote);
         });
         if (!ok) return [];
       }

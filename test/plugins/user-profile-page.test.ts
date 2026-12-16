@@ -13,6 +13,7 @@ import { isTextRef, resolveText, type TextRef, toSource } from '../../packages/s
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -319,4 +320,26 @@ describe('用户档案页', () => {
     await vi.waitFor(async () => expect(await facts('onebot:bob')).toHaveLength(2));
     expect(pages.invalidations).toEqual([{ instance: userProfile.name, pageKey: PAGE }]);
   });
+});
+
+it.each(['页面', '指令'])('全局清空前%s查到的档案不能用来删除清空后新建的档案', async source => {
+  const { mem, command, pages } = await setup();
+  const key = 'onebot:alice';
+  const entered = deferred(),
+    release = deferred();
+  const get = mem.getMetadata.bind(mem);
+  vi.spyOn(mem, 'getMetadata').mockImplementationOnce(async (...args) => {
+    const doc = await get(...args);
+    entered.resolve();
+    await release.promise;
+    return doc;
+  });
+  const work = source === '页面' ? pages.act(PAGE, 'clearProfile', { rowKey: key }) : command('profile.clear');
+  await entered.promise;
+  await command('profile.clear.nuke');
+  expect(await get(NS, key)).toBeUndefined();
+  await mem.saveMetadata(NS, key, { interactionCount: 1 });
+  release.resolve();
+  await work;
+  expect(await get(NS, key)).toMatchObject({ interactionCount: 1 });
 });

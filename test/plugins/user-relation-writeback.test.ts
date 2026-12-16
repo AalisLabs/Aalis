@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
+import type { EmbeddingService } from '../../packages/api-embedding/src/index.js';
 import type { ChatResponse, LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { App, type ServiceSelection, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { RelationEdge } from '../../packages/plugin-user-relation/src/types.js';
@@ -10,13 +11,13 @@ import { ref } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-async function setup() {
+async function setup(embedding?: ServiceSelection<EmbeddingService>) {
   const app = new App({ logger: silentLogger() });
   await app.plugins.register(memoryInMemory);
   const mem = app.bind({ services }).services.use.get(memory)!;
   const warn = vi.fn();
   const store = new RelationStore(mem, { warn });
-  const service = new RelationService(store, silentLogger());
+  const service = new RelationService(store, silentLogger(), embedding);
   return { warn, mem, store, service, app };
 }
 const evidence = (n: number) =>
@@ -39,7 +40,7 @@ async function pair() {
   });
   const b = await ctx.service.createEntity({
     name: '乙',
-    aliases: ['共名'],
+    aliases: ['共_名'],
     entityKind: 'work',
     evidence: evidence(1),
   });
@@ -60,6 +61,199 @@ async function pair() {
   ]);
   return { ...ctx, a, b, reply, done };
 }
+it.each([
+  'same',
+  'different',
+  'hierarchy',
+])('核验期间拆掉唯一共用别名，丢弃 %s 判定，不建边、不记否决和计数', async verdict => {
+  const { app, service, store, a, b, reply, done } = await pair();
+  const { entities } = await service.loadAll();
+  // 拆别名先进入写入队列，核验在这笔编辑完成前返回。
+  await service.withGraph(async () => {
+    reply.resolve({ content: JSON.stringify({ verdict, parent: 'B' }) });
+    await new Promise(resolve => setImmediate(resolve));
+    const target = entities[verdict === 'hierarchy' ? 1 : 0];
+    await service.splitAlias({
+      entityId: target.id,
+      aliasName: target.aliases![0],
+      reason: '区分同名事物',
+    });
+  }, true);
+  const report = await done;
+  const graph = await service.loadAll();
+  const reject = await store.getMergeReject(a.id, b.id);
+  await app.stop();
+  expect(graph.entities.map(e => e.name).sort()).toEqual(['乙', '甲']);
+  expect(graph.edges).toEqual([]);
+  expect(reject).toBeUndefined();
+  expect(report).toMatchObject({
+    llmVerified: 0,
+    llmRejected: 0,
+    aliasEdgesCreated: 0,
+    entityHierarchyEdgesCreated: 0,
+  });
+});
+
+it('别名核验期间清空后同编号的实体重新入图，丢弃清空前的判定', async () => {
+  const { app, service, store, a, b, reply, done } = await pair();
+  await service.clearAll(silentLogger());
+  await store.upsertEntity(a);
+  await store.upsertEntity(b);
+  reply.resolve({ content: '{"verdict":"same"}' });
+  const report = await done;
+  const graph = await service.loadAll();
+  await app.stop();
+  expect(graph.entities).toHaveLength(2);
+  expect(report.llmVerified).toBe(0);
+});
+
+it.each([
+  '改名后仍包含',
+  '已建层级',
+  '向量输入变化',
+  '删除端点',
+])('宽召回核验后按当前图决定是否合并（%s）', async change => {
+  const vector = change === '向量输入变化';
+  const { app, service } = await setup(
+    vector ? ref([{ contextId: 'vector', instance: { embed: async () => [1, 0] } }]) : undefined,
+  );
+  const a = await service.createEntity({ name: '茶园', entityKind: 'place', evidence: [] });
+  const b = await service.createEntity({ name: vector ? '东区' : '茶园东区', entityKind: 'place', evidence: [] });
+  const report = await service.consolidate({
+    ...consolidationOptions(async request => {
+      if (String(request.messages[0].content).includes('知识库整理')) return { content: '摘要' };
+      if (change === '已建层级')
+        await service.addEntityEntityEdge({
+          fromEntityId: b.id,
+          toEntityId: a.id,
+          relationType: 'part-of',
+          evidence: evidence(1),
+        });
+      else if (change === '删除端点') await service.deleteEntity(b.id);
+      else await service.renameNode({ kind: 'entity', id: b.id, newName: '茶园西区' });
+      return { content: '{"verdict":"same"}' };
+    }),
+    skipLowScorePairs: false,
+  });
+  const graph = await service.loadAll();
+  await app.stop();
+  const merged = change === '改名后仍包含';
+  expect(report.aliasCandidates).toHaveLength(1);
+  expect(report.llmVerified).toBe(merged ? 1 : 0);
+  expect(graph.entities).toHaveLength(merged || change === '删除端点' ? 1 : 2);
+  if (change === '删除端点') expect(graph.edges).toEqual([]);
+});
+
+it('传递合并保留有证据的层级边，已确认的配对清除失效的否决记录', async () => {
+  const { app, service, store } = await setup();
+  const [a, , c, d] = await Promise.all(
+    ['北站', '北站南站', '南站', '南站码头'].map(name =>
+      service.createEntity({ name, entityKind: 'place', evidence: [] }),
+    ),
+  );
+  for (const child of [c, d]) {
+    await service.addEntityEntityEdge({
+      fromEntityId: a.id,
+      toEntityId: child.id,
+      relationType: 'part-of',
+      evidence: evidence(1),
+    });
+  }
+  const [aId, bId] = [c.id, d.id].sort();
+  await store.saveMergeReject({
+    aId,
+    bId,
+    aEvidenceHash: 'a',
+    bEvidenceHash: 'b',
+    reason: '证据不足',
+    decidedAt: 1,
+    decidedBy: 'wide-recall',
+    kind: 'entity',
+  });
+  await service.consolidate({
+    ...consolidationOptions(async () => ({ content: '{"verdict":"same"}' })),
+    skipLowScorePairs: false,
+  });
+  const graph = await service.loadAll();
+  const rejection = await store.getMergeReject(c.id, d.id);
+  await app.stop();
+  expect(rejection).toBeUndefined();
+  expect(graph.entities.map(e => e.id).sort()).toEqual([a.id, c.id, d.id].sort());
+  expect(graph.edges).toHaveLength(2);
+  for (const child of [c, d]) {
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({ fromEntityId: a.id, toEntityId: child.id, relationType: 'part-of' }),
+    );
+  }
+});
+
+it.each(['same', 'hierarchy'])('宽召回期间改名失去包含关系，丢弃 %s 判定', async verdict => {
+  const { app, service, store } = await setup();
+  const a = await service.createEntity({ name: '茶园', entityKind: 'place', evidence: [] });
+  const b = await service.createEntity({ name: '茶园东区', entityKind: 'place', evidence: [] });
+  const report = await service.consolidate({
+    ...consolidationOptions(async () => {
+      await service.renameNode({ kind: 'entity', id: b.id, newName: '南山' });
+      return { content: JSON.stringify({ verdict, parent: 'A' }) };
+    }),
+    skipLowScorePairs: false,
+  });
+  const graph = await service.loadAll();
+  const reject = await store.getMergeReject(a.id, b.id);
+  await app.stop();
+  expect(report.aliasCandidates).toHaveLength(1);
+  expect(graph.entities.map(e => e.name).sort()).toEqual(['南山', '茶园']);
+  expect(graph.edges).toEqual([]);
+  expect(reject).toBeUndefined();
+  expect(report).toMatchObject({ llmVerified: 0, llmRejected: 0 });
+});
+
+it.each([
+  '同向层级',
+  '反向关联',
+  '删除父实体',
+  '删除子实体',
+  '子实体改名',
+  '父实体改名',
+  '仍符合条件',
+])('层级核验期间%s，按当前名称与双向关系决定是否新建', async change => {
+  const { app, service } = await setup();
+  const parent = await service.createEntity({ name: '博物馆', entityKind: 'place', evidence: [] });
+  const child = await service.createEntity({ name: '博物馆东馆', entityKind: 'place', evidence: [] });
+  const options = consolidationOptions(async () => {
+    if (change === '同向层级' || change === '反向关联') {
+      const same = change === '同向层级';
+      await service.addEntityEntityEdge({
+        fromEntityId: same ? child.id : parent.id,
+        toEntityId: same ? parent.id : child.id,
+        relationType: same ? 'part-of' : 'related',
+        directed: true,
+        weight: 0.2,
+      });
+    } else if (change.startsWith('删除')) {
+      await service.deleteEntity(change === '删除父实体' ? parent.id : child.id);
+    } else {
+      await service.renameNode({
+        kind: 'entity',
+        id: change === '父实体改名' ? parent.id : child.id,
+        newName: change === '仍符合条件' ? '博物馆北馆' : '植物园',
+      });
+    }
+    return { content: '[{"index":0,"isPartOf":true}]' };
+  });
+  const report = await service.consolidate({ ...options, autoLink: false });
+  const { edges } = await service.loadAll();
+  await app.stop();
+  expect(report.entityHierarchyCandidates).toBe(1);
+  expect(report.entityHierarchyEdgesCreated).toBe(change === '仍符合条件' ? 1 : 0);
+  if (change === '仍符合条件')
+    expect(edges).toMatchObject([
+      { relationType: 'part-of', weight: 0.7, fromEntityId: child.id, toEntityId: parent.id },
+    ]);
+  else if (change.endsWith('改名') || change.startsWith('删除')) expect(edges).toEqual([]);
+  else expect(edges).toMatchObject([{ relationType: change === '同向层级' ? 'part-of' : 'related', weight: 0.2 }]);
+});
+
 it.each(['same', 'different', 'hierarchy'])('核验期间删除节点，迟到的 %s 不能留下悬空边或否决缓存', async verdict => {
   const { app, service, mem, a, reply, done } = await pair();
   await service.deleteEntity(a.id);
@@ -324,6 +518,45 @@ it.each([
   const { edges } = await service.loadAll();
   await app.stop();
   expect(edges).toMatchObject([{ relationType: kept, weight: 0.8 }]);
+});
+
+it('同消息的事件实体边折叠后保留强关系与最新的证据时间', async () => {
+  const { app, service } = await setup();
+  const event = await service.createEvent({ title: '参观', evidence: [] });
+  const entity = await service.createEntity({ name: '博物馆', entityKind: 'place', evidence: [] });
+  for (const [relationType, extractedAt] of [
+    ['part-of', 1],
+    ['about', 2],
+  ] as const)
+    await service.addEventEntityEdge({
+      fromEventId: event.id,
+      toEntityId: entity.id,
+      relationType,
+      weight: 0.5,
+      evidence: [{ sessionId: 's', messageIds: ['m'], quote: '参观博物馆', extractedAt }],
+    });
+  await service.consolidate();
+  const { edges } = await service.loadAll();
+  await app.stop();
+  expect(edges).toMatchObject([{ relationType: 'part-of', evidence: [{ messageIds: ['m'], extractedAt: 2 }] }]);
+});
+
+it.each([
+  ['enthusiast', 'positive', 'critic', 'positive'],
+  ['enthusiast', undefined, 'critic', 'negative'],
+  ['enthusiast', 'positive', 'enthusiast', 'negative'],
+  ['critic', 'positive', 'enthusiast', 'negative'],
+] as const)('人物实体边从 %s（%s）收到 %s 的负面态度，保留最强角色的态度 %s', async (role, sentiment, next, expected) => {
+  const { app, service } = await setup();
+  const entity = await service.createEntity({ name: '电影', entityKind: 'thing', evidence: [] });
+  await service.observePerson('test', 'a', '甲');
+  const ends = { fromPersonId: 'test:a', toEntityId: entity.id };
+  const first = await service.addPersonEntityEdge({ ...ends, role, sentiment, evidence: evidence(1) });
+  await service.addPersonEntityEdge({ ...ends, role: next, sentiment: 'negative', evidence: evidence(2).slice(1) });
+  const { edges } = await service.loadAll();
+  await app.stop();
+  expect(edges).toMatchObject([{ id: first.id, role: 'enthusiast', sentiment: expected }]);
+  expect(edges[0].evidence).toHaveLength(2);
 });
 
 it('权重恰好 0.8 的边和证据恰好五条的实体都受删除保护', async () => {

@@ -14,6 +14,8 @@ import { RelationService } from '../../packages/plugin-user-relation/src/service
 import { RELATION_NAMESPACE, RelationStore } from '../../packages/plugin-user-relation/src/store.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import {
+  buildIncomingContent,
+  forwardPlaceholder,
   type IncomingMessage,
   type Message,
   WellKnownKinds,
@@ -1378,6 +1380,47 @@ it('并发清理孤儿不能删掉正在建图的人物', async () => {
   expect(events).toHaveLength(1);
   expect(edges).toMatchObject([{ fromPersonId: persons[0].id, toEventId: events[0].id }]);
   await ctx.app.stop();
+});
+
+it.each([
+  ['引用', '真的吗', true, false],
+  ['识图', '', true, false],
+  ['转发', forwardPlaceholder('f'), true, false],
+  ['本人', '我是乙的老师', true, true],
+  ['字段损坏', null, true, false],
+  ['不要求自证', '真的吗', false, true],
+] as const)('人际边按引文来源核对本人发言（%s）', async (source, spoken, strict, accepted) => {
+  const quote = '我是乙的老师';
+  const edge = {
+    fromPlatform: 'onebot',
+    fromUserId: 'a',
+    toPlatform: 'onebot',
+    toUserId: 'b',
+    relationType: 'teacher',
+    evidence: { messageIds: ['m1'], quote },
+  };
+  const ctx = await setup(JSON.stringify({ personPersonEdges: [edge] }), {
+    strictSelfAssertion: strict,
+    triggerEveryNMessages: 2,
+  });
+  const msg = line(1);
+  msg.content = buildIncomingContent({
+    userId: 'a',
+    sessionId: 's',
+    platform: 'onebot',
+    content: spoken ?? '',
+    replyTo: source === '引用' || !strict ? { messageId: 'prior', userId: 'c', content: quote } : undefined,
+    _attachmentDescriptions: !spoken ? [quote] : undefined,
+    forwards: [{ id: 'f', content: quote }],
+  });
+  msg.metadata = { ...msg.metadata, [WellKnownMetadataKeys.SpokenContent]: spoken };
+  await say(ctx, 's', msg);
+  await say(ctx, 's', line(2));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(sections(ctx.calls[0]).window).toContain(quote);
+  expect(graph.edges).toMatchObject(accepted ? [{ relationType: 'teacher', evidence: [{ quote }] }] : []);
 });
 
 it('严格自证只丢弃缺少本人发言的人际边，保留合法地点和人物角色', async () => {

@@ -24,12 +24,31 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+async function archiveMessage(app: App, content: string, reply?: string) {
+  const host = app.bind({ memory, events });
+  const said = {
+    role: 'user',
+    content,
+    timestamp: 1,
+    metadata: { userId: 'u1', platform: 'onebot' },
+  } as const;
+  await host.memory.use.saveMessage(SESSION, said);
+  if (reply !== undefined)
+    await host.memory.use.saveMessage(SESSION, { role: 'assistant', content: reply, timestamp: 2 });
+
+  await host.events.use.emit('inbound:message:archived', {
+    sessionId: SESSION,
+    incoming: { sessionId: SESSION, content, ...said.metadata },
+    archivedMessage: said,
+  });
+}
+
 describe('plugin-user-profile: 事实的语言', () => {
   it('全局层设 ja-JP：system 写「一句简洁的 日本語 (日本)（ja-JP）」，上限按字符', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    const host = app.bind({ provide, events, memory });
+    const host = app.bind({ provide });
     const systems: string[] = [];
     const chat = vi.fn(async (req: { messages: { role: string; content: string }[] }) => {
       systems.push(req.messages.find(m => m.role === 'system')?.content ?? '');
@@ -45,19 +64,7 @@ describe('plugin-user-profile: 事实的语言', () => {
       maxFactCharsPerItem: 80,
     });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    const said = {
-      role: 'user',
-      content: 'I like cats',
-      timestamp: 1,
-      metadata: { userId: 'u1', platform: 'onebot' },
-    } as const;
-    await host.memory.use.saveMessage(SESSION, said);
-
-    await host.events.use.emit('inbound:message:archived', {
-      sessionId: SESSION,
-      incoming: { userId: 'u1', platform: 'onebot' },
-      archivedMessage: said,
-    } as never);
+    await archiveMessage(app, 'I like cats');
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
 
     expect(systems[0]).toContain('5. 每条 text 用一句简洁的 日本語 (日本)（ja-JP），不超过 80 个字符，');
@@ -74,7 +81,7 @@ describe('plugin-user-profile: 事实的语言', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    const host = app.bind({ provide, events, memory });
+    const host = app.bind({ provide });
     const prompts: { system: string; user: string }[] = [];
     const chat = vi.fn(async (req: { messages: { role: string; content: string }[] }) => {
       const of = (role: string) => req.messages.find(m => m.role === role)?.content ?? '';
@@ -86,19 +93,7 @@ describe('plugin-user-profile: 事实的语言', () => {
     await app.plugins.register(memoryInMemory);
     await app.plugins.register(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    const said = {
-      role: 'user',
-      content: '在吗',
-      timestamp: 1,
-      metadata: { userId: 'u1', platform: 'onebot' },
-    } as const;
-    await host.memory.use.saveMessage(SESSION, said);
-    await host.memory.use.saveMessage(SESSION, { role: 'assistant', content: '在的', timestamp: 2 });
-    await host.events.use.emit('inbound:message:archived', {
-      sessionId: SESSION,
-      incoming: { userId: 'u1', platform: 'onebot' },
-      archivedMessage: said,
-    } as never);
+    await archiveMessage(app, '在吗', '在的');
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
     return prompts[0];
   }
@@ -125,7 +120,7 @@ describe('plugin-user-profile: 提取的思考档位', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    const host = app.bind({ provide, events, memory });
+    const host = app.bind({ provide });
     const thinks: Array<string | undefined> = [];
     const chat = vi.fn(async (req: { think?: string }) => {
       thinks.push(req.think);
@@ -144,19 +139,7 @@ describe('plugin-user-profile: 提取的思考档位', () => {
     await app.plugins.register(memoryInMemory);
     await app.plugins.register(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    const said = {
-      role: 'user',
-      content: 'I like cats',
-      timestamp: 1,
-      metadata: { userId: 'u1', platform: 'onebot' },
-    } as const;
-    await host.memory.use.saveMessage(SESSION, said);
-
-    await host.events.use.emit('inbound:message:archived', {
-      sessionId: SESSION,
-      incoming: { userId: 'u1', platform: 'onebot' },
-      archivedMessage: said,
-    } as never);
+    await archiveMessage(app, 'I like cats');
     await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
 
     expect(thinks).toEqual(['low', 'low']);

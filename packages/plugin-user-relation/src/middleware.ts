@@ -161,13 +161,16 @@ async function personSection(
   if (!self && subgraph.events.length === 0) return undefined;
 
   const { person: personById, event: eventById, entity: entityById } = indexNodes(subgraph);
-  const personPersonEdges = subgraph.edges.filter((e): e is PersonPersonEdge => e.kind === 'person-person');
-  const personEntityEdges = subgraph.edges.filter((e): e is PersonEntityEdge => e.kind === 'person-entity');
-  const eventEventEdges = subgraph.edges.filter((e): e is EventEventEdge => e.kind === 'event-event');
-
+  const selfPpEdges: PersonPersonEdge[] = [];
+  const partOfEdges: EventEventEdge[] = [];
+  const selfPentEdges: PersonEntityEdge[] = [];
+  const otherPentEdges: PersonEntityEdge[] = [];
   const roleByEventId = new Map<string, PersonEventEdge>();
   const othersByEventId = new Map<string, Map<string, PersonEventEdge>>();
   for (const e of subgraph.edges) {
+    if (e.kind === 'person-person' && (e.fromPersonId === personId || e.toPersonId === personId)) selfPpEdges.push(e);
+    if (e.kind === 'event-event' && e.relationType === 'part-of') partOfEdges.push(e);
+    if (e.kind === 'person-entity') (e.fromPersonId === personId ? selfPentEdges : otherPentEdges).push(e);
     if (e.kind !== 'person-event') continue;
     if (e.fromPersonId === personId) {
       const prev = roleByEventId.get(e.toEventId);
@@ -183,12 +186,6 @@ async function personSection(
     }
   }
   const selfEvents = subgraph.events.filter(e => roleByEventId.has(e.id));
-
-  // 自己的人-人边
-  const selfPpEdges = personPersonEdges.filter(e => e.fromPersonId === personId || e.toPersonId === personId);
-
-  // 自己的人-实体边
-  const selfPentEdges = personEntityEdges.filter(e => e.fromPersonId === personId);
 
   // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点）：只在取得到的那部分图的人物里找
   const community = await service.getCommunityPeers(personId, 5, graph);
@@ -212,8 +209,7 @@ async function personSection(
       const sentiment = r.sentiment ? ` / ${r.sentiment}` : '';
       const category = ev.category ? ` [${ev.category}]` : '';
       const summary = ev.summary ? `：${truncate(ev.summary, 60)}` : '';
-      const tier = quickTier(ev.lastPageRank, ev.lastPageRankAt, ev.weight, ev.lastReinforcedAt);
-      const tierTag = tierToTag(tier);
+      const tierTag = importanceTag(ev.lastPageRank, ev.lastPageRankAt, ev.weight, ev.lastReinforcedAt);
       const aliasTag = ev.aliases && ev.aliases.length > 0 ? `（别名: ${ev.aliases.slice(0, 2).join('/')}）` : '';
       lines.push(`- ${ev.title}${aliasTag}${category}${tierTag} — ${role}${sentiment}${summary}`);
       // 其他参与者
@@ -231,15 +227,15 @@ async function personSection(
         lines.push(`  └ 参与者: ${parts.join(', ')}${tail}`);
       }
       // Hub 事件：该事件 part-of 一个 global hub → 暴露 hub 与其他兄弟子事件
-      const partOfEdges = eventEventEdges.filter(e => e.fromEventId === ev.id && e.relationType === 'part-of');
       for (const pe of partOfEdges) {
+        if (pe.fromEventId !== ev.id) continue;
         const hub = eventById.get(pe.toEventId)!;
         if (hub.sessionScope !== 'global') continue;
-        const siblings = eventEventEdges
-          .filter(e => e.toEventId === hub.id && e.relationType === 'part-of' && e.fromEventId !== ev.id)
-          .map(e => eventById.get(e.fromEventId)!)
-          .slice(0, 3);
-        const siblingTxt = siblings.length > 0 ? `；兄弟会话事件: ${siblings.map(s => s.title).join('、')}` : '';
+        const siblings = partOfEdges
+          .filter(e => e.toEventId === hub.id && e.fromEventId !== ev.id)
+          .slice(0, 3)
+          .map(e => eventById.get(e.fromEventId)!.title);
+        const siblingTxt = siblings.length > 0 ? `；兄弟会话事件: ${siblings.join('、')}` : '';
         lines.push(`  └ 所属跨会话话题: ${hub.title}${siblingTxt}`);
       }
     }
@@ -254,8 +250,8 @@ async function personSection(
       const otherId = edge.fromPersonId === personId ? edge.toPersonId : edge.fromPersonId;
       const other = personById.get(otherId)!;
       const label = displayLabel(other, otherId);
-      const otherTier = quickTier(other.lastPageRank, other.lastPageRankAt, undefined, other.lastSeenAt);
-      lines.push(`- ${formatDirection(edge, personId)} ${edge.relationType} → ${label}${tierToTag(otherTier)}`);
+      const otherTier = importanceTag(other.lastPageRank, other.lastPageRankAt, undefined, other.lastSeenAt);
+      lines.push(`- ${formatDirection(edge, personId)} ${edge.relationType} → ${label}${otherTier}`);
     }
     lines.push('');
   }
@@ -267,9 +263,9 @@ async function personSection(
     for (const edge of sorted) {
       const ent = entityById.get(edge.toEntityId)!;
       const s = edge.sentiment ? ` / ${edge.sentiment}` : '';
-      const tier = quickTier(ent.lastPageRank, ent.lastPageRankAt, ent.weight, ent.lastReinforcedAt);
+      const tier = importanceTag(ent.lastPageRank, ent.lastPageRankAt, ent.weight, ent.lastReinforcedAt);
       const aliasTag = ent.aliases && ent.aliases.length > 0 ? `（别名: ${ent.aliases.slice(0, 2).join('/')}）` : '';
-      lines.push(`- ${ent.name}${aliasTag} [${ent.entityKind}]${tierToTag(tier)} — ${edge.role}${s}`);
+      lines.push(`- ${ent.name}${aliasTag} [${ent.entityKind}]${tier} — ${edge.role}${s}`);
     }
     lines.push('');
   }
@@ -287,7 +283,7 @@ async function personSection(
         c.count++;
         c.lastTs = Math.max(c.lastTs, e.lastReinforcedAt);
         const title = ev.title;
-        if (title && !c.eventTitles.includes(title)) c.eventTitles.push(title);
+        if (c.eventTitles.length < 2 && title && !c.eventTitles.includes(title)) c.eventTitles.push(title);
         cooccurrence.set(e.fromPersonId, c);
       }
     }
@@ -300,12 +296,12 @@ async function personSection(
       const selfEntIds = new Set(selfPentEdges.filter(e => e.role !== 'mentioned').map(e => e.toEntityId));
       for (const [otherId, v] of ranked) {
         const label = displayLabel(personById.get(otherId), otherId);
-        const sampleTitles = v.eventTitles.slice(0, 2).join('、');
-        const sharedEntities = personEntityEdges
+        const sampleTitles = v.eventTitles.join('、');
+        const sharedEntities = otherPentEdges
           .filter(e => e.fromPersonId === otherId && e.role !== 'mentioned' && selfEntIds.has(e.toEntityId))
-          .map(e => entityById.get(e.toEntityId)!)
-          .slice(0, 3);
-        const sharedTxt = sharedEntities.length > 0 ? `；共同关注: ${sharedEntities.map(s => s.name).join('、')}` : '';
+          .slice(0, 3)
+          .map(e => entityById.get(e.toEntityId)!.name);
+        const sharedTxt = sharedEntities.length > 0 ? `；共同关注: ${sharedEntities.join('、')}` : '';
         lines.push(`- ${label} 共现 ${v.count} 次（如：${sampleTitles}）${sharedTxt}`);
       }
     }
@@ -333,33 +329,19 @@ function displayLabel(person: PersonNode | undefined, fallbackId: string): strin
   return base;
 }
 
-/**
- * 中间件本地快速分级（不调 service.computeNodeScore 避免 O(N) 全图扫描）。
- *
- * 启发式：优先看 lastPageRank（如果 PR 计算过），否则用 weight + 最近活跃度兜底。
- * 只返 'core' / 'active'，'normal' 与 'edge' 都返 'normal'——middleware 标签只标"亮点"，避免冗杂。
- */
-function quickTier(
+/** 注入只标核心与活跃，直接用图上的排名、权重和活跃时间，避免逐个节点扫描全图。 */
+function importanceTag(
   lastPageRank: number | undefined,
   lastPageRankAt: number | undefined,
   weight: number | undefined,
   lastActiveAt: number | undefined,
-): 'core' | 'active' | 'normal' {
+): string {
   const prFresh = (lastPageRankAt ?? 0) > 0;
   const pr = lastPageRank ?? 0;
   const w = weight ?? 0;
   const daysSince = lastActiveAt ? Math.max(0, (Date.now() - lastActiveAt) / 86400_000) : Number.POSITIVE_INFINITY;
-  const recent = Number.isFinite(daysSince) && daysSince <= 7;
-  if (prFresh && pr >= 0.05) return 'core';
-  if (w >= 0.8) return 'core';
-  if (prFresh && pr >= 0.02) return 'active';
-  if (w >= 0.5 && recent) return 'active';
-  return 'normal';
-}
-
-function tierToTag(tier: 'core' | 'active' | 'normal'): string {
-  if (tier === 'core') return ' [核心]';
-  if (tier === 'active') return ' [活跃]';
+  if ((prFresh && pr >= 0.05) || w >= 0.8) return ' [核心]';
+  if ((prFresh && pr >= 0.02) || (w >= 0.5 && daysSince <= 7)) return ' [活跃]';
   return '';
 }
 

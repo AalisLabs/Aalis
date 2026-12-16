@@ -102,6 +102,15 @@ function fmtEvidence(qs?: string[]): string {
   return `近期证据片段：\n${qs.map(q => `  · ${q}`).join('\n')}`;
 }
 
+function nodeDetails(node: EntityNode | EventNode, neighbors?: PairNeighborProfile, quotes?: string[]) {
+  return [
+    node.aliases?.length ? `别名: ${node.aliases.join(', ')}` : '',
+    node.summary ? `摘要: ${node.summary}` : '',
+    fmtNeighborProfile(neighbors),
+    fmtEvidence(quotes),
+  ];
+}
+
 /**
  * verifyAliasPair 三态返回：
  * - isSame=true：两实体指代同一对象，调用方应执行 alias-merge
@@ -148,25 +157,15 @@ export async function verifyAliasPair(
       role: 'user' as const,
       content: [
         '判断以下两个实体的关系：',
-        '',
         '【A】',
         `名称: ${a.name}`,
         `类型: ${a.entityKind}`,
-        a.aliases?.length ? `别名: ${a.aliases.join(', ')}` : '',
-        a.summary ? `摘要: ${a.summary}` : '',
-        fmtNeighborProfile(context?.aNeighbors),
-        fmtEvidence(context?.aEvidenceQuotes),
-        '',
+        ...nodeDetails(a, context?.aNeighbors, context?.aEvidenceQuotes),
         '【B】',
         `名称: ${b.name}`,
         `类型: ${b.entityKind}`,
-        b.aliases?.length ? `别名: ${b.aliases.join(', ')}` : '',
-        b.summary ? `摘要: ${b.summary}` : '',
-        fmtNeighborProfile(context?.bNeighbors),
-        fmtEvidence(context?.bEvidenceQuotes),
-        '',
+        ...nodeDetails(b, context?.bNeighbors, context?.bEvidenceQuotes),
         fmtScores(context?.scores),
-        '',
         '判定要点：',
         '- 名称相同未必同一对象（例如同名的不同游戏角色、不同公司同名项目）；',
         '- 类型不同时仍可能为同一对象——上游抽取可能把同一概念识别为不同 kind（如把游戏卡牌 "X" 既抽成 thing、又把同名概念抽成 topic；把同名作品既抽成 work 又抽成 thing），此时若名称完全相同、证据上下文相互兼容，倾向判 same；',
@@ -175,7 +174,6 @@ export async function verifyAliasPair(
         '- 若两侧的邻居完全没有重叠，且证据片段的上下文话题截然不同，倾向判 different；',
         '- 相似度分数（若提供）：cos/jaccard ≥ 0.85 是强信号，0.6~0.85 中等，< 0.6 仅作辅助；',
         '- 若证据片段中出现"A 又叫 B / B 即 A / 两者通用"等明示同一性的表达，倾向判 same。',
-        '',
         '**hierarchy 判定要点（关键，避免父概念被并入子概念）**：',
         '- 一方是另一方的「子模式 / 子地图 / 子关卡 / 子版本 / 子系列 / 子章节 / 子组件」，明显是包含关系而非同一对象，应判 hierarchy；',
         '  · 例：「三角洲行动·绝密航天」(B) part-of「三角洲行动」(A) — A 是母游戏，B 是其中一个模式',
@@ -238,25 +236,15 @@ export async function verifyEventPair(
       role: 'user' as const,
       content: [
         '判断以下两个事件是否为同一事件：',
-        '',
         '【A】',
         `标题: ${a.title}`,
         a.category ? `类别: ${a.category}` : '',
-        a.aliases?.length ? `别名: ${a.aliases.join(', ')}` : '',
-        a.summary ? `摘要: ${a.summary}` : '',
-        fmtNeighborProfile(context?.aNeighbors),
-        fmtEvidence(context?.aEvidenceQuotes),
-        '',
+        ...nodeDetails(a, context?.aNeighbors, context?.aEvidenceQuotes),
         '【B】',
         `标题: ${b.title}`,
         b.category ? `类别: ${b.category}` : '',
-        b.aliases?.length ? `别名: ${b.aliases.join(', ')}` : '',
-        b.summary ? `摘要: ${b.summary}` : '',
-        fmtNeighborProfile(context?.bNeighbors),
-        fmtEvidence(context?.bEvidenceQuotes),
-        '',
+        ...nodeDetails(b, context?.bNeighbors, context?.bEvidenceQuotes),
         fmtScores(context?.scores),
-        '',
         '判定要点：',
         '- 同一话题在短时间内被多次提及（例如「讨论夏天炎热」「讨论夏季发热」）→ 同一事件；',
         '- 同一事件被不同视角 / 不同人复述（标题/摘要差异大但内核一致）→ 同一事件；',
