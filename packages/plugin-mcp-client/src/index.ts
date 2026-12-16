@@ -250,10 +250,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
     policy: { level: 'owner', confirm: false },
     touches: ['local:write'],
     handler: async (args, callCtx) => {
-      const id = typeof args.id === 'string' ? args.id : '';
-      if (!id) return '失败：参数 id 必填';
-      if (typeof args.enabled !== 'boolean') return '失败：参数 enabled 必须是布尔值';
-      const enabled = args.enabled;
+      const { id, enabled } = args as { id: string; enabled: boolean };
       if (!configured.some(s => s.id === id)) return `失败：没有 id="${id}" 的 server，请先用 mcp_list_servers 查看`;
 
       // 没有配置文档就不动运行态：改了却存不下，重启后会悄悄回退

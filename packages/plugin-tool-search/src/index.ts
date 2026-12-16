@@ -419,10 +419,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
       const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
       // 模型可以收窄单次结果，但不能越过宿主配置的正上限。
       const defaultLimit = maxSearchResults > 0 ? maxSearchResults : Infinity;
-      const requestedLimit =
-        typeof args.limit === 'number' && Number.isFinite(args.limit) && args.limit > 0
-          ? Math.max(1, Math.floor(args.limit))
-          : defaultLimit;
+      const requestedLimit = (args.limit as number) > 0 ? Math.max(1, Math.floor(args.limit as number)) : defaultLimit;
       const effectiveLimit = Math.min(
         defaultLimit,
         requestedLimit,

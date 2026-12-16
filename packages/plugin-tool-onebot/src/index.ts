@@ -331,7 +331,7 @@ function pageParams(args: Record<string, unknown>) {
 }
 
 function page<T>(args: Record<string, unknown>, list: T[], key: string, search: (item: T) => string) {
-  const keyword = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
+  const keyword = ((args.keyword as string | undefined) ?? '').trim().toLowerCase();
   const { limit, offset } = pageParams(args);
   const matches = keyword ? list.filter(item => search(item).toLowerCase().includes(keyword)) : list;
   const items = matches.slice(offset, offset + limit);
@@ -772,7 +772,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
-      const duration = typeof args.duration === 'number' ? args.duration : 60;
+      const duration = (args.duration as number | undefined) ?? 60;
 
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
       callCtx.signal?.throwIfAborted();
@@ -1308,7 +1308,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
       const forwardId = String(args.id);
-      const limit = Math.max(1, Math.min(100, typeof args.limit === 'number' ? Math.floor(args.limit) : 30));
+      const limit = Math.max(1, Math.min(100, Math.floor((args.limit as number | undefined) ?? 30)));
 
       const readFailed = (err: unknown) =>
         new Error(`合并转发读取失败：${err instanceof Error ? err.message : String(err)}`);
@@ -1460,7 +1460,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         card: String(m.card ?? ''),
         role: String(m.role ?? 'member'),
       }));
-      const role = typeof args.role === 'string' ? args.role : '';
+      const { role } = args;
       const filtered = role ? all.filter(m => m.role === role) : all;
       return JSON.stringify({
         groupTotal: all.length,
@@ -1654,7 +1654,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
-      const honorType = typeof args.type === 'string' ? args.type : 'all';
+      const honorType = (args.type as string | undefined) ?? 'all';
       const data = await callAction(platform, selfId, 'get_group_honor_info', {
         group_id: Number(groupId),
         type: honorType,
@@ -2176,7 +2176,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
     policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
-      const times = Math.min(10, Math.max(1, typeof args.times === 'number' ? Math.floor(args.times) : 1));
+      const times = Math.min(10, Math.max(1, Math.floor((args.times as number | undefined) ?? 1)));
       await callAction(platform, selfId, 'send_like', {
         user_id: Number(args.user_id),
         times,

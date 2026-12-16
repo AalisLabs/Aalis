@@ -297,7 +297,7 @@ function registerSessionHistoryTools(
         {
           sessionId: targetSessionId,
           limit: Number(args.limit) || undefined,
-          includeArchived: typeof args.include_archived === 'boolean' ? args.include_archived : undefined,
+          includeArchived: args.include_archived as boolean | undefined,
           sinceTs: range ? range.fromTs : undefined,
           untilTs: range ? range.toTs : undefined,
         },

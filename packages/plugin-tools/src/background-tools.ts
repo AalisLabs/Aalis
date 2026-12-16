@@ -68,14 +68,12 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
       { taskId, after: { type: 'integer', description: '只取这个位置之后的输出（上次返回的 end）' } },
       ['taskId'],
       async (args, ctx) => {
-        const { after } = args;
-        if (after !== undefined && !(Number.isInteger(after) && (after as number) >= 0)) {
-          return error('after 要是不小于 0 的整数');
-        }
+        const { after } = args as { after?: number };
+        if (after !== undefined && after < 0) return error('after 要是不小于 0 的整数');
         const task = find(ctx, args.taskId);
         if (!task) return missing(args.taskId);
         // 刚同步找到的任务，记录同一拍还在
-        const output = tasks.output(task.id, after as number | undefined)!;
+        const output = tasks.output(task.id, after)!;
         return withResults(
           { ...viewOf(task), output: output.text, end: output.end, truncated: output.truncated, ...resultOf(task) },
           [task],
@@ -97,14 +95,12 @@ export function backgroundTaskTools(tasks: BackgroundTasks): Tool[] {
       },
       ['taskIds'],
       async (args, ctx) => {
-        const { taskIds, waitSeconds = DEFAULT_YIELD_SECONDS } = args;
-        if (!Array.isArray(taskIds) || taskIds.length === 0) return error('taskIds 要是非空的任务 id 列表');
-        if (!(typeof waitSeconds === 'number' && Number.isFinite(waitSeconds) && waitSeconds >= 0)) {
-          return error('waitSeconds 要是不小于 0 的秒数');
-        }
+        const { taskIds, waitSeconds = DEFAULT_YIELD_SECONDS } = args as { taskIds: string[]; waitSeconds?: number };
+        if (taskIds.length === 0) return error('taskIds 要是非空的任务 id 列表');
+        if (waitSeconds < 0) return error('waitSeconds 要是不小于 0 的秒数');
         const unknown = taskIds.filter(id => !find(ctx, id));
         if (unknown.length > 0) return missing(unknown.join('、'));
-        await tasks.wait(taskIds as string[], Math.min(waitSeconds, maxWaitSeconds) * 1000, ctx.signal);
+        await tasks.wait(taskIds, Math.min(waitSeconds, maxWaitSeconds) * 1000, ctx.signal);
         const settled = taskIds.flatMap(id => find(ctx, id) ?? []);
         return withResults({ tasks: settled.map(task => ({ ...viewOf(task), ...resultOf(task) })) }, settled, ctx);
       },
