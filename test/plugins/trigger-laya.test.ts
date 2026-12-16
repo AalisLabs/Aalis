@@ -1,7 +1,7 @@
-import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type CheckResult, type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
@@ -83,7 +83,6 @@ interface Sidecar {
   dropped: number;
 }
 
-const servers: Server[] = [];
 const booted: App[] = [];
 let sidecar: Sidecar;
 
@@ -98,7 +97,7 @@ function respond(res: ServerResponse, r: Reply): void {
   res.end(typeof r.body === 'string' ? r.body : JSON.stringify(r.body));
 }
 
-async function startSidecar(): Promise<Sidecar> {
+async function startSidecar(): Promise<void> {
   const state: Sidecar = {
     url: '',
     requests: [],
@@ -130,23 +129,15 @@ async function startSidecar(): Promise<Sidecar> {
     });
   });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
-  servers.push(server);
   state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return state;
+  sidecar = state;
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    for (const app of booted.splice(0)) await app.stop();
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  });
 }
-
-beforeEach(async () => {
-  sidecar = await startSidecar();
-});
-
-afterEach(async () => {
-  vi.useRealTimers();
-  for (const app of booted.splice(0)) await app.stop();
-  for (const s of servers.splice(0)) {
-    s.closeAllConnections();
-    await new Promise<void>(r => s.close(() => r()));
-  }
-});
 
 const groupMsg = (content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
   content,
@@ -346,6 +337,7 @@ const byLevel = (logs: LogEntry[], level: LogEntry['level']) => logs.filter(e =>
 const decisions = (logs: LogEntry[]) => logs.filter(e => e.message.startsWith('[laya] 判定 |'));
 
 describe('plugin-trigger-laya：请求与判定', () => {
+  beforeEach(startSidecar);
   it('请求体按侧车接口拼好（窗口投影、与归档一致的 cur、发言人、引用、selfId），logit ≥ 阈值即开口', async () => {
     const mem = fakeMemory();
     const { svc, calls } = fakeMedia();
@@ -541,6 +533,7 @@ describe('plugin-trigger-laya：请求与判定', () => {
 });
 
 describe('plugin-trigger-laya：判定各步骤', () => {
+  beforeEach(startSidecar);
   it('带 source 的内部注入：不判定，triggerType 原样保留', async () => {
     const { send } = await setup();
     const r = await send(groupMsg('代发任务', { source: 'third-party:x', triggerType: 'proactive' }));
@@ -766,6 +759,7 @@ describe('plugin-trigger-laya：判定各步骤', () => {
 });
 
 describe('plugin-trigger-laya：后备判定（只回点名）', () => {
+  beforeEach(startSidecar);
   const failures: Array<[what: string, reply: Reply]> = [
     ['超时', 'hang'],
     ['响应体发一半停住（读体也在超时窗口内）', 'stall'],
@@ -1078,6 +1072,7 @@ describe('plugin-trigger-laya：后备判定（只回点名）', () => {
 });
 
 describe('plugin-trigger-laya：诊断项', () => {
+  beforeEach(startSidecar);
   const INACTIVE =
     'Laya 触发判定未生效（生效的触发插件是「规则（计数/评分）」），不检查侧车；' +
     '要启用它，在配置文件的 servicePreferences 里把 trigger 指向 @aalis/plugin-trigger-laya';
@@ -1292,6 +1287,7 @@ describe('plugin-trigger-laya：诊断项', () => {
 });
 
 describe('plugin-trigger-laya：随停用中止', () => {
+  beforeEach(startSidecar);
   it('判定请求途中停用：到侧车的请求随之断开，不计失败，这条按后备判定（点名的放行）', async () => {
     sidecar.reply = () => 'hang';
     const { app, send, logs } = await setup({ laya: { timeoutMs: 30_000 } });
@@ -1331,6 +1327,7 @@ describe('plugin-trigger-laya：随停用中止', () => {
 });
 
 describe('plugin-trigger-laya：托管侧车', () => {
+  beforeEach(startSidecar);
   const DIR = '/opt/laya/listener-sidecar';
   const DOWN = { status: 503, body: { error: 'down' } } as const;
   const UP = { status: 200, body: { ok: true, version: 'v-test' } } as const;
@@ -1766,6 +1763,7 @@ describe('plugin-trigger-laya：运行期自检', () => {
   });
 
   it('发请求前就记下：侧车回 422、请求失败、超时时照样比对（后备判定吞掉的消息由本插件归档）', async () => {
+    await startSidecar();
     const { send, logs } = await setup({ realArchive: true, laya: { timeoutMs: 500 } });
     let n = 0;
     const next = () => groupMsg(`第 ${++n} 条正文`, { messageId: String(1000 + n) });
@@ -1784,6 +1782,7 @@ describe('plugin-trigger-laya：运行期自检', () => {
   });
 
   it('真实归档：只比对向侧车发了请求的判定，每结清 200 条记一行 info，只含计数', async () => {
+    await startSidecar();
     // 判定时 media 不在、归档前才装上：判定时 cur 缺附件描述，归档时识别写好
     const recognizer = fakeMedia();
     const { host, send, logs } = await setup({ realArchive: true });

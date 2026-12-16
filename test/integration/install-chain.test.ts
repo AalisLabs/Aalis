@@ -129,7 +129,7 @@ function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageMana
     declaredProvides: () => [],
     unloadPlugin: async () => {},
     recoveryChannelProviders: () => [],
-    cleanupConfig: async () => {},
+    cleanupConfig: async () => undefined,
     reloadPlugin: async () => false,
     restartApp: r => {
       restarts.push(r);

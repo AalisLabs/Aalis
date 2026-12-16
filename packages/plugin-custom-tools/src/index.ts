@@ -74,7 +74,9 @@ const schemaTypes = new Set<unknown>(['string', 'number', 'integer', 'boolean', 
 
 function checkSchema(schema: unknown, path = 'parameters'): void {
   if (!isRecord(schema)) throw new Error(`参数 ${path} 的写法要是对象，如 { type: string, description: ... }`);
-  const { type, properties, required, items } = schema;
+  const { type, properties, required, items, enum: choices } = schema;
+  if (choices !== undefined && (!Array.isArray(choices) || !choices.length))
+    throw new Error(`参数 ${path} 的 enum 要是非空数组`);
   const root = path === 'parameters';
   if (root) {
     if (type !== 'object' || properties === undefined)
@@ -431,6 +433,11 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       );
   }
 
+  async function checkCreateClash(name: string, level: Level) {
+    if (level === global) await Promise.all(Array.from(projectLevels.values(), project => project.follower.ready));
+    checkClash(name, level.place);
+  }
+
   type Target = { entry: Entry; folder: string; level: Level };
   const missingTool = JSON.stringify({ ok: false, message: '工具不存在' });
   /** 只查本会话可见的登记，先按 alias，再按原名（自己的优先）。 */
@@ -520,7 +527,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     await changeFolder([level], async () => {
       let yaml: string | undefined;
       if (creating) {
-        checkClash(change.name, level.place);
+        if (level === global) syncProjects();
+        await checkCreateClash(change.name, level);
         if (writes.length && (await readFolder(folder))) throw new Error('tool.yaml 已存在');
         yaml = change.yaml;
       } else {
@@ -530,12 +538,15 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const ignoreMissing = (err: unknown) => {
         if (!isNotFound(err)) throw err;
       };
+      const checkFile = async (path: string, prefix: string) => {
+        const entry = await view.stat(path).catch(ignoreMissing);
+        if (entry?.isDirectory) throw new Error(`${prefix}${path} 是目录`);
+        return entry;
+      };
+      for (const { path } of writes) await checkFile(path, '附件路径 ');
       const filesToRemove: string[] = [];
       for (const path of removed) {
-        const entry = await view.stat(path).catch(ignoreMissing);
-        if (!entry) continue;
-        if (entry.isDirectory) throw new Error(`removeFiles 只能删除文件，${path} 是目录`);
-        filesToRemove.push(path);
+        if (await checkFile(path, 'removeFiles 只能删除文件，')) filesToRemove.push(path);
       }
       for (const file of writes) await view.writeFile(file.path, file.content);
       // 定义出现就能登记，附件全部就绪后再写入。
@@ -614,7 +625,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const yaml = yamlOf({ name, description, ...(parameters !== undefined && { parameters }), command });
         const target = projectOf(callCtx.sessionId) ?? global;
         const folder = join(target.dir, name);
-        checkClash(name, target.place);
+        await checkCreateClash(name, target);
         await writeTool(callCtx, target, folder, { name, yaml, files });
         return JSON.stringify({ ok: true, message: `工具 "${name}" 已创建在 ${folder}，${NEXT_TURN}` });
       } catch (err) {
@@ -731,7 +742,10 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const view = await openLocal(callCtx, [{ effect: 'read', path }]);
       const yaml = await readLocalFileWithin(view, path, cfg.maxFileBytes);
       if (typeof yaml === 'number') checkSize(FILE, yaml);
-      return JSON.stringify({ name: entry.name, path: folder, files: await listFiles(folder), yaml: yaml.toString() });
+      const text = yaml.toString();
+      const current: unknown = parseYaml(text);
+      if (isRecord(current) && current.name !== entry.name) throw new Error('工具定义已变化，请重新查看');
+      return JSON.stringify({ name: entry.name, path: folder, files: await listFiles(folder), yaml: text });
     }),
   });
 }

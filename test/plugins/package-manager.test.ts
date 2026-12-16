@@ -1,6 +1,17 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { getEventListeners } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -75,7 +86,7 @@ function snap(
 type Snap = ReturnType<typeof snap>;
 
 /** 这些实例此刻的服务登记（登记方是各自的实例 id），另加宿主在根上登记的 host（登记方是空串） */
-function registryOf(plugins: readonly Snap[], host: readonly string[] = []): PackageManagerDeps['services'] {
+function registryOf(plugins: readonly Snap[], host: readonly string[]): PackageManagerDeps['services'] {
   const seats = new Map<string, string[]>();
   const add = (service: string, seat: string) => seats.set(service, [...(seats.get(service) ?? []), seat]);
   for (const service of host) add(service, '');
@@ -216,7 +227,7 @@ function makeHarness(
     declaredProvides: () => [],
     unloadPlugin: vi.fn(),
     recoveryChannelProviders: () => [],
-    cleanupConfig: vi.fn(async () => {}),
+    cleanupConfig: vi.fn(async () => undefined),
     reloadPlugin: vi.fn(async () => true),
     restartApp: vi.fn(r => {
       opts.restarts?.push(r);
@@ -757,7 +768,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     const output = [
       'npm warn deprecated foo@1.0.0: old',
       'npm error code EUNKNOWNTHING',
-      'npm error something odd happened',
+      '  npm error   something odd happened  ',
       'npm error A complete log of this run can be found in: /home/u/.npm/_logs/x-debug-0.log',
     ].join('\n');
     expect(toSource(describeNpmFailure(output))).toBe(
@@ -1153,8 +1164,10 @@ describe('update — 流程', () => {
         .map(c => [c.cmd, ...c.args].join(' ').replace(/(\.aalis-restore)\.[\da-f-]+/g, '$1'));
     const restoreCommands = [
       `tee ${rootPkgPath}.aalis-restore`,
+      `chmod 644 ${rootPkgPath}.aalis-restore`,
       `mv -f ${rootPkgPath}.aalis-restore ${rootPkgPath}`,
       `tee ${lockPath}.aalis-restore`,
+      `chmod 644 ${lockPath}.aalis-restore`,
       `mv -f ${lockPath}.aalis-restore ${lockPath}`,
     ];
 
@@ -1188,6 +1201,23 @@ describe('update — 流程', () => {
       });
       expect(r).toMatchObject({ ok: true, restarting: restart });
       expect(reloaded).toHaveBeenCalledTimes(restart ? 0 : 1);
+    });
+
+    it.each([true, false])('其他包依赖的可选 peer 在更新后是否可用发生变化时重启，更新前可用 %s', async present => {
+      const other = {
+        version: '1.0.0',
+        peerDependencies: { helper: '*' },
+        peerDependenciesMeta: { helper: { optional: true } },
+      };
+      const tree = (version: string, hasHelper: boolean) => ({
+        [PLUGIN]: { version, dependencies: hasHelper ? { helper: '*' } : {} },
+        other,
+        ...(hasHelper && { helper: '1.0.0' }),
+      });
+      const { r, reloaded, restarted } = await run({ before: tree('1.0.0', present), after: tree('1.1.0', !present) });
+      expect(r).toMatchObject({ ok: true, restarting: true });
+      expect(restarted).toHaveBeenCalledOnce();
+      expect(reloaded).not.toHaveBeenCalled();
     });
 
     it('目标引入的新包及其嵌套依赖不影响原地重载', async () => {
@@ -1228,12 +1258,11 @@ describe('update — 流程', () => {
       expect(r).toMatchObject({ ok: true, restarting: true });
     });
 
-    it('目标自身的依赖换版时可原地重载，其他包未安装的可选依赖不参与比较', async () => {
+    it('目标自身的依赖换版时可原地重载，其他包始终缺少的可选依赖不触发重启', async () => {
       const before = {
         [PLUGIN]: { version: '1.0.0', dependencies: { lib: '*' } },
         lib: '1.0.0',
-        other: { version: '1.0.0', optionalDependencies: { absent: '*', fresh: '*' } },
-        absent: '1.0.0',
+        other: { version: '1.0.0', optionalDependencies: { absent: '*' } },
       };
       const { r } = await run({
         before,
@@ -1242,7 +1271,6 @@ describe('update — 流程', () => {
           lib: '1.0.0',
           [`${PLUGIN}/node_modules/lib`]: '2.0.0',
           other: before.other,
-          fresh: '1.0.0',
         },
       });
       expect(r).toMatchObject({ ok: true, restarting: false });
@@ -2038,7 +2066,7 @@ function mockProcess(files: Record<string, string>) {
         delete pkg.dependencies[args[1]];
         files[root] = JSON.stringify(pkg);
       }
-      return { stdout: cmd === 'mktemp' ? args[0] : '', stderr: '', code: 0 };
+      return { stdout: marketFileCommand(undefined, cmd, args), stderr: '', code: 0 };
     },
     makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
   };
@@ -2351,6 +2379,67 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     }
   });
 
+  it.each([true, false])('宿主没有配置文档时卸载回执说明配置与密钥未处理，要求删除 %s', async removeConfig => {
+    const app = new App({ logger: silentLogger() });
+    productionApps.push(app);
+    const svc = await singlePackage(app, ROOT, 'foo', { keywords: ['aalis-plugin'] });
+    const result = await svc.uninstall('foo', { removeConfig });
+    expect(toSource(result)).toEqual({ ok: true, message: '插件 foo 已卸载。宿主未提供配置文档，未处理配置与密钥。' });
+  });
+
+  it.each(['', '888', '10000'])('快照读到无效的权限 %j 时停止安装并指出文件和 stat 输出', async mode => {
+    const { deps, execCalls } = makeHarness({ json: { [`${ROOT}/package.json`]: {} } });
+    const execute = deps.proc.execFile;
+    deps.proc.execFile = async (cmd, args, options) =>
+      cmd === 'stat' ? { code: 0, stdout: mode, stderr: '', signal: null } : execute(cmd, args, options);
+    const result = await createPackageManager(deps).install('demo');
+    expect(result.ok).toBe(false);
+    expect(toSource(result.message)).toBe(`没有改动，无法保存 ${ROOT}/package.json 的回滚快照，原因是 stat: ${mode}`);
+    expect(isTextRef(result.message) && resolveText(result.message, ['en'])).toBe(
+      `No changes made. Could not save a rollback snapshot of ${ROOT}/package.json because of stat: ${mode}`,
+    );
+    expect(execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(false);
+  });
+
+  it.each([false, true])('实装核对失败时分别恢复项目清单和锁文件的内容及访问权限，锁文件为符号链接 %s', async link => {
+    const root = mkdtempSync(join(tmpdir(), 'aalis-pm-mode-'));
+    try {
+      const files = [
+        { path: join(root, 'package.json'), mode: 0o644, content: '{}\n' },
+        { path: join(root, 'package-lock.json'), mode: 0o640, content: '{"lockfileVersion":3}' },
+      ];
+      if (link) symlinkSync(join(root, 'lock.json'), files[1].path);
+      for (const { path, content, mode } of files) {
+        writeFileSync(path, content);
+        chmodSync(path, mode);
+      }
+      const { deps } = makeHarness();
+      deps.projectRoot = () => root;
+      const disk = diskProcess(root);
+      const modesDuringInstall: number[] = [];
+      deps.proc.readExternalFile = disk.readExternalFile;
+      deps.proc.execFile = async (cmd, args, opts) => {
+        if (cmd === 'npm' && args[0] === 'install') {
+          for (const { path } of files) {
+            writeFileSync(path, '{}');
+            chmodSync(path, 0o600);
+            modesDuringInstall.push(statSync(path).mode & 0o777);
+          }
+        }
+        return { ...(await disk.execFile(cmd, args, opts)), signal: null };
+      };
+      const result = await createPackageManager(deps).install('demo');
+      expect(result.ok).toBe(false);
+      expect(toSource(result.message)).toContain('demo');
+      expect(modesDuringInstall).toEqual([0o600, 0o600]);
+      expect(files.map(({ path }) => [readFileSync(path, 'utf8'), statSync(path).mode & 0o777])).toEqual(
+        files.map(({ content, mode }) => [content, mode]),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('宿主不提供重启服务：更新装完，回执写明原因，包管理照常可用', async () => {
     const ROOT_DIR = '/abs-pm-norestart';
     const { app } = hostedApp();
@@ -2556,7 +2645,7 @@ function interruptibleNpm(
       if (cmd === 'test' && !files.has(args[1] ?? '')) {
         throw Object.assign(new Error('test: 不存在'), { result: { ...ok(), code: 1 } });
       }
-      return ok(); // cp、在的文件的 test、npm 的预检与 config
+      return ok(); // cp、chmod、在的文件的 test、npm 的预检与 config
     },
   };
   return { proc: proc as unknown as ProcessService, files, log, commands, signals, pkgPath, lockPath };

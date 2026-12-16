@@ -501,7 +501,7 @@ describe('行上的动作', () => {
     await withScheduler(async ({ pages, create, jobs }) => {
       await create({ ...base, name: 'once', runAt: new Date(Date.now() + 3_600_000).toISOString() });
       expect(toSource(await pages.act('scheduler', 'pauseJob', { rowKey: 'once' }))).toEqual(
-        refused(500, '任务不存在，或是一次性任务（不能暂停，只能删除重建）'),
+        refused(500, '一次性任务，不能暂停'),
       );
       expect(jobs().find(j => j.name === 'once')?.paused).toBe(false);
       await create({ ...base, interval: 60 });
@@ -801,7 +801,7 @@ describe('读不出来与没排上的提示', () => {
         ]);
         expect(jobs().map(j => j.name)).toEqual(['tz', 'tz-off', 'every']);
         expect(toSource(await pages.act('scheduler', 'resumeJob', { rowKey: 'tz-off' }))).toEqual(
-          refused(500, '任务不存在或未启用，不能恢复'),
+          refused(500, '任务未启用，不能恢复'),
         );
         const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
         expect(toSource(rows.find(row => row.name === 'tz-off'))).toMatchObject({

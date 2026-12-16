@@ -314,6 +314,9 @@ describe('tool.yaml 登记成工具', () => {
 
 describe('不合法的 tool.yaml', () => {
   it.each([
+    [{ type: 'string', enum: 'fast' }, 'count'],
+    [{ properties: { child: { enum: [] } } }, 'count.child'],
+    [{ items: { enum: null } }, 'count.items'],
     [{ type: 123 }, 'count'],
     [{ type: 'object', properties: { text: 'string' } }, 'count.text'],
     [{ type: 'array', items: 'string' }, 'count.items'],
@@ -324,7 +327,7 @@ describe('不合法的 tool.yaml', () => {
     [{ type: ['string', false] }, 'count'],
     [{ properties: { child: { items: { type: 'wrong' } } } }, 'count.child.items'],
     [{ items: { properties: { leaf: { type: null } } } }, 'count.items.leaf'],
-  ] as const)('参数表 %j 中的非法类型不登记，提示指出参数 %s', async (schema, path) => {
+  ] as const)('参数表 %j 写法无效时不登记，提示指出参数 %s', async (schema, path) => {
     const parameters = { type: 'object', properties: { count: schema } };
     const { specs, notices, call, sessions } = await start({
       seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })),
@@ -343,6 +346,7 @@ describe('不合法的 tool.yaml', () => {
           items: { properties: { nested: { type: 'number' } } },
         },
         free: { description: '不限' },
+        mode: { type: 'string', enum: ['fast'] },
       },
     };
     const { specs } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })) });
@@ -614,6 +618,17 @@ describe('写工具的工具', () => {
     return { path: join(roots.global, 'demo/tool.yaml'), shown };
   }
 
+  it('查看期间定义改名，提示重新查看且不交回别的工具定义', async () => {
+    const { call, sessions, roots } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo')) });
+    const result = await call('custom_tool_show', { name: 'demo' }, sessions.plain, undefined, {
+      approveFor: async () => {
+        writeTool(roots.global, 'demo', echo('other'));
+        return { ok: true };
+      },
+    });
+    expect(result).toEqual({ error: '工具定义已变化，请重新查看' });
+  });
+
   it('监听尚未通知时，查看工具也按字节限制本次读到的定义', async () => {
     const { path, shown } = await setupShow(100);
     const text = `${'字'.repeat(33)}a`;
@@ -643,7 +658,7 @@ describe('写工具的工具', () => {
   });
 
   it.each([
-    [['keep.txt', 'assets'], expect.stringContaining('assets')],
+    [['keep.txt', 'assets'], expect.stringMatching(/removeFiles 只能删除文件，.*assets 是目录/)],
     [['keep.txt/file'], expect.any(String)],
   ])('removeFiles 指向目录或上级是文件时整批拒绝，保留定义与附件 %j', async (removeFiles, error) => {
     const { call, sessions, roots } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo')) });
@@ -774,6 +789,21 @@ describe('写工具的工具', () => {
       expect(spec?.touches, name).toEqual([name === 'custom_tool_show' ? 'local:read' : 'local:write']);
       expect(spec?.policy, name).toEqual({ level: 'owner', confirm: false });
     }
+  });
+
+  it.each(['调用前', '等待时'])('全局新建等%s登记的项目读完后拒绝同名工具', async when => {
+    const { sm, call, sessions, roots } = await start();
+    const root = dir(join(dirs.base, 'late'));
+    writeTool(join(root, '.aalis/tools'), 'folder', echo('shared'));
+    if (when === '调用前') sm.addWorkspace(root);
+    const approveFor = vi.fn(async () => {
+      sm.addWorkspace(root);
+      return { ok: true as const };
+    });
+    const result = await call('custom_tool_create', echo('shared'), sessions.plain, undefined, { approveFor });
+    expect(result.error).toContain('已有同名的工具 shared');
+    expect(approveFor).toHaveBeenCalledTimes(when === '调用前' ? 0 : 1);
+    expect(existsSync(join(roots.global, 'shared'))).toBe(false);
   });
 
   it('回合开始后登记的项目里新建工具，文件落在该项目目录', async () => {

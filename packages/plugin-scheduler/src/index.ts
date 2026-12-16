@@ -199,6 +199,7 @@ export const configSchema = defineConfig({
       },
       sessionId: {
         type: 'string',
+        onInvalid: 'error',
         label: t('sessionIdLabel'),
         description: t('sessionIdDescription'),
       },
@@ -311,6 +312,11 @@ function validJobName(name: string): boolean {
 
 function runningOneShot(rt: JobRuntime | undefined): TextRef | undefined {
   if (rt?.running && rt.config.runAt) return t('oneShotRunning', { name: rt.config.name });
+}
+
+function pauseFailure(rt: JobRuntime | undefined, action: 'pause' | 'resume'): TextRef {
+  const reason = !rt ? 'taskAbsent' : !rt.config.enabled ? 'taskDisabled' : 'taskOneShot';
+  return runningOneShot(rt) ?? t(reason, { action: t(action) });
 }
 
 function scheduleInput(input: Pick<JobInput, 'cron' | 'interval' | 'delaySeconds' | 'runAt'>) {
@@ -521,7 +527,7 @@ async function run(caps: Caps): Promise<void> {
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          if (!service.pauseJob(rowKey)) throw new TextError(runningOneShot(runtimes.get(rowKey)) ?? t('cannotPause'));
+          if (!service.pauseJob(rowKey)) throw new TextError(pauseFailure(runtimes.get(rowKey), 'pause'));
           return t('pausedReceipt', { name: rowKey });
         },
       },
@@ -530,8 +536,7 @@ async function run(caps: Caps): Promise<void> {
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          if (!service.resumeJob(rowKey))
-            throw new TextError(runningOneShot(runtimes.get(rowKey)) ?? t('cannotResume'));
+          if (!service.resumeJob(rowKey)) throw new TextError(pauseFailure(runtimes.get(rowKey), 'resume'));
           return t('resumed', { name: rowKey });
         },
       },
@@ -903,19 +908,26 @@ async function run(caps: Caps): Promise<void> {
     );
   }
 
-  function checkSchedule(job: SchedulerJobConfig) {
+  function checkSchedule(job: SchedulerJobConfig, source: 'load' | 'service') {
     const problem = scheduleChoiceProblem(job.cron, job.interval, job.runAt);
     if (problem) return { problem };
     if (job.runAt !== undefined && !validTime(job.runAt)) return { problem: t('invalidTime') };
     if (job.cron !== undefined && !job.cron.trim()) return { problem: t('scheduleMissing') };
     const every = job.cron ? parseEverySeconds(job.cron) : 0;
+    // 载入普通 cron 时由订阅校验时区，@every 转为固定间隔后不再订阅。
+    const options = job.cron && (source === 'service' || every) && cronOptions(job);
+    if (options) {
+      try {
+        new Intl.DateTimeFormat('en-US', options);
+      } catch {
+        return { problem: t('invalidZone', options) };
+      }
+    }
     const interval = every || job.interval;
     return { every, intervalError: interval === undefined ? null : intervalProblem(interval) };
   }
 
-  function initJob(jobCfg: JobConfig, schedule = checkSchedule(jobCfg)): void {
-    clearUnscheduled(jobCfg.name);
-
+  function initJob(jobCfg: JobConfig, schedule = checkSchedule(jobCfg, 'load')): void {
     const { problem, every, intervalError } = schedule;
     if (problem) markUnscheduled(jobCfg.name, problem);
     if (every) {
@@ -1030,14 +1042,13 @@ async function run(caps: Caps): Promise<void> {
   // 不是运行时输入。补在此处而非触发时，是为了让「代谁执行」在任务入表那一刻就定死，
   // 触发路径只透传、不再有第二次机会发明身份。YAML 显式写名单则用其值（可降权，写 [] 即匿名）。
   for (const [index, job] of config.jobs.entries()) {
-    const duplicate = configJobNames.has(job.name);
-    configJobNames.add(job.name);
-    if (duplicate) {
+    if (configJobNames.has(job.name)) {
       const title = t('duplicateStatic', { index, name: job.name });
       logger.use.error(toSource(title));
       webui.use.notify({ id: `duplicate-job:${index}`, level: 'error', title, open: 'config' });
       continue;
     }
+    configJobNames.add(job.name);
     if (job.people !== undefined && parsePeople(job.people) === undefined) {
       // 写错了一项：写执行身份通常是为了降权，补成 owner 与作者意图相反，丢掉这一项又可能把名单变成别人，所以这条不载入
       logger.use.error(`任务 "${job.name}" 的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
@@ -1104,18 +1115,10 @@ async function run(caps: Caps): Promise<void> {
     if (existing && !replace) throw new TextError(t('duplicateName', { name: job.name }));
 
     // 替换前先校验调度方式、cron 和固定间隔，校验失败时保留原任务及其定时器。
-    const schedule = checkSchedule(job);
+    const schedule = checkSchedule(job, 'service');
     if (schedule.problem) throw new TextError(schedule.problem);
     if (job.runAt && job.paused) throw new TextError(t('pauseOneShot'));
     if (job.cron) {
-      const options = cronOptions(job);
-      if (options) {
-        try {
-          new Intl.DateTimeFormat('en-US', options);
-        } catch {
-          throw new TextError(t('invalidZone', options));
-        }
-      }
       const checked = cronEngine.use.validate(job.cron);
       if (!checked.ok) throw typeof checked.text === 'string' ? new Error(checked.text) : new TextError(checked.text);
     }
@@ -1461,11 +1464,11 @@ async function run(caps: Caps): Promise<void> {
 
   function registerOperation(
     toolName: string,
-    verb: string,
+    action: 'delete' | 'pause' | 'resume',
     description: string,
     operate: (name: string) => boolean,
-    failure: string,
   ) {
+    const verb = toSource(t(action));
     tools.use.register({
       groups: ['scheduler'],
       definition: {
@@ -1492,27 +1495,20 @@ async function run(caps: Caps): Promise<void> {
         }
         const ok = operate(name);
         if (ok) return JSON.stringify({ ok, message: `已${verb}` });
-        const busy = runningOneShot(rt);
-        return JSON.stringify({ ok, message: busy ? toSource(busy) : failure });
+        const message = action === 'delete' ? runningOneShot(rt) : pauseFailure(rt, action);
+        return JSON.stringify({ ok, message: message ? toSource(message) : '任务不存在' });
       },
     });
   }
 
-  registerOperation('scheduler_remove_job', '删除', '删除一个计划任务。', service.removeJob, '任务不存在');
+  registerOperation('scheduler_remove_job', 'delete', '删除一个计划任务。', service.removeJob);
   registerOperation(
     'scheduler_pause_job',
-    '暂停',
+    'pause',
     '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能暂停，只能删除重建。',
     service.pauseJob,
-    toSource(t('cannotPause')),
   );
-  registerOperation(
-    'scheduler_resume_job',
-    '恢复',
-    '恢复一个已暂停的计划任务。',
-    service.resumeJob,
-    toSource(t('cannotResume')),
-  );
+  registerOperation('scheduler_resume_job', 'resume', '恢复一个已暂停的计划任务。', service.resumeJob);
 
   // ── 清理 ──
 

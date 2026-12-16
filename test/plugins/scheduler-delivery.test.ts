@@ -691,8 +691,9 @@ it.each(['bad-date', '1', [soon]])('执行记录中有无效时间 %s 时保留�
   expect(mem.files.get(path)).toBe(original);
 });
 
-it('一次性任务已记账，重载等待开始事件结束并完成唯一一次投递', async () => {
-  const { app, svc, host, messages, mem } = await boot();
+it('一次性任务已记账，重载期间删除提示正在执行，重载等待开始事件结束并完成唯一一次投递', async () => {
+  const { app, svc, host, messages, mem, handlers } = await boot();
+  const remove = handlers.get('scheduler_remove_job')!;
   const gate = deferred();
   host.events.use.on('scheduler:job:start', () => gate.promise);
   svc.addJob({ ...basic, runAt: soon });
@@ -702,9 +703,11 @@ it('一次性任务已记账，重载等待开始事件结束并完成唯一一�
   await vi.advanceTimersByTimeAsync(10);
   const late = await svc.triggerJob(basic.name);
   const removed = svc.removeJob(basic.name);
+  const reply = await remove({ name: basic.name }, toolContext({ sessionId: basic.sessionId }));
   gate.resolve();
   await change;
   expect({ late, removed }).toEqual({ late: false, removed: false });
+  expect(JSON.parse(String(reply))).toMatchObject({ ok: false, message: expect.stringContaining('正在执行') });
   expect(messages).toEqual(['first']);
 });
 
@@ -852,11 +855,24 @@ it('手动投递时间无效的静态任务不写执行记录，重载后仍能�
   expect(messages).toEqual(['first', 'second']);
 });
 
-it('服务拒绝带非法时区的新增和替换，原任务仍按时投递', async () => {
+it('静态 @every 时区无效时不排程并提示，服务也拒收，有效时区照常运行', async () => {
+  const invalid = { ...basic, cron: '@every 5s', timeZone: 'Asia/Shanghi' };
+  const valid = { ...invalid, name: 'valid', content: 'second', timeZone: 'Asia/Shanghai' };
+  const { svc, messages, pages } = await boot([invalid, valid]);
+  expect(() => svc.addJob({ ...invalid, name: 'other' })).toThrow('无效时区 Asia/Shanghi');
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(messages).toEqual(['second']);
+  expect(svc.getJobs().find(job => job.name === basic.name)?.nextRun).toBe(0);
+  expect(toSource(pages.notices())).toMatchObject([
+    { id: 'unscheduled:probe', level: 'error', detail: expect.stringContaining('Asia/Shanghi') },
+  ]);
+});
+
+it('服务拒绝带非法时区的 cron 新增和替换，固定间隔不受时区影响', async () => {
   const { svc, messages } = await boot();
   const invalid = { ...basic, cron: '@daily', timeZone: 'Mars/Olympus' };
   expect(() => svc.addJob(invalid)).toThrow('无效时区 Mars/Olympus');
-  svc.addJob({ ...basic, interval: 5 });
+  svc.addJob({ ...basic, interval: 5, timeZone: invalid.timeZone });
   expect(() => svc.setJob(invalid)).toThrow('无效时区 Mars/Olympus');
   await vi.advanceTimersByTimeAsync(5100);
   expect(messages).toEqual(['first']);
@@ -919,17 +935,35 @@ it.each([
   expect(mem.files.get(path)).toBe(raw);
 });
 
-it.each([
-  ['remove', '任务不存在'],
-  ['pause', '不能暂停'],
-  ['resume', '不能恢复'],
-])('工具 %s 找不到任务时说明原因并保留其他任务的状态', async (action, reason) => {
-  const { svc, handlers } = await boot();
+it.each(['pause', 'resume'])('工具 %s 和页面区分任务不存在、未启用与一次性任务，不影响其他任务', async action => {
+  const { handlers, pages, svc } = await boot([
+    { ...basic, name: 'off', enabled: false, interval: 60 },
+    { ...basic, name: 'once', runAt: soon },
+  ]);
   const paused = action === 'resume';
   svc.addJob({ ...basic, interval: 5, paused });
-  const result = await handlers.get(`scheduler_${action}_job`)!({ name: 'missing' }, toolContext({ sessionId: 's' }));
-  expect(JSON.parse(String(result))).toMatchObject({ ok: false, message: expect.stringContaining(reason) });
-  expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused }]);
+  const verb = action === 'pause' ? '暂停' : '恢复';
+  for (const [name, reason] of [
+    ['absent', '任务不存在'],
+    ['off', '任务未启用'],
+    ['once', '一次性任务'],
+  ]) {
+    const message = `${reason}，不能${verb}`;
+    const result = await handlers.get(`scheduler_${action}_job`)!({ name }, toolContext({ sessionId: 's' }));
+    expect(JSON.parse(String(result))).toEqual({ ok: false, message });
+    expect(svc.getJobs().find(job => job.name === basic.name)?.paused).toBe(paused);
+    expect(toSource(await pages.act('scheduler', `${action}Job`, { rowKey: name }))).toMatchObject({
+      body: { error: message },
+    });
+  }
+});
+
+it('删除工具找不到任务时说明原因并保留其他任务的状态', async () => {
+  const { svc, handlers } = await boot();
+  svc.addJob({ ...basic, interval: 5 });
+  const result = await handlers.get('scheduler_remove_job')!({ name: 'missing' }, toolContext({ sessionId: 's' }));
+  expect(JSON.parse(String(result))).toEqual({ ok: false, message: '任务不存在' });
+  expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused: false }]);
 });
 
 it('手动重跑已完成的静态任务时删除目标，保留上一次投递的记录', async () => {

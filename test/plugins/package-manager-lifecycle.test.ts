@@ -82,11 +82,10 @@ async function boot(
     },
     execFile: async (cmd: string, args: string[], opts: { input?: string | Uint8Array }) => {
       if (cmd === 'npm' && ['install', 'uninstall'].includes(args[0]) && !args.includes('--dry-run')) change(files);
-      if (['mktemp', 'tee', 'ln', 'rm'].includes(cmd))
-        return { code: 0, stdout: marketFileCommand(files, cmd, args, opts?.input), stderr: '' };
+      if (cmd === 'npm' && args[0] === 'view') return { code: 0, stdout: '["aalis-plugin"]', stderr: '' };
       if (cmd === 'mv' && args[2] === failRestore) throw new Error('EACCES');
       if (cmd === 'mv') files.set(args[2], files.get(args[1])!);
-      return { code: 0, stdout: cmd === 'npm' && args[0] === 'view' ? '["aalis-plugin"]' : '', stderr: '' };
+      return { code: 0, stdout: marketFileCommand(files, cmd, args, opts?.input), stderr: '' };
     },
   };
   const discovery = createPluginDiscovery(

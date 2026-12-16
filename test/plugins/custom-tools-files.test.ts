@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -30,6 +30,9 @@ async function boot(
   };
   const registry = new Map<string, Entry>();
   const local = () => ({
+    async stat(path: string) {
+      return { isDirectory: (await stat(path)).isDirectory() };
+    },
     async move(source: string, target: string) {
       await beforeMove?.();
       await rename(source, target);
@@ -305,8 +308,27 @@ it.each([
   expect(await readFile(file, 'utf8')).toBe('keep');
 });
 
-it('允许同一子目录下的不同文件与空字符串内容', async () => {
+it('待写的第二个附件是已有目录时，首个附件和定义都不写入', async () => {
+  const { call, file } = await boot();
+  const first = join(dirname(file), 'first');
+  await writeFile(first, 'keep');
+  await mkdir(join(dirname(file), 'taken'));
+  const result = await call('update', {
+    name: 'demo',
+    description: '新说明',
+    files: [
+      { relPath: 'first', content: 'new' },
+      { relPath: 'taken', content: 'second' },
+    ],
+  });
+  expect(result.error).toMatch(/附件路径 \S+\/demo\/taken 是目录/);
+  expect(await readFile(first, 'utf8')).toBe('keep');
+  expect(parse(await readFile(file, 'utf8'))).toEqual(base);
+});
+
+it('允许同一子目录下的不同文件与空字符串内容，可覆盖已有普通文件', async () => {
   const { call, dir } = await boot();
+  await writeFile(join(dir, 'demo/ab'), 'keep');
   const files = ['a/x', 'a/y', 'ab'].map(relPath => ({ relPath, content: '' }));
   expect(await call('update', { name: 'demo', files })).toMatchObject({ ok: true });
   for (const file of files) expect(await readFile(join(dir, 'demo', file.relPath), 'utf8')).toBe('');

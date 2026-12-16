@@ -277,7 +277,7 @@ async function createService(caps: Caps): Promise<PackageManagerService> {
     },
     // 文档没有改动时不保存：没东西要写，也就不该因配置文件的状况报失败
     cleanupConfig: async (instanceIds, removeConfig) => {
-      if (!caps.hostConfig.present) return;
+      if (!caps.hostConfig.present) return 'noDocument';
       const doc = caps.hostConfig.use;
       const { plugins, disabledPlugins = [] } = doc.getAll();
       const name = instanceIds[0].split(':')[0];
@@ -360,7 +360,7 @@ export interface PackageManagerDeps {
    * 卸载后整理配置文档并落盘：清掉这些实例的停用标记（否则重装时带着上次的停用态登记）；removeConfig 时再删它们的配置段，
    * 落盘后只有这些段引用的密钥由宿主一并删掉。落盘失败以拒绝传出。宿主不提供配置文档时什么都不做
    */
-  cleanupConfig(instanceIds: string[], removeConfig: boolean): Promise<void>;
+  cleanupConfig(instanceIds: string[], removeConfig: boolean): Promise<'noDocument' | undefined>;
   /**
    * 重启进程，带回滚凭据时一并交付（新实例启动失败时由宿主消费）。宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错。
    */
@@ -535,7 +535,7 @@ export function describeNpmFailure(output: string): TextRef {
   }
   const errors = output
     .split('\n')
-    .map(line => /^npm (?:error|ERR!)\s*(.*)$/.exec(line.trim())?.[1]?.trim())
+    .map(line => /^npm (?:error|ERR!)\s*(.*)$/.exec(line.trim())?.[1])
     .filter((line): line is string => !!line && !line.startsWith('A complete log of this run'));
   const last = errors.at(-1) ?? output.trim().split('\n').at(-1)!.trim();
   return t('npmOther', { error: last });
@@ -567,7 +567,7 @@ export function findUnmetPeers(output: string, targetNames: readonly string[]): 
   return [...out.values()];
 }
 
-type Snapshot = Array<{ path: string; content: Uint8Array | undefined }>;
+type Snapshot = Array<{ path: string; content: Uint8Array; mode: string } | { path: string; content: undefined }>;
 const runningVersions = new WeakMap<object, string | null>();
 
 /**
@@ -793,16 +793,28 @@ export function createPackageManager(
   }
 
   /**
-   * 快照保留原始字节，只有明确的 ENOENT 才能在回滚时删除文件。
+   * 快照保留原始字节与访问权限，只有明确的 ENOENT 才能在回滚时删除文件。
    */
   async function snapshotProject(root: string): Promise<Snapshot | TextRef> {
     const files: Snapshot = [];
+    const format = process.platform === 'darwin' ? ['-f', '%Lp'] : ['-c', '%a'];
     for (const path of [`${root}/package.json`, `${root}/package-lock.json`]) {
+      let content: Uint8Array;
       try {
-        files.push({ path, content: await proc.readExternalFile(path) });
+        content = await proc.readExternalFile(path);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return snapshotUnreadable(path, err);
         files.push({ path, content: undefined });
+        continue;
+      }
+      try {
+        // 跟随符号链接，权限和内容取自同一个文件。
+        const { stdout } = await proc.execFile('stat', ['-L', ...format, path], { timeout: 10_000 });
+        const mode = stdout.trim();
+        if (!/^[0-7]{1,4}$/.test(mode)) return snapshotUnreadable(path, `stat: ${mode}`);
+        files.push({ path, content, mode });
+      } catch (err) {
+        return snapshotUnreadable(path, err);
       }
     }
     return files;
@@ -814,13 +826,15 @@ export function createPackageManager(
    */
   async function restoreProject(snapshot: Snapshot, root: string): Promise<TextRef[]> {
     const failed: TextRef[] = [];
-    for (const { path, content } of snapshot) {
+    for (const file of snapshot) {
+      const { path, content } = file;
       try {
         if (content === undefined) await removeFile(path);
         else {
           const tmp = await temporary(`${path}.aalis-restore`);
           try {
             await proc.execFile('tee', [tmp], { cwd: root, timeout: 10_000, input: content });
+            await proc.execFile('chmod', [file.mode, tmp], { cwd: root, timeout: 10_000 });
             await proc.execFile('mv', ['-f', tmp, path], { cwd: root, timeout: 10_000 });
           } catch (err) {
             await removeFile(tmp);
@@ -1196,9 +1210,7 @@ export function createPackageManager(
     function dependencyChanged(path: string) {
       const owner = path.slice(0, path.lastIndexOf('/node_modules/'));
       if (named.has(owner) || !treeBefore.has(owner) || !treeAfter.has(owner)) return false;
-      const before = resolvedVersion(treeBefore, path);
-      const after = resolvedVersion(treeAfter, path);
-      return before !== undefined && after !== undefined && before !== after;
+      return resolvedVersion(treeBefore, path) !== resolvedVersion(treeAfter, path);
     }
 
     // ── 回滚凭据 ──
@@ -1382,8 +1394,7 @@ export function createPackageManager(
    * 卸载：服务层各道闸 + npm uninstall。
    *
    * 闸放服务层而非 HTTP 路由——本服务对外公开，任何插件都能绕过路由直接调
-   * （与 `buildUpdateSpecs`、`isRegistryDep` 同一理由）。前端早就有正确策略
-   * （只给 plugin/interface 卡片渲染卸载按钮），但那只是客户端校验，服务端不设防。
+   * （与 `buildUpdateSpecs`、`isRegistryDep` 同一理由）。
    */
   async function uninstallOne(
     pluginName: string,
@@ -1478,7 +1489,8 @@ export function createPackageManager(
     if (held) return { ok: true, message: t('uninstalledNameTakenByHost', { name: pluginName }) };
     // 包已经卸掉了，配置文件没写成不改变这一点：回执照样 ok，写明原因与残留
     try {
-      await deps.cleanupConfig(instanceIds, removeConfig);
+      if ((await deps.cleanupConfig(instanceIds, removeConfig)) === 'noDocument')
+        return { ok: true, message: t('uninstalledNoDocument', { name: pluginName }) };
     } catch (err) {
       return {
         ok: true,

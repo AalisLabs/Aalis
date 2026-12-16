@@ -66,6 +66,7 @@ describe('resolveConfig 静态任务字段透传', () => {
     'cron',
     'interval',
     'runAt',
+    'sessionId',
     'timeZone',
   ])('%s 类型写错时整份配置拒收并点名字段，不按剩下的字段排程', field => {
     const job = { name: 'j6', cron: '@daily', content: 'x' };

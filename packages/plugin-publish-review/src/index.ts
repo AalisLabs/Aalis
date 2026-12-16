@@ -34,7 +34,7 @@ import { createUploadPage } from './upload.js';
 import { checkedSite, registerWorksPage } from './webui.js';
 
 const GROUP = 'works-publish';
-type Holders = readonly [UserIdentity, ...UserIdentity[]];
+type Holders = [UserIdentity, ...UserIdentity[]];
 /** 一件作品的主人记录在私有目录里的位置：按远端身份（十六进制，身份里可能有斜杠）与作品名各一份 */
 const holdingPath = (identity: string, name: string) =>
   `uploaders/${Buffer.from(identity).toString('hex')}/${name}.json`;
@@ -50,9 +50,8 @@ function parseHolding(raw: string): { holders: Holders; version: unknown } | und
   const { people, version } = value as Record<string, unknown>;
   if (!Array.isArray(people)) return undefined;
   const parsed = people.map(key => (typeof key === 'string' ? parseIdentityKey(key) : undefined));
-  const [first, ...rest] = parsed;
-  if (!first || rest.some(who => who === undefined)) return undefined;
-  return { holders: [first, ...(rest as UserIdentity[])], version };
+  if (!parsed.length || parsed.includes(undefined)) return undefined;
+  return { holders: parsed as Holders, version };
 }
 /** 对一件作品做的事（更新、下线）的判定：有主人的带主人（这一轮的人都在其中才算范围内），没有的在范围外 */
 const workJudgment = (holders: Holders | undefined): Judgment => ({
@@ -76,7 +75,6 @@ async function listFiles(view: LocalFiles, root: string, site: WorksSite): Promi
   let total = 0;
   const walk = async (dir: string, prefix: string): Promise<void> => {
     for (const entry of await view.list(dir)) {
-      if (listed.files.length + listed.problems.length > LIMITS.files) return;
       if (entry.name.startsWith('.')) continue;
       const rel = prefix + entry.name;
       // 列出的路径是上级的真实路径接上名字，取真实路径换了的就是链接
@@ -91,6 +89,8 @@ async function listFiles(view: LocalFiles, root: string, site: WorksSite): Promi
           listed.files.push({ rel, path: entry.path });
         }
       }
+      if (listed.files.length + listed.problems.length > LIMITS.files)
+        throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
     }
   };
   await walk(root, '');
@@ -281,7 +281,6 @@ export default definePlugin({
       const fs = storage.use.local(local.credential);
       const realDir = (await fs.stat(dir)).path;
       const { files, problems } = await listFiles(fs, realDir, entry.use);
-      if (files.length + problems.length > LIMITS.files) throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
       if (problems.length > 0) throw new Error(`这些文件发不了，整个文件夹没有发：\n${problems.join('\n')}`);
       if (!files.some(file => file.rel === 'index.html')) throw new Error('文件夹根上没有 index.html，没有发');
 
@@ -334,7 +333,7 @@ export default definePlugin({
         type: 'string',
         description: '作品名，也是网址的一段：小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符',
       },
-      destination: { type: 'string', description: '目的地登记 ID；多目的地时须明确指定' },
+      destination: { type: 'string', description: '目的地登记 ID，有多个目的地且没有有效偏好时必填' },
     };
     // 新建与更新读本机：两行门槛都只有 owner（owner 可在权限页调低范围内的一行）；更新另按作品的主人判
     register(
