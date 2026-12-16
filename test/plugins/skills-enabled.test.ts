@@ -176,11 +176,11 @@ describe('按会话过滤技能', () => {
     expect(await activated(group, 'onebot')).toEqual(['alpha', 'beta']);
   });
 
-  it('单独关了 load_skill 的会话不列技能清单，单独开了的照列', async () => {
-    const { sm, discovery, groups } = await setup();
+  it('关闭 load_skill 时提示里不列清单，list_skills 仍列启用项，单独开启后提示照列', async () => {
+    const { sm, discovery, groups, listed } = await setup();
     const web = await sm.createSession({}, { createdFrom: 'webui' });
     groups.switches = { load_skill: 'off' };
-    expect(await discovery(web.id, 'webui')).toBeUndefined();
+    expect([await discovery(web.id, 'webui'), await listed(web.id, 'webui')]).toEqual([undefined, ['alpha', 'beta']]);
     groups.enabled = [];
     groups.switches = { load_skill: 'on' };
     expect(String((await discovery(web.id, 'webui'))?.content)).toContain('alpha：alpha 技能');

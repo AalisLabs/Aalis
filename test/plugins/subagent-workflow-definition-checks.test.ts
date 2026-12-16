@@ -97,7 +97,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe('编排 id 只收字母、数字、下划线与连字符', () => {
+describe('编排标识、文件占用与输出名', () => {
   it('不合规的 id：workflow_define 与工作流页都报错，不写文件', async () => {
     await boot();
     expect(await tool('workflow_define', { yaml: yamlOf('../notes') })).toEqual({ error: badId('../notes') });
@@ -190,15 +190,40 @@ describe('编排 id 只收字母、数字、下划线与连字符', () => {
     expect(await ids()).toEqual(['b']);
   });
 
-  it('定义目录里载入不了的同 id 定义：新定义照常覆盖它（存的就是这个 id）', async () => {
-    writeFileSync(
-      join(defsDir(), 'zz-broken.yaml'),
-      'id: zz-broken\ntrigger:\n  type: manual\nnodes:\n  - id: a\n    type: wait\n    seconds: 0\n    deps: [nope]\n',
-    );
+  it.each(['zz-broken.yaml', 'draft.yml'])('无效定义 %s 仍占用声明的 id，修好或删除前不能新建', async file => {
+    const yaml = yamlOf('zz-broken');
+    const path = join(defsDir(), file);
+    const bad = `${yaml}    deps: [nope]\n`;
+    writeFileSync(path, bad);
+    await boot();
+    const error = `工作流 id zz-broken 已被无效的定义文件 workflows/${file} 占用，请先修好或删除该文件`;
+    expect(await tool('workflow_define', { yaml })).toEqual({ error });
+    expect(await defineOnPage(yaml)).toEqual({ status: 500, body: { error } });
+    expect(await listed()).toEqual([]);
+    expect(readdirSync(defsDir())).toEqual([file]);
+    expect(readFileSync(path, 'utf-8')).toBe(bad);
+  });
+
+  it('文件未通过格式校验时也不能按它的 id 新建内存定义', async () => {
+    writeFileSync(join(defsDir(), 'draft.yml'), 'id: sample\nnodes: []');
+    await boot();
+    expect((await tool('workflow_define', { yaml: yamlOf('sample'), persist: false })).error).toContain('draft.yml');
+    expect(await listed()).toEqual([]);
+  });
+
+  it('同一编排的 out 重名时拒绝载入和保存，错误指出重复的名字', async () => {
+    const yaml = (id: string) => `id: ${id}
+trigger: {type: manual}
+nodes:
+  - {id: a, type: agent, instruction: 甲任务, out: result}
+  - {id: b, type: agent, instruction: 乙任务, out: result}
+`;
+    writeFileSync(join(defsDir(), 'draft.yml'), yaml('draft'));
     await boot();
     expect(await listed()).toEqual([]);
-    expect(await tool('workflow_define', { yaml: yamlOf('zz-broken') })).toMatchObject({ ok: true });
-    expect(readFileSync(join(defsDir(), 'zz-broken.yaml'), 'utf-8')).not.toContain('nope');
+    expect(await tool('workflow_define', { yaml: yaml('sample') })).toEqual({ error: '节点 out 重复：result' });
+    expect(readdirSync(defsDir())).toEqual(['draft.yml']);
+    expect(await listed()).toEqual([]);
   });
 
   // 只在不分大小写与字形的卷上成立（macOS 默认的 APFS）：分大小写的卷上这几对本来就是不同的文件

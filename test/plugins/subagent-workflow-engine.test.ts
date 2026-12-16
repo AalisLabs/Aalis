@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { type NodeRunner, runDag, validateGraph } from '../../packages/plugin-subagent/src/workflow/engine.js';
+import {
+  initialNodes,
+  type NodeRunner,
+  runDag,
+  validateGraph,
+} from '../../packages/plugin-subagent/src/workflow/engine.js';
 import type { WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -33,7 +38,15 @@ function stubRunner(
 }
 
 const run = (def: WorkflowDef, runner: NodeRunner, vars: Record<string, unknown> = {}) =>
-  runDag({ def, runId: 'r', vars, runner, logger: silentLogger(), signal: new AbortController().signal });
+  runDag({
+    def,
+    nodes: initialNodes(def),
+    runId: 'r',
+    vars,
+    runner,
+    logger: silentLogger(),
+    signal: new AbortController().signal,
+  });
 
 describe('workflow validateGraph', () => {
   it('接受合法 DAG', () => {
@@ -145,24 +158,31 @@ describe('workflow runDag', () => {
   it('同层首个节点开始时取消，进度回调报告其余节点已跳过', async () => {
     const { runner } = stubRunner();
     const controller = new AbortController();
-    const progress: string[] = [];
+    const progress: string[][] = [];
+    const def: WorkflowDef = {
+      id: 'w',
+      trigger: { type: 'manual' },
+      nodes: ['a', 'b'].map(id => ({ id, type: 'tool', tool: 'sample' })),
+    };
+    const nodes = initialNodes(def);
     await runDag({
-      def: {
-        id: 'w',
-        trigger: { type: 'manual' },
-        nodes: ['a', 'b'].map(id => ({ id, type: 'tool', tool: 'sample' })),
-      },
+      def,
+      nodes,
       runId: 'r',
       vars: {},
       runner,
       logger: silentLogger(),
       signal: controller.signal,
-      onProgress: ({ id, status }) => {
-        progress.push(`${id}:${status}`);
+      onProgress: () => {
+        progress.push(nodes.map(node => node.status));
         controller.abort();
       },
     });
-    expect(progress).toContain('b:skipped');
+    expect(progress).toEqual([
+      ['running', 'pending'],
+      ['running', 'skipped'],
+      ['success', 'skipped'],
+    ]);
   });
 
   it('节点失败后下游被 skipped', async () => {

@@ -386,27 +386,40 @@ it('节点超时写成越界的数字串时拒收定义', async () => {
   expect((await call('workflow_define', { yaml })).ok).not.toBe(true);
 });
 
+function shareFile(h: SubagentHub, path: string, alias: string) {
+  const get = h.files.get.bind(h.files);
+  const set = h.files.set.bind(h.files);
+  const key = (uri: string) => (uri === alias ? path : uri);
+  h.files.get = uri => get(key(uri));
+  h.files.set = (uri, value) => set(key(uri), value);
+}
+
+it.each([
+  ['daily', 'Daily'],
+  ['データ', 'データ'.normalize('NFD')],
+])('文件系统把 %s 与 %s 视为同一文件时，并发新建只保存首个定义', async (first, second) => {
+  const { h, call } = await setup();
+  const path = `self:/subagent/workflows/${first}.yaml`;
+  shareFile(h, path, `self:/subagent/workflows/${second}.yaml`);
+  const [saved, rejected] = await Promise.all(
+    [first, second].map(id => call('workflow_define', { yaml: manual(wait).replace('sample', id) })),
+  );
+  expect(saved.ok).toBe(true);
+  expect(rejected.error).toContain(`已被工作流 ${first} 占用`);
+  expect([...h.files.keys()].filter(uri => uri.endsWith('.yaml'))).toEqual([path]);
+  expect(h.files.get(path)).toContain(`id: ${first}\n`);
+  expect((await call('workflow_list')).workflows).toMatchObject([{ id: first }]);
+});
+
 it('文件系统忽略大小写时，无显式 id 的文件也不能被另一条覆盖', async () => {
   const path = 'self:/subagent/workflows/daily.yaml';
   const original = manual(wait).split('\n').slice(1).join('\n');
   const { h, call } = await setup({ files: { 'workflows/daily.yaml': original } });
-  const backend = h.host.services.use.get(storage)!;
-  const read = backend.readFile.bind(backend),
-    write = backend.writeFile.bind(backend);
-  const canonical = (uri: string) => (uri.toLowerCase() === path ? path : uri);
-  const reader = vi.spyOn(backend, 'readFile').mockImplementation((uri, encoding) => read(canonical(uri), encoding));
-  const writer = vi
-    .spyOn(backend, 'writeFile')
-    .mockImplementation((uri, data, opts) => write(canonical(uri), data, opts));
-  try {
-    expect((await call('workflow_list')).workflows[0].id).toBe('daily');
-    const out = await call('workflow_define', { yaml: manual(wait).replace('sample', 'Daily') });
-    expect(out.error).toContain('已被工作流 daily 占用');
-    expect([out.ok === true, h.files.get(path) === original]).toEqual([false, true]);
-  } finally {
-    reader.mockRestore();
-    writer.mockRestore();
-  }
+  shareFile(h, path, 'self:/subagent/workflows/Daily.yaml');
+  expect((await call('workflow_list')).workflows[0].id).toBe('daily');
+  const out = await call('workflow_define', { yaml: manual(wait).replace('sample', 'Daily') });
+  expect(out.error).toContain('已被工作流 daily 占用');
+  expect([out.ok === true, h.files.get(path) === original]).toEqual([false, true]);
 });
 
 it('兄弟会话传话在重载之后开轮，不应把结果误发给父会话', async () => {
@@ -735,6 +748,32 @@ it.each(['中止', '放掉', '独立回合'])('停整棵树时下级的%s不唤�
   expect(h.notices.filter(m => m.sessionId === parent.id)).toEqual([]);
 });
 
+it('叫停子树时，孙会话的正常回复照交，叫停产生的通知只交给其他发件会话', async () => {
+  const { h, root, child, ctx } = await setup();
+  const grand = await h.sm.createChildSession(child.id, { name: '孙会话' });
+  const other = await h.sm.createChildSession(root.id, { name: '另一发件方' });
+  await h.turn(root.id, 'replied', {
+    during: async turnId => {
+      const caller = { ...ctx, turnId };
+      const send = { to: grand.id, message: '整理' };
+      expect(await h.call('session_send', send, caller)).toMatchObject({ sent: true });
+      await h.deliveryTurn('replied', { reply: '已经整理好' });
+      expect(await h.call('session_send', send, caller)).toMatchObject({ sent: true });
+      expect(await h.call('session_send', send, { ...caller, sessionId: other.id })).toMatchObject({ sent: true });
+      const stop = h.call('subagent_stop', { id: child.id }, caller);
+      await h.deliveryTurn('aborted');
+      await h.dropDelivery();
+      expect(await stop).toMatchObject({ message: '已停止' });
+    },
+  });
+  await h.tick();
+  expect(h.notices).toMatchObject([
+    { sessionId: other.id, content: expect.stringContaining('没有开这一轮') },
+    { sessionId: root.id, content: expect.stringContaining('已经整理好') },
+  ]);
+  expect(h.notices[1].content).not.toContain('被停下');
+});
+
 it('停下时树内的正常结果照交，树外的中止结果仍交给发件会话', async () => {
   const { h, child, root, ctx, call } = await setup();
   const sibling = await h.sm.createChildSession(root.id, { name: '同级' });
@@ -1049,6 +1088,26 @@ it('停下产生的唯一一份结果不会在父会话交回时再发', async (
   });
   await h.tick();
   expect(h.notices).toHaveLength(0);
+});
+
+it('子会话在建档期间被删除时不派任务，下一次派发能复用名额和名字', async () => {
+  const { h, call } = await setup({ config: { maxConcurrent: 1 } });
+  const created = deferred<string>(),
+    release = deferred();
+  h.host.events.use.on('session:created', async s => {
+    created.resolve(s.id);
+    await release.promise;
+  });
+  const args = { name: '整理', task: '汇总' };
+  const building = call('subagent_create', args);
+  const id = await created.promise;
+  await h.sm.deleteSession(id);
+  release.resolve();
+  expect(await building).toEqual({ error: `子代理不存在: ${id}` });
+  const next = await call('subagent_create', args);
+  expect(next).toMatchObject({ status: 'active', name: args.name });
+  expect(h.delivered.map(item => item.message.sessionId)).toEqual([next.id]);
+  await h.deliveryTurn();
 });
 
 it('先建好的子代理不释放另一项仍在建档的并发名额', async () => {

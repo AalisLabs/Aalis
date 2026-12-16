@@ -7,7 +7,6 @@ import { authority, type OperationPolicy, type UserIdentity } from '../../packag
 import { events } from '../../packages/api-events/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -18,11 +17,10 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { registerWorkflowDependencies } from '../fixtures/workflow.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排的运行身份（一份名单）取定义者与调用者里不全是 owner 的一方：调用者名单全是 owner 的账号时取定义者，否则取调用者。
@@ -108,13 +106,7 @@ async function boot({
   await registerHubs(app);
   const pages = pageHost();
   hosts.push(pages);
-  app.bind({ provide }).provide.use(webuiServer, pages.service);
-  provideHostPaths(app, base);
-  await app.plugins.register(storageLocalPlugin);
-  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugins.register(sessionValuesPlugin({}));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(cronEnginePlugin, {});
+  await registerWorkflowDependencies(app, pages, base);
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);
   if (requests) await app.plugins.register(approvalsDouble(requests), {});

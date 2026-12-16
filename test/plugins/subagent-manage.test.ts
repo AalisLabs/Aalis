@@ -224,7 +224,7 @@ describe('subagent_stop', () => {
     }
   });
 
-  it('3 秒内停不下来：回还没停下；它停下时照常通知', async () => {
+  it('3 秒内停不下来时回还没停下，随后被叫停的回合不再通知', async () => {
     const { hub, create, stop } = await setup();
     let id = '';
     await hub.turn(ROOM, 'replied', {
@@ -241,8 +241,8 @@ describe('subagent_stop', () => {
         await hub.deliveryTurn('aborted');
       },
     });
-    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
-    expect(hub.notices[0].content).toContain('被停下了');
+    await hub.tick();
+    expect(hub.notices).toHaveLength(0);
   });
 
   it('agent 不在：有在跑的停不了，回错误', async () => {

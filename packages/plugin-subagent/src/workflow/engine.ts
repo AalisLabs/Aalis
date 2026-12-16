@@ -151,9 +151,14 @@ export function validateGraph(def: WorkflowDef): TextRef | null {
     ids.add(node.id);
   }
   if (ids.size !== def.nodes.length) return t('duplicateNodeId');
+  const outputs = new Set<string>();
   for (const n of def.nodes) {
     const fieldErr = nodeFieldError(n);
     if (fieldErr) return fieldErr;
+    if (n.out !== undefined) {
+      if (outputs.has(n.out)) return t('duplicateOutput', { out: n.out });
+      outputs.add(n.out);
+    }
     for (const d of n.deps ?? []) {
       if (!ids.has(d)) return t('unknownDep', { id: n.id, dep: d });
       if (d === n.id) return t('selfDep', { id: n.id });
@@ -212,7 +217,7 @@ function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<st
         timeoutMs: Math.floor(timeoutSec * 1000),
         delivered: sessionId => {
           info.sessionId = sessionId;
-          ec.onProgress(info);
+          ec.onProgress();
         },
       });
     }
@@ -227,7 +232,12 @@ export function errorReason(err: unknown): string | TextRef {
 
 // ─── DAG 主调度 ────────────────────────────────────────
 
+export function initialNodes(def: WorkflowDef): NodeRunInfo[] {
+  return def.nodes.map(({ id, type }) => ({ id, type, status: 'pending' }));
+}
+
 interface RunOptions {
+  nodes: NodeRunInfo[];
   def: WorkflowDef;
   runId: string;
   vars: Record<string, unknown>;
@@ -236,7 +246,7 @@ interface RunOptions {
   /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
   signal: AbortSignal;
   /** 节点开始、送达、完成及同批内取消跳过时回调，未调度的跳过只记在最终结果里 */
-  onProgress?: (info: NodeRunInfo) => void;
+  onProgress?: () => void;
 }
 
 /**
@@ -248,14 +258,13 @@ export async function runDag(opts: RunOptions): Promise<{
   nodes: NodeRunInfo[];
   error?: string | TextRef;
 }> {
-  const { def, vars, runner, logger, runId, signal, onProgress = () => {} } = opts;
+  const { def, nodes, vars, runner, logger, runId, signal, onProgress = () => {} } = opts;
   const outputs: Record<string, unknown> = Object.create(null);
   const ec: ExecCtx = { runner, vars, outputs, signal, onProgress };
 
   const { indeg, fan } = graphOf(def);
 
-  const nodeRuns = new Map<string, NodeRunInfo>();
-  for (const n of def.nodes) nodeRuns.set(n.id, { id: n.id, type: n.type, status: 'pending' });
+  const nodeRuns = new Map(nodes.map(info => [info.id, info]));
 
   let firstError: string | TextRef | null = null;
 
@@ -264,12 +273,12 @@ export async function runDag(opts: RunOptions): Promise<{
     const info = nodeRuns.get(id)!;
     if (signal.aborted) {
       info.status = 'skipped';
-      onProgress(info);
+      onProgress();
       return;
     }
     info.status = 'running';
     info.startedAt = Date.now();
-    onProgress(info);
+    onProgress();
     try {
       const result = await executeNode(node, info, ec);
       info.status = 'success';
@@ -284,7 +293,7 @@ export async function runDag(opts: RunOptions): Promise<{
       firstError ??= truncateParams(t('nodeFailed', { id, error: info.error }), ERROR_MAX);
       logger.warn(`run=${runId} node=${id} failed: ${toSource(info.error)}`);
     } finally {
-      onProgress(info);
+      onProgress();
     }
   }
 
@@ -300,12 +309,8 @@ export async function runDag(opts: RunOptions): Promise<{
     }
   }
 
-  // 标记未运行的为 skipped
-  for (const info of nodeRuns.values()) {
-    if (info.status === 'pending') info.status = 'skipped';
-  }
-
-  const allNodes = [...nodeRuns.values()];
+  // 单独生成最终结果，让运行中的记录仍显示等待。
+  const allNodes = nodes.map<NodeRunInfo>(info => (info.status === 'pending' ? { ...info, status: 'skipped' } : info));
   if (signal.aborted) return { status: 'cancelled', nodes: allNodes, error: firstError ?? undefined };
   if (firstError) return { status: 'failed', nodes: allNodes, error: firstError };
   return { status: 'success', nodes: allNodes };

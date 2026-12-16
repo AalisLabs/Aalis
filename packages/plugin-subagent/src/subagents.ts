@@ -431,11 +431,6 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     };
   }
 
-  function filterHeld(id: string, keep: (item: Handoff) => boolean) {
-    const rest = held.get(id)?.filter(keep);
-    if (rest?.length) held.set(id, rest);
-    else held.delete(id);
-  }
   /** 会话这一轮结束：攒着的结果按同一轮派出的合成一条交出 */
   function flush(sessionId: string): void {
     const items = held.get(sessionId);
@@ -789,6 +784,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         await sm.deleteSession(child.id);
         return signal?.aborted ? CANCELLED : noGateway;
       }
+      if (!sm.getSession(child.id)) return `${NOT_FOUND}: ${child.id}`;
       const delivery = deliver(child.id, task, TASK_SOURCE, caller, sm.getSession(parentId), request.run !== undefined);
       return { delivery, name };
     } catch (err) {
@@ -860,7 +856,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         const last = latest ?? session.lastTurn;
         const status = busy(id) ? 'active' : lastStatus(session, last);
         // 结束了的结果在这里取走：攒着的同一份不再通知
-        if (status !== 'active') filterHeld(callCtx.sessionId, item => item.result !== last);
+        if (status !== 'active') {
+          const rest = held.get(callCtx.sessionId)?.filter(item => item.result !== last);
+          if (rest?.length) held.set(callCtx.sessionId, rest);
+          else held.delete(callCtx.sessionId);
+        }
         return {
           id,
           name: nameOf(session),
@@ -956,13 +956,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const tasks = ids.flatMap(each => runningTasks(each));
       const active = ids.some(busy);
       if (active && !agent.present) return failed('agent 服务不可用，停不了在跑的一轮');
-      // 停下之前已经攒着的结果不是这次停出来的，照常通知
-      const before = new Set(held.get(callCtx.sessionId));
       for (const subscription of idleWatch) if (ids.includes(subscription.subscriber)) idleWatch.delete(subscription);
       if (active) {
         const subtree = new Set(ids);
         for (const pending of returning) {
-          if (subtree.has(pending.session) && subtree.has(pending.to)) pending.stopped = true;
+          if (subtree.has(pending.session) && (pending.to === callCtx.sessionId || subtree.has(pending.to))) {
+            pending.stopped = true;
+          }
         }
         for (const each of ids) {
           for (const delivery of activity(each)?.pending ?? []) delivery.stopped = true;
@@ -975,7 +975,6 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       ]);
       const child = directChild(sm, id, callCtx.sessionId);
       if (!child) return failed(`${NOT_FOUND}: ${id}`);
-      filterHeld(callCtx.sessionId, item => item.session !== id || before.has(item) || !wasStopped(item.result));
       const answer = { id, name: nameOf(child) };
       if (ids.some(hasWork)) return json({ ...answer, status: 'active', message: '已发出停止，3 秒内还没停下' });
       const status = lastStatus(child, lastTurns.get(id) ?? child.lastTurn);

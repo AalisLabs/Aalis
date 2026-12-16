@@ -5,7 +5,7 @@
 import type { TurnPeople } from '@aalis/api-authority';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import { parse, stringify } from 'yaml';
 import { t } from '../texts.js';
 import { validName } from '../types.js';
@@ -14,6 +14,8 @@ import { isObject, type WorkflowDef } from './spec.js';
 
 /** 定义所在的目录：内容目录下的 workflows/ */
 const DIR = 'workflows';
+
+export const fileNameKey = (name: string) => name.normalize().toLowerCase();
 
 /** 把 raw YAML 对象规范化为 WorkflowDef；返回 null 表示非法 */
 export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | null {
@@ -52,14 +54,6 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
   };
 }
 
-/**
- * 新定义的 id 是新定义文件的文件名（`<id>.yaml`，拼进定义目录的路径），字符集同子代理类型的名字；不合规时给原因。已有文件的定义
- * 改写与删除都对它载入时的文件，不经这里
- */
-export function validateId(id: string): TextRef | null {
-  return validName(id) ? null : t('badId', { id });
-}
-
 async function sha256(text: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -72,10 +66,7 @@ export class WorkflowLoader {
   private loaded = new Map<string, WorkflowDef>();
   /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
   private definers = new Map<string, TurnPeople>();
-  /**
-   * 有文件的定义（loadAll 载入的、saveDef 写过的）各自的文件（相对内容目录）：改写与删除都对它，不按 id 拼路径——文件名可以与 id
-   * 不同、可以是 .yml，拼出的 `<id>.yaml` 可能是另一条定义的文件。只有它们删不掉文件时会在重启后被重新载入
-   */
+  /** 每个 id 对应的文件（相对内容目录）。无效定义也占用 id，只有载入成功的定义能改写或删除原文件。 */
   private files = new Map<string, string>();
 
   constructor(storage: PluginDirStorage, logger: Logger) {
@@ -96,8 +87,13 @@ export class WorkflowLoader {
     return this.definers.get(id) ?? [];
   }
 
-  assertUnique(id: string) {
+  assertDefinable(id: string) {
     if (this.conflicts.has(id)) throw new TextError(t('duplicateWorkflow', { id }));
+    if (this.loaded.has(id)) return;
+    const file = this.files.get(id);
+    if (file) throw new TextError(t('invalidWorkflowFile', { id, file }));
+    // 只有新定义用 id 作文件名。
+    if (!validName(id)) throw new TextError(t('badId', { id }));
   }
 
   /** 已有定义写回原文件，新定义写入相对内容目录的 `<id>.yaml`。 */
@@ -120,7 +116,6 @@ export class WorkflowLoader {
       this.logger.warn(`扫描目录失败: ${err}`);
       return false;
     }
-    const declared = new Set<string>();
     let complete = true;
     for (const e of entries) {
       try {
@@ -128,17 +123,17 @@ export class WorkflowLoader {
         const text = String(await this.storage.readFile(path, 'utf-8'));
         const raw = parse(text);
         const fallbackId = e.name.replace(/\.(yaml|yml)$/i, '');
-        // 图或开关有误的文件也占用标识，冲突与扫描顺序无关。
+        // 先登记再校验，让冲突判断不依赖扫描顺序。
         const id = isObject(raw) ? (raw.id ?? fallbackId) : undefined;
         if (typeof id === 'string') {
-          if (declared.has(id)) {
+          if (this.files.has(id) || this.conflicts.has(id)) {
             this.conflicts.add(id);
             this.removeMemory(id);
             this.logger.warn(`多个文件声明同一编排，不载入：${id}`);
             complete = false;
             continue;
           }
-          declared.add(id);
+          this.files.set(id, path);
         }
         const def = normalizeDef(raw, fallbackId);
         if (!def) {
@@ -158,7 +153,6 @@ export class WorkflowLoader {
           continue;
         }
         this.putMemory(def, definerOf(def.id, await sha256(text)));
-        this.files.set(def.id, path);
         this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
         complete = false;
@@ -181,7 +175,7 @@ export class WorkflowLoader {
     return await sha256(text);
   }
 
-  /** 新定义的文件：`<id>.yaml`，已经存在的按实际读到的文件判归属，存的是这个 id 的（如载入不了的旧定义）照常覆盖 */
+  /** 新定义的文件：`<id>.yaml`，已经存在的按实际读到的文件判归属 */
   private async newFile(id: string): Promise<string> {
     const file = `${id}.yaml`;
     const path = `${DIR}/${file}`;
@@ -201,9 +195,8 @@ export class WorkflowLoader {
     let other = isObject(raw) && typeof raw.id === 'string' ? raw.id : undefined;
     if (other === undefined) {
       const { entries } = await this.storage.list(DIR);
-      const actual =
-        entries.find(e => e.name === file) ??
-        entries.find(e => e.name.normalize().toLowerCase() === file.normalize().toLowerCase());
+      const key = fileNameKey(file);
+      const actual = entries.find(e => e.name === file) ?? entries.find(e => fileNameKey(e.name) === key);
       other = actual?.name.replace(/\.yaml$/i, '') ?? '?';
     }
     if (other !== id) throw new TextError(t('fileTaken', { file, other, id }));

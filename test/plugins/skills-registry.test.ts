@@ -464,7 +464,7 @@ describe('目录变动', () => {
     const folder = writeSkill(pack, 'zz-one');
     symlinkSync(join(folder, 'SKILL.md'), join(folder, 'linked.md'));
     const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
-    for (const relPath of ['SKILL.md', 'linked.md']) {
+    for (const relPath of ['SKILL.md', './SKILL.md', 'linked.md']) {
       expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
     }
   });

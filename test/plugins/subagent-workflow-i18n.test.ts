@@ -8,8 +8,8 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
-import { runDag } from '../../packages/plugin-subagent/src/workflow/engine.js';
-import type { WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
+import { initialNodes, runDag } from '../../packages/plugin-subagent/src/workflow/engine.js';
+import type { WorkflowDef, WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { defineTexts, resolveText } from '../../packages/schema-i18n/src/index.js';
@@ -122,8 +122,10 @@ async function boot() {
 
 describe('工作流运行的错误原因', () => {
   it('节点失败：原因是本插件字典里的文字对象，接住的报错作参数并截到 200 字', async () => {
+    const def: WorkflowDef = { id: 'zz', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'x' }] };
     const result = await runDag({
-      def: { id: 'zz', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'x' }] },
+      def,
+      nodes: initialNodes(def),
       runner: {
         tool: async () => {
           throw new Error('x'.repeat(300));

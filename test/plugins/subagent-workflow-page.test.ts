@@ -4,20 +4,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginDirStorage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
-import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
-import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { RunStore } from '../../packages/plugin-subagent/src/workflow/persistence.js';
 import type { WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { registerWorkflowDependencies } from '../fixtures/workflow.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -82,13 +77,7 @@ async function boot(config: Record<string, unknown> = {}) {
   app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
-  app.bind({ provide }).provide.use(webuiServer, pages.service);
-  provideHostPaths(app, base);
-  await app.plugins.register(storageLocalPlugin);
-  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugins.register(sessionValuesPlugin({}));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(cronEnginePlugin, {});
+  await registerWorkflowDependencies(app, pages, base);
   await app.plugins.register(subagentPlugin, config);
   const tools = app.bind({ tools: toolsService }).tools.use;
   tools.setExecutionGuard(async () => ({ ok: true }));

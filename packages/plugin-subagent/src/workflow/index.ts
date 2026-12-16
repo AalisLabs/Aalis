@@ -15,10 +15,10 @@ import type { Caps } from '../index.js';
 import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
-import { errorReason, type NodeRunner, runDag, validateGraph } from './engine.js';
-import { normalizeDef, validateId, WorkflowLoader } from './loader.js';
+import { errorReason, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
+import { fileNameKey, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
-import { isObject, type NodeRunInfo, type TriggerSpec, type WorkflowDef, type WorkflowRun } from './spec.js';
+import { isObject, type TriggerSpec, type WorkflowDef, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
 
 // ─── 工具函数（工作流页与工具共用） ───
@@ -297,7 +297,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       triggerSource,
       startedAt: Date.now(),
       vars,
-      nodes: def.nodes.map(n => ({ id: n.id, type: n.type, status: 'pending' })),
+      nodes: initialNodes(def),
     };
     runStore.add(run);
     page.invalidate();
@@ -312,14 +312,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         runner: runnerOf(def, runId, people, abort.signal, caller.sessionId),
         logger,
         signal: abort.signal,
-        onProgress: (info: NodeRunInfo) => {
-          // 引擎在同一对象上记录送达和结束，只在开始或直接跳过时接入。
-          if (info.status === 'skipped' || (info.status === 'running' && info.sessionId === undefined)) {
-            const idx = run.nodes.findIndex(n => n.id === info.id);
-            run.nodes[idx] = info;
-          }
-          runStore.update(run);
-        },
+        nodes: run.nodes,
+        onProgress: () => runStore.update(run),
       }).finally(() => aborts.delete(runId));
       run.status = result.status;
       run.nodes = result.nodes;
@@ -375,7 +369,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     }
   }
 
-  // 同一编排从查当前定义、判定文件路径到更换触发器依次执行。前一笔失败也要放行下一笔。
+  // 同一文件可能有不同的大小写与字形。按归一化的 id 排队，文件归属仍按实际读到的内容判断。
   const edits = new Map<string, Promise<void>>();
   function edit<T>(id: string, signal: AbortSignal | undefined, change: () => Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
@@ -383,7 +377,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       const cancel = () => reject(new TextError(t('cancelled')));
       if (signal?.aborted) return cancel();
       signal?.addEventListener('abort', cancel, { once: true });
-      const previous = edits.get(id) ?? Promise.resolve();
+      const key = fileNameKey(id);
+      const previous = edits.get(key) ?? Promise.resolve();
       const pending = previous.then(async () => {
         signal?.removeEventListener('abort', cancel);
         try {
@@ -391,9 +386,9 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         } catch (err) {
           reject(err);
         }
-        if (edits.get(id) === pending) edits.delete(id);
+        if (edits.get(key) === pending) edits.delete(key);
       });
-      edits.set(id, pending);
+      edits.set(key, pending);
     });
   }
 
@@ -430,9 +425,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     define: (def, persist, definer, callCtx) =>
       edit(def.id, callCtx?.signal, async () => {
         if (callCtx) await requireWrite(def.id, callCtx);
-        loader.assertUnique(def.id);
-        // 只有新定义用 id 作文件名。启停沿用已校验的定义，只改 enabled。
-        const err = (loader.get(def.id) ? null : validateId(def.id)) ?? validateGraph(def);
+        loader.assertDefinable(def.id);
+        const err = validateGraph(def);
         if (err) throw new TextError(err);
         return save(def, persist, definer);
       }),
@@ -708,12 +702,8 @@ function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
 
 function registerTools(caps: Caps, workflows: Workflows): void {
   const tools = caps.tools.use;
-  tools.registerGroup({
-    name: 'workflow',
-    label: t('workflowGroupLabel'),
-    summary: t('workflowGroupSummary'),
-    description: '定义、运行、查询自主工作流（DAG）',
-  });
+  const summary = t('workflowGroupSummary');
+  tools.registerGroup({ name: 'workflow', label: t('workflowGroupLabel'), summary, description: summary.source });
 
   tools.register({
     // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与派子代理同一规则，
@@ -727,7 +717,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
         name: 'workflow_define',
         description:
           '定义或覆盖一个工作流。yaml 字段为完整的 WorkflowDef YAML 字符串，包含 id/trigger/nodes 等。' +
-          ' 节点支持类型 tool / send-message / wait / agent；deps 形成 DAG；字符串值支持 {{vars.X}} 与 {{outputs.Y}} 插值。' +
+          ' 节点支持类型 tool / send-message / wait / agent；deps 形成 DAG；同一工作流内 out 不能重名；字符串值支持 {{vars.X}} 与 {{outputs.Y}} 插值。' +
           ' agent 节点（instruction 必填，可选 subagent/sessionId/timeoutSeconds）把指令交出去并等那一轮的回复：没写 sessionId 时' +
           '在这个工作流的锚会话下建一个子代理（类型取 subagent，不填为 general），写了时送进那个会话；' +
           '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达"分解→依赖→串/并行→管道→聚合"的确定性多智能体编排。' +

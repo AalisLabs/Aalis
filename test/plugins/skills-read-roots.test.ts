@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
@@ -59,12 +58,6 @@ it('隔离档的会话读得到自己项目与全局的技能，读不到别的�
   const global = join(writeSkill(join(dirs.data, 'self', 'custom-skills'), 'zz-global'), 'SKILL.md');
   const { app, host } = await startReach(dirs);
   apps.push(app);
-  host.provide.use(tools, {
-    register: () => () => {},
-    registerGroup: () => () => {},
-    selectionOf: () => ({ groups: [], switches: {} }),
-    getDefinitions: () => [],
-  } as never);
   const sm = host.sessionManager.use;
   const inP = await projectSession(sm, p);
   await projectSession(sm, q);

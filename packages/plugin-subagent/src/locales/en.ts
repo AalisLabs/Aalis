@@ -24,7 +24,7 @@ export default defineLocale<Source>()({
     'A dispatched subagent is stopped once it and the levels below it have used this many input plus output tokens; 0 for no limit',
   maxHopsLabel: 'Max hops of a message chain',
   maxHopsDescription:
-    'Each message from one session to another, and each reply back, is a hop; once a chain is this long no more messages are passed on, and it waits for a person',
+    'A message and its result notification count as one hop together. Waiting for the result in the same turn adds no hops. At the limit, sessions stop forwarding messages until a person speaks.',
   resultNotice: '{names, list} finished a turn',
   idleNotice: '{name} is idle now',
   workflowsTitle: 'Workflows',
@@ -86,6 +86,7 @@ export default defineLocale<Source>()({
   invalidSeconds: 'Node “{id}” ({type}) requires a finite, non-negative {field} value',
   secondsTooLong: 'Node “{id}” ({type}): {field} may not exceed {max, number} seconds (about 24.8 days): {value}',
   unknownNodeType: 'Node “{id}” has an unknown type: {type}',
+  duplicateOutput: 'Duplicate node output name: {out}',
   duplicateNodeId: 'Duplicate node id',
   unknownDep: 'Node “{id}” references unknown dep “{dep}”',
   selfDep: 'Node “{id}” references itself',
@@ -94,6 +95,8 @@ export default defineLocale<Source>()({
   agentCallerSession:
     'The agent node points to the session that started this run; that turn is waiting for this run, so the node cannot start a turn (session={session})',
   agentNotCompleted: 'The agent node did not complete normally (outcome={outcome}, session={session})',
+  invalidWorkflowFile:
+    'Workflow id {id} is in use by the invalid definition file {file}. Fix or delete the file first.',
   duplicateWorkflow: 'Multiple files define workflow {id}',
   queueTimeout: 'Agent node {id} timed out waiting for a slot or creating a session ({seconds}s)',
   agentTimeout: 'The agent node timed out (its turn did not end within {seconds}s and was stopped, session={session})',

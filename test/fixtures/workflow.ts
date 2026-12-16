@@ -10,7 +10,7 @@ import type { PageHost } from './page-host.js';
 import { passingReach } from './reach.js';
 import { sessionValuesPlugin } from './session-settings.js';
 
-export async function registerWorkflow(app: App, pages: PageHost, base: string): Promise<void> {
+export async function registerWorkflowDependencies(app: App, pages: PageHost, base: string): Promise<void> {
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   provideHostPaths(app, base);
   await app.plugins.register(storageLocalPlugin);
@@ -18,6 +18,10 @@ export async function registerWorkflow(app: App, pages: PageHost, base: string):
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
+}
+
+export async function registerWorkflow(app: App, pages: PageHost, base: string): Promise<void> {
+  await registerWorkflowDependencies(app, pages, base);
   // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
   app.bind({ provide }).provide.use(reach, passingReach);
   await app.plugins.register(subagentPlugin, {});
