@@ -49,6 +49,7 @@ export function Tabs({ label, items, value, onChange, onClose, trailing, childre
   const onKeyDown = (event: KeyboardEvent, index: number) => {
     if (onClose && index === selectedIndex && closeKey.matches(event.key)) {
       event.preventDefault();
+      if (event.repeat) return;
       closedByKey.current = items[index].key;
       onClose();
       return;

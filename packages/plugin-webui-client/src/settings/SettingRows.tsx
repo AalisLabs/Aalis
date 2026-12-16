@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
+import { groupBy } from '../group-by';
 import { tr } from '../language';
 import { useFindPlugin, usePlugins } from '../plugins/list';
 import { pluginName } from '../plugins/status';
-import { authorDefault, dependencyOf, type Row, unsetOf } from './field';
+import { authorDefault, currentValue, dependencyOf, type Row, unsetOf } from './field';
 import { SettingRow } from './SettingRow';
 import { editKey } from './setting-rows';
 
@@ -19,7 +20,7 @@ import { editKey } from './setting-rows';
 
 interface SettingRowsProps {
   rows: readonly Row[];
-  multi?: ReadonlyMap<string, Row>;
+  targetRows?: readonly Row[];
   /** 改动写进的那一层的层名 */
   layer: string;
   layerLabel: string;
@@ -47,9 +48,11 @@ export function SettingRows(props: SettingRowsProps) {
     if (invalid(row) && invalidOf) return invalidOf(row.source ?? 'default');
     return !authored && row.source !== undefined && row.source !== layer ? originOf(row.source) : undefined;
   };
+  const targets = props.targetRows && new Map(props.targetRows.map(row => [editKey(row), row]));
   const line = (row: Row, plugin?: string) => {
     const key = editKey(row);
-    const multi = row.field.type === 'multiselect' && props.multi ? (props.multi.get(key) ?? null) : undefined;
+    const target = targets?.get(key);
+    const input = target ?? row;
     const fallback =
       global && (own || row.source === 'global' || row.source === 'default')
         ? authorDefault(row.field, own ? row.value : row.effective)
@@ -61,18 +64,18 @@ export function SettingRows(props: SettingRowsProps) {
     return (
       <SettingRow
         key={JSON.stringify([layer, key])}
-        field={multi?.field ?? row.field}
-        multi={multi}
+        field={input.field}
+        disabled={targets !== undefined && !target}
         layerLabel={layerLabel}
         plugin={plugin}
-        value={row.effective}
+        value={target ? currentValue(target) : row.effective}
         source={isDefault ? tr('sourceDefault') : undefined}
         note={note(row)}
         defaultNote={showDefault ? fallback?.note : undefined}
         reset={resettable ? reset : undefined}
-        dependency={dependencyOf(rows, row)}
-        unset={unsetOf(row, authored)}
-        actual={row.actual?.value}
+        dependency={dependencyOf(props.targetRows ?? rows, input)}
+        unset={unsetOf(input, authored)}
+        actual={input.actual?.value}
         save={value => update(row, value)}
       />
     );
@@ -80,14 +83,12 @@ export function SettingRows(props: SettingRowsProps) {
   const advanced = rows.filter(row => row.prominence === 'advanced');
   const shown = rows.filter(row => row.prominence !== 'advanced');
   /** 不止一行用的名字：几个插件各自声明了同名的字段，名字旁不写插件实例就分不出 */
-  const shared = own
-    ? undefined
-    : new Set(shown.map(row => row.field.label).filter((label, i, labels) => labels.indexOf(label) !== i));
-  const groups = new Map<string, Row[]>();
-  for (const row of advanced) groups.set(row.plugin, [...(groups.get(row.plugin) ?? []), row]);
+  const byLabel = own ? undefined : groupBy(shown, row => row.field.label);
   return (
     <>
-      {shown.map(row => line(row, !shared || shared.has(row.field.label) ? pluginName(row.plugin, find) : undefined))}
+      {shown.map(row =>
+        line(row, !byLabel || byLabel.get(row.field.label)!.length > 1 ? pluginName(row.plugin, find) : undefined),
+      )}
       {advanced.length > 0 && (
         <div className="settings-advanced">
           <Disclosure expanded={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
@@ -99,7 +100,7 @@ export function SettingRows(props: SettingRowsProps) {
             </p>
           )}
           {advancedOpen &&
-            [...groups].map(([plugin, group]) => {
+            [...groupBy(advanced, row => row.plugin)].map(([plugin, group]) => {
               const name = pluginName(plugin, find);
               return (
                 <section key={plugin} aria-label={name}>

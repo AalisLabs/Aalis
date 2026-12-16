@@ -6,7 +6,7 @@ import { Button } from './Button';
 import { Select } from './Select';
 import './Table.css';
 
-/** 一页的行数；行数超过一页才出现搜索框与分页 */
+/** 一页的行数 */
 export const TABLE_PAGE_SIZE = 50;
 
 export interface TableColumn<Row> {
@@ -55,8 +55,8 @@ interface TableSelection<Row> {
   onChange(selected: ReadonlySet<string>): void;
   /** 这一行的复选框的读屏名字 */
   rowLabel(row: Row): string;
-  /** 批量动作；keys 只含当前筛选结果里选中的行 */
-  actions(keys: string[]): ReactNode;
+  /** 批量动作只接收当前筛选结果里选中的行 */
+  actions(rows: Row[]): ReactNode;
 }
 
 interface TableProps<Row> {
@@ -76,6 +76,8 @@ interface TableProps<Row> {
   current?: string;
   /** 点一行（不是点在行里的控件上）选中它 */
   onRowClick?(row: Row): void;
+  /** 没有详情链接列时由行接收键盘焦点 */
+  focusRow?: boolean;
 }
 
 function compare(a: string | number, b: string | number): number {
@@ -95,6 +97,7 @@ export function Table<Row>({
   rowActions,
   current,
   onRowClick,
+  focusRow,
 }: TableProps<Row>) {
   const id = useId();
   const [sort, setSort] = useState<{ key: string; descending: boolean }>();
@@ -121,13 +124,13 @@ export function Table<Row>({
   // 搜索框在行数超过一页时出现；正在搜索时留着，好把搜索清掉
   const searchable = rows.length > TABLE_PAGE_SIZE || query !== '';
 
-  const filteredKeys = selection ? filtered.map(rowKey) : [];
-  const chosen = selection ? filteredKeys.filter(key => selection.selected.has(key)) : [];
-  const allChosen = filteredKeys.length > 0 && chosen.length === filteredKeys.length;
+  const chosen = selection ? filtered.filter(row => selection.selected.has(rowKey(row))) : [];
+  const allChosen = filtered.length > 0 && chosen.length === filtered.length;
 
   const toggleAll = (target: TableSelection<Row>) => {
     const next = new Set(target.selected);
-    for (const key of filteredKeys) {
+    for (const row of filtered) {
+      const key = rowKey(row);
       if (allChosen) next.delete(key);
       else next.add(key);
     }
@@ -200,7 +203,7 @@ export function Table<Row>({
                       type="checkbox"
                       aria-label={tr('tableSelectAll')}
                       checked={allChosen}
-                      disabled={filteredKeys.length === 0}
+                      disabled={filtered.length === 0}
                       ref={element => {
                         if (element) element.indeterminate = chosen.length > 0 && !allChosen;
                       }}
@@ -257,6 +260,8 @@ export function Table<Row>({
                   data-selected={checked || undefined}
                   data-current={key === current || undefined}
                   data-clickable={onRowClick ? true : undefined}
+                  tabIndex={focusRow ? 0 : undefined}
+                  onKeyDown={onRowClick && (e => e.target === e.currentTarget && e.key === 'Enter' && onRowClick(row))}
                   onClick={
                     onRowClick &&
                     (event => {

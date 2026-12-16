@@ -18,31 +18,27 @@ export const nameColumn = (): TableColumn<SessionSummary> => ({
   sortValue: s => s.title,
 });
 
-export function useSessionSelection(rows: readonly SessionSummary[], action: 'archive' | 'unarchive') {
+export function useSessionSelection(action: 'archive' | 'unarchive') {
   const actions = useSessionActions();
   const [selected, onChange] = useState<ReadonlySet<string>>(new Set());
   return {
     selected,
     onChange,
     rowLabel: (s: SessionSummary) => s.title,
-    actions: (keys: string[]) => {
-      const selectedKeys = new Set(keys);
-      const chosen = rows.filter(s => selectedKeys.has(s.id));
-      return (
-        <>
-          <Button
-            onClick={() => {
-              actions[action](chosen);
-              onChange(new Set());
-            }}
-          >
-            {tr(action === 'archive' ? 'archive' : 'restore')}
-          </Button>
-          <Button variant="text" danger onClick={() => actions.remove(chosen)}>
-            {tr('delete')}
-          </Button>
-        </>
-      );
-    },
+    actions: (chosen: SessionSummary[]) => (
+      <>
+        <Button
+          onClick={() => {
+            actions[action](chosen);
+            onChange(new Set());
+          }}
+        >
+          {tr(action === 'archive' ? 'archive' : 'restore')}
+        </Button>
+        <Button variant="text" danger onClick={() => actions.remove(chosen)}>
+          {tr('delete')}
+        </Button>
+      </>
+    ),
   };
 }

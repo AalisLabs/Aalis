@@ -7,7 +7,7 @@ import { SessionsFetchError } from '../shell/SessionGate';
 import type { Row } from './field';
 import { contextOf, type LayerOrder, labelOf, sourceTitle, useLayerRows, useLayers } from './layers';
 import { SettingRows } from './SettingRows';
-import { editKey, type useSettingRows } from './setting-rows';
+import type { useSettingRows } from './setting-rows';
 
 // 会话的「设置」标签：这个会话适用的各行，每项写当前值与「来自：…」。在哪用就在哪改：顶部选改动写到哪一层——只这个会话、
 // 根会话的场所（这个工作区、这个群、这个私聊；根会话没有场所层时没有）、全局（插件配置）；平台档与平台类型档只在设置的「会话默认」
@@ -82,9 +82,7 @@ export function SessionSettings({
       ? tr('overriddenBy', { layer: where })
       : tr('originFrom', { layer: where });
   };
-  const write = layer
-    ? { update: selected.update, multi: new Map(selected.rows?.map(row => [editKey(row), row])) }
-    : { update };
+  const write = layer ? { update: selected.update, targetRows: selected.rows ?? [] } : { update };
   return (
     <div className="session-panel-section">
       <p className="session-panel-note">{newIn === undefined ? tr('nextTurnNote') : tr('newSessionSettingsNote')}</p>

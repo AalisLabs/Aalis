@@ -657,6 +657,9 @@ describe('搜索', () => {
       ]),
     );
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    const active = within(dialog()).getByRole('option', { selected: true });
+    expect(active.textContent).toContain('计划任务');
+    expect(input().getAttribute('aria-activedescendant')).toBe(active.id);
     fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
     expect(app.where()).toBe('/plugins/zz-jobs%3Anight');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -1059,4 +1062,27 @@ it('工作区设置服务退出时，新会话页的右抽屉与遮罩一起消�
   act(() => server().notify('features/changed', { features: { ...INIT.features, settings: false } }));
   expect(shell().querySelector('.shell-right')).toBeNull();
   expect(shell().querySelector('.shell-scrim')).toBeNull();
+});
+
+it.each([
+  { side: 'left', width: 900, docked: 1024 },
+  { side: 'right', width: 1100, docked: 1280 },
+])('抽屉 $side 随窗口拉宽变常驻时，首次按 Esc 能停下当前回合', async ({ side, width, docked }) => {
+  const viewport = stubViewport(width);
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([turn('t1')], { session: { running: true } }),
+    'turn/abort': () => ({}),
+  });
+  fireEvent.keyDown(document, { key: 'b', metaKey: true, altKey: side === 'right' });
+  expect(shell().dataset.drawer).toBe(side);
+  viewport.resize(docked - 1);
+  fireEvent(window, new Event('resize'));
+  expect(shell().dataset.drawer).toBe(side);
+  viewport.resize(docked);
+  fireEvent(window, new Event('resize'));
+  expect(shell().dataset.drawer).toBeUndefined();
+  const input = main().getByRole('textbox', { name: '消息' });
+  input.focus();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]);
 });

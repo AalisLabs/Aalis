@@ -756,7 +756,6 @@ const SOURCE = {
   defaultConfirm: '这个操作不能撤销。',
   pageScopeOutside: '只能在页面里取页面的数据',
   pageActionChanged: '「{action}」已变更，请重新打开',
-  pageActionsOutside: '只能在页面里调页面的动作',
   pageDataShape: '取回的数据不是{shape}',
   shapeRows: '行的数组',
   shapeInfo: "'{ label, value }' 的数组",

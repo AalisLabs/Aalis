@@ -91,17 +91,24 @@ const unreadable = (value: unknown): boolean =>
   value === UNREADABLE ||
   (Array.isArray(value) ? value.some(unreadable) : isRecord(value) && Object.values(value).some(unreadable));
 
-// 只移除声明撤下的键，未声明过的配置原样保留，条目的控件继续跟随原来的身份。
-function pruneArray(items: unknown[], before: ConfigSchema, after: ConfigSchema): unknown[] {
-  return items.map(item => {
+// 撤下的字段不再提交，换类型的按条目身份从底稿取值。未声明过的配置原样保留。
+function pruneArray(items: unknown[], base: unknown[], before: ConfigSchema, after: ConfigSchema) {
+  const originals = new Map(base.map((item, i) => [itemKey(item, i), isRecord(item) ? item : undefined]));
+  return items.map((item, index) => {
     if (!isRecord(item)) return item;
+    const original = originals.get(itemKey(item, index));
     const next = { ...item };
     for (const [name, old] of Object.entries(before)) {
       const field = after[name];
       const value = item[name];
       if (!Object.hasOwn(after, name)) delete next[name];
-      else if (isArrayEntry(old) && isArrayEntry(field) && Array.isArray(value))
-        next[name] = pruneArray(value, old.items, field.items);
+      else if (isArrayEntry(old) && isArrayEntry(field) && Array.isArray(value)) {
+        const stored = original?.[name];
+        next[name] = pruneArray(value, Array.isArray(stored) ? stored : [], old.items, field.items);
+      } else if ('type' in old && 'type' in field && old.type !== field.type) {
+        if (original && Object.hasOwn(original, name)) next[name] = original[name];
+        else delete next[name];
+      }
     }
     return keepItemKey(item, next);
   });
@@ -193,7 +200,7 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
           }
           next[key] = fields;
         } else if (isArrayEntry(entry) && isArrayEntry(old)) {
-          next[key] = pruneArray(draft[key] as unknown[], old.items, entry.items);
+          next[key] = pruneArray(draft[key] as unknown[], base[key] as unknown[], old.items, entry.items);
         } else if (!isGroupEntry(old) && old.type === entry.type) next[key] = draft[key];
       }
       setDraft(next);
@@ -627,7 +634,7 @@ const blankSecret = (value: unknown) =>
   value === undefined ||
   value === '' ||
   (Array.isArray(value) && value.length === 0) ||
-  (isRecord(value) && !isSecretRef(value) && Object.keys(value).length === 0);
+  (isRecord(value) && Object.keys(value).length === 0);
 
 interface SecretInputProps {
   field: SchemaField;
@@ -646,7 +653,8 @@ interface SecretInputProps {
 function SecretInput({ field, value, onChange, common, refCount, inArray }: SecretInputProps) {
   // 记住见过的引用：输入过再删空也回到保持
   const seen = useRef<SecretRef>(undefined);
-  if (isSecretRef(value)) seen.current = value;
+  const kept = isSecretRef(value);
+  if (kept) seen.current = value;
   const ref = seen.current;
   const [replacing, setReplacing] = useState(false);
   const lines = field.type === 'list' || field.type === 'map';
@@ -673,7 +681,7 @@ function SecretInput({ field, value, onChange, common, refCount, inArray }: Secr
     return editor(value, formatPlaceholder(field.format) ?? fallback);
   }
   if (blankSecret(value)) return <p className="config-secret">{tr('secretClearOnSave', { key: ref.$secret })}</p>;
-  if (isSecretRef(value) && !replacing) {
+  if (kept && !replacing) {
     return (
       <div className="config-secret">
         <span>{tr('secretSet', { key: ref.$secret })}</span>
@@ -695,7 +703,6 @@ function SecretInput({ field, value, onChange, common, refCount, inArray }: Secr
       </div>
     );
   }
-  const kept = isSecretRef(value);
   return (
     <>
       {editor(kept ? undefined : value, lines ? tr('secretRefill') : tr('secretReplaceHint'))}

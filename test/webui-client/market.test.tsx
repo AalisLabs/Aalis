@@ -3,7 +3,18 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { choose, type Harness, main, pluginRow, renderApp, restCalls, setupDesktop, setupDialogs } from './harness.js';
+import {
+  choose,
+  type Harness,
+  lists,
+  main,
+  pluginRow,
+  reconnectAdmin,
+  renderApp,
+  restCalls,
+  setupDesktop,
+  setupDialogs,
+} from './harness.js';
 
 let app: Harness | undefined;
 setupDialogs();
@@ -818,4 +829,79 @@ it.each(['安装', '卸载'])('%s期间离开再回市场，回执到达前不�
   await act(async () => pending.resolve({ ok: true, message: '包操作完成' }));
   expect(await screen.findByText('包操作完成')).toBeTruthy();
   expect((await button()).disabled).toBe(false);
+});
+
+it('管理连接断开期间别处装上的包，恢复后显示卸载', async () => {
+  let installed = false;
+  const name = 'zz-demo';
+  const page = () => ({ packages: [installed ? marketRow(name) : pkg(name)] });
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      '/api/plugins': () => ({ plugins: installed ? [pluginRow(name)] : [] }),
+      [first]: page,
+      [`${first}&fresh=1`]: page,
+    },
+  );
+  await main().findByRole('button', { name: '安装' });
+  act(() => FakeWebSocket.at('/admin').drop());
+  installed = true;
+  await reconnectAdmin();
+  expect(await main().findByRole('button', { name: '卸载' })).toBeTruthy();
+  expect(restCalls().filter(call => call.path.startsWith(first))).toHaveLength(2);
+  expect(restCalls().filter(call => call.path === '/api/plugins')).toHaveLength(2);
+});
+
+it('从首页安装的包还没收到回执时，回到市场不能重复提交同一项安装', async () => {
+  const page = { packages: [{ ...pkg('zz-demo'), provides: ['llm'] }] };
+  const pending = deferred<unknown>();
+  const install = '/api/marketplace/install';
+  app = await renderApp(
+    ['/market', '/'],
+    { 'sessions/list': lists(() => []) },
+    {
+      '/api/models/llm': { providers: [] },
+      '/api/marketplace?q=': page,
+      [first]: page,
+      [install]: () => pending.promise,
+    },
+  );
+  const confirm = async () => {
+    fireEvent.click(await main().findByRole('button', { name: '安装' }));
+    const dialog = screen.queryByRole('dialog');
+    if (dialog) fireEvent.click(within(dialog).getByRole('button', { name: '安装' }));
+  };
+  await confirm();
+  expect(restCalls().filter(call => call.path === install)).toHaveLength(1);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
+  app.back();
+  await confirm();
+  const posted = restCalls().filter(call => call.path === install);
+  await act(async () => pending.resolve({ ok: true }));
+  expect(posted).toHaveLength(1);
+});
+
+it('切换市场包时只取新包选中版本的详情', async () => {
+  const packages = [pkg('zz-a'), { ...pkg('zz-b'), version: '2.0.0' }];
+  const route = '/api/marketplace/versions?name=';
+  const rest: Record<string, unknown> = {
+    [first]: { packages },
+  };
+  for (const { name, version } of packages) {
+    rest[`${route}${name}`] = { versions: [{ version, channel: 'stable', upgradable: true }] };
+    rest[`${route}${name}&version=${version}`] = {
+      ...details(version),
+      dependencies: { [`${name}-dep`]: '^1' },
+    };
+  }
+  app = await renderApp('/market', {}, rest);
+  fireEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]);
+  await screen.findByText('zz-a-dep');
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '详情' })[1]);
+  await screen.findByText('zz-b-dep');
+  const pathB = `${route}zz-b`;
+  const paths = restCalls().map(call => call.path);
+  expect(paths.filter(path => path.startsWith(pathB))).toEqual([pathB, `${pathB}&version=2.0.0`]);
 });

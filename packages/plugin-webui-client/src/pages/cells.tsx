@@ -114,7 +114,7 @@ export function Cell({
   if (kind === 'time' || kind === 'countdown') {
     const at = timeOf(value);
     if (at === undefined) return text;
-    if (kind === 'countdown') return <Countdown at={at} />;
+    if (kind === 'countdown') return <Countdown key={at} at={at} />;
     return (
       <time dateTime={new Date(at).toISOString()} title={fullTime(at)}>
         {clockTime(at)}

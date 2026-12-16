@@ -30,15 +30,7 @@ import { t } from '../texts';
 import { changePackage, type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallDialog } from './disclosure';
-import {
-  labelOf,
-  PluginListError,
-  type PluginRow,
-  useFindPlugin,
-  useHost,
-  usePackageManager,
-  usePlugins,
-} from './list';
+import { labelOf, PluginListError, type PluginRow, useFindPlugin, usePackageManager, usePlugins } from './list';
 import { type SessionPlaces, useSessionMarks, useSessionPlaces } from './session-marks';
 import { markerOf, pluginName, reasonOf, rootAction, rootText, statusOf, unmetText } from './status';
 import './PluginDetail.css';
@@ -451,10 +443,9 @@ const BASIS: Record<string, TextRef> = {
  * 可按会话设置的两个标记。什么时候不该设写在提示里，两类会出错的服务见用户文档的服务偏好一节
  */
 function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionPlaces }) {
-  const { services, error, refetch } = useServices();
+  const { services, failure } = useServices();
   const { refresh } = usePlugins();
   const { settings } = useFeatures();
-  const host = useHost();
   const declared = new Set([...row.requiredServices, ...row.optionalServices]);
   const own = (name: string) =>
     Object.hasOwn(row.servicePreferences, name) ? row.servicePreferences[name] : undefined;
@@ -470,7 +461,7 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
       declared.has(service.name) &&
       (service.providers.length > 1 || own(service.name) !== undefined || fields.has(service.name)),
   );
-  if (!error && shown.length === 0) return null;
+  if (!failure && shown.length === 0) return null;
   const save = (name: string) => async (contextId: unknown) => {
     await savePreference(`/api/plugins/${enc(row.instanceId)}/services/${enc(name)}/prefer`, contextId);
     await refresh();
@@ -478,16 +469,7 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
   return (
     <Block title={tr('servicePreferences')}>
       <p className="settings-note">{tr('servicePreferencesNote')}</p>
-      {error && (
-        <FetchError
-          what={tr('serviceList')}
-          error={error}
-          retry={refetch}
-          stale={services !== undefined}
-          inline
-          source={host}
-        />
-      )}
+      {failure && <FetchError {...failure} />}
       <div className="settings-rows">
         {shown.map(service => {
           const preferred = own(service.name);

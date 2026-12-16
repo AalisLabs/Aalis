@@ -76,8 +76,12 @@ const opens = (item: TimelineItem) => 'entry' in item && item.entry === 'opened'
 function toBlocks(items: readonly TimelineItem[]): Block[] {
   const runs: Array<Pick<Block, 'key' | 'turnId' | 'items'>> = [];
   const turns = new Map<string, Item<'turn'>>();
+  const withInputs = new Set<string | undefined>();
+  const busy = new Set<string | undefined>();
   for (const item of items) {
     if (item.kind === 'turn') turns.set(item.turnId, item);
+    else if (isInput(item)) withInputs.add(item.turnId);
+    else if (!isStep(item)) busy.add(item.turnId);
     const last = runs.at(-1);
     const run =
       item.turnId !== undefined && last?.turnId === item.turnId
@@ -88,18 +92,17 @@ function toBlocks(items: readonly TimelineItem[]): Block[] {
   }
   // 这一轮从开轮的输入开始：它们记进聊天记录之前，这一轮可能已经有识别附件那一步，房间里这期间还可能夹进别人的话。排在开轮输入
   // 那一段之前、只有这一轮的步骤的段并进那一段，开轮的输入排在段的最前面。从后往前并，几段步骤照原来的先后排在一起
-  for (const [index, run] of [...runs.entries()].reverse()) {
-    if (run.turnId === undefined || run.items.length === 0 || !run.items.every(isStep)) continue;
-    const opening = runs.slice(index + 1).find(later => later.turnId === run.turnId && later.items.some(opens));
-    opening?.items.unshift(...run.items.splice(0));
+  const openings = new Map<string, TimelineItem[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { turnId, items } = runs[i];
+    if (turnId === undefined || !items.length) continue;
+    if (items.every(isStep)) openings.get(turnId)?.unshift(...items.splice(0));
+    else if (items.some(opens)) openings.set(turnId, items);
   }
   for (const run of runs) run.items.sort((a, b) => Number(opens(b)) - Number(opens(a)));
   const filled = new Set(runs.flatMap(run => (run.items.length > 0 ? [run.turnId] : [])));
   const kept = runs.filter(run => run.items.length > 0 || !filled.has(run.turnId));
   const lastOf = new Map(kept.map((run, index) => [run.turnId, index]));
-  const withInputs = new Set(items.filter(isInput).map(item => item.turnId));
-  /** 有她的产出的回合 */
-  const busy = new Set(items.filter(item => item.kind !== 'turn' && !notOutput(item)).map(item => item.turnId));
   const opened = new Set<string>();
   return kept.map((run, index) => {
     if (run.turnId === undefined) return { ...run, ending: false, idle: false };

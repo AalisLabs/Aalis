@@ -13,8 +13,10 @@ import {
   lists,
   main,
   optionsOf,
+  reconnectAdmin,
   renderApp,
   requests,
+  restCalls,
   room,
   server,
   setupDialogs,
@@ -1113,7 +1115,7 @@ describe('连接与会话切换期间的输入', () => {
     expect(selector.textContent).toContain('模式乙');
   });
 
-  it('新模型服务上线，插件与配置均已刷新，快捷切换应列出新模型', async () => {
+  it('插件与配置刷新后快捷切换列出新模型，管理连接恢复时只重取一次选项', async () => {
     const providers = [{ contextId: 'zz-provider', provider: '示例', model: 'alpha', capabilities: ['chat'] }];
     const model = row('llm', {
       field: { type: 'llm-ref', label: '模型' },
@@ -1123,7 +1125,11 @@ describe('连接与会话切换期间的输入', () => {
     app = await renderApp(
       '/s/s1',
       { ...existing, 'session/config/get': () => ({ items: [model] }) },
-      { '/api/models/llm': () => ({ providers }) },
+      {
+        '/api/models/llm': () => ({ providers }),
+        // 右栏不挂载同一项，只统计快捷切换的请求。
+        '/api/layout': { pinned: [], panelTabs: [] },
+      },
     );
     const select = await main().findByRole('combobox', { name: '模型' });
     expect(optionsOf(select)).toContain('alpha');
@@ -1134,6 +1140,14 @@ describe('连接与会话切换期间的输入', () => {
     });
     expect(requests('session/config/get').length).toBeGreaterThan(1);
     expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).toContain('beta');
+
+    act(() => FakeWebSocket.at('/admin').drop());
+    providers.pop();
+    const reads = () => restCalls().filter(call => call.path === '/api/models/llm').length;
+    const before = reads();
+    await reconnectAdmin();
+    expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).not.toContain('beta');
+    expect(reads() - before).toBe(1);
   });
 
   it('切换到全局层后，本会话设置的失败只在通知区显示', async () => {
@@ -1414,4 +1428,84 @@ it('取得过快照的会话重连时无需等待下一份快照即可发送', a
   type('接着聊');
   fireEvent.keyDown(input(), { key: 'Enter' });
   expect(requests('turn/send')).toMatchObject([{ content: '接着聊' }]);
+});
+
+it('首发成功自动进入新会话，不应清掉另一标签页已在新会话写下的草稿', async () => {
+  stubViewport(1440);
+  const created = summary('new');
+  app = await renderApp('/', {
+    'sessions/list': lists(() => []),
+    'session/create': () => ({ session: created }),
+    'session/subscribe': () => snapshot([], { session: created }),
+  });
+  type('开场');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  await act(async () => {});
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'new', content: '开场' }]);
+  const saved = () => JSON.parse(localStorage.getItem('aalis.drafts') ?? '{}');
+  const note = '另一页写的下一条消息';
+  localStorage.setItem('aalis.drafts', JSON.stringify({ ...saved(), new: { text: note, at: Date.now() } }));
+  await act(async () => server().reply('turn/send', {}));
+  expect(app.where()).toBe('/s/new');
+  expect(input().value).toBe(note);
+  expect(saved().new?.text).toBe(note);
+});
+
+it('模型名和提供者显示名都相同的两个实例，快捷选择器仍能区分', async () => {
+  stubViewport(1440);
+  const providers = ['zz-demo', 'zz-demo:two'].map(contextId => ({
+    contextId,
+    model: 'alpha',
+    provider: '同一服务 / alpha',
+    capabilities: ['chat'],
+  }));
+  const model = row('llm', {
+    field: { type: 'llm-ref', label: '模型' },
+    prominence: 'composer',
+    effective: { provider: 'zz-demo', model: 'alpha' },
+    source: 'session',
+  });
+  app = await renderApp(
+    '/s/s1',
+    {
+      'session/subscribe': () => snapshot([]),
+      'session/config/get': () => ({ items: [model] }),
+    },
+    { '/api/models/llm': { providers } },
+  );
+  const choices = optionsOf(main().getByRole('combobox', { name: '模型' }));
+  expect(choices).toEqual(providers.map(({ contextId }) => `alpha（同一服务 / alpha）（${contextId}）`));
+});
+
+it('连点快捷设置弹层中的开关，在途期间不应提交两次相同的开关值', async () => {
+  stubViewport(1440);
+  const mode = row('mode', {
+    field: { type: 'select', label: '模式', options: [{ label: '普通', value: 'normal' }] },
+    prominence: 'composer',
+    effective: 'normal',
+    source: 'global',
+  });
+  const detail = row('detail', {
+    field: { type: 'boolean', label: '显示详情', default: false, session: { popoverOf: 'mode' } },
+    effective: false,
+    source: 'default',
+  });
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([]),
+    'session/config/get': () => ({ items: [mode, detail] }),
+  });
+  fireEvent.click(main().getByRole('combobox', { name: '模式' }));
+  const toggle = screen.getByRole('checkbox', { name: '显示详情' });
+  fireEvent.click(toggle, { detail: 1 });
+  fireEvent.click(toggle, { detail: 2 });
+  fireEvent.keyDown(toggle, { key: 'Escape' });
+  fireEvent.click(main().getByRole('combobox', { name: '模式' }));
+  const reopened = () => screen.getByRole<HTMLInputElement>('checkbox', { name: '显示详情' });
+  expect(reopened().disabled).toBe(true);
+  await act(async () => server().reply('session/config/update', { items: [mode, { ...detail, effective: true }] }));
+  expect(reopened().disabled).toBe(false);
+  expect(reopened().checked).toBe(true);
+  expect(requests('session/config/update')).toEqual([
+    { sessionId: 's1', plugin: detail.plugin, key: detail.key, value: true },
+  ]);
 });

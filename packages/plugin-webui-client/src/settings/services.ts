@@ -1,7 +1,9 @@
 import { useReducer } from 'react';
 import { useAdminRefresh } from '../connection';
 import { tr } from '../language';
+import { useHost } from '../plugins/list';
 import { deleteJson, isRecord, postJson, useJson } from '../rest';
+import { qualifyOptions } from './field';
 
 // 服务列表（GET /api/services）：设置的「系统」与插件详情的服务偏好都读它。插件启停、每次管理连接建立后重取
 
@@ -26,16 +28,10 @@ function parseServices(body: unknown): ServiceView[] {
   });
 }
 
-export const serviceField = (service: ServiceView) => ({
-  type: 'select' as const,
-  label: service.name,
-  options: service.providers.map(({ label, contextId }) => ({
-    label: service.providers.some(other => other.label === label && other.contextId !== contextId)
-      ? tr('qualifiedName', { name: label, qualifier: contextId })
-      : label,
-    value: contextId,
-  })),
-});
+export function serviceField({ name, providers }: ServiceView) {
+  const options = providers.map(({ label, contextId }) => ({ label, value: contextId }));
+  return { type: 'select' as const, label: name, options: qualifyOptions(options, 'value', option => option.value) };
+}
 
 export const savePreference = (path: string, contextId: unknown) =>
   contextId === null ? deleteJson(path) : postJson(path, { contextId });
@@ -44,5 +40,14 @@ export function useServices() {
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const { value, error } = useJson('/api/services', parseServices, version);
   useAdminRefresh('plugins.changed', refetch);
-  return { services: value, error, refetch };
+  const source = useHost();
+  const failure = error && {
+    what: tr('serviceList'),
+    error,
+    retry: refetch,
+    stale: value !== undefined,
+    inline: true,
+    source,
+  };
+  return { services: value, failure, refetch };
 }

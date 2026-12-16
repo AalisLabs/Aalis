@@ -776,7 +776,6 @@ export default defineLocale<Source>()({
   defaultConfirm: 'This action cannot be undone.',
   pageScopeOutside: 'Page data is only available inside a page',
   pageActionChanged: '“{action}” has changed. Open it again.',
-  pageActionsOutside: 'Page actions can only be called inside a page',
   pageDataShape: 'The returned data is not {shape}',
   shapeRows: 'an array of rows',
   shapeInfo: "an array of '{ label, value }'",

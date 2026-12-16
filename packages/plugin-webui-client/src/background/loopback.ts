@@ -9,7 +9,7 @@ const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]'];
  * localhost@evil.com）不算；到空白、引号、尖括号或控制符（终端的颜色码）为止
  */
 const LOCAL_URL =
-  /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?![^/?#\s"'<>\p{Cc}]*\w)(?:[/?#][^\s"'<>\p{Cc}]*)?/u;
+  /(https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?![^/?#\s"'<>\p{Cc}]*\w)([/?#][^\s"'<>\p{Cc}]*)?/u;
 
 /** 网址后面紧跟的句末标点与右括号 */
 const TRAILING_PUNCT = /[.,;:!?)\]}）。，、；：！？]+$/;
@@ -17,5 +17,6 @@ const TRAILING_PUNCT = /[.,;:!?)\]}）。，、；：！？]+$/;
 /** 这一行里能点开的本机网址：页面经回环地址打开、行里有本机网址时才有 */
 export function openableLocalUrl(line: string): string | undefined {
   if (!LOOPBACK_HOSTS.includes(location.hostname)) return undefined;
-  return LOCAL_URL.exec(line)?.[0].replace(TRAILING_PUNCT, '');
+  const match = LOCAL_URL.exec(line);
+  return match?.[2] ? match[1] + match[2].replace(TRAILING_PUNCT, '') : match?.[0];
 }

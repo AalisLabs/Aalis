@@ -2,6 +2,7 @@ import type { SettingRow } from '@aalis/api-session-protocol';
 import { isSessionField, type WireSchemaField } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { listText } from '../format';
+import { groupBy } from '../group-by';
 import { tr } from '../language';
 import { isRecord, strings } from '../rest';
 
@@ -117,6 +118,14 @@ export function staticOptions(field: Field): Option[] {
   }));
 }
 
+export function qualifyOptions<T extends { label: string }>(items: T[], key: keyof T, instance: (item: T) => string) {
+  for (const group of groupBy(items, item => item.label).values()) {
+    if (group.every(item => item[key] === group[0][key])) continue;
+    for (const item of group) item.label = tr('qualifiedName', { name: item.label, qualifier: instance(item) });
+  }
+  return items;
+}
+
 /** 成员的名字：字符串的项，重名的只留一个（界面按名字列出） */
 const memberNames = (value: unknown): string[] => [...new Set(strings(value))];
 
@@ -124,7 +133,7 @@ const memberNames = (value: unknown): string[] => [...new Set(strings(value))];
  * 可选项接口（/api/models/:service）的回应：模型服务给 providers（每个模型带提供它的插件实例 id，即 contextId，与它的能力），分组等给 details
  * （标了 default 的是没设时生效的那一项，标了 all 的代表其余全部，带成员的另有 members），其余给 models 的名字列表
  */
-export function parseOptions(models: boolean, body: unknown) {
+export function parseOptions(models: boolean, body: unknown): { options: Option[]; names: Option[]; others?: Others } {
   if (!isRecord(body)) throw new Error(tr('optionsMalformed'));
   const list = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).filter(isRecord) : undefined);
   if (models) {
@@ -135,15 +144,14 @@ export function parseOptions(models: boolean, body: unknown) {
         ? [{ ...model, label: typeof entry.provider === 'string' ? entry.provider : model.provider, capabilities }]
         : [];
     });
-    const counts = new Map<string, number>();
-    for (const { model } of entries) counts.set(model, (counts.get(model) ?? 0) + 1);
-    const options: Option[] = entries.map(({ provider, model, label, capabilities }) => ({
+    const byModel = groupBy(entries, entry => entry.model);
+    const options = entries.map(({ provider, model, label, capabilities }) => ({
       key: modelKey(provider, model),
-      label: counts.get(model) !== 1 ? tr('modelWithProvider', { model, provider: label }) : model,
+      label: byModel.get(model)!.length > 1 ? tr('modelWithProvider', { model, provider: label }) : model,
       value: { provider, model },
       capabilities,
     }));
-    return { options, names: [], others: undefined };
+    return { options: qualifyOptions(options, 'key', option => option.value.provider), names: [], others: undefined };
   }
   const details = list('details');
   const options: Option[] = details

@@ -212,6 +212,7 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
         rowActions?.length ? row => <RowActions entries={rowActions} target={{ rowKey: keyOf(row), row }} /> : undefined
       }
       current={selection.selected}
+      focusRow={!!detail && !linkColumn}
       onRowClick={detail ? row => selection.select(keyOf(row)) : undefined}
     />
   );
@@ -239,16 +240,16 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
  */
 function RowActions({ entries, target }: { entries: readonly RowAction[]; target: ActionTarget }) {
   const { actions, run, busy } = useActions();
-  const visible = entries
-    .filter(entry => entry.visibleWhen === undefined || target.row[entry.visibleWhen] === true)
-    .map(entry => ({ name: entry.action, action: actions[entry.action] }));
-  if (visible.some(({ name }) => busy(name, target))) {
+  if (entries.some(({ action }) => busy(action, target))) {
     return (
       <span className="page-row-busy" role="status" aria-label={tr('actionInProgress')}>
         <LoaderCircle aria-hidden className="spin" />
       </span>
     );
   }
+  const visible = entries
+    .filter(entry => entry.visibleWhen === undefined || target.row[entry.visibleWhen] === true)
+    .map(entry => ({ name: entry.action, action: actions[entry.action] }));
   const inline = visible.find(({ action }) => action.effect !== 'destructive');
   const menu = (list: typeof visible) => (
     <Menu

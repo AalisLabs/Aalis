@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ButtonLink } from '../components/ButtonLink';
 import { EmptyState } from '../components/EmptyState';
 import { FetchError } from '../components/FetchError';
-import { SERVICE_ABSENT, useConnectionState, useSessionClient } from '../connection';
+import { isSessionless, useConnectionState, useSessionClient } from '../connection';
 import { text, tr } from '../language';
 import { SESSION_PROTOCOL, useFindPlugin, usePlugins, useProvider } from '../plugins/list';
 import { byRoot, fixLink, pluginName, statusLine, unmetText } from '../plugins/status';
@@ -21,14 +21,13 @@ export function useSessionService(): boolean | undefined {
  */
 export function SessionGate({ children, quiet = false }: { children: ReactNode; quiet?: boolean }) {
   const state = useConnectionState(useSessionClient());
-  const reason =
-    state.status === 'stopped' ? (
-      <EmptyState tone="danger" title={tr('sessionConnectionStopped')} description={state.reason} />
-    ) : state.status === 'retrying' && state.code === SERVICE_ABSENT ? (
-      <ServiceAbsent />
-    ) : undefined;
-  if (!reason) return children;
-  return quiet ? null : reason;
+  if (!isSessionless(state)) return children;
+  if (quiet) return null;
+  return state.status === 'stopped' ? (
+    <EmptyState tone="danger" title={tr('sessionConnectionStopped')} description={state.reason} />
+  ) : (
+    <ServiceAbsent />
+  );
 }
 
 /**

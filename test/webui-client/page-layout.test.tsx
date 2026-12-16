@@ -944,7 +944,16 @@ it('地址栏访问关闭的后台标签只回退到可用标签，不写布局'
   expect(posts('/api/layout')).toEqual([]);
 });
 
-it.each([NOTES, JOBS])('页面表晚到时仅按条件会话面板的失效通知更新标签，页面为 $key', async target => {
+it.each([
+  { target: NOTES, refresh: false },
+  { target: JOBS, refresh: false },
+  { target: NOTES, refresh: true },
+  { target: JOBS, refresh: true },
+])('页面表晚到时仅按条件会话面板的失效通知更新标签，页面为 $target.key，重取为 $refresh', async ({
+  target,
+  refresh,
+}) => {
+  let waiting = !refresh;
   const pending = deferred<unknown>();
   let applicable = false;
   const path = '/api/session-pages?sessionId=s1';
@@ -957,11 +966,16 @@ it.each([NOTES, JOBS])('页面表晚到时仅按条件会话面板的失效通�
     },
     {
       '/api/layout': { pinned: [], panelTabs: [...hostTabs(), pageTab(NOTES)] },
-      '/api/pages': () => pending.promise,
+      '/api/pages': () => (waiting ? pending.promise : { pages: [] }),
       [path]: () => ({ pages: applicable ? [refOf(NOTES)] : [] }),
     },
   );
-  expect(gets(path)).toBe(1);
+  if (refresh) {
+    waiting = true;
+    await act(async () => admin().push({ type: 'plugins.changed' }));
+  }
+  const initial = refresh ? 2 : 1;
+  expect(gets(path)).toBe(initial);
   applicable = true;
   await act(async () =>
     admin().push({
@@ -972,6 +986,6 @@ it.each([NOTES, JOBS])('页面表晚到时仅按条件会话面板的失效通�
     }),
   );
   await act(async () => pending.resolve({ pages: [NOTES, JOBS] }));
-  expect(gets(path)).toBe(target === NOTES ? 2 : 1);
+  expect(gets(path)).toBe(target === NOTES ? initial + 1 : initial);
   expect(screen.getAllByRole('tab').some(tab => tab.textContent === '笔记')).toBe(target === NOTES);
 });

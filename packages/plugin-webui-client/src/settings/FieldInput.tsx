@@ -1,9 +1,11 @@
+import { readFieldValue } from '@aalis/schema-config';
 import { ArrowDown, ArrowUp, RotateCw } from 'lucide-react';
 import { type ComponentType, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
+import { groupBy } from '../group-by';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { isRecord, postJson } from '../rest';
@@ -201,11 +203,10 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
   /** 勾或取消几项（一项，或组名那一格下的一组）之后的取值 */
   const toggled = (picked: readonly Option[], on: boolean) => {
     if (picked[0] === whole) return on ? [whole.value] : [];
+    if (on) return [...chosen, ...picked.filter(option => !keys.has(option.key)).map(option => option.value)];
     const hit = new Set(picked.map(option => option.key));
     if (everything) return all.filter(other => other !== whole && !hit.has(other.key)).map(other => other.value);
-    return on
-      ? [...chosen, ...picked.filter(option => !keys.has(option.key)).map(option => option.value)]
-      : chosen.filter(item => !hit.has(valueKey(field, item)));
+    return chosen.filter(item => !hit.has(valueKey(field, item)));
   };
 
   // 移动的同一方向到头了用另一个按钮。存的时候整组不可用，等可用了再放；控件自己不可用（到了两头）或不在了（那一项不选了）
@@ -298,8 +299,8 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
    * 一组：组名一格三态（组里的项全勾、部分勾、全没勾），点它把组里的项全勾，全勾着时全去掉；组里的项缩进列在下面。
    * 组名那一格的焦点记在「换行加组名」上，与选项的键分开
    */
-  const block = (id: string, label: string, members: Array<[Option, number]>) => {
-    const on = members.filter(([option]) => checked(option)).length;
+  const block = (id: string, label: string, members: Array<[number, Option]>) => {
+    const on = members.filter(([, option]) => checked(option)).length;
     const full = on === members.length;
     const name = `${common.id}-group-${id}`;
     return (
@@ -316,7 +317,7 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
               touched.current = { key: `\n${id}` };
               onChange(
                 toggled(
-                  members.map(([option]) => option),
+                  members.map(([, option]) => option),
                   !full,
                 ),
               );
@@ -324,17 +325,16 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
           />
           <span id={name}>{label}</span>
         </label>
-        <div className="field-option-members">{members.map(([option, index]) => item(option, index))}</div>
+        <div className="field-option-members">{members.map(([index, option]) => item(option, index))}</div>
       </fieldset>
     );
   };
   /** 按先后列出：不带组的一项一格，带组的在组里第一项的位置列出整组 */
-  const entries = listed.flatMap((option, index) => {
-    if (!option.group) return [item(option, index)];
-    const { id, label } = option.group;
-    if (listed.findIndex(other => other.group?.id === id) !== index) return [];
-    const members = listed.flatMap((other, at) => (other.group?.id === id ? [[other, at] as [Option, number]] : []));
-    return [block(id, label, members)];
+  const groups = groupBy(listed.entries(), ([, option]) => option.group?.id);
+  const entries = listed.map((option, index) => {
+    if (!option.group) return item(option, index);
+    const members = groups.get(option.group.id)!;
+    return members[0][0] === index ? block(option.group.id, option.group.label, members) : null;
   });
 
   return (
@@ -395,22 +395,22 @@ function useTypedValue(value: unknown) {
 }
 
 /** 数字：清空即不填；写到一半（「0.」）照样交出读得出的数，框里留着原样 */
-function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) {
+function NumberInput({ field, value, onChange, common, placeholder }: FieldInputProps) {
   const [typed, setTyped] = useTypedValue(value);
   const unreadable = value === UNREADABLE;
+  const numeric = readFieldValue({ type: 'number', label: field.label }, value);
   return (
     <>
       <input
         {...common}
         aria-invalid={unreadable || common['aria-invalid']}
         inputMode="decimal"
-        value={typed?.text ?? (typeof value === 'number' ? String(value) : '')}
+        value={typed?.text ?? ('value' in numeric ? String(numeric.value ?? '') : '')}
         placeholder={placeholder}
-        onChange={e => {
-          const next = e.target.value.trim();
-          const number = Number(next);
-          const parsed = next === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE;
-          setTyped({ text: e.target.value, value: parsed });
+        onChange={({ target: { value: text } }) => {
+          const number = Number(text);
+          const parsed = text.trim() === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE;
+          setTyped({ text, value: parsed });
           onChange(parsed);
         }}
       />

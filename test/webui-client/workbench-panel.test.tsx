@@ -453,7 +453,8 @@ describe('右侧面板与会话头', () => {
       'session/subscribe': () => snapshot([], { session: { place } }),
       'session/config/get': () => ({ items: rows }),
       'session/config/update': () => ({ items: rows }),
-      'session/config/layer/update': () => ({ items: [] }),
+      'session/config/layer/get': () => ({ items: rows }),
+      'session/config/layer/update': () => ({ items: rows }),
     });
     const scope = await panel().findByRole('combobox', { name: '改到' });
     expect(optionsOf(scope)).toEqual(['只这个会话', '这个工作区', '全局（插件配置）']);
@@ -473,6 +474,7 @@ describe('右侧面板与会话头', () => {
     ]);
 
     choose(scope, '这个工作区');
+    await act(async () => {});
     expect(settingRow('人设').queryByRole('button', { name: '恢复继承' })).toBeNull();
     await edit('人设', '<改工作区>');
     fireEvent.click(settingRow('额外提示').getByRole('button', { name: '恢复继承' }));
@@ -485,6 +487,7 @@ describe('右侧面板与会话头', () => {
     );
 
     choose(scope, '全局（插件配置）');
+    await act(async () => {});
     await edit('人设', '<改全部>');
     expect(requests('session/config/layer/update').at(-1)).toEqual({
       layer: { scope: 'global' },
@@ -1941,6 +1944,25 @@ describe('面板标签', () => {
     expect(closeButtons()).toEqual(['关闭「计划」']);
   });
 
+  it('按住删除键只关「计划」标签，焦点移到「设置」后自动重复不再关标签', async () => {
+    app = await renderApp(
+      '/s/s1/plan',
+      { 'session/subscribe': () => snapshot([PLAN]), ...config },
+      rest(layoutStore()),
+    );
+    const planTab = panel().getByRole('tab', { name: '计划' });
+    planTab.focus();
+    await act(async () => {
+      fireEvent.keyDown(planTab, { key: 'Backspace' });
+    });
+    const settingsTab = panel().getByRole('tab', { name: '设置' });
+    expect(document.activeElement).toBe(settingsTab);
+    await act(async () => {
+      fireEvent.keyDown(settingsTab, { key: 'Backspace', repeat: true });
+    });
+    expect(layoutPosts()).toEqual([{ op: 'close-tab', tab: { host: 'plan' } }]);
+  });
+
   it('关掉计划后它进「+」，没有计划条目时「+」里也没有它；条目回来后从「+」打开，回到原位', async () => {
     const layout = layoutStore();
     app = await renderApp(
@@ -2247,7 +2269,7 @@ it('关掉「计划」后立即切换到用量，关闭回执不重置当前标�
 
 const selectLayer = (name: string) => choose(screen.getByRole('combobox', { name: '改到' }), name);
 const tagA = { value: 'x', label: '甲' };
-async function selectGlobalTags(item: SettingRow) {
+async function selectGlobalRow(item: SettingRow) {
   app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
   await act(async () => server().reply('session/config/get', { items: [item] }));
   selectLayer('全局（插件配置）');
@@ -2259,7 +2281,7 @@ async function startGlobalTags(options: (typeof tagA)[]) {
     effective: [],
     source: 'global',
   });
-  await selectGlobalTags(field);
+  await selectGlobalRow(field);
   await act(async () => server().reply('session/config/layer/get', { items: [field] }));
   fireEvent.click(screen.getByText('标签'));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲' }));
@@ -2439,7 +2461,7 @@ it.each(['已有', '刚勾选'])('会话覆盖为空时改到全局，勾选乙�
     value: [],
     source: 'session',
   });
-  await selectGlobalTags(item);
+  await selectGlobalRow(item);
   expect(settingRow('标签').getByRole<HTMLButtonElement>('button', { name: /标签/ }).disabled).toBe(true);
   const global = (value: string[]) => ({ items: [{ ...item, source: 'global', effective: value, value }] });
   const exists = how === '已有';
@@ -2467,7 +2489,7 @@ it('目标层读取失败时可重试，多选从实际值开始，目标行撤�
     effective: [],
     source: 'session',
   });
-  await selectGlobalTags(item);
+  await selectGlobalRow(item);
   await act(async () => server().fail('session/config/layer/get', '取不到全局项'));
   expect(screen.getByRole('alert').textContent).toContain('取不到全局项');
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
@@ -2497,4 +2519,70 @@ it('默认深色主题下，七个等量分项的用量图例颜色各不相同'
   const colors = parts.map(({ label }) => palette.get(getComputedStyle(swatchOf(label)!).getPropertyValue('--swatch')));
   expect(colors).not.toContain(undefined);
   expect(new Set(colors).size).toBe(parts.length);
+});
+
+it('改到全局时，等到目标行才可重置，档位按全局模型取选项', async () => {
+  const model = row('model', { field: { type: 'string', label: '模型名' }, effective: 'session', source: 'session' });
+  const level = row('level', {
+    field: { type: 'select', label: '档位', dynamicOptions: 'depth', session: { dependsOn: 'model' } },
+    effective: 'b',
+    source: 'global',
+  });
+  app = await renderApp(
+    '/s/s1/settings',
+    { 'session/subscribe': () => snapshot([]), 'session/config/get': () => ({ items: [model, level] }) },
+    {
+      '/api/models/depth?dependency=session': { details: [{ value: 'b', label: '会话档' }] },
+      '/api/models/depth?dependency=global': { details: [{ value: 'b', label: '全局档' }] },
+    },
+  );
+  expect(await settingRow('档位').findByText('会话档')).toBeTruthy();
+  selectLayer('全局（插件配置）');
+  const reset = () => settingRow('档位').getByRole<HTMLButtonElement>('button', { name: '恢复默认' });
+  expect(reset().disabled).toBe(true);
+  await act(async () =>
+    server().reply('session/config/layer/get', { items: [{ ...model, effective: 'global' }, level] }),
+  );
+  expect(await settingRow('档位').findByText('全局档')).toBeTruthy();
+  expect(reset().disabled).toBe(false);
+});
+
+it('改到工作区时，文字框等到目标行才可编辑，并从工作区实际值开始', async () => {
+  const item = row('persona', { field: { type: 'string', label: '人设' }, effective: '本会话的值', source: 'session' });
+  const place = { key: 'workspace:p1', kind: 'workspace', name: '论文' } as const;
+  app = await renderApp('/s/s1/settings', {
+    'session/subscribe': () => snapshot([], { session: { place } }),
+    'session/config/get': () => ({ items: [item] }),
+  });
+  selectLayer('这个工作区');
+  const edit = () => settingRow('人设').getByRole<HTMLButtonElement>('button', { name: /人设/ });
+  expect(edit().disabled).toBe(true);
+  await act(async () =>
+    server().reply('session/config/layer/get', {
+      items: [{ ...item, effective: undefined, actual: { value: '工作区的值' } }],
+    }),
+  );
+  fireEvent.click(edit());
+  expect(settingRow('人设').getByRole<HTMLInputElement>('textbox').value).toBe('工作区的值');
+});
+
+it('会话覆盖为开、全局为关时，改到全局应能把全局开关打开', async () => {
+  const item = row('show', {
+    field: { type: 'boolean', label: '显示详情' },
+    effective: true,
+    value: true,
+    source: 'session',
+  });
+  await selectGlobalRow(item);
+  const toggle = () => screen.getByRole<HTMLButtonElement>('switch', { name: '显示详情' });
+  expect(toggle().disabled).toBe(true);
+  await act(async () =>
+    server().reply('session/config/layer/get', {
+      items: [{ ...item, effective: false, value: false, source: 'global' }],
+    }),
+  );
+  expect(toggle().getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByText('这里还被本会话覆盖')).toBeTruthy();
+  fireEvent.click(toggle());
+  expect(requests('session/config/layer/update')).toMatchObject([{ layer: { scope: 'global' }, value: true }]);
 });

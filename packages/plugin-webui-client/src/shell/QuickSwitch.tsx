@@ -149,6 +149,7 @@ function Search({ onClose }: { onClose(): void }) {
     },
   ].filter(section => section.options.length > 0);
   const options = sections.flatMap(section => section.options);
+  let nextIndex = 0;
   const current = Math.min(active, options.length - 1);
   const optionId = (index: number) => `${listId}-${index}`;
 
@@ -209,7 +210,7 @@ function Search({ onClose }: { onClose(): void }) {
               {section.label}
             </div>
             {section.options.map(option => {
-              const index = options.indexOf(option);
+              const index = nextIndex++;
               return (
                 <button
                   key={option.key}

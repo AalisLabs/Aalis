@@ -68,7 +68,7 @@ export function ArchivePage() {
   const dates = useArchiveDates();
   const sessions = useProvider(SESSION_PROTOCOL);
   const rows = list.sessions ?? [];
-  const selection = useSessionSelection(rows, 'unarchive');
+  const selection = useSessionSelection('unarchive');
   const filterFields = [timeField(dates.value ?? []), kindField(), placeField(rows, list.workspaces)];
   const filter = useFilterParams(filterFields.map(field => field.key));
   const error = list.error ?? dates.error;

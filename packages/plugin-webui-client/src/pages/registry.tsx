@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 import { FetchError } from '../components/FetchError';
-import { useConnection } from '../connection';
+import { useAdminRefresh, useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
@@ -26,6 +26,7 @@ interface Pages {
   pages?: readonly Localized<PageView>[];
   /** 最近一次取页面表失败的原因 */
   pagesError?: Error;
+  pagesPending: boolean;
   layout?: LayoutRecords;
   /** 最近一次取布局记录失败的原因 */
   layoutError?: Error;
@@ -126,7 +127,7 @@ function parseLayout(body: unknown): LayoutRecords {
 }
 
 export function PagesProvider({ children }: { children: ReactNode }) {
-  const { admin } = useConnection();
+  const { adminVersion } = useConnection();
   const [pagesVersion, reloadPages] = useReducer((n: number) => n + 1, 0);
   const [layoutVersion, reloadLayout] = useReducer((n: number) => n + 1, 0);
   const pages = useJson('/api/pages', parsePages, pagesVersion);
@@ -146,7 +147,7 @@ export function PagesProvider({ children }: { children: ReactNode }) {
         },
       );
     return () => controller.abort();
-  }, [begin, layoutVersion]);
+  }, [begin, layoutVersion, adminVersion]);
 
   const changeLayout = useCallback(
     async (operation: LayoutOperation) => {
@@ -168,27 +169,20 @@ export function PagesProvider({ children }: { children: ReactNode }) {
     reloadLayout();
   }, []);
 
-  useEffect(() => {
-    const offs = [
-      admin.on('plugins.changed', reloadPages),
-      admin.on('layout.changed', reloadLayout),
-      admin.onOpen(retry),
-    ];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin, retry]);
+  useAdminRefresh('plugins.changed', reloadPages);
+  useAdminRefresh('layout.changed', reloadLayout);
 
   const value = useMemo<Pages>(
     () => ({
       pages: pages.value,
       pagesError: pages.error,
+      pagesPending: pages.pending,
       layout,
       layoutError,
       retry,
       changeLayout,
     }),
-    [pages.value, pages.error, layout, layoutError, retry, changeLayout],
+    [pages.value, pages.error, pages.pending, layout, layoutError, retry, changeLayout],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

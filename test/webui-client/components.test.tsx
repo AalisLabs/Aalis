@@ -970,6 +970,7 @@ describe('Select', () => {
         .map(option => option.textContent),
     ).toEqual(['model-1', 'model-10', 'model-11']);
     fireEvent.keyDown(filter, { key: 'ArrowDown' });
+    expect(document.getElementById(filter.getAttribute('aria-activedescendant')!)?.textContent).toBe('model-10');
     fireEvent.keyDown(filter, { key: 'Enter' });
     expect(chosen()).toBe('m10');
     fireEvent.click(screen.getByRole('combobox', { name: '级别' }));
@@ -1038,6 +1039,10 @@ describe('Table', () => {
     },
   ];
   const roomTable = { label: '房间', columns, rowKey: (row: Room) => row.id, search: (row: Room) => row.name };
+  const roomSelection = {
+    rowLabel: (row: Room) => row.name,
+    actions: (rows: Room[]) => <output>{rows.map(roomTable.rowKey).join(',')}</output>,
+  };
   const rooms = (n: number): Room[] =>
     Array.from({ length: n }, (_, i) => ({
       id: `r${i}`,
@@ -1136,6 +1141,7 @@ describe('Table', () => {
                 options: [
                   { value: 'group', label: '群' },
                   { value: 'private', label: '私聊' },
+                  { value: 'empty', label: '其他' },
                 ],
                 matches: (row, value) => row.type === value,
               },
@@ -1143,12 +1149,7 @@ describe('Table', () => {
             values,
             onChange: setValues,
           }}
-          selection={{
-            selected,
-            onChange: setSelected,
-            rowLabel: row => row.name,
-            actions: keys => <output>{keys.join(',')}</output>,
-          }}
+          selection={{ ...roomSelection, selected, onChange: setSelected }}
         />
       );
     }
@@ -1170,6 +1171,9 @@ describe('Table', () => {
     expect(screen.getByRole('status').textContent).toBe('r0,r2,r4');
     fireEvent.click(all);
     expect(screen.queryByRole('status')).toBeNull();
+    choose(screen.getByRole('combobox', { name: '类型' }), '其他');
+    expect((all as HTMLInputElement).disabled).toBe(true);
+    expect((all as HTMLInputElement).checked).toBe(false);
   });
 
   it('勾选框的可点区是一个控件见方（触屏上随令牌放大）：点框旁边也能勾上', () => {
@@ -1180,12 +1184,7 @@ describe('Table', () => {
           {...roomTable}
           rows={rooms(3)}
           empty="还没有房间"
-          selection={{
-            selected,
-            onChange: setSelected,
-            rowLabel: row => row.name,
-            actions: keys => <output>{keys.join(',')}</output>,
-          }}
+          selection={{ ...roomSelection, selected, onChange: setSelected }}
         />
       );
     }

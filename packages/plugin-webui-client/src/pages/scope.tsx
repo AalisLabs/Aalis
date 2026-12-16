@@ -34,7 +34,7 @@ interface Scope {
   page: Localized<DeclarativePageView>;
   /** 会话面板的会话 */
   sessionId?: string;
-  /** 整页重取的计数：PageScope 收的是手动刷新的次数，给组件的另加上管理连接建立的次数 */
+  /** 整页手动刷新的次数 */
   version: number;
 }
 
@@ -45,6 +45,7 @@ export interface ActionTarget {
 }
 
 interface Running {
+  actions: Readonly<Record<string, Localized<ActionView>>>;
   /** 这个动作在这一行（页面动作不带行）上还没回来 */
   busy(name: string, target?: ActionTarget): boolean;
   run(name: string, target?: ActionTarget): void;
@@ -60,11 +61,10 @@ export function usePageScope(): Scope {
   return scope;
 }
 
-export function useActions(): Running & { actions: Readonly<Record<string, Localized<ActionView>>> } {
+export function useActions(): Running {
   const running = useContext(RunningContext);
-  const { page } = usePageScope();
-  if (!running) throw new Error(tr('pageActionsOutside'));
-  return { ...running, actions: page.actions ?? {} };
+  if (!running) throw new Error(tr('pageScopeOutside'));
+  return running;
 }
 
 const enc = encodeURIComponent;
@@ -124,9 +124,6 @@ interface Pending {
 const keyOf = (name: string, target?: ActionTarget) => JSON.stringify([name, target?.rowKey ?? null]);
 
 export function PageScope({ page, sessionId, version, children }: Scope & { children: ReactNode }) {
-  const { admin } = useConnection();
-  const [opens, opened] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => admin.onOpen(opened), [admin]);
   const toast = useToast();
   const host = useHost();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -178,6 +175,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
 
   const running = useMemo<Running>(
     () => ({
+      actions,
       busy: (name, target) => busy.has(keyOf(name, target)),
       run(name, target) {
         const action = actions[name];
@@ -206,7 +204,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
     [begin, call, failed],
   );
 
-  const scope = useMemo(() => ({ page, sessionId, version: version + opens }), [page, sessionId, version, opens]);
+  const scope = useMemo(() => ({ page, sessionId, version }), [page, sessionId, version]);
   return (
     <ScopeContext.Provider value={scope}>
       <RunningContext.Provider value={running}>
@@ -214,7 +212,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
         <ActionDialog
           pending={pending}
           busy={pending !== undefined && busy.has(keyOf(pending.name, pending.target))}
-          submit={input => (pending ? submit(pending, input) : Promise.resolve())}
+          submit={submit}
           onClose={() => setPending(undefined)}
         />
       </RunningContext.Provider>
@@ -235,7 +233,7 @@ function ActionDialog({
   pending?: Pending;
   /** 这个动作在这一行上还没回来 */
   busy: boolean;
-  submit(input?: Record<string, unknown>): Promise<void>;
+  submit(mine: Pending, input?: Record<string, unknown>): Promise<void>;
   onClose(): void;
 }) {
   const formId = useId();
@@ -249,18 +247,18 @@ function ActionDialog({
       size={action?.input ? 'form' : 'confirm'}
       onClose={onClose}
       footer={
-        action && (
+        pending && (
           <>
-            <Button data-autofocus={action.input ? undefined : true} onClick={onClose}>
+            <Button data-autofocus={pending.action.input ? undefined : true} onClick={onClose}>
               {tr('back')}
             </Button>
             <Button
               variant="primary"
-              danger={action.effect === 'destructive'}
+              danger={pending.action.effect === 'destructive'}
               busy={busy}
-              {...(action.input ? { type: 'submit', form: formId } : { onClick: () => void submit() })}
+              {...(pending.action.input ? { type: 'submit', form: formId } : { onClick: () => void submit(pending) })}
             >
-              {action.label}
+              {pending.action.label}
             </Button>
           </>
         )
@@ -274,7 +272,7 @@ function ActionDialog({
           fields={pending.action.input}
           busy={busy}
           row={pending.target?.row}
-          submit={submit}
+          submit={input => submit(pending, input)}
         />
       ) : (
         <p>{warning}</p>

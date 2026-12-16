@@ -23,6 +23,8 @@ export const appDisplayName = () =>
 interface Connection {
   session: SessionClient;
   admin: AdminClient;
+  /** 管理连接建立的次数，断线期间的通知不会补发。 */
+  adminVersion: number;
   /** 服务端通知关闭或更新回执要求重启时，等管理连接重连后重新加载 */
   serverClosed: boolean;
   waitForRestart(): void;
@@ -51,16 +53,12 @@ export function useConnection(): Connection {
   return connection;
 }
 
-export function useAdminRefresh(event: 'plugins.changed' | 'attention.changed', refresh: () => void) {
+export function useAdminRefresh(
+  event: 'plugins.changed' | 'attention.changed' | 'layout.changed',
+  refresh: () => void,
+) {
   const { admin } = useConnection();
-  useEffect(() => {
-    const offEvent = admin.on(event, refresh);
-    const offOpen = admin.onOpen(refresh);
-    return () => {
-      offEvent();
-      offOpen();
-    };
-  }, [admin, event, refresh]);
+  useEffect(() => admin.on(event, refresh), [admin, event, refresh]);
 }
 
 export const useSessionClient = () => useConnection().session;
@@ -97,6 +95,7 @@ export function ConnectionProvider({
   admin: AdminClient;
   children: ReactNode;
 }) {
+  const [adminVersion, setAdminVersion] = useState(0);
   const [serverClosed, setServerClosed] = useState(false);
   const [features, setFeatures] = useState<Features>();
   const [approvals, setApprovals] = useState<ReadonlyMap<string, Approval>>(new Map());
@@ -126,6 +125,7 @@ export function ConnectionProvider({
 
   useEffect(() => {
     const offs = [
+      admin.onOpen(() => setAdminVersion(n => n + 1)),
       admin.on('client.reload', () => location.reload()),
       admin.on('server.closing', () => setServerClosed(true)),
     ];
@@ -144,6 +144,7 @@ export function ConnectionProvider({
       value={{
         session,
         admin,
+        adminVersion,
         serverClosed,
         waitForRestart: () => setServerClosed(true),
         features: features ?? NO_FEATURES,

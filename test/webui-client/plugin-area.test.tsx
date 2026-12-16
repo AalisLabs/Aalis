@@ -710,6 +710,22 @@ describe('详情', () => {
     });
   });
 
+  it('服务偏好取不到服务列表时写明原因，重试成功且没有可选服务时收起', async () => {
+    let fail = true;
+    app = await renderApp(
+      '/plugins/zz-agent',
+      {},
+      pluginRest([plugin('zz-agent', { requiredServices: ['zz-store'] })], {
+        '/api/services': () => (fail ? Response.json({ error: '服务不可用' }, { status: 500 }) : { services: {} }),
+      }),
+    );
+    const alert = await detail().findByRole('alert');
+    expect(alert.textContent).toContain('服务列表没取到：服务不可用');
+    fail = false;
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
+    await vi.waitFor(() => expect(detail().queryByRole('heading', { name: '服务偏好' })).toBeNull());
+  });
+
   it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明', async () => {
     const provider = (contextId: string, displayName: string) => ({
       contextId,
@@ -1150,7 +1166,17 @@ describe('市场', () => {
     upstream: {
       name: '@aalis/plugin-zz-notes',
       present: false,
-      children: [{ name: '@aalis/api-zz-notes', present: false, children: [] }],
+      children: [
+        { name: '@aalis/api-zz-notes', present: false, children: [] },
+        {
+          name: 'zz-installed',
+          present: true,
+          children: [
+            { name: '@aalis/api-zz-notes', present: false, children: [] },
+            { name: 'zz-format', present: false, children: [] },
+          ],
+        },
+      ],
     },
     downstream: { name: '@aalis/plugin-zz-notes', present: false, children: [] },
     services: { required: [{ service: 'zz-store', providedBy: 'zz-mongo' }], provides: ['zz-notes'] },
@@ -1351,7 +1377,7 @@ describe('市场', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: '安装' }));
     const dialog = within(screen.getByRole('dialog', { name: '安装「@aalis/plugin-zz-notes」？' }));
-    expect(await dialog.findByText('@aalis/api-zz-notes')).toBeTruthy();
+    expect(await dialog.findByText('@aalis/api-zz-notes、zz-format')).toBeTruthy();
     expect(dialog.getByText('zz-store（由 zz-mongo 提供）')).toBeTruthy();
     fireEvent.click(dialog.getByRole('button', { name: '安装' }));
     await vi.waitFor(() => expect(app?.where()).toBe('/plugins/%40aalis%2Fplugin-zz-notes#config'), AFTER_ACTION);

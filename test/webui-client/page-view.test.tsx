@@ -21,11 +21,22 @@ import {
   setupDesktop,
   setupDialogs,
 } from './harness.js';
-import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePath, SETTINGS_PAGE } from './pages.js';
+import {
+  actionPath,
+  data,
+  dataPath,
+  GRAPH,
+  JOB_ROWS,
+  JOBS,
+  layoutStore,
+  pagePath,
+  refOf,
+  SETTINGS_PAGE,
+} from './pages.js';
 
 // ════════════════════════════════════════════════════════════
 // 声明式页面：/p/:instance/:pageKey 的标题栏（标题、实例名、刷新、固定）；四样组件按声明取数并显示，单元格按显示种类；
-// 表格在客户端排序与搜索，行数超过一页才有搜索框与分页，行动作按 visibleWhen 显示；带详情的表选中后在详情里看，
+// 表格在客户端排序与搜索，行动作按 visibleWhen 显示；带详情的表选中后在详情里看，
 // 选中写进地址；动作按 effect 推出按钮与确认，带输入的弹表单（行动作按行预填）；收到 page.invalidate、手动刷新与每次管理连接建立后重取；
 // 一块取数失败只影响这一块；页面所属的插件停用时显示占位，回来后自动回到原页
 // ════════════════════════════════════════════════════════════
@@ -912,7 +923,7 @@ describe('单元格', () => {
         [dataPath(LISTS, 'list')]: data(rows),
       }),
     );
-    await table().findByText('a');
+    expect((await table().findByText('a')).closest('tr')?.hasAttribute('tabindex')).toBe(false);
     expect((await page().findByText('戊、己')).closest('dd')).toBeTruthy();
     const a = rowOf('a');
     expect(a.getByText('甲、乙')).toBeTruthy();
@@ -1153,10 +1164,104 @@ it('只有长文本列时用第一列链接详情，其余列可展开', async (
     },
   );
   const link = await screen.findByRole('link', { name: '每周计划' });
+  expect(link.closest('tr')?.tabIndex).toBe(-1);
   expect(link.querySelector('button')).toBeNull();
   const more = screen.getByRole('button', { name: '补充' });
   fireEvent.click(more);
   expect(more.getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(link);
   expect(await screen.findByText('完整记录')).toBeTruthy();
+});
+
+it('行动作未返回时，即使重取后原动作不再可见，同一行也应保持进行中', async () => {
+  const reply = deferred<unknown>();
+  let pausable = true;
+  app = await renderApp(
+    pagePath(JOBS),
+    {},
+    jobsRest({
+      [dataPath(JOBS, 'list')]: () => data([{ ...JOB_ROWS[0], pausable }]),
+      [actionPath(JOBS, 'pause')]: () => reply.promise,
+    }),
+  );
+  const line = rowOf('周报');
+  fireEvent.click(line.getAllByRole('button', { name: '更多' })[0]);
+  fireEvent.click(screen.getByRole('menuitem', { name: '暂停' }));
+  expect(line.getByRole('status', { name: '进行中' })).toBeTruthy();
+  pausable = false;
+  await act(async () => admin().push({ type: 'page.invalidate', ...refOf(JOBS), componentId: 'list' }));
+  expect(line.getByRole('status', { name: '进行中' })).toBeTruthy();
+  expect(line.queryAllByRole('button')).toEqual([]);
+  await act(async () => reply.resolve({}));
+  expect(line.getByRole('button', { name: '执行' })).toBeTruthy();
+});
+
+it('只有外部链接列的表格也应能用键盘打开行详情', async () => {
+  const page: DeclarativePageView = {
+    ...JOBS,
+    content: [
+      {
+        type: 'table',
+        id: 'list',
+        rowKey: 'id',
+        columns: [{ key: 'url', label: '网址', kind: 'link' }],
+        detail: [{ type: 'markdown', id: 'log', label: '日志' }],
+      },
+    ],
+  };
+  const url = 'https://example.invalid/project';
+  app = await renderApp(
+    pagePath(page),
+    {},
+    {
+      '/api/pages': { pages: [page] },
+      [dataPath(page, 'list')]: data([{ id: 'a', url }]),
+      [dataPath(page, 'log', { rowKey: 'a' })]: data('完整记录'),
+    },
+  );
+  const line = (await main().findByRole('link', { name: url })).closest('tr') as HTMLElement;
+  const link = within(line).getByRole('link');
+  fireEvent.keyDown(link, { key: 'Enter' });
+  expect(gets(dataPath(page, 'log', { rowKey: 'a' }))).toBe(0);
+  expect(line.tabIndex).toBe(0);
+  line.focus();
+  expect(document.activeElement).toBe(line);
+  fireEvent.keyDown(line, { key: 'Enter' });
+  expect(await main().findByText('完整记录')).toBeTruthy();
+});
+
+it('同一行到期一小时后改设为十秒后，首次显示的剩余时间也按当前时钟算', async () => {
+  vi.useFakeTimers();
+  const start = Date.UTC(2026, 9, 4);
+  vi.setSystemTime(start);
+  let at = start + 1000;
+  const page: DeclarativePageView = {
+    ...JOBS,
+    content: [
+      {
+        type: 'table',
+        id: 'list',
+        rowKey: 'id',
+        columns: [{ key: 'next', label: '下次', kind: 'countdown' }],
+      },
+    ],
+  };
+  app = await renderApp(
+    pagePath(page),
+    {},
+    {
+      '/api/pages': { pages: [page] },
+      [dataPath(page, 'list')]: () => data([{ id: 'a', next: at }]),
+    },
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(main().getByText('已到时间')).toBeTruthy();
+  vi.setSystemTime(Date.now() + 3600000);
+  at = Date.now() + 10000;
+  await act(async () => admin().push({ type: 'page.invalidate', ...refOf(page), componentId: 'list' }));
+  const time = main().getByRole('table').querySelector('time');
+  expect(time?.dateTime).toBe(new Date(at).toISOString());
+  const first = time?.textContent;
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect([first, time?.textContent]).toEqual(['10 秒后', '9 秒后']);
 });

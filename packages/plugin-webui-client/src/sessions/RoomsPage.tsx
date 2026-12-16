@@ -58,7 +58,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
   const list = useSessionList(query);
   const sessions = useProvider(SESSION_PROTOCOL);
   const rows = list.sessions ?? [];
-  const selection = useSessionSelection(rows, 'archive');
+  const selection = useSessionSelection('archive');
   const { settings } = useFeatures();
   /** 打开着「场所设置」的那一行 */
   const [opened, setOpened] = useState<SessionSummary>();

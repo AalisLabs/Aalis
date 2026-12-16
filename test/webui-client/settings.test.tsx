@@ -29,6 +29,7 @@ import {
   lists,
   optionsOf,
   pluginRow as plugin,
+  reconnectAdmin,
   renderApp,
   requests,
   restCalls,
@@ -1583,4 +1584,25 @@ it('同插件的两个实例应在服务偏好中可以分辨', async () => {
     '示例提供者（demo:a）',
     '示例提供者（demo:b）',
   ]);
+});
+
+it('管理连接重建后，系统配置应与当前服务端一致', async () => {
+  let name = '名称甲';
+  app = await renderApp(
+    '/settings/system',
+    {},
+    {
+      '/api/config': () => ({
+        config: { name },
+        schema: { name: { label: '名称', type: 'string' } },
+        restartKeys: [],
+      }),
+    },
+  );
+  await section().findByText('名称甲');
+  act(() => admin().drop());
+  name = '名称乙';
+  await reconnectAdmin();
+  expect(section().getByText('名称乙')).toBeTruthy();
+  expect(calls('/api/config')).toHaveLength(2);
 });

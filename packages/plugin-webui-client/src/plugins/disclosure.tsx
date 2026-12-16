@@ -24,8 +24,15 @@ function parseGraph(body: unknown): DependencyGraph {
 
 /** 树里挑出的包名，去重、按先后 */
 function namesIn(node: ChainNode, pick: (node: ChainNode) => boolean): string[] {
-  const names = node.children.flatMap(child => [...(pick(child) ? [child.name] : []), ...namesIn(child, pick)]);
-  return [...new Set(names)];
+  const names = new Set<string>();
+  function visit(parent: ChainNode) {
+    for (const child of parent.children) {
+      if (pick(child)) names.add(child.name);
+      visit(child);
+    }
+  }
+  visit(node);
+  return [...names];
 }
 
 function useGraph(name: string, version?: string) {

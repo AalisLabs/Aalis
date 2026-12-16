@@ -14,7 +14,7 @@ import {
   useState,
 } from 'react';
 import { FetchError } from '../components/FetchError';
-import { useAdminRefresh } from '../connection';
+import { useAdminRefresh, useConnection } from '../connection';
 import { lower } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord, issuesOf, strings } from '../rest';
@@ -170,8 +170,9 @@ function parse(body: unknown): PluginList {
 
 export type UpdateResult = { ok: boolean; message: string; conflicts: string[] };
 
-function useMarketState() {
-  const [version, reload] = useReducer((n: number) => n + 1, 0);
+function useMarketState(adminVersion: number) {
+  const [reloads, reload] = useReducer((n: number) => n + 1, 0);
+  const version = adminVersion + reloads;
   const [updating, setUpdating] = useState(false);
   const [busy, setBusy] = useState<string>();
   const report = useRef<((result: UpdateResult) => void) | null>(null);
@@ -215,11 +216,12 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     () => new Map(state.plugins?.map(row => [row.instanceId, { row, label: labelOf(row) }])),
     [state.plugins],
   );
-  const market = useMarketState();
+  const { adminVersion } = useConnection();
+  const market = useMarketState(adminVersion);
   const [optionsVersion, refreshOptions] = useReducer(n => n + 1, 0);
   // 新的一次取数作废还在路上的上一次；等着的调用方接着等新的那次，落定时拿到的就是最新的列表
   const inflight = useRef<{ controller: AbortController; settled: Promise<void> }>(undefined);
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (withOptions: boolean) => {
     inflight.current?.controller.abort();
     const controller = new AbortController();
     const settled = (async () => {
@@ -227,7 +229,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
         const fetched = parse(await getJson('/api/plugins', controller.signal));
         if (!controller.signal.aborted) {
           setState(fetched);
-          refreshOptions();
+          if (withOptions) refreshOptions();
         }
       } catch (error) {
         if (!controller.signal.aborted) setState(current => ({ ...current, error: error as Error }));
@@ -241,11 +243,13 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refresh = useCallback(() => load(true), [load]);
   useAdminRefresh('plugins.changed', refresh);
   useEffect(() => {
-    void refresh();
-    return () => inflight.current?.controller.abort();
-  }, [refresh]);
+    // 挂载与管理连接建立时，动态选项由 useJson 同时读取。
+    void load(false);
+  }, [load, adminVersion]);
+  useEffect(() => () => inflight.current?.controller.abort(), []);
 
   const value = useMemo(
     () => ({ ...state, refresh, optionsVersion, refreshOptions, market, instances }),

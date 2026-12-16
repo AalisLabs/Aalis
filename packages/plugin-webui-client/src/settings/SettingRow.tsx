@@ -9,7 +9,6 @@ import { tr } from '../language';
 import { useLatestRequest } from '../requests';
 import { FieldInput, type FieldOptions, UNREADABLE } from './FieldInput';
 import {
-  currentValue,
   type Dependency,
   type Field,
   findOption,
@@ -17,7 +16,6 @@ import {
   isModelField,
   type Option,
   optionLabel,
-  type Row,
   sameValue,
 } from './field';
 import { useFieldOptions } from './options';
@@ -35,8 +33,8 @@ import './SettingRow.css';
 interface SettingRowProps {
   field: Field;
   layerLabel?: string;
-  /** 改到别层的多选从该层起算，没取到这一行时不能勾选。 */
-  multi?: Row | null;
+  /** 还没取到写入层的这一行时不能改。 */
+  disabled?: boolean;
   /** 生效值；哪里都没设时是字段的默认值，没有默认值时为 undefined */
   value: unknown;
   /** 名称旁的徽标：来源（配置文件、默认）或作者默认的「默认」 */
@@ -67,7 +65,7 @@ interface SettingRowProps {
 export function SettingRow({
   field,
   layerLabel,
-  multi,
+  disabled,
   value,
   source,
   note: extra,
@@ -129,7 +127,6 @@ export function SettingRow({
   /** 选择框里有「不设」那一项（不是必填的选择与模型）：没有值时停在它上面；别的控件没有值时从此刻实际在用的值开始 */
   const unsetChoice = (isModelField(field) || field.type === 'select') && !field.required;
   const current = value === undefined && !unsetChoice ? actual : value;
-  const initial = multi ? currentValue(multi) : current;
   const fallback = options.find(option => option.isDefault);
   const shown = value === undefined ? (fallback ? optionLabel(fallback) : unset) : formatValue(field, value, known);
   const fixed = dependency !== undefined && loaded && options.length === 0;
@@ -176,20 +173,20 @@ export function SettingRow({
             <Toggle
               label={field.label}
               checked={current === true}
-              disabled={busy}
+              disabled={disabled || busy}
               onChange={checked => commit(checked)}
             />
             {value === undefined && unset && <span className="setting-row-note">{unset}</span>}
             {extra && <span className="setting-row-note">{extra}</span>}
             {defaultLine}
           </div>
-        ) : editing && multi !== null ? (
+        ) : editing && !disabled ? (
           <div className="setting-row-edit">
             <div className="setting-row-main">{head}</div>
             <Editor
               ref={leave}
               field={field}
-              value={selection?.field === field ? selection.value : initial}
+              value={selection?.field === field ? selection.value : current}
               options={choices}
               labelId={labelId}
               busy={busy}
@@ -202,7 +199,7 @@ export function SettingRow({
           <button
             type="button"
             className="setting-row-main"
-            disabled={multi === null || fixed || (!isModelField(field) && !isBuiltinFieldType(field.type))}
+            disabled={disabled || fixed || (!isModelField(field) && !isBuiltinFieldType(field.type))}
             onClick={() => {
               setError(undefined);
               setEditing(true);
@@ -217,7 +214,7 @@ export function SettingRow({
         {reset && (
           <Button
             variant="text"
-            disabled={busy}
+            disabled={disabled || busy}
             onMouseDown={event => event.preventDefault()}
             onClick={() => commit(null)}
           >

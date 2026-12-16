@@ -249,6 +249,7 @@ export function Market() {
   const [update, setUpdate] = useState<UpdateResult>();
   useImperativeHandle(receiver, () => setUpdate, []);
   const [allPreview, setAllPreview] = useState<{ channel: Channel; targets?: UpdateTarget[]; error?: string }>();
+  const targets = allPreview?.targets;
   const previewRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   useEffect(() => () => previewRequest.current?.abort(), []);
@@ -335,7 +336,7 @@ export function Market() {
     try {
       const reply = await postJson('/api/marketplace/update', {
         channel: selectedChannel,
-        targets,
+        targets: targets.map(({ name, version }) => ({ name, version })),
       });
       const body = isRecord(reply) ? reply : {};
       const ok = body.ok === true;
@@ -452,7 +453,7 @@ export function Market() {
                   variant="primary"
                   busy={busy && !acting}
                   disabled={chosen.length === 0 || busy || loading}
-                  onClick={() => void applyUpdates(chosen.map(pkg => ({ name: pkg.name, version: pkg.version })))}
+                  onClick={() => void applyUpdates(chosen)}
                 >
                   {tr('updateSelected', { count: chosen.length })}
                 </Button>
@@ -576,17 +577,14 @@ export function Market() {
               <Button data-autofocus onClick={closeAllPreview}>
                 {tr('cancel')}
               </Button>
-              {allPreview.targets && allPreview.targets.length > 0 && (
+              {targets && targets.length > 0 && (
                 <Button
                   variant="primary"
                   busy={updating}
                   disabled={busy}
                   onClick={() => {
-                    if (!allPreview.targets) return;
-                    const targets = allPreview.targets.map(({ name, version }) => ({ name, version }));
-                    const selectedChannel = allPreview.channel;
                     closeAllPreview();
-                    void applyUpdates(targets, selectedChannel);
+                    void applyUpdates(targets, allPreview.channel);
                   }}
                 >
                   {tr('marketConfirmUpdateAll')}
@@ -599,23 +597,23 @@ export function Market() {
         {allPreview &&
           (allPreview.error ? (
             <div role="alert">{allPreview.error}</div>
-          ) : !allPreview.targets ? (
+          ) : !targets ? (
             <p role="status" className="market-dialog-loading">
               <LoaderCircle aria-hidden className="spin" />
               {tr('loading')}
             </p>
-          ) : allPreview.targets.length === 0 ? (
+          ) : targets.length === 0 ? (
             <p>{tr('marketNoUpdates')}</p>
           ) : (
             <>
               <p>
                 {tr('marketUpdateAllSummary', {
-                  count: allPreview.targets.length,
+                  count: targets.length,
                   channel: text(CHANNELS[allPreview.channel]),
                 })}
               </p>
               <ul className="market-update-all-list">
-                {allPreview.targets.map(target => (
+                {targets.map(target => (
                   <li key={target.name}>
                     {target.name}: {target.from} → {target.version}
                   </li>
@@ -623,7 +621,7 @@ export function Market() {
               </ul>
               <p>
                 {tr(
-                  allPreview.targets.some(
+                  targets.some(
                     target =>
                       target.name === '@aalis/core' || target.name === '@aalis/runtime' || target.name === '@aalis/cli',
                   )

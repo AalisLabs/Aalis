@@ -10,6 +10,7 @@ import { Panel } from '../components/Panel';
 import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { compareText, lower } from '../format';
+import { groupBy } from '../group-by';
 import { type Row, Rows } from '../health/AttentionList';
 import { text, tr } from '../language';
 import { instanceName } from '../pages/registry';
@@ -55,15 +56,12 @@ const rank = (subsystem: string | undefined): [number, number, string] => {
 };
 
 function groupsOf(rows: readonly PluginRow[]): PluginGroup[] {
-  const byName = new Map<string, PluginRow[]>();
-  for (const row of rows) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
-  const groups = new Map<string | undefined, PluginItem[]>();
-  for (const instances of byName.values()) {
+  const items = [...groupBy(rows, row => row.name).values()].map(instances => {
     const main = instances.find(row => row.instanceId === row.name) ?? instances[0];
     const others = instances.filter(row => row !== main).sort((a, b) => compareText(a.instanceId, b.instanceId));
-    groups.set(main.subsystem, [...(groups.get(main.subsystem) ?? []), { main, others }]);
-  }
-  return [...groups]
+    return { main, others };
+  });
+  return [...groupBy(items, item => item.main.subsystem)]
     .sort(([a], [b]) => {
       const [x, y] = [rank(a), rank(b)];
       return x[0] - y[0] || x[1] - y[1] || compareText(x[2], y[2]);

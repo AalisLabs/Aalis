@@ -20,7 +20,7 @@ import {
 // 「选一个对话模型」：列已装的、提供 llm 服务的插件（包清单声明要提供 llm 的，或此刻在提供 llm 的）与它为什么不能用（待配置
 // 去配置、停用一键启用、失败去处理、在运行但没有能对话的模型照实写），再列市场里提供 llm、还没装的包，「安装」走市场同一个
 // 确认框。市场取不到时写原因，已装的照常列。
-// 有了能对话的模型就消失；插件列表或「需要处理」变了重取。手机上在第一层顶部
+// 模型列表读取成功且有对话模型时收起，读取失败时显示原因和重试。插件列表或「需要处理」变化、管理连接建立时重取。手机上在第一层顶部
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
@@ -211,7 +211,7 @@ describe('开始使用', () => {
     );
   });
 
-  it('市场只在出现时与装完之后取：插件列表或「需要处理」变了只重取模型；在别处装上的提供者不再列为可装', async () => {
+  it('插件列表或「需要处理」变了只重取模型；在别处装上的提供者不再列为可装', async () => {
     let plugins = PLUGINS;
     app = await renderApp('/', noSessions, rest({ '/api/plugins': () => ({ plugins, secretRefCounts: {} }) }));
     const region = await card();
@@ -347,4 +347,22 @@ describe('开始使用', () => {
     expect(attention.compareDocumentPosition(entries) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('region', { name: '开始使用' })).toHaveLength(1);
   });
+});
+
+it('已有对话模型时刷新失败，显示原因，可重试且不加载市场', async () => {
+  let failed = false;
+  app = await renderApp('/', noSessions, {
+    '/api/models/llm': () =>
+      failed ? Response.json({ error: '模型列表暂不可用' }, { status: 503 }) : { providers: [CHAT_MODEL] },
+  });
+  failed = true;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'attention.changed' }));
+  const region = within(await card());
+  expect(region.getByRole('alert').textContent).toContain('模型列表暂不可用');
+  expect(restCalls().some(call => call.path.startsWith('/api/marketplace'))).toBe(false);
+  failed = false;
+  await act(async () => {
+    fireEvent.click(region.getByRole('button', { name: '重试' }));
+  });
+  expect(screen.queryByRole('region', { name: '开始使用' })).toBeNull();
 });

@@ -175,7 +175,7 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
   const navigate = useNavigate();
   const goBack = useBack();
   const { admin } = useConnection();
-  const { pages, pagesError, layout, layoutError, retry: retryPages, changeLayout } = usePages();
+  const { pages, pagesError, pagesPending, layout, layoutError, retry: retryPages, changeLayout } = usePages();
   const change = useTabChange(changeLayout);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const sessionPages = useMemo(() => pages?.filter(page => page.placement === 'session'), [pages]);
@@ -183,7 +183,7 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
   useAdminRefresh('plugins.changed', refetch);
   useEffect(() => {
     const key = (ref: PageRef) => JSON.stringify([ref.instance, ref.pageKey]);
-    const conditional = sessionPages?.filter(page => page.conditional);
+    const conditional = pagesPending ? undefined : sessionPages?.filter(page => page.conditional);
     if (conditional && pending.current.size) {
       if (conditional.some(page => pending.current.has(key(refOf(page))))) refetch();
       pending.current.clear();
@@ -193,7 +193,7 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
       if (!conditional) pending.current.add(key(event));
       else if (conditional.some(page => sameRef(event)(refOf(page)))) refetch();
     });
-  }, [admin, sessionId, sessionPages]);
+  }, [admin, sessionId, sessionPages, pagesPending]);
 
   const applicable = useJson(`/api/session-pages?${new URLSearchParams({ sessionId })}`, parseRefs, version);
   const { bar, add } = composeTabs(

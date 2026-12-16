@@ -1,9 +1,9 @@
 import type { MarketplacePackage } from '@aalis/api-webui';
-import { useEffect, useReducer, useState } from 'react';
+import { useReducer, useState } from 'react';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
 import { FetchError } from '../components/FetchError';
-import { useAdminRefresh, useConnection } from '../connection';
+import { useAdminRefresh } from '../connection';
 import { tr } from '../language';
 import { usePluginAction } from '../plugins/action';
 import { InstallDialog } from '../plugins/InstallDialog';
@@ -15,22 +15,22 @@ import { parseModelOptions } from '../settings/options';
 import { type Row, Rows } from './AttentionList';
 
 // 「开始使用」：模型列表里没有一个能对话的模型时，首页「需要处理」摘要上方出现「选一个对话模型」：已装的对话模型插件与它为什么
-// 不能用，再列市场里还没装的。按状态出现，有了能对话的模型就消失；插件列表或「需要处理」变了、每次管理连接建立后重取模型列表。
-// 市场只在卡片出现时与装完之后取（取一次要向安装源发几十个请求），别处装上的按插件列表排除
+// 不能用，再列市场里还没装的。模型列表读取成功且有对话模型时收起，读取失败时显示原因和重试。插件列表或「需要处理」变化、
+// 管理连接建立时重取模型列表。市场只在需要选模型时取，安装完成和重连后重取（取一次要向安装源发几十个请求），别处装上的按插件列表排除
 
 export function GetStarted() {
-  const { admin } = useConnection();
   const host = useHost();
   const [version, reload] = useReducer((n: number) => n + 1, 0);
   useAdminRefresh('plugins.changed', reload);
-  useEffect(() => admin.on('attention.changed', reload), [admin, reload]);
+  useAdminRefresh('attention.changed', reload);
   const { value, error } = useJson('/api/models/llm', parseModelOptions, version);
   const models = value?.options;
-  if (models?.some(model => model.capabilities?.includes(CHAT)) || (!models && !error)) return null;
+  const choose = models && !models.some(model => model.capabilities?.includes(CHAT));
+  if (!choose && !error) return null;
   return (
     <section className="attention-summary" aria-label={tr('getStarted')}>
       <h2 className="section-heading">{tr('getStarted')}</h2>
-      {models && <ChooseModel />}
+      {choose && <ChooseModel />}
       {error && (
         <FetchError
           what={tr('chatModelList')}
@@ -53,7 +53,7 @@ function ChooseModel() {
   const { plugins } = usePlugins();
   const find = useFindPlugin();
   const host = useHost();
-  const action = usePluginAction();
+  const action = usePluginAction(undefined, true);
   const [marketVersion, reloadMarket] = useReducer((n: number) => n + 1, 0);
   const market = useJson('/api/marketplace?q=', parseMarket, marketVersion);
   const [installing, setInstalling] = useState<MarketplacePackage>();

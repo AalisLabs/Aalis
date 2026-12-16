@@ -74,11 +74,11 @@ export function VersionDialog({
   const [detailsError, setDetailsError] = useState('');
   const [detailsLoading, setDetailsLoading] = useState(false);
   useEffect(() => {
+    setChosen('');
     if (!pkg) return;
     const controller = new AbortController();
     setVersions([]);
     setInstalledVersion('');
-    setChosen('');
     setError('');
     setLoading(true);
     getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name })}`, controller.signal)

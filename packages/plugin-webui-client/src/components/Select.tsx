@@ -53,7 +53,8 @@ export function Select({ value, options, onChange, placeholder, variant, note, c
   const shown = needle ? options.filter(option => lower(option.label).includes(needle)) : options;
   const enabled = open ? shown.filter(option => !option.disabled) : [];
   const current = options.find(option => option.value === value);
-  const optionId = (option: SelectOption) => `${listId}-${options.indexOf(option)}`;
+  const indexes = open ? new Map(options.map((option, index) => [option, index])) : undefined;
+  const optionId = (option: SelectOption) => `${listId}-${indexes?.get(option)}`;
 
   const openList = () => {
     setFilter('');

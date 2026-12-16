@@ -106,7 +106,10 @@ let nextFileId = 0;
 export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const forwarded = useOutletContext<RefObject<Forwarded | undefined>>();
   const handoff = forwarded.current?.sessionId === sessionId ? forwarded.current : undefined;
-  const { text, setText, busy, error, setError, sendDraft, takeRemainder } = useDraft(sessionId, handoff?.text);
+  const { text, setText, busy, error, setError, sendDraft, takeRemainder } = useDraft(
+    sessionId,
+    handoff?.text || undefined,
+  );
   const { session, features } = useConnection();
   const open = useConnectionState(session).status === 'open';
   const [draft] = useState<FileDraft>(() => handoff?.draft ?? { files: [] });
@@ -344,14 +347,20 @@ interface ComposerSettingsProps {
 export function ComposerSettings({ rows, update, at, settingsPath, openSettings }: ComposerSettingsProps) {
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
+  const [saving, setSaving] = useState<string[]>([]);
   const save = (row: Row, value: unknown) =>
-    void update(row, value).catch((err: Error) =>
+    update(row, value).catch((err: Error) =>
       toast({
         kind: 'danger',
         text: tr('settingNotChanged', { label: row.field.label, error: err.message }),
         source: sessions,
       }),
     );
+  const saveToggle = (row: Row, value: boolean) => {
+    const key = editKey(row);
+    setSaving(keys => [...keys, key]);
+    void save(row, value).finally(() => setSaving(keys => keys.filter(item => item !== key)));
+  };
   return rows
     .filter(row => row.prominence === 'composer')
     .map(row => {
@@ -370,7 +379,11 @@ export function ComposerSettings({ rows, update, at, settingsPath, openSettings 
       const toggles = rows.filter(each => each.plugin === row.plugin && each.field.session.popoverOf === row.key);
       return (
         <SettingSelect key={editKey(row)} row={row} dependency={dependency} at={at} save={save}>
-          {toggles.length > 0 ? toggles.map(toggle => <Toggle key={toggle.key} row={toggle} save={save} />) : undefined}
+          {toggles.length > 0
+            ? toggles.map(toggle => (
+                <Toggle key={toggle.key} row={toggle} busy={saving.includes(editKey(toggle))} save={saveToggle} />
+              ))
+            : undefined}
         </SettingSelect>
       );
     });
@@ -476,7 +489,7 @@ function SettingSelect({
 }
 
 /** 放进别的项弹层里的开关：勾的是生效值（没设时是此刻实际在用的值），名字下面一行写字段的说明；改了即存 */
-function Toggle({ row, save }: { row: Row; save(row: Row, value: unknown): void }) {
+function Toggle({ row, busy, save }: { row: Row; busy: boolean; save(row: Row, value: boolean): void }) {
   const id = useId();
   const { label, description } = row.field;
   return (
@@ -485,8 +498,9 @@ function Toggle({ row, save }: { row: Row; save(row: Row, value: unknown): void 
         type="checkbox"
         aria-labelledby={description === undefined ? undefined : `${id}-name`}
         aria-describedby={description === undefined ? undefined : id}
+        disabled={busy}
         checked={currentValue(row) === true}
-        onChange={event => save(row, event.target.checked)}
+        onChange={busy ? undefined : event => save(row, event.target.checked)}
       />
       {description === undefined ? (
         label

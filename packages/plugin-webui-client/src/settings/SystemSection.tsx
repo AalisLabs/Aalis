@@ -114,10 +114,9 @@ function HostConfig({ view, saved }: { view: HostConfigView; saved(): void }) {
 
 /** 有几个提供者（或写过偏好）的服务：选用哪一个，改了立即生效并写进配置文件。插件启停、每次管理连接建立后重取 */
 function ServicePreferences() {
-  const host = useHost();
-  const { services: value, error, refetch } = useServices();
+  const { services: value, failure, refetch } = useServices();
   const services = (value ?? []).filter(service => service.providers.length > 1 || service.preferred !== null);
-  if (!error && services.length === 0) return null;
+  if (!failure && services.length === 0) return null;
   const save = (name: string) => async (contextId: unknown) => {
     await savePreference(`/api/services/${encodeURIComponent(name)}/prefer`, contextId);
     refetch();
@@ -125,16 +124,7 @@ function ServicePreferences() {
   return (
     <Block title={tr('servicePreferences')}>
       <p className="settings-note">{tr('servicePreferencesHostNote')}</p>
-      {error && (
-        <FetchError
-          what={tr('serviceList')}
-          error={error}
-          retry={refetch}
-          stale={value !== undefined}
-          inline
-          source={host}
-        />
-      )}
+      {failure && <FetchError {...failure} />}
       <div className="settings-rows">
         {services.map(service => {
           const preferred = service.providers.some(provider => provider.contextId === service.preferred);

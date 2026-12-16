@@ -875,7 +875,7 @@ it.each([
   expect(main().getByText('1 项未保存')).toBeTruthy();
 });
 
-it('数组的数字字段撤下后，原来的无效输入不应挡住同条其余字段保存', async () => {
+it.each(['撤下', '换成文字'])('数组的数字字段%s后，无效输入不挡住同条其余字段保存', async change => {
   let limit = true;
   ui = await renderApp(
     '/plugins/zz-example',
@@ -884,7 +884,7 @@ it('数组的数字字段撤下后，原来的无效输入不应挡住同条其�
       '/api/plugins': () => ({
         plugins: [
           pluginRow('zz-example', {
-            config: { servers: [{ id: 'demo', nested: [{ a: '保留', b: 1 }] }] },
+            config: { servers: [{ id: 'demo', nested: [{ a: '保留', b: 1, c: '2' }] }] },
             configSchema: {
               servers: {
                 type: 'array',
@@ -894,9 +894,15 @@ it('数组的数字字段撤下后，原来的无效输入不应挡住同条其�
                   nested: {
                     type: 'array',
                     label: '子项',
-                    items: { a: { type: 'string' }, ...(limit ? { b: { type: 'number' } } : {}) },
+                    items: {
+                      a: { type: 'string' },
+                      ...(limit ? { b: { type: 'number' } } : {}),
+                      c: { type: limit ? 'number' : 'string' },
+                    },
                   },
-                  ...(limit ? { limit: { type: 'number', label: '上限' } } : {}),
+                  ...(limit || change === '换成文字'
+                    ? { limit: { type: limit ? 'number' : 'string', label: '上限' } }
+                    : {}),
                 },
               },
             },
@@ -910,7 +916,9 @@ it('数组的数字字段撤下后，原来的无效输入不应挡住同条其�
   fireEvent.change(main().getByRole('textbox', { name: '上限' }), { target: { value: '-' } });
   limit = false;
   await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
-  expect(main().queryByRole('textbox', { name: '上限' })).toBeNull();
+  expect(main().queryByRole<HTMLInputElement>('textbox', { name: '上限' })?.value).toBe(
+    change === '撤下' ? undefined : '',
+  );
   await act(async () => {
     fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
   });
@@ -921,6 +929,63 @@ it('数组的数字字段撤下后，原来的无效输入不应挡住同条其�
       .map(call => call.body),
   }).toEqual({
     invalid: false,
-    writes: [{ config: { servers: [{ id: 'edited', nested: [{ a: '保留' }] }] } }],
+    writes: [{ config: { servers: [{ id: 'edited', nested: [{ a: '保留', c: '2' }] }] } }],
   });
+});
+
+it('数组条目换位置后字段换类型，按条目身份恢复底稿里的值，保留其他编辑', async () => {
+  let numeric = true;
+  const path = '/api/plugins/zz-example/config';
+  ui = await renderApp(
+    '/plugins/zz-example',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          pluginRow('zz-example', {
+            config: { servers: [{ limit: '1' }, { limit: '2' }] },
+            configSchema: {
+              servers: {
+                type: 'array',
+                label: '服务',
+                items: {
+                  limit: { type: numeric ? 'number' : 'string', label: '上限' },
+                },
+              },
+            },
+          }),
+        ],
+      }),
+      [path]: {},
+    },
+  );
+  const limits = () => main().getAllByRole<HTMLInputElement>('textbox', { name: '上限' });
+  fireEvent.change(limits()[1], { target: { value: '8' } });
+  fireEvent.click(main().getAllByRole('button', { name: /删除/ })[0]);
+  numeric = false;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(limits().map(input => input.value)).toEqual(['2']);
+  await act(async () => {
+    fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  });
+  expect(restCalls().find(call => call.path === path)?.body).toEqual({ config: { servers: [{ limit: '2' }] } });
+});
+
+it.each([
+  ['42', '42'],
+  [' 4.2e1 ', '42'],
+  ['0', '0'],
+  ['  ', ''],
+  ['Infinity', ''],
+  ['1x', ''],
+])('数字框按有限数显示文档中的字符串「%s」', async (limit, expected) => {
+  const configSchema = { limit: { type: 'number', label: '上限', default: 10 } } as const;
+  ui = await renderApp(
+    '/plugins/zz-example',
+    {},
+    {
+      '/api/plugins': { plugins: [pluginRow('zz-example', { configSchema, config: { limit } })] },
+    },
+  );
+  expect(main().getByRole<HTMLInputElement>('textbox', { name: '上限' }).value).toBe(expected);
 });

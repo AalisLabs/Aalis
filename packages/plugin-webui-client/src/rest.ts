@@ -1,6 +1,7 @@
 import type { ErrorResponse } from '@aalis/api-webui';
 import type { Localized } from '@aalis/schema-i18n';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useConnection } from './connection';
 import { tr } from './language';
 
 // 管理面 REST：同源、带登录 cookie，回应按 JSON 解析。非 2xx 抛 RestError，带状态码，错误文字取服务端给的 error，
@@ -73,28 +74,33 @@ export const putJson = send('PUT');
 export const deleteJson = (path: string) => request(path, { method: 'DELETE' });
 
 /**
- * 在组件里取 path：parse 校验形状（模块级的函数，不随渲染变），version 变了重取，旧的请求作废。重取时与重取失败时都留着
+ * 在组件里取 path：parse 校验形状（模块级的函数，不随渲染变），管理连接建立或 version 变了重取，旧的请求作废。重取时与重取失败时都留着
  * 上一次的结果（失败另给 error），换了 path 时上一次的不算；path 为 undefined 时不取
  */
 export function useJson<T>(
   path: string | undefined,
   parse: (body: unknown) => T,
   version: unknown,
-): { value?: T; error?: Error } {
-  const [state, setState] = useState<{ path?: string; value?: T; error?: Error }>({});
+): { value?: T; error?: Error; pending: boolean } {
+  const { adminVersion } = useConnection();
+  const query = useMemo(() => ({ path, parse }), [path, parse, version, adminVersion]);
+  const [state, setState] = useState<{ query: typeof query; value?: T; error?: Error }>();
   useEffect(() => {
-    if (path === undefined) return;
+    if (query.path === undefined) return;
     const controller = new AbortController();
-    getJson(path, controller.signal)
-      .then(parse)
+    getJson(query.path, controller.signal)
+      .then(query.parse)
       .then(
-        value => setState({ path, value }),
+        value => {
+          if (!controller.signal.aborted) setState({ query, value });
+        },
         (error: Error) => {
           if (!controller.signal.aborted)
-            setState(last => ({ path, value: last.path === path ? last.value : undefined, error }));
+            setState(old => ({ query, value: old && old.query.path === query.path ? old.value : undefined, error }));
         },
       );
     return () => controller.abort();
-  }, [path, parse, version]);
-  return state.path === path ? { value: state.value, error: state.error } : {};
+  }, [query]);
+  if (!state || state.query.path !== path) return { pending: path !== undefined };
+  return { value: state.value, error: state.error, pending: state.query !== query };
 }

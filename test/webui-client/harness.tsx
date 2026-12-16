@@ -163,6 +163,14 @@ export function lists(
   return params => ({ sessions: pick(params), groups, workspaces });
 }
 
+export async function reconnectAdmin() {
+  const original = FakeWebSocket.at('/admin');
+  act(() => window.dispatchEvent(new Event('online')));
+  const current = FakeWebSocket.at('/admin');
+  expect(current).not.toBe(original);
+  await act(async () => current.open());
+}
+
 /** 当前会话连接的服务端一侧（重连后是新的那条） */
 export const server = () => FakeWebSocket.at('/session');
 
@@ -310,6 +318,11 @@ const aborted = (signal: AbortSignal | null | undefined) =>
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
 
+const requestOf = (init?: RequestInit): FakeRequest => ({
+  method: init?.method ?? 'GET',
+  body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+});
+
 /** 换掉全局的 fetch，按路径回 rest 里的 JSON；返回连同缺省回应的全部路由 */
 function stubRest(rest: FakeRest = {}): FakeRest {
   const routes: FakeRest = {
@@ -329,11 +342,7 @@ function stubRest(rest: FakeRest = {}): FakeRest {
     const route = routes[url.pathname === MESSAGES ? MESSAGES : url.pathname + url.search];
     if (route === undefined) return Response.json({ error: '未知 API' }, { status: 404 });
     if (typeof route !== 'function') return Response.json(route);
-    const request: FakeRequest = {
-      method: init?.method ?? 'GET',
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
-    };
-    const reply = await (route as (request: FakeRequest) => unknown)(request);
+    const reply = await (route as (request: FakeRequest) => unknown)(requestOf(init));
     return reply instanceof Response ? reply : Response.json(reply);
   };
   vi.stubGlobal(
@@ -356,8 +365,7 @@ export function restCalls(): Array<FakeRequest & { path: string }> {
     const url = new URL(String(input), location.origin);
     return {
       path: url.pathname + url.search,
-      method: init?.method ?? 'GET',
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      ...requestOf(init),
     };
   });
 }
