@@ -160,17 +160,10 @@ export class RunStore {
     this.persist();
   }
 
-  private persist(): void {
+  persist(): void {
     let excess = this.runs.length - this.maxRuns;
     if (excess > 0) this.runs = this.runs.filter(r => r.status === 'running' || excess-- <= 0);
     this.writes.request();
-  }
-
-  /** 替换已存在的 run（按 runId），节点进度与运行结束时都更新状态：在跑的不会被裁，收尾时总找得到 */
-  update(run: WorkflowRun): void {
-    const i = this.runs.findIndex(r => r.runId === run.runId);
-    if (i >= 0) this.runs[i] = run;
-    this.persist();
   }
 
   /** once 触发器的首次触发时刻；undefined = 从未触发过 */

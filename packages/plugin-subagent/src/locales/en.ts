@@ -81,6 +81,7 @@ export default defineLocale<Source>()({
   error: 'Error',
   runId: 'Run ID',
   cancelled: 'The run was cancelled',
+  emptyContent: 'The message for node “{id}” is empty after interpolation',
   emptyInstruction: 'The instruction for node “{id}” is empty after interpolation',
   missingField: 'Node “{id}” ({type}) is missing the {field} field',
   invalidSeconds: 'Node “{id}” ({type}) requires a finite, non-negative {field} value',

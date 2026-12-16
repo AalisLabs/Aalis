@@ -87,7 +87,7 @@ const uses = {
   cronEngine,
   services,
   sessionManager: optional(sessionManager),
-  /** 给子会话写类型或子代理模型（assignModel），停下用完预算的回合，空闲通知等它的 idle；不在时这几样做不了 */
+  /** 给子会话指定模型（assignModel），停下用完预算的回合，空闲通知等它的 idle；不在时这几样做不了 */
   agent: optional(agent),
   /**
    * 会话设置的管理面：建子会话之前取 childMetadata、写子会话的工具分组、按调用者的身份改子会话的设置（setAs）、读本插件的子代理

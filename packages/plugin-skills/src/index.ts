@@ -233,14 +233,14 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 读一遍目录：最多 maxSkills 个；不存在算零个 */
-  async function readDir(dir: string): Promise<Skill[]> {
+  async function readDir(dir: string) {
     const found: Skill[] = [];
     for (const folder of await listFolders(dir)) {
-      if (found.length >= config.maxSkills) break;
+      if (found.length >= config.maxSkills) return { skills: found, limited: true };
       const skill = await loadSkill(folder);
       if (skill) found.push(skill);
     }
-    return found;
+    return { skills: found, limited: false };
   }
 
   /**
@@ -249,6 +249,7 @@ async function run(caps: Caps): Promise<void> {
    * 项目的 .aalis/skills 本来就在那个项目的会话的围栏里
    */
   function attachDir(dir: string, place: string | undefined): DirState {
+    let warned = false;
     const state: DirState = {
       ...(place === undefined ? { unshare: caps.reach.use.shareReadRoot(dir) } : { place }),
       skills: [],
@@ -256,7 +257,10 @@ async function run(caps: Caps): Promise<void> {
         file: 'SKILL.md',
         includeFiles: true,
         read: () => readDir(dir),
-        apply: skills => {
+        apply: ({ skills, limited }) => {
+          if (limited && !warned)
+            logger.warn(`技能目录 ${dir} 达到上限 maxSkills=${config.maxSkills}，未读取其余子目录`);
+          warned = limited;
           state.skills = skills;
           changed();
         },

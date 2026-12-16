@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
 import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -181,6 +181,33 @@ afterEach(async () => {
   for (const app of apps) await app.stop();
   for (const pages of hosts) pages.dispose();
   rmSync(base, { recursive: true, force: true });
+});
+
+it.each(['a', 'b'])('工具节点从 a 调用 %s，直接或间接回到 a 时拒绝创建下一次运行', async next => {
+  const { app, tool } = await boot();
+  const calls = [['a', next]];
+  if (next === 'b') calls.push(['b', 'a']);
+  for (const [id, target] of calls) {
+    const yaml = `id: ${id}
+trigger: {type: manual}
+nodes:
+  - {id: prepare, type: wait, seconds: 1}
+  - {id: next, type: tool, deps: [prepare], tool: workflow_run, args: {id: ${target}}}`;
+    expect((await tool('workflow_define', { yaml }, OWNER)).ok).toBe(true);
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const first = tool('workflow_run', { id: 'a' }, OWNER);
+  try {
+    await vi.advanceTimersByTimeAsync(12000);
+    const { runs } = await tool('workflow_get_runs', {}, OWNER);
+    expect(runs).toHaveLength(next === 'a' ? 1 : 2);
+    expect(runs[0]).toMatchObject({ workflowId: next, status: 'failed', error: expect.stringContaining('递归') });
+    expect(runs).not.toContainEqual(expect.objectContaining({ status: 'running' }));
+  } finally {
+    vi.useRealTimers();
+    await app.plugins.disable(subagentPlugin.name);
+    await first;
+  }
 });
 
 describe('编排的运行身份：定义者与调用者里不全是 owner 的一方', () => {

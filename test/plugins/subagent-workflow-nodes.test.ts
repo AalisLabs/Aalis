@@ -81,7 +81,7 @@ async function setup(opts: SubagentHubOptions = {}) {
 describe('定义与运行历史的位置', () => {
   it('定义写在 self:/subagent/workflows/<id>.yaml、启动时从那里读，运行历史写在 pluginData:/subagent/workflow-runs.json', async () => {
     const { hub, define, run, storedRuns } = await setup({
-      files: { 'workflows/zz-pre.yaml': ['id: zz-pre', 'trigger:', '  type: manual', 'nodes:', WAIT].join('\n') },
+      files: { 'workflows/zz-pre.yaml': ['trigger:', '  type: manual', 'nodes:', WAIT].join('\n') },
     });
     expect((await hub.call('workflow_list', {}, turnOf(OWNER))).workflows.map((w: { id: string }) => w.id)).toEqual([
       'zz-pre',
@@ -90,7 +90,7 @@ describe('定义与运行历史的位置', () => {
     expect(String(hub.files.get('self:/subagent/workflows/zz-flow.yaml'))).toContain('id: zz-flow');
     const out = await run();
     expect(out.status).toBe('success');
-    await vi.waitFor(() => expect(storedRuns().map(r => r.runId)).toEqual([out.runId]));
+    await vi.waitFor(() => expect(storedRuns()).toMatchObject([{ runId: out.runId, status: 'success' }]));
   });
 
   it('写与删定义按定义文件的真实路径交判定', async () => {
@@ -106,6 +106,11 @@ describe('锚会话与节点子代理', () => {
     const { hub, define, run, anchorOf, storedRuns } = await setup({ files: { 'types/coder.md': CODER } });
     await define(flow(agentNode('a', ['subagent: coder', 'out: r'])));
     const running = run();
+    await vi.waitFor(() => expect(hub.delivered).toHaveLength(1));
+    expect(storedRuns()[0]).toMatchObject({
+      status: 'running',
+      nodes: [{ status: 'running', sessionId: hub.delivered[0].message.sessionId }],
+    });
     await hub.deliveryTurn('replied', { reply: '<节点的回复>' });
     const out = await running;
     expect(out).toMatchObject({ status: 'success', nodes: [{ id: 'a', status: 'success' }] });
@@ -472,6 +477,21 @@ describe('写了 sessionId 的节点驱动已有会话', () => {
   const sendRoom = ['  - id: s', '    type: send-message', `    sessionId: '${ROOM}'`, '    content: <消息>'].join(
     '\n',
   );
+
+  it.each([
+    '{{outputs.data}}',
+    '  {{outputs.data}}  ',
+  ])('上游静默后正文 %s 只剩空白，传话节点失败且不派发', async content => {
+    const { hub, define, run } = await withAuthority();
+    await define(flow(agentNode('a', ['out: data']), sendRoom.replace('<消息>', `"${content}"\n    deps: [a]`)));
+    const running = run();
+    await hub.deliveryTurn('silent');
+    expect(await running).toMatchObject({
+      status: 'failed',
+      nodes: [{ status: 'success' }, { status: 'failed', error: expect.stringContaining('content 插值后为空') }],
+    });
+    expect(hub.delivered).toHaveLength(1);
+  });
 
   it('发消息的节点在建立锚会话期间取消时不送达', async () => {
     const { hub, define, run } = await withAuthority();

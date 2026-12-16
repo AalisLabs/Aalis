@@ -199,28 +199,30 @@ type ExecCtx = Required<Pick<RunOptions, 'runner' | 'vars' | 'signal' | 'onProgr
 };
 
 function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<string> {
-  const text = (value: string) => interpolateString(value, ec.vars, ec.outputs);
+  const text = (value: string, empty?: 'emptyContent' | 'emptyInstruction') => {
+    const result = interpolateString(value, ec.vars, ec.outputs);
+    if (empty && !result.trim()) throw new TextError(t(empty, { id: node.id }));
+    return result;
+  };
   switch (node.type) {
     case 'tool':
       return ec.runner.tool(node, interpolateValue(node.args ?? {}, ec.vars, ec.outputs) as Record<string, unknown>);
-    case 'send-message':
-      return ec.runner.send(text(node.sessionId), text(node.content));
+    case 'send-message': {
+      const content = text(node.content, 'emptyContent');
+      return ec.runner.send(text(node.sessionId), content);
+    }
     case 'wait':
       return execWait(node, ec.signal);
-    case 'agent': {
-      const instruction = text(node.instruction);
-      if (!instruction.trim()) throw new TextError(t('emptyInstruction', { id: node.id }));
-      const timeoutSec = node.timeoutSeconds || DEFAULT_AGENT_TIMEOUT_SEC;
+    case 'agent':
       return ec.runner.agent(node, {
-        instruction,
+        instruction: text(node.instruction, 'emptyInstruction'),
         ...(node.sessionId ? { sessionId: text(node.sessionId) } : {}),
-        timeoutMs: Math.floor(timeoutSec * 1000),
+        timeoutMs: Math.floor((node.timeoutSeconds || DEFAULT_AGENT_TIMEOUT_SEC) * 1000),
         delivered: sessionId => {
           info.sessionId = sessionId;
           ec.onProgress();
         },
       });
-    }
   }
 }
 

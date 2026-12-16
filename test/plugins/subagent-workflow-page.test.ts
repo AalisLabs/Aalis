@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginDirStorage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
@@ -185,6 +185,22 @@ describe('工作流页', () => {
       body: { message: expect.objectContaining({ source: '已启用 zz-manual' }) },
     });
     expect(invalidated(before)).toContainEqual(WHOLE_PAGE);
+  });
+
+  it('同一毫秒从页面新建无 id、无名称的编排，列表用各自的 id 作名称', async () => {
+    await boot();
+    const yaml = MANUAL_YAML.slice(MANUAL_YAML.indexOf('trigger:'));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let i = 0; i < 2; i++)
+        expect((await pages.act('workflows', 'defineWorkflow', { input: { yaml } })).status).toBe(200);
+      const rows = await pages.data<Array<{ id: string; name: string }>>('workflows', 'workflows');
+      const created = rows.filter(row => row.id.startsWith('wf-'));
+      expect(new Set(created.map(row => row.id)).size).toBe(2);
+      for (const row of created) expect(row.name).toBe(row.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('新建或覆盖：粘贴 YAML 定义并写入磁盘；YAML 解析不了或定义不完整回错误原因', async () => {

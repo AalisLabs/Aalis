@@ -85,6 +85,20 @@ describe('到期销毁', () => {
     expect(exists(hub, child.id)).toBe(false);
   });
 
+  it('子会话重排到期时只保留一个定时器，删除会话时撤掉它', async () => {
+    const { hub, child } = await setup(1);
+    await advance(1000);
+    const timers = vi.getTimerCount();
+    for (let i = 0; i < 2; i++) {
+      await hub.turn(child.id);
+      await advance(1000);
+      expect(vi.getTimerCount()).toBe(timers + 1);
+    }
+    await hub.sm.deleteSession(child.id);
+    await advance(1000);
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
   it('传话让它在下一轮结束时重新计时', async () => {
     const { hub, child, send } = await setup(1);
     await hub.turn(child.id, 'replied');
@@ -178,6 +192,7 @@ describe('到期销毁', () => {
 
   it('从没跑过一轮的子会话不计时', async () => {
     const { hub, child } = await setup(0);
+    await hub.app.plugins.reload(subagent.name);
     await advance(48 * HOUR);
     expect(exists(hub, child.id)).toBe(true);
   });

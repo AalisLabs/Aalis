@@ -112,8 +112,10 @@ it.each([false, true])('到期时后代正忙，删掉后代之后重新安排�
   expect(h.sm.getSession(child.id)?.name).toBeUndefined();
 });
 
-const manual = (node: string) => `id: sample\ntrigger: {type: manual}\nnodes: [{${node}}]`;
+const manual = (node: string, id = 'sample') => `id: ${id}\ntrigger: {type: manual}\nnodes: [{${node}}]`;
 const wait = 'id: step, type: wait, seconds: 0';
+const sampleAnchorId = async (h: SubagentHub) =>
+  (await h.sm.createSession({ name: 'sample', metadata: { subagent: { workflow: 'sample' } } })).id;
 it('两个文件声明同一标识，前者图有误也不能加载后者', async () => {
   const { call } = await setup({
     files: { 'workflows/a.yaml': manual('type: wait, seconds: 0'), 'workflows/b.yaml': manual(wait) },
@@ -244,7 +246,7 @@ it.each(['保存', '删除'])('重载等定义文件%s落定，保留新实例�
   const entered = deferred(),
     release = deferred();
   const { h, call } = await setup({
-    files: { 'workflows/a.yaml': manual(wait), 'workflows/late.yaml': manual(wait).replace('sample', 'late') },
+    files: { 'workflows/a.yaml': manual(wait), 'workflows/late.yaml': manual(wait, 'late') },
   });
   const pages = pageHost();
   const backend = h.host.services.use.get(storage)!;
@@ -273,7 +275,7 @@ it.each(['保存', '删除'])('重载等定义文件%s落定，保留新实例�
       action === '删除'
         ? pages.act('workflows', 'removeWorkflow', { rowKey: 'late' })
         : pages.act('workflows', 'defineWorkflow', {
-            input: { yaml: manual(wait).replace('sample', 'late') },
+            input: { yaml: manual(wait, 'late') },
           });
     await entered.promise;
     const reload = Promise.resolve(app.plugins.reload(subagent.name));
@@ -281,11 +283,13 @@ it.each(['保存', '删除'])('重载等定义文件%s落定，保留新实例�
       reload.then(() => true),
       new Promise(resolve => setTimeout(() => resolve(false), 100)),
     ]);
+    const before = pages.invalidations.length;
     release.resolve();
-    expect((await pending).status).toBe(500);
+    expect((await pending).status).toBe(action === '保存' ? 200 : 500);
+    expect(pages.invalidations).toHaveLength(before);
     expect(await reload).toBe(true);
     expect(early).toBe(false);
-    const yaml = `${manual(wait).replace('sample', 'late')}\nname: 第二份`;
+    const yaml = `${manual(wait, 'late')}\nname: 第二份`;
     expect((await call('workflow_define', { yaml })).ok).toBe(true);
     const run = await call('workflow_run', { id: 'sample' });
     expect(run.status).toBe('success');
@@ -402,7 +406,7 @@ it.each([
   const path = `self:/subagent/workflows/${first}.yaml`;
   shareFile(h, path, `self:/subagent/workflows/${second}.yaml`);
   const [saved, rejected] = await Promise.all(
-    [first, second].map(id => call('workflow_define', { yaml: manual(wait).replace('sample', id) })),
+    [first, second].map(id => call('workflow_define', { yaml: manual(wait, id) })),
   );
   expect(saved.ok).toBe(true);
   expect(rejected.error).toContain(`已被工作流 ${first} 占用`);
@@ -417,7 +421,7 @@ it('文件系统忽略大小写时，无显式 id 的文件也不能被另一条
   const { h, call } = await setup({ files: { 'workflows/daily.yaml': original } });
   shareFile(h, path, 'self:/subagent/workflows/Daily.yaml');
   expect((await call('workflow_list')).workflows[0].id).toBe('daily');
-  const out = await call('workflow_define', { yaml: manual(wait).replace('sample', 'Daily') });
+  const out = await call('workflow_define', { yaml: manual(wait, 'Daily') });
   expect(out.error).toContain('已被工作流 daily 占用');
   expect([out.ok === true, h.files.get(path) === original]).toEqual([false, true]);
 });
@@ -449,6 +453,60 @@ async function turnAgent(h: SubagentHub, model: StepModel) {
   return runtime;
 }
 
+it('普通会话或未建档的调用方与编排同名时仍能启动编排', async () => {
+  const { h, call, ctx } = await setup();
+  for (const id of [ctx.sessionId, 'internal']) {
+    expect((await call('workflow_define', { yaml: manual(wait, id) })).ok).toBe(true);
+    expect((await h.call('workflow_run', { id }, { ...ctx, sessionId: id })).status).toBe('success');
+  }
+});
+
+it('锚会话重入被拒绝不消耗定时机会，到点仍能执行一次', async () => {
+  const { h, call, ctx } = await setup();
+  const sessionId = await sampleAnchorId(h);
+  fakeTime();
+  const runAt = new Date(Date.now() + 1000).toISOString();
+  const yaml = manual(wait).replace('type: manual', `type: once, runAt: "${runAt}"`);
+  expect((await call('workflow_define', { yaml })).ok).toBe(true);
+  const pending = h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId });
+  await vi.advanceTimersByTimeAsync(5);
+  expect((await pending).error).toContain('递归');
+  expect((await call('workflow_get_runs')).runs).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect((await call('workflow_get_runs')).runs).toMatchObject([{ status: 'success', triggerSource: `once:${runAt}` }]);
+});
+
+it('编排的下级会话不能触发所属编排，也不能经另一编排的工具节点绕回', async () => {
+  const { h, call, ctx } = await setup();
+  const child = await h.sm.createChildSession(await sampleAnchorId(h), { name: '节点' });
+  const leaf = await h.sm.createChildSession(child.id, { name: '下级' });
+  const run = (id: string) => h.call('workflow_run', { id }, { ...ctx, sessionId: leaf.id });
+  const other = manual('id: n, type: tool, tool: workflow_run, args: {id: sample}', 'other');
+  expect((await call('workflow_define', { yaml: manual(wait) })).ok).toBe(true);
+  expect((await call('workflow_define', { yaml: other })).ok).toBe(true);
+  expect((await run('sample')).error).toContain('递归');
+  expect(await run('other')).toMatchObject({ status: 'failed', error: expect.stringContaining('递归') });
+  expect((await call('workflow_get_runs', { workflowId: 'sample' })).runs).toEqual([]);
+  expect((await call('workflow_run', { id: 'other' })).status).toBe('success');
+});
+
+it.each([
+  'type: agent, instruction: 取数',
+  'type: tool, tool: subagent_create, args: {task: 取数}',
+])('嵌套编排通过 %s 派出的子代理不能重入上游编排', async node => {
+  const { h, call, ctx } = await setup();
+  const first = manual('id: n, type: tool, tool: workflow_run, args: {id: other}');
+  const second = manual(`id: n, ${node}`, 'other');
+  for (const yaml of [first, second]) expect((await call('workflow_define', { yaml })).ok).toBe(true);
+  const running = call('workflow_run', { id: 'sample' });
+  await h.deliveryTurn();
+  expect((await running).status).toBe('success');
+  expect((await call('workflow_define', { yaml: manual(wait) })).ok).toBe(true);
+  const sessionId = h.delivered[0].message.sessionId;
+  await app.plugins.reload(subagent.name);
+  expect((await h.call('workflow_run', { id: 'sample' }, { ...ctx, sessionId })).error).toContain('递归');
+});
+
 it.each([false, true])('节点子会话调用删除所属编排时不能等待自己结束，同时有外部删除为 %s', async external => {
   const release = deferred();
   const { h, call } = await setup({
@@ -459,8 +517,7 @@ it.each([false, true])('节点子会话调用删除所属编排时不能等待�
     }),
     files: { 'workflows/a.yaml': manual('id: step, type: agent, instruction: 检查') },
   });
-  const anchor = await h.sm.createSession({ name: 'sample', metadata: { subagent: { workflow: 'sample' } } });
-  const node = await h.sm.createChildSession(anchor.id, {
+  const node = await h.sm.createChildSession(await sampleAnchorId(h), {
     name: 'step-1',
     metadata: { subagent: { type: 'general', run: 'previous' } },
   });
@@ -635,7 +692,7 @@ it('同名写入排队时，页面停用取最新定义，其他编排可独立�
     expect((await first).ok).toBe(true);
     await entered.promise;
     const disable = pages.act('workflows', 'disableWorkflow', { rowKey: 'sample' });
-    expect((await call('workflow_define', { yaml: manual(wait).replace('sample', 'other') })).ok).toBe(true);
+    expect((await call('workflow_define', { yaml: manual(wait, 'other') })).ok).toBe(true);
     release.resolve();
     expect((await save).ok).toBe(true);
     expect((await disable).status).toBe(200);
@@ -659,14 +716,14 @@ it.each(['workflow_define', 'workflow_remove'])('在写入判定期间重载，%
     }),
     files: { 'workflows/a.yaml': manual(wait) },
   });
-  const pending = call(
-    tool,
-    tool === 'workflow_remove' ? { id: 'sample' } : { yaml: manual(wait).replace('sample', 'late') },
-  );
+  const pending = call(tool, tool === 'workflow_remove' ? { id: 'sample' } : { yaml: manual(wait, 'late') });
   await entered.promise;
   await app.plugins.reload(subagent.name);
+  const reads = tool === 'workflow_define' ? vi.spyOn(h.host.services.use.get(storage)!, 'readFile') : undefined;
   release.resolve();
   expect((await pending).error).toBeTruthy();
+  if (reads) expect(reads.mock.calls.map(([uri]) => uri)).not.toContain('self:/subagent/workflows/late.yaml');
+  reads?.mockRestore();
   expect(h.files.has('self:/subagent/workflows/late.yaml')).toBe(false);
   expect(h.files.has('self:/subagent/workflows/a.yaml')).toBe(true);
 });

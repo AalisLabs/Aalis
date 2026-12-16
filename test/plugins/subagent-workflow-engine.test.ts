@@ -229,15 +229,15 @@ describe('workflow runDag', () => {
     expect(peak).toBeGreaterThanOrEqual(2);
   });
 
-  it('send-message 节点：会话 id 与正文插值后交出', async () => {
+  it.each(['onebot:群A', ''])('send-message 节点保留插值后的会话 id「%s」和正文首尾空白', async sessionId => {
     const { runner, calls } = stubRunner();
     const def: WorkflowDef = {
       id: 'w',
       trigger: { type: 'manual' },
-      nodes: [{ id: 'a', type: 'send-message', sessionId: 'onebot:{{vars.who}}', content: '<正文> {{vars.who}}' }],
+      nodes: [{ id: 'a', type: 'send-message', sessionId: '{{vars.id}}', content: ' <正文> {{vars.who}} ' }],
     };
-    expect((await run(def, runner, { who: '群A' })).status).toBe('success');
-    expect(calls).toEqual([{ type: 'send-message', sessionId: 'onebot:群A', content: '<正文> 群A' }]);
+    expect((await run(def, runner, { id: sessionId, who: '群A' })).status).toBe('success');
+    expect(calls).toEqual([{ type: 'send-message', sessionId, content: ' <正文> 群A ' }]);
   });
 });
 

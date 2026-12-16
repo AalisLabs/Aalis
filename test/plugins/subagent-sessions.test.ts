@@ -8,6 +8,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { FromTurn } from '../../packages/schema-message/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { startSettings } from '../fixtures/session-settings.js';
@@ -148,6 +149,7 @@ describe('session_notify_idle', () => {
       fromTurn: HAND,
       hostNotice: { kind: 'session-idle', id: ROOM_B },
     });
+    expect(toSource(hub.notices[0].hostNotice?.text)).toBe('群二现在空闲');
     hub.idles.get(ROOM_B)?.();
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices).toHaveLength(1);

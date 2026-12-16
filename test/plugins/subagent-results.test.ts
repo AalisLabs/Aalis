@@ -235,6 +235,18 @@ describe('结果通知', () => {
     }
   });
 
+  it('子代理在父会话收到结果之前已删，通知用会话 id 代替名字', async () => {
+    const { hub, create, parentTurn } = await setup();
+    let id = '';
+    await parentTurn(async turnId => {
+      id = await create(turnId);
+      await hub.deliveryTurn();
+      await hub.sm.deleteSession(id);
+    });
+    expect(hub.notices[0].content).toContain(`${id}（${id}）`);
+    expect(toSource(hub.notices[0].hostNotice?.text)).toContain(id);
+  });
+
   it('派它的会话已删：结果不通知', async () => {
     const { hub } = await setup();
     const parent = await hub.sm.createSession({ name: '<父会话>' });

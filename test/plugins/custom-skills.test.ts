@@ -7,13 +7,14 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { parseSkillMd, skills } from '../../packages/api-skills/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { type App, services } from '../../packages/core/src/index.js';
+import { type App, type Logger, services } from '../../packages/core/src/index.js';
 import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
 import { deferred } from '../helpers/deferred.js';
+import { recordingLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
@@ -65,15 +66,15 @@ type Spec = Omit<RegisteredTool, 'pluginName'>;
  * 起触及、技能注册表、一个带技能的插件（zz-pack，带 zz-pkg）与用户技能；登记两个项目工作区 p、q，各建一个 owner 的会话，
  * 另有一个默认工作区的会话。seed 在启动前往全局目录与两个项目里写技能
  */
-async function start(seed: (at: { global: string; p: string; q: string }) => void = () => {}) {
+async function start(seed?: (at: { global: string; p: string; q: string }) => void, config = {}, logger?: Logger) {
   const pack = tempDir('zz-custom-skills-pack-');
   temps.push(pack);
   writeSkill(pack, 'zz-pkg');
   const p = dir(join(dirs.base, 'proj-p'));
   const q = dir(join(dirs.base, 'proj-q'));
   const global = join(dirs.data, 'self', 'custom-skills');
-  seed({ global, p: join(p, '.aalis', 'skills'), q: join(q, '.aalis', 'skills') });
-  const { app, host } = await startReach(dirs);
+  seed?.({ global, p: join(p, '.aalis', 'skills'), q: join(q, '.aalis', 'skills') });
+  const { app, host } = await startReach(dirs, { logger });
   apps.push(app);
   const registered = new Map<string, Spec>();
   host.provide.use(tools, {
@@ -96,7 +97,7 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
     plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
   };
   await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir: pack }] }));
-  await app.plugins.register(skillsPlugin, {});
+  await app.plugins.register(skillsPlugin, config);
   await app.plugins.register(customSkillsPlugin, {});
   const bound = app.bind({ hooks, sessionSettings, contributions, services });
   for (const id of Object.values(sessions)) await turn(bound.hooks, id);
@@ -166,6 +167,29 @@ describe('写技能的参数', () => {
     expect(params('skill_update')).toHaveProperty('body');
     expect(params('skill_update')).not.toHaveProperty('triggers');
   });
+});
+
+it('技能目录恰好读完时不告警，超限时保留新建文件，连续重读只告警一次', async () => {
+  const warnings: string[] = [];
+  const logger = recordingLogger();
+  logger.warn = message => {
+    if (message.includes('maxSkills')) warnings.push(message);
+  };
+  const config = { maxSkills: 1 };
+  const { call, sessions, roots, skills, turn } = await start(at => writeSkill(at.global, 'alpha'), config, logger);
+  expect(warnings).toEqual([]);
+  const create = (name: string) => call('skill_create', { name, description: '新技能' }, sessions.plain);
+  expect(await create('zzz')).toMatchObject({ ok: true, message: expect.stringContaining('下一回合生效') });
+  expect(existsSync(join(roots.global, 'zzz', 'SKILL.md'))).toBe(true);
+  expect(skills.find('alpha', sessions.plain)).toBeDefined();
+  expect((await call('load_skill', { name: 'zzz' }, sessions.plain)).error).toContain('不存在');
+  expect((await create('zzzz')).ok).toBe(true);
+  expect(warnings).toEqual([expect.stringContaining(roots.global)]);
+  expect(warnings[0]).toContain('maxSkills=1');
+  for (const name of ['zzz', 'zzzz']) renameSync(join(roots.global, name), join(dirs.base, name));
+  await turn(sessions.plain);
+  expect((await create('zzz-new')).ok).toBe(true);
+  expect(warnings).toHaveLength(2);
 });
 
 it('只更新正文时逐字保留文件头、注释、分隔线和换行', async () => {

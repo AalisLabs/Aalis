@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { storage } from '../../packages/api-storage/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { type SubagentHubOptions, startWorkflowSession } from '../fixtures/subagent.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 let app: App;
 afterEach(async () => {
@@ -36,6 +38,92 @@ it.each([
   h.files.set('self:/subagent/workflows/bad.yaml', bad);
   await app.plugins.reload(subagent.name);
   expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'ok' }]);
+});
+
+it('定义工具对解析失败的 YAML 返回解析原因，未登记编排', async () => {
+  const { call } = await setup();
+  expect((await call('workflow_define', { yaml: 'id: [' })).error).toMatch(/^YAML 解析失败: .+/);
+  expect((await call('workflow_list')).workflows).toEqual([]);
+});
+
+it('同一毫秒并行新建的无 id 编排各有自己的文件，重载后都能找到', async () => {
+  const { h, call } = await setup();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const saved = await Promise.all(
+    ['甲', '乙'].map(name =>
+      call('workflow_define', {
+        yaml: yaml('sample').replace('id: sample', `name: ${name}`),
+      }),
+    ),
+  );
+  for (const { id } of saved) {
+    expect(id).toMatch(/^wf-[0-9a-f-]{36}$/);
+    expect(h.files.has(`self:/subagent/workflows/${id}.yaml`)).toBe(true);
+  }
+  await app.plugins.reload(subagent.name);
+  expect((await call('workflow_list')).workflows.map((w: { name: string }) => w.name).sort()).toEqual(['乙', '甲']);
+});
+
+it('重载发生在定义文件写入中时，保存成功，重载后的节点使用这次的定义者', async () => {
+  const { h, call } = await setup();
+  const backend = h.host.services.use.get(storage)!;
+  const write = backend.writeFile.bind(backend);
+  const definition = holdStep();
+  const history = holdStep();
+  const paused = vi.spyOn(backend, 'writeFile').mockImplementation(async (uri, data, options) => {
+    if (uri.endsWith('/fresh.yaml')) await definition.wait();
+    if (uri.endsWith('/workflow-runs.json')) await history.wait();
+    return write(uri, data, options);
+  });
+  try {
+    const pending = call('workflow_define', {
+      yaml: yaml('fresh').replace('wait, seconds: 0', 'agent, instruction: 取数'),
+    });
+    await definition.entered;
+    const reload = app.plugins.reload(subagent.name);
+    await h.tick();
+    expect(h.files.has('self:/subagent/workflows/fresh.yaml')).toBe(false);
+    definition.release();
+    await Promise.race([history.entered, reload]);
+    const early = await Promise.race([Promise.resolve(reload).then(() => true), h.tick().then(() => false)]);
+    history.release();
+    const result = await pending;
+    await reload;
+    expect(early).toBe(false);
+    const running = call('workflow_run', { id: 'fresh' });
+    await h.deliveryTurn();
+    expect((await running).status).toBe('success');
+    expect(h.delivered[0].message.people).toEqual([{ platform: 'webui', userId: 'console' }]);
+    expect(result.ok).toBe(true);
+  } finally {
+    definition.release();
+    history.release();
+    paused.mockRestore();
+  }
+});
+
+it('检查新定义文件归属时停用，插件不开始写入', async () => {
+  const { h, call } = await setup();
+  const backend = h.host.services.use.get(storage)!;
+  const read = backend.readFile.bind(backend);
+  const ownership = holdStep();
+  const paused = vi.spyOn(backend, 'readFile').mockImplementation(async (uri, encoding) => {
+    if (uri.endsWith('/late.yaml')) await ownership.wait();
+    return read(uri, encoding);
+  });
+  try {
+    const pending = call('workflow_define', { yaml: yaml('late') });
+    await ownership.entered;
+    const disable = app.plugins.disable(subagent.name);
+    await h.tick();
+    ownership.release();
+    await disable;
+    expect((await pending).error).toBeDefined();
+    expect(h.files.has('self:/subagent/workflows/late.yaml')).toBe(false);
+  } finally {
+    ownership.release();
+    paused.mockRestore();
+  }
 });
 
 it.each([true, false])('同一编排依次保存和删除，文件、列表与定时触发一致，先保存为 %s', async saveFirst => {

@@ -83,6 +83,7 @@ const SOURCE = {
   error: '错误',
   runId: '运行 ID',
   cancelled: '运行已取消',
+  emptyContent: '节点 "{id}" 的 content 插值后为空',
   emptyInstruction: '节点 "{id}" 的 instruction 插值后为空',
   missingField: '节点 "{id}"({type}) 缺少 {field} 字段',
   invalidSeconds: '节点 "{id}"({type}) 的 {field} 必须是非负有限数',

@@ -16,12 +16,22 @@ import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
 import { errorReason, initialNodes, type NodeRunner, runDag, validateGraph } from './engine.js';
-import { fileNameKey, normalizeDef, WorkflowLoader } from './loader.js';
+import { fileNameKey, type LoadedDef, normalizeDef, WorkflowLoader } from './loader.js';
 import { RunStore } from './persistence.js';
-import { isObject, type TriggerSpec, type WorkflowDef, type WorkflowRun } from './spec.js';
+import { isObject, type TriggerSpec, type WorkflowRun } from './spec.js';
 import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
 
 // ─── 工具函数（工作流页与工具共用） ───
+
+function parseDefinition(yaml: string) {
+  let raw: unknown;
+  try {
+    raw = parse(yaml);
+  } catch (err) {
+    return { error: textOf(err) };
+  }
+  return { def: normalizeDef(raw) };
+}
 
 function triggerSummary(trigger: {
   type: string;
@@ -68,7 +78,7 @@ function elapsed(run: WorkflowRun): number | undefined {
  * manualRun 是各自那一面手动执行的说法；不持久化的定义重启后就没了，「重启恢复」只对写了文件的定义成立。
  */
 function onceSkippedNote(
-  def: WorkflowDef,
+  def: LoadedDef,
   persist: boolean,
   onceLedgerReadable: boolean,
   manualRun: string | TextRef,
@@ -90,11 +100,11 @@ const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | '
 
 /** 本插件的两个入口（AI 工具、工作流页）经它操作编排：它们认证得出调用者，定义时记下定义者 */
 interface Workflows {
-  list(): WorkflowDef[];
-  get(id: string): WorkflowDef;
+  list(): LoadedDef[];
+  get(id: string): LoadedDef;
   /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
-  define(def: WorkflowDef, persist: boolean, definer: TurnPeople, callCtx?: ToolCallContext): Promise<void>;
-  setEnabled(id: string, enabled: boolean): Promise<WorkflowDef>;
+  define(def: LoadedDef, persist: boolean, definer: TurnPeople, callCtx?: ToolCallContext): Promise<void>;
+  setEnabled(id: string, enabled: boolean): Promise<LoadedDef>;
   /** 现在的定义者，空名单即匿名 */
   definedBy(id: string): TurnPeople;
   /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
@@ -146,14 +156,14 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     runStore, // once 的 firedAt 与运行历史同一份持久化
   );
-  // 定义已从磁盘删除的，once 记录、定义者与锚会话不留孤儿（手删 yaml 不经 workflow_remove）；注册前清。列目录失败那次启动看到的是
-  // 空集，不能据此清掉——否则下次启动所有过期 once 全部重放
+  const loaded = loader.list();
+  // 仅在扫描完整时清理已删除定义的记录与锚会话，避免误删 once 记录导致过期任务重放。
   if (scanned) {
-    const known = new Set(loader.list().map(d => d.id));
+    const known = new Set(loaded.map(d => d.id));
     runStore.prune(known);
     await nodes.dropAnchors(id => known.has(id));
   }
-  for (const def of loader.list()) triggers.register(def);
+  for (const def of loaded) triggers.register(def);
 
   function track<T>(pending: Promise<T>): Promise<T> {
     running.add(pending);
@@ -181,14 +191,15 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
    * 时有），它所在的一轮在等这次运行，指向它的 agent 节点立即失败
    */
   function runnerOf(
-    def: WorkflowDef,
+    def: LoadedDef,
     runId: string,
     people: TurnPeople,
     signal: AbortSignal,
+    path: string[],
     callerSession?: string,
   ): NodeRunner {
     const from = async () => {
-      const sessionId = await nodes.anchor(def.id, def.name ?? def.id);
+      const sessionId = await nodes.anchor(def.id, def.name);
       if (signal.aborted) throw new TextError(t('cancelled'));
       return { sessionId, people };
     };
@@ -212,7 +223,9 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         // 节点产出是文本：工具交给主模型看的图（images）没有消费者，只取 content
         const tools = caps.tools.use;
         const display = tools.getAll().find(entry => entry.exposed === node.tool || entry.alias === node.tool)?.display;
-        const { content } = await tools.execute(node.tool, args, { sessionId, people, signal });
+        const { content } = await nodes.toolScope.run({ sessionId, path }, () =>
+          tools.execute(node.tool, args, { sessionId, people, signal }),
+        );
         if (toolFailed(content, exitCodeOf(display, content))) throw new Error(content);
         return content;
       },
@@ -238,7 +251,13 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
               return sessionId === undefined
                 ? nodes.createSubagent(
                     caller,
-                    { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId },
+                    {
+                      task: instruction,
+                      typeName: node.subagent ?? GENERAL,
+                      prefix: node.id,
+                      run: runId,
+                      workflowPath: path,
+                    },
                     deadline,
                   )
                 : nodes.send(caller, sessionId, instruction, true);
@@ -279,6 +298,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     extraVars: Record<string, unknown>,
     triggerSource: string,
     caller: { people: TurnPeople; sessionId?: string },
+    ancestors: string[] = [],
   ): Promise<WorkflowRun> {
     const def = loader.get(workflowId);
     if (!def) throw new TextError(t('runMissing', { id: workflowId }));
@@ -309,24 +329,24 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         def,
         runId,
         vars,
-        runner: runnerOf(def, runId, people, abort.signal, caller.sessionId),
+        runner: runnerOf(def, runId, people, abort.signal, [...ancestors, workflowId], caller.sessionId),
         logger,
         signal: abort.signal,
         nodes: run.nodes,
-        onProgress: () => runStore.update(run),
+        onProgress: () => runStore.persist(),
       }).finally(() => aborts.delete(runId));
       run.status = result.status;
       run.nodes = result.nodes;
       run.error = spent.delete(runId) ? t('runOverBudget') : result.error;
       run.finishedAt = Date.now();
-      runStore.update(run);
+      runStore.persist();
       if (result.status === 'success') logger.info(`run=${runId} 完成 (${run.finishedAt - run.startedAt}ms)`);
       else logger.warn(`run=${runId} ${result.status}: ${toSource(run.error) ?? ''}`);
     } catch (err) {
       run.status = 'failed';
       run.error = errorReason(err);
       run.finishedAt = Date.now();
-      runStore.update(run);
+      runStore.persist();
       logger.error(`run=${runId} 异常: ${toSource(run.error)}`);
     } finally {
       nodes.finishRun(runId);
@@ -400,14 +420,15 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   }
 
   // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。
-  async function save(def: WorkflowDef, persist: boolean, definer: TurnPeople) {
+  async function save(def: LoadedDef, persist: boolean, definer: TurnPeople) {
     const err = def.enabled === false ? null : triggerError(def.trigger);
     if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
     if (persist) {
-      lifecycle.use.signal.throwIfAborted();
-      const digest = await track(loader.saveDef(def));
-      lifecycle.use.signal.throwIfAborted();
-      runStore.recordDefiner(def.id, definer, digest);
+      const { signal } = lifecycle.use;
+      signal.throwIfAborted();
+      // 写入一旦开始，拆卸等定义者入队后再等运行历史写完。
+      await track(loader.saveDef(def, signal).then(digest => runStore.recordDefiner(def.id, definer, digest)));
+      if (signal.aborted) return;
     }
     loader.putMemory(def, definer);
     triggers.register(def);
@@ -445,7 +466,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
         if (callCtx) {
           await requireWrite(id, callCtx);
-          if (nodes.belongsTo(callCtx.sessionId, id)) throw new Error('不能在编排自己的会话里删除该编排');
+          if (nodes.workflowPath(callCtx.sessionId).at(-1) === id) throw new Error('不能在编排自己的会话里删除该编排');
         }
         lifecycle.use.signal.throwIfAborted();
         await track(loader.removeDef(id));
@@ -457,9 +478,11 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         page.invalidate();
         return true;
       }),
-    run(id, vars, source, caller) {
+    async run(id, vars, source, caller) {
+      const ancestors = caller.sessionId === undefined ? [] : nodes.workflowPath(caller.sessionId);
+      if (ancestors.includes(id)) throw new Error(`不能递归运行编排 ${id}，当前调用链已包含该编排`);
       triggers.ranManually(id);
-      return track(execute(id, vars, source, caller));
+      return track(execute(id, vars, source, caller, ancestors));
     },
     cancel(runId) {
       const abort = aborts.get(runId);
@@ -485,7 +508,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     await runStore.flushed();
   }, '取消在飞的运行，等定义文件与运行历史写完');
 
-  logger.info(`${loader.list().length} 个编排已加载`);
+  logger.info(`${loaded.length} 个编排已加载`);
 
   return {
     overBudget(runId: string): void {
@@ -578,13 +601,8 @@ function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
           },
         },
         async handler({ input, ctx }) {
-          let raw: unknown;
-          try {
-            raw = parse(input.yaml);
-          } catch (err) {
-            throw new TextError(t('yamlFailed', { error: textOf(err) }));
-          }
-          const def = normalizeDef(raw, `wf-${Date.now()}`);
+          const { def, error } = parseDefinition(input.yaml);
+          if (error !== undefined) throw new TextError(t('yamlFailed', { error }));
           if (!def) throw new TextError(t('badDefinition'));
           await workflows.define(def, input.persist, [ctx.caller]);
           const note = onceSkippedNote(def, input.persist, workflows.onceLedgerReadable(), t('runNow'));
@@ -637,7 +655,7 @@ function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
             const reason = workflows.triggerError(d.trigger);
             return {
               id: d.id,
-              name: d.name ?? d.id,
+              name: d.name,
               trigger: triggerSummary(d.trigger),
               nodes: d.nodes.length,
               status:
@@ -734,13 +752,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     },
     handler: async (args, callCtx) => {
       const { yaml, persist = true } = args as { yaml: string; persist?: boolean };
-      let raw: unknown;
-      try {
-        raw = parse(yaml);
-      } catch (e) {
-        return JSON.stringify({ error: `YAML 解析失败: ${e instanceof Error ? e.message : e}` });
-      }
-      const def = normalizeDef(raw, `wf-${Date.now()}`);
+      const { def, error } = parseDefinition(yaml);
+      if (error !== undefined) return JSON.stringify({ error: `YAML 解析失败: ${toSource(error)}` });
       if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
       try {
         await workflows.define(def, persist, callCtx.people, callCtx);

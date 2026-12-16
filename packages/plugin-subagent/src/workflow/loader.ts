@@ -17,10 +17,11 @@ const DIR = 'workflows';
 
 export const fileNameKey = (name: string) => name.normalize().toLowerCase();
 
-/** 把 raw YAML 对象规范化为 WorkflowDef；返回 null 表示非法 */
-export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | null {
+export type LoadedDef = WorkflowDef & { name: string };
+export function normalizeDef(raw: unknown, fallbackId?: string): LoadedDef | null {
   if (!isObject(raw)) return null;
-  const { id = fallbackId, enabled = true, vars = {}, trigger, nodes, name = id, description } = raw;
+  const { id = fallbackId ?? `wf-${crypto.randomUUID()}` } = raw;
+  const { enabled = true, vars = {}, trigger, nodes, name = id, description } = raw;
   if (
     typeof id !== 'string' ||
     typeof name !== 'string' ||
@@ -63,7 +64,7 @@ export class WorkflowLoader {
   private storage: PluginDirStorage;
   private logger: Logger;
   private conflicts = new Set<string>();
-  private loaded = new Map<string, WorkflowDef>();
+  private loaded = new Map<string, LoadedDef>();
   /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
   private definers = new Map<string, TurnPeople>();
   /** 每个 id 对应的文件（相对内容目录）。无效定义也占用 id，只有载入成功的定义能改写或删除原文件。 */
@@ -74,11 +75,11 @@ export class WorkflowLoader {
     this.logger = logger;
   }
 
-  list(): WorkflowDef[] {
+  list(): LoadedDef[] {
     return [...this.loaded.values()];
   }
 
-  get(id: string): WorkflowDef | undefined {
+  get(id: string): LoadedDef | undefined {
     return this.loaded.get(id);
   }
 
@@ -167,12 +168,14 @@ export class WorkflowLoader {
    * 这个文件已经存在、存的是另一个 id 的定义时（另一条定义的文件名恰好是它，或卷不分大小写与字形、另一个 id 的文件被它命中）
    * 报错、不写
    */
-  async saveDef(def: WorkflowDef): Promise<string> {
+  async saveDef(def: LoadedDef, signal: AbortSignal): Promise<string> {
     const path = this.files.get(def.id) ?? (await this.newFile(def.id));
     const text = stringify(def);
+    const digest = await sha256(text);
+    signal.throwIfAborted();
     await this.storage.writeFile(path, text);
     this.files.set(def.id, path);
-    return await sha256(text);
+    return digest;
   }
 
   /** 新定义的文件：`<id>.yaml`，已经存在的按实际读到的文件判归属 */
@@ -230,7 +233,7 @@ export class WorkflowLoader {
   }
 
   /** 放入内存，定义者换成 definer（载入与定义都经它） */
-  putMemory(def: WorkflowDef, definer: TurnPeople): void {
+  putMemory(def: LoadedDef, definer: TurnPeople): void {
     this.loaded.set(def.id, def);
     this.definers.set(def.id, definer);
   }

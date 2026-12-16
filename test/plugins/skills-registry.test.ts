@@ -133,24 +133,22 @@ async function boot(opts: BootOptions = {}) {
   const commandRegistry = host.commands.use as unknown as CommandRegistry;
   const run = skillCommand(commandRegistry);
   const assembly: PromptAssemblyCaps = { contributions: host.contributions, logger: host.logger };
-  /** 这个会话组装出的技能清单的各行（不含首行说明） */
-  const catalog = async (sessionId = 's-1') => {
+  const assemble = async (sessionId: string) => {
     const messages: Message[] = [
       { role: 'system', content: '<人设>' },
       { role: 'user', content: '<提问>' },
     ];
     await assemblePromptContributions(assembly, { messages, sessionId }, []);
-    const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
-    return block ? String(block.content).split('\n').slice(1) : [];
+    return messages;
+  };
+  /** 这个会话组装出的技能清单的各行（不含首行说明） */
+  const catalog = async (sessionId = 's-1') => {
+    const msg = (await assemble(sessionId)).find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
+    return msg ? String(msg.content).split('\n').slice(1) : [];
   };
   /** 这个会话组装出的已激活正文 */
   const activated = async (sessionId = 's-1') => {
-    const messages: Message[] = [
-      { role: 'system', content: '<人设>' },
-      { role: 'user', content: '<提问>' },
-    ];
-    await assemblePromptContributions(assembly, { messages, sessionId }, []);
-    return messages
+    return (await assemble(sessionId))
       .filter(m => String(m.metadata?.injector ?? '').includes('/skills-activation:'))
       .map(m => String(m.content));
   };
