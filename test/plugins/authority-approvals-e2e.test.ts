@@ -639,7 +639,7 @@ describe('免确认：够门槛的直接做，不够门槛的直接拒、不出�
   });
 });
 
-describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
+describe('卡没结时会话的档位、审批设置或权限变了：撤卡', () => {
   it('改了档位：没结的卡按撤销结算，模型收到原因；没变的设置变动不撤', async () => {
     const boundary: SessionBoundary = { tier: 'workspace', onBoundary: 'ask', noConfirm: false };
     const s = await setup({ boundary });
@@ -657,7 +657,7 @@ describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
     boundary.tier = 'readonly';
     await s.host.events.use.emit('session-settings:changed');
     const out = (await result).content;
-    expect(out).toContain('这个会话的档位或审批设置变了');
+    expect(out).toContain('这个会话的档位、审批设置或权限变了');
     expect(s.runs()).toBe(0);
   });
 
@@ -668,7 +668,7 @@ describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
     await s.card();
     boundary.onBoundary = 'deny';
     s.app.bind({ hostConfig }).hostConfig.use.set('zz-probe', { v: 1 });
-    expect((await result).content).toContain('这个会话的档位或审批设置变了');
+    expect((await result).content).toContain('这个会话的档位、审批设置或权限变了');
   });
 
   it('开了免确认：没结的卡撤掉', async () => {
@@ -678,7 +678,7 @@ describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
     await s.card();
     boundary.noConfirm = true;
     await s.host.events.use.emit('session-settings:changed');
-    expect((await result).content).toContain('这个会话的档位或审批设置变了');
+    expect((await result).content).toContain('这个会话的档位、审批设置或权限变了');
     expect(s.runs()).toBe(0);
   });
 

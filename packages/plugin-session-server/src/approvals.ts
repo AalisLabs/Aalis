@@ -160,7 +160,7 @@ const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason
     '卡还在等的时候，这个会话里来了别的消息，按拒绝算',
     '先看那条消息说了什么；要做的话可以再申请，不要换别的办法绕过',
   ],
-  'settings-changed': ['这个会话的档位或审批设置变了，这张卡已撤掉', '可以按新的设置再申请'],
+  'settings-changed': ['这个会话的档位、审批设置或权限变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
   shutdown: ['审批服务已停止', '服务恢复后可以再申请'],
 };

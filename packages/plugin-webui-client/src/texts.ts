@@ -559,7 +559,7 @@ const SOURCE = {
   settledInSubtask: '子任务里不出审批卡',
   settledByTimeout: '等待超时',
   settledByNextMessage: '卡在等时来了别的消息',
-  settledBySettingsChanged: '会话的档位或审批设置变了',
+  settledBySettingsChanged: '会话的档位、审批设置或权限变了',
   settledByTurnEnded: '回合已结束',
   settledByShutdown: '审批服务已停止',
   settledApproved: '已批准{turn, select, yes {，这一轮都批} other {}}，{time}',

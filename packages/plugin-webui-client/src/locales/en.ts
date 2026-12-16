@@ -574,7 +574,7 @@ export default defineLocale<Source>()({
   settledInSubtask: 'No approval cards inside subtasks',
   settledByTimeout: 'Timed out',
   settledByNextMessage: 'Another message came in while the card was waiting',
-  settledBySettingsChanged: 'The session’s access tier or approval settings changed',
+  settledBySettingsChanged: 'The session’s access tier, approval settings or permissions changed',
   settledByTurnEnded: 'Turn ended',
   settledByShutdown: 'Approval service stopped',
   settledApproved: 'Approved{turn, select, yes {, for this turn} other {}}, {time}',

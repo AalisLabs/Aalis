@@ -1136,7 +1136,7 @@ describe('回给模型的话', () => {
     );
     expect(message(roomAbsent)).toBe(message(absent));
     expect(message(changed)).toBe(
-      '需要批准的操作没有执行。原因：这个会话的档位或审批设置变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
+      '需要批准的操作没有执行。原因：这个会话的档位、审批设置或权限变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
     );
     expect(message(roomEnded)).toMatch(/原因：发起它的回合已结束.*能否再申请：/);
     for (const r of [absent, roomAbsent, changed, roomEnded]) expect(message(r)).not.toContain('owner');
@@ -1348,7 +1348,7 @@ describe('日志', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(infos.filter(message => message.startsWith('审批'))).toEqual([
-      `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位或审批设置变了，这张卡已撤掉）`,
+      `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位、审批设置或权限变了，这张卡已撤掉）`,
       `审批结算：会话 ${mine}，工具 exec，批准（有人应答）`,
       `审批结算：会话 ${mine}，工具 exec，过期（等了 30 秒没有人应答）`,
     ]);

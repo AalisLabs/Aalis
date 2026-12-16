@@ -696,7 +696,7 @@ describe('审批卡', () => {
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const status = log.getByRole('button', { name: /Run make/ }).querySelector('.tool-line-status') as HTMLElement;
     expect(status.getAttribute('title')).toBe(
-      'Cancelled, The session’s access tier or approval settings changed, 09:05',
+      'Cancelled, The session’s access tier, approval settings or permissions changed, 09:05',
     );
     expect(getComputedStyle(status).maxWidth).toBe('50%');
   });

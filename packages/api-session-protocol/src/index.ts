@@ -539,7 +539,7 @@ const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
  * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、子任务里不出卡、超时、
- * 卡在等时来了别的消息、会话的档位或审批设置变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
+ * 卡在等时来了别的消息、会话的档位、审批设置或权限变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
  * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
 export const ApprovalSettlementSchema = z.object({

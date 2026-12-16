@@ -56,7 +56,7 @@ export interface ApprovalRequest {
   asks?: string[];
   /** 这个人能不能批这一张，由发起方给，按应答的那一刻判 */
   canAnswer: (who: ApprovalIdentity) => boolean;
-  /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位或审批设置变了 */
+  /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位、审批设置或权限变了 */
   stale?: AbortSignal;
 }
 
@@ -126,7 +126,7 @@ export interface Approval {
  * - `timeout`：等满时限；
  * - `next-message`：卡还在等的时候，这个会话里来了一条真人发的、要她回的别的消息：当场按拒绝结算（这个会话里排着的一并结算），
  *   那条消息照常交给这一轮；
- * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或审批设置变了；
+ * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位、审批设置或权限变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
  */
