@@ -1,6 +1,6 @@
 import type { BoundTools } from '@aalis/api-tools';
 import { compileExpression } from '../lib/expression.js';
-import { finite, operationHandler, resultJson } from '../lib/numeric.js';
+import { finite, NonFiniteError, operationHandler, resultJson } from '../lib/numeric.js';
 
 /** 积分分段数上限：与同包 primes_in_range 的范围上限一致，远超 Simpson 法实际所需 */
 const MAX_INTEGRAL_N = 1_000_000;
@@ -26,7 +26,7 @@ export function registerCalculusTools(tools: BoundTools): void {
       function: {
         name: 'math_calculus',
         description:
-          '数值微积分工具。支持: derivative(数值导数)、integral(数值定积分-Simpson法)、find_root(方程求根-牛顿法/二分法)、limit_sequence(数列极限近似)。表达式中用 x 表示自变量，支持与 math_eval 相同的函数和运算符。',
+          '数值微积分工具。支持: derivative(数值导数)、integral(数值定积分-Simpson法)、find_root(方程求根-牛顿法/二分法，区间内函数要连续)、limit_sequence(数列极限近似)。表达式中用 x 表示自变量，支持与 math_eval 相同的函数和运算符。',
         parameters: {
           type: 'object',
           properties: {
@@ -66,20 +66,46 @@ export function registerCalculusTools(tools: BoundTools): void {
       switch (op) {
         case 'derivative': {
           const xVal = finite(initial);
-          if (order === 1) {
-            const h = differenceStep(xVal, evalFn(xVal), 17);
-            // 五点差分公式 (更精确)
-            const d =
-              (8 * (evalFn(xVal + h) - evalFn(xVal - h)) - (evalFn(xVal + 2 * h) - evalFn(xVal - 2 * h))) / (12 * h);
-            return resultJson({ expression: expr, x: xVal, derivative: d, order: 1 });
+          if (order !== 1 && order !== 2) return JSON.stringify({ error: '仅支持 1 阶和 2 阶导数' });
+          const fx = evalFn(xVal);
+          // 采样点可能越出定义域，这一步没有估计值，也不能跨过它比较收敛性。
+          const sample = (offset: number) => {
+            try {
+              return evalFn(xVal + offset);
+            } catch (err) {
+              if (err instanceof NonFiniteError) return NaN;
+              throw err;
+            }
+          };
+          let step = differenceStep(xVal, fx, 3);
+          let previous = NaN;
+          let best = { derivative: 0, error: Infinity };
+          // 步长大时差分公式不准，步长小时函数值的舍入误差除以步长后变大，取估计的相对误差最小的一步。
+          // 按无理数比例缩小，避免相邻步长都恰好跨过整数个周期。用实际可表示的间距作分母。
+          for (let i = 0; i < 40 && step >= Math.abs(xVal) * Number.EPSILON; i++, step /= Math.sqrt(5)) {
+            const h = Math.abs(xVal) + step - Math.abs(xVal);
+            const right = sample(h) - fx,
+              left = sample(-h) - fx;
+            const farRight = sample(2 * h) - fx,
+              farLeft = sample(-2 * h) - fx;
+            // 两侧不一致时中心差分仍可能相消，另比较二阶精度的左右单边差分。
+            let derivative: number, gap: number;
+            if (order === 1) {
+              derivative = (8 * (right - left) - (farRight - farLeft)) / (12 * h);
+              gap = Math.abs(4 * (right + left) - (farRight + farLeft)) / (2 * h);
+            } else {
+              derivative = (right + left) / (h * h);
+              const outer = sample(3 * h) - sample(-3 * h);
+              gap = Math.abs(4 * (farRight - farLeft) - 5 * (right - left) - outer) / (h * h);
+            }
+            const rounding = (2 * Number.EPSILON * (Math.abs(fx) + Math.abs(right) + Math.abs(left))) / h ** order;
+            const error =
+              (Math.max(gap, Math.abs(derivative - previous)) + rounding) / Math.max(1, Math.abs(derivative));
+            if (error < best.error) best = { derivative, error };
+            previous = derivative;
           }
-          if (order === 2) {
-            const fx = evalFn(xVal);
-            const h = differenceStep(xVal, fx, 13);
-            const d2 = (evalFn(xVal + h) - 2 * fx + evalFn(xVal - h)) / (h * h);
-            return resultJson({ expression: expr, x: xVal, derivative: d2, order: 2 });
-          }
-          return JSON.stringify({ error: '仅支持 1 阶和 2 阶导数' });
+          if (best.error <= 1e-6) return resultJson({ expression: expr, x: xVal, derivative: best.derivative, order });
+          throw new Error('导数未收敛，函数在这一点变化太快、不光滑，或函数值太大、算不出差别');
         }
 
         case 'integral': {

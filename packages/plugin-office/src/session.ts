@@ -3,7 +3,6 @@ import { createBoundedMap } from '@aalis/util-bounded-map';
 type DocType = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 
 interface DocSession {
-  id: string;
   type: DocType;
   filename: string;
   saving?: boolean;
@@ -22,7 +21,7 @@ export class DocSessionManager {
 
   create(type: DocType, filename: string, doc: unknown): string {
     const id = `doc-${crypto.randomUUID().slice(0, 8)}`;
-    this.sessions.set(id, { id, type, filename, doc });
+    this.sessions.set(id, { type, filename, doc });
     return id;
   }
 
@@ -31,7 +30,6 @@ export class DocSessionManager {
     const session = this.require(id, type);
     session.saving = true;
     return {
-      id,
       doc: session.doc,
       filename: session.filename,
       assertCurrent: () => {

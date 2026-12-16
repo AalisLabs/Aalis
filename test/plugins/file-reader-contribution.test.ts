@@ -346,10 +346,7 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       expect(text).toContain('read_uploaded_file');
       expect(text).toContain('list_uploaded_files');
 
-      // turn-context 锚位可判伪：IDN/KN 两个探针钉住头部区（identity/knowledge
-      // 仍在历史前），file-reader 块必须落在历史**之后**、最后一条 user 之前——
-      // 文件清单的 build 读最后一条 user 消息判断"本轮是否新上传"，内容随当前轮
-      // 变，放历史前会掐断前缀缓存（见 api-agent 的 PromptAnchor 契约注释）。
+      // IDN 和 KN 在历史前。文件清单随本轮输入的附件变化，放在历史之后、最后一条用户消息之前，保留可缓存的前缀。
       const idnIdx = messages.findIndex(m => String(m.content) === 'IDN');
       const knIdx = messages.findIndex(m => String(m.content) === 'KN');
       const frIdx = messages.indexOf(injected as Message);
@@ -415,13 +412,11 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
     }
   });
 
-  it('多轮对话：文件描述在往轮 user、最后一条 user 无新上传 → 走历史清单分支', async () => {
+  it('往轮消息含文件描述，本轮输入没有附件时只列历史文件', async () => {
     const fx = await setup();
     try {
       const old = await fx.upload('s-1', 'old.txt', '往轮上传的正文');
 
-      // 判定「本轮是否新上传」只看倒序第一条 user；往轮 user 虽含 [文件: 描述，
-      // 不该把本轮误判成新上传
       const { injected } = await assemble(fx, {
         sessionId: 's-1',
         history: [
@@ -443,7 +438,7 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
     }
   });
 
-  it('多轮对话：最后一条 user 带新上传描述 → 走本轮新上传分支，往轮文件归历史段', async () => {
+  it('本轮输入携带新上传的附件时，清单将本轮文件与历史文件分列', async () => {
     const fx = await setup();
     try {
       const old = await fx.upload('s-1', 'old.txt', '往轮上传的正文');
@@ -903,10 +898,10 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     }
   });
 
-  it('DOCX 内嵌图片按文件头认类型：扩展名写成 png 的 JPEG 按 image/jpeg 交给识别，认不出的（如 EMF）跳过', async () => {
+  it('DOCX 按文件头识别内嵌图片，跳过未知格式，限一张时只识别第一张有效图片', async () => {
     const seen: string[] = [];
     const fx = await setup(
-      {},
+      { maxDocImages: 1 },
       {
         media: {
           async describeImage(uri: string) {
@@ -918,11 +913,13 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     );
     try {
       const docx = minimalDocx(['正文'], {
-        'image1.png': JPEG_HEAD,
-        'image2.emf': Buffer.from([0x01, 0x00, 0x00, 0x00, 0x6c, 0x00, 0x00, 0x00]),
+        'image1.emf': Buffer.from([0x01, 0x00, 0x00, 0x00, 0x6c, 0x00, 0x00, 0x00]),
+        'image2.png': JPEG_HEAD,
+        'image3.png': PNG_HEAD,
       });
       const { desc } = await fx.upload('s-t', 'pics.docx', docx, DOCX_MIME);
       expect(seen).toEqual([`data:image/jpeg;base64,${JPEG_HEAD.toString('base64')}`]);
+      expect(desc).toContain('文档内图片 (1)');
       expect(desc).toContain('[图片1: 一张照片]');
     } finally {
       await fx.dispose();

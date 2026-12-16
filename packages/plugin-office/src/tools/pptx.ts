@@ -3,7 +3,17 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
+import {
+  type CellValue,
+  cellRow,
+  checkImageSize,
+  documentPath,
+  loadImage,
+  type OfficeLocal,
+  saveLocal,
+  saveParameters,
+  xmlText,
+} from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -31,6 +41,16 @@ const LAYOUT_DIMS: Record<string, [number, number]> = {
 type Bounds = { x: number; y: number; w: number; h: number };
 type TextStyle = Pick<PptxGenJS.TextPropsOptions, 'color' | 'fontSize' | 'bold'>;
 type ElementArgs = { docId: string; slideNumber?: number } & Partial<Bounds>;
+
+// 库直接拼接母版名和字体名，正文、图表文字和文档属性由库转义。
+function xmlAttribute(name: string) {
+  return xmlText(name)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
 
 /** 将元素位置和尺寸限制在幻灯片可见区域内 */
 function clampBounds(state: PptState, bounds: Partial<Bounds>, defaults: Bounds) {
@@ -422,7 +442,7 @@ export function registerPptTools(
       const { docId, count = 1, masterName, background } = args as SlideArgs;
       const state = requireState(docId);
       if (count < 1 || count > 50) throw new Error('幻灯片数量必须是 1 到 50 的整数');
-      const opts = masterName ? { masterName } : {};
+      const opts = masterName ? { masterName: xmlAttribute(masterName) } : {};
 
       const added: number[] = [];
       for (let i = 0; i < count; i++) {
@@ -504,7 +524,7 @@ export function registerPptTools(
         align: options.align,
         valign: options.valign,
         fontSize: options.fontSize || undefined,
-        fontFace: options.fontFace || undefined,
+        fontFace: options.fontFace ? xmlAttribute(options.fontFace) : undefined,
         color: options.color || undefined,
         bold: options.bold,
       };
@@ -515,7 +535,7 @@ export function registerPptTools(
             bold: rt.bold,
             italic: rt.italic,
             fontSize: rt.fontSize || undefined,
-            fontFace: rt.fontFace || undefined,
+            fontFace: rt.fontFace ? xmlAttribute(rt.fontFace) : undefined,
             color: rt.color || undefined,
             breakLine: rt.breakLine,
           },
@@ -564,7 +584,9 @@ export function registerPptTools(
       const { docId, slideNumber, source, ...position } = args as ElementArgs & { source: string };
       const state = requireState(docId);
       const slide = getSlide(state, slideNumber);
+      checkImageSize(position.w, position.h);
       const { buffer, format } = await loadImage(local, network, source, callCtx);
+      callCtx.signal?.throwIfAborted();
       if (!PPTX_IMAGE_FORMATS.has(format.format)) throw new Error(`PPT 不支持 ${format.format} 图片`);
 
       const bounds = clampBounds(state, position, { x: 0.5, y: 0.5, w: 5, h: 3.75 });
@@ -696,11 +718,23 @@ export function registerPptTools(
       const slide = getSlide(state, slideNumber);
       const bounds = clampBounds(state, position, { x: 0.5, y: 1, w: 9, h: 5 });
       if (!data.length) throw new Error('图表至少需要一个数据系列');
-      const series = data.map(({ name, labels, values }) => {
+      const series: PptxGenJS.OptsChartData[] = data.map(({ name, labels, values }) => {
         if (!values.length || values.length !== labels.length)
           throw new Error('图表系列的数据值不能为空，且须与分类标签数量一致');
-        return { name: xmlText(name), labels: labels.map(xmlText), values };
+        return { name: xmlText(name), labels: chartType === 'scatter' ? undefined : labels.map(xmlText), values };
       });
+      if (chartType === 'scatter') {
+        // 库把第一列作为所有系列共用的横坐标，后续每列是一组纵坐标。
+        const coordinate = (label: string) => (label.trim() ? Number(label) : NaN);
+        const [first, ...rest] = data;
+        const x = first.labels.map(coordinate);
+        if (
+          !x.every(Number.isFinite) ||
+          rest.some(({ labels }) => labels.length !== x.length || labels.some((v, i) => coordinate(v) !== x[i]))
+        )
+          throw new Error('散点图各系列的标签须为同一组数值');
+        series.unshift({ name: 'X', values: x });
+      }
       slide.addChart(state.pptx.ChartType[chartType], series, {
         ...bounds,
         showTitle: !!title,
@@ -725,7 +759,7 @@ export function registerPptTools(
             docId: { type: 'string', description: '文档会话 ID' },
             slideNumber: { type: 'integer', description: '幻灯片编号' },
             headers: { type: 'array', items: { type: 'string' }, description: '表头' },
-            rows: { type: 'array', items: { type: 'array', items: {} }, description: '数据行' },
+            rows: { type: 'array', items: cellRow, description: '数据行' },
             x: { type: 'number', description: 'X 位置（英寸），默认 0.5' },
             y: { type: 'number', description: 'Y 位置（英寸），默认 1' },
             w: { type: 'number', description: '宽度（英寸），默认 9' },
@@ -741,7 +775,7 @@ export function registerPptTools(
     async handler(args) {
       type TableArgs = ElementArgs & {
         headers?: string[];
-        rows: unknown[][];
+        rows: CellValue[][];
         headerColor?: string;
         headerFontColor?: string;
         fontSize?: number;
@@ -946,7 +980,7 @@ export function registerPptTools(
       }
 
       state.pptx.defineSlideMaster({
-        title: name,
+        title: xmlAttribute(name),
         background: background?.color ? { color: background.color } : undefined,
         objects: masterObjects.length > 0 ? masterObjects : undefined,
       });
@@ -977,7 +1011,7 @@ export function registerPptTools(
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
       const path = await saveLocal(local, callCtx, session, buffer, filename);
       const slideCount = state.slides.length;
-      sessions.remove(session.id);
+      sessions.remove(docId);
       return JSON.stringify({
         success: true,
         path,

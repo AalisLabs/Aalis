@@ -23,7 +23,15 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
+import {
+  checkImageSize,
+  documentPath,
+  loadImage,
+  type OfficeLocal,
+  saveLocal,
+  saveParameters,
+  xmlText,
+} from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -35,7 +43,15 @@ const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 
 
 interface WordDocument {
   state: DocState;
-  meta: Record<string, unknown>;
+  title?: string;
+  author?: string;
+  headerFooter?: {
+    header?: string;
+    footer?: string;
+    headerAlignment?: 'left' | 'center' | 'right';
+    footerAlignment?: 'left' | 'center' | 'right';
+    showPageNumber?: boolean;
+  };
 }
 
 interface DocState {
@@ -199,9 +215,7 @@ export function registerDocxTools(
           paragraphDefaults: { ...preset?.paragraphDefaults },
         },
       };
-      // 存储元数据，最终 save 时构建 Document
-      const meta = { title: title || undefined, author: author || undefined };
-      const docId = sessions.create('docx', filename, { state, meta } satisfies WordDocument);
+      const docId = sessions.create('docx', filename, { state, title, author } satisfies WordDocument);
       return JSON.stringify({
         docId,
         filename,
@@ -493,7 +507,9 @@ export function registerDocxTools(
       type ImageArgs = { docId: string; source: string; width?: number; height?: number; alignment?: string };
       const { docId, source, width: w, height: h, alignment } = args as ImageArgs;
       documentOf(docId);
+      checkImageSize(w, h);
       const { buffer, format } = await loadImage(local, network, source, callCtx);
+      callCtx.signal?.throwIfAborted();
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
       const size = w && h ? null : completeImageSize(buffer);
@@ -636,13 +652,8 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { docId, header, footer, headerAlignment, footerAlignment, showPageNumber } = args;
-      const { meta } = documentOf(docId as string);
-      meta.headerText = header || undefined;
-      meta.footerText = footer || undefined;
-      meta.headerAlignment = headerAlignment ?? 'center';
-      meta.footerAlignment = footerAlignment ?? 'center';
-      meta.showPageNumber = showPageNumber ?? false;
+      const { docId, ...headerFooter } = args as { docId: string } & WordDocument['headerFooter'];
+      documentOf(docId).headerFooter = headerFooter;
       return JSON.stringify({ success: true, message: '页眉/页脚设置已保存' });
     },
   });
@@ -714,33 +725,32 @@ export function registerDocxTools(
     async handler(args, callCtx) {
       const { docId, filename } = args as { docId: string; filename?: string };
       using session = sessions.beginSave(docId, 'docx');
-      const { state, meta } = session.doc as WordDocument;
-
-      // 构建 header/footer
+      const { state, title, author: creator, headerFooter = {} } = session.doc as WordDocument;
+      const { header, footer, headerAlignment = 'center', footerAlignment = 'center', showPageNumber } = headerFooter;
       const headers: Record<string, Header> = {};
       const footers: Record<string, Footer> = {};
 
-      if (meta.headerText) {
+      if (header) {
         headers.default = new Header({
           children: [
             new Paragraph({
-              alignment: alignMap[String(meta.headerAlignment)],
-              children: splitTextToRuns(String(meta.headerText), { italics: true, size: 18 }),
+              alignment: alignMap[headerAlignment],
+              children: splitTextToRuns(header, { italics: true, size: 18 }),
             }),
           ],
         });
       }
-      if (meta.footerText || meta.showPageNumber) {
-        const footerChildren = meta.footerText ? splitTextToRuns(String(meta.footerText), { size: 18 }) : [];
+      if (footer || showPageNumber) {
+        const footerChildren = footer ? splitTextToRuns(footer, { size: 18 }) : [];
         // 页码是 Word 域，打开时按所在页渲染；与页脚文字同处一行时用分隔符隔开
-        if (meta.showPageNumber) {
-          if (meta.footerText) footerChildren.push(new TextRun({ text: ' | ', size: 18 }));
+        if (showPageNumber) {
+          if (footer) footerChildren.push(new TextRun({ text: ' | ', size: 18 }));
           footerChildren.push(new TextRun({ children: [PageNumber.CURRENT], size: 18 }));
         }
         footers.default = new Footer({
           children: [
             new Paragraph({
-              alignment: alignMap[String(meta.footerAlignment)],
+              alignment: alignMap[footerAlignment],
               children: footerChildren,
             }),
           ],
@@ -748,8 +758,8 @@ export function registerDocxTools(
       }
 
       const doc = new Document({
-        title: meta.title ? xmlText(String(meta.title)) : undefined,
-        creator: xmlText(meta.author ? String(meta.author) : author),
+        title: title ? xmlText(title) : undefined,
+        creator: xmlText(creator || author),
         numbering: {
           config: [true, false].map(ordered => ({
             reference: listReference(ordered),
@@ -772,7 +782,7 @@ export function registerDocxTools(
 
       const buffer = await Packer.toBuffer(doc);
       const path = await saveLocal(local, callCtx, session, buffer, filename);
-      sessions.remove(session.id);
+      sessions.remove(docId);
       return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
     },
   });

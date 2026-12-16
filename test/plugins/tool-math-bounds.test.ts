@@ -308,18 +308,20 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
     for (const n of numbers) {
       const factors = trialFactors(n);
       const divisors = range(1, Math.abs(n)).filter(d => n % d === 0);
-      const totient =
-        n > 0 ? factors.reduce((acc, { factor, count }) => acc * factor ** (count - 1) * (factor - 1), 1) : 0;
+      const totient = n > 0 ? factors.reduce((acc, f) => acc * f.factor ** (f.count - 1) * (f.factor - 1), 1) : 0;
+      const isPerfect = n > 0 && divisors.reduce((a, b) => a + b, 0) === 2 * n;
       expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: trialIsPrime(n) });
-      expect(await call({ operation: 'prime_factors', n })).toEqual({ n, factors });
       expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient });
+      expect(await call({ operation: 'is_perfect', n })).toEqual({ n, isPerfect });
+      const decomposition = await call({ operation: 'prime_factors', n });
       const result = await call({ operation: 'divisors', n });
-      if (n === 0) expect(result.error).toMatch(/无穷/);
-      else expect(result).toEqual({ n, divisors });
-      expect(await call({ operation: 'is_perfect', n })).toEqual({
-        n,
-        isPerfect: n > 0 && divisors.reduce((a, b) => a + b, 0) === 2 * n,
-      });
+      if (n === 0) {
+        expect(decomposition.error).toMatch(/零/);
+        expect(result.error).toMatch(/无穷/);
+        continue;
+      }
+      expect(decomposition).toEqual({ n, factors });
+      expect(result).toEqual({ n, divisors });
     }
   });
 

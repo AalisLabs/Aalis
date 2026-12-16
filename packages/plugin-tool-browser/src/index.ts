@@ -609,13 +609,9 @@ function runBrowserTools(caps: Caps): void {
             closedPageId = oldest;
           },
           async (send, id, slot) => {
-            await send('goto', () =>
-              slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
-            );
+            await send('goto', () => slot.page.goto(targetUrl, { waitUntil: 'networkidle2' }));
             if (waitFor) {
-              const element = await send('waitForSelector', () =>
-                slot.page.waitForSelector(waitFor, { timeout: config.defaultTimeout }),
-              );
+              const element = await send('waitForSelector', () => slot.page.waitForSelector(waitFor));
               await element?.dispose();
             }
             await refreshTitle(slot, send);
@@ -671,7 +667,7 @@ function runBrowserTools(caps: Caps): void {
             selector
               ? slot.page.evaluate((sel: string) => {
                   const el = document.querySelector(sel) as HTMLElement | null;
-                  return el?.innerText ?? `未找到元素: ${sel}`;
+                  return el ? (el.innerText ?? el.textContent) : `未找到元素: ${sel}`;
                 }, selector)
               : slot.page.evaluate(bodyText),
           );
@@ -757,12 +753,21 @@ function runBrowserTools(caps: Caps): void {
         await usePage(pageId, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
           if (clear) {
-            await send('click', () => slot.page.click(selector, { clickCount: 3 }));
-            if (text === '') await send('press', () => slot.page.keyboard.press('Backspace'));
+            await send('selectAll', () =>
+              slot.page.$eval(selector, el => {
+                const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+                if (!(el instanceof HTMLElement) || (!input && !el.isContentEditable))
+                  throw new Error('目标元素不可编辑');
+                el.focus();
+                if (input) el.select();
+                else window.getSelection()!.selectAllChildren(el);
+              }),
+            );
+            await send('press', () => slot.page.keyboard.press('Backspace'));
           }
           // 同 page.type 先聚焦、再逐字发键，每个字之前看信号：同一页上还有别的调用在用时停下不关页，整段输入会把余下的字敲完
           await send('type', async () => {
-            await slot.page.focus(selector);
+            if (!clear) await slot.page.focus(selector);
             for (const char of text) {
               callCtx.signal?.throwIfAborted();
               await slot.page.keyboard.type(char);

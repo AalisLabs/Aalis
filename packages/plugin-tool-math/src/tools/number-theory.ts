@@ -110,8 +110,11 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
         }
         case 'is_prime':
           return JSON.stringify({ n, isPrime: isPrime(Math.round(n)) });
-        case 'prime_factors':
-          return JSON.stringify({ n, factors: primeFactors(Math.round(n)) });
+        case 'prime_factors': {
+          const value = Math.round(n);
+          if (value === 0) throw new Error('零没有有限的质因数分解');
+          return JSON.stringify({ n, factors: primeFactors(value) });
+        }
         case 'nth_prime': {
           const index = Math.round(n);
           if (index < 1 || index > 100000) return JSON.stringify({ error: 'n 应在 1-100000 之间' });

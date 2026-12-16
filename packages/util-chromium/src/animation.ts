@@ -35,13 +35,13 @@ export const PAUSE_AND_PROBE = `(() => {
   let max = 0;
   for (const svg of document.querySelectorAll('svg')) {
     try { svg.pauseAnimations(); } catch {}
-    for (const el of svg.querySelectorAll('animate,animateTransform,animateMotion,set')) {
-      count += 1;
-      try {
-        const d = el.getSimpleDuration();
-        if (Number.isFinite(d)) max = Math.max(max, d * 1000);
-      } catch {}
-    }
+  }
+  for (const el of document.querySelectorAll('svg :is(animate,animateTransform,animateMotion,set)')) {
+    count += 1;
+    try {
+      const d = el.getSimpleDuration();
+      if (Number.isFinite(d)) max = Math.max(max, d * 1000);
+    } catch {}
   }
   for (const a of document.getAnimations()) {
     try {

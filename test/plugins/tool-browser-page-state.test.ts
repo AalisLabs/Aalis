@@ -73,7 +73,12 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     },
     url: () => url,
     title: async () => url,
-    evaluate: async (fn: (n: number) => unknown, n?: number) => (n === undefined ? `正文 ${url}` : fn(n)),
+    evaluate: async (fn: (arg: string | number) => unknown, arg?: string | number) =>
+      arg === undefined ? `正文 ${url}` : fn(arg),
+    $eval: async (selector: string, fn: (el: Element) => void) => {
+      focused = selector;
+      fn(document.querySelector(selector)!);
+    },
     async bringToFront() {},
     waitForSelector: async () => {
       throw new Error('等待超时');
@@ -88,6 +93,14 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       },
       press: async (k: string) => {
         pressed.push(k);
+        if (k === 'Backspace') {
+          const el = document.activeElement;
+          pressed.push(
+            el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+              ? el.value.slice(el.selectionStart!, el.selectionEnd!)
+              : document.getSelection()!.toString(),
+          );
+        }
       },
     },
     close,
@@ -381,4 +394,38 @@ it('截图只阻塞本页，排队期间页面关闭就不再输入', async () =
   await shot;
   expect(await queued).toHaveProperty('error');
   expect(inputs).toEqual({ '#b': 'a' });
+});
+
+it('读取元素优先用可见文字，SVG 取文本内容，缺失时才报未找到', async () => {
+  const { call, pageId } = await setup();
+  document.body.innerHTML = '<svg><text>销售额</text><g/></svg><p>隐藏</p>';
+  Object.assign(document.querySelector('p')!, { innerText: '可见' });
+  const read = async (selector: string) => (await call('get_text', { pageId, selector })).text;
+  expect(await read('text')).toContain('销售额');
+  expect(await read('p')).toContain('可见');
+  expect(await read('g')).not.toContain('未找到元素');
+  expect(await read('#missing')).toContain('未找到元素: #missing');
+});
+
+it.each([
+  ['<input value="原文">', '原文', '新'],
+  ['<textarea>一\n二\n三</textarea>', '一\n二\n三', ''],
+  ['<div contenteditable tabindex="0">甲<b>乙</b></div>', '甲乙', '新'],
+])('清空 %s 时先全选再退格，随后逐字输入', async (html, original, text) => {
+  const { call, pageId, pressed, inputs } = await setup();
+  document.body.innerHTML = html;
+  const el = document.body.firstElementChild!;
+  Object.defineProperty(el, 'isContentEditable', { value: el.hasAttribute('contenteditable') });
+  expect(await call('type', { pageId, selector: el.localName, text })).toEqual({ ok: true });
+  expect(document.activeElement).toBe(el);
+  expect(pressed).toEqual(['Backspace', original]);
+  expect(inputs[el.localName] ?? '').toBe(text);
+});
+
+it('选中不可编辑的元素时不向页面发键', async () => {
+  const { call, pageId, pressed, inputs } = await setup();
+  document.body.innerHTML = '<div>正文</div>';
+  expect(await call('type', { pageId, selector: 'div', text: '新' })).toHaveProperty('error');
+  expect(pressed).toEqual([]);
+  expect(inputs).toEqual({});
 });

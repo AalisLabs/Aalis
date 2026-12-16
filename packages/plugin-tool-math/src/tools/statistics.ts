@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { finite, operationHandler, resultJson, vector } from '../lib/numeric.js';
+import { finite, mean, operationHandler, resultJson, sum, vector } from '../lib/numeric.js';
 
 const operations = [
   'summary',
@@ -93,10 +93,6 @@ export function registerStatisticsTools(tools: BoundTools): void {
 
 // ===== 统计函数 =====
 
-function mean(data: number[]): number {
-  return data.reduce((a, b) => a + b, 0) / data.length;
-}
-
 function sortedData(data: number[]) {
   return [...data].sort((a, b) => a - b);
 }
@@ -119,10 +115,10 @@ function mode(data: number[]): number[] {
 const isConstant = (data: number[]) => data.every(x => x === data[0]);
 
 function moments(data: number[]) {
-  const sum = data.reduce((a, b) => a + b, 0);
-  const m = isConstant(data) ? data[0] : sum / data.length;
-  const squares = finite(data.reduce((s, x) => s + (x - m) ** 2, 0));
-  return { sum, mean: m, variance: squares / data.length, sampleVariance: squares / (data.length - 1) };
+  // 各阶中心矩和标准分数都用相对首项的均值，只有输出均值时才加回首项。
+  const m = mean(data, data[0]);
+  const squares = finite(data.reduce((s, x) => s + (x - data[0] - m) ** 2, 0));
+  return { mean: m, variance: squares / data.length, sampleVariance: squares / (data.length - 1) };
 }
 function percentile(sorted: number[], p: number) {
   const idx = (p / 100) * (sorted.length - 1);
@@ -135,14 +131,15 @@ function percentile(sorted: number[], p: number) {
 function regression(x: number[], y: number[], correlationOnly: boolean) {
   if (isConstant(x) || isConstant(y)) throw new Error('常量序列的相关系数或决定系数无定义');
   const n = x.length;
-  const mx = mean(x),
-    my = mean(y);
+  // 先平移再求均值，避免时间戳等大基数吞掉相邻样本的差值。
+  const mx = mean(x, x[0]),
+    my = mean(y, y[0]);
   let ssxy = 0,
     ssxx = 0,
     ssyy = 0;
   for (let i = 0; i < n; i++) {
-    const dx = x[i] - mx,
-      dy = y[i] - my;
+    const dx = x[i] - x[0] - mx,
+      dy = y[i] - y[0] - my;
     ssxy += dx * dy;
     ssxx += dx * dx;
     ssyy += dy * dy;
@@ -150,7 +147,7 @@ function regression(x: number[], y: number[], correlationOnly: boolean) {
   const correlation = ssxy / Math.sqrt(finite(ssxx)) / Math.sqrt(finite(ssyy));
   if (correlationOnly) return { correlation };
   const slope = ssxy / ssxx;
-  const intercept = my - slope * mx;
+  const intercept = y[0] - slope * x[0] + (my - slope * mx);
   const rSquared = correlation ** 2;
   const sign = intercept >= 0 ? '+' : '-';
   const equation = `y = ${slope.toFixed(6)}x ${sign} ${Math.abs(intercept).toFixed(6)}`;
@@ -161,20 +158,20 @@ function zscores(data: number[]): number[] {
   const { mean: m, variance } = moments(data);
   const s = Math.sqrt(variance);
   if (!s) throw new Error('常量序列无法标准化');
-  return data.map(x => (x - m) / s);
+  return data.map(x => (x - data[0] - m) / s);
 }
 
 function describeSummary(data: number[]) {
   const sorted = sortedData(data);
   const n = data.length;
-  const { mean: m, sum, variance, sampleVariance } = moments(data);
+  const { mean: m, variance, sampleVariance } = moments(data);
   const q1 = percentile(sorted, 25),
     q3 = percentile(sorted, 75);
   const sampleStdev = Math.sqrt(sampleVariance);
   return {
     count: n,
-    mean: m,
-    sum,
+    mean: data[0] + m,
+    sum: sum(data),
     median: median(sorted),
     mode: mode(data),
     min: sorted[0],
@@ -192,13 +189,13 @@ function describeSummary(data: number[]) {
 }
 function skewness(data: number[], m: number, s: number) {
   const n = data.length;
-  const sum = data.reduce((acc, x) => acc + ((x - m) / s) ** 3, 0);
+  const sum = data.reduce((acc, x) => acc + ((x - data[0] - m) / s) ** 3, 0);
   return (n / ((n - 1) * (n - 2))) * sum;
 }
 
 function kurtosis(data: number[], m: number, s: number) {
   const n = data.length;
-  const sum = data.reduce((acc, x) => acc + ((x - m) / s) ** 4, 0);
+  const sum = data.reduce((acc, x) => acc + ((x - data[0] - m) / s) ** 4, 0);
   const excess = ((n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))) * sum - (3 * (n - 1) ** 2) / ((n - 2) * (n - 3));
   return excess;
 }

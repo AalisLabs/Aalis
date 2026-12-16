@@ -12,6 +12,15 @@ export function xmlText(text: string): string {
   );
 }
 
+export type CellValue = string | number | boolean | null;
+export const cellRow = { type: 'array', items: { type: ['string', 'number', 'boolean', 'null'] } };
+
+export function checkImageSize(width?: number, height?: number) {
+  for (const side of [width, height]) {
+    if (side !== undefined && (!Number.isFinite(side) || side <= 0)) throw new Error('图片宽高必须是有限正数');
+  }
+}
+
 /** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
 export interface OfficeLocal {
   readonly reach: ReachService;

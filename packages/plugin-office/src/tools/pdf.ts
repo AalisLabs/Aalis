@@ -119,13 +119,12 @@ export function registerPdfTools(
     async handler(args) {
       type TextArgs = { docId: string; text: string; fontSize?: number; bold?: boolean; color?: string; x?: number };
       const { docId, text, fontSize: size, bold, color: ink = 'black', x: left } = args as TextArgs;
-      const session = sessions.require(docId, 'pdf');
-      const state = session.doc as PdfState;
+      const state = sessions.require(docId, 'pdf').doc as PdfState;
 
       const fontSize = size || 12;
       const fontKey = bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
       const font = await state.pdfDoc.embedFont(fontKey);
-      sessions.require(session.id);
+      sessions.require(docId);
 
       const colors: Record<string, string> = {
         red: 'ff0000',
@@ -198,7 +197,7 @@ export function registerPdfTools(
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
       const path = await saveLocal(local, callCtx, session, Buffer.from(pdfBytes), filename);
-      sessions.remove(session.id);
+      sessions.remove(docId);
       return JSON.stringify({
         success: true,
         path,

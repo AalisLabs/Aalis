@@ -7,56 +7,33 @@ import { formatImageSection, recognizeImages } from '../../packages/plugin-file-
 
 describe('recognizeImages', () => {
   it('逐张识别、保持顺序、trim', async () => {
-    const out = await recognizeImages(['a', 'b'], async u => `desc-${u} `, { maxImages: 10 });
+    const out = await recognizeImages(['a', 'b'], async u => `desc-${u} `);
     expect(out).toEqual(['desc-a', 'desc-b']);
   });
 
-  it('按 maxImages 截断（只识别前 N 张）', async () => {
-    const describe = vi.fn(async (u: string) => `d-${u}`);
-    const out = await recognizeImages(['a', 'b', 'c', 'd'], describe, { maxImages: 2 });
-    expect(out).toEqual(['d-a', 'd-b']);
-    expect(describe).toHaveBeenCalledTimes(2); // 超出的不调用识别
-  });
-
-  it('maxImages<=0 → 不识别', async () => {
-    const describe = vi.fn(async () => 'x');
-    expect(await recognizeImages(['a'], describe, { maxImages: 0 })).toEqual([]);
-    expect(describe).not.toHaveBeenCalled();
-  });
-
   it('单张失败（抛错）跳过，不影响其余', async () => {
-    const out = await recognizeImages(
-      ['a', 'b', 'c'],
-      async u => {
-        if (u === 'b') throw new Error('vision down');
-        return `d-${u}`;
-      },
-      { maxImages: 10 },
-    );
+    const out = await recognizeImages(['a', 'b', 'c'], async u => {
+      if (u === 'b') throw new Error('vision down');
+      return `d-${u}`;
+    });
     expect(out).toEqual(['d-a', 'd-c']);
   });
 
   it('空/空白描述被丢弃', async () => {
-    const out = await recognizeImages(['a', 'b', 'c'], async u => (u === 'b' ? '   ' : `d-${u}`), {
-      maxImages: 10,
-    });
+    const out = await recognizeImages(['a', 'b', 'c'], async u => (u === 'b' ? '   ' : `d-${u}`));
     expect(out).toEqual(['d-a', 'd-c']);
   });
 
   it('最多同时识别三张，结果按输入顺序排列', async () => {
     let active = 0;
     let peak = 0;
-    const out = await recognizeImages(
-      ['a', 'b', 'c', 'd'],
-      async u => {
-        active++;
-        peak = Math.max(peak, active);
-        await new Promise(r => setTimeout(r, 15));
-        active--;
-        return `d-${u}`;
-      },
-      { maxImages: 10 },
-    );
+    const out = await recognizeImages(['a', 'b', 'c', 'd'], async u => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise(r => setTimeout(r, 15));
+      active--;
+      return `d-${u}`;
+    });
     expect(out).toEqual(['d-a', 'd-b', 'd-c', 'd-d']); // 保序
     expect(peak).toBe(3);
   });
@@ -77,7 +54,6 @@ describe('recognizeImages', () => {
   it('整体超时：在飞的识别收到的信号到时断开，返回已完成的部分，之后不再开始新的识别', async () => {
     const { describe, signals } = stallingSlow();
     const out = await recognizeImages(['fast', 'slow', 'slow', 'slow', 'later'], describe, {
-      maxImages: 10,
       timeoutMs: 50,
     });
     expect(signals.map(s => s?.aborted)).toEqual([true, true, true]);
@@ -89,7 +65,6 @@ describe('recognizeImages', () => {
     const { describe, signals } = stallingSlow();
     const ac = new AbortController();
     const pending = recognizeImages(['fast', 'slow', 'slow', 'slow', 'later'], describe, {
-      maxImages: 10,
       signal: ac.signal,
     });
     await vi.waitFor(() => expect(signals).toHaveLength(3));

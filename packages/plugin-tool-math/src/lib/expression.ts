@@ -3,7 +3,7 @@
  * 支持：四则运算、幂运算、括号、常量、数学函数
  */
 
-import { finite } from './numeric.js';
+import { finite, mean, NonFiniteError, sum } from './numeric.js';
 
 // ===== 常量 =====
 const CONSTANTS: Record<string, number> = {
@@ -69,15 +69,17 @@ const FUNCTIONS_2: Record<string, (a: number, b: number) => number> = {
   lcm: (a, b) => Number(lcm(integerArgs('lcm', a, b), MAX_EXACT)),
   comb: (n, k) => Number(combination(...integerArgs('comb', n, k), MAX_EXACT)),
   perm: (n, k) => Number(permutation(...integerArgs('perm', n, k), MAX_EXACT)),
-  log_base: (x: number, base: number) => Math.log(x) / Math.log(base),
+  log_base: (x, base) => {
+    if (base <= 0 || base === 1) throw new Error('对数底数须大于 0 且不等于 1');
+    return Math.log(x) / Math.log(base);
+  },
 };
 
 // ===== 可变参数函数 =====
-const average = (args: number[]) => args.reduce((a, b) => a + b, 0) / args.length;
 const FUNCTIONS_VAR: Record<string, (args: number[]) => number> = {
-  sum: args => args.reduce((a, b) => a + b, 0),
-  avg: average,
-  mean: average,
+  sum,
+  avg: mean,
+  mean,
   product: args => args.reduce((a, b) => a * b, 1),
 };
 
@@ -280,10 +282,10 @@ class Parser {
       const right = this.parseUnary();
       if (op === '*') result *= right;
       else if (op === '/') {
-        if (right === 0) throw new Error('除以零');
+        if (right === 0) throw new NonFiniteError('除以零');
         result /= right;
       } else {
-        if (right === 0) throw new Error('模零');
+        if (right === 0) throw new NonFiniteError('模零');
         result %= right;
       }
       finite(result);

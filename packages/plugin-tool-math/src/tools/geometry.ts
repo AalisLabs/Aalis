@@ -105,10 +105,8 @@ export function registerGeometryTools(tools: BoundTools): void {
             return resultJson({ area });
           }
           // 方式2: 三边长 (海伦公式)
-          const a = finite(sideA),
-            b = finite(sideB),
-            c = finite(sideC);
-          if (a + b > c && a + c > b && b + c > a) {
+          const [a, b, c] = [finite(sideA), finite(sideB), finite(sideC)].sort((x, y) => x - y);
+          if (a + b - c > Number.EPSILON * c) {
             const s = (a + b + c) / 2;
             const area = Math.sqrt(s * (s - a) * (s - b) * (s - c));
             return resultJson({ area, semiPerimeter: s });

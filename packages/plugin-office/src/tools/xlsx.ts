@@ -1,7 +1,15 @@
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
+import {
+  type CellValue,
+  cellRow,
+  documentPath,
+  type OfficeLocal,
+  saveLocal,
+  saveParameters,
+  xmlText,
+} from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -103,6 +111,16 @@ function checkWorkbookSize(ws: ExcelJS.Worksheet, top: number, lastCols: number[
   }
 }
 
+// 合并区域的非首格会把赋值转给首格。只查已有格，失败时不创建行和单元格。
+function mergedChild(row: ExcelJS.Row | undefined, col: number) {
+  const cell = row?.findCell(col);
+  return cell?.type === ExcelJS.ValueType.Merge ? cell.address : undefined;
+}
+
+function formulaText(text: string) {
+  return xmlText(text).replaceAll('"', '""');
+}
+
 function worksheetName(name: string): string {
   if (name.length > 31) throw new Error('工作表名最多 31 个字符');
   return xmlText(name);
@@ -197,7 +215,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
             data: {
               type: 'array',
               description: '二维数据数组，行→列',
-              items: { type: 'array', items: {} },
+              items: cellRow,
             },
             headers: {
               type: 'array',
@@ -213,7 +231,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     async handler(args) {
       const ws = worksheet(args, true);
 
-      type Cells = { startRow?: number; startCol?: number; headers?: string[]; data: unknown[][] };
+      type Cells = { startRow?: number; startCol?: number; headers?: string[]; data: CellValue[][] };
       const { startRow = 1, startCol = 1, headers, data } = args as Cells;
       if (startRow < 1 || startCol < 1 || startCol > MAX_COL) throw new Error('起始行列必须是有效的正整数');
       const rows = headers ? [headers, ...data] : data;
@@ -221,17 +239,16 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
       checkWorkbookSize(ws, startRow, lastCols);
 
-      // 合并区域的非首格会把赋值转给首格。先查已有格，整批通过后才创建行和单元格。
       const conflicts: string[] = [];
       const values = rows.map((row, r) => {
         const existing = ws.findRow(startRow + r);
         return row.map((v, c) => {
-          const cell = existing?.findCell(startCol + c);
-          if (cell?.type === ExcelJS.ValueType.Merge) {
-            if (v != null && v !== '') conflicts.push(cell.address);
+          const address = mergedChild(existing, startCol + c);
+          if (address) {
+            if (v != null && v !== '') conflicts.push(address);
             return undefined;
           }
-          return typeof v === 'number' || typeof v === 'boolean' ? v : xmlText(String(v ?? ''));
+          return typeof v === 'string' ? xmlText(v) : (v ?? '');
         });
       });
       if (conflicts.length) throw new Error(`不能写入合并区域的非首格：${conflicts.join('、')}`);
@@ -299,8 +316,12 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const ws = worksheet(args);
       const { cell, formula } = args as { cell: string; formula: string };
       const { row, col } = parseAddr(cell);
+      const body = xmlText(formula);
+      if (!body.trim()) throw new Error('公式正文不能为空');
+      const address = mergedChild(ws.findRow(row), col);
+      if (address) throw new Error(`不能写入合并区域的非首格：${address}`);
       checkWorkbookSize(ws, row, [col]);
-      ws.getCell(row, col).value = { formula: xmlText(formula) } as ExcelJS.CellFormulaValue;
+      ws.getCell(row, col).value = { formula: body } as ExcelJS.CellFormulaValue;
       return JSON.stringify({ success: true, message: `公式已设置: ${cell} = ${formula}` });
     },
   });
@@ -498,10 +519,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
 
       if (type === 'list') {
         if (!values?.length || values.some(v => v.includes(','))) throw new Error('请提供不含逗号的候选值列表');
-        validation.formulae = [`"${xmlText(values.join(',')).replaceAll('"', '""')}"`];
+        validation.formulae = [`"${formulaText(values.join(','))}"`];
       } else {
         const bounds = [min, max].filter(v => v !== undefined);
         if (!bounds.length || !bounds.every(Number.isFinite)) throw new Error('请提供有效的验证边界');
+        if (bounds.length === 2 && bounds[0] > bounds[1]) throw new Error('最小值不能大于最大值');
         validation.operator =
           min === undefined ? 'lessThanOrEqual' : max === undefined ? 'greaterThanOrEqual' : 'between';
         validation.formulae = bounds;
@@ -565,7 +587,6 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       rangeEnds(range);
       const count = rule === 'between' ? 2 : 1;
       if (values.length !== count) throw new Error(`条件格式需要 ${count} 个参数`);
-      const comparisons = values.map(value => xmlText(String(value)));
       ws.addConditionalFormatting({
         ref: range.replaceAll('$', '').toUpperCase(),
         rules: [
@@ -576,12 +597,14 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
                   type: 'containsText' as const,
                   operator: 'containsText' as const,
                   // 写出时文本直接嵌进 SEARCH 的字符串字面量。
-                  text: comparisons[0].replaceAll('"', '""'),
+                  text: formulaText(String(values[0])),
                 }
               : {
                   type: 'cellIs' as const,
                   operator: rule,
-                  formulae: comparisons,
+                  formulae: values.map(value =>
+                    typeof value === 'string' ? `"${formulaText(value)}"` : String(value),
+                  ),
                 }),
             style: {
               font: {
@@ -622,7 +645,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
       const path = await saveLocal(local, callCtx, session, Buffer.from(buffer), filename);
-      sessions.remove(session.id);
+      sessions.remove(docId);
       return JSON.stringify({
         success: true,
         path,

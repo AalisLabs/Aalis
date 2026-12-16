@@ -161,7 +161,7 @@ function registerImageSender(caps: Caps): void {
   // 核对会话附件能否按 kind 发送：只读文件头，媒体按 kind 核对格式，不符时交回拒发说明。发的是存储地址，
   // 送达形态由平台适配器决定：onebot 读回内容内联，超过内联上限时再核对一次文件头才交宿主路径；预先换成 file:// 的话，适配器
   // 落不了盘的大文件只能原样透传、无从核对
-  async function storageMediaRejection(uri: string, kind: SendKind): Promise<string | undefined> {
+  async function storageMediaRejection(uri: string, kind: SendKind): Promise<string | null> {
     let head: Uint8Array;
     try {
       head = await storage.readFileRange(uri, 0, FILE_HEAD_BYTES);
@@ -169,7 +169,7 @@ function registerImageSender(caps: Caps): void {
       if (isStorageNotFound(err)) return `存储资源不存在: ${uri}`;
       throw err;
     }
-    return headRejection(head, kind) ?? undefined;
+    return headRejection(head, kind);
   }
 
   // ── preview_image ─────────────────────────────────────────────────────────

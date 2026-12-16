@@ -227,11 +227,11 @@ it('导航限制标题长度，点击和提交表单后分别刷新页面信息'
     click: async () => {
       current = `${url}form`;
     },
-    focus: async () => {},
+    $eval: async () => {},
     keyboard: {
       type: async () => {},
-      press: async () => {
-        current = `${url}results`;
+      press: async (key: string) => {
+        if (key === 'Enter') current = `${url}results`;
       },
     },
     waitForNetworkIdle: async () => {},
@@ -285,10 +285,9 @@ it('清空输入栏后提交空串，不能提交原来的值', async () => {
     submitted: string | undefined;
   newPage.mockResolvedValueOnce({
     ...page(),
-    click: async () => {
+    $eval: async () => {
       selected = true;
     },
-    focus: async () => {},
     keyboard: {
       type: async (char: string) => {
         value = selected ? char : value + char;
@@ -296,7 +295,7 @@ it('清空输入栏后提交空串，不能提交原来的值', async () => {
       },
       press: async (key: string) => {
         if (key === 'Enter') submitted = value;
-        if (key === 'Backspace' || key === 'Delete') value = '';
+        if (key === 'Backspace' && selected) value = '';
       },
     },
     waitForNetworkIdle: async () => {},

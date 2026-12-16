@@ -105,6 +105,7 @@ const fake = vi.hoisted(() => {
       evaluate: step('evaluate', 'zz-body'),
       bringToFront: step('bringToFront', undefined),
       click: step('click', undefined),
+      $eval: step('selectAll', undefined),
       focus: async (_selector: string) => {},
       // 输入逐字经键盘发，一个字一步
       keyboard,
@@ -279,7 +280,7 @@ const MULTI_STEP_TOOLS: Array<[string, Record<string, unknown>, string[]]> = [
     'browser_type',
     // 一个字：逐字输入时一个字一步。多个字的输入途中停下由「余下的字不再敲」那条守
     { selector: '#q', text: 'z', submit: true },
-    ['bringToFront', 'click', 'type', 'press', 'waitForNetworkIdle'],
+    ['bringToFront', 'selectAll', 'press', 'type', 'press', 'waitForNetworkIdle'],
   ],
   ['browser_screenshot', {}, ['bringToFront', 'screenshot']],
   ['browser_screenshot', { selector: '#q' }, ['bringToFront', '$', 'screenshot']],
@@ -401,13 +402,13 @@ describe('浏览器工具理会停下', () => {
     const ac = new AbortController();
     const typing = call('browser_type', { pageId, selector: '#q', text: 'zz', submit: true }, ac.signal);
     await release(1, 'bringToFront');
-    await inFlight(1, 'click');
+    await inFlight(1, 'selectAll');
     ac.abort();
 
-    expect(await within(typing, 500)).toEqual(stoppedAfter(['bringToFront', 'click'], true));
-    await release(1, 'click');
+    expect(await within(typing, 500)).toEqual(stoppedAfter(['bringToFront', 'selectAll'], true));
+    await release(1, 'selectAll');
     await macrotask();
-    expect(fake.pages[1].sent).toEqual(['bringToFront', 'click']);
+    expect(fake.pages[1].sent).toEqual(['bringToFront', 'selectAll']);
     expect(fake.pages[1].closed).toBe(false);
     for (const shot of fake.pages[0].shots) shot();
     await vi.waitFor(() => expect(fake.pages[1].closed).toBe(true));

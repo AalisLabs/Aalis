@@ -8,9 +8,11 @@ import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.
 import * as signature from '../../packages/util-file-signature/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { png, sizedPng } from '../fixtures/file-heads.js';
-import { callWithin } from '../fixtures/tool-call.js';
+import { callWithin, toolRequest } from '../fixtures/tool-call.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 async function start(
   kind = 'excel',
@@ -21,6 +23,8 @@ async function start(
 ) {
   const writes: string[] = [];
   let saved: Buffer;
+  const readImage = vi.fn(async () => Buffer.from(image ?? png()));
+  const network = { fetchUntrusted: async () => new Response(await readImage()) };
   const local = {
     reach: {
       forCall: async () => ({
@@ -33,7 +37,7 @@ async function start(
     },
     storage: {
       local: () => ({
-        readFile: async () => Buffer.from(image ?? png()),
+        readFile: readImage,
         writeFile: async (path: string, data: Buffer) => {
           saved = data;
           writes.push(path);
@@ -45,9 +49,9 @@ async function start(
   const tools = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   const reg = stubBoundTools({ onRegister: t => tools.set(t.definition.function.name, t) });
   const sessions = new DocSessionManager();
-  registerDocxTools(reg, sessions, local as never, {} as never, '示例应用');
+  registerDocxTools(reg, sessions, local as never, network, '示例应用');
   registerExcelTools(reg, sessions, local as never);
-  registerPptTools(reg, sessions, local as never, {} as never);
+  registerPptTools(reg, sessions, local as never, network);
   registerPdfTools(reg, sessions, local as never, {} as never, {} as never);
   const controller = new AbortController();
   const call = (name: string, args: Record<string, unknown>) => {
@@ -69,6 +73,8 @@ async function start(
   return {
     run: (name: string, args: Record<string, unknown>) => call(`${kind}_${name}`, { docId, ...args }),
     tools,
+    docId,
+    readImage,
     sessions,
     controller,
     cell,
@@ -165,9 +171,9 @@ it('图表工具不声称已核实数据', async () => {
 });
 it('超过容量时逐出最久未用的文档并说明原因', () => {
   const sessions = new DocSessionManager();
-  const ids = Array.from({ length: 51 }, () => sessions.create('pdf', 'a.pdf', {}));
+  const ids = Array.from({ length: 51 }, (_, index) => sessions.create('pdf', 'a.pdf', { index }));
   expect(() => sessions.require(ids[0])).toThrow(/50/);
-  expect(sessions.require(ids[1]).id).toBe(ids[1]);
+  expect(sessions.require(ids[1]).doc).toEqual({ index: 1 });
 });
 it('数值验证保留实际提供的边界', async () => {
   const { run, cell } = await start();
@@ -313,13 +319,6 @@ it('区域样式修改范围内的每一行和每一列', async () => {
   ]);
   expect(sheet.getColumn(5).width).toBeUndefined();
   expect(sheet.getRow(5).height).toBeUndefined();
-});
-it('表格后项无法写入时保留原值，不写入表头与首行', async () => {
-  const { run, cell } = await start();
-  await run('set_cells', { data: [['原值']] });
-  await expect(run('set_cells', { headers: ['表头'], data: [[2], ['首列', { toString: 0 }]] })).rejects.toThrow();
-  expect([cell('A1').value, cell('A2').value, cell('A3').value]).toEqual(['原值', null, null]);
-  expect((await run('set_cells', { headers: ['表头'], data: [[], [null]] })).message).toContain('3 行');
 });
 it('列表项含换行时仍只写一个段落', async () => {
   const { run, doc } = await start('doc');
@@ -531,7 +530,7 @@ it.each(['doc', 'ppt', 'excel'])('%s 将竖直制表和换页写成换行，去�
   await run('save', {});
   const all = xml(/\.xml$/);
   for (const ch of '\0\u0008\v\f\u000e\u001f\ufffd\ufffe\uffff') expect(all).not.toContain(ch);
-  expect(xml(/core\.xml$/)).toContain('丙𠀀丁');
+  expect(xml(/core\.xml$/).match(/丙𠀀丁<\/dc:(?:creator|title)>/g)).toHaveLength(kind === 'excel' ? 1 : 2);
   if (kind === 'doc') {
     const margins = [xml(/header\d*\.xml$/), xml(/footer\d*\.xml$/)];
     for (const part of [xml(/document\.xml$/), ...margins]) expect(part).toMatch(/甲.*<w:br\/>.*乙.*<w:br\/>.*丙𠀀丁/s);
@@ -608,4 +607,157 @@ it.each([
   expect(body).toContain('出席名单');
   expect(body).toContain('姓名栏');
   expect(body).not.toContain('不显示');
+});
+
+it('合并区域只允许首格写公式，拒绝写入时保留首格的值', async () => {
+  const { run, cell, xml } = await start();
+  await run('set_cells', { data: [[73], [12]] });
+  await run('merge_cells', { range: 'A1:B1' });
+  await run('merge_cells', { range: 'A2:B2' });
+  await expect(run('set_formula', { cell: '$b$1', formula: '2+2' })).rejects.toThrow(/非首格.*B1/);
+  expect(cell('A1').value).toBe(73);
+  await run('set_formula', { cell: 'A2', formula: '2+2' });
+  await run('save', {});
+  const sheet = xml(/sheet1\.xml$/);
+  expect(sheet).toContain('<c r="A1"><v>73</v></c>');
+  expect(sheet).toContain('<c r="A2"><f>2+2</f></c>');
+});
+
+it('公式正文清理后为空或全是空白时保留原值', async () => {
+  const { run, cell, xml } = await start();
+  await run('set_cells', { data: [[73]] });
+  for (const formula of ['', ' \t\n ', '\u0001']) {
+    await expect(run('set_formula', { cell: 'A1', formula })).rejects.toThrow(/公式/);
+    expect(cell('A1').value).toBe(73);
+  }
+  await run('save', {});
+  expect(xml(/sheet1\.xml$/)).toContain('<v>73</v>');
+});
+
+it('条件格式把引用形状的文本和带引号的文字写成字符串，数字保持数值', async () => {
+  const { run, xml } = await start();
+  await run('set_conditional_format', { range: 'B2:B3', rule: 'equal', values: ['A1'] });
+  await run('set_conditional_format', { range: 'C1', rule: 'between', values: ['甲"乙"丙', 12] });
+  await run('save', {});
+  expect(
+    xml(/sheet1\.xml$/)
+      .replaceAll('&quot;', '"')
+      .match(/<formula>.*?<\/formula>/g),
+  ).toEqual(['<formula>"A1"</formula>', '<formula>"甲""乙""丙"</formula>', '<formula>12</formula>']);
+});
+
+it.each(['whole', 'decimal', 'textLength'])('%s 验证允许相等的界值，逆序时不写入', async type => {
+  const { run, xml } = await start();
+  await expect(run('set_validation', { range: 'A1', type, min: 10, max: 1 })).rejects.toThrow(/最小值/);
+  await run('set_validation', { range: 'B1', type, min: 0, max: 0 });
+  await run('save', {});
+  expect(xml(/sheet1\.xml$/).match(/<formula[12]>.*?<\/formula[12]>/g)).toEqual([
+    '<formula1>0</formula1>',
+    '<formula2>0</formula2>',
+  ]);
+});
+
+it.each([
+  ['excel', 'excel_set_cells', 'data'],
+  ['ppt', 'ppt_add_table', 'rows'],
+])('%s 单元格只收字符串、数字、布尔和空值，执行器拒绝对象和数组', async (kind, name, key) => {
+  const { run, docId, tools, cell } = await start(kind);
+  if (kind === 'ppt') await run('add_slide', {});
+  else await run('set_cells', { data: [['原值']] });
+  const registry = makeToolRegistry(silentLogger());
+  registry.register(tools.get(name)!, 'office', 'office');
+  const write = (rows: unknown[][]) =>
+    registry.execute(name, { docId, headers: ['表头'], [key]: rows }, toolRequest({ sessionId: 's' }));
+  for (const value of [{ name: '样本' }, ['样本']]) {
+    expect((await write([[2], ['首列', value]])).content).toContain(`${key}[1][1]`);
+  }
+  if (kind === 'excel') {
+    expect([cell('A1').value, cell('A2').value, cell('A3').value]).toEqual(['原值', null, null]);
+    expect(JSON.parse((await write([[], [null]])).content).message).toContain('3 行');
+  }
+  expect(JSON.parse((await write([['文字', 12, false, null]])).content)).toMatchObject({ success: true });
+});
+
+it.each([1, 2])('散点图以数值标签为横坐标，保留全部 %i 个纵轴系列', async count => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  const data = [
+    { name: '甲', labels: ['-1.5', '0', '2e1'], values: [4, 9, 16] },
+    { name: '乙', labels: ['-1.50', '0', '20'], values: [8, 18, 32] },
+  ].slice(0, count);
+  await run('add_chart', { chartType: 'scatter', data });
+  await run('save', {});
+  const series = xml(/charts\/chart\d+\.xml$/).match(/<c:ser>.*?<\/c:ser>/gs) ?? [];
+  expect(series).toHaveLength(count);
+  for (const [i, item] of series.entries()) {
+    expect([...item.matchAll(/<c:v>(.*?)<\/c:v>/g)].map(m => m[1])).toEqual([
+      data[i].name,
+      '-1.5',
+      '0',
+      '20',
+      ...data[i].values.map(String),
+    ]);
+  }
+});
+it('散点图要求所有系列的标签为相同的一组数值，拒绝时不写图表', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  const first = { name: '甲', labels: ['0', '2'], values: [4, 9] };
+  await expect(
+    run('add_chart', { chartType: 'scatter', data: [{ ...first, labels: ['Infinity', '2'] }] }),
+  ).rejects.toThrow(/散点图.*标签.*数值/);
+  for (const labels of [['甲', '2'], ['   ', '2'], ['0', 'Infinity'], ['0', '3'], ['0'], ['0', '2', '3']]) {
+    const data = [first, { name: '乙', labels, values: labels.map(() => 1) }];
+    await expect(run('add_chart', { chartType: 'scatter', data })).rejects.toThrow(/散点图.*标签.*数值/);
+  }
+  await run('save', {});
+  expect(xml(/charts\/.*\.xml$/)).toBe('');
+});
+
+it('母版和两种字体名称按 XML 属性转义，幻灯片仍使用指定母版，正文和图表只转义一次', async () => {
+  const name = 'R&D<"样本">\'\u0001';
+  const encoded = 'R&amp;D&lt;&quot;样本&quot;&gt;&apos;';
+  const { run, xml } = await start('ppt', 'sample.pptx', undefined, { title: name, author: name });
+  await run('set_master', { name, objects: [{ type: 'text', text: name }] });
+  await run('add_slide', { masterName: name });
+  await run('add_text', { text: name, fontFace: `常规${name}` });
+  await run('add_text', { richText: [{ text: name, fontFace: `强调${name}` }] });
+  await run('add_chart', { chartType: 'line', title: name, data: [{ name, labels: [name], values: [1] }] });
+  await run('save', {});
+  const layout = xml(/slide1\.xml\.rels$/).match(/Target="\.\.\/slideLayouts\/(slideLayout\d+)\.xml"/)![1];
+  expect(xml(new RegExp(`/${layout}\\.xml$`))).toContain(`<p:cSld name="${encoded}">`);
+  const slide = xml(/slide1\.xml$/);
+  for (const prefix of ['常规', '强调']) expect(slide).toContain(`typeface="${prefix}${encoded}"`);
+  for (const part of [slide, xml(/core\.xml$/), xml(/chart\d+\.xml$/)]) {
+    expect(part).toContain(encoded);
+    expect(part).not.toContain('&amp;amp;');
+  }
+});
+
+it.each(['doc', 'ppt'])('%s 本机或网络图片读取期间中止，文档不含迟到的图片', async kind => {
+  for (const source of ['sample.png', 'https://example.invalid/sample.png']) {
+    const { run, docId, xml, controller, tools, readImage } = await start(kind);
+    if (kind === 'ppt') await run('add_slide', {});
+    readImage.mockImplementationOnce(async () => {
+      controller.abort();
+      return Buffer.from(png());
+    });
+    await expect(run('add_image', { source })).rejects.toMatchObject({ name: 'AbortError' });
+    await callWithin(3000, tools.get(`${kind}_save`)!, { docId });
+    expect(xml(/word\/document\.xml$|ppt\/slides\/slide1\.xml$/)).not.toMatch(/<w:drawing>|<p:pic>/);
+  }
+});
+it.each([
+  ['doc', 'width', 'height'],
+  ['ppt', 'w', 'h'],
+])('%s 显式宽高必须为有限正数，尺寸无效时不读取图片', async (kind, w, h) => {
+  const { run, readImage } = await start(kind);
+  if (kind === 'ppt') await run('add_slide', {});
+  const source = 'sample.png';
+  for (const field of [w, h])
+    for (const value of [-100, 0, Infinity]) {
+      await expect(run('add_image', { source, [field]: value })).rejects.toThrow(/正数/);
+    }
+  expect(readImage).not.toHaveBeenCalled();
+  expect(await run('add_image', { source, [w]: 1, [h]: 2 })).toMatchObject({ success: true });
 });

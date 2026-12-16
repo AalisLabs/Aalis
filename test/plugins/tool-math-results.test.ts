@@ -267,7 +267,8 @@ it('微小但非零的主元保留逆矩阵、行列式及方程的解', async (
 });
 it('统计摘要使用原序求和并按大小插值', async () => {
   expect(await calculate('statistics', { operation: 'summary', data: [9, 2, 3, 4, 1, 4] })).toMatchObject({
-    mean: 23 / 6,
+    mean: expect.closeTo(23 / 6, 15),
+    sum: 23,
     median: 3.5,
     q1: 2.25,
     q3: 4,
@@ -805,4 +806,152 @@ it.each(['roi', 'cagr'])('%s 百分数溢出时返回错误', async operation =>
   expect(
     await calculate('financial', { operation, initialInvestment: 1, finalValue: 1e307, periods: 1 }),
   ).toHaveProperty('error');
+});
+
+it.each([0, -2, 1])('对数的底数 %s 须为正数且不能等于一', async base => {
+  expect((await calculate('eval', { expression: `log_base(2,${base})` })).error).toMatch(/底数/);
+});
+it('允许小于一的正数作对数的底数', async () => {
+  expect(await calculate('eval', { expression: 'log_base(4,0.5)' })).toMatchObject({ result: -2 });
+});
+
+it.each([1, 1e-12, 1e12])('三角形按边长量级 %s 区分浮点舍入与真实高度', async scale => {
+  const args = { operation: 'triangle_area', a: 0.1 * scale, b: 0.2 * scale, c: 0.3 * scale };
+  for (const sides of [args, { ...args, a: args.c, c: args.a }, { ...args, b: args.c, c: args.b }])
+    expect(await calculate('geometry', sides)).toHaveProperty('error');
+  expect((await calculate('geometry', { ...args, c: args.c * (1 - 1e-10) })).area).toBeGreaterThan(0);
+});
+
+it.each([100000, 131072])('频率为 %s 的正弦在零点的导数等于角频率', async frequency => {
+  const out = await calculate('calculus', { operation: 'derivative', expression: `sin(2*pi*${frequency}*x)`, x: 0 });
+  expect(out.derivative).toBeCloseTo(2 * frequency * Math.PI, 4);
+});
+it('高频余弦在零点的二阶导数为负的角频率平方', async () => {
+  const out = await calculate('calculus', {
+    operation: 'derivative',
+    expression: 'cos(2*pi*100000*x)',
+    x: 0,
+    order: 2,
+  });
+  expect(Number(out.derivative) / (200000 * Math.PI) ** 2).toBeCloseTo(-1, 6);
+});
+it.each([1, 2])('绝对值在尖点处的 %s 阶导数不收敛，提示函数不光滑', async order => {
+  expect((await calculate('calculus', { operation: 'derivative', expression: 'abs(x)', x: 0, order })).error).toMatch(
+    /不光滑/,
+  );
+});
+it('步长缩小到不能区分相邻采样点时拒绝给出导数', async () => {
+  expect((await calculate('calculus', { operation: 'derivative', expression: 'sin(x)', x: 1e18 })).error).toMatch(
+    /变化太快/,
+  );
+});
+it('数值求导拒绝三阶导数', async () => {
+  expect((await calculate('calculus', { operation: 'derivative', expression: 'x^3', x: 1, order: 3 })).error).toMatch(
+    /仅支持/,
+  );
+});
+it('二分法说明写明区间内函数要连续', () => {
+  expect(tools.get('math_calculus')!.definition.function.description).toContain('区间内函数要连续');
+});
+
+it.each(['[1,1/0]', '[[1,2],[3,0/0]]'])('符号求值拒绝矩阵中的非有限数 %s', async expression => {
+  expect((await calculate('symbolic', { operation: 'evaluate', expression })).error).toMatch(/有限数/);
+});
+it('符号求值保留有限矩阵', async () => {
+  expect((await calculate('symbolic', { operation: 'evaluate', expression: '[1,2]' })).value).toBe('[1, 2]');
+});
+it('小数取整为零时也没有有限的质因数分解', async () => {
+  expect((await calculate('number_theory', { operation: 'prime_factors', n: -0.2 })).error).toMatch(/零/);
+});
+
+it('平移到微秒时间戳量级后，方差、偏度、峰度和标准分数的绝对误差小于 1e-12', async () => {
+  const offsets = [7, 0, 1, 2, 3, 6, 11];
+  const stats = async (data: number[]) => {
+    const { mean, variance, sampleVariance, skewness, kurtosis } = await calculate('statistics', {
+      operation: 'summary',
+      data,
+    });
+    const { zscores } = await calculate('statistics', { operation: 'zscore', data });
+    return { mean, values: [variance, sampleVariance, skewness, kurtosis, ...(zscores as number[])] };
+  };
+  const original = await stats(offsets);
+  const shifted = await stats(offsets.map(x => 1.7e15 + x));
+  expect.soft(shifted.mean).toBe(1.7e15 + 30 / 7);
+  expect(shifted.values).toHaveLength(4 + offsets.length);
+  for (const [i, x] of shifted.values.entries()) {
+    expect.soft(Math.abs(Number(x) - Number(original.values[i]))).toBeLessThan(1e-12);
+  }
+});
+
+it('连续微秒时间戳与序号回归时斜率为一，交换两列后截距反号', async () => {
+  const origin = 1760000000000000;
+  const index = Array.from({ length: 100 }, (_, i) => i);
+  const times = index.map(i => origin + i);
+  for (const [data, data2, intercept] of [
+    [times, index, -origin],
+    [index, times, origin],
+  ] as const) {
+    expect(await calculate('statistics', { operation: 'linear_regression', data, data2 })).toMatchObject({
+      slope: 1,
+      intercept,
+    });
+    expect((await calculate('statistics', { operation: 'correlation', data, data2 })).correlation).toBeCloseTo(1, 12);
+  }
+});
+
+it('回归截距包含首个样本偏离拟合直线的修正量', async () => {
+  const result = await calculate('statistics', { operation: 'linear_regression', data: [1, 2, 3], data2: [3, 4, 7] });
+  expect(result.intercept).toBeCloseTo(2 / 3, 12);
+});
+
+it('求导步长保持局部，放大函数值后按相对误差判断收敛', async () => {
+  const derivative = async (expression: string, x: number) =>
+    Number((await calculate('calculus', { operation: 'derivative', expression, x })).derivative);
+  expect(await derivative('sqrt(x)', 0.25)).toBeCloseTo(1, 9);
+  expect(await derivative('1/(x+1)', 0)).toBeCloseTo(-1, 9);
+  expect((await derivative('1e10*exp(x)', 1)) / 1e10).toBeCloseTo(Math.E, 9);
+});
+
+it('二阶导数左右极限相反时不能把相消后的零当作收敛', async () => {
+  expect(
+    (await calculate('calculus', { operation: 'derivative', expression: 'x*abs(x)', x: 0, order: 2 })).error,
+  ).toMatch(/不光滑/);
+});
+
+it.each([1, 2])('平方根在定义域边缘附近缩小步长后仍能求 %s 阶导数', async order => {
+  const x = 0.00004;
+  const out = await calculate('calculus', { operation: 'derivative', expression: 'sqrt(x)', x, order });
+  const expected = order === 1 ? 0.5 / Math.sqrt(x) : -0.25 / x ** 1.5;
+  expect(Number(out.derivative) / expected).toBeCloseTo(1, 6);
+});
+
+it('求导时区分没有双侧定义的函数与离散函数的参数错误', async () => {
+  const error = async (expression: string) =>
+    (await calculate('calculus', { operation: 'derivative', expression, x: 0 })).error;
+  expect(await error('sqrt(x)')).toMatch(/不光滑/);
+  expect(await error('sqrt(0-x^2)')).toMatch(/不光滑/);
+  expect(await error('factorial(x)')).toMatch(/阶乘/);
+});
+
+it.each([
+  ['5*x+1', 1e6, 1, 5],
+  ['3*x+2', 1e6, 1, 3],
+  ['x^2+1000000', 1, 1, 2],
+  ['x^2+1000000', 3, 2, 2],
+  ['x^2+100000000', 1, 1, 2],
+])('函数值很大时求导计入舍入误差：%s 在 %s 处的 %s 阶导数为 %s', async (expression, x, order, expected) => {
+  const out = await calculate('calculus', { operation: 'derivative', expression, x, order });
+  expect(out.derivative).toBeCloseTo(expected, 5);
+});
+
+it('函数值太大、算不出相邻采样点的差别时拒绝给出导数', async () => {
+  const out = await calculate('calculus', { operation: 'derivative', expression: 'x^2+1000000000', x: 1 });
+  expect(out.error).toMatch(/函数值太大/);
+});
+
+it('求导的采样点落在分母为零处时换下一个步长', async () => {
+  const derivative = async (expression: string) =>
+    Number((await calculate('calculus', { operation: 'derivative', expression, x: 0.001 })).derivative);
+  expect((await derivative('1/x')) / -1e6).toBeCloseTo(1, 6);
+  expect(await derivative('0.0005%x')).toBeCloseTo(0, 6);
 });

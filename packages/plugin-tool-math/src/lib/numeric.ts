@@ -12,10 +12,15 @@ export function crossProduct(u: number[], v: number[]) {
   return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 }
 
+export class NonFiniteError extends Error {}
+
+export const sum = (data: number[], origin = 0) => data.reduce((a, b) => a + (b - origin), 0);
+export const mean = (data: number[], origin = 0) => sum(data, origin) / data.length;
+
 /** 只在省略可选参数时采用默认值。 */
 export function finite(value: unknown, fallback?: number): number {
   if (value === undefined && fallback !== undefined) return fallback;
-  if (!Number.isFinite(value)) throw new Error('需要有限数');
+  if (!Number.isFinite(value)) throw new NonFiniteError('需要有限数');
   return value as number;
 }
 
