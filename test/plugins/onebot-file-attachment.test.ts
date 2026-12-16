@@ -770,8 +770,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       isOwner: () => false,
       room: true,
       signFile: () => undefined,
-      display: () => undefined,
-      lookup: () => false,
+      declared: () => undefined,
     };
     const { items } = await readHistory(
       { getFullHistory: async () => archived } as unknown as MemoryService,

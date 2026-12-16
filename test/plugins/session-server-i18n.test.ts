@@ -20,7 +20,7 @@ import {
 } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type BackgroundTaskService, backgroundTasks } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, type Logger, optional, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, optional, provide, services } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import {
@@ -47,6 +47,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { ALL, fieldsPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话协议的出口按全局默认层的语言渲染文字对象（读者是 owner 自己，握手不带语言与时区，时间按服务进程的时区）；i18n 是
@@ -126,8 +127,6 @@ const CHINESE = {
   notify: ['QQ 机器人', 'QQ 机器人（work）'],
   session: ['历史消息'],
 };
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -340,7 +339,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
   });
 
   it('i18n 的 render 抛错时不抛，只告警一次：出帧按原文发出，各连接照常收到；不再抛错之后照常渲染', async () => {
-    const app = new App({ logger: silent });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     await app.plugins.register(i18nPlugin);
@@ -367,7 +366,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     const server = createSessionServer(
       handlers,
       () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false }),
-      { ...silent, warn },
+      { ...silentLogger(), warn },
       { present: true, use: flaky },
       () => false,
     );
@@ -470,7 +469,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
   });
 
   it('业务错误的原因可以是文字对象（failure 收 TextRef），同样按全局默认层的语言渲染', async () => {
-    const app = new App({ logger: silent });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     await app.plugins.register(i18nPlugin);
@@ -482,7 +481,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     const server = createSessionServer(
       handlers,
       () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false }),
-      silent,
+      silentLogger(),
       app.bind({ i18n }).i18n,
       () => false,
     );

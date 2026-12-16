@@ -15,6 +15,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { callTool } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // 历史归并在会话服务：存档归并成条目，客户端只渲染。下面把条目压成便于比较的形状：
@@ -60,11 +61,123 @@ const context = (room = false): MergeContext => ({
   isOwner,
   room,
   signFile: () => undefined,
-  display: () => undefined,
-  lookup: () => false,
+  declared: () => undefined,
 });
 
 const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context(), new Map()).map(fromItem);
+
+/** 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比。 */
+async function checkedPage(stored: Message[], limit: number, before?: string, open?: Set<string>) {
+  const page = (getFullHistory: MemoryService['getFullHistory']) =>
+    readHistory({ getFullHistory } as MemoryService, 'r', { limit, before, open, skip: () => false }, context(true), {
+      warn() {},
+    });
+  let readAll = false;
+  const actual = await page(async (_, count = Infinity) => {
+    expect(count).toBeLessThan(Infinity);
+    readAll ||= count >= stored.length;
+    return stored.slice(-count);
+  });
+  expect(actual).toEqual(await page(async () => stored));
+  return { ...actual, readAll };
+}
+
+describe('历史分页', () => {
+  const ask = (turnId?: string): Message => ({ role: 'user', content: '提问', metadata: { turnId } });
+  const reply = (turnId: string): Message => ({
+    role: 'assistant',
+    content: '回复',
+    metadata: { turnId, turnRecord: { outcome: 'replied' } },
+  });
+  const late = (turnId: string): Message => ({
+    role: 'system',
+    kind: WellKnownKinds.OutboundDeliveryFailed,
+    content: '',
+    metadata: { turnId, error: '未送达' },
+  });
+  const stamp = (messages: Message[]) => messages.map((m, timestamp) => ({ ...m, timestamp }));
+  const previous = Array.from({ length: 200 }, (_, i) => reply(`t${i}`));
+  const group = Array.from({ length: 40 }, () => ask());
+
+  it('中途退出或回合记录损坏，即使前面已有别轮的记录也读到头', async () => {
+    for (const turnRecord of [undefined, null, { outcome: '未知' }]) {
+      const last = { ...ask(), metadata: { turnId: 'a', turnRecord } };
+      const page = await checkedPage(stamp([...previous, ask('a'), last]), 1);
+      expect(page.readAll).toBe(true);
+    }
+  });
+
+  it('在途回合尚未落库，已有别轮的记录时不多带更早的回合', async () => {
+    const page = await checkedPage(stamp(previous), 1, undefined, new Set(['a']));
+    expect(page.before).toBe('199');
+    expect(page.readAll).toBe(false);
+  });
+
+  it('只看见补记要继续找自己的记录，向前扩进来的另一轮也要找全', async () => {
+    const stored = stamp([...previous, ask('a'), ...group, reply('a'), reply('b'), late('a'), reply('c'), late('b')]);
+    const page = await checkedPage(stored, 1);
+    expect(page.before).toBe('200');
+    expect(page.readAll).toBe(false);
+  });
+
+  it('一轮中间隔着很多群消息，读到这轮记录之前的另一条记录才够', async () => {
+    const page = await checkedPage(stamp([...previous, ask('a'), ...group, reply('a')]), 1);
+    expect(page.before).toBe('200');
+    expect(page.readAll).toBe(false);
+  });
+
+  it('在途回合还没出现在页里也要向前找，只有自己的记录时也不能截断', async () => {
+    const open = new Set(['a']);
+    for (const tail of [ask(), reply('a')]) {
+      const page = await checkedPage(stamp([...previous, ask('a'), ...group, tail]), 1, undefined, open);
+      expect(page.before).toBe('200');
+      expect(page.readAll).toBe(false);
+    }
+  });
+
+  it('带回合编号的落单工具结果随本轮定界，不带编号的要读到头确认', async () => {
+    for (const turnId of ['a', undefined]) {
+      const loose: Message = { role: 'tool', content: '结果', toolCallId: 'm', metadata: { turnId } };
+      const page = await checkedPage(stamp([...previous, ask('a'), loose, reply('a')]), 2);
+      expect(page.readAll).toBe(turnId === undefined);
+    }
+  });
+
+  it('随机存档逐页翻到头，含群消息、补记、缺记录的回合、坏条目和落单工具结果', async () => {
+    let seed = 20261217;
+    const random = (n: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    for (let sample = 0; sample < 300; sample++) {
+      const messages: Message[] = [];
+      const completed: string[] = [];
+      const turns = 1 + random(12);
+      for (let i = 0; i < turns; i++) {
+        const turnId = String(i);
+        for (let j = 1 + random(5); j > 0; j--) {
+          messages.push(ask(turnId));
+          if (random(2)) messages.push(ask());
+          if (!random(5)) messages.push({ role: 'user', content: 42 } as unknown as Message);
+          if (!random(6))
+            messages.push({ role: 'tool', toolCallId: 'm', content: '结果', metadata: random(2) ? { turnId } : {} });
+          if (completed.length && !random(6)) messages.push(late(completed[random(completed.length)]!));
+        }
+        if (random(5)) {
+          messages.push(reply(turnId));
+          completed.push(turnId);
+        }
+      }
+      const stored = stamp(messages);
+      let before: string | undefined;
+      do {
+        const page = await checkedPage(stored, 1 + random(8), before);
+        if (page.before !== undefined) expect(Number(page.before)).toBeLessThan(Number(before ?? stored.length));
+        before = page.before;
+      } while (before !== undefined);
+    }
+  });
+});
 
 describe('历史归并', () => {
   it('她发出的附件还原成只有附件的消息，不打断前后的文字回复', () => {
@@ -195,6 +308,63 @@ describe('历史归并', () => {
     for (const item of items) expect(SessionItemSchema.safeParse(item).success, item.itemId).toBe(true);
   });
 
+  it('存档工具结果为 null 时按没有结果显示，工具卡符合协议', async () => {
+    const stored = [
+      {
+        role: 'assistant',
+        timestamp: 1,
+        segments: [{ type: 'tool_call', callId: 'c', name: 'test', args: {}, result: null }],
+      },
+    ];
+    const { items } = await readHistory(
+      { getFullHistory: async () => stored } as unknown as MemoryService,
+      'r',
+      { limit: 1, skip: () => false },
+      context(),
+      { warn() {} },
+    );
+    expect(items.map(i => i.kind === 'tool-call' && [i.status, i.result])).toEqual([['aborted', undefined]]);
+    expect(SessionItemSchema.safeParse(items[0]).success).toBe(true);
+  });
+
+  it('单独存档的工具结果为 null 时算没有结果，空字符串仍是已完成的结果', () => {
+    const items = mergeArchive(
+      [
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: ['a', 'b'].map(id => ({ id, type: 'function', function: { name: 'test', arguments: '{}' } })),
+        },
+        { role: 'tool', toolCallId: 'a', content: null },
+        { role: 'tool', toolCallId: 'b', content: '' },
+      ],
+      context(),
+      new Map(),
+    );
+    expect(items.map(i => i.kind === 'tool-call' && [i.status, i.result])).toEqual([
+      ['aborted', undefined],
+      ['completed', ''],
+    ]);
+  });
+
+  it('翻页读到没有回合编号的工具结果，先找齐调用再排页，确实落单的结果不作页首', async () => {
+    const ask = (timestamp: number): Message => ({ role: 'user', content: String(timestamp), timestamp });
+    const stored: Message[] = [
+      ask(1),
+      { role: 'assistant', ...callTool('test', {}, 'm'), timestamp: 2 },
+      ask(3),
+      ask(4),
+      { role: 'tool', toolCallId: 'm', content: '结果', timestamp: 5 },
+      ask(6),
+    ];
+    const memory = { getFullHistory: async (_id: string, limit: number) => stored.slice(-limit) };
+    const page = (limit: number) =>
+      readHistory(memory as unknown as MemoryService, 'r', { limit, skip: () => false }, context(), { warn() {} });
+    expect((await page(3)).items.map(item => item.itemId)).toEqual(['3', '4', '6']);
+    stored.splice(1, 1);
+    expect((await page(2)).before).toBe('4');
+  });
+
   it('翻页时读完与否按读回的条数判：getFullHistory 按位置数，事件标记也占条数，字段不对、不进历史的那条也数；读回的少于要的条数就是读完了', async () => {
     const K = WellKnownMetadataKeys;
     const asked = (content: string, timestamp: number): Message => ({ role: 'user', content, timestamp });
@@ -224,33 +394,18 @@ describe('历史归并', () => {
     ];
     const shape = (items: SessionItem[]) =>
       items.map(i => (i.kind === 'turn' ? i.turnId : 'text' in i && i.text !== '' ? i.text : i.kind));
-    /** 每页 2 条，从最新的翻到头 */
-    async function pages(memory: Partial<MemoryService>) {
-      const shapes: unknown[][] = [];
-      let before: string | undefined;
-      do {
-        const page = await readHistory(
-          memory as MemoryService,
-          'zz',
-          { before, limit: 2, skip: () => false },
-          context(true),
-          { warn: () => {} },
-        );
-        shapes.push(shape(page.items));
-        before = page.before;
-      } while (before !== undefined);
-      return shapes;
-    }
-    const expected = [['t2'], ['<乙>', 'agent-message'], ['<甲>', 't1']];
-
-    const reads: number[] = [];
-    const getFullHistory = async (_sessionId: string, limit: number) => {
-      reads.push(limit);
-      return stored.slice(-limit);
-    };
-    expect(await pages({ getFullHistory })).toEqual(expected);
-    // 每页先要 limit+1 条，不够往前扩时加倍；最后一页要 12 条读回 7 条，读完了，不再往前要
-    expect(reads).toEqual([3, 6, 3, 6, 3, 6, 12]);
+    const pages = [];
+    let before: string | undefined;
+    do {
+      const page = await checkedPage(stored, 2, before);
+      pages.push([shape(page.items), page.readAll]);
+      before = page.before;
+    } while (before !== undefined);
+    expect(pages).toEqual([
+      [['t2'], false],
+      [['<乙>', 'agent-message'], false],
+      [['<甲>', 't1'], true],
+    ]);
   });
 
   it('存档里的附件清单与发言人写的话按类型取：不是数组、种类不认识、名字与地址不是字符串的项不认，空串的发言照样是发言', () => {
@@ -768,13 +923,14 @@ describe('服务端归并的条目', () => {
     ]);
   });
 
-  it('工具卡以 callId 为 id：时间线的段与工具结果的元数据带它；都没有（旧存档）时回落到按组的序号', () => {
+  it('工具卡以 callId 为 id，同轮时间线没记的调用也保留，没有 callId 的按组编号', () => {
     const raw: Message[] = [
       { role: 'user', content: '问', timestamp: 1 },
       {
         role: 'assistant',
         content: null,
         timestamp: 2,
+        metadata: { turnId: 't' },
         toolCalls: [
           { id: 'm1', type: 'function', function: { name: 'search', arguments: '{}' } },
           { id: 'm2', type: 'function', function: { name: 'read', arguments: '{}' } },
@@ -787,6 +943,7 @@ describe('服务端归并的条目', () => {
         role: 'assistant',
         content: '答',
         timestamp: 6,
+        metadata: { turnId: 't' },
         segments: [
           { type: 'tool_call', name: 'search', args: {}, result: '结果', callId: 'call-2' },
           { type: 'text', content: '答' },
@@ -825,7 +982,8 @@ describe('服务端归并的条目', () => {
       raw,
       {
         ...context(),
-        display: (tool, args) => (tool === 'exec' ? { kind: 'command', command: String(args.command) } : undefined),
+        declared: tool =>
+          tool === 'exec' ? { display: { kind: 'command', fields: { command: 'command' } } } : undefined,
       },
       new Map(),
     );

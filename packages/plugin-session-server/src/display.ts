@@ -9,10 +9,7 @@ import { integerIn, type ToolDisplay } from '@aalis/api-tools';
 import { diffHunks } from './diff.js';
 
 /** 工具卡上解析好的展示 */
-export type ResolvedDisplay = NonNullable<Extract<SessionItem, { kind: 'tool-call' }>['display']>;
-
-/** 按工具名、参数与结果（调用结束后才有）解析展示 */
-export type DisplayOf = (tool: string, args: Record<string, unknown>, result?: string) => ResolvedDisplay | undefined;
+type ResolvedDisplay = NonNullable<Extract<SessionItem, { kind: 'tool-call' }>['display']>;
 
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 

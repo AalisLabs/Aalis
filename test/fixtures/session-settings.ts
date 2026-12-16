@@ -2,7 +2,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type PlatformAdapter, platform, type SessionTypeDecl } from '../../packages/api-platform/src/index.js';
+import type { PlatformAdapter, SessionTypeDecl } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   type ActualValue,
@@ -32,7 +32,7 @@ import { type ConfigSchema, defineConfig } from '../../packages/schema-config/sr
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from './app.js';
 import { registerHubs } from './hubs.js';
-import { seedRooms } from './rooms.js';
+import { adapterPlugin as roomAdapter, seedRooms } from './rooms.js';
 import { fakeMemory } from './session-memory.js';
 
 // 会话设置的测试件：几份带标记字段的 schema、只声明这些字段并交出读取器的插件（代替拥有这些功能的插件），以及装好会话管理
@@ -225,18 +225,7 @@ export function traceOf(admin: SessionSettingsAdmin, plugin: string, sessionId: 
 
 /** 以插件实例提供一个平台适配器：同一平台可以装几个 */
 export const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
-  definePlugin({
-    name,
-    uses: { provide },
-    apply: ({ provide }) => {
-      provide.use(platform, {
-        adapterName: name,
-        getConnections: () => [],
-        sendMessage: async () => {},
-        ...adapter,
-      } as never);
-    },
-  });
+  roomAdapter(name, { adapterName: name, ...adapter });
 
 /**
  * 会话管理两项范围（读范围、自动带进来的会话）的「同平台」：这个平台的群、私聊、频道都勾上（平台没有的类型勾了也碰不到什么）。

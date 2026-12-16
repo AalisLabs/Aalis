@@ -9,18 +9,17 @@ export function fakeMemory(
   initial: Record<string, Record<string, unknown>> = {},
   places: Record<string, Record<string, unknown>> = {},
 ) {
-  const namespaces = new Map([
-    ['sessions', new Map(Object.entries(initial))],
-    ['places', new Map(Object.entries(places))],
-  ]);
-  const table = (namespace: string) => {
-    const rows = namespaces.get(namespace) ?? new Map<string, Record<string, unknown>>();
-    namespaces.set(namespace, rows);
-    return rows;
+  const namespaces = new Map<string, Map<string, Record<string, unknown>>>();
+  const table = (namespace: string, seed?: typeof initial) => {
+    const existing = namespaces.get(namespace);
+    if (existing) return existing;
+    const created = new Map(Object.entries(seed ?? {}));
+    namespaces.set(namespace, created);
+    return created;
   };
   return {
-    meta: table('sessions'),
-    places: table('places'),
+    meta: table('sessions', initial),
+    places: table('places', places),
     listMetadata: async (namespace: string) =>
       [...table(namespace)].map(([key, data]) => ({ key, data: structuredClone(data) })),
     commitMetadata: async (

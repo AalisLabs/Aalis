@@ -20,7 +20,6 @@ import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PersonaSessionOptions, persona } from '../../packages/api-persona/src/index.js';
-import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type SessionCreation, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
@@ -41,6 +40,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import { createTurnControl } from '../../packages/plugin-session-server/src/turns.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
@@ -59,12 +59,14 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
-import { seedRooms } from '../fixtures/rooms.js';
+import { adapterPlugin, seedRooms } from '../fixtures/rooms.js';
 import { fixedRef, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的后一半：订阅与快照、条目推送、历史、回合控制。
@@ -97,17 +99,6 @@ const context = (text: string) => ({ op: 'context', text });
 const removed = (text: string) => ({ op: 'removed', text });
 const added = (text: string) => ({ op: 'added', text });
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
-const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
-  definePlugin({
-    name,
-    uses: { provide },
-    apply: ({ provide }) => {
-      provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
-    },
-  });
-
 /**
  * 会话服务连同会话管理、消息归档与内存记忆。checkpoint、待办、agent 与 authority 是替身：
  * 记下调用，按用例给结果。slowHistory 为真时读历史（多于一条的）要等 releaseHistory 放行：存档头一次写某个会话之前只读它最后
@@ -116,7 +107,7 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
 async function setup({
   slowHistory = false,
   beforeWrite,
-  logger = silent,
+  logger = silentLogger(),
 }: {
   slowHistory?: boolean;
   beforeWrite?: (uri: string) => Promise<void>;
@@ -2520,6 +2511,23 @@ describe('条目', () => {
     await vi.waitFor(() => expect(rewindable.asked.toSorted()).toEqual([a.id, a.id, b.id].toSorted()));
   });
 
+  it('会话删除后，正在读取的回滚列表不再推给订阅者', async () => {
+    const { server, sm, host, rewindable } = await setup();
+    const { id: sessionId } = await sm.createSession();
+    const c = client(server());
+    await c.init();
+    await c.subscribe(sessionId);
+    const slow = deferred();
+    rewindable.holds.push(slow.promise);
+    rewindable.asked.length = 0;
+    await host.events.use.emit('checkpoint:changed', { sessionId });
+    expect(rewindable.asked).toContain(sessionId);
+    await sm.deleteSession(sessionId);
+    slow.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(c.notifications('item/completed').filter(p => p.item.kind === 'rewind')).toEqual([]);
+  });
+
   it('rewind：同一会话先开始取的一份后取完时不推，不盖掉之后开始取的新的一份', async () => {
     const { server, sm, host, rewindable } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -2545,7 +2553,10 @@ describe('条目', () => {
 
   it('rewind：取能回滚的回合出错时错误照旧交给调用方（记一条告警），之后的回滚照常推出', async () => {
     const warns: string[] = [];
-    const logger: Logger = { ...silent, warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')) };
+    const logger: Logger = {
+      ...silentLogger(),
+      warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
+    };
     logger.child = () => logger;
     const { server, sm, host, rewindable } = await setup({ logger });
     const s = await sm.createSession({ name: 'S' });
@@ -2797,11 +2808,30 @@ describe('条目', () => {
       { sessionId: s.id, platform: 'cli' },
       { sessionId: s.id, platform: 'cli' },
     ]);
-    // 没人订阅的（unseen 有用量）、订阅了但还没有用量的（watched）都不请
     await step(unseen.id, 'compress', 'done');
     await step(watched.id, 'compress', 'done');
     await host.events.use.emit('history:changed', { sessionId: unseen.id });
     expect(requests).toHaveLength(4);
+
+    const sessionId = unseen.id;
+    for (const change of [
+      () => step(sessionId, 'compress', 'done'),
+      () => host.events.use.emit('history:changed', { sessionId }),
+      () => host.hooks.use.run('memory:clear', { scope: 'session', sessionId, results: [] }),
+      () => host.hooks.use.run('memory:clear', { scope: 'all', results: [] }),
+    ]) {
+      await usage(sessionId, 'cli');
+      expect((await c.subscribe(sessionId)).snapshot.items.some(i => i.kind === 'usage')).toBe(true);
+      await c.call('session/unsubscribe', { sessionId });
+      requests.length = 0;
+      await change();
+      const asked = () => requests.filter(req => req.sessionId === sessionId);
+      expect(asked()).toEqual([]);
+      const { snapshot } = await c.subscribe(sessionId);
+      expect(snapshot.items.some(i => i.kind === 'usage')).toBe(false);
+      await vi.waitFor(() => expect(asked()).toEqual([{ sessionId, platform: 'webui' }]));
+      await c.call('session/unsubscribe', { sessionId });
+    }
   });
 
   it('会话里的一步（session:step）：notice 从开始推到结束、结束时换成结果那一句，带 step（在做的为 running，做完、出错的为 ended）；回合里开始的算这一轮的条目，回合外的不挂回合；没开始过的结束不推；这一轮被停下时还在做的照旧在做', async () => {
@@ -3679,6 +3709,99 @@ describe('输入与回合', () => {
 });
 
 describe('历史', () => {
+  it.each(['普通分页', '在途回合的快照'])('长会话的%s不读到头，内容和游标与交回全部存档时一致', async mode => {
+    const { app, server, openTurn } = await setup();
+    const c = client(server());
+    await c.init();
+    const stored: Message[] = Array.from({ length: 600 }, (_, timestamp) => ({
+      role: 'assistant',
+      content: String(timestamp),
+      timestamp,
+      metadata: { turnId: `t${timestamp}`, turnRecord: { outcome: 'replied' } },
+    }));
+    const turn = mode === '在途回合的快照' ? openTurn(ROOM) : undefined;
+    if (turn) {
+      await turn.think('思考');
+      stored.push({ role: 'user', content: '提问', timestamp: 600, metadata: { turnId: turn.turnId } });
+      for (let i = 1; i <= 105; i++) stored.push({ role: 'user', content: '群消息', timestamp: 600 + i });
+    }
+    const mem = app.bind({ services }).services.use.get(memory)!;
+    let readAll = false;
+    mem.getFullHistory = async (_, limit = Infinity) => {
+      readAll ||= limit >= stored.length;
+      return stored.slice(-limit);
+    };
+    const page = async () =>
+      turn ? (await c.subscribe(ROOM)).snapshot : c.call('session/history', { sessionId: ROOM });
+    const actual = await page();
+    mem.getFullHistory = async () => stored;
+    expect(actual).toEqual(await page());
+    await turn?.finish();
+    expect(readAll).toBe(false);
+  });
+
+  it('群消息隔开工具组与整轮回复时，页内每一轮都从头读，拼页与整读的条目和编号一致', async () => {
+    const { server, archive } = await setup();
+    const save = (message: Message) => archive.saveMessage(ROOM, message);
+    await save({ role: 'user', content: '更早' });
+    await save({ role: 'user', content: '甲', metadata: { turnId: 'a' } });
+    await save({ role: 'assistant', ...callTool('test', {}, 'model'), metadata: { turnId: 'b' } });
+    await save({ role: 'tool', toolCallId: 'model', content: 'ok', metadata: { callId: 'c', turnId: 'b' } });
+    await save({ role: 'user', content: '乙', metadata: { turnId: 'a' } });
+    await save({ role: 'user', content: '路过' });
+    await save({
+      role: 'assistant',
+      content: '答',
+      metadata: { turnId: 'b' },
+      segments: [
+        { type: 'tool_call', callId: 'c', name: 'test', args: {}, result: 'ok', startTime: 7, endTime: 10 },
+        { type: 'text', content: '答' },
+      ],
+    });
+    const c = client(server());
+    await c.init();
+    const page = (limit: number, before?: string) => c.call('session/history', { sessionId: ROOM, limit, before });
+    const whole = await page(100);
+    expect(whole.items.filter(item => item.kind === 'tool-call')).toMatchObject([{ itemId: 'c', durationMs: 3 }]);
+    for (const limit of [1, 2, 3]) {
+      const last = await page(limit);
+      expect(last.before).toBe(whole.items[1].itemId);
+      const first = await page(limit, last.before);
+      expect([...first.items, ...last.items]).toEqual(whole.items);
+    }
+  });
+
+  it('快照延伸到在途回合的开头，收尾后往前翻不会再读到这一轮的思考', async () => {
+    const { server, archive, openTurn } = await setup();
+    const say = (content: string) => archive.saveMessage(ROOM, { role: 'user', content });
+    await say('更早');
+    const turn = openTurn(ROOM);
+    await turn.think('思考');
+    await turn.save({ role: 'assistant', ...callTool('test', {}, 'model'), reasoningContent: '思考' });
+    await turn.toolStart('c', 'test');
+    await turn.toolEnd('c', 'test', 'ok');
+    await turn.save({ role: 'tool', toolCallId: 'model', content: 'ok', metadata: { callId: 'c' } });
+    for (let i = 0; i < 101; i++) await say('群消息');
+    const c = client(server());
+    await c.init();
+    const { snapshot } = await c.subscribe(ROOM);
+    await turn.save({
+      role: 'assistant',
+      content: '答',
+      segments: [
+        { type: 'reasoning_text', content: '思考' },
+        { type: 'tool_call', callId: 'c', name: 'test', args: {}, result: 'ok' },
+        { type: 'text', content: '答' },
+      ],
+    });
+    await turn.finish();
+    expect(snapshot.before).toBeDefined();
+    const earlier = await c.call('session/history', { sessionId: ROOM, before: snapshot.before });
+    expect(earlier.items).toMatchObject([{ kind: 'user-message', text: '更早' }]);
+    expect(snapshot.items.filter(i => i.kind === 'reasoning')).toMatchObject([{ text: '思考' }]);
+    expect(snapshot.items.filter(i => i.kind === 'user-message')).toHaveLength(101);
+  });
+
   it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {
     const { server, archive } = await setup();
     const c = client(server());
@@ -4374,6 +4497,49 @@ describe('回合控制', () => {
     expect(inbound).toHaveLength(1);
   });
 
+  it('附件正文的字符、填充或长度不合 base64 时整条回参数错误，不存附件也不发消息', async () => {
+    const { server, sm, host, stored } = await setup();
+    const { id: sessionId } = await sm.createSession();
+    const c = client(server());
+    await c.init();
+    const inbound = vi.fn();
+    host.events.use.on('inbound:message', inbound);
+    const before = new Map(stored);
+    for (const body of ['%%%', 'AA%A', 'AA A', 'AA-A', 'A===', 'AA=A', 'AA', 'AAAA=', 'AAAA\n']) {
+      const bad = { data: `data:text/plain;base64,${body}` };
+      const attachments = body === '%%%' ? [bad] : [{ data: PNG_DATA_URL }, bad];
+      expect((await c.fail('turn/send', { sessionId, content: '', attachments })).code, body).toBe(-32602);
+    }
+    expect(stored).toEqual(before);
+    expect(inbound).not.toHaveBeenCalled();
+  });
+
+  it('附件交接完成到入站发出之间开始关闭，请求失败且消息不交给网关', async () => {
+    const stop = new AbortController();
+    const emit = vi.fn();
+    const receipt = {
+      async handOver() {
+        stop.abort();
+        return true;
+      },
+      dropped() {},
+    };
+    const { handlers } = createTurnControl({
+      requireSession: () => ({ id: 'r' }),
+      gateway: { present: true },
+      signal: stop.signal,
+      events: { emit },
+      attachments: { receive: () => receipt },
+    } as never);
+    const request = handlers['turn/send'](
+      { sessionId: 'r', content: '消息' },
+      { peer: { identity: { platform: 'test', userId: 'test' } } } as never,
+      {} as never,
+    );
+    await expect(request).rejects.toThrow();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it('同一会话连发的几条按发来的先后交出：前一条的附件还没存完，后发的（不论带不带附件）等它交出；别的会话不等', async () => {
     const slow = deferred();
     const { server, sm, host, stored } = await setup({
@@ -4771,7 +4937,7 @@ describe('回合控制', () => {
 
   it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
     const warned: string[] = [];
-    const logger: Logger = { ...silent, warn: message => void warned.push(message), child: () => logger };
+    const logger: Logger = { ...silentLogger(), warn: message => void warned.push(message), child: () => logger };
     const app = new App({ logger });
     apps.push(app);
     const home = provideHome(app);
@@ -4812,7 +4978,7 @@ describe('回合控制', () => {
   });
 
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区与改动六项，发送看对话、回滚与改动看检查点、压缩与会话设置看各自的服务在不在；服务上下线时推 features/changed', async () => {
-    const app = new App({ logger: silent });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
@@ -5046,7 +5212,7 @@ describe('接着做被打断的一轮（turn/resume）', () => {
 
   it('交出之后网关报错：记一条告警，可以再点', async () => {
     const warned: string[] = [];
-    const logger: Logger = { ...silent, warn: message => void warned.push(message), child: () => logger };
+    const logger: Logger = { ...silentLogger(), warn: message => void warned.push(message), child: () => logger };
     const { app, server, sm, openTurn, withdrawGateway } = await setup({ logger });
     const injected = ingressGateway(app, withdrawGateway);
     const s = await sm.createSession({ name: 'S' });
@@ -5124,7 +5290,7 @@ function provideRecognition(app: App, gate: Promise<void>, visionMode: VisionSet
     return '一只橘猫';
   });
   const svc = new MediaServiceImpl(
-    { ...visionMediaCaps(silent, [eye], { visionMode }), events: fixedRef(host.events.use) },
+    { ...visionMediaCaps(silentLogger(), [eye], { visionMode }), events: fixedRef(host.events.use) },
     cfg,
   );
   host.provide.use(media, svc);
@@ -5141,7 +5307,7 @@ async function startAgent(
   /** 会话 S 的创建来源：不给即没有（受众判为 internal） */
   creation?: Pick<SessionCreation, 'createdFrom'>,
 ) {
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);

@@ -52,7 +52,7 @@ import type {
 } from '@aalis/api-session-protocol';
 import { isWebUrl, storageRootOf } from '@aalis/api-storage';
 import type { TodoItem, TodoListService } from '@aalis/api-todo-list';
-import { type ToolDisplay, type ToolExecuteMessage, type ToolOutputMessage, toolFailed } from '@aalis/api-tools';
+import { type ToolExecuteMessage, type ToolOutputMessage, type ToolService, toolFailed } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import {
@@ -171,12 +171,8 @@ interface TimelineDeps {
   isOwner: IsOwner;
   /** 给某个会话里她发出的文件签发下载句柄 */
   signFile(sessionId: string, uri: string, name: string): string | undefined;
-  /** 这个会话里这一条登记（alias 或露出的名字）声明的展示种类 */
-  displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
-  /** 这个会话里这一条登记只为找工具、本身不做事（登记时声明了 lookup） */
-  lookup(sessionId: string, tool: string): boolean;
-  /** 这个会话里这一条登记可以转后台（执行器当作可转后台的） */
-  canBackground(sessionId: string, tool: string): boolean;
+  /** 这个会话里按 alias 或露出名找到的工具登记 */
+  declared(sessionId: string, tool: string): ReturnType<ToolService['getAll']>[number] | undefined;
   requireSession(id: string): SessionInfo;
   summarize(info: SessionInfo): SessionSummary;
   /** 她的话发进房间的会话：房间本身。房间的子会话没有窗口，她在里面说的话不交给平台 */
@@ -271,8 +267,7 @@ export function createTimeline(deps: TimelineDeps) {
     isOwner: deps.isOwner,
     room: deps.isRoom(sessionId),
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
-    display: (tool, args, result) => resolveDisplay(deps.displaySpec(sessionId, tool), args, result),
-    lookup: tool => deps.lookup(sessionId, tool),
+    declared: tool => deps.declared(sessionId, tool),
   });
 
   const live = (turnId: string) => {
@@ -550,19 +545,19 @@ export function createTimeline(deps: TimelineDeps) {
     if (!chunk.done) return;
     closeStream(turn);
     // 达到工具调用上限：这一轮输出的最后一条，与她这一步一起落定
-    if (chunk.toolLimitReached) {
-      const notice = produce(turn, {
-        kind: 'notice',
-        itemId: `${turn.turnId}/${++turn.next}`,
-        turnId: turn.turnId,
-        at: Date.now(),
-        topic: 'tool-limit',
-        text: t('toolLimit'),
-        attachments: [],
-        canContinue: true,
-      });
-      complete(turn, notice);
-    }
+    if (chunk.toolLimitReached) notice(turn, { topic: 'tool-limit', text: t('toolLimit'), canContinue: true });
+  }
+
+  function notice(turn: Turn, fields: Pick<Item<'notice'>, 'topic' | 'text' | 'canContinue'>) {
+    const item = produce(turn, {
+      kind: 'notice',
+      itemId: `${turn.turnId}/${++turn.next}`,
+      turnId: turn.turnId,
+      at: Date.now(),
+      attachments: [],
+      ...fields,
+    });
+    complete(turn, item);
   }
 
   /**
@@ -571,16 +566,7 @@ export function createTimeline(deps: TimelineDeps) {
    */
   function rejected(turn: Turn, reason: string | TextRef): void {
     if (turn.room && turn.candidates.length === 0) {
-      const notice = produce(turn, {
-        kind: 'notice',
-        itemId: `${turn.turnId}/${++turn.next}`,
-        turnId: turn.turnId,
-        at: Date.now(),
-        topic: REJECTED_TOPIC,
-        text: rejectedEmpty(reason),
-        attachments: [],
-      });
-      complete(turn, notice);
+      notice(turn, { topic: REJECTED_TOPIC, text: rejectedEmpty(reason) });
     }
     dropCandidates(turn, turn.room ? unsentRejected(reason) : undefined);
   }
@@ -599,7 +585,7 @@ export function createTimeline(deps: TimelineDeps) {
       name,
       args: {},
       status: 'generating',
-      ...(deps.lookup(turn.sessionId, name) ? { lookup: true } : {}),
+      ...(deps.declared(turn.sessionId, name)?.lookup ? { lookup: true } : {}),
     });
     push(turn, 'item/started', item);
   }
@@ -611,7 +597,8 @@ export function createTimeline(deps: TimelineDeps) {
       // 工具调用之前说的话不是回复：agent 只把最后的回复交给平台，房间里它们没有发进群。
       // 生成参数时出过的卡由这一条换掉，位置不变
       dropCandidates(turn, turn.room ? BEFORE_TOOL_UNSENT : undefined);
-      const display = resolveDisplay(deps.displaySpec(turn.sessionId, info.toolName), info.args);
+      const tool = deps.declared(turn.sessionId, info.toolName);
+      const display = resolveDisplay(tool?.display, info.args);
       const item = produce(turn, {
         kind: 'tool-call',
         itemId: info.callId,
@@ -622,8 +609,8 @@ export function createTimeline(deps: TimelineDeps) {
         status: 'running',
         ...(display ? { display } : {}),
         batch: `${turn.turnId}/${turn.replied}`,
-        ...(deps.lookup(turn.sessionId, info.toolName) ? { lookup: true } : {}),
-        ...(deps.canBackground(turn.sessionId, info.toolName) ? { canBackground: true } : {}),
+        ...(tool?.lookup ? { lookup: true } : {}),
+        ...(tool?.background ? { canBackground: true } : {}),
       });
       // 调用写下之后才出的卡（没报生成进度的调用）落在调用那一条处，执行当中写进存档的条目排在它之后
       if (turn.issued !== undefined) land(turn, turn.issued);
@@ -709,7 +696,7 @@ export function createTimeline(deps: TimelineDeps) {
       item.taskId = taskId;
       metadata.backgroundTask = taskId;
     }
-    const spec = deps.displaySpec(turn.sessionId, item.name);
+    const spec = deps.declared(turn.sessionId, item.name)?.display;
     const display = resolveDisplay(spec, item.args, result);
     if (display) item.display = display;
     if (display?.kind === 'command' && display.exitCode !== undefined) metadata.exitCode = display.exitCode;
@@ -904,8 +891,9 @@ export function createTimeline(deps: TimelineDeps) {
     emit(sessionId, 'item/completed', item);
   }
 
-  /** 手上有这个会话的用量时，按那次用量的平台请 agent 重报：会话历史的结构变了，手上的已经不准 */
-  function staleUsage(sessionId: string): void {
+  /** 历史改写后，有人订阅的会话按上次用量的平台请 agent 重报。无人订阅时丢弃用量，等订阅后再请求 */
+  function staleUsage(sessionId: string, subscribed: boolean): void {
+    if (!subscribed) return void usages.delete(sessionId);
     const latest = usages.get(sessionId);
     if (latest) deps.requestUsage(sessionId, latest.platform);
   }
@@ -916,6 +904,7 @@ export function createTimeline(deps: TimelineDeps) {
 
   function forget(sessionId: string): void {
     usages.delete(sessionId);
+    rewindReads.delete(sessionId);
     queues.delete(sessionId);
     steps.delete(sessionId);
     writtenAt.delete(sessionId);
@@ -966,7 +955,7 @@ export function createTimeline(deps: TimelineDeps) {
       const history = await readHistory(
         deps.memory.use,
         sessionId,
-        { limit: HISTORY_PAGE, skip: skipFor(sessionId, at, shown) },
+        { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) },
         mergeContext(sessionId),
         deps.logger,
       );
@@ -1054,6 +1043,7 @@ export function createTimeline(deps: TimelineDeps) {
     rewind,
     queue,
     usage,
+    usageSessions: () => usages.keys(),
     staleUsage,
     step,
     resync,

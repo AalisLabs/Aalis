@@ -107,8 +107,7 @@ const talkedAt = (info: { lastTurn?: { endedAt: number }; createdAt: number }) =
  * 搜索：名称、标题、id 包含查询串（不分大小写），或查询串是「平台:目标」——出生平台与聊天窗口的目标
  * （群号或对端账号），如 onebot:20001 命中 QQ 群 20001
  */
-function matches(info: SessionInfo, query: string): boolean {
-  const q = query.trim().toLowerCase();
+function matches(info: SessionInfo, q: string): boolean {
   if ([info.title, info.name, info.id].some(v => v?.toLowerCase().includes(q))) return true;
   const at = q.indexOf(':');
   return (
@@ -166,27 +165,27 @@ export function createSessions(deps: SessionDeps) {
    * 会话的场所：键与类别取 placeOf，显示名取场所记录（没取名的是默认名，窗口还没有记录时是场所键）。根会话是空记录时没有：
    * 会话设置对它不取场所层
    */
-  function placeOf(info: SessionInfo): SessionSummary['place'] {
-    if (isUnfiled(rootOf(info))) return undefined;
-    const place = sm.placeOf(info.id);
+  function placeOf(root: SessionInfo): SessionSummary['place'] {
+    if (isUnfiled(root)) return undefined;
+    const place = sm.placeOf(root.id);
     const record = sm.getPlace(place.key);
     return { ...place, name: record ? placeLabel(record) : place.key };
   }
 
   /** 会话的摘要。tasks 是各会话在跑的后台任务数，一批摘要共用一份 */
   function summarize(info: SessionInfo, tasks: ReadonlyMap<string, number> = deps.runningTasks()): SessionSummary {
-    const root = rootOf(info);
+    const ancestors = ancestorsOf(info);
+    const root = ancestors[0] ?? info;
     const room = root.kind === 'room';
     const chat = root.originPlatform === undefined ? undefined : root.originChat;
     const seenAt = seen.get(info.id);
     const below = descendantsOf(info);
     const tokens = tokensOf([info, ...below]);
-    const ancestors = ancestorsOf(info).map(each => ({ id: each.id, title: titleOf(each) }));
     const running = deps.isRunning(info.id);
     // 最近一轮被打断、现在没在跑：可以接着做
     const interrupted = info.lastTurn?.outcome === 'interrupted' && !running;
     const reason = info.status === 'error' || interrupted ? info.lastTurn?.error : undefined;
-    const place = placeOf(info);
+    const place = placeOf(root);
     return {
       id: info.id,
       title: titleOf(info),
@@ -212,7 +211,7 @@ export function createSessions(deps: SessionDeps) {
       ...(tokens ? { tokens } : {}),
       ...(info.lastTurn ? { lastTurn: { outcome: info.lastTurn.outcome, endedAt: info.lastTurn.endedAt } } : {}),
       ...(reason === undefined ? {} : { reason }),
-      ...(ancestors.length > 0 ? { ancestors } : {}),
+      ...(ancestors.length ? { ancestors: ancestors.map(a => ({ id: a.id, title: titleOf(a) })) } : {}),
     };
   }
 
@@ -397,7 +396,8 @@ export function createSessions(deps: SessionDeps) {
     if (platform !== undefined) {
       rows = rows.filter(info => info.originPlatform === platform && info.originInstance === undefined);
     }
-    if (params.query) rows = rows.filter(info => matches(info, params.query ?? ''));
+    const query = params.query?.trim().toLowerCase();
+    if (query) rows = rows.filter(info => matches(info, query));
     if (from !== undefined) rows = rows.filter(info => talkedAt(info) >= from);
     if (to !== undefined) rows = rows.filter(info => talkedAt(info) < to);
     const tasks = deps.runningTasks();
@@ -424,6 +424,14 @@ export function createSessions(deps: SessionDeps) {
     };
   }
 
+  /** 单个和批量的归档、恢复共用队尾，整次请求做完才轮到下一次。错误由各自的请求交回。 */
+  let archiving = Promise.resolve();
+  function inArchiveOrder(run: () => Promise<void>) {
+    const result = archiving.then(run);
+    archiving = result.catch(() => {});
+    return result;
+  }
+
   /** 归档会话连同子会话 */
   async function archive(id: string): Promise<void> {
     const session = sm.getSession(id);
@@ -432,7 +440,7 @@ export function createSessions(deps: SessionDeps) {
     if (session.status !== 'archived') await sm.updateSession(id, { status: 'archived' });
   }
 
-  /** 恢复归档的会话连同子会话：回到最后一轮收尾后的状态（completed） */
+  /** 恢复归档的会话连同子会话：已归档的统一恢复为 completed，包括最后一轮出错的会话 */
   async function unarchive(id: string): Promise<void> {
     const session = sm.getSession(id);
     if (!session) return;
@@ -544,10 +552,9 @@ export function createSessions(deps: SessionDeps) {
       // 认入口平台要等：这期间父会话被删了的、它的根会话已经摘掉的（父会话链断了，整棵树正在删）、它所在的工作区正在
       // 取消登记的（那棵树就要删掉），都按没有回
       if (parent) {
-        const current = requireSession(parent.id);
-        if (!rootSessionOf(current, id => sm.getSession(id)))
-          throw failure('not-found', t('noSession', { id: parent.id }));
-        const place = placeOf(current);
+        const root = rootSessionOf(requireSession(parent.id), id => sm.getSession(id));
+        if (!root) throw failure('not-found', t('noSession', { id: parent.id }));
+        const place = placeOf(root);
         if (place && removing.has(place.key)) {
           throw failure('not-found', t('workspaceUnregistering', { name: place.name }));
         }
@@ -565,11 +572,11 @@ export function createSessions(deps: SessionDeps) {
       return {};
     },
     'session/archive': async ({ sessionId }) => {
-      await archive(requireSession(sessionId).id);
+      await inArchiveOrder(() => archive(requireSession(sessionId).id));
       return {};
     },
     'session/unarchive': async ({ sessionId }) => {
-      await unarchive(requireSession(sessionId).id);
+      await inArchiveOrder(() => unarchive(requireSession(sessionId).id));
       return {};
     },
     'session/delete': async ({ sessionId }) => {
@@ -579,16 +586,20 @@ export function createSessions(deps: SessionDeps) {
     },
     'session/batch': async ({ op, ids }) => {
       const failed: SessionMethodResult<'session/batch'>['failed'] = [];
-      // 只有开始前就不存在的算失败：删父会话时一并删掉的子会话不算
-      const present = ids.filter(id => sm.getSession(id) !== undefined);
-      for (const id of ids) if (!present.includes(id)) failed.push({ sessionId: id, message: t('noSession', { id }) });
-      for (const id of present) {
-        try {
-          await (op === 'archive' ? archive(id) : sm.deleteSession(id));
-        } catch (err) {
-          failed.push({ sessionId: id, message: textOf(err) });
+      const present: string[] = []; // 开始前就存在的子会话随父会话一起删掉，不算失败
+      for (const id of ids)
+        if (sm.getSession(id)) present.push(id);
+        else failed.push({ sessionId: id, message: t('noSession', { id }) });
+      const run = async () => {
+        for (const id of present) {
+          try {
+            await (op === 'archive' ? archive(id) : sm.deleteSession(id));
+          } catch (err) {
+            failed.push({ sessionId: id, message: textOf(err) });
+          }
         }
-      }
+      };
+      await (op === 'archive' ? inArchiveOrder(run) : run());
       return { failed };
     },
     'sessions/holdings': params =>

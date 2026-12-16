@@ -17,7 +17,7 @@ import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-me
 import type { CompressionService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
-import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
+import { RPC_ERROR_CODES, type SessionMethodParams, type SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import {
@@ -28,7 +28,7 @@ import {
 } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { respondOn } from './approvals.js';
-import { failure, type MethodHandlers, type ServerConnection } from './connection.js';
+import { failure, type MethodHandlers, ProtocolError, type ServerConnection } from './connection.js';
 import { t } from './texts.js';
 
 /** 工具调用达到上限后请她接着做 */
@@ -37,8 +37,6 @@ const CONTINUE_PROMPT = '[请继续执行未完成的工具调用]';
 /** 接着做被打断的那一轮：写给模型的一句 */
 const RESUME_PROMPT =
   '[接着做] 上面被打断的那一轮现在接着做。已经执行完的工具调用以上面的记录为准，不再重做；结果写着被中止或出错的那几次，先查清做到了哪一步再定要不要重做。';
-
-type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
 
 interface TurnControlDeps {
   events: Events;
@@ -73,15 +71,13 @@ export function createTurnControl(deps: TurnControlDeps) {
   /**
    * 客户端发来的附件进入站消息：种类按文件头判定，mimeType 是判定格式的 MIME，不是媒体的写 application/octet-stream，下游看不到
    * 浏览器报的类型。先存成这个会话的附件（带上客户端给的文件名），data 是这个存储地址；存不下来时记一条告警，data 照旧是内联
-   * 数据（类型头换成同一个 MIME），由下游各自处理。不抛错。协议已核过 data 是 base64 的 data URL
+   * 数据（类型头换成同一个 MIME），由下游各自处理。不抛错。发送入口已核过整批附件的编码
    */
   async function inboundAttachment(
     store: AttachmentReceipt['store'],
     sessionId: string,
-    { data, name }: OutgoingAttachment,
+    { bytes, name }: { bytes: Buffer; name?: string },
   ): Promise<MessageAttachment> {
-    const base64 = data.slice(data.indexOf(',') + 1);
-    const bytes = Buffer.from(base64, 'base64');
     const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
     const kind: MessageAttachment['kind'] = format?.kind ?? 'file';
     const mimeType = format?.mime ?? 'application/octet-stream';
@@ -90,7 +86,7 @@ export function createTurnControl(deps: TurnControlDeps) {
       return { ...attachment, data: await store({ kind, bytes, name }) };
     } catch (err) {
       deps.logger.warn(`客户端发来的附件没能存下，照内联数据交出（session=${sessionId}）:`, err);
-      return { ...attachment, data: `data:${mimeType};base64,${base64}` };
+      return { ...attachment, data: `data:${mimeType};base64,${bytes.toString('base64')}` };
     }
   }
 
@@ -113,16 +109,21 @@ export function createTurnControl(deps: TurnControlDeps) {
    * 只有文字、是应答词的，交出的那一拍这个会话里有推出的卡就经这条连接应答它、不发（应答被拒的由这一条的请求回给客户端）；
    * 没有卡在等的照常发出
    */
-  function send(conn: ServerConnection, sessionId: string, content: string, attachments: OutgoingAttachment[] = []) {
+  function send(conn: ServerConnection, { sessionId, content, attachments = [] }: SessionMethodParams<'turn/send'>) {
     ensureNotRangeBusy(sessionId);
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
+    // 解码器会跳过非法字符。逐份回编码核对字符、长度和填充，整批通过后才开始存。
+    const files = attachments.map(({ data, name }) => {
+      const body = data.slice(data.indexOf(',') + 1);
+      const bytes = Buffer.from(body, 'base64');
+      if (bytes.toString('base64') !== body) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('badBase64'));
+      return { bytes, name };
+    });
     const { platform, userId } = conn.peer.identity;
     const decision = attachments.length === 0 ? answerWordOf(content) : undefined;
     const upload = deps.attachments.receive(sessionId, { from: platform, sender: userId });
     const delivered = inOrder(sending, sessionId, async () => {
-      const landed = await Promise.all(
-        attachments.map(attachment => inboundAttachment(upload.store, sessionId, attachment)),
-      );
+      const landed = await Promise.all(files.map(file => inboundAttachment(upload.store, sessionId, file)));
       return async () => {
         deps.signal.throwIfAborted();
         ensureNotRangeBusy(sessionId);
@@ -140,6 +141,7 @@ export function createTurnControl(deps: TurnControlDeps) {
           ...(landed.length ? { attachments: landed } : {}),
         };
         if (!(await upload.handOver(message))) throw failure('not-found', t('noSession', { id: sessionId }));
+        deps.signal.throwIfAborted();
         if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
         return events.emit('inbound:message', message);
       };
@@ -237,12 +239,12 @@ export function createTurnControl(deps: TurnControlDeps) {
   > = {
     'turn/send': async ({ sessionId, content, attachments }, conn) => {
       requireSession(sessionId);
-      await send(conn, sessionId, content.trim(), attachments);
+      await send(conn, { sessionId, content: content.trim(), attachments });
       return {};
     },
     'turn/continue': async ({ sessionId }, conn) => {
       requireSession(sessionId);
-      await send(conn, sessionId, CONTINUE_PROMPT);
+      await send(conn, { sessionId, content: CONTINUE_PROMPT });
       return {};
     },
     'turn/resume': async ({ sessionId }) => {

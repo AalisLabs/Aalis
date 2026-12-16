@@ -24,7 +24,7 @@ import {
   TurnOutcomeSchema,
 } from '@aalis/api-session-protocol';
 import { isWebUrl } from '@aalis/api-storage';
-import { toolFailed } from '@aalis/api-tools';
+import { type RegisteredTool, toolFailed } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import { isTextRef, type TextRef } from '@aalis/schema-i18n';
 import {
@@ -46,7 +46,7 @@ import {
   withForwards,
 } from '@aalis/schema-message';
 import { failure } from './connection.js';
-import { type DisplayOf, resolveDisplay } from './display.js';
+import { resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 说话人是不是 owner */
@@ -89,7 +89,7 @@ export const notAccepted = (
 const markerTopic = (source: unknown) => (source === 'command' ? COMMAND_REPLY_TOPIC : WellKnownKinds.EventMarker);
 
 /** 给会话里的文件签发下载句柄（绑定所在的会话）：存储地址与文件名 → 句柄；不签发的回 undefined */
-export type SignFile = (uri: string, name: string) => string | undefined;
+type SignFile = (uri: string, name: string) => string | undefined;
 
 /** 归并一个会话的存档要的东西 */
 export interface MergeContext {
@@ -97,10 +97,7 @@ export interface MergeContext {
   /** 是房间的存档 */
   room: boolean;
   signFile: SignFile;
-  /** 工具卡的展示 */
-  display: DisplayOf;
-  /** 这个工具只为找工具、本身不做事（登记时声明了 lookup） */
-  lookup(tool: string): boolean;
+  declared(tool: string): Pick<RegisteredTool, 'display' | 'lookup'> | undefined;
 }
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -441,12 +438,6 @@ function sameGroup(prev: Message, cur: Message): boolean {
   return a === undefined || b === undefined || a === b;
 }
 
-/** cur 与 prev 记着同一个回合 id：翻页不从一轮中间开始 */
-function sameTurn(prev: Message, cur: Message): boolean {
-  const turn = turnOf(cur);
-  return turn !== undefined && turnOf(prev) === turn;
-}
-
 type ToolSegment = Extract<ContentSegment, { type: 'tool_call' }>;
 
 /**
@@ -456,7 +447,7 @@ type ToolSegment = Extract<ContentSegment, { type: 'tool_call' }>;
  * 这一组是不是以回复收尾（最后一条是不带工具调用的回复），以及最后一条记下的可见正文（落库的是结构化输出的信封时
  * agent 另记的 VisibleContent，没记的没有）
  */
-function groupTimeline(group: Message[]) {
+function groupTimeline(group: Message[], turnTimeline: readonly ContentSegment[] | undefined) {
   const segments: ContentSegment[] = [];
   const reasoning: ContentSegment[] = [];
   const calls = new Map<string, ToolSegment>();
@@ -476,7 +467,7 @@ function groupTimeline(group: Message[]) {
       if (callId && step !== undefined) batches.set(callId, step);
       const call = calls.get(cur.toolCallId as string);
       if (call) {
-        call.result = cur.content ?? '';
+        call.result = cur.content ?? undefined;
         call.callId = callId;
         // 旧格式没有 segments：provider 的函数名必须原样归档供回放，工具卡另用执行时记下的真名与内层参数。
         const actual = text(cur.metadata?.[WellKnownMetadataKeys.ActualToolName]);
@@ -520,29 +511,22 @@ function groupTimeline(group: Message[]) {
       segments.push({ type: 'text', content: cur.content });
     }
   }
-  const ordered = timeline
+  let steps = timeline
     ? segments
     : [...reasoning, ...segments, ...(finalContent ? [{ type: 'text' as const, content: finalContent }] : [])];
+  if (!timeline && turnTimeline) {
+    const through = lastCallIn(turnTimeline, results);
+    if (through >= 0) steps = turnTimeline.slice(0, through + 1);
+  }
   const last = group.at(-1);
   const replied = last?.role === 'assistant' && !last.toolCalls?.length;
-  return {
-    ordered,
-    timeline,
-    lastAt,
-    model,
-    results,
-    batches,
-    replied,
-    visible: text(last?.metadata?.[WellKnownMetadataKeys.VisibleContent]),
-  };
+  const visible = text(last?.metadata?.[WellKnownMetadataKeys.VisibleContent]);
+  return { steps, lastAt, model, results, batches, replied, visible };
 }
 
-/** 这一轮的时间线里属于没带时间线的一组的那一段：到这一组有结果的调用里最后一次为止；一次都对不上时没有 */
-function stepsOf(timeline: readonly ContentSegment[], results: ReadonlyMap<string, unknown>) {
-  const last = timeline
-    .map(s => s.type === 'tool_call' && s.callId !== undefined && results.has(s.callId))
-    .lastIndexOf(true);
-  return last < 0 ? undefined : timeline.slice(0, last + 1);
+/** 时间线中最后一次命中这批调用的位置，未命中为 -1 */
+function lastCallIn(segments: readonly ContentSegment[], calls: ReadonlySet<string> | ReadonlyMap<string, unknown>) {
+  return segments.findLastIndex(s => s.type === 'tool_call' && s.callId !== undefined && calls.has(s.callId));
 }
 
 /** 工具结果元数据里记下的审批结算；没有或形状不对的不认 */
@@ -570,18 +554,18 @@ function mergeGroup(
   base: string,
   turnTimeline: readonly ContentSegment[] | undefined,
 ): SessionItem[] {
-  const { timeline, lastAt, model, results, batches, replied, visible, ...own } = groupTimeline(group);
-  const ordered = (!timeline && turnTimeline && stepsOf(turnTimeline, results)) || own.ordered;
+  const { steps, lastAt, model, results, batches, replied, visible } = groupTimeline(group, turnTimeline);
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   /** 这一版说的话：上一个 rejected 或工具调用之后的 */
   const version: Item<'agent-message'>[] = [];
   const id = () => `${base}/${items.length}`;
-  const earlier = ordered.map(s => s.type === 'tool_call' && s.callId !== undefined && shownCalls.has(s.callId));
-  for (const segment of ordered.slice(earlier.lastIndexOf(true) + 1)) {
+  for (const segment of steps.slice(lastCallIn(steps, shownCalls) + 1)) {
     const last = items.at(-1);
     if (segment.type === 'tool_call') {
-      const { result, startTime, endTime, callId } = segment;
+      version.length = 0;
+      const { startTime, endTime, callId } = segment;
+      const result = segment.result ?? undefined;
       const metadata = callId === undefined ? undefined : results.get(callId);
       const batch = callId === undefined ? undefined : batches.get(callId);
       const approval = recordedApproval(metadata);
@@ -589,10 +573,12 @@ function mergeGroup(
       const args = isRecord(segment.args) ? segment.args : {};
       // 命令写在定义里的按落库时记下的命令还原：定义改了、撤了之后照样是当时跑的那条
       const command = text(metadata?.command);
-      const resolved =
-        command === undefined
-          ? context.display(segment.name, args, result)
-          : resolveDisplay({ kind: 'command', command }, args);
+      const tool = context.declared(segment.name);
+      const resolved = resolveDisplay(
+        command === undefined ? tool?.display : { kind: 'command', command },
+        args,
+        result,
+      );
       // 退出码以落库时记下的为准：结果过长时落库的是截断后的，从中取不到。没记下的（会话服务当时没在跑）从结果里取
       const exitCode = metadata?.exitCode;
       const display =
@@ -619,7 +605,7 @@ function mergeGroup(
         ...(display ? { display } : {}),
         ...(metadata?.sentToRoom === true ? { sentToRoom: true } : {}),
         ...(batch === undefined ? {} : { batch: `${base}#${batch}` }),
-        ...(context.lookup(segment.name) ? { lookup: true } : {}),
+        ...(tool?.lookup ? { lookup: true } : {}),
         ...approval,
         ...(taskId === undefined ? {} : { taskId }),
       });
@@ -667,7 +653,6 @@ function mergeGroup(
       items.push(said);
       if (said.text !== '') version.push(said);
     }
-    if (segment.type === 'tool_call') version.length = 0;
   }
   // 空的正文与思考不画；空文字的思考记了用时的是服务商不给文字的那种，留下
   const shown = items.filter(
@@ -817,19 +802,20 @@ function wellFormed(message: Message): boolean {
 /**
  * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并，另交回
  * 各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
- * 页的开头落在一组回复与工具调用中间、一轮中间（与前一条记着同一个回合 id，如插进来的输入），或落在组外的工具结果上（读的这一段
- * 把它的组切开了，调用在更早的存档里）时往前扩，免得一组、一轮拆在两页：一轮最后那条回复的时间线带着这一轮全部的话与工具卡，
- * 拆开的话前半轮在两页各出一遍。skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置，分页不受影响；字段不对的消息（{@link wellFormed}）
+ * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
+ * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
+ * 在途回合还没有自己的记录，看到别轮的记录就够。其余缺记录的回合可能中途退出，也可能只读到迟来的补记，要继续找或读到头。
+ * skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置。字段不对的消息（{@link wellFormed}）
  * 不进历史，也不占位置，读到了就记一条 warn。before 指向的消息已不在存档里（被回滚删掉）时回 not-found。
  */
 export async function readHistory(
   memory: MemoryService,
   sessionId: string,
-  page: { before?: string; limit: number; skip: (message: Message) => boolean },
+  page: { before?: string; limit: number; open?: ReadonlySet<string>; skip: (message: Message) => boolean },
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
 ): Promise<{ items: SessionItem[]; stamps: number[]; before?: string }> {
-  for (let want = page.limit + 1; ; want *= 2) {
+  read: for (let want = page.limit + 1; ; want *= 2) {
     const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
     const idOf = itemIdsOf(stored);
     const kept = stored.filter(wellFormed);
@@ -842,11 +828,29 @@ export async function readHistory(
       continue;
     }
     let start = Math.max(0, end - page.limit);
-    while (
-      start > 0 &&
-      (loose.has(raw[start]) || sameGroup(raw[start - 1], raw[start]) || sameTurn(raw[start - 1], raw[start]))
-    ) {
-      start--;
+    const first = new Map<string, number>();
+    const records = new Set<string>();
+    for (let i = 0; i < end; i++) {
+      const turn = turnOf(raw[i]);
+      if (turn === undefined) continue;
+      if (!first.has(turn)) first.set(turn, i);
+      if (recordedTurn(raw[i])) records.add(turn);
+    }
+    // 最早的记录只能给后面的回合定界。快照里的在途回合可能还没出现在读回的这一段里。
+    const [oldest] = records;
+    const complete = (turn: string) =>
+      exhausted || (oldest !== undefined && turn !== oldest && (records.has(turn) || page.open?.has(turn)));
+    for (const turn of page.open ?? []) {
+      if (!complete(turn)) continue read;
+      start = Math.min(start, first.get(turn) ?? start);
+    }
+    for (let i = end - 1; i >= start; i--) {
+      const turn = turnOf(raw[i]);
+      if (turn !== undefined) {
+        if (!complete(turn)) continue read;
+        start = Math.min(start, first.get(turn)!);
+      } else if (!exhausted && loose.has(raw[i])) continue read; // 无编号的落单结果，调用可能还在更早处
+      if (i === start && i > 0 && (loose.has(raw[i]) || sameGroup(raw[i - 1], raw[i]))) start--;
     }
     if (start === 0 && !exhausted) continue;
     const dropped = stored.length - raw.length;

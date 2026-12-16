@@ -25,6 +25,7 @@ const SOURCE = {
   noHoldings: '没有贡献点服务，列不出会一起停掉的',
   noTask: '后台任务不存在：{id}',
   noForegroundCall: '这个会话里没有这次在前台跑、可以转到后台的工具调用',
+  badBase64: '附件正文不是有效的 base64 编码',
   noGateway: '没有消息网关，消息发不出去',
   noAgentForSubsessions: '没有能停止回合的 agent 服务，子会话的回合无法停止',
   noAgent: '没有能停止回合的 agent 服务',

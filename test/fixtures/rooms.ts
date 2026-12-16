@@ -4,6 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway, windowKey } from '../../packages/api-gateway/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
+import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import {
   ACCESS_UNKNOWN,
   type RoomAddress,
@@ -13,7 +14,7 @@ import {
   sessionManager,
 } from '../../packages/api-session-manager/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { sessionAttachmentsOver } from './session-attachments.js';
 
@@ -22,6 +23,16 @@ import { sessionAttachmentsOver } from './session-attachments.js';
 // 用例经找或建开房间（与生产路径相同），或把记齐了来源字段的记录预置进会话表（升级前的房间就是这样，id 用旧写法）。
 // 地址写成 `<平台>:<机器人账号>:<类型名>:<目标>` 的简写，预置的记录也拿它当 id，测试件按它拆出地址与消息上的字段。
 // ════════════════════════════════════════════════════════════
+
+/** 以插件实例提供一个平台适配器：解析结果里的实例 id 就是插件名 */
+export const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
+  definePlugin({
+    name,
+    uses: { provide },
+    apply: ({ provide }) => {
+      provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
+    },
+  });
 
 /** 地址的简写拆出的平台、机器人账号、类型名与目标 */
 function parse(spec: string) {

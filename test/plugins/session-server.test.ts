@@ -16,7 +16,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { roomAddressOf, type SessionHoldings, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
@@ -51,7 +51,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { openRoom, roomAddress, roomOf, storedRoom } from '../fixtures/rooms.js';
+import { adapterPlugin, openRoom, roomAddress, roomOf, storedRoom } from '../fixtures/rooms.js';
 import { CLIENT, client, DETACHED_SURFACE, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
@@ -92,16 +92,6 @@ afterEach(async () => {
 });
 
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
-
-/** 以插件实例提供一个平台适配器：解析结果里的实例 id 就是插件名 */
-const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
-  definePlugin({
-    name,
-    uses: { provide },
-    apply: ({ provide }) => {
-      provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
-    },
-  });
 
 /** 以插件提供触及服务（只用到判目录与各组里的主目录，主目录一律是 /zz-home）：停用它即触及服务下线 */
 const REACH_PLUGIN = 'zz-reach';
@@ -514,7 +504,7 @@ describe('会话列表', () => {
     await c.init();
     const ids = async (query: string) => (await c.list({ query })).sessions.map(s => s.id);
 
-    expect(await ids('weekly')).toEqual([weekly.id]);
+    expect(await ids('  weekly  ')).toEqual([weekly.id]);
     expect(await ids('会话 1')).toEqual([weekly.id]);
     expect(await ids('读书')).toEqual([roomOf(sm, 'onebot:10000:group:20001')]);
     const team = roomOf(sm, 'onebot:10000:group:20002');
@@ -576,7 +566,13 @@ describe('会话列表', () => {
     expect(unfiledChild.place).toBeUndefined();
     // 子会话的场所与聊天窗口取根会话的
     const [deep] = (await c.list({ parentId: child.id })).sessions;
-    expect(deep).toMatchObject({ place: { key: 'workspace:default', kind: 'workspace' } });
+    expect(deep).toMatchObject({
+      place: { key: 'workspace:default', kind: 'workspace' },
+      ancestors: [
+        { id: root.id, title: '根' },
+        { id: child.id, title: '子' },
+      ],
+    });
     expect(deep.chat).toBeUndefined();
     const [inRoom] = (await c.list({ parentId: roomOf(sm, 'onebot:10000:group:1') })).sessions;
     expect(inRoom).toMatchObject({
@@ -1088,6 +1084,39 @@ describe('建、改名、归档、删除与批量', () => {
       const err = await c.fail(method, { sessionId: root.id, title: 'x' });
       expect(err.data?.code, method).toBe('not-found');
     }
+  });
+
+  it('单个和批量归档与恢复按受理顺序执行完一整棵树，父子状态一致', async () => {
+    const { server, sm } = await setup();
+    const root = await sm.createSession({ status: 'completed' });
+    const child = await sm.createChildSession(root.id, { status: 'error' });
+    const c = client(server());
+    await c.init();
+    const params = { sessionId: root.id };
+    const archive = () => c.call('session/archive', params);
+    const restore = () => c.call('session/unarchive', params);
+    const batch = () => c.call('session/batch', { op: 'archive', ids: [root.id] });
+    const statuses = () => [root, child].map(s => sm.getSession(s.id)?.status);
+    await Promise.all([archive(), restore()]);
+    expect(statuses()).toEqual(['completed', 'completed']);
+    const missing = c.fail('session/archive', { sessionId: 'missing' });
+    await Promise.all([batch(), restore()]);
+    expect((await missing).data?.code).toBe('not-found');
+    expect(statuses()).toEqual(['completed', 'completed']);
+    await archive();
+    await Promise.all([restore(), archive()]);
+    expect(statuses()).toEqual(['archived', 'archived']);
+  });
+
+  it('批量归档一百个会话，全部进入归档状态且没有失败项', async () => {
+    const { server, sm } = await setup();
+    const sessions = await Promise.all(Array.from({ length: 100 }, () => sm.createSession()));
+    const ids = sessions.map(s => s.id);
+    const c = client(server());
+    await c.init();
+    const result = await c.call('session/batch', { op: 'archive', ids });
+    expect(result.failed).toEqual([]);
+    expect(ids.map(id => sm.getSession(id)?.status)).toEqual(ids.map(() => 'archived'));
   });
 
   it('batch：逐个执行，开始前就不存在的与执行出错的列进 failed，其余照常；删父会话时一并删掉的子会话不算失败', async () => {

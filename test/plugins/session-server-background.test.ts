@@ -11,7 +11,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { type SessionSummary, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -27,6 +27,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { client } from '../fixtures/session-client.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务的后台任务：登记表投影成协议的形状（background/list），background/watch 之后的推送（开始、结束、停止与删除
@@ -45,8 +46,6 @@ afterEach(async () => {
 });
 
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 /** 可转后台的测试工具：命令种类的展示，退出码取自结果的 exitCode */
 const BG = 'zz_bg';
@@ -86,7 +85,7 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
  * 并以 aborted 结束这个会话未结束的回合。registry 为假时不装工具注册表（没有后台任务登记）与只为它装的会话设置
  */
 async function setup({ registry = true }: { registry?: boolean } = {}) {
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-'));
   homes.push(home);
@@ -564,7 +563,7 @@ describe('没有后台任务登记', () => {
  * 一个会话 S（有标题，不为起标题调模型）与一条握过手的连接
  */
 async function setupWithAgent(responses: ChatResponse[]) {
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-'));
   homes.push(home);

@@ -69,7 +69,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 | `session/create` | `{ name?, parentId?, workspace? }` | `{ session: SessionSummary }`；带 `parentId` 时会话设置服务不在回 `unsupported`、不建；`workspace` 见下文「工作区」 |
 | `session/rename` | `{ sessionId, title }` | `{}` |
 | `session/archive` | `{ sessionId }` | `{}`，连同子会话 |
-| `session/unarchive` | `{ sessionId }` | `{}`，连同子会话，恢复成最后一轮收尾后的状态；没归档的不动 |
+| `session/unarchive` | `{ sessionId }` | `{}`，连同子会话，已归档的统一恢复为 `completed`，包括最后一轮出错的会话。没归档的不动 |
 | `session/delete` | `{ sessionId }` | `{}`，连同子会话，并清空它们的消息历史与长期记忆 |
 | `session/batch` | `{ op: 'archive' \| 'delete', ids }` | `{ failed: Array<{ sessionId, message }> }` |
 | `sessions/holdings` | `{ sessionIds }`（至少一个）或 `{ workspace }`（场所键） | `{ children, items: Array<{ label, count }> }`，见下文「删之前列出会一起停掉的」 |
@@ -254,7 +254,7 @@ interface SettingLayerInfo {
 - **历史与在途回合**：快照里的历史是已收尾回合的存档归并；取快照时还没收尾、或之后才结束或开始的回合，它落了库的消息不进这份历史，由在途条目与之后的推送给出。回合结束之后还在等平台送达结果的（房间里的回复、经工具发进房间的消息）也算没收尾，迟到的送达结果按快照里同一个 `itemId` 推出。提问、通知、发出的附件与不是她回复的外发按存档写下的推送，与历史里同一条消息的 `itemId` 相同，两边重叠时按 `itemId` 合并；进了一轮的提问与通知带这一轮的 `turnId`，这一轮还没收尾时由在途条目给出；群里一到就记下的提问不带 `turnId`，记下时就单独推出，不并进回合。快照里在途条目按位置（见「先后」）并进历史，这一轮进行期间别人说的话照样排在它的条目中间。
 - **先后**：只按存档的时钟定，写进了聊天记录的条目按记下的先后排。她一轮里一步的输出（思考、正文、工具卡）推出时还没写进聊天记录，排在最下面、按出现先后：这期间新出现的别的条目（如别人说的话、指令的回复、会话里的一步）推送时带 `insertBefore` 指向这一步的第一条，快照里同样排在这一步之前；存档写下她这一轮的产出（这一步带调用的那条回复、回复或回合记录）时这一步就落在那里。她发出工具调用时就写下带调用的那条回复，所以工具卡在调用处落定，工具执行当中出现的条目（如经工具发出的附件）排在它之后，结果到了在卡上原地补上。不是她回复的外发（指令的回复、宿主提示、插件发的附件）送达、记进聊天记录时才推出。回合条目排在这一轮的回合记录处：写下回合记录之前它在这一轮的最下面，她的输出推出时带 `insertBefore` 指向它，她没有还没写进聊天记录的输出时新出现的别的条目同样指向它，写下回合记录时它就落在那里，与历史从回合记录还原的位置相同。会话里的一步不进聊天记录，排在开始时已写下的之后，做完客户端就拿掉。实时看到的、这一轮在跑时取的快照与收尾之后的历史里同序。
 - **`session/resync`**：会话的历史被改写（如 `turn/rewind` 删了这一轮的对话（`chat`、`code-and-chat`）、`/clear` 清掉了消息历史），之前收到的条目作废，客户端重新订阅取快照。
-- **`session/history`**：取更早的一页，`before` 取快照或上一页的 `before`，缺省是最新一页。`limit` 是这一页最多归并多少条存档消息（缺省 100、最大 200）；一轮的工具调用组不拆在两页，所以一页可能略多。`before` 指向的消息已不在存档里（被回滚删掉）时回 `not-found`。
+- **`session/history`**：取更早的一页，`before` 取快照或上一页的 `before`，缺省是最新一页。`limit` 是这一页计划归并的存档消息条数（缺省 100、最大 200）；同一轮的消息即使隔着其他消息也不拆页，快照还涵盖在途回合的开头，因此实际条数可能超过 `limit`。`before` 指向的消息已不在存档里（被回滚删掉）时回 `not-found`。
 
 条目（`SessionItemSchema`，按 `kind` 区分）统一带 `itemId`、`at`，多数带 `turnId`（所在回合的 id：进了某一轮的输入带它，群里一到就记下的输入、被触发判定或流控吞掉的、被放掉的输入与回合外的宿主事件没有）：
 
@@ -335,7 +335,7 @@ interface ApprovalSettlement {
 
 **范围回滚**：从某一轮回滚到会话末尾。客户端先 `turn/rewind/preview`，`complete` 为真时把 `revision` 作为 `expectedRevision` 交给 `turn/rewind`；预览之后历史或检查点变了的不执行，`errors` 里写原因。结果另带 `turnIds`（牵涉的回合）与 `rangeId`（存下了恢复记录时），`ok` 要 `errors` 与 `conflicts` 都为空（文件有冲突时对话不删），`prompt` 只取目标那一轮的消息。把 `rangeId` 连同这一轮的 `turnId` 交给 `turn/rewind/undo` 撤销这次范围回滚：删掉的消息照原样放回，回滚过的文件撤销。这三个方法只限 owner 在自己的会话（会话种类 `owner`）里用，别的回 `forbidden`；这个会话有回合在跑、有在跑的后台工作、有消息在发、接着做的那一条还没落定、经本服务发起的压缩（`session/compress`）还没压完或另一个回滚在做时回 `conflict`；回合结束后的后台压缩不经本服务，这时的范围回滚照常收下。不带 `expectedRevision`、`rangeId` 时 `turn/rewind`、`turn/rewind/undo` 按单轮执行。回滚、撤销与范围预览进行期间（单轮的也算），这个会话的 `turn/send`、`turn/continue`、`turn/resume`、`session/compress` 与别的回滚回 `conflict`。
 
-发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办、指令）不在时，`turn/send` 与 `turn/continue`、`turn/resume`、`turn/abort`、`turn/rewind/preview`、`turn/rewind`、`turn/rewind/undo`、`session/compress`、`plan/clear`、`commands/list` 回 `unsupported`。
+发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，服务端核对正文的字符、填充和长度。任一附件编码不合要求时整条请求回 `invalidParams`，不存附件。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办、指令）不在时，`turn/send` 与 `turn/continue`、`turn/resume`、`turn/abort`、`turn/rewind/preview`、`turn/rewind`、`turn/rewind/undo`、`session/compress`、`plan/clear`、`commands/list` 回 `unsupported`。
 
 ## 改动
 

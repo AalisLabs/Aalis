@@ -131,13 +131,13 @@ const MARK = { context: ' ', removed: '-', added: '+' } as const;
  */
 function factsOf(spec: ToolDisplay | undefined, args: Record<string, unknown>): ApprovalFacts {
   const display = resolveDisplay(spec, args);
-  if (!spec || !display) return { params: { ...args } };
-  const params = otherArgs('fields' in spec ? spec.fields : {}, args);
-  if (display.kind === 'command') {
-    return { command: display.command, ...(display.cwd === undefined ? {} : { cwd: display.cwd }), params };
+  if (display?.kind === 'command') {
+    const { command, cwd, params = {} } = display;
+    return { command, ...(cwd === undefined ? {} : { cwd }), params };
   }
+  if (!display || spec?.kind !== 'file-change') return { params: { ...args } };
   const patch = display.hunks.flatMap(hunk => hunk.lines.map(line => MARK[line.op] + line.text)).join('\n');
-  return { diff: { path: display.path, patch }, params };
+  return { diff: { path: display.path, patch }, params: otherArgs(spec.fields, args) };
 }
 
 /** 请求内容的哈希：会话、回合、调用、工具与参数 */
