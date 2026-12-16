@@ -6,6 +6,7 @@ import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
+  INIT,
   listRequests,
   lists,
   main,
@@ -1035,4 +1036,27 @@ it.each(['成功', '失败'])('快速搜索忽略会话变化前才发出、变�
   await act(async () => server().push({ jsonrpc: '2.0', id, ...response }));
   expect(screen.getByRole('option').textContent).toContain('新名称');
   expect(screen.queryByText(/查询过期/)).toBeNull();
+});
+
+it('从打开右抽屉的会话后退到没有右栏的页面，遮罩随抽屉消失', async () => {
+  stubViewport(1100);
+  app = await renderApp(['/pages', '/s/s1'], { ...handlers, 'session/subscribe': () => snapshot([]) });
+  fireEvent.click(main().getByRole('button', { name: '会话面板' }));
+  expect(within(shell()).getByRole('complementary', { name: '会话面板' })).toBeTruthy();
+  expect(shell().querySelector('.shell-scrim')).toBeTruthy();
+  app.back();
+  expect(app.where()).toBe('/pages');
+  expect(shell().querySelector('.shell-right')).toBeNull();
+  expect(shell().querySelector('.shell-scrim')).toBeNull();
+});
+
+it('工作区设置服务退出时，新会话页的右抽屉与遮罩一起消失', async () => {
+  stubViewport(1100);
+  app = await renderApp('/', handlers);
+  fireEvent.click(main().getByRole('button', { name: '会话面板' }));
+  expect(within(shell()).getByRole('complementary', { name: '会话面板' })).toBeTruthy();
+  expect(shell().querySelector('.shell-scrim')).toBeTruthy();
+  act(() => server().notify('features/changed', { features: { ...INIT.features, settings: false } }));
+  expect(shell().querySelector('.shell-right')).toBeNull();
+  expect(shell().querySelector('.shell-scrim')).toBeNull();
 });

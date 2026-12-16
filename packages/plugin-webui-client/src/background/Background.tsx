@@ -5,6 +5,7 @@ import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { CopyButton } from '../components/CopyButton';
 import { Disclosure } from '../components/Disclosure';
+import { firstClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { StatusText } from '../components/StatusText';
@@ -74,12 +75,14 @@ function subscribeClock(listener: () => void): () => void {
 
 const stayStill = () => () => {};
 
-/** 此刻；ticking 为假时不跟着时钟重画 */
-export const useNow = (ticking = true) => useSyncExternalStore(ticking ? subscribeClock : stayStill, () => clock.now);
+// 有开始时刻才跟着时钟重画。
+export function useElapsed(since?: number) {
+  const now = useSyncExternalStore(since === undefined ? stayStill : subscribeClock, () => clock.now);
+  return since === undefined ? undefined : duration(Math.max(0, now - since));
+}
 
-/** 从 since 走到此刻的耗时 */
 function Elapsed({ since }: { since: number }) {
-  return duration(Math.max(0, useNow() - since));
+  return useElapsed(since);
 }
 
 const ENDINGS = { completed: t('done'), stopped: t('stopped'), aborted: t('interrupted') };
@@ -109,9 +112,8 @@ export const taskTone = (task: BackgroundTask) => (task.status === 'running' ? '
 
 /** 任务的状态写成的字：在跑的是走着的耗时（只有在跑时跟着时钟重画），结束的是结局与用时；没有任务时没有 */
 export function useTaskStatusText(task: BackgroundTask | undefined): string | undefined {
-  const now = useNow(task?.status === 'running');
-  if (!task) return undefined;
-  if (task.status === 'running') return duration(Math.max(0, now - task.startedAt));
+  const elapsed = useElapsed(task?.status === 'running' ? task.startedAt : undefined);
+  if (!task || task.status === 'running') return elapsed;
   const took = task.endedAt === undefined ? undefined : task.endedAt - task.startedAt;
   return endingText({ status: task.status, exitCode: task.exitCode }, took);
 }
@@ -124,7 +126,7 @@ function TaskStatus({ task }: { task: BackgroundTask }) {
 /** 停止按钮：不弹确认，请求在途时不能再按，失败写进 Toast；停下来的状态等推送 */
 export function StopButton({ label, stop }: { label: string; stop(client: SessionClient): Promise<unknown> }) {
   const { busy, onClick } = useSessionAction(t('stop'), stop);
-  return <IconButton icon={CircleStop} label={label} disabled={busy} onClick={onClick} />;
+  return <IconButton icon={CircleStop} label={label} disabled={busy} onClick={firstClick(onClick)} />;
 }
 
 function StopTask({ task }: { task: BackgroundTask }) {
@@ -436,7 +438,7 @@ interface LogState {
 }
 
 /**
- * 一个任务的输出：先取缓冲里的全部，之后最后输出时间或状态变了就取新增的接在后面，只留末尾 LOG_KEEP 字。
+ * 一个任务的输出：先取缓冲里的全部，之后最后输出时间或状态变了就取新增的接在后面，只留末尾 LOG_KEEP 个 UTF-16 代码单元，略过开头落单的低代理项。
  * 最新的在底部：停在底部时跟着走，往上翻看时不被拽走。lead 放在顶上一行的最前面
  */
 export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode }) {
@@ -464,7 +466,7 @@ export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode
           setLog(current => {
             const text = output.truncated ? output.text : current.text + output.text;
             return {
-              text: text.slice(-LOG_KEEP),
+              text: text.slice(-LOG_KEEP).replace(/^[\uDC00-\uDFFF]/, ''),
               end: output.end,
               truncated: current.truncated || output.truncated || text.length > LOG_KEEP,
             };

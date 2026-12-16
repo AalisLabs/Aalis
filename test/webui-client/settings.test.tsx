@@ -643,7 +643,7 @@ describe('会话默认', () => {
     expect(section().queryByRole('alert')).toBeNull();
   });
 
-  it('设置项或层变了（session/config/changed、插件启停）时重取', async () => {
+  it('配置变动时重取层表与行，单独收到插件变动时只刷新层表', async () => {
     app = await renderApp('/settings/session-defaults?layer=platformType%3Aonebot%3Agroup', handlers(), settingsRest());
     await vi.waitFor(() => expect(requests('session/config/layer/get')).toHaveLength(1));
     act(() => server().notify('session/config/changed', {}));
@@ -651,6 +651,7 @@ describe('会话默认', () => {
     await vi.waitFor(() => expect(requests('session/config/layer/get')).toHaveLength(2));
     act(() => admin().push({ type: 'plugins.changed' }));
     await vi.waitFor(() => expect(requests('session/config/layers')).toHaveLength(3));
+    expect(requests('session/config/layer/get')).toHaveLength(2);
   });
 
   it('可选项依赖另一项的行按这一层的生效值取，依赖的模型没设时按它此刻实际在用的模型', async () => {
@@ -909,6 +910,8 @@ describe('外观', () => {
     act(() => viewport.scheme(false));
     choose(picker('浅色用'), '品牌柔和浅色（导入）');
     expect(applied()).toBe('imported:light:品牌柔和浅色');
+    fireEvent.click(fileRow('品牌柔和浅色', '导入').getByRole('button', { name: '移除' }), { detail: 2 });
+    await act(async () => {});
     fireEvent.click(fileRow('品牌柔和浅色', '导入').getByRole('button', { name: '移除' }));
     expect(applied()).toBe('calm-light');
     expect(stored('themes')).toEqual([]);
@@ -1044,6 +1047,8 @@ describe('外观', () => {
     expect((first.getByRole('button', { name: '上移' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(first.getByRole('button', { name: '下移' }));
     await vi.waitFor(() => expect(items()[0]).toMatch(/^zz-gone/));
+    fireEvent.click(within(list.getAllByRole('listitem')[1]).getByRole('button', { name: '取消固定' }), { detail: 2 });
+    await act(async () => {});
     fireEvent.click(within(list.getAllByRole('listitem')[1]).getByRole('button', { name: '取消固定' }));
     await vi.waitFor(() => expect(items()).toHaveLength(1));
     const ops = restCalls()
@@ -1097,6 +1102,8 @@ describe('外观', () => {
     fireEvent.click(rowOf('笔记').getByRole('button', { name: '上移' }));
     fireEvent.click(rowOf('计划').getByRole('button', { name: '下移' }));
     fireEvent.click(rowOf('笔记').getByRole('switch', { name: '显示笔记' }));
+    fireEvent.click(rowOf('zz-gone').getByRole('button', { name: '移出' }), { detail: 2 });
+    await act(async () => {});
     fireEvent.click(rowOf('zz-gone').getByRole('button', { name: '移出' }));
     await vi.waitFor(() => expect(list.getAllByRole('listitem')).toHaveLength(4));
     const ops = restCalls()
@@ -1552,4 +1559,28 @@ it('一次挂载从一份外观记录恢复固定主题和字号', async () => {
   expect(document.documentElement.dataset.theme).toBe('brand-light');
   expect(document.documentElement.dataset.size).toBe('large');
   expect(read.mock.calls.filter(([name]) => name === key)).toHaveLength(1);
+});
+
+it('同插件的两个实例应在服务偏好中可以分辨', async () => {
+  const providers = ['demo:a', 'demo:b'].map(contextId => ({
+    contextId,
+    displayName: '示例提供者',
+    label: contextId,
+    priority: 0,
+    exclusive: false,
+  }));
+  app = await renderApp(
+    '/settings/system',
+    {},
+    {
+      '/api/config': { config: {}, schema: {}, restartKeys: [], dataDir: '/example' },
+      '/api/services': { services: { llm: { providers, preferred: null } } },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /llm/ }));
+  expect(optionsOf(screen.getByRole('combobox', { name: 'llm' }))).toEqual([
+    '不选',
+    '示例提供者（demo:a）',
+    '示例提供者（demo:b）',
+  ]);
 });

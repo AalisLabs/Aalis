@@ -1,3 +1,4 @@
+import type { TextRef } from '@aalis/schema-i18n';
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -31,7 +32,6 @@ import {
   RequestError,
   type SessionClient,
   type SessionSummary,
-  unlessLost,
 } from '../protocol/session-client';
 import { paths, type SessionAddress, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
@@ -139,6 +139,7 @@ const NewSessionPage = memo(function NewSessionPage({
       made = { asked: target, place: session.place?.key, id: session.id, written: new Map() };
       created.current.push(made);
     }
+    if (made.written.size && !settings.rows) await settings.waitForRows();
     try {
       await writeEdits(client, made.id, settings.draft, made.written);
       await client.request('turn/send', { sessionId: made.id, content, attachments });
@@ -228,13 +229,17 @@ async function writeEdits(
   { edits, keys }: ReturnType<typeof useNewSessionSettings>['draft'],
   written: Map<string, SettingEdit>,
 ): Promise<void> {
-  for (const id of [...keys]) {
-    // 等待上一项时，用户可能继续编辑或恢复继承，配置推送也可能撤下这一项。
-    if (!keys.has(id)) continue;
-    const old = written.get(id);
-    const edit = edits.get(id);
-    const change = edit ?? (old && { ...old, value: null });
-    if (!change || (edit && edit.value === old?.value)) continue;
+  // 每次回执后重新核对整份草稿，包括等待期间改过的前几项。
+  const next = () => {
+    for (const id of keys) {
+      const old = written.get(id);
+      const edit = edits.get(id);
+      if (edit && edit.value !== old?.value) return { id, change: edit };
+      if (!edit && old) return { id, change: { ...old, value: null } };
+    }
+  };
+  for (let item = next(); item; item = next()) {
+    const { id, change } = item;
     const { plugin, key, value, label } = change;
     try {
       await client.request('session/config/update', { sessionId, plugin, key, value });
@@ -321,14 +326,19 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
   const [log, setLog] = useState<string>();
   const turnId = live.items.findLast(item => item.kind === 'turn' && item.outcome === undefined)?.turnId;
 
+  const reportFailure = useCallback(
+    (action: TextRef, err: Error) =>
+      toast({ kind: 'danger', text: tr('actionFailed', { action, error: err.message }), source: sessions }),
+    [toast, sessions],
+  );
   const canStop = running && turnId !== undefined;
   const stop = useCallback(() => {
     client.request('turn/abort', { sessionId, turnId }).catch((err: Error) => {
       // 这一轮已经结束了
       if (err instanceof RequestError && err.reason === 'expected-turn-mismatch') return;
-      toast({ kind: 'danger', text: tr('actionFailed', { action: t('stop'), error: err.message }), source: sessions });
+      reportFailure(t('stop'), err);
     });
-  }, [client, sessionId, turnId, toast, sessions]);
+  }, [client, sessionId, turnId, reportFailure]);
 
   // 抽屉打开时，Esc 只关抽屉。
   useEffect(() => {
@@ -344,16 +354,21 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
   const { pathname } = useLocation();
-  const unread = live.current && summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
+  const logged = phone ? own.find(task => task.id === log) : undefined;
+  const unread = live.current && summary?.unread === true && !logged && (!phone || phoneColumn(pathname) === 'main');
   useEffect(() => {
     if (!unread) return;
     const markSeen = () => {
-      if (document.visibilityState === 'visible') client.request('session/markSeen', { sessionId }).catch(unlessLost);
+      if (document.visibilityState !== 'visible') return;
+      client.request('session/markSeen', { sessionId }).catch((err: Error) => {
+        if (err instanceof ConnectionLostError) return;
+        reportFailure(t('markSeen'), err);
+      });
     };
     markSeen();
     document.addEventListener('visibilitychange', markSeen);
     return () => document.removeEventListener('visibilitychange', markSeen);
-  }, [client, sessionId, unread, summary?.lastReplyAt, live.snapshotId]);
+  }, [client, sessionId, unread, summary?.lastReplyAt, live.snapshotId, reportFailure]);
 
   if (live.removed) return <Navigate to={paths.home} replace />;
 
@@ -376,16 +391,9 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
     setLog(taskId);
     if (!phone) openBackground();
   };
-  const logged = phone ? own.find(task => task.id === log) : undefined;
   const parent = summary?.ancestors?.at(-1);
   const compress = () =>
-    client.request('session/compress', { sessionId }).catch((err: Error) =>
-      toast({
-        kind: 'danger',
-        text: tr('actionFailed', { action: t('compaction'), error: err.message }),
-        source: sessions,
-      }),
-    );
+    client.request('session/compress', { sessionId }).catch((err: Error) => reportFailure(t('compaction'), err));
 
   // 按时间线排，只画这条连接收到的审批。工具行带上结算或审批从连接与快照撤下，任一边先到都收卡。
   const cards = [];

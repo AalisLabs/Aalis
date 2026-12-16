@@ -311,7 +311,10 @@ describe('「后台」标签', () => {
 
   it('停止不弹确认，推送到来之前状态不变；停后按推送标「已停止」、收进「已结束」', async () => {
     app = await renderApp('/s/s1/background', handlers({ tasks: [DEV] }));
-    fireEvent.click(await panel().findByRole('button', { name: '停止「npm run dev」' }));
+    const stop = await panel().findByRole('button', { name: '停止「npm run dev」' });
+    fireEvent.click(stop, { detail: 2 });
+    expect(requests('background/stop')).toEqual([]);
+    fireEvent.click(stop);
     await vi.waitFor(() => expect(requests('background/stop')).toEqual([{ taskId: 't-dev' }]));
     await act(async () => {});
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -986,4 +989,51 @@ it('后台列表重取失败后点重试，等待回执时已移除任务的停�
   expect(screen.queryByRole('button', stop)).toBeNull();
   await act(async () => server().reply('background/list', { tasks: [task, backgroundTask('running')] }));
   expect(screen.queryByRole('button', stop)).toBeNull();
+});
+
+it('增量日志切掉开头时不应留下半个汉字', async () => {
+  const task = backgroundTask('bg');
+  app = await renderApp('/s/s1/background', {
+    'session/subscribe': () => snapshot([], { session: { background: 1 } }),
+    'background/list': () => ({ tasks: [task] }),
+    'background/watch': () => ({}),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: '输出「exec」' }));
+  const text = `𠮷${'x'.repeat(65534)}`;
+  await act(async () => server().reply('background/output', { text, end: text.length, truncated: false }));
+  act(() => pushTasks([{ ...task, lastOutputAt: task.startedAt + 1 }]));
+  expect(requests('background/output').at(-1)).toMatchObject({ after: 65536 });
+  await act(async () => server().reply('background/output', { text: 'y', end: 65537, truncated: false }));
+  const visible = document.querySelector('.task-log-text')?.textContent;
+  expect(visible?.slice(0, 2)).toBe('xx');
+});
+
+it('手机上从时间线打开全屏任务日志，聊天正文被完全盖住时新回复应保持未读', async () => {
+  stubViewport(390, { coarse: true });
+  const task = backgroundTask('bg', { display: { kind: 'command', command: 'demo' } });
+  const session = summary('s1', { background: 1 });
+  app = await renderApp('/s/s1', {
+    'sessions/list': lists(q => (q.section === 'owner' ? [session] : [])),
+    'session/subscribe': () =>
+      snapshot(
+        [turn('t1', { outcome: 'replied' }), toolCall('call-bg', 'exec', { taskId: 'bg', display: task.display })],
+        { session },
+      ),
+    'session/markSeen': () => ({}),
+    'background/list': () => ({ tasks: [task] }),
+    'background/watch': () => ({}),
+    'background/output': () => ({ text: '日志内容', end: 4, truncated: false }),
+  });
+  fireEvent.click(await main().findByRole('button', { name: '输出「demo」' }));
+  await act(async () =>
+    server().notify('sessions/changed', {
+      groups: [],
+      workspaces: [HOME_WORKSPACE],
+      removes: [],
+      upserts: [{ ...session, unread: true, lastReplyAt: 100 }],
+    }),
+  );
+  expect(requests('session/markSeen')).toEqual([]);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }));
+  expect(requests('session/markSeen')).toEqual([{ sessionId: 's1' }]);
 });

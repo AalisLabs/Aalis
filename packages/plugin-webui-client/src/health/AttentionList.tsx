@@ -96,8 +96,8 @@ export function AttentionList({
 
 /** 首页（手机上是第一层顶部）的摘要：最多五条，标题写总数，「全部」链到运行状况；空了又没出错时整条不出现 */
 export function AttentionSummary() {
-  const { items, error, retry } = useAttention();
-  const host = useHost();
+  const attention = useAttention();
+  const { items, error } = attention;
   const count = items?.length ?? 0;
   if (count === 0 && !error) return null;
   return (
@@ -111,16 +111,23 @@ export function AttentionSummary() {
         )}
       </div>
       {items && count > 0 && <AttentionList items={items.slice(0, SUMMARY_LIMIT)} />}
-      {error && (
-        <FetchError
-          what={tr('needsAttentionQuoted')}
-          error={error}
-          retry={retry}
-          stale={items !== undefined}
-          inline
-          source={host}
-        />
-      )}
+      <AttentionError {...attention} inline />
     </section>
+  );
+}
+
+export function AttentionError(props: ReturnType<typeof useAttention> & { inline?: boolean }) {
+  const { items, error, retry, inline } = props;
+  const host = useHost();
+  if (!error) return null;
+  return (
+    <FetchError
+      what={tr('needsAttentionQuoted')}
+      error={error}
+      retry={retry}
+      stale={items !== undefined}
+      inline={inline}
+      source={host}
+    />
   );
 }

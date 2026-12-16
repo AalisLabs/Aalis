@@ -19,6 +19,7 @@ import { editKey } from './setting-rows';
 
 interface SettingRowsProps {
   rows: readonly Row[];
+  multi?: ReadonlyMap<string, Row>;
   /** 改动写进的那一层的层名 */
   layer: string;
   layerLabel: string;
@@ -32,7 +33,8 @@ interface SettingRowsProps {
   update(row: Row, value: unknown): Promise<string | undefined>;
 }
 
-export function SettingRows({ rows, layer, layerLabel, own = false, originOf, invalidOf, update }: SettingRowsProps) {
+export function SettingRows(props: SettingRowsProps) {
+  const { rows, layer, layerLabel, own = false, originOf, invalidOf, update } = props;
   const find = useFindPlugin();
   const { error } = usePlugins();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -46,6 +48,8 @@ export function SettingRows({ rows, layer, layerLabel, own = false, originOf, in
     return !authored && row.source !== undefined && row.source !== layer ? originOf(row.source) : undefined;
   };
   const line = (row: Row, plugin?: string) => {
+    const key = editKey(row);
+    const multi = row.field.type === 'multiselect' && props.multi ? (props.multi.get(key) ?? null) : undefined;
     const isDefault = authored
       ? authorDefault(row.field, row.value)?.isDefault
       : global &&
@@ -56,8 +60,9 @@ export function SettingRows({ rows, layer, layerLabel, own = false, originOf, in
     const resettable = authored ? showDefault : (row.source === layer && !isDefault) || invalid(row);
     return (
       <SettingRow
-        key={JSON.stringify([layer, editKey(row)])}
-        field={row.field}
+        key={JSON.stringify([layer, key])}
+        field={multi?.field ?? row.field}
+        multi={multi}
         layerLabel={layerLabel}
         plugin={plugin}
         value={row.effective}

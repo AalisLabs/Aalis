@@ -1,10 +1,8 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
-import { useMemo } from 'react';
 import { tr } from '../language';
 import { SessionsFetchError } from '../shell/SessionGate';
-import { type LayerOrder, layerParam, type SourceContext, sourceTitle } from './layers';
+import { type LayerOrder, type SourceContext, sourceTitle, useLayerRows } from './layers';
 import { SettingRows } from './SettingRows';
-import { useSettingRows } from './setting-rows';
 
 /**
  * 会话之上一层的设置行（设置的「会话默认」、房间的「场所设置」）：与会话的「设置」标签同一套，改动写进这一层，这一层没写的项
@@ -22,10 +20,7 @@ export function LayerRows({
   at: SourceContext;
   what: string;
 }) {
-  // 按层的写法比较：同一层换了对象（层表重取）不算换层
-  const id = layerParam(layer);
-  const target = useMemo(() => ({ layer }), [id]);
-  const { rows, error, update, retry } = useSettingRows(target);
+  const { rows, error, update, retry } = useLayerRows(layer);
   if (error) return <SessionsFetchError what={what} error={error} retry={retry} />;
   if (!rows) return null;
   return (

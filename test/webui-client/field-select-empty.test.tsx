@@ -2,7 +2,12 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldInput } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
-import { type Field, parseOptions } from '../../packages/plugin-webui-client/src/settings/field.js';
+import {
+  type Field,
+  type Option,
+  parseOptions,
+  staticOptions,
+} from '../../packages/plugin-webui-client/src/settings/field.js';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -16,14 +21,8 @@ const field = {
     { value: 'asr', label: '语音识别' },
   ],
 } as Field;
-const options = {
-  names: [],
-  options: [
-    { key: '', value: '', label: '自动' },
-    { key: 'asr', value: 'asr', label: '语音识别' },
-  ],
-  refetch: () => {},
-};
+const choices = (options: Option[]) => ({ options, known: options, refetch: () => {} });
+const options = choices(staticOptions(field));
 
 describe('optional select with an empty-string option', () => {
   it('keeps unset distinct from the author’s legal empty value', () => {
@@ -77,7 +76,7 @@ it('有序多选按已选键排序，同键选项沿用首次出现的名称', (
       value={['one']}
       onChange={() => {}}
       common={{ id: 'ordered' }}
-      options={{ ...options, options: [first, { ...first, label: '同键项' }] }}
+      options={choices([first, { ...first, label: '同键项' }])}
     />,
   );
   expect(screen.getByRole('checkbox', { name: '第一项' })).toBeTruthy();

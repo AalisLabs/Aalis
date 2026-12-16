@@ -28,7 +28,7 @@ interface MenuProps {
  * 方向键在项之间移动，Esc 关闭并把焦点还给按钮，Tab 离开时关闭，点在外面关闭；开着时有焦点的那一项没了，焦点放到第一项上
  */
 export function Menu({ label, items, icon = Ellipsis, dot }: MenuProps) {
-  const { open, show, close, trigger, popup, layer, host } = usePopover<HTMLButtonElement>();
+  const { open, show, close, trigger, popup, layer, host } = usePopover();
   const menuId = useId();
 
   useEffect(() => {
@@ -38,12 +38,12 @@ export function Menu({ label, items, icon = Ellipsis, dot }: MenuProps) {
   // 开着时有焦点的那一项没了（随数据被摘掉，或换了标识重新挂上），焦点掉到页面上，放回第一项：菜单的按键挂在弹层上，
   // 焦点不在里面时 Esc 与方向键它收不到（落在页面上的 Esc 会被页面级的监听拿去）。在提交时就放：等到提交之后的副作用里
   // 再放，中间按下的键落在页面上。只接掉到页面上的：焦点在别处（另一个输入框、插件前端的框架里）时项变了，不动它
-  const keys = items.map(item => item.id ?? item.label).join('\n');
+  const keys = open && items.map(item => item.id ?? item.label).join('\n');
   useLayoutEffect(() => {
-    if (open && document.activeElement === document.body) {
+    if (keys !== false && document.activeElement === document.body) {
       popup.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     }
-  }, [open, keys, popup]);
+  }, [keys, popup]);
 
   const onTriggerKeyDown = (event: KeyboardEvent) => {
     if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;

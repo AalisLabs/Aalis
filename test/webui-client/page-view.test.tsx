@@ -486,6 +486,8 @@ describe('动作', () => {
       }),
     );
     await table().findByText('周报');
+    fireEvent.click(rowOf('周报').getByRole('button', { name: '执行' }), { detail: 2 });
+    expect(posts(actionPath(JOBS, 'run'))).toHaveLength(0);
     fireEvent.click(rowOf('周报').getByRole('button', { name: '执行' }));
     await vi.waitFor(() => expect(posts(actionPath(JOBS, 'run'))).toHaveLength(1));
     expect(rowOf('周报').getByRole('status', { name: '进行中' })).toBeTruthy();

@@ -69,7 +69,7 @@ function place(state: LiveSession, item: SessionItem, insertBefore?: string, rep
   const index = state.items.findIndex(existing => existing.itemId === item.itemId);
   if (index >= 0) return { ...state, items: state.items.with(index, item) };
   if (replace) return { ...state, replacements: new Map(state.replacements).set(item.itemId, item) };
-  const ahead = state.items.findIndex(existing => existing.itemId === insertBefore);
+  const ahead = insertBefore === undefined ? -1 : state.items.findIndex(item => item.itemId === insertBefore);
   return { ...state, items: ahead < 0 ? [...state.items, item] : state.items.toSpliced(ahead, 0, item) };
 }
 

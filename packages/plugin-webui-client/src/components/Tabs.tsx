@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from 'react';
 import { closeTabKey } from '../keys';
 import { tr } from '../language';
+import { firstClick } from './gesture';
 import { IconButton } from './IconButton';
 import './Tabs.css';
 
@@ -97,7 +98,7 @@ export function Tabs({ label, items, value, onChange, onClose, trailing, childre
             icon={X}
             label={tr('closeTab', { title: items[selectedIndex].title })}
             shortcut={closeKey.label}
-            onClick={onClose}
+            onClick={firstClick(onClose)}
           />
         )}
         {trailing}

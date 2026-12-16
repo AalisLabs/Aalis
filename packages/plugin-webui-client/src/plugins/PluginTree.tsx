@@ -4,7 +4,6 @@ import { type ReactNode, useId, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { Panel } from '../components/Panel';
@@ -19,7 +18,7 @@ import { paths } from '../routes';
 import { Left } from '../shell/Shell';
 import { usePluginAction } from './action';
 import { ownedSecrets } from './disclosure';
-import { labelOf, type PluginRow, pluginMatches, useHost, usePlugins } from './list';
+import { labelOf, PluginListError, type PluginRow, pluginMatches, usePlugins } from './list';
 import { hasProblem, markerOf, statusOf } from './status';
 import './PluginTree.css';
 
@@ -90,8 +89,7 @@ function narrow(groups: PluginGroup[], needle: string, problemsOnly: boolean): P
 }
 
 export function PluginTree() {
-  const { plugins, error, refresh } = usePlugins();
-  const host = useHost();
+  const { plugins } = usePlugins();
   const action = usePluginAction();
   const toast = useToast();
   const [query, setQuery] = useState('');
@@ -146,16 +144,7 @@ export function PluginTree() {
             <span aria-hidden>{tr('pluginTreeProblemsOnly')}</span>
             <Toggle label={tr('pluginTreeProblemsOnly')} checked={problemsOnly} onChange={setProblemsOnly} />
           </div>
-          {error && (
-            <FetchError
-              what={tr('pluginList')}
-              error={error}
-              retry={() => void refresh()}
-              stale={plugins !== undefined}
-              inline
-              source={host}
-            />
-          )}
+          <PluginListError inline />
           {plugins && groups.length === 0 && (
             <p className="plugin-tree-note">
               {tr(needle ? 'pluginTreeNoMatches' : problemsOnly ? 'pluginTreeNoProblems' : 'pluginTreeEmpty')}

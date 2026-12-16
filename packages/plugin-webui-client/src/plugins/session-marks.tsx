@@ -25,7 +25,12 @@ type Override = Overrides['items'][number]['entries'][number];
 
 /** 一个实例的各项在全局之外写过的各处（项 → 各处），与写各处称呼要用的层表与层的列表；没取到时是原因与重取 */
 export type SessionPlaces =
-  | { overrides: ReadonlyMap<string, Override[]>; order: LayerOrder; layers: readonly LayerInfo[] }
+  | {
+      link: ReturnType<typeof usePanelLink>;
+      overrides: ReadonlyMap<string, Override[]>;
+      order: LayerOrder;
+      layers: readonly LayerInfo[];
+    }
   | { error: Error; retry(): void };
 
 /** 取一个实例写过的各处；会话设置服务不在、这个实例没有带标记的项（wanted 为假）时没有 */
@@ -40,16 +45,10 @@ export function useSessionPlaces(plugin: string, wanted: boolean): SessionPlaces
   );
   const { value, error, retry } = useSessionQuery(request);
   const layers = useLayers(wanted);
-  return useMemo(() => {
-    if (error) return { error, retry };
-    return (
-      value && {
-        overrides: new Map(value.items.map(item => [item.key, item.entries])),
-        order: layers.value?.order ?? [],
-        layers: layers.value?.layers ?? [],
-      }
-    );
-  }, [value, error, retry, layers.value]);
+  const link = usePanelLink();
+  const overrides = useMemo(() => value && new Map(value.items.map(item => [item.key, item.entries])), [value]);
+  if (error) return { error, retry };
+  return overrides && { overrides, link, order: layers.value?.order ?? [], layers: layers.value?.layers ?? [] };
 }
 
 /** 一处写在哪：层写它的标题（场所取层的列表里的称呼）；会话写标题，子会话另写父会话 */
@@ -58,12 +57,6 @@ function whereOf(target: Override['target'], order: LayerOrder, layers: readonly
   return target.parent
     ? tr('childEntry', { title: target.title, parent: target.parent.title })
     : tr('sessionEntry', { title: target.title });
-}
-
-function OverrideLink({ target, children }: { target: Override['target']; children: ReactNode }) {
-  const link = usePanelLink();
-  const props = 'layer' in target ? { to: layerAddress(target.layer) } : link(target.sessionId, 'settings');
-  return <Link {...props}>{children}</Link>;
 }
 
 /**
@@ -103,7 +96,13 @@ export function useSessionMarks(
       <ul className="session-marks" aria-label={tr('otherPlaces', { count })}>
         {entries.map(entry => (
           <li key={JSON.stringify(entry.target)}>
-            <OverrideLink target={entry.target}>{whereOf(entry.target, found.order, found.layers)}</OverrideLink>
+            <Link
+              {...('layer' in entry.target
+                ? { to: layerAddress(entry.target.layer) }
+                : found.link(entry.target.sessionId, 'settings'))}
+            >
+              {whereOf(entry.target, found.order, found.layers)}
+            </Link>
             <span className="session-marks-value">{formatValue(field, entry.value)}</span>
           </li>
         ))}

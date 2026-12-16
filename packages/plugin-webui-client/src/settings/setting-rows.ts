@@ -1,6 +1,7 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useFeatures, useSessionClient } from '../connection';
+import { useConnectionState, useFeatures, useSessionClient } from '../connection';
+import { tr } from '../language';
 import { ConnectionLostError, type SessionClient } from '../protocol/session-client';
 import { useLatestRequest } from '../requests';
 import type { Row } from './field';
@@ -117,12 +118,31 @@ export function useNewSessionSettings(place: string | undefined) {
   );
   const { value: result, error, retry } = useSessionQuery(request);
   const draft = useMemo(() => ({ edits: new Map<string, SettingEdit>(), keys: new Set<string>() }), [place]);
+  // 重发复用已写过设置的会话时，必须等本工作区的行到达，才能区分恢复继承与字段已撤下。
+  const waiting = useRef<(error?: Error) => void>(undefined);
+  const { status } = useConnectionState(useSessionClient());
+  useLayoutEffect(() => () => waiting.current?.(new Error(tr('newSettingsUnavailable'))), [request]);
+  const waitForRows = async () => {
+    if (!request) throw new Error(tr('newSettingsUnavailable'));
+    if (error) throw error;
+    await new Promise<void>((resolve, reject) => {
+      waiting.current = problem => {
+        waiting.current = undefined;
+        if (problem) reject(problem);
+        else resolve();
+      };
+    });
+  };
   const [, redraw] = useReducer(n => n + 1, 0);
   useLayoutEffect(() => {
     draft.keys.clear();
     for (const row of result?.items ?? []) draft.keys.add(editKey(row));
-    for (const key of draft.edits.keys()) if (!draft.keys.has(key)) draft.edits.delete(key);
   }, [draft, result]);
+  useLayoutEffect(() => {
+    for (const key of draft.edits.keys()) if (!draft.keys.has(key)) draft.edits.delete(key);
+    if (status !== 'open') waiting.current?.(new ConnectionLostError());
+    else if (result || error) waiting.current?.(error);
+  }, [draft, result, error, status]);
 
   const update = async (row: Row, value: unknown) => {
     if (value === null) draft.edits.delete(editKey(row));
@@ -135,5 +155,5 @@ export function useNewSessionSettings(place: string | undefined) {
     const edit = draft.edits.get(editKey(row));
     return edit ? { ...row, value: edit.value, effective: edit.value, source: 'session' as const } : row;
   });
-  return { rows, platform: result?.platform, error, update, retry, draft };
+  return { rows, platform: result?.platform, error, update, retry, draft, waitForRows };
 }

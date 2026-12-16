@@ -1,5 +1,5 @@
 import type { SessionMethodResult } from '@aalis/api-session-protocol';
-import { type KeyboardEvent, useEffect, useId, useReducer, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useReducer, useState } from 'react';
 import { useSessionClient } from '../connection';
 import { lower } from '../format';
 import { moveOption } from '../keys';
@@ -39,9 +39,10 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
     });
   }, [client, sessionId, begin]);
 
-  // 回来时菜单已经关了的照样收下：前缀与列表都还是新的
-  useEffect(() => {
+  // 再打开时只沿用前缀，等这一次的指令到了再接管按键。
+  useLayoutEffect(() => {
     if (!asking) return;
+    setListing(last => last && { ...last, commands: [] });
     setDismissed(false);
     const current = begin();
     const accept = (result?: Listing) => {

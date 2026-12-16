@@ -14,14 +14,14 @@ interface Placement {
   up: boolean;
 }
 
-export function usePopover<T extends HTMLElement>() {
+export function usePopover() {
   const [placement, setPlacement] = useState<Placement>();
-  const trigger = useRef<T>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const open = placement !== undefined;
 
   const show = () => {
-    const rect = (trigger.current as T).getBoundingClientRect();
+    const rect = trigger.current!.getBoundingClientRect();
     const up = rect.bottom > window.innerHeight * 0.6;
     setPlacement({
       left: rect.left,

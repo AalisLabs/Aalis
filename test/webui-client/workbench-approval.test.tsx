@@ -784,3 +784,32 @@ it.each(['断线重连', '重订'])('%s后收到新快照之前不能批准，�
   fireEvent.click(main().getByRole('button', { name: '批准' }));
   expect(requests('approval/respond')).toMatchObject([{ approvalId: 'a2', decision: 'approve' }]);
 });
+
+it.each(['批准', '拒绝', '这一轮都批', '附理由拒绝'])('审批卡撤下后，连点不能触发另一张卡的「%s」', async action => {
+  const ids = ['a', 'b'];
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () =>
+      snapshot([...ids.map(id => toolCall(`c${id}`, 'write', { approvalId: id, status: 'running' })), turn('t1')], {
+        session: { running: true },
+        approvals: ids.map(id =>
+          approval(id, {
+            options: ['approve', 'approve-turn', 'deny'],
+            tool: 'write',
+            callId: `c${id}`,
+            facts: { params: { name: id } },
+          }),
+        ),
+      }),
+    'approval/respond': () => ({}),
+  });
+  fireEvent.click(main().getAllByRole('button', { name: '批准' }).at(-1)!, { detail: 1 });
+  await act(async () =>
+    server().notify('approval/settled', { approvalId: 'b', state: 'approved', source: 'answer', at: Date.now() }),
+  );
+  expect(main().getAllByRole('button', { name: '批准' })).toHaveLength(1);
+  const note = action === '附理由拒绝';
+  if (note) fireEvent.click(card().getByRole('button', { name: '拒绝并附理由' }));
+  fireEvent.click(card().getByRole('button', { name: note ? '拒绝' : action }), { detail: 2 });
+  await act(async () => {});
+  expect(requests('approval/respond')).toMatchObject([{ approvalId: 'b', decision: 'approve' }]);
+});

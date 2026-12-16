@@ -188,8 +188,14 @@ export function Logs() {
   return (
     <div className="health-logs">
       <form aria-label={tr('logsFilter')} className="health-logs-filters" onSubmit={submitText}>
-        <ButtonLink to={paths.healthLogs({ level: 'error' })}>{tr('logErrorsOnly')}</ButtonLink>
-        {approver && <ButtonLink to={paths.healthLogs({ plugin: approver })}>{tr('approvals')}</ButtonLink>}
+        <ButtonLink replace to={paths.healthLogs({ level: 'error' })}>
+          {tr('logErrorsOnly')}
+        </ButtonLink>
+        {approver && (
+          <ButtonLink replace to={paths.healthLogs({ plugin: approver })}>
+            {tr('approvals')}
+          </ButtonLink>
+        )}
         <Select
           aria-label={tr('logsLevel')}
           value={filter.level ?? ''}
@@ -211,7 +217,7 @@ export function Logs() {
           defaultValue={filter.text ?? ''}
         />
         {query && (
-          <ButtonLink to={paths.healthLogs()} variant="text">
+          <ButtonLink replace to={paths.healthLogs()} variant="text">
             {tr('clearFilters')}
           </ButtonLink>
         )}

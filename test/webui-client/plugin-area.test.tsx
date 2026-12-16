@@ -298,6 +298,13 @@ describe('实例树', () => {
     fail = false;
     fireEvent.click(tree().getByRole('button', { name: '重试' }));
     expect(await tree().findByRole('link', { name: '文档库' })).toBeTruthy();
+    fail = true;
+    act(() => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+    const stale = await tree().findByRole('alert');
+    expect(stale.textContent).toContain('没刷新成功');
+    expect(within(stale).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
+      '/health/logs?plugin=zz-ui',
+    );
   });
 });
 

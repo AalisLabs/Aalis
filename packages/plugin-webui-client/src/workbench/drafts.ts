@@ -40,7 +40,8 @@ function writeDraft(sessionId: string, update: string | ((text: string) => strin
 
 // 发送可以跨过输入框的挂载期。回执只通知此刻打开的输入框，切走时照样清理存储。
 const failures = new Map<string, string>();
-const pending = new Set<string>();
+// 发出后始终保留的开头，改过开头便不再从草稿中扣除。
+const pending = new Map<string, string>();
 const mounted = new Map<
   string,
   {
@@ -53,6 +54,7 @@ const mounted = new Map<
 
 /** 回滚的提问归发起回滚的会话，即使这个输入框已经卸载。 */
 export function restoreDraft(sessionId: string, prompt: string) {
+  if (pending.has(sessionId)) pending.set(sessionId, '');
   const prepend = (text: string) => (text.trim() ? `${prompt}\n\n${text}` : prompt);
   const editor = mounted.get(sessionId);
   if (editor) editor.setText(prepend);
@@ -69,10 +71,13 @@ export function useDraft(sessionId: string, initial?: string) {
     return () => void mounted.delete(sessionId);
   }, [sessionId]);
   useLayoutEffect(() => {
+    const prefix = pending.get(sessionId);
+    if (prefix && !text.startsWith(prefix)) pending.set(sessionId, '');
     mounted.set(sessionId, { text, setText, setBusy, setError });
   }, [sessionId, text]);
 
-  const remainder = (current: string) => (current.startsWith(text) ? current.slice(text.length) : current);
+  const remainder = (current: string) =>
+    pending.get(sessionId) && current.startsWith(text) ? current.slice(text.length) : current;
 
   // 首发成功并自动打开会话时，接着输入的文字归新会话，首页不再留一份。
   const takeRemainder = () => {
@@ -82,13 +87,14 @@ export function useDraft(sessionId: string, initial?: string) {
   };
 
   const sendDraft = async (send: () => Promise<void>) => {
-    pending.add(sessionId);
+    pending.set(sessionId, text);
     setBusy(true);
     setError(undefined);
     try {
       await send();
       writeDraft(sessionId, remainder);
-      mounted.get(sessionId)?.setText(remainder);
+      const editor = mounted.get(sessionId);
+      if (editor) editor.setText(remainder(editor.text));
     } catch (err) {
       const message = (err as Error).message;
       const editor = mounted.get(sessionId);

@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useBack } from '../back';
 import { Button } from '../components/Button';
 import { FetchError } from '../components/FetchError';
+import { firstClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { Menu } from '../components/Menu';
 import { Table, type TableColumn } from '../components/Table';
@@ -260,7 +261,7 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
   return (
     <div className="page-row-actions">
       <span data-wide>
-        <Button variant="text" onClick={() => run(inline.name, target)}>
+        <Button variant="text" onClick={firstClick(() => run(inline.name, target))}>
           {inline.action.label}
         </Button>
         {rest.length > 0 && menu(rest)}

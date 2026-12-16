@@ -52,9 +52,8 @@ function placeField(sessions: readonly SessionSummary[], workspaces: readonly Wo
   const keyOf = (s: SessionSummary) => s.place?.key ?? workspaces[0]?.key;
   const places = new Map<string, string>();
   for (const s of sessions) {
-    const key = keyOf(s);
     const label = placeText(s.place, workspaces);
-    if (key !== undefined && label !== undefined) places.set(key, label);
+    if (label !== undefined) places.set(keyOf(s), label);
   }
   return {
     key: 'place',

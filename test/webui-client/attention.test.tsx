@@ -57,6 +57,7 @@ const MODEL_FAILED = {
 };
 
 const PLUGINS = [
+  plugin('zz-ui', { self: true }),
   plugin('zz-model', { displayName: '模型服务', state: 'error', error: '缺少 API 密钥' }),
   plugin('zz-agent', {
     displayName: '对话代理',
@@ -212,7 +213,10 @@ describe('首页摘要', () => {
       }),
     );
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('读不出审批服务');
+    expect(alert.textContent).toContain('「需要处理」没取到：读不出审批服务');
+    expect(within(alert).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
+      '/health/logs?plugin=zz-ui',
+    );
     fail = false;
     act(() => within(alert).getByRole('button', { name: '重试' }).click());
     const region = await screen.findByRole('region', { name: '需要处理' });

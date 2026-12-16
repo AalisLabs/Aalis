@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
+import { firstClick } from '../components/gesture';
 import { useToast } from '../components/Toast';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
@@ -476,7 +477,7 @@ function ArrayBlock({ name, entry, items, changed, issues, submitted, onChange, 
                 variant="text"
                 danger
                 aria-label={tr('configEntryDelete', { index: index + 1 })}
-                onClick={() => onChange(items.filter((_, i) => i !== index))}
+                onClick={firstClick(() => onChange(items.filter((_, i) => i !== index)))}
               >
                 {tr('delete')}
               </Button>
@@ -487,7 +488,7 @@ function ArrayBlock({ name, entry, items, changed, issues, submitted, onChange, 
                   key={field}
                   name={field}
                   field={spec}
-                  value={record[field]}
+                  value={fieldDraft(spec, record[field])}
                   problem={position === undefined ? undefined : problemAt(issues, `${name}[${position}].${field}`)}
                   refCount={0}
                   inArray
@@ -547,7 +548,7 @@ function ConfigRow({
   const marks = useSessionMarks(field, name, places);
   const options = useFieldOptions(field, dependency);
   // 数组元素里的不单写作者默认；作者默认与控件里的值按同一份可选项写称呼
-  const fallback = inArray ? undefined : authorDefault(field, value, [...options.options, ...options.names]);
+  const fallback = inArray ? undefined : authorDefault(field, value, options.known);
   return (
     <FieldRow
       field={field}

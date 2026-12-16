@@ -1205,6 +1205,53 @@ describe('连接与会话切换期间的输入', () => {
     expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2' });
     await act(async () => server().reply('turn/send', {}));
   });
+
+  it('再次打开指令菜单，当前列表没回来前不能用已下线的旧指令拦截回车', async () => {
+    app = await renderApp('/s/s1', chat);
+    type('/h');
+    await act(async () =>
+      server().reply('commands/list', { prefix: '/', commands: [{ name: 'history', summary: '历史' }] }),
+    );
+    expect(main().getByRole('option').textContent).toContain('/history');
+    type('');
+    type('/h');
+    expect(requests('commands/list')).toHaveLength(2);
+    expect(main().queryByRole('option')).toBeNull();
+    expect(fireEvent.keyDown(input(), { key: 'Tab' })).toBe(true);
+    type('普通文字');
+    type('/h');
+    expect(requests('commands/list')).toHaveLength(3);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(requests('turn/send')).toMatchObject([{ content: '/h' }]);
+    await act(async () => server().reply('commands/list', { prefix: '/', commands: [] }));
+    await act(async () => server().reply('turn/send', {}));
+  });
+
+  it.each(['', '请'])('发出后把开头换成「%s」再打同样的开头，回执保留新草稿', async prefix => {
+    app = await renderApp('/s/s1', chat);
+    type('不');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    type(prefix);
+    type('不要继续');
+    await act(async () => server().reply('turn/send', {}));
+    expect(input().value).toBe('不要继续');
+  });
+
+  it('连点移除附件，不应连带移除下一份附件', async () => {
+    app = await renderApp('/s/s1', chat);
+    const files = ['a.txt', 'b.txt', 'c.txt'].map(name => new File(['x'], name));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files } });
+    const first = () => main().getAllByRole('button', { name: /^移除 [abc]\.txt/ })[0];
+    await vi.waitFor(() =>
+      expect(main().getByRole<HTMLButtonElement>('button', { name: '发送' }).disabled).toBe(false),
+    );
+    fireEvent.click(first(), { detail: 1 });
+    fireEvent.click(first(), { detail: 2 });
+    fireEvent.click(main().getByRole('button', { name: '发送' }));
+    await act(async () => {});
+    await act(async () => server().reply('turn/send', {}));
+    expect(requests('turn/send')).toMatchObject([{ attachments: [{ name: 'b.txt' }, { name: 'c.txt' }] }]);
+  });
 });
 
 it('输入框已卸载，回滚的提问并入原会话草稿只需读取一次', () => {
@@ -1220,20 +1267,33 @@ it('输入框已卸载，回滚的提问并入原会话草稿只需读取一次'
   expect(calls).toHaveLength(1);
 });
 
-it('发送后切走，收到成功回执只需读一次草稿就能保留新写的部分', async () => {
-  const key = 'aalis.drafts';
-  const editor = renderHook(() => useDraft('s1', '已发送'));
+function sendAndLeave(text: string, append?: string) {
+  const editor = renderHook(() => useDraft('s1', text));
   const sent = deferred();
   let request!: Promise<void>;
   act(() => {
     request = editor.result.current.sendDraft(() => sent.promise);
-    editor.result.current.setText('已发送新输入');
+    if (append) editor.result.current.setText(text + append);
   });
   editor.unmount();
+  return { sent, request };
+}
+
+it('发送后切走，收到成功回执只需读一次草稿就能保留新写的部分', async () => {
+  const key = 'aalis.drafts';
+  const { sent, request } = sendAndLeave('已发送', '新输入');
   const read = vi.spyOn(Storage.prototype, 'getItem');
   sent.resolve();
   await request;
   const calls = read.mock.calls.filter(([name]) => name === key);
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ s1: { text: '新输入' } });
   expect(calls).toHaveLength(1);
+});
+
+it('发送期间切走，回滚补回的提问与发出内容相同也完整保留', async () => {
+  const { sent, request } = sendAndLeave('提问');
+  restoreDraft('s1', '提问');
+  sent.resolve();
+  await request;
+  expect(JSON.parse(localStorage.getItem('aalis.drafts')!).s1.text).toBe('提问\n\n提问');
 });

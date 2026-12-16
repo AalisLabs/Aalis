@@ -25,6 +25,7 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { SessionSummary } from '../protocol/session-client';
 import {
   actualOf,
+  currentValue,
   dependencyOf,
   formatValue,
   hasChoices,
@@ -244,7 +245,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
               <IconButton
                 icon={X}
                 label={tr('removeFile', { name: file.name })}
-                onClick={() => setFiles(current => current.filter(item => item.id !== file.id))}
+                onClick={firstClick(() => setFiles(current => current.filter(item => item.id !== file.id)))}
               />
             </li>
           ))}
@@ -392,11 +393,6 @@ function SourceNote({ row, now, at }: { row: Row; now?: string; at: ComposerSett
   return now === undefined ? tr('composerUnset', { unset }) : tr('composerNow', { now, unset });
 }
 
-function useComposerOptions(field: Row['field'], dependency?: string) {
-  const { options, names, error } = useFieldOptions(field, dependency);
-  return { options, names, error, known: [...options, ...names] };
-}
-
 /** 不能就地选的项：样子与就地选的选择器一样，只是不带箭头；点了打开「设置」。没有值时写名字 */
 function SettingLink({
   row,
@@ -404,7 +400,7 @@ function SettingLink({
   settingsPath,
   openSettings,
 }: { row: Row; dependency?: string } & Pick<ComposerSettingsProps, 'settingsPath' | 'openSettings'>) {
-  const { known } = useComposerOptions(row.field, dependency);
+  const { known } = useFieldOptions(row.field, dependency);
   const { shown } = settingText(row, known);
   const name = shown === undefined ? row.field.label : tr('settingValue', { label: row.field.label, value: shown });
   const value = <span className="select-value">{shown ?? row.field.label}</span>;
@@ -457,10 +453,10 @@ function SettingSelect({
   children?: ReactNode;
 }) {
   const { field } = row;
-  const { options, names, error, known } = useComposerOptions(field, dependency);
+  const { options, error, known } = useFieldOptions(field, dependency);
   const { now, shown } = settingText(row, known);
   const current = row.effective;
-  const choices = withCurrent(field, options, current, names);
+  const choices = withCurrent(field, options, current, known);
   const failed = error && tr('optionsFailed', { error: error.message });
   return (
     <Select
@@ -488,7 +484,7 @@ function Toggle({ row, save }: { row: Row; save(row: Row, value: unknown): void 
         type="checkbox"
         aria-labelledby={description === undefined ? undefined : `${id}-name`}
         aria-describedby={description === undefined ? undefined : id}
-        checked={(row.effective ?? row.actual?.value) === true}
+        checked={currentValue(row) === true}
         onChange={event => save(row, event.target.checked)}
       />
       {description === undefined ? (

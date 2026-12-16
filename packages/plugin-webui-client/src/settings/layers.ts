@@ -7,7 +7,7 @@ import type { SessionClient, SessionSummary, WorkspaceGroup } from '../protocol/
 import { paths } from '../routes';
 import { useMine } from '../sessions/mine';
 import { workspaceHints, workspaceLabel } from '../sessions/workspaces';
-import { useSessionQuery } from './setting-rows';
+import { useSessionQuery, useSettingRows } from './setting-rows';
 
 // 会话设置的层：可以设的各层（各带称呼）与层表（全部层的名字与称呼，按先后）都取自 session/config/layers，前端不另存一份。
 // 来源文字、先后说明、选层与「另有 N 处设置」的称呼都按层表写；层在地址里的写法也在这里
@@ -74,6 +74,12 @@ export function layerParam(layer: SettingLayer): string {
     case 'place':
       return `${layer.scope}:${layer.key}`;
   }
+}
+
+/** 按层标识复用查询目标，层表重取后同一层换了对象不算换层。 */
+export function useLayerRows(layer?: SettingLayer) {
+  const id = layer && layerParam(layer);
+  return useSettingRows(useMemo(() => layer && { layer }, [id]));
 }
 
 /** 设置的「会话默认」里这一层的地址 */

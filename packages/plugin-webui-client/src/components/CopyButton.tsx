@@ -10,8 +10,8 @@ export const canCopy = () => window.isSecureContext && navigator.clipboard !== u
 
 /** 复制按钮：复制后两秒内图标与读屏标签写明结果；剪贴板不可用时不出现 */
 export function CopyButton({ text, label }: { text: string; label: string }) {
-  /** 结果，也是读屏标签的字典键 */
-  const [result, setResult] = useState<'copied' | 'copyFailed'>();
+  // 每次复制都用新对象，连续得到相同结果时也重新计时。
+  const [result, setResult] = useState<{ label: 'copied' | 'copyFailed' }>();
 
   useEffect(() => {
     if (!result) return;
@@ -22,12 +22,12 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   if (!canCopy()) return null;
   return (
     <IconButton
-      icon={result === 'copied' ? Check : Copy}
-      label={result ? tr(result) : label}
+      icon={result?.label === 'copied' ? Check : Copy}
+      label={result ? tr(result.label) : label}
       onClick={() =>
         navigator.clipboard.writeText(text).then(
-          () => setResult('copied'),
-          () => setResult('copyFailed'),
+          () => setResult({ label: 'copied' }),
+          () => setResult({ label: 'copyFailed' }),
         )
       }
     />

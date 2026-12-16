@@ -19,6 +19,7 @@ import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { isRecord, useJson } from '../rest';
 import { paths } from '../routes';
+import { useShell } from '../shell/Shell';
 import { t } from '../texts';
 import type { PlanItem, UsageItem } from './live-session';
 
@@ -151,15 +152,20 @@ export function usePanelLink() {
   const { layout, changeLayout } = usePages();
   const change = useTabChange(changeLayout);
   const navigate = useNavigate();
+  const { reveal } = useShell();
   return (sessionId: string, host: HostPanelTab) => {
     const to = paths.session(sessionId, host);
     const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
       if (!isPlainClick(event)) return;
       const ref = { host };
       const matches = sameTab(ref);
-      if (layout?.panelTabs.some(({ tab, open }) => open && matches(tab))) return;
       event.preventDefault();
-      change('open-tab', ref, () => navigate(to));
+      const go = () => {
+        reveal('right');
+        navigate(to);
+      };
+      if (layout?.panelTabs.some(({ tab, open }) => open && matches(tab))) go();
+      else change('open-tab', ref, go);
     };
     return { to, onClick };
   };

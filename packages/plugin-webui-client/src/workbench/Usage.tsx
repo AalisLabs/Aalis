@@ -52,10 +52,8 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
   const parts = usage.parts.filter(part => part.tokens > 0);
   const bySize = [...parts].sort((a, b) => b.tokens - a.tokens);
   /** 图例与进度条上的颜色：按占用从大到小取 */
-  const swatchOf = (part: UsagePart) => {
-    const rank = bySize.indexOf(part);
-    return rank < CHART_COLORS ? String(rank + 1) : 'other';
-  };
+  const colors = new Map(bySize.map((part, i) => [part, i < CHART_COLORS ? String(i + 1) : 'other']));
+  const swatchOf = (part: UsagePart) => colors.get(part)!;
   /** 注入者明细按插件合并：注入者的键是「插件实例 id/局部 id」，同一插件的几个实例合在一起 */
   function byPlugin(others: number, injectors: NonNullable<UsagePart['injectors']>) {
     const merged = new Map<string, { label: string; tokens: number }>();

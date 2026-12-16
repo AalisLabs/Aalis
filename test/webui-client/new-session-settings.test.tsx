@@ -311,13 +311,16 @@ it('新会话编辑了人设后直接点发送，第一轮发出前写入本次�
   expect(order).toEqual(['session/config/update', 'turn/send']);
 });
 
-async function sendWithOverride() {
-  let created = 0;
-  const field = row('plain', {
+const plainRow = () =>
+  row('plain', {
     field: { type: 'boolean', label: '纯文字', default: false },
     effective: false,
     source: 'default',
   });
+
+async function sendWithOverride() {
+  let created = 0;
+  const field = plainRow();
   app = await renderApp('/', {
     'sessions/list': lists(() => []),
     'session/config/layer/get': () => ({ items: [field] }),
@@ -489,4 +492,79 @@ it('首发失败后重发，上一项写入期间撤下已覆盖的下一项，�
   await act(async () => server().reply('session/config/update', { items }));
   expect(requests('session/config/update')).toHaveLength(2);
   expect(requests('turn/send')).toHaveLength(2);
+});
+
+it.each(['恢复继承', '关闭开关'])('首发时正在写的设置又被改动，先落实%s再发消息', async action => {
+  await sendWithOverride();
+  const reset = action === '恢复继承';
+  fireEvent.click(
+    reset ? screen.getByRole('button', { name: '恢复继承' }) : screen.getByRole('switch', { name: '纯文字' }),
+  );
+  await act(async () => {});
+  expect(screen.getByRole('switch', { name: '纯文字' }).getAttribute('aria-checked')).toBe('false');
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  expect(requests('turn/send')).toEqual([]);
+  expect(requests('session/config/update').at(-1)).toMatchObject({ key: 'plain', value: reset ? null : false });
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  expect(requests('turn/send')).toMatchObject([{ content: '开场' }]);
+});
+
+it.each([
+  '成功',
+  '失败',
+  '切换工作区',
+  '断线',
+  '已失败',
+  '服务退出',
+])('首发失败后换工作区再回来，重发等待设置时遇到%s', async result => {
+  const item = plainRow();
+  app = await renderApp([at(PROJECT.key), '/'], {
+    'sessions/list': lists(() => [], [], [HOME_WORKSPACE, PROJECT]),
+    'session/create': () => ({ session: summary('fresh', { place: placeIn(HOME_WORKSPACE) }) }),
+    'session/config/update': () => ({ items: [{ ...item, value: true, effective: true, source: 'session' }] }),
+  });
+  const load = () => act(async () => server().reply('session/config/layer/get', { items: [item] }));
+  await load();
+  fireEvent.click(screen.getByRole('switch', { name: '纯文字' }));
+  await act(async () => {});
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ key: 'plain', value: true }]);
+  await act(async () => server().fail('turn/send', '没收下', 'unsupported'));
+  app.back();
+  await load();
+  app.forward();
+  expect(requests('session/config/layer/get')).toHaveLength(3);
+  expect(screen.queryByRole('switch', { name: '纯文字' })).toBeNull();
+  if (result === '已失败') await act(async () => server().fail('session/config/layer/get', '读取失败'));
+  if (result === '服务退出')
+    act(() => server().notify('features/changed', { features: { ...INIT.features, settings: false } }));
+  sendText('再发');
+  await act(async () => {});
+  expect(requests('turn/send')).toHaveLength(1);
+  expect(requests('session/create')).toHaveLength(1);
+  if (result === '已失败' || result === '服务退出') {
+    expect(main().getByRole('alert').textContent).toContain(result === '已失败' ? '读取失败' : '设置没取到');
+  } else if (result === '断线') {
+    await act(async () => server().drop());
+    expect(main().getByRole('alert').textContent).toContain('连接断开');
+  } else if (result === '切换工作区') {
+    app.back();
+    await act(async () => {});
+    expect(requests('turn/send')).toHaveLength(1);
+    expect(main().getByRole('alert').textContent).toContain('设置没取到');
+  } else if (result === '失败') {
+    await act(async () => server().fail('session/config/layer/get', '工作区设置不可用'));
+    expect(requests('turn/send')).toHaveLength(1);
+    expect(main().getByRole('alert').textContent).toContain('工作区设置不可用');
+    expect(input().value).toBe('再发');
+  } else {
+    await load();
+    expect(writes().slice(-2)).toMatchObject([
+      ['session/config/update', { key: 'plain', value: null }],
+      ['turn/send', { content: '再发' }],
+    ]);
+    await act(async () => server().reply('turn/send', {}));
+  }
 });

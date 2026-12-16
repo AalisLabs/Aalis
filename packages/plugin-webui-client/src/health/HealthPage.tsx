@@ -14,7 +14,6 @@ import { useConnectionState, useSessionClient, useSessionless } from '../connect
 import { text, tr } from '../language';
 import { withInstance } from '../pages/registry';
 import { SESSION_PROTOCOL, useHost, useProvider } from '../plugins/list';
-import type { SessionSummary } from '../protocol/session-client';
 import { isRecord, useJson } from '../rest';
 import { paths, routes } from '../routes';
 import { useSessionList } from '../sessions/live-list';
@@ -22,7 +21,7 @@ import { BackgroundStatus } from '../sessions/status';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
 import { usePanelLink } from '../workbench/panel-tabs';
-import { AttentionList } from './AttentionList';
+import { AttentionError, AttentionList } from './AttentionList';
 import { useAttention } from './attention';
 import { Logs } from './Logs';
 import './Health.css';
@@ -70,8 +69,8 @@ export function HealthPage() {
 }
 
 function Attention() {
-  const { items, error, retry } = useAttention();
-  const host = useHost();
+  const attention = useAttention();
+  const { items } = attention;
   return (
     <Block title={tr('needsAttention')}>
       {items &&
@@ -80,15 +79,7 @@ function Attention() {
         ) : (
           <p className="page-empty">{tr('nothingNeedsAttention')}</p>
         ))}
-      {error && (
-        <FetchError
-          what={tr('needsAttentionQuoted')}
-          error={error}
-          retry={retry}
-          stale={items !== undefined}
-          source={host}
-        />
-      )}
+      <AttentionError {...attention} />
     </Block>
   );
 }
@@ -96,6 +87,7 @@ function Attention() {
 /** 有后台工作的根会话；没有、会话服务不在时不出现 */
 function Running() {
   const sessionless = useSessionless();
+  const link = usePanelLink();
   const list = useSessionList({ background: true });
   const sessions = useProvider(SESSION_PROTOCOL);
   if (sessionless || (!list.error && !list.sessions?.length)) return null;
@@ -113,32 +105,25 @@ function Running() {
       {list.sessions && list.sessions.length > 0 && (
         <List label={tr('healthRunning')}>
           {list.sessions.map(session => (
-            <RunningSession key={session.id} session={session} />
+            <ListItem
+              key={session.id}
+              {...link(session.id, 'background')}
+              title={session.title}
+              detail={<BackgroundStatus count={session.background} />}
+              meta={session.archived && tr('archived')}
+              action={
+                <StopButton
+                  label={tr('stopAllIn', { name: session.title })}
+                  stop={client => client.request('background/stopAll', { sessionId: session.id })}
+                />
+              }
+            >
+              <RunningBelow session={session} />
+            </ListItem>
           ))}
         </List>
       )}
     </Block>
-  );
-}
-
-/** 一个有后台工作的会话：链到它的「后台」标签，行尾停它下面的全部后台工作 */
-function RunningSession({ session }: { session: SessionSummary }) {
-  const link = usePanelLink();
-  return (
-    <ListItem
-      {...link(session.id, 'background')}
-      title={session.title}
-      detail={<BackgroundStatus count={session.background} />}
-      meta={session.archived && tr('archived')}
-      action={
-        <StopButton
-          label={tr('stopAllIn', { name: session.title })}
-          stop={client => client.request('background/stopAll', { sessionId: session.id })}
-        />
-      }
-    >
-      <RunningBelow session={session} />
-    </ListItem>
   );
 }
 

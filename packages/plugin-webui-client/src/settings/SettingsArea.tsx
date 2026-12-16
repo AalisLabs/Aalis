@@ -3,7 +3,6 @@ import type { TextRef } from '@aalis/schema-i18n';
 import { RotateCw } from 'lucide-react';
 import { type ComponentType, type ReactNode, useReducer } from 'react';
 import { Navigate, useParams } from 'react-router';
-import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { Panel } from '../components/Panel';
@@ -13,7 +12,7 @@ import { PageContent } from '../pages/PageContent';
 import { PageMissing } from '../pages/PluginPage';
 import { instanceName, PageListError, pageName, refOf, usePages } from '../pages/registry';
 import { PageScope } from '../pages/scope';
-import { useHost, usePlugins } from '../plugins/list';
+import { PluginListError, usePlugins } from '../plugins/list';
 import { paths } from '../routes';
 import { ServiceAbsent, useSessionService } from '../shell/SessionGate';
 import { Left, Main, usePhone } from '../shell/Shell';
@@ -48,10 +47,9 @@ const isSettingsPage = (page: Localized<PageView>): page is Localized<Declarativ
   page.placement === 'settings' && page.content !== undefined;
 
 /** 分节表；插件列表或页面表还在取时为 undefined，没取到的当作没有 */
-function useSections(): SectionEntry[] | undefined {
+function useSections(sessions: boolean | undefined): SectionEntry[] | undefined {
   const { pages, pagesError } = usePages();
   const { error: pluginsError } = usePlugins();
-  const sessions = useSessionService();
   const { features } = useConnection();
   if ((sessions === undefined && !pluginsError) || (pages === undefined && !pagesError)) return undefined;
   const host = (section: HostSettings): SectionEntry => ({
@@ -70,9 +68,7 @@ function useSections(): SectionEntry[] | undefined {
 }
 
 export function SettingsDirectory() {
-  const sections = useSections();
-  const { plugins, error: pluginsError, refresh } = usePlugins();
-  const host = useHost();
+  const sections = useSections(useSessionService());
   const { section, instance, pageKey } = useParams();
   const current = (entry: SectionEntry) =>
     entry.host ? entry.host === section : entry.page?.instance === instance && entry.page?.key === pageKey;
@@ -80,16 +76,7 @@ export function SettingsDirectory() {
     <Left label={tr('settings')}>
       <Panel title={tr('settings')} back={paths.home}>
         <div className="settings-directory">
-          {pluginsError && (
-            <FetchError
-              what={tr('pluginList')}
-              error={pluginsError}
-              retry={() => void refresh()}
-              stale={plugins !== undefined}
-              inline
-              source={host}
-            />
-          )}
+          <PluginListError inline />
           <PageListError what={tr('pluginSettingsPages')} />
           {sections && (
             <List label={tr('settingsSections')}>
@@ -106,9 +93,9 @@ export function SettingsDirectory() {
 
 /** /settings：桌面上落到第一节，会话服务在时等握手定下功能位（会话默认在不在）；手机上这一层是目录，主区不出现 */
 export function SettingsHome() {
-  const sections = useSections();
-  const phone = usePhone();
   const sessions = useSessionService();
+  const sections = useSections(sessions);
+  const phone = usePhone();
   const { ready } = useConnection();
   const sessionless = useSessionless();
   if (phone || !sections || (sessions === true && !ready && !sessionless)) return null;
@@ -143,7 +130,6 @@ export function SettingsSection() {
   const { section, instance, pageKey } = useParams();
   const sessions = useSessionService();
   const { features, ready } = useConnection();
-  const { error: pluginsError, refresh } = usePlugins();
   if (instance !== undefined && pageKey !== undefined) {
     return <PluginSection key={`${instance}\n${pageKey}`} instance={instance} pageKey={pageKey} />;
   }
@@ -155,15 +141,7 @@ export function SettingsSection() {
     return ready ? <Navigate to={paths.settings} replace /> : null;
   }
   if (section === 'session-defaults' && sessions !== true) {
-    return (
-      <Section title={title}>
-        {sessions === false ? (
-          <ServiceAbsent />
-        ) : (
-          pluginsError && <FetchError what={tr('pluginList')} error={pluginsError} retry={() => void refresh()} />
-        )}
-      </Section>
-    );
+    return <Section title={title}>{sessions === false ? <ServiceAbsent /> : <PluginListError />}</Section>;
   }
   return (
     <Section title={title}>

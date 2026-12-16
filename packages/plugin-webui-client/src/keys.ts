@@ -18,7 +18,7 @@ type ShortcutName = keyof typeof SHORTCUTS;
 
 const isMac = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
-/** 悬停提示与菜单项右侧写的键 */
+/** 悬停提示里写的快捷键 */
 export function shortcutLabel(name: ShortcutName): string {
   const { key, shift, alt }: Shortcut = SHORTCUTS[name];
   const letter = key.toUpperCase();

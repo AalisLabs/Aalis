@@ -13,6 +13,7 @@ import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  applyClientStyles,
   choose,
   type FakeRest,
   type Harness,
@@ -20,6 +21,7 @@ import {
   language,
   listRequests,
   lists,
+  main,
   optionsOf,
   pluginRow as plugin,
   renderApp,
@@ -30,7 +32,8 @@ import {
   setupDialogs,
   summary,
 } from './harness.js';
-import { AT, backgroundTask } from './items.js';
+import { AT, backgroundTask, snapshot } from './items.js';
+import { hostTabs, pendingLayout } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
 // 运行状况：图标栏下方（手机上第一层）的「运行状况」，角标是「需要处理」的数；页面有两个标签，概况列出「需要处理」、
@@ -437,10 +440,10 @@ describe('重取失败', () => {
   });
 });
 
-describe('日志', () => {
-  /** 取历史的路径：查询串按级别、插件、文字、limit、before 的顺序 */
-  const tail = (query: string) => `/api/logs/tail?${query ? `${query}&` : ''}limit=200`;
+/** 取历史的路径：查询串按级别、插件、文字、limit、before 的顺序 */
+const tail = (query: string) => `/api/logs/tail?${query ? `${query}&` : ''}limit=200`;
 
+describe('日志', () => {
   it('地址上的筛选带进订阅与历史，刷新后保持；改级别、插件、文字写进地址，换掉订阅并重取；离开时退订', async () => {
     const url = '/health/logs?level=warn&plugin=zz-im%3A2';
     const history = {
@@ -826,4 +829,67 @@ it('重连已开始取最新日志时前翻，结果不能在新列表中间留�
   const nums = Array.from(document.querySelectorAll('.log-message'), el => Number(el.textContent?.slice(2)));
   expect(nums.at(-1)).toBe(410);
   expect(nums.filter((n, i) => i > 0 && n !== nums[i - 1] + 1)).toEqual([]);
+});
+
+it('平板上从运行状况进入会话后台，打开的标签应当看得见', async () => {
+  stubViewport(1100);
+  applyClientStyles('shell/Shell.css');
+  const active = summary('s1', { title: '资料汇总', background: 1 });
+  app = await renderApp(
+    '/health',
+    {
+      'sessions/list': lists(q => (q.background || q.section === 'owner' ? [active] : [])),
+      'session/subscribe': () => snapshot([], { session: active }),
+    },
+    { '/api/platforms': { platforms: [] }, '/api/session-pages?sessionId=s1': { pages: [] } },
+  );
+  fireEvent.click(await main().findByRole('link', { name: /资料汇总/ }));
+  await act(async () => {});
+  expect(app.where()).toBe('/s/s1/background');
+  const panel = within(shell()).getByRole('complementary', { name: '会话面板' });
+  expect(within(panel).getByRole('tab', { name: '后台', selected: true })).toBeTruthy();
+  expect(shell().querySelector('.shell-scrim')).toBeTruthy();
+});
+
+it('后台标签已关闭，依次点两个会话，前一次写布局的回执不能抢走后一次跳转', async () => {
+  applyClientStyles('shell/Shell.css');
+  localStorage.setItem('aalis.panels', JSON.stringify({ right: { open: false } }));
+  const rows = ['甲', '乙'].map((title, i) => summary(`s${i}`, { title, background: 1 }));
+  const closed = hostTabs().map(t => ({ ...t, open: t.tab.host !== 'background' }));
+  const { layout, pending, writes } = pendingLayout(closed);
+  app = await renderApp(
+    '/health',
+    {
+      'sessions/list': lists(q => (q.background || q.section === 'owner' ? rows : [])),
+      'session/subscribe': ({ sessionId }) => snapshot([], { session: rows.find(row => row.id === sessionId) }),
+    },
+    { '/api/platforms': { platforms: [] }, '/api/layout': layout },
+  );
+  for (const title of ['甲', '乙']) fireEvent.click(await main().findByRole('link', { name: new RegExp(title) }));
+  expect(writes()).toBe(2);
+  for (const p of pending) await act(async () => p.resolve({ pinned: [], panelTabs: hostTabs() }));
+  expect(app.where()).toBe('/s/s1/background');
+  expect(within(shell()).getByRole('complementary', { name: '会话面板' })).toBeTruthy();
+  expect(shell().querySelector('.shell-scrim')).toBeNull();
+});
+
+it.each([
+  ['只看错误', '', '?level=error'],
+  ['清除筛选', '?level=error', ''],
+  ['审批', '', '?plugin=zz-sessions'],
+])('日志中点「%s」替换当前地址，后退返回概况', async (label, from, to) => {
+  app = await renderApp(
+    ['/health', `/health/logs${from}`],
+    {},
+    {
+      '/api/plugins': { plugins: [SESSIONS], secretRefCounts: {} },
+      [tail('plugin=zz-sessions')]: [],
+      [tail('')]: [],
+      [tail('level=error')]: [],
+    },
+  );
+  fireEvent.click(await screen.findByRole('link', { name: label }));
+  expect(app.where()).toBe(`/health/logs${to}`);
+  app.back();
+  expect(app.where()).toBe('/health');
 });

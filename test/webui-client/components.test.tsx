@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Badge } from '../../packages/plugin-webui-client/src/components/Badge.js';
 import { Button } from '../../packages/plugin-webui-client/src/components/Button.js';
+import { CopyButton } from '../../packages/plugin-webui-client/src/components/CopyButton.js';
 import { Dialog } from '../../packages/plugin-webui-client/src/components/Dialog.js';
 import { EmptyState } from '../../packages/plugin-webui-client/src/components/EmptyState.js';
 import { FetchError } from '../../packages/plugin-webui-client/src/components/FetchError.js';
@@ -404,6 +405,7 @@ describe('Toast', () => {
     const button = screen.getAllByRole('button', { name: '关闭' })[0];
     act(() => button.focus());
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }), { detail: 2 });
     expect(screen.getByText('已保存')).toBeTruthy();
     act(() => vi.advanceTimersByTime(4000));
     expect(screen.queryByText('已保存')).toBeNull();
@@ -677,6 +679,7 @@ describe('Tabs', () => {
     expect(close.tabIndex).toBe(0);
     expect(close.title).toBe('关闭「设置」（Delete）');
     fireEvent.click(close);
+    fireEvent.click(close, { detail: 2 });
     expect(onClose).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(settings, { key: 'Backspace' });
     expect(onClose, 'Mac 以外 Backspace 不关').toHaveBeenCalledTimes(2);
@@ -1232,4 +1235,31 @@ it('图片取不到后换成另一张再换回，重新请求当前图片', () =
   fireEvent.load(view.container.querySelector('img')!);
   view.rerender(<Picture src="/a.png" alt="封面" />);
   expect(view.container.querySelector('img')?.getAttribute('src')).toBe('/a.png');
+});
+
+it.each(['已复制', '没能复制'])('再次复制时「%s」提示从本次结果重新计时两秒', async label => {
+  vi.stubGlobal('isSecureContext', true);
+  const writeText = vi.fn(async () => {
+    if (label === '没能复制') throw new Error('无法写入');
+  });
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  vi.useFakeTimers();
+  render(<CopyButton text="示例" label="复制代码" />);
+  try {
+    const button = screen.getByRole('button', { name: '复制代码' });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    act(() => vi.advanceTimersByTime(1900));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(writeText).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(150));
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1850));
+    expect(screen.getByRole('button', { name: '复制代码' })).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1685,9 +1685,9 @@ describe('时间线', () => {
     expect(log.queryByRole('button', { name: '继续' })).toBeNull();
   });
 
-  it('「继续」只给最后一段里的通知，回合在跑时不出现', async () => {
+  it.each(['有', '没有'])('%s回合记录时「继续」只给最后一段里的通知，回合在跑时不出现', async history => {
     const items = [
-      turn('t1', { outcome: 'replied' }),
+      ...(history === '有' ? [turn('t1', { outcome: 'replied' })] : []),
       notice('n1', '工具调用达到这一轮的上限，可以让她继续', { turnId: 't1', topic: 'tool-limit', canContinue: true }),
     ];
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot(items) });

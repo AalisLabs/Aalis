@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { FetchError } from '../components/FetchError';
 import { useAdminRefresh } from '../connection';
 import { lower } from '../format';
 import { tr } from '../language';
@@ -259,8 +260,25 @@ export function useProvider(service: string): string | undefined {
 }
 
 /** 提供这个界面的插件实例：界面自己的接口出了错，看它的日志；插件列表没取到时为 undefined */
+const hostOf = (plugins: Plugins['plugins']) => plugins?.find(plugin => plugin.self)?.instanceId;
+
 export function useHost(): string | undefined {
-  return usePlugins().plugins?.find(plugin => plugin.self)?.instanceId;
+  return hostOf(usePlugins().plugins);
+}
+
+export function PluginListError({ inline }: { inline?: boolean }) {
+  const { plugins, error, refresh } = usePlugins();
+  if (!error) return null;
+  return (
+    <FetchError
+      what={tr('pluginList')}
+      error={error}
+      retry={() => void refresh()}
+      inline={inline}
+      stale={inline && plugins !== undefined}
+      source={inline ? hostOf(plugins) : undefined}
+    />
+  );
 }
 
 /** 市场的装卸更新没成时看谁的日志：npm 的输出与原因记在提供包管理服务的实例那里；没有它时请求错在提供界面的实例 */

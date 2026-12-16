@@ -1983,19 +1983,12 @@ describe('工作区', () => {
       expect(confirm.textContent).toContain('7 个会话');
     });
 
-    it('开着时这个工作区在别处取消登记了：确认框关上，不再发 workspace/remove', async () => {
+    it('工作区在别处取消登记时关闭确认框，不发移除请求，工作区重现时也不再弹出', async () => {
       app = await renderApp('/', { 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, proj]) });
       await openConfirm();
       pushWorkspaces([HOME_WORKSPACE]);
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(requests('workspace/remove')).toEqual([]);
-    });
-
-    it('随工作区消失关上之后，同一个工作区又出现在各组里：没人再点「取消登记」，确认框不自己弹出来', async () => {
-      app = await renderApp('/', { 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, proj]) });
-      await openConfirm();
-      pushWorkspaces([HOME_WORKSPACE]);
-      expect(screen.queryByRole('dialog')).toBeNull();
       pushWorkspaces([HOME_WORKSPACE, proj]);
       expect(screen.queryByRole('dialog')).toBeNull();
     });
@@ -2229,4 +2222,32 @@ it('翻页期间同一行持续更新标题，排序没变时不反复补读页�
   });
   expect(screen.getByText('最新进度')).toBeTruthy();
   expect(screen.getByText('会话203')).toBeTruthy();
+});
+
+it('两次归档的通知同时可见，连点顶部的撤销只应恢复该次归档', async () => {
+  const rows = [summary('a', { title: '甲' }), summary('b', { title: '乙' })];
+  app = await renderApp('/', {
+    'sessions/list': lists(q => (q.section === 'owner' ? rows : [])),
+    'session/batch': () => ({ failed: [] }),
+    'session/unarchive': () => ({}),
+  });
+  for (const row of rows) {
+    const item = screen.getByText(row.title).closest('li') as HTMLElement;
+    fireEvent.click(within(item).getByRole('button', { name: '更多' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '归档' }));
+    await act(async () =>
+      server().notify('sessions/changed', {
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+        removes: [],
+        upserts: [{ ...row, archived: true }],
+      }),
+    );
+  }
+  const latest = () => screen.getAllByRole('button', { name: '撤销' }).at(-1)!;
+  expect(latest().closest('.toast')?.textContent).toContain('乙');
+  fireEvent.click(latest(), { detail: 1 });
+  fireEvent.click(latest(), { detail: 2 });
+  await act(async () => {});
+  expect(requests('session/unarchive')).toEqual([{ sessionId: 'b' }]);
 });

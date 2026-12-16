@@ -43,15 +43,15 @@ interface SelectProps {
 }
 
 export function Select({ value, options, onChange, placeholder, variant, note, children, ...rest }: SelectProps) {
-  const { open, show, close, trigger, popup, layer, host } = usePopover<HTMLButtonElement>();
+  const { open, show, close, trigger, popup, layer, host } = usePopover();
   const listId = useId();
   const [filter, setFilter] = useState('');
   const [active, setActive] = useState<string>();
   const filtering = options.length >= FILTER_FROM;
   if (!filtering && filter) setFilter('');
-  const needle = lower(filter.trim());
+  const needle = open && lower(filter.trim());
   const shown = needle ? options.filter(option => lower(option.label).includes(needle)) : options;
-  const enabled = shown.filter(option => !option.disabled);
+  const enabled = open ? shown.filter(option => !option.disabled) : [];
   const current = options.find(option => option.value === value);
   const optionId = (option: SelectOption) => `${listId}-${options.indexOf(option)}`;
 

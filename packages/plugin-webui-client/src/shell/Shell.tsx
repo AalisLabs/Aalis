@@ -318,7 +318,7 @@ function RailItem({ label, icon: Icon, count, current, to, toggleLeft }: RailIte
 
 /** 抽屉打开时焦点移进去，Esc 关上；关上时焦点在里面就还给打开前的元素 */
 function useDrawer(side: Side) {
-  const { drawer } = useShell();
+  const { drawer, closeDrawer } = useShell();
   const ref = useRef<HTMLElement>(null);
   const open = drawer === side;
   useEffect(() => {
@@ -326,6 +326,8 @@ function useDrawer(side: Side) {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     return () => {
+      // 换页或设置服务退出后，只有仍有右栏的页面才保留右抽屉。
+      if (side === 'right' && !document.querySelector('.shell-right')) closeDrawer();
       if (ref.current?.contains(document.activeElement)) opener?.focus();
     };
   }, [open]);

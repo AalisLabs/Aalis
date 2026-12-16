@@ -2,7 +2,7 @@ import { sanitizeForCard } from '@aalis/api-approval';
 import { BACKGROUND_TASK_NOTICE, type BackgroundTaskNoticeFacts } from '@aalis/api-tools';
 import { Info, LoaderCircle, RotateCcw } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ENDING_TONES, endingText, useNow } from '../background/Background';
+import { ENDING_TONES, endingText, useElapsed } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
 import { Disclosure } from '../components/Disclosure';
@@ -116,8 +116,8 @@ function toBlocks(items: readonly TimelineItem[]): Block[] {
   });
 }
 
-const startOf = (block: Block) => (block.items[0] ?? block.turn)?.at ?? 0;
-const endOf = (block: Block) => (block.items.at(-1) ?? block.turn)?.at ?? 0;
+// 保留下来的段没有条目时必有回合记录。
+const timeAt = (block: Block, index: 0 | -1) => (block.items.at(index) ?? block.turn!).at;
 
 /** 这一段末尾写的结局：只写在这一轮的最后一段 */
 const outcomeOf = (block: Block) => (block.ending ? block.turn?.outcome : undefined);
@@ -227,8 +227,8 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
       {before !== undefined && <Earlier key={props.snapshotId} load={loadEarlier} />}
       {blocks.map(({ block, outcomeText }, index) => {
         const previous = blocks[index - 1]?.block;
-        const start = startOf(block);
-        const gap = !previous || start - endOf(previous) > TIME_GAP_MS;
+        const start = timeAt(block, 0);
+        const gap = !previous || start - timeAt(previous, -1) > TIME_GAP_MS;
         return (
           <Fragment key={block.key}>
             {gap && (
@@ -273,13 +273,11 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
  * 回合条目时不知道从哪一刻算，只写「正在处理」
  */
 function Processing({ since }: { since: number | undefined }) {
-  const now = useNow(since !== undefined);
+  const elapsed = useElapsed(since);
   return (
     <div className="notice">
       <LoaderCircle aria-hidden className="spin" />
-      <p>
-        {since === undefined ? tr('processing') : tr('processingFor', { duration: duration(Math.max(0, now - since)) })}
-      </p>
+      <p>{elapsed === undefined ? tr('processing') : tr('processingFor', { duration: elapsed })}</p>
     </div>
   );
 }
@@ -390,15 +388,15 @@ function TurnBlock({
 
 interface EntryProps extends EntriesProps {
   item: Exclude<TimelineItem, Item<'turn'>>;
-  last: boolean;
+  last?: boolean;
 }
 
 type ProcessEntry = Item<'reasoning'> | Item<'tool-call'>;
 
-const processEntries = (items: readonly ProcessEntry[], last: boolean, props: EntriesProps) => (
+const processEntries = (items: readonly ProcessEntry[], props: EntriesProps) => (
   <div className="tool-group-items">
     {items.map(item => (
-      <Entry key={item.itemId} item={item} last={last} {...props} />
+      <Entry key={item.itemId} item={item} {...props} />
     ))}
   </div>
 );
@@ -421,7 +419,7 @@ function TurnEntries({
   const rows = (items: Block['items']) =>
     rowsOf(items, live, taskVisible).map(row =>
       'group' in row ? (
-        <CallGroup key={row.group[0].itemId} group={row.group} last={last} {...props} />
+        <CallGroup key={row.group[0].itemId} group={row.group} {...props} />
       ) : (
         <Entry key={row.item.itemId} item={row.item} last={last} {...props} />
       ),
@@ -452,7 +450,7 @@ function TurnEntries({
             {tr('turnProcess', { thoughts, calls: run.length - thoughts })}
             {failures > 0 && <span className="process-failures">{tr('processFailures', { count: failures })}</span>}
           </Disclosure>
-          {open && processEntries(run, last, props)}
+          {open && processEntries(run, props)}
         </div>,
       );
     }
@@ -479,7 +477,7 @@ function TurnEntries({
 }
 
 /** 收成一行的一批工具调用：点开才渲染里面的条目，开合与工具卡一样跟着「全部展开」「全部折叠」 */
-function CallGroup({ group, last, ...props }: EntriesProps & { group: Item<'tool-call'>[]; last: boolean }) {
+function CallGroup({ group, ...props }: EntriesProps & { group: Item<'tool-call'>[] }) {
   const key = `calls/${group[0].itemId}`;
   const open = props.fold.isOpen(key);
   const kinds = new Set(group.map(kindOf));
@@ -491,7 +489,7 @@ function CallGroup({ group, last, ...props }: EntriesProps & { group: Item<'tool
         <Icon aria-hidden />
         <span className="tool-line-text">{groupSummary(group)}</span>
       </button>
-      {open && processEntries(group, last, props)}
+      {open && processEntries(group, props)}
     </div>
   );
 }
@@ -558,7 +556,7 @@ function Entry({ item, last, ...props }: EntryProps) {
           item={item}
           sessionId={sessionId}
           fold={fold}
-          continuable={item.canContinue === true && last && !props.running}
+          continuable={item.canContinue === true && last === true && !props.running}
           before={props.before}
           loadEarlier={props.loadEarlier}
         />
@@ -567,8 +565,7 @@ function Entry({ item, last, ...props }: EntryProps) {
   }
 }
 
-interface UserMessageProps {
-  item: Item<'user-message'>;
+interface MessageProps {
   room: boolean;
   /** 撤回通知指着它 */
   recalled: boolean;
@@ -576,7 +573,19 @@ interface UserMessageProps {
   fold: Fold;
 }
 
-function UserMessage({ item, room, recalled, sessionId, fold }: UserMessageProps) {
+function MessageHead({ item, recalled }: { item: Item<'user-message'> | Item<'agent-message'>; recalled: boolean }) {
+  const user = item.kind === 'user-message';
+  return (
+    <p className="message-head">
+      <span className="message-speaker">{user ? speakerName(item.speaker) : appDisplayName()}</span>
+      <time>{clockTime(item.at)}</time>
+      {user && item.backfilled && <span className="message-mark">{tr('backfilled')}</span>}
+      {recalled && <span className="message-mark">{tr('recalled')}</span>}
+    </p>
+  );
+}
+
+function UserMessage({ item, room, recalled, sessionId, fold }: MessageProps & { item: Item<'user-message'> }) {
   return (
     <div
       className="message"
@@ -585,14 +594,7 @@ function UserMessage({ item, room, recalled, sessionId, fold }: UserMessageProps
       data-item={item.itemId}
       title={clockTime(item.at)}
     >
-      {room && (
-        <p className="message-head">
-          <span className="message-speaker">{speakerName(item.speaker)}</span>
-          <time>{clockTime(item.at)}</time>
-          {item.backfilled && <span className="message-mark">{tr('backfilled')}</span>}
-          {recalled && <span className="message-mark">{tr('recalled')}</span>}
-        </p>
-      )}
+      {room && <MessageHead item={item} recalled={recalled} />}
       {item.speaker.source && <p className="message-meta">{tr('messageFrom', { source: item.speaker.source })}</p>}
       {item.text && <p className="message-text">{item.text}</p>}
       {item.forwards?.map(({ facts }, i) => {
@@ -604,14 +606,9 @@ function UserMessage({ item, room, recalled, sessionId, fold }: UserMessageProps
   );
 }
 
-interface AgentMessageProps {
+interface AgentMessageProps extends MessageProps {
   item: Item<'agent-message'>;
-  room: boolean;
-  /** 撤回通知指着它 */
-  recalled: boolean;
-  sessionId: string;
   streaming: boolean;
-  fold: Fold;
 }
 
 function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: AgentMessageProps) {
@@ -635,13 +632,7 @@ function AgentMessage({ item, room, recalled, sessionId, streaming, fold }: Agen
       aria-busy={streaming || undefined}
       title={clockTime(item.at)}
     >
-      {room && (
-        <p className="message-head">
-          <span className="message-speaker">{appDisplayName()}</span>
-          <time>{clockTime(item.at)}</time>
-          {recalled && <span className="message-mark">{tr('recalled')}</span>}
-        </p>
-      )}
+      {room && <MessageHead item={item} recalled={recalled} />}
       {/* 结构化输出的一轮里还没定的话是信封原样，只写「正在生成」，发出时换成正文 */}
       {item.pending ? (
         <StatusText state="running">{tr('generating')}</StatusText>
@@ -710,13 +701,14 @@ interface ReasoningProps {
  * 写它，没报的（在想时还没报）写按收到的字数估的。服务商不给思考文字的没有可展开的内容，只写一行，没报 token 的不写
  */
 function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
-  const now = useNow(streaming);
+  const elapsed = useElapsed(streaming ? item.at : undefined);
   const { durationMs, tokens } = item;
-  const time = streaming
-    ? tr('reasoningStreaming', { duration: duration(Math.max(0, now - item.at)) })
-    : durationMs === undefined
-      ? tr('reasoning')
-      : tr('reasoningDone', { duration: duration(durationMs) });
+  const time =
+    elapsed !== undefined
+      ? tr('reasoningStreaming', { duration: elapsed })
+      : durationMs === undefined
+        ? tr('reasoning')
+        : tr('reasoningDone', { duration: duration(durationMs) });
   const count =
     tokens !== undefined
       ? tr('reasoningTokens', { tokens: compactNumber(tokens) })

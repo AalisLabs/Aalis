@@ -87,6 +87,8 @@
 
 .composer-files {
   display: flex;
+  max-height: 20dvh;
+  overflow-y: auto;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
   margin: 0;

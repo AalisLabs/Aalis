@@ -42,7 +42,7 @@ export interface FieldCommon {
  */
 export interface FieldOptions {
   options: Option[];
-  names: readonly Option[];
+  known: readonly Option[];
   others?: Others;
   error?: Error;
   refetch(): void;
@@ -114,7 +114,7 @@ function OptionsError({ error }: { error: Error }) {
 
 /** 选择：不是必填的可以选空的一项（交出 undefined） */
 function Choices({ field, value, onChange, common, options, emptyChoice = tr('selectNone') }: ChoiceProps) {
-  const choices = withCurrent(field, options.options, value, options.names);
+  const choices = withCurrent(field, options.options, value, options.known);
   // 空字符串是作者可声明的合法取值，不能拿它代表「未设置」。
   let unsetKey = '__aalis_unset__';
   while (choices.some(option => option.key === unsetKey)) unsetKey += '_';

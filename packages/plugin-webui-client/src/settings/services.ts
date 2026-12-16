@@ -29,7 +29,12 @@ function parseServices(body: unknown): ServiceView[] {
 export const serviceField = (service: ServiceView) => ({
   type: 'select' as const,
   label: service.name,
-  options: service.providers.map(provider => ({ label: provider.label, value: provider.contextId })),
+  options: service.providers.map(({ label, contextId }) => ({
+    label: service.providers.some(other => other.label === label && other.contextId !== contextId)
+      ? tr('qualifiedName', { name: label, qualifier: contextId })
+      : label,
+    value: contextId,
+  })),
 });
 
 export const savePreference = (path: string, contextId: unknown) =>

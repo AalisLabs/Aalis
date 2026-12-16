@@ -9,6 +9,7 @@ import { tr } from '../language';
 import { useLatestRequest } from '../requests';
 import { FieldInput, type FieldOptions, UNREADABLE } from './FieldInput';
 import {
+  currentValue,
   type Dependency,
   type Field,
   findOption,
@@ -16,6 +17,7 @@ import {
   isModelField,
   type Option,
   optionLabel,
+  type Row,
   sameValue,
 } from './field';
 import { useFieldOptions } from './options';
@@ -33,6 +35,8 @@ import './SettingRow.css';
 interface SettingRowProps {
   field: Field;
   layerLabel?: string;
+  /** 改到别层的多选从该层起算，没取到这一行时不能勾选。 */
+  multi?: Row | null;
   /** 生效值；哪里都没设时是字段的默认值，没有默认值时为 undefined */
   value: unknown;
   /** 名称旁的徽标：来源（配置文件、默认）或作者默认的「默认」 */
@@ -63,6 +67,7 @@ interface SettingRowProps {
 export function SettingRow({
   field,
   layerLabel,
+  multi,
   value,
   source,
   note: extra,
@@ -78,14 +83,14 @@ export function SettingRow({
   const toast = useToast();
   const begin = useLatestRequest();
   const choices = useFieldOptions(field, dependency?.value);
-  const { options, names, loaded } = choices;
+  const { options, known, loaded } = choices;
   const labelId = useId();
   const leave = useRef<() => void>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [unsaved, setUnsaved] = useState<string>();
-  // 层写入成功后会话行可能仍在重取。连续勾选从刚保存的值接着选，新行到达即以它为准。
+  // 连续勾选从刚保存的值接着选，写入层的新行到达即以它为准。
   const [selection, setSelection] = useState<{ field: Field; value: unknown }>();
 
   /** 写进去；keepOpen 时写完编辑控件留着（多选一项一项地勾） */
@@ -124,9 +129,8 @@ export function SettingRow({
   /** 选择框里有「不设」那一项（不是必填的选择与模型）：没有值时停在它上面；别的控件没有值时从此刻实际在用的值开始 */
   const unsetChoice = (isModelField(field) || field.type === 'select') && !field.required;
   const current = value === undefined && !unsetChoice ? actual : value;
+  const initial = multi ? currentValue(multi) : current;
   const fallback = options.find(option => option.isDefault);
-  /** 写取值的称呼：可选项与来源另给的名字；值与作者默认都按它写 */
-  const known = [...options, ...names];
   const shown = value === undefined ? (fallback ? optionLabel(fallback) : unset) : formatValue(field, value, known);
   const fixed = dependency !== undefined && loaded && options.length === 0;
   const note =
@@ -179,13 +183,13 @@ export function SettingRow({
             {extra && <span className="setting-row-note">{extra}</span>}
             {defaultLine}
           </div>
-        ) : editing ? (
+        ) : editing && multi !== null ? (
           <div className="setting-row-edit">
             <div className="setting-row-main">{head}</div>
             <Editor
               ref={leave}
               field={field}
-              value={selection?.field === field ? selection.value : current}
+              value={selection?.field === field ? selection.value : initial}
               options={choices}
               labelId={labelId}
               busy={busy}
@@ -198,7 +202,7 @@ export function SettingRow({
           <button
             type="button"
             className="setting-row-main"
-            disabled={fixed || (!isModelField(field) && !isBuiltinFieldType(field.type))}
+            disabled={multi === null || fixed || (!isModelField(field) && !isBuiltinFieldType(field.type))}
             onClick={() => {
               setError(undefined);
               setEditing(true);

@@ -60,6 +60,9 @@ export function unsetOf(row: Row, global: boolean): string | undefined {
   return now === undefined ? unset : tr('unsetNow', { unset: unset ?? '', now });
 }
 
+/** 没有生效值时从此刻实际在用的值开始。 */
+export const currentValue = (row: Row) => row.effective ?? row.actual?.value;
+
 /** 声明字段的插件交来的此刻实际在用的值写成的一句；没交时为 undefined */
 export const actualOf = (row: Row, options?: readonly Option[]) =>
   row.actual && (row.actual.label ?? formatValue(row.field, row.actual.value, options));
@@ -79,9 +82,7 @@ export function dependencyText(field: Field, value: unknown): string | undefined
 export function dependencyOf(rows: readonly Row[], row: Row): Dependency | undefined {
   const key = row.field.session.dependsOn;
   const other = rows.find(candidate => candidate.plugin === row.plugin && candidate.key === key);
-  return (
-    other && { label: other.field.label, value: dependencyText(other.field, other.effective ?? other.actual?.value) }
-  );
+  return other && { label: other.field.label, value: dependencyText(other.field, currentValue(other)) };
 }
 
 /** 能从一组选项里选的字段 */
@@ -256,10 +257,10 @@ const unlisted = (field: Field, options: readonly Option[], value: unknown): Opt
   value,
 });
 
-/** 当前值不在选项里（服务不在了、手写的值）时也列出来，免得看起来像选了别的；names 是不在选项里的取值的名字 */
-export function withCurrent(field: Field, options: Option[], current: unknown, names: readonly Option[]): Option[] {
+/** 当前值不在选项里（服务不在了、手写的值）时也列出来，免得看起来像选了别的；known 包含来源另给的取值名称 */
+export function withCurrent(field: Field, options: Option[], current: unknown, known: readonly Option[]): Option[] {
   if (current === undefined || findOption(field, options, current)) return options;
-  return [unlisted(field, [...options, ...names], current), ...options];
+  return [unlisted(field, known, current), ...options];
 }
 
 /** 多选：已选的值不在选项里时接在后面列出来 */

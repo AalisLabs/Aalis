@@ -9,6 +9,7 @@ import {
   type PageView,
   type PanelTabRef,
 } from '../../packages/api-webui/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import type { FakeRequest } from './harness.js';
 
 // 页面用例的页面表、布局记录与取数路径。页面声明是界面从 GET /api/pages 拿到的样子（函数已去掉）
@@ -202,6 +203,13 @@ export const pageTab = (page: PageView, open = true) => ({ tab: refOf(page), ope
 
 /** 新记录的会话面板标签：宿主的标签都开着 */
 export const hostTabs = () => HOST_PANEL_TABS.map(host => hostTab(host));
+
+export function pendingLayout(panelTabs: LayoutRecords['panelTabs']) {
+  const pending = [deferred<LayoutRecords>(), deferred<LayoutRecords>()];
+  let writes = 0;
+  const layout = (req: FakeRequest) => (req.method === 'GET' ? { pinned: [], panelTabs } : pending[writes++].promise);
+  return { layout, pending, writes: () => writes };
+}
 
 const sameTab = (a: PanelTabRef) => (b: PanelTabRef) =>
   'host' in a

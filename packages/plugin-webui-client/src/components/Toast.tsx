@@ -12,10 +12,11 @@ import {
 import { tr } from '../language';
 import { Button } from './Button';
 import { LogsLink } from './FetchError';
+import { firstClick } from './gesture';
 import { IconButton } from './IconButton';
 import './Toast.css';
 
-// Toast 只回报用户自己操作的结果；插件与后台事件不弹 Toast，走「需要处理」
+// 插件与后台事件走「需要处理」，不弹 Toast。
 
 interface ToastInput {
   /** 语气：与颜色令牌同名 */
@@ -104,16 +105,16 @@ function ToastItem({ toast, paused, onDismiss }: ToastItemProps) {
       {toast.action && (
         <Button
           variant="text"
-          onClick={() => {
+          onClick={firstClick(() => {
             toast.action?.run();
             onDismiss(toast.id);
-          }}
+          })}
         >
           {toast.action.label}
         </Button>
       )}
       {toast.kind === 'danger' && toast.source && <LogsLink source={toast.source} />}
-      <IconButton icon={X} label={tr('close')} onClick={() => onDismiss(toast.id)} />
+      <IconButton icon={X} label={tr('close')} onClick={firstClick(() => onDismiss(toast.id))} />
     </div>
   );
 }

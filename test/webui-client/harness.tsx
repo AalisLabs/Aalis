@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
-import { afterAll, beforeAll, expect, vi } from 'vitest';
+import { afterAll, beforeAll, expect, onTestFinished, vi } from 'vitest';
 import type {
   DateGroup,
   SessionMethodParams,
@@ -191,6 +193,20 @@ export function optionsOf(combobox: HTMLElement): string[] {
     .map(option => option.textContent ?? '');
   fireEvent.keyDown(list, { key: 'Escape' });
   return names;
+}
+
+export function applyClientStyles(file: string) {
+  const style = document.createElement('style');
+  style.textContent = readFileSync(join(import.meta.dirname, '../../packages/plugin-webui-client/src', file), 'utf8');
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  // 测试环境不会自动应用媒体查询，按当前模拟视口展开命中的规则。
+  const sheet = style.sheet!;
+  for (const rule of [...sheet.cssRules]) {
+    if (rule instanceof CSSMediaRule && matchMedia(rule.conditionText).matches) {
+      for (const child of rule.cssRules) sheet.insertRule(child.cssText, sheet.cssRules.length);
+    }
+  }
 }
 
 export function setupDialogs() {

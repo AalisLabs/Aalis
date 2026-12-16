@@ -7,6 +7,7 @@ import { Badge } from '../components/Badge';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
 import { FetchError } from '../components/FetchError';
+import { firstClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
@@ -190,7 +191,7 @@ function ThemeFiles() {
             </span>
             <span className="settings-list-actions">
               {entry.origin.kind === 'imported' && (
-                <Button variant="text" danger onClick={() => removeImported(entry.id)}>
+                <Button variant="text" danger onClick={firstClick(() => removeImported(entry.id))}>
                   {tr('remove')}
                 </Button>
               )}
@@ -317,7 +318,7 @@ function PinnedOrder() {
                 up={() => change({ op: 'move-up', page: ref }, tr('moveUp'))}
                 down={() => change({ op: 'move-down', page: ref }, tr('moveDown'))}
               >
-                <Button variant="text" onClick={() => change({ op: 'unpin', page: ref }, tr('unpin'))}>
+                <Button variant="text" onClick={firstClick(() => change({ op: 'unpin', page: ref }, tr('unpin')))}>
                   {tr('unpin')}
                 </Button>
               </OrderRow>
@@ -355,7 +356,7 @@ function PanelTabsOrder() {
                 down={() => change({ op: 'tab-down', tab }, tr('moveDown'))}
                 extra={
                   !('host' in tab) && (
-                    <Button variant="text" onClick={() => change({ op: 'remove-tab', tab }, tr('moveOut'))}>
+                    <Button variant="text" onClick={firstClick(() => change({ op: 'remove-tab', tab }, tr('moveOut')))}>
                       {tr('moveOut')}
                     </Button>
                   )

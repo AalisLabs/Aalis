@@ -2,11 +2,13 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SettingRow } from '../../packages/api-session-protocol/src/index.js';
+import { BUILTIN_THEMES, DEFAULT_THEMES } from '../../packages/api-webui/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  applyClientStyles,
   choose,
   type FakeRequest,
   type FakeRest,
@@ -62,6 +64,10 @@ afterEach(() => {
 const panel = () => within(screen.getByRole('complementary', { name: '会话面板' }));
 /** 拆分表上方的进度条：只是表的图示，读屏不读它 */
 const usageBar = () => screen.getByRole('complementary', { name: '会话面板' }).querySelector<HTMLElement>('.usage-bar');
+async function usageLegend() {
+  const table = within(await panel().findByRole('table', { name: '上下文用量' }));
+  return (label: string) => table.getByRole('rowheader', { name: label }).querySelector<HTMLElement>('.usage-swatch');
+}
 /** 工具分组的可选项：「*」在可选项里有自己的标签 */
 const TOOL_GROUPS = {
   details: [
@@ -941,11 +947,11 @@ describe('右侧面板与会话头', () => {
       ],
     });
     app = await renderApp('/s/s1/usage', { 'session/subscribe': () => snapshot([userMessage('u1', '在吗'), data]) });
-    const table = within(await panel().findByRole('table', { name: '上下文用量' }));
-    const swatchOf = (label: string) =>
-      table.getByRole('rowheader', { name: label }).querySelector<HTMLElement>('[data-swatch]')?.dataset.swatch;
+    const swatchOf = await usageLegend();
     expect(
-      ['历史消息', '工具结果', '其余系统提示', '人设', '为回复预留', '剩余', '上下文窗口', '已用'].map(swatchOf),
+      ['历史消息', '工具结果', '其余系统提示', '人设', '为回复预留', '剩余', '上下文窗口', '已用'].map(
+        label => swatchOf(label)?.dataset.swatch,
+      ),
     ).toEqual(['1', '2', '3', '4', 'reserved', 'free', undefined, undefined]);
     const bar = usageBar() as HTMLElement;
     const segments = [...bar.querySelectorAll<HTMLElement>('[data-swatch]')].map(segment => [
@@ -2175,6 +2181,7 @@ it('看着会话时已读请求断线丢失，重连快照仍未读就重新标�
   act(() => app?.session.reconnect());
   await app.reconnect();
   expect(requests('session/subscribe')).toHaveLength(1);
+  expect(screen.queryByText(/标为已读失败/)).toBeNull();
   expect(requests('session/markSeen')).toEqual([{ sessionId: 's1' }]);
 });
 
@@ -2239,15 +2246,20 @@ it('关掉「计划」后立即切换到用量，关闭回执不重置当前标�
 
 const selectLayer = (name: string) => choose(screen.getByRole('combobox', { name: '改到' }), name);
 const tagA = { value: 'x', label: '甲' };
+async function selectGlobalTags(item: SettingRow) {
+  app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
+  await act(async () => server().reply('session/config/get', { items: [item] }));
+  selectLayer('全局（插件配置）');
+}
+
 async function startGlobalTags(options: (typeof tagA)[]) {
   const field = row('tags', {
     field: { type: 'multiselect', label: '标签', options },
     effective: [],
     source: 'global',
   });
-  app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
-  await act(async () => server().reply('session/config/get', { items: [field] }));
-  selectLayer('全局（插件配置）');
+  await selectGlobalTags(field);
+  await act(async () => server().reply('session/config/layer/get', { items: [field] }));
   fireEvent.click(screen.getByText('标签'));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲' }));
   expect(requests('session/config/layer/update')).toMatchObject([{ value: ['x'] }]);
@@ -2400,4 +2412,88 @@ it.each([
   await act(async () => fireEvent.click(box));
   expect(popupNote()).toBe(note);
   expect(requests('session/config/layers')).toHaveLength(before + (model.source === 'global' ? 1 : 0));
+});
+
+it('后台页面回到前台后才写已读记录，写入失败时提示原因', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([], { session: { unread: true, lastReplyAt: 100 } }),
+  });
+  expect(requests('session/markSeen')).toHaveLength(0);
+  visibility.mockReturnValue('visible');
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect(requests('session/markSeen')).toHaveLength(1);
+  await act(async () => server().fail('session/markSeen', '已读记录写入失败'));
+  expect(screen.getByRole('alert').textContent).toContain('已读记录写入失败');
+});
+
+it.each(['已有', '刚勾选'])('会话覆盖为空时改到全局，勾选乙保留全局%s的甲', async how => {
+  const item = row('tags', {
+    field: {
+      type: 'multiselect',
+      label: '标签',
+      options: [tagA, { value: 'y', label: '乙' }],
+    },
+    effective: [],
+    value: [],
+    source: 'session',
+  });
+  await selectGlobalTags(item);
+  expect(settingRow('标签').getByRole<HTMLButtonElement>('button', { name: /标签/ }).disabled).toBe(true);
+  const global = (value: string[]) => ({ items: [{ ...item, source: 'global', effective: value, value }] });
+  const exists = how === '已有';
+  await act(async () => server().reply('session/config/layer/get', global(exists ? ['x'] : [])));
+  fireEvent.click(screen.getByText('标签'));
+  const first = screen.getByRole<HTMLInputElement>('checkbox', { name: '甲' });
+  expect(first.checked).toBe(exists);
+  if (!exists) {
+    fireEvent.click(first);
+    expect(requests('session/config/layer/update')).toMatchObject([{ value: ['x'] }]);
+    act(() => server().notify('session/config/changed', {}));
+    await act(async () => server().reply('session/config/layer/update', global(['x'])));
+    await act(async () => server().reply('session/config/get', { items: [item] }));
+  }
+  fireEvent.click(screen.getByRole('checkbox', { name: '乙' }));
+  expect(requests('session/config/layer/update').at(-1)).toMatchObject({
+    layer: { scope: 'global' },
+    value: ['x', 'y'],
+  });
+});
+
+it('目标层读取失败时可重试，多选从实际值开始，目标行撤下后不能再勾选', async () => {
+  const item = row('tags', {
+    field: { type: 'multiselect', label: '标签', options: [tagA] },
+    effective: [],
+    source: 'session',
+  });
+  await selectGlobalTags(item);
+  await act(async () => server().fail('session/config/layer/get', '取不到全局项'));
+  expect(screen.getByRole('alert').textContent).toContain('取不到全局项');
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await act(async () =>
+    server().reply('session/config/layer/get', {
+      items: [{ ...item, effective: undefined, actual: { value: ['x'] } }],
+    }),
+  );
+  fireEvent.click(screen.getByText('标签'));
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: '甲' }).checked).toBe(true);
+  act(() => server().notify('session/config/changed', {}));
+  await act(async () => server().reply('session/config/layer/get', { items: [] }));
+  expect(screen.queryByRole('checkbox', { name: '甲' })).toBeNull();
+  expect(settingRow('标签').getByRole<HTMLButtonElement>('button', { name: /标签/ }).disabled).toBe(true);
+});
+
+it('默认深色主题下，七个等量分项的用量图例颜色各不相同', async () => {
+  applyClientStyles('workbench/Usage.css');
+  const parts = Array.from({ length: 7 }, (_, i) => ({ label: `分项${i}`, tokens: 10 }));
+  app = await renderApp('/s/s1/usage', {
+    'session/subscribe': () => snapshot([usage({ parts, used: 70, contextWindow: 100 })]),
+  });
+  const swatchOf = await usageLegend();
+  const palette = new Map<string, string>(
+    Object.entries(BUILTIN_THEMES[DEFAULT_THEMES.dark].colors).map(([name, color]) => [`var(${name})`, color]),
+  );
+  const colors = parts.map(({ label }) => palette.get(getComputedStyle(swatchOf(label)!).getPropertyValue('--swatch')));
+  expect(colors).not.toContain(undefined);
+  expect(new Set(colors).size).toBe(parts.length);
 });

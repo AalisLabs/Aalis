@@ -10,6 +10,7 @@ import { ALL, modelPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  type FakeRequest,
   type FakeRest,
   type Harness,
   HOME_WORKSPACE,
@@ -24,7 +25,7 @@ import {
   workspace,
 } from './harness.js';
 import { snapshot } from './items.js';
-import { hostTab, layoutStore } from './pages.js';
+import { hostTab, layoutStore, pendingLayout } from './pages.js';
 import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -150,7 +151,7 @@ async function boot({
   put?: (run: () => Promise<Response>) => Promise<Response>;
   models?: string[];
   schema?: ConfigSchema;
-  layout?: ReturnType<typeof layoutStore>;
+  layout?: (req: FakeRequest) => unknown;
 } = {}) {
   const { app, store } = hostedApp({ plugins: { [NAME]: structuredClone(STORED) } });
   apps.push(app);
@@ -163,7 +164,7 @@ async function boot({
   const { invoke, list } = pluginRoutes(app);
   const rest: FakeRest = {
     '/api/plugins': list,
-    ...(layout && { '/api/layout': layout.route }),
+    ...(layout && { '/api/layout': layout }),
     '/api/services': {
       services: {
         llm: {
@@ -258,7 +259,7 @@ describe('可按会话设置的项', () => {
   it('从另有设置的子会话进入已关闭的设置标签，先打开标签再定位会话', async () => {
     await boot({
       handlers: { 'session/subscribe': () => snapshot([], { session: { id: 's2' } }) },
-      layout: layoutStore({ panelTabs: [hostTab('settings', false)] }),
+      layout: layoutStore({ panelTabs: [hostTab('settings', false)] }).route,
     });
     const row = rowOf('最大工具迭代');
     fireEvent.click(await row.findByRole('button', { name: '另有 3 处设置' }));
@@ -270,6 +271,23 @@ describe('可按会话设置的项', () => {
         .filter(r => r.method === 'POST' && r.path === '/api/layout')
         .map(r => r.body),
     ).toEqual([{ op: 'open-tab', tab: { host: 'settings' } }]);
+  });
+
+  it('配置页不同字段的会话链接依次打开设置，只前往最后点的会话', async () => {
+    const { layout, pending, writes } = pendingLayout([hostTab('settings', false)]);
+    await boot({
+      handlers: { 'session/subscribe': ({ sessionId }) => snapshot([], { session: { id: sessionId } }) },
+      layout,
+    });
+    const row = rowOf('最大工具迭代');
+    fireEvent.click(await row.findByRole('button', { name: '另有 3 处设置' }));
+    const prefs = within(screen.getByRole('region', { name: '服务偏好' }));
+    fireEvent.click(await prefs.findByRole('button', { name: '另有 1 处设置' }));
+    fireEvent.click(row.getByRole('link', { name: /子会话/ }));
+    fireEvent.click(prefs.getByRole('link', { name: /会话/ }));
+    expect(writes()).toBe(2);
+    for (const p of pending) await act(async () => p.resolve({ pinned: [], panelTabs: [hostTab('settings')] }));
+    expect(ui?.where()).toBe('/s/s1/settings');
   });
 
   it('写过的各处没取到：名字旁写原因、点按重取，取到之后照常标「另有 N 处设置」', async () => {

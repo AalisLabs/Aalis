@@ -30,7 +30,15 @@ import { t } from '../texts';
 import { changePackage, type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
 import { Lines, UninstallDialog } from './disclosure';
-import { labelOf, type PluginRow, useFindPlugin, useHost, usePackageManager, usePlugins } from './list';
+import {
+  labelOf,
+  PluginListError,
+  type PluginRow,
+  useFindPlugin,
+  useHost,
+  usePackageManager,
+  usePlugins,
+} from './list';
 import { type SessionPlaces, useSessionMarks, useSessionPlaces } from './session-marks';
 import { markerOf, pluginName, reasonOf, rootAction, rootText, statusOf, unmetText } from './status';
 import './PluginDetail.css';
@@ -59,7 +67,7 @@ export function PluginsHome() {
 
 export function PluginDetail() {
   const { instance } = useParams() as { instance: string };
-  const { plugins, error, refresh } = usePlugins();
+  const { plugins, error } = usePlugins();
   const row = plugins?.find(plugin => plugin.instanceId === instance);
   if (row) {
     return (
@@ -72,7 +80,7 @@ export function PluginDetail() {
     <Main>
       <Panel title={tr('plugins')} back={paths.plugins}>
         {error ? (
-          <FetchError what={tr('pluginList')} error={error} retry={() => void refresh()} />
+          <PluginListError />
         ) : (
           plugins && (
             <EmptyState

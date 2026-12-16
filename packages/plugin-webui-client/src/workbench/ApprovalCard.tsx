@@ -3,6 +3,7 @@ import type { DiffHunk } from '@aalis/api-session-protocol';
 import { useState } from 'react';
 import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
+import { firstClick } from '../components/gesture';
 import { type Approval, useSessionClient } from '../connection';
 import { composing } from '../keys';
 import { tr } from '../language';
@@ -103,7 +104,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
             }}
           />
           <div className="approval-actions">
-            <Button busy={busy} onClick={() => respond('deny')}>
+            <Button busy={busy} onClick={firstClick(() => respond('deny'))}>
               {tr('deny')}
             </Button>
             <Button variant="text" disabled={busy} onClick={closeNote}>
@@ -113,15 +114,15 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
         </div>
       ) : (
         <div className="approval-actions">
-          <Button variant="primary" busy={busy} onClick={() => respond('approve')}>
+          <Button variant="primary" busy={busy} onClick={firstClick(() => respond('approve'))}>
             {tr('approve')}
           </Button>
           {approval.options.includes('approve-turn') && (
-            <Button variant="text" disabled={busy} onClick={() => respond('approve-turn')}>
+            <Button variant="text" disabled={busy} onClick={firstClick(() => respond('approve-turn'))}>
               {tr('approveTurn')}
             </Button>
           )}
-          <Button variant="text" disabled={busy} onClick={() => respond('deny')}>
+          <Button variant="text" disabled={busy} onClick={firstClick(() => respond('deny'))}>
             {tr('deny')}
           </Button>
           <Button variant="text" disabled={busy} onClick={() => setNoting(true)}>

@@ -786,3 +786,67 @@ it('分组字段恢复默认再撤销只影响该字段，保留同组其余编�
   expect(limit()).toBe('20');
   expect(screen.getByLabelText<HTMLInputElement>('备注').value).toBe('留着');
 });
+
+it('连点删除第一项，不应连带删除挪上来的下一项', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { group: [{ count: 1 }, { count: 2 }] },
+            configSchema: {
+              group: { type: 'array', label: '分组', items: { count: { type: 'number', label: '个数' } } },
+            },
+          }),
+        ],
+        secretRefCounts: {},
+      },
+    },
+  );
+  const first = () => main().getByRole('button', { name: '删除第 1 项' });
+  fireEvent.click(first(), { detail: 1 });
+  fireEvent.click(first(), { detail: 2 });
+  expect(
+    main()
+      .queryAllByRole<HTMLInputElement>('textbox', { name: '个数' })
+      .map(c => c.value),
+  ).toEqual(['2']);
+});
+
+it('已有数组条目缺省启用字段时，开关应显示作者声明的默认值', async () => {
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins/zz/config': {},
+      '/api/plugins': {
+        plugins: [
+          pluginRow('zz', {
+            config: { servers: [{ id: 'demo' }] },
+            configSchema: {
+              servers: {
+                type: 'array',
+                label: '服务',
+                items: {
+                  id: { type: 'string', label: '名称' },
+                  enabled: { type: 'boolean', label: '启用', default: true },
+                },
+              },
+            },
+          }),
+        ],
+        secretRefCounts: {},
+      },
+    },
+  );
+  expect(main().getByRole<HTMLInputElement>('checkbox', { name: '启用' }).checked).toBe(true);
+  fireEvent.change(main().getByRole('textbox', { name: '名称' }), { target: { value: 'edit' } });
+  press('保存并重载');
+  await vi.waitFor(() =>
+    expect(restCalls().find(call => call.path === '/api/plugins/zz/config')?.body).toEqual({
+      config: { servers: [{ id: 'edit' }] },
+    }),
+  );
+});

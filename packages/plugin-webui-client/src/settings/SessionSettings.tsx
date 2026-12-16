@@ -1,14 +1,13 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
 import { useId, useState } from 'react';
 import { Select } from '../components/Select';
-import { useSessionClient } from '../connection';
 import { tr } from '../language';
 import type { SessionSummary } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import type { Row } from './field';
-import { contextOf, type LayerOrder, labelOf, sourceTitle, useLayers } from './layers';
+import { contextOf, type LayerOrder, labelOf, sourceTitle, useLayerRows, useLayers } from './layers';
 import { SettingRows } from './SettingRows';
-import type { useSettingRows } from './setting-rows';
+import { editKey, type useSettingRows } from './setting-rows';
 
 // 会话的「设置」标签：这个会话适用的各行，每项写当前值与「来自：…」。在哪用就在哪改：顶部选改动写到哪一层——只这个会话、
 // 根会话的场所（这个工作区、这个群、这个私聊；根会话没有场所层时没有）、全局（插件配置）；平台档与平台类型档只在设置的「会话默认」
@@ -57,7 +56,6 @@ export function SessionSettings({
   };
   newIn?: string;
 }) {
-  const client = useSessionClient();
   const scopeId = useId();
   const layers = useLayers();
   const { rows, error, update, retry } = settings;
@@ -65,6 +63,8 @@ export function SessionSettings({
   const scopes = scopesOf(summary, order);
   const [chosen, setChosen] = useState('session');
   const scope = scopes.find(each => each.name === chosen) ?? scopes[0];
+  const { layer } = scope;
+  const selected = useLayerRows(layer);
   if (error) {
     return (
       <div className="session-panel-section">
@@ -74,7 +74,6 @@ export function SessionSettings({
   }
   if (!rows || (!layers.value && !layers.error)) return null;
   if (rows.length === 0) return <p className="session-panel-note">{tr('sessionNoSettings')}</p>;
-  const { layer } = scope;
   const at = contextOf(summary, layers.value?.layers ?? [], settings.platform, newIn);
   /** 「来自：…」；来源比所选的层更窄（压过它）时写这里还被它覆盖 */
   const sourceLine = (source: string) => {
@@ -84,10 +83,8 @@ export function SessionSettings({
       : tr('originFrom', { layer: where });
   };
   const write = layer
-    ? async (row: Row, value: unknown) =>
-        (await client.request('session/config/layer/update', { layer, plugin: row.plugin, key: row.key, value }))
-          .unsaved
-    : update;
+    ? { update: selected.update, multi: new Map(selected.rows?.map(row => [editKey(row), row])) }
+    : { update };
   return (
     <div className="session-panel-section">
       <p className="session-panel-note">{newIn === undefined ? tr('nextTurnNote') : tr('newSessionSettingsNote')}</p>
@@ -110,7 +107,10 @@ export function SessionSettings({
         ) : (
           <p className="session-panel-note">{tr('writeToOnly', { scope: scope.label })}</p>
         ))}
-      <SettingRows rows={rows} layer={scope.name} layerLabel={scope.label} originOf={sourceLine} update={write} />
+      {layer && selected.error && (
+        <SessionsFetchError what={scope.label} error={selected.error} retry={selected.retry} />
+      )}
+      <SettingRows rows={rows} layer={scope.name} layerLabel={scope.label} originOf={sourceLine} {...write} />
     </div>
   );
 }
