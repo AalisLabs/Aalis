@@ -95,7 +95,7 @@ export function registerMatrixTools(tools: BoundTools): void {
             return resultJson({ result });
           }
           if (m[0].length !== m2.length) {
-            return resultJson({
+            return JSON.stringify({
               error: `矩阵维度不兼容: ${m.length}×${m[0].length} × ${m2.length}×${m2[0].length}`,
             });
           }
@@ -109,7 +109,7 @@ export function registerMatrixTools(tools: BoundTools): void {
         case 'inverse': {
           if (!m) return JSON.stringify({ error: '需要 matrix' });
           assertMatrix(m);
-          if (op === 'transpose') return resultJson({ result: transpose(m) });
+          if (op === 'transpose') return JSON.stringify({ result: transpose(m) });
           if (op === 'rank') return resultJson({ rank: rank(m) });
           if (op === 'scalar_multiply') {
             const s = finite(scalar);

@@ -188,7 +188,7 @@ export function registerDocxTools(
             author: { type: 'string', description: '作者' },
             preset: {
               type: 'string',
-              enum: ['chinese-report', 'chinese-academic', 'minimal'],
+              enum: Object.keys(DOC_PRESETS),
               description:
                 '排版预设：chinese-report=中文报告(微软雅黑/1.5行距/首行缩进2字符/段后6pt，推荐)；chinese-academic=中文学术(宋体/1.5行距/首行缩进2字符)；minimal=极简(无缩进/1.15行距)。不传则保留 Word 空默认。',
             },
@@ -380,7 +380,7 @@ export function registerDocxTools(
       const firstLineTwip =
         effFirstLineChars && effFirstLineChars > 0 ? Math.round(effFirstLineChars * baseFontSize * 20) : undefined;
 
-      // docx 的 spacing.line 单位是二十分之一磅；1.0 倍行距对应字号 × 20。这里以 240（12pt 单倍）为基准乘以倍数。
+      // 倍数行距的 spacing.line 以单倍行距的 1/240 为单位，与字号无关。
       const lineTwip = effLineHeight ? Math.round(effLineHeight * 240) : undefined;
 
       const para = new Paragraph({
@@ -434,6 +434,8 @@ export function registerDocxTools(
       };
       const { docId, headers = [], rows, headerBold = true, columnWidths: widths, borders = true } = args as TableArgs;
       const { state } = documentOf(docId);
+      const columns = rows.reduce((max, row) => Math.max(max, row.length), headers.length);
+      if (!columns) throw new Error('表格至少需要一个单元格');
       if (widths?.some(w => !Number.isFinite(w) || w < 0 || w > 100)) throw new Error('列宽百分比须在 0 到 100 之间');
 
       const borderStyle = borders
@@ -472,7 +474,7 @@ export function registerDocxTools(
       );
       return JSON.stringify({
         success: true,
-        message: `表格已添加 (${headers.length ? `${headers.length} 列` : `${rows[0]?.length} 列`}, ${rows.length} 行)`,
+        message: `表格已添加 (${columns} 列, ${rows.length} 行)`,
       });
     },
   });

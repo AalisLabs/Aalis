@@ -53,7 +53,7 @@ export function registerCalculusTools(tools: BoundTools): void {
       const expr = expression as string;
       const compiled = compileExpression(expr, ['x']);
       // 每次求值前查一次总时长，超出即抛错，由工具入口转成 error 返回。
-      // 只有积分的求值次数随 n 增长，其余操作的次数固定，提示里不提 n
+      // 积分分段越多，求值次数越多，积分超时时提示减小 n。
       const deadline = Date.now() + TIME_BUDGET_MS;
       const timeoutHint = op === 'integral' ? '请简化表达式或减小 n' : '请简化表达式';
       const evalFn = (x: number): number => {
@@ -178,10 +178,9 @@ export function registerCalculusTools(tools: BoundTools): void {
           // 代入递增的大 n（仍以 x 为变量）近似极限
           const steps = (count as number | undefined) ?? 100;
           if (!Number.isSafeInteger(steps) || steps < 1) throw new Error('数列项数必须是正整数');
-          const values: { n: number; value: number }[] = [];
-          for (const n of [10, 100, 1000, 10000, 100000, steps]) {
-            values.push({ n, value: evalFn(n) });
-          }
+          const samples = [10, 100, 1000, 10000, 100000].filter(n => n < steps);
+          samples.push(steps);
+          const values = samples.map(n => ({ n, value: evalFn(n) }));
           // 取最后一个作为近似极限
           const approx = values[values.length - 1].value;
           return resultJson({ expression: expr, approximateLimit: approx, convergence: values });

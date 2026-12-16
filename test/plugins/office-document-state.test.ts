@@ -10,7 +10,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { png, sizedPng } from '../fixtures/file-heads.js';
 import { callWithin, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
-import { readZipEntries } from '../fixtures/zip-entries.js';
+import { readZipBuffers, readZipEntries } from '../fixtures/zip-entries.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -81,6 +81,7 @@ async function start(
     doc,
     writes,
     xml,
+    saved: () => saved,
     sheetXml: () => xml(/sheet1\.xml$/).replaceAll('&quot;', '"'),
     size: (k: 'cx' | 'cy') => Number(xml(/presentation\.xml$/).match(new RegExp(`<p:sldSz[^>]* ${k}="(\\d+)"`))![1]),
   };
@@ -106,6 +107,14 @@ it('只设上界的整数验证允许负值', async () => {
   await run('set_validation', { range: 'A1', type: 'whole', max: 5 });
   expect(cell('A1').dataValidation.operator).toBe('lessThanOrEqual');
 });
+it('创建 PDF 时两侧页边距之和必须小于页面尺寸', async () => {
+  await expect(start('pdf', 'a.pdf', undefined, { margin: 900 })).rejects.toThrow(/页边距/);
+  const letter = (margin: number) => start('pdf', 'b.pdf', undefined, { pageSize: 'Letter', margin });
+  await expect(letter(306)).rejects.toThrow(/页边距/);
+  const { run } = await letter(305);
+  expect(await run('save', {})).toMatchObject({ pages: 1 });
+});
+
 it('PDF 第二行编码失败不应消耗第一行位置', async () => {
   const { run, doc } = await start('pdf');
   const state = doc as { cursorY: number };
@@ -429,13 +438,41 @@ it('嵌入字体期间开始保存，写入 PDF 的文字不能报成功', async
   await saving;
 });
 
-it('表格只给表头加粗，空值写为空文本', async () => {
-  const { run, doc, cell } = await start();
-  await run('set_cells', { headers: ['表头'], data: [[null]] });
-  const sheet = (doc as { worksheets: { getRow(n: number): { font?: { bold?: boolean } } }[] }).worksheets[0];
-  expect(sheet.getRow(1).font?.bold).toBe(true);
-  expect(sheet.getRow(2).font?.bold).toBeUndefined();
-  expect(cell('A2').value).toBe('');
+it('只加粗本次写入的表头并保留字体，数据行的空值写为空文本', async () => {
+  const { run, cell, xml } = await start();
+  await run('set_cells', { data: [['原文']] });
+  await run('set_style', { range: 'A1', font: { name: 'Courier New', italic: true } });
+  await run('set_style', { range: 'B1', font: { name: 'Sample', italic: true } });
+  await run('set_cells', { startCol: 2, headers: ['新列'], data: [[null]] });
+  expect(cell('A1')).toMatchObject({ value: '原文', font: { name: 'Courier New', italic: true } });
+  expect(cell('A1')).not.toMatchObject({ font: { bold: true } });
+  expect(cell('B1')).toMatchObject({ value: '新列', font: { name: 'Sample', italic: true, bold: true } });
+  expect(cell('B2')).not.toMatchObject({ font: { bold: true } });
+  expect(cell('B2').value).toBe('');
+  await run('save', {});
+  expect(xml(/styles\.xml$/)).toContain('Courier New');
+});
+
+it('表头跳过合并区域的非首格时不改首格的内容和字体', async () => {
+  const { run, cell } = await start();
+  await run('set_cells', { data: [['原文']] });
+  await run('merge_cells', { range: 'A1:B1' });
+  await run('set_cells', { startCol: 2, headers: ['', '新列'], data: [] });
+  expect(cell('A1').value).toBe('原文');
+  expect(cell('A1')).not.toMatchObject({ font: { bold: true } });
+  expect(cell('C1')).toMatchObject({ value: '新列', font: { bold: true } });
+});
+
+it('表格须有单元格，回执按表头与数据行中最长的一行报告列数', async () => {
+  const { run, xml } = await start('doc');
+  for (const rows of [[], [[]], [[], []]]) await expect(run('add_table', { rows })).rejects.toThrow(/单元格/);
+  expect((await run('add_table', { headers: ['表头'], rows: [] })).message).toContain('1 列');
+  expect((await run('add_table', { rows: [[], ['数据'], []] })).message).toContain('1 列');
+  expect((await run('add_table', { headers: ['甲'], rows: [['甲', '乙']] })).message).toContain('2 列');
+  await run('save', {});
+  const body = xml(/word\/document\.xml$/);
+  expect(body.match(/<w:tbl>/g)).toHaveLength(3);
+  expect(body).toContain('数据');
 });
 
 it('表头和数据行逐列写入指定的百分比宽度', async () => {
@@ -512,6 +549,8 @@ it('图表系列要求名称、标签和数据值，数据为空或数量不符�
   const first = { name: '甲', labels: ['一'], values: [1] };
   for (const data of [
     [],
+    [{ name: '甲', labels: [], values: [] }],
+    [{ ...first, values: [] }],
     [first, { name: '乙', labels: [], values: [] }],
     [first, { name: '乙', labels: ['一'], values: [1, 2] }],
   ]) {
@@ -698,6 +737,57 @@ it.each([
     expect(JSON.parse((await write([[], [null]])).content).message).toContain('3 行');
   }
   expect(JSON.parse((await write([['文字', 12, false, null]])).content)).toMatchObject({ success: true });
+});
+
+it.each(['pie', 'doughnut'])('%s 只接受一个系列，拒绝时不写图表', async chartType => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  const data = ['甲', '乙'].map(name => ({ name, labels: ['一月'], values: [1] }));
+  await expect(run('add_chart', { chartType, data })).rejects.toThrow(/只能有一个.*系列/);
+  await run('save', {});
+  expect(xml(/charts\/.*\.xml$/)).toBe('');
+});
+
+it('折线图要求各系列的分类标签数量、文字和顺序相同，拒绝时不写图表', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  const first = { name: '甲', labels: ['01', '02'], values: [1, 2] };
+  for (const labels of [['01'], ['01', '02', '03'], ['01', '2'], ['02', '01']]) {
+    const data = [first, { name: '乙', labels, values: labels.map(() => 41) }];
+    await expect(run('add_chart', { chartType: 'line', data })).rejects.toThrow(/分类标签/);
+  }
+  await run('save', {});
+  expect(xml(/charts\/.*\.xml$/)).toBe('');
+});
+
+it.each([
+  'bar',
+  'bar3d',
+  'line',
+  'pie',
+  'doughnut',
+  'area',
+  'scatter',
+])('%s 的图表缓存和内嵌数据表都保留数值零', async chartType => {
+  const { run, saved, xml } = await start('ppt');
+  await run('add_slide', {});
+  const data = [{ name: '甲', labels: ['0', '2'], values: [0, 41] }];
+  if (chartType === 'line') data.push({ name: '乙', labels: ['0', '2'], values: [41, 0] });
+  await run('add_chart', { chartType, data });
+  await run('save', {});
+  const [book] = readZipBuffers(saved(), /\.xlsx$/);
+  const [sheet] = readZipEntries(book, /sheet1\.xml$/);
+  expect(sheet).toContain('<c r="B2"><v>0</v></c>');
+  expect(sheet).toContain('<c r="B3"><v>41</v></c>');
+  if (chartType === 'line') expect(sheet).toContain('<c r="C3"><v>0</v></c>');
+  if (chartType === 'scatter') expect(sheet).toContain('<c r="A2"><v>0</v></c>');
+  const chart = xml(/charts\/chart\d+\.xml$/);
+  const caches = chart.match(/<c:numCache>.*?<\/c:numCache>/gs) ?? [];
+  expect(caches.map(cache => cache.match(/<c:v>.*?<\/c:v>/g))).toEqual(
+    (chartType === 'scatter' ? [[0, 2], data[0].values] : data.map(d => d.values)).map(values =>
+      values.map(v => `<c:v>${v}</c:v>`),
+    ),
+  );
 });
 
 it.each([1, 2])('散点图以数值标签为横坐标，保留全部 %i 个纵轴系列', async count => {

@@ -21,7 +21,7 @@ export default defineLocale<Source>()({
   maxContentLengthLabel: 'Max content length',
   maxContentLengthDescription: 'Maximum number of characters of page text returned to the agent.',
   allowedProtocolsLabel: 'Allowed protocols',
-  allowedProtocolsDescription: 'The browser may only visit URLs with these protocols.',
+  allowedProtocolsDescription: 'The protocol list applies only to URLs passed to browser_navigate.',
   browser: 'Browser',
   groupSummary: 'Web navigation, content extraction, screenshots and more with the Puppeteer headless browser',
   close: 'Close',

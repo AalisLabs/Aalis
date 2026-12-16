@@ -42,7 +42,7 @@ export default definePlugin({
 | `executablePath` | string | `''` | Chrome 路径：Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。 |
 | `sandbox` | boolean | `false` | Chromium 沙箱：打开后 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后浏览器无法启动。 |
 | `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数，按 Unicode 码点计。 |
-| `allowedProtocols` | multiselect | `["http","https"]` | 允许的协议：浏览器只允许访问这些协议的 URL。 |
+| `allowedProtocols` | multiselect | `["http","https"]` | 只限制传给 `browser_navigate` 的 URL 协议。 |
 
 ## 注册工具
 
@@ -51,7 +51,7 @@ export default definePlugin({
 | `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本；为开新页面关掉了别的页面时带上 `closedPageId`；开了新页面之后出错时这一页随之关掉（见下节） |
 | `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素，未匹配到元素时返回错误 |
 | `browser_click` | 点击页面元素 |
-| `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交）。目标禁用、只读或失去焦点时，工具停止发键并返回错误 |
+| `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交）。工具只向最初选中的元素发键。目标不支持文字输入、禁用、只读或失焦时，工具停止发键并返回错误 |
 | `browser_screenshot` | 对指定页面截图（可截整页或指定元素）。PNG 存为会话附件，存储成功时文本结果带 `ref`；这次调用的主模型能看图时，PNG 同时随工具结果的 `images` 交出。两种情况下文本结果都不含 base64（见下节） |
 | `browser_get_links` | 获取页面上的普通链接和 SVG 链接（地址与文本，默认上限 50）。SVG 优先取 `href`，缺省时取 `xlink:href` |
 | `browser_close_page` | 关闭指定页面 |
@@ -72,7 +72,7 @@ export default definePlugin({
 
 ## 联网与 SSRF 防护
 
-`browser_navigate` 打开 URL 前先校验协议：须在 `allowedProtocols` 内。目标的主机、地址与端口由网络服务判，不在这里判。
+`browser_navigate` 只校验传入 URL 的协议是否在 `allowedProtocols` 内。点击链接和页面重定向不经过这项校验。目标的主机、地址与端口由网络服务判，不在这里判。
 
 浏览器经 [network 服务](../services/network.md)联网：每次启动浏览器之前向它取本实例的本机代理（`publicProxy`，见 network 服务第 2.5 节），以 `--proxy-server` 把全部连接交给它，并以 `--proxy-bypass-list=<-loopback>` 撤掉 Chrome 让 localhost、回环与链路本地地址默认绕过代理的规则。页面、页面用 `window.open` 打开的窗口，以及 dedicated / shared / service worker 发出的连接都经过它，包括导航、点击与表单提交、重定向的每一跳、子资源、`fetch` 与 WebSocket。目标按网络服务的[出口策略](./plugin-network.md#出口策略)判（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机），判过的按本实例的出口连；直连时连接时的解析再判一遍，DNS 重绑定（判定时解析到公网地址、连接时解析到内网地址）连不上。取不到本机代理（本实例的出口没有定义、出口策略写错）时不启动浏览器，调用报启动失败与网络服务的原话。WebRTC 以 `--webrtc-ip-handling-policy=disable_non_proxied_udp` 启动，不发不经代理的 UDP（以随附的 Chrome 实测；`executablePath` 指向较旧的 Chrome 时未核实）。
 

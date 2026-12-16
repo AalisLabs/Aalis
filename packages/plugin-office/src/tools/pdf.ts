@@ -9,7 +9,7 @@ import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
 import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
-// pdf-lib 仅支持 ASCII 标准字体，中文等需要嵌入字体。
+// Helvetica 和 Helvetica-Bold 使用 WinAnsi 编码，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
 
 interface PdfState {
@@ -69,11 +69,12 @@ export function registerPdfTools(
       };
       const { filename, title, author, pageSize = 'A4', margin = 50 } = args as Create;
       documentPath(filename);
+      const [w, h] = PageSizes[pageSize];
+      if (margin * 2 >= Math.min(w, h)) throw new Error('两侧页边距之和必须小于页面的宽度和高度');
       const pdfDoc = await PDFDocument.create();
       if (title) pdfDoc.setTitle(title);
       if (author) pdfDoc.setAuthor(author);
       pdfDoc.setCreationDate(new Date());
-      const [w, h] = PageSizes[pageSize];
 
       const state: PdfState = {
         pdfDoc,

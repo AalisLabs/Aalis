@@ -22,7 +22,7 @@ const SOURCE = {
   maxContentLengthLabel: '最大内容长度',
   maxContentLengthDescription: '返回给 Agent 的页面文本最大字符数。',
   allowedProtocolsLabel: '允许的协议',
-  allowedProtocolsDescription: '浏览器只允许访问这些协议的 URL。',
+  allowedProtocolsDescription: '协议限制只适用于 browser_navigate 收到的 URL。',
   browser: '浏览器',
   groupSummary: '使用 Puppeteer 无头浏览器进行网页导航、内容提取、截图等操作',
   close: '关闭',

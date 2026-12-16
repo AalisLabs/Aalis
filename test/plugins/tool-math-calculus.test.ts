@@ -23,6 +23,17 @@ async function calculus(args: Record<string, unknown>): Promise<Record<string, u
   return JSON.parse(out as string);
 }
 
+it.each([
+  [1, [1]],
+  [100, [10, 100]],
+  [101, [10, 100, 101]],
+  [200000, [10, 100, 1000, 10000, 100000, 200000]],
+] as const)('数列取到第 %i 项时依次采样，末项只取一次并作为近似极限', async (n, samples) => {
+  const out = await calculus({ operation: 'limit_sequence', expression: '1/x', n });
+  expect(out.convergence).toEqual(samples.map(x => ({ n: x, value: 1 / x })));
+  expect(out.approximateLimit).toBe(1 / n);
+});
+
 describe('math_calculus 表达式求值', () => {
   it('支持 math_eval 的全部函数与常量（阶乘、可变参数、角度换算、gcd、TAU）', async () => {
     const d = await calculus({ operation: 'derivative', expression: 'factorial(3) * x + gcd(12, 18)', x: 1 });
@@ -88,8 +99,7 @@ describe('math_calculus 计算量上界', () => {
     expect(elapsed).toBeLessThan(4000);
   });
 
-  // 只有积分的求值次数随 n 增长，超时提示只在积分时建议减小 n。求根的求值次数固定，单次求值又只要几十微秒，到不了 2 秒：
-  // 用假时钟让第一次求值就过了预算
+  // 用假时钟让求根的第一次求值就超过时长预算。
   it('求根过了时长预算：超时提示不提 n', async () => {
     let now = 1_000_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 2001));

@@ -152,7 +152,11 @@ function compute(args: {
         }
         const result = math.evaluate(expr, numericScope);
         const check = (value: unknown) => {
-          if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('求值结果不是有限数');
+          if (
+            (typeof value === 'number' && !Number.isFinite(value)) ||
+            (math.isComplex(value) && (!Number.isFinite(value.re) || !Number.isFinite(value.im)))
+          )
+            throw new Error('求值结果不是有限数');
           if (math.isMatrix(value)) value.forEach(check);
         };
         check(result);

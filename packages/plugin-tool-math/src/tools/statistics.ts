@@ -62,7 +62,7 @@ export function registerStatisticsTools(tools: BoundTools): void {
         case 'median':
           return resultJson({ median: median(sortedData(data)) });
         case 'mode':
-          return resultJson({ mode: mode(data) });
+          return JSON.stringify({ mode: mode(data) });
         case 'variance':
         case 'stdev': {
           if (data.length < 2) throw new Error('样本至少需要两项');

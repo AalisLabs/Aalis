@@ -208,7 +208,7 @@ export function registerFinancialTools(tools: BoundTools): void {
             npv += cashflows[i] / discount;
           }
           if (!Number.isFinite(npv)) throw new Error(invalid);
-          return resultJson({ rate: r, npv, cashflows: cashflows.length });
+          return JSON.stringify({ rate: r, npv, cashflows: cashflows.length });
         }
 
         case 'roi': {

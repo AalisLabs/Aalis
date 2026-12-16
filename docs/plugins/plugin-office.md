@@ -55,13 +55,13 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 ### Word (docx)
 
-创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到本机。标题级别须为 1 到 6 的整数。插图只给一边时按原图比例计算另一边，两边都省略时宽 400 像素，高按比例计算。读不出原图尺寸时，缺省宽、高分别取 400、300 像素。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
+创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到本机。标题级别须为 1 到 6 的整数。表头与数据行合计至少要有一个单元格。插图只给一边时按原图比例计算另一边，两边都省略时宽 400 像素，高按比例计算。读不出原图尺寸时，缺省宽、高分别取 400、300 像素。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
 
 ### Excel (xlsx)
 
 创建工作簿，添加工作表，批量写入单元格，合并单元格，设置公式、样式、数据验证、条件格式，保存到本机。`excel_add_chart` 不会实际嵌入图表（ExcelJS 不支持），只返回失败提示，并建议改用 `ppt_add_chart`。
 
-工作表名最多 31 个字符，按 UTF-16 码元计。批量写入时，合并区域只有首格能接收值。非首格的 `null` 和空字符串跳过，其他值（含 `0` 和 `false`）会使整批写入失败，错误列出所有冲突格。条件格式的比较值只接受数字和字符串。
+工作表名最多 31 个字符，按 UTF-16 码元计。批量写入时，工具只加粗本次写入的表头单元格，保留其他字体设置。合并区域只有首格能接收值。非首格的 `null` 和空字符串跳过，其他值（含 `0` 和 `false`）会使整批写入失败，错误列出所有冲突格。条件格式的比较值只接受数字和字符串。
 
 逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。`excel_set_validation` 的区域最多到 `XFC` 列：ExcelJS 保存时要取数据验证区域右边一列，设到最后一列 `XFD` 的工作簿保存不了，这样的区域报错、不改工作簿。`excel_set_formula` 和 `excel_set_conditional_format` 的地址沿用相同写法和行列上限。条件格式只记录区域，不受逐格处理的数量限制。`containsText` 按字面搜索 `~`、`*` 和 `?`。区域样式中的列宽和行高作用于范围内的每一列和每一行。
 
@@ -69,13 +69,13 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 ### PowerPoint (pptx)
 
-创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_add_slide` 指定的母版须由当前文稿的模板或 `ppt_set_master` 定义，否则整批不添加。`ppt_add_chart` 至少需要一个数据系列。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
+创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_add_slide` 指定的母版须由当前文稿的模板或 `ppt_set_master` 定义，否则整批不添加。`ppt_add_chart` 至少需要一个数据系列，饼图和环形图只能有一个系列。散点图各系列共用一组数值横坐标，其他图表各系列的分类标签须逐项相同。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
 
 ### PDF
 
 两条路径：
 
-- `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 用 pdf-lib 直接生成简单文本 PDF，标准字体只支持 ASCII/Latin 字符。
+- `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 直接生成简单文本 PDF。左右页边距之和须小于页宽，上下页边距之和须小于页高。标准字体 Helvetica 和 Helvetica-Bold 使用 WinAnsi 编码，支持 `café`、`€` 等字符。含中文的文档可用 `pdf_convert` 转换。
 - `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来。目标 PDF 取输入路径的文件名（输入是链接时取链接名），扩展名换为 `.pdf`。转换命令把 PDF 写入本次独用的会话临时目录。工具确认进程正常退出且产物带 PDF 文件头后，才通过本机文件视图写入目标，写入时沿用保存工具的检查点规则；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，自己不设超时（隔离档另有触及给的时长上限，见 [sandbox 服务](../services/sandbox.md)），中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
 
 ## 共享 docId

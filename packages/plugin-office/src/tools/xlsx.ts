@@ -255,9 +255,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       values.forEach((cells, index) => {
         const row = ws.getRow(startRow + index);
         cells.forEach((value, i) => {
-          if (value !== undefined) row.getCell(startCol + i).value = value;
+          if (value === undefined) return;
+          const cell = row.getCell(startCol + i);
+          cell.value = value;
+          if (headers && index === 0) cell.font = { ...cell.font, bold: true };
         });
-        if (headers && index === 0) row.font = { bold: true };
       });
 
       return JSON.stringify({ success: true, message: `已写入 ${lastCols.length} 行数据` });
@@ -505,7 +507,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         prompt?: string;
         error?: string;
       };
-      const validation: ExcelJS.DataValidation = {
+      const rule: ExcelJS.DataValidation = {
         type,
         allowBlank: true,
         formulae: [],
@@ -519,18 +521,18 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
 
       if (type === 'list') {
         if (!values?.length || values.some(v => v.includes(','))) throw new Error('请提供不含逗号的候选值列表');
-        validation.formulae = [`"${formulaText(values.join(','))}"`];
+        rule.formulae.push(`"${formulaText(values.join(','))}"`);
       } else {
-        const bounds = [min, max].filter(v => v !== undefined);
+        const bounds = rule.formulae;
+        if (min !== undefined) bounds.push(min);
+        if (max !== undefined) bounds.push(max);
         if (!bounds.length || !bounds.every(Number.isFinite)) throw new Error('请提供有效的验证边界');
         if (bounds.length === 2 && bounds[0] > bounds[1]) throw new Error('最小值不能大于最大值');
-        validation.operator =
-          min === undefined ? 'lessThanOrEqual' : max === undefined ? 'greaterThanOrEqual' : 'between';
-        validation.formulae = bounds;
+        rule.operator = min === undefined ? 'lessThanOrEqual' : max === undefined ? 'greaterThanOrEqual' : 'between';
       }
 
       forEachCell(ws, range, 'validation', cell => {
-        cell.dataValidation = validation;
+        cell.dataValidation = rule;
       });
 
       return JSON.stringify({ success: true, message: `数据验证已设置: ${range} (${type})` });

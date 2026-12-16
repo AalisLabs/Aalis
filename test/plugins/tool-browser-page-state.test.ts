@@ -51,6 +51,10 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   const pressed: string[] = [];
   let focused = '';
   const inputs: Record<string, string> = {};
+  const evaluate = vi.fn(async (el: Element, fn: (el: Element, action: string) => void, action: string) =>
+    fn(el, action),
+  );
+  const dispose = vi.fn(async () => {});
   const capture = deferred<boolean>(),
     resume = deferred();
   const close = vi.fn(async () => {
@@ -76,10 +80,11 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     title: async () => url,
     evaluate: async (fn: (arg: string | number) => unknown, arg?: string | number) =>
       arg === undefined ? `正文 ${url}` : fn(arg),
-    $eval: async (selector: string, fn: (el: Element, action: string) => void, action: string) => {
+    $: async (selector: string) => {
       focused = selector;
       const root = document.body.firstElementChild?.shadowRoot ?? document;
-      fn(root.querySelector(selector)!, action);
+      const el = root.querySelector(selector);
+      return el && { evaluate: evaluate.bind(null, el), dispose };
     },
     async bringToFront() {},
     waitForSelector: async () => {
@@ -123,8 +128,8 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
   };
   launch.mockResolvedValue(browser);
   await app.plugins.register(browserPlugin, { executablePath: process.execPath, maxPages: 1, ...options });
-  const call = async (name: string, args: Record<string, unknown>, sessionId = 's') =>
-    JSON.parse(await handlers.get(`browser_${name}`)!(args, toolContext({ sessionId })));
+  const call = async (name: string, args: Record<string, unknown>, sessionId = 's', signal?: AbortSignal) =>
+    JSON.parse(await handlers.get(`browser_${name}`)!(args, toolContext({ sessionId, signal })));
   const { pageId } = await call('navigate', { url: a });
   expect(pageId).toBeTruthy();
   return {
@@ -134,6 +139,8 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     call,
     pressed,
     inputs,
+    evaluate,
+    dispose,
     type: (selector: string, text = 'a', id = pageId) => call('type', { pageId: id, selector, clear: false, text }),
     newPage,
     createBrowserContext,
@@ -457,15 +464,11 @@ it.each([true, false])('清空选项为 %s 时，禁用、只读或焦点被移�
 });
 
 it('目标聚焦期间调用被中止，首字也不发送', async () => {
-  const { pageId, handlers, inputs } = await setup();
+  const { pageId, call, inputs } = await setup();
   const stop = new AbortController();
   const input = document.body.appendChild(document.createElement('input'));
   input.addEventListener('focus', () => stop.abort());
-  const call = handlers.get('browser_type')!;
-  await call(
-    { pageId, selector: 'input', text: '甲', clear: false },
-    toolContext({ sessionId: 's', signal: stop.signal }),
-  );
+  await call('type', { pageId, selector: 'input', text: '甲', clear: false }, 's', stop.signal);
   expect(document.activeElement).toBe(input);
   expect(inputs).toEqual({});
 });
@@ -495,4 +498,104 @@ it.each(['甲', '甲乙'])('输入「%s」期间焦点移走时，余下的字�
   expect(await call('type', { pageId, selector: '#a', text, clear: false, submit: true })).toHaveProperty('error');
   expect(inputs).toEqual({ '#a': '甲' });
   expect(pressed).toEqual([]);
+});
+
+it('输入框不存在时返回选择器，不向页面发键', async () => {
+  const { type, inputs, pressed } = await setup();
+  expect(await type('#missing')).toEqual({ error: '未找到元素: #missing' });
+  expect(inputs).toEqual({});
+  expect(pressed).toEqual([]);
+});
+
+it('选择器和焦点一起移到另一个输入框时，停止输入和提交', async () => {
+  const { pageId, call, inputs, pressed, dispose } = await setup();
+  document.body.innerHTML = twoInputs;
+  const first = document.getElementById('a')!;
+  const next = document.getElementById('b')!;
+  first.className = 'target';
+  first.addEventListener('input', () => {
+    first.className = '';
+    next.className = 'target';
+    next.focus();
+  });
+  expect(await call('type', { pageId, selector: '.target', text: 'ab', clear: false, submit: true })).toEqual({
+    error: '目标元素未获得焦点',
+  });
+  expect(inputs).toEqual({ '.target': 'a' });
+  expect(pressed).toEqual([]);
+  expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('文字和数字输入框在选择器不再匹配时仍向原框输入', async () => {
+  const { type, inputs } = await setup();
+  for (const kind of ['text', 'search', 'tel', 'url', 'email', 'password', 'number']) {
+    document.body.innerHTML = `<input type="${kind}" class="${kind}">`;
+    const input = document.body.firstElementChild!;
+    input.addEventListener('input', () => input.removeAttribute('class'));
+    expect(await type(`.${kind}`, '12')).toEqual({ ok: true });
+    expect(inputs[`.${kind}`]).toBe('12');
+  }
+});
+
+it.each([
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'checkbox',
+  'radio',
+  'file',
+  'color',
+  'range',
+  'hidden',
+])('类型为 %s 的输入控件不接受退格、文字或回车', async type => {
+  const { pageId, call, inputs, pressed } = await setup();
+  document.body.innerHTML = `<input type="${type}">`;
+  for (const clear of [false, true]) {
+    expect(await call('type', { pageId, selector: 'input', text: 'ab', clear, submit: true })).toEqual({
+      error: '目标元素不可编辑',
+    });
+  }
+  expect(inputs).toEqual({});
+  expect(pressed).toEqual([]);
+});
+
+it('输入途中控件变成提交按钮时停止发键', async () => {
+  const { pageId, call, inputs, pressed } = await setup();
+  const input = document.body.appendChild(document.createElement('input'));
+  input.addEventListener('input', () => {
+    input.type = 'submit';
+  });
+  expect(await call('type', { pageId, selector: 'input', text: 'ab', clear: false, submit: true })).toEqual({
+    error: '目标元素不可编辑',
+  });
+  expect(inputs).toEqual({ input: 'a' });
+  expect(pressed).toEqual([]);
+});
+
+it('回车前核对焦点时中止，回执只列已发出的操作', async () => {
+  const { pageId, call, inputs, pressed, evaluate } = await setup();
+  const stop = new AbortController();
+  const input = document.body.appendChild(document.createElement('input'));
+  evaluate.mockImplementation(async (el, fn, action) => {
+    fn(el, action);
+    if (inputs.input === 'ab') stop.abort();
+  });
+  const args = { pageId, selector: 'input', text: 'ab', clear: false, submit: true };
+  const result = await call('type', args, 's', stop.signal);
+  expect(document.activeElement).toBe(input);
+  expect(inputs).toEqual({ input: 'ab' });
+  expect(pressed).toEqual([]);
+  expect(result.steps).toEqual(['bringToFront', '$', 'type']);
+});
+
+it('首字输入时中止，工具释放目标且不再向页面核对焦点', async () => {
+  const { pageId, call, inputs, evaluate, dispose } = await setup();
+  const stop = new AbortController();
+  const input = document.body.appendChild(document.createElement('input'));
+  input.addEventListener('input', () => stop.abort());
+  await call('type', { pageId, selector: 'input', text: 'ab', clear: false }, 's', stop.signal);
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  expect(evaluate).toHaveBeenCalledOnce();
+  expect(inputs).toEqual({ input: 'a' });
 });

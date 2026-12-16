@@ -753,49 +753,53 @@ function runBrowserTools(caps: Caps): void {
       try {
         await usePage(pageId, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
-          // 只有开始输入时主动聚焦。页面响应按键后可能移走焦点，余下的键不能发给别的元素。
+          // 页面响应按键时可能把选择器和焦点一起移走，始终核对最初的元素。
+          const target = await send('$', () => slot.page.$(selector));
+          if (!target) throw new Error(`未找到元素: ${selector}`);
           const prepare = async (action: 'selectAll' | 'focus' | 'check') => {
-            await slot.page.$eval(
-              selector,
-              (el, mode) => {
-                if (!(el instanceof HTMLElement)) throw new Error('目标元素不可编辑');
-                const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-                if (mode !== 'check') el.focus();
-                if (input ? el.matches(':disabled') || el.readOnly : !el.isContentEditable)
-                  throw new Error('目标元素不可编辑');
-                if (mode === 'selectAll') {
-                  if (input) el.select();
-                  else window.getSelection()!.selectAllChildren(el);
-                }
-                if ((el.getRootNode() as Document | ShadowRoot).activeElement !== el)
-                  throw new Error('目标元素未获得焦点');
-              },
-              action,
-            );
+            callCtx.signal?.throwIfAborted();
+            await target.evaluate((el, mode) => {
+              if (!(el instanceof HTMLElement)) throw new Error('目标元素不可编辑');
+              const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+              if (mode !== 'check') el.focus();
+              if (
+                (el instanceof HTMLInputElement &&
+                  !['text', 'search', 'tel', 'url', 'email', 'password', 'number'].includes(el.type)) ||
+                (input ? el.matches(':disabled') || el.readOnly : !el.isContentEditable)
+              )
+                throw new Error('目标元素不可编辑');
+              if (mode === 'selectAll') {
+                if (input) el.select();
+                else window.getSelection()!.selectAllChildren(el);
+              }
+              if ((el.getRootNode() as Document | ShadowRoot).activeElement !== el)
+                throw new Error('目标元素未获得焦点');
+            }, action);
             callCtx.signal?.throwIfAborted();
           };
-          if (clear) {
-            await send('selectAll', () => prepare('selectAll'));
-            await send('press', () => slot.page.keyboard.press('Backspace'));
-          }
-          await send('type', async () => {
-            let action: 'focus' | 'check' = clear ? 'check' : 'focus';
-            if (!clear && !text) await prepare('focus');
-            for (const char of text) {
-              callCtx.signal?.throwIfAborted();
-              await prepare(action);
-              await slot.page.keyboard.type(char);
-              action = 'check';
+          try {
+            if (clear) {
+              await send('selectAll', () => prepare('selectAll'));
+              await send('press', () => slot.page.keyboard.press('Backspace'));
             }
-          });
-          if (submit) {
-            await send('press', async () => {
-              await prepare('check');
-              await slot.page.keyboard.press('Enter');
+            await send('type', async () => {
+              let action: 'focus' | 'check' = clear ? 'check' : 'focus';
+              if (!clear && !text) await prepare('focus');
+              for (const char of text) {
+                await prepare(action);
+                await slot.page.keyboard.type(char);
+                action = 'check';
+              }
             });
-            await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
-            await refreshTitle(slot, send);
-            browserPage.invalidate();
+            if (submit) {
+              await prepare('check');
+              await send('press', () => slot.page.keyboard.press('Enter'));
+              await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+              await refreshTitle(slot, send);
+              browserPage.invalidate();
+            }
+          } finally {
+            await target.dispose();
           }
         });
         slot.lastAccess = Date.now();
@@ -1065,7 +1069,7 @@ function validateUrl(rawUrl: string, config: BrowserConfig): string | null {
     return `URL 格式不合法: ${rawUrl}`;
   }
 
-  const protocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+  const protocol = parsed.protocol.slice(0, -1);
   if (!config.allowedProtocols.some(allowed => allowed === protocol)) {
     return `协议 "${protocol}" 不在允许列表 [${config.allowedProtocols.join(', ')}]`;
   }

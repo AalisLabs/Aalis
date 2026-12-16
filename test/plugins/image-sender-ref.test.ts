@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { type Events, events } from '../../packages/api-events/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -35,7 +35,7 @@ const OUT_OF_SCOPE =
 describe('send_attachment 的 ref', () => {
   let base: string;
   let app: App;
-  let hostEvents: Events;
+  let outbound: OutgoingMessage[];
   let sendAttachment: (args: Record<string, unknown>, request: RequestDraft) => Promise<string>;
   let confirmDelivery: boolean;
 
@@ -54,10 +54,11 @@ describe('send_attachment 的 ref', () => {
     provideEvents(app);
     const { handlers, service } = recordToolCalls();
     const host = app.bind({ provide, events });
-    hostEvents = host.events.use;
+    outbound = [];
     confirmDelivery = true;
     // 本文件只验证 ref 解析；模拟平台适配器确认，不声称走过真实 OneBot。
-    hostEvents.on('outbound:message', msg => {
+    host.events.use.on('outbound:message', msg => {
+      outbound.push(msg);
       if (confirmDelivery) msg.delivery = Promise.resolve({ ok: true });
     });
     host.provide.use(tools, service);
@@ -85,10 +86,6 @@ describe('send_attachment 的 ref', () => {
   });
 
   it('相对路径（attachments/…，没有冒号）→ 回「要写会话里的附件引用，本机文件用 path」，不出站', async () => {
-    const outbound: unknown[] = [];
-    hostEvents.on('outbound:message', m => {
-      outbound.push(m); // 花括号吞掉 push 的返回值：监听器签名要求 void | Promise<void>
-    });
     const out = JSON.parse(
       await sendAttachment(
         { kind: 'image', ref: 'attachments/onebot_x_group_1/abcd1234.jpg' },
@@ -100,10 +97,6 @@ describe('send_attachment 的 ref', () => {
   });
 
   it('发出的消息带这次工具调用的 callId：界面据此把它挂到对应的工具卡上', async () => {
-    const outbound: OutgoingMessage[] = [];
-    hostEvents.on('outbound:message', m => {
-      outbound.push(m);
-    });
     await sendAttachment(
       { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
       { sessionId: 'onebot:x:group:1', callId: 'call-7' },
@@ -112,10 +105,6 @@ describe('send_attachment 的 ref', () => {
   });
 
   it('存储地址（带 ref: 前缀也行）→ 成功发送，发出的附件引用记规整后的地址', async () => {
-    const outbound: OutgoingMessage[] = [];
-    hostEvents.on('outbound:message', m => {
-      outbound.push(m);
-    });
     const out = JSON.parse(
       await sendAttachment(
         { kind: 'image', ref: 'ref:attachments:/onebot_x_group_1/./abcd1234.jpg' },
@@ -137,10 +126,6 @@ describe('send_attachment 的 ref', () => {
   });
 
   it('发别的群的附件，会话管理的取用规则判不出 → 照它拒，不出站', async () => {
-    const outbound: unknown[] = [];
-    hostEvents.on('outbound:message', m => {
-      outbound.push(m);
-    });
     const out = JSON.parse(
       await sendAttachment(
         { kind: 'image', ref: 'attachments:/onebot_x_group_2/other.jpg' },

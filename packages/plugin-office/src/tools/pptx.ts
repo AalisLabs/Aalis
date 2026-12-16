@@ -92,7 +92,6 @@ interface TemplateColors {
 }
 
 interface PresetTemplate {
-  name: string;
   description: string;
   colors: TemplateColors;
   /** 母版定义（传给 defineSlideMaster 的参数数组） */
@@ -216,12 +215,12 @@ function buildTemplateMasters(c: TemplateColors): PresetTemplate['masters'] {
 }
 
 /** 由一份颜色生成预设：母版从颜色派生 */
-function preset(name: string, description: string, colors: TemplateColors): PresetTemplate {
-  return { name, description, colors, masters: buildTemplateMasters(colors) };
+function preset(description: string, colors: TemplateColors): PresetTemplate {
+  return { description, colors, masters: buildTemplateMasters(colors) };
 }
 
 const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
-  clean: preset('clean', '简洁白色主题。白底配蓝色标题栏，适合商务汇报、技术分享、日常演示等通用场景。', {
+  clean: preset('简洁白色主题。白底配蓝色标题栏，适合商务汇报、技术分享、日常演示等通用场景。', {
     primary: '2B579A',
     secondary: '1A3A6B',
     text: '333333',
@@ -229,7 +228,7 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
     title: 'FFFFFF',
     subtitle: 'D0D8E8',
   }),
-  dark: preset('dark', '深色科技主题。深蓝黑背景配亮色文字，适合科技产品发布、AI/数据、技术演讲等现代感场景。', {
+  dark: preset('深色科技主题。深蓝黑背景配亮色文字，适合科技产品发布、AI/数据、技术演讲等现代感场景。', {
     primary: '0D1117',
     secondary: '161B22',
     text: 'E6EDF3',
@@ -237,19 +236,15 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
     title: 'FFFFFF',
     subtitle: '8B949E',
   }),
-  corporate: preset(
-    'corporate',
-    '企业蓝色主题。经典蓝色调，沉稳专业，适合企业年报、战略规划、投资路演、正式汇报等商务场景。',
-    {
-      primary: '1F4E79',
-      secondary: '2E75B6',
-      text: '333333',
-      background: 'FFFFFF',
-      title: 'FFFFFF',
-      subtitle: 'BDD7EE',
-    },
-  ),
-  minimal: preset('minimal', '极简主题。纯白背景，黑色文字，几乎无装饰。适合学术报告、论文答辩、内容密集型演示。', {
+  corporate: preset('企业蓝色主题。经典蓝色调，沉稳专业，适合企业年报、战略规划、投资路演、正式汇报等商务场景。', {
+    primary: '1F4E79',
+    secondary: '2E75B6',
+    text: '333333',
+    background: 'FFFFFF',
+    title: 'FFFFFF',
+    subtitle: 'BDD7EE',
+  }),
+  minimal: preset('极简主题。纯白背景，黑色文字，几乎无装饰。适合学术报告、论文答辩、内容密集型演示。', {
     primary: '222222',
     secondary: '444444',
     text: '222222',
@@ -257,7 +252,7 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
     title: 'FFFFFF',
     subtitle: 'AAAAAA',
   }),
-  nature: preset('nature', '自然绿色主题。绿色调，清新自然，适合环保、农业、健康、教育等主题的演示。', {
+  nature: preset('自然绿色主题。绿色调，清新自然，适合环保、农业、健康、教育等主题的演示。', {
     primary: '2D6A4F',
     secondary: '40916C',
     text: '333333',
@@ -265,7 +260,7 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
     title: 'FFFFFF',
     subtitle: 'B7E4C7',
   }),
-  warm: preset('warm', '暖色橙红主题。温暖活泼，适合创意展示、市场营销、品牌推广、活动策划等需要活力感的场景。', {
+  warm: preset('暖色橙红主题。温暖活泼，适合创意展示、市场营销、品牌推广、活动策划等需要活力感的场景。', {
     primary: 'C0392B',
     secondary: 'E74C3C',
     text: '333333',
@@ -304,8 +299,8 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler() {
-      const list = Object.values(PRESET_TEMPLATES).map(t => ({
-        name: t.name,
+      const list = Object.entries(PRESET_TEMPLATES).map(([name, t]) => ({
+        name,
         description: t.description,
         colors: { primary: t.colors.primary, text: t.colors.text, background: t.colors.background },
         masters: t.masters.map(m => m.title),
@@ -319,6 +314,7 @@ export function registerPptTools(
   });
 
   // ---- ppt_create ----
+  const templateNames = Object.keys(PRESET_TEMPLATES);
   tools.register({
     definition: {
       type: 'function',
@@ -326,7 +322,7 @@ export function registerPptTools(
         name: 'ppt_create',
         description: [
           '创建一个新的 PowerPoint 演示文稿，返回 docId。',
-          '可通过 template 参数选择预设模板（如 clean/dark/corporate/minimal/nature/warm），模板会自动注册母版页。',
+          `可通过 template 参数选择预设模板（如 ${templateNames.join('/')}），模板会自动注册母版页。`,
           '使用模板后，添加幻灯片时用 masterName 引用母版：title（封面）、content（内容）、section（分节）、end（结束）。',
           '该 docId 全局共享，子任务直接用任务指令里给的 docId，不另建。',
         ].join('\n'),
@@ -341,12 +337,12 @@ export function registerPptTools(
             author: { type: 'string', description: '作者' },
             layout: {
               type: 'string',
-              enum: ['LAYOUT_16x9', 'LAYOUT_4x3', 'LAYOUT_WIDE'],
+              enum: Object.keys(LAYOUT_DIMS),
               description: '幻灯片比例，默认 LAYOUT_16x9',
             },
             template: {
               type: 'string',
-              enum: ['clean', 'dark', 'corporate', 'minimal', 'nature', 'warm'],
+              enum: templateNames,
               description: '预设模板名称。选择后自动注册 title/content/section/end 四种母版页',
             },
           },
@@ -365,7 +361,6 @@ export function registerPptTools(
       pptx.layout = layout;
       const [slideW, slideH] = LAYOUT_DIMS[layout];
 
-      // 应用预设模板
       const masterNames = new Set<string>();
       let templateInfo: string | undefined;
       if (template) {
@@ -374,7 +369,7 @@ export function registerPptTools(
           pptx.defineSlideMaster({ title, background, objects });
           masterNames.add(title);
         }
-        templateInfo = `已应用模板 "${tpl.name}"（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
+        templateInfo = `已应用模板 "${template}"（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
       }
 
       const state: PptState = { pptx, slides: [], masterNames, slideW, slideH };
@@ -712,23 +707,33 @@ export function registerPptTools(
       const slide = getSlide(state, slideNumber);
       const bounds = clampBounds(state, position, { x: 0.5, y: 1, w: 9, h: 5 });
       if (!data.length) throw new Error('图表至少需要一个数据系列');
-      const series: PptxGenJS.OptsChartData[] = data.map(({ name, labels, values }) => {
-        if (!values.length || values.length !== labels.length)
-          throw new Error('图表系列的数据值不能为空，且须与分类标签数量一致');
-        return { name: xmlText(name), labels: chartType === 'scatter' ? undefined : labels.map(xmlText), values };
-      });
-      if (chartType === 'scatter') {
-        // 库把第一列作为所有系列共用的横坐标，后续每列是一组纵坐标。
-        const coordinate = (label: string) => (label.trim() ? Number(label) : NaN);
-        const [first, ...rest] = data;
-        const x = first.labels.map(coordinate);
-        if (
-          !x.every(Number.isFinite) ||
-          rest.some(({ labels }) => labels.length !== x.length || labels.some((v, i) => coordinate(v) !== x[i]))
+      if ((chartType === 'pie' || chartType === 'doughnut') && data.length > 1)
+        throw new Error('饼图和环形图只能有一个数据系列');
+
+      // 编辑表共用第一列。散点图按横坐标数值比较，其余图表按分类文字比较。
+      const first = data[0].labels;
+      const coordinate = (label: string) => (label.trim() ? Number(label) : NaN);
+      const x = chartType === 'scatter' ? first.map(coordinate) : undefined;
+      if (
+        (x && !x.every(Number.isFinite)) ||
+        data.some(
+          ({ labels }, index) =>
+            index > 0 &&
+            (labels.length !== first.length || labels.some((v, i) => (x ? coordinate(v) !== x[i] : v !== first[i]))),
         )
-          throw new Error('散点图各系列的标签须为同一组数值');
-        series.unshift({ name: 'X', values: x });
-      }
+      )
+        throw new Error(x ? '散点图各系列的标签须为同一组数值' : '图表各系列的分类标签须相同且顺序一致');
+      if (!first.length || data.some(({ values }) => values.length !== first.length))
+        throw new Error('图表系列的数据值不能为空，且须与分类标签数量一致');
+
+      const categories = x ? undefined : first.map(xmlText);
+      // 库把分类图的数值零写成空单元格，传入字符串 '0' 时数据表和图表缓存都写入数值零。
+      const series: PptxGenJS.OptsChartData[] = data.map(({ name, values }) => ({
+        name: xmlText(name),
+        labels: categories,
+        values: x ? values : (values.map(v => (v === 0 ? '0' : v)) as number[]),
+      }));
+      if (x) series.unshift({ name: 'X', values: x });
       slide.addChart(state.pptx.ChartType[chartType], series, {
         ...bounds,
         showTitle: !!title,

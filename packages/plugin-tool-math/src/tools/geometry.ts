@@ -110,9 +110,15 @@ export function registerGeometryTools(tools: BoundTools): void {
           return JSON.stringify({ error: '需要 (point1, point2, point3) 或 (a, b, c) 三边长' });
         }
 
-        case 'circle': {
+        case 'circle':
+        case 'sphere': {
           const r = finite(radius);
           if (r <= 0) return JSON.stringify({ error: '半径必须为正数' });
+          if (op === 'sphere')
+            return resultJson({
+              volume: (4 / 3) * Math.PI * r ** 3,
+              surfaceArea: 4 * Math.PI * r * r,
+            });
           return resultJson({
             radius: r,
             area: Math.PI * r * r,
@@ -132,30 +138,17 @@ export function registerGeometryTools(tools: BoundTools): void {
           });
         }
 
-        case 'sphere': {
-          const r = finite(radius);
-          if (r <= 0) return JSON.stringify({ error: '半径必须为正数' });
-          return resultJson({
-            volume: (4 / 3) * Math.PI * r ** 3,
-            surfaceArea: 4 * Math.PI * r * r,
-          });
-        }
-
-        case 'cylinder': {
-          const r = finite(radius),
-            h = finite(height);
-          if (r <= 0 || h <= 0) return JSON.stringify({ error: '半径和高度必须为正数' });
-          return resultJson({
-            volume: Math.PI * r * r * h,
-            lateralArea: 2 * Math.PI * r * h,
-            totalSurfaceArea: 2 * Math.PI * r * (r + h),
-          });
-        }
-
+        case 'cylinder':
         case 'cone': {
           const r = finite(radius),
             h = finite(height);
           if (r <= 0 || h <= 0) return JSON.stringify({ error: '半径和高度必须为正数' });
+          if (op === 'cylinder')
+            return resultJson({
+              volume: Math.PI * r * r * h,
+              lateralArea: 2 * Math.PI * r * h,
+              totalSurfaceArea: 2 * Math.PI * r * (r + h),
+            });
           const slant = Math.hypot(r, h);
           if (Math.abs(finite(slantHeight, slant) - slant) > slant * Number.EPSILON * 4)
             throw new Error('斜高与半径、高不满足勾股定理');

@@ -854,6 +854,17 @@ it('二分法说明写明区间内函数要连续', () => {
   expect(tools.get('math_calculus')!.definition.function.description).toContain('区间内函数要连续');
 });
 
+it.each([
+  'i / 0',
+  'complex(Infinity, 2)',
+  'complex(2, Infinity)',
+  '[complex(2, NaN)]',
+])('符号求值拒绝实部或虚部非有限的复数 %s', async expression => {
+  expect((await calculate('symbolic', { operation: 'evaluate', expression })).error).toMatch(/有限数/);
+});
+it('符号求值保留实部和虚部都有限的复数', async () => {
+  expect((await calculate('symbolic', { operation: 'evaluate', expression: '2+3i' })).value).toBe('2 + 3i');
+});
 it.each(['[1,1/0]', '[[1,2],[3,0/0]]'])('符号求值拒绝矩阵中的非有限数 %s', async expression => {
   expect((await calculate('symbolic', { operation: 'evaluate', expression })).error).toMatch(/有限数/);
 });
