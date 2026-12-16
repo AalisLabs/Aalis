@@ -274,6 +274,11 @@ export interface CommandService {
   getNode(name: string | string[]): Command | undefined;
   /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下） */
   getAll(): Command[];
+  /**
+   * 这个名字此刻声明着的各层的 alias，与 {@link CommandService.getAll} 里这个节点的各项同序（栈顶那层在前）；自动建的分组节点与
+   * 没有的名字为空。只查这个名字名下的，开销不随全部登记的条数增长（权限服务判不带 alias 的请求时用）
+   */
+  aliasesOf(name: string): string[];
 
   /**
    * 调用者能用的指令，按点路径排：与 /help 列同一批，过滤也相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的

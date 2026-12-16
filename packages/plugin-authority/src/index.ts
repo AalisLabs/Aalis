@@ -77,9 +77,13 @@ async function run(caps: Caps): Promise<void> {
   const { commands, contributions, events, lifecycle, logger, storage, tools, webui } = caps;
   const config = caps.hostConfig.use;
 
-  const manager = new AuthorityManager(config, logger.use, storage.use, capability =>
-    registrations(caps).flatMap(op => (op.byName === capability ? [`${op.type}:${op.name}`] : [])),
-  );
+  // 只有工具与指令有登记：按能力串的类型向那一家只取这个名字名下的 alias，别的类型（如 setting:）没有登记
+  const manager = new AuthorityManager(config, logger.use, storage.use, capability => {
+    const at = capability.indexOf(':');
+    const type = capability.slice(0, at);
+    const registry = type === 'tool' ? tools : type === 'command' ? commands : undefined;
+    return registry?.present ? registry.use.aliasesOf(capability.slice(at + 1)).map(alias => `${type}:${alias}`) : [];
+  });
   const page = defineAuthorityPage({
     webui,
     commands,
@@ -427,7 +431,7 @@ function identityOf(key: string): UserIdentity {
 
 /**
  * 指令与工具此刻的登记，每条登记（指令的每一层）一项：name 是只指它的带 hash 的写法，byName 是同时管着它的不带 hash 的写法；指令的
- * 自动分组没有层，name 就是它的名字、没有 byName。权限页按它列操作，不带 alias 的 authorize 按它找同名的各条
+ * 自动分组没有层，name 就是它的名字、没有 byName。权限页按它列操作
  */
 function registrations({ commands, tools }: Pick<Caps, 'commands' | 'tools'>) {
   const prefix = commands.present ? commands.use.prefix : '/';

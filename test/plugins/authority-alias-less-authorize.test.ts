@@ -1,8 +1,19 @@
-import { describe, expect, it } from 'vitest';
-import { hashedName } from '../../packages/api-authority/src/index.js';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { authority, hashedName } from '../../packages/api-authority/src/index.js';
+import { type CommandService, commands } from '../../packages/api-commands/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { hostedApp } from '../fixtures/app.js';
 import { mkConfig, noFileStorage } from '../fixtures/authority.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -104,5 +115,60 @@ describe('这个名字此刻没有登记：只按不带 hash 的写法判', () =
     expect(m.authorize([onebot('u0')], { capability: 'tool:memory_recall', level: 'owner' })).not.toBeNull();
     const plain = manager({ authorityOverrides: { 'tool:memory_recall': { level: 0 } } }, {});
     expect(plain.authorize([onebot('u0')], { capability: 'tool:memory_recall', level: 'owner' })).toBeNull();
+  });
+});
+
+describe('装上真插件：这个名字登记着的 alias 向工具服务与指令服务按名字取', () => {
+  it('同名的工具与指令各有一条被收紧时不带 alias 的不过；判的时候不取全部登记的清单', async () => {
+    const OPEN = { level: 0, confirm: false } as const;
+    const { app } = hostedApp({
+      authorityOverrides: {
+        [`tool:${hashedName('same', '@zz/b')}`]: { level: 3 },
+        [`command:${hashedName('grp.same', '@zz/b')}`]: { level: 3 },
+      },
+    });
+    onTestFinished(() => app.stop());
+    await registerHubs(app);
+    const host = app.bind({ provide, services, authority, commands });
+    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    host.provide.use(storage, memoryStorage().service as never);
+    // 工具服务直接给注册表（插件之外构造），省掉它要的会话设置与会话管理
+    const registry = makeToolRegistry(silentLogger());
+    host.provide.use(tools, registry);
+    await app.plugins.register(commandsPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
+    for (const name of ['@zz/a', '@zz/b']) {
+      registry.register(
+        {
+          policy: OPEN,
+          definition: {
+            type: 'function',
+            function: { name: 'same', description: '', parameters: { type: 'object', properties: {} } },
+          },
+          handler: async () => '',
+        },
+        name,
+        name,
+      );
+      await app.plugins.register(
+        definePlugin({
+          name,
+          uses: { commands },
+          apply(caps) {
+            caps.commands.use.command('grp.same', '', { policy: OPEN }).action(() => '');
+          },
+        }),
+        {},
+      );
+    }
+    const listTools = vi.spyOn(registry, 'getAll');
+    const listCommands = vi.spyOn(host.services.use.get(commands) as CommandService, 'getAll');
+    const m = host.authority.use as AuthorityManager;
+    m.setUserLevel(onebot('u1'), 1);
+    expect(toSource(m.authorize([onebot('u1')], { capability: 'tool:same', level: 0 }))).toContain('需等级 3');
+    expect(toSource(m.authorize([onebot('u1')], { capability: 'command:grp.same', level: 0 }))).toContain('需等级 3');
+    expect(m.authorize([onebot('u1')], { capability: 'setting:zz/k', level: 1 })).toBeNull();
+    expect(listTools).not.toHaveBeenCalled();
+    expect(listCommands).not.toHaveBeenCalled();
   });
 });

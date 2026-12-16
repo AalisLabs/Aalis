@@ -25,6 +25,7 @@ export interface CommandService {
   get(name: string): Command | undefined;
   getNode(name: string | string[]): Command | undefined;
   getAll(): Command[];
+  aliasesOf(name: string): string[]; // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
   setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
 }
 

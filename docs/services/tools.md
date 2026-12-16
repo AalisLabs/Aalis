@@ -80,6 +80,7 @@ register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: stri
 getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
 getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
 getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display? }>;
+aliasesOf(name: string): string[]; // 这个名字登记着的各条的 alias，次序同 getAll
 execute(toolName, args, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 selectionOf(sessionId: string, platform?: string): ToolSelection; // 这个会话选给模型的工具
 setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed

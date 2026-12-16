@@ -112,6 +112,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           return { groups: values.enabledToolGroups ?? ['*'], switches: values.toolSwitches as ToolSwitches };
         },
         getAll: () => opts.listed ?? [],
+        aliasesOf: (name: string) => (opts.listed ?? []).filter(tool => tool.name === name).map(tool => tool.alias),
         async execute(name: string, args: Record<string, unknown>, request: ToolCallRequest) {
           executed.push({ name, args, request });
           const tool = registered.get(name);

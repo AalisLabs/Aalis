@@ -74,6 +74,7 @@ function fakeCommandService(
         exposed: node.name,
         isGroup: false,
       })),
+    aliasesOf: (name: string) => nodes.flatMap(node => (node.name === name ? [hashedName(name, node.pluginName)] : [])),
     setExecutionGuard: () => {},
   } as unknown as CommandService;
 }
@@ -88,6 +89,7 @@ function fakeToolService(nodes: OpNode[], groups: string[]): ToolService {
     registerGroup: () => () => {},
     getGroups: () => groups.map(name => ({ name, label: name, pluginName: 'zz-a' })),
     getAll: () => nodes.map(node => ({ ...node, alias: hashedName(node.name, node.pluginName), exposed: node.name })),
+    aliasesOf: (name: string) => nodes.flatMap(node => (node.name === name ? [hashedName(name, node.pluginName)] : [])),
     setExecutionGuard: () => {},
   } as unknown as ToolService;
 }

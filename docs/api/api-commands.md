@@ -155,6 +155,7 @@ interface CommandService {
   has(name: string): boolean;
   get(name: string): Command | undefined;      // 原名取节点（栈顶那层），alias 取那一层
   getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层
+  aliasesOf(name: string): string[];            // 这个节点各层的 alias，次序同 getAll；分组节点与没有的名字为空
   listFor(caller: CommandCaller): CommandListing[];
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
 }

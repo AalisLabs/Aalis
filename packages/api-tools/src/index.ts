@@ -346,6 +346,12 @@ export interface ToolService {
   }>;
 
   /**
+   * 这个名字此刻登记着的各条的 alias，与 {@link ToolService.getAll} 里 name 是它的各条同序；没有登记时为空。只查这个名字名下的，
+   * 开销不随全部登记的条数增长（权限服务判不带 alias 的请求时用）
+   */
+  aliasesOf(name: string): string[];
+
+  /**
    * 在调用所在会话的场所看得见的登记里按露出的名字或 alias 找到那一条再执行（不在会话表里的会话按默认工作区，只看得见处处可见的）
    */
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;

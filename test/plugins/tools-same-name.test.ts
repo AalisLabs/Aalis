@@ -80,6 +80,56 @@ describe('同名的工具', () => {
     expect(second).not.toBe(first);
   });
 
+  it('aliasesOf 列这个名字此刻登记着的各条的 alias，与 getAll 里同名的各条同序；没有登记的名字为空', () => {
+    const registry = makeToolRegistry(silent);
+    const listed = (name: string) => registry.getAll().flatMap(entry => (entry.name === name ? [entry.alias] : []));
+    registry.register(tool('same', '限场所的', { place: P1 }), 'a', 'a');
+    registry.register(tool('same', '让位的', { yields: true }), 'b', 'b');
+    const offC = registry.register(tool('same'), 'c', 'c');
+    registry.register(tool('other'), 'd', 'd');
+    expect(registry.aliasesOf('same')).toEqual(['c', 'b', `a\u0000${P1}`].map(source => hashedName('same', source)));
+    expect(registry.aliasesOf('same')).toEqual(listed('same'));
+    offC();
+    expect(registry.aliasesOf('same')).toEqual(listed('same'));
+    expect(registry.aliasesOf('same')).toHaveLength(2);
+    expect(registry.aliasesOf('none')).toEqual([]);
+  });
+
+  it('随机登记与撤回：每一步 aliasesOf 都与 getAll 里同名的各条相同', () => {
+    const registry = makeToolRegistry(silent);
+    const listed = (name: string) => registry.getAll().flatMap(entry => (entry.name === name ? [entry.alias] : []));
+    let seed = 7;
+    const pick = <T>(items: readonly T[]): T => {
+      seed = (seed * 48271) % 2147483647;
+      return items[seed % items.length];
+    };
+    const offs: Array<() => void | Promise<void>> = [];
+    for (let step = 0; step < 300; step++) {
+      if (offs.length > 0 && pick([true, false, false])) offs.splice(offs.indexOf(pick(offs)), 1)[0]();
+      else {
+        const source = pick(['a', 'b', 'c']);
+        offs.push(
+          registry.register(
+            tool(pick(['x', 'y']), source, { place: pick([undefined, P1, P2]), yields: pick([undefined, true]) }),
+            source,
+            source,
+          ),
+        );
+      }
+      for (const name of ['x', 'y']) expect(registry.aliasesOf(name)).toEqual(listed(name));
+    }
+  });
+
+  it('后台任务工具的 aliasesOf 与 getAll 一致：有可转后台的登记时才有', () => {
+    const registry = makeToolRegistry(silent);
+    expect(registry.aliasesOf('background_output')).toEqual([]);
+    const off = registry.register(tool('slow', '慢的', { background: {} }), 'a', 'a');
+    expect(registry.aliasesOf('background_output')).toEqual([hashedName('background_output', '@aalis/plugin-tools')]);
+    expect(registry.getAll().filter(entry => entry.name === 'background_output')).toHaveLength(1);
+    off();
+    expect(registry.aliasesOf('background_output')).toEqual([]);
+  });
+
   it('声明 yields 的一条与没声明的同名：位次在前也让位', async () => {
     const registry = makeToolRegistry(silent);
     registry.register(tool('same', '让位的', { yields: true }), 'a', 'a');

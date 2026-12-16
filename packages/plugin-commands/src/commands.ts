@@ -318,6 +318,11 @@ export class CommandRegistry implements CommandService {
       .map(n => this.materialize(n));
   }
 
+  /** 与 getAll 里这个节点的各项同序：栈顶那层在前，再从紧挨栈顶的往下（同 layerNames）；分组节点是空栈 */
+  aliasesOf(name: string): string[] {
+    return (this.nodes.get(name) ?? []).map(decl => decl.alias).reverse();
+  }
+
   /**
    * 名字对的节点，或 alias 对的那一层。alias 是「完整点路径名_hash」，指令名里没有下划线，末个下划线之前就是节点名（名字里
    * 没有下划线时切出来的不是哪一层的 alias，比对不上）；同一声明者同名压了两层时 alias 相同，取靠上的那层

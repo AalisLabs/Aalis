@@ -155,6 +155,17 @@ describe('同名的两层', () => {
     ]);
   });
 
+  it('aliasesOf 列这个名字声明着的各层的 alias，与 getAll 里这个节点的各项同序；分组节点与没有的名字为空', () => {
+    const { r } = registry();
+    for (const plugin of ['zz-c', A, B]) r.command('grp.status', plugin, meta(plugin, OPEN)).action(() => plugin);
+    expect(r.aliasesOf('grp.status')).toEqual([A, B, 'zz-c'].map(plugin => hashedName('grp.status', plugin)));
+    expect(r.aliasesOf('grp.status')).toEqual(
+      r.getAll().flatMap(cmd => (cmd.name === 'grp.status' ? [cmd.alias] : [])),
+    );
+    expect(r.aliasesOf('grp')).toEqual([]);
+    expect(r.aliasesOf('none')).toEqual([]);
+  });
+
   it('同一登记方直接压了同名的两层：alias 相同，取靠上的那层', async () => {
     const { r } = registry();
     r.command('status', '第一次', meta(A, OPEN)).action(() => 'first');

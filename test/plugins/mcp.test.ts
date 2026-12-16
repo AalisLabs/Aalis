@@ -95,6 +95,9 @@ class FakeToolService implements ToolService {
       groups: t.groups,
     }));
   }
+  aliasesOf(name: string): string[] {
+    return this.tools.has(name) ? [`${name}_0000`] : [];
+  }
   async execute(name: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult> {
     const t = this.tools.get(name);
     if (!t) throw new Error(`tool not found: ${name}`);

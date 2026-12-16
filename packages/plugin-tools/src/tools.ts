@@ -146,6 +146,13 @@ function rank(a: Omit<Row<unknown>, 'value'>, b: Omit<Row<unknown>, 'value'>): n
   );
 }
 
+/** row 在按 rank 排好的 rows 里该插的位置：三项都相同、场所也相同的同名旧行在时排到它前面，否则排在 rank 不大于它的各行之后 */
+function seatOf<T>(rows: readonly Row<T>[], row: Row<T>): number {
+  let at = rows.findIndex(other => other.name === row.name && other.place === row.place && rank(other, row) === 0);
+  if (at < 0) for (at = rows.length; at > 0 && rank(rows[at - 1], row) > 0; ) at--;
+  return at;
+}
+
 /**
  * 按 {@link rank} 排的登记表，三项都相同的按登记先后。不看登记发生的时刻：插件重启、换提供者整批重挂之后各条落回原来的位置。
  * 同名的几条都留着；三项都相同、场所也相同的旧的那条还在时又登记同名的，新的一条排到它前面。经绑定接口再登记名字与场所都
@@ -153,24 +160,36 @@ function rank(a: Omit<Row<unknown>, 'value'>, b: Omit<Row<unknown>, 'value'>): n
  */
 class SeatTable<T> {
   readonly #rows: Row<T>[] = [];
+  /**
+   * 名字 → 这个名字的各行，按表里的次序。表按 rank 排好、插入的位置只看同名同场所的行与 rank，同一条规则插进这个名字的各行里，
+   * 落在同名的各行之间的位置与在表里的相同
+   */
+  readonly #named = new Map<string, Row<T>[]>();
 
   /** 登记一条；交回撤回（已撤过时返回 false） */
   add(row: Row<T>): () => boolean {
-    let at = this.#rows.findIndex(
-      other => other.name === row.name && other.place === row.place && rank(other, row) === 0,
-    );
-    if (at < 0) for (at = this.#rows.length; at > 0 && rank(this.#rows[at - 1], row) > 0; ) at--;
-    this.#rows.splice(at, 0, row);
+    const named = this.#named.get(row.name) ?? [];
+    this.#named.set(row.name, named);
+    this.#rows.splice(seatOf(this.#rows, row), 0, row);
+    named.splice(seatOf(named, row), 0, row);
     return () => {
       const index = this.#rows.indexOf(row);
-      if (index >= 0) this.#rows.splice(index, 1);
-      return index >= 0;
+      if (index < 0) return false;
+      this.#rows.splice(index, 1);
+      named.splice(named.indexOf(row), 1);
+      if (named.length === 0) this.#named.delete(row.name);
+      return true;
     };
   }
 
   /** 全部的行，按表里的次序 */
   rows(): readonly Row<T>[] {
     return this.#rows;
+  }
+
+  /** 这个名字的各行，按表里的次序 */
+  named(name: string): readonly Row<T>[] {
+    return this.#named.get(name) ?? [];
   }
 
   /** 各个名字排在最前的那一条，按表里的次序 */
@@ -463,6 +482,13 @@ export class ToolRegistry implements ToolService {
   listed(): Exposure[] {
     const all = this.exposures();
     return [...all, ...(all.some(e => e.entry.yieldSeconds !== undefined) ? this.taskExposures() : [])];
+  }
+
+  /** 与 getAll 同一份：同名的各行按工具表的次序；后台任务工具与 listed 同一判据，有可转后台的登记时才有 */
+  aliasesOf(name: string): string[] {
+    const task = this.taskTools.get(name);
+    if (task) return this.tools.rows().some(row => row.value.yieldSeconds !== undefined) ? [task.alias] : [];
+    return this.tools.named(name).map(row => row.value.alias);
   }
 
   getAll(): ReturnType<ToolService['getAll']> {

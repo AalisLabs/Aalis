@@ -16,6 +16,7 @@ export function stubBoundTools(options: { onRegister?(tool: ToolSpec): void; cur
     getDefinitions: missing,
     getSummaries: missing,
     getAll: missing,
+    aliasesOf: missing,
     execute: missing,
     setExecutionGuard: missing,
     selectionOf: missing,
