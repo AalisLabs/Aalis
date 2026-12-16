@@ -13,6 +13,7 @@ import { type I18nService, localizeFor, type RenderOptions } from '@aalis/api-i1
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type { Localized, LocalizeSkip } from '@aalis/schema-i18n';
 import type express from 'express';
+import { isRecord } from './is-record.js';
 
 const optionsOf = new WeakMap<express.Response, RenderOptions>();
 
@@ -20,9 +21,6 @@ const optionsOf = new WeakMap<express.Response, RenderOptions>();
 export function renderWith(res: express.Response, options: RenderOptions): void {
   optionsOf.set(res, options);
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * schema（插件配置、核心配置、动作的输入字段）里的 default 是取值，不是文字：跳过它们，形如文字对象的默认值原样交出，表单读回

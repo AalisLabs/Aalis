@@ -10,6 +10,7 @@ import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/sr
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索、查最新版与依赖图的 packument 是替前端的那次 HTTP 请求做的：客户端断开（换页、刷新）时这些到源的请求随之中止，
@@ -85,6 +86,13 @@ function mount(appDir = '/zz-nonexistent-project') {
   };
 }
 
+it('缺少安装集目录时，市场、更新预览和系统组件都回 503', async () => {
+  const request = mount('');
+  for (const path of ['/api/marketplace', '/api/marketplace/updates', '/api/system-components']) {
+    expect((await request(path, {}).reply).status).toBe(503);
+  }
+});
+
 describe('市场替前端做的请求随客户端断开中止', () => {
   it('检索途中客户端断开：到检索源的请求随之中止', async () => {
     hang = () => true;
@@ -95,13 +103,31 @@ describe('市场替前端做的请求随客户端断开中止', () => {
     await reply;
   });
 
-  it('查最新版途中客户端断开：到源的请求随之中止', async () => {
+  it('检索响应在客户端断开后才返回，不写入类型目录', async () => {
+    const list = mount();
+    const query = { kind: 'plugin' };
+    const slow = deferred<Response>();
+    const fetchIndex = vi.mocked(fetch).mockReturnValueOnce(slow.promise);
+    const { connection, reply } = list('/api/marketplace', query);
+    connection.emit('close');
+    slow.resolve(json({ objects: [] }));
+    await reply;
+    fetchIndex.mockResolvedValueOnce(json({ objects: [] }));
+    await list('/api/marketplace', query).reply;
+    expect(fetchIndex).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['', 'zz'])('查最新版途中客户端断开时不写入清单缓存，搜索词为 %j', async q => {
     hang = url => url.endsWith('/latest');
-    const { connection, reply } = mount()('/api/marketplace', { q: '' });
+    const list = mount();
+    const { connection, reply } = list('/api/marketplace', { q });
     await expect.poll(() => sent.map(({ url }) => url)).toContain(`${SEARCH}/zz-plugin-a/latest`);
     connection.emit('close');
     expect(sent.find(({ url }) => url.endsWith('/latest'))?.signal.aborted).toBe(true);
-    await reply;
+    expect(await reply).not.toHaveProperty('body');
+    hang = () => false;
+    await list('/api/marketplace', { q }).reply;
+    expect(sent.filter(({ url }) => url.endsWith('/latest'))).toHaveLength(2);
   });
 
   it('系统组件查 latest 途中客户端断开：到源的请求随之中止', async () => {

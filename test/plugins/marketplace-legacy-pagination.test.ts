@@ -80,9 +80,9 @@ describe('offline market fallback', () => {
   });
   it('applies publisher before pagination and total', async () => {
     const get = market(true);
-    expect((await get('1', 'official')).packages).toEqual([]);
-    expect((await get('1', 'official')).total).toBe(0);
-    expect((await get('2', 'third-party')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
-    expect((await get('2', 'third-party')).total).toBe(12);
+    expect(await get('1', 'official')).toMatchObject({ packages: [], total: 0 });
+    const second = await get('2', 'third-party');
+    expect(second.packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+    expect(second.total).toBe(12);
   });
 });

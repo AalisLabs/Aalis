@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { matchesQuery, registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
+import { queryMatcher, registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 
@@ -89,12 +89,14 @@ it('按类型声明发现第三方插件，来源筛选后分页并报告不完�
   expect(manifestUrls).toHaveLength(2); // 只取唯一官方候选的 stable 清单
   const first = await get('third-party', '1');
   expect(first.total).toBe(12);
+  expect(manifestUrls).toHaveLength(22); // 第一页十个包各取两次，加上官方候选的两次
   expect(first.packages.map(p => p.name)).toEqual(third.slice(0, 10));
   expect(first.packages.every(p => !p.official && p.version === '1.0.0')).toBe(true);
   expect(first.warning).toBeTruthy();
   expect(first.warning).toContain('部分');
   const second = await get('third-party', '2');
   expect(second.packages.map(p => p.name)).toEqual(third.slice(10));
+  expect(await get('third-party', '2', 'stable', 'community')).toEqual(second);
   expect((await get('official', '1')).packages.map(p => p.name)).toEqual(['@aalis/plugin-official']);
   expect((await get('all', '1', 'beta')).packages[0].version).toBe('2.0.0-beta.1');
   expect(queries).toContain('keywords:aalis-plugin');
@@ -103,10 +105,7 @@ it('按类型声明发现第三方插件，来源筛选后分页并报告不完�
 });
 
 it('包名没有搜索词时仍匹配发布者与关键词', () => {
-  expect(
-    matchesQuery({ name: 'community-budget', author: 'fixture-author', keywords: ['aalis-plugin'] }, 'fixture-author'),
-  ).toBe(true);
-  expect(
-    matchesQuery({ name: 'community-budget', author: 'fixture-author', keywords: ['aalis-plugin'] }, 'aalis-plugin'),
-  ).toBe(true);
+  const pkg = { name: 'community-budget', author: 'fixture-author', keywords: ['aalis-plugin'] };
+  expect(queryMatcher('fixture-author')(pkg)).toBe(true);
+  expect(queryMatcher('aalis-plugin')(pkg)).toBe(true);
 });

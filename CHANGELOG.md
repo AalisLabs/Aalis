@@ -501,7 +501,11 @@
 - @aalis/api-reach（破坏性）、@aalis/plugin-sandbox-os：沙箱里的命令在 `node_modules` 里也写不了受保护的名字（`.git`、`.vscode`、`.husky`、`.env`、`AGENTS.md` 等）。原先放行，为的是装得了自带这些文件的依赖包；可是在 `node_modules` 里摆好、把上级目录改名挪进项目，就不经批准造出了打开项目或跑工具时会执行的文件（Seatbelt 对改名只核两端的路径）。npm 装带这些文件的包时丢掉它们、照常装完，pnpm 报错装不上，要经批准在沙箱外装。`SandboxPolicy` 去掉 `writeExceptions` 与 `locatedDeny`，两张清单里的拒写都在 `writeDeny`：自己写沙箱后端的删掉这两段。
 - @aalis/plugin-sandbox-os：沙箱里的命令看得到受保护位置的属性（有没有、大小、时间），内容照旧读不到、目录照旧列不出：`ls -la` 一个装着受保护目录的目录（如用户主目录、`~/Library`）照常列完。原先它查不到那一项的属性，报「Operation not permitted」、退出码是 1。隔离档另看得到批过写的地方的属性：原先批了写范围外的目录，`rm`、`mv` 照样失败，它们动手之前要先查属性。
 - @aalis/plugin-session-manager：会话附件的文件名第一个点之前是 Windows 的保留设备名（CON、PRN、AUX、NUL、COM1 至 COM9、LPT1 至 LPT9 与跟上标 ¹ ² ³ 的 COM、LPT，不分大小写）时在它后面加 `_`：原名 `con.png` 存成 `con_.<内容哈希>.png`，`con.backup.png` 存成 `con_.backup.<内容哈希>.png`。原先存成 `con.<内容哈希>.png`，在 Windows 上这是设备名，建不出这个文件。
-- @aalis/plugin-webui-server：带版本的安装（`POST /api/marketplace/install` 带 `version` 与 `channel`）在安装源查不了时（查不到安装源、非 2xx、连不上）回 502「无法查询 <包名> 的可用版本」，与带渠道的批量更新同一条，不装；409 只留给这一版在源上不存在、不属于所选渠道或不比已装的新。原先查不到安装源与源回非 2xx 时回 409「所选版本在安装源上不存在……」，把源暂时不可用说成版本不对，连不上时回 500。
+- @aalis/plugin-webui-server：带版本的安装和带渠道的批量更新在安装源不可用、版本表或所选版本的清单格式错误时回 502「无法查询 <包名> 的可用版本」，不执行安装或更新。版本不存在、不属于所选渠道或安装时不比已装版本新则回 409。
+- @aalis/plugin-webui-server：市场依赖图按指定版本列出根包的依赖与服务。市场搜索和卡片都按已装版本取显示名，渠道判定忽略构建元数据。检索结果中格式错误的条目逐条跳过并记告警。
+- @aalis/plugin-webui-server：市场的类型目录和版本清单按请求发起次序更新缓存，迟到的响应不会覆盖已写入的较新结果。写入清单时释放过期条目。
+- @aalis/plugin-webui-server：后缀实例删除期间，启用和停用请求回 409。卸载参数 `removeConfig` 只收布尔值，设置全局和实例服务偏好的 `contextId` 只收非空字符串，传错类型回 400。
+- @aalis/plugin-webui-server：页面登记拒绝空动作名。动作和数据源的 `input` 省略时按空对象处理，显式给 `null` 回 400。
 - @aalis/plugin-session-manager：自动标题只给写入那一刻仍没有标题的会话写：等模型期间标题已由别处定下的（owner 改名等），生成的标题丢掉、不发 `session:updated`，模型出错时拿用户消息首段兜底的同样。原先只在第一轮开始时判一次，模型回来后照样写下，把 owner 刚起的标题盖掉并落盘。
 - @aalis/api-webui 的 `markdownCode` 可以为含大量分散反引号的长文本生成完整代码块。
 - @aalis/plugin-webui-client 保留翻页期间收到的补写，迟到的快照不会重新打开已结算的审批。查找撤回消息时若历史游标停住，界面提示原因并允许重试。后台树显示已归档会话中仍在运行的子会话。
@@ -510,7 +514,7 @@
 - @aalis/plugin-webui-client 的快速搜索移除已删除会话，输入法组字期间保留方向键给输入法。选项减少到隐藏筛选框时清空筛选词。手机上带尾斜线的设置目录显示左栏。
 - @aalis/plugin-webui-server：一键登录（`?token=`）去掉地址里的 token 时，302 的去处一律是本服务自己的路径：路径开头连着的斜杠与反斜杠并成一个，`//evil.example/?token=…` 跳到 `/evil.example/`。原先把请求的路径原样写进 Location，以两个斜杠或斜杠加反斜杠开头的被浏览器当成协议相对的地址，跳到别的站点：owner 点开别人发来的这种链接，带着有效 cookie 或口令对的都会被送去别的站点。
 - @aalis/plugin-webui-server：离开 `persist` 模式（改成 `ephemeral` 或 `fixed`，含经「改成固定」）的那一次激活删掉 `data:/webui/token`，之后回到 `persist`（含 `fixed` 而 `fixedToken` 留空）重新生成口令；删不掉（不存在的不算）时插件激活失败并写明原因。原先 token 文件一直留着，回到 `persist` 时读回离开之前的口令，泄露过、已经换掉的口令与带着它的 cookie 又能登录。
-- @aalis/plugin-webui-server：带渠道的批量更新向安装源取包信息最多同时 8 个，与市场的其余查询一样；取不到包信息（安装源查不到、包名不合法、非 2xx、连不上）时回 502「无法查询 <包名> 的可用版本」。原先所有目标同时取，安装源限流时取不到的包被报成「所选的更新版本已不在这个渠道里」（409），连不上时回 500。
+- @aalis/plugin-webui-server：市场列表查询版本清单、预览可更新包和带渠道的批量更新各自最多并发查询 8 个包。系统组件列表查询最新版时没有这项限制。
 - @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
 - @aalis/plugin-agent、@aalis/schema-message：清理期间的输入按到达顺序恢复。无对话模型时先结束流，再报错。格式重试重新组装动态贡献，请求前检查中止信号。模型请求与用量事件采用同一个回复上限，历史条数包含读取前到达的插话，会话清除后丢弃迟到的用量快照。
 - @aalis/plugin-agent、@aalis/schema-message：自定义角色和消息种类可以与对象内置属性同名。空工具调用 id 在执行和归档前补齐，达到迭代上限的工具前言不作为回复发出。`followUp` 能按归档时间识别请求中的跨会话委派。

@@ -42,8 +42,9 @@ import type {
   WebuiAdminEvent,
 } from '@aalis/api-webui';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { parseConfig, type SchemaIssue, validateConfig } from '@aalis/schema-config';
+import { parseConfig, parseInstanceId, type SchemaIssue, validateConfig } from '@aalis/schema-config';
 import { isTextError, isTextRef, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { isRecord } from './is-record.js';
 import {
   type CheckedFrame,
   type CheckedPage,
@@ -101,8 +102,6 @@ interface PageEntry {
   frame?: { dir: string; token: string; view: FramePageView['frame'] };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 标识（rowKey、会话 id）：非空字符串 */
 const isName = (value: unknown): value is string => typeof value === 'string' && value !== '';
 /** 给人看的文字：字符串或文字对象 */
@@ -156,7 +155,7 @@ function frameDirOf(frame: CheckedFrame, instance: string): { dir: string } | { 
     return { problem: 'frame.module：要是 file: 地址（写 import.meta.url）' };
   }
   // 插件名是实例 id 第一个「:」之前的部分
-  const found = packageRoot(from, instance.split(':')[0]);
+  const found = packageRoot(from, parseInstanceId(instance).moduleName);
   if ('problem' in found) return found;
   const dir = realpathOf(join(found.root, 'webui'));
   if (!dir || !statSync(dir).isDirectory()) return { problem: `frame.module：包根 ${found.root} 下没有 webui/ 目录` };
@@ -214,8 +213,7 @@ export function createPageRegistry(deps: PageRegistryDeps) {
   }
 
   /** 输入按声明的字段校验并解析：拒收多余的键，类型、必填与可选项不对的逐项列出 */
-  function inputOf(fields: ActionInputFields, value: unknown): Record<string, unknown> {
-    const input = value ?? {};
+  function inputOf(fields: ActionInputFields, input: unknown = {}): Record<string, unknown> {
     if (!isRecord(input)) throw new Refusal(400, t('inputNotObject'));
     const extra = Object.keys(input).filter(key => !Object.hasOwn(fields, key));
     if (extra.length > 0) throw new Refusal(400, t('inputExtraKeys', { keys: extra }));

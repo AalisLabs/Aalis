@@ -160,6 +160,16 @@ async function restartFrom(saved: ConfigDocument[], definition: PluginDefinition
 }
 
 describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', () => {
+  it('缺少插件管理服务时列表为空，管理请求回 500', async () => {
+    const { expressApp, invoke } = captureRoutes();
+    registerPluginRoutes(expressApp, { plugins: ref() } as never);
+    expect((await invoke('GET /api/plugins')).body).toMatchObject({ plugins: [] });
+    for (const action of ['enable', 'disable', 'reload']) {
+      const reply = await invoke(`POST /api/plugins/:name/${action}`, { params: { name: 'multi' } });
+      expect(reply).toEqual({ status: 500, body: { error: '插件管理服务不可用' } });
+    }
+  });
+
   it('禁用、启用、改配置各落盘一次，按落盘文档重建的 App 恢复同一状态', async () => {
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 } } });
     await w.boot(target);
@@ -482,6 +492,29 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(Object.hasOwn(w.store.getAll().plugins, 'multi:x')).toBe(false);
     expect(w.saved).toHaveLength(2);
     expect(Object.hasOwn(w.saved[1].plugins, 'multi:x')).toBe(false);
+  });
+
+  it.each(['disable', 'enable'] as const)('后缀实例删除落盘期间拒绝 %s，不另写停用标记', async action => {
+    const id = 'multi:x';
+    const w = world({ plugins: { [id]: { v: 1 } } });
+    await w.boot(multi);
+    await registerFromDoc(w.app, w.store, multi, id);
+    let toggle: ReturnType<typeof w.enable> | undefined;
+    w.faults.duringSave = async () => {
+      toggle = w[action](id);
+    };
+    expect((await w.deleteInstance(id)).status).toBe(200);
+    expect(await toggle).toEqual({
+      status: 409,
+      body: {
+        error: `插件 multi:x 当前不接受${action === 'enable' ? '启用' : '禁用'}（停机中或正在卸载），配置未更改`,
+      },
+    });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin(id)).toBeUndefined();
+    expect(w.store.getAll().plugins[id]).toBeUndefined();
+    expect(w.store.isPluginDisabled(id)).toBe(false);
+    expect(w.saved).toHaveLength(1);
   });
 
   it('停用过的实例删除后同名重建：删除时清掉禁用标记，重建以启用态登记', async () => {

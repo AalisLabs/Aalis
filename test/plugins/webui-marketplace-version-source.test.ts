@@ -9,6 +9,7 @@ import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/sr
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索源（marketplaceRegistry）只管「有哪些包」：多数镜像不支持 search，检索源常与安装源不同。
@@ -65,12 +66,12 @@ const PACKUMENTS: Record<string, unknown> = {
     'dist-tags': { latest: '2.0.0' },
     time: { '2.1.0-beta.10': '2026-12-07T08:00:00.000Z' },
     versions: {
-      '2.0.0': { version: '2.0.0' },
+      '2.0.0': { version: '2.0.0', peerDependencies: ['*'], aalis: { service: [] } },
       '2.1.0-beta.2': { version: '2.1.0-beta.2' },
       '2.2.0-alpha.1': { version: '2.2.0-alpha.1' },
       '2.1.0-beta.10': {
         version: '2.1.0-beta.10',
-        dependencies: { '@aalis/core': '>=0.2.0 <1.0.0', '../bad': '*' },
+        dependencies: { '@aalis/core': '>=0.2.0 <1.0.0', '../bad': '*', 'bad-range': 1 },
         peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
         optionalDependencies: { 'optional-lib': '^1.0.0' },
         aalis: { service: { required: ['network'], optional: ['memory'], provides: ['browser'] } },
@@ -159,7 +160,16 @@ function mount(
       network,
     },
     SEARCH,
-    () => new Map(local.map(name => [name, { deps: [], provides: [...(LOCAL.find(([n]) => n === name)?.[3] ?? [])] }])),
+    () =>
+      new Map(
+        local.map(name => [
+          name,
+          {
+            deps: name === 'zz-plugin-a' ? ['@aalis/local-dep'] : [],
+            provides: [...(LOCAL.find(([n]) => n === name)?.[3] ?? [])],
+          },
+        ]),
+      ),
     () => {},
   );
   const get = (path: string, query: Record<string, string> = {}) => invoke(`GET ${path}`, { query });
@@ -173,6 +183,113 @@ type Component = { name: string; latest?: string; updatable: boolean };
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
 
 describe('市场类型目录限流', () => {
+  it('检索结果逐条核对，坏条目各告警一次，缓存中只留下匹配类别的正常包', async () => {
+    const pkg = SEARCH_HITS[0].package;
+    const broken = [
+      null,
+      {},
+      { package: null },
+      ...[
+        { name: ['bad'] },
+        { name: '' },
+        { keywords: 'aalis-plugin' },
+        { keywords: ['aalis-plugin', 1] },
+        { description: {} },
+        { date: [] },
+        { license: 2 },
+        { publisher: 'bad' },
+        { publisher: { username: 1 } },
+        { links: [] },
+        { links: { npm: true } },
+        { links: { homepage: 1 } },
+        { links: { repository: {} } },
+      ].map(fields => ({ package: { ...pkg, ...fields } })),
+      ...[
+        { score: null },
+        { downloads: [] },
+        { flags: true },
+        { score: { final: 'bad' } },
+        { downloads: { monthly: 'bad' } },
+        { flags: { insecure: 'bad' } },
+        { updated: {} },
+      ].map(fields => ({ package: pkg, ...fields })),
+    ];
+    const valid = {
+      package: { ...pkg, publisher: { username: 'author' }, links: { homepage: 'https://example.invalid' } },
+      downloads: { monthly: 12 },
+      flags: { insecure: 1 },
+      score: { final: 0.8 },
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      json({
+        objects: [
+          ...broken,
+          valid,
+          { package: { name: 'other', keywords: ['aalis-api'] } },
+          { package: { name: 'uncategorized' }, score: {}, downloads: {}, flags: {} },
+        ],
+      }),
+    );
+    const { get, warns } = mount(installSource);
+    for (let i = 0; i < 2; i++) {
+      expect((await get('/api/marketplace', { kind: 'plugin' })).body).toMatchObject({
+        total: 1,
+        packages: [{ name: pkg.name, author: 'author', downloads: 12, insecure: true, score: 0.8 }],
+      });
+      expect(warns).toHaveLength(broken.length);
+    }
+  });
+
+  it.each(['类型目录', '版本清单'])('先发起的%s后返回，不覆盖手动刷新已经写入的结果', async stage => {
+    const slow = deferred<Response>();
+    const reached = deferred();
+    if (stage === '版本清单') vi.mocked(fetch).mockResolvedValueOnce(json({ objects: SEARCH_HITS }));
+    vi.mocked(fetch).mockImplementationOnce(() => {
+      reached.resolve();
+      return slow.promise;
+    });
+    const { get } = mount(installSource);
+    const list = (fresh = '0') => get('/api/marketplace', { kind: 'plugin', fresh });
+    const first = list();
+    await reached.promise;
+    const refreshed = await list('1');
+    if (stage === '类型目录') {
+      // 限流只调整重试时间，不能把刚写入的目录当成更早发起的查询。
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 429 }));
+      await list('1');
+    }
+    slow.resolve(json(stage === '类型目录' ? { objects: [] } : { version: '0.9.0' }));
+    const late = await first;
+    expect(late.body).not.toEqual(refreshed.body);
+    expect(refreshed.body).toMatchObject({
+      packages: expect.arrayContaining([expect.objectContaining({ name: 'zz-plugin-a', version: '1.1.0' })]),
+    });
+    const cached = (await list()).body as { packages: Card[] };
+    expect(cached.packages).toEqual((refreshed.body as { packages: Card[] }).packages);
+  });
+
+  it('写清单时释放过期的其他包，保留刷新后仍有效的清单', async () => {
+    const { get } = mount(installSource);
+    const time = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const load = async (name: string) => {
+      vi.mocked(fetch).mockResolvedValueOnce(json({ objects: [{ package: { name, keywords: ['aalis-plugin'] } }] }));
+      await get('/api/marketplace', { kind: 'plugin', fresh: '1' });
+    };
+    const key = (name: string) => `${INSTALL}|${name}|stable`;
+    const writes = vi.spyOn(Map.prototype, 'set');
+    await load('zz-plugin-a');
+    const index = writes.mock.calls.findIndex(([k]) => k === key('zz-plugin-a'));
+    const cache = writes.mock.contexts[index] as Map<string, unknown>;
+    writes.mockRestore();
+    await load('zz-plugin-c');
+    expect([...cache.keys()]).toEqual([key('zz-plugin-a'), key('zz-plugin-c')]);
+    time.mockReturnValue(31000);
+    await load('zz-plugin-a');
+    time.mockReturnValue(61000);
+    await load('zz-third');
+    expect([...cache.keys()]).toEqual([key('zz-plugin-a'), key('zz-third')]);
+  });
+
   it('首次进入插件列表只请求插件索引，切换到系统组件只请求对应三类', async () => {
     const { get } = mount(installSource);
     const indexQueries = () =>
@@ -196,6 +313,9 @@ describe('市场类型目录限流', () => {
     expect(requested.filter(u => u.includes('/-/v1/search'))).toHaveLength(5);
     await get('/api/marketplace', { fresh: '1' });
     expect(requested.filter(u => u.includes('/-/v1/search'))).toHaveLength(10);
+    vi.mocked(fetch).mockResolvedValueOnce(json({ objects: [] }));
+    await get('/api/marketplace', { fresh: '1', kind: 'plugin' });
+    expect((await get('/api/marketplace', { kind: 'plugin' })).body).toMatchObject({ packages: [], total: 0 });
   });
 
   it('429 期间保留成功快照并提示过期，限流窗口内刷新不再重试', async () => {
@@ -408,14 +528,20 @@ describe('全量可更新清单', () => {
     });
   });
 
-  it('依赖声明残缺或安装源元数据损坏时明确报错', async () => {
-    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: null }));
-    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(503);
-    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'zz-plugin-a': null } }));
-    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(503);
-    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'zz-plugin-a': '^1.0.0' } }));
+  it('更新预览拒绝损坏的依赖表或安装源元数据，市场列表仍显示有效的依赖声明', async () => {
+    const { get } = mount(installSource);
+    const preview = (dependencies?: unknown) => {
+      writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies }));
+      return get('/api/marketplace/updates');
+    };
+    expect((await preview()).body).toEqual({ targets: [] });
+    for (const bad of [null, []]) expect((await preview(bad)).status).toBe(503);
+    const deps = { 'zz-plugin-a': '^1.0.0' };
+    expect((await preview({ ...deps, other: null })).status).toBe(503);
+    const list = await get('/api/marketplace', { q: 'zz-plugin-a' });
+    expect(list.body).toMatchObject({ packages: [{ request: '^1.0.0' }] });
     vi.mocked(globalThis.fetch).mockImplementation(async () => json({ versions: null }));
-    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(502);
+    expect((await preview(deps)).status).toBe(502);
   });
 
   it('任一安装源版本不可判定时明确报错，不返回部分目标', async () => {
@@ -434,6 +560,49 @@ describe('全量可更新清单', () => {
 });
 
 describe('市场的版本来源与安装源一致', () => {
+  it('卸载时 removeConfig 为 null 或其他非布尔值，回 400 且不卸载', async () => {
+    const uninstall = vi.fn(async () => ({ ok: true }));
+    const { post } = mount({ ...installSource, uninstall } as never);
+    for (const removeConfig of [null, 0, 'false']) {
+      expect((await post('/api/marketplace/uninstall', { name: 'zz-plugin-a', removeConfig })).status).toBe(400);
+    }
+    expect(uninstall).not.toHaveBeenCalled();
+  });
+
+  it('安装源的选中版本为数组时，更新预览报错，卡片不显示可更新', async () => {
+    const { get } = mount(installSource);
+    vi.mocked(fetch).mockImplementation(async url =>
+      json(String(url).startsWith(SEARCH) ? { objects: [SEARCH_HITS[0]] } : { versions: { '3.0.0': [] } }),
+    );
+    expect((await get('/api/marketplace/updates')).status).toBe(502);
+    expect((await get('/api/marketplace', { channel: 'beta', kind: 'plugin' })).body).toMatchObject({
+      packages: [{ name: 'zz-plugin-a', version: '', updatable: false }],
+    });
+  });
+
+  it('安装和批量更新遇到损坏的版本表或版本清单都回 502，不调用包管理器', async () => {
+    const install = vi.fn();
+    const update = vi.fn();
+    const { post } = mount({ ...installSource, install, update } as never);
+    const target = { name: 'zz-plugin-c', version: '3.0.0' };
+    const targets = [{ name: 'zz-plugin-a', version: '1.1.0' }, target];
+    const unknown = { status: 502, body: { error: '无法查询 zz-plugin-c 的可用版本' } };
+    for (const versions of [
+      null,
+      [],
+      'bad',
+      ...[null, 'bad', [], 1, false].map(value => ({ [target.version]: value })),
+    ]) {
+      vi.mocked(fetch).mockImplementation(async url =>
+        json(String(url).endsWith(target.name) ? { versions } : PACKUMENTS[String(url)]),
+      );
+      expect(await post('/api/marketplace/install', { ...target, channel: 'stable' })).toEqual(unknown);
+      expect(await post('/api/marketplace/update', { targets, channel: 'stable' })).toEqual(unknown);
+    }
+    expect(install).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('beta 渠道精确选版，允许历史 beta 并拒绝跨渠道版本', async () => {
     const install = vi.fn(async () => ({ ok: true }));
     const { get, post } = mount({ ...installSource, install } as never);
@@ -475,6 +644,7 @@ describe('市场的版本来源与安装源一致', () => {
     expect(await post('/api/marketplace/install', { ...c, version: '../bad', channel: 'stable' })).toEqual(
       versionInvalid,
     );
+    expect((await get('/api/marketplace/depgraph', { name: '' })).status).toBe(400);
     expect(await get('/api/marketplace/depgraph', { name: 'zz-plugin-c', version: '../bad' })).toEqual(versionInvalid);
     expect(await post('/api/marketplace/install', { ...c, version: '2.0.0' })).toEqual(channelInvalid);
     expect(await post('/api/marketplace/install', { ...c, version: '2.0.0', channel: 'nightly' })).toEqual(
@@ -555,6 +725,10 @@ describe('市场的版本来源与安装源一致', () => {
   });
   it('详情按需列出安装源所有正式与 beta 版本，并禁止已装包降级', async () => {
     const { get, post } = mount({ ...installSource, install: vi.fn(async () => ({ ok: true })) } as never);
+    vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { '2.1.0-rc.1': {}, '2.0.0+build-beta': {} } }));
+    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body).toMatchObject({
+      versions: [{ version: '2.0.0+build-beta', channel: 'stable', upgradable: true }],
+    });
     const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
       versions: Array<{ version: string; channel: string; upgradable: boolean }>;
     };
@@ -675,8 +849,54 @@ describe('市场的版本来源与安装源一致', () => {
     expect(await shown('向量')).toEqual([['zz-plugin-a', '向量记忆']]);
   });
 
+  it('已装包没有显示名时，不按安装源的显示名命中', async () => {
+    const { get } = mount(installSource, ['zz-plugin-c']);
+    expect((await get('/api/marketplace', { q: '网页工具' })).body).toMatchObject({ packages: [], total: 0 });
+  });
+
+  it('已加载的包按指定版本显示两棵树的根服务和汇总，清单没有服务时不借用已装版', async () => {
+    const name = 'zz-plugin-a';
+    const root = { name, instanceId: name, state: 'active', uses: [{ kind: 'required', service: 'local' }] };
+    const status = [root, { ...root, name: '@aalis/extra', instanceId: '@aalis/extra' }];
+    const { get } = mount(installSource, [name], fixedRef({ getStatus: () => status } as never));
+    const version = '3.0.0';
+    const graph = () => get('/api/marketplace/depgraph', { name, version });
+    expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
+      upstream: { children: [{ name: '@aalis/local-dep' }] },
+      services: { required: [{ service: 'local' }], provides: ['zz-local'] },
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      json({
+        versions: {
+          [version]: {
+            dependencies: { '@aalis/extra': '*' },
+            aalis: { service: { required: ['next'], provides: ['new'] } },
+          },
+        },
+      }),
+    );
+    const services = { requires: ['next'], provides: ['new'] };
+    expect((await graph()).body).toMatchObject({
+      upstream: { services, children: [{ name: '@aalis/extra', services: { provides: [], requires: ['local'] } }] },
+      downstream: { services },
+      services: { required: [{ service: 'next' }], provides: ['new'] },
+    });
+    for (const response of [json({ versions: { [version]: {} } }), new Response(null, { status: 503 })]) {
+      vi.mocked(fetch).mockResolvedValueOnce(response);
+      const body = JSON.parse(JSON.stringify((await graph()).body));
+      expect(body).toMatchObject({ services: { required: [], provides: [] }, upstream: { children: [] } });
+      expect(body).not.toHaveProperty('upstream.services');
+      expect(body).not.toHaveProperty('downstream.services');
+    }
+  });
+
   it('系统组件的 latest 与依赖图里未安装包的 packument 同样向安装源查', async () => {
     const { get } = mount(installSource);
+    for (const name of ['zz-unavailable', 'zz-plugin-remote']) {
+      expect((await get('/api/marketplace/depgraph', { name, version: '1.0.0' })).body).toMatchObject({
+        upstream: { present: false, children: [] },
+      });
+    }
     const system = (await get('/api/system-components')).body as { components: Component[]; warning?: string };
     expect(system.warning).toBeUndefined();
     expect(system.components.find(c => c.name === '@zz/api-b')).toMatchObject({ latest: '0.2.0', updatable: true });
@@ -742,6 +962,15 @@ describe('市场的版本来源与安装源一致', () => {
     };
     expect(graph.upstream.services).toEqual({ provides: ['zz-local'], requires: ['zz-db'] });
     expect(graph.services).toEqual({ required: [{ service: 'zz-db', providedBy: null }], provides: ['zz-local'] });
+  });
+
+  it('运行中的插件不在扫描目录时，未指定版本的服务仍取已加载插件所需的服务', async () => {
+    const name = 'zz-plugin-remote';
+    const status = [{ name, instanceId: name, state: 'active', uses: [{ kind: 'required', service: 'local' }] }];
+    const { get } = mount(installSource, [], fixedRef({ getStatus: () => status } as never));
+    expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
+      services: { required: [{ service: 'local' }], provides: [] },
+    });
   });
 
   it('依赖图里要用的服务由谁提供按选中那一条的登记方认：插件登记的写它的实例 id，宿主的根登记的写「宿主」', async () => {
@@ -872,6 +1101,7 @@ describe('市场的版本来源与安装源一致', () => {
   });
 
   it('安装源查不到：不给最新版与可更新，响应带 warning 说明，并记一条告警', async () => {
+    const fixed = vi.spyOn(network, 'fetchFixed');
     const { get, warns } = mount({
       registry: async () => {
         throw new Error('npm: command not found');
@@ -886,7 +1116,7 @@ describe('市场的版本来源与安装源一致', () => {
     expect(system.components.find(c => c.name === '@zz/api-b')).toMatchObject({ updatable: false });
     expect(system.components.find(c => c.name === '@zz/api-b')?.latest).toBeUndefined();
     expect(
-      requested.filter(u => !u.includes('/-/v1/search')),
+      fixed.mock.calls.filter(([url]) => !String(url).includes('/-/v1/search')),
       '查不到安装源就不查版本',
     ).toEqual([]);
     expect(warns.some(w => w.includes('npm: command not found'))).toBe(true);
@@ -894,6 +1124,7 @@ describe('市场的版本来源与安装源一致', () => {
 
   it('package-manager 缺席（装卸更新都不可用）：最新版退回检索源查，只作展示', async () => {
     const { get } = mount(undefined);
+    expect((await get('/api/marketplace/updates')).status).toBe(503);
     const { packages, warning } = (await get('/api/marketplace', { q: '' })).body as {
       packages: Card[];
       warning?: string;

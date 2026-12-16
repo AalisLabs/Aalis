@@ -805,25 +805,24 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     if (!(await saveAfterApply(host, res, 'reload'))) return;
     res.json({ ok: true });
   };
-  const preferredIn = (body: unknown) => String((body as { contextId?: string } | undefined)?.contextId ?? '').trim();
+  const preferredIn = (body: unknown, res: express.Response<ErrorResponse>) => {
+    const id = (body as { contextId?: unknown } | undefined)?.contextId;
+    const contextId = typeof id === 'string' ? id.trim() : '';
+    if (!contextId) res.status(400).json({ error: t('contextIdRequired') });
+    return contextId;
+  };
 
   route(expressApp, 'POST /api/services/:name/prefer', async (req, res) => {
-    const contextId = preferredIn(req.body);
-    if (!contextId) {
-      res.status(400).json({ error: t('contextIdRequired') });
-      return;
-    }
+    const contextId = preferredIn(req.body, res);
+    if (!contextId) return;
     await changePreference(String(req.params.name), contextId, {}, res);
   });
   route(expressApp, 'DELETE /api/services/:name/prefer', (req, res) =>
     changePreference(String(req.params.name), null, {}, res),
   );
   route(expressApp, 'POST /api/plugins/:instanceId/services/:name/prefer', async (req, res) => {
-    const contextId = preferredIn(req.body);
-    if (!contextId) {
-      res.status(400).json({ error: t('contextIdRequired') });
-      return;
-    }
+    const contextId = preferredIn(req.body, res);
+    if (!contextId) return;
     const instanceId = String(req.params.instanceId);
     if (!caps.plugins.present || !caps.plugins.use.getPlugin(instanceId)) {
       res.status(404).json({ error: t('pluginMissing', { instance: instanceId }) });

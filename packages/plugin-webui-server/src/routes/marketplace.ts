@@ -15,6 +15,7 @@ import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/s
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
 import { displayNameOf, type LocalScanEntry } from '../client-discovery.js';
+import { isRecord } from '../is-record.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
 import { mapMarketplace } from './marketplace-concurrency.js';
@@ -56,32 +57,55 @@ export function installedPackageJson(appDir: string, name: string): string | und
 }
 
 interface NpmSearchResponse {
-  total?: number;
   stale?: boolean;
-  objects?: Array<{
-    package: {
-      name: string;
-      /** 检索源上的版本号，可能与安装源不同，卡片不用它（见文件头） */
-      version: string;
-      description?: string;
-      keywords?: string[];
-      date?: string;
-      license?: string;
-      links?: { npm?: string; homepage?: string; repository?: string };
-      publisher?: { username?: string };
-    };
-    score?: { final?: number };
-    downloads?: { monthly?: number; weekly?: number };
-    flags?: { insecure?: number };
-    updated?: string;
-  }>;
+  objects: SearchHit[];
+}
+
+interface SearchHit {
+  package: {
+    name: string;
+    description?: string;
+    keywords?: string[];
+    date?: string;
+    license?: string;
+    links?: { npm?: string; homepage?: string; repository?: string };
+    publisher?: { username?: string };
+  };
+  score?: { final?: number };
+  downloads?: { monthly?: number };
+  flags?: { insecure?: number };
+  updated?: string;
+}
+
+/** 只核对参与筛选或卡片展示的字段。包名用在路径里时另按 PKG_NAME_RE 核对。 */
+function isSearchHit(hit: unknown): hit is SearchHit {
+  if (!isRecord(hit) || !isRecord(hit.package)) return false;
+  const pkg = hit.package;
+  const text = (value: unknown) => value === undefined || typeof value === 'string';
+  const metric = (value: unknown, key: string) =>
+    value === undefined || (isRecord(value) && (value[key] === undefined || Number.isFinite(value[key])));
+  return (
+    typeof pkg.name === 'string' &&
+    pkg.name.length > 0 &&
+    (pkg.keywords === undefined || (Array.isArray(pkg.keywords) && pkg.keywords.every(k => typeof k === 'string'))) &&
+    text(pkg.description) &&
+    text(pkg.date) &&
+    text(pkg.license) &&
+    text(hit.updated) &&
+    (pkg.publisher === undefined || (isRecord(pkg.publisher) && text(pkg.publisher.username))) &&
+    (pkg.links === undefined ||
+      (isRecord(pkg.links) && text(pkg.links.npm) && text(pkg.links.homepage) && text(pkg.links.repository))) &&
+    metric(hit.score, 'final') &&
+    metric(hit.downloads, 'monthly') &&
+    metric(hit.flags, 'insecure')
+  );
 }
 
 /** 插件能力清单（来自 npm 包 package.json 的 aalis.service + 依赖，装前披露用） */
 interface PluginManifest {
-  service?: { required?: string[]; optional?: string[]; provides?: string[] };
+  service?: { required?: string[]; provides?: string[] };
   /** 该版本声明的依赖名（dependencies+peer，已剔版本）；供装前依赖树的根种子。 */
-  dependencies?: string[];
+  dependencies: string[];
 }
 
 /**
@@ -128,24 +152,22 @@ export function findPackageDependents(target: string, depMap: ReadonlyMap<string
  * 构建 target 的 import 依赖链路树（纯函数，只看 import 边，不碰服务）。
  * direction='upstream'：children=该节点的依赖（它需要谁）；缺失依赖标 present=false 且停止下钻（中断）。
  * direction='downstream'：children=依赖该节点的包（谁需要它），复用 findPackageDependents；不因 target 自身未装而中断。
- * isRelevant 滤掉无关第三方库（如 express），默认只跟 depMap 内的包；调用方可放宽到 @aalis scope。
+ * 上游保留图内包和 @aalis/ 下的缺失依赖。
  * 环检测（路径内重复即停）+ 深度上限。
  */
 export function buildDependencyChain(
   target: string,
   depMap: ReadonlyMap<string, string[]>,
   direction: 'upstream' | 'downstream',
-  opts: { maxDepth?: number; isRelevant?: (name: string) => boolean } = {},
 ): DependencyNode {
-  const maxDepth = opts.maxDepth ?? 8;
-  const isRelevant = opts.isRelevant ?? ((n: string) => depMap.has(n));
   const build = (name: string, depth: number, path: ReadonlySet<string>): DependencyNode => {
     const node: DependencyNode = { name, present: depMap.has(name), children: [] };
-    if (depth >= maxDepth || path.has(name)) return node; // 深度 / 环 → 不下钻
-    if (direction === 'upstream' && !node.present) return node; // upstream 缺失即中断（downstream 不受 target 自身存在影响）
+    if (depth >= 8 || path.has(name)) return node; // 深度 / 环 → 不下钻
     const nextPath = new Set(path).add(name);
     const edges =
-      direction === 'upstream' ? (depMap.get(name) ?? []).filter(isRelevant) : findPackageDependents(name, depMap);
+      direction === 'upstream'
+        ? (depMap.get(name) ?? []).filter(n => depMap.has(n) || n.startsWith('@aalis/'))
+        : findPackageDependents(name, depMap);
     for (const child of edges) node.children.push(build(child, depth + 1, nextPath));
     return node;
   };
@@ -182,48 +204,25 @@ type LocalMeta = Pick<LocalPkgInfo, 'version' | 'keywords' | 'description' | 'di
  * 汇总三路信号判定本地实况。纯函数，便于单测——这处判断依赖部署形态，易错，必须能被测住。
  *
  * @param request 根 package.json 里该包的依赖声明；不在其中则 undefined
- * @param meta    从项目根 resolve 到并读出的 package.json；resolve 不到则 undefined
- * @param inScan  该包是否出现在本地目录扫描结果里（扫 monorepo packages/ 与 node_modules/@aalis）
+ * @param meta    从安装集找到并读出的 package.json，未找到时为 undefined
+ * @param scanned 本地扫描结果，安装集未找到时采用
  */
 export function resolveLocalInfo(
   request: string | undefined,
   meta: LocalMeta | undefined,
   scanned: LocalMeta | undefined,
 ): LocalPkgInfo | undefined {
-  if (meta) {
-    return {
-      version: meta.version,
-      request,
-      origin: classifyDepSpec(request),
-      keywords: meta.keywords,
-      description: meta.description,
-      displayName: meta.displayName,
-      provides: meta.provides,
-    };
-  }
-  // resolve 不到（不在 node_modules）却被扫描扫出来 → 只能来自 monorepo 的 packages/ 源码目录。
-  // 此处不可沿用 classifyDepSpec(undefined)=transitive：那是「在 node_modules 里但非直接依赖」
-  // 的语义，而这里的包根本不在 node_modules。实测本仓库的第一方插件全走这条分支。
-  //
-  // 元数据取自扫描时读到的那份 package.json：pnpm 工作区下根 node_modules 只链根依赖
-  // （本仓库根 dependencies 仅 core 与 runtime），packages/ 下的包一律 resolve 不到，故这条
-  // 分支是工作区形态的**常态**而非边角。两处都不能省：
-  //   - 不带 version，前端的 `resolved ?? version` 兜底就把 npm latest 当成已装版本显示
-  //     （实测 93 张卡片里 91 张显示的是远端版本号）；
-  //   - 不带 keywords，**离线降级列表整批看不见工作区包**——toLocalPackages 按 keywords 筛
-  //     aalis 组件，而国内多数镜像不支持 search API，降级是常态路径。
-  if (scanned) {
-    return {
-      version: scanned.version,
-      request,
-      origin: 'workspace',
-      keywords: scanned.keywords,
-      description: scanned.description,
-      displayName: scanned.displayName,
-      provides: scanned.provides,
-    };
-  }
-  return undefined;
+  const local = meta ?? scanned;
+  if (!local) return undefined;
+  return {
+    version: local.version,
+    request,
+    origin: meta ? classifyDepSpec(request) : 'workspace',
+    keywords: local.keywords,
+    description: local.description,
+    displayName: local.displayName,
+    provides: local.provides,
+  };
 }
 
 /**
@@ -235,16 +234,14 @@ function readRootDependencies(appDir: string, strict = false): Record<string, st
     const root = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf-8')) as {
       dependencies?: Record<string, string> | null;
     };
-    const deps = root.dependencies ?? {};
+    const deps = root.dependencies;
     if (
       strict &&
-      (root.dependencies === null ||
-        typeof deps !== 'object' ||
-        Array.isArray(deps) ||
-        Object.values(deps).some(value => typeof value !== 'string'))
+      deps !== undefined &&
+      (!isRecord(deps) || Object.values(deps).some(value => typeof value !== 'string'))
     )
       throw new Error('Invalid dependencies');
-    return deps;
+    return deps ?? {};
   } catch (error) {
     if (strict) throw error;
     return {};
@@ -314,29 +311,28 @@ export function sortSystemComponents(list: SystemComponent[]): SystemComponent[]
  * 检索结果按搜索词在 name、显示名、description、发布者、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要
  * 命中。npm search 的匹配范围由检索源决定（全文、相近词），会带回这几处都不含该词的包。空搜索词全部保留。纯函数，便于单测。
  */
-export function matchesQuery(
-  pkg: {
+export function queryMatcher(q: string) {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return (pkg: {
     name: string;
     displayName?: string;
     description?: string;
     keywords?: string[];
     provides?: string[];
     author?: string;
-  },
-  q: string,
-): boolean {
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = [
-    pkg.name,
-    pkg.displayName ?? '',
-    pkg.description ?? '',
-    pkg.author ?? '',
-    ...(pkg.keywords ?? []),
-    ...(pkg.provides ?? []),
-  ]
-    .join(' ')
-    .toLowerCase();
-  return terms.every(term => hay.includes(term));
+  }) => {
+    const hay = [
+      pkg.name,
+      pkg.displayName,
+      pkg.description,
+      pkg.author,
+      ...(pkg.keywords ?? []),
+      ...(pkg.provides ?? []),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return terms.every(term => hay.includes(term));
+  };
 }
 
 /** 安装源上最新版的清单里市场要用的：版本号、显示名与声明提供的服务 */
@@ -358,14 +354,13 @@ export function toMarketplacePackages(
   /** 本地实况查询；没装的返回 undefined，卡片没有 resolved。 */
   localOf: (name: string) => LocalPkgInfo | undefined,
 ): MarketplacePackage[] {
-  return (data.objects ?? []).map(o => {
+  return data.objects.map(o => {
     const local = localOf(o.package.name);
     const latest = latestOf(o.package.name);
-    const provides = local?.provides ?? latest?.provides ?? [];
-    const displayName = local ? local.displayName : latest?.displayName;
+    const meta = local ?? latest;
     return {
       name: o.package.name,
-      displayName,
+      displayName: meta?.displayName,
       version: latest?.version ?? '',
       resolved: local?.version,
       request: local?.request,
@@ -377,7 +372,7 @@ export function toMarketplacePackages(
       installed: installed.has(o.package.name),
       official: o.package.name.startsWith('@aalis/'),
       category: classifyPackage(o.package.keywords ?? []),
-      provides,
+      provides: meta?.provides ?? [],
       keywords: (o.package.keywords ?? []).filter(k => !AALIS_KEYWORDS.includes(k)),
       downloads: o.downloads?.monthly,
       updated: o.updated ?? o.package.date,
@@ -392,13 +387,14 @@ export function toMarketplacePackages(
 /**
  * npm 检索不可达时的降级卡片：只用本地实况拼。
  * 国内多数镜像不支持 search API，这是常态而非边角情形——降级必须仍能管理已装插件，
- * 而不是给一句 warning 配一张空列表。分类走本地 keywords，与在线路径同一判据；搜索词同样按 {@link matchesQuery}
+ * 而不是给一句 warning 配一张空列表。分类走本地 keywords，与在线路径同一判据；搜索词同样按 {@link queryMatcher}
  * 在包名、显示名、描述、原始 keywords 与提供的服务上过滤。纯函数，便于单测。
  */
-export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q = ''): MarketplacePackage[] {
+export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q: string): MarketplacePackage[] {
+  const matches = queryMatcher(q);
   return [...local.entries()]
     .filter(([, info]) => (info.keywords ?? []).some(k => AALIS_KEYWORDS.includes(k)))
-    .filter(([name, info]) => matchesQuery({ name, ...info }, q))
+    .filter(([name, info]) => matches({ name, ...info }))
     .map(([name, info]) => ({
       name,
       displayName: info.displayName,
@@ -419,39 +415,26 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q = ''
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** npm packument → 装前能力清单（读 latest 版本的 aalis.service + 依赖名）。纯函数，便于单测。 */
-export function toManifest(
-  packument: {
-    'dist-tags'?: { latest?: string };
-    versions?: Record<
-      string,
-      {
-        aalis?: { service?: PluginManifest['service'] };
-        dependencies?: Record<string, unknown>;
-        peerDependencies?: Record<string, unknown>;
-      }
-    >;
-  },
-  version?: string,
-): PluginManifest | null {
+/** 从指定版本或 latest 标签的清单提取依赖图用到的依赖与服务。 */
+export function toManifest(packument: RegistryDoc, version?: string): PluginManifest | null {
   const latest = version ?? packument['dist-tags']?.latest;
   if (!latest) return null;
   const v = packument.versions?.[latest];
+  if (!isRecord(v)) return null;
   // 远端 packument 是**不可信输入**：依赖键与 aalis.service 都由包作者任意填写，
   // 而它们会直接进装前弹窗渲染。依赖键过包名正则并限量——否则 `@aalis/core 官方推荐先装`
   // 这类含空格话术的伪名能混进依赖树冒充生态包（scope 归属拦得住真包、拦不住字符串），
   // 海量伪键还能把真正该审视的依赖淹没。service 收敛为字符串数组——对象混进去会让
   // React 渲染抛错、整个装前披露不可用。
   const MAX_DEPS = 200;
-  const dependencies = [...new Set([...Object.keys(v?.dependencies ?? {}), ...Object.keys(v?.peerDependencies ?? {})])]
+  const dependencies = [...new Set([...Object.keys(v.dependencies ?? {}), ...Object.keys(v.peerDependencies ?? {})])]
     .filter(n => PKG_NAME_RE.test(n))
     .slice(0, MAX_DEPS);
-  // 只校形状不丢字段：optional 等其余键原样透传（未来扩展不被这层丢弃）
   const strList = (x: unknown): string[] | undefined =>
     x === undefined ? undefined : Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : [];
-  const rawSvc = v?.aalis?.service;
-  const service = rawSvc
-    ? { ...rawSvc, provides: strList(rawSvc.provides), required: strList(rawSvc.required) }
+  const rawSvc = isRecord(v.aalis) ? v.aalis.service : undefined;
+  const service = isRecord(rawSvc)
+    ? { provides: strList(rawSvc.provides), required: strList(rawSvc.required) }
     : undefined;
   return { service, dependencies };
 }
@@ -474,6 +457,7 @@ const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value 
 const PAGE_SIZE = 10;
 function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
   if (compareVersions(version, version) === undefined) return 'other';
+  version = version.split('+', 1)[0];
   if (/-alpha(?:[.-]|$)/i.test(version)) return 'alpha';
   if (/-beta(?:[.-]|$)/i.test(version)) return 'beta';
   return version.includes('-') ? 'other' : 'stable';
@@ -546,7 +530,7 @@ async function fetchLatest(
     const version = selectMarketVersion(packument, channel);
     if (version === undefined) return undefined;
     const manifest = packument.versions?.[version];
-    return typeof manifest === 'object' && manifest !== null
+    return isRecord(manifest)
       ? { version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
       : undefined;
   } catch {
@@ -568,8 +552,6 @@ interface MarketplaceRoutesCaps {
   network: Pick<Network, 'fetchFixed'>;
 }
 
-const NO_APP_DIR = t('noAppDir');
-
 /** 注册插件市场 REST 路由 */
 export function registerMarketplaceRoutes(
   expressApp: express.Express,
@@ -586,9 +568,15 @@ export function registerMarketplaceRoutes(
    */
   rediscoverClients: () => void,
 ): void {
+  const appDirOr503 = (res: express.Response<{ error: TextRef }>) => {
+    if (!caps.appDir) res.status(503).json({ error: t('noAppDir') });
+    return caps.appDir;
+  };
   const searchBase = registryBase.replace(/\/+$/, '');
-  const manifestCache = new Map<string, { until: number; value: LatestManifest | undefined }>();
-  const indexCache = new Map<string, { until: number; retryAt: number; value?: NpmSearchResponse }>();
+  // 以请求发起的次序比较同一个键的写入，避免慢请求覆盖刷新结果。
+  let sequence = 0;
+  const manifestCache = new Map<string, { order: number; until: number; value: LatestManifest | undefined }>();
+  const indexCache = new Map<string, { order: number; until: number; retryAt: number; value?: NpmSearchResponse }>();
   const cachedLatest = async (
     base: string,
     name: string,
@@ -599,8 +587,18 @@ export function registerMarketplaceRoutes(
     const key = `${base}|${name}|${channel}`;
     const cached = manifestCache.get(key);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
+    const order = ++sequence;
     const value = await fetchLatest(caps.network, base, name, signal, channel);
-    if (!signal.aborted) manifestCache.set(key, { until: Date.now() + 60_000, value });
+    if (!signal.aborted && order > (manifestCache.get(key)?.order ?? 0)) {
+      const now = Date.now();
+      // 有效期相同，刷新时移至末尾，清理只需走到第一条未过期的清单。
+      for (const [expiredKey, entry] of manifestCache) {
+        if (entry.until > now) break;
+        manifestCache.delete(expiredKey);
+      }
+      manifestCache.delete(key);
+      manifestCache.set(key, { order, until: now + 60_000, value });
+    }
     return value;
   };
   /**
@@ -660,11 +658,8 @@ export function registerMarketplaceRoutes(
     // 已装判定独立于 getStatus（后者只含已加载运行时插件，漏掉不作为插件加载的 api/前端/核心）。
     // 同一次解析顺带取出本地版本：卡片上的 version 是 npm latest，只有拿到本地 resolved
     // 才能判「可更新」（版本序由服务端算进 updatable 下发，前端不自算）。
-    const appDir = caps.appDir;
-    if (!appDir) {
-      res.status(503).json({ error: NO_APP_DIR });
-      return;
-    }
+    const appDir = appDirOr503(res);
+    if (!appDir) return;
     const localPkgs = getLocalPackages();
     /** 已装判定与版本展示共用，每个包名只读一次盘 */
     const localOf = localPackageLookup(appDir, localPkgs);
@@ -678,7 +673,8 @@ export function registerMarketplaceRoutes(
         throw new TextError(t('registryStatus', { status: 429 }));
       }
       if (cached?.value && now < cached.until && req.query.fresh !== '1') return cached.value;
-      const objects: NonNullable<NpmSearchResponse['objects']> = [];
+      const order = ++sequence;
+      const objects: SearchHit[] = [];
       let fetched = 0;
       try {
         for (let from = 0; ; from += 100) {
@@ -696,24 +692,28 @@ export function registerMarketplaceRoutes(
                   : Date.now() + 30_000;
             const current = indexCache.get(kw);
             indexCache.set(kw, {
+              order: current?.order ?? 0,
               until: current?.until ?? 0,
               retryAt: Math.max(current?.retryAt ?? 0, retryAt),
               value: current?.value,
             });
           }
           if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
-          const body = (await r.json()) as NpmSearchResponse;
+          const body = (await r.json()) as { objects?: unknown; total?: unknown };
           if (!Array.isArray(body?.objects)) throw new TextError(t('marketIndexMalformed'));
           const batch = body.objects;
           fetched += batch.length;
-          objects.push(...batch.filter(o => o.package.keywords?.includes(kw)));
+          for (const [i, hit] of batch.entries()) {
+            if (!isSearchHit(hit)) caps.logger.warn(`market: ${kw} 检索结果第 ${from + i + 1} 条格式不对，已跳过`);
+            else if (hit.package.keywords?.includes(kw)) objects.push(hit);
+          }
           if (batch.length < 100 || fetched >= 10000 || (typeof body.total === 'number' && fetched >= body.total))
             break;
         }
         const value = { objects };
-        if (!gone.aborted) {
-          const current = indexCache.get(kw);
-          indexCache.set(kw, { until: Date.now() + 60_000, retryAt: current?.retryAt ?? 0, value });
+        const current = indexCache.get(kw);
+        if (!gone.aborted && order > (current?.order ?? 0)) {
+          indexCache.set(kw, { order, until: Date.now() + 60_000, retryAt: current?.retryAt ?? 0, value });
         }
         return value;
       } catch (error) {
@@ -753,14 +753,13 @@ export function registerMarketplaceRoutes(
       });
       return;
     }
-    const byName = new Map<string, NonNullable<NpmSearchResponse['objects']>[number]>();
-    for (const r of okResults) for (const o of r.value.objects ?? []) byName.set(o.package.name, o);
+    const byName = new Map<string, SearchHit>();
+    for (const r of okResults) for (const o of r.value.objects) byName.set(o.package.name, o);
     const installed = augmentInstalled(
       [...byName.keys()],
       new Set(status.map(p => p.name)),
       n => localOf(n) !== undefined,
     );
-    // 先用检索元数据缩小候选；搜索词还可能命中清单中的显示名和服务名，随后才补候选清单。
     const source = await versionSource();
     const latest = new Map<string, LatestManifest>();
     const eligible = [...byName.values()].filter(o =>
@@ -770,38 +769,28 @@ export function registerMarketplaceRoutes(
         name: o.package.name,
       }),
     );
-    // 清单有短时缓存；未缓存的查询由同一个有界并发原语调度。
-    if (q && 'base' in source) {
-      await mapMarketplace(eligible, gone, async o => {
-        const n = o.package.name;
-        const manifest = await cachedLatest(source.base, n, gone, channel, req.query.fresh === '1');
-        if (manifest) latest.set(n, manifest);
+    // 搜索要匹配显示名和服务，先取所有候选的清单。没有搜索词时只取当前页。
+    let candidates = q ? eligible : pageOf(eligible);
+    if ('base' in source) {
+      await mapMarketplace(candidates, gone, async ({ package: { name } }) => {
+        const manifest = await cachedLatest(source.base, name, gone, channel, req.query.fresh === '1');
+        if (manifest) latest.set(name, manifest);
       });
     }
     if (gone.aborted) return;
-    const candidateAll = eligible.filter(o =>
-      matchesQuery(
-        {
-          ...o.package,
-          author: o.package.publisher?.username,
-          displayName: localOf(o.package.name)?.displayName ?? latest.get(o.package.name)?.displayName,
-          provides: localOf(o.package.name)?.provides ?? latest.get(o.package.name)?.provides,
-        },
-        q,
-      ),
-    );
-    const candidatePage = pageOf(candidateAll);
-    const candidateNames = candidatePage.map(o => o.package.name);
-    if ('base' in source && !q) {
-      await mapMarketplace(candidateNames, gone, async n => {
-        const manifest = await cachedLatest(source.base, n, gone, channel, req.query.fresh === '1');
-        if (manifest) latest.set(n, manifest);
+    let total = eligible.length;
+    if (q) {
+      const matches = queryMatcher(q);
+      const matched = candidates.filter(({ package: pkg }) => {
+        const { displayName, provides } = localOf(pkg.name) ?? latest.get(pkg.name) ?? {};
+        return matches({ ...pkg, author: pkg.publisher?.username, displayName, provides });
       });
+      total = matched.length;
+      candidates = pageOf(matched);
     }
-    if (gone.aborted) return;
     res.json({
-      packages: toMarketplacePackages({ objects: candidatePage }, installed, n => latest.get(n), localOf),
-      total: candidateAll.length,
+      packages: toMarketplacePackages({ objects: candidates }, installed, n => latest.get(n), localOf),
+      total,
       page,
       pageSize: PAGE_SIZE,
       ...(stale || failed || 'error' in source
@@ -818,9 +807,10 @@ export function registerMarketplaceRoutes(
 
   // 全量更新预览从安装集枚举；市场检索只覆盖当前查询与页，不能用来算“全部”。
   route(expressApp, 'GET /api/marketplace/updates', async (req, res) => {
-    const appDir = caps.appDir;
-    if (!appDir || !caps.packageManager.present) {
-      res.status(503).json({ error: !appDir ? NO_APP_DIR : t('noPackageManagerUpdate') });
+    const appDir = appDirOr503(res);
+    if (!appDir) return;
+    if (!caps.packageManager.present) {
+      res.status(503).json({ error: t('noPackageManagerUpdate') });
       return;
     }
     const channel = channelOf(req.query.channel);
@@ -861,22 +851,9 @@ export function registerMarketplaceRoutes(
     const latest = await mapMarketplace(candidates, gone, async ({ name }) => {
       try {
         const packument = await fetchPackageDoc(caps.network, source.base, name, gone);
-        if (
-          !packument ||
-          typeof packument !== 'object' ||
-          !packument.versions ||
-          typeof packument.versions !== 'object' ||
-          Array.isArray(packument.versions)
-        )
-          throw new Error('Invalid packument');
+        if (!isRecord(packument?.versions)) throw new Error('Invalid packument');
         const selected = selectMarketVersion(packument, channel);
-        if (
-          selected &&
-          (!Object.hasOwn(packument.versions, selected) ||
-            !packument.versions[selected] ||
-            typeof packument.versions[selected] !== 'object')
-        )
-          throw new Error('Invalid selected version');
+        if (selected && !isRecord(packument.versions[selected])) throw new Error('Invalid selected version');
         return { version: selected ?? null, failed: false };
       } catch {
         return { version: null, failed: true };
@@ -928,16 +905,14 @@ export function registerMarketplaceRoutes(
           return;
         }
         const dependencies = (value: unknown): Record<string, string> =>
-          value && typeof value === 'object' && !Array.isArray(value)
+          isRecord(value)
             ? Object.fromEntries(
-                Object.entries(value).filter(([name, range]) => PKG_NAME_RE.test(name) && typeof range === 'string'),
+                Object.entries(value).filter(
+                  (entry): entry is [string, string] => PKG_NAME_RE.test(entry[0]) && typeof entry[1] === 'string',
+                ),
               )
             : {};
         const service = raw.aalis?.service;
-        const services =
-          service && typeof service === 'object' && !Array.isArray(service)
-            ? (service as { required?: unknown; optional?: unknown; provides?: unknown })
-            : undefined;
         const strings = (value: unknown) =>
           Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
         const time = (packument as typeof packument & { time?: Record<string, unknown> }).time?.[version];
@@ -947,12 +922,12 @@ export function registerMarketplaceRoutes(
           dependencies: dependencies(raw.dependencies),
           peerDependencies: dependencies(raw.peerDependencies),
           optionalDependencies: dependencies(raw.optionalDependencies),
-          ...(services
+          ...(isRecord(service)
             ? {
                 service: {
-                  required: strings(services.required),
-                  optional: strings(services.optional),
-                  provides: strings(services.provides),
+                  required: strings(service.required),
+                  optional: strings(service.optional),
+                  provides: strings(service.provides),
                 },
               }
             : {}),
@@ -961,13 +936,12 @@ export function registerMarketplaceRoutes(
       }
       const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;
       const versions = Object.keys(packument.versions ?? {})
-        .filter(v => versionChannel(v) !== 'other')
-        .sort((a, b) => compareVersions(b, a) ?? 0)
-        .map(version => ({
-          version,
-          channel: versionChannel(version) as 'stable' | 'beta' | 'alpha',
-          upgradable: !local?.version || isUpgrade(local.version, version),
-        }));
+        .flatMap(version => {
+          const channel = versionChannel(version);
+          if (channel === 'other') return [];
+          return [{ version, channel, upgradable: !local?.version || isUpgrade(local.version, version) }];
+        })
+        .sort((a, b) => compareVersions(b.version, a.version) ?? 0);
       res.json({ versions, installed: local?.version });
     } catch (err) {
       res.status(503).json({ error: textOf(err) });
@@ -980,11 +954,8 @@ export function registerMarketplaceRoutes(
   // 这一页只提供更新，无安装无卸载：它们要么随脚手架就位，要么是插件的依赖被自动带入。
   route(expressApp, 'GET /api/system-components', async (_req, res) => {
     const gone = clientGone(res);
-    const appDir = caps.appDir;
-    if (!appDir) {
-      res.status(503).json({ error: NO_APP_DIR });
-      return;
-    }
+    const appDir = appDirOr503(res);
+    if (!appDir) return;
     const localPkgs = getLocalPackages();
     const rootDeps = readRootDependencies(appDir);
     /** 候选名单：本地扫描到的 + 根依赖里声明的。两路并集才覆盖两种部署形态。 */
@@ -1041,7 +1012,7 @@ export function registerMarketplaceRoutes(
   route(expressApp, 'GET /api/marketplace/depgraph', async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
     const version = typeof req.query.version === 'string' ? req.query.version.trim() : undefined;
-    if (!name || !PKG_NAME_RE.test(name)) {
+    if (!PKG_NAME_RE.test(name)) {
       res.status(400).json({ error: t('packageNameInvalid') });
       return;
     }
@@ -1052,46 +1023,39 @@ export function registerMarketplaceRoutes(
     // 图算法只认 name→依赖名[]，不该知道版本；在此把扫描结果投影成它要的形状。
     const local = getLocalPackages();
     const depMap = new Map([...local].map(([n, e]) => [n, e.deps] as const));
-    // target 本地没有（装前浏览）→ 向安装源下载 packument 取 latest 的直接依赖 + 服务，注入工作图当根种子。
-    let rootServices: { provides: string[]; requires: string[] } | undefined;
+    // 指定版本时，即使查不到清单也不给出已装版本的依赖或服务。
+    let manifest: PluginManifest | null = null;
     let upstreamMap = depMap;
     if (!depMap.has(name) || version) {
-      try {
-        const packument = await fetchPackument(name, clientGone(res));
-        const m = packument && toManifest(packument as Parameters<typeof toManifest>[0], version);
-        if (m) {
-          upstreamMap = new Map(depMap).set(name, m.dependencies ?? []);
-          if (m.service) rootServices = { provides: m.service.provides ?? [], requires: m.service.required ?? [] };
-        }
-      } catch {
-        /* 获取失败就给空根，不阻断 */
-      }
+      const packument = await fetchPackument(name, clientGone(res)).catch(() => undefined);
+      if (packument) manifest = toManifest(packument, version);
+      if (manifest || depMap.has(name)) upstreamMap = new Map(depMap).set(name, manifest?.dependencies ?? []);
     }
     // 插件状态在上面的等待之后读：与下面读的服务登记是同一刻的
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
     // 已加载的插件：提供的服务取本地这份包清单声明的（与未装时取安装源上的清单同一口径），要用的取它的 required
-    const svcOf = new Map(
-      status.map(p => [
-        p.name,
-        {
-          provides: local.get(p.name)?.provides ?? [],
-          requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
-        },
-      ]),
-    );
-    // upstream 放宽 isRelevant 到 @aalis scope：看得见缺失的生态依赖（中断），又不带 express 这类库噪声。
-    const isRelevant = (n: string) => upstreamMap.has(n) || n.startsWith('@aalis/');
+    const svcOf = new Map<string, NonNullable<DependencyNode['services']>>();
+    for (const p of status) {
+      if (version && p.name === name) continue;
+      svcOf.set(p.name, {
+        provides: local.get(p.name)?.provides ?? [],
+        requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
+      });
+    }
+    if (manifest?.service && !svcOf.has(name)) {
+      svcOf.set(name, { provides: manifest.service.provides ?? [], requires: manifest.service.required ?? [] });
+    }
     const annotate = (node: DependencyNode): DependencyNode => ({
       ...node,
-      services: svcOf.get(node.name) ?? (node.name === name ? rootServices : undefined),
+      services: svcOf.get(node.name),
       children: node.children.map(annotate),
     });
-    const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream', { isRelevant }));
+    const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream'));
     const downstream = annotate(buildDependencyChain(name, depMap, 'downstream'));
     // 实际服务表包含根上登记的服务；只读登记元数据，不取服务实例，按当前偏好的次序展示第一家条目算数的提供者：
     // 与判缺同样只认 liveSeats 给的登记方，已被拿下、条目还没撤回的不点名
     const live = liveSeats(status);
-    const required = (svcOf.get(name)?.requires ?? rootServices?.requires ?? []).map(svc => {
+    const required = (svcOf.get(name)?.requires ?? []).map(svc => {
       const provider = caps.services.inspect(svc).find(info => live.has(info.seat));
       return {
         service: svc,
@@ -1102,12 +1066,21 @@ export function registerMarketplaceRoutes(
     res.json({
       upstream,
       downstream,
-      services: { required, provides: svcOf.get(name)?.provides ?? rootServices?.provides ?? [] },
+      services: { required, provides: svcOf.get(name)?.provides ?? [] },
       // 卸载会断服务的依赖者，供卸载弹窗预警；与 package-manager 卸载闸同一份判定。
       // 服务缺席时卸载本就不可用（503），不需要预警。
       serviceDependents: caps.packageManager.present ? caps.packageManager.use.serviceDependents(name) : [],
     });
   });
+
+  /** 源上没有这个版本回 false，版本表或该版本的清单损坏则无法核实。 */
+  const hasVersion = async (name: string, version: string, signal: AbortSignal) => {
+    const packument = await fetchPackument(name, signal).catch(() => undefined);
+    const versions = packument?.versions;
+    if (!isRecord(versions)) return undefined;
+    if (!Object.hasOwn(versions, version)) return false;
+    return isRecord(versions[version]) ? true : undefined;
+  };
 
   // 安装：owner 级（安装第三方代码 = 高危）。
   // 交给 npm 的包名规格在 package-manager 的 validatePackageSpec 里统一校验——那里是所有调用方（含直接拿服务的插件）
@@ -1142,14 +1115,14 @@ export function registerMarketplaceRoutes(
     try {
       if (version !== undefined) {
         // 包信息取不到（安装源查不到、非 2xx、连不上）回 502 说查不到，与带渠道的批量更新同一条，不说成版本不可用
-        const packument = await fetchPackument(npmPkg, clientGone(res)).catch(() => undefined);
-        if (!packument) {
+        const available = await hasVersion(npmPkg, version, clientGone(res));
+        if (available === undefined) {
           res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: npmPkg }) });
           return;
         }
         const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(npmPkg) : undefined;
         if (
-          !packument.versions?.[version] ||
+          !available ||
           !allowedInChannel(version, requestedChannel) ||
           (local?.version && !isUpgrade(local.version, version))
         ) {
@@ -1175,7 +1148,7 @@ export function registerMarketplaceRoutes(
       res.status(400).json({ error: t('nameNotString') });
       return;
     }
-    const removeConfig = req.body?.removeConfig ?? false;
+    const { removeConfig = false } = req.body;
     if (typeof removeConfig !== 'boolean') {
       res.status(400).json({ error: t('removeConfigNotBoolean') });
       return;
@@ -1226,21 +1199,14 @@ export function registerMarketplaceRoutes(
       if (requestedChannel !== undefined) {
         // 包信息取不到（安装源查不到、包名不合法、非 2xx、连不上）回 502 说查不到，不说成版本不可用；并发由市场查询共用入口限制
         const gone = clientGone(res);
-        const chosen = await mapMarketplace(targets, gone, target =>
-          fetchPackument(target.name, gone).catch(() => undefined),
-        );
+        const chosen = await mapMarketplace(targets, gone, target => hasVersion(target.name, target.version, gone));
         if (!chosen) return;
-        const unknown = targets.find((_, index) => !chosen[index]);
+        const unknown = targets.find((_, index) => chosen[index] === undefined);
         if (unknown) {
           res.status(502).json({ error: t('marketAvailableVersionUnavailable', { name: unknown.name }) });
           return;
         }
-        if (
-          targets.some(
-            (target, index) =>
-              !chosen[index]?.versions?.[target.version] || !allowedInChannel(target.version, requestedChannel),
-          )
-        ) {
+        if (targets.some((target, index) => !chosen[index] || !allowedInChannel(target.version, requestedChannel))) {
           res.status(409).json({ error: t('marketUpdateVersionUnavailable') });
           return;
         }

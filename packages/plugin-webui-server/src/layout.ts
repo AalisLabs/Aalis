@@ -17,6 +17,7 @@ import {
 } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
+import { isRecord } from './is-record.js';
 import { t } from './texts.js';
 
 /** 私有目录下的布局记录 */
@@ -47,8 +48,6 @@ const TAB_OPERATIONS: ReadonlySet<unknown> = new Set([
 /** 插件标签最多几个：宿主标签总在表里，连同它们不超过 MAX_LAYOUT_ENTRIES */
 const PAGE_TABS_MAX = MAX_LAYOUT_ENTRIES - HOST_PANEL_TABS.length;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const isRefPart = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= REF_MAX_LENGTH;
 

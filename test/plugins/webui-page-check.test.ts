@@ -26,6 +26,10 @@ function problems(page: Record<string, unknown>): string[] {
 }
 
 describe('页面登记的质量门槛', () => {
+  it.each(['', '  '])('登记时拒绝名称为空的动作 %j', name => {
+    expect(problems({ content: [md('p')], actions: { [name]: act() } })).toEqual(['actions：动作的名字要非空']);
+  });
+
   it('合格的页面通过：标签页、带详情的表格、行动作与页面动作、会话面板的 applies', () => {
     const result = checkPage({
       key: 'tasks',

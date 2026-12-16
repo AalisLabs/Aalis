@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { network } from '../../packages/api-network/src/index.js';
 import {
   type App,
   type BoundOf,
@@ -8,10 +9,12 @@ import {
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
+import * as routes from '../../packages/plugin-webui-server/src/route.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { captureRoutes } from '../fixtures/webui-routes.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -91,6 +94,42 @@ async function start() {
 }
 
 describe('本插件偏好的 REST', () => {
+  it('全局和实例偏好只收非空字符串，数组不能选中同名提供者', async () => {
+    const save = vi.fn();
+    const { app, store } = hostedApp({}, { provider: { save } });
+    apps.push(app);
+    provideMemoryStorage(app);
+    for (const definition of providers) await app.plugins.register(definition);
+    const { expressApp, invoke } = captureRoutes();
+    const register = routes.route;
+    const spy = vi
+      .spyOn(routes, 'route')
+      .mockImplementation((_app, key, ...handlers) => register(expressApp, key, ...handlers));
+    try {
+      app.bind({ provide }).provide.use(network, {
+        serve: async () => {
+          throw new Error('不监听端口');
+        },
+      } as never);
+      await app.plugins.register(webuiServerPlugin, { autoOpen: false });
+    } finally {
+      spy.mockRestore();
+    }
+    for (const prefix of ['', '/plugins/:instanceId']) {
+      const key = `POST /api${prefix}/services/:name/prefer`;
+      const params = { name: 'zz-svc', ...(prefix ? { instanceId: 'zz-a' } : {}) };
+      const scope = prefix ? { for: 'zz-a' } : {};
+      save.mockClear();
+      for (const contextId of [['zz-b'], 1, null, '   ']) {
+        expect((await invoke(key, { params, body: { contextId } })).status).toBe(400);
+      }
+      expect(store.getServicePreferences(scope)).toEqual({});
+      expect(save).not.toHaveBeenCalled();
+      expect((await invoke(key, { params, body: { contextId: ' zz-b ' } })).status).toBe(200);
+      expect(store.getServicePreferences(scope)).toEqual({ 'zz-svc': 'zz-b' });
+    }
+  });
+
   it('设：只对那个插件生效，写进文档并落盘，插件列表里看得到；清：回到全局的选择', async () => {
     const { store, saved, call, chosen, listed } = await start();
     const path = '/api/plugins/zz-picky/services/zz-svc/prefer';

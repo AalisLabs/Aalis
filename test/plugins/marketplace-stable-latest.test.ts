@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { selectMarketVersion } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 
 describe('stable marketplace selection', () => {
+  it('构建元数据中的连字符和渠道名不参与渠道判定', () => {
+    for (const version of ['1.0.0+build-1', '1.0.0+build-beta.1', '1.0.0+build-alpha']) {
+      expect(selectMarketVersion({ versions: { [version]: {} } }, 'stable')).toBe(version);
+    }
+    const beta = '1.0.0-beta+build-alpha';
+    expect(selectMarketVersion({ versions: { [beta]: {} } }, 'beta')).toBe(beta);
+  });
+
   it('keeps a valid stable latest tag, otherwise selects the highest published stable version', () => {
     const versions = { '1.2.0': {}, '1.4.0': {}, '2.0.0-beta.2': {} };
     expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' }, versions }, 'stable')).toBe('1.2.0');

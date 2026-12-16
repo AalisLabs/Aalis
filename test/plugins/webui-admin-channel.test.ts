@@ -345,7 +345,11 @@ describe('plugins.changed 合并推', () => {
     const changes = () => frames.filter(json => json === '{"type":"plugins.changed"}').length;
     return { admin, frames, changes };
   }
-  afterEach(() => vi.useRealTimers());
+  // 先撤假定时器上的监视再换回真的：监视留着时，换回之后全局没有 setTimeout
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
 
   it('连着来的只推一次：最后一次之后静 50 毫秒才推，推过之后再来的另起一段；别的事件照常当场推', () => {
     vi.useFakeTimers();
@@ -382,6 +386,16 @@ describe('plugins.changed 合并推', () => {
     expect(changes()).toBe(1);
     vi.advanceTimersByTime(1000);
     expect(changes()).toBe(1);
+  });
+
+  it('主线程忙过了 500 毫秒的上限之后又来一次：定时器的时长是 0，不是负数', () => {
+    vi.useFakeTimers();
+    const delays = vi.spyOn(globalThis, 'setTimeout');
+    const { admin } = channel();
+    admin.send({ type: 'plugins.changed' });
+    vi.setSystemTime(Date.now() + 1000);
+    admin.send({ type: 'plugins.changed' });
+    expect(delays.mock.calls.map(([, ms]) => ms)).toEqual([50, 0]);
   });
 
   it('关掉之后压着的不再推', () => {

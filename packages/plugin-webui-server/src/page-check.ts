@@ -26,6 +26,7 @@ import {
   type PagePlacement,
 } from '@aalis/api-webui';
 import { isTextRef } from '@aalis/schema-i18n';
+import { isRecord } from './is-record.js';
 
 /** 有数据源的组件 */
 export type SourceComponent = Exclude<PageComponentDefinition<string, PageContext>, { type: 'actions' }>;
@@ -37,12 +38,12 @@ export interface CheckedSource {
 }
 
 /** 核过的动作：调用时按 row 决定收不收 rowKey，按 input 校验输入 */
-export type CheckedAction = ActionView & {
+type CheckedAction = ActionView & {
   handler(args: { rowKey?: string; input?: Record<string, unknown>; ctx: PageContext }): unknown;
 };
 
 /** 插件前端的数据源：按 input 校验输入 */
-export interface CheckedFrameSource {
+interface CheckedFrameSource {
   input?: ActionInputFields;
   data(args: { input?: Record<string, unknown>; ctx: PageContext }): unknown;
 }
@@ -86,8 +87,6 @@ const COMPONENT_KEYS: Record<string, string[]> = {
   actions: [...COMMON_KEYS, 'actions'],
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 标识：非空字符串 */
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 /** 给人看的文字：非空字符串或文字对象 */
@@ -143,6 +142,10 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
   const actions = new Map<string, CheckedAction>();
   if (page.actions !== undefined && !isRecord(page.actions)) fail('actions', '要是对象');
   for (const [name, action] of Object.entries(isRecord(page.actions) ? page.actions : {})) {
+    if (!isName(name)) {
+      fail('actions', '动作的名字要非空');
+      continue;
+    }
     const path = `actions.${name}`;
     if (!isRecord(action)) {
       fail(path, '要是对象');

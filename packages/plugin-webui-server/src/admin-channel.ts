@@ -73,7 +73,7 @@ export function createAdminChannel(logger: Logger, match: (filter: LogFilter) =>
           pending = undefined;
           broadcast(PLUGINS_CHANGED, clients);
         },
-        Math.min(CHANGED_QUIET_MS, since + CHANGED_MAX_MS - now),
+        Math.max(0, Math.min(CHANGED_QUIET_MS, since + CHANGED_MAX_MS - now)),
       );
       pending = { since, timer };
       return;

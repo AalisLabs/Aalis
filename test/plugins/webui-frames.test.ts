@@ -125,6 +125,45 @@ describe('插件前端的登记', () => {
     pages.dispose();
   });
 
+  it('动作与数据源只在省略输入时用默认值，显式 null 回 400 且不执行', async () => {
+    const { pages } = registry();
+    const { module } = framePackage(tempDir());
+    const input = { x: { type: 'string', label: '字段', default: '默认' } } as const;
+    const calls: unknown[] = [];
+    const ctx = { caller: { platform: 'webui', userId: 'console' } };
+    try {
+      pages.addPage(
+        {
+          key: 'board',
+          title: '看板',
+          frame: { module },
+          sources: { read: { input, data: ({ input }) => calls.push(input) } },
+          actions: {
+            submit: {
+              label: '提交',
+              effect: 'write',
+              input,
+              handler: ({ input }) => {
+                calls.push(input);
+              },
+            },
+          },
+        },
+        OWNER,
+      );
+      const act = (body: object) => pages.act(OWNER, 'board', 'submit', body, ctx, 'local');
+      const data = (query: Record<string, unknown>) => pages.data(OWNER, 'board', 'read', query, ctx);
+      expect((await act({ input: null })).status).toBe(400);
+      expect((await data({ input: 'null' })).status).toBe(400);
+      expect(calls).toEqual([]);
+      expect((await act({})).status).toBe(200);
+      expect((await data({})).status).toBe(200);
+      expect(calls).toEqual([{ x: '默认' }, { x: '默认' }]);
+    } finally {
+      pages.dispose();
+    }
+  });
+
   it('插件名取实例 id 第一个「:」之前的部分', () => {
     const { module } = framePackage(tempDir());
     const { pages, logs, tokenOf } = registry();

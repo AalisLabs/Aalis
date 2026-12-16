@@ -39,6 +39,11 @@ import { t } from '../texts.js';
 const issuesText = (issues: readonly SchemaIssue[]) =>
   textClauses(issues.map(issue => t('issue', { path: issue.path, reason: issue.text })));
 
+const invalidConfig = (issues: SchemaIssue[]) => ({
+  error: t('configInvalid', { issues: issuesText(issues) }),
+  issues: issueViews(issues),
+});
+
 /** 回执的主句后接一句插件没落在预期状态的说明（以分号相连），没有时只是主句 */
 const withAside = (text: TextRef, aside: TextRef | undefined) => (aside ? textClauses([text, aside]) : text);
 
@@ -139,10 +144,10 @@ function countSecretRefs(value: unknown, into: Record<string, number> = {}): Rec
  * 修好还用得上）
  */
 function leftoverOf(
-  pm: Pick<PluginManagerService, 'getStatus'>,
+  status: readonly PluginStatusEntry[],
   source: PluginRoutesCaps['source'],
 ): (instanceId: string) => boolean {
-  const modules = new Set(pm.getStatus().map(entry => entry.name));
+  const modules = new Set(status.map(entry => entry.name));
   return instanceId => {
     const { moduleName } = parseInstanceId(instanceId);
     return !modules.has(moduleName) && !(source.present && source.use.loadFailure(moduleName) !== undefined);
@@ -210,6 +215,11 @@ function refuse(
   }
 }
 
+/** 后缀实例由配置段定义。段已移除时正等着卸载，与宿主拒绝配置更新的判据一致。 */
+function awaitsUnload(doc: HostConfig, instanceId: string): boolean {
+  return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(doc.get('plugins'), instanceId);
+}
+
 /** 插件管理 + 全局配置路由用到的能力 */
 interface PluginRoutesCaps {
   restart: Pick<ServiceSelection<HostRestart>, 'use'>;
@@ -234,6 +244,12 @@ interface PluginRoutesCaps {
 
 /** 注册插件管理 + 全局配置相关 REST 路由 */
 export function registerPluginRoutes(expressApp: express.Express, caps: PluginRoutesCaps): void {
+  const managerOr500 = (res: express.Response<ErrorResponse>) => {
+    const pm = caps.plugins.present ? caps.plugins.use : undefined;
+    if (!pm) res.status(500).json({ error: t('noPluginManager') });
+    return pm;
+  };
+
   /** 配置文档由宿主提供；没有时读写文档的路由一律 503，与扫描、市场路由的缺席口径一致 */
   const docOr503 = (res: express.Response<ErrorResponse>): HostConfig | undefined => {
     const doc = caps.hostConfig.present ? caps.hostConfig.use : undefined;
@@ -338,7 +354,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         error: failureText(p),
       };
     });
-    const leftover = leftoverOf(pm, caps.source);
+    const leftover = leftoverOf(status, caps.source);
     const leftovers = Object.keys(sections)
       .filter(leftover)
       .map(instanceId => ({ instanceId, config: sections[instanceId] }));
@@ -353,7 +369,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       plugins,
       leftovers,
       unreferencedSecrets: doc?.unreferencedSecrets() ?? [],
-      secretRefCounts: doc ? countSecretRefs(doc.getAll().plugins) : {},
+      secretRefCounts: countSecretRefs(sections),
     });
   });
 
@@ -445,11 +461,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
 
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
 
@@ -499,10 +512,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       preExisting.set(key, left - 1);
       return left <= 0;
     });
-    if (issues.length > 0) {
-      res.status(400).json({ error: t('configInvalid', { issues: issuesText(issues) }), issues: issueViews(issues) });
-      return;
-    }
+    if (issues.length > 0) return res.status(400).json(invalidConfig(issues));
 
     // 运行态、文档、密钥与落盘由宿主一步完成，重载受理了就落盘、不等它做完：解析出的配置与运行态相同、实例不在 error 态时
     // 不重建插件（reload 会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
@@ -557,14 +567,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 启用插件
   route(expressApp, 'POST /api/plugins/:name/enable', async (req, res) => {
     const pluginName = req.params.name;
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
-    if (pm.enable(pluginName) === false) {
+    if (awaitsUnload(doc, pluginName) || pm.enable(pluginName) === false) {
       refuse(pm, res, pluginName, 'enable');
       return;
     }
@@ -584,14 +591,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   route(expressApp, 'POST /api/plugins/:name/disable', async (req, res) => {
     const pluginName = req.params.name;
     if (refuseSelf(res, pluginName)) return;
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
-    if (pm.disable(pluginName) === false) {
+    if (awaitsUnload(doc, pluginName) || pm.disable(pluginName) === false) {
       refuse(pm, res, pluginName, 'disable');
       return;
     }
@@ -606,11 +610,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 重载：拆掉当前激活再按原配置重新激活，不写配置文件；失败的插件重载即重试
   route(expressApp, 'POST /api/plugins/:name/reload', async (req, res) => {
     const pluginName = req.params.name;
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     if (pm.getPlugin(pluginName)?.state === 'disabled') {
       res.status(409).json({ error: t('reloadDisabled', { name: pluginName }) });
       return;
@@ -670,11 +671,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('configNotObject') });
       return;
     }
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
     // 实例创建编排（配置文件编排属管理面,内核只出 register 机制）：
@@ -705,10 +703,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const schema = sourceModule.configSchema;
     const submitted = config as Record<string, unknown>;
     const issues = validateConfig(schema, submitted).filter(i => i.kind === 'invalid');
-    if (issues.length > 0) {
-      res.status(400).json({ error: t('configInvalid', { issues: issuesText(issues) }), issues: issueViews(issues) });
-      return;
-    }
+    if (issues.length > 0) return res.status(400).json(invalidConfig(issues));
     // 宿主登记受理了就落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
     let result: ApplyPluginConfigResult;
     try {
@@ -751,11 +746,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 删除插件多实例
   route(expressApp, 'DELETE /api/plugins/:instanceId/instance', async (req, res) => {
     const instanceId = req.params.instanceId;
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
     // 实例删除编排：主实例保护 → 移除配置条目与禁用标记（同名重建时不再以禁用态登记）并落盘 → unload（去掉它之后站不住的插件随它一批关）。
@@ -783,14 +775,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 由宿主随之删掉。没写进文件时撤回文档里的改动，口径同删实例
   route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', async (req, res) => {
     const instanceId = req.params.instanceId;
-    const pm = caps.plugins.present ? caps.plugins.use : undefined;
-    if (!pm) {
-      res.status(500).json({ error: t('noPluginManager') });
-      return;
-    }
+    const pm = managerOr500(res);
+    if (!pm) return;
     const doc = docOr503(res);
     if (!doc) return;
-    if (!Object.hasOwn(doc.getAll().plugins, instanceId) || !leftoverOf(pm, caps.source)(instanceId)) {
+    if (!Object.hasOwn(doc.getAll().plugins, instanceId) || !leftoverOf(pm.getStatus(), caps.source)(instanceId)) {
       res.status(400).json({ error: t('notLeftover', { instance: instanceId }) });
       return;
     }

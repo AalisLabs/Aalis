@@ -8,7 +8,7 @@ import {
   classifySystemComponent,
   findPackageDependents,
   type LocalPkgInfo,
-  matchesQuery,
+  queryMatcher,
   resolveLocalInfo,
   selectMarketVersion,
   sortSystemComponents,
@@ -24,7 +24,7 @@ import {
 /** 什么都查不到：安装源上没有最新版，本地没装 */
 const none = () => undefined;
 
-describe('buildSearchUrl（单类型关键词；调用方对四类各发一条再合并 = OR）', () => {
+describe('buildSearchUrl（单类型关键词；逐类检索，合并所选类型）', () => {
   it('只按该 keyword（npm 的 keywords 逗号是 AND，故不合并成一条）', () => {
     expect(buildSearchUrl('aalis-util', 'https://registry.npmjs.org', 0)).toBe(
       'https://registry.npmjs.org/-/v1/search?text=keywords%3Aaalis-util&size=100',
@@ -110,7 +110,7 @@ describe('toMarketplacePackages（响应映射 + 已装 + 官方标注 + 富信�
             links: { npm: 'https://npm/x', homepage: 'https://home' },
           },
           score: { final: 0.8, detail: { quality: 0.9, popularity: 0.5, maintenance: 0.7 } },
-          downloads: { monthly: 12345, weekly: 3000 },
+          downloads: { monthly: 12345 },
           flags: { insecure: 1 },
           updated: '2026-06-01T00:00:00.000Z',
         },
@@ -126,8 +126,7 @@ describe('toMarketplacePackages（响应映射 + 已装 + 官方标注 + 富信�
     expect(p.links).toEqual({ npm: 'https://npm/x', homepage: 'https://home' });
   });
 
-  it('空响应返回空数组（降级安全）', () => {
-    expect(toMarketplacePackages({}, new Set(), none, none)).toEqual([]);
+  it('空目录返回空数组', () => {
     expect(toMarketplacePackages({ objects: [] }, new Set(), none, none)).toEqual([]);
   });
 });
@@ -159,13 +158,13 @@ describe('buildDependencyChain（import 链路树：传递、环/深度守卫、
   ]);
   const names = (n: { children: { name: string }[] }) => n.children.map(c => c.name);
 
-  it('upstream：传递展开依赖；第三方库（express）被 isRelevant 默认滤掉', () => {
+  it('upstream：传递展开依赖；滤掉图外的普通第三方库', () => {
     const t = buildDependencyChain('@aalis/plugin-a', depMap, 'upstream');
     expect(names(t)).toEqual(['@aalis/plugin-b']); // express 被滤
     expect(t.children[0].children.map(c => c.name)).toEqual(['@aalis/util-c']); // 传递到 c
   });
   it('upstream：依赖缺失 → present=false 且不再下钻（中断）', () => {
-    const t = buildDependencyChain('@aalis/plugin-e', depMap, 'upstream', { isRelevant: () => true });
+    const t = buildDependencyChain('@aalis/plugin-e', depMap, 'upstream');
     expect(t.children[0]).toMatchObject({ name: '@aalis/plugin-f', present: false, children: [] });
   });
   it('downstream：谁依赖它，传递；不因 target 未装而中断', () => {
@@ -184,18 +183,19 @@ describe('buildDependencyChain（import 链路树：传递、环/深度守卫、
       ['a', ['b']],
       ['b', ['a']],
     ]);
-    const t = buildDependencyChain('a', cyclic, 'upstream', { isRelevant: () => true });
+    const t = buildDependencyChain('a', cyclic, 'upstream');
     expect(t.children[0].name).toBe('b');
     expect(t.children[0].children[0]).toMatchObject({ name: 'a', children: [] }); // 回到 a 即停
   });
-  it('深度上限：maxDepth 截断', () => {
-    const chain = new Map<string, string[]>([
-      ['a', ['b']],
-      ['b', ['c']],
-      ['c', ['d']],
-    ]);
-    const t = buildDependencyChain('a', chain, 'upstream', { isRelevant: () => true, maxDepth: 1 });
-    expect(t.children[0]).toMatchObject({ name: 'b', children: [] }); // depth 1 即停，不展开 c
+  it('根为第零层，依赖树展开到第八层为止', () => {
+    const chain = new Map<string, string[]>();
+    for (let i = 0; i < 10; i++) chain.set(String(i), [String(i + 1)]);
+    let node = buildDependencyChain('0', chain, 'upstream');
+    for (let i = 1; i <= 8; i++) {
+      expect(names(node)).toEqual([String(i)]);
+      node = node.children[0];
+    }
+    expect(node.children).toEqual([]);
   });
 });
 
@@ -213,9 +213,13 @@ describe('toManifest（packument → 装前能力清单）', () => {
       },
     };
     expect(toManifest(packument)).toEqual({
-      service: { required: ['llm'], optional: ['memory'], provides: ['x'] },
+      service: { required: ['llm'], provides: ['x'] },
       dependencies: ['@aalis/api-llm', 'zod', '@aalis/core'], // deps+peer 并集去重、剔版本
     });
+  });
+
+  it('服务声明不是对象时不把它标到依赖图上', () => {
+    expect(toManifest({ versions: { '1.0.0': { aalis: { service: [] } } } }, '1.0.0')?.service).toBeUndefined();
   });
 
   it('无 aalis.service / 无依赖时 service=undefined、dependencies=[]', () => {
@@ -253,16 +257,17 @@ describe('toManifest（packument → 装前能力清单）', () => {
       versions: {
         '1.0.0': {
           // 对象混进 required 会让 React 渲染抛 'Objects are not valid as a React child'
-          aalis: { service: { required: [{ evil: 1 }, 'llm'], provides: 'not-an-array' } as never },
+          aalis: { service: { required: [{ evil: 1 }, 'llm'], provides: 'not-an-array' } },
         },
       },
     });
     expect(m?.service).toEqual({ required: ['llm'], provides: [] });
   });
 
-  it('无 latest tag 返回 null（降级安全）', () => {
+  it('没有最新标签或查不到指定版本时返回 null', () => {
     expect(toManifest({})).toBeNull();
     expect(toManifest({ versions: {} })).toBeNull();
+    expect(toManifest({ versions: {} }, '1.0.0')).toBeNull();
   });
 });
 
@@ -306,9 +311,9 @@ describe('classifyPackage（按类型关键词分类）', () => {
     const pkgs = toMarketplacePackages(
       {
         objects: [
-          { package: { name: '@aalis/plugin-llm-openai', version: '1.0.0', keywords: ['aalis-plugin'] } },
-          { package: { name: '@aalis/api-tools', version: '1.0.0', keywords: ['aalis-api'] } },
-          { package: { name: '@aalis/plugin-webui-client', version: '1.0.0', keywords: ['aalis-interface'] } },
+          { package: { name: '@aalis/plugin-llm-openai', keywords: ['aalis-plugin'] } },
+          { package: { name: '@aalis/api-tools', keywords: ['aalis-api'] } },
+          { package: { name: '@aalis/plugin-webui-client', keywords: ['aalis-interface'] } },
         ],
       },
       new Set(),
@@ -344,20 +349,18 @@ describe('resolveLocalInfo（三路信号汇总；两种部署形态各有陷阱
     expect(resolveLocalInfo(undefined, { version: '0.9.0', provides: [] }, undefined)?.origin).toBe('transitive');
   });
 
-  it('monorepo 形态：resolve 不到但扫描扫得到 → workspace，不是 transitive', () => {
-    // 实测：本仓库 @aalis/plugin-commands 不在根 dependencies 且从仓库根 resolve 失败，
-    // 但它是 packages/ 下的工作区源码。若沿用 classifyDepSpec(undefined) 会误判为「依赖引入」。
+  it('只扫描到时，来源为工作区，版本来自扫描', () => {
     const info = resolveLocalInfo(undefined, undefined, { version: '0.9.0', provides: [] });
-    expect(info?.origin).toBe('workspace');
-    // 版本取自扫描时读到的那份 package.json。不带上它，前端的 `resolved ?? version` 兜底就会
-    // 把 npm latest 当成已装版本显示——实测本仓库 93 张卡片里 91 张显示的是远端版本号。
-    expect(info?.version, '工作区包的版本来自扫描').toBe('0.9.0');
+    expect(info).toMatchObject({ origin: 'workspace', version: '0.9.0' });
   });
 
-  it('monorepo 形态：根声明 workspace: 且能 resolve → workspace（本仓库 @aalis/core 即如此）', () => {
-    expect(
-      resolveLocalInfo('workspace:*', { version: '0.9.1', provides: [] }, { version: '0.9.1', provides: [] })?.origin,
-    ).toBe('workspace');
+  it('安装集与扫描都有时优先使用安装集，来源按根声明判定', () => {
+    const info = resolveLocalInfo(
+      'workspace:*',
+      { version: '0.9.1', provides: [] },
+      { version: '0.9.0', provides: [] },
+    );
+    expect(info).toMatchObject({ origin: 'workspace', version: '0.9.1' });
   });
 
   it('三路都没有 → undefined（未安装）', () => {
@@ -391,21 +394,17 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
     ['@aalis/api-c', { version: '0.9.0', origin: 'transitive', keywords: ['aalis-api'], provides: [] }],
   ]);
 
-  it('只收带 Aalis 类型关键词的包，按名排序', () => {
-    expect(toLocalPackages(local).map(p => p.name)).toEqual(['@aalis/api-c', '@aalis/plugin-a', '@aalis/plugin-b']);
-  });
-
-  it('剔掉无关第三方库（express 不该出现在插件市场里）', () => {
-    expect(toLocalPackages(local).some(p => p.name === 'express')).toBe(false);
+  it('只收带 Aalis 类型关键词的包，剔除普通第三方库后按名排序', () => {
+    expect(toLocalPackages(local, '').map(p => p.name)).toEqual(['@aalis/api-c', '@aalis/plugin-a', '@aalis/plugin-b']);
   });
 
   it('离线时 version 用本地版本占位，故 resolved === version → 前端不会误报「可更新」', () => {
-    const a = toLocalPackages(local).find(p => p.name === '@aalis/plugin-a');
+    const a = toLocalPackages(local, '').find(p => p.name === '@aalis/plugin-a');
     expect(a?.version).toBe(a?.resolved);
   });
 
   it('如实带出 origin 与 request，供前端区分工作区 / 传递依赖 / 可更新', () => {
-    const byName = new Map(toLocalPackages(local).map(p => [p.name, p]));
+    const byName = new Map(toLocalPackages(local, '').map(p => [p.name, p]));
     expect(byName.get('@aalis/plugin-a')?.origin).toBe('workspace');
     expect(byName.get('@aalis/plugin-b')?.origin).toBe('registry');
     expect(byName.get('@aalis/api-c')?.origin).toBe('transitive');
@@ -413,8 +412,8 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
   });
 
   it('全部标 installed（本地扫出来的必然已装）+ 按 scope 标官方', () => {
-    for (const p of toLocalPackages(local)) expect(p.installed).toBe(true);
-    expect(toLocalPackages(local).every(p => p.official)).toBe(true);
+    for (const p of toLocalPackages(local, '')) expect(p.installed).toBe(true);
+    expect(toLocalPackages(local, '').every(p => p.official)).toBe(true);
   });
 
   it('卡片带上本地 package.json 的显示名，没有的不带', () => {
@@ -422,7 +421,7 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
       ['@aalis/plugin-a', { origin: 'registry', keywords: ['aalis-plugin'], displayName: '甲插件', provides: [] }],
       ['@aalis/plugin-b', { origin: 'registry', keywords: ['aalis-plugin'], provides: [] }],
     ]);
-    expect(toLocalPackages(shown).map(p => [p.name, p.displayName])).toEqual([
+    expect(toLocalPackages(shown, '').map(p => [p.name, p.displayName])).toEqual([
       ['@aalis/plugin-a', '甲插件'],
       ['@aalis/plugin-b', undefined],
     ]);
@@ -447,7 +446,7 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
     expect(names('browser')).toEqual(['@aalis/plugin-b']);
     expect(names('aalis-api')).toEqual(['@aalis/api-c']);
     expect(names('embedding'), '按提供的服务搜').toEqual(['@aalis/plugin-a']);
-    expect(toLocalPackages(described).find(p => p.name === '@aalis/plugin-a')?.provides).toEqual(['embedding']);
+    expect(toLocalPackages(described, '').find(p => p.name === '@aalis/plugin-a')?.provides).toEqual(['embedding']);
     expect(names('')).toEqual(['@aalis/api-c', '@aalis/plugin-a', '@aalis/plugin-b']);
   });
 });
@@ -525,32 +524,32 @@ describe('toMarketplacePackages 的本地实况注入', () => {
   });
 });
 
-describe('matchesQuery（检索结果按搜索词本地过滤：包名、描述、关键词与提供的服务）', () => {
+describe('queryMatcher（检索结果按搜索词本地过滤：包名、描述、关键词与提供的服务）', () => {
   const pkg = { name: '@aalis/plugin-memory-vector', description: 'Vector recall', keywords: ['aalis-plugin', 'rag'] };
 
   it('在包名、描述、关键词里做不区分大小写的包含匹配', () => {
-    expect(matchesQuery(pkg, 'memory')).toBe(true);
-    expect(matchesQuery(pkg, 'RECALL')).toBe(true);
-    expect(matchesQuery(pkg, 'rag')).toBe(true);
-    expect(matchesQuery(pkg, 'browser')).toBe(false);
+    expect(queryMatcher('memory')(pkg)).toBe(true);
+    expect(queryMatcher('RECALL')(pkg)).toBe(true);
+    expect(queryMatcher('rag')(pkg)).toBe(true);
+    expect(queryMatcher('browser')(pkg)).toBe(false);
   });
 
   it('显示名同样参与匹配', () => {
-    expect(matchesQuery({ ...pkg, displayName: '向量记忆' }, '向量')).toBe(true);
-    expect(matchesQuery(pkg, '向量')).toBe(false);
+    expect(queryMatcher('向量')({ ...pkg, displayName: '向量记忆' })).toBe(true);
+    expect(queryMatcher('向量')(pkg)).toBe(false);
   });
 
   it('提供的服务同样参与匹配', () => {
-    expect(matchesQuery({ ...pkg, provides: ['embedding'] }, 'EMBEDDING')).toBe(true);
-    expect(matchesQuery({ ...pkg, provides: ['embedding'] }, 'vector embedding')).toBe(true);
-    expect(matchesQuery(pkg, 'embedding')).toBe(false);
+    expect(queryMatcher('EMBEDDING')({ ...pkg, provides: ['embedding'] })).toBe(true);
+    expect(queryMatcher('vector embedding')({ ...pkg, provides: ['embedding'] })).toBe(true);
+    expect(queryMatcher('embedding')(pkg)).toBe(false);
   });
 
   it('空格分词后每个词都要命中；空搜索词全部保留', () => {
-    expect(matchesQuery(pkg, 'vector rag')).toBe(true);
-    expect(matchesQuery(pkg, 'vector browser')).toBe(false);
-    expect(matchesQuery(pkg, '')).toBe(true);
-    expect(matchesQuery({ name: 'x' }, '  ')).toBe(true);
+    expect(queryMatcher('vector rag')(pkg)).toBe(true);
+    expect(queryMatcher('vector browser')(pkg)).toBe(false);
+    expect(queryMatcher('')(pkg)).toBe(true);
+    expect(queryMatcher('  ')({ name: 'x' })).toBe(true);
   });
 });
 
