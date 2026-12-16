@@ -98,7 +98,7 @@ function foldersIn(root: string): Folder[] {
  *   插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下同名的包顶掉。
  * - 每接一次是一个来源：描述符与导入出来的定义记的是这一次，不是目录的路径。撤掉之后同一个目录再接上是新的一次，先前那一次
  *   发现的包不再导入，已导入的定义算来源已撤掉（`stale`）。在途的导入落定时这一次已被撤掉的，导入失败。
- *   按对一遍时卸下的判据已认不出这个包（文件夹删了、换成了符号链接、包清单读不出、不再带 aalis-plugin 关键词或不再是这个名字），
+ *   按对一遍时卸下的判据已认不出这个包（文件夹删了、看不了、换成了符号链接、包清单读不出、不再带 aalis-plugin 关键词或不再是这个名字），
  *   或入口文件已不在盘上的，同样算来源已撤掉。别处在途的导入落定之前目录对过一遍的，那时它还没登记，无从卸下。
  *   同名的几份里谁占住名字不在这里看，由对一遍处理。
  * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
@@ -132,7 +132,8 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     }
     const definition = await importPluginDefinition(desc, undefined, logger, fresh);
     if (!live(source)) throw detached();
-    if (definition) origin.set(definition, { source, desc });
+    // 名字与包名不符的由发现驱动拒载，不记来源：两个包可以交出同一个定义对象，它可能就是别处登记着的那一份
+    if (definition?.name === desc.name) origin.set(definition, { source, desc });
     return definition;
   };
   const load = (desc: PluginDescriptor, logger: Logger, fresh: boolean) => {
@@ -172,7 +173,12 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       if (!live(from.source)) return true;
       const { name, source: entry, metadata } = from.desc;
       const dir = metadata?.dir as string;
-      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return true;
+      try {
+        if (!lstatSync(dir).isDirectory()) return true;
+      } catch {
+        // 看不了（文件夹没了，上一层已不是目录或进不去）：同样认不出这个包
+        return true;
+      }
       const manifest = readManifest(dir);
       return !declaresPlugin(manifest) || manifest?.name !== name || !existsSync(entry);
     },

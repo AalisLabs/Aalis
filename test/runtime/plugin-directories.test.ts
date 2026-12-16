@@ -225,11 +225,12 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
     const calls: string[] = [];
     const { loader, dir } = wrap({ load: recording(calls, 'load'), reload: recording(calls, 'reload') });
     loader.attach(dir, () => false).detach();
-    loader.attach(dir, () => false);
+    const attached = loader.attach(dir, () => false);
     expect(await loader.discover(logger)).toEqual([desc]);
     await loader.load(desc, logger);
     await loader.reload?.(desc, logger);
     expect(calls).toEqual(['load zz-hosted', 'reload zz-hosted']);
+    attached.detach();
   });
 
   it('它没有 reload 时，reload 退化为它的 load', async () => {
@@ -254,10 +255,11 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
     const none = () => false;
     expect(() => loader.attach('relative/plugins', none)).toThrow(/absolute/);
     expect(() => loader.attach(join(dir, 'missing'), none)).toThrow(/ENOENT/);
-    loader.attach(dir, none);
+    const attached = loader.attach(dir, none);
     symlinkSync(dir, join(dir, 'alias'));
     expect(() => loader.attach(dir, none)).toThrow(/already attached/);
     expect(() => loader.attach(join(dir, 'alias'), none)).toThrow(/already attached/);
+    attached.detach();
   });
 });
 
@@ -983,10 +985,18 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
   afterEach(async () => {
     vi.unstubAllGlobals();
     await app.stop();
+    // 停机之后的 remove 只摘掉目录：它登记的模块解析钩子是进程级的，不随 App 停掉
+    await Promise.all(attached.splice(0).map(directory => directory.remove()));
     rmSync(root, { recursive: true, force: true });
   });
 
-  const attach = (): PluginDirectory => attachPluginDirectory(app, discovery, loader, root, { shared: () => false });
+  const attached: PluginDirectory[] = [];
+  /** 把 root 下的子目录 sub（缺省是 root 自己）接成一个来源，用例结束时摘掉 */
+  const attach = (sub = ''): PluginDirectory => {
+    const directory = attachPluginDirectory(app, discovery, loader, join(root, sub), { shared: () => false });
+    attached.push(directory);
+    return directory;
+  };
   /** 在 root 下的 folder 里写一个插件包，入口在包根 */
   const plugin = (folder: string, manifest: Record<string, unknown>, source: string): void => {
     mkdirSync(join(root, folder), { recursive: true });
@@ -1099,6 +1109,40 @@ describe('接上的目录：真实的加载器与发现驱动', () => {
     await syncing;
     await second.remove();
     expect(app.plugins.getPlugin('zz-gated')).toBeUndefined();
+  });
+
+  it('导入途中另一个接着的目录换成了普通文件：它的包不登记，同一批里别的目录的包照常登记', async () => {
+    const started = deferred();
+    const gate = deferred();
+    vi.stubGlobal('zzPluginGate', () => {
+      started.resolve();
+      return gate.promise;
+    });
+    plugin('a/good', { name: 'zz-good' }, bare('zz-good'));
+    plugin('b/moving', { name: 'zz-moving' }, `await globalThis.zzPluginGate();\n${bare('zz-moving')}`);
+    attach('a');
+    attach('b');
+    const scanning = discovery.rescan();
+    await started.promise;
+    renameSync(join(root, 'b'), join(root, 'old'));
+    writeFileSync(join(root, 'b'), '');
+    gate.resolve();
+    await scanning;
+    expect(app.plugins.getStatus().map(status => [status.name, status.state])).toEqual([['zz-good', 'active']]);
+  });
+
+  it('另一个目录里名字不符而被拒载的包交出同一份定义：那份定义记着的来源不变，撤掉原来的目录照样卸下它', async () => {
+    vi.stubGlobal('zzSharedDefinition', { name: 'zz-first', apply() {} });
+    const source = 'export default globalThis.zzSharedDefinition;';
+    plugin('a/first', { name: 'zz-first' }, source);
+    const first = attach('a');
+    await first.sync();
+    expect(app.plugins.getPlugin('zz-first')?.state).toBe('active');
+    plugin('b/second', { name: 'zz-second' }, source);
+    await attach('b').sync();
+    expect(discovery.loadFailure('zz-second')).toBeDefined();
+    await first.remove();
+    expect(app.plugins.getPlugin('zz-first')).toBeUndefined();
   });
 
   it('撤掉之后再调旧句柄的 remove：后来接上的那一次与它装的插件不受影响', async () => {
