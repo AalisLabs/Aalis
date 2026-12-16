@@ -144,7 +144,8 @@
   border-radius: var(--radius-sm);
 }
 
-.page-file {
+.page-file,
+.page-row-actions [data-wide] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -153,12 +154,6 @@
 .page-row-actions {
   display: inline-flex;
   align-items: center;
-}
-
-.page-row-actions [data-wide] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .page-row-busy {

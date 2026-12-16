@@ -76,8 +76,10 @@ function groupsOf(rows: readonly PluginRow[]): PluginGroup[] {
     }));
 }
 
-/** 筛选：留下自己或其余实例满足 keep 的插件，其余实例只留满足的 */
-function narrow(groups: PluginGroup[], keep: (row: PluginRow) => boolean): PluginGroup[] {
+/** 筛选：留下自己或其余实例符合筛选条件的插件，其余实例只留满足的 */
+function narrow(groups: PluginGroup[], needle: string, problemsOnly: boolean): PluginGroup[] {
+  if (!needle && !problemsOnly) return groups;
+  const keep = (row: PluginRow) => (!problemsOnly || hasProblem(row)) && (!needle || pluginMatches(row, needle));
   return groups.flatMap(group => {
     const items = group.items.flatMap(({ main, others }) => {
       const kept = others.filter(keep);
@@ -96,10 +98,7 @@ export function PluginTree() {
   const [problemsOnly, setProblemsOnly] = useState(false);
   const onMarket = useLocation().pathname === paths.market;
   const needle = lower(query.trim());
-  const groups = narrow(
-    groupsOf(plugins ?? []),
-    row => (!problemsOnly || hasProblem(row)) && pluginMatches(row, needle),
-  );
+  const groups = narrow(groupsOf(plugins ?? []), needle, problemsOnly);
   const rescan = () =>
     action.run(
       'rescan',

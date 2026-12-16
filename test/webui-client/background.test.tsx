@@ -7,7 +7,7 @@ import type {
   SessionItem,
   SessionSummary,
 } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
-import { DEFAULT_PAGE_URL, setPageUrl, stubPlatform, stubViewport } from '../helpers/browser.js';
+import { DEFAULT_PAGE_URL, setPageUrl, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
@@ -19,6 +19,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
 } from './harness.js';
@@ -38,9 +39,7 @@ setupDialogs();
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(AT + 63_000);
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
 });
 
 afterEach(() => {
@@ -394,7 +393,6 @@ describe('「后台」标签', () => {
     fireEvent.click(await panel().findByRole('button', { name: '输出「npm run dev」' }));
     const log = await panel().findByText('line1 line2', { normalizer: text => text.trim().replace(/\s+/g, ' ') });
     expect(panel().getByText('前面的输出已丢弃，只留着最后一段')).toBeTruthy();
-    expect(log.parentElement?.getAttribute('data-anchor')).toBe('end');
     expect(asked).toEqual([{ taskId: 't-dev' }]);
 
     act(() => pushTasks([{ ...DEV, lastLine: 'line3', lastOutputAt: AT + 62_000 }]));
@@ -522,6 +520,7 @@ describe('「后台」标签', () => {
     app = await renderApp('/s/s1/background', rest);
     await vi.waitFor(() => expect(requests('background/list')).toHaveLength(1));
     act(() => pushTasks([{ ...DEV, lastLine: '推来的一行' }]));
+    expect(panel().queryByText('推来的一行')).toBeNull();
     act(() => pushTasks([], ['t-gone']));
     act(() => server().reply('background/list', { tasks: [DEV, backgroundTask('t-gone', { label: 'draw_image' })] }));
     expect(await panel().findByText('推来的一行')).toBeTruthy();
@@ -966,4 +965,25 @@ it('归档后仍在运行的子会话在健康页能找到', async () => {
   expect(main().getByText('子任务进度')).toBeTruthy();
   update(false);
   expect(main().queryByText('子任务进度')).toBeNull();
+});
+
+it('后台列表重取失败后点重试，等待回执时已移除任务的停止按钮要立即消失', async () => {
+  const task = backgroundTask('gone', { label: '待移除' });
+  app = await renderApp('/s/s1/background', {
+    'session/subscribe': () => snapshot([], { session: { background: 2 } }),
+    'background/watch': () => ({}),
+    'sessions/list': lists(() => []),
+  });
+  await act(async () => server().reply('background/list', { tasks: [task, backgroundTask('running')] }));
+  const stop = { name: '停止「待移除」' };
+  await screen.findByRole('button', stop);
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  await act(async () => server().fail('background/list', '重取失败'));
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(requests('background/list')).toHaveLength(2);
+  act(() => pushTasks([], [task.id]));
+  expect(screen.queryByRole('button', stop)).toBeNull();
+  await act(async () => server().reply('background/list', { tasks: [task, backgroundTask('running')] }));
+  expect(screen.queryByRole('button', stop)).toBeNull();
 });

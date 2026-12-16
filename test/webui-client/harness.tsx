@@ -15,11 +15,18 @@ import {
   type WorkspaceGroup,
 } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
 import { hostTabs } from './pages.js';
 
 // 整个前端连着假的会话服务渲染：会话连接上按 handlers 自动回应，管理连接只负责推事件。
-// 用例在 beforeEach 里 FakeWebSocket.install() 并补上 jsdom 没有的东西，afterEach 里 close()
+// 用例在 beforeEach 里准备连接与视口，afterEach 里 close()
+
+export function setupDesktop() {
+  FakeWebSocket.install();
+  stubPlatform('MacIntel');
+  stubViewport(1440);
+}
 
 export const INIT: SessionMethodResult<'initialize'> = {
   protocolVersion: '1.0',

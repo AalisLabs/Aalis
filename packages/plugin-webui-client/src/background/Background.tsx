@@ -43,9 +43,6 @@ export const taskName = (task: BackgroundTask) =>
 /** 子会话在跑：它的回合，或它与各级子会话里有后台工作 */
 const active = (session: SessionSummary) => session.running || session.background > 0;
 
-/** 子会话结束了：不在跑，也执行完过一轮（刚建、还没开始的不算） */
-const ended = (session: SessionSummary) => !active(session) && session.lastTurn !== undefined;
-
 /** 在跑的在前（后启动的在上），结束的按结束时间、晚的在上 */
 function splitTasks(tasks: readonly BackgroundTask[]): [BackgroundTask[], BackgroundTask[]] {
   const running = tasks.filter(task => task.status === 'running').sort((a, b) => b.startedAt - a.startedAt);
@@ -332,9 +329,15 @@ function Children({ parent }: { parent: SessionSummary }) {
 
 function ChildGroup({ session }: { session: SessionSummary }) {
   const list = useChildren(session);
-  const children = list.sessions ?? [];
-  const open = [...children.filter(active), ...children.filter(child => !active(child) && !ended(child))];
-  const done = children.filter(ended);
+  const open: SessionSummary[] = [];
+  const waiting: SessionSummary[] = [];
+  const done: SessionSummary[] = [];
+  for (const child of list.sessions ?? []) {
+    if (active(child)) open.push(child);
+    else if (child.lastTurn) done.push(child);
+    else waiting.push(child);
+  }
+  const row = (child: SessionSummary) => <ChildNode key={child.id} session={child} />;
   return (
     <Block title={tr('childSessionsCount', { count: session.childCount })}>
       {list.error && (
@@ -345,19 +348,14 @@ function ChildGroup({ session }: { session: SessionSummary }) {
           stale={list.sessions !== undefined}
         />
       )}
-      {open.length > 0 && (
+      {(open.length > 0 || waiting.length > 0) && (
         <List label={tr('childSessions')}>
-          {open.map(child => (
-            <ChildNode key={child.id} session={child} />
-          ))}
+          {open.map(row)}
+          {waiting.map(row)}
         </List>
       )}
       <Ended count={done.length}>
-        <List label={tr('childSessionsEnded')}>
-          {done.map(child => (
-            <ChildNode key={child.id} session={child} />
-          ))}
-        </List>
+        <List label={tr('childSessionsEnded')}>{done.map(row)}</List>
       </Ended>
     </Block>
   );
@@ -496,7 +494,7 @@ export function TaskLog({ task, lead }: { task: BackgroundTask; lead?: ReactNode
         <SessionsFetchError what={tr('output')} error={log.error} retry={retry} stale={log.end !== undefined} />
       )}
       {log.end !== undefined && log.text === '' && <p className="task-log-note">{tr('noOutput')}</p>}
-      <div className="task-log-scroll" data-anchor="end">
+      <div className="task-log-scroll">
         <pre className="task-log-text">{log.text}</pre>
       </div>
     </div>

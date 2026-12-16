@@ -1,7 +1,7 @@
 import type { DateGroup } from '@aalis/api-session-protocol';
 import { Folder, FolderPlus, MessagesSquare, Plus, Search, Table2 } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { ButtonLink } from '../components/ButtonLink';
@@ -16,15 +16,7 @@ import { shortcutLabel } from '../keys';
 import { text, tr } from '../language';
 import { PinnedList } from '../pages/Pinned';
 import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
-import {
-  addressOf,
-  groupFromParams,
-  inGroup,
-  paths,
-  type RoomGroupAddress,
-  routes,
-  useSessionAddress,
-} from '../routes';
+import { addressOf, groupFromParams, inGroup, paths, type RoomGroupAddress, routes } from '../routes';
 import { entryName, HOST_ENTRIES, useEntryCounts } from '../shell/entries';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Left, usePhone, useShell } from '../shell/Shell';
@@ -279,7 +271,7 @@ function RoomGroupItem({ group }: { group: RoomGroup }) {
 
 function GroupRooms({ query, label, accounts }: { query: RoomGroupAddress; label: string; accounts: number }) {
   const list = useSessionList(query);
-  const current = useSessionAddress()?.sessionId;
+  const current = useParams().sessionId;
   const [all, setAll] = useState(false);
   if (list.error) return <SessionsFetchError what={tr('sessionList')} error={list.error} retry={list.retry} />;
   if (!list.sessions) return null;
@@ -423,7 +415,7 @@ function ArchivedSessions({ label, range: { from, to } }: { label: string; range
  */
 function SessionRow({ session, account }: { session: SessionSummary; account?: boolean }) {
   const actions = useSessionActions();
-  const current = useSessionAddress()?.sessionId === session.id;
+  const current = useParams().sessionId === session.id;
   const status = statusOf(session);
   const said =
     status === 'unread' || status === undefined ? (

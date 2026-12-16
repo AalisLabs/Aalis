@@ -40,7 +40,7 @@ const MONTH_DAY: Intl.DateTimeFormatOptions = { month: 'numeric', day: 'numeric'
 const YEAR: Intl.DateTimeFormatOptions = { year: 'numeric' };
 
 /** 在服务进程的时区里是今天、今年，还是更早 */
-function age(at: number): 'today' | 'year' | 'older' {
+export function age(at: number): 'today' | 'year' | 'older' {
   const now = Date.now();
   if (date(DAY, at) === date(DAY, now)) return 'today';
   return date(YEAR, at) === date(YEAR, now) ? 'year' : 'older';

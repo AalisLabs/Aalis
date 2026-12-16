@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   CHAT_MODEL,
@@ -11,6 +11,7 @@ import {
   pluginRow as plugin,
   renderApp,
   restCalls,
+  setupDesktop,
   setupDialogs,
 } from './harness.js';
 
@@ -26,11 +27,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

@@ -391,6 +391,50 @@ describe('Toast', () => {
 
   const trigger = () => fireEvent.click(screen.getByRole('button', { name: '触发' }));
 
+  it('聚焦的通知关闭后，其余通知继续计时', () => {
+    vi.useFakeTimers();
+    render(
+      <ToastProvider>
+        <Trigger toast={{ kind: 'success', text: '已保存' }} />
+      </ToastProvider>,
+    );
+    trigger();
+    trigger();
+    const button = screen.getAllByRole('button', { name: '关闭' })[0];
+    act(() => button.focus());
+    fireEvent.click(button);
+    expect(screen.getByText('已保存')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(4000));
+    expect(screen.queryByText('已保存')).toBeNull();
+  });
+
+  it.each(['鼠标', '焦点'])('%s先离开通知区时继续暂停，两者都离开后接着计时', first => {
+    vi.useFakeTimers();
+    render(
+      <ToastProvider>
+        <Trigger toast={{ kind: 'success', text: '已归档', action: { label: '撤销', run() {} } }} />
+      </ToastProvider>,
+    );
+    trigger();
+    const region = screen.getByRole('region', { name: '通知' });
+    const button = within(region).getByRole('button', { name: '撤销' });
+    act(() => vi.advanceTimersByTime(3000));
+    fireEvent.mouseEnter(region);
+    act(() => button.focus());
+    const leave = () => fireEvent.mouseLeave(region);
+    const blur = () => act(() => button.blur());
+    if (first === '鼠标') leave();
+    else blur();
+    act(() => vi.advanceTimersByTime(9000));
+    expect(button.isConnected).toBe(true);
+    if (first === '鼠标') blur();
+    else leave();
+    act(() => vi.advanceTimersByTime(4999));
+    expect(button.isConnected).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(button.isConnected).toBe(false);
+  });
+
   it('成功的 4 秒后消失，悬停时暂停计时；通知区是礼貌的读屏播报区', () => {
     vi.useFakeTimers();
     render(

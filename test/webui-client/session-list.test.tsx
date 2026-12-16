@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DateGroup, RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   group,
@@ -20,6 +20,7 @@ import {
   requests,
   room,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -73,9 +74,7 @@ setupDialogs();
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(NOW);
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
 });
 
 afterEach(() => {

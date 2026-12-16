@@ -472,6 +472,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-client 在断线时收起指令菜单和审批卡。工作台收到本次订阅的快照后按当前审批显示卡片。快速搜索在重连后按当前查询重取结果，方向键选到的结果滚进视野。后台列表重试期间，已移除的任务即时消失。
+- @aalis/plugin-webui-client 的文字设置未编辑时离开不写入。设置写入失败后重新读取当前值，面板与快捷选择器同步刷新选项。配置分组保留未设置字段的缺席状态，行动作只预填类型匹配的值。设置、会话改名和插件配置保存失败时，若原界面已关闭，通知条显示操作和原因。
+- @aalis/plugin-webui-client 首发使用建会话期间选定的设置，跳过已撤下的设置项。发送成功后草稿只去掉已发送的前缀，双击发送不会误停回合。
+- @aalis/plugin-webui-client 的市场刷新后，目标版本变化的包需要重新勾选。鼠标和键盘焦点都离开通知区后，通知才继续倒计时。页面跨过服务端午夜回到前台时重新读取归档日期组。
+
 - @aalis/api-storage（破坏性）：去掉 `readTailLines` 与 `ReadTailOptions`（从文件末尾分块读最后几行），它们已没有调用方。
 - @aalis/plugin-tools（破坏性）、@aalis/api-tools：执行器在过守卫与出审批卡之前对着参数表核各层的 `type`、`enum`、`items`、`properties` 与 `required`，合不上的当场拒绝并说清是哪一处，不代为转换：要数字的给 `"5"`、可选的参数写成 `null`（参数表没写收 `null`）都拒绝。原先只查最外层缺的与多的，类型不对的值交到处理函数手里。第三方插件的工具与经 MCP 接来的工具同样核：远端自己会把 `"5"` 转成数字的，现在在这一侧就被拒绝，参数表写得比处理函数收的窄的要改参数表。
 - @aalis/plugin-agent（破坏性）、@aalis/plugin-memory-summary、@aalis/plugin-llm-ollama：模型能力里的 `tool_calling` 与 `streaming` 起作用：没有 `tool_calling` 的模型，对话代理不给它工具；没有 `streaming` 的，对话与摘要发整段请求，收齐了一次显示。原先这两项写不写都一样。在单模型能力覆盖里写过能力、没写这两项的模型，升级后没有工具、不走流式，要补上 `tool_calling,streaming`；自己登记模型的插件同样要在 `capabilities` 里如实写。没写覆盖的模型不变，Ollama 探测不到能力的模型改为 `chat`、`tool_calling`、`streaming` 加适配器默认能力（原先只标 `chat`，照样给工具、走流式）。
@@ -572,7 +577,7 @@
 - @aalis/plugin-webui-client：恢复默认时只提交重置，切换设置层后各层的回执独立生效，插件配置、固定口令与页面动作表单保存期间禁止编辑。管理连接重连时重取语言。切换日志筛选后丢弃不匹配的推送和翻页结果，等待历史时也按序号去重并只保留最近两千条，关闭任务日志时取消排队的读取。
 - @aalis/plugin-webui-client：快速搜索只打开当前查询的会话，列表连续翻页遇到删除和插入交错时补读页界两侧。重连重取失败时，会话和后台任务仍保留期间收到的增量。重新订阅时按快照更新已读状态和撤回消息查找，已删除会话清除运行状态。手机没有适用标签时隐藏会话面板入口，工作台只停止已知编号的回合。文件回滚后刷新展开的差异，文本预览按实际字节限制在 512 KB 内，原始 JSON 的缩进保留数字原文。
 - @aalis/plugin-webui-client：连续勾选全局多选项会保留已保存的选择。快捷设置随插件列表刷新选项，按最新请求显示配置。快捷设置、插件配置和页面动作都能提交空字符串选项。并发导入的不同主题各自保留。客户端按发起顺序处理布局读取和写入，只采用最后一次请求的回执，写入失败时重取。
-- @aalis/plugin-webui-client：仅在页面处于前台且聊天栏正文可见时，客户端才逐次标记新回复已读。限频期间有活动时，客户端在限频结束时续报在场。审批结算后收起审批卡。完成的后台调用不遮掉同批的查找记录，附件更换时不再显示上一份正文。
+- @aalis/plugin-webui-client 收到本次订阅的快照后，仅在页面处于前台且聊天栏正文可见时才逐次标记新回复已读。限频期间有活动时，客户端在限频结束时续报在场。审批结算后收起审批卡。完成的后台调用不遮掉同批的查找记录，附件更换时不再显示上一份正文。
 - @aalis/plugin-webui-client：市场与布局收到格式错误的记录时显示取数错误并提供重试。页面时间超出日期范围时按文字显示，地址编码不完整时按无法识别处理。
 - @aalis/plugin-agent：同一批重号的工具调用分别归档，只有空串按无参处理。保护本轮输入和最后一组调用后，回复上限取窗口余量与模型上限的较小值，按估算放不下时提示原因并停止请求。终态开始提交后，停止操作返回 `false`。
 - @aalis/plugin-agent：连续清理全部结束后才接收等待中的输入，在途请求不能恢复清掉的记忆。大段历史按序读入，开轮前已经记下的插话只计一次。用户正文的时间标注与历史重发一致，知识块排在附件说明和焦点指引之前。回复的输入量与缓存命中量只取定稿调用。
@@ -2541,16 +2546,16 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-session-protocol：`tool-call` 条目加 `batch`（可选），模型同一次回复里发出的调用相同、别的不同；开始执行时带上，还在生成参数的、生成了却没有执行的、旧存档里没记调用 id 的没有。只加字段，协议号不变。
 - @aalis/plugin-session-server：实时推送按 `agent:llm:after` 给工具卡分批；历史按发出调用的那条回复分批（工具结果的 `toolCallId` 对回带这个调用的回复）。
-- @aalis/plugin-webui-client、@aalis/cli：工具调用的收起规则由「一段里连续 3 个起（夹着的思考一起）」改成「挨着的同一批两个起」：不同批的分开收，思考与别的条目把一批隔开，没有 `batch` 的不收；有等审批、失败、还在跑的不收与还在跑的一轮末尾那一批不收照旧。两边仍是同一条规则。
+- @aalis/plugin-webui-client、@aalis/cli 在回合进行中按批收起相邻的两次及以上工具调用。思考、正文和没有批次的调用会隔开批次。末尾一批、有待审批、失败、正在生成、运行或需要直接展示的后台任务的批次保持展开。WebUI 在回合结束后可跨批次收起连续的处理过程。
 
-### 只为找工具的调用不单独显示
+### 回合进行中的工具查找
 
 - @aalis/api-tools：`RegisteredTool` 加 `lookup`，声明这个工具只为找到要用的工具、本身不做事；`getAll` 的结果带着它。
 - @aalis/plugin-tools：`getAll` 交出 `lookup`。
 - @aalis/plugin-tool-search：`search_tools` 声明 `lookup`。
 - @aalis/api-session-protocol：`tool-call` 条目加 `lookup`（可选），从生成参数起就带上。只加字段，协议号不变。
 - @aalis/plugin-session-server：实时与历史的工具卡按工具的声明标 `lookup`。
-- @aalis/plugin-webui-client、@aalis/cli：带 `lookup` 的调用不占行，也不把一批隔开；失败的与等审批的照常显示。时间线原先每次用工具之前多一行「调用 search_tools」。
+- @aalis/plugin-webui-client、@aalis/cli 在回合进行中隐藏带 `lookup` 的调用，失败或等审批的调用仍单独显示。隐藏的调用不隔开批次。WebUI 在回合结束后保留查找和失败记录。
 
 ### 输入框的指令菜单
 
@@ -2893,7 +2898,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-agent：时间线记录每段思考的起止时刻。一次调用恰有一段思考且服务商提供了非负有限的思考 token 数时，agent 把用量记在该段，调用的增量结束后另推一片 `reasoningTokens`。
 - @aalis/api-session-protocol：`reasoning` 条目加可选的 `durationMs`（第一个到最后一个思考增量到的间隔）与 `tokens`。
 - @aalis/plugin-session-server：思考收尾时带上用时；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。历史里时间线记了时刻的思考段各是一条、带用时与 token，没记的旧数据照旧接在前一段思考后面。
-- @aalis/plugin-webui-client：思考的标题在想时写「正在思考 N 秒」、每秒走一次，想完写「思考了 N 秒」，有 token 的带上 token 数；没记用时的写「思考」。
+- @aalis/plugin-webui-client：思考的标题在想时写「正在思考 N 秒」，想完写「思考了 N 秒」，有 token 的带上 token 数；没记用时的写「思考」。
 
 ### 结构化输出的一轮流式期间只写「正在生成」
 

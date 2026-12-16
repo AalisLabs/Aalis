@@ -45,6 +45,14 @@ export function closeTabKey(): { aria: string; label: string; matches(key: strin
     : { aria: 'Delete', label: 'Delete', matches: key => key === 'Delete' };
 }
 
+export function moveOption(key: string, at: number, size: number, id: (i: number) => string, set: (i: number) => void) {
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return false;
+  const next = (at + (key === 'ArrowDown' ? 1 : -1) + size) % size;
+  set(next);
+  document.getElementById(id(next))?.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+
 /** 输入法组字时的按键（回车上屏、Esc 取消候选）不算：Safari 在组字结束后仍会送出这次按键的 keydown，keyCode 是 229 */
 export function composing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;

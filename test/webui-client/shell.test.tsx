@@ -576,6 +576,27 @@ describe('搜索', () => {
       ]);
   const type = (value: string) => fireEvent.change(input(), { target: { value } });
 
+  it('重连后快速搜索按当前词重查会话和归档，不再列出断线期间删除的会话', async () => {
+    stubViewport(1440);
+    let id = 's1';
+    app = await renderApp('/', {
+      'sessions/list': lists(p => (p.query === '周报' && !p.archived ? [summary(id)] : [])),
+    });
+    press({ key: 'k', metaKey: true });
+    type('周报');
+    await within(dialog()).findByRole('option', { name: /s1/ });
+    act(() => app?.session.reconnect());
+    expect(within(dialog()).queryByRole('option')).toBeNull();
+    id = 's2';
+    await app.reconnect();
+    expect(groups()).toEqual([['会话', ['s2']]]);
+    expect(
+      listRequests()
+        .filter(p => p.query === '周报')
+        .map(p => p.archived),
+    ).toEqual([undefined, true]);
+  });
+
   it('⌘K 打开；按输入搜索，方向键选、回车打开，输入法组字的回车不算', async () => {
     stubViewport(1440);
     app = await renderApp('/', handlers);
@@ -588,8 +609,10 @@ describe('搜索', () => {
     expect(server.request('sessions/list').params).toMatchObject({ query: '周报' });
     const options = within(dialog()).getAllByRole('option');
     expect(options[0].getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    const scroll = vi.spyOn(options[1], 'scrollIntoView');
+    expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(false);
     expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
     expect(app.where()).toBe('/');
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });

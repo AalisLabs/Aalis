@@ -2,8 +2,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DateGroup, SessionMethodParams } from '../../packages/api-session-protocol/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { placeText } from '../../packages/plugin-webui-client/src/sessions/workspaces.js';
 import {
   choose,
   type Harness,
@@ -13,6 +12,7 @@ import {
   placeIn,
   renderApp,
   room,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -86,9 +86,7 @@ setupDialogs();
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(NOW);
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
 });
 
 afterEach(() => {
@@ -277,4 +275,56 @@ describe('归档页', () => {
       app = undefined;
     }
   });
+});
+
+it('归档页跨过服务端午夜后回到前台，日期筛选应反映当天的分组', async () => {
+  const midnight = Date.UTC(2026, 9, 4);
+  vi.setSystemTime(midnight - 60000);
+  const archived = summary('旧会话', { archived: true, createdAt: midnight - 3600000 });
+  app = await renderApp(
+    '/archive',
+    {
+      'sessions/list': p => ({
+        sessions: p.archived ? [archived] : [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+        dates: [
+          Date.now() < midnight
+            ? { span: 'today', from: midnight - 86400000 }
+            : { span: 'yesterday', from: midnight - 86400000, to: midnight },
+        ],
+      }),
+    },
+    { '/api/i18n/languages': { chain: ['zh-CN'], timeZone: 'UTC' } },
+  );
+  const choices = () => optionsOf(screen.getByRole('combobox', { name: '最后一次对话' }));
+  expect(choices()).toContain('今天');
+  const reads = () => listRequests().filter(params => params.archived && params.limit === 1).length;
+  const count = reads();
+  fireEvent(document, new Event('visibilitychange'));
+  expect(reads()).toBe(count);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  await act(async () => vi.advanceTimersByTimeAsync(120000));
+  fireEvent(document, new Event('visibilitychange'));
+  expect(reads()).toBe(count);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  await act(async () => {
+    fireEvent(document, new Event('visibilitychange'));
+  });
+  expect(choices()).toContain('昨天');
+});
+
+it('六千条会话共用一份工作区区分段，工作区列表变化后按新目录区分', () => {
+  const projects = Array.from({ length: 120 }, (_, i) =>
+    workspace(String(i), { name: '项目', root: `/group${i}/project` }),
+  );
+  const workspaces = [HOME_WORKSPACE, ...projects];
+  const root = vi.fn(() => '/group0/project');
+  Object.defineProperty(projects[0], 'root', { get: root });
+  const place = placeIn(projects[0]);
+  const labels = new Set(Array.from({ length: 6000 }, () => placeText(place, workspaces)));
+  expect([...labels]).toEqual(['项目（group0）']);
+  expect(root).toHaveBeenCalledTimes(1);
+  expect(placeText(place, [HOME_WORKSPACE, projects[0]])).toBe('项目');
 });

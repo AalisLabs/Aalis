@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { Link, Outlet, useOutletContext } from 'react-router';
 import { Button } from '../components/Button';
+import { firstClick } from '../components/gesture';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
@@ -20,7 +21,7 @@ import { useConnection, useConnectionState } from '../connection';
 import { speakerName } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
-import { SESSION_PROTOCOL, usePlugins, useProvider } from '../plugins/list';
+import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { SessionSummary } from '../protocol/session-client';
 import {
   actualOf,
@@ -83,7 +84,7 @@ interface FileDraft {
   fail?(error: string): void;
 }
 
-type Forwarded = { sessionId: string; draft: FileDraft; text?: string };
+type Forwarded = { sessionId: string; draft: FileDraft; text: string };
 export function ComposerOutlet() {
   return <Outlet context={useRef<Forwarded>(undefined)} />;
 }
@@ -105,7 +106,6 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const forwarded = useOutletContext<RefObject<Forwarded | undefined>>();
   const handoff = forwarded.current?.sessionId === sessionId ? forwarded.current : undefined;
   const { text, setText, busy, error, setError, sendDraft, takeRemainder } = useDraft(sessionId, handoff?.text);
-  const commandMenu = useCommandMenu(sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
   const { session, features } = useConnection();
   const open = useConnectionState(session).status === 'open';
   const [draft] = useState<FileDraft>(() => handoff?.draft ?? { files: [] });
@@ -128,6 +128,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const picker = useRef<HTMLInputElement>(null);
   // 连接断开时由连接横条或会话区写明原因，这里只写没有对话服务
   const disabled = !open || !features.send;
+  const commandMenu = useCommandMenu(disabled || sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
   const content = text.trim();
   const empty = !content && files.length === 0;
   const ready = files.every(file => file.attachment !== undefined);
@@ -281,7 +282,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
         <div className="composer-switches">{switches}</div>
         <span className="composer-spacer" />
         {onStop && empty ? (
-          <Button icon={CircleStop} onClick={onStop}>
+          <Button icon={CircleStop} onClick={firstClick(onStop)}>
             {tr('stop')}
           </Button>
         ) : (
@@ -388,7 +389,7 @@ function SourceNote({ row, now, at }: { row: Row; now?: string; at: ComposerSett
 }
 
 function useComposerOptions(field: Row['field'], dependency?: string) {
-  const { options, names, error } = useFieldOptions(field, usePlugins().plugins, dependency);
+  const { options, names, error } = useFieldOptions(field, dependency);
   return { options, names, error, known: [...options, ...names] };
 }
 

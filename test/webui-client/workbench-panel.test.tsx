@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -24,6 +24,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -47,11 +48,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();
@@ -2200,7 +2197,10 @@ it.each(['成功', '失败'])('上次改名%s时不关闭后来重新打开的�
     if (outcome === '失败') server().fail('session/rename', '第一次保存失败');
     else server().reply('session/rename', {});
   });
-  expect(screen.queryByText('第一次保存失败')).toBeNull();
+  expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+  const toast = screen.getByRole('region', { name: '通知' });
+  if (outcome === '失败') expect(toast.textContent).toMatch(/改名.*整理周报.*第一次保存失败/);
+  else expect(toast.textContent).toBe('');
   expect((screen.queryByRole('textbox', { name: '会话名' }) as HTMLInputElement | null)?.value).toBe('第二版');
 });
 
@@ -2298,4 +2298,69 @@ it('全局配置生效但没能落盘，切层后切回来仍应得知原因', a
   expect(settingRow('标签').queryByText(/磁盘写入失败/)).toBeNull();
   selectLayer('全局（插件配置）');
   expect(screen.getByText(/全局（插件配置）.*未写入配置文件.*磁盘写入失败/)).toBeTruthy();
+});
+
+it.each(['未编辑', '已编辑到相同值'])('打开文字字段后%s，外部更新后移开焦点不写入', async how => {
+  let value = '原有内容';
+  app = await renderApp('/s/s1/settings', {
+    'session/subscribe': () => snapshot([]),
+    'session/config/get': () => ({ items: [row('备注', { value, effective: value, source: 'session' })] }),
+  });
+  fireEvent.click(panel().getByText(value));
+  const editor = panel().getByRole('textbox');
+  value = '另一窗口保存的新内容';
+  if (how === '已编辑到相同值') fireEvent.change(editor, { target: { value } });
+  await act(async () => server().notify('session/config/changed', {}));
+  expect(requests('session/config/get')).toHaveLength(2);
+  fireEvent.blur(editor);
+  expect(panel().getByText(value)).toBeTruthy();
+  expect(requests('session/config/update')).toEqual([]);
+});
+
+it('重连后只收到未读摘要，订阅失败时保留未读', async () => {
+  app = await renderApp('/s/s1', {});
+  await act(async () => server().reply('session/subscribe', snapshot([])));
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  await act(async () =>
+    server().notify('sessions/changed', {
+      upserts: [summary('s1', { unread: true, lastReplyAt: 100 })],
+      removes: [],
+      groups: [],
+      workspaces: [HOME_WORKSPACE],
+    }),
+  );
+  expect(requests('session/markSeen')).toEqual([]);
+  await act(async () => server().fail('session/subscribe', '历史读取失败'));
+  expect(main().getByText(/历史读取失败/)).toBeTruthy();
+  expect(requests('session/markSeen')).toEqual([]);
+});
+
+it.each(['服务上线', '手动刷新'])('%s后设置面板和快捷选择器同步显示新模型', async cause => {
+  const providers = [{ contextId: 'zz-a', provider: '甲', model: 'alpha', capabilities: ['chat'] }];
+  const model = row('llm', {
+    field: { type: 'llm-ref', label: '模型' },
+    prominence: 'composer',
+    effective: { provider: 'zz-a', model: 'alpha' },
+    source: 'session',
+  });
+  app = await renderApp(
+    '/s/s1/settings',
+    { 'session/subscribe': () => snapshot([]), 'session/config/get': () => ({ items: [model] }) },
+    { '/api/models/llm': () => ({ providers }), '/api/llm-providers/zz-a/refresh': { added: ['beta'] } },
+  );
+  fireEvent.click(await panel().findByText('alpha'));
+  const selector = () => panel().getByRole('combobox', { name: '模型' });
+  await act(async () => {});
+  expect(optionsOf(selector())).toContain('alpha');
+  providers.push({ contextId: 'zz-b', provider: '乙', model: 'beta', capabilities: ['chat'] });
+  await act(async () => {
+    if (cause === '手动刷新') fireEvent.click(panel().getByRole('button', { name: '刷新模型列表' }));
+    else {
+      FakeWebSocket.at('/admin').push({ type: 'plugins.changed' });
+      server().notify('session/config/changed', {});
+    }
+  });
+  expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).toContain('beta');
+  expect(optionsOf(selector())).toContain('beta');
 });

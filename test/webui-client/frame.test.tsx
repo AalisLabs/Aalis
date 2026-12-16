@@ -12,7 +12,7 @@ import {
   type PageView,
   THEME_TOKENS,
 } from '../../packages/api-webui/src/index.js';
-import { clock, stubPlatform, stubViewport } from '../helpers/browser.js';
+import { clock, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -26,6 +26,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
 } from './harness.js';
@@ -127,9 +128,7 @@ let app: Harness | undefined;
 setupDialogs();
 
 beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
   channels = [];
   observers = { created: 0, disconnected: 0 };
   vi.stubGlobal('MessageChannel', FakeChannel);

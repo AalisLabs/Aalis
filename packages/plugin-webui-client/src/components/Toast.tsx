@@ -1,5 +1,14 @@
 import { Check, CircleAlert, X } from 'lucide-react';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { tr } from '../language';
 import { Button } from './Button';
 import { LogsLink } from './FetchError';
@@ -39,7 +48,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const dismiss = useCallback((id: number) => setToasts(list => list.filter(toast => toast.id !== id)), []);
   // 鼠标停在通知上或键盘聚焦其中时全部暂停计时，离开后各自接着剩下的时间
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focus, setFocus] = useState<HTMLElement | null>(null);
+  // 关闭或挤掉带焦点的通知时，浏览器可能不派发失焦事件。
+  useLayoutEffect(() => {
+    if (focus && !focus.isConnected) setFocus(null);
+  });
 
   return (
     <ShowToast.Provider value={show}>
@@ -48,13 +62,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         className="toasts"
         aria-label={tr('notifications')}
         aria-live="polite"
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
-        onFocus={() => setPaused(true)}
-        onBlur={() => setPaused(false)}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={event => setFocus(event.target)}
+        onBlur={() => setFocus(null)}
       >
         {toasts.map(toast => (
-          <ToastItem key={toast.id} toast={toast} paused={paused} onDismiss={dismiss} />
+          <ToastItem key={toast.id} toast={toast} paused={hovered || focus !== null} onDismiss={dismiss} />
         ))}
       </section>
     </ShowToast.Provider>

@@ -37,13 +37,9 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Pick<Background, 'tasks' | 'error'>>({});
 
   useEffect(() => {
-    let tasks: Map<string, BackgroundTask> | undefined;
     /** 取数途中收到的增量 */
     let pending: Change[] | undefined;
-    /** 最近一次取数的错误：之后的增量照常套上，错误留着，直到取成功 */
-    let error: Error | undefined;
     let disposed = false;
-    const publish = () => setState({ tasks: tasks && new Map(tasks), error });
 
     async function load(): Promise<void> {
       pending = [];
@@ -57,26 +53,26 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
           pending = undefined;
           // 断线时等重连以后重取
           if (err instanceof ConnectionLostError) return;
-          error = err as Error;
-          publish();
+          setState(current => ({ ...current, error: err as Error }));
           return;
         }
         listed = [];
       }
       if (disposed) return;
-      tasks = new Map(listed.map(task => [task.id, task]));
+      const tasks = new Map(listed.map(task => [task.id, task]));
       for (const change of pending) apply(tasks, change);
       pending = undefined;
-      error = undefined;
-      publish();
+      setState({ tasks });
     }
 
     const offChanged = client.on('background/changed', change => {
       if (pending) pending.push(change);
-      if (tasks) {
+      setState(current => {
+        if (!current.tasks) return current;
+        const tasks = new Map(current.tasks);
         apply(tasks, change);
-        publish();
-      }
+        return { ...current, tasks };
+      });
     });
     const offReady = client.onReady(() => void load());
     return () => {

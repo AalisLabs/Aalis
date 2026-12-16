@@ -71,12 +71,13 @@ export function useDraft(sessionId: string, initial?: string) {
     mounted.set(sessionId, { text, setText, setBusy, setError });
   }, [sessionId, text]);
 
+  const remainder = (current: string) => (current.startsWith(text) ? current.slice(text.length) : current);
+
   // 首发成功并自动打开会话时，接着输入的文字归新会话，首页不再留一份。
   const takeRemainder = () => {
-    const current = mounted.get(sessionId)?.text;
-    if (current === text) return;
+    const current = mounted.get(sessionId)?.text ?? text;
     writeDraft(sessionId, '');
-    return current;
+    return remainder(current);
   };
 
   const sendDraft = async (send: () => Promise<void>) => {
@@ -85,8 +86,9 @@ export function useDraft(sessionId: string, initial?: string) {
     setError(undefined);
     try {
       await send();
-      if (readDrafts()[sessionId]?.text === text) writeDraft(sessionId, '');
-      mounted.get(sessionId)?.setText(current => (current === text ? '' : current));
+      const stored = readDrafts()[sessionId];
+      if (stored) writeDraft(sessionId, remainder(stored.text));
+      mounted.get(sessionId)?.setText(remainder);
     } catch (err) {
       const message = (err as Error).message;
       const editor = mounted.get(sessionId);

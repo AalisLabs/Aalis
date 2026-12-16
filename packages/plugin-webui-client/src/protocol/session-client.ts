@@ -63,6 +63,8 @@ export class ConnectionLostError extends Error {
 
 /** 一个会话的订阅者：快照（初次与每次重订）、条目的开始与完成、流式增量，以及订阅失败 */
 export interface SubscriptionListener {
+  /** 断线或重订后，已显示的正文只供回看。 */
+  invalidate(): void;
   snapshot(snapshot: SessionSnapshot): void;
   /**
    * insertBefore 与 replace 同推送里的那两项：第一次放入这个条目时排在 insertBefore 那个 itemId 的条目之前；replace 为真的只换掉
@@ -186,9 +188,15 @@ export function createSessionClient(): SessionClient {
     request(method, {}).catch(unlessLost);
   }
 
+  function invalidate(subscription: Subscription) {
+    subscription.position = undefined;
+    subscription.settled = undefined;
+    for (const listener of subscription.listeners) listener.invalidate();
+  }
+
   function resubscribe(sessionId: string): void {
     const subscription = subscriptions.get(sessionId) as Subscription;
-    subscription.position = undefined;
+    invalidate(subscription);
     const settled = new Set<string>();
     subscription.settled = settled;
     const current = () => subscriptions.get(sessionId)?.settled === settled;
@@ -284,7 +292,7 @@ export function createSessionClient(): SessionClient {
       if (ready) handshake = handshakeGate();
       ready = undefined;
       watching.clear();
-      for (const subscription of subscriptions.values()) subscription.position = undefined;
+      for (const subscription of subscriptions.values()) invalidate(subscription);
     },
   });
 

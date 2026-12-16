@@ -2,6 +2,7 @@ import type { SessionMethodResult } from '@aalis/api-session-protocol';
 import { type KeyboardEvent, useEffect, useId, useState } from 'react';
 import { useSessionClient } from '../connection';
 import { lower } from '../format';
+import { moveOption } from '../keys';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
 
@@ -60,14 +61,10 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   /** 菜单开着时接管上下键、回车、Tab 与 Esc；接管了返回 true */
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (found.length === 0) return false;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
-      setPick({ query, index: next });
-      document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' });
-    } else if (event.key === 'Tab' || (event.key === 'Enter' && lower(found[index].name) !== query)) {
+    if (event.key === 'Tab' || (event.key === 'Enter' && lower(found[index].name) !== query)) {
       if (event.key !== 'Enter' || !event.repeat) complete(found[index]);
     } else if (event.key === 'Escape') setDismissed(true);
-    else return false;
+    else if (!moveOption(event.key, index, found.length, optionId, i => setPick({ query, index: i }))) return false;
     event.preventDefault();
     return true;
   };

@@ -18,7 +18,6 @@ import { useHost } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { isRecord, useJson } from '../rest';
 import { paths } from '../routes';
-import { usePhone } from '../shell/Shell';
 import { t } from '../texts';
 import type { PlanItem, UsageItem } from './live-session';
 
@@ -124,8 +123,7 @@ export interface SessionTabs {
   close(ref: PanelTabRef): void;
 }
 
-export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>): SessionTabs {
-  const phone = usePhone();
+export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
   const navigate = useNavigate();
   const goBack = useBack();
   const toast = useToast();
@@ -153,7 +151,7 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
   const applicable = useJson(`/api/session-pages?${new URLSearchParams({ sessionId })}`, parseRefs, version);
   const { bar, add } = composeTabs(
     layout?.panelTabs ?? NEW_RECORD,
-    tab => HOST_TABS[tab].available({ ...data, phone }),
+    tab => HOST_TABS[tab].available(data),
     (sessionPages ?? []).filter(page => applicable.value?.some(sameRef(refOf(page)))),
   );
 

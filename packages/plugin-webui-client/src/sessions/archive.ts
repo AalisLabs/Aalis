@@ -1,6 +1,7 @@
 import type { DateGroup } from '@aalis/api-session-protocol';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useSessionClient } from '../connection';
+import { age } from '../format';
 import { text, tr } from '../language';
 import type { SessionClient, SessionSummary } from '../protocol/session-client';
 import { useSessionQuery } from '../settings/setting-rows';
@@ -22,7 +23,17 @@ const requestDates = async (client: SessionClient) =>
 export function useArchiveDates() {
   const client = useSessionClient();
   const more = useCallback((load: () => void) => [client.on('sessions/changed', load)], [client]);
-  return useSessionQuery(requestDates, more);
+  const query = useSessionQuery(requestDates, more);
+  const { value, retry } = query;
+  useEffect(() => {
+    const loaded = Date.now();
+    const resume = () => {
+      if (document.visibilityState === 'visible' && age(loaded) !== 'today') retry();
+    };
+    document.addEventListener('visibilitychange', resume);
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, [value, retry]);
+  return query;
 }
 
 const RECENT = {

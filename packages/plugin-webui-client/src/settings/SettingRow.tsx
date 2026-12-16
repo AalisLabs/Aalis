@@ -7,8 +7,18 @@ import { Toggle } from '../components/Toggle';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
-import { FieldInput, type FieldOptions, UNREADABLE, useInputOptions } from './FieldInput';
-import { type Dependency, type Field, findOption, formatValue, isModelField, type Option, optionLabel } from './field';
+import { FieldInput, type FieldOptions, UNREADABLE } from './FieldInput';
+import {
+  type Dependency,
+  type Field,
+  findOption,
+  formatValue,
+  isModelField,
+  type Option,
+  optionLabel,
+  sameValue,
+} from './field';
+import { useFieldOptions } from './options';
 import './SettingRow.css';
 
 // 设置的一行：名称、徽标（来源或「默认」）、生效时机、所属插件与生效值，值下面另写一句（「来自：…」、作者默认等），
@@ -67,7 +77,7 @@ export function SettingRow({
 }: SettingRowProps) {
   const toast = useToast();
   const begin = useLatestRequest();
-  const choices = useInputOptions(field, dependency?.value);
+  const choices = useFieldOptions(field, dependency?.value);
   const { options, names, loaded } = choices;
   const labelId = useId();
   const leave = useRef<() => void>(null);
@@ -100,8 +110,13 @@ export function SettingRow({
         }
       },
       (err: Error) => {
-        setBusy(false);
-        setError(err.message);
+        if (current()) {
+          setBusy(false);
+          setError(err.message);
+        } else {
+          const label = layerLabel ? tr('qualifiedName', { name: field.label, qualifier: layerLabel }) : field.label;
+          toast({ kind: 'danger', text: tr('settingNotChanged', { label, error: err.message }) });
+        }
       },
     );
   };
@@ -235,6 +250,7 @@ interface EditorProps {
 function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, onClose }: EditorProps) {
   const ref = useRef<HTMLFieldSetElement>(null);
   const id = useId();
+  const initial = useRef(value);
   const [draft, setDraft] = useState(value);
   /** 按了 Esc：之后的失焦不再存 */
   const cancelled = useRef(false);
@@ -250,7 +266,7 @@ function Editor({ ref: leave, field, value, options, labelId, busy, onCommit, on
   /** 打字的控件：写法读不出的不存（原因写在控件下面），没改的直接收起，数字清空（undefined）写 null */
   const submit = () => {
     if (busy || cancelled.current || draft === UNREADABLE) return;
-    if (JSON.stringify(draft) === JSON.stringify(value)) onClose();
+    if (sameValue(draft, initial.current) || sameValue(draft, value)) onClose();
     else onCommit(draft ?? null);
   };
 

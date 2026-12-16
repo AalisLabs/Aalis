@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, RotateCw } from 'lucide-react';
-import { type ReactNode, useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
@@ -103,15 +103,9 @@ export function FieldInput(props: FieldInputProps) {
   );
 }
 
-/** 编辑控件的可选项：取一次，refetch 让它重取；调用方自己也要用可选项（如写作者默认的称呼）时取了交给 FieldInput */
-export function useInputOptions(field: Field, dependency?: string) {
-  const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  return { ...useFieldOptions(field, version, dependency), refetch };
-}
-
 /** 调用方没给可选项：自己取 */
 function OwnOptions(props: FieldInputProps) {
-  return <FieldInput {...props} options={useInputOptions(props.field)} />;
+  return <FieldInput {...props} options={useFieldOptions(props.field)} />;
 }
 
 function OptionsError({ error }: { error: Error }) {

@@ -124,7 +124,8 @@
 }
 
 /* 表单里的一行：标签在控件上面，说明与问题在控件下面；插件配置宽时另排成三列（ConfigForm.css） */
-.field-row {
+.field-row,
+.field-row-control {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -138,13 +139,6 @@
   gap: var(--space-0-5) var(--space-2);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
-}
-
-.field-row-control {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
 }
 
 .field-row-control > input[type="checkbox"] {

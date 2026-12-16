@@ -3,7 +3,6 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tr } from '../../packages/plugin-webui-client/src/language.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -15,6 +14,7 @@ import {
   renderApp,
   restCalls,
   server,
+  setupDesktop,
   setupDialogs,
 } from './harness.js';
 
@@ -32,11 +32,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

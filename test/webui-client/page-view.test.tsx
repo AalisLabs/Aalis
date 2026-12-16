@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActionInputFields, DeclarativePageView } from '../../packages/api-webui/src/index.js';
 import { Cell } from '../../packages/plugin-webui-client/src/pages/cells.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -18,6 +17,7 @@ import {
   pluginRow,
   renderApp,
   restCalls,
+  setupDesktop,
   setupDialogs,
 } from './harness.js';
 import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePath, SETTINGS_PAGE } from './pages.js';
@@ -33,11 +33,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();
@@ -178,6 +174,26 @@ describe('重取', () => {
 });
 
 describe('表格', () => {
+  it('行动作只剩删除时从更多菜单操作，没有可见动作时不显示菜单', async () => {
+    const jobs: typeof JOBS = {
+      ...JOBS,
+      content: [
+        {
+          type: 'table',
+          id: 'list',
+          rowKey: 'name',
+          columns: [{ key: 'name', label: '名称' }],
+          rowActions: [{ action: 'remove', visibleWhen: 'pausable' }],
+        },
+      ],
+    };
+    app = await renderApp(pagePath(jobs), {}, jobsRest({ '/api/pages': { pages: [jobs] } }));
+    await table().findByText('周报');
+    expect(rowOf('备份').queryByRole('button', { name: '更多' })).toBeNull();
+    fireEvent.click(rowOf('周报').getByRole('button', { name: '更多' }));
+    expect(screen.getByRole('menuitem', { name: '删除' }).dataset.danger).toBe('true');
+  });
+
   it('行动作：第一个不是 destructive 的是文字按钮，其余进「更多」，窄时全部进「更多」；visibleWhen 为假的不显示', async () => {
     app = await renderApp(pagePath(JOBS), {}, jobsRest());
     await table().findByText('周报');
@@ -680,6 +696,15 @@ describe('动作', () => {
             },
             steps: { type: 'list', label: '步骤' },
             note: { type: 'string', label: '备注' },
+            detail: { type: 'textarea', label: '说明' },
+            rank: {
+              type: 'select',
+              label: '优先级',
+              options: [
+                { label: '高', value: 1 },
+                { label: '低', value: 'low' },
+              ],
+            },
           },
         },
       },
@@ -694,9 +719,16 @@ describe('动作', () => {
       ],
     };
     const rows = [
-      { name: '周报', tags: ['b', 'zz-gone'], steps: ['汇总', '发出'], note: ['不是一句'] },
-      { name: '备份', tags: 'a', steps: '一步', note: '每天' },
-      { name: '月报', steps: ['汇总', ''], note: '每月' },
+      {
+        name: '周报',
+        tags: ['b', 'zz-gone'],
+        steps: ['汇总', '发出'],
+        note: ['不是一句'],
+        detail: '每周一次',
+        rank: 1,
+      },
+      { name: '备份', tags: 'a', steps: '一步', note: '每天', detail: 2, rank: true },
+      { name: '月报', steps: ['汇总', ''], note: '每月', rank: 'low' },
     ];
     app = await renderApp(
       pagePath(RETAG),
@@ -726,11 +758,12 @@ describe('动作', () => {
     await vi.waitFor(() => expect(posts(actionPath(RETAG, 'retag'))).toHaveLength(1));
     expect(posts(actionPath(RETAG, 'retag'))[0].body).toEqual({
       rowKey: '周报',
-      input: { tags: ['b', 'zz-gone'], steps: ['汇总', '发出'] },
+      input: { tags: ['b', 'zz-gone'], steps: ['汇总', '发出'], detail: '每周一次', rank: 1 },
     });
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     dialog = open('备份');
+    expect((dialog.getByLabelText('说明') as HTMLTextAreaElement).value).toBe('');
     expect(checked(dialog)).toEqual([]);
     expect((dialog.getByLabelText('步骤') as HTMLTextAreaElement).value).toBe('');
     expect((dialog.getByLabelText('备注') as HTMLInputElement).value).toBe('每天');
@@ -748,7 +781,7 @@ describe('动作', () => {
     await vi.waitFor(() => expect(posts(actionPath(RETAG, 'retag'))).toHaveLength(3));
     expect(posts(actionPath(RETAG, 'retag'))[2].body).toEqual({
       rowKey: '月报',
-      input: { steps: ['汇总', '发出'], note: '每月' },
+      input: { steps: ['汇总', '发出'], note: '每月', rank: 'low' },
     });
   });
 });
@@ -1022,4 +1055,26 @@ it('页面动作在提交后离开页面，失败仍应有提示', async () => {
   await vi.waitFor(() => expect(opened.where()).toBe('/'));
   await act(async () => save.resolve(Response.json({ error: '操作失败了' }, { status: 500 })));
   expect(document.body.textContent).toContain('操作失败了');
+});
+
+it('行字段与数字控件类型不符，空白的可选项不能暗中提交原字符串', async () => {
+  const path = actionPath(JOBS, 'edit');
+  app = await renderApp(
+    pagePath(JOBS),
+    {},
+    jobsRest({
+      [dataPath(JOBS, 'summary')]: data([]),
+      [dataPath(JOBS, 'list')]: data([{ name: '周报', every: '一小时' }]),
+      [path]: {},
+    }),
+  );
+  await screen.findByText('周报');
+  fireEvent.click(screen.getAllByRole('button', { name: '更多' })[0]);
+  fireEvent.click(screen.getByRole('menuitem', { name: '编辑' }));
+  const dialog = within(screen.getByRole('dialog', { name: '编辑' }));
+  expect((dialog.getByLabelText('间隔（秒）') as HTMLInputElement).value).toBe('');
+  await act(async () => {
+    fireEvent.click(dialog.getByRole('button', { name: '编辑' }));
+  });
+  expect(posts(path)[0]?.body).toEqual({ rowKey: '周报', input: {} });
 });

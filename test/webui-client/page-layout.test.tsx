@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeclarativePageView } from '../../packages/api-webui/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -15,6 +15,7 @@ import {
   pluginRow,
   renderApp,
   restCalls,
+  setupDesktop,
   setupDialogs,
   summary,
 } from './harness.js';
@@ -49,11 +50,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

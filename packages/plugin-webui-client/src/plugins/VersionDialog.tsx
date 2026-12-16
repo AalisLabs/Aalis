@@ -130,7 +130,7 @@ export function VersionDialog({
       });
     return () => controller.abort();
   }, [pkg, chosen]);
-  const selected = versions.find(row => row.version === chosen);
+  const selected = pkg && versions.find(row => row.version === chosen);
   const published = Date.parse(details?.publishedAt ?? '');
   const spinner = (
     <p className="market-dialog-loading" role="status">
@@ -164,7 +164,7 @@ export function VersionDialog({
       {error && <p role="alert">{error}</p>}
       {!error && loading && spinner}
       {!error && !loading && versions.length === 0 && <p>{tr('marketNoVersions')}</p>}
-      {versions.length > 0 && (
+      {pkg && versions.length > 0 && (
         <Select
           aria-label={tr('marketChooseVersion')}
           value={chosen}

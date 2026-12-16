@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { choose, type Harness, main, renderApp, restCalls, setupDialogs } from './harness.js';
+import { choose, type Harness, main, renderApp, restCalls, setupDesktop, setupDialogs } from './harness.js';
 
 let app: Harness | undefined;
 setupDialogs();
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 afterEach(() => {
   app?.close();
   app = undefined;
@@ -661,5 +655,36 @@ it('从含 Beta 渠道发起安装，确认时提交该渠道与选中版本', a
     name: item.name,
     version: item.version,
     channel: 'beta',
+  });
+});
+
+it('刷新后只取消目标版本变化的勾选，更新所选只提交仍被选中的版本', async () => {
+  const target = (name: string, version: string) => ({ ...marketRow(name), version });
+  const page = (version: string, updatable = true) => ({
+    packages: [target('zz-demo', version), target('zz-other', '2.1.0'), { ...target('zz-third', '2.2.0'), updatable }],
+    total: 3,
+  });
+  let fresh = page('3.0.0', false);
+  const path = '/api/marketplace/update';
+  app = await renderApp(
+    '/market',
+    {},
+    { [first]: page('2.0.0'), [`${first}&fresh=1`]: () => fresh, [path]: { ok: true } },
+  );
+  fireEvent.click(await screen.findByRole('checkbox', { name: /2.0.0/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /2.1.0/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /2.2.0/ }));
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: /3.0.0/ })).checked).toBe(false);
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /2.1.0/ }).checked).toBe(true);
+  fresh = page('3.0.0');
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: /2.2.0/ })).checked).toBe(false);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '更新所选（1）' }));
+  });
+  expect(restCalls().find(call => call.path === path)?.body).toEqual({
+    channel: 'stable',
+    targets: [{ name: 'zz-other', version: '2.1.0' }],
   });
 });

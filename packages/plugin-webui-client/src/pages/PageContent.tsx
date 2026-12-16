@@ -162,9 +162,8 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
   // 窄时只留 primary 的列：都没标时留第一列，选中用的链接列总留着
   const marked = component.columns.some(column => column.primary);
   const columns: TableColumn<Localized<PageRow>>[] = component.columns.map((column, index) => {
-    const values = rows.map(row => row[column.key]);
+    const values = (column.kind ?? 'text') === 'text' ? rows.map(row => row[column.key]) : [];
     const numeric =
-      (column.kind ?? 'text') === 'text' &&
       values.some(value => typeof value === 'number') &&
       values.every(value => value == null || typeof value === 'number');
     // 数字列的小数位对齐：按这一列最多的小数位补齐
@@ -195,7 +194,8 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
           : cell,
     };
   });
-  const selectedRow = rows.find(row => keyOf(row) === selection.selected);
+  const selectedRow =
+    selection.selected === undefined ? undefined : rows.find(row => keyOf(row) === selection.selected);
   const table = (
     <Table
       label={component.label ?? page.title}
@@ -246,7 +246,6 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
     );
   }
   const inline = visible.find(({ action }) => action.effect !== 'destructive');
-  const rest = visible.filter(entry => entry !== inline);
   const menu = (list: typeof visible) => (
     <Menu
       label={tr('more')}
@@ -257,7 +256,8 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
       }))}
     />
   );
-  if (!inline) return rest.length > 0 ? menu(rest) : null;
+  if (!inline) return visible.length > 0 ? menu(visible) : null;
+  const rest = visible.filter(entry => entry !== inline);
   return (
     <div className="page-row-actions">
       <span data-wide>

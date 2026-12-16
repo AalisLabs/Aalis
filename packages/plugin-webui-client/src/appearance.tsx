@@ -149,14 +149,14 @@ function parsePluginThemes(body: unknown): ThemeEntry[] {
   }));
 }
 
-function useSystemDark(): boolean {
+export function useMediaQuery(media: string): boolean {
   return useSyncExternalStore(
     listener => {
-      const query = matchMedia('(prefers-color-scheme: dark)');
+      const query = matchMedia(media);
       query.addEventListener('change', listener);
       return () => query.removeEventListener('change', listener);
     },
-    () => matchMedia('(prefers-color-scheme: dark)').matches,
+    () => matchMedia(media).matches,
   );
 }
 
@@ -215,7 +215,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [cached] = useState(storedPalettes);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
-  const systemDark = useSystemDark();
+  const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
 
   useAdminRefresh('plugins.changed', refetch);
 

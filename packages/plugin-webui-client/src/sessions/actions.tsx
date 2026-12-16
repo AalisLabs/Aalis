@@ -118,13 +118,18 @@ export function SessionActionsProvider({ children }: { children: ReactNode }) {
   return (
     <Context.Provider value={actions}>
       {children}
-      <RenameDialog target={renaming} onClose={() => setRenaming(undefined)} />
+      <RenameDialog failed={failed} target={renaming} onClose={() => setRenaming(undefined)} />
       <DeleteDialog targets={removing} failed={failed} partial={partial} onClose={() => setRemoving(undefined)} />
     </Context.Provider>
   );
 }
 
-function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): void }) {
+interface SessionDialogProps {
+  failed(action: TextRef, err: unknown): void;
+  onClose(): void;
+}
+
+function RenameDialog({ target, failed, onClose }: SessionDialogProps & { target?: SessionRef }) {
   const client = useSessionClient();
   const formId = useId();
   const [shown, setShown] = useState(target);
@@ -147,6 +152,7 @@ function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): voi
       if (finish()) onClose();
     } catch (err) {
       if (finish()) setError((err as Error).message);
+      else failed(t('qualifiedName', { name: t('rename'), qualifier: target.title }), err);
     }
   };
 
@@ -184,11 +190,9 @@ function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): voi
   );
 }
 
-interface DeleteDialogProps {
+interface DeleteDialogProps extends SessionDialogProps {
   targets?: readonly SessionRef[];
-  failed(action: TextRef, err: unknown): void;
   partial(op: 'archive' | 'delete', result: BatchResult): void;
-  onClose(): void;
 }
 
 function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) {

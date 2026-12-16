@@ -1,3 +1,4 @@
+import { usePlugins } from '../plugins/list';
 import { useJson } from '../rest';
 import {
   type Field,
@@ -30,20 +31,21 @@ const parseOtherOptions = (body: unknown) => ({
 });
 
 /**
- * version 变了重取（模型服务重新探测之后），dependency（可选项依赖的那一项的取值写成的文字）变了也重取。loaded：没有动态来源，
+ * 插件列表更新或模型服务重新探测之后重取，dependency（可选项依赖的那一项的取值写成的文字）变了也重取。loaded：没有动态来源，
  * 或动态可选项已经取到。names 是来源另给的、不在可选项里的取值的名字，只用来显示；others 是来源另给的、不属于任何可选项的
  * 成员，写在可选项末尾
  */
 export function useFieldOptions(
   field: Field,
-  version: unknown,
   dependency?: string,
-): { options: Option[]; names: Option[]; others?: Others; loaded: boolean; error?: Error } {
+): { options: Option[]; names: Option[]; others?: Others; loaded: boolean; error?: Error; refetch(): void } {
+  const { optionsVersion, refreshOptions } = usePlugins();
   const source = sourceOf(field, dependency);
-  const fetched = useJson(source, isModelField(field) ? parseModelOptions : parseOtherOptions, version);
+  const fetched = useJson(source, isModelField(field) ? parseModelOptions : parseOtherOptions, optionsVersion);
   const own = staticOptions(field);
   const dynamic = fetched.value?.options ?? [];
   return {
+    refetch: refreshOptions,
     options: [...own, ...dynamic.filter(option => !own.some(existing => existing.key === option.key))],
     names: fetched.value?.names ?? [],
     others: fetched.value?.others,

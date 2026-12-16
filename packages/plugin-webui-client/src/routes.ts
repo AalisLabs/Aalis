@@ -147,12 +147,12 @@ export function pageAt(pathname: string): PageRef | undefined {
   }
 }
 
-/**
- * 地址上的当前会话与右侧面板的标签：宿主的标签或一个会话面板页面。不在会话地址上时为 undefined，认不出的标签当作没有
- */
-export function useSessionAddress(): { sessionId: string; tab?: HostPanelTab; panel?: PageRef } | undefined {
-  const { sessionId, tab, instance, pageKey } = useParams();
-  if (sessionId === undefined) return undefined;
+export type SessionAddress = { sessionId: string; tab?: HostPanelTab; panel?: PageRef };
+
+/** 从会话路由读取会话和右侧面板，认不出的标签当作没有 */
+export function useSessionAddress(): SessionAddress {
+  const { sessionId: id, tab, instance, pageKey } = useParams();
+  const sessionId = id!;
   if (instance !== undefined && pageKey !== undefined) return { sessionId, panel: { instance, pageKey } };
   return { sessionId, tab: HOST_PANEL_TABS.find(known => known === tab) };
 }

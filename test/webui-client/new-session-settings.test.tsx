@@ -2,8 +2,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMethodParams, SettingRow } from '../../packages/api-session-protocol/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { stubViewport } from '../helpers/browser.js';
 import {
   type Harness,
   HOME_WORKSPACE,
@@ -15,6 +14,7 @@ import {
   renderApp,
   requests,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -32,11 +32,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();
@@ -76,6 +72,7 @@ const rowsIn = (persona: string): SettingRow[] => [
 ];
 
 const PROJECT = workspace('proj');
+const at = (key: string) => `/?${new URLSearchParams({ workspace: key })}`;
 
 function handlers(overrides: Record<string, (params: never) => unknown> = {}) {
   return {
@@ -107,6 +104,13 @@ const panel = () => within(screen.getByRole('complementary', { name: '会话面�
 async function chooseModel(label: string) {
   fireEvent.click(model());
   fireEvent.click(await screen.findByRole('option', { name: label }));
+}
+async function chooseBetaAndPlain() {
+  await chooseModel('beta');
+  fireEvent.click(panel().getByRole('button', { name: '高级' }));
+  const group = panel().getByRole('group', { name: '纯文字' });
+  fireEvent.click(within(group).getByRole('switch', { name: '纯文字' }));
+  return group;
 }
 const sendText = (text: string) => {
   fireEvent.change(input(), { target: { value: text } });
@@ -150,11 +154,8 @@ describe('新会话页的设置', () => {
   it('改动只记在页面上，不写设置，按改过的显示、可以恢复继承；发第一条消息时先建会话，把改过的几项写进新会话这一层，再发消息', async () => {
     app = await renderApp('/', handlers(), { '/api/models/llm': MODELS });
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    await chooseModel('beta');
-    fireEvent.click(panel().getByRole('button', { name: '高级' }));
-    const group = panel().getByRole('group', { name: '纯文字' });
+    const group = await chooseBetaAndPlain();
     const plain = within(group);
-    fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
     fireEvent.click(await plain.findByRole('button', { name: '恢复继承' }));
     await vi.waitFor(() => expect(group.getAttribute('aria-busy')).toBeNull());
     expect(plain.queryByRole('button', { name: '恢复继承' })).toBeNull();
@@ -175,7 +176,6 @@ describe('新会话页的设置', () => {
   });
 
   it('改过的按工作区分开：同一页里换了要建的工作区（换查询串）就清掉，换回来也不在', async () => {
-    const at = (key: string) => `/?${new URLSearchParams({ workspace: key })}`;
     app = await renderApp([at(HOME_WORKSPACE.key), at(PROJECT.key)], handlers(), { '/api/models/llm': lateModels });
     await panel().findByText('<项目人设>');
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
@@ -226,10 +226,7 @@ describe('新会话页的设置', () => {
       { '/api/models/llm': MODELS },
     );
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    await chooseModel('beta');
-    fireEvent.click(panel().getByRole('button', { name: '高级' }));
-    const plain = within(panel().getByRole('group', { name: '纯文字' }));
-    fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
+    const plain = within(await chooseBetaAndPlain());
     sendText('开始吧');
     await main().findByRole('alert');
     fireEvent.click(await plain.findByRole('button', { name: '恢复继承' }));
@@ -359,4 +356,64 @@ it('首发写设置时会话已删除，再发会新建会话并重新写入改�
   await act(async () => server().reply('session/config/update', { items: [] }));
   expect(requests('turn/send')).toMatchObject([{ sessionId: 'fresh2' }]);
   await act(async () => server().reply('turn/send', {}));
+});
+
+it('首发失败后已写入的设置被撤下，再发直接发送，不再补写或恢复这一项', async () => {
+  await sendWithOverride();
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  await act(async () => server().fail('turn/send', '未发出'));
+  server().serve({ 'session/config/layer/get': () => ({ items: [] }) });
+  await act(async () => server().notify('session/config/changed', {}));
+  expect(screen.queryByRole('switch', { name: '纯文字' })).toBeNull();
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toHaveLength(1);
+  expect(requests('turn/send')).toHaveLength(2);
+});
+
+it('创建会话期间选择的模型在首条消息前写入，切换工作区不影响这次发送', async () => {
+  const { 'session/create': create, ...other } = handlers();
+  app = await renderApp([at(PROJECT.key), '/'], other, { '/api/models/llm': MODELS });
+  sendText('开始吧');
+  expect(requests('session/create')).toHaveLength(1);
+  await chooseModel('beta');
+  expect(model().textContent).toBe('beta');
+  app.back();
+  await act(async () => server().reply('session/create', create({})));
+  expect(writes().slice(1)).toEqual([
+    ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'llm', value: BETA }],
+    ['turn/send', { sessionId: 'fresh', content: '开始吧', attachments: [] }],
+  ]);
+});
+
+it('撤下的快捷设置不参与首发，其余设置照常写入', async () => {
+  let items = rowsIn('默认');
+  app = await renderApp('/', handlers({ 'session/config/layer/get': () => ({ items }) }), {
+    '/api/models/llm': MODELS,
+  });
+  await chooseBetaAndPlain();
+  items = items.filter(each => each.key !== 'llm');
+  await act(async () => server().notify('session/config/changed', {}));
+  expect(main().queryByRole('combobox', { name: '模型' })).toBeNull();
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ key: 'plain', value: true }]);
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'fresh', content: '开场' }]);
+});
+
+it('首发正写第一项时撤下第二项，跳过第二项并发送', async () => {
+  const { 'session/config/update': update, ...other } = handlers();
+  app = await renderApp('/', other, { '/api/models/llm': MODELS });
+  await chooseBetaAndPlain();
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ key: 'llm' }]);
+  server().serve({
+    'session/config/layer/get': () => ({ items: rowsIn('默认').filter(each => each.key !== 'plain') }),
+  });
+  await act(async () => server().notify('session/config/changed', {}));
+  expect(panel().queryByRole('switch', { name: '纯文字' })).toBeNull();
+  await act(async () => server().reply('session/config/update', update()));
+  expect(requests('session/config/update')).toHaveLength(1);
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'fresh', content: '开场' }]);
 });

@@ -1,9 +1,9 @@
 import { type KeyboardEvent, useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Dialog } from '../components/Dialog';
-import { useSessionClient, useSessionless } from '../connection';
+import { isSessionless, useConnectionState, useSessionClient } from '../connection';
 import { lower, partsText } from '../format';
-import { composing } from '../keys';
+import { composing, moveOption } from '../keys';
 import { tr } from '../language';
 import { pageAddress, pageName, usePages, withInstance } from '../pages/registry';
 import { labelOf, pluginMatches, usePluginNames, usePlugins } from '../plugins/list';
@@ -52,7 +52,8 @@ export function QuickSwitch({ open, onClose }: { open: boolean; onClose(): void 
 
 function Search({ onClose }: { onClose(): void }) {
   const client = useSessionClient();
-  const sessionless = useSessionless();
+  const state = useConnectionState(client);
+  const open = state.status === 'open';
   const { pages, pagesError } = usePages();
   const { plugins, error: pluginsError } = usePlugins();
   const { instances } = usePluginNames();
@@ -64,6 +65,11 @@ function Search({ onClose }: { onClose(): void }) {
   const [active, setActive] = useState(0);
 
   useEffect(() => {
+    if (!open) {
+      setFound(undefined);
+      setError(undefined);
+      return;
+    }
     let stale = false;
     const removed = new Set<string>();
     const remaining = (session: SessionSummary) => !removed.has(session.id);
@@ -90,7 +96,7 @@ function Search({ onClose }: { onClose(): void }) {
       stale = true;
       off();
     };
-  }, [client, query]);
+  }, [client, query, open]);
 
   const needle = lower(query.trim());
   const sections = [
@@ -148,7 +154,7 @@ function Search({ onClose }: { onClose(): void }) {
     needle && !plugins && pluginsError && tr('quickSwitchPluginsFailed', { error: pluginsError.message }),
   ].filter((note): note is string => Boolean(note));
   // 会话服务不在时会话的搜索等它回来，页面与插件照样有结果
-  const settled = sessionless || found !== undefined || error !== undefined;
+  const settled = isSessionless(state) || found !== undefined || error !== undefined;
 
   const choose = (option: Option) => {
     onClose();
@@ -157,13 +163,10 @@ function Search({ onClose }: { onClose(): void }) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (options.length === 0 || composing(event.nativeEvent)) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActive((current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
-    } else if (event.key === 'Enter') {
+    if (event.key === 'Enter') {
       event.preventDefault();
       choose(options[current]);
-    }
+    } else if (moveOption(event.key, current, options.length, optionId, setActive)) event.preventDefault();
   };
 
   return (

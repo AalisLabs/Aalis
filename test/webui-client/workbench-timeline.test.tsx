@@ -4,9 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
@@ -19,6 +18,7 @@ import {
   restCalls,
   room,
   server,
+  setupDesktop,
   setupDialogs,
   stubObjectURLs,
   summary,
@@ -58,11 +58,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();
@@ -2372,11 +2368,19 @@ describe('收起、没有回复与运行指示', () => {
           }),
           turn('t2', { outcome: 'replied', source: 'scheduler' }),
           agentMessage('a2', '<提醒你>', { turnId: 't2' }),
+          turn('t3', { source: 'idle-trigger' }),
         ]),
     });
     const log = await timeline();
     const lines = [...log.querySelectorAll('.message-meta, .message-text, .markdown')].map(node => node.textContent);
-    expect(lines).toEqual(['来自 idle-trigger', '<开个话题>', '来自 scheduler', '<定时提醒>', '<提醒你>']);
+    expect(lines).toEqual([
+      '来自 idle-trigger',
+      '<开个话题>',
+      '来自 scheduler',
+      '<定时提醒>',
+      '<提醒你>',
+      '来自 idle-trigger',
+    ]);
   });
 
   it('排着的消息列在输入框上方：说话人、写的话、附件个数；进了一轮从列表移进时间线，列表空了不占位置', async () => {

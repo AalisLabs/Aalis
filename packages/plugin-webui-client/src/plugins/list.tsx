@@ -2,7 +2,17 @@ import type { UnmetService } from '@aalis/api-doctor';
 import type { PluginListItem, PluginListResponse } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useAdminRefresh } from '../connection';
 import { lower } from '../format';
 import { tr } from '../language';
@@ -158,6 +168,8 @@ function parse(body: unknown): PluginList {
 }
 
 interface Plugins {
+  optionsVersion: number;
+  refreshOptions(): void;
   /** 没取到之前为 undefined；重取失败时留着上一次的 */
   plugins?: readonly PluginRow[];
   /** 没有装载的插件留下的配置段；没取到之前为空，下两项同 */
@@ -186,6 +198,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     secretRefCounts: {},
   });
 
+  const [optionsVersion, refreshOptions] = useReducer(n => n + 1, 0);
   // 新的一次取数作废还在路上的上一次；等着的调用方接着等新的那次，落定时拿到的就是最新的列表
   const inflight = useRef<{ controller: AbortController; settled: Promise<void> }>(undefined);
   const refresh = useCallback(async () => {
@@ -194,7 +207,10 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     const settled = (async () => {
       try {
         const fetched = parse(await getJson('/api/plugins', controller.signal));
-        if (!controller.signal.aborted) setState(fetched);
+        if (!controller.signal.aborted) {
+          setState(fetched);
+          refreshOptions();
+        }
       } catch (error) {
         if (!controller.signal.aborted) setState(current => ({ ...current, error: error as Error }));
       }
@@ -213,7 +229,10 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     return () => inflight.current?.controller.abort();
   }, [refresh]);
 
-  const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
+  const value = useMemo(
+    () => ({ ...state, refresh, optionsVersion, refreshOptions }),
+    [state, refresh, optionsVersion],
+  );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

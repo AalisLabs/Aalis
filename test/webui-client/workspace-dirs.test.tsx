@@ -3,8 +3,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
 import type { SessionSummary, WorkspaceGroup } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
+import { stubViewport } from '../helpers/browser.js';
+import type { FakeHandlers } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
@@ -13,6 +13,7 @@ import {
   renderApp,
   requests,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -56,11 +57,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

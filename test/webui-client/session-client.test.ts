@@ -65,10 +65,11 @@ const message = (itemId: string, text: string): SessionItem => ({
   attachments: [],
 });
 
-/** 记下一个会话收到的全部事件 */
+/** 记下一个会话的快照、条目、增量和订阅错误 */
 function recorder() {
   const events: string[] = [];
   const listener: SubscriptionListener = {
+    invalidate() {},
     snapshot: s => events.push(`snapshot ${s.epoch}#${s.seq}`),
     item: (item, phase) => events.push(`${phase} ${item.itemId}`),
     delta: (itemId, text) => events.push(`delta ${itemId} ${text}`),
@@ -215,6 +216,17 @@ describe('订阅与去重', () => {
 
     expect(a.events).toEqual(['snapshot e1#5', 'started m2', 'delta m2 你好', 'completed m2']);
     expect(b.events).toEqual(['snapshot e1#1', 'completed n1']);
+  });
+
+  it('订阅回执已收到、还未交给界面就断线，这份快照不再可用', async () => {
+    client = createSessionClient();
+    const socket = await connect();
+    const a = recorder();
+    client.subscribe('a', a.listener);
+    socket.reply('session/subscribe', snapshot('a', 'e1', 4));
+    socket.drop();
+    await Promise.resolve();
+    expect(a.events).toEqual([]);
   });
 
   it('epoch 变了重新订阅，取新的快照', async () => {

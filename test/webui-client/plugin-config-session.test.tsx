@@ -7,7 +7,6 @@ import { type App, config, definePlugin, hostConfig, optional } from '../../pack
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ALL, modelPlugin } from '../fixtures/session-settings.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -20,6 +19,7 @@ import {
   renderApp,
   requests,
   restCalls,
+  setupDesktop,
   setupDialogs,
   workspace,
 } from './harness.js';
@@ -38,11 +38,7 @@ const apps: App[] = [];
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(async () => {
   ui?.close();
@@ -145,10 +141,12 @@ async function boot({
   handlers = {},
   put = run => run(),
   models = ['zz-llm/m1', 'zz-llm/m2'],
+  schema = SCHEMA,
 }: {
   handlers?: FakeHandlers;
   put?: (run: () => Promise<Response>) => Promise<Response>;
   models?: string[];
+  schema?: ConfigSchema;
 } = {}) {
   const { app, store } = hostedApp({ plugins: { [NAME]: structuredClone(STORED) } });
   apps.push(app);
@@ -156,7 +154,7 @@ async function boot({
   await registerFromDoc(
     app,
     store,
-    definePlugin({ name: NAME, configSchema: SCHEMA, uses: { config, llm: optional(llm) }, apply() {} }),
+    definePlugin({ name: NAME, configSchema: schema, uses: { config, llm: optional(llm) }, apply() {} }),
   );
   const { invoke, list } = pluginRoutes(app);
   const rest: FakeRest = {
@@ -215,7 +213,7 @@ const control = (label: string) =>
     | HTMLInputElement
     | HTMLTextAreaElement;
 const bar = () => document.querySelector('.config-bar')?.textContent ?? '';
-const pushPlugins = () => act(() => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+const pushPlugins = () => act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
 
 describe('作者默认', () => {
   it('无默认模型的配置按 session.unset 展示未设置含义', async () => {
@@ -329,6 +327,12 @@ describe('可按会话设置的项', () => {
         '工作区「app（personal）」（场所）10',
       ]),
     );
+  });
+
+  it('多个字段指向同一服务时，偏好行展示首个字段的会话覆盖', async () => {
+    await boot({ schema: { ...SCHEMA, secondary: { ...SCHEMA.llm, label: '备用模型' } } });
+    const preferences = within(await screen.findByRole('region', { name: '服务偏好' }));
+    expect(await preferences.findByRole('button', { name: '另有 1 处设置' })).toBeTruthy();
   });
 
   it('只有一个模型、本插件也没设偏好时，服务偏好块照样有模型那一行，带两个标记', async () => {

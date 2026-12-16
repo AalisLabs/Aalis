@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 import type { ConfigSchema } from '@aalis/schema-config';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type App, config, definePlugin, hostConfig } from '../../packages/core/src/index.js';
 import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { choose, type Harness, optionsOf, renderApp, setupDialogs } from './harness.js';
+import {
+  choose,
+  type Harness,
+  optionsOf,
+  pluginRow,
+  renderApp,
+  restCalls,
+  setupDesktop,
+  setupDialogs,
+} from './harness.js';
 import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -24,11 +32,7 @@ const apps: App[] = [];
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(async () => {
   ui?.close();
@@ -609,4 +613,60 @@ it('未设置的单选项可以选中并保存空字符串', async () => {
   await save(puts);
   expect(puts).toEqual([{ mode: '' }]);
   expect((await list()).plugins.find(p => p.instanceId === 'zz-config')?.config).toMatchObject({ mode: '' });
+});
+
+it.each([undefined, { saved: false }])('分组整块保存时只提交显式值与编辑，已存分组为 %j', async group => {
+  const configSchema = {
+    group: {
+      label: '一组',
+      fields: {
+        saved: { type: 'boolean', label: '已设开关' },
+        list: { type: 'list', label: '列表' },
+        map: { type: 'map', label: '映射' },
+        tags: { type: 'multiselect', label: '标签' },
+        limit: { type: 'number', label: '上限', default: 10 },
+        flag: { type: 'boolean', label: '可选开关' },
+        note: { type: 'string', label: '备注' },
+      },
+    },
+  };
+  const path = '/api/plugins/zz-test/config';
+  ui = await renderApp(
+    '/plugins/zz-test',
+    {},
+    {
+      '/api/plugins': {
+        plugins: [pluginRow('zz-test', { configSchema, config: { group } })],
+      },
+      [path]: {},
+    },
+  );
+  fireEvent.change(await screen.findByLabelText('备注'), { target: { value: '新值' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '保存并重载' }));
+  });
+  expect(restCalls().find(call => call.path === path)?.body).toEqual({
+    config: { group: { ...group, note: '新值' } },
+  });
+});
+
+it('插件配置已提交，离开详情后回来的保存失败仍应有提示', async () => {
+  const configSchema = { note: { type: 'string', label: '备注' } };
+  const reply = deferred<unknown>();
+  const path = '/api/plugins/zz-test/config';
+  ui = await renderApp(
+    ['/', '/plugins/zz-test'],
+    {},
+    {
+      '/api/plugins': { plugins: [pluginRow('zz-test', { configSchema })] },
+      [path]: () => reply.promise,
+    },
+  );
+  fireEvent.change(await screen.findByLabelText('备注'), { target: { value: '新值' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存并重载' }));
+  expect(restCalls().find(call => call.path === path)?.method).toBe('PUT');
+  ui.back();
+  expect(ui.where()).toBe('/');
+  await act(async () => reply.resolve(Response.json({ error: '配置文件写入失败' }, { status: 500 })));
+  expect(screen.getByRole('region', { name: '通知' }).textContent).toMatch(/配置.*zz-test.*配置文件写入失败/);
 });

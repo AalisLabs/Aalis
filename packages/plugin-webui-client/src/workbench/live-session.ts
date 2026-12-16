@@ -21,6 +21,7 @@ export type RewindItem = Item<'rewind'>;
 
 interface LiveSession {
   snapshotId: number;
+  current: boolean;
   summary?: SessionSummary;
   items: TimelineItem[];
   /** 已收到补写、但正文还在更早历史里的条目 */
@@ -44,6 +45,7 @@ interface LiveSession {
 
 const EMPTY: LiveSession = {
   snapshotId: 0,
+  current: false,
   items: [],
   replacements: new Map(),
   streaming: new Set(),
@@ -92,11 +94,13 @@ export function useLiveSession(sessionId: string) {
   useEffect(() => {
     if (attempt > 0) setState(current => ({ ...current, error: undefined }));
     const unsubscribe = client.subscribe(sessionId, {
+      invalidate: () => setState(state => (state.current ? { ...state, current: false } : state)),
       snapshot: snapshot =>
         setState(current =>
           snapshot.items.reduce<LiveSession>((state, item) => place(state, item), {
             ...EMPTY,
             snapshotId: current.snapshotId + 1,
+            current: true,
             summary: snapshot.session,
             approvals: new Map(snapshot.approvals.map(approval => [approval.id, approval])),
             streaming: new Set(snapshot.streaming),

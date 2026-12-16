@@ -9,7 +9,7 @@ import type { SessionSummary } from '../../packages/plugin-webui-client/src/prot
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import type { LogEntry, LogLevel } from '../../packages/schema-log/src/index.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -26,6 +26,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
 } from './harness.js';
@@ -41,11 +42,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

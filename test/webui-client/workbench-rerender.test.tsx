@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
@@ -10,6 +8,7 @@ import {
   renderApp,
   room,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
   workspace,
@@ -19,8 +18,8 @@ import { snapshot, userMessage } from './items.js';
 // ════════════════════════════════════════════════════════════
 // 开着的会话页与新会话页不随别的会话的列表推送重渲染：会话列表每来一条 sessions/changed（别处的回合进出、token 记账、
 // 标题更新）就换一份新的值，订阅它的组件跟着重渲染。会话页自己不订阅，只有头部写场所的那一小块订阅；新会话页订阅的那一层
-// 只算出几个字符串交给下面，字符串没变下面就不重渲染。挂在页面级的新建工作区对话框同样：订阅列表的只有取消登记的确认那
-// 一块。时间线、输入框与新建工作区对话框的渲染次数由包着它们的计数替身数（对话框按标题认）。
+// 只算出几个字符串交给下面，字符串没变下面就不重渲染。工作区对话框中，目录与取消登记确认订阅列表，
+// 新建工作区对话框不订阅。时间线、输入框与新建工作区对话框的渲染次数由包着它们的计数替身数（对话框按标题认）。
 // ════════════════════════════════════════════════════════════
 
 const counter = vi.hoisted(() => ({ timeline: 0, composer: 0, addWorkspace: 0 }));
@@ -62,11 +61,7 @@ let app: Harness | undefined;
 
 setupDialogs();
 
-beforeEach(() => {
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
-});
+beforeEach(setupDesktop);
 
 afterEach(() => {
   app?.close();

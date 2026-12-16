@@ -721,6 +721,41 @@ describe('连接与会话切换期间的输入', () => {
   const enter = (repeat = false) => fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter', repeat });
   const listing = (name: string) => ({ prefix: '/', commands: [{ name, summary: '查看信息' }] });
 
+  it('外部改动触发的重取期间快捷切换失败，界面仍应显示服务端的当前值', async () => {
+    const mode = (value: string) => ({
+      items: [
+        row('mode', {
+          field: { type: 'select', label: '模式', options: ['甲', '乙', '丙'].map(label => ({ label, value: label })) },
+          prominence: 'composer',
+          effective: value,
+          value,
+          source: 'session',
+        }),
+      ],
+    });
+    app = await renderApp('/s/s1', chat);
+    await act(async () => server().reply('session/config/get', mode('甲')));
+    const selector = main().getByRole('combobox', { name: '模式' });
+    await act(async () => server().notify('session/config/changed', {}));
+    const id = server().request('session/config/get').id;
+    choose(selector, '丙');
+    server().serve({ 'session/config/get': () => mode('乙') });
+    await act(async () => server().push({ id, result: mode('乙') }));
+    await act(async () => server().fail('session/config/update', '选项已不可用'));
+    expect(requests('session/config/get')).toHaveLength(3);
+    expect(selector.textContent).toBe('乙');
+  });
+
+  it('断线时收起指令菜单，输入框保留未补全的草稿', async () => {
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => listing('help') });
+    type('/h');
+    await main().findByRole('option');
+    act(() => server().drop());
+    expect(input().disabled).toBe(true);
+    expect(main().queryByRole('option')).toBeNull();
+    expect(input().value).toBe('/h');
+  });
+
   it('按住回车补全指令，松开前不发送', async () => {
     app = await renderApp('/s/s1', { ...chat, 'commands/list': () => listing('help') });
     type('/h');
@@ -753,6 +788,41 @@ describe('连接与会话切换期间的输入', () => {
     fireEvent.click(screen.getByRole('link', { name: new RegExp(id) }));
     await vi.waitFor(() => expect(app?.where()).toBe(`/s/${id}`));
   }
+
+  it.each(['留在会话', '切到别处', '首发'])('%s时发送成功只删去已发的前缀，保留在途期间追加的文字', async where => {
+    const first = where === '首发';
+    app = await renderApp(first ? '/' : '/s/s1', { ...existing, 'session/create': () => ({ session: summary('s3') }) });
+    type('第一句');
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send')).toMatchObject([{ content: '第一句' }]);
+    type(`${input().value}第二句`);
+    if (where === '切到别处') await visit('s2');
+    await act(async () => server().reply('turn/send', {}));
+    if (where === '切到别处') await visit('s1');
+    expect(input().value).toBe('第二句');
+    if (first) expect(app.where()).toBe('/s/s3');
+    enter();
+    expect(requests('turn/send').at(-1)).toMatchObject({ content: '第二句' });
+    await act(async () => server().reply('turn/send', {}));
+  });
+
+  it('回合在跑时双击发送，同一按钮收到第二下不应转而中止回合', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([turn('t1')], { session: { running: true } }),
+      'turn/abort': () => ({}),
+    });
+    type('补充一句');
+    const button = main().getByRole('button', { name: '发送' });
+    fireEvent.click(button, { detail: 1 });
+    expect(requests('turn/send')).toHaveLength(1);
+    await act(async () => server().reply('turn/send', {}));
+    const stop = main().getByRole('button', { name: '停止' });
+    fireEvent.click(stop, { detail: 2 });
+    expect(requests('turn/abort')).toEqual([]);
+    fireEvent.click(stop, { detail: 1 });
+    expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't1' }]);
+  });
 
   it('发送在途切走又切回，成功后输入框清掉已经发出的消息', async () => {
     app = await renderApp('/s/s1', existing);
@@ -1002,7 +1072,7 @@ describe('连接与会话切换期间的输入', () => {
     expect(optionsOf(main().getByRole('combobox', { name: '模型' }))).toContain('beta');
   });
 
-  it('本会话设置的失败回执不能在后来切换的全局层上报错', async () => {
+  it('切换到全局层后，本会话设置的失败只在通知区显示', async () => {
     app = await renderApp('/s/s1/settings', { ...existing, 'session/config/get': () => ({ items: [mode('a')] }) });
     const panel = within(screen.getByRole('complementary'));
     fireEvent.click(await panel.findByText('模式甲'));
@@ -1011,6 +1081,9 @@ describe('连接与会话切换期间的输入', () => {
     choose(panel.getByRole('combobox', { name: '改到' }), '全局（插件配置）');
     await act(async () => server().fail('session/config/update', '本会话已失效', 'not-found'));
     expect(panel.queryByText('本会话已失效')).toBeNull();
+    expect(panel.queryByRole('alert')).toBeNull();
+    const toast = screen.getByRole('region', { name: '通知' });
+    expect(toast.textContent).toMatch(/模式.*只这个会话.*本会话已失效/);
   });
 
   it.each(['成功', '失败'])('配置重取后，第一次读取迟到的%s回执不影响当前面板', async outcome => {
@@ -1042,14 +1115,27 @@ describe('连接与会话切换期间的输入', () => {
     expect(panel.getByText('模式乙')).toBeTruthy();
   });
 
-  it('写入之后重取的配置优先于在途写入回执', async () => {
+  it('快捷设置写入期间断线，重连后只按连接事件取一次当前值', async () => {
+    const { selector } = await openModeSelector();
+    choose(selector, '模式甲');
+    await act(async () => server().drop());
+    act(() => app?.session.reconnect());
+    await app?.reconnect();
+    expect(requests('session/config/get')).toHaveLength(1);
+  });
+
+  it.each(['成功', '失败'])('快捷写入之后重取的配置优先于在途写入的%s回执', async outcome => {
     const { config, selector } = await openModeSelector();
     choose(selector, '模式甲');
     config.items = [mode('b')];
     await act(async () => server().notify('session/config/changed', {}));
     expect(selector.textContent).toContain('模式乙');
-    await act(async () => server().reply('session/config/update', { items: [mode('a')] }));
+    await act(async () => {
+      if (outcome === '成功') server().reply('session/config/update', { items: [mode('a')] });
+      else server().fail('session/config/update', '设置写入失败');
+    });
     expect(selector.textContent).toContain('模式乙');
+    expect(requests('session/config/get')).toHaveLength(2);
   });
 
   it('首发成功前会话已删除，回执不打开已删除的会话', async () => {

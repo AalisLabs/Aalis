@@ -88,14 +88,13 @@ export function Table<Row>({
   const [page, setPage] = useState(0);
 
   const needle = lower(query.trim());
-  const filtered = rows.filter(
-    row =>
-      (filter?.fields ?? []).every(field => {
-        const value = filter?.values[field.key];
-        return !value || field.matches(row, value);
-      }) &&
-      (!needle || lower((search as (row: Row) => string)(row)).includes(needle)),
-  );
+  const filtered =
+    filter || needle
+      ? rows.filter(row => {
+          if (filter?.fields.some(f => filter.values[f.key] && !f.matches(row, filter.values[f.key]))) return false;
+          return !needle || lower(search!(row)).includes(needle);
+        })
+      : rows;
   const sortValue = columns.find(column => column.key === sort?.key)?.sortValue;
   const sorted =
     sort && sortValue
@@ -108,7 +107,7 @@ export function Table<Row>({
   // 搜索框在行数超过一页时出现；正在搜索时留着，好把搜索清掉
   const searchable = search !== undefined && (rows.length > TABLE_PAGE_SIZE || query !== '');
 
-  const filteredKeys = filtered.map(rowKey);
+  const filteredKeys = selection ? filtered.map(rowKey) : [];
   const chosen = selection ? filteredKeys.filter(key => selection.selected.has(key)) : [];
   const allChosen = filteredKeys.length > 0 && chosen.length === filteredKeys.length;
 

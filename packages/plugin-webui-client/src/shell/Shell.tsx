@@ -12,9 +12,9 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router';
+import { useMediaQuery } from '../appearance';
 import { Badge } from '../components/Badge';
 import { appDisplayName } from '../connection';
 import { composing, shortcutLabel, shortcutOf } from '../keys';
@@ -103,14 +103,7 @@ export function useShell(): ShellControls {
 }
 
 export function usePhone(): boolean {
-  return useSyncExternalStore(
-    listener => {
-      const query = matchMedia(PHONE);
-      query.addEventListener('change', listener);
-      return () => query.removeEventListener('change', listener);
-    },
-    () => matchMedia(PHONE).matches,
-  );
+  return useMediaQuery(PHONE);
 }
 
 export function Shell() {

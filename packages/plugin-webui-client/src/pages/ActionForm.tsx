@@ -9,16 +9,16 @@ import type { Field } from '../settings/field';
 // 写法读不出的拦下不送，空着的可选项不送，由服务端补默认值并校验；服务端逐项的问题写回对应的字段
 
 /**
- * 打开表单时的取值：行里同名的值，多选取数组，列表取逐行写得出的数组（写不出的在列表控件里只读，表单里没处改），其余取标量；
+ * 打开表单时的取值：行里同名的值，多选取数组，列表取逐行写得出的数组（写不出的在列表控件里只读，表单里没处改），其余取符合控件类型的标量，
  * 没有或对不上时取默认值
  */
 function initialValue(field: Field, rowValue: unknown): unknown {
-  const fits =
-    field.type === 'multiselect'
-      ? Array.isArray(rowValue)
-      : field.type === 'list'
-        ? Array.isArray(rowValue) && linesExpressible(field, rowValue)
-        : rowValue !== undefined && rowValue !== null && typeof rowValue !== 'object';
+  let fits: boolean;
+  if (field.type === 'multiselect') fits = Array.isArray(rowValue);
+  else if (field.type === 'list') fits = Array.isArray(rowValue) && linesExpressible(field, rowValue);
+  else if (field.type === 'select') fits = typeof rowValue === 'string' || typeof rowValue === 'number';
+  else if (field.type === 'textarea') fits = typeof rowValue === 'string';
+  else fits = typeof rowValue === field.type;
   const value = fits ? rowValue : field.default;
   return field.type === 'boolean' ? value === true : value;
 }

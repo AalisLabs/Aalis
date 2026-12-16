@@ -1,4 +1,3 @@
-import type { HostPanelTab, PageRef } from '@aalis/api-webui';
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -34,14 +33,14 @@ import {
   type SessionSummary,
   unlessLost,
 } from '../protocol/session-client';
-import { paths, useSessionAddress } from '../routes';
+import { paths, type SessionAddress, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
 import { useMine } from '../sessions/mine';
 import { BackgroundStatus, backgroundLabel } from '../sessions/status';
 import { placeText, workspaceHints, workspaceLabel } from '../sessions/workspaces';
 import { typeText, useLayers } from '../settings/layers';
 import { SessionSettings } from '../settings/SessionSettings';
-import { editKey, type SettingEdit, useNewSessionSettings, useSettingRows } from '../settings/setting-rows';
+import { type SettingEdit, useNewSessionSettings, useSettingRows } from '../settings/setting-rows';
 import { SessionGate } from '../shell/SessionGate';
 import { Aside, Main, phoneColumn, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
@@ -136,7 +135,7 @@ const NewSessionPage = memo(function NewSessionPage({
       created.current.push(made);
     }
     try {
-      await writeEdits(client, made.id, settings.edits, made.written);
+      await writeEdits(client, made.id, settings.draft, made.written);
       await client.request('turn/send', { sessionId: made.id, content, attachments });
     } catch (error) {
       if (isNotFound(error)) created.current = created.current.filter(each => each !== made);
@@ -221,31 +220,30 @@ const NewSessionPage = memo(function NewSessionPage({
 async function writeEdits(
   client: SessionClient,
   sessionId: string,
-  edits: readonly SettingEdit[],
+  { edits, keys }: ReturnType<typeof useNewSessionSettings>['draft'],
   written: Map<string, SettingEdit>,
 ): Promise<void> {
-  const kept = new Set(edits.map(editKey));
-  const changes = [
-    ...edits.filter(edit => written.get(editKey(edit))?.value !== edit.value),
-    ...[...written.values()].filter(old => !kept.has(editKey(old))).map(old => ({ ...old, value: null })),
-  ];
-  for (const change of changes) {
+  const changes = [...edits].filter(([id, edit]) => written.get(id)?.value !== edit.value);
+  for (const [id, old] of written) if (!edits.has(id)) changes.push([id, { ...old, value: null }]);
+  for (const [id, change] of changes) {
+    // 写前一项时，配置推送可能已经撤下这一项。
+    if (!keys.has(id)) continue;
     const { plugin, key, value, label } = change;
     try {
       await client.request('session/config/update', { sessionId, plugin, key, value });
     } catch (err) {
       if (isNotFound(err)) throw err;
       // 断线时写入可能已经生效。保留键，下一次无论继续覆盖还是恢复继承都要明确写入。
-      if (err instanceof ConnectionLostError) written.set(editKey(change), { ...change, value: null });
+      if (err instanceof ConnectionLostError) written.set(id, { ...change, value: null });
       throw new Error(tr('settingNotApplied', { label, error: (err as Error).message }));
     }
-    if (value === null) written.delete(editKey(change));
-    else written.set(editKey(change), change);
+    if (value === null) written.delete(id);
+    else written.set(id, change);
   }
 }
 
 export function SessionRoute() {
-  const { sessionId, tab, panel } = useSessionAddress() as { sessionId: string; tab?: HostPanelTab; panel?: PageRef };
+  const { sessionId, tab, panel } = useSessionAddress();
   return <SessionView key={sessionId} sessionId={sessionId} tab={tab} panel={panel} />;
 }
 
@@ -281,7 +279,7 @@ function Where({ summary }: { summary: SessionSummary }) {
   return head && platform ? tr('qualifiedName', { name: head, qualifier: platform }) : head || platform;
 }
 
-function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostPanelTab; panel?: PageRef }) {
+function SessionView({ sessionId, tab, panel }: SessionAddress) {
   const { session: client, features, approvals } = useConnection();
   const phone = usePhone();
   const shell = useShell();
@@ -305,6 +303,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   const background = summary?.background ?? 0;
   // 任务表没取到时也可用：头部的「后台 N」点了要落到标签上，取数的错误与重试在标签里
   const tabs = useSessionTabs(sessionId, {
+    phone,
     plan,
     usage,
     background: (summary?.childCount ?? 0) > 0 || own.length > 0 || background > 0 || backgroundError !== undefined,
@@ -341,8 +340,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
   const { pathname } = useLocation();
-  const unread =
-    live.snapshotId > 0 && !live.error && summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
+  const unread = live.current && summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
   useEffect(() => {
     if (!unread) return;
     const markSeen = () => {
@@ -387,7 +385,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
 
   // 按时间线排，只画这条连接收到的审批。工具行带上结算或审批从连接与快照撤下，任一边先到都收卡。
   const cards = [];
-  if (!live.error && (approvals.size || live.approvals.size)) {
+  if (live.current && (approvals.size || live.approvals.size)) {
     for (const item of live.items) {
       if (item.kind !== 'tool-call' || !awaitingApproval(item)) continue;
       const approval = approvals.get(item.approvalId) ?? live.approvals.get(item.approvalId);

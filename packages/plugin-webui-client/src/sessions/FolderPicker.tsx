@@ -1,13 +1,12 @@
 import type { SessionMethodResult } from '@aalis/api-session-protocol';
 import { Folder, FolderUp } from 'lucide-react';
 import { memo, type Ref, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FetchError } from '../components/FetchError';
 import { useFocusOrigin } from '../components/focus';
 import { firstClick } from '../components/gesture';
 import { useSessionClient } from '../connection';
 import { compareText } from '../format';
 import { tr } from '../language';
-import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
+import { SessionsFetchError } from '../shell/SessionGate';
 import './actions.css';
 import './FolderPicker.css';
 
@@ -186,7 +185,6 @@ export function FolderPicker({
   invalid: boolean;
 }) {
   const { listing, listError, browse } = picker;
-  const source = useProvider(SESSION_PROTOCOL);
   return (
     <>
       <input
@@ -212,13 +210,7 @@ export function FolderPicker({
       <Folders listing={listing} browse={browse} ref={picker.folders} />
       {/* 写在列表下方：这一行出现、消失时居中的对话框随之变高变矮，按钮行挪进的是它自己占过的地方，不是原先各行所在的位置 */}
       {listError && (
-        <FetchError
-          what={tr('folders')}
-          error={listError.error}
-          retry={() => void browse(listError.at)}
-          inline
-          source={source}
-        />
+        <SessionsFetchError what={tr('folders')} error={listError.error} retry={() => void browse(listError.at)} />
       )}
     </>
   );

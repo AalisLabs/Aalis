@@ -1,5 +1,5 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useFeatures, useSessionClient } from '../connection';
 import { ConnectionLostError, type SessionClient } from '../protocol/session-client';
 import { useLatestRequest } from '../requests';
@@ -7,6 +7,8 @@ import type { Row } from './field';
 
 // 会话设置的各行：一个会话适用的（会话的「设置」标签与输入框旁的快捷切换共用），会话之上的一层（设置的「会话默认」），或新会话页
 // 上还没建的会话的。打开时取一次，设置或宿主配置文档变了（session/config/changed）、重连后重取。调用方给的 target 要是稳定的对象
+
+const currentFailure = (current: () => boolean, error: unknown) => current() && !(error instanceof ConnectionLostError);
 
 type SettingsTarget = { sessionId: string } | { layer: SettingLayer };
 
@@ -34,9 +36,7 @@ export function useSessionQuery<T>(
         value => {
           if (current()) setState({ value });
         },
-        (error: Error) => {
-          if (current() && !(error instanceof ConnectionLostError)) setState(current => ({ ...current, error }));
-        },
+        (error: Error) => currentFailure(current, error) && setState(state => ({ ...state, error })),
       );
     };
     reload.current = load;
@@ -72,14 +72,19 @@ export function useSettingRows(target: SettingsTarget | undefined) {
       if (!target) return undefined;
       const current = begin();
       const item = { plugin: row.plugin, key: row.key, value };
-      const { unsaved, ...rows } =
-        'sessionId' in target
-          ? await client.request('session/config/update', { ...target, ...item })
-          : await client.request('session/config/layer/update', { ...target, ...item });
-      if (current()) set(rows);
-      return unsaved;
+      try {
+        const { unsaved, ...rows } =
+          'sessionId' in target
+            ? await client.request('session/config/update', { ...target, ...item })
+            : await client.request('session/config/layer/update', { ...target, ...item });
+        if (current()) set(rows);
+        return unsaved;
+      } catch (error) {
+        if (currentFailure(current, error)) retry();
+        throw error;
+      }
     },
-    [client, target, set, begin],
+    [client, target, set, begin, retry],
   );
 
   return { rows: result?.items, platform: result?.platform, error, update, retry };
@@ -96,11 +101,9 @@ export interface SettingEdit {
 /** 一项的身份 */
 export const editKey = (item: Pick<Row, 'plugin' | 'key'>) => `${item.plugin}/${item.key}`;
 
-const NO_EDITS: ReadonlyMap<string, SettingEdit> = new Map();
-
 /**
- * 新会话页的各行：会话还没建，取这条连接在工作区 place 里新建的会话会有的各行（layer/get 带 newSession）。改动只记在页面上，
- * 叠在取到的行上显示（出自本会话这一层），恢复继承即去掉；换了工作区就清掉。发第一条消息时由调用方把 edits 写进新会话
+ * 新会话页按工作区取会话将继承的设置（layer/get 带 newSession）。每次打开工作区都有一份独立草稿，改动只在页面上
+ * 标为出自本会话，恢复继承即去掉。创建会话的回执到达后，调用方把发起请求时的那份草稿写进新会话。
  */
 export function useNewSessionSettings(place: string | undefined) {
   const { settings } = useFeatures();
@@ -113,23 +116,24 @@ export function useNewSessionSettings(place: string | undefined) {
     [settings, place],
   );
   const { value: result, error, retry } = useSessionQuery(request);
-  const [edits, setEdits] = useState({ place, values: NO_EDITS });
-  // 换了工作区：渲染途中改状态，这一遍的结果丢掉、按清掉的重渲染
-  if (edits.place !== place) setEdits({ place, values: NO_EDITS });
+  const draft = useMemo(() => ({ edits: new Map<string, SettingEdit>(), keys: new Set<string>() }), [place]);
+  const [, redraw] = useReducer(n => n + 1, 0);
+  useLayoutEffect(() => {
+    draft.keys.clear();
+    for (const row of result?.items ?? []) draft.keys.add(editKey(row));
+    for (const key of draft.edits.keys()) if (!draft.keys.has(key)) draft.edits.delete(key);
+  }, [draft, result]);
 
-  const update = useCallback(async (row: Row, value: unknown) => {
-    setEdits(current => {
-      const next = new Map(current.values);
-      if (value === null) next.delete(editKey(row));
-      else next.set(editKey(row), { plugin: row.plugin, key: row.key, label: row.field.label, value });
-      return { ...current, values: next };
-    });
+  const update = async (row: Row, value: unknown) => {
+    if (value === null) draft.edits.delete(editKey(row));
+    else draft.edits.set(editKey(row), { plugin: row.plugin, key: row.key, label: row.field.label, value });
+    redraw();
     return undefined;
-  }, []);
+  };
 
   const rows = result?.items.map(row => {
-    const edit = edits.values.get(editKey(row));
+    const edit = draft.edits.get(editKey(row));
     return edit ? { ...row, value: edit.value, effective: edit.value, source: 'session' as const } : row;
   });
-  return { rows, platform: result?.platform, error, update, retry, edits: [...edits.values.values()] };
+  return { rows, platform: result?.platform, error, update, retry, draft };
 }

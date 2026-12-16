@@ -4,10 +4,13 @@ import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
+import { useToast } from '../components/Toast';
 import { tr } from '../language';
+import { useLatestRequest } from '../requests';
 import { isRecord, messageOf, putJson, RestError } from '../rest';
-import { type FieldCommon, FieldInput, FieldRow, UNREADABLE, useInputOptions } from '../settings/FieldInput';
+import { type FieldCommon, FieldInput, FieldRow, UNREADABLE } from '../settings/FieldInput';
 import { authorDefault, dependencyText, isSessionEntry, sameValue } from '../settings/field';
+import { useFieldOptions } from '../settings/options';
 import { type PluginRow, usePlugins } from './list';
 import { type SessionPlaces, useSessionMarks } from './session-marks';
 import './ConfigForm.css';
@@ -141,6 +144,8 @@ const problemAt = (issues: readonly Issue[], path: string) =>
     ?.message;
 
 export function ConfigForm({ row, schema, places, onSaved, result, waiting }: ConfigFormProps) {
+  const begin = useLatestRequest();
+  const toast = useToast();
   const { refresh, secretRefCounts } = usePlugins();
   /** 表单所依的配置：打开或上次载入时的；别处改了之后由下面换上或提示 */
   const [stored, setStored] = useState(row.config);
@@ -220,11 +225,21 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
   };
 
   const save = async () => {
-    const patch = Object.fromEntries([...changedKeys].map(key => [key, draft[key] === undefined ? null : draft[key]]));
+    const patch = Object.fromEntries(
+      [...changedKeys].map(key => {
+        const changed = groups[key];
+        if (!changed) return [key, draft[key] ?? null];
+        // 分组整块替换。只送文档里已有的字段与这次编辑过的字段，控件显示的默认值不写入。
+        const group = isRecord(stored[key]) ? stored[key] : {};
+        const fields = Object.entries(draft[key] as Record<string, unknown>);
+        return [key, Object.fromEntries(fields.filter(([name]) => changed.has(name) || Object.hasOwn(group, name)))];
+      }),
+    );
     if (unreadable(patch)) {
       setError(tr('configInvalid'));
       return;
     }
+    const current = begin();
     setSaving(true);
     setError(undefined);
     setIssues([]);
@@ -232,8 +247,14 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
       const reply = await putJson(`/api/plugins/${encodeURIComponent(row.instanceId)}/config`, { config: patch });
       await onSaved(messageOf(reply) ?? tr('saved'));
     } catch (err) {
-      setError((err as Error).message);
-      if (err instanceof RestError) setIssues(err.issues);
+      const error = (err as Error).message;
+      if (current()) {
+        setError(error);
+        if (err instanceof RestError) setIssues(err.issues);
+      } else {
+        const action = tr('qualifiedName', { name: tr('configuration'), qualifier: row.instanceId });
+        toast({ kind: 'danger', text: tr('actionFailed', { action, error }), source: row.instanceId });
+      }
       // 没写进配置文件，但运行态可能已经变了（回执带 applied）：重取状态，草稿留着
       await refresh();
     } finally {
@@ -257,21 +278,6 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
         )}
       </div>
       {Object.entries(schema).map(([key, entry]) => {
-        if (isArrayEntry(entry)) {
-          const changed = changedKeys.has(key);
-          return (
-            <ArrayBlock
-              key={keyOf(key)}
-              name={key}
-              entry={entry}
-              items={draft[key] as unknown[]}
-              changed={changed}
-              issues={issuesFor(changed)}
-              onChange={items => setDraft(current => ({ ...current, [key]: items }))}
-              onRevert={() => revert(key, current => ({ ...current, [key]: base[key] }))}
-            />
-          );
-        }
         if (isGroupEntry(entry)) {
           const group = draft[key] as Record<string, unknown>;
           const saved = base[key] as Record<string, unknown>;
@@ -308,22 +314,36 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
             </Section>
           );
         }
-        // 全局层由服务偏好承担的项不在表里，在服务偏好块里改
-        if (entry.session?.preference !== undefined) return null;
+        const array = isArrayEntry(entry);
+        if (!array && entry.session?.preference !== undefined) return null;
         const changed = changedKeys.has(key);
+        const common = {
+          name: key,
+          changed,
+          onChange: (value: unknown) => setDraft(current => ({ ...current, [key]: value })),
+          onRevert: () => revert(key, current => ({ ...current, [key]: base[key] })),
+        };
+        if (array) {
+          return (
+            <ArrayBlock
+              key={keyOf(key)}
+              {...common}
+              entry={entry}
+              items={draft[key] as unknown[]}
+              issues={issuesFor(changed)}
+            />
+          );
+        }
         return (
           <ConfigRow
             key={keyOf(key)}
-            name={key}
+            {...common}
             field={entry}
             problem={problemAt(issuesFor(changed), key)}
             value={draft[key]}
-            changed={changed}
             refCount={secretCount(secretRefCounts, draft[key], base[key])}
             dependency={dependencyOf(entry)}
             places={places}
-            onChange={value => setDraft(current => ({ ...current, [key]: value }))}
-            onRevert={() => revert(key, current => ({ ...current, [key]: base[key] }))}
             onDefault={() => revert(key, current => ({ ...current, [key]: structuredClone(entry.default) }))}
           />
         );
@@ -524,7 +544,7 @@ function ConfigRow({
   onDefault,
 }: ConfigRowProps) {
   const marks = useSessionMarks(field, name, places);
-  const options = useInputOptions(field, dependency);
+  const options = useFieldOptions(field, dependency);
   // 数组元素里的不单写作者默认；作者默认与控件里的值按同一份可选项写称呼
   const fallback = inArray ? undefined : authorDefault(field, value, [...options.options, ...options.names]);
   return (

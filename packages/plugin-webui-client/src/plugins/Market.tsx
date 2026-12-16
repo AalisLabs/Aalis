@@ -68,7 +68,11 @@ const KINDS = {
 };
 type Kind = keyof typeof KINDS;
 const PAGE_SIZE = 10;
+const versionsOf = (packages: readonly MarketItem[]) => new Map(packages.map(pkg => [pkg.name, pkg.version]));
 const pageCountOf = (total: number) => Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+const CHANNELS = { stable: t('marketStable'), beta: t('marketBeta'), prerelease: t('marketPrerelease') };
+type Channel = keyof typeof CHANNELS;
 
 const STATES = { all: t('marketStateAll'), installed: t('installed'), available: t('marketStateAvailable') };
 type State = keyof typeof STATES;
@@ -229,19 +233,19 @@ export function Market() {
   const packageManager = usePackageManager();
   const toast = useToast();
   const [query, setQuery] = useState('');
-  const [channel, setChannel] = useState('stable');
+  const [channel, setChannel] = useState<Channel>('stable');
   const [page, setPage] = useState(1);
   const [kind, setKind] = useState<Kind>('plugin');
   const [status, setStatus] = useState<State>('all');
   const [publisher, setPublisher] = useState<Publisher>('all');
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
   const [updating, setUpdating] = useState(false);
   const busy = action.busy ?? (updating ? 'update' : undefined);
   const [installing, setInstalling] = useState<{ pkg: MarketItem; channel: string }>();
   const [detail, setDetail] = useState<MarketItem>();
   const [uninstalling, setUninstalling] = useState<string>();
   const [update, setUpdate] = useState<{ ok: boolean; message: string; conflicts: string[] }>();
-  const [allPreview, setAllPreview] = useState<{ channel: string; targets?: UpdateTarget[]; error?: string }>();
+  const [allPreview, setAllPreview] = useState<{ channel: Channel; targets?: UpdateTarget[]; error?: string }>();
   const previewRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   useEffect(() => () => previewRequest.current?.abort(), []);
@@ -265,6 +269,10 @@ export function Market() {
               changePage(last);
               if (serverPage !== undefined) return;
             }
+            setSelected(current => {
+              if (!current.size) return current;
+              return versionsOf(packages.filter(pkg => pkg.updatable && current.get(pkg.name) === pkg.version));
+            });
             setState({ packages, warnings, total });
             setLoading(false);
           },
@@ -291,7 +299,7 @@ export function Market() {
   const chosen = updatable.filter(pkg => selected.has(pkg.name));
   const pageCount = pageCountOf(state.total);
   const changePage = (next: number) => {
-    setSelected(new Set());
+    setSelected(new Map());
     setPage(next);
   };
 
@@ -384,14 +392,10 @@ export function Market() {
             <Select
               aria-label={tr('marketChannel')}
               value={channel}
-              options={[
-                { value: 'stable', label: tr('marketStable') },
-                { value: 'beta', label: tr('marketBeta') },
-                { value: 'prerelease', label: tr('marketPrerelease') },
-              ]}
+              options={choicesOf(CHANNELS)}
               onChange={value => {
                 closeAllPreview();
-                setChannel(value);
+                setChannel(value as Channel);
                 changePage(1);
               }}
             />
@@ -435,7 +439,7 @@ export function Market() {
                 <Button
                   variant="text"
                   disabled={busy !== undefined || loading}
-                  onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
+                  onClick={() => setSelected(versionsOf(updatable))}
                 >
                   {tr('selectAll')}
                 </Button>
@@ -516,8 +520,8 @@ export function Market() {
                         selected={selected.has(pkg.name)}
                         onSelect={on =>
                           setSelected(current => {
-                            const next = new Set(current);
-                            if (on) next.add(pkg.name);
+                            const next = new Map(current);
+                            if (on) next.set(pkg.name, pkg.version);
                             else next.delete(pkg.name);
                             return next;
                           })
@@ -602,13 +606,7 @@ export function Market() {
               <p>
                 {tr('marketUpdateAllSummary', {
                   count: allPreview.targets.length,
-                  channel: tr(
-                    allPreview.channel === 'stable'
-                      ? 'marketStable'
-                      : allPreview.channel === 'beta'
-                        ? 'marketBeta'
-                        : 'marketPrerelease',
-                  ),
+                  channel: text(CHANNELS[allPreview.channel]),
                 })}
               </p>
               <ul className="market-update-all-list">

@@ -2,7 +2,7 @@
 import { act, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '../../packages/api-webui/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type FakeRest,
@@ -13,6 +13,7 @@ import {
   pluginRow as plugin,
   renderApp,
   server,
+  setupDesktop,
   setupDialogs,
   summary,
 } from './harness.js';
@@ -30,9 +31,7 @@ setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
   document.title = 'Aalis';
 });
 

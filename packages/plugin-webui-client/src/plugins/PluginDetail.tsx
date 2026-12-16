@@ -451,16 +451,16 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
   const own = (name: string) =>
     Object.hasOwn(row.servicePreferences, name) ? row.servicePreferences[name] : undefined;
   /** 全局层由这个服务的偏好承担的那一项 */
-  const backingOf = (name: string) =>
-    Object.entries(row.configSchema ?? {}).flatMap(([key, entry]) =>
-      isSessionEntry(entry) && entry.session.preference === name ? [{ name: key, field: entry }] : [],
-    )[0];
+  const fields = new Map<string, { name: string; field: Field }>();
+  for (const [name, field] of settings ? Object.entries(row.configSchema ?? {}) : []) {
+    if (!isSessionEntry(field)) continue;
+    const service = field.session.preference;
+    if (service !== undefined && !fields.has(service)) fields.set(service, { name, field });
+  }
   const shown = (services ?? []).filter(
     service =>
       declared.has(service.name) &&
-      (service.providers.length > 1 ||
-        own(service.name) !== undefined ||
-        (settings && backingOf(service.name) !== undefined)),
+      (service.providers.length > 1 || own(service.name) !== undefined || fields.has(service.name)),
   );
   if (!error && shown.length === 0) return null;
   const save = (name: string) => async (contextId: unknown) => {
@@ -496,7 +496,7 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
                 ? tr('usingProviderBy', { provider, basis })
                 : tr('usingProvider', { provider });
           const missingText = missing ? tr('providerAbsent') : undefined;
-          const backing = backingOf(service.name);
+          const backing = fields.get(service.name);
           return (
             <div key={service.name}>
               <SettingRow

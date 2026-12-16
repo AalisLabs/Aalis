@@ -2,8 +2,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMethodParams, SettingLayer } from '../../packages/api-session-protocol/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { stubViewport } from '../helpers/browser.js';
 import {
   choose,
   group,
@@ -17,6 +16,7 @@ import {
   requests,
   room,
   server,
+  setupDesktop,
   setupDialogs,
 } from './harness.js';
 import { row as settingRow } from './items.js';
@@ -37,9 +37,7 @@ setupDialogs();
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(NOW);
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
 });
 
 afterEach(() => {

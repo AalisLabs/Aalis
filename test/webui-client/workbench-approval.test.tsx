@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as sessions from '../../packages/plugin-webui-client/src/protocol/session-client.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
-import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { type Harness, language, main, renderApp, requests, server, setupDialogs } from './harness.js';
+import { type Harness, language, main, renderApp, requests, server, setupDesktop, setupDialogs } from './harness.js';
 import { agentMessage, approval, push, queue, snapshot, toolCall, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
@@ -24,9 +22,7 @@ setupDialogs();
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(2026, 9, 3, 15, 0));
-  FakeWebSocket.install();
-  stubPlatform('MacIntel');
-  stubViewport(1440);
+  setupDesktop();
   document.title = 'Aalis';
 });
 
@@ -766,4 +762,25 @@ it('订阅在途时收到审批结算，迟到的快照不能让审批卡重新�
   await act(async () => server().reply('session/subscribe', old));
   expect(main().getByRole('region', { name: '对话' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '批准' })).toBeNull();
+});
+
+it.each(['断线重连', '重订'])('%s后收到新快照之前不能批准，收到后只能操作当前审批', async cause => {
+  app = await renderApp('/s/s1', {});
+  const first = waiting('a1');
+  await act(async () => server().reply('session/subscribe', first));
+  const approve = () => main().queryByRole('button', { name: '批准' });
+  expect(approve()).toBeTruthy();
+  if (cause === '断线重连') {
+    act(() => server().drop());
+    expect(approve()).toBeNull();
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+  } else {
+    act(() => server().notify('session/resync', { sessionId: 's1', epoch: first.epoch, seq: first.seq + 1 }));
+  }
+  expect(approve()).toBeNull();
+  expect(requests('approval/respond')).toEqual([]);
+  await act(async () => server().reply('session/subscribe', waiting('a2')));
+  fireEvent.click(main().getByRole('button', { name: '批准' }));
+  expect(requests('approval/respond')).toMatchObject([{ approvalId: 'a2', decision: 'approve' }]);
 });

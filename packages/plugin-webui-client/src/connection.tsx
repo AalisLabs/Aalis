@@ -79,9 +79,12 @@ export function useConnectionState(client: SessionClient | AdminClient): Connect
 }
 
 /** 会话服务用不了：会话连接已停止，或服务不在 */
-export function useSessionless(): boolean {
-  const state = useConnectionState(useSessionClient());
+export function isSessionless(state: ConnectionState): boolean {
   return state.status === 'stopped' || (state.status === 'retrying' && state.code === SERVICE_ABSENT);
+}
+
+export function useSessionless(): boolean {
+  return isSessionless(useConnectionState(useSessionClient()));
 }
 
 export function ConnectionProvider({

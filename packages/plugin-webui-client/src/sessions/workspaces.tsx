@@ -26,12 +26,16 @@ import './actions.css';
 /** 项目工作区：带登记的目录，能取消登记 */
 type ProjectWorkspace = WorkspaceGroup & { root: string };
 
+const hintsByList = new WeakMap<readonly WorkspaceGroup[], ReadonlyMap<string, string>>();
+
 /**
  * 同名的工作区里各个项目工作区的区分段：登记的目录里最后一段之前、足以把同名的几个分开的最短几段（上一级不同就是上一级的
  * 名字）。不重名的没有；默认工作区没有目录，自己不带，与它同名的项目工作区带。目录照它自己的写法切段：斜杠开头的只按斜杠切
  * （反斜杠在那里是名字里的普通字符），其余（盘符开头的）两种分隔符都认
  */
-export function workspaceHints(workspaces: readonly WorkspaceGroup[]): Map<string, string> {
+export function workspaceHints(workspaces: readonly WorkspaceGroup[]): ReadonlyMap<string, string> {
+  const cached = hintsByList.get(workspaces);
+  if (cached) return cached;
   const hints = new Map<string, string>();
   const counts = new Map<string, number>();
   const projects = new Map<string, Array<{ key: string; parent: string[] }>>();
@@ -39,13 +43,8 @@ export function workspaceHints(workspaces: readonly WorkspaceGroup[]): Map<strin
     counts.set(name, (counts.get(name) ?? 0) + 1);
     if (root === undefined) continue;
     const same = projects.get(name) ?? [];
-    same.push({
-      key,
-      parent: root
-        .split(root.startsWith('/') ? '/' : /[\\/]/)
-        .filter(Boolean)
-        .slice(0, -1),
-    });
+    const separator = root.startsWith('/') ? '/' : /[\\/]/;
+    same.push({ key, parent: root.split(separator).filter(Boolean).slice(0, -1) });
     projects.set(name, same);
   }
   for (const [name, same] of projects) {
@@ -58,6 +57,7 @@ export function workspaceHints(workspaces: readonly WorkspaceGroup[]): Map<strin
       break;
     }
   }
+  hintsByList.set(workspaces, hints);
   return hints;
 }
 

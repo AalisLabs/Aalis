@@ -85,7 +85,8 @@
 
 .task-cwd,
 .task-last,
-.task-reason {
+.task-reason,
+.task-log-note {
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   color: var(--color-text-3);
@@ -191,12 +192,6 @@
 .task-log > .fetch-error {
   flex-shrink: 0;
   padding-bottom: var(--space-2);
-}
-
-.task-log-note {
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  color: var(--color-text-3);
 }
 
 /* 贴着底部：停在底部时新来的出现在视野里，往上翻看时不被拽走 */

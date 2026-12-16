@@ -9,8 +9,8 @@ import { pageAt, paths, routes, useSessionAddress } from '../../packages/plugin-
 afterEach(cleanup);
 
 function Probe() {
-  const address = useSessionAddress();
-  return <output>{address ? `${address.sessionId}|${address.tab ?? ''}` : 'none'}</output>;
+  const { sessionId, tab } = useSessionAddress();
+  return <output>{`${sessionId}|${tab ?? ''}`}</output>;
 }
 
 function at(url: string) {
@@ -19,7 +19,6 @@ function at(url: string) {
       <Routes>
         <Route path={routes.session} element={<Probe />} />
         <Route path={routes.sessionTab} element={<Probe />} />
-        <Route path="*" element={<Probe />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -45,10 +44,8 @@ describe('地址表', () => {
     expect(at(paths.session(id, 'settings'))).toBe(`${id}|settings`);
   });
 
-  it('不认识的标签当作没有，不在会话地址上时没有当前会话', () => {
+  it('不认识的标签当作没有', () => {
     expect(at('/s/abc/unknown')).toBe('abc|');
-    cleanup();
-    expect(at('/rooms?platform=onebot')).toBe('none');
   });
 });
 

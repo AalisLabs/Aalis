@@ -154,15 +154,6 @@ function outcomeLine(block: Block, silent: number | undefined): string | undefin
   return silent > 1 ? tr('silentTurns', { count: silent }) : tr('noReply');
 }
 
-/**
- * 段里写得出东西：有占行的条目、要写来源或结局（刚推出回合条目、还没有条目的一轮，被并掉的、只有回合条目的一轮，与只有不占行的
- * 条目的一段写不出）
- */
-const drawn = (block: Block, silent: number | undefined) =>
-  block.items.some(item => block.turn?.outcome !== undefined || !hidden(item)) ||
-  block.source !== undefined ||
-  outcomeLine(block, silent) !== undefined;
-
 /** 工具卡、思考、提问随附的转发与附件描述的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
 export function useFold() {
   const [all, setAll] = useState(false);
@@ -215,7 +206,11 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
   const blocks = useMemo(() => {
     const all = toBlocks(items);
     const counts = silentCounts(all);
-    return all.flatMap((block, index) => (drawn(block, counts[index]) ? [{ block, silent: counts[index] }] : []));
+    return all.flatMap((block, index) => {
+      const outcomeText = outcomeLine(block, counts[index]);
+      const visible = block.items.some(item => block.turn?.outcome !== undefined || !hidden(item));
+      return visible || block.source !== undefined || outcomeText !== undefined ? [{ block, outcomeText }] : [];
+    });
   }, [items]);
   // 时间线从最新往前连续加载：一条消息出现时，比它晚的撤回通知都已加载
   const recalled = useMemo(
@@ -230,7 +225,7 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
   return (
     <section className="timeline" aria-label={tr('conversation')}>
       {before !== undefined && <Earlier key={props.snapshotId} load={loadEarlier} />}
-      {blocks.map(({ block, silent }, index) => {
+      {blocks.map(({ block, outcomeText }, index) => {
         const previous = blocks[index - 1]?.block;
         const start = startOf(block);
         const gap = !previous || start - endOf(previous) > TIME_GAP_MS;
@@ -247,7 +242,7 @@ export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
               block={block}
               last={index === blocks.length - 1}
               latestTurn={latest}
-              silent={silent}
+              outcomeText={outcomeText}
               checkpoint={block.turnId === undefined ? undefined : checkpoints.get(block.turnId)}
               onUndo={() => void undo(block.turnId as string)}
               onRewind={scope =>
@@ -317,8 +312,7 @@ interface TurnBlockProps extends EntriesProps, TurnState {
   last: boolean;
   /** 时间线里最近一轮的回合 id */
   latestTurn?: string;
-  /** 没有回复的轮数（合并了前面只有输入的几轮）；被并掉的为 0 */
-  silent?: number;
+  outcomeText?: string;
   /** 这一轮的检查点能回滚什么；没有检查点的没有 */
   checkpoint?: RewindItem['turns'][number];
   onRewind(scope: RewindTarget['scope']): void;
@@ -330,7 +324,7 @@ function TurnBlock({
   block,
   last,
   latestTurn,
-  silent,
+  outcomeText,
   checkpoint,
   onRewind,
   onUndo,
@@ -365,7 +359,6 @@ function TurnBlock({
       : []),
   ];
   const rewindable = features.rewind && choices.length > 0 && recorded && settled && !props.running && !block.idle;
-  const outcomeText = outcomeLine(block, silent);
   // 最近一轮被打断、没在跑：结局下面写原因与「继续」
   const resumable = interrupted && outcomeOf(block) === 'interrupted' && block.turnId === latestTurn && features.send;
   return (
