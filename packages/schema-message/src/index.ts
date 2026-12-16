@@ -102,13 +102,9 @@ export interface Message {
    * - 让所有 role 共用同一个子类入口，避免 system.name / notice.metadata.noticeType / assistant.metadata.kind 三套互不相通的"伪子分类"。
    * - 统一过滤/渲染判断：`m.kind === 'event-marker'` 这种写法跨 role 通用。
    *
-   * 约定的语义类（详见 `WellKnownKinds` / `CONTROL_KINDS` / `DIRECTIVE_KINDS`）：
-   * - `'event-marker'`              ：system 控制类标记（如压缩分隔条），不应进入 LLM 上下文。
-   * - `'cross-session-delegation'`  ：notice 子类——系统代发的任务指令（triggerType 为 proactive，如 workflow 的 agent 节点）。
-   * - `'host-notice'`               ：notice 子类——宿主撰写的事件通知（入站消息带 hostNotice）。
-   * - `'outbound-image'`            ：assistant 子类——agent 已发出的图片。
-   * - 平台事件类型                 ：`'poke' | 'group_recall' | 'group_increase' | ...`（取自 OneBot 等适配器）。平台通知
-   *   落成 notice；转成入站的（如戳一戳、群文件上传）仍是 user，kind 取 {@link IncomingMessage}.noticeType。
+   * 内置分类见 {@link WellKnownKinds}，出站媒体的角色由 {@link outboundMediaMessage} 按来源确定。
+   * 平台事件的 kind 取事件类型，如 `poke`、`group_recall`、`group_increase`。平台通知归档为 notice，
+   * 转成入站的事件（如戳一戳、群文件上传）仍是 user，kind 取 {@link IncomingMessage}.noticeType。
    *
    * 第三方插件可定义自己的 kind 字符串，但请避开 `WellKnownKinds` 中已有的语义。
    */

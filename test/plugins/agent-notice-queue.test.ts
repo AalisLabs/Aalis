@@ -1,18 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -27,10 +22,7 @@ const holdDefinition = {
   type: 'function' as const,
   function: { name: HOLD, description: '卡住', parameters: { type: 'object' as const, properties: {} } },
 };
-const callHold: ChatResponse = {
-  content: null,
-  toolCalls: [{ id: 'call-hold', type: 'function', function: { name: HOLD, arguments: '{}' } }],
-};
+const callHold = callTool(HOLD, {}, 'call-hold');
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -51,15 +43,7 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   await app.plugins.register(createMockLLMPlugin({ responses: [callHold, { content: '好' }] }));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(memoryInMemoryPlugin);
-  await app.plugins.register(sessionManagerPlugin);
-  await app.plugins.register(sessionSettingsPlugin);
-  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-  for (const name of [toolsPlugin.name, agentPlugin.name]) {
-    expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
-  }
+  await registerAgentStack(app);
   const host = app.bind({ tools, agent: agentService, hooks });
   const held: ToolCallContext[] = [];
   const gate = deferred();

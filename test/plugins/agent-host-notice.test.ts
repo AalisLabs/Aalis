@@ -131,6 +131,18 @@ describe('plugin-agent：宿主通知回合', () => {
     expect(h.outbound.map(m => m.content)).toEqual([`[结果](${correct})`]);
   });
 
+  it.each([
+    'https://example.org/report?ids[]=7',
+    'https://[2001:db8::1]/report/7',
+    'https://example.org/a([b[c]])/7',
+  ])('只转述时核对成对方括号之后的地址，忽略链接外层标记 %s', async url => {
+    const h = await boot({ replies: [url.replace('7', '9'), `[报告](${url})`, url] });
+    await h.send(reportOnly(`[${url}]`));
+    await h.send(reportOnly(`[报告](${url})`));
+    expect(h.recorder).toHaveLength(3);
+    expect(h.outbound.map(m => m.content)).toEqual([`[报告](${url})`, url]);
+  });
+
   it('只有协议前缀时，转述无需保留它', async () => {
     const h = await boot();
     await h.send(reportOnly('前缀 https:// 后面接域名'));
@@ -138,7 +150,13 @@ describe('plugin-agent：宿主通知回合', () => {
     expect(h.outbound.map(m => m.content)).toEqual(['收到']);
   });
 
-  it.each(['（链接）', '(链接)', '链接(说明'])('只转述时中文正文里的 %s 只保留链接本身', async wrapper => {
+  it.each([
+    '（链接）',
+    '(链接)',
+    '链接(说明',
+    '链接[说明',
+    '链接[说明)',
+  ])('只转述时中文正文里的 %s 只保留链接本身', async wrapper => {
     const url = 'https://example.org/item';
     const h = await boot({ replies: [url] });
     const content = `详见${wrapper.replace('链接', url)}中的结果`;

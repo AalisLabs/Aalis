@@ -3,7 +3,7 @@ import { agent, type TokenUsageEvent } from '../../packages/api-agent/src/index.
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { estimateTextTokens } from '../../packages/api-llm/src/index.js';
+import { estimateTextTokens, LLMCapabilities } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -78,6 +78,17 @@ function collectSent(host: Awaited<ReturnType<typeof setup>>['host']) {
   const sent: string[] = [];
   host.events.use.on('outbound:message', m => void sent.push(m.content));
   return sent;
+}
+
+function rejectFirstReply(host: Awaited<ReturnType<typeof setup>>['host'], beforeReject?: () => void) {
+  host.hooks.use.middleware('agent:reply:before', async (data, next) => {
+    if (!data.attempt) {
+      beforeReject?.();
+      data.maxRetries = 1;
+      data.rejection = '格式错';
+    }
+    await next();
+  });
 }
 
 it('无对话模型的错误轮也应结束流', async () => {
@@ -179,14 +190,7 @@ it('格式重试不再注入已经撤下的动态贡献', async () => {
     rebuildEachCall: true,
     build: () => '旧清单',
   });
-  host.hooks.use.middleware('agent:reply:before', async (data, next) => {
-    if (!data.attempt) {
-      withdraw();
-      data.maxRetries = 1;
-      data.rejection = '格式错';
-    }
-    await next();
-  });
+  rejectFirstReply(host, withdraw);
   await ask('问');
   expect(usage[0].breakdown.skills).toBeGreaterThan(0);
   expect(usage[1].breakdown.skills).toBe(0);
@@ -223,6 +227,30 @@ it.each([1, 2])('格式重试夹带工具调用时拒绝前言，只发出和归
   expect(checked).toEqual(['格式错', '', ...accepted]);
   expect(rejected).toEqual(['格式错', maxRetries === 1 ? '格式重试的回复带有工具调用' : '缺少正文']);
   if (maxRetries === 2) expect(model.requests[2].messages.at(-1)?.content).toBe('请补上正文');
+});
+
+it('格式重试只以工具调用结束时，前言不发出、不归档，追问也不复用这次请求', async () => {
+  class Whole extends StepModel {
+    override readonly capabilities = [LLMCapabilities.Chat, LLMCapabilities.ToolCalling];
+  }
+  const { host, ask, model } = await setup(
+    false,
+    (_, n) => (n === 1 ? { content: '格式错' } : { content: '我先查一下', finishReason: 'tool_calls' }),
+    {},
+    Whole,
+  );
+  const sent = collectSent(host);
+  rejectFirstReply(host);
+  await ask('查询');
+  expect(model.requests).toHaveLength(2);
+  expect(sent).toEqual([]);
+  expect((await host.memory.use.getHistory(sessionId)).filter(m => m.role === 'assistant')).toEqual([]);
+  const follow = host.agent.use.followUp(sessionId, {
+    purpose: '摘要',
+    compose: () => ({ prompt: '总结', maxTokens: 100 }),
+  });
+  await expect(follow).rejects.toThrow('续问禁止工具调用');
+  expect(model.requests[2].messages.slice(0, -1)).toEqual(model.requests[0].messages);
 });
 
 it('只转述通知时，模型误发工具调用后仍可纠正一次', async () => {
@@ -343,13 +371,8 @@ it.each([1, 4])('工具交出的 %i 张图只发一次，格式纠正能在窗�
 it('终态提交前已成功停下，不再请求格式重试', async () => {
   const { host, ask, model } = await setup();
   let stopped = false;
-  host.hooks.use.middleware('agent:reply:before', async (data, next) => {
-    if (!data.attempt) {
-      stopped = host.agent.use.abort(sessionId);
-      data.maxRetries = 1;
-      data.rejection = '格式错';
-    }
-    await next();
+  rejectFirstReply(host, () => {
+    stopped = host.agent.use.abort(sessionId);
   });
   await ask('问');
   expect(stopped).toBe(true);

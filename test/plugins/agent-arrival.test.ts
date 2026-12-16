@@ -523,11 +523,9 @@ describe('群里的话一到就记', () => {
   });
   it('注入开着的一轮里群友的话排着，这时手动压缩：压进摘要的只到它之前，下一轮它作为输入只出现一次', async () => {
     const s = await boot({ summary: true });
-    const replies = async () =>
-      (await s.host.memory.use.getFullHistory(ROOM, Infinity)).filter(m => m.role === 'assistant').length;
     for (const [n, content] of ['<更早>', '<早先>'].entries()) {
       await s.say(ROOM, content);
-      await vi.waitFor(async () => expect(await replies()).toBe(n + 1));
+      await vi.waitFor(async () => expect(await replies(s)).toBe(n + 1));
     }
     const injected = s.model.hold(3);
     await s.say(ROOM, '<注入>', { source: 'scheduler' });
@@ -539,7 +537,7 @@ describe('群里的话一到就记', () => {
     expect(String(summarized?.messages.at(-1)?.content)).toContain('<更早>');
     expect(String(summarized?.messages.at(-1)?.content)).not.toContain('<排着>');
     injected.release();
-    await vi.waitFor(async () => expect(await replies()).toBe(4));
+    await vi.waitFor(async () => expect(await replies(s)).toBe(4));
     expect(mentions(s, s.model.requests.length - 1, '<排着>')).toBe(1);
   });
   it('一到就记下、之后没归档的（逐条处理时被丢掉、所在的一轮被拦下）：留在聊天记录里，之后一轮的上文里各有一次，压缩照常压过它们', async () => {

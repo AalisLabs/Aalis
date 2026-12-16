@@ -265,6 +265,35 @@ describe('先丢历史，头部的注入块不缩', () => {
     expect(s.usages[1].breakdown.history).toBe(0);
   });
 
+  it('丢掉六条历史后，延续提示和工具定义能给输出留一个 token 才加提示，否则照常回答', async () => {
+    const s = await boot();
+    s.tool(async () => '结果');
+    await s.seed(TEN.slice(0, 6));
+    const sent: string[] = [];
+    s.host.events.use.on('outbound:message', m => void sent.push(m.content));
+    let size = 3000;
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      data.messages.at(-1)!.content = asciiBody(size);
+      await next();
+    });
+
+    await s.say('测量余量');
+    const [first] = s.model.requests;
+    const hint = first.messages.at(-1)!;
+    expect(hint.content).toMatch(/^\[系统提示\] 由于上下文长度限制/);
+    size += first.maxTokens! - 1;
+    await s.say('恰好放下提示');
+    size++;
+    await s.say('放不下提示');
+
+    expect(sent).toEqual(['<答1>', '<答2>', '<答3>']);
+    const [, fits, tight] = s.model.requests;
+    expect(fits.messages.at(-1)).toEqual(hint);
+    expect(fits.maxTokens).toBe(1);
+    expect(tight.messages.at(-1)?.content).toBe(asciiBody(size));
+    expect(tight.maxTokens).toBe(estimateMsgTokens(hint));
+  });
+
   it('快照和回合内各次调用按钩子筛选后的工具扣预算', async () => {
     const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '答' }));
     s.tool(async () => '结果');

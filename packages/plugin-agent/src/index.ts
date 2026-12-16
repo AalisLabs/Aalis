@@ -106,7 +106,7 @@ import {
   tokenPrefixLength,
 } from './helpers.js';
 import { assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
-import { SessionQueues, type StoppedBy, type Turn } from './session-queue.js';
+import { SessionQueues, type StopOptions, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
 // ===== 能力声明 =====
@@ -162,21 +162,7 @@ type Caps = BoundOf<typeof uses>;
 /** 编排器自己要用的能力：装配面（发布服务、指令、生命周期）留在 apply，不进类里 */
 type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 
-/**
- * 默认 Agent 实现 —— 对话编排器
- *
- * 负责:
- * 1. 组装系统提示 (persona + base)
- * 2. 加载历史消息 (memory)
- * 3. 收集可用工具 (tools registry)
- * 4. 调用 LLM 服务
- * 5. 执行工具调用循环
- * 6. 发出 outbound:message 事件
- *
- * 外部插件可以注册高优先级的 AgentService 来完全替换此默认实现。
- */
-
-/** 统一读取 LLM 单次最大输出 token；缺省回退 4096（与各 adapter 默认一致）。 */
+/** 模型未声明单次最大输出 token 数时使用的上限。 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
 // 链接只收成对的半角括号。遇到外层右括号后继续找下一条链接。
@@ -184,16 +170,17 @@ function noticeUrls(text: string): string[] {
   const urls: string[] = [];
   const scheme = /https?:\/\//gu;
   for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
-    let depth = 0;
+    const closers: string[] = [];
     let end = scheme.lastIndex;
     let i = end;
     for (; i < text.length; i++) {
       const c = text[i];
-      if (/[\s<>[\]"'`“”‘’，。！？；、（）]/u.test(c)) break;
+      if (/[\s<>"'`“”‘’，。！？；、（）]/u.test(c)) break;
       if (c === '*' && !/[\w.~:/?#@!$%&+,;=-]/u.test(text[i + 1] ?? '')) break;
-      if (c === '(') depth++;
-      if (c === ')' && --depth < 0) break;
-      if (depth === 0) end = i + 1;
+      if (c === '(') closers.push(')');
+      if (c === '[') closers.push(']');
+      if ((c === ')' || c === ']') && closers.pop() !== c) break;
+      if (closers.length === 0) end = i + 1;
     }
     while (/[.!;:]/u.test(text[end - 1])) end--;
     if (end > scheme.lastIndex) urls.push(text.slice(match.index, end));
@@ -211,6 +198,9 @@ function withoutToolImages(message: Message): Message {
 function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
   return llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 }
+
+const attemptedTools = (reply: ChatResponse) => !!reply.toolCalls?.length || reply.finishReason === 'tool_calls';
+const staleFollowUp = () => new DOMException('追问的会话上下文已失效', 'AbortError');
 
 const nonSystem = (m: Message) => m.role !== 'system';
 
@@ -313,6 +303,8 @@ class DefaultAgent implements AgentService {
 
   /** 各会话最近一次调模型的请求（见 followUp）：只放内存，历史的结构变了、会话删了就丢掉（见 forgetRequests） */
   private readonly lastRequests = new Map<string, RequestSlot>();
+  /** 清理可以重叠，每次只撤下自己的范围；done 在它放开时兑现 */
+  private readonly clears = new Set<{ ids?: readonly string[]; done: Promise<void> }>();
 
   /** 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
   readonly fields: SessionFieldReader<typeof configSchema>;
@@ -386,10 +378,7 @@ class DefaultAgent implements AgentService {
    * 停下这个会话在跑的一轮；queued 为真时连同排队与待插入的一起放掉，放掉的在那一轮收尾时归档（不带回合 id，归档完这一轮才落定）；by 是停下它的
    * 人，写进停下标记。禁言、全部停止、停止键与 /stop 经这里
    */
-  abort(
-    sessionId: string,
-    options: { turnId?: string; queued?: boolean; reason?: string; by?: StoppedBy } = {},
-  ): boolean {
+  abort(sessionId: string, options: StopOptions = {}): boolean {
     return this.queues.stop(sessionId, { ...options, archive: true });
   }
 
@@ -403,6 +392,7 @@ class DefaultAgent implements AgentService {
     reason = '清消息历史',
   ): Promise<void> {
     const release = this.queues.hold(sessionIds);
+    const resume = this.pauseFollowUps(sessionIds);
     try {
       await this.queues.stopAll(sessionIds ?? this.queues.sessions(), { archive: false, reason });
       // 按住之前已在写的「一到就记」等它写完：写在清之后落下的会留在清空的历史里
@@ -410,6 +400,7 @@ class DefaultAgent implements AgentService {
       await Promise.all(ids.flatMap(id => [...(this.arriving.get(id) ?? [])]));
       await clear();
     } finally {
+      resume();
       release();
     }
   }
@@ -453,6 +444,21 @@ class DefaultAgent implements AgentService {
     if (this.requestInvalid(sessionId, slot)) return;
     await this.emitTokenUsage(report, slot);
   }
+
+  /** 清理一开始就让组装中的追问失效，直到清完都不接受新的追问。 */
+  pauseFollowUps(ids?: readonly string[]) {
+    let release!: () => void;
+    const done = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const scope = { ids, done };
+    this.clears.add(scope);
+    if (ids) {
+      for (const id of ids) this.forgetRequests(id);
+    } else this.forgetRequests();
+    return () => this.clears.delete(scope);
+  }
+
   /** 丢掉记下的最近一次请求（见 followUp）：给了会话只丢它的，没给丢全部 */
   forgetRequests(sessionId?: string): void {
     if (sessionId === undefined) this.lastRequests.clear();
@@ -473,6 +479,7 @@ class DefaultAgent implements AgentService {
    * 现组（snapshot）。compose 抛错、交回的输出上限超过上限时不调模型
    */
   async followUp(sessionId: string, ask: FollowUpAsk): Promise<FollowUpReply> {
+    if (this.clearsOf(sessionId).length > 0) throw staleFollowUp();
     const platform = this.entryPlatform(sessionId);
     const settings = this.fields.get(sessionId, { platform });
     const resolved = this.resolveLLM(settings.llm);
@@ -481,7 +488,7 @@ class DefaultAgent implements AgentService {
     const slot = this.requestSlot(sessionId);
     const last = slot.last?.model === resolved.id ? slot.last : undefined;
     const request = last ?? (await this.snapshot(sessionId, platform, settings.historyLimit, llm));
-    if (this.requestInvalid(sessionId, slot)) throw new DOMException('追问的会话上下文已失效', 'AbortError');
+    if (this.requestInvalid(sessionId, slot)) throw staleFollowUp();
     const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
     const { tools } = request;
     const outputCap = Math.min(getModelMaxOutput(llm), Math.floor(llm.contextLength / 4));
@@ -506,7 +513,7 @@ class DefaultAgent implements AgentService {
       },
       platform,
     );
-    if (reply.toolCalls?.length || reply.finishReason === 'tool_calls') throw new Error('续问禁止工具调用');
+    if (attemptedTools(reply)) throw new Error('续问禁止工具调用');
     return { content: reply.content, finishReason: reply.finishReason };
   }
 
@@ -521,7 +528,7 @@ class DefaultAgent implements AgentService {
    * 工具调用的生成进度按调用的序号各配一个 callId 随进度推出，界面在参数生成期间就画出它的工具卡。generating 按序号
    * 记下 callId 与工具名（provider 按序号组装 toolCalls，序号即调用在 toolCalls 里的位置）；没报过进度的调用没有，由调用方补推。
    *
-   * 增量只在给了 turnId 时推（带这一轮的 id）；记账的用途取请求带的，没带时按会话（purposeOf）。
+   * 增量只在给了 turnId 时推（带这一轮的 id）；记账的用途取请求带的，没带时按会话种类。
    */
   private async consumeStream(
     llm: LLMModel,
@@ -560,7 +567,11 @@ class DefaultAgent implements AgentService {
       else segments.push(segment);
     };
 
-    const billed = { ...request, purpose: request.purpose ?? this.purposeOf(sessionId) };
+    const billed = {
+      ...request,
+      purpose:
+        request.purpose ?? (this.caps.sessionManager.use.getSession(sessionId)?.kind === 'task' ? '子任务' : '对话'),
+    };
     const stream = llm.capabilities.includes(LLMCapabilities.Streaming) ? llm.chatStream?.(billed) : undefined;
     for await (const chunk of stream ?? wholeReply(llm.chat(billed))) {
       // 检查中止信号
@@ -631,11 +642,6 @@ class DefaultAgent implements AgentService {
       }),
       generating,
     };
-  }
-
-  /** 记账的用途：子会话里的回合是子任务，其余是对话 */
-  private purposeOf(sessionId: string): string {
-    return this.caps.sessionManager.use.getSession(sessionId)?.kind === 'task' ? '子任务' : '对话';
   }
 
   /**
@@ -1199,7 +1205,7 @@ class DefaultAgent implements AgentService {
         // 工具图只随紧接着的一次请求发出，之后的工具调用、格式重试和追问都复用文字。
         base = base.map(withoutToolImages);
         // followUp 只接没有未完成工具调用的请求。底稿之后还会追加消息。
-        if (!response.toolCalls?.length) {
+        if (!attemptedTools(response)) {
           remembered = { model: resolved.id, messages: messages.map(withoutToolImages), tools };
           if (first.hostNotice) remembered.notice = inputs[0].archived;
           slot.last = remembered;
@@ -1228,6 +1234,17 @@ class DefaultAgent implements AgentService {
 
       const assistantMetadata = this.buildAssistantMetadata(first, turnId);
 
+      const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
+      const limitResult = (result: string, name: string) => {
+        const tokens = estimateTextTokens(result);
+        if (tokens <= toolResultMaxTokens) return result;
+        const note = `\n... [工具输出已截断，原始长度 ${result.length} 字符]`;
+        const budget = toolResultMaxTokens - estimateTextTokens(note);
+        const keepNote = budget >= 0;
+        const kept = tokenPrefixLength(result, keepNote ? budget : toolResultMaxTokens);
+        this.logger.info(`工具结果过长 (约 ${tokens} token，${result.length} 字符)，截断至 ${kept} 字符: ${name}`);
+        return truncateChars(result, kept, keepNote ? note : '');
+      };
       // 工具调用循环：上限没设即不限
       let iterations = 0;
       const withinLimit = () => maxToolIterations === undefined || iterations < maxToolIterations;
@@ -1281,18 +1298,6 @@ class DefaultAgent implements AgentService {
           ...(savedCall && { timestamp: savedCall.timestamp }),
         });
 
-        // 并行执行所有工具调用（互不依赖的工具无需串行等待）
-        const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
-        const limitResult = (result: string, name: string) => {
-          const tokens = estimateTextTokens(result);
-          if (tokens <= toolResultMaxTokens) return result;
-          const note = `\n... [工具输出已截断，原始长度 ${result.length} 字符]`;
-          const budget = toolResultMaxTokens - estimateTextTokens(note);
-          const keepNote = budget >= 0;
-          const kept = tokenPrefixLength(result, keepNote ? budget : toolResultMaxTokens);
-          this.logger.info(`工具结果过长 (约 ${tokens} token，${result.length} 字符)，截断至 ${kept} 字符: ${name}`);
-          return truncateChars(result, kept, keepNote ? note : '');
-        };
         /**
          * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、这一轮的人与入站回合由 originTurnOf 拼（字段语义
          * 见它与 ToolCallContext）；入站回合只有这里填，工具据此正向区分真人消息与内部注入。叠进来的人从下一批起算，已执行的不追溯。
@@ -1310,6 +1315,7 @@ class DefaultAgent implements AgentService {
           contextWindow: contextLength,
         };
 
+        // 并行执行所有工具调用（互不依赖的工具无需串行等待）
         const parallelResults = await Promise.all(
           parsedCalls.map(async (parsed, position) => {
             const { toolCall } = parsed;
@@ -1511,13 +1517,13 @@ class DefaultAgent implements AgentService {
       };
       const validateReply = async (): Promise<void> => {
         // 只转述通知和格式重试都不执行工具，调用前言不能交给钩子当作回复。
-        const attemptedTools = !!response.toolCalls?.length;
-        if (attemptedTools) responseData.content = '';
+        const called = attemptedTools(response);
+        if (called) responseData.content = '';
         await this.caps.hooks.use.run('agent:reply:before', responseData);
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
         const replyLinks = reportOnly ? noticeUrls(responseData.content) : [];
         const missingLink = noticeLinks.some(link => !replyLinks.includes(link));
-        if (attemptedTools || (reportOnly && (!responseData.content.trim() || missingLink))) {
+        if (called || (reportOnly && (!responseData.content.trim() || missingLink))) {
           responseData.content = '';
           responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : 'retryToolCallRejected');
           if (reportOnly) {
@@ -1680,7 +1686,7 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 构建发送给 LLM 的消息列表。历史按会话的条数线成段丢弃（见 readHistory）：historyLimit 为 0 或没设置时发全部活跃历史，
+   * 构建发送给 LLM 的消息列表。历史按会话的条数线成段丢弃（见 readHistory）：historyLimit 为 0 时发全部活跃历史，
    * 跳过这一轮各条输入的归档与截断点 cut 之后一到就记下、还没判完的各条（见 modelHistory）。historyMessages 是会话活跃历史里对话
    * 消息的条数（事件标记不算；含已归档的这一轮的输入与没发给模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息
    * 对象，硬裁剪按它认出历史；readThrough 是已计数历史的末尾时间戳（含跳过的）。历史之后依次是易变块、
@@ -1691,7 +1697,7 @@ class DefaultAgent implements AgentService {
     turn: Turn,
     inputs: readonly TurnInput[],
     cut: number,
-    historyLimit: number | undefined,
+    historyLimit: number,
     acceptsImages: boolean,
     multiParty: boolean,
     personaOpts: PersonaSessionOptions,
@@ -1857,7 +1863,7 @@ class DefaultAgent implements AgentService {
   }
 
   /** 停下标记里停下的人的称呼：与发送者前缀同一条规则，当他在这个会话里说了一句话；没有停下的人时没有 */
-  private stopperLabel(sessionId: string, by: StoppedBy | undefined): string | undefined {
+  private stopperLabel(sessionId: string, by: Turn['stoppedBy']): string | undefined {
     const speaker = by && this.speakerOf({ content: '', sessionId, platform: by.platform, userId: by.userId });
     return getSenderLabel(speaker?.nickname, speaker?.userId);
   }
@@ -2278,6 +2284,7 @@ class DefaultAgent implements AgentService {
           '[系统提示] 由于上下文长度限制，部分历史消息已被压缩或移除。请基于当前可见的上下文和最新用户请求继续完成任务，不要因为看不到之前的细节而停止工作。如果你之前有正在执行的多步骤任务或计划，请查看对话摘要和 todo-list 工具确认当前进度，然后继续未完成的步骤。',
         metadata: { injector: 'system-other' },
       };
+      if (estimated + estimateMsgTokens(hint) + toolDefsTokens >= contextWindow) return finish();
       let insertIdx = result.length;
       for (let j = result.length - 1; j >= 0; j--) {
         if (!history.has(result[j]) && (result[j].role === 'user' || directive(result[j]))) {
@@ -2330,7 +2337,7 @@ class DefaultAgent implements AgentService {
    */
   private async modelHistory(
     sessionId: string,
-    historyLimit: number | undefined,
+    historyLimit: number,
     turn?: { skip: ReadonlySet<number>; cut: number },
   ): Promise<{ messages: Message[]; count: number; dropped: number; readThrough: number }> {
     if (!this.caps.memory.present) return { messages: [], count: 0, dropped: 0, readThrough: -Infinity };
@@ -2530,21 +2537,25 @@ function run(caps: Caps): void {
   });
   // 清哪一类都丢：记下的系统提示里有各家的贡献（摘要、召回的记忆等），清掉的内容不该随记下的请求再发出去
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
-    if (data.scope === 'all') agentImpl.forgetRequests();
-    else if (data.sessionId) agentImpl.forgetRequests(data.sessionId);
-    await next();
+    const resume = agentImpl.pauseFollowUps(data.scope === 'all' ? undefined : data.sessionId ? [data.sessionId] : []);
+    try {
+      await next();
+    } finally {
+      resume();
+    }
   });
 
   // /model 列可用模型、/persona 列可用人设；会话设置的查看与修改是会话设置插件的 /session 系列
 
   // 分页渲染 helper：限制每页 PAGE_SIZE 条 + 关键词过滤 + 翻页提示（/model 与 /persona 共用）。
   const PAGE_SIZE = 20;
-  function renderPaged(all: string[], keyword: string, page: number, label: TextRef, command: string): TextRef {
+  function renderPaged(all: string[], query: unknown, requested: unknown, label: TextRef, command: string): TextRef {
+    const keyword = String(query ?? '');
     const kw = keyword.trim().toLowerCase();
     const list = kw ? all.filter(x => x.toLowerCase().includes(kw)) : all;
     if (list.length === 0) return kw ? t('pagedNoMatch', { keyword, label }) : t('pagedNone', { label });
     const pages = Math.ceil(list.length / PAGE_SIZE);
-    const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+    const p = typeof requested === 'number' && requested >= 1 ? Math.min(Math.trunc(requested), pages) : 1;
     const body = list.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).map(x => `- ${x}`);
     const counts = { label, count: list.length, page: p, pages };
     const lines = [kw ? t('pagedHeaderMatching', { ...counts, keyword }) : t('pagedHeader', counts), ...body];
@@ -2561,8 +2572,7 @@ function run(caps: Caps): void {
     .action(async (argv, keyword) => {
       const ids = new Set<string>();
       for (const entry of listLLMModels(caps.llm, { caps: ['chat'] })) ids.add(entry.id);
-      const page = typeof argv.options.page === 'number' ? argv.options.page : 1;
-      return renderPaged([...ids], String(keyword ?? ''), page, t('modelsLabel'), '/model');
+      return renderPaged([...ids], keyword, argv.options.page, t('modelsLabel'), '/model');
     });
 
   caps.commands.use
@@ -2571,8 +2581,7 @@ function run(caps: Caps): void {
     .action(async (argv, keyword) => {
       const persona = caps.persona.present ? caps.persona.use : undefined;
       const names = persona?.listModels ? await persona.listModels() : [];
-      const page = typeof argv.options.page === 'number' ? argv.options.page : 1;
-      return renderPaged(names, String(keyword ?? ''), page, t('personasLabel'), '/persona');
+      return renderPaged(names, keyword, argv.options.page, t('personasLabel'), '/persona');
     });
 
   /**

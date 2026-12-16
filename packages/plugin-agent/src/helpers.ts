@@ -21,16 +21,7 @@ import {
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
-/**
- * 输入约定 —— 告诉 LLM 历史 / 引用素材的边界。
- *
- * 用户消息可能夹带的非"当前指令"素材：
- * - <forward …>…</forward>：被转发的聊天历史（含摘要）
- * - [图片 | ref:…] / 图片识别描述：视觉内容引用
- * - replyTo / 引用块：被回复的旧消息
- *
- * 这些是背景上下文，不是当前发言者的请求；仅本句话中的诉求才需要响应。
- */
+/** 提醒模型区分当前用户的请求和引用的材料。 */
 export const INPUT_CONVENTIONS = [
   '【输入约定】',
   '用户消息可能包含以下背景素材：',
@@ -171,7 +162,7 @@ export function historyStart(count: number, limit: number): number {
 export async function readHistory(
   memory: Pick<MemoryService, 'getHistory' | 'countHistory'>,
   sessionId: string,
-  limit = 0,
+  limit: number,
 ): Promise<{ messages: Message[]; count: number }> {
   let count = limit ? await memory.countHistory(sessionId) : 0;
   for (;;) {

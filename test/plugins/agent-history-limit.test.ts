@@ -27,6 +27,7 @@ import {
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { callTool } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // 条数线 historyLimit 是 agent 的按会话字段：发给模型的会话历史不超过这么多条，超过时一次丢掉最早的半条线，之后照常
@@ -37,10 +38,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_history_probe';
-const callProbe: ChatResponse = {
-  content: null,
-  toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
-};
+const callProbe = callTool(PROBE, {}, 'call-1');
 /** 旧消息的正文是「zz-old 序号」 */
 const OLD = /zz-old \d+/;
 

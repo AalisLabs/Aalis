@@ -56,25 +56,20 @@ export interface AttachmentRef {
  *   { kind: '图片', desc: 'x', ref: 'p' }  →  '[图片: x | ref:p]'
  *   { kind: '图片',          ref: 'p' }    →  '[图片 | ref:p]'
  *
- * desc 为空字符串视同未提供（与历史行为一致）。
+ * desc 为空字符串视同未提供。
  *
  * desc 会被净化：换行折成空格、`|` → `丨`、`]` → `］`。parseAttachmentRefs 的 desc
  * 字符类排除这三者，不净化则整条占位符再也解析不到——视觉模型输出带表格或多行时，
  * 历史引用解析会静默落空。
  */
 export function formatAttachmentRef(r: AttachmentRef): string {
-  const desc = sanitizeDesc(r.desc);
-  if (desc) return `[${r.kind}: ${desc} | ref:${r.ref}]`;
-  return `[${r.kind} | ref:${r.ref}]`;
-}
-
-/** 把 desc 压成单行并替换掉与格式冲突的分隔符（保留可读性，用全角等价字符）。 */
-function sanitizeDesc(desc: string | undefined): string {
-  return (desc ?? '')
+  const desc = (r.desc ?? '')
     .replace(/[\r\n]+/g, ' ')
     .replace(/\|/g, '丨')
     .replace(/\]/g, '］')
     .trim();
+  if (desc) return `[${r.kind}: ${desc} | ref:${r.ref}]`;
+  return `[${r.kind} | ref:${r.ref}]`;
 }
 
 const escapeLiteral = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

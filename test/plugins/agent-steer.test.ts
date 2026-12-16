@@ -15,7 +15,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/session-queue.js';
+import { SessionQueues } from '../../packages/plugin-agent/src/session-queue.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -2346,7 +2346,7 @@ describe('通道队列', () => {
     const first = place(queues, input('<甲>'));
     if (first.route !== 'open') throw new Error('会话空闲时由这条开轮');
     const opened: string[] = [];
-    const watch = (placed: Placement) => {
+    const watch = (placed: ReturnType<typeof place>) => {
       if ('ready' in placed)
         void placed.ready.then(turn => turn && opened.push(label(turn.batch.map(message => ({ message })))));
     };

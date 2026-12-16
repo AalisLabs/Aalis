@@ -230,8 +230,8 @@ export async function assemblePromptContributions(
       }),
     )
   ).filter(r => r !== null);
-
   opts.signal?.throwIfAborted();
+  if (built.length === 0) return;
 
   const ranks = new Map<string, Rank>();
   // 并行构建期间来源可以撤回或替换贡献。落位时只认此刻仍登记在原键上的那份 spec。

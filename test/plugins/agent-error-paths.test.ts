@@ -16,6 +16,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message, OutgoingMessage, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -375,10 +376,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
 
   it('工具调用上下文带回合中止信号：agent.abort 后工具看到 signal.aborted', async () => {
     const app = new App({ logger: silentLogger() });
-    const call: ChatResponse = {
-      content: null,
-      toolCalls: [{ id: 'call-sig', type: 'function', function: { name: 'probe', arguments: '{}' } }],
-    };
+    const call = callTool('probe', {}, 'call-sig');
     await bootAgentStack(app, createMockLLMPlugin({ responses: [call, { content: '已收到' }] }), true);
     const host = app.bind({ agent, tools });
 
@@ -634,10 +632,7 @@ describe('agent 错误路径：调试日志序列化不了工具参数', () => {
     const logger = { debug: push, info: push, warn: push, error: push, child: () => logger } as unknown as Logger;
     const app = new App({ logger });
     const recorder: ChatModelRequest[] = [];
-    const call: ChatResponse = {
-      content: null,
-      toolCalls: [{ id: 'call-big', type: 'function', function: { name: 'probe', arguments: '{"id":1}' } }],
-    };
+    const call = callTool('probe', { id: 1 }, 'call-big');
     await bootAgentStack(app, createMockLLMPlugin({ responses: [call, { content: '已收到' }], recorder }), true);
     const host = app.bind({ agent, tools, hooks });
 

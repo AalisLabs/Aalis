@@ -14,6 +14,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { registerHubs, use } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
+import { callTool } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 的按会话字段。
@@ -35,10 +36,7 @@ async function boot(calls = 1): Promise<{
   const warns: string[] = [];
   const app = new App({ logger: recordingLogger(warns) });
   await registerHubs(app);
-  const toolCall: ChatResponse = {
-    content: null,
-    toolCalls: [{ id: 'c1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
-  };
+  const toolCall = callTool('probe', {}, 'c1');
   // 按这一轮里已有几条工具结果给响应：不受标题生成等别的调用打乱
   const responses = (request: { messages: Array<{ role: string }> }): ChatResponse => {
     const results = request.messages.filter(m => m.role === 'tool').length;

@@ -24,6 +24,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { CONTROL_KINDS, type Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -75,10 +76,7 @@ function models(sent: Sent[], hold?: (request: ChatModelRequest) => Promise<void
           if (messages.at(-1)?.content === ASK) return { content: 'ZZ-SUMMARY', finishReason: 'length' };
           const input = String(messages.findLast(m => m.role === 'user')?.content ?? '');
           if (/ZZ-(TOOL|STOP)/.test(input) && !toolsDone(messages)) {
-            return {
-              content: null,
-              toolCalls: [{ id: 'c1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
-            };
+            return callTool(PROBE, {}, 'c1');
           }
           return { content: `回复 ${sent.length}` };
         };
@@ -165,9 +163,11 @@ async function boot(hold?: Parameters<typeof models>[1]) {
   /** 会话的活跃历史里的对话消息 */
   const stored = async () =>
     (await host.memory.use.getHistory(SESSION, Infinity)).filter(m => !CONTROL_KINDS.includes(m.kind ?? ''));
-  const follow = (ask: Partial<FollowUpAsk> = {}) =>
-    host.agent.use.followUp(SESSION, { purpose: '摘要', compose: () => ({ prompt: ASK, maxTokens: 100 }), ...ask });
-  return { app, host, sent, usages, streams, outcomes, say, turnCalls, stored, follow };
+  const follow = (ask: Partial<FollowUpAsk> = {}, sessionId = SESSION) =>
+    host.agent.use.followUp(sessionId, { purpose: '摘要', compose: () => ({ prompt: ASK, maxTokens: 100 }), ...ask });
+  const clearMemory = (action?: () => Promise<void>) =>
+    host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, results: [] }, action);
+  return { app, host, sent, usages, streams, outcomes, say, turnCalls, stored, follow, clearMemory };
 }
 
 /** 发出的是真实回合里记下的那一份 */
@@ -263,16 +263,42 @@ describe('followUp：接着最近一次请求', () => {
     await entered.promise;
     if (action === '停用代理') await s.app.plugins.disable(agentPlugin.name);
     else {
-      await s.host.agent.use.clearing([SESSION], () =>
-        s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, results: [] }, () =>
-          s.host.memory.use.clearSession(SESSION),
-        ),
-      );
+      await s.host.agent.use.clearing([SESSION], () => s.clearMemory(() => s.host.memory.use.clearSession(SESSION)));
       expect(await s.stored()).toEqual([]);
     }
     release.resolve();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(s.sent).toEqual([]);
+  });
+
+  it('清空期间拒绝本会话的追问，其他会话照常，清完立即能用空历史追问', async () => {
+    const s = await boot();
+    await s.host.memory.use.saveMessage(SESSION, { role: 'user', content: '已清内容', timestamp: Date.now() });
+    const clearing = s.host.agent.use.clearing([SESSION], () =>
+      s.clearMemory(async () => {
+        await expect(s.follow()).rejects.toMatchObject({ name: 'AbortError' });
+        await s.follow({}, 'other');
+        await s.host.memory.use.clearSession(SESSION);
+      }),
+    );
+    await expect(s.follow()).rejects.toMatchObject({ name: 'AbortError' });
+    await clearing;
+    await s.follow();
+    expect(s.sent.map(m => m.request.sessionId)).toEqual(['other', SESSION]);
+    expect(s.sent[1].messages.filter(m => m.role === 'user').map(m => m.content)).toEqual([ASK]);
+  });
+
+  it('单独清理记忆也拒绝追问，全局清理结束后仍受未完成的会话清理约束', async () => {
+    const s = await boot();
+    await s.clearMemory(async () => {
+      await s.host.agent.use.clearing(undefined, async () => {
+        await expect(s.follow({}, 'other')).rejects.toMatchObject({ name: 'AbortError' });
+      });
+      await expect(s.follow()).rejects.toMatchObject({ name: 'AbortError' });
+    });
+    expect(s.sent).toEqual([]);
+    await s.follow();
+    expect(s.sent).toHaveLength(1);
   });
 
   it('不发 token:usage，不推流式片段', async () => {
@@ -356,7 +382,7 @@ describe('followUp：接着最近一次请求', () => {
 
 describe('followUp：记下的用不上时现组', () => {
   const triggers: Array<[string, (s: Awaited<ReturnType<typeof boot>>) => Promise<unknown>]> = [
-    ['清空消息历史', s => s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, results: [] })],
+    ['清空消息历史', s => s.clearMemory()],
     ['清空全部会话', s => s.host.hooks.use.run('memory:clear', { scope: 'all', results: [] })],
     // 记下的系统提示里有各家贡献（摘要、召回的记忆等）：只清其中一类也要丢，否则清掉的内容会随记下的请求再发出去
     [

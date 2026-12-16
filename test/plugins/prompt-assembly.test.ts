@@ -202,6 +202,7 @@ describe('assemblePromptContributions', () => {
   it('筛选贡献只读一次保留块的键，待刷新的块和同名的用户消息不占位', async () => {
     const h = await boot();
     await h.contribute('p-a', spec('a', 'context', 'A'));
+    const collect = vi.spyOn(h.caps.contributions.use, 'collect');
     const build = vi.fn(() => null);
     await h.contribute('p-b', { id: 'b', anchor: 'context', build });
     const injector = vi.fn(() => 'p-a/a');
@@ -211,8 +212,7 @@ describe('assemblePromptContributions', () => {
       { role: 'user', content: '问', metadata: { injector: 'p-b/b' } },
     ];
     await assemblePromptContributions(h.caps, { messages }, []);
-    expect(injector).toHaveBeenCalledOnce();
-    expect(build).toHaveBeenCalledOnce();
+    for (const read of [collect, injector, build]) expect(read).toHaveBeenCalledOnce();
     expect(messages.map(m => m.content)).toEqual(['A', '问']);
   });
 

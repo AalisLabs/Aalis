@@ -7,16 +7,12 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type OutgoingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
+import { callTool } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // token:usage 在每次模型调用之后发一次（首次调用、工具循环里的每次、格式重试），调用抛错的那次不发。
@@ -29,8 +25,7 @@ import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.j
 const PROBE = 'zz_usage_probe';
 const usage = (promptTokens: number) => ({ promptTokens, completionTokens: 1, totalTokens: promptTokens + 1 });
 const callProbe = (promptTokens?: number): ChatResponse => ({
-  content: null,
-  toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
+  ...callTool(PROBE, {}, 'call-1'),
   ...(promptTokens ? { usage: usage(promptTokens) } : {}),
 });
 
@@ -48,15 +43,7 @@ async function boot(llm: MockLLMOptions = {}) {
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
   await app.plugins.register(createMockLLMPlugin({ ...llm, recorder }));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(memoryInMemoryPlugin);
-  await app.plugins.register(sessionManagerPlugin);
-  await app.plugins.register(sessionSettingsPlugin);
-  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-  for (const name of [toolsPlugin.name, agentPlugin.name]) {
-    expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
-  }
+  await registerAgentStack(app);
   const host = app.bind({ agent: agentService, tools, events, hooks, memory, sessions: sessionManager });
   host.tools.use.register({
     definition: {

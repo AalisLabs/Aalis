@@ -3,26 +3,24 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { FromTurn, IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -47,31 +45,15 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 启动一个 agent，模型先调探针工具再收尾，返回探针收到的调用上下文 */
-async function agentTurn(incoming: IncomingMessage): Promise<ToolCallContext | undefined> {
-  return (await observedAgentTurn(incoming)).ctx;
-}
-
-/** 同 agentTurn，另记下 agent:llm:before 看到的入站身份、中止信号与本会话归档的消息 */
+/** 模型先调探针工具再收尾，记录工具上下文、入站来源、中止信号与归档消息。 */
 async function observedAgentTurn(incoming: IncomingMessage) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ tools, agent: agentService, hooks, memory });
-  const callProbe: ChatResponse = {
-    content: null,
-    toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
-  };
+  const callProbe = callTool(PROBE, {}, 'call-1');
   await app.plugins.register(createMockLLMPlugin({ responses: [callProbe, { content: 'done' }] }));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(memoryInMemoryPlugin);
-  await app.plugins.register(sessionManagerPlugin);
-  await app.plugins.register(sessionSettingsPlugin);
-  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-  for (const name of [toolsPlugin.name, agentPlugin.name]) {
-    expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
-  }
+  await registerAgentStack(app);
 
   let seen: ToolCallContext | undefined;
   host.tools.use.register({
@@ -113,7 +95,7 @@ describe('ToolCallContext.inbound：agent 工具循环填写本回合的入站�
   });
 
   it('定时任务注入回合：inbound.source 为 scheduler（名单不空也分得出来）', async () => {
-    const ctx = await agentTurn({
+    const { ctx } = await observedAgentTurn({
       content: '定时提醒',
       sessionId: SESSION,
       platform: 'test',

@@ -132,9 +132,8 @@ describe('readHistory', () => {
     expect(await readHistory(memory, 's', 3)).toEqual({ count: 3, messages: orphan });
     memory.countHistory = vi.fn(memory.countHistory);
     expect(await readHistory(memory, 's', 0)).toEqual({ count: 3, messages: orphan });
-    expect(await readHistory(memory, 's', undefined)).toEqual({ count: 3, messages: orphan });
     expect(memory.countHistory).not.toHaveBeenCalled();
-    expect(limits).toEqual([20, 3, Infinity, Infinity]);
+    expect(limits).toEqual([20, 3, Infinity]);
   });
 
   it('条数线为 0 时条数同样只数对话消息', async () => {

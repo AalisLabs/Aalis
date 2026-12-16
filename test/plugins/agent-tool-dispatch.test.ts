@@ -13,6 +13,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
@@ -25,15 +26,11 @@ describe('agent dispatch replay', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    const response = (id: string, name: string, args: Record<string, unknown>) => ({
-      content: null,
-      toolCalls: [{ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }],
-    });
     await app.plugins.register(
       createMockLLMPlugin({
         responses: [
-          response('search', 'search_tools', { query: 'probe' }),
-          response('dispatch', 'dispatch_tool', { name: 'probe', args: {} }),
+          callTool('search_tools', { query: 'probe' }, 'search'),
+          callTool('dispatch_tool', { name: 'probe', args: {} }, 'dispatch'),
           { content: 'done' },
         ],
       }),

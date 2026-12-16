@@ -11,20 +11,16 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, type ToolExecuteMessage, tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
-import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import type { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
-import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, OutgoingMessage, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
+import { registerAgentStack } from '../fixtures/agent-stack.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { fullCredential } from '../fixtures/reach.js';
+import { callTool } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -41,10 +37,7 @@ const probeDefinition = {
   function: { name: PROBE, description: '探针', parameters: { type: 'object' as const, properties: {} } },
 };
 /** 模型给的 tool call id 故意每轮都一样：callId 不能直接用它 */
-const callProbe: ChatResponse = {
-  content: null,
-  toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
-};
+const callProbe = callTool(PROBE, {}, 'call-1');
 
 const apps: App[] = [];
 const dirs: string[] = [];
@@ -67,15 +60,7 @@ async function startAgent(
   await registerHubs(app);
   await before?.(app);
   await app.plugins.register(createMockLLMPlugin({ responses }));
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(memoryInMemoryPlugin);
-  await app.plugins.register(sessionManagerPlugin);
-  await app.plugins.register(sessionSettingsPlugin);
-  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
-  for (const name of [toolsPlugin.name, agentPlugin.name]) {
-    expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
-  }
+  await registerAgentStack(app);
   const host = app.bind({ tools, agent: agentService, hooks, events });
   host.tools.use.register({
     definition: probeDefinition,

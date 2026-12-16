@@ -15,6 +15,7 @@
 // （一到就记下的是补完那一条）、被放掉或被丢掉。
 // ============================================================
 
+import type { AgentService } from '@aalis/api-agent';
 import { peopleOf } from '@aalis/api-authority';
 import { type IncomingMessage, onePerson } from '@aalis/schema-message';
 
@@ -50,15 +51,14 @@ export interface Turn {
   /** 停下它的原因，只给日志 */
   reason?: string;
   /** 停下它的人：有人停时才有 */
-  stoppedBy?: StoppedBy;
+  stoppedBy?: StopOptions['by'];
   /** 是 agent 停下时（停机、重载、停用）被停下的：结局记成被打断，不是被停下 */
   interrupted?: boolean;
   /** 被不归档的停止作废了（见 {@link SessionQueues.stop}）：还没开始归档的输入不再归档 */
   discarded?: boolean;
 }
 
-/** 停下一轮的那一个人：平台与账号 */
-export type StoppedBy = { platform: string; userId: string };
+export type StopOptions = NonNullable<Parameters<AgentService['abort']>[1]>;
 
 /** 通道里一轮的状态 */
 interface Running {
@@ -92,7 +92,7 @@ interface Channel {
 }
 
 /** 一条输入交给通道之后去哪：开轮、待插入、排队，或放掉（已关闭时，要归档） */
-export type Placement =
+type Placement =
   | { route: 'open'; turn: Turn }
   | { route: 'join' | 'queue'; ready: Promise<Turn | undefined> }
   | { route: 'drop' };
@@ -259,18 +259,11 @@ export class SessionQueues {
    */
   stop(
     sessionId: string,
-    {
-      turnId,
-      queued,
-      reason,
-      by,
-      archive,
-      interrupted,
-    }: { turnId?: string; queued?: boolean; reason?: string; by?: StoppedBy; archive: boolean; interrupted?: boolean },
+    { turnId, queued, reason, by, archive, interrupted }: StopOptions & { archive: boolean; interrupted?: boolean },
   ): boolean {
     const channel = this.#channels.get(sessionId);
     if (turnId !== undefined && channel?.running?.turn.turnId !== turnId) return false;
-    const running = this.#stoppable(sessionId);
+    const running = this.#stoppable(channel);
     if (running) {
       running.turn.reason = reason;
       running.turn.stoppedBy = by;
@@ -301,7 +294,7 @@ export class SessionQueues {
 
   /** 这个会话在跑、还停得下的那一轮里的输入（开轮的与插进来的，按进入先后；排队与待插入的不算）；没有这样的一轮时没有 */
   inputs(sessionId: string): IncomingMessage[] | undefined {
-    return this.#stoppable(sessionId)?.members.map(entry => entry.message);
+    return this.#stoppable(this.#channels.get(sessionId))?.members.map(entry => entry.message);
   }
 
   /** 终态开始提交，不再接受停止。通道仍等写入、外发与收尾结束才放行。 */
@@ -393,8 +386,8 @@ export class SessionQueues {
   }
 
   /** 这个会话在跑、还没收尾也没被停下的那一轮 */
-  #stoppable(sessionId: string): Running | undefined {
-    const running = this.#channels.get(sessionId)?.running;
+  #stoppable(channel: Channel | undefined): Running | undefined {
+    const running = channel?.running;
     return running && !running.ended && !running.turn.controller.signal.aborted ? running : undefined;
   }
 
