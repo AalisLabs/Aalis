@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
-  configToReload,
   handleConfigChanged,
   installConfigHotReload,
+  reloadFromDocument,
   withPluginConfigSync,
 } from '../../packages/core/src/config-sync.js';
 import { type App, config, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
@@ -419,7 +419,7 @@ describe('写入口的拷贝口径', () => {
     for (const got of [seen.at(-1), w.app.plugins.getPlugin('p')?.config, w.store.getPluginConfig('p')]) {
       expect(JSON.stringify(got)).toBe('{"a":{"b":[{"c":3}]}}');
     }
-    expect(configToReload(w.app, w.store, 'p', 'zz-sync')).toBeUndefined();
+    expect(reloadFromDocument(w.app, w.store, 'p', 'zz-sync')).toBeUndefined();
 
     await expect(w.host.applyPluginConfig('p', { fn: () => {} })).rejects.toThrow();
     await pluginsSettled(w.app);

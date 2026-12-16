@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
-  configToReload,
   handleConfigChanged,
   installConfigHotReload,
+  reloadFromDocument,
   syncPluginDefaults,
   withPluginConfigSync,
 } from '../../packages/core/src/config-sync.js';
@@ -462,7 +462,7 @@ describe('syncPluginDefaults 政策', () => {
 });
 
 describe('配置热重载编排（watch → 同政策裁剪 → reload）', () => {
-  it('等着卸载的后缀实例（配置段已删、卸载还没关完）：configToReload 不给新配置，也不记「正在重新加载」', async () => {
+  it('等着卸载的后缀实例（配置段已删、卸载还没关完）：reloadFromDocument 不重载，也不记「正在重新加载」', async () => {
     const lines: string[] = [];
     const logger: Logger = { ...silentLogger(), info: (...a: unknown[]) => void lines.push(a.map(String).join(' ')) };
     const { app, store } = hostedApp({ plugins: { 'p:a': { known: 1 } } }, { logger });
@@ -487,7 +487,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     store.removePluginConfig('p:a');
     const unloading = app.plugins.unload('p:a');
     await cleaning.promise;
-    expect(configToReload(app, store, 'p:a', '配置已变更')).toBeUndefined();
+    expect(reloadFromDocument(app, store, 'p:a', '配置已变更')).toBeUndefined();
     expect(lines).toEqual([]);
     release.resolve();
     await unloading;
@@ -786,7 +786,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     const SAME = { p1: { known: 1 }, p2: { known: 1 } };
 
     it('新列进名单的实例停用，别的实例不重起；再从名单里拿掉：按当时的配置启用', async () => {
-      const { app, seen, push, stateOf } = await listed([]);
+      const { app, seen, infos, push, stateOf } = await listed([]);
       expect([stateOf('p1'), stateOf('p2')]).toEqual(['active', 'active']);
 
       await push(SAME, ['p1']);
@@ -795,6 +795,10 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await push(SAME, []);
       expect([stateOf('p1'), stateOf('p2')]).toEqual(['active', 'active']);
       expect(seen).toEqual({ p1: [{ known: 1 }, { known: 1 }], p2: [{ known: 1 }] });
+      expect(
+        infos.filter(line => line.includes('配置已变更')),
+        '配置没变的实例不记换配置的那一行',
+      ).toEqual([]);
       await app.stop();
     });
 

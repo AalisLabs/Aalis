@@ -890,6 +890,44 @@ describe('没人引用的密钥', () => {
   });
 });
 
+describe('热重载按文档重载一个实例：两条日志都排在重载发出之后', () => {
+  /**
+   * p 按 doc 在跑并接上热重载；日志里头一条含 needle 的 level 级日志上，订阅方提交 { model: 'm9' }；
+   * 推一份外部改过的文档，等两边都落定
+   */
+  async function reentered(level: 'info' | 'error', needle: string, pushed: Record<string, unknown>) {
+    const w = world({ plugins: { p: { model: 'm1' } } });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    installConfigHotReload(w.app, w.store, { registerConfiguredInstances: async () => {} });
+    let inner: Promise<unknown> | undefined;
+    let fired = false;
+    const log = w.app.logger[level].bind(w.app.logger);
+    w.app.logger[level] = (msg: string, ...rest: unknown[]) => {
+      log(msg, ...rest);
+      if (fired || !msg.includes(needle)) return;
+      fired = true;
+      inner = w.host().applyPluginConfig('p', { model: 'm9' });
+    };
+    w.emit.config?.({ logLevel: 'error', plugins: { p: pushed } });
+    await macrotask();
+    expect(await inner).toMatchObject({ status: 'applied', changed: true });
+    await pluginsSettled(w.app);
+    return w;
+  }
+
+  it('记「正在重新加载」时日志的订阅方又提交了同一个实例：运行态与文档都是后受理的那一份', async () => {
+    const w = await reentered('info', '正在重新加载', { model: 'm2' });
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+  });
+
+  it('记悬空引用时日志的订阅方又提交了同一个实例：运行态与文档都是后受理的那一份', async () => {
+    const w = await reentered('error', 'missing', { model: 'm2', apiKey: { $secret: 'missing' } });
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm9' } });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm9' });
+  });
+});
+
 describe('写密钥文件途中的提交', () => {
   it('写成后只清掉这次写出去的：途中提交的密钥下一次保存照样写出，主配置的引用不会落空', async () => {
     const w = world({ plugins: {} });

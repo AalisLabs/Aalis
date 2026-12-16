@@ -198,11 +198,8 @@ export async function handleConfigChanged(
 
       // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
       // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
-      /** 配置与运行态不同的：记日志、换配置；相同的不动 */
-      const swap = (id: string): unknown => {
-        const next = configToReload(app, store, id, '配置已变更');
-        return next && app.plugins.reload(id, { config: next });
-      };
+      /** 配置与运行态不同的：换配置、记日志；相同的不动 */
+      const swap = (id: string): unknown => reloadFromDocument(app, store, id, '配置已变更');
       // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
       // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
       // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停。
@@ -265,28 +262,32 @@ export function installConfigHotReload(
 }
 
 /**
- * 按文档重新解析一个已登记实例的配置，悬空引用记 error。与运行态相同、或它是等着卸载的后缀实例时返回 undefined；不同则按状态记一行（`change` 是起因，
- * 如「配置已变更」）并返回新配置，由调用方交给 reload（禁用态只换配置、保持禁用）。
+ * 按文档重新解析一个已登记实例的配置，与运行态不同就交给 reload 换上（禁用态只换配置、保持禁用），返回 reload 的结果；
+ * 相同、或它是等着卸载的后缀实例时不重载，返回 undefined。悬空引用记 error，换了的按那时的状态记一行（`change` 是起因，
+ * 如「配置已变更」）。两条日志都排在重载发出之后：日志的订阅方可以在回调里再提交这个实例，排在前面的话，交给 reload 的
+ * 是它提交之前算好的那一份，运行态与文档就对不上。
  * 热重载与改了共用密钥之后的重载共用；不在这里 await，没有改动时调用方一路同步走完
  */
-export function configToReload(
+export function reloadFromDocument(
   app: App,
   store: ConfigStore,
   instanceId: string,
   change: string,
-): Record<string, unknown> | undefined {
+): false | Promise<true> | undefined {
   const entry = app.plugins.getPlugin(instanceId);
   if (!entry || awaitsUnload(store, instanceId)) return undefined;
   // 拿解析后的配置与运行态比：文档里是引用、运行态是原值，直接比永远不等
   const { config, dangling } = store.resolvePluginConfig(instanceId, entry.definition.configSchema);
+  const changed = !sameConfigValue(config, entry.config);
+  const reloading = changed ? app.plugins.reload(instanceId, { config }) : undefined;
   if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling).source);
-  if (sameConfigValue(config, entry.config)) return undefined;
-  app.logger.info(
-    entry.state === 'disabled'
-      ? `插件 ${instanceId} ${change}；插件已禁用，启用时按新配置激活`
-      : `插件 ${instanceId} ${change}，正在重新加载...`,
-  );
-  return config;
+  if (changed)
+    app.logger.info(
+      entry.state === 'disabled'
+        ? `插件 ${instanceId} ${change}；插件已禁用，启用时按新配置激活`
+        : `插件 ${instanceId} ${change}，正在重新加载...`,
+    );
+  return reloading;
 }
 
 /**

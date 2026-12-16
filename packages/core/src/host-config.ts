@@ -22,8 +22,8 @@ import {
 import {
   awaitsUnload,
   type ConfigSyncOptions,
-  configToReload,
   normalizePluginConfig,
+  reloadFromDocument,
   warnOrphansKept,
   warnTrimmed,
 } from './config-sync.js';
@@ -41,8 +41,7 @@ function reloadSecretSharers(app: App, store: ConfigStore, keys: ReadonlySet<str
     if (status.instanceId === except) continue;
     const refs = referencedKeys(store.getPluginConfig(status.instanceId));
     if (![...keys].some(key => refs.has(key))) continue;
-    const next = configToReload(app, store, status.instanceId, '共用的密钥已更改');
-    if (next) app.plugins.reload(status.instanceId, { config: next });
+    reloadFromDocument(app, store, status.instanceId, '共用的密钥已更改');
   }
 }
 
