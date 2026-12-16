@@ -461,42 +461,57 @@ describe('create-aalis --yes', () => {
 });
 
 describe('提问时按 Ctrl+C', () => {
+  const projectArgs = ['--no-install'];
+  const advancedArgs = ['demo', '--advanced', '--lang', 'zh-CN', ...projectArgs];
+  const plugin = fileURLToPath(new URL('../../packages/create-aalis-plugin/src/cli.ts', import.meta.url));
   let dir: string;
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   });
 
   it.each([
-    ['第一问', '安装界面的语言', [], '\x03'],
-    ['答完最后一问的同一批输入', '模板档', ['demo', '--advanced', '--lang', 'zh-CN'], '1\r\x03'],
-    ['等待插件目录', '模板档', ['demo', '--advanced', '--lang', 'zh-CN'], '4\r'],
-  ] as const)('%s时取消，退出码 130，不打堆栈、不生成文件', async (_when, prompt, args, keys) => {
+    ['项目脚手架第一问', cli, ['安装界面的语言'], projectArgs, '\x03'],
+    ['项目脚手架答完最后一问的同一批输入', cli, ['模板档'], advancedArgs, '1\r\x03'],
+    ['等待插件目录', cli, ['模板档'], advancedArgs, '4\r'],
+    ['插件脚手架询问包名', plugin, ['包名'], [], '\x03'],
+    [
+      '插件脚手架答完最后一问的同一批输入',
+      plugin,
+      ['显示名', '注册 AI 工具', '注册斜杠命令', '提供 WebUI 页面', '声明可按会话设的配置项'],
+      ['demo', '--lang', 'zh-CN'],
+      '\r\x03',
+    ],
+  ] as const)('%s时取消，退出码 130，不打堆栈、不生成文件', async (_when, entry, prompts, args, keys) => {
     dir = await mkdtemp(join(tmpdir(), 'aalis-cancel-'));
     // 预加载把 stdin 标成终端：提问照终端模式读键，Ctrl+C 经管道送进去
     const preload = join(dir, 'tty.mjs');
     await writeFile(
       preload,
       `
+      import { strictEqual } from 'node:assert';
       Object.defineProperty(process.stdin, 'isTTY', { value: true });
+      process.stdin.setRawMode = value => { process.stdin.isRaw = value; };
+      process.on('exit', () => strictEqual(process.stdin.isRaw, false));
       globalThis.fetch = async url => {
         if (url.includes('/-/v1/search')) process.stdin.emit('data', Buffer.from([3]));
         return Response.json({ total: 0, objects: [] });
       };
     `,
     );
-    const child = spawn(process.execPath, ['--import', preload, '--import', tsx, cli, '--no-install', ...args], {
+    const child = spawn(process.execPath, ['--import', preload, '--import', tsx, entry, ...args], {
       cwd: dir,
       timeout: 5000,
       env: { ...ZH_ENV, OLLAMA_HOST: '127.0.0.1:9' },
     });
     let out = '';
     let err = '';
-    let answered = false;
+    let next = 0;
     child.stdout.on('data', chunk => {
       out += String(chunk);
-      if (!answered && out.includes(prompt)) {
-        answered = true;
-        child.stdin.write(keys);
+      if (next < prompts.length && out.includes(prompts[next])) {
+        out = '';
+        next++;
+        child.stdin.write(next === prompts.length ? keys : '\r');
       }
     });
     child.stderr.on('data', chunk => {
@@ -504,8 +519,10 @@ describe('提问时按 Ctrl+C', () => {
     });
     const code = await new Promise(resolve => child.on('close', resolve));
     expect(code).toBe(130);
-    expect(err).toContain('已取消');
-    expect(err).not.toContain('AbortError');
+    if (entry === cli) {
+      expect(err).toContain('已取消');
+      expect(err).not.toContain('AbortError');
+    } else expect(err).toBe('');
     expect(await readdir(dir)).toEqual(['tty.mjs']);
   });
 });

@@ -256,7 +256,7 @@ export async function terminalOn(
  */
 export async function openTerminal(
   app: App,
-  { rows, columns, language }: { rows?: number; columns?: number; language?: () => Language | undefined } = {},
+  { rows, columns, language }: { rows?: number; columns?: number; language?: () => Language | undefined },
 ) {
   const surface = await webuiSurface(app);
   const instance = memoryInstance(app, surface, language);

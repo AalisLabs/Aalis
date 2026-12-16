@@ -112,6 +112,26 @@ describe('parseYesNo（create-aalis-plugin 的 askYesNo 核心；修「No 默认
 
 // ── create-aalis：argv 位置参数（取值 flag 的值不得被当项目名）─────────────
 describe('positionalArgs（flag 取值不当位置参数）', () => {
+  it.each([
+    ['项目', positionalArgs],
+    ['插件', pluginPositionalArgs],
+  ] as const)('%s脚手架报出未知选项，不把它的值当成目标名', (_, parse) => {
+    expect(() => parse(['--regsitry', 'mirror', 'my-demo', '--yes'])).toThrow('--regsitry');
+    expect(() => parse(['my-demo', '--regsitry=mirror'])).toThrow('--regsitry');
+    expect(() => parse(['-x', 'my-demo'])).toThrow('-x');
+    expect(() => parse(['--yes=false', 'my-demo'])).toThrow('--yes');
+  });
+
+  it('项目的高级选项和插件的非交互、语言、版本源选项都不占用目标名', () => {
+    expect(positionalArgs(['--advanced', 'demo'])).toEqual(['demo']);
+    for (const yes of ['-y', '--yes']) {
+      expect(pluginPositionalArgs([yes, '--lang=en', '--registry', 'https://example.invalid', 'demo'])).toEqual([
+        'demo',
+      ]);
+    }
+    expect(() => pluginPositionalArgs(['demo', '--force'])).toThrow('--force');
+  });
+
   it('`--tier full my-bot` 的位置参数只有 my-bot，full 不当项目名', () => {
     expect(positionalArgs(['--tier', 'full', 'my-bot'])).toEqual(['my-bot']);
   });

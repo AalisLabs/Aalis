@@ -22,6 +22,7 @@ export default defineLocale<Source>()({
   resumeHeading: 'Your sessions (/resume <number> returns to one):',
   resumeEmpty: 'You have no sessions',
   resumeRow: '{index, number}. {title}, {at, datetime, short}',
+  resumeShort: '{index, number}. {status}',
   resumeMissing: 'There is no number {index, number}: type /resume first to list the sessions',
   listFailed: 'Could not list the sessions: {reason}',
   sessionCurrent: 'current',

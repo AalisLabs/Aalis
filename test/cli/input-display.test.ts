@@ -125,6 +125,20 @@ it('重连订阅被拒后下一句话建新会话', async () => {
   expect(s.instance.called('turn/send')[0].params.sessionId).toBe('s1');
 });
 
+it('全局语言切换后，原宽度下的空列表提示和本地指令用法都随之重画', async () => {
+  const instance = scriptedInstance({ 'sessions/list': () => ({ sessions: [] }) });
+  const s = await open(instance);
+  await s.say('/resume');
+  await s.say('/new extra');
+  expect(s.frame()).toContain('「我的」区没有会话');
+  expect(s.frame()).toContain('/new  另起一个会话');
+  instance.endpoint.language = async () => ({ ...SOURCE_LANGUAGE, chain: ['en'] });
+  instance.push('session/config/changed', {});
+  await settle();
+  expect(s.frame()).toContain('You have no sessions');
+  expect(s.frame()).toContain('/new  Start another session');
+});
+
 it('较早一轮取语言晚到时仍显示最后一次设置的英文', async () => {
   const instance = scriptedInstance();
   const s = await open(instance);
@@ -409,6 +423,22 @@ const waitForOther =
   ({ sessionId }: Record<string, unknown>) =>
     sessionId === 'other' ? pending : { epoch: 'e1', seq: 0, items: [] };
 
+it('手动切换被拒时逐条报告等待中的消息，只有拒绝后输入的话才新建会话', async () => {
+  const snapshot = deferred();
+  const s = await open(scriptedInstance({ 'session/subscribe': waitForOther(snapshot.promise) }));
+  await s.say('/resume other');
+  await s.say('继续上次的计划');
+  await s.say('再列出进度');
+  snapshot.reject(new RequestFailed('会话已删除', 'not-found'));
+  await settle();
+  expect(s.instance.called('session/create')).toEqual([]);
+  expect(s.instance.called('turn/send')).toEqual([]);
+  expect(s.frame()).toContain('没能订上会话 other：会话已删除');
+  expect(s.lines().filter(line => line.includes('这一行没有发出：会话已删除'))).toHaveLength(2);
+  await s.say('下一句');
+  expect(s.instance.called('turn/send').map(r => r.params)).toEqual([{ sessionId: 's1', content: '下一句' }]);
+});
+
 it('等待切换快照时断线，提示未订上，重连时不把未确认的目标当成当前会话', async () => {
   const gate = deferred();
   const s = await open(
@@ -419,9 +449,11 @@ it('等待切换快照时断线，提示未订上，重连时不把未确认的�
   await s.say('开始');
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await s.say('/resume other');
+  await s.say('等快照');
   s.instance.drop();
   await settle();
-  expect(s.frame()).toContain('没能订上会话 other');
+  expect(s.frame()).toContain('没能订上会话 other：没有连上 Aalis');
+  expect(s.frame()).toContain('这一行没有发出：没有连上 Aalis');
   await vi.advanceTimersByTimeAsync(1001);
   await settle();
   expect(s.instance.called('session/subscribe')).toHaveLength(2);

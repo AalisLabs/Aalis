@@ -24,6 +24,7 @@ const SOURCE = {
   resumeHeading: '「我的」区的会话（/resume <编号> 接回）：',
   resumeEmpty: '「我的」区没有会话',
   resumeRow: '{index, number}. {title}，{at, datetime, short}',
+  resumeShort: '{index, number}. {status}',
   resumeMissing: '没有第 {index, number} 个：先输入 /resume 列出会话',
   listFailed: '没能列出会话：{reason}',
   sessionCurrent: '当前',

@@ -1116,9 +1116,11 @@ function argValue(flag: string): string | undefined {
 
 /** 带取值的 flag：紧随其后的一个 token 是它的值，不得再当位置参数。 */
 const VALUE_FLAGS = new Set(['--tier', '--registry', '--lang']);
+const YES_FLAGS = ['--yes', '-y'];
+const SWITCHES = new Set([...YES_FLAGS, '--advanced', '--force', '--no-install']);
 
 /**
- * 取位置参数：跳过所有 flag，以及取值 flag 后面那个值。
+ * 取位置参数：跳过已知选项及其取值，遇到未知选项就报错。
  * `--tier full my-bot` 的位置参数只有 `my-bot`——否则 `full` 会被当项目名
  * （生成名为 full 的目录、静默丢弃用户传的名字），而 `--registry <url> my-bot`
  * 会拿 url 去校验包名并报「非法项目名」。
@@ -1127,10 +1129,11 @@ export function positionalArgs(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (SWITCHES.has(arg)) continue;
     if (!arg.startsWith('-')) out.push(arg);
     else {
       const flag = arg.split('=', 1)[0];
-      if (!VALUE_FLAGS.has(flag)) continue;
+      if (!VALUE_FLAGS.has(flag)) throw new TextError(t('unknownOption', { flag }));
       const value = arg === flag ? args[++i] : arg.slice(flag.length + 1);
       if (!value?.trim() || value.startsWith('-')) throw new TextError(t('missingValue', { flag }));
     }
@@ -1321,7 +1324,7 @@ async function main(): Promise<void> {
   }
   if (parsed && !parsed.ok) fail(show(parsed.error));
   const tierFlag = argValue('--tier');
-  const interactive = !(args.includes('--yes') || args.includes('-y') || tierFlag !== undefined);
+  const interactive = tierFlag === undefined && !YES_FLAGS.some(flag => args.includes(flag));
   const registry = argValue('--registry') ?? DEFAULT_REGISTRY;
   if (interactive && !stdin.isTTY) fail(show(NON_TTY_GUIDE));
   if (name !== undefined) {

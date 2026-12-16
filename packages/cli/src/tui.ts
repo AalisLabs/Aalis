@@ -18,7 +18,6 @@ import { type Entry, groupSummary, languageOf, type Row, sanitizeInline, type To
 import {
   type Approval,
   ConnectionLost,
-  type RequestFailed,
   type SessionView,
   type SessionViewSink,
   type TimelineItem,
@@ -87,8 +86,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private candidates?: { line: string; cursor: number; names: string[] };
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
   private delivering: Promise<void> = Promise.resolve();
-  /** 重新订阅被拒时，队里还没发出的消息都属于失去的会话，直到下一次主动切换。 */
-  private refusal?: RequestFailed;
+  /** 切换或重新订阅失败时，队里还没发出的消息属于失去的会话，直到下一次主动切换。 */
+  private refusal?: Error;
   private readonly log = new ChatLog();
   /** /resume 最近一次列出的会话，按编号 */
   private listed: string[] = [];
@@ -128,7 +127,6 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     input.resume();
     process.once('exit', this.restoreTerminal);
     input.on('keypress', this.handleKeypress);
-    input.once('end', this.deps.exit);
     output.on('resize', this.refresh);
     this.render();
   }
@@ -138,7 +136,6 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.running = false;
     const { input, output } = this.deps;
     input.off('keypress', this.handleKeypress);
-    input.off('end', this.deps.exit);
     output.off('resize', this.refresh);
     process.off('exit', this.restoreTerminal);
     this.restoreTerminal();
@@ -185,9 +182,9 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.closeCard(approvalId, tool => t(SETTLED_LINES[state], { tool, turn: forTurn ? 'yes' : 'no' }));
   }
 
-  lost(sessionId: string, error: RequestFailed): void {
+  lost(sessionId: string, error: Error): void {
     this.refusal = error;
-    this.systemLine(t('subscribeFailed', { session: sessionId, reason: error.message }));
+    this.systemLine(t('subscribeFailed', { session: sessionId, reason: this.reasonOf(error) }));
   }
 
   /** 条目来了：要计未读的一项刚出现、又不在聊天页时计一条 */
@@ -389,17 +386,26 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.systemLine(line(sanitizeForCard(card.tool)));
   }
 
-  /** 聊天区留一段系统消息（审批结算、一行没有发出、列出的会话）：一项一行，第一行带标签 */
-  private systemLine(...texts: Array<TextRef | string | ((width: number) => string)>): void {
-    let cached: { width: number; lines: string[] } | undefined;
+  /** 聊天区留一段系统消息，首行带标签。取到新语言时连同续行一起重画。 */
+  private systemLine(text: TextRef, rows: Array<[string, TextRef] | ReturnType<typeof sessionRow>> = []): void {
+    let cached: { width: number; localize: Localize; lines: string[] } | undefined;
     this.log.append(width => {
-      if (cached?.width === width) return cached.lines;
-      const available = width - stringWidth(this.formatHead(''));
-      const lines = this.block(
-        chalk.yellow('◆ System'),
-        texts.map(text => (typeof text === 'function' ? text(available) : this.deps.localize(text))),
-      );
-      cached = { width, lines };
+      const { localize } = this.deps;
+      if (cached?.width === width && cached.localize === localize) return cached.lines;
+      const lines = [this.formatHead(chalk.yellow('◆ System')) + localize(text)];
+      const head = this.formatHead('');
+      const available = width - stringWidth(head);
+      for (const row of rows) {
+        if (Array.isArray(row)) {
+          lines.push(`${head}${row[0]}  ${localize(row[1])}`);
+          continue;
+        }
+        const line = row(available, localize);
+        // 仅编号和状态也放不下时用上左侧空栏，过长的译文折行。
+        if (stringWidth(line) > available) lines.push(...wrapWords(line, width));
+        else lines.push(head + line);
+      }
+      cached = { width, localize, lines };
       return lines;
     });
     this.timelineChanged(true);
@@ -503,9 +509,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       if (listed === undefined) return this.systemLine(t('resumeMissing', { index }));
       sessionId = listed;
     }
-    await this.switchSession(sessionId).catch(err =>
-      this.systemLine(t('subscribeFailed', { session: sessionId, reason: this.reasonOf(err) })),
-    );
+    await this.switchSession(sessionId).catch(err => this.lost(sessionId, err));
   }
 
   private switchSession(sessionId: string | undefined): Promise<void> {
@@ -517,10 +521,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
 
   /** 用法：开头一行，之后终端自己处理的指令各一行 */
   private usage(): void {
-    this.systemLine(
-      t('localUsage'),
-      ...LOCAL_COMMANDS.map(([command, text]) => `${command}  ${this.deps.localize(text)}`),
-    );
+    this.systemLine(t('localUsage'), LOCAL_COMMANDS);
   }
 
   /** 列出「我的」区的前 20 个会话（排法同会话列表），记下编号 */
@@ -531,7 +532,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       const current = view.current();
       this.systemLine(
         sessions.length > 0 ? t('resumeHeading') : t('resumeEmpty'),
-        ...sessions.map((session, i) => sessionRow(session, i + 1, session.id === current, this.deps.localize)),
+        sessions.map((session, i) => sessionRow(session, i + 1, session.id === current)),
       );
       this.listed = sessions.map(session => session.id);
     } catch (err) {
@@ -741,8 +742,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   private getHelpViewLines(width: number): string[] {
-    const app = this.deps.displayName;
-    const help = this.deps.localize({ ...helpPage(app), connection: connectionLabels });
+    const help = this.deps.localize(helpPage(this.deps.displayName));
     /** text 按宽度折行：第一行接在 head 后面，续行缩进到同一列 */
     const wrap = (head: string, text: string, style: (s: string) => string) => {
       const indent = ' '.repeat(stringWidth(head));
@@ -967,6 +967,7 @@ const helpPage = (app: string) => ({
   ] as Array<{ title: TextRef; rows: Array<[string, TextRef]> }>,
   tipsTitle: t('helpTips'),
   tips: [t('tipCommands', { app }), t('tipKeys'), t('tipRestore')],
+  connection: connectionLabels,
 });
 
 /** 帮助页里连接一节的标题与各项的名字 */

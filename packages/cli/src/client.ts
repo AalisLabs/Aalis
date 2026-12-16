@@ -50,7 +50,7 @@ const PRESENCE_REFRESH_MS = 60_000;
 export async function runTerminal(deps: TerminalDeps): Promise<number> {
   let translate = localizer(SOURCE_LANGUAGE);
   let languageRequest = 0;
-  let endpoint: Endpoint | undefined;
+  let endpoint: Endpoint;
   /** 当前的连接：连上之后、断开之前 */
   let link: SessionLink | undefined;
   /** 当前的连接握完了手 */
@@ -76,19 +76,22 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     lost: (sessionId, error) => tui.lost(sessionId, error),
     configChanged: () => void refreshLanguage(),
   });
+  const exit = () => shutdown(0);
   const tui: Tui = new Tui({
     input: deps.input,
     output: deps.output,
     view,
     displayName: sanitizeInline(deps.displayName),
-    localize: value => translate(value),
-    connection: () => ({ address: endpoint?.address ?? '-', data: deps.data, protocol: SESSION_PROTOCOL_VERSION }),
+    get localize() {
+      return translate;
+    },
+    connection: () => ({ address: endpoint.address, data: deps.data, protocol: SESSION_PROTOCOL_VERSION }),
     online: () => attached,
     active: () => {
       lastActivity = Date.now();
       if (attached && (reportedAt === undefined || lastActivity - reportedAt >= PRESENCE_REFRESH_MS)) reportPresence();
     },
-    exit: () => shutdown(0),
+    exit,
   });
 
   function reportPresence(): void {
@@ -99,7 +102,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
 
   async function refreshLanguage(): Promise<void> {
     const request = ++languageRequest;
-    const next = await endpoint?.language();
+    const next = await endpoint.language();
     if (!next || request !== languageRequest || !attached) return;
     translate = localizer(next);
     tui.refresh();
@@ -167,6 +170,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   function shutdown(code: number): void {
     if (exiting) return;
     exiting = true;
+    deps.input.off('end', exit);
     clearTimeout(retry);
     tui.stop();
     const last = link;
@@ -176,11 +180,13 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     finish(code);
   }
 
+  // 输入在查找实例或握手期间就可能结束，接管终端之前也要能退出。
+  deps.input.once('end', exit);
   try {
-    await connect();
+    await Promise.race([connect(), finished]);
   } catch (err) {
+    shutdown(1);
     deps.error(err instanceof Error ? err.message : String(err));
-    return 1;
   }
   if (!exiting) tui.start();
   return finished;

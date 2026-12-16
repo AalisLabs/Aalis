@@ -50,10 +50,36 @@ async function connectionFailure(find: () => Promise<Endpoint>) {
   });
   expect(code).toBe(1);
   expect(tty.writes).toEqual([]);
+  expect(tty.input.listenerCount('end')).toBe(0);
   return errors;
 }
 
 describe('连上与退出', () => {
+  it.each(['找到实例', '查找失败'])('首次查找期间输入结束就以 0 退出，随后%s也不连接或接管终端', async result => {
+    const instance = scriptedInstance();
+    const tty = fakeTerminal(24, 80);
+    tty.input.resume();
+    const gate = deferred<Endpoint>();
+    const error = vi.fn();
+    const finished = runTerminal({
+      ...tty,
+      error,
+      displayName: 'Aalis',
+      data: '/<数据目录>',
+      env: {},
+      find: () => gate.promise,
+    });
+    tty.input.end();
+    expect(await finished).toBe(0);
+    expect(tty.input.readableEnded).toBe(true);
+    if (result === '找到实例') gate.resolve(instance.endpoint);
+    else gate.reject(new Error('找不到实例'));
+    await settle();
+    expect(instance.connects()).toBe(0);
+    expect(tty.writes).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it('首次连接等满 30 秒仍无初始化回应就关闭并报连接失败', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const gate = deferred();

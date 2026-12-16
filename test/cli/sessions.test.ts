@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Language } from '../../packages/cli/src/language.js';
+import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
+import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { said, scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
@@ -99,6 +100,52 @@ describe('/new', () => {
 });
 
 describe('/resume', () => {
+  async function resize(term: Awaited<ReturnType<typeof terminalOn>>, columns: number) {
+    term.tty.output.columns = columns;
+    term.tty.output.emit('resize');
+    await settle();
+  }
+
+  it('过长的状态译文占满整行时折行显示，保留末尾文字', async () => {
+    const text = 'Cette conversation contient une nouvelle réponse';
+    const unread = { language: 'fr', text, from: fingerprint('有新回复') };
+    const s = await setup({
+      chain: ['fr'],
+      packs: new Map([['@aalis/cli', new Map([['sessionUnread', [unread]]])]]),
+    });
+    s.tty.output.columns = 40;
+    await s.say('/resume');
+    expect(
+      s
+        .lines()
+        .map(line => line.trim())
+        .join(' '),
+    ).toContain(text);
+  });
+
+  it('40 列英文列表省去放不下的时间，保留编号和全部状态，窗口变宽时恢复时间', async () => {
+    const instance = scriptedInstance(
+      { 'sessions/list': () => ({ sessions: [summary('s1', '示例', { running: true, unread: true })] }) },
+      () => ({ chain: ['en'], packs: new Map() }),
+    );
+    const term = await terminalOn(async () => instance.endpoint, { columns: 40 });
+    cleanups.push(() => term.exit());
+    await term.say('开始');
+    await term.say('/resume');
+    expect(term.frame()).toContain('1. current, running, new reply');
+    await resize(term, 100);
+    const wide = term.lines().find(line => line.includes('示例'))!;
+    expect(wide).toMatch(/1\. 示例, .*\d.*, current, running, new reply/);
+    // 英文行除标题外每个字符占一列，恰好能放下时间时仍保留它。
+    const withoutTitle = wide.replace('示例', '');
+    await resize(term, withoutTitle.length);
+    expect(term.lines()).toContain(withoutTitle);
+    instance.endpoint.language = async () => SOURCE_LANGUAGE;
+    instance.push('session/config/changed', {});
+    await settle();
+    expect(term.frame()).toContain('当前，运行中，有新回复');
+  });
+
   it('长标题只用编号、最后活动和状态剩下的列，窗口变宽或变窄时重新排', async () => {
     const title = '周报'.repeat(18);
     const instance = scriptedInstance({
@@ -110,13 +157,9 @@ describe('/resume', () => {
     await term.say('/resume');
     const row = () => term.lines().find(line => line.includes('周报'));
     expect(row()).toMatch(/│ 1\. 周报.*…，.*\d.*，当前，被打断$/);
-    term.tty.output.columns = 140;
-    term.tty.output.emit('resize');
-    await settle();
+    await resize(term, 140);
     expect(row()).toContain(title);
-    term.tty.output.columns = 64;
-    term.tty.output.emit('resize');
-    await settle();
+    await resize(term, 64);
     expect(row()).toMatch(/│ 1\. 周报.*…，.*\d.*，当前，被打断$/);
   });
 
@@ -139,7 +182,7 @@ describe('/resume', () => {
     const s = await terminalOn(async () => instance.endpoint);
     cleanups.push(() => s.exit());
     await s.say('/resume');
-    expect(s.frame()).toContain('上行\\x0A下行\\x09\\x1B');
+    expect(s.frame()).toMatch(/上行\\x0A下行\\x09\\x1B，.*\d$/m);
     expect(s.lines()).toHaveLength(s.tty.output.rows);
   });
   it('不带参数：列出「我的」区的前 20 个会话，编号、标题、最后活动与状态，当前的标出来', async () => {

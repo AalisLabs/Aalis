@@ -32,8 +32,7 @@ export function sessionRow(
   session: Localized<SessionSummary>,
   index: number,
   current: boolean,
-  localize: Localize,
-): (width: number) => string {
+): (width: number, localize: Localize) => string {
   const title = sanitizeInline(session.title);
   const at = session.updatedAt;
   const marks = [
@@ -43,11 +42,13 @@ export function sessionRow(
     session.interrupted && t('sessionInterrupted'),
     session.unread && t('sessionUnread'),
   ].filter(mark => mark !== false);
-  const row = (title: string) => localize(t('resumeRow', { index, title, at }));
-  return width => {
+  return (width, localize) => {
+    const row = (title: string) => localize(t('resumeRow', { index, title, at }));
     const separator = localize(t('partsSeparator'));
-    const suffix = marks.map(mark => separator + localize(mark)).join('');
+    const status = localize(marks).join(separator);
+    const suffix = status ? separator + status : '';
     const reserved = stringWidth(row('') + suffix);
+    if (reserved > width) return localize(t('resumeShort', { index, status }));
     return row(cliTruncate(title, width - reserved)) + suffix;
   };
 }

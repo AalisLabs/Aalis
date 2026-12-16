@@ -89,15 +89,17 @@ export function parseYesNo(ans: string, def: boolean): boolean | null {
 
 /** 带取值的 flag：紧随其后的一个 token 是它的值，不当包名 */
 const VALUE_FLAGS = new Set(['--registry', '--lang']);
+const isYes = (arg: string) => arg === '--yes' || arg === '-y';
 
 export function positionalArgs(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (isYes(arg)) continue;
     if (!arg.startsWith('-')) out.push(arg);
     else {
       const flag = arg.split('=', 1)[0];
-      if (!VALUE_FLAGS.has(flag)) continue;
+      if (!VALUE_FLAGS.has(flag)) throw new TextError(t('unknownOption', { flag }));
       const value = arg === flag ? args[++i] : arg.slice(flag.length + 1);
       if (!value?.trim() || value.startsWith('-')) throw new TextError(t('missingValue', { flag }));
     }
@@ -163,7 +165,7 @@ function fail(message: string): never {
 
 async function main(): Promise<void> {
   const args = argv.slice(2);
-  const skipPrompts = args.includes('--yes') || args.includes('-y');
+  const skipPrompts = args.some(isYes);
   const registry = argValue(args, '--registry') ?? DEFAULT_REGISTRY;
   const langFlag = argValue(args, '--lang');
   const lang = langFlag === undefined ? undefined : languageOf(langFlag);
@@ -181,10 +183,15 @@ async function main(): Promise<void> {
   // 非交互终端下进交互会在 readline 遇 EOF 时静默空退；提前拦截并给指引（与 create-aalis 一致）。
   if (!skipPrompts && !stdin.isTTY) fail(show(textLines(['', t('nonTty'), t('nonTtyYes'), ''])));
 
-  const rl = createInterface({ input: stdin, output: stdout });
+  // 提问时即使输出被重定向，也按终端按键处理 Ctrl+C。
+  const rl = skipPrompts ? undefined : createInterface({ input: stdin, output: stdout, terminal: true });
+  rl?.once('SIGINT', () => {
+    rl.close();
+    exit(130);
+  });
   const warn = (error: TextRef) => console.log(show(t('warning', { error })));
   const ask = async (q: TextRef, def: string): Promise<string> => {
-    if (skipPrompts) return def;
+    if (!rl) return def;
     return (await rl.question(`${show(q)} (${def}): `)).trim() || def;
   };
   // 校验式提问：parse 回取值或说明坏在哪的文字对象，坏输入打印说明并重问（仅交互模式）。
@@ -196,7 +203,7 @@ async function main(): Promise<void> {
     }
   };
   const askYesNo = async (q: TextRef, def: boolean): Promise<boolean> => {
-    if (skipPrompts) return def;
+    if (!rl) return def;
     while (true) {
       const ans = await rl.question(`${show(q)} (${def ? 'Y/n' : 'y/N'}): `);
       const r = parseYesNo(ans, def);
@@ -205,6 +212,7 @@ async function main(): Promise<void> {
     }
   };
 
+  let answers: Answers;
   try {
     let packageName: string;
     if (cliName !== undefined) {
@@ -226,42 +234,41 @@ async function main(): Promise<void> {
     const page = await askYesNo(t('pagePrompt'), false);
     const frame = page && (await askYesNo(t('framePrompt'), false));
     const sessionSetting = await askYesNo(t('sessionSettingPrompt'), false);
-    const features: Answers['features'] = {
-      tool,
-      command,
-      webui: page && (frame ? 'frame' : 'declarative'),
-      sessionSetting,
+    answers = {
+      packageName,
+      displayName,
+      sourceLanguage,
+      features: { tool, command, webui: page && (frame ? 'frame' : 'declarative'), sessionSetting },
     };
-
-    const answers: Answers = { packageName, displayName, sourceLanguage, features };
-    const dir = shortName(packageName);
-    const targetDir = resolve(process.cwd(), dir);
-
-    if (existsSync(targetDir)) fail(show(t('dirExists', { dir: targetDir })));
-
-    let versions: Versions;
-    try {
-      const packages = dependencyPackages(features);
-      versions = Object.fromEntries(
-        await Promise.all(packages.map(async pkg => [pkg, await latestVersion(registry, pkg)])),
-      );
-    } catch (err) {
-      fail(`${show(textOf(err))}\n${show(t('registryHint'))}`);
-    }
-
-    await generate(targetDir, answers, versions);
-
-    console.log(`\n${show(t('generated', { dir: targetDir }))}\n`);
-    console.log(show(t('nextSteps')));
-    console.log(`  cd ${dir}`);
-    console.log('  npm install');
-    console.log('  npm run build');
-    console.log(`\n${show(t('installLinks'))}`);
-    for (const line of [t('installNpmrc'), t('installPack'), t('installSecondCore'), t('installLoad')]) {
-      console.log(show(line));
-    }
   } finally {
-    rl.close();
+    rl?.close();
+  }
+
+  const dir = shortName(answers.packageName);
+  const targetDir = resolve(process.cwd(), dir);
+
+  if (existsSync(targetDir)) fail(show(t('dirExists', { dir: targetDir })));
+
+  let versions: Versions;
+  try {
+    const packages = dependencyPackages(answers.features);
+    versions = Object.fromEntries(
+      await Promise.all(packages.map(async pkg => [pkg, await latestVersion(registry, pkg)])),
+    );
+  } catch (err) {
+    fail(`${show(textOf(err))}\n${show(t('registryHint'))}`);
+  }
+
+  await generate(targetDir, answers, versions);
+
+  console.log(`\n${show(t('generated', { dir: targetDir }))}\n`);
+  console.log(show(t('nextSteps')));
+  console.log(`  cd ${dir}`);
+  console.log('  npm install');
+  console.log('  npm run build');
+  console.log(`\n${show(t('installLinks'))}`);
+  for (const line of [t('installNpmrc'), t('installPack'), t('installSecondCore'), t('installLoad')]) {
+    console.log(show(line));
   }
 }
 
