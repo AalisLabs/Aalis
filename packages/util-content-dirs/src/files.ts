@@ -72,8 +72,13 @@ export async function readWithin(root: string, rel: string, maxBytes?: number): 
   if (!inside(base, real)) throw new Error(`${rel} 落在 ${base} 之外`);
   const s = await stat(real);
   if (!s.isFile()) throw new Error(`${rel} 不是普通文件（命名管道、设备等），不读`);
-  if (maxBytes !== undefined && s.size > maxBytes) throw new Error(`${rel} 超出大小上限 ${s.size}B > ${maxBytes}B`);
-  return readFile(real, 'utf-8');
+  const checkSize = (size: number) => {
+    if (maxBytes !== undefined && size > maxBytes) throw new Error(`${rel} 超出大小上限 ${size}B > ${maxBytes}B`);
+  };
+  checkSize(s.size);
+  const bytes = await readFile(real);
+  checkSize(bytes.length);
+  return bytes.toString();
 }
 
 /**

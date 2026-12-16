@@ -14,7 +14,7 @@ function entry(id: string, selected = false): ProviderEntry<WorksSite> {
     label: '作品站',
     selected,
     priority: 0,
-    use: { urlOf: async name => name, management: {} as never },
+    use: { urlOf: async name => name, management: { identity: `site/${id}` } as never },
   };
 }
 
@@ -24,7 +24,6 @@ describe('部署目的地', () => {
       b = entry('static:two');
     expect(selectDestination([a], [])).toBe(a);
     expect(listDestinations([a], [])[0].selected).toBe(true);
-    expect(listDestinations([a, b], []).some(item => item.selected)).toBe(false);
     expect(selectDestination([a, b], [], b.id)).toBe(b);
     expect(() => selectDestination([a, b], [])).toThrow(/指定/);
     // 偏好指向的那一家不在场、选中的是按排序落到的：不算明确选定
@@ -39,9 +38,9 @@ describe('部署目的地', () => {
         .filter(item => item.selected)
         .map(item => item.id),
     ).toEqual([b.id]);
-    expect(listDestinations([a, b], []).map(p => [p.id, p.label, p.managed])).toEqual([
-      [a.id, '作品站', true],
-      [b.id, '作品站', true],
+    expect(listDestinations([a, b], [])).toEqual([
+      { id: a.id, label: '作品站', selected: false, identity: `site/${a.id}` },
+      { id: b.id, label: '作品站', selected: false, identity: `site/${b.id}` },
     ]);
   });
   it('无可用目标或登记 ID 冲突时停止，避免写入意外站点', () => {

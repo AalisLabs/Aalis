@@ -7,7 +7,7 @@ import {
   SessionView,
   type TimelineItem,
 } from '../../packages/cli/src/session-view.js';
-import { said, TERMINAL_ENV } from '../fixtures/terminal.js';
+import { type Reply, requestLog, said, settle, TERMINAL_ENV } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -21,7 +21,6 @@ import { deferred } from '../helpers/deferred.js';
 
 const SESSION = 's1';
 const EPOCH = 'e1';
-type Reply = (params: Record<string, unknown>) => unknown;
 
 const openTurn: TimelineItem = { kind: 'turn', itemId: 't1', turnId: 't1', at: 0 };
 
@@ -30,7 +29,7 @@ const openTurn: TimelineItem = { kind: 'turn', itemId: 't1', turnId: 't1', at: 0
  * 在订阅的回应之后同一拍补发，与真的会话服务一样。push 推一帧
  */
 function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
-  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const { requests, record, called } = requestLog();
   const afterSubscribe: Array<{ method: string; params: unknown }> = [];
   const send = (frame: Record<string, unknown>) => view.receive(JSON.stringify({ jsonrpc: '2.0', ...frame }));
   const handlers: Record<string, Reply> = {
@@ -42,8 +41,7 @@ function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
   };
   const link = {
     send(raw: string) {
-      const { id, method, params } = JSON.parse(raw) as { id: number; method: string; params: Record<string, unknown> };
-      requests.push({ method, params });
+      const { id, method, params } = record(raw);
       void (async () => {
         try {
           send({ id, result: await handlers[method](params) });
@@ -61,7 +59,7 @@ function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
     requests,
     afterSubscribe,
     push: (method: string, params: unknown) => send({ method, params }),
-    called: (method: string) => requests.filter(r => r.method === method).length,
+    called: (method: string) => called(method).length,
   };
 }
 
@@ -402,6 +400,33 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
       .poll(() => again.requests.find(r => r.method === 'session/subscribe')?.params)
       .toEqual({ sessionId: 's3', env: TERMINAL_ENV });
   });
+});
+
+it.each([
+  'session/resync',
+  'item/started',
+])('重连快照后同拍收到 %s 要求重订，等待发送的消息等到最后一份快照才发一次', async method => {
+  const { view } = await following();
+  view.drop();
+  const first = deferred<{ epoch: string; seq: number; items: [] }>();
+  const last = deferred<{ epoch: string; seq: number; items: [] }>();
+  let n = 0;
+  const again = fakeServer(view, {
+    'session/subscribe': () => (++n === 1 ? first.promise : last.promise),
+    'turn/send': () => ({}),
+  });
+  again.afterSubscribe.push({ method, params: pushed(1, openTurn, method === 'session/resync' ? EPOCH : 'e2') });
+  const attached = view.attach(again.link);
+  const sent = view.request('turn/send', { sessionId: SESSION, content: '排队的消息' });
+  await attached;
+  first.resolve({ epoch: EPOCH, seq: 0, items: [] });
+  await settle();
+  expect(again.called('session/subscribe')).toBe(2);
+  expect(again.called('turn/send')).toBe(0);
+  last.resolve({ epoch: 'e2', seq: 1, items: [] });
+  await sent;
+  expect(again.called('turn/send')).toBe(1);
+  expect(again.requests.at(-1)?.params).toEqual({ sessionId: SESSION, content: '排队的消息' });
 });
 
 it.each(['切换', '拒绝', '断线'])('发送等待重订阅时遇到%s，消息不落到未订上或已离开的会话', async action => {

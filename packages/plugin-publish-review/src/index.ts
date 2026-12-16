@@ -4,9 +4,9 @@
 // 改动的工具三个：site_publish 新建、site_update 按版本更新、site_unpublish 下线。要不要人批由权限守卫按门槛判，工具只交一次
 // 判定：读文件夹的那一项（与文件工具同一种判定），更新与下线另加这件作品的判定。作品的主人是新建它的那一轮的人，记在本插件的
 // 私有目录（不发到作品站），连同发布写入的版本：版本对不上（在别处改过）的不算。文件夹在范围内、不用问时，每个要发的文件也要这样，
-// 否则整个不发、不再交判定（受保护的文件不借文件夹的判定发出去）。读出要发的文件：以点开头的不发；其余的都要是静态网页的类型、
-// 不是符号链接（它可以指到文件夹之外），合计不超过上限，根上要有 index.html，有不合的整个不发并写明是哪些。令牌在作品站的配置里，
-// 本插件与模型都碰不到。
+// 否则整个不发、不再交判定（受保护的文件不借文件夹的判定发出去）。本地存储不列断开的符号链接，发布工具不发也不报。
+// 工具跳过以点开头的项。其余列出的项中有符号链接就整个不发。文件要是静态网页的类型，合计不超过上限，根上要有 index.html，
+// 有不合的整个不发并写明是哪些。令牌在作品站的配置里，本插件与模型都碰不到。
 // ============================================================
 
 import type { Judgment, OperationPolicy, UserIdentity } from '@aalis/api-authority';
@@ -196,7 +196,7 @@ export default definePlugin({
     }
     register(
       'site_destinations',
-      '列出当前可用作品站目的地及管理能力',
+      '列出当前可用作品站的登记 ID、名称、偏好与站点身份',
       {},
       [],
       { level: 0, confirm: false },
@@ -289,9 +289,13 @@ export default definePlugin({
         if (!fileVerdict.allowed) throw new Error(`整个文件夹没有发：${fileVerdict.message}`);
       }
       const read: SiteFile[] = [];
-      for (const file of files) read.push({ path: file.rel, bytes: (await fs.readFile(file.path)) as Buffer });
-      const total = read.reduce((sum, file) => sum + file.bytes.byteLength, 0);
-      if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeLimit}，没有发`);
+      let total = 0;
+      for (const file of files) {
+        const bytes = (await fs.readFile(file.path)) as Buffer;
+        total += bytes.byteLength;
+        if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeLimit}，没有发`);
+        read.push({ path: file.rel, bytes });
+      }
 
       const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
       if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
@@ -309,7 +313,7 @@ export default definePlugin({
 
     const fileRule =
       `只发网页、样式、脚本与图片（${STATIC_EXTENSIONS.join('、')}），文件夹根上要有 index.html；以点开头的文件与文件夹不发；` +
-      `有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeLimit} 时整个不发并写明原因。`;
+      `断开的符号链接不发也不报。列出的项有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeLimit} 时整个不发并写明原因。`;
     const folder = {
       path: { type: 'string', description: '要发的文件夹：绝对路径，或相对当前目录的路径' },
       name: {

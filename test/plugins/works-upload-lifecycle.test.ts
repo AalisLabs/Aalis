@@ -1,7 +1,15 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { contentTypeOf, sitePathProblem } from '../../packages/api-publish/src/index.js';
+import { contentTypeOf, LIMITS, sitePathProblem } from '../../packages/api-publish/src/index.js';
+import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import { createUploadPage } from '../../packages/plugin-publish-review/src/upload.js';
+import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import { hostedApp } from '../fixtures/app.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
+import { fullCredential } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
 
 function useUploadTimers() {
@@ -77,7 +85,7 @@ it('上传完成前站点更改了路径限制时只交付最终仍合规的文�
   expect(publish).not.toHaveBeenCalled();
 });
 
-async function installReview() {
+async function installReview(local?: LocalFiles) {
   const dispose: Array<() => unknown> = [];
   const stop = async () => {
     for (const fn of dispose.splice(0)) await fn();
@@ -134,11 +142,12 @@ async function installReview() {
     reach: { use: { forCall: async () => ({ at: (path: string) => path, require: async () => ({ allowed: true }) }) } },
     storage: {
       use: {
-        local: () => ({
-          stat: async (path: string) => ({ path }),
-          list,
-          readFile,
-        }),
+        local: () =>
+          local ?? {
+            stat: async (path: string) => ({ path }),
+            list,
+            readFile,
+          },
         own: {
           readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
           writeFile: async (_path: string, text: string) => {
@@ -154,6 +163,53 @@ async function installReview() {
     tools.get(tool)!(args, { people, approveFor: async () => ({ ok: true }) });
   return { stop, actions, ctx, begin, call, saved, management, entries, list, readFile };
 }
+
+it('存储跳过断链，能解析的符号链接阻止整个文件夹发布', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'works-links-'));
+  const { app } = hostedApp();
+  onTestFinished(async () => {
+    await app.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  provideHostPaths(app, join(root, 'data'));
+  await app.plugins.register(storageLocal);
+  const { call, management } = await installReview(app.bind({ storage }).storage.use.local(fullCredential()));
+  const path = join(root, 'site');
+  await mkdir(path);
+  await writeFile(join(path, 'index.html'), '首页');
+  await symlink('missing.css', join(path, 'missing-link.css'));
+  const link = join(path, 'link.html');
+  await symlink('index.html', link);
+  const send = () => call('site_publish', { name: 'work', path });
+  await expect(send()).rejects.toThrow('link.html：是符号链接');
+  expect(management.publish).not.toHaveBeenCalled();
+  await rm(link);
+  expect(JSON.parse(await send())).toMatchObject({ files: 1 });
+  expect(management.publish).toHaveBeenCalledWith(
+    'work',
+    [{ path: 'index.html', bytes: Buffer.from('首页') }],
+    null,
+    undefined,
+  );
+});
+
+it.each([
+  { sizes: [LIMITS.bytes - 1, 1], count: 2, publish: true },
+  { sizes: [LIMITS.bytes - 1, 2, 1], count: 2, publish: false },
+  { sizes: [LIMITS.bytes + 1, 1], count: 1, publish: false },
+])('目录里每项标为 1 字节，实读 $sizes 时只读 $count 项', async ({ sizes, count, publish }) => {
+  const { call, list, readFile, management } = await installReview();
+  const names = ['index.html', 'style.css', 'last.js'].slice(0, sizes.length);
+  list.mockResolvedValueOnce(names.map(name => ({ name, path: `/demo/${name}`, size: 1, isDirectory: false })));
+  for (const size of sizes) readFile.mockResolvedValueOnce(Buffer.alloc(size));
+  const sent = call('site_publish', { name: 'work', path: '/demo' });
+  if (publish) expect(JSON.parse(await sent)).toMatchObject({ files: 2 });
+  else {
+    await expect(sent).rejects.toThrow('文件实际合计超过');
+    expect(management.publish).not.toHaveBeenCalled();
+  }
+  expect(readFile).toHaveBeenCalledTimes(count);
+});
 
 it('停用插件时撤下正在暂存文件的批次计时器', async () => {
   useUploadTimers();

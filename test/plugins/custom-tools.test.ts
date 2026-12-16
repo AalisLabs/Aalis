@@ -16,9 +16,18 @@ import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
+import {
+  dir,
+  ownerTurn,
+  projectSession,
+  type ReachDirs,
+  reachDirs,
+  removeDirs,
+  startReach,
+} from '../fixtures/reach-host.js';
 import { turn } from '../fixtures/skill-dirs.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户工具：全局目录（数据目录的 self/custom-tools）与各项目里的 .aalis/tools 下，每个文件夹一个工具，tool.yaml 写名字、说明、
@@ -163,13 +172,9 @@ async function start({
       },
     });
   }
-  const project = async (root: string) => {
-    const { workspace } = sm.addWorkspace(root);
-    return (await sm.createSession({ name: root }, { createdFrom: 'webui', workspace: workspace.id })).id;
-  };
   const sessions = {
-    p: await project(p),
-    q: await project(q),
+    p: await projectSession(sm, p),
+    q: await projectSession(sm, q),
     plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
   };
   await app.plugins.register(otherTools);
@@ -308,6 +313,38 @@ describe('tool.yaml 登记成工具', () => {
 });
 
 describe('不合法的 tool.yaml', () => {
+  it.each([
+    [{ type: 123 }, 'count'],
+    [{ type: 'int' }, 'count'],
+    [{ type: [] }, 'count'],
+    [{ type: ['integer', 'integer'] }, 'count'],
+    [{ type: ['string', false] }, 'count'],
+    [{ properties: { child: { items: { type: 'wrong' } } } }, 'count.child.items'],
+    [{ items: [{ type: 'string' }, { properties: { leaf: { type: null } } }] }, 'count.items[1].leaf'],
+  ] as const)('参数表 %j 中的非法类型不登记，提示指出参数 %s', async (schema, path) => {
+    const parameters = { type: 'object', properties: { count: schema } };
+    const { specs, notices, call, sessions } = await start({
+      seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })),
+    });
+    expect(specs.has('demo\u0000')).toBe(false);
+    expect(notices()[0]?.detail).toContain(path);
+    expect((await call('custom_tool_create', echo('bad', { parameters }), sessions.plain)).error).toContain(path);
+  });
+
+  it('参数支持七种类型的组合、嵌套数组和省略类型的描述', async () => {
+    const parameters = {
+      type: 'object',
+      properties: {
+        choice: {
+          type: ['string', 'number', 'object', 'array', 'boolean', 'integer', 'null'],
+          items: { properties: { nested: { type: 'number' } } },
+        },
+        free: { description: '不限' },
+      },
+    };
+    const { specs } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })) });
+    expect(specs.get('demo\u0000')?.definition.function.parameters).toEqual(parameters);
+  });
   it('不登记，「需要处理」写明文件与原因；改对之后清掉并登记上', async () => {
     const bad = {
       zz_cycle: 'name: zz_cycle\ndescription: 说明\ncommand: echo\nparameters: &p {type: object, properties: {x: *p}}',
@@ -518,6 +555,19 @@ describe('管理页的钩子', () => {
     expect(specs.has('zz_g\u0000')).toBe(false);
   });
 
+  it('提升只排除工具自身，同一项目由其他插件登记的同名工具仍算撞名', async () => {
+    const { specs, registry, sessions, placeOf, roots } = await start({
+      seed: at => void writeTool(at.p, 'demo', echo('demo')),
+    });
+    const place = placeOf(sessions.p);
+    const tool = specs.get(`demo\u0000${place}`);
+    if (!tool?.folder?.promote) throw new Error('未登记项目工具的提升操作');
+    registry.register({ definition: tool.definition, place, handler: async () => '' }, 'zz-other', 'zz-other');
+    await expect(tool.folder.promote()).rejects.toThrow('已有同名的工具 demo（来自 zz-other');
+    expect(existsSync(tool.folder.dir)).toBe(true);
+    expect(existsSync(join(roots.global, 'demo'))).toBe(false);
+  });
+
   it('提升：项目的挪到全局，做完时已换成处处可见的登记；全局或别的项目已有同名的报错、不挪', async () => {
     const { specs, roots, sessions, placeOf } = await start({
       seed: at => {
@@ -541,6 +591,56 @@ describe('管理页的钩子', () => {
 });
 
 describe('写工具的工具', () => {
+  it.each(['update', 'delete', 'show', 'promote'])('%s 拒绝数组形式的工具名，不读写同名工具', async action => {
+    const { call, sessions, roots, cards } = await start({ seed: at => void writeTool(at.p, 'demo', echo('demo')) });
+    const path = join(roots.p, '.aalis/tools/demo/tool.yaml');
+    const before = readFileSync(path, 'utf8');
+    const result = await call(`custom_tool_${action}`, { name: ['demo'], description: '替换' }, sessions.p);
+    expect(result.error).toContain('name 要是字符串');
+    expect(cards).toHaveLength(0);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  });
+
+  async function setupShow(maxFileBytes: number) {
+    watching.on = true;
+    const { call, roots, sessions } = await start({
+      config: { maxFileBytes },
+      seed: at => void writeTool(at.global, 'demo', echo('demo')),
+    });
+    const shown = () => call('custom_tool_show', { name: 'demo' }, sessions.plain);
+    return { path: join(roots.global, 'demo/tool.yaml'), shown };
+  }
+
+  it('监听尚未通知时，查看工具也按字节限制本次读到的定义', async () => {
+    const { path, shown } = await setupShow(100);
+    const text = `${'字'.repeat(33)}a`;
+    writeFileSync(path, text);
+    expect((await shown()).yaml).toBe(text);
+    writeFileSync(path, `${text}b`);
+    expect((await shown()).error).toContain('101B > 100B');
+  });
+
+  it('查看定义时累计多个读取分块的字节数', async () => {
+    const { path, shown } = await setupShow(100000);
+    writeFileSync(path, 'a'.repeat(100001));
+    expect((await shown()).error).toContain('超出大小上限');
+  });
+
+  it('监听尚未通知时，新建、修改、提升和删除后下一回合都能看到最新登记', async () => {
+    watching.on = true;
+    const { call, sessions, specs, placeOf } = await start();
+    const run = (name: string, args: object) => call(`custom_tool_${name}`, { name: 'demo', ...args }, sessions.p);
+    const project = `demo\u0000${placeOf(sessions.p)}`;
+    expect(await run('create', echo('demo'))).toMatchObject({ ok: true });
+    expect(specs.get(project)?.definition.function.description).toBe('demo 的说明');
+    expect(await run('update', { description: '新说明' })).toMatchObject({ ok: true });
+    expect(specs.get(project)?.definition.function.description).toBe('新说明');
+    expect(await run('promote', {})).toMatchObject({ ok: true });
+    expect(specs.has(project)).toBe(false);
+    expect(specs.has('demo\u0000')).toBe(true);
+    expect(await run('delete', {})).toMatchObject({ ok: true });
+    expect(specs.has('demo\u0000')).toBe(false);
+  });
   it('别名只在本会话看得见的登记中查找', async () => {
     const { call, sessions, placeOf, cards } = await start({
       seed: at => void writeTool(at.p, 'local', echo('local')),
@@ -549,6 +649,50 @@ describe('写工具的工具', () => {
     expect(await call('custom_tool_show', { name }, sessions.q)).toEqual({ ok: false, message: '工具不存在' });
     expect(cards).toHaveLength(0);
     expect(await call('custom_tool_show', { name }, sessions.p)).toMatchObject({ name: 'local' });
+  });
+
+  it.each([
+    'update',
+    'delete',
+    'promote',
+  ])('%s 等待审批时管理页能先删除，批准后报工具已不在且不重建目录', async action => {
+    const { call, sessions, specs, placeOf, roots } = await start({
+      seed: at => void writeTool(at.p, 'demo', echo('demo')),
+    });
+    const key = `demo\u0000${placeOf(sessions.p)}`;
+    const folder = specs.get(key)?.folder;
+    if (!folder) throw new Error('未登记工具目录');
+    const result = await call(`custom_tool_${action}`, { name: 'demo', description: '新说明' }, sessions.p, undefined, {
+      approveFor: async () => {
+        await within(folder.remove(), 1000);
+        expect(specs.has(key)).toBe(false);
+        expect(existsSync(folder.dir)).toBe(false);
+        return { ok: true };
+      },
+    });
+    expect(result.error).toContain('工具已不在');
+    expect(existsSync(folder.dir)).toBe(false);
+    expect(existsSync(join(roots.global, 'demo'))).toBe(false);
+  });
+
+  it.each(['create', 'promote'])('%s 在审批期间被占名时不覆盖、不挪动工具', async action => {
+    const { call, sessions, roots } = await start({
+      seed: at => {
+        if (action === 'promote') writeTool(at.p, 'demo', echo('demo'));
+      },
+    });
+    const other = action === 'create' ? sessions.p : sessions.q;
+    const result = await call(`custom_tool_${action}`, echo('demo'), sessions.p, undefined, {
+      approveFor: async () => {
+        const created = await within(call('custom_tool_create', echo('demo', { description: '占名' }), other), 1000);
+        expect(created.ok).toBe(true);
+        return { ok: true };
+      },
+    });
+    expect(result.error).toContain('已有同名的工具 demo');
+    const path = join(roots.p, '.aalis/tools/demo/tool.yaml');
+    expect(readFileSync(path, 'utf8')).toContain(action === 'create' ? '占名' : 'demo 的说明');
+    expect(existsSync(join(roots.global, 'demo'))).toBe(false);
   });
 
   it.each([
@@ -595,6 +739,15 @@ describe('写工具的工具', () => {
       expect(spec?.touches, name).toEqual([name === 'custom_tool_show' ? 'local:read' : 'local:write']);
       expect(spec?.policy, name).toEqual({ level: 'owner', confirm: false });
     }
+  });
+
+  it('回合开始后登记的项目里新建工具，文件落在该项目目录', async () => {
+    const { sm, call, roots } = await start();
+    const root = dir(join(dirs.base, 'late'));
+    const session = await projectSession(sm, root);
+    expect((await call('custom_tool_create', echo('late'), session)).ok).toBe(true);
+    expect(existsSync(join(root, '.aalis/tools/late/tool.yaml'))).toBe(true);
+    expect(existsSync(join(roots.global, 'late'))).toBe(false);
   });
 
   it('新建：项目的会话里落这个项目的 .aalis/tools，别的落全局；每个文件各交一项写（改要批）；下一回合登记上', async () => {
@@ -657,7 +810,7 @@ describe('写工具的工具', () => {
   });
 
   it('撞名：插件的、全局的、同一项目的报错不写；别的项目的不算；落全局时任何项目的都算', async () => {
-    const { call, sessions, roots } = await start({
+    const { call, sessions, roots, cards, placeOf } = await start({
       seed: at => {
         writeTool(at.global, 'zz_g', echo('zz_g'));
         writeTool(at.p, 'zz_p', echo('zz_p'));
@@ -665,8 +818,12 @@ describe('写工具的工具', () => {
       },
     });
     for (const name of ['zz_plugin_tool', 'zz_g', 'zz_p']) {
-      expect((await call('custom_tool_create', echo(name), sessions.p)).error, name).toContain(name);
+      const { error } = await call('custom_tool_create', echo(name), sessions.p);
+      expect(error).toContain(`已有同名的工具 ${name}`);
+      if (name === 'zz_p') expect(error).toContain(`只在 ${placeOf(sessions.p)}`);
+      else expect(error).not.toContain('只在');
     }
+    expect(cards).toHaveLength(0);
     expect(await call('custom_tool_create', echo('zz_q'), sessions.p)).toMatchObject({ ok: true });
     for (const name of ['zz_p', 'zz_q']) {
       expect((await call('custom_tool_create', echo(name), sessions.plain)).error, name).toContain(name);
@@ -758,10 +915,12 @@ describe('写工具的工具', () => {
     expect(specs.has('zz_up\u0000')).toBe(true);
     expect(specs.has(`zz_up\u0000${placeOf(sessions.p)}`)).toBe(false);
 
+    cards.length = 0;
     const alias = hashedName('zz_g', `${PLUGIN}\u0000${placeOf(sessions.p)}`);
     expect((await call('custom_tool_promote', { name: alias }, sessions.p)).error).toContain('zz_g');
     expect((await call('custom_tool_promote', { name: 'zz_both' }, sessions.p)).error).toContain('zz_both');
     expect((await call('custom_tool_promote', { name: 'zz_g' }, sessions.plain)).error).toContain('已经在全局');
+    expect(cards).toHaveLength(0);
   });
 
   it('激活与每回合比对不在项目里建 .aalis', async () => {

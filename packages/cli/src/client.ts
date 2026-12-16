@@ -7,6 +7,7 @@
 
 import { SESSION_PROTOCOL_VERSION } from '@aalis/api-session-protocol';
 import type { ClientArgs } from './args.js';
+import { sanitizeInline } from './fold.js';
 import { locateInstance, readRunFile } from './instance.js';
 import { fetchLanguage, type Language, localizer, SOURCE_LANGUAGE } from './language.js';
 import { ConnectionLost, RequestFailed, SessionView } from './session-view.js';
@@ -79,7 +80,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     input: deps.input,
     output: deps.output,
     view,
-    displayName: deps.displayName,
+    displayName: sanitizeInline(deps.displayName),
     localize: value => translate(value),
     connection: () => ({ address: endpoint?.address ?? '-', data: deps.data, protocol: SESSION_PROTOCOL_VERSION }),
     online: () => attached,
@@ -105,11 +106,12 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   }
 
   /** 连接关了：等着的请求作废、卡片撤走；握过手的这条断了才重连（握手途中断开的由发起连接的一方处理） */
-  function closed(which: SessionLink): void {
+  function disconnect(which: SessionLink, reason: 'error' | 'closed'): void {
     if (which !== link) return;
     link = undefined;
     view.drop();
     tui.disconnected();
+    if (reason === 'error') which.close();
     if (!attached) return;
     attached = false;
     schedule();
@@ -119,8 +121,11 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   async function connect(): Promise<void> {
     const found = await deps.find();
     const opened: SessionLink = await found.connect({
-      onFrame: frame => view.receive(frame),
-      onClose: () => closed(opened),
+      onFrame: frame => {
+        if (link !== opened) return;
+        if (!view.receive(frame)) disconnect(opened, 'error');
+      },
+      onClose: () => disconnect(opened, 'closed'),
     });
     // 连接途中按了 Ctrl+C：不再接上
     if (exiting) {
@@ -132,11 +137,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     try {
       await view.attach(opened);
     } catch (err) {
-      if (err instanceof RequestFailed) {
-        link = undefined;
-        view.drop();
-        opened.close();
-      }
+      disconnect(opened, 'error');
       throw err;
     }
     attached = true;

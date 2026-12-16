@@ -9,7 +9,7 @@ import { runClient } from '../../packages/cli/src/index.js';
 import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
-import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
+import { said, scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 import { fakeTerminal } from '../helpers/tty.js';
 
@@ -36,10 +36,6 @@ async function open(instance: ReturnType<typeof scriptedInstance>, find?: () => 
   return term;
 }
 
-/** 客户端发来的请求的方法，在场上报除外 */
-const methods = (instance: ReturnType<typeof scriptedInstance>) =>
-  instance.requests.map(r => r.method).filter(method => method !== 'presence/update');
-
 async function connectionFailure(find: () => Promise<Endpoint>) {
   const tty = fakeTerminal(20, 100);
   const errors: string[] = [];
@@ -57,6 +53,46 @@ async function connectionFailure(find: () => Promise<Endpoint>) {
 }
 
 describe('连上与退出', () => {
+  it('首次连接等满 30 秒仍无初始化回应就关闭并报连接失败', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const gate = deferred();
+    const instance = scriptedInstance({ initialize: () => gate.promise });
+    const failure = connectionFailure(async () => instance.endpoint);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(instance.live()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(instance.live()).toBe(0);
+    expect(await failure).toEqual([expect.stringContaining('initialize within 30 seconds')]);
+    expect(vi.getTimerCount()).toBe(0);
+    gate.resolve();
+  });
+
+  it('握手时对端断开，客户端不再关闭同一条连接', async () => {
+    const gate = deferred();
+    const instance = scriptedInstance({ initialize: () => gate.promise });
+    const connect = instance.endpoint.connect;
+    const close = vi.fn();
+    instance.endpoint.connect = async handlers => ({ ...(await connect(handlers)), close });
+    const failure = connectionFailure(async () => instance.endpoint);
+    await settle();
+    expect(instance.called('initialize')).toHaveLength(1);
+    instance.drop();
+    await failure;
+    expect(close).not.toHaveBeenCalled();
+    gate.resolve();
+  });
+
+  it('标题栏和回复标签里的应用显示名只占一行', async () => {
+    const instance = scriptedInstance();
+    const term = await terminalOn(async () => instance.endpoint, { displayName: '甲\n乙' });
+    cleanups.push(() => term.exit());
+    await term.say('内容');
+    instance.push('item/started', { sessionId: 's1', epoch: 'e1', seq: 1, item: said('item', '回复') });
+    await settle();
+    expect(term.lines()[0]).toContain('甲\\x0A乙');
+    expect(term.frame()).toContain('✦ 甲\\x0A乙');
+    expect(term.lines()).toHaveLength(term.tty.output.rows);
+  });
   it('第一次没连上：写明原因，退出码 1，不接管终端', async () => {
     const errors = await connectionFailure(async () => {
       throw new Error('<没在运行>');
@@ -79,7 +115,7 @@ describe('连上与退出', () => {
     const instance = scriptedInstance();
     const term = await open(instance);
     await term.shown('已连接');
-    expect(methods(instance)).toEqual(['initialize', 'background/watch', 'background/list']);
+    expect(instance.methods()).toEqual(['initialize', 'background/watch', 'background/list']);
     await term.ctrl('g');
     await term.key('end');
     expect(term.frame()).toMatch(/地址\s+http:\/\/127\.0\.0\.1:3000\//);
@@ -103,7 +139,7 @@ describe('会话', () => {
     const term = await open(instance);
     await term.say('<你好>');
     await vi.waitFor(() => expect(instance.called('turn/send')).toHaveLength(1));
-    expect(methods(instance).slice(3)).toEqual(['session/create', 'session/subscribe', 'turn/send']);
+    expect(instance.methods().slice(3)).toEqual(['session/create', 'session/subscribe', 'turn/send']);
     expect(instance.called('session/subscribe')[0].params).toEqual({ sessionId: 's1', env: TERMINAL_ENV });
     expect(instance.called('turn/send')[0].params).toEqual({ sessionId: 's1', content: '<你好>' });
 
@@ -132,6 +168,73 @@ describe('会话', () => {
 });
 
 describe('断线重连', () => {
+  it('重连初始化超时关闭连接，按下一档退避重试，收到回应就撤掉时限', async () => {
+    const gate = deferred();
+    const listed = deferred<{ tasks: [] }>();
+    const instance = scriptedInstance({
+      initialize: () => (instance.connects() === 2 ? gate.promise : {}),
+      'background/list': () => (instance.connects() === 3 ? listed.promise : { tasks: [] }),
+    });
+    const term = await open(instance);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    instance.drop();
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(instance.live()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(instance.connects()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(instance.connects()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30001);
+    await settle();
+    expect(term.lines()[0]).toContain('正在重连');
+    expect(instance.live()).toBe(1);
+    listed.resolve({ tasks: [] });
+    gate.resolve();
+    await settle();
+    expect(term.frame()).toContain('已连接');
+  });
+
+  it('退出时撤掉等待初始化回应的计时器', async () => {
+    const gate = deferred();
+    const instance = scriptedInstance({ initialize: () => (instance.connects() === 2 ? gate.promise : {}) });
+    const term = await open(instance);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    instance.drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(instance.live()).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(await term.exit()).toBe(0);
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(instance.live()).toBe(0);
+    gate.resolve();
+  });
+
+  it.each(['null', '{', 'false', '42', '"字"', '[]'])('接到坏帧 %s 关闭该连接，重连后忽略它的迟到帧', async frame => {
+    const language = vi.fn(() => SOURCE_LANGUAGE);
+    const instance = scriptedInstance({}, language);
+    const connect = instance.endpoint.connect;
+    let first: ((text: string) => void) | undefined;
+    instance.endpoint.connect = handlers => {
+      first ??= handlers.onFrame;
+      // 关闭通知可能晚于下一次连接，不能等它才撤销这条连接。
+      return connect({ ...handlers, onClose() {} });
+    };
+    const term = await open(instance);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    if (!first) throw new Error('第一条连接没有收帧回调');
+    first(frame);
+    expect(instance.live()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(instance.connects()).toBe(2);
+    first('null');
+    first(JSON.stringify({ method: 'session/config/changed', params: {} }));
+    await term.say('继续');
+    expect(language).toHaveBeenCalledTimes(2);
+    expect(instance.called('turn/send')).toHaveLength(1);
+    expect(instance.live()).toBe(1);
+  });
   it('连接断了：标题栏写正在重连，按 1、2、5 秒退避，每次重新找实例；接上之后重新握手、重新订阅当前会话', async () => {
     const instance = scriptedInstance();
     let finds = 0;
@@ -162,7 +265,7 @@ describe('断线重连', () => {
     expect(finds).toBe(4);
     await settle();
     expect(term.frame()).toContain('已连接');
-    expect(methods(instance).slice(6)).toEqual([
+    expect(instance.methods().slice(6)).toEqual([
       'initialize',
       'background/watch',
       'background/list',

@@ -236,7 +236,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
         const text = this.paste;
         this.paste = undefined;
         if (!carded && !this.tooSmall && this.view === 'chat') this.insert(text.replace(/\r\n?/g, '\n'));
-      } else if (chunk && (chunk >= ' ' || chunk === '\r' || chunk === '\n' || chunk === '\t')) this.paste += chunk;
+      } else if (chunk >= ' ' || chunk === '\r' || chunk === '\n' || chunk === '\t') this.paste += chunk;
       return;
     }
     if (this.tooSmall) return;
@@ -325,7 +325,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       return;
     }
 
-    if (!key.ctrl && !key.meta && chunk && chunk >= ' ') this.insert(chunk);
+    if (!key.ctrl && !key.meta && chunk >= ' ') this.insert(chunk);
   };
 
   private insert(text: string): void {
@@ -413,11 +413,11 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
 
   private submitLine(): void {
     this.chatScroll = 0;
-    const text = this.inputLine.trim();
+    const text = this.inputLine;
     this.edit('');
     this.historyIndex = null;
     this.candidates = undefined;
-    if (!text) return;
+    if (!text.trim()) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
     // /new、/resume、/continue 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后

@@ -92,17 +92,12 @@ export function listDestinations(
   preferred: readonly (string | undefined)[],
 ) {
   const chosen = preferredDestination(entries, preferred);
-  return entries.map(entry => {
-    const { id, use } = entry;
-    const management = use.management;
-    return {
-      id,
-      label: destinationLabel(entry),
-      selected: entry === chosen,
-      managed: management !== undefined,
-      ...(management && { identity: management.identity }),
-    };
-  });
+  return entries.map(entry => ({
+    id: entry.id,
+    label: destinationLabel(entry),
+    selected: entry === chosen,
+    identity: entry.use.management.identity,
+  }));
 }
 
 /** 作品名：小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符。作品站拿它当网址的一段，同名的再发即替换 */

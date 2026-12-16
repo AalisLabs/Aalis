@@ -88,7 +88,21 @@ function memoryInstance(
 }
 
 /** 照会话协议回应一个方法的替身：抛 RequestFailed 时回它的错误码，抛别的回内部错误 */
-type Reply = (params: Record<string, unknown>) => unknown;
+export type Reply = (params: Record<string, unknown>) => unknown;
+
+export function requestLog() {
+  type Request = { method: string; params: Record<string, unknown> };
+  const requests: Request[] = [];
+  return {
+    requests,
+    record(raw: string) {
+      const frame = JSON.parse(raw) as Request & { id: number };
+      requests.push({ method: frame.method, params: frame.params });
+      return frame;
+    },
+    called: (method: string) => requests.filter(r => r.method === method),
+  };
+}
 
 /**
  * 照会话协议回应的替身实例，不起 app：replies 覆盖各方法的回应，缺省握手成功、没有后台任务、建的会话是 s1、订上时快照是空的、
@@ -106,7 +120,7 @@ export function scriptedInstance(
     'session/subscribe': () => ({ epoch: 'e1', seq: 0, items: [], approvals: [] }),
     ...replies,
   };
-  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const { requests, record, called } = requestLog();
   const open = new Set<{ frame(frame: Record<string, unknown>): void; close(): void }>();
   let connects = 0;
   const endpoint: Endpoint = {
@@ -129,12 +143,7 @@ export function scriptedInstance(
       return {
         send: raw => {
           if (!live) return;
-          const { id, method, params } = JSON.parse(raw) as {
-            id: number;
-            method: string;
-            params: Record<string, unknown>;
-          };
-          requests.push({ method, params });
+          const { id, method, params } = record(raw);
           void (async () => {
             try {
               conn.frame({ id, result: await (handlers[method] ?? (() => ({})))(params) });
@@ -152,8 +161,8 @@ export function scriptedInstance(
   return {
     endpoint,
     requests,
-    /** 客户端发来的这个方法的请求 */
-    called: (method: string) => requests.filter(r => r.method === method),
+    called,
+    methods: () => requests.map(r => r.method).filter(method => method !== 'presence/update'),
     push: (method: string, params: unknown) => {
       for (const conn of open) conn.frame({ method, params });
     },
@@ -179,14 +188,16 @@ export const TERMINAL_ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };
 /**
  * 起终端客户端（假 TTY），等第一帧画出：find 交出要连的实例。用完 exit（Ctrl+C）
  */
-export async function terminalOn(find: () => Promise<Endpoint>, { rows = 40, columns = 100 } = {}) {
+export async function terminalOn(
+  find: () => Promise<Endpoint>,
+  { rows = 40, columns = 100, displayName = 'Aalis' } = {},
+) {
   const tty = fakeTerminal(rows, columns);
-  const errors: string[] = [];
   const exited = runTerminal({
     input: tty.input,
     output: tty.output,
-    error: line => errors.push(line),
-    displayName: 'Aalis',
+    error() {},
+    displayName,
     data: '/<数据目录>',
     env: TERMINAL_ENV,
     find,
@@ -225,7 +236,7 @@ export async function terminalOn(find: () => Promise<Endpoint>, { rows = 40, col
     tty.input.emit('keypress', '', { name: 'c', ctrl: true });
     return exited;
   };
-  return { tty, errors, exited, rawLines, lines, frame, key, type, say, ctrl, shown, exit };
+  return { tty, exited, rawLines, lines, frame, key, type, say, ctrl, shown, exit };
 }
 
 /**

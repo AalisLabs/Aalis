@@ -99,6 +99,14 @@ describe('/new', () => {
 });
 
 describe('/resume', () => {
+  it('标题里的换行、制表符与控制符按转义显示，会话只占一行', async () => {
+    const instance = scriptedInstance({ 'sessions/list': () => ({ sessions: [summary('x', '上行\n下行\t\x1b')] }) });
+    const s = await terminalOn(async () => instance.endpoint);
+    cleanups.push(() => s.exit());
+    await s.say('/resume');
+    expect(s.frame()).toContain('上行\\x0A下行\\x09\\x1B');
+    expect(s.lines()).toHaveLength(s.tty.output.rows);
+  });
   it('不带参数：列出「我的」区的前 20 个会话，编号、标题、最后活动与状态，当前的标出来', async () => {
     const s = await setup();
     await s.say('<第一句>');
@@ -228,8 +236,7 @@ describe('参数不对', () => {
       '/resume  列出「我的」区的会话；/resume <编号或会话 id> 接回一个',
       '/continue  接着做当前会话里被打断的那一轮',
     ]);
-    const methods = s.instance.requests.map(r => r.method).filter(method => method !== 'presence/update');
-    expect(methods).toEqual(['initialize', 'background/watch', 'background/list']);
+    expect(s.instance.methods()).toEqual(['initialize', 'background/watch', 'background/list']);
   });
 });
 

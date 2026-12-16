@@ -28,7 +28,7 @@ export const localizer =
       chain.length > 0 ? resolveText(text, chain, { packs, timeZone }) : resolveSource(text, { timeZone }),
     );
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 语言包的补充（ns → 键 → 各包给的译文），形状不对的条目丢掉 */

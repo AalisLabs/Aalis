@@ -6,9 +6,12 @@ import { dirname, join } from 'node:path';
  * package.json（没依赖它的、读不出的）跳过，到根也没有时交回 start
  */
 export function findAppDir(start: string): string {
-  for (let dir = start; ; dir = dirname(dir)) {
+  let dir = start;
+  for (;;) {
     if (dependsOnRuntime(join(dir, 'package.json'))) return dir;
-    if (dirname(dir) === dir) return start;
+    const parent = dirname(dir);
+    if (parent === dir) return start;
+    dir = parent;
   }
 }
 

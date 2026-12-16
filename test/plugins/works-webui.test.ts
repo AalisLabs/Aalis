@@ -6,7 +6,12 @@ import { registerWorksPage } from '../../packages/plugin-publish-review/src/webu
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 
 interface TestPage {
-  content: Array<{ id: string; data: (args: object) => Promise<Array<Record<string, string>>>; detail?: unknown }>;
+  content: Array<{
+    id: string;
+    data: (args: object) => Promise<Array<Record<string, string>>>;
+    detail?: unknown;
+    columns?: { key: string }[];
+  }>;
   actions: { unpublish: { handler: (args: { rowKey: string }) => Promise<string> } };
 }
 
@@ -72,7 +77,8 @@ describe('作品管理页', () => {
     const { page } = fixture();
     const destinations = component(page, 'destinations');
     const works = component(page, 'works');
-    expect(toSource(await destinations.data({}))).toMatchObject([{ id: 'pages:one', managed: '可管理' }]);
+    expect(destinations.columns?.map(column => column.key)).toEqual(['label', 'id', 'selected']);
+    expect(toSource(await destinations.data({}))).toEqual([{ id: 'pages:one', label: 'Pages', selected: '已选中' }]);
     expect(await works.data({})).toMatchObject([
       {
         name: 'demo',

@@ -5,6 +5,7 @@
 
 import type { SessionSummary } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
+import { sanitizeInline } from './fold.js';
 import { t } from './texts.js';
 import type { Localize } from './tui.js';
 
@@ -38,7 +39,7 @@ export function sessionRow(
     session.interrupted && t('sessionInterrupted'),
     session.unread && t('sessionUnread'),
   ].filter(mark => mark !== false);
-  return [t('resumeRow', { index, title: session.title, at: session.updatedAt }), ...marks]
+  return [t('resumeRow', { index, title: sanitizeInline(session.title), at: session.updatedAt }), ...marks]
     .map(text => localize(text))
     .join(localize(t('partsSeparator')));
 }

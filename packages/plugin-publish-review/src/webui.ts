@@ -87,14 +87,12 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
         columns: [
           { key: 'label', label: t('destination'), primary: true },
           { key: 'id', label: 'ID', kind: 'code' },
-          { key: 'managed', label: t('managedColumn') },
           { key: 'selected', label: t('selectedColumn') },
         ],
         data: () =>
           listDestinations(entries(), preferred()).map(item => ({
             id: item.id,
             label: item.label,
-            managed: t(item.managed ? 'manageable' : 'publishOnly'),
             selected: item.selected ? t('selected') : '',
           })),
       },

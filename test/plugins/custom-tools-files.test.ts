@@ -1,13 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { parse } from 'yaml';
 import custom from '../../packages/plugin-custom-tools/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const base = { name: 'demo', description: '原说明', command: 'echo one' };
-async function boot(initial: object = base) {
+async function boot(initial: object = base, beforeWrite?: (text: string) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'custom-tools-'));
   const dispose: Array<() => void> = [];
   onTestFinished(async () => {
@@ -20,7 +21,9 @@ async function boot(initial: object = base) {
   type Entry = { definition: { function: { name: string } }; handler: (args: object, ctx: object) => Promise<string> };
   const registry = new Map<string, Entry>();
   const local = () => ({
+    delete: (path: string) => rm(path, { recursive: true }),
     async writeFile(path: string, content: string, opt?: { exclusive?: boolean }) {
+      await beforeWrite?.(content);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, content, { flag: opt?.exclusive ? 'wx' : 'w' });
     },
@@ -49,6 +52,108 @@ async function boot(initial: object = base) {
     JSON.parse(await registry.get(`custom_tool_${name}`)!.handler(args, { sessionId: 's' }));
   return { call, registry, file, dir };
 }
+
+const growth = vi.hoisted(() => ({ enabled: false }));
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    async stat(path: string) {
+      const info = await fs.stat(path);
+      if (growth.enabled && path.endsWith(join('demo', 'tool.yaml'))) {
+        growth.enabled = false;
+        await fs.appendFile(path, `\n#${'字'.repeat(70000)}`);
+      }
+      return info;
+    },
+  };
+});
+
+it('量过大小后定义增长到超过字节上限，即使字符数未超限也不登记', async () => {
+  growth.enabled = true;
+  onTestFinished(() => {
+    growth.enabled = false;
+  });
+  const { registry, file } = await boot();
+  expect((await readFile(file)).length).toBeGreaterThan(200000);
+  expect(registry.has('demo')).toBe(false);
+});
+
+async function pauseWrite(marker: string) {
+  const waiting = deferred();
+  const resume = deferred();
+  const tools = await boot(base, async text => {
+    if (!text.includes(marker)) return;
+    waiting.resolve();
+    await resume.promise;
+  });
+  async function resumeAfterOther() {
+    const other = await tools.call('create', { ...base, name: 'other', files: [{ relPath: 'data', content: 'ok' }] });
+    resume.resolve();
+    expect(other.ok).toBe(true);
+  }
+  return { ...tools, waiting: waiting.promise, resumeAfterOther };
+}
+
+it('同名并发新建只写入先到的定义和附件，其他目录不用等待', async () => {
+  const { call, dir, waiting, resumeAfterOther } = await pauseWrite('first');
+  const create = (content: string) =>
+    call('create', { ...base, name: 'extra', description: content, files: [{ relPath: 'data', content }] });
+  const first = create('first');
+  await waiting;
+  const second = create('second');
+  await resumeAfterOther();
+  expect((await first).ok).toBe(true);
+  expect((await second).error).toBeDefined();
+  expect(parse(await readFile(join(dir, 'extra/tool.yaml'), 'utf8')).description).toBe('first');
+  expect(await readFile(join(dir, 'extra/data'), 'utf8')).toBe('first');
+});
+
+it.each(['update', 'delete'])('同一目录更新尚未写完时，后到的 %s 按先后次序执行', async action => {
+  const { call, file, waiting, resumeAfterOther } = await pauseWrite('先写');
+  const first = call('update', { name: 'demo', description: '先写' });
+  await waiting;
+  const next = call(action, { name: 'demo', command: 'echo two' });
+  await resumeAfterOther();
+  expect((await first).ok).toBe(true);
+  expect((await next).ok).toBe(true);
+  if (action === 'delete') await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+  else expect(parse(await readFile(file, 'utf8'))).toMatchObject({ description: '先写', command: 'echo two' });
+});
+
+it('队首完成后，第三次修改仍要等正在写入的队尾', async () => {
+  const { call, file, waiting, resumeAfterOther } = await pauseWrite('echo two');
+  const update = (fields: object) => call('update', { name: 'demo', ...fields });
+  const first = update({ description: '先写' });
+  const second = update({ command: 'echo two' });
+  await first;
+  await waiting;
+  const third = update({ description: '最后' });
+  await resumeAfterOther();
+  expect((await second).ok).toBe(true);
+  expect((await third).ok).toBe(true);
+  expect(parse(await readFile(file, 'utf8'))).toMatchObject({ description: '最后', command: 'echo two' });
+});
+
+it('删除未完成时同名新建报撞名，删除完成后可重新创建', async () => {
+  const { call, file } = await boot();
+  const removed = call('delete', { name: 'demo' });
+  expect((await call('create', base)).error).toContain('已有同名的工具 demo');
+  expect((await removed).ok).toBe(true);
+  expect((await call('create', { ...base, description: '重建' })).ok).toBe(true);
+  expect(parse(await readFile(file, 'utf8')).description).toBe('重建');
+});
+
+it('前一项被拒后，排在同一目录的合法修改仍然执行', async () => {
+  const { call, file } = await boot();
+  const results = await Promise.all([
+    call('update', { name: 'demo', parameters: { type: 'string' } }),
+    call('update', { name: 'demo', description: '后写' }),
+  ]);
+  expect(results[0].error).toContain('parameters');
+  expect(results[1].ok).toBe(true);
+  expect(parse(await readFile(file, 'utf8')).description).toBe('后写');
+});
 
 it('连续两次各改一个字段时保留前一次已经写下的说明', async () => {
   const { call, file } = await boot();
@@ -86,12 +191,12 @@ it('定义被同目录其他工具替换后不以原名写回', async () => {
   expect(await readFile(file, 'utf8')).toBe(text);
 });
 
-it('刚创建的工具尚未登记时重名新建不覆盖其附件', async () => {
-  const { call, dir } = await boot();
-  const create = (content: string) => call('create', { ...base, name: 'extra', files: [{ relPath: 'data', content }] });
-  expect(await create('first')).toMatchObject({ ok: true });
-  expect((await create('second')).error).toBeDefined();
-  expect(await readFile(join(dir, 'extra/data'), 'utf8')).toBe('first');
+it('同名新建遇到目录内已有定义时不覆盖附件，即使登记名与目录名不同', async () => {
+  const { call, dir } = await boot({ ...base, name: 'other' });
+  const path = join(dir, 'demo/data');
+  await writeFile(path, 'first');
+  expect((await call('create', { ...base, files: [{ relPath: 'data', content: 'second' }] })).error).toBeDefined();
+  expect(await readFile(path, 'utf8')).toBe('first');
 });
 
 it.each([
@@ -155,6 +260,6 @@ it.each(['缺失', '无效'])('更新时目录中的定义%s，不创建附件',
   if (state === '缺失') await rm(file);
   else await writeFile(file, '{}');
   const result = await call('update', { name: 'demo', files: [{ relPath: 'data', content: 'x' }] });
-  expect(result.error).toContain('工具定义已变化');
+  expect(result.error).toContain(state === '缺失' ? '工具已不在' : '工具定义已变化');
   await expect(readFile(join(dir, 'demo/data'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

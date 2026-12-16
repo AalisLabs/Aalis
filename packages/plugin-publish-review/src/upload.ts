@@ -8,6 +8,7 @@ import {
   type WorksSite,
 } from '@aalis/api-publish';
 import type { BoundWebui } from '@aalis/api-webui';
+import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 import { checkedSite, type Entries, managedSite, type Preferred } from './webui.js';
 
@@ -17,14 +18,21 @@ type Batch = {
   destination: string;
   identity: string;
   expectedVersion: string | null;
-  files: Map<string, Buffer[]>;
-  sizes: Map<string, number>;
+  files: Map<string, { chunks: Buffer[]; size: number }>;
   total: number;
   expires: number;
 };
 const TTL = 10 * 60_000;
 const CHUNK = 512 * 1024;
 const MAX_BATCHES = 8;
+
+const requiredString = (label: TextRef) => ({ type: 'string', label, required: true }) as const;
+const destinationField = requiredString(t('destinationId'));
+const nameField = requiredString(t('workName'));
+const identityField = requiredString(t('destinationIdentity'));
+const versionField = { type: 'string', label: t('currentVersion') } as const;
+const uploadIdField = requiredString(t('uploadId'));
+const pathField = requiredString(t('filePath'));
 
 function ownerKey(owner: UserIdentity): string {
   return `${owner.platform}\0${owner.userId}`;
@@ -91,12 +99,9 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
     placement: 'plugin',
     frame: { module: import.meta.url },
     sources: {
-      destinations: { data: () => listDestinations(entries(), preferred()).filter(item => item.managed) },
+      destinations: { data: () => listDestinations(entries(), preferred()) },
       current: {
-        input: {
-          destination: { type: 'string', label: t('destinationId'), required: true },
-          name: { type: 'string', label: t('workName'), required: true },
-        },
+        input: { destination: destinationField, name: nameField },
         async data({ input }) {
           const target = managedSite(entries, input.destination);
           if (!target) throw new Error('目的地不可用');
@@ -108,12 +113,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
       begin: {
         label: t('beginLabel'),
         effect: 'write',
-        input: {
-          name: { type: 'string', label: t('workName'), required: true },
-          destination: { type: 'string', label: t('destinationId'), required: true },
-          identity: { type: 'string', label: t('destinationIdentity'), required: true },
-          version: { type: 'string', label: t('currentVersion') },
-        },
+        input: { name: nameField, destination: destinationField, identity: identityField, version: versionField },
         async handler({ input, ctx }) {
           if (!WORK_NAME.test(input.name)) throw new Error('作品名不合写法');
           const { management } = destination(input.destination, input.identity);
@@ -131,7 +131,6 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             identity: input.identity,
             expectedVersion,
             files: new Map(),
-            sizes: new Map(),
             total: 0,
             expires: extend(id),
           };
@@ -143,20 +142,22 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         label: t('appendLabel'),
         effect: 'write',
         input: {
-          uploadId: { type: 'string', label: t('uploadId'), required: true },
-          path: { type: 'string', label: t('filePath'), required: true },
+          uploadId: uploadIdField,
+          path: pathField,
           offset: { type: 'number', label: t('offset'), integer: true, min: 0, required: true },
           data: { type: 'textarea', label: t('chunk'), required: true },
         },
         handler({ input, ctx }) {
           const batch = writable(input, ctx.caller);
-          const size = batch.sizes.get(input.path) ?? 0;
-          if (size !== input.offset) throw new Error('分片位置不连续，请重新上传');
-          if (!batch.files.has(input.path) && batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
+          const file = batch.files.get(input.path);
+          if ((file?.size ?? 0) !== input.offset) throw new Error('分片位置不连续，请重新上传');
+          if (!file && batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
           const bytes = decode(input.data);
           if (batch.total + bytes.length > LIMITS.bytes) throw new Error('文件总量超过上限');
-          batch.files.set(input.path, [...(batch.files.get(input.path) ?? []), bytes]);
-          batch.sizes.set(input.path, size + bytes.length);
+          if (file) {
+            file.chunks.push(bytes);
+            file.size += bytes.length;
+          } else batch.files.set(input.path, { chunks: [bytes], size: bytes.length });
           batch.total += bytes.length;
           batch.expires = extend(input.uploadId);
         },
@@ -164,22 +165,19 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
       empty: {
         label: t('emptyLabel'),
         effect: 'write',
-        input: {
-          uploadId: { type: 'string', label: t('uploadId'), required: true },
-          path: { type: 'string', label: t('filePath'), required: true },
-        },
+        input: { uploadId: uploadIdField, path: pathField },
         handler({ input, ctx }) {
           const batch = writable(input, ctx.caller);
           if (batch.files.has(input.path)) throw new Error('文件已上传，请重新开始');
           if (batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
-          batch.files.set(input.path, []);
+          batch.files.set(input.path, { chunks: [], size: 0 });
           batch.expires = extend(input.uploadId);
         },
       },
       cancelUpload: {
         label: t('cancelLabel'),
         effect: 'write',
-        input: { uploadId: { type: 'string', label: t('uploadId'), required: true } },
+        input: { uploadId: uploadIdField },
         handler({ input, ctx }) {
           own(input.uploadId, ctx.caller);
           discard(input.uploadId);
@@ -190,11 +188,11 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         effect: 'destructive',
         confirm: t('publishConfirm'),
         input: {
-          uploadId: { type: 'string', label: t('uploadId'), required: true },
-          destination: { type: 'string', label: t('destinationId'), required: true },
-          identity: { type: 'string', label: t('destinationIdentity'), required: true },
-          name: { type: 'string', label: t('workName'), required: true },
-          version: { type: 'string', label: t('currentVersion') },
+          uploadId: uploadIdField,
+          destination: destinationField,
+          identity: identityField,
+          name: nameField,
+          version: versionField,
         },
         async handler({ input, ctx }) {
           const batch = own(input.uploadId, ctx.caller);
@@ -212,9 +210,9 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             const { site, management } = destination(batch.destination, batch.identity);
             if ((current?.version ?? null) !== batch.expectedVersion) throw new Error('作品版本已变化，请重新上传');
             if (!batch.files.has('index.html')) throw new Error('根目录缺少 index.html');
-            const files: SiteFile[] = [...batch.files].map(([path, chunks]) => {
+            const files: SiteFile[] = [...batch.files].map(([path, { chunks, size }]) => {
               checkPath(path, site);
-              return { path, bytes: Buffer.concat(chunks) };
+              return { path, bytes: Buffer.concat(chunks, size) };
             });
             const { url } = await management.publish(batch.name, files, batch.expectedVersion);
             return t('published', { name: batch.name, url });

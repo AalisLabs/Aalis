@@ -17,6 +17,7 @@ import {
   type SessionNotificationParams,
 } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
+import { isRecord } from './language.js';
 
 /** 聊天区画的条目：时间线上的条目，计划、用量、排着的输入与能回滚的回合不算（与 WebUI 的时间线同一取法）。帧里的文字已渲染成字符串 */
 export type TimelineItem = Localized<Exclude<SessionItem, { kind: 'plan' | 'usage' | 'queue' | 'rewind' }>>;
@@ -29,6 +30,7 @@ type Settled = Localized<SessionNotificationParams<'approval/settled'>>;
 
 /** 客户端名写包名，版本写它实现的协议版本 */
 const CLIENT = { name: '@aalis/cli', version: SESSION_PROTOCOL_VERSION };
+const INITIALIZE_TIMEOUT_SECONDS = 30;
 
 /** 会话服务回了错误；reason 是业务错误码，message 已按全局层的语言渲染 */
 export class RequestFailed extends Error {
@@ -50,12 +52,9 @@ interface FrameSender {
   send(frame: string): void;
 }
 
-type ErrorBody = { message: string; data?: { code: ErrorCode } };
-
 type IncomingFrame =
   | { id: number; result: unknown }
-  | { id: number; error: ErrorBody }
-  | { id: null; error: ErrorBody }
+  | { id: number | null; error: { message: string; data?: { code: ErrorCode } } }
   | { method: string; params: unknown };
 
 /** 推送的位置：哪个会话、哪次启动、第几个 */
@@ -96,7 +95,7 @@ export class SessionView {
   private sessionId?: string;
   /** 最近一次快照的位置；没订上或正在订时为空，这期间的推送都丢掉 */
   private position?: { epoch: string; seq: number };
-  /** 切换会话、重新同步和断线时递增，重连订阅沿用握手开始时的代次 */
+  /** 切换会话与断线时递增，同一会话重新同步只换快照 */
   private generation = 0;
   private handshake?: Promise<void>;
   private subscription?: Promise<void>;
@@ -129,7 +128,20 @@ export class SessionView {
   }
 
   private async initialize(generation: number): Promise<void> {
-    await this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`No response to initialize within ${INITIALIZE_TIMEOUT_SECONDS} seconds`)),
+            INITIALIZE_TIMEOUT_SECONDS * 1000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     await this.request('background/watch', {});
     this.listing = [];
     const listed = await this.request('background/list', {}).then(
@@ -145,7 +157,7 @@ export class SessionView {
     for (const change of this.listing) this.apply(change);
     this.listing = undefined;
     this.sink.tasks();
-    if (generation === this.generation && this.sessionId !== undefined) void this.subscribe(true, generation);
+    if (generation === this.generation && this.sessionId !== undefined) void this.subscribe(true);
   }
 
   /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
@@ -166,6 +178,7 @@ export class SessionView {
    */
   async open(sessionId: string | undefined): Promise<void> {
     const previous = this.sessionId;
+    this.generation++;
     this.sessionId = sessionId;
     // 退订不成（连接断了、本来就没订上）不用管：别的会话的推送照样丢掉
     if (previous !== undefined && previous !== sessionId) {
@@ -173,7 +186,6 @@ export class SessionView {
     }
     if (sessionId === undefined) {
       // 重连时发出、还没回的订阅：回来的快照不再交给聊天区
-      this.generation++;
       this.position = undefined;
       return;
     }
@@ -189,7 +201,12 @@ export class SessionView {
     if (method === 'turn/send' && this.link && !this.position) {
       const generation = this.generation;
       await this.handshake;
-      if (generation === this.generation) await this.subscription;
+      // 快照落地的同一拍可能又收到重新同步通知，继续等它换上的那份。
+      let waited: Promise<void> | undefined;
+      while (generation === this.generation && waited !== this.subscription) {
+        waited = this.subscription;
+        await waited;
+      }
       if (generation !== this.generation || !this.position) throw new ConnectionLost();
     }
     return new Promise((resolve, reject) =>
@@ -200,24 +217,32 @@ export class SessionView {
     );
   }
 
-  /** 收到一帧 */
-  receive(text: string): void {
-    const frame = JSON.parse(text) as IncomingFrame;
+  /** 收到一帧。解析不到对象时交回 false，由连接方断开。 */
+  receive(text: string): boolean {
+    let frame: IncomingFrame;
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      return false;
+    }
+    if (!isRecord(frame)) return false;
     if ('method' in frame) {
       this.notify(frame.method, frame.params);
-      return;
+      return true;
     }
     // id 为空的错误帧：会话服务认不出这边发的一帧，没有等着它的请求
-    if (frame.id === null) return;
+    if (frame.id === null) return true;
     const waiting = this.pending.get(frame.id);
-    if (!waiting) return;
+    if (!waiting) return true;
     this.pending.delete(frame.id);
     if ('error' in frame) waiting.reject(new RequestFailed(frame.error.message, frame.error.data?.code));
     else waiting.resolve(frame.result);
+    return true;
   }
 
   /** 订阅当前会话：快照在回应到达的那一拍交给聊天区、写上位置。被后来的订阅取代的照常落定 */
-  private subscribe(resuming: boolean, generation = ++this.generation): Promise<void> {
+  private subscribe(resuming: boolean): Promise<void> {
+    const generation = this.generation;
     const sessionId = this.sessionId as string;
     this.position = undefined;
     const connected = this.link !== undefined;

@@ -20,10 +20,23 @@ async function open(instance = scriptedInstance(), rows = 24, columns = 80) {
   return { ...term, instance, write };
 }
 
+it('多行消息保留首尾空白，只有空白的输入不发，本地指令忽略首尾空白', async () => {
+  const s = await open();
+  const paste = (text: string) => s.write(`\x1b[200~${text}\x1b[201~\r`);
+  await paste(' \t\n');
+  expect(s.instance.called('session/create')).toHaveLength(0);
+  const text = '\t甲\n\t乙\t \n';
+  await paste(text);
+  expect(s.instance.called('turn/send')[0].params.content).toBe(text);
+  await paste('  /new\t');
+  expect(s.instance.called('session/unsubscribe')).toHaveLength(1);
+  expect(s.instance.called('turn/send')).toHaveLength(1);
+});
+
 it('退格删除一个增补平面汉字后不发送半个代理对', async () => {
   const s = await open();
-  await s.write('甲𠮷\x7f乙\r');
-  expect(s.instance.called('turn/send')[0].params.content).toBe('甲乙');
+  await s.write('甲 𠮷\x7f乙\r');
+  expect(s.instance.called('turn/send')[0].params.content).toBe('甲 乙');
 });
 
 it('带粘贴边界的多行输入在用户回车前留在输入框', async () => {

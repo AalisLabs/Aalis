@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import type { WorksSite } from '../../packages/api-publish/src/index.js';
+import { LIMITS, type WorksSite } from '../../packages/api-publish/src/index.js';
 import type { BoundWebui } from '../../packages/api-webui/src/index.js';
 import type { ProviderEntry } from '../../packages/core/src/index.js';
 import { t } from '../../packages/plugin-publish-review/src/texts.js';
@@ -9,10 +9,13 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 
 type Input = Record<string, string | number>;
 type Context = { caller: { platform: string; userId: string } };
-type Action = { handler: (args: { input: Input; ctx: Context }) => Promise<string | undefined> | string | undefined };
+type Action = {
+  input: object;
+  handler: (args: { input: Input; ctx: Context }) => Promise<string | undefined> | string | undefined;
+};
 interface TestPage {
   frame: { module: string };
-  sources: Record<string, unknown>;
+  sources: { destinations: { data(): unknown }; current: { input: object } };
   actions: Record<string, Action>;
 }
 
@@ -60,6 +63,8 @@ function fixture() {
 }
 
 describe('浏览器上传页', () => {
+  const target: Readonly<Input> = { name: 'demo', destination: 'pages:one', identity: 'account/site' };
+
   it('前端页用到的动作与数据源正好是这一页登记的，用到的字都在插件的字典里', () => {
     const { page } = fixture();
     const read = (name: string) =>
@@ -71,6 +76,70 @@ describe('浏览器上传页', () => {
     const keys = [...used(/frame\.t\('([^']+)'/g, script), ...used(/data-t="([^"]+)"/g, read('index.html'))];
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.filter(key => !(key in t.source))).toEqual([]);
+  });
+
+  it('上传页列出所有目的地，查询、开始与发布按相同规则校验目标字段', () => {
+    const { page } = fixture();
+    expect(page.sources.destinations.data()).toEqual([
+      { id: 'pages:one', label: 'Pages', selected: true, identity: 'account/site' },
+    ]);
+    const { begin, publish, append, empty, cancelUpload } = page.actions;
+    const current = page.sources.current.input;
+    expect(Object.keys(current)).toEqual(['destination', 'name']);
+    expect(begin.input).toMatchObject(current);
+    expect(publish.input).toEqual({ ...begin.input, ...cancelUpload.input });
+    expect(append.input).toMatchObject(empty.input);
+    expect(empty.input).toMatchObject(cancelUpload.input);
+    expect(begin.input).toMatchObject({
+      name: { type: 'string', required: true },
+      destination: { type: 'string', required: true },
+      identity: { type: 'string', required: true },
+      version: { type: 'string' },
+    });
+    expect(begin.input).not.toHaveProperty('version.required');
+  });
+
+  it('文件数达到上限后仍能按各自的偏移交错追加，不能新增文件', async () => {
+    const { call, publish } = fixture();
+    const uploadId = (await call('begin', target)) as string;
+    const home = { uploadId, path: 'index.html' };
+    const style = { uploadId, path: 'style.css' };
+    await call('empty', home);
+    await call('append', { ...style, offset: 0, data: 'YQ==' });
+    for (let i = 2; i < LIMITS.files; i++) await call('empty', { uploadId, path: `${i}.js` });
+    expect(() => call('append', { uploadId, path: 'extra.js', offset: 0, data: 'YQ==' })).toThrow('文件数');
+    await call('append', { ...home, offset: 0, data: 'YmM=' });
+    await call('append', { ...style, offset: 1, data: 'ZA==' });
+    await call('append', { ...home, offset: 2, data: 'ZQ==' });
+    await call('publish', { uploadId, ...target });
+    expect(publish).toHaveBeenCalledWith(
+      'demo',
+      expect.arrayContaining([
+        { path: home.path, bytes: Buffer.from('bce') },
+        { path: style.path, bytes: Buffer.from('ad') },
+        { path: '2.js', bytes: Buffer.alloc(0) },
+      ]),
+      null,
+    );
+  });
+
+  it('同一份 16 KiB 文件分片数增至四倍，追加耗时不超过八倍', async () => {
+    const { call } = fixture();
+    async function measure(count: number) {
+      const uploadId = (await call('begin', target)) as string;
+      const size = 16384 / count;
+      const data = Buffer.alloc(size).toString('base64');
+      const start = performance.now();
+      for (let i = 0; i < count; i++) call('append', { uploadId, path: 'index.html', offset: i * size, data });
+      const elapsed = performance.now() - start;
+      await call('cancelUpload', { uploadId });
+      return elapsed;
+    }
+    await measure(4096);
+    const median = async (count: number) =>
+      [await measure(count), await measure(count), await measure(count)].sort((a, b) => a - b)[1];
+    const small = await median(4096);
+    expect(await median(16384)).toBeLessThanOrEqual(small * 8);
   });
 
   it('几批上传各自独立：上传 ID 互不相同，取消一批不动另一批', async () => {

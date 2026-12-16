@@ -50,6 +50,7 @@ describe('readWithin', () => {
     writeFileSync(join(outside, 'secret.md'), '外面的');
     symlinkSync(join(outside, 'secret.md'), join(root, 'out.md'));
     expect(await readWithin(root, 'in.md')).toBe('里面的');
+    expect(await readWithin(root, 'in.md', 9)).toBe('里面的');
     await expect(readWithin(root, 'out.md')).rejects.toThrow('之外');
     await expect(readWithin(root, 'in.md', 3)).rejects.toThrow('超出大小上限');
   });
