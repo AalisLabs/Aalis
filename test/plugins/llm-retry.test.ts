@@ -16,6 +16,7 @@ import { TextError, type TextRef } from '../../packages/schema-i18n/src/index.js
 import type { SessionStepMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { skipRetryWaits } from '../helpers/retries.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -247,12 +248,14 @@ describe('chatStream 的重试', () => {
     const { model, calls } = scripted([{ fail: cut() }]);
     const controller = new AbortController();
     const wrapped = retrying(model, recorder().events);
-    const pending = outcome(collect(streamOf(wrapped, { ...REQUEST, signal: controller.signal }), []));
+    const chunks: ChatStreamChunk[] = [];
+    const pending = outcome(collect(streamOf(wrapped, { ...REQUEST, signal: controller.signal }), chunks));
 
     await vi.advanceTimersByTimeAsync(500);
     controller.abort();
     expect((await pending).error).toBe(controller.signal.reason);
     expect(calls()).toBe(1);
+    expect(chunks).toEqual([]);
   });
 
   it('模型没有 chatStream 时包上之后也没有', () => {
@@ -264,6 +267,37 @@ describe('chatStream 的重试', () => {
 describe('重试的进度：带会话 id 时每次重发报一步', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it.each(['中止', '流式成功'])('开始派发受阻时先交付%s结果，结束事件等开始派发完', async mode => {
+    const app = new App({ logger: silentLogger() });
+    apps.push(app);
+    provideEvents(app);
+    const bus = app.bind({ events }).events.use;
+    const gate = holdStep();
+    const order: string[] = [];
+    bus.on('session:step', step => (step.status === 'start' ? gate.wait() : undefined));
+    bus.on('session:step', step => void order.push(step.status));
+    const { model } = scripted([{ fail: cut() }, { chunks: [{ contentDelta: '答' }] }]);
+    const wrapped = retrying(model, bus);
+    const ctrl = new AbortController();
+    const request = { ...REQUEST, sessionId: 's', signal: ctrl.signal };
+    const chunks: ChatStreamChunk[] = [];
+    const work = outcome<unknown>(
+      mode === '中止' ? wrapped.chat(request) : collect(streamOf(wrapped, request), chunks),
+    );
+    await gate.entered;
+    if (mode === '中止') ctrl.abort();
+    await vi.advanceTimersByTimeAsync(2000);
+    try {
+      if (mode === '中止') expect((await work).error).toBe(ctrl.signal.reason);
+      else expect(chunks).toEqual([{ contentDelta: '答' }]);
+      expect(order).toEqual([]);
+    } finally {
+      gate.release();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['start', mode === '中止' ? 'error' : 'done']);
   });
 
   it('重发成功：一步开始、一步结束（done），同一个 stepId，kind 为 llm-retry', async () => {

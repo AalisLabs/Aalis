@@ -229,6 +229,28 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     return { host, memory, compress, clear };
   }
 
+  it('模型交回答复后、压缩落定前清空会话，作废的任务不开始写摘要', async () => {
+    const entered = deferred();
+    const reply = deferred<{ content: string }>();
+    const { memory, compress, clear } = await prepare({
+      ...fakeSummaryLLM().model,
+      chat() {
+        entered.resolve();
+        return reply.promise;
+      },
+    });
+    await memory.saveMessage('s', { role: 'user', content: '正文' });
+    const save = vi.spyOn(memory, 'saveMetadata');
+    const work = expect(compress()).rejects.toThrow('压缩期间会话被清空');
+    await entered.promise;
+    reply.resolve({ content: '摘要' });
+    await reply.promise;
+    await clear(() => memory.clearSession('s'));
+    await work;
+    expect(save).not.toHaveBeenCalled();
+    expect(await memory.getMetadata('summary', 's')).toBeUndefined();
+  });
+
   it('写入期间切换记忆并清理摘要，原后端撤回本次写入，当前后端删掉摘要', async () => {
     const first = await prepare();
     const second = await prepare();
@@ -414,7 +436,7 @@ it('清理结束后不等作废的模型请求就能再压缩，迟到的任务�
   try {
     await new Promise(resolve => setImmediate(resolve));
     expect(model.requests).toHaveLength(2);
-    old.resolve('作废');
+    old.resolve('');
     await stale;
     await expect(compress()).rejects.toThrow('正在压缩');
   } finally {

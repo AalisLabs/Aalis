@@ -19,7 +19,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 
 type Body = Record<string, unknown>;
 
-const { apps, start: startProvider } = providerFixture();
+const { apps, start: startProvider, sendBoth } = providerFixture();
 
 /**
  * 桩 fetch：models 是模型 id → Ollama 报告的能力（null 时能力探测回 500）。模型发现与能力探测按它回；对话请求记下路径与
@@ -60,11 +60,7 @@ async function start(
   /** 对话与流式各发一遍，交出两次的路径与请求体 */
   const send = async (id: string, request: Partial<ChatModelRequest> = {}) => {
     const from = sent.length;
-    const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
-    await model(id).chat(full);
-    for await (const _ of model(id).chatStream?.(full) ?? []) {
-      // 消费完整条流
-    }
+    await sendBoth(model(id), request);
     return sent.slice(from);
   };
   return { app, model, send, sent };

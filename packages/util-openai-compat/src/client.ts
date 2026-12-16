@@ -123,16 +123,6 @@ interface APIMessage {
   name?: string;
 }
 
-interface APITool {
-  type: 'function';
-  function: {
-    name: string;
-    strict?: boolean;
-    description: string;
-    parameters: Record<string, unknown>;
-  };
-}
-
 interface APIChatResponse {
   error?: unknown;
   choices: Array<{
@@ -277,7 +267,7 @@ export class CompatClient {
     request: ChatModelRequest,
     level: string | undefined,
     stream: boolean,
-  ): Promise<{ body: Record<string, unknown>; messages: APIMessage[]; tools: APITool[] }> {
+  ): Promise<{ body: Record<string, unknown>; messages: APIMessage[]; tools: ToolDefinition[] }> {
     const prepared = prepareLLMMessages(request.messages);
     const messages = await Promise.all(prepared.map(m => this.toAPIMessage(m, request)));
     if (
@@ -606,14 +596,14 @@ export class CompatClient {
     return apiMsg;
   }
 
-  private toAPITool(tool: ToolDefinition): APITool {
+  private toAPITool(tool: ToolDefinition): ToolDefinition {
     return {
       type: 'function',
       function: {
         name: tool.function.name,
         strict: this.dialect.strictTools || tool.function.strict,
         description: tool.function.description,
-        parameters: tool.function.parameters as Record<string, unknown>,
+        parameters: tool.function.parameters,
       },
     };
   }

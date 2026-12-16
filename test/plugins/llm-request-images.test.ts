@@ -18,7 +18,7 @@ import { registerNetwork } from '../fixtures/network.js';
 // 拒绝，不告警。桩 fetch 记下请求体与取过的网址，不连任何服务（网络服务的出站同样落到桩上）
 // ════════════════════════════════════════════════════════════
 
-const { apps } = providerFixture();
+const { apps, sendBoth } = providerFixture();
 
 const IMAGE = 'data:image/png;base64,iVBORw0KGgo=';
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQ';
@@ -86,9 +86,7 @@ async function modelOf(plugin: PluginDefinition, config: Record<string, unknown>
 
 /** 非流式与流式各发一遍，返回两次请求的最后一条消息 */
 async function lastSent(model: LLMModel, sent: unknown[][], request: ChatModelRequest): Promise<unknown[]> {
-  await model.chat(request);
-  const chunks: unknown[] = [];
-  for await (const chunk of model.chatStream?.(request) ?? []) chunks.push(chunk);
+  await sendBoth(model, request);
   expect(sent).toHaveLength(2);
   return sent.map(messages => messages.at(-1));
 }

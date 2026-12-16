@@ -12,7 +12,7 @@ import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { fakeSummaryLLM, setupSummary, systemOf } from '../fixtures/memory-summary.js';
+import { budgetOf, fakeSummaryLLM, setupSummary, systemOf } from '../fixtures/memory-summary.js';
 import { seedRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -125,7 +125,7 @@ describe('plugin-memory-summary: 模板的共同规则', () => {
     expect(positions).not.toContain(-1);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
     expect(system).toContain('写「无」');
-    const budget = Number(/合计约 (\d+) tokens/.exec(system)?.[1]);
+    const budget = budgetOf(request);
     expect(system).toContain(
       `合计约 ${budget} tokens（约 ${budget * 4} 个英文字符，或约 ${Math.floor(budget / 1.5)} 个中文字符）`,
     );

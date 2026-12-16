@@ -238,6 +238,75 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(prompt).toContain(`其中保留的原文合计不超过 ${Math.floor(0.5 * added)} tokens`);
   });
 
+  it.each([1, 2])('上文含切分点后的第 %i 条消息时，只用会话模型普通压缩切分点之前的对话', async index => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const history = await s.seed([
+      { role: 'user', content: '问题' },
+      { role: 'user', content: '等待下一轮', metadata: { arrived: true } },
+      { role: 'assistant', content: '切分点后的答复' },
+    ]);
+    s.stub.inRequest = () => [history[0], history[index]];
+    await s.compress();
+    expect(s.composed).toHaveLength(0);
+    expect(s.sessionLLM.text()).toContain('问题');
+    expect(s.sessionLLM.text()).not.toContain('切分点后的答复');
+    expect(s.sessionLLM.text()).not.toContain('等待下一轮');
+    expect(await s.summaryOf()).toBe('SUMMARY-TEXT');
+    expect((await s.active()).map(shape)).toEqual([...history.slice(1).map(shape), MARKER]);
+  });
+
+  it.each([1, 2])('切分点两侧有同毫秒同正文的消息，上文含 %i 条时按条数识别越界', async count => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const msg = { role: 'user' as const, content: '问', timestamp: BASE_TIMESTAMP };
+    await s.host.memory.use.saveMessage(s.session.id, msg);
+    await s.host.memory.use.saveMessage(s.session.id, { ...msg, metadata: { arrived: true } });
+    s.stub.inRequest = history => history.slice(0, count);
+    await s.compress();
+    expect(await s.summaryOf()).toBe(count === 1 ? '【目标】ZZ 摘要' : 'SUMMARY-TEXT');
+    expect((await s.active()).map(shape)).toEqual([shape(msg), MARKER]);
+  });
+
+  it.each([false, true])('上文含保留原文前后已归档的消息时仍可续问（有待处理输入 %s）', async waiting => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const history = await s.seed([
+      { role: 'user', content: '已归档的问题' },
+      { role: 'assistant', content: '保留的答复' },
+      { role: 'user', content: '已归档的追问' },
+      ...(waiting ? [{ role: 'user' as const, content: '等待下一轮', metadata: { arrived: true } }] : []),
+    ]);
+    await s.host.memory.use.archiveSpan(s.session.id, { count: 3, keep: [1] });
+    s.stub.inRequest = () => history.slice(0, 3);
+    await s.compress();
+    expect(s.composed).toHaveLength(1);
+    expect(await s.summaryOf()).toBe('【目标】ZZ 摘要');
+  });
+
+  it('同毫秒多出的消息已归档，切分点在更晚的位置时照常续问', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const msg = { role: 'user' as const, content: '问', timestamp: BASE_TIMESTAMP };
+    await s.host.memory.use.saveMessage(s.session.id, msg);
+    await s.host.memory.use.saveMessage(s.session.id, msg);
+    const history = await s.active();
+    await s.host.memory.use.archiveSpan(s.session.id, { count: 1, keep: [] });
+    s.stub.inRequest = () => history;
+    await s.compress();
+    expect(await s.summaryOf()).toBe('【目标】ZZ 摘要');
+  });
+
+  it('快照之后写入的消息出现在续问上文时只压快照里的对话', async () => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    await s.conversation(2);
+    s.stub.inRequest = async () => {
+      await s.host.memory.use.saveMessage(s.session.id, { role: 'assistant', content: '稍后到达的答复' });
+      return s.active();
+    };
+    await s.compress();
+    expect(s.composed).toHaveLength(0);
+    expect(s.sessionLLM.text()).not.toContain('稍后到达的答复');
+    expect(await s.summaryOf()).toBe('SUMMARY-TEXT');
+    expect((await s.active()).map(m => m.content)).toContain('稍后到达的答复');
+  });
+
   const fallbacks: Array<[string, (s: Awaited<ReturnType<typeof setup>>) => void, string]> = [
     [
       '更早的排在在上文里的之后',

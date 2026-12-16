@@ -92,17 +92,20 @@ export async function provideModels(
   const refresh = dialect.refreshable && config.discoverModels ? refreshModels : undefined;
 
   function registerOne(modelId: string): void {
-    const capabilities = [
-      ...new Set([...providerCapabilities, ...(modelCapabilities.get(modelId) ?? DEFAULT_CAPABILITIES)]),
-    ];
+    const capabilities = new Set([
+      ...providerCapabilities,
+      ...(modelCapabilities.get(modelId) ?? DEFAULT_CAPABILITIES),
+    ]);
+    if (capabilities.delete(LLMCapabilities.Audio))
+      logger.use.warn(`模型 ${modelId} 的请求接口不支持音频输入，忽略 audio 能力`);
     const handle = new ModelHandle(
       client,
       modelId,
       lifecycle.use.id,
       config.contextLength,
       config.maxTokens,
-      capabilities,
-      capabilities.includes(Thinking) ? thinking : undefined,
+      [...capabilities],
+      capabilities.has(Thinking) ? thinking : undefined,
       refresh,
     );
     const dispose = provide.use(llm, metered(retrying(handle, events.use), events.use), {

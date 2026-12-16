@@ -368,44 +368,54 @@ function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
  * 又失败或等的时候中止时以 error 结束
  */
 export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
-  const report = (request: ChatModelRequest, stepId: string, status: SessionStepMessage['status'], text: TextRef) => {
-    if (request.sessionId === undefined) return;
-    void events.emit('session:step', { sessionId: request.sessionId, stepId, kind: 'llm-retry', status, text });
-  };
-  /** 第 attempt 次（从 0 数）的失败：能重发时报一步、等完，交回这一步的 id；不能重发时返回 undefined */
-  const retry = async (request: ChatModelRequest, attempt: number, err: unknown): Promise<string | undefined> => {
-    const delay = RETRY_DELAYS_MS[attempt];
-    if (delay === undefined || !isTransient(err)) return;
-    const stepId = crypto.randomUUID();
-    report(request, stepId, 'start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
-    try {
-      await backOff(delay, request.signal);
-    } catch (abort) {
-      report(request, stepId, 'error', t('retryStopped'));
-      throw abort;
+  function retries({ sessionId, signal }: ChatModelRequest) {
+    // 只串行派发同一请求的进度，模型与调用方都不等监听器。
+    let dispatched = Promise.resolve();
+    let stepId: string | undefined;
+    function report(status: SessionStepMessage['status'], text: TextRef) {
+      if (sessionId === undefined) return;
+      const step = { sessionId, stepId: stepId!, kind: 'llm-retry', status, text };
+      dispatched = dispatched.then(() => events.emit('session:step', step));
     }
-    return stepId;
-  };
+    return {
+      done() {
+        if (!stepId) return;
+        report('done', t('retryRecovered'));
+        stepId = undefined;
+      },
+      async retry(attempt: number, err: unknown) {
+        if (stepId) report('error', t('retryFailed', { n: attempt }));
+        const delay = RETRY_DELAYS_MS[attempt];
+        if (delay === undefined || !isTransient(err)) throw err;
+        stepId = crypto.randomUUID();
+        report('start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
+        try {
+          await backOff(delay, signal);
+        } catch (abort) {
+          report('error', t('retryStopped'));
+          throw abort;
+        }
+      },
+    };
+  }
   const { chatStream } = model;
   return withCalls(model, {
     async chat(request) {
-      let step: string | undefined;
+      const { done, retry } = retries(request);
       for (let attempt = 0; ; attempt++) {
         try {
           const response = await model.chat(request);
-          if (step) report(request, step, 'done', t('retryRecovered'));
+          done();
           return response;
         } catch (err) {
-          if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
-          step = await retry(request, attempt, err);
-          if (!step) throw err;
+          await retry(attempt, err);
         }
       }
     },
     chatStream:
       chatStream &&
       async function* (request) {
-        let step: string | undefined;
+        const { done, retry } = retries(request);
         for (let attempt = 0; ; attempt++) {
           let yielded = false;
           let pending: ChatStreamChunk | undefined;
@@ -423,24 +433,24 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
                 pending = chunk;
                 continue;
               }
-              if (step) report(request, step, 'done', t('retryRecovered'));
-              step = undefined;
+              done();
               if (yielded && pending) {
                 yield pending;
                 pending = undefined;
               }
               yield chunk;
             }
-            if (step) report(request, step, 'done', t('retryRecovered'));
+            done();
             if (pending) yield pending;
             return;
           } catch (err) {
             if (yielded) throw err;
-            if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
-            step = await retry(request, attempt, err);
-            if (!step) {
+            try {
+              await retry(attempt, err);
+            } catch (failure) {
+              // 未重发（包括退避期间中止），这仍是最后一次实际请求的用量。
               if (pending) yield pending;
-              throw err;
+              throw failure;
             }
           }
         }

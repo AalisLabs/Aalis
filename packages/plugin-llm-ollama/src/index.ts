@@ -156,15 +156,6 @@ interface OllamaToolCall {
   };
 }
 
-interface OllamaTool {
-  type: 'function';
-  function: {
-    name: string;
-    description: string;
-    parameters: Record<string, unknown>;
-  };
-}
-
 interface OllamaChatResponse {
   /** 中途出错时流里只有这一项 */
   error?: unknown;
@@ -352,7 +343,7 @@ class OllamaClient {
     request: ChatModelRequest,
     level: string | undefined,
     stream: boolean,
-  ): Promise<{ body: Record<string, unknown>; messages: OllamaMessage[]; tools?: OllamaTool[] }> {
+  ): Promise<{ body: Record<string, unknown>; messages: OllamaMessage[]; tools?: ToolDefinition[] }> {
     const messages = await Promise.all(prepareLLMMessages(request.messages).map(m => this.toOllamaMessage(m, request)));
     if (request.requireImages && !messages.some(m => m.images?.length))
       throw new TextError(t('imagesUnavailable', { count: imageCount(request) }));
@@ -572,7 +563,12 @@ class OllamaClient {
         // 读取失败时按裸 base64 处理。
       }
     }
-    return `data:image/png;base64,${data ?? clean(trimmed)}`;
+    if (data === undefined) {
+      data = clean(trimmed);
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
+      if (data.endsWith('=') ? data.length % 4 !== 0 : data.length % 4 === 1) return null;
+    }
+    return `data:image/png;base64,${data}`;
   }
 
   /**
@@ -628,13 +624,13 @@ class OllamaClient {
     return ollamaMsg;
   }
 
-  private toOllamaTool(tool: ToolDefinition): OllamaTool {
+  private toOllamaTool(tool: ToolDefinition): ToolDefinition {
     return {
       type: 'function',
       function: {
         name: tool.function.name,
         description: tool.function.description,
-        parameters: tool.function.parameters as Record<string, unknown>,
+        parameters: tool.function.parameters,
       },
     };
   }

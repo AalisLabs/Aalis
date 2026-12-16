@@ -595,16 +595,9 @@ describe('登记', () => {
 
   it('适配器默认能力用逗号、空格或换行分隔，排在模型能力前面，重复的只留一个', async () => {
     stubFetch({ models: ['zz-think', 'zz-plain'] });
-    const { model } = await start({}, { providerCapabilities: 'vision streaming\naudio' });
-    expect(model('zz-plain').capabilities).toEqual(['vision', 'streaming', 'audio', 'chat']);
-    expect(model('zz-think').capabilities).toEqual([
-      'vision',
-      'streaming',
-      'audio',
-      'chat',
-      'tool_calling',
-      'thinking',
-    ]);
+    const { model } = await start({}, { providerCapabilities: 'vision streaming\ntool_calling,audio' });
+    expect(model('zz-plain').capabilities).toEqual(['vision', 'streaming', 'tool_calling', 'chat']);
+    expect(model('zz-think').capabilities).toEqual(['vision', 'streaming', 'tool_calling', 'chat', 'thinking']);
   });
 
   it('连 api.openai.com 而没有 apiKey：报缺 apiKey，不发请求', async () => {

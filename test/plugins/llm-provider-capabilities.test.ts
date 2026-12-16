@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -18,11 +20,13 @@ import { silentLogger } from '../helpers/silent-logger.js';
 //   能看图的模型要在覆盖里写上 vision，不收思考字段的写成不含 thinking 的。
 // ════════════════════════════════════════════════════════════
 
-/** /models 返回给定 id 列表，其余请求不该发生 */
+/** /models 返回列表，按模型查询时返回对应的 id。 */
 function stubModels(ids: string[]): void {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL) => {
+      const id = ids.find(id => String(url).endsWith(`/models/${id}`));
+      if (id) return Response.json({ id });
       if (!String(url).endsWith('/models')) throw new Error(`意外请求 ${url}`);
       return Response.json({ data: ids.map(id => ({ id })) });
     }),
@@ -34,9 +38,10 @@ async function capabilitiesOf(
   plugin: PluginDefinition,
   ids: string[],
   config: Record<string, unknown>,
+  logger = silentLogger(),
 ): Promise<Record<string, string[]>> {
   stubModels(ids);
-  const app = new App({ logger: silentLogger() });
+  const app = new App({ logger });
   provideEvents(app);
   await registerNetwork(app);
   const host = app.bind({ llm });
@@ -98,4 +103,26 @@ describe('没写覆盖的模型不按名字猜能力', () => {
       }
     });
   }
+});
+
+const modelAudio = { modelCapabilities: 'voice-test: chat,vision,audio,audio' };
+const providerAudio = { modelCapabilities: 'voice-test: chat,vision', providerCapabilities: 'audio' };
+it.each([
+  [openai, modelAudio],
+  [deepseek, modelAudio],
+  [anthropic, { models: 'voice-test', ...modelAudio }],
+  [openai, providerAudio],
+  [deepseek, providerAudio],
+] as const)('模型配置忽略音频能力，告警写明模型名和原因 %#', async (plugin, config) => {
+  const hub = new LogHub();
+  const warnings: string[] = [];
+  hub.onEntry(({ level, message }) => level === 'warn' && warnings.push(message));
+  const caps = await capabilitiesOf(
+    plugin,
+    ['voice-test'],
+    { baseUrl: 'https://example.invalid', apiKey: 'test', ...config },
+    new DefaultLogger('app', 'warn', hub),
+  );
+  expect(caps['voice-test']).toEqual(['chat', 'vision']);
+  expect(warnings).toEqual(['模型 voice-test 的请求接口不支持音频输入，忽略 audio 能力']);
 });

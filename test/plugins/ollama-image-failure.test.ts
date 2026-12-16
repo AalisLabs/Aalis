@@ -81,6 +81,18 @@ afterEach(() => {
 });
 
 describe('Ollama 图片获取失败的两种语义', () => {
+  it.each([
+    'file:///example/photo.png',
+    '/example/photo.png',
+  ])('没有进程服务时，%s 不能满足必需图片要求', async path => {
+    const model = await makeModel();
+    const cap = captureBody();
+    await expect(
+      model.chat({ messages: [{ role: 'user', content: '看图', images: [path] }], requireImages: true }),
+    ).rejects.toThrow(/图片全部获取失败/);
+    expect(cap.get()).toBeUndefined();
+  });
+
   it('requireImages 时全部拿不到就抛，不省掉 images 字段照发', async () => {
     const model = await makeModel();
     await expect(

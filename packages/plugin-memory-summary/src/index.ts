@@ -416,15 +416,15 @@ const SUMMARY_NAMESPACE = 'summary';
  * memory 胜者可能在 LLM 调用期间换人而本插件不重启，每步现取胜者会从 A 读历史、在 A 上归档，摘要却写进 B。
  */
 class SummaryStore {
-  constructor(private readonly provider: MemoryService) {}
+  constructor(readonly provider: MemoryService) {}
 
   async snapshot(sessionId: string) {
     const history = await this.provider.getHistory(sessionId, Infinity);
     const data = await this.getSummary(sessionId);
-    return { history, data, prior: settledBefore([{ metadata: data }]) };
+    return { history, data, prior: data?.turnRecord?.from ?? Number.NEGATIVE_INFINITY };
   }
 
-  async getSummary(sessionId: string): Promise<SummaryData | undefined> {
+  async getSummary(sessionId: string) {
     const data = await this.provider.getMetadata(SUMMARY_NAMESPACE, sessionId);
     if (data === undefined) return;
     const { summary, turnRecord } = data;
@@ -433,7 +433,7 @@ class SummaryStore {
       (turnRecord !== undefined && (!isRecord(turnRecord) || !Number.isSafeInteger(turnRecord.from)))
     )
       throw new TextError(t('invalidSummary'));
-    return { ...data, summary, turnRecord };
+    return { ...data, summary, turnRecord: turnRecord as { from: number } | undefined };
   }
 
   async upsertSummary(sessionId: string, data: SummaryData) {
@@ -509,8 +509,13 @@ async function run(caps: Caps): Promise<void> {
 
   logger.use.info('会话摘要插件已启动（摘要持久化经由 memory.metadata）');
 
-  // 清理标记在途压缩，等它正在读的快照或正在提交的写入，不等模型返回。
-  type PendingCompression = { cleared: boolean; storage?: Promise<unknown>; commit?: Promise<void> };
+  // 清理中止在途压缩，等它正在读的快照或正在提交的写入，不等模型返回。
+  type PendingCompression = {
+    clear: AbortController;
+    signal: AbortSignal;
+    storage?: Promise<unknown>;
+    commit?: Promise<void>;
+  };
   const clearing = new Set<(sessionId: string) => boolean>();
   function isClearing(sessionId: string) {
     for (const matches of clearing) if (matches(sessionId)) return true;
@@ -518,14 +523,11 @@ async function run(caps: Caps): Promise<void> {
   }
   const summarizing = new Map<string, PendingCompression>();
   // 清理结束后只有未作废的任务还占用会话。
-  const busy = (id: string) => summarizing.get(id)?.cleared === false;
-  function checkActive(pending: PendingCompression) {
-    if (pending.cleared) throw new TextError(t('clearedDuring'));
-  }
+  const busy = (id: string) => summarizing.get(id)?.signal.aborted === false;
 
   /** 每个会话最近一条真实回合的用量（带 turnId）：回合结束时只认这一轮的那条做判定 */
   const turnUsages = new Map<string, TokenUsageEvent>();
-  /** 每个会话最近一次用量（真实回合与 token:request 的快照都记），供摘要预算算压缩线、条数规则取条数线（withinHalfLine） */
+  /** 每个会话最近一次用量（真实回合与 token:request 的快照都记），供摘要预算算压缩线、落定时取条数线 */
   const lastUsages = new Map<string, TokenUsageEvent>();
   /**
    * 后台压缩连续没压成的次数，与最后一次之后判过的轮数：第 count 次之后隔 2^count 轮（至多 MAX_RETRY_INTERVAL_TURNS 轮）
@@ -595,6 +597,7 @@ async function run(caps: Caps): Promise<void> {
     maxTokens: number,
     previous: string | undefined,
     conversation: string,
+    signal: AbortSignal,
   ): Promise<{ summary: string; keep?: string }> {
     const messages: Message[] = [
       { role: 'system', content: system },
@@ -608,8 +611,7 @@ async function run(caps: Caps): Promise<void> {
       think: model.thinking?.background,
       sessionId,
       purpose: '摘要',
-      // 后台与手动压缩都是本插件自己发起的：停用、停机时随之停下
-      signal: lifecycle.use.signal,
+      signal,
     };
     let response: ChatResponse;
     try {
@@ -631,14 +633,15 @@ async function run(caps: Caps): Promise<void> {
       }
     } catch (err) {
       // 半截流式输出一并丢弃：provider 超时或断流可能发生在吐出部分内容之后，截断的文本入库会成为之后所有增量摘要的基底
+      signal.throwIfAborted();
       modelFailure(err);
     }
+    signal.throwIfAborted();
     return summaryOf(response);
   }
 
-  /** 摘要模型的调用失败：中止不是模型失败，抛中止原因；其余以「摘要模型调用失败」抛出 */
+  /** 中止由调用方按信号处理，其余错误标为模型调用失败。 */
   function modelFailure(err: unknown): never {
-    lifecycle.use.signal.throwIfAborted();
     throw new TextError(t('modelFailed', { error: textOf(err) }), { cause: err });
   }
 
@@ -705,8 +708,7 @@ async function run(caps: Caps): Promise<void> {
    * 留在活跃历史里，等下一次压缩。返回归档段截到哪里（count：压进去的最后一条之后；全部压进去时是整段）与其中没压进去、照留的
    * 各条（stay：排在工具组之后、夹在组里的别的消息）。
    * 预算按这个会话的压缩线算、不超过这次要压的内容（见 summaryBudget），摘要与保留的原文合计约为它；保留上限是
-   * min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得很少。它按 token 算，条数另由落定时的条数规则限住（见
-   * withinHalfLine）。
+   * min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得很少。它按 token 算，落定时另限条数（见 commitCompression）。
    * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
    * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。请求的输入加
    * 输出上限要装进摘要模型的窗口：已有摘要按长度的两倍预留 token，至少留出物理上限。输出另留一份物理上限。
@@ -725,7 +727,7 @@ async function run(caps: Caps): Promise<void> {
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
-    checkActive(pending);
+    pending.signal.throwIfAborted();
     const physical = physicalOf(model);
     /** 这些单位连同待办压成一次时的预算、保留上限与系统提示 */
     const planOf = (tokens: number) => {
@@ -759,8 +761,7 @@ async function run(caps: Caps): Promise<void> {
     const lines = offered.map(unit => unit.text);
     if (tail) lines.push(tail);
     const conversation = lines.join('\n');
-    const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation);
-    checkActive(pending);
+    const reply = await askSummaryModel(model, sessionId, system, physical, previous, conversation, pending.signal);
     const kept = keptOf(reply, offered, budget, keepCap, sessionId);
     return { summary: reply.summary, kept, count, stay: rest.flatMap(unit => unit.at).filter(i => i < count) };
   }
@@ -771,23 +772,32 @@ async function run(caps: Caps): Promise<void> {
    * 更早的都排在在上文里的之前、在上文里的至少有一个，才接着问，否则这一次照原来的做法压（summarize），模型用 compose 收到的、
    * 会话的模型；末尾这条消息的估算超过 room（装不下）时同样。物理上限、预算与保留上限同 summarize，按会话的模型与全部单位算，
    * 编号同 numberUnits。一次压缩一次请求，压进整个归档段；回复的拆法、挑中的单位同 summarize。续问现组上文也会等待，
-   * 在 compose 交出请求前再看一次清理标记
+   * 在 compose 交出请求前再检查一次中止信号
    */
-  async function summarizeFollowingUp(
+  async function followUpSummary(
     service: AgentService,
     sessionId: string,
     span: Message[],
+    firstAfter: number,
     units: Unit[],
     previous: string | undefined,
     pending: PendingCompression,
   ): Promise<{ summary: string; kept: Unit[]; count: number; stay: number[] }> {
     const template = templateOf(sessionId);
     const todo = await todoOf(template, sessionId);
-    checkActive(pending);
+    pending.signal.throwIfAborted();
     /** compose 定下的这次请求能挑的单位、预算与保留上限 */
     let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
     const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
-      checkActive(pending);
+      pending.signal.throwIfAborted();
+      // 续问会压整段上文。切分点前可能有已归档的消息，两侧同毫秒时还要核对条数。
+      const last = span.at(-1)!.timestamp!;
+      if (
+        history.some(m => m.timestamp! >= firstAfter && m.timestamp! > last) ||
+        (firstAfter === last &&
+          history.filter(m => m.timestamp === last).length > span.filter(m => m.timestamp === last).length)
+      )
+        throw new CannotFollowUp(model, '请求里有切分点之后的对话');
       const sent = new Map(history.map(m => [m.timestamp, m.content]));
       const now = Date.now();
       const inside = (unit: Unit) =>
@@ -816,14 +826,14 @@ async function run(caps: Caps): Promise<void> {
     };
     let reply: FollowUpReply;
     try {
-      reply = await service.followUp(sessionId, { purpose: '摘要', signal: lifecycle.use.signal, compose });
+      reply = await service.followUp(sessionId, { purpose: '摘要', signal: pending.signal, compose });
     } catch (err) {
-      checkActive(pending);
+      pending.signal.throwIfAborted();
       if (!(err instanceof CannotFollowUp)) modelFailure(err);
       logger.use.info(`接着会话的上下文压不了（${err.message}），这次照原来的做法用会话的模型压: session=${sessionId}`);
       return summarize(err.model, sessionId, span, units, previous, pending);
     }
-    checkActive(pending);
+    pending.signal.throwIfAborted();
     const parsed = summaryOf(reply);
     const { offered, budget, keepCap } = offer!;
     const kept = keptOf(parsed, offered, budget, keepCap, sessionId);
@@ -831,27 +841,13 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 条数规则：设了条数线时，挑中的原文只留到压完的活跃条数（保留的原文与切分点之后的 after 条对话消息；与 agent 数的活跃条数
-   * 同一口径，分隔标记等事件标记不算）不超过条数线的一半（向下取整）为止：超出的从最早的保留单位起整个去掉，直到不超或一个不剩
-   * （去掉的在这次的输入里，摘要覆盖了它们）。保留上限按 token 算，一条很长的正文能把它撑大、留下很多短消息，没有这一条时压完的
-   * 条数可能仍到线、每轮都压。条数线取这个会话最近一次用量里的
-   */
-  function withinHalfLine(kept: Unit[], after: number, sessionId: string): Unit[] {
-    const historyLimit = lastUsages.get(sessionId)?.historyLimit;
-    if (!historyLimit) return kept;
-    const room = Math.floor(historyLimit / 2) - after;
-    return fitting(kept, room, unit => unit.at.length);
-  }
-
-  /**
-   * 落定：写摘要 → 重读活跃历史 → 按压完的活跃条数（归档段之后的、段里照留的 stay）套条数规则
-   * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）。核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
+   * 落定：写摘要 → 重读活跃历史 → 按活跃条数限制保留的原文 → 归档这一段（留下的保留单位与 stay 不归档）。
+   * 核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
    * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
    * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
    * 原样抛出。
    */
   async function commitCompression(
-    provider: MemoryService,
     store: SummaryStore,
     sessionId: string,
     span: Message[],
@@ -871,13 +867,19 @@ async function run(caps: Caps): Promise<void> {
     let keep: number[];
     let archived: number;
     try {
+      const { provider } = store;
       const current = await provider.getHistory(sessionId, Infinity);
-      checkActive(pending);
-      lifecycle.use.signal.throwIfAborted();
+      pending.signal.throwIfAborted();
 
-      const after =
-        current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
-      keep = withinHalfLine(kept, after, sessionId).flatMap(unit => unit.at);
+      // 只限 token 可能留下太多短消息，导致每轮都压。条数线的一半扣除仍活跃的对话（不计事件标记）后，
+      // 剩下的位置才留给原文。超出时从最早的保留单位起整个去掉，摘要已覆盖这些原文。
+      const historyLimit = lastUsages.get(sessionId)?.historyLimit;
+      if (historyLimit && kept.length) {
+        const after =
+          current.slice(span.length).filter(conversational).length + stay.filter(i => conversational(span[i])).length;
+        kept = fitting(kept, Math.floor(historyLimit / 2) - after, unit => unit.at.length);
+      }
+      keep = kept.flatMap(unit => unit.at);
       archived = await provider.archiveSpan(sessionId, { count: span.length, keep: [...keep, ...stay] }, selected => {
         if (!samePrefix(span, selected)) throw new TextError(t('historyChanged'));
       });
@@ -899,7 +901,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 压缩一次（后台与手动共用）：快照全部活跃历史，切分点之前的部分里从最早起、一次请求装得下的那些连同已有摘要压成一份新摘要（见
-   * summarize），写摘要、核对快照前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 withinHalfLine）、
+   * summarize），写摘要、核对快照前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 commitCompression）、
    * 这次没装下的与切分点之后的消息（快照之后到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:step（kind 为 compress）报 start、done、error，报 done
    * 才算压成（界面据此写「对话已压缩」）。没压成（没有能对话的模型、模型失败、期间被清空或历史被改动、归档之前本插件开始关）时以原因拒绝，
    * 归档失败时回滚摘要，清理期间由清理钩子等读写结束后删除摘要；待摘要部分没有对话时什么都不做、不报进度；开始之前就失败的（正在压缩、记忆不在、读不出
@@ -917,7 +919,8 @@ async function run(caps: Caps): Promise<void> {
     if (isClearing(sessionId)) throw new TextError(t('clearedDuring'));
     if (busy(sessionId)) throw new TextError(t('busy'));
     const now = Date.now();
-    const pending: PendingCompression = { cleared: false };
+    const clear = new AbortController();
+    const pending: PendingCompression = { clear, signal: AbortSignal.any([clear.signal, lifecycle.use.signal]) };
     summarizing.set(sessionId, pending);
     const stepId = crypto.randomUUID();
     /** 压缩进度（session:step）各状态给人看的那句 */
@@ -941,9 +944,10 @@ async function run(caps: Caps): Promise<void> {
       const reading = store.snapshot(sessionId);
       pending.storage = reading;
       const snapshot = await reading;
-      checkActive(pending);
-      const from = Math.max(settledBefore(snapshot.history), snapshot.prior);
-      const span = snapshot.history.slice(0, cutPoint(snapshot.history, from));
+      pending.signal.throwIfAborted();
+      const { history } = snapshot;
+      const cut = cutPoint(history, Math.max(settledBefore(history), snapshot.prior));
+      const span = history.slice(0, cut);
       if (!span.some(entersSummary)) return;
       await report('start');
       started = true;
@@ -952,16 +956,14 @@ async function run(caps: Caps): Promise<void> {
         platform: lastUsages.get(sessionId)?.platform,
       }).compressWithSessionModel;
       const units = buildUnits(span, now);
+      // 快照全部入选时，续问现组的上文还可能带上压缩开始后到达的消息。
       const { summary, kept, count, stay } =
         sessionModel && agent.present
-          ? await summarizeFollowingUp(agent.use, sessionId, span, units, previous, pending)
+          ? await followUpSummary(agent.use, sessionId, span, history[cut]?.timestamp ?? now, units, previous, pending)
           : await summarize(summaryModel(), sessionId, span, units, previous, pending);
-      checkActive(pending);
-      // 开始关之后不落定：清空对话的钩子这时已撤回，之后的清空不会更新任务标记（写摘要之后才开始关的见 commitCompression）
-      lifecycle.use.signal.throwIfAborted();
+      pending.signal.throwIfAborted();
       const at = Date.now();
       pending.commit = commitCompression(
-        provider,
         store,
         sessionId,
         span.slice(0, count),
@@ -1078,7 +1080,8 @@ async function run(caps: Caps): Promise<void> {
     const pending = summarizing.get(sessionId);
     work.catch(() => {
       // 期间被清空的不记：清理已丢掉这个会话的记录，留下清理前的次数会让之后的压缩迟迟不来
-      if (!pending?.cleared) failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
+      if (!pending?.signal.aborted)
+        failures.set(sessionId, { count: (failures.get(sessionId)?.count ?? 0) + 1, turns: 0 });
     });
   });
 
@@ -1111,7 +1114,7 @@ async function run(caps: Caps): Promise<void> {
       const storage: Promise<unknown>[] = [];
       for (const [id, task] of summarizing) {
         if (!matches(id)) continue;
-        task.cleared = true;
+        task.clear.abort(new TextError(t('clearedDuring')));
         if (task.storage) storage.push(task.storage);
       }
       resetTurns();

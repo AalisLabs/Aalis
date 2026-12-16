@@ -380,7 +380,7 @@ class AnthropicClient {
 
   /**
    * 一次回复的流式事件交成契约的增量：正文、思考、工具调用的名字与参数逐段交出并重新计时，done 那一段带工具调用、结束原因、
-   * 用量与 replay。累计用量随下一段交给记账层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
+   * 用量与 replay。流式调用的累计用量收到就交给重试层，首段之前的过载仍可重发。读流途中中止时 SDK 不抛、
    * 静默结束迭代，读完先按信号抛出中止原因
    */
   private async *read(
@@ -446,10 +446,11 @@ class AnthropicClient {
           if (started) throw incompleteStream();
           started = true;
           addUsage(event.message.usage);
+          if (!final && snapshot) yield { usage: snapshot };
           break;
         case 'message_delta':
           addUsage(event.usage);
-          // 整段调用只记消息增量报告的用量，开始帧的临时值只随流式内容交给记账层。
+          // 整段调用只记消息增量报告的用量。
           if (final) final.usage = snapshot;
           else if (snapshot) yield { usage: snapshot };
           stopReason = event.delta.stop_reason ?? stopReason;
@@ -773,7 +774,11 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
   const baseLabel = `Anthropic (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
   for (const [i, id] of models.entries()) {
     const report = reports[i];
-    const capabilities = modelCapabilities.get(id) ?? report.capabilities ?? DEFAULT_CAPABILITIES;
+    let capabilities = modelCapabilities.get(id) ?? report.capabilities ?? DEFAULT_CAPABILITIES;
+    if (capabilities.includes(LLMCapabilities.Audio)) {
+      logger.use.warn(`模型 ${id} 的请求接口不支持音频输入，忽略 audio 能力`);
+      capabilities = capabilities.filter(cap => cap !== LLMCapabilities.Audio);
+    }
     const handle = new AnthropicModelHandle(
       client,
       id,

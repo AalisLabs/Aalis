@@ -12,11 +12,13 @@ import {
 import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { App, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
+import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
+import sessionManager from '../../packages/plugin-session-manager/src/index.js';
+import { provideEvents, use } from '../fixtures/hubs.js';
 import { setupSummary } from '../fixtures/memory-summary.js';
 import { deferred } from '../helpers/deferred.js';
 import { skipRetryWaits } from '../helpers/retries.js';
@@ -91,7 +93,8 @@ const block = (index: number, content_block: object) =>
   event('content_block_start', { index, content_block }) + event('content_block_stop', { index });
 const stop = (stop_reason = 'end_turn') =>
   event('message_delta', { delta: { stop_reason }, usage: { output_tokens: 4 } }) + event('message_stop');
-const sse = (text: string) => new Response(text, { headers: { 'content-type': 'text/event-stream' } });
+const sse = (body: string | ReadableStream<Uint8Array>) =>
+  new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 const call = (id: string, index: number, name: string, args: string) => ({
   id,
   index,
@@ -435,24 +438,78 @@ it('并发刷新后模型列表应符合至少一次完整发现的结果', asyn
   await first;
   expect([['m', 'slow'], ['other']]).toContainEqual(list().map(m => m.id));
 });
+const original = { role: 'user', content: '不能漏掉的原文', timestamp: 1 } as const;
+const toolFinish = `data: {"choices":[{"delta":{"content":"我先查一下"},"finish_reason":"tool_calls"}]}\n\n${end}`;
+async function compressionWithAgent(model: LLMModel, compressWithSessionModel: boolean) {
+  const env = await setupSummary({ compressWithSessionModel }, model);
+  apps.push(env.app);
+  await use(env.app, sessionManager);
+  await use(env.app, agentPlugin);
+  env.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+    data.tools.push(...lookupTools()!);
+    await next();
+  });
+  await env.memory.saveMessage('s', original);
+  return env;
+}
+
+it.each([false, true])('退避时清空历史，压缩作废且不重发原文（续问 %s）', async follow => {
+  const { app, model, sent } = await setup(openai, () =>
+    sent.length === 1 ? new Response('暂不可用', { status: 503 }) : sse(frame({ content: '摘要' }) + end),
+  );
+  const env = await compressionWithAgent(model, follow);
+  const waiting = deferred();
+  app.bind({ events }).events.use.on('session:step', step => {
+    if (step.kind === 'llm-retry' && step.status === 'start') waiting.resolve();
+  });
+  const work = expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow(/^压缩期间会话被清空$/);
+  await waiting.promise;
+  await env.host.hooks.use.run(
+    'memory:clear',
+    { sessionId: 's', scope: 'session', types: ['context'], results: [] },
+    () => env.memory.clearSession('s'),
+  );
+  await work;
+  expect(sent).toHaveLength(1);
+  expect(JSON.stringify(sent[0].messages)).toContain(original.content);
+  expect(sent[0].tool_choice === 'none').toBe(follow);
+  expect(await env.memory.getHistory('s')).toEqual([]);
+  expect(await env.memory.getMetadata('summary', 's')).toBeUndefined();
+});
+
+it.each([
+  [
+    ollama,
+    nd({
+      message: { content: '我先查一下', tool_calls: [{ function: { name: 'lookup', arguments: {} } }] },
+      done: true,
+      done_reason: 'stop',
+    }),
+  ],
+  [openai, toolFinish],
+] as const)('续问收到工具调用或相应结束原因时拒绝前言并保留原文 %#', async (plugin, wire) => {
+  const { model, sent } = await setup(plugin, () => sse(wire));
+  const env = await compressionWithAgent(model, true);
+  await expect(env.compression.compress('s', { reason: 'manual' })).rejects.toThrow('工具调用');
+  expect(sent[0].tools).toHaveLength(1);
+  expect(await env.memory.getMetadata('summary', 's')).toBeUndefined();
+  expect((await env.memory.getHistory('s')).map(m => m.content)).toEqual([original.content]);
+});
+
 const truncatedOllama = nd({ message: { content: '半截摘要' }, done: false, done_reason: 'length' });
 it.each([
   [openai, frame({ content: '半截摘要' })],
   [ollama, truncatedOllama + nd({ done: true, done_reason: null })],
   [openai, frame({ content: '我先查一下', tool_calls: [call('a', 0, 'lookup', '{}')] }) + end],
-  [openai, `data: {"choices":[{"delta":{"content":"我先查一下"},"finish_reason":"tool_calls"}]}\n\n${end}`],
+  [openai, toolFinish],
 ] as const)('断流、截断或要求调用工具时，摘要不落库且活跃历史保留原文 %#', async (plugin, wire) => {
   const { model } = await setup(plugin, () => sse(wire));
-  const compressor = await setupSummary({}, model);
-  apps.push(compressor.app);
-  await compressor.memory.saveMessage('s', { role: 'user', content: '不能漏掉的原文', timestamp: 1 });
-  const ok = await compressor.compression.compress('s', { reason: 'manual' }).then(
-    () => true,
-    () => false,
-  );
-  const stored = await compressor.memory.getMetadata('summary', 's');
-  const active = await compressor.memory.getHistory('s');
-  expect([ok, stored?.summary, active.map(x => x.content)]).toEqual([false, undefined, ['不能漏掉的原文']]);
+  const { app, memory, compression } = await setupSummary({}, model);
+  apps.push(app);
+  await memory.saveMessage('s', original);
+  await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow();
+  expect((await memory.getMetadata('summary', 's'))?.summary).toBeUndefined();
+  expect((await memory.getHistory('s')).map(m => m.content)).toEqual([original.content]);
 });
 it('Ollama 只报了输出数，不能把输入记作零', async () => {
   const { model } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true, eval_count: 2 }));
@@ -808,6 +865,16 @@ it('Ollama 发送文件内容、跳过空文件，读不到的斜杠开头图片
   expect(sent[0].messages).toMatchObject([{ images: ['AQ==', '/9j/AA=='] }]);
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('图片获取失败 1/3'));
 });
+it('Ollama 读取文件失败时丢弃路径，保留仍可能是裸 base64 的图片', async () => {
+  const { model, sent, readExternalFile } = await setup(ollama, () =>
+    Response.json({ message: { content: '答' }, done: true }),
+  );
+  readExternalFile.mockRejectedValue(new Error('无此文件'));
+  await model.chat({
+    messages: [{ role: 'user', content: '图', images: ['/example/photo.png', 'file:///img', '/abcd', '/abc=', '/9j'] }],
+  });
+  expect(sent[0].messages).toMatchObject([{ images: ['/9j'] }]);
+});
 it('Ollama 内联图片换行时只发送去掉空白的 base64', async () => {
   const { model, sent } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true }));
   await model.chat({ messages: [{ role: 'user', content: '图', images: ['data:image/png;base64,iVBO\nRw0KGgo='] }] });
@@ -902,6 +969,50 @@ it('Anthropic 非法负缓存不能抵扣输入或产生负用量', async () => 
     [10],
   ]);
 });
+it('Anthropic 流式调用在首段前中止，按开始帧的输入、缓存和输出记一次账', async () => {
+  const wire = event('message_start', {
+    message: { role: 'assistant', usage: { input_tokens: 8, output_tokens: 1, cache_read_input_tokens: 2 } },
+  });
+  const ctrl = new AbortController();
+  const reason = new DOMException('停止', 'AbortError');
+  const { model, usages } = await setup(anthropic, signal =>
+    sse(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(wire));
+          signal.addEventListener('abort', () => c.error(signal.reason), { once: true });
+          setImmediate(() => ctrl.abort(reason));
+        },
+      }),
+    ),
+  );
+  await expect(chunks(model, { ...ask, signal: ctrl.signal })).rejects.toBe(reason);
+  expect(usages).toMatchObject([{ inputTokens: 10, cachedTokens: 2, outputTokens: 1 }]);
+});
+
+it('兼容流只报用量后断线，等待重发时中止仍按这次用量记一次账', async () => {
+  const { app, model, sent, usages } = await setup(openai, () =>
+    sse(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode('data: {"choices":[],"usage":{"prompt_tokens":14,"completion_tokens":0}}\n\n'),
+          );
+          setImmediate(() => c.error(new TypeError('terminated')));
+        },
+      }),
+    ),
+  );
+  const ctrl = new AbortController();
+  const stopped = new DOMException('停止', 'AbortError');
+  app.bind({ events }).events.use.on('session:step', step => {
+    if (step.kind === 'llm-retry' && step.status === 'start') ctrl.abort(stopped);
+  });
+  await expect(chunks(model, { ...ask, sessionId: 's', signal: ctrl.signal })).rejects.toBe(stopped);
+  expect(sent).toHaveLength(1);
+  expect(usages).toMatchObject([{ inputTokens: 14, outputTokens: 0 }]);
+});
+
 it('Anthropic 消费者在首段后退出也按已报告的用量记账', async () => {
   const { model, usages } = await setup(anthropic, () => sse(begin + block(0, { type: 'text', text: '答' }) + stop()));
   for await (const c of model.chatStream!(ask)) if (c.contentDelta) break;

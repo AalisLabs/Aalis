@@ -25,8 +25,8 @@ export const userLine = (content: Message['content'], time = '03:04') => `用户
 
 /**
  * 假摘要模型：记下每次请求，按 reply 回（缺省回 `SUMMARY-TEXT`，reply 抛错即这次调用失败）。
- * 不声明 maxOutputTokens 时物理上限按 4096 算。给了 completionTokens 时回复带用量，报它算出的输出 token；给了 finishReason
- * 时回复带它算出的结束原因；stream 时经 chatStream 回，正文一段，用量与结束原因在 done 那一段
+ * 未声明 maxOutputTokens 时，摘要插件取 4096 与窗口四分之一向下取整的较小值（缺省窗口 8192，实际为 2048）。
+ * completionTokens 和 finishReason 分别给出输出用量和结束原因，stream 时 chatStream 先回一段正文，再在 done 块里交出这两项。
  */
 export function fakeSummaryLLM(
   options: {

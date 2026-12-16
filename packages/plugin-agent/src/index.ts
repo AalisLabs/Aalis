@@ -511,6 +511,7 @@ class DefaultAgent implements AgentService {
       },
       platform,
     );
+    if (reply.toolCalls?.length || reply.finishReason === 'tool_calls') throw new Error('续问禁止工具调用');
     return { content: reply.content, finishReason: reply.finishReason };
   }
 
