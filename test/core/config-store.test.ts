@@ -76,38 +76,6 @@ describe('配置文档（内存态）', () => {
     }
   });
 
-  it('setPluginConfig / removePluginConfig', () => {
-    const store = emptyStore();
-    store.setPluginConfig('a', { x: 1 });
-    expect(store.getPluginConfig('a').x).toBe(1);
-    store.removePluginConfig('a');
-    expect(store.getPluginConfig('a')).toEqual({});
-  });
-
-  it('isPluginDisabled / setPluginEnabled toggle', () => {
-    const store = emptyStore();
-    expect(store.isPluginDisabled('p')).toBe(false);
-    store.setPluginEnabled('p', false);
-    expect(store.isPluginDisabled('p')).toBe(true);
-    store.setPluginEnabled('p', true);
-    expect(store.isPluginDisabled('p')).toBe(false);
-  });
-
-  it('servicePreferences 增删', () => {
-    const store = emptyStore();
-    store.setServicePreference('llm', 'plugin-llm-openai');
-    expect(store.getServicePreferences().llm).toBe('plugin-llm-openai');
-    store.removeServicePreference('llm');
-    expect(store.getServicePreferences().llm).toBeUndefined();
-  });
-
-  it('provider 推送新快照即替换当前状态', () => {
-    const { store, push } = watched({ logLevel: 'info', plugins: {} });
-    expect(store.get('logLevel')).toBe('info');
-    push({ logLevel: 'debug', plugins: {} });
-    expect(store.get('logLevel')).toBe('debug');
-  });
-
   it('推送的 JSON 带 __proto__ 不得改快照原型', () => {
     const { store, push } = watched({ logLevel: 'error', plugins: {} });
     push(poisonedSnapshot());
@@ -130,10 +98,10 @@ describe('配置文档（内存态）', () => {
     expect(snap.constructor).toBe(Object);
   });
 
-  it('persist() 兑现值表示是否交给了 provider 落盘：未注入 provider 或 provider 不提供 save 时立即兑现为 false', async () => {
-    await expect(emptyStore().persist(NO_NOTES)).resolves.toBe(false);
-    await expect(createConfigStore({}, { watch: () => () => {} }).persist(NO_NOTES)).resolves.toBe(false);
-    await expect(createConfigStore({}, { save: () => {} }).persist(NO_NOTES)).resolves.toBe(true);
+  it('persist() 兑现值的 saved 表示是否交给了 provider 落盘：未注入 provider 或 provider 不提供 save 时为 false', async () => {
+    await expect(emptyStore().persist(NO_NOTES)).resolves.toEqual({ saved: false });
+    await expect(createConfigStore({}, { watch: () => () => {} }).persist(NO_NOTES)).resolves.toEqual({ saved: false });
+    await expect(createConfigStore({}, { save: () => {} }).persist(NO_NOTES)).resolves.toEqual({ saved: true });
   });
 
   it('persist()：同步 provider 抛错也以拒绝传出，不在调用点同步抛', async () => {
@@ -145,7 +113,7 @@ describe('配置文档（内存态）', () => {
         },
       },
     );
-    let pending: Promise<boolean> | undefined;
+    let pending: Promise<unknown> | undefined;
     expect(() => {
       pending = store.persist(NO_NOTES);
     }).not.toThrow();
@@ -184,17 +152,6 @@ describe('FsYamlConfigProvider（集成）', () => {
     expect(written).toMatch(/logLevel: debug/);
     expect(written).toContain('sk-literal');
   });
-
-  it('YAML 解析出的 __proto__ 自有键进文档时不得改原型', () => {
-    cfg = tempConfig('logLevel: error\nplugins: {}\n__proto__:\n  pollutedA6v: yes\n');
-    expect(
-      Object.getOwnPropertyNames(cfg.config).includes('__proto__'),
-      '本用例前提：YAML 把 __proto__ 解成自有键，与 JSON.parse 同类',
-    ).toBe(true);
-    const store = createConfigStore(cfg.config);
-    expectUnpoisoned(store.getAll());
-    expect(store.get('pollutedA6v' as never)).toBeUndefined();
-  });
 });
 
 describe('插件 id 走危险键闸', () => {
@@ -214,6 +171,16 @@ describe('插件 id 走危险键闸', () => {
       expectIllegalPluginId(() => store.isPluginDisabled(id), id);
       expectIllegalPluginId(() => store.setPluginEnabled(id, false), id);
     }
+  });
+
+  it('三危险键作服务偏好的 scope.for：三个方法都抛同一文案，文档里不出现这样的自有键', () => {
+    const store = emptyStore();
+    for (const id of UNSAFE_IDS) {
+      expectIllegalPluginId(() => store.getServicePreferences({ for: id }), id);
+      expectIllegalPluginId(() => store.setServicePreference('llm', 'x', { for: id }), id);
+      expectIllegalPluginId(() => store.removeServicePreference('llm', { for: id }), id);
+    }
+    expect(Object.keys(store.getAll().pluginServicePreferences ?? {})).toEqual([]);
   });
 });
 

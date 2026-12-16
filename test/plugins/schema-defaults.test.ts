@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type ConfigSchema,
   defaultsFrom,
+  mapSecretFields,
   parseConfig,
   validateConfig,
 } from '../../packages/schema-config/src/index.js';
@@ -10,6 +11,32 @@ import {
 // defaultsFrom：configSchema 是插件配置的唯一声明来源，默认值全部由此派生。
 // 派生规则一旦漂移，49 个包的首启配置与 yaml 回填会一起歪，所以单独钉住。
 // ════════════════════════════════════════════════════════════
+describe('schema 自己的键名是 __proto__（JSON 解出的 schema 才有这样的自有键）', () => {
+  const schema = JSON.parse(
+    '{"ok":{"type":"string","label":"K","default":"d"},"__proto__":{"label":"G","fields":{"polluted":{"type":"string","label":"P","default":"yes"}}}}',
+  ) as ConfigSchema;
+
+  it('defaultsFrom 与 parseConfig 跳过它：结果的原型不变，别的字段照常', () => {
+    for (const out of [defaultsFrom(schema), parseConfig(schema, {}) as Record<string, unknown>]) {
+      expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+      expect((out as { polluted?: unknown }).polluted).toBeUndefined();
+      expect(out).toEqual({ ok: 'd' });
+    }
+  });
+
+  it('mapSecretFields 跳过它：配置里同名的自有键不交给回调，结果的原型不变', () => {
+    const secret = JSON.parse('{"__proto__":{"type":"string","label":"S","secret":true}}') as ConfigSchema;
+    const config = JSON.parse('{"__proto__":"x-PLACEHOLDER"}') as Record<string, unknown>;
+    const seen: unknown[] = [];
+    const out = mapSecretFields(secret, config, value => {
+      seen.push(value);
+      return { $secret: 'k' };
+    });
+    expect(seen).toEqual([]);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+  });
+});
+
 describe('defaultsFrom 派生规则', () => {
   it('平面字段取 default；没写 default 的不产出键', () => {
     const schema: ConfigSchema = {

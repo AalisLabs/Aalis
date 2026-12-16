@@ -65,7 +65,7 @@ export interface ConfigProvider {
    * 会拒写时密钥文件也不写。save 会拒写的实现须同时提供它，否则被拒的那次保存已经把密钥写出去了
    */
   assertSavable?(): void;
-  /** 订阅外部对配置源的变更；返回 dispose */
+  /** 订阅外部对配置源的变更；返回 dispose。只供一个订阅方：配置文档（createConfigStore）订阅一次，别处不再订阅 */
   watch?(onChange: (next: ConfigDocument) => void): () => void;
 }
 
@@ -79,11 +79,22 @@ export interface SecretProvider {
  * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
  * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
  * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同这时各键的说明，见 config-notes.ts 的 describeConfig），兑现值
- * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
+ * 见 {@link Persisted}，失败原样以拒绝传出。插件拿到的 `save()` 由
  * host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
  * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
  */
+/** `persist` 的兑现值 */
+export interface Persisted {
+  /** 文档是否交给了 provider 落盘（provider 不提供 save 时为 false） */
+  readonly saved: boolean;
+  /**
+   * 文档写成之后删没人引用的键、那一次写密钥失败：不算保存失败（文档已经写成），这些键放回密钥存储、下次保存再删，
+   * 原因交给调用方记。没失败时没有这一项
+   */
+  readonly orphansKept?: { readonly keys: readonly string[]; readonly error: unknown };
+}
+
 export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
   /**
    * 原段里的引用缺省记成待删：落盘之后没人引用的键从密钥存储里删掉。`keepSecrets` 为 true 时不记，被这次写入去掉的引用
@@ -91,7 +102,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
    * 结果时这样调：它裁掉的是手改留下的 schema 外字段，不是宿主要删的引用
    */
   setPluginConfig(instanceId: string, next: Record<string, unknown>, opts?: { keepSecrets?: boolean }): void;
-  persist(notes: ConfigNotes): Promise<boolean>;
+  persist(notes: ConfigNotes): Promise<Persisted>;
   /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
   subscribe(fn: () => void): () => void;
   /** 通知订阅方文档被改了：下一个微任务里各调一次，期间再调的合并进这一次；只调那时还登记着的 */
@@ -111,6 +122,8 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
   watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
   readonly hasSecretStore: boolean;
+  /** 密钥存储落不落盘（它的 provider 给了 save）：不落盘时写进密钥存储的值只在内存里 */
+  readonly savesSecrets: boolean;
   /**
    * 文档形态解析成运行态：`doc` 缺省取该实例在文档里的配置；`staged` 是还没提交的写入，优先于存储。
    * 悬空的引用原样留着并列在 dangling 里。顶层带标记的字段（schema 里写了 `session`，判定见 isSessionField）不进运行态：
@@ -206,6 +219,7 @@ export function createConfigStore(
   };
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
+    savesSecrets: secrets?.provider?.save !== undefined,
     subscribe(fn) {
       const entry = { fn };
       subscribers.add(entry);
@@ -341,7 +355,8 @@ export function createConfigStore(
         writtenNotes = JSON.stringify(notes);
       }
       // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
-      // 不让保存报错，删掉的键放回去，下次保存再删
+      // 不让保存报错，删掉的键放回去，下次保存再删；原因随兑现值交给调用方记
+      let orphansKept: Persisted['orphansKept'];
       if (created.size + dropped.size > 0) {
         const onDisk = referencedKeys(written.plugins);
         const live = referencedKeys(config.plugins);
@@ -365,16 +380,17 @@ export function createConfigStore(
           try {
             await secretProvider.save(Object.fromEntries(writing));
             fileSecrets = writing;
-          } catch {
+          } catch (error) {
             for (const [key, { value, marks }] of removed) {
               values.set(key, value);
               if (unwritten.has(key)) pending.set(key, value);
               marks.add(key);
             }
+            orphansKept = { keys: [...removed.keys()], error };
           }
         }
       }
-      return provider?.save !== undefined;
+      return { saved: provider?.save !== undefined, ...(orphansKept && { orphansKept }) };
     },
     notesChanged: notes => writtenNotes !== undefined && writtenNotes !== JSON.stringify(notes),
     watch(onChange) {

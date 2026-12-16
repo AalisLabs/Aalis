@@ -226,7 +226,7 @@ describe('写入：host-config 的三个写方法', () => {
     w.host().set(key, { a: 1 });
     expect(Object.getPrototypeOf(w.store.getAll())).toBe(Object.prototype);
     expect(w.store.getAll()).toStrictEqual(before);
-    await expect(w.store.persist({ header: [], keys: [] })).resolves.toBe(true);
+    await expect(w.store.persist({ header: [], keys: [] })).resolves.toEqual({ saved: true });
     expect(w.saved.at(-1)).toStrictEqual(before);
     expect(w.notified.written).toBe(0);
   });

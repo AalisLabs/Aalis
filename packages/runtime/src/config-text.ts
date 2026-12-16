@@ -46,11 +46,20 @@ function isPlain(value: unknown): value is Plain {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** 序列元素的值：映射的键排序后的 JSON，键的先后不同的同一个映射认成同一个元素 */
-function identity(value: unknown): string {
-  return JSON.stringify(value, (_key, v) =>
-    isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
-  );
+/**
+ * 序列各元素的路径，读注释与挂回注释共用：`路径/元素的值#它是同值里的第几个`。元素的值取映射的键排序后的 JSON，
+ * 键的先后不同的同一个映射认成同一个元素
+ */
+function elementPaths(path: string, values: readonly unknown[]): string[] {
+  const seen = new Map<string, number>();
+  return values.map(value => {
+    const id = JSON.stringify(value, (_key, v) =>
+      isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+    );
+    const nth = seen.get(id) ?? 0;
+    seen.set(id, nth + 1);
+    return `${path}/${id}#${nth}`;
+  });
 }
 
 /** 这一串记号里第一个换行之前的注释：与值同在一行的才是行尾注释，换行之后的是整行注释 */
@@ -86,13 +95,9 @@ function collect(doc: Document, node: unknown, path: string, out: Carried): void
     }
     out.order.set(path, [...keys]);
   } else if (isSeq(node)) {
-    const values = node.toJS(doc) as unknown[];
-    const seen = new Map<string, number>();
+    const paths = elementPaths(path, node.toJS(doc) as unknown[]);
     for (const [index, item] of node.items.entries()) {
-      const id = identity(values[index]);
-      const nth = seen.get(id) ?? 0;
-      seen.set(id, nth + 1);
-      const child = `${path}/${id}#${nth}`;
+      const child = paths[index];
       const own = ownTrailing(item);
       if (own !== undefined) out.trailing.set(child, own);
       collect(doc, item, child, out);
@@ -179,14 +184,10 @@ export function renderConfigText(value: Plain, previous: string | null, notes: C
     }
     if (Array.isArray(item)) {
       const seq = new YAMLSeq(doc.schema);
-      const seen = new Map<string, number>();
-      for (const element of item) {
-        const id = identity(element);
-        const nth = seen.get(id) ?? 0;
-        seen.set(id, nth + 1);
-        const child = `${path}/${id}#${nth}`;
-        const node = valueNode(element, undefined, false, child);
-        attach(node, undefined, child);
+      const paths = elementPaths(path, item);
+      for (const [index, element] of item.entries()) {
+        const node = valueNode(element, undefined, false, paths[index]);
+        attach(node, undefined, paths[index]);
         seq.items.push(node);
       }
       return seq;

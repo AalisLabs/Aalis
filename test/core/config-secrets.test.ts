@@ -7,7 +7,7 @@ import {
   isConfigSaveRefused,
 } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
-import { installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
+import { alignConfigFile, installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import {
   type App,
   config,
@@ -1317,6 +1317,20 @@ describe('登记、同步与热重载', () => {
     expect(w.store.get('logLevel')).toBe('debug');
   });
 
+  it('密钥文件拒写、按文件核对之后文档又改了没保存，密钥文件再次拒写：第二次核对照样退回文件上那一份', async () => {
+    const w = world({ plugins: { p: {} } }, { other: 'x' });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    w.store.watch(() => {});
+    for (const _ of [1, 2]) {
+      w.failSecretsSave.times = 1;
+      await w.host().applyPluginConfig('p', { apiKey: 'typed-PLACEHOLDER' });
+      w.host().set('logLevel', 'debug');
+      w.emit.secrets?.({ other: 'x' });
+      expect(w.store.getPluginConfig('p')).toEqual({});
+      expect(w.store.get('logLevel')).toBe('error');
+    }
+  });
+
   it('密钥文件拒写之后又保存成功（文件被原样改回）：不再按文件核对，之后无关的外部改动不撤掉文档里没保存的改动', async () => {
     const w = world({ plugins: { p: {} } }, { other: 'x' });
     await registerFromDoc(w.app, w.store, probe('p').definition);
@@ -1547,6 +1561,32 @@ describe('只换了密钥文件的那一轮热重载', () => {
   });
 });
 
+describe('新键名与没有密钥存储的宿主', () => {
+  it('密钥存储里已有同名、没人引用的键：新键名避开它（加 -2），已有的值不动', async () => {
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1' } } },
+      { secrets: { values: { 'p.apiKey': 'old-PLACEHOLDER' } } },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    await host.applyPluginConfig('p', { model: 'm1', apiKey: 'new-PLACEHOLDER' });
+    expect(store.getPluginConfig('p').apiKey).toEqual({ $secret: 'p.apiKey-2' });
+    expect(host.unreferencedSecrets()).toEqual(['p.apiKey']);
+    expect(store.resolvePluginConfig('p', SCHEMA, { apiKey: { $secret: 'p.apiKey' } }).config.apiKey).toBe(
+      'old-PLACEHOLDER',
+    );
+  });
+
+  it('宿主没有密钥存储：setPluginConfig 照收密钥字段上的明文（密钥本来就以明文留在文档里）', async () => {
+    const { app, store } = hostedApp({ plugins: { p: { model: 'm1' } } });
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    app.bind({ hostConfig }).hostConfig.use.setPluginConfig('p', { model: 'm1', apiKey: 'plain-PLACEHOLDER' });
+    expect(store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: 'plain-PLACEHOLDER' });
+  });
+});
+
 describe('配置不落盘的宿主', () => {
   it('密钥存储落盘：removeSecret 之后 save()，键从密钥存储里删掉，写出的密钥文件里没有它', async () => {
     const saved: Record<string, unknown>[] = [];
@@ -1571,5 +1611,82 @@ describe('配置不落盘的宿主', () => {
     host.removeSecret('orphan');
     await host.save();
     expect(host.unreferencedSecrets()).toEqual([]);
+  });
+
+  it('密钥存储也只在内存里：提交的密钥明文、同步移进密钥存储的明文都不记「secrets.yaml」（没有写盘）', async () => {
+    const { logger, lines } = recorder();
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1' }, q: { apiKey: 'x-PLACEHOLDER' } } },
+      { logger, secrets: { values: {} } },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    expect((await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' })).status).toBe('applied');
+    const q = probe('q').definition;
+    const loader: PluginLoader = { discover: async () => [{ name: 'q', source: 'q' }], load: async () => q };
+    await createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store)).loadAll();
+    await macrotask();
+    expect(store.getPluginConfig('q').apiKey).toEqual({ $secret: 'q.apiKey' });
+    expect(lines.filter(line => line.includes('secrets.yaml'))).toEqual([]);
+  });
+
+  it('密钥存储落盘：提交的密钥明文写成之后照记「写进 secrets.yaml」', async () => {
+    const { logger, lines } = recorder();
+    const { app, store } = hostedApp(
+      { plugins: { p: { model: 'm1' } } },
+      { logger, secrets: { values: {}, provider: { save: () => {} } } },
+    );
+    apps.push(app);
+    await registerFromDoc(app, store, probe('p').definition);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    await host.applyPluginConfig('p', { model: 'm1', apiKey: 'x-PLACEHOLDER' });
+    expect(lines).toContain('info 已把 p 的 apiKey 写进 secrets.yaml（键 p.apiKey）');
+    expect(lines).not.toContain('info 配置已保存');
+  });
+});
+
+describe('文档写成之后删没人引用的键，那一次写密钥文件失败', () => {
+  const failing = (calls: { n: number }) => ({
+    save: () => {
+      if (calls.n++ > 0) throw new Error('写盘失败');
+    },
+  });
+
+  it('save() 照常兑现、记「配置已保存」，另记一条 warn 点名没删成的键；键留在密钥存储里，下次保存删掉', async () => {
+    const { logger, lines } = recorder();
+    const calls = { n: 1 };
+    const { app } = hostedApp(
+      { plugins: { gone: { apiKey: { $secret: 'k' } } } },
+      { logger, provider: { save: () => {} }, secrets: { values: { k: 'x-PLACEHOLDER' }, provider: failing(calls) } },
+    );
+    apps.push(app);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    host.removePluginConfig('gone');
+    await expect(host.save()).resolves.toBeUndefined();
+    expect(host.unreferencedSecrets()).toEqual(['k']);
+    expect(lines).toEqual([
+      'info 配置已保存',
+      'warn 密钥存储里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败',
+    ]);
+    calls.n = 0;
+    lines.length = 0;
+    await host.save();
+    expect(host.unreferencedSecrets()).toEqual([]);
+    expect(lines).toEqual(['info 配置已保存']);
+  });
+
+  it('配置同步的落盘遇到同一种失败：同样记那一条 warn', async () => {
+    const { logger, lines } = recorder();
+    const calls = { n: 1 };
+    const { app, store } = hostedApp(
+      { plugins: { gone: { apiKey: { $secret: 'k' } } } },
+      { logger, provider: { save: () => {} }, secrets: { values: { k: 'x-PLACEHOLDER' }, provider: failing(calls) } },
+    );
+    apps.push(app);
+    app.bind({ hostConfig }).hostConfig.use.removePluginConfig('gone');
+    alignConfigFile(app, store);
+    await macrotask();
+    expect(lines).toEqual(['warn 密钥存储里没人引用的键没删成，留到下次保存再删：k Error: 写盘失败']);
   });
 });

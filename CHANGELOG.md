@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/core（破坏性）：`ConfigStore.persist(notes)` 的兑现值由布尔值改为 `{ saved, orphansKept? }`（类型 `Persisted`）。`saved` 是原来的布尔值；文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，`orphansKept` 带上没删成的键与原因，宿主的保存与配置同步各记一条 warn 点名这些键（此前不记）。`ConfigStore` 另加只读的 `savesSecrets`（密钥存储落不落盘）：密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-commands、@aalis/plugin-authority、@aalis/plugin-i18n、@aalis/plugin-session-settings、@aalis/plugin-tools、@aalis/plugin-media、@aalis/plugin-webui-server、@aalis/plugin-user-relation：界面、终端与回给人的文字不再用间隔号分隔。标签与内容之间写冒号（「新会话：<名字>」「要执行一条命令：exec」），并列的几项写逗号（「已拒绝，<人>，14:02」「思考了 2.5 秒，420 token」），标题后的计数与名字后面限定它的名字写括号（「已结束（3）」「显示名（实例名）」「平台类型档「onebot（群）」」「组名（项名）」），按键提示之间空两格；英文界面同样换成对应的写法。代码里拼接的分隔取各包字典，跟着界面语言。WebUI 左栏组头的区分段与会话数、后台面板子会话的状态、用时与 token 之间只靠间距隔开。
 - @aalis/plugin-webui-client：回合在跑时，时间线最后一行写「正在处理」与这一轮开始以来的用时（一分钟内带一位小数，与思考那行同一个写法），不论她在想、在调工具还是在输出，回合停下就没有这一行。回复末尾原先的转圈去掉，在输出的回复改标 aria-busy。
 - @aalis/api-llm、@aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/plugin-llm-openai-account：服务商不给思考文字时也显示思考的用时。流式增量加 `hiddenReasoning`（一段思考的开始与结束），OpenAI 账号插件在推理条目开始与结束时交出它；时间线上是一行「正在思考」或「思考了」与用时，服务商报了思考 token 的带上，没有可展开的内容，刷新后照样在。一次模型调用的思考 token 只在这次调用只有一段思考时记上，原先记在最后一段上：不止一段时分不出各段用了多少。

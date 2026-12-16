@@ -22,7 +22,7 @@ import {
 } from '@aalis/schema-config';
 import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
-import { applyServicePreferences, type ConfigNotes, type ConfigStore } from './config-store.js';
+import { applyServicePreferences, type ConfigNotes, type ConfigStore, type Persisted } from './config-store.js';
 import { definitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
@@ -248,8 +248,8 @@ export function alignConfigFile(app: App, store: ConfigStore): void {
 }
 
 /**
- * 接管配置外部变更监听（provider 不支持 watch 时为 no-op）。应用开始停机之后到来的变更不再重载；监听在宿主根清理时
- * 摘掉（那时插件都已关完）。Node 宿主的 start 默认调用；自己装配的宿主可自行选择是否接。
+ * 接管配置外部变更监听（配置与密钥存储的 provider 都不支持 watch 时收不到变更）。应用开始停机之后到来的变更不再重载；
+ * 监听在宿主根清理时摘掉（那时插件都已关完）。Node 宿主的 start 默认调用；自己装配的宿主可自行选择是否接。
  */
 export function installConfigHotReload(
   app: App,
@@ -290,7 +290,8 @@ export function configToReload(
 
 /**
  * 宿主的插件配置政策，配置同步与 host-config 的 applyPluginConfig 共用：把 configSchema 派生的默认值深合并进配置，
- * 宿主裁剪时（缺省）按 configSchema 删掉 schema 外字段。`trimmed` 是删掉的字段路径（分组里的写成 `组.键`）。不改入参
+ * 宿主裁剪时（缺省）按 configSchema 删掉 schema 外字段；没有 configSchema、或它是空对象的不裁。`trimmed` 是删掉的字段
+ * 路径（分组里的写成 `组.键`）。不改入参
  */
 export function normalizePluginConfig(
   schema: PluginDefinition['configSchema'],
@@ -359,11 +360,24 @@ function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefi
   app.logger.warn(`配置校验：${id} 有 ${problems.length} 处问题：${detail}`);
 }
 
-/** 落盘；`moved` 是这批移进密钥存储的字段，写成之后才记：拒写或写失败时明文还在配置文件里 */
+/** 落盘之后删没人引用的键没删成（见 Persisted.orphansKept）：点名记一条 warn，配置同步与 host-config 的 save 同一句 */
+export function warnOrphansKept(app: App, { orphansKept }: Persisted): void {
+  if (orphansKept)
+    app.logger.warn(
+      `密钥存储里没人引用的键没删成，留到下次保存再删：${orphansKept.keys.join('、')}`,
+      orphansKept.error,
+    );
+}
+
+/**
+ * 落盘；`moved` 是这批移进密钥存储的字段，写成之后才记：拒写或写失败时明文还在配置文件里；密钥存储不落盘的宿主没有
+ * 写盘，不记
+ */
 function saveSyncedConfig(app: App, store: ConfigStore, moved: readonly string[], notes: ConfigNotes): void {
   store.persist(notes).then(
-    () => {
-      for (const line of moved) app.logger.info(`配置同步：已把 ${line}`);
+    result => {
+      if (store.savesSecrets) for (const line of moved) app.logger.info(`配置同步：已把 ${line}`);
+      warnOrphansKept(app, result);
     },
     err => {
       // 拒写是保护盘上外部修改的预期结果，与 host-config 的 save 同一口径：一行告警，不带栈

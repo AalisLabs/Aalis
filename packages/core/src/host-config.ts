@@ -24,6 +24,7 @@ import {
   type ConfigSyncOptions,
   configToReload,
   normalizePluginConfig,
+  warnOrphansKept,
   warnTrimmed,
 } from './config-sync.js';
 import { definitionOf } from './plugin-discovery.js';
@@ -65,8 +66,10 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   // 失败在这里记一笔并标记已处理：不 await 的调用方不会因一次落盘失败变成未处理拒绝、被宿主当致命错误退出
   const save = (): Promise<void> => {
     const done = (async () => {
+      const result = await store.persist(describeConfig(app, store));
       // 宿主不持久化时没有写盘，不记「已保存」
-      if (await store.persist(describeConfig(app, store))) app.logger.info('配置已保存');
+      if (result.saved) app.logger.info('配置已保存');
+      warnOrphansKept(app, result);
     })();
     done.catch(err => {
       // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈
@@ -145,8 +148,10 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       (saveError: unknown) => ({ saveError }),
     );
     if (failed) return { status: 'applied', reloaded, changed, trimmed, ...failed };
-    // 写成之后才记：落盘失败时值只在内存里
-    for (const { path, key } of placed) app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
+    // 写成之后才记：落盘失败时值只在内存里；密钥存储不落盘的宿主没有写盘，不记
+    if (store.savesSecrets)
+      for (const { path, key } of placed)
+        app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
     return { status: 'applied', reloaded, changed, trimmed };
   };
 
@@ -174,9 +179,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       },
       getPluginConfig: <T extends Record<string, unknown>>(instanceId: string) =>
         structuredClone(store.getPluginConfig<T>(instanceId)),
-      // 只收文档形态：查得到 schema 时，密钥字段上的明文（例如把 caps.config 原样写回）拒绝，不让原值进文档
+      // 只收文档形态：有密钥存储、查得到 schema 时，密钥字段上的明文（例如把 caps.config 原样写回）拒绝，不让原值进文档
       setPluginConfig: (instanceId, next) => {
-        assertSafePluginId(instanceId);
         assertPluginSection(instanceId, next);
         const schema = store.hasSecretStore ? definitionOf(app, instanceId)?.configSchema : undefined;
         const plain = plainSecretPaths(schema, next);

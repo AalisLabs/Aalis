@@ -396,6 +396,13 @@ describe('序列元素的行尾注释按元素的值认', () => {
       ['owners:', '  - c', '  - platform: p', '    userId: other', ''].join('\n'),
     );
   });
+
+  it('两个序列里有同值的元素：各自的行尾注释留在各自的序列里', () => {
+    const two = ['admins:', '  - a  # 管理', 'owners:', '  - a  # 主人', ''].join('\n');
+    expect(renderConfigText({ admins: ['a'], owners: ['a'] }, two, NO_NOTES)).toBe(
+      ['admins:', '  - a # 管理', '', 'owners:', '  - a # 主人', ''].join('\n'),
+    );
+  });
 });
 
 // ---- 随机比对 ----

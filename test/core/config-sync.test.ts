@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
+  configToReload,
   handleConfigChanged,
   installConfigHotReload,
   syncPluginDefaults,
@@ -450,24 +451,49 @@ describe('syncPluginDefaults 政策', () => {
     await app.stop();
   });
 
-  it('运行时写回的字段只要在 schema 里声明过就不会被裁（lastView 型）', async () => {
-    const mod = definePlugin({
-      name: 'p4',
-      configSchema: {
-        startupView: { type: 'string', label: '启动视图', default: 'last' },
-        lastView: { type: 'string', label: '上次视图', default: 'chat' },
-      },
-      apply() {},
-    });
-    const { app, store } = makeApp({ p4: { startupView: 'last', lastView: 'logs' } });
+  it('configSchema 是空对象的插件同没有 configSchema 的一样：配置段原样留着，不裁', async () => {
+    const mod = definePlugin({ name: 'p4', configSchema: {}, apply() {} });
+    const { app, store } = makeApp({ p4: { free: 1, nested: { x: true } } });
     await app.plugins.register(mod);
     syncPluginDefaults(app, store);
-    expect(store.getPluginConfig('p4').lastView).toBe('logs');
+    expect(store.getPluginConfig('p4')).toEqual({ free: 1, nested: { x: true } });
     await app.stop();
   });
 });
 
 describe('配置热重载编排（watch → 同政策裁剪 → reload）', () => {
+  it('等着卸载的后缀实例（配置段已删、卸载还没关完）：configToReload 不给新配置，也不记「正在重新加载」', async () => {
+    const lines: string[] = [];
+    const logger: Logger = { ...silentLogger(), info: (...a: unknown[]) => void lines.push(a.map(String).join(' ')) };
+    const { app, store } = hostedApp({ plugins: { 'p:a': { known: 1 } } }, { logger });
+    const cleaning = deferred();
+    const release = deferred();
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        reusable: true,
+        configSchema: { known: { type: 'number', label: 'K', default: 0 } },
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
+            return release.promise;
+          });
+        },
+      }),
+      { known: 1 },
+      'p:a',
+    );
+    store.removePluginConfig('p:a');
+    const unloading = app.plugins.unload('p:a');
+    await cleaning.promise;
+    expect(configToReload(app, store, 'p:a', '配置已变更')).toBeUndefined();
+    expect(lines).toEqual([]);
+    release.resolve();
+    await unloading;
+    await app.stop();
+  });
+
   it('服务偏好只应用文件里改了的：没变的那一项不改回管理动作在运行态设的偏好，改了的照常应用', async () => {
     let push: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(

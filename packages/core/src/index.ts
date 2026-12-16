@@ -17,6 +17,7 @@ export {
   createConfigStore,
   describeNonMapping,
   type KeyNote,
+  type Persisted,
   type SecretProvider,
   type SecretStoreInit,
 } from './config-store.js';

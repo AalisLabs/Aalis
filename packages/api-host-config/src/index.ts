@@ -97,8 +97,9 @@ export interface HostConfig {
    */
   getPluginConfig<T extends Record<string, unknown> = Record<string, unknown>>(instanceId: string): T;
   /**
-   * 只写文档、不改运行态。只收文档形态：config 须为纯对象（null、数组、标量抛错）；宿主查得到实例的 schema 时，密钥字段上的非空明文（例如把 `caps.config`
-   * 原样写回）抛错，不让原值进文档。存的是 config 的复制品。改配置要连运行态一起生效用 {@link HostConfig.applyPluginConfig}
+   * 只写文档、不改运行态。只收文档形态：config 须为纯对象（null、数组、标量抛错）；宿主有密钥存储、且查得到实例的 schema 时，
+   * 密钥字段上的非空明文（例如把 `caps.config` 原样写回）抛错，不让原值进文档。存的是 config 的复制品。改配置要连运行态一起
+   * 生效用 {@link HostConfig.applyPluginConfig}
    */
   setPluginConfig(instanceId: string, config: Record<string, unknown>): void;
   /**
