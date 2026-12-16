@@ -120,6 +120,18 @@ it('任务里的指令只在内容是人写下的时候执行：配置文件里�
   }
 });
 
+it.each(['', '  \t '])('工具、页面和服务拒绝空白任务名 %j，其他任务仍可查看', async name => {
+  const { svc, handlers, pages, mem } = await boot([{ ...basic, interval: 60 }]);
+  const job = { ...basic, name, interval: 600 };
+  const result = await handlers.get('scheduler_create_job')!(job, toolContext({ sessionId: 'target' }));
+  expect(JSON.parse(String(result)).error).toContain('名称不能为空');
+  expect((await pages.act('scheduler', 'createJob', { input: job })).status).not.toBe(200);
+  expect(() => svc.addJob(job)).toThrow('名称不能为空');
+  expect(() => svc.setJob(job)).toThrow('名称不能为空');
+  await expect(pages.data('scheduler', 'jobs')).resolves.toMatchObject([{ name: basic.name }]);
+  expect(mem.files.has(path)).toBe(false);
+});
+
 it.each([{}, { name: 'same' }])('静态任务重名时指出冲突，只投递第一条 %j', async fields => {
   const { pages, messages } = await boot(['a', 'b'].map(content => ({ ...fields, interval: 5, content })));
   await vi.advanceTimersByTimeAsync(5100);
@@ -241,6 +253,54 @@ it('同名 addJob 后重载前后应执行相同内容', async () => {
   await app.plugins.reload(schedulerPlugin.name);
   await vi.advanceTimersByTimeAsync(5001);
   expect(messages).toEqual(['first', 'first']);
+});
+
+it.each(['写入期间', '开始事件中'])('静态一次性任务在%s被删除，重载后仍可按时投递', async when => {
+  const { app, svc, host, service, mem, messages } = await boot([{ ...basic, runAt: soon }]);
+  const remove = () => {
+    svc.removeJob(basic.name);
+  };
+  const off = when === '开始事件中' ? host.events.use.on('scheduler:job:start', remove) : undefined;
+  const task = svc.triggerJob(basic.name);
+  if (when === '写入期间') remove();
+  expect(await task).toBe(false);
+  off?.();
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(messages).toEqual([]);
+  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({});
+  expect(service().getJobs()[0].enabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(messages).toEqual([basic.content]);
+});
+
+it('一次性任务正在投递时页面和工具说明正在执行，服务拒绝替换，执行完只投递一次并从页面消失', async () => {
+  const { svc, host, messages, pages, handlers, createPeriodic, mem } = await boot();
+  const { name, ...input } = { ...basic, runAt: soon };
+  expect((await pages.act('scheduler', 'createJob', { input: { name, ...input } })).status).toBe(200);
+  const gate = deferred();
+  host.events.use.on('inbound:message', () => gate.promise);
+  await vi.advanceTimersByTimeAsync(1000);
+  try {
+    expect(messages).toEqual(['first']);
+    expect(await pages.data('scheduler', 'jobs')).toMatchObject([{ name, editable: false }]);
+    const edit = await pages.act('scheduler', 'editJob', { rowKey: name, input });
+    expect(toSource(edit)).toMatchObject({ status: 500, body: { error: expect.stringContaining('正在执行') } });
+    expect(() => svc.setJob({ ...basic, interval: 5 })).toThrow('正在执行');
+    expect(JSON.parse(String(await createPeriodic())).error).toContain('正在执行');
+    const ctx = toolContext({ sessionId: basic.sessionId });
+    for (const action of ['pause', 'resume']) {
+      const reply = await handlers.get(`scheduler_${action}_job`)!({ name }, ctx);
+      expect(JSON.parse(String(reply))).toMatchObject({ ok: false, message: expect.stringContaining('正在执行') });
+      const page = await pages.act('scheduler', `${action}Job`, { rowKey: name });
+      expect(toSource(page)).toMatchObject({ body: { error: expect.stringContaining('正在执行') } });
+    }
+  } finally {
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(messages).toEqual(['first']);
+  expect(await pages.data('scheduler', 'jobs')).toEqual([]);
+  expect(JSON.parse(mem.files.get(path)!).jobs).toEqual([]);
 });
 
 it('一次性任务投递时存储中已写好执行记录', async () => {
@@ -426,7 +486,8 @@ it('一次性任务写入时同名重建不投递被替换的内容，也不删�
   await vi.advanceTimersByTimeAsync(0);
   const gate = delayWrites(mem);
   const task = svc.triggerJob('probe');
-  svc.setJob({ ...basic, content: 'second', interval: 5 });
+  svc.removeJob('probe');
+  svc.addJob({ ...basic, content: 'second', interval: 5 });
   gate.resolve();
   await task;
   await app.plugins.reload(schedulerPlugin.name);
@@ -486,7 +547,8 @@ it('一次性任务投递结束前同名重建不会误删新任务', async () =
   const { svc, host } = await boot();
   svc.addJob({ ...basic, runAt: soon });
   host.events.use.on('scheduler:job:done', () => {
-    svc.setJob({ ...basic, content: 'new', interval: 5 });
+    svc.removeJob('probe');
+    svc.addJob({ ...basic, content: 'new', interval: 5 });
   });
   await svc.triggerJob('probe');
   expect(svc.getJobs().map(j => j.content)).toEqual(['new']);
@@ -842,22 +904,31 @@ it.each(['写入期间', '开始事件中'])('动态任务在%s发现目标已�
   expect(JSON.parse(mem.files.get(path) ?? '{}')).toEqual({ jobs: [], onceFired });
 });
 
-it.each(['1e400', '0', '-1'])('存档含非有限正数间隔 %s 时拒读并保留原文件', async interval => {
-  const raw = JSON.stringify({ jobs: [{ ...basic, interval: 12345 }], onceFired: {} }).replace('12345', interval);
+it.each([
+  ['  ', '5', basic.name],
+  [basic.name, '1e400', 'other'],
+  [basic.name, '0', 'other'],
+  [basic.name, '-1', 'other'],
+])('存档中的任务名为 %j、间隔为 %s 时拒读并保留原文件', async (name, interval, nextName) => {
+  const raw = JSON.stringify({ jobs: [{ ...basic, name, interval: 12345 }], onceFired: {} }).replace('12345', interval);
   const { app, svc, mem, pages } = await boot([], memoryStorage({ [path]: raw }));
   expect(svc.getJobs()).toEqual([]);
   expect(pages.notices().map(n => n.id)).toContain('jobs-load');
-  svc.addJob({ ...basic, name: 'other', interval: 5 });
+  svc.addJob({ ...basic, name: nextName, interval: 5 });
   await app.plugins.reload(schedulerPlugin.name);
   expect(mem.files.get(path)).toBe(raw);
 });
 
-it.each(['remove', 'pause', 'resume'])('工具 %s 找不到任务时保留其他任务的状态', async action => {
+it.each([
+  ['remove', '任务不存在'],
+  ['pause', '不能暂停'],
+  ['resume', '不能恢复'],
+])('工具 %s 找不到任务时说明原因并保留其他任务的状态', async (action, reason) => {
   const { svc, handlers } = await boot();
   const paused = action === 'resume';
   svc.addJob({ ...basic, interval: 5, paused });
   const result = await handlers.get(`scheduler_${action}_job`)!({ name: 'missing' }, toolContext({ sessionId: 's' }));
-  expect(JSON.parse(String(result))).toMatchObject({ ok: false });
+  expect(JSON.parse(String(result))).toMatchObject({ ok: false, message: expect.stringContaining(reason) });
   expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused }]);
 });
 

@@ -209,14 +209,17 @@ it.each([
   expect(projectFiles(files)).toEqual(before);
 });
 
-it.each(['只写入清单', '实装包名不符'])('更新后%s时还原两份清单且不重启', async issue => {
-  const { manager, restart, files } = await boot(files => {
-    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '1.0.1' } }));
+it.each(['只写入清单', '实装包名不符', '目标只在开发依赖中'])('更新后%s时还原两份清单且不重启', async issue => {
+  const { manager, restart, files, reads } = await boot(files => {
+    const devOnly = issue === '目标只在开发依赖中';
+    files.set(pkg, JSON.stringify({ [devOnly ? 'devDependencies' : 'dependencies']: { [plugin]: '1.0.1' } }));
     files.set(lock, tree('1.0.1'));
+    if (devOnly) upgrade(files);
     if (issue === '实装包名不符') files.set(manifest, JSON.stringify({ name: 'other', version: '1.0.1' }));
   });
   const before = projectFiles(files);
   expect((await manager.update([{ name: plugin, version: '1.0.1' }])).ok).toBe(false);
+  expect(JSON.parse(reads.at(-1)!).version).toBe(issue === '只写入清单' ? '1.0.0' : '1.0.1');
   expect(restart).not.toHaveBeenCalled();
   expect(projectFiles(files)).toEqual(before);
 });

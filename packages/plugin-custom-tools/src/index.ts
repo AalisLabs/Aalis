@@ -70,21 +70,39 @@ interface ToolDef {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const schemaTypes = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
+const schemaTypes = new Set<unknown>(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
 
-function checkTypes(schema: unknown, path: string): void {
+function checkSchema(schema: unknown, path = 'parameters'): void {
   if (!isRecord(schema)) throw new Error(`参数 ${path} 的写法要是对象，如 { type: string, description: ... }`);
-  const { type, properties, items } = schema;
-  const valid = Array.isArray(type)
-    ? type.length > 0 && new Set(type).size === type.length && type.every(name => schemaTypes.has(name))
-    : type === undefined || (typeof type === 'string' && schemaTypes.has(type));
-  if (!valid) throw new Error(`参数 ${path} 的 type 要是 JSON Schema 类型名或不重复的非空类型名数组`);
-  if (isRecord(properties)) {
-    for (const [name, child] of Object.entries(properties)) checkTypes(child, `${path}.${name}`);
+  const { type, properties, required, items } = schema;
+  const root = path === 'parameters';
+  if (root) {
+    if (type !== 'object' || properties === undefined)
+      throw new Error('parameters 要写成 type: object、带 properties 对象的 JSON Schema');
+  } else {
+    const valid = Array.isArray(type)
+      ? type.length > 0 && new Set(type).size === type.length && type.every(name => schemaTypes.has(name))
+      : type === undefined || schemaTypes.has(type);
+    if (!valid) throw new Error(`参数 ${path} 的 type 要是 JSON Schema 类型名或不重复的非空类型名数组`);
   }
-  if (Array.isArray(items)) {
-    for (const [i, child] of items.entries()) checkTypes(child, `${path}.items[${i}]`);
-  } else if (items !== undefined) checkTypes(items, `${path}.items`);
+  if (properties !== undefined) {
+    if (!isRecord(properties)) throw new Error(`${path}.properties 要是对象`);
+    for (const [name, child] of Object.entries(properties)) {
+      if (root && !PARAM.test(name))
+        throw new Error(`参数名 ${name} 要由字母、数字与 _ 组成、不以数字开头（它是环境变量 ARG_${name}）`);
+      if (root && name === APPROVAL_PARAM) throw new Error(`参数名 ${APPROVAL_PARAM} 留给出沙箱申请`);
+      checkSchema(child, `${path}.${name}`);
+    }
+  }
+  if (required !== undefined) {
+    if (!Array.isArray(required) || !required.every(key => typeof key === 'string'))
+      throw new Error(`${path}.required 要是字符串数组`);
+    for (const key of required) {
+      if (!properties || !Object.hasOwn(properties, key))
+        throw new Error(`${path}.required 中的 ${key} 没有在同层 properties 中声明`);
+    }
+  }
+  if (items !== undefined) checkSchema(items, `${path}.items`);
 }
 
 /** 校验 tool.yaml 的内容，交回定义；不合法时抛错，消息是原因 */
@@ -94,23 +112,13 @@ function checkDef(raw: unknown): ToolDef {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('name 要由字母、数字、_ 与 - 组成，1 到 64 个字符');
   if (typeof description !== 'string' || !description.trim()) throw new Error('description 要是非空字符串');
   if (typeof command !== 'string' || !command.trim()) throw new Error('command 要是非空字符串');
-  if (!isRecord(parameters) || parameters.type !== 'object' || !isRecord(parameters.properties))
-    throw new Error('parameters 要写成 type: object、带 properties 对象的 JSON Schema');
-  const { required } = parameters;
-  if (required !== undefined && (!Array.isArray(required) || !required.every(key => typeof key === 'string')))
-    throw new Error('parameters.required 要是字符串数组');
-  for (const key of Object.keys(parameters.properties)) {
-    if (!PARAM.test(key))
-      throw new Error(`参数名 ${key} 要由字母、数字与 _ 组成、不以数字开头（它是环境变量 ARG_${key}）`);
-    if (key === APPROVAL_PARAM) throw new Error(`参数名 ${APPROVAL_PARAM} 留给出沙箱申请`);
-  }
   // 先排除循环引用，再沿 properties 与 items 核对类型。
   try {
     JSON.stringify(parameters);
   } catch (err) {
     throw new Error(`parameters 无法序列化为 JSON：${errorText(err)}`);
   }
-  checkTypes(parameters, 'parameters');
+  checkSchema(parameters);
   return {
     declaration: { name, description, parameters: parameters as ToolDef['declaration']['parameters'] },
     command,
@@ -312,20 +320,14 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     }
   }
 
-  // 全局和项目都能占用同一个名字。审批通过后，同名文件夹从核对到重读登记依次执行，失败只交给本次调用。
-  const pendingWrites = new Map<string, Promise<void>>();
-  async function changeFolder(folder: string, levels: Level[], act: () => Promise<void>): Promise<void> {
-    const name = basename(folder).toLowerCase();
-    const current = Promise.allSettled([pendingWrites.get(name)]).then(async () => {
+  // 目录名与工具名可以不同。审批通过后，所有目录共用一条队列，撞名检查、落盘和重读登记依次完成。
+  let pendingWrite: Promise<void> | undefined;
+  function changeFolder(levels: Level[], act: () => Promise<void>): Promise<void> {
+    pendingWrite = Promise.allSettled([pendingWrite]).then(async () => {
       await act();
       await Promise.all(levels.map(level => level.follower.reread()));
     });
-    pendingWrites.set(name, current);
-    try {
-      await current;
-    } finally {
-      if (pendingWrites.get(name) === current) pendingWrites.delete(name);
-    }
+    return pendingWrite;
   }
 
   /**
@@ -334,13 +336,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
    */
   function folderOf(level: Level, folder: string, name: string): RegisteredTool['folder'] {
     const remove = () =>
-      changeFolder(folder, [level], async () => {
+      changeFolder([level], async () => {
         await currentTool(folder, name);
         await removeWithin(level.dir, folder);
       });
     if (level.place === undefined) return { dir: folder, remove };
     const promote = () =>
-      changeFolder(folder, [level, global], async () => {
+      changeFolder([level, global], async () => {
         checkClash(name, undefined, { pluginName: self, place: level.place });
         await currentTool(folder, name);
         await moveWithin(level.dir, folder, globalDir);
@@ -515,7 +517,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       ...removed.map(path => ({ effect: 'write' as const, path, whole: true })),
     ];
     const view = await openLocal(callCtx, targets);
-    await changeFolder(folder, [level], async () => {
+    await changeFolder([level], async () => {
       let yaml: string | undefined;
       if (creating) {
         checkClash(change.name, level.place);
@@ -669,7 +671,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     },
     handler: onTool(async ({ entry, folder, level }, callCtx) => {
       const view = await openLocal(callCtx, [{ effect: 'write', path: folder, whole: true }]);
-      await changeFolder(folder, [level], async () => {
+      await changeFolder([level], async () => {
         await currentTool(folder, entry.name);
         await view.delete(folder);
       });
@@ -700,7 +702,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       ];
       checkClash(entry.name, undefined, entry);
       const view = await openLocal(callCtx, ends);
-      await changeFolder(folder, [level, global], async () => {
+      await changeFolder([level, global], async () => {
         checkClash(entry.name, undefined, entry);
         await currentTool(folder, entry.name);
         await view.move(folder, to);

@@ -134,10 +134,12 @@ export default definePlugin({
 
     // 站点可能先公开新版本，再交回发布结果。同一作品的下一次判定要等发布者记完主人。
     const publishing = new Map<string, Promise<string>>();
+    const waitForPublish = (path: string) => Promise.allSettled([publishing.get(path)]);
 
     /** 这件作品现在的主人：记录的版本是 version 时才算 */
     async function holdersOf(path: string, version: string): Promise<Holders | undefined> {
-      await Promise.allSettled([publishing.get(path)]);
+      // 查询版本期间也可能有发布开始，站点已经返回的版本仍要等主人写入。
+      await waitForPublish(path);
       let raw: string;
       try {
         raw = String(await storage.use.own.readFile(path, 'utf8'));
@@ -234,12 +236,13 @@ export default definePlugin({
       async (args, ctx) => {
         const { name, destination: id } = args as WorkArgs;
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
-        const entry = destination(id),
-          m = entry.use.management;
-        const identity = m.identity;
-        const before = await m.get(name, ctx.signal);
+        const entry = destination(id);
+        const { identity } = entry.use.management;
+        const path = holdingPath(identity, name);
+        await waitForPublish(path);
+        const before = await currentSite(entry.id, identity).get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
-        const holders = await holdersOf(holdingPath(identity, name), before.version);
+        const holders = await holdersOf(path, before.version);
         const verdict = await ctx.approveFor([workJudgment(holders)]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
         await currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal);
@@ -253,18 +256,18 @@ export default definePlugin({
       type PublishArgs = WorkArgs & { path: string; expectedVersion?: string };
       const { name, destination: id, path: directory, expectedVersion } = args as PublishArgs;
       const entry = destination(id);
-      const initial = entry.use.management;
-      const initialIdentity = initial.identity;
+      const initialIdentity = entry.use.management.identity;
       if (!WORK_NAME.test(name)) {
         throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
       }
       // 这个目的地发不了这个名字的（如与生产分支同名），交判定、读文件之前就拒
       await entry.use.urlOf(name, ctx.signal);
-      const before = await initial.get(name, ctx.signal);
+      const path = holdingPath(initialIdentity, name);
+      if (mode === 'update') await waitForPublish(path);
+      const before = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
       if (mode === 'update' && (!before || before.version !== expectedVersion))
         throw new Error('作品版本不匹配；请重新查询后更新');
-      const path = holdingPath(initialIdentity, name);
       const holders = before ? await holdersOf(path, before.version) : undefined;
 
       const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
@@ -299,7 +302,7 @@ export default definePlugin({
         read.push({ path: file.rel, bytes });
       }
 
-      const current = Promise.allSettled([publishing.get(path)]).then(async () => {
+      const current = waitForPublish(path).then(async () => {
         ctx.signal?.throwIfAborted();
         const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
         if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');

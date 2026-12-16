@@ -158,8 +158,12 @@ describe('动态一次性任务执行途中', () => {
     s.svcOf().addJob({ ...job('zz-once'), runAt: new Date(Date.now() - 1000).toISOString() });
     await s.delivering.promise;
     const later = new Date(Date.now() + 3_600_000).toISOString();
-    s.svcOf().setJob({ ...job('zz-once'), runAt: later });
-    s.release.resolve();
+    try {
+      expect(s.svcOf().removeJob('zz-once')).toBe(true);
+      s.svcOf().addJob({ ...job('zz-once'), runAt: later });
+    } finally {
+      s.release.resolve();
+    }
     await settle();
 
     expect(s.svcOf().getJobs()).toMatchObject([{ name: 'zz-once', runAt: later }]);

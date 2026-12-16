@@ -50,6 +50,7 @@ interface Harness {
   /** 内存 storage 里的文件：看落盘结果 */
   files: Map<string, string>;
   warns: string[];
+  infos: string[];
 }
 
 async function withScheduler(
@@ -66,10 +67,12 @@ async function withScheduler(
 ) {
   const hub = new LogHub();
   const warns: string[] = [];
+  const infos: string[] = [];
   const off = hub.onEntry((e: LogEntry) => {
     if (e.level === 'warn') warns.push(e.message);
+    if (e.level === 'info') infos.push(e.message);
   });
-  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   const host = app.bind(uses);
   const store = memoryStorage();
@@ -117,6 +120,7 @@ async function withScheduler(
       svc,
       files: store.files,
       warns,
+      infos,
     });
   } finally {
     await app.stop().catch(() => {});
@@ -133,6 +137,34 @@ const saved = (name = 'j') => ({
 const refused = (status: number, error: string | RegExp) => ({
   status,
   body: { error: typeof error === 'string' ? error : expect.stringMatching(error) },
+});
+
+it('存档与配置重名或多条同名时逐条告警，只加载第一条动态任务并按实际数量报告', async () => {
+  const job = { ...base, interval: 60, people: [] };
+  const jobs = ['first', 'second', 'third'].map(content => ({ ...job, content }));
+  await withScheduler(
+    async ({ app, warns, infos, svc, jobs, files }) => {
+      expect(warns.filter(line => line.includes('重名'))).toEqual([
+        expect.stringContaining('「j」'),
+        expect.stringContaining('「j」'),
+        expect.stringContaining('「fixed」'),
+      ]);
+      expect(infos).toContain('已加载 1 个持久化任务');
+      expect(infos).toContain('计划任务调度器已启动 (2 个任务)');
+      expect(jobs().map(j => j.content)).toEqual(['config', 'first']);
+      svc()!.addJob({ ...job, name: 'new', content: 'added' });
+      await app.plugins.reload(schedulerPlugin.name);
+      expect(JSON.parse(files.get('data:/scheduler-jobs.json')!).jobs).toMatchObject([
+        { content: 'first' },
+        { content: 'added' },
+      ]);
+      expect(jobs().map(j => j.content)).toEqual(['config', 'first', 'added']);
+    },
+    {
+      jobs: [{ ...job, name: 'fixed', content: 'config' }],
+      persisted: { jobs: [...jobs, { ...job, name: 'fixed' }], onceFired: {} },
+    },
+  );
 });
 
 describe('计划任务页的登记', () => {
@@ -282,6 +314,32 @@ describe('新建', () => {
       expect(jobs()).toEqual([]);
       expect(files.has('data:/scheduler-jobs.json')).toBe(false);
       expect(pages.notices(), '拒收的输入不该再发「没有排上」').toEqual([]);
+    });
+  });
+
+  it('页面去掉名称首尾空白，页面与工具去掉 cron 和 runAt 的首尾空白', async () => {
+    await withScheduler(async ({ create, createByTool, jobs }) => {
+      const runAt = new Date(Date.now() + 3600000).toISOString();
+      expect(await create({ ...base, name: '  j  ', cron: '  @daily  ' })).toEqual(saved());
+      expect(await createByTool({ name: 'once', content: 'x', runAt: ` ${runAt} ` })).toMatchObject({ ok: true });
+      expect(jobs()).toMatchObject([
+        { name: 'j', cron: '@daily' },
+        { name: 'once', runAt },
+      ]);
+    });
+  });
+
+  it('会话达到二十个任务时拒绝新建，仍可编辑已有任务', async () => {
+    await withScheduler(async ({ create, pages, svc, jobs }) => {
+      for (let i = 0; i < 20; i++) svc()!.addJob({ ...base, name: String(i), interval: 60 });
+      expect(toSource(await create({ ...base, interval: 60 }))).toEqual(refused(500, /上限/));
+      const edited = await pages.act('scheduler', 'editJob', {
+        rowKey: '0',
+        input: { sessionId: base.sessionId, interval: 120, content: '编辑' },
+      });
+      expect(edited.status).toBe(200);
+      expect(jobs()).toHaveLength(20);
+      expect(jobs().find(job => job.name === '0')?.interval).toBe(120);
     });
   });
 

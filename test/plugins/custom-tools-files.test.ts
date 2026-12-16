@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -8,19 +8,32 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const base = { name: 'demo', description: '原说明', command: 'echo one' };
-async function boot(initial: object = base, beforeWrite?: (text: string) => Promise<void>) {
+async function boot(
+  initial: object = base,
+  beforeWrite?: (text: string) => Promise<void>,
+  beforeMove?: () => Promise<void>,
+) {
   const dir = await mkdtemp(join(tmpdir(), 'custom-tools-'));
   const dispose: Array<() => void> = [];
   onTestFinished(async () => {
     for (const fn of dispose) fn();
     await rm(dir, { recursive: true, force: true });
   });
-  const file = join(dir, 'demo/tool.yaml');
-  await mkdir(dirname(file));
+  const listWorkspaces = () => ['p', 'q'].map(id => ({ id, root: join(dir, id) }));
+  const file = beforeMove ? join(dir, 'p/.aalis/tools/folder/tool.yaml') : join(dir, 'demo/tool.yaml');
+  await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(initial));
-  type Entry = { definition: { function: { name: string } }; handler: (args: object, ctx: object) => Promise<string> };
+  type Entry = {
+    place?: string;
+    definition: { function: { name: string } };
+    handler: (args: object, ctx: object) => Promise<string>;
+  };
   const registry = new Map<string, Entry>();
   const local = () => ({
+    async move(source: string, target: string) {
+      await beforeMove?.();
+      await rename(source, target);
+    },
     delete: (path: string) => rm(path, { recursive: true }),
     async writeFile(path: string, content: string, opt?: { exclusive?: boolean }) {
       await beforeWrite?.(content);
@@ -33,9 +46,12 @@ async function boot(initial: object = base, beforeWrite?: (text: string) => Prom
     register(entry: Entry) {
       const name = entry.definition.function.name;
       registry.set(name, entry);
-      return () => registry.delete(name);
+      return () => {
+        if (registry.get(name) === entry) registry.delete(name);
+      };
     },
-    getAll: () => Array.from(registry.keys(), name => ({ name, alias: name, pluginName: custom.name })),
+    getAll: () =>
+      Array.from(registry, ([name, entry]) => ({ name, alias: name, place: entry.place, pluginName: custom.name })),
   };
   await custom.apply({
     lifecycle: { use: { id: custom.name, onDispose: (fn: () => void) => dispose.push(fn) } },
@@ -43,13 +59,16 @@ async function boot(initial: object = base, beforeWrite?: (text: string) => Prom
     logger: { use: silentLogger() },
     storage: { use: { content: { mkdir: async () => {}, resolveLocalPath: async () => dir }, local } },
     reach: { use: { shareReadRoot() {}, forCall: async () => ({ require: async () => ({ allowed: true }) }) } },
-    sessionManager: { present: false },
+    sessionManager: {
+      present: !!beforeMove,
+      use: { listWorkspaces, placeOf: (id: string) => ({ key: `workspace:${id}` }) },
+    },
     hooks: { use: { middleware() {} } },
     tools: { use: tools },
     webui: { use: { notify: () => ({ clear() {} }) } },
   } as never);
-  const call = async (name: string, args: object) =>
-    JSON.parse(await registry.get(`custom_tool_${name}`)!.handler(args, { sessionId: 's' }));
+  const call = async (name: string, args: object, sessionId = 's') =>
+    JSON.parse(await registry.get(`custom_tool_${name}`)!.handler(args, { sessionId }));
   return { call, registry, file, dir };
 }
 
@@ -104,22 +123,39 @@ async function pauseWrite(marker: string) {
     waiting.resolve();
     await resume.promise;
   });
-  async function resumeAfterOther() {
-    const other = await tools.call('create', { ...base, name: 'other', files: [{ relPath: 'data', content: 'ok' }] });
-    resume.resolve();
-    expect(other.ok).toBe(true);
-  }
-  return { ...tools, waiting: waiting.promise, resumeAfterOther };
+  return { ...tools, waiting: waiting.promise, resume: resume.resolve };
 }
 
-it('同名并发新建只写入先到的定义和附件，其他目录不用等待', async () => {
-  const { call, dir, waiting, resumeAfterOther } = await pauseWrite('first');
+it('工具名与目录名不同时，提升完成后另一项目的同名新建被拒绝', async () => {
+  const started = deferred();
+  const gate = deferred();
+  const write = vi.fn(async () => {});
+  const { call, dir, registry } = await boot(base, write, async () => {
+    started.resolve();
+    await gate.promise;
+  });
+  const promote = call('promote', { name: 'demo' }, 'p');
+  await started.promise;
+  const create = call('create', base, 'q');
+  const other = call('create', { ...base, name: 'other' }, 'q');
+  await new Promise(resolve => setImmediate(resolve));
+  expect.soft(write).not.toHaveBeenCalled();
+  gate.resolve();
+  expect((await promote).ok).toBe(true);
+  expect([(await other).ok, registry.get('other')?.place]).toEqual([true, 'workspace:q']);
+  expect((await create).error).toContain('已有同名的工具 demo');
+  expect(parse(await readFile(join(dir, 'folder/tool.yaml'), 'utf8'))).toEqual(base);
+  await expect(readFile(join(dir, 'q/.aalis/tools/demo/tool.yaml'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('同名并发新建只写入先到的定义和附件', async () => {
+  const { call, dir, waiting, resume } = await pauseWrite('first');
   const create = (content: string) =>
     call('create', { ...base, name: 'extra', description: content, files: [{ relPath: 'data', content }] });
   const first = create('first');
   await waiting;
   const second = create('second');
-  await resumeAfterOther();
+  resume();
   expect((await first).ok).toBe(true);
   expect((await second).error).toBeDefined();
   expect(parse(await readFile(join(dir, 'extra/tool.yaml'), 'utf8')).description).toBe('first');
@@ -127,11 +163,11 @@ it('同名并发新建只写入先到的定义和附件，其他目录不用等�
 });
 
 it.each(['update', 'delete'])('同一目录更新尚未写完时，后到的 %s 按先后次序执行', async action => {
-  const { call, file, waiting, resumeAfterOther } = await pauseWrite('先写');
+  const { call, file, waiting, resume } = await pauseWrite('先写');
   const first = call('update', { name: 'demo', description: '先写' });
   await waiting;
   const next = call(action, { name: 'demo', command: 'echo two' });
-  await resumeAfterOther();
+  resume();
   expect((await first).ok).toBe(true);
   expect((await next).ok).toBe(true);
   if (action === 'delete') await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -139,14 +175,14 @@ it.each(['update', 'delete'])('同一目录更新尚未写完时，后到的 %s 
 });
 
 it('队首完成后，第三次修改仍要等正在写入的队尾', async () => {
-  const { call, file, waiting, resumeAfterOther } = await pauseWrite('echo two');
+  const { call, file, waiting, resume } = await pauseWrite('echo two');
   const update = (fields: object) => call('update', { name: 'demo', ...fields });
   const first = update({ description: '先写' });
   const second = update({ command: 'echo two' });
   await first;
   await waiting;
   const third = update({ description: '最后' });
-  await resumeAfterOther();
+  resume();
   expect((await second).ok).toBe(true);
   expect((await third).ok).toBe(true);
   expect(parse(await readFile(file, 'utf8'))).toMatchObject({ description: '最后', command: 'echo two' });
@@ -198,6 +234,34 @@ it('附件之间有文件和目录冲突时新建失败不留下生效的工具'
 it.each([{ required: 42 }, { required: [3] }])('参数表的必填项声明无效时不登记工具 %j', async ({ required }) => {
   const { registry } = await boot({ ...base, parameters: { type: 'object', properties: {}, required } });
   expect(registry.has('demo')).toBe(false);
+});
+
+it.each([
+  [{ properties: [] }, 'properties'],
+  [{ required: 42 }, 'required'],
+  [{ properties: { 1: {} }, required: [1] }, 'required'],
+  [{ required: ['missing'] }, 'required'],
+  [{ properties: { valid: {} }, required: ['valid', 'constructor'] }, 'required'],
+  [{ items: [{ type: 'string' }] }, 'items'],
+  [{ items: { type: 'strnig' } }, 'items'],
+] as const)('新建与修改拒绝内层参数 %j，指出位置且不写文件', async (schema, field) => {
+  const { call, dir, file } = await boot();
+  const parameters = { type: 'object', properties: { options: { items: schema } } };
+  const path = `parameters.options.items.${field}`;
+  expect((await call('create', { ...base, name: 'other', parameters })).error).toContain(path);
+  expect((await call('update', { name: 'demo', parameters })).error).toContain(path);
+  expect(await readFile(file, 'utf8')).toBe(JSON.stringify(base));
+  await expect(readFile(join(dir, 'other/tool.yaml'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('必填项只匹配本层的属性，嵌套属性不受环境变量命名限制', async () => {
+  const { call, file } = await boot();
+  const child = { properties: { 'a-b': {} }, required: ['a-b'] };
+  const parameters = { type: 'object', properties: { options: child }, required: ['a-b'] };
+  expect((await call('update', { name: 'demo', parameters })).error).toContain('parameters.required');
+  parameters.required = ['options'];
+  expect((await call('update', { name: 'demo', parameters })).ok).toBe(true);
+  expect(parse(await readFile(file, 'utf8')).parameters).toEqual(parameters);
 });
 
 it('定义被同目录其他工具替换后不以原名写回', async () => {

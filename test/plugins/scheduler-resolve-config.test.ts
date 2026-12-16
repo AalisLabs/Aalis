@@ -10,6 +10,10 @@ const resolveParsedConfig = (raw: Record<string, unknown>) => resolveConfig(pars
 // ════════════════════════════════════════════════════════════
 
 describe('resolveConfig 静态任务字段透传', () => {
+  it.each(['', '  '])('明确写了空白任务名 %j 时拒绝配置', name => {
+    expect(() => resolveParsedConfig({ jobs: [{ name, interval: 60 }] })).toThrow('名称不能为空');
+  });
+
   it('保留 runAt / people / timeZone（此前被丢弃）', () => {
     const cfg = resolveParsedConfig({
       jobs: [

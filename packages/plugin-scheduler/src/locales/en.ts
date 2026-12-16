@@ -85,7 +85,7 @@ export default defineLocale<Source>()({
     'The target session of task {name} has been deleted, so it did not run and the task has been deleted',
   triggered: 'Ran {name}',
   pause: 'Pause',
-  invalidInterval: 'The interval must be a number',
+  oneShotRunning: 'One-time task {name} is running and cannot be edited',
   invalidZone: 'Invalid time zone {timeZone}',
   invalidTime: 'Invalid one-time execution date',
   cannotResume: 'The task is missing or disabled and cannot be resumed',

@@ -154,8 +154,11 @@ export function findServiceDependents(
         p.state === 'deactivating' ||
         (p.state === 'pending' && unmet.get(p.instanceId)?.lacking.length === 0)),
   );
+  if (starting) {
+    for (const svc of declared(targetName)) providedByTarget.add(svc);
+  }
   const dependents = new Set<string>();
-  for (const svc of new Set([...providedByTarget, ...(starting ? declared(targetName) : [])])) {
+  for (const svc of providedByTarget) {
     if (providedByOthers.has(svc)) continue; // 还有别的登记方在提供，删了不致命
     for (const p of status) {
       if (
@@ -376,29 +379,48 @@ export function stripVersion(spec: string): string {
  * 这是 npm 自己维护的、对**实际 node_modules 树**的记录，比 package.json 的范围声明精确，
  * 也比逐个读 `node_modules/<name>/package.json` 便宜（一次读盘拿全树）。
  *
- * 以相对安装路径区分同一包的不同副本。嵌套依赖参与版本比较，回滚时不能按裸名装到顶层。
+ * 以相对安装路径区分同一包的不同副本。两次读取把依赖声明和实际嵌套路径汇入同一集合，包含拆分和合并的副本。
  *
  * 文件不存在（pnpm/yarn 装的工程，它们不写这个文件）或坏 JSON 时返回空 Map，调用方退化为
  * 「只钉被点名的包」——不如全树精确，但不会更糟。
  */
-async function readInstalledTree(
-  deps: Pick<PackageManagerDeps, 'readText'>,
-  root: string,
-): Promise<Map<string, string>> {
+async function readInstalledTree(deps: Pick<PackageManagerDeps, 'readText'>, root: string, dependencies: Set<string>) {
   const out = new Map<string, string>();
   const text = await deps.readText(`${root}/node_modules/.package-lock.json`);
   if (text === undefined) return out;
   try {
-    const parsed = JSON.parse(text) as { packages?: Record<string, { version?: unknown }> };
-    for (const [path, entry] of Object.entries(parsed.packages ?? {})) {
+    const parsed = JSON.parse(text);
+    for (const [path, entry] of Object.entries<{
+      version: string;
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+    }>(parsed.packages ?? {})) {
       if (!path.startsWith('node_modules/')) continue;
       const name = path.slice('node_modules/'.length);
-      if (typeof entry?.version === 'string') out.set(name, entry.version);
+      if (typeof entry?.version !== 'string') continue;
+      out.set(name, entry.version);
+      if (name.includes('/node_modules/')) dependencies.add(name);
+      for (const group of [entry.dependencies, entry.optionalDependencies, entry.peerDependencies]) {
+        if (!group) continue;
+        for (const dep of Object.keys(group)) dependencies.add(`${name}/node_modules/${dep}`);
+      }
     }
   } catch {
     /* 坏 JSON：当作读不到 */
   }
   return out;
+}
+
+// 从包所在目录逐级向上找同名副本，作用域名中的斜杠属于包名。
+function resolvedVersion(tree: Map<string, string>, path: string) {
+  const parts = path.split('/node_modules/');
+  let version = tree.get(path);
+  while (version === undefined && parts.length > 1) {
+    parts.splice(-2, 1);
+    version = tree.get(parts.join('/node_modules/'));
+  }
+  return version;
 }
 
 /**
@@ -423,13 +445,11 @@ const SPEC_ARGV_BUDGET = 128 * 1024;
 export function buildUpdateSpecs(
   targets: readonly UpdateTarget[],
 ): { specs: string[]; error?: undefined } | { specs?: undefined; error: TextRef } {
-  if (!Array.isArray(targets) || targets.length === 0) return { error: t('noTargets') };
+  if (targets.length === 0) return { error: t('noTargets') };
   const specs: string[] = [];
   const seen = new Set<string>();
   let bytes = 0;
-  for (const target of targets) {
-    const name = typeof target?.name === 'string' ? target.name : '';
-    const version = typeof target?.version === 'string' ? target.version : '';
+  for (const { name, version } of targets) {
     if (!PKG_NAME_RE.test(name)) return { error: t('badName', { name: JSON.stringify(name) }) };
     if (!VERSION_RE.test(version)) return { error: t('badVersion', { name, version: JSON.stringify(version) }) };
     // 同名多版本会让 npm 取最后一个，静默丢弃前面的选择——宁可让用户重选。
@@ -764,7 +784,8 @@ export function createPackageManager(
 
   async function installedMismatch(root: string, name: string, version: string) {
     const installed = await readInstalled(root, name);
-    if (installed?.name !== name || installed.version !== version) return t('updateMismatch', { name, version });
+    if (installed?.name !== name || installed.version !== version || !(await rootHas(root, name)))
+      return t('updateMismatch', { name, version });
   }
 
   function snapshotUnreadable(path: string, err: unknown): TextRef {
@@ -1146,7 +1167,8 @@ export function createPackageManager(
     // minor，下一版插件的下界就抬一格 —— plugin@old 要 `>=0.9.0`、plugin@new 要 `>=0.10.0`，
     // 更新把 api 拉到 0.10.0，回滚把插件退回 old，而 0.10.0 仍满足 `>=0.9.0`。若崩溃本来
     // 就是这次 api 升级引起的，回滚等于没做，进程 crash loop 而用户被告知已回滚。
-    const treeBefore = await readInstalledTree(deps, root);
+    const dependencies = new Set<string>();
+    const treeBefore = await readInstalledTree(deps, root, dependencies);
 
     // ── 提交 ──
     // 预检在副本里做，live tree 此刻**未被任何 dry-run 触碰**，可以直接装。
@@ -1162,19 +1184,22 @@ export function createPackageManager(
       if (problem) return mismatch(snapshot, root, problem);
     }
 
-    // 嵌套副本被合并后，使用它的包从最近的上级目录解析同名依赖。
     const named = new Set(targets.map(target => target.name));
-    const treeAfter = await readInstalledTree(deps, root);
+    const treeAfter = await readInstalledTree(deps, root, dependencies);
     const alsoChanged = [...treeBefore].filter(([path, before]) => {
-      const parts = path.split('/node_modules/');
-      if (named.has(parts[0])) return false;
-      let after = treeAfter.get(path);
-      while (after === undefined && parts.length > 1) {
-        parts.splice(-2, 1);
-        after = treeAfter.get(parts.join('/node_modules/'));
-      }
+      if (named.has(path.split('/node_modules/')[0])) return false;
+      const after = treeAfter.get(path);
       return after !== undefined && after !== before;
     });
+
+    // 只对更新前后都在的其他包比较解析结果。目标自己新增的依赖不影响原地重载。
+    function dependencyChanged(path: string) {
+      const owner = path.slice(0, path.lastIndexOf('/node_modules/'));
+      if (named.has(owner) || !treeBefore.has(owner) || !treeAfter.has(owner)) return false;
+      const before = resolvedVersion(treeBefore, path);
+      const after = resolvedVersion(treeAfter, path);
+      return before !== undefined && after !== undefined && before !== after;
+    }
 
     // ── 回滚凭据 ──
     // 装回更新前的样子：还原 package.json 与锁文件，再钉回旧版装一遍。原地换代码时新代码导入失败，本插件就地照它装回（见
@@ -1206,11 +1231,16 @@ export function createPackageManager(
       treeBefore.size > 0 &&
       treeAfter.size > 0 &&
       alsoChanged.length === 0 &&
+      ![...dependencies].some(dependencyChanged) &&
       targets.every(target => deps.loaded(target.name)) &&
       !requiresRestart(named)
     ) {
       let swapped = 0;
-      while (swapped < targets.length && (await deps.reloadPlugin(targets[swapped].name))) swapped++;
+      for (const { name, version } of targets) {
+        if (!(await deps.reloadPlugin(name))) break;
+        runningVersion(deps.definition?.(name), version);
+        swapped++;
+      }
       if (swapped === targets.length) {
         log.info(`更新完成，已原地重载: ${specs.join(' ')}`);
         return { ok: true, restarting: false, message: t('updatedReloaded', { specs }) };

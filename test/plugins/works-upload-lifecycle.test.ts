@@ -85,7 +85,7 @@ it('上传完成前站点更改了路径限制时只交付最终仍合规的文�
   expect(publish).not.toHaveBeenCalled();
 });
 
-async function installReview(local?: LocalFiles) {
+async function installReview(local?: LocalFiles, beforeSave?: () => Promise<void>) {
   const dispose: Array<() => unknown> = [];
   const stop = async () => {
     for (const fn of dispose.splice(0)) await fn();
@@ -150,6 +150,7 @@ async function installReview(local?: LocalFiles) {
         own: {
           readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
           writeFile: async (_path: string, text: string) => {
+            await beforeSave?.();
             saved.push(JSON.parse(text));
           },
         },
@@ -338,6 +339,70 @@ const operations = [
   ['site_update', { path: '/demo', expectedVersion: '1' }],
   ['site_unpublish', {}],
 ] as const;
+
+it('查版本期间同一作品开始发布，更新读取主人时仍等发布回执', async () => {
+  const { call, saved, management } = await installReview();
+  const work = { name: 'work', url: 'https://example.invalid/', version: '1' };
+  const lookup = deferred<typeof work>();
+  const publish = deferred<typeof work>();
+  management.get.mockImplementationOnce(() => lookup.promise);
+  management.publish.mockImplementationOnce(() => publish.promise);
+  const args = { name: work.name, path: '/demo' };
+  const update = call('site_update', { ...args, expectedVersion: '1' });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.get).toHaveBeenCalledOnce();
+  const first = call('site_publish', args, [{ platform: 'test', userId: 'author' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.publish).toHaveBeenCalledOnce();
+  management.get.mockResolvedValue(work);
+  lookup.resolve(work);
+  await new Promise(resolve => setImmediate(resolve));
+  publish.resolve(work);
+  await Promise.all([first, update]);
+  expect(saved.at(-1)).toEqual({ people: ['test:author'], version: 'created' });
+});
+
+it.each(operations.slice(1))('%s 等同名作品可见且主人写入后才查版本', async (tool, args) => {
+  const publish = deferred();
+  const save = deferred();
+  const { call, management, saved } = await installReview(undefined, () => save.promise);
+  const work = { name: 'work', version: '1', url: 'https://example.invalid/' };
+  management.publish.mockImplementationOnce(async () => {
+    await publish.promise;
+    management.get.mockResolvedValue(work);
+    return work;
+  });
+  const first = call('site_publish', { name: work.name, path: '/demo' }, [{ platform: 'test', userId: 'author' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.publish).toHaveBeenCalledOnce();
+  management.get.mockClear();
+  const next = call(tool, { name: work.name, ...args }).catch(error => error);
+  await new Promise(resolve => setImmediate(resolve));
+  publish.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  expect.soft(management.get).not.toHaveBeenCalled();
+  save.resolve();
+  await first;
+  expect(await next).toEqual(expect.any(String));
+  if (tool === 'site_unpublish') expect(management.unpublish).toHaveBeenCalledWith(work.name, work.version, undefined);
+  else expect(saved.at(-1)).toEqual({ version: 'created', people: ['test:author'] });
+});
+
+it.each(operations.slice(1))('%s 等待同一作品发布时目的地撤下，不再查询原站', async (tool, args) => {
+  const { call, management, entries } = await installReview();
+  const gate = deferred<{ url: string; version: string }>();
+  management.publish.mockImplementationOnce(() => gate.promise);
+  const first = call('site_publish', { name: 'work', path: '/demo' });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.publish).toHaveBeenCalledOnce();
+  management.get.mockClear();
+  const next = expect(call(tool, { name: 'work', ...args })).rejects.toThrow('目的地');
+  await new Promise(resolve => setImmediate(resolve));
+  entries.pop();
+  gate.resolve({ url: 'https://example.invalid/', version: '1' });
+  await Promise.all([first, next]);
+  expect(management.get).not.toHaveBeenCalled();
+});
 
 it.each(operations)('%s 在查询作品前拒绝格式错误的作品名', async (tool, args) => {
   const { call, management } = await installReview();

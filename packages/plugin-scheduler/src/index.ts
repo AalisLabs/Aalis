@@ -161,7 +161,7 @@ export interface SchedulerService {
   triggerJob(name: string): Promise<boolean>;
   /** 新增拒绝重名。定时方式无效、目标会话已永久删除或实例已关闭时抛出原因。 */
   addJob(job: SchedulerJobConfig): void;
-  /** 新建或替换动态任务。校验与新增相同，静态任务不可替换，校验失败时原任务不变。 */
+  /** 新建或替换动态任务。校验与新增相同，静态任务和执行中的一次性任务不可替换，校验失败时原任务不变。 */
   setJob(job: SchedulerJobConfig): void;
   removeJob(name: string): boolean;
 }
@@ -305,36 +305,28 @@ function createJobError(err: unknown): string {
   return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
 }
 
-function scheduleInput({
-  cron,
-  interval,
-  delaySeconds,
-  runAt,
-}: {
-  cron?: unknown;
-  interval?: unknown;
-  delaySeconds?: unknown;
-  runAt?: unknown;
-}) {
+function validJobName(name: string): boolean {
+  return name.trim().length > 0;
+}
+
+function runningOneShot(rt: JobRuntime | undefined): TextRef | undefined {
+  if (rt?.running && rt.config.runAt) return t('oneShotRunning', { name: rt.config.name });
+}
+
+function scheduleInput(input: Pick<JobInput, 'cron' | 'interval' | 'delaySeconds' | 'runAt'>) {
+  const { cron, interval, delaySeconds, runAt } = input;
   const problem = scheduleChoiceProblem(cron, interval, delaySeconds, runAt);
   if (problem) throw new TextError(problem);
   if (delaySeconds !== undefined) {
-    if (typeof delaySeconds !== 'number' || !(delaySeconds > 0)) throw new TextError(t('invalidTime'));
+    if (!(delaySeconds > 0)) throw new TextError(t('invalidTime'));
     // 2.007 * 1000 稍大于 2007，直接向上取整会多等一毫秒。换回秒比较，只进位真正不足一毫秒的部分。
     const ms = Math.round(delaySeconds * 1000);
     const delay = ms / 1000 < delaySeconds ? ms + 1 : ms;
     return { runAt: new Date(Date.now() + delay).toISOString() };
   }
-  if (interval !== undefined) {
-    if (typeof interval !== 'number') throw new TextError(t('invalidInterval'));
-    return { interval };
-  }
-  if (cron !== undefined) {
-    if (typeof cron !== 'string') throw new TextError(t('scheduleMissing'));
-    return { cron: cron.trim() };
-  }
-  if (typeof runAt !== 'string') throw new TextError(t('invalidTime'));
-  return { runAt: runAt.trim() };
+  if (interval !== undefined) return { interval };
+  if (cron !== undefined) return { cron: cron.trim() };
+  return { runAt: runAt!.trim() };
 }
 
 /** 单个会话最多几个计划任务（防资源耗尽）；编辑已有任务不计入 */
@@ -460,13 +452,10 @@ async function run(caps: Caps): Promise<void> {
     if (!sessionId) throw new TextError(t('sessionIdEmpty'));
     const content = input.content.trim();
     if (!content) throw new TextError(t('contentEmpty'));
-    if (creating) {
-      if (runtimes.has(name)) throw new TextError(t('duplicateName', { name }));
-      if (targeting([sessionId]).length >= MAX_JOBS_PER_SESSION) {
-        throw new TextError(t('tooManyJobs', { max: MAX_JOBS_PER_SESSION }));
-      }
+    if (creating && targeting([sessionId]).length >= MAX_JOBS_PER_SESSION) {
+      throw new TextError(t('tooManyJobs', { max: MAX_JOBS_PER_SESSION }));
     }
-    service.setJob({
+    service[creating ? 'addJob' : 'setJob']({
       name,
       ...schedule,
       timeZone,
@@ -495,9 +484,7 @@ async function run(caps: Caps): Promise<void> {
           ...JOB_FIELDS,
         },
         handler({ input, ctx }) {
-          const name = input.name.trim();
-          if (!name) throw new TextError(t('nameEmpty'));
-          return saveJob(name, input, ctx.caller, true);
+          return saveJob(input.name.trim(), input, ctx.caller, true);
         },
       },
       editJob: {
@@ -534,7 +521,7 @@ async function run(caps: Caps): Promise<void> {
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          if (!service.pauseJob(rowKey)) throw new TextError(t('cannotPause'));
+          if (!service.pauseJob(rowKey)) throw new TextError(runningOneShot(runtimes.get(rowKey)) ?? t('cannotPause'));
           return t('pausedReceipt', { name: rowKey });
         },
       },
@@ -543,7 +530,8 @@ async function run(caps: Caps): Promise<void> {
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          if (!service.resumeJob(rowKey)) throw new TextError(t('cannotResume'));
+          if (!service.resumeJob(rowKey))
+            throw new TextError(runningOneShot(runtimes.get(rowKey)) ?? t('cannotResume'));
           return t('resumed', { name: rowKey });
         },
       },
@@ -618,7 +606,7 @@ async function run(caps: Caps): Promise<void> {
               lastResult: j.lastResult,
               resumable: j.enabled && j.paused,
               pausable: ready && !!(j.cron || j.interval),
-              editable: !configJobNames.has(j.name),
+              editable: !configJobNames.has(j.name) && !runningOneShot(runtimes.get(j.name)),
             };
           }),
       },
@@ -654,6 +642,7 @@ async function run(caps: Caps): Promise<void> {
         if (
           !isRecord(j) ||
           typeof j.name !== 'string' ||
+          !validJobName(j.name) ||
           typeof j.sessionId !== 'string' ||
           typeof j.platform !== 'string' ||
           typeof j.content !== 'string' ||
@@ -711,8 +700,7 @@ async function run(caps: Caps): Promise<void> {
 
   function canDeliver(rt: JobRuntime, recordingStatic = false): boolean {
     const { name, runAt } = rt.config;
-    if (runtimes.get(name) !== rt) return false;
-    if (!skipDeletedTarget(rt)) return true;
+    if (runtimes.get(name) === rt && !skipDeletedTarget(rt)) return true;
     // 手动重跑已完成的任务时，保留上一次的记录。
     if (recordingStatic && onceFired.get(name) === runAt) {
       onceFired.delete(name);
@@ -1080,13 +1068,15 @@ async function run(caps: Caps): Promise<void> {
   // 持久化的动态任务：配置文件里写了的名字归配置文件，那一条没载入也不让同名的动态任务顶上来；
   // 文件里重名的只认第一条
   for (const job of persisted.jobs) {
-    if (!configJobNames.has(job.name) && !runtimes.has(job.name)) {
-      dynamicJobs.set(job.name, job);
-      initJob(job);
+    if (configJobNames.has(job.name) || dynamicJobs.has(job.name)) {
+      logger.use.warn(`持久化任务「${job.name}」重名，已跳过`);
+      continue;
     }
+    dynamicJobs.set(job.name, job);
+    initJob(job);
   }
   if (persisted.jobs.length > 0) {
-    logger.use.info(`已加载 ${persisted.jobs.length} 个持久化任务`);
+    logger.use.info(`已加载 ${dynamicJobs.size} 个持久化任务`);
   }
 
   // ── 注册 scheduler 服务 ──
@@ -1105,9 +1095,12 @@ async function run(caps: Caps): Promise<void> {
 
   function accept(job: JobConfig, replace: boolean) {
     if (disposed) throw new TextError(t('disposed', { name: job.name }));
+    if (!validJobName(job.name)) throw new TextError(t('nameEmpty'));
+    const existing = runtimes.get(job.name);
+    const running = runningOneShot(existing);
+    if (running) throw new TextError(running);
     // 配置文件中的任务即使未能载入，也保留名称。
     if (configJobNames.has(job.name)) throw new TextError(t('fromConfig', { name: job.name }));
-    const existing = runtimes.get(job.name);
     if (existing && !replace) throw new TextError(t('duplicateName', { name: job.name }));
 
     // 替换前先校验调度方式、cron 和固定间隔，校验失败时保留原任务及其定时器。
@@ -1373,7 +1366,11 @@ async function run(caps: Caps): Promise<void> {
         content,
         enabled: true,
       };
-      if (runtimes.has(job.name)) return JSON.stringify({ error: `任务 "${job.name}" 已存在` });
+      const existing = runtimes.get(job.name);
+      if (existing) {
+        const busy = runningOneShot(existing);
+        return JSON.stringify({ error: busy ? toSource(busy) : `任务 "${job.name}" 已存在` });
+      }
       if (!isOwner(callCtx.people)) {
         const over = overLimit(job, callCtx.people);
         if (over) return JSON.stringify({ error: toSource(over) });
@@ -1494,7 +1491,9 @@ async function run(caps: Caps): Promise<void> {
           if (runtimes.get(name) !== rt) return JSON.stringify({ error: '任务已变化，请重新查看后操作' });
         }
         const ok = operate(name);
-        return JSON.stringify({ ok, message: ok ? `已${verb}` : failure });
+        if (ok) return JSON.stringify({ ok, message: `已${verb}` });
+        const busy = runningOneShot(rt);
+        return JSON.stringify({ ok, message: busy ? toSource(busy) : failure });
       },
     });
   }
@@ -1530,7 +1529,7 @@ async function run(caps: Caps): Promise<void> {
     await writes.flushed();
   });
 
-  logger.use.info(`计划任务调度器已启动 (${config.jobs.length} 个任务)`);
+  logger.use.info(`计划任务调度器已启动 (${runtimes.size} 个任务)`);
 }
 
 // ──────────── 辅助函数 ────────────
@@ -1586,6 +1585,7 @@ export function resolveConfig(cfg: ConfigOf<typeof configSchema>): SchedulerConf
   return {
     jobs: cfg.jobs.map(j => {
       const name = j.name ?? 'unnamed';
+      if (!validJobName(name)) throw configError(t('nameEmpty'));
       return { ...j, name, sessionId: j.sessionId ?? `scheduler::${name}`, ownerApproved: true };
     }),
     persistPath: resolvePersistPath(cfg.persistPath),

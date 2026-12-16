@@ -317,13 +317,13 @@ describe('不合法的 tool.yaml', () => {
     [{ type: 123 }, 'count'],
     [{ type: 'object', properties: { text: 'string' } }, 'count.text'],
     [{ type: 'array', items: 'string' }, 'count.items'],
-    [{ items: [{}, 'string'] }, 'count.items[1]'],
+    [{ items: [{}] }, 'count.items'],
     [{ type: 'int' }, 'count'],
     [{ type: [] }, 'count'],
     [{ type: ['integer', 'integer'] }, 'count'],
     [{ type: ['string', false] }, 'count'],
     [{ properties: { child: { items: { type: 'wrong' } } } }, 'count.child.items'],
-    [{ items: [{ type: 'string' }, { properties: { leaf: { type: null } } }] }, 'count.items[1].leaf'],
+    [{ items: { properties: { leaf: { type: null } } } }, 'count.items.leaf'],
   ] as const)('参数表 %j 中的非法类型不登记，提示指出参数 %s', async (schema, path) => {
     const parameters = { type: 'object', properties: { count: schema } };
     const { specs, notices, call, sessions } = await start({

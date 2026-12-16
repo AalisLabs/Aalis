@@ -1094,8 +1094,8 @@ describe('update — 流程', () => {
     const run = async (
       opts: {
         registered?: string[];
-        before?: Record<string, string>;
-        after?: Record<string, string>;
+        before?: Record<string, string | object>;
+        after?: Record<string, string | object>;
         reload?: boolean;
         loadFailure?: string;
         failOn?: string;
@@ -1118,21 +1118,31 @@ describe('update — 流程', () => {
       const after = 'after' in opts ? opts.after : { [PLUGIN]: '1.1.0', lib: '2.0.0' };
       const installed = () =>
         h.execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run'));
-      const treeOf = (versions: Record<string, string> | undefined) =>
+      const treeOf = (versions: Record<string, string | object> | undefined) =>
         versions &&
         JSON.stringify({
           packages: Object.fromEntries(
-            Object.entries(versions).map(([name, version]) => [`node_modules/${name}`, { version }]),
+            Object.entries(versions).map(([name, version]) => [
+              `node_modules/${name}`,
+              typeof version === 'string' ? { version } : version,
+            ]),
           ),
         });
       const read = h.deps.readText;
       h.deps.readText = async abs =>
         abs === `${ROOT}/node_modules/.package-lock.json` ? treeOf(installed() ? after : before) : read(abs);
-      h.deps.reloadPlugin = vi.fn(async () => opts.reload ?? true);
+      let definition = {};
+      h.deps.definition = () => definition;
+      h.deps.reloadPlugin = vi.fn(async () => {
+        if (opts.reload === false) return false;
+        definition = {};
+        return true;
+      });
       h.deps.loadFailure = name => (name === PLUGIN ? opts.loadFailure : undefined);
       if (opts.lifeline) h.deps.recoveryChannelProviders = () => [PLUGIN];
-      const r = await createPackageManager(h.deps).update([{ name: PLUGIN, version: '1.1.0' }]);
-      return { r, h, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
+      const manager = createPackageManager(h.deps);
+      const r = await manager.update([{ name: PLUGIN, version: '1.1.0' }]);
+      return { r, h, manager, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
     };
     /** 真装（不带 --dry-run 的第一次 npm install）之后发出的命令 */
     const afterInstall = (h: Harness) =>
@@ -1148,12 +1158,94 @@ describe('update — 流程', () => {
       `mv -f ${lockPath}.aalis-restore ${lockPath}`,
     ];
 
-    it('只改了点名的包、它经插件来源加载：经插件来源重载，不重启，回执写明', async () => {
-      const { r, reloaded, restarted } = await run();
+    it('只更新经插件来源加载的目标时原地重载，磁盘再次换版后重装提示重启', async () => {
+      const { r, h, manager, reloaded, restarted } = await run();
       expect([r.ok, r.restarting]).toEqual([true, false]);
       expect(toSource(r.message)).toContain('不用重启');
       expect(reloaded).toHaveBeenCalledWith(PLUGIN);
       expect(restarted).not.toHaveBeenCalled();
+      h.files.set(
+        `${ROOT}/node_modules/${PLUGIN}/package.json`,
+        JSON.stringify({ name: PLUGIN, version: '1.2.0', keywords: ['aalis-plugin'] }),
+      );
+      const result = await manager.install(`${PLUGIN}@1.2.0`);
+      expect(result.ok).toBe(false);
+      expect(toSource(result.message)).toContain('重启');
+      expect((await manager.install(`${PLUGIN}@1.1.0`)).ok).toBe(true);
+    });
+
+    it.each([
+      ['dependencies', undefined, true],
+      ['dependencies', '1.0.1', true],
+      ['dependencies', '1.0.0', false],
+      ['optionalDependencies', undefined, true],
+      ['peerDependencies', undefined, true],
+    ] as const)('其他包从 %s 解析更新目标，嵌套版本为 %s 时按实际版本判断重启', async (field, nested, restart) => {
+      const other = { version: '2.0.0', [field]: { [PLUGIN]: '^1.0.0' } };
+      const { r, reloaded } = await run({
+        before: { [PLUGIN]: '1.0.0', other },
+        after: { [PLUGIN]: '1.1.0', other, ...(nested && { [`other/node_modules/${PLUGIN}`]: nested }) },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: restart });
+      expect(reloaded).toHaveBeenCalledTimes(restart ? 0 : 1);
+    });
+
+    it('目标引入的新包及其嵌套依赖不影响原地重载', async () => {
+      const { r } = await run({
+        after: {
+          [PLUGIN]: { version: '1.1.0', dependencies: { fresh: '*' } },
+          fresh: { version: '1.0.0', dependencies: { lib: '*' } },
+          'fresh/node_modules/lib': '3.0.0',
+          lib: '2.0.0',
+        },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: false });
+    });
+
+    it('更新目标独自换用另一版本时，不比较已移除的使用方', async () => {
+      const { r } = await run({
+        before: {
+          [PLUGIN]: '1.0.0',
+          removed: { version: '1.0.0', dependencies: { lib: '*' } },
+          'removed/node_modules/lib': '1.0.0',
+        },
+        after: { [PLUGIN]: { version: '1.1.0', dependencies: { lib: '*' } }, lib: '2.0.0' },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: false });
+    });
+
+    it('仍在的包新增嵌套目录时与最近上级解析出的版本比较', async () => {
+      const shared = {
+        other: '1.0.0',
+        'other/node_modules/@zz/a': '1.0.0',
+        'other/node_modules/lib': '2.0.0',
+        lib: '1.0.0',
+      };
+      const { r } = await run({
+        before: { ...shared, [PLUGIN]: '1.0.0' },
+        after: { ...shared, [PLUGIN]: '1.1.0', 'other/node_modules/@zz/a/node_modules/lib': '1.0.0' },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: true });
+    });
+
+    it('目标自身的依赖换版时可原地重载，其他包未安装的可选依赖不参与比较', async () => {
+      const before = {
+        [PLUGIN]: { version: '1.0.0', dependencies: { lib: '*' } },
+        lib: '1.0.0',
+        other: { version: '1.0.0', optionalDependencies: { absent: '*', fresh: '*' } },
+        absent: '1.0.0',
+      };
+      const { r } = await run({
+        before,
+        after: {
+          [PLUGIN]: { version: '1.1.0', dependencies: { lib: '*' } },
+          lib: '1.0.0',
+          [`${PLUGIN}/node_modules/lib`]: '2.0.0',
+          other: before.other,
+          fresh: '1.0.0',
+        },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: false });
     });
 
     it('装完多出、少了别的包不算改了它们：照样原地重载', async () => {
@@ -1814,7 +1906,6 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
         stderr: '',
         code: 0,
       }),
-      makeTempDir: async () => ({ path: '/tmp/fake', cleanup: async () => undefined }),
     });
     // 安装集只用来拼路径，读写都走上面的假 process 服务
     return { app, svc: await activateMarket(app, '/fake-app') };
@@ -2299,7 +2390,6 @@ describe('registry()：安装实际使用的 npm 源', () => {
   function withNpmConfig(outputs: Array<string | Error>) {
     const calls: Array<{ cmd: string; args: string[]; cwd?: string }> = [];
     const proc = {
-      makeTempDir: vi.fn(),
       execFile: vi.fn(async (cmd: string, args: readonly string[], o?: { cwd?: string }): Promise<ExecResult> => {
         calls.push({ cmd, args: [...args], cwd: o?.cwd });
         const next = outputs.shift();
@@ -2329,7 +2419,6 @@ describe('registry()：安装实际使用的 npm 源', () => {
     const activation = new AbortController();
     const seen: Array<AbortSignal | undefined> = [];
     const proc = {
-      makeTempDir: vi.fn(),
       execFile: vi.fn(
         (_cmd: string, _args: readonly string[], o?: { signal?: AbortSignal }) =>
           new Promise((_, reject) => {
