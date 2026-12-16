@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { collect, ollamaHost, resolveDepRanges, writeProject } from '../../packages/create-aalis/src/cli.js';
@@ -118,4 +118,24 @@ it('项目脚手架未获覆盖许可时保留查询期间出现的用户文件'
   expect(await readFile(file, 'utf8')).toBe('keep');
   await writeProject({ ...answers, force: true }, { dir, registry });
   expect(JSON.parse(await readFile(file, 'utf8')).name).toBe(answers.projectName);
+});
+
+it.skipIf(process.platform === 'win32')('强制生成时已有的数据目录与两个配置文件也只有自己能读', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'zz-scaffold-'));
+  const data = join(dir, 'data');
+  const files = [join(data, 'secrets.yaml'), join(data, 'aalis.config.yaml')];
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await mkdir(data);
+  for (const file of files) await writeFile(file, '');
+  await Promise.all([data, ...files].map(path => chmod(path, path === data ? 0o755 : 0o644)));
+  vi.stubGlobal('fetch', async () => Response.json({ version: '0.1.0' }));
+  await writeProject(
+    { projectName: 'example', force: true, enabled: new Set(), plan: { tier: 'bare' }, probe: null, ui: 'zh-CN' },
+    { dir, registry: 'https://example.invalid' },
+  );
+  const modes = await Promise.all([data, ...files].map(async path => (await stat(path)).mode & 0o777));
+  expect(modes).toEqual([0o700, 0o600, 0o600]);
 });

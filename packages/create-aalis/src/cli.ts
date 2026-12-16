@@ -19,7 +19,7 @@
 // ============================================================
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
 import { createInterface } from 'node:readline/promises';
@@ -1255,12 +1255,19 @@ export async function writeProject(
   const flag = answers.force ? 'w' : 'wx';
   writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), { flag });
   writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), { flag });
-  // 数据目录：配置文件存在即算初始化过（runtime 的判据），目录与两个文件都收紧权限
+  // 数据目录：配置文件存在即算初始化过（runtime 的判据）。目录与两个文件都收紧权限：mode 只对新建的生效，已有的另外改
   const homeDir = resolve(o.dir, 'data');
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-  writeFileSync(resolve(homeDir, 'secrets.yaml'), '', { flag, mode: 0o600 });
+  chmodSync(homeDir, 0o700);
   const config = renderConfig(pluginSettings(enabled, o.host), ui, answers.languages);
-  writeFileSync(resolve(homeDir, 'aalis.config.yaml'), config, { flag, mode: 0o600 });
+  for (const [name, text] of [
+    ['secrets.yaml', ''],
+    ['aalis.config.yaml', config],
+  ]) {
+    const path = resolve(homeDir, name);
+    writeFileSync(path, text, { flag, mode: 0o600 });
+    chmodSync(path, 0o600);
+  }
   writeFileSync(resolve(o.dir, '.gitignore'), renderGitignore(), { flag });
   writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), { flag });
 }
