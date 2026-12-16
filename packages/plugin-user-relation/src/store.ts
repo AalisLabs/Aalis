@@ -4,7 +4,6 @@
  * **复用现有存储抽象的理由**：
  * - MemoryService 已统一不同后端（sqlite/mongodb/inmemory）的 KV metadata API；
  * - 用户配置 mongodb 时，关系数据会和 messages 一起落到 mongodb，无需新表/迁移；
- * - 查询是 KV + 应用层 join，关系图查询最多 1~2 跳，不构成瓶颈。
  *
  * **Key schema**（同一 namespace 内）：
  * - `person:{platform}:{userId}` → PersonNode
@@ -13,8 +12,6 @@
  * - `edge:{uuid}`                → RelationEdge
  *
  * listMetadata(namespace) 返回所有条目，按 key 前缀分类即可。
- * 不维护倒排索引：关系图体量预期 < 数千节点，全量加载完全可接受；
- * 真要扩到 10k+ 再加索引（届时换 namespace 划分即可）。
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { clearMetadataNamespaces, type MemoryService, type MetadataEntry } from '@aalis/api-memory';

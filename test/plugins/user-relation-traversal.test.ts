@@ -332,7 +332,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(ab.score).toBeGreaterThan(0);
       // symmetric 取 max(forward,backward)；fan→idol 那条弧两端互换后角色互换
       expect(ba.score).toBeCloseTo(ab.score, 6);
-      // forward/backward 在两次调用中是镜像关系
+      expect(ab.topPaths[0].direction).toBe('forward');
+      expect(ba.topPaths[0].direction).toBe('backward');
       expect(ba.backwardKatzScore).toBeCloseTo(ab.forwardKatzScore, 6);
       expect(ba.forwardKatzScore).toBeCloseTo(ab.backwardKatzScore, 6);
     });
@@ -428,6 +429,20 @@ describe('plugin-user-relation: 多层遍历', () => {
   });
 
   describe('getTimeline', () => {
+    it('从原事件和后续事件都能查到对方，时间线保留关系的实际方向', async () => {
+      const svc = await setup();
+      const first = await svc.createEvent({ title: '吵架', sessionScope: 's', evidence: [] });
+      const next = await svc.createEvent({ title: '和好', sessionScope: 's', evidence: [] });
+      const edge = await svc.addEventEventEdge({
+        fromEventId: next.id,
+        toEventId: first.id,
+        relationType: 'follows',
+        directed: true,
+      });
+      expect(await svc.getTimeline({ nodeId: first.id })).toEqual([{ event: next, viaEdge: edge }]);
+      expect(await svc.getTimeline({ nodeId: next.id })).toEqual([{ event: first, viaEdge: edge }]);
+    });
+
     it('sessionScope 在截断之前过滤：更新的别处事件再多也不挤掉本会话的', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a', 'A');

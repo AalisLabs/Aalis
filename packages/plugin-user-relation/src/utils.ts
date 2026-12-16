@@ -22,6 +22,8 @@ import type {
   RelationGraphSnapshot,
 } from './types.js';
 
+export const stringifyErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 export const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
 
 const MAX_EVIDENCE_PER_ENTITY = 10; // 单实体保留的 evidence 上限，更早的会被裁掉
@@ -118,7 +120,7 @@ export function roleOwner(kind: RoleEdge['kind'], role: string, roles: ReadonlyS
  */
 export function foldRoleEdges<E extends RoleEdge>(
   edges: readonly E[],
-  roles: ReadonlySet<string>,
+  roles: ReadonlySet<string> = new Set(edges.map(e => e.role)),
 ): { kept: E[]; absorbed: E[] } {
   const groups = new Map<string, E[]>();
   for (const e of edges) {
@@ -832,7 +834,7 @@ export function computePageRank(
   // Component-weighted Personalized PageRank 后处理。
   // 在无向连通分量内 BFS 求 size，每个节点 PR *= sqrt(componentSize / n)，再归一化 sum=1。
   // 关闭则跳过（用于希望保留纯 PR 语义的场景或单元测试）。
-  if ((opts.componentScale ?? true) !== false) {
+  if (opts.componentScale !== false) {
     const undirAdj = buildUndirectedAdj(snap);
     const compSize = new Map<string, number>();
     const visited = new Set<string>();

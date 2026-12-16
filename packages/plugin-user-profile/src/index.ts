@@ -690,6 +690,8 @@ function registerUserProfile({
     remove: ExtractRemoveItem[];
   }
 
+  const noFactOps = ({ add, update, remove }: ExtractResult) => !add.length && !update.length && !remove.length;
+
   function normalizeCategory(v: unknown): FactCategory | undefined {
     if (typeof v !== 'string') return undefined;
     return (KNOWN_CATEGORIES as string[]).includes(v) ? (v as FactCategory) : undefined;
@@ -749,6 +751,10 @@ function registerUserProfile({
   ): Promise<ExtractResult | undefined> {
     // 她在提示里的称呼取这个会话的人设名，标签、规则与例句同一个名字
     const botName = (persona.present ? persona.use.getPersonaName({ sessionId, platform }) : '') || BOT_FALLBACK_NAME;
+    const entry = pickChatModel();
+    if (!entry) return { add: [], update: [], remove: [] };
+    const extractLlm = entry.use;
+
     const sys =
       '你是用户档案管理员。输入是从一段多用户会话里摘出的几段，段与段之间有一行写明中间隔了几条；每行开头有身份标签：' +
       `\`[目标用户 X(uid)]\`、\`[其他用户 Y(uid)]\` 或 \`[${botName}]\`。上下文仅供消歧，` +
@@ -796,10 +802,6 @@ function registerUserProfile({
       `# 提取目标\n${who}\n\n# 已知事实（带 id，请在 update/remove 中精确引用 id）\n${factListText}` +
       `\n\n# 会话历史（含多用户，仅供消歧；只能从「目标用户」发言中提取事实）\n${renderedHistory || '（暂无会话历史）'}`;
 
-    const entry = pickChatModel();
-    if (!entry) return { add: [], update: [], remove: [] };
-    const extractLlm = entry.use;
-
     try {
       const baseMessages: Message[] = [
         { role: 'system', content: sys },
@@ -807,35 +809,32 @@ function registerUserProfile({
       ];
       // 提取是本插件自己发起的：停用、停机时随之停下（出错照旧只记 debug、这一批不写）。输出上限不另设、用模型自己的：会思考的
       // 模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空
-      const resp = await extractLlm.chat({
-        messages: baseMessages,
-        temperature: 0.2,
-        think: extractLlm.thinking?.background,
-        signal: lifecycle.use.signal,
-      });
+      const chat = (messages: Message[]) =>
+        extractLlm.chat({
+          messages,
+          temperature: 0.2,
+          think: extractLlm.thinking?.background,
+          signal: lifecycle.use.signal,
+        });
+      const resp = await chat(baseMessages);
       let reply = readExtractReply(resp);
       if ('why' in reply) {
         const text = (resp.content ?? '').trim();
         // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算：提示词要求没有事实也回三个空数组）：给一次
         // 显式反馈再来一次，避免一次失败丢失整批事实
         logger.use.warn(`[user-profile] LLM 输出${reply.why}，尝试重试一次。原文前 200 字：${text.slice(0, 200)}`);
-        const retryResp = await extractLlm.chat({
-          messages: [
-            ...baseMessages,
-            { role: 'assistant', content: text },
-            {
-              role: 'user',
-              content:
-                `你上一条输出${reply.why}。` +
-                '请只输出**一个**合法的 JSON 对象，第一个字符必须是 `{`、最后一个字符必须是 `}`，' +
-                '禁止 ```json 围栏、禁止任何解释、禁止 markdown。如果实在没有可写入的事实，' +
-                '就输出 `{"add":[],"update":[],"remove":[]}`。',
-            },
-          ],
-          temperature: 0.2,
-          think: extractLlm.thinking?.background,
-          signal: lifecycle.use.signal,
-        });
+        const retryResp = await chat([
+          ...baseMessages,
+          { role: 'assistant', content: text },
+          {
+            role: 'user',
+            content:
+              `你上一条输出${reply.why}。` +
+              '请只输出**一个**合法的 JSON 对象，第一个字符必须是 `{`、最后一个字符必须是 `}`，' +
+              '禁止 ```json 围栏、禁止任何解释、禁止 markdown。如果实在没有可写入的事实，' +
+              '就输出 `{"add":[],"update":[],"remove":[]}`。',
+          },
+        ]);
         reply = readExtractReply(retryResp);
         if ('why' in reply) {
           logger.use.warn(
@@ -850,17 +849,14 @@ function registerUserProfile({
         logger.use.warn('[user-profile] 提取操作集合必须是数组，这一批留到下一次');
         return undefined;
       }
-      const { add, update, remove } = ops;
+      if (noFactOps(ops)) return ops;
 
       // 增改删都要附原话：按行拆开（quote 可能跨多条消息，LLM 用 \n 拼接），每行规整后（normalizeForQuoteMatch）要落在目标用户
       // 自己写的某一条话里（见 buildTargetUserCorpus），任一片段找不到整条丢弃并 warn；规整后不含字母或数字的行不算片段，一个
       // 片段都没有的按没给原话。模型会凭空编事实，也会把别人的话、图上的字记到他头上，核对原话挡的是这两种。不设字数下限：接在
       // 问句后面的「是的」是合法的原话；也不核对事实能不能从原话推出来：每次提取要多一次调用
-      const targetCorpus = buildTargetUserCorpus(
-        passages.flatMap(p => p.messages),
-        userId,
-        platform,
-      );
+      const messages = passages.flatMap(p => p.messages);
+      const targetCorpus = buildTargetUserCorpus(messages, userId, platform);
       const validateSourceQuote = (quote: string, kind: 'add' | 'update' | 'remove', what: string): boolean => {
         const fragments = quote
           .split(/\r?\n/)
@@ -880,10 +876,10 @@ function registerUserProfile({
         }
         return true;
       };
-      const validatedAdd = add.filter(item => validateSourceQuote(item.sourceQuote, 'add', item.text));
-      const validatedUpdate = update.filter(item => validateSourceQuote(item.sourceQuote, 'update', item.text));
-      const validatedRemove = remove.filter(item => validateSourceQuote(item.sourceQuote, 'remove', `id=${item.id}`));
-      return { add: validatedAdd, update: validatedUpdate, remove: validatedRemove };
+      const add = ops.add.filter(item => validateSourceQuote(item.sourceQuote, 'add', item.text));
+      const update = ops.update.filter(item => validateSourceQuote(item.sourceQuote, 'update', item.text));
+      const remove = ops.remove.filter(item => validateSourceQuote(item.sourceQuote, 'remove', `id=${item.id}`));
+      return { add, update, remove };
     } catch (err) {
       logger.use.debug(`事实提取 LLM 调用失败：${err instanceof Error ? err.message : String(err)}`);
       return undefined;
@@ -926,16 +922,15 @@ function registerUserProfile({
     };
   }
 
-  /** 把 add/update/remove 应用到 existing，应用单用户上限与单条裁剪；evicted 是超上限淘汰的条数 */
+  /** 按重读的档案合并事实，跳过模型调用期间删除的事实。更新按编号认，重复新增按正文认。 */
   function mergeFactList(
     existing: Fact[],
-    add: ExtractAddItem[],
-    update: ExtractUpdateItem[],
-    remove: string[],
+    snapshot: Fact[],
+    { add, update, remove }: ExtractResult,
   ): { facts: Fact[]; evicted: number } | undefined {
     const now = Date.now();
-    const byId = new Map<string, Fact>();
-    for (const f of existing) byId.set(f.id, f);
+    const byId = new Map(existing.map(f => [f.id, f]));
+    const deletedIds = update.length ? new Set(snapshot.filter(f => !byId.has(f.id)).map(f => f.id)) : undefined;
 
     const insert = (item: ExtractAddItem, text: string) => {
       const id = genShortId(byId);
@@ -951,11 +946,13 @@ function registerUserProfile({
     };
 
     // 1. remove
-    let changed = update.length > 0;
-    for (const id of remove) if (byId.delete(id)) changed = true;
+    let changed = false;
+    for (const { id } of remove) if (byId.delete(id)) changed = true;
 
     // 2. update
     for (const u of update) {
+      if (deletedIds?.has(u.id)) continue;
+      changed = true;
       const text = clipText(u.text);
       const old = byId.get(u.id);
       if (old) {
@@ -974,13 +971,17 @@ function registerUserProfile({
     }
 
     // 3. add（按 text 去重）
-    const textSet = new Set(Array.from(byId.values()).map(f => f.text));
-    for (const a of add) {
-      const text = clipText(a.text);
-      if (textSet.has(text)) continue;
-      insert(a, text);
-      textSet.add(text);
-      changed = true;
+    if (add.length) {
+      const textSet = new Set(snapshot.map(f => f.text));
+      for (const f of existing) textSet.delete(f.text);
+      for (const f of byId.values()) textSet.add(f.text);
+      for (const a of add) {
+        const text = clipText(a.text);
+        if (textSet.has(text)) continue;
+        insert(a, text);
+        textSet.add(text);
+        changed = true;
+      }
     }
     if (!changed) return;
 
@@ -996,33 +997,19 @@ function registerUserProfile({
   }
 
   /**
-   * LLM 的 update 针对调用前快照里的 id。快照里有、重读后已不在的，说明调用期间被删（清空或定点删除），
-   * 丢弃：否则 mergeFactList 把未知 id 当新增，删掉的事实换个 id 写回。快照里本就没有的 id 照旧按新增处理
-   */
-  function dropUpdatesOfDeletedFacts(
-    update: ExtractUpdateItem[],
-    snapshot: Fact[],
-    fresh: Fact[],
-  ): ExtractUpdateItem[] {
-    const snapshotIds = new Set(snapshot.map(f => f.id));
-    const freshIds = new Set(fresh.map(f => f.id));
-    return update.filter(u => !snapshotIds.has(u.id) || freshIds.has(u.id));
-  }
-
-  /**
    * 提取一批：从这一批最早的一句读到现在（往前多读 k 条作上文），只看对话（isDialogue），取出这一批的句子，每句带前后 k 条
    * 交给模型，合并写回档案。交回这一批提取成了没有：模型调用失败、重试后仍不合格、读写出错算没成；这一批的句子都已不在
    * （被清掉）、没有可用的模型算成了，不再留着
    */
   async function extractBatch(
     sessionId: string,
+    userKey: string,
     userId: string,
     platform: string,
     nickname: string | undefined,
     batch: number[],
     current: () => boolean,
   ): Promise<boolean> {
-    const userKey = userKeyOf(platform, userId);
     try {
       // 读档案、等模型、重读再写回固定同一家记忆后端：途中换了人也不会读一家、写另一家
       const mem = selectedMemory();
@@ -1050,19 +1037,13 @@ function registerUserProfile({
         sessionId,
       );
       if (!ops) return false;
-      const hasFactOps = ops.add.length > 0 || ops.update.length > 0 || ops.remove.length > 0;
-      if (!hasFactOps) return true;
+      if (noFactOps(ops)) return true;
       // 以 LLM 返回后重读的档案为合并基底：调用期间档案可能被清空或删了事实，以调用前的快照
       // 为基底会把删掉的内容整份写回；重读也保住期间写入的 relationScore 等字段
       return await editProfile(userKey, async generation => {
         const fresh = (await loadProfile(mem, userKey)) ?? emptyProfile();
         if (!current()) return true;
-        const merged = mergeFactList(
-          fresh.facts,
-          ops.add,
-          dropUpdatesOfDeletedFacts(ops.update, snapshotFacts, fresh.facts),
-          ops.remove.map(r => r.id),
-        );
+        const merged = mergeFactList(fresh.facts, snapshotFacts, ops);
         if (!merged) return true;
         const { facts: newFacts, evicted } = merged;
         await saveProfile(generation, mem, userKey, {
@@ -1090,6 +1071,7 @@ function registerUserProfile({
   function startExtraction(
     countKey: string,
     state: Pending,
+    userKey: string,
     userId: string,
     platform: string,
     nickname: string | undefined,
@@ -1097,11 +1079,10 @@ function registerUserProfile({
     state.running = true;
     state.fresh = 0;
     const batch = state.targets.slice();
-    const userKey = userKeyOf(platform, userId);
     const current = () => pending.get(countKey) === state;
     const turn = (chains.get(userKey) ?? Promise.resolve(true)).then(() =>
       current() && !lifecycle.use.signal.aborted
-        ? extractBatch(state.sessionId, userId, platform, nickname, batch, current)
+        ? extractBatch(state.sessionId, userKey, userId, platform, nickname, batch, current)
         : true,
     );
     chains.set(userKey, turn);
@@ -1114,7 +1095,7 @@ function registerUserProfile({
         if (!state.targets.length) pending.delete(countKey);
         state.running = false;
         if (state.fresh >= cfg.extractEveryNMessages && !lifecycle.use.signal.aborted)
-          startExtraction(countKey, state, userId, platform, nickname);
+          startExtraction(countKey, state, userKey, userId, platform, nickname);
       }),
     );
   }
@@ -1194,7 +1175,7 @@ function registerUserProfile({
       logger.use.warn(`事实提取攒下的发言超过 ${MAX_PENDING_BATCHES} 批，丢掉最早的 ${over} 条`);
     }
     if (!state.running && state.fresh >= cfg.extractEveryNMessages)
-      startExtraction(countKey, state, userId, platform, nickname);
+      startExtraction(countKey, state, userKey, userId, platform, nickname);
   });
 
   function isFactActive(fact: Fact): boolean {
@@ -1212,17 +1193,8 @@ function registerUserProfile({
     });
   }
 
-  /** 将一个用户的 Fact[] 渲染为分组文本块（给模型的） */
-  function renderProfileBlock(facts: Fact[], label?: string): string {
-    if (label !== undefined) {
-      // compact 模式（群聊背景参与者）：只取最近更新的 N 条，平铺，不加分组标题
-      const subset = facts
-        .filter(isFactActive)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, cfg.maxFactsForOthers);
-      return `### ${label}\n${subset.map(f => `- ${f.text}`).join('\n')}`;
-    }
-    return groupFacts(facts)
+  function renderFactGroups(groups: ReturnType<typeof groupFacts>): string {
+    return groups
       .map(([cat, items]) => {
         const lines = items.map(fact => {
           const hint = fact.timeHint ? `时间线索：${fact.timeHint}；` : '';
@@ -1293,7 +1265,7 @@ function registerUserProfile({
       for (const [userKey, userId] of primaries) {
         const profile = await loadProfileLenient(mem, userKey);
         if (profile?.facts.some(isFactActive)) {
-          const body = renderProfileBlock(profile.facts);
+          const body = renderFactGroups(groupFacts(profile.facts));
           const relationLine = renderRelationLine(profile);
           const block =
             `# 关于当前对话者（${userId}）的已知事实\n` +
@@ -1363,8 +1335,12 @@ function registerUserProfile({
             if (!profile?.facts.some(isFactActive)) continue;
             const label = info.nickname ? `${info.nickname}（${info.userId}）` : info.userId;
             const relationLine = renderRelationLine(profile);
-            const snippet = renderProfileBlock(profile.facts, label) + (relationLine ? `\n- ${relationLine}` : '');
-            snippets.push(snippet);
+            const subset = profile.facts
+              .filter(isFactActive)
+              .sort((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, cfg.maxFactsForOthers);
+            const body = subset.map(f => `- ${f.text}`).join('\n');
+            snippets.push(`### ${label}\n${body}${relationLine ? `\n- ${relationLine}` : ''}`);
             if (snippets.length >= cfg.maxOtherParticipants) break;
           }
           if (snippets.length > 0) {
@@ -1476,23 +1452,24 @@ function registerUserProfile({
           error: '需提供 user_key 或 (platform + user_id)。',
         });
       }
-      let profile: UserProfile | undefined;
+      let profile: UserProfile;
       try {
-        profile = await loadProfile(pinnedMemory(), userKey);
+        profile = (await loadProfile(pinnedMemory(), userKey)) ?? emptyProfile();
       } catch (err) {
         logger.use.warn(`读取用户档案失败 (${userKey}): ${toSource(textOf(err))}`);
         return JSON.stringify({ ok: false, userKey, error: '读取用户档案失败。' });
       }
-      if (!profile || profile.facts.length === 0) {
+      const groups = groupFacts(profile.facts);
+      if (!groups.length) {
         return JSON.stringify({ ok: true, userKey, found: false, message: '该用户暂无档案数据。' });
       }
-      const factsBlock = renderProfileBlock(profile.facts);
+      const factsBlock = renderFactGroups(groups);
       const relationLine = renderRelationLine(profile);
       const result: Record<string, unknown> = {
         ok: true,
         userKey,
         found: true,
-        factCount: profile.facts.length,
+        factCount: groups.reduce((count, [, items]) => count + items.length, 0),
         relationScore: profile.relationScore,
         interactionCount: profile.interactionCount,
         lastInteractionAt: profile.lastInteractionAt ?? null,

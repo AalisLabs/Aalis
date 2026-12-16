@@ -41,7 +41,7 @@ import { RelationStore } from './store.js';
 import { t } from './texts.js';
 import { registerRelationTools } from './tools.js';
 import type { RelationGraphSnapshot } from './types.js';
-import { takenGraph } from './utils.js';
+import { stringifyErr, takenGraph } from './utils.js';
 import { registerRelationPages } from './webui.js';
 
 const configSchema = defineConfig({
@@ -515,8 +515,7 @@ function start(caps: Caps): void {
         message: t('clearDone', { count: cleared }),
       });
     } catch (err) {
-      const m = err instanceof Error ? err.message : String(err);
-      caps.logger.use.warn(`[user-relation] 清空失败: ${m}`);
+      caps.logger.use.warn(`[user-relation] 清空失败: ${stringifyErr(err)}`);
       data.results.push({
         source: 'user-relation',
         type: 'user-relation',

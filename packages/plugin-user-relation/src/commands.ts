@@ -136,10 +136,9 @@ export function registerRelationCommands(
       const snap = takenBy(argv.session, await service.loadAll());
       if (kind === 'person') {
         if (!id.includes(':')) return t('badPersonId');
-        const p = snap.persons.find(x => x.id === id);
-        if (!p) return t('nodeNotFound', { kind, id });
         const nb = await service.getNeighborhood(id, snap);
-        return formatPerson(p, nb.events, nb.entities, nb.edges);
+        if (!nb.person) return t('nodeNotFound', { kind, id });
+        return formatPerson(nb.person, nb.events, nb.entities, nb.edges);
       }
       const directEdges = (nodeKind: 'event' | 'entity') => snap.edges.filter(ed => edgeReferences(ed, id, nodeKind));
       if (kind === 'event') {
@@ -295,6 +294,10 @@ export function registerRelationCommands(
     runningCommands.delete(name);
   }
 
+  const modelOptions = options.consolidateLLM
+    ? { llm: { models: llm, modelRef: options.consolidateLLM.modelRef } }
+    : {};
+
   /** consolidate / maintain 共用的 consolidate 选项 */
   function buildConsolidateOpts(autoLink: boolean, useLlm: boolean): Parameters<RelationService['consolidate']>[0] {
     return {
@@ -302,14 +305,7 @@ export function registerRelationCommands(
       triggerSource: 'manual',
       skipLowScorePairs: options.consolidateSkipLowScorePairs,
       lowScoreThreshold: options.consolidateLowScoreThreshold,
-      ...(useLlm && options.consolidateLLM
-        ? {
-            llm: {
-              models: llm,
-              modelRef: options.consolidateLLM.modelRef,
-            },
-          }
-        : {}),
+      ...(useLlm ? modelOptions : {}),
     };
   }
 
@@ -325,7 +321,7 @@ export function registerRelationCommands(
       if (!gate.ok) return t('busy', { command: 'consolidate', seconds: gate.elapsedSec });
       try {
         const autoLink = argv.options['auto-link'] === true;
-        const useLlm = argv.options['no-llm'] !== true && !!options.consolidateLLM;
+        const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
         ackBackground(
           argv.session,
           t('ackConsolidate', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
@@ -406,16 +402,7 @@ export function registerRelationCommands(
       if (!gate.ok) return t('busy', { command: 'event-duplicates', seconds: gate.elapsedSec });
       try {
         ackBackground(argv.session, t('ackDuplicates'));
-        const r = await service.findEventDuplicates({
-          ...(options.consolidateLLM
-            ? {
-                llm: {
-                  models: llm,
-                  modelRef: options.consolidateLLM.modelRef,
-                },
-              }
-            : {}),
-        });
+        const r = await service.findEventDuplicates(modelOptions);
         const lines: TextRef[] = [
           r.embeddingAvailable ? t('duplicatesScanned') : t('duplicatesScannedJaccard'),
           t('duplicatesCounted', {
@@ -513,7 +500,7 @@ export function registerRelationCommands(
       if (!gate.ok) return t('busy', { command: 'maintain', seconds: gate.elapsedSec });
       try {
         const ev = options.eviction;
-        const useLlm = argv.options['no-llm'] !== true && !!options.consolidateLLM;
+        const useLlm = argv.options['no-llm'] !== true && !!modelOptions.llm;
         const autoLink = argv.options['no-auto-link'] !== true && options.consolidateAutoLink;
         ackBackground(
           argv.session,
@@ -531,9 +518,8 @@ export function registerRelationCommands(
         const s1 = await service.loadAll();
 
         // step 2: compress
-        let evictionMode: 'quota' | 'orphans-only' = 'orphans-only';
-        if (hasGraphQuota(ev)) {
-          evictionMode = 'quota';
+        const useQuota = hasGraphQuota(ev);
+        if (useQuota) {
           await service.evictByQuota(buildEvictQuota(ev));
         } else {
           await service.pruneOrphans();
@@ -581,8 +567,7 @@ export function registerRelationCommands(
           edges1: s1.edges.length,
           edges2: s2.edges.length,
         };
-        const compressLine =
-          evictionMode === 'quota' ? t('maintainCompressed', sizes) : t('maintainOrphansOnly', sizes);
+        const compressLine = useQuota ? t('maintainCompressed', sizes) : t('maintainOrphansOnly', sizes);
         return textLines([t('maintained'), consolidateLine, compressLine]);
       } finally {
         releaseCommand('relation.maintain');

@@ -517,8 +517,8 @@ describe('plugin-user-relation: extractor', () => {
       return Promise.resolve({ content: probeJson });
     };
 
-    // 第二轮：再 alice 发一条新消息，触发 neighbor 注入
-    await mem.saveMessage('sN', mkUserMsg('s2', 'alice', '今晚开黑', 'Alice'));
+    await mem.saveMessage('sN', mkUserMsg('s2', 'alice', '今晚开黑', '新昵称'));
+    await mem.saveMessage('sN', { role: 'user', content: '在吗', metadata: { messageId: 's3', userId: 'anon' } });
     await extractNow(extractor, 'sN');
 
     const lastCall = calls.at(-1);
@@ -527,6 +527,9 @@ describe('plugin-user-relation: extractor', () => {
       m => m.role === 'user',
     );
     expect(userMsg?.content).toMatch(/候选人已有 1 跳邻居子图/);
+    expect(userMsg?.content).toContain('platform=? userId=anon');
+    expect(userMsg?.content).toContain('platform=onebot userId=alice nickname=Alice');
+    expect(userMsg?.content).toContain('## Alice (onebot:alice)');
     expect(userMsg?.content).toMatch(/三角洲/);
     expect(userMsg?.content).toMatch(/"friend" w=0\.9\n[^\n]*role=enthusiast w=0\.6/);
   });
@@ -1410,6 +1413,38 @@ it('严格自证只丢弃缺少本人发言的人际边，保留合法地点和�
   expect(ctx.infos).toContainEqual(expect.stringMatching(/严格自证.*甲.*乙/));
 });
 
+it.each([
+  ['乙的引文', '<第2句>', false],
+  ['缺少引文', undefined, false],
+  ['空白引文', '  ', false],
+  ['甲的引文', '第 1 句', true],
+] as const)('严格自证要求发起人甲的消息包含原话（%s）', async (_, quote, accepted) => {
+  const ctx = await setup(
+    JSON.stringify({
+      personPersonEdges: [
+        {
+          fromPlatform: 'onebot',
+          fromUserId: 'a',
+          toPlatform: 'onebot',
+          toUserId: 'b',
+          relationType: 'friend',
+          directed: true,
+          evidence: { messageIds: ['m2', 'm1'], quote },
+        },
+      ],
+    }),
+    { strictSelfAssertion: true, triggerEveryNMessages: 2 },
+  );
+  await say(ctx, 's', line(1));
+  await say(ctx, 's', line(2));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(ctx.calls).toHaveLength(1);
+  expect(graph.edges).toMatchObject(accepted ? [{ fromPersonId: 'onebot:a', evidence: [{ quote }] }] : []);
+  expect(graph.persons).toHaveLength(accepted ? 2 : 0);
+});
+
 it('在途提取保留平台已同步的昵称，只给无名人物补名', async () => {
   const ctx = await setup(
     JSON.stringify({
@@ -1599,8 +1634,8 @@ it('不同引用键落到同一节点时不建立自环，任一端未落库时�
   const graph = await ctx.service.loadAll();
   const records = await ctx.mem.listMetadata(RELATION_NAMESPACE);
   await ctx.app.stop();
-  expect(graph.events).toMatchObject([{ id: event.id }]);
-  expect(graph.entities).toHaveLength(1);
+  expect(graph.events).toMatchObject([{ id: event.id, mentionCount: 2 }]);
+  expect(graph.entities).toEqual([]);
   // 读图会过滤缺少端点编号的边，直接核对后端记录。
   expect(records.filter(row => row.key.startsWith('edge:'))).toEqual([]);
 });

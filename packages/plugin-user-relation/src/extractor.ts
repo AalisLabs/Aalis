@@ -22,7 +22,6 @@ import { identityKey, isDialogue, isPersonSpeech, WellKnownMetadataKeys } from '
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import type { RelationService } from './service.js';
 import type {
-  EntityKind,
   EntityNode,
   EventNode,
   EvidenceRef,
@@ -53,6 +52,7 @@ import {
   indexNodes,
   normalizeName,
   normalizeRelationType,
+  stringifyErr,
   stringList,
 } from './utils.js';
 
@@ -65,7 +65,7 @@ export interface ExtractorConfig extends EvictionConfig {
   senderNeighborhoodEdgeLimit: number;
   /** LLM model 引用；为空走默认 'llm' service */
   extractionModel?: ModelRef;
-  /** 严格自证：仅 person-person 边要求 evidence 中至少一条由 from 方本人发出 */
+  /** 严格自证：人际边的引文必须出自发起人本人的一条证据消息 */
   strictSelfAssertion: boolean;
   /** 自动老化：每次写入完成后扫一遍并按 quota 删除（profile 风格，不开调度器）。默认 true。 */
   evictionEnabled: boolean;
@@ -239,6 +239,41 @@ interface ExtractorCaps {
   lifecycle: ServiceSelection<LifecycleCap>;
 }
 
+// 与按名创建的判定一致，规整后为空的名字不参与匹配。
+function nodeNameKey(scope: string, name: string, refKey: string) {
+  const normalized = normalizeName(name);
+  return normalized ? JSON.stringify([scope, normalized]) : `ref:${refKey}`;
+}
+
+// 按编号复用的节点以编号为准。按名字创建的节点按服务的去重规则归组。
+// 两种引用混用且主名相交时，查明按名字创建会命中哪个编号，避免把同名的不同节点当成一个。
+async function groupReferences<T extends { refKey: string; id?: string; nameKey: string }>(
+  rows: T[],
+  findByName: (row: T) => Promise<{ id: string } | undefined>,
+) {
+  const byName = new Map<string, string | null>();
+  for (const row of rows) if (row.id) byName.set(row.nameKey, null);
+  const groups = new Map<string, T[]>();
+  const refs = new Map<string, T[]>();
+  for (const row of rows) {
+    let key = row.id ? `id:${row.id}` : byName.get(row.nameKey);
+    if (key === null) {
+      const node = await findByName(row);
+      key = node ? `id:${node.id}` : row.nameKey;
+      byName.set(row.nameKey, key);
+    }
+    key ??= row.nameKey;
+    let group = groups.get(key);
+    if (!group) {
+      group = [];
+      groups.set(key, group);
+    }
+    group.push(row);
+    refs.set(row.refKey, group);
+  }
+  return { groups: groups.values(), refs };
+}
+
 export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
@@ -362,7 +397,8 @@ export class RelationExtractor {
     // 而单次 listMetadata 在生产图上中位 177ms（3352 文档 / 38.7MB），省一次就是省这么多。
     const snapshot = await this.service.loadAll();
     const { candidateEvents, candidateEntities } = this.pickCandidates(snapshot, userMsgs);
-    const senderNeighbors = this.pickSenderNeighbors(snapshot, userMsgs);
+    const senders = collectSenders(userMsgs);
+    const { graphPersons, senderNeighbors } = this.pickSenderNeighbors(snapshot, senders);
     // 一次提取的系统提示只写一个名字，按这个会话取
     const botName =
       (this.caps.persona.present ? this.caps.persona.use.getPersonaName({ sessionId, platform }) : '') ||
@@ -370,7 +406,7 @@ export class RelationExtractor {
     const promptMessages = buildExtractionPrompt(
       read.lead,
       history,
-      userMsgs,
+      senders,
       candidateEvents,
       candidateEntities,
       senderNeighbors,
@@ -420,7 +456,7 @@ export class RelationExtractor {
         sessionId,
         platform,
         history,
-        graphPersonIds: new Set(snapshot.persons.map(p => p.id)),
+        graphPersons,
       });
     }, true);
     if (!this.service.cleared && this.cfg.evictionEnabled) await this.maintain();
@@ -484,36 +520,23 @@ export class RelationExtractor {
    * 目的：让 LLM 在「加强已有 vs 新建」判断时手里有真证据，避免反复创建同一人 / 同一兴趣的重复节点。
    * 若 senderNeighborhoodEdgeLimit=0 或某 sender 在图中尚未存在，则跳过该 sender。
    */
-  private pickSenderNeighbors(snapshot: RelationGraphSnapshot, userMsgs: Message[]): SenderNeighborhood[] {
+  private pickSenderNeighbors(snapshot: RelationGraphSnapshot, senders: Senders) {
     const limit = this.cfg.senderNeighborhoodEdgeLimit;
-    if (!limit || limit <= 0) return [];
-    const senders = new Map<string, string | undefined>();
-    for (const m of userMsgs) {
-      const { platform, userId, nickname } = senderOf(m);
-      if (!userId || !platform) continue;
-      const key = identityKey(platform, userId);
-      if (!senders.has(key)) senders.set(key, nickname);
+    const senderNeighbors: SenderNeighborhood[] = [];
+    if (!limit || limit <= 0 || !senders.size) {
+      return { graphPersons: new Map(snapshot.persons.map(p => [p.id, p])), senderNeighbors };
     }
-    if (senders.size === 0) return [];
     const { person: personById, event: eventById, entity: entityById } = indexNodes(snapshot);
 
-    const out: SenderNeighborhood[] = [];
-    for (const [key, nickname] of senders) {
-      if (!personById.has(key)) continue; // 新人 — 无邻居可注入
+    for (const [key, { platform, nickname }] of senders) {
+      if (!platform || !personById.has(key)) continue; // 新人 — 无邻居可注入
       const edges = snapshot.edges.filter(e => edgeReferences(e, key, 'person'));
       if (edges.length === 0) continue;
       // 按 weight 降序，取 top N
       const top = edges.sort((a, b) => b.weight - a.weight).slice(0, limit);
-      out.push({
-        personId: key,
-        nickname,
-        edges: top,
-        eventById,
-        entityById,
-        personById,
-      });
+      senderNeighbors.push({ personId: key, nickname, edges: top, eventById, entityById, personById });
     }
-    return out;
+    return { graphPersons: personById, senderNeighbors };
   }
 
   /** 把 LLM 输出落到关系图中 */
@@ -524,19 +547,19 @@ export class RelationExtractor {
       platform: string;
       /** 这次的窗口（不含只作上文的上一批末尾）：证据认的消息 id、发言的人都只从这里取 */
       history: Message[];
-      /** 本轮快照里图中已有的人物 id（写入守卫认的第三种人） */
-      graphPersonIds: Set<string>;
+      /** 提取开始时的人物，写回前按建档时刻核对同一账号是否仍是这份档案 */
+      graphPersons: Map<string, PersonNode>;
     },
   ): Promise<void> {
-    const contentBySid = new Map<string, string>();
-    const senderBySid = new Map<string, string>(); // messageId -> "platform:userId"
+    const messages = new Map<string, { sender?: string; content: string }>();
     for (const m of ctxInfo.history) {
       const sid = metaString(m, WellKnownMetadataKeys.MessageId);
-      if (sid) {
-        contentBySid.set(sid, typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
-        const { platform, userId } = senderOf(m);
-        if (m.role === 'user' && userId) senderBySid.set(sid, identityKey(platform ?? ctxInfo.platform, userId));
-      }
+      if (!sid) continue;
+      const { platform, userId } = senderOf(m);
+      messages.set(sid, {
+        sender: m.role === 'user' && userId ? identityKey(platform ?? ctxInfo.platform, userId) : undefined,
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      });
     }
     const debugSkip = (label: string, reason: string) => {
       this.caps.logger.use.debug(`[user-relation] 丢弃 ${label}: ${reason}`);
@@ -545,7 +568,7 @@ export class RelationExtractor {
     // ── 写入守卫：人物只认确定的事实——窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（按那条消息的平台）、
     //    本轮快照里图中已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
     //    不看名字，也不看此刻登记了哪些平台
-    const allowedPersons = new Set(ctxInfo.graphPersonIds);
+    const allowedPersons = new Set(ctxInfo.graphPersons.keys());
     for (const m of ctxInfo.history) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const { platform, userId } = senderOf(m);
@@ -565,7 +588,8 @@ export class RelationExtractor {
       participants.add(identityKey(e.toPlatform, e.toUserId));
     }
     for (const id of participants) {
-      if (ctxInfo.graphPersonIds.has(id) && !(await this.service.findNodeById(id))) allowedPersons.delete(id);
+      const person = ctxInfo.graphPersons.get(id);
+      if (person && !(await this.service.livePerson(person))) allowedPersons.delete(id);
     }
     const isOutsider = (platform?: string, userId?: string): boolean =>
       !platform || !userId || !allowedPersons.has(identityKey(platform, userId));
@@ -641,67 +665,95 @@ export class RelationExtractor {
       if (dropped > 0) this.caps.logger.use.debug(`[user-relation] LLM 输出含 ${dropped} 条人物之间的别名关系，已丢弃`);
       parsed.personPersonEdges = kept;
     }
-    // 证据核对：消息 id 要在这次窗口里，给了 quote 的要是这些消息之一的子串（去掉空白比），否则这条证据作废（模型会编消息 id
-    // 和引文）。作废只丢证据：人际关系边（strictSelfAssertion）因此不建，其余节点和边照建，只是不带证据
-    const mkEvidence = (raw?: ExtractedEvidence): EvidenceRef | null => {
-      if (!raw) return null;
+    // 证据只认本次窗口里的消息。严格自证还要求同一条消息同时匹配发起人和引文。
+    const evidenceOf = (raw?: ExtractedEvidence, speaker?: string): EvidenceRef[] => {
+      if (!raw) return [];
       const ids = raw.messageIds;
-      if (!ids?.length || !ids.every(id => contentBySid.has(id))) return null;
+      if (!ids?.length || !ids.every(id => messages.has(id))) return [];
       const quote = raw.quote?.trim();
+      if (speaker && !quote) return [];
       if (quote) {
         const normalizedQuote = quote.replace(/\s+/g, '');
-        const ok = ids.some(id => (contentBySid.get(id) ?? '').replace(/\s+/g, '').includes(normalizedQuote));
-        if (!ok) return null;
+        const ok = ids.some(id => {
+          const message = messages.get(id)!;
+          return (
+            (!speaker || message.sender === speaker) && message.content.replace(/\s+/g, '').includes(normalizedQuote)
+          );
+        });
+        if (!ok) return [];
       }
-      return {
-        sessionId: ctxInfo.sessionId,
-        messageIds: ids,
-        quote,
-        extractedAt: now,
-      };
+      return [{ sessionId: ctxInfo.sessionId, messageIds: ids, quote, extractedAt: now }];
     };
 
-    // 先核对声明和引用，再决定哪些新节点有边连接。事件与实体各用一套引用键。
-    const events = (parsed.events ?? []).filter(e => e.refKey && e.title);
-    const entities = (parsed.entities ?? []).filter((e): e is typeof e & { entityKind: EntityKind } => {
-      if (!EntityKinds.some(kind => kind === e.entityKind)) {
+    // 写入队列内先解析编号与名称，失效的编号不能再充当边的端点。
+    const eventRows = [];
+    for (const e of parsed.events ?? []) {
+      const title = e.title.trim();
+      if (!e.refKey || !title) continue;
+      const existing = e.existingEventId ? await this.service.getEvent(e.existingEventId) : undefined;
+      if (e.existingEventId && !existing) continue;
+      const local = existing?.sessionScope === ctxInfo.sessionId || existing?.sessionScope === 'global';
+      const target = local && this.service.matchNodeName(existing, title) ? existing : undefined;
+      eventRows.push({
+        ...e,
+        title,
+        id: target?.id,
+        nameKey: nodeNameKey(target?.sessionScope ?? ctxInfo.sessionId, target?.title ?? title, e.refKey),
+        category: EventCategories.find(c => c === e.category),
+        evidence: evidenceOf(e.evidence),
+        relatedId: local && !target ? existing.id : undefined,
+      });
+    }
+    const events = await groupReferences(eventRows, e => this.service.findEventByTitle(e.title, ctxInfo.sessionId));
+    const entityRows = [];
+    for (const e of parsed.entities ?? []) {
+      const name = e.name.trim();
+      if (!e.refKey || !name) continue;
+      const entityKind = EntityKinds.find(kind => kind === e.entityKind);
+      if (!entityKind) {
         debugSkip('entity', `refKey=${e.refKey} 的种类无效`);
-        return false;
+        continue;
       }
-      return !!e.refKey && !!e.name;
-    });
-    const eventKeys = new Set(events.map(e => e.refKey));
-    const entityKeys = new Set(entities.map(e => e.refKey));
+      const existing = e.existingEntityId ? await this.service.getEntity(e.existingEntityId) : undefined;
+      if (e.existingEntityId && !existing) continue;
+      const target = existing && this.service.matchNodeName(existing, name) ? existing : undefined;
+      entityRows.push({
+        ...e,
+        name,
+        entityKind,
+        id: target?.id,
+        nameKey: nodeNameKey(target?.entityKind ?? entityKind, target?.name ?? name, e.refKey),
+        evidence: evidenceOf(e.evidence),
+      });
+    }
+    const entities = await groupReferences(entityRows, e => this.service.findEntityByKindAndName(e.entityKind, e.name));
     const personEventEdges = (parsed.personEventEdges ?? []).filter(
       (pe): pe is typeof pe & { role: PersonEventRole } => {
-        if (eventKeys.has(pe.eventRefKey) && PersonEventRoles.some(r => r === pe.role)) return true;
+        if (events.refs.has(pe.eventRefKey) && PersonEventRoles.some(r => r === pe.role)) return true;
         debugSkip('person-event', '事件引用或角色无效');
         return false;
       },
     );
     const personEntityEdges = (parsed.personEntityEdges ?? []).filter(
       (pe): pe is typeof pe & { role: PersonEntityRole } => {
-        if (entityKeys.has(pe.entityRefKey) && RecommendedPersonEntityRoles.some(r => r === pe.role)) return true;
+        if (entities.refs.has(pe.entityRefKey) && RecommendedPersonEntityRoles.some(r => r === pe.role)) return true;
         debugSkip('person-entity', '实体引用或角色无效');
         return false;
       },
     );
+    function distinctGroups(refs: ReadonlyMap<string, unknown[]>, from: string, to: string) {
+      const a = refs.get(from);
+      const b = refs.get(to);
+      return a !== undefined && b !== undefined && a !== b;
+    }
     const eventEventEdges = (parsed.eventEventEdges ?? []).filter(
-      e =>
-        e.relationType.trim() &&
-        e.fromEventRefKey !== e.toEventRefKey &&
-        eventKeys.has(e.fromEventRefKey) &&
-        eventKeys.has(e.toEventRefKey),
+      e => e.relationType.trim() && distinctGroups(events.refs, e.fromEventRefKey, e.toEventRefKey),
     );
     const entityEntityEdges = (parsed.entityEntityEdges ?? []).filter(
-      e =>
-        e.relationType.trim() &&
-        e.fromEntityRefKey !== e.toEntityRefKey &&
-        entityKeys.has(e.fromEntityRefKey) &&
-        entityKeys.has(e.toEntityRefKey),
+      e => e.relationType.trim() && distinctGroups(entities.refs, e.fromEntityRefKey, e.toEntityRefKey),
     );
     const eventEntityEdges = (parsed.eventEntityEdges ?? []).filter(
-      e => e.relationType.trim() && eventKeys.has(e.eventRefKey) && entityKeys.has(e.entityRefKey),
+      e => e.relationType.trim() && events.refs.has(e.eventRefKey) && entities.refs.has(e.entityRefKey),
     );
 
     const names = new Map((parsed.persons ?? []).map(p => [identityKey(p.platform, p.userId), p.displayName]));
@@ -709,14 +761,14 @@ export class RelationExtractor {
       const from = identityKey(pp.fromPlatform, pp.fromUserId);
       const to = identityKey(pp.toPlatform, pp.toUserId);
       if (!pp.relationType.trim() || from === to) return [];
-      const ev = mkEvidence(pp.evidence);
-      if (this.cfg.strictSelfAssertion && !ev?.messageIds.some(mid => senderBySid.get(mid) === from)) {
+      const evidence = evidenceOf(pp.evidence, this.cfg.strictSelfAssertion ? from : undefined);
+      if (this.cfg.strictSelfAssertion && !evidence.length) {
         this.caps.logger.use.info(
-          `[user-relation] 严格自证丢弃 person-person ${names.get(from) || '?'}(${from})→${names.get(to) || '?'}(${to}) ${pp.relationType}，证据中无发起方发言`,
+          `[user-relation] 严格自证丢弃 person-person ${names.get(from) || '?'}(${from})→${names.get(to) || '?'}(${to}) ${pp.relationType}，证据中未找到发起方的原话`,
         );
         return [];
       }
-      return [{ ...pp, evidence: ev ? [ev] : [] }];
+      return [{ ...pp, evidence }];
     });
 
     const referencedEventRefKeys = new Set(personEventEdges.map(e => e.eventRefKey));
@@ -728,89 +780,53 @@ export class RelationExtractor {
       referencedEntityRefKeys.add(e.entityRefKey);
     }
 
+    // 同一节点在一批里只写一次，保留各引用提供的证据、别名和有效边。
+    function observation<T extends { id?: string; summary?: string; evidence: EvidenceRef[] }>(group: T[]) {
+      let summary: string | undefined;
+      for (const e of group) summary = e.summary ?? summary;
+      return { target: group.find(e => e.id) ?? group[0], summary, evidence: group.flatMap(e => e.evidence) };
+    }
     const refToEventId = new Map<string, string>();
-    for (const e of events) {
-      // 反孤儿：本轮没有任何边引用该 refKey 且不是已存在节点的强化 → 跳过
-      if (!e.existingEventId && !referencedEventRefKeys.has(e.refKey)) {
-        if (this.cfg.debug) {
-          this.caps.logger.use.debug(`[user-relation] 跳过孤立事件 "${e.title}"（refKey=${e.refKey} 无任何边引用）`);
-        }
-        continue;
-      }
-      const ev = mkEvidence(e.evidence);
-      const category = EventCategories.find(c => c === e.category);
-      let eventId: string | undefined;
-      if (e.existingEventId) {
-        const reinforced = await this.service.reinforceEvent(e.existingEventId, {
-          title: e.title,
-          summary: e.summary,
-          category,
-          evidence: ev ? [ev] : [],
-        });
-        if (reinforced) eventId = reinforced.id;
-      }
-      if (!eventId) {
-        if (e.existingEventId && !(await this.service.getEvent(e.existingEventId))) continue;
-        const created = await this.service.createEvent({
-          title: e.title,
-          summary: e.summary,
-          category,
-          // 提取的窗口只有这一个会话：新建的事件属于它
-          sessionScope: ctxInfo.sessionId,
-          evidence: ev ? [ev] : [],
-        });
-        eventId = created.id;
-        // 给了已有事件的编号、写的却是另一件（多是后来的事）：旧的没动，新的连一条 related 边过去，留住两件之间的关系。
-        // 分不清是后续还是换了说法，不写先后；换了说法的那件整理时并回去，这条边成了自环随之删掉
-        if (e.existingEventId) {
+    for (const group of events.groups) {
+      if (!group.some(e => e.existingEventId || referencedEventRefKeys.has(e.refKey))) continue;
+      const { target, ...fields } = observation(group);
+      let category: EventNode['category'];
+      for (const e of group) category = e.category ?? category;
+      const input = { ...fields, title: target.title, category };
+      const node = target.id
+        ? await this.service.reinforceEvent(target.id, input)
+        : await this.service.createEvent({ ...input, sessionScope: ctxInfo.sessionId });
+      if (!node) continue;
+      for (const e of group) {
+        refToEventId.set(e.refKey, node.id);
+        // 本会话或全局的编号指向另一件事时，保留两件事的关联。
+        if (e.relatedId) {
           await this.service.addEventEventEdge({
-            fromEventId: eventId,
-            toEventId: e.existingEventId,
+            fromEventId: node.id,
+            toEventId: e.relatedId,
             relationType: 'related',
-            evidence: ev ? [ev] : [],
+            evidence: e.evidence,
           });
         }
       }
-      refToEventId.set(e.refKey, eventId);
     }
 
     const refToEntityId = new Map<string, string>();
-    for (const e of entities) {
-      // 反孤儿：本轮没有任何边引用该 refKey 且不是已存在节点的强化 → 跳过
-      if (!e.existingEntityId && !referencedEntityRefKeys.has(e.refKey)) {
-        if (this.cfg.debug) {
-          this.caps.logger.use.debug(`[user-relation] 跳过孤立实体 "${e.name}"（refKey=${e.refKey} 无任何边引用）`);
-        }
-        continue;
-      }
-      const ev = mkEvidence(e.evidence);
-      const { entityKind } = e;
-      let entityId: string | undefined;
-      // 优先尊重 LLM 指明的 existingEntityId（名字与那个实体的名字、别名都对不上时不强化，落到下面按名字找或新建）；
-      // service.createEntity 内部已按 (kind,name) 强制去重
-      if (e.existingEntityId) {
-        const reinforced = await this.service.reinforceEntity(e.existingEntityId, {
-          name: e.name,
-          aliases: e.aliases,
-          summary: e.summary,
-          entityKind,
-          evidence: ev ? [ev] : [],
-        });
-        if (reinforced) entityId = reinforced.id;
-      }
-      if (!entityId) {
-        if (e.existingEntityId && !(await this.service.getEntity(e.existingEntityId))) continue;
-        // createEntity 自身做 (kind, name) 去重；不再在 extractor 层重复
-        const created = await this.service.createEntity({
-          name: e.name,
-          aliases: e.aliases,
-          summary: e.summary,
-          entityKind,
-          evidence: ev ? [ev] : [],
-        });
-        entityId = created.id;
-      }
-      refToEntityId.set(e.refKey, entityId);
+    for (const group of entities.groups) {
+      if (!group.some(e => e.existingEntityId || referencedEntityRefKeys.has(e.refKey))) continue;
+      const { target, ...fields } = observation(group);
+      const { name, entityKind } = target;
+      const input = {
+        name,
+        entityKind,
+        aliases: group.flatMap(e => e.aliases ?? []),
+        ...fields,
+      };
+      const node = target.id
+        ? await this.service.reinforceEntity(target.id, input)
+        : await this.service.createEntity(input);
+      if (!node) continue;
+      for (const e of group) refToEntityId.set(e.refKey, node.id);
     }
 
     // 另一端落库后再写人物。模型可以漏列人物，同一个人在这批只记一次提及。
@@ -826,27 +842,25 @@ export class RelationExtractor {
     for (const pe of personEventEdges) {
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
-      const ev = mkEvidence(pe.evidence);
       await this.service.addPersonEventEdge({
         fromPersonId: await observe(pe.personPlatform, pe.personUserId),
         toEventId: eventId,
         role: pe.role,
         sentiment: Sentiments.find(s => s === pe.sentiment),
         description: pe.description,
-        evidence: ev ? [ev] : [],
+        evidence: evidenceOf(pe.evidence),
       });
     }
     for (const pe of personEntityEdges) {
       const entityId = refToEntityId.get(pe.entityRefKey);
       if (!entityId) continue;
-      const ev = mkEvidence(pe.evidence);
       await this.service.addPersonEntityEdge({
         fromPersonId: await observe(pe.personPlatform, pe.personUserId),
         toEntityId: entityId,
         role: pe.role,
         sentiment: Sentiments.find(s => s === pe.sentiment),
         description: pe.description,
-        evidence: ev ? [ev] : [],
+        evidence: evidenceOf(pe.evidence),
       });
     }
     for (const pp of personPersonEdges) {
@@ -869,14 +883,13 @@ export class RelationExtractor {
       const fromId = refToEventId.get(ee.fromEventRefKey);
       const toId = refToEventId.get(ee.toEventRefKey);
       if (!fromId || !toId || fromId === toId) continue;
-      const ev = mkEvidence(ee.evidence);
       const written = await this.service.addEventEventEdge({
         fromEventId: fromId,
         toEventId: toId,
         relationType: ee.relationType,
         directed: ee.directed,
         description: ee.description,
-        evidence: ev ? [ev] : [],
+        evidence: evidenceOf(ee.evidence),
       });
       if (written.relationType === 'is-alias-of') redirect(refToEventId, fromId, toId);
     }
@@ -885,13 +898,12 @@ export class RelationExtractor {
       const eventId = refToEventId.get(ee.eventRefKey);
       const entityId = refToEntityId.get(ee.entityRefKey);
       if (!eventId || !entityId) continue;
-      const ev = mkEvidence(ee.evidence);
       await this.service.addEventEntityEdge({
         fromEventId: eventId,
         toEntityId: entityId,
         relationType: ee.relationType,
         description: ee.description,
-        evidence: ev ? [ev] : [],
+        evidence: evidenceOf(ee.evidence),
       });
     }
 
@@ -899,7 +911,6 @@ export class RelationExtractor {
       const fromId = refToEntityId.get(ee.fromEntityRefKey);
       const toId = refToEntityId.get(ee.toEntityRefKey);
       if (!fromId || !toId || fromId === toId) continue;
-      const ev = mkEvidence(ee.evidence);
       try {
         const written = await this.service.addEntityEntityEdge({
           fromEntityId: fromId,
@@ -907,7 +918,7 @@ export class RelationExtractor {
           relationType: ee.relationType,
           directed: ee.directed,
           description: ee.description,
-          evidence: ev ? [ev] : [],
+          evidence: evidenceOf(ee.evidence),
         });
         if (written.relationType === 'is-alias-of') redirect(refToEntityId, fromId, toId);
       } catch (err) {
@@ -1045,10 +1056,6 @@ function inferPlatform(msgs: Message[]): string {
   return '';
 }
 
-function stringifyErr(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * 渲染对话（经 isDialogue 筛过：真人的发言、她的可见回复与平台通知）为 LLM 可读行：`[mid] (sender) content`；她的消息没有昵称时
  * 写 botName，没有账号时只写名字
@@ -1122,7 +1129,7 @@ function renderEntityCandidates(candidateEntities: EntityNode[]): string {
 function buildExtractionPrompt(
   lead: Message[],
   history: Message[],
-  userMsgs: Message[],
+  senders: Senders,
   candidateEvents: EventNode[],
   candidateEntities: EntityNode[],
   senderNeighbors: SenderNeighborhood[],
@@ -1146,7 +1153,11 @@ function buildExtractionPrompt(
       ? '（无）'
       : candidateEvents.map(e => `- id=${e.id} title=${e.title}${scopeTag(e)}`).join('\n');
   const entList = renderEntityCandidates(candidateEntities);
-  const senderList = collectSenderList(userMsgs);
+  const senderList = senders.size
+    ? [...senders.values()]
+        .map(v => `- platform=${v.platform ?? '?'} userId=${v.userId} nickname=${v.nickname ?? ''}`)
+        .join('\n')
+    : '（窗口内未出现可识别的入站用户）';
   const neighborBlock = renderSenderNeighbors(senderNeighbors);
   const system: Message = {
     role: 'system',
@@ -1386,18 +1397,17 @@ function buildExtractionPrompt(
   return [system, user];
 }
 
-function collectSenderList(userMsgs: Message[]): string {
-  const seen = new Map<string, { nickname?: string; platform?: string; userId: string }>();
+type Senders = Map<string, { nickname?: string; platform?: string; userId: string }>;
+
+function collectSenders(userMsgs: Message[]): Senders {
+  const seen: Senders = new Map();
   for (const m of userMsgs) {
     const { platform, userId, nickname } = senderOf(m);
     if (!userId) continue;
     const key = identityKey(platform ?? '', userId);
     if (!seen.has(key)) seen.set(key, { nickname, platform, userId });
   }
-  if (seen.size === 0) return '（窗口内未出现可识别的入站用户）';
-  return [...seen.values()]
-    .map(v => `- platform=${v.platform ?? '?'} userId=${v.userId} nickname=${v.nickname ?? ''}`)
-    .join('\n');
+  return seen;
 }
 
 /**

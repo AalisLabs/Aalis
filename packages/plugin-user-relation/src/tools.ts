@@ -794,7 +794,7 @@ export function registerRelationTools(
       function: {
         name: 'user_relation_gossip',
         description: [
-          '一步返回某会话/群最近的「瓜」：按热度（weight × evidenceCount × recency）排序的事件清单。',
+          '一步返回某会话/群最近的「瓜」：按热度（weight × (1 + log1p(evidenceCount)) × recency）排序的事件清单。',
           '典型场景："这群最近在聊啥"、"X 群最近一周有什么瓜"。',
           '比 search_events 适合"想看群里热闹"的开放式查询；search_events 适合"找某个具体话题"。',
         ].join('\n'),

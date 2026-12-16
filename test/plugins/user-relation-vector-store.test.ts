@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
@@ -17,6 +17,7 @@ import {
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { makeStore } from '../fixtures/user-relation.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // embedding 向量拆出节点文档（2026-08 OOM 事故修复）
@@ -166,12 +167,15 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
 
   it('向量丢失自愈：hash 命中但库里没有 → 重算一次、入向量命名空间、节点不再内嵌', async () => {
     const { mem, store } = await makeStore();
-    const service = new RelationService(store);
+    const logger = silentLogger();
+    const info = vi.spyOn(logger, 'info');
+    const service = new RelationService(store, logger);
     const { embedding, calls } = makeHarness();
     await seedTwinEvents(mem, store, false); // hash 匹配但向量缺失
 
     // biome-ignore lint/suspicious/noExplicitAny: 同上
     const result = await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('重算 2'));
     expect(result.candidates[0].cosineScore).toBeCloseTo(1, 5);
     expect(calls.length, '两个事件各自愈重算一次').toBe(2);
     expect(await store.getVector('event', 'a1', computeEventEmbeddingHash('开黑打三角洲a1', '摘要'))).toEqual(VEC);

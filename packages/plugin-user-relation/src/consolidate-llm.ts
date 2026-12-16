@@ -11,6 +11,7 @@ import { type ChatModelRequest, LLMCapabilities, type LLMModel, type ModelRef, r
 import type { Logger, ServiceSelection } from '@aalis/core';
 
 import type { EntityNode, EventNode, PersonNode } from './types.js';
+import { stringifyErr } from './utils.js';
 
 /** 解析配置的 LLM 模型；不可用时返回 undefined。 */
 export function resolveConsolidateModel(llm: ServiceSelection<LLMModel>, modelRef: ModelRef): LLMModel | undefined {
@@ -206,7 +207,7 @@ export async function verifyAliasPair(
     return { isSame: false, failed: true, reason: `LLM verdict 字段非法："${String(parsed.verdict)}"` };
   } catch (err) {
     signal?.throwIfAborted();
-    return { isSame: false, failed: true, reason: `LLM 调用失败: ${err instanceof Error ? err.message : String(err)}` };
+    return { isSame: false, failed: true, reason: `LLM 调用失败: ${stringifyErr(err)}` };
   }
 }
 
@@ -276,7 +277,7 @@ export async function verifyEventPair(
     return { isSame: parsed.isSame, reason: typeof parsed.reason === 'string' ? parsed.reason : '' };
   } catch (err) {
     signal?.throwIfAborted();
-    return { isSame: false, failed: true, reason: `LLM 调用失败: ${err instanceof Error ? err.message : String(err)}` };
+    return { isSame: false, failed: true, reason: `LLM 调用失败: ${stringifyErr(err)}` };
   }
 }
 
@@ -332,7 +333,7 @@ export async function rewriteEntitySummary(
     return cleaned || undefined;
   } catch (err) {
     signal?.throwIfAborted();
-    logger?.warn(`[user-relation] consolidate 摘要重写失败: ${err instanceof Error ? err.message : String(err)}`);
+    logger?.warn(`[user-relation] consolidate 摘要重写失败: ${stringifyErr(err)}`);
     return undefined;
   }
 }
@@ -378,9 +379,7 @@ export async function inferEntityHierarchy(
     );
   } catch (err) {
     signal?.throwIfAborted();
-    logger?.warn(
-      `[user-relation] inferEntityHierarchy LLM 调用失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    logger?.warn(`[user-relation] inferEntityHierarchy LLM 调用失败: ${stringifyErr(err)}`);
     return [];
   }
 }
@@ -438,10 +437,9 @@ export async function inferMissingParent(
     };
   } catch (err) {
     signal?.throwIfAborted();
-    logger?.warn(
-      `[user-relation] inferMissingParent LLM 调用失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return { accept: false, reason: `LLM 失败: ${err instanceof Error ? err.message : String(err)}` };
+    const message = stringifyErr(err);
+    logger?.warn(`[user-relation] inferMissingParent LLM 调用失败: ${message}`);
+    return { accept: false, reason: `LLM 失败: ${message}` };
   }
 }
 

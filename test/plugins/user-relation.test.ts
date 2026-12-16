@@ -195,6 +195,8 @@ describe('关系方向和层级', () => {
       await service.addEntityEntityEdge({ fromEntityId: x.id, toEntityId: y.id, relationType: 'related', directed });
     }
     expect((await store.loadAll()).edges).toHaveLength(6);
+    const degree = await service.computeDirectionalDegree(x.id);
+    expect(degree?.outByType.related.top).toMatchObject([{ kind: 'entity', otherId: y.id, otherName: y.name }]);
     for (const directed of [true, false]) {
       const found = await Promise.all([
         service.findPersonPersonEdge(base.toPersonId, base.fromPersonId, 'mentor', directed),
@@ -1284,17 +1286,16 @@ describe('plugin-user-relation: evictByQuota', () => {
       evidence: [ev()],
     });
 
-    const result = await service.evictByQuota({
-      maxEvents: 0,
-      maxEntities: 0,
-      maxEdges: 0,
-    });
+    const quota = { maxEvents: 0, maxEntities: 0, maxEdges: 0 };
+    const result = await service.evictByQuota(quota);
     expect(result.deletedEvents).toBe(1);
     expect(result.deletedEntities).toBe(1);
     const snap = await service.loadAll();
     expect(snap.events.find(e => e.id === orphan.id)).toBeUndefined();
     expect(snap.events.find(e => e.id === linked.id)).toBeDefined();
     expect(snap.entities.find(e => e.id === orphanEnt.id)).toBeUndefined();
+    await service.evictByQuota({ ...quota, reverseEdgeFactor: 0 });
+    expect((await service.loadAll()).persons[0].lastPageRank).toBeLessThan(snap.persons[0].lastPageRank!);
   });
 
   it('orphan cleanup is unconditional by default; protection only applies to quota-stage', async () => {
@@ -1565,6 +1566,23 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     expect(msgIds).toContain('b2');
   });
 
+  it('事件查重只向模型发送最近三条证据的引文', async () => {
+    const { service } = await makeService();
+    const evidence = [1, 4, 2, 3].map(i => ev({ extractedAt: i, messageIds: [`m${i}`], quote: `发言${i}` }));
+    const event = await service.createEvent({ title: '夏天炎热', evidence });
+    const place = await service.createEntity({ name: '海边营地', entityKind: 'place', evidence: [] });
+    await service.addEventEntityEdge({ fromEventId: event.id, toEntityId: place.id, relationType: 'at' });
+    await service.createEvent({ title: '夏季炎热', sessionScope: 'sess1', evidence: [] });
+    let prompt = '';
+    const models = stubLLM(async request => {
+      prompt = JSON.stringify(request.messages);
+      return { content: '{"isSame":false,"reason":"不同"}' };
+    });
+    await service.findEventDuplicates({ llm: { models, modelRef: {} } });
+    expect(prompt).toContain(place.name);
+    expect(prompt.match(/发言\d/g)).toEqual(['发言4', '发言3', '发言2']);
+  });
+
   it('(3d) 无模型时实体名称包含关系只统计候选，不按名字前缀建 part-of 边', async () => {
     const { service } = await makeService();
     const parent = await service.createEntity({ name: '三角洲行动', entityKind: 'work', evidence: [] });
@@ -1642,6 +1660,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).not.toContain('相似度信号');
     expect(prompts[1]).toContain('甲项目分册');
+    expect(prompts[1]).toContain('邻居：人物 0');
     expect(prompts[1]).toContain('相似度信号：jaccard 0.00');
   });
 
@@ -1735,7 +1754,7 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     ['宽召回的别名核验', ['三角洲', '三角洲行动'], []],
     ['事件核验', [], ['讨论夏天炎热', '讨论夏天很热']],
   ])('%s的模型调用失败：这一对不合并、不记否决，下次整理照常再判', async (_label, names, titles) => {
-    const { service } = await makeService();
+    const { service, store } = await makeService();
     for (const [i, name] of names.entries()) {
       await service.createEntity({ name, entityKind: i === 0 ? 'work' : 'topic', evidence: [ev()] });
     }
@@ -1758,8 +1777,40 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const failed = await service.consolidate({ ...opts, llm: { models: failing, modelRef: {} } });
     expect(failed.llmRejected).toBe(0);
     expect(await size()).toBe(2);
+    const writes = vi.spyOn(store, 'upsertEdge');
     await service.consolidate({ ...opts, llm: { models: same, modelRef: {} } });
+    if (names.length && names[0] !== names[1]) {
+      expect(writes.mock.calls.map(([e]) => e.description)).toContainEqual(expect.stringContaining('子串包含'));
+    }
     expect(await size()).toBe(1);
+  });
+
+  it.each([
+    ['同名', '系列作品'],
+    ['宽召回', '系列作品外传'],
+  ])('%s候选已有带证据的层级边时不向模型请求合并', async (_, name) => {
+    const { service } = await makeService();
+    const parent = await service.createEntity({ name: '系列作品', entityKind: 'work', evidence: [ev()] });
+    const child = await service.createEntity({ name, entityKind: 'topic', evidence: [ev()] });
+    await service.addEntityEntityEdge({
+      fromEntityId: child.id,
+      toEntityId: parent.id,
+      relationType: 'part-of',
+      evidence: [ev()],
+    });
+    let calls = 0;
+    const models = stubLLM(async () => {
+      calls++;
+      return { content: SAME_VERDICT };
+    });
+    const result = await service.consolidate({
+      autoLink: true,
+      skipLowScorePairs: false,
+      llm: { models, modelRef: {} },
+    });
+    expect(result.aliasCandidates).toHaveLength(1);
+    expect(calls).toBe(0);
+    expect((await service.loadAll()).entities).toHaveLength(2);
   });
 
   it('(3d-guard) 已存在 part-of 边的两实体 → 即便 name/alias 严格等价、模型判同一也不会被 alias-merge', async () => {
@@ -2632,19 +2683,15 @@ describe('plugin-user-relation: event duplicate utils (pure)', () => {
 
 describe('plugin-user-relation: event duplicate consolidation', () => {
   type LLMVerdict = { isSame: boolean; reason: string };
-  function mockLLM(verdict: LLMVerdict | ((aTitle: string, bTitle: string) => LLMVerdict)) {
-    const calls: Array<{ aTitle: string; bTitle: string }> = [];
+  function mockLLM(verdict: LLMVerdict) {
+    const calls: string[] = [];
     const model = {
       id: 'mock',
       providerId: 'mock',
       contextLength: 4096,
       async chat(req: { messages: Array<{ role: string; content: string }> }) {
-        // 解析 user 消息中的标题（粗暴拿前两行 '标题:' 之后）
-        const user = req.messages.find(m => m.role === 'user')?.content ?? '';
-        const titles = Array.from(user.matchAll(/标题:\s*([^\n]+)/g)).map(m => m[1].trim());
-        const v = typeof verdict === 'function' ? verdict(titles[0] ?? '', titles[1] ?? '') : verdict;
-        calls.push({ aTitle: titles[0] ?? '', bTitle: titles[1] ?? '' });
-        return { content: JSON.stringify(v), done: true };
+        calls.push(req.messages.find(m => m.role === 'user')?.content ?? '');
+        return { content: JSON.stringify(verdict), done: true };
       },
     };
     return { model, calls };
@@ -2671,9 +2718,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       dryRun: false,
     });
     expect(calls.length).toBe(1);
-    expect(r.llmVerified).toBe(1);
-    expect(r.merged).toBe(1);
-    expect(r.candidates).toMatchObject([{ cosineScore: null, fusedScore: null }]);
+    expect(r).toMatchObject({ llmVerified: 1, merged: 1, candidateCount: 1, candidates: [] });
     // canonical 留下一个 event
     const remaining = await store.loadAll();
     expect(remaining.events.length).toBe(1);
@@ -2712,6 +2757,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
     expect(c2.length).toBe(0); // 缓存命中，未调 LLM
     expect(r2.llmRejectCacheHits).toBe(1);
     expect(r2.merged).toBe(0);
+    const report = await service.findEventDuplicates({ llm: { models: stubLLM('{"isSame":true}'), modelRef: {} } });
+    expect(report.candidates).toMatchObject([{ cacheHit: true, llmVerdict: { isSame: false } }]);
   });
 
   it('同会话内文本无交集且无向量时，结构分按零算，不列为重复事件', async () => {
@@ -2741,7 +2788,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       dryRun: false,
     });
     expect(calls.length).toBe(0);
-    expect(r.candidates.length).toBe(0);
+    expect(r.candidateCount).toBe(0);
     expect(r.merged).toBe(0);
   });
 
@@ -2804,7 +2851,7 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       embedding: undefined,
       dryRun: true,
     });
-    expect(r.candidates.length).toBe(1);
+    expect(r.candidates).toMatchObject([{ cosineScore: null, fusedScore: null }]);
     expect(r.llmVerified).toBe(1);
     expect(r.merged).toBe(0);
     const remaining = await store.loadAll();
@@ -2837,6 +2884,8 @@ describe('plugin-user-relation: event duplicate consolidation', () => {
       dryRun: false,
     });
     expect(calls.length).toBe(1);
+    expect(calls[0]).toContain('cos 1.00');
+    expect(calls[0]).toContain('fused 0.70');
     expect(r.llmVerified).toBe(1);
     expect(r.merged).toBe(1);
   });

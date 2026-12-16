@@ -116,8 +116,8 @@ function world({
     rewriteWeights: async () => ({ skipped: true }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
-    evictByQuota: async () => ({}),
-    pruneOrphans: async () => ({}),
+    evictByQuota: vi.fn(async () => ({})),
+    pruneOrphans: vi.fn(async () => ({})),
     getLastConsolidateInfo: () => lastConsolidations.shift(),
   } as unknown as RelationService;
   registerRelationCommands(
@@ -146,7 +146,7 @@ function world({
   };
   /** 交给网关的各句立即反馈，按会话的语言渲染（网关出站时做的那一步） */
   const acks = () => sent.map(({ text }) => render(text));
-  return { logs, acks, run, registry, deletePerson };
+  return { logs, acks, run, registry, deletePerson, service };
 }
 
 describe('/relation 长任务的立即反馈', () => {
@@ -221,12 +221,14 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
    * 先推的立即反馈与回复
    */
   async function consolidateAndMaintain(language: string) {
-    const { acks, run } = world({
+    const { acks, run, service } = world({
       language,
       snapshots: [graphOf(40, 41, 42, 43), graphOf(30, 31, 32, 33), graphOf(20, 21, 22, 23)],
     });
     const replies = [await run(GROUP, 'onebot', 'consolidate')];
     replies.push(await run(GROUP, 'onebot', 'maintain'));
+    expect(service.evictByQuota).toHaveBeenCalledTimes(1);
+    expect(service.pruneOrphans).not.toHaveBeenCalled();
     return { acks: acks(), replies };
   }
 
@@ -306,12 +308,14 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
       ],
     ],
   ])('%s：体检不带 LLM、没配淘汰阈值时整理一行不带 LLM，压缩只清孤儿', async (language, ack, reply) => {
-    const { acks, run } = world({
+    const { acks, run, service } = world({
       language,
       maxPersons: 0,
       snapshots: [graphOf(40, 41, 42, 43), graphOf(30, 31, 32, 33), graphOf(20, 21, 22, 23)],
     });
     expect(await run(GROUP, 'onebot', 'maintain', '--no-llm')).toBe(reply.join('\n'));
+    expect(service.pruneOrphans).toHaveBeenCalledTimes(1);
+    expect(service.evictByQuota).not.toHaveBeenCalled();
     expect(acks()).toEqual([ack]);
   });
 });

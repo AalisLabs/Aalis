@@ -101,3 +101,23 @@ it('查询档案时区分读取失败和查无档案', async () => {
     await app.stop();
   }
 });
+
+it('查询只统计并展示有效事实，只剩过期近况时返回未找到', async () => {
+  const { app, call, mem } = await setup();
+  try {
+    const expired = { id: 'f1', text: '出差中', temporality: 'temporary', observedAt: 1, updatedAt: 1 };
+    const active = { id: 'f2', text: '喜欢猫', temporality: 'permanent', observedAt: 1, updatedAt: 1 };
+    const lookup = () => call({ user_key: 'onebot:u1' });
+    const second = { ...active, id: 'f3', text: '喜欢狗' };
+    const job = { ...active, id: 'f4', category: '职业身份', text: '教师' };
+    await mem.saveMetadata('user:profile', 'onebot:u1', { facts: [expired, active, second, job] });
+    const result = await lookup();
+    expect(result).toMatchObject({ found: true, factCount: 3 });
+    for (const fact of [active, second, job]) expect(result.facts).toContain(fact.text);
+    expect(result.facts).not.toContain('出差中');
+    await mem.saveMetadata('user:profile', 'onebot:u1', { facts: [expired] });
+    expect(await lookup()).toMatchObject({ ok: true, found: false });
+  } finally {
+    await app.stop();
+  }
+});

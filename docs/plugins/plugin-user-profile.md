@@ -64,8 +64,8 @@ export default definePlugin({
 - `maxFactsPerUser`：超出时先淘汰过期的临时事实（见下一条），其余按 `updatedAt` 升序淘汰，淘汰时记一条 info，只写条数；小于 5 时写入按 5 算，设为 0 也不能停止提取。
 - `temporaryFactMaxAgeDays` 管的是 `temporality=temporary` 的事实：过期的不再主动注入，仍留在档案里，等之后的提取更新、删除，或在超上限时先被淘汰。模型改写一条事实时没写时效的，时效照旧。
 - 关系强度即档案里的 `relationScore`。插件按上次计分时间 `scoreAt` 计算衰减，缺少该字段时使用最近互动时间 `lastInteractionAt`。每次结算保留舍入差额，下次计分时带入。最近互动排序只看 `lastInteractionAt`。
-- 全局清空等待已发出的写入完成，清空前读到的档案不能由旁观计数写回。插件读取重复的事实编号时按原顺序加上唯一后缀，界面和删除操作使用同一编号。
-- `user_profile_lookup` 读取失败时返回 `ok: false`，成功读取且没有事实时返回 `ok: true, found: false`。
+- 模型调用期间清空档案或删除事实后，插件按编号跳过对已删事实的更新，按正文跳过对它们的重复新增，仍可写入新事实。全局清空等待已发出的写入完成，清空前读到的档案不能由旁观计数写回。插件读取重复的事实编号时按原顺序加上唯一后缀，界面和删除操作使用同一编号。
+- `user_profile_lookup` 读取失败时返回 `ok: false`，查询结果的条数与正文只包括有效事实，没有有效事实时返回 `ok: true, found: false`。
 
 ## 「用户档案」页
 

@@ -1,4 +1,4 @@
-import { App, lifecycle, logger, provide } from '@aalis/core';
+import { App, lifecycle, logger, provide, services } from '@aalis/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -29,7 +29,7 @@ async function setup(reply: unknown = {}, profile?: Record<string, unknown>) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks, memory, persona, llm, logger, lifecycle });
+  const host = app.bind({ provide, events, hooks, memory, persona, llm, logger, lifecycle, services });
   const calls: ChatModelRequest[] = [];
   host.provide.use(
     llm,
@@ -142,9 +142,182 @@ it('合并时主节点先被删，不能连别名节点一起丢掉', async () =
     alias: '别名',
   });
 });
+const proof = (i: number) => ({ messageIds: [`m${i}`], quote: `第${i}句` });
 const person = { platform: 'p', userId: 'u' };
 const edge = { personPlatform: 'p', personUserId: 'u', eventRefKey: 'e', role: 'participant' };
 const event = { refKey: 'e', title: '测试事件' };
+it('提取期间同一账号重新建档，迟到的人际边不能写入新档', async () => {
+  const { service, store, extract } = await setup(async () => {
+    await service.deletePerson('p', 'v');
+    expect(await store.getPerson('p', 'v')).toBeUndefined();
+    const fresh = await service.observePerson('p', 'v', '新档');
+    expect(fresh.firstSeenAt).toBeGreaterThan(1);
+    return {
+      personPersonEdges: [
+        {
+          fromPlatform: 'p',
+          fromUserId: 'u',
+          toPlatform: 'p',
+          toUserId: 'v',
+          relationType: 'friend',
+          evidence: proof(2),
+        },
+      ],
+    };
+  });
+  const target = await service.observePerson('p', 'v');
+  await store.upsertPerson({ ...target, firstSeenAt: 1 });
+  await extract();
+  expect(await service.loadAll()).toMatchObject({ persons: [{ displayName: '新档', mentionCount: 1 }], edges: [] });
+});
+
+it('别处的事件编号只在本会话另建，仍可强化全局事件与跨会话实体', async () => {
+  const evidence = proof(2);
+  const { service, extract } = await setup(() => ({
+    events: [
+      { ...event, existingEventId: other.id, summary: '周三', evidence },
+      { refKey: 'g', title: global.title, existingEventId: global.id },
+    ],
+    entities: [{ refKey: 'x', name: place.name, entityKind: 'place', existingEntityId: place.id, evidence }],
+  }));
+  const other = await service.createEvent({ title: event.title, summary: '周一', sessionScope: 'other', evidence: [] });
+  const global = await service.createEvent({ title: '全局事件', sessionScope: 'global', evidence: [] });
+  const place = await service.createEntity({
+    name: '会场',
+    entityKind: 'place',
+    evidence: [{ sessionId: 'other', messageIds: ['x'], extractedAt: 1 }],
+  });
+  await extract();
+  const graph = await service.loadAll();
+  expect(graph.events.find(e => e.id === other.id)).toEqual(other);
+  expect(graph.events.find(e => e.sessionScope === 's')).toMatchObject({
+    title: event.title,
+    summary: '周三',
+    mentionCount: 1,
+    evidence: [{ sessionId: 's' }],
+  });
+  expect(graph.events.find(e => e.id === global.id)?.mentionCount).toBe(2);
+  expect(graph.entities).toMatchObject([{ id: place.id, mentionCount: 2 }]);
+  expect(graph.edges).toEqual([]);
+});
+
+it('提取忽略空白标题与实体名，既不按编号强化，也不为连边新建', async () => {
+  const { service, extract } = await setup(() => ({
+    events: [
+      { ...event, title: '   ', existingEventId: before.id, summary: '改期' },
+      { refKey: 'f', title: '  ' },
+    ],
+    entities: [
+      { refKey: 'x', name: '  ', entityKind: 'place', existingEntityId: place.id, summary: '搬迁' },
+      { refKey: 'y', name: '  ', entityKind: 'place' },
+    ],
+    eventEntityEdges: [{ eventRefKey: 'f', entityRefKey: 'y', relationType: 'about' }],
+  }));
+  const before = await service.createEvent({ title: event.title, sessionScope: 's', summary: '周一', evidence: [] });
+  const place = await service.createEntity({ name: '会场', entityKind: 'place', evidence: [] });
+  await extract();
+  expect(await service.loadAll()).toEqual({ persons: [], events: [before], entities: [place], edges: [] });
+});
+
+it('同名引用之间的自环不能单独留下事件或实体', async () => {
+  const { service, host, extract } = await setup({
+    events: [event, { refKey: 'f', title: '《测试事件》' }],
+    entities: ['x', 'y'].map(refKey => ({ refKey, name: '会场', entityKind: 'place' })),
+    eventEventEdges: [{ fromEventRefKey: 'e', toEventRefKey: 'f', relationType: 'related' }],
+    entityEntityEdges: [{ fromEntityRefKey: 'x', toEntityRefKey: 'y', relationType: 'related' }],
+  });
+  const scans = vi.spyOn(host.services.use.get(memory)!, 'listMetadata');
+  await extract();
+  // 只有按名引用，判断自环无需在提取快照之外再读全图。
+  expect(scans.mock.calls.filter(([ns]) => ns === 'user-relation')).toHaveLength(1);
+  expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+});
+
+it('同名的多个引用共享一次提及，保留各自的证据和有效连边，名称去掉首尾空白', async () => {
+  const { service, extract } = await setup({
+    events: [
+      { refKey: 'e', title: ' 周会 ', evidence: proof(1), summary: '周一', category: 'discussion' },
+      { refKey: 'f', title: ' 周会 ', evidence: proof(2), summary: '周二' },
+    ],
+    entities: ['x', 'y'].map((refKey, i) => ({
+      refKey,
+      name: ' 会场 ',
+      entityKind: 'place',
+      evidence: proof(i + 1),
+      aliases: [`别名${i}`],
+    })),
+    personEventEdges: [edge],
+    personEntityEdges: [{ personPlatform: 'p', personUserId: 'u', role: 'visitor', entityRefKey: 'y' }],
+    eventEntityEdges: [{ eventRefKey: 'f', entityRefKey: 'x', relationType: 'about' }],
+  });
+  await extract();
+  const graph = await service.loadAll();
+  expect(graph.events).toMatchObject([
+    { title: '周会', summary: '周二', category: 'discussion', mentionCount: 1, weight: 0.5 },
+  ]);
+  expect(graph.events[0].occurrences).toHaveLength(1);
+  expect(graph.entities).toMatchObject([{ name: '会场', aliases: ['别名0', '别名1'], mentionCount: 1, weight: 0.5 }]);
+  for (const node of [...graph.events, ...graph.entities]) expect(node.evidence).toHaveLength(2);
+  expect(graph.edges.map(e => e.kind).sort()).toEqual(['event-entity', 'person-entity', 'person-event']);
+});
+
+it.each([
+  ['别名', '别称', '大厅', event.title, '会场'],
+  ['主名的另一种写法', '《测试事件》', '《会场》', '《测试事件》', '《会场》'],
+])('按名称与按编号混用时只强化一次，按编号核对%s并保留异类同名实体', async (_, title, name, shownTitle, shownName) => {
+  const { service, store, extract } = await setup(() => ({
+    events: [event, { refKey: 'f', existingEventId: original.id, title }],
+    entities: [
+      { refKey: 'x', name: '会场', entityKind: 'place' },
+      { refKey: 'y', name, entityKind: 'place', existingEntityId: place.id },
+      { refKey: 'z', name: '会场', entityKind: 'work' },
+    ],
+    eventEventEdges: [{ fromEventRefKey: 'e', toEventRefKey: 'f', relationType: 'related' }],
+    eventEntityEdges: [{ eventRefKey: 'e', entityRefKey: 'x', relationType: 'about' }],
+    entityEntityEdges: [{ fromEntityRefKey: 'y', toEntityRefKey: 'z', relationType: 'related' }],
+  }));
+  const original = await service.createEvent({ title: event.title, sessionScope: 's', evidence: [] });
+  await store.upsertEvent({ ...original, aliases: ['别称'] });
+  const place = await service.createEntity({ name: '会场', aliases: ['大厅'], entityKind: 'place', evidence: [] });
+  await extract();
+  const graph = await service.loadAll();
+  expect(graph.events).toMatchObject([{ id: original.id, title: shownTitle, mentionCount: 2, weight: 0.8 }]);
+  expect(graph.entities.find(e => e.id === place.id)).toMatchObject({ name: shownName, mentionCount: 2, weight: 0.8 });
+  expect(graph.entities.find(e => e.entityKind === 'work')?.mentionCount).toBe(1);
+  expect(graph.edges.map(e => e.kind).sort()).toEqual(['entity-entity', 'event-entity']);
+});
+
+it('规整后没有可匹配字符的标题不能拿引用键当名称去重', async () => {
+  const { service, extract } = await setup({
+    events: [
+      { refKey: '甲', title: '-' },
+      { refKey: '乙', title: '甲' },
+    ],
+    eventEventEdges: [{ fromEventRefKey: '甲', toEventRefKey: '乙', relationType: 'related' }],
+  });
+  await extract();
+  const graph = await service.loadAll();
+  expect(graph.events.map(e => e.title).sort()).toEqual(['-', '甲']);
+  expect(graph.edges).toHaveLength(1);
+});
+
+it('直接点名不同编号的同名节点时，按实际编号保留连边', async () => {
+  const { service, store, extract } = await setup(() => ({
+    events: [
+      { ...event, existingEventId: first.id },
+      { ...event, refKey: 'f', existingEventId: second.id },
+    ],
+    eventEventEdges: [{ fromEventRefKey: 'e', toEventRefKey: 'f', relationType: 'follows', directed: true }],
+  }));
+  const first = await service.createEvent({ title: event.title, sessionScope: 's', evidence: [] });
+  const second = { ...first, id: 'second' };
+  await store.upsertEvent(second);
+  await extract();
+  const graph = await service.loadAll();
+  expect(graph.edges).toMatchObject([{ fromEventId: first.id, toEventId: second.id }]);
+  expect(graph.events.map(e => e.mentionCount)).toEqual([2, 2]);
+});
+
 it('模型漏列 persons 时不能写入悬空边', async () => {
   const { service, extract } = await setup({ events: [event], personEventEdges: [edge] });
   await extract();

@@ -537,11 +537,42 @@ it('单读和读全图都跳过键值不符、字段损坏的节点和边，每�
   }
 });
 
+it('异常取消息正文，其余抛出值按字符串展示', () => {
+  expect([new Error('请求失败'), '已中止', 42].map(graphUtils.stringifyErr)).toEqual(['请求失败', '已中止', '42']);
+});
+
 it('四类关系词表都只接受自身声明的键', () => {
   for (const kind of ['person-person', 'event-event', 'entity-entity', 'event-entity'] as const) {
     for (const word of ['constructor', '__proto__', 'toString', 'default', 'custom']) {
       expect(graphUtils.roleDefaultWeight(kind, word)).toBe(kind === 'person-person' ? 0.4 : 0.3);
     }
+  }
+});
+
+it.each([
+  ['part-of', 'b', 'a', 2],
+  ['contains', 'b', 'a', 2],
+  ['part-of', 'a', 'b', 0],
+] as const)('核验期间的 %s 边从 %s 到 %s，%i 条证据，有证据才阻止合并', async (relationType, from, to, count) => {
+  const ctx = await pair();
+  const { app, service, a, b, reply, done } = ctx;
+  const edge = await service.addEntityEntityEdge({
+    fromEntityId: ctx[from].id,
+    toEntityId: ctx[to].id,
+    relationType,
+    evidence: evidence(count),
+  });
+  reply.resolve({ content: JSON.stringify({ verdict: 'same' }) });
+  const result = await done;
+  const graph = await service.loadAll();
+  await app.stop();
+  if (count) {
+    expect(graph.entities.map(e => e.id).sort()).toEqual([a.id, b.id].sort());
+    expect(graph.edges).toEqual([edge]);
+    expect(result.aliasEdgesCreated).toBe(0);
+  } else {
+    expect(graph.entities).toHaveLength(1);
+    expect(graph.edges).toEqual([]);
   }
 });
 
