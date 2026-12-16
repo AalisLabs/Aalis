@@ -20,7 +20,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 // 只认这个人在这个会话里的下一条消息（带 source 的注入不认），超时取消；不走 owner 审批。
 // 创建者是 owner 的定时任务触发的指令不问（skipConfirm），skipConfirm 只对这一轮的人是 owner 的生效，别人的无从确认即拒；
 // owner 在覆盖里关掉确认不分人，谁亲手输入都不问。
-// 群里 @ 她回的 y（QQ 客户端在开头插一个对她的 @，正文经 OneBot 适配器的解析函数造出）照样是确认，对她的 @ 不在开头时不是。
+// 群里 @ 她回的 y（QQ 客户端在开头插一个对她的 @，正文经 OneBot 适配器的解析函数造出）照样是确认，跟在后面的一样，夹在中间的与 @ 别人的不是。
 // 真实的网关、指令与权限插件；结果与提示经出站消息看，放行到后续相位的消息在 dispatch 相位记下。
 // ════════════════════════════════════════════════════════════
 
@@ -250,7 +250,7 @@ describe('处理函数当面问发出者（session.confirm）', () => {
   });
 });
 
-describe('群里开头对她的 @：回复与指令一样不算正文', () => {
+describe('群里开头与末尾对她的 @：回复与指令一样不算正文', () => {
   type Segment = { type: string; data: Record<string, string> };
   const SELF = '10000';
   /** 这些消息段经 OneBot 适配器解析出的群消息正文 */
@@ -279,8 +279,17 @@ describe('群里开头对她的 @：回复与指令一样不算正文', () => {
     expect(await clearThenReply(parsed(at(SELF), text(' y')))).toContain('当前会话消息历史已清空');
   });
 
-  it('对她的 @ 不在开头、回 y：照样是正文，不算确认，取消', async () => {
-    expect(await clearThenReply(parsed(text('y '), at(SELF)))).toContain('没有得到发出者确认');
+  it('回 y 再 @ 她：同样确认', async () => {
+    expect(await clearThenReply(parsed(text('y '), at(SELF)))).toContain('当前会话消息历史已清空');
+  });
+
+  it.each([
+    ['对她的 @ 夹在中间', [text('y '), at(SELF), text(' 吧')]],
+    ['只有一个对她的 @', [at(SELF)]],
+    ['后面 @ 的是别人', [text('y '), at(OTHER.userId)]],
+    ['对她的 @ 之后还 @ 了别人', [text('y '), at(SELF), at(OTHER.userId)]],
+  ])('%s：照样是正文，不算确认，取消', async (_kind, message) => {
+    expect(await clearThenReply(parsed(...message))).toContain('没有得到发出者确认');
   });
 });
 

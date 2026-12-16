@@ -410,7 +410,7 @@ describe('/bg 的判据：群里', () => {
   });
 });
 
-describe('/stop：开头对她的 @ 不算正文', () => {
+describe('/stop：开头与末尾对她的 @ 不算正文', () => {
   type Segment = { type: string; data: Record<string, string> };
   /** 这些消息段经 OneBot 适配器解析出的正文 */
   const parsed = (messageType: 'group' | 'private', message: Segment[]) =>
@@ -426,6 +426,8 @@ describe('/stop：开头对她的 @ 不算正文', () => {
     // 引用一条消息回复时，QQ 客户端在正文开头自动插一个对被引用者的 @；引用段不进正文，与 @ 她发的正文相同
     ['群里 @ 她或引用她的消息', IN_GROUP, parsed('group', [at(SELF), stop])],
     ['私聊里引用她的消息', DM, parsed('private', [at(SELF), stop])],
+    ['群里在后面 @ 她', IN_GROUP, parsed('group', [stop, at(SELF)])],
+    ['群里引用她的消息又在后面 @ 她', IN_GROUP, `${parsed('group', [at(SELF), stop, at(SELF)])} `],
   ] as const)('%s发 /stop：停下在跑的一轮', async (_kind, where, content) => {
     const s = await boot();
     const held = s.model.hold(1);

@@ -95,6 +95,17 @@ const uses = {
 };
 type Caps = BoundOf<typeof uses>;
 
+/**
+ * 去掉开头与末尾各一个对她的 @（AT_SELF_PATTERN）：在群里 @ 她或引用她的消息时，QQ 客户端会在开头插一个，人也会先打字再 @ 她。夹在
+ * 中间的与 @ 别人的照旧是正文
+ */
+function withoutEdgeMentions(content: string): string {
+  const ats = [...content.matchAll(new RegExp(AT_SELF_PATTERN.source, 'g'))];
+  const last = ats.at(-1);
+  const start = ats[0]?.index === 0 ? ats[0][0].length : 0;
+  return last && content.trimEnd().endsWith(last[0]) ? content.slice(start, last.index) : content.slice(start);
+}
+
 export default definePlugin({
   name: '@aalis/plugin-commands',
   displayName: t('displayName'),
@@ -211,11 +222,9 @@ function registerCommands({
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
     const injected = message.source !== undefined;
-    // 开头对她的 @（AT_SELF_PATTERN，只认开头）不算正文，意图确认的回复与指令同用这一份：在群里 @ 她或引用她的消息发指令、
-    // 回 y 时，QQ 客户端会在开头插一个。开头 @ 的是别人时照旧不算
+    // 意图确认的回复与指令同用去掉两端对她的 @ 的这一份
     const content = message.content ?? '';
-    const at = AT_SELF_PATTERN.exec(content);
-    const text = at?.index === 0 ? content.slice(at[0].length) : content;
+    const text = withoutEdgeMentions(content);
     const pending = injected ? undefined : intents.get(intentKey(message));
     if (pending) {
       pending.settle(YES.test(text));
