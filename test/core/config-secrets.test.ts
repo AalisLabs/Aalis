@@ -329,6 +329,113 @@ describe('applyPluginConfig', () => {
     expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'inner', apiKey: { $secret: 'k' } });
   });
 
+  it('取消监听里再提交的那一份解析出的值与外层相同、引用的密钥键不同：照样以后受理的为准，文档留它的引用', async () => {
+    const w = world(
+      { plugins: { p: { model: 'm1', apiKey: { $secret: 'a' } } } },
+      { a: 'sk-test-000', b: 'sk-test-000' },
+    );
+    const started = deferred();
+    let inner: Promise<unknown> | undefined;
+    const pending = definePlugin({
+      name: 'p',
+      configSchema: SCHEMA,
+      uses: { lifecycle, config },
+      apply: ({ lifecycle, config: raw }) =>
+        raw.use.model !== 'm1'
+          ? undefined
+          : new Promise<void>(resolve => {
+              lifecycle.use.signal.addEventListener('abort', () => {
+                resolve();
+                inner ??= w.host().applyPluginConfig('p', { model: 'm2', apiKey: { $secret: 'b' } });
+              });
+              started.resolve();
+            }),
+    });
+    void registerFromDoc(w.app, w.store, pending);
+    await started.promise;
+
+    const outer = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: { $secret: 'a' } });
+    expect(outer).toEqual({ status: 'applied', reloaded: true, changed: false, trimmed: [] });
+    expect(await inner).toEqual({ status: 'applied', reloaded: false, changed: true, trimmed: [] });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm2', apiKey: { $secret: 'b' } });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm2', apiKey: { $secret: 'b' } });
+  });
+
+  it('取消监听里改了共用的密钥、这个实例跟着按文档重载了：运行态已不是外层那一份，外层不写文档', async () => {
+    const shared = { $secret: 'shared' };
+    const w = world(
+      { plugins: { p: { model: 'm1', apiKey: shared }, q: { apiKey: shared } } },
+      { shared: 'sk-test-000' },
+    );
+    const started = deferred();
+    let inner: Promise<unknown> | undefined;
+    const pending = definePlugin({
+      name: 'p',
+      configSchema: SCHEMA,
+      uses: { lifecycle, config },
+      apply: ({ lifecycle, config: raw }) =>
+        raw.use.model !== 'm1'
+          ? undefined
+          : new Promise<void>(resolve => {
+              lifecycle.use.signal.addEventListener('abort', () => {
+                resolve();
+                inner ??= w.host().applyPluginConfig('q', { apiKey: 'sk-test-001' });
+              });
+              started.resolve();
+            }),
+    });
+    await registerFromDoc(w.app, w.store, probe('q').definition);
+    void registerFromDoc(w.app, w.store, pending);
+    await started.promise;
+
+    const outer = await w.host().applyPluginConfig('p', { model: 'outer', apiKey: shared });
+    expect(outer).toEqual({ status: 'applied', reloaded: true, changed: false, trimmed: [] });
+    expect(await inner).toMatchObject({ status: 'applied' });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: shared });
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'm1', apiKey: 'sk-test-001' });
+  });
+
+  it('记裁剪告警时日志的订阅方又提交了同一个实例：告警排在写完文档之后，运行态与文档都是后受理的那一份', async () => {
+    const w = world({ plugins: { p: { model: 'm1' } } });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    let inner: Promise<unknown> | undefined;
+    const warn = w.app.logger.warn.bind(w.app.logger);
+    w.app.logger.warn = (msg: string, ...rest: unknown[]) => {
+      warn(msg, ...rest);
+      if (msg.includes('裁掉')) inner ??= w.host().applyPluginConfig('p', { model: 'm3' });
+    };
+
+    const outer = await w.host().applyPluginConfig('p', { model: 'm2', extra: 1 });
+    expect(outer).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: ['extra'] });
+    expect(await inner).toMatchObject({ status: 'applied', changed: true });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ model: 'm3' });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm3' });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm3' });
+  });
+
+  it('记悬空引用时日志的订阅方又提交了同一个实例：外层照那之后的运行态判要不要重载，运行态与文档一致', async () => {
+    const dangling = { $secret: 'missing' };
+    const w = world({ plugins: { p: { model: 'm1', apiKey: dangling } }, disabledPlugins: ['p'] });
+    await registerFromDoc(w.app, w.store, probe('p').definition);
+    let inner: Promise<unknown> | undefined;
+    let fired = false;
+    const error = w.app.logger.error.bind(w.app.logger);
+    // 里层那一次自己也记悬空引用：只在头一条上提交
+    w.app.logger.error = (msg: string, ...rest: unknown[]) => {
+      error(msg, ...rest);
+      if (fired || !msg.includes('missing')) return;
+      fired = true;
+      inner = w.host().applyPluginConfig('p', { model: 'm9', apiKey: dangling });
+    };
+
+    const outer = await w.host().applyPluginConfig('p', { model: 'm1', apiKey: dangling });
+    expect(await inner).toMatchObject({ status: 'applied', changed: true });
+    expect(outer).toMatchObject({ status: 'applied', reloaded: true });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: dangling });
+    expect(w.app.plugins.getPlugin('p')?.config).toMatchObject({ model: 'm1' });
+  });
+
   it.each([
     'constructor',
     '__proto__',

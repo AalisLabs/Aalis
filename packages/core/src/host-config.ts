@@ -79,6 +79,11 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     return done;
   };
 
+  /**
+   * 各实例受理过的提交数。重载的调用里会执行外来代码，它可以再提交同一个实例；重载回来时数变了，就是这期间有后受理的提交。
+   * 按提交认、不只按配置的值认：后受理的那一份解析出的值可以与这一份相同（只是引用的密钥键不同），那时它不重载、只写文档
+   */
+  const accepted = new Map<string, number>();
   const applyPluginConfig = async (
     instanceId: string,
     submitted: Record<string, unknown>,
@@ -87,7 +92,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     assertPluginSection(instanceId, submitted);
     // 停机开始之后运行态不再受理：配置与运行态相同、用不着内核点头的提交也一样，文档不写
     if (app.stopping) return { status: 'refused' };
-    const entry = app.plugins.getPlugin(instanceId);
     const definition = definitionOf(app, instanceId);
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
     const schema = definition.configSchema;
@@ -115,6 +119,9 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       }
       app.logger.error(describeDangling(instanceId, dangling).source);
     }
+    // 运行态到这里才读：上面记悬空引用时，日志的订阅方可以在回调里再提交同一个实例
+    const entry = app.plugins.getPlugin(instanceId);
+    const earlier = accepted.get(instanceId);
     let reloaded = true;
     if (entry) {
       // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
@@ -124,9 +131,13 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       // 照旧走 reload
       if (entry.state !== 'error' && sameConfigValue(resolved, entry.config)) reloaded = false;
       else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
-      // 内核受理重载时当场叫停在跑的那一次激活，它的取消监听可以在这个调用栈里再提交同一个实例：App 以后受理的那一份为准，
-      // 运行态已不是这一份时它已被取代，什么都不写（不记裁剪、不提交密钥、不写文档、不落盘）
-      else if (!sameConfigValue(app.plugins.getPlugin(instanceId)?.config, resolved))
+      // 内核受理重载时当场叫停在跑的那一次激活，它的取消监听可以在这个调用栈里再提交同一个实例：以后受理的那一份为准。
+      // 这期间受理过别的提交（见 accepted）、或运行态已不是这一份（如那次监听改了共用的密钥，带着这个实例按文档重载了）时
+      // 它已被取代，什么都不写（不记裁剪、不提交密钥、不写文档、不落盘）
+      else if (
+        accepted.get(instanceId) !== earlier ||
+        !sameConfigValue(app.plugins.getPlugin(instanceId)?.config, resolved)
+      )
         return { status: 'applied', reloaded, changed: false, trimmed };
     } else if (
       // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效
@@ -134,13 +145,15 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     )
       return { status: 'refused' };
     // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写（也不记裁剪）。
-    // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉
-    warnTrimmed(app, instanceId, trimmed);
+    // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉。
+    // 判完没被取代到写完文档之间不执行外来代码：裁剪的告警排在写完之后，日志的订阅方在回调里再提交时看到的文档已是这一份
+    accepted.set(instanceId, (accepted.get(instanceId) ?? 0) + 1);
     store.commitSecrets(writes);
     const changed = notifyIfChanged(
       () => sectionOf(instanceId),
       () => store.setPluginConfig(instanceId, doc),
     );
+    warnTrimmed(app, instanceId, trimmed);
     // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）
     reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
     const failed = await save().then(
