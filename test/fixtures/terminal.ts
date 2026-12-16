@@ -225,7 +225,7 @@ export async function terminalOn(
   const lines = () => rawLines().map(line => line.replace(ANSI_RE, '').trimEnd());
   const frame = () => lines().join('\n');
   /** 按一个键 */
-  const key = async (name: string, modifiers: { ctrl?: boolean; shift?: boolean; meta?: boolean } = {}) => {
+  const key = async (name: string, modifiers: { ctrl?: boolean } = {}) => {
     tty.input.emit('keypress', '', { name, ...modifiers });
     await settle();
   };

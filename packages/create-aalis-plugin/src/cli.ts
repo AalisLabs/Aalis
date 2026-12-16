@@ -22,8 +22,8 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import {
   isTextRef,
+  matchLanguage,
   normalizeLanguages,
-  pickLanguage,
   resolveText,
   TextError,
   type TextRef,
@@ -118,7 +118,7 @@ const languageOf = (value: string): Language | undefined => LANGUAGES.find(langu
 
 /** 系统语言（Node 的 Intl 默认 locale，跟 LANG）在本包字典里选一种，选不出为英文：没给 --lang 时的显示语言与缺省的原文语言 */
 function systemLanguage(): Language {
-  const at = pickLanguage(normalizeLanguages([Intl.DateTimeFormat().resolvedOptions().locale]), LANGUAGES);
+  const at = matchLanguage(normalizeLanguages([Intl.DateTimeFormat().resolvedOptions().locale]), LANGUAGES);
   return at === undefined ? 'en' : LANGUAGES[at];
 }
 
@@ -497,11 +497,12 @@ const TEMPLATE_TEXTS = {
     greetingDescription: 'Sample setting: a greeting that can be set per session',
   },
 } as const;
-type TemplateKey = keyof (typeof TEMPLATE_TEXTS)['en'];
 
-/** 这次生成用到的字典键（显示名之外）：只放所选能力用到的 */
-function templateKeys(features: Answers['features']): TemplateKey[] {
-  return [
+/** 字典的条目行：值写成字符串字面量，note 是行尾注释 */
+const entryLine = (key: string, value: string, note = '') => `  ${key}: ${JSON.stringify(value)},${note}`;
+
+function dictionaryEntries({ features, displayName, sourceLanguage }: Answers, language: Language): string {
+  const keys = [
     ...(features.command ? (['commandDescription', 'commandReply'] as const) : []),
     ...(features.webui === 'declarative' ? (['infoLabel', 'tipLabel', 'tipValue'] as const) : []),
     ...(features.webui === 'frame'
@@ -509,32 +510,26 @@ function templateKeys(features: Answers['features']): TemplateKey[] {
       : []),
     ...(features.sessionSetting ? (['greetingLabel', 'greetingDescription'] as const) : []),
   ];
+  // ICU 把相邻的两个撇号读作一个字面撇号，含花括号或井号的连续段要整段括起。
+  const name = displayName.replace(/[{}#']+/g, run => {
+    const escaped = run.replaceAll("'", "''");
+    return /[{}#]/.test(run) ? `'${escaped}'` : escaped;
+  });
+  const note = language === sourceLanguage ? '' : ` ${COPY[sourceLanguage].toTranslate}`;
+  const texts = TEMPLATE_TEXTS[language];
+  return [entryLine('displayName', name, note), ...keys.map(key => entryLine(key, texts[key]))].join('\n');
 }
-
-/**
- * 用户填的文字写进字典模板（ICU 的引号规则）：花括号、井号与撇号连着的一段，含花括号或井号的整段用撇号括起，段内撇号写成两个；
- * 只有撇号的段把撇号写成两个。逐个括起时相邻两段的引号会连成一个字面撇号
- */
-const escapeMessage = (text: string) =>
-  text.replace(/[{}#']+/g, run => (/[{}#]/.test(run) ? `'${run.replaceAll("'", "''")}'` : run.replaceAll("'", "''")));
-
-/** 字典的条目行：值写成字符串字面量，note 是行尾注释 */
-const entryLine = (key: string, value: string, note = '') => `  ${key}: ${JSON.stringify(value)},${note}`;
 
 /** src/texts.ts：原文字典，ns 是包名 */
 function renderTexts(a: Answers): string {
   const other = otherOf(a.sourceLanguage);
   const local = other === 'en' ? 'en' : 'zhCN';
-  const lines = [
-    entryLine('displayName', escapeMessage(a.displayName)),
-    ...templateKeys(a.features).map(key => entryLine(key, TEMPLATE_TEXTS[a.sourceLanguage][key])),
-  ];
   return `${COPY[a.sourceLanguage].textsHeader}
 import { defineTexts } from '@aalis/schema-i18n';
 import ${local} from './locales/${other}.js';
 
 const SOURCE = {
-${lines.join('\n')}
+${dictionaryEntries(a, a.sourceLanguage)}
 } as const;
 
 export type Source = typeof SOURCE;
@@ -551,15 +546,11 @@ export const t = defineTexts({
 /** 另一种语言的译文：模板自带的句子写好译文，用户填的显示名照抄、标待翻译 */
 function renderLocale(a: Answers): string {
   const other = otherOf(a.sourceLanguage);
-  const lines = [
-    entryLine('displayName', escapeMessage(a.displayName), ` ${COPY[a.sourceLanguage].toTranslate}`),
-    ...templateKeys(a.features).map(key => entryLine(key, TEMPLATE_TEXTS[other][key])),
-  ];
   return `import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-${lines.join('\n')}
+${dictionaryEntries(a, other)}
 });
 `;
 }

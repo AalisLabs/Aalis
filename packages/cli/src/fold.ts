@@ -49,6 +49,7 @@ export function rowsOf(items: readonly Entry[], live: boolean, taskRunning: (tas
   /** 挨着的同一批工具调用：两个起收成一行 */
   let batch: ToolCallItem[] = [];
   const flush = (atEnd: boolean) => {
+    if (batch.length === 0) return;
     if (batch.length >= 2 && !batch.some(call => holding(call, taskRunning)) && !(live && atEnd)) {
       rows.push({ group: batch });
     } else rows.push(...batch.map(item => ({ item })));

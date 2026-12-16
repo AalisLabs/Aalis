@@ -193,6 +193,26 @@ describe('会话', () => {
 });
 
 describe('断线重连', () => {
+  it('没有当前会话时重连，首句等握手成功才建会话、订阅并发送', async () => {
+    const gate = deferred();
+    const first = scriptedInstance();
+    const second = scriptedInstance({ initialize: () => gate.promise });
+    const term = await open(first, async () => (first.connects() ? second.endpoint : first.endpoint));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    first.drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    await term.say('你好');
+    expect(second.requests.map(r => r.method)).toEqual(['initialize']);
+    gate.resolve();
+    await settle();
+    expect(second.methods().filter(method => /^(session|turn)\//.test(method))).toEqual([
+      'session/create',
+      'session/subscribe',
+      'turn/send',
+    ]);
+    expect(second.called('turn/send').map(r => r.params)).toEqual([{ sessionId: 's1', content: '你好' }]);
+  });
+
   it('重连初始化超时关闭连接，按下一档退避重试，收到回应就撤掉时限', async () => {
     const gate = deferred();
     const listed = deferred<{ tasks: [] }>();
@@ -203,7 +223,12 @@ describe('断线重连', () => {
     const term = await open(instance);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     instance.drop();
-    await vi.advanceTimersByTimeAsync(31000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await term.say('首句');
+    await vi.advanceTimersByTimeAsync(30000);
+    await settle();
+    expect(term.frame()).toContain('这一行没有发出');
+    expect(instance.called('session/create')).toHaveLength(0);
     expect(instance.live()).toBe(0);
     await vi.advanceTimersByTimeAsync(1999);
     expect(instance.connects()).toBe(2);
@@ -356,7 +381,7 @@ describe('断线重连', () => {
     expect(term.frame()).toContain('已连接');
   });
 
-  it('重连途中按 Ctrl+C：找到实例之后不再接上，退出码 0', async () => {
+  it('重连查找实例时按 Ctrl+C 退出，查找结束后不再发起连接', async () => {
     const instance = scriptedInstance();
     let finding: ReturnType<typeof deferred<Endpoint>> | undefined;
     const term = await open(instance, async () => {
@@ -371,7 +396,7 @@ describe('断线重连', () => {
     expect(await term.exit()).toBe(0);
     finding.resolve(instance.endpoint);
     await settle();
-    expect(instance.connects()).toBe(2);
+    expect(instance.connects()).toBe(1);
     expect(instance.live()).toBe(0);
   });
 

@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
 // 终端的聊天区：一张条目表，每项是一段本地行（审批结算行、没有发出的一行）、会话协议的一个时间线条目，或一个被打断的回合。条目
 // 按 itemId 原地更新，新的接在后面，推送带 insertBefore 的排在那一条之前（同 WebUI 的时间线）；超过上限从最早的裁。订上会话时
-// 快照里的条目整份换掉表里的条目，本地行留着。本地行在追加时就排成行，时间线条目的行在重绘时由条目算出。
+// 快照里的条目整份换掉表里的条目，本地行留着。本地行与时间线条目在重绘时按窗口宽度排成行。
 // 段与行只由时间线条目算，与 WebUI 时间线同一份输入：相邻、turnId 相同的条目成一段；一段是还在跑的这一轮的最后一段时，末尾那一组
 // 不收。回合条目不进表，只用来认这一轮还在不在跑、最近一轮是哪一轮：单独记，表裁头时还在跑的一轮不会因为回合条目被裁掉就当成收了
 // 尾。被打断的回合收尾时另占一项，画一行；它是最近一轮、没有在跑的回合时，这一行另写怎么接着做。本地行与被打断的回合不切段，按
@@ -14,13 +14,15 @@ import type { TimelineItem } from './session-view.js';
 /** 聊天区最多留这么多项 */
 const MAX_ENTRIES = 300;
 
+type LocalBlock = { lines: (width: number) => string[] };
+
 /** 表里的一项：一段本地行、一个条目，或一个被打断的回合（回合 id） */
-type LogEntry = { lines: string[] } | { item: Entry } | { interrupted: string };
+type LogEntry = LocalBlock | { item: Entry } | { interrupted: string };
 
 /**
  * 排好的一项：一段本地行，一行（一个条目，或收起的一组），或一个被打断的回合（为真时它是最近一轮、没有在跑的回合，可以接着做）
  */
-type Part = { lines: string[] } | { row: Row } | { interrupted: boolean };
+type Part = LocalBlock | { row: Row } | { interrupted: boolean };
 
 /** 未读按它计：有字或附件的回复，与画出来的通知（指令的回复、宿主的提示等；会话里的一步不画） */
 const isNews = (item: Entry) =>
@@ -57,7 +59,7 @@ export class ChatLog {
   private latest: string | undefined;
 
   /** 追加一段本地行 */
-  append(lines: string[]): void {
+  append(lines: LocalBlock['lines']): void {
     this.entries.push({ lines });
     this.trim();
   }

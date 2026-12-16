@@ -123,13 +123,14 @@ describe('终端聊天区放条目', () => {
 
   it('快照整份换掉表里的条目：实时条目与历史条目 itemId 不同，换完各只有一份；本地行留着，在跑的回合按快照重认', () => {
     const log = new ChatLog();
-    log.append(['<本地行>']);
+    const lines = () => ['<本地行>'];
+    log.append(lines);
     log.upsert({ kind: 'turn', itemId: 't1', turnId: 't1', at: 0 });
     log.upsert(said('t1/1', 't1', '<回复>'));
     log.load([said('1700', 't1', '<回复>'), said('1701')]);
     expect(order(log)).toEqual(['1700', '1701']);
     const parts = log.layout(() => false);
-    expect(parts[0]).toEqual({ lines: ['<本地行>'] });
+    expect(parts[0]).toEqual({ lines });
     log.upsert(said('1702'));
     expect(order(log)).toEqual(['1700', '1701', '1702']);
   });

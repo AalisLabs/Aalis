@@ -262,6 +262,30 @@ describe('语言列表', () => {
   });
 });
 
+it.each([
+  ['探测本机模型', 'minimal', 'en', '/api/tags'],
+  ['检索插件目录', 'full', 'en', 'aalis-plugin'],
+  ['查找语言包', 'full', 'ja-JP', 'aalis-lang-ja-jp'],
+] as const)('%s时取消，中止正在等待的请求，不再提问或提示离线', async (_step, tier, system, target) => {
+  const { prompter, asked } = scripted('en');
+  const controller = new AbortController();
+  const cancelled: boolean[] = [];
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (system === 'ja-JP' && String(url).includes('aalis-plugin')) {
+      return Response.json({ objects: [{ package: { name: I18N, keywords: ['aalis-plugin'] } }] });
+    }
+    controller.abort();
+    cancelled.push(init?.signal?.aborted === true);
+    throw controller.signal.reason;
+  });
+  const result = collect({ ...prompter, signal: controller.signal }, { ...BASE, name: 'demo', tier, system });
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetch.mock.lastCall?.[0]).toContain(target);
+  expect(cancelled).toEqual([true]);
+  expect(asked.map(q => q.kind)).toEqual(['choose']);
+  expect(warned()).toEqual([]);
+});
+
 describe('找语言包', () => {
   const servers: Server[] = [];
   afterEach(async () => {
@@ -447,11 +471,14 @@ describe('真 CLI 的终端文字', () => {
     expect(config.plugins[I18N]).toEqual({ language: ['en', 'zh-CN'] });
   });
 
-  it('--lang 里有不合法的一项（auto 不是语言标签）：退出码 1，写明是哪一项', async () => {
-    const result = await create('en_US.UTF-8', ['my-bot', '--yes', '--no-install', '--lang', 'auto,zz_!!']);
+  it.each([
+    ['auto,zz_!!', 'auto'],
+    [',,,', ''],
+  ])('--lang %s 含非法项时退出码为 1，写明是哪一项', async (value, invalid) => {
+    const result = await create('en_US.UTF-8', ['my-bot', '--yes', '--no-install', '--lang', value]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain(
-      '“auto” in --lang is not a language tag: write tags such as zh-CN and en, separated by commas',
+      `“${invalid}” in --lang is not a language tag: write tags such as zh-CN and en, separated by commas`,
     );
   });
 });

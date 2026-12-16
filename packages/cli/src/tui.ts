@@ -390,13 +390,18 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   /** 聊天区留一段系统消息（审批结算、一行没有发出、列出的会话）：一项一行，第一行带标签 */
-  private systemLine(...texts: Array<TextRef | string>): void {
-    this.log.append(
-      this.block(
+  private systemLine(...texts: Array<TextRef | string | ((width: number) => string)>): void {
+    let cached: { width: number; lines: string[] } | undefined;
+    this.log.append(width => {
+      if (cached?.width === width) return cached.lines;
+      const available = width - stringWidth(this.formatHead(''));
+      const lines = this.block(
         chalk.yellow('◆ System'),
-        texts.map(text => this.deps.localize(text)),
-      ),
-    );
+        texts.map(text => (typeof text === 'function' ? text(available) : this.deps.localize(text))),
+      );
+      cached = { width, lines };
+      return lines;
+    });
     this.timelineChanged(true);
   }
 
@@ -439,7 +444,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
    * Tab：光标前有字、且是某条指令写法的开头时补全指令名（分组指令的写法各级空格隔开，整段都是名字；参数不补）。候选是这条连接在
    * 当前会话里能用的指令（commands/list，同 WebUI 的指令菜单）加终端自己处理的那几条。指令随插件上下线增减、没有变更通知，所以
    * 每次按 Tab 现取；没有会话、取不到时只有终端自己的。只有一个对得上补成它加一个空格；几个对得上补到它们共同的开头，已经是时在
-   * 输入行下面列出它们；对不上不变。取回之前输入或光标变了，这一次作罢
+   * 输入行下面列出它们；对不上不变。取回之前会话、输入或光标变了，这一次作罢
    */
   private complete(): void {
     const { inputLine: line, cursor, inputGeneration: generation } = this;
@@ -452,7 +457,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
         ? Promise.resolve(undefined)
         : view.request('commands/list', { sessionId }).catch(() => undefined);
     void fetched.then(listing => {
-      if (generation !== this.inputGeneration) return;
+      if (generation !== this.inputGeneration || sessionId !== view.current()) return;
       const remote = listing?.commands.map(({ name }) => listing.prefix + name) ?? [];
       // 同一个写法只算一个：实例登记了与终端同名的指令时，用到的是终端自己的那条
       const names = [...new Set([...LOCAL_COMMANDS.map(([name]) => name), ...remote])]
@@ -523,12 +528,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     const { view } = this.deps;
     try {
       const { sessions } = await view.request('sessions/list', { section: 'owner', limit: 20 });
-      this.listed = sessions.map(session => session.id);
       const current = view.current();
       this.systemLine(
         sessions.length > 0 ? t('resumeHeading') : t('resumeEmpty'),
         ...sessions.map((session, i) => sessionRow(session, i + 1, session.id === current, this.deps.localize)),
       );
+      this.listed = sessions.map(session => session.id);
     } catch (err) {
       this.systemLine(t('listFailed', { reason: this.reasonOf(err) }));
     }
@@ -609,7 +614,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
           ? this.renderInputBox(width, input.lines)
           : undefined;
     // 布局：header(1) + sep(1) + body + box + footer(1)
-    const bodyHeight = Math.max(3, height - 3 - (box?.length ?? 3));
+    const bodyHeight = height - 3 - (box?.length ?? 3);
     const help = this.view === 'help' ? this.getHelpViewLines(width) : undefined;
     const body = this.renderBody(width, bodyHeight, help);
 
@@ -667,7 +672,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       const part = parts[i];
       const block =
         'lines' in part
-          ? part.lines
+          ? part.lines(width - 2)
           : 'row' in part
             ? this.rowLines(part.row, width - 2, assistant)
             : this.block(chalk.yellow('◆ System'), [

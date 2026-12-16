@@ -179,7 +179,7 @@ describe('终端提问', () => {
       input.write(`${line}\r`);
       await new Promise(resolve => setImmediate(resolve));
     };
-    return { prompter, type, shown: () => shown };
+    return { prompter, input, type, shown: () => shown };
   }
 
   it('文字：回车取默认，输入照常显示；校验不过说明原因后重问', async () => {
@@ -215,6 +215,26 @@ describe('终端提问', () => {
     await t.type(',,');
     await t.type('2');
     expect(await chosen).toEqual(CHAT_MODELS[1]);
+    t.prompter.close();
+  });
+
+  it('多选只输入分隔符时说明原因并重问，直接回车仍取默认平台', async () => {
+    const t = terminal();
+    const platforms = t.prompter.chooseMany('接入平台', PLATFORMS, [PLATFORMS[0].name]);
+    await t.type(', , ,');
+    await t.type('');
+    expect(await platforms).toEqual([PLATFORMS[0].name]);
+    expect(t.shown()).toContain('无法识别「, , ,」');
+    t.prompter.close();
+  });
+
+  it('两问之间按 Ctrl+C，下一问按取消结束', async () => {
+    const t = terminal();
+    const first = t.prompter.confirm('继续', true);
+    await t.type('');
+    expect(await first).toBe(true);
+    t.input.write('\x03');
+    await expect(t.prompter.confirm('确认', true)).rejects.toMatchObject({ name: 'AbortError' });
     t.prompter.close();
   });
 
@@ -446,21 +466,38 @@ describe('提问时按 Ctrl+C', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('说一句已取消，退出码 130，不打堆栈、不生成文件', async () => {
+  it.each([
+    ['第一问', '安装界面的语言', [], '\x03'],
+    ['答完最后一问的同一批输入', '模板档', ['demo', '--advanced', '--lang', 'zh-CN'], '1\r\x03'],
+    ['等待插件目录', '模板档', ['demo', '--advanced', '--lang', 'zh-CN'], '4\r'],
+  ] as const)('%s时取消，退出码 130，不打堆栈、不生成文件', async (_when, prompt, args, keys) => {
     dir = await mkdtemp(join(tmpdir(), 'aalis-cancel-'));
     // 预加载把 stdin 标成终端：提问照终端模式读键，Ctrl+C 经管道送进去
     const preload = join(dir, 'tty.mjs');
-    await writeFile(preload, "Object.defineProperty(process.stdin, 'isTTY', { value: true });\n");
-    const child = spawn(process.execPath, ['--import', preload, '--import', tsx, cli, '--no-install'], {
+    await writeFile(
+      preload,
+      `
+      Object.defineProperty(process.stdin, 'isTTY', { value: true });
+      globalThis.fetch = async url => {
+        if (url.includes('/-/v1/search')) process.stdin.emit('data', Buffer.from([3]));
+        return Response.json({ total: 0, objects: [] });
+      };
+    `,
+    );
+    const child = spawn(process.execPath, ['--import', preload, '--import', tsx, cli, '--no-install', ...args], {
       cwd: dir,
+      timeout: 5000,
       env: { ...ZH_ENV, OLLAMA_HOST: '127.0.0.1:9' },
     });
     let out = '';
     let err = '';
-    // 第一问是安装界面的语言
+    let answered = false;
     child.stdout.on('data', chunk => {
       out += String(chunk);
-      if (out.includes('安装界面的语言')) child.stdin.write('\x03');
+      if (!answered && out.includes(prompt)) {
+        answered = true;
+        child.stdin.write(keys);
+      }
     });
     child.stderr.on('data', chunk => {
       err += String(chunk);

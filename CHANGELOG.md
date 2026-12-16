@@ -493,7 +493,7 @@
 - @aalis/plugin-authority：权限页「改门槛与确认」的回执写守卫实际用的生效声明：这一行留空的项按管着它的不带 hash 的覆盖算，与「生效」那一列一致。原先留空的项一律按插件的声明写，不带 hash 的覆盖改了确认或门槛时，回执写的与守卫实际用的不同。
 - @aalis/plugin-authority：`/level`、`/perm` 的处理函数自己核这一轮的人全是 owner，不是就回「权限不足："command:level" 只限 owner」（`/perm` 同样），什么都不改：权限组的放行条目（如 `command:*`）与门槛覆盖放得开这两条指令的门槛，放不开它们。原先只靠声明的只有 owner 挡，组里写了 `command:*` 的组员能给自己设等级、把自己加进任意组。
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server：`WebUIService.getPort()` 交回实际监听的端口（`port` 配 0 时是系统挑的那个），类型改成 `number | undefined`：服务在开始监听之前就发布，要用它的插件这时已能调它，还没开始监听与监听没成时交回 `undefined`。原先交回配置里的端口，配成 0 时交回 0，监听没成时也照样交回。
-- @aalis/cli：会话列表与回复标签等单行位置转义标题和显示名里的控制字符。消息正文保留首尾空白。客户端等待 `initialize` 回应最多 30 秒，超时或收到无法解析为 JSON 对象的帧时关闭连接，首次连接失败时报错，断线重连时按退避安排再试。等待发送的消息跟随同一会话的新快照。
+- @aalis/cli：会话列表与回复标签等单行位置转义标题和显示名里的控制字符。`/resume` 先给编号、最后活动时间和状态留出位置，按剩余列数截短标题。当前会话与发起补全请求时不同，客户端会丢弃返回的候选。消息正文保留首尾空白。客户端等待 `initialize` 回应最多 30 秒，超时或收到无法解析为 JSON 对象的帧时关闭连接，首次连接失败时报错，断线重连时按退避安排再试。等待发送的消息跟随同一会话的新快照。
 - @aalis/plugin-custom-tools、@aalis/util-content-dirs：读取内容文件时按实读字节计数，超限一个字节就停止。查看工具定义也受 `maxFileBytes` 限制。修改、删除、查看和提升只接受字符串工具名。插件逐层检查参数类型，嵌套参数也要写成对象，拒绝时指出字段。等待审批期间，管理页仍可删除或提升工具。新建或提升时，插件先查重再申请审批。全局与所有项目共用一条写入队列，插件在队列内复查撞名后再落盘并重读登记。全局和项目同时新建同名工具只有一个能成功。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-review：目的地列表只返回 ID、名称、当前偏好和站点身份，移除 `managed` 字段及管理页对应列。浏览器上传追加分片时不复制已有分片。
 - @aalis/plugin-commands：指令与意图确认的回复后面跟着对她的 @ 时不算正文，`/stop @她` 照常停下、`y @她` 算确认，原先只去掉开头的那一个，后面的当成多余的参数报错。
@@ -570,9 +570,9 @@
 - @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。
 - @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数（声明了 `touches` 的工具不看它也补）。
 - @aalis/cli：终端按完整码点移动和删除字符，识别带边界的多行粘贴及 CSI u 编码的 Shift+Enter。输入框跟随光标，制表符按每八列一个制表位显示，发送时保留原文。取回补全之前改过输入或移过光标，这次就不补。窗口小于 40 列或 14 行时提示放大并暂停输入。聊天页把正文、昵称、附件名里的控制字符写成可见文字，按昵称后剩下的列数折行，支持 PgUp 和 PgDn 翻页。纯附件回复也计入未读。显示名过长时，终端截短署名和标题栏里的名字，保留回复正文和连接状态。工具行优先显示状态或退出码，放不下时截短命令摘要。
-- @aalis/cli：客户端只采用最后一次请求的语言。排队的 `/new` 生效时清空聊天区，等待 `/resume` 的订阅回应时断线会提示切换失败。重连后等当前会话的快照到达才发送消息，重订阅被拒时逐条报告该会话未发出的消息，随后输入的消息才会新建会话。握手被拒退出后不再接管终端。标准输入结束或按 `Ctrl+C` 都会断开连接并恢复终端，粘贴中断时也能退出。
+- @aalis/cli：客户端只采用最后一次请求的语言。排队的 `/new` 生效时清空聊天区，等待 `/resume` 的订阅回应时断线会提示切换失败。客户端等 `initialize` 成功后才发业务请求，重连握手期间提交的首句也等握手成功才建会话。客户端等当前会话的快照到达才发送消息，重订阅被拒时逐条报告该会话未发出的消息，随后输入的消息才会新建会话。握手被拒退出后不再接管终端。标准输入结束或按 `Ctrl+C` 都会断开连接并恢复终端，粘贴中断时也能退出。退出后，尚未结束的实例查找不会触发连接。
 - @aalis/cli：审批按键只应答屏幕上显示的那张卡，窄窗口里优先保留排队张数，选项放不下时整项换行，选中的应答始终可见。帮助页列出「这一轮都批」，说明回车只在选中选项后才应答。
-- create-aalis、create-aalis-plugin：两个脚手架都拒绝包名 `node_modules` 和 `favicon.ico`。项目脚手架在 npm 启动失败时也说明原因并给出重试命令。两个脚手架都拒绝缺值的参数与含前导零或超出安全整数范围的版本号，未指定强制写入时不覆盖已有文件，强制写入时把已有的 `data/` 与其中两个配置文件的权限一并收紧到 0700 与 0600。单选只输入分隔符时重新提问。项目脚手架逐页检索插件和语言包。full 档只收关键词含 `aalis-plugin` 的官方插件，任一页检索失败或结果损坏时使用静态目录。`OLLAMA_HOST` 只收 HTTP 和 HTTPS 地址。插件脚手架拒收加载器保留的包名和不可用的依赖版本，包名 `plugin-` 生成的页面键保留完整短名。
+- create-aalis、create-aalis-plugin：两个脚手架都拒绝包名 `node_modules` 和 `favicon.ico`。项目脚手架在 npm 启动失败时也说明原因并给出重试命令。两个脚手架都拒绝缺值的参数与含前导零或超出安全整数范围的版本号，未指定强制写入时不覆盖已有文件，强制写入时把已有的 `data/` 与其中两个配置文件的权限一并收紧到 0700 与 0600。单选或多选时只输入逗号（可夹空白），项目脚手架会重问，直接回车取默认。`--lang` 只写分隔符时按参数错误退出。从第一问到收齐答案，按 `Ctrl+C` 都会以 130 退出，不生成文件。项目脚手架逐页检索插件和语言包，按不同包名计数。full 档只收关键词含 `aalis-plugin` 的官方插件。任一页检索失败、结果损坏，或未达到总数就遇到没有新包名的一页时，脚手架使用静态目录。`OLLAMA_HOST` 只收 HTTP 和 HTTPS 地址。插件脚手架拒收加载器保留的包名和不可用的依赖版本，包名 `plugin-` 生成的页面键保留完整短名。
 - @aalis/plugin-package-manager：更新涉及包管理或管理界面所需的服务时由宿主重启接管。共用安装目录的实例互斥装卸、更新，宿主受理重启后持锁至进程退出。安装和更新显式要求 npm 保存依赖声明。市场在激活时记录已加载插件的版本，原地重载后记录换入定义的版本。市场在安装和更新后逐包核对根依赖和实装结果，安装后还复核包类型。其他包实际使用的依赖版本变化会触发重启，包括在嵌套副本与上级依赖之间切换。原地重载失败就地回滚时，市场逐包核对实装名称与版本后才确认装回。卸载未确认时，市场保留实例与配置。运行中的插件仍是另一版本时，重复安装仍提示重启。npm 写入失败或装卸、更新后的核对不通过时，市场按原始字节还原项目清单与锁文件。无法读取快照时停止操作。市场只缓存有效的安装源地址，停用时等所有 npm 子进程退出。市场在 npm 卸载完成后列出要撤掉的实例，包含尚未加载及卸载期间新增的具名实例。
 - @aalis/plugin-scheduler：调度器拒绝空名和全是空白的任务名。工具校验任务名、正文与平台的类型，`runAt` 要求 ISO 8601 绝对时间，延时保留到毫秒。多填调度方式一律报互斥。新增拒绝重名，修改校验失败时保留原任务。页面编辑时清空时区就使用进程时区，禁用的一次性任务能按原值保存。服务在新增和替换前校验 cron 时区。计划任务页标出没排上的任务并隐藏暂停按钮。静态任务和存档各自只认同名的第一条，静态任务优先。调度器逐条报告跳过的重名任务，日志按实际载入数计数。调度字段类型错误时阻止插件激活并指出字段。静态任务的运行时间字符串无效时仍可手动投递，不写执行记录。静态一次性任务记账后未投递时撤回本次记录，包括投递前删除任务的情况。一次性任务正在执行时，页面和工具拒绝修改并说明原因，动态任务执行完就从页面消失。存档的间隔不是有限正数、执行时间或删除代数无效时保留原文件。恢复周期任务时显示下一次实际到点的时间，禁用任务不能直接恢复。调度器依次处理积压的 cron 和固定间隔触发，按实际投递时间限制非 owner 经工具创建的周期任务。限频拒绝时不发开始事件，一次性任务不受存档中的周期投递时间限制。调度器停用时等待在途的一次性投递完成。调度器投递前复核目标，操作等待答复期间同名重建的任务不受该操作影响。
 - @aalis/plugin-trigger-laya：评分请求中的名字长度按码点计算。自检分别记录编号中含冒号的不同消息。健康检查要求 `ok: true`。侧车重启退避期间走后备判定，前一进程的响应不计入本次熔断，启动超时后的就绪行无效。插件只从标准输出中以换行结束的完整行识别就绪标记，单行超过 64K 字符时只保留开头用于记录。退出原因包含标准错误末尾未换行的内容。正数禁言时长至少一秒。侧车返回 JSON `null` 计入连续失败。插件把有效范围内的正小数超时向上取整到毫秒，接受托管地址显式指定的 HTTP 端口 80。
@@ -1552,7 +1552,7 @@
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 - @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生，见「登录 cookie 名带端口」一节。
-- @aalis/cli：头部与欢迎行写应用的显示名，回复前的署名在没有人设名时也写它。
+- @aalis/cli：头部与欢迎行写应用的显示名。
 - @aalis/plugin-office：Word 文档没给作者时，作者写应用的显示名。
 - @aalis/plugin-persona：找不到主卡时，内置默认角色的名字是应用的显示名。
 - @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
@@ -1583,6 +1583,8 @@
 - @aalis/plugin-plugins（新包）：把内容目录 `self:/plugins`（本地存储下是 `<数据目录>/self/plugins/`）经 `addDirectory` 接成插件来源，目录里的插件引 `@aalis/` 打头的包时与宿主共用一份，激活时对一遍，之后目录的变动静下来 300 毫秒再对一遍；关掉时撤掉这个来源，从它装载的插件随之卸下。
 - create-aalis：standard 及以上各档带上 @aalis/plugin-plugins。
 - @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），类型是 `string | TextRef`：宿主自己的话是文字对象、按读者的语言渲染，接住的报错带文字对象的给它、否则给 message；上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/core：发现驱动记下这些原因；@aalis/runtime：`start` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
+- create-aalis：standard 与 full 档带上 @aalis/plugin-custom-plugins。
+- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），类型是 `string | TextRef`：宿主自己的话是文字对象、按读者的语言渲染，接住的报错带文字对象的给它、否则给 message；上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`start` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
 - @aalis/plugin-package-manager：装完声明为插件却没加载上时，回执写出插件来源记下的原因（如「定义的 name 是 "x"，与包名不同」、导入时的报错），原先一律是「请检查其 keywords、入口导出，以及定义的 name 是否与包名相同」，没记下原因时照旧。安装集里没有、由插件来源从别处加载的插件（如数据目录 `self/plugins` 里她写的）点卸载时回「不是装在安装集里的包……要卸下就删掉它的文件夹」，原先回读不到它的 package.json。
 
 ### 底座不用别的插件的服务
@@ -2039,7 +2041,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-mcp-client（破坏性）：桥接进来的工具按服务器配的档次换算成门槛（`public` 0、`sensitive` 1、`restricted` 2、`auto` 按注解：自称只读且没有破坏提示 1，否则 2），一律要确认，owner 可在权限页逐个关掉；原先只有门槛、不确认。配置的档次字段仍叫 `visibility`。
 - @aalis/plugin-mcp-server（破坏性）：配置 `allowRestricted` 换成 `maxLevel`（整数，不小于 0，缺省 0）：普通门槛是数且不高于它的工具才暴露，只有 owner 的一律不暴露。缺省时暴露的仍是 0 级的工具；原先 `allowRestricted` 为真时全部暴露，现在碰本机的工具不再暴露。
 - @aalis/plugin-agent、@aalis/plugin-reach、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-maimai：`/stop`、`/mode` 写设置的身份、`/profile` 与 `/profile clear` 的「自己」、`/relation forget-me`、`/maimai` 认绑定的「你」都按指令的授权身份。按平台取的设置层（`/session`、`/mode` 列出的值）与 `/profile forget` 里不带平台的目标按会话的平台，原先按授权身份的平台（注入的指令两者可能不同）。
-- create-aalis-plugin：生成的工具与指令示例都写 `policy: { level: 0, confirm: false }`（谁都能用、不确认；没写的会按 2 级、要确认）。
+- create-aalis-plugin：生成的工具与指令示例都写 `policy: { level: 0, confirm: false }`（谁都能用、不确认）。
 
 ### 触及只看档位，三样保护改成要问
 
@@ -2148,7 +2150,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-storage（破坏性）：删除 `resolveAgainstCwd`（按存储地址把工具路径相对当前目录求值，最后的使用方是上一条的插件）。
 - @aalis/plugin-tool-system：`exec` 的说明加一句：多行的脚本先用文件工具写成文件，再用它执行。
 - @aalis/plugin-code-sandbox-os：没有可用后端时的告警改为「没有可用的 OS 沙箱，要求隔离的执行会被拒绝」。
-- create-aalis：standard 档装上 @aalis/plugin-code-sandbox-os（原先只在选了跑代码的插件时带上）。
+- create-aalis：standard 档装上 @aalis/plugin-sandbox-os。
 - @aalis/plugin-authority：权限组页的说明里，组能放行的本机工具举例改为 `file_read`、`file_write`。
 - 只改注释与包说明：@aalis/api-code-sandbox、@aalis/plugin-storage-local。
 
@@ -2170,7 +2172,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-sandbox（新包，取代 @aalis/api-code-sandbox）：服务名 `sandbox`。`SandboxService` 有 `status`（能用，或不能用的原因）与 `spawn({ cmd, args, cwd, credential, signal })`：策略取凭据的 `sandboxPolicy()`、环境取 `processEnv('sandbox')`，回进程服务的进程句柄。删除 `CodeSandboxService`、`SandboxRunRequest`、契约自带的 `SandboxPolicy`（策略在 @aalis/api-reach）与 `run`、`available`、`backend`。
 - @aalis/plugin-sandbox-os（新包，取代 @aalis/plugin-code-sandbox-os）：按 @aalis/api-reach 的沙箱策略生成 `sandbox-exec` 的规则：读可限在根里（另放系统目录与按 PATH 推出的工具链目录），拒读清单、落点与宿主控制面按规则拒，拒写规则的根在可写范围里时它的各级上级不能改名、删除；联网可关，开时拒连本机端口；unix socket 只放给的目录；系统服务只给证书校验、用户名、系统日志与网络配置几样。Linux 的 bubblewrap 后端去掉，别的系统上服务照样提供、状态为不能用。去掉诊断项 `code-sandbox.backend`，不再依赖 @aalis/api-doctor。
 - @aalis/api-reach：路径规则的 `rest` 要以 `^` 开头（沙箱的生成器据此翻成锚在目录上的正则），现有清单都是。
-- @aalis/create-aalis：standard 与 full 档带的沙箱换成 @aalis/plugin-sandbox-os；插件目录照样剔除系统沙箱，连同改名前的旧包。
+- create-aalis：standard 与 full 档带上 @aalis/plugin-sandbox-os。脚手架从检索结果中剔除系统沙箱包。
 - 只改注释：@aalis/plugin-tool-system。
 
 ### 命令按档位进沙箱，环境按这一轮是谁给

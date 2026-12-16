@@ -97,6 +97,8 @@ export class SessionView {
   private position?: { epoch: string; seq: number };
   /** 切换会话与断线时递增，同一会话重新同步只换快照 */
   private generation = 0;
+  /** initialize 有回应之前，订阅在内的业务请求都等它。handshake 还包括后台任务同步与发起重订阅。 */
+  private initializing?: Promise<unknown>;
   private handshake?: Promise<void>;
   private subscription?: Promise<void>;
   private readonly tasks = new Set<string>();
@@ -130,7 +132,7 @@ export class SessionView {
   private async initialize(generation: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([
+      this.initializing = Promise.race([
         this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
@@ -139,6 +141,8 @@ export class SessionView {
           );
         }),
       ]);
+      await this.initializing;
+      this.initializing = undefined;
     } finally {
       clearTimeout(timer);
     }
@@ -163,6 +167,7 @@ export class SessionView {
   /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
   drop(): void {
     this.link = undefined;
+    this.initializing = undefined;
     this.position = undefined;
     this.listing = undefined;
     this.tasks.clear();
@@ -281,8 +286,20 @@ export class SessionView {
       return;
     }
     const id = ++this.nextId;
+    // 等握手的请求也先登记，断线时由 drop 在切换订阅代次之前一起拒绝。
     this.pending.set(id, waiting);
-    link.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    const write = () => link.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    if (method === 'initialize' || !this.initializing) {
+      write();
+      return;
+    }
+    this.initializing
+      .then(() => {
+        if (this.pending.has(id)) write();
+      })
+      .catch(err => {
+        if (this.pending.delete(id)) waiting.reject(err);
+      });
   }
 
   private notify(method: string, params: unknown): void {

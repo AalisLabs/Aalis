@@ -195,6 +195,26 @@ describe('输入框的 Tab 补全指令名', () => {
     expect(term.input()).toBe('/memory clear x');
   });
 
+  it('排队切换的会话已生效时，丢弃原会话的补全结果，原样发出输入', async () => {
+    const sent = deferred();
+    const commands = deferred<typeof LISTING>();
+    const instance = scriptedInstance({ 'turn/send': () => sent.promise, 'commands/list': () => commands.promise });
+    const term = await terminalOn(async () => instance.endpoint);
+    cleanups.push(() => term.exit());
+    await term.say('第一句');
+    await term.say('/resume other');
+    await term.type('/proj');
+    await term.key('tab');
+    expect(instance.called('commands/list')[0].params.sessionId).toBe('s1');
+    sent.resolve();
+    await settle();
+    expect(instance.called('session/subscribe').at(-1)?.params.sessionId).toBe('other');
+    commands.resolve(listing('/', ['project_old']));
+    await settle();
+    await term.key('return');
+    expect(instance.called('turn/send').at(-1)?.params).toEqual({ sessionId: 'other', content: '/proj' });
+  });
+
   it('取回之前输入或光标变了：这一次 Tab 作罢', async () => {
     let release = () => {};
     const term = await setup(

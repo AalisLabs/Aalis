@@ -256,8 +256,36 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
         throw new Error('<版本不合>');
       },
     });
-    await expect(v.view.attach(fake.link)).rejects.toThrow('<版本不合>');
+    const attached = v.view.attach(fake.link);
+    const creating = v.view.request('session/create', {});
+    await expect(attached).rejects.toThrow('<版本不合>');
+    await expect(creating).rejects.toThrow('<版本不合>');
     await expect(v.view.attach(fake.link)).rejects.toBeInstanceOf(RequestFailed);
+    expect(fake.requests.map(r => r.method)).toEqual(['initialize', 'initialize']);
+  });
+
+  it('握手回应后立即断线，等握手的建会话请求不再发出', async () => {
+    const { view } = makeView();
+    const fake = fakeServer(view, { 'background/watch': () => view.drop() });
+    const attached = view.attach(fake.link);
+    const creating = view.request('session/create', {});
+    await expect(attached).rejects.toBeInstanceOf(ConnectionLost);
+    await expect(creating).rejects.toBeInstanceOf(ConnectionLost);
+    expect(fake.called('session/create')).toBe(0);
+  });
+
+  it('重连握手时请求切换，握手中断后报告失败，下一次连接不订阅未确认的目标', async () => {
+    const { view } = await following();
+    view.drop();
+    const retry = fakeServer(view);
+    const attached = view.attach(retry.link);
+    const switched = view.open('s2');
+    view.drop();
+    await expect(attached).rejects.toBeInstanceOf(ConnectionLost);
+    await expect(switched).rejects.toBeInstanceOf(ConnectionLost);
+    const next = fakeServer(view);
+    await view.attach(next.link);
+    expect(next.called('session/subscribe')).toBe(0);
   });
 
   it('连接断开：等着的请求以 ConnectionLost 失败，后台任务清空；没有连接时请求立即失败', async () => {
@@ -467,6 +495,7 @@ it('重连握手时切换会话，握手结束后不重复订阅，排队的消�
   const connected = view.attach(again.link);
   const sent = view.request('turn/send', { sessionId: SESSION, content: '等待中的话' });
   const switched = view.open('s2');
+  expect(again.requests.map(r => r.method)).toEqual(['initialize']);
   list.resolve({ tasks: [] });
   await connected;
   await expect(sent).rejects.toBeInstanceOf(ConnectionLost);

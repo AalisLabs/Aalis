@@ -120,6 +120,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   /** 找实例、连上、握手；没成时抛错。握手被拒时以 RequestFailed 失败，这条连接随之关掉 */
   async function connect(): Promise<void> {
     const found = await deps.find();
+    if (exiting) throw new ConnectionLost();
     const opened: SessionLink = await found.connect({
       onFrame: frame => {
         if (link !== opened) return;
@@ -152,8 +153,11 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
       () => {
         retry = undefined;
         connect().then(tui.refresh, err => {
-          if (err instanceof RequestFailed) fail(err.message);
-          else if (!exiting) schedule();
+          if (err instanceof RequestFailed) {
+            // 握手被拒：复原终端之后写明原因
+            shutdown(1);
+            deps.error(err.message);
+          } else if (!exiting) schedule();
         });
       },
       RETRY_DELAYS_MS[Math.min(failures++, RETRY_DELAYS_MS.length - 1)],
@@ -170,12 +174,6 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     view.drop();
     last?.close();
     finish(code);
-  }
-
-  /** 握手被拒：复原终端之后写明原因，退出码 1 */
-  function fail(message: string): void {
-    shutdown(1);
-    deps.error(message);
   }
 
   try {

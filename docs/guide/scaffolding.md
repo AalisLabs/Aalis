@@ -62,7 +62,7 @@ npm start
 
 ### 交互式提问
 
-没有 `--yes` / `--tier` 且终端是 TTY 时逐项提问（非 TTY 环境提前退出，写明改用 `--yes` 或 `--tier` 的写法）。坏输入说明原因后重问；问的过程中按 `Ctrl+C` 退出（退出码 130），这时还没有生成任何文件。
+没有 `--yes` / `--tier` 且终端是 TTY 时逐项提问（非 TTY 环境提前退出，写明改用 `--yes` 或 `--tier` 的写法）。输入有误时，脚手架说明原因后重问。从第一问到收齐答案，按 `Ctrl+C` 都会取消创建，包括两问之间和等待插件目录时。脚手架以 130 退出，不生成文件。
 
 终端里的文字有中文与英文两种。脚手架一开头识别一次系统语言（Node 的 Intl 默认 locale，跟 `LANG`），没给 `--lang` 时第一问是**安装界面的语言**：只在中文、英文里选，识别结果预选，回车即可；识别到的是别的语言或认不出时预选英文。之后的提问与提示按选的语言显示，生成的 README、配置里的注释、`package.json` 的描述与入口的注释也按它写。
 
@@ -75,7 +75,7 @@ npm start
 
 只问装哪些插件，不问密钥与地址：要密钥的插件在生成的配置里留空项，结尾的「下一步」逐个点名；密钥、接口地址、模型名这类设置启动后在 WebUI 插件区填，不装 WebUI 的改配置文件（见下文「配置约定」）。
 
-选项序号用逗号或空格分隔（`1,2` 与 `1 2` 一样），回车取默认。
+选项序号用逗号或空格分隔（`1,2` 与 `1 2` 一样），直接回车取默认。只输入逗号或逗号夹空格时，脚手架会重新提问。
 
 这批插件里有 `@aalis/plugin-i18n`（`minimal` 起各档都有）时，最后一问排 **Aalis 的语言列表**（写进它的配置，见下文「配置约定」）：列出这批插件提供的全部语言，默认顺序是识别到的系统语言（有插件提供时）、安装界面的语言、其余；按优先顺序输入序号，输入的排在前面，没输入的照原顺序接在后面（只排序不删除），回车用默认顺序，排好后显示整条列表再确认。`bare` 档没有这个插件，只问安装界面的语言。
 
@@ -88,7 +88,7 @@ npm start
 | `bare` | 只装 `@aalis/core` + `@aalis/runtime`（完全自定义起点） |
 | `minimal` | 最简对话实例：事件、钩子、贡献点、多语言、本地存储与进程、网络出口、网关、指令、流控、agent、工具、提示词预算、权限、会话管理、会话设置、会话服务（会话协议与审批）、消息归档、跨会话历史（`MINIMAL_BASE`），加所选的对话模型、平台与记忆后端 |
 | `standard` | 默认流程装的就是这一档：minimal 加人设系统、记忆摘要、用户事实档案、人物关系图、文件读取、系统工具、触及（给本地工具签发读写与执行的凭据）、OS 沙箱（隔离执行的后端）、搜索工具（工具多时按需检索）、多模态媒体识别、定时任务与 Cron 调度引擎、触发策略、任务计划、回滚检查点、技能系统、用户技能（数据目录与项目里的技能，带写技能的工具）、用户工具（数据目录与项目里 tool.yaml 写的命令工具，带写工具的工具）、数据目录插件（`@aalis/plugin-custom-plugins`）、子代理与工作流、会话工具、系统诊断、MCP 客户端、聊天审批（`STANDARD_EXTRA`；聊天审批在没选 IM 平台时不接入），语义记忆按那一问装。不含联网搜索，需要时在插件市场装 |
-| `full` | 实时查 npm 上全部已发布的官方插件（含联网搜索）；连不上 npm 时回退到内置的离线清单。`--registry` 指向的源不支持检索、查回 0 个官方插件时（镜像源多是这样），只装 standard 档的插件与各问的全部选项，并提示加 `--registry https://registry.npmjs.org` 重试。没有 LanceDB 预编译件的平台不装 LanceDB |
+| `full` | 实时查 npm 上全部已发布的官方插件（含联网搜索）；脚手架按不同包名计数。检索失败、响应损坏，或未达到源声明的总数就遇到没有新包名的一页时，脚手架使用内置的离线清单。`--registry` 指向的源不支持检索、查回 0 个官方插件时（镜像源多是这样），只装 standard 档的插件与各问的全部选项，并提示加 `--registry https://registry.npmjs.org` 重试。没有 LanceDB 预编译件的平台不装 LanceDB |
 
 `minimal` 起各档都包含 `@aalis/plugin-events`、`@aalis/plugin-hooks` 与 `@aalis/plugin-contributions`：事件、钩子与贡献点由这三个插件提供，网关、agent、指令等都依赖它们，缺了会停在 pending。`bare` 档不含，在其上自行加装这类插件时要一并装上。`full` 档要下载浏览器（浏览器工具与绘图插件），装得慢，也更可能遇到下载失败，见[安装与启动排障](./troubleshooting.md#下载浏览器失败)。
 
@@ -242,7 +242,7 @@ npm run build
 
 ```
 my-plugin/
-├── package.json        # name / displayName / keywords:["aalis-plugin"] / peerDep core / schema-i18n 与按选项的 *-api 依赖 / test 脚本
+├── package.json        # name / displayName / keywords:["aalis-plugin"] / peerDep core / schema-i18n 与所选能力的契约包 / test 脚本
 ├── tsconfig.json       # 自包含 compilerOptions（不 extends 任何外部配置，独立目录也能 tsc），按 NodeNext 解析
 ├── src/index.ts        # export default definePlugin({ name, displayName, uses, apply })
 ├── src/texts.ts        # 给人看的文字的原文字典（defineTexts，ns 是包名）
@@ -279,7 +279,7 @@ my-plugin/
 - **`keywords: ["aalis-plugin"]` 是加载硬门**：两个加载器都只认这个关键词来判定「这是不是可加载插件」（`@aalis/core` 的 `declaresPlugin`）。漏了它，插件永远不被发现。
 - **`@aalis/core` 走 peerDependency**，区间 `>=0.21.0 <1.0.0`：模板的显示名与页面标题是文字对象（`t('displayName')`），core 0.21 起插件定义的 `displayName` 才收文字对象，0.20 的只收字符串。插件不必随其后的 core 次版本升级重发（别用 `^0.x` caret 把自己锁死，也别用裸 `*`）。**注意 1.0 之前 core 的公开面可能在次版本被删**，用了更新的 API 就把下限再抬；稳定性承诺自 1.0 起生效，见 `docs/design/kernel-contract.md`。
 - **依赖写区间**：`dependencies` 里的 `@aalis/api-*` 与 `devDependencies` 里的 `@aalis/core` 写 `>=<生成时源上的最新版> <1.0.0`。区间能被包管理器去重到与宿主同一份安装，跨次版本也不断；不写 `latest`（发布出去等于不设上限），也不写 caret（0.x 下跨次版本即断）。
-- **选了哪个扩展点，才把对应 `*-api` 进 `dependencies`**：tool→`@aalis/api-tools`、command→`@aalis/api-commands`、webui→`@aalis/api-webui`、可按会话设的配置项→`@aalis/api-session-settings` 与 `@aalis/schema-config`。描述符是值导入，不能只放 `devDependencies`。`@aalis/schema-i18n` 总在 `dependencies` 里：字典（`src/texts.ts`）运行时要它。
+- **脚手架按所选扩展点把对应的契约包写入 `dependencies`**：tool→`@aalis/api-tools`、command→`@aalis/api-commands`、webui→`@aalis/api-webui`、可按会话设的配置项→`@aalis/api-session-settings` 与 `@aalis/schema-config`。描述符是值导入，不能只放 `devDependencies`。`@aalis/schema-i18n` 总在 `dependencies` 里：字典（`src/texts.ts`）运行时要它。
 - **`test` 脚本**：`npm run build && node --test`，跑 `test/texts.test.js` 的字典自检（原文与译文都解析得了、参数对得上、各语言不缺键），不另装测试框架。
 - **`aalis.service` 与 `uses` 对齐**：`required` 固定含 `logger`；勾选的扩展点按 `optional(...)` 的服务名写进 `optional`（tool → `tools`，command → `commands`，webui → `webui-server`，可按会话设的配置项 → `session-settings` 与 `host-config`，另在 `required` 加 `config`）。一旦你经 `provide.use` 发布新的服务或把某依赖改成 required，要**同步** `package.json` 的 `aalis.service`，否则市场「装前披露」与按服务搜都会缺项——核对纪律见 [concepts/manifest-metadata.md](../concepts/manifest-metadata.md)。
 

@@ -5,6 +5,8 @@
 
 import type { SessionSummary } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
+import cliTruncate from 'cli-truncate';
+import stringWidth from 'string-width';
 import { sanitizeInline } from './fold.js';
 import { t } from './texts.js';
 import type { Localize } from './tui.js';
@@ -31,7 +33,9 @@ export function sessionRow(
   index: number,
   current: boolean,
   localize: Localize,
-): string {
+): (width: number) => string {
+  const title = sanitizeInline(session.title);
+  const at = session.updatedAt;
   const marks = [
     current && t('sessionCurrent'),
     session.running && t('sessionRunning'),
@@ -39,7 +43,11 @@ export function sessionRow(
     session.interrupted && t('sessionInterrupted'),
     session.unread && t('sessionUnread'),
   ].filter(mark => mark !== false);
-  return [t('resumeRow', { index, title: sanitizeInline(session.title), at: session.updatedAt }), ...marks]
-    .map(text => localize(text))
-    .join(localize(t('partsSeparator')));
+  const row = (title: string) => localize(t('resumeRow', { index, title, at }));
+  return width => {
+    const separator = localize(t('partsSeparator'));
+    const suffix = marks.map(mark => separator + localize(mark)).join('');
+    const reserved = stringWidth(row('') + suffix);
+    return row(cliTruncate(title, width - reserved)) + suffix;
+  };
 }

@@ -99,6 +99,41 @@ describe('/new', () => {
 });
 
 describe('/resume', () => {
+  it('长标题只用编号、最后活动和状态剩下的列，窗口变宽或变窄时重新排', async () => {
+    const title = '周报'.repeat(18);
+    const instance = scriptedInstance({
+      'sessions/list': () => ({ sessions: [summary('s1', title, { interrupted: true })] }),
+    });
+    const term = await terminalOn(async () => instance.endpoint, { columns: 60 });
+    cleanups.push(() => term.exit());
+    await term.say('开始');
+    await term.say('/resume');
+    const row = () => term.lines().find(line => line.includes('周报'));
+    expect(row()).toMatch(/│ 1\. 周报.*…，.*\d.*，当前，被打断$/);
+    term.tty.output.columns = 140;
+    term.tty.output.emit('resize');
+    await settle();
+    expect(row()).toContain(title);
+    term.tty.output.columns = 64;
+    term.tty.output.emit('resize');
+    await settle();
+    expect(row()).toMatch(/│ 1\. 周报.*…，.*\d.*，当前，被打断$/);
+  });
+
+  it('会话标题无法显示时按列出失败处理，后续输入仍能发出', async () => {
+    const instance = scriptedInstance({
+      'sessions/list': () => ({ sessions: [{ ...summary('s1', ''), title: null }] }),
+    });
+    const term = await terminalOn(async () => instance.endpoint);
+    cleanups.push(() => term.exit());
+    await term.say('/resume');
+    expect(term.frame()).toContain('没能列出会话');
+    await term.say('/resume 1');
+    expect(term.frame()).toContain('没有第 1 个');
+    await term.say('继续');
+    expect(instance.called('turn/send')[0].params.content).toBe('继续');
+  });
+
   it('标题里的换行、制表符与控制符按转义显示，会话只占一行', async () => {
     const instance = scriptedInstance({ 'sessions/list': () => ({ sessions: [summary('x', '上行\n下行\t\x1b')] }) });
     const s = await terminalOn(async () => instance.endpoint);

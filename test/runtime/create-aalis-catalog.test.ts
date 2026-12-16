@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { collect, toPluginCatalog } from '../../packages/create-aalis/src/cli.js';
+import { collect, pluginSet, toPluginCatalog } from '../../packages/create-aalis/src/cli.js';
 
 const plugin = (name: string) => ({ package: { name, keywords: ['aalis-plugin'] } });
 
@@ -57,6 +57,25 @@ function stubSearch(fetchPage: (url: string) => Promise<Response>) {
   });
 }
 
+it('full 按原始条数翻过部分重叠的页，按所有包的不同名称判断收齐', async () => {
+  const pages = [
+    ['community', '@aalis/plugin-first'],
+    ['@aalis/plugin-first', '@aalis/plugin-second'],
+    ['@aalis/plugin-last'],
+  ];
+  const offsets: number[] = [];
+  stubSearch(async url => {
+    offsets.push(Number(new URL(url).searchParams.get('from')));
+    return Response.json({ total: 4, objects: pages.shift()?.map(plugin) });
+  });
+  const result = await collect(undefined, fullOptions);
+  expect(result.plan).toEqual({
+    tier: 'full',
+    catalog: ['@aalis/plugin-first', '@aalis/plugin-second', '@aalis/plugin-last'],
+  });
+  expect(offsets).toEqual([0, 2, 4]);
+});
+
 it.each([
   [100, 101, [0, 100]],
   [40, 101, [0, 40, 80]],
@@ -83,14 +102,18 @@ it.each([
 it.each([
   [200, []],
   [200, [{}]],
+  [200, [plugin('@aalis/plugin-example')]],
   [503, [plugin('@aalis/plugin-draw')]],
-] as const)('full 后续页检索失败或内容无效时整份回退到静态表（%i，%j）', async (status, objects) => {
+] as const)('full 后续页检索失败、内容无效或没有新包名时使用完整离线目录（%i，%j）', async (status, objects) => {
   const fetchPage = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ total: 2, objects: [plugin('@aalis/plugin-example')] }))
     .mockResolvedValueOnce(Response.json({ total: 2, objects }, { status }));
   stubSearch(fetchPage);
-  expect((await collect(undefined, fullOptions)).plan).toEqual({ tier: 'full', catalog: null });
+  const answers = await collect(undefined, fullOptions);
+  const offline = { tier: 'full', catalog: null } as const;
+  expect(answers.plan).toEqual(offline);
+  expect(answers.enabled).toEqual(pluginSet(offline, false));
   expect(fetchPage).toHaveBeenCalledTimes(2);
 });
 

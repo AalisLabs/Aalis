@@ -27,7 +27,6 @@ import { fileURLToPath } from 'node:url';
 import {
   matchLanguage,
   normalizeLanguages,
-  pickLanguage,
   resolveText,
   selfName,
   TextError,
@@ -198,7 +197,7 @@ export function parseLanguages(raw: string): { ok: true; languages: string[] } |
 
 /** 安装界面的语言：语言列表里第一个本包字典有的语言，都没有时按系统语言，再没有时为英文 */
 export function uiLanguage(system: string, languages: readonly string[] = []): UiLanguage {
-  const at = pickLanguage([...languages, system], UI_LANGUAGES);
+  const at = matchLanguage([...languages, system], UI_LANGUAGES);
   return at === undefined ? 'en' : UI_LANGUAGES[at];
 }
 
@@ -318,6 +317,11 @@ export function ollamaHost(raw: string | undefined): string | undefined {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
+function requestSignal(ms: number, cancel?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return cancel ? AbortSignal.any([timeout, cancel]) : timeout;
+}
+
 interface OllamaProbe {
   base: string;
   /** 已拉的模型名，如 qwen3:8b */
@@ -330,8 +334,8 @@ interface OllamaProbe {
  * 探一下 Ollama：请求 /api/tags，1 秒拿不到像样的回应就当没有；同一个 1 秒里再逐个查 /api/show 报的能力。有没有对话模型与
  * Ollama 对话模型插件同一判据：能力里没有 completion 的（嵌入模型）不算，查不到能力的照对话模型算
  */
-export async function probeOllama(base: string): Promise<OllamaProbe | null> {
-  const signal = AbortSignal.timeout(1000);
+export async function probeOllama(base: string, cancel?: AbortSignal): Promise<OllamaProbe | null> {
+  const signal = requestSignal(1000, cancel);
   try {
     const r = await fetch(`${base}/api/tags`, { signal });
     if (!r.ok) return null;
@@ -450,7 +454,7 @@ export function parseIndexSelection(
   count: number,
   mode: 'multi' | 'exclusive',
 ): { ok: true; indices: number[] } | { ok: false; error: TextRef } {
-  const tokens = raw.split(/[\s,]+/).filter(Boolean);
+  const tokens = raw.match(/[^\s,]+/g) ?? (raw.trim() ? [raw] : []);
   const indices: number[] = [];
   for (const token of tokens) {
     if (!/^\d+$/.test(token)) return { ok: false, error: t('badToken', { token }) };
@@ -459,7 +463,7 @@ export function parseIndexSelection(
     if (indices.includes(n)) return { ok: false, error: t('duplicate', { n }) };
     indices.push(n);
   }
-  if (mode === 'exclusive' && raw.trim() && indices.length !== 1) return { ok: false, error: t('singleChoice') };
+  if (mode === 'exclusive' && indices.length > 1) return { ok: false, error: t('singleChoice') };
   return { ok: true, indices };
 }
 
@@ -520,6 +524,8 @@ export function checkNodeVersion(current: string): ValidationResult {
 
 /** 终端提问：坏输入说明原因后重问，不静默接受。提问、选项与提示按 language 显示 */
 export interface Prompter {
+  /** 从第一问持续到答案收齐，包含问题之间的检索 */
+  readonly signal?: AbortSignal;
   /** 显示语言：选完安装界面的语言后改成那一种 */
   language: UiLanguage;
   text(question: Shown, def: string, validate: (value: string) => ValidationResult): Promise<string>;
@@ -540,9 +546,17 @@ export function createPrompter(
 ): Prompter {
   // 按终端模式读键（交互只在 stdin 是终端时进来）：输出被重定向时 Ctrl+C 也由提问收下，见 main 的已取消
   const rl = createInterface({ input, output, terminal: true });
+  const controller = new AbortController();
+  const { signal } = controller;
+  rl.on('SIGINT', () => controller.abort());
   const show = (text: Shown) => shown(text, prompter.language);
   const say = (line: Shown) => output.write(`${show(line)}\n`);
-  const ask = async (question: Shown) => (await rl.question(show(question))).trim();
+  const ask = async (question: Shown) => {
+    const answer = await rl.question(show(question), { signal });
+    // 回车和 Ctrl+C 可以在同一批输入里到达
+    signal.throwIfAborted();
+    return answer.trim();
+  };
   const warn = (error: TextRef) => say(t('warning', { error }));
 
   /** 列出选项，按序号读一组；坏输入说明原因后重问 */
@@ -576,6 +590,7 @@ export function createPrompter(
   }
 
   const prompter: Prompter = {
+    signal,
     language,
     async text(question, def, validate) {
       while (true) {
@@ -606,16 +621,18 @@ export function createPrompter(
 // ── 版本 ──────────────────────────────────────────────────
 
 /** 按关键词检索源上的包；失败返回 null */
-async function search(registry: string, keyword: string): Promise<Found[] | null> {
+async function search(registry: string, keyword: string, cancel?: AbortSignal): Promise<Found[] | null> {
   try {
     const base = registryBase(registry);
     const size = 100;
     const url = `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=${size}`;
-    const signal = AbortSignal.timeout(8000);
-    const found: Found[] = [];
+    const signal = requestSignal(8000, cancel);
+    const found = new Map<string, Found>();
+    let offset = 0;
     let total: number | undefined;
     for (;;) {
-      const r = await fetch(`${url}&from=${found.length}`, { signal });
+      const before = found.size;
+      const r = await fetch(`${url}&from=${offset}`, { signal });
       if (!r.ok) return null;
       const page = (await r.json()) as { objects?: unknown; total?: number } | null;
       if (!Array.isArray(page?.objects)) return null;
@@ -627,15 +644,16 @@ async function search(registry: string, keyword: string): Promise<Found[] | null
           (!Array.isArray(pkg.keywords) || !pkg.keywords.every((word: unknown) => typeof word === 'string'))
         )
           return null;
-        found.push(entry);
+        found.set(pkg.name, entry);
       }
       if (page.total !== undefined) {
-        if (!Number.isSafeInteger(page.total) || page.total < found.length) return null;
+        if (!Number.isSafeInteger(page.total) || page.total < found.size) return null;
         total = page.total;
       }
-      // 按源实际返回的条数翻页。没给总数时以不足一页为末页。
-      if (total === undefined ? page.objects.length < size : found.length === total) return found;
-      if (page.objects.length === 0) return null;
+      // 页间可能重叠：按原始条数翻页，按不同包名计数。没给总数时以不足一页为末页。
+      if (total === undefined ? page.objects.length < size : found.size === total) return [...found.values()];
+      if (found.size === before) return null;
+      offset += page.objects.length;
     }
   } catch {
     return null;
@@ -643,8 +661,8 @@ async function search(registry: string, keyword: string): Promise<Found[] | null
 }
 
 /** 实时查 npm 的 aalis-plugin 目录；失败返回 null（调用方回退静态表）。 */
-async function fetchCatalog(registry: string): Promise<string[] | null> {
-  const objects = await search(registry, AALIS_KEYWORD);
+async function fetchCatalog(registry: string, cancel?: AbortSignal): Promise<string[] | null> {
+  const objects = await search(registry, AALIS_KEYWORD, cancel);
   return objects && toPluginCatalog(objects);
 }
 
@@ -652,11 +670,15 @@ async function fetchCatalog(registry: string): Promise<string[] | null> {
  * 按语言找语言包：关键词 aalis-lang-<小写标签>，先按完整标签、再按基础语言（ja-JP 先找 aalis-lang-ja-jp，再找 aalis-lang-ja），
  * 只收确实带这个关键词的包。回找到的包名与关键词对应的语言，没找到时包名为空；检索失败回 null
  */
-async function findLanguagePacks(registry: string, tag: string): Promise<{ language: string; names: string[] } | null> {
+async function findLanguagePacks(
+  registry: string,
+  tag: string,
+  cancel?: AbortSignal,
+): Promise<{ language: string; names: string[] } | null> {
   const base = new Intl.Locale(tag).language;
   for (const language of tag === base ? [tag] : [tag, base]) {
     const keyword = `aalis-lang-${language.toLowerCase()}`;
-    const found = await search(registry, keyword);
+    const found = await search(registry, keyword, cancel);
     if (!found) return null;
     const names = namesWithKeyword(found, keyword);
     if (names.length > 0) return { language, names };
@@ -1163,6 +1185,7 @@ export async function collect(
     registry: string;
   },
 ): Promise<Answers> {
+  const signal = prompter?.signal;
   let ui = uiLanguage(o.system, o.languages);
   const show = (text: Shown) => shown(text, ui);
   console.log(`\n${show(t('header'))}\n`);
@@ -1186,13 +1209,15 @@ export async function collect(
   let probe: OllamaProbe | null = null;
   if (tier === 'full') {
     // 插件目录：只有 full 档用它枚举全部官方插件，其余各档的插件是固定的
-    const official = await fetchCatalog(o.registry);
+    const official = await fetchCatalog(o.registry, signal);
+    signal?.throwIfAborted();
     if (!official) console.warn(show(t('catalogOffline')));
     // 镜像源多不支持检索，却照样回 200 与空结果：不提示的话 full 档会悄悄少装
     else if (official.length === 0) console.warn(show(t('catalogEmpty', { registry: o.registry })));
     plan = { tier, catalog: official };
   } else if (tier !== 'bare') {
-    probe = await probeOllama(o.host ?? OLLAMA_DEFAULT);
+    probe = await probeOllama(o.host ?? OLLAMA_DEFAULT, signal);
+    signal?.throwIfAborted();
     if (probe) console.log(show(t(probe.chat ? 'ollamaFound' : 'ollamaFoundNoChat', { base: probe.base })));
     const ollama = probe !== null;
     const picks = prompter
@@ -1211,7 +1236,8 @@ export async function collect(
   const language = { name: selfName(o.system), tag: o.system };
   if (at === undefined) {
     if (prompter) {
-      const found = await findLanguagePacks(o.registry, o.system);
+      const found = await findLanguagePacks(o.registry, o.system, signal);
+      signal?.throwIfAborted();
       if (!found || found.names.length === 0) {
         console.warn(show(packSearchMiss(o.registry, !found, language)));
       } else {
@@ -1329,10 +1355,11 @@ async function main(): Promise<void> {
       registry,
     });
   } catch (err) {
-    // 提问时按了 Ctrl+C：readline 随之关闭，没答完的那一问以 AbortError 结束。这时还没写任何文件
+    // 收齐答案前按 Ctrl+C：结束提问，不写文件
     if ((err as Error).name !== 'AbortError') throw err;
     console.error(`\n${shown(t('cancelled'), prompter?.language ?? ui)}`);
-    exit(130);
+    process.exitCode = 130;
+    return;
   } finally {
     prompter?.close();
   }
