@@ -42,7 +42,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { createProgress, historyGroups, isTimestamp, PAGE_SIZE } from './progress.js';
+import { arrived, createProgress, historyGroups, isTimestamp, PAGE_SIZE } from './progress.js';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -153,13 +153,23 @@ type RankedHit = VectorSearchResult & { finalScore: number };
 interface PivotWindow {
   /** 覆盖该会话全部命中点（前后各留缓冲）的消息，按时间升序 */
   sorted: Message[];
-  /** 每个时间戳保留排名最前的命中和它在 sorted 中的下标，历史里找不到时下标为 -1 */
-  pivots: Map<number, { hit: RankedHit; idx: number }>;
+  /** 已定位的命中及其对应的历史消息 */
+  pivots: Map<RankedHit, Message>;
 }
 
 type VectorMemoryConfig = ConfigOf<typeof configSchema>;
 
 // ===== 工具 =====
+
+function* windowIndices(sorted: Message[], pivot: Message, radius: number, includePivot: boolean) {
+  const idx = sorted.indexOf(pivot);
+  const end = Math.min(sorted.length, idx + radius + 1);
+  for (let i = Math.max(0, idx - radius); i < end; i++) {
+    const m = sorted[i];
+    if (!m.content?.trim()) continue;
+    if (i === idx ? includePivot : !DIRECTIVE_KINDS.includes(m.kind ?? '')) yield i;
+  }
+}
 
 function recencyScore(timestampMs: number, nowMs: number): number {
   const daysSince = Math.max(0, nowMs - timestampMs) / (1000 * 60 * 60 * 24);
@@ -251,9 +261,8 @@ function renderMessage(m: Message, max: number, typeLabel: (platform: string, ty
   return `${tag} ${truncate(cleanContent, max)}`;
 }
 
-/** 给消息生成稳定 key 用于跨命中去重（sessionId + timestamp + role） */
-function messageKey(sessionId: string, m: Message): string {
-  return `${sessionId}|${m.timestamp ?? 0}|${m.role}`;
+function indexedContent(m: Message) {
+  return clipForEmbed((m.role === 'assistant' ? visibleText(m) : (m.content ?? '')).trim());
 }
 
 /** 仅标记语义记忆已就绪。检索用 vectorstore，历史扩窗用 memory。 */
@@ -388,7 +397,7 @@ async function run(caps: Caps): Promise<void> {
   const LEGACY_MODEL_NAMESPACE = 'memory-vector';
   const LEGACY_MODEL_KEY = 'legacy-model';
   /** 已确定的存量标记；undefined = 尚未确定 */
-  let legacyModel: { modelId?: string } | undefined;
+  let legacyModel: { mem: MemoryService; modelId?: string } | undefined;
   /** 已为哪些当前模型告警过「排除了其它模型的向量」 */
   const mismatchWarned = new Set<string>();
   /**
@@ -416,18 +425,15 @@ async function run(caps: Caps): Promise<void> {
   const selectedMemory = () => memory.list().find(p => p.selected)?.use;
 
   /** 读取或记下存量标记（在标记队列里执行）。排队期间已有别的读写确定了标记，直接用它 */
-  async function loadLegacyModelId(currentModelId: string): Promise<string | undefined> {
-    if (legacyModel) return legacyModel.modelId;
-    // 先读后写：固定同一家
-    const mem = selectedMemory();
-    if (!mem) return undefined;
+  async function loadLegacyModelId(mem: MemoryService, currentModelId: string): Promise<string | undefined> {
+    if (legacyModel?.mem === mem) return legacyModel.modelId;
     try {
       const data = await mem.getMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
       if (data) {
-        legacyModel = { modelId: typeof data.modelId === 'string' ? data.modelId : undefined };
+        legacyModel = { mem, modelId: typeof data.modelId === 'string' ? data.modelId : undefined };
       } else {
         await mem.saveMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY, { modelId: currentModelId });
-        legacyModel = { modelId: currentModelId };
+        legacyModel = { mem, modelId: currentModelId };
       }
       return legacyModel.modelId;
     } catch (err) {
@@ -452,10 +458,10 @@ async function run(caps: Caps): Promise<void> {
    * 向量库全局清空后，存量向量已不复存在：删掉存量标记并复位缓存，之后按届时的模型重新确定。
    * 删除失败只记 warn，不影响清空结果（残留的标记只作用于不带 modelId 的向量）。
    */
-  function dropLegacyModel(): Promise<void> {
+  function dropLegacyModel(mem: MemoryService | undefined): Promise<void> {
     return queueMarker(async () => {
       try {
-        if (memory.present) await memory.use.deleteMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
+        await mem?.deleteMetadata(LEGACY_MODEL_NAMESPACE, LEGACY_MODEL_KEY);
       } catch (err) {
         logger.use.warn('删除存量向量的模型标记失败:', err);
       }
@@ -474,16 +480,21 @@ async function run(caps: Caps): Promise<void> {
    * 同用户加权只管排序：作者是 boostUserIds 里的一位或其中一位被 @提及，按 userPriorityBoost 提高正分或减小负分的绝对值。
    */
   async function rankCandidates(
-    queryVec: number[],
-    queryModelId: string | undefined,
+    query: string,
     candidateCount: number,
     scope: {
       curSessionId: string;
       keep: ((take: AccessVerdict) => boolean) | undefined;
       boostUserIds: readonly string[];
+      signal?: AbortSignal;
+      mem: MemoryService | undefined;
     },
   ): Promise<RankedHit[]> {
-    const { curSessionId, keep } = scope;
+    const { curSessionId, keep, signal, mem } = scope;
+    const provider = pinned(embedding);
+    const { modelId: queryModelId } = provider;
+    const queryVec = await provider.embed(query, { signal });
+    signal?.throwIfAborted();
     const sessionOf = (c: VectorSearchResult) => c.metadata.sessionId as string;
     let candidates: VectorSearchResult[];
     if (keep) {
@@ -501,7 +512,7 @@ async function run(caps: Caps): Promise<void> {
         candidates.push(...nearest.filter(c => relative(sessionOf(c))));
       }
     }
-    const legacy = queryModelId ? await queueMarker(() => loadLegacyModelId(queryModelId)) : undefined;
+    const legacy = queryModelId && mem ? await queueMarker(() => loadLegacyModelId(mem, queryModelId)) : undefined;
     const excludedModels = new Set<string>();
     const now = Date.now();
     const ranked = candidates
@@ -538,22 +549,21 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 按会话逐页读到命中点前后有足够的邻居。定位命中点时优先取同时间戳的 user 消息，
-   * 找不到时取同时间戳的任意角色。
-   * `crossSession` 为 false 时只取当前会话的命中。memory 不在时返回空表；
+   * 按会话逐页读到命中点前后有足够的邻居。同毫秒按收录时的正文、角色和写入位置定位。
+   * 正文已变化时，优先取同毫秒的第一条 user 消息，其次取第一条可见消息。
+   * `crossSession` 为 false 时只取当前会话的命中。
    * 单个会话查询失败只记告警、该会话缺席，中止则原样抛出。
    */
   async function loadPivotWindows(
+    mem: MemoryService,
     hits: RankedHit[],
     crossSession: boolean,
     curSessionId: string,
     signal?: AbortSignal,
   ): Promise<Map<string, PivotWindow>> {
     const windows = new Map<string, PivotWindow>();
-    if (!memory.present) return windows;
-    const mem = memory.use;
 
-    const sessionPivots = new Map<string, PivotWindow['pivots']>();
+    const sessionPivots = new Map<string, Map<number, RankedHit[]>>();
     for (const r of hits) {
       const sid = r.metadata.sessionId as string | undefined;
       const ts = r.metadata.timestamp;
@@ -561,7 +571,8 @@ async function run(caps: Caps): Promise<void> {
       if (!crossSession && sid !== curSessionId) continue;
       if (!sessionPivots.has(sid)) sessionPivots.set(sid, new Map());
       const pivots = sessionPivots.get(sid)!;
-      if (!pivots.has(ts)) pivots.set(ts, { hit: r, idx: -1 });
+      if (!pivots.has(ts)) pivots.set(ts, []);
+      pivots.get(ts)!.push(r);
     }
 
     for (const [sid, pivots] of sessionPivots) {
@@ -572,6 +583,7 @@ async function run(caps: Caps): Promise<void> {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
         const count = cfg.contextExpand.window;
+        const located = new Map<RankedHit, Message>();
         // 后端按升序分页。向前分段扩读，稀疏会话也能取到隔天的邻居；向后读够就停。
         let before = 0;
         async function range(start: number, end: number) {
@@ -584,11 +596,24 @@ async function run(caps: Caps): Promise<void> {
             for (const { timestamp, messages: group } of historyGroups(page, cursor)) {
               if (timestamp > end) return messages;
               cursor = timestamp;
-              for (const m of group) {
-                if (m.role === 'system' || CONTROL_KINDS.includes(m.kind ?? '')) continue;
-                messages.push(m);
-                if (timestamp < minTs) before++;
-                if (timestamp > maxTs) after++;
+              const visible = group.filter(m => m.role !== 'system' && !CONTROL_KINDS.includes(m.kind ?? ''));
+              for (const m of visible) messages.push(m);
+              if (timestamp < minTs) before += visible.length;
+              if (timestamp > maxTs) after += visible.length;
+              const hits = pivots.get(timestamp);
+              if (!hits || !visible.length) continue;
+              const stored = group.filter(m => !arrived(m));
+              const fallback = visible.find(m => m.role === 'user') ?? visible[0];
+              for (const hit of hits) {
+                const { groupIndex, role, content, userId } = hit.metadata;
+                const matches = (m: Message) =>
+                  !CONTROL_KINDS.includes(m.kind ?? '') &&
+                  indexable(m) &&
+                  (m.role === 'assistant') === (role === 'assistant') &&
+                  (!userId || userId === m.metadata?.[WellKnownMetadataKeys.UserId]) &&
+                  indexedContent(m) === content;
+                const at = isTimestamp(groupIndex) && stored[groupIndex];
+                located.set(hit, (at && matches(at) ? at : stored.find(m => m !== at && matches(m))) ?? fallback);
               }
             }
           }
@@ -602,12 +627,7 @@ async function run(caps: Caps): Promise<void> {
           sorted = previous.concat(sorted);
           start = earlier;
         }
-        for (const [idx, message] of sorted.entries()) {
-          const pivot = pivots.get(message.timestamp!);
-          if (!pivot) continue;
-          if (pivot.idx < 0 || (message.role === 'user' && sorted[pivot.idx].role !== 'user')) pivot.idx = idx;
-        }
-        windows.set(sid, { sorted, pivots });
+        windows.set(sid, { sorted, pivots: located });
       } catch (err) {
         signal?.throwIfAborted();
         logger.use.warn(`扩展上下文失败 (session=${sid}): ${err instanceof Error ? err.message : String(err)}`);
@@ -624,7 +644,7 @@ async function run(caps: Caps): Promise<void> {
   async function embed(sessionId: string, message: Message, signal: AbortSignal) {
     const assistant = message.role === 'assistant';
     // 对方的存档正文已含发送者前缀、引用和附件描述。自己的回复取可见正文，只在向量化时加前缀。
-    const content = clipForEmbed((assistant ? visibleText(message) : (message.content ?? '')).trim());
+    const content = indexedContent(message);
     if (!content) return;
     const meta = message.metadata ?? {};
     const fact = (key: string) => (typeof meta[key] === 'string' ? (meta[key] as string) : '');
@@ -656,18 +676,24 @@ async function run(caps: Caps): Promise<void> {
   }
 
   let progress: ReturnType<typeof createProgress> | undefined;
-  let backend: MemoryService | undefined;
-  let controller: AbortController | undefined;
-  function replay() {
-    const mem = selectedMemory();
-    if (mem === backend) return;
-    controller?.abort();
-    void queueMarker(resetMarker);
-    backend = mem;
-    progress = undefined;
-    if (!mem) return;
-    controller = new AbortController();
-    progress = createProgress({
+  // 交接期间新后端已经能发通知。等它挂上再处理，期间再次切换的通知不能转交给另一家。
+  const waiting = new Set<() => void>();
+  function wake() {
+    for (const resolve of waiting) resolve();
+    waiting.clear();
+  }
+  async function pendingTracker(mem = selectedMemory()) {
+    if (!mem || lifecycle.use.signal.aborted) return;
+    await new Promise<void>(resolve => waiting.add(resolve));
+    if (selectedMemory() === mem) return progress;
+  }
+  lifecycle.use.signal.addEventListener('abort', wake, { once: true });
+  memory.watch(() => {
+    if (!memory.present) wake();
+  });
+  memory.follow(mem => {
+    const controller = new AbortController();
+    const tracker = createProgress({
       memory: mem,
       store: () => pinned(vectorstore),
       listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
@@ -678,25 +704,34 @@ async function run(caps: Caps): Promise<void> {
       signal: lifecycle.use.signal,
       backendSignal: controller.signal,
     });
-    void progress.start();
-  }
-  replay();
-  memory.watch(replay);
-  lifecycle.use.onDispose(async () => progress?.stop(), '放掉排着的向量收录，等在途的退出');
+    progress = tracker;
+    wake();
+    void tracker.start();
+    return () => {
+      progress = undefined;
+      void queueMarker(resetMarker);
+      // 换后端时保留原实例，等已经开始的写入更新完恢复记录，下一家再开始读取。
+      if (!lifecycle.use.signal.aborted) controller.abort();
+      return tracker.stop();
+    };
+  });
 
-  events.use.on('message-archive:written', ({ sessionId, message }) => progress?.written(sessionId, message.timestamp));
-  events.use.on('inbound:message:archived', ({ sessionId, archivedMessage }) =>
-    progress?.finalized(sessionId, archivedMessage.timestamp),
+  events.use.on('message-archive:written', async ({ sessionId, message }) =>
+    (progress ?? (await pendingTracker()))?.written(sessionId, message.timestamp),
+  );
+  events.use.on('inbound:message:archived', async ({ sessionId, archivedMessage }) =>
+    (progress ?? (await pendingTracker()))?.finalized(sessionId, archivedMessage.timestamp),
   );
   events.use.on('memory:messages-rewritten', async ({ sessionId, messages }) => {
-    await Promise.all(messages.map(m => progress?.rewritten(sessionId, m.timestamp)));
+    const tracker = progress ?? (await pendingTracker());
+    await Promise.all(messages.map(m => tracker?.rewritten(sessionId, m.timestamp)));
   });
-  events.use.on('session:deleted', id => progress?.forget(id));
+  events.use.on('session:deleted', async id => (progress ?? (await pendingTracker()))?.forget(id));
 
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
   events.use.on('memory:messages-deleted', async data => {
     if (!data.sessionId || data.timestamps.length === 0) return;
-    await progress?.deleted(data.sessionId, data.timestamps);
+    await (progress ?? (await pendingTracker()))?.deleted(data.sessionId, data.timestamps);
     const currentStore = pinned(vectorstore);
     if (!currentStore.deleteByFilter) {
       logger.use.warn('当前向量存储不支持按条件删除，跳过 memory:messages-deleted');
@@ -724,27 +759,35 @@ async function run(caps: Caps): Promise<void> {
 
   contributions.use.contribute('memory:clear-type', { id: 'vector', label: t('displayName') });
   hooks.use.middleware('memory:clear', async (data, next) => {
-    const tracker = progress;
+    const withHistory = !data.types || data.types.includes('context');
+    const withVectors = !data.types || data.types.includes('vector');
+    if (!withHistory && !withVectors) return next();
+    const mem = selectedMemory();
+    const tracker = progress ?? (await pendingTracker(mem));
     const id = data.scope === 'all' ? undefined : data.sessionId;
+    const resume = tracker?.pause(id, withHistory);
     const finish = async () => {
-      await next();
-      if (historyCleared(data)) await tracker?.historyCleared(id);
+      try {
+        await next();
+        if (historyCleared(data)) await tracker?.historyCleared(id);
+      } finally {
+        resume?.();
+      }
     };
-    if (data.types && !data.types.includes('vector')) return finish();
+    if (!withVectors) return finish();
 
-    const resume = tracker?.pause(id);
     try {
       const store = pinned(vectorstore);
       if (data.scope === 'all') {
         await tracker?.clear(undefined, false);
         await store.clear();
         await store.save();
-        await dropLegacyModel();
+        await dropLegacyModel(mem);
         data.results.push({ source: 'vector', type: 'vector', success: true, message: t('clearedAll') });
         logger.use.info('向量记忆已全部清空');
       } else if (data.sessionId) {
         if (store.deleteByFilter) {
-          await tracker?.clear(data.sessionId, !data.types || data.types.includes('context'));
+          await tracker?.clear(data.sessionId, withHistory);
           const deleted = await store.deleteByFilter({ sessionId: data.sessionId });
           await store.save();
           data.results.push({
@@ -775,11 +818,7 @@ async function run(caps: Caps): Promise<void> {
       logger.use.warn('向量清空失败:', err);
     }
 
-    try {
-      await finish();
-    } finally {
-      resume?.();
-    }
+    await finish();
   });
 
   // === 检索并注入上下文（agent:prompt 贡献 / turn-context 槽：按这一轮的输入检索、每轮必变，落历史后护前缀缓存）===
@@ -806,16 +845,15 @@ async function run(caps: Caps): Promise<void> {
         /** 同用户加权：这一轮各条输入的发言者 */
         const speakers = data.inputs.flatMap(({ message }) => (message.userId ? [message.userId] : []));
 
+        const mem = selectedMemory();
         const candidateCount = Math.min(cfg.search.topK * candidateOversample, await vectorstore.use.size());
         data.signal?.throwIfAborted();
         if (candidateCount === 0) return null;
 
-        const provider = pinned(embedding);
-        const { modelId } = provider;
-        const queryVec = await provider.embed(query, { signal: data.signal });
-        data.signal?.throwIfAborted();
         // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里）
-        const ranked = await rankCandidates(queryVec, modelId, candidateCount, {
+        const ranked = await rankCandidates(query, candidateCount, {
+          mem,
+          signal: data.signal,
           curSessionId,
           keep: crossRecall ? take => take.ok && take.passive : undefined,
           boostUserIds: speakers,
@@ -828,18 +866,10 @@ async function run(caps: Caps): Promise<void> {
         // 命中点 + 上下文窗口扩展（合并区间，去重）
         const W = cfg.contextExpand.window;
         const windows =
-          W > 0
-            ? await loadPivotWindows(topResults, cfg.contextExpand.crossSession, curSessionId, data.signal)
+          W > 0 && mem
+            ? await loadPivotWindows(mem, topResults, cfg.contextExpand.crossSession, curSessionId, data.signal)
             : new Map<string, PivotWindow>();
-        const collected = new Map<string, Message>();
-        // 命中元数据与历史中的角色可能不同，按会话与时间戳去重，避免同一条消息注入两次。
-        const collectedSidTs = new Set<string>();
-        const collect = (sid: string, message: Message) => {
-          const key = messageKey(sid, message);
-          if (collected.has(key)) return;
-          collected.set(key, message);
-          collectedSidTs.add(`${sid}|${message.timestamp}`);
-        };
+        const collected: Message[] = [];
 
         // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
         // 输入带时间标注、回复取可见正文，与记下的正文对不上）
@@ -852,51 +882,40 @@ async function run(caps: Caps): Promise<void> {
         const cut = placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY;
 
         for (const [sid, { sorted, pivots }] of windows) {
-          // 对每个 pivot 取 ±W 条
-          for (const [pivotTs, { hit, idx }] of pivots) {
-            if (idx < 0) {
-              if (!excluded.has(`${sid}|${pivotTs}`)) collect(sid, hitMessage(hit, pivotTs));
-              continue;
-            }
-            const start = Math.max(0, idx - W);
-            const end = Math.min(sorted.length, idx + W + 1);
-            for (let i = start; i < end; i++) {
+          // 重叠窗口按历史下标合并，同毫秒仍按写入顺序呈现。
+          const indices = new Set<number>();
+          for (const pivot of pivots.values()) {
+            for (const i of windowIndices(sorted, pivot, W, true)) {
               const m = sorted[i];
-              if (!m.content) continue;
-              // 指令类消息只在命中点保留，按历史中的角色显示。
-              if (i !== idx && DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
               if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
-              collect(sid, m);
+              indices.add(i);
             }
           }
+          for (const i of [...indices].sort((a, b) => a - b)) collected.push(sorted[i]);
         }
 
-        // 兜底：把所有未被扩展覆盖的命中（如跨会话扩展关闭或记忆服务不在）放入 collected
-        for (const r of topResults) {
-          const sid = r.metadata.sessionId as string | undefined;
-          const ts = r.metadata.timestamp as number | undefined;
-          if (!sid || ts === undefined) continue;
-          // 向量元数据把回复标为 assistant，发言和符合收录条件的指令类 notice 标为 user，控制记录不收录。
-          const stamp = `${sid}|${ts}`;
-          if (excluded.has(stamp) || collectedSidTs.has(stamp)) continue;
-          const fakeMsg = hitMessage(r, ts);
-          if (!fakeMsg.content) continue;
-          const key = messageKey(sid, fakeMsg);
-          if (!collected.has(key)) collected.set(key, fakeMsg);
+        // 没有扩窗或历史里已没有这个位置时，用命中自身的元数据。
+        const seen = new Set<string>();
+        for (const hit of topResults) {
+          const { sessionId: sid, timestamp: ts, role, content, userId, groupIndex } = hit.metadata;
+          if (typeof sid !== 'string' || !sid || !isTimestamp(ts) || !content) continue;
+          if (excluded.has(`${sid}|${ts}`) || windows.get(sid)?.pivots.has(hit)) continue;
+          const key = JSON.stringify([sid, ts, role, content, userId, groupIndex]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          collected.push(hitMessage(hit, ts));
         }
 
-        if (collected.size === 0) return null;
+        if (!collected.length) return null;
+        collected.sort((a, b) => a.timestamp! - b.timestamp!);
 
-        // 按时间排序混排
-        const sortedAll = [...collected.values()].sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
-
-        const lines = sortedAll.map(msg => renderMessage(msg, cfg.search.perItemMaxChars, typeLabel));
+        const lines = collected.map(msg => renderMessage(msg, cfg.search.perItemMaxChars, typeLabel));
 
         // 片段含非 user 角色（扩窗带出的 Assistant/Notice/Tool）时在标题行内附加自指说明，
         // 防模型把自己的历史回复当他人发言引用（自我强化事故的入口形态）。
         // 刻意并入标题行而非另起一行：本块会被 memoryTokenBudget 按字符比例截掉末尾，
         // 多一行说明会在预算贴线时挤掉一条真实记忆（实测 8→7 条）。
-        const hasNonUser = sortedAll.some(msg => msg.role !== 'user');
+        const hasNonUser = collected.some(msg => msg.role !== 'user');
         const selfNote = hasNonUser ? '；标注 Assistant·你自己 的条目是你自己当时的回复' : '';
 
         // 收口句与 memory-history 同构：本块落在历史转录之后（turn-context 槽），
@@ -996,6 +1015,7 @@ async function run(caps: Caps): Promise<void> {
       // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。别的会话的命中按会话管理给的判定逐条留：对这一轮的
       // 人在范围内的照留；范围外的，这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才留，权限服务不在时
       // 不留；去掉的不占 topK 名额
+      const mem = selectedMemory();
       const verdict = await callCtx.approveFor([]);
       if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       const wide =
@@ -1011,65 +1031,48 @@ async function run(caps: Caps): Promise<void> {
         callCtx.signal?.throwIfAborted();
         if (storeSize === 0) return empty('向量库为空');
 
-        const provider = pinned(embedding);
-        const { modelId } = provider;
-        const queryVec = await provider.embed(query, { signal: callCtx.signal });
-        callCtx.signal?.throwIfAborted();
         // 与被动注入同一排序：对调用者本人相关的命中同样加权。调用者是物理发言者，这一轮几个人说话时没有，不加权（被动注入按各条
         // 输入的发言者加权）
-        const ranked = await rankCandidates(
-          queryVec,
-          modelId,
-          Math.min(requestedTopK * candidateOversample, storeSize),
-          {
-            curSessionId,
-            keep: crossRecall ? take => take.ok && (wide || take.inRange) : undefined,
-            boostUserIds: callCtx.userId ? [callCtx.userId] : [],
-          },
-        );
+        const ranked = await rankCandidates(query, Math.min(requestedTopK * candidateOversample, storeSize), {
+          mem,
+          signal: callCtx.signal,
+          curSessionId,
+          keep: crossRecall ? take => take.ok && (wide || take.inRange) : undefined,
+          boostUserIds: callCtx.userId ? [callCtx.userId] : [],
+        });
 
         callCtx.signal?.throwIfAborted();
         const top = ranked.slice(0, requestedTopK);
         if (top.length === 0) return empty();
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）
-        // 仅当 effectiveWindow > 0 时启用；memory 不在时没有邻居
         type CtxEntry = { role: string; text: string };
-        const contextBySessionPivot = new Map<string, CtxEntry[]>(); // key = `${sid}|${ts}`
-        const windows =
-          effectiveWindow > 0
-            ? await loadPivotWindows(top, effectiveCrossSession, curSessionId, callCtx.signal)
-            : new Map<string, PivotWindow>();
-        // 扩窗带出的邻居不给当前会话里截断点之后一到就记下、还没补成最终样子的（见 unsettled）。工具没有这一轮的输入，取存下来的
-        // 最后一条回合记录的截断点（schema-message 的 settledBefore）：比这一轮的早，之间到的话已在交给模型的上文里
-        const records =
-          windows.has(curSessionId) && memory.present
-            ? await recentBefore(memory.use, curSessionId, {
+        const contexts = new Map<RankedHit, CtxEntry[]>();
+        if (effectiveWindow > 0 && mem) {
+          const windows = await loadPivotWindows(mem, top, effectiveCrossSession, curSessionId, callCtx.signal);
+          // 扩窗带出的邻居不给当前会话里截断点之后一到就记下、还没补成最终样子的（见 unsettled）。工具没有这一轮的输入，取存下来的
+          // 最后一条回合记录的截断点（schema-message 的 settledBefore）：比这一轮的早，之间到的话已在交给模型的上文里
+          const records = windows.has(curSessionId)
+            ? await recentBefore(mem, curSessionId, {
                 limit: 1,
                 keep: (m): m is Message => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined,
               })
             : [];
-        callCtx.signal?.throwIfAborted();
-        const cut = settledBefore(records);
-        for (const [sid, { sorted, pivots }] of windows) {
-          for (const [pivotTs, { idx }] of pivots) {
-            if (idx < 0) continue;
-            const start = Math.max(0, idx - effectiveWindow);
-            const end = Math.min(sorted.length, idx + effectiveWindow + 1);
-            const ctxArr: CtxEntry[] = [];
-            for (let i = start; i < end; i++) {
-              if (i === idx) continue; // 命中本身不重复
-              const m = sorted[i];
-              if (!m.content) continue;
-              // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出
-              if (DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
-              if (unsettled(sid, m, curSessionId, cut)) continue;
-              ctxArr.push({
-                role: m.role,
-                text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
-              });
+          callCtx.signal?.throwIfAborted();
+          const cut = settledBefore(records);
+          for (const [sid, { sorted, pivots }] of windows) {
+            for (const [hit, pivot] of pivots) {
+              const ctxArr: CtxEntry[] = [];
+              for (const i of windowIndices(sorted, pivot, effectiveWindow, false)) {
+                const m = sorted[i];
+                if (unsettled(sid, m, curSessionId, cut)) continue;
+                ctxArr.push({
+                  role: m.role,
+                  text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
+                });
+              }
+              if (ctxArr.length > 0) contexts.set(hit, ctxArr);
             }
-            if (ctxArr.length > 0) contextBySessionPivot.set(`${sid}|${pivotTs}`, ctxArr);
           }
         }
 
@@ -1077,7 +1080,7 @@ async function run(caps: Caps): Promise<void> {
           const sid = r.metadata.sessionId as string;
           const ts = (r.metadata.timestamp as number) ?? 0;
           const m = hitMessage(r, ts);
-          const ctxArr = contextBySessionPivot.get(`${sid}|${ts}`);
+          const ctxArr = contexts.get(r);
           const base: Record<string, unknown> = {
             score: Number(r.finalScore.toFixed(4)),
             text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),

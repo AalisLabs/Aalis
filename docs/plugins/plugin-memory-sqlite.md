@@ -38,7 +38,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `path` | string | `''` | 数据库路径：SQLite 数据库文件的存储地址（storage URI），如 `data:/aalis.db`。留空时按实例自动命名；两个实例不能共用一个库。写法与命名规则见下 |
-| `rangeQueryLimit` | number | `500` | 范围查询返回上限：区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断 |
+| `rangeQueryLimit` | number | `500` | 范围查询返回上限：单次查询指定时间区间时返回的消息条数上限。超出的部分会静默截断 |
 | `crossSessionMaxLimit` | number | `1000` | 跨会话查询返回上限：跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限 |
 
 两项查询上限都向下取整，最小为 1，最大为 `Number.MAX_SAFE_INTEGER`。

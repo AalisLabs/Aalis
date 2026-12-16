@@ -271,9 +271,8 @@ export class SQLiteMemoryService implements MemoryService {
     // 条数为 0 时为空，不带最后一条对话消息之后的标记
     if (limit === 0) return [];
     // 只数对话消息：读出第 limit+1 新的那条对话消息之后的全部，夹在其间的标记一并带回；没有这一条（不超过 limit 条）时是全部。
-    // ORDER BY 必须带 id 次键：同毫秒写入的消息（如同一轮的 assistant+tool 合成对）
-    // 在纯 timestamp 排序下平票顺序不稳定，读回时 tool 可能排到 assistant 前面，
-    // 被 sanitizeToolCallHistory 当作孤儿整组丢弃。id 自增即插入序。
+    // 同毫秒按自增 id 保持写入顺序。工具结果排到调用之前时，groupToolCalls 会判为孤立结果和
+    // 不完整调用组，加载历史时两者都会被跳过。
     const before =
       limit === Infinity
         ? undefined

@@ -8,7 +8,7 @@ const SOURCE = {
   pathDescription:
     'SQLite 数据库文件的存储地址（storage URI），如 data:/aalis.db。留空时按实例自动命名；两个实例不能共用一个库。',
   rangeQueryLimitLabel: '范围查询返回上限',
-  rangeQueryLimitDescription: '区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断',
+  rangeQueryLimitDescription: '单次查询指定时间区间时返回的消息条数上限。超出的部分会静默截断',
   crossSessionMaxLimitLabel: '跨会话查询返回上限',
   crossSessionMaxLimitDescription: '跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限',
   pathUnresolvable: '无法解析数据库路径 {uri}（检查配置项 path）：{error}',

@@ -8,7 +8,7 @@ export default defineLocale<Source>()({
     'Storage URI of the SQLite database file, such as data:/aalis.db. When empty, it is named from the instance; two instances cannot share a database.',
   rangeQueryLimitLabel: 'Range query limit',
   rangeQueryLimitDescription:
-    'Maximum messages returned by one range query (such as context-window expansion for vector recall). Results beyond the limit are cut off silently',
+    'Maximum number of messages per time range query. Additional messages are silently omitted',
   crossSessionMaxLimitLabel: 'Cross-session query limit',
   crossSessionMaxLimitDescription:
     'Maximum messages a cross-session recent-messages query may return; larger requests are narrowed to this limit',

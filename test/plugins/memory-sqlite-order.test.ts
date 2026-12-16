@@ -3,10 +3,6 @@ import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/ind
 
 // ════════════════════════════════════════════════════════════
 // getHistory/getFullHistory 排序回归：同毫秒消息必须按插入序稳定返回。
-// timestamp 只有毫秒精度，同一轮的 assistant(toolCalls)+tool 合成对（如
-// subtask 汇报组连续两次 Date.now()）常落同一毫秒；纯 timestamp 排序对
-// 平票顺序不做承诺，实测会把 tool 排到 assistant 前面，随后被
-// sanitizeToolCallHistory 当孤儿+不完整组整组丢弃。id 次键杜绝此事。
 // ════════════════════════════════════════════════════════════
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');

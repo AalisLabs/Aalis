@@ -94,7 +94,7 @@ interface Job {
 }
 
 const position = (s: Session, ts: number) => `${s.id}\n${ts}`;
-const arrived = (m: Message) => m.metadata?.[WellKnownMetadataKeys.Arrived] === true;
+export const arrived = (m: Message) => m.metadata?.[WellKnownMetadataKeys.Arrived] === true;
 
 export function createProgress(deps: ProgressDeps) {
   const { memory: mem, logger, concurrency, maxQueueSize } = deps;
@@ -106,10 +106,9 @@ export function createProgress(deps: ProgressDeps) {
   const queue = new Set<Job>();
   const beforeEmbed = new Map<string, Job>();
   const indexing = new Map<string, Promise<void>>();
-  const pauses = new Set<{ id?: string }>();
+  const pauses = new Set<{ id?: string; held?: (() => void)[] }>();
   function paused(id: string) {
-    for (const scope of pauses) if (scope.id === undefined || scope.id === id) return true;
-    return false;
+    for (const scope of pauses) if (scope.id === undefined || scope.id === id) return scope;
   }
   let scheduled = false;
   let admission: Promise<void> | undefined;
@@ -191,11 +190,13 @@ export function createProgress(deps: ProgressDeps) {
       if (!group.length) return;
       detach(job, key);
       const entries = [];
-      for (const { message } of group) {
+      for (const [groupIndex, { message }] of group.entries()) {
         if (active.aborted) return;
         if (!deps.indexable(message)) continue;
         const entry = await deps.embed(sessionId, message, active);
-        if (entry) entries.push(entry);
+        if (!entry) continue;
+        if (group.length > 1) entry.metadata.groupIndex = groupIndex;
+        entries.push(entry);
       }
       if (active.aborted || (!entries.length && !rewrite)) return;
       const store = deps.store();
@@ -204,7 +205,13 @@ export function createProgress(deps: ProgressDeps) {
         // 改写一旦开始删，停用就等它写完。换后端、清理和回滚仍撤销这一笔。
         if (rewrite) active = AbortSignal.any([deps.backendSignal, job.controller.signal]);
         const deleted = await store.deleteByFilter({ sessionId, timestamp });
-        if (active.aborted || (!deleted && rewrite && !rewrite.insert)) return;
+        if (rewrite && !rewrite.insert) {
+          if (!deleted || job.controller.signal.aborted) return;
+          // 删除确认了这个位置需要替换。即使切换后端，恢复时也必须写入，不再依赖下一次的删除条数。
+          rewrite.saved = saveRewrite(rewrite.key, sessionId, timestamp, true);
+          await rewrite.saved;
+        }
+        if (active.aborted) return;
       } else if (rewrite) {
         logger.warn(REWRITE_UNSUPPORTED);
         return;
@@ -274,6 +281,12 @@ export function createProgress(deps: ProgressDeps) {
     }
   }
 
+  function saveRewrite(key: string, sessionId: string, timestamp: number, insert: boolean) {
+    return mem
+      .saveMetadata(REWRITES, key, { sessionId, timestamp, ...(insert && { insert }) })
+      .catch(err => logger.warn('记下向量改写位置失败:', err));
+  }
+
   function redo(s: Session, timestamp: number, insert: boolean) {
     if (s.arrived.has(timestamp)) return;
     const pending = beforeEmbed.get(position(s, timestamp));
@@ -286,9 +299,7 @@ export function createProgress(deps: ProgressDeps) {
       return;
     }
     const key = crypto.randomUUID();
-    const saved = mem
-      .saveMetadata(REWRITES, key, { sessionId: s.id, timestamp, ...(insert && { insert }) })
-      .catch(err => logger.warn('记下向量改写位置失败:', err));
+    const saved = saveRewrite(key, s.id, timestamp, insert);
     void enqueue(s, timestamp, { key, insert, saved });
     return saved;
   }
@@ -397,9 +408,18 @@ export function createProgress(deps: ProgressDeps) {
   const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
 
   const onPosition =
-    (handle: (id: string, ts: number) => void | Promise<void>) => async (id: string, ts: number | undefined) => {
+    (handle: (s: Session, ts: number) => void | Promise<void>, create = false) =>
+    async (id: string, ts: number | undefined) => {
       await ready;
-      if (!signal.aborted && isTimestamp(ts)) return handle(id, ts);
+      if (signal.aborted || !isTimestamp(ts)) return;
+      const s = create ? session(id, replace && loaded ? undefined : ts) : sessions.get(id);
+      if (!s) return;
+      // 游标之后恢复顺读即可。按原时间补记的位置可能在游标及以前，等清理结果确定再判。
+      const held = paused(id)?.held;
+      if (!held || ts > s.cursor) return handle(s, ts);
+      held.push(() => {
+        if (sessions.get(id) === s) void handle(s, ts);
+      });
     };
 
   function reset(s: Session) {
@@ -418,22 +438,18 @@ export function createProgress(deps: ProgressDeps) {
         await read(session(id));
       }
     },
-    written: onPosition((id, ts) => {
-      const s = session(id, replace && loaded ? undefined : ts);
+    written: onPosition((s, ts) => {
       if (ts > s.cursor) void read(s);
       else if (ts <= s.start || s.deleted.delete(ts)) return redo(s, ts, true);
-    }),
-    finalized: onPosition((id, ts) => {
-      const s = sessions.get(id);
-      if (!s) return;
+    }, true),
+    finalized: onPosition((s, ts) => {
       if (ts > s.cursor) s.finalized.add(ts);
       else if (s.arrived.delete(ts)) {
-        if (!paused(id)) void enqueue(s, ts);
+        if (!paused(s.id)) void enqueue(s, ts);
       } else return redo(s, ts, false);
     }),
-    rewritten: onPosition((id, ts) => {
-      const s = sessions.get(id);
-      if (s && ts <= s.cursor) return redo(s, ts, false);
+    rewritten: onPosition((s, ts) => {
+      if (ts <= s.cursor) return redo(s, ts, false);
     }),
     async deleted(id: string, timestamps: number[]) {
       await ready;
@@ -470,11 +486,14 @@ export function createProgress(deps: ProgressDeps) {
       await discard(job => (id === undefined || job.session.id === id) && !job.work);
     },
     // 清向量与清历史可能在同一次调用里进行，直到两者都结束才重新读取。
-    pause(id?: string) {
-      const scope = { id };
+    pause(id: string | undefined, withHistory: boolean) {
+      const held: (() => void)[] | undefined = withHistory ? [] : undefined;
+      const scope = { id, held };
       pauses.add(scope);
       return () => {
         pauses.delete(scope);
+        if (signal.aborted) return;
+        if (held) for (const run of held) run();
         drain();
         for (const s of sessions.values()) {
           if (id === undefined || s.id === id) void read(s);
@@ -513,7 +532,8 @@ export function createProgress(deps: ProgressDeps) {
       }
     },
     async stop() {
-      await Promise.all([...indexing.values(), ...Array.from(sessions.values(), s => s.writing)]);
+      const writes = Array.from(jobs, job => (job.writing || deps.signal.aborted) && job.work);
+      await Promise.all([...writes, ...Array.from(sessions.values(), s => s.writing)]);
     },
   };
 }

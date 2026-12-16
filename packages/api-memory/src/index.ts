@@ -227,7 +227,7 @@ export interface MemoryService {
   /** 活跃（未归档）对话消息的条数，与 getHistory 按条数读同一口径：getHistory(sessionId, Infinity) 里不属于 CONTROL_KINDS 的条数 */
   countHistory(sessionId: string): Promise<number>;
 
-  // ----- 范围查询（供向量检索的上下文窗口扩展使用） -----
+  // ----- 范围查询（后端可限制单次返回条数，超出部分静默截断） -----
 
   /**
    * 范围查询：取指定会话内 [fromTs, toTs] 区间的消息（按时间升序）。

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import type { EmbeddingRequestOptions, EmbeddingService } from '../../packages/api-embedding/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
@@ -448,6 +448,74 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     const messages = baseMessages('完全一样的一句话');
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
     expect(String(injectedBlock(messages)?.content ?? '')).toContain('完全一样的一句话');
+  });
+
+  it('被动召回在查询向量化时切换记忆后端，扩窗仍读取开始时的历史', async () => {
+    const other = new App({ logger: silentLogger() });
+    apps.push(other);
+    await other.plugins.register(memoryInMemory);
+    const replacement = other.bind({ services }).services.use.get(memory)!;
+    const hits = [hit(1, { sessionId: 's-old', timestamp: BASE_TS, content: '命中' })];
+    const embedImpl = async () => {
+      host.provide.use(memory, replacement, { priority: 10, entryId: 'b' });
+      return FIXED_VEC;
+    };
+    const { host, assembly } = await setup({ withMemory: true, contextExpand: { window: 1 }, hits, embedImpl });
+    await host.memory.use.saveMessage('s-old', { role: 'user', content: '前邻', timestamp: BASE_TS - 1 });
+    await host.memory.use.saveMessage('s-old', { role: 'user', content: '命中', timestamp: BASE_TS });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    expect(injectedBlock(messages)?.content).toContain('前邻');
+  });
+
+  it.each([
+    { window: 1, hits: ['命中'], expected: ['前邻', '命中', '后邻'] },
+    { window: 1, hits: ['命中', '前邻', '命中'], expected: ['首条', '前邻', '命中', '后邻'] },
+    { window: 0, hits: ['命中', '前邻', '命中'], expected: ['命中', '前邻'] },
+  ])('被动召回保留同毫秒的各条命中，按写入顺序合并邻居，窗口 $window，命中 $hits', async ({
+    window,
+    hits,
+    expected,
+  }) => {
+    const { host, assembly } = await setup({
+      withMemory: true,
+      contextExpand: { window },
+      hits: hits.map((content, i) => hit(1 - i / 10, { sessionId: 's-old', timestamp: BASE_TS, content })),
+    });
+    await host.memory.use.appendEntries(
+      's-old',
+      ['首条', '前邻', '命中', '后邻'].map((content, i) => ({
+        message: { role: 'user', content, timestamp: i < 3 ? BASE_TS : BASE_TS + 1 },
+        archived: false,
+      })),
+    );
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    expect(String(injectedBlock(messages)?.content).match(/首条|前邻|命中|后邻/g)).toEqual(expected);
+  });
+
+  it('扩窗只保留命中的指令类通知，跳过空白和相邻指令', async () => {
+    const { host, assembly } = await setup({
+      withMemory: true,
+      contextExpand: { window: 1 },
+      hits: [hit(1, { sessionId: 's-old', timestamp: BASE_TS, content: '命中的通知' })],
+    });
+    await host.memory.use.saveMessage('s-old', { role: 'user', name: '邻甲', content: ' ', timestamp: BASE_TS - 1 });
+    for (const content of ['命中的通知', '相邻的通知'])
+      await host.memory.use.saveMessage('s-old', { role: 'notice', kind: 'host-notice', content, timestamp: BASE_TS });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const block = String(injectedBlock(messages)?.content);
+    expect(block).toContain('命中的通知');
+    expect(block).not.toContain('相邻的通知');
+    expect(block).not.toContain('邻甲');
+  });
+
+  it('仅有时间戳无效的命中时，不回填也不注入空片段', async () => {
+    const { assembly } = await setup({ hits: [hit(1, { sessionId: 's-old', timestamp: 1.5, content: '异常命中' })] });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    expect(injectedBlock(messages)).toBeUndefined();
   });
 
   it('contextExpand: 命中点带出前后各 N 条邻居', async () => {
@@ -995,36 +1063,39 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
     expect(texts[1]).toContain('提到本人的记忆');
   });
 
-  it('memory_recall 把调用方回合的中止信号透传给查询 embedding', async () => {
-    const seen: Array<AbortSignal | undefined> = [];
-    const { toolHandlers } = await setup({
+  it('memory_recall 取消时嵌入服务收到中止，即使返回向量也不再检索', async () => {
+    const ctrl = new AbortController();
+    const cancelled = vi.fn();
+    const { toolHandlers, store } = await setup({
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: '旧记忆' })],
       embedImpl: async (_text, options) => {
-        seen.push(options?.signal);
+        options?.signal?.addEventListener('abort', cancelled);
+        ctrl.abort();
         return FIXED_VEC;
       },
     });
-    const controller = new AbortController();
-    await toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur', signal: controller.signal });
-    expect(seen).toEqual([controller.signal]);
+    const out = await toolHandlers.get('memory_recall')!({ query: '查' }, { sessionId: 's-cur', signal: ctrl.signal });
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(JSON.parse(out)).toEqual({ error: '调用已中止' });
+    expect(store.calls.search).toBe(0);
   });
 
-  it('memory_recall 的扩窗取数同样受中止信号约束：调用已中止 → 返回「调用已中止」', async () => {
-    const { host, toolHandlers } = await setup({
-      withMemory: true,
-      contextExpand: { window: 1 },
-      hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
-    });
-    const mem = host.memory.use;
-    await mem.saveMessage('s-old', { role: 'user', content: '[Alice(u1)]: PIVOT-Q', timestamp: BASE_TS });
-
-    // 假 embedder 不理会信号，中止只能在扩窗取数处生效
+  it('memory_recall 读完扩窗第一页时中止，只读一页并返回中止结果', async () => {
+    const hits = [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: '命中' })];
+    const { host, toolHandlers } = await setup({ hits, withMemory: true, contextExpand: { window: 1 } });
+    const mem = host.services.use.get(memory)!;
+    await mem.saveMessage('s-old', { role: 'user', content: '命中', timestamp: BASE_TS });
     const controller = new AbortController();
-    controller.abort();
-    const out = JSON.parse(
-      await toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur', signal: controller.signal }),
-    );
-    expect(out).toEqual({ error: '调用已中止' });
+    const read = mem.readEntries.bind(mem);
+    const pages = vi.spyOn(mem, 'readEntries').mockImplementation(async (...args) => {
+      const page = await read(...args);
+      controller.abort();
+      return page;
+    });
+    const ctx = { sessionId: 's-cur', signal: controller.signal };
+    const out = await toolHandlers.get('memory_recall')!({ query: '记忆' }, ctx);
+    expect(JSON.parse(out)).toEqual({ error: '调用已中止' });
+    expect(pages).toHaveBeenCalledTimes(1);
   });
 
   it('memory_recall 的 contextWindow：命中点带出前后邻居，命中本身不重复', async () => {
@@ -1248,7 +1319,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     ]);
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('<旧话>');
-    expect(block).not.toContain('<同刻低分>');
+    expect(block).toContain('<同刻低分>');
     expect(block).not.toContain('<这一轮>');
   });
 

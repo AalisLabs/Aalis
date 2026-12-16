@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
+import { embedding } from '../../packages/api-embedding/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import {
-  type VectorSearchResult,
-  type VectorStoreService,
-  vectorstore,
-} from '../../packages/api-vectorstore/src/index.js';
+import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
 import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
@@ -30,29 +26,6 @@ import { inputFromLastUser } from '../fixtures/turn-input.js';
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
-const FIXED_VEC = [0.1, 0.2, 0.3];
-
-function makeEmbedder(): EmbeddingService {
-  return {
-    async embed(): Promise<number[]> {
-      return FIXED_VEC;
-    },
-  };
-}
-
-function makeStore(hits: VectorSearchResult[]): VectorStoreService {
-  return {
-    async add(): Promise<void> {},
-    async search(_q: number[], topK: number): Promise<VectorSearchResult[]> {
-      return hits.slice(0, topK);
-    },
-    async size(): Promise<number> {
-      return hits.length;
-    },
-    async clear(): Promise<void> {},
-    async save(): Promise<void> {},
-  };
-}
 
 /** 只实现扩窗要用的 readEntries 的假 memory */
 function makeRangeMemory(messages: Message[]): MemoryService {
@@ -70,12 +43,20 @@ async function setup(opts: { memory?: MemoryService } = {}) {
   await registerHubs(app);
   // 宿主侧的根绑定：既用来摆桩服务，也是下面组装 agent:prompt 贡献要的那两样能力
   const host = app.bind({ provide, contributions, logger });
-  host.provide.use(embedding, makeEmbedder());
+  host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
   const memoryHandle = opts.memory ? host.provide.use(memory, opts.memory) : undefined;
-  host.provide.use(
-    vectorstore,
-    makeStore([{ score: 0.9, metadata: { sessionId: 's-old', timestamp: BASE_TS, content: '命中本身' } }]),
-  );
+  const hits = [{ score: 0.9, metadata: { sessionId: 's-old', timestamp: BASE_TS, content: '命中本身' } }];
+  host.provide.use(vectorstore, {
+    async add() {},
+    async search() {
+      return hits;
+    },
+    async size() {
+      return hits.length;
+    },
+    async clear() {},
+    async save() {},
+  });
   host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
   // 命中出自别的会话：会话管理在场，取用规则一律在范围内
   host.provide.use(sessionManager, sessionTableManager([]));
@@ -90,15 +71,11 @@ async function setup(opts: { memory?: MemoryService } = {}) {
   return { app, host, memoryHandle, warns };
 }
 
-function baseMessages(): Message[] {
-  return [
+async function injectedText(caps: PromptAssemblyCaps): Promise<string> {
+  const messages: Message[] = [
     { role: 'system', content: '人设' },
     { role: 'user', content: '还记得我上次说的吗' },
   ];
-}
-
-async function injectedText(caps: PromptAssemblyCaps): Promise<string> {
-  const messages = baseMessages();
   await assemblePromptContributions(caps, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
   const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'));
   return String(block?.content ?? '');
