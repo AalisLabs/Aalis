@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import type { SessionItem, SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
@@ -11,7 +11,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   language,
   main,
   pluginRow,
@@ -20,6 +19,8 @@ import {
   restCalls,
   room,
   server,
+  setupDialogs,
+  stubObjectURLs,
   summary,
 } from './harness.js';
 import {
@@ -54,12 +55,8 @@ const mermaid = vi.hoisted(() => ({
 vi.mock('../../packages/plugin-webui-client/node_modules/mermaid', () => ({ default: mermaid }));
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -277,9 +274,7 @@ describe('时间线', () => {
     const shown = line() as HTMLElement;
     expect(log.getByText('你好').compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 回滚的对话框挂在时间线末尾、不占版面：除它之外最后一个是这一行
-    expect([...region.children].filter(child => child.tagName !== 'DIALOG').at(-1)).toBe(
-      region.querySelector('.timeline-processing'),
-    );
+    expect([...region.children].filter(child => child.tagName !== 'DIALOG').at(-1)).toBe(shown.parentElement);
     // 服务端的时钟比这里快：这一轮开始的时刻在此刻之后，用时写 0 秒，不写负数
     act(() => push('started', turn('t3', { at: AT + 60_000 })));
     expect(line()?.textContent).toBe('正在处理 0.0 秒');
@@ -1790,20 +1785,7 @@ describe('时间线', () => {
   /** 点开后交给浏览器的下载：按句柄的记地址，用读到的字节的记字节 */
   function captureDownloads() {
     const saved: Array<{ name: string; href?: string; bytes?: Uint8Array }> = [];
-    const made = new Map<string, Blob>();
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static createObjectURL(blob: Blob) {
-          const url = `blob:zz-${made.size}`;
-          made.set(url, blob);
-          return url;
-        }
-        static revokeObjectURL(url: string) {
-          made.delete(url);
-        }
-      },
-    );
+    const made = stubObjectURLs();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       const href = this.getAttribute('href') ?? '';
       const blob = made.get(href);
@@ -2100,7 +2082,7 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.queryByRole('button', { name: /执行 npm run lint/ })).toBeNull();
   });
 
-  it('只为找工具的调用（lookup）不占行，也不把一批隔开；失败的与等审批的照常显示', async () => {
+  it('回合结束后查找工具的记录和失败项按原顺序收进处理过程，待审批项直接显示', async () => {
     const find = (itemId: string, fields: Parameters<typeof toolCall>[2] = {}) =>
       toolCall(itemId, 'search_tools', { args: { query: '天气' }, lookup: true, ...fields });
     app = await renderApp('/s/s1', {
@@ -2199,7 +2181,7 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /^Run echo x{25}…\(25 characters omitted\)…x{30}$/ })).toBeTruthy();
   });
 
-  it('其中有待审批、失败或运行中的不收，被停止的（aborted）照收；还在跑的这一轮末尾那一批不收，收尾后收起', async () => {
+  it('进行中保留末尾批次，结束后处理过程跨批统计失败，待审批和运行中的调用隔开过程', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
@@ -2674,4 +2656,51 @@ it('重新订阅时同一条目换了附件，读取期间只展示当前文件�
   expect(preview.textContent).not.toContain('文件甲正文');
   await act(async () => next.resolve(new Response('文件乙正文')));
   expect(await within(preview).findByText('文件乙正文')).toBeTruthy();
+});
+
+it.each(['首次订阅中', '首次订阅失败', '重新订阅失败'])('%s时只收到未读摘要，未看到正文不能记成已读', async when => {
+  app = await renderApp('/s/s1', { 'session/markSeen': () => ({}) });
+  if (when === '重新订阅失败') {
+    const head = snapshot([]);
+    await act(async () => server().reply('session/subscribe', head));
+    await resync(head);
+  }
+  if (when !== '首次订阅中') await act(async () => server().fail('session/subscribe', '取不到记录'));
+  await act(async () =>
+    server().notify('sessions/changed', {
+      workspaces: [HOME_WORKSPACE],
+      groups: [],
+      removes: [],
+      upserts: [summary('s1', { unread: true, lastReplyAt: 100 })],
+    }),
+  );
+  if (when !== '首次订阅中') expect(main().queryByRole('region', { name: '对话' })).toBeNull();
+  expect(requests('session/markSeen')).toEqual([]);
+});
+
+it('向前翻页时到达的补写优先于该页返回的正文', async () => {
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () => snapshot([agentMessage('m2', '最近')], { before: 'older' }),
+  });
+  fireEvent.click(main().getByRole('button', { name: '更早的消息' }));
+  act(() => push('completed', userMessage('m1', '补完后的消息'), 's1', { replace: true }));
+  await act(async () => server().reply('session/history', { items: [userMessage('m1', '未补写的消息')] }));
+  expect(document.querySelector('[data-item="m1"]')?.textContent).toContain('补完后的消息');
+});
+
+it('撤回查找的历史页没有推进游标，按钮不能一直忙碌', async () => {
+  app = await renderApp('/s/s1', {
+    'session/subscribe': () =>
+      snapshot([notice('n', '撤回了一条消息', { topic: 'group_recall', target: '100' })], { before: 'cur' }),
+    'session/history': () => ({ items: [], before: 'cur' }),
+  });
+  fireEvent.click(main().getByRole('button', { name: '查看原消息' }));
+  await act(async () => {});
+  expect(requests('session/history')).toHaveLength(1);
+  expect(screen.getByText(/历史消息的游标没有前进/)).toBeTruthy();
+  const retry = main().getByRole<HTMLButtonElement>('button', { name: '查看原消息' });
+  expect(retry.disabled).toBe(false);
+  fireEvent.click(retry);
+  await act(async () => {});
+  expect(requests('session/history')).toHaveLength(2);
 });

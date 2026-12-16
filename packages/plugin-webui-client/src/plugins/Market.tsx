@@ -19,7 +19,7 @@ import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
 import { changePackage, usePluginAction } from './action';
-import { UninstallWarning } from './disclosure';
+import { UninstallDialog } from './disclosure';
 import { InstallDialog } from './InstallDialog';
 import { labelOf, useHost, usePackageManager } from './list';
 import { VersionDialog } from './VersionDialog';
@@ -237,11 +237,9 @@ export function Market() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [updating, setUpdating] = useState(false);
   const busy = action.busy ?? (updating ? 'update' : undefined);
-  const [installing, setInstalling] = useState<MarketItem>();
-  const [installChannel, setInstallChannel] = useState('stable');
+  const [installing, setInstalling] = useState<{ pkg: MarketItem; channel: string }>();
   const [detail, setDetail] = useState<MarketItem>();
-  /** 卸载确认框开着时是要卸的包与框里的选择 */
-  const [uninstalling, setUninstalling] = useState<{ pkg: MarketItem; removeConfig: boolean }>();
+  const [uninstalling, setUninstalling] = useState<string>();
   const [update, setUpdate] = useState<{ ok: boolean; message: string; conflicts: string[] }>();
   const [allPreview, setAllPreview] = useState<{ channel: string; targets?: UpdateTarget[]; error?: string }>();
   const previewRequest = useRef<AbortController | null>(null);
@@ -298,15 +296,15 @@ export function Market() {
   };
 
   // 卸载成功后关闭确认框并刷新市场
-  const uninstall = ({ pkg, removeConfig }: NonNullable<typeof uninstalling>) =>
+  const uninstall = (name: string, removeConfig: boolean) =>
     action.run(
-      `uninstall:${pkg.name}`,
-      tr('uninstallPackage', { name: pkg.name }),
-      () => changePackage('uninstall', { name: pkg.name, removeConfig }),
+      `uninstall:${name}`,
+      tr('uninstallPackage', { name }),
+      () => changePackage('uninstall', { name, removeConfig }),
       reply => {
         setUninstalling(undefined);
         reload();
-        toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: pkg.name }) });
+        toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name }) });
       },
       packageManager,
     );
@@ -525,10 +523,8 @@ export function Market() {
                           })
                         }
                         onAsk={install => {
-                          if (install) {
-                            setInstallChannel(channel);
-                            setInstalling(pkg);
-                          } else setUninstalling({ pkg, removeConfig: false });
+                          if (install) setInstalling({ pkg, channel });
+                          else setUninstalling(pkg.name);
                         }}
                         onDetail={() => setDetail({ ...pkg })}
                       />
@@ -554,8 +550,8 @@ export function Market() {
         </div>
       </Panel>
       <InstallDialog
-        pkg={installing}
-        channel={installChannel}
+        pkg={installing?.pkg}
+        channel={installing?.channel}
         action={action}
         onClose={() => setInstalling(undefined)}
         onSettled={reload}
@@ -643,8 +639,7 @@ export function Market() {
         onChoose={(version, selectedChannel) => {
           if (!detail) return;
           if (!detail.installed) {
-            setInstallChannel(selectedChannel);
-            setInstalling({ ...detail, version });
+            setInstalling({ pkg: { ...detail, version }, channel: selectedChannel });
             setDetail(undefined);
             return;
           }
@@ -653,32 +648,15 @@ export function Market() {
           );
         }}
       />
-      <Dialog
-        open={uninstalling !== undefined}
-        title={uninstalling ? tr('uninstallConfirm', { name: uninstalling.pkg.name }) : ''}
-        size="form"
-        onClose={() => setUninstalling(undefined)}
-        footer={
-          uninstalling && (
-            <>
-              <Button data-autofocus onClick={() => setUninstalling(undefined)}>
-                {tr('cancel')}
-              </Button>
-              <Button variant="primary" danger busy={busy !== undefined} onClick={() => void uninstall(uninstalling)}>
-                {tr('uninstall')}
-              </Button>
-            </>
-          )
-        }
-      >
-        {uninstalling && (
-          <UninstallWarning
-            name={uninstalling.pkg.name}
-            removeConfig={uninstalling.removeConfig}
-            onRemoveConfig={removeConfig => setUninstalling({ ...uninstalling, removeConfig })}
-          />
-        )}
-      </Dialog>
+      {uninstalling !== undefined && (
+        <UninstallDialog
+          size="form"
+          name={uninstalling}
+          busy={busy !== undefined}
+          onClose={() => setUninstalling(undefined)}
+          onConfirm={removeConfig => void uninstall(uninstalling, removeConfig)}
+        />
+      )}
     </Main>
   );
 }
@@ -698,12 +676,12 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketE
   const shownVersion = pkg.installed ? pkg.resolved : pkg.version;
   // 更新时间是安装源原样给的串，认不出时不写
   const updated = Date.parse(pkg.updated ?? '');
-  const meta = [
+  const meta = partsText([
     pkg.author,
     pkg.downloads !== undefined && tr('downloadsPerMonth', { count: compactNumber(pkg.downloads) }),
     Number.isFinite(updated) && tr('updatedAt', { time: listTime(updated) }),
     pkg.license,
-  ].filter(Boolean);
+  ]);
   return (
     <li className="market-entry">
       <Package aria-hidden className="market-entry-icon" />
@@ -732,7 +710,7 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketE
         {pkg.provides.length > 0 && (
           <p className="market-entry-meta">{tr('providesList', { services: pkg.provides })}</p>
         )}
-        {meta.length > 0 && <p className="market-entry-meta">{partsText(meta)}</p>}
+        {meta && <p className="market-entry-meta">{meta}</p>}
         <div className="market-entry-actions">
           <Button variant="text" onClick={onDetail}>
             {tr('marketDetails')}

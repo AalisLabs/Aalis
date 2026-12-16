@@ -267,6 +267,33 @@ describe('订阅与去重', () => {
     expect(a.events).toEqual(['snapshot e1#9']);
   });
 
+  it.each(['成功', '失败'])('退订后到达的%s回执不通知已退出的订阅者，重新打开只收到本次快照', async outcome => {
+    client = createSessionClient();
+    const socket = await connect();
+    const a = recorder();
+    const stop = client.subscribe('a', a.listener);
+    stop();
+    expect(socket.request('session/unsubscribe').params).toEqual({ sessionId: 'a' });
+    if (outcome === '成功') socket.reply('session/subscribe', snapshot('a', 'e1', 3));
+    else socket.fail('session/subscribe', '订阅失败');
+    await Promise.resolve();
+    client.subscribe('a', a.listener);
+    socket.reply('session/subscribe', snapshot('a', 'e2', 1));
+    await vi.waitFor(() => expect(a.events).toEqual(['snapshot e2#1']));
+  });
+
+  it('重订期间前一次订阅失败，不报错且仍能接收本次快照', async () => {
+    client = createSessionClient();
+    const socket = await connect();
+    const a = recorder();
+    client.subscribe('a', a.listener);
+    const { id } = socket.request('session/subscribe');
+    client.subscribe('a', recorder().listener);
+    socket.push({ jsonrpc: '2.0', id, error: { code: -32000, message: '订阅失败' } });
+    socket.reply('session/subscribe', snapshot('a', 'e2', 1));
+    await vi.waitFor(() => expect(a.events).toEqual(['snapshot e2#1']));
+  });
+
   it('订阅失败（会话不存在）告诉订阅者；最后一个订阅者退出时退订', async () => {
     client = createSessionClient();
     const socket = await connect();

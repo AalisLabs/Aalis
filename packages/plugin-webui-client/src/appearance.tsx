@@ -210,6 +210,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [size, chooseSize] = useState(storedSize);
   const [imported, setImported] = useState(storedImports);
   const latest = useRef(imported);
+  // 文件读完才知道主题标识。只在并发读取期间记住每个标识最后一次成功导入的选择顺序。
+  const imports = useRef({ next: 0, reading: 0, applied: new Map<string, number>() });
   const [cached] = useState(storedPalettes);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
   const plugin = useJson('/api/themes', parsePluginThemes, version);
@@ -263,18 +265,28 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       if (file.size > THEME_FILE_MAX_BYTES) {
         return { ok: false, errors: [t('themeFileTooLarge', { kb: THEME_FILE_MAX_BYTES / 1024 })] };
       }
-      let value: unknown;
+      const batch = imports.current;
+      const order = ++batch.next;
+      batch.reading++;
       try {
-        value = JSON.parse(await file.text());
-      } catch {
-        return { ok: false, errors: [t('themeFileNotJson')] };
+        let value: unknown;
+        try {
+          value = JSON.parse(await file.text());
+        } catch {
+          return { ok: false, errors: [t('themeFileNotJson')] };
+        }
+        const parsed = parseTheme(value);
+        if (!parsed.ok) return parsed;
+        const entry = importedEntry(parsed.theme);
+        const replaced = latest.current.some(existing => existing.id === entry.id);
+        if ((batch.applied.get(entry.id) ?? 0) < order) {
+          batch.applied.set(entry.id, order);
+          saveImports([...latest.current.filter(existing => existing.id !== entry.id), entry]);
+        }
+        return { ok: true, entry, replaced, issues: themeContrastIssues(parsed.theme) };
+      } finally {
+        if (--batch.reading === 0) batch.applied.clear();
       }
-      const parsed = parseTheme(value);
-      if (!parsed.ok) return parsed;
-      const entry = importedEntry(parsed.theme);
-      const replaced = latest.current.some(existing => existing.id === entry.id);
-      saveImports([...latest.current.filter(existing => existing.id !== entry.id), entry]);
-      return { ok: true, entry, replaced, issues: themeContrastIssues(parsed.theme) };
     },
     [saveImports],
   );

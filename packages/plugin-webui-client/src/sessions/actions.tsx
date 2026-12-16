@@ -168,6 +168,7 @@ function RenameDialog({ target, onClose }: { target?: SessionRef; onClose(): voi
       <form id={formId} className="session-form" onSubmit={submit}>
         <input
           aria-label={tr('sessionName')}
+          disabled={busy}
           value={title}
           aria-invalid={error ? true : undefined}
           data-autofocus

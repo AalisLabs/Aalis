@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeclarativePageView } from '../../packages/api-webui/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
@@ -9,11 +9,11 @@ import {
   type FakeRequest,
   type FakeRest,
   type Harness,
-  installDialog,
   lists,
   panelClosers,
   renderApp,
   restCalls,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { snapshot } from './items.js';
@@ -42,12 +42,8 @@ import {
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -156,6 +152,31 @@ describe('固定到图标栏', () => {
     await vi.waitFor(() => expect(gets('/api/layout')).toBe(1));
     layout.records.pinned.push(refOf(GRAPH));
     act(() => admin().push({ type: 'layout.changed' }));
+    await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '运行状况', '插件', '设置']));
+  });
+
+  it('重取布局途中固定没写进去：照样换上别的设备改过的记录', async () => {
+    const layout = layoutStore();
+    let reads = 0;
+    const reread = deferred<void>();
+    app = await renderApp(
+      pagePath(JOBS),
+      {},
+      pageRest(layout, {
+        '/api/layout': async (request: Parameters<typeof layout.route>[0]) => {
+          if (request.method === 'POST') return Response.json({ error: '存储服务不在' }, { status: 503 });
+          if (++reads === 2) await reread.promise;
+          return layout.route(request);
+        },
+      }),
+    );
+    const pin = await header('计划').findByRole('button', { name: '固定到图标栏' });
+    layout.records.pinned.push(refOf(GRAPH));
+    act(() => admin().push({ type: 'layout.changed' }));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(pin);
+    expect((await screen.findByRole('alert')).textContent).toContain('固定失败：存储服务不在');
+    reread.resolve();
     await vi.waitFor(() => expect(railLinks()).toEqual(['会话', '关系', '运行状况', '插件', '设置']));
   });
 
@@ -673,4 +694,30 @@ it.each([
       .getByText(/布局记录的回应不是预期的形状/)
       .getAttribute('aria-live'),
   ).toBe('polite');
+});
+
+it.each(['成功', '失败'])('固定成功后，先发起的布局读取%s都不影响已固定的页面', async outcome => {
+  const old = deferred<unknown>();
+  const page: DeclarativePageView = { instance: 'zz', key: 'demo', title: '示例', placement: 'plugin', content: [] };
+  const layout = { pinned: [], panelTabs: hostTabs() };
+  let count = 0;
+  app = await renderApp(
+    pagePath(page),
+    {},
+    {
+      '/api/pages': { pages: [page] },
+      '/api/layout': (r: FakeRequest) =>
+        r.method === 'POST' ? { ...layout, pinned: [refOf(page)] } : ++count === 1 ? layout : old.promise,
+    },
+  );
+  await act(async () => admin().push({ type: 'layout.changed' }));
+  expect(count).toBe(2);
+  const pin = screen.getByRole('button', { name: '固定到图标栏' });
+  await act(async () => fireEvent.click(pin));
+  expect(pin.getAttribute('aria-pressed')).toBe('true');
+  await act(async () =>
+    old.resolve(outcome === '成功' ? layout : Response.json({ error: '取不到布局' }, { status: 500 })),
+  );
+  expect(screen.queryByText(/取不到布局/)).toBeNull();
+  expect(screen.getByRole('button', { name: '固定到图标栏' }).getAttribute('aria-pressed')).toBe('true');
 });

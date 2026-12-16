@@ -101,10 +101,14 @@
 .approval-command,
 .approval-params {
   margin: 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.tool-output,
+.approval-params {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
 }
 
 /* 工具卡的细节限高、在框内滚动；审批卡上的事实完整列出，不限高 */

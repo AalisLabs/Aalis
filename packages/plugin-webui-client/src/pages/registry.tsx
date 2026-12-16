@@ -13,7 +13,7 @@ import {
 import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useLatestRequest } from '../requests';
-import { isRecord, postJson, useJson } from '../rest';
+import { getJson, isRecord, postJson, useJson } from '../rest';
 import { paths } from '../routes';
 
 // 插件登记的页面与 owner 的布局记录（固定的页面、会话面板的标签）：整页各取一份，页面表在插件登记表变了（plugins.changed）、
@@ -42,6 +42,9 @@ export function usePages(): Pages {
 }
 
 export const sameRef = (a: PageRef) => (b: PageRef) => a.instance === b.instance && a.pageKey === b.pageKey;
+
+export const matchesPage = (placement: PageView['placement'], ref: PageRef) => (page: Localized<PageView>) =>
+  page.placement === placement && sameRef(ref)(refOf(page));
 
 export const refOf = (page: Localized<PageView>): PageRef => ({ instance: page.instance, pageKey: page.key });
 
@@ -98,33 +101,37 @@ export function PagesProvider({ children }: { children: ReactNode }) {
   const [pagesVersion, reloadPages] = useReducer((n: number) => n + 1, 0);
   const [layoutVersion, reloadLayout] = useReducer((n: number) => n + 1, 0);
   const pages = useJson('/api/pages', parsePages, pagesVersion);
-  const fetched = useJson('/api/layout', parseLayout, layoutVersion);
-  // 自己改了的记录先用写入的回应，直到取回比它新的
-  const [written, setWritten] = useState<{ base?: LayoutRecords; layout: LayoutRecords }>();
-
-  useEffect(() => {
-    const offs = [
-      admin.on('plugins.changed', reloadPages),
-      admin.on('layout.changed', reloadLayout),
-      admin.onReconnect(() => {
-        reloadPages();
-        reloadLayout();
-      }),
-    ];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [admin]);
-
-  const base = fetched.value;
+  const [{ layout, layoutError }, setLayout] = useState<{ layout?: LayoutRecords; layoutError?: Error }>({});
   const begin = useLatestRequest();
+  useEffect(() => {
+    const current = begin();
+    const controller = new AbortController();
+    getJson('/api/layout', controller.signal)
+      .then(parseLayout)
+      .then(
+        layout => {
+          if (current()) setLayout({ layout });
+        },
+        (layoutError: Error) => {
+          if (current()) setLayout(last => ({ ...last, layoutError }));
+        },
+      );
+    return () => controller.abort();
+  }, [begin, layoutVersion]);
+
   const changeLayout = useCallback(
     async (operation: LayoutOperation) => {
       const current = begin();
-      const layout = parseLayout(await postJson('/api/layout', operation));
-      if (current()) setWritten({ base, layout });
+      try {
+        const layout = parseLayout(await postJson('/api/layout', operation));
+        if (current()) setLayout({ layout });
+      } catch (error) {
+        // 写入发起时作废了还在路上的读取，没写成就重取
+        if (current()) reloadLayout();
+        throw error;
+      }
     },
-    [base, begin],
+    [begin],
   );
 
   const retry = useCallback(() => {
@@ -132,17 +139,27 @@ export function PagesProvider({ children }: { children: ReactNode }) {
     reloadLayout();
   }, []);
 
-  const layout = written && written.base === base ? written.layout : base;
+  useEffect(() => {
+    const offs = [
+      admin.on('plugins.changed', reloadPages),
+      admin.on('layout.changed', reloadLayout),
+      admin.onReconnect(retry),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [admin, retry]);
+
   const value = useMemo<Pages>(
     () => ({
       pages: pages.value,
       pagesError: pages.error,
       layout,
-      layoutError: fetched.error,
+      layoutError,
       retry,
       changeLayout,
     }),
-    [pages.value, pages.error, layout, fetched.error, retry, changeLayout],
+    [pages.value, pages.error, layout, layoutError, retry, changeLayout],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

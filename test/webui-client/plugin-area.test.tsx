@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MarketplacePackage } from '../../packages/api-webui/src/index.js';
 import { PACKAGE_MANAGER, SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -11,12 +11,12 @@ import {
   type FakeRequest,
   type FakeRest,
   type Harness,
-  installDialog,
   language,
   lists,
   pluginRow as plugin,
   renderApp,
   restCalls,
+  setupDialogs,
 } from './harness.js';
 import { BOARD, NOTES, ROSTER, SETTINGS_PAGE } from './pages.js';
 
@@ -30,12 +30,8 @@ import { BOARD, NOTES, ROSTER, SETTINGS_PAGE } from './pages.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -822,6 +818,7 @@ describe('详情', () => {
     expect(block.getAllByRole('link').map(link => link.textContent)).toEqual(['主实例已停用', '出错backup失败']);
     fireEvent.change(block.getByLabelText('新实例的名字'), { target: { value: 'bad name' } });
     fireEvent.click(block.getByRole('button', { name: '新建实例' }));
+    expect(block.getByLabelText<HTMLInputElement>('新实例的名字').disabled).toBe(true);
     expect(await block.findByText('suffix 只能包含字母、数字、下划线和连字符')).toBeTruthy();
     fireEvent.change(block.getByLabelText('新实例的名字'), { target: { value: 'vision' } });
     fireEvent.click(block.getByRole('button', { name: '新建实例' }));
@@ -1009,7 +1006,12 @@ describe('详情', () => {
     app = await renderApp('/plugins/zz-blank', {}, pluginRest(rows));
     fireEvent.click(await detail().findByRole('button', { name: '卸载' }));
     const blank = within(screen.getByRole('dialog', { name: '卸载「空段」？' }));
-    expect(blank.getByRole('checkbox', { name: '同时删除配置' })).toBeTruthy();
+    const checkbox = () => screen.getByRole<HTMLInputElement>('checkbox', { name: '同时删除配置' });
+    expect(checkbox().checked).toBe(false);
+    fireEvent.click(checkbox());
+    fireEvent.click(blank.getByRole('button', { name: '取消' }));
+    fireEvent.click(detail().getByRole('button', { name: '卸载' }));
+    expect(checkbox().checked).toBe(false);
     app.close();
 
     app = await renderApp('/plugins/zz-bare', {}, pluginRest(rows));
@@ -1577,4 +1579,197 @@ it('插件配置保存期间禁用表单，保存结束后可继续编辑', asyn
   folder = '第一次';
   await act(async () => put.resolve({ ok: true, message: '已保存' }));
   expect(detail().getByDisplayValue(folder).matches(':disabled')).toBe(false);
+});
+
+const titleField = () => screen.getByRole<HTMLInputElement>('textbox', { name: '标题' });
+const titleConfig = (title: string) => ({
+  plugins: [plugin('zz', { config: { title }, configSchema: { title: { type: 'string', label: '标题' } } })],
+});
+it('配置写入成功但重取失败，不能把旧值当成保存结果', async () => {
+  let read = 0;
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () =>
+        ++read === 2
+          ? Response.json({ error: '重取失败' }, { status: 500 })
+          : titleConfig(read === 1 ? '原值' : '服务端确认值'),
+      '/api/plugins/zz/config': { ok: true, message: '已写进文件', ignored: [], removed: [] },
+    },
+  );
+  fireEvent.change(titleField(), { target: { value: '新值' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存并重载' }));
+  await act(async () => {});
+  expect(read).toBe(2);
+  expect(titleField().value).toBe('新值');
+  const warning = screen.getByText(/已保存.*未能读取保存后的配置/);
+  expect(titleField().matches(':disabled')).toBe(true);
+  expect(screen.queryByText(/项未保存/)).toBeNull();
+  fireEvent.click(within(warning).getByRole('button', { name: '重试' }));
+  await act(async () => {});
+  expect(titleField().value).toBe('服务端确认值');
+  expect(titleField().matches(':disabled')).toBe(false);
+  expect(screen.getByText('已写进文件')).toBeTruthy();
+  expect(restCalls().filter(call => call.method === 'PUT')).toHaveLength(1);
+});
+
+it('保存期间别处改了同一项，本次写入失败应继续提示冲突', async () => {
+  const save = deferred<unknown>();
+  let current = '原值';
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => titleConfig(current),
+      '/api/plugins/zz/config': () => save.promise,
+    },
+  );
+  fireEvent.change(titleField(), { target: { value: '自己的草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存并重载' }));
+  current = '别处改动';
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(document.body.textContent).not.toContain('配置已在别处改动');
+  await act(async () => save.resolve(Response.json({ error: '保存未通过' }, { status: 400 })));
+  expect(document.body.textContent).toContain('保存未通过');
+  expect(document.body.textContent).toContain('配置已在别处改动');
+});
+
+it('插件刷新后同一配置表多了一个字段分组，可以继续编辑', async () => {
+  let extra = false;
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          plugin('zz', {
+            config: { title: '原值' },
+            configSchema: {
+              title: { type: 'string', label: '标题' },
+              fixed: {
+                label: '常用',
+                fields: {
+                  value: { type: 'string', label: '分组草稿' },
+                  count: { type: 'string', label: '默认项', default: extra ? '乙' : '甲' },
+                },
+              },
+              ...(extra ? { group: { label: '新增', fields: { note: { type: 'string', label: '备注' } } } } : {}),
+            },
+          }),
+        ],
+      }),
+    },
+  );
+  fireEvent.change(titleField(), { target: { value: '草稿' } });
+  fireEvent.change(screen.getByRole('textbox', { name: '分组草稿' }), { target: { value: '保留' } });
+  extra = true;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(screen.getByRole('textbox', { name: '备注' })).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '分组草稿' }).value).toBe('保留');
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '默认项' }).value).toBe('乙');
+  expect(screen.getByText('2 项未保存')).toBeTruthy();
+  expect(titleField().value).toBe('草稿');
+  fireEvent.click(screen.getByRole('button', { name: '撤销分组草稿' }));
+  expect(screen.getByText('1 项未保存')).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '分组草稿' }).value).toBe('');
+});
+
+it('关掉甲实例的移除框后打开乙的，甲的回执不能关闭乙的确认框', async () => {
+  const deletion = deferred<unknown>();
+  let deleted = false;
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: (deleted ? ['zz', 'zz:second'] : ['zz', 'zz:first', 'zz:second']).map(name =>
+          plugin(name, { reusable: true }),
+        ),
+      }),
+      '/api/plugins/zz%3Afirst/instance': () => deletion.promise,
+    },
+  );
+  const open = (name: string) => {
+    const block = within(screen.getByRole('heading', { name: '实例' }).closest('section') as HTMLElement);
+    const item = block.getByRole('link', { name: new RegExp(name) }).closest('li') as HTMLElement;
+    fireEvent.click(within(item).getByRole('button', { name: '更多' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '移除' }));
+    return screen.getByRole('dialog', { name: `移除实例「${name}」？` });
+  };
+  const first = within(open('first'));
+  fireEvent.click(first.getByRole('button', { name: '移除' }));
+  expect(restCalls().some(call => call.method === 'DELETE')).toBe(true);
+  fireEvent.click(first.getByRole('button', { name: '取消' }));
+  const second = open('second') as HTMLDialogElement;
+  deleted = true;
+  await act(async () => deletion.resolve({ ok: true }));
+  expect(second.open).toBe(true);
+});
+
+it('保存后读取插件列表时又有刷新，表单等最后一次取回再载入', async () => {
+  const first = deferred<unknown>();
+  const latest = deferred<unknown>();
+  let reads = 0;
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => [titleConfig('原值'), first.promise, latest.promise][reads++],
+      '/api/plugins/zz/config': { ok: true, message: '已写入' },
+    },
+  );
+  fireEvent.change(titleField(), { target: { value: '提交值' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存并重载' }));
+  await act(async () => {});
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  await act(async () => first.resolve(titleConfig('过期值')));
+  expect(titleField().value).toBe('提交值');
+  expect(titleField().matches(':disabled')).toBe(true);
+  await act(async () => latest.resolve(titleConfig('确认值')));
+  expect(titleField().value).toBe('确认值');
+  expect(titleField().matches(':disabled')).toBe(false);
+  expect(screen.getByText('已写入')).toBeTruthy();
+});
+
+it('刷新配置声明后丢弃被撤掉或类型变化的编辑，不能提交到同名的新字段', async () => {
+  let changed = false;
+  const text = { type: 'string', label: '输入' };
+  const toggle = { type: 'boolean', label: '开关' };
+  app = await renderApp(
+    '/plugins/zz',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          plugin('zz', {
+            config: {},
+            configSchema: changed
+              ? {
+                  single: toggle,
+                  nested: { fields: { inside: { ...toggle, label: '组内开关' } } },
+                  group: { fields: { newField: { ...text, label: '新增字段' } } },
+                }
+              : {
+                  remove: { ...text, label: '撤掉' },
+                  single: text,
+                  nested: { fields: { inside: { ...text, label: '组内输入' } } },
+                  group: { ...text, label: '将分组' },
+                },
+          }),
+        ],
+      }),
+    },
+  );
+  for (const name of ['撤掉', '输入', '组内输入', '将分组']) {
+    fireEvent.change(screen.getByRole('textbox', { name }), { target: { value: '未保存' } });
+  }
+  expect(screen.getByText('4 项未保存')).toBeTruthy();
+  changed = true;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(screen.queryByText('撤掉')).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '新增字段' }).value).toBe('');
+  for (const name of ['开关', '组内开关'])
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name }).checked).toBe(false);
+  expect(screen.queryByText(/项未保存/)).toBeNull();
 });

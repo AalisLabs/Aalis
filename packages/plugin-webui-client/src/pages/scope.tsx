@@ -9,7 +9,6 @@ import {
   useId,
   useMemo,
   useReducer,
-  useRef,
   useState,
 } from 'react';
 import { Button } from '../components/Button';
@@ -18,6 +17,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { tr } from '../language';
 import { useHost } from '../plugins/list';
+import { useLatestRequest } from '../requests';
 import { isRecord, messageOf, pageBase, postJson, useJson } from '../rest';
 import { t } from '../texts';
 import { ActionForm } from './ActionForm';
@@ -129,11 +129,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
   const host = useHost();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<Pending>();
-  /** 正在显示的对话框：调用回来时据此判断发起它的那个还开着没有 */
-  const shown = useRef<Pending>(undefined);
-  useEffect(() => {
-    shown.current = pending;
-  }, [pending]);
+  const begin = useLatestRequest(pending);
   const actions: Readonly<Record<string, Localized<ActionView>>> = page.actions ?? {};
 
   /** 调一个动作，回来之前这个动作在这一行上算进行中；成功时 Toast 写插件给的结果，失败时把错误交给调用方 */
@@ -189,15 +185,16 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
    */
   const submit = useCallback(
     async (mine: Pending, input?: Record<string, unknown>) => {
+      const current = begin();
       try {
         await call(mine.name, mine.target, input);
       } catch (err) {
-        if (mine.action.input && shown.current === mine) throw err;
+        if (mine.action.input && current()) throw err;
         failed(mine.action, err);
       }
       setPending(current => (current === mine ? undefined : current));
     },
-    [call, failed],
+    [begin, call, failed],
   );
 
   const scope = useMemo(

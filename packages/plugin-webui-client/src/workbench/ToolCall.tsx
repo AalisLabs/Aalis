@@ -257,13 +257,13 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const respond = (decision: Approval['options'][number]) => {
     setBusy(true);
     setError(undefined);
-    const reason = decision === 'deny' && note.trim() ? { note: note.trim() } : {};
+    const reason = decision === 'deny' && note.trim();
     client
       .request('approval/respond', {
         approvalId: approval.id,
         decision,
         contentHash: approval.contentHash,
-        ...reason,
+        ...(reason ? { note: reason } : {}),
       })
       .catch((err: Error) => {
         // 已经结算（别处先答了、超时了）：结算的推送随后就到

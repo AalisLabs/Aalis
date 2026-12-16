@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
 import { type App, config, definePlugin, hostConfig, optional } from '../../packages/core/src/index.js';
@@ -15,12 +15,12 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   LAYER_ORDER,
   lists,
   renderApp,
   requests,
   restCalls,
+  setupDialogs,
   workspace,
 } from './harness.js';
 import { pluginRoutes } from './plugin-routes.js';
@@ -35,13 +35,9 @@ import { pluginRoutes } from './plugin-routes.js';
 // ════════════════════════════════════════════════════════════
 
 let ui: Harness | undefined;
-let restoreDialog: () => void;
 const apps: App[] = [];
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUILTIN_THEMES,
   FRAME_PROTOCOL_VERSION,
@@ -20,13 +20,13 @@ import {
   group,
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   language,
   lists,
   renderApp,
   requests,
   restCalls,
   server,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { snapshot } from './items.js';
@@ -123,12 +123,8 @@ class CountingObserver extends MutationObserver {
 declare const jsdom: { reconfigure(options: { url: string }): void };
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

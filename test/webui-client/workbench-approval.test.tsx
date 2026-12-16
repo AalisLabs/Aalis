@@ -2,10 +2,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { type Harness, installDialog, language, main, renderApp, requests, server } from './harness.js';
+import { type Harness, language, main, renderApp, requests, server, setupDialogs } from './harness.js';
 import { agentMessage, approval, push, snapshot, toolCall, turn, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
@@ -17,12 +17,8 @@ import { agentMessage, approval, push, snapshot, toolCall, turn, userMessage } f
 const CLIENT_SRC = join(import.meta.dirname, '../../packages/plugin-webui-client/src');
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -259,7 +255,7 @@ describe('审批卡', () => {
     fireEvent.click(second.getByRole('button', { name: '取消' }));
     fireEvent.click(second.getByRole('button', { name: '拒绝并附理由' }));
     expect((second.getByRole('textbox', { name: '拒绝的理由' }) as HTMLTextAreaElement).value).toBe('');
-    fireEvent.change(second.getByRole('textbox', { name: '拒绝的理由' }), { target: { value: '先别动生产' } });
+    fireEvent.change(second.getByRole('textbox', { name: '拒绝的理由' }), { target: { value: '  先别动生产  ' } });
     fireEvent.click(second.getByRole('button', { name: '拒绝' }));
     await vi.waitFor(() =>
       expect(requests('approval/respond')[1]).toEqual({
@@ -612,4 +608,16 @@ it('快照里的审批收到结算，工具条目更新丢失时也收起审批�
     server().notify('approval/settled', { approvalId: 'ap1', state: 'approved', source: 'answer', at: Date.now() }),
   );
   expect(main().queryAllByRole('region', { name: '审批' }).length).toBe(0);
+});
+
+it('订阅在途时收到审批结算，迟到的快照不能让审批卡重新可点', async () => {
+  app = await renderApp('/s/s1', {});
+  const row = toolCall('c1', 'exec', { status: 'running', approvalId: 'a1' });
+  const old = snapshot([turn('t1'), row], { approvals: [approval('a1')] });
+  act(() =>
+    server().notify('approval/settled', { approvalId: 'a1', state: 'approved', source: 'answer', at: Date.now() }),
+  );
+  await act(async () => server().reply('session/subscribe', old));
+  expect(main().getByRole('region', { name: '对话' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '批准' })).toBeNull();
 });

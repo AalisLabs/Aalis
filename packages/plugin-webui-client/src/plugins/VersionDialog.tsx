@@ -8,17 +8,10 @@ import { fullTime, partsText } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord } from '../rest';
 
-type VersionRow = Extract<
-  WebuiRestResponse<'GET /api/marketplace/versions'>,
-  { versions: unknown }
->['versions'][number];
-interface VersionDetails {
-  publishedAt?: string;
-  dependencies: Record<string, string>;
-  peerDependencies: Record<string, string>;
-  optionalDependencies: Record<string, string>;
-  service?: { required?: string[]; optional?: string[]; provides?: string[] };
-}
+type Versions = WebuiRestResponse<'GET /api/marketplace/versions'>;
+type VersionRow = Extract<Versions, { versions: unknown }>['versions'][number];
+type Details = Extract<Versions, { version: string }>;
+type VersionDetails = Omit<Details, 'version' | 'service'> & { service?: Partial<Details['service']> };
 
 function stringMap(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every(item => typeof item === 'string');

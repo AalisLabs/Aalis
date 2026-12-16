@@ -1,6 +1,8 @@
 import type { WebuiRestResponse } from '@aalis/api-webui';
 import { isSecretRef } from '@aalis/schema-config';
-import type { ReactElement, ReactNode } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
+import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
 import { listText } from '../format';
 import { tr } from '../language';
 import { isRecord, useJson } from '../rest';
@@ -92,21 +94,39 @@ export function ownedSecrets(
   return Object.entries(refs).filter(([key, count]) => counts[key] === count).length;
 }
 
-interface UninstallWarningProps {
+interface UninstallDialogProps {
   name: string;
-  /** 同时删除配置：勾了才删，每次打开都从不勾开始 */
-  removeConfig: boolean;
-  onRemoveConfig(removeConfig: boolean): void;
+  label?: string;
+  size?: 'form';
+  busy: boolean;
+  onClose(): void;
+  onConfirm(removeConfig: boolean): void;
 }
 
-export function UninstallWarning({ name, removeConfig, onRemoveConfig }: UninstallWarningProps) {
+export function UninstallDialog({ name, label = name, size, busy, onClose, onConfirm }: UninstallDialogProps) {
+  const [removeConfig, setRemoveConfig] = useState(false);
   const { value: graph, error } = useGraph(name);
   const { plugins, secretRefCounts } = usePlugins();
   // 这个包各实例在配置文件里的配置段
   const configs = (plugins ?? []).filter(row => row.name === name && row.configSection).map(row => row.config);
   const secrets = ownedSecrets(configs, secretRefCounts);
   return (
-    <>
+    <Dialog
+      open
+      title={tr('uninstallConfirm', { name: label })}
+      size={size}
+      onClose={onClose}
+      footer={
+        <>
+          <Button data-autofocus onClick={onClose}>
+            {tr('cancel')}
+          </Button>
+          <Button variant="primary" danger busy={busy} onClick={() => onConfirm(removeConfig)}>
+            {tr('uninstall')}
+          </Button>
+        </>
+      }
+    >
       {error ? (
         <p>{tr('dependenciesFailed', { error: error.message })}</p>
       ) : graph ? (
@@ -124,11 +144,11 @@ export function UninstallWarning({ name, removeConfig, onRemoveConfig }: Uninsta
         <>
           <p>{tr('uninstallConfigNote')}</p>
           <label className="field-check">
-            <input type="checkbox" checked={removeConfig} onChange={event => onRemoveConfig(event.target.checked)} />
+            <input type="checkbox" checked={removeConfig} onChange={event => setRemoveConfig(event.target.checked)} />
             {secrets > 0 ? tr('removeConfigWithSecrets', { count: secrets }) : tr('removeConfig')}
           </label>
         </>
       )}
-    </>
+    </Dialog>
   );
 }

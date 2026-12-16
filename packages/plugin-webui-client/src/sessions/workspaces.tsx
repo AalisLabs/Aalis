@@ -1,16 +1,6 @@
-import {
-  createContext,
-  type FormEvent,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, useDialogRequest } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { tr } from '../language';
@@ -18,6 +8,7 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
+  isNotFound,
   RequestError,
   type SessionSummary,
   type WorkspaceGroup,
@@ -42,24 +33,24 @@ type ProjectWorkspace = WorkspaceGroup & { root: string };
  */
 export function workspaceHints(workspaces: readonly WorkspaceGroup[]): Map<string, string> {
   const hints = new Map<string, string>();
-  const projects = workspaces.flatMap(({ key, name, root }) =>
-    root === undefined
-      ? []
-      : [
-          {
-            key,
-            name,
-            parent: root
-              .split(root.startsWith('/') ? '/' : /[\\/]/)
-              .filter(Boolean)
-              .slice(0, -1),
-          },
-        ],
-  );
-  for (const name of new Set(projects.map(project => project.name))) {
-    if (workspaces.filter(each => each.name === name).length < 2) continue;
-    const same = projects.filter(project => project.name === name);
-    const deepest = Math.max(...same.map(project => project.parent.length));
+  const counts = new Map<string, number>();
+  const projects = new Map<string, Array<{ key: string; parent: string[] }>>();
+  for (const { key, name, root } of workspaces) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (root === undefined) continue;
+    const same = projects.get(name) ?? [];
+    same.push({
+      key,
+      parent: root
+        .split(root.startsWith('/') ? '/' : /[\\/]/)
+        .filter(Boolean)
+        .slice(0, -1),
+    });
+    projects.set(name, same);
+  }
+  for (const [name, same] of projects) {
+    if (counts.get(name) === 1) continue;
+    const deepest = same.reduce((depth, project) => Math.max(depth, project.parent.length), 0);
     for (let depth = 1; ; depth++) {
       const tails = same.map(project => project.parent.slice(-depth).join('/'));
       if (new Set(tails).size < same.length && depth < deepest) continue;
@@ -97,41 +88,29 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void 
   const picker = useFolderPicker(open);
   /** 没做成的那一次：服务端回的原因；given 是交出去的写法，只在服务端判它不能用（参数错误）时记下，路径框凭它标成不合 */
   const [error, setError] = useState<{ text: string; given?: string }>();
-  const [busy, setBusy] = useState(false);
-  /** 开、关各算一次：提交的回应只在这期间框没关过时才改它 */
-  const opened = useRef(0);
-
-  // 关上时就清掉提交的原因、作废还没回的提交：再打开时显示出来的那一刻框里已经是空的（路径框与文件夹那一半在
-  // useFolderPicker 里）
-  useEffect(() => {
-    opened.current++;
-    setError(undefined);
-    setBusy(false);
-  }, [open]);
+  const { busy, begin } = useDialogRequest(open);
+  useEffect(() => setError(undefined), [open]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const { given } = picker;
     if (!given) return;
-    const mine = opened.current;
+    const finish = begin();
     picker.pin();
-    setBusy(true);
     setError(undefined);
     try {
       await client.request('workspace/add', { path: given });
-      if (mine === opened.current) onClose();
+      if (finish()) onClose();
     } catch (err) {
       const text = (err as Error).message;
       // 框还是这一次打开的写在框里（触及服务不在、连接断了、内部错误说的不是这个写法，不标路径框）；已经关了（或关了
       // 再开）的写不进去，弹提示条，写明是哪个目录
-      if (mine === opened.current) {
+      if (finish()) {
         setError({ text, given: err instanceof RequestError && err.code === INVALID_PARAMS ? given : undefined });
       } else {
         const action = tr('newWorkspaceAt', { path: given });
         toast({ kind: 'danger', text: tr('actionFailed', { action, error: text }), source });
       }
-    } finally {
-      if (mine === opened.current) setBusy(false);
     }
   };
 
@@ -150,8 +129,10 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void 
         </>
       }
     >
-      <form id={formId} className="session-form" onSubmit={submit}>
-        <FolderPicker picker={picker} error={error?.text} invalid={error?.given === picker.given} />
+      <form id={formId} onSubmit={submit}>
+        <fieldset className="session-form" disabled={busy}>
+          <FolderPicker picker={picker} error={error?.text} invalid={error?.given === picker.given} />
+        </fieldset>
       </form>
     </Dialog>
   );
@@ -189,7 +170,7 @@ function RemoveWorkspaceDialog({
       await client.request('workspace/remove', { key });
     } catch (err) {
       // 没有这个工作区：它已经不在了，或别的页面正在取消登记它，要的结果已经有了或就要有了
-      if (err instanceof RequestError && err.reason === 'not-found') return;
+      if (isNotFound(err)) return;
       const error = (err as Error).message;
       // 内部错误是删会话出的错，这时工作区已经取消登记了；参数不合时没有取消登记，断线时不知道做没做成
       const text =

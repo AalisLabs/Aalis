@@ -1,5 +1,5 @@
 import type { UnmetService } from '@aalis/api-doctor';
-import type { PluginBlockers, PluginListItem, PluginListResponse } from '@aalis/api-webui';
+import type { PluginListItem, PluginListResponse } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,41 +24,10 @@ const STATES: ReadonlySet<string> = new Set<PluginState>([
 ]);
 
 /** GET /api/plugins 的一项（一个插件实例）；未启动的原因（缺、在等、待配置）与配置里不合法的值照契约 */
-export interface PluginRow extends Localized<PluginBlockers> {
-  /** 插件包名：同一插件的几个实例按它合在一起 */
-  name: string;
-  instanceId: string;
-  displayName?: string;
-  version?: string;
-  /** 插件声明的子系统，没声明的不给 */
-  subsystem?: string;
-  state: PluginState;
-  /** 正在关时它在等的别的插件（实例 id），别的时候为空 */
-  waitingFor?: string[];
-  error?: string;
-  /** 提供这个界面：不能从界面停用或卸载 */
+export type PluginRow = Omit<Localized<PluginListItem>, 'self' | 'serviceSelections'> & {
   self?: boolean;
-  reusable: boolean;
-  /** 包清单声明要提供的服务；读不到包清单时没有（宿主没有插件来源，或这个插件不是经它加载的） */
-  declaredProvides?: string[];
-  /** 此刻实际在提供的服务：服务名 → 登记的条数 */
-  providing: Record<string, number>;
-  requiredServices: string[];
-  optionalServices: string[];
-  /** 本插件偏好：服务名 → 偏好的提供者（contextId），只有设了的 */
-  servicePreferences: Record<string, string>;
-  /** 它声明的服务此刻各落到哪一家、依据是什么，只有选得到的 */
   serviceSelections: Record<string, { contextId: string; basis?: string }>;
-  tools: string[];
-  commands: string[];
-  extends?: { events?: string[]; hooks?: string[] };
-  /** 配置文件里有这个实例的配置段（空段也算） */
-  configSection: boolean;
-  /** 配置文档里这一段：密钥字段上是引用 */
-  config: Record<string, unknown>;
-  configSchema?: Localized<WireConfigSchema>;
-  defaultConfig: Record<string, unknown>;
-}
+};
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
@@ -232,7 +201,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     })();
     inflight.current = { controller, settled };
     let waited: Promise<void> | undefined;
-    while (inflight.current && waited !== inflight.current.settled) {
+    while (waited !== inflight.current.settled) {
       waited = inflight.current.settled;
       await waited;
     }

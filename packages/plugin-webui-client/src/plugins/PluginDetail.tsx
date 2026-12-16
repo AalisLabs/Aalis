@@ -20,6 +20,7 @@ import { AttentionList } from '../health/AttentionList';
 import { useAttention } from '../health/attention';
 import { text, tr } from '../language';
 import { instanceName, pageAddress, usePages } from '../pages/registry';
+import { useLatestRequest } from '../requests';
 import { deleteJson, isRecord, messageOf, postJson, RestError } from '../rest';
 import { paths } from '../routes';
 import { type Field, isSessionEntry } from '../settings/field';
@@ -29,7 +30,7 @@ import { Main, useShell } from '../shell/Shell';
 import { t } from '../texts';
 import { changePackage, type PluginAction, usePluginAction } from './action';
 import { ConfigForm } from './ConfigForm';
-import { Lines, UninstallWarning } from './disclosure';
+import { Lines, UninstallDialog } from './disclosure';
 import { labelOf, type PluginRow, useFindPlugin, useHost, usePackageManager, usePlugins } from './list';
 import { type SessionPlaces, useSessionMarks, useSessionPlaces } from './session-marks';
 import { markerOf, pluginName, reasonOf, rootAction, rootText, statusOf, unmetText } from './status';
@@ -128,8 +129,7 @@ function Summary({ row }: { row: PluginRow }) {
   const toast = useToast();
   const navigate = useNavigate();
   const packageManager = usePackageManager();
-  /** 卸载确认框开着时是框里的选择 */
-  const [uninstalling, setUninstalling] = useState<{ removeConfig: boolean }>();
+  const [uninstalling, setUninstalling] = useState(false);
   const [removing, setRemoving] = useState<PluginRow>();
   const status = statusOf(row);
   const reason = reasonOf(row, useFindPlugin());
@@ -141,7 +141,7 @@ function Summary({ row }: { row: PluginRow }) {
       tr('uninstall'),
       () => changePackage('uninstall', { name: row.name, removeConfig }),
       reply => {
-        setUninstalling(undefined);
+        setUninstalling(false);
         toast({ kind: 'success', text: messageOf(reply) ?? tr('uninstalled', { name: labelOf(row) }) });
         navigate(paths.plugins);
       },
@@ -187,7 +187,7 @@ function Summary({ row }: { row: PluginRow }) {
         )}
         <LogsLink source={row.instanceId} />
         {row.instanceId === row.name ? (
-          <Button variant="text" danger disabled={locked} onClick={() => setUninstalling({ removeConfig: false })}>
+          <Button variant="text" danger disabled={locked} onClick={() => setUninstalling(true)}>
             {tr('uninstall')}
           </Button>
         ) : (
@@ -196,36 +196,15 @@ function Summary({ row }: { row: PluginRow }) {
           </Button>
         )}
       </div>
-      <Dialog
-        open={uninstalling !== undefined}
-        title={tr('uninstallConfirm', { name: labelOf(row) })}
-        onClose={() => setUninstalling(undefined)}
-        footer={
-          uninstalling && (
-            <>
-              <Button data-autofocus onClick={() => setUninstalling(undefined)}>
-                {tr('cancel')}
-              </Button>
-              <Button
-                variant="primary"
-                danger
-                busy={busy === 'uninstall'}
-                onClick={() => void uninstall(uninstalling.removeConfig)}
-              >
-                {tr('uninstall')}
-              </Button>
-            </>
-          )
-        }
-      >
-        {uninstalling && (
-          <UninstallWarning
-            name={row.name}
-            removeConfig={uninstalling.removeConfig}
-            onRemoveConfig={removeConfig => setUninstalling({ removeConfig })}
-          />
-        )}
-      </Dialog>
+      {uninstalling && (
+        <UninstallDialog
+          label={labelOf(row)}
+          name={row.name}
+          busy={busy === 'uninstall'}
+          onClose={() => setUninstalling(false)}
+          onConfirm={uninstall}
+        />
+      )}
       <RemoveInstanceDialog target={removing} current={row} action={action} onClose={() => setRemoving(undefined)} />
     </div>
   );
@@ -254,17 +233,20 @@ interface RemoveInstanceDialogProps {
 /** 移除一个后缀实例：先确认，它的配置一并从配置文件删除；移除的是正在看的实例时回到主实例 */
 function RemoveInstanceDialog({ target, current, action, onClose }: RemoveInstanceDialogProps) {
   const navigate = useNavigate();
-  const remove = (plugin: PluginRow) =>
-    action.run(
+  const begin = useLatestRequest(target);
+  const remove = (plugin: PluginRow) => {
+    const active = begin();
+    return action.run(
       'remove-instance',
       tr('removeInstance'),
       () => deleteJson(`/api/plugins/${enc(plugin.instanceId)}/instance`),
       () => {
-        onClose();
+        if (active()) onClose();
         if (plugin.instanceId === current.instanceId) navigate(paths.plugin(current.name));
       },
       plugin.instanceId,
     );
+  };
   return (
     <Dialog
       open={target !== undefined}
@@ -300,10 +282,16 @@ function ConfigSection({
   schema: Localized<WireConfigSchema>;
   places?: SessionPlaces;
 }) {
-  const { refresh } = usePlugins();
+  const { refresh, error } = usePlugins();
+  const [waiting, setWaiting] = useState(false);
   const [result, setResult] = useState<string>();
   // 写进配置文件之后换上新的表单：重取的配置一样（无改动）时也换。别处改了配置由表单自己处理，不重挂
   const [generation, setGeneration] = useState(0);
+  // 配置已写入，等插件列表读取成功才能换底稿。期间保留提交的值，避免重复提交整组或密钥。
+  if (waiting && !error) {
+    setWaiting(false);
+    setGeneration(n => n + 1);
+  }
   return (
     <section id="config" className="page-block">
       <ConfigForm
@@ -312,12 +300,21 @@ function ConfigSection({
         schema={schema}
         places={places}
         result={result}
+        waiting={waiting}
         onSaved={async message => {
           await refresh();
           setResult(message);
-          setGeneration(n => n + 1);
+          setWaiting(true);
         }}
       />
+      {waiting && error && (
+        <p className="fetch-error" role="alert">
+          {tr('configRefreshFailed', { error: error.message })}
+          <Button variant="text" onClick={() => void refresh()}>
+            {tr('retry')}
+          </Button>
+        </p>
+      )}
     </section>
   );
 }
@@ -482,9 +479,8 @@ function ServicePreferences({ row, places }: { row: PluginRow; places?: SessionP
         (settings && backingOf(service.name) !== undefined)),
   );
   if (!error && shown.length === 0) return null;
-  const base = (name: string) => `/api/plugins/${enc(row.instanceId)}/services/${enc(name)}/prefer`;
   const save = (name: string) => async (contextId: unknown) => {
-    await savePreference(base(name), contextId);
+    await savePreference(`/api/plugins/${enc(row.instanceId)}/services/${enc(name)}/prefer`, contextId);
     await refresh();
   };
   return (
@@ -666,6 +662,7 @@ function Instances({ row }: { row: PluginRow }) {
         <div className="plugin-instance-input">
           <input
             id={inputId}
+            disabled={busy === 'create-instance'}
             value={suffix}
             placeholder={tr('newInstancePlaceholder')}
             aria-invalid={problem ? true : undefined}

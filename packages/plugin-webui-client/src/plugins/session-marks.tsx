@@ -76,8 +76,8 @@ export function useSessionMarks(
   const [open, setOpen] = useState(false);
   if (!settings || field.session === undefined) return {};
   const found = places && 'overrides' in places ? places : undefined;
-  const entries = found?.overrides.get(key);
-  const count = entries?.length ?? 0;
+  const entries = found?.overrides.get(key) ?? [];
+  const count = entries.length;
   return {
     badges: (
       <>
@@ -96,11 +96,11 @@ export function useSessionMarks(
         )}
       </>
     ),
-    list: open && count > 0 && (
+    list: open && found && count > 0 && (
       <ul className="session-marks" aria-label={tr('otherPlaces', { count })}>
-        {entries?.map(entry => (
+        {entries.map(entry => (
           <li key={JSON.stringify(entry.target)}>
-            <Link to={addressOf(entry.target)}>{whereOf(entry.target, found?.order ?? [], found?.layers ?? [])}</Link>
+            <Link to={addressOf(entry.target)}>{whereOf(entry.target, found.order, found.layers)}</Link>
             <span className="session-marks-value">{formatValue(field, entry.value)}</span>
           </li>
         ))}

@@ -36,6 +36,7 @@ export function LayerRows({
         <SettingRows
           rows={rows}
           layer={layer.scope}
+          layerLabel={sourceTitle(order, layer.scope, at)}
           own
           originOf={source => tr('originFrom', { layer: sourceTitle(order, source, at) })}
           invalidOf={source =>

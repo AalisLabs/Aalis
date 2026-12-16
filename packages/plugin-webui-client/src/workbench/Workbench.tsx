@@ -20,13 +20,20 @@ import { Menu } from '../components/Menu';
 import { Panel } from '../components/Panel';
 import { Tabs } from '../components/Tabs';
 import { useToast } from '../components/Toast';
-import { useConnection, useFeatures, useSessionClient } from '../connection';
+import { useConnection } from '../connection';
 import { AttentionSummary } from '../health/AttentionList';
 import { GetStarted } from '../health/GetStarted';
 import { composing, shortcutLabel } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import { RequestError, type SessionClient, type SessionSummary, unlessLost } from '../protocol/session-client';
+import {
+  ConnectionLostError,
+  isNotFound,
+  RequestError,
+  type SessionClient,
+  type SessionSummary,
+  unlessLost,
+} from '../protocol/session-client';
 import { paths, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
 import { useMine } from '../sessions/mine';
@@ -98,7 +105,7 @@ const NewSessionPage = memo(function NewSessionPage({
   target?: string;
   home?: string;
 }) {
-  const client = useSessionClient();
+  const { session: client, features } = useConnection();
   const navigate = useNavigate();
   const phone = usePhone();
   // 建好了、消息没发出去时，再发用同一个会话，不另建；换了工作区的另建，各记各的（同一页里换着查询串来回，回到先前
@@ -106,10 +113,8 @@ const NewSessionPage = memo(function NewSessionPage({
   // 这一次要建在的工作区（不带即默认工作区的键）就是服务端回的、它实际落在的那个。后一半认的是「不带」与「带着默认
   // 工作区的键」同一处：先在不带工作区的页面建、再到带着默认工作区的键的页面发，列表还没到时也认得出；反过来
   // 要等列表到了、知道默认工作区的键才认得出
-  // 写进去的设置记在 written 里，同一个会话再发时只补写变了的
   const created = useRef<Array<{ asked?: string; place?: string; id: string; written: Map<string, SettingEdit> }>>([]);
   const shell = useShell();
-  const features = useFeatures();
   const place = target ?? home;
   const settings = useNewSessionSettings(place);
   const stillHere = useStillHere();
@@ -128,8 +133,13 @@ const NewSessionPage = memo(function NewSessionPage({
       made = { asked: target, place: session.place?.key, id: session.id, written: new Map() };
       created.current.push(made);
     }
-    await writeEdits(client, made.id, settings.edits, made.written);
-    await client.request('turn/send', { sessionId: made.id, content, attachments });
+    try {
+      await writeEdits(client, made.id, settings.edits, made.written);
+      await client.request('turn/send', { sessionId: made.id, content, attachments });
+    } catch (error) {
+      if (isNotFound(error)) created.current = created.current.filter(each => each !== made);
+      throw error;
+    }
     const index = created.current.indexOf(made);
     if (index === -1) return;
     created.current.splice(index, 1);
@@ -203,8 +213,8 @@ const NewSessionPage = memo(function NewSessionPage({
 });
 
 /**
- * 把新会话页改过的几项写进刚建的会话这一层：只写与上次写进去的不同的，上次写了、这次不在的（恢复了继承）写 null。写不进去时
- * 抛错（写明是哪一项），消息不发；写进去的记进 written
+ * 首发前写入新会话的设置，失败时不发消息。written 记下已写入的值和断线时结果未定的键。
+ * 再发时只补写变动或未定的项，恢复继承的写 null。
  */
 async function writeEdits(
   client: SessionClient,
@@ -222,6 +232,9 @@ async function writeEdits(
     try {
       await client.request('session/config/update', { sessionId, plugin, key, value });
     } catch (err) {
+      if (isNotFound(err)) throw err;
+      // 断线时写入可能已经生效。保留键，下一次无论继续覆盖还是恢复继承都要明确写入。
+      if (err instanceof ConnectionLostError) written.set(editKey(change), { ...change, value: null });
       throw new Error(tr('settingNotApplied', { label, error: (err as Error).message }));
     }
     if (value === null) written.delete(editKey(change));
@@ -267,9 +280,7 @@ function Where({ summary }: { summary: SessionSummary }) {
 }
 
 function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostPanelTab; panel?: PageRef }) {
-  const client = useSessionClient();
-  const { approvals } = useConnection();
-  const features = useFeatures();
+  const { session: client, features, approvals } = useConnection();
   const phone = usePhone();
   const shell = useShell();
   const navigate = useNavigate();
@@ -328,7 +339,8 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
 
   // 看着会话时，她的回复不算未读（只有「我的」区有未读）
   const { pathname } = useLocation();
-  const unread = summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
+  const unread =
+    live.snapshotId > 0 && !live.error && summary?.unread === true && (!phone || phoneColumn(pathname) === 'main');
   useEffect(() => {
     if (!unread) return;
     const markSeen = () => {

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { CircleStop, Ellipsis, Send } from 'lucide-react';
 import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Badge } from '../../packages/plugin-webui-client/src/components/Badge.js';
 import { Button } from '../../packages/plugin-webui-client/src/components/Button.js';
 import { Dialog } from '../../packages/plugin-webui-client/src/components/Dialog.js';
@@ -22,7 +22,7 @@ import { watchHeldEnter } from '../../packages/plugin-webui-client/src/keys.js';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { getJson } from '../../packages/plugin-webui-client/src/rest.js';
 import { clock, stubPlatform } from '../helpers/browser.js';
-import { choose, installDialog } from './harness.js';
+import { choose, setupDialogs } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
 // 基础组件：键盘可达、焦点可见、读屏标签，以及各组件自己的行为（Toast 的计时、Menu 的方向键、Table 的筛选与全选）
@@ -89,11 +89,7 @@ describe('英文界面', () => {
 });
 
 describe('Dialog', () => {
-  let restoreDialog: () => void;
-  beforeAll(() => {
-    restoreDialog = installDialog();
-  });
-  afterAll(() => restoreDialog());
+  setupDialogs();
 
   function Confirm({ onClose }: { onClose: () => void }) {
     const [open, setOpen] = useState(false);
@@ -956,11 +952,7 @@ describe('Select', () => {
   });
 
   describe('在模态对话框里', () => {
-    let restoreDialog: () => void;
-    beforeAll(() => {
-      restoreDialog = installDialog();
-    });
-    afterAll(() => restoreDialog());
+    setupDialogs();
 
     it('弹层挂在对话框里（对话框外面的东西点不到），Esc 只关弹层、不关对话框', () => {
       const onClose = vi.fn();
@@ -1203,4 +1195,16 @@ it('长列表过滤框里组字按回车只上屏，不选项', () => {
   fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 });
   expect(screen.getByRole('searchbox')).toBe(search);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it('选择器开着时可选项从十项减至一项，隐藏的筛选词不能让唯一的项消失', () => {
+  const options = Array.from({ length: 10 }, (_, i) => ({ value: String(i), label: `型号${i}` }));
+  const show = (n: number) => <Select value="0" options={options.slice(0, n)} onChange={() => {}} />;
+  const view = render(show(10));
+  fireEvent.click(screen.getByRole('combobox'));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '型号9' } });
+  expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual(['型号9']);
+  view.rerender(show(1));
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryAllByRole('option').map(node => node.textContent)).toEqual(['型号0']);
 });

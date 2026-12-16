@@ -8,17 +8,16 @@ import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { StatusText } from '../components/StatusText';
-import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { compactNumber, duration, partsText } from '../format';
 import { text, tr } from '../language';
-import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import type { BackgroundTask, SessionSummary } from '../protocol/session-client';
+import type { BackgroundTask, SessionClient, SessionSummary } from '../protocol/session-client';
 import { paths } from '../routes';
 import { useSessionList } from '../sessions/live-list';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { usePhone } from '../shell/Shell';
 import { t } from '../texts';
+import { useSessionAction } from '../workbench/session-action';
 import { openableLocalUrl } from './loopback';
 import { useBackground } from './tasks';
 import './Background.css';
@@ -126,38 +125,16 @@ function TaskStatus({ task }: { task: BackgroundTask }) {
 }
 
 /** 停止按钮：不弹确认，请求在途时不能再按，失败写进 Toast；停下来的状态等推送 */
-function useStop(stop: () => Promise<unknown>) {
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [busy, setBusy] = useState(false);
-  const onClick = async () => {
-    setBusy(true);
-    try {
-      await stop();
-    } catch (err) {
-      toast({
-        kind: 'danger',
-        text: tr('actionFailed', { action: t('stop'), error: (err as Error).message }),
-        source: sessions,
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, onClick };
-}
-
-export function StopButton({ label, stop }: { label: string; stop(): Promise<unknown> }) {
-  const { busy, onClick } = useStop(stop);
+export function StopButton({ label, stop }: { label: string; stop(client: SessionClient): Promise<unknown> }) {
+  const { busy, onClick } = useSessionAction(t('stop'), stop);
   return <IconButton icon={CircleStop} label={label} disabled={busy} onClick={onClick} />;
 }
 
 function StopTask({ task }: { task: BackgroundTask }) {
-  const client = useSessionClient();
   return (
     <StopButton
       label={tr('stopNamed', { name: taskName(task) })}
-      stop={() => client.request('background/stop', { taskId: task.id })}
+      stop={client => client.request('background/stop', { taskId: task.id })}
     />
   );
 }
@@ -276,7 +253,6 @@ function childState(
 
 /** 子会话的一行：状态、标题、耗时（建会话到最近一轮结束，在跑的走到此刻）与 token；点行打开它，在跑的可以停 */
 function ChildRow({ session, children }: { session: SessionSummary; children?: ReactNode }) {
-  const client = useSessionClient();
   const state = childState(session);
   const ended = session.lastTurn?.endedAt;
   const took = active(session) ? (
@@ -302,7 +278,7 @@ function ChildRow({ session, children }: { session: SessionSummary; children?: R
         active(session) && (
           <StopButton
             label={tr('stopNamed', { name: session.title })}
-            stop={() =>
+            stop={client =>
               Promise.all([
                 client.request('turn/abort', { sessionId: session.id }),
                 client.request('background/stopAll', { sessionId: session.id }),
@@ -331,13 +307,17 @@ function Ended({ count, children }: { count: number; children: ReactNode }) {
   );
 }
 
-/** 一个子会话与它下面各级的子会话：有子会话的再往下取一层，在跑的在前 */
-function ChildNode({ session }: { session: SessionSummary }) {
-  return <ChildRow session={session}>{session.childCount > 0 && <Children parentId={session.id} />}</ChildRow>;
+function useChildren(parent: SessionSummary) {
+  return useSessionList({ parentId: parent.id, archived: parent.archived });
 }
 
-function Children({ parentId }: { parentId: string }) {
-  const list = useSessionList({ parentId });
+/** 一个子会话与它下面各级的子会话：有子会话的再往下取一层，在跑的在前 */
+function ChildNode({ session }: { session: SessionSummary }) {
+  return <ChildRow session={session}>{session.childCount > 0 && <Children parent={session} />}</ChildRow>;
+}
+
+function Children({ parent }: { parent: SessionSummary }) {
+  const list = useChildren(parent);
   if (list.error) return <SessionsFetchError what={tr('childSessions')} error={list.error} retry={list.retry} />;
   if (!list.sessions?.length) return null;
   const rows = [...list.sessions.filter(active), ...list.sessions.filter(child => !active(child))];
@@ -351,7 +331,7 @@ function Children({ parentId }: { parentId: string }) {
 }
 
 function ChildGroup({ session }: { session: SessionSummary }) {
-  const list = useSessionList({ parentId: session.id });
+  const list = useChildren(session);
   const children = list.sessions ?? [];
   const open = [...children.filter(active), ...children.filter(child => !active(child) && !ended(child))];
   const done = children.filter(ended);
@@ -407,10 +387,11 @@ interface BackgroundTabProps {
 
 /** 会话面板的「后台」标签：顶上「全部停止」（有在跑的才有），下面子会话与工具调用两组；桌面上日志在这里打开 */
 export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps) {
-  const client = useSessionClient();
   const phone = usePhone();
   const background = useBackground();
-  const stopAll = useStop(() => client.request('background/stopAll', { sessionId: session.id }));
+  const stopAll = useSessionAction(t('stop'), client =>
+    client.request('background/stopAll', { sessionId: session.id }),
+  );
   const shown = phone ? undefined : tasks.find(task => task.id === log);
   if (shown) {
     return (
@@ -535,13 +516,13 @@ export function RunningBelow({ session }: { session: SessionSummary }) {
           ))}
         </List>
       )}
-      {session.childCount > 0 && <RunningChildren parentId={session.id} />}
+      {session.childCount > 0 && <RunningChildren parent={session} />}
     </>
   );
 }
 
-function RunningChildren({ parentId }: { parentId: string }) {
-  const list = useSessionList({ parentId });
+function RunningChildren({ parent }: { parent: SessionSummary }) {
+  const list = useChildren(parent);
   if (list.error) return <SessionsFetchError what={tr('childSessions')} error={list.error} retry={list.retry} />;
   const running = list.sessions?.filter(active) ?? [];
   if (running.length === 0) return null;

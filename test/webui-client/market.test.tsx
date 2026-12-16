@@ -4,12 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { choose, type Harness, installDialog, main, renderApp, restCalls } from './harness.js';
+import { choose, type Harness, main, renderApp, restCalls, setupDialogs } from './harness.js';
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
+setupDialogs();
 beforeEach(() => {
-  restoreDialog = installDialog();
   FakeWebSocket.install();
   stubPlatform('MacIntel');
   stubViewport(1440);
@@ -17,7 +16,6 @@ beforeEach(() => {
 afterEach(() => {
   app?.close();
   app = undefined;
-  restoreDialog();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -641,4 +639,27 @@ it('从详情指定版本更新，预检失败时应能逐条看到冲突', asyn
   await screen.findByText('预检失败');
   expect(document.body.textContent).toContain('依赖甲版本不符');
   expect(document.body.textContent).toContain('依赖乙版本不符');
+});
+
+it('从含 Beta 渠道发起安装，确认时提交该渠道与选中版本', async () => {
+  const item = { ...pkg('zz-package'), version: '1.1.0-beta.1' };
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [], total: 0 },
+      [first.replace('stable', 'beta')]: { packages: [item], total: 1 },
+      '/api/marketplace/depgraph?name=zz-package&version=1.1.0-beta.1': emptyGraph(item.name),
+      '/api/marketplace/install': { ok: true, plugin: item.name },
+    },
+  );
+  choose(screen.getByRole('combobox', { name: '发行渠道' }), '含 Beta');
+  fireEvent.click(await screen.findByRole('button', { name: '安装' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }));
+  await act(async () => {});
+  expect(restCalls().find(call => call.path === '/api/marketplace/install')?.body).toMatchObject({
+    name: item.name,
+    version: item.version,
+    channel: 'beta',
+  });
 });

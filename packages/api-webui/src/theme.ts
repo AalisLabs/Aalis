@@ -5,8 +5,7 @@
 // 取本包的字典（BUILTIN_THEME_NAMES），界面按读者语言渲染。第三方主题照着改了再导入，插件提供的主题也只交同一种数据，
 // 三者都经 parseTheme 校验（内置主题以 id 作名字）。导入的与插件提供的主题名是数据，照原文显示。
 //
-// 令牌名是公开契约：主题只能写 THEME_TOKENS 里的名字，界面的样式只引用这些名字。改名会打破已有的主题，
-// 所以按格式版本迁移，迁不了的拒收并说明。
+// 令牌名是公开契约：主题只能写 THEME_TOKENS 里的名字，界面的样式只引用这些名字。主题文件只接受当前格式版本。
 //
 // 插件经贡献点 `webui:theme` 提供主题（ThemeContribution），webui-server 经 GET /api/themes 列出校验过的，
 // 插件停用就随之撤回；设置「外观」的主题选择里与内置、导入的主题并列。
@@ -26,7 +25,7 @@ import neutralLight from './themes/neutral-light.json' with { type: 'json' };
 
 /** 主题文件的格式名 */
 export const THEME_FILE_FORMAT = 'aalis-theme';
-/** 主题文件的格式版本：令牌表改名时加一，旧版本的文件按版本迁移 */
+/** 主题文件的格式版本：令牌表改名时加一 */
 export const THEME_FILE_VERSION = 1;
 
 /** 名字最多这么多个字，按纯文本显示 */
@@ -130,7 +129,7 @@ export interface Theme {
   colors: Record<ThemeToken, string>;
 }
 
-/** 校验的结果：不合格式时列出全部原因，原因是本包字典里的文字对象，界面按读者语言渲染、日志取原文 */
+/** 校验的结果：原因是本包字典里的文字对象，界面按读者语言渲染、日志取原文 */
 export type ThemeParseResult = { ok: true; theme: Theme } | { ok: false; errors: TextRef[] };
 
 /**
@@ -187,7 +186,7 @@ export const DEFAULT_THEMES: Readonly<Record<ThemeKind, BuiltinThemeId>> = { dar
 const TOKEN_SET: ReadonlySet<string> = new Set(THEME_TOKENS);
 const FILE_FIELDS = new Set(['format', 'version', 'name', 'kind', 'colors']);
 
-/** 校验一份主题文件（已按 JSON 解析）：不合格式的列出全部原因 */
+/** 校验一份主题文件（已按 JSON 解析）：对象、格式名与版本依次通过检查后，汇总其余问题 */
 export function parseTheme(value: unknown): ThemeParseResult {
   if (!isRecord(value)) return { ok: false, errors: [t('themeNotObject')] };
   if (value.format !== THEME_FILE_FORMAT) {

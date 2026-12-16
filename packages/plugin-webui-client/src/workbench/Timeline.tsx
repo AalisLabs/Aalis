@@ -28,10 +28,8 @@ import './Timeline.css';
 // 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、被打断、出错、没有回复）写在
 // 这一轮最后一段的末尾，最近一轮被打断、没在跑时在它下面写原因与「继续」，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚
 // 什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
-// 挨着的同一批工具调用（会话协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，点开才渲染里面的条目；思考、
-// 写给用户的正文与别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后
-// 一段末尾那一批，不收，免得藏掉要看的东西。只为找工具的调用（lookup）不占行，失败的与等审批的除外。终端照同一条规则，见
-// test/architecture/tool-call-fold-parity.test.ts。回合收尾后，相邻的思考与调用（含找工具的调用）另收成一段，展开按原顺序看。
+// 回合进行时按批次收起工具调用，末尾一批、有失败或待审批等需要直接查看的批次保持展开。查找工具的调用不占行，失败与待审批的除外。
+// 回合结束后按连续的思考与调用收起处理过程，跨批次保留查找与失败记录。正文、待审批和仍需直接展示的后台任务隔开处理过程。
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
@@ -208,14 +206,14 @@ interface TimelineProps {
   openLog(taskId: string): void;
 }
 
-/** 时间线里各层共用的参数：Timeline 收到的，加上由条目得出的 */
-interface EntriesProps extends TimelineProps {
+type TurnState = Pick<TimelineProps, 'personal' | 'interrupted' | 'reason'>;
+interface EntriesProps extends Omit<TimelineProps, 'items' | 'restore' | 'rewind' | keyof TurnState> {
   /** 被撤回的消息：已加载的撤回通知的 target */
   recalled: ReadonlySet<string>;
 }
 
-export function Timeline(props: TimelineProps) {
-  const { items, before, loadEarlier } = props;
+export function Timeline({ items, restore, rewind, ...props }: TimelineProps) {
+  const { before, loadEarlier } = props;
   const blocks = useMemo(() => {
     const all = toBlocks(items);
     const counts = silentCounts(all);
@@ -229,7 +227,7 @@ export function Timeline(props: TimelineProps) {
   const lastTurn = useMemo(() => items.findLast(item => item.kind === 'turn'), [items]);
   const latest = lastTurn?.turnId;
   const [rewinding, setRewinding] = useState<RewindTarget>();
-  const checkpoints = useMemo(() => new Map(props.rewind?.turns.map(turn => [turn.turnId, turn])), [props.rewind]);
+  const checkpoints = useMemo(() => new Map(rewind?.turns.map(turn => [turn.turnId, turn])), [rewind]);
   const undo = useRewindUndo(props.sessionId);
   return (
     <section className="timeline" aria-label={tr('conversation')}>
@@ -273,7 +271,7 @@ export function Timeline(props: TimelineProps) {
       <RewindDialog
         sessionId={props.sessionId}
         target={rewinding}
-        restore={props.restore}
+        restore={restore}
         onClose={() => setRewinding(undefined)}
       />
     </section>
@@ -287,7 +285,7 @@ export function Timeline(props: TimelineProps) {
 function Processing({ since }: { since: number | undefined }) {
   const now = useNow(since !== undefined);
   return (
-    <div className="notice timeline-processing">
+    <div className="notice">
       <LoaderCircle aria-hidden className="spin" />
       <p>
         {since === undefined ? tr('processing') : tr('processingFor', { duration: duration(Math.max(0, now - since)) })}
@@ -316,7 +314,7 @@ function Earlier({ load }: { load(): Promise<void> }) {
   );
 }
 
-interface TurnBlockProps extends EntriesProps {
+interface TurnBlockProps extends EntriesProps, TurnState {
   block: Block;
   last: boolean;
   /** 时间线里最近一轮的回合 id */
@@ -330,7 +328,19 @@ interface TurnBlockProps extends EntriesProps {
   onUndo(): void;
 }
 
-function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUndo, ...props }: TurnBlockProps) {
+function TurnBlock({
+  block,
+  last,
+  latestTurn,
+  silent,
+  checkpoint,
+  onRewind,
+  onUndo,
+  personal,
+  interrupted,
+  reason,
+  ...props
+}: TurnBlockProps) {
   const features = useFeatures();
   const { tasks } = useBackground();
   const settled = block.turn === undefined || block.turn.outcome !== undefined;
@@ -338,7 +348,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
   // 改过文件、没回滚过的能回滚文件，回滚过、没撤销的能撤销，有对话的能删对话
   const files = checkpoint?.files === true && !checkpoint.undo;
-  const range = props.personal === true;
+  const range = personal === true;
   const canRewindFiles = files || (range && checkpoint?.chat);
   const choices = [
     ...(canRewindFiles ? [{ label: tr(range ? 'rangeCode' : 'rewindCode'), onSelect: () => onRewind('code') }] : []),
@@ -359,8 +369,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   const rewindable = features.rewind && choices.length > 0 && recorded && settled && !props.running && !block.idle;
   const outcomeText = outcomeLine(block, silent);
   // 最近一轮被打断、没在跑：结局下面写原因与「继续」
-  const resumable =
-    props.interrupted && outcomeOf(block) === 'interrupted' && block.turnId === latestTurn && features.send;
+  const resumable = interrupted && outcomeOf(block) === 'interrupted' && block.turnId === latestTurn && features.send;
   return (
     <div className="turn">
       {block.source !== undefined && <p className="message-meta">{tr('messageFrom', { source: block.source })}</p>}
@@ -379,7 +388,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
       )}
       {resumable && (
         <div className="turn-resume">
-          {props.reason && <p className="turn-outcome">{props.reason}</p>}
+          {reason && <p className="turn-outcome">{reason}</p>}
           <ContinueButton sessionId={props.sessionId} method="turn/resume" />
         </div>
       )}

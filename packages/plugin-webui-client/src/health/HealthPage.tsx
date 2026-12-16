@@ -122,7 +122,6 @@ function Running() {
 
 /** 一个有后台工作的会话：链到它的「后台」标签，行尾停它下面的全部后台工作 */
 function RunningSession({ session }: { session: SessionSummary }) {
-  const client = useSessionClient();
   return (
     <ListItem
       to={paths.session(session.id, 'background')}
@@ -132,7 +131,7 @@ function RunningSession({ session }: { session: SessionSummary }) {
       action={
         <StopButton
           label={tr('stopAllIn', { name: session.title })}
-          stop={() => client.request('background/stopAll', { sessionId: session.id })}
+          stop={client => client.request('background/stopAll', { sessionId: session.id })}
         />
       }
     >

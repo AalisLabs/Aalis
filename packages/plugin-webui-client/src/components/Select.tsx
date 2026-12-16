@@ -48,6 +48,7 @@ export function Select({ value, options, onChange, placeholder, variant, note, c
   const [filter, setFilter] = useState('');
   const [active, setActive] = useState<string>();
   const filtering = options.length >= FILTER_FROM;
+  if (!filtering && filter) setFilter('');
   const needle = lower(filter.trim());
   const shown = needle ? options.filter(option => lower(option.label).includes(needle)) : options;
   const enabled = shown.filter(option => !option.disabled);

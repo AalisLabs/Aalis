@@ -120,7 +120,7 @@ export function SessionPanel({
           <FramePage key={current.key} page={current.page} sessionId={sessionId} reloads={reloads} reload={reload} />
         ) : (
           <PageScope key={current.key} page={current.page} sessionId={sessionId} version={reloads}>
-            <PageContent page={current.page} />
+            <PageContent />
           </PageScope>
         ))}
     </Tabs>

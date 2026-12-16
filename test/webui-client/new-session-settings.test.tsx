@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMethodParams, SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -8,7 +8,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   LAYER_ORDER,
   lists,
   main,
@@ -16,6 +15,7 @@ import {
   renderApp,
   requests,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -29,12 +29,8 @@ import { row } from './items.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -316,4 +312,51 @@ it('新会话编辑了人设后直接点发送，第一轮发出前写入本次�
     .filter(([method]) => method !== 'session/create')
     .map(([method]) => method);
   expect(order).toEqual(['session/config/update', 'turn/send']);
+});
+
+async function sendWithOverride() {
+  let created = 0;
+  const field = row('plain', {
+    field: { type: 'boolean', label: '纯文字', default: false },
+    effective: false,
+    source: 'default',
+  });
+  app = await renderApp('/', {
+    'sessions/list': lists(() => []),
+    'session/config/layer/get': () => ({ items: [field] }),
+    'session/create': () => ({ session: summary(`fresh${++created}`) }),
+  });
+  fireEvent.click(screen.getByRole('switch', { name: '纯文字' }));
+  await act(async () => {});
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ sessionId: 'fresh1', key: 'plain', value: true }]);
+  return app;
+}
+
+it('新会话设置已写入但回执丢失，恢复继承重发时要去掉服务端的覆盖', async () => {
+  const current = await sendWithOverride();
+  // 服务端已经写入，断线丢掉了回执。
+  act(() => current.session.reconnect());
+  await current.reconnect();
+  fireEvent.click(screen.getByRole('button', { name: '恢复继承' }));
+  await act(async () => {});
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update')).toMatchObject([{ sessionId: 'fresh1', key: 'plain', value: null }]);
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'fresh1' }]);
+  await act(async () => server().reply('turn/send', {}));
+});
+
+it('首发写设置时会话已删除，再发会新建会话并重新写入改动', async () => {
+  await sendWithOverride();
+  await act(async () => server().fail('session/config/update', '会话已删除', 'not-found'));
+  expect(requests('turn/send')).toEqual([]);
+  sendText('开场');
+  await act(async () => {});
+  expect(requests('session/config/update').at(-1)).toMatchObject({ sessionId: 'fresh2', value: true });
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  expect(requests('turn/send')).toMatchObject([{ sessionId: 'fresh2' }]);
+  await act(async () => server().reply('turn/send', {}));
 });

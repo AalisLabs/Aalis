@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   lists,
   renderApp,
   room,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -59,12 +59,8 @@ vi.mock('../../packages/plugin-webui-client/src/workbench/Composer.tsx', async i
 });
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

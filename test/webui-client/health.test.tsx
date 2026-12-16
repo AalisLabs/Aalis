@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
 import type { AttentionItem, LogFilter } from '../../packages/api-webui/src/index.js';
 import { SERVICE_ABSENT } from '../../packages/plugin-webui-client/src/connection.js';
@@ -17,7 +17,6 @@ import {
   type FakeRest,
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   language,
   listRequests,
   lists,
@@ -27,6 +26,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { AT, backgroundTask } from './items.js';
@@ -38,12 +38,8 @@ import { AT, backgroundTask } from './items.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -801,4 +797,35 @@ it('管理连接断开时发起前翻，重连后翻页结果只属于发起时�
   await screen.findByText('错误记录');
   await act(async () => older.resolve([entry(1, 'info', 'aalis:zz', '前一页普通记录')]));
   expect(Array.from(document.querySelectorAll('.log-message'), e => e.textContent)).toEqual(['错误记录']);
+});
+
+it('重连已开始取最新日志时前翻，结果不能在新列表中间留下缺口', async () => {
+  const older = deferred<unknown>();
+  const tail = deferred<unknown>();
+  const batch = (start: number) =>
+    Array.from({ length: 200 }, (_, i) => ({
+      ...entry(start + i, 'info', 'aalis:zz', `记录${start + i}`),
+      timestamp: '2026-10-04T09:00:00.000+08:00',
+    }));
+  let n = 0;
+  app = await renderApp(
+    '/health/logs',
+    {},
+    {
+      '/api/logs/tail?limit=200': () => (++n === 1 ? batch(201) : tail.promise),
+      '/api/logs/range?limit=200&before=201': () => older.promise,
+    },
+  );
+  expect(screen.getByText('记录201')).toBeTruthy();
+  act(() => FakeWebSocket.at('/admin').drop());
+  act(() => window.dispatchEvent(new Event('online')));
+  await act(async () => FakeWebSocket.at('/admin').open());
+  expect(n).toBe(2);
+  const earlier = screen.queryByRole('button', { name: '更早的日志' });
+  if (earlier) fireEvent.click(earlier);
+  await act(async () => tail.resolve(batch(211)));
+  await act(async () => older.resolve(batch(1)));
+  const nums = Array.from(document.querySelectorAll('.log-message'), el => Number(el.textContent?.slice(2)));
+  expect(nums.at(-1)).toBe(410);
+  expect(nums.filter((n, i) => i > 0 && n !== nums[i - 1] + 1)).toEqual([]);
 });

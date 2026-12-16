@@ -148,7 +148,7 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
       .then(
         earlier =>
           setState(last =>
-            !controller.signal.aborted && last.loaded
+            !controller.signal.aborted && last.loaded?.entries[0]?.seq === first
               ? {
                   ...last,
                   loaded: { entries: [...earlier, ...last.loaded.entries].slice(-KEEP), more: earlier.length === PAGE },

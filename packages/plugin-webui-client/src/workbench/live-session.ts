@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type Approval, useSessionClient } from '../connection';
-import { RequestError, type SessionItem, type SessionSummary } from '../protocol/session-client';
+import { tr } from '../language';
+import { isNotFound, type SessionItem, type SessionSummary } from '../protocol/session-client';
 
-// 一个打开着的会话：订阅取快照，之后按推送更新条目（同一 itemId 覆盖，新的按 insertBefore 放、标了只换已有的不放，会话里的一步做完
-// 就拿掉，增量接在正文或输出后面），
+// 打开会话时先取快照，随后按推送更新。相同 itemId 的条目原地替换，新增条目按 insertBefore 插入。
+// 标记 replace 的补写在时间线里已有对应条目时当场替换，还没翻到时先暂存，翻到那一页时放回原位。
+// 会话里的一步做完就拿掉，增量接在正文或输出后面。
 // 摘要随 sessions/changed 更新。计划、用量、排着的输入与能回滚的回合每个会话一条、整份替换，不进时间线。重新订阅（重连、epoch
 // 变了、resync）时快照整份取代，之前翻出的更早历史一并丢掉。更早的历史按游标翻页，接在前面
 
@@ -21,6 +23,8 @@ interface LiveSession {
   snapshotId: number;
   summary?: SessionSummary;
   items: TimelineItem[];
+  /** 已收到补写、但正文还在更早历史里的条目 */
+  replacements: ReadonlyMap<string, TimelineItem>;
   /** started 之后还没 completed 的条目：正在输出的正文与思考 */
   streaming: ReadonlySet<string>;
   usage?: UsageItem;
@@ -38,12 +42,19 @@ interface LiveSession {
   removed: boolean;
 }
 
-const EMPTY: LiveSession = { snapshotId: 0, items: [], streaming: new Set(), approvals: new Map(), removed: false };
+const EMPTY: LiveSession = {
+  snapshotId: 0,
+  items: [],
+  replacements: new Map(),
+  streaming: new Set(),
+  approvals: new Map(),
+  removed: false,
+};
 
 /**
  * 条目归位：计划、用量、排着的输入与能回滚的回合另放；会话里做完的一步拿掉（它不进聊天记录，刷新之后同样没有；结果在聊天记录
  * 里的另有一条，如压缩的分隔线）；其余同一 itemId 原地覆盖，新的排在 insertBefore 那一条之前，没有那一条时接在后面，replace 为
- * 真时不放（它在还没翻出的更早历史里）
+ * 真时先记下补写，等更早的历史到达再放回原位
  */
 function place(state: LiveSession, item: SessionItem, insertBefore?: string, replace?: boolean): LiveSession {
   if (item.kind === 'usage') return { ...state, usage: item };
@@ -55,7 +66,7 @@ function place(state: LiveSession, item: SessionItem, insertBefore?: string, rep
   }
   const index = state.items.findIndex(existing => existing.itemId === item.itemId);
   if (index >= 0) return { ...state, items: state.items.with(index, item) };
-  if (replace) return state;
+  if (replace) return { ...state, replacements: new Map(state.replacements).set(item.itemId, item) };
   const ahead = state.items.findIndex(existing => existing.itemId === insertBefore);
   return { ...state, items: ahead < 0 ? [...state.items, item] : state.items.toSpliced(ahead, 0, item) };
 }
@@ -102,10 +113,7 @@ export function useLiveSession(sessionId: string) {
           return { ...next, streaming };
         }),
       delta: (itemId, text) => setState(current => appendDelta(current, itemId, text)),
-      failed: error =>
-        setState(current =>
-          error instanceof RequestError && error.reason === 'not-found' ? { ...EMPTY, error } : { ...current, error },
-        ),
+      failed: error => setState(current => (isNotFound(error) ? { ...EMPTY, error } : { ...current, error })),
     });
     const offSettled = client.on('approval/settled', ({ approvalId }) => {
       setState(current => {
@@ -132,11 +140,20 @@ export function useLiveSession(sessionId: string) {
     const { before } = state;
     if (before === undefined) return;
     const page = await client.request('session/history', { sessionId, before });
+    if (page.before === before) throw new Error(tr('historyStalled'));
     setState(current => {
       if (current.snapshotId !== state.snapshotId || current.before !== before) return current;
       const known = new Set(current.items.map(item => item.itemId));
-      const earlier = page.items.filter(inTimeline).filter(item => !known.has(item.itemId));
-      return { ...current, items: [...earlier, ...current.items], before: page.before };
+      const replacements = new Map(current.replacements);
+      const earlier = page.items
+        .filter(inTimeline)
+        .filter(item => !known.has(item.itemId))
+        .map(item => {
+          const updated = replacements.get(item.itemId);
+          replacements.delete(item.itemId);
+          return updated ?? item;
+        });
+      return { ...current, replacements, items: [...earlier, ...current.items], before: page.before };
     });
   }, [client, sessionId, state]);
 

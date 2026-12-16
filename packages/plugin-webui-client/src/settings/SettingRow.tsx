@@ -2,9 +2,11 @@ import { isBuiltinFieldType } from '@aalis/schema-config';
 import { type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
+import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { composing } from '../keys';
 import { tr } from '../language';
+import { useLatestRequest } from '../requests';
 import { FieldInput, type FieldOptions, UNREADABLE, useInputOptions } from './FieldInput';
 import { type Dependency, type Field, findOption, formatValue, isModelField, type Option, optionLabel } from './field';
 import './SettingRow.css';
@@ -20,6 +22,7 @@ import './SettingRow.css';
 
 interface SettingRowProps {
   field: Field;
+  layerLabel?: string;
   /** 生效值；哪里都没设时是字段的默认值，没有默认值时为 undefined */
   value: unknown;
   /** 名称旁的徽标：来源（配置文件、默认）或作者默认的「默认」 */
@@ -49,6 +52,7 @@ interface SettingRowProps {
 
 export function SettingRow({
   field,
+  layerLabel,
   value,
   source,
   note: extra,
@@ -61,6 +65,8 @@ export function SettingRow({
   actual,
   save,
 }: SettingRowProps) {
+  const toast = useToast();
+  const begin = useLatestRequest();
   const choices = useInputOptions(field, dependency?.value);
   const { options, names, loaded } = choices;
   const labelId = useId();
@@ -77,12 +83,21 @@ export function SettingRow({
     setError(undefined);
     setUnsaved(undefined);
     setBusy(true);
+    const current = begin();
     save(next).then(
       written => {
-        setBusy(false);
-        setUnsaved(typeof written === 'string' ? written : undefined);
-        if (keepOpen) setSelection({ field, value: next });
-        else setEditing(false);
+        const problem = typeof written === 'string' ? written : undefined;
+        if (current()) {
+          setBusy(false);
+          setUnsaved(problem);
+          if (keepOpen) setSelection({ field, value: next });
+          else setEditing(false);
+        } else if (problem !== undefined && layerLabel) {
+          toast({
+            kind: 'danger',
+            text: tr('layerUnsaved', { layer: layerLabel, label: field.label, error: problem }),
+          });
+        }
       },
       (err: Error) => {
         setBusy(false);

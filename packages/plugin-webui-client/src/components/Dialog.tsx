@@ -1,4 +1,5 @@
 import { type MouseEvent, type ReactNode, type SyntheticEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useLatestRequest } from '../requests';
 import './Dialog.css';
 
 /** 对话框打开后多久内不接受确认 */
@@ -21,17 +22,13 @@ export function useArmed(shown: unknown) {
 // 对话框关闭或换目标时作废这一轮请求对框内状态的写入，操作本身仍会完成。
 export function useDialogRequest(target: unknown) {
   const [busy, setBusy] = useState(false);
-  const current = useRef<symbol>(undefined);
-  useLayoutEffect(() => {
-    current.current = undefined;
-    setBusy(false);
-  }, [target]);
+  const start = useLatestRequest(target);
+  useLayoutEffect(() => setBusy(false), [target]);
   const begin = () => {
-    const id = Symbol();
-    current.current = id;
+    const current = start();
     setBusy(true);
     return () => {
-      if (current.current !== id) return false;
+      if (!current()) return false;
       setBusy(false);
       return true;
     };

@@ -72,10 +72,7 @@ export interface Dependency {
 
 /** 取值写成可选项接口的 dependency：模型写条目 id `<提供者实例 id>/<模型 id>`，文字原样，其余写 JSON */
 export function dependencyText(field: Field, value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  const model = isModelField(field) ? modelOf(value) : undefined;
-  if (model) return `${model.provider}/${model.model}`;
-  return typeof value === 'string' ? value : JSON.stringify(value);
+  return value === undefined ? undefined : valueKey(field, value, '/');
 }
 
 /** 一行可选项依赖的那一行（同一实例里的 dependsOn）：取它的生效值，没有时取它此刻实际在用的值；那一行不在这一组里时没有 */
@@ -95,9 +92,12 @@ const modelOf = (value: unknown) =>
     ? { provider: value.provider, model: value.model }
     : undefined;
 
-export function valueKey(field: Field, value: unknown): string {
+const modelKey = (provider: string, model: string, separator = '\n') => `${provider}${separator}${model}`;
+
+export function valueKey(field: Field, value: unknown, separator?: string): string {
   const model = isModelField(field) ? modelOf(value) : undefined;
-  return model ? `${model.provider}\n${model.model}` : typeof value === 'string' ? value : JSON.stringify(value);
+  if (model) return modelKey(model.provider, model.model, separator);
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** 字段自己的选项：静态的 options（带说明的连同说明），开关是开与关 */
@@ -149,10 +149,11 @@ export function parseOptions(models: boolean, body: unknown): Option[] {
         ? [{ ...model, label: typeof entry.provider === 'string' ? entry.provider : model.provider, capabilities }]
         : [];
     });
-    const repeated = (name: string) => entries.filter(m => m.model === name).length > 1;
+    const counts = new Map<string, number>();
+    for (const { model } of entries) counts.set(model, (counts.get(model) ?? 0) + 1);
     return entries.map(({ provider, model, label, capabilities }) => ({
-      key: `${provider}\n${model}`,
-      label: repeated(model) ? tr('modelWithProvider', { model, provider: label }) : model,
+      key: modelKey(provider, model),
+      label: counts.get(model) !== 1 ? tr('modelWithProvider', { model, provider: label }) : model,
       value: { provider, model },
       capabilities,
     }));
@@ -189,7 +190,8 @@ export function sameValue(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
   if (isRecord(a) && isRecord(b)) {
     const keys = (value: Record<string, unknown>) => Object.keys(value).filter(key => value[key] !== undefined);
-    return keys(a).length === keys(b).length && keys(a).every(key => sameValue(a[key], b[key]));
+    const left = keys(a);
+    return left.length === keys(b).length && left.every(key => sameValue(a[key], b[key]));
   }
   return false;
 }

@@ -15,6 +15,7 @@ import { useAdminRefresh, useConnection } from '../connection';
 import { text, tr } from '../language';
 import { pageName, refOf, sameRef, usePages } from '../pages/registry';
 import { useHost } from '../plugins/list';
+import { useLatestRequest } from '../requests';
 import { isRecord, useJson } from '../rest';
 import { paths } from '../routes';
 import { usePhone } from '../shell/Shell';
@@ -157,10 +158,12 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
   );
 
   const stillHere = useStillHere();
-  const change = (op: 'open-tab' | 'close-tab', tab: PanelTabRef, then: () => void) =>
+  const beginNavigation = useLatestRequest();
+  const change = (op: 'open-tab' | 'close-tab', tab: PanelTabRef, then: () => void) => {
+    const current = beginNavigation();
     void changeLayout({ op, tab }).then(
       () => {
-        if (stillHere()) then();
+        if (current() && stillHere()) then();
       },
       (err: Error) =>
         toast({
@@ -172,6 +175,7 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
           source: host,
         }),
     );
+  };
   const pathOf = (ref: PanelTabRef) =>
     'host' in ref ? paths.session(sessionId, ref.host) : paths.sessionPanel(sessionId, ref);
 

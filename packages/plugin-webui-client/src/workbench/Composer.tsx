@@ -16,7 +16,7 @@ import { Button } from '../components/Button';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
-import { useConnectionState, useFeatures, useSessionClient } from '../connection';
+import { useConnection, useConnectionState } from '../connection';
 import { speakerName } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
@@ -106,8 +106,8 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const handoff = forwarded.current?.sessionId === sessionId ? forwarded.current : undefined;
   const { text, setText, busy, error, setError, sendDraft, takeRemainder } = useDraft(sessionId, handoff?.text);
   const commandMenu = useCommandMenu(sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
-  const features = useFeatures();
-  const open = useConnectionState(useSessionClient()).status === 'open';
+  const { session, features } = useConnection();
+  const open = useConnectionState(session).status === 'open';
   const [draft] = useState<FileDraft>(() => handoff?.draft ?? { files: [] });
   const [files, show] = useState(draft.files);
   useLayoutEffect(() => {
@@ -128,7 +128,8 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const picker = useRef<HTMLInputElement>(null);
   // 连接断开时由连接横条或会话区写明原因，这里只写没有对话服务
   const disabled = !open || !features.send;
-  const empty = !text.trim() && files.length === 0;
+  const content = text.trim();
+  const empty = !content && files.length === 0;
   const ready = files.every(file => file.attachment !== undefined);
 
   const add = (list: Iterable<File>) => {
@@ -157,7 +158,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
     const sentIds = new Set(files.map(file => file.id));
     void sendDraft(async () => {
       await send(
-        text.trim(),
+        content,
         files.map(file => file.attachment as OutgoingAttachment),
         id => {
           forwarded.current = { sessionId: id, draft, text: takeRemainder() };
@@ -170,10 +171,10 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
-      commandMenu.onKeyDown(event) ||
-      event.key !== 'Enter' ||
       event.shiftKey ||
       composing(event.nativeEvent) ||
+      commandMenu.onKeyDown(event) ||
+      event.key !== 'Enter' ||
       matchMedia('(pointer: coarse)').matches
     )
       return;
@@ -372,15 +373,11 @@ export function ComposerSettings({ rows, update, at, settingsPath, openSettings 
     });
 }
 
-/** 没设的项此刻实际在用的值：声明它的插件交来的，没交时取可选项接口标的默认那一项 */
-const nowOf = (row: Row, options: readonly Option[]) =>
-  actualOf(row, options) ?? options.find(option => option.isDefault)?.label;
-
-/** 一项写出来的值：设了的写生效值（按可选项的标签），没设的写此刻实际在用的值，都没有时写声明给的「没设时」 */
-const shownOf = (row: Row, options: readonly Option[]) =>
-  row.effective === undefined
-    ? (nowOf(row, options) ?? row.field.session.unset)
-    : formatValue(row.field, row.effective, options);
+function settingText(row: Row, options: readonly Option[]) {
+  if (row.effective !== undefined) return { shown: formatValue(row.field, row.effective, options) };
+  const now = actualOf(row, options) ?? options.find(option => option.isDefault)?.label;
+  return { now, shown: now ?? row.field.session.unset };
+}
 
 /** 弹层顶上的一句：值从哪来。设了的写「来自：<来源>」，没设的写此刻的值与声明给的「没设时」 */
 function SourceNote({ row, now, at }: { row: Row; now?: string; at: ComposerSettingsProps['at'] }) {
@@ -403,7 +400,7 @@ function SettingLink({
   openSettings,
 }: { row: Row; dependency?: string } & Pick<ComposerSettingsProps, 'settingsPath' | 'openSettings'>) {
   const { known } = useComposerOptions(row.field, dependency);
-  const shown = shownOf(row, known);
+  const { shown } = settingText(row, known);
   const name = shown === undefined ? row.field.label : tr('settingValue', { label: row.field.label, value: shown });
   const value = <span className="select-value">{shown ?? row.field.label}</span>;
   if (settingsPath === undefined) {
@@ -457,6 +454,7 @@ function SettingSelect({
 }) {
   const { field } = row;
   const { options, names, error, known } = useComposerOptions(field, dependency);
+  const { now, shown } = settingText(row, known);
   const current = row.effective;
   const choices = withCurrent(field, options, current, names);
   const failed = error && tr('optionsFailed', { error: error.message });
@@ -465,9 +463,9 @@ function SettingSelect({
       variant="bare"
       aria-label={field.label}
       title={failed || field.label}
-      note={<SourceNote row={row} now={current === undefined ? nowOf(row, known) : undefined} at={at} />}
+      note={<SourceNote row={row} now={now} at={at} />}
       value={current === undefined ? undefined : valueKey(field, current)}
-      placeholder={shownOf(row, known) ?? field.label}
+      placeholder={shown ?? field.label}
       options={[...choices.map(selectOption), ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : [])]}
       onChange={key => save(row, (choices.find(option => option.key === key) as Option).value)}
     >

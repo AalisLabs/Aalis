@@ -2,7 +2,7 @@
 
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActionInputFields, DeclarativePageView } from '../../packages/api-webui/src/index.js';
 import { Cell } from '../../packages/plugin-webui-client/src/pages/cells.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
@@ -13,12 +13,12 @@ import {
   choose,
   type FakeRest,
   type Harness,
-  installDialog,
   language,
   optionsOf,
   pluginRow,
   renderApp,
   restCalls,
+  setupDialogs,
 } from './harness.js';
 import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePath, SETTINGS_PAGE } from './pages.js';
 
@@ -30,12 +30,8 @@ import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePat
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -964,7 +960,7 @@ describe('标签页', () => {
   });
 });
 
-async function openSaveForm(input: ActionInputFields, reply: unknown = {}) {
+async function openSaveForm(input: ActionInputFields, reply: unknown = {}, history: string[] = []) {
   const page: DeclarativePageView = {
     instance: 'zz',
     key: 'demo',
@@ -974,9 +970,9 @@ async function openSaveForm(input: ActionInputFields, reply: unknown = {}) {
     actions: { save: { label: '应用', effect: 'write', input } },
   };
   const path = actionPath(page, 'save');
-  app = await renderApp(pagePath(page), {}, { '/api/pages': { pages: [page] }, [path]: reply });
+  app = await renderApp([...history, pagePath(page)], {}, { '/api/pages': { pages: [page] }, [path]: reply });
   fireEvent.click(await screen.findByRole('button', { name: '应用' }));
-  return { dialog: within(screen.getByRole('dialog')), path };
+  return { app, dialog: within(screen.getByRole('dialog')), path };
 }
 
 it('页面动作显式选了空字符串选项，提交时不能省略成默认项', async () => {
@@ -1010,4 +1006,20 @@ it('页面动作在提交期间锁定输入，成功后关闭表单', async () =
 
 it.each(['time', 'countdown'] as const)('时间字段 %s 收到超出日期范围的有限数字时按文字显示', kind => {
   expect(renderToStaticMarkup(<Cell kind={kind} value={1e18} label="时间" />)).toContain('1000000000000000000');
+});
+
+it('页面动作在提交后离开页面，失败仍应有提示', async () => {
+  const save = deferred<unknown>();
+  const {
+    app: opened,
+    dialog,
+    path,
+  } = await openSaveForm({ name: { type: 'string', label: '名称' } }, () => save.promise, ['/']);
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: '记录' } });
+  fireEvent.click(dialog.getByRole('button', { name: '应用' }));
+  expect(posts(path)).toHaveLength(1);
+  opened.back();
+  await vi.waitFor(() => expect(opened.where()).toBe('/'));
+  await act(async () => save.resolve(Response.json({ error: '操作失败了' }, { status: 500 })));
+  expect(document.body.textContent).toContain('操作失败了');
 });

@@ -118,9 +118,8 @@ function ServicePreferences() {
   const { services: value, error, refetch } = useServices();
   const services = (value ?? []).filter(service => service.providers.length > 1 || service.preferred !== null);
   if (!error && services.length === 0) return null;
-  const base = (name: string) => `/api/services/${encodeURIComponent(name)}/prefer`;
   const save = (name: string) => async (contextId: unknown) => {
-    await savePreference(base(name), contextId);
+    await savePreference(`/api/services/${encodeURIComponent(name)}/prefer`, contextId);
     refetch();
   };
   return (

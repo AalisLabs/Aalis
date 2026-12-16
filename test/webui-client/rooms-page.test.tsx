@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMethodParams, SettingLayer } from '../../packages/api-session-protocol/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -10,7 +10,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   LAYER_ORDER,
   listRequests,
   optionsOf,
@@ -18,6 +17,7 @@ import {
   requests,
   room,
   server,
+  setupDialogs,
 } from './harness.js';
 import { row as settingRow } from './items.js';
 
@@ -31,12 +31,8 @@ const NOW = new Date(2026, 9, 3, 15, 0).getTime();
 const DAY = 24 * 60 * 60_000;
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

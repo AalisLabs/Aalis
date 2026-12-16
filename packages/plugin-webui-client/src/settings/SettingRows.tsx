@@ -21,6 +21,7 @@ interface SettingRowsProps {
   rows: readonly Row[];
   /** 改动写进的那一层的层名 */
   layer: string;
+  layerLabel: string;
   /** 行是这一层自己的（value 是这一层写的值），不是一个会话的 */
   own?: boolean;
   /** 来源写成值下面的一句 */
@@ -31,7 +32,7 @@ interface SettingRowsProps {
   update(row: Row, value: unknown): Promise<string | undefined>;
 }
 
-export function SettingRows({ rows, layer, own = false, originOf, invalidOf, update }: SettingRowsProps) {
+export function SettingRows({ rows, layer, layerLabel, own = false, originOf, invalidOf, update }: SettingRowsProps) {
   const names = usePluginNames();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const global = layer === 'global';
@@ -56,6 +57,7 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
       <SettingRow
         key={JSON.stringify([layer, editKey(row)])}
         field={row.field}
+        layerLabel={layerLabel}
         plugin={plugin}
         value={row.effective}
         source={isDefault ? tr('sourceDefault') : undefined}

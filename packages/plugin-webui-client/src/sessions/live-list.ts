@@ -24,7 +24,7 @@ type SessionListQuery =
   | { instance: string }
   | { platform: string }
   | { archived: true; from?: number; to?: number }
-  | { parentId: string }
+  | { parentId: string; archived: boolean }
   | { background: true };
 
 type Change = Localized<SessionNotificationParams<'sessions/changed'>>;
@@ -34,7 +34,7 @@ const PAGE_LIMIT = 200;
 const FETCH_ATTEMPTS = 3;
 
 function belongs(query: SessionListQuery, s: SessionSummary): boolean {
-  if ('parentId' in query) return s.parentId === query.parentId && !s.archived;
+  if ('parentId' in query) return s.parentId === query.parentId && s.archived === query.archived;
   if (s.parentId !== undefined) return false;
   if ('background' in query) return s.background > 0;
   if ('archived' in query) {
@@ -53,10 +53,9 @@ const rank = (s: SessionSummary) => {
 };
 
 /** 已归档的按最后一次对话从新到旧；「我的」区按状态的先后，其余按最后活动从新到旧 */
-function sorted(query: SessionListQuery, rows: Iterable<SessionSummary>): SessionSummary[] {
-  if ('archived' in query) return [...rows].sort((a, b) => talkedAt(b) - talkedAt(a));
-  const byRank = 'section' in query;
-  return [...rows].sort((a, b) => (byRank ? rank(a) - rank(b) : 0) || b.updatedAt - a.updatedAt);
+function compare(query: SessionListQuery, a: SessionSummary, b: SessionSummary): number {
+  if ('archived' in query && !('parentId' in query)) return talkedAt(b) - talkedAt(a);
+  return ('section' in query ? rank(a) - rank(b) : 0) || b.updatedAt - a.updatedAt;
 }
 
 interface ListState {
@@ -88,7 +87,14 @@ export function useSessionList(query: SessionListQuery) {
     let disposed = false;
 
     let error: Error | undefined;
-    const publish = () => setState({ key, sessions: rows && sorted(scope, rows.values()), groups, workspaces, error });
+    const publish = () =>
+      setState({
+        key,
+        sessions: rows && [...rows.values()].sort((a, b) => compare(scope, a, b)),
+        groups,
+        workspaces,
+        error,
+      });
 
     const apply = (change: Change, into: Map<string, SessionSummary>) => {
       for (const s of change.upserts) {
@@ -118,13 +124,16 @@ export function useSessionList(query: SessionListQuery) {
           do {
             page = await fetchPage(cursor);
             if (stale()) return;
-            // 最后一遍不能靠增量补齐跨页前移的行。已读项删除或换位时，按受影响的行数向前覆盖页界，
-            // 只用服务端给过的游标。按 id 合并，随后照常应用全部增量。
-            if (round === FETCH_ATTEMPTS) {
+            // 最后一遍，已读行移出范围或向后挪时，后面的行可能跨页前移。按受影响的行数用已有游标
+            // 补读页界，补读途中收到的增量也要处理。只改标题等不影响排序的更新不需要补读。
+            while (round === FETCH_ATTEMPTS && pending.length > processed) {
               let shifted = 0;
               for (const change of pending.slice(processed)) {
                 for (const id of change.removes) if (fetched.has(id)) shifted++;
-                for (const s of change.upserts) if (fetched.has(s.id)) shifted++;
+                for (const s of change.upserts) {
+                  const prior = fetched.get(s.id);
+                  if (prior && (!belongs(scope, s) || compare(scope, prior, s) < 0)) shifted++;
+                }
               }
               processed = pending.length;
               for (let i = cursors.length - 1; i >= 0 && shifted > 0; i--, shifted -= PAGE_LIMIT) {

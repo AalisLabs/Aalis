@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import type {
   BackgroundTask,
@@ -12,7 +12,6 @@ import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   language,
   lists,
   main,
@@ -20,6 +19,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { AT, backgroundTask, notice, push, pushTasks, snapshot, toolCall, turn, userMessage } from './items.js';
@@ -32,12 +32,8 @@ import { hostTab, layoutStore } from './pages.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -947,4 +943,27 @@ it('重连时先收到后台任务移除，重取失败也不再提供该任务�
   await act(async () => server().fail('background/list', '后台重取失败'));
   expect(document.body.textContent).toContain('后台重取失败');
   expect(screen.queryAllByRole('button', stop).length).toBe(0);
+});
+
+it('归档后仍在运行的子会话在健康页能找到', async () => {
+  const root = summary('任务来源', { archived: true, childCount: 1, background: 1 });
+  const child = summary('运行中的子任务', { kind: 'task', archived: true, parentId: root.id, running: true });
+  app = await renderApp('/health', {
+    'sessions/list': lists(p => (p.parentId === root.id ? (p.archived ? [child] : []) : p.background ? [root] : [])),
+  });
+  expect(main().getByText('任务来源')).toBeTruthy();
+  expect(main().getByText('运行中的子任务')).toBeTruthy();
+  const update = (archived: boolean) =>
+    act(() =>
+      server().notify('sessions/changed', {
+        groups: [],
+        workspaces: [],
+        removes: [],
+        upserts: [{ ...child, title: '子任务进度', archived }],
+      }),
+    );
+  update(true);
+  expect(main().getByText('子任务进度')).toBeTruthy();
+  update(false);
+  expect(main().queryByText('子任务进度')).toBeNull();
 });

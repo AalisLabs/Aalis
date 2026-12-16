@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
-import { expect, vi } from 'vitest';
+import { afterAll, beforeAll, expect, vi } from 'vitest';
 import type { SessionMethodParams, SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import { PAGE_LANGUAGE_ID, type PageLanguage } from '../../packages/api-webui/src/index.js';
@@ -162,8 +162,34 @@ export function optionsOf(combobox: HTMLElement): string[] {
   return names;
 }
 
+export function setupDialogs() {
+  let restore: () => void;
+  beforeAll(() => {
+    restore = installDialog();
+  });
+  afterAll(() => restore());
+}
+
+export function stubObjectURLs() {
+  const made = new Map<string, Blob>();
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL(blob: Blob) {
+        const url = `blob:zz-${made.size}`;
+        made.set(url, blob);
+        return url;
+      }
+      static revokeObjectURL(url: string) {
+        made.delete(url);
+      }
+    },
+  );
+  return made;
+}
+
 /** jsdom 没有模态对话框：按浏览器的行为补上打开与关闭 */
-export function installDialog(): () => void {
+function installDialog(): () => void {
   const native = { showModal: HTMLDialogElement.prototype.showModal, close: HTMLDialogElement.prototype.close };
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
     this.setAttribute('open', '');

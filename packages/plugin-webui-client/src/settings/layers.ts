@@ -1,7 +1,7 @@
 import type { SessionMethodResult, SettingLayer } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
 import { useCallback, useMemo } from 'react';
-import { useConnection, useFeatures } from '../connection';
+import { useConnection } from '../connection';
 import { tr } from '../language';
 import type { SessionClient, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import { paths } from '../routes';
@@ -22,8 +22,10 @@ const requestLayers = (client: SessionClient) => client.request('session/config/
  * 项目工作区那几层的称呼与左栏同一个叫法（名字后面带区分段，见 workspaceHints），按会话列表里的工作区算，列表推送时随之重算
  */
 export function useLayers(wanted = true) {
-  const { admin } = useConnection();
-  const { settings } = useFeatures();
+  const {
+    admin,
+    features: { settings },
+  } = useConnection();
   const { workspaces } = useMine();
   const more = useCallback((load: () => void) => [admin.on('plugins.changed', load)], [admin]);
   const query = useSessionQuery(settings && wanted ? requestLayers : undefined, more);

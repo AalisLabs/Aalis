@@ -38,6 +38,7 @@ function writeDraft(sessionId: string, text: string): void {
 }
 
 // 发送可以跨过输入框的挂载期。回执只通知此刻打开的输入框，切走时照样清理存储。
+const failures = new Map<string, string>();
 const pending = new Set<string>();
 const mounted = new Map<
   string,
@@ -60,13 +61,14 @@ export function restoreDraft(sessionId: string, prompt: string) {
 export function useDraft(sessionId: string, initial?: string) {
   const [text, setText] = useState(() => initial ?? readDrafts()[sessionId]?.text ?? '');
   const [busy, setBusy] = useState(() => pending.has(sessionId));
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState(() => failures.get(sessionId));
   useEffect(() => writeDraft(sessionId, text), [sessionId, text]);
   useLayoutEffect(() => {
+    failures.delete(sessionId);
+    return () => void mounted.delete(sessionId);
+  }, [sessionId]);
+  useLayoutEffect(() => {
     mounted.set(sessionId, { text, setText, setBusy, setError });
-    return () => {
-      mounted.delete(sessionId);
-    };
   }, [sessionId, text]);
 
   // 首发成功并自动打开会话时，接着输入的文字归新会话，首页不再留一份。
@@ -86,7 +88,10 @@ export function useDraft(sessionId: string, initial?: string) {
       if (readDrafts()[sessionId]?.text === text) writeDraft(sessionId, '');
       mounted.get(sessionId)?.setText(current => (current === text ? '' : current));
     } catch (err) {
-      mounted.get(sessionId)?.setError((err as Error).message);
+      const message = (err as Error).message;
+      const editor = mounted.get(sessionId);
+      if (editor) editor.setError(message);
+      else failures.set(sessionId, message);
     } finally {
       pending.delete(sessionId);
       mounted.get(sessionId)?.setBusy(false);

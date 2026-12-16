@@ -16,7 +16,7 @@ import './ConfigForm.css';
 // 也写在这条上；只改了可按会话设置的项时只保存，不重载插件。只送改了的顶层键（分组、数组整块），清空的顶层键送 null，由
 // 服务端回到默认值。每项写作者默认：等于默认标「默认」，不等写「默认：<值>」与「恢复默认」（规则见 field.ts 的 authorDefault）。
 // 可按会话设置的项另带两个标记（见 session-marks.tsx）；全局层由服务偏好承担的项不在表里，在下方的服务偏好块里。
-// 这个实例的配置在别处改了：草稿没改动时静默换上，有改动时底部写明并可载入新值，自己保存在途时收到的不算。
+// 这个实例的配置在别处改了：草稿没改动时静默换上，有改动时底部写明并可载入新值，保存期间暂不提示，写入失败时再核对。
 // 密钥只写不回显：文档里是引用，引用原样留着即保持原值；「更换」后写的新值替换，「清除」送空值；顶层与分组里的替换写进
 // 原来的键（别处共用这个键的一并改到），数组元素里的另建新键。插件停用或失败时照样能改
 
@@ -96,16 +96,23 @@ const unreadable = (value: unknown): boolean =>
   (Array.isArray(value) ? value.some(unreadable) : isRecord(value) && Object.values(value).some(unreadable));
 
 /** 改了的项数：顶层字段、分组里的字段各算一项，数组整块算一项 */
-function countChanges(schema: ConfigSchema, base: Record<string, unknown>, draft: Record<string, unknown>): number {
+function changesOf(schema: ConfigSchema, base: Record<string, unknown>, draft: Record<string, unknown>) {
+  const keys = new Set<string>();
+  const groups: Record<string, Set<string>> = Object.create(null);
   let count = 0;
   for (const [key, entry] of Object.entries(schema)) {
-    if (!isGroupEntry(entry)) count += sameValue(draft[key], base[key]) ? 0 : 1;
-    else {
+    if (isGroupEntry(entry)) {
       const [now, before] = [draft[key], base[key]] as Array<Record<string, unknown>>;
-      for (const name of Object.keys(entry.fields)) count += sameValue(now[name], before[name]) ? 0 : 1;
+      const changed = new Set(Object.keys(entry.fields).filter(name => !sameValue(now[name], before[name])));
+      groups[key] = changed;
+      if (changed.size) keys.add(key);
+      count += changed.size;
+    } else if (!sameValue(draft[key], base[key])) {
+      keys.add(key);
+      count++;
     }
   }
-  return count;
+  return { keys, groups, count };
 }
 
 /** 路径类字段的提示（与 schema-config 的 format 对应） */
@@ -124,6 +131,7 @@ interface ConfigFormProps {
   onSaved(message: string): Promise<void>;
   /** 上一次保存的回执 */
   result?: string;
+  waiting: boolean;
 }
 
 /** 服务端逐项的问题：路径对上这一项，或落在它里面（列表的第几项、映射的某个键） */
@@ -132,7 +140,7 @@ const problemAt = (issues: readonly Issue[], path: string) =>
   issues.find(issue => issue.path === path || issue.path.startsWith(`${path}[`) || issue.path.startsWith(`${path}.`))
     ?.message;
 
-export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormProps) {
+export function ConfigForm({ row, schema, places, onSaved, result, waiting }: ConfigFormProps) {
   const { refresh, secretRefCounts } = usePlugins();
   /** 表单所依的配置：打开或上次载入时的；别处改了之后由下面换上或提示 */
   const [stored, setStored] = useState(row.config);
@@ -150,10 +158,34 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
   const [conflict, setConflict] = useState(false);
   /** 上一次看到的配置：只在这个实例的配置变了时处理，别的插件的状态变化推来的同一份不算 */
   const [seen, setSeen] = useState(row.config);
-  const changes = countChanges(schema, base, draft);
-  const changedKeys = Object.keys(schema).filter(key => !sameValue(draft[key], base[key]));
+  // 声明刷新时只沿用类型相同且改过的字段，新增字段从底稿取值，撤掉的字段不再参与提交。
+  const [previous, setPrevious] = useState(schema);
+  if (schema !== previous) {
+    setPrevious(schema);
+    if (!sameValue(schema, previous)) {
+      const next = { ...base };
+      const edits = changesOf(previous, buildDraft(previous, stored), draft);
+      for (const key of edits.keys) {
+        const entry = schema[key];
+        if (!entry) continue;
+        const old = previous[key];
+        if (isGroupEntry(entry)) {
+          if (!isGroupEntry(old)) continue;
+          const fields = { ...(base[key] as Record<string, unknown>) };
+          for (const name of edits.groups[key]) {
+            if (entry.fields[name]?.type === old.fields[name].type)
+              fields[name] = (draft[key] as Record<string, unknown>)[name];
+          }
+          next[key] = fields;
+        } else if (!isGroupEntry(old) && old.type === entry.type) next[key] = draft[key];
+      }
+      setDraft(next);
+      return null;
+    }
+  }
+  const { count: changes, keys: changedKeys, groups } = changesOf(schema, base, draft);
   /** 只改了可按会话设置的项：只保存，不重载插件 */
-  const sessionOnly = changedKeys.every(key => isSessionEntry(schema[key]));
+  const sessionOnly = [...changedKeys].every(key => isSessionEntry(schema[key]));
   /** 可选项依赖同一 schema 里另一项的（session.dependsOn）：那一项由服务偏好承担时取这个实例此刻选中的那一家，其余取草稿 */
   const dependencyOf = (field: SchemaField): string | undefined => {
     const key = field.session?.dependsOn;
@@ -174,13 +206,13 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
     setConflict(false);
     replaceAll(buildDraft(schema, config));
   };
-  // 配置在别处改了：草稿没改动时静默换上，有改动时提示（又改回表单所依的那一份时收起）；自己保存在途时推来的不处理，保存完成后
-  // 由上层统一重取
-  if (!sameValue(row.config, seen)) {
+  const locked = saving || waiting;
+  // 外部配置回到底稿时收起冲突提示。
+  if (!locked && !sameValue(row.config, seen)) {
     setSeen(row.config);
     const moved = !sameValue(row.config, stored);
-    if (!saving && moved && changes === 0) load(row.config);
-    else if (!saving) setConflict(moved);
+    if (moved && changes === 0) load(row.config);
+    else setConflict(moved);
   }
   const revert = (path: string, apply: (current: Record<string, unknown>) => Record<string, unknown>) => {
     setDraft(apply);
@@ -188,7 +220,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
   };
 
   const save = async () => {
-    const patch = Object.fromEntries(changedKeys.map(key => [key, draft[key] === undefined ? null : draft[key]]));
+    const patch = Object.fromEntries([...changedKeys].map(key => [key, draft[key] === undefined ? null : draft[key]]));
     if (unreadable(patch)) {
       setError(tr('configInvalid'));
       return;
@@ -212,7 +244,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
   const keyOf = (path: string) => `${path}:${epoch}:${revisions[path] ?? 0}`;
 
   return (
-    <fieldset className="config-form" disabled={saving}>
+    <fieldset className="config-form" disabled={locked}>
       <div className="config-head">
         <h3 className="page-block-label">{tr('configuration')}</h3>
         {Object.keys(row.defaultConfig).length > 0 && (
@@ -226,7 +258,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
       </div>
       {Object.entries(schema).map(([key, entry]) => {
         if (isArrayEntry(entry)) {
-          const changed = !sameValue(draft[key], base[key]);
+          const changed = changedKeys.has(key);
           return (
             <ArrayBlock
               key={keyOf(key)}
@@ -247,7 +279,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
             <Section key={key} title={entry.label ?? key} description={entry.description}>
               {Object.entries(entry.fields).map(([name, field]) => {
                 const path = `${key}.${name}`;
-                const changed = !sameValue(group[name], saved[name]);
+                const changed = groups[key].has(name);
                 return (
                   <ConfigRow
                     key={keyOf(path)}
@@ -278,7 +310,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
         }
         // 全局层由服务偏好承担的项不在表里，在服务偏好块里改
         if (entry.session?.preference !== undefined) return null;
-        const changed = !sameValue(draft[key], base[key]);
+        const changed = changedKeys.has(key);
         return (
           <ConfigRow
             key={keyOf(key)}
@@ -296,7 +328,7 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
           />
         );
       })}
-      {(changes > 0 || error || result || conflict) && (
+      {!waiting && (changes > 0 || error || result || conflict) && (
         <div className="config-bar">
           {conflict && (
             <div className="config-bar-row" role="status">

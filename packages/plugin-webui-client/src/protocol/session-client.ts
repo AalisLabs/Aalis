@@ -51,6 +51,8 @@ export class RequestError extends Error {
   }
 }
 
+export const isNotFound = (error: unknown) => error instanceof RequestError && error.reason === 'not-found';
+
 /** 请求发出后连接断开：服务端可能执行了，也可能没有 */
 export class ConnectionLostError extends Error {
   constructor() {
@@ -103,8 +105,8 @@ interface Subscription {
   listeners: Set<SubscriptionListener>;
   /** 最近一次快照的位置；等快照时为空，这期间的推送都丢掉，快照已包含它们 */
   position?: { epoch: string; seq: number };
-  /** 每次重新订阅加一，只认最后一次订阅回来的快照 */
-  generation: number;
+  /** 每次等待快照都用独立的集合记录已结算的审批，收到回执时也据此识别本次订阅。 */
+  settled?: Set<string>;
 }
 
 interface PushPosition {
@@ -186,18 +188,22 @@ export function createSessionClient(): SessionClient {
 
   function resubscribe(sessionId: string): void {
     const subscription = subscriptions.get(sessionId) as Subscription;
-    const generation = ++subscription.generation;
     subscription.position = undefined;
-    const current = () => subscriptions.get(sessionId) === subscription && subscription.generation === generation;
+    const settled = new Set<string>();
+    subscription.settled = settled;
+    const current = () => subscriptions.get(sessionId)?.settled === settled;
     request('session/subscribe', { sessionId }).then(
       snapshot => {
         if (!current()) return;
+        subscription.settled = undefined;
+        const approvals = snapshot.approvals.filter(approval => !settled.has(approval.id));
         subscription.position = { epoch: snapshot.epoch, seq: snapshot.seq };
-        for (const listener of subscription.listeners) listener.snapshot(snapshot);
+        for (const listener of subscription.listeners) listener.snapshot({ ...snapshot, approvals });
       },
       (error: Error) => {
         // 断线时等重连后重订
         if (!current() || error instanceof ConnectionLostError) return;
+        subscription.settled = undefined;
         for (const listener of subscription.listeners) listener.failed(error);
       },
     );
@@ -238,6 +244,10 @@ export function createSessionClient(): SessionClient {
         return;
       }
       default:
+        if (method === 'approval/settled') {
+          const { approvalId } = params as SessionNotificationParams<'approval/settled'>;
+          for (const subscription of subscriptions.values()) subscription.settled?.add(approvalId);
+        }
         for (const handler of handlers.get(method) ?? []) (handler as (params: unknown) => void)(params);
     }
   }
@@ -301,7 +311,7 @@ export function createSessionClient(): SessionClient {
       return () => set.delete(handler as (params: never) => void);
     },
     subscribe(sessionId, listener) {
-      const subscription = subscriptions.get(sessionId) ?? { listeners: new Set(), generation: 0 };
+      const subscription = subscriptions.get(sessionId) ?? { listeners: new Set<SubscriptionListener>() };
       subscriptions.set(sessionId, subscription);
       subscription.listeners.add(listener);
       // 还没握手时由握手之后统一订阅

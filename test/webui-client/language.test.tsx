@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, screen } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tr } from '../../packages/plugin-webui-client/src/language.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -10,12 +10,12 @@ import {
   type FakeRest,
   type Harness,
   INIT,
-  installDialog,
   language,
   pluginRow,
   renderApp,
   restCalls,
   server,
+  setupDialogs,
 } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
@@ -29,12 +29,8 @@ import {
 const NS = '@aalis/plugin-webui-client';
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

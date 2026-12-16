@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   listRequests,
   lists,
   placeIn,
   pluginRow as plugin,
   renderApp,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -26,12 +26,8 @@ import { JOBS, NOTES, SETTINGS_PAGE } from './pages.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -80,6 +76,7 @@ describe('布局与层级', () => {
     ['/p/zz-jobs/jobs', 'main'],
     ['/s/a/p/zz-notes/notes', 'right'],
     ['/plugins', 'left'],
+    ['/settings/', 'left'],
     ['/market', 'main'],
     ['/plugins/zz-jobs', 'main'],
     ['/health', 'main'],
@@ -884,4 +881,40 @@ it.each(['有结果', '查询失败'])('搜索词改变后清除上一次的会�
   fireEvent.keyDown(search, { key: 'Enter' });
   await act(async () => {});
   expect(app.where()).toBe('/s/s1');
+});
+
+it.each(['回包前', '回包后'])('快速搜索%s收到删除通知，回车不能打开已删除的命中', async when => {
+  stubViewport(1440);
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  const reply = () => act(async () => server().reply('sessions/list', lists(() => [summary('gone')])({})));
+  if (when === '回包后') {
+    await reply();
+    expect(screen.getByRole('option').textContent).toContain('gone');
+  }
+  act(() =>
+    server().notify('sessions/changed', {
+      workspaces: [HOME_WORKSPACE],
+      groups: [],
+      removes: ['gone'],
+      upserts: [],
+    }),
+  );
+  if (when === '回包前') await reply();
+  expect(screen.queryByRole('option')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+  await act(async () => {});
+  expect(app.where()).toBe('/s/s1');
+});
+
+it('快速搜索中输入法组字时向下选择候选不能切换选中的会话', async () => {
+  stubViewport(1440);
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+  fireEvent.keyDown(document, { key: 'k', metaKey: true });
+  await act(async () => server().reply('sessions/list', lists(() => [summary('s1'), summary('s2')])({})));
+  const box = screen.getByRole('combobox');
+  const current = box.getAttribute('aria-activedescendant');
+  expect(current).toBeTruthy();
+  const allowed = fireEvent.keyDown(box, { key: 'ArrowDown', isComposing: true, keyCode: 229 });
+  expect([allowed, box.getAttribute('aria-activedescendant')]).toEqual([true, current]);
 });

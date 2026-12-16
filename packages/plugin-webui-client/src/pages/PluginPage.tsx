@@ -15,7 +15,7 @@ import { useHost } from '../plugins/list';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { PageContent } from './PageContent';
-import { instanceName, refOf, sameRef, usePages } from './registry';
+import { instanceName, matchesPage, refOf, sameRef, usePages } from './registry';
 import { PageScope } from './scope';
 
 // 打开一个页面：标题栏写标题（多实例插件另写实例名）与手动刷新，位置为插件详情的页面另有「固定」。声明式页面在打开时、
@@ -26,7 +26,7 @@ export function PluginPage() {
   const { instance, pageKey } = useParams() as { instance: string; pageKey: string };
   const ref: PageRef = { instance, pageKey };
   const { pages } = usePages();
-  const page = pages?.find(view => view.placement === 'plugin' && sameRef(ref)(refOf(view)));
+  const page = pages?.find(matchesPage('plugin', ref));
   return (
     <Main>
       {page ? (
@@ -77,7 +77,7 @@ function OpenPage({ page }: { page: Localized<PageView> }) {
         <FramePage page={page} reloads={reloads} reload={reload} />
       ) : (
         <PageScope page={page} version={reloads}>
-          <PageContent page={page} />
+          <PageContent />
         </PageScope>
       )}
     </Panel>

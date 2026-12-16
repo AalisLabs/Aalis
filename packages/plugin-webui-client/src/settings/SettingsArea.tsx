@@ -201,7 +201,7 @@ function PluginSection({ instance, pageKey }: { instance: string; pageKey: strin
       actions={<IconButton icon={RotateCw} label={tr('refresh')} onClick={reload} />}
     >
       <PageScope page={page} version={reloads}>
-        <PageContent page={page} />
+        <PageContent />
       </PageScope>
     </Section>
   );

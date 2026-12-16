@@ -65,13 +65,20 @@ function Search({ onClose }: { onClose(): void }) {
 
   useEffect(() => {
     let stale = false;
+    const removed = new Set<string>();
+    const remaining = (session: SessionSummary) => !removed.has(session.id);
+    const off = client.on('sessions/changed', ({ removes }) => {
+      if (!removes.length) return;
+      for (const id of removes) removed.add(id);
+      setFound(current => current && { ...current, sessions: current.sessions.filter(remaining) });
+    });
     const typed = query.trim();
     const search = (archived?: true) =>
       client.request('sessions/list', { query: typed || undefined, archived, limit: RESULT_LIMIT });
     Promise.all([search(), typed ? search(true) : undefined]).then(
       ([next, archived]) => {
         if (stale) return;
-        setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])] });
+        setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])].filter(remaining) });
         setError(undefined);
         setActive(0);
       },
@@ -81,6 +88,7 @@ function Search({ onClose }: { onClose(): void }) {
     );
     return () => {
       stale = true;
+      off();
     };
   }, [client, query]);
 
@@ -148,11 +156,11 @@ function Search({ onClose }: { onClose(): void }) {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (options.length === 0) return;
+    if (options.length === 0 || composing(event.nativeEvent)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setActive((current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
-    } else if (event.key === 'Enter' && !composing(event.nativeEvent)) {
+    } else if (event.key === 'Enter') {
       event.preventDefault();
       choose(options[current]);
     }

@@ -110,7 +110,7 @@ export function SessionSettings({
         ) : (
           <p className="session-panel-note">{tr('writeToOnly', { scope: scope.label })}</p>
         ))}
-      <SettingRows rows={rows} layer={scope.name} originOf={sourceLine} update={write} />
+      <SettingRows rows={rows} layer={scope.name} layerLabel={scope.label} originOf={sourceLine} update={write} />
     </div>
   );
 }

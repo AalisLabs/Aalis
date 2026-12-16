@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DateGroup, RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -10,7 +10,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   language,
   listRequests,
   lists,
@@ -21,6 +20,7 @@ import {
   requests,
   room,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -67,12 +67,8 @@ const withDates =
   });
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1292,6 +1288,7 @@ describe('工作区', () => {
       fireEvent.change(pathBox(), { target: { value: '/zz/slow' } });
       fireEvent.click(within(dialog()).getByRole('button', { name: '添加' }));
       await vi.waitFor(() => expect(requests('workspace/add')).toHaveLength(1));
+      expect(pathBox().matches(':disabled')).toBe(true);
       fireEvent.click(within(dialog()).getByRole('button', { name: '取消' }));
       expect(screen.queryByRole('dialog')).toBeNull();
 
@@ -1465,9 +1462,10 @@ describe('工作区', () => {
       add.focus();
       fireEvent.click(add);
       await vi.waitFor(() => expect(requests('workspace/add')).toHaveLength(1));
-      // 浏览器里有焦点的按钮变成不可用，焦点落到页面上；jsdom 不做这一步，借路径框落一下
-      pathBox().focus();
-      pathBox().blur();
+      // 浏览器里有焦点的按钮变成不可用，焦点落到页面上；jsdom 不做这一步，借取消按钮落一下
+      const cancel = within(dialog()).getByRole('button', { name: '取消' });
+      cancel.focus();
+      cancel.blur();
       const { id } = server().frames.filter(frame => frame.method === 'dirs/list')[1];
       act(() => server().push({ jsonrpc: '2.0', ...reply(id) }));
       await vi.waitFor(() => expect(arrived()).toBe(true));
@@ -2130,7 +2128,7 @@ describe('工作区', () => {
 const pagingRows = () =>
   Array.from({ length: 204 }, (_, i) => summary(`s${i}`, { title: `会话${i}`, updatedAt: 300 - i }));
 
-it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列出始终在列表中的会话', async change => {
+it.each(['删除', '归档', '后移'])('三轮翻页都%s第一页的一项时，也列出始终在列表中的会话', async change => {
   const rows = pagingRows();
   let changes = 0;
   app = await renderApp('/', {
@@ -2140,11 +2138,13 @@ it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列�
       if (!p.cursor) return { ...meta, sessions: rows.slice(0, 200), nextCursor: '200' };
       if (changes < 3) {
         changes++;
-        const removed = rows.shift();
+        const removed = rows.shift()!;
+        const moved = { ...removed, updatedAt: 3 - changes };
+        if (change === '后移') rows.push(moved);
         server().notify('sessions/changed', {
           ...meta,
-          removes: change === '删除' ? [removed?.id] : [],
-          upserts: change === '归档' ? [{ ...removed, archived: true }] : [],
+          removes: change === '删除' ? [removed.id] : [],
+          upserts: change === '归档' ? [{ ...removed, archived: true }] : change === '后移' ? [moved] : [],
         });
       }
       return { ...meta, sessions: rows.slice(Number(p.cursor)) };
@@ -2152,24 +2152,28 @@ it.each(['删除', '归档'])('三轮翻页都%s第一页的一项时，也列�
   });
   await screen.findByText('会话203');
   expect(screen.getByText('会话202')).toBeTruthy();
-  expect(screen.queryByText('会话2')).toBeNull();
+  expect(Boolean(screen.queryByText('会话2'))).toBe(change === '后移');
   expect(changes).toBe(3);
 });
 
-it.each(['补读前插入', '补读后删除'])('连续三轮翻页时删行，%s，始终在列的会话仍应显示', async change => {
+it.each([
+  '补读前插入',
+  '补读后删除',
+  '补读前插入再删除',
+])('连续三轮翻页时删行，%s，始终在列的会话仍应显示', async change => {
   const rows = pagingRows();
   let changes = 0;
   app = await renderApp('/', {
     'sessions/list': p => {
       const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
       if (p.section !== 'owner') return { ...meta, sessions: [] };
-      if (p.cursor && (changes < 3 || (changes === 4 && change === '补读后删除'))) {
+      if (p.cursor && (changes < 3 || (changes === 4 && change !== '补读前插入'))) {
         changes++;
         const removed = rows.shift();
         server().notify('sessions/changed', { ...meta, removes: [removed?.id], upserts: [] });
       } else if (!p.cursor && changes === 3) {
         changes++;
-        if (change === '补读前插入') {
+        if (change !== '补读后删除') {
           const added = summary('new', { title: '刚加入', updatedAt: 400 });
           rows.unshift(added);
           server().notify('sessions/changed', { ...meta, removes: [], upserts: [added] });
@@ -2188,7 +2192,7 @@ it.each(['补读前插入', '补读后删除'])('连续三轮翻页时删行，%
   if (change === '补读前插入') expect(screen.getByText('刚加入')).toBeTruthy();
   else {
     expect(changes).toBe(5);
-    expect(screen.queryByText('会话3')).toBeNull();
+    expect(screen.queryByText(change === '补读后删除' ? '会话3' : '刚加入')).toBeNull();
   }
   expect(screen.queryByText('会话202')?.textContent).toBe('会话202');
 });
@@ -2212,4 +2216,36 @@ it('重连重取失败，在途删除仍生效，之后的增量保留重试入�
   );
   expect(screen.queryByText('deleted')).toBeNull();
   expect(document.body.textContent).toContain('列表重取失败');
+});
+
+it('保存中的会话名不能接受会被成功回执丢弃的新编辑', async () => {
+  app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+  fireEvent.click(main().getByRole('button', { name: '更多' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '改名' }));
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name: '会话名' });
+  fireEvent.change(field, { target: { value: '第一版' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(requests('session/rename')).toEqual([{ sessionId: 's1', title: '第一版' }]);
+  expect(field.disabled).toBe(true);
+  await act(async () => server().reply('session/rename', {}));
+  expect(field.isConnected).toBe(false);
+});
+
+it('翻页期间同一行持续更新标题，排序没变时不反复补读页界', async () => {
+  const rows = pagingRows();
+  let reads = 0;
+  app = await renderApp('/', {
+    'sessions/list': p => {
+      const meta = { groups: [], workspaces: [HOME_WORKSPACE] };
+      if (p.section !== 'owner') return { ...meta, sessions: [] };
+      reads++;
+      if (reads > 8) throw new Error('重复读取未变化的页界');
+      server().notify('sessions/changed', { ...meta, removes: [], upserts: [{ ...rows[0], title: '最新进度' }] });
+      return p.cursor
+        ? { ...meta, sessions: rows.slice(200) }
+        : { ...meta, sessions: rows.slice(0, 200), nextCursor: '200' };
+    },
+  });
+  expect(screen.getByText('最新进度')).toBeTruthy();
+  expect(screen.getByText('会话203')).toBeTruthy();
 });

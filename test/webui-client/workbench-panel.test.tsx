@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -13,7 +13,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   LAYER_ORDER,
   lists,
   main,
@@ -25,6 +24,7 @@ import {
   requests,
   restCalls,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -44,12 +44,8 @@ import { hostTab, hostTabs, layoutStore } from './pages.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -2230,25 +2226,25 @@ it('关掉「计划」后立即切换到用量，关闭回执不重置当前标�
   expect(app.where()).toBe('/s/s1/usage');
 });
 
-it('多选写到全局，前一次写入成功、会话行还在刷新时，继续勾选不能丢掉第一项', async () => {
+const selectLayer = (name: string) => choose(screen.getByRole('combobox', { name: '改到' }), name);
+const tagA = { value: 'x', label: '甲' };
+async function startGlobalTags(options: (typeof tagA)[]) {
   const field = row('tags', {
-    field: {
-      type: 'multiselect',
-      label: '标签',
-      options: [
-        { value: 'x', label: '甲' },
-        { value: 'y', label: '乙' },
-      ],
-    },
+    field: { type: 'multiselect', label: '标签', options },
     effective: [],
     source: 'global',
   });
   app = await renderApp('/s/s1/settings', { 'session/subscribe': () => snapshot([]) });
   await act(async () => server().reply('session/config/get', { items: [field] }));
-  choose(screen.getByRole('combobox', { name: '改到' }), '全局（插件配置）');
+  selectLayer('全局（插件配置）');
   fireEvent.click(screen.getByText('标签'));
   fireEvent.click(screen.getByRole('checkbox', { name: '甲' }));
   expect(requests('session/config/layer/update')).toMatchObject([{ value: ['x'] }]);
+  return field;
+}
+
+it('多选写到全局，前一次写入成功、会话行还在刷新时，继续勾选不能丢掉第一项', async () => {
+  const field = await startGlobalTags([tagA, { value: 'y', label: '乙' }]);
   act(() => server().notify('session/config/changed', {}));
   await act(async () =>
     server().reply('session/config/layer/update', { items: [{ ...field, effective: ['x'], value: ['x'] }] }),
@@ -2257,4 +2253,49 @@ it('多选写到全局，前一次写入成功、会话行还在刷新时，继�
   expect(next.matches(':disabled')).toBe(false);
   fireEvent.click(next);
   expect(requests('session/config/layer/update').at(-1)).toMatchObject({ value: ['x', 'y'] });
+});
+
+it('先后请求打开两个标签，前一个先回来，最终应停在后点的标签', async () => {
+  const first = deferred<unknown>();
+  const last = deferred<unknown>();
+  let sent = 0;
+  const layout = (p: boolean, u: boolean) => ({
+    pinned: [],
+    panelTabs: [hostTab('plan', p), hostTab('settings'), hostTab('usage', u)],
+  });
+  app = await renderApp(
+    '/s/s1/settings',
+    {
+      'session/subscribe': () => snapshot([plan([{ id: 1, title: '任务', status: 'in-progress' }]), usage()]),
+      'session/config/get': () => ({ items: [] }),
+    },
+    {
+      '/api/session-pages?sessionId=s1': { pages: [] },
+      '/api/layout': ({ method }: FakeRequest) =>
+        method === 'POST' ? (++sent === 1 ? first : last).promise : layout(false, false),
+    },
+  );
+  for (const name of ['计划', '用量']) {
+    fireEvent.click(screen.getByRole('button', { name: '打开标签' }));
+    fireEvent.click(screen.getByRole('menuitem', { name }));
+  }
+  expect(sent).toBe(2);
+  await act(async () => first.resolve(layout(true, false)));
+  await act(async () => last.resolve(layout(true, true)));
+  expect(app.where()).toBe('/s/s1/usage');
+});
+
+it('全局配置生效但没能落盘，切层后切回来仍应得知原因', async () => {
+  const field = await startGlobalTags([tagA]);
+  selectLayer('只这个会话');
+  await act(async () =>
+    server().reply('session/config/layer/update', {
+      items: [{ ...field, effective: ['x'], value: ['x'] }],
+      unsaved: '磁盘写入失败',
+    }),
+  );
+  expect(screen.getByText(/全局（插件配置）.*标签.*未写入配置文件.*磁盘写入失败/)).toBeTruthy();
+  expect(settingRow('标签').queryByText(/磁盘写入失败/)).toBeNull();
+  selectLayer('全局（插件配置）');
+  expect(screen.getByText(/全局（插件配置）.*未写入配置文件.*磁盘写入失败/)).toBeTruthy();
 });

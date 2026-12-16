@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { SessionMethodResult, SettingLayer, SettingRow } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import {
@@ -10,7 +10,6 @@ import {
   parseTheme,
   THEME_FILE_FORMAT,
   THEME_FILE_VERSION,
-  THEME_TOKENS,
   type ThemeFile,
 } from '../../packages/api-webui/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
@@ -25,7 +24,6 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   LAYER_ORDER,
   language,
   lists,
@@ -35,6 +33,8 @@ import {
   requests,
   restCalls,
   server,
+  setupDialogs,
+  stubObjectURLs,
   workspace,
 } from './harness.js';
 import { row } from './items.js';
@@ -51,11 +51,10 @@ import { dataPath, hostTab, hostTabs, layoutStore, NOTES, pageTab, refOf, SETTIN
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 let viewport: ReturnType<typeof stubViewport>;
 
+setupDialogs();
 beforeAll(() => {
-  restoreDialog = installDialog();
   // jsdom 的 Blob 没有 text()：按浏览器的行为用 FileReader 补上
   Blob.prototype.text ??= function (this: Blob) {
     return new Promise<string>(resolve => {
@@ -65,7 +64,6 @@ beforeAll(() => {
     });
   };
 });
-afterAll(() => restoreDialog());
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -720,20 +718,7 @@ describe('外观', () => {
   /** 导出：截下交给下载链接的文件 */
   function captureDownloads() {
     const blobs: Array<{ blob: Blob; name: string }> = [];
-    const made = new Map<string, Blob>();
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static createObjectURL(blob: Blob) {
-          const url = `blob:zz-${made.size}`;
-          made.set(url, blob);
-          return url;
-        }
-        static revokeObjectURL(url: string) {
-          made.delete(url);
-        }
-      },
-    );
+    const made = stubObjectURLs();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
       const blob = made.get(this.getAttribute('href') ?? '');
       if (blob) blobs.push({ blob, name: this.download });
@@ -815,6 +800,18 @@ describe('外观', () => {
     );
   });
 
+  it('两个同名同类主题后选的先读完，保留后选的颜色', async () => {
+    app = await renderApp('/settings/appearance', {});
+    const first = deferred<string>();
+    const last = deferred<string>();
+    for (const data of [first, last]) await importFile(Object.assign(fileOf(''), { text: () => data.promise }));
+    const content = (bg: string) => JSON.stringify(theme('同名', 'dark', { '--color-bg': bg }));
+    await act(async () => last.resolve(content('#202020')));
+    expect(stored('themes')[0].colors['--color-bg']).toBe('#202020');
+    await act(async () => first.resolve(content('#101010')));
+    expect(stored('themes')[0].colors['--color-bg']).toBe('#202020');
+  });
+
   it('两份主题文件先后导入，后选的先读完，最终两份都应保留', async () => {
     app = await renderApp('/settings/appearance', {}, settingsRest());
     await section().findByLabelText('导入主题文件');
@@ -825,6 +822,7 @@ describe('外观', () => {
     }
     await act(async () => second.resolve(JSON.stringify(theme('乙', 'dark'))));
     await act(async () => first.resolve(JSON.stringify(theme('甲', 'dark'))));
+    expect(section().getByRole('status').textContent).toContain('已导入「乙」');
     expect(
       stored('themes')
         .map((entry: ThemeFile) => entry.name)
@@ -907,9 +905,6 @@ describe('外观', () => {
     const entry = stored('themes')[0];
     const parsed = parseTheme(entry);
     expect(parsed.ok && parsed.theme.colors).toEqual(BUILTIN_THEMES['aalis-light'].colors);
-    for (const token of THEME_TOKENS) {
-      expect(parsed.ok && parsed.theme.colors[token], token).toBe(BUILTIN_THEMES['aalis-light'].colors[token]);
-    }
 
     act(() => viewport.scheme(false));
     choose(picker('浅色用'), '品牌柔和浅色（导入）');

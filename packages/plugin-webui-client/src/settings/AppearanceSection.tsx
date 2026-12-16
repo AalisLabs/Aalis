@@ -12,8 +12,9 @@ import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { text, tr } from '../language';
-import { pageName, refOf, sameRef, usePages } from '../pages/registry';
+import { matchesPage, pageName, usePages } from '../pages/registry';
 import { useHost, usePluginNames } from '../plugins/list';
+import { useLatestRequest } from '../requests';
 import { t } from '../texts';
 import { hostTabTitle } from '../workbench/panel-tabs';
 import { rawJsonOpen, setRawJsonOpen } from '../workbench/raw-json';
@@ -173,6 +174,7 @@ function ThemeFiles() {
   const originOf = useOrigin();
   const input = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<ImportResult>();
+  const begin = useLatestRequest();
   return (
     <Block title={tr('themeFiles')}>
       <p className="settings-note">{tr('themeFilesNote')}</p>
@@ -207,7 +209,10 @@ function ThemeFiles() {
         onChange={async event => {
           const file = event.target.files?.[0];
           event.target.value = '';
-          if (file) setResult(await importTheme(file));
+          if (!file) return;
+          const current = begin();
+          const result = await importTheme(file);
+          if (current()) setResult(result);
         }}
       />
       <div className="settings-actions">
@@ -309,7 +314,7 @@ function PinnedOrder() {
       {layout && layout.pinned.length > 0 && (
         <ul className="settings-list" aria-label={tr('pinnedBar')}>
           {layout.pinned.map((ref, index) => {
-            const page = pages?.find(view => view.placement === 'plugin' && sameRef(ref)(refOf(view)));
+            const page = pages?.find(matchesPage('plugin', ref));
             return (
               <OrderRow
                 key={`${ref.instance}\n${ref.pageKey}`}
@@ -343,10 +348,7 @@ function PanelTabsOrder() {
       {layout && (
         <ul className="settings-list" aria-label={tr('panelTabs')}>
           {layout.panelTabs.map(({ tab, open }, index) => {
-            const page =
-              'host' in tab
-                ? undefined
-                : pages?.find(view => view.placement === 'session' && sameRef(tab)(refOf(view)));
+            const page = 'host' in tab ? undefined : pages?.find(matchesPage('session', tab));
             const name = 'host' in tab ? hostTabTitle(tab.host) : page ? pageName(page) : missingName(tab);
             if (name === undefined) return null;
             const missing = !('host' in tab) && pages !== undefined && !page;

@@ -17,4 +17,9 @@ describe('markdownCode', () => {
   it('没有语言时围栏后面不跟字', () => {
     expect(markdownCode('{"a":1}')).toBe('```\n{"a":1}\n```');
   });
+
+  it('代码块可以展示含大量分散反引号的原文', () => {
+    const text = 'x`'.repeat(200_000);
+    expect(markdownCode(text)).toBe(`\`\`\`\n${text}\n\`\`\``);
+  });
 });

@@ -197,7 +197,12 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
   const everything = whole !== undefined && keys.has(whole.key);
   const all = everything ? options.options : withChosen(field, options.options, chosen);
   const ordered = field.ordered && !everything;
-  const picked = ordered ? [...keys].map(key => all.find(option => option.key === key) as Option) : [];
+  const picked: Option[] = [];
+  if (ordered) {
+    const byKey = new Map<string, Option>();
+    for (const option of all) if (!byKey.has(option.key)) byKey.set(option.key, option);
+    for (const key of keys) picked.push(byKey.get(key) as Option);
+  }
   const listed = ordered ? [...picked, ...all.filter(option => !keys.has(option.key))] : all;
   const checked = (option: Option) => everything || keys.has(option.key);
   /** 勾或取消几项（一项，或组名那一格下的一组）之后的取值 */
@@ -457,7 +462,7 @@ export function linesExpressible(field: Field, value: unknown): boolean {
 function LinesInput({ field, value, onChange, common, placeholder }: FieldInputProps) {
   const [text, setText] = useState(() => (value === UNREADABLE ? '' : toText(field, value)));
   const [problem, setProblem] = useState<string>();
-  if (value !== UNREADABLE && !linesExpressible(field, value)) {
+  if (!linesExpressible(field, value)) {
     return (
       <>
         <textarea {...common} rows={3} readOnly value={JSON.stringify(value, null, 2)} />

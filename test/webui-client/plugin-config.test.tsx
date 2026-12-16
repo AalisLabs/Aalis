@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import type { ConfigSchema } from '@aalis/schema-config';
 import { fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type App, config, definePlugin, hostConfig } from '../../packages/core/src/index.js';
 import { linesExpressible } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
-import { choose, type Harness, installDialog, optionsOf, renderApp } from './harness.js';
+import { choose, type Harness, optionsOf, renderApp, setupDialogs } from './harness.js';
 import { pluginRoutes } from './plugin-routes.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,13 +20,9 @@ import { pluginRoutes } from './plugin-routes.js';
 // ════════════════════════════════════════════════════════════
 
 let ui: Harness | undefined;
-let restoreDialog: () => void;
 const apps: App[] = [];
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

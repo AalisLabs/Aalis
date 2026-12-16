@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldInput } from '../../packages/plugin-webui-client/src/settings/FieldInput.js';
-import type { Field } from '../../packages/plugin-webui-client/src/settings/field.js';
+import { type Field, parseOptions } from '../../packages/plugin-webui-client/src/settings/field.js';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -66,4 +66,34 @@ describe('optional select with an empty-string option', () => {
     fireEvent.click(screen.getByRole('combobox'));
     expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['继承当前层', '自动', '语音识别']);
   });
+});
+
+it('有序多选按已选键排序，同键选项沿用首次出现的名称', () => {
+  const first = { key: 'one', value: 'one', label: '第一项' };
+  render(
+    <FieldInput
+      field={{ type: 'multiselect', ordered: true, label: '顺序' }}
+      value={['one']}
+      onChange={() => {}}
+      common={{ id: 'ordered' }}
+      options={{ ...options, options: [first, { ...first, label: '同键项' }] }}
+    />,
+  );
+  expect(screen.getByRole('checkbox', { name: '第一项' })).toBeTruthy();
+  expect(screen.queryByText('同键项')).toBeNull();
+});
+
+it('模型选项只为重名的模型加上提供者，键按实例和模型区分', () => {
+  const options = parseOptions(true, {
+    providers: [
+      { contextId: 'a', provider: '甲', model: 'shared' },
+      { contextId: 'a', provider: '甲', model: 'single' },
+      { contextId: 'b', provider: '乙', model: 'shared' },
+    ],
+  });
+  expect(options.map(({ key, label }) => [key, label])).toEqual([
+    ['a\nshared', 'shared（甲）'],
+    ['a\nsingle', 'single'],
+    ['b\nshared', 'shared（乙）'],
+  ]);
 });

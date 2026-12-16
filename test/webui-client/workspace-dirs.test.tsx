@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
 import type { SessionSummary, WorkspaceGroup } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
@@ -8,12 +8,12 @@ import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   lists,
   main,
   renderApp,
   requests,
   server,
+  setupDialogs,
   summary,
   workspace,
 } from './harness.js';
@@ -53,12 +53,8 @@ const gap = vi.hoisted(() => {
 });
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();

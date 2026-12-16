@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '../../packages/api-webui/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -8,12 +8,12 @@ import {
   type FakeRest,
   type Harness,
   HOME_WORKSPACE,
-  installDialog,
   language,
   lists,
   pluginRow as plugin,
   renderApp,
   server,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { JOBS, SETTINGS_PAGE } from './pages.js';
@@ -25,12 +25,8 @@ import { JOBS, SETTINGS_PAGE } from './pages.js';
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -8,13 +8,13 @@ import {
   type Harness,
   HOME_WORKSPACE,
   INIT,
-  installDialog,
   lists,
   main,
   optionsOf,
   renderApp,
   requests,
   server,
+  setupDialogs,
   summary,
 } from './harness.js';
 import { agentMessage, rewind, row, snapshot, turn, userMessage } from './items.js';
@@ -26,12 +26,8 @@ import { agentMessage, rewind, row, snapshot, turn, userMessage } from './items.
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
-let restoreDialog: () => void;
 
-beforeAll(() => {
-  restoreDialog = installDialog();
-});
-afterAll(() => restoreDialog());
+setupDialogs();
 
 beforeEach(() => {
   FakeWebSocket.install();
@@ -374,6 +370,11 @@ describe('输入框', () => {
       }),
       row('note', { field: { type: 'string', label: '备注' }, prominence: 'composer' }),
       row('limit', { field: { type: 'number', label: '上限', session: { unset: '<不限>' } }, prominence: 'composer' }),
+      row('style', {
+        field: { type: 'string', label: '风格', session: { unset: '自动' } },
+        prominence: 'composer',
+        actual: { value: 'short', label: '简洁' },
+      }),
     ];
     app = await renderApp(
       '/s/s1',
@@ -383,6 +384,7 @@ describe('输入框', () => {
     expect((await main().findByRole('link', { name: '工具分组：全部分组' })).textContent).toBe('全部分组');
     expect(main().getByRole('link', { name: '备注' }).textContent).toBe('备注');
     expect(main().getByRole('link', { name: '上限：<不限>' }).textContent).toBe('<不限>');
+    expect(main().getByRole('link', { name: '风格：简洁' }).textContent).toBe('简洁');
     groupLabel = '所有工具';
     await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
     expect((await main().findByRole('link', { name: '工具分组：所有工具' })).textContent).toBe('所有工具');
@@ -789,15 +791,22 @@ describe('连接与会话切换期间的输入', () => {
       effective,
     });
 
-  it('发送还没回时切走又切回，失败原因写在当前会话的输入框下', async () => {
+  it.each([
+    ['切回前', '原话', '暂时不能发'],
+    ['切回后', '第一条', '服务暂不可用'],
+  ])('发送期间切走，%s收到失败回执，原会话保留草稿并显示一次原因', async (when, text, error) => {
     app = await renderApp('/s/s1', existing);
-    type('第一条');
+    type(text);
     enter();
     await visit('s2');
+    if (when === '切回后') await visit('s1');
+    await act(async () => server().fail('turn/send', error, 'unsupported'));
+    if (when === '切回前') await visit('s1');
+    expect(input().value).toBe(text);
+    expect(document.querySelector('.composer')?.textContent).toContain(error);
+    await visit('s2');
     await visit('s1');
-    await act(async () => server().fail('turn/send', '服务暂不可用', 'unsupported'));
-    expect(input().value).toBe('第一条');
-    expect(document.querySelector('.composer')?.textContent).toContain('服务暂不可用');
+    expect(document.querySelector('.composer')?.textContent).not.toContain(error);
   });
 
   it('新会话首条发送期间新加的附件在打开建好的会话后仍能发送', async () => {
@@ -1053,5 +1062,28 @@ describe('连接与会话切换期间的输入', () => {
     );
     await act(async () => server().reply('turn/send', {}));
     expect(app.where()).toBe('/');
+  });
+
+  it('首发失败后断线期间会话被删除，重试得到不存在后下一次应重建', async () => {
+    let made = 0;
+    app = await renderApp('/', {
+      ...existing,
+      'session/create': () => ({ session: summary(`made${++made}`) }),
+    });
+    type('开场');
+    enter();
+    await act(async () => {});
+    await act(async () => server().fail('turn/send', '稍后再试', 'unsupported'));
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+    type('开场');
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send')).toMatchObject([{ sessionId: 'made1' }]);
+    await act(async () => server().fail('turn/send', '会话已删除', 'not-found'));
+    enter();
+    await act(async () => {});
+    expect(requests('turn/send').at(-1)).toMatchObject({ sessionId: 'made2' });
+    await act(async () => server().reply('turn/send', {}));
   });
 });

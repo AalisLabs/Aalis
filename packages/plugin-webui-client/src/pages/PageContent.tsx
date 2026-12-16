@@ -1,4 +1,4 @@
-import type { ActionView, ComponentView, DeclarativePageView, PageRow, RowAction } from '@aalis/api-webui';
+import type { ActionView, ComponentView, PageRow, RowAction } from '@aalis/api-webui';
 import { ArrowLeft, LoaderCircle, X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -22,7 +22,8 @@ import type { Localized } from '@aalis/schema-i18n';
 
 type Of<T extends ComponentView['type']> = Extract<Localized<ComponentView>, { type: T }>;
 
-export function PageContent({ page }: { page: Localized<DeclarativePageView> }) {
+export function PageContent() {
+  const { page } = usePageScope();
   const [params, setParams] = useSearchParams();
   if (Array.isArray(page.content)) return <Screen components={page.content} />;
   const { tabs } = page.content;
