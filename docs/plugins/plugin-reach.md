@@ -76,7 +76,7 @@ definePlugin({
 
 ### 仓库的 git 目录
 
-主目录或附加目录在 git 仓库里时，这些仓库的 git 目录（共用的那个）在写限在围栏内的档位（隔离、工作区）可写，钩子、配置这些只有写要批的除外；目录是 worktree 时，git 目录在它之外，要另算进来。从这些目录往上找 `.git`，走到数据目录就停，不看数据目录与它上面的 `.git`：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署），再往上会找到那个仓库、把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的。数据目录按写法与真实路径各认一次。`.git` 是目录形式的就是它；文件形式的只认 worktree，照 git 核对 worktree 的做法：里面的 `gitdir` 指向管理目录，管理目录在它的 `commondir` 指到的共用 git 目录的 `worktrees/` 下，管理目录记下的回指（它的 `gitdir` 文件）就是这个 `.git`，认了按共用的那个算；核不上的（子模块、分开放的 git 目录、指到别的仓库的）、读不到的不算。`.git` 是符号链接或别的东西的不算。找到的目录没有 `HEAD` 与 `objects` 时不算，免得一个 `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。找的时候读盘不跟随链接：主目录或附加目录在运行中被挪走、换成指到别处的链接或改成进不去（沙箱里的命令可写它们，挪得动根本身）时不算在仓库里，也不改从上级找（上级里的仓库不是原来那一个）。仓库的其他 worktree（包括正在跑生产的那一份）不在可写范围里。
+主目录或附加目录在 git 仓库里时，这些仓库的 git 目录（共用的那个）在写限在围栏内的档位（隔离、工作区）可写，钩子、配置这些只有写要批的除外；目录是 worktree 时，git 目录在它之外，要另算进来。从这些目录往上找 `.git`，走到数据目录就停，不看数据目录与它上面的 `.git`：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署），再往上会找到那个仓库、把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的。数据目录按写法与真实路径各认一次。`.git` 是目录形式的就是它；文件形式的只认 worktree 与子模块，里面的 `gitdir` 指到的地方要记着这个 `.git`：worktree 的指到管理目录，管理目录在它的 `commondir` 指到的共用 git 目录的 `worktrees/` 下，回指是它的 `gitdir` 文件，认了按共用的那个算；子模块的指到它自己的 git 目录，在上层仓库 git 目录的 `modules/` 下，回指是它配置里的 `core.worktree`，认了按它自己的算，上层仓库的不算在内。核不上的（分开放的 git 目录、指到别的仓库的）、读不到的不算。项目是上层仓库时，里面子模块的 git 目录不算可写，在子模块里提交要宿主执行；把子模块登记成项目或附加目录就照常提交。`.git` 是符号链接或别的东西的不算。找到的目录没有 `HEAD` 与 `objects` 时不算，免得一个 `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。找的时候读盘不跟随链接：主目录或附加目录在运行中被挪走、换成指到别处的链接或改成进不去（沙箱里的命令可写它们，挪得动根本身）时不算在仓库里，也不改从上级找（上级里的仓库不是原来那一个）。仓库的其他 worktree（包括正在跑生产的那一份）不在可写范围里。
 
 ### 回给模型的话
 
@@ -164,7 +164,7 @@ definePlugin({
 | `@aalis-config` | Aalis 的配置与日志 | 主配置文件（这两项清单也写在里面）与日志目录。去掉它，她在沙箱里能改配置文件，包括这两项清单本身 | 全部 |
 | `@aalis-program` | Aalis 的程序 | 守护进程加载的代码：安装集的 `node_modules`、`dist`，源码形态下各包的 `dist` 与 `node_modules`，安装集以外加载的插件包与往上各级的 `node_modules`；npm 形态下另有入口文件与安装集的 `package.json`（见下文「清单」）。源码本身不在内。去掉它，她能改自己运行的代码，下次启动生效 | 全部 |
 | `@self` | 她自己的人设、技能与插件 | `self:/` 整个：人设、技能等存下来就会自己生效的内容，以及 `self/custom-plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装） | 全部 |
-| `@git` | git 仓库的钩子与配置 | `.git` 本身（目录形式的，与子模块工作树里文件形式的）与它里面写了就会被执行或读作配置的地方（api-reach 的 `GIT_DIR_LANDING`：钩子、配置、`commondir`、整棵 `modules/**`、`worktrees` 的两级目录等），下一次 git 操作时执行。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。会话的主目录与附加目录所在仓库的 git 目录另由触及按仓库补上（含不叫 `.git` 的与伪装裸仓库的 `HEAD`，见 [api-reach](../api/api-reach.md#解析与判定)），去掉这一类也照旧 | 全部 |
+| `@git` | git 仓库的钩子与配置 | `.git` 本身（目录形式的，与子模块工作树里文件形式的）与它里面写了就会被执行或读作配置的地方（api-reach 的 `GIT_DIR_LANDING`：钩子、配置、`commondir`、整棵 `modules/**`、`worktrees` 的两级目录等），下一次 git 操作时执行；会话的主目录或附加目录是子模块时，`modules/**` 里它自己的 git 目录只拦它的这些地方。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。会话的主目录与附加目录所在仓库的 git 目录另由触及按仓库补上（含不叫 `.git` 的与伪装裸仓库的 `HEAD`，见 [api-reach](../api/api-reach.md#解析与判定)），去掉这一类也照旧 | 全部 |
 | `@shell` | shell 与登录配置 | 各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`，下一次登录时执行 | 全部 |
 | `@autostart` | 开机自启 | macOS 上是 `~/Library/LaunchAgents`，Linux 上是 `~/.config/systemd/user` 与 `~/.config/autostart` | macOS、Linux |
 | `@project-config` | 项目里会自动执行的配置 | `.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks），打开项目、跑工具时执行；装着它们的 `.vscode`、`.claude`、`.cursor`、`.codex` 本身也算 | 全部 |

@@ -363,7 +363,8 @@ export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 /**
  * 解析触及：档位有本地效果的有本地效果。读写都要批的不管本会话临时区。只有写要批的按这份触及的 git 目录补上：git 目录不一定叫
  * .git（裸仓库、分开放的 git 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与这些 git 目录里
- * 的除外
+ * 的除外。每个 git 目录只由自己的那一条管：子模块的在上层仓库 git 目录的 modules/ 里，按上层的那一条是整棵拦，命令在子模块里提交
+ * 不了
  */
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
@@ -375,10 +376,20 @@ export function resolveReach(input: ReachInput): Reach {
   const workRoots = traits.write === 'fence' ? fence : [];
   const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
   const guardReadWrite = input.lists.guardReadWrite.map(rule => exempt(rule, [{ path: input.sessionTmp }]));
+  /** 写着 GIT_DIR_LANDING 的规则让开另有一条的 git 目录：owner 是这条管的 git 目录，只让开它里面的；清单里的不指哪一个，都让开 */
+  const sparing = (rule: PathRule, owner = '') =>
+    exempt(
+      rule,
+      input.gitDirs.filter(dir => dir.startsWith(`${owner}/`)).map(path => ({ path })),
+    );
   const guardWrite: PathRule[] = [
-    ...input.lists.guardWrite,
+    ...input.lists.guardWrite.map(rule =>
+      ('pattern' in rule ? rule.pattern : 'rest' in rule ? rule.rest : '').includes(GIT_DIR_LANDING)
+        ? sparing(rule)
+        : rule,
+    ),
     { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))], byName: true },
-    ...input.gitDirs.map(dir => ({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` })),
+    ...input.gitDirs.map(dir => sparing({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` }, dir)),
   ];
   const local: LocalReachBase = {
     onBoundary: input.onBoundary,

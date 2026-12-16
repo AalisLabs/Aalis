@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, get, type Server } from 'node:http';
 import { join } from 'node:path';
@@ -59,11 +60,11 @@ afterEach(async () => {
 
 /**
  * 起触及与系统工具插件，withSandbox 时另起系统沙箱插件；项目工作区里一个 owner 的会话，项目外另有一个目录。opts 是触及与网络
- * 服务的插件配置
+ * 服务的插件配置，project 是登记成项目工作区的目录
  */
 async function start(
   withSandbox: boolean,
-  opts: { reach?: Record<string, unknown>; network?: Record<string, unknown> } = {},
+  opts: { reach?: Record<string, unknown>; network?: Record<string, unknown>; project?: string } = {},
 ) {
   const { app, host } = await startReach(dirs, { reach: opts.reach });
   apps.push(app);
@@ -79,7 +80,7 @@ async function start(
   if (withSandbox) await app.plugins.register(sandboxOsPlugin);
   await app.plugins.register(toolSystemPlugin, {});
   await pluginsSettled(app);
-  const project = dir(join(dirs.base, 'proj'));
+  const project = opts.project ?? dir(join(dirs.base, 'proj'));
   const outside = dir(join(dirs.base, 'outside'));
   const session = await projectSession(host.sessionManager.use, project);
   const setting = (key: string) => (value: string) =>
@@ -305,6 +306,33 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     expect((await exec(`printf new > '${keys}/k'`, own)).exitCode).not.toBe(0);
     expect((await exec(`mv '${vault}' '${vault}-moved'`, own)).exitCode).not.toBe(0);
     expect(readFileSync(join(keys, 'k'), 'utf-8')).toBe('old');
+  });
+
+  it('项目工作区是一个子模块：隔离档与工作区档里照常提交，它的钩子与配置写不了', async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=a', '-c', 'user.email=a@invalid', '-c', 'protocol.file.allow=always', ...args],
+        { cwd, encoding: 'utf-8', stdio: 'pipe' },
+      );
+    const lib = dir(join(dirs.base, 'lib'));
+    git(lib, 'init', '-q');
+    git(lib, 'commit', '-q', '--allow-empty', '-m', 'first');
+    const main = dir(join(dirs.base, 'main'));
+    git(main, 'init', '-q');
+    git(main, 'submodule', 'add', '-q', lib, 'sub');
+    const { tier, exec, project } = await start(true, { project: join(main, 'sub') });
+    const own = join(main, '.git', 'modules', 'sub');
+    for (const level of ['isolated', 'workspace']) {
+      await tier(level);
+      const made = await exec(
+        `echo ${level} > a; git add a && git -c user.name=a -c user.email=a@invalid commit -q -m ${level}`,
+      );
+      expect(made, level).toMatchObject({ exitCode: 0 });
+      expect(git(project, 'log', '-1', '--format=%s').trim()).toBe(level);
+      expect((await exec(`echo x > '${own}/hooks/pre-commit'`)).exitCode, level).not.toBe(0);
+      expect((await exec('git config user.name b')).exitCode, level).not.toBe(0);
+    }
   });
 
   it('申请在本机执行：问在沙箱外执行，批了在本机执行（写项目外照写）', async () => {

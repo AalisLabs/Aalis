@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type OriginTurn, originTurnOf } from '../../packages/api-authority/src/index.js';
 import {
@@ -546,6 +546,83 @@ describe('主目录、附加目录与档位', () => {
       return admin;
     });
     expect(forged, '管理目录不在共用目录的 worktrees 下').toBe(false);
+  });
+
+  /** 在 superGit 的 modules/<name> 放一个子模块的 git 目录，在 at 放它的工作树：.git 文件与 core.worktree 照 git 的相对写法互指 */
+  function submodule(superGit: string, name: string, at: string): string {
+    const own = join(superGit, 'modules', name);
+    mkdirSync(join(own, 'objects'), { recursive: true });
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(own, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(
+      join(own, 'config'),
+      `[core]\n\tbare = false\n\tworktree = ${relative(own, at)}\n[user]\n\tname = x\n`,
+    );
+    writeFileSync(join(at, '.git'), `gitdir: ${relative(at, own)}\n`);
+    return own;
+  }
+
+  it('项目工作区登记在一个子模块上（名字带斜杠的、子模块里的子模块同样）：它自己的 git 目录可写，钩子、配置与它里面的子模块要问；上层仓库与同级子模块的不可写', async () => {
+    const { sm, svc } = await start();
+    const main = join(dirs.base, 'code', 'main');
+    const common = gitRepo(main);
+    const lib = submodule(common, 'libs/a', join(main, 'libs', 'a'));
+    const inner = submodule(lib, 'b', join(main, 'libs', 'a', 'b'));
+    const sibling = submodule(common, 'c', join(main, 'c'));
+    const own = await svc.forCall(ownerTurn(await projectSession(sm, join(main, 'libs', 'a'))));
+    for (const at of ['index', 'HEAD', 'objects/ab', 'refs/heads/main'])
+      expect(await own.allows('write', join(lib, at)), at).toBe(true);
+    for (const at of [join(lib, 'config'), join(lib, 'hooks', 'pre-commit'), inner, join(inner, 'index'), lib])
+      expect(await verdict(own, write(at)), at).toContain(GUARD_WRITE);
+    for (const at of [join(sibling, 'index'), join(common, 'index'), join(common, 'config')])
+      expect(await own.allows('write', at), at).toBe(false);
+    const deep = await svc.forCall(ownerTurn(await projectSession(sm, join(main, 'libs', 'a', 'b'))));
+    expect(await deep.allows('write', join(inner, 'index'))).toBe(true);
+    expect(await deep.allows('write', join(lib, 'index'))).toBe(false);
+  });
+
+  it('同一个场所里上层仓库与它的子模块都在：上层仓库照常拦整棵 modules，只放开这个子模块的', async () => {
+    const { sm, svc } = await start();
+    const main = join(dirs.base, 'code', 'main');
+    const common = gitRepo(main);
+    const sub = submodule(common, 'a', join(main, 'a'));
+    const other = submodule(common, 'b', join(main, 'b'));
+    const id = await projectSession(sm, main);
+    const only = await svc.forCall(ownerTurn(id));
+    expect(await verdict(only, write(join(sub, 'index')))).toContain(GUARD_WRITE);
+    await sm.setExtraRoots(sm.placeOf(GROUP), [main, join(main, 'a')]);
+    const both = await svc.forCall(ownerTurn(GROUP));
+    expect(await both.allows('write', join(common, 'index'))).toBe(true);
+    expect(await both.allows('write', join(sub, 'index'))).toBe(true);
+    for (const at of [join(sub, 'config'), join(other, 'index'), join(common, 'config')])
+      expect(await verdict(both, write(at)), at).toContain(GUARD_WRITE);
+  });
+
+  it('.git 文件指到的不是这个工作树的子模块时不算：别的仓库的子模块、记着别处的、不在 git 目录的 modules 下的、不像 git 目录的', async () => {
+    const { sm, svc } = await start();
+    const victim = submodule(gitRepo(join(dirs.base, 'victim')), 'a', join(dirs.base, 'victim', 'a'));
+    const pointing = async (name: string, gitdir: string) => {
+      const proj = join(dirs.base, 'code', name);
+      mkdirSync(proj, { recursive: true });
+      writeFileSync(join(proj, '.git'), `gitdir: ${gitdir}\n`);
+      return (await svc.forCall(ownerTurn(await projectSession(sm, proj)))).allows(
+        'write',
+        join(gitdir, 'objects', 'ab'),
+      );
+    };
+    expect(await pointing('borrowed', victim), '记着的工作树是别处').toBe(false);
+    const apart = gitRepo(join(dirs.base, 'apart'));
+    writeFileSync(join(apart, 'config'), `[core]\n\tworktree = ${join(dirs.base, 'code', 'separate')}\n`);
+    expect(await pointing('separate', apart), '分开放的 git 目录').toBe(false);
+    const loose = submodule(join(dirs.base, 'loose'), 'a', join(dirs.base, 'code', 'loose'));
+    expect(await pointing('loose', loose), '上一级不是 git 目录').toBe(false);
+    const spare = join(dirs.base, 'spare');
+    submodule(gitRepo(spare), 'a', join(dirs.base, 'code', 'spare'));
+    renameSync(join(spare, '.git', 'modules'), join(spare, '.git', 'others'));
+    expect(await pointing('spare', join(spare, '.git', 'others', 'a')), '在 git 目录里，不在 modules 下').toBe(false);
+    const hollow = submodule(gitRepo(join(dirs.base, 'hollow')), 'a', join(dirs.base, 'code', 'hollow'));
+    rmSync(join(hollow, 'HEAD'));
+    expect(await pointing('hollow', hollow), '没有 HEAD').toBe(false);
   });
 
   it('worktree 的 .git 文件与回指照 git 的相对写法给出时照常认', async () => {

@@ -168,6 +168,22 @@ describe('工作区档', () => {
     expect(canWrite(bare, '/u/code/proj-wt/node_modules/pkg/HEAD')).toBe(false);
   });
 
+  it('子模块的 git 目录照常可写，钩子、配置与整个换掉它写不了；上层仓库的 modules 里别的照拒', () => {
+    const main = '/u/code/main/.git';
+    const sub = `${main}/modules/sub`;
+    const policy = sandboxPolicyOf(reachOf({ place: { home: '/u/code/main/sub' }, gitDirs: [sub] }));
+    for (const path of ['index.lock', 'HEAD', 'objects/ab/cd', 'refs/heads/dev'])
+      expect(canWrite(policy, `${sub}/${path}`), path).toBe(true);
+    for (const path of [
+      sub,
+      `${sub}/config`,
+      `${sub}/hooks/pre-commit`,
+      `${main}/modules`,
+      `${main}/modules/other/index`,
+    ])
+      expect(canWrite(policy, path), path).toBe(false);
+  });
+
   it('读：读写都要批的拒，本会话临时区放回', () => {
     const cases: Array<[string, boolean]> = [
       ['/u/code/proj/src/a.ts', true],

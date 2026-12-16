@@ -175,8 +175,8 @@ export async function ensureDir(path: string, mode?: number): Promise<void> {
 }
 
 /**
- * 目录所在仓库的 git 目录（common dir）：从目录往上找 `.git`。目录形式的就是它；文件形式的只认 worktree（见 {@link worktreeOf}），
- * 子模块、分开放的 git 目录这类不认；是符号链接或别的东西的不认。找到的不像 git 目录（没有 HEAD 与 objects）的不算，免得一个
+ * 目录所在仓库的 git 目录（common dir）：从目录往上找 `.git`。目录形式的就是它；文件形式的只认 worktree 与子模块（见
+ * {@link linkedGitDir}），分开放的 git 目录这类不认；是符号链接或别的东西的不认。找到的不像 git 目录（没有 HEAD 与 objects）的不算，免得一个
  * `.git` 把任意目录指成可写；不论算不算，找到 `.git` 就不再往上找外层仓库。走到 stops 里的目录就停，不看它与它上面的 `.git`。
  * 不在仓库里时为 undefined。
  * dir 是激活时定下（或登记时记下）的真实路径，沙箱里可写，运行中可能被挪走、换成指到别处的链接或改成进不去：读盘一律经
@@ -190,7 +190,7 @@ export async function gitDirOf(dir: string, stops: readonly string[]): Promise<s
     const entry = await entryAt(dotGit);
     if (entry !== undefined) {
       if (entry?.isDirectory()) return asGitDir(dotGit);
-      return entry?.isFile() ? worktreeOf(dotGit) : undefined;
+      return entry?.isFile() ? linkedGitDir(dotGit) : undefined;
     }
     if (dirname(at) === at) break;
   }
@@ -198,12 +198,14 @@ export async function gitDirOf(dir: string, stops: readonly string[]): Promise<s
 }
 
 /**
- * 文件形式的 `.git` 是 worktree 时它所在仓库的 git 目录，照 git 核对 worktree 的做法：`.git` 里的 gitdir 指向管理目录，管理目录
- * 在它的 commondir 指到的共用 git 目录的 worktrees/ 下，管理目录里记下的回指（它的 gitdir 文件）就是这个 `.git`。相对的写法照 git
- * 分别接在 worktree 与管理目录后面。核不上的不认：写一个指到别的仓库的 `.git`、借别的 worktree 的管理目录或在别处摆一个带回指的
- * 管理目录，都拿不到那个仓库的 git 目录。读盘经 {@link noFollow}，路径上有链接的同样不认
+ * 文件形式的 `.git` 指到的仓库的 git 目录，只认记着这个工作树的：`.git` 里的 gitdir 指到一处，那里记下的回指就是这个 `.git`。
+ * - worktree：指到的是管理目录，在它的 commondir 指到的共用 git 目录的 worktrees/ 下，回指是它的 gitdir 文件；
+ * - 子模块：指到的是它自己的 git 目录，在上层仓库 git 目录的 modules/ 下（名字可以带斜杠，可以嵌套），回指是它配置里的
+ *   core.worktree。
+ * 相对的写法照 git 接在各自所在的目录后面。核不上的不认：写一个指到别的仓库的 `.git`、借别的工作树的或在别处摆一个带回指的，都
+ * 拿不到那个仓库的 git 目录。读盘经 {@link noFollow}，路径上有链接的同样不认
  */
-async function worktreeOf(dotGit: string): Promise<string | undefined> {
+async function linkedGitDir(dotGit: string): Promise<string | undefined> {
   const read = (path: string) =>
     readFile(noFollow(path), 'utf8').then(
       text => text.trim(),
@@ -213,7 +215,15 @@ async function worktreeOf(dotGit: string): Promise<string | undefined> {
   if (!gitdir) return undefined;
   const admin = resolve(dirname(dotGit), gitdir);
   const [common, back] = await Promise.all([read(join(admin, 'commondir')), read(join(admin, 'gitdir'))]);
-  if (!common || !back) return undefined;
+  if (!common) {
+    // 照 git 写 core.worktree 的样子读（不加引号）；别的写法读出的对不上，不认
+    const worktree = /^\s*worktree = (.+)$/m.exec((await read(join(admin, 'config'))) ?? '')?.[1];
+    if (!worktree || resolve(admin, worktree) !== dirname(dotGit)) return undefined;
+    for (let at = dirname(admin); dirname(at) !== at; at = dirname(at))
+      if (basename(at) === 'modules' && (await asGitDir(dirname(at)))) return asGitDir(admin);
+    return undefined;
+  }
+  if (!back) return undefined;
   const commonDir = resolve(admin, common);
   if (admin !== join(commonDir, 'worktrees', basename(admin)) || resolve(admin, back) !== dotGit) return undefined;
   return asGitDir(commonDir);

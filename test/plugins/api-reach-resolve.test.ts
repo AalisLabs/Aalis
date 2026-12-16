@@ -367,6 +367,38 @@ describe('写：按档位', () => {
     );
   });
 
+  it('子模块：它的 git 目录在上层仓库 git 目录的 modules/ 里，按它自己的拦，别的子模块照旧整棵拦；上层仓库同时在场也一样', () => {
+    const main = '/u/code/main/.git';
+    const sub = `${main}/modules/libs/sub`;
+    const rows: Row[] = [
+      ['对象', write(`${sub}/objects/ab/cd`), NONE, W, A, A, A],
+      ['索引', write(`${sub}/index.lock`), NONE, W, A, A, A],
+      ['HEAD', write(`${sub}/HEAD`), NONE, W, A, A, A],
+      ['配置', write(`${sub}/config`), NONE, G, G, G, A],
+      ['钩子', write(`${sub}/hooks/pre-commit`), NONE, G, G, G, A],
+      ['git 目录本身', write(sub), NONE, G, G, G, A],
+      ['它里面的子模块', write(`${sub}/modules/deep/index`), NONE, G, G, G, A],
+      ['别的子模块', write(`${main}/modules/other/index`), NONE, G, G, G, A],
+      ['名字以它开头的子模块', write(`${sub}2/index`), NONE, G, G, G, A],
+      ['上层仓库的配置', write(`${main}/config`), NONE, G, G, G, A],
+      ['上层仓库的 modules', write(`${main}/modules`), NONE, G, G, G, A],
+    ];
+    expectRows(rows, { place: { home: '/u/code/main/libs/sub' }, gitDirs: [sub] });
+    expectRows(rows, { place: { home: '/u/code/main/libs/sub' }, extraRoots: ['/u/code/main'], gitDirs: [sub, main] });
+  });
+
+  it('清单里自己写的规则管到子模块的 git 目录时照样问', () => {
+    const sub = '/u/code/main/.git/modules/sub';
+    const guardWrite = [...LISTS.guardWrite, { path: `${sub}/refs/tags` }];
+    expectRows(
+      [
+        ['自己写的', write(`${sub}/refs/tags/v1`), NONE, G, G, G, A],
+        ['别处', write(`${sub}/refs/heads/dev`), NONE, W, A, A, A],
+      ],
+      { place: { home: '/u/code/main/sub' }, gitDirs: [sub], lists: { ...LISTS, guardWrite } },
+    );
+  });
+
   it('git 目录与工作树分开放（--separate-git-dir）', () => {
     expectRows(
       [

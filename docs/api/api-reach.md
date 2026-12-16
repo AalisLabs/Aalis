@@ -162,7 +162,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 **读写都要批的**（`guardReadWrite`）：命令在沙箱里跑的档位读写它都要问，本会话临时区除外（`resolveReach` 把它列为这些规则的例外）；沙箱里的命令读不到内容、列不出、写不了，只看得到属性（有没有、大小、时间）。项目里的 `.env` 在围栏里也一样。
 
-**只有写要批的**（`guardWrite`）：存下就会被自动执行或生效的地方。命令在沙箱里跑的档位写它要问，沙箱里的命令写不了。`GIT_DIR_LANDING` 是 git 目录里的这类地方：钩子、配置、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身；`resolveReach` 按会话的 git 目录补规则时用它，提供者给 `.git` 的条目时也可以用。
+**只有写要批的**（`guardWrite`）：存下就会被自动执行或生效的地方。命令在沙箱里跑的档位写它要问，沙箱里的命令写不了。`GIT_DIR_LANDING` 是 git 目录里的这类地方：钩子、配置、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身；`resolveReach` 按会话的 git 目录补规则时用它，提供者给 `.git` 的条目时也可以用。会话的 git 目录各由自己的那一条管，写着 `GIT_DIR_LANDING` 的别的规则让开它：子模块的 git 目录在上层仓库的 `modules/**` 里，照上层的规则是整棵拦，命令在子模块里提交不了。
 
 ## 沙箱策略
 
