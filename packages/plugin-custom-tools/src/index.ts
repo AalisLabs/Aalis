@@ -114,9 +114,12 @@ function checkDef(raw: unknown): ToolDef {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('name 要由字母、数字、_ 与 - 组成，1 到 64 个字符');
   if (typeof description !== 'string' || !description.trim()) throw new Error('description 要是非空字符串');
   if (typeof command !== 'string' || !command.trim()) throw new Error('command 要是非空字符串');
-  // 先排除循环引用，再沿 properties 与 items 核对类型。
+  // JSON 会把非有限数写成 null。序列化时一并排除这类值和循环引用。
   try {
-    JSON.stringify(parameters);
+    JSON.stringify(parameters, (_, value) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('数值必须有限');
+      return value;
+    });
   } catch (err) {
     throw new Error(`parameters 无法序列化为 JSON：${errorText(err)}`);
   }
@@ -140,7 +143,7 @@ interface Registered {
 /** 一级目录：不带场所是全局，带的是那个项目的 .aalis/tools；登记与「需要处理」都按工具文件夹 */
 interface Level {
   dir: string;
-  place?: string;
+  place: string | undefined;
   follower: DirFollower;
   registered: Map<string, Registered>;
   notices: Map<string, NoticeHandle>;
@@ -356,7 +359,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   function attachLevel(dir: string, place: string | undefined): Level {
     const level: Level = {
       dir,
-      ...(place !== undefined && { place }),
+      place,
       registered: new Map(),
       notices: new Map(),
       follower: followDir(dir, {

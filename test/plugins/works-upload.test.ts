@@ -148,17 +148,14 @@ describe('浏览器上传页', () => {
     const first = (await call('begin', base)) as string;
     const second = (await call('begin', base)) as string;
     expect(second).not.toBe(first);
-    await call('append', {
-      uploadId: second,
-      path: 'index.html',
-      offset: 0,
-      data: Buffer.from('ok').toString('base64'),
-    });
+    const bytes = Buffer.from('ok');
+    await call('append', { uploadId: second, path: 'index.html', offset: 0, data: bytes.toString('base64') });
     await call('cancelUpload', { uploadId: first });
+    expect(() => call('empty', { uploadId: first, path: 'index.html' })).toThrow(/过期/);
     const third = (await call('begin', base)) as string;
     expect([first, second]).not.toContain(third);
     await call('publish', { uploadId: second, ...base });
-    expect(publish).toHaveBeenCalledWith('demo', [{ path: 'index.html', bytes: Buffer.from('ok') }], null);
+    expect(publish).toHaveBeenCalledWith('demo', [{ path: 'index.html', bytes }], null);
   });
 
   it('分批传送后才发布确认过的目的地、版本和文件', async () => {
@@ -232,18 +229,22 @@ describe('浏览器上传页', () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it('超时主动回收暂存，空静态文件可随首页发布', async () => {
+  it('超时回收暂存，空文件和首页分片分别续期，发布后撤掉计时器', async () => {
     vi.useFakeTimers();
     try {
       const { call, publish } = fixture();
-      const base = { name: 'demo', destination: 'pages:one', identity: 'account/site', version: '' };
-      const expired = (await call('begin', base)) as string;
-      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1);
+      const expired = (await call('begin', target)) as string;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(() => call('empty', { uploadId: expired, path: 'style.css' })).toThrow(/过期/);
-      const uploadId = (await call('begin', base)) as string;
+      const uploadId = (await call('begin', target)) as string;
+      // 计时器尚未回调，主动检查在恰好十分钟时仍允许续期。
+      vi.setSystemTime(Date.now() + 600_000);
       await call('empty', { uploadId, path: 'style.css' });
+      vi.advanceTimersByTime(599_000);
       await call('append', { uploadId, path: 'index.html', offset: 0, data: Buffer.from('ok').toString('base64') });
-      await call('publish', { uploadId, ...base });
+      vi.advanceTimersByTime(599_000);
+      await call('publish', { uploadId, ...target });
+      expect(vi.getTimerCount()).toBe(0);
       expect(publish).toHaveBeenCalledWith(
         'demo',
         expect.arrayContaining([{ path: 'style.css', bytes: Buffer.alloc(0) }]),

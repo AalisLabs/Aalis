@@ -61,7 +61,7 @@ export default definePlugin({
 ## tool.yaml 的校验
 
 - `name` 合 `^[A-Za-z0-9_-]{1,64}$`；`description` 与 `command` 是非空字符串。
-- `parameters` 给了的要 `type: object`、`properties` 是对象；参数名合 `^[A-Za-z_][A-Za-z0-9_]*$`（它是环境变量名的一段），不能是 `_approval`（执行器补进参数表的出沙箱申请）；每个参数及其嵌套属性和数组元素的定义都要写成对象。每一层的 `enum` 如果给出必须是非空数组。`properties` 和 `items` 如果给出都必须是对象，`required` 如果给出必须是字符串数组，每个名字都要在同层的 `properties` 中声明。写了 `type` 时，它只能是 `string`、`number`、`integer`、`boolean`、`array`、`object`、`null` 中的一种，或由这些类型名组成的非空数组，数组内不能重复。整个参数表要能序列化为 JSON，含循环引用的定义不登记。
+- `parameters` 给了的要 `type: object`、`properties` 是对象；参数名合 `^[A-Za-z_][A-Za-z0-9_]*$`（它是环境变量名的一段），不能是 `_approval`（执行器补进参数表的出沙箱申请）；每个参数及其嵌套属性和数组元素的定义都要写成对象。每一层的 `enum` 如果给出必须是非空数组。`properties` 和 `items` 如果给出都必须是对象，`required` 如果给出必须是字符串数组，每个名字都要在同层的 `properties` 中声明。写了 `type` 时，它只能是 `string`、`number`、`integer`、`boolean`、`array`、`object`、`null` 中的一种，或由这些类型名组成的非空数组，数组内不能重复。整个参数表要能序列化为 JSON。参数定义含循环引用、正负无穷或 `NaN` 时，插件拒绝登记并提示原因。
 - 插件读取和查看定义时按实读字节数核对 `maxFileBytes`，超限的定义不登记也不返回。
 - 同一级两个文件夹写了同一个 `name`：文件夹名按码元序在前的登记，后一个不合法。
 

@@ -110,6 +110,11 @@ function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly st
 
 type Reinstall = 'fail' | 'noop';
 
+function testFile(files: ReadonlyMap<string, string>, path: string) {
+  if (files.has(path)) return;
+  throw Object.assign(new Error('test: 不存在'), { result: { stdout: '', stderr: '', code: 1, signal: null } });
+}
+
 interface Harness {
   deps: PackageManagerDeps;
   files: Map<string, string>;
@@ -161,11 +166,7 @@ function makeHarness(
         if (isMarketTempCommand(cmd, args))
           return { stdout: marketFileCommand(files, cmd, args, o?.input), stderr: '', code: 0, signal: null };
         execCalls.push({ cmd, args: [...args], env: o?.env });
-        if (cmd === 'test') {
-          const e = new Error('test: 不存在') as Error & { result?: ExecResult };
-          e.result = { stdout: '', stderr: '', code: 1 } as ExecResult;
-          throw e;
-        }
+        if (cmd === 'test') testFile(files, args[1]);
         if (cmd === 'npm' && args[0] === 'view') {
           if (opts.failView !== undefined) {
             const err = new Error('npm view 失败') as Error & { result?: ExecResult };
@@ -1001,6 +1002,7 @@ describe('update — 参数校验（纯函数）', () => {
 describe('update — 流程', () => {
   const rootPkgPath = `${ROOT}/package.json`;
   const lockPath = `${ROOT}/package-lock.json`;
+  const shrinkwrap = `${ROOT}/npm-shrinkwrap.json`;
   /** 已装版本从 `node_modules/<name>/package.json` 读——降级守卫与回滚钉版本都依赖这一路。 */
   const installedAt = (name: string, version: string) => ({
     [`${ROOT}/node_modules/${name}/package.json`]: JSON.stringify({ name, version }),
@@ -1034,6 +1036,8 @@ describe('update — 流程', () => {
       postRestore?: { cmd: string; args: string[] };
     }> = [];
     const h = okHarness({ restarts });
+    const original = '{"lockfileVersion":3,"name":"demo"}\n';
+    h.files.set(shrinkwrap, original);
     const r = await createPackageManager(h.deps).update([{ name: '@aalis/core', version: '0.9.2' }]);
     expect(r.ok).toBe(true);
     expect(r.restarting).toBe(true);
@@ -1042,13 +1046,22 @@ describe('update — 流程', () => {
     expect(npm[0].args).toContain('--dry-run'); // 先预检
     expect(npm[1].args).toContain('--save');
     expect(npm[1].args).not.toContain('--dry-run'); // 再真装
-    // 副本里跑：先把 package.json / lockfile cp 过去
-    expect(h.execCalls.filter(c => c.cmd === 'cp').length).toBeGreaterThan(0);
+    expect(
+      h.execCalls
+        .slice(0, h.execCalls.indexOf(npm[0]))
+        .filter(c => c.cmd === 'cp')
+        .map(c => c.args),
+    ).toEqual([
+      [rootPkgPath, '/tmp/fake-preflight/package.json'],
+      [lockPath, '/tmp/fake-preflight/package-lock.json'],
+      [shrinkwrap, '/tmp/fake-preflight/npm-shrinkwrap.json'],
+    ]);
     // --strict-peer-deps 已删：实测在副本里带不带都 exit 0，留着只会让人误以为有额外保障
     for (const call of npm) expect(call.args).not.toContain('--strict-peer-deps');
     // 回滚凭据带上 package.json 与 lockfile —— 只回退其一会得到「声明旧版、锁定新版」
     expect(restarts).toHaveLength(1);
-    expect(restarts[0].restore.map(f => f.path)).toEqual([rootPkgPath, lockPath]);
+    expect(restarts[0].restore.map(f => f.path)).toEqual([rootPkgPath, lockPath, shrinkwrap]);
+    expect(restarts[0].restore[2].content).toBe(original);
     expect(restarts[0].restore[0].content).toContain('@aalis/core');
     // postRestore 必须钉**精确旧版**。裸 `npm install` 只能按还原后的 package.json 重解析，
     // 而 `^0.9.0` 覆盖刚崩掉的 0.9.2 —— npm 会把它原样装回来，回滚成为一句谎话。
@@ -1092,6 +1105,7 @@ describe('update — 流程', () => {
     });
     const r = await createPackageManager(h.deps).update([{ name: 'foo', version: '1.1.0' }]);
     expect(r.ok).toBe(true);
+    expect(h.execCalls.filter(c => c.cmd === 'cp').map(c => c.args[0])).toEqual([rootPkgPath]);
     const lock = restarts[0].restore.find(f => f.path === lockPath);
     // 留着这个 npm 新建的 lockfile 会让 postRestore 判定 up-to-date，把回滚变成谎话
     expect(lock?.deleteIfEmpty).toBe(true);
@@ -1222,6 +1236,7 @@ describe('update — 流程', () => {
       `tee ${lockPath}.aalis-restore`,
       `chmod 644 ${lockPath}.aalis-restore`,
       `mv -f ${lockPath}.aalis-restore ${lockPath}`,
+      `rm -f ${shrinkwrap}`,
     ];
 
     it('只更新经插件来源加载的目标时原地重载，磁盘再次换版后重装提示重启', async () => {
@@ -2699,9 +2714,7 @@ function interruptibleNpm(
         if (files.delete(target)) log.push(`删掉 ${target}`);
         return ok();
       }
-      if (cmd === 'test' && !files.has(args[1] ?? '')) {
-        throw Object.assign(new Error('test: 不存在'), { result: { ...ok(), code: 1 } });
-      }
+      if (cmd === 'test') testFile(files, args[1]);
       return ok(); // cp、chmod、在的文件的 test、npm 的预检与 config
     },
   };
@@ -2844,18 +2857,9 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     expect(fake.files.get(fake.pkgPath)).toBe(PKG_BEFORE);
   });
 
-  it('更新的预检途中中止：回执写已中止、没有改动，不当成预检失败', async () => {
-    const fake = interruptibleNpm(ROOT, { hangOn: 'npm install foo@1.0.1 --dry-run --no-audit --no-fund' });
-    const { pm, abort } = pmWith(fake);
-    const updating = pm.update([{ name: 'foo', version: '1.0.1' }]);
-    await vi.waitFor(() => expect(fake.signals).toHaveLength(1));
-    abort();
-    expect(toSource(await settleWithin(updating))).toEqual({ ok: false, message: '已中止，没有改动' });
-    expect(fake.log).toEqual([]);
-  });
-
   // 中止之后 test 读不出「有没有这个文件」：报成没有的话预检会接着往下跑
   it.each([
+    ['模拟安装的 npm', 'npm install foo@1.0.1 --dry-run --no-audit --no-fund'],
     ['复制 package.json 的 cp', `cp ${ROOT}/package.json /tmp/fake-pm/package.json`],
     ['查有没有锁文件的 test', `test -f ${ROOT}/package-lock.json`],
     ['复制锁文件的 cp', `cp ${ROOT}/package-lock.json /tmp/fake-pm/package-lock.json`],
@@ -2866,6 +2870,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     await vi.waitFor(() => expect(fake.signals).toHaveLength(1));
     abort();
     expect(toSource(await settleWithin(updating))).toEqual({ ok: false, message: '已中止，没有改动' });
+    expect(fake.log).toEqual([]);
     expect(fake.commands.at(-1)).toBe(line);
   });
 

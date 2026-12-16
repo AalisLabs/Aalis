@@ -15,6 +15,7 @@ import { fileBytes, marketFileCommand } from '../fixtures/package-manager.js';
 const root = '/fixture';
 const pkg = `${root}/package.json`;
 const lock = `${root}/package-lock.json`;
+const shrinkwrap = `${root}/npm-shrinkwrap.json`;
 const hidden = `${root}/node_modules/.package-lock.json`;
 const plugin = '@aalis/plugin-process-local';
 const manifest = `${root}/node_modules/${plugin}/package.json`;
@@ -130,10 +131,35 @@ it('npm 在改写两份清单后报错时恢复操作前的文件', async () => 
   expect(projectFiles(files)).toEqual(before);
 });
 
-it('实装版本与激活时一致，重复安装无需重启', async () => {
-  const { manager, restart } = await boot(() => {});
-  expect((await manager.install(plugin)).ok).toBe(true);
+it('实装类型与查询不符时还原根清单和单独使用的 npm-shrinkwrap.json', async () => {
+  const { manager, files } = await boot(files => {
+    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '^1.2.4' } }));
+    files.set(shrinkwrap, tree('1.2.4'));
+    files.set(manifest, JSON.stringify({ name: plugin, version: '1.2.4', keywords: [] }));
+  });
+  const before = files.get(pkg);
+  files.set(shrinkwrap, tree('1.0.0'));
+  files.delete(lock);
+  const result = await manager.install(plugin);
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('安装结果不符');
+  expect(files.get(pkg)).toBe(before);
+  expect(files.get(shrinkwrap)).toBe(tree('1.0.0'));
+  expect(files.has(lock)).toBe(false);
+});
+
+it.each([plugin, `${plugin}@1.2.3.canary`])('安装 %s 解析到正在运行的版本时保留根依赖且无需重启', async spec => {
+  const { manager, files, restart } = await boot(files => {
+    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0' } }));
+  });
+  expect((await manager.install(spec)).ok).toBe(true);
+  expect(JSON.parse(files.get(pkg)!).dependencies).toEqual({ [plugin]: '^1.0.0' });
   expect(restart).not.toHaveBeenCalled();
+});
+
+it.each(['1.0.0-rc.1', '1.0.0+build'])('精确指定 %s 而实装为 1.0.0 时拒绝安装', async version => {
+  const { manager } = await boot(() => {});
+  expect(toSource((await manager.install(`${plugin}@${version}`)).message)).toContain('安装结果不符');
 });
 
 it('首次和重复安装新版本都提示重启，不主动重启宿主', async () => {
@@ -315,7 +341,11 @@ it('宿主受理重启后，其他实例不能改动仍可回滚的安装目录'
   const a = await boot(upgrade);
   const b = await boot(files => files.set(pkg, '{}'), { shared: a.files });
   expect(await a.manager.update([{ name: plugin, version: '1.0.1' }])).toMatchObject({ ok: true, restarting: true });
-  expect(a.restart.mock.calls[0][0].rollback.restore).toHaveLength(2);
+  expect(a.restart.mock.calls[0][0].rollback.restore).toContainEqual({
+    path: shrinkwrap,
+    content: '',
+    deleteIfEmpty: true,
+  });
   const before = a.files.get(pkg);
   const result = await b.manager.uninstall(b.other);
   expect(result.ok).toBe(false);

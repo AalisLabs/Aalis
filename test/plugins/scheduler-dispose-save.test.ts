@@ -153,20 +153,24 @@ describe('动态一次性任务执行途中', () => {
     expect(s.started, '新实例读到了还没删掉的任务，又执行了一遍').toEqual(['zz-once']);
   });
 
-  it('执行途中同名重建：执行完不撤重建的那条', async () => {
+  it('投递期间拒绝删除和同名重建，执行结束后同名新任务正常保存', async () => {
     const s = await boot();
-    s.svcOf().addJob({ ...job('zz-once'), runAt: new Date(Date.now() - 1000).toISOString() });
-    await s.delivering.promise;
     const later = new Date(Date.now() + 3_600_000).toISOString();
+    const next = { ...job('zz-once'), runAt: later };
+    const svc = s.svcOf();
+    svc.addJob(next);
+    const task = svc.triggerJob(next.name);
+    await s.delivering.promise;
     try {
-      expect(s.svcOf().removeJob('zz-once')).toBe(true);
-      s.svcOf().addJob({ ...job('zz-once'), runAt: later });
+      expect(svc.removeJob(next.name)).toBe(false);
+      expect(() => svc.addJob(next)).toThrow('正在执行');
+      expect(savedNames(s.mem)).toEqual([]);
     } finally {
       s.release.resolve();
     }
-    await settle();
-
-    expect(s.svcOf().getJobs()).toMatchObject([{ name: 'zz-once', runAt: later }]);
-    expect(savedNames(s.mem)).toEqual(['zz-once']);
+    expect(await task).toBe(true);
+    svc.addJob(next);
+    expect(svc.getJobs()).toMatchObject([{ name: 'zz-once', runAt: later }]);
+    await expect.poll(() => savedNames(s.mem)).toEqual(['zz-once']);
   });
 });

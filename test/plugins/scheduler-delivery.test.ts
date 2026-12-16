@@ -288,12 +288,14 @@ it('一次性任务正在投递时页面和工具说明正在执行，服务拒�
     expect(() => svc.setJob({ ...basic, interval: 5 })).toThrow('正在执行');
     expect(JSON.parse(String(await createPeriodic())).error).toContain('正在执行');
     const ctx = toolContext({ sessionId: basic.sessionId });
-    for (const action of ['pause', 'resume']) {
+    expect(svc.removeJob(name)).toBe(false);
+    for (const action of ['pause', 'resume', 'remove']) {
       const reply = await handlers.get(`scheduler_${action}_job`)!({ name }, ctx);
       expect(JSON.parse(String(reply))).toMatchObject({ ok: false, message: expect.stringContaining('正在执行') });
       const page = await pages.act('scheduler', `${action}Job`, { rowKey: name });
-      expect(toSource(page)).toMatchObject({ body: { error: expect.stringContaining('正在执行') } });
+      expect(toSource(page)).toMatchObject({ status: 500, body: { error: expect.stringContaining('正在执行') } });
     }
+    expect(svc.getJobs()).toMatchObject([{ name, running: true }]);
   } finally {
     gate.resolve();
     await vi.advanceTimersByTimeAsync(100);
@@ -301,6 +303,47 @@ it('一次性任务正在投递时页面和工具说明正在执行，服务拒�
   expect(messages).toEqual(['first']);
   expect(await pages.data('scheduler', 'jobs')).toEqual([]);
   expect(JSON.parse(mem.files.get(path)!).jobs).toEqual([]);
+});
+
+it.each([
+  ['删除', 'remove'],
+  ['暂停', 'pause'],
+])('工具和页面%s配置任务后提示修改配置才能持续停用，重载后按配置恢复', async (verb, action) => {
+  const { app, handlers, pages, messages } = await boot([
+    { name: 'a', content: '甲', interval: 60 },
+    { name: 'b', content: '乙', interval: 60 },
+  ]);
+  const note = '该任务写在插件配置里，重载本插件后按配置恢复。要一直停用，请修改配置。';
+  const reply = await handlers.get(`scheduler_${action}_job`)!(
+    { name: 'a' },
+    toolContext({ sessionId: basic.sessionId }),
+  );
+  expect(JSON.parse(String(reply))).toEqual({ ok: true, message: `已${verb}\n${note}` });
+  const page = await pages.act('scheduler', `${action}Job`, { rowKey: 'b' });
+  expect(toSource(page)).toEqual({ status: 200, body: { message: `已${verb} b\n${note}` } });
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(messages).toEqual([]);
+  await app.plugins.reload(schedulerPlugin.name);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(messages).toEqual(['甲', '乙']);
+});
+
+it('工具恢复配置任务只回恢复结果，周期任务投递中仍可删除', async () => {
+  const { svc, handlers, host, messages } = await boot([{ ...basic, interval: 60 }]);
+  expect(svc.pauseJob(basic.name)).toBe(true);
+  const reply = await handlers.get('scheduler_resume_job')!(
+    { name: basic.name },
+    toolContext({ sessionId: basic.sessionId }),
+  );
+  expect(JSON.parse(String(reply))).toEqual({ ok: true, message: '已恢复' });
+  const remove = vi.fn(() => svc.removeJob(basic.name));
+  host.events.use.on('inbound:message', () => {
+    remove();
+  });
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(remove).toHaveReturnedWith(true);
+  expect(messages).toEqual([basic.content]);
+  expect(svc.getJobs()).toEqual([]);
 });
 
 it('一次性任务投递时存储中已写好执行记录', async () => {
@@ -546,14 +589,17 @@ it('补发分钟在当前执行期间暂停时清空', async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(messages).toHaveLength(2);
 });
-it('一次性任务投递结束前同名重建不会误删新任务', async () => {
-  const { svc, host } = await boot();
-  svc.addJob({ ...basic, runAt: soon });
-  host.events.use.on('scheduler:job:done', () => {
-    svc.removeJob('probe');
+it('一次性任务完成事件中拒绝直接删除，删除目标会话后可同名重建且保留新任务', async () => {
+  const { svc, host, app } = await boot();
+  svc.addJob({ ...basic, sessionId: generatedId, runAt: soon });
+  const removed = vi.fn(() => svc.removeJob(basic.name));
+  host.events.use.on('scheduler:job:done', async () => {
+    removed();
+    await app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
     svc.addJob({ ...basic, content: 'new', interval: 5 });
   });
   await svc.triggerJob('probe');
+  expect(removed).toHaveReturnedWith(false);
   expect(svc.getJobs().map(j => j.content)).toEqual(['new']);
 });
 

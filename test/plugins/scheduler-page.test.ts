@@ -799,7 +799,7 @@ describe('读不出来与没排上的提示', () => {
             open: 'config',
           },
         ]);
-        expect(jobs().map(j => j.name)).toEqual(['tz', 'tz-off', 'every']);
+        expect(jobs()).toMatchObject([{ name: 'tz', nextRun: 0 }, { name: 'tz-off', nextRun: 0 }, { name: 'every' }]);
         expect(toSource(await pages.act('scheduler', 'resumeJob', { rowKey: 'tz-off' }))).toEqual(
           refused(500, '任务未启用，不能恢复'),
         );

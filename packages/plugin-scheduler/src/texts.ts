@@ -91,6 +91,7 @@ const SOURCE = {
   delete: '删除',
   deleteConfirm: '删除这个计划任务？',
   deleted: '已删除 {name}',
+  configRestored: '该任务写在插件配置里，重载本插件后按配置恢复。要一直停用，请修改配置。',
   noJobs: '还没有计划任务',
   schedule: '调度',
   target: '目标会话',

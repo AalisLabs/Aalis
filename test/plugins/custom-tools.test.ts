@@ -322,6 +322,18 @@ describe('tool.yaml 登记成工具', () => {
 });
 
 describe('不合法的 tool.yaml', () => {
+  it.each([Infinity, -Infinity, NaN])('数值参数枚举含 %s 时不登记工具，并提示无法序列化为 JSON', async value => {
+    const parameters = {
+      type: 'object',
+      properties: { amount: { type: 'number', enum: [value] } },
+    };
+    const { specs, notices } = await start({
+      seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })),
+    });
+    expect(specs.has('demo\u0000')).toBe(false);
+    expect(notices()).toMatchObject([{ detail: expect.stringContaining('parameters 无法序列化为 JSON') }]);
+  });
+
   it.each([
     [{ type: 'string', enum: 'fast' }, 'count'],
     [{ properties: { child: { enum: [] } } }, 'count.child'],
@@ -356,6 +368,7 @@ describe('不合法的 tool.yaml', () => {
         },
         free: { description: '不限' },
         mode: { type: 'string', enum: ['fast'] },
+        amount: { type: 'number', enum: [-1.5, 0, 2] },
       },
     };
     const { specs } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo', { parameters })) });

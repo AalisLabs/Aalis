@@ -29,7 +29,7 @@ import {
   services,
 } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
-import { classifyDepSpec, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
+import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import { t } from './texts.js';
 
 // ===== 实现 =====
@@ -43,6 +43,8 @@ const QUICK_TIMEOUT_MS = 120_000;
  */
 const INSTALL_TIMEOUT_MS = 600_000;
 const INSTALL_FLAGS = ['--save', '--no-audit', '--no-fund'];
+const MANIFEST = 'package.json';
+const PROJECT_FILES = [MANIFEST, 'package-lock.json', 'npm-shrinkwrap.json'];
 /**
  * 压掉 `legacy-peer-deps` 的环境变量。用户或项目 `.npmrc` 里的 `legacy-peer-deps=true`（React
  * 生态常见的 workaround）会让 npm 对 peer 不满足**完全不报**，安装与更新预检的 peer 护栏就此
@@ -83,7 +85,7 @@ export function hasWorkspaceProtocol(pkgJson: Record<string, unknown> | undefine
     const block = pkgJson[field];
     if (!block || typeof block !== 'object') continue;
     for (const v of Object.values(block as Record<string, unknown>)) {
-      if (typeof v === 'string' && v.startsWith('workspace:')) return true;
+      if (typeof v === 'string' && classifyDepSpec(v) === 'workspace') return true;
     }
   }
   return false;
@@ -802,7 +804,8 @@ export function createPackageManager(
   async function snapshotProject(root: string): Promise<Snapshot | TextRef> {
     const files: Snapshot = [];
     const format = process.platform === 'darwin' ? ['-f', '%Lp'] : ['-c', '%a'];
-    for (const path of [`${root}/package.json`, `${root}/package-lock.json`]) {
+    for (const file of PROJECT_FILES) {
+      const path = `${root}/${file}`;
       let content: Uint8Array;
       try {
         content = await proc.readExternalFile(path);
@@ -1042,7 +1045,7 @@ export function createPackageManager(
       meta?.name !== target ||
       typeof meta.version !== 'string' ||
       !meta.version ||
-      (/^\d+\.\d+\.\d+/.test(requested) && meta.version !== requested) ||
+      (meta.version !== requested && compareVersions(requested, requested) !== undefined) ||
       nonMarketKind(meta.keywords) ||
       !(await rootHas(root, target))
     )
@@ -1054,7 +1057,7 @@ export function createPackageManager(
    * 在**项目副本**里预检整组目标版本；返回冲突要点，`undefined` = 通过。
    *
    * 为什么必须隔离到副本，而不是在 live tree 上跑 `--dry-run`（实测 npm 10.9.2）：
-   * 1. `--dry-run` **有副作用**——它不碰 `package.json` 与 `package-lock.json`，却会把
+   * 1. `--dry-run` **有副作用**——它不碰项目清单与根目录的锁文件，却会把
    *    `node_modules/.package-lock.json`（npm 的隐藏 lockfile）重写成「目标版本已装」。
    *    紧接着的真装读到它就判定树已就绪，直接 `up to date` 什么都不做：于是声明成了新版、
    *    node_modules 里仍是旧代码，而旧代码能启动 → 重启成功 → 回滚永不触发 → 整次更新
@@ -1073,12 +1076,12 @@ export function createPackageManager(
   async function preflightInSandbox(specs: string[], root: string): Promise<Array<string | TextRef> | undefined> {
     const tmp = await proc.makeTempDir('preflight');
     try {
-      // 直接 cp 现有文件，不重新写内容——与本插件其余文件操作同一路子（走 process 服务的
-      // POSIX 命令），也省掉一个只为此处存在的写原语。
-      const copy = (file: string) =>
-        execProc(proc, 'cp', [`${root}/${file}`, `${tmp.path}/${file}`], tmp.path, QUICK_TIMEOUT_MS, undefined, signal);
-      await copy('package.json');
-      if (await fileExists(`${root}/package-lock.json`)) await copy('package-lock.json');
+      // 直接复制必需的清单和已有的锁文件，保留原始字节。
+      for (const file of PROJECT_FILES) {
+        const source = `${root}/${file}`;
+        if (file === MANIFEST || (await fileExists(source)))
+          await execProc(proc, 'cp', [source, `${tmp.path}/${file}`], tmp.path, QUICK_TIMEOUT_MS, undefined, signal);
+      }
       let output: { stdout: string; stderr: string };
       try {
         output = await runNpm(

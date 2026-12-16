@@ -10,7 +10,7 @@ import { tools } from '@aalis/api-tools';
 import { type NoticeHandle, type PageContext, type StatusValue, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
 import {
   MAX_INTERVAL_SECONDS,
@@ -120,8 +120,8 @@ interface JobRuntime {
   lastRun: number;
   /** 下次执行（预估，用于展示） */
   nextRun: number;
-  /** 正在执行 */
-  running: boolean;
+  /** 写执行记录和发送开始事件时仍可取消，交出消息后不能再撤回投递。 */
+  running: false | 'preparing' | 'delivering';
   /** 等待本轮结束的周期任务 到点次数 */
   pendingTicks: number;
   /** 累计执行次数 */
@@ -163,6 +163,7 @@ export interface SchedulerService {
   addJob(job: SchedulerJobConfig): void;
   /** 新建或替换动态任务。校验与新增相同，静态任务和执行中的一次性任务不可替换，校验失败时原任务不变。 */
   setJob(job: SchedulerJobConfig): void;
+  /** 一次性任务已经交出消息且仍在执行时拒绝删除，返回 false。 */
   removeJob(name: string): boolean;
 }
 
@@ -437,6 +438,10 @@ async function run(caps: Caps): Promise<void> {
    */
   const persistNote = (): TextRef | undefined => (writes.refused ? t('notPersisted', { uri: persistUri }) : undefined);
 
+  function stopReceipt(name: string, receipt: string | TextRef) {
+    return configJobNames.has(name) ? textLines([receipt, t('configRestored')]) : receipt;
+  }
+
   // 先读完持久化任务再登记页面：登记之后到服务就绪之间不再有等待，页面一出现取数与动作就可用
   const persisted = await loadDynamicJobs();
   /**
@@ -528,7 +533,7 @@ async function run(caps: Caps): Promise<void> {
         row: true,
         handler({ rowKey }) {
           if (!service.pauseJob(rowKey)) throw new TextError(pauseFailure(runtimes.get(rowKey), 'pause'));
-          return t('pausedReceipt', { name: rowKey });
+          return stopReceipt(rowKey, t('pausedReceipt', { name: rowKey }));
         },
       },
       resumeJob: {
@@ -546,8 +551,9 @@ async function run(caps: Caps): Promise<void> {
         confirm: t('deleteConfirm'),
         row: true,
         handler({ rowKey }) {
-          if (!service.removeJob(rowKey)) throw new TextError(t('jobMissing', { name: rowKey }));
-          return t('deleted', { name: rowKey });
+          if (!service.removeJob(rowKey))
+            throw new TextError(runningOneShot(runtimes.get(rowKey)) ?? t('jobMissing', { name: rowKey }));
+          return stopReceipt(rowKey, t('deleted', { name: rowKey }));
         },
       },
     },
@@ -741,7 +747,7 @@ async function run(caps: Caps): Promise<void> {
       return false;
     }
 
-    rt.running = true;
+    rt.running = 'preparing';
     jobsPage.invalidate();
 
     const fromConfig = configJobNames.has(jobName);
@@ -787,6 +793,7 @@ async function run(caps: Caps): Promise<void> {
         rt.config.lastTrigger = Date.now();
         writes.request();
       }
+      rt.running = 'delivering';
       await events.use.emit('inbound:message', message);
 
       rt.lastRun = Date.now();
@@ -815,16 +822,12 @@ async function run(caps: Caps): Promise<void> {
   function estimateNextRun(job: SchedulerJobConfig): number {
     if (job.runAt) return Date.parse(job.runAt);
     if (job.interval) return Date.now() + job.interval * 1000;
-    if (job.cron) {
-      // 每次求值取当前提供者：cron-engine 换人后不会算在旧实例上。时区无效时它同步抛错：这只是展示用的估计，
-      // 按「不知道」处理，任务排不上的原因由订阅失败的提示报出
-      try {
-        return cronEngine.use.nextFireTime(job.cron, new Date(), undefined, cronOptions(job)) ?? 0;
-      } catch {
-        return 0;
-      }
+    // checkSchedule 已确认调度方式唯一。时区无效时由订阅失败的提示报出原因。
+    try {
+      return cronEngine.use.nextFireTime(job.cron!, new Date(), undefined, cronOptions(job)) ?? 0;
+    } catch {
+      return 0;
     }
-    return 0;
   }
 
   // ── 初始化所有任务 ──
@@ -1050,16 +1053,13 @@ async function run(caps: Caps): Promise<void> {
     if (job.people !== undefined && parsePeople(job.people) === undefined) {
       // 写错了一项：写执行身份通常是为了降权，补成 owner 与作者意图相反，丢掉这一项又可能把名单变成别人，所以这条不载入
       logger.use.error(`任务 "${job.name}" 的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
-      unscheduled.set(
-        job.name,
-        webui.use.notify({
-          id: `unscheduled:${job.name}`,
-          level: 'error',
-          title: t('badPeopleTitle', { name: job.name }),
-          detail: t('badPeopleDetail'),
-          open: 'config',
-        }),
-      );
+      webui.use.notify({
+        id: `unscheduled:${job.name}`,
+        level: 'error',
+        title: t('badPeopleTitle', { name: job.name }),
+        detail: t('badPeopleDetail'),
+        open: 'config',
+      });
       continue;
     }
     const resolved = job.people !== undefined ? job : { ...job, people: ['webui:console'] };
@@ -1148,7 +1148,7 @@ async function run(caps: Caps): Promise<void> {
         content: rt.config.content,
         enabled: rt.config.enabled,
         paused: rt.config.paused === true,
-        running: rt.running,
+        running: !!rt.running,
         lastRun: rt.lastRun,
         nextRun: rt.nextRun,
         runCount: rt.runCount,
@@ -1165,7 +1165,7 @@ async function run(caps: Caps): Promise<void> {
     setJob: job => accept(job, true),
     removeJob(jobName) {
       const rt = runtimes.get(jobName);
-      if (disposed || !rt) return false;
+      if (disposed || !rt || (rt.config.runAt && rt.running === 'delivering')) return false;
       const persisted = dynamicJobs.has(jobName);
       dropJob(rt);
       if (persisted) writes.request();
@@ -1492,7 +1492,10 @@ async function run(caps: Caps): Promise<void> {
           if (runtimes.get(name) !== rt) return JSON.stringify({ error: '任务已变化，请重新查看后操作' });
         }
         const ok = operate(name);
-        if (ok) return JSON.stringify({ ok, message: `已${verb}` });
+        if (ok) {
+          const receipt = `已${verb}`;
+          return JSON.stringify({ ok, message: action === 'resume' ? receipt : toSource(stopReceipt(name, receipt)) });
+        }
         const message = action === 'delete' ? runningOneShot(rt) : pauseFailure(rt, action);
         return JSON.stringify({ ok, message: message ? toSource(message) : '任务不存在' });
       },

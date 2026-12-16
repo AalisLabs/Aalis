@@ -1,5 +1,8 @@
 # Changelog
 
+- @aalis/plugin-package-manager 对项目根目录的 `package-lock.json` 和 `npm-shrinkwrap.json` 一并做快照、更新预检和回滚。市场安装时只对完整版本号核对实装版本是否逐字相同，允许 `1.2.3.canary` 这类标签指向其他版本。
+- @aalis/plugin-scheduler 在一次性任务交出消息后到执行结束前拒绝删除，投递前仍可取消。工具和计划任务页删除或暂停配置任务成功时，回执说明重载本插件后按配置恢复，要持续停用需修改配置。
+- @aalis/plugin-custom-tools 拒绝参数定义中含正负无穷或 `NaN` 的工具，提示参数无法序列化为 JSON。
 - @aalis/plugin-session-manager 在会话开始新一轮时清掉上一轮交回的结果。
 - @aalis/plugin-skills 在设置页删除技能后立即重读所在目录，删除期间目录刷新过也会移除已删的行。
 - @aalis/plugin-custom-skills 在写入前检查同批路径。附属文件名与 `SKILL.md` 或其他附件名按 Unicode 规范等价或忽略大小写后冲突时，插件整笔拒绝。

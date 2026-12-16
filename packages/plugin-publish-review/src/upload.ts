@@ -21,6 +21,8 @@ type Batch = {
   files: Map<string, { chunks: Buffer[]; size: number }>;
   total: number;
   expires: number;
+  /** 批次在发布期间没有空闲计时器。 */
+  timer?: NodeJS.Timeout;
 };
 const TTL = 10 * 60_000;
 const CHUNK = 512 * 1024;
@@ -53,32 +55,23 @@ function decode(base64: string): Buffer {
 export function createUploadPage(webui: BoundWebui, entries: Entries, preferred: Preferred): () => void {
   let closed = false;
   const batches = new Map<string, Batch>();
-  // 仍在 batches 里的批次只有在发布期间没有空闲计时器。
-  const timers = new Map<string, NodeJS.Timeout>();
-  const stopTimer = (id: string) => {
-    clearTimeout(timers.get(id));
-    timers.delete(id);
-  };
-  const discard = (id: string) => {
+  const discard = (id: string, batch: Batch) => {
+    clearTimeout(batch.timer);
     batches.delete(id);
-    stopTimer(id);
   };
-  const extend = (id: string) => {
-    stopTimer(id);
-    const timer = setTimeout(() => discard(id), TTL);
-    timer.unref();
-    timers.set(id, timer);
-    return Date.now() + TTL;
+  const extend = (batch: Batch) => {
+    batch.timer!.refresh();
+    batch.expires = Date.now() + TTL;
   };
   const reap = () => {
     const now = Date.now();
-    for (const [id, batch] of batches) if (timers.has(id) && batch.expires < now) discard(id);
+    for (const [id, batch] of batches) if (batch.timer && batch.expires < now) discard(id, batch);
   };
   const own = (id: string, owner: UserIdentity) => {
     reap();
     const batch = batches.get(id);
     if (!batch || batch.owner !== ownerKey(owner)) throw new Error('上传已过期或不属于当前用户，请重新选择目录');
-    if (!timers.has(id)) throw new Error('上传正在完成');
+    if (!batch.timer) throw new Error('上传正在完成');
     return batch;
   };
   const checkPath = (path: string, site?: WorksSite) => {
@@ -132,7 +125,8 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             expectedVersion,
             files: new Map(),
             total: 0,
-            expires: extend(id),
+            timer: setTimeout(() => batches.delete(id), TTL).unref(),
+            expires: Date.now() + TTL,
           });
           return id;
         },
@@ -158,7 +152,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             file.size += bytes.length;
           } else batch.files.set(input.path, { chunks: [bytes], size: bytes.length });
           batch.total += bytes.length;
-          batch.expires = extend(input.uploadId);
+          extend(batch);
         },
       },
       empty: {
@@ -170,7 +164,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
           if (batch.files.has(input.path)) throw new Error('文件已上传，请重新开始');
           if (batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');
           batch.files.set(input.path, { chunks: [], size: 0 });
-          batch.expires = extend(input.uploadId);
+          extend(batch);
         },
       },
       cancelUpload: {
@@ -178,8 +172,8 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         effect: 'write',
         input: { uploadId: uploadIdField },
         handler({ input, ctx }) {
-          own(input.uploadId, ctx.caller);
-          discard(input.uploadId);
+          const batch = own(input.uploadId, ctx.caller);
+          discard(input.uploadId, batch);
         },
       },
       publish: {
@@ -202,7 +196,8 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             batch.expectedVersion !== (input.version || null)
           )
             throw new Error('确认内容与上传目标不一致');
-          stopTimer(input.uploadId);
+          clearTimeout(batch.timer);
+          delete batch.timer;
           try {
             const current = await destination(batch.destination, batch.identity).management.get(batch.name);
             if (!batches.has(input.uploadId)) throw new Error('上传已过期');
@@ -224,6 +219,6 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
   });
   return () => {
     closed = true;
-    for (const id of batches.keys()) discard(id);
+    for (const [id, batch] of batches) discard(id, batch);
   };
 }

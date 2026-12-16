@@ -147,6 +147,7 @@ describe('scheduler：到点执行不等别的插件', () => {
 
   it('暂停的周期任务到点不执行，恢复之后照常', async () => {
     const booted = await boot(memoryStorage(), [job('c', { cron: '* * * * *' })]);
+    expect(booted.service.getJobs()[0].nextRun).toBe(0);
     expect(booted.service.pauseJob('c')).toBe(true);
     booted.tick();
     await settle();
