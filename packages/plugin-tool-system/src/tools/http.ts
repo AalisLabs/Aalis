@@ -118,10 +118,6 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
       const json = args.json;
       const timeout = (args.timeout as number) || config.defaultTimeout;
       if (body !== undefined && json !== undefined) return JSON.stringify({ error: 'body 与 json 只能给一个' });
-      // 执行层不核参数类型：模型常把 JSON 写成字符串交给 json，照发会再编一层、发成字符串字面量
-      if (json !== undefined && (typeof json !== 'object' || json === null || Array.isArray(json))) {
-        return JSON.stringify({ error: 'json 要是对象；字符串正文用 body' });
-      }
 
       try {
         // 超时与执行器给这次调用的中止信号谁先到按谁停

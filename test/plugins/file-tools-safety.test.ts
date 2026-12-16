@@ -201,17 +201,14 @@ describe('file_search 目录模式：读不出来的文件不得被静默跳过'
   });
 });
 
-describe('file_search 目录模式：exclude 不是数组时用默认排除集', () => {
-  it('exclude 给 null 或字符串：照默认跳过 node_modules，不报错；给 [] 才搜进去', async () => {
+describe('file_search 目录模式：排除与白名单的缺省', () => {
+  it('不给 exclude 照默认跳过 node_modules，给 [] 才搜进去；include 给 [] 等于没给', async () => {
     mkdirSync(join(base, 'proj/node_modules/x'), { recursive: true });
     writeFileSync(join(base, 'proj/a.txt'), 'needle\n');
     writeFileSync(join(base, 'proj/node_modules/x/b.txt'), 'needle\n');
-    for (const exclude of [null, 'node_modules']) {
-      expect(await call('file_search', { path: 'proj', pattern: 'needle', exclude })).toMatchObject({ matchCount: 1 });
-    }
-    expect(await call('file_search', { path: 'proj', pattern: 'needle', exclude: [] })).toMatchObject({
-      matchCount: 2,
-    });
+    const search = (args: object) => call('file_search', { path: 'proj', pattern: 'needle', ...args });
+    expect(await search({ include: [] })).toMatchObject({ matchCount: 1 });
+    expect(await search({ exclude: [] })).toMatchObject({ matchCount: 2 });
   });
 });
 

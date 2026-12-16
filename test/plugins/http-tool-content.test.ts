@@ -162,16 +162,6 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     expect(new Headers(init.headers).get('content-type')).toBe('application/x-www-form-urlencoded');
   });
 
-  it.each([
-    ['字符串', '{"a":1}'],
-    ['数组', [1, 2]],
-    ['null', null],
-  ])('json 给的是%s：报错，指向 body，不发请求', async (_label, json) => {
-    const out = await call('http_request', { url: 'https://example.invalid/a', method: 'POST', json });
-    expect(out.error).toBe('json 要是对象；字符串正文用 body');
-    expect(net.requests).toHaveLength(0);
-  });
-
   it('body 与 json 都给：报错，不发请求', async () => {
     const out = await call('http_request', {
       url: 'https://example.invalid/a',

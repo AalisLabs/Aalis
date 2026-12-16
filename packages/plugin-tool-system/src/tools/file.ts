@@ -493,18 +493,6 @@ function matchAnyGlob(relPath: string, patterns: readonly CompiledGlob[]): boole
   return false;
 }
 
-function resolveExcludePatterns(arg: unknown): CompiledGlob[] {
-  if (!Array.isArray(arg)) return DEFAULT_EXCLUDE_PATTERNS.map(compileGlob);
-  // 显式传空数组 → 关闭全部默认；其它情况只用用户值
-  return (arg as unknown[]).filter((x): x is string => typeof x === 'string').map(compileGlob);
-}
-
-function resolveIncludePatterns(arg: unknown): CompiledGlob[] | undefined {
-  if (!Array.isArray(arg)) return undefined;
-  const list = (arg as unknown[]).filter((x): x is string => typeof x === 'string');
-  return list.length ? list.map(compileGlob) : undefined;
-}
-
 /** 相对扫描根的路径，段间用 `/`（glob 按它切段） */
 function relPathFromRoot(root: string, child: string): string {
   return relative(root, child).split(sep).join('/');
@@ -524,7 +512,7 @@ async function collectFiles(
   files: LocalFiles,
   root: string,
   exclude: readonly CompiledGlob[],
-  include: readonly CompiledGlob[] | undefined,
+  include: readonly CompiledGlob[],
   signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const out: string[] = [];
@@ -543,7 +531,7 @@ async function collectFiles(
       if (matchAnyGlob(rel, exclude)) continue;
       if (entry.isDirectory) {
         await walk(entry.path);
-      } else if (!include || matchAnyGlob(rel, include)) {
+      } else if (include.length === 0 || matchAnyGlob(rel, include)) {
         out.push(entry.path);
       }
     }
@@ -987,8 +975,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const dir = (await files.stat(path)).path;
         const entries = await files.list(dir);
         const showHidden = (args.showHidden as boolean) ?? false;
-        const keyword = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
-        const typeFilter = typeof args.type === 'string' ? args.type : '';
+        const keyword = ((args.keyword as string | undefined) ?? '').trim().toLowerCase();
+        const typeFilter = args.type as 'file' | 'directory' | undefined;
         const filtered = entries.filter(entry => {
           if (!showHidden && entry.name.startsWith('.')) return false;
           if (typeFilter === 'file' && entry.isDirectory) return false;
@@ -1140,8 +1128,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           regex = new RegExp(escapeRegExp(pattern), ignoreCase ? 'i' : '');
         }
         const excludeProvided = args.exclude !== undefined;
-        const excludePatterns = resolveExcludePatterns(args.exclude);
-        const includePatterns = resolveIncludePatterns(args.include);
+        const excludePatterns = ((args.exclude ?? DEFAULT_EXCLUDE_PATTERNS) as readonly string[]).map(compileGlob);
+        const includePatterns = ((args.include ?? []) as string[]).map(compileGlob);
 
         // 目录：递归收集所有文件并逐个搜索，预算（maxResults / maxSearchBytes）跨文件累加。
         //
@@ -1153,7 +1141,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         if (info.isDirectory) {
           // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算
           const found = await collectFiles(files, info.path, excludePatterns, includePatterns, callCtx.signal);
-          const startFile = typeof args.startFile === 'string' ? (args.startFile as string).trim() : '';
+          const startFile = ((args.startFile as string | undefined) ?? '').trim();
           // 遍历顺序由 collectFiles 定（深度优先、字典序、稳定），故「跳过 startFile 之前的文件」可复现
           const startIndex = startFile ? found.findIndex(f => relPathFromRoot(info.path, f) === startFile) : 0;
           if (startIndex < 0) {
@@ -1326,7 +1314,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const maxDepth = Math.min((args.maxDepth as number) || 3, 10);
         const showHidden = (args.showHidden as boolean) ?? false;
         const pattern = args.pattern as string | undefined;
-        const excludePatterns = resolveExcludePatterns(args.exclude);
+        const excludePatterns = ((args.exclude ?? DEFAULT_EXCLUDE_PATTERNS) as readonly string[]).map(compileGlob);
         const lines: string[] = [basename(root) || root];
         let totalFiles = 0;
         let totalDirs = 0;
@@ -1453,11 +1441,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
       try {
         // 先过附件判据：只认会话附件目录里的。别的会话的在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），
         // 别的直接拒、不出卡
-        const uri = attachmentRef(
-          String(args.ref ?? '')
-            .trim()
-            .replace(/^ref:/, ''),
-        );
+        const uri = attachmentRef((args.ref as string).trim().replace(/^ref:/, ''));
         if (!uri) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
         const sources = await attachmentScopeOf(callCtx, deps.received)(uri);
         if (!sources) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
