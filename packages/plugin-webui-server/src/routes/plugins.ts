@@ -328,7 +328,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         commands: commandsByPlugin.get(p.instanceId) ?? [],
         // reusable / extends / config / configSchema / defaultConfig 非内核状态摘要字段
         // （getStatus 只含内核事实）：从配置文档与 entry.definition 补齐给前端。
-        // 配置给文档形态：密钥字段上是引用，不是原值；前端据它建编辑草稿，引用原样发回即保持原值。
+        // 配置给文档形态：密钥字段上是引用；前端据它建编辑草稿，引用原样发回即保持原值。文档里还是明文的（自组装宿主没有
+        // 密钥存储，或插件没经插件来源登记）照给：保存时分组与数组整块替换，去掉它，改同组别的字段就把它清掉了。
         // 宿主不提供配置文档时给运行态，去掉密钥字段（运行态里是原值）
         reusable: entry?.definition?.reusable ?? false,
         extends: entry?.definition?.extends,
