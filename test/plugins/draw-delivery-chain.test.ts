@@ -129,7 +129,6 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
     const { segments } = await materializeAttachments(
       [{ kind: 'image', data: local ?? '' }],
       files,
-      noNetwork,
       // 动图不超过内联上限，用不到分块上传
       { unsupported: () => true, send: async () => undefined },
       new AbortController().signal,

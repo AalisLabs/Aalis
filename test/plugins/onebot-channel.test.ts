@@ -113,6 +113,7 @@ describe('v11 频道消息的发送', () => {
   it('走 send_guild_channel_msg，频道与子频道 id 照字符串给；提及写成「@名字」，没写名字的写 id；引用段不发', () => {
     expect(build('<at id="701">乙</at> 好的，<at>702</at>', `${WINDOW}:3`)).toEqual({
       action: 'send_guild_channel_msg',
+      sent: ['@乙', ' 好的，', '@702'].map(text => ({ type: 'text', data: { text } })),
       params: {
         guild_id: GUILD,
         channel_id: CHANNEL,

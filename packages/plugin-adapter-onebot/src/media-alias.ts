@@ -32,10 +32,10 @@ export function stripRkey(url: string): string {
 export function rememberLandedAlias(
   media: MediaService | undefined,
   kind: string,
-  source: string | undefined,
+  source: string,
   landedRef: string,
 ): void {
-  if (!media || kind === 'audio' || !source || !isWebUrl(source)) return;
+  if (!media || kind === 'audio' || !isWebUrl(source)) return;
   media.rememberDescriptionAlias(source, landedRef);
   const stripped = stripRkey(source);
   if (stripped !== source) media.rememberDescriptionAlias(stripped, landedRef);

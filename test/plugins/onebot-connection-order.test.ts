@@ -324,15 +324,19 @@ it('重连后应向实现端重新取账号信息，以当前登录号发送', a
   await tick();
   expect((await s.send('未确认账号'))?.ok).not.toBe(true);
   if (actions.filter(a => a.action === 'get_login_info').length === 2) {
+    answer('get_login_info', { user_id: 30000, nickname: '甲' });
+    await tick();
+    expect(s.host.platform.list()[0].use.getSelfIdentity?.()).toMatchObject({ selfId: '30000', nickname: undefined });
     answer('get_login_info', { user_id: 30000, nickname: '乙' });
     await tick();
+    expect(s.host.platform.list()[0].use.getSelfIdentity?.()?.nickname).toBe('乙');
   }
   const result = await s.send('仅发给原账号的好友');
   expect({
     logins: actions.filter(a => a.action === 'get_login_info').length,
     ok: result?.ok === true,
     sent: actions.some(a => a.action === 'send_private_msg'),
-  }).toEqual({ logins: 2, ok: false, sent: false });
+  }).toEqual({ logins: 3, ok: false, sent: false });
 });
 
 it('断线之后，连上时实现端报的账号照旧归这条连接：会话归它，出站由它认领、报连接不可用；别的账号不归它', async () => {
@@ -885,13 +889,12 @@ it('补满 100 条后更早的消息已实时收到，不追加截断通知', as
   expect(await s.ids()).toHaveLength(102);
 });
 
-it('按窗口查询会话时校验类型和目标，去掉群号首尾空白', async () => {
+it('按窗口查询会话时去掉群号首尾空白并拒绝空白目标', async () => {
   const s = await boot('v11', [group]);
   const call = await recordTools(s.app);
   const resolve = (target_type: string, target_id: string) =>
     call('onebot_resolve_session_id', { target_type, target_id });
   expect(JSON.parse(String(await resolve('group', ' 88 '))).sessionId).toBe(group);
-  await expect(resolve('invalid', '88')).rejects.toThrow('target_type');
   await expect(resolve('group', ' ')).rejects.toThrow('target_id');
 });
 
@@ -1088,6 +1091,24 @@ it('会话附件写入报错，出站图片照样发出，不登记别名', asyn
   expect(result?.ok).toBe(true);
 });
 
+it('入站图片登记落盘别名，转发节点中的文件不登记图片别名', async () => {
+  const s = await boot();
+  await s.login([]);
+  const rememberDescriptionAlias = vi.fn();
+  s.host.provide.use(media, { rememberDescriptionAlias, recognitionTimeoutMs: 1000 } as never);
+  s.net.fetchUntrusted = async () => new Response(PNG_BYTES);
+  const url = 'https://example.invalid/a.png';
+  push(
+    raw(2, [
+      { type: 'image', data: { url } },
+      ...forward([{ content: [{ type: 'file', data: { url: 'https://example.invalid/a.bin' } }] }]),
+    ]),
+  );
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(1));
+  expect(s.inbound[0].forwards?.[0].content).toContain('[文件 | ref:');
+  expect(rememberDescriptionAlias.mock.calls).toEqual([[url, expect.stringMatching(/^attachments:/)]]);
+});
+
 it('同一转发在另一会话使用本次收到的图片地址，原地址过期也能存下', async () => {
   const s = await boot('v11', [room, other]);
   const old = 'https://example.invalid/image?rkey=old';
@@ -1249,10 +1270,35 @@ async function openConnection(index: number, nickname: string) {
   const other = sockets[index];
   other.emit('open');
   await tick();
+  answer('get_login_info', { user_id: 10000 }, other);
+  await tick();
   answer('get_login_info', { user_id: 10000, nickname }, other);
   await tick();
   return other;
 }
+
+it('同时在取账号信息时，后回的空昵称不能抹掉已取得的昵称', async () => {
+  const s = await boot();
+  heartbeat(true);
+  await tick();
+  const [first, second] = actions.filter(a => a.action === 'get_login_info');
+  push({ status: 'ok', retcode: 0, echo: second.echo, data: { user_id: 10000, nickname: '甲' } });
+  await tick();
+  push({ status: 'ok', retcode: 0, echo: first.echo, data: { user_id: 10000 } });
+  await tick();
+  expect(s.host.platform.list()[0].use.getSelfIdentity?.()?.nickname).toBe('甲');
+});
+
+it('多个账号不猜自身身份，同账号优先连接缺昵称时可用另一条的昵称', async () => {
+  const s = await boot('v11', [room], ['10000', '30000']);
+  const adapter = s.host.platform.list()[0].use;
+  answer('get_login_info', { user_id: 10000 });
+  await tick();
+  expect(adapter.getSelfIdentity?.()).toBeUndefined();
+  expect(adapter.getSelfIdentity?.(room)?.selfId).toBe('10000');
+  await openConnection(1, '甲');
+  expect(adapter.getSelfIdentity?.(room)).toMatchObject({ selfId: '10000', nickname: '甲' });
+});
 
 it.each(['离线', '在线未确认'])('同账号有一条连接%s，优先经在线且已确认的连接发消息', async first => {
   const s = await boot('v11', [room], ['10000', '30000']);
@@ -1391,7 +1437,6 @@ it.each(['明确失败', '回执未知'])('只上传文件且部分成功，另�
   const note = (await s.history()).find(m => m.kind === 'outbound-delivery-failed');
   expect(note?.content).toContain('已送达的文件：a.txt');
   expect(note?.content).toContain('不要整条重发');
-  expect(note?.content).not.toContain('稍后重发');
   if (outcome === '回执未知') {
     expect(note?.content).not.toContain('未送达的文件');
     expect(note?.metadata?.unconfirmed).toEqual(['文件 b.txt']);

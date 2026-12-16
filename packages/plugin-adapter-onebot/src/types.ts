@@ -1,6 +1,8 @@
 import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
 import { forwardPlaceholder } from '@aalis/schema-message';
 
+export const ATTACHMENT_LABELS = { image: '图片', audio: '语音', video: '视频', file: '文件' };
+
 /** OneBot 连接配置 */
 export interface OneBotConnectionConfig {
   /** WebSocket 地址 (如 ws://127.0.0.1:8080) */
@@ -143,7 +145,11 @@ export interface OneBotProtocol {
   readonly unsupportedRetcode: number;
 
   /** 构造发送消息的 action 名称和 params */
-  buildSendMessage(params: SendMessageParams): { action: string; params: Record<string, unknown> };
+  buildSendMessage(params: SendMessageParams): {
+    action: string;
+    params: Record<string, unknown>;
+    sent?: ParsedSegment[];
+  };
 
   /** 获取自身信息的 action 名称 */
   getSelfInfoAction(): string;
@@ -260,22 +266,21 @@ export function segmentsToText(
           return '<at>all</at>';
         case 'face':
           return `[表情:${idOf(seg.data.id) ?? ''}]`;
-        case 'image':
-          return media?.(seg) ?? '[图片]';
         case 'reply':
           return ''; // 回复引用是元数据，不作为内联内容
         case 'forward': {
           const id = idOf(seg.data.id);
           return id ? forwardPlaceholder(id) : '[合并转发消息]';
         }
+        case 'image':
         case 'record':
         case 'voice':
         case 'audio':
-          return media?.(seg) ?? '[语音]';
         case 'video':
-          return media?.(seg) ?? '[视频]';
-        case 'file':
-          return media?.(seg) ?? '[文件]';
+        case 'file': {
+          const kind = seg.type === 'record' || seg.type === 'voice' ? 'audio' : seg.type;
+          return media?.(seg) ?? `[${ATTACHMENT_LABELS[kind]}]`;
+        }
         case 'share':
           return `[分享: ${escapeMarkup(String(seg.data.title ?? ''))}]`;
         case 'json':

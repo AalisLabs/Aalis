@@ -841,8 +841,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
     await until(() => t.failureNotes().length > 0);
     const [note] = t.failureNotes();
     expect(note.message.content).toContain('前 1 条已经发出，从第 2 条起没有送达');
-    expect(note.message.content).not.toContain('未能送达对方');
-    expect(note.message.content).not.toContain('稍后重发');
+    expect(note.message.content).toContain('未送达的正文第 2 条起');
     expect(note.message.metadata).toMatchObject({
       [WellKnownMetadataKeys.SentPieces]: 1,
       error: result?.ok === false && result.error,
@@ -938,9 +937,9 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       const note = String(t.failureNotes()[0].message.content);
       expect(note).toContain('前 1 条已经发出');
       expect(note).toContain('不要整条重发');
-      expect(note).toContain('另有图片、媒体或文件未能送达对方');
+      expect(note).toContain('未送达的文件：a.html');
       expect(note).toContain('结果未知，可能已经送达；不要重发，以免出现两份：消息（第 2 条）');
-      expect(note).not.toContain('稍后重发');
+      expect(note).not.toContain('未送达的正文');
     } finally {
       vi.useRealTimers();
     }
@@ -984,7 +983,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
     await until(() => t.failureNotes().length > 0);
     const note = String(t.failureNotes()[0].message.content);
     expect(note).toContain('前 1 条已经发出，从第 2 条起没有送达');
-    expect(note).toContain('另有图片、媒体或文件未能送达对方');
+    expect(note).toContain('未送达的文件：a.html');
   });
 
   it('两个内联附件、第二个回失败：送达快照只带第一个，投递结果带已发出条数', async () => {

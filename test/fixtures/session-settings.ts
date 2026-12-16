@@ -12,6 +12,7 @@ import {
   sessionFields,
   sessionSettings,
 } from '../../packages/api-session-settings/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import {
   type ConfigDocument,
   config,
@@ -23,6 +24,7 @@ import {
   optional,
   ownHostConfig,
   type PluginDefinition,
+  type Provide,
   provide,
   services,
 } from '../../packages/core/src/index.js';
@@ -365,4 +367,23 @@ export async function startSettings({
     warns,
     inbound,
   };
+}
+
+export function provideToolHandlers(provide: Provide, handlers: Map<string, RegisteredTool['handler']>) {
+  provide(tools, {
+    register(tool: Omit<RegisteredTool, 'pluginName'>) {
+      handlers.set(tool.definition.function.name, tool.handler);
+      return () => void handlers.delete(tool.definition.function.name);
+    },
+    registerGroup: () => () => {},
+  } as never);
+}
+
+/** 工具激活时记下处理函数，撤回登记时移除。 */
+export function toolRecorder(handlers: Map<string, RegisteredTool['handler']>) {
+  return definePlugin({
+    name: 'zz-tools',
+    uses: { provide },
+    apply: ({ provide }) => provideToolHandlers(provide.use, handlers),
+  });
 }

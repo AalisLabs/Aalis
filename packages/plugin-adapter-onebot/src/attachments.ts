@@ -6,11 +6,6 @@
 //   - file:///abs/path     OneBot 守护进程从本地文件系统读取
 //   - base64://<b64>       数据内嵌在消息里随 WS 隧道发送（适合 Docker 部署）
 //
-// 由于 NapCat / go-cqhttp 经常跑在 Docker / 远端机器，file:// 不一定可达。
-// 默认策略：把 storage URI / data:/http 都转成 base64:// 让数据走 WS 隧道，
-// 最稳。超过 MAX_INLINE_BYTES 的 storage 文件经 upload_file_stream 分块交给实现端，消息段与上传用它交回的路径；实现端不认这个
-// 动作时回退到 file:// + warn（见 streamToImplementation）。超过的网址拒发，不交给 daemon 去下载（它再下载一次不经 SSRF 判定）。
-//
 // image、audio、video 按文件头分流（格式签名见 @aalis/util-file-signature）：NapCat 能内联的格式走消息段；
 // 认得出、但不能内联的媒体（如 BMP、HEIC 图片，MKV、AVI 视频）改经文件上传；不是媒体的拒发：不核对的话任意文件（如含
 // 密钥的配置）能冒充媒体发出。超过内联上限的
@@ -30,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
-import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
+import { isStorageUri, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import type { MessageAttachment } from '@aalis/schema-message';
@@ -38,9 +33,9 @@ import { detectMediaFormat, FILE_HEAD_BYTES, type MediaKind } from '@aalis/util-
 import { readBodyCapped } from './attachment-cache.js';
 import { createConcurrencyLimited } from './forward-expand.js';
 import { t } from './texts.js';
-import type { OutgoingPiece, ParsedSegment } from './types.js';
+import { ATTACHMENT_LABELS, type OutgoingPiece, type ParsedSegment } from './types.js';
 
-/** base64 内联上限（10 MiB）。超过的 storage 文件分块上传（实现端不认时降级为 file:// 并记 warn），超过的网址拒发。 */
+/** base64 内联上限（10 MiB），超限处理见 materializeAttachments。 */
 export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
 /** 分块上传每块的原始字节数：base64 之后约 5.3 MiB，在实现端的单帧上限之内 */
 const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -92,7 +87,7 @@ export interface StreamUpload {
 
 /**
  * 把超过内联上限的 storage 文件分块交给实现端，交回它存下的路径（消息段与上传的 file 用它）；实现端不认 upload_file_stream
- * （这一次第一块回了不支持，或这条连接上早先回过，后者不读文件）时交回 undefined，由调用方退回原来的做法。按区间逐块读、不整份
+ * （这一次第一块回了不支持，或这条连接上早先回过，后者不读文件）时交回 undefined，由调用方按附件种类处理。按区间逐块读、不整份
  * 读进内存：第一块要带 sha256，先读一遍算出它，再逐块读、base64 后交出，每块 STREAM_CHUNK_BYTES。每个附件一个新的流 id；
  * 第一块另带总块数、大小、sha256 与文件名（存储地址的最后一段），块都交完再发收尾请求，回执里的 file_path 是实现端存下的路径。
  * 中途出错（实现端回失败、没等到回执、连接断开、读不出、本插件停下）抛错，这个附件发不出；不重试、不丢流（不发 reset），
@@ -167,26 +162,22 @@ export async function downloadForInline(
   return capped;
 }
 
-/**
- * 把附件物化为 OneBot 消息段 `file` 字段或上传接口可接受的字符串，媒介附件同时按文件头分流。upload 是超过内联上限的 storage
- * 文件分块交给实现端的通道：只有附件（materializeAttachments）给，她回复里的网址（inlineMarkupMedia）用不到
- */
+function fromBytes(kind: MessageAttachment['kind'], buf: Buffer): OneBotFile {
+  return {
+    uploadExt: kind === 'file' ? undefined : routeByHead(kind, buf),
+    file: `base64://${buf.toString('base64')}`,
+  };
+}
+
 async function attachmentToOneBotFile(
   att: MessageAttachment,
   storage: StorageService,
-  network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger: Logger,
-  upload?: StreamUpload,
+  upload: StreamUpload,
 ): Promise<OneBotFile> {
   const data = att.data;
   if (!data) throw new Error('attachment.data is empty');
-  /** 字节已在手：媒介附件先分流（不是媒体就在这里拒发），再包成 base64:// */
-  const fromBytes = (buf: Buffer): OneBotFile => ({
-    uploadExt: att.kind === 'file' ? undefined : routeByHead(att.kind, buf),
-    file: `base64://${buf.toString('base64')}`,
-  });
-
   // data:image/...;base64,xxx → base64://xxx
   // 注意：data[5] === '/' 时是 storage URI（data:/images/...），不是 data URI
   if (/^data:/i.test(data) && data[5] !== '/') {
@@ -197,12 +188,7 @@ async function attachmentToOneBotFile(
       logger.warn(`OneBot 附件超过 ${MAX_INLINE_BYTES} bytes，无法 base64 内联，已跳过`);
       throw new Error('attachment too large for base64 inline');
     }
-    return fromBytes(buf);
-  }
-
-  // http(s):// → 下载后 base64 内联
-  if (isWebUrl(data)) {
-    return fromBytes(await downloadForInline(data, network, signal, logger));
+    return fromBytes(att.kind, buf);
   }
 
   // storage URI（如 data:/images/xxx）→ storage.readFile → base64
@@ -213,7 +199,7 @@ async function attachmentToOneBotFile(
       // 交给实现端、交宿主路径之前同样按文件头分流：任意可读文件不能借「超过上限」冒充媒体发出
       const uploadExt =
         att.kind === 'file' ? undefined : routeByHead(att.kind, await readRange(storage, data, 0, FILE_HEAD_BYTES));
-      const streamed = upload && (await streamToImplementation(storage, data, size, upload, signal));
+      const streamed = await streamToImplementation(storage, data, size, upload, signal);
       if (streamed !== undefined) return { file: streamed, uploadExt };
       // 实现端不认分块上传：上传收不了宿主路径（实现端在容器里时读不到），能内联的媒体退回宿主路径
       if (att.kind === 'file' || uploadExt !== undefined) {
@@ -231,7 +217,7 @@ async function attachmentToOneBotFile(
       throw new Error('attachment too large and not resolvable to local path');
     }
     const raw = (await storage.readFile(data)) as Uint8Array;
-    return fromBytes(Buffer.from(raw));
+    return fromBytes(att.kind, Buffer.from(raw));
   }
 
   // file:// 或裸路径：直接交给 daemon 处理（依赖 daemon 与文件系统共享）。上传不收：实现端在容器里时读不到
@@ -243,8 +229,10 @@ async function attachmentToOneBotFile(
   return { file: pathToFileURL(data).href };
 }
 
-/** 日志里对各类附件的称呼 */
-const LABELS: Record<MessageAttachment['kind'], string> = { image: '图片', audio: '语音', video: '视频', file: '文件' };
+interface AttachmentFailure {
+  kind: MessageAttachment['kind'];
+  error: unknown;
+}
 
 /** 出站附件的物化结果 */
 interface OneBotOutgoingAttachments {
@@ -258,14 +246,14 @@ interface OneBotOutgoingAttachments {
   /** 文字与消息段发出之后逐个上传的文件：file 附件与改走上传的媒体 */
   uploads: Array<{ file: string; name: string; attachment: MessageAttachment }>;
   /** 没发出去的附件各自的原因（已记 warn），调用方据此留投递失败记录 */
-  errors: unknown[];
+  errors: AttachmentFailure[];
 }
 
 /**
- * 把出站附件分成消息段与上传文件：
+ * 把出站附件分成消息段与上传文件。调用方先下载网址附件，超过内联上限的网址在下载时拒发。
  * - image / audio / video：按文件头分流。能内联的物化为 base64://（走 WS 隧道，Docker 部署最稳）的消息段，超过内联
  *   上限的 storage 文件经 upload 分块交给实现端、段用它交回的路径（实现端不认时退回 file:// 宿主路径，daemon 读不到时发不出），
- *   超过内联上限的网址拒发；认得出但不能内联的改经文件上传；不是媒体的拒发
+ *   认得出但不能内联的改经文件上传；不是媒体的拒发
  * - file 与改走上传的媒体经群文件、私聊文件上传，内容是 `base64://` 或分块上传交回的路径：实现端不认分块上传时超过内联上限
  *   的拒发，透传的 `file://` 路径容器里的实现端读不到，一律拒发。`name` 是群文件里显示的文件名，
  *   去掉路径分隔符；缺省时 file 附件叫 `file`，改走上传的媒体按类型与格式命名（如 `image.bmp`）
@@ -274,7 +262,6 @@ interface OneBotOutgoingAttachments {
 export async function materializeAttachments(
   attachments: MessageAttachment[],
   storage: StorageService,
-  network: Pick<Network, 'fetchUntrusted'>,
   upload: StreamUpload,
   signal: AbortSignal,
   logger: Logger,
@@ -282,10 +269,10 @@ export async function materializeAttachments(
   const segments: ParsedSegment[] = [];
   const inlineAttachments: MessageAttachment[] = [];
   const uploads: OneBotOutgoingAttachments['uploads'] = [];
-  const errors: unknown[] = [];
+  const errors: AttachmentFailure[] = [];
   for (const att of attachments) {
     try {
-      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, network, signal, logger, upload);
+      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, signal, logger, upload);
       if (att.kind !== 'file' && uploadExt === undefined) {
         segments.push({ type: att.kind, data: { url: file } });
         inlineAttachments.push(att);
@@ -294,8 +281,8 @@ export async function materializeAttachments(
       const name = (att.name ?? '').replace(/[/\\]/g, '');
       uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
     } catch (err) {
-      logger.warn(`OneBot ${LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
-      errors.push(err);
+      logger.warn(`OneBot ${ATTACHMENT_LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
+      errors.push({ kind: att.kind, error: err });
     }
   }
   return { segments, inlineAttachments, uploads, errors };
@@ -338,14 +325,13 @@ export function capReplyMedia(
  */
 export function inlineMarkupMedia(
   pieces: OutgoingPiece[],
-  storage: StorageService,
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger: Logger,
-): { pieces: Promise<OutgoingPiece | undefined>[]; errors: Promise<unknown[]> } {
-  const errors: unknown[] = [];
+): { pieces: Promise<OutgoingPiece | undefined>[]; errors: Promise<AttachmentFailure[]> } {
+  const errors: AttachmentFailure[] = [];
   const download = createConcurrencyLimited(
-    (att: MessageAttachment) => attachmentToOneBotFile(att, storage, network, signal, logger),
+    (url: string) => downloadForInline(url, network, signal, logger),
     MEDIA_FETCH_CONCURRENCY,
   );
   /** 一个媒体段换成的段：网址的换成内联后的（原文照旧），发不出的为 undefined */
@@ -355,12 +341,12 @@ export function inlineMarkupMedia(
       // 按网址解析得出 http、https 的才下载：不计首尾空白、不分大小写
       const url = URL.canParse(address) ? new URL(address) : undefined;
       if (!url || !/^https?:$/.test(url.protocol)) throw new TextError(t('notUrl'));
-      const { file, uploadExt } = await download({ kind: type, data: url.href });
+      const { file, uploadExt } = fromBytes(type, await download(url.href));
       if (uploadExt !== undefined) throw new TextError(t('cannotInline', { format: uploadExt }));
       return { ...segment, data: { url: file } };
     } catch (err) {
-      logger.warn(`OneBot 正文里的${LABELS[type]}标记未发出: ${err instanceof Error ? err.message : err}`);
-      errors.push(err);
+      logger.warn(`OneBot 正文里的${ATTACHMENT_LABELS[type]}标记未发出: ${err instanceof Error ? err.message : err}`);
+      errors.push({ kind: type, error: err });
       return undefined;
     }
   };

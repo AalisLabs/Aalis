@@ -540,6 +540,18 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(h.warnLogs.filter(line => line.includes('识别超时（0.1 秒）'))).toHaveLength(5);
   });
 
+  it('普通文件落盘带引用，不送去识别也不占图片识别的名额', async () => {
+    const file = { type: 'file', data: { url: 'data:text/plain;base64,YQ==' } };
+    const image = img('data:image/png;base64,YQ==');
+    const h = makeHarness({ recognitionMaxItems: 1 }, { nodes: [node('甲', '1', [file, image, image, file])] });
+    h.releaseDescribe();
+    const [chat] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+    expect(chat.content.match(/\[文件 \| ref:/g)).toHaveLength(2);
+    expect(h.describeOptions).toHaveLength(1);
+    expect(h.describeCalls).toHaveLength(1);
+    expect(h.writes).toHaveLength(3);
+  });
+
   it('转发里的视频按这个会话看帧：describeVideo 带会话，落了盘的写成带引用的 [视频: 描述 | ref:…]', async () => {
     const video = `data:video/mp4;base64,${Buffer.from('fake-video-bytes').toString('base64')}`;
     const h = makeHarness({}, { nodes: [node('甲', '1', [{ type: 'video', data: { url: video } }])] });

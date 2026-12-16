@@ -309,7 +309,6 @@ it('大图退回宿主文件地址与本机绝对路径都能还原文件名，�
       readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
       resolveLocalPath: async () => path,
     } as never,
-    noNetwork,
     { unsupported: () => true, send: async () => ({}) },
     new AbortController().signal,
     silentLogger(),

@@ -17,7 +17,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { png } from '../fixtures/file-heads.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
-import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
+import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings, toolRecorder } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -84,19 +84,7 @@ async function setup(sessionScoped: string[] = []) {
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
     stored: Object.fromEntries([G1, G2, PB, PO, X1].map(id => [id, storedRoom(id)])),
     first: [
-      definePlugin({
-        name: 'zz-tools',
-        uses: { provide },
-        apply: ({ provide }) => {
-          provide.use(tools, {
-            register(tool: Omit<RegisteredTool, 'pluginName'>) {
-              handlers.set(tool.definition.function.name, tool.handler);
-              return () => void handlers.delete(tool.definition.function.name);
-            },
-            registerGroup: () => () => {},
-          } as never);
-        },
-      }),
+      toolRecorder(handlers),
       definePlugin({
         name: 'zz-storage',
         uses: { provide },

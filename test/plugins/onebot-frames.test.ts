@@ -1,4 +1,3 @@
-import type { EventEmitter } from 'node:events';
 import { events } from '@aalis/api-events';
 import { sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
@@ -20,40 +19,23 @@ import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { drain, type Frame, ok, push, wire } from '../fixtures/onebot-wire.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 实现端的帧在进程内交给适配器，不开套接字：回执按 reply 当场排进微任务，account 是实现端此刻登录的账号
-vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => ({
-  default: class extends (await import('node:events')).EventEmitter {
-    static OPEN = 1;
-    readyState = 1;
-    constructor() {
-      super();
-      wire = this;
-    }
-    close() {
-      this.readyState = 3;
-    }
-    send(payload: string) {
-      const { action, params, echo } = JSON.parse(payload);
-      actions.push({ action, params, account });
-      const result = reply(action, params);
-      if (result !== undefined) queueMicrotask(() => this.emit('message', JSON.stringify({ echo, ...result })));
-    }
-  },
-}));
-type Frame = Record<string, unknown>;
-let wire: EventEmitter;
 let reply: (action: string, params: Frame) => Frame | undefined;
 let account: number;
 const actions: { action: string; params: Frame; account: number }[] = [];
-const ok = (data: unknown) => ({ status: 'ok', retcode: 0, data });
-const push = (raw: Frame) => wire.emit('message', JSON.stringify(raw));
-const drain = () => new Promise<void>(resolve => setImmediate(resolve));
+vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => {
+  const { onebotWire } = await import('../fixtures/onebot-wire.js');
+  return onebotWire(({ action, params }) => {
+    actions.push({ action, params, account });
+    return reply(action, params);
+  });
+});
 const room = 'onebot:10000:group:20001';
 const incoming = (id: number, extra: Frame = {}) => ({
   post_type: 'message',

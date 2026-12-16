@@ -1,10 +1,10 @@
 import { agent } from '../../packages/api-agent/src/index.js';
 import type { CronEngine } from '../../packages/api-cron-engine/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { type App, type Provide, provide } from '../../packages/core/src/index.js';
 import { provideAgent } from './agent.js';
 import { provideGateway } from './gateway.js';
-import { sessionValuesPlugin } from './session-settings.js';
+import { provideToolHandlers, sessionValuesPlugin } from './session-settings.js';
 
 /**
  * 工具注册表与定时任务的必需依赖：会话设置的替身（各会话没有自己的值）；网关与 agent 的替身（到点的消息经 inbound:message
@@ -25,13 +25,7 @@ export function provideSchedulerAgent(provide: Provide) {
 
 export function provideSchedulerTools(provide: Provide) {
   const handlers = new Map<string, RegisteredTool['handler']>();
-  provide(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => void handlers.delete(tool.definition.function.name);
-    },
-    registerGroup: () => () => {},
-  } as never);
+  provideToolHandlers(provide, handlers);
   return handlers;
 }
 

@@ -25,16 +25,19 @@ import {
 import { truncateChars } from '@aalis/util-text-normalize';
 import type { OneBotMessageSegment, RenderedPart } from './types.js';
 import {
+  ATTACHMENT_LABELS,
   collectForwardSegments,
   escapeMarkup,
   getForwardNodes,
+  idOf,
   joinRendered,
   parseCqMessageToSegments,
+  segmentsToText,
 } from './types.js';
 
 /** 单个转发节点的扁平表示 */
 interface ForwardLine {
-  /** 缩进层级（顶层=0，嵌套+1） */
+  /** 遍历深度从 1 开始，顶层不缩进 */
   depth: number;
   index: number;
   nickname: string;
@@ -71,12 +74,14 @@ export interface ResolvedForwardMedia {
   ref?: string;
 }
 
-/** 转发内待识别的媒体项。walk 阶段只登记任务并在行文本里放 token，不做任何模型等待。 */
+/** 遍历转发节点时只登记附件任务并在行文本里放 token。文件只落盘，不送去识别。 */
 export interface ForwardMediaTask {
   /** 行文本中的占位 token（NUL 包裹，聊天文本不可能撞上），解析完成后被替换 */
   token: string;
-  kind: 'image' | 'audio' | 'video';
-  /** 来源：媒体段 url 里的网址或 base64 的 data URL（见 segmentSource） */
+  kind: keyof typeof ATTACHMENT_LABELS;
+  fileId?: string;
+  name?: string;
+  /** 段里的网址或 base64 的 data URL。文件只有 fileId 时为空串。 */
   src: string;
 }
 
@@ -99,13 +104,6 @@ interface ForwardExpandOptions {
   maxNodesPerLevel: number;
 }
 
-/** 各媒体类没落盘时的占位符与识别成功时的包装 */
-const MEDIA_LABEL: Record<ForwardMediaTask['kind'], { placeholder: string; prefix: string; suffix: string }> = {
-  image: { placeholder: '[图片]', prefix: '[图片: ', suffix: ']' },
-  audio: { placeholder: '[语音]', prefix: '[语音: ', suffix: ']' },
-  video: { placeholder: '[视频]', prefix: '[视频: ', suffix: ']' },
-};
-
 /**
  * 剥除 NUL：媒体 token 用 NUL 做哨兵，所有进入行文本的外部字符串（CQ 串、text 段、
  * at/face/share/未知段、昵称、发送者 id、forward 段 id、系统行里的转发 id）都必须过这道——
@@ -115,13 +113,12 @@ function stripNul(s: string): string {
   return s.includes('\u0000') ? s.split('\u0000').join('') : s;
 }
 
-/** 有来源的媒体登记任务并返回 token，无来源时直接返回占位符。 */
-type MediaCollector = (kind: ForwardMediaTask['kind'], src: string) => string;
+/** 有来源或文件号的附件登记任务并返回 token，其余直接返回占位符。 */
+type MediaCollector = (kind: ForwardMediaTask['kind'], src: string, fileId?: string, name?: string) => string;
 
 /**
  * 渲染一个节点的消息段为纯文本。用户写的字（文字段、分享标题）与入站正文一样转义（相邻的文字段连成串再转义），手打的标记
- * 不算标记。媒体段（图片/语音/视频）经收集器登记为待识别任务并放 token——本函数是纯结构渲染，
- * 不发生任何网络/模型等待，保证 walk 快速完成、媒体源被尽早收集。
+ * 不算标记。收集器用 token 标出附件位置，渲染时不等待下载或识别。
  */
 function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaCollector): string {
   const parts: RenderedPart[] = [];
@@ -131,11 +128,11 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
       case 'text':
         parts.push({ user: stripNul(String(data.text ?? '')) });
         break;
-      case 'at': {
-        const qq = stripNul(String(data.qq ?? ''));
-        parts.push(data.qq === 'all' ? '<at>all</at>' : `<at id="${qq}">${qq}</at>`);
+      case 'at':
+      case 'mention':
+      case 'mention_all':
+        parts.push(stripNul(segmentsToText([{ type: seg.type, data }])));
         break;
-      }
       case 'face':
         parts.push(`[表情:${stripNul(String(data.id ?? ''))}]`);
         break;
@@ -148,6 +145,11 @@ function renderNodeContent(segments: OneBotMessageSegment[], collect: MediaColle
         // 带 id 的嵌套转发由 walk 按这一段在本节点之后展开（取法同 collectForwardSegments）
         parts.push(data.id != null && String(data.id) ? '[展开见下]' : '[合并转发]');
         break;
+      case 'file':
+        parts.push(collect('file', segmentSource(data.url), idOf(data.file_id), idOf(data.file)));
+        break;
+      case 'voice':
+      case 'audio':
       case 'record':
         parts.push(collect('audio', segmentSource(data.url)));
         break;
@@ -177,7 +179,7 @@ interface NodeMeta {
   segments: OneBotMessageSegment[];
 }
 
-export function extractNodeMeta(item: unknown): NodeMeta {
+function extractNodeMeta(item: unknown): NodeMeta {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const data = (node.type === 'node' && node.data && typeof node.data === 'object' ? node.data : node) as Record<
     string,
@@ -203,6 +205,16 @@ export function extractNodeMeta(item: unknown): NodeMeta {
   return { nickname, userId, segments };
 }
 
+/** 不展示的节点只登记随帧带来的各层转发，不拉取原文或附件。 */
+export function collectInlineIds(nodes: unknown[], ids: Set<string>): void {
+  for (const node of nodes) {
+    for (const child of collectForwardSegments(extractNodeMeta(node).segments)) {
+      ids.add(stripNul(child.id));
+      for (const nested of child.inlineNodes ?? []) nodes.push(nested);
+    }
+  }
+}
+
 /**
  * 递归展开一个 forward。返回扁平行（含 depth）便于直接拼接文本。
  *
@@ -224,11 +236,11 @@ export async function expandForward(
 
   let mediaCount = 0;
   const tasks: ForwardMediaTask[] = [];
-  const collect: MediaCollector = (kind, src) => {
+  const collect: MediaCollector = (kind, src, fileId, name) => {
     mediaCount++;
-    if (!src) return MEDIA_LABEL[kind].placeholder;
+    if (!src && !fileId) return `[${ATTACHMENT_LABELS[kind]}]`;
     const token = `\u0000M${tasks.length}\u0000`;
-    tasks.push({ token, kind, src });
+    tasks.push({ token, kind, src, fileId, name });
     return token;
   };
 
@@ -262,7 +274,6 @@ export async function expandForward(
     if (depth === 1) topCount = nodes.length;
 
     const slice = nodes.slice(0, opts.maxNodesPerLevel);
-    if (slice.length < nodes.length) truncatedNodes = true;
 
     for (let i = 0; i < slice.length; i++) {
       const meta = extractNodeMeta(slice[i]);
@@ -287,6 +298,10 @@ export async function expandForward(
         nested.add(childId);
         await walk(childId, child.inlineNodes ?? null, depth + 1);
       }
+    }
+    if (slice.length < nodes.length) {
+      truncatedNodes = true;
+      collectInlineIds(nodes.slice(slice.length), nested);
     }
   }
 
@@ -324,8 +339,8 @@ export async function expandForward(
         refs.push(ref);
         return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
       }
-      const label = MEDIA_LABEL[task.kind];
-      return text ? `${label.prefix}${text}${label.suffix}` : label.placeholder;
+      const label = ATTACHMENT_LABELS[task.kind];
+      return text ? `[${label}: ${text}]` : `[${label}]`;
     });
     const prefix = ln.userId ? `${ln.nickname}(${ln.userId})` : ln.nickname;
     const line = `${'  '.repeat(ln.depth - 1)}${ln.index}. ${prefix}: ${rendered.trim() || '[空消息]'}`;

@@ -165,6 +165,23 @@ describe('戳一戳：只在实现端不支持该动作时换动作名', () => {
 });
 
 describe('失败抛错', () => {
+  it('踢出群员默认允许再次申请，清空名片和头衔时发送空串', async () => {
+    const sent: Array<[string, Record<string, unknown>]> = [];
+    const { call } = await withStub(async (action, params) => {
+      if (action === 'get_group_member_info') return { role: String(params.user_id) === SELF ? 'owner' : 'member' };
+      sent.push([action, params]);
+      return {};
+    });
+    await call('onebot_group_kick', { user_id: '30001' });
+    await call('onebot_set_group_card', { user_id: '30001', card: '' });
+    await call('onebot_set_group_special_title', { user_id: '30001', special_title: '' });
+    expect(sent).toMatchObject([
+      ['set_group_kick', { reject_add_request: false }],
+      ['set_group_card', { card: '' }],
+      ['set_group_special_title', { special_title: '' }],
+    ]);
+  });
+
   it('机器人不是管理员时禁言报错，不发出 set_group_ban', async () => {
     const { call, actions } = await withStub(async action =>
       action === 'get_group_member_info' ? { role: 'member' } : {},
@@ -464,6 +481,16 @@ describe('账号', () => {
     }
   });
 
+  it('成员查询使用指定账号，陌生人信息默认读缓存', async () => {
+    const { call, sent } = await recording();
+    await call('onebot_get_group_member_info', { user_id: '30002' });
+    await call('onebot_get_stranger_info', { user_id: '30002' });
+    expect(sent).toMatchObject([
+      ['get_group_member_info', { user_id: 30002 }],
+      ['get_stranger_info', { no_cache: false }],
+    ]);
+  });
+
   it('群会话里写明 self_id：动作发给写明的账号，不被会话的账号盖掉', async () => {
     const { call, targets } = await withStub(async () => ({}));
     await call('onebot_get_group_info', { self_id: OTHER });
@@ -488,7 +515,7 @@ describe('表情回应与合并转发', () => {
   it('贴表情：没写 set 时显式带 set=true，写了 false 带 false', async () => {
     const { call, sent } = await recording();
     expect(await call('onebot_set_msg_emoji_like', { message_id: '501', emoji_id: '76' })).toContain('贴上');
-    expect(await call('onebot_set_msg_emoji_like', { message_id: '501', emoji_id: 128077, set: false })).toContain(
+    expect(await call('onebot_set_msg_emoji_like', { message_id: '501', emoji_id: '128077', set: false })).toContain(
       '取消',
     );
     expect(sent).toEqual([
@@ -731,7 +758,7 @@ describe('群文件：列出与取成当前会话的附件', () => {
       ],
       folders: [{ folder_id: '/d1', folder_name: 'docs', total_file_count: 4 }],
     });
-    expect(JSON.parse(String(await call('onebot_get_group_files', { folder_id: '/d1' })))).toEqual({
+    expect(JSON.parse(String(await call('onebot_get_group_files', { folder_id: ' /d1 ' })))).toEqual({
       groupId: '20002',
       folderId: '/d1',
       files: [],
@@ -976,8 +1003,9 @@ describe('停下之后不再发出变更', () => {
         },
       );
       expect(await call('onebot_recall_self', { count: 2 })).toContain('msg=123');
-      expect(limits).toEqual([2]);
       expect(sent).toEqual([['delete_msg', { message_id: 123 }]]);
+      await call('onebot_recall_self', {});
+      expect(limits).toEqual([2, 1]);
     });
 
     it('查不到发件记录时报没有可撤回的记录，不发出撤回动作', async () => {
@@ -1125,16 +1153,23 @@ describe('处理申请：按账号找所属实例，要的只是处理申请的�
   }
 
   it('适配器有处理申请的两个方法、没有按账号调动作的扩展：照常处理好友申请与群请求', async () => {
-    const call = await onlyWith({
-      handleFriendRequest: async () => '<好友申请已处理>',
-      handleGroupRequest: async () => '<群请求已处理>',
-    });
-    expect(String(await call('onebot_handle_friend_request', { user_id: '30001', approve: true }, PRIVATE))).toBe(
-      '<好友申请已处理>',
-    );
+    const handleFriendRequest = vi.fn(async () => '<好友申请已处理>');
+    const handleGroupRequest = vi.fn(async () => '<群请求已处理>');
+    const call = await onlyWith({ handleFriendRequest, handleGroupRequest });
     expect(
-      String(await call('onebot_handle_group_invite', { user_id: '30001', group_id: '20002', approve: true }, PRIVATE)),
+      String(await call('onebot_handle_friend_request', { user_id: '30001', approve: true, remark: '甲' }, PRIVATE)),
+    ).toBe('<好友申请已处理>');
+    expect(
+      String(
+        await call(
+          'onebot_handle_group_invite',
+          { user_id: '30001', group_id: '20002', approve: false, reason: '不收' },
+          PRIVATE,
+        ),
+      ),
     ).toBe('<群请求已处理>');
+    expect(handleFriendRequest).toHaveBeenCalledWith(SELF, '30001', true, '甲');
+    expect(handleGroupRequest.mock.calls[0].slice(0, 6)).toEqual([SELF, 'invite', '30001', '20002', false, '不收']);
   });
 
   it('账号所在的适配器缺处理申请的方法：报它不支持处理申请', async () => {

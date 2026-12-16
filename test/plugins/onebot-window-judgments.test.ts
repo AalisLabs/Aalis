@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { PlatformAdapter } from '../../packages/api-platform/src/index.js';
 import type { AccessAction, AccessVerdict } from '../../packages/api-session-manager/src/index.js';
-import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import type { RegisteredTool, ToolCallContext } from '../../packages/api-tools/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
+import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings, toolRecorder } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -43,19 +43,6 @@ afterEach(async () => {
  */
 async function setup(opts: { sessionId?: string; refuse?: string } = {}) {
   const handlers = new Map<string, RegisteredTool['handler']>();
-  const recorder = definePlugin({
-    name: 'zz-tools',
-    uses: { provide },
-    apply: ({ provide }) => {
-      provide.use(tools, {
-        register(tool: Omit<RegisteredTool, 'pluginName'>) {
-          handlers.set(tool.definition.function.name, tool.handler);
-          return () => void handlers.delete(tool.definition.function.name);
-        },
-        registerGroup: () => () => {},
-      } as never);
-    },
-  });
   const actions: string[] = [];
   const started = await startSettings({
     doc: { sessionConfig: SAME_PLATFORM_CONFIG },
@@ -78,7 +65,7 @@ async function setup(opts: { sessionId?: string; refuse?: string } = {}) {
       } as Partial<PlatformAdapter>,
     ],
     stored: Object.fromEntries([G1, PB].map(id => [id, storedRoom(id)])),
-    first: [recorder],
+    first: [toolRecorder(handlers)],
     plugins: [toolOnebot],
   });
   apps.push(started.app);
@@ -102,7 +89,7 @@ async function setup(opts: { sessionId?: string; refuse?: string } = {}) {
       (err: Error) => err.message,
     );
   };
-  return { call, judged, actions };
+  return { call, judged, actions, app: started.app, handlers };
 }
 
 /** 群管九个：一次合法调用的参数（不带 group_id 时是当前群；审批加群申请必须写群号） */
@@ -143,6 +130,13 @@ const atBothGroups = ([name, args]: [string, Record<string, unknown>]): Array<[s
   [name, args],
   [name, { ...args, group_id: '20002' }],
 ];
+
+it('停用 QQ 工具时撤销登记的处理函数', async () => {
+  const { app, handlers } = await setup();
+  expect(handlers.has('onebot_get_group_info')).toBe(true);
+  await app.plugins.disable(toolOnebot.name);
+  expect(handlers.size).toBe(0);
+});
 
 describe('按操作判', () => {
   it('群管九个与按群的其余操作：本会话所在的群在范围内，别的群在范围外', async () => {

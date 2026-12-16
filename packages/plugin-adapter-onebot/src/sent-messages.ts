@@ -10,6 +10,8 @@ import { idOf } from './types.js';
 // ============================================================
 
 interface SentMessageRecord {
+  /** 发起顺序，同一毫秒的发送也能区分。 */
+  order: number;
   messageId: string;
   /** 记录时间（毫秒） */
   ts: number;
@@ -41,13 +43,14 @@ export class SentMessageTracker {
   private readonly retentionMs = 30 * 60 * 1000;
 
   /** 记录一条刚发出的消息：调用方只交实现端给了的 messageId */
-  record(key: string, messageId: string, content: string, now: number): void {
+  record(key: string, messageId: string, content: string, now: number, order: number): void {
     let list = this.store.get(key);
     if (!list) {
       list = [];
       this.store.set(key, list);
     }
-    list.push({ messageId, ts: now, preview: toPreview(content) });
+    list.push({ messageId, ts: now, order, preview: toPreview(content) });
+    list.sort((a, b) => a.order - b.order);
     if (list.length > this.perKey) list.splice(0, list.length - this.perKey);
     this.prune(now);
   }
@@ -67,10 +70,10 @@ export class SentMessageTracker {
     if (list.length === 0) this.store.delete(key);
   }
 
-  /** 丢弃整体已过期（最新一条都超时）的键，避免 Map 无限增长。 */
+  /** 丢弃全部回执都已过期的键，避免 Map 无限增长。 */
   private prune(now: number): void {
     for (const [key, l] of this.store) {
-      if (now - l[l.length - 1].ts > this.retentionMs) this.store.delete(key);
+      if (l.every(e => now - e.ts > this.retentionMs)) this.store.delete(key);
     }
   }
 }

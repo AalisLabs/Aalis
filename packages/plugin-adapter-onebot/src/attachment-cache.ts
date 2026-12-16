@@ -44,7 +44,6 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    if (!value) continue;
     received += value.byteLength;
     if (received > maxBytes) {
       await reader.cancel();

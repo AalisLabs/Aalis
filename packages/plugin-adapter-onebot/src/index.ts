@@ -46,6 +46,7 @@ import {
   type MessageAttachment,
   type OutboundDeliveryResult,
   type OutgoingMessage,
+  parseAttachmentRefs,
   stripSenderPrefix,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -85,6 +86,7 @@ import type {
   OutgoingPiece,
 } from './types.js';
 import {
+  ATTACHMENT_LABELS,
   escapeMarkup,
   idOf,
   isGroupInviteCard,
@@ -336,8 +338,8 @@ interface ConnectionState {
   >;
   /** 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发；连上时清空，实现端换了或升级之后重新试 */
   unsupported: Set<string>;
-  /** 这条连接补完的会话。离线、断开或换号时换一张表，在途的补记据此停下。 */
-  filled: Set<string>;
+  /** 这一遍还没补完的会话，列出会话之前未定。离线、断开或换号时作废整遍。 */
+  backfill: { pending?: Map<string, RoomAddress> };
   /** 等待确认账号，或已知未登录而等待同账号的有效消息或在线心跳。 */
   backfillPaused?: 'account' | 'login';
   /** 同一连接已经看过 online=true，持续在线心跳不反复触发补存档。 */
@@ -504,9 +506,10 @@ const BACKFILL_KNOWN_WINDOW = 500;
 const RECEIVED_IDS_MAX = 5000;
 const messageKey = (sessionId: string, id: string) => `${sessionId}:${id}`;
 function rememberId(set: Set<string>, key: string) {
-  if (set.has(key)) return;
+  if (set.has(key)) return false;
   if (set.size >= RECEIVED_IDS_MAX) set.delete(set.values().next().value!);
   set.add(key);
+  return true;
 }
 
 /** 按写入时间过期，读不续期。访问时从最早写入的一端清理，包括再也不会命中的键。 */
@@ -801,13 +804,13 @@ function runAdapter(caps: Caps): void {
       only_pending: true,
       count: 100,
     });
-    const list = Array.isArray(data)
+    const flat = Array.isArray(data);
+    const list = flat
       ? data
       : (data as Record<string, unknown> | null)?.[subType === 'add' ? 'join_requests' : 'invited_requests'];
     const unrecognized = () => new Error('实现端待处理的群请求列表的返回格式认不出');
     if (!Array.isArray(list)) throw unrecognized();
     const joiner = subType === 'add' ? userId : selfId;
-    const flat = Array.isArray(data);
     const candidates = (list as Array<Record<string, unknown> | null>).filter(
       r =>
         r?.checked !== true &&
@@ -837,14 +840,17 @@ function runAdapter(caps: Caps): void {
     { selfId: string; groupId: string; untilTs: number; sessionId: string | undefined }
   >();
   /** 按账号与群记下禁言查询。断开或换号时立即失效，不能等到新登录应答才清掉。 */
-  const muteRecoveryChecked = new Map<string, { selfId: string }>();
-  function leaveAccount(state: ConnectionState) {
+  const muteRecoveryChecked = new Map<string, { selfId: string; pending?: Promise<void> }>();
+  function clearMuteChecks(state: ConnectionState) {
     for (const [key, query] of muteRecoveryChecked) {
       if (query.selfId === state.selfId) muteRecoveryChecked.delete(key);
     }
+  }
+  function leaveAccount(state: ConnectionState) {
+    clearMuteChecks(state);
     state.accountEpoch++;
     state.accountConfirmed = false;
-    state.filled = new Set();
+    state.backfill = {};
     state.selfNickname = undefined;
     state.selfTinyId = undefined;
   }
@@ -856,6 +862,7 @@ function runAdapter(caps: Caps): void {
    * 会话删掉、另建之后照样撤得回删除之前发的
    */
   const sentTracker = new SentMessageTracker();
+  let sendOrder = 0;
 
   /**
    * 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁）：按群记下，不用找会话（会话管理建不了会话时照样记得下），
@@ -863,11 +870,11 @@ function runAdapter(caps: Caps): void {
    */
   function setSelfMute(selfId: string, groupId: string, durationSec: number): void {
     const key = accountGroupKey(selfId, groupId);
-    const told = selfMuted.get(key)?.sessionId;
+    const told = flowControl.present ? selfMuted.get(key)?.sessionId : undefined;
     if (durationSec > 0)
       selfMuted.set(key, { selfId, groupId, untilTs: Date.now() + durationSec * 1000, sessionId: told });
     else selfMuted.delete(key);
-    if (told !== undefined && flowControl.present) flowControl.use.setMuted(told, durationSec, 'onebot');
+    if (told !== undefined) flowControl.use.setMuted(told, durationSec, 'onebot');
   }
 
   /**
@@ -880,9 +887,9 @@ function runAdapter(caps: Caps): void {
     if (address?.type !== 'group' || address.selfId === undefined) return;
     const mute = selfMuted.get(accountGroupKey(address.selfId, address.targetId));
     const remainingSec = mute ? Math.ceil((mute.untilTs - Date.now()) / 1000) : 0;
-    if (!mute || mute.sessionId === sessionId || remainingSec <= 0) return;
+    if (!mute || remainingSec <= 0 || !flowControl.present || mute.sessionId === sessionId) return;
+    flowControl.use.setMuted(sessionId, remainingSec, 'onebot');
     mute.sessionId = sessionId;
-    if (flowControl.present) flowControl.use.setMuted(sessionId, remainingSec, 'onebot');
   }
 
   // ── 平台 notice 入档 ──
@@ -952,53 +959,58 @@ function runAdapter(caps: Caps): void {
    * 启动、重连与换号之后通过 get_group_member_info.shut_up_timestamp 核实禁言状态（每个群一次）：本地记着还没到期的也核实，断开或
    * 换走期间解除了的随之解掉。这时连接不能以这个账号查的不算查过
    */
-  async function recoverSelfMuteIfNeeded(sessionId: string, selfId: string, groupId: string): Promise<void> {
+  function recoverSelfMuteIfNeeded(sessionId: string, selfId: string, groupId: string) {
     const key = accountGroupKey(selfId, groupId);
+    const checked = muteRecoveryChecked.get(key);
+    if (checked) return checked.pending;
     const state = findStateBySelfId(selfId);
-    if (muteRecoveryChecked.has(key) || !isReady(state)) return;
-    const query = { selfId };
-    muteRecoveryChecked.set(key, query);
-    const muted = selfMuted.has(key);
-    try {
-      const data = (await sendAction(state, 'get_group_member_info', {
-        group_id: Number(groupId) || groupId,
-        user_id: Number(selfId) || selfId,
-        no_cache: true,
-      })) as Record<string, unknown>;
-      if (muteRecoveryChecked.get(key) !== query) return;
-      const raw = data?.shut_up_timestamp;
-      const ts = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
-      if (typeof ts !== 'number' || !Number.isFinite(ts)) return;
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (ts <= nowSec) {
-        if (muted) setSelfMute(selfId, groupId, 0);
-        return;
-      }
-      const remainSec = ts - nowSec;
-      setSelfMute(selfId, groupId, remainSec);
-      carryMute(sessionId);
-      // 本地已经记着禁言的只按实现端报的时间改，不另记恢复通知
-      if (!muted) {
-        logger.use.info(
-          `[禁言恢复] session=${sessionId} 检测到 shut_up_timestamp=${ts}，剩余 ${remainSec}s，已恢复禁言状态`,
+    if (!isReady(state)) return;
+    const recover = async () => {
+      const muted = selfMuted.has(key);
+      try {
+        const data = (await ask({ state, epoch: state.accountEpoch }, 'get_group_member_info', {
+          group_id: Number(groupId) || groupId,
+          user_id: Number(selfId) || selfId,
+          no_cache: true,
+        })) as Record<string, unknown>;
+        if (muteRecoveryChecked.get(key)?.pending !== pending) return;
+        const raw = data?.shut_up_timestamp;
+        const ts = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+        if (typeof ts !== 'number' || !Number.isFinite(ts)) return;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (ts <= nowSec) {
+          if (muted) setSelfMute(selfId, groupId, 0);
+          return;
+        }
+        const remainSec = ts - nowSec;
+        setSelfMute(selfId, groupId, remainSec);
+        carryMute(sessionId);
+        // 本地已经记着禁言的只按实现端报的时间改，不另记恢复通知
+        if (!muted) {
+          logger.use.info(
+            `[禁言恢复] session=${sessionId} 检测到 shut_up_timestamp=${ts}，剩余 ${remainSec}s，已恢复禁言状态`,
+          );
+          await archivePlatformNotice({
+            sessionId,
+            noticeType: 'group_ban',
+            subType: 'recovered',
+            content: `[notice/group_ban/recovered] 检测到我在该群仍处于禁言状态，剩余约 ${remainSec} 秒（重启/重连后从 shut_up_timestamp 恢复）`,
+            text: t('muteRecovered', { ms: remainSec * 1000 }),
+            targetId: selfId,
+            groupId,
+            data: { duration: remainSec, until: ts * 1000 },
+          });
+        }
+      } catch (err) {
+        // 静默失败：可能是协议端不支持或群已退出
+        logger.use.debug(
+          `[禁言恢复] session=${sessionId} shut_up_timestamp 查询失败: ${err instanceof Error ? err.message : String(err)}`,
         );
-        await archivePlatformNotice({
-          sessionId,
-          noticeType: 'group_ban',
-          subType: 'recovered',
-          content: `[notice/group_ban/recovered] 检测到我在该群仍处于禁言状态，剩余约 ${remainSec} 秒（重启/重连后从 shut_up_timestamp 恢复）`,
-          text: t('muteRecovered', { ms: remainSec * 1000 }),
-          targetId: selfId,
-          groupId,
-          data: { duration: remainSec, until: ts * 1000 },
-        });
       }
-    } catch (err) {
-      // 静默失败：可能是协议端不支持或群已退出
-      logger.use.debug(
-        `[禁言恢复] session=${sessionId} shut_up_timestamp 查询失败: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    };
+    const pending = recover();
+    muteRecoveryChecked.set(key, { selfId, pending });
+    return pending;
   }
 
   // ----- 群信息缓存 -----
@@ -1165,7 +1177,24 @@ function runAdapter(caps: Caps): void {
           const userId = rawUserId != null ? String(rawUserId) : undefined;
           const nickname = rawNickname != null ? String(rawNickname) : undefined;
           // 归档正文带发送者前缀，引用渲染层会再加发送者标签：按存档记下的标签去掉这一层，避免重复
-          const body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
+          let body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
+          // 存档已把更早的引用拼在正文后面。只保留剩余层数和本条自己的附件行。
+          const remaining = maxReplyDepth - seen.size;
+          const replies = body.matchAll(/\n\[(?:引用|该引用消息又引用) [^\n]*? 的消息: /g);
+          const cut = Array.from(replies)[remaining];
+          if (cut) {
+            const attachments = archived.metadata?.[WellKnownMetadataKeys.Attachments];
+            const refs = new Set(Array.isArray(attachments) ? attachments.map(a => a?.ref) : []);
+            let end = body.length;
+            while (end > cut.index) {
+              const start = body.lastIndexOf('\n', end - 1);
+              const line = body.slice(start + 1, end);
+              const [ref] = parseAttachmentRefs(line);
+              if (!ref || !refs.has(ref.ref) || formatAttachmentRef(ref) !== line) break;
+              end = start;
+            }
+            body = body.slice(0, cut.index) + ']'.repeat(remaining) + body.slice(end);
+          }
           return { content: body || undefined, userId, nickname };
         }
       } catch (err) {
@@ -1196,7 +1225,7 @@ function runAdapter(caps: Caps): void {
       };
       let content = segmentsToText(segments, event.mentionSelfId, undefined, describe);
 
-      // 2. 嵌套合并转发：展开为信封 + 摘要（命中现有 forward 缓存即零开销），换回占位的位置
+      // 2. 嵌套合并转发：展开为信封 + 摘要（缓存有效时复用原文与摘要），换回占位的位置
       try {
         content = withForwards(content, await expandForwards(on, segments, sessionId, store));
       } catch (err) {
@@ -1236,6 +1265,10 @@ function runAdapter(caps: Caps): void {
     attachmentMaxBytes,
     signal: lifecycle.use.signal,
     sendAction: ask,
+    fileUrl: (on, sessionId, id) => {
+      const room = addressOf(sessionId);
+      return receivedFileUrl(on, room?.type ?? '', room?.targetId, id);
+    },
   });
   const { getOrLoadForward, expandForwards } = forwardExpander;
 
@@ -1388,23 +1421,24 @@ function runAdapter(caps: Caps): void {
         );
         return { messageIds, texts, failure };
       }
-      const { action, params } = state.protocol.buildSendMessage({
+      const { action, params, sent } = state.protocol.buildSendMessage({
         detailType: address.type,
         targetId: address.targetId,
         segments: withReply(segments, texts.length === 0 ? replyTo : undefined),
       });
 
+      const order = ++sendOrder;
       let sendResult: unknown;
       try {
         sendResult = await sendAction(state, action, params);
       } catch (failure) {
         return { messageIds, texts, failure };
       }
-      const said = sentText(segments);
+      const said = sentText(sent ?? segments);
       // 记录发出消息的 message_id，支撑「撤回自己发的消息」（每分条各自独立的 id）
       const sentId = extractSentMessageId(sendResult);
       if (sentId) {
-        sentTracker.record(roomKey(address), sentId, said, Date.now());
+        sentTracker.record(roomKey(address), sentId, said, Date.now(), order);
         messageIds.push(sentId);
       }
       texts.push(said);
@@ -1477,15 +1511,16 @@ function runAdapter(caps: Caps): void {
     }
 
     const epoch = state.accountEpoch;
+    const order = ++sendOrder;
     const data = await sendAction(state, action, params);
-    if (action === state.protocol.getSelfInfoAction() && state.accountEpoch === epoch) {
+    if (state.accountEpoch === epoch && action === state.protocol.getSelfInfoAction()) {
       takeAccount(state, state.protocol.parseSelfInfo(data).userId, 'login');
     } else if (action === 'send_group_forward_msg' || action === 'send_private_forward_msg') {
       const id = extractSentMessageId(data);
       const group = action === 'send_group_forward_msg';
       const targetId = String(group ? params.group_id : params.user_id);
       const room = { platform: PLATFORM, selfId, type: group ? 'group' : 'private', targetId };
-      if (id) sentTracker.record(roomKey(room), id, '[合并转发]', Date.now());
+      if (id) sentTracker.record(roomKey(room), id, '[合并转发]', Date.now(), order);
     }
     return data;
   }
@@ -1552,18 +1587,16 @@ function runAdapter(caps: Caps): void {
 
     /** 给了会话只回那个会话记下的账号；不给会话时本实例恰好一个已知账号才回它，多个账号时说不出是哪个，不回 */
     getSelfIdentity(sessionId?: string) {
-      let state: ConnectionState | undefined;
-      if (sessionId !== undefined) state = findStateBySelfId(addressOf(sessionId)?.selfId);
-      else {
-        const known = states.filter(s => s.selfId);
-        if (known.length === 1) state = known[0];
-      }
+      let selfId: string | undefined;
+      if (sessionId === undefined) {
+        const known = new Set(states.map(s => s.selfId).filter(Boolean));
+        if (known.size !== 1) return undefined;
+        selfId = known.values().next().value;
+      } else selfId = addressOf(sessionId)?.selfId;
+      const state = findStateBySelfId(selfId);
       if (!state) return undefined;
-      return {
-        platform: 'onebot',
-        selfId: state.selfId,
-        nickname: state.selfNickname,
-      };
+      const nickname = state.selfNickname ?? states.find(s => s.selfId === selfId && s.selfNickname)?.selfNickname;
+      return { platform: 'onebot', selfId, nickname };
     },
 
     /** 契约的直发：纯文字，不解析标记、不分条。她的回复经 outbound:message 带 markup 发出 */
@@ -1716,7 +1749,7 @@ function runAdapter(caps: Caps): void {
       lastPong: 0,
       pendingActions: new Map(),
       unsupported: new Set(),
-      filled: new Set(),
+      backfill: {},
     };
 
     // 根据配置预设协议版本
@@ -1906,6 +1939,7 @@ function runAdapter(caps: Caps): void {
       clearTimeout(state.connectTimer);
       state.status = 'offline';
       state.ws = undefined;
+      if ((state.config.protocol ?? 'auto') === 'auto') state.protocol = undefined;
       leaveAccount(state);
       stopHeartbeat(state);
       settlePendingActions(state.pendingActions, '连接已关闭');
@@ -1963,9 +1997,9 @@ function runAdapter(caps: Caps): void {
    * 漏掉的消息）。取账号信息期间换号时，由新账号的初始化流程启动补存档
    */
   async function setUpAccount(state: ConnectionState): Promise<void> {
-    const { filled } = state;
+    const { backfill } = state;
     await fetchSelfInfo(state);
-    if (state.filled !== filled) return;
+    if (state.backfill !== backfill) return;
     if (!state.accountConfirmed) {
       state.backfillPaused = 'account';
       return;
@@ -1979,7 +2013,7 @@ function runAdapter(caps: Caps): void {
    * 报的就是记下的账号（含配置里写明的）时记下这次连接上报过（accountConfirmed），之后才经这条连接发消息、做动作。
    * v11 一条连接只对一个账号，报的与记下的不同就是同一条连接上换了号（实现端换号不断开重连）：记下新账号，旧号的昵称、频道成员
    * id 与补存档的暂停作废，按新号重做 {@link setUpAccount}；换号之前发出的取账号信息回来时不写（fetchSelfInfo），旧号在跑的补存档
-   * 停下、取到的不写（startBackfill）。v12 一条连接可以带几个账号，事件上报的不据此认换号，只认取账号信息的应答（login）。
+   * 停下、取到的不写（startBackfill）。v12 一条连接只用确认的账号收发，换号只认取账号信息的应答（login）。
    * 交回是不是换了号
    */
   function takeAccount(
@@ -2029,11 +2063,10 @@ function runAdapter(caps: Caps): void {
       const action = state.protocol.getSelfInfoAction();
       const selfInfo = state.protocol.parseSelfInfo(await sendAction(state, action, {}));
       if (!current()) return;
-      // 应答里的昵称是应答里那个账号的：它报的是别的账号时，经 takeAccount 换过号之后照样记下
-      takeAccount(state, selfInfo.userId, 'login');
-      if (!selfInfo.nickname) return;
+      // 换号时由新账号的初始化查询昵称，未登录的应答不提供昵称。
+      if (!selfInfo.userId || takeAccount(state, selfInfo.userId, 'login') || !selfInfo.nickname) return;
       state.selfNickname = selfInfo.nickname;
-      logger.use.info(`OneBot self_id: ${state.selfId ?? '?'}, nickname=${state.selfNickname} (via ${action})`);
+      logger.use.info(`OneBot self_id: ${state.selfId}, nickname=${state.selfNickname} (via ${action})`);
     } catch (err) {
       logger.use.debug(`获取 self info 失败: ${err}`);
     }
@@ -2047,35 +2080,39 @@ function runAdapter(caps: Caps): void {
   const backfills = new Map<string, Promise<void>>();
 
   /**
-   * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补，补完了的记进 state.filled、去掉
+   * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补，补完了的移出待补集合、去掉
    * 它在 live 里的消息号（之后实时收到的照常算停止点）。账号不明、存档不在或不能补记（没有 backfillIncoming）时不补；连接断了、
    * 账号报离线、换号或本插件停用时停下。同账号或同一条连接一次只跑一遍。再起的一遍等上一遍落定才开始，两遍不会各按自己读到的已存消息把同一段写两次。
    * afterOnline：这一遍由明确在线的心跳的边沿起（见 backfillRoom 对未登录的处理）
    */
   function startBackfill(state: ConnectionState, afterOnline = false): void {
-    const { ws, selfId, protocol, accountEpoch, filled } = state;
+    const { ws, selfId, protocol, accountEpoch, backfill } = state;
     if (!ws || !selfId || !protocol) return;
     const archive = messageArchive.present ? messageArchive.use : undefined;
     const write = archive?.backfillIncoming?.bind(archive);
     if (!write) return;
-    const going = () => state.filled === filled && !lifecycle.use.signal.aborted;
+    const going = () => state.backfill === backfill && !lifecycle.use.signal.aborted;
     const on = { state, epoch: accountEpoch };
     const previous = Promise.all([state.backfilling, backfills.get(selfId)]);
     const done: Promise<void> = (async () => {
       await previous;
+      const pending = new Map<string, RoomAddress>();
       for (const session of rooms.listSessions({ parentId: null })) {
         const room = roomAddressOf(session);
         if (room?.platform !== PLATFORM || room.selfId !== selfId) continue;
-        if (room.type !== 'group' && room.type !== 'private') continue;
+        if (room.type === 'group' || room.type === 'private') pending.set(session.id, room);
+      }
+      backfill.pending = pending;
+      for (const [sessionId, room] of pending) {
         if (!going() || state.backfillPaused) return;
         try {
           // 等待写入期间离线、断开或换号，下一遍仍要从缺口前的消息开始补。
-          const done = await backfillRoom({ on, protocol, selfId, going, write, afterOnline }, session.id, room);
+          const done = await backfillRoom({ on, protocol, selfId, going, write, afterOnline }, sessionId, room);
           if (!done || !going()) continue;
-          filled.add(session.id);
-          for (const [key, owner] of live) if (owner === session.id) live.delete(key);
+          pending.delete(sessionId);
+          for (const [key, owner] of live) if (owner === sessionId) live.delete(key);
         } catch (err) {
-          logger.use.warn(`OneBot 补存档失败，跳过会话 ${session.id}`, err);
+          logger.use.warn(`OneBot 补存档失败，跳过会话 ${sessionId}`, err);
         }
       }
     })()
@@ -2185,15 +2222,24 @@ function runAdapter(caps: Caps): void {
         // 实现端从早到晚排：从最新往旧看
         for (let i = page.length - 1; i >= 0; i--) {
           const raw = page[i] as OneBotRawEvent;
-          const id = idOf(raw.message_id);
-          if (id === undefined) continue;
+          const id = idOf(raw?.message_id);
+          if (id === undefined) {
+            logger.use.warn('OneBot 补存档跳过缺少消息号的记录', sessionId);
+            continue;
+          }
           if (!paged.has(id)) {
             paged.add(id);
             oldest = id;
           }
-          const event = protocol.parseMessageEvent(raw, selfId, namesIn(groupId));
+          let event: NormalizedMessageEvent | null;
+          try {
+            event = protocol.parseMessageEvent(raw, selfId, namesIn(groupId));
+            if (!event) throw new Error('消息类型或正文无法解析');
+          } catch (err) {
+            logger.use.warn('OneBot 补存档跳过无法解析的消息', sessionId, id, err);
+            continue;
+          }
           if (
-            !event ||
             event.selfId !== selfId ||
             event.detailType !== room.type ||
             (group ? event.groupId : event.userId) !== room.targetId ||
@@ -2413,7 +2459,7 @@ function runAdapter(caps: Caps): void {
           );
           // 拒收的内联图片不再交给媒体服务落盘。写入异常仍保留来源。
           if (!landed && att.kind === 'image' && /^data:/i.test(source)) att.url = '';
-          if (landed && att.kind !== 'audio') {
+          if (landed) {
             rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
           }
           return landed;
@@ -2499,8 +2545,7 @@ function runAdapter(caps: Caps): void {
       if (nick) {
         // 软上限 FIFO：满了且是新键就淘汰最早一个（Map 按插入序），防无界增长
         if (nicknameCache.size >= NICKNAME_CACHE_MAX && !nicknameCache.has(rawUserId)) {
-          const oldest = nicknameCache.keys().next().value;
-          if (oldest !== undefined) nicknameCache.delete(oldest);
+          nicknameCache.delete(nicknameCache.keys().next().value!);
         }
         nicknameCache.set(rawUserId, nick);
       }
@@ -2539,10 +2584,9 @@ function runAdapter(caps: Caps): void {
     if (event.messageId) {
       const key = messageKey(sessionId, event.messageId);
       // 补进过的迟到帧与同一窗口重复的实时帧都只交一次
-      if (backfilled.has(key) || received.has(key)) return;
-      rememberId(received, key);
-      // 补存档只补群与私聊；补完了的会话之后收到的照常算停止点，不记
-      if ((sessionType === 'group' || sessionType === 'private') && !state.filled.has(sessionId)) {
+      if (backfilled.has(key) || !rememberId(received, key)) return;
+      // 列出会话后才新建的群和私聊没有待补缺口，实时入站照常算停止点
+      if ((sessionType === 'group' || sessionType === 'private') && state.backfill.pending?.has(sessionId) !== false) {
         if (live.size >= RECEIVED_IDS_MAX) live.delete(live.keys().next().value!);
         live.set(key, sessionId);
       }
@@ -2586,20 +2630,12 @@ function runAdapter(caps: Caps): void {
           };
         }
 
-        // 启动后/重连后通过 shut_up_timestamp 懒查询恢复禁言状态（每个群一次）
+        // 同群首批消息共用一次核实，与身份查询并行，两者落定后再交出。
+        let selfInfo: SelfMemberInfo | null | undefined;
         if (sessionType === 'group') {
-          void recoverSelfMuteIfNeeded(sessionId, event.selfId, groupId!);
-        }
-
-        // 群消息：拉取 self 在该群的角色/头衔（带缓存），让 agent 正确认知自身权限
-        let selfRole: 'owner' | 'admin' | 'member' | undefined;
-        let selfTitle: string | undefined;
-        if (sessionType === 'group') {
-          const selfInfo = await getSelfMemberInfo(on, event.selfId, groupId!);
-          if (selfInfo) {
-            selfRole = selfInfo.role;
-            selfTitle = selfInfo.title;
-          }
+          const mute = recoverSelfMuteIfNeeded(sessionId, event.selfId, groupId!);
+          selfInfo = await getSelfMemberInfo(on, event.selfId, groupId!);
+          await mute;
         }
 
         return async () => {
@@ -2617,8 +2653,8 @@ function runAdapter(caps: Caps): void {
             groupId,
             senderRole: event.senderRole,
             senderTitle: event.senderTitle,
-            selfRole,
-            selfTitle,
+            selfRole: selfInfo?.role,
+            selfTitle: selfInfo?.title,
             replyTo,
             ...(forwards.length > 0 ? { forwards } : {}),
             // triggerType 由生效的触发插件在 inbound:trigger 相位中填充
@@ -2798,6 +2834,7 @@ function runAdapter(caps: Caps): void {
         const duration = Number(notice.data?.duration ?? 0);
         const operatorId = notice.data?.operatorId as string | undefined;
         // 自己被禁言/解禁：先按群记下，再找会话（找或建抛错时记录照样改了）。时长未知时按 60s 兜底
+        const untilTs = !isLift && duration > 0 ? Date.now() + duration * 1000 : 0;
         const dur = isLift ? 0 : duration > 0 ? duration : 60;
         if (isSelf) {
           muteRecoveryChecked.set(accountGroupKey(notice.selfId, notice.groupId), { selfId: notice.selfId });
@@ -2805,8 +2842,7 @@ function runAdapter(caps: Caps): void {
         }
         const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
 
-        // 禁言由这一件的 deliverInOrder 经 carryMute 告诉流控。流控的禁言跨重启留着，这里的记录不跨：解禁时这个会话在流控里还禁着
-        // （重启之前留下、这里没记着的）也解掉
+        // 禁言由 carryMute 同步。收到解禁通知时，流控从存储恢复、适配器没有记录的禁言也解掉。
         if (isSelf) {
           if (isLift && flowControl.present && flowControl.use.isMuted(sessionId))
             flowControl.use.setMuted(sessionId, 0);
@@ -2824,7 +2860,6 @@ function runAdapter(caps: Caps): void {
           const op = who(opNick, operatorId, t('adminSubject'));
           const target = isSelf ? t('self') : who(targetNick, notice.userId, t('someone'));
           const verb = isLift ? '解除了禁言' : `禁言了 ${duration > 0 ? `${duration} 秒` : '若干时间'}`;
-          const untilTs = isLift ? 0 : duration > 0 ? Date.now() + duration * 1000 : 0;
           const untilLabel = untilTs > 0 ? `（解禁于 ${new Date(untilTs).toISOString()}）` : '';
           const content = `[notice/group_ban${isLift ? '/lift' : ''}] ${toSource(op)} 把 ${toSource(target)} ${verb}${untilLabel}`;
           return () =>
@@ -2920,6 +2955,10 @@ function runAdapter(caps: Caps): void {
       return;
     }
 
+    const isSelf = notice.userId === notice.selfId;
+    const memberLabel = async (id?: string) =>
+      who(await resolveNickname(on, id, notice.groupId), id, t('someoneSubject'));
+
     // 群成员增减
     if (
       notice.noticeType === 'group_increase' ||
@@ -2931,21 +2970,15 @@ function runAdapter(caps: Caps): void {
       const isJoin = notice.noticeType === 'group_increase' || notice.noticeType === 'group_member_increase';
       const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       const operatorId = notice.data?.operatorId as string | undefined;
-      const isSelf = notice.userId === notice.selfId;
       deliverInOrder(sessionId, 'group_member 变动 入档异常', async () => {
-        const userNick = await resolveNickname(on, notice.userId, notice.groupId);
-        const opNick = await resolveNickname(on, operatorId, notice.groupId);
-        const user = isSelf ? t('selfSubject') : who(userNick, notice.userId, t('someoneSubject'));
-        const opLabel = opNick ? `${opNick}(${operatorId})` : operatorId;
+        const user = isSelf ? t('selfSubject') : await memberLabel(notice.userId);
+        const { subType } = notice;
+        const byOperator = isJoin ? subType === 'invite' : subType === 'kick' || subType === 'kick_me';
+        const opLabel = byOperator && operatorId ? await memberLabel(operatorId) : undefined;
         let text: TextRef;
-        if (isJoin) {
-          text =
-            notice.subType === 'invite' && opLabel ? t('joinedInvited', { user, op: opLabel }) : t('joined', { user });
-        } else {
-          if (notice.subType === 'kick' && opLabel) text = t('removed', { user, op: opLabel });
-          else if (notice.subType === 'kick_me') text = t('removed', { user, op: opLabel ?? t('admin') });
-          else text = t('left', { user });
-        }
+        if (isJoin) text = opLabel ? t('joinedInvited', { user, op: opLabel }) : t('joined', { user });
+        else if (opLabel || subType === 'kick_me') text = t('removed', { user, op: opLabel ?? t('admin') });
+        else text = t('left', { user });
         const content = `[notice/${notice.noticeType}${notice.subType ? `/${notice.subType}` : ''}] ${toSource(text)}`;
         return () =>
           archivePlatformNotice({
@@ -2967,12 +3000,10 @@ function runAdapter(caps: Caps): void {
     if (notice.noticeType === 'group_admin' || notice.noticeType === 'group_member_admin') {
       if (!notice.groupId) return;
       const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
-      const isSelf = notice.userId === notice.selfId;
       if (isSelf) selfMemberInfoCache.delete(accountGroupKey(notice.selfId, notice.groupId));
       const isSet = notice.subType === 'set' || notice.subType === 'unban' /* spurious */;
       deliverInOrder(sessionId, 'group_admin 入档异常', async () => {
-        const userNick = await resolveNickname(on, notice.userId, notice.groupId);
-        const user = isSelf ? t('selfSubject') : who(userNick, notice.userId, t('someoneSubject'));
+        const user = isSelf ? t('selfSubject') : await memberLabel(notice.userId);
         const text =
           notice.subType === 'set'
             ? t('adminSet', { user })
@@ -3130,7 +3161,8 @@ function runAdapter(caps: Caps): void {
       if (meta.selfId !== state.selfId) return;
       if (status?.online === false && meta.selfId !== undefined) {
         state.backfillOnlineSeen = false;
-        state.filled = new Set();
+        clearMuteChecks(state);
+        state.backfill = {};
         if (!state.backfillPaused) logger.use.info('OneBot 账号离线，暂停这条连接补存档，转为在线后再补');
         state.backfillPaused = 'login';
       } else if (ready && !state.backfillOnlineSeen) {
@@ -3256,15 +3288,12 @@ function runAdapter(caps: Caps): void {
   // ----- 监听消息回复事件 -----
 
   /**
-   * 投递失败回报给 agent：写一条系统提示进会话记忆，让它下一轮知晓刚才那条没送达或结果未知，而不是误以为已发成功。被动记录，
-   * 不立即触发回复；每条出站消息至多一条。逐条发出停在中途（前面有已发出的，或后面还有没发的）时写明前几条已经发出、不要整条
-   * 重发，整条重发会让它们在群里出现两遍；resendFrom 是后面还有没发的时从哪条补起。failed 是另有确定没发出的（停在中途时不算
-   * 停下的那几条），files 是其中传文件的各自成没成。记录带投递结果的原因、已发出的条数、结果未知的名单与这条消息的回合或调用 id，回看历史时据此标出哪条没发出
+   * 每条出站至多记一份回报。按失败的正文条号、附件种类与上传文件名区分，没等到回执的单列，避免重复发送。
    */
   function reportUndelivered(
     msg: OutgoingMessage,
     result: { error: TextRef; sentPieces?: number },
-    failed: boolean,
+    failed: Set<string>,
     files: { sent: string[]; failed: string[] },
     resendFrom: number | undefined,
     unconfirmed: readonly TextRef[],
@@ -3279,12 +3308,7 @@ function runAdapter(caps: Caps): void {
         `${result.sentPieces ? `前 ${result.sentPieces} 条已经发出，` : ''}` +
         `${resendFrom === undefined ? '' : `从第 ${resendFrom} 条起没有送达；要补就只补没发出的部分，`}不要整条重发。`;
     }
-    if (failed) {
-      content += partial
-        ? '另有图片、媒体或文件未能送达对方，如确有必要可补发或改用文字说明。'
-        : '你刚才发送的内容(可能包含图片、媒体或文件)未能送达对方。' +
-          '如确有必要可稍后重发或改用文字说明;不必反复道歉或刷屏。';
-    }
+    if (failed.size) content += `未送达的${[...failed].join('、')}。如确有必要可补发或改用文字说明。`;
     const pending = unconfirmed.map(toSource);
     if (pending.length) {
       content += `这些已发出但没等到确认，结果未知，可能已经送达；不要重发，以免出现两份：${pending.join('、')}。`;
@@ -3319,6 +3343,11 @@ function runAdapter(caps: Caps): void {
   async function deliverOutbound(msg: OutgoingMessage, state: ConnectionState): Promise<OutboundDeliveryResult> {
     const check = accountGuard(state);
     const errors: unknown[] = [];
+    const failed = new Set<string>();
+    function attachmentFailed(kind: MessageAttachment['kind'], error: unknown) {
+      failed.add(ATTACHMENT_LABELS[kind]);
+      errors.push(error);
+    }
     /** 已经发出、没等到确认的各项（消息按条、文件按名）：实现端可能已经收下，只能报「结果未知」，不能劝重发 */
     const unconfirmed: TextRef[] = [];
     const delivered: MessageAttachment[] = [];
@@ -3327,8 +3356,9 @@ function runAdapter(caps: Caps): void {
     let said = '';
     /** 正文各条的平台消息 id */
     let messageIds: string[] = [];
-    /** 正文各条与附件的消息段逐条发：共几条、已发出几条、停下那一条的错误 */
-    let total = 0;
+    /** 正文与附件的消息段逐条发，条号按过滤后实际可发的各条算 */
+    let bodyCount = 0;
+    let inlineAttachments: MessageAttachment[] = [];
     let sentPieces = 0;
     let stopped: unknown;
     try {
@@ -3336,10 +3366,10 @@ function runAdapter(caps: Caps): void {
       connectionAs(state.selfId);
       // 她的回复：正文里的媒体段与附件里的媒体（image-sender 把存储地址的标记转成的）合计有上限，多出的不读、不下载
       const plain = toPieces(msg.content, msg.markup);
+      const replyTo = plain.some(p => p.segments.some(seg => seg.type === 'reply')) ? undefined : msg.replyTo;
       const reply = msg.markup ? capReplyMedia(plain, msg.attachments ?? [], logger.use) : undefined;
       const attachments = reply?.attachments ?? msg.attachments ?? [];
       let attachmentPieces: OutgoingPiece[] = [];
-      let inlineAttachments: MessageAttachment[] = [];
       let uploads: Awaited<ReturnType<typeof materializeAttachments>>['uploads'] = [];
       if (attachments.length) {
         // 缓存与发送仍经 storage 和受保护下载；落盘的副本只用来发，原来的地址留在 ref 上，送达之后记进历史的是它。已是本会话的
@@ -3393,11 +3423,11 @@ function runAdapter(caps: Caps): void {
         }, MEDIA_FETCH_CONCURRENCY);
         const prepared = await Promise.allSettled(attachments.map(prepare));
         const ready: MessageAttachment[] = [];
-        for (const item of prepared) {
+        for (const [index, item] of prepared.entries()) {
           if (item.status === 'fulfilled') ready.push(item.value);
           else {
             logger.use.warn(`OneBot 网址附件未发出: ${item.reason}`);
-            errors.push(item.reason);
+            attachmentFailed(attachments[index].kind, item.reason);
           }
         }
         const upload: StreamUpload = {
@@ -3407,23 +3437,14 @@ function runAdapter(caps: Caps): void {
             return sendOptional(state, 'upload_file_stream', params);
           },
         };
-        const materialized = await materializeAttachments(
-          ready,
-          storage,
-          net,
-          upload,
-          lifecycle.use.signal,
-          logger.use,
-        );
+        const materialized = await materializeAttachments(ready, storage, upload, lifecycle.use.signal, logger.use);
         attachmentPieces = materialized.segments.map(segment => ({ text: '', segments: [segment] }));
         inlineAttachments = materialized.inlineAttachments;
         uploads = materialized.uploads;
-        errors.push(...materialized.errors);
+        for (const { kind, error } of materialized.errors) attachmentFailed(kind, error);
       }
       // 她回复里的媒体段在后台按先后下载，正文逐条等、等到一条发一条：前面的文字不等后面的下载
-      const inlined = reply
-        ? inlineMarkupMedia(reply.pieces, storage, net, lifecycle.use.signal, logger.use)
-        : undefined;
+      const inlined = reply ? inlineMarkupMedia(reply.pieces, net, lifecycle.use.signal, logger.use) : undefined;
       const pieces = inlined?.pieces ?? plain;
 
       // 正文按 markup 发；附件物化出的消息段接在后面各自单独成一条，不拼成标记、不经正文媒体段的那道过滤。逐条发，一条没发成
@@ -3438,24 +3459,24 @@ function runAdapter(caps: Caps): void {
       };
       if (pieces.length) {
         logger.use.debug(`OneBot 发送消息 [${msg.sessionId}]: ${msg.content}`);
-        const body = await attempt(pieces, msg.replyTo);
+        const body = await attempt(pieces, replyTo);
         messageIds = body.messageIds;
         sentPieces = body.texts.length;
         stopped = body.failure;
         said = body.texts.join('\n');
       }
       // 停在中途时后面的条可能还在下载：都落定了才数得出共几条、收齐去掉的原因
-      if (reply?.error) errors.push(reply.error);
-      if (inlined) errors.push(...(await inlined.errors));
-      total = (await Promise.all(pieces)).filter(piece => piece !== undefined).length + attachmentPieces.length;
+      if (reply?.error) {
+        failed.add('超限媒体');
+        errors.push(reply.error);
+      }
+      if (inlined) for (const { kind, error } of await inlined.errors) attachmentFailed(kind, error);
+      bodyCount = (await Promise.all(pieces)).filter(piece => piece !== undefined).length;
       if (attachmentPieces.length && stopped === undefined) {
-        const media = await attempt(attachmentPieces, sentPieces ? undefined : msg.replyTo);
+        const media = await attempt(attachmentPieces, sentPieces ? undefined : replyTo);
         delivered.push(...inlineAttachments.slice(0, media.texts.length));
         sentPieces += media.texts.length;
         stopped = media.failure;
-      }
-      if (stopped !== undefined) {
-        logger.use.warn(`OneBot 发送消息失败（共 ${total} 条，已发出 ${sentPieces} 条）: ${stopped}`);
       }
       for (const { file, name, attachment } of uploads) {
         try {
@@ -3474,6 +3495,7 @@ function runAdapter(caps: Caps): void {
       }
     } catch (err) {
       // 交出回执后的所有异常都转为结果，防止后台 Promise 拒绝或调用方永远等不到。
+      failed.add('整条消息');
       errors.push(err);
     }
 
@@ -3483,12 +3505,15 @@ function runAdapter(caps: Caps): void {
     let resendFrom: number | undefined;
     if (stopped !== undefined) {
       const from = sentPieces + (unknown ? 2 : 1);
+      const total = bodyCount + inlineAttachments.length;
+      if (from <= bodyCount) failed.add(`正文第 ${from}${from === bodyCount ? ' 条' : ' 条起的各条'}`);
+      for (const att of inlineAttachments.slice(Math.max(0, from - bodyCount - 1)))
+        failed.add(ATTACHMENT_LABELS[att.kind]);
+      logger.use.warn(`OneBot 发送消息失败（共 ${total} 条，已发出 ${sentPieces} 条）: ${stopped}`);
       if (unknown) unconfirmed.unshift(t('unconfirmedMessage', { n: sentPieces + 1 }));
       if (!sentPieces && !unknown) errors.push(stopped);
       else if (from <= total) resendFrom = from;
     }
-    // 回报另说的确定失败：停在中途时只算停下那几条之外的（附件、正文里的媒体、上传的文件）
-    const failed = errors.length > 0;
     // 确定没发出的各条原因：接住的报错逐条取文字对象或原话。停下那一条之后的没发出：已发出的条数随 sentPieces 交出，原因只写
     // 停下那一条的原话；那一条结果未知时它在名单里，这里写从第几条起没发出
     const reasons = errors.map(textOf);
@@ -3526,6 +3551,13 @@ function runAdapter(caps: Caps): void {
   // ----- 生命周期 -----
 
   lifecycle.use.onDispose(() => {
+    // 只撤销本实例已同步且未到期的平台禁言。停机时流控可能已撤回，无法再通知它。
+    if (flowControl.present) {
+      const now = Date.now();
+      for (const { sessionId, untilTs } of selfMuted.values()) {
+        if (sessionId !== undefined && untilTs > now) flowControl.use.setMuted(sessionId, 0);
+      }
+    }
     selfMuted.clear();
     muteRecoveryChecked.clear();
     nicknameCache.clear();

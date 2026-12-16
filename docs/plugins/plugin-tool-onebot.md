@@ -70,7 +70,7 @@ export default definePlugin({
 | `onebot_set_group_special_title` | 设置专属头衔 |
 | `onebot_set_group_admin` | 设置/取消管理员 |
 | `onebot_delete_msg` | 撤回消息（需 message_id，撤回他人消息需管理员） |
-| `onebot_recall_self` | 撤回机器人自己最近发的消息（无需 message_id，可 count 撤回最近 N 条）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
+| `onebot_recall_self` | 撤回机器人自己最近发的消息（含合并转发，按发送顺序认最近的 N 条，回执先后不影响顺序，无需 message_id，条数由 count 指定）；`group_id`、`user_id`、`self_id` 指到的目标会话的读与操作两项判定（会话管理的跨会话规则）经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
 | `onebot_set_essence_msg` | 设置/取消精华消息（按 message_id，`enable` 选 `set_essence_msg` 或 `delete_essence_msg`） |
 | `onebot_send_group_notice` | 发布纯文字的群公告；`pinned`、`confirm_required` 可选，缺省都不开 |
 | `onebot_delete_group_notice` | 删除群公告（`notice_id` 来自 `onebot_get_group_notice`） |
@@ -87,7 +87,7 @@ export default definePlugin({
 | `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话的读的判定经工具调用上下文的 `approveFor` 交给权限守卫，过不了时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
 | `onebot_download_attachment` | 按历史消息或事件里的 `message_id`（必填）取回图片、语音、视频或文件。`index` 按附件出现的顺序从 1 起，默认 1。工具按 `onebot_get_msg` 的规则判定，放行后只下载选中的附件，存入调用所在会话，交回 `{ ref, kind, name }` |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长，缺少有效到期时刻时报告无法核实 |
-| `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
+| `onebot_list_self_mutes` | 列出机器人被禁言的群，最近会过期的在最前 |
 | `onebot_get_essence_msg_list` | 群的精华消息：消息 id、发送人、设精华的人与时间，内容渲染成文字（图片等写占位）；目标群的会话的读的判定与 `onebot_get_msg` 同样经 `approveFor` 交给权限守卫，过不了时回原因，不向实现端取 |
 | `onebot_get_group_notice` | 群公告：公告 id、发布人、发布时间、文字与图片张数；判定同 `onebot_get_essence_msg_list` |
 | `onebot_get_group_files` | 群文件：不写 `folder_id` 列根目录（`get_group_root_files`），写了列那个文件夹（`get_group_files_by_folder`）；文件给 `file_id`、文件名、`busid`、大小、上传时间与上传人，文件夹给 `folder_id`、名字与文件数；判定同 `onebot_get_essence_msg_list` |
@@ -157,7 +157,7 @@ export default definePlugin({
 
 ## 行为说明
 
-- **adapter 调用**：平台动作按账号找实例：工具从各实例的 `getConnections` 中选出该账号的连接，优先在线且已确认账号的，其次在线，最后才选其余连接。工具经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。装了多个 OneBot 实例时，动作总是发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
+- **adapter 调用**：平台动作按账号找实例：工具从各实例的 `getConnections` 中选出该账号的连接，优先在线且已确认账号的，其次在线，最后才选其余连接。工具经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。同一账号只在一个 OneBot 适配器实例里配置，工具把动作发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
 - **结局**：失败一律报错（执行层按失败记，日志与 WebUI 的工具卡显示失败，模型拿到的是带 `error` 的结果），成功才返回结果。`onebot_recall_self` 全部撤回失败时报错，部分失败仍返回成功并列出失败项。报错只带适配器的原话，不猜原因。
 - **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例。`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
 - **按需取回附件**适用于历史里只有占位或网址、没有 `attachments:/` 地址，或网址已过期的消息。`onebot_download_attachment` 只查一次消息，把判过的原始消息交给适配器的 `fetchMessageAttachment`。`onebot_download_group_file` 用 `fetchGroupFile` 取列表里的群文件。两者都按账号找实例，缺少扩展时报错。适配器经网络服务下载，单文件上限为 `attachmentCache.fetchMaxBytes`（默认 100 MiB），与到达时的自动保存上限分开。取回后可用 `read_uploaded_file` 读文档、`analyze_image` 看图，或用 `file_take` 取进本机目录。
@@ -166,7 +166,7 @@ export default definePlugin({
 - **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（带选中会话、后台识别选项和调用的中止信号。`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；缓存命中时工具读取选中会话的附件引用与描述。`limit` 按顶层节点计数，工具截取部分节点时保留节点内的嵌套内容，省去整篇摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
 - **转发里的图从哪读**：图片段里写的只有网址与 base64 的 data URL 直接交给识图；别的（文件名、本机路径、像存储地址的串）只当 `get_image` 的 `file` 参数，读的是实现端交回的地址，换不出地址的不识别、写 `[图片]`。
 - **可选的开关都写明**：调可选开关的动作时写明取值，不靠实现端的缺省（各实现端的缺省不同）：贴表情带 `set`（工具没写时为 `true`）；发公告带 `pinned`、`confirm_required`（工具没写时都为 0）与固定的 `type: 1`（普通公告）、`tip_window_type: 1`（不弹窗）、`is_show_edit_card: 0`（不引导改群名片）；查加群申请带 `group_id`、`only_pending: true` 与 `count: 100`。设精华、取消精华只按 message_id，不预检权限，同 `onebot_delete_msg`。
-- **合并转发的节点**：照 NapCat 的写法发 `node` 段。每条写 `content`（作一个文字段发出，不当 CQ 码解析，写进去的 `[CQ:…]` 原样显示）或嵌套的 `messages`（这一条是一个合并转发，写法同外层，可多层），二选一。每一条的发送人都是机器人自己：`user_id` 用机器人账号、`nickname` 用实例记下的它的昵称（没记时写账号），不能指定成别人（0 级工具，指定别人就能以别人的名义与头像伪造聊天记录）。没有节点、任一节点两样都写或都没写、文字为空时，工具报错，整条不发。空字符串也算写了 `content`。不支持按 id 引用已有的消息。结果里带实现端给的 `message_id`。
+- **合并转发的节点**：照 NapCat 的写法发 `node` 段。每条写 `content`（作一个文字段发出，不当 CQ 码解析，写进去的 `[CQ:…]` 原样显示）或嵌套的 `messages`（这一条是一个合并转发，写法同外层，可多层），二选一。每一条的发送人都是机器人自己：`user_id` 用机器人账号、`nickname` 用该账号任一连接已取得的昵称（都没取到时写账号），不能指定成别人（0 级工具，指定别人就能以别人的名义与头像伪造聊天记录）。没有节点、任一节点两样都写或都没写、文字为空时，工具报错，整条不发。空字符串也算写了 `content`。不支持按 id 引用已有的消息。结果里带实现端给的 `message_id`。
 - **两种回包形状都认**：`onebot_get_group_shut_list` 认 QQ 的成员对象（`uin`、`nick`、`cardName`、`shutUpTime`）与 `{ user_id, nickname, shut_up_time }`，名字取群名片、没有时取昵称，只列禁言没到期的；`onebot_get_group_join_requests` 认 `{ join_requests, invited_requests }`（只读 `join_requests`）与平铺的数组，只列这个群里没处理的（`checked` 不为 `true`），申请人取 `requester_uin`、没有时取 `invitor_uin`。平铺的数组靠入群者（`target_uin`）认出加群申请，入群者不是申请人的不列。工具先核对申请人，再按群号和处理状态筛选。回包不是对象的列表、缺账号或申请人、到期时刻不是有限数字、平铺的条目缺入群者时，工具报返回格式认不出；精华与公告列表不是对象的列表时同样报错。
-- **权限预检**：禁言、全员禁言、踢人、设置群名片、改群名、设置专属头衔、设管理员、发公告、删公告这些工具会先调用 `assertAdminPermission`，检查机器人在目标群的角色（专属头衔与设管理员要求群主，禁言与踢人还会比较目标成员的角色），不满足时报错，执行层按失败记；取不到机器人自身成员信息或其中没有角色时跳过检查（真不够权限时实现端的返回码会报出来），查不到目标成员时报错带适配器的原话，实现端回成功却没给成员信息或没给角色时同样报错（写明没给的是哪样），不当成普通成员。禁言或解禁后，工具回查成员信息，按到期时刻核实结果。禁言到期时刻与动作发出时刻加请求时长相差超过 60 秒时，工具报告回查到的剩余秒数和时长不符。回查失败、缺少到期时刻或时刻解析不出时，工具只确认指令已发送，写明无法验证是否生效。
+- **权限预检**：禁言、全员禁言、踢人、设置群名片、改群名、设置专属头衔、设管理员、发公告、删公告这些工具会先调用 `assertAdminPermission`，检查机器人在目标群的角色（专属头衔与设管理员要求群主，禁言与踢人还会比较目标成员的角色），不满足时报错，执行层按失败记；取不到机器人自身成员信息或其中没有角色时跳过检查（真不够权限时实现端的返回码会报出来），查不到目标成员时报错带适配器的原话，实现端回成功却没给成员信息或没给角色时同样报错（写明没给的是哪样），不当成普通成员。禁言或解禁后，工具回查成员信息，按到期时刻核实结果。到期时刻不晚于发出禁言动作的时刻时，工具报告禁言未生效。否则工具按动作发出时刻加请求时长算出预期到期时刻，两者相差不超过 60 秒就算生效，即使回查时禁言已经结束。偏差超过 60 秒时，工具报告剩余秒数和时长不符。回查失败、缺少到期时刻或时刻解析不出时，工具只确认指令已发送，写明无法验证是否生效。
 - **停下之后不再发出变更**：调用被停下（这一轮被停下，或本插件停用、重启撤回了工具）之后不再发出变更动作。权限预检之后、戳一戳换动作名之前，都先看这次调用的中止信号，停下了就不发，调用以中止原因结束；已经发出的照旧等回执（结果未知，不能当成没发生）。`onebot_recall_self` 开始撤之前停下的以中止原因结束；撤完一条看一次，停下了就不再撤下一条，撤过的照实交回：结果照常列出撤了哪几条、哪几条失败，并写明剩下几条因调用被停下没撤（一条也没撤成时照旧报撤回失败，同样写明）。查询类动作没有中止，停下之后照旧等回执。

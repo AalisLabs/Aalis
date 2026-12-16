@@ -158,6 +158,15 @@ describe('get_msg 回包的消息载荷归一化', () => {
   });
 });
 
+it('附件段优先写入渲染结果，没有结果时按类型占位，三种语音段共用语音标签', () => {
+  const segments = ['image', 'record', 'voice', 'audio', 'video', 'file'].map(type => ({ type, data: {} }));
+  expect(segmentsToText(segments)).toBe('[图片][语音][语音][语音][视频][文件]');
+  expect(segmentsToText(segments, SELF, undefined, seg => (seg.type === 'file' ? undefined : seg.type))).toBe(
+    'imagerecordvoiceaudiovideo[文件]',
+  );
+  expect(segmentsToText(segments, SELF, undefined, () => '')).toBe('');
+});
+
 it('参数里的转义逗号在拆分字段后还原', () => {
   expect(normalizeOneBotMessage('[CQ:image,file=a&#44;b,url=https://example.invalid/i]')).toEqual([
     { type: 'image', data: { file: 'a,b', url: 'https://example.invalid/i' } },

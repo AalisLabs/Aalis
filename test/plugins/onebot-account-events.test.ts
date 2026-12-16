@@ -1,0 +1,886 @@
+import { events } from '@aalis/api-events';
+import { flowControl } from '@aalis/api-flow-control';
+import { sessionAttachments } from '@aalis/api-media';
+import { memory } from '@aalis/api-memory';
+import { messageArchive } from '@aalis/api-message-archive';
+import { network } from '@aalis/api-network';
+import { platform } from '@aalis/api-platform';
+import { processService } from '@aalis/api-process';
+import { sessionHistory } from '@aalis/api-session-history';
+import { sessionManager } from '@aalis/api-session-manager';
+import { storage } from '@aalis/api-storage';
+import { tools } from '@aalis/api-tools';
+import { App, provide } from '@aalis/core';
+import onebot from '@aalis/plugin-adapter-onebot';
+import flow from '@aalis/plugin-flow-control';
+import memoryPlugin from '@aalis/plugin-memory-inmemory';
+import archivePlugin from '@aalis/plugin-message-archive';
+import toolOnebot from '@aalis/plugin-tool-onebot';
+import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
+import { afterEach, expect, it, vi } from 'vitest';
+import { recordTools } from '../fixtures/bound-tools.js';
+import { provideGateway } from '../fixtures/gateway.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { drain, type Frame, ok, push, type Request, wire } from '../fixtures/onebot-wire.js';
+import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
+import { PNG_DATA_URL } from '../fixtures/service-ref.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { toolContext } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+const requests: Request[] = [];
+let answer: (r: Request) => Frame | undefined;
+vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', async () => {
+  const { onebotWire } = await import('../fixtures/onebot-wire.js');
+  return onebotWire(req => {
+    requests.push(req);
+    return answer(req);
+  });
+});
+const sent = (action: string) => requests.filter(r => r.action === action);
+const room = 'onebot:10000:group:20001';
+const frame = (id: number, message: unknown = `消息${id}`) => ({
+  post_type: 'message',
+  self_id: 10000,
+  message_type: 'group',
+  group_id: 20001,
+  user_id: 30001,
+  time: 1700000000 + id,
+  message_id: id,
+  message,
+});
+const beat = (online: boolean) =>
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 10000, status: { online, good: online } });
+const ban = (duration = 600, groupId = 20001) =>
+  push({
+    post_type: 'notice',
+    notice_type: 'group_ban',
+    sub_type: 'ban',
+    self_id: 10000,
+    group_id: groupId,
+    operator_id: 30002,
+    user_id: 10000,
+    duration,
+  });
+const forward = (id: string, content: unknown[]) => ({ type: 'forward', data: { id, content } });
+let app: App;
+afterEach(async () => {
+  vi.useRealTimers();
+  await app.stop();
+});
+
+async function start(protocol = 'v11', login: Frame = { user_id: '10000', nickname: '甲' }, copies = 1, maxDepth = 1) {
+  requests.length = 0;
+  const rooms: string[] = [];
+  const history: (Frame | null)[] = [];
+  answer = ({ action }) => {
+    if (action === 'get_login_info' || action === 'get_self_info') return ok(login);
+    if (action === 'get_group_msg_history') return ok({ messages: history });
+    if (action === 'get_group_member_info') return ok({ shut_up_timestamp: 0, role: 'member' });
+    return ok({ message_id: requests.length });
+  };
+  const logger = silentLogger();
+  const warn = vi.fn();
+  logger.child = () => logger;
+  logger.warn = warn;
+  app = new App({ logger });
+  await registerHubs(app);
+  provideGateway(app);
+  const host = app.bind({ provide, events, memory, messageArchive, platform, flowControl });
+  const files = new Map<string, string | Uint8Array>();
+  const store = memoryStorage(files);
+  host.provide.use(storage, store);
+  host.provide.use(network, {
+    fetchUntrusted: async () => new Response(null, { status: 404 }),
+    agentFor: () => ({
+      addRequest() {
+        throw new Error('禁止联网');
+      },
+    }),
+  } as never);
+  const readExternalFile = vi.fn();
+  host.provide.use(processService, { readExternalFile } as never);
+  const manager = { ...roomsDouble(), listSessions: () => rooms.map(id => sessionInfoOf(id)) };
+  host.provide.use(sessionManager, manager as never);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  const { handlers, service } = recordTools();
+  host.provide.use(tools, service);
+  for (const plugin of [memoryPlugin, archivePlugin, flow]) await app.plugins.register(plugin);
+  const inbox: IncomingMessage[] = [];
+  const delivered: OutgoingMessage[] = [];
+  host.events.use.on('inbound:message', m => void inbox.push(m));
+  host.events.use.on('outbound:delivered', m => void delivered.push(m));
+  await app.plugins.register(onebot, {
+    connections: Array.from({ length: copies }, (_, i) => ({
+      url: `ws://example.invalid/${i}`,
+      protocol,
+      selfId: '10000',
+    })),
+    splitMessage: { enabled: true, patterns: ['。'], delayPerChar: 0 },
+    forward: { summarize: false, maxNodesPerLevel: 1 },
+    reply: { maxDepth },
+  });
+  await app.plugins.register(toolOnebot);
+  wire.emit('open');
+  await drain();
+  const call = (name: string, args: Frame = {}) =>
+    handlers.get(name)!(args, toolContext({ sessionId: room, platform: 'onebot' }));
+  const send = async (content: string, extra: Partial<OutgoingMessage> = {}) => {
+    const m: OutgoingMessage = { platform: 'onebot', sessionId: room, content, source: 'system', ...extra };
+    await host.events.use.emit('outbound:message', m);
+    return m.delivery;
+  };
+  const rows = () => host.memory.use.getFullHistory(room, Infinity);
+  return { warn, host, readExternalFile, manager, inbox, rows, rooms, history, files, call, send, delivered };
+}
+
+it('启动后才建的群在首次掉线前存下的入站可以作为补记起点', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1700000001000);
+  const { rooms, history, inbox, host, rows } = await start();
+  rooms.push(room);
+  push(frame(1));
+  await drain();
+  await host.messageArchive.use.archiveIncoming(inbox[0]);
+  beat(false);
+  vi.setSystemTime(1700000003000);
+  history.push(frame(1), frame(2));
+  beat(true);
+  await drain();
+  expect((await rows()).map(m => m.metadata?.messageId)).toEqual(['1', '2']);
+});
+
+it('auto 重连时重新探测实现端使用的协议', async () => {
+  const { inbox } = await start('auto');
+  expect(sent('get_version_info')).toHaveLength(1);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  wire.emit('close');
+  await vi.advanceTimersByTimeAsync(5000);
+  const normal = answer;
+  answer = req =>
+    ['get_version_info', 'get_login_info'].includes(req.action) ? { status: 'failed', retcode: 10002 } : normal(req);
+  wire.emit('open');
+  await drain();
+  push({
+    type: 'message',
+    detail_type: 'private',
+    self: { user_id: '10000', platform: 'qq' },
+    user_id: '30001',
+    message_id: '31',
+    message: [{ type: 'text', data: { text: '新协议' } }],
+  });
+  await drain();
+  expect({ probes: sent('get_version_info').length, messages: inbox.map(m => m.content) }).toEqual({
+    probes: 2,
+    messages: ['新协议'],
+  });
+});
+
+it('引用上限为一层时，已存档的被引消息不带出上上条的原文', async () => {
+  const { inbox, host } = await start();
+  for (const m of [frame(1, '第一层原文'), frame(2, '[CQ:reply,id=1]第二条')]) {
+    push(m);
+    await drain();
+    await host.messageArchive.use.archiveIncoming(inbox.at(-1)!);
+  }
+  push(frame(3, '[CQ:reply,id=2]第三条'));
+  await drain();
+  expect(inbox[1].replyTo?.content).toBe('第一层原文');
+  expect(inbox[2].replyTo?.content).toBe('第二条');
+});
+
+it.each(['普通消息', '合并转发'])('先发甲再发乙，两条%s的回执逆序到达时仍撤乙', async kind => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { send, call } = await start();
+  const normal = answer;
+  const action = kind === '普通消息' ? 'send_group_msg' : 'send_group_forward_msg';
+  const post = (content: string) =>
+    kind === '普通消息' ? send(content) : call('onebot_send_forward_msg', { messages: [{ content }] });
+  answer = req => (req.action === action ? undefined : normal(req));
+  const first = post('甲');
+  await drain();
+  const second = post('乙');
+  await drain();
+  const [a, b] = sent(action);
+  push({ echo: b.echo, ...ok({ message_id: 102 }) });
+  await second;
+  push({ echo: a.echo, ...ok({ message_id: 101 }) });
+  await first;
+  await call('onebot_recall_self');
+  expect(sent('delete_msg')[0].params.message_id).toBe(102);
+});
+
+it.each([false, true])('适配器重载时撤销已同步的禁言，首条群消息按回查结果恢复禁言状态（仍禁言 %s）', async active => {
+  const { host } = await start();
+  ban();
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  await app.plugins.reload(onebot.name);
+  expect(host.flowControl.use.isMuted(room)).toBe(false);
+  wire.emit('open');
+  await drain();
+  const normal = answer;
+  answer = req =>
+    req.params.no_cache ? ok({ shut_up_timestamp: active ? Math.floor(Date.now() / 1000) + 600 : 0 }) : normal(req);
+  const observed: boolean[] = [];
+  host.events.use.on('inbound:message', m => void observed.push(host.flowControl.use.isMuted(m.sessionId)));
+  push(frame(2));
+  await drain();
+  expect(sent('get_group_member_info').filter(r => r.params.no_cache)).toHaveLength(1);
+  expect(observed).toEqual([active]);
+});
+
+it('先停用适配器再停机，流控只持久化关键词禁言', async () => {
+  const { host, files } = await start();
+  const other = 'onebot:10000:group:20002';
+  const saved = () => Object.keys(JSON.parse(String(files.get('data:/flow-control-mutes.json')))).sort();
+  host.flowControl.use.setMuted(other, 600, 'onebot');
+  ban();
+  ban(600, 20003);
+  await drain();
+  expect(saved()).toEqual([room, other, 'onebot:10000:group:20003']);
+  await app.plugins.disable(onebot.name);
+  await app.stop();
+  expect(saved()).toEqual([other]);
+});
+
+it('流控已撤回时，适配器停机仍关闭连接', async () => {
+  await start();
+  ban();
+  await drain();
+  await app.plugins.disable(flow.name);
+  await app.stop();
+  expect(wire).toMatchObject({ readyState: 3 });
+});
+
+it('适配器停用时不撤销尚未同步给流控的禁言', async () => {
+  const { host } = await start();
+  await app.plugins.disable(flow.name);
+  ban();
+  await drain();
+  const setMuted = vi.fn();
+  host.provide.use(flowControl, { setMuted } as never);
+  await app.plugins.disable(onebot.name);
+  expect(setMuted).not.toHaveBeenCalled();
+});
+
+it('平台禁言到期后由关键词设下的禁言在适配器停用后保留', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { host } = await start();
+  ban(10);
+  await drain();
+  vi.setSystemTime(Date.now() + 10000);
+  host.flowControl.use.setMuted(room, 100, 'onebot');
+  await app.plugins.disable(onebot.name);
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+});
+
+it('转发里的文件段随普通文件段一样落进会话目录并带引用', async () => {
+  const { inbox, files } = await start();
+  const file = { type: 'file', data: { file: 'a.txt', file_id: 'existing', url: 'data:text/plain;base64,YWJj' } };
+  push(frame(2, [forward('outer', [{ content: [file] }])]));
+  await expect.poll(() => inbox.length).toBe(1);
+  expect(sent('get_group_file_url')).toHaveLength(0);
+  expect(inbox[0].forwards?.[0].content).not.toContain('truncatedNodes');
+  expect({ text: inbox[0].forwards?.[0].content, paths: [...files.keys()] }).toMatchObject({
+    text: expect.stringContaining('ref:attachments:/'),
+    paths: expect.arrayContaining([expect.stringMatching(/^attachments:.*\/a\.[^.]+\.txt$/)]),
+  });
+});
+
+it('频道快照与发出的文字一致，去掉引用并按名字提及', async () => {
+  const { delivered, send } = await start();
+  await send('<reply id="123"/>你好<at id="30002">乙</at>', { markup: true, sessionId: 'onebot:10000:channel:500:6' });
+  expect(sent('send_guild_channel_msg')[0].params.message).toEqual([
+    { type: 'text', data: { text: '你好' } },
+    { type: 'text', data: { text: '@乙' } },
+  ]);
+  expect(delivered[0].content).toBe('你好@乙');
+});
+
+it('取操作人昵称耗时不延长存档的禁言期限', async () => {
+  const { rows } = await start();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const at = Date.now();
+  const normal = answer;
+  answer = req => (req.action === 'get_group_member_info' ? undefined : normal(req));
+  ban();
+  await drain();
+  vi.setSystemTime(at + 12000);
+  push({ echo: sent('get_group_member_info')[0].echo, ...ok({ nickname: '管理' }) });
+  await drain();
+  expect((await rows())[0].metadata?.untilTs).toBe(at + 600000);
+});
+
+it('第二分条写了引用时不在第一条再加自动引用', async () => {
+  const { send } = await start();
+  await send('前面先说几句话。接着<reply id="123"/>再说', { markup: true, replyTo: '456' });
+  const all = sent('send_group_msg').flatMap(r => r.params.message as Frame[]);
+  expect(all.filter(s => s.type === 'reply').map(s => s.data)).toEqual([{ id: 123 }]);
+});
+
+it.each([0, undefined])('账号为 %s 的回包不提供转发昵称，登录后取本账号昵称', async user_id => {
+  const { call } = await start('v11', { user_id, nickname: '未登录' });
+  const normal = answer;
+  answer = req => (req.action === 'get_login_info' ? ok({ user_id: 10000, nickname: '甲' }) : normal(req));
+  beat(true);
+  await drain();
+  await call('onebot_send_forward_msg', { messages: [{ content: '发一条' }] });
+  expect(sent('send_group_forward_msg')[0].params.messages).toMatchObject([{ data: { nickname: '甲' } }]);
+});
+
+it('只有正文被拒、文件上传成功，留给下一轮的投递回报要指明正文未送达', async () => {
+  const { send, files, rows } = await start();
+  const normal = answer;
+  answer = req => (req.action === 'send_group_msg' ? { status: 'failed', retcode: 100, message: '拒绝' } : normal(req));
+  const uri = 'attachments:/s/report.txt';
+  files.set(uri, '内容');
+  expect(
+    await send('请查收附件', { source: 'agent', attachments: [{ kind: 'file', name: 'report.txt', data: uri }] }),
+  ).toMatchObject({ ok: false });
+  await drain();
+  expect(sent('upload_group_file')).toHaveLength(1);
+  const report = (await rows()).find(row => row.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('正文第 1 条');
+  expect(report.content).toContain('已送达的文件：report.txt');
+  expect(report.content).not.toContain('未送达的文件');
+  expect(report.content).not.toContain('图片');
+});
+
+it('一页中的空条目、缺段数据与空正文各告警一次，前后合法消息都补入会话', async () => {
+  const { host, rooms, rows, history, warn } = await start();
+  rooms.push(room);
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    content: '起点',
+    messageId: '1',
+  });
+  beat(false);
+  warn.mockClear();
+  history.push(frame(1), frame(2), null, frame(5, [{ type: 'text' }]), frame(6, ''), frame(3));
+  beat(true);
+  await drain();
+  expect((await rows()).map(m => m.metadata?.messageId).sort()).toEqual(['1', '2', '3']);
+  expect(warn).toHaveBeenCalledTimes(3);
+});
+
+it('v12 转发里的提及应保留目标，语音应按语音渲染', async () => {
+  const { inbox } = await start('v12');
+  const content = [
+    { type: 'mention', data: { user_id: '30002' } },
+    { type: 'mention_all', data: {} },
+    { type: 'voice', data: { file_id: 'voice-id' } },
+    { type: 'audio', data: {} },
+  ];
+  push({
+    type: 'message',
+    detail_type: 'group',
+    group_id: '20001',
+    self: { user_id: '10000', platform: 'qq' },
+    user_id: '30001',
+    message_id: '4',
+    message: [forward('v12', [{ content }])],
+  });
+  await drain();
+  expect(inbox[0].forwards?.[0].content).toContain('<at id="30002">30002</at><at>all</at>[语音][语音]');
+});
+
+it.each<[number, number, number, string]>([
+  [5, 5, 7, '已禁言 30001'],
+  [120, 60, 2, '已禁言 30001'],
+  [120, 5, 12, '剩余 0 秒，到期时间与要求不符'],
+])('请求禁言 %i 秒，到期时间比发出晚 %i 秒，%i 秒后回查应报告%s', async (duration, expiry, delay, expected) => {
+  const { call } = await start();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const now = Math.floor(Date.now() / 1000);
+  const normal = answer;
+  answer = req => {
+    if (req.action !== 'get_group_member_info') return normal(req);
+    if (req.params.user_id === 10000) return ok({ role: 'owner' });
+    if (!sent('set_group_ban').length) return ok({ role: 'member', shut_up_timestamp: 0 });
+    vi.setSystemTime((now + delay) * 1000);
+    return ok({ role: 'member', shut_up_timestamp: now + expiry });
+  };
+  await expect(call('onebot_group_ban', { user_id: '30001', duration })).resolves.toContain(expected);
+});
+
+it('启动后首批消息交出时应已应用平台仍然有效的自禁言', async () => {
+  const { host, inbox, rows, manager } = await start();
+  // 第一条的会话落定晚于第二条，两条交出前都得等同一次核实。
+  const settled = deferred<boolean>();
+  vi.spyOn(manager, 'roomSettled').mockReturnValueOnce(settled.promise);
+  const muted: boolean[] = [];
+  host.events.use.on('inbound:message', m => void muted.push(host.flowControl.use.isMuted(m.sessionId)));
+  const normal = answer;
+  answer = req => (req.action === 'get_group_member_info' && req.params.no_cache ? undefined : normal(req));
+  push(frame(30));
+  push(frame(31));
+  await drain();
+  settled.resolve(true);
+  await drain();
+  expect(inbox).toHaveLength(0);
+  const checks = sent('get_group_member_info').filter(r => r.params.no_cache);
+  expect(checks).toHaveLength(1);
+  const [recovery] = checks;
+  push({ echo: recovery.echo, ...ok({ shut_up_timestamp: Math.floor(Date.now() / 1000) + 600 }) });
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  expect(inbox).toHaveLength(2);
+  expect(muted).toEqual([true, true]);
+  expect((await rows()).filter(m => m.content?.includes('group_ban/recovered'))).toHaveLength(1);
+});
+
+it('实例只有一个已知账号，两个连接也应能不带会话查询自身身份', async () => {
+  const { host } = await start('v11', undefined, 2);
+  const adapter = host.platform.list()[0].use;
+  expect(adapter.getConnections().map(c => c.selfId)).toEqual(['10000', '10000']);
+  expect(adapter.getSelfIdentity?.()).toMatchObject({ selfId: '10000', nickname: '甲' });
+});
+
+it('流控停用期间收到禁言，流控回来后下一条群消息仍应受禁言约束', async () => {
+  const { host, rows } = await start();
+  await app.plugins.disable(flow.name);
+  expect(host.flowControl.present).toBe(false);
+  ban();
+  await drain();
+  expect((await rows())[0].metadata?.duration).toBe(600);
+  await app.plugins.enable(flow.name);
+  expect(host.flowControl.present).toBe(true);
+  push(frame(32));
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+});
+
+it('同账号备用连接在前，发送合并转发仍应取已上线连接的昵称', async () => {
+  const { call } = await start('v11', undefined, 2);
+  await call('onebot_send_forward_msg', { messages: [{ content: '发一条' }] });
+  expect(sent('send_group_forward_msg')[0].params.messages).toMatchObject([{ data: { nickname: '甲' } }]);
+});
+
+it('存档中的两种引用合计限深，补齐括号并保留本条的附件行', async () => {
+  const { host, inbox } = await start('v11', undefined, 1, 2);
+  const ref = 'attachments:/s/photo.png';
+  const line = '[图片: 海面 | ref:attachments:/s/photo.png]';
+  const doc = '[文件 | ref:attachments:/s/a.txt]';
+  await host.messageArchive.use.archiveIncoming({
+    platform: 'onebot',
+    sessionId: room,
+    messageId: '4',
+    content: '四',
+    replyTo: {
+      messageId: '3',
+      userId: '30002',
+      content: '三\n[该引用消息又引用 30003 的消息: 二\n[图片 | ref:attachments:/s/photo.png]]',
+    },
+    attachments: [
+      { kind: 'image', data: ref },
+      { kind: 'file', data: 'attachments:/s/a.txt' },
+    ],
+    _attachmentDescriptions: [line, doc],
+  });
+  push(frame(5, '[CQ:reply,id=4]五'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(['四', '[引用 30002 的消息: 三]', line, doc].join('\n'));
+});
+
+it('无网址的转发文件按文件号换取群文件地址，文件内容可以按引用读取', async () => {
+  const { inbox, files } = await start();
+  const normal = answer;
+  answer = req => (req.action === 'get_group_file_url' ? ok({ url: 'data:text/plain;base64,YWJj' }) : normal(req));
+  push(frame(1, [forward('f', [{ content: [{ type: 'file', data: { file_id: '42' } }] }])]));
+  await expect.poll(() => inbox.length).toBe(1);
+  expect(sent('get_group_file_url')[0].params).toEqual({ group_id: 20001, file_id: '42' });
+  const ref = inbox[0].forwards?.[0].content.match(/\[文件 \| ref:([^\]]+)\]/)?.[1];
+  expect(Buffer.from(files.get(ref!)!).toString()).toBe('abc');
+});
+
+it('合并转发的展示上限不影响被截节点中更深的收件记录，也不触发拉取', async () => {
+  const { host, inbox } = await start();
+  push(
+    frame(8, [forward('f', [{ content: '展示' }, { content: [forward('g', [{ content: '[CQ:forward,id=h]' }])] }])]),
+  );
+  await drain();
+  for (const id of ['g', 'h']) {
+    expect((await host.memory.use.getMetadata('onebot:forward', id))?.sessionIds).toEqual([room]);
+  }
+  expect(sent('get_forward_msg')).toEqual([]);
+  expect(inbox[0].forwards?.[0].content).not.toContain('id=h');
+});
+
+it('禁言核实超时仍交出消息，持续在线不重查，离线再上线重新核实', async () => {
+  const { inbox } = await start();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const normal = answer;
+  answer = req => (req.params.no_cache ? undefined : normal(req));
+  push(frame(1));
+  await drain();
+  expect(inbox).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(30000);
+  push(frame(2));
+  await drain();
+  expect(inbox.map(m => m.messageId)).toEqual(['1', '2']);
+  expect(requests.filter(r => r.params.no_cache)).toHaveLength(1);
+  beat(false);
+  beat(true);
+  answer = req => (req.params.no_cache ? { status: 'failed', retcode: 100 } : normal(req));
+  push(frame(3));
+  await drain();
+  expect(requests.filter(r => r.params.no_cache)).toHaveLength(2);
+  expect(inbox.at(-1)?.messageId).toBe('3');
+});
+
+it('群成员与管理员通知只查入档用到的成员和操作者昵称', async () => {
+  const { rows } = await start();
+  const normal = answer;
+  answer = req => (req.action === 'get_group_member_info' ? ok({ nickname: '管理' }) : normal(req));
+  for (const [notice_type, sub_type] of [
+    ['group_increase', 'approve'],
+    ['group_decrease', 'leave'],
+    ['group_admin', 'set'],
+    ['group_increase', 'invite'],
+    ['group_decrease', 'kick_me'],
+    ['group_decrease', 'kick'],
+  ]) {
+    push({
+      post_type: 'notice',
+      notice_type,
+      sub_type,
+      self_id: 10000,
+      user_id: sub_type === 'kick' ? 30001 : 10000,
+      group_id: 20001,
+      operator_id: 30002,
+    });
+  }
+  await drain();
+  const users = sent('get_group_member_info').map(r => r.params.user_id);
+  expect(users.sort()).toEqual([30001, 30002, 30002, 30002]);
+  const recorded = await rows();
+  expect(recorded.filter(m => m.content?.includes('管理(30002)'))).toHaveLength(3);
+  expect(recorded[0].content).toContain('我 加入了群');
+  expect(recorded[1].content).toContain('我 退出了群聊');
+});
+
+it('正文成功、内联图片被拒、文件也没传上时分列失败项', async () => {
+  const { rows, send } = await start();
+  const normal = answer;
+  answer = req =>
+    req.action === 'upload_group_file' || (req.action === 'send_group_msg' && sent(req.action).length === 2)
+      ? { status: 'failed', retcode: 100 }
+      : normal(req);
+  await send('正文', {
+    source: 'agent',
+    attachments: [
+      { kind: 'image', data: PNG_DATA_URL },
+      { kind: 'file', name: 'a.txt', data: 'data:text/plain;base64,YQ==' },
+    ],
+  });
+  await drain();
+  const report = (await rows()).find(row => row.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('未送达的文件：a.txt');
+  expect(report.content).toContain('未送达的图片');
+  expect(report.content).not.toContain('正文第');
+});
+
+it('正文的无效图片与不合格式的视频分别报出，成功的文字不算失败', async () => {
+  const { send, rows, delivered } = await start();
+  await send('文字<image url="data:/a"/>', {
+    markup: true,
+    source: 'agent',
+    attachments: [{ kind: 'video', data: 'data:text/plain;base64,YQ==' }],
+  });
+  await drain();
+  expect(delivered[0].content).toBe('文字');
+  const report = (await rows()).find(m => m.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('图片');
+  expect(report.content).toContain('视频');
+  expect(report.content).not.toMatch(/正文第|文件/);
+});
+
+it('第二条正文回执未知，只列第三条和未发的附件为确定失败', async () => {
+  const { send, rows } = await start();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const normal = answer;
+  answer = req => (req.action === 'send_group_msg' && sent(req.action).length === 2 ? undefined : normal(req));
+  const pending = send('第一段文字。第二段文字。第三段文字', {
+    source: 'agent',
+    markup: true,
+    attachments: [{ kind: 'image', data: PNG_DATA_URL }],
+  });
+  await vi.waitFor(() => expect(sent('send_group_msg')).toHaveLength(2));
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(await pending).toMatchObject({ unconfirmed: true, sentPieces: 1 });
+  const report = (await rows()).find(m => m.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('正文第 3 条');
+  expect(report.content).toContain('图片');
+  expect(report.content).toContain('消息（第 2 条）');
+  expect(report.content).not.toContain('正文第 2 条');
+});
+
+it.each(['v11', 'v12'])('指定 %s 的连接重连后沿用配置，不发探测请求', async protocol => {
+  const { send } = await start(protocol);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  wire.emit('close');
+  await vi.advanceTimersByTimeAsync(5000);
+  wire.emit('open');
+  await drain();
+  expect(await send('重连')).toMatchObject({ ok: true });
+  expect(sent('get_version_info')).toEqual([]);
+  expect(sent(protocol === 'v11' ? 'send_group_msg' : 'send_message')).toHaveLength(1);
+});
+
+it('适配器重载并核实平台未禁言后保留关键词设置的禁言', async () => {
+  const { host, inbox } = await start();
+  host.flowControl.use.setMuted(room, 100, 'onebot');
+  await app.plugins.reload(onebot.name);
+  wire.emit('open');
+  await drain();
+  push(frame(1));
+  await drain();
+  expect(inbox).toHaveLength(1);
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+});
+
+it('流控停用期间收到延长禁言，回来后补上新的期限', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { host } = await start();
+  ban(10);
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  await app.plugins.disable(flow.name);
+  ban(90);
+  await drain();
+  vi.setSystemTime(Date.now() + 20000);
+  await app.plugins.enable(flow.name);
+  push(frame(1));
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  vi.setSystemTime(Date.now() + 71000);
+  expect(host.flowControl.use.isMuted(room)).toBe(false);
+});
+
+it('停用时不等禁言回查超时，已收到的消息照常交出', async () => {
+  const { inbox } = await start();
+  const normal = answer;
+  answer = req => (req.params.no_cache ? undefined : normal(req));
+  push(frame(1));
+  await drain();
+  expect(inbox).toHaveLength(0);
+  await app.plugins.disable(onebot.name);
+  expect(inbox.map(m => m.messageId)).toEqual(['1']);
+});
+
+it('不手写引用时只给第一条自动引用，纯文字里的引用字样原样保留', async () => {
+  const { send } = await start();
+  await send('第一段文字。第二段文字', {
+    markup: true,
+    replyTo: '456',
+    attachments: [{ kind: 'image', data: PNG_DATA_URL }],
+  });
+  await send('<reply id="123"/>纯文字', { replyTo: '789' });
+  expect(
+    sent('send_group_msg').map(r => (r.params.message as Frame[]).filter(s => s.type === 'reply').map(s => s.data)),
+  ).toEqual([[{ id: 456 }], [], [], [{ id: 789 }]]);
+});
+
+it('网址文件下载失败和超限媒体单列，不把正文记为失败', async () => {
+  const { send, rows } = await start();
+  await send('文字', {
+    source: 'agent',
+    markup: true,
+    attachments: [
+      ...Array.from({ length: 11 }, () => ({ kind: 'image' as const, data: PNG_DATA_URL })),
+      { kind: 'file', data: 'https://example.invalid/file' },
+    ],
+  });
+  await drain();
+  const report = (await rows()).find(m => m.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('超限媒体');
+  expect(report.content).toContain('文件');
+  expect(report.content).not.toContain('正文第');
+});
+
+it('第一条正文被拒后，回报标明剩下的正文和附件', async () => {
+  const { send, rows } = await start();
+  const normal = answer;
+  answer = req => (req.action === 'send_group_msg' ? { status: 'failed', retcode: 100 } : normal(req));
+  await send('第一段文字。第二段文字', {
+    source: 'agent',
+    markup: true,
+    attachments: [{ kind: 'image', data: PNG_DATA_URL }],
+  });
+  await drain();
+  const report = (await rows()).find(m => m.kind === 'outbound-delivery-failed')!;
+  expect(report.content).toContain('正文第 1 条起');
+  expect(report.content).toContain('图片');
+});
+
+it.each(['补记中', '补完后'])('%s入档的实时消息在这遍结束后可作下一遍停止点', async when => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1700000003000);
+  const { rooms, host, inbox, rows, history } = await start();
+  rooms.push(room);
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    messageId: '1',
+    content: '起点',
+  });
+  const normal = answer;
+  answer = req => (req.action === 'get_group_msg_history' ? undefined : normal(req));
+  beat(false);
+  beat(true);
+  await drain();
+  const finish = async () => {
+    push({ echo: sent('get_group_msg_history')[0].echo, ...ok({ messages: [frame(1)] }) });
+    await drain();
+  };
+  if (when === '补完后') await finish();
+  push(frame(3));
+  await drain();
+  await host.messageArchive.use.archiveIncoming(inbox[0]);
+  if (when === '补记中') await finish();
+  answer = normal;
+  vi.setSystemTime(1700000004000);
+  history.push(frame(1), frame(2), frame(3), frame(4));
+  beat(false);
+  beat(true);
+  await drain();
+  expect((await rows()).map(m => m.metadata?.messageId)).toEqual(['1', '3', '4']);
+});
+
+it('自动探测连接收到成功回执随即断开，已完成的动作仍交回结果', async () => {
+  const { host } = await start('auto');
+  const adapter = host.platform.list()[0].use as unknown as {
+    callActionAs(id: string, action: string, params: Frame): Promise<unknown>;
+  };
+  answer = () => undefined;
+  const result = adapter.callActionAs('10000', 'get_group_list', {});
+  const [{ echo }] = sent('get_group_list');
+  push({ echo, ...ok([]) });
+  wire.emit('close');
+  await expect(result).resolves.toEqual([]);
+});
+
+it('重连后重新核实同群禁言，核实后可延长和解除', async () => {
+  const { host, rows } = await start();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  push(frame(1));
+  await drain();
+  wire.emit('close');
+  await vi.advanceTimersByTimeAsync(5000);
+  wire.emit('open');
+  await drain();
+  const normal = answer;
+  answer = req => (req.params.no_cache ? ok({ shut_up_timestamp: Math.floor(Date.now() / 1000) + 10 }) : normal(req));
+  push(frame(2));
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  ban(90);
+  await drain();
+  vi.setSystemTime(Date.now() + 20000);
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  push({
+    post_type: 'notice',
+    notice_type: 'group_ban',
+    sub_type: 'lift_ban',
+    self_id: 10000,
+    group_id: 20001,
+    user_id: 10000,
+    duration: 90,
+  });
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(false);
+  expect((await rows()).at(-1)?.metadata?.untilTs).toBe(0);
+});
+
+it('引用末尾未登记在本条附件里的引用行不能从超深的引文带出', async () => {
+  const { host, inbox } = await start();
+  await host.memory.use.saveMessage(room, {
+    role: 'user',
+    content: '甲\n[引用 乙 的消息: 丙]\n[文件 | ref:attachments:/s/a.txt]',
+    timestamp: Date.now(),
+    metadata: { messageId: '3' },
+  });
+  push(frame(5, '[CQ:reply,id=3]五'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe('甲');
+});
+
+it('被移出群且没有操作人账号时，通知仍说明是管理员移除', async () => {
+  const { rows } = await start();
+  push({
+    post_type: 'notice',
+    notice_type: 'group_decrease',
+    sub_type: 'kick_me',
+    self_id: 10000,
+    user_id: 10000,
+    group_id: 20001,
+  });
+  await drain();
+  expect((await rows())[0].content).toContain('管理员');
+});
+
+it('昵称缓存满后只淘汰最早一人，提及仍显示其余成员的昵称', async () => {
+  const { inbox } = await start();
+  for (let i = 1; i <= 5001; i++) push({ ...frame(i, ''), user_id: i, sender: { user_id: i, nickname: `成员${i}` } });
+  push(frame(5002, '[CQ:at,qq=1][CQ:at,qq=2]'));
+  await drain();
+  expect(inbox.at(-1)?.content).toBe('<at id="1">1</at><at id="2">成员2</at>');
+});
+
+it('转发里的文件号换不出地址时只留占位，不尝试读取本机路径', async () => {
+  const { inbox, readExternalFile } = await start();
+  push(frame(1, [forward('missing', [{ content: [{ type: 'file', data: { file_id: 'missing' } }] }])]));
+  await drain();
+  expect(inbox[0].forwards?.[0].content).toContain('[文件]');
+  expect(readExternalFile).not.toHaveBeenCalled();
+});
+
+it('账号离线时的回报说明整条消息都没发出', async () => {
+  const { send, rows } = await start();
+  wire.emit('close');
+  await send('正文', { source: 'agent' });
+  await drain();
+  expect((await rows())[0].content).toContain('未送达的整条消息');
+});
+
+it('剔除无效图片后的第一条正文被拒，不计出第二条正文', async () => {
+  const { send, rows } = await start();
+  answer = () => ({ status: 'failed', retcode: 100 });
+  await send('<image url="data:/x"/>第一段文字', { source: 'agent', markup: true });
+  await drain();
+  expect((await rows())[0].content).toContain('正文第 1 条。');
+});
+
+it('会话历史条数缺省或为零时取 20，其余向下取整并限制在 1 至 100 条', async () => {
+  const { host, call } = await start();
+  const getHistory = vi.fn(async () => ({ messages: [] }));
+  host.provide.use(sessionHistory, { getHistory } as never);
+  const target = { target_type: 'group', target_id: '20001' };
+  await call('onebot_get_session_history', target);
+  for (const limit of [0, -1, 2.9, 101]) await call('onebot_get_session_history', { ...target, limit });
+  expect(getHistory.mock.calls).toMatchObject([
+    [{ limit: 20 }, {}],
+    [{ limit: 20 }, {}],
+    [{ limit: 1 }, {}],
+    [{ limit: 2 }, {}],
+    [{ limit: 100 }, {}],
+  ]);
+});
+
+it('禁言同步后同一会话再来消息不重复设置，保留原到期时间', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { host } = await start();
+  ban(10);
+  await drain();
+  const startAt = Date.now();
+  vi.setSystemTime(startAt + 500);
+  push(frame(1));
+  await drain();
+  expect(host.flowControl.use.isMuted(room)).toBe(true);
+  vi.setSystemTime(startAt + 10000);
+  expect(host.flowControl.use.isMuted(room)).toBe(false);
+});

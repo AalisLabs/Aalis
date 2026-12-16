@@ -11,7 +11,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
 import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
-import { expandForward, extractNodeMeta, forwardedChat } from './forward.js';
+import { collectInlineIds, expandForward, forwardedChat } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
 import { t } from './texts.js';
 import type { OneBotMessageSegment } from './types.js';
@@ -94,6 +94,8 @@ interface ForwardExpanderDeps<TState> {
   attachmentMaxBytes: number;
   /** 本插件这次激活的中止信号：停用、停机时转发内媒体的下载、转码、识别与摘要的模型调用随之停下 */
   signal: AbortSignal;
+  /** 实现端支持按文件号下载时，用收件会话换取地址。 */
+  fileUrl?: (state: TState, sessionId: string, fileId: string) => Promise<string>;
   /** 调用 OneBot action 的回调（已绑定到具体的连接状态） */
   sendAction: (state: TState, action: string, params: Record<string, unknown>) => Promise<unknown>;
 }
@@ -426,6 +428,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
    */
   function createMediaResolver(
+    state: TState,
     store: StoreAttachment,
     mediaSvc: MediaService | undefined,
     sessionId: string,
@@ -434,14 +437,16 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
       try {
         if (!processService.present) return null;
+        const src = task.src || (await deps.fileUrl?.(state, sessionId, task.fileId!));
+        if (!src) return null;
         const proc = processService.use;
         const local = await cacheOneAttachment(
           storage,
           proc,
           network,
           task.kind,
-          task.src,
-          undefined,
+          src,
+          task.name,
           store,
           attachmentMaxBytes,
           logger,
@@ -449,7 +454,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         );
         // 落盘成功即登记「原始 URL → 落盘 ref」描述缓存别名：识别阶段按落盘 ref 写入的
         // 描述，此后经原始 URL（引用消息手里只有它）也查得到。
-        if (local) rememberLandedAlias(mediaSvc, task.kind, task.src, local);
+        if (local && task.kind !== 'file') rememberLandedAlias(mediaSvc, task.kind, src, local);
         return local;
       } catch {
         return null;
@@ -489,16 +494,16 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     return async (tasks: ForwardMediaTask[]): Promise<Map<string, ResolvedForwardMedia>> => {
       const results = new Map<string, ResolvedForwardMedia>();
       const cap = forwardCfg.recognitionMaxItems;
-      const active = cap > 0 ? tasks.slice(0, cap) : tasks;
+      let count = 0;
+      const active = cap > 0 ? tasks.filter(task => task.kind === 'file' || ++count <= cap) : tasks;
       if (active.length < tasks.length) {
-        logger.info(
-          `合并转发媒体识别超出上限（${tasks.length} 项 > ${cap}），后 ${tasks.length - active.length} 项按占位符保留`,
-        );
+        logger.info(`合并转发媒体识别超出上限（${count} 项 > ${cap}），后 ${count - cap} 项按占位符保留`);
       }
       await Promise.all(
         active.map(async task => {
           const ref = (await download(task)) ?? undefined;
-          results.set(task.token, { desc: await recognize({ kind: task.kind, src: ref ?? task.src }), ref });
+          const desc = task.kind === 'file' ? undefined : await recognize({ kind: task.kind, src: ref ?? task.src });
+          results.set(task.token, { desc, ref });
         }),
       );
       return results;
@@ -546,20 +551,17 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (expandIds.length === 0) return [];
     if (!forwardCfg.enabled) {
       // 只登记随消息收到的转发。即使 id 相同，也要遍历每份节点里的内层转发。
-      const nodes = forwards.flatMap(f => f.inlineNodes ?? []);
-      for (const node of nodes) {
-        for (const child of collectForwardSegments(extractNodeMeta(node).segments)) {
-          ids.add(child.id);
-          for (const nested of child.inlineNodes ?? []) nodes.push(nested);
-        }
-      }
+      collectInlineIds(
+        forwards.flatMap(f => f.inlineNodes ?? []),
+        ids,
+      );
       await Promise.all(Array.from(ids, receive));
       return expandIds.map(pendingForward);
     }
     const inlineMap = new Map<string, unknown[]>();
     for (const f of forwards) if (f.inlineNodes) inlineMap.set(f.id, f.inlineNodes);
 
-    const resolveMedia = createMediaResolver(store, media.present ? media.use : undefined, sessionId);
+    const resolveMedia = createMediaResolver(state, store, media.present ? media.use : undefined, sessionId);
 
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(

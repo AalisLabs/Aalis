@@ -477,6 +477,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot 在自动协议连接重连后重新探测协议。适配器按账号合并多条连接的身份，忽略无效或不匹配的账号应答里的昵称。每个账号只在一个实例里配置，每条 v12 连接只用它确认的账号收发。
+- @aalis/plugin-adapter-onebot 补存档时，启动后新建的会话也从断线前的入站消息接起。适配器逐条告警并跳过解析失败的历史记录。存档正文里的嵌套引用计入引用深度，合并转发节点保留文件引用、v12 提及和语音，超出节点数上限的内嵌转发也登记收件会话。
+- @aalis/plugin-adapter-onebot 每次上线后先核实群里的自身禁言，再交出该群消息。流控恢复后，适配器在群里下一件事到来时同步禁言。适配器停止时，若流控仍在，适配器撤销已同步且尚未到期的平台禁言。存档的禁言期限从收到通知时起算。@aalis/plugin-tool-onebot 按动作发出时间和请求时长核实禁言，到期时间相符的短禁言在回查时已结束也算生效。
+- @aalis/plugin-adapter-onebot 和 @aalis/plugin-tool-onebot 按发送顺序撤回普通消息与合并转发，转发节点使用本账号已取得的昵称。适配器在正文任一分条带引用时省去自动引用，频道的送达快照只记实际发出的内容，投递回报列出未送达的正文条号与附件种类。
+
 - @aalis/plugin-media 在禁用视频识别时跳过入站、转发和出站视频。视频描述缓存区分是否启用音轨转写。清过会话再清全部时，在途识别不能写回共享缓存。`analyze_image` 直接收到 data URI 图片时，文字结果只说明图片由调用方直接给出，不写入 data URI 正文。
 - @aalis/plugin-message-archive 在识别落定后按当前记录补齐缺失的附件描述，保留期间的人工改写。停用时等待已认领的子会话出站写完。
 
