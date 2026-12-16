@@ -122,7 +122,13 @@ export default definePlugin({
     const destination = (id?: string) => selectDestination(entries(), preferred(), id);
     const currentSite = (id: string, identity: string) =>
       checkedSite(entries, id, identity, '目的地已变化，请重新操作').management;
-    registerWorksPage(webui.use, entries, preferred);
+    /** 下线之后删掉主人记录；删不掉只记 warn：版本对不上作品站的记录本来就不算 */
+    const forgetHolders = (identity: string, name: string) =>
+      storage.use.own.delete(holdingPath(identity, name)).catch(err => {
+        if (!isStorageNotFound(err))
+          logger.use.warn(`作品 ${name} 已下线，主人记录没有删掉：${err instanceof Error ? err.message : String(err)}`);
+      });
+    registerWorksPage(webui.use, entries, preferred, forgetHolders);
     lifecycle.use.onDispose(createUploadPage(webui.use, entries, preferred));
     // 更新与下线按作品的主人判：说明交给权限的实现列出
     if (contributions.present)
@@ -246,6 +252,7 @@ export default definePlugin({
         const verdict = await ctx.approveFor([workJudgment(holders)]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
         await currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal);
+        await forgetHolders(identity, name);
         return JSON.stringify({ removed: before.url });
       },
       { touches: ['work:operate'] },

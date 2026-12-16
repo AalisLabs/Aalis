@@ -30,6 +30,7 @@ function fixture() {
     updatedAt: '2026-12-07T10:00:00Z',
   };
   const unpublish = vi.fn(async () => {});
+  const forgetHolders = vi.fn(async () => {});
   const list = vi.fn(async () => [current]);
   // 不按名字过滤：问什么名字都交回这件作品
   const get = vi.fn(async (_name: string) => current);
@@ -57,6 +58,7 @@ function fixture() {
     webui,
     () => [entry],
     () => [],
+    forgetHolders,
   );
   if (!page) throw new Error('page not registered');
   return {
@@ -64,6 +66,7 @@ function fixture() {
     entry,
     management,
     unpublish,
+    forgetHolders,
     list,
     get,
     setCurrent: (value: PublishedWork) => {
@@ -91,8 +94,8 @@ describe('作品管理页', () => {
     expect(works.detail).toBeDefined();
   });
 
-  it('下线前重新核对目的地身份和版本，结果写明网址不再提供', async () => {
-    const { page, unpublish, setCurrent, management } = fixture();
+  it('下线前重新核对目的地身份和版本，结果写明网址不再提供，随后删掉主人记录', async () => {
+    const { page, unpublish, forgetHolders, setCurrent, management } = fixture();
     const row = (await component(page, 'works').data({}))[0];
     const answer = await page.actions.unpublish.handler({ rowKey: row.id });
     expect(toSource(answer)).toBe('demo 已下线，https://example.test/demo 不再提供');
@@ -101,6 +104,7 @@ describe('作品管理页', () => {
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/版本/);
     management.identity = 'another/site';
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/目的地/);
+    expect(forgetHolders.mock.calls).toEqual([['account/site', 'demo']]);
   });
 
   it('下线查询版本期间目的地身份变化，两个站点都不下线', async () => {

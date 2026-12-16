@@ -191,6 +191,20 @@ describe('作品的主人', () => {
     expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false }]);
   });
 
+  it('下线之后删掉本机的主人记录；删不掉时照样回已下线，记一条 warn', async () => {
+    site();
+    await publish();
+    expect(h.stored.size).toBe(1);
+    expect(await h.call('site_unpublish', { name: 'my-game' })).toMatchObject({ removed: expect.any(String) });
+    expect(h.stored.size).toBe(0);
+    await publish();
+    h.stored.delete = () => {
+      throw new Error('<盘只读>');
+    };
+    expect(await h.call('site_unpublish', { name: 'my-game' })).toMatchObject({ removed: expect.any(String) });
+    expect(h.logs.filter(line => line.includes('<盘只读>'))).toHaveLength(1);
+  });
+
   it('下线的判定不放行时不下线，把原因交给模型', async () => {
     site();
     await publish();

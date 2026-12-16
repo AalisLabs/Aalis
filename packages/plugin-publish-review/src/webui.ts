@@ -46,8 +46,13 @@ function destinationOf(entries: Entries, key: WorkKey) {
   return checkedSite(entries, key.destination, key.identity, '目的地已改变，请刷新页面后重新选择').management;
 }
 
-/** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。 */
-export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred: Preferred): void {
+/** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。forgetHolders 在下线之后删掉主人记录 */
+export function registerWorksPage(
+  webui: BoundWebui,
+  entries: Entries,
+  preferred: Preferred,
+  forgetHolders: (identity: string, name: string) => Promise<void>,
+): void {
   const page = webui.definePage({
     key: 'works',
     title: t('worksTitle'),
@@ -64,6 +69,7 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
           const current = await destinationOf(entries, key).get(key.name);
           if (!current || current.version !== key.version) throw new Error('作品版本已变化，请刷新页面后重新选择');
           await destinationOf(entries, key).unpublish(key.name, key.version);
+          await forgetHolders(key.identity, key.name);
           page.invalidate('works');
           return t('unpublished', { name: key.name, url: current.url });
         },

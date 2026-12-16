@@ -149,6 +149,7 @@ async function installReview(local?: LocalFiles, beforeSave?: () => Promise<void
           },
         own: {
           readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
+          delete: async () => {},
           writeFile: async (_path: string, text: string) => {
             await beforeSave?.();
             saved.push(JSON.parse(text));

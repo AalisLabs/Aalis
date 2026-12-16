@@ -1328,7 +1328,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 建任务 = 让 AI 在未来自主行动，执行身份（这一轮的人）在此固化，到点按他们此刻的权限执行。往目标会话送消息按操作判：
-    // 本会话（同一棵会话树、当前所在的窗口）0 级；别的会话只限 owner（范围外一律要确认）
+    // 同一棵会话树、当前所在的窗口、同一个场所（如同一个工作区）的会话 0 级；别的会话只限 owner（范围外一律要确认）
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {

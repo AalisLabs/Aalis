@@ -125,6 +125,9 @@ export async function startHarness(): Promise<Harness> {
     async writeFile(uri: string, data: string | Buffer) {
       stored.set(uri, String(data));
     },
+    async delete(uri: string) {
+      if (!stored.delete(uri)) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+    },
   } as never);
 
   const h: Harness = {
