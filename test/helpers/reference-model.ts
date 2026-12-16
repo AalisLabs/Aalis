@@ -372,6 +372,8 @@ export function checkOrder(
       alive.push({ id: event.id, plugin, pub: false, ended: false, down: false, free: 0, knot: new Set() });
     } else if (event.kind === 'publish') {
       const a = find(at, event.id, x => !x.pub);
+      if (a?.down && a.plugin.publishes.length > 0)
+        out.push(`拿下后不收发布 ${at} ${a.id} 被拿下之后，它的发布还被收下`);
       if (a) a.pub = true;
     } else if (event.kind === 'end') {
       const a = find(at, event.id, x => !x.ended);
@@ -381,8 +383,9 @@ export function checkOrder(
       if (event.takes) target = event.id;
     } else if (event.kind === 'down') {
       for (const id of event.failed) {
-        if (find(at, id, x => !x.down)?.plugin.fails === false)
-          out.push(`失败有因 ${at} ${id} 的初始化不抛错，却被记成初始化失败`);
+        const a = find(at, id, x => !x.down);
+        if (a?.plugin.fails === false) out.push(`失败有因 ${at} ${id} 的初始化不抛错，却被记成初始化失败`);
+        else if (a && !a.ended) out.push(`失败在落定之后 ${at} ${id} 的初始化还没落定，却被记成初始化失败`);
         erred.add(id);
       }
       const members = alive.filter(a => !a.down && [...event.ids, ...event.failed].includes(a.id));

@@ -7,6 +7,7 @@ import {
   lifecycle,
   optional,
   provide,
+  services as servicesCapability,
   type Uses,
 } from '../../packages/kernel/src/index.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
@@ -190,7 +191,8 @@ function run(sc: Scenario): Promise<string[]> {
     log({ kind, id });
   };
 
-  app.bind({ provide }).provide.use(roster, { enroll: id => () => record('closing', id) });
+  const root = app.bind({ provide, services: servicesCapability });
+  root.provide.use(roster, { enroll: id => () => record('closing', id) });
 
   /** 照一份角色表给插件 i 造一份定义，连同模型里对应的那一份 */
   const define = (plugin: ScenarioPlugin, i: number, roles: Role[], counter: { begun: number }) => {
@@ -225,8 +227,11 @@ function run(sc: Scenario): Promise<string[]> {
         const publish = (): void => {
           if (plugin.fail === 'throws-early') throw new Error(`${id} 初始化失败`);
           for (const service of published) caps.provide.use(service, {});
-          // 还在初始化就被拿下的，取消信号当场断开，此后的发布被拒收
-          if (!signal.aborted) record('publish', id);
+          // 发布被收下了没有，看容器里有没有它的条目，不拿取消信号推断：还在初始化就被拿下的，此后的发布该被拒收，
+          // 照样收下的记成发布、由 checkOrder 报出来。没有要发布的服务时没有条目可看，这一步照旧按信号记
+          const held = (service: (typeof published)[number]): boolean =>
+            root.services.use.inspect(service).some(entry => entry.seat === id);
+          if (published.length > 0 ? published.every(held) : !signal.aborted) record('publish', id);
         };
         const finish = (): void => {
           if (plugin.fail === 'throws-late') throw new Error(`${id} 初始化失败`);
@@ -864,5 +869,51 @@ describe('checkOrder 查被记成初始化失败的插件确实会失败', () =>
         PROMPT,
       ),
     ).toEqual(['失败有因 2 w 的初始化不抛错，却被记成初始化失败']);
+  });
+
+  it('会抛错的插件在初始化落定之前就被记成失败：报出来', () => {
+    const events: LifecycleEvent[] = [
+      { kind: 'begin', id: 'w' },
+      { kind: 'down', ids: [], failed: ['w'] },
+      { kind: 'closing', id: 'w' },
+      { kind: 'end', id: 'w' },
+      { kind: 'closed', id: 'w' },
+    ];
+    expect(
+      checkOrder(
+        [{ id: 'w', requires: [], publishes: [], fails: true }],
+        events.map((event, tick) => ({ ...event, tick })),
+        PROMPT,
+      ),
+    ).toEqual(['失败在落定之后 1 w 的初始化还没落定，却被记成初始化失败']);
+  });
+});
+
+describe('checkOrder 查被拿下之后不再有发布被收下（规则 2）', () => {
+  const events = (after: LifecycleEvent[]): Array<LifecycleEvent & { tick: number }> => {
+    const all: LifecycleEvent[] = [
+      { kind: 'begin', id: 'w' },
+      { kind: 'manage', id: 'w', takes: true },
+      { kind: 'down', ids: ['w'], failed: [] },
+      { kind: 'closing', id: 'w' },
+      ...after,
+      { kind: 'end', id: 'w' },
+      { kind: 'closed', id: 'w' },
+    ];
+    return all.map((event, tick) => ({ ...event, tick }));
+  };
+
+  it('被拿下之后它的发布还被收下：报出来', () => {
+    expect(
+      checkOrder(
+        [{ id: 'w', requires: [], publishes: ['s'], fails: false }],
+        events([{ kind: 'publish', id: 'w' }]),
+        PROMPT,
+      ),
+    ).toEqual(['拿下后不收发布 4 w 被拿下之后，它的发布还被收下']);
+  });
+
+  it('被拿下之后没有发布被收下：不报', () => {
+    expect(checkOrder([{ id: 'w', requires: [], publishes: ['s'], fails: false }], events([]), PROMPT)).toEqual([]);
   });
 });

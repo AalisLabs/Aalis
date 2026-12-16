@@ -60,6 +60,9 @@ describe('没变就不通知', () => {
     await macrotask();
     const before = changes.length;
     off();
+    await macrotask();
+    expect(changes.length - before).toBe(1);
+    // 头一次的通知送完了再退订一次：两次挨着调的话，第二次多引出的变更会并进同一次通知，数不出来
     off();
     await macrotask();
     expect(changes.length - before).toBe(1);
