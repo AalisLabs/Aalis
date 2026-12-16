@@ -89,14 +89,15 @@ const realProc = {
   },
 } as unknown as PackageManagerDeps['proc'];
 
-/**
- * 装前类型闸之外全走真 npm：`npm view` 按给定 keywords 作答，其余命令照常 spawn。
- * 本文件的安装用例要验的是 npm 把项目改成什么样，目标却是 is-odd / react-dom 这类非插件包——
- * 真跑类型闸会在装前就拒掉它们。类型闸自身的真 npm 断言见「standalone 安装」用例开头。
- */
-function passKindGate(keywords: string[]): PackageManagerDeps['proc'] {
+// 安装用例用普通包验证 npm 对项目的实际改动。装前查询与装后读取都为目标包补上相同的市场关键词。
+function withMarketKeywords(name: string, keywords: string[]): PackageManagerDeps['proc'] {
   return {
     ...realProc,
+    readExternalFile: async (path: string) => {
+      const bytes = await realProc.readExternalFile(path);
+      if (!path.endsWith(`/node_modules/${name}/package.json`)) return bytes;
+      return Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(bytes).toString()), keywords }));
+    },
     execFile: (cmd: string, args: readonly string[], opts?: ExecOpts) =>
       cmd === 'npm' && args[0] === 'view'
         ? Promise.resolve({ stdout: JSON.stringify(keywords), stderr: '', code: 0 })
@@ -114,7 +115,7 @@ function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageMana
     projectRoot: () => projectRoot,
     readText: async p => {
       try {
-        return readFileSync(p, 'utf-8');
+        return Buffer.from(await proc.readExternalFile(p)).toString();
       } catch {
         return undefined;
       }
@@ -220,7 +221,9 @@ describe('安装链（真实 npm）', () => {
       expect(toSource(refused.message)).toContain('非插件包');
       expect(readFileSync(join(root, 'package.json'), 'utf-8')).toBe(before);
 
-      const r = await makePm(root, [], passKindGate(['aalis', 'aalis-interface'])).install('is-odd@3.0.0');
+      const r = await makePm(root, [], withMarketKeywords('is-odd', ['aalis', 'aalis-interface'])).install(
+        'is-odd@3.0.0',
+      );
       expect(r.ok).toBe(true);
       expect(deps(root)['is-odd']).toBeDefined();
       expect(existsSync(join(root, 'node_modules/is-odd/package.json'))).toBe(true);
@@ -323,7 +326,9 @@ describe('安装链（真实 npm）', () => {
         await pexec('npm', ['install', '--no-audit', '--no-fund'], { cwd: p, timeout: 240_000 });
         const before = readFileSync(join(p, 'package.json'), 'utf-8');
         // react-dom@19.0.0 的 peer 要 react@^19.0.0
-        const r = await makePm(p, [], passKindGate(['aalis', 'aalis-plugin'])).install('react-dom@19.0.0');
+        const r = await makePm(p, [], withMarketKeywords('react-dom', ['aalis', 'aalis-plugin'])).install(
+          'react-dom@19.0.0',
+        );
         expect(r.ok).toBe(false);
         expect(toSource(r.message)).toContain('legacy-peer-deps');
         expect(toSource(r.message)).toContain('react-dom');

@@ -1,10 +1,8 @@
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -13,7 +11,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { provideSchedulerAgent, provideSchedulerDeps, provideSchedulerTools } from '../fixtures/scheduler.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
@@ -21,6 +19,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const path = 'data:/scheduler-jobs.json';
 const basic = { name: 'probe', content: 'first', platform: 'internal', sessionId: 'target', enabled: true };
+const generatedId = 'session-0000aaaa';
 const now = Date.parse('2030-03-09T00:00:00Z');
 const soon = new Date(now + 1000).toISOString();
 
@@ -47,12 +46,11 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
   const host = app.bind({ provide, events, services });
   host.provide.use(storage, mem.service as never);
   host.provide.use(webuiServer, pages.service);
-  const id = 'session-0000aaaa';
   host.provide.use(
     memory,
     fakeMemory({
-      [id]: {
-        id,
+      [generatedId]: {
+        id: generatedId,
         children: [],
         status: 'waiting',
         createdAt: 1,
@@ -62,20 +60,10 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
       },
     }) as never,
   );
-  host.provide.use(agent, {
-    arrive: async () => {},
-    clearing: (_ids: unknown, clear: () => Promise<unknown>) => clear(),
-  } as never);
+  provideSchedulerAgent(host.provide.use);
   await provideSchedulerDeps(app, { agent: false });
   await app.plugins.register(sessionManagerPlugin);
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  host.provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => handlers.delete(tool.definition.function.name);
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const handlers = provideSchedulerTools(host.provide.use);
   await app.plugins.register(cronEnginePlugin);
   await app.plugins.register(schedulerPlugin, { jobs });
   const messages: string[] = [];
@@ -87,7 +75,7 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
     if (!svc) throw new Error('scheduler 未激活');
     return svc;
   };
-  return { app, pages, messages, mem, host, service, handlers, sessionId: id, svc: service() };
+  return { app, pages, messages, mem, host, service, handlers, svc: service() };
 }
 
 it('混填间隔和一次性时间的配置在删除后不再触发', async () => {
@@ -98,6 +86,13 @@ it('混填间隔和一次性时间的配置在删除后不再触发', async () =
   svc.removeJob('probe');
   await vi.advanceTimersByTimeAsync(11000);
   expect(messages).toEqual([]);
+});
+
+it('恢复未排上的混填任务时不推算下次执行时间', async () => {
+  const { svc } = await boot([{ ...basic, interval: 1, cron: '@daily' }]);
+  expect(svc.pauseJob(basic.name)).toBe(true);
+  expect(svc.resumeJob(basic.name)).toBe(true);
+  expect(svc.getJobs()[0].nextRun).toBe(0);
 });
 
 it('动态 cron 重载后仍按指定时区订阅和显示', async () => {
@@ -189,12 +184,12 @@ it('恢复间隔任务时下次执行时间不能在过去', async () => {
 });
 
 it('任务开始之后删完目标会话再投递时应跳过', async () => {
-  const { svc, app, host, messages, sessionId } = await boot();
-  svc.addJob({ ...basic, sessionId, interval: 5 });
+  const { svc, app, host, messages } = await boot();
+  svc.addJob({ ...basic, sessionId: generatedId, interval: 5 });
   const sm = app.bind({ sessionManager }).sessionManager.use;
   const order: string[] = [];
   host.events.use.on('scheduler:job:start', async () => {
-    await sm.deleteSession(sessionId);
+    await sm.deleteSession(generatedId);
     order.push('deleted');
   });
   await svc.triggerJob('probe');
@@ -203,11 +198,11 @@ it('任务开始之后删完目标会话再投递时应跳过', async () => {
 });
 
 it('任务开始后同名替换并删除原会话时保留指向其他会话的新任务', async () => {
-  const { svc, app, host, sessionId } = await boot();
-  svc.addJob({ ...basic, sessionId, interval: 5 });
+  const { svc, app, host } = await boot();
+  svc.addJob({ ...basic, sessionId: generatedId, interval: 5 });
   host.events.use.on('scheduler:job:start', async () => {
     svc.setJob({ ...basic, interval: 5 });
-    await app.bind({ sessionManager }).sessionManager.use.deleteSession(sessionId);
+    await app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
   });
   await svc.triggerJob('probe');
   expect(svc.getJobs().map(job => job.sessionId)).toEqual([basic.sessionId]);
@@ -374,7 +369,8 @@ it('暂停跨过 cron 触发点后恢复时重算下一次', async () => {
   const { svc } = await boot();
   svc.addJob({ ...basic, cron: '* * * * *' });
   svc.pauseJob('probe');
-  await vi.advanceTimersByTimeAsync(60100);
+  // 时钟跳过触发点，恢复前还没收到下一拍。
+  vi.setSystemTime(now + 60100);
   svc.resumeJob('probe');
   expect(svc.getJobs()[0].nextRun).toBe(now + 120000);
 });
@@ -640,5 +636,111 @@ it('非 owner 建的周期任务在首轮前重载仍能执行', async () => {
   await handlers.get('scheduler_create_job')!({ ...basic, interval: 600 }, toolContext({ sessionId: 'target' }));
   await app.plugins.reload(schedulerPlugin.name);
   await vi.advanceTimersByTimeAsync(600000);
+  expect(messages).toEqual(['first']);
+});
+
+it('手动投递时间无效的静态任务不写执行记录，重载后仍能执行动态任务', async () => {
+  const { svc, app, messages, pages, mem } = await boot([{ ...basic, runAt: 'bad-date' }]);
+  svc.addJob({ ...basic, name: 'other', content: 'second', interval: 5 });
+  expect((await pages.act('scheduler', 'triggerJob', { rowKey: basic.name })).status).toBe(200);
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({});
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(messages).toEqual(['first', 'second']);
+});
+
+it('服务拒绝带非法时区的新增和替换，原任务仍按时投递', async () => {
+  const { svc, messages } = await boot();
+  const invalid = { ...basic, cron: '@daily', timeZone: 'Mars/Olympus' };
+  expect(() => svc.addJob(invalid)).toThrow('无效时区 Mars/Olympus');
+  svc.addJob({ ...basic, interval: 5 });
+  expect(() => svc.setJob(invalid)).toThrow('无效时区 Mars/Olympus');
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(messages).toEqual(['first']);
+});
+
+it.each(['写入期间', '开始事件中'])('静态任务记账%s永久删除目标时撤回本次记录，不影响其他记录', async when => {
+  const mem = memoryStorage({ [path]: JSON.stringify({ jobs: [], onceFired: { other: soon } }) });
+  const { app, svc, messages, host } = await boot([{ ...basic, sessionId: generatedId, runAt: soon }], mem);
+  const remove = () => app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
+  if (when === '开始事件中') {
+    host.events.use.on('scheduler:job:start', async () => {
+      await remove();
+    });
+    await vi.advanceTimersByTimeAsync(1100);
+  } else {
+    const gate = delayWrites(mem);
+    const running = svc.triggerJob(basic.name);
+    await remove();
+    gate.resolve();
+    expect(await running).toBe(false);
+  }
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(messages).toEqual([]);
+  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({ other: soon });
+});
+
+it.each(['写入期间', '开始事件中'])('动态任务在%s发现目标已换代，保留同名静态任务的执行记录', async when => {
+  const onceFired = { [basic.name]: soon };
+  const mem = memoryStorage({ [path]: JSON.stringify({ jobs: [], onceFired }) });
+  const { app, svc, host, messages } = await boot([], mem);
+  svc.addJob({ ...basic, runAt: soon });
+  const sessions = host.services.use.get(sessionManager);
+  if (!sessions) throw new Error('会话管理未激活');
+  const generation = vi.spyOn(sessions, 'generationOf');
+  if (when === '开始事件中') {
+    host.events.use.on('scheduler:job:start', () => {
+      generation.mockReturnValue(1);
+    });
+  }
+  const running = svc.triggerJob(basic.name);
+  if (when === '写入期间') generation.mockReturnValue(1);
+  expect(await running).toBe(false);
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(messages).toEqual([]);
+  expect(JSON.parse(mem.files.get(path) ?? '{}')).toEqual({ jobs: [], onceFired });
+});
+
+it.each(['1e400', '0', '-1'])('存档含非有限正数间隔 %s 时拒读并保留原文件', async interval => {
+  const raw = JSON.stringify({ jobs: [{ ...basic, interval: 12345 }], onceFired: {} }).replace('12345', interval);
+  const { app, svc, mem, pages } = await boot([], memoryStorage({ [path]: raw }));
+  expect(svc.getJobs()).toEqual([]);
+  expect(pages.notices().map(n => n.id)).toContain('jobs-load');
+  svc.addJob({ ...basic, name: 'other', interval: 5 });
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(mem.files.get(path)).toBe(raw);
+});
+
+it.each(['remove', 'pause', 'resume'])('工具 %s 拒绝数组任务名且保留原状态', async action => {
+  const { svc, handlers } = await boot();
+  const paused = action === 'resume';
+  svc.addJob({ ...basic, interval: 5, paused });
+  const result = await handlers.get(`scheduler_${action}_job`)!(
+    { name: [basic.name] },
+    toolContext({ sessionId: 's' }),
+  );
+  expect(JSON.parse(String(result))).toMatchObject({ error: expect.stringContaining('字符串') });
+  expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused }]);
+});
+
+it('手动重跑已完成的静态任务时删除目标，保留上一次投递的记录', async () => {
+  const { app, host, svc, mem, messages } = await boot([{ ...basic, sessionId: generatedId, runAt: soon }]);
+  expect(await svc.triggerJob(basic.name)).toBe(true);
+  host.events.use.on('scheduler:job:start', async () => {
+    await app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
+  });
+  expect(await svc.triggerJob(basic.name)).toBe(false);
+  await app.plugins.reload(schedulerPlugin.name);
+  expect(messages).toEqual(['first']);
+  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({ [basic.name]: soon });
+});
+
+it('服务按固定间隔调度 @every，保留调用方传入的表达式', async () => {
+  const { svc, messages } = await boot();
+  const input = { ...basic, cron: '@every 5s' };
+  svc.addJob(input);
+  expect(input.cron).toBe('@every 5s');
+  expect(svc.getJobs()[0]).toMatchObject({ cron: undefined, interval: 5, nextRun: now + 5000 });
+  await vi.advanceTimersByTimeAsync(5100);
   expect(messages).toEqual(['first']);
 });

@@ -42,6 +42,7 @@ const QUICK_TIMEOUT_MS = 120_000;
  * 否则会在半装状态下被杀。
  */
 const INSTALL_TIMEOUT_MS = 600_000;
+const INSTALL_FLAGS = ['--save', '--no-audit', '--no-fund'];
 /**
  * 压掉 `legacy-peer-deps` 的环境变量。用户或项目 `.npmrc` 里的 `legacy-peer-deps=true`（React
  * 生态常见的 workaround）会让 npm 对 peer 不满足**完全不报**，安装与更新预检的 peer 护栏就此
@@ -74,12 +75,7 @@ async function execProc(
 }
 
 /**
- * 根依赖里是否含 `workspace:` 协议。
- *
- * 这是 standalone 分支跑 `npm install` 前的**硬护栏**：npm 遇到该协议会
- * `EUNSUPPORTEDPROTOCOL` 硬失败；但若哪天根依赖恰好没有该协议，`npm install` 会在
- * pnpm 仓库根写出 `package-lock.json` 与扁平 `node_modules`，把整个工作区搅坏。
- * 故不能指望 npm 兜底，必须自己先判。纯函数，便于单测。
+ * 安装与更新前检查根依赖中的 `workspace:` 协议，npm 无法解析该协议。
  */
 export function hasWorkspaceProtocol(pkgJson: Record<string, unknown> | undefined): boolean {
   if (!pkgJson) return false;
@@ -226,11 +222,11 @@ const uses = {
 };
 type Caps = BoundOf<typeof uses>;
 
-function createService(caps: Caps): PackageManagerService {
+async function createService(caps: Caps): Promise<PackageManagerService> {
   const log = caps.logger.use;
   const proc = caps.proc.use;
 
-  const { settled, ...service } = createPackageManager({
+  const { ready, settled, ...service } = createPackageManager({
     proc,
     log: log,
     signal: caps.lifecycle.use.signal,
@@ -262,17 +258,7 @@ function createService(caps: Caps): PackageManagerService {
     declaredProvides: name => (caps.source.present ? caps.source.use.declaredProvides(name) : undefined) ?? [],
     // 重启，带回滚凭据时由宿主在「新实例 ready 前夭折」时消费——触发者与执行者同为宿主进程，全程内存不落盘。
     restartApp: rollback => caps.restart.use.restart({ rollback }),
-    // 彻底卸载：dispose 上下文并从注册表移除。
-    // 区别于 disable（仅置禁用态，仍滞留在插件列表里）。
-    // 撤销通道 = 市场页能用所依赖的三样：页面本身 / 托管它的服务端 / 装卸能力本身。
-    // 取每个服务当前生效的 provider（`services.all` 的首个即是），contextId 就是包名
-    // （插件以包名做实例 id，webui-server 也用包名做前端候选的实例 id）。
-    // 服务缺席时该项自然不在列表里——不启用 WebUI 的部署不受影响。
-    // contextId 直接就是包名，**不要**再切分：包名带 scope（`@aalis/plugin-webui-client`）时
-    // `split('/')[0]` 会把它截成 `@aalis`，与下游 `lifeline.includes(pluginName)` 永不相等，
-    // 整道闸对全部 scoped 包恒不触发（实测三个目标全放行）。这三个服务都由以包名为实例 id 的
-    // 激活注册，contextId 不含 entryId 后缀；真出现多实例后缀要靠模块声明 `reusable`，
-    // 而这三个都没有，故也不需要为此加解析。
+    // 市场依赖的前端、服务端和装卸服务各取 inspect 返回的首个提供者。contextId 是完整包名，保留作用域。
     recoveryChannelProviders: () => [
       ...new Set(
         ['webui-client', 'webui-server', packageManager.name].flatMap(service => {
@@ -282,6 +268,7 @@ function createService(caps: Caps): PackageManagerService {
       ),
     ],
 
+    // 彻底卸载会移除登记，停用仍保留登记。
     unloadPlugin: name => {
       caps.plugins.use.unload(name);
     },
@@ -307,6 +294,7 @@ function createService(caps: Caps): PackageManagerService {
   // 停用、重启与停机时，本插件开始关的那一刻中止信号已打断在途的 npm：清理等它退出、被打断的把 package.json 与锁文件还原
   // 之后才算关完。关完之前 core 不启动同一个 id 的新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
   caps.lifecycle.use.onDispose(settled, '等在途的 npm 退出，被打断的还原 package.json 与锁文件');
+  await ready;
   return service;
 }
 
@@ -388,8 +376,7 @@ export function stripVersion(spec: string): string {
  * 这是 npm 自己维护的、对**实际 node_modules 树**的记录，比 package.json 的范围声明精确，
  * 也比逐个读 `node_modules/<name>/package.json` 便宜（一次读盘拿全树）。
  *
- * 只取顶层条目（`node_modules/<name>`）：嵌套安装（`node_modules/a/node_modules/b`）的 b 与
- * 顶层的 b 不是一回事，把它按裸名钉在顶层会装错位置。
+ * 以相对安装路径区分同一包的不同副本。嵌套依赖参与版本比较，回滚时不能按裸名装到顶层。
  *
  * 文件不存在（pnpm/yarn 装的工程，它们不写这个文件）或坏 JSON 时返回空 Map，调用方退化为
  * 「只钉被点名的包」——不如全树精确，但不会更糟。
@@ -406,7 +393,6 @@ async function readInstalledTree(
     for (const [path, entry] of Object.entries(parsed.packages ?? {})) {
       if (!path.startsWith('node_modules/')) continue;
       const name = path.slice('node_modules/'.length);
-      if (name.includes('/node_modules/')) continue; // 嵌套安装，不是顶层那一份
       if (typeof entry?.version === 'string') out.set(name, entry.version);
     }
   } catch {
@@ -422,11 +408,6 @@ async function readInstalledTree(
  * 空间，内核必须在拆掉旧映像前把这些字节暂存下来，故这块缓冲有界——否则任何非特权进程
  * 都能靠 execve 让内核任意分配内存。实测本机 `kern.argmax` = 1048576（macOS）；Linux 自
  * 2.6.23 起改为跟 `RLIMIT_STACK/4` 挂钩，默认 8MB 栈 → 约 2MiB，故 1MiB 是跨平台的下界。
- *
- * **按字节而不是按包数**：包名长度差着数量级（`ms@2.0.0` 8 字节 vs
- * `@aalis/api-session-manager@0.9.1` 38 字节），拿个数近似字节等于用一个与约束无关的
- * 量设闸——如「最多 50 个包」比真实约束低约 600 倍，会把本仓 99 个包的协调发版
- * 场景直接挡死。
  *
  * 128 KiB 只占 ARG_MAX 的 1/8，余下留给 envp（它与 argv 共享同一预算）与 npm 的固定参数；
  * 按最长的 @aalis 包名算仍容得下三千余个包，任何真实实例都够不到。
@@ -455,9 +436,6 @@ export function buildUpdateSpecs(
     if (seen.has(name)) return { error: t('duplicateTarget', { name }) };
     seen.add(name);
     const spec = `${name}@${version}`;
-    // 按**字节**计而非按个数：这些 spec 逐条成为 argv，而 execve 的约束是参数块的总字节数，
-    // 与包数无关（`ms@2.0.0` 8 字节，`@aalis/api-session-manager@0.9.1` 38 字节）。
-    // 超限即整批停下，与本函数其余校验同一策略：不猜、不截断。
     bytes += Buffer.byteLength(spec) + 1; // +1 = argv 之间的 NUL 分隔
     if (bytes > SPEC_ARGV_BUDGET) {
       return { error: t('tooManyTargets', { budget: SPEC_ARGV_BUDGET }) };
@@ -480,7 +458,7 @@ export function extractPeerConflicts(output: string): string[] {
   const picked = lines.filter(l =>
     /ERESOLVE|peer |Conflicting peer|Found:|Could not resolve|from the root project/i.test(l),
   );
-  return picked.map(cleanNpmLine).filter(l => l.length > 0);
+  return picked.map(cleanNpmLine);
 }
 
 /**
@@ -578,7 +556,9 @@ const runningVersions = new WeakMap<object, string | null>();
  * node_modules——不经 storage 沙盒。
  * 能力组装层见 createService。
  */
-export function createPackageManager(deps: PackageManagerDeps): PackageManagerService & { settled(): Promise<void> } {
+export function createPackageManager(
+  deps: PackageManagerDeps,
+): PackageManagerService & { ready: Promise<unknown>; settled(): Promise<void> } {
   const { proc, log, signal } = deps;
 
   /**
@@ -684,7 +664,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       if (signal.aborted) return { ok: false, message: t('abortedNoChange') } as T;
       return await run();
     } finally {
-      if (locked) await removeFile(path);
+      // 宿主受理后仍可能回滚，等持锁进程退出后由下一位回收。
+      if (locked && !terminal) await removeFile(path);
     }
   }
 
@@ -836,6 +817,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     return failed;
   }
 
+  async function mismatch(snapshot: Snapshot, root: string, reason: TextRef) {
+    const failed = await restoreProject(snapshot, root);
+    return { ok: false, message: failed.length ? t('npmRestoreFailed', { reason, items: failed }) : reason };
+  }
+
   /**
    * 跑一条会改安装树的 npm（install、uninstall）。本激活关闭时随中止信号打断：等它退出后把 package.json 与锁文件写回
    * snapshot，返回中止的回执。npm 自身失败也先还原文件，再把失败原因交给调用方
@@ -904,9 +890,22 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     return t(kind === 'other' ? 'installUnmarked' : 'installBundled', { name: npmPkg, kind: KIND_NAMES[kind] });
   }
 
-  /** 同一个插件定义在重扫或市场重载后仍执行原代码。只在首次见到该定义时记录版本，换定义才重新取值。 */
-  function runningVersion(name: string, disk: unknown) {
-    const definition = deps.definition?.(name);
+  // 其他实例可以随时改写安装目录。激活时先按主实例的定义记住版本，市场重载时沿用同一定义的记录。
+  const ready = Promise.all(
+    deps.pluginStatus().map(async ({ name, instanceId }) => {
+      if (instanceId !== name || !deps.loaded(name)) return;
+      await readRunningVersion(name);
+    }),
+  );
+
+  async function readRunningVersion(name: string) {
+    const def = deps.definition?.(name);
+    const known = def && runningVersions.get(def);
+    if (known !== undefined) return known;
+    return runningVersion(def, (await readInstalled(deps.projectRoot(), name))?.version);
+  }
+
+  function runningVersion(definition: object | undefined, disk: unknown) {
     if (!definition) return disk;
     const known = runningVersions.get(definition);
     if (known !== undefined) return known;
@@ -932,7 +931,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const scanned = await untilClosing(deps.rescanPlugins());
     const where = 'node_modules';
     if (deps.loaded(target)) {
-      if (meta.version !== runningVersion(target, before ?? meta.version))
+      if (meta.version !== runningVersion(deps.definition?.(target), before ?? meta.version))
         return { ok: false, message: t('installedNeedsRestart', { target }) };
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
@@ -965,15 +964,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 安装：写根 `dependencies` —— 加载器**唯一**的发现来源。
-   *
-   * 不按「项目形态」分叉：检测到 `pnpm-workspace.yaml` 就把 npm 包解包成
-   * `packages/<dir>` 源码是错的——那个文件与真正生效的加载器**没有因果关系**，加载器是入口
-   * 文件传给 `start` 的（默认读根依赖，本仓显式传 fs 加载器扫 packages/）。于是一个
-   * 用 pnpm 工作区、却不给 `start` 传插件加载器（走默认的 node_modules 加载器）的用户，包会被装进加载器永远不看的地方，静默失败。
-   *
-   * 只有一条路径。真正的 monorepo 由下面的 `hasWorkspaceProtocol` 守卫拦住并说清
-   * 该用什么工具——那才是开发者场景，不该用市场往自己仓里塞源码。
+   * 安装写根 dependencies，宿主的默认加载器从这里发现插件。
    */
   async function installTo(npmPkg: string): Promise<InstallResult> {
     const root = deps.projectRoot();
@@ -1002,10 +993,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const snapshot = await snapshotProject(root);
     if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
     const target = stripVersion(npmPkg);
-    const before = deps.loaded(target)
-      ? runningVersion(target, (await readInstalled(root, target))?.version)
-      : undefined;
-    const stopped = await npmOnTree(['install', npmPkg, '--no-audit', '--no-fund'], root, snapshot, STRICT_PEERS_ENV);
+    const before = deps.loaded(target) ? await readRunningVersion(target) : undefined;
+    const stopped = await npmOnTree(['install', npmPkg, ...INSTALL_FLAGS], root, snapshot, STRICT_PEERS_ENV);
     if (stopped) return { ok: false, message: stopped };
     const meta = await readInstalled(root, target);
     const requested = npmPkg.slice(target.length + 1);
@@ -1014,9 +1003,10 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       typeof meta.version !== 'string' ||
       !meta.version ||
       (/^\d+\.\d+\.\d+/.test(requested) && meta.version !== requested) ||
+      nonMarketKind(meta.keywords) ||
       !(await rootHas(root, target))
     )
-      return { ok: false, message: t('installMismatch', { spec: npmPkg }) };
+      return mismatch(snapshot, root, t('installMismatch', { spec: npmPkg }));
     return settleInstall(target, meta, before);
   }
 
@@ -1083,7 +1073,6 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const { specs } = built;
 
     const root = deps.projectRoot();
-    // 能不能更新是**每个包自己的来源**说了算（下面的 isRegistryDep 闸），不是整个项目的属性。
     const rootPkgPath = `${root}/package.json`;
     const rootPkgText = await deps.readText(rootPkgPath);
     if (rootPkgText === undefined) return { ok: false, message: t('noRootPackage', { path: rootPkgPath }) };
@@ -1104,7 +1093,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     for (const target of targets) {
       const version = (await readInstalled(root, target.name))?.version;
       if (typeof version === 'string') installedVersions.set(target.name, version);
-      if (deps.loaded(target.name)) runningVersion(target.name, version);
+      if (deps.loaded(target.name)) runningVersion(deps.definition?.(target.name), version);
     }
 
     // ── 降级守卫 ──
@@ -1164,7 +1153,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // ── 提交 ──
     // 预检在副本里做，live tree 此刻**未被任何 dry-run 触碰**，可以直接装。
     try {
-      const stopped = await npmOnTree(['install', ...specs, '--no-audit', '--no-fund'], root, snapshot);
+      const stopped = await npmOnTree(['install', ...specs, ...INSTALL_FLAGS], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
     } catch (err) {
       return { ok: false, message: t('installFailedRetry', { error: textOf(err) }) };
@@ -1173,7 +1162,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     for (const { name, version } of targets) {
       const installed = await readInstalled(root, name);
       if (installed?.name !== name || installed.version !== version)
-        return { ok: false, message: t('updateMismatch', { name, version }) };
+        return mismatch(snapshot, root, t('updateMismatch', { name, version }));
     }
 
     // 被这次安装顺带改了版本的包：只看本来就在的（新增的之前没加载过；去掉的是只有点名的包的旧版用着，npm 才去掉它）
@@ -1181,7 +1170,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const treeAfter = await readInstalledTree(deps, root);
     const alsoChanged = [...treeBefore].filter(([name, before]) => {
       const after = treeAfter.get(name);
-      return !named.has(name) && after !== undefined && after !== before;
+      return !named.has(name.split('/node_modules/', 1)[0]) && after !== undefined && after !== before;
     });
 
     // ── 回滚凭据 ──
@@ -1193,9 +1182,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 刚崩掉的新版（1.1.0）本身就满足它——于是 npm 又把它装回来，node_modules 分毫未变，
     // 而宿主照样报告已回滚，并重新启动进程运行旧版本。实测：有锁时正常，无锁时静默失效。
     // `--no-save` 保证 package.json 维持 restore 写回的原样，不被 npm 改写成 `^旧版`。
-    // 再把「被这次安装顺带改了版本」的包一并钉回旧版（理由见上面 treeBefore 处的注释）。
+    // 再把顺带改了版本的顶层包一并钉回旧版（理由见上面 treeBefore 处的注释）。
     // 只回退**本来就在**的包：新增的包钉不回去（它更新前不存在），留给 npm 的 extraneous。
-    const pinned = [...installedVersions, ...alsoChanged].map(([name, version]) => `${name}@${version}`);
+    const pinned = [...installedVersions, ...alsoChanged.filter(([path]) => !path.includes('/node_modules/'))].map(
+      ([name, version]) => `${name}@${version}`,
+    );
     const rollback = {
       reason: `marketplace-update:${specs.join(',')}`,
       restore,
@@ -1320,6 +1311,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   return {
+    ready,
     update: targets => exclusive(t('opUpdate', { names: targets.map(x => x.name) }), () => updateAll(targets)),
 
     install: npmPkg =>
@@ -1393,10 +1385,6 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 市场页要能用，靠三样东西同时在：`webui-client`（页面本身）、`webui-server`（托管它
     // 并提供 HTTP 面）、`package-manager`（装卸能力本身）。少任何一样，用户就只能开 shell。
     //
-    // 判据是**「谁在提供我此刻依赖的服务」而不是包名**——第三方换个实现照样受保护，
-    // 而 `services.all` 的首个条目即当前生效者（偏好 > 优先级 > 位次），
-    // webui-server 与 package-manager 都是用包名做实例 id 的插件。
-    //
     // 只拦「当前生效的那个」：想换实现的正常路径是「装新的 → 切过去 → 再卸旧的」，
     // 那时它已不是提供者，本闸自然放行。
     const lifeline = deps.recoveryChannelProviders();
@@ -1439,7 +1427,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
       if ((await rootHas(root, pluginName)) !== false)
-        return { ok: false, message: t('uninstallMismatch', { name: pluginName }) };
+        return mismatch(snapshot, root, t('uninstallMismatch', { name: pluginName }));
       // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
       // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
       for (const id of instanceIds) deps.unloadPlugin(id);
@@ -1472,7 +1460,7 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'system',
   uses,
-  apply(caps) {
-    caps.provide.use(packageManager, createService(caps), { label: 'package-manager' });
+  async apply(caps) {
+    caps.provide.use(packageManager, await createService(caps), { label: 'package-manager' });
   },
 });

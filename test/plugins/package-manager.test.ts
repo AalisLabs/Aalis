@@ -99,6 +99,7 @@ function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly st
 
 interface Harness {
   deps: PackageManagerDeps;
+  files: Map<string, string>;
   execCalls: Array<{ cmd: string; args: string[]; env?: Record<string, string | undefined> }>;
 }
 
@@ -174,7 +175,7 @@ function makeHarness(
               const target = `${ROOT}/node_modules/${name}/package.json`;
               const meta = JSON.parse(files.get(target) ?? '{}');
               const version = spec.slice(name.length + 1) || meta.version || '1.0.0';
-              files.set(target, JSON.stringify({ ...meta, name, version }));
+              files.set(target, JSON.stringify({ keywords: ['aalis-plugin'], ...meta, name, version }));
               root.dependencies[name] = version;
             }
           }
@@ -215,8 +216,28 @@ function makeHarness(
       opts.restarts?.push(r);
     }),
   };
-  return { deps, execCalls };
+  return { deps, files, execCalls };
 }
+
+it('主实例与具名实例共用激活时的运行版本，磁盘换版后重装提示重启', async () => {
+  const { deps, files } = makeHarness({ registered: ['foo'], json: { [`${ROOT}/package.json`]: {} } });
+  const definition = { name: 'foo' };
+  deps.definition = () => definition;
+  usePlugins(deps, [snap('foo', 'disabled'), { ...snap('foo', 'active'), instanceId: 'foo:other' }]);
+  const setVersion = (version: string) =>
+    files.set(
+      `${ROOT}/node_modules/foo/package.json`,
+      JSON.stringify({ name: 'foo', version, keywords: ['aalis-plugin'] }),
+    );
+  setVersion('1.0.0');
+  const manager = createPackageManager(deps);
+  await manager.ready;
+  setVersion('2.0.0');
+  const result = await manager.install('foo');
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('重启');
+  expect((await manager.install('foo@1.0.0')).ok).toBe(true);
+});
 
 describe('纯函数判据', () => {
   it('hasWorkspaceProtocol：任一依赖块出现 workspace: 即为真', () => {
@@ -231,11 +252,10 @@ describe('纯函数判据', () => {
   });
 
   it('buildUpdateSpecs 按 argv **字节数**设闸，不按包个数', () => {
-    // 真实约束是 execve 的 ARG_MAX（参数块总字节），与包数无关。按个数设闸曾把
-    // 「最多 50 个包」定成产品限制，比真实约束低约 600 倍，挡死了协调发版这个主场景。
     const many = Array.from({ length: 2000 }, (_, i) => ({ name: `pkg-${i}`, version: '1.0.0' }));
-    expect(buildUpdateSpecs(many).error, '两千个短名仍在预算内').toBeUndefined();
-    expect(buildUpdateSpecs(many).specs).toHaveLength(2000);
+    const short = buildUpdateSpecs(many);
+    expect(short.error, '两千个短名仍在预算内').toBeUndefined();
+    expect(short.specs).toHaveLength(2000);
 
     // 同样的包数、长得多的名字 → 超预算被拒。这正是按个数设闸看不见的那一维。
     const longName = `@scope/${'a'.repeat(180)}`;
@@ -401,6 +421,7 @@ describe('install（只有一条路径：写根依赖）', () => {
     expect(npm).toHaveLength(1);
     expect(npm[0].args[0]).toBe('install'); // 不是 pack
     expect(npm[0].args).toContain('@scope/foo');
+    expect(npm[0].args).toContain('--save');
     // 死目录路径的三件套一个都不该出现
     expect(h.execCalls.some(c => c.cmd === 'tar' || c.cmd === 'pnpm')).toBe(false);
   });
@@ -949,6 +970,7 @@ describe('update — 流程', () => {
     const npm = h.execCalls.filter(c => c.cmd === 'npm');
     expect(npm).toHaveLength(2);
     expect(npm[0].args).toContain('--dry-run'); // 先预检
+    expect(npm[1].args).toContain('--save');
     expect(npm[1].args).not.toContain('--dry-run'); // 再真装
     // 副本里跑：先把 package.json / lockfile cp 过去
     expect(h.execCalls.filter(c => c.cmd === 'cp').length).toBeGreaterThan(0);
@@ -1149,6 +1171,24 @@ describe('update — 流程', () => {
       expect(restarted).not.toHaveBeenCalled();
     });
 
+    it.each([
+      [`${PLUGIN}/node_modules/lib`, false],
+      [`${PLUGIN}-other/node_modules/lib`, true],
+      ['other/node_modules/@zz/nested/node_modules/lib', true],
+    ] as const)('嵌套依赖 %s 变更时按所属包决定是否重启，回滚不把它装到顶层', async (path, restart) => {
+      const { r, restarted, reloaded } = await run({
+        before: { [PLUGIN]: '1.0.0', [path]: '2.0.0' },
+        after: { [PLUGIN]: '1.1.0', [path]: '2.1.0' },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: restart });
+      expect(reloaded).toHaveBeenCalledTimes(restart ? 0 : 1);
+      if (restart) {
+        const args = vi.mocked(restarted).mock.calls[0][0]?.postRestore?.args;
+        expect(args?.slice(1).filter(arg => !arg.startsWith('-'))).toEqual([`${PLUGIN}@1.0.0`]);
+        expect(args).toContain('--no-save');
+      }
+    });
+
     it('顺带改了别的包时重启，回滚凭据把点名的与顺带改了的都钉回旧版', async () => {
       const { restarted } = await run({ after: { [PLUGIN]: '1.1.0', lib: '2.1.0' } });
       const rollback = vi.mocked(restarted).mock.calls[0]?.[0];
@@ -1311,11 +1351,9 @@ describe('串行闸（一次只允许一个包管理操作）', () => {
 
   /** 让 npm 命令挂起到我们放行为止，好制造「操作进行中」的窗口。 */
   function gatedHarness() {
-    let release!: () => void;
-    const gate = new Promise<void>(r => {
-      release = r;
-    });
+    const { promise: gate, resolve: release } = deferred();
     const h = makeHarness({
+      registered: ['foo', 'bar'],
       text: { [rootPkgPath]: '{"dependencies":{"foo":"^1.0.0","bar":"^1.0.0"}}' },
     });
     const orig = h.deps.proc.execFile;
@@ -2531,7 +2569,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     // 中止不是 npm 失败：不记失败，记一条 warn 写明结果
     expect(logged.error).toEqual([]);
     expect(logged.warn).toEqual([
-      `npm install bar --no-audit --no-fund 随本插件停用被中止：${STOPPED}（安装目录 ${ROOT}）`,
+      `npm install bar --save --no-audit --no-fund 随本插件停用被中止：${STOPPED}（安装目录 ${ROOT}）`,
     ]);
   });
 

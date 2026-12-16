@@ -391,7 +391,7 @@ function run(caps: Caps): void {
         replyTo: message.replyTo ? { userId: message.replyTo.userId, nickname: message.replyTo.nickname } : null,
         selfId,
         // 超过侧车上限的名字不发（截断后的名字会误换正文），超出个数的取前面的：别名在前，人设按服务解析顺序
-        selfNames: names.filter(n => n.length <= MAX_SELF_NAME_LENGTH).slice(0, MAX_SELF_NAMES),
+        selfNames: names.filter(n => [...n].length <= MAX_SELF_NAME_LENGTH).slice(0, MAX_SELF_NAMES),
       },
       (_key, value: unknown) => (typeof value === 'string' ? toWellFormedText(value) : value),
     );

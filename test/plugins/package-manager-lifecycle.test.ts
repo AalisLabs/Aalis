@@ -20,6 +20,7 @@ const plugin = '@aalis/plugin-process-local';
 const manifest = `${root}/node_modules/${plugin}/package.json`;
 const tree = (version: string) => JSON.stringify({ packages: { [`node_modules/${plugin}`]: { version } } });
 const versionOf = (version: string) => JSON.stringify({ name: plugin, version, keywords: ['aalis-plugin'] });
+const projectFiles = (files: Map<string, string>) => [files.get(pkg), files.get(lock)];
 
 function upgrade(files: Map<string, string>) {
   files.set(hidden, tree('1.0.1'));
@@ -32,7 +33,18 @@ function failAfterWrite(files: Map<string, string>) {
   throw new Error('ENOSPC');
 }
 
-async function boot(change: (files: Map<string, string>) => void, failRestore?: string) {
+async function boot(
+  change: (files: Map<string, string>) => void,
+  {
+    failRestore,
+    shared,
+    missingAtActivation,
+  }: {
+    failRestore?: string;
+    shared?: Map<string, string>;
+    missingAtActivation?: boolean;
+  } = {},
+) {
   const other = '@aalis/plugin-example';
   const another = `${other}:extra`;
   const { app, store } = hostedApp({
@@ -40,25 +52,34 @@ async function boot(change: (files: Map<string, string>) => void, failRestore?: 
     disabledPlugins: [another, `${other}:inactive`],
   });
   onTestFinished(() => app.stop());
-  const files = new Map([
-    [pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0', [other]: '^1.0.0' } })],
-    [lock, tree('1.0.0')],
-    [hidden, tree('1.0.0')],
-    [manifest, versionOf('1.0.0')],
-  ]);
-  files.set(
-    `${root}/node_modules/${other}/package.json`,
-    JSON.stringify({ name: other, version: '1.0.0', keywords: ['aalis-plugin'] }),
-  );
+  const files =
+    shared ??
+    new Map([
+      [pkg, JSON.stringify({ dependencies: { [plugin]: '^1.0.0', [other]: '^1.0.0' } })],
+      [lock, tree('1.0.0')],
+      [hidden, tree('1.0.0')],
+      [manifest, versionOf('1.0.0')],
+      [
+        `${root}/node_modules/${other}/package.json`,
+        JSON.stringify({ name: other, version: '1.0.0', keywords: ['aalis-plugin'] }),
+      ],
+    ]);
   const host = app.bind({ provide, services });
   const restart = vi.fn();
   host.provide.use(network, { childEnv: () => ({}) } as never);
   host.provide.use(hostRestart, { restart });
   provideHostPaths(app, root);
   const versions: string[] = [];
+  const reads: (string | undefined)[] = [];
   const proc = {
     makeTempDir: async () => ({ path: '/fake', cleanup: async () => {} }),
-    readExternalFile: async (path: string) => fileBytes(files.get(path)),
+    readExternalFile: async (path: string) => {
+      const track = path === manifest;
+      if (track) await new Promise(resolve => setImmediate(resolve));
+      const text = files.get(path);
+      if (track) reads.push(text);
+      return fileBytes(text);
+    },
     execFile: async (cmd: string, args: string[], opts: { input?: string | Uint8Array }) => {
       if (cmd === 'npm' && ['install', 'uninstall'].includes(args[0]) && !args.includes('--dry-run')) change(files);
       if (['mktemp', 'tee', 'ln', 'rm'].includes(cmd))
@@ -88,10 +109,11 @@ async function boot(change: (files: Map<string, string>) => void, failRestore?: 
   );
   host.provide.use(pluginSource, discovery);
   await discovery.loadAll();
+  if (missingAtActivation) files.delete(manifest);
   await app.plugins.register(pm);
   const manager = host.services.use.get(packageManager);
   if (!manager) throw new Error('包管理没激活');
-  return { manager, files, restart, versions, store, other, another, proc };
+  return { app, manager, files, restart, versions, store, other, another, proc, reads };
 }
 
 it('更新唯一的 process 提供者不能和包管理器互等', async () => {
@@ -104,9 +126,15 @@ it('更新唯一的 process 提供者不能和包管理器互等', async () => {
 
 it('npm 在改写两份清单后报错时恢复操作前的文件', async () => {
   const { manager, files } = await boot(failAfterWrite);
-  const before = [files.get(pkg), files.get(lock)];
+  const before = projectFiles(files);
   expect((await manager.install('example')).ok).toBe(false);
-  expect([files.get(pkg), files.get(lock)]).toEqual(before);
+  expect(projectFiles(files)).toEqual(before);
+});
+
+it('实装版本与激活时一致，重复安装无需重启', async () => {
+  const { manager, restart } = await boot(() => {});
+  expect((await manager.install(plugin)).ok).toBe(true);
+  expect(restart).not.toHaveBeenCalled();
 });
 
 it('首次和重复安装新版本都提示重启，不主动重启宿主', async () => {
@@ -136,7 +164,7 @@ it('未加载的插件卸载并移除配置时也应清理具名实例', async (
 });
 
 it('还原失败的回执保留安装错误并列出须手动恢复的路径', async () => {
-  const { manager, files } = await boot(failAfterWrite, lock);
+  const { manager, files } = await boot(failAfterWrite, { failRestore: lock });
   const before = files.get(pkg);
   const result = await manager.install('example');
   expect(result.ok).toBe(false);
@@ -151,8 +179,10 @@ it.each([
   '根依赖空白',
   '清单包名不符',
   '实装版本不符',
+  '实装不带市场关键词',
 ])('安装后%s时拒绝报告成功', async issue => {
-  const { manager } = await boot(files => {
+  const { manager, files } = await boot(files => {
+    files.set(lock, tree('1.0.1'));
     if (issue !== '缺根依赖')
       files.set(
         pkg,
@@ -166,17 +196,29 @@ it.each([
         JSON.stringify({
           name: issue === '清单包名不符' ? 'unrelated' : 'demo',
           version: issue === '实装版本不符' ? '0.9.0' : '1.0.0',
-          keywords: ['aalis-interface'],
+          keywords: issue === '实装不带市场关键词' ? [] : ['aalis-interface'],
         }),
       );
   });
-  expect((await manager.install('demo@1.0.0')).ok).toBe(false);
+  const before = projectFiles(files);
+  const spec = issue === '实装不带市场关键词' ? 'demo' : 'demo@1.0.0';
+  const result = await manager.install(spec);
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('安装结果不符');
+  expect(toSource(result.message)).not.toContain('还原失败');
+  expect(projectFiles(files)).toEqual(before);
 });
 
-it('更新实际版本不符时不重启', async () => {
-  const { manager, restart } = await boot(() => {});
+it.each(['只写入清单', '实装包名不符'])('更新后%s时还原两份清单且不重启', async issue => {
+  const { manager, restart, files } = await boot(files => {
+    files.set(pkg, JSON.stringify({ dependencies: { [plugin]: '1.0.1' } }));
+    files.set(lock, tree('1.0.1'));
+    if (issue === '实装包名不符') files.set(manifest, JSON.stringify({ name: 'other', version: '1.0.1' }));
+  });
+  const before = projectFiles(files);
   expect((await manager.update([{ name: plugin, version: '1.0.1' }])).ok).toBe(false);
   expect(restart).not.toHaveBeenCalled();
+  expect(projectFiles(files)).toEqual(before);
 });
 
 it('根依赖没有删除时保留实例配置与停用标记', async () => {
@@ -205,17 +247,14 @@ it('交给宿主的回滚凭据保留锁文件的 BOM', async () => {
 });
 
 it.each([null, [], { dependencies: [] }, { dependencies: null }])('卸载后根清单结构无效时保留配置 %j', async data => {
-  const { manager, store, other, another } = await boot(files => files.set(pkg, JSON.stringify(data)));
+  const { manager, store, other, another, files } = await boot(files => {
+    files.set(pkg, JSON.stringify(data));
+    files.set(lock, '{}');
+  });
+  const before = projectFiles(files);
   expect((await manager.uninstall(other, { removeConfig: true })).ok).toBe(false);
+  expect(projectFiles(files)).toEqual(before);
   expect(Object.keys(store.getAll().plugins)).toEqual([other, another]);
-});
-
-it('更新后清单指向另一个包时不重启', async () => {
-  const { manager, restart } = await boot(files =>
-    files.set(manifest, JSON.stringify({ name: 'other', version: '1.0.1' })),
-  );
-  expect((await manager.update([{ name: plugin, version: '1.0.1' }])).ok).toBe(false);
-  expect(restart).not.toHaveBeenCalled();
 });
 
 it.each(['', 1])('安装时版本字段无效不报成功 %j', async version => {
@@ -248,13 +287,56 @@ it('更新未完全生效时随后安装也要核对运行版本', async () => {
   expect(versions).toEqual(['1.0.0']);
 });
 
-it('安装前清单缺失时不把新装的版本认作运行版本', async () => {
-  const { manager, files, versions } = await boot(upgrade);
-  files.delete(manifest);
+it('激活时清单缺失，重复安装也不把新版本认作运行版本', async () => {
+  const { manager, versions } = await boot(upgrade, { missingAtActivation: true });
   for (let i = 0; i < 2; i++) {
     const result = await manager.install(plugin);
     expect(result.ok).toBe(false);
     expect(toSource(result.message)).toContain('重启');
   }
+  expect(versions).toEqual(['1.0.0']);
+});
+
+it('共享安装目录时，另一实例首次重装仍按自身激活时的运行版本提示重启', async () => {
+  const a = await boot(upgrade);
+  const b = await boot(upgrade, { shared: a.files });
+  for (const { manager, versions } of [a, b]) {
+    const result = await manager.install(`${plugin}@1.0.1`);
+    expect(a.files.get(manifest)).toBe(versionOf('1.0.1'));
+    expect(versions).toEqual(['1.0.0']);
+    expect(result.ok).toBe(false);
+    expect(toSource(result.message)).toContain('重启');
+  }
+});
+
+it('宿主受理重启后，其他实例不能改动仍可回滚的安装目录', async () => {
+  const a = await boot(upgrade);
+  const b = await boot(files => files.set(pkg, '{}'), { shared: a.files });
+  expect(await a.manager.update([{ name: plugin, version: '1.0.1' }])).toMatchObject({ ok: true, restarting: true });
+  expect(a.restart.mock.calls[0][0].rollback.restore).toHaveLength(2);
+  const before = a.files.get(pkg);
+  const result = await b.manager.uninstall(b.other);
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('另一个实例');
+  expect(a.files.get(pkg)).toBe(before);
+});
+
+it('装后核对和锁文件还原均失败时，回执写明两项原因与路径', async () => {
+  const { manager } = await boot(files => files.set(lock, '{}'), { failRestore: lock });
+  const result = await manager.install('demo');
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toMatch(/安装结果不符.*package-lock.json.*EACCES/s);
+});
+
+it('市场重载不把磁盘版本当成同一插件定义的运行版本', async () => {
+  const { app, files, versions, reads } = await boot(upgrade);
+  expect(reads).toEqual([versionOf('1.0.0')]);
+  upgrade(files);
+  await app.plugins.reload(pm.name);
+  expect(reads).toEqual([versionOf('1.0.0')]);
+  const manager = app.bind({ services }).services.use.get(packageManager)!;
+  const result = await manager.install(plugin);
+  expect(result.ok).toBe(false);
+  expect(toSource(result.message)).toContain('重启');
   expect(versions).toEqual(['1.0.0']);
 });

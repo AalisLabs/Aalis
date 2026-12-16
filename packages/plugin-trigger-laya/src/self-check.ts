@@ -57,13 +57,15 @@ export function createSelfCheck(report: (line: string) => void, capacity = 1000,
     );
   }
 
+  const messageKey = (sessionId: string, messageId: string) => JSON.stringify([sessionId, messageId]);
+
   return {
     /** 向侧车发请求前记下 cur；没有消息 ID 的消息无从与归档对上，不记 */
     record(message: IncomingMessage, cur: string): void {
       if (!message.messageId) return;
       const attachments = message.attachments ?? [];
       const descs = message._attachmentDescriptions;
-      pending.set(`${message.sessionId}:${message.messageId}`, {
+      pending.set(messageKey(message.sessionId, message.messageId), {
         length: cur.length,
         hash: hash53(cur),
         missingDescriptions: attachments.some((a, i) => a.kind !== 'file' && !descs?.[i]?.trim()),
@@ -79,7 +81,7 @@ export function createSelfCheck(report: (line: string) => void, capacity = 1000,
     /** 消息归档后比对，取出即删；没记过的键（生效范围外、没发请求、已淘汰）不计 */
     settle(sessionId: string, messageId: string | undefined, archived: string): void {
       if (!messageId) return;
-      const key = `${sessionId}:${messageId}`;
+      const key = messageKey(sessionId, messageId);
       const d = pending.get(key);
       if (!d) return;
       pending.delete(key);

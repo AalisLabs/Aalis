@@ -6,13 +6,13 @@ export default defineLocale<Source>()({
   holdingsLabel: 'scheduled tasks',
   groupSummary: 'Create, view and cancel scheduled or recurring autonomous action plans',
   jobsLabel: 'Scheduled tasks',
-  jobsDescription: 'Configure scheduled or recurring tasks so the AI carries out plans on its own.',
+  jobsDescription:
+    'Configure scheduled or recurring tasks so the AI carries out plans on its own. Choose one cron expression, fixed interval or one-time run per task.',
   jobNameLabel: 'Task name',
   cronLabel: 'Cron expression',
-  cronDescription:
-    '5-field format: minute hour day month weekday (e.g. "0 9 * * *" = every day at 9:00). Use either this or “Fixed interval”.',
+  cronDescription: '5-field format: minute hour day month weekday (e.g. "0 9 * * *" = every day at 9:00).',
   intervalLabel: 'Fixed interval (seconds)',
-  intervalDescription: 'Run once every N seconds. Use either this or “Cron expression”.',
+  intervalDescription: 'Run once every N seconds.',
   runAtLabel: 'One-time run at',
   runAtDescription: 'An ISO string; disabled automatically after running once.',
   sessionIdLabel: 'Target session ID',
@@ -111,6 +111,7 @@ export default defineLocale<Source>()({
   unset: 'Not set',
   statusDisabled: 'Disabled',
   statusRunning: 'Running',
+  statusUnscheduled: 'Not scheduled',
   statusReady: 'Ready',
   jobSucceeded: 'Succeeded',
   badShape:

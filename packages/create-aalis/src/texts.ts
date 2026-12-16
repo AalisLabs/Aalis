@@ -54,6 +54,7 @@ const SOURCE = {
   nameEmpty: '名称不能为空。',
   nameTooLong: '名称过长（>214 字符）。',
   nameSpace: '名称不能含空格。',
+  reservedName: 'npm 保留了 node_modules 和 favicon.ico，不能用作包名。',
   nameUppercase: '名称必须全小写（npm 包名规则，如 my-bot）。',
   scopeFormat: 'scope 包名格式应为 @scope/name。',
   scopeInvalid: 'scope「{scope}」非法（须以小写字母/数字开头，仅含 a-z 0-9 . _ -）。',
@@ -89,6 +90,7 @@ const SOURCE = {
   morePluginsWebui:
     '更多插件：启动后在 WebUI 的插件市场搜索安装；或 npm install @aalis/plugin-<名>，装好后重启实例或在插件区点「重新扫描」。',
   morePlugins: '更多插件：npm install @aalis/plugin-<名>，装好后重启实例才会加载。',
+  startFailed: '无法启动 npm（{error}）。请检查 PATH 中是否有 npm 以及你是否有执行权限。',
   installFailed: 'npm install 失败：{reason}',
   diskReason: '磁盘空间不够（ENOSPC）。',
   diskFix: '  腾出空间后再装。',

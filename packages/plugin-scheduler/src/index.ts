@@ -7,7 +7,7 @@ import { gateway } from '@aalis/api-gateway';
 import { accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
-import { type NoticeHandle, type PageContext, webuiServer } from '@aalis/api-webui';
+import { type NoticeHandle, type PageContext, type StatusValue, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
@@ -39,7 +39,7 @@ interface SchedulerJobConfig {
   /** 固定间隔秒数（与 cron / runAt 互斥），也可用 cron 的 "@every 30s" 形式表达 */
   interval?: number;
   /**
-   * 一次性任务：在该 ISO 时间执行一次，执行后自动 enabled=false。
+   * 一次性任务：在该 ISO 时间执行一次。执行后静态任务停用并保留，动态任务删除。
    * 与 cron / interval 互斥（入口还接受 delaySeconds，会换算成本字段）。
    */
   runAt?: string;
@@ -447,13 +447,6 @@ async function run(caps: Caps): Promise<void> {
   function saveJob(name: string, input: JobInput, caller: PageContext['caller'], creating: boolean): TextRef {
     const schedule = scheduleInput(input);
     const timeZone = input.timeZone?.trim() ?? runtimes.get(name)?.config.timeZone;
-    if (schedule.cron && timeZone) {
-      try {
-        new Intl.DateTimeFormat('en-US', { timeZone });
-      } catch {
-        throw new TextError(t('invalidZone', { timeZone }));
-      }
-    }
     const sessionId = input.sessionId.trim();
     if (!sessionId) throw new TextError(t('sessionIdEmpty'));
     const content = input.content.trim();
@@ -580,7 +573,16 @@ async function run(caps: Caps): Promise<void> {
         ],
         data: () =>
           service.getJobs().map(j => {
-            const ready = j.enabled && !j.paused && !j.running;
+            const status: StatusValue | undefined = !j.enabled
+              ? { text: t('statusDisabled'), state: 'inactive' }
+              : unscheduled.has(j.name)
+                ? { text: t('statusUnscheduled'), state: 'inactive' }
+                : j.paused
+                  ? { text: t('paused'), state: 'inactive' }
+                  : j.running
+                    ? { text: t('statusRunning'), state: 'running' }
+                    : undefined;
+            const ready = !status;
             return {
               name: j.name,
               cron: j.cron,
@@ -599,13 +601,7 @@ async function run(caps: Caps): Promise<void> {
                   : j.runAt
                     ? t('oneShot', { at: j.runAt })
                     : t('unset')),
-              status: !j.enabled
-                ? { text: t('statusDisabled'), state: 'inactive' as const }
-                : j.paused
-                  ? { text: t('paused'), state: 'inactive' as const }
-                  : j.running
-                    ? { text: t('statusRunning'), state: 'running' as const }
-                    : { text: t('statusReady') },
+              status: status ?? { text: t('statusReady') },
               nextRun: ready && j.nextRun > 0 ? j.nextRun : undefined,
               lastRun: j.lastRun || undefined,
               runCount: j.runCount,
@@ -654,7 +650,8 @@ async function run(caps: Caps): Promise<void> {
           (j.enabled !== undefined && typeof j.enabled !== 'boolean') ||
           (j.paused !== undefined && typeof j.paused !== 'boolean') ||
           (j.cron !== undefined && typeof j.cron !== 'string') ||
-          (j.interval !== undefined && typeof j.interval !== 'number') ||
+          (j.interval !== undefined &&
+            (typeof j.interval !== 'number' || !Number.isFinite(j.interval) || j.interval <= 0)) ||
           (j.runAt !== undefined && typeof j.runAt !== 'string') ||
           (j.targetGeneration !== undefined && (!isSafeInteger(j.targetGeneration) || j.targetGeneration < 0)) ||
           (j.lastTrigger !== undefined && j.lastTrigger !== null && !isSafeInteger(j.lastTrigger)) ||
@@ -665,9 +662,7 @@ async function run(caps: Caps): Promise<void> {
         if (!hasPeople) {
           // 没有名单或写坏的一律降为**匿名**（空名单），绝不补 owner：此处补 owner 即等于给它开一条提权通道。
           // 「创建者未知」不等于「创建者是 owner」。
-          logger.use.warn(
-            `持久化任务 "${j.name}" 没有执行身份（people）或写坏了，已按匿名（最低权限）运行；如需更高权限请在 WebUI 中显式设置创建者身份`,
-          );
+          logger.use.warn(`持久化任务 "${j.name}" 没有执行身份（people）或写坏了，已按匿名（最低权限）运行`);
         }
         return {
           name: j.name,
@@ -702,8 +697,16 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 发送调度消息 ──
 
-  function canDeliver(rt: JobRuntime): boolean {
-    return runtimes.get(rt.config.name) === rt && !skipDeletedTarget(rt);
+  function canDeliver(rt: JobRuntime, recordingStatic = false): boolean {
+    const { name, runAt } = rt.config;
+    if (runtimes.get(name) !== rt) return false;
+    if (!skipDeletedTarget(rt)) return true;
+    // 手动重跑已完成的任务时，保留上一次的记录。
+    if (recordingStatic && onceFired.get(name) === runAt) {
+      onceFired.delete(name);
+      writes.request();
+    }
+    return false;
   }
 
   let disposed = false;
@@ -729,7 +732,8 @@ async function run(caps: Caps): Promise<void> {
     const jobName = rt.config.name;
 
     const fromConfig = configJobNames.has(jobName);
-    const once = !!rt.config.runAt && (!fromConfig || onceFired.get(jobName) !== rt.config.runAt);
+    const once =
+      !!rt.config.runAt && (!fromConfig || (validTime(rt.config.runAt) && onceFired.get(jobName) !== rt.config.runAt));
     try {
       if (once) {
         if (writes.refused) {
@@ -739,7 +743,7 @@ async function run(caps: Caps): Promise<void> {
           pendingFires.push(rt.config);
           writes.request();
           await writes.flushed();
-          if (!canDeliver(rt)) return false;
+          if (!canDeliver(rt, fromConfig)) return false;
           if (fromConfig ? onceFired.get(jobName) !== rt.config.runAt : dynamicJobs.has(jobName)) {
             rt.lastResult = t('recordFailed');
             markUnscheduled(jobName, rt.lastResult);
@@ -752,7 +756,7 @@ async function run(caps: Caps): Promise<void> {
       }
       logger.use.info(`执行任务: ${jobName}`);
       await events.use.emit('scheduler:job:start', jobName);
-      if (!canDeliver(rt)) return false;
+      if (!canDeliver(rt, once && fromConfig)) return false;
 
       // 声明 ownerApproved：内容里的指令照常解析，按建任务的人此刻的权限判（见 SchedulerService）
       const message: IncomingMessage = {
@@ -795,18 +799,19 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 估算下次执行时间 ──
 
+  function cronOptions(job: SchedulerJobConfig) {
+    const timeZone = job.timeZone?.trim();
+    return timeZone ? { timeZone } : undefined;
+  }
+
   function estimateNextRun(job: SchedulerJobConfig): number {
     if (job.runAt) return Date.parse(job.runAt);
-    if (job.interval) {
-      // 间隔无效的任务没有排上（见 initJob），不知道下次
-      return intervalProblem(job.interval) ? 0 : Date.now() + job.interval * 1000;
-    }
+    if (job.interval) return Date.now() + job.interval * 1000;
     if (job.cron) {
-      const tz = job.timeZone?.trim() || undefined;
       // 每次求值取当前提供者：cron-engine 换人后不会算在旧实例上。时区无效时它同步抛错：这只是展示用的估计，
       // 按「不知道」处理，任务排不上的原因由订阅失败的提示报出
       try {
-        return cronEngine.use.nextFireTime(job.cron, new Date(), undefined, tz ? { timeZone: tz } : undefined) ?? 0;
+        return cronEngine.use.nextFireTime(job.cron, new Date(), undefined, cronOptions(job)) ?? 0;
       } catch {
         return 0;
       }
@@ -897,21 +902,25 @@ async function run(caps: Caps): Promise<void> {
     );
   }
 
-  function initJob(jobCfg: JobConfig): void {
+  function checkSchedule(job: SchedulerJobConfig) {
+    const problem = scheduleChoiceProblem(job.cron, job.interval, job.runAt);
+    if (problem) return { problem };
+    if (job.runAt !== undefined && !validTime(job.runAt)) return { problem: t('invalidTime') };
+    if (job.cron !== undefined && !job.cron.trim()) return { problem: t('scheduleMissing') };
+    const every = job.cron ? parseEverySeconds(job.cron) : 0;
+    const interval = every || job.interval;
+    return { every, intervalError: interval === undefined ? null : intervalProblem(interval) };
+  }
+
+  function initJob(jobCfg: JobConfig, schedule = checkSchedule(jobCfg)): void {
     if (runtimes.has(jobCfg.name)) return;
     clearUnscheduled(jobCfg.name);
 
-    const problem = scheduleProblem(jobCfg);
+    const { problem, every, intervalError } = schedule;
     if (problem) markUnscheduled(jobCfg.name, problem);
-
-    // 归一化 cron 快捷符；"@every Ns" 转成 interval 通道
-    if (!problem && jobCfg.cron) {
-      const everySec = parseEverySeconds(jobCfg.cron);
-      if (everySec > 0) {
-        jobCfg.interval = everySec;
-        jobCfg.cron = undefined;
-      }
-      // 5 字段 cron 与别名（如 @daily）都直接交给 cron-engine.subscribe 处理，不必预先 normalize
+    if (every) {
+      jobCfg.interval = every;
+      jobCfg.cron = undefined;
     }
 
     // 一次性任务不支持暂停。存档里带 paused 时告警并按未暂停处理。
@@ -925,7 +934,7 @@ async function run(caps: Caps): Promise<void> {
       timer: null,
       cronDispose: null,
       lastRun: 0,
-      nextRun: problem ? 0 : estimateNextRun(jobCfg),
+      nextRun: problem || intervalError ? 0 : estimateNextRun(jobCfg),
       pendingTicks: 0,
       running: false,
       runCount: 0,
@@ -940,10 +949,9 @@ async function run(caps: Caps): Promise<void> {
 
     // 固定间隔调度。间隔无效（见 intervalProblem）的不排、发提示：服务入口已当场拒收，这里只剩配置文件与存量文件里的任务
     if (!problem && jobCfg.interval !== undefined && jobCfg.enabled) {
-      const problem = intervalProblem(jobCfg.interval);
-      if (problem) {
-        logger.use.warn(`任务 ${jobCfg.name} 的固定间隔无效: ${toSource(problem)}`);
-        markUnscheduled(jobCfg.name, problem);
+      if (intervalError) {
+        logger.use.warn(`任务 ${jobCfg.name} 的固定间隔无效: ${toSource(intervalError)}`);
+        markUnscheduled(jobCfg.name, intervalError);
       } else {
         const period = jobCfg.interval * 1000;
         rt.timer = setInterval(() => {
@@ -956,14 +964,13 @@ async function run(caps: Caps): Promise<void> {
     // cron 任务：订阅到共享 cron-engine
     if (!problem && jobCfg.cron && jobCfg.enabled) {
       try {
-        const tz = jobCfg.timeZone?.trim() || undefined;
         rt.cronDispose = cronEngine.use.subscribe(
           jobCfg.cron,
           () => {
             rt.nextRun = estimateNextRun(rt.config);
             tick();
           },
-          tz ? { timeZone: tz } : undefined,
+          cronOptions(jobCfg),
         );
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
@@ -1064,19 +1071,12 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 注册 scheduler 服务 ──
 
-  function scheduleProblem(job: SchedulerJobConfig): TextRef | undefined {
-    const problem = scheduleChoiceProblem(job.cron, job.interval, job.runAt);
-    if (problem) return problem;
-    if (job.runAt !== undefined && !validTime(job.runAt)) return t('invalidTime');
-    if (job.cron !== undefined && !job.cron.trim()) return t('scheduleMissing');
-  }
-
   function setPaused(name: string, paused: boolean) {
     const rt = runtimes.get(name);
     if (!rt?.config.enabled || rt.config.runAt) return false;
     rt.config.paused = paused;
     if (paused) rt.pendingTicks = 0;
-    else if (rt.config.cron) rt.nextRun = estimateNextRun(rt.config);
+    else if (rt.cronDispose) rt.nextRun = estimateNextRun(rt.config);
     if (dynamicJobs.has(name)) writes.request();
     jobsPage.invalidate();
     logger.use.info(`任务已${paused ? '暂停' : '恢复'}: ${name}`);
@@ -1091,19 +1091,22 @@ async function run(caps: Caps): Promise<void> {
     if (existing && !replace) throw new TextError(t('duplicateName', { name: job.name }));
 
     // 替换前先校验调度方式、cron 和固定间隔，校验失败时保留原任务及其定时器。
-    const problem = scheduleProblem(job);
-    if (problem) throw new TextError(problem);
+    const schedule = checkSchedule(job);
+    if (schedule.problem) throw new TextError(schedule.problem);
     if (job.runAt && job.paused) throw new TextError(t('pauseOneShot'));
     if (job.cron) {
+      const options = cronOptions(job);
+      if (options) {
+        try {
+          new Intl.DateTimeFormat('en-US', options);
+        } catch {
+          throw new TextError(t('invalidZone', options));
+        }
+      }
       const checked = cronEngine.use.validate(job.cron);
       if (!checked.ok) throw typeof checked.text === 'string' ? new Error(checked.text) : new TextError(checked.text);
     }
-    const every = job.cron ? parseEverySeconds(job.cron) : 0;
-    const interval = every > 0 ? every : job.interval;
-    if (interval !== undefined) {
-      const problem = intervalProblem(interval);
-      if (problem) throw new TextError(problem);
-    }
+    if (schedule.intervalError) throw new TextError(schedule.intervalError);
     if (sessionRetired(job.sessionId)) {
       throw new TextError(t('targetRetired', { sessionId: job.sessionId }));
     }
@@ -1113,7 +1116,7 @@ async function run(caps: Caps): Promise<void> {
       targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
     };
     if (existing) dropJob(existing);
-    initJob(stored);
+    initJob(stored, schedule);
     dynamicJobs.set(job.name, stored);
     writes.request();
   }
@@ -1469,7 +1472,8 @@ async function run(caps: Caps): Promise<void> {
       policy: { level: 'owner', inScope: 0, confirm: false },
       touches: ['job:operate'],
       handler: async (args, callCtx) => {
-        const name = String(args.name);
+        const { name } = args;
+        if (typeof name !== 'string') return JSON.stringify({ error: 'name 必须是字符串' });
         const rt = runtimes.get(name);
         if (rt) {
           const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);

@@ -7,6 +7,7 @@ import { network } from '../../packages/api-network/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-laya/src/config.js';
 import laya from '../../packages/plugin-trigger-laya/src/index.js';
+import { createSelfCheck } from '../../packages/plugin-trigger-laya/src/self-check.js';
 import { sidecarTarget } from '../../packages/plugin-trigger-laya/src/sidecar.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -23,6 +24,43 @@ async function boot() {
   return { app, host };
 }
 
+it('各自带冒号的会话和消息编号仍然能分别结清自检记录', () => {
+  const lines: string[] = [];
+  const check = createSelfCheck(line => lines.push(line), 2, 1);
+  check.record({ platform: 'test', sessionId: 's:a', messageId: 'b', content: 'first' }, 'first');
+  check.record({ platform: 'test', sessionId: 's', messageId: 'a:b', content: 'second' }, 'second');
+  check.settle('s:a', 'b', 'first');
+  check.settle('s', 'a:b', 'second');
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toContain('一致=2');
+});
+
+function groupPhase() {
+  return phaseData({
+    platform: 'test',
+    sessionType: 'group',
+    sessionId: 'group',
+    userId: '1',
+    selfId: '2',
+    content: '早',
+  });
+}
+
+it('评分请求按码点计名字长度，保留 32 个码点的别名，略过 33 个的', async () => {
+  const { app, host } = await boot();
+  let names: string[] = [];
+  host.provide.use(network, {
+    fetchFixed: async (_id: string, _url: string, init: RequestInit) => {
+      names = JSON.parse(String(init.body)).selfNames;
+      return Response.json({ logit: 0, threshold: 1 });
+    },
+  } as never);
+  const name = '𠀀'.repeat(32);
+  await app.plugins.register(laya, { externalSidecar: true, triggerNames: `${name},${name}甲` });
+  await host.hooks.use.run('inbound:trigger', groupPhase());
+  expect(names).toEqual([name]);
+});
+
 it('三次收到不带分数的 JSON null 后第四条应走熔断', async () => {
   const { app, host } = await boot();
   let calls = 0;
@@ -33,17 +71,7 @@ it('三次收到不带分数的 JSON null 后第四条应走熔断', async () =>
     },
   } as never);
   await app.plugins.register(laya, { externalSidecar: true });
-  for (let n = 0; n < 4; n++) {
-    const message = {
-      platform: 'test',
-      sessionType: 'group',
-      sessionId: 'group',
-      userId: '1',
-      selfId: '2',
-      content: '早',
-    };
-    await host.hooks.use.run('inbound:trigger', phaseData(message));
-  }
+  for (let n = 0; n < 4; n++) await host.hooks.use.run('inbound:trigger', groupPhase());
   expect(calls).toBe(3);
 });
 

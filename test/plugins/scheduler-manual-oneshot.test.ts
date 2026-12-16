@@ -8,6 +8,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { cronEngineStub, provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -97,10 +98,7 @@ describe('scheduler 手动执行没到点的一次性任务', () => {
   it('到点那次还在执行时手动执行：不再执行，任务留在表上直到那次执行完', async () => {
     const mem = memoryStorage();
     const { started, service } = await boot(mem, []);
-    let release = () => {};
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const { promise: held, resolve: release } = deferred();
     app?.bind({ events }).events.use.on('scheduler:job:start', () => held);
     // runAt 已过：排 0ms 定时器，下一轮就执行，停在开始事件上
     service.addJob(job('dyn', new Date(Date.now() - 1000).toISOString()));

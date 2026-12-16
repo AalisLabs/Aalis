@@ -118,7 +118,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 | `externalSidecar` | boolean | `false` | 侧车由外部启动（系统服务或手动启动的）：打开后本插件不启动侧车进程，只按 `endpoint` 连接；关着时由本插件启动并托管侧车 |
 | `sidecarDir` | string | `''` | 侧车目录的绝对路径（布局见「侧车目录」）。`externalSidecar` 关着时必填，由本插件托管侧车，端口取 `endpoint` 的（见「托管侧车」）；打开时不用 |
 | `timeoutMs` | number | `1000` | 单次请求的超时（毫秒），含读完响应体；超时计一次失败。诊断项探活用同一个超时 |
-| `historyRows` | number | `80` | 窗口行数，只算 user / assistant 且正文是字符串的行：从 memory 取 `historyRows × 2` 行，过滤后留最后 `historyRows` 行（取法见「判定流程」第 8 步） |
+| `historyRows` | number | `80` | 窗口行数，只计正文是字符串的 `user` 和 `assistant` 行（取法见「判定流程」第 8 步） |
 
 生效范围与开口阈值可按会话设（平台档、平台类型档、场所、本会话，见会话设置），每条消息按会话现读；其余字段只在插件配置里。
 

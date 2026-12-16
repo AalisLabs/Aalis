@@ -3,13 +3,12 @@ import { authority, type Judgment } from '../../packages/api-authority/src/index
 import type { AccessVerdict } from '../../packages/api-session-manager/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { provideSchedulerDeps, provideSchedulerTools } from '../fixtures/scheduler.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -42,14 +41,7 @@ async function setup(config: Record<string, unknown> = {}) {
   provideEvents(app);
   const host = app.bind({ provide, services });
   host.provide.use(storage, memoryStorage().service as never);
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  host.provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => void handlers.delete(tool.definition.function.name);
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const handlers = provideSchedulerTools(host.provide.use);
   /** 交给会话管理判的目标与动作，按先后 */
   const asked: Array<[unknown, string]> = [];
   host.provide.use(sessionManager, {

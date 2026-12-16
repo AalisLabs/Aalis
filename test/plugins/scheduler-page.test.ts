@@ -18,6 +18,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -420,14 +421,14 @@ describe('行上的动作', () => {
 
   it('立即执行：这一轮还没执行完时回错误，不说已执行；那一轮照常完成', async () => {
     await withScheduler(async ({ host, pages, create, jobs }) => {
-      let release!: () => void;
-      const held = new Promise<void>(resolve => {
-        release = resolve;
-      });
+      const { promise: held, resolve: release } = deferred();
       host.events.use.on('scheduler:job:start', () => held);
       await create({ ...base, interval: 3600 });
       const first = pages.act('scheduler', 'triggerJob', { rowKey: 'j' });
       await vi.waitFor(() => expect(jobs().find(j => j.name === 'j')?.running).toBe(true));
+      const [row] = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
+      expect(toSource(row)).toMatchObject({ status: { text: '执行中', state: 'running' }, pausable: false });
+      expect(row.nextRun).toBeUndefined();
       expect(toSource(await pages.act('scheduler', 'triggerJob', { rowKey: 'j' }))).toEqual(
         refused(500, '任务 j 正在执行，这次没有再触发'),
       );
@@ -495,14 +496,8 @@ describe('激活中的页面', () => {
         onceFired: {},
       }),
     });
-    let reading!: () => void;
-    const started = new Promise<void>(resolve => {
-      reading = resolve;
-    });
-    let release!: () => void;
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const { promise: started, resolve: reading } = deferred();
+    const { promise: held, resolve: release } = deferred();
     host.provide.use(storage, {
       ...store.service,
       async readFile(uri: string) {
@@ -750,7 +745,11 @@ describe('读不出来与没排上的提示', () => {
           refused(500, '任务不存在或未启用，不能恢复'),
         );
         const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
-        expect(rows.find(row => row.name === 'tz-off')).toMatchObject({ resumable: false, enabled: false });
+        expect(toSource(rows.find(row => row.name === 'tz-off'))).toMatchObject({
+          status: { text: '禁用', state: 'inactive' },
+          resumable: false,
+          enabled: false,
+        });
       },
       {
         jobs: [
@@ -843,6 +842,8 @@ describe('固定间隔的上下限', () => {
           ['stored', 0],
         ]);
         await vi.advanceTimersByTimeAsync(50);
+        const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
+        for (const row of rows) expect(toSource(row)).toMatchObject({ status: { text: '没排上' }, pausable: false });
         expect(started, '每毫秒触发的话 50 毫秒里会执行 50 次').toEqual([]);
 
         service.addJob({ ...base, name: 'five', interval: 5 });
@@ -854,7 +855,7 @@ describe('固定间隔的上下限', () => {
           { ...task, name: 'static-every', cron: '@every 1s' },
         ],
         persisted: {
-          jobs: [{ ...task, name: 'stored', interval: 1, enabled: true, people: ['webui:console'] }],
+          jobs: [{ ...task, name: 'stored', interval: 1, enabled: true, paused: true, people: ['webui:console'] }],
           onceFired: {},
         },
       },
@@ -924,6 +925,7 @@ describe('计划任务给人看的出口按读者的语言', () => {
     en: [
       'Scheduled task “tz” could not be scheduled and will not run',
       "Fix this task's scheduling method or timeZone in the configuration file; it takes effect once saved. Reason: Invalid time zone: Mars/Olympus",
+      'Not scheduled',
       'Ran every',
       'Succeeded',
       'One of cron, fixed interval, one-time run at and run once after X seconds must be filled in',
@@ -931,6 +933,7 @@ describe('计划任务给人看的出口按读者的语言', () => {
     'zh-CN': [
       '计划任务「tz」没有排上，不会运行',
       '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：非法时区：Mars/Olympus',
+      '没排上',
       '已执行 every',
       '成功',
       'cron、固定间隔、一次性运行时间、X 秒后执行必须填写其中之一',
@@ -944,11 +947,15 @@ describe('计划任务给人看的出口按读者的语言', () => {
       async ({ pages, create }) => {
         const [notice] = pages.notices();
         const ran = await pages.act('scheduler', 'triggerJob', { rowKey: 'every' });
-        const rows = await pages.data<Array<{ name: string; lastResult: string }>>('scheduler', 'jobs');
+        const rows = await pages.data<Array<{ name: string; lastResult: string; status: { text: string } }>>(
+          'scheduler',
+          'jobs',
+        );
         const missing = await create({ name: 'zz-none', sessionId: 'internal', content: 'x' });
         expect([
           renderIn(notice.title, language),
           renderIn(notice.detail, language),
+          renderIn(rows.find(row => row.name === 'tz')?.status.text, language),
           renderIn((ran.body as { message: string }).message, language),
           renderIn(rows.find(row => row.name === 'every')?.lastResult, language),
           renderIn((missing.body as { error: string }).error, language),

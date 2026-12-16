@@ -58,6 +58,7 @@ export default defineLocale<Source>()({
   nameEmpty: 'The name cannot be empty.',
   nameTooLong: 'The name is too long (over 214 characters).',
   nameSpace: 'The name cannot contain spaces.',
+  reservedName: 'npm reserves node_modules and favicon.ico.',
   nameUppercase: 'The name must be all lowercase (an npm package name rule, such as my-bot).',
   scopeFormat: 'A scoped package name is written @scope/name.',
   scopeInvalid:
@@ -100,6 +101,7 @@ export default defineLocale<Source>()({
   morePluginsWebui:
     'More plugins: search for and install them in the WebUI plugin market after starting; or npm install @aalis/plugin-<name>, then restart the instance or use Rescan plugin folders in the plugin area.',
   morePlugins: 'More plugins: npm install @aalis/plugin-<name>; they load after you restart the instance.',
+  startFailed: 'Could not start npm ({error}). Check that npm is on PATH and executable.',
   installFailed: 'npm install failed: {reason}',
   diskReason: 'Not enough disk space (ENOSPC).',
   diskFix: '  Free up some space and install again.',

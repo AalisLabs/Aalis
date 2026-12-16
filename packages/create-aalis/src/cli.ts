@@ -427,11 +427,6 @@ const STATIC_OTHERS = [
   'websearch-serper',
 ].map(s => `@aalis/plugin-${s}`);
 
-interface CatalogEntry {
-  name: string;
-  official: boolean;
-}
-
 /** 检索结果里的一个包 */
 interface Found {
   package: { name: string; keywords?: string[] };
@@ -441,15 +436,11 @@ function namesWithKeyword(objects: Found[], keyword: string): string[] {
   return objects.filter(o => o.package.keywords?.includes(keyword)).map(o => o.package.name);
 }
 
-/**
- * npm search 响应 → 插件目录条目。脚手架只收**可装功能插件**。
- *
- * 逐条核对关键词。系统沙箱随模板安装，不列为可选功能。
- */
-export function toPluginCatalog(data: { objects?: Found[] }): CatalogEntry[] {
-  return namesWithKeyword(data.objects ?? [], AALIS_KEYWORD)
-    .filter(name => !/^plugin-(code-)?sandbox-/.test(name.replace(/^@[^/]+\//, '')))
-    .map(name => ({ name, official: name.startsWith('@aalis/') }));
+/** full 档只枚举官方功能插件，系统沙箱随模板安装。 */
+export function toPluginCatalog(objects: Found[]): string[] {
+  return namesWithKeyword(objects, AALIS_KEYWORD).filter(
+    name => name.startsWith('@aalis/') && !/^@aalis\/plugin-(code-)?sandbox-/.test(name),
+  );
 }
 
 // ── 输入校验（纯函数，便于单测；交互层在出错时重问而非静默吞）──────────
@@ -499,6 +490,7 @@ export function validateNpmName(name: string): ValidationResult {
   if (name.length > 214) return { ok: false, error: t('nameTooLong') };
   if (/\s/.test(name)) return { ok: false, error: t('nameSpace') };
   if (name !== name.toLowerCase()) return { ok: false, error: t('nameUppercase') };
+  if (name === 'node_modules' || name === 'favicon.ico') return { ok: false, error: t('reservedName') };
   let pkg = name;
   if (name.startsWith('@')) {
     const m = name.match(/^@([^/]+)\/(.+)$/);
@@ -646,9 +638,9 @@ async function search(registry: string, keyword: string): Promise<Found[] | null
 }
 
 /** 实时查 npm 的 aalis-plugin 目录；失败返回 null（调用方回退静态表）。 */
-async function fetchCatalog(registry: string): Promise<CatalogEntry[] | null> {
+async function fetchCatalog(registry: string): Promise<string[] | null> {
   const objects = await search(registry, AALIS_KEYWORD);
-  return objects && toPluginCatalog({ objects });
+  return objects && toPluginCatalog(objects);
 }
 
 /**
@@ -1036,17 +1028,22 @@ const INSTALL_FAILURES: Array<{
   },
 ];
 
-/** npm install 失败后给用户的说明：认得出的写明原因与修法，认不出的指向上面 npm 的报错；都带重试命令与日志位置 */
-export function describeInstallFailure(stderr: string, dir: string): TextRef {
+/** 安装失败时说明原因和修法，认不出的错误指向 npm 的报错。都给出重试命令，有日志位置时附上。 */
+export function describeInstallFailure(failure: string | Error, dir: string): TextRef {
   let explanation: TextRef[] | undefined;
-  for (const failure of INSTALL_FAILURES) {
-    const found = failure.match.exec(stderr);
-    if (!found) continue;
-    explanation = failure.explain(stderr, found);
-    break;
+  let log: string | undefined;
+  if (typeof failure === 'string') {
+    for (const rule of INSTALL_FAILURES) {
+      const found = rule.match.exec(failure);
+      if (!found) continue;
+      explanation = rule.explain(failure, found);
+      break;
+    }
+    log = /A complete log of this run can be found in:\s*(\S+)/.exec(failure)?.[1];
+  } else {
+    explanation = [t('startFailed', { error: failure.message })];
   }
   const [reason, ...fixes] = explanation ?? [t('unknownReason')];
-  const log = /A complete log of this run can be found in:\s*(\S+)/.exec(stderr)?.[1];
   return textLines([
     t('installFailed', { reason }),
     ...fixes,
@@ -1060,10 +1057,10 @@ export function describeInstallFailure(stderr: string, dir: string): TextRef {
 const STDERR_TAIL = 32 * 1024;
 
 /** 装依赖：npm 的输出照常显示在终端，stderr 另留末尾一段，失败时据此认原因 */
-function npmInstall(dir: string): Promise<{ ok: true } | { ok: false; stderr: string }> {
-  return new Promise((done, fail) => {
+export async function npmInstall(dir: string): Promise<TextRef | undefined> {
+  const failure = await new Promise<string | undefined>((done, fail) => {
     const child = spawn('npm', ['install'], {
-      cwd: dir,
+      cwd: resolve(dir),
       stdio: ['inherit', 'inherit', 'pipe'],
       shell: process.platform === 'win32',
     });
@@ -1074,8 +1071,9 @@ function npmInstall(dir: string): Promise<{ ok: true } | { ok: false; stderr: st
       tail = (tail + chunk).slice(-STDERR_TAIL);
     });
     child.on('error', fail);
-    child.on('close', code => done(code === 0 ? { ok: true } : { ok: false, stderr: tail }));
-  });
+    child.on('close', code => done(code === 0 ? undefined : tail));
+  }).catch((err: Error) => err);
+  return failure === undefined ? undefined : describeInstallFailure(failure, dir);
 }
 
 // ── 主流程 ──────────────────────────────────────────────────
@@ -1183,11 +1181,11 @@ export async function collect(
   let probe: OllamaProbe | null = null;
   if (tier === 'full') {
     // 插件目录：只有 full 档用它枚举全部官方插件，其余各档的插件是固定的
-    const official = (await fetchCatalog(o.registry))?.filter(e => e.official).map(e => e.name);
+    const official = await fetchCatalog(o.registry);
     if (!official) console.warn(show(t('catalogOffline')));
     // 镜像源多不支持检索，却照样回 200 与空结果：不提示的话 full 档会悄悄少装
     else if (official.length === 0) console.warn(show(t('catalogEmpty', { registry: o.registry })));
-    plan = { tier, catalog: official ?? null };
+    plan = { tier, catalog: official };
   } else if (tier !== 'bare') {
     probe = await probeOllama(o.host ?? OLLAMA_DEFAULT);
     if (probe) console.log(show(t(probe.chat ? 'ollamaFound' : 'ollamaFoundNoChat', { base: probe.base })));
@@ -1343,8 +1341,8 @@ async function main(): Promise<void> {
   const install = !args.includes('--no-install');
   if (install) {
     console.log(`\n${say(t('installing'))}\n`);
-    const result = await npmInstall(targetDir);
-    if (!result.ok) fail(`\n${say(describeInstallFailure(result.stderr, projectName))}`);
+    const failure = await npmInstall(projectName);
+    if (failure) fail(`\n${say(failure)}`);
   }
   const ollama = plan.tier === 'minimal' || plan.tier === 'standard' ? ollamaSteps(plan.picks, answers.probe) : [];
   console.log(`\n${say(renderNextSteps({ dir: projectName, installed: install, enabled, ollama, tier: plan.tier }))}`);

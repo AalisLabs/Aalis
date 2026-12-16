@@ -136,7 +136,6 @@ export function superviseSidecar(o: SidecarOptions): Sidecar {
   let exited: Promise<void> = Promise.resolve();
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let restarts = 0;
-  let backoff = BACKOFF_BASE_MS;
 
   /** 首次启动：地址上已有侧车（系统服务、手动启动的）就不启动，再启动一个只会绑定端口失败。探测随停止中止 */
   async function boot(): Promise<void> {
@@ -160,11 +159,9 @@ export function superviseSidecar(o: SidecarOptions): Sidecar {
     if (stopping.signal.aborted) return;
     if (readyAt !== undefined && Date.now() - readyAt >= STABLE_MS) {
       restarts = 0;
-      backoff = BACKOFF_BASE_MS;
     }
     restarts++;
-    const delay = backoff;
-    backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+    const delay = Math.min(BACKOFF_BASE_MS * 2 ** (restarts - 1), BACKOFF_MAX_MS);
     state = { kind: 'waiting', until: Date.now() + delay, reason, restarts };
     o.onExit(t('restartIn', { reason, seconds: delay / 1000 }), restarts === 1);
     // 重启不再探地址：旧进程刚退出，端口若被别的进程占着，侧车以绑定端口失败退出，照常退避重试

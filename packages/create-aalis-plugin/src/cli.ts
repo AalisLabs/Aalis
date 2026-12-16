@@ -64,7 +64,8 @@ export function validateNpmName(name: string): { ok: true } | { ok: false; error
   if (name.length > 214) return { ok: false, error: t('nameTooLong') };
   if (/\s/.test(name)) return { ok: false, error: t('nameSpace') };
   if (name !== name.toLowerCase()) return { ok: false, error: t('nameUppercase') };
-  if (['root', 'constructor', 'prototype'].includes(name)) return { ok: false, error: t('reservedName') };
+  if (['root', 'constructor', 'prototype', 'node_modules', 'favicon.ico'].includes(name))
+    return { ok: false, error: t('reservedName') };
   let pkg = name;
   if (name.startsWith('@')) {
     const m = name.match(/^@([^/]+)\/(.+)$/);

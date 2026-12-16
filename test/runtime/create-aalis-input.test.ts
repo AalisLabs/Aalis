@@ -76,6 +76,10 @@ describe('validateNpmName（create-aalis 项目名 = 生成 package.json name）
 });
 
 describe('create-aalis-plugin: validateNpmName 与 create-aalis 行为一致', () => {
+  it.each(['node_modules', 'favicon.ico'])('两个脚手架都拒绝 npm 保留名 %s', name => {
+    expect([validateNpmName(name).ok, validatePluginName(name).ok]).toEqual([false, false]);
+  });
+
   it('同样规则（两个脚手架各留一份实现，须同步）', () => {
     for (const n of ['my-plugin', 'MyPlugin', 'my plugin', '@scope/p', '@bad scope/p', '']) {
       expect(validatePluginName(n).ok, n).toBe(validateNpmName(n).ok);

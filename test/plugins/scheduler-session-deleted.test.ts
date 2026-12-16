@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agent } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -18,7 +17,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { provideSchedulerAgent, provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -142,10 +141,7 @@ async function boot(
   );
   host.provide.use(memory, mem as never);
   // agent 的替身：定时任务必需它；会话管理删会话时经它的 clearing 按住这个会话，替身直接清
-  host.provide.use(agent, {
-    arrive: async () => {},
-    clearing: (_ids: unknown, clear: () => Promise<unknown>) => clear(),
-  } as never);
+  provideSchedulerAgent(host.provide.use);
   const cron = cronDouble();
   host.provide.use(cronEngine, cron.service as never);
   host.provide.use(webuiServer, pages.service);

@@ -10,7 +10,7 @@ npm create aalis-plugin@latest my-plugin -- --yes --registry <源地址>   # 全
 npm create aalis-plugin@latest my-plugin -- --yes --lang en              # 原文语言写英文（zh-CN 或 en），终端也按它显示
 ```
 
-终端里的文字按系统语言显示（中文或英文，别的语言按英文）；没给 `--lang` 时问原文语言，缺省按系统语言。
+`--lang` 同时指定终端显示语言和插件原文语言。省略时，终端按系统语言显示（中文或英文，其他语言用英文）。交互模式会询问原文语言，默认采用显示语言，`--yes` 直接采用默认值。
 
 ## 提供 / 依赖
 

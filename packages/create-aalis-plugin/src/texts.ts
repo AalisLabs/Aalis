@@ -25,7 +25,7 @@ const SOURCE = {
   scopeFormat: 'scope 包名格式应为 @scope/name。',
   scopeInvalid: 'scope「{scope}」非法（须以小写字母/数字开头，仅含 a-z 0-9 . _ -）。',
   nameLeadingDot: '名称不能以 . 或 _ 开头。',
-  reservedName: '插件名不能使用 root、constructor 或 prototype。',
+  reservedName: '插件名不能使用 root、constructor、prototype、node_modules 或 favicon.ico。',
   nameChars: '名称只能含小写字母、数字、- . _，且以字母或数字开头（如 my-plugin）。',
   badPackageName: '非法包名「{name}」：{error}',
   dirExists: '目录已存在：{dir}：换一个插件名，或先移走这个目录',
