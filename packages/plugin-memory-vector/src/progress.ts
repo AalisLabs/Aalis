@@ -1,8 +1,8 @@
 // 每次选中一个记忆后端，按会话从进度 W 之后顺序读历史。事件只通知位置，排队也只记位置，
-// 开始向量化前再读这一条。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
+// 开始向量化前再读这一毫秒的全部消息。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
 // 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，
 // 停用或换后端时保留未完成的位置，下次启动继续。
-import type { MemoryService } from '@aalis/api-memory';
+import type { HistoryEntry, MemoryService } from '@aalis/api-memory';
 import type { VectorStoreService } from '@aalis/api-vectorstore';
 import type { Logger } from '@aalis/core';
 import { type Message, settledBefore, WellKnownMetadataKeys } from '@aalis/schema-message';
@@ -15,6 +15,21 @@ const REWRITE_UNSUPPORTED = '当前向量存储不支持按条件删除，改写
 
 export function isTimestamp(value: unknown): value is number {
   return Number.isSafeInteger(value);
+}
+
+export const PAGE_SIZE = 500;
+
+// readEntries 会带齐页尾同一毫秒的消息。按组校验，坏记录之前的完整位置仍能收录。
+export function* historyGroups(page: HistoryEntry[], after: number) {
+  for (let i = 0; i < page.length; ) {
+    const first = page[i++].message;
+    const timestamp = first.timestamp;
+    if (!isTimestamp(timestamp) || timestamp <= after) throw new Error('历史时间戳无效');
+    const messages = [first];
+    while (page[i]?.message.timestamp === timestamp) messages.push(page[i++].message);
+    yield { timestamp, messages };
+    after = timestamp;
+  }
 }
 
 interface ProgressDeps {
@@ -31,6 +46,7 @@ interface ProgressDeps {
   maxQueueSize: number;
   logger: Logger;
   signal: AbortSignal;
+  backendSignal: AbortSignal;
 }
 
 class Session {
@@ -81,7 +97,8 @@ const position = (s: Session, ts: number) => `${s.id}\n${ts}`;
 const arrived = (m: Message) => m.metadata?.[WellKnownMetadataKeys.Arrived] === true;
 
 export function createProgress(deps: ProgressDeps) {
-  const { memory: mem, logger, signal, concurrency, maxQueueSize } = deps;
+  const { memory: mem, logger, concurrency, maxQueueSize } = deps;
+  const signal = AbortSignal.any([deps.signal, deps.backendSignal]);
   const sessions = new Map<string, Session>();
   const waiting = new Set<string>();
   // jobs 供清理按范围撤销，含等空位、队列内和在途的所有位置。每个位置只有一笔能开始向量化。
@@ -160,30 +177,42 @@ export function createProgress(deps: ProgressDeps) {
     const { session: s, timestamp, rewrite } = job;
     job.controller = new AbortController();
     const sessionId = s.id;
-    const active = AbortSignal.any([signal, job.controller.signal]);
+    let active = AbortSignal.any([signal, job.controller.signal]);
     try {
       if (rewrite?.saved) await rewrite.saved;
-      // 读单条期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
-      let message: Message | undefined;
+      // 重读这一组期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
+      let group: HistoryEntry[];
       do {
         if (active.aborted) return;
         job.changed = false;
-        [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
+        const page = await mem.readEntries(sessionId, { after: timestamp - 1, limit: 1 });
+        group = page.filter(({ message }) => message.timestamp === timestamp && !arrived(message));
       } while (job.changed);
-      if (active.aborted || message?.timestamp !== timestamp || arrived(message)) return;
+      if (!group.length) return;
       detach(job, key);
-      const entry = deps.indexable(message) ? await deps.embed(sessionId, message, active) : undefined;
-      if (active.aborted || (!entry && !rewrite)) return;
+      const entries = [];
+      for (const { message } of group) {
+        if (active.aborted) return;
+        if (!deps.indexable(message)) continue;
+        const entry = await deps.embed(sessionId, message, active);
+        if (entry) entries.push(entry);
+      }
+      if (active.aborted || (!entries.length && !rewrite)) return;
       const store = deps.store();
       job.writing = true;
       if (store.deleteByFilter) {
+        // 改写一旦开始删，停用就等它写完。换后端、清理和回滚仍撤销这一笔。
+        if (rewrite) active = AbortSignal.any([deps.backendSignal, job.controller.signal]);
         const deleted = await store.deleteByFilter({ sessionId, timestamp });
         if (active.aborted || (!deleted && rewrite && !rewrite.insert)) return;
       } else if (rewrite) {
         logger.warn(REWRITE_UNSUPPORTED);
         return;
       }
-      if (entry) await store.add(entry.vec, entry.metadata);
+      for (const entry of entries) {
+        if (active.aborted) return;
+        await store.add(entry.vec, entry.metadata);
+      }
       await store.save();
     } catch (err) {
       if (!active.aborted) logger.warn(`向量收录失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
@@ -302,29 +331,31 @@ export function createProgress(deps: ProgressDeps) {
           await waitRoom();
           continue;
         }
-        const version = s.version;
+        const { version, cursor: after } = s;
+        const stale = () => stopped(s) || version !== s.version;
         s.again = false;
-        const page = await mem.getMessagesBySessionRange(s.id, s.cursor + 1, Number.MAX_SAFE_INTEGER);
+        const page = await mem.readEntries(s.id, { after, limit: PAGE_SIZE });
         if (!page.length && !s.again) break;
-        for (const message of page) {
-          while (full() && !stopped(s) && version === s.version) await waitRoom();
-          if (stopped(s) || version !== s.version) break;
-          const ts = message.timestamp;
-          if (!isTimestamp(ts) || ts <= s.cursor) throw new Error('历史时间戳无效');
-          s.cursor = ts;
-          const cut = settledBefore([message]);
+        positions: for (const { timestamp: ts, messages } of historyGroups(page, after)) {
+          while (full() && !stale()) await waitRoom();
+          if (stale()) break;
+          const cut = settledBefore(messages);
           if (cut > -Infinity) {
             for (const pending of s.arrived) {
               if (pending >= cut) break;
               s.arrived.delete(pending);
-              s.pending.delete(pending);
+              // 归档可能已去掉标记，定稿通知还在等附件描述。由收录任务重读后判定。
+              await enqueue(s, pending);
+              if (stale()) break positions;
             }
           }
+          s.cursor = ts;
           const final = s.finalized.delete(ts);
-          if (deps.indexable(message)) {
+          const candidates = messages.filter(deps.indexable);
+          if (candidates.length) {
             s.pending.add(ts);
             s.order.push(ts);
-            if (arrived(message) && !final) s.arrived.add(ts);
+            if (!final && candidates.some(arrived)) s.arrived.add(ts);
             else await enqueue(s, ts);
           }
           advance(s);
@@ -373,10 +404,8 @@ export function createProgress(deps: ProgressDeps) {
 
   function reset(s: Session) {
     s.version++;
-    s.start = s.cursor;
     s.arrived.clear();
     s.finalized.clear();
-    s.deleted.clear();
     s.pending.clear();
     s.order.length = s.head = 0;
   }
@@ -432,7 +461,11 @@ export function createProgress(deps: ProgressDeps) {
     async historyCleared(id?: string) {
       await ready;
       for (const s of sessions.values()) {
-        if (id === undefined || s.id === id) reset(s);
+        if (id !== undefined && s.id !== id) continue;
+        // 只有清历史才改变哪些位置允许按插入重收。
+        s.start = s.cursor;
+        s.deleted.clear();
+        reset(s);
       }
       await discard(job => (id === undefined || job.session.id === id) && !job.work);
     },
@@ -449,21 +482,27 @@ export function createProgress(deps: ProgressDeps) {
       };
     },
     async clear(id: string | undefined, withHistory: boolean) {
-      await ready;
+      if (!loaded) await ready;
       if (!loaded) throw new Error('无法读取向量收录进度');
-      const writes = discard(job => id === undefined || job.session.id === id);
-      // 暂停时就取各会话的末尾。若等写库或逐个会话读取，等待期间的新消息也会被清掉。
+      // 恢复中的重做任务也要撤销，取历史末尾不等恢复结束。
+      const writes = ready.then(() => discard(job => id === undefined || job.session.id === id));
       const ends = new Map<Session, number | undefined>();
+      async function takeEnd(key: string) {
+        const s = session(key);
+        ends.set(s, (await mem.getFullHistory(key, 1))[0]?.timestamp);
+      }
       try {
-        const ids = id === undefined ? new Set([...sessions.keys(), ...waiting, ...(await mem.listSessions())]) : [id];
-        await Promise.all(
-          Array.from(ids, async key => {
-            // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
-            if (withHistory && !sessions.has(key) && !waiting.has(key)) return;
-            const s = session(key);
-            ends.set(s, (await mem.getFullHistory(key, 1))[0]?.timestamp);
-          }),
-        );
+        if (id === undefined) {
+          // 已知会话立即取末尾，枚举只补其余会话，两边互不等待。
+          const known = new Set([...sessions.keys(), ...waiting]);
+          await Promise.all([
+            ...Array.from(known, takeEnd),
+            mem.listSessions().then(ids => Promise.all(ids.filter(key => !known.has(key)).map(takeEnd))),
+          ]);
+        } else if (!withHistory || sessions.has(id) || waiting.has(id)) {
+          // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
+          await takeEnd(id);
+        }
       } finally {
         await writes;
       }

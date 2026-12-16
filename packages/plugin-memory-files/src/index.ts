@@ -74,14 +74,14 @@ function idOf(name: string): string | undefined {
   }
 }
 
-/** 目录 dir 下以 ext 结尾、由 id 转义出来的文件名还原成的 id（手放进来的别的文件不算）；目录不在时为空 */
-async function idsIn(dir: string, ext: string): Promise<string[]> {
-  const ids: string[] = [];
+/** 只列能按转义规则还原 id 的文件，按需返回 id 或完整文件名。目录不在时为空 */
+async function namesIn(dir: string, ext: string, result: 'id' | 'file' = 'id'): Promise<string[]> {
+  const names: string[] = [];
   for (const name of (await ifPresent(readdir(dir))) ?? []) {
     const id = name.endsWith(ext) ? idOf(name.slice(0, name.length - ext.length)) : undefined;
-    if (id !== undefined) ids.push(id);
+    if (id !== undefined) names.push(result === 'file' ? name : id);
   }
-  return ids;
+  return names;
 }
 
 /**
@@ -92,7 +92,8 @@ async function idsIn(dir: string, ext: string): Promise<string[]> {
 const queues = new Map<string, Promise<void>>();
 
 function serial<T>(file: string, task: () => Promise<T>): Promise<T> {
-  const result = (queues.get(file) ?? Promise.resolve()).then(task);
+  // 全部清空排在 messages 目录上，随后排入的会话操作也要等它。
+  const result = Promise.all([queues.get(file), queues.get(dirname(file))]).then(task);
   // 队尾只定先后，结果与错误经 result 交给调用方
   const tail = result.then(
     () => {},
@@ -233,7 +234,6 @@ const rowOf = (file: string, { message, archived }: Entry, start: number, end: n
 });
 
 /** 两列按时间排好的行合成一列，同毫秒 a 的在前（a 是归档文件的行时，排出的即完整历史的次序） */
-const timeOf = (row: Row) => row.ts;
 function merge<T>(a: readonly T[], b: readonly T[], time: (item: T) => number): T[] {
   const out: T[] = [];
   let i = 0;
@@ -661,12 +661,8 @@ class FilesMemoryService implements MemoryService {
     const entry: Entry = { message: storedMessage(message), archived: false };
     const line = toLine(entry);
     await this.queued(sessionId, async session => {
-      session.active = afterAppend(
-        await this.active(sessionId, session),
-        [entry],
-        [line],
-        await appendText(this.activeFile(sessionId), line),
-      );
+      const active = await this.active(sessionId, session);
+      session.active = afterAppend(active, [entry], [line], await appendText(active.file, line));
     });
   }
 
@@ -719,14 +715,17 @@ class FilesMemoryService implements MemoryService {
     });
   }
 
+  private async activeIds() {
+    const dir = join(this.dir, 'messages');
+    await queues.get(dir);
+    return namesIn(dir, '.jsonl');
+  }
+
   listSessions() {
     return this.track(async () => {
       // messages/ 与 archive/ 下的会话文件，只列有消息的：两个文件都没有一行（空文件、只有空行）的不算。一个个建位置表，不同时
       // 读进几个会话
-      const ids = new Set([
-        ...(await idsIn(join(this.dir, 'messages'), '.jsonl')),
-        ...(await idsIn(join(this.dir, 'archive'), '.jsonl')),
-      ]);
+      const ids = new Set([...(await this.activeIds()), ...(await namesIn(join(this.dir, 'archive'), '.jsonl'))]);
       const listed: string[] = [];
       for (const id of ids) {
         const size = await this.queued(
@@ -777,26 +776,16 @@ class FilesMemoryService implements MemoryService {
 
   /** 只删各会话的消息文件（含归档）；元数据由归属插件经 memory:clear 自行清理（见 api-memory 的 clearAll 契约） */
   clearAll() {
-    return this.track(async () => {
-      // 只删 .jsonl：同目录的临时文件属于在途的重写，删掉它那次换上就失败。两个目录里同名的是同一个会话，排在它的队里删
-      // 首次追加排入队列时文件还可能不存在，先等调用前排入的写入。
-      await Promise.all(
-        [...queues].filter(([file]) => dirname(file) === join(this.dir, 'messages')).map(([, tail]) => tail),
-      );
-      const names = new Set<string>();
-      for (const sub of ['messages', 'archive']) {
-        for (const name of (await ifPresent(readdir(join(this.dir, sub)))) ?? []) {
-          if (name.endsWith('.jsonl')) names.add(name);
+    const dir = join(this.dir, 'messages');
+    // 调用时截取各会话队尾，首次写入可能还没建文件。删除在目录队列里执行，避免等到排在清空之后的会话读写。
+    const pending = [...queues].filter(([file]) => dirname(file) === dir).map(([, tail]) => tail);
+    return serial(dir, async () => {
+      await Promise.all(pending);
+      for (const folder of [join(this.dir, 'archive'), dir]) {
+        for (const name of await namesIn(folder, '.jsonl', 'file')) {
+          await rm(join(folder, name), { force: true });
         }
       }
-      await Promise.all(
-        [...names].map(name =>
-          serial(join(this.dir, 'messages', name), async () => {
-            await rm(join(this.dir, 'archive', name), { force: true });
-            await rm(join(this.dir, 'messages', name), { force: true });
-          }),
-        ),
-      );
       this.sessions.clear();
     });
   }
@@ -873,7 +862,8 @@ class FilesMemoryService implements MemoryService {
       const archive = await this.archive(sessionId, session);
       // 完整历史的最后 limit 条只会出自两边各自的最后 limit 条
       const tail = (index: LineIndex) => index.rows(Math.max(0, index.size - limit));
-      return readRows(last(merge(tail(archive), tail(active), timeOf), limit));
+      const rows = merge(tail(archive), tail(active), row => row.ts);
+      return readRows(last(rows, limit));
     });
   }
 
@@ -925,7 +915,7 @@ class FilesMemoryService implements MemoryService {
         (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
       // 会话就是 messages/ 下的活跃文件
       const excluded = new Set(query.excludeSessionIds);
-      const ids = (await idsIn(join(this.dir, 'messages'), '.jsonl')).filter(id => !excluded.has(id));
+      const ids = (await this.activeIds()).filter(id => !excluded.has(id));
       const found = await Promise.all(
         ids.map(sessionId =>
           this.queued(sessionId, async session => {
@@ -1054,7 +1044,7 @@ class FilesMemoryService implements MemoryService {
 
   private async readMetadataKeys(namespace: string): Promise<string[]> {
     // 命名空间的目录下由键转义出来的 .json：临时文件、手放进来的别的文件不算
-    return (await idsIn(this.metadataDir(namespace), '.json')).sort();
+    return (await namesIn(this.metadataDir(namespace), '.json')).sort();
   }
 
   listMetadataNamespaces() {

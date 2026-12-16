@@ -27,9 +27,9 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { readEntriesOf } from '../fixtures/checkpoint-disk.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { fullCredential, storageDirsIn } from '../fixtures/reach.js';
 import { seedRooms } from '../fixtures/rooms.js';

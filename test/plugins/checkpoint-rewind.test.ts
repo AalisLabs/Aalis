@@ -3,12 +3,8 @@ import type { TurnManifest } from '../../packages/plugin-checkpoint/src/service.
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import {
-  CREDENTIAL,
-  makeCheckpointService,
-  CHECKPOINT_ROOT as ROOT,
-  readEntriesOf,
-} from '../fixtures/checkpoint-disk.js';
+import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════

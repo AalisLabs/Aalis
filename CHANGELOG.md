@@ -662,11 +662,14 @@
 - @aalis/plugin-llm-anthropic：一条流只允许一次 `message_start`。思考、签名与正文增量须与打开的块匹配，思考块的签名和密文须为字符串。工具开始块的非空参数计入首次进度，后续非空参数增量会使调用失败。结束原因缺失或为 `null` 时沿用已报告的值，其他非字符串值会使应答失败。整段和流式调用收到最终用量后断流仍报错，插件按最后一次尝试收到的用量记一次账。
 - @aalis/plugin-llm-ollama：原生应答的 `done` 须为布尔值，终帧缺少结束原因或给出 `null` 时沿用此前报告的值。插件保留工具调用编号，拒绝空白或重复编号，只为缺少编号的调用分配编号。消费方收到终帧内容后提前停止，插件仍按该帧用量记账。带音频的请求保留兼容端点报告的缓存命中与思考用量。
 - @aalis/util-openai-compat、@aalis/plugin-llm-ollama：整段与流式应答的结束原因只接受字符串、`null` 或缺省。兼容应答的 `choices` 非空时，首个候选须为对象。
+- @aalis/plugin-memory-files：全部清空按调用顺序等候已排入的消息读写，后续读写等清空结束。插件只删除文件名可还原会话 id 的活跃与归档文件。
+- @aalis/plugin-memory-vector：收录和扩窗按整毫秒翻页，同一位置的向量一起更新。回合截断点越过等待定稿的位置时，插件重读历史再判断是否收录。已开始删除向量的改写在停用前写完。
+- @aalis/plugin-memory-vector：只清向量保留按插入处理的起点与已删位置，迟到的写入通知不会把本轮已读的消息写回来。全局清空立即取已知会话的历史末尾。默认召回零条时，`memory_recall` 也检查调用是否中止。
 - @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询按满批筛选，同一次查询复用打开的文件，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取消息时忽略存储字段以外的内容，非有限的更新时间按 0 处理。
 - @aalis/schema-message、@aalis/plugin-memory-summary：回合截断点只取安全整数，摘要持续保存截断点较晚的回合记录。每次压缩至少归档一个单位。续问压缩按时间戳和正文核对上文，补写的正文也交给摘要模型。清理作废在途压缩，等快照和写入结束后再删摘要。清理期间拒绝范围内的新压缩，作废任务不再发起模型请求。摘要贡献等本会话归档或回滚结束后再读摘要。
-- @aalis/plugin-memory-vector：收录只使用所选记忆后端的历史。迟到的事件不能恢复已回滚的回复或推进另一后端的进度。清空向量后从历史末尾继续收录，回滚和清空会中止对应的向量化请求。在已读位置重新插入的消息可在重启后恢复收录。`indexing.maxQueueSize` 限制排队条数，队满时暂停读历史，有空位再继续。队列和并发上限的正小数都向上取整。
+- @aalis/plugin-memory-vector：收录只使用所选记忆后端的历史。迟到的事件不能恢复已回滚的回复或推进另一后端的进度。清空向量后从历史末尾继续收录，回滚和清空会中止对应的向量化请求。在已读位置重新插入的消息可在重启后恢复收录。`indexing.maxQueueSize` 限制排队位置数，队满时暂停读历史，有空位再继续。队列和并发上限的正小数都向上取整。
 - @aalis/plugin-memory-vector：主动和被动召回都排除非有限分数，`search.topK` 为负时按 0 处理。
-- @aalis/plugin-memory-vector：切换后端时重读存量模型标记，原后端保留未完成的改写。插件按会话进度顺序读历史，每次向量化前按位置重读最新正文。改写后没有正文时删除向量。回合截断点之前仍未定稿的入站不再阻挡收录进度。插件按读取顺序维护未落定位置，进度推进无需逐条查找最早的时间戳。召回工具声明扩窗条数为整数。损坏的进度和首次启用时刻视为缺失。检索词从末尾按长度选取，未来时间按刚发生计分，空结果也返回检索范围。
+- @aalis/plugin-memory-vector：切换后端时重读存量模型标记，原后端保留未完成的改写。插件按会话进度顺序读历史，每次向量化前按位置重读最新正文。改写后没有正文时删除向量。回合截断点之前的入站重读时仍带到达标记，插件跳过该条并放行进度。插件按读取顺序维护未落定位置，进度推进无需逐条查找最早的时间戳。召回工具声明扩窗条数为整数。损坏的进度和首次启用时刻视为缺失。检索词从末尾按长度选取，未来时间按刚发生计分，空结果也返回检索范围。
 - @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI、DeepSeek、Ollama 与 Anthropic 的流式应答缺少结束标记时调用失败。整份请求仍有图片时，`requireImages` 允许发送。模型用量缺输入或输出时不记账，缓存与思考用量分别受输入与输出限制。
 - @aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI 与 DeepSeek 按完整事件读取流，损坏的数据和冲突的工具调用标识会报错，迟到的标识按位次配对。DeepSeek 跨帧过滤工具标记。Ollama 保留终帧正文与思考，音频请求传递工具及结果，信息日志只记正文长度。模型发现拒绝空名称，Ollama 并发刷新按完整列表登记。Anthropic 在结束事件停止，保留工具开始块内给出的参数，回退后只汇总最终思考。
 - @aalis/api-memory、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`readSince` 保留不足指定条数的前文。`copyMemory` 返回前复核各会话的源条数与末条记录。`archiveSpan` 接受同步核对函数，四个后端都在归档前核对选中记录，正文替换均原样写入美元符号。
@@ -1702,6 +1705,7 @@
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。向量化失败的消息记一条 warn，进度越过该条。入站按存档记下的 `Source` 判。
+- @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。同一位置有消息向量化失败时，插件保留该位置已有的向量，记一条 warn，进度越过该位置。入站按存档记下的 `Source` 判。
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
 - @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。跨会话时先取候选，再逐条按会话管理给出的范围筛选。

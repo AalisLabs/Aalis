@@ -4,7 +4,7 @@ import { expect } from 'vitest';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import type { LocalStat } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import { readEntriesOf } from './memory-entries.js';
 
 /** checkpoint 自己的备份与清单所在的存储地址 */
 export const CHECKPOINT_ROOT = 'ws:/checkpoints';
@@ -161,18 +161,4 @@ export function manifestOf(disk: Map<string, string>, sessionId: string, turnId:
 export function blobOf(disk: Map<string, string>, sessionId: string, turnId: string, path: string): string | undefined {
   const blob = manifestOf(disk, sessionId, turnId)?.files.find(f => f.path === path)?.blob;
   return blob === undefined ? undefined : disk.get(`${CHECKPOINT_ROOT}/${sessionId}/${turnId}/blobs/${blob}`);
-}
-
-/**
- * 记忆的 readEntries 照 stored 现读（替身用）：按时间戳排，晚于 after 的前 limit 条，最后一条所在那一毫秒的整组都带上，都不是
- * 归档的
- */
-export function readEntriesOf(stored: readonly Message[]) {
-  return async (_sessionId: string, { after, limit }: { after?: number; limit: number }) => {
-    const later = stored
-      .filter(m => after === undefined || (m.timestamp as number) > after)
-      .sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
-    const last = later[limit - 1]?.timestamp;
-    return later.filter((m, i) => i < limit || m.timestamp === last).map(message => ({ message, archived: false }));
-  };
 }

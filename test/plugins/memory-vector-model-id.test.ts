@@ -55,7 +55,7 @@ function hit(content: string, modelId?: string, offset = 0): VectorSearchResult 
 }
 
 /**
- * 只实现元数据读写删与 clearAll 的记忆替身；clearAll 按契约只清消息，替身不存消息，故不动元数据（按范围读回空）。
+ * 只实现元数据读写删与 clearAll 的记忆替身；clearAll 按契约只清消息，替身不存消息，故不动元数据（消息读取返回空数组）。
  * `readFailures` 次读取先抛错，`saveFails` 时写入一律抛错，`deleteFails` 时删除一律抛错。计数与出错只对存量标记：收录进度的起点
  * 已记过（启动时只读一次），收录进度照常读写
  */
@@ -80,7 +80,7 @@ function makeMetaMemory(
     async getFullHistory() {
       return [];
     },
-    async getMessagesBySessionRange(): Promise<Message[]> {
+    async readEntries() {
       return [];
     },
     async listMetadata(namespace: string) {

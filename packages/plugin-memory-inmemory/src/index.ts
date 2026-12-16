@@ -295,13 +295,11 @@ class InMemoryFallbackService implements MemoryService {
     metadata: Record<string, unknown>,
   ): Promise<number> {
     const stored = storedValue({ content, metadata });
-    let count = 0;
-    for (const entry of this.sessions.get(sessionId) ?? []) {
-      if (entry.message.timestamp !== timestamp) continue;
-      entry.message = { ...entry.message, ...stored };
-      count++;
-    }
-    return count;
+    const history = this.sessions.get(sessionId) ?? [];
+    const from = lowerBound(history, timestamp);
+    const to = lowerBound(history, timestamp, true);
+    for (let i = from; i < to; i++) history[i].message = { ...history[i].message, ...stored };
+    return to - from;
   }
 
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {

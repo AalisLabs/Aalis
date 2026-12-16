@@ -1,11 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import {
-  CREDENTIAL,
-  makeCheckpointService,
-  CHECKPOINT_ROOT as ROOT,
-  readEntriesOf,
-} from '../fixtures/checkpoint-disk.js';
+import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 
 // ════════════════════════════════════════════════════════════
 // 这个会话能回滚的回合（turns）：有清单的回合，新到旧，各写改没改文件、记没记下对话、文件回滚过还没撤销；它变了就发

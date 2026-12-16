@@ -12,7 +12,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // memory_recall 把回合的中止信号传给 embedding。回合被停下（停止键、禁言等）时模型恰好在调它，
 // 中止不是检索故障：不记「memory_recall 失败」的 warn（被动注入路径同样静默），其它失败照旧告警。
 
-async function setup() {
+async function setup(topK = 5) {
   const warns: string[] = [];
   const logger = {
     debug: () => {},
@@ -46,7 +46,7 @@ async function setup() {
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(memoryVector, {
-    search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
+    search: { topK, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
   });
@@ -65,6 +65,21 @@ describe('plugin-memory-vector: memory_recall 遇回合中止', () => {
       await recall({ query: '上次' }, toolContext({ sessionId: 'webui:s1', signal: abort.signal })),
     );
     expect(out).toEqual({ error: '调用已中止' });
+    expect(recallWarns()).toEqual([]);
+    await app.stop();
+  });
+
+  it('默认召回零条时，等待判定期间取消仍返回中止，正常调用返回空结果', async () => {
+    const { app, recall, recallWarns } = await setup(0);
+    const controller = new AbortController();
+    const ctx = toolContext({ sessionId: 'webui:s1', signal: controller.signal });
+    const pending = recall({ query: '上次' }, ctx);
+    controller.abort();
+    expect(JSON.parse(await pending)).toEqual({ error: '调用已中止' });
+    expect(JSON.parse(await recall({ query: '上次' }, toolContext({ sessionId: 'webui:s1' })))).toMatchObject({
+      ok: true,
+      results: [],
+    });
     expect(recallWarns()).toEqual([]);
     await app.stop();
   });

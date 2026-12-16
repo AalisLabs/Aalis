@@ -42,7 +42,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { createProgress, isTimestamp } from './progress.js';
+import { createProgress, historyGroups, isTimestamp, PAGE_SIZE } from './progress.js';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -153,8 +153,8 @@ type RankedHit = VectorSearchResult & { finalScore: number };
 interface PivotWindow {
   /** 覆盖该会话全部命中点（前后各留缓冲）的消息，按时间升序 */
   sorted: Message[];
-  /** 命中点时间戳 → 在 sorted 中的下标；消息表里找不到（已老化清理）时为 -1 */
-  idxByPivot: Map<number, number>;
+  /** 每个时间戳保留排名最前的命中和它在 sorted 中的下标，历史里找不到时下标为 -1 */
+  pivots: Map<number, { hit: RankedHit; idx: number }>;
 }
 
 type VectorMemoryConfig = ConfigOf<typeof configSchema>;
@@ -256,7 +256,7 @@ function messageKey(sessionId: string, m: Message): string {
   return `${sessionId}|${m.timestamp ?? 0}|${m.role}`;
 }
 
-/** 存在性标记服务：只表明「语义记忆已就绪」，检索本身走 memory 契约 */
+/** 仅标记语义记忆已就绪。检索用 vectorstore，历史扩窗用 memory。 */
 export const semanticMemory = defineService<{ name: string }>('semantic-memory');
 
 /** memory_recall 的权限声明：读的可含别的会话的日志与记忆，范围内 1 级起可用，范围外只限 owner；不弹确认 */
@@ -553,21 +553,21 @@ async function run(caps: Caps): Promise<void> {
     if (!memory.present) return windows;
     const mem = memory.use;
 
-    const sessionPivots = new Map<string, number[]>();
+    const sessionPivots = new Map<string, PivotWindow['pivots']>();
     for (const r of hits) {
       const sid = r.metadata.sessionId as string | undefined;
       const ts = r.metadata.timestamp;
       if (!sid || !isTimestamp(ts)) continue;
       if (!crossSession && sid !== curSessionId) continue;
-      const arr = sessionPivots.get(sid) ?? [];
-      arr.push(ts);
-      sessionPivots.set(sid, arr);
+      if (!sessionPivots.has(sid)) sessionPivots.set(sid, new Map());
+      const pivots = sessionPivots.get(sid)!;
+      if (!pivots.has(ts)) pivots.set(ts, { hit: r, idx: -1 });
     }
 
     for (const [sid, pivots] of sessionPivots) {
       signal?.throwIfAborted();
-      const minTs = Math.min(...pivots);
-      const maxTs = Math.max(...pivots);
+      const minTs = Math.min(...pivots.keys());
+      const maxTs = Math.max(...pivots.keys());
       try {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
@@ -577,19 +577,20 @@ async function run(caps: Caps): Promise<void> {
         async function range(start: number, end: number) {
           const messages: Message[] = [];
           let after = 0;
-          for (let from = start; from <= end && after < count; ) {
-            const page = await mem.getMessagesBySessionRange(sid, from, end, undefined, [...CONTROL_KINDS]);
+          for (let cursor = start - 1; cursor < end && after < count; ) {
+            const page = await mem.readEntries(sid, { after: cursor, limit: PAGE_SIZE });
             signal?.throwIfAborted();
             if (!page.length) break;
-            for (const m of page) {
-              const ts = m.timestamp;
-              if (!isTimestamp(ts) || ts < from || ts > end) throw new Error('历史时间戳无效');
-              if (m.role === 'system') continue;
-              messages.push(m);
-              if (ts < minTs) before++;
-              if (ts > maxTs) after++;
+            for (const { timestamp, messages: group } of historyGroups(page, cursor)) {
+              if (timestamp > end) return messages;
+              cursor = timestamp;
+              for (const m of group) {
+                if (m.role === 'system' || CONTROL_KINDS.includes(m.kind ?? '')) continue;
+                messages.push(m);
+                if (timestamp < minTs) before++;
+                if (timestamp > maxTs) after++;
+              }
             }
-            from = page[page.length - 1].timestamp! + 1;
           }
           return messages;
         }
@@ -601,12 +602,12 @@ async function run(caps: Caps): Promise<void> {
           sorted = previous.concat(sorted);
           start = earlier;
         }
-        const idxByPivot = new Map<number, number>();
-        for (const pivotTs of pivots) {
-          const userIdx = sorted.findIndex(m => m.timestamp === pivotTs && m.role === 'user');
-          idxByPivot.set(pivotTs, userIdx >= 0 ? userIdx : sorted.findIndex(m => m.timestamp === pivotTs));
+        for (const [idx, message] of sorted.entries()) {
+          const pivot = pivots.get(message.timestamp!);
+          if (!pivot) continue;
+          if (pivot.idx < 0 || (message.role === 'user' && sorted[pivot.idx].role !== 'user')) pivot.idx = idx;
         }
-        windows.set(sid, { sorted, idxByPivot });
+        windows.set(sid, { sorted, pivots });
       } catch (err) {
         signal?.throwIfAborted();
         logger.use.warn(`扩展上下文失败 (session=${sid}): ${err instanceof Error ? err.message : String(err)}`);
@@ -674,7 +675,8 @@ async function run(caps: Caps): Promise<void> {
       embed,
       ...cfg.indexing,
       logger: logger.use,
-      signal: AbortSignal.any([lifecycle.use.signal, controller.signal]),
+      signal: lifecycle.use.signal,
+      backendSignal: controller.signal,
     });
     void progress.start();
   }
@@ -849,15 +851,11 @@ async function run(caps: Caps): Promise<void> {
         // 扩窗带出的邻居另不收当前会话里这一轮截断点（第一条输入的位置）之后一到就记下、还没补成最终样子的（见 unsettled）
         const cut = placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY;
 
-        for (const [sid, { sorted, idxByPivot }] of windows) {
+        for (const [sid, { sorted, pivots }] of windows) {
           // 对每个 pivot 取 ±W 条
-          for (const [pivotTs, idx] of idxByPivot) {
+          for (const [pivotTs, { hit, idx }] of pivots) {
             if (idx < 0) {
-              // pivot 在 messages 表里找不到（消息表已清理），从向量 metadata 兜底插入
-              const cand = topResults.find(r => r.metadata.sessionId === sid && r.metadata.timestamp === pivotTs);
-              if (cand && !excluded.has(`${sid}|${pivotTs}`)) {
-                collect(sid, hitMessage(cand, pivotTs));
-              }
+              if (!excluded.has(`${sid}|${pivotTs}`)) collect(sid, hitMessage(hit, pivotTs));
               continue;
             }
             const start = Math.max(0, idx - W);
@@ -878,8 +876,7 @@ async function run(caps: Caps): Promise<void> {
           const sid = r.metadata.sessionId as string | undefined;
           const ts = r.metadata.timestamp as number | undefined;
           if (!sid || ts === undefined) continue;
-          // 注：索引侧只写 user 入站与 assistant 落库回复（event-marker/压缩标记是
-          // role:system，进不了任一写口），这里无需额外过滤控制消息。
+          // 向量元数据把回复标为 assistant，发言和符合收录条件的指令类 notice 标为 user，控制记录不收录。
           const stamp = `${sid}|${ts}`;
           if (excluded.has(stamp) || collectedSidTs.has(stamp)) continue;
           const fakeMsg = hitMessage(r, ts);
@@ -991,7 +988,7 @@ async function run(caps: Caps): Promise<void> {
       const effectiveWindow = Math.min(cfg.contextExpand.window, contextWindow);
       const effectiveCrossSession = cfg.contextExpand.crossSession && crossSession;
 
-      const curSessionId = callCtx.sessionId;
+      const { sessionId: curSessionId, people } = callCtx;
       // scope 只能收窄：传 session 或这个会话关了跨会话召回时只在本会话树里找
       const crossRecall = requestedScope !== 'session' && crossSessionRecallOf(curSessionId, callCtx.platform);
       const scope = crossRecall ? 'all' : 'session';
@@ -1001,13 +998,14 @@ async function run(caps: Caps): Promise<void> {
       // 不留；去掉的不占 topK 名额
       const verdict = await callCtx.approveFor([]);
       if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-      const { people } = callCtx;
       const wide =
+        crossRecall &&
         authority.present &&
         authority.use.authorize(people, { capability: 'tool:memory_recall', level: RECALL_POLICY.level }) === null;
 
       const empty = (message = '无命中') => JSON.stringify({ ok: true, query, scope, results: [], message });
       try {
+        callCtx.signal?.throwIfAborted();
         if (requestedTopK === 0) return empty();
         const storeSize = await vectorstore.use.size();
         callCtx.signal?.throwIfAborted();
@@ -1053,8 +1051,8 @@ async function run(caps: Caps): Promise<void> {
             : [];
         callCtx.signal?.throwIfAborted();
         const cut = settledBefore(records);
-        for (const [sid, { sorted, idxByPivot }] of windows) {
-          for (const [pivotTs, idx] of idxByPivot) {
+        for (const [sid, { sorted, pivots }] of windows) {
+          for (const [pivotTs, { idx }] of pivots) {
             if (idx < 0) continue;
             const start = Math.max(0, idx - effectiveWindow);
             const end = Math.min(sorted.length, idx + effectiveWindow + 1);

@@ -10,6 +10,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -17,7 +18,7 @@ import { deferred } from '../helpers/deferred.js';
 // ════════════════════════════════════════════════════════════
 // 向量记忆停下时放掉排着的、中止在途的；下一次启动（停用之后再启用，或崩溃之后重启）从记下的进度起补收。
 // 进度按会话各记一个（记忆元数据的 memory-vector-progress，键是会话 id）：这个会话里时间戳不超过它、该收录的都已落定。
-// 记忆、向量库与向量化都是内存里的替身，存档由用例直接发它会发的事件；按范围读一页最多 2 条，翻页也走到。
+// 记忆、向量库与向量化都是内存里的替身，存档由用例直接发它会发的事件；按时间读一页最多 2 条，翻页也走到。
 // ════════════════════════════════════════════════════════════
 
 const S = 'onebot:10000:group:20001';
@@ -42,7 +43,7 @@ const replied = (timestamp: number, content: string, extra: Partial<Message> = {
   ...extra,
 });
 
-/** 记忆：会话历史与元数据。按范围读可闸住；进度的写可闸住，并记下同时在写的笔数 */
+/** 记忆：会话历史与元数据。读页可闸住；进度的写可闸住，并记下同时在写的笔数 */
 function fakeMemory() {
   const history = new Map<string, Rec[]>();
   const meta = new Map<string, Record<string, unknown>>();
@@ -52,10 +53,7 @@ function fakeMemory() {
   const writing = { now: 0, most: 0 };
   const put = (sessionId: string, message: Rec) => {
     const list = (history.get(sessionId) ?? []).filter(m => m.timestamp !== message.timestamp);
-    history.set(
-      sessionId,
-      [...list, message].sort((a, b) => a.timestamp - b.timestamp),
-    );
+    history.set(sessionId, [...list, message]);
   };
   const service = {
     async saveMessage(sessionId: string, message: Rec) {
@@ -83,9 +81,10 @@ function fakeMemory() {
     async deleteMetadata(namespace: string, key: string) {
       meta.delete(id(namespace, key));
     },
-    async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number) {
+    async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }) {
       await rangeGate;
-      return (history.get(sessionId) ?? []).filter(m => m.timestamp >= fromTs && m.timestamp <= toTs).slice(0, 2);
+      const read = readEntriesOf(history.get(sessionId) ?? []);
+      return read(sessionId, { after, limit: Math.min(limit, 2) });
     },
   } as unknown as MemoryService;
   return {
@@ -96,7 +95,7 @@ function fakeMemory() {
     progress: (sessionId: string) => meta.get(id(PROGRESS, sessionId))?.upTo as number | undefined,
     setProgress: (sessionId: string, upTo: number) => void meta.set(id(PROGRESS, sessionId), { upTo }),
     setFloor: (at: number) => void meta.set(FLOOR, { at }),
-    /** 闸住按范围读，交回放行 */
+    /** 闸住读页，交回放行 */
     holdRange() {
       const gate = deferred();
       rangeGate = gate.promise;

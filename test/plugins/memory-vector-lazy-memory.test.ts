@@ -15,6 +15,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { readEntriesOf } from '../fixtures/memory-entries.js';
 import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -53,13 +54,9 @@ function makeStore(hits: VectorSearchResult[]): VectorStoreService {
   };
 }
 
-/** 只实现扩窗要用的 getMessagesBySessionRange 的假 memory */
+/** 只实现扩窗要用的 readEntries 的假 memory */
 function makeRangeMemory(messages: Message[]): MemoryService {
-  return {
-    async getMessagesBySessionRange(_sid: string, from: number, to: number): Promise<Message[]> {
-      return messages.filter(m => (m.timestamp ?? 0) >= from && (m.timestamp ?? 0) <= to);
-    },
-  } as unknown as MemoryService;
+  return { readEntries: readEntriesOf(messages) } as MemoryService;
 }
 
 /** 日志的 warn 记在 warns 里 */

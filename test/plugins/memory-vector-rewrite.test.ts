@@ -402,7 +402,7 @@ describe('群里一到就记的话补成最终的样子', () => {
    * 带存档的向量记忆；embedded 记下每次向量化的文本，archived 记下入站已归档的那一条，rewritten 记下改写通知。recognize 给了时登记
    * 识别附件的媒体服务，交回它作各附件的描述；clearHistory 像 /clear 那样经清理链清这个会话的消息历史
    */
-  async function arrivalSetup(opts: { recognize?: string } = {}) {
+  async function arrivalSetup(opts: { recognize?: string | Promise<string> } = {}) {
     const embedded: string[] = [];
     const s = await setup({
       archive: true,
@@ -417,7 +417,8 @@ describe('群里一到就记的话补成最终的样子', () => {
     if (recognize)
       s.host.provide.use(media, {
         processMessage: async (message: IncomingMessage) => {
-          message._attachmentDescriptions = (message.attachments ?? []).map(() => recognize);
+          const description = await recognize;
+          message._attachmentDescriptions = (message.attachments ?? []).map(() => description);
           return { total: 1, successCount: 1 };
         },
       } as never);
@@ -469,6 +470,35 @@ describe('群里一到就记的话补成最终的样子', () => {
     expect(embedded).toEqual([expect.stringContaining('一只猫')]);
     expect(deletes).toEqual([{ sessionId: SESSION, timestamp: message.recordedAt }]);
     expect(rewritten).toEqual([]);
+  });
+
+  it('识图期间下一轮截断点越过入站，迟到的定稿仍把完整正文写进向量库', async () => {
+    const release = deferred<string>();
+    const { host, entries, archive, idle } = await arrivalSetup({ recognize: release.promise });
+    const image: IncomingMessage = { ...userIncoming, attachments: [{ kind: 'image', data: 'data:/example.png' }] };
+    const next: IncomingMessage = { ...userIncoming, content: '下一个问题' };
+    try {
+      await archive.recordArrival(image);
+      await idle();
+      await archive.archiveIncoming(image);
+      await archive.recordArrival(next);
+      await archive.archiveIncoming(next);
+      await archive.saveMessage(SESSION, {
+        role: 'system',
+        content: '',
+        metadata: { turnRecord: { from: next.recordedAt, outcome: 'silent' } },
+      });
+      await idle();
+    } finally {
+      release.resolve('描述已补齐');
+    }
+    await idle();
+    const history = await host.memory.use.getFullHistory(SESSION);
+    expect(history[0].content).toContain('描述已补齐');
+    expect(entries.map(e => e.content)).toContain(history[0].content);
+    expect(await host.memory.use.getMetadata('memory-vector-progress', SESSION)).toEqual({
+      upTo: history.at(-1)?.timestamp,
+    });
   });
 
   it('判定放行之后补完时只多了触发类型：这一句只向量化一次；历史里那一条照样记下触发类型', async () => {

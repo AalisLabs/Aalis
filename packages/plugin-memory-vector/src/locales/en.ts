@@ -32,7 +32,7 @@ export default defineLocale<Source>()({
     'Maximum simultaneous indexing tasks. Positive fractions round up. Zero or negative means unlimited. Recommended range is 2 to 10.',
   maxQueueSizeLabel: 'Max indexing queue length',
   maxQueueSizeDescription:
-    'Maximum number of messages waiting for indexing, excluding active tasks. When full, history reading pauses until space opens. No messages are dropped. Positive fractions round up. Zero or negative means unlimited.',
+    'Maximum number of positions waiting for indexing, excluding active tasks. Messages in the same session and millisecond count as one position. When full, history reading pauses until space opens. No messages are dropped. Positive fractions round up. Zero or negative means unlimited.',
   recallRolesLabel: 'Recall roles',
   recallRolesDescription:
     "Whether the AI's own past replies take part in recall as hits. “Recall only the other party” lets only the other party's messages be hits, while messages expanded around a hit are not filtered; whatever the option, recalled AI replies are marked as the AI's own.",

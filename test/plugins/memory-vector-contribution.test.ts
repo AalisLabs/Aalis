@@ -27,7 +27,6 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 import { recordToolCalls } from '../fixtures/tool-call.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
 import { writeArchive } from '../fixtures/vector-archive.js';
-import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -119,7 +118,7 @@ interface SetupOptions {
   /** 覆盖 contextExpand 段配置（默认 window=0，即不做情景扩展） */
   contextExpand?: Record<string, unknown>;
   recallRoles?: string;
-  /** 是否先挂 memory-inmemory（提供 getMessagesBySessionRange） */
+  /** 是否先挂 memory-inmemory（提供 readEntries） */
   withMemory?: boolean;
   /** 是否挂真 message-archive（验证存档与收录联动） */
   withArchive?: boolean;
@@ -1232,16 +1231,14 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     return { ...s, hits, archive, inner, queue };
   }
 
-  it('扩窗时消息表里定位不到命中点（后端的条数上限截掉了靠后的）：这一次请求里已有的那一条按向量元数据补时也不收', async () => {
+  it('扩窗时消息表里定位不到命中点：这一次请求里已有的那一条按向量元数据补时也不收', async () => {
     const s = await pendingSetup({ window: 1 });
     const at = BASE_TS + 3000;
     s.hits.push(
       hit(0.9, { sessionId: 's-cur', timestamp: at, content: '<这一轮>' }),
       hit(0.8, { sessionId: 's-old', timestamp: BASE_TS, content: '<旧话>' }),
+      hit(0.7, { sessionId: 's-old', timestamp: BASE_TS, content: '<同刻低分>' }),
     );
-    s.host.provide.use(memory, wrapMemory(s.inner, { getMessagesBySessionRange: async () => [] }), {
-      priority: 1000,
-    });
     const messages = baseMessages();
     await assemblePromptContributions(s.assembly, { messages, sessionId: 's-cur' }, [
       turnInput(
@@ -1251,6 +1248,7 @@ describe('扩窗不带出当前会话里截断点之后一到就记下的', () =
     ]);
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('<旧话>');
+    expect(block).not.toContain('<同刻低分>');
     expect(block).not.toContain('<这一轮>');
   });
 

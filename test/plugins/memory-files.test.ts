@@ -535,6 +535,61 @@ describe('消息文件', () => {
     expect(await mem.getFullHistory('t')).toEqual([]);
   });
 
+  it('全部清空等候已排入的首次写入，同目录另一个实例随后读到空历史，追加的消息保留', async () => {
+    const { mem, dir } = await open();
+    const other = await reopen(dir);
+    onTestFinished(() => other.app.stop());
+    await mem.saveMessage('s', msg('清空前', 1));
+    const prior = other.mem.saveMessage('t', msg('首次写入', 2));
+    const clearing = mem.clearAll();
+    const history = other.mem.getFullHistory('s');
+    const writing = other.mem.saveMessage('s', msg('清空后', 3));
+    await Promise.all([prior, clearing, writing]);
+    expect(await history).toEqual([]);
+    expect(await mem.listSessions()).toEqual(['s']);
+    expect(lines(messagesFile(dir, 's'))).toEqual([msg('清空后', 3)]);
+  });
+
+  it('全部清空之后的跨会话查询等文件删完再返回，即使查询排除了全部会话', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s', msg('清空前', 1));
+    const clearing = mem.clearAll();
+    const recent = await mem.getRecentMessagesAcrossSessions({ limit: 1, excludeSessionIds: ['s'] });
+    const remained = existsSync(messagesFile(dir, 's'));
+    await clearing;
+    expect(recent).toEqual([]);
+    expect(remained).toBe(false);
+  });
+
+  it('两次全部清空之间的写入先入库再清掉，最后一次之后的新会话保留', async () => {
+    const { mem } = await open();
+    const first = mem.clearAll();
+    const middle = mem.saveMessage('s', msg('中间', 1));
+    const read = mem.getHistory('s');
+    const second = mem.clearAll();
+    const last = mem.saveMessage('t', msg('最后', 2));
+    await Promise.all([first, middle, second, last]);
+    expect(await read).toEqual([msg('中间', 1)]);
+    expect(await mem.listSessions()).toEqual(['t']);
+    expect(await mem.getFullHistory('t')).toEqual([msg('最后', 2)]);
+  });
+
+  it('全部清空只删可还原会话 id 的文件，活跃和归档目录里的手工备份原样保留', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s.a', msg('归档', 1));
+    await mem.saveMessage('s.a', msg('活跃', 2));
+    await mem.archiveSpan('s.a', { count: 1, keep: [] });
+    const backup = JSON.stringify(msg('备份', 1));
+    const folders = ['messages', 'archive'].map(name => join(dir, name));
+    for (const folder of folders) writeFileSync(join(folder, 's.backup.jsonl'), backup);
+    expect(await mem.listSessions()).toEqual(['s.a']);
+    await mem.clearAll();
+    for (const folder of folders) {
+      expect(readdirSync(folder)).toEqual(['s.backup.jsonl']);
+      expect(readFileSync(join(folder, 's.backup.jsonl'), 'utf8')).toBe(backup);
+    }
+  });
+
   it('appendEntries 按完整历史的次序放：一毫秒的一组里从组头起连着归档的进归档文件，碰到没归档的之后归档的带 archived: true 留在活跃文件；另开一个实例读回的一样', async () => {
     const { mem, dir } = await open();
     const entries = [
