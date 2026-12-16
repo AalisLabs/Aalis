@@ -919,11 +919,15 @@ class DefaultAgent implements AgentService {
     const position = placeOf(first) ?? -Infinity;
     let previous = this.turnCuts.get(sessionId) ?? -Infinity;
     if (previous === -Infinity && this.caps.memory.present) {
-      // 重载后的首轮从存档接续。回合记录的时间戳不早于它记下的截断点，只需向前查到输入的位置。
-      for (let limit = 1; ; limit *= 2) {
-        const { messages, exhausted } = await readRecent(this.caps.memory.use, sessionId, limit);
-        previous = settledBefore(messages);
-        if (previous !== -Infinity || exhausted || messages[0].timestamp! <= position) break;
+      // 重载后的首轮从存档接续。回合记录的时间戳不早于它记下的截断点，只需向前查到输入的位置。读不出时同读上文失败，照常跑这一轮
+      try {
+        for (let limit = 1; ; limit *= 2) {
+          const { messages, exhausted } = await readRecent(this.caps.memory.use, sessionId, limit);
+          previous = settledBefore(messages);
+          if (previous !== -Infinity || exhausted || messages[0].timestamp! <= position) break;
+        }
+      } catch (err) {
+        this.logger.warn('读不出之前的截断点，按这条输入的位置算:', err);
       }
     }
     const cut = Math.max(previous, position);

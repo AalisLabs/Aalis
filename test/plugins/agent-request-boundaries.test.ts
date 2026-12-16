@@ -477,6 +477,19 @@ it.each(['空闲', '重载代理'])('同毫秒连续归档，%s后通知轮沿�
   expect(settledBefore(await host.memory.use.getHistory(room))).toBe(Date.now());
 });
 
+it('重载后第一轮读不出之前的截断点时照常归档、回复，截断点取这条输入的位置', async () => {
+  const { host, model, ask } = await setup();
+  await ask('之前的话');
+  await app.plugins.reload(agentPlugin.name);
+  vi.spyOn(host.services.use.get(memory)!, 'getFullHistory').mockRejectedValueOnce(new Error('存储断开'));
+  await ask('重载后的话');
+  expect(model.requests.at(-1)?.messages.at(-1)?.content).toContain('重载后的话');
+  const history = await host.memory.use.getHistory(sessionId);
+  expect(history.slice(-2).map(m => m.role)).toEqual(['user', 'assistant']);
+  expect(settledBefore(history)).toBeLessThanOrEqual(history.at(-2)!.timestamp!);
+  expect(settledBefore(history)).toBeGreaterThan(settledBefore(history.slice(0, -2)));
+});
+
 it('历史条数统计和读取之间到的插话，归档和模型都收到时应计入用量一次', async () => {
   const { host, model, usage } = await setup(false, undefined, { historyLimit: 20 });
   const inner = host.services.use.get(memory) as MemoryService;

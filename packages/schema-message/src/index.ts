@@ -943,7 +943,10 @@ export const WellKnownMetadataKeys = {
 export interface TurnRecord {
   outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error';
   source?: string;
-  /** agent 定下的截断点，不早于第一条输入的位置和同一会话此前各轮的截断点。早于它到的话都已交给过她或定了不交 */
+  /**
+   * agent 定下的截断点，不早于第一条输入的位置和同一会话此前各轮的截断点（读不出此前的时只看第一条输入的位置）。早于它到的话都已
+   * 交给过她或定了不交
+   */
   from: number;
 }
 
