@@ -91,15 +91,22 @@ function memoryInstance(
 /** 照会话协议回应一个方法的替身：抛 RequestFailed 时回它的错误码，抛别的回内部错误 */
 export type Reply = (params: Record<string, unknown>) => unknown;
 
-export function requestLog() {
+export function requestLog(handler: (method: string) => Reply) {
   type Request = { method: string; params: Record<string, unknown> };
   const requests: Request[] = [];
   return {
     requests,
-    record(raw: string) {
-      const frame = JSON.parse(raw) as Request & { id: number };
-      requests.push({ method: frame.method, params: frame.params });
-      return frame;
+    async respond(raw: string, send: (frame: Record<string, unknown>) => void, subscribed?: () => void) {
+      const { id, method, params } = JSON.parse(raw) as Request & { id: number };
+      requests.push({ method, params });
+      try {
+        send({ id, result: await handler(method)(params) });
+      } catch (err) {
+        const code = err instanceof RequestFailed ? err.reason : undefined;
+        send({ id, error: { code: -32603, message: (err as Error).message, data: code && { code } } });
+        return;
+      }
+      if (method === 'session/subscribe') subscribed?.();
     },
     called: (method: string) => requests.filter(r => r.method === method),
   };
@@ -121,7 +128,7 @@ export function scriptedInstance(
     'session/subscribe': () => ({ epoch: 'e1', seq: 0, items: [], approvals: [] }),
     ...replies,
   };
-  const { requests, record, called } = requestLog();
+  const { requests, respond, called } = requestLog(method => handlers[method] ?? (() => ({})));
   const open = new Set<{ frame(frame: Record<string, unknown>): void; close(): void }>();
   let connects = 0;
   const endpoint: Endpoint = {
@@ -143,16 +150,7 @@ export function scriptedInstance(
       open.add(conn);
       return {
         send: raw => {
-          if (!live) return;
-          const { id, method, params } = record(raw);
-          void (async () => {
-            try {
-              conn.frame({ id, result: await (handlers[method] ?? (() => ({})))(params) });
-            } catch (err) {
-              const code = err instanceof RequestFailed ? err.reason : undefined;
-              conn.frame({ id, error: { code: -32603, message: (err as Error).message, data: code && { code } } });
-            }
-          })();
+          if (live) void respond(raw, conn.frame);
         },
         close: conn.close,
       };

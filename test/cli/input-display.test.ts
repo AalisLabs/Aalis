@@ -217,6 +217,40 @@ it('终端用 CSI u 编码 Shift+Enter 时按换行处理', async () => {
   expect(s.instance.called('turn/send')[0].params.content).toBe('甲\n乙');
 });
 
+it('40 列下最近一轮被打断时，恢复指令完整显示在续行', async () => {
+  const instance = scriptedInstance({
+    'session/subscribe': () => ({
+      epoch: 'e1',
+      seq: 1,
+      approvals: [],
+      items: [{ kind: 'turn', itemId: 't1', turnId: 't1', at: 0, outcome: 'interrupted' }],
+    }),
+  });
+  const s = await open(instance, 24, 40);
+  await s.say('/resume s1');
+  expect(s.frame()).toMatch(/◆ System │ 这一轮被打断。输入\n +│ \/continue 接着做/);
+});
+
+it('40 列下发送失败的原因按可用宽度折行，保留换行和末尾', async () => {
+  const reason = `原因${'长'.repeat(20)}\n请查\t会话`;
+  const instance = scriptedInstance({
+    'turn/send': () => {
+      throw new Error(reason);
+    },
+  });
+  const s = await open(instance, 24, 40);
+  await s.say('开始');
+  const lines = s.lines();
+  const start = lines.findIndex(line => line.includes('这一行没有发出'));
+  expect(lines.slice(start, start + 4).map(line => line.split('│ ')[1])).toEqual([
+    '这一行没有发出：原因长长长',
+    '长'.repeat(13),
+    '长'.repeat(4),
+    '请查       会话',
+  ]);
+  expect(lines).toHaveLength(24);
+});
+
 it('一行超过窗口宽度的普通回复可在聊天页读到末尾', async () => {
   const s = await open();
   await s.say('请详细说明');
@@ -388,19 +422,14 @@ it.each([10, 20, 24])('48 列下昵称占 %i 个汉字，正文按首行余宽�
   }
 });
 
-it.each(['粘贴中断后按 Ctrl+C', '标准输入结束'])('%s 时关闭连接、复原终端并退出', async action => {
+it('粘贴中断后按 Ctrl+C 时关闭连接、复原终端并退出', async () => {
   const s = await open();
-  if (action === '标准输入结束') {
-    s.tty.input.end();
-    await settle();
-  } else {
-    await s.write('\x1b[200~abc');
-    await s.ctrl('c');
-  }
+  await s.write('\x1b[200~abc');
+  await s.ctrl('c');
   expect(s.instance.live()).toBe(0);
   expect(await s.exited).toBe(0);
   expect(s.tty.writes.join('')).toContain('\x1b[?1049l');
-  if (action !== '标准输入结束') expect(s.tty.input.listenerCount('end')).toBe(0);
+  expect(s.tty.input.listenerCount('end')).toBe(0);
 });
 
 it('制表位从终端第一列起每八列一个，移动光标不改变对齐和发出的内容', async () => {
@@ -422,6 +451,39 @@ const waitForOther =
   (pending: Promise<void>) =>
   ({ sessionId }: Record<string, unknown>) =>
     sessionId === 'other' ? pending : { epoch: 'e1', seq: 0, items: [] };
+
+it.each(['已连接', '正在重连'])('%s时首句新建的会话订阅被拒，逐条报告失败，下一次输入才另建会话', async status => {
+  const snapshot = deferred();
+  let listed: ReturnType<typeof deferred<{ tasks: [] }>> | undefined;
+  const instance = scriptedInstance({
+    'background/list': () => listed?.promise ?? { tasks: [] },
+    'session/create': () => ({ session: { id: `s${instance.called('session/create').length}` } }),
+    'session/subscribe': () =>
+      instance.called('session/create').length === 1 ? snapshot.promise : { epoch: 'e1', seq: 0, items: [] },
+  });
+  const s = await open(instance);
+  if (status === '正在重连') {
+    listed = deferred();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    instance.drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(instance.called('background/list')).toHaveLength(2);
+  }
+  await s.say('请先读说明');
+  await s.say('按说明执行');
+  await s.say('汇报结果');
+  snapshot.reject(new RequestFailed('会话已删除', 'not-found'));
+  await settle();
+  expect(s.lines()[0]).toContain(status);
+  expect(instance.called('session/create')).toHaveLength(1);
+  expect(instance.called('turn/send')).toEqual([]);
+  expect(s.frame()).toContain('没能订上会话 s1：会话已删除');
+  expect(s.lines().filter(line => line.includes('这一行没有发出：会话已删除'))).toHaveLength(3);
+  listed?.resolve({ tasks: [] });
+  await s.say('下一句');
+  expect(s.lines()[0]).toContain('已连接');
+  expect(instance.called('turn/send').map(r => r.params)).toEqual([{ sessionId: 's2', content: '下一句' }]);
+});
 
 it('手动切换被拒时逐条报告等待中的消息，只有拒绝后输入的话才新建会话', async () => {
   const snapshot = deferred();

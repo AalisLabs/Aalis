@@ -984,6 +984,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+      '@aalis/util-dep-spec':
+        specifier: workspace:>=0.1.1 <1.0.0
+        version: link:../util-dep-spec
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

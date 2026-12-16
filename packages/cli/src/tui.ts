@@ -52,11 +52,12 @@ interface TuiDeps {
   online(): boolean;
   /** 有按键：在场 */
   active(): void;
-  /** Ctrl+C：退出终端 */
+  /** Ctrl+C 或输入结束时退出终端 */
   exit(): void;
 }
 
 type View = 'chat' | 'help';
+type SystemRow = [string, TextRef] | ReturnType<typeof sessionRow>;
 
 /** 输入框的提示符，也是 owner 说的话的署名 */
 const PROMPT = 'You';
@@ -86,7 +87,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private candidates?: { line: string; cursor: number; names: string[] };
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
   private delivering: Promise<void> = Promise.resolve();
-  /** 切换或重新订阅失败时，队里还没发出的消息属于失去的会话，直到下一次主动切换。 */
+  /** 订阅失败时，队里还没发出的消息属于失去的会话，直到下一次主动切换。 */
   private refusal?: Error;
   private readonly log = new ChatLog();
   /** /resume 最近一次列出的会话，按编号 */
@@ -112,7 +113,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
 
   constructor(private readonly deps: TuiDeps) {
     this.assistantLabel = `✦ ${deps.displayName}`;
-    this.labelWidth = Math.max(stringWidth(this.assistantLabel), stringWidth(`❯ ${PROMPT}`), stringWidth('◆ System'));
+    this.labelWidth = Math.max(stringWidth(this.assistantLabel), stringWidth('◆ System'));
   }
 
   start(): void {
@@ -124,6 +125,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     output.write('\x1b[2J\x1b[H');
     readline.emitKeypressEvents(input);
     input.setRawMode?.(true);
+    input.once('end', this.deps.exit);
     input.resume();
     process.once('exit', this.restoreTerminal);
     input.on('keypress', this.handleKeypress);
@@ -135,6 +137,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     if (!this.running) return;
     this.running = false;
     const { input, output } = this.deps;
+    input.off('end', this.deps.exit);
     input.off('keypress', this.handleKeypress);
     output.off('resize', this.refresh);
     process.off('exit', this.restoreTerminal);
@@ -377,7 +380,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.choice = undefined;
   }
 
-  /** 审批结算了：卡片关掉，聊天区留一行（line 按工具名给出这一行） */
+  /** 审批结算时关掉卡片，聊天区留下按工具名生成的提示。 */
   private closeCard(approvalId: string, line: (tool: string) => TextRef): void {
     const index = this.cards.findIndex(card => card.id === approvalId);
     if (index < 0) return;
@@ -386,27 +389,35 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.systemLine(line(sanitizeForCard(card.tool)));
   }
 
-  /** 聊天区留一段系统消息，首行带标签。取到新语言时连同续行一起重画。 */
-  private systemLine(text: TextRef, rows: Array<[string, TextRef] | ReturnType<typeof sessionRow>> = []): void {
-    let cached: { width: number; localize: Localize; lines: string[] } | undefined;
-    this.log.append(width => {
-      const { localize } = this.deps;
-      if (cached?.width === width && cached.localize === localize) return cached.lines;
-      const lines = [this.formatHead(chalk.yellow('◆ System')) + localize(text)];
-      const head = this.formatHead('');
-      const available = width - stringWidth(head);
-      for (const row of rows) {
-        if (Array.isArray(row)) {
-          lines.push(`${head}${row[0]}  ${localize(row[1])}`);
-          continue;
-        }
+  /** 系统提示优先在空格处折行，让指令名完整地排到下一行。 */
+  private systemBlock(text: TextRef, width: number, rows: SystemRow[] = []): string[] {
+    const { localize } = this.deps;
+    const head = this.formatHead('');
+    const indent = stringWidth(head);
+    const available = width - indent;
+    const body = sanitizeForCard(localize(text)).split('\n');
+    const wrapped = body.flatMap(line => wrapWords(expandTabs(line, 2 + indent), available));
+    const lines = this.block(chalk.yellow('◆ System'), wrapped);
+    for (const row of rows) {
+      if (Array.isArray(row)) lines.push(`${head}${row[0]}  ${localize(row[1])}`);
+      else {
         const line = row(available, localize);
         // 仅编号和状态也放不下时用上左侧空栏，过长的译文折行。
         if (stringWidth(line) > available) lines.push(...wrapWords(line, width));
         else lines.push(head + line);
       }
-      cached = { width, localize, lines };
-      return lines;
+    }
+    return lines;
+  }
+
+  /** 聊天区留一段系统消息，首行带标签。取到新语言时连同续行一起重画。 */
+  private systemLine(text: TextRef, rows?: SystemRow[]): void {
+    let cached: { width: number; localize: Localize; lines: string[] } | undefined;
+    this.log.append(width => {
+      const { localize } = this.deps;
+      if (cached?.width === width && cached.localize === localize) return cached.lines;
+      cached = { width, localize, lines: this.systemBlock(text, width, rows) };
+      return cached.lines;
     });
     this.timelineChanged(true);
   }
@@ -450,7 +461,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
    * Tab：光标前有字、且是某条指令写法的开头时补全指令名（分组指令的写法各级空格隔开，整段都是名字；参数不补）。候选是这条连接在
    * 当前会话里能用的指令（commands/list，同 WebUI 的指令菜单）加终端自己处理的那几条。指令随插件上下线增减、没有变更通知，所以
    * 每次按 Tab 现取；没有会话、取不到时只有终端自己的。只有一个对得上补成它加一个空格；几个对得上补到它们共同的开头，已经是时在
-   * 输入行下面列出它们；对不上不变。取回之前会话、输入或光标变了，这一次作罢
+   * 输入行下面列出它们；对不上时撤下候选，输入不变。取回之前会话、输入或光标变了，这一次作罢
    */
   private complete(): void {
     const { inputLine: line, cursor, inputGeneration: generation } = this;
@@ -469,7 +480,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       const names = [...new Set([...LOCAL_COMMANDS.map(([name]) => name), ...remote])]
         .filter(name => name.startsWith(typed))
         .sort();
-      if (names.length === 0) return;
+      this.candidates = undefined;
+      if (names.length === 0) return this.refresh();
       let completion = names[0];
       if (names.length === 1) completion += ' ';
       else {
@@ -485,8 +497,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   /**
-   * 客户端自己处理的指令：换会话先清空聊天区，订上之后画它快照里的条目；接着做发给当前会话，还没有会话时写用法；没成时聊天区写一行
-   * 原因
+   * 客户端换会话时先清空聊天区，订上之后画快照里的条目。接着做发给当前会话，还没有会话时写用法。指令失败时在聊天区写明原因。
    */
   private async local(command: LocalCommand): Promise<void> {
     const { view } = this.deps;
@@ -547,7 +558,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     if (sessionId === undefined) {
       const { session } = await view.request('session/create', {});
       sessionId = session.id;
-      await view.open(sessionId);
+      await view.open(sessionId).catch(err => {
+        this.lost(session.id, err);
+        throw err;
+      });
     }
     await view.request('turn/send', { sessionId, content: text });
   }
@@ -584,7 +598,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   readonly refresh = (): void => {
-    if (this.renderQueued) return;
+    if (!this.running || this.renderQueued) return;
     this.renderQueued = true;
     setImmediate(() => {
       this.renderQueued = false;
@@ -676,9 +690,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
           ? part.lines(width - 2)
           : 'row' in part
             ? this.rowLines(part.row, width - 2, assistant)
-            : this.block(chalk.yellow('◆ System'), [
-                this.deps.localize(t(part.interrupted ? 'turnInterruptedHint' : 'turnInterrupted')),
-              ]);
+            : this.systemBlock(t(part.interrupted ? 'turnInterruptedHint' : 'turnInterrupted'), width - 2);
       for (let j = block.length - 1; j >= 0 && lines.length < limit; j--) lines.push(block[j]);
     }
     if (lines.length < limit) {

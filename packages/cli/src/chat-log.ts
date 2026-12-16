@@ -4,7 +4,7 @@
 // 快照里的条目整份换掉表里的条目，本地行留着。本地行与时间线条目在重绘时按窗口宽度排成行。
 // 段与行只由时间线条目算，与 WebUI 时间线同一份输入：相邻、turnId 相同的条目成一段；一段是还在跑的这一轮的最后一段时，末尾那一组
 // 不收。回合条目不进表，只用来认这一轮还在不在跑、最近一轮是哪一轮：单独记，表裁头时还在跑的一轮不会因为回合条目被裁掉就当成收了
-// 尾。被打断的回合收尾时另占一项，画一行；它是最近一轮、没有在跑的回合时，这一行另写怎么接着做。本地行与被打断的回合不切段，按
+// 尾。被打断的回合收尾时另占一项。它是最近一轮且没有在跑的回合时，提示里另写怎么接着做。本地行与被打断的回合不切段，按
 // 到达先后插在行与行之间，落在收起的一组内部时排到这一组之后
 // ════════════════════════════════════════════════════════════
 
@@ -138,7 +138,7 @@ export class ChatLog {
       if ('item' in entry) {
         position.set(entry.item.itemId, at);
         items.push(entry.item);
-      } else if ('lines' in entry) locals.push({ at, part: { lines: entry.lines } });
+      } else if ('lines' in entry) locals.push({ at, part: entry });
       else locals.push({ at, part: { interrupted: entry.interrupted === this.latest && this.open.size === 0 } });
     });
     const parts: Part[] = [];

@@ -251,7 +251,8 @@ async function main(): Promise<void> {
 
   let versions: Versions;
   try {
-    const packages = dependencyPackages(answers.features);
+    const { features } = answers;
+    const packages = ['@aalis/core', ...runtimePackages(features, selectedCapabilityUses(features))];
     versions = Object.fromEntries(
       await Promise.all(packages.map(async pkg => [pkg, await latestVersion(registry, pkg)])),
     );
@@ -308,11 +309,6 @@ export async function generate(dir: string, a: Answers, versions: Versions): Pro
     await write('webui/index.html', renderFrameHtml(a));
     await write('webui/main.js', FRAME_SCRIPT);
   }
-}
-
-/** 要向源查版本的 @aalis 包：开发依赖 core，加上运行时依赖 */
-function dependencyPackages(features: Answers['features']): string[] {
-  return ['@aalis/core', ...runtimePackages(features, selectedCapabilityUses(features))];
 }
 
 /**
@@ -722,7 +718,7 @@ export function renderReadme(a: Answers): string {
   const copy = COPY[a.sourceLanguage];
   const caps = selectedCapabilityUses(a.features);
   const bullets = caps
-    .map(c => copy.bullet(copy.capabilities[c.what], `uses: { ${c.usesKey}: optional(${c.descriptor}) }`, c.pkg))
+    .map(c => copy.bullet(copy.capabilities[c.what], `uses: ${usesObjectLiteral([], [c])}`, c.pkg))
     .join('\n');
   return copy.readme({
     a,

@@ -68,6 +68,7 @@ describe('连真的实例', () => {
     const frames: string[] = [];
     let closes = 0;
     const link: SessionLink = await connectSession(info, {
+      signal: new AbortController().signal,
       onFrame: frame => frames.push(frame),
       onClose: () => {
         closes++;
@@ -94,9 +95,9 @@ describe('连真的实例', () => {
     expect(await fetchLanguage(info)).toMatchObject({ chain: ['en'], timeZone: expect.any(String) });
 
     const wrong = { ...info, cookie: `${info.cookie}x` };
-    await expect(connectSession(wrong, { onFrame() {}, onClose() {} })).rejects.toThrow(
-      `Cannot connect to ${new URL('session', info.url).href.replace('http:', 'ws:')}`,
-    );
+    await expect(
+      connectSession(wrong, { signal: new AbortController().signal, onFrame() {}, onClose() {} }),
+    ).rejects.toThrow(`Cannot connect to ${new URL('session', info.url).href.replace('http:', 'ws:')}`);
     expect(await fetchLanguage(wrong)).toBeUndefined();
     expect(closes).toBe(0);
   });

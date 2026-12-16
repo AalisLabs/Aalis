@@ -5,7 +5,7 @@ import { deferred } from '../helpers/deferred.js';
 // ════════════════════════════════════════════════════════════
 // 输入框里按 Tab 补全指令名：光标前的文字是某条指令写法的开头时才补。候选是会话服务 commands/list 给的（前缀加名字，分组指令的
 // 各级空格隔开，被压住的层写成名字加短 hash），加终端自己处理的三条指令；没有会话时只有后者。只有一个对得上补成它加一个空格；
-// 几个对得上补到它们共同的开头，已经是时在输入行下面列出它们，不改输入；对不上、光标前的文字不是指令写法的开头时照旧什么都不做。
+// 几个对得上补到它们共同的开头，已经是时在输入行下面列出它们，不改输入；对不上时撤下候选，输入不变。
 // 实例是照会话协议回应的替身，终端是假 TTY
 // ════════════════════════════════════════════════════════════
 
@@ -128,6 +128,37 @@ describe('输入框的 Tab 补全指令名', () => {
     await term.type('/zz');
     await term.tab();
     expect(term.input()).toBe('/zz');
+    expect(term.below()).toBeUndefined();
+  });
+
+  it('再次按 Tab 时按这次取回的指令列候选，没有匹配项就撤下候选，保留输入', async () => {
+    let names = ['hello', 'helper'];
+    const term = await setup(() => listing('/', names));
+    await term.type('/hel');
+    await term.tab();
+    expect(term.below()).toBe('/hello  /helper');
+    names = ['help', 'helm'];
+    await term.tab();
+    expect(term.below()).toBe('/helm  /help');
+    names = [];
+    await term.tab();
+    expect(term.instance.called('commands/list')).toHaveLength(3);
+    expect(term.below()).toBeUndefined();
+    expect(term.input()).toBe('/hel');
+  });
+
+  it('补成唯一匹配项后，删回输入的前缀也不再显示已下线的候选', async () => {
+    const names = ['help', 'hello'];
+    const term = await setup(() => listing('/', names));
+    await term.type('/hel');
+    await term.tab();
+    expect(term.below()).toBe('/hello  /help');
+    names.pop();
+    await term.tab();
+    expect(term.input()).toBe('/help');
+    await term.key('backspace');
+    await term.key('backspace');
+    expect(term.input()).toBe('/hel');
     expect(term.below()).toBeUndefined();
   });
 

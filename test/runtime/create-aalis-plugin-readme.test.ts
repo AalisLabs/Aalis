@@ -231,7 +231,7 @@ describe('create-aalis-plugin README 与 index 同源', () => {
     }
   });
 
-  it('README 不再列出未勾选的能力，optional(tools) 等措辞与 index 一致；没选自带前端时没有「插件前端」一节', () => {
+  it('README 只列所选能力，各项单独示范 uses，没选自带前端时没有「插件前端」一节', () => {
     const none = renderReadme(answers({ tool: false, command: false, webui: false, sessionSetting: false }));
     expect(none).not.toContain('optional(tools)');
     expect(none).not.toContain('optional(commands)');
@@ -244,13 +244,12 @@ describe('create-aalis-plugin README 与 index 同源', () => {
       renderReadme(answers({ tool: false, command: false, webui: 'declarative', sessionSetting: false })),
     ).not.toContain('插件前端');
 
-    const toolOnly = renderReadme(answers({ tool: true, command: false, webui: false, sessionSetting: false }));
-    expect(toolOnly).toContain('uses: { tools: optional(tools) }');
-    expect(toolOnly).toContain('\n- 注册 AI 工具（');
+    const tool = answers({ tool: true, command: false, webui: false, sessionSetting: false });
+    const toolOnly = renderReadme(tool);
+    expect(toolOnly).toContain('\n- 注册 AI 工具（`uses: { tools: optional(tools) }`');
     expect(toolOnly).not.toContain('optional(commands)');
     expect(toolOnly).not.toContain('optional(webuiServer)');
-
-    const indexTool = renderIndexTs(answers({ tool: true, command: false, webui: false, sessionSetting: false }));
-    expect(indexTool).toContain('tools: optional(tools)');
+    expect(renderIndexTs(tool)).toContain('tools: optional(tools)');
+    expect(renderReadme(answers({ ...tool.features, command: true }))).toContain('uses: { tools: optional(tools) }');
   });
 });

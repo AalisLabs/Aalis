@@ -34,6 +34,7 @@ import {
   textLines,
   textOf,
 } from '@aalis/schema-i18n';
+import { compareVersions } from '@aalis/util-dep-spec';
 import { t } from './texts.js';
 
 /** 模板档：bare 只有 core 与 runtime，full 为全部官方插件 */
@@ -202,7 +203,7 @@ export function uiLanguage(system: string, languages: readonly string[] = []): U
 }
 
 // 要密钥的插件与它的键：配置里写成空项，让改配置文件的人看得到填在哪，结尾的「下一步」点名它们。提问不问密钥，
-// 由用户在 WebUI 或 data/aalis.config.yaml 里填（data/ 不入库，见 renderGitignore），启动时宿主把密钥移进
+// 由用户在 WebUI 或 data/aalis.config.yaml 里填（data/ 不入库，见 .gitignore），启动时宿主把密钥移进
 // secrets.yaml、配置里换成引用。不走 `.env` + `${VAR}` 插值：配置文件本身已被 ignore，那一层纯属多余。
 const KNOWN_CONFIG: Record<string, string[]> = {
   [DEEPSEEK]: ['apiKey'],
@@ -227,10 +228,12 @@ type Plan =
   | { tier: 'full'; catalog: string[] | null }
   | { tier: 'minimal' | 'standard'; picks: Picks };
 
+const semanticFor = (local: boolean) => ({ embedding: local ? OLLAMA_EMBEDDING : OPENAI_EMBEDDING, vectorstore: FLAT });
+
 /** 各问的默认答案（--yes、--tier 与回车）：探到 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆 */
 export function defaultPicks(tier: 'minimal' | 'standard', ollama: boolean): Picks {
   const picks: Picks = { chat: ollama ? OLLAMA_LLM : DEEPSEEK, platforms: [...DEFAULT_PLATFORMS], memory: SQLITE };
-  if (tier === 'standard' && ollama) picks.semantic = { embedding: OLLAMA_EMBEDDING, vectorstore: FLAT };
+  if (tier === 'standard' && ollama) picks.semantic = semanticFor(ollama);
   return picks;
 }
 
@@ -242,23 +245,19 @@ export async function askPicks(
   p: Prompter,
   o: { tier: 'minimal' | 'standard'; advanced: boolean; ollama: boolean; lancedb: boolean },
 ): Promise<Picks> {
-  const chat = (await p.choose(t('chatTitle'), CHAT_MODELS, o.ollama ? OLLAMA_LLM : DEEPSEEK)).name;
-  const platforms = await p.chooseMany(t('platformsTitle'), PLATFORMS, DEFAULT_PLATFORMS);
-  const memory = o.advanced ? (await p.choose(t('memoryTitle'), MEMORY_BACKENDS, SQLITE)).name : SQLITE;
-  const picks: Picks = { chat, platforms, memory };
-  if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), o.ollama))) {
-    const fallback = o.ollama || chat === OLLAMA_LLM ? OLLAMA_EMBEDDING : OPENAI_EMBEDDING;
-    const embedding = o.advanced ? (await p.choose(t('embeddingTitle'), EMBEDDINGS, fallback)).name : fallback;
-    const vectorstore = o.advanced
-      ? (
-          await p.choose(
-            t('vectorstoreTitle'),
-            VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB),
-            FLAT,
-          )
-        ).name
-      : FLAT;
-    picks.semantic = { embedding, vectorstore };
+  const { chat, platforms, memory, semantic } = defaultPicks(o.tier, o.ollama);
+  const picks: Picks = {
+    chat: (await p.choose(t('chatTitle'), CHAT_MODELS, chat)).name,
+    platforms: await p.chooseMany(t('platformsTitle'), PLATFORMS, platforms),
+    memory: o.advanced ? (await p.choose(t('memoryTitle'), MEMORY_BACKENDS, memory)).name : memory,
+  };
+  if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), semantic !== undefined))) {
+    picks.semantic = semantic ?? semanticFor(picks.chat === OLLAMA_LLM);
+    if (o.advanced) {
+      const stores = VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB);
+      picks.semantic.embedding = (await p.choose(t('embeddingTitle'), EMBEDDINGS, picks.semantic.embedding)).name;
+      picks.semantic.vectorstore = (await p.choose(t('vectorstoreTitle'), stores, picks.semantic.vectorstore)).name;
+    }
   }
   return picks;
 }
@@ -722,29 +721,6 @@ async function fetchTagVersion(registry: string, pkg: string, tag: string): Prom
 }
 
 /**
- * 按 semver 的先后比两个合 VERSION 写法的版本号，a 在前为负、在后为正：主、次、修订逐段按数字比；相同时不带预发布号的在后；
- * 都带时预发布号逐段比，都是数字的按数字比，数字段在字母段前，都含字母的按字符编码比，前面的段都相同时段多的在后
- */
-function compareVersions(a: string, b: string): number {
-  const [x, y] = [a, b].map(v => {
-    const [, major, minor, patch, pre] = VERSION.exec(v) as RegExpExecArray;
-    const ids = pre?.split('.').map(id => (/^\d+$/.test(id) ? Number(id) : id)) ?? [];
-    return { release: [major, minor, patch].map(Number), pre: ids };
-  });
-  const at = x.release.findIndex((n, i) => n !== y.release[i]);
-  if (at !== -1) return x.release[at] - y.release[at];
-  if (x.pre.length === 0 || y.pre.length === 0) return y.pre.length - x.pre.length;
-  for (let i = 0; i < Math.min(x.pre.length, y.pre.length); i++) {
-    const [s, t] = [x.pre[i], y.pre[i]];
-    if (s === t) continue;
-    if (typeof s === 'number') return typeof t === 'number' ? s - t : -1;
-    if (typeof t === 'number') return 1;
-    return s < t ? -1 : 1;
-  }
-  return x.pre.length - y.pre.length;
-}
-
-/**
  * 逐包解析写入生成项目 package.json 的版本范围：一律实时查源上的标签（{registry}/{pkg}/<标签>）。检索结果只用来列出有哪些插件，
  * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
  * 装和 create-aalis 自己（版本号 self）同一渠道的包：self 是正式版时只查 latest；带预发布部分（如 0.12.0-beta.1）时 beta 与
@@ -763,7 +739,7 @@ export async function resolveDepRanges(
       const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag)));
       const highest = found
         .filter(v => v !== null)
-        .sort(compareVersions)
+        .sort((a, b) => compareVersions(a, b)!) // fetchTagVersion 只接受可比较的版本号
         .at(-1);
       out.set(name, highest ? `^${highest}` : 'latest');
     }),
@@ -963,11 +939,6 @@ export function renderConfig(
   }
   lines.push('disabledPlugins: []');
   return `${lines.join('\n')}\n`;
-}
-
-function renderGitignore(): string {
-  // 数据目录 data/ 与另开实例的 data-<名>/ 必须在列：配置、密钥与数据都在里面，入库即泄露。只认项目根上的
-  return `${['node_modules/', '/data/', '/data-*/', '*.log', 'dist/'].join('\n')}\n`;
 }
 
 export function renderReadme(projectName: string, enabled: Set<string>, ui: UiLanguage): string {
@@ -1300,7 +1271,8 @@ export async function writeProject(
     writeFileSync(path, text, { flag, mode: 0o600 });
     chmodSync(path, 0o600);
   }
-  writeFileSync(resolve(o.dir, '.gitignore'), renderGitignore(), { flag });
+  // 配置和密钥都在数据目录里，只忽略项目根下的 data/ 和 data-<名>/。
+  writeFileSync(resolve(o.dir, '.gitignore'), 'node_modules/\n/data/\n/data-*/\n*.log\ndist/\n', { flag });
   writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), { flag });
 }
 

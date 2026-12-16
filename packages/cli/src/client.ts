@@ -46,7 +46,7 @@ const PRESENCE_WINDOW_MS = 10 * 60_000;
 /** 持续有按键时，距这条连接上次报在场满这么久才再报，保证最近一次上报总在服务端的窗口之内 */
 const PRESENCE_REFRESH_MS = 60_000;
 
-/** 连上实例、接管终端，直到 Ctrl+C 或握手被拒；交回退出码。第一次没连上时写明原因，退出码 1 */
+/** 连上实例、接管终端，直到 Ctrl+C、输入结束或重连握手被拒。第一次没连上时写明原因，退出码 1 */
 export async function runTerminal(deps: TerminalDeps): Promise<number> {
   let translate = localizer(SOURCE_LANGUAGE);
   let languageRequest = 0;
@@ -55,7 +55,8 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   let link: SessionLink | undefined;
   /** 当前的连接握完了手 */
   let attached = false;
-  let exiting = false;
+  const exitController = new AbortController();
+  const { signal } = exitController;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let lastActivity = Number.NEGATIVE_INFINITY;
@@ -76,7 +77,6 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     lost: (sessionId, error) => tui.lost(sessionId, error),
     configChanged: () => void refreshLanguage(),
   });
-  const exit = () => shutdown(0);
   const tui: Tui = new Tui({
     input: deps.input,
     output: deps.output,
@@ -91,7 +91,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
       lastActivity = Date.now();
       if (attached && (reportedAt === undefined || lastActivity - reportedAt >= PRESENCE_REFRESH_MS)) reportPresence();
     },
-    exit,
+    exit: () => shutdown(0),
   });
 
   function reportPresence(): void {
@@ -123,16 +123,17 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   /** 找实例、连上、握手；没成时抛错。握手被拒时以 RequestFailed 失败，这条连接随之关掉 */
   async function connect(): Promise<void> {
     const found = await deps.find();
-    if (exiting) throw new ConnectionLost();
+    if (signal.aborted) throw new ConnectionLost();
     const opened: SessionLink = await found.connect({
+      signal,
       onFrame: frame => {
         if (link !== opened) return;
         if (!view.receive(frame)) disconnect(opened, 'error');
       },
       onClose: () => disconnect(opened, 'closed'),
     });
-    // 连接途中按了 Ctrl+C：不再接上
-    if (exiting) {
+    // 套接字已经打开，但交回连接之前终端退出了。
+    if (signal.aborted) {
       opened.close();
       throw new ConnectionLost();
     }
@@ -160,7 +161,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
             // 握手被拒：复原终端之后写明原因
             shutdown(1);
             deps.error(err.message);
-          } else if (!exiting) schedule();
+          } else if (!signal.aborted) schedule();
         });
       },
       RETRY_DELAYS_MS[Math.min(failures++, RETRY_DELAYS_MS.length - 1)],
@@ -168,9 +169,8 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   }
 
   function shutdown(code: number): void {
-    if (exiting) return;
-    exiting = true;
-    deps.input.off('end', exit);
+    if (signal.aborted) return;
+    exitController.abort();
     clearTimeout(retry);
     tui.stop();
     const last = link;
@@ -180,15 +180,13 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     finish(code);
   }
 
-  // 输入在查找实例或握手期间就可能结束，接管终端之前也要能退出。
-  deps.input.once('end', exit);
   try {
     await Promise.race([connect(), finished]);
   } catch (err) {
     shutdown(1);
     deps.error(err instanceof Error ? err.message : String(err));
   }
-  if (!exiting) tui.start();
+  if (!signal.aborted) tui.start();
   return finished;
 }
 

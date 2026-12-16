@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { connectSession } from '../../packages/cli/src/transport.js';
+import { scriptedInstance, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
 // 开连接：带着运行文件里的 Cookie 串连到地址下的 /session。全局的 WebSocket 换成内存里的替身，不建真实连接。
@@ -41,14 +42,42 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeSocket);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-const noop = { onFrame() {}, onClose() {} };
+const noop = (signal = new AbortController().signal) => ({ signal, onFrame() {}, onClose() {} });
 
 describe('开连接', () => {
+  it('首次连接在打开前取消，立即关闭套接字并结束等待', async () => {
+    const controller = new AbortController();
+    const pending = connectSession({ url: 'http://127.0.0.1:4321/', cookie: 'placeholder' }, noop(controller.signal));
+    controller.abort();
+    expect(socket().closed).toBe(true);
+    await expect(pending).rejects.toBe(controller.signal.reason);
+  });
+
+  it.each(['还没打开', '刚打开'])('重连的套接字%s时按 Ctrl+C，关闭连接且不发起握手', async stage => {
+    const instance = scriptedInstance();
+    const term = await terminalOn(async () => instance.endpoint);
+    onTestFinished(async () => {
+      await term.exit();
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    instance.endpoint.connect = handlers =>
+      connectSession({ url: instance.endpoint.address, cookie: 'placeholder' }, handlers);
+    instance.drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(socket().closed).toBe(false);
+    if (stage === '刚打开') socket().onopen?.();
+    expect(await term.exit()).toBe(0);
+    expect(socket().closed).toBe(true);
+    expect(socket().sent).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('连运行文件地址下的 /session，Cookie 串放在请求头里', async () => {
-    const link = connectSession({ url: 'http://127.0.0.1:4321/', cookie: 'aalis_webui_token=t' }, noop);
+    const link = connectSession({ url: 'http://127.0.0.1:4321/', cookie: 'aalis_webui_token=t' }, noop());
     expect(socket().url).toBe('ws://127.0.0.1:4321/session');
     expect(socket().init.headers).toEqual({ cookie: 'aalis_webui_token=t' });
     socket().onopen?.();
@@ -56,23 +85,28 @@ describe('开连接', () => {
   });
 
   it('IPv6 地址照样带方括号', () => {
-    void connectSession({ url: 'http://[::1]:4321/', cookie: 'c=1' }, noop);
+    void connectSession({ url: 'http://[::1]:4321/', cookie: 'c=1' }, noop());
     expect(socket().url).toBe('ws://[::1]:4321/session');
   });
 
-  it('连上之前出错时抛错，写明连的地址', async () => {
-    const link = connectSession({ url: 'http://127.0.0.1:4321/', cookie: 'c=1' }, noop);
+  it('连上之前出错时写明连的地址，取消时不再关这条连接', async () => {
+    const controller = new AbortController();
+    const link = connectSession({ url: 'http://127.0.0.1:4321/', cookie: 'c=1' }, noop(controller.signal));
     socket().onerror?.();
     socket().onclose?.({ code: 1006, reason: '' });
     await expect(link).rejects.toThrow('ws://127.0.0.1:4321/session');
+    controller.abort();
+    expect(socket().closed).toBe(false);
   });
 
   it('连上之后：收到的帧交给 onFrame，发出的帧原样送出，关闭时调 onClose，close 关掉连接', async () => {
+    const controller = new AbortController();
     const frames: string[] = [];
     let closes = 0;
     const pending = connectSession(
       { url: 'http://127.0.0.1:4321/', cookie: 'c=1' },
       {
+        signal: controller.signal,
         onFrame: frame => frames.push(frame),
         onClose: () => {
           closes++;
@@ -81,6 +115,8 @@ describe('开连接', () => {
     );
     socket().onopen?.();
     const link = await pending;
+    controller.abort();
+    expect(socket().closed).toBe(false);
     socket().onmessage?.({ data: '{"jsonrpc":"2.0","method":"x"}' });
     expect(frames).toEqual(['{"jsonrpc":"2.0","method":"x"}']);
     link.send('{"jsonrpc":"2.0","id":1}');

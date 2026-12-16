@@ -11,8 +11,9 @@ export interface SessionLink {
   close(): void;
 }
 
-/** 连上之后收到的帧与连接关闭 */
+/** 连接中途取消、连上之后收到的帧与连接关闭 */
 export interface LinkHandlers {
+  signal: AbortSignal;
   onFrame(frame: string): void;
   onClose(): void;
 }
@@ -26,9 +27,19 @@ export function connectSession(info: RunInfo, handlers: LinkHandlers): Promise<S
   url.protocol = 'ws:';
   const ws = new (WebSocket as unknown as NodeWebSocket)(url.href, { headers: { cookie: info.cookie } });
   return new Promise((resolve, reject) => {
+    const { signal } = handlers;
+    const cancel = () => {
+      reject(signal.reason);
+      ws.close();
+    };
+    signal.addEventListener('abort', cancel, { once: true });
     // 连上之后的出错跟着关闭，由 onClose 报；那时 reject 已不起作用
-    ws.onerror = () => reject(new Error(`Cannot connect to ${url.href}`));
+    ws.onerror = () => {
+      signal.removeEventListener('abort', cancel);
+      reject(new Error(`Cannot connect to ${url.href}`));
+    };
     ws.onopen = () => {
+      signal.removeEventListener('abort', cancel);
       ws.onmessage = event => handlers.onFrame(String(event.data));
       ws.onclose = () => handlers.onClose();
       resolve({ send: frame => ws.send(frame), close: () => ws.close() });

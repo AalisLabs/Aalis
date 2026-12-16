@@ -29,7 +29,6 @@ const openTurn: TimelineItem = { kind: 'turn', itemId: 't1', turnId: 't1', at: 0
  * 在订阅的回应之后同一拍补发，与真的会话服务一样。push 推一帧
  */
 function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
-  const { requests, record, called } = requestLog();
   const afterSubscribe: Array<{ method: string; params: unknown }> = [];
   const send = (frame: Record<string, unknown>) => view.receive(JSON.stringify({ jsonrpc: '2.0', ...frame }));
   const handlers: Record<string, Reply> = {
@@ -39,19 +38,12 @@ function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
     'session/subscribe': () => ({ epoch: EPOCH, seq: 0, items: [openTurn], approvals: [] }),
     ...replies,
   };
+  const { requests, respond, called } = requestLog(method => handlers[method]);
   const link = {
     send(raw: string) {
-      const { id, method, params } = record(raw);
-      void (async () => {
-        try {
-          send({ id, result: await handlers[method](params) });
-        } catch (err) {
-          const code = err instanceof RequestFailed ? err.reason : undefined;
-          send({ id, error: { code: -32603, message: String((err as Error).message), data: code && { code } } });
-          return;
-        }
-        if (method === 'session/subscribe') for (const frame of afterSubscribe.splice(0)) send(frame);
-      })();
+      void respond(raw, send, () => {
+        for (const frame of afterSubscribe.splice(0)) send(frame);
+      });
     },
   };
   return {
