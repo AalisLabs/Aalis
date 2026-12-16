@@ -26,10 +26,12 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
-import { emptyMediaCaps, PNG_BYTES, pngMediaRuntime } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, PNG_BYTES, PNG_DATA_URL, pngMediaRuntime } from '../fixtures/service-ref.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 只有事件与回执，不开套接字。取登录信息先不答，方便控制实时入站与补存档的先后。
@@ -87,7 +89,7 @@ afterEach(async () => {
   replies.clear();
   vi.useRealTimers();
 });
-async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes = 10 * 1024 * 1024) {
+async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes = 10 * 1024 * 1024, expand = true) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -100,7 +102,8 @@ async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes
   host.provide.use(storage, store);
   host.provide.use(network, net as never);
   host.provide.use(processService, {} as never);
-  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  const attachments = sessionAttachmentsOver(store);
+  host.provide.use(sessionAttachments, attachments);
   const manager = { ...roomsDouble(), listSessions: () => rooms.map(id => sessionInfoOf(id)) };
   host.provide.use(sessionManager, manager as never);
   await app.plugins.register(memoryPlugin);
@@ -119,6 +122,7 @@ async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes
     });
   held.add('get_login_info');
   await app.plugins.register(adapter, {
+    forward: { enabled: expand },
     attachmentCache: { maxBytes },
     connections: [{ url: 'ws://example.invalid', protocol, ...(selfId ? { selfId } : {}) }],
   });
@@ -136,7 +140,7 @@ async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes
     await host.events.use.emit('outbound:message', out);
     return out.delivery;
   };
-  return { app, host, manager, inbound, history, ids, login, send, net, files };
+  return { app, host, manager, inbound, history, ids, login, send, net, files, attachments };
 }
 
 it('最近一条为通知，补记仍以它之前的入站作为停止点', async () => {
@@ -563,13 +567,8 @@ it('指定另一账号时不能取当前账号的发件记录让另一账号撤�
 });
 
 const forward = (content?: unknown[]) => [{ type: 'forward', data: { id: 'f', content } }];
-const imageForward = () =>
-  forward([
-    {
-      user_id: 3,
-      content: [{ type: 'image', data: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' } }],
-    },
-  ]);
+const imageNode = (url = PNG_DATA_URL) => ({ user_id: 3, content: [{ type: 'image', data: { url } }] });
+const imageForward = (url?: string) => forward([imageNode(url)]);
 
 it('缓存命中的合并转发也要遵守节点条数上限', async () => {
   const s = await boot();
@@ -799,6 +798,7 @@ it('同一条嵌套转发先出现在超深处又出现在允许深度，仍要�
     maxDepth: 2,
     maxNodesPerLevel: 5,
     fetchForward: async () => null,
+    resolveMedia: async () => new Map(),
   });
   expect(r.fullText).toContain('应当能看到的内容');
 });
@@ -943,7 +943,10 @@ it('收到转发时媒体服务缺席，另一会话仍能用自己的服务识�
   const s = await boot('v11', [room, other]);
   const f = imageForward();
   push(raw(2, f));
-  await tick();
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(1));
+  const text = s.inbound[0].forwards![0].content;
+  const ref = text.match(/\[图片 \| ref:(attachments:\/[^\]]+)\]/)?.[1];
+  expect(s.files.get(ref!)).toEqual(new Uint8Array(PNG_BYTES));
   s.host.provide.use(media, { recognitionTimeoutMs: 5000, describeImage: async () => '乙描述' } as never);
   push({ ...raw(3, f), user_id: 30000 });
   await vi.waitFor(() => expect(s.inbound).toHaveLength(2));
@@ -1022,4 +1025,164 @@ it('选满名额之后、落盘期间有一条实时到达：让出的名额往�
       .then(() => answer('get_friend_msg_history', { messages: [raw(1), raw(2)] })),
   ]);
   await vi.waitFor(async () => expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1))));
+});
+
+it.each([
+  [10000, 30000, { messageId: '2' }],
+  [10000, 20000, { messageId: '2', userId: '10000', content: '原文' }],
+  [10000, undefined, { messageId: '2', userId: '10000', content: '原文' }],
+  [20000, 10000, { messageId: '2', userId: '20000', content: '原文' }],
+  [30000, 20000, { messageId: '2' }],
+])('私聊引用按发送者 %s 和收件人 %s 核对窗口，只在本窗口保留发送者和原文', async (user_id, target_id, expected) => {
+  const s = await boot();
+  replies.set('get_msg', { message_type: 'private', sender: { user_id }, target_id, message: '原文' });
+  push(raw(3, '[CQ:reply,id=2]回话'));
+  await tick();
+  expect(s.inbound[0].replyTo).toEqual(expected);
+});
+
+it('自己的私聊原文明示发给另一人时只保留消息号', async () => {
+  const s = await boot();
+  replies.set('get_msg', { ...raw(2), user_id: 10000, sender: { user_id: 20000 }, target_id: 30000 });
+  push(raw(3, '[CQ:reply,id=2]回话'));
+  await tick();
+  expect(s.inbound[0].replyTo).toEqual({ messageId: '2' });
+});
+
+it('带字符集的内联文件按解码后的字节存入收件会话', async () => {
+  const s = await boot();
+  push(raw(2, [{ type: 'file', data: { file: 'a.txt', url: 'data:text/plain;charset=utf-8;base64,YQ==' } }]));
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(1));
+  const ref = s.inbound[0].attachments![0].data;
+  expect(ref).toMatch(/^attachments:\//);
+  expect(s.files.get(ref)).toEqual(Uint8Array.of(97));
+});
+
+it('会话附件写入报错，出站图片照样发出，不登记别名', async () => {
+  const s = await boot();
+  await s.login([]);
+  const write = vi.spyOn(s.attachments, 'write').mockRejectedValue(new Error('会话已删除'));
+  const rememberDescriptionAlias = vi.fn();
+  s.host.provide.use(media, { rememberDescriptionAlias } as never);
+  s.net.fetchUntrusted = async () => new Response(PNG_BYTES);
+  const result = await s.send('', {
+    source: 'agent',
+    attachments: [{ kind: 'image', data: 'https://example.invalid/a.png' }],
+  });
+  expect(write).toHaveBeenCalledOnce();
+  expect(rememberDescriptionAlias).not.toHaveBeenCalled();
+  expect(JSON.stringify(actions.filter(a => a.action.startsWith('send_')))).toContain(PNG_BYTES.toString('base64'));
+  expect(result?.ok).toBe(true);
+});
+
+it('同一转发在另一会话使用本次收到的图片地址，原地址过期也能存下', async () => {
+  const s = await boot('v11', [room, other]);
+  const old = 'https://example.invalid/image?rkey=old';
+  const fresh = 'https://example.invalid/image?rkey=new';
+  const downloads: string[] = [];
+  s.net.fetchUntrusted = async (...args: unknown[]) => {
+    const url = String(args[1]);
+    downloads.push(url);
+    return downloads.length > 1 && url === old ? new Response(null, { status: 404 }) : new Response(PNG_BYTES);
+  };
+  s.host.provide.use(media, {
+    recognitionTimeoutMs: 5000,
+    rememberDescriptionAlias: () => {},
+    describeImage: async () => '',
+  } as never);
+  push(raw(2, imageForward(old)));
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(1));
+  push({ ...raw(3, imageForward(fresh)), user_id: 30000 });
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(2));
+  expect(downloads).toEqual([old, fresh]);
+  for (const msg of s.inbound) expect(msg.forwards?.[0].content).toContain('ref:attachments:/');
+  expect(JSON.stringify(await s.host.memory.use.getMetadata('onebot:forward', 'f'))).not.toContain('rkey=');
+});
+
+const inner = { type: 'forward', data: { id: 'inner', content: [{ user_id: 8, content: '内层原文' }] } };
+const outer = { type: 'node', data: { nickname: '甲', user_id: 7, content: [inner] } };
+
+it('关闭自动展开时登记内嵌转发的收件会话，直到工具读取才获取', async () => {
+  const s = await boot('v11', [room], '10000', undefined, false);
+  const call = await recordTools(s.app);
+  push(raw(2, forward([outer, { content: [{ type: 'forward', data: { id: 'empty' } }] }])));
+  await tick();
+  expect(actions.some(a => a.action === 'get_forward_msg')).toBe(false);
+  expect(s.inbound[0].forwards).toEqual([{ id: 'f', content: '<forward id="f">[合并转发消息]</forward>' }]);
+  replies.set('get_forward_msg', { messages: inner.data.content });
+  expect(await call('onebot_get_forward_msg', { id: 'inner' }, room)).toContain('内层原文');
+});
+
+it('工具即时取转发只截顶层，保留第一条中的内层原文和图片描述', async () => {
+  const s = await boot('v11', [room], '10000', undefined, false);
+  const call = await recordTools(s.app);
+  push(raw(2, forward()));
+  await tick();
+  s.host.provide.use(media, { describeImage: async () => '猫' } as never);
+  replies.set('get_forward_msg', {
+    messages: [
+      { ...outer, data: { ...outer.data, content: [inner, { type: 'forward', data: { messages: [imageNode()] } }] } },
+      { content: '次条' },
+    ],
+  });
+  const result = await call('onebot_get_forward_msg', { id: 'f', limit: 1 }, room);
+  expect(result).toContain('内层原文');
+  expect(result).toContain('[图片: 猫]');
+  expect(result).not.toContain('次条');
+});
+
+it('适配器停用时不等忽略中止的识图，转发留占位，后续消息按顺序交出', async () => {
+  const s = await boot();
+  const gate = deferred<string>();
+  const began = deferred<AbortSignal>();
+  const describeImage = vi.fn((_src: string, opts: { signal: AbortSignal }) => {
+    began.resolve(opts.signal);
+    return gate.promise;
+  });
+  s.host.provide.use(media, { recognitionTimeoutMs: 60000, describeImage } as never);
+  push(raw(2, forward(Array(10).fill(imageNode()))));
+  const signal = await began.promise;
+  push(raw(3));
+  await tick();
+  const started = describeImage.mock.calls.length;
+  const closing = accepted(s.app.plugins.disable(adapter.name));
+  try {
+    await within(closing, 250);
+    expect(s.inbound.map(m => m.messageId)).toEqual(['2', '3']);
+    expect(signal.aborted).toBe(true);
+    expect(describeImage).toHaveBeenCalledTimes(started);
+    expect(s.inbound[0].forwards?.[0].content).toBe('<forward id="f">[合并转发消息]</forward>');
+  } finally {
+    gate.resolve('迟到');
+    await closing;
+  }
+});
+
+it('含图转发没有内嵌节点时新会话重新拉取，没有展开结果的会话由工具当场取', async () => {
+  const s = await boot('v11', [room, other]);
+  push(raw(2, imageForward()));
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(1));
+  replies.set('get_forward_msg', { messages: [] });
+  push({ ...raw(3, forward()), user_id: 30000 });
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(2));
+  expect(actions.filter(a => a.action === 'get_forward_msg')).toHaveLength(1);
+  const call = await recordTools(s.app);
+  replies.set('get_forward_msg', { messages: [{ content: '当场原文' }] });
+  expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('当场原文');
+  push({ ...raw(4, forward([{ content: '纯文字节点' }])), user_id: 30000 });
+  await vi.waitFor(() => expect(s.inbound).toHaveLength(3));
+  expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('纯文字节点');
+  expect(await call('onebot_get_forward_msg', { id: 'f' }, room)).toContain('ref:attachments:/');
+});
+
+it('无媒体转发跨会话复用文字，工具按当前会话读取原文', async () => {
+  const s = await boot('v11', [room, other]);
+  push(raw(2, forward([{ content: '共享文字' }])));
+  await tick();
+  push({ ...raw(3, forward()), user_id: 30000 });
+  await tick();
+  expect(s.inbound[1].forwards?.[0].content).toContain('共享文字');
+  const call = await recordTools(s.app);
+  expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('共享文字');
+  expect(actions.some(a => a.action === 'get_forward_msg')).toBe(false);
 });

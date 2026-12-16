@@ -11,7 +11,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
 import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
-import { expandForward, forwardedChat, renderForward } from './forward.js';
+import { expandForward, extractNodeMeta, forwardedChat } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
 import { t } from './texts.js';
 import type { OneBotMessageSegment } from './types.js';
@@ -35,17 +35,14 @@ export const defaultForwardSummaryPrompt = (language: string): string =>
   '- 控制在目标字数以内，优先保留互动细节与可引用发言，寒暄/重复信息略去。';
 
 /** 一条合并转发的展开结果（完整原文、元信息、两个截断标志与嵌套转发的 id）与摘要 */
-type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null; expandedAt: number };
-
-// 含媒体的转发按收件会话分别渲染。引用、描述和摘要都可能不同，节点结束位置也随之变化。
-type ForwardView = Pick<ForwardExpansion, 'summary' | 'fullText' | 'ends' | 'refs'>;
+type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null };
 
 /**
  * 收到过的一条合并转发：收到它的会话（按收到的先后，同一会话只记一次）。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败
  * 的、什么也没展开出来的、展开出错的与嵌套在里面的同样记；工具按 id 取原文（命中展开结果或向实现端当场获取）时按它们过取别的会话的
  * 规则，从没收到过的判不出。展开了的另带展开结果与摘要
  */
-type ForwardEntry = { sessionIds: string[]; views?: Record<string, ForwardView> } & (
+type ForwardEntry = { sessionIds: string[]; views?: Record<string, ForwardExpansion> } & (
   | ForwardExpansion
   | { [K in keyof ForwardExpansion]?: undefined }
 );
@@ -78,7 +75,7 @@ interface ForwardExpanderDeps<TState> {
   logger: Logger;
   /** 原文持久化 */
   memory: ServiceSelection<MemoryService>;
-  /** 转发内媒体识别（缺席时保留占位符） */
+  /** 转发内媒体识别（缺席时仍保存附件和引用） */
   media: ServiceSelection<MediaService>;
   /** 摘要模型（缺席时不生成摘要） */
   llm: ServiceSelection<LLMModel>;
@@ -303,7 +300,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (typeof data.fullText === 'string') {
       return { ...(data as unknown as ForwardExpansion), nested: strings(data.nested), sessionIds };
     }
-    return sessionIds.length ? { sessionIds } : undefined;
+    return sessionIds.length ? { sessionIds, views: data.views as ForwardEntry['views'] } : undefined;
   }
 
   async function getOrLoadForward(id: string): Promise<ForwardEntry | undefined> {
@@ -327,18 +324,11 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
   function remember(id: string, sessionId: string, expansion?: ForwardExpansion): void {
     const entry = getCachedForward(id);
     if (!expansion && entry?.sessionIds.includes(sessionId)) return;
-    let shared = expansion;
-    let view: ForwardView | undefined;
-    if (expansion?.template) {
-      const { fullText, ends, summary, refs, ...common } = expansion;
-      view = { fullText, ends, summary, refs };
-      shared = { ...common, ...renderForward(expansion.template), summary: null };
-    }
     function merge(base?: ForwardEntry): ForwardEntry {
       const sessionIds = [...new Set([...(base?.sessionIds ?? []), sessionId])];
-      if (!shared) return { ...base, sessionIds };
-      const views = view ? { ...base?.views, [sessionId]: view } : base?.views;
-      return { ...shared, sessionIds, ...(views && { views }) };
+      if (!expansion) return { ...base, sessionIds };
+      if (expansion.refs || base?.views) return { sessionIds, views: { ...base?.views, [sessionId]: expansion } };
+      return { ...expansion, sessionIds };
     }
     const local = setCachedForward(id, merge(entry));
     const provider = memory.list()[0];
@@ -437,7 +427,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    */
   function createMediaResolver(
     store: StoreAttachment,
-    mediaSvc: MediaService,
+    mediaSvc: MediaService | undefined,
     sessionId: string,
   ): (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>> {
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
@@ -466,21 +456,32 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       }
     }, MEDIA_DOWNLOAD_CONCURRENCY);
 
-    const limitMs = mediaSvc.recognitionTimeoutMs;
-    const deadline = AbortSignal.timeout(limitMs);
-    const within = AbortSignal.any([signal, deadline]);
+    const within = mediaSvc ? AbortSignal.any([signal, AbortSignal.timeout(mediaSvc.recognitionTimeoutMs)]) : signal;
     const recognize = createConcurrencyLimited(
       async (input: { kind: ForwardMediaTask['kind']; src: string }): Promise<string | undefined> => {
-        deadline.throwIfAborted();
-        const options = { sessionId, signal: within };
-        return settleBy(
-          input.kind === 'image'
-            ? mediaSvc.describeImage(input.src, { ...options, background: true })
-            : input.kind === 'audio'
-              ? mediaSvc.transcribe({ kind: 'audio', data: input.src }, options)
-              : mediaSvc.describeVideo(input.src, options),
-          deadline,
-        );
+        if (!mediaSvc) return;
+        try {
+          within.throwIfAborted();
+          const options = { sessionId, signal: within };
+          return await settleBy(
+            input.kind === 'image'
+              ? mediaSvc.describeImage(input.src, { ...options, background: true })
+              : input.kind === 'audio'
+                ? mediaSvc.transcribe({ kind: 'audio', data: input.src }, options)
+                : mediaSvc.describeVideo(input.src, options),
+            within,
+          );
+        } catch (err) {
+          // 随停用中止的不是识别失败：不告警
+          if (!signal.aborted) {
+            const reason = within.aborted
+              ? `识别超时（${mediaSvc.recognitionTimeoutMs / 1000} 秒）`
+              : err instanceof Error
+                ? err.message
+                : String(err);
+            logger.warn(`合并转发里的媒体没识别出来 [${input.kind}]: ${reason}（session=${sessionId}）`);
+          }
+        }
       },
       forwardCfg.imageRecognitionConcurrency,
     );
@@ -497,28 +498,16 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       await Promise.all(
         active.map(async task => {
           const ref = (await download(task)) ?? undefined;
-          try {
-            results.set(task.token, { desc: await recognize({ kind: task.kind, src: ref ?? task.src }), ref });
-          } catch (err) {
-            // 随停用中止的不是识别失败：不告警
-            if (!signal.aborted) {
-              const reason = deadline.aborted
-                ? `识别超时（${limitMs / 1000} 秒）`
-                : err instanceof Error
-                  ? err.message
-                  : String(err);
-              logger.warn(`合并转发里的媒体没识别出来 [${task.kind}]: ${reason}（session=${sessionId}）`);
-            }
-            results.set(task.token, { ref });
-          }
+          results.set(task.token, { desc: await recognize({ kind: task.kind, src: ref ?? task.src }), ref });
         }),
       );
       return results;
     };
   }
 
-  async function attachmentsPresent(view: ForwardView): Promise<boolean> {
-    for (const ref of view.refs ?? []) {
+  async function attachmentsPresent(refs: string[]): Promise<boolean> {
+    if (!refs.length) return false;
+    for (const ref of refs) {
       try {
         if ((await storage.stat(ref)).isDirectory) return false;
       } catch (err) {
@@ -552,34 +541,37 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     }
 
     const forwards = collectForwardSegments(segments);
-    const expandIds = [...new Set(forwards.map(f => f.id))];
+    const ids = new Set(forwards.map(f => f.id));
+    const expandIds = [...ids];
     if (expandIds.length === 0) return [];
     if (!forwardCfg.enabled) {
-      await Promise.all(expandIds.map(receive));
+      // 只登记随消息收到的转发。即使 id 相同，也要遍历每份节点里的内层转发。
+      const nodes = forwards.flatMap(f => f.inlineNodes ?? []);
+      for (const node of nodes) {
+        for (const child of collectForwardSegments(extractNodeMeta(node).segments)) {
+          ids.add(child.id);
+          for (const nested of child.inlineNodes ?? []) nodes.push(nested);
+        }
+      }
+      await Promise.all(Array.from(ids, receive));
       return expandIds.map(pendingForward);
     }
-
     const inlineMap = new Map<string, unknown[]>();
-    for (const f of forwards) {
-      if (f.inlineNodes) inlineMap.set(f.id, f.inlineNodes);
-    }
+    for (const f of forwards) if (f.inlineNodes) inlineMap.set(f.id, f.inlineNodes);
 
-    const mediaSvc = media.present ? media.use : undefined;
-    const resolveMedia = mediaSvc ? createMediaResolver(store, mediaSvc, sessionId) : undefined;
+    const resolveMedia = createMediaResolver(store, media.present ? media.use : undefined, sessionId);
 
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
       expandIds.map(async (id): Promise<ForwardedChat> => {
         try {
           const entry = await receive(id);
-          const view = entry?.views?.[sessionId];
-          const reusable = !view || (await attachmentsPresent(view));
+          const view = entry?.views?.[sessionId] ?? entry;
+          const cached = view?.fullText !== undefined && (!view.refs || (await attachmentsPresent(view.refs)));
           if (stopped()) return pendingForward(id);
-          const cached = entry?.fullText !== undefined && reusable;
           let expanded: ExpandedForward;
-          if (cached) {
-            expanded = { id, ...entry, ...view };
-          } else {
+          if (cached) expanded = { id, ...view };
+          else {
             let fetchFailure: unknown;
             expanded = await expandForward(id, inlineMap.get(id) ?? null, {
               fetchForward: (childId: string) =>
@@ -600,19 +592,13 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
             }
             if (expanded.count === 0) return { id, content: forwardedChat(expanded, null).content };
           }
-
           await Promise.all(expanded.nested.map(receive));
           if (stopped()) return pendingForward(id);
-          if (cached) {
-            const { template } = expanded;
-            if (view || !template || !resolveMedia) return forwardedChat(expanded, view?.summary ?? entry.summary);
-            Object.assign(expanded, renderForward(template, await resolveMedia(template.tasks)));
-            if (stopped()) return pendingForward(id);
-          }
+          if (cached) return forwardedChat(expanded, view.summary);
           const summary = await summarizeForward(expanded.fullText, expanded);
           if (stopped()) return pendingForward(id);
           const { id: _id, ...forward } = expanded;
-          remember(id, sessionId, { ...forward, summary, expandedAt: Date.now() });
+          remember(id, sessionId, { ...forward, summary });
 
           const truncFlag = expanded.truncatedDepth || expanded.truncatedNodes ? ' [truncated]' : '';
           // 日志里输出完整摘要（或在无摘要时输出完整原文），便于排查 forward 实际入库内容；

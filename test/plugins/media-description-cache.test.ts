@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import type { Logger } from '@aalis/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
@@ -23,6 +22,7 @@ import {
   ref,
   visionMediaCaps,
 } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 描述缓存的键空间一致性——「缓存只存裸描述，包装在消费点重建」。
@@ -33,7 +33,7 @@ import {
 // 反向命中则丢 ref。契约：入库一律裸描述；归档消费时按形态重新包装。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 const cfg = (maxTokens = 300) =>
   ({

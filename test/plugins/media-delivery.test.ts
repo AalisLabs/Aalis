@@ -1,4 +1,3 @@
-import type { Logger } from '@aalis/core';
 import { App, services } from '@aalis/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
@@ -49,7 +48,7 @@ vi.mock(import('../../packages/plugin-media/src/safe-fetch.js'), async importOri
 //             当轮附件（agent:llm:before 出口）与 analyze_image 走同一判定
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 /**
  * 门槛一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
  * 的一律拒绝，装上它让调用照常执行。取用判定里有拒的照拒（同权限插件）；能看哪些图由工具自己的判据管（这一轮的主体）

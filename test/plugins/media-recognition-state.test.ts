@@ -20,7 +20,7 @@ import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { sizedPng } from '../fixtures/file-heads.js';
+import { gif, sizedPng } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import {
@@ -270,7 +270,7 @@ it.each([
 it('视频抽不出帧时 describeVideo 按服务契约返回空串', async () => {
   setMediaRuntime({
     storage: { resolveLocalPath: async () => '/virtual/v.mp4' } as never,
-    proc: { execFile: async () => ({ stdout: '0' }) } as never,
+    proc: { makeTempDir: vi.fn(), execFile: async () => ({ stdout: '0' }) } as never,
     network: {} as never,
   });
   const warnings: string[] = [];
@@ -279,9 +279,10 @@ it('视频抽不出帧时 describeVideo 按服务契约返回空串', async () =
   const svc = new MediaServiceImpl(visionMediaCaps(logger, [visionLLM('p/no-frame', () => '图')]), cfg);
   expect(await svc.describeVideo('attachments:/test/video.123456789abcdef0.mp4')).toBe('');
   expect(warnings.join('')).toContain('未能抽取');
+  expect(getMediaRuntime().proc.makeTempDir).not.toHaveBeenCalled();
 });
 
-it('更新图片描述时原样保存美元符号和与号', async () => {
+it('同一条消息中同图的两种旧描述都换成新描述，回执报两处，正文和通知保留美元符号和与号', async () => {
   const app = new App({ logger: silentLogger() });
   try {
     await registerHubs(app);
@@ -299,16 +300,20 @@ it('更新图片描述时原样保存美元符号和与号', async () => {
     host.events.use.on('memory:messages-rewritten', ({ messages }) => {
       rewritten.push(...messages.map(m => m.content));
     });
-    await host.memory.use.saveMessage('s', { timestamp: 1, role: 'user', content: `[图片 | ref:${uri}]` });
-    await handlers.get('update_image_description')!(
+    await host.memory.use.saveMessage('s', {
+      timestamp: 1,
+      role: 'user',
+      content: `[图片: 甲 | ref:${uri}] [图片: 乙 | ref:${uri}]`,
+    });
+    const result = await handlers.get('update_image_description')!(
       { image_ref: uri, description: '屏幕上写着 $&' },
       toolContext({ sessionId: 's', platform: 'onebot' }),
     );
     const text = `[图片: 屏幕上写着 $& | ref:${uri}]`;
-    expect({ history: (await host.memory.use.getFullHistory('s'))[0].content, rewritten }).toEqual({
-      history: text,
-      rewritten: [text],
-    });
+    const expected = `${text} ${text}`;
+    expect((await host.memory.use.getFullHistory('s', 1))[0].content).toBe(expected);
+    expect(rewritten).toEqual([expected]);
+    expect(result).toBe('已更新 2 处图片描述');
   } finally {
     await app.stop();
   }
@@ -600,4 +605,108 @@ it('模型已经返回、识图结果尚未写回时停用，不计成功也不�
   stop.abort();
   expect((await work).successCount).toBe(0);
   expect(lookupCachedDescription('p/stop', key)).toBeNull();
+});
+
+it('带参数的内联图按原字节识别并保存，存储路径中的编码标记不算内联数据', async () => {
+  const files = new Map<string, string | Uint8Array>();
+  setMediaRuntime({ storage: memoryStorage(files), network: {} as never, proc: {} as never });
+  const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [visionLLM('p/params', () => '图像')]), cfg);
+  const msg = pic(PNG_DATA_URL.replace(';base64', ';name=a.png;charset=utf-8;base64'));
+  await svc.processMessage(msg);
+  expect(msg.attachments![0].description).toBe('图像');
+  expect(files.get(msg.attachments![0].ref!)).toEqual(new Uint8Array(PNG_BYTES));
+  const path = 'data:/image;base64,YQ==';
+  files.set(path, PNG_BYTES);
+  expect(await svc.describeImage(path)).toBe('图像');
+});
+
+it('视频抽帧后进入识别时已释放源文件，模型不响应中止也不会占用目录', async () => {
+  const dirs = new Set<string>();
+  const gate = deferred<string>();
+  const see = vi.fn(() => gate.promise);
+  const proc = {
+    async makeTempDir(name: string) {
+      dirs.add(name);
+      return {
+        path: `/${name}`,
+        uri: `tmp:/${name}`,
+        cleanup: async () => {
+          dirs.delete(name);
+        },
+      };
+    },
+    execFile: async () => ({ stdout: '2' }),
+  };
+  setMediaRuntime({
+    proc: proc as never,
+    storage: { readFile: async () => PNG_BYTES, writeFile: async () => {} } as never,
+    network: {} as never,
+  });
+  const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [visionLLM('p/release', see)]), cfg);
+  try {
+    const work = svc.processMessage({
+      platform: 'onebot',
+      sessionId: session,
+      content: '视频',
+      attachments: [{ kind: 'video', data: 'data:video/mp4;base64,YQ==' }],
+    });
+    await tick();
+    expect(see).toHaveBeenCalledOnce();
+    expect([...dirs]).toEqual([]);
+    await work;
+    expect([...dirs]).toEqual([]);
+  } finally {
+    gate.resolve('迟到');
+  }
+});
+
+it('视频源文件清理期间中止，抽出的帧也不再交给模型', async () => {
+  const stop = new AbortController();
+  const see = vi.fn(() => '画面');
+  pngMediaRuntime();
+  getMediaRuntime().proc = frameProcess();
+  getMediaRuntime().proc.makeTempDir = (async (name: string) => ({
+    path: '/virtual',
+    uri: 'tmp:/virtual',
+    cleanup: async () => {
+      if (name === 'media-src') stop.abort();
+    },
+  })) as never;
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), cfg);
+  expect(await svc.describeVideo('data:video/mp4;base64,Yg==', { signal: stop.signal })).toBe('');
+  expect(stop.signal.aborted).toBe(true);
+  expect(see).not.toHaveBeenCalled();
+});
+
+it('视频需要音轨时先取完画面和音轨，再按画面、转写的顺序交出文字', async () => {
+  const files = new Map<string, Uint8Array>([
+    ['tmp:/virtual/frame_0001.png', PNG_BYTES],
+    ['tmp:/virtual/audio.mp3', Buffer.alloc(256)],
+  ]);
+  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  const hear = vi.fn(() => '语音');
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '画面', hear }), {
+    ...cfg,
+    audio: { mode: 'enabled' },
+    video: { ...cfg.video, mode: 'frames+asr', audioTrackPrefix: '声音' },
+  });
+  expect(await svc.describeVideo('data:video/mp4;name=a.mp4;base64,YQ==')).toBe('画面\n声音语音');
+  files.delete('tmp:/virtual/audio.mp3');
+  expect(await svc.describeVideo('data:video/mp4;name=b.mp4;base64,Yg==')).toBe('画面');
+  expect(hear).toHaveBeenCalledOnce();
+});
+
+it('能数帧但抽帧报错时，到达识别退回整图', async () => {
+  const files = new Map<string, string | Uint8Array>();
+  const proc = {
+    makeTempDir: async (name: string) => ({ path: `/${name}`, uri: `tmp:/${name}`, cleanup: async () => {} }),
+    execFile: async (cmd: string) => {
+      if (cmd === 'ffprobe') return { stdout: '2' };
+      throw new Error('解码错误');
+    },
+  };
+  setMediaRuntime({ storage: memoryStorage(files), proc: proc as never, network: {} as never });
+  const svc = new MediaServiceImpl(visionMediaCaps(silentLogger(), [visionLLM('p/animated', () => '整图描述')]), cfg);
+  const result = await svc.processMessage(pic(`data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`));
+  expect(result.items[0].description).toContain('整图描述');
 });

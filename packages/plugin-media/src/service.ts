@@ -19,7 +19,7 @@ import type {
   TranscribeResult,
   TurnImages,
 } from '@aalis/api-media';
-import { settleBy } from '@aalis/api-media';
+import { inlineBase64, settleBy } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
@@ -322,11 +322,6 @@ export class MediaServiceImpl implements MediaService {
     return this.cfg.recognitionTimeoutMs;
   }
 
-  /** 识别上下文的能力切片（memory 可能缺席，失败一律降级为无上下文） */
-  private get contextCaps(): ContextCaps {
-    return { memory: this.caps.memory, logger: this.logger };
-  }
-
   listProcessors(cap?: MediaCapability): MediaProcessor[] {
     const all = [...this.refreshLLMProcessors(), ...this.asrProcessors()];
     return cap ? all.filter(p => p.capabilities.includes(cap)) : all;
@@ -467,9 +462,9 @@ export class MediaServiceImpl implements MediaService {
     const data = att.data;
     if (!data) return null;
     // base64 data URI（入口没先存下、内联交来的图片）
-    const m = data.match(/^data:[^;]+;base64,(.*)$/);
-    if (!m) return null;
-    const file = { kind: 'image' as const, bytes: Buffer.from(m[1], 'base64'), name: att.name };
+    const payload = inlineBase64(data);
+    if (!payload) return null;
+    const file = { kind: 'image' as const, bytes: Buffer.from(payload, 'base64'), name: att.name };
     let ref: string;
     try {
       ref = await this.caps.attachments.use.write(msg.sessionId, file, { from: msg.platform, sender: msg.userId });
@@ -557,7 +552,7 @@ export class MediaServiceImpl implements MediaService {
     const attachments = normalizeAttachments(msg);
     const context =
       attachments.length > 0 && this.cfg.contextHistory.enabled
-        ? safeBuildContext(this.contextCaps, msg, this.cfg.contextHistory.maxMessages)
+        ? safeBuildContext({ memory: this.caps.memory, logger: this.logger }, msg, this.cfg.contextHistory.maxMessages)
         : Promise.resolve(undefined);
     // 落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写
     const contentRefs = new Set(parseAttachmentRefs(msg.content).map(r => r.ref));
@@ -870,7 +865,7 @@ export class MediaServiceImpl implements MediaService {
 
   /**
    * 用 describer 识别一张图，交回裸描述。动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合描述，按读到的字节
-   * 判；抽不出帧的退回整图识别，与直通同一条规则。没返回内容时抛出；到了识别上限不再等
+   * 判。抽不出帧的动图退回整图识别，直通主模型时则跳过。没返回内容时抛出；到了识别上限不再等
    */
   private async recognizeImage(
     describer: ImageDescriber,
@@ -893,7 +888,6 @@ export class MediaServiceImpl implements MediaService {
       describer.describe({
         attachments: [{ kind: 'image', data: staticImageSource(att.data, bytes) }],
         mode: 'single',
-        maxTokens: this.cfg.vision.maxTokens,
         basePrompt,
         context: ctxText,
         sessionId,
@@ -969,9 +963,16 @@ export class MediaServiceImpl implements MediaService {
       this.logger.debug(`[frames] ffprobe 未数出帧（探测失败或非视频容器）: ${path}`);
       return [];
     }
-    const frames = await extractFrames(path, selectFrameIndices(totalFrames, maxFrames), signal);
-    this.logger.debug(`[frames] total=${totalFrames} → 采样 ${frames.length}/${maxFrames}`);
-    return frames;
+    try {
+      const frames = await extractFrames(path, selectFrameIndices(totalFrames, maxFrames), signal);
+      this.logger.debug(`[frames] total=${totalFrames} → 采样 ${frames.length}/${maxFrames}`);
+      return frames;
+    } catch (err) {
+      // 中止不按抽帧失败处理：返回 [] 会让调用方退回整图识别，中止之后还发起一次识图
+      signal.throwIfAborted();
+      this.logger.warn(`[frames] 抽帧失败: ${(err as Error).message}`);
+      return [];
+    }
   }
 
   /** 已读到的动图或视频字节 → 关键帧：写进临时文件再抽；写不出、抽不出或抽帧出错时为 []，中止时抛中止原因 */
@@ -983,11 +984,6 @@ export class MediaServiceImpl implements MediaService {
     }
     try {
       return await this.framesFromLocal(local.path, maxFrames, signal);
-    } catch (err) {
-      // 中止不按抽帧失败处理：返回 [] 会让调用方退回整图识别，中止之后还发起一次识图
-      signal.throwIfAborted();
-      this.logger.warn(`[frames] 抽帧失败: ${(err as Error).message}`);
-      return [];
     } finally {
       await local.cleanup();
     }
@@ -1054,77 +1050,68 @@ export class MediaServiceImpl implements MediaService {
     }
     const t0 = Date.now();
     this.logger.info(`[video] 开始处理 sourceKind=${sourceKind} mode=${this.cfg.video.mode} path=${local.path}`);
+    const maxFrames = sourceKind === 'animated' ? this.cfg.animatedImage.maxFrames : this.cfg.video.maxFrames;
+    let frames: string[];
+    let audioDataUrl: string | null = null;
     try {
-      const frameTexts: string[] = [];
-      const maxFrames = sourceKind === 'animated' ? this.cfg.animatedImage.maxFrames : this.cfg.video.maxFrames;
-      const frames = await this.framesFromLocal(local.path, maxFrames, signal);
-      this.logger.info(`[video] 抽帧采样 ${frames.length}/${maxFrames} 帧（实际抽出/期望上限）`);
-      if (frames.length > 0) {
-        if (vision) {
-          const r = await vision.describe({
-            attachments: frameAttachments(frames),
-            mode: 'combined',
-            maxTokens: this.cfg.vision.maxTokens,
-            hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
-            context: contextText,
-            sessionId,
-            signal,
-          });
-          const text = r.descriptions[0];
-          if (text) {
-            frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
-          } else {
-            this.logger.warn(
-              `[video] vision 综合描述返回空：${frames.length} 帧未产出文本（详见上方 vision.describe 日志）`,
-            );
-          }
-        } else {
-          this.logger.warn('[video] 后台识图模型用不了，跳过帧描述');
-        }
-      } else {
-        this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）；path=${local.path}`);
-      }
-
+      frames = await this.framesFromLocal(local.path, maxFrames, signal);
       if (this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled') {
-        const audioDataUrl = await extractAudioTrack(local.path, signal);
-        if (audioDataUrl) {
-          const text = await this.transcribe(
-            { kind: 'audio', data: audioDataUrl, mimeType: 'audio/mpeg' },
-            { context: contextText, sessionId, signal },
-          );
-          if (text) {
-            frameTexts.push(`${this.cfg.video.audioTrackPrefix}${text}`);
-          } else {
-            this.logger.info('[video] 音轨抽取成功但转写为空（无人声或转写失败，详见 audio.transcribe 日志）');
-          }
-        } else {
-          this.logger.info('[video] extractAudioTrack 返回空，无可用音轨');
-        }
+        audioDataUrl = await extractAudioTrack(local.path, signal);
+        if (!audioDataUrl) this.logger.info('[video] extractAudioTrack 返回空，无可用音轨');
       }
-
-      this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
-      if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames };
-      return { text: frameTexts.join('\n') };
     } finally {
       await local.cleanup();
     }
+    signal.throwIfAborted();
+    const frameTexts: string[] = [];
+    this.logger.info(`[video] 抽帧采样 ${frames.length}/${maxFrames} 帧（实际抽出/期望上限）`);
+    if (frames.length > 0) {
+      if (vision) {
+        const r = await vision.describe({
+          attachments: frameAttachments(frames),
+          mode: 'combined',
+          hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
+          context: contextText,
+          sessionId,
+          signal,
+        });
+        const text = r.descriptions[0];
+        if (text) {
+          frameTexts.push(`${this.cfg.video.framePrefix}${text}`);
+        } else {
+          this.logger.warn(
+            `[video] vision 综合描述返回空：${frames.length} 帧未产出文本（详见上方 vision.describe 日志）`,
+          );
+        }
+      } else {
+        this.logger.warn('[video] 后台识图模型用不了，跳过帧描述');
+      }
+    } else {
+      this.logger.warn(`[video] 未抽出关键帧（ffprobe 失败/非视频容器/解码失败）；path=${local.path}`);
+    }
+
+    if (audioDataUrl) {
+      const text = await this.transcribe(
+        { kind: 'audio', data: audioDataUrl, mimeType: 'audio/mpeg' },
+        { context: contextText, sessionId, signal },
+      );
+      if (text) {
+        frameTexts.push(`${this.cfg.video.audioTrackPrefix}${text}`);
+      } else {
+        this.logger.info('[video] 音轨抽取成功但转写为空（无人声或转写失败，详见 audio.transcribe 日志）');
+      }
+    }
+
+    this.logger.info(`[video] 完成 ${Date.now() - t0}ms：产出 ${frameTexts.length} 段（帧综合 + 音轨转写）`);
+    if (frameTexts.length === 0) return { failure: VIDEO_FAILURE_TEXTS.noFrames };
+    return { text: frameTexts.join('\n') };
   }
 
   /** 同名模型重新登记时会换句柄，每次按当前登记顺序取处理器。 */
   private refreshLLMProcessors(): MediaProcessor[] {
     return scanLLMProcessors(
       { llm: this.caps.llm, logger: this.logger, signal: this.caps.lifecycle.use.signal },
-      {
-        vision: {
-          prompt: this.cfg.vision.prompt,
-          batchPrompt: this.cfg.vision.batchPrompt,
-          maxTokens: this.cfg.vision.maxTokens,
-        },
-        audio: {
-          prompt: this.cfg.audio.prompt,
-          maxTokens: this.cfg.audio.maxTokens,
-        },
-      },
+      this.cfg,
     );
   }
 
@@ -1182,28 +1169,15 @@ export class MediaServiceImpl implements MediaService {
 
     const signal = this.callSignal(opts.signal);
     using generation = useCache ? descriptionGeneration('image', { source: imageUrl }) : undefined;
-    // 有本地缓存路径时从它读，不再下载；按读到的字节判动图，抽不出帧的退回整图识别，与直通同一条规则
+    // 有本地缓存路径时从它读，不再下载；按读到的字节判动图，抽不出帧的动图退回整图识别
     const bytes = await readSourceBytes(localSource(imageUrl, opts.localPath), signal);
     const frames =
       bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
-    let result = '';
-
-    if (frames.length > 0) {
-      // 动图/视频：抽帧后 combined 描述
-      const r = await model.describer.describe({
-        attachments: frameAttachments(frames),
-        mode: 'combined',
-        maxTokens: opts.maxTokens ?? this.cfg.vision.maxTokens,
-        basePrompt: this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT,
-        hint: opts.hint,
-        sessionId: opts.sessionId,
-        signal,
-      });
-      result = r.descriptions[0] ?? '';
+    const animated = frames.length > 0;
+    let basePrompt: string;
+    if (animated) {
+      basePrompt = this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
     } else {
-      // detailLevel 决策：casual/detailed/professional 直接选定模板；
-      // auto 用自路由 prompt 单次推理（模型看图自判类型、按类型给相应详略）。
-      let basePrompt: string;
       if (detailLevel === 'casual') {
         basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_PROMPT;
       } else if (detailLevel === 'detailed') {
@@ -1214,18 +1188,17 @@ export class MediaServiceImpl implements MediaService {
         basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_AUTO_PROMPT;
       }
       this.logger.info(`[vision.describe] source=tool detailLevel=${detailLevel} promptChars=${basePrompt.length}`);
-      const r = await model.describer.describe({
-        attachments: [{ kind: 'image', data: staticImageSource(imageUrl, bytes) }],
-        mode: 'single',
-        maxTokens: opts.maxTokens ?? this.cfg.vision.maxTokens,
-        basePrompt,
-        hint: opts.hint,
-        sessionId: opts.sessionId,
-        signal,
-      });
-      result = r.descriptions[0] ?? '';
     }
-
+    const r = await model.describer.describe({
+      attachments: animated ? frameAttachments(frames) : [{ kind: 'image', data: staticImageSource(imageUrl, bytes) }],
+      mode: animated ? 'combined' : 'single',
+      maxTokens: opts.maxTokens,
+      basePrompt,
+      hint: opts.hint,
+      sessionId: opts.sessionId,
+      signal,
+    });
+    const result = r.descriptions[0] ?? '';
     signal.throwIfAborted();
     if (generation) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant, generation.signal);
     return result;

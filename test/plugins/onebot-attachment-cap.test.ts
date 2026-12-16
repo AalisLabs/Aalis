@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
 import { noNetwork } from '../fixtures/no-network.js';
+import { PNG_BYTES, PNG_DATA_URL } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站附件下载流式限额：无 Content-Length 时也不会全量缓冲耗尽内存。
@@ -272,4 +276,44 @@ describe('cacheOneAttachment 中止', () => {
     await expect(pending).rejects.toThrow('zz-停用');
     expect(warns).toEqual([]);
   });
+});
+
+it('内联音频原件超限时不进转码，正好达到上限可以存', async () => {
+  const proc = {
+    makeTempDir: vi.fn(async () => ({ uri: 'tmp:/t', path: '/virtual', cleanup: async () => {} })),
+    execFile: async () => {},
+  };
+  const storage = { writeFile: async () => {}, readFile: async () => Buffer.alloc(300) };
+  const run = (size: number) =>
+    cache(
+      storage,
+      proc,
+      'audio',
+      `data:audio/wav;base64,${Buffer.alloc(size).toString('base64')}`,
+      40000,
+      silentLogger(),
+      new AbortController().signal,
+    );
+  expect(await run(96044)).toBeNull();
+  expect(proc.makeTempDir).not.toHaveBeenCalled();
+  expect(await run(40000)).toBe('zz-stored:audio');
+});
+
+it('大图退回宿主文件地址与本机绝对路径都能还原文件名，带参数的图片按字节内联', async () => {
+  const path = '/shared/图#2%20.png';
+  const inline = PNG_DATA_URL.replace(';base64', ';charset=utf-8;name=a.png;BASE64');
+  const result = await materializeAttachments(
+    ['data:/pic/large.png', path, inline].map(data => ({ kind: 'image', data })),
+    {
+      stat: async () => ({ size: 11 * 1024 * 1024 }),
+      readFileRange: async (_: string, start: number, end: number) => Buffer.concat([PNG_BYTES], end - start),
+      resolveLocalPath: async () => path,
+    } as never,
+    noNetwork,
+    { unsupported: () => true, send: async () => ({}) },
+    new AbortController().signal,
+    silentLogger(),
+  );
+  expect(result.segments.slice(0, 2).map(seg => fileURLToPath(String(seg.data.url)))).toEqual([path, path]);
+  expect(result.segments[2].data.url).toBe(`base64://${PNG_BYTES.toString('base64')}`);
 });

@@ -17,6 +17,11 @@ import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, MessageAttachment } from '@aalis/schema-message';
 
+/** 取出内联 data URL 的 base64 正文。允许 MIME 参数，data:/ 开头的存储地址不算。 */
+export function inlineBase64(source: string): string | undefined {
+  return /^data:[\w.+-]+\/[\w.+-]+(?:;[^;,]*)*;base64,(.+)$/i.exec(source)?.[1];
+}
+
 /** 媒体能力枚举（与 LLM Capability 互不重叠：LLM 描述模型能力，Media 描述处理动作） */
 export type MediaCapability =
   /** 给图描述（含动图抽帧后整合） */
@@ -27,11 +32,7 @@ export type MediaCapability =
    * - 音乐/环境音/旋律描述（需 audio-LLM）
    * processor 在其 transcribe() 中返回适合该音频的文本表示。
    */
-  | 'audio'
-  /** 视频原生理解（passthrough，需要 LLM 支持 video） */
-  | 'video.passthrough'
-  /** 文档内嵌图片识别（OCR / 图理解） */
-  | 'document.image';
+  | 'audio';
 
 /** Processor 的处理动作语义。一个 backend 可同时声明多种 cap。 */
 export interface MediaProcessor {
@@ -43,7 +44,7 @@ export interface MediaProcessor {
   displayName?: string | TextRef;
   /** 优先级（数值大者优先；同 cap 多 processor 时由 MediaService 仲裁；默认 0） */
   priority?: number;
-  /** 描述/识别（用于 vision / document.image / video.passthrough） */
+  /** 图片描述（含视频帧，用于 vision） */
   describe?(input: DescribeInput): Promise<DescribeResult>;
   /**
    * 音频→文本（用于 audio cap）。返回的 text 应能让下游 LLM

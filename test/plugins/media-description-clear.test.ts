@@ -204,13 +204,13 @@ describe('会话级清理（/clear 与删除会话）', () => {
     expect(lookupCachedDescription(M, drawn('onebot_t_group_E'))).toBe('另一个群的画');
   });
 
-  it('本会话没有带语境的条目 → 回执 0 条，不重写快照', async () => {
+  it('首次读盘没有快照，清理空会话回执 0 条，不新建快照', async () => {
     const { files, clear } = await boot({});
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:none' })).toEqual([
       done('image', '当前会话图片描述缓存已清空（0 条）'),
       done('video', '当前会话视频描述缓存已清空（0 条）'),
     ]);
-    expect(files.has(SNAPSHOT), '没删掉条目，快照不必重写').toBe(false);
+    expect(files.has(SNAPSHOT), '没有快照和对应的内存条目，不创建空快照').toBe(false);
   });
 });
 
@@ -347,4 +347,50 @@ describe('按类型对称（视频描述归 video）', () => {
     expect(lookupCachedDescription(M, image, 'onebot:t:group:A')).toBe('A 群语境');
     expect(await svc.describeVideo(video), '视频描述已清，应重新识别').toBe('视频描述 2');
   });
+});
+
+it('内存描述过期后清会话也要改写快照，重新读盘不能恢复', async () => {
+  const key = 'attachments:/s/a.png';
+  const { files, clear, app } = await boot({ [SNAPSHOT]: JSON.stringify([[keyOf(key), '会话描述']]) });
+  expect(lookupCachedDescription(M, key, 's')).toBe('会话描述');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 31 * 86400000);
+    expect(lookupCachedDescription(M, key, 's')).toBeNull();
+    await clear({ scope: 'session', sessionId: 's' });
+    const saved = files.get(SNAPSHOT)!;
+    expect(saved).not.toContain('会话描述');
+    await app.stop();
+    await boot({ [SNAPSHOT]: saved });
+    expect(lookupCachedDescription(M, key, 's')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])('全局清理后再启用时快照损坏，清会话要报告失败（关闭时重建快照 %s）', async rebuild => {
+  const { files, clear, app } = await boot({}, rebuild ? {} : { readError: 'EACCES' });
+  await clear({ scope: 'all' });
+  if (rebuild) rememberDescription(M, 'attachments:/s/new.png', '新描述', 's');
+  await app.stop();
+  if (rebuild) expect(files.get(SNAPSHOT)).toContain('新描述');
+  const next = await boot({ [SNAPSHOT]: '{' });
+  const result = await next.clear({ scope: 'session', sessionId: 's' });
+  expect(result.map(r => r.success)).toEqual([false, false]);
+});
+
+it('全局清理后在同一次启用期间写出快照，内存过期也能按会话清掉', async () => {
+  const { files, clear } = await boot({});
+  await clear({ scope: 'all' });
+  rememberDescription(M, 'attachments:/s/b.png', '重建描述', 's');
+  await flushDescriptionCache();
+  expect(files.get(SNAPSHOT)).toContain('重建描述');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 31 * 86400000);
+    await clear({ scope: 'session', sessionId: 's' });
+    expect(files.get(SNAPSHOT)).not.toContain('重建描述');
+  } finally {
+    vi.useRealTimers();
+  }
 });

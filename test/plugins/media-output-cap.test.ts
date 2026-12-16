@@ -98,6 +98,7 @@ describe('识图与转写的输出上限', () => {
     const { service, calls } = await boot({ vision: { maxTokens: 5000 }, audio: { maxTokens: 6000 } });
     await service.describeImage(`data:image/png;base64,${Buffer.concat([PNG, Buffer.from('2')]).toString('base64')}`);
     await service.transcribe({ kind: 'audio', data: `data:audio/wav;base64,${WAV.toString('base64')}` });
-    expect(calls.map(c => c.maxTokens)).toEqual([5000, 6000]);
+    await service.describeImage(`data:image/png;base64,${PNG.toString('base64')}`, { maxTokens: 7000, noCache: true });
+    expect(calls.map(c => c.maxTokens)).toEqual([5000, 6000, 7000]);
   });
 });

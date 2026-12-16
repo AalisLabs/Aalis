@@ -429,6 +429,11 @@ function cqImageRef(body: string): ForwardImageRef | undefined {
   return source ? { source, segment } : undefined;
 }
 
+function nestedNodes(data: Record<string, unknown>): ForwardNode[] {
+  const nodes = [data.messages, data.message, data.content].find(Array.isArray);
+  return nodes?.map(unpackForwardNode) ?? [];
+}
+
 function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
   const refs: ForwardImageRef[] = [];
   if (typeof content === 'string') {
@@ -442,8 +447,11 @@ function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
   for (const seg of content) {
     if (!seg || typeof seg !== 'object') continue;
     const segment = seg as { type?: string; data?: Record<string, unknown> };
-    if (segment.type !== 'image') continue;
     const data = segment.data ?? {};
+    if (segment.type === 'forward') {
+      for (const node of nestedNodes(data)) refs.push(...extractImageRefsFromContent(node.content));
+    }
+    if (segment.type !== 'image') continue;
     const source = imageSourceFromSegment(data);
     if (source) refs.push({ source, segment: data });
   }
@@ -546,8 +554,13 @@ function formatMessageContent(content: unknown, context?: ForwardFormatContext):
           return `[表情:${String(data.id ?? '')}]`;
         case 'reply':
           return '';
-        case 'forward':
+        case 'forward': {
+          if (context) {
+            const nested = nestedNodes(data);
+            if (nested.length) return `\n${formatForwardMessage(nested, nested.length, context)}`;
+          }
           return data.id ? `[合并转发:${String(data.id)}]` : '[合并转发]';
+        }
         case 'record':
           return '[语音]';
         case 'video':
@@ -1335,9 +1348,14 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
 
       // 展开过的直接返回原文给 LLM，无需再做协议端结构解析
       const sessionId = sessionIds[verdicts.indexOf(picked)];
-      if (reply.__aalisForwardEntry === true) {
-        const view = typeof reply.forSession === 'function' ? reply.forSession(sessionId) : undefined;
-        const entry = { ...reply, ...view } as {
+      const view =
+        reply.__aalisForwardEntry === true
+          ? reply
+          : typeof reply.forSession === 'function'
+            ? reply.forSession(sessionId)
+            : undefined;
+      if (view) {
+        const entry = view as {
           ends?: number[];
           fullText: string;
           summary: string | null;

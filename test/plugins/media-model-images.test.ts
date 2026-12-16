@@ -1,6 +1,5 @@
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import type { Logger } from '@aalis/core';
 import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -27,7 +26,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 交不出就丢这一张。截断的图与任一边超过 8000 像素的图过了格式与体积，服务商照样拒收、整轮失败，同样不交。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 /** 无提供者的能力桩：本套用例只考出口形态变换，不需要任何服务在场 */
 const caps = emptyMediaCaps(logger);
@@ -112,19 +111,24 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
   });
 });
 
+async function boot(visionMode: 'main' | 'model') {
+  const app = new App({ logger: silentLogger() });
+  await registerHubs(app);
+  const host = app.bind({ provide, hooks });
+  // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
+  host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
+  host.provide.use(storage, {} as never);
+  const media = (await import('../../packages/plugin-media/src/index.js')).default;
+  await registerNetwork(app);
+  await app.plugins.register(media, { visionMode });
+  if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
+  return { app, host };
+}
+
 describe('agent:llm:before 中间件：主模型读描述时也必须过形态闸', () => {
   it('看图方式是识图模型时末条 user 的附件引用不会原样送到 provider（现场 400 的那条路径）', async () => {
-    const app = new App({ logger: silentLogger() });
-    await registerHubs(app);
-    const host = app.bind({ provide, hooks });
-    // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
-    host.provide.use(processService, {} as never);
-    host.provide.use(sessionManager, sessionTableManager([]));
-    host.provide.use(storage, {} as never);
-    const media = (await import('../../packages/plugin-media/src/index.js')).default;
-    await registerNetwork(app);
-    await app.plugins.register(media, { visionMode: 'model' });
-    if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
+    const { app, host } = await boot('model');
 
     const data = {
       messages: [
@@ -138,22 +142,12 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     await host.hooks.use.run('agent:llm:before', data as never);
     await app.stop();
 
-    // 改前：中间件被 mode 闸挡住 → REF 原样进 provider → 400 illegal base64。
-    // 改后主模型读描述时一张不交，附件引用与合法形态一起清空——主模型读正文里的识别结果。
+    // 主模型读正文里的识别结果，附件引用与内联图片一起清空。
     expect(data.messages[1].images).toEqual([]);
   });
 
   it('同一轮两条带图的 user 消息（插进来的输入各带各的图）：每条都规范化，不只末条', async () => {
-    const app = new App({ logger: silentLogger() });
-    await registerHubs(app);
-    const host = app.bind({ provide, hooks });
-    host.provide.use(processService, {} as never);
-    host.provide.use(sessionManager, sessionTableManager([]));
-    host.provide.use(storage, {} as never);
-    const media = (await import('../../packages/plugin-media/src/index.js')).default;
-    await registerNetwork(app);
-    await app.plugins.register(media, { visionMode: 'model' });
-    if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
+    const { app, host } = await boot('model');
 
     const data = {
       messages: [
@@ -172,16 +166,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
   });
 
   it('交原图时同一条消息里的截断的图与边太长的图不交、好图照交，正文后面写明几张交不出与原因', async () => {
-    const app = new App({ logger: silentLogger() });
-    await registerHubs(app);
-    const host = app.bind({ provide, hooks });
-    host.provide.use(processService, {} as never);
-    host.provide.use(sessionManager, sessionTableManager([]));
-    host.provide.use(storage, {} as never);
-    const media = (await import('../../packages/plugin-media/src/index.js')).default;
-    await registerNetwork(app);
-    await app.plugins.register(media, { visionMode: 'main' });
-    if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
+    const { app, host } = await boot('main');
 
     const good = dataUrl('image/png', sizedPng(640, 360));
     const data = {

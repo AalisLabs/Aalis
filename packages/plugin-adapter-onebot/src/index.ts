@@ -1109,10 +1109,14 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * get_msg 交回的消息明确属于别的聊天窗口：写明的类型、群号或频道与收到的这一条对不上，或私聊里的发送者既不是对方也不是自己。
+   * get_msg 交回的消息明确属于别的聊天窗口：写明的类型、群号或频道与收到的这一条对不上，或私聊里发件人、自己发出的消息的收件人对不上。
    * 没写的不算对不上
    */
-  function elsewhere(data: Record<string, unknown>, event: NormalizedMessageEvent): boolean {
+  function elsewhere(
+    data: Record<string, unknown>,
+    event: NormalizedMessageEvent,
+    userId: string | undefined,
+  ): boolean {
     const type = data.message_type ?? data.detail_type;
     // v11 的频道消息写 guild
     if (typeof type === 'string' && type !== event.detailType && !(type === 'guild' && event.detailType === 'channel'))
@@ -1122,8 +1126,7 @@ function runAdapter(caps: Caps): void {
     if (event.detailType === 'channel') {
       return differs(data.guild_id, event.guildId) || differs(data.channel_id, event.channelId);
     }
-    const sender = data.user_id ?? (data.sender as { user_id?: unknown } | undefined)?.user_id;
-    return event.detailType === 'private' && differs(sender, event.userId) && differs(sender, event.selfId);
+    return event.detailType === 'private' && differs(userId === event.selfId ? data.target_id : userId, event.userId);
   }
 
   /**
@@ -1179,11 +1182,13 @@ function runAdapter(caps: Caps): void {
       const data = (await ask(on, 'get_msg', {
         message_id: oneBotMessageId(messageId),
       })) as Record<string, unknown>;
-      if (elsewhere(data, event)) return null;
+      const sender = data.sender as Record<string, unknown> | undefined;
+      const rawUserId = data.user_id ?? sender?.user_id;
+      const userId = rawUserId != null ? String(rawUserId) : undefined;
+      if (elsewhere(data, event, userId)) return null;
       // 与入站共用同一条归一路径（段数组 / CQ 字符串 / raw_message 原文）：
       // CQ 码不会流进引用文本，reply/at 段语义也与数组格式一致。
       const segments = normalizeOneBotMessage(data.message, data.raw_message);
-      const sender = data.sender as Record<string, unknown> | undefined;
       const nickname = nameOf(sender?.card, sender?.nickname);
 
       // 1. 用与主流程同款渲染器把所有段转成可读文本；图片只查描述缓存复用，不主动触发视觉模型。描述是识别模型写的字，与用户
@@ -1214,7 +1219,7 @@ function runAdapter(caps: Caps): void {
 
       return {
         content: content || undefined,
-        userId: data.user_id != null ? String(data.user_id) : undefined,
+        userId,
         nickname,
       };
     } catch {
@@ -1461,16 +1466,13 @@ function runAdapter(caps: Caps): void {
       if (id) {
         // 内存缓存，落空再读持久化层（重启后场景）
         const entry = await getOrLoadForward(id);
-        // 展开过的返回完整原文 + 摘要（如果有）、截断标志与收到它的会话。工具层按这些会话过取用判定，再用 fullText 渲染。
-        if (entry?.fullText !== undefined) {
-          const { views, template: _template, ...shared } = entry;
-          return { __aalisForwardEntry: true, ...shared, forSession: (id: string) => views?.[id] };
-        }
-        // 没展开过的（关掉展开、获取失败、什么也没展开出来、嵌套的）返回收到它的会话与按 id 当场获取的办法：工具层过了取用判定才获取。
-        // 从没收到过的会话为空
+        // 没有媒体的展开结果各会话共用，工具核对收件会话后读取。
+        if (entry?.fullText !== undefined) return { __aalisForwardEntry: true, ...entry };
+        // 有媒体的按收件会话取各自的展开结果。工具通过取用判定后，没有本会话的展开结果才当场获取。
         return {
           __aalisForwardReceipt: true,
           sessionIds: entry?.sessionIds ?? [],
+          forSession: (id: string) => entry?.views?.[id],
           fetch: () => {
             check();
             return fetchForward(sendAction, state, id);
@@ -2214,7 +2216,7 @@ function runAdapter(caps: Caps): void {
         if (rooms.isRetired(sessionId)) return true;
         const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: event.userId });
         receipts.push(upload);
-        const { content, attachments } = await landAttachments(on, event, room.type, groupId, upload.store);
+        const { content, attachments } = await landAttachments(on, event, groupId, upload.store);
         landed.push({
           at,
           upload,
@@ -2361,7 +2363,6 @@ function runAdapter(caps: Caps): void {
   async function landAttachments(
     on: ReceivedOn,
     event: NormalizedMessageEvent,
-    sessionType: string,
     groupId: string | undefined,
     store: StoreAttachment,
   ): Promise<Pick<IncomingMessage, 'content' | 'attachments'>> {
@@ -2370,7 +2371,7 @@ function runAdapter(caps: Caps): void {
       atts.map(async att => {
         try {
           if (att.kind === 'file' && !att.url) {
-            att.url = await receivedFileUrl(on, sessionType, groupId, att.segment.data.file_id);
+            att.url = await receivedFileUrl(on, event.detailType, groupId, att.segment.data.file_id);
           }
           const source = att.kind === 'audio' ? await recordSource(on, att) : att.url;
           if (!source) return null;
@@ -2387,7 +2388,7 @@ function runAdapter(caps: Caps): void {
             lifecycle.use.signal,
           );
           // 拒收的内联图片不再交给媒体服务落盘。写入异常仍保留来源。
-          if (!landed && att.kind === 'image' && source.startsWith('data:')) att.url = '';
+          if (!landed && att.kind === 'image' && /^data:/i.test(source)) att.url = '';
           if (landed && att.kind !== 'audio') {
             rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
           }
@@ -2532,7 +2533,7 @@ function runAdapter(caps: Caps): void {
       async () => {
         let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
 
-        const landed = await landAttachments(on, event, sessionType, groupId, upload.store);
+        const landed = await landAttachments(on, event, groupId, upload.store);
 
         // 主动展开合并转发，LLM 不必再调用工具。展开另放 forwards，正文里留占位：转发里别人的话不算发言人写的，存档拼回原位。
         // 转发里的媒体与直接收到的附件同样经 upload 存：交接完之前清理不删

@@ -6,6 +6,7 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
+import { inlineBase64 } from '@aalis/api-media';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatName } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
@@ -39,8 +40,8 @@ export function staticImageSource<T extends Uint8Array | string>(
 /** 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。读不出返回 null，中止时抛中止原因。 */
 export async function readSourceBytes(data: string, signal?: AbortSignal): Promise<Uint8Array | null> {
   try {
-    const dataUri = data.match(/^data:[^;]+;base64,(.+)$/);
-    if (dataUri) return Buffer.from(dataUri[1], 'base64');
+    const payload = inlineBase64(data);
+    if (payload) return Buffer.from(payload, 'base64');
     if (data.startsWith('file://')) return await getMediaRuntime().proc.readExternalFile(data);
     if (isWebUrl(data)) return await safeFetchBuffer(data, signal);
     if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
@@ -94,7 +95,6 @@ export async function getFrameCount(filePath: string, signal: AbortSignal): Prom
 
 /** 提取指定帧为 PNG，返回 data URI 数组。 */
 export async function extractFrames(filePath: string, frameIndices: number[], signal: AbortSignal): Promise<string[]> {
-  if (frameIndices.length === 0) return [];
   const { proc, storage } = getMediaRuntime();
   const tmp = await proc.makeTempDir('media-frames');
   try {
@@ -219,11 +219,8 @@ export async function materializeAttachment(
 ): Promise<{ path: string; uri?: string; cleanup: () => Promise<void> } | null> {
   const { storage } = getMediaRuntime();
   try {
-    // data URI（必须带 `;base64,`）：区分于 storage URI `data:/...`
-    const dataUriMatch = data.match(/^data:[^;]+;base64,(.+)$/);
-    if (dataUriMatch) {
-      return await materializeBytes(Buffer.from(dataUriMatch[1], 'base64'));
-    }
+    const payload = inlineBase64(data);
+    if (payload) return await materializeBytes(Buffer.from(payload, 'base64'));
     if (data.startsWith('file://')) {
       return { path: data.slice('file://'.length), cleanup: async () => {} };
     }

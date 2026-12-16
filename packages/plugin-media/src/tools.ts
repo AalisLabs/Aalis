@@ -9,7 +9,7 @@
 
 import { Buffer } from 'node:buffer';
 import type { Events } from '@aalis/api-events';
-import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
+import { attachmentRef, attachmentScopeOf, type DescribeImageOptions } from '@aalis/api-media';
 import { type MemoryService, replaceLiteral } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { AccessVerdict, SessionManagerService } from '@aalis/api-session-manager';
@@ -175,14 +175,6 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const customPrompt = (args.prompt as string) || undefined;
         const task = (args.task as string) || undefined;
         const extraContext = (args.context as string) || undefined;
-        const detailLevelRaw = (args.detail_level as string) || undefined;
-        const detailLevel: 'auto' | 'casual' | 'detailed' | 'professional' | undefined =
-          detailLevelRaw === 'casual' ||
-          detailLevelRaw === 'detailed' ||
-          detailLevelRaw === 'professional' ||
-          detailLevelRaw === 'auto'
-            ? detailLevelRaw
-            : undefined;
         const hint = [
           task ? `用户需求: ${task}` : '',
           customPrompt ? `分析提示词: ${customPrompt}` : '',
@@ -219,7 +211,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
 
         const desc = await svc.describeImage(imageUrl, {
           hint,
-          detailLevel,
+          detailLevel: args.detail_level as DescribeImageOptions['detailLevel'],
           sessionId: callCtx.sessionId,
           signal: callCtx.signal,
         });
@@ -258,18 +250,17 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     },
     policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
-      const imageRef = normalizeImageRef(String(args.image_ref));
-      const desc = String(args.description);
+      const ref = normalizeImageRef(args.image_ref as string);
       const { sessionId } = callCtx;
 
       // 先读历史再改写：固定同一家
       const memory = caps.memory.list().find(p => p.selected)?.use;
       if (!memory) return JSON.stringify({ error: '记忆服务不可用' });
 
-      const newText = formatAttachmentRef({ kind: AttachmentRefKind.Image, desc, ref: imageRef });
+      const newText = formatAttachmentRef({ kind: AttachmentRefKind.Image, desc: args.description as string, ref });
       const history = await memory.getFullHistory(sessionId, HISTORY_LIMIT);
-      const oldTexts = findImageDescriptionTokens(history, imageRef);
-      if (oldTexts.length === 0) oldTexts.push(formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: imageRef }));
+      const oldTexts = findImageDescriptionTokens(history, ref);
+      if (oldTexts.length === 0) oldTexts.push(formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }));
 
       const replaced = oldTexts.filter(oldText => oldText !== newText);
       let updated = 0;
@@ -288,7 +279,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       if (rewritten.length > 0) {
         await caps.events.use.emit('memory:messages-rewritten', { sessionId, messages: rewritten });
       }
-      return `已更新 ${updated} 条消息中的图片描述`;
+      return `已更新 ${updated} 处图片描述`;
     },
   });
 }

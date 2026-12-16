@@ -57,6 +57,7 @@ const txt = (text: string) => ({ type: 'text', data: { text } });
 describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   const baseOpts = {
     fetchForward: async () => null,
+    resolveMedia: async () => new Map(),
     maxDepth: 3,
     maxNodesPerLevel: 30,
   };
@@ -131,12 +132,9 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(r.fullText).not.toContain('\u0000');
   });
 
-  it('无 resolveMedia / 结果缺席 / resolveMedia 整体抛错 → 占位符兜底，展开不失败', async () => {
+  it('媒体解析结果缺席或解析器抛错时保留占位符，其他内容照常展开', async () => {
     const nodes = [node('甲', '1', [img('http://a/1.jpg')])];
-    const noResolver = await expandForward('F1', nodes, { ...baseOpts });
-    expect(noResolver.fullText).toContain('[图片]');
-
-    const missing = await expandForward('F1', nodes, { ...baseOpts, resolveMedia: async () => new Map() });
+    const missing = await expandForward('F1', nodes, baseOpts);
     expect(missing.fullText).toContain('[图片]');
 
     const throwing = await expandForward('F1', nodes, {
@@ -611,4 +609,26 @@ describe('CQ 字符串节点：NUL 剥除', () => {
     expect(r.fullText).not.toContain('\u0000');
     expect(r.fullText).toContain('ab ');
   });
+});
+
+it('只存下部分图片时，同一会话再次收件按本次节点补齐全部附件', async () => {
+  const h = makeHarness({}, { nodes: HARNESS_NODES.slice(0, 2) });
+  h.releaseDescribe();
+  let n = 0;
+  const [first] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, async file => {
+    if (++n === 2) throw Error('存储已满');
+    return h.store(file);
+  });
+  expect(first.content.match(/ref:attachments:/g)).toHaveLength(1);
+  const [next] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+  expect(next.content.match(/ref:attachments:/g)).toHaveLength(2);
+});
+
+it('首批节点的媒体没有可用来源，下一次收到可读地址时仍存附件', async () => {
+  const h = makeHarness();
+  h.releaseDescribe();
+  const empty = [{ type: 'forward', data: { id: 'F1', content: [node('甲', '1', [img('')])] } }];
+  await h.expander.expandForwards({}, empty, SESSION, h.store);
+  const [next] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+  expect(next.content).toContain('ref:attachments:/');
 });

@@ -1,4 +1,3 @@
-import type { Logger } from '@aalis/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   descriptionKey,
@@ -12,6 +11,7 @@ import type { MediaConfigResolved } from '../../packages/plugin-media/src/servic
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述去重：内容寻址键 + 落盘续命
@@ -23,7 +23,7 @@ import { PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service
 // 识别一次静态图十几秒、动图近一分钟，这是纯赚的算力。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 /** 识图模型的条目 id：描述缓存按它分键 */
 const M = 'p/eye';

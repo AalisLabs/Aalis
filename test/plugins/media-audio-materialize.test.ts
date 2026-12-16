@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Logger } from '@aalis/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { Network } from '../../packages/api-network/src/index.js';
@@ -13,6 +12,7 @@ import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.j
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { ref } from '../fixtures/service-ref.js';
 import { boundNetwork } from '../helpers/bound-network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 音频附件物化：http 下载件与 file:// 件都必须能交给 LLM 转写。
@@ -74,7 +74,7 @@ function audioLLMCaps(): { caps: AdapterCaps; audios: () => string[]; request: (
       return { content: '转写文本' };
     },
   } as unknown as LLMModel;
-  const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+  const logger = silentLogger();
   const llm = ref([{ contextId: 'p/fake-audio', instance }]);
   const caps = { llm, logger, signal: new AbortController().signal };
   return { caps, audios: () => seen?.messages[0]?.audios ?? [], request: () => seen };

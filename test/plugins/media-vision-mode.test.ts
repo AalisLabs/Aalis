@@ -34,7 +34,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 看图方式与两个识图模型按会话设。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 const apps: App[] = [];
 afterEach(async () => {

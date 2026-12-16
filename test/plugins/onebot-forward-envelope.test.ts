@@ -12,7 +12,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
-import { noForwardMedia } from '../fixtures/forward-store.js';
+import { noForwardMedia, summaryConfig, textNode } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
@@ -90,22 +90,6 @@ describe('forwardedChat：信封与给界面的事实', () => {
 
 const logger = silentLogger();
 
-const CFG: ForwardConfig = {
-  enabled: true,
-  maxDepth: 3,
-  maxNodesPerLevel: 30,
-  imageRecognitionConcurrency: 1,
-  recognitionMaxItems: 0,
-  summarize: true,
-  summaryMaxChars: 600,
-  summaryInputLimit: 0,
-};
-
-const node = (nickname: string, text: string) => ({
-  type: 'node',
-  data: { nickname, user_id: '1', content: [{ type: 'text', data: { text } }] },
-});
-
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -119,7 +103,7 @@ async function expand(
   finishReason: ChatResponse['finishReason'] | ((request: ChatModelRequest) => ChatResponse),
   i18nSelection: ServiceSelection<I18nService>,
   cfg: Partial<ForwardConfig> = {},
-  reply: unknown = { messages: [node('甲', 'hello'), node('乙', 'hi')] },
+  reply: unknown = { messages: [textNode('甲', 'hello'), textNode('乙', 'hi')] },
   model: object = {},
 ) {
   const requests: ChatModelRequest[] = [];
@@ -140,7 +124,7 @@ async function expand(
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
     network: noNetwork,
-    forwardCfg: { ...CFG, ...cfg },
+    forwardCfg: { ...summaryConfig, ...cfg },
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,
     sendAction: async () => reply,

@@ -6,10 +6,10 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { App } from '../../packages/core/src/index.js';
-import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
+import { createForwardExpander } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
-import { noForwardMedia } from '../fixtures/forward-store.js';
+import { noForwardMedia, summaryConfig, textNode } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
@@ -18,26 +18,10 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发摘要的输出语言取自全局层的语言列表（经 api-i18n 的 outputLanguageFor，读者是 host），不写死简体中文；
-// 目标长度按字符计。会话管理的替身里会话读者是 en（没设），读者错按会话时变成 English。摘要模型用替身，记下收到的消息
+// 目标长度按字符计。摘要模型用替身，记下收到的消息
 // ════════════════════════════════════════════════════════════
 
 const logger = silentLogger();
-
-const CFG: ForwardConfig = {
-  enabled: true,
-  maxDepth: 3,
-  maxNodesPerLevel: 30,
-  imageRecognitionConcurrency: 1,
-  recognitionMaxItems: 0,
-  summarize: true,
-  summaryMaxChars: 600,
-  summaryInputLimit: 0,
-};
-
-const node = (nickname: string, text: string) => ({
-  type: 'node',
-  data: { nickname, user_id: '1', content: [{ type: 'text', data: { text } }] },
-});
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -60,10 +44,10 @@ async function expandWith(model: unknown): Promise<string> {
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
     network: noNetwork,
-    forwardCfg: CFG,
+    forwardCfg: summaryConfig,
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,
-    sendAction: async () => ({ messages: [node('甲', 'hello'), node('乙', 'hi')] }),
+    sendAction: async () => ({ messages: [textNode('甲', 'hello'), textNode('乙', 'hi')] }),
   });
   return withForwards(
     '<forward id="F1">[合并转发消息]</forward>',

@@ -27,6 +27,8 @@
 import { Buffer } from 'node:buffer';
 // biome-ignore lint/style/noRestrictedImports: 分块上传的附件的 sha256 要按块算：Web Crypto 的 digest 只收整块数据，大文件不能整份读进内存
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
@@ -187,10 +189,10 @@ async function attachmentToOneBotFile(
 
   // data:image/...;base64,xxx → base64://xxx
   // 注意：data[5] === '/' 时是 storage URI（data:/images/...），不是 data URI
-  if (data.startsWith('data:') && data[5] !== '/') {
-    const m = data.match(/^data:[^;]+;base64,(.+)$/);
-    if (!m) throw new Error('invalid data URI');
-    const buf = Buffer.from(m[1], 'base64');
+  if (/^data:/i.test(data) && data[5] !== '/') {
+    const payload = inlineBase64(data);
+    if (!payload) throw new Error('invalid data URI');
+    const buf = Buffer.from(payload, 'base64');
     if (buf.byteLength > MAX_INLINE_BYTES) {
       logger.warn(`OneBot 附件超过 ${MAX_INLINE_BYTES} bytes，无法 base64 内联，已跳过`);
       throw new Error('attachment too large for base64 inline');
@@ -222,7 +224,7 @@ async function attachmentToOneBotFile(
       );
       try {
         const local = await storage.resolveLocalPath?.(data, 'read');
-        if (local) return { file: `file://${local}` };
+        if (local) return { file: pathToFileURL(local).href };
       } catch {
         /* fall through */
       }
@@ -238,7 +240,7 @@ async function attachmentToOneBotFile(
     return { file: data };
   }
   // 兜底：当作本地绝对路径，包成 file://
-  return { file: `file://${data}` };
+  return { file: pathToFileURL(data).href };
 }
 
 /** 日志里对各类附件的称呼 */

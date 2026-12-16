@@ -39,7 +39,6 @@ interface ForwardLine {
   index: number;
   nickname: string;
   userId?: string;
-  /** 模板正文，有来源的媒体由 renderForward 按会话替换其中的 token。 */
   text: string;
 }
 
@@ -56,9 +55,8 @@ export interface ExpandedForward {
   fullText: string;
   /** 每个顶层节点（含其嵌套内容）的结束偏移，供原文查询按条截取。 */
   ends?: number[];
-  /** 渲染时实际落盘的附件引用，不含节点文字里的引用。 */
+  /** 无媒体时省略。有媒体但没存齐时为空数组，不能复用。 */
   refs?: string[];
-  template?: { lines: ForwardLine[]; tasks: ForwardMediaTask[] };
   /** 嵌套转发是否被截断（命中深度上限） */
   truncatedDepth: boolean;
   /** 是否有节点被截断（命中 maxNodesPerLevel） */
@@ -88,13 +86,13 @@ interface ForwardExpandOptions {
   /**
    * 两阶段媒体解析：结构遍历（含嵌套抓取）完成后，把收集到的全部任务一次性交给
    * resolveMedia，由注入方决定下载与识别的并发、上限与降级。返回 token→解析结果：落了盘的渲染成带引用的
-   * 附件占位，没落盘的写描述或占位符；缺席或 undefined 的 token 渲染为占位符。缺省时全部媒体按占位符渲染。
+   * 附件占位，没落盘的写描述或占位符。没有对应结果的媒体只写占位符。
    *
    * 之所以不做「遍历中内联识别」：节点串行渲染会把「取媒体源」排到前面所有识别
    * 之后——QQ 媒体 URL 的 rkey 短时效，排到即已过期（实测 61 图连环 400 的风暴）。
    * 遍历与识别解耦后，注入方能在展开瞬间趁 URL 新鲜先落盘。
    */
-  resolveMedia?: (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia | undefined>>;
+  resolveMedia: (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>>;
   /** 嵌套展开深度上限（顶层为 1） */
   maxDepth: number;
   /** 单层节点数上限 */
@@ -117,7 +115,7 @@ function stripNul(s: string): string {
   return s.includes('\u0000') ? s.split('\u0000').join('') : s;
 }
 
-/** 有来源的媒体即使没有解析器也登记任务并返回 token，无来源时直接返回占位符。 */
+/** 有来源的媒体登记任务并返回 token，无来源时直接返回占位符。 */
 type MediaCollector = (kind: ForwardMediaTask['kind'], src: string) => string;
 
 /**
@@ -179,7 +177,7 @@ interface NodeMeta {
   segments: OneBotMessageSegment[];
 }
 
-function extractNodeMeta(item: unknown): NodeMeta {
+export function extractNodeMeta(item: unknown): NodeMeta {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const data = (node.type === 'node' && node.data && typeof node.data === 'object' ? node.data : node) as Record<
     string,
@@ -224,8 +222,10 @@ export async function expandForward(
   let truncatedNodes = false;
   let topCount = 0;
 
+  let mediaCount = 0;
   const tasks: ForwardMediaTask[] = [];
   const collect: MediaCollector = (kind, src) => {
+    mediaCount++;
     if (!src) return MEDIA_LABEL[kind].placeholder;
     const token = `\u0000M${tasks.length}\u0000`;
     tasks.push({ token, kind, src });
@@ -292,15 +292,14 @@ export async function expandForward(
 
   await walk(topId, topNodes, 1);
 
-  let resolved: Map<string, ResolvedForwardMedia | undefined> | undefined;
-  if (tasks.length && opts.resolveMedia) {
+  let resolved: Map<string, ResolvedForwardMedia> | undefined;
+  if (tasks.length) {
     try {
       resolved = await opts.resolveMedia(tasks);
     } catch {
       // 识别失败时各媒体只留占位。
     }
   }
-  const template = { lines, tasks };
   const listed: string[] = [];
   for (const [uid, nick] of participants) {
     listed.push(uid === nick ? nick : `${nick}(${uid})`);
@@ -308,34 +307,15 @@ export async function expandForward(
   }
   const unlisted = participants.size - listed.length;
 
-  return {
-    id: topId,
-    count: topCount,
-    participants: listed,
-    ...(unlisted > 0 ? { unlisted } : {}),
-    ...renderForward(template, resolved),
-    ...(tasks.length ? { template } : {}),
-    truncatedDepth,
-    truncatedNodes,
-    nested: [...nested],
-  };
-}
-
-export function renderForward(
-  { lines, tasks }: NonNullable<ExpandedForward['template']>,
-  resolved?: Map<string, ResolvedForwardMedia | undefined>,
-) {
-  const byToken = new Map(tasks.map(t => [t.token, t] as const));
   // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
-  const tokenRe = /\u0000M\d+\u0000/g;
+  const tokenRe = /\u0000M(\d+)\u0000/g;
   const ends: number[] = [];
   const refs: string[] = [];
   let offset = 0;
   const fullLines = lines.map(ln => {
     if (ln.depth === 1 && offset) ends.push(offset - 1);
-    const rendered = ln.text.replace(tokenRe, tok => {
-      const task = byToken.get(tok);
-      if (!task) return '';
+    const rendered = ln.text.replace(tokenRe, (tok, index: string) => {
+      const task = tasks[Number(index)];
       // 描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义
       const { desc, ref } = resolved?.get(tok) ?? {};
       const trimmed = desc?.trim();
@@ -353,7 +333,18 @@ export function renderForward(
     return line;
   });
   if (offset) ends.push(offset - 1);
-  return { fullText: fullLines.join('\n'), ends, ...(refs.length ? { refs } : {}) };
+  return {
+    id: topId,
+    count: topCount,
+    participants: listed,
+    ...(unlisted > 0 ? { unlisted } : {}),
+    fullText: fullLines.join('\n'),
+    ends,
+    ...(mediaCount ? { refs: refs.length === mediaCount ? refs : [] } : {}),
+    truncatedDepth,
+    truncatedNodes,
+    nested: [...nested],
+  };
 }
 
 /**

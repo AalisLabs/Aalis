@@ -56,10 +56,7 @@ let writes: WriteChain | null = null;
 /** 关掉的次数：灌回读完时与开始时不同，说明发起它的那次激活已关掉 */
 let closes = 0;
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
-/**
- * /clear all 已删掉快照文件。只在禁写运行（没有写链）里查：这时本进程不会再写快照，
- * 磁盘上已没有重启时会灌回的旧描述，会话级清理清完内存即可。
- */
+/** 读盘确认不存在或全局清理已删除，直到写出快照或下一次读盘。 */
 let snapshotDeleted = false;
 /**
  * 快照读写与清理串行：清理要等在途的灌回与落盘完成后再动内存与磁盘，
@@ -208,6 +205,7 @@ function cacheKey(
 export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
   const opened = closes;
   return queueSnapshotIO(async () => {
+    snapshotDeleted = false;
     try {
       const { storage } = getMediaRuntime();
       const text = await storage.readFile(SNAPSHOT_URI, 'utf8');
@@ -230,6 +228,7 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       // 首次运行读不到文件是正常的；其余错因（存储根未就绪、权限、JSON 损坏）要能被看见，
       // 否则表现只是「重启后缓存莫名从头开始」。
       if (isStorageNotFound(err)) {
+        snapshotDeleted = true;
         if (closes === opened) writes = snapshotWrites(logger);
         logger.debug(`图片描述缓存快照不存在，按首次运行处理: ${msg}`);
       } else {
@@ -271,7 +270,7 @@ export async function closeDescriptionCache(): Promise<void> {
  * 那份旧快照里也有要清的描述；另一类随之从磁盘上消失，代价只是重启后重新识别。
  *
  * 传会话只删来源键与别名落在这个会话的附件目录下（`attachments:/<会话目录>/`）的：带该会话语境的描述以存储地址为键；
- * 内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照，删掉了条目时重写快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
+ * 内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照。即使内存条目已过期，也要改写尚存的快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
  * 那时磁盘上已没有会在重启时恢复的描述。
  *
  * signal 是本插件这次激活的中止信号：排到时已断（这次激活已开始关闭）的不清，抛它的中止原因。信号在关闭一开始就断，
@@ -318,7 +317,7 @@ export function clearDescriptionCache(
       if (snapshotDeleted) return removed;
       throw new TextError(t('snapshotUnreadable', { count: total }));
     }
-    if (total > 0) await writeSnapshot();
+    if (total > 0 || !snapshotDeleted) await writeSnapshot();
     return removed;
   });
 }
@@ -383,4 +382,5 @@ async function writeSnapshot(): Promise<void> {
   // 会让这份纯派生缓存产生数量级的写放大，且重启后也无从复用。
   const durable = cache.entries().filter(([k]) => isDurableKey(k));
   await getMediaRuntime().storage.writeFile(SNAPSHOT_URI, JSON.stringify(durable));
+  snapshotDeleted = false;
 }

@@ -113,7 +113,7 @@ describe('合并转发展开途中停用', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('新会话复用模板时识图中止，只让含图转发留占位，同批已展开的文字照常交出', async () => {
+  it('新会话展开时识图中止，只让含图转发留占位，同批已展开的文字照常交出', async () => {
     const entered = deferred();
     const reply = deferred<string>();
     const chat = vi.fn(async () => ({ content: '' }));
@@ -149,7 +149,10 @@ describe('合并转发展开途中停用', () => {
     expect(h.warns).toEqual([]);
   });
 
-  it.each([false, true])('摘要在停用后成功返回，当前转发只留占位，缓存不收迟到结果（复用模板 %s）', async cached => {
+  it.each([
+    false,
+    true,
+  ])('摘要在停用后成功返回，当前转发只留占位，缓存不收迟到结果（已有其他会话的展开 %s）', async cached => {
     const entered = deferred();
     const reply = deferred<{ content: string }>();
     const chat = vi.fn(() => {
@@ -188,7 +191,7 @@ describe('合并转发展开途中停用', () => {
     ]);
     expect(await h.run).toEqual([PENDING]);
     expect(h.warns).toEqual([]);
-    expect((await h.expander.getOrLoadForward('F1'))?.fullText).toBeUndefined();
+    expect((await h.expander.getOrLoadForward('F1'))?.views?.s).toBeUndefined();
   });
 
   it('向实现端取转发内容的请求随停用落定：这一段留占位交回，不记「获取失败」的告警', async () => {
@@ -222,6 +225,6 @@ describe('合并转发展开途中到了识别上限', () => {
     ]);
     expect(chat?.content).toContain('1. 甲(1): [图片][语音][视频]');
     expect(h.warns.filter(w => w.includes('识别超时（0.1 秒）'))).toHaveLength(3);
-    expect((await h.expander.getOrLoadForward('F1'))?.fullText).toBe('1. 甲(1): [图片][语音][视频]');
+    expect((await h.expander.getOrLoadForward('F1'))?.views?.s.fullText).toBe('1. 甲(1): [图片][语音][视频]');
   });
 });

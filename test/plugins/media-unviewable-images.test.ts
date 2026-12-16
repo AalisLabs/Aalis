@@ -41,7 +41,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // doctor 的「识图」项在识图模型用不了时报 warn。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 const apps: App[] = [];
 afterEach(async () => {

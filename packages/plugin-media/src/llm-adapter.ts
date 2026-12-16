@@ -12,6 +12,7 @@ import type {
   TranscribeInput,
   TranscribeResult,
 } from '@aalis/api-media';
+import { inlineBase64, type MediaCapability } from '@aalis/api-media';
 import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
 import { asText, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -164,8 +165,7 @@ function readMaterialized({ uri, path }: { uri?: string; path: string }): Promis
 
 /** 识图处理器直接收到的附件也按实际字节判定图片类型。 */
 async function imageToBase64DataUrl(data: string, signal: AbortSignal): Promise<string> {
-  const inline = /^data:[^;]+;base64,/.exec(data);
-  return staticImageSource(data, inline ? data.slice(inline[0].length) : await readSourceBytes(data, signal));
+  return staticImageSource(data, inlineBase64(data) ?? (await readSourceBytes(data, signal)));
 }
 
 /**
@@ -196,15 +196,17 @@ async function audioToBase64(data: string, signal: AbortSignal): Promise<string>
  * 识别结果：正文去掉首尾空白；模型在输出上限处停下（finishReason 为 length）时末尾标出截断，不重试、不按字数再截，写进正文
  * 与描述缓存的都是带标记的这一句。标记先按原文语言，提示词改按读者语言时跟上
  */
-function recognizedText(resp: ChatResponse): string {
-  const text = resp.content?.trim() ?? '';
-  return text && resp.finishReason === 'length' ? toSource(t('cutOff', { text })) : text;
+function recognitionResult(resp: ChatResponse) {
+  const raw = resp.content ?? '';
+  const trimmed = raw.trim();
+  const text = trimmed && resp.finishReason === 'length' ? toSource(t('cutOff', { text: trimmed })) : trimmed;
+  return { raw, trimmed, text, usedTokens: resp.usage?.totalTokens };
 }
 
 /** 把 llm 的一个提供者条目包装成 MediaProcessor。 */
 function wrapLLMAsProcessor(
   entry: ProviderEntry<LLMModel>,
-  cap: 'vision' | 'audio',
+  cap: MediaCapability,
   logger: Logger,
   opts: LlmProcessorOptions,
   signal: AbortSignal,
@@ -264,10 +266,8 @@ function wrapLLMAsProcessor(
         purpose: '识图',
         signal: input.signal,
       });
-      const rawLen = resp.content?.length ?? 0;
-      const text = recognizedText(resp);
-      const usedTokens = resp.usage?.totalTokens;
-      if (rawLen === 0) {
+      const { raw, trimmed, text, usedTokens } = recognitionResult(resp);
+      if (!raw) {
         logger.warn(
           `[${cap}.describe] ${llm.id} 空响应：${Date.now() - t0}ms, 图源=[${sizes.join('/')}], ` +
             `prompt=${prompt.length}字, completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, ` +
@@ -275,7 +275,7 @@ function wrapLLMAsProcessor(
         );
       } else {
         logger.info(
-          `[${cap}.describe] ${llm.id} 完成 ${Date.now() - t0}ms, raw=${rawLen}字 trim=${(resp.content ?? '').trim().length}字, ` +
+          `[${cap}.describe] ${llm.id} 完成 ${Date.now() - t0}ms, raw=${raw.length}字 trim=${trimmed.length}字, ` +
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
@@ -310,10 +310,8 @@ function wrapLLMAsProcessor(
         purpose: '转写',
         signal: stop,
       });
-      const rawLen = resp.content?.length ?? 0;
-      const text = recognizedText(resp);
-      const usedTokens = resp.usage?.totalTokens;
-      if (rawLen === 0) {
+      const { raw, trimmed, text, usedTokens } = recognitionResult(resp);
+      if (!raw) {
         // 空响应通常不是“非语音”：结束原因与用量一并打出来，便于排查
         logger.warn(
           `[audio.transcribe] ${llm.id} 空响应：${Date.now() - t0}ms, sizeKB=${sizeKB}, prompt=${prompt.length}字, ` +
@@ -321,8 +319,8 @@ function wrapLLMAsProcessor(
         );
       } else {
         logger.info(
-          `[audio.transcribe] ${llm.id} 完成 ${Date.now() - t0}ms, raw=${rawLen}字 trim=${(resp.content ?? '').trim().length}字, ` +
-            `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}, 内容="${(resp.content ?? '').replace(/\n/g, ' ')}"`,
+          `[audio.transcribe] ${llm.id} 完成 ${Date.now() - t0}ms, raw=${raw.length}字 trim=${trimmed.length}字, ` +
+            `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}, 内容="${raw.replace(/\n/g, ' ')}"`,
         );
       }
       return {
@@ -339,9 +337,7 @@ function wrapLLMAsProcessor(
 /**
  * 扫描当前全部 LLM entry，按其声明的能力返回应注册的 MediaProcessor 数组。
  * @param opts 按 cap 分开的参数（vision/audio 各自配 prompt/maxTokens）
- *
- * 不注册 `video.passthrough`（原生视频 LLM）与 `document.image`：service 从不按这两个 cap 选
- * processor（视频一律走「抽帧 → vision」，文件交给 file-reader），注册只会让配置面多出永不生效的键。
+ * 视频帧使用 vision，音轨使用 audio。文件由文件读取服务处理。
  */
 export function scanLLMProcessors(
   caps: AdapterCaps,

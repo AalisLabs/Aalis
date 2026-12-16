@@ -1,4 +1,3 @@
-import type { Logger } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_VISION_AUTO_PROMPT,
@@ -9,6 +8,7 @@ import {
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { PNG_DATA_URL, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 视觉档位单次自路由——「取消前置分类推理」的结构定格。
@@ -21,7 +21,7 @@ import { PNG_DATA_URL, visionLLM, visionMediaCaps } from '../fixtures/service-re
 // 谁想把分类调用加回来，先让「恰好一次 describe」的锚变红。识图模型是替身，识图请求的第一条消息就是提示词（不带 hint 与上下文时）。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 function makeSvc(visionPromptOverride = ''): {
   svc: MediaServiceImpl;
@@ -37,7 +37,6 @@ function makeSvc(visionPromptOverride = ''): {
       prompt: visionPromptOverride,
     },
     audio: { maxTokens: 1024 },
-    video: { maxTokens: 300 },
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
   const eye = visionLLM('p/eye', req => {

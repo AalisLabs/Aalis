@@ -472,6 +472,10 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-adapter-onebot 核对私聊引用时也检查自己发出的消息的收件人，引用保留从 `sender.user_id` 取得的发送者。语音转码前检查原件大小，宿主文件地址保留文件名中的特殊字符。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-tool-onebot 按收件会话独立展开带媒体的转发。媒体没存齐时，适配器按本次收到的来源重新展开。没有识别服务也存附件、写引用。停用时不等尚未完成的媒体识别。关掉自动展开时仍登记随消息收到的内层转发，工具即时获取时保留选中节点内的原文。
+- @aalis/api-media（破坏性）的 `MediaCapability` 只含 `vision` 和 `audio`。适配器与媒体服务通过 `inlineBase64` 读取带 MIME 参数的内联附件。@aalis/plugin-media 清理会话描述时一并清掉快照里已在内存过期的条目，重新启用时读盘失败会如实报告。视频抽帧和提取所需音轨后释放临时源文件。动图到达时抽帧失败就尝试识别整图，更新图片描述时，回执累计各旧版本改写的消息数，同一条消息中的两个不同旧描述算两处。
+
 - @aalis/plugin-webui-client 在断线时收起指令菜单和审批卡。工作台收到本次订阅的快照后按当前审批显示卡片。快速搜索在重连后按当前查询重取结果，方向键选到的结果滚进视野。后台列表重试期间，已移除的任务即时消失。
 - @aalis/plugin-webui-client 的文字设置未编辑时离开不写入。设置写入失败后重新读取当前值，面板与快捷选择器同步刷新选项。配置分组保留未设置字段的缺席状态，行动作只预填类型匹配的值。设置、会话改名和插件配置保存失败时，若原界面已关闭，通知条显示操作和原因。
 - @aalis/plugin-webui-client 首发使用建会话期间选定的设置，跳过已撤下的设置项。发送成功后草稿只去掉已发送的前缀，双击发送不会误停回合。

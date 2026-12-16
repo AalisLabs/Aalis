@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { isAddressed } from '../../packages/api-trigger/src/index.js';
-import type { Logger, ServiceSelection } from '../../packages/core/src/index.js';
 import { expandForward, forwardedChat } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { AT_SELF_PATTERN, withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发的 id 只认实现端给的 forward 段：顶层取消息的 forward 段，嵌套取节点内容里的 forward 段，正文与节点文字里手打的
@@ -26,29 +26,17 @@ const CFG: ForwardConfig = {
   summaryInputLimit: 0,
 };
 
-/** 无提供者的服务引用：本用例只数协议端请求，memory/media/llm/storage/process 一律缺席。 */
-function absentRef<P>(): ServiceSelection<P> {
-  return ref();
-}
-
 /** fetch 是实现端对 get_forward_msg 的回应（缺省回 null，即获取失败），cfg 并进展开配置 */
 function setup(fetch: (params: Record<string, unknown>) => Promise<unknown> = async () => null, cfg = {}) {
   const params: Array<Record<string, unknown>> = [];
-  const logger: Logger = {
-    info() {},
-    warn() {},
-    debug() {},
-    error() {},
-    child: () => logger,
-  };
   const expander = createForwardExpander<null>({
-    logger,
-    memory: absentRef(),
-    media: absentRef(),
-    llm: absentRef(),
-    i18n: absentRef(),
-    storage: absentRef<StorageService>().use,
-    processService: absentRef(),
+    logger: silentLogger(),
+    memory: ref(),
+    media: ref(),
+    llm: ref(),
+    i18n: ref(),
+    storage: ref<StorageService>().use,
+    processService: ref(),
     network: noNetwork,
     forwardCfg: { ...CFG, ...cfg },
     attachmentMaxBytes: 1024 * 1024,

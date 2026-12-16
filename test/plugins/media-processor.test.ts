@@ -1,9 +1,8 @@
 import { Buffer } from 'node:buffer';
-import type { Logger } from '@aalis/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 import { type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import type { MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
+import type { MediaCapability, MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
@@ -20,7 +19,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 配置里选的识图模型，见 media-vision-mode）
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 function caps(over: Partial<MediaServiceCaps> = {}): MediaServiceCaps {
   return { ...emptyMediaCaps(logger), ...over };
@@ -30,7 +29,7 @@ const cfg = {
   recognitionTimeoutMs: 60_000,
   vision: { maxTokens: 300 },
   audio: { maxTokens: 1024 },
-  video: { maxTokens: 300 },
+  video: {},
 } as unknown as MediaConfigResolved;
 
 // ════════════════════════════════════════════════════════════
@@ -205,14 +204,14 @@ describe('LLM 识别在长度上限处停下', () => {
   const OPTS = { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } };
 
   function processor(
-    cap: 'vision' | 'audio',
+    cap: MediaCapability,
     finishReason: ChatResponse['finishReason'],
-    content = ' 半截描述 ',
+    content: string | null = ' 半截描述 ',
   ): MediaProcessor {
     const model = {
       id: 'zz-model',
       capabilities: [cap],
-      chat: async () => ({ content, finishReason }),
+      chat: async () => ({ content, finishReason, usage: { totalTokens: 27 } }),
     } as unknown as LLMModel;
     const found = scanLLMProcessors(
       {
@@ -228,6 +227,18 @@ describe('LLM 识别在长度上限处停下', () => {
 
   beforeAll(stubMediaRuntime);
 
+  it('识图和转写处理器接收带参数的内联媒体', async () => {
+    const image = PNG_DATA_URL.replace(';base64', ';name=a.png;base64');
+    const audio = WAV_DATA_URL.replace(';base64', ';name=a.wav;base64');
+    expect(
+      (await processor('vision', 'stop').describe?.({ attachments: [{ kind: 'image', data: image }], mode: 'single' }))
+        ?.descriptions,
+    ).toEqual(['半截描述']);
+    expect((await processor('audio', 'stop').transcribe?.({ attachment: { kind: 'audio', data: audio } }))?.text).toBe(
+      '半截描述',
+    );
+  });
+
   it.each([
     ['length', CUT_OFF],
     ['stop', '半截描述'],
@@ -238,6 +249,7 @@ describe('LLM 识别在长度上限处停下', () => {
       mode: 'single',
     });
     expect(r?.descriptions[0]).toBe(expected);
+    expect(r?.meta?.tokens).toBe(27);
   });
 
   it.each([
@@ -251,16 +263,22 @@ describe('LLM 识别在长度上限处停下', () => {
   });
 
   it('在上限处停下、正文为空：不加标记，仍是空的识别结果', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const info = vi.spyOn(logger, 'info');
     const described = await processor('vision', 'length', '  ').describe?.({
       attachments: [{ kind: 'image', data: PNG_DATA_URL }],
       mode: 'single',
     });
-    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(8)]);
-    const transcribed = await processor('audio', 'length', '').transcribe?.({
-      attachment: { kind: 'audio', data: `data:audio/wav;base64,${wav.toString('base64')}` },
+    const transcribed = await processor('audio', 'length', null).transcribe?.({
+      attachment: { kind: 'audio', data: WAV_DATA_URL },
     });
     expect(described?.descriptions[0]).toBe('');
     expect(transcribed?.text).toBe('');
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('raw=2字 trim=0字'));
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[audio.transcribe]'));
+    warn.mockRestore();
+    info.mockRestore();
   });
 });
 
@@ -268,7 +286,7 @@ describe('LLM 识别的思考档位', () => {
   beforeAll(stubMediaRuntime);
 
   /** 包一个会思考的识别模型（后台调用档位故意不是最浅的一档），识图或转写一次，交回请求带的档位 */
-  async function thinkOf(cap: 'vision' | 'audio'): Promise<Array<string | undefined>> {
+  async function thinkOf(cap: MediaCapability): Promise<Array<string | undefined>> {
     const thinks: Array<string | undefined> = [];
     const model = {
       id: 'zz-model',

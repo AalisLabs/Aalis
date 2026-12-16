@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Logger } from '@aalis/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../packages/api-events/src/index.js';
 import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
@@ -10,6 +9,7 @@ import type { IncomingMessage, SessionStepMessage } from '../../packages/schema-
 import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 识别的进度（session:step）由等它的一轮要（processMessage 带 turn）：这一轮要等的识别还在等识别模型时，在调用方的异步上下文里报
 // 开始，处理完报结束；一次识别在每个等它的回合里各报一次。语音视频与这一轮要描述的图各报一步（两部分同时跑）。不用等模型的、
@@ -18,7 +18,7 @@ import { within } from '../helpers/settling.js';
 // 存储地址的图读得出字节，识图模型替身才取得到图
 beforeEach(() => void pngMediaRuntime());
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 interface Options {
   recognizeOnArrival?: boolean;

@@ -15,7 +15,7 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import type { AttachmentInput } from '@aalis/api-media';
+import { type AttachmentInput, inlineBase64 } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
@@ -72,17 +72,14 @@ async function loadAttachmentBuffer(
     if (isStorageUri(source)) {
       // 读前先量：http 分支有 readBodyCapped 限额，这条此前整份读进内存再在落盘前
       // 判超限——白白承受一次内存峰值，大文件足以压垮进程。
-      if (Number.isFinite(maxBytes)) {
-        const st = await storage.stat(source);
-        if (st.size > maxBytes) return null;
-      }
+      const st = await storage.stat(source);
+      if (st.size > maxBytes) return null;
       const raw = (await storage.readFile(source)) as Uint8Array;
       return Buffer.from(raw);
     }
-    if (source.startsWith('data:')) {
-      const m = source.match(/^data:[^;]+;base64,(.+)$/);
-      if (!m) return null;
-      return Buffer.from(m[1], 'base64');
+    if (/^data:/i.test(source)) {
+      const payload = inlineBase64(source);
+      return payload ? Buffer.from(payload, 'base64') : null;
     }
     // 通过网络服务按不可信网址下载
     if (isWebUrl(source)) {
@@ -94,7 +91,7 @@ async function loadAttachmentBuffer(
     // file:// 或绝对路径：get_record 交回的本机路径（适配器自己发起的请求的应答）与插件代码直接发出的出站附件。走
     // process.readExternalFile，不直接依赖 node:fs：这些路径可能不在任何 storage root 下（典型：NapCat 容器挂载的 /tmp），
     // 读外部任意路径是 process 能力，不污染 storage 沙箱语义
-    const raw = await proc.readExternalFile(source, Number.isFinite(maxBytes) ? maxBytes : undefined);
+    const raw = await proc.readExternalFile(source, maxBytes);
     return Buffer.from(raw);
   } catch {
     // 中止不是取不到：抛中止原因，调用方停下
@@ -123,7 +120,7 @@ export async function cacheOneAttachment(
 ): Promise<string | null> {
   const buf =
     typeof source === 'string' ? await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal) : source;
-  if (!buf) return null;
+  if (!buf || buf.byteLength > maxBytes) return null;
   if (kind === 'audio') {
     const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
     // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
@@ -140,7 +137,7 @@ export async function cacheOneAttachment(
     }
     return wav.byteLength > maxBytes ? null : await store({ kind: 'audio', bytes: wav, name });
   }
-  return buf.byteLength > maxBytes ? null : await store({ kind, bytes: buf, name });
+  return store({ kind, bytes: buf, name });
 }
 
 /**

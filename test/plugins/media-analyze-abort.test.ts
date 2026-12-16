@@ -3,7 +3,6 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
@@ -12,6 +11,7 @@ import { gif } from '../fixtures/file-heads.js';
 import { emptyMediaCaps, fixedRef, modelRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { boundNetwork } from '../helpers/bound-network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // analyze_image（识图）声明可转后台：执行器给这次调用的中止信号经 media 服务一路传到识图的模型调用，中止时识图停住；调用方
@@ -19,7 +19,7 @@ import { boundNetwork } from '../helpers/bound-network.js';
 // 模型服务。网址来源的下载也随这两个信号停下（上游是本机桩）。动图抽帧用的 ffprobe 与 ffmpeg 也是替身，不启动真实子进程。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+const logger = silentLogger();
 
 /** PNG 文件头与两帧的 GIF，都以 data URL 交给识图，不经存储与网络 */
 const PNG = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
@@ -45,7 +45,7 @@ function setup(visionMode: 'model' | 'auto' = 'model', activation = new AbortCon
     recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
     audio: { maxTokens: 1024 },
-    video: { maxTokens: 300 },
+    video: {},
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(
