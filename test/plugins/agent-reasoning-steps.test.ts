@@ -160,21 +160,21 @@ describe('思考这一步的用时与 token', () => {
     ]);
   });
 
-  it('看不到文字的思考（服务商只报开始与结束）：记成一段空文字的思考，时刻取开始与结束；开始与结束各推一次，这次调用报的 token 记在它上面', async () => {
+  it('只报开始与结束的思考记成一段空文字，开始与结束各推一次，思考用量为 0 也记入时间线并推送', async () => {
     const { streams, archived, say } = await start([
       [
         { at: 1000, chunk: { hiddenReasoning: 'start' } },
         { at: 1800, chunk: { hiddenReasoning: 'end' } },
         { at: 1900, chunk: { contentDelta: '查好了' } },
-        { at: 2000, chunk: { done: true, usage: usage(42) } },
+        { at: 2000, chunk: { done: true, usage: usage(0) } },
       ],
     ]);
     await say();
 
-    expect(steps(streams)).toEqual(['思考开始', '思考结束', '正文 查好了', 'token 42']);
+    expect(steps(streams)).toEqual(['思考开始', '思考结束', '正文 查好了', 'token 0']);
     const reply = archived.find(m => m.role === 'assistant' && m.segments);
     expect(reply?.segments).toEqual([
-      { type: 'reasoning_text', content: '', startTime: 1000, endTime: 1800, tokens: 42 },
+      { type: 'reasoning_text', content: '', startTime: 1000, endTime: 1800, tokens: 0 },
       { type: 'text', content: '查好了' },
     ]);
   });

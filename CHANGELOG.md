@@ -1,5 +1,9 @@
 # Changelog
 
+- @aalis/plugin-agent 在读取历史期间遇到条数变化时，按新条数确定历史起点。开轮前到达的消息经展开拷贝仍能合入同一轮。插话进入本轮后续请求共用的底稿，每次筛选工具都从本轮的完整列表开始。
+- @aalis/plugin-agent 的 `idle` 等清理期间交来的输入落定。追问组装期间会话上下文失效时，`followUp` 以 `AbortError` 拒绝，不调模型。追问宿主通知时，`compose` 收到存档里的通知正文，不含临时附加段。
+- @aalis/plugin-agent 的回复日志美化失败不影响回复。工具参数解析失败时，错误回传的原文限于前 200 字。
+- @aalis/schema-message 的 `prepareLLMMessages` 首次生成工具图片载体时就把正文里的孤立代理码元替换为 U+FFFD。
 本文件只记录**破坏性变更与看得到的行为变化**，写改了什么，不写旧项目的升级步骤。逐包的完整改动见 git 历史。
 
 版本号语义：core 在 1.0 之前，次版本（`0.x.0`）可含破坏性变更并在此列出；
@@ -1284,7 +1288,7 @@
 - @aalis/plugin-commands：停用、重载与停机时，等这几次被取消的意图确认把回复经网关发完才算关完；原先结算完就返回，处理函数交回得晚的回复在网关撤掉之后才发，不过出站链。
 - @aalis/plugin-adapter-onebot：连上时账号未登录、取不到自己的昵称的，实现端在同一条连接上登录后（不断开重连），账号匹配的心跳转为在线时补取一次；原先要等重连，这期间人设里她只有账号、没有昵称。
 - @aalis/plugin-publish-review（破坏性）：发布与下线改由权限守卫按门槛判，去掉写死的「只有 owner 能批」的卡与配置 `scopedGrants`。`site_publish` 只新建（去掉 `mode`、`expectedVersion`），更新拆成 `site_update`（`expectedVersion` 必填）；三个改动工具去掉自己的 `reason` 参数，要人批时原因照别的工具写在 `_approval` 里。缺省时 owner 自己发、改不再出卡，别人要发、要改出卡给 owner 批，权限页把范围内那一行调到 0 级即谁都能直接发；卡上列调用的参数，不再列每个文件与大小。新建作品的那一轮的人记为作品的主人（存在本机、带版本），主人更新与下线自己的作品在范围内：下线缺省不出卡，别人的作品在范围外、一律出卡。文件夹在范围内时，里面有要问的文件就整个不发，不另出卡。
-- @aalis/api-authority（破坏性）、@aalis/plugin-scheduler：判定的主人从一个人（`holder`）改成一组人（`holders`），`withinScope` 改成这一轮的人都在主人里才在范围内。定时任务建它的那一轮的人都是主人：几个人一起建的，原先只有 owner 能删、停、恢复（在范围外），现在他们之中一人单独动、几人一起动都在范围内；夹着别人的照旧在范围外。
+- @aalis/api-authority（破坏性）、@aalis/plugin-scheduler：判定用主人名单（`holders`）取代单个主人（`holder`）。指定主人时，`withinScope` 要求这一轮的名单非空且每个人都在主人名单里。创建定时任务的那一轮里的人都是主人。主人单独或共同删除、停止、恢复任务都在范围内，夹着其他人就超出范围。
 - @aalis/plugin-authority：声明了确认的工具改由够这次门槛的人批，卡上「要什么人批」写门槛（门槛 1 的工具要确认时，1 级的人自己调也能自己批），原先一律只有 owner 能批；判定要问的（越界、碰受保护的路径）照旧只有 owner 能批。拒绝语「X 要 owner 确认」改为「X 要确认」；MCP 客户端的工具档位说明跟着改。
 - @aalis/api-authority（破坏性）：`UNDECLARED_POLICY` 改成只有 owner、要确认，原先 2 级、要确认：没写权限声明的工具与指令只有 owner 能用。权限页的说明与 create-aalis-plugin 生成的注释跟着改。
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
@@ -1954,7 +1958,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-agent（破坏性）：两条钩子的时机变了，类型不变。`agent:turn:before` 在这一轮开出时就触发，它的默认动作第一步等开轮那一批逐条处理完（`agent:input:before`）。会话空闲时开轮的那一条到这一步才开始处理：中间件放行之前看到的是还没处理的那一条，拦下这一轮时不处理它；待插入与排队的输入交给通道之后就开始处理：由排着的输入开的一轮，中间件可能看到已经处理完的，拦下也不撤回已经做的处理。`inputs` 的各项在处理完时换成处理后的那一条，被丢掉的撤出。`agent:input:before` 的默认动作不再等这条落定，放行即返回（原先 `next` 返回时这条已落定）；中间件不调 `next` 时这条从所在的一轮、待插入或排队里撤出，agent 不再为它另发流结束标记，开轮的一批全被丢掉时这一轮照被拦下收尾（照发这一轮的流结束标记）。
 - 行为变化：@aalis/plugin-agent 收到一条输入就交给通道：会话空闲就当场开这一轮，有一轮在跑就照插入、排队或打断的规则走，交给通道的先后就是到 agent 的先后。开轮的一批先等都处理完，再按先后归档、调模型；待插入的处理完才在下一次调用模型之前取走，按交给通道的先后，前面一条还没处理完时后面处理完的也等它；排着的处理先做着，轮到它们开轮时同样先等这一批处理完。先发图再说一句：图开这一轮，话插进同一轮，第一次调用两条都看得到。逐条处理期间这一轮就是在跑的一轮：会话显示在跑，停止键（按回合 id）与 `/stop` 停得下它，这期间到的话照「新消息进来的方式」走。等的时间就是逐条处理的时间，没有另设时限。
 - @aalis/api-agent：`agent:queue` 的列表多一类，类型不变。从排着或待插入进了一轮的输入原先进了一轮就移走，现在一直列到它记进聊天记录（由排着的输入开的一轮要等这一批都处理完才归档）。一轮在跑时先发图再说一句、两条一起开下一轮：话一直列在输入框上方，直到它记进聊天记录。
-- 行为变化：@aalis/plugin-agent 停下逐条处理期间的一轮（停止键、`/stop`、打断、禁言、后台页的「全部停止」、停机）时，这一轮不调模型，已经开始的逐条处理照样做完，这一轮的输入带着处理结果按先后归档，再写停下标记、发回合结束，之后才开下一轮；禁言、全部停止与停机放掉的排着与待插入的同样等各自处理完，按交给通道的先后归档。清消息历史与删会话不等逐条处理：这一轮与放掉的输入都不归档，还在做的处理做完后结果作废。
+- 行为变化：@aalis/plugin-agent 停下逐条处理期间的一轮（停止键、`/stop`、打断、禁言、后台页的「全部停止」）时，这一轮不调模型，已经开始的逐条处理照样做完，这一轮的输入带着处理结果按先后归档，再写停下标记、发回合结束，之后才开下一轮；禁言与全部停止放掉的排着与待插入的同样等各自处理完，按交给通道的先后归档。清消息历史与删会话不等逐条处理：这一轮与放掉的输入都不归档，还在做的处理做完后结果作废。
 
 ### QQ 上同一个会话的入站按收到的先后交
 
@@ -1981,19 +1985,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 行为变化（破坏性）：@aalis/plugin-commands 拆一行指令时，引号与反斜杠照她运行所在的那台机器的系统读，两种系统各一套。macOS、Linux 上：双引号里的反斜杠只转义双引号与反斜杠（原先转义任何字符），单引号里全部原样（原先反斜杠也转义）；行尾单独的反斜杠原样（原先丢掉）。Windows 上：反斜杠是普通字符（`C:\proj` 原样，原先被吃掉），只有紧挨在双引号前面的一串两个算一个、剩单的一个把那个双引号变成普通字符；单引号是普通字符（原先成段）。
 - 行为变化（破坏性）：引号开到行尾没有闭合的一行指令回一句报错，不执行（原先当作一直开到行尾、照常执行）。macOS、Linux 上参数里单独的一个撇号（`don't`）也算。没命中任何指令的一行照旧当普通消息。
 - 行为变化（破坏性）：位置参数收完还多出来的词一律回「未知子指令或多余参数」，不执行（原先只有带子指令、有处理函数、自身不收位置参数的指令这样，其余指令丢掉多出来的词照常执行）。没有处理函数的分组后面写错的子指令名，原先回整段用法，现在同样回这一句。调用者用不了的指令，这一句里不带去看帮助的那半句。收余下全部内容的位置参数（`text`）不受影响。
-
-### 一轮只认一个授权身份
-
-一轮的输入照旧可以出自几个人（不同的人的话叠进同一轮，排着的一起开下一轮），一轮的权限只认一个身份：只有一个人的话时是他；几个人的话同在时不是其中任何一个人，是带他们当中最低等级的无主体，按人给的放行（权限组）不生效，要 owner 确认的产生不了审批。契约里的参与者列表换成单一身份。
-
-- @aalis/api-authority（破坏性）：`ExecutionGuardContext` 与 `OriginTurn` 的 `participants`（`readonly UserIdentity[]`）换成 `actor: UserIdentity`（这一轮的授权身份，没有人的是账号为空串的无主体）。`UserIdentity` 加可选的 `level`：只有无主体带，是几个人的话同在的一轮里他们当中最低的等级，裁决按它；有账号的身份带了也不看。`AuthorityService` 加 `turnActorOf(identities)`：只有一个时就是它；几个都是同一个人（有账号且平台与账号字面相同，或都是 owner 的身份）时取先出现的，其余交出带最低等级的无主体，owner 高于任何等级，几个无主体也不算同一个人；替换实现要提供它。`originTurnOf` 的第二个参数由 `isOwner` 换成可选的权限服务选择（`Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>`）：在场时授权身份是它的 `turnActorOf` 由各条输入的授权身份交出的；不在场时只比字面，几条都是有账号、平台与账号相同的同一个人时是他，否则是不带等级的无主体。删 `sameParticipant`；`Verdict` 去掉 `by`。新导出 `actorOf(message)`：一条输入的授权身份。
-- @aalis/api-tools（破坏性）：`ToolCallContext` 与 `ToolCallRequest` 的 `participants` 换成 `actor`；删 `actingIdentity`。`approveFor(check)` 交给 `check` 的只有这次调用的 `actor`。
-- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批来源的 `participants` 换成 `actor`：`ApprovalOrigin.participants` 与审批对象的 `origin.participants` 都换成单一身份，审批审计的请求行（`state/audit/approvals.jsonl`）同改；`ApprovalOutcome` 的批准分支去掉 `by`。会话协议号升到 `0.4.0`（换字段是不兼容的修改）：报 `0.3.x` 的客户端连上来按版本不符断开，`@aalis/plugin-webui-client` 与 `@aalis/plugin-cli` 要与 `@aalis/plugin-session-server` 同批升级。
-- @aalis/schema-message（破坏性）：`FromTurn.participants` 换成 `actor`（那次调用的授权身份）；`FromTurn.actor` 可带 `level`（同 `UserIdentity.level`）。
-- @aalis/api-media（破坏性）：`MediaScopeCall.participants` 换成 `actor`。
-- @aalis/plugin-agent：工具调用上下文的授权身份按 `originTurnOf` 由权限服务的 `turnActorOf` 取（权限服务不在时只比字面，不是同一个人的是不带等级的无主体），每批工具调用开始时现算：别人的话叠进来之后，后面的调用按带最低等级的无主体，已执行的不追溯。`/stop` 只有这一轮里说过话的人（进了这一轮的某条输入的授权身份）与 owner 能停，拒绝语改为「只有这一轮里说过话的人和 owner 能停」；几个人的话同在的那一轮派生的续做与子任务只有 owner 能停。
-- @aalis/plugin-authority、@aalis/plugin-tools（破坏性）：守卫只判这一轮的授权身份，不再发「有人能做、有人做不了」的那种审批，取用判定（`approveFor`）也不出审批；删拒绝语「这一轮的参与者里没有人能做这件事」。批过的调用不再换成批的人，它派生的子任务、后台任务的结束通知、定时任务的创建者与编排的定义者都是这一轮的授权身份。plugin-authority 实现 `turnActorOf`，带等级的无主体按那个等级裁决，不属于任何权限组。
-- @aalis/plugin-session-server（破坏性）：发起者能不能产生审批按 `canAnswer(origin.actor)` 判，不再看参与者里有没有能批的人；owner 的 IM 私聊只覆盖这一轮的授权身份就是它的审批。产生不了审批时回给模型的原因改为「这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行」。
 
 ### 取别的会话的东西只按范围判
 
@@ -2051,7 +2042,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-session-manager（破坏性）：`canTake` 与 `takeFrom` 对判得出来历的回 `{ ok: true, inRange }`：`inRange` 是在不在取用范围内；判不出来历的照旧回 `{ ok: false, reason }`，范围外的不再是拒。自己实现会话管理的照此实现。
 - @aalis/plugin-session-manager：照上一条实现，字典去掉范围外的两句拒绝；会话设置里取用范围那一项的说明改成按新的意思写。
-- @aalis/api-authority（破坏性）：加 `Judgment` 与 `withinScope(actor, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `judgments`（这次调用要取的全部目标的判定）。
+- @aalis/api-authority（破坏性）：加 `Judgment` 与 `withinScope(people, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `judgments`（这次调用要取的全部目标的判定）。
 - @aalis/api-tools（破坏性）：`approveFor` 改收判定的列表，原先收按身份判的函数。新增 `RegisteredTool.touches`（这个工具碰哪些范围，按「对象:动作」写的非空列表，`getAll()` 带上它）：声明了的工具执行器不在处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，交这次要取的全部目标的判定，不取别的会话的东西的交空列表。
 - @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，有对这一轮的人在范围外的（`withinScope`）或要问的（带 `ask`）也拒、原因写明需要权限插件（它们要人批，没有权限插件就没人能批），其余按声明判，同处理函数之前的那一道。声明了 `touches` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
 - @aalis/plugin-authority（破坏性）：守卫收到取用判定时，有判不出来历的按它的原因拒、不出卡；全部在范围内且声明了范围内门槛的按范围内门槛，否则按普通门槛。原先取用判定代替等级裁决、不出卡。
@@ -2459,15 +2450,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 一轮带的是人，权限每次判时现查
 
-- @aalis/api-authority（破坏性）：执行守卫上下文的 `actor`（一个授权身份）换成 `people`（这一轮的人），新增类型 `TurnPeople`：人的列表，不带等级，空列表即没有人；`UserIdentity` 去掉 `level`。`authorize`、`meetsLevel` 的第一个参数改收 `TurnPeople`：名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行，有人被封禁即拒；空名单按 0 级、没有组、不是 owner；门槛不够时拒绝语里的当前等级是没过的人里最低的。`meetsLevel(people, 'owner')` 即这一轮的人都是 owner 的账号。去掉 `turnActorOf`；`actorOf` 换成 `peopleOf`；`originTurnOf` 去掉权限服务参数，这一轮的人是各条输入的人按先后接起来、去掉平台与账号都相同的，有一条输入没有人时整轮是空名单，owner 的几个账号同在时按字面算几个人；`withinScope` 收 `people`，有主人的要这一轮恰好是主人一个人。此前几个人的话同在的一轮折成一个带其中最低等级的无主体，谁的权限组都不放行，续做与子任务带的是派生那一刻算出的等级。
-- @aalis/schema-message（破坏性）：`IncomingMessage.actor` 换成 `people`（名单，`[]` 即没有人），`FromTurn.actor` 换成 `people`；去掉 `selfInitiatedActor`，没有人的注入写 `people: []`；新增 `onePerson`：名单恰好一个人时是他，几个人与没有人都取不到。
-- @aalis/api-tools（破坏性）：`ToolCallContext.actor` 换成 `people`。
+- @aalis/api-authority（破坏性）：`ExecutionGuardContext.participants` 与 `OriginTurn.participants` 由 `people` 取代。新增类型 `TurnPeople` 表示这一轮的人，不带等级，空列表即没有人。`authorize`、`meetsLevel` 的第一个参数改收 `TurnPeople`：名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行，有人被封禁即拒；空名单按 0 级、没有组、不是 owner；门槛不够时拒绝语里的当前等级是没过的人里最低的。`meetsLevel(people, 'owner')` 即这一轮的人都是 owner 的账号。删 `sameParticipant` 和 `Verdict.by`。`peopleOf` 取一条输入的人，`originTurnOf` 只收输入列表，这一轮的人是各条输入的人按先后接起来、去掉平台与账号都相同的，有一条输入没有人时整轮是空名单，owner 的几个账号同在时按字面算几个人。
+- @aalis/schema-message（破坏性）：`IncomingMessage.actor` 换成 `people`（名单，`[]` 即没有人），`FromTurn.participants` 换成 `people`；去掉 `selfInitiatedActor`，没有人的注入写 `people: []`；新增 `onePerson`：名单恰好一个人时是他，几个人与没有人都取不到。
+- @aalis/api-tools（破坏性）：`ToolCallContext` 和 `ToolCallRequest` 的 `participants` 由 `people` 取代，删 `actingIdentity`。
 - @aalis/api-commands（破坏性）：`CommandArgv.session.actor`、`ExecutionInput.actor` 换成 `people`。
-- @aalis/api-approval（破坏性）：`ApprovalRequest.origin` 换成 `people`（这一轮的人）。推给审批面的审批对象照旧带 `origin.actor`，由审批服务从名单得出：恰好一个人时是他，几个人时平台与账号都是空串；会话协议不变。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：`ApprovalRequest.origin` 由 `people` 取代。审批来源 `ApprovalOrigin.participants` 与审批对象的 `origin.participants` 由 `actor` 取代，名单恰好一个人时是他，几个人时平台与账号都是空串。`ApprovalOutcome` 的批准分支去掉 `by`。
 - @aalis/api-session-settings（破坏性）：`setAs` 的第一个参数改收这一轮的人，名单里人人都过门槛才写。
 - @aalis/api-workflow（破坏性）：`runWorkflow` 的 `caller` 由 `{ platform, userId, sessionId }` 改成 `{ people, sessionId }`。
-- @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批，此前直接拒绝、不出卡。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。
-- @aalis/plugin-agent：续做与子任务的一轮，名单里任何一个人与 owner 能 `/stop`；此前几个人的话同在的那一轮派生的只有 owner 能停。
+- @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。
+- @aalis/plugin-agent：每批工具调用开始时，代理按已进入这一轮的输入计算名单。插话影响之后的调用。续做与子任务的一轮，名单里任何一个人与 owner 都能用 `/stop` 停下。
 - @aalis/plugin-session-server（破坏性）：审批审计的请求行 `origin` 换成 `people`（这一轮的人）。
 - @aalis/plugin-scheduler（破坏性）：配置里任务的 `actorPlatform`、`actorUserId` 换成 `people`：`平台:账号` 的列表，不写按 `['webui:console']`，写 `[]` 即匿名，有一项写错这条任务不载入；`actorPlatform`、`actorUserId` 不再认，只写了它们、没写 `people` 的任务按 `webui:console` 跑。持久化文件里的任务同样改存 `people`；没有 `people` 或写坏了的（含升级前存下的 `actorPlatform`、`actorUserId`）按匿名载入并告警。`scheduler_create_job` 建的任务记这次调用那一轮的人，等级到触发时现查。`@aalis/schema-message` 由开发依赖改成依赖。
 - @aalis/plugin-workflow（破坏性）：`runsFile` 里的定义者改存 `{ people: ['平台:账号', …], sha256 }`；升级前存下的 `{ platform, userId, sha256 }` 不认，那些编排没有定义者。运行身份是名单：调用者的名单都是 owner 的账号时取定义者，否则取调用者；权限服务不在时两份名单逐项相同才用，否则匿名。`@aalis/schema-message` 由开发依赖改成依赖。

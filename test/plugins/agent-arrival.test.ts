@@ -46,6 +46,10 @@ afterEach(async () => {
 /** 正文里 char 出现了几次 */
 const occurrences = (text: string, char: string) => text.split(char).length - 1;
 
+/** 第 n 次请求里标记出现的总次数 */
+const mentions = (s: Awaited<ReturnType<typeof boot>>, n: number, token: string) =>
+  s.model.requests[n].messages.reduce((sum, m) => sum + occurrences(String(m.content), token), 0);
+
 /**
  * recognize 给了时登记媒体服务的替身：识别附件交回各附件的描述。summary 为真时装上会话摘要（压缩服务）：摘要请求由同一个模型答，
  * 回的摘要是交给它的那一块对话的原文
@@ -325,6 +329,39 @@ describe('群里的话一到就记', () => {
     expect(await s.users(ROOM)).toEqual([expect.stringContaining('<甲>'), expect.stringContaining('<乙>')]);
   });
 
+  it('统计超线历史后、读取前到达的插话计入总数，历史起点仍按半条线移动', async () => {
+    const s = await boot({ historyLimit: 4 });
+    const inner = s.backend();
+    for (let i = 1; i <= 4; i++)
+      await inner.saveMessage(ROOM, { role: 'user', content: `旧${i}`, timestamp: Date.now() - 1000 + i });
+    const counts: number[] = [];
+    s.host.events.use.on('token:usage', ({ historyMessages }) => void counts.push(historyMessages));
+    const counted = deferred();
+    const release = deferred();
+    s.host.provide.use(
+      memory,
+      wrapMemory(inner, {
+        countHistory: async (id: string) => {
+          const count = await inner.countHistory(id);
+          counted.resolve();
+          await release.promise;
+          return count;
+        },
+      }),
+      { priority: 1000 },
+    );
+
+    const first = s.ingress('首条');
+    await counted.promise;
+    const joined = s.ingress('插话');
+    await vi.waitFor(async () => expect(await s.users(ROOM)).toHaveLength(6));
+    release.resolve();
+    await Promise.all([first, joined]);
+    expect(counts).toEqual([6]);
+    const users = s.model.requests[0].messages.filter(m => m.role === 'user');
+    expect(users.map(m => m.content?.match(/旧\d|首条|插话/)?.[0])).toEqual(['旧3', '旧4', '首条', '插话']);
+  });
+
   it('读上文之前就记下、随后插进这一轮的话：交给模型时只出现一次（新收下的那一份），用量的历史条数不重复计', async () => {
     const s = await boot();
     const first = holdFirstTurn(s);
@@ -354,9 +391,8 @@ describe('群里的话一到就记', () => {
     await vi.waitFor(async () => expect(await s.users(ROOM)).toContainEqual(expect.stringContaining('<乙>')));
     first.release();
     await vi.waitFor(() => expect(s.model.requests.length).toBe(2));
-    const mentions = (n: number) => s.model.requests[n].messages.flatMap(m => String(m.content).match(/<乙>/g) ?? []);
-    expect(mentions(0), '这一轮').toEqual([]);
-    expect(mentions(1), '下一轮').toHaveLength(1);
+    expect(mentions(s, 0, '<乙>'), '这一轮').toBe(0);
+    expect(mentions(s, 1, '<乙>'), '下一轮').toBe(1);
     expect(String(s.model.requests[1].messages.at(-1)?.content)).toContain('<乙>');
   });
   it('向量召回：排着等下一轮的一句还没收录，不经召回先进这一轮；它进了下一轮、补成最终的样子之后才收录，照常可被召回', async () => {
@@ -374,9 +410,8 @@ describe('群里的话一到就记', () => {
     ).toEqual([]);
     first.release();
     await vi.waitFor(() => expect(s.model.requests.length).toBe(2));
-    const mentions = (n: number) => s.model.requests[n].messages.flatMap(m => String(m.content).match(/<猫咪>/g) ?? []);
-    expect(mentions(0), '这一轮').toEqual([]);
-    expect(mentions(1), '下一轮').toHaveLength(1);
+    expect(mentions(s, 0, '<猫咪>'), '这一轮').toBe(0);
+    expect(mentions(s, 1, '<猫咪>'), '下一轮').toBe(1);
     await s.say(ROOM, '<猫猫>');
     await vi.waitFor(() => expect(s.model.requests.length).toBe(3));
     const recalled = s.model.requests[2].messages.find(m => String(m.content).includes('长期记忆'));
@@ -394,9 +429,8 @@ describe('群里的话一到就记', () => {
     await vi.waitFor(async () => expect(await s.users(ROOM)).toContainEqual(expect.stringContaining('<狗>')));
     second.release();
     await vi.waitFor(() => expect(s.model.requests.length).toBe(3));
-    const mentions = (n: number) => s.model.requests[n].messages.flatMap(m => String(m.content).match(/<狗>/g) ?? []);
-    expect(mentions(1), '这一轮').toEqual([]);
-    expect(mentions(2), '下一轮').toHaveLength(1);
+    expect(mentions(s, 1, '<狗>'), '这一轮').toBe(0);
+    expect(mentions(s, 2, '<狗>'), '下一轮').toBe(1);
   });
   it('排着等下一轮的一句写进历史之后、它的 message-archive:written 还在派发时开始读上文的一轮：它不进这一轮的上文', async () => {
     const s = await boot({ whileBusy: 'queue' });
@@ -416,9 +450,8 @@ describe('群里的话一到就记', () => {
     await vi.waitFor(() => expect(s.model.requests.length).toBe(1));
     written.resolve();
     await vi.waitFor(() => expect(s.model.requests.length).toBe(2));
-    const mentions = (n: number) => s.model.requests[n].messages.flatMap(m => String(m.content).match(/<乙>/g) ?? []);
-    expect(mentions(0), '这一轮').toEqual([]);
-    expect(mentions(1), '下一轮').toHaveLength(1);
+    expect(mentions(s, 0, '<乙>'), '这一轮').toBe(0);
+    expect(mentions(s, 1, '<乙>'), '下一轮').toBe(1);
   });
   it('逐条处理的中间件换成了另一个对象：聊天记录里仍只有这一条，交给模型时只出现一次', async () => {
     const s = await boot();
@@ -507,9 +540,7 @@ describe('群里的话一到就记', () => {
     expect(String(summarized?.messages.at(-1)?.content)).not.toContain('<排着>');
     injected.release();
     await vi.waitFor(async () => expect(await replies()).toBe(4));
-    const next = s.model.requests.at(-1);
-    const mentions = next?.messages.flatMap(m => String(m.content).match(/<排着>/g) ?? []) ?? [];
-    expect(mentions).toHaveLength(1);
+    expect(mentions(s, s.model.requests.length - 1, '<排着>')).toBe(1);
   });
   it('一到就记下、之后没归档的（逐条处理时被丢掉、所在的一轮被拦下）：留在聊天记录里，之后一轮的上文里各有一次，压缩照常压过它们', async () => {
     const s = await boot({ summary: true });
@@ -528,9 +559,8 @@ describe('群里的话一到就记', () => {
       await s.say(ROOM, content);
       await vi.waitFor(async () => expect(await replies(s)).toBe(n + 1));
     }
-    const context = s.model.requests[0].messages.map(m => String(m.content)).join('\n');
-    expect(context.split('<丢掉>')).toHaveLength(2);
-    expect(context.split('<拦下>')).toHaveLength(2);
+    expect(mentions(s, 0, '<丢掉>')).toBe(1);
+    expect(mentions(s, 0, '<拦下>')).toBe(1);
     await s.host.compression.use.compress(ROOM, { reason: 'manual' });
     const summarized = s.model.requests.find(request => request.purpose === '摘要');
     expect(String(summarized?.messages.at(-1)?.content)).toContain('<丢掉>');
@@ -570,10 +600,10 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await vi.waitFor(async () => expect(await replies(s)).toBe(n));
   };
   /** 最近一次对话请求（摘要请求之外）里 token 出现了几次 */
-  const mentions = (s: Awaited<ReturnType<typeof boot>>, token: string) =>
-    (s.model.requests.filter(request => request.purpose !== '摘要').at(-1)?.messages ?? []).flatMap(m =>
-      String(m.content).split(token).slice(1),
-    ).length;
+  const inLastTurn = (s: Awaited<ReturnType<typeof boot>>, token: string) => {
+    const n = s.model.requests.findLastIndex(request => request.purpose !== '摘要');
+    return mentions(s, n, token);
+  };
 
   it('判定期间停用了 agent：派发时交不进去，交进来的调用照常兑现；之后的话不被它挡住，压缩照常', async () => {
     const s = await boot({ summary: true });
@@ -586,7 +616,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await s.app.plugins.enable(agentPlugin.name);
     await pluginsSettled(s.app);
     await turn(s, '<乙>', 1);
-    expect(mentions(s, '<甲>')).toBe(1);
+    expect(inLastTurn(s, '<甲>')).toBe(1);
     expect(await summarized(s)).toContain('<甲>');
   });
 
@@ -603,8 +633,8 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await expect(s.ingress('<吞掉>')).resolves.toBeUndefined();
     expect(await s.users(ROOM)).toEqual([expect.stringContaining('<抛错>'), expect.stringContaining('<吞掉>')]);
     await turn(s, '<乙>', 1);
-    expect(mentions(s, '<抛错>')).toBe(1);
-    expect(mentions(s, '<吞掉>')).toBe(1);
+    expect(inLastTurn(s, '<抛错>')).toBe(1);
+    expect(inLastTurn(s, '<吞掉>')).toBe(1);
     const summary = await summarized(s);
     expect(summary).toContain('<抛错>');
     expect(summary).toContain('<吞掉>');
@@ -620,7 +650,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await expect(handled).resolves.toBeUndefined();
     expect(s.model.requests).toEqual([]);
     await turn(s, '<乙>', 1);
-    expect(mentions(s, '<甲>')).toBe(0);
+    expect(inLastTurn(s, '<甲>')).toBe(0);
   });
 
   it('存档重载时还在判定里的一句：不被压进摘要，到它那一轮作为输入只出现一次；之后压缩照常往后压', async () => {
@@ -637,7 +667,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     expect(first).not.toContain('<甲>');
     held.release();
     await handled;
-    expect(mentions(s, '<甲>')).toBe(1);
+    expect(inLastTurn(s, '<甲>')).toBe(1);
     await turn(s, '<乙>', 4);
     expect(await summarized(s)).toContain('<甲>');
   });
@@ -658,7 +688,7 @@ describe('一到就记下的话在途中出了岔子：之后的一轮上文里�
     await s.app.plugins.enable(plugin.name);
     await pluginsSettled(s.app);
     await turn(s, '<狗>', which === 'archive' ? 1 : 2);
-    expect(mentions(s, '<猫>')).toBe(1);
+    expect(inLastTurn(s, '<猫>')).toBe(1);
     expect(await summarized(s)).toContain('<猫>');
     // 经 archiveIncoming 记成最终样子的才发入站已归档、才收录（派发时交不进去的没经过它）
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -682,9 +712,6 @@ describe('交给她的先后照到的先后', () => {
   /** 第 n 次请求里最后一条（这一轮的输入） */
   const lastInput = (s: Awaited<ReturnType<typeof boot>>, n: number) =>
     String(s.model.requests[n].messages.at(-1)?.content);
-  /** 第 n 次请求里 token 出现了几次 */
-  const mentions = (s: Awaited<ReturnType<typeof boot>>, n: number, token: string) =>
-    s.model.requests[n].messages.flatMap(m => String(m.content).split(token).slice(1)).length;
   /** 判定相位吞掉正文是 content 的那条（判定不回） */
   const swallowAtTrigger = (s: Awaited<ReturnType<typeof boot>>, content: string) =>
     s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {

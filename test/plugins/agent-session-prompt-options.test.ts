@@ -137,13 +137,12 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     expect(String(recorder[recorder.length - 1].messages[0].content)).not.toContain('本会话只用英文回答。');
   });
 
-  // 模型常按训练数据自称别的模型：系统提示末尾写明这一轮生成回复的模型 id。系统提示在历史之前，同一会话不换模型就逐轮不变，
-  // 前缀缓存照常命中
-  it('系统提示末尾写明这一轮的模型，逐轮不变；快照同一份', async () => {
+  it('模型和人设设置不变时系统提示一致，末尾写明模型，快照的人设用量与回合相同', async () => {
     const { agent, usage, recorder, snapshot } = await boot(1);
     for (const content of ['你好', '再说一句']) {
       await agent.handleMessage({ content, sessionId: 'test:model', platform: 'test', userId: 'u1' });
     }
+    expect(recorder[0].messages[0]).toMatchObject({ role: 'system', metadata: { injector: 'persona' } });
     const [first, second] = recorder.map(request => String(request.messages[0].content));
     expect(
       first.endsWith('\n\n【当前模型】\n生成你这一轮回复的模型是 mock-model；被问到你是什么模型时以此为准。'),

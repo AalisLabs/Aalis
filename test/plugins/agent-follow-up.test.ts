@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent, type FollowUpAsk, type TokenUsageEvent } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import {
@@ -127,7 +128,7 @@ async function boot(hold?: Parameters<typeof models>[1]) {
     await app.plugins.register(definition);
     expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active');
   }
-  const host = app.bind({ agent, events, hooks, memory, sessionManager, tools });
+  const host = app.bind({ agent, contributions, events, hooks, memory, sessionManager, tools });
   const streams: unknown[] = [];
   host.events.use.on('outbound:stream', event => void streams.push(event));
   host.tools.use.register({
@@ -166,7 +167,7 @@ async function boot(hold?: Parameters<typeof models>[1]) {
     (await host.memory.use.getHistory(SESSION, Infinity)).filter(m => !CONTROL_KINDS.includes(m.kind ?? ''));
   const follow = (ask: Partial<FollowUpAsk> = {}) =>
     host.agent.use.followUp(SESSION, { purpose: '摘要', compose: () => ({ prompt: ASK, maxTokens: 100 }), ...ask });
-  return { host, sent, usages, streams, outcomes, say, turnCalls, stored, follow };
+  return { app, host, sent, usages, streams, outcomes, say, turnCalls, stored, follow };
 }
 
 /** 发出的是真实回合里记下的那一份 */
@@ -218,6 +219,60 @@ describe('followUp：接着最近一次请求', () => {
     const tools = s.sent.at(-1)!.request.tools ?? [];
     const estimate = sentBefore.reduce((sum, m) => sum + estimateMsgTokens(m), 0);
     expect(context.room).toBe(100_000 - estimate - estimateTextTokens(JSON.stringify(tools)) - 1024);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('追问宿主通知时 compose 收到归档正文与回复，不带临时附加段或转述要求（只转述 %s）', async reportOnly => {
+    const s = await boot();
+    await s.host.agent.use.handleMessage({
+      sessionId: SESSION,
+      platform: 'webui',
+      source: 'report',
+      content: '已经完成',
+      hostNotice: { kind: 'report', id: 'n-1', untrusted: '临时附加段', reportOnly },
+    });
+    const stored = await s.stored();
+    expect(stored).toMatchObject([{ role: 'notice', content: '已经完成' }, { role: 'assistant' }]);
+    expect(s.sent[0].messages.some(m => m.content?.includes('临时附加段'))).toBe(true);
+    await s.follow({
+      compose: ({ history }) => {
+        expect(history).toEqual(stored);
+        return { prompt: ASK, maxTokens: 100 };
+      },
+    });
+    expect(s.sent[1].messages.slice(0, -2)).toEqual(s.sent[0].messages);
+  });
+
+  it.each(['清空会话', '停用代理'])('追问组装期间%s，丢弃失效的请求，不再交给模型', async action => {
+    const s = await boot();
+    await s.host.memory.use.saveMessage(SESSION, { role: 'user', content: '已清内容', timestamp: Date.now() });
+    const entered = deferred();
+    const release = deferred();
+    s.host.contributions.use.contribute('agent:prompt', {
+      id: 'slow',
+      anchor: 'knowledge',
+      build: async () => {
+        entered.resolve();
+        await release.promise;
+        return null;
+      },
+    });
+    const pending = s.follow();
+    await entered.promise;
+    if (action === '停用代理') await s.app.plugins.disable(agentPlugin.name);
+    else {
+      await s.host.agent.use.clearing([SESSION], () =>
+        s.host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, results: [] }, () =>
+          s.host.memory.use.clearSession(SESSION),
+        ),
+      );
+      expect(await s.stored()).toEqual([]);
+    }
+    release.resolve();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(s.sent).toEqual([]);
   });
 
   it('不发 token:usage，不推流式片段', async () => {

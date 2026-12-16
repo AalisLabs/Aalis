@@ -144,7 +144,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
   it('坏参数不原样重放：存档与下一次请求里那次调用的 arguments 换成 {}，原文截断到 200 字放进回给模型的错误；同批好的调用不动', async () => {
     const app = new App({ logger: silentLogger() });
     const recorder: ChatModelRequest[] = [];
-    const raw = `{"a": "${'x'.repeat(300)}`;
+    const raw = `{"a": "${'x'.repeat(300)}", "b": TailMarker}`;
     const calls: ChatResponse = {
       content: null,
       toolCalls: [
@@ -186,6 +186,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     const error = String(JSON.parse(String(toolMsg?.content)).error);
     expect(error).toContain(raw.slice(0, 200));
     expect(error).not.toContain(raw.slice(0, 201));
+    expect(error).not.toContain('TailMarker');
   });
 
   it.each([
@@ -438,6 +439,19 @@ describe('agent 错误路径：回合结束带出错原因', () => {
       host.agent.use.handleMessage({ content: '你好', sessionId, platform: 'test', userId: 'u1' });
     return { ends, sent, turns, send };
   }
+
+  it('合法的深层 JSON 超过日志美化的栈深时，回合照常回复并原样归档', async () => {
+    const app = new App({ logger: silentLogger() });
+    const content = `{"x":${'['.repeat(10000)}0${']'.repeat(10000)}}`;
+    await bootAgentStack(app, createMockLLMPlugin({ responses: [{ content }], contextLength: 65536 }), false);
+    const { ends, send, sent } = observe(app);
+    await send('test:deep-json');
+    const history = await app.bind({ memory }).memory.use.getHistory('test:deep-json');
+    await app.stop();
+    expect(ends).toEqual([{ outcome: 'replied' }]);
+    expect(sent).toEqual([content]);
+    expect(history.at(-1)?.content).toBe(content);
+  });
 
   it('模型自己以 AbortError 中止时按停止结算，不外发错误', async () => {
     const app = new App({ logger: silentLogger() });

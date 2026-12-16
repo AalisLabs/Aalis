@@ -24,6 +24,7 @@ import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import toolSearch from '../../packages/plugin-tool-search/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import {
   type IncomingMessage,
@@ -612,6 +613,52 @@ describe('插入与排队', () => {
     expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
     expect(s.outbound).toHaveLength(1);
     expect(tool.contexts.map(ctx => ctx.people)).toEqual([[u1], [u1, u2]]);
+  });
+
+  it('中间件替换消息数组后，插话在本轮后续每次工具调用后都出现一次', async () => {
+    const s = await boot({ decide: (_, n) => (n < 3 ? callTool(PROBE, {}, `id${n}`) : { content: '答' }) });
+    s.tool(async () => '结果');
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      data.messages = [...data.messages];
+      await next();
+    });
+    const gate = s.model.hold(1);
+    const first = s.say(WEBUI, '<甲>');
+    await gate.entered;
+    const joined = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    gate.release();
+    await Promise.all([first, joined]);
+    expect(
+      s.model.requests.map(r => r.messages.filter(m => m.role === 'user' && m.content?.includes('<乙>')).length),
+    ).toEqual([0, 1, 1]);
+  });
+
+  it('插话触发工具重新筛选时，模型仍能用调度工具', async () => {
+    const s = await boot({
+      after: async app => {
+        await app.plugins.register(toolSearch, { stableDispatch: true, maxDirectTools: 0 });
+      },
+    });
+    s.tool(async () => '结果');
+    await s.say(WEBUI, '对照');
+    await Promise.all([s.say(WEBUI, '<甲>'), s.say(WEBUI, '<乙>')]);
+    const sent = s.model.requests.map(r => r.tools?.map(t => t.function.name));
+    expect(sent[0]).toContain('dispatch_tool');
+    expect(sent).toEqual([sent[0], sent[0]]);
+  });
+
+  it('中间件原地筛选工具时，插话和工具返回后都从完整列表开始', async () => {
+    const s = await boot({ decide: (_, n) => (n === 1 ? callTool(PROBE) : { content: '答' }) });
+    s.tool(async () => '结果');
+    const available: boolean[] = [];
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      available.push(data.tools.some(tool => tool.function.name === PROBE));
+      data.tools.length = 0;
+      await next();
+    });
+    await Promise.all([s.say(WEBUI, '<甲>'), s.say(WEBUI, '<乙>')]);
+    expect(available).toEqual([true, true, true]);
   });
 
   it('historyMessages 按追加计入插进来的输入', async () => {
@@ -1784,6 +1831,14 @@ describe('新消息进来的方式', () => {
     return messages;
   }
 
+  it.each(['queue', 'interrupt'] as const)('%s 下开轮前已到的消息经展开拷贝仍合进这一轮', async whileBusy => {
+    const s = await boot({ whileBusy });
+    const [a, b] = await arrived(s, '<甲>', '<乙>');
+    await Promise.all([s.agent.handleMessage(a), s.agent.handleMessage({ ...b })]);
+    expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
+    expect(s.model.requests.map(r => r.messages.filter(m => m.role === 'user').length)).toEqual([2]);
+  });
+
   it('打断只认这一轮开出之后才到的话：开轮之前已经到了 agent、交进通道晚的（在网关里排在前一句后面）插进这一轮，不停下它；开出之后才到的照旧打断', async () => {
     const s = await boot({ whileBusy: 'interrupt' });
     const [image, a, b] = await arrived(s, '<图>', '<甲>', '<乙>');
@@ -2232,6 +2287,25 @@ describe('等会话空闲（idle）', () => {
     expect(settled).toBe(false);
     held.release();
     await Promise.all([a, b, idle]);
+    expect(s.order).toEqual(['开 <甲>', '结 <甲>', '开 <乙>', '结 <乙>', '空闲']);
+  });
+
+  it('等待空闲时开始清理，等清理期间交来的输入处理完才落定', async () => {
+    const s = await boot();
+    const first = s.model.hold(1);
+    const second = s.model.hold(2);
+    const a = s.say(WEBUI, '<甲>');
+    await first.entered;
+    const idle = s.agent.idle(WEBUI.sessionId).then(() => void s.order.push('空闲'));
+    const gate = deferred();
+    const clearing = s.agent.clearing([WEBUI.sessionId], () => gate.promise);
+    const b = s.say(WEBUI, '<乙>');
+    await a;
+    await settle();
+    gate.resolve();
+    await second.entered;
+    second.release();
+    await Promise.all([clearing, b, idle]);
     expect(s.order).toEqual(['开 <甲>', '结 <甲>', '开 <乙>', '结 <乙>', '空闲']);
   });
 

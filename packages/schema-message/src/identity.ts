@@ -54,11 +54,7 @@ export function stripSenderPrefix(content: string, label: string | undefined): s
   return label && content.startsWith(prefix) ? content.slice(prefix.length) : content;
 }
 
-/**
- * 获取适用于 Message.name / OpenAI API name 字段的安全标识符。
- * 使用 userId（稳定不变）而非 nickname（可变）。
- * 返回 undefined 表示不设置 name 字段。
- */
+/** 非空账号原样用作消息名称，没有账号时返回 undefined。 */
 export function getMessageName(userId?: string): string | undefined {
   return userId || undefined;
 }

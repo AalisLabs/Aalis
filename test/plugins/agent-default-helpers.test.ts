@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { estimateMsgTokens, estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
@@ -111,15 +111,17 @@ describe('readHistory', () => {
     expect(contents(messages)).toEqual(Array.from({ length: 14 }, (_, i) => `m${i + 11}`));
   });
 
-  it('按时间戳读历史的存储把别的消息排进了工具调用组：起点落在组里时，这一组留下的结果随组首一起丢，夹进来的照留', async () => {
-    // 存储的次序就是按时间戳读回的次序：第 9 条是调用，第 10 条是组写入期间到的、排在调用与结果之间，第 11 条是结果
+  it('起点切开工具组时保留夹进来的消息，下一组调用及其后的孤立结果留给历史清洗', async () => {
     const list = users(25);
     const call = { id: 'call-9', type: 'function' as const, function: { name: 'zz_probe', arguments: '{}' } };
     list[9] = { role: 'assistant', content: null, toolCalls: [call], timestamp: 1009 };
-    list[11] = { role: 'tool', content: 'ok', toolCallId: call.id, timestamp: 1010 };
-    const { memory } = store(list);
-    const { messages } = await readHistory(memory, 's', 20);
-    expect(contents(messages)).toEqual([10, ...Array.from({ length: 13 }, (_, i) => i + 12)].map(i => `m${i}`));
+    list[10] = { role: 'assistant', content: '夹在组里', toolCalls: [], timestamp: 1010 };
+    list[11] = { role: 'tool', content: 'ok', toolCallId: call.id, timestamp: 1011 };
+    list[12] = { role: 'assistant', content: null, toolCalls: [{ ...call, id: 'next' }], timestamp: 1012 };
+    list[13] = { role: 'tool', content: '结果', toolCallId: 'next', timestamp: 1013 };
+    list[14] = { role: 'tool', content: '组后', toolCallId: 'loose', timestamp: 1014 };
+    const { messages } = await readHistory(store(list).memory, 's', 20);
+    expect(messages).toEqual([list[10], ...list.slice(12)]);
   });
 
   it('没有成段丢弃时开头原样交给清洗；条数线为 0 时读全部，不数条数', async () => {
@@ -127,9 +129,12 @@ describe('readHistory', () => {
     const { memory, limits } = store(orphan);
 
     expect(await readHistory(memory, 's', 20)).toEqual({ count: 3, messages: orphan });
+    expect(await readHistory(memory, 's', 3)).toEqual({ count: 3, messages: orphan });
+    memory.countHistory = vi.fn(memory.countHistory);
     expect(await readHistory(memory, 's', 0)).toEqual({ count: 3, messages: orphan });
     expect(await readHistory(memory, 's', undefined)).toEqual({ count: 3, messages: orphan });
-    expect(limits).toEqual([20, Infinity, Infinity]);
+    expect(memory.countHistory).not.toHaveBeenCalled();
+    expect(limits).toEqual([20, 3, Infinity, Infinity]);
   });
 
   it('条数线为 0 时条数同样只数对话消息', async () => {
@@ -142,19 +147,27 @@ describe('readHistory', () => {
     expect(await readHistory(store(list).memory, 's', 0)).toEqual({ count: 2, messages: list });
   });
 
-  it('历史读满或只读到尾段时，统计后到达的插话也计入总数', async () => {
-    for (const n of [20, 25]) {
-      const messages = users(n);
-      const memory: Pick<MemoryService, 'getHistory' | 'countHistory'> = {
-        getHistory: async (_, limit = 50) => {
-          messages.push({ ...user(n), metadata: { arrived: true } });
-          return messages.slice(-limit);
-        },
-        countHistory: async () => messages.length,
-      };
-      expect((await readHistory(memory, 's', 20)).count).toBe(n + 1);
-    }
+  it.each([
+    { initial: 20, count: 21, start: 10, reads: [20, 11] },
+    { initial: 25, count: 26, start: 10, reads: [15, 16] },
+    { initial: 30, count: 31, start: 20, reads: [20, 11] },
+    { initial: 25, count: 18, start: 0, reads: [15, 20] },
+  ])('统计时 $initial 条，读取时 $count 条，丢掉最早 $start 条', async ({ initial, count, start, reads }) => {
+    const { memory, limits } = store(users(count));
+    memory.countHistory = vi.fn(memory.countHistory).mockResolvedValueOnce(initial);
+    expect(await readHistory(memory, 's', 20)).toEqual({ count, messages: users(count).slice(start) });
+    expect(limits).toEqual(reads);
   });
+
+  it('连续两次读取时各来一条消息，按最后一次统计的条数和起点交出历史', async () => {
+    const { memory } = store(users(31));
+    memory.countHistory = vi.fn(memory.countHistory).mockResolvedValueOnce(29).mockResolvedValueOnce(30);
+    memory.getHistory = vi.fn(memory.getHistory).mockImplementationOnce(store(users(30)).memory.getHistory);
+    expect(await readHistory(memory, 's', 20)).toEqual({ count: 31, messages: users(31).slice(20) });
+    expect(memory.countHistory).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(memory.getHistory).mock.calls.map(([, limit]) => limit)).toEqual([19, 20, 11]);
+  });
+
   it('没超线时照读最近条数线那么多条：数完到读之间进来的新消息不会把最早那条挤出去', async () => {
     const messages = users(3);
     const memory: Pick<MemoryService, 'getHistory' | 'countHistory'> = {

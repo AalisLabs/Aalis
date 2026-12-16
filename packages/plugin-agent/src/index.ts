@@ -183,9 +183,6 @@ function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
   return llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
-/** 条目固定的那个模型写成模型引用 */
-const refOf = (entry: ProviderEntry<LLMModel>): ModelRef => ({ provider: entry.use.providerId, model: entry.use.id });
-
 /** 这条输入带图 */
 const hasImage = (message: IncomingMessage): boolean => message.attachments?.some(a => a.kind === 'image') === true;
 
@@ -254,7 +251,13 @@ interface LastRequest {
   model: string;
   messages: Message[];
   tools: ToolDefinition[];
+  /** 本轮宿主通知的存档原文，不含请求里临时附加的内容。 */
+  notice?: Message;
   reply?: Message;
+}
+
+interface RequestSlot {
+  last?: LastRequest;
 }
 
 class DefaultAgent implements AgentService {
@@ -277,19 +280,14 @@ class DefaultAgent implements AgentService {
   /** 各会话按住期间交来、还在等放开的输入（见 handleMessage）：idle 等它们交进通道 */
   private readonly handing = new Map<string, Set<Promise<void>>>();
 
-  /**
-   * 节流日志状态：记录每个 session 上次 token:usage 日志的"轮次"与 ratio 桶。
-   * - 跨过 0.5/0.7/0.85 三个阈值必输出
-   * - 否则每 10 轮（计数器）输出一次
-   * 与 token:usage 事件共用同一份 breakdown 数据，零额外计算。
-   */
+  /** 日志节流按会话记录 token:usage 事件总数与上次的用量区间。 */
   private tokenLogState = new Map<string, { count: number; lastRatioBucket: number }>();
 
   /** 已告警过的（llm 服务的偏好，实际用的模型）组合 */
   private readonly preferenceFallbacks = new Set<string>();
 
   /** 各会话最近一次调模型的请求（见 followUp）：只放内存，历史的结构变了、会话删了就丢掉（见 forgetRequests） */
-  private readonly lastRequests = new Map<string, { last?: LastRequest }>();
+  private readonly lastRequests = new Map<string, RequestSlot>();
 
   /** 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
   readonly fields: SessionFieldReader<typeof configSchema>;
@@ -309,7 +307,7 @@ class DefaultAgent implements AgentService {
     this.fields = caps.sessionFields.use.fields(configSchema, caps, {
       llm: () => {
         const entry = this.resolveLLM(undefined);
-        return entry && { value: refOf(entry) };
+        return entry && { value: { provider: entry.use.providerId, model: entry.use.id } };
       },
     });
     this.logger = caps.logger.use.child('agent');
@@ -391,11 +389,14 @@ class DefaultAgent implements AgentService {
     }
   }
 
-  /** 这个会话某一刻空闲时落定：先等按住期间交来的交进通道（交进去的可能开轮），再等通道空了 */
+  /** 每次交接或回合结束都同时复查入口和通道，等待期间的清理也可能按住新输入。 */
   async idle(sessionId: string): Promise<void> {
-    for (let handing = this.handing.get(sessionId); handing; handing = this.handing.get(sessionId))
-      await Promise.all(handing);
-    await this.queues.idle(sessionId);
+    for (;;) {
+      const handing = this.handing.get(sessionId);
+      const pending = handing ? Promise.all(handing) : this.queues.settled(sessionId);
+      if (!pending) return;
+      await pending;
+    }
   }
 
   /**
@@ -416,10 +417,14 @@ class DefaultAgent implements AgentService {
     return slot;
   }
 
+  private requestInvalid(sessionId: string, slot: RequestSlot): boolean {
+    return this.signal.aborted || this.lastRequests.get(sessionId) !== slot;
+  }
+
   async reportSnapshot(sessionId: string, platform: string, limit: number, llm: LLMModel) {
     const slot = this.requestSlot(sessionId);
     const report = await this.snapshot(sessionId, platform, limit, llm);
-    if (this.signal.aborted || this.lastRequests.get(sessionId) !== slot) return;
+    if (this.requestInvalid(sessionId, slot)) return;
     await this.emitTokenUsage(report);
   }
   /** 丢掉记下的最近一次请求（见 followUp）：给了会话只丢它的，没给丢全部 */
@@ -447,14 +452,18 @@ class DefaultAgent implements AgentService {
     const resolved = this.resolveLLM(settings.llm);
     if (!resolved) throw new TextError(this.explainLLMFailure(settings.llm));
     const llm = resolved.use;
-    const last = this.lastRequests.get(sessionId)?.last;
-    const { messages, tools } =
-      last?.model === resolved.id
-        ? { messages: last.reply ? [...last.messages, last.reply] : last.messages, tools: last.tools }
-        : await this.snapshot(sessionId, platform, settings.historyLimit, llm);
+    const slot = this.requestSlot(sessionId);
+    const last = slot.last?.model === resolved.id ? slot.last : undefined;
+    const request = last ?? (await this.snapshot(sessionId, platform, settings.historyLimit, llm));
+    if (this.requestInvalid(sessionId, slot)) throw new DOMException('追问的会话上下文已失效', 'AbortError');
+    const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
+    const { tools } = request;
     const outputCap = Math.min(getModelMaxOutput(llm), Math.floor(llm.contextLength / 4));
     const room = llm.contextLength - estimateTokens(messages) - estimateToolTokens(tools) - outputCap;
-    const history = messages.filter(m => m.timestamp !== undefined);
+    const history = messages.flatMap(m => {
+      if (last?.notice && m.metadata?.injector === WellKnownKinds.HostNotice) return last.notice;
+      return m.timestamp === undefined ? [] : m;
+    });
     const { prompt, maxTokens } = ask.compose({ history, model: llm, room });
     if (maxTokens > outputCap) throw new RangeError(`followUp 的输出上限 ${maxTokens} 超过了 ${outputCap}`);
     const reply = await this.consumeStream(
@@ -500,6 +509,7 @@ class DefaultAgent implements AgentService {
     }
   > {
     const { sessionId } = request;
+    const target = turnId === undefined ? undefined : { sessionId, turnId, platform };
     const generating = new Map<number, { callId: string; name: string }>();
     let content = '';
     let reasoningContent = '';
@@ -530,66 +540,46 @@ class DefaultAgent implements AgentService {
       if (request.signal?.aborted) {
         throw new DOMException('Generation aborted', 'AbortError');
       }
-      if (chunk.contentDelta) {
-        content += chunk.contentDelta;
-        appendDelta('text', chunk.contentDelta);
-        if (turnId !== undefined)
-          await this.caps.events.use.emit('outbound:stream', {
-            sessionId,
-            turnId,
-            platform,
-            contentDelta: chunk.contentDelta,
-          });
-      }
-      if (chunk.reasoningDelta) {
-        reasoningContent += chunk.reasoningDelta;
-        appendDelta('reasoning_text', chunk.reasoningDelta);
-        if (turnId !== undefined)
-          await this.caps.events.use.emit('outbound:stream', {
-            sessionId,
-            turnId,
-            platform,
-            reasoningDelta: chunk.reasoningDelta,
-          });
-      }
-      if (chunk.hiddenReasoning) {
-        appendDelta('reasoning_text', '');
-        if (turnId !== undefined)
-          await this.caps.events.use.emit('outbound:stream', {
-            sessionId,
-            turnId,
-            platform,
-            hiddenReasoning: chunk.hiddenReasoning,
-          });
-      }
-      if (turnId !== undefined && chunk.toolCallProgress) {
-        const { index, name } = chunk.toolCallProgress;
-        const callId = generating.get(index)?.callId ?? crypto.randomUUID();
-        generating.set(index, { callId, name });
-        await this.caps.events.use.emit('outbound:stream', {
-          sessionId,
-          turnId,
-          platform,
-          toolCallProgress: { ...chunk.toolCallProgress, callId },
-        });
-      }
+      if (chunk.contentDelta) content += chunk.contentDelta;
+      if (chunk.reasoningDelta) reasoningContent += chunk.reasoningDelta;
       if (chunk.done) {
         toolCalls = chunk.toolCalls;
         replay = chunk.replay;
         finishReason = chunk.finishReason;
       }
-      if (chunk.usage) {
-        usage = chunk.usage;
+      if (chunk.usage) usage = chunk.usage;
+
+      if (!target) continue;
+      if (chunk.contentDelta) {
+        appendDelta('text', chunk.contentDelta);
+        await this.caps.events.use.emit('outbound:stream', { ...target, contentDelta: chunk.contentDelta });
+      }
+      if (chunk.reasoningDelta) {
+        appendDelta('reasoning_text', chunk.reasoningDelta);
+        await this.caps.events.use.emit('outbound:stream', { ...target, reasoningDelta: chunk.reasoningDelta });
+      }
+      if (chunk.hiddenReasoning) {
+        appendDelta('reasoning_text', '');
+        await this.caps.events.use.emit('outbound:stream', { ...target, hiddenReasoning: chunk.hiddenReasoning });
+      }
+      if (chunk.toolCallProgress) {
+        const { index, name } = chunk.toolCallProgress;
+        const callId = generating.get(index)?.callId ?? crypto.randomUUID();
+        generating.set(index, { callId, name });
+        await this.caps.events.use.emit('outbound:stream', {
+          ...target,
+          toolCallProgress: { ...chunk.toolCallProgress, callId },
+        });
       }
     }
     // 服务商回的数运行时没人核：不是非负有限数的当没报
     const reasoningTokens = usage?.reasoningTokens;
-    const thoughts = segments.filter(segment => segment.type === 'reasoning_text');
-    const thought = thoughts.length === 1 ? thoughts[0] : undefined;
-    if (thought && reasoningTokens !== undefined && reasoningTokens >= 0 && Number.isFinite(reasoningTokens)) {
-      thought.tokens = reasoningTokens;
-      if (turnId !== undefined)
-        await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, reasoningTokens });
+    if (target && reasoningTokens !== undefined && reasoningTokens >= 0 && Number.isFinite(reasoningTokens)) {
+      const thoughts = segments.filter(segment => segment.type === 'reasoning_text');
+      if (thoughts.length === 1) {
+        thoughts[0].tokens = reasoningTokens;
+        await this.caps.events.use.emit('outbound:stream', { ...target, reasoningTokens });
+      }
     }
 
     // 经 OpenAI 兼容接口接入时，服务端漏进正文的工具调用标记只有这一层会剥：只剥不执行，落库的正文与时间线都过它。
@@ -625,29 +615,29 @@ class DefaultAgent implements AgentService {
    * Debug 模式下格式化输出 LLM 响应详情
    */
   private debugLogResponse(response: ChatResponse, elapsedMs: number, iteration?: number): void {
-    const tag = iteration != null ? `LLM 响应 (工具迭代 #${iteration})` : 'LLM 响应';
-    const sep = '━'.repeat(52);
-    const lines: string[] = ['', sep, `  ${tag}  (${elapsedMs}ms)`, sep];
+    try {
+      const tag = iteration != null ? `LLM 响应 (工具迭代 #${iteration})` : 'LLM 响应';
+      const sep = '━'.repeat(52);
+      const lines: string[] = ['', sep, `  ${tag}  (${elapsedMs}ms)`, sep];
 
-    // 尝试解析结构化输出（用于 debug 日志美化展示，不影响行为）
-    let parsedFormat: Record<string, unknown> | null = null;
-    if (response.content) {
-      const raw = response.content.trim();
-      const jsonStr = raw.startsWith('{') ? raw : raw.replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/, '');
-      try {
-        const obj = JSON.parse(jsonStr);
-        if (typeof obj === 'object' && obj !== null && !Array.isArray(obj)) {
-          parsedFormat = obj;
+      // 尝试解析结构化输出（用于 debug 日志美化展示，不影响行为）
+      let parsedFormat: Record<string, unknown> | null = null;
+      if (response.content) {
+        const raw = response.content.trim();
+        const jsonStr = raw.startsWith('{') ? raw : raw.replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/, '');
+        try {
+          const obj = JSON.parse(jsonStr);
+          if (typeof obj === 'object' && obj !== null && !Array.isArray(obj)) {
+            parsedFormat = obj;
+          }
+        } catch {
+          /* 非 JSON，正常文本 */
         }
-      } catch {
-        /* 非 JSON，正常文本 */
       }
-    }
 
-    if (parsedFormat) {
-      // 结构化输出：先展示原始 JSON，再逐字段展示
-      lines.push('  原始 JSON:');
-      try {
+      if (parsedFormat) {
+        // 结构化输出：先展示原始 JSON，再逐字段展示
+        lines.push('  原始 JSON:');
         const compact = JSON.stringify(parsedFormat);
         if (compact.length <= 200) {
           lines.push(`    ${compact}`);
@@ -656,73 +646,73 @@ class DefaultAgent implements AgentService {
             lines.push(`    ${pLine}`);
           }
         }
-      } catch {
-        /* ignore */
-      }
-      lines.push('');
-      lines.push('  结构化输出:');
-      for (const [key, value] of Object.entries(parsedFormat)) {
-        const valStr = typeof value === 'string' ? value : JSON.stringify(value);
-        if (valStr.includes('\n')) {
-          lines.push(`    ${key}:`);
-          for (const vLine of valStr.split('\n')) {
-            lines.push(`      ${vLine}`);
+        lines.push('');
+        lines.push('  结构化输出:');
+        for (const [key, value] of Object.entries(parsedFormat)) {
+          const valStr = typeof value === 'string' ? value : JSON.stringify(value);
+          if (valStr.includes('\n')) {
+            lines.push(`    ${key}:`);
+            for (const vLine of valStr.split('\n')) {
+              lines.push(`      ${vLine}`);
+            }
+          } else {
+            lines.push(`    ${key}: ${valStr}`);
           }
-        } else {
-          lines.push(`    ${key}: ${valStr}`);
+        }
+      } else if (response.content) {
+        // 普通文本
+        lines.push('  内容:');
+        for (const line of response.content.split('\n')) {
+          lines.push(`    ${line}`);
+        }
+      } else {
+        lines.push('  内容: (空)');
+      }
+
+      // 推理
+      if (response.reasoningContent) {
+        lines.push('');
+        lines.push('  推理:');
+        for (const line of response.reasoningContent.split('\n')) {
+          lines.push(`    ${line}`);
         }
       }
-    } else if (response.content) {
-      // 普通文本
-      lines.push('  内容:');
-      for (const line of response.content.split('\n')) {
-        lines.push(`    ${line}`);
-      }
-    } else {
-      lines.push('  内容: (空)');
-    }
 
-    // 推理
-    if (response.reasoningContent) {
-      lines.push('');
-      lines.push('  推理:');
-      for (const line of response.reasoningContent.split('\n')) {
-        lines.push(`    ${line}`);
-      }
-    }
-
-    // 工具调用
-    if (response.toolCalls?.length) {
-      lines.push('');
-      lines.push('  工具调用:');
-      for (const tc of response.toolCalls) {
-        lines.push(`    -> ${tc.function.name}`);
-        // 格式化 JSON 参数
-        try {
-          const pretty = JSON.stringify(JSON.parse(tc.function.arguments), null, 2);
-          for (const pLine of pretty.split('\n')) {
-            lines.push(`       ${pLine}`);
+      // 工具调用
+      if (response.toolCalls?.length) {
+        lines.push('');
+        lines.push('  工具调用:');
+        for (const tc of response.toolCalls) {
+          lines.push(`    -> ${tc.function.name}`);
+          // 格式化 JSON 参数
+          try {
+            const pretty = JSON.stringify(JSON.parse(tc.function.arguments), null, 2);
+            for (const pLine of pretty.split('\n')) {
+              lines.push(`       ${pLine}`);
+            }
+          } catch {
+            lines.push(`       ${tc.function.arguments}`);
           }
-        } catch {
-          lines.push(`       ${tc.function.arguments}`);
         }
       }
-    }
 
-    // Token 用量
-    if (response.usage) {
-      const u = response.usage;
-      lines.push('');
-      // 缓存命中单列：provider 未上报时不打（undefined = 不可知，与 0 命中不同）
-      const cacheSeg =
-        u.cachedPromptTokens != null
-          ? ` / 缓存命中 ${u.cachedPromptTokens}（${u.promptTokens > 0 ? ((u.cachedPromptTokens / u.promptTokens) * 100).toFixed(1) : '0.0'}%）`
-          : '';
-      lines.push(`  Token: 输入 ${u.promptTokens} / 输出 ${u.completionTokens} / 总计 ${u.totalTokens}${cacheSeg}`);
-    }
+      // Token 用量
+      if (response.usage) {
+        const u = response.usage;
+        lines.push('');
+        // 缓存命中单列：provider 未上报时不打（undefined = 不可知，与 0 命中不同）
+        const cacheSeg =
+          u.cachedPromptTokens != null
+            ? ` / 缓存命中 ${u.cachedPromptTokens}（${u.promptTokens > 0 ? ((u.cachedPromptTokens / u.promptTokens) * 100).toFixed(1) : '0.0'}%）`
+            : '';
+        lines.push(`  Token: 输入 ${u.promptTokens} / 输出 ${u.completionTokens} / 总计 ${u.totalTokens}${cacheSeg}`);
+      }
 
-    lines.push(sep);
-    this.logger.debug(lines.join('\n'));
+      lines.push(sep);
+      this.logger.debug(lines.join('\n'));
+    } catch {
+      // 深层 JSON 等内容可能无法美化，调试日志失败不影响回复。
+    }
   }
 
   async arrive(incoming: IncomingMessage): Promise<void> {
@@ -910,7 +900,7 @@ class DefaultAgent implements AgentService {
      */
     const turnSegments: ContentSegment[] = [];
     /** 落库时带的时间线：只转述宿主结果的一轮不带（它不推流式片段） */
-    const shownSegments = () => (!reportOnly && turnSegments.length > 0 ? turnSegments : undefined);
+    const shownSegments = () => (turnSegments.length > 0 ? turnSegments : undefined);
     /**
      * 收尾：还没写回合记录的（静默、被停下、被打断、出错）落一条带回合 id、记录与这一轮时间线的事件标记，不进模型、不进摘要，会话
      * 服务据此在历史里还原这一轮的结局与她没发出的话；被停下、被打断的先落一条给下一轮的模型看的停下标记或被打断标记。再发
@@ -1026,7 +1016,7 @@ class DefaultAgent implements AgentService {
         personaOpts,
         llm.id,
       );
-      const messages = built.messages;
+      let base = built.messages;
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
       // 这个会话选的工具：工具注册表按会话读它的设置，不在时没有工具
@@ -1035,59 +1025,60 @@ class DefaultAgent implements AgentService {
         : { groups: [], switches: {} };
       this.logger.debug(`选的工具: platform=${platform}, selection=${JSON.stringify(selection)}`);
       // 能力里没有 tool_calling 的模型不给工具
-      const tools =
+      const originalTools =
         !reportOnly && this.caps.tools.present && llm.capabilities.includes(LLMCapabilities.ToolCalling)
           ? this.caps.tools.use.getDefinitions({ selection, sessionId })
           : [];
 
-      // 保存原始完整工具列表，后续迭代均以此为基础（避免被 hooks 修改后丢失）
-      const originalTools = [...tools];
-
-      // Hook: agent:llm:before — 插件可以修改消息或工具列表
-      const llmBeforeData = { messages, tools, acceptsImages, sessionId, platform, source: first.source, signal };
-      /**
-       * 组装这一次调用的提示词贡献：视图另带这一轮的模型窗口，不进 agent:llm:before 的数据。消息数组是同一个，物化的块落在
-       * data.messages 里
-       */
-      const assemble = (data: typeof llmBeforeData) =>
-        assemblePromptContributions(this.caps, { ...data, contextWindow: contextLength }, inputs, {
-          buildTimeoutMs: this.promptBuildTimeoutMs,
-          signal,
-        });
-      // 组装先于链：贡献块（档案/技能/记忆/即时提示）先物化，拦截者审完整成品
-      await assemble(llmBeforeData);
-      await this.caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
-      if (reportOnly) {
-        llmBeforeData.tools = [];
-        // 这是结果汇报，不续跑历史工具链。保留人设与对话，去掉会诱发继续查任务的工具协议。
-        llmBeforeData.messages = llmBeforeData.messages.filter(
-          message =>
-            message.role !== 'tool' &&
-            !message.toolCalls?.length &&
-            message.metadata?.injector !== WellKnownKinds.HostNotice,
+      const assemble = () =>
+        assemblePromptContributions(
+          this.caps,
+          { messages: base, sessionId, platform, contextWindow: contextLength },
+          inputs,
+          { buildTimeoutMs: this.promptBuildTimeoutMs, signal },
         );
-        // 放在钩子之后、消息末尾，确保裁剪仍保留本次结果及转述要求。
-        llmBeforeData.messages.push({
-          role: 'system',
-          content:
-            `${noticeBody(first)}\n\n` +
-            '本轮只转述以上已确认的结果。沿用当前人设和回复格式，向当前会话自然地说明结果，保留通知中的链接；' +
-            '不要调用工具、重新查询状态或继续执行，不把编号、内部流程当成回复正文，也不要编造通知里没有的细节。请给出非空回复。',
-          metadata: { injector: WellKnownKinds.HostNotice },
-        });
-      }
-
-      /**
-       * 插入点（调用模型之前，组装与 agent:llm:before 之后、硬裁剪之前）：取这一轮待插入的输入，逐条归档、追加到消息末尾、挂上
-       * 各自的图，再增量组装、重跑 agent:llm:before（插进来的图要经它规范化），然后再取，取空为止。只取不用等描述的前缀（不带图、
-       * 交原图、看不了或描述已写回的；交给它的正文要带描述），不在这里等：没写回的留在待插入里，之后的调用再取，这一轮收尾时转为
-       * 排队、开下一轮（开轮时等它的识别）
-       */
+      // 首次、插话和工具返回后都从底稿组装，钩子可为本次请求替换消息或筛选工具。
+      const prepareCall = async () => {
+        await assemble();
+        const data = {
+          messages: base,
+          tools: [...originalTools],
+          acceptsImages,
+          sessionId,
+          platform,
+          source: first.source,
+          signal,
+        };
+        await this.caps.hooks.use.run('agent:llm:before', data, undefined, { warnOnStall: true });
+        return data;
+      };
       const media = this.caps.media;
       const ready = (message: IncomingMessage) =>
         !hasImage(message) || !media.present || !media.use.turnImages(message, acceptsImages).wait;
-      const insertJoined = async (data: typeof llmBeforeData) => {
-        // 还没取走的这一轮在等：其中要等的识别算这一轮里的一步
+      const nextCall = async () => {
+        let data = await prepareCall();
+        if (reportOnly) {
+          data.tools = [];
+          // 这是结果汇报，不续跑历史工具链。保留人设与对话，去掉会诱发继续查任务的工具协议。
+          data.messages = data.messages.filter(
+            message =>
+              message.role !== 'tool' &&
+              !message.toolCalls?.length &&
+              message.metadata?.injector !== WellKnownKinds.HostNotice,
+          );
+          // 放在钩子之后、消息末尾，确保裁剪仍保留本次结果及转述要求。
+          data.messages.push({
+            role: 'system',
+            content:
+              `${noticeBody(first)}\n\n` +
+              '本轮只转述以上已确认的结果。沿用当前人设和回复格式，向当前会话自然地说明结果，保留通知中的链接；' +
+              '不要调用工具、重新查询状态或继续执行，不把编号、内部流程当成回复正文，也不要编造通知里没有的细节。请给出非空回复。',
+            metadata: { injector: WellKnownKinds.HostNotice },
+          });
+        }
+
+        // 等待识别的输入算本轮的一步。只取不必再等的前缀，其余留给后续调用或下一轮。
+        // 插话逐条归档、挂图并追加到底稿，再组装提示和运行钩子，让中间件处理新图。
         for (const message of this.queues.joining(turn)) this.awaiting(message, { id: turnId, acceptsImages });
         for (let taken = this.queues.take(turn, ready); taken.length > 0; taken = this.queues.take(turn, ready)) {
           const joined: TurnInput[] = [];
@@ -1103,16 +1094,16 @@ class DefaultAgent implements AgentService {
             const at = input.message.recordedAt ?? input.archived?.timestamp;
             if (at !== undefined && at <= built.readThrough) counted++;
           }
-          // 多方房间里插进被点名的：在它们之前另加一块列出至今被点名的各条，不改前面那块（之后各次请求仍以之前的为前缀）
+          // 多方房间里插进被点名的：在它们之前另加一块列出至今被点名的各条，不改前面那块
           const focus = multiParty && joined.some(input => wasAddressed(input.message)) ? this.focusOf(inputs) : null;
-          if (focus) data.messages.push(focus);
-          for (const input of joined) data.messages.push(await this.inputMessage(input, acceptsImages));
+          if (focus) base.push(focus);
+          for (const input of joined) base.push(await this.inputMessage(input, acceptsImages));
           historyMessages += joined.length - counted;
-          await assemble(data);
-          await this.caps.hooks.use.run('agent:llm:before', data, undefined, { warnOnStall: true });
+          data = await prepareCall();
         }
+        return data;
       };
-      await insertJoined(llmBeforeData);
+      const firstCall = await nextCall();
 
       /** 本回合到目前为止经过了硬裁剪：首次调用的裁剪结果写回底稿，之后各次调用都在它上面追加 */
       let turnTrimmed = false;
@@ -1132,15 +1123,11 @@ class DefaultAgent implements AgentService {
       };
 
       // 裁剪消息以确保不超过上下文窗口；裁剪结果写回，作为之后各次调用的底稿
-      const firstSent = trimForCall(llmBeforeData.messages);
-      trimmedFromBase = firstSent.untrimmedHistory - estimateHistoryTokens(firstSent.messages);
-      llmBeforeData.messages = firstSent.messages;
+      const firstSent = trimForCall(firstCall.messages);
+      if (turnTrimmed) trimmedFromBase = firstSent.untrimmedHistory - estimateHistoryTokens(firstSent.messages);
+      base = firstSent.messages;
 
-      this.logger.debug(
-        `LLM 请求: ${llmBeforeData.messages.length} 条消息, ` +
-          `${llmBeforeData.tools.length} 个工具, ` +
-          `maxTokens=${maxTokens}`,
-      );
+      this.logger.debug(`LLM 请求: ${base.length} 条消息, ${firstCall.tools.length} 个工具, maxTokens=${maxTokens}`);
 
       const t0 = Date.now();
       // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据。
@@ -1182,6 +1169,7 @@ class DefaultAgent implements AgentService {
         // followUp 只接没有未完成工具调用的请求。底稿之后还会追加消息。
         if (!response.toolCalls?.length) {
           remembered = { model: resolved.id, messages: [...messages], tools };
+          if (first.hostNotice) remembered.notice = inputs[0].archived;
           slot.last = remembered;
         }
         const u = response.usage;
@@ -1193,7 +1181,7 @@ class DefaultAgent implements AgentService {
         turnSegments.push(...response.segments);
         return response;
       };
-      const firstResult = await requestModel(firstSent, llmBeforeData.tools);
+      const firstResult = await requestModel(firstSent, firstCall.tools);
       /** 这一次模型回复里各工具调用在生成进度里配好的 callId 与工具名，按调用的位置 */
       let generating = firstResult.generating;
 
@@ -1202,7 +1190,7 @@ class DefaultAgent implements AgentService {
       this.debugLogResponse(response, Date.now() - t0);
 
       // Hook: agent:llm:after — 插件可以处理 LLM 返回结果
-      const llmAfterData = { response, messages: llmBeforeData.messages };
+      const llmAfterData = { response, messages: base };
       await this.caps.hooks.use.run('agent:llm:after', llmAfterData);
       response = llmAfterData.response;
 
@@ -1240,7 +1228,7 @@ class DefaultAgent implements AgentService {
         // 将 assistant 消息 (含 toolCalls) 加入历史，带上存档记下的时间戳（followUp 据此认出请求里的存档消息）。服务商要带回的
         // replay 只交给这一轮的下一次请求、不随落库的那条存：每轮的易变块不落库，上一轮的思考块到下一轮总对不上，带回去只会让
         // 服务商把之后的思考块一并丢掉
-        llmBeforeData.messages.push({
+        base.push({
           ...assistantToolMessage,
           replay: response.replay,
           ...(savedCall && { timestamp: savedCall.timestamp }),
@@ -1408,11 +1396,11 @@ class DefaultAgent implements AgentService {
 
         // 工具交出的图只服务紧接着的这一次请求：上一轮工具结果里的图在这里剥掉，否则多轮
         // 工具迭代会让图片在上下文里累积（每张数百 token，且不受文本裁剪约束）。
-        for (let i = 0; i < llmBeforeData.messages.length; i++) {
-          const m = llmBeforeData.messages[i];
+        for (let i = 0; i < base.length; i++) {
+          const m = base[i];
           if (m.role === 'tool' && m.images) {
             const { images: _spent, ...rest } = m;
-            llmBeforeData.messages[i] = rest;
+            base[i] = rest;
           }
         }
 
@@ -1447,7 +1435,7 @@ class DefaultAgent implements AgentService {
                 : {}),
             },
           };
-          llmBeforeData.messages.push(toolMessage);
+          base.push(toolMessage);
           toolMessages.push(toolMessage);
 
           // 工具调用追加到本回合的统一时间线
@@ -1474,34 +1462,17 @@ class DefaultAgent implements AgentService {
         }
         savedGroups = true;
 
-        // 继续请求 LLM (再次经过 hooks)，使用原始完整工具列表而非被上一轮 hooks 修改过的列表
-        const nextLlmData = {
-          messages: llmBeforeData.messages,
-          tools: [...originalTools],
-          acceptsImages,
-          sessionId,
-          platform,
-          source: first.source,
-          signal,
-        };
-        // 增量组装，按当前加载状态刷新技能块
-        await assemble(nextLlmData);
-        await this.caps.hooks.use.run('agent:llm:before', nextLlmData, undefined, { warnOnStall: true });
-        await insertJoined(nextLlmData);
-
-        // 裁剪消息以确保不超过上下文窗口
-        const nextSent = trimForCall(nextLlmData.messages);
-        nextLlmData.messages = nextSent.messages;
-
+        const next = await nextCall();
+        const nextSent = trimForCall(next.messages);
         const tN = Date.now();
-        const nextResult = await requestModel(nextSent, nextLlmData.tools);
+        const nextResult = await requestModel(nextSent, next.tools);
 
         response = nextResult;
         generating = nextResult.generating;
 
         this.debugLogResponse(response, Date.now() - tN, iterations);
 
-        const nextLlmAfterData = { response, messages: nextLlmData.messages };
+        const nextLlmAfterData = { response, messages: nextSent.messages };
         await this.caps.hooks.use.run('agent:llm:after', nextLlmAfterData);
         response = nextLlmAfterData.response;
       }
@@ -1544,11 +1515,9 @@ class DefaultAgent implements AgentService {
             '请沿用当前人设和规定的回复格式，给出包含结果与已有链接的非空回复。';
         }
         const { rejection } = responseData;
-        if (rejection === undefined) return;
+        if (rejection === undefined || reportOnly) return;
         turnSegments.push({ type: 'rejected', reason: rejection });
-        if (!reportOnly) {
-          await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, rejected: rejection });
-        }
+        await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, rejected: rejection });
       };
       if (!toolLimitReached) await validateReply();
 
@@ -1562,13 +1531,13 @@ class DefaultAgent implements AgentService {
         this.logger.debug(
           `agent:reply:before 请求重试 (attempt=${attempt}/${maxRetries}, session=${sessionId}): ${responseData.retryFeedback ?? '(无反馈)'}`,
         );
-        if (rawLlmContent.length > 0) llmBeforeData.messages.push({ role: 'assistant', content: rawLlmContent });
-        llmBeforeData.messages.push({
+        if (rawLlmContent.length > 0) base.push({ role: 'assistant', content: rawLlmContent });
+        base.push({
           role: 'system',
           content: responseData.retryFeedback ?? '上一次回复未能通过格式校验，请严格按照系统提示中规定的格式重新输出。',
         });
-        await assemble(llmBeforeData);
-        const retryResult = await requestModel(trimForCall(llmBeforeData.messages), []);
+        await assemble();
+        const retryResult = await requestModel(trimForCall(base), []);
         response = retryResult;
         rawLlmContent = retryResult.content;
 
@@ -1670,12 +1639,11 @@ class DefaultAgent implements AgentService {
       // 被停下的一轮里已完成的工具调用组留在历史里，不回滚：调用在发出时写下，结果在并行工具全部落定后写下（单个工具的
       // 异常已在闭包内转成它自己的错误结果），停下时这一批照样等到都返回、写下结果才抛出，留下的只可能是「已落定、副作用已
       // 发生」的工具调用对；删掉它们等于让 agent 忘记自己刚做过的有副作用的事（戳一戳、发送消息、调度任务等），下一轮会重复
-      // 调用。执行当中进程退出留下的不完整的组（assistant tool_calls 缺 tool result）由 sanitizeToolCallHistory 在装载历史时跳过。
+      // 调用。执行当中进程退出留下的不完整的组（assistant tool_calls 缺 tool result）由 modelHistory 在装载历史时跳过。
       if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         await endStream();
 
-        // 中止同样是回合终态：发 agent:turn:after（outcome=aborted，agent 停下时是 interrupted）让生命周期订阅方收尾——
-        // 编排的 agent 节点在等这一轮的结果，不发它就要等到超时才失败。
+        // 中止也发 agent:turn:after，订阅方按实际结局收尾。
         return end('aborted');
       }
 
@@ -1721,16 +1689,12 @@ class DefaultAgent implements AgentService {
     history: ReadonlySet<Message>;
     readThrough: number;
   }> {
-    const messages: Message[] = [];
+    const messages = [this.buildSystemPrompt(personaOpts, model)];
     let historyMessages = 0;
     let readThrough = -Infinity;
     const { sessionId } = turn;
 
-    // 1. 系统提示
-    const systemPrompt = this.buildSystemPrompt(personaOpts, model);
-    messages.push({ role: 'system', content: systemPrompt, metadata: { injector: 'persona' } });
-
-    // 2. 历史消息：跳过这一轮的输入
+    // 历史消息：跳过这一轮的输入
     try {
       const past = await this.modelHistory(sessionId, historyLimit, { skip: recordedStamps(inputs), cut });
       historyMessages = past.count;
@@ -1744,7 +1708,7 @@ class DefaultAgent implements AgentService {
     }
     const history = new Set(messages.slice(1));
 
-    // 3. 这一轮的输入。带来源的注入各自成一轮，宿主通知与委派只有这一条
+    // 这一轮的输入。带来源的注入各自成一轮，宿主通知与委派只有这一条
     const first = inputs[0].message;
 
     // 宿主通知分支：宿主撰写的事件通知不是任何人的发言，与 proactive 一样以 system 呈现、
@@ -1759,7 +1723,7 @@ class DefaultAgent implements AgentService {
       return { messages, historyMessages, history, readThrough };
     }
 
-    // 3a. proactive 分支：别的会话写给本会话的（子代理的任务、会话之间传的话、工作流的节点）
+    // proactive 分支：别的会话写给本会话的（子代理的任务、会话之间传的话、工作流的节点）
     //
     // 这条消息不是用户请求，必须作为 system 指令呈现给 LLM，否则 agent 会把它当成
     // 真实用户在指挥（典型 BUG：agent 看到 user 角色的任务指令，回复时使用「您」
@@ -1778,7 +1742,7 @@ class DefaultAgent implements AgentService {
       return { messages, historyMessages, history, readThrough };
     }
 
-    // 3b. 普通用户消息分支
+    // 普通用户消息分支
     // 本轮附件有描述正文（媒体识别的描述、文件说明）时，引导 LLM 综合作答而非逐项转述
     if (inputs.some(input => hasAttachmentDescriptions(input.message))) {
       messages.push({
@@ -1791,11 +1755,7 @@ class DefaultAgent implements AgentService {
       });
     }
 
-    // 易变上下文（当前时间 / 会话环境 / 上一轮状态）落在历史**之后**：
-    // provider 的前缀缓存从第一个 token 起逐位比对，这几块原本混在人设卡开头，
-    // 秒级时间戳一变，人设 + 记忆 + 历史近 7 万 token 的前缀全部作废——实测每个
-    // 新回合命中率恒为 0，只有同回合内的工具迭代（prompt 不重建）才命中。
-    // 放到这里语义也更顺：它们本就是「此刻的事实」，紧挨当前消息说更自然。
+    // 当前时间、会话环境与上一轮状态放在历史之后，避免它们的变化影响前面的提示和历史。
     const persona = this.caps.persona.present ? this.caps.persona.use : undefined;
     const volatileCtx = persona?.getVolatilePrompt?.(personaOpts);
     if (volatileCtx) {
@@ -1819,8 +1779,8 @@ class DefaultAgent implements AgentService {
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
    * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
-   * api-message-archive 的 speakerOf）。时间取归档时间戳（群里一到就记下的是到的时刻，别的是进入这一轮的时刻）：之后进历史时
-   * 是同一个标注，前缀不变。带图的挂上它自己的图。空闲开话题的提示以 system 交出
+   * api-message-archive 的 speakerOf）。时间取归档时间戳（群里一到就记下的是到的时刻，别的是进入这一轮的时刻），
+   * 跨年后标注带上年份。带图的挂上它自己的图。空闲开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
@@ -1912,15 +1872,13 @@ class DefaultAgent implements AgentService {
     return Math.max(1024, Math.floor(contextLength * this.trimThresholdRatio) - maxTokens - 512);
   }
 
-  /**
-   * 构建系统提示词。末尾写明这一轮生成回复的模型（模型 id）：模型常按训练数据自称别的模型。系统提示在历史之前，同一会话不换模型
-   * 就逐轮不变，前缀缓存照常命中
-   */
-  private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): string {
+  /** 系统提示末尾写明本轮模型。模型与人设等输入不变时，这条消息保持不变。 */
+  private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): Message {
     // 人设服务对子会话给空串：空的段不占位
     const persona = this.caps.persona.present ? this.caps.persona.use.getSystemPrompt(personaOpts) : '';
     const current = `【当前模型】\n生成你这一轮回复的模型是 ${model}；被问到你是什么模型时以此为准。`;
-    return [persona, this.systemPrompt, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
+    const content = [persona, this.systemPrompt, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
+    return { role: 'system', content, metadata: { injector: 'persona' } };
   }
 
   /**
@@ -1933,13 +1891,7 @@ class DefaultAgent implements AgentService {
     const maxTokens = getModelMaxOutput(llm);
     const tokenBudget = this.computeTokenBudget(contextLength, maxTokens);
     // 人设覆盖、结构化输出开关、额外提示由人设服务按会话读，都影响系统提示长度
-    const messages: Message[] = [
-      {
-        role: 'system',
-        content: this.buildSystemPrompt({ sessionId, platform }, llm.id),
-        metadata: { injector: 'persona' },
-      },
-    ];
+    const messages = [this.buildSystemPrompt({ sessionId, platform }, llm.id)];
     const history = await this.modelHistory(sessionId, historyLimit);
     for (const m of history.messages) messages.push(m);
     const tools =
@@ -2094,7 +2046,7 @@ class DefaultAgent implements AgentService {
     });
 
     // 节流日志：与 WebUI 看到的同一份数据，让看控制台与日志文件的人也能看见预算消耗。
-    // 跨过 0.5 / 0.7 / 0.85 阈值必输出，否则每 10 轮一次。
+    // 跨过 0.5 / 0.7 / 0.85 阈值必输出，第 1、11、21 等次事件也输出。
     const bucket = usageRatio >= 0.85 ? 3 : usageRatio >= 0.7 ? 2 : usageRatio >= 0.5 ? 1 : 0;
     const st = this.tokenLogState.get(sessionId) ?? { count: 0, lastRatioBucket: -1 };
     st.count++;
@@ -2148,8 +2100,7 @@ class DefaultAgent implements AgentService {
    * 之后任一步回到预算内即停：
    *  1. 历史按 token 成段丢：单位 U = ⌈预算 / 4⌉，历史可用 H = 预算 − 头部 − U（本轮固定留一个单位）；历史超过 H 时（不看本轮
    *     多大）从第一条起丢到累计第一次达到 ⌈(历史 − H) / U⌉·U 的那一条，切点落在工具调用组中间时组里剩下的结果一起丢（对齐同
-   *     readHistory）。切点只由头部与历史定：头部两次压缩之间不变、历史只追加，切点只在历史跨过一个单位时前移，两次丢弃之间
-   *     发出的开头逐字不变，前缀缓存才命中
+   *     readHistory）。预算和头部不变、历史只追加时，本步切点只在历史跨过一个单位时前移。
    *  2. 只动本轮追加的：截短过长的工具结果、缩推理内容、把较早的工具调用组压成摘要。历史里的不动（会改开头），超了按第 1 步
    *     整段丢
    *  3. 本轮超过一个单位时仍超：历史接着按同一套单位往后丢，丢到累计第一次达到下一个单位整数倍的那一条（本轮在同一个单位内
@@ -2183,6 +2134,7 @@ class DefaultAgent implements AgentService {
     let dropped = 0;
     /** 从历史开头起丢到累计估算达到 tokens 的那一条（含）；切点落在工具调用组中间时，组里剩下的结果一起丢 */
     const dropPast = (tokens: number) => {
+      if (cut === past.length) return;
       const from = cut;
       const before = dropped;
       while (cut < past.length && dropped < tokens) dropped += estimateMsgTokens(past[cut++]);
@@ -2219,18 +2171,16 @@ class DefaultAgent implements AgentService {
      * 原样带回这个字段，设成 undefined 会被拒（400），所以只截断、不删除
      */
     const shrinkReasoning = (pick: (m: Message) => boolean) => {
+      if (estimated <= budget) return;
       const reasoned = result.flatMap((m, i) =>
         m.role === 'assistant' && pick(m) && (m.reasoningContent?.length ?? 0) > 200 ? [i] : [],
       );
       for (let k = 0; k < reasoned.length && estimated > budget; k++) {
         const m = result[reasoned[k]];
         const keep = k < reasoned.length - 1 ? 200 : 400;
-        const shorter = {
-          ...m,
-          reasoningContent: truncateChars(m.reasoningContent ?? '', keep, '\n... [推理内容已缩减]'),
-        };
-        estimated -= estimateMsgTokens(m) - estimateMsgTokens(shorter);
-        result[reasoned[k]] = shorter;
+        const out = { ...m, reasoningContent: truncateChars(m.reasoningContent ?? '', keep, '\n... [推理内容已缩减]') };
+        estimated -= estimateMsgTokens(m) - estimateMsgTokens(out);
+        result[reasoned[k]] = out;
       }
     };
 
@@ -2297,7 +2247,7 @@ class DefaultAgent implements AgentService {
     shortenResults(inLast);
     shrinkReasoning(inLast);
 
-    // 大幅裁剪后注入继续执行提示，防止模型因上下文缺失而中止任务：放在本轮最后一条输入之后，没有输入（快照）时放在末尾
+    // 大幅裁剪后提示模型继续执行：放在本轮最后一条输入之后，没有输入（快照）时放在末尾
     if (messages.length - result.length >= 6) {
       const hint: Message = {
         role: 'system',
@@ -2362,32 +2312,25 @@ class DefaultAgent implements AgentService {
   ): Promise<{ messages: Message[]; count: number; dropped: number; readThrough: number }> {
     if (!this.caps.memory.present) return { messages: [], count: 0, dropped: 0, readThrough: -Infinity };
     const stored = await readHistory(this.caps.memory.use, sessionId, historyLimit);
-    const { kept, dropped } = this.sanitizeToolCallHistory(stored.messages);
     const now = Date.now();
     const messages: Message[] = [];
-    for (const m of kept) {
-      // 这一轮的输入按时间戳认（存档写下的各条时间戳各不相同；补过附件描述的正文与读到的未必相同）
-      if (turn && ((m.timestamp !== undefined && turn.skip.has(m.timestamp)) || afterCut(m, turn.cut))) continue;
-      if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
-      const content = modelContent(m, now);
-      messages.push(content === m.content ? m : { ...m, content });
+    let dropped = 0;
+    for (const { at, shape } of groupToolCalls(stored.messages)) {
+      if (shape === 'partial' || shape === 'loose') {
+        dropped += at.length;
+        continue;
+      }
+      for (const i of at) {
+        const m = stored.messages[i];
+        // 输入按存档时间戳认，附件描述补完后正文可能不同。
+        if (turn && ((m.timestamp !== undefined && turn.skip.has(m.timestamp)) || afterCut(m, turn.cut))) continue;
+        if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
+        const content = modelContent(m, now);
+        messages.push(content === m.content ? m : { ...m, content });
+      }
     }
     // 存档按会话递增分配时间戳。按条数读尾部时，起点之前的插话也在总条数里。
     return { messages, count: stored.count, dropped, readThrough: stored.messages.at(-1)?.timestamp ?? -Infinity };
-  }
-
-  /**
-   * 装载历史时清洗工具调用组：按 schema-message 的 groupToolCalls 归组（夹进调用与结果之间的别的消息挪到组后），结果不齐的组
-   * 连同找到的结果跳过，不在任何组里的结果跳过。dropped 是跳过的条数
-   */
-  private sanitizeToolCallHistory(history: Message[]): { kept: Message[]; dropped: number } {
-    const kept: Message[] = [];
-    let dropped = 0;
-    for (const { at, shape } of groupToolCalls(history)) {
-      if (shape === 'partial' || shape === 'loose') dropped += at.length;
-      else for (const i of at) kept.push(history[i]);
-    }
-    return { kept, dropped };
   }
 
   /**
@@ -2593,15 +2536,10 @@ function run(caps: Caps): void {
     .command('model [keyword:string]', t('modelDescription'), { policy: { level: 0, confirm: false } })
     .option('page', '-p <n:number>', { description: t('pageOptionDescription') })
     .action(async (argv, keyword) => {
-      const seen = new Set<string>();
-      const ids: string[] = [];
-      for (const e of listLLMModels(caps.llm, { caps: ['chat'] })) {
-        if (seen.has(e.id)) continue;
-        seen.add(e.id);
-        ids.push(e.id);
-      }
+      const ids = new Set<string>();
+      for (const entry of listLLMModels(caps.llm, { caps: ['chat'] })) ids.add(entry.id);
       const page = typeof argv.options.page === 'number' ? argv.options.page : 1;
-      return renderPaged(ids, String(keyword ?? ''), page, t('modelsLabel'), '/model');
+      return renderPaged([...ids], String(keyword ?? ''), page, t('modelsLabel'), '/model');
     });
 
   caps.commands.use

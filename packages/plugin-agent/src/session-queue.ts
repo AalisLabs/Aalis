@@ -25,7 +25,7 @@ interface Entry {
   /** 入队序号：批内与插入都按它排 */
   readonly seq: number;
   /** 轮到它开轮时交出那一轮；它所在的一轮结束、或它被放掉、撤出时交出 undefined */
-  readonly wake: (turn: Turn | undefined) => void;
+  wake?: (turn: Turn | undefined) => void;
   /** 开始它的逐条处理：还没开始、也没作废时才有 */
   start?: () => void;
   /** 逐条处理的结局：留下为真，被丢掉、出错或作废为假；还没有结局时没有 */
@@ -104,8 +104,8 @@ export class SessionQueues {
   /** 按住的范围：sessions 不给即全部会话，放开时 released 落定 */
   readonly #holds = new Set<{ readonly sessions?: ReadonlySet<string>; readonly released: Promise<void> }>();
   #seq = 0;
-  /** 到了 agent 的输入各自的先后号（见 {@link arrived}），与已经数到几 */
-  readonly #arrivals = new WeakMap<IncomingMessage, number>();
+  /** 实例独有的键，展开拷贝带着到达序号，换了通道实例不沿用。 */
+  readonly #arrival = Symbol('aalis.agent.arrival');
   #arrived = 0;
   #closed = false;
 
@@ -138,7 +138,7 @@ export class SessionQueues {
    * {@link place} 据此认它是不是在跑的一轮开出之后才到的
    */
   arrived(message: IncomingMessage): void {
-    this.#arrivals.set(message, ++this.#arrived);
+    Object.assign(message, { [this.#arrival]: ++this.#arrived });
   }
 
   /**
@@ -157,11 +157,9 @@ export class SessionQueues {
   ): Placement {
     if (this.#closed) return { route: 'drop' };
     const channel = this.#channelOf(message.sessionId);
-    let wake!: Entry['wake'];
-    const ready = new Promise<Turn | undefined>(resolve => (wake = resolve));
     let conclude!: () => void;
     const prepared = new Promise<void>(resolve => (conclude = resolve));
-    const entry: Entry = { message, seq: ++this.#seq, wake, prepared, conclude };
+    const entry: Entry = { message, seq: ++this.#seq, prepared, conclude };
     entry.start = () => {
       entry.start = undefined;
       prepare().then(
@@ -171,9 +169,11 @@ export class SessionQueues {
     };
     const { running } = channel;
     if (!running) return { route: 'open', turn: this.#open(channel, [entry], false) };
+    const ready = new Promise<Turn | undefined>(resolve => (entry.wake = resolve));
     entry.start();
     const human = running.turn.human && !message.source;
-    const late = (this.#arrivals.get(message) ?? Number.POSITIVE_INFINITY) > running.horizon;
+    const arrival = (message as IncomingMessage & Record<symbol, number | undefined>)[this.#arrival];
+    const late = arrival === undefined || arrival > running.horizon;
     const interrupts = human && whileBusy === 'interrupt' && late;
     const route = human && running.accepting && (whileBusy === 'join' || !late) ? 'join' : 'queue';
     if (interrupts) {
@@ -319,7 +319,7 @@ export class SessionQueues {
       prepared: () => entry.prepared.then(() => (entry.kept ? entry.message : undefined)),
       settle: () => {
         channel.dropped.splice(channel.dropped.indexOf(entry), 1);
-        entry.wake(undefined);
+        entry.wake!(undefined);
       },
     }));
   }
@@ -332,7 +332,7 @@ export class SessionQueues {
     const channel = this.#channels.get(turn.sessionId);
     const running = channel?.running;
     if (!channel || running?.turn !== turn) return;
-    for (const entry of running.members) entry.wake(undefined);
+    for (const entry of running.members) entry.wake?.(undefined);
     // 这一轮里还没归档的（被拦下的一轮里的）随这一轮落定移出等候的集合
     const left = channel.entering.length > 0;
     channel.entering.length = 0;
@@ -358,21 +358,13 @@ export class SessionQueues {
     // 这一批里已经处理完的本来就列着，接着列到归档
     channel.entering.push(...batch.filter(entry => entry.kept));
     if (left) this.#report(turn.sessionId, channel);
-    batch[0].wake(next);
+    batch[0].wake!(next);
+    batch[0].wake = undefined;
   }
 
-  /** 这个会话此刻在跑的那一轮落定时落定；没有在跑的立即落定 */
-  settled(sessionId: string): Promise<void> {
-    return this.#channels.get(sessionId)?.running?.done ?? Promise.resolve();
-  }
-
-  /** 这个会话没有在跑的一轮时落定：一轮落定时排着的当场开下一轮，等到通道空了为止 */
-  async idle(sessionId: string): Promise<void> {
-    let running = this.#channels.get(sessionId)?.running;
-    while (running) {
-      await running.done;
-      running = this.#channels.get(sessionId)?.running;
-    }
+  /** 这个会话此刻在跑的那一轮的结束信号；空闲时没有 */
+  settled(sessionId: string): Promise<void> | undefined {
+    return this.#channels.get(sessionId)?.running?.done;
   }
 
   /** 停下这些会话在跑的一轮、放掉排队与待插入的，返回它们都落定的 Promise */
@@ -458,7 +450,7 @@ export class SessionQueues {
         if (at >= 0) list.splice(at, 1);
       }
     }
-    entry.wake(undefined);
+    entry.wake?.(undefined);
   }
 
   /** 报这个会话等候的集合：排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没归档的，按入队先后 */

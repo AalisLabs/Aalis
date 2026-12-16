@@ -589,5 +589,7 @@ describe('停下的一轮给下一轮的模型留一句', () => {
 it('模型列表只有一页时，请求超出范围的页仍显示第一页和可用模型', async () => {
   const s = await boot();
   await s.say(CLI, '/model -p 9');
-  expect(s.replies(CLI.sessionId)[0]).toMatch(/第 1\/1 页[\s\S]*\n- .+/);
+  const reply = s.replies(CLI.sessionId)[0];
+  expect(reply).toContain('第 1/1 页');
+  expect(reply).toContain(`\n- ${s.model.providerId}/${s.model.id}`);
 });
