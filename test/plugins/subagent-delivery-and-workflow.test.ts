@@ -51,6 +51,26 @@ it('重载后仍在跑的子会话不能按上一次结束时间销毁', async (
   expect(h.sm.getSession(child.id)).toBeUndefined();
 });
 
+it('插件停着时开始的一轮，启用后算在跑：不按上一次结束时间销毁，结束后重新计时', async () => {
+  const { h, child } = await setup();
+  fakeTime();
+  await h.turn(child.id);
+  await app.plugins.disable(subagent.name);
+  await vi.advanceTimersByTimeAsync(2 * hour);
+  await h.turn(child.id, 'replied', {
+    during: async () => {
+      await app.plugins.enable(subagent.name);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(h.sm.getSession(child.id)?.id).toBe(child.id);
+    },
+  });
+  h.idles.get(child.id)?.();
+  await vi.advanceTimersByTimeAsync(hour - 1);
+  expect(h.sm.getSession(child.id)?.id).toBe(child.id);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(h.sm.getSession(child.id)).toBeUndefined();
+});
+
 it('卸载后不应从旧订阅向会话注入通知', async () => {
   const { h, child, call } = await setup();
   await h.turn(child.id, 'silent', {
@@ -555,6 +575,23 @@ it.each([false, true])('节点子会话调用删除所属编排时不能等待�
     opened.mockRestore();
     stopping.mockRestore();
   }
+});
+
+it('插件停着时开始的一轮，启用后叫得停', async () => {
+  const { h, call, child } = await setup({ withoutAgent: true });
+  const model = new StepModel(() => ({ content: '回复' }));
+  const runtime = await turnAgent(h, model);
+  await app.plugins.disable(subagent.name);
+  const gate = model.hold(1);
+  const turn = runtime.handleMessage({ sessionId: child.id, platform: 'webui', userId: 'console', content: '继续' });
+  await gate.entered;
+  await app.plugins.enable(subagent.name);
+  const stopping = call('subagent_stop', { id: child.id });
+  await h.tick();
+  gate.release();
+  await turn;
+  expect(await stopping).toMatchObject({ status: 'stopped', message: '已停止' });
+  expect(h.sm.getSession(child.id)?.lastTurn?.outcome).toBe('aborted');
 });
 
 it('不收回复的 send-message 不能向模型承诺交回发件会话', async () => {

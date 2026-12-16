@@ -503,6 +503,7 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-subagent：插件停着时开始、启用时还在跑的会话回合计入忙闲，`subagent_stop` 叫得停，等待与并发上限认得出它，到期销毁等它结束。
 - @aalis/plugin-webui-server 的市场依赖图未指定版本时也从上层安装集读取扫描外根包的依赖与服务声明。实例正在关闭时，市场按本地是否还有包判定安装状态。
 - @aalis/plugin-webui-server 拒绝重载等待卸载的后缀实例。重载期间实例被停用时返回 409，实例已卸载时返回 404。
 

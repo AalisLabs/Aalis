@@ -34,7 +34,7 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 //   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups，没设时全开）与「单个工具的开关」（toolSwitches），会话选的工具
 //   按它们读；getAll 只列 listed 给的登记；
 // - zz-agent 是 agent 的替身：与 agent 一样声明 SCHEMA 那几项，assignModel 经自己的读取器写本会话层（可让它抛错），记下 abort，
-//   idle 由用例放行；clearing 直接跑清理；
+//   idle 在这个会话没有在跑的一轮时马上落定，有时由用例放行；clearing 直接跑清理；
 // - zz-gateway 是网关的替身：收下送达，等用例让它落定：执行完它开的那一轮（在送达它的那次调用的异步上下文里跑，与 agent 一样），
 //   或不开轮就落定；
 // - 存储是内存里的（files，按完整地址存），内容目录 self:/subagent/ 下可以预置文件，touch 通知目录变了，holdReads 让列目录列完
@@ -162,6 +162,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const aborted: Array<{ sessionId: string; options?: Record<string, unknown> }> = [];
   /** 各会话 idle 的放行 */
   const idles = new Map<string, () => void>();
+  /** 有一轮在跑的会话 */
+  const running = new Set<string>();
   let agentReader: SessionFieldReader<typeof SCHEMA> | undefined;
   const agentPlugin = definePlugin({
     name: 'zz-agent',
@@ -184,7 +186,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           aborted.push({ sessionId, options });
           return true;
         },
-        idle(sessionId: string) {
+        async idle(sessionId: string) {
+          if (!running.has(sessionId)) return;
           const done = deferred();
           idles.set(sessionId, () => done.resolve());
           return done.promise;
@@ -280,6 +283,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     const message: IncomingMessage = { content: '<话>', sessionId, platform: 'webui', ...patch };
     const turnId = `t${++turns}`;
     let ran = false;
+    running.add(sessionId);
     await host.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs: [{ message }] }, async () => {
       ran = true;
       await during?.(turnId);
@@ -292,6 +296,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
         turnId,
       });
     });
+    running.delete(sessionId);
     return ran;
   };
 

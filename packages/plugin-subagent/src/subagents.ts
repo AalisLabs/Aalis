@@ -1238,8 +1238,6 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   // 送达没落定）与有在跑的后台任务的不删：正常结束的后台任务由结束通知开的那一轮收尾时重排，被停止、中断的不发结束通知，结束时
   // 重排。删除只在定时器里做：删除要等这个会话的回合收尾，在回合里删就互相等
 
-  /** 本插件记下的一轮结束时刻；重启或重载之后没有，取会话记录上的 lastTurn.endedAt */
-  const endedAt = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 已到点、正在往下走的到期销毁：清理等它们做完 */
   const expiring = new Set<Promise<void>>();
@@ -1251,7 +1249,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   let tracked: SessionManagerService | undefined;
 
   function expiresAt(child: SessionInfo) {
-    const start = endedAt.get(child.id) ?? child.lastTurn?.endedAt;
+    const start = child.lastTurn?.endedAt;
     return start === undefined ? undefined : start + cfg.idleDeleteHours * HOUR_MS;
   }
 
@@ -1311,7 +1309,6 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     held.delete(sessionId);
     cancelExpiry(sessionId);
     exhausted.delete(sessionId);
-    endedAt.delete(sessionId);
     lastTurns.delete(sessionId);
     running.delete(sessionId);
     for (const watch of idleWatch) {
@@ -1337,14 +1334,18 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     table = owner;
     owner.settled = (id, generation, ended) => {
       if (sm.generationOf(id) !== generation) return changed();
-      if (ended) {
-        if (sm.getSession(id)?.parentId !== undefined) endedAt.set(id, Date.now());
-        flush(id);
-      }
+      if (ended) flush(id);
       if (!busy(id)) reschedule(id);
       changed();
     };
-    for (const session of sm.listSessions()) if (session.parentId !== undefined) schedule(session);
+    for (const session of sm.listSessions()) {
+      // 本插件停着时开出的一轮，开轮的钩子没看见：记在飞，等 agent 报这个会话空闲。空闲着的马上就报，不留假的在飞
+      if (agent.present && !busy(session.id)) {
+        const finish = begin(session.id);
+        agent.use.idle(session.id).then(finish, finish);
+      }
+      if (session.parentId !== undefined) schedule(session);
+    }
     return () => {
       owner.settled = undefined;
       table = undefined;
