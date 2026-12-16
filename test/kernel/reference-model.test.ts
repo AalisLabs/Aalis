@@ -846,3 +846,23 @@ describe('checkOrder 查同一次看到的几个失败之间的关闭先后（�
     expect(check('c', 'p')).toEqual([]);
   });
 });
+
+describe('checkOrder 查被记成初始化失败的插件确实会失败', () => {
+  it('初始化不抛错的插件被记成失败、随后的管理动作又清掉了失败：报出来', () => {
+    const events: LifecycleEvent[] = [
+      { kind: 'begin', id: 'w' },
+      { kind: 'end', id: 'w' },
+      { kind: 'down', ids: [], failed: ['w'] },
+      { kind: 'closing', id: 'w' },
+      { kind: 'closed', id: 'w' },
+      { kind: 'manage', id: 'w', takes: true },
+    ];
+    expect(
+      checkOrder(
+        [{ id: 'w', requires: [], publishes: [], fails: false }],
+        events.map((event, tick) => ({ ...event, tick })),
+        PROMPT,
+      ),
+    ).toEqual(['失败有因 2 w 的初始化不抛错，却被记成初始化失败']);
+  });
+});

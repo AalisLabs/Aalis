@@ -89,7 +89,7 @@ describe('follow 异步 cleanup', () => {
     expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
   });
 
-  it('手动退订后不拆卸：清理落地即移出进行中工作的记录，随后关闭不悬挂（规则 3）', async () => {
+  it('手动退订后不拆卸：异步清理落定之后卸载不悬挂（规则 3）', async () => {
     const { app, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(10);

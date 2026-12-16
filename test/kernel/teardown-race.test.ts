@@ -77,7 +77,7 @@ describe('激活的并发关闭', () => {
     await app.stop();
   });
 
-  it('关完之后再定下要关：立即返回，不重跑清理', async () => {
+  it('关完之后再定下要关：不重跑清理', async () => {
     const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     const host = activationHost(app);
     let runs = 0;

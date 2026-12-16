@@ -97,11 +97,10 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     await tick();
     const during = a.leftover();
     await app.stop();
-    expect({ during, after: a.leftover() }, `在线 ${JSON.stringify(during)}`).toEqual({
-      during: expect.arrayContaining(['head=head-1', 'keep=keep-1', 'z=z-reenter']),
+    expect({ during: [...during].sort(), after: a.leftover() }).toEqual({
+      during: ['head=head-1', 'keep=keep-1', 'z=z-reenter'],
       after: [],
     });
-    expect(new Set(during.filter(x => x.startsWith('z='))).size, `z 挂了两次: ${during}`).toBe(1);
   });
 
   it('同键替换在当前提供者上立即重挂；换人只带最新条目（规则 1、11）', async () => {

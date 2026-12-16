@@ -381,7 +381,8 @@ export function checkOrder(
       if (event.takes) target = event.id;
     } else if (event.kind === 'down') {
       for (const id of event.failed) {
-        find(at, id, x => !x.down);
+        if (find(at, id, x => !x.down)?.plugin.fails === false)
+          out.push(`失败有因 ${at} ${id} 的初始化不抛错，却被记成初始化失败`);
         erred.add(id);
       }
       const members = alive.filter(a => !a.down && [...event.ids, ...event.failed].includes(a.id));

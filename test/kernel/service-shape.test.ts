@@ -139,12 +139,13 @@ describe('业务句柄是活的', () => {
     expect(() => kvs.use.get).toThrow('服务 "zz-shape-kv" 不可用（"consumer" 声明的依赖当前没有提供者）');
   });
 
-  it('then、symbol 键与 toJSON 不转发：await 句柄得到句柄本身，序列化与打印不触发解析（接口约定「句柄转发什么」）', async () => {
+  it('then、symbol 键与 toJSON 不转发：await 句柄得到句柄本身，序列化不触发解析，symbol 键读到 undefined（接口约定「句柄转发什么」）', async () => {
     const { app } = world();
     const kvs = await consumer(app);
     expect(await kvs.use).toBe(kvs.use);
     expect(JSON.stringify({ handle: kvs.use })).toBe('{}');
-    expect((kvs.use as unknown as Record<symbol, unknown>)[Symbol.toPrimitive]).toBeUndefined();
+    for (const key of [Symbol.toPrimitive, Symbol.iterator, Symbol('any')])
+      expect((kvs.use as unknown as Record<symbol, unknown>)[key]).toBeUndefined();
   });
 
   it('方法以真实实例作 this 调用：用 # 私有字段的提供者照常工作；提供者是函数时句柄可直接调用（接口约定「句柄转发什么」）', async () => {
