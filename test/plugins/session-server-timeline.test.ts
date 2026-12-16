@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
@@ -40,6 +38,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import { createTimeline } from '../../packages/plugin-session-server/src/timeline.js';
 import { createTurnControl } from '../../packages/plugin-session-server/src/turns.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
@@ -55,7 +54,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
+import { provideHome } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
@@ -77,15 +76,9 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const apps: App[] = [];
 /** 每个 App 一个临时数据目录：会话服务的审批审计写在它下面 */
 const homes: string[] = [];
-/** 像 runtime 一样在根上提供 host-paths，数据目录是新建的临时目录 */
-function provideHome(app: App): string {
-  const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
-  homes.push(home);
-  provideHostPaths(app, home);
-  return home;
-}
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   for (const app of apps.splice(0)) await app.stop();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -115,7 +108,7 @@ async function setup({
 } = {}) {
   const app = new App({ logger });
   apps.push(app);
-  const home = provideHome(app);
+  const home = provideHome(app, homes);
   await registerHubs(app);
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
@@ -866,6 +859,92 @@ describe('条目', () => {
     expect(c.timeline(s.id, sub).map(item => item.itemId)).toEqual([asked?.itemId]);
   });
 
+  it('首次订阅看到的存档也参与补记判定，补写更早的消息时重取快照', async () => {
+    const { host, server } = await setup();
+    const c = client(server());
+    await c.init();
+    const save = async (content: string, timestamp: number) => {
+      const message: Message = { role: 'user', content, timestamp };
+      await host.memory.use.saveMessage(ROOM, message);
+      return { sessionId: ROOM, message };
+    };
+    await save('甲', 100);
+    await save('丙', 300);
+    expect((await c.subscribe(ROOM)).snapshot.items.map(i => i.itemId)).toEqual(['100', '300']);
+    await host.events.use.emit('message-archive:written', await save('乙', 200));
+    expect(c.notifications('session/resync')).toHaveLength(1);
+    expect((await c.subscribe(ROOM)).snapshot.items.map(i => i.itemId)).toEqual(['100', '200', '300']);
+  });
+
+  it('工具结果随调用前移，快照的补记判定仍看最晚的存档时间', async () => {
+    const { host, server } = await setup();
+    const c = client(server());
+    await c.init();
+    const save = (message: Message) => host.memory.use.saveMessage(ROOM, message);
+    await save({
+      role: 'assistant',
+      timestamp: 100,
+      content: null,
+      metadata: { turnId: 't' },
+      toolCalls: [{ id: 'm', type: 'function', function: { name: 'query', arguments: '{}' } }],
+    });
+    await save({ role: 'user', timestamp: 200, content: '群消息' });
+    await save({
+      role: 'tool',
+      timestamp: 400,
+      content: 'ok',
+      toolCallId: 'm',
+      metadata: { turnId: 't', callId: 'c', turnRecord: { outcome: 'silent' } },
+    });
+    expect((await c.subscribe(ROOM)).snapshot.items.map(i => i.kind)).toEqual(['tool-call', 'turn', 'user-message']);
+    await host.events.use.emit('message-archive:written', {
+      sessionId: ROOM,
+      message: { role: 'user', content: '补记', timestamp: 300 },
+    });
+    expect(c.notifications('session/resync')).toHaveLength(1);
+  });
+
+  it('快照读到的时间早于刚推送的消息时，不回退补记判定的位置', async () => {
+    const { host, server } = await setup();
+    const c = client(server());
+    await c.init();
+    await host.memory.use.saveMessage(ROOM, { role: 'user', content: '甲', timestamp: 100 });
+    const written = (timestamp: number) =>
+      host.events.use.emit('message-archive:written', {
+        sessionId: ROOM,
+        message: { role: 'user', content: '群消息', timestamp },
+      });
+    await written(300);
+    await c.subscribe(ROOM);
+    await written(200);
+    expect(c.notifications('session/resync')).toHaveLength(1);
+  });
+
+  it('回复带坏回合记录时，随后的群消息仍排在未收尾的回合条目之前', async () => {
+    const { openTurn, server, archive } = await setup();
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    await turn.save({ role: 'assistant', content: '回复', metadata: { turnRecord: false } });
+    await archive.saveMessage(ROOM, { role: 'user', content: '群消息' });
+    expect(c.timeline(ROOM, sub).map(i => i.kind)).toEqual(['agent-message', 'user-message', 'turn']);
+    await turn.finish('replied');
+  });
+
+  it('在途回合收到带坏回合记录的提问，实时与快照都保留提问', async () => {
+    const { openTurn, server } = await setup();
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    const turn = openTurn(ROOM);
+    await turn.save({ role: 'user', content: '提问', metadata: { turnRecord: false } });
+    const questions = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'user-message' ? [i.text] : []));
+    expect(questions(c.timeline(ROOM, sub))).toEqual(['提问']);
+    await turn.finish('silent');
+    expect(questions((await c.subscribe(ROOM)).snapshot.items)).toEqual(['提问']);
+  });
+
   it('清消息历史时还在判定里的一句补记在它到的位置（早于已推出的条目）：订着的连接收到 session/resync，重取的历史按到的先后', async () => {
     const { server, host, archive } = await setup();
     const c = client(server());
@@ -1404,6 +1483,102 @@ describe('条目', () => {
     const fresh = client(server());
     await fresh.init();
     expect(said((await fresh.subscribe(task.id)).snapshot.items)).toEqual(expected);
+  });
+
+  it.each([
+    'session',
+    'all',
+    'delete',
+  ] as const)('清空历史或删除会话后丢弃等待回执的回合和迟到的失败通知（%s）', async scope => {
+    const { host, sm, server, openTurn } = await setup();
+    const c = client(server());
+    await c.init();
+    const delivery = deferred<OutboundDeliveryResult>();
+    const turn = openTurn(ROOM);
+    await turn.save({ role: 'assistant', content: '回复', metadata: { turnRecord: { outcome: 'replied' } } });
+    await turn.reply('回复', { delivery: delivery.promise });
+    await turn.finish('replied');
+    if (scope !== 'all') {
+      expect((await c.subscribe(ROOM)).snapshot.items.map(i => i.kind)).toEqual(['agent-message', 'turn']);
+    }
+    if (scope === 'delete') await sm.deleteSession(ROOM);
+    else {
+      const data: HookContextMap['memory:clear'] = {
+        scope,
+        sessionId: scope === 'session' ? ROOM : undefined,
+        results: [],
+      };
+      await host.hooks.use.run('memory:clear', data, async () => {
+        await host.memory.use.clearSession(ROOM);
+        data.results.push({ source: 'memory', type: 'context', success: true, message: '' });
+      });
+      expect((await c.subscribe(ROOM)).snapshot.items).toEqual([]);
+    }
+    const before = c.notifications('item/completed').length;
+    delivery.resolve({ ok: false, error: '未送达' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(c.notifications('item/completed')).toHaveLength(before);
+  });
+
+  it('清别的会话或清理失败保留回执，清空本会话才撤掉回执的等待计时器', async () => {
+    const { host, sm, openTurn } = await setup();
+    const other = await sm.createSession();
+    const delivery = deferred<OutboundDeliveryResult>();
+    const turn = openTurn(ROOM);
+    await turn.reply('回复', { delivery: delivery.promise });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clear = (sessionId: string, success: boolean) =>
+      host.hooks.use.run('memory:clear', {
+        scope: 'session',
+        sessionId,
+        types: ['context'],
+        results: [{ source: 'memory', type: 'context', success, message: '' }],
+      });
+    await turn.finish('replied');
+    const waiting = vi.getTimerCount();
+    await clear(other.id, true);
+    await clear(ROOM, false);
+    expect(vi.getTimerCount()).toBe(waiting);
+    await clear(ROOM, true);
+    expect(vi.getTimerCount()).toBe(waiting - 1);
+    delivery.resolve({ ok: true });
+  });
+
+  it('清空时撤掉已结束回合的全部等待，平台已返回但还没处理的回执不推送', async () => {
+    const pushed: string[] = [];
+    const timeline = createTimeline({
+      isRoom: () => true,
+      signal: new AbortController().signal,
+      notify: (_: string, method: string) => pushed.push(method),
+    } as never);
+    const turn = timeline.begin('first', ROOM, undefined, false);
+    const pending = deferred<OutboundDeliveryResult>();
+    const delivery = deferred<OutboundDeliveryResult>();
+    await turn.run(async () => {
+      for (const reply of [pending, delivery]) {
+        timeline.outbound({
+          sessionId: ROOM,
+          platform: 'onebot',
+          source: 'agent',
+          content: '回复',
+          delivery: reply.promise,
+        });
+      }
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    timeline.outcome('first', 'replied');
+    turn.end();
+    const next = timeline.begin('next', ROOM, undefined, false);
+    pushed.length = 0;
+    delivery.resolve({ ok: false, error: '未送达' });
+    await Promise.resolve();
+    timeline.clearHistory(ROOM);
+    expect(vi.getTimerCount()).toBe(0);
+    pending.resolve({ ok: false, error: '未送达' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(pushed).toEqual([]);
+    expect(timeline.isRunning(ROOM)).toBe(true);
+    next.end();
   });
 
   it('回合结束之后、送达结果到达之前订阅的连接：迟到的结果落在快照里的同一条回复上，不多出一条', async () => {
@@ -2972,15 +3147,15 @@ describe('条目', () => {
     );
     // 与这一步错开一毫秒以上：按时间并
     await new Promise(resolve => setTimeout(resolve, 5));
-    // 识图期间群里别人的一句被影子归档（不带回合）
     await archive.archiveIncoming({ ...t.message, userId: '424243', content: '<别人的话>' });
+    await archive.archiveIncoming({ ...t.message, userId: '424244', content: '<下一句>' });
     const visible = (items: SessionItem[]) =>
       items.flatMap(i => (i.kind === 'user-message' || i.kind === 'notice' ? [i.text] : []));
     const late = client(server());
     await late.init();
     const lateSub = await late.subscribe(ROOM);
-    expect(visible(c.timeline(ROOM, sub))).toEqual(['正在识图', '<别人的话>']);
-    expect(visible(late.timeline(ROOM, lateSub))).toEqual(['正在识图', '<别人的话>']);
+    expect(visible(c.timeline(ROOM, sub))).toEqual(['正在识图', '<别人的话>', '<下一句>']);
+    expect(visible(late.timeline(ROOM, lateSub))).toEqual(['正在识图', '<别人的话>', '<下一句>']);
   });
 });
 
@@ -3692,6 +3867,7 @@ describe('输入与回合', () => {
     });
     await save(marker('t2', 3, { outcome: 'silent', source: 'idle-trigger' }));
     await save(marker('t3', 4, { outcome: 'zz-unknown' }));
+    await save({ role: 'system', kind: WellKnownKinds.EventMarker, content: '', timestamp: 5 });
     const c = client(server());
     await c.init();
     const { items } = await c.call('session/history', { sessionId: s.id });
@@ -3700,6 +3876,8 @@ describe('输入与回合', () => {
       { kind: 'agent-message', text: '<答>', attachments: [] },
       { kind: 'turn', outcome: 'replied' },
       { kind: 'turn', outcome: 'silent', source: 'idle-trigger' },
+      { kind: 'notice', topic: 'event-marker', text: '', attachments: [] },
+      { kind: 'notice', topic: 'event-marker', text: '', attachments: [] },
     ]);
     expect(items.filter(i => i.kind === 'turn').map(i => [i.itemId, i.turnId])).toEqual([
       ['t1', 't1'],
@@ -4940,7 +5118,7 @@ describe('回合控制', () => {
     const logger: Logger = { ...silentLogger(), warn: message => void warned.push(message), child: () => logger };
     const app = new App({ logger });
     apps.push(app);
-    const home = provideHome(app);
+    const home = provideHome(app, homes);
     await registerHubs(app);
     await app.plugins.register(memoryInMemoryPlugin);
     const host = app.bind({ provide, events, sessionManager, sessionProtocol });
@@ -4980,7 +5158,7 @@ describe('回合控制', () => {
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区与改动六项，发送看对话、回滚与改动看检查点、压缩与会话设置看各自的服务在不在；服务上下线时推 features/changed', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
-    const home = provideHome(app);
+    const home = provideHome(app, homes);
     await registerHubs(app);
     await app.plugins.register(memoryInMemoryPlugin);
     const host = app.bind({ provide, sessionProtocol });
@@ -5309,7 +5487,7 @@ async function startAgent(
 ) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
-  const home = provideHome(app);
+  const home = provideHome(app, homes);
   await registerHubs(app);
   await app.plugins.register(createMockLLMPlugin({ responses }));
   await app.plugins.register(toolsPlugin, {});

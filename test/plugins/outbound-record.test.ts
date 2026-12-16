@@ -200,7 +200,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     });
     expect(archivedItem(card, mergeContext)).toBeUndefined();
     expect(archivedItem(other, mergeContext)).toMatchObject({ kind: 'notice', text: '这张已经处理过。' });
-    expect(mergeArchive([card, other], mergeContext, new Map()).map(item => item.kind)).toEqual(['notice']);
+    expect(mergeArchive([card, other], mergeContext).map(item => item.kind)).toEqual(['notice']);
   });
 
   it('她发的存储地址的文件记成 OutboundFile，带原样的地址与文件名；会话服务回看时还原成带句柄的文件', async () => {
@@ -223,7 +223,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
         metadata: { source: 'agent', ref: file, name: '周报.pdf' },
       },
     ]);
-    expect(mergeArchive(stored, mergeContext, new Map()).map(item => item.kind === 'agent-message' && item)).toEqual([
+    expect(mergeArchive(stored, mergeContext).map(item => item.kind === 'agent-message' && item)).toEqual([
       expect.objectContaining({ attachments: [{ kind: 'file', name: '周报.pdf', src: `handle:${file}` }] }),
     ]);
   });
@@ -413,7 +413,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(1));
     const stored = await history(ROOM);
     expect(stored[0].kind).toBe('outbound-file');
-    expect(mergeArchive(stored, mergeContext, new Map()).map(item => item.kind === 'agent-message' && item)).toEqual([
+    expect(mergeArchive(stored, mergeContext).map(item => item.kind === 'agent-message' && item)).toEqual([
       expect.objectContaining({ attachments: [{ kind: 'file', name: '手册.pdf', src: url }] }),
     ]);
   });

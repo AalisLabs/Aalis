@@ -13,6 +13,7 @@ import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -194,6 +195,116 @@ describe('在途操作期间切换记忆后端', () => {
     expect(sm.getSession('p')?.lastTurn).toBeUndefined();
     expect(sm.getSession('p')?.lastReplyAt).toBeUndefined();
   });
+});
+
+describe('会话记录被删除或替换', () => {
+  it.each(['创建', '删除'])('子会话%s通知期间父会话被同名记录替换，原父会话不再发更新', async action => {
+    const { host, sm } = await setup();
+    const parent = await sm.ensureSession('parent');
+    const hold = holdStep();
+    const updates: string[] = [];
+    let operation: Promise<unknown>;
+    if (action === '创建') {
+      host.events.use.on('session:created', child => (child.parentId === parent.id ? hold.wait() : undefined));
+      operation = sm.createChildSession(parent.id);
+    } else {
+      const child = await sm.createChildSession(parent.id);
+      host.events.use.on('session:deleted', id => (id === child.id ? hold.wait() : undefined));
+      operation = sm.deleteSession(child.id);
+    }
+    await hold.entered;
+    host.events.use.on('session:deleted', id => {
+      if (id === parent.id) updates.push('deleted');
+    });
+    host.events.use.on('session:updated', session => {
+      if (session.id === parent.id) updates.push('updated');
+    });
+    await sm.deleteSession(parent.id);
+    await sm.ensureSession(parent.id);
+    hold.release();
+    await operation;
+    expect(updates).toEqual(['deleted']);
+  });
+
+  it('父记录仍在时，创建和删除子会话都通知父会话当前的子列表', async () => {
+    const { host, sm } = await setup();
+    const parent = await sm.createSession();
+    const lists: string[][] = [];
+    host.events.use.on('session:updated', session => {
+      if (session.id === parent.id) lists.push([...session.children]);
+    });
+    const child = await sm.createSession({ parentId: parent.id });
+    await sm.deleteSession(child.id);
+    expect(lists).toEqual([[child.id], []]);
+  });
+
+  it('直接创建子会话时父会话必须在表里，拒绝后不留记录', async () => {
+    const { app, sm, mem } = await setup();
+    const { id } = await sm.createSession();
+    await sm.deleteSession(id);
+    for (const parentId of [id, 'missing', '']) {
+      await expect(sm.createSession({ parentId })).rejects.toThrow('父会话不存在');
+    }
+    expect(sm.listSessions()).toEqual([]);
+    await app.stop();
+    expect([...mem.meta.keys()]).toEqual([]);
+  });
+
+  it.each(['interrupted', 'replied'] as const)('同一编号重新建档，上一轮以 %s 结束不影响新记录', async outcome => {
+    const { host, sm, order } = await setup();
+    const hold = holdStep();
+    host.provide.use(agent, {
+      async clearing(_ids: string[], finish: () => Promise<void>) {
+        await hold.wait();
+        await finish();
+      },
+    } as never);
+    const sessionId = 'fixed';
+    await sm.ensureSession(sessionId);
+    const turn = {
+      sessionId,
+      turnId: 'first',
+      inputs: [{ message: { sessionId, platform: 'webui', content: '提问' } }],
+    };
+    let deleting: Promise<void> | undefined;
+    await host.hooks.use.run('agent:turn:before', turn, async () => {
+      deleting = sm.deleteSession(sessionId);
+      await hold.entered;
+      await sm.ensureSession(sessionId, { name: '新记录' });
+      if (outcome === 'replied') {
+        await host.hooks.use.run('agent:turn:before', { ...turn, turnId: 'next' });
+        expect(sm.getSession(sessionId)?.status).toBe('completed');
+      }
+      await host.hooks.use.run('agent:turn:after', { ...turn, outcome, reply: '回复', error: '停止' });
+    });
+    expect(order).toEqual([]);
+    hold.release();
+    await deleting;
+    expect(order).toEqual(['clear']);
+    const current = sm.getSession(sessionId);
+    expect(current?.lastTurn?.outcome).toBe(outcome === 'replied' ? 'silent' : undefined);
+    expect(current?.lastReplyAt).toBeUndefined();
+    expect(current).toMatchObject({ name: '新记录', status: outcome === 'replied' ? 'completed' : 'waiting' });
+  });
+});
+
+it('冷启动只去掉类型不对的元数据、任务指令和结果，更新后不把坏值写回', async () => {
+  const valid = { metadata: { x: 1 }, inputContext: '指令', result: '结果' };
+  const { app, sm, mem } = await setup(
+    {},
+    {
+      p: stored('p', { metadata: 'bad', inputContext: {}, result: false }),
+      q: stored('q', { metadata: [] }),
+      r: stored('r', valid),
+    },
+  );
+  expect(sm.getSession('r')).toMatchObject(valid);
+  expect(sm.getSession('q')).not.toHaveProperty('metadata');
+  const session = sm.getSession('p');
+  for (const key of Object.keys(valid)) expect(session).not.toHaveProperty(key);
+  await sm.updateSession('p', { metadata: { key: 1 } });
+  await app.stop();
+  expect(mem.meta.get('p')?.metadata).toEqual({ key: 1 });
 });
 
 describe('删除会话', () => {

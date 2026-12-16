@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import { type SessionItem, SessionItemSchema } from '../../packages/api-session-protocol/src/index.js';
 import {
+  type HistoryQuery,
   type MergeContext,
   mergeArchive,
   notAccepted,
@@ -64,21 +65,28 @@ const context = (room = false): MergeContext => ({
   declared: () => undefined,
 });
 
-const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context(), new Map()).map(fromItem);
+const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context()).map(fromItem);
+
+function readPage(
+  getFullHistory: MemoryService['getFullHistory'],
+  query: Omit<HistoryQuery, 'skip'> = { limit: Infinity },
+) {
+  return readHistory({ getFullHistory } as MemoryService, 'r', { ...query, skip: () => false }, context(true), {
+    warn() {},
+  });
+}
 
 /** 每页都与一次交回全部存档的后端对照，连同条目编号、时间戳与游标一起比。 */
 async function checkedPage(stored: Message[], limit: number, before?: string, open?: Set<string>) {
-  const page = (getFullHistory: MemoryService['getFullHistory']) =>
-    readHistory({ getFullHistory } as MemoryService, 'r', { limit, before, open, skip: () => false }, context(true), {
-      warn() {},
-    });
+  const query = { limit, before, open };
   let readAll = false;
-  const actual = await page(async (_, count = Infinity) => {
+  const recent: MemoryService['getFullHistory'] = async (_, count = Infinity) => {
     expect(count).toBeLessThan(Infinity);
     readAll ||= count >= stored.length;
     return stored.slice(-count);
-  });
-  expect(actual).toEqual(await page(async () => stored));
+  };
+  const actual = await readPage(recent, query);
+  expect(actual).toEqual(await readPage(async () => stored, query));
   return { ...actual, readAll };
 }
 
@@ -180,6 +188,108 @@ describe('历史分页', () => {
 });
 
 describe('历史归并', () => {
+  it('同组有些消息缺回合编号时，条目沿用组里首个有值的编号', () => {
+    const items = mergeArchive(
+      [
+        { role: 'assistant', content: '甲' },
+        { role: 'assistant', content: '乙', metadata: { turnId: 't' } },
+        { role: 'assistant', content: '丙' },
+      ],
+      context(),
+    );
+    expect(items.map(item => item.turnId)).toEqual(['t', 't', 't']);
+  });
+
+  it('两轮复用调用编号时各自保留工具前的正文和工具卡', async () => {
+    const rows: Message[] = [1, 2].map(n => ({
+      role: 'assistant',
+      timestamp: n,
+      content: '答',
+      metadata: { turnId: `turn-${n}`, turnRecord: { outcome: 'replied' } },
+      segments: [
+        { type: 'text', content: `前言${n}` },
+        { type: 'tool_call', callId: 'same', name: 'query', args: {}, result: 'ok' },
+        { type: 'text', content: '答' },
+      ],
+    }));
+    const { items } = await readPage(async () => rows);
+    expect(items.map(item => (item.kind === 'agent-message' ? item.text : item.kind))).toEqual([
+      '前言1',
+      'tool-call',
+      '答',
+      'turn',
+      '前言2',
+      'tool-call',
+      '答',
+      'turn',
+    ]);
+    expect(items.filter(item => item.kind === 'tool-call').map(item => item.turnId)).toEqual(['turn-1', 'turn-2']);
+  });
+
+  it('回合记录形状不对或缺少回合编号时，提问照常显示', async () => {
+    const rows: Message[] = [
+      { role: 'user', content: '甲', metadata: { turnRecord: false } },
+      {
+        role: 'user',
+        content: '乙',
+        metadata: { turnId: 't', turnRecord: { outcome: '未知' } },
+        segments: [{ type: 'text', content: '丙' }],
+      },
+      { role: 'user', content: '丁', metadata: { turnRecord: { outcome: 'replied' } } },
+    ];
+    const { items } = await readPage(async () => rows);
+    expect(items).toMatchObject(['甲', '乙', '丁'].map(text => ({ kind: 'user-message', text })));
+  });
+
+  it('提问上的坏回合记录不向同轮的工具调用组提供时间线', async () => {
+    const metadata = { turnId: 't' };
+    const rows: Message[] = [
+      {
+        role: 'assistant',
+        content: null,
+        metadata,
+        toolCalls: [{ id: 'm', type: 'function', function: { name: 'query', arguments: '{}' } }],
+      },
+      { role: 'tool', toolCallId: 'm', content: 'ok', metadata: { ...metadata, callId: 'c' } },
+      {
+        role: 'user',
+        content: '提问',
+        metadata: { ...metadata, turnRecord: false },
+        segments: [{ type: 'tool_call', name: '错项', args: {}, callId: 'c' }],
+      },
+    ];
+    expect((await readPage(async () => rows)).items).toMatchObject([
+      { kind: 'tool-call', name: 'query' },
+      { kind: 'user-message', text: '提问' },
+    ]);
+  });
+
+  it('工具开始或结束时间存为 null 时不报耗时，零时刻有效', async () => {
+    const rows = [
+      {
+        role: 'assistant',
+        content: '答',
+        segments: [
+          [100, null],
+          [null, 100],
+          [0, 100],
+        ].map(([startTime, endTime]) => ({
+          type: 'tool_call',
+          name: 'query',
+          args: {},
+          startTime,
+          endTime,
+        })),
+      },
+    ] as unknown as Message[];
+    const { items } = await readPage(async () => rows);
+    expect(items.flatMap(item => (item.kind === 'tool-call' ? [item.durationMs] : []))).toEqual([
+      undefined,
+      undefined,
+      100,
+    ]);
+  });
+
   it('她发出的附件还原成只有附件的消息，不打断前后的文字回复', () => {
     const entries = merged([
       { role: 'user', content: '画只猫', timestamp: 1 },
@@ -339,7 +449,6 @@ describe('历史归并', () => {
         { role: 'tool', toolCallId: 'b', content: '' },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(i => i.kind === 'tool-call' && [i.status, i.result])).toEqual([
       ['aborted', undefined],
@@ -430,7 +539,6 @@ describe('历史归并', () => {
         { role: 'user', content: '只有字', timestamp: 2, metadata: { [K.SpokenContent]: 3, [K.Attachments]: 'x' } },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(item => item.kind === 'user-message' && [item.text, item.attachments])).toEqual([
       ['', [{ kind: 'image', src: 'data:/images/cat.png' }, { kind: 'file' }]],
@@ -482,7 +590,6 @@ describe('历史归并', () => {
         },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(item => item.kind === 'user-message' && item.text)).toEqual([
       `看这个 \n[图片 | ref:${B}]`,
@@ -536,7 +643,6 @@ describe('历史归并', () => {
         },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(item => item.kind === 'user-message' && [item.text, item.forwards])).toEqual([
       ['看看', [{ facts: FACTS }, {}, {}, {}, { facts: FACTS }, { facts: FACTS }, { facts: FACTS }]],
@@ -584,7 +690,6 @@ describe('历史归并', () => {
         },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(item => item.kind === 'user-message' && item.text)).toEqual([
       '@10000 帮我写个表，@小周 也看看',
@@ -673,7 +778,6 @@ describe('历史归并', () => {
         },
       ],
       context(),
-      new Map(),
     );
     const reply = items.find(item => item.kind === 'agent-message');
     expect(reply?.kind === 'agent-message' && reply.model).toStrictEqual({
@@ -792,7 +896,6 @@ describe('历史归并', () => {
         },
       ],
       context(),
-      new Map(),
     );
     expect(
       items
@@ -825,7 +928,6 @@ describe('历史归并', () => {
         reply(6, { content: '丙', startTime: '1000', endTime: 1800 }),
       ],
       context(),
-      new Map(),
     );
     expect(
       items
@@ -889,7 +991,6 @@ describe('历史归并', () => {
         notice(3, { [K.HostNoticeFacts]: { zzList: [1] } }),
       ],
       context(),
-      new Map(),
     );
     expect(items.map(item => item.kind === 'notice' && [item.topic, item.text, item.noticeId, item.facts])).toEqual([
       ['zz-kind', '写给模型的那句话', 'bg_1', { tool: 'zz_tool', status: 'failed', exitCode: 2, durationMs: 1500 }],
@@ -916,7 +1017,7 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: '读到的内容', toolCallId: 'b', timestamp: 3 },
       { role: 'tool', content: '对不上调用的结果', toolCallId: 'x', timestamp: 4 },
     ];
-    const calls = mergeArchive(raw, context(), new Map()).filter(i => i.kind === 'tool-call');
+    const calls = mergeArchive(raw, context()).filter(i => i.kind === 'tool-call');
     expect(calls.map(i => i.kind === 'tool-call' && [i.name, i.result, i.status])).toEqual([
       ['search', '搜索结果', 'completed'],
       ['read', '读到的内容', 'completed'],
@@ -950,7 +1051,7 @@ describe('服务端归并的条目', () => {
         ],
       },
     ];
-    const calls = mergeArchive(raw, context(), new Map()).filter(i => i.kind === 'tool-call');
+    const calls = mergeArchive(raw, context()).filter(i => i.kind === 'tool-call');
     expect(calls.map(i => i.itemId)).toEqual(['call-1', '2/1', 'call-2']);
   });
 
@@ -978,15 +1079,11 @@ describe('服务端归并的条目', () => {
         ],
       },
     ];
-    const items = mergeArchive(
-      raw,
-      {
-        ...context(),
-        declared: tool =>
-          tool === 'exec' ? { display: { kind: 'command', fields: { command: 'command' } } } : undefined,
-      },
-      new Map(),
-    );
+    const items = mergeArchive(raw, {
+      ...context(),
+      declared: tool =>
+        tool === 'exec' ? { display: { kind: 'command', fields: { command: 'command' } } } : undefined,
+    });
     expect(items.flatMap(i => (i.kind === 'tool-call' ? [[i.name, i.display]] : []))).toEqual([
       ['exec', { kind: 'command', command: 'ls' }],
       ['search', undefined],
@@ -1014,7 +1111,7 @@ describe('服务端归并的条目', () => {
         segments: [{ type: 'tool_call', name: 'x', args: null as unknown as Record<string, unknown>, result: 'ok' }],
       },
     ];
-    const items = mergeArchive(raw, context(), new Map());
+    const items = mergeArchive(raw, context());
     expect(items.filter(i => i.kind === 'tool-call').map(i => i.kind === 'tool-call' && i.args)).toEqual([
       {},
       {},
@@ -1033,6 +1130,8 @@ describe('服务端归并的条目', () => {
         segments: [
           { type: 'text', content: '我先查' },
           { type: 'tool_call', name: 'search', args: {}, result: 'ok' },
+          { type: 'text', content: '再查一项' },
+          { type: 'tool_call', name: 'search', args: {}, result: 'ok' },
           { type: 'text', content: '查好了' },
         ],
       },
@@ -1046,15 +1145,16 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: 'ok', toolCallId: 'a', timestamp: 4 },
     ];
     const said = (room: boolean) =>
-      mergeArchive(raw, context(room), new Map()).flatMap(i =>
+      mergeArchive(raw, context(room)).flatMap(i =>
         i.kind === 'agent-message' ? [[i.text, toSource(i.undelivered?.reason)]] : [],
       );
     expect(said(true)).toEqual([
       ['我先查', expect.stringContaining('调用工具之前')],
+      ['再查一项', expect.stringContaining('调用工具之前')],
       ['查好了', undefined],
       ['我再看看', expect.stringContaining('调用工具之前')],
     ]);
-    expect(said(false).map(([, reason]) => reason)).toEqual([undefined, undefined, undefined]);
+    expect(said(false).map(([, reason]) => reason)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it('房间里没过定稿校验的几版标「没有发出」与原因，重试那一版是空的另出一条通知；没落库回复的一轮从回合记录的标记带的时间线还原，最后没过校验之外的话按结局标；owner 自己的会话不标', () => {
@@ -1101,7 +1201,7 @@ describe('服务端归并的条目', () => {
       },
     ];
     const shown = (room: boolean) =>
-      mergeArchive(raw, context(room), new Map()).flatMap(i =>
+      mergeArchive(raw, context(room)).flatMap(i =>
         i.kind === 'agent-message'
           ? [['agent', i.text, toSource(i.undelivered?.reason)]]
           : i.kind === 'notice'
@@ -1145,9 +1245,7 @@ describe('服务端归并的条目', () => {
       { role: 'user', content: '人呢', timestamp: 3 },
       { role: 'assistant', content: '来了', timestamp: 4 },
     ];
-    expect(
-      mergeArchive(raw, context(), new Map()).flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : [])),
-    ).toEqual([
+    expect(mergeArchive(raw, context()).flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : []))).toEqual([
       ['在', '{"mood":"平静","message":"在"}'],
       ['来了', undefined],
     ]);
@@ -1173,7 +1271,7 @@ describe('服务端归并的条目', () => {
         metadata: { ...turn, [WellKnownMetadataKeys.TurnRecord]: { outcome: 'aborted', from: 0 } },
       },
     ];
-    expect(mergeArchive(raw, context(true), new Map()).map(i => [i.kind, i.at])).toEqual([
+    expect(mergeArchive(raw, context(true)).map(i => [i.kind, i.at])).toEqual([
       ['user-message', 10],
       ['agent-message', 11],
       ['tool-call', 11],
@@ -1188,7 +1286,7 @@ describe('服务端归并的条目', () => {
       { role: 'tool', content: 'ok', toolCallId: 'gone', timestamp: 21, metadata: turn },
       { role: 'assistant', content: '在', timestamp: 22, metadata: turn },
     ];
-    expect(mergeArchive(raw, context(), new Map()).map(i => [i.kind, i.itemId])).toEqual([
+    expect(mergeArchive(raw, context()).map(i => [i.kind, i.itemId])).toEqual([
       ['user-message', '20'],
       ['agent-message', '22/0'],
     ]);
@@ -1217,7 +1315,7 @@ describe('服务端归并的条目', () => {
       },
       { role: 'assistant', kind: 'outbound-audio', content: '[音频: 一段话 | ref:data:/a.wav]', timestamp: 5 },
     ];
-    const items = mergeArchive(raw, context(), new Map());
+    const items = mergeArchive(raw, context());
     expect(items.map(i => [i.kind, i.turnId])).toEqual([
       ['user-message', undefined],
       ['user-message', undefined],
@@ -1233,7 +1331,7 @@ describe('服务端归并的条目', () => {
     // 语音按存档格式（音频）还原
     expect(items[5]).toMatchObject({ attachments: [{ kind: 'audio', src: 'data:/a.wav' }] });
     expect(new Set(items.map(i => i.itemId)).size).toBe(items.length);
-    expect(mergeArchive(raw, context(), new Map()).map(i => i.itemId)).toEqual(items.map(i => i.itemId));
+    expect(mergeArchive(raw, context()).map(i => i.itemId)).toEqual(items.map(i => i.itemId));
   });
 
   it('回合里发出的 [错误] 记成的事件标记：还原出的通知带这一轮的 id，与实时推送一样并进回合；没记回合的不带', () => {
@@ -1250,7 +1348,6 @@ describe('服务端归并的条目', () => {
         { ...marker('[系统] 回合外的提示'), timestamp: 3 },
       ],
       context(),
-      new Map(),
     );
     expect(items.map(i => [i.kind, i.turnId])).toEqual([
       ['agent-message', 'turn-9'],

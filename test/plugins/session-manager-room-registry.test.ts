@@ -17,7 +17,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // IM 房间由找或建（openRoom）登记（建档与来源字段见 session-manager-rooms.test.ts 与 session-origin-fields.test.ts）；
 // 名字只采信出生平台自己的入站。
-// 状态在回合真正开始的 agent:input:before 翻 active（已归档的不翻），同一个中间件在 finally 里收口，
+// 状态在回合真正开始的 agent:turn:before 翻 active（已归档的不翻），同一个中间件在 finally 里收口，
 // 后面的中间件拦下或抛错时房间也不停在「进行中」。收口按这一轮的结局：出错为 error，其余为 completed；
 // 结局为 replied 时记下她最近开口的时间。房间建档时记下接管它的平台适配器实例，会话列表按它分组；
 // 没记下的（建档时没有适配器认领、读表读进来的旧房间）下一次有消息进来时补记。
@@ -443,6 +443,18 @@ describe('状态在回合开始时翻 active', () => {
 
     expect(during, '工具还在执行，回合没结束').toBe('active');
     expect(sm.getSession(GROUP)?.status).toBe('completed');
+  });
+
+  it('回合里首次建档尊重指定状态，不把回合结局记给同时建档的其他会话', async () => {
+    const { sm, running } = await setup();
+    await running('one', async () => {
+      await sm.ensureSession('other');
+      await sm.ensureSession('one', { status: 'archived' });
+    });
+    expect(sm.getSession('other')?.status).toBe('waiting');
+    expect(sm.getSession('other')?.lastTurn).toBeUndefined();
+    expect(sm.getSession('one')?.status).toBe('archived');
+    expect(sm.getSession('one')?.lastTurn).toBeDefined();
   });
 
   it('回合之外建档的会话为 waiting（首条消息是被指令相位吞掉的指令时没有回合）；回合中建档的为 active，回合结束收口', async () => {

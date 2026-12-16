@@ -48,7 +48,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { defineTexts, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
+import { provideHome } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { adapterPlugin, openRoom, roomAddress, roomOf, storedRoom } from '../fixtures/rooms.js';
@@ -72,13 +72,6 @@ const [MAJOR, MINOR] = SESSION_PROTOCOL_VERSION.split('.');
 const apps: App[] = [];
 /** 每个 App 一个临时数据目录：会话服务的审批审计写在它下面 */
 const homes: string[] = [];
-/** 像 runtime 一样在根上提供 host-paths，数据目录是新建的临时目录 */
-function provideHome(app: App): string {
-  const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
-  homes.push(home);
-  provideHostPaths(app, home);
-  return home;
-}
 /** 一个临时文件夹（真实路径），用例结束时删掉 */
 function folder(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-session-server-dir-')));
@@ -158,7 +151,7 @@ async function setup({
   };
   const { app, store } = hostedApp(doc, { logger, provider: save ? { save } : undefined });
   apps.push(app);
-  const home = provideHome(app);
+  const home = provideHome(app, homes);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, services, sessionManager, sessionProtocol });
   host.provide.use(memory, mem as never);

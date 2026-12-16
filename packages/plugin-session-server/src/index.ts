@@ -9,7 +9,7 @@ import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
-import { compression, memory } from '@aalis/api-memory';
+import { compression, historyCleared, memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
@@ -397,6 +397,8 @@ async function run(caps: Caps): Promise<void> {
   // 那时会话已不在，删除由列表增量告知
   hooks.use.middleware('memory:clear', async (data, next) => {
     await next();
+    if (historyCleared(data)) timeline.clearHistory(data.scope === 'all' ? undefined : data.sessionId);
+    const context = !data.types || data.types.includes('context');
     const subscribed = server.subscribedSessions();
     const ids = data.scope === 'all' ? new Set([...subscribed, ...timeline.usageSessions()]) : [data.sessionId];
     for (const id of ids) {

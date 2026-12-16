@@ -433,19 +433,17 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /** 归档会话连同子会话 */
-  async function archive(id: string): Promise<void> {
-    const session = sm.getSession(id);
+  async function archive(session: SessionInfo | undefined): Promise<void> {
     if (!session) return;
-    for (const child of session.children) await archive(child);
-    if (session.status !== 'archived') await sm.updateSession(id, { status: 'archived' });
+    for (const child of session.children) await archive(sm.getSession(child));
+    if (session.status !== 'archived') await sm.updateSession(session.id, { status: 'archived' });
   }
 
   /** 恢复归档的会话连同子会话：已归档的统一恢复为 completed，包括最后一轮出错的会话 */
-  async function unarchive(id: string): Promise<void> {
-    const session = sm.getSession(id);
+  async function unarchive(session: SessionInfo | undefined): Promise<void> {
     if (!session) return;
-    if (session.status === 'archived') await sm.updateSession(id, { status: 'completed' });
-    for (const child of session.children) await unarchive(child);
+    if (session.status === 'archived') await sm.updateSession(session.id, { status: 'completed' });
+    for (const child of session.children) await unarchive(sm.getSession(child));
   }
 
   /**
@@ -509,7 +507,10 @@ export function createSessions(deps: SessionDeps) {
         const parent = parentOf(info);
         target = { ...titled(info), ...(parent ? { parent: titled(parent) } : {}) };
       }
-      items.set(key, [...(items.get(key) ?? []), { target, value }]);
+      const entry = { target, value };
+      const entries = items.get(key);
+      if (entries) entries.push(entry);
+      else items.set(key, [entry]);
     }
     return { items: [...items].map(([key, entries]) => ({ key, entries })) };
   }
@@ -572,11 +573,11 @@ export function createSessions(deps: SessionDeps) {
       return {};
     },
     'session/archive': async ({ sessionId }) => {
-      await inArchiveOrder(() => archive(requireSession(sessionId).id));
+      await inArchiveOrder(() => archive(requireSession(sessionId)));
       return {};
     },
     'session/unarchive': async ({ sessionId }) => {
-      await inArchiveOrder(() => unarchive(requireSession(sessionId).id));
+      await inArchiveOrder(() => unarchive(requireSession(sessionId)));
       return {};
     },
     'session/delete': async ({ sessionId }) => {
@@ -593,7 +594,7 @@ export function createSessions(deps: SessionDeps) {
       const run = async () => {
         for (const id of present) {
           try {
-            await (op === 'archive' ? archive(id) : sm.deleteSession(id));
+            await (op === 'archive' ? archive(sm.getSession(id)) : sm.deleteSession(id));
           } catch (err) {
             failed.push({ sessionId: id, message: textOf(err) });
           }

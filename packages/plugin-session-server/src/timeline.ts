@@ -72,12 +72,14 @@ import {
   archivedItem,
   BEFORE_TOOL_UNSENT,
   HISTORY_PAGE,
+  type HistoryQuery,
   type IsOwner,
   type MergeContext,
   notAccepted,
   producedBy,
   REJECTED_TOPIC,
   readHistory,
+  recordedTurn,
   rejectedEmpty,
   replyModel,
   spokenText,
@@ -124,11 +126,16 @@ interface Turn {
   turnId: string;
   sessionId: string;
   /** 房间里的回合：她没发出去的话要标出来，经工具发进房间的消息要等平台收下 */
-  room: boolean;
+  room?: {
+    replies: Array<{ message: OutgoingMessage; item: Item<'agent-message'> }>;
+    sent: Map<string, OutgoingMessage>;
+  };
   /** 这一轮的回复经结构化输出：她流式说的话是信封原样，在成为回复或被收起之前带 pending */
   structured: boolean;
   /** 回合结束时的 seq，快照据此判断这一轮落库的消息算不算进历史 */
   end?: number;
+  /** 清空或删除会话时撤掉本轮的回执等待 */
+  receiptWait?: AbortController;
   /** 还在等的送达结果数：不为 0 时这一轮结束了也不算收尾 */
   receipts: number;
   /** 回合条目：开始时带这一轮的来源，收尾时带结局 */
@@ -155,10 +162,6 @@ interface Turn {
   /** 最近一次工具调用或没过定稿校验的那一版之后她说的话：最后一条是回复 */
   candidates: Item<'agent-message'>[];
   outcome?: Outcome;
-  /** 房间里她的回复，回合结束时看平台收没收下 */
-  replies: Array<{ message: OutgoingMessage; item: Item<'agent-message'> }>;
-  /** 工具调用发出的消息：callId → 消息 */
-  sent: Map<string, OutgoingMessage>;
 }
 
 interface TimelineDeps {
@@ -216,8 +219,8 @@ export function createTimeline(deps: TimelineDeps) {
   const usages = new Map<string, { item: Item<'usage'>; platform: string }>();
   /** 进行中的步骤（session:step），按会话、再按 stepId；after 同 Turn 的 */
   const steps = new Map<string, Map<string, { item: Item<'notice'>; after: number | null }>>();
-  /** 各会话经存档写下的条目：本插件这次激活里收到的第一条与最后一条的时间戳 */
-  const writtenAt = new Map<string, { first: number; last: number }>();
+  /** 各会话第一条实时写入的时间戳，以及实时写入与订阅快照里最晚的时间戳 */
+  const writtenAt = new Map<string, { first?: number; last: number }>();
   /** 每个会话排着的输入（agent:queue 最近一次报的），空了就不留 */
   const queues = new Map<string, Item<'queue'>>();
   /** 各会话最近一次开始取的能回滚的回合的序号：先开始的后取完时不推，免得旧的一份盖掉新的 */
@@ -263,12 +266,18 @@ export function createTimeline(deps: TimelineDeps) {
   const push = (turn: Turn, method: 'item/started' | 'item/completed', item: SessionItem) =>
     emit(turn.sessionId, method, item, turn.recorded === undefined ? { insertBefore: turn.turnId } : {});
   const complete = (turn: Turn, item: SessionItem) => push(turn, 'item/completed', item);
-  const mergeContext = (sessionId: string): MergeContext => ({
+  const itemContext = (sessionId: string): Parameters<typeof archivedItem>[1] => ({
     isOwner: deps.isOwner,
-    room: deps.isRoom(sessionId),
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
-    declared: tool => deps.declared(sessionId, tool),
   });
+  function readPage(sessionId: string, page: HistoryQuery, stamps?: number[]) {
+    const context: MergeContext = {
+      ...itemContext(sessionId),
+      room: deps.isRoom(sessionId),
+      declared: tool => deps.declared(sessionId, tool),
+    };
+    return readHistory(deps.memory.use, sessionId, page, context, deps.logger, stamps);
+  }
 
   const live = (turnId: string) => {
     const turn = turns.get(turnId);
@@ -385,15 +394,17 @@ export function createTimeline(deps: TimelineDeps) {
     if (open && open !== item) complete(turn, open);
     for (const discarded of unsent(candidates.slice(0, -1))) complete(turn, discarded);
     complete(turn, item);
-    if (turn.room) turn.replies.push({ message: out, item });
+    turn.room?.replies.push({ message: out, item });
   }
 
-  /** 平台的送达结果：收下了为 true，没收下（或没有适配器接手、发送出错）回原因；停用前或等满时限还没结果为 undefined */
-  async function receipt(out: OutgoingMessage): Promise<true | TextRef | undefined> {
-    if (!out.delivery) return t('noAdapter');
+  /** 平台的送达结果：收下了为 true，没收下（或没有适配器接手、发送出错）回原因。等待被中止或超时为 undefined */
+  async function receipt(turn: Turn, { delivery }: OutgoingMessage): Promise<true | TextRef | undefined> {
+    if (!delivery) return t('noAdapter');
+    turn.receiptWait ??= new AbortController();
+    const signal = AbortSignal.any([deps.signal, turn.receiptWait.signal]);
     let result: OutboundDeliveryResult | undefined;
     try {
-      result = await awaitDelivery(out.delivery, deps.signal);
+      result = await awaitDelivery(delivery, signal);
     } catch (err) {
       // 契约要求送达结果一律以 resolve 给出；不守约的适配器以拒绝结算时按没发出处理
       return t('sendFailed', { error: textOf(err) });
@@ -405,7 +416,8 @@ export function createTimeline(deps: TimelineDeps) {
   /** 等这条消息的送达结果，交给 settle。等着的时候这一轮不算收尾 */
   function awaitReceipt(turn: Turn, out: OutgoingMessage, settle: (result: true | TextRef | undefined) => void): void {
     turn.receipts++;
-    void receipt(out).then(result => {
+    void receipt(turn, out).then(result => {
+      if (turns.get(turn.turnId) !== turn) return;
       turn.receipts--;
       settle(result);
       prune();
@@ -475,7 +487,7 @@ export function createTimeline(deps: TimelineDeps) {
     const turn: Turn = {
       turnId,
       sessionId,
-      room: deps.isRoom(sessionId),
+      room: deps.isRoom(sessionId) ? { replies: [], sent: new Map() } : undefined,
       structured,
       receipts: 0,
       item,
@@ -486,8 +498,6 @@ export function createTimeline(deps: TimelineDeps) {
       replied: 0,
       lastDelta: 0,
       candidates: [],
-      replies: [],
-      sent: new Map(),
     };
     turns.set(turnId, turn);
     emitNew(sessionId, 'item/started', item);
@@ -514,13 +524,13 @@ export function createTimeline(deps: TimelineDeps) {
     turn.item.outcome = outcome;
     complete(turn, turn.item);
     turn.end = seq;
-    for (const { message: out, item: replyItem } of turn.replies) {
+    turn.room?.replies.forEach(({ message: out, item: replyItem }) => {
       awaitReceipt(turn, out, result => {
         if (result === true || result === undefined) return;
         replyItem.undelivered = { reason: result };
         complete(turn, replyItem);
       });
-    }
+    });
     prune();
   }
 
@@ -628,7 +638,7 @@ export function createTimeline(deps: TimelineDeps) {
     item.durationMs = Date.now() - item.at;
     delete item.canBackground;
     complete(turn, item);
-    const sent = turn.room ? turn.sent.get(info.callId) : undefined;
+    const sent = turn.room?.sent.get(info.callId);
     if (!sent) return;
     awaitReceipt(turn, sent, result => {
       if (result !== true) return;
@@ -702,7 +712,7 @@ export function createTimeline(deps: TimelineDeps) {
     if (display?.kind === 'command' && display.exitCode !== undefined) metadata.exitCode = display.exitCode;
     if (spec?.kind === 'command' && 'command' in spec) metadata.command = spec.command;
     if (item.approvalId && item.settlement) metadata.approval = { id: item.approvalId, ...item.settlement };
-    const delivery = turn.room ? turn.sent.get(callId)?.delivery : undefined;
+    const delivery = turn.room?.sent.get(callId)?.delivery;
     if (delivery && (await awaitDelivery(delivery, undefined, 0).catch(() => undefined))?.ok) {
       metadata.sentToRoom = true;
     }
@@ -725,7 +735,7 @@ export function createTimeline(deps: TimelineDeps) {
   function outbound(out: OutgoingMessage): void {
     const running = current();
     const turn = running?.sessionId === out.sessionId ? running : undefined;
-    if (turn && out.callId) turn.sent.set(out.callId, out);
+    if (out.callId) turn?.room?.sent.set(out.callId, out);
     // 她发的只有附件的消息落库后按存档推送
     if (out.source !== 'agent' || !out.content.trim()) return;
     if (turn) reply(turn, out);
@@ -754,8 +764,7 @@ export function createTimeline(deps: TimelineDeps) {
       resync(sessionId);
       return;
     }
-    if (seen) seen.last = at;
-    else writtenAt.set(sessionId, { first: at, last: at });
+    writtenAt.set(sessionId, { first: seen?.first ?? at, last: at });
     const turnId = turnOf(stored);
     const turn = turnId === undefined ? undefined : turns.get(turnId);
     const ours = turn?.sessionId === sessionId;
@@ -775,10 +784,10 @@ export function createTimeline(deps: TimelineDeps) {
       }
       land(turn, at);
       turn.issued = stored.role === 'assistant' && stored.toolCalls?.length ? at : undefined;
-      if (stored.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined) turn.recorded = at;
+      if (recordedTurn(stored)) turn.recorded = at;
       return;
     }
-    const item = archivedItem(stored, mergeContext(sessionId));
+    const item = archivedItem(stored, itemContext(sessionId));
     if (!item) return;
     if (ours && (turn.end === undefined || turn.receipts > 0)) turn.items.set(item.itemId, item);
     emitNew(sessionId, 'item/completed', item);
@@ -789,8 +798,9 @@ export function createTimeline(deps: TimelineDeps) {
    * 按同一个 itemId 重推，标明只换掉客户端已有的；这一轮还没收尾、已并进它的一并换掉
    */
   function rewritten(sessionId: string, messages: readonly Message[]): void {
+    const context = itemContext(sessionId);
     for (const stored of messages) {
-      const item = archivedItem(stored, mergeContext(sessionId));
+      const item = archivedItem(stored, context);
       if (!item) continue;
       const turn = item.turnId === undefined ? undefined : turns.get(item.turnId);
       if (turn?.sessionId === sessionId && turn.items.has(item.itemId)) turn.items.set(item.itemId, item);
@@ -902,7 +912,17 @@ export function createTimeline(deps: TimelineDeps) {
     deps.notify(sessionId, 'session/resync', { sessionId, epoch, seq: ++seq });
   }
 
+  /** 清空历史或删会话后，已结束的回合不再参与快照，迟到的回执也不再推送。 */
+  function clearHistory(sessionId: string | undefined): void {
+    for (const [id, turn] of turns) {
+      if (turn.end === undefined || (sessionId !== undefined && turn.sessionId !== sessionId)) continue;
+      turns.delete(id);
+      turn.receiptWait?.abort();
+    }
+  }
+
   function forget(sessionId: string): void {
+    clearHistory(sessionId);
     usages.delete(sessionId);
     rewindReads.delete(sessionId);
     queues.delete(sessionId);
@@ -915,7 +935,7 @@ export function createTimeline(deps: TimelineDeps) {
 
   /** 这几条存档消息里 owner 发的提问的文字（同提问条目的文字），空行连起来；没有时没有 */
   function ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined {
-    const context = mergeContext(sessionId);
+    const context = itemContext(sessionId);
     const asked = messages.flatMap(message => {
       const item = archivedItem(message, context);
       return item?.kind === 'user-message' && item.speaker.owner && item.text ? [item.text] : [];
@@ -952,15 +972,19 @@ export function createTimeline(deps: TimelineDeps) {
     const { release, cancel } = conn.subscribe(sessionId);
     pending.push(at);
     try {
-      const history = await readHistory(
-        deps.memory.use,
+      const stamps: number[] = [];
+      const history = await readPage(
         sessionId,
         { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) },
-        mergeContext(sessionId),
-        deps.logger,
+        stamps,
       );
       const entries = (await (deps.todoList.present ? deps.todoList.use.get(sessionId) : undefined)) ?? [];
       const rewindable = deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : [];
+      // 读快照期间也可能收到更新的写入，不能把已交出的位置往前移。
+      const seen = writtenAt.get(sessionId);
+      let last = -Infinity;
+      for (const stamp of stamps) last = Math.max(last, stamp);
+      if (last > (seen?.last ?? -Infinity)) writtenAt.set(sessionId, { first: seen?.first, last });
       afterReply(() => {
         release();
         if (!usage) deps.requestUsage(sessionId, conn.peer.identity.platform);
@@ -981,7 +1005,7 @@ export function createTimeline(deps: TimelineDeps) {
         seq: at,
         session: deps.summarize(info),
         items: [
-          ...merge(history.items, history.stamps, [...ongoing, ...inProgress], placeOf),
+          ...merge(history.items, stamps, [...ongoing, ...inProgress], placeOf),
           ...extras,
           ...(entries.length > 0 ? [planItem(entries)] : []),
           ...(rewindable.length > 0 ? [rewindItem(rewindable)] : []),
@@ -1008,14 +1032,7 @@ export function createTimeline(deps: TimelineDeps) {
     'session/history': async ({ sessionId, before, limit }) => {
       deps.requireSession(sessionId);
       const shown = new Set(unsettledOf(sessionId).map(turn => turn.turnId));
-      const { stamps: _, ...page } = await readHistory(
-        deps.memory.use,
-        sessionId,
-        { before, limit: limit ?? HISTORY_PAGE, skip: skipFor(sessionId, seq, shown) },
-        mergeContext(sessionId),
-        deps.logger,
-      );
-      return page;
+      return readPage(sessionId, { before, limit: limit ?? HISTORY_PAGE, skip: skipFor(sessionId, seq, shown) });
     },
   };
 
@@ -1047,6 +1064,7 @@ export function createTimeline(deps: TimelineDeps) {
     staleUsage,
     step,
     resync,
+    clearHistory,
     forget,
   };
 }

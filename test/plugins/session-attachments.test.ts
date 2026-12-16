@@ -417,6 +417,23 @@ describe('说明', () => {
     await until(() => readmeOf(files, 'zz-later')?.includes('「<后建>」') === true);
   });
 
+  it('标题改回原值时等待前一次写说明完成，目录里留下最后的标题', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage, hold } = gated(files);
+    const { sm, attachments } = await boot({ store: storage });
+    const { id } = await sm.createSession({ title: '甲' });
+    await attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'webui' });
+    const original = readmeOf(files, id);
+    expect(original).toContain('「甲」');
+    const gate = hold('writeFile', `${dirOf(id)}/README.txt`);
+    await sm.updateSessionTitle(id, '乙');
+    await gate.reached;
+    await sm.updateSessionTitle(id, '甲');
+    gate.release();
+    await attachments.list(id);
+    expect(readmeOf(files, id)).toBe(original);
+  });
+
   it('会话改名、改标题时改写说明；没有附件目录的会话不写', async () => {
     const { attachments, files, sm } = await boot();
     const { id } = await sm.createSession({ name: '<旧名>' }, { createdFrom: 'webui' });
@@ -660,6 +677,31 @@ describe('清理（memory:clear）', () => {
     expect(ids.sort()).toEqual(['audio', 'file', 'image', 'video']);
   });
 
+  it('清理附件时删除存在但没有任何条目的会话目录', async () => {
+    const dirs = new Set([dirOf(GROUP)]);
+    const base = memoryStorage(new Map());
+    const { clear } = await boot({
+      store: {
+        ...base,
+        list: async path => (dirs.has(path) ? { path, entries: [] } : base.list(path)),
+        async delete(uri) {
+          if (!dirs.delete(uri)) await base.delete(uri);
+        },
+      },
+    });
+    await clear({ scope: 'session', sessionId: GROUP, types: ['image'] });
+    expect(dirs.size).toBe(0);
+  });
+
+  it('只清图片时保留原名含哈希的 JSON 附件及其元信息', async () => {
+    const { files, attachments, clear } = await boot();
+    const file = { kind: 'file' as const, name: 'report.0123456789abcdef.json', bytes: Buffer.from('{}') };
+    const uri = await attachments.write(GROUP, file, { from: 'webui' });
+    await clear({ scope: 'session', sessionId: GROUP, types: ['image'] });
+    expect(files.get(uri)).toEqual(new Uint8Array(file.bytes));
+    expect(await attachments.list(GROUP)).toMatchObject([{ uri, name: file.name }]);
+  });
+
   it('会话级 -t image：只删这个会话里元信息种类是图片的，一行结果标 image；说明与别的种类、别的会话不动', async () => {
     const { files, clear, mine, theirs, other } = await world();
     const results = await clear({ scope: 'session', sessionId: GROUP, types: ['image'] });
@@ -720,7 +762,7 @@ describe('清理（memory:clear）', () => {
 describe('保留期', () => {
   it('只剩说明的目录删掉，手工放入的文件、子目录和缺少元信息的附件都保留', async () => {
     const files: MemoryFiles = new Map();
-    const names = ['notes.txt', 'sub/notes.txt', `file.${hash('a')}.bin`];
+    const names = ['notes.txt', 'notes.json', 'sub/notes.txt', `file.${hash('a')}.bin`, `file.${hash('b')}.bin.data`];
     for (const name of names) {
       const dir = dirOf(hash(name));
       files.set(`${dir}/README.txt`, '<说明>');

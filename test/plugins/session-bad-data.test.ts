@@ -1,6 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -13,7 +11,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
+import { provideHome } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { client } from '../fixtures/session-client.js';
@@ -47,9 +45,7 @@ async function setup(
 ) {
   const app = new App({ logger });
   apps.push(app);
-  const home = mkdtempSync(join(tmpdir(), 'aalis-bad-data-'));
-  homes.push(home);
-  provideHostPaths(app, home);
+  const home = provideHome(app, homes);
   await registerHubs(app);
   await app.plugins.register(memoryInMemoryPlugin);
   const host = app.bind({ provide, events, memory, sessionManager, sessionProtocol });
@@ -119,8 +115,7 @@ describe('坏数据只坏它自己', () => {
       'webui:turn': record('webui:turn', { status: 'error', lastTurn: 'x' }),
       'webui:tokens': record('webui:tokens', { tokens: { input: 'many', output: 1 } }),
       'webui:flag': record('webui:flag', { idGenerated: 'false' }),
-      // 没有读者会因类型不对出错的字段不核
-      'webui:metadata': record('webui:metadata', { metadata: 3, result: 1 }),
+      'webui:metadata': record('webui:metadata', { metadata: 3, inputContext: [], result: 1 }),
       ...rejected,
     });
     const { sessions } = await c.list();
@@ -146,10 +141,10 @@ describe('坏数据只坏它自己', () => {
       'webui:turn（lastTurn）',
       'webui:tokens（tokens）',
       'webui:flag（idGenerated）',
+      'webui:metadata（metadata、inputContext、result）',
     ]) {
       expect(warned).toContain(dropped);
     }
-    expect(warned).not.toContain('webui:metadata');
     expect(warned).not.toContain('webui:nulls');
     for (const [key, data] of Object.entries(rejected)) {
       expect(warned).toContain(key);

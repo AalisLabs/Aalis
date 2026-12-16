@@ -1202,8 +1202,8 @@ export const sessionMethods = {
   'turn/resume': { params: SessionTargetSchema, result: EmptySchema },
   'turn/abort': { params: TurnAbortParamsSchema, result: EmptySchema },
   /**
-   * 手动压缩：压完才回；没有压缩服务回 unsupported，没压成回内部错误（时间线上的压缩通知同样写明失败）。这个会话正在
-   * 压缩或生成摘要时直接拒绝，同样回内部错误，时间线上没有新的通知
+   * 手动压缩，压完才回。没有压缩服务回 unsupported，压缩失败回 internalError，时间线上的压缩通知同样写明失败。
+   * 同一会话经本服务发起的压缩尚未完成时再次请求，直接回 conflict，时间线上没有新的通知
    */
   'session/compress': { params: SessionTargetSchema, result: EmptySchema },
   'turn/rewind': { params: TurnRewindParamsSchema, result: TurnRewindResultSchema },

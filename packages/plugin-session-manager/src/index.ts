@@ -302,7 +302,7 @@ class SessionManager implements SessionManagerService {
    */
   private turns = new Map<
     string,
-    { sessionId: string; outcome?: TurnOutcome; error?: string | TextRef; origin?: FromTurn }
+    { sessionId: string; session?: SessionInfo; outcome?: TurnOutcome; error?: string | TextRef; origin?: FromTurn }
   >();
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
@@ -672,13 +672,19 @@ class SessionManager implements SessionManagerService {
       name: patch.name || undefined,
       parentId: undefined,
       children: [],
-      status: patch.status || (this.hasTurnInFlight(id) ? 'active' : 'waiting'),
+      status: patch.status || 'waiting',
       createdAt: now,
       updatedAt: now,
       metadata: patch.metadata,
       ...fields,
       kind: sessionKind(fields),
     };
+    // 注入的回合可能在执行中才首次建档。已经有记录的回合仍归那条记录，不接到同 id 的新会话上。
+    for (const turn of this.turns.values()) {
+      if (turn.sessionId !== id || turn.session) continue;
+      turn.session = session;
+      if (!patch.status) session.status = 'active';
+    }
     this.sessions.set(id, session);
     if (fields.originChat) this.roomIndex = undefined;
     this.markDirty();
@@ -946,7 +952,11 @@ class SessionManager implements SessionManagerService {
     const created = creation ? this.creationFields(creation) : {};
     // 子会话的 id 同样由这里给，不带父会话的 id：子会话没有窗口
     const id = this.newId();
-    const parent = opts?.parentId ? this.sessions.get(opts.parentId) : undefined;
+    let parent: SessionInfo | undefined;
+    if (opts?.parentId !== undefined) {
+      parent = this.sessions.get(opts.parentId);
+      if (!parent) throw new Error(`父会话不存在：${opts.parentId}`);
+    }
 
     const now = Date.now();
     const session: SessionInfo = {
@@ -977,7 +987,7 @@ class SessionManager implements SessionManagerService {
 
     this.markDirty();
     await this.caps.events.use.emit('session:created', session);
-    if (parent) await this.caps.events.use.emit('session:updated', parent);
+    if (parent && this.sessions.get(parent.id) === parent) await this.caps.events.use.emit('session:updated', parent);
     this.caps.logger.use.info(`会话创建: ${toSource(sessionLabel(session))} (${id})`);
     return session;
   }
@@ -1157,7 +1167,7 @@ class SessionManager implements SessionManagerService {
       removing.delete(id);
       done();
     }
-    if (parent && sessions === this.sessions) await this.caps.events.use.emit('session:updated', parent);
+    if (parent && this.sessions.get(parent.id) === parent) await this.caps.events.use.emit('session:updated', parent);
     this.caps.logger.use.info(`会话删除: ${toSource(sessionLabel(session))} (${id})`);
     return removed;
   }
@@ -1366,9 +1376,8 @@ class SessionManager implements SessionManagerService {
   // ---- 标题管理 ----
 
   /** 唯一的调用方（自动标题的钩子）刚同步判过这个会话在表里、还没有标题；等模型之后写入之前再判一次 */
-  async generateTitle(sessionId: string, userMessage: string): Promise<void> {
-    const session = this.sessions.get(sessionId)!;
-
+  async generateTitle(session: SessionInfo, userMessage: string): Promise<void> {
+    const { id: sessionId } = session;
     const entry = resolveLLMModel(this.caps.llm, undefined, ['chat']);
     if (!entry) {
       this.caps.logger.use.warn(`无可用 LLM，无法生成标题: ${sessionId}`);
@@ -1377,9 +1386,9 @@ class SessionManager implements SessionManagerService {
     this.caps.logger.use.debug(`标题生成使用 LLM: ${entry.id}`);
     const model = entry.use;
 
-    // 优先使用直接传入的用户消息；否则从历史获取
+    const trimmed = userMessage.trim();
     let contextStr: string;
-    if (userMessage.trim()) {
+    if (trimmed) {
       contextStr = `user: ${userMessage.slice(0, 400)}`;
     } else {
       const history = await this.caps.memory.use.getHistory(sessionId, 4);
@@ -1390,7 +1399,7 @@ class SessionManager implements SessionManagerService {
         .join('\n');
     }
 
-    if (!contextStr.trim()) return;
+    if (!contextStr) return;
 
     let title: string | undefined;
     try {
@@ -1424,8 +1433,8 @@ class SessionManager implements SessionManagerService {
     if (this.sessions.get(sessionId) !== session || session.title) return;
 
     // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
-    if (!title && userMessage.trim()) {
-      title = truncateChars(userMessage.trim().replace(/\s+/g, ' '), 20);
+    if (!title && trimmed) {
+      title = truncateChars(trimmed.replace(/\s+/g, ' '), 20);
       this.caps.logger.use.info(`改用用户消息生成标题: ${sessionId} -> ${title}`);
     }
 
@@ -1451,8 +1460,8 @@ class SessionManager implements SessionManagerService {
     this.caps.logger.use.warn(message);
   }
 
-  private hasTurnInFlight(sessionId: string): boolean {
-    for (const turn of this.turns.values()) if (turn.sessionId === sessionId) return true;
+  private hasTurnInFlight(session: SessionInfo): boolean {
+    for (const turn of this.turns.values()) if (turn.session === session) return true;
     return false;
   }
 
@@ -1461,8 +1470,8 @@ class SessionManager implements SessionManagerService {
    * 她在那里跑一轮不该让它回到列表，只有手动恢复才回来
    */
   beginTurn(id: string, turnId: string): void {
-    this.turns.set(turnId, { sessionId: id });
     const session = this.sessions.get(id);
+    this.turns.set(turnId, { sessionId: id, session });
     if (session && session.status !== 'active' && session.status !== 'archived') {
       this.updateSession(id, { status: 'active' }).catch(() => {});
     }
@@ -1496,13 +1505,12 @@ class SessionManager implements SessionManagerService {
     const turn = this.turns.get(turnId);
     if (!turn) return;
     this.turns.delete(turnId);
-    const session = this.sessions.get(turn.sessionId);
-    if (!session) return;
-    const { outcome = 'silent', error, origin } = turn;
+    const { session, outcome = 'silent', error, origin } = turn;
+    if (!session || this.sessions.get(turn.sessionId) !== session) return;
     const endedAt = Date.now();
     session.lastTurn = { outcome, endedAt, ...(error !== undefined && { error }), ...(origin && { origin }) };
     if (outcome === 'replied') session.lastReplyAt = endedAt;
-    const settle = session.status === 'active' && !this.hasTurnInFlight(session.id);
+    const settle = session.status === 'active' && !this.hasTurnInFlight(session);
     const status = outcome === 'error' ? 'error' : 'completed';
     this.updateSession(session.id, settle ? { status } : {}).catch(() => {});
   }
@@ -1671,11 +1679,14 @@ function storedFacts({ platform, userId, people, source, fromTurn }: FromTurn): 
 }
 
 /**
- * 会话记录里会进会话列表与协议、类型不对会让读者出错的可选字段，各自的类型。种类载入时重算，不在这里
+ * 会话记录里可选字段的类型。种类载入时重算，不在这里
  */
 const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
   name: isText,
   title: isText,
+  metadata: isRecord,
+  inputContext: isText,
+  result: isText,
   parentId: isText,
   createdFrom: isText,
   idGenerated: value => typeof value === 'boolean',
@@ -2028,7 +2039,7 @@ async function run(caps: Caps): Promise<void> {
     if (first && session?.createdFrom && !session.title && !titling.has(sessionId)) {
       logger.use.info(`开始生成会话标题: ${sessionId}`);
       const work = manager
-        .generateTitle(sessionId, first.message.content)
+        .generateTitle(session, first.message.content)
         .catch(err => logger.use.warn('标题生成失败:', err))
         .finally(() => titling.delete(sessionId));
       titling.set(sessionId, work);

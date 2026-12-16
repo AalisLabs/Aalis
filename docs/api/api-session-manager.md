@@ -109,6 +109,7 @@ function roomKey(address: RoomAddress): string;
 建会话与改会话：
 
 - `createSession`、`createChildSession`、`ensureSession` 的 `metadata` 原样存下，里面的 `title`、`inputContext` 不当成同名字段读：标题与任务指令只认同名字段。
+- `createSession` 收到 `parentId` 时要求父会话已在表里，否则抛错，不建子会话。
 - `ensureSession(id)` 按调用方给的 ID 建档，ID 删过（`isRetired`，从开始删除那一步起，删除进行中的也是）时抛错、不建档；`createChildSession` 给还没建档的父会话兜底建档经它，父会话的 ID 删过时同样抛错，子会话不建。删掉的会话不再回到会话表里：建回来的记录在会话列表里、能挂子会话与写设置，入站却一直被收录放掉。
 - `updateSession` 的 `metadata` 与原有的合并，顶层键整键替换，发 `session:updated`。
 

@@ -106,13 +106,12 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       dir = { tail: Promise.resolve(), written: new Map() };
       dirs.set(name, dir);
     }
-    const target = dir;
-    const run = target.tail.then(() => op(target));
+    const run = dir.tail.then(() => op(dir));
     const settle = () => {
-      if (target.tail === tail && typeof target.readme !== 'string') dirs.delete(name);
+      if (dir.tail === tail && typeof dir.readme !== 'string') dirs.delete(name);
     };
     const tail = run.then(settle, settle);
-    target.tail = tail;
+    dir.tail = tail;
     return run;
   }
 
@@ -193,12 +192,17 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   /** 只删空目录和仅剩说明或附件配套元信息的目录，保留其他文件和子目录 */
   async function sweep(name: string, dir: Dir): Promise<void> {
     const entries = await entriesOf(dirUri(name));
-    for (const entry of entries ?? []) {
-      if (entry.isDirectory) return;
-      const file = entry.name;
-      if (file !== README && !(file.endsWith('.json') && isAttachmentName(file.slice(0, -5)))) return;
+    if (entries) {
+      const names = new Set(entries.map(entry => entry.name));
+      for (const entry of entries) {
+        if (entry.isDirectory) return;
+        const file = entry.name;
+        if (file === README) continue;
+        // 原名里也可能带哈希。自己有配套元信息的 JSON 是附件。
+        if (!file.endsWith('.json') || !isAttachmentName(file.slice(0, -5)) || names.has(`${file}.json`)) return;
+      }
+      await removeIfPresent(dirUri(name));
     }
-    if (entries) await removeIfPresent(dirUri(name));
     dir.written.clear();
     dir.readme = null;
   }
@@ -397,10 +401,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   async function refresh(sessionIds: readonly string[]): Promise<void> {
     if (!storage.present) return;
     for (const sessionId of sessionIds) {
-      const text = readmeOf(sessionId);
       const name = sessionDirName(sessionId);
-      const known = dirs.get(name)?.readme;
-      if (text === undefined || known === null || known === text) continue;
       await inDir(name, async dir => {
         if (dir.readme === undefined) dir.readme = (await entriesOf(dirUri(name))) ? '' : null;
         await writeReadme(name, dir, sessionId);
@@ -458,11 +459,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     await cleanEach(all => {
       all.sort((a, b) => a.meta.receivedAt - b.meta.receivedAt);
       const cutoff = retention.days > 0 ? Date.now() - retention.days * 86_400_000 : Number.NEGATIVE_INFINITY;
-      let total = all.reduce((sum, { meta }) => sum + (meta.receivedAt < cutoff ? 0 : meta.size), 0);
+      let total = retention.maxBytes && all.reduce((n, { meta }) => n + (meta.receivedAt < cutoff ? 0 : meta.size), 0);
       const doomed: Item[] = [];
       for (const item of all) {
         const expired = item.meta.receivedAt < cutoff;
-        if (!expired && (retention.maxBytes <= 0 || total <= retention.maxBytes)) continue;
+        if (!expired && total <= retention.maxBytes) continue;
         if (onTheWay(`${dirUri(item.name)}/${item.file}`)) continue;
         if (!expired) total -= item.meta.size;
         doomed.push(item);

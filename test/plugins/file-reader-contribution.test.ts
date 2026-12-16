@@ -1558,9 +1558,7 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
       expect(
         archivedItem(message, {
           isOwner: () => false,
-          room: false,
           signFile: () => undefined,
-          declared: () => undefined,
         }),
       ).toMatchObject({ kind: 'user-message', text: '看看这个' });
     } finally {

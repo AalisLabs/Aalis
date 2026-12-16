@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { HostPaths } from '../../packages/api-host-paths/src/index.js';
 import { DEFAULT_APP_NAMES, hostPaths } from '../../packages/api-host-paths/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -17,4 +20,12 @@ export function provideHostPaths(
   const paths = derivePaths(home, appDir, { name, displayName });
   app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true });
   return paths;
+}
+
+/** 像 runtime 一样在根上提供 host-paths，数据目录是新建的临时目录 */
+export function provideHome(app: App, homes: string[]): string {
+  const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
+  homes.push(home);
+  provideHostPaths(app, home);
+  return home;
 }

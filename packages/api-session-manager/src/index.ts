@@ -364,7 +364,8 @@ export interface SessionManagerService {
   // ---- CRUD ----
 
   /**
-   * 创建新会话，返回完整的 SessionInfo。creation 是建档专用的参数（创建来源、所属工作区），只给根会话：带 parentId
+   * 创建新会话，返回完整的 SessionInfo。给了 parentId 时父会话必须已在表里，否则抛错。
+   * creation 是建档专用的参数（创建来源、所属工作区），只给根会话：带 parentId
    * 时抛错；工作区没有记录时抛错。建档不写当前目录（没有值即场所的主目录）；
    * 子会话的当前目录取父会话此刻的值。自生成的 id 与平台、窗口无关（子会话一样，不带父会话的 id）：适配器按会话记下的
    * 字段认领窗口与出站，子会话没有窗口

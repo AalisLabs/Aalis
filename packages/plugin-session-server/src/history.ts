@@ -320,7 +320,7 @@ function entryOf(message: Message) {
  * 回合记录（agent 记在一轮最后落库的那条上，见 schema-message 的 TurnRecord）还原成的回合条目，与实时推送的同一个 itemId；
  * 没记、记得不对或没记回合 id 的没有
  */
-function recordedTurn(message: Message): Item<'turn'> | undefined {
+export function recordedTurn(message: Message): Item<'turn'> | undefined {
   const turnId = turnOf(message);
   const record = message.metadata?.[WellKnownMetadataKeys.TurnRecord];
   if (!turnId || !isRecord(record)) return undefined;
@@ -346,12 +346,11 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
  */
 export function archivedItem(
   message: Message,
-  { isOwner, signFile }: MergeContext,
+  { isOwner, signFile }: Pick<MergeContext, 'isOwner' | 'signFile'>,
   itemId = archivedItemId(message),
 ): SessionItem | undefined {
   const meta = message.metadata;
-  if (meta?.[WellKnownMetadataKeys.TurnRecord] !== undefined || meta?.[WellKnownMetadataKeys.ApprovalId] !== undefined)
-    return undefined;
+  if (recordedTurn(message) || meta?.[WellKnownMetadataKeys.ApprovalId] !== undefined) return undefined;
   const turnId = turnOf(message);
   const at = message.timestamp ?? 0;
   const recorded = meta?.[WellKnownMetadataKeys.Text];
@@ -426,10 +425,10 @@ export function archivedItem(
 const inGroup = (m: Message) =>
   (m.role === 'assistant' && !sentRefs(m)) ||
   (m.role === 'tool' && !!m.toolCallId) ||
-  (!!m.segments?.length && m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
+  (!!m.segments?.length && !!recordedTurn(m));
 
 /** agent 为她这一轮写下的产出：这一步的工具调用组、回复（成组的消息）与回合记录（记录它的事件标记） */
-export const producedBy = (m: Message) => inGroup(m) || m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined;
+export const producedBy = (m: Message) => inGroup(m) || !!recordedTurn(m);
 
 /** cur 接着 prev 在同一组：都是成组的消息，且属于同一轮（旧数据没记回合的不分） */
 function sameGroup(prev: Message, cur: Message): boolean {
@@ -457,7 +456,7 @@ function groupTimeline(group: Message[], turnTimeline: readonly ContentSegment[]
   const batches = new Map<string, number>();
   let timeline = false;
   let finalContent = '';
-  let lastAt = group[0]?.timestamp ?? 0;
+  let lastAt = 0;
   let model: ReplyModel | undefined;
   for (const [k, cur] of group.entries()) {
     if (cur.role === 'tool') {
@@ -549,21 +548,21 @@ function recordedApproval(metadata: Record<string, unknown> | undefined) {
 function mergeGroup(
   group: Message[],
   context: MergeContext,
-  failures: ReadonlyMap<string, TextRef>,
-  shownCalls: ReadonlySet<string>,
+  failures: ReadonlyMap<string, TextRef> | undefined,
+  turnId: string | undefined,
+  shownCalls: ReadonlySet<string> | undefined,
   base: string,
   turnTimeline: readonly ContentSegment[] | undefined,
 ): SessionItem[] {
   const { steps, lastAt, model, results, batches, replied, visible } = groupTimeline(group, turnTimeline);
-  const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   /** 这一版说的话：上一个 rejected 或工具调用之后的 */
-  const version: Item<'agent-message'>[] = [];
+  const version: Item<'agent-message'>[] | undefined = context.room ? [] : undefined;
   const id = () => `${base}/${items.length}`;
-  for (const segment of steps.slice(lastCallIn(steps, shownCalls) + 1)) {
+  for (const segment of shownCalls ? steps.slice(lastCallIn(steps, shownCalls) + 1) : steps) {
     const last = items.at(-1);
     if (segment.type === 'tool_call') {
-      version.length = 0;
+      if (version) version.length = 0;
       const { startTime, endTime, callId } = segment;
       const result = segment.result ?? undefined;
       const metadata = callId === undefined ? undefined : results.get(callId);
@@ -601,7 +600,7 @@ function mergeGroup(
                 ? 'failed'
                 : 'completed',
         result,
-        durationMs: startTime !== undefined && endTime !== undefined ? endTime - startTime : undefined,
+        durationMs: startTime != null && endTime != null ? endTime - startTime : undefined,
         ...(display ? { display } : {}),
         ...(metadata?.sentToRoom === true ? { sentToRoom: true } : {}),
         ...(batch === undefined ? {} : { batch: `${base}#${batch}` }),
@@ -628,7 +627,8 @@ function mergeGroup(
         });
     } else if (segment.type === 'rejected') {
       // 上一个 rejected 或工具调用之后说的话是没过校验的这一版
-      if (context.room && version.length === 0) {
+      if (!version) continue;
+      if (version.length === 0) {
         items.push({
           kind: 'notice',
           itemId: id(),
@@ -639,7 +639,7 @@ function mergeGroup(
           attachments: [],
         });
       }
-      if (context.room) for (const said of version) said.undelivered = { reason: unsentRejected(segment.reason) };
+      for (const said of version) said.undelivered = { reason: unsentRejected(segment.reason) };
       version.length = 0;
     } else {
       const said: Item<'agent-message'> = {
@@ -651,14 +651,14 @@ function mergeGroup(
         attachments: [],
       };
       items.push(said);
-      if (said.text !== '') version.push(said);
+      if (said.text !== '') version?.push(said);
     }
   }
   // 空的正文与思考不画；空文字的思考记了用时的是服务商不给文字的那种，留下
   const shown = items.filter(
     i => !((i.kind === 'agent-message' || (i.kind === 'reasoning' && i.durationMs === undefined)) && i.text === ''),
   );
-  const lastCall = shown.map(i => i.kind).lastIndexOf('tool-call');
+  const lastCall = shown.findLastIndex(i => i.kind === 'tool-call');
   const said = shown.flatMap((item, index) => (item.kind === 'agent-message' ? [{ item, index }] : []));
   const final = said.at(-1);
   const reply = replied && final && final.index > lastCall ? final.item : undefined;
@@ -676,7 +676,7 @@ function mergeGroup(
       const reason = index < lastCall ? BEFORE_TOOL_UNSENT : ended;
       if (reason) item.undelivered = { reason };
     }
-    const failure = turnId === undefined ? undefined : failures.get(turnId);
+    const failure = turnId === undefined ? undefined : failures?.get(turnId);
     if (reply && failure !== undefined) reply.undelivered = { reason: failure };
   }
   return shown;
@@ -715,38 +715,46 @@ function replyFailures(raw: readonly Message[]): Map<string, TextRef> {
 export function mergeArchive(
   raw: readonly Message[],
   context: MergeContext,
-  failures: ReadonlyMap<string, TextRef>,
+  failures?: ReadonlyMap<string, TextRef>,
   idOf: (message: Message) => string = archivedItemId,
-  stamps: number[] = [],
+  stamps?: number[],
 ): SessionItem[] {
   const items: SessionItem[] = [];
   const push = (item: SessionItem, from: Message) => {
     items.push(item);
-    stamps.push(from.timestamp ?? 0);
+    stamps?.push(from.timestamp ?? 0);
   };
-  const shownCalls = new Set<string>();
+  const shownCalls = new Map<string, Set<string>>();
   const timelines = new Map<string, readonly ContentSegment[]>();
   for (const m of raw) {
     const turn = turnOf(m);
-    if (turn !== undefined && m.segments?.length) timelines.set(turn, m.segments);
+    if (turn !== undefined && m.segments?.length && inGroup(m)) timelines.set(turn, m.segments);
   }
   for (let i = 0; i < raw.length; ) {
     const message = raw[i] as Message;
     let end = i + 1;
     if (message.role !== 'tool' && inGroup(message)) {
-      while (end < raw.length && sameGroup(raw[end - 1] as Message, raw[end] as Message)) end++;
-      const turnTimeline = timelines.get(turnOf(message) ?? '');
-      for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls, idOf(message), turnTimeline)) {
-        if (item.kind === 'tool-call') shownCalls.add(item.itemId);
+      let turnId = turnOf(message);
+      for (; end < raw.length && sameGroup(raw[end - 1], raw[end]); end++) turnId ??= turnOf(raw[end]);
+      const timeline = timelines.get(turnId ?? '');
+      let shown = shownCalls.get(turnId ?? '');
+      for (const item of mergeGroup(raw.slice(i, end), context, failures, turnId, shown, idOf(message), timeline)) {
+        if (item.kind === 'tool-call' && turnId) {
+          if (!shown) {
+            shown = new Set();
+            shownCalls.set(turnId, shown);
+          }
+          shown.add(item.itemId);
+        }
         push(item, message);
       }
     } else {
       const item = archivedItem(message, context, idOf(message));
       if (item) push(item, message);
     }
-    for (const m of raw.slice(i, end)) {
-      const turn = recordedTurn(m);
-      if (turn) push(turn, m);
+    for (let j = i; j < end; j++) {
+      const turn = recordedTurn(raw[j]);
+      if (turn) push(turn, raw[j]);
     }
     i = end;
   }
@@ -799,9 +807,11 @@ function wellFormed(message: Message): boolean {
   );
 }
 
+export type HistoryQuery = { before?: string; limit: number; open?: ReadonlySet<string>; skip(m: Message): boolean };
+
 /**
- * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并，另交回
- * 各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
+ * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
+ * 订阅快照传入 stamps 收集各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
  * 从 limit + 1 条读起，不能定界就翻倍。页内各轮与快照另给实时条目的在途回合（open）都要从头读，向前扩时跨进来的回合也一样。
  * 同一会话的回合依次执行，上一轮写下回合记录后才有本轮的消息。看到本轮记录之前还有别轮的记录，就能确定本轮的开头在读回的范围内。
  * 在途回合还没有自己的记录，看到别轮的记录就够。其余缺记录的回合可能中途退出，也可能只读到迟来的补记，要继续找或读到头。
@@ -811,10 +821,11 @@ function wellFormed(message: Message): boolean {
 export async function readHistory(
   memory: MemoryService,
   sessionId: string,
-  page: { before?: string; limit: number; open?: ReadonlySet<string>; skip: (message: Message) => boolean },
+  page: HistoryQuery,
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
-): Promise<{ items: SessionItem[]; stamps: number[]; before?: string }> {
+  stamps?: number[],
+): Promise<{ items: SessionItem[]; before?: string }> {
   read: for (let want = page.limit + 1; ; want *= 2) {
     const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
     const idOf = itemIdsOf(stored);
@@ -856,14 +867,13 @@ export async function readHistory(
     const dropped = stored.length - raw.length;
     if (dropped > 0) logger.warn(`会话 ${sessionId} 的存档里读到 ${dropped} 条字段不对的消息，没进历史`);
     // 回复的投递失败记在回复之后，可能落在更新的一页：从这一页的开头往后全看
-    const stamps: number[] = [];
     const items = mergeArchive(
       raw.slice(start, end).filter(m => !page.skip(m)),
       context,
-      replyFailures(raw.slice(start)),
+      context.room ? replyFailures(raw.slice(start)) : undefined,
       idOf,
       stamps,
     );
-    return start > 0 ? { items, stamps, before: idOf(raw[start] as Message) } : { items, stamps };
+    return start > 0 ? { items, before: idOf(raw[start]) } : { items };
   }
 }

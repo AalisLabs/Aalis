@@ -144,6 +144,7 @@ interface SessionInfo {
 - **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现与会话设置都用这一个判定。
 - **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉、删完各级子会话，再调贡献点 `session:holdings` 登记的各份的 `stop` 叫停这个会话名下的事，一起发、全部落定之后才发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。所以任何一方删文件、清数据之前，这个会话名下在跑的都已停下，回合中途落库的几条不会留在已删会话的归档里。一份 `stop` 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方；有要删的会话而贡献点服务不在时抛错，什么都不动。第一方登记的有三份：agent 停下在跑的一轮、放掉排着的输入，工具注册表停下它的后台任务（落成 stopped、不通知、等它们落定），定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `generationOf` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)）。`session:deleted` 的监听方在这里忘掉按会话记的状态：工具注册表删掉它的后台任务登记，子任务清掉它的定时器，触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再叫停、发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；叫停与别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
+- 调用方给 `createSession` 传入 `parentId` 时，父会话必须已在表里。找不到父会话时，服务抛错，不建子会话。
 - **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错。等建档返回时，父记录已被删除或替换的，也抛错、不插入子会话。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。
 
 ### 2.6 来源字段、创建来源、所属工作区、附加目录与房间类别
@@ -310,7 +311,11 @@ class MySessionManager implements SessionManagerService {
     if ((creation?.workspace ?? 'default') !== 'default') throw new Error('这个实现只有默认工作区');
     const now = Date.now();
     const id = this.newId(); // 子会话也一样，不带父会话的 id
-    const parent = opts.parentId ? this.sessions.get(opts.parentId) : undefined;
+    let parent: SessionInfo | undefined;
+    if (opts.parentId !== undefined) {
+      parent = this.sessions.get(opts.parentId);
+      if (!parent) throw new Error(`父会话不存在：${opts.parentId}`);
+    }
     const s: SessionInfo = {
       id,
       name: opts.name,
@@ -329,6 +334,7 @@ class MySessionManager implements SessionManagerService {
     this.sessions.set(id, s);
     parent?.children.push(id);
     await this.events.emit('session:created', s);
+    if (parent && this.sessions.get(parent.id) === parent) await this.events.emit('session:updated', parent);
     return s;
   }
   /** 撞上已有的、删过的会话就重抽 */
@@ -377,6 +383,8 @@ class MySessionManager implements SessionManagerService {
   async deleteSession(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
+    const parent = s.parentId ? this.sessions.get(s.parentId) : undefined;
+    if (parent) parent.children = parent.children.filter(child => child !== id);
     this.sessions.delete(id);
     this.generations.set(id, this.generationOf(id) + 1);
     if (s.idGenerated) this.retired.add(id);
@@ -389,6 +397,7 @@ class MySessionManager implements SessionManagerService {
     await this.clear(id).catch(err => void failures.push(err));
     this.removing.delete(id);
     done();
+    if (parent && this.sessions.get(parent.id) === parent) await this.events.emit('session:updated', parent);
     if (failures.length > 0) throw new AggregateError(failures, `删除会话时出错: ${id}`);
   }
   /** 删过的放掉；别的等这个会话的删除做完、建档落定（这个骨架不补名） */
@@ -656,7 +665,7 @@ onebot 等平台的房间在适配器第一次收到这个窗口的消息或通�
 
 结局为 `replied` 的一轮结束时写入 `lastReplyAt`（她最近开口的时间），别的回合还在跑也照写，随 `session:updated` 推出并落盘；`silent`、`aborted`、`interrupted`、`error` 不改它。
 
-每一轮结束时写入 `lastTurn`：结局、结束时间，结局为 `error` 或 `interrupted` 时另带 `agent:turn:after` 的 `error`（一句原因），其余结局即使带了也不记；消息被拦下、没有结局的一轮记为 `silent`，不沿用上一轮的原因。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`），由 `agent:turn:after` 的 `inputs` 经 api-authority 的 `originTurnOf` 拼出（与 agent 给工具调用上下文拼的同一份），没有的项不写键（存储可能把值为 `undefined` 的键存成 `null`）；发起它的那一轮（`fromTurn`）不进归档，只有这时拿得到。续做的一轮据此按被打断的那一轮算；下一轮结束时 `lastTurn` 整个换掉，`origin` 随之没了。读回时 `origin` 的形状不对（平台不是串、名单里有平台或账号不是非空串的、发言者或来源不是串、发起它的那一轮同样不对）的，整个 `lastTurn` 按可选字段的规则丢掉并告警。别的回合还在跑也照写，随 `session:updated` 推出并落盘。会话状态里没有「已停止」「被打断」：被停下、被打断的一轮收口为 `completed`，看 `lastTurn.outcome` 是不是 `aborted`、`interrupted`。
+回合开始时记下所属的会话记录，执行中才首次建档的回合在建档时记下。回合结束时，只有这条记录仍在当前表里，服务才更新最近回复时间与 `lastTurn`。后者记录结局、结束时间，结局为 `error` 或 `interrupted` 时另带 `agent:turn:after` 的 `error`（一句原因），其余结局即使带了也不记；消息被拦下、没有结局的一轮记为 `silent`，不沿用上一轮的原因。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`），由 `agent:turn:after` 的 `inputs` 经 api-authority 的 `originTurnOf` 拼出（与 agent 给工具调用上下文拼的同一份），没有的项不写键（存储可能把值为 `undefined` 的键存成 `null`）；发起它的那一轮（`fromTurn`）不进归档，只有这时拿得到。续做的一轮据此按被打断的那一轮算；下一轮结束时 `lastTurn` 整个换掉，`origin` 随之没了。读回时 `origin` 的形状不对（平台不是串、名单里有平台或账号不是非空串的、发言者或来源不是串、发起它的那一轮同样不对）的，整个 `lastTurn` 按可选字段的规则丢掉并告警。别的回合还在跑也照写，随 `session:updated` 推出并落盘。会话状态里没有「已停止」「被打断」：被停下、被打断的一轮收口为 `completed`，看 `lastTurn.outcome` 是不是 `aborted`、`interrupted`。
 
 回合之外建档的会话（终端在发出入站之前建的、`/session.set` 在会话表里没有的会话上建的档）状态为 `waiting`：首条消息是被指令相位吞掉的指令时没有回合，指令回复不改状态。回合中建档的（如派子代理时给父会话兜底建档）为 `active`，由这一轮结束时收口。
 
