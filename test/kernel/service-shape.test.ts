@@ -9,6 +9,7 @@ import {
   optional,
   pluginsService,
   provide,
+  type Registrar,
   type ServiceSelection,
   type Services,
   services,
@@ -252,6 +253,37 @@ describe('选择层', () => {
     expect(subscriptions()).toBe(2);
     expect(selection.list()).toEqual([]);
     expect(subscriptions()).toBe(1);
+  });
+
+  it('list() 清退已撤回条目的回调里改了偏好、又发布了一家：交回的次序与选中的是清退之后的（规则 9、10）', async () => {
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
+    apps.push(app);
+    const host = app.bind({ provide, services });
+    // 登记在一家上的项被撤回时：把偏好设给 b，再发布优先级更高的 c
+    const bus = defineService<string, Registrar<string>>('zz-shape-relist', port =>
+      port.registrar<string>({
+        key: item => item,
+        register: () => () => {
+          host.services.use.prefer('zz-shape-relist', 'b');
+          host.provide.use(bus, 'c', { entryId: 'c', priority: 10 });
+        },
+      }),
+    );
+    const off = host.provide.use(bus, 'a', { entryId: 'a' });
+    host.provide.use(bus, 'b', { entryId: 'b' });
+    const selection = app.bind({ bus }).bus;
+    // 跟随的清理里读 list()：a 撤回时这条清理排在钉在 a 上的句柄之前跑，清退由这一次 list() 做，a 上那一项的撤回在它里面跑
+    const listed: [string, boolean][][] = [];
+    selection.follow(() => () => void listed.push(selection.list().map(row => [row.id, row.selected])));
+    selection.list()[0].use.add('x');
+    off();
+    expect(listed).toEqual([
+      [
+        ['b', true],
+        ['c', false],
+      ],
+    ]);
+    expect(host.services.use.inspect('zz-shape-relist').map(row => row.contextId)).toEqual(['b', 'c']);
   });
 
   it('本插件偏好优先于全局偏好，只作用于那一个插件（规则 9；接口约定「口径」、接口约定「偏好」）', async () => {

@@ -106,14 +106,14 @@ export function createSelection<P, B>(
   };
   return {
     list: () => {
-      const entries = scope.services.ranked(descriptor.name, scope.id);
       // 本激活被定下要关之后不在这里作废：挂在已撤回条目上的登记留到它自己关的时候撤
       for (const [entry, gone] of listed) {
         if (!entry.withdrawn || scope.resources.disposed) continue;
         listed.delete(entry);
         gone.retire();
       }
-      return entries.map((entry, i) => ({
+      // 清退之后才取次序：作废跑的是外来的撤回回调，里面改了偏好、发布或撤回了条目的，交回的是此刻排出来的
+      return scope.services.ranked(descriptor.name, scope.id).map((entry, i) => ({
         id: entry.contextId,
         label: entry.label,
         priority: entry.priority,
