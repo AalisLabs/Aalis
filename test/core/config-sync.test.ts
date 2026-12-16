@@ -817,6 +817,17 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await app.stop();
     });
 
+    it('从名单拿掉的那一轮还没发出启用，下一轮又把它列了回去：前一轮不再启用它，状态与文档一致', async () => {
+      const { app, seen, push, stateOf } = await listed(['p1']);
+      const first = push({ p1: { known: 2 }, p2: { known: 1 } }, []);
+      await push({ p1: { known: 3 }, p2: { known: 1 } }, ['p1']);
+      await first;
+      expect(stateOf('p1')).toBe('disabled');
+      expect(app.plugins.getPlugin('p1')?.config).toEqual({ known: 3 });
+      expect(seen.p1).toEqual([]);
+      await app.stop();
+    });
+
     it('名单没变的实例不碰：记着失败的不重试，管理动作停用了、名单里还没有的不被启用', async () => {
       const { app, seen, push, stateOf } = await listed([], { failing: ['p1'] });
       expect(stateOf('p1')).toBe('error');

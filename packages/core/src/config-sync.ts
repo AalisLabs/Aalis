@@ -207,14 +207,15 @@ export async function handleConfigChanged(
       // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
       // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停。
       // 每个实例的动作在发出的那一刻才按文档判：内核受理重载时当场叫停在跑的那次激活，它的取消监听可以在这个调用栈里经
-      // host-config 改别的实例的配置或停用标记；排在后面的实例照改过的文档来，先判好再发的会把运行态发成文件里的那一份、与文档不一致
+      // host-config 改别的实例的配置或停用标记；排在后面的实例照改过的文档来，先判好再发的会把运行态发成文件里的那一份、与文档不一致。
+      // 排在换配置之后的启用也在发出时再判一次：换配置落定之前，下一轮热重载或管理动作可以又把它列回名单，那时不启用
       const was = new Set(previous?.disabledPlugins);
       const actions = app.plugins.getStatus().map(({ instanceId: id }) => (): unknown => {
         const off = store.isPluginDisabled(id);
         if (off === was.has(id)) return swap(id);
         return off
           ? Promise.resolve(app.plugins.disable(id)).then(() => swap(id))
-          : Promise.resolve(swap(id)).then(() => app.plugins.enable(id));
+          : Promise.resolve(swap(id)).then(() => store.isPluginDisabled(id) || app.plugins.enable(id));
       });
 
       // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，
