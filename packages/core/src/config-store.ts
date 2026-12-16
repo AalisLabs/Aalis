@@ -321,7 +321,9 @@ export function createConfigStore(
       }
     },
     // async：同步 provider 的抛错也以拒绝传出，调用方统一经 Promise 接住。
-    // 先写密钥再写文档：文档里的引用落盘时，它指向的键已经在盘上
+    // 先写密钥再写文档：密钥的 provider 同步写时（Node 的密钥文件），文档里的引用落盘时它指向的键已经在盘上。
+    // 异步写的途中另有提交写入新键时不保证：主配置取的是写完密钥那时的活文档，可以已经引用了那个键，
+    // 它要等那次提交自己的保存写出
     persist: async notes => {
       const secretProvider = secrets?.provider;
       if (pending.size > 0 && secretProvider?.save) {
