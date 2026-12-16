@@ -4,7 +4,6 @@
 // owner。单个工具的开关不在这里设，在会话右侧的工具页（见下文）
 // ════════════════════════════════════════════════════════════
 
-import { saveFailureText } from '@aalis/api-host-config';
 import { layerLabel, type SessionSettingsAdmin, type SessionSettingsLayer } from '@aalis/api-session-settings';
 import type { ToolSwitches } from '@aalis/api-tools';
 import {
@@ -15,6 +14,7 @@ import {
   type StatusValue,
   type TableRow,
 } from '@aalis/api-webui';
+import { saveFailureText } from '@aalis/core';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 import { type Exposure, inGroups, switchKey, type ToolRegistry } from './tools.js';

@@ -10,7 +10,6 @@
 // 本模块不碰文件：持久化与外部变更监听由注入的 provider 完成。文档接到 App、作为 host-config 服务交给插件在 host-config.ts。
 // ============================================================
 
-import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from '@aalis/api-host-config';
 import type { PreferenceScope, Services } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
@@ -22,6 +21,7 @@ import {
   ownConfigObject,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
+import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
 import { t } from './texts.js';
 

@@ -18,7 +18,6 @@ const CONTRACTS = [
   'api-commands',
   'api-webui',
   'api-session-settings',
-  'api-host-config',
   'schema-config',
   'schema-i18n',
 ];

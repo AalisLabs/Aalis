@@ -1,17 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  type ConfigDocument,
-  ConfigSaveRefusedError,
-  type HostConfig,
-  hostConfig,
-  isConfigSaveRefused,
-} from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { alignConfigFile, installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import {
   type App,
+  type ConfigDocument,
+  ConfigSaveRefusedError,
   config,
   definePlugin,
+  type HostConfig,
+  hostConfig,
+  isConfigSaveRefused,
   type Logger,
   lifecycle,
   type PluginDefinition,

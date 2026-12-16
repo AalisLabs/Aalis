@@ -9,4 +9,4 @@
 - 认包、导入与卸下由宿主做：包清单带 `aalis-plugin` 关键词，入口按 `import()` 的规则解析；与安装集里同名的包不装；只装真实路径落在这个目录里的模块，符号链接的子目录不收。
 - 宿主的插件来源没有 `addDirectory` 时本插件激活失败。
 
-契约见 `@aalis/api-plugin-source`。
+契约见 `@aalis/core`。

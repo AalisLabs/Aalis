@@ -3,7 +3,8 @@
   "workspaces": {
     ".": {
       "entry": ["test/fixtures/**/*.ts", "src/cli.ts"],
-      "project": ["src/**/*.ts"]
+      "project": ["src/**/*.ts"],
+      "ignoreDependencies": ["@aalis/kernel"]
     },
     "packages/plugin-webui-client": {
       "entry": ["index.html"],

@@ -12,7 +12,6 @@ import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
-import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -30,6 +29,7 @@ import {
   defineService,
   type Logger,
   lifecycle,
+  pluginSource,
   provide,
 } from '../../packages/core/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';

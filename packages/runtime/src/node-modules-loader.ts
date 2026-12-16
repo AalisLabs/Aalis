@@ -2,8 +2,14 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
-import type { Logger, PluginDefinition, PluginDescriptor, PluginLoader } from '@aalis/core';
+import {
+  declaresPlugin,
+  type Logger,
+  type PluginDefinition,
+  type PluginDescriptor,
+  type PluginLoader,
+  pluginDefinitionOf,
+} from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
 
 // ============================================================
@@ -12,7 +18,7 @@ import { assertAbsolute } from './data-dir.js';
 //
 // 独立部署（纯 npm 装 Aalis）用的加载器：读安装集 package.json 的 dependencies 与 optionalDependencies，逐个按 Node 的
 // ESM 解析规则（node_modules 上溯定位包目录、入口取 import 条件）找到已装的插件并 dynamic import。
-// 包是不是插件只认 aalis-plugin 关键词（@aalis/api-plugin-source 的 declaresPlugin）。
+// 包是不是插件只认 aalis-plugin 关键词（@aalis/core 的 declaresPlugin）。
 
 /** 包目录 `dir` 的包清单（package.json，与 Node 一样不看开头的 BOM）；没有、读不了或解析不出时为 null */
 export function readManifest(dir: string): Record<string, unknown> | null {
@@ -296,7 +302,7 @@ function freshEntry(entry: string, dir: string): string {
 
 /**
  * 两加载器共用的 load / reload：先经 {@link assertSameCore} 核对 core 是宿主那份，再动态 import 入口并取出定义。
- * `@aalis/api-plugin-source` 的 `pluginDefinitionOf` 判定入口形状，形状不对必须 warn，两加载器共用这里的告警文案。
+ * `@aalis/core` 的 `pluginDefinitionOf` 判定入口形状，形状不对必须 warn，两加载器共用这里的告警文案。
  * 定义的 name 与包名不一致时由发现驱动拒载。
  * `fresh`（reload）时经 {@link freshEntry} 导入：包可能在本进程导入过，按原地址再导入拿到的是缓存里的旧模块。
  * 包目录由两加载器的 discover 写在描述符的 `metadata.dir`

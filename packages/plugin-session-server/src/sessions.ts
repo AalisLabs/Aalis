@@ -10,7 +10,6 @@
 // ════════════════════════════════════════════════════════════
 
 import type { Contributions } from '@aalis/api-contributions';
-import { saveFailureText } from '@aalis/api-host-config';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
 import type { ReachService } from '@aalis/api-reach';
 import {
@@ -39,7 +38,7 @@ import {
   type SessionSettingsAdmin,
   type SessionSettingsLayer,
 } from '@aalis/api-session-settings';
-import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core';
+import { type Logger, type PluginManagerService, type ServiceSelection, saveFailureText } from '@aalis/core';
 import { asText, type TextRef, textOf } from '@aalis/schema-i18n';
 import { failure, type MethodHandlers, ProtocolError } from './connection.js';
 import type { SeenStore } from './seen.js';

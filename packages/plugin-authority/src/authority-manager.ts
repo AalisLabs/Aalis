@@ -10,9 +10,8 @@ import {
   thresholdRank,
   type UserIdentity,
 } from '@aalis/api-authority';
-import type { HostConfig } from '@aalis/api-host-config';
 import type { StorageService } from '@aalis/api-storage';
-import type { Logger } from '@aalis/core';
+import type { HostConfig, Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { identityKey } from '@aalis/schema-message';
 import {

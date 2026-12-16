@@ -1,13 +1,15 @@
 import type { PluginManagerService } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  type App,
   type ConfigDocument,
   ConfigSaveRefusedError,
+  definePlugin,
   type HostConfig,
   hostConfig,
-} from '../../packages/api-host-config/src/index.js';
-import type { PluginSourceService } from '../../packages/api-plugin-source/src/index.js';
-import { type App, definePlugin, pluginsService } from '../../packages/core/src/index.js';
+  type PluginSourceService,
+  pluginsService,
+} from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';

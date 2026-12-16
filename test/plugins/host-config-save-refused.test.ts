@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigSaveRefusedError, isConfigSaveRefused } from '../../packages/api-host-config/src/index.js';
+import { ConfigSaveRefusedError, isConfigSaveRefused } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主拒写判据：save() 的拒绝是「盘上有尚未生效的外部修改、宿主为免覆盖而拒写」，还是写入失败。
-// 宿主（runtime）与消费方（WebUI 等）各自依赖 @aalis/api-host-config，进程里可能装有两份：
+// 宿主（runtime）与消费方（WebUI 等）各自依赖 @aalis/core，进程里可能装有两份：
 // 宿主抛出的是它那份的类，消费方拿自己那份做 instanceof 就判不出来，拒写被当成写入失败。
 // 契约：按 name 判定，两份都认得。
 // ════════════════════════════════════════════════════════════
 
-/** 进程里另一份 @aalis/api-host-config 的拒写类：类身份不同，名字相同 */
+/** 进程里另一份 @aalis/core 的拒写类：类身份不同，名字相同 */
 class ForeignCopyRefusedError extends Error {
   override name = 'ConfigSaveRefusedError';
 }

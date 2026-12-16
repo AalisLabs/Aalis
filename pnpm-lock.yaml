@@ -202,9 +202,6 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-contributions
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
@@ -394,22 +391,6 @@ importers:
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/api-host-config:
-    dependencies:
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../schema-i18n
-    devDependencies:
-      '@aalis/kernel':
-        specifier: workspace:*
-        version: link:../kernel
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -647,22 +628,6 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/api-plugin-source:
-    dependencies:
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../schema-i18n
-    devDependencies:
-      '@aalis/kernel':
-        specifier: workspace:*
-        version: link:../kernel
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
   packages/api-process:
     dependencies:
       '@aalis/api-storage':
@@ -813,9 +778,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -1031,12 +993,6 @@ importers:
 
   packages/core:
     dependencies:
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/kernel':
         specifier: workspace:>=0.23.3 <1.0.0
         version: link:../kernel
@@ -1200,9 +1156,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
@@ -1347,9 +1300,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-reach':
         specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-reach
@@ -1442,9 +1392,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
@@ -1596,9 +1543,6 @@ importers:
 
   packages/plugin-custom-plugins:
     dependencies:
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/api-storage':
         specifier: workspace:>=0.10.2 <1.0.0
         version: link:../api-storage
@@ -1725,12 +1669,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/api-webui':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-webui
@@ -1956,9 +1894,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-message-archive':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-message-archive
@@ -2076,9 +2011,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -2408,9 +2340,6 @@ importers:
 
   packages/plugin-mcp-client:
     dependencies:
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
@@ -2500,9 +2429,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
@@ -2604,9 +2530,6 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
@@ -2755,9 +2678,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
@@ -2822,9 +2742,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
@@ -3049,9 +2966,6 @@ importers:
       '@aalis/api-doctor':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-doctor
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-paths':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-paths
@@ -3064,9 +2978,6 @@ importers:
       '@aalis/api-package-manager':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-package-manager
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -3098,9 +3009,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
@@ -3301,9 +3209,6 @@ importers:
       '@aalis/api-gateway':
         specifier: workspace:>=0.11.1 <1.0.0
         version: link:../api-gateway
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-paths':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-host-paths
@@ -3457,9 +3362,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -3542,9 +3444,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -3627,9 +3526,6 @@ importers:
       '@aalis/api-gateway':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-gateway
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-platform':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../api-platform
@@ -3676,9 +3572,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.16.1 <1.0.0
         version: link:../api-llm
@@ -3786,9 +3679,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.16.1 <1.0.0
         version: link:../api-llm
@@ -4127,9 +4017,6 @@ importers:
       '@aalis/api-gateway':
         specifier: workspace:>=0.11.1 <1.0.0
         version: link:../api-gateway
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -4191,9 +4078,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-media':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../api-media
@@ -4264,9 +4148,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-message-archive':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-message-archive
@@ -4420,9 +4301,6 @@ importers:
       '@aalis/api-hooks':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-hooks
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
@@ -4675,9 +4553,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-logs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-logs
@@ -4705,9 +4580,6 @@ importers:
       '@aalis/api-platform':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../api-platform
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.2.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -4769,9 +4641,6 @@ importers:
 
   packages/runtime:
     dependencies:
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.5.0 <1.0.0
-        version: link:../api-host-config
       '@aalis/api-host-logs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-logs
@@ -4784,9 +4653,6 @@ importers:
       '@aalis/api-host-shutdown':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-shutdown
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
       '@aalis/schema-config':
         specifier: workspace:>=0.17.0 <1.0.0
         version: link:../schema-config
@@ -4819,9 +4685,6 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
-      '@aalis/kernel':
-        specifier: workspace:*
-        version: link:../kernel
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

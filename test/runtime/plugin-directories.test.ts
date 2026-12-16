@@ -14,9 +14,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PluginDirectory } from '../../packages/api-plugin-source/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
-import { App, definePlugin, type Logger, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import {
+  App,
+  definePlugin,
+  type Logger,
+  lifecycle,
+  type PluginDefinition,
+  type PluginDirectory,
+} from '../../packages/core/src/index.js';
 import {
   createPluginDiscovery,
   type PluginDescriptor,

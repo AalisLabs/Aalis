@@ -1,5 +1,4 @@
-import { type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type App, provide } from '../../packages/core/src/index.js';
+import { type App, type HostConfig, hostConfig, provide } from '../../packages/core/src/index.js';
 import { type Localized, localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 
 const I18N = '@aalis/plugin-i18n';

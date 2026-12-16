@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/core/src/index.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { settle, waitFor } from '../helpers/fs-watch.js';

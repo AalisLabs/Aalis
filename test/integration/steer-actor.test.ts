@@ -3,10 +3,10 @@ import { agent as agentService, type TurnInput } from '../../packages/api-agent/
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import type { ConfigDocument } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';

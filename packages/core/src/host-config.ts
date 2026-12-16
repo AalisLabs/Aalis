@@ -6,7 +6,6 @@
 // 再重载或登记实例、写文档、落盘。
 // ============================================================
 
-import { type ApplyPluginConfigResult, hostConfig, isConfigSaveRefused } from '@aalis/api-host-config';
 import { provide, services } from '@aalis/kernel';
 import { defaultsFrom, sameConfigValue } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
@@ -27,6 +26,7 @@ import {
   warnOrphansKept,
   warnTrimmed,
 } from './config-sync.js';
+import { type ApplyPluginConfigResult, hostConfig, isConfigSaveRefused } from './host-config-contract.js';
 import { definitionOf } from './plugin-discovery.js';
 import { describeDangling, plainSecretPaths, referencedKeys, secretPlaces } from './secrets.js';
 import { t } from './texts.js';

@@ -1,4 +1,3 @@
-import { type HostConfigKeyNote, hostConfigNotes } from '@aalis/api-host-config';
 import type { PluginDefinition } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
@@ -10,6 +9,7 @@ import {
 import { type Localized, localize, resolveSource, type TextRef } from '@aalis/schema-i18n';
 import type { App } from './app.js';
 import type { ConfigNotes, ConfigStore, KeyNote } from './config-store.js';
+import { type HostConfigKeyNote, hostConfigNotes } from './host-config-contract.js';
 import { definitionOf } from './plugin-discovery.js';
 import { t } from './texts.js';
 

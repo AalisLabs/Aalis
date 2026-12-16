@@ -1,5 +1,4 @@
-import type { ConfigDocument } from '@aalis/api-host-config';
-import type { ConfigProvider, Logger, SecretProvider } from '@aalis/core';
+import type { ConfigDocument, ConfigProvider, Logger, SecretProvider } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 import { renderConfigText } from './config-text.js';

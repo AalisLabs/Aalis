@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type PluginSourceService, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, type PluginSourceService, pluginSource, provide } from '../../packages/core/src/index.js';
 import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';

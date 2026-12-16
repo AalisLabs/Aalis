@@ -32,7 +32,6 @@
 | [api-events](./api-events.md) | `events` 描述符 + `Events`（`on` / `emit`）+ 扩展点 `EventMap` | plugin-events |
 | [api-gateway](./api-gateway.md) | `gateway` 描述符 | plugin-gateway |
 | [api-hooks](./api-hooks.md) | `hooks` 描述符 + `Hooks`（`middleware` / `run`）+ 扩展点 `HookContextMap` | plugin-hooks |
-| [api-host-config](./api-host-config.md) | `hostConfig` 描述符（服务名 `host-config`）+ `HostConfig` + 配置文档类型 `ConfigDocument` | 宿主提供（`@aalis/runtime`） |
 | [api-host-logs](./api-host-logs.md) | `hostLogs` 描述符（服务名 `host-logs`）+ `HostLogs`：最近的日志与此后的实时日志 | 宿主提供（`@aalis/runtime`） |
 | [api-host-restart](./api-host-restart.md) | `hostRestart` 描述符（服务名 `host-restart`）+ `HostRestart`：请求宿主重启，可带回滚凭据 `RestartRollback` | 宿主提供（`@aalis/runtime`） |
 | [api-host-shutdown](./api-host-shutdown.md) | `hostShutdown` 描述符（服务名 `host-shutdown`）+ `HostShutdown`：请求宿主走完停机后退出 | 宿主提供（`@aalis/runtime`） |
@@ -42,7 +41,6 @@
 | [api-llm](./api-llm.md) | `llm` 描述符（per-model handle）+ `listLLMModels` / `resolveLLMModel` | plugin-llm-openai / plugin-llm-ollama / plugin-llm-deepseek / plugin-llm-anthropic / plugin-llm-openai-account 等 |
 | [api-memory](./api-memory.md) | `memory` 描述符 | plugin-memory-inmemory / sqlite / mongodb / vector |
 | [api-package-manager](./api-package-manager.md) | `packageManager` 描述符（服务名 `package-manager`）+ `PackageManagerService` | plugin-package-manager |
-| [api-plugin-source](./api-plugin-source.md) | `pluginSource` 描述符（服务名 `plugin-source`）+ 插件入口判定 `pluginDefinitionOf` | 宿主提供（`@aalis/runtime`） |
 | [api-publish](./api-publish.md) | `worksSite` 描述符（服务名 `works-site`）+ `WorksSite` 与管理接口 `WorksManagement`；目的地的挑选与列举、能发的文件类型、作品名写法与上限 | plugin-publish-cloudflare；使用方 plugin-publish-review |
 | [api-reach](./api-reach.md) | `reach` 描述符（服务名 `reach`）+ `ReachService`；档位（五档与属性表 `TIER_TRAITS`）与会话的审批设置、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、沙箱策略 `sandboxPolicyOf`、触及凭据的类型与品牌符号 | plugin-reach |
 | [schema-i18n](./schema-i18n.md) | 给人看的文字对象：原文字典、消息格式与按读者语言解析（库，无 service） | 没有实现，各包直接依赖 |

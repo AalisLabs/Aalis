@@ -13,7 +13,6 @@
 import { contributions } from '@aalis/api-contributions';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { hostConfigNotes, ownHostConfig } from '@aalis/api-host-config';
 import { type Audience, type I18nService, i18n, type LanguageInfo } from '@aalis/api-i18n';
 import { placeLabel, type SessionInfo, type SessionManagerService, sessionManager } from '@aalis/api-session-manager';
 import {
@@ -24,7 +23,17 @@ import {
   sessionFields,
 } from '@aalis/api-session-settings';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, logger, optional, pluginsService, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  hostConfigNotes,
+  logger,
+  optional,
+  ownHostConfig,
+  pluginsService,
+  provide,
+} from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
 import {
   catalogEntries,

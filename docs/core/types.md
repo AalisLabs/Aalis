@@ -26,7 +26,7 @@ function definePlugin<U extends object = {}>(
 ): PluginDefinition<U>;
 ```
 
-内核与 `App` 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。内核只声明它读的这三项，别的字段由读它的一方挂到 `PluginMeta` 上：`displayName`（字符串或文字对象）由 `@aalis/core` 声明，`subsystem` 与 `extends` 由 `@aalis/api-webui` 声明，`configSchema` 与 `reusable` 由 `@aalis/schema-config` 声明（`reusable` 宿主读），`hostConfigKeys` 由 `@aalis/api-host-config` 声明。
+内核与 `App` 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。内核只声明它读的这三项，别的字段由读它的一方挂到 `PluginMeta` 上：`displayName`（字符串或文字对象）、`configSchema`、`reusable`（宿主读）与 `hostConfigKeys` 由 `@aalis/core` 声明，`subsystem` 与 `extends` 由 `@aalis/api-webui` 声明。
 
 `uses` 逐项核对：某一项不是描述符（也不是 `optional()` 的返回值）时，编译错误只落在这一项上，其余绑定照常推导，apply 里不会连带出现「类型为 never」的报错。
 
@@ -127,7 +127,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 值导出（插件放进 `uses`）：`lifecycle`、`logger`、`config`、`provide`、`services`。`events` / `hooks` / `contributions` 不在 core，从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入。
 
-宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记（`provide` 自己由内核直接登记在根激活上），共用同一套服务协议，都须显式 `uses`；上面五项里 `lifecycle`、`provide`、`services` 由内核登记、提供者按调用方的激活交出接口，`config`、`logger` 由 `App` 登记、提供者按实例 id 交出，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
+宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记（`provide` 自己由内核直接登记在根激活上），共用同一套服务协议，都须显式 `uses`；上面五项里 `lifecycle`、`provide`、`services` 由内核登记、提供者按调用方的激活交出接口，`config`、`logger` 由 `App` 登记、提供者按实例 id 交出，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 也从本包引入，由宿主提供。
 
 ```typescript
 interface LifecycleCap {
@@ -170,7 +170,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 配置与日志
 
-`App` 不持配置文档；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，宿主件的 `ConfigStore` / `ConfigProvider`（本包导出）见 [运行态与配置文档](config.md)。
+`App` 不持配置文档；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 见 [宿主配置文档契约](host-config.md)，宿主件的 `ConfigStore` / `ConfigProvider` 见 [运行态与配置文档](config.md)，都由本包导出。
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 
@@ -180,6 +180,6 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 编排
 
-`App` / `AppOptions`；内核的 `Kernel` / `KernelOptions` 与出口的类型 `Report` / `ReportLevel`（直接用内核的宿主用）；`PluginEntry` / `PluginState`。插件加载器的类型 `PluginLoader` / `PluginDescriptor` 随发现驱动在本包（Node 的加载器实现在 `@aalis/runtime`），插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
+`App` / `AppOptions`；内核的 `Kernel` / `KernelOptions` 与出口的类型 `Report` / `ReportLevel`（直接用内核的宿主用）；`PluginEntry` / `PluginState`。插件加载器的类型 `PluginLoader` / `PluginDescriptor` 随发现驱动在本包（Node 的加载器实现在 `@aalis/runtime`），插件包入口判定 `pluginDefinitionOf` 见 [插件来源契约](plugin-source.md)。
 
 事件的 `Events` / `EventHandler` / `EventBus`、钩子的 `Hooks` / `MiddlewareFn` / `MiddlewareNext` 与贡献点的 `Contributions` / `ContributionSpec` / `ContributionHandle` 见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。

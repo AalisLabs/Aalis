@@ -22,7 +22,6 @@ import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { llm } from '@aalis/api-llm';
 import { memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
@@ -30,7 +29,7 @@ import { accessOf, originChatOf, roomClass, sessionManager } from '@aalis/api-se
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
 import { type EvictionConfig, registerRelationCommands } from './commands.js';

@@ -24,13 +24,12 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
 import { type AccessVerdict, accessOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { config, definePlugin, logger, optional } from '@aalis/core';
+import { config, definePlugin, logger, optional, ownHostConfig } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { toSource } from '@aalis/schema-i18n';
 import { DIRECTIVE_KINDS, WellKnownMetadataKeys } from '@aalis/schema-message';

@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { isSessionSettingsError } from '../../packages/api-session-settings/src/index.js';
-import { App, definePlugin, defineService, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, hostConfigNotes, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { t as pluginTexts } from '../../packages/plugin-i18n/src/texts.js';
 import {

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
+import { declaresPlugin } from '../../packages/core/src/index.js';
 
 const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '../../packages');
 
@@ -24,7 +24,7 @@ const PACKAGES = join(dirname(fileURLToPath(import.meta.url)), '../../packages')
  * 手写名单的失效方式是**静默漏测**，没有任何信号；改为扫描后新插件自动进来。
  */
 
-/** 是不是插件用两个加载器同一份判定（api-plugin-source 的 declaresPlugin），private 的包不算。 */
+/** 是不是插件用两个加载器同一份判定（core 的 declaresPlugin），private 的包不算。 */
 function loadablePluginDirs(): string[] {
   return readdirSync(PACKAGES)
     .filter(dir => {

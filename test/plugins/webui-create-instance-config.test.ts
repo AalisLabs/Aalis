@@ -1,7 +1,6 @@
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type App, config, definePlugin, pluginsService } from '../../packages/core/src/index.js';
+import { type App, config, definePlugin, hostConfig, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';

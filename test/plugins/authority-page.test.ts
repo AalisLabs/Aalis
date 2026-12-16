@@ -14,7 +14,6 @@ import {
   commands,
 } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   type SessionFieldEntry,
   type SessionSettingsService,
@@ -23,7 +22,7 @@ import {
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, hostConfig, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';

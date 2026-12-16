@@ -10,7 +10,6 @@
 // 公开 API 自行编排。
 // ============================================================
 
-import { type ConfigDocument, isConfigSaveRefused } from '@aalis/api-host-config';
 import { lifecycle, type PluginDefinition, services } from '@aalis/kernel';
 import {
   deepMergeDefaults,
@@ -23,6 +22,7 @@ import {
 import type { App } from './app.js';
 import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigNotes, type ConfigStore, type Persisted } from './config-store.js';
+import { type ConfigDocument, isConfigSaveRefused } from './host-config-contract.js';
 import { definitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 

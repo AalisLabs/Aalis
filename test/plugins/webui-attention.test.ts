@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import {
   type AttentionItem,
   type AttentionResponse,
@@ -12,11 +10,14 @@ import {
 } from '../../packages/api-webui/src/index.js';
 import {
   App,
+  type ConfigDocument,
   config,
   definePlugin,
   defineService,
+  hostConfig,
   type Logger,
   type PluginDefinition,
+  pluginSource,
   provide,
   services,
 } from '../../packages/core/src/index.js';

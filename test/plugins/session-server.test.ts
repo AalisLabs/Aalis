@@ -15,12 +15,6 @@ import { type CommandService, commands } from '../../packages/api-commands/src/i
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
-import {
-  type ConfigDocument,
-  ConfigSaveRefusedError,
-  hostConfig,
-  saveFailureText,
-} from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
@@ -36,7 +30,17 @@ import {
 } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import {
+  type App,
+  type ConfigDocument,
+  ConfigSaveRefusedError,
+  definePlugin,
+  hostConfig,
+  type Logger,
+  provide,
+  saveFailureText,
+  services,
+} from '../../packages/core/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';

@@ -27,7 +27,7 @@ const CORE_PEER_021 = '>=0.21.0 <1.0.0';
  * 其中六个之后移出主仓、改做仓外的扩展插件，56 个在 2026-11-13 一节抬到 0.22，仓里剩 45 个；schema-config 改成依赖内核包之后是 43 个
  */
 const CORE_PEER_021_COUNT = 43;
-/** 留在更早下限的：用不到之后各版 core 的新东西（api-plugin-source 改成依赖内核包、schema-log 不依赖别的包，不在此列） */
+/** 留在更早下限的：用不到之后各版 core 的新东西（schema-log 不依赖别的包，不在此列） */
 const EARLIER = [
   'api-asr = >=0.20.0 <1.0.0',
   'api-contributions = >=0.20.0 <1.0.0',
@@ -102,9 +102,8 @@ describe('发布声明（2026-11-14 一节）', () => {
     // 服务端与客户端按协议号对版本，协议号在契约包里
     ['plugin-session-server', '@aalis/api-session-protocol', [0, 3, 0] as [number, number, number]],
     ['cli', '@aalis/api-session-protocol', [0, 3, 0] as [number, number, number]],
-    // 配置文档顶层不再有名称这一项，核心键的表与宿主配置的类型从这两版起才是这个形状
+    // 配置文档顶层不再有名称这一项，核心键的表从这一版起才是这个形状（宿主配置的类型在 core 里，随 core 的版本走）
     ['runtime', '@aalis/schema-config', [0, 17, 0] as [number, number, number]],
-    ['runtime', '@aalis/api-host-config', [0, 5, 0] as [number, number, number]],
   ])('%s 对 %s 的依赖下限跟上本批改形的契约', (dir, name, floor) => {
     const parsed = parseFloor(readManifest(dir).dependencies?.[name] ?? '');
     expect(parsed && gte(parsed, floor), `${dir} 的 ${name}`).toBe(true);

@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core（破坏性）：`ConfigStore.persist(notes)` 的兑现值由布尔值改为 `{ saved, orphansKept? }`（类型 `Persisted`）。`saved` 是原来的布尔值；文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，`orphansKept` 带上没删成的键与原因，宿主的保存与配置同步各记一条 warn 点名这些键（此前不记）。`ConfigStore` 另加只读的 `savesSecrets`（密钥存储落不落盘）：密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-commands、@aalis/plugin-authority、@aalis/plugin-i18n、@aalis/plugin-session-settings、@aalis/plugin-tools、@aalis/plugin-media、@aalis/plugin-webui-server、@aalis/plugin-user-relation：界面、终端与回给人的文字不再用间隔号分隔。标签与内容之间写冒号（「新会话：<名字>」「要执行一条命令：exec」），并列的几项写逗号（「已拒绝，<人>，14:02」「思考了 2.5 秒，420 token」），标题后的计数与名字后面限定它的名字写括号（「已结束（3）」「显示名（实例名）」「平台类型档「onebot（群）」」「组名（项名）」），按键提示之间空两格；英文界面同样换成对应的写法。代码里拼接的分隔取各包字典，跟着界面语言。WebUI 左栏组头的区分段与会话数、后台面板子会话的状态、用时与 token 之间只靠间距隔开。
 - @aalis/plugin-webui-client：回合在跑时，时间线最后一行写「正在处理」与这一轮开始以来的用时（一分钟内带一位小数，与思考那行同一个写法），不论她在想、在调工具还是在输出，回合停下就没有这一行。回复末尾原先的转圈去掉，在输出的回复改标 aria-busy。
@@ -200,7 +201,6 @@
 
 - 新包 @aalis/kernel：原来的 @aalis/core 整个搬到这里，是零依赖、环境无关的内核。主类改名 `Kernel`，选项类型改名 `KernelOptions`，`CoreFailureCode` 改名 `KernelFailureCode`。
 - @aalis/core（破坏性）：改成通用运行层，把 @aalis/kernel 的导出原样带出，另导出 `App` 与 `AppOptions`：`App` 是包着一个 `Kernel` 的独立的类，`AppOptions` 收宿主的 `logger`；运行时依赖 @aalis/kernel。从它引入的写法不变，只有 `CoreFailureCode` 要改成 `KernelFailureCode`。
-- @aalis/schema-config、@aalis/schema-log、@aalis/api-host-config、@aalis/api-plugin-source（破坏性）：对内核的 peer 依赖由 @aalis/core 改成 @aalis/kernel。给插件定义加字段的声明（`configSchema`、`reusable`、`hostConfigKeys`）挂在 @aalis/kernel 上，经 @aalis/core 引入时照常可见。
 - @aalis/api-doctor：改用 `KernelFailureCode`。
 - @aalis/kernel（破坏性）：配置移出内核。`register(definition, instanceId?, options?)` 不再收配置，`reload(id, { definition? })` 不再收 `config`，`getPlugin` 的条目没有 `config`；服务 `config` 不再由内核登记与导出。
 - @aalis/core：`App` 记各实例生效的配置，以服务 `config` 发给插件。宿主照旧经 `app.plugins.register(definition, config?, instanceId?, options?)` 交配置、经 `app.plugins.getPlugin(id).config` 读，换配置用 `app.plugins.reload(id, { config })`（见下文删 `plugins.bounce` 与 `plugins.updateConfig` 那一条）；插件读自己的配置照旧是 `config.use`。`config` 的提供者是按实例 id 读配置的函数：`services.use.get(config)?.(instanceId)` 交出那个实例生效的配置的一份拷贝。运行时依赖加 @aalis/schema-config。
@@ -324,9 +324,9 @@
 - @aalis/core（破坏性）：删 `App.plugin()`。它与 `app.plugins.register()` 是同一件事，登记插件改用后者，参数与返回值相同。
 - @aalis/core：清理开始之后才登记的 `onDispose` 当场执行时记的 warn 换了说法：「DisposableChain: 已过了这一段，迟到登记的清理 … 就地执行」改为「激活 "<id>" 已过了这一段，迟到登记的清理 … 就地执行」，它抛错、拒绝时的两条改为「迟到登记的清理 … 撤回抛错（已忽略）」「迟到登记的清理 … 撤回拒绝（已忽略）」。执行与等待不变。
 - @aalis/core：同一服务名以不同的描述符对象登记时不再记 warn，照常登记。
-- @aalis/core（破坏性）：名字与实例 id 的写法不再由 `definePlugin` 与登记入口管。删导出 `parseInstanceId`（改从 `@aalis/schema-config` 引）；`PluginDefinition.reusable` 的声明挪到 `@aalis/schema-config`（引了它的插件写法不变），`PluginStatusEntry` 去掉 `reusable`（从 `getPlugin(id).definition.reusable` 读）。`definePlugin` 与 `register` 不再校验 `name`、`instanceId` 的写法（空白、`__proto__` 这类键、带 `:` 的名字），不再要求多实例声明 `reusable`、实例 id 写成 `name:后缀`。实例 id 只要求没被占用：已登记过的、与宿主根的 id `root` 或位次空串相同的，记 warn「实例 id … 已被占用，跳过」并返回 false（原先重名记「插件 … 已注册，跳过」，名字是 `root` 时 `definePlugin` 抛错）。这些约定改在发现插件与读写配置文档时查，见下一条。
+- @aalis/core（破坏性）：名字与实例 id 的写法不再由 `definePlugin` 与登记入口管。删导出 `parseInstanceId`（改从 `@aalis/schema-config` 引）；`PluginDefinition.reusable` 改由 @aalis/core 给插件定义加的字段声明（引了它的插件写法不变），`PluginStatusEntry` 去掉 `reusable`（从 `getPlugin(id).definition.reusable` 读）。`definePlugin` 与 `register` 不再校验 `name`、`instanceId` 的写法（空白、`__proto__` 这类键、带 `:` 的名字），不再要求多实例声明 `reusable`、实例 id 写成 `name:后缀`。实例 id 只要求没被占用：已登记过的、与宿主根的 id `root` 或位次空串相同的，记 warn「实例 id … 已被占用，跳过」并返回 false（原先重名记「插件 … 已注册，跳过」，名字是 `root` 时 `definePlugin` 抛错）。这些约定改在发现插件与读写配置文档时查，见下一条。
 - @aalis/core：名字与实例 id 的写法在发现插件与读写配置文档时查。发现插件时核对名字与包名，包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的在导入之前拒载（记 error，原因经插件来源的 `loadFailure` 读得到）；配置文档拒收危险键；配置里给没声明 `reusable` 的插件写了 `name:后缀` 段，记 error「插件 … 未声明 reusable，配置里的实例 … 不登记」（原先交给登记入口拒收并由它记）；重新导入一个包时新定义不再声明 `reusable` 的，后缀实例不换上它、照旧在跑，记 warn，`reload(name)` 交回 false。绕过这两处直接登记（`plugins.register`）的实例不查：id 要照 `定义名` 或 `定义名:后缀` 写，配置以配置文档为准（见 runtime 文档「直接登记的实例」）。
-- @aalis/schema-config：新增导出 `parseInstanceId`，并在 `PluginMeta` 上声明 `reusable`。
+- @aalis/schema-config：新增导出 `parseInstanceId`。
 - @aalis/runtime：扫 packages 目录与接上的插件目录时，包清单（package.json）没写 `name` 或 `name` 不是字符串的插件包不导入，记 error「插件包目录 "<目录>" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载」；原先导入它的代码之后以定义的 name 与包名不同拒载，日志里包名显示成 undefined。node_modules 里 `name` 不是字符串的插件包按依赖名收录，与没写 `name` 的相同。
 - @aalis/runtime：扫 packages 目录的 `createFsPluginLoader` 在目录读不了（不存在、不是目录、没有权限）时记一条 warn「插件目录 <目录> 读不了，没有可加载的插件：<系统给的原因>」，照常当作一个包也没有；原先不出声，日志里只有「发现 0 个插件」。
 - @aalis/runtime：包清单（package.json）开头带 UTF-8 BOM 的插件包照常发现，入口与不带 BOM 时相同。原先解析不出，发现不了这个包。

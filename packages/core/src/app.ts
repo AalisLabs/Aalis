@@ -16,7 +16,7 @@ import {
   provide,
   type Uses,
 } from '@aalis/kernel';
-import { cloneConfigValue, ownConfigObject } from '@aalis/schema-config';
+import { type ConfigSchema, cloneConfigValue, ownConfigObject } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Logger } from '@aalis/schema-log';
 
@@ -42,6 +42,14 @@ declare module '@aalis/kernel' {
   interface PluginMeta {
     /** 给人看的名字（字符串或文字对象）。内核与 App 都不读它，展示方从登记上的定义读（`getPlugin` 的 `definition`） */
     displayName?: string | TextRef;
+    /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */
+    configSchema?: ConfigSchema;
+    /**
+     * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 {@link parseInstanceId}）登记多个实例，每个实例有独立的
+     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。内核不读它，按它放行的是本包的插件发现与配置同步。适合多实例的有
+     * LLM / embedding / 平台适配器、存储后端等。
+     */
+    reusable?: boolean;
   }
 }
 

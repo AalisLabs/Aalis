@@ -3,9 +3,14 @@ import { dirname, join } from 'node:path';
 import { liveSeats } from '@aalis/api-doctor';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
-import { declaredProvidesOf } from '@aalis/api-plugin-source';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
-import type { Logger, PluginManagerService, ServiceSelection, Services } from '@aalis/core';
+import {
+  declaredProvidesOf,
+  type Logger,
+  type PluginManagerService,
+  type ServiceSelection,
+  type Services,
+} from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';

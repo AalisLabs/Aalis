@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  type App,
   ConfigSaveRefusedError,
+  definePlugin,
   hostConfig,
   type OwnHostConfig,
   ownHostConfig,
   saveFailureText,
-} from '../../packages/api-host-config/src/index.js';
-import { type App, definePlugin } from '../../packages/core/src/index.js';
+} from '../../packages/core/src/index.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 
 // ════════════════════════════════════════════════════════════
-// api-host-config 的只读窄面与落盘失败的说法
+// host-config 契约的只读窄面与落盘失败的说法
 //
 // ownHostConfig 与 hostConfig 同一个服务名、业务层不同：插件在 uses 里声明它，只读得到本实例在配置文档里那一段的复制品，
 // 文档变了收得到通知，没有写方法，也够不到完整的提供者。saveFailureText 是落盘失败的那一句，拒写与其余失败各一句。

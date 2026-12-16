@@ -2,9 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { declaredProvidesOf } from '../../packages/api-plugin-source/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
-import { App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import {
+  App,
+  declaredProvidesOf,
+  definePlugin,
+  type Logger,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';

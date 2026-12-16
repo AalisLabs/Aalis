@@ -219,7 +219,7 @@ interface AuthorizeRequest {
 
 插件卸掉以后，存下的带 hash 的写法不会落到同名的另一条上：另一条的 alias 由它自己的实例 id 算。
 
-## 配置字段（declaration merging 注入 `@aalis/api-host-config` 的 `ConfigDocument`）
+## 配置字段（declaration merging 注入 `@aalis/core` 的 `ConfigDocument`）
 
 以下字段位于配置文档顶层，由宿主经 `host-config` 服务提供读写。
 

@@ -6,7 +6,7 @@
 
 ## 插件定义
 
-插件是 `definePlugin` 的产物（`PluginDefinition`），由宿主的加载器以 default 导出接入（入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`）。形状与能力见 [插件定义与能力](context.md)。
+插件是 `definePlugin` 的产物（`PluginDefinition`），由宿主的加载器以 default 导出接入（入口判定是本包的 `pluginDefinitionOf`）。形状与能力见 [插件定义与能力](context.md)。
 
 注册表里的一条实例是 `PluginEntry`（`definition`、`instanceId`、`state`、`failure`，见 [核心类型](types.md#注册表条目)）。宿主经 `app.plugins.getPlugin` 读到的另带 `config`（已生效配置的一份拷贝），类型是 `PluginEntry & { config: Record<string, unknown> }`。`failure` 是激活失败时抛出的原值；抛出的是 `undefined`（含不带拒因的拒绝）时换成 `Error('undefined')`，`null` 等别的值原样留着。
 

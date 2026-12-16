@@ -26,14 +26,10 @@
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
-    "typescript": "^5.7.0",
-    "@aalis/kernel": "workspace:*"
+    "typescript": "^5.7.0"
   },
   "keywords": [
     "aalis",
     "aalis-schema"
-  ],
-  "peerDependencies": {
-    "@aalis/kernel": ">=0.23.3 <1.0.0"
-  }
+  ]
 }

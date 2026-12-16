@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { contributions as contributionsCap } from '@aalis/api-contributions';
 import { hooks as hooksCap } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import type {} from '@aalis/api-memory'; // 本包唯一的 declaration merging 激活点（memory:clear 钩子与 memory:clear-type 贡献点）——删掉会丢键类型，不可删
 import { type PersonaService, type PersonaSessionOptions, persona } from '@aalis/api-persona';
@@ -17,6 +16,7 @@ import {
   definePlugin,
   logger as loggerCap,
   optional,
+  ownHostConfig,
   provide as provideCap,
 } from '@aalis/core';
 import { defineConfig, parseConfig, type SessionFieldsOf } from '@aalis/schema-config';

@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
 import {
   App,
+  type ConfigDocument,
+  ConfigSaveRefusedError,
   config,
   definePlugin,
   defineService,
+  hostConfig,
   type Logger,
   lifecycle,
   provide,
@@ -452,14 +454,14 @@ describe('host-config 的 save 契约（installHostConfig 交给插件的那一�
     await expect(docOf(app).save()).rejects.toThrow('disk full');
   });
 
-  /** 进程里另一份 @aalis/api-host-config 的拒写类：类身份不同，名字相同 */
+  /** 进程里另一份 @aalis/core 的拒写类：类身份不同，名字相同 */
   class ForeignCopyRefusedError extends Error {
     override name = 'ConfigSaveRefusedError';
   }
 
   it.each([
     ['本包的拒写类', ConfigSaveRefusedError],
-    ['另一份 api-host-config 的同名类', ForeignCopyRefusedError],
+    ['另一份 core 的同名类', ForeignCopyRefusedError],
   ] as const)('provider 拒写（盘上有尚未生效的外部修改，%s）：只记一行告警、不带栈，调用方仍拿到拒绝', async (_label, Refused) => {
     const { errors, warns, logger } = capture();
     const { app } = track(

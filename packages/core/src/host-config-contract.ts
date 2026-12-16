@@ -1,8 +1,8 @@
 /**
- * @aalis/api-host-config — 宿主配置文档契约
+ * host-config-contract.ts — 宿主配置文档契约
  *
  * 配置文档记的是「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（owners 等）。
- * 运行态里实例配置在 App，禁用态与服务偏好在它包着的内核；文档的读写在 @aalis/core 的宿主件，落盘交给宿主给的
+ * 运行态里实例配置在 App，禁用态与服务偏好在它包着的内核；文档的读写在本包的宿主件（host-config.ts），落盘交给宿主给的
  * provider。Node 宿主 @aalis/runtime 把文档
  * 作为 host-config 服务独占登记在根上；别的宿主要给插件读写文档，自己 provide 本描述符。
  * 管理类插件在 uses 里声明它；没有宿主提供时，声明 optional 的插件要自行降级。
@@ -16,7 +16,7 @@ import { t } from './texts.js';
  * 宿主配置文档。本包只声明宿主层字段；各域业务字段经 declaration merging 注入：
  *
  * ```ts
- * declare module '@aalis/api-host-config' {
+ * declare module '@aalis/core' {
  *   interface ConfigDocument {
  *     owners?: Array<{ platform: string; userId: string }>;
  *   }

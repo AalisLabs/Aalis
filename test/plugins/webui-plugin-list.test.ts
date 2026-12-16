@@ -4,16 +4,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import type { PluginSourceService } from '../../packages/api-plugin-source/src/index.js';
 import {
   App,
   config,
   definePlugin,
   defineService,
+  hostConfig,
   lifecycle,
   logger,
   optional,
+  type PluginSourceService,
   pluginsService,
   provide,
   services,

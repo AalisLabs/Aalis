@@ -75,7 +75,7 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 
 插件发现、配置文档与配置同步都属**宿主政策**，`App` 不做。本包另外导出这几样不依赖平台的宿主件，Node 宿主 `@aalis/runtime` 的 `start` 把它们与 Node 的实现（YAML 文件、node_modules 加载器）装在一起：
 
-- `createPluginDiscovery(app, loader, store, options?)`：发现驱动。冷启动时发现并登记全部插件，运行中热扫描、给已登记的包换代码；`start` 把其中几项作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`）。各入口见 [Node 宿主](../architecture/runtime.md)。
+- `createPluginDiscovery(app, loader, store, options?)`：发现驱动。冷启动时发现并登记全部插件，运行中热扫描、给已登记的包换代码；`start` 把其中几项作为 `plugin-source` 服务独占提供在根上（契约见 [插件来源契约](plugin-source.md)）。各入口见 [Node 宿主](../architecture/runtime.md)。
 - `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
 - config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`start` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
 

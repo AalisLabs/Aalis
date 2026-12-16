@@ -12,7 +12,6 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { servicesBySeat } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
@@ -22,7 +21,6 @@ import { messageArchive } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { packageManager } from '@aalis/api-package-manager';
 import { aggregatePlatformDetails, type PlatformConnection, platform } from '@aalis/api-platform';
-import { pluginSource } from '@aalis/api-plugin-source';
 import { processService } from '@aalis/api-process';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionProtocol } from '@aalis/api-session-protocol';
@@ -44,10 +42,12 @@ import {
   type BoundOf,
   config,
   definePlugin,
+  hostConfig,
   lifecycle,
   logger,
   optional,
   type PreferenceScope,
+  pluginSource,
   pluginsService,
   provide,
   type ServiceView,

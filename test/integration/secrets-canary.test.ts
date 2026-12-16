@@ -3,11 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
-import { App, config, definePlugin, pluginsService, type ServiceSelection } from '../../packages/core/src/index.js';
+import {
+  App,
+  config,
+  definePlugin,
+  hostConfig,
+  pluginsService,
+  type ServiceSelection,
+} from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';

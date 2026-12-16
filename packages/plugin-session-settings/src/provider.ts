@@ -7,7 +7,6 @@
 // ════════════════════════════════════════════════════════════
 
 import { parseWindowKey } from '@aalis/api-gateway';
-import type { HostConfig } from '@aalis/api-host-config';
 import { getPlatformAdapters, sessionTypeLabel } from '@aalis/api-platform';
 import {
   isUnfiled,
@@ -36,6 +35,7 @@ import {
   type SessionSettingsService,
   sessionSettingsError,
 } from '@aalis/api-session-settings';
+import type { HostConfig } from '@aalis/core';
 import {
   type ConfigSchema,
   isSessionField,

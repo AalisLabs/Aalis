@@ -1,23 +1,21 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CommandService } from '@aalis/api-commands';
 import { describeUnmet, failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
+import type { HostRestart } from '@aalis/api-host-restart';
+import type { ToolService } from '@aalis/api-tools';
+import type { ErrorResponse } from '@aalis/api-webui';
 import {
   type ApplyPluginConfigResult,
   type HostConfig,
   isConfigSaveRefused,
+  type Logger,
+  type PluginManagerService,
+  type PluginSourceService,
+  type PluginState,
+  type PluginStatusEntry,
+  type ServiceSelection,
+  type Services,
   saveFailureText,
-} from '@aalis/api-host-config';
-import type { HostRestart } from '@aalis/api-host-restart';
-import type { PluginSourceService } from '@aalis/api-plugin-source';
-import type { ToolService } from '@aalis/api-tools';
-import type { ErrorResponse } from '@aalis/api-webui';
-import type {
-  Logger,
-  PluginManagerService,
-  PluginState,
-  PluginStatusEntry,
-  ServiceSelection,
-  Services,
 } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,

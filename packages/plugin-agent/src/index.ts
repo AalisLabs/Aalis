@@ -6,7 +6,6 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway as gatewayService } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import type { ChatModelRequest, ChatResponse, LLMModel, ModelRef } from '@aalis/api-llm';
 import {
   estimateMsgTokens,
@@ -47,6 +46,7 @@ import {
   lifecycle,
   logger as loggerCap,
   optional,
+  ownHostConfig,
   type ProviderEntry,
   provide,
   services,

@@ -18,7 +18,6 @@ import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { media } from '@aalis/api-media';
 import { memory, recentBefore } from '@aalis/api-memory';
 import { messageArchive, speakerOf } from '@aalis/api-message-archive';
@@ -40,7 +39,7 @@ import {
   trigger,
 } from '@aalis/api-trigger';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import {

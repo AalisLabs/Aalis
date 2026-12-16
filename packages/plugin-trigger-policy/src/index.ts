@@ -3,7 +3,6 @@ import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { messageArchive } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { fromElsewhere, roomClass, sessionManager } from '@aalis/api-session-manager';
@@ -20,7 +19,7 @@ import {
   trigger,
 } from '@aalis/api-trigger';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { arrivalTag, type OutgoingMessage } from '@aalis/schema-message';
 import { configSchema, normalizeSettings, type TriggerPolicySettings } from './config.js';

@@ -4,7 +4,6 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig, saveFailureText } from '@aalis/api-host-config';
 import { estimateTextTokens } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging 激活点（memory:clear 钩子）——删掉会丢键类型，不可删
 import { reach } from '@aalis/api-reach';
@@ -13,7 +12,17 @@ import { layerLabel, type SessionSettingsLayer, sessionSettings } from '@aalis/a
 import { type SkillInfo, type SkillSource, type SkillsService, skills } from '@aalis/api-skills';
 import { tools } from '@aalis/api-tools';
 import { type SessionPageContext, type StatusValue, type TableRow, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+  saveFailureText,
+} from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf } from '@aalis/schema-i18n';
 import {

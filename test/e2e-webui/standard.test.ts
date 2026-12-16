@@ -3,13 +3,12 @@ import { join } from 'node:path';
 import type { HTTPRequest, Page } from 'puppeteer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import type { WebuiRestResponse } from '../../packages/api-webui/src/index.js';
-import type { PluginDefinition } from '../../packages/core/src/index.js';
+import type { ConfigDocument, PluginDefinition } from '../../packages/core/src/index.js';
 import {
   defaultPicks,
   MINIMAL_BASE,

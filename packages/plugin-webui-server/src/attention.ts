@@ -12,12 +12,12 @@
 // ============================================================
 
 import { failureText, type ServicesBySeat, unmetDependencies } from '@aalis/api-doctor';
-import type { HostConfig } from '@aalis/api-host-config';
-import type { PluginSourceService } from '@aalis/api-plugin-source';
 import type { AttentionItem, Notice, PluginBlockers, WebuiAdminEvent } from '@aalis/api-webui';
 import {
   config,
+  type HostConfig,
   type PluginManagerService,
+  type PluginSourceService,
   type PluginStatusEntry,
   type ServiceSelection,
   type Services,

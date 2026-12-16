@@ -23,7 +23,7 @@
 
 ### 加载器只认 default 定义
 
-两加载器共用 `@aalis/api-plugin-source` 的 `pluginDefinitionOf`：入口的 **default 导出**须是 `definePlugin` 的产物（带非空 `name` 与函数 `apply` 的对象）。具名导出、函数 default、类 default、普通对象都会 warn 并跳过——「装了没反应」必须出声。default 为函数或类不算：它们天然继承 `Function.prototype.apply`，只查 `.apply` 会把函数误当插件。
+两加载器共用 `@aalis/core` 的 `pluginDefinitionOf`：入口的 **default 导出**须是 `definePlugin` 的产物（带非空 `name` 与函数 `apply` 的对象）。具名导出、函数 default、类 default、普通对象都会 warn 并跳过——「装了没反应」必须出声。default 为函数或类不算：它们天然继承 `Function.prototype.apply`，只查 `.apply` 会把函数误当插件。
 
 宿主的发现驱动（`@aalis/core` 的 `createPluginDiscovery`）拿到定义后逐个交给 `app.plugins.register` 注册。定义的 `name` 必须与包名（`package.json` 的 `name`）相同：插件名即包名，配置键、实例 id、热扫描与卸载都按它认；不一致的包在发现时报错拒载。
 
@@ -32,12 +32,11 @@
 ```ts
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
-import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@aalis/plugin-tools',
@@ -78,7 +77,7 @@ export default definePlugin({
 
 ## 源 B：`package.json` 的 `aalis.service`（市场读）
 
-core 完全不感知这块。市场路由从 npm registry 的 packument 读取 latest 版本的 `aalis.service` 和依赖名，做安装前披露。`provides` 另有三处读者，宿主的插件来源（`@aalis/api-plugin-source` 的 `declaredProvides`）按插件名交出它：诊断靠它认出停用、出错或在等依赖的插件会提供什么（这些插件此刻没有登记，只有这一处认得出）；管理界面的插件详情把它与插件实际在提供的服务并排显示；包管理卸载前预判会断谁时，靠它认出在启动的插件马上会提供什么。
+core 完全不感知这块。市场路由从 npm registry 的 packument 读取 latest 版本的 `aalis.service` 和依赖名，做安装前披露。`provides` 另有三处读者，宿主的插件来源（`plugin-source` 服务的 `declaredProvides`）按插件名交出它：诊断靠它认出停用、出错或在等依赖的插件会提供什么（这些插件此刻没有登记，只有这一处认得出）；管理界面的插件详情把它与插件实际在提供的服务并排显示；包管理卸载前预判会断谁时，靠它认出在启动的插件马上会提供什么。
 
 `PluginManifest.service` 的形状：
 
@@ -137,7 +136,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 }
 ```
 
-这个纯函数在 `@aalis/api-plugin-source`，两个加载器与包管理共用。每类包打各自的类型词，互斥：
+这个纯函数在 `@aalis/core`，两个加载器与包管理共用。每类包打各自的类型词，互斥：
 
 | 包类型 | 类型关键词 | 会被当插件加载？ | 市场归类 |
 |---|---|---|---|

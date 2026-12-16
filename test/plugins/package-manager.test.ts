@@ -3,16 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart, type RestartRollback } from '../../packages/api-host-restart/src/index.js';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
-import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import {
   type App,
   definePlugin,
   defineService,
+  hostConfig,
   lifecycle,
   type PluginState,
+  pluginSource,
   provide,
   services,
 } from '../../packages/core/src/index.js';

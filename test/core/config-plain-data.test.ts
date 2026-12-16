@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
-import { type App, config, definePlugin } from '../../packages/core/src/index.js';
+import {
+  type App,
+  type ConfigDocument,
+  config,
+  definePlugin,
+  type HostConfig,
+  hostConfig,
+} from '../../packages/core/src/index.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pluginDefinitionOf } from '../../packages/api-plugin-source/src/index.js';
+import { pluginDefinitionOf } from '../../packages/core/src/index.js';
 
 describe('pluginDefinitionOf：模块的 default 是不是插件定义', () => {
   const apply = (): void => {};

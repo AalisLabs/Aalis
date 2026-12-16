@@ -1,6 +1,5 @@
 import { type App, config, definePlugin, type Logger, lifecycle, type PluginDefinition, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { ConfigSaveRefusedError, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
   handleConfigChanged,
@@ -9,6 +8,7 @@ import {
   syncPluginDefaults,
   withPluginConfigSync,
 } from '../../packages/core/src/config-sync.js';
+import { ConfigSaveRefusedError, type HostConfig, hostConfig } from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';

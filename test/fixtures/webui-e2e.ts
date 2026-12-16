@@ -14,12 +14,17 @@ import puppeteer, {
   type WaitForNetworkIdleOptions,
 } from 'puppeteer';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { declaredProvidesOf, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
-import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import {
+  type App,
+  type ConfigDocument,
+  declaredProvidesOf,
+  type PluginDefinition,
+  pluginSource,
+  provide,
+} from '../../packages/core/src/index.js';
 import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';

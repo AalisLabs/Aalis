@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import type { ConfigNotes } from '../../packages/core/src/config-store.js';
 import {
   type ConfigProvider,
@@ -10,7 +9,7 @@ import {
   type SecretStoreInit,
 } from '../../packages/core/src/config-store.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
-import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, type ConfigDocument, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, type LogHub, type LogLevel } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';

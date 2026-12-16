@@ -17,7 +17,7 @@
 ```mermaid
 flowchart TB
   impl["<b>实现包</b>（runtime + business logic）<br/>plugin-llm-deepseek / plugin-llm-openai / plugin-llm-ollama<br/>plugin-memory-sqlite / plugin-memory-mongodb / …<br/>plugin-tools / plugin-commands / plugin-gateway / …"]
-  api["<b>api 包</b>（types + 服务描述符 + 钩子/事件增强 + 领域 helper）<br/>api-events / api-hooks / api-contributions / api-host-config / api-plugin-source<br/>api-llm / api-memory / api-storage<br/>api-embedding / api-vectorstore<br/>api-tools / api-commands / api-gateway<br/>api-webui / api-authority / api-agent"]
+  api["<b>api 包</b>（types + 服务描述符 + 钩子/事件增强 + 领域 helper）<br/>api-events / api-hooks / api-contributions<br/>api-llm / api-memory / api-storage<br/>api-embedding / api-vectorstore<br/>api-tools / api-commands / api-gateway<br/>api-webui / api-authority / api-agent"]
   core["<b>@aalis/core</b>（runtime infra + 描述符 + 扩展点）<br/>App · definePlugin / defineService<br/>内置服务 lifecycle / logger / config / provide / services<br/>插件编排 · Logger · ……<br/> <br/><b>扩展点</b>（由契约包 declaration merging 注入）<br/>· PluginMeta（插件定义的元数据字段）<br/>服务类型随描述符走"]
   impl -->|imports types| api
   api -->|imports types + augments| core
@@ -107,17 +107,15 @@ await entry?.use.chat({ messages });
 | `api-commands` | — | `commands` | — | `CommandService` |
 | `api-gateway` | `inbound:command` / `inbound:trigger` / `inbound:flow` / `inbound:dispatch` / `outbound:dispatch` | `gateway` | — | `GatewayService`, `InboundPhaseData`；注入事件 `gateway:phase:done` |
 | `api-webui` | — | `webui-server` / `webui-client` | — | `WebUIService`、`PageDefinition`、`Notice`、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式等；业务层带 `definePage` / `notify`；向 `PluginMeta` 注入 `extends` |
-| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的人 `people`）, 这一轮的人 `TurnPeople`, `InboundTurn`, `OriginTurn`, 一条输入的人 `peopleOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对这一轮的人判在不在范围内的 `withinScope` 等；向 `ConfigDocument`（`@aalis/api-host-config`）注入 `owners` 等字段 |
+| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的人 `people`）, 这一轮的人 `TurnPeople`, `InboundTurn`, `OriginTurn`, 一条输入的人 `peopleOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对这一轮的人判在不在范围内的 `withinScope` 等；向 `ConfigDocument`（`@aalis/core`）注入 `owners` 等字段 |
 | `api-agent` | `agent:input:before` / `agent:turn:before` / `agent:turn:after` / `agent:tool:before` / `agent:tool:after` / `agent:reply:before` / `agent:llm:before` / `agent:llm:after` | `agent` | `agent:prompt` | `AgentService`, `TurnInput` |
 | `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `EventMap`；默认提供者 plugin-events |
 | `api-hooks` | （定义该扩展点） | `hooks` | — | `Hooks`, `HookRegistry`, `MiddlewareFn`, `MiddlewareNext`；默认提供者 plugin-hooks |
 | `api-contributions` | — | `contributions` | （定义该扩展点） | `Contributions`, `ContributionRegistry`, `ContributionSpec`, `ContributionHandle`；默认提供者 plugin-contributions |
-| `api-host-config` | — | `host-config` | — | `HostConfig`，配置文档类型 `ConfigDocument`（declaration merging 目标）；由宿主提供 |
 | `api-host-logs` | — | `host-logs` | — | `HostLogs`：最近的日志（`recent`）与订阅（`subscribe`，先补发历史再接实时，seq 连续）；业务层的订阅随激活撤回；由宿主提供 |
 | `api-host-restart` | — | `host-restart` | — | `HostRestart`：请求宿主重启（`restart`，只受理一次），可带回滚凭据 `RestartRollback`；由宿主提供，不能重启的宿主不提供 |
 | `api-host-shutdown` | — | `host-shutdown` | — | `HostShutdown`：请求宿主走完停机后退出（`shutdown`，已在停机时不另起一次）；由宿主提供，不能由插件关掉的宿主不提供 |
 | `api-host-paths` | — | `host-paths` | — | `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径；由宿主提供 |
-| `api-plugin-source` | — | `plugin-source` | — | `PluginSourceService`；导出插件入口判定 `pluginDefinitionOf`；由宿主提供 |
 | `api-reach` | — | `reach` | — | `ReachService`（`forCall` 签发凭据）、`ReachCredential` 与品牌符号、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、`SandboxPolicy` / `sandboxPolicyOf`；默认提供者 plugin-reach |
 | `api-approval` | — | `approvals` | — | `ApprovalService`, `Approval`, `ApprovalRequest`, `ApprovalOutcome`, `ApprovalSettlement`, `ApprovalSurface`；业务层带 `registerSurface`；注入事件 `approval:created` / `approval:settled`；卡片清洗 `sanitizeForCard`；默认提供者 plugin-session-server |
 | `api-asr` | — | `asr` | — | `ASRService`, `TranscribeInput`, `TranscribeResult` |

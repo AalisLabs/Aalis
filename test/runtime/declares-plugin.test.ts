@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
+import { declaresPlugin } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 插件识别（纯 aalis-plugin 关键词正向门）：@aalis/api-plugin-source 的 declaresPlugin，两个加载器与包管理共用
+// 插件识别（纯 aalis-plugin 关键词正向门）：@aalis/core 的 declaresPlugin，两个加载器与包管理共用
 // ════════════════════════════════════════════════════════════
 
 describe('declaresPlugin（纯 aalis-plugin 关键词正向门）', () => {

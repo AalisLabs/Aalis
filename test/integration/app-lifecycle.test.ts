@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import { App, defineService, lifecycle, pluginsService, provide } from '../../packages/core/src/index.js';
+import { App, defineService, hostConfig, lifecycle, pluginsService, provide } from '../../packages/core/src/index.js';
 import { hostedApp, tempConfig } from '../fixtures/app.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority, type Judgment, originTurnOf } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import {
   type AccessTier,
@@ -18,7 +17,7 @@ import { sessionProtocol } from '../../packages/api-session-protocol/src/index.j
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { markTriggered } from '../../packages/api-trigger/src/index.js';
-import { type App, definePlugin, optional, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, hostConfig, optional, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';

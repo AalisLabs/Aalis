@@ -19,7 +19,7 @@ pnpm add @aalis/api-session-settings
 ## 使用
 
 ```ts
-import { ownHostConfig } from '@aalis/api-host-config';
+import { ownHostConfig } from '@aalis/core';
 import { sessionFields } from '@aalis/api-session-settings';
 import { config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';

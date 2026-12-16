@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { skills } from '../../packages/api-skills/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import type {} from '../../packages/api-webui/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import type { App, ConfigDocument } from '../../packages/core/src/index.js';
 import { logger } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';

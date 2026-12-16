@@ -18,7 +18,6 @@ import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { llm, MODEL_REF_TEXT } from '@aalis/api-llm';
 import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
@@ -30,7 +29,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig, type SchemaField } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { clearDescriptionCache, closeDescriptionCache, DESCRIPTION_KINDS, loadDescriptionCache } from './cache.js';

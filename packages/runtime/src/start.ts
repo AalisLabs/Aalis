@@ -5,7 +5,6 @@ import { hostLogs } from '@aalis/api-host-logs';
 import { envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
-import { pluginSource } from '@aalis/api-plugin-source';
 import {
   App,
   alignConfigFile,
@@ -16,6 +15,7 @@ import {
   installHostConfig,
   type PluginLoader,
   type PluginStatusEntry,
+  pluginSource,
   provide,
   reportSlowPlugins,
   type ServiceInfo,

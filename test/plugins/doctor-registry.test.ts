@@ -17,7 +17,6 @@ import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
-import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import {
   App,
@@ -27,6 +26,7 @@ import {
   logger,
   optional,
   type PluginDefinition,
+  pluginSource,
   provide,
   services,
 } from '../../packages/core/src/index.js';

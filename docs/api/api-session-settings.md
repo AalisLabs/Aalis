@@ -102,9 +102,8 @@ sessionConfig:
 按会话读、写自己字段的插件与列「操作门槛」的权限插件声明它：
 
 ```ts
-import { ownHostConfig } from '@aalis/api-host-config';
 import { sessionFields } from '@aalis/api-session-settings';
-import { config, logger, optional } from '@aalis/core';
+import { config, logger, optional, ownHostConfig } from '@aalis/core';
 
 const uses = { config, logger, sessionFields: optional(sessionFields), document: optional(ownHostConfig) };
 // apply 里调一次
@@ -163,7 +162,7 @@ interface SessionFieldReader<S> {
 - `describeLayer(layer)`：日志里点名一层的写法，如「平台类型档 onebot · group」。
 - `SETTINGS_ABSENT`：会话设置不在时的说法（文字对象）；会话协议的设置方法回 unsupported 时用它。
 - `SessionSettingsError`、`isSessionSettingsError(err)`（按 name 判定，进程里装了两份本包也认得）、`sessionSettingsError(text)`（带给人看的原因）。
-- 事件 `'session-settings:changed'`（不带参数）：宿主文档以外的设置变了（场所与会话记录上的值、字段登记增减、会话增删）。宿主文档的变化另由 api-host-config 的 `watch` 通知。
+- 事件 `'session-settings:changed'`（不带参数）：宿主文档以外的设置变了（场所与会话记录上的值、字段登记增减、会话增删）。宿主文档的变化另由 `host-config` 服务的 `watch` 通知。
 
 ## 第一方的项
 
@@ -198,4 +197,4 @@ interface SessionFieldReader<S> {
 - 实现、`/session` 系列指令与门槛：[plugin-session-settings](../plugins/plugin-session-settings.md)
 - 会话协议上的设置方法：[api-session-protocol](./api-session-protocol.md)
 - 会话与场所记录：[api-session-manager](./api-session-manager.md)
-- 宿主配置文档、`ownHostConfig` 与文档变化的通知 `watch`：[api-host-config](./api-host-config.md)
+- 宿主配置文档、`ownHostConfig` 与文档变化的通知 `watch`：[宿主配置文档契约](../core/host-config.md)

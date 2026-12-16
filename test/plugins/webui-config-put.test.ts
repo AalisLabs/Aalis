@@ -1,6 +1,6 @@
 import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { ConfigSaveRefusedError, type HostConfig } from '../../packages/api-host-config/src/index.js';
+import { ConfigSaveRefusedError, type HostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes, saveAfterApply } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { CORE_CONFIG_SCHEMA, CORE_RESTART_KEYS } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -13,7 +13,7 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 // PUT 只保存、不重启，改了要重启的键时回执写明，由前端出「重启以生效」；重启走 POST /api/restart。
 // 路由注册器只调用 app.<method>(path, ...handlers)，这里用记录处理器的假 app 直接调用，不监听端口。
 
-/** 进程里另一份 @aalis/api-host-config 的拒写类：类身份不同，名字相同 */
+/** 进程里另一份 @aalis/core 的拒写类：类身份不同，名字相同 */
 class ForeignCopyRefusedError extends Error {
   override name = 'ConfigSaveRefusedError';
 }
@@ -262,8 +262,8 @@ describe('PUT /api/config 值校验', () => {
   });
 });
 
-describe('另一份 api-host-config 抛出的拒写与本包的同样认', () => {
-  it('另一份 api-host-config 抛出的拒写：PUT /api/config 同样回 409，不当成写入失败', async () => {
+describe('另一份 core 抛出的拒写与本包的同样认', () => {
+  it('另一份 core 抛出的拒写：PUT /api/config 同样回 409，不当成写入失败', async () => {
     const { put } = setup({
       save: async () => {
         throw new ForeignCopyRefusedError('配置文件有尚未生效的外部修改');
@@ -272,7 +272,7 @@ describe('另一份 api-host-config 抛出的拒写与本包的同样认', () =>
     expect((await put({ logLevel: 'debug' })).status).toBe(409);
   });
 
-  it('另一份 api-host-config 抛出的拒写：管理动作的落盘（saveAfterApply）同样回 409 并按文件核对', async () => {
+  it('另一份 core 抛出的拒写：管理动作的落盘（saveAfterApply）同样回 409 并按文件核对', async () => {
     const out: { status?: number; body?: unknown } = {};
     const res = {
       status(code: number) {

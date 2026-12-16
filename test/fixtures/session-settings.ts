@@ -1,6 +1,5 @@
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type ConfigDocument, hostConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform, type SessionTypeDecl } from '../../packages/api-platform/src/index.js';
@@ -14,12 +13,15 @@ import {
   sessionSettings,
 } from '../../packages/api-session-settings/src/index.js';
 import {
+  type ConfigDocument,
   config,
   definePlugin,
+  hostConfig,
   type Logger,
   lifecycle,
   logger,
   optional,
+  ownHostConfig,
   type PluginDefinition,
   provide,
   services,

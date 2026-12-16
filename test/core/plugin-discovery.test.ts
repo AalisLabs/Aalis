@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import {
   App,
+  type ConfigDocument,
   config,
   definePlugin,
   defineService,

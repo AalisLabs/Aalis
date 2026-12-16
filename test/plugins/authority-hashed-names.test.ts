@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority, hashedName, type OperationPolicy } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, hostConfig, type Logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';

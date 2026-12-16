@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
-import { ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type FramePageDefinition, type PageHandle, webuiServer } from '../../packages/api-webui/src/index.js';
@@ -54,7 +53,6 @@ const VERSIONS = {
   '@aalis/api-commands': '0.8.0',
   '@aalis/api-webui': '0.12.0',
   '@aalis/api-session-settings': '0.1.0',
-  '@aalis/api-host-config': '0.2.0',
   '@aalis/schema-config': '0.16.0',
   '@aalis/schema-i18n': '0.1.0',
 };
@@ -94,7 +92,6 @@ describe('create-aalis-plugin README 与 index 同源', () => {
       '@aalis/api-commands': { commands },
       '@aalis/api-webui': { webuiServer },
       '@aalis/api-session-settings': { sessionFields },
-      '@aalis/api-host-config': { ownHostConfig },
       '@aalis/schema-config': { defineConfig },
       '@aalis/schema-i18n': { TextError },
       // 生成的字典另有一份文件，这里只核清单：t 回键名即可

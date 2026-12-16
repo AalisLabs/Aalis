@@ -2,13 +2,14 @@ import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync
 import { isBuiltin, registerHooks } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { declaresPlugin, type PluginDirectory } from '@aalis/api-plugin-source';
 import {
   type App,
+  declaresPlugin,
   type Logger,
   moduleDefinitionOf,
   type PluginDefinition,
   type PluginDescriptor,
+  type PluginDirectory,
   type PluginDiscovery,
   type PluginLoader,
   type PluginStatusEntry,

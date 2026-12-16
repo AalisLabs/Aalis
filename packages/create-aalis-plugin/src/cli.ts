@@ -290,10 +290,12 @@ function dependencyPackages(features: Answers['features']): string[] {
   return ['@aalis/core', ...runtimePackages(features)];
 }
 
-/** 运行时依赖：所选能力的契约包；声明了可按会话设的配置项时另有定义 schema 的 schema-config；字典要 schema-i18n */
+/** 运行时依赖：所选能力的契约包（描述符在 core 里的不算，core 走 peerDependencies）；声明了可按会话设的配置项时另有定义 schema 的 schema-config；字典要 schema-i18n */
 function runtimePackages(features: Answers['features']): string[] {
   return [
-    ...selectedCapabilityUses(features).map(c => c.pkg),
+    ...selectedCapabilityUses(features)
+      .map(c => c.pkg)
+      .filter(pkg => pkg !== '@aalis/core'),
     ...(features.sessionSetting ? ['@aalis/schema-config'] : []),
     '@aalis/schema-i18n',
   ];
@@ -422,7 +424,7 @@ function selectedCapabilityUses(features: Answers['features']): CapabilityUse[] 
       {
         usesKey: 'document',
         descriptor: 'ownHostConfig',
-        pkg: '@aalis/api-host-config',
+        pkg: '@aalis/core',
         service: 'host-config',
         what: 'document',
       },
@@ -571,10 +573,10 @@ export function renderIndexTs(a: Answers): string {
   const copy = COPY[a.sourceLanguage];
   const caps = selectedCapabilityUses(a.features);
   const core = coreUses(a.features);
-  const coreImports = ['definePlugin', ...core];
+  const coreImports = ['definePlugin', ...core, ...caps.filter(c => c.pkg === '@aalis/core').map(c => c.descriptor)];
   if (caps.length > 0) coreImports.push('optional');
   const imports: string[] = [
-    ...caps.map(c => `import { ${c.descriptor} } from '${c.pkg}';`),
+    ...caps.filter(c => c.pkg !== '@aalis/core').map(c => `import { ${c.descriptor} } from '${c.pkg}';`),
     `import { ${coreImports.sort().join(', ')} } from '@aalis/core';`,
     ...(a.features.sessionSetting ? ["import { defineConfig } from '@aalis/schema-config';"] : []),
     ...(a.features.webui === 'frame' ? ["import { TextError } from '@aalis/schema-i18n';"] : []),

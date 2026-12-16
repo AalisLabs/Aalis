@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type HostConfig, hostConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
@@ -7,7 +6,17 @@ import {
   sessionFields,
   sessionSettings,
 } from '../../packages/api-session-settings/src/index.js';
-import { App, config, definePlugin, logger, optional, provide } from '../../packages/core/src/index.js';
+import {
+  App,
+  config,
+  definePlugin,
+  type HostConfig,
+  hostConfig,
+  logger,
+  optional,
+  ownHostConfig,
+  provide,
+} from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';

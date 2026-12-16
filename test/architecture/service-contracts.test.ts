@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 //    不出现插件实现包。消费方依赖契约包；依赖实现包会把实现连同它的依赖树一起装进来，
 //    也让「换一个提供者」在包管理层面做不到。确有需要的（如打包一整套插件的发行包）
 //    进 ALLOWED_PLUGIN_DEPS 并写明理由。devDependencies 不发布，不在此列。
-// 3. 只读窄面只供消费：与完整描述符同名、业务层更窄的描述符（api-host-config 的 ownHostConfig、api-session-settings 的
+// 3. 只读窄面只供消费：与完整描述符同名、业务层更窄的描述符（core 的 ownHostConfig、api-session-settings 的
 //    sessionFields）只写在插件的 uses 里，第一方没有插件 provide 它。拿它去 provide 会在同一个服务名下造出第二家提供者。
 //
 // 扫描面是 packages/*/src 与根 src；测试里为替身随手定义的描述符不算。
@@ -115,7 +115,7 @@ interface NarrowFacade {
   name: string;
 }
 const NARROW_FACADES: NarrowFacade[] = [
-  { service: 'host-config', module: '@aalis/api-host-config', name: 'ownHostConfig' },
+  { service: 'host-config', module: '@aalis/core', name: 'ownHostConfig' },
   { service: 'session-settings', module: '@aalis/api-session-settings', name: 'sessionFields' },
 ];
 
@@ -203,7 +203,7 @@ describe('每个服务名只有一处 defineService', () => {
     expect(byName.get('package-manager')).toEqual([expect.stringMatching(/^packages\/api-package-manager\/src\//)]);
     expect(byName.get('session-history')).toEqual([expect.stringMatching(/^packages\/api-session-history\/src\//)]);
     // 完整描述符与登记过的只读窄面同名，写在同一个文件里
-    const hostConfigFile = expect.stringMatching(/^packages\/api-host-config\/src\/index\.ts:/);
+    const hostConfigFile = expect.stringMatching(/^packages\/core\/src\/host-config-contract\.ts:/);
     expect(byName.get('host-config')).toEqual([hostConfigFile, hostConfigFile]);
   });
 
@@ -253,8 +253,8 @@ describe('只读窄面只供消费', () => {
 
   it('认得改名导入、命名空间访问与解构出的 provide，uses 里的不算', () => {
     const src = [
-      "import { hostConfig, ownHostConfig as own } from '@aalis/api-host-config';",
-      "import * as hc from '@aalis/api-host-config';",
+      "import { hostConfig, ownHostConfig as own } from '@aalis/core';",
+      "import * as hc from '@aalis/core';",
       'caps.provide.use(own, impl);',
       'provide.use(hc.ownHostConfig, impl);',
       "export default definePlugin({ name: 'x', uses: { doc: own, all: hc.ownHostConfig }, apply() {} });",

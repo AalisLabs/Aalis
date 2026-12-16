@@ -42,7 +42,6 @@ const VERSIONS = {
   '@aalis/api-commands': '0.8.0',
   '@aalis/api-webui': '0.12.0',
   '@aalis/api-session-settings': '0.1.0',
-  '@aalis/api-host-config': '0.2.0',
   '@aalis/schema-config': '0.16.0',
   '@aalis/schema-i18n': '0.1.0',
 };
@@ -70,14 +69,13 @@ describe('生成的依赖', () => {
     const aalis = [pkg.dependencies, pkg.devDependencies, pkg.peerDependencies].flatMap(deps =>
       Object.entries(deps as Record<string, string>).filter(([name]) => name.startsWith('@aalis/')),
     );
-    expect(aalis.length).toBe(9);
+    expect(aalis.length).toBe(8);
     for (const [name, range] of aalis) expect(range, name).toMatch(RANGE);
     expect(pkg.dependencies).toEqual({
       '@aalis/api-tools': '>=0.9.0 <1.0.0',
       '@aalis/api-commands': '>=0.8.0 <1.0.0',
       '@aalis/api-webui': '>=0.12.0 <1.0.0',
       '@aalis/api-session-settings': '>=0.1.0 <1.0.0',
-      '@aalis/api-host-config': '>=0.2.0 <1.0.0',
       '@aalis/schema-config': '>=0.16.0 <1.0.0',
       '@aalis/schema-i18n': '>=0.1.0 <1.0.0',
     });
@@ -95,7 +93,7 @@ describe('生成的依赖', () => {
     expect([compilerOptions.module, compilerOptions.moduleResolution]).toEqual(['NodeNext', 'NodeNext']);
   });
 
-  it('模板从 core 只取 definePlugin、logger、optional 与 config，调用写成两层形状', () => {
+  it('模板从 core 只取 definePlugin、logger、optional、config 与会话设置要用的 ownHostConfig，调用写成两层形状', () => {
     for (let mask = 0; mask < 8; mask++) {
       for (const webui of [false, 'declarative', 'frame'] as const) {
         const source = renderIndexTs(
@@ -103,9 +101,10 @@ describe('生成的依赖', () => {
         );
         const imported = /import \{ ([^}]+) \} from '@aalis\/core';/.exec(source)?.[1].split(', ') ?? [];
         expect(
-          imported.every(name => ['config', 'definePlugin', 'logger', 'optional'].includes(name)),
+          imported.every(name => ['config', 'definePlugin', 'logger', 'optional', 'ownHostConfig'].includes(name)),
           imported.join(),
         ).toBe(true);
+        expect(imported.includes('ownHostConfig'), imported.join()).toBe(Boolean(mask & 4));
         expect(source).toContain('logger.use.');
       }
     }

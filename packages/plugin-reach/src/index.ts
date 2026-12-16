@@ -10,7 +10,6 @@ import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { gateway, parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
@@ -39,7 +38,7 @@ import {
 import { sessionSettings } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';

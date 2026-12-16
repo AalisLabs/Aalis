@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { type ConfigProvider, createConfigStore } from '../../packages/core/src/config-store.js';
+import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';

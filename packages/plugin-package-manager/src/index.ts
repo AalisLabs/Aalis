@@ -1,5 +1,4 @@
 import { failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
-import { hostConfig } from '@aalis/api-host-config';
 import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart, type RestartRollback } from '@aalis/api-host-restart';
 import { network } from '@aalis/api-network';
@@ -11,16 +10,18 @@ import {
   type UpdateResult,
   type UpdateTarget,
 } from '@aalis/api-package-manager';
-import { declaresPlugin, pluginSource } from '@aalis/api-plugin-source';
 import { type ExecResult, type ProcessService, processService } from '@aalis/api-process';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import {
   type BoundOf,
+  declaresPlugin,
   definePlugin,
+  hostConfig,
   lifecycle,
   logger,
   optional,
   type PluginStatusEntry,
+  pluginSource,
   pluginsService,
   provide,
   services,

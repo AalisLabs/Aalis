@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { SessionMethodResult } from '../../packages/api-session-protocol/src/index.js';
-import { type App, config, definePlugin, optional, pluginsService, services } from '../../packages/core/src/index.js';
+import {
+  type App,
+  config,
+  definePlugin,
+  hostConfig,
+  optional,
+  pluginsService,
+  services,
+} from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';

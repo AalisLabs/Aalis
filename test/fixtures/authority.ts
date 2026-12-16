@@ -1,5 +1,5 @@
-import type { HostConfig } from '../../packages/api-host-config/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
+import type { HostConfig } from '../../packages/core/src/index.js';
 
 // AuthorityManager 单测的两件：内存配置、无文件存储。
 

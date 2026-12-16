@@ -1,13 +1,12 @@
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { isUnfiled, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, type ToolSwitches, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
 import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';

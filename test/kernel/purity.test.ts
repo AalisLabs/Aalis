@@ -74,7 +74,7 @@ const FORBIDDEN_ROOT_EXPORTS = [
   'requiresBounceOnDepChange',
   'unwrapPluginModule',
   'useModule',
-  // 0.18：插件发现与配置文档外迁到宿主（@aalis/runtime、@aalis/api-plugin-source、@aalis/api-host-config）
+  // 0.18：插件发现与配置文档迁出内核
   'PluginLoader',
   'PluginDescriptor',
   'pluginDefinitionOf',

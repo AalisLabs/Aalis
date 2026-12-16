@@ -4,13 +4,21 @@ import { authority as authorityService, withinScope } from '@aalis/api-authority
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
-import { type HostConfig, hostConfig } from '@aalis/api-host-config';
 import { reach } from '@aalis/api-reach';
 import { layerLabel, SETTINGS_ABSENT, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  definePlugin,
+  type HostConfig,
+  hostConfig,
+  lifecycle,
+  logger,
+  optional,
+  provide,
+} from '@aalis/core';
 import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { onePerson } from '@aalis/schema-message';

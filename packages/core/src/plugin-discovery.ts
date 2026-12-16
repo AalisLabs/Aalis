@@ -1,10 +1,10 @@
-import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
 import { lifecycle, type PluginDefinition } from '@aalis/kernel';
 import { isUnsafeConfigKey, parseInstanceId } from '@aalis/schema-config';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import type { Logger } from '@aalis/schema-log';
 import type { App } from './app.js';
 import type { ConfigStore } from './config-store.js';
+import { declaredProvidesOf, type PluginSourceService } from './plugin-source-contract.js';
 import { describeDangling } from './secrets.js';
 import { t } from './texts.js';
 

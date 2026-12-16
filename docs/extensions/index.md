@@ -5,7 +5,7 @@
 
 > **这不是注册门禁。** 第三方插件扩展任一扩展点，只需在你自己的包里对扩展点所在的模块写
 > `declare module`（事件表 `'@aalis/api-events'`、钩子表 `'@aalis/api-hooks'`、贡献点表 `'@aalis/api-contributions'`、
-> 配置字段 `'@aalis/api-host-config'`，见 [plugin-author-guide](../plugin-author-guide.md)），
+> 配置字段 `'@aalis/core'`，见 [plugin-author-guide](../plugin-author-guide.md)），
 > 编译期即生效——**无需在本表登记**，也不会（无法）出现在本表里。扩展点的**权威定义**在各
 > `-api` 包的 `declare module` 声明；本表只收录本仓库的一方包，作发现与查阅之用，并非全集。
 查找一个事件/钩子/贡献点的真实定义，按本表「扩展者」列的包名去 `packages/<包目录>/src/index.ts` 查（一方实现；例外路径在行内标注）。
@@ -110,10 +110,10 @@
 
 ## 5. `ConfigDocument`（配置 schema 业务字段）
 
-宿主配置文档的字段表。`@aalis/api-host-config` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`），
+宿主配置文档的字段表。`@aalis/core` 的 `ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`），
 业务字段由 `-api` 包通过 declaration merging 注入。`App` 不持配置文档。
 
-**位置**：`packages/api-host-config/src/index.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/api-host-config'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
+**位置**：`packages/core/src/host-config-contract.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/core'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
 `packages/schema-config/src/index.ts`，那是宿主侧的渲染词汇，与本接口是两件事。
 
 **扩展者**：
@@ -211,4 +211,4 @@ declare module '@aalis/api-llm' {
 - 加一个**新贡献点** → 在自己的 `*-api` 包内 `declare module '@aalis/api-contributions' { interface ContributionPointMap { ... } }`（spec 须含 `id: string`）
 - 加一个**新服务** → 在 `-api` 包 `export const mySvc = defineService<MyIface>('my-svc')`（登记型再给 `bind`）。领域能力放到实例 / model-handle 元数据上，用 helper 筛选（可选 `XxxCapabilityRegistry` 见第 8 节）
 - 加一个**登记方法** → `defineService` 的 `bind` 里用 `BindingPort.registrar`，返回 `Object.assign(Object.create(port.provider), { 登记方法 })`
-- 加一个**配置字段** → 在 `*-api` 包 `declare module '@aalis/api-host-config' { interface ConfigDocument { myField: ... } }`
+- 加一个**配置字段** → 在 `*-api` 包 `declare module '@aalis/core' { interface ConfigDocument { myField: ... } }`

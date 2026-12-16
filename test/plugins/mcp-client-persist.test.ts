@@ -1,9 +1,8 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, type ConfigDocument, ConfigSaveRefusedError, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';

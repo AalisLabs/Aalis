@@ -6,7 +6,6 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type LLMUsageEvent, llm, resolveLLMModel } from '@aalis/api-llm';
 import { sessionAttachments } from '@aalis/api-media';
@@ -44,7 +43,7 @@ import {
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import type { OptionItem } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';

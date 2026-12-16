@@ -3,7 +3,6 @@ import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import {
   type WebuiAdminClientMessage,
@@ -11,7 +10,15 @@ import {
   webuiClient,
   webuiServer,
 } from '../../packages/api-webui/src/index.js';
-import { App, type AppOptions, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import {
+  App,
+  type AppOptions,
+  definePlugin,
+  hostConfig,
+  type Logger,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 import { createAdminChannel } from '../../packages/plugin-webui-server/src/admin-channel.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';

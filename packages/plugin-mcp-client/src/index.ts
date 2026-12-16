@@ -13,7 +13,6 @@
  * - 连不上的 server 发一条 error 提示（WebUI 的「需要处理」与插件详情），提示归属这次激活：改好配置重载后撤回
  */
 
-import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { type Network, network as networkService } from '@aalis/api-network';
 import { type ReachService, reach } from '@aalis/api-reach';
@@ -23,6 +22,8 @@ import { type BoundWebui, webuiServer } from '@aalis/api-webui';
 import {
   config as configService,
   definePlugin,
+  type HostConfig,
+  hostConfig as hostConfigService,
   type LifecycleCap,
   type Logger,
   lifecycle as lifecycleService,

@@ -4,7 +4,6 @@ import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, recentBefore } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
@@ -21,6 +20,7 @@ import {
   lifecycle,
   logger,
   optional,
+  ownHostConfig,
   provide,
   type ServiceSelection,
 } from '@aalis/core';

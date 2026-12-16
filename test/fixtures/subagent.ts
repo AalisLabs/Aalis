@@ -3,17 +3,18 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
-import { type ConfigDocument, ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { type SessionFieldReader, sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool, ToolCallRequest, ToolService, ToolSwitches } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import {
+  type ConfigDocument,
   config,
   definePlugin,
   logger,
   optional,
+  ownHostConfig,
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';

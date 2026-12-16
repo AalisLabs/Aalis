@@ -3,13 +3,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { type ConfigDocument, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { describeConfig } from '../../packages/core/src/config-notes.js';
 import type { ConfigNotes } from '../../packages/core/src/config-store.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import { alignConfigFile, installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import { installHostConfig } from '../../packages/core/src/host-config.js';
-import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
+import {
+  App,
+  type ConfigDocument,
+  definePlugin,
+  hostConfig,
+  hostConfigNotes,
+  type Logger,
+  provide,
+} from '../../packages/core/src/index.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';

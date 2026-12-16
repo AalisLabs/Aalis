@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { declaresPlugin } from '../../packages/api-plugin-source/src/index.js';
+import { declaresPlugin } from '../../packages/core/src/index.js';
 import { MINIMAL_BASE, pluginSettings, renderConfig } from '../../packages/create-aalis/src/cli.js';
 import { derivePaths, initDataDir } from '../../packages/runtime/src/data-dir.js';
 

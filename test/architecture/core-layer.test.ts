@@ -87,10 +87,11 @@ describe('kernel、core、runtime 三层谁引谁', () => {
     spec.startsWith(`${target}/`) ||
     (spec.startsWith('.') &&
       resolve(dirname(file), spec).startsWith(join(PACKAGES, target.replace('@aalis/', '')) + sep));
-  /** 源码引了给定的包的各包，给包目录名（那个包自己的文件互相引用，它也在里面） */
+  /** 源码引了给定的包的别的包，给包目录名（那个包自己的文件互相引用不算） */
   const importers = (target: string): string[] =>
     readdirSync(PACKAGES).filter(
       name =>
+        name !== target.replace('@aalis/', '') &&
         existsSync(join(PACKAGES, name, 'src')) &&
         sources(join(PACKAGES, name, 'src')).some(file =>
           specifiers(readFileSync(file, 'utf-8')).some(spec => refersTo(target, file, spec)),
@@ -110,11 +111,12 @@ describe('kernel、core、runtime 三层谁引谁', () => {
     expect(['@aalis/runtime-extra', './runtime.js', '../../runtime-extra/src/x.js'].filter(refers)).toEqual([]);
   });
 
-  it('内核只由 core 与 core 依赖的包直接引；core 依赖的包不引 core（引了成环）', () => {
-    // 别的包（插件、契约包、runtime）一律从 @aalis/core 引：它把内核的导出原样带出
-    expect(importers('@aalis/kernel').filter(name => name !== 'core' && !coreDeps.includes(name))).toEqual([]);
+  it('内核只由 core 直接引；core 不依赖契约包，它依赖的包不引它（引了成环）', () => {
+    // 别的包（插件、契约包、schema 与工具包、runtime）一律从 @aalis/core 引：它把内核的导出原样带出。
+    // core 自己提供或取用的服务，契约就在 core 里：放进契约包，那个包就得绕过 core 直接引内核
+    expect(importers('@aalis/kernel')).toEqual(['core']);
+    expect(coreDeps.filter(name => name.startsWith('api-'))).toEqual([]);
     expect(importers('@aalis/core').filter(name => coreDeps.includes(name))).toEqual([]);
-    expect(importers('@aalis/kernel')).toContain('core');
   });
 
   it('插件、契约、schema 与工具包不引 runtime：Node 宿主只由宿主入口引', () => {

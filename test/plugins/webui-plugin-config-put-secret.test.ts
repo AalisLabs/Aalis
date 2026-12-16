@@ -1,6 +1,6 @@
 import type { PluginManagerService, ServiceSelection } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import type { HostConfig } from '../../packages/api-host-config/src/index.js';
+import type { HostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';

@@ -2,7 +2,7 @@
 
 **包名**: `@aalis/plugin-custom-plugins`  
 **源码**: `packages/plugin-custom-plugins/src/index.ts`  
-**契约**: [@aalis/api-plugin-source](../api/api-plugin-source.md)
+**契约**: [插件来源契约](../core/plugin-source.md)（`@aalis/core`）
 
 ## 概述
 

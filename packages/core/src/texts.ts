@@ -1,5 +1,5 @@
-// 本包自己的原文字典：经 WebUI 显示的配置文档的报错、插件包没加载上的原因（经包管理的回执显示）、密钥引用的说明，
-// 以及写进配置文件的说明。日志取原文
+// 本包自己的原文字典：经 WebUI 显示的配置文档的报错、落盘失败的说法、插件包没加载上的原因（经包管理的回执显示）、
+// 密钥引用的说明，以及写进配置文件的说明。日志取原文
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -39,6 +39,10 @@ const SOURCE = {
     '同一个服务有几家提供时用哪一家，写成「服务名: 提供者 id」（缺省是提供它的实例 id，一个实例提供几个的各有自己的 id）',
   pluginServicePreferencesLabel: '各插件的服务偏好',
   pluginServicePreferencesDescription: '只对一个插件生效的服务偏好：先写这个插件的实例 id，下面写「服务名: 提供者 id」',
+  notWritten:
+    '已在运行态生效，但未写入配置文件（{error}）；{reconcile, select, reload {修好该文件后会按文件内容重载} other {修好该文件后，重启时以文件内容为准}}',
+  writeFailed:
+    '已在运行态生效，但写入配置文件失败（{error}）；改动保留在文档里，下次保存成功时一并写入；在那之前该文件被外部修改的，以文件内容为准，这次改动不再写入',
 } as const;
 export type Source = typeof SOURCE;
 

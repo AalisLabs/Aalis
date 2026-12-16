@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
-import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import { App, definePlugin, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, hostConfig, services } from '../../packages/core/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { type Localized, resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';

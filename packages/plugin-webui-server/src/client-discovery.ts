@@ -4,7 +4,7 @@
 // （忒修斯之船：任意第三方前端，带标记+dist 即被发现）。
 // 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis 作用域 + 根 deps）。
 
-import { declaredProvidesOf } from '@aalis/api-plugin-source';
+import { declaredProvidesOf } from '@aalis/core';
 
 interface ClientCandidate {
   id: string;

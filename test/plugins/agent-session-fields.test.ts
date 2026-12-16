@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService, type TokenUsageEvent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import {
   type ChatModelRequest,
   type LLMModel,
@@ -12,7 +11,14 @@ import {
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { isSessionSettingsError, sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
+import {
+  type App,
+  type ConfigDocument,
+  definePlugin,
+  lifecycle,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';

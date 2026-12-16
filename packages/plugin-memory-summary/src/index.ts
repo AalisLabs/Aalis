@@ -3,7 +3,6 @@ import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
 import { chatModelPicker, estimateMsgTokens, estimateTextTokens, llm } from '@aalis/api-llm';
 import type { CompressionLines, MemoryService } from '@aalis/api-memory';
@@ -14,7 +13,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { todoList } from '@aalis/api-todo-list';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import type { BoundOf, Logger } from '@aalis/core';
-import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';

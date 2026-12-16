@@ -7,7 +7,6 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
@@ -21,7 +20,16 @@ import { storage } from '@aalis/api-storage';
 import { todoList } from '@aalis/api-todo-list';
 import { backgroundTasks, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import { type BoundOf, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  ownHostConfig,
+  pluginsService,
+  provide,
+} from '@aalis/core';
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
 import { createChanges } from './changes.js';

@@ -10,7 +10,6 @@
 
 import type { Threshold, TurnPeople } from '@aalis/api-authority';
 import type { CommandArgv } from '@aalis/api-commands';
-import { saveFailureText } from '@aalis/api-host-config';
 import { sessionTypeLabel } from '@aalis/api-platform';
 import { placeLabel, sessionLabel } from '@aalis/api-session-manager';
 import {
@@ -22,6 +21,7 @@ import {
   type SessionSettingsLayer,
   type SessionSource,
 } from '@aalis/api-session-settings';
+import { saveFailureText } from '@aalis/core';
 import { readFieldValue } from '@aalis/schema-config';
 import { type TextRef, textLines, textOf } from '@aalis/schema-i18n';
 import type { Caps } from './caps.js';

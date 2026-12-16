@@ -9,9 +9,8 @@
 // 提供者缺席时读取器只取全局层，插件配置里的值照常生效。
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
-import type { OwnHostConfig } from '@aalis/api-host-config';
 import type { SessionKind } from '@aalis/api-session-manager';
-import { type BindingPort, defineService, type Logger, type ServiceSelection } from '@aalis/core';
+import { type BindingPort, defineService, type Logger, type OwnHostConfig, type ServiceSelection } from '@aalis/core';
 import {
   type ConfigSchema,
   isBuiltinFieldType,
@@ -71,7 +70,7 @@ export interface SessionConfigDoc {
   platformTypes?: Record<string, Record<string, Record<string, Record<string, unknown>>>>;
 }
 
-declare module '@aalis/api-host-config' {
+declare module '@aalis/core' {
   interface ConfigDocument {
     sessionConfig?: SessionConfigDoc;
   }

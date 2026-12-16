@@ -6,9 +6,8 @@ import { auditRawConfig, readPluginSources } from '../helpers/raw-config-audit.j
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = join(ROOT, 'test/architecture/__raw-config-fixture.ts');
 const prelude = `
-import { config as rawDescriptor, definePlugin, optional, type BoundOf } from '@aalis/core';
+import { config as rawDescriptor, definePlugin, optional, type BoundOf, type HostConfig, ownHostConfig } from '@aalis/core';
 import { parseConfig as read } from '@aalis/schema-config';
-import { type HostConfig, ownHostConfig } from '@aalis/api-host-config';
 import { sessionFields } from '@aalis/api-session-settings';
 const uses = { config: rawDescriptor };
 type Caps = BoundOf<typeof uses>;

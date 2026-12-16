@@ -12,8 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { ConfigSaveRefusedError } from '@aalis/api-host-config';
-import { describeNonMapping, type Logger } from '@aalis/core';
+import { ConfigSaveRefusedError, describeNonMapping, type Logger } from '@aalis/core';
 import { isTextError, resolveText, TextError, type TextRef, toSource, withText } from '@aalis/schema-i18n';
 import { isPair, isScalar, isSeq, LineCounter, parseDocument, visit } from 'yaml';
 import { t } from './texts.js';

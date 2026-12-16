@@ -12,7 +12,6 @@ import { defineService } from '@aalis/core';
 // ExecutionGuard / ExecutionGuardContext；消费权限服务的插件导入 AuthorityService。
 
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方贡献点 authority:scope）
-import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
 import { fingerprint, type TextRef } from '@aalis/schema-i18n';
 import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
 
@@ -346,7 +345,7 @@ export interface AuthorityService {
 //
 // 配置文档契约只声明宿主层字段；authority 域业务字段经 declaration merging 注入，
 // 让文档契约不知晓任何权限语义。
-declare module '@aalis/api-host-config' {
+declare module '@aalis/core' {
   interface ConfigDocument {
     /** owner 列表（owner = `*`，拥有一切） */
     owners?: UserIdentity[];

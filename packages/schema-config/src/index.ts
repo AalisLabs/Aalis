@@ -1233,21 +1233,3 @@ export function sameConfigValue(a: unknown, b: unknown): boolean {
 }
 
 // ============================================================
-// PluginMeta.configSchema 与 reusable 由本包经 declaration merging 挂上：内核对表单词汇与配置段的写法零感知，
-// 插件拿到的却是强类型（写错 type、漏 label 在编译期即报）。type-only import 只作模块增强的解析锚点，编译后擦除，
-// 本包不依赖内核的运行时。
-// ============================================================
-import type {} from '@aalis/kernel';
-
-declare module '@aalis/kernel' {
-  interface PluginMeta {
-    /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */
-    configSchema?: ConfigSchema;
-    /**
-     * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 {@link parseInstanceId}）登记多个实例，每个实例有独立的
-     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。内核不读它，按它放行的是宿主。适合多实例的有
-     * LLM / embedding / 平台适配器、存储后端等。
-     */
-    reusable?: boolean;
-  }
-}

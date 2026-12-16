@@ -14,15 +14,17 @@ import {
   unmetDependencies,
 } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { type HostConfig, hostConfig } from '@aalis/api-host-config';
-import { type PluginSourceService, pluginSource } from '@aalis/api-plugin-source';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
   definePlugin,
+  type HostConfig,
+  hostConfig,
   logger,
   optional,
   type PluginManagerService,
+  type PluginSourceService,
+  pluginSource,
   pluginsService,
   provide,
   type ServiceSelection,

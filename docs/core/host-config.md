@@ -1,14 +1,14 @@
-# api-host-config — 宿主配置文档契约
+# 宿主配置文档契约
 
-**包名**: `@aalis/api-host-config`  
-**源码**: `packages/api-host-config/src/index.ts`  
-**实现**: 宿主提供（`@aalis/core` 的 `installHostConfig`，Node 宿主 `@aalis/runtime` 的 `start` 接上）
+**包名**: `@aalis/core`  
+**源码**: `packages/core/src/host-config-contract.ts`  
+**实现**: 宿主提供（本包的 `installHostConfig`，Node 宿主 `@aalis/runtime` 的 `start` 接上）
 
 ## 概述
 
-配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写由 `@aalis/core` 的宿主件（`createConfigStore`、`installHostConfig`）做，落盘交给宿主给的 provider。
+配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。`App` 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写由本包的宿主件（`createConfigStore`、`installHostConfig`）做，落盘交给宿主给的 provider。
 
-本包定义 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `ConfigDocument`，不含实现。Node 宿主 `@aalis/runtime` 把 `aalis.config.yaml` 以本服务独占登记在根上；其他宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
+契约是 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `ConfigDocument`，都从 `@aalis/core` 引入。Node 宿主 `@aalis/runtime` 把 `aalis.config.yaml` 以本服务独占登记在根上；其他宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
 
 ## 配置文档类型
 
@@ -26,23 +26,23 @@ interface ConfigDocument {
 }
 ```
 
-本包只声明宿主层字段。各域业务字段经 declaration merging 注入；`[key: string]: unknown` 兜底，未做 declaration merging 的插件也能读到自己的顶层字段（类型为 `unknown`）。
+`ConfigDocument` 只声明宿主层字段。各域业务字段经 declaration merging 注入；`[key: string]: unknown` 兜底，未做 declaration merging 的插件也能读到自己的顶层字段（类型为 `unknown`）。
 
 ```ts
-import type {} from '@aalis/api-host-config'; // declaration merging 锚点
+import type {} from '@aalis/core'; // declaration merging 锚点
 
-declare module '@aalis/api-host-config' {
+declare module '@aalis/core' {
   interface ConfigDocument {
     myFeature?: { enabled: boolean };
   }
 }
 ```
 
-第一方的注入方如 `@aalis/api-authority`（`owners`、`deniedCapabilities` 等，见 [api-authority](./api-authority.md)）。
+第一方的注入方如 `@aalis/api-authority`（`owners`、`deniedCapabilities` 等，见 [api-authority](../api/api-authority.md)）。
 
 ### 顶层键的说明
 
-插件配置在 `plugins` 里，由各插件的 `configSchema` 说明。插件写进文档顶层的键没有 schema，由写它的插件在定义里声明说明，本包经 declaration merging 给插件定义加上 `hostConfigKeys`：
+插件配置在 `plugins` 里，由各插件的 `configSchema` 说明。插件写进文档顶层的键没有 schema，由写它的插件在定义里声明说明，本包给插件定义加上 `hostConfigKeys`：
 
 ```ts
 interface HostConfigKeyNote {
@@ -178,8 +178,7 @@ const hostConfigNotes: ServiceDescriptor;   // 服务名 host-config-notes
 管理动作（`plugins.use.enable` / `disable`、`services.use.prefer`）只改运行态，不写文档；除 `applyPluginConfig` 外，`HostConfig` 的写方法只改文档，不改运行态。要让启停与服务偏好跨重启保留，调用方两边都写：先做管理动作，受理了就写文档、再 `save()`，不等它做完（启停被拒时当场返回 `false`，受理的那一刻目标已经改了）。
 
 ```ts
-import { hostConfig } from '@aalis/api-host-config';
-import { optional, pluginsService } from '@aalis/core';
+import { hostConfig, optional, pluginsService } from '@aalis/core';
 
 // uses: { plugins: pluginsService, doc: optional(hostConfig) }
 async function disablePersistently(id: string): Promise<boolean> {

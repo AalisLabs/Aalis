@@ -15,7 +15,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 - 宿主入口：`app.plugins` / `app.bind`
 - 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，`App` 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
 
-配置文档不在 `App` 里，由宿主提供（实现是 `@aalis/core` 的 `createConfigStore` 与 `installHostConfig`）。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
+配置文档不在 `App` 里，由宿主提供（实现是 `@aalis/core` 的 `createConfigStore` 与 `installHostConfig`）。契约也在 `@aalis/core`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
 
 业务数据契约与领域类型一律不在 core：`Message` / `ContentSegment` / `ToolCall`（OpenAI 协议形状，跨载体复用）与 `getSenderLabel` / `prefixSender` / `getMessageName` 在 `@aalis/schema-message`，`ToolDefinition` / `ToolFunction` 在 `@aalis/api-tools`，`UserIdentity` 在 `@aalis/api-authority`，`ModelRef` / `resolveLLMModel` 在 `@aalis/api-llm`。
 
@@ -24,7 +24,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 底座分三层，自下而上：
 
 - **内核 `@aalis/kernel`**：服务容器、按激活绑定与插件生命周期的编排。`package.json` 没有 `dependencies`，运行时代码不加载任何外部包；不认识配置与日志器，往外只有一个报的出口（`KernelOptions.report`）。行为承诺见 [内核语义契约](design/kernel-contract.md)。
-- **`@aalis/core`**：把内核的导出原样带出，加上 `App`（包着一个内核，记各实例的配置、收宿主的日志器，以 `config` / `logger` 两项服务发给插件）与不依赖平台的宿主件（配置文档与 `host-config` 服务、配置同步、插件发现驱动、带上限的停机）。运行时只依赖内核与几个同样不依赖平台的仓内包（`@aalis/schema-config`、`@aalis/schema-log`、`@aalis/schema-i18n`、`@aalis/api-host-config`、`@aalis/api-plugin-source`）。插件只从这一层引入。
+- **`@aalis/core`**：把内核的导出原样带出，加上 `App`（包着一个内核，记各实例的配置、收宿主的日志器，以 `config` / `logger` 两项服务发给插件）与不依赖平台的宿主件（配置文档与 `host-config` 服务、配置同步、插件发现驱动、带上限的停机），连同 `host-config`、`plugin-source` 两项服务的契约。运行时只依赖内核与几个同样不依赖平台的仓内包（`@aalis/schema-config`、`@aalis/schema-log`、`@aalis/schema-i18n`）。插件只从这一层引入。
 - **Node 宿主 `@aalis/runtime`**：文件、进程、终端这些 Node 专有的实现，与把三层装起来的 `start`。
 
 内核与 `@aalis/core` 都是**环境无关**的：源码不 import 任何 `node:` 模块，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`，用到的宿主全局各有一张白名单（`test/kernel/architecture.test.ts`、`test/architecture/core-layer.test.ts` 守）。同一份内核可跑在浏览器、Worker、Deno 等 JS 运行时：多运行时冒烟（`test/smoke/kernel-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理与停机的结果。
@@ -37,8 +37,8 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 |---|---|---|---|
 | 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `start` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与宿主自己用的各处的绝对路径 |
 | 读日志 | `host-logs` 服务（`@aalis/api-host-logs`） | `createHostLogs()`：历史读 `logs/latest.log`，实时接日志中枢 | 读日志流：最近的历史与此后的实时日志（core 只给写日志的 logger） |
-| 配置文档 | `host-config` 服务（`@aalis/api-host-config`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()`，接上 `@aalis/core` 的 `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
-| 插件发现 | `app.plugins.register`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()`，接上 `@aalis/core` 的 `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
+| 配置文档 | `host-config` 服务（契约在 `@aalis/core`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()`，接上 `@aalis/core` 的 `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
+| 插件发现 | `app.plugins.register`；热扫描为 `plugin-source` 服务（契约在 `@aalis/core`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()`，接上 `@aalis/core` 的 `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
 | 关机 | `host-shutdown` 服务（`@aalis/api-host-shutdown`） | `start` 里的停机（与终止信号同一条） | 受理关机请求；停完 `process.exit(0)` |
 | 重启 | `host-restart` 服务（`@aalis/api-host-restart`） | `createHostRestart()` + `createProcessRespawnStrategy()` / `createServiceRestartStrategy()` | 受理重启请求；`child_process.spawn` 重启进程，或交给服务管理器 |
 

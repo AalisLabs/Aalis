@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
   handleConfigChanged,
@@ -8,7 +7,16 @@ import {
   reloadFromDocument,
   withPluginConfigSync,
 } from '../../packages/core/src/config-sync.js';
-import { type App, config, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
+import {
+  type App,
+  type ConfigDocument,
+  config,
+  definePlugin,
+  defineService,
+  hostConfig,
+  lifecycle,
+  provide,
+} from '../../packages/core/src/index.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
