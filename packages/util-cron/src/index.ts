@@ -92,14 +92,27 @@ function parseWeekdayField(field: string): Set<number> {
  * 拆分 Date 为 cron 字段需要的本地化数字。
  * - 未传 `timeZone`（或传空串）：使用进程本地时区（与 `Date.prototype.getXxx` 等价）
  * - 传 IANA tz（如 `Asia/Shanghai` / `Europe/London`）：用 Intl.DateTimeFormat 把同一瞬时换算到该时区
- *
- * 内部不缓存，单次构造 formatter 成本可忽略（cron 1 次/分钟）。
  */
-export function dateFieldsInTimeZone(
-  date: Date,
-  timeZone?: string,
-): { minute: number; hour: number; day: number; month: number; weekday: number } {
-  if (!timeZone) {
+export function dateFieldsInTimeZone(date: Date, timeZone?: string) {
+  return dateFields(date, timeZone ? formatter(timeZone) : undefined);
+}
+
+function formatter(timeZone: string) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+const weekdayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+function dateFields(date: Date, format?: Intl.DateTimeFormat) {
+  if (!format) {
     return {
       minute: date.getMinutes(),
       hour: date.getHours(),
@@ -108,31 +121,32 @@ export function dateFieldsInTimeZone(
       weekday: date.getDay(),
     };
   }
-  // weekday 用单独 formatter（'short' 才能稳定 ASCII 输出）；其它字段一次 formatToParts 全取
-  const partsFmt = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const wdFmt = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' });
   const parts: Record<string, string> = {};
-  for (const p of partsFmt.formatToParts(date)) {
+  for (const p of format.formatToParts(date)) {
     if (p.type !== 'literal') parts[p.type] = p.value;
   }
-  // Intl 在 hour12=false 时午夜可能返回 "24" —— 换回 0 以匹配 cron 0-23 语义
-  let hour = parseInt(parts.hour, 10);
-  if (hour === 24) hour = 0;
-  const weekdayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   return {
-    minute: parseInt(parts.minute, 10),
-    hour,
-    day: parseInt(parts.day, 10),
-    month: parseInt(parts.month, 10),
-    weekday: weekdayMap[wdFmt.format(date)] ?? date.getUTCDay(),
+    minute: Number(parts.minute),
+    hour: Number(parts.hour),
+    day: Number(parts.day),
+    month: Number(parts.month),
+    weekday: weekdayMap[parts.weekday],
+  };
+}
+
+/** 编译标准化的五字段表达式。查找下一次触发时，所有候选时刻共用字段集合和时区格式器。 */
+export function compileCron(normalized: string, timeZone?: string) {
+  const [minute, hour, day, month, weekday] = normalized.split(/\s+/);
+  const hours = parseCronField(hour, 0, 23);
+  const days = parseCronField(day, 1, 31);
+  const months = parseCronField(month, 1, 12);
+  const weekdays = parseWeekdayField(weekday);
+  const format = timeZone ? formatter(timeZone) : undefined;
+  return {
+    fields: (date: Date) => dateFields(date, format),
+    minutes: parseCronField(minute, 0, 59),
+    matchesHour: (f: ReturnType<typeof dateFields>) =>
+      hours.has(f.hour) && days.has(f.day) && months.has(f.month) && weekdays.has(f.weekday),
   };
 }
 
@@ -145,15 +159,9 @@ export function dateFieldsInTimeZone(
 export function matchesCron(expr: string, date: Date, timeZone?: string): boolean {
   const normalized = normalizeCronExpr(expr);
   if (!normalized || normalized.startsWith('@every')) return false;
-  const [minute, hour, day, month, weekday] = normalized.split(/\s+/);
-  const f = dateFieldsInTimeZone(date, timeZone);
-  return (
-    parseCronField(minute, 0, 59).has(f.minute) &&
-    parseCronField(hour, 0, 23).has(f.hour) &&
-    parseCronField(day, 1, 31).has(f.day) &&
-    parseCronField(month, 1, 12).has(f.month) &&
-    parseWeekdayField(weekday).has(f.weekday)
-  );
+  const cron = compileCron(normalized, timeZone);
+  const f = cron.fields(date);
+  return cron.minutes.has(f.minute) && cron.matchesHour(f);
 }
 
 /**

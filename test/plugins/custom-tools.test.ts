@@ -220,6 +220,15 @@ async function start({
     atStart,
     sessions,
     roots: { p, q, global },
+    lateProject(name: string, folder: string, beforeCall: boolean) {
+      const root = dir(join(dirs.base, 'late'));
+      writeTool(join(root, '.aalis/tools'), folder, echo(name));
+      if (beforeCall) sm.addWorkspace(root);
+      return vi.fn(async () => {
+        sm.addWorkspace(root);
+        return { ok: true as const };
+      });
+    },
     call,
     cards,
     asksOf,
@@ -562,6 +571,53 @@ describe('管理页的钩子', () => {
     expect(specs.has('zz_g\u0000')).toBe(false);
   });
 
+  it.each(['管理页', '工具', '工具等待时'])('%s提升前等新登记的项目读完，发现同名工具就不挪', async when => {
+    const { lateProject, specs, placeOf, sessions, roots, call } = await start({
+      seed: at => void writeTool(at.p, 'source', echo('demo')),
+    });
+    const folder = specs.get(`demo\u0000${placeOf(sessions.p)}`)!.folder!;
+    const approveFor = lateProject('demo', 'other', when !== '工具等待时');
+    if (when === '管理页') {
+      await expect(folder.promote!()).rejects.toThrow('已有同名的工具 demo');
+    } else {
+      const result = await call('custom_tool_promote', { name: 'demo' }, sessions.p, undefined, { approveFor });
+      expect(result.error).toContain('已有同名的工具 demo');
+      expect(approveFor).toHaveBeenCalledTimes(when === '工具等待时' ? 1 : 0);
+    }
+    expect(existsSync(folder.dir)).toBe(true);
+    expect(existsSync(join(roots.global, 'source'))).toBe(false);
+  });
+
+  it.each(['管理页', '工具'])('%s提升时同级另有同名定义未登记，拒绝提升并保留原登记', async via => {
+    const { specs, placeOf, sessions, roots, call, turn } = await start({
+      seed: at => {
+        for (const folder of ['a', 'b']) writeTool(at.p, folder, echo('demo'));
+      },
+    });
+    const key = `demo\u0000${placeOf(sessions.p)}`;
+    const folder = specs.get(key)!.folder!;
+    if (via === '管理页') {
+      await expect(folder.promote!()).rejects.toThrow('同名');
+      await turn(sessions.p);
+    } else expect((await call('custom_tool_promote', { name: 'demo' }, sessions.p)).error).toContain('同名');
+    expect(specs.get(key)?.folder?.dir).toBe(folder.dir);
+    expect(existsSync(folder.dir)).toBe(true);
+    expect(existsSync(join(roots.global, 'a'))).toBe(false);
+  });
+
+  it('提升时跳过同级的空目录、无效定义与不同名的工具', async () => {
+    const { sessions, call, roots } = await start({
+      seed: at => {
+        writeTool(at.p, 'a', echo('demo'));
+        mkdirSync(join(at.p, 'empty'));
+        writeTool(at.p, 'invalid', { name: 'demo' });
+        writeTool(at.p, 'other', echo('another'));
+      },
+    });
+    expect(await call('custom_tool_promote', { name: 'demo' }, sessions.p)).toMatchObject({ ok: true });
+    expect(existsSync(join(roots.global, 'a', 'tool.yaml'))).toBe(true);
+  });
+
   it('提升只排除工具自身，同一项目由其他插件登记的同名工具仍算撞名', async () => {
     const { specs, registry, sessions, placeOf, roots } = await start({
       seed: at => void writeTool(at.p, 'demo', echo('demo')),
@@ -792,14 +848,8 @@ describe('写工具的工具', () => {
   });
 
   it.each(['调用前', '等待时'])('全局新建等%s登记的项目读完后拒绝同名工具', async when => {
-    const { sm, call, sessions, roots } = await start();
-    const root = dir(join(dirs.base, 'late'));
-    writeTool(join(root, '.aalis/tools'), 'folder', echo('shared'));
-    if (when === '调用前') sm.addWorkspace(root);
-    const approveFor = vi.fn(async () => {
-      sm.addWorkspace(root);
-      return { ok: true as const };
-    });
+    const { lateProject, call, sessions, roots } = await start();
+    const approveFor = lateProject('shared', 'folder', when === '调用前');
     const result = await call('custom_tool_create', echo('shared'), sessions.plain, undefined, { approveFor });
     expect(result.error).toContain('已有同名的工具 shared');
     expect(approveFor).toHaveBeenCalledTimes(when === '调用前' ? 0 : 1);

@@ -3,6 +3,7 @@ import { getEventListeners } from 'node:events';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -624,6 +625,57 @@ describe('install（只有一条路径：写根依赖）', () => {
     uses: [],
   });
 
+  it.each(['@scope/foo', '@scope/foo:extra'])('卸载返回后 %s 还在关闭时拒绝重装，关完才写入根依赖', async id => {
+    const name = '@scope/foo';
+    const { deps, files } = makeHarness({
+      json: {
+        [rootPkg]: { dependencies: { [name]: '1.0.0' } },
+        [`${ROOT}/node_modules/${name}/package.json`]: { name, version: '1.0.0', keywords: ['aalis-plugin'] },
+      },
+    });
+    const { app, store } = hostedApp();
+    const gate = deferred();
+    const discovery = createPluginDiscovery(
+      app,
+      {
+        discover: async () => [{ name, source: 'fixture' }],
+        load: async () =>
+          definePlugin({
+            name,
+            uses: { lifecycle },
+            apply(caps) {
+              if (caps.lifecycle.use.id === id) caps.lifecycle.use.onDispose(() => gate.promise);
+            },
+          }),
+      },
+      store,
+    );
+    deps.pluginStatus = () => app.plugins.getStatus();
+    deps.loaded = discovery.loaded;
+    deps.rescanPlugins = discovery.rescan;
+    deps.unloadPlugin = key => {
+      app.plugins.unload(key);
+    };
+    try {
+      await discovery.loadAll();
+      if (id !== name) await app.plugins.register(app.plugins.getPlugin(name)!.definition, {}, id);
+      const manager = createPackageManager(deps);
+      expect((await manager.uninstall(name)).ok).toBe(true);
+      expect(app.plugins.getPlugin(id)?.state).toBe('deactivating');
+      const result = await manager.install(`${name}@1.0.0`);
+      expect(result.ok).toBe(false);
+      expect(toSource(result.message)).toMatch(/上一次卸载.*还没关完.*稍后再装/);
+      expect(JSON.parse(files.get(rootPkg)!).dependencies).toEqual({});
+      gate.resolve();
+      await pluginsSettled(app);
+      expect((await manager.install(name)).ok).toBe(true);
+      expect(discovery.loaded(name)).toBe(true);
+    } finally {
+      gate.resolve();
+      await app.stop();
+    }
+  });
+
   it('目标已进注册表、但主实例激活失败 → 仍回 ok（包已装上），message 按实际状态说明原因', async () => {
     const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
     h.deps.pluginStatus = () => [entry('@scope/foo', 'error', '缺少配置项 apiKey')];
@@ -681,7 +733,8 @@ describe('install（只有一条路径：写根依赖）', () => {
       ['deactivating', '已安装 @scope/foo，仍在激活，结果以插件列表为准'],
       ['pending', '已安装 @scope/foo，尚未激活，正在等待 required 依赖满足'],
     ] as const) {
-      h.deps.pluginStatus = () => [entry('@scope/foo', state)];
+      settled = false;
+      h.deps.pluginStatus = () => [entry('@scope/foo', settled ? state : 'pending')];
       expect(toSource(await createPackageManager(h.deps).install('@scope/foo'))).toEqual({
         ok: true,
         message,
@@ -2401,14 +2454,14 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install')).toBe(false);
   });
 
-  it.each([false, true])('实装核对失败时分别恢复项目清单和锁文件的内容及访问权限，锁文件为符号链接 %s', async link => {
+  it.each([false, true])('实装核对失败时分别恢复项目清单和锁文件的内容及访问权限，两者为符号链接 %s', async link => {
     const root = mkdtempSync(join(tmpdir(), 'aalis-pm-mode-'));
     try {
       const files = [
         { path: join(root, 'package.json'), mode: 0o644, content: '{}\n' },
         { path: join(root, 'package-lock.json'), mode: 0o640, content: '{"lockfileVersion":3}' },
       ];
-      if (link) symlinkSync(join(root, 'lock.json'), files[1].path);
+      if (link) for (const { path } of files) symlinkSync(`${path}.target`, path);
       for (const { path, content, mode } of files) {
         writeFileSync(path, content);
         chmodSync(path, mode);
@@ -2432,6 +2485,10 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       expect(result.ok).toBe(false);
       expect(toSource(result.message)).toContain('demo');
       expect(modesDuringInstall).toEqual([0o600, 0o600]);
+      for (const { path, content } of files) {
+        expect(lstatSync(path).isSymbolicLink()).toBe(link);
+        if (link) expect(readFileSync(`${path}.target`, 'utf8')).toBe(content);
+      }
       expect(files.map(({ path }) => [readFileSync(path, 'utf8'), statSync(path).mode & 0o777])).toEqual(
         files.map(({ content, mode }) => [content, mode]),
       );
@@ -3044,6 +3101,7 @@ it('安装目录的锁拒绝另一个实例并在进程退出后回收', async (
   const lock = join(dir, '.aalis-package-manager.lock');
   const gate = deferred();
   const entered = deferred();
+  const queries: string[] = [];
   function instance(afterLink?: () => void) {
     const { deps } = makeHarness();
     deps.projectRoot = () => dir;
@@ -3052,6 +3110,7 @@ it('安装目录的锁拒绝另一个实例并在进程退出后回收', async (
     deps.proc.readExternalFile = async path => readFileSync(path);
     deps.proc.execFile = async (cmd, args, o) => {
       if (cmd === 'npm') {
+        if (args[0] === 'view') queries.push(args[1]);
         entered.resolve();
         await gate.promise;
         return execute(cmd, args, o);
@@ -3070,31 +3129,37 @@ it('安装目录的锁拒绝另一个实例并在进程退出后回收', async (
   try {
     const first = instance().install('foo');
     await entered.promise;
-    const pid = existsSync(lock) ? readFileSync(lock, 'utf8').trim() : '';
+    const owner = existsSync(lock) ? readFileSync(lock, 'utf8').trim() : '';
     const other = instance().install('bar');
     const busy = await Promise.race([other, new Promise<undefined>(resolve => setTimeout(resolve, 500))]);
     gate.resolve();
     await Promise.all([first, other]);
-    expect(pid).toBe(String(process.pid));
+    expect(owner).toBe(`${process.pid} ${performance.timeOrigin}`);
     expect(toSource(busy)).toEqual({ ok: false, message: '另一个实例正在改这个安装目录，稍后再试' });
     expect(readdirSync(dir)).toEqual([]);
+    writeFileSync(lock, `${process.pid} ${performance.timeOrigin - 1}`);
+    await instance().install('reused');
+    expect(queries).toEqual(['foo', 'reused']);
+    expect(existsSync(lock)).toBe(false);
     writeFileSync(lock, 'invalid');
     expect(toSource((await instance().install('foo')).message)).toContain('ln');
     expect(readFileSync(lock, 'utf8')).toBe('invalid');
     const child = spawnSync(process.execPath, ['-e', '']);
-    writeFileSync(lock, String(process.ppid));
+    const alive = `${process.ppid} ${performance.timeOrigin}`;
+    const exited = `${child.pid} ${performance.timeOrigin - 1}`;
+    writeFileSync(lock, alive);
     expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
-    writeFileSync(lock, String(child.pid));
-    writeFileSync(`${lock}.reclaim`, String(process.ppid));
+    writeFileSync(lock, exited);
+    writeFileSync(`${lock}.reclaim`, alive);
     expect(toSource((await instance().install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
-    expect(readFileSync(lock, 'utf8')).toBe(String(child.pid));
+    expect(readFileSync(lock, 'utf8')).toBe(exited);
     rmSync(`${lock}.reclaim`);
-    const lost = instance(() => writeFileSync(lock, String(process.ppid)));
+    const lost = instance(() => writeFileSync(lock, alive));
     expect(toSource((await lost.install('foo')).message)).toBe('另一个实例正在改这个安装目录，稍后再试');
-    expect(readFileSync(lock, 'utf8')).toBe(String(process.ppid));
+    expect(readFileSync(lock, 'utf8')).toBe(alive);
     expect(readdirSync(dir)).toEqual(['.aalis-package-manager.lock']);
-    writeFileSync(lock, String(child.pid));
-    writeFileSync(`${lock}.reclaim`, String(child.pid));
+    writeFileSync(lock, exited);
+    writeFileSync(`${lock}.reclaim`, exited);
     const receipt = await instance().install('--bad');
     expect(toSource(receipt.message)).toContain('包名');
     expect(existsSync(lock)).toBe(false);

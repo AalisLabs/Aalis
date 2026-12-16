@@ -5,7 +5,7 @@ export function fileBytes(text: string | undefined): Uint8Array {
 }
 
 export function isMarketTempCommand(cmd: string, args: readonly string[]): boolean {
-  return cmd === 'stat' || cmd === 'mktemp' || args.some(a => a.includes('.aalis-package-manager.lock'));
+  return ['stat', 'realpath', 'mktemp'].includes(cmd) || args.some(a => a.includes('.aalis-package-manager.lock'));
 }
 
 /** 模拟市场的文件命令，未提供内存文件表时只返回命令输出。 */
@@ -15,6 +15,7 @@ export function marketFileCommand(
   [source, target]: readonly string[],
   input?: string | Uint8Array,
 ) {
+  if (cmd === 'realpath') return source;
   if (cmd === 'stat') return '644';
   if (!files) return cmd === 'mktemp' ? source : '';
   if (cmd === 'mktemp') {

@@ -123,6 +123,16 @@ describe('作品管理页', () => {
     expect(unpublish).not.toHaveBeenCalled();
   });
 
+  it('没有作品时列表为空，同一目的地的多件作品都显示目的地名称', async () => {
+    const { page, entry, list, get } = fixture();
+    entry.label = '作品站';
+    const work = await get('demo');
+    list.mockResolvedValueOnce([]).mockResolvedValueOnce([work, { ...work, name: 'other' }]);
+    const works = component(page, 'works');
+    expect(await works.data({})).toEqual([]);
+    expect((await works.data({})).map(row => row.destination)).toEqual(['作品站', '作品站']);
+  });
+
   it('目的地读取失败时那一行写出原因', async () => {
     const { page, list } = fixture();
     list.mockRejectedValueOnce(new Error('Cloudflare 列部署失败（HTTP 400）：8000024 Invalid list options'));

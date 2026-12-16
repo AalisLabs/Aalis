@@ -39,11 +39,6 @@ interface SidecarOptions {
   /** 侧车目录（绝对路径） */
   dir: string;
   port: number;
-  /**
-   * 本进程 pid：侧车发现父进程不是它（本进程已退出，侧车被系统收养）就自行退出。前提是 process 服务直接启动
-   * 侧车、中间没有别的进程（plugin-process-local 如此）
-   */
-  parentPid: number;
   /** 侧车地址上是否已有侧车在答 /health；signal 中止时探测随之停下 */
   probe(signal: AbortSignal): Promise<boolean>;
   log: { info(msg: string): void; warn(msg: string): void; debug(msg: string): void };
@@ -125,8 +120,9 @@ export function superviseSidecar(o: SidecarOptions): Sidecar {
     `${o.dir}/models/current`,
     '--port',
     String(o.port),
+    // process 服务直接启动侧车，侧车发现父进程已换就自行退出。
     '--parent-pid',
-    String(o.parentPid),
+    String(process.pid),
   ];
 
   let state: SidecarState = { kind: 'starting', since: Date.now(), restarts: 0 };

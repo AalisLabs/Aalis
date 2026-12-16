@@ -66,6 +66,7 @@ export type ValidateResult =
 | `normalizeCronExpr` | `(input: string) => string \| null` | 别名（`@daily` 等）展开为 5 字段；`@every` 原样；不识别返回 null |
 | `parseCronField` | `(field, min, max) => Set<number>` | 解析单字段命中集合，支持 `*` `*/5` `1-5` `1,3,5` `1-30/5` `0/15` |
 | `dateFieldsInTimeZone` | `(date, timeZone?) => {minute,hour,day,month,weekday}` | 按时区拆 Date 为 cron 字段数字 |
+| `compileCron` | `(normalized, timeZone?) => {fields, minutes, matchesHour}` | 将标准化的五字段表达式编译为时区字段读取函数、分钟集合与时、日、月、星期的联合判定 |
 | `matchesCron` | `(expr, date, timeZone?) => boolean` | 判断某时刻是否命中（不处理 `@every`） |
 | `parseEverySeconds` | `(input: string) => number` | 把 `@every 30s/5m/2h` 解析为秒；不识别返回 0 |
 | `validateCronExpr` | `(input) => ValidateResult` | 见 §2.2 |
@@ -189,11 +190,11 @@ export default definePlugin({
 - **回补只在进程活着时发生**：休眠唤醒 / 长阻塞后的补跑上限 5 分钟，且同一分钟只补一次（不会重复触发）；handler 因此可能在整分钟之后几秒甚至几分钟才被调用，别把「被调用的时刻」当成表达式命中的时刻。
 - **墙钟回拨按当前时刻重锚**：若 tick 发现当前整分钟早于已求值过的最后一分钟（NTP 校正 / 手动改表），引擎 warn 一条「检测到墙钟回拨，按当前时刻重锚，回拨跨过的分钟不补跑」并把锚点退到当前分钟的前一分钟——当前这一分钟照常求值一次，回拨跨过的分钟不做补跑（也不会因锚点停在未来而静默停摆）；注意墙钟重新走过那段时间时命中的分钟会再触发一次，引擎不对此去重。
 - **`@every` 不参与 cron 匹配也不认时区**：`matchesCron`/`normalizeCronExpr` 对 `@every` 直接放过/原样返回（`packages/util-cron/src/index.ts`），间隔从注册时刻起算、`timeZone` 对它无意义。
-- **`nextFireTime` 有上限**：cron 在 `lookaheadMinutes`（默认 366×24×60 ≈ 一年零一天）内没命中就返回 `null`，极稀疏的表达式（如 `2/30` 月）可能落空。
+- **`nextFireTime` 有上限**：引擎按指定时区查找。当前小时、日、月或星期不匹配时，引擎跳到下一个当地整点。若期间有夏令时切换使当地日期或小时提前变化，引擎逐分钟检查这段时间。cron 在 `lookaheadMinutes`（默认 366×24×60 ≈ 一年零一天）内没命中就返回 `null`，极稀疏的表达式（如 `2/30` 月）可能落空。
 - **进程内、非持久化**：所有订阅都是内存 timer，进程重启即丢；持久化任务定义、重启恢复属上层（scheduler/workflow 各自落盘后重新 `subscribe`）。**进程停机期间错过的触发不会补跑**（回补只覆盖进程活着但 tick 晚到的情形，且上限 5 分钟）。
 - **`day` 与 `weekday` 取交集而非并集**：`matchesCron` 用 `&&` 串联五个字段（`packages/util-cron/src/index.ts`），与 Vixie cron「日/周谁限定取并集」的传统行为**不同**——同时写日和周会变成「既是某日又是某周几」才触发。
 - **字段越界被静默夹取**：`parseCronField` 把范围夹到 `[min,max]`（`packages/util-cron/src/index.ts`），如分钟字段 `1-100` 不会塞入 60-99；但**整字段解析为空集**会在 `validate` 阶段被拒，不会生成死任务。
-- **`午夜 hour=24` 的修正**：用 IANA 时区且 `hour12=false` 时 Intl 午夜可能返回 `"24"`，已换回 `0` 以匹配 cron 0-23（`dateFieldsInTimeZone`，`packages/util-cron/src/index.ts`）；自实现 provider 需一并处理此归一。
+- **午夜的小时数**：`dateFieldsInTimeZone` 使用 `hourCycle: 'h23'`，午夜为 0。其他提供者也应按 0 到 23 点匹配。
 
 ## 8. 交叉链接
 

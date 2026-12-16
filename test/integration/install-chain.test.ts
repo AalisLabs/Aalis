@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -28,7 +28,8 @@ const pexec = promisify(execFile);
 
 // 探测必须在**顶层**做，不能放 beforeAll：`it.runIf(cond)` 在收集阶段就求值，
 // 那时 beforeAll 还没跑，条件恒为初始值，联网用例会被无声跳过（踩过一次）。
-const root = mkdtempSync(join(tmpdir(), 'aalis-install-chain-'));
+// 回滚凭据里记的是真实路径，macOS 的临时目录经符号链接进入
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-install-chain-')));
 const npmDir = mkdtempSync(join(tmpdir(), 'aalis-install-chain-npm-'));
 const emptyUserconfig = join(npmDir, 'npmrc');
 /** npm 不让同一个文件既当 userconfig 又当 globalconfig */

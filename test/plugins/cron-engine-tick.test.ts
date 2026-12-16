@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CronEngine, cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { dateFieldsInTimeZone, matchesCron } from '../../packages/util-cron/src/index.js';
+import { stream } from '../helpers/interleave.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -210,3 +212,96 @@ describe('cron-engine 整分钟 tick', () => {
     });
   });
 });
+
+function byMinute(expr: string, from: Date, count: number, timeZone?: string) {
+  const start = new Date(from);
+  start.setSeconds(0, 0);
+  start.setMinutes(start.getMinutes() + 1);
+  for (let i = 0; i < count; i++) {
+    const date = new Date(start.getTime() + i * MIN);
+    if (matchesCron(expr, date, timeZone)) return date.getTime();
+  }
+  return null;
+}
+
+it('按小时查找与逐分钟匹配在随机时区、表达式、起点和查找范围下逐个一致', async () => {
+  await withEngine(T0, ({ engine }) => {
+    const random = stream(20261217).int;
+    const zones = [
+      undefined,
+      'UTC',
+      'America/New_York',
+      'Australia/Lord_Howe',
+      'Asia/Kolkata',
+      'Asia/Kathmandu',
+      'Pacific/Chatham',
+    ];
+    for (let i = 0; i < 120; i++) {
+      const timeZone = zones[random(zones.length)];
+      const from = new Date(T0 + random(366 * 24 * 60 * MIN));
+      const count = random(180) + 1;
+      const f = dateFieldsInTimeZone(new Date(from.getTime() + random(count) * MIN), timeZone);
+      const minute = [String(random(60)), '*/7', '0,15,59', '5-55/10'][random(4)];
+      const hour = [String(f.hour), '*', '1-19/3', String(random(24))][random(4)];
+      const expr = [
+        minute,
+        hour,
+        random(2) ? f.day : '*',
+        random(2) ? f.month : '*',
+        random(2) ? f.weekday || 7 : '*',
+      ].join(' ');
+      expect(
+        engine.nextFireTime(expr, from, count, { timeZone }),
+        `${expr} ${timeZone} ${from.toISOString()} ${count}`,
+      ).toBe(byMinute(expr, from, count, timeZone));
+    }
+  });
+});
+
+it.each([
+  ['Pacific/Chatham', '2025-09-27T13:30Z', '45 3 * * 7', '2025-09-27T14:00Z'],
+  ['Pacific/Chatham', '2025-04-05T13:30Z', '45 2 * * 0', '2025-04-05T14:00Z'],
+  ['America/New_York', '2025-11-02T05:55Z', '0 1 * * *', '2025-11-02T06:00Z'],
+  ['Australia/Lord_Howe', '2025-10-04T15:15Z', '30 2 * * *', '2025-10-04T15:30Z'],
+  ['Asia/Kathmandu', '2025-06-30T18:09Z', '0 0 1 7 2', '2025-06-30T18:15Z'],
+])('%s 从 %s 查到夏令时或日期边界，最后一分钟仍在查找范围内', async (timeZone, start, expr, hit) => {
+  await withEngine(T0, ({ engine }) => {
+    const from = new Date(start);
+    const count = (Date.parse(hit) - from.getTime()) / MIN;
+    expect(byMinute(expr, from, count, timeZone)).toBe(Date.parse(hit));
+    expect(engine.nextFireTime(expr, from, count - 1, { timeZone })).toBeNull();
+    expect(engine.nextFireTime(expr, from, count, { timeZone })).toBe(Date.parse(hit));
+  });
+});
+
+it('45 分钟偏移的时区按当地零点触发', async () => {
+  await withEngine(T0, ({ engine }) => {
+    const from = new Date('2025-06-30T17:15Z');
+    const next = engine.nextFireTime('0 0 * * *', from, 120, { timeZone: 'Asia/Kathmandu' });
+    expect(next).toBe(Date.parse('2025-06-30T18:15Z'));
+  });
+});
+
+it('查找范围只有最后一个有效分钟时，不读取范围外的时间', async () => {
+  await withEngine(T0, ({ engine }) => {
+    const from = new Date(8_640_000_000_000_000 - MIN);
+    expect(engine.nextFireTime('0 1 * * *', from, 1, { timeZone: 'UTC' })).toBeNull();
+  });
+});
+
+it.each(['0 0 2 * *', '0 0 * 2 *', '0 0 * * 5'])('当地零点的日期、月份或星期不满足 %s 时不触发', async expr => {
+  await withEngine(T0, ({ engine }) => {
+    expect(engine.nextFireTime(expr, new Date('2025-12-31T15:55Z'), 10, { timeZone: 'Asia/Shanghai' })).toBeNull();
+  });
+});
+
+it('带时区的年度任务在 100 毫秒内找到下一年元旦', async () => {
+  await withEngine(T0, ({ engine }) => {
+    const from = new Date('2025-12-31T16:00:00Z');
+    const start = performance.now();
+    const next = engine.nextFireTime('@yearly', from, undefined, { timeZone: 'Asia/Shanghai' });
+    const elapsed = performance.now() - start;
+    expect(next).toBe(Date.parse('2026-12-31T16:00:00Z'));
+    expect(elapsed).toBeLessThanOrEqual(100);
+  });
+}, 60000);

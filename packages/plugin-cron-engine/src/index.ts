@@ -20,7 +20,7 @@ import { type CronEngine, type CronSubscribeOptions, cronEngine, type ValidateRe
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
-import { matchesCron, validateCronExpr } from '@aalis/util-cron';
+import { compileCron, matchesCron, validateCronExpr } from '@aalis/util-cron';
 import { t } from './texts.js';
 
 interface CronSubscription {
@@ -184,9 +184,19 @@ function startEngine({ provide, logger, lifecycle }: Caps): void {
       const start = new Date(from);
       start.setSeconds(0, 0);
       start.setMinutes(start.getMinutes() + 1); // 下一整分钟起
-      for (let i = 0; i < lookaheadMinutes; i++) {
-        const candidate = new Date(start.getTime() + i * 60_000);
-        if (matchesCron(v.normalized, candidate, tz)) return candidate.getTime();
+      const cron = compileCron(v.normalized, tz);
+      for (let i = 0; i < lookaheadMinutes; ) {
+        const candidate = new Date(start.getTime() + i * MINUTE_MS);
+        const f = cron.fields(candidate);
+        if (cron.matchesHour(f)) {
+          if (cron.minutes.has(f.minute)) return candidate.getTime();
+          i++;
+        } else {
+          // 有的时区在当地 02:45 切换夏令时。只跳过确认仍在同一小时里的分钟。
+          const step = Math.min(60 - f.minute, Math.ceil(lookaheadMinutes - i));
+          const last = cron.fields(new Date(candidate.getTime() + (step - 1) * MINUTE_MS));
+          i += last.day === f.day && last.hour === f.hour ? step : 1;
+        }
       }
       return null;
     },

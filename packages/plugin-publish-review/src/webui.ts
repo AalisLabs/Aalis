@@ -133,29 +133,28 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
           },
         ],
         async data() {
-          const providers = entries();
-          const managed = providers.map(entry => ({ entry, management: entry.use.management }));
+          const managed = entries().map(entry => ({ entry, management: entry.use.management }));
           const lists = await Promise.allSettled(managed.map(({ management }) => management.list()));
-          return lists.flatMap<TableRow>((result, index) => {
+          return lists.flatMap<TableRow>((r, index) => {
+            if (r.status === 'fulfilled' && r.value.length === 0) return [];
             const { entry, management } = managed[index];
-            if (result.status === 'rejected')
+            const destination = destinationLabel(entry);
+            if (r.status === 'rejected')
               return [
                 {
                   id: `error:${entry.id}`,
-                  name: t('readFailed', {
-                    reason: result.reason instanceof Error ? result.reason.message : String(result.reason),
-                  }),
-                  destination: destinationLabel(entry),
+                  name: t('readFailed', { reason: r.reason instanceof Error ? r.reason.message : String(r.reason) }),
+                  destination,
                   version: '',
                   updatedAt: '',
                   url: '',
                   canUnpublish: false,
                 },
               ];
-            return result.value.map(work => ({
+            return r.value.map(work => ({
               id: workKey(entry.id, management.identity, work),
               name: work.name,
-              destination: destinationLabel(entry),
+              destination,
               version: work.version,
               updatedAt: work.updatedAt ?? '',
               url: work.url,

@@ -436,13 +436,16 @@ it('一次性任务未能写入执行记录时不投递，也不把失败记成�
   expect((await pages.act('scheduler', 'triggerJob', { rowKey: 'probe' })).status).not.toBe(200);
 });
 
-it('写入失败的一次性任务不会在保存其他任务时记为已执行', async () => {
-  const { svc, mem } = await boot([{ ...basic, runAt: soon }]);
+it('一次性任务写入失败后保存其他任务不记为执行过，再次执行成功后撤回提示', async () => {
+  const { svc, mem, pages } = await boot([{ ...basic, runAt: soon }]);
   vi.spyOn(mem.service, 'writeFile').mockRejectedValueOnce(new Error('ENOSPC'));
   await svc.triggerJob('probe');
   svc.addJob({ ...basic, name: 'another', interval: 5 });
   await vi.advanceTimersByTimeAsync(0);
   expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({});
+  expect(pages.notices().map(n => n.id)).toEqual(['unscheduled:probe']);
+  expect(await svc.triggerJob('probe')).toBe(true);
+  expect(pages.notices()).toEqual([]);
 });
 
 it('动态一次性任务从存档删除之前不投递，写入途中不能再次手动触发', async () => {
@@ -878,6 +881,39 @@ it('服务拒绝带非法时区的 cron 新增和替换，固定间隔不受时�
   expect(messages).toEqual(['first']);
 });
 
+it.each(['写入期间', '开始事件中'])('改期后的静态任务在%s取消，恢复原配置不重发已执行的那次', async when => {
+  const runAt = '2030-03-08T00:00:00Z';
+  const onceFired = { [basic.name]: runAt };
+  const mem = memoryStorage({ [path]: JSON.stringify({ jobs: [], onceFired }) });
+  const { svc, app, messages, host } = await boot([{ ...basic, runAt: soon }], mem);
+  if (when === '写入期间') {
+    const gate = delayWrites(mem);
+    const running = svc.triggerJob(basic.name);
+    svc.removeJob(basic.name);
+    gate.resolve();
+    expect(await running).toBe(false);
+  } else {
+    const off = host.events.use.on('scheduler:job:start', () => {
+      svc.removeJob(basic.name);
+    });
+    expect(await svc.triggerJob(basic.name)).toBe(false);
+    off();
+  }
+  await vi.advanceTimersByTimeAsync(1);
+  expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual(onceFired);
+  await app.plugins.reload(schedulerPlugin.name, { config: { jobs: [{ ...basic, runAt }] } });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(messages).toEqual([]);
+});
+
+it('登记停用的带时区月任务用时少于一秒', async () => {
+  const { svc } = await boot();
+  const start = performance.now();
+  svc.addJob({ ...basic, enabled: false, cron: '0 0 1 * *', timeZone: 'Asia/Shanghai' });
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(svc.getJobs()).toMatchObject([{ name: basic.name, enabled: false }]);
+});
+
 it.each(['写入期间', '开始事件中'])('静态任务记账%s永久删除目标时撤回本次记录，不影响其他记录', async when => {
   const mem = memoryStorage({ [path]: JSON.stringify({ jobs: [], onceFired: { other: soon } }) });
   const { app, svc, messages, host } = await boot([{ ...basic, sessionId: generatedId, runAt: soon }], mem);
@@ -912,11 +948,15 @@ it.each(['写入期间', '开始事件中'])('动态任务在%s发现目标已�
       generation.mockReturnValue(1);
     });
   }
+  await vi.advanceTimersByTimeAsync(0);
+  const write = vi.spyOn(mem.service, 'writeFile');
   const running = svc.triggerJob(basic.name);
   if (when === '写入期间') generation.mockReturnValue(1);
   expect(await running).toBe(false);
   await app.plugins.reload(schedulerPlugin.name);
   expect(messages).toEqual([]);
+  // 记账移除动态任务和清理失效目标各写一次，不为同名静态任务另写。
+  expect(write).toHaveBeenCalledTimes(2);
   expect(JSON.parse(mem.files.get(path) ?? '{}')).toEqual({ jobs: [], onceFired });
 });
 
@@ -969,12 +1009,14 @@ it('删除工具找不到任务时说明原因并保留其他任务的状态', a
 it('手动重跑已完成的静态任务时删除目标，保留上一次投递的记录', async () => {
   const { app, host, svc, mem, messages } = await boot([{ ...basic, sessionId: generatedId, runAt: soon }]);
   expect(await svc.triggerJob(basic.name)).toBe(true);
+  const write = vi.spyOn(mem.service, 'writeFile');
   host.events.use.on('scheduler:job:start', async () => {
     await app.bind({ sessionManager }).sessionManager.use.deleteSession(generatedId);
   });
   expect(await svc.triggerJob(basic.name)).toBe(false);
   await app.plugins.reload(schedulerPlugin.name);
   expect(messages).toEqual(['first']);
+  expect(write).not.toHaveBeenCalled();
   expect(JSON.parse(mem.files.get(path)!).onceFired).toEqual({ [basic.name]: soon });
 });
 

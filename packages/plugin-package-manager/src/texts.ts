@@ -37,6 +37,7 @@ const SOURCE = {
   installedNeedsRestart: '已安装 {target}，未能确认运行中的版本与实装版本一致，请重启后使用',
   npmRestoreFailed: '{reason}。这些文件还原失败，请手动恢复：{items, list}',
   restoreFailedItem: '{path}（{error}）',
+  uninstallClosing: '{target} 上一次卸载的实例还没关完，请稍后再装',
   directoryBusy: '另一个实例正在改这个安装目录，稍后再试',
   snapshotUnreadable: '没有改动，无法保存 {path} 的回滚快照，原因是 {error}',
   installMismatch: '安装结果不符，未能确认 {spec} 已装入安装目录并写入根依赖',

@@ -631,20 +631,24 @@ export function createPackageManager(
 
   const removeFile = (path: string) => proc.execFile('rm', ['-f', path], { timeout: 10_000 });
 
-  /** ln 独占发布完整的 PID 文件。回收时先独占回收权再复核 PID，避免两个回收者先后删掉对方刚拿到的锁。 */
+  const lockOwner = `${process.pid} ${performance.timeOrigin}`;
+  /** ln 独占发布包含进程号与启动时间的锁。回收时先独占回收权再复核持锁者，避免两个回收者先后删掉对方刚拿到的锁。 */
   async function acquire(path: string, candidate: string): Promise<boolean> {
     try {
       await proc.execFile('ln', [candidate, path], { timeout: 10_000 });
       return true;
     } catch (err) {
       const owner = await deps.readText(path);
-      const pid = Number(owner);
+      if (owner === lockOwner) return false;
+      const pid = Number(owner?.split(' ', 1)[0]);
       if (!Number.isSafeInteger(pid) || pid <= 0) throw err;
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
+      if (pid !== process.pid) {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false;
+        }
       }
       const reclaim = `${path}.reclaim`;
       if (!(await acquire(reclaim, candidate))) return false;
@@ -666,7 +670,7 @@ export function createPackageManager(
     try {
       const candidate = await temporary(path);
       try {
-        await proc.execFile('tee', [candidate], { input: String(process.pid), timeout: 10_000 });
+        await proc.execFile('tee', [candidate], { input: lockOwner, timeout: 10_000 });
         locked = await acquire(path, candidate);
       } finally {
         await removeFile(candidate);
@@ -812,7 +816,8 @@ export function createPackageManager(
         const { stdout } = await proc.execFile('stat', ['-L', ...format, path], { timeout: 10_000 });
         const mode = stdout.trim();
         if (!/^[0-7]{1,4}$/.test(mode)) return snapshotUnreadable(path, `stat: ${mode}`);
-        files.push({ path, content, mode });
+        const { stdout: target } = await proc.execFile('realpath', [path], { timeout: 10_000 });
+        files.push({ path: target.replace(/\n$/, ''), content, mode });
       } catch (err) {
         return snapshotUnreadable(path, err);
       }
@@ -1026,6 +1031,8 @@ export function createPackageManager(
     const snapshot = await snapshotProject(root);
     if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
     const target = stripVersion(npmPkg);
+    if (deps.pluginStatus().some(p => p.name === target && p.state === 'deactivating'))
+      return { ok: false, message: t('uninstallClosing', { target }) };
     const before = deps.loaded(target) ? await readRunningVersion(target) : undefined;
     const stopped = await npmOnTree(['install', npmPkg, ...INSTALL_FLAGS], root, snapshot, STRICT_PEERS_ENV);
     if (stopped) return { ok: false, message: stopped };
@@ -1470,21 +1477,16 @@ export function createPackageManager(
       return { ok: false, message: t('breaksDependents', { dependents }) };
     }
 
-    let instanceIds: string[];
-    try {
-      const snapshot = await snapshotProject(root);
-      if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
-      const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
-      if (stopped) return { ok: false, message: stopped };
-      if ((await rootHas(root, pluginName)) !== false)
-        return mismatch(snapshot, root, t('uninstallMismatch', { name: pluginName }));
-      // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
-      // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
-      instanceIds = held ? [] : instanceIdsFor(pluginName);
-      for (const id of instanceIds) deps.unloadPlugin(id);
-    } catch (err) {
-      return { ok: false, message: textOf(err) };
-    }
+    const snapshot = await snapshotProject(root);
+    if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
+    const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
+    if (stopped) return { ok: false, message: stopped };
+    if ((await rootHas(root, pluginName)) !== false)
+      return mismatch(snapshot, root, t('uninstallMismatch', { name: pluginName }));
+    // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
+    // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
+    const instanceIds = held ? [] : instanceIdsFor(pluginName);
+    for (const id of instanceIds) deps.unloadPlugin(id);
     log.info(`${pluginName}: 已从根依赖与 node_modules 移除`);
     if (held) return { ok: true, message: t('uninstalledNameTakenByHost', { name: pluginName }) };
     // 包已经卸掉了，配置文件没写成不改变这一点：回执照样 ok，写明原因与残留

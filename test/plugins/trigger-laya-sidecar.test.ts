@@ -127,7 +127,6 @@ function start(opts: { taken?: boolean; process?: ProcessService | null } = {}):
     },
     dir: DIR,
     port: 17878,
-    parentPid: 999,
     probe: async signal => {
       h.probe.calls++;
       h.probe.signal = signal;
@@ -248,6 +247,45 @@ describe('托管侧车：被选中后按需启动', () => {
     history.resolve([]);
     expect(await pending).toBe(false);
     expect(requests).toEqual(['GET /health']);
+  });
+
+  async function openCircuitWithPendingRequest(options: Parameters<typeof setup>[0]) {
+    const { children, send } = await setup(options);
+    await send();
+    children[0].ready();
+    const pending = send({ sessionId: 'slow' });
+    await settle();
+    for (const sessionId of ['a', 'b', 'c', 'open']) await send({ sessionId });
+    return { pending, send };
+  }
+
+  it.each([29_999, 30_000])('取完历史时熔断已过 %i 毫秒，按此刻是否到期决定是否评分', async elapsed => {
+    const history = deferred<never[]>();
+    const score = vi.fn(async () => new Response(null, { status: 503 }));
+    const { pending } = await openCircuitWithPendingRequest({
+      history: vi.fn(async () => []).mockReturnValueOnce(history.promise),
+      score,
+    });
+    expect(score).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(elapsed);
+    history.resolve([]);
+    await pending;
+    expect(score).toHaveBeenCalledTimes(elapsed < 30_000 ? 3 : 4);
+  });
+
+  it.each([422, 413, 200])('熔断前发出的请求迟到返回 %i 时只有成功判定能提前解除熔断', async status => {
+    const slow = deferred<Response>();
+    const score = vi.fn(async () => new Response(null, { status: 503 })).mockReturnValueOnce(slow.promise);
+    const { pending, send } = await openCircuitWithPendingRequest({ score });
+    expect(score).toHaveBeenCalledTimes(4);
+    slow.resolve(Response.json(status === 200 ? { logit: 1, threshold: 0 } : { code: 'bad_text' }, { status }));
+    await pending;
+    await vi.advanceTimersByTimeAsync(29_999);
+    await send();
+    expect(score).toHaveBeenCalledTimes(status === 200 ? 5 : 4);
+    await vi.advanceTimersByTimeAsync(1);
+    await send();
+    expect(score).toHaveBeenCalledTimes(status === 200 ? 6 : 5);
   });
 
   it.each(['响应', '异常', '成功'])('上一进程的迟到%s不改变当前进程的熔断计数', async kind => {
@@ -417,7 +455,7 @@ describe('托管侧车：启动进程与就绪', () => {
       '--port',
       '17878',
       '--parent-pid',
-      '999',
+      String(process.pid),
     ]);
     expect(c.opts?.cwd).toBe(DIR);
     expect(c.opts?.maxBuffer, 'wait() 只用退出码，不替常驻进程暂存输出').toBe(1);

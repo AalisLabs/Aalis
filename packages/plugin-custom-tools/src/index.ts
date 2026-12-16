@@ -345,7 +345,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     if (level.place === undefined) return { dir: folder, remove };
     const promote = () =>
       changeFolder([level, global], async () => {
-        checkClash(name, undefined, { pluginName: self, place: level.place });
+        await checkClash(name, global, { level, folder });
         await currentTool(folder, name);
         await moveWithin(level.dir, folder, globalDir);
       });
@@ -416,29 +416,31 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return place === undefined ? undefined : projectLevels.get(place);
   }
 
-  type Entry = ReturnType<typeof caps.tools.use.getAll>[number];
-  /** 检查落到 place 这一级之后会与之撞名的登记（except 那一级的除外）：落全局的看全部同名的，落项目的看处处可见的与这个项目的 */
-  function checkClash(name: string, place: string | undefined, except?: Pick<Entry, 'pluginName' | 'place'>): void {
+  type Target = { entry: ReturnType<typeof caps.tools.use.getAll>[number]; folder: string; level: Level };
+  /** 落全局的看全部项目，落项目的看全局与本项目。提升只排除要挪走的那个文件夹。 */
+  async function checkClash(name: string, { place }: Level, source?: Pick<Target, 'level' | 'folder'>) {
+    // 新建时 projectOf 已同步项目，提升时在这里同步。
+    if (source) syncProjects();
+    if (place === undefined) await Promise.all(Array.from(projectLevels.values(), project => project.follower.ready));
+    const clash = (from: string) => new Error(`已有同名的工具 ${name}（来自 ${from}），换一个名字`);
     const hit = caps.tools.use
       .getAll()
       .find(
         entry =>
           entry.name === name &&
-          !(except && entry.pluginName === except.pluginName && entry.place === except.place) &&
+          !(source && entry.pluginName === self && entry.place === source.level.place) &&
           (place === undefined || entry.place === undefined || entry.place === place),
       );
-    if (hit)
-      throw new Error(
-        `已有同名的工具 ${name}（来自 ${hit.pluginName}${hit.place ? `，只在 ${hit.place}` : ''}），换一个名字`,
-      );
+    if (hit) throw clash(`${hit.pluginName}${hit.place ? `，只在 ${hit.place}` : ''}`);
+    if (!source) return;
+    // 同级重名的后一个定义没有登记，移走前一个就会生效。
+    for (const folder of await listFolders(source.level.dir)) {
+      if (folder === source.folder) continue;
+      const other = await readFolder(folder);
+      if (other && 'def' in other && other.def.declaration.name === name) throw clash(folder);
+    }
   }
 
-  async function checkCreateClash(name: string, level: Level) {
-    if (level === global) await Promise.all(Array.from(projectLevels.values(), project => project.follower.ready));
-    checkClash(name, level.place);
-  }
-
-  type Target = { entry: Entry; folder: string; level: Level };
   const missingTool = JSON.stringify({ ok: false, message: '工具不存在' });
   /** 只查本会话可见的登记，先按 alias，再按原名（自己的优先）。 */
   function onTool(act: (target: Target, ctx: ToolCallContext, args: Record<string, unknown>) => Promise<string>) {
@@ -464,9 +466,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     };
   }
 
-  /** 超过单个文件的大小上限时抛错 */
+  const tooLarge = (file: string, size: number) => new Error(`${file} 超出大小上限 ${size}B > ${cfg.maxFileBytes}B`);
   function checkSize(what: string, size: number): void {
-    if (size > cfg.maxFileBytes) throw new Error(`${what} 超出大小上限 ${size}B > ${cfg.maxFileBytes}B`);
+    if (size > cfg.maxFileBytes) throw tooLarge(what, size);
   }
 
   /** 校验定义并写成 tool.yaml 的原文 */
@@ -528,7 +530,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       let yaml: string | undefined;
       if (creating) {
         if (level === global) syncProjects();
-        await checkCreateClash(change.name, level);
+        await checkClash(change.name, level);
         if (writes.length && (await readFolder(folder))) throw new Error('tool.yaml 已存在');
         yaml = change.yaml;
       } else {
@@ -625,7 +627,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const yaml = yamlOf({ name, description, ...(parameters !== undefined && { parameters }), command });
         const target = projectOf(callCtx.sessionId) ?? global;
         const folder = join(target.dir, name);
-        await checkCreateClash(name, target);
+        await checkClash(name, target);
         await writeTool(callCtx, target, folder, { name, yaml, files });
         return JSON.stringify({ ok: true, message: `工具 "${name}" 已创建在 ${folder}，${NEXT_TURN}` });
       } catch (err) {
@@ -704,17 +706,18 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: onTool(async ({ entry, folder, level }, callCtx) => {
+    handler: onTool(async (target, callCtx) => {
+      const { entry, folder, level } = target;
       if (entry.place === undefined) return JSON.stringify({ error: `工具 ${entry.name} 已经在全局` });
       const to = join(globalDir, basename(folder));
       const ends: ReachRequest[] = [
         { effect: 'write', path: folder, whole: true },
         { effect: 'write', path: to, whole: true },
       ];
-      checkClash(entry.name, undefined, entry);
+      await checkClash(entry.name, global, target);
       const view = await openLocal(callCtx, ends);
       await changeFolder([level, global], async () => {
-        checkClash(entry.name, undefined, entry);
+        await checkClash(entry.name, global, target);
         await currentTool(folder, entry.name);
         await view.move(folder, to);
       });
@@ -741,7 +744,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const path = join(folder, FILE);
       const view = await openLocal(callCtx, [{ effect: 'read', path }]);
       const yaml = await readLocalFileWithin(view, path, cfg.maxFileBytes);
-      if (typeof yaml === 'number') checkSize(FILE, yaml);
+      if (typeof yaml === 'number') throw tooLarge(FILE, yaml);
       const text = yaml.toString();
       const current: unknown = parseYaml(text);
       if (isRecord(current) && current.name !== entry.name) throw new Error('工具定义已变化，请重新查看');

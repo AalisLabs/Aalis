@@ -703,12 +703,13 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 发送调度消息 ──
 
-  function canDeliver(rt: JobRuntime, recordingStatic = false): boolean {
+  function canDeliver(rt: JobRuntime, record?: { previous: string | undefined }): boolean {
     const { name, runAt } = rt.config;
     if (runtimes.get(name) === rt && !skipDeletedTarget(rt)) return true;
-    // 手动重跑已完成的任务时，保留上一次的记录。
-    if (recordingStatic && onceFired.get(name) === runAt) {
-      onceFired.delete(name);
+    // 只撤回这次写入，改期前已执行的那次仍要保留。
+    if (record && onceFired.get(name) === runAt) {
+      if (record.previous === undefined) onceFired.delete(name);
+      else onceFired.set(name, record.previous);
       writes.request();
     }
     return false;
@@ -744,8 +745,9 @@ async function run(caps: Caps): Promise<void> {
     jobsPage.invalidate();
 
     const fromConfig = configJobNames.has(jobName);
-    const once =
-      !!rt.config.runAt && (!fromConfig || (validTime(rt.config.runAt) && onceFired.get(jobName) !== rt.config.runAt));
+    const previous = fromConfig && rt.config.runAt ? onceFired.get(jobName) : undefined;
+    const once = !!rt.config.runAt && (!fromConfig || (validTime(rt.config.runAt) && previous !== rt.config.runAt));
+    const record = once && fromConfig ? { previous } : undefined;
     try {
       if (once) {
         if (writes.refused) {
@@ -755,7 +757,7 @@ async function run(caps: Caps): Promise<void> {
           pendingFires.push(rt.config);
           writes.request();
           await writes.flushed();
-          if (!canDeliver(rt, fromConfig)) return false;
+          if (!canDeliver(rt, record)) return false;
           if (fromConfig ? onceFired.get(jobName) !== rt.config.runAt : dynamicJobs.has(jobName)) {
             rt.lastResult = t('recordFailed');
             markUnscheduled(jobName, rt.lastResult);
@@ -764,11 +766,11 @@ async function run(caps: Caps): Promise<void> {
         }
         if (rt.timer) clearTimeout(rt.timer);
         rt.timer = null;
-        clearUnscheduled(jobName);
+        clearNotice(unscheduled, jobName);
       }
       logger.use.info(`执行任务: ${jobName}`);
       await events.use.emit('scheduler:job:start', jobName);
-      if (!canDeliver(rt, once && fromConfig)) return false;
+      if (!canDeliver(rt, record)) return false;
 
       const message: IncomingMessage = {
         content: rt.config.content,
@@ -829,9 +831,9 @@ async function run(caps: Caps): Promise<void> {
 
   /** cron 订阅不上、固定间隔无效，永远不会运行的任务各一条提示：任务重排或删掉时撤回 */
   const unscheduled = new Map<string, NoticeHandle>();
-  function clearUnscheduled(name: string): void {
-    unscheduled.get(name)?.clear();
-    unscheduled.delete(name);
+  function clearNotice(notices: Map<string, NoticeHandle>, name: string): void {
+    notices.get(name)?.clear();
+    notices.delete(name);
   }
 
   /**
@@ -844,10 +846,6 @@ async function run(caps: Caps): Promise<void> {
   }
   /** 配置文件里目标会话删过的任务各一条指向配置的提示（见 configTargetRetired）：任务删掉时撤回 */
   const retiredTargets = new Map<string, NoticeHandle>();
-  function clearRetiredTarget(name: string): void {
-    retiredTargets.get(name)?.clear();
-    retiredTargets.delete(name);
-  }
   /**
    * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务比收下时记下的删过次数与会话管理此刻记的（generationOf，跟会话表
    * 一起存着），不相等即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
@@ -866,7 +864,7 @@ async function run(caps: Caps): Promise<void> {
   function configTargetRetired(rt: JobRuntime): boolean {
     const { name, sessionId, enabled } = rt.config;
     const retired = sessionRetired(sessionId);
-    if (!retired || !enabled) clearRetiredTarget(name);
+    if (!retired || !enabled) clearNotice(retiredTargets, name);
     else if (!retiredTargets.has(name)) {
       logger.use.warn(`配置文件里的任务 ${name} 指着的会话 ${sessionId} 已删除，到点不执行`);
       retiredTargets.set(
@@ -1004,7 +1002,7 @@ async function run(caps: Caps): Promise<void> {
             return;
           }
           void executeJob(rt);
-        }, wait) as unknown as ReturnType<typeof setInterval>;
+        }, wait);
       };
       arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_TIMEOUT_MS)));
     }
@@ -1188,8 +1186,8 @@ async function run(caps: Caps): Promise<void> {
     stopSchedule(rt);
     runtimes.delete(name);
     dynamicJobs.delete(name);
-    clearUnscheduled(name);
-    clearRetiredTarget(name);
+    clearNotice(unscheduled, name);
+    clearNotice(retiredTargets, name);
   }
 
   provide.use(scheduler, service);

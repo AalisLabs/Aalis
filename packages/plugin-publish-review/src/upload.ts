@@ -124,7 +124,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
           reap();
           if (batches.size >= MAX_BATCHES) throw new Error('待发布上传过多，请稍后重试');
           const id = crypto.randomUUID();
-          const batch: Batch = {
+          batches.set(id, {
             owner: ownerKey(ctx.caller),
             name: input.name,
             destination: input.destination,
@@ -133,8 +133,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
             files: new Map(),
             total: 0,
             expires: extend(id),
-          };
-          batches.set(id, batch);
+          });
           return id;
         },
       },

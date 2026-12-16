@@ -350,18 +350,20 @@ describe('配置文件里的任务：目标会话删掉之后不执行、标出�
     expect(t.pages.notices()).toEqual([]);
   });
 
-  it('换后端之后会话管理答没删过（新后端的会话表里这个房间还在）：撤回提示、照常执行', async () => {
+  it('换后端找回目标会话后撤回提示并照常执行，再次删除会话时重新提示', async () => {
     const t = await boot([fromConfig('daily', ROOM)]);
     await t.sm().deleteSession(ROOM);
     expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-deleted:daily']);
 
-    t.switchMemory(fakeMemory({ [ROOM]: storedRoom(ROOM) }));
+    t.switchMemory(fakeMemory({ [ROOM]: generated(ROOM, storedRoom(ROOM)) }));
     await pluginsSettled(t.app);
     await vi.waitFor(() => expect(t.sm().isRetired(ROOM)).toBe(false));
     await t.tick();
 
     expect(t.started).toEqual(['daily']);
     expect(t.pages.notices()).toEqual([]);
+    await t.sm().deleteSession(ROOM);
+    expect(t.pages.notices().map(notice => notice.id)).toEqual(['target-deleted:daily']);
   });
 
   it('本插件重载之后：指着删过的会话的照样提示、到点与立即执行都不执行', async () => {

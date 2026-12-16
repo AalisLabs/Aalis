@@ -41,6 +41,7 @@ export default defineLocale<Source>()({
     'Installed {target}. The running version could not be matched to the installed version. Restart to load it.',
   npmRestoreFailed: '{reason}. Restore these files manually because rollback failed: {items, list}',
   restoreFailedItem: '{path} ({error})',
+  uninstallClosing: '{target} is still shutting down after the last uninstall. Try installing it again later.',
   directoryBusy: 'Another instance is changing this installation directory. Try again later.',
   snapshotUnreadable: 'No changes made. Could not save a rollback snapshot of {path} because of {error}',
   installMismatch: 'Could not confirm that {spec} is installed and listed as a root dependency.',

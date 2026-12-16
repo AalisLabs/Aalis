@@ -226,19 +226,20 @@ function run(caps: Caps): void {
     }
   }
 
-  /** 一次成功的判定：失败计数清零；不可用过则记恢复 */
-  function healthy(): void {
+  const circuitOpen = () => Date.now() < openUntil;
+  function resetCircuit(): void {
     failures = 0;
+    openUntil = 0;
+  }
+
+  /** 一次成功的判定：解除熔断，不可用过则记恢复 */
+  function healthy(): void {
+    resetCircuit();
     if (down === undefined) return;
     logger.use.warn(
       `[laya] 判定恢复（不可用 ${Math.round((Date.now() - downSince) / 1000)}s，最后原因: ${toSource(down)}）`,
     );
     down = undefined;
-  }
-
-  /** 处于熔断期：不发请求，直接兜底 */
-  function circuitOpen(): boolean {
-    return failures >= CIRCUIT_FAILURES && Date.now() < openUntil;
   }
 
   // ----- 托管侧车 -----
@@ -270,12 +271,11 @@ function run(caps: Caps): void {
               process: caps.process,
               dir: managed.dir,
               port: managed.port,
-              parentPid: process.pid,
               probe: async signal => !('error' in (await probe(signal))),
               log: logger.use,
               onExit: (reason, newRound) => {
-                // 失败计数属于退出了的那个进程，作废；新一轮故障（就绪后稳定运行过才退出）另记一条 error
-                failures = 0;
+                // 侧车退出后，失败计数与熔断一并作废；新一轮故障（就绪后稳定运行过才退出）另记一条 error
+                resetCircuit();
                 if (newRound) down = undefined;
                 else if (down !== undefined) logger.use.debug(`[laya] ${toSource(reason)}`);
                 goDown(reason);
