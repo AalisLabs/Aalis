@@ -74,6 +74,7 @@ function framePackage(base: string, name = OWNER) {
   const webui = join(root, 'webui');
   write(join(webui, 'index.html'), INDEX);
   write(join(webui, 'app.js'), 'export const app = 1;');
+  write(join(webui, 'calc.wasm'), '\0asm');
   write(join(webui, 'style.css'), 'body{margin:0}');
   write(join(webui, 'sub', 'page.html'), '<!doctype html><title>子页</title>');
   write(join(webui, 'sub', 'index.html'), '<!doctype html><title>子目录的索引</title>');
@@ -365,12 +366,13 @@ async function setup({ instance = OWNER } = {}) {
 
 /**
  * 框架 CSP 的全文：除脚本外不按来源限，只留两道——脚本只认这一页的目录与公用目录（来源按 Host 写成带路径、不带协议的
- * 来源），框架里不能再嵌别的网页；另有沙箱与只许宿主嵌它
+ * 来源），另放 WebAssembly 的编译与由 blob 起的 Worker；框架里不能再嵌别的网页。另有沙箱与只许宿主嵌它
  */
 const frameCsp = (host: string, token: string) =>
   [
     'sandbox allow-scripts',
-    `script-src ${host}/frames/${token}/ ${host}/frames/_base/`,
+    `script-src ${host}/frames/${token}/ ${host}/frames/_base/ 'wasm-unsafe-eval'`,
+    'worker-src blob:',
     "frame-src 'none'",
     "object-src 'none'",
     `frame-ancestors ${host}`,
@@ -446,11 +448,12 @@ describe('/frames/:token/ 的托管', () => {
     expect([head.status, head.body]).toEqual([200, '']);
   });
 
-  it('webui/ 里的脚本、样式、子目录的页面与指向 webui/ 之内的符号链接照常取', async () => {
+  it('webui/ 里的脚本、WebAssembly、样式、子目录的页面与指向 webui/ 之内的符号链接照常取', async () => {
     const { port, frameOf } = await setup();
     const dir = (await frameOf('board')).src.replace(/index\.html$/, '');
     for (const [path, type] of [
       ['app.js', /javascript/],
+      ['calc.wasm', /^application\/wasm$/],
       ['style.css', /^text\/css/],
       ['sub/page.html', /^text\/html/],
       ['link-in.js', /javascript/],

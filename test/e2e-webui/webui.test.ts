@@ -464,6 +464,13 @@ window.frame = await connect();
 window.frame.onSessionsChanged(change => window.changes.push(change));
 document.querySelector('#session').textContent = window.frame.sessionId;
 `,
+  // 导出一个回 42 的函数 a；字节都在 ASCII 里，按文本写盘不走样
+  'answer.wasm': String.fromCharCode(
+    ...[
+      0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 7, 5, 1, 1, 97, 0, 0, 10, 6, 1, 4, 0, 65, 42, 11,
+    ],
+  ),
+  'worker.js': 'postMessage(6 * 7);',
 };
 
 /** 测试插件在框架里的样子：经 evaluate 取连接与记下的增量 */
@@ -3284,6 +3291,51 @@ describe('插件前端的隔离', () => {
         `CSP 拦下了 ${site.origin}（object-src）`,
       ].sort(),
     );
+  }, 60_000);
+
+  it('打包的 WebAssembly 与由 blob 起的 Worker 照常跑，Worker 里引得到打包的脚本；eval 与外站脚本在页面和 Worker 里都不执行', async () => {
+    const site = await externalSite();
+    const stack = await startStack({}, [framesPlugin()]);
+    const { frame } = await openFrame(stack);
+    const result = await frame?.evaluate(async outside => {
+      const worker = (source: string) =>
+        new Promise(resolve => {
+          const made = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+          made.onmessage = event => resolve(event.data);
+          made.onerror = () => resolve('没跑起来');
+        });
+      const tryEval = 'try { eval("1"); postMessage("跑了"); } catch (error) { postMessage(error.name); }';
+      const packaged = JSON.stringify(new URL('worker.js', location.href).href);
+      const foreign = JSON.stringify(`${outside}/zz-worker.js`);
+      const { instance } = await WebAssembly.instantiateStreaming(fetch('answer.wasm'));
+      // 放在第一个 await 之后：调试协议执行的那一段同步代码不受 CSP 的 eval 限制
+      let evaluated = '跑了';
+      try {
+        // biome-ignore lint/security/noGlobalEval: 看框架的 CSP 拦不拦
+        eval('1');
+      } catch (error) {
+        evaluated = (error as Error).name;
+      }
+      return {
+        wasm: (instance.exports.a as () => number)(),
+        imported: await worker(`import(${packaged});`),
+        classic: await worker(`importScripts(${packaged});`),
+        foreignImported: await worker(`import(${foreign}).catch(() => postMessage('没引进来'));`),
+        foreignClassic: await worker(`importScripts(${foreign});`),
+        evaluated,
+        evaluatedInWorker: await worker(tryEval),
+      };
+    }, site.origin);
+    expect(result).toEqual({
+      wasm: 42,
+      imported: 42,
+      classic: 42,
+      foreignImported: '没引进来',
+      foreignClassic: '没跑起来',
+      evaluated: 'EvalError',
+      evaluatedInWorker: 'EvalError',
+    });
+    expect(site.hits('/zz-worker.js')).toBe(0);
   }, 60_000);
 
   it('宿主接口不认框架的请求：取数不带登录状态回 401，改状态的请求按来源回 403，管理连接握手被拒', async () => {

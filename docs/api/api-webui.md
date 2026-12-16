@@ -308,16 +308,16 @@ webui.use.definePage({
 
 - `GET /frames/:token/<路径>`：插件前端的文件。`token` 是页面登记时随机生成的 128 位标识（base64url），页面撤回或重新登记后旧的回 404；地址变了界面就重新挂载，插件升级后不会读到旧缓存。不要登录：`token` 只出现在要登录的 `GET /api/pages` 里，文件是随包发布的代码，不含数据。
 - `GET /frames/_base/<路径>`：宿主给框架的公用文件，随本包发布，只有助手 `frame.js`（见下文「助手」）、样式基线 `frame.css`（见下文「样式基线」）与助手导入的 `schema-i18n/`（随本包带的构建产物）。
-- 只收 `GET` 与 `HEAD`，别的方法回 405。扩展名只有 `html`、`js`、`mjs`、`css`、`svg`、`png`、`jpg`、`jpeg`、`gif`、`webp`、`woff2`；文件要按 realpath 落在 `webui/` 之内，指向外面的符号链接也算越界；点开头的段、目录与其余不合的一律 404，不回目录列表、不发 3xx。
+- 只收 `GET` 与 `HEAD`，别的方法回 405。扩展名只有 `html`、`js`、`mjs`、`wasm`、`css`、`svg`、`png`、`jpg`、`jpeg`、`gif`、`webp`、`woff2`；文件要按 realpath 落在 `webui/` 之内，指向外面的符号链接也算越界；点开头的段、目录与其余不合的一律 404，不回目录列表、不发 3xx。
 - 响应头：框架 CSP、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`（框架取外站资源时不带上框架地址）、`Access-Control-Allow-Origin: *`（框架是不透明来源，模块脚本连取自己目录下的文件也走 CORS）、`Cache-Control: no-cache`（用 ETag 再验证）。
 - 框架 CSP，`<Host>` 是请求的 Host 去掉默认端口 `:80`、`:443`：
 
   ```text
-  sandbox allow-scripts; script-src <Host>/frames/<token>/ <Host>/frames/_base/; frame-src 'none'; object-src 'none'; frame-ancestors <Host>
+  sandbox allow-scripts; script-src <Host>/frames/<token>/ <Host>/frames/_base/ 'wasm-unsafe-eval'; worker-src blob:; frame-src 'none'; object-src 'none'; frame-ancestors <Host>
   ```
 
-  除脚本外按类型放开、不按来源限，只留两道：脚本只认这一页自己的目录与宿主的公用目录，不许内联与 `eval`（worker 的回退链经过 `script-src`，同样只认它们）；框架里不能再嵌别的网页。脚本的来源写成带路径、不带协议的来源：只放行这一页自己的目录，http 访问与经 TLS 代理的 https 访问都成立。Host 只收主机名或 IPv4 地址加可选端口；IPv6 字面地址写不进 CSP 的来源，与带非法字符的一样回 400。经反向代理访问时，代理要把原始的 Host 转过来。
-- 宿主的 iframe 带 `sandbox`，值是 `FRAME_SANDBOX`（`'allow-scripts'`），与 CSP 的 `sandbox` 指令同一个常量：不给同源、表单、弹窗、原生对话框、顶层跳转与下载。框架读不到 cookie 与浏览器存储，碰不到宿主页面。外站的样式、字体、图片、音视频与 fetch、XHR、WebSocket 一类请求都放行；外站脚本、内联脚本、`eval` 与 WebAssembly 不行，`<iframe>`、`<object>` 嵌不进别的网页。宿主接口不认框架的请求：框架是不透明来源，发往宿主的请求是跨站的（`Sec-Fetch-Site: cross-site`），webui-server 不认跨站请求带的登录 cookie（WebKit 上框架的请求照样带着它），取数回 401；改状态的请求与 WebSocket 握手另按来源回 403。别人把框架地址当顶层页面打开，它照样是不透明来源。
+  除脚本外按类型放开、不按来源限，只留两道：脚本只认这一页自己的目录与宿主的公用目录，不许内联与 `eval`；框架里不能再嵌别的网页。另放两样计算用的：编译 WebAssembly，与由 `blob:` 地址起的 Worker（框架是不透明来源，按地址起的 Worker 浏览器一律不给；由 blob 起的沿用这一页的 CSP，里面引的脚本同样只认那两个目录）。这两样都要已在跑的脚本才用得上，注入的标记起不了。脚本的来源写成带路径、不带协议的来源：只放行这一页自己的目录，http 访问与经 TLS 代理的 https 访问都成立。Host 只收主机名或 IPv4 地址加可选端口；IPv6 字面地址写不进 CSP 的来源，与带非法字符的一样回 400。经反向代理访问时，代理要把原始的 Host 转过来。
+- 宿主的 iframe 带 `sandbox`，值是 `FRAME_SANDBOX`（`'allow-scripts'`），与 CSP 的 `sandbox` 指令同一个常量：不给同源、表单、弹窗、原生对话框、顶层跳转与下载。框架读不到 cookie 与浏览器存储，碰不到宿主页面。外站的样式、字体、图片、音视频与 fetch、XHR、WebSocket 一类请求都放行；外站脚本、内联脚本与 `eval` 不行，`<iframe>`、`<object>` 嵌不进别的网页。宿主接口不认框架的请求：框架是不透明来源，发往宿主的请求是跨站的（`Sec-Fetch-Site: cross-site`），webui-server 不认跨站请求带的登录 cookie（WebKit 上框架的请求照样带着它），取数回 401；改状态的请求与 WebSocket 握手另按来源回 403。别人把框架地址当顶层页面打开，它照样是不透明来源。
 - **残余：** 框架能联网，读得到的数据都可能被带出去。存心外传的只有插件前端自己的代码，而插件的服务端代码本来就能联网。作者写法出错、把别人给的文字当 HTML 插入时，注入的标记无法运行脚本，但能借样式把页面上的东西带到外站（属性选择器配外站的背景图，能把链接地址、输入框的值逐字送出去），也能插外站的图片得知 owner 打开页面的时间与 IP。框架能让自己跳到别的地址：沙箱挡不住框架自我导航，注入的 `<meta http-equiv="refresh">` 不需要脚本；宿主在它离开时立即卸载（助手在 `pagehide` 时发 `leaving`，第二次 `load` 兜底），但跳到不返回页面的地址（例如回 204）时察觉不到，新页面开始显示到卸载之间也有一小段。
 
 ### 消息通道
@@ -436,7 +436,14 @@ frame.onInvalidate(source => { /* 重取 source 这个数据源；没带 source 
 - 链接一律经 `open` 请宿主打开；要确认的操作交给动作的 `effect: 'destructive'`，由宿主弹确认框。
 - 别人给的文字（群成员的昵称与消息、网页标题）只用显示纯文字的写法插入（`textContent`、文本节点或框架的转义输出），不用 `innerHTML`。注入的标记无法运行脚本，但能借样式把页面上的链接地址、输入框的值带到外站，也能让框架跳走。
 - 可以联网：外站的样式、字体、图片、音视频与数据请求都放行；框架是不透明来源（`Origin` 为 `null`），读外站的回应要对方的 CORS 放行。
-- 框架里做不到的：外站脚本、内联脚本与 `eval`，worker 与 WebAssembly；嵌别的网页（`<iframe>`、`<object>`）；直接调宿主接口（宿主不认框架的请求，数据与动作经宿主代办）；浏览器存储（状态存在插件自己的数据里，经数据源与动作读写）；存储里的图片（只能用 `data:` 或打包进 `webui/`）；剪贴板写入多半也不可用。
+- 要大量计算时：`.wasm` 打包进 `webui/`，`WebAssembly.instantiateStreaming(fetch('calc.wasm'))` 照常用。Worker 由一段 blob 起，里面用 `import()` 引打包的模块脚本（框架里起不了 `type: 'module'` 的 Worker，普通的起得来）：
+
+  ```js
+  const entry = JSON.stringify(new URL('worker.js', location.href).href);
+  const source = new Blob([`import(${entry});`], { type: 'text/javascript' });
+  const worker = new Worker(URL.createObjectURL(source));
+  ```
+- 框架里做不到的：外站脚本、内联脚本与 `eval`，按地址直接起的 Worker；嵌别的网页（`<iframe>`、`<object>`）；直接调宿主接口（宿主不认框架的请求，数据与动作经宿主代办）；浏览器存储（状态存在插件自己的数据里，经数据源与动作读写）；存储里的图片（只能用 `data:` 或打包进 `webui/`）；剪贴板写入多半也不可用。
 - 宿主切走就卸载、切回来重新挂载，不保活；需要保留的状态由插件存在自己的数据里。
 
 ## 提示
