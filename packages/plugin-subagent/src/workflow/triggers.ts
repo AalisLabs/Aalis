@@ -72,7 +72,7 @@ interface OnceLedger {
 }
 
 /** 触发器登记用到的能力：cron / interval 经 cron-engine 订阅，event 触发器订阅事件总线。 */
-export interface TriggerCaps {
+interface TriggerCaps {
   cronEngine: ServiceSelection<CronEngine>;
   events: Events;
   logger: Logger;

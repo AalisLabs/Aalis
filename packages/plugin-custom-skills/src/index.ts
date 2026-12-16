@@ -132,14 +132,15 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return writes;
   }
 
-  async function readSkill(dir: string) {
+  async function readSkill({ dir, name }: Pick<SkillInfo, 'dir' | 'name'>) {
     const text = await readWithin(dir, 'SKILL.md', caps.skills.use.maxSkillBytes);
-    return { ...parseSkillMd(text), text };
+    const { fm, body } = parseSkillMd(text);
+    return validSkillFields(fm) && fm.name.trim() === name ? { fm, body, text } : undefined;
   }
   async function currentSkill(info: SkillInfo) {
-    const { fm, body, text } = await readSkill(info.dir);
-    if (!validSkillFields(fm) || fm.name.trim() !== info.name) throw new Error('SKILL.md 文件头无效或技能名不符');
-    return { fm, body, text };
+    const current = await readSkill(info);
+    if (!current) throw new Error('SKILL.md 文件头无效或技能名不符');
+    return current;
   }
 
   // 注册表下一回合才读到的新增项也参加查重。原名按可见范围判，别名在整张表里保留。
@@ -156,17 +157,16 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       if (!sameName && info.alias !== name && info.name !== alias && info.alias !== alias) continue;
       // 只核对撞名且注册表还没收录的文件，已移走或换名的文件不占名。
       if (additions.has(info.alias)) {
-        const current = await readSkill(info.dir).catch((err: unknown) => {
+        const current = await readSkill(info).catch((err: unknown) => {
           if (!isNotFound(err)) throw err;
         });
-        if (!current || !validSkillFields(current.fm) || current.fm.name.trim() !== info.name) {
+        if (!current) {
           additions.delete(info.alias);
           continue;
         }
       }
-      throw new Error(
-        `已有同名的技能 ${info.name}（来自 ${info.source}${info.place ? `，${info.place}` : ''}，位于 ${info.dir}），换一个名字`,
-      );
+      const from = info.place ? `${info.source}，${info.place}` : info.source;
+      throw new Error(`已有同名的技能 ${info.name}（来自 ${from}，位于 ${info.dir}），换一个名字`);
     }
     return { name, dir, place, alias, source };
   }
@@ -206,7 +206,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     const paths = new Set<string>();
     const attachedFiles = files.map(({ relPath, content }) => {
       const rel = checkExactRelPath(relPath);
-      const key = rel.toUpperCase();
+      const key = rel.normalize('NFD').toUpperCase();
       if (key.split('/')[0] === 'SKILL.MD')
         throw new Error('SKILL.md 经 description、body、frontmatter 写，不当附属文件');
       if (paths.has(key)) throw new Error(`重复的附属文件路径：${rel}`);

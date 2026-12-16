@@ -354,6 +354,19 @@ describe('状态在回合开始时翻 active', () => {
     expect(sm.getSession(GROUP)?.status).toBe('completed');
   });
 
+  it.each(['completed', 'archived'] as const)('%s 会话开新一轮时清掉上轮结果，本轮未交结果时保持为空', async status => {
+    const { sm, turn } = await setup([], { stored: GROUP_ROOM });
+    await sm.completeSession(GROUP, '<上一轮的结果>');
+    if (status === 'archived') await sm.updateSession(GROUP, { status });
+    expect(sm.getSession(GROUP)?.status).toBe(status);
+
+    let during: string | undefined = '没跑';
+    await turn(GROUP, () => {
+      during = sm.getSession(GROUP)?.result;
+    });
+    expect([during, sm.getSession(GROUP)?.result]).toEqual([undefined, undefined]);
+  });
+
   it('已归档的会话跑一轮仍是归档：回合开始与结束都不改它，开口时间照常记下', async () => {
     const { sm, turn } = await setup([], { stored: GROUP_ROOM });
     await sm.updateSession(GROUP, { status: 'archived' });

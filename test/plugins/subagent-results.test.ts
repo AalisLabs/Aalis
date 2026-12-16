@@ -361,6 +361,18 @@ describe('subagent_wait', () => {
     expect(waited.subagents[0]).not.toHaveProperty('reason');
   });
 
+  it('等待超时只看实际任务，未开轮的 active 子会话不算忙，后列的空闲会话也不抵消超时', async () => {
+    const { hub, wait, create } = await setup();
+    const child = await hub.sm.createChildSession(ROOM);
+    expect(await wait({ ids: [child.id], timeout_seconds: 0 })).toMatchObject({
+      timedOut: false,
+      subagents: [{ status: 'active' }],
+    });
+    const id = await create();
+    expect((await wait({ ids: [id, child.id], timeout_seconds: 0 })).timedOut).toBe(true);
+    await hub.deliveryTurn();
+  });
+
   it('timeout_seconds 为 0 不等：回此刻的状态，在跑的报 active 与 timedOut', async () => {
     const { create, wait } = await setup();
     const id = await create();

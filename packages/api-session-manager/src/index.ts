@@ -146,7 +146,7 @@ export interface SessionInfo {
   createdFrom?: string;
   /** 父会话传入的指令/上下文（创建子会话时由父会话填写） */
   inputContext?: string;
-  /** 完成结果摘要（子会话完成后填充，用于向父会话汇报） */
+  /** 最近一轮交回的结果摘要（子会话完成后填充，用于向父会话汇报），新一轮开始时去掉 */
   result?: string;
   /** 扩展元数据（供插件自由使用） */
   metadata?: Record<string, unknown>;

@@ -94,7 +94,7 @@ interface SessionInfo {
   createdAt: number; updatedAt: number;
   createdFrom?: string;            // 创建来源：建这个会话的审批面的登记名（§2.6）
   inputContext?: string;           // 父会话传入的指令 / 上下文（见 §6.3）
-  result?: string;                 // 子会话完成后填，供向父会话汇报
+  result?: string;                 // 最近一轮交回的结果，子会话完成后填，供向父会话汇报；新一轮开始时去掉
   metadata?: Record<string, unknown>;  // 插件按会话存的数据（§2.4）
   kind: 'owner' | 'room' | 'task'; // SessionKind，见下
   idGenerated?: boolean;           // id 由会话管理给的（openRoom、createSession 建的）为 true；删掉之后算不算删过只据它定，没有它的不算（§2.5）

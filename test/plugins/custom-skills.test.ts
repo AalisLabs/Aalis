@@ -189,6 +189,7 @@ it('技能目录恰好读完时不告警，超限时保留新建文件，连续�
   for (const name of ['zzz', 'zzzz']) renameSync(join(roots.global, name), join(dirs.base, name));
   await turn(sessions.plain);
   expect((await create('zzz-new')).ok).toBe(true);
+  expect((await create('zzz')).ok).toBe(true);
   expect(warnings).toHaveLength(2);
 });
 
@@ -285,7 +286,7 @@ describe('每次写各交一张卡', () => {
 
 describe('新建撞名', () => {
   it('插件带的、全局的、同一项目的同名报错不写；别的项目的同名不算；落全局时任何项目的都算', async () => {
-    const { call, sessions, roots } = await start(at => {
+    const { call, sessions, roots, skills } = await start(at => {
       writeSkill(at.global, 'zz-g');
       writeSkill(at.p, 'zz-p');
       writeSkill(at.q, 'zz-q');
@@ -296,7 +297,10 @@ describe('新建撞名', () => {
     expect(await call('skill_create', { name: 'zz-q', description: '不撞' }, sessions.p)).toMatchObject({ ok: true });
     expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-q'))).toBe(true);
     for (const name of ['zz-p', 'zz-q']) {
-      expect((await call('skill_create', { name, description: '撞' }, sessions.plain)).error, name).toContain(name);
+      const { source, place } = skills.find(name, sessions.p)!;
+      expect((await call('skill_create', { name, description: '撞' }, sessions.plain)).error, name).toContain(
+        `${name}（来自 ${source}，${place}，`,
+      );
       expect(existsSync(join(roots.global, name))).toBe(false);
     }
   });
@@ -524,6 +528,17 @@ describe('用户技能的正文与附属文件', () => {
       expect(existsSync(join(roots.global, 'bravo'))).toBe(false);
     }
   });
+  it('新建时规范等价的附属文件名冲突，正文和两个附件都不写', async () => {
+    const { call, sessions, roots } = await start();
+    const files = [
+      { relPath: 'café.txt', content: '第一份' },
+      { relPath: 'cafe\u0301.txt', content: '第二份' },
+    ];
+    expect((await call('skill_create', { name: 'demo', description: '说明', files }, sessions.plain)).error).toContain(
+      '重复的附属文件路径',
+    );
+    expect(existsSync(join(roots.global, 'demo'))).toBe(false);
+  });
   it('显式空串清空已有附属文件', async () => {
     const s = await existing();
     const files = [{ relPath: 'references/one', content: '' }];
@@ -607,12 +622,15 @@ it.each(['skill_update', 'skill_add_file'])('等待确认时删除技能，%s �
   expect(existsSync(join(roots.global, 'demo'))).toBe(false);
 });
 
-it('附属路径忽略大小写后重复或与目录冲突，拒绝整笔更新', async () => {
+it('附属路径按规范等价和大小写查重，与正文或目录冲突时拒绝整笔更新', async () => {
   const { call, sessions, roots } = await start(at => writeSkill(at.global, 'demo'));
   const dir = join(roots.global, 'demo');
   const md = () => readFileSync(join(dir, 'SKILL.md'), 'utf8');
   const before = md();
   for (const pair of [
+    ['path', 'S\u212aILL.md'],
+    ['path', 'S\u212aILL.md/item'],
+    ['café', 'CAFE\u0301/item'],
     ['path', 'PATH/item'],
     ['path', 'PATH'],
     ['PATH/item', 'path'],
@@ -620,7 +638,7 @@ it('附属路径忽略大小写后重复或与目录冲突，拒绝整笔更新'
     const files = pair.map(relPath => ({ relPath, content: '附属' }));
     expect((await call('skill_update', { name: 'demo', body: '新', files }, sessions.plain)).error).toBeDefined();
     expect(md()).toBe(before);
-    expect(existsSync(join(dir, 'path'))).toBe(false);
+    expect(existsSync(join(dir, pair[0]))).toBe(false);
   }
 });
 
@@ -674,14 +692,18 @@ it('等待确认时文件头换名，迟到的删除和附属文件操作不动�
   }
 });
 
-it('设置页删除和提升前核对当前技能名，保留目录里换入的技能', async () => {
+it.each([
+  { name: 'another' },
+  { description: 'null' },
+])('设置页删除和提升前拒绝名称不符或无效的文件头 %j，保留当前文件', async fields => {
   watching = true; // 两次操作都在文件变更通知到达之前发起。
   const { source, sessions, skills } = await start(at => writeSkill(at.p, 'sample'));
   const { dir } = skills.find('sample', sessions.p)!;
-  writeSkill(join(dir, '..'), 'sample', { name: 'another' });
+  writeSkill(join(dir, '..'), 'sample', fields);
+  const current = readFileSync(join(dir, 'SKILL.md'), 'utf8');
   await expect(source()?.promote?.(dir)).rejects.toThrow('技能名');
   await expect(source()?.remove?.(dir)).rejects.toThrow('技能名');
-  expect(parseSkillMd(readFileSync(join(dir, 'SKILL.md'), 'utf8')).fm?.name).toBe('another');
+  expect(readFileSync(join(dir, 'SKILL.md'), 'utf8')).toBe(current);
 });
 
 it('只更新说明时完整保留文件头原名和正文', async () => {

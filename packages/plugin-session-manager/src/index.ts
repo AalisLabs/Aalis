@@ -1481,13 +1481,15 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 回合开始：登记这一轮；已有记录且不是 active 的翻 active。归档的不翻：归档是 owner 不想在列表里看到它，
-   * 她在那里跑一轮不该让它回到列表，只有手动恢复才回来
+   * 回合开始：登记这一轮，去掉上一轮的结果（这一轮没人交结果时，它不能顶上）；已有记录且不是 active 的翻 active。归档的不翻：
+   * 归档是 owner 不想在列表里看到它，她在那里跑一轮不该让它回到列表，只有手动恢复才回来
    */
   beginTurn(id: string, turnId: string): void {
     const session = this.sessions.get(id);
     this.turns.set(turnId, { sessionId: id, session });
-    if (session && session.status !== 'active' && session.status !== 'archived') {
+    if (!session) return;
+    delete session.result;
+    if (session.status !== 'active' && session.status !== 'archived') {
       this.updateSession(id, { status: 'active' }).catch(() => {});
     }
   }

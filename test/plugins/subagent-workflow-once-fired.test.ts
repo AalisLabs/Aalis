@@ -9,7 +9,7 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import type { WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
-import { type TriggerCaps, TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
+import { TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -226,16 +226,15 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
   const unusable = (what: string) => (): never => {
     throw new Error(`once 触发器不应使用 ${what}`);
   };
-  const caps: TriggerCaps = {
-    cronEngine: ref(),
-    events: { on: unusable('事件总线'), emit: unusable('事件总线') },
-    logger: silentLogger(),
-    signal: new AbortController().signal,
-    // 这里的 runAt 都写对了：触发器校验一律放行
-    triggerError: () => null,
-  };
   return new TriggerManager(
-    caps,
+    {
+      cronEngine: ref(),
+      events: { on: unusable('事件总线'), emit: unusable('事件总线') },
+      logger: silentLogger(),
+      signal: new AbortController().signal,
+      // 这里的 runAt 都写对了：触发器校验一律放行
+      triggerError: () => null,
+    },
     id => {
       fired.push(id);
     },

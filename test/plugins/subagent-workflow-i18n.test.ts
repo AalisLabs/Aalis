@@ -135,6 +135,7 @@ describe('工作流运行的错误原因', () => {
       runId: 'zz-run',
       vars: {},
       signal: new AbortController().signal,
+      onProgress: () => {},
     });
     expect(result.error).toMatchObject({ i18n: '@aalis/plugin-subagent', key: 'nodeFailed' });
     expect(resolveText(result.error as never, ['en'])).toBe(`Node “a” failed: ${'x'.repeat(200)}`);

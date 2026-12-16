@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -114,9 +115,21 @@ describe('建子会话与送出任务', () => {
       { sessionId: ROOM },
       { plugin: subagent.name, key: 'model', value: { provider: 'p-cheap', model: 'm' } },
     );
-    expect((await create()).error).toContain('<写不进>');
+    expect((await create()).error).toBe('给子代理写设置失败：<写不进>');
     expect(children()).toEqual([]);
     expect(hub.delivered).toEqual([]);
+  });
+
+  it('派发或删除失败时保留服务抛出的文字，未完成的操作不改变子会话列表', async () => {
+    const { hub, create, children } = await setup();
+    const sm = hub.host.services.use.get(sessionManager)!;
+    vi.spyOn(sm, 'createChildSession').mockRejectedValueOnce('建档失败');
+    expect(await create()).toEqual({ error: '派子代理失败：建档失败' });
+    expect(children()).toEqual([]);
+    const { id } = await create();
+    vi.spyOn(sm, 'deleteSession').mockRejectedValueOnce('清理失败');
+    expect(await hub.call('subagent_delete', { id }, CTX)).toEqual({ error: '删除失败: 清理失败' });
+    expect(children()).toMatchObject([{ id }]);
   });
 
   it('缺少任务、类型不存在：回错误、不建', async () => {

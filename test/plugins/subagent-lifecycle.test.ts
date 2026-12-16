@@ -44,11 +44,46 @@ it('等待优先给出本轮回复，插件重载后按会话记录取结果', a
   expect(await s.check(id)).toMatchObject({ status: 'completed', result: '会话结果' });
 });
 
+it.each(['轮中', '轮前'])('插件在第二轮的%s停用，重新启用后说明本轮已结束、正文未取得和查看途径', async when => {
+  const s = await setup();
+  const id = await s.create();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  await hub.deliveryTurn('replied', { reply: '第一份' });
+  const disable = async () => hub.app.plugins.disable('@aalis/plugin-subagent');
+  if (when === '轮前') await disable();
+  await hub.turn(id, 'replied', { reply: '第二份', during: when === '轮中' ? disable : undefined });
+  expect(hub.sm.getSession(id)).toMatchObject({ lastTurn: { outcome: 'replied' } });
+  await hub.app.plugins.enable('@aalis/plugin-subagent');
+  await hub.sm.updateSession(id, { name: '继续' });
+  expect(await s.check(id)).toMatchObject({
+    status: 'completed',
+    result: null,
+    reason: '这一轮结束了，没取到回复正文。用 session_get_history 看这个子会话的对话记录。',
+  });
+});
+
+it('同一毫秒启动的编排按启动先后倒序列出，限取一条时取后启动的', async () => {
+  const s = await setup();
+  await s.define(yaml());
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const earlier = await s.run();
+  vi.setSystemTime(Date.now() + 1);
+  const first = await s.run();
+  const last = await s.run();
+  expect([first.status, last.status]).toEqual(['success', 'success']);
+  expect(last.runId).not.toBe(first.runId);
+  expect((await s.call('workflow_get_runs', { workflowId: 'f', limit: 1 })).runs).toMatchObject([
+    { runId: last.runId },
+  ]);
+  expect(await s.history()).toMatchObject([{ runId: last.runId }, { runId: first.runId }, { runId: earlier.runId }]);
+});
+
 it('静默的第二轮不能把第一轮的回复当作本轮结果', async () => {
   const s = await setup();
   const id = await s.create();
   await hub.deliveryTurn('replied', { reply: '旧结果' });
   expect((await s.call('session_send', { to: id, message: '二' })).sent).toBe(true);
+  expect(await s.check(id)).toMatchObject({ status: 'active', result: null });
   await hub.deliveryTurn('silent');
   expect((await s.check(id)).result).toBeNull();
 });
@@ -354,7 +389,7 @@ it('运行或节点的字段无效时只跳过这一条记录', async () => {
       }),
     },
   });
-  expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['r', 'cancelled']);
+  expect((await s.history()).map((r: { runId: string }) => r.runId)).toEqual(['cancelled', 'r']);
 });
 
 it('多个文件声明同一编排时不加载，删除返回 ok 为 false，重新定义返回错误', async () => {

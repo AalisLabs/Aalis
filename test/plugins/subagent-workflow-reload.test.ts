@@ -102,6 +102,17 @@ it('重载发生在定义文件写入中时，保存成功，重载后的节点�
   }
 });
 
+it('核对归属时存储拒绝读取，删除操作保留文件和已载入的定义', async () => {
+  const file = 'workflows/sample.yaml';
+  const definition = yaml('sample');
+  const { h, call } = await setup({ files: { [file]: definition } });
+  const backend = h.host.services.use.get(storage)!;
+  vi.spyOn(backend, 'readFile').mockRejectedValueOnce(Object.assign(new Error('读取被拒绝'), { code: 'EACCES' }));
+  expect(await call('workflow_remove', { id: 'sample' })).toEqual({ error: '读取被拒绝' });
+  expect(h.files.get(`self:/subagent/${file}`)).toBe(definition);
+  expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample' }]);
+});
+
 it('检查新定义文件归属时停用，插件不开始写入', async () => {
   const { h, call } = await setup();
   const backend = h.host.services.use.get(storage)!;

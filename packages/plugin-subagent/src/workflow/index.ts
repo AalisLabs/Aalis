@@ -33,26 +33,24 @@ function parseDefinition(yaml: string) {
   return { def: normalizeDef(raw) };
 }
 
-function triggerSummary(trigger: {
-  type: string;
-  expr?: string;
-  seconds?: number;
-  runAt?: string;
-  event?: string;
-}): string | TextRef {
-  switch (trigger.type) {
+// 定义文件的触发器字段未经类型收窄，错误说明与页面摘要都只展示标量。
+const triggerValue = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? value : '?');
+
+function triggerSummary(trigger: TriggerSpec): string | TextRef {
+  const { type } = trigger;
+  switch (type) {
     case 'cron':
-      return `cron ${trigger.expr ?? ''}`.trim();
+      return `cron ${triggerValue(trigger.expr ?? '')}`.trim();
     case 'interval':
-      return t('everySeconds', { seconds: trigger.seconds ?? '?' });
+      return t('everySeconds', { seconds: triggerValue(trigger.seconds) });
     case 'once':
-      return t('onceAt', { at: trigger.runAt ?? '?' });
+      return t('onceAt', { at: triggerValue(trigger.runAt) });
     case 'event':
-      return `event:${trigger.event ?? '?'}`;
+      return `event:${triggerValue(trigger.event)}`;
     case 'manual':
       return t('manual');
     default:
-      return trigger.type;
+      return type;
   }
 }
 
@@ -369,11 +367,11 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         return checked.ok ? null : checked.text;
       }
       case 'interval':
-        return validateIntervalSeconds(trigger.seconds);
+        return validateIntervalSeconds(triggerValue(trigger.seconds));
       case 'once':
         return typeof trigger.runAt === 'string' && Number.isFinite(Date.parse(trigger.runAt))
           ? null
-          : t('badRunAt', { runAt: String(trigger.runAt) });
+          : t('badRunAt', { runAt: triggerValue(trigger.runAt) });
       case 'event':
         if (
           typeof trigger.event !== 'string' ||

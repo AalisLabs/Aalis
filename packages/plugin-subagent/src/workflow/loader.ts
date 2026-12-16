@@ -1,5 +1,5 @@
 // ============================================================
-// 编排定义的载入与写回：内容目录 self:/subagent/workflows/*.yaml（位置固定），只在激活时读
+// 编排定义的载入与写回：激活时扫描内容目录 self:/subagent/workflows/，写入或删除前核对文件归属
 // ============================================================
 
 import type { TurnPeople } from '@aalis/api-authority';
@@ -14,6 +14,9 @@ import { isObject, type WorkflowDef } from './spec.js';
 
 /** 定义所在的目录：内容目录下的 workflows/ */
 const DIR = 'workflows';
+const YAML_EXT = /\.ya?ml$/i;
+const fileOf = (path: string) => path.slice(DIR.length + 1);
+const idFromFile = (file: string) => file.replace(YAML_EXT, '');
 
 export const fileNameKey = (name: string) => name.normalize().toLowerCase();
 
@@ -53,6 +56,18 @@ export function normalizeDef(raw: unknown, fallbackId?: string): LoadedDef | nul
     nodes,
     enabled,
   };
+}
+
+function validFileDef(def: LoadedDef | null, file: string, logger?: Logger): def is LoadedDef {
+  if (!def) logger?.warn(`workflow 文件格式不合法: ${file}`);
+  else if (!def.id || /[/\\\0]/.test(def.id))
+    logger?.warn(`workflow 文件 ${file} 的 id 为空或带 /、\\、NUL，不载入: ${JSON.stringify(def.id)}`);
+  else {
+    const err = validateGraph(def);
+    if (!err) return true;
+    logger?.warn(`workflow "${def.id}" 校验失败: ${toSource(err)}`);
+  }
+  return false;
 }
 
 async function sha256(text: string): Promise<string> {
@@ -111,7 +126,7 @@ export class WorkflowLoader {
     let entries: Array<{ name: string; isDirectory: boolean }>;
     try {
       const listed = await this.storage.list(DIR);
-      entries = listed.entries.filter(e => !e.isDirectory && /\.(ya?ml)$/i.test(e.name));
+      entries = listed.entries.filter(e => !e.isDirectory && YAML_EXT.test(e.name));
     } catch (err) {
       if (isStorageNotFound(err)) return true;
       this.logger.warn(`扫描目录失败: ${err}`);
@@ -123,7 +138,7 @@ export class WorkflowLoader {
         const path = `${DIR}/${e.name}`;
         const text = String(await this.storage.readFile(path, 'utf-8'));
         const raw = parse(text);
-        const fallbackId = e.name.replace(/\.(yaml|yml)$/i, '');
+        const fallbackId = idFromFile(e.name);
         // 先登记再校验，让冲突判断不依赖扫描顺序。
         const id = isObject(raw) ? (raw.id ?? fallbackId) : undefined;
         if (typeof id === 'string') {
@@ -137,19 +152,7 @@ export class WorkflowLoader {
           this.files.set(id, path);
         }
         const def = normalizeDef(raw, fallbackId);
-        if (!def) {
-          this.logger.warn(`workflow 文件格式不合法: ${e.name}`);
-          complete = false;
-          continue;
-        }
-        if (!def.id || /[/\\\0]/.test(def.id)) {
-          this.logger.warn(`workflow 文件 ${e.name} 的 id 为空或带 /、\\、NUL，不载入: ${JSON.stringify(def.id)}`);
-          complete = false;
-          continue;
-        }
-        const err = validateGraph(def);
-        if (err) {
-          this.logger.warn(`workflow "${def.id}" 校验失败: ${toSource(err)}`);
+        if (!validFileDef(def, e.name, this.logger)) {
           complete = false;
           continue;
         }
@@ -163,47 +166,46 @@ export class WorkflowLoader {
     return complete;
   }
 
-  /**
-   * 保存定义到存储，返回写进文件的文本的哈希；放进内存另经 putMemory。有文件的定义写回它自己的文件；新定义按 `<id>.yaml` 起名，
-   * 这个文件已经存在、存的是另一个 id 的定义时（另一条定义的文件名恰好是它，或卷不分大小写与字形、另一个 id 的文件被它命中）
-   * 报错、不写
-   */
+  /** 写回原文件或新建，返回文件摘要。调用方经 putMemory 登记定义。 */
   async saveDef(def: LoadedDef, signal: AbortSignal): Promise<string> {
-    const path = this.files.get(def.id) ?? (await this.newFile(def.id));
+    const path = this.pathOf(def.id);
     const text = stringify(def);
     const digest = await sha256(text);
+    await this.checkFile(def.id, path);
     signal.throwIfAborted();
     await this.storage.writeFile(path, text);
     this.files.set(def.id, path);
     return digest;
   }
 
-  /** 新定义的文件：`<id>.yaml`，已经存在的按实际读到的文件判归属 */
-  private async newFile(id: string): Promise<string> {
-    const file = `${id}.yaml`;
-    const path = `${DIR}/${file}`;
+  /** 保存、启停和删除都按操作前读到的文件核对归属。已载入的文件损坏时仍可修复或删除。 */
+  private async checkFile(id: string, path: string): Promise<void> {
+    const file = fileOf(path);
     let text: string;
     try {
       text = String(await this.storage.readFile(path, 'utf-8'));
     } catch (err) {
-      if (isStorageNotFound(err)) return path;
+      if (isStorageNotFound(err)) return;
       throw err;
     }
     let raw: unknown;
     try {
       raw = parse(text);
     } catch {
-      /* 不能解析的文件按目录项判归属 */
+      /* 新定义撞上无法解析的文件时按目录项判归属 */
     }
     let other = isObject(raw) && typeof raw.id === 'string' ? raw.id : undefined;
+    if (this.files.has(id) && other !== id) {
+      const def = normalizeDef(raw, idFromFile(file));
+      if (!validFileDef(def, file)) return;
+    }
     if (other === undefined) {
       const { entries } = await this.storage.list(DIR);
       const key = fileNameKey(file);
       const actual = entries.find(e => e.name === file) ?? entries.find(e => fileNameKey(e.name) === key);
-      other = actual?.name.replace(/\.yaml$/i, '') ?? '?';
+      other = actual ? idFromFile(actual.name) : '?';
     }
     if (other !== id) throw new TextError(t('fileTaken', { file, other, id }));
-    return path;
   }
 
   /**
@@ -213,13 +215,12 @@ export class WorkflowLoader {
   async removeDef(id: string): Promise<void> {
     const path = this.files.get(id);
     if (path) {
+      await this.checkFile(id, path);
       try {
         await this.storage.delete(path);
       } catch (err) {
         if (!isStorageNotFound(err)) {
-          throw new TextError(
-            t('deleteFileFailed', { file: path.slice(path.lastIndexOf('/') + 1), error: textOf(err) }),
-          );
+          throw new TextError(t('deleteFileFailed', { file: fileOf(path), error: textOf(err) }));
         }
       }
     }

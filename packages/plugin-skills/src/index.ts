@@ -86,6 +86,7 @@ interface SourceState {
 interface Row {
   readonly info: SkillInfo;
   readonly skill: Skill;
+  readonly dirKey: string;
 }
 
 // ──────────── 插件元数据 ────────────
@@ -326,11 +327,11 @@ async function run(caps: Caps): Promise<void> {
   function rows(): Row[] {
     sync();
     if (rowsAt === version) return rowsCache;
-    const listed: Array<{ info: Omit<SkillInfo, 'exposed'>; skill: Skill; yields: boolean }> = [];
+    const listed: Array<{ info: Omit<SkillInfo, 'exposed'>; skill: Skill; dirKey: string; yields: boolean }> = [];
     /** 同一来源同一场所里的名字：alias 由来源与场所算，同名的 alias 相同，只收先读到的 */
     const taken = new Set<string>();
     for (const source of [...sources.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
-      for (const state of source.dirs.values()) {
+      for (const [dirKey, state] of source.dirs) {
         const scope = state.place === undefined ? source.key : `${source.key}\u0000${state.place}`;
         for (const skill of state.skills) {
           if (taken.has(`${scope}\u0000${skill.name}`)) {
@@ -346,7 +347,7 @@ async function run(caps: Caps): Promise<void> {
             ...(state.place !== undefined && { place: state.place }),
             source: source.key,
           };
-          listed.push({ info, skill, yields: source.spec.yields === true });
+          listed.push({ info, skill, dirKey, yields: source.spec.yields === true });
         }
       }
     }
@@ -361,7 +362,7 @@ async function run(caps: Caps): Promise<void> {
     const scoped = new Map<string, Set<string>>();
     const byAlias = new Map<string, Row>();
     rowsCache = [];
-    for (const { info, skill } of listed) {
+    for (const { info, skill, dirKey } of listed) {
       const twin = byAlias.get(info.alias);
       if (aliases.has(info.name) || twin) {
         logger.warn(`技能 ${info.dir} 与 ${twin?.info.dir ?? info.name} 的 alias 冲突，跳过`);
@@ -374,7 +375,7 @@ async function run(caps: Caps): Promise<void> {
         else if (local) local.add(info.name);
         else scoped.set(info.place, new Set([info.name]));
       }
-      const row: Row = { skill, info: { ...info, exposed: winner ? info.alias : info.name } };
+      const row: Row = { skill, dirKey, info: { ...info, exposed: winner ? info.alias : info.name } };
       rowsCache.push(row);
       byAlias.set(info.alias, row);
     }
@@ -423,7 +424,7 @@ async function run(caps: Caps): Promise<void> {
         confirm: t('deleteConfirm'),
         row: true,
         async handler({ rowKey }) {
-          const { info, skill } = rowOf(rowKey);
+          const { info, dirKey } = rowOf(rowKey);
           const source = sources.get(info.source);
           if (!source?.spec.remove) throw new TextError(t('readOnly', { name: info.exposed, source: info.source }));
           try {
@@ -432,7 +433,7 @@ async function run(caps: Caps): Promise<void> {
             throw new TextError(t('deleteDirFailed', { path: info.dir, error: textOf(err) }));
           }
           // 不等监听：删完就重读它所在的目录，表格当场少这一行
-          for (const state of source.dirs.values()) if (state.skills.includes(skill)) await state.follower.reread();
+          await sources.get(info.source)?.dirs.get(dirKey)?.follower.reread();
           return t('deleted', { name: info.exposed });
         },
       },

@@ -131,6 +131,7 @@ const MAX_TIMER_MS = 24 * HOUR_MS;
 
 export const CANCELLED = '运行已取消';
 const json = JSON.stringify;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const failed = (error: string) => json({ error });
 
 /** 会话的显示名：名字，没有时标题，再没有时默认名的原文 */
@@ -179,21 +180,16 @@ function descendantsOf(sm: SessionManagerService, id: string): SessionInfo[] {
   return found;
 }
 
-/** 层数：沿父会话往上数的父会话个数，根会话 0 层 */
-function depthOf(sm: SessionManagerService, session: SessionInfo): number {
-  let depth = 0;
-  for (let at = session.parentId; at !== undefined; at = sm.getSession(at)?.parentId) depth++;
-  return depth;
-}
-
-/** 会话树的根与沿途的一级子代理。根会话没有一级子代理，父会话链断开时两者都没有。 */
+// 根会话深度为零。父链断开时仍计入指向缺失父会话的一层，根和一级子代理都取不到。
 function branchOf(sm: SessionManagerService, session: SessionInfo) {
+  let depth = 0;
   for (let at = session; at.parentId !== undefined; ) {
+    depth++;
     const parent = sm.getSession(at.parentId);
-    if (parent?.parentId === undefined) return { root: parent, unit: parent && at };
+    if (parent?.parentId === undefined) return { depth, root: parent, unit: parent && at };
     at = parent;
   }
-  return { root: session, unit: undefined };
+  return { depth, root: session, unit: undefined };
 }
 
 /** 按 id 取调用所在会话的直接子代理：别的会话的子代理、根会话与不存在的一样取不到 */
@@ -702,12 +698,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     if (model && !agent.present) return '要给子代理指定模型，但 agent 服务不在，不能派子代理';
 
     const parent = sm.getSession(parentId);
-    if (parent && depthOf(sm, parent) >= cfg.maxDepth) {
+    const branch = parent && branchOf(sm, parent);
+    if (branch && branch.depth >= cfg.maxDepth) {
       return `子代理最多 ${cfg.maxDepth} 层，这里不能再派：请直接完成当前任务`;
     }
     const limit = hopLimit(caller, cfg.maxHops);
     if (limit) return limit;
-    if (parent && spent(branchOf(sm, parent).unit)) return '这个子代理用完了 token 预算，不能再派';
+    if (spent(branch?.unit)) return '这个子代理用完了 token 预算，不能再派';
     const rootId = rootSessionOf(parent, id => sm.getSession(id))?.id ?? parentId;
     if (treeFull(sm, rootId)) return fullText();
 
@@ -781,8 +778,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         }
       } catch (err) {
         await sm.deleteSession(child.id);
-        if (signal?.aborted) return CANCELLED;
-        return `给子代理写设置失败：${err instanceof Error ? err.message : String(err)}`;
+        return signal?.aborted ? CANCELLED : `给子代理写设置失败：${errorText(err)}`;
       }
       // 建子会话、写设置期间可能超时、取消或失去网关。发之前再检查一次，不能送达就删除刚建的子会话。
       if (!gateway.present || signal?.aborted) {
@@ -793,7 +789,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const delivery = deliver(child.id, task, TASK_SOURCE, caller, sm.getSession(parentId), request.run !== undefined);
       return { delivery, name };
     } catch (err) {
-      return `派子代理失败：${err instanceof Error ? err.message : String(err)}`;
+      return `派子代理失败：${errorText(err)}`;
     } finally {
       building.delete(entry);
       if (!building.size) reserved.delete(rootId);
@@ -849,19 +845,29 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       };
       if (!ids.length || ids.some(id => !id.trim())) return failed('缺少 ids。写法：{ "ids": ["<子代理 id>"] }');
       if (!Number.isFinite(seconds) || seconds < 0) return failed('timeout_seconds 须为非负数');
-      const waiting = () => ids.some(id => directChild(sm, id, callCtx.sessionId) && busy(id));
       const { signal } = callCtx;
-      await waitUntil(() => !waiting(), Math.min(seconds * 1000, cfg.maxWaitMs), signal);
+      const timeout = Math.min(seconds * 1000, cfg.maxWaitMs);
+      await waitUntil(() => !ids.some(id => directChild(sm, id, callCtx.sessionId) && busy(id)), timeout, signal);
       if (signal?.aborted) return failed('调用已中止，不再等');
 
+      let timedOut = false;
       const results = ids.map(id => {
         const session = directChild(sm, id, callCtx.sessionId);
         if (!session) return { id, error: NOT_FOUND };
         const latest = lastTurns.get(id);
         const last = latest ?? session.lastTurn;
-        const status = busy(id) ? 'active' : lastStatus(session, last);
-        // 结束了的结果在这里取走：攒着的同一份不再通知
+        const active = busy(id);
+        timedOut ||= active;
+        const status = active ? 'active' : lastStatus(session, last);
+        let reply: string | undefined;
+        let reason: string | undefined;
         if (status !== 'active') {
+          if (last?.outcome === 'replied') {
+            reply = latest?.reply?.trim() ?? session.result;
+            if (reply === undefined)
+              reason = '这一轮结束了，没取到回复正文。用 session_get_history 看这个子会话的对话记录。';
+          } else if (status === 'error' || status === 'interrupted') reason = toSource(last?.error);
+          // 结束了的结果在这里取走：攒着的同一份不再通知
           const rest = held.get(callCtx.sessionId)?.filter(item => item.result !== last);
           if (rest?.length) held.set(callCtx.sessionId, rest);
           else held.delete(callCtx.sessionId);
@@ -871,19 +877,12 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
           name: nameOf(session),
           type: typeNameOf(session),
           status,
-          result:
-            status !== 'active' && last?.outcome === 'replied'
-              ? (latest?.reply?.trim() ?? session.result ?? null)
-              : null,
-          reason: status === 'error' || status === 'interrupted' ? toSource(last?.error) : undefined,
+          result: reply ?? null,
+          reason,
           task: session.inputContext ?? null,
         };
       });
-      return json({
-        allCompleted: results.every(r => r.status === 'completed'),
-        timedOut: waiting(),
-        subagents: results,
-      });
+      return json({ allCompleted: results.every(r => r.status === 'completed'), timedOut, subagents: results });
     },
   });
 
@@ -1008,7 +1007,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         await sm.deleteSession(id);
         return json({ id, name: nameOf(session), deleted: true });
       } catch (err) {
-        return failed(`删除失败: ${err instanceof Error ? err.message : String(err)}`);
+        return failed(`删除失败: ${errorText(err)}`);
       }
     },
   });
@@ -1092,7 +1091,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
           id: s.id,
           name: nameOf(s),
           kind: s.parentId === undefined ? 'session' : 'subagent',
-          ...(s.parentId === undefined ? {} : { parent: s.parentId, type: typeNameOf(s), depth: depthOf(sm, s) }),
+          ...(s.parentId === undefined
+            ? {}
+            : { parent: s.parentId, type: typeNameOf(s), depth: branchOf(sm, s).depth }),
           state,
           ...(state === 'busy' && calls ? { doing: calls[calls.length - 1].tool } : {}),
           ...(state === 'idle' && last ? { last: endOf(last) } : {}),

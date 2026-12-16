@@ -221,7 +221,7 @@ export class RunStore {
 
   list(limit?: number, workflowId?: string): WorkflowRun[] {
     const arr = workflowId ? this.runs.filter(r => r.workflowId === workflowId) : [...this.runs];
-    arr.sort((a, b) => b.startedAt - a.startedAt);
+    arr.reverse().sort((a, b) => b.startedAt - a.startedAt);
     return limit && limit > 0 ? arr.slice(0, limit) : arr;
   }
 }

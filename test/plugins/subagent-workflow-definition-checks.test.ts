@@ -26,7 +26,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 真 storage-local（数据目录是临时目录）、真 tools 与 cron-engine；工具调用经放行一切的执行守卫。
 // ════════════════════════════════════════════════════════════
 
-const yamlOf = (id: string, trigger = '  type: manual') => `id: ${JSON.stringify(id)}
+const yamlOf = (id?: string, trigger = '  type: manual') => `${id === undefined ? '' : `id: ${JSON.stringify(id)}`}
 trigger:
 ${trigger}
 nodes:
@@ -182,12 +182,75 @@ describe('编排标识、文件占用与输出名', () => {
     expect(await ids()).toEqual(['c']);
   });
 
-  it('新定义要写的 <id>.yaml 存着另一个 id 的定义：拒收，写明被哪一条占用，文件不动', async () => {
-    writeFileSync(join(defsDir(), 'a.yaml'), yamlOf('b'));
+  it.each(['保存', '停用', '启用', '删除'])('文件换主时拒绝%s，注明归属并保留文件与内存', async action => {
+    const path = join(defsDir(), 'draft.yml');
+    const enabled = action !== '启用';
+    writeFileSync(path, `${yamlOf('first')}enabled: ${enabled}\n`);
+    await boot();
+    const replacement = yamlOf('second');
+    writeFileSync(path, replacement);
+    const conflict = fileTaken('draft.yml', 'second', 'first');
+    if (action === '保存')
+      expect(await tool('workflow_define', { yaml: yamlOf('first') })).toEqual({ error: conflict });
+    else if (action === '删除') expect(await tool('workflow_remove', { id: 'first' })).toEqual({ error: conflict });
+    else {
+      const result = await pages.act('workflows', enabled ? 'disableWorkflow' : 'enableWorkflow', { rowKey: 'first' });
+      expect(toSource(result)).toEqual({ status: 500, body: { error: conflict } });
+    }
+    expect(readFileSync(path, 'utf8')).toBe(replacement);
+    expect(await listed()).toMatchObject([{ id: 'first', enabled }]);
+  });
+
+  it('替换定义省略标识时按实际文件名认归属，删除原编排不能删掉它', async () => {
+    const path = join(defsDir(), 'other.yml');
+    writeFileSync(path, yamlOf('first'));
+    await boot();
+    const replacement = yamlOf();
+    writeFileSync(path, replacement);
+    expect(await tool('workflow_remove', { id: 'first' })).toEqual({ error: fileTaken('other.yml', 'other', 'first') });
+    expect(readFileSync(path, 'utf8')).toBe(replacement);
+  });
+
+  it.runIf(caseInsensitive)('替换文件只改了大小写且省略标识，按目录里实际的文件名判归属', async () => {
+    const path = join(defsDir(), 'first.yml');
+    writeFileSync(path, yamlOf('first'));
+    await boot();
+    rmSync(path);
+    const replacement = yamlOf();
+    writeFileSync(join(defsDir(), 'First.yml'), replacement);
+    expect(await tool('workflow_remove', { id: 'first' })).toEqual({ error: fileTaken('first.yml', 'First', 'first') });
+    expect(readFileSync(path, 'utf8')).toBe(replacement);
+  });
+
+  it('载入的文件缺失或 YAML 无法解析时仍可写回原路径和删除', async () => {
+    const path = join(defsDir(), 'draft.yml');
+    writeFileSync(path, yamlOf('first'));
+    await boot();
+    for (const damaged of [
+      undefined,
+      'bad: [',
+      'id: other',
+      yamlOf(''),
+      yamlOf('../other'),
+      yamlOf('other').replace('seconds: 0', 'seconds: -1'),
+    ]) {
+      if (damaged === undefined) rmSync(path);
+      else writeFileSync(path, damaged);
+      expect(await tool('workflow_define', { yaml: yamlOf('first') })).toMatchObject({ ok: true });
+      expect(readFileSync(path, 'utf8')).toContain('id: first');
+    }
+    writeFileSync(path, 'bad: [');
+    expect(await remove('first')).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it.each([true, false])('新建时拒绝覆盖声明其他 id 的文件并写明占用者，定义完整为 %s', async complete => {
+    const text = complete ? yamlOf('b') : 'id: b';
+    writeFileSync(join(defsDir(), 'a.yaml'), text);
     await boot();
     expect(await tool('workflow_define', { yaml: yamlOf('a') })).toEqual({ error: fileTaken('a.yaml', 'b', 'a') });
-    expect(readFileSync(join(defsDir(), 'a.yaml'), 'utf-8')).toBe(yamlOf('b'));
-    expect(await ids()).toEqual(['b']);
+    expect(readFileSync(join(defsDir(), 'a.yaml'), 'utf-8')).toBe(text);
+    expect(await ids()).toEqual(complete ? ['b'] : []);
   });
 
   it.each(['zz-broken.yaml', 'draft.yml'])('无效定义 %s 仍占用声明的 id，修好或删除前不能新建', async file => {
@@ -255,6 +318,37 @@ nodes:
 });
 
 describe('写错的触发器当场拒收', () => {
+  it.each([
+    ['once', 'runAt', '一次性@?'],
+    ['interval', 'seconds', '每 ?s'],
+    ['cron', 'expr', 'cron ?'],
+    ['event', 'event', 'event:?'],
+  ])('%s 的 %s 误填对象时保留定义并标明原因，其他工作流和子代理工具可用', async (type, key, trigger) => {
+    const yaml = yamlOf('bad', `  type: ${type}\n  ${key}: {toString: 23}`);
+    writeFileSync(join(defsDir(), 'bad.yaml'), yaml);
+    writeFileSync(join(defsDir(), 'good.yaml'), yamlOf('good'));
+    await boot();
+    expect(await ids()).toEqual(['bad', 'good']);
+    const tools = app.bind({ tools: toolsService }).tools.use.getAll();
+    expect(tools.some(tool => tool.name === 'subagent_create')).toBe(true);
+    const { error } = await tool('workflow_define', { yaml });
+    expect(error).toBeTruthy();
+    expect(toSource(await pages.data('workflows', 'workflows'))).toContainEqual(
+      expect.objectContaining({ id: 'bad', trigger, status: { text: `触发源不可用：${error}`, state: 'attention' } }),
+    );
+    expect((await tool('workflow_run', { id: 'good' })).status).toBe('success');
+  });
+
+  it('触发器摘要保留未知的类型名，缺少表达式时只显示 cron', async () => {
+    writeFileSync(join(defsDir(), 'a.yaml'), yamlOf('a', '  type: other'));
+    writeFileSync(join(defsDir(), 'b.yaml'), yamlOf('b', '  type: cron'));
+    await boot();
+    expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([
+      { id: 'a', trigger: 'other' },
+      { id: 'b', trigger: 'cron' },
+    ]);
+  });
+
   it('cron、interval、once 写错：workflow_define 与工作流页都报原因，不保存；写对的照收', async () => {
     await boot();
     const bad: Array<[string, string, string]> = [

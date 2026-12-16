@@ -2,6 +2,8 @@ import { existsSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
@@ -10,7 +12,8 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
+import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -138,6 +141,42 @@ describe('技能的设置页', () => {
       body: { error: '技能 zz-bundled 来自 zz-pack/skills，只读' },
     });
     expect(existsSync(bundled)).toBe(true);
+  });
+
+  it.each(['重读目录', '撤下目录', '撤下来源'])('删除期间%s，删除完成后设置页立即去掉这一行', async change => {
+    await boot();
+    const dir = tempDir('zz-skills-reload-');
+    temps.push(dir);
+    const target = writeSkill(dir, 'demo');
+    const removal = holdStep();
+    const host = app.bind({ contributions, hooks });
+    let revision = 0;
+    const withdraw = host.contributions.use.contribute('skills:source', {
+      id: 'zz-source',
+      dirs: () => (revision && change === '撤下目录' ? [] : [{ dir }]),
+      get revision() {
+        return revision;
+      },
+      async remove(path) {
+        await removal.wait();
+        rmSync(path, { recursive: true });
+      },
+    });
+    const names = async () => (await pages.data<Array<{ name: string }>>('skills', 'skills')).map(row => row.name);
+    await turn(host.hooks, 's');
+    const pending = pages.act('skills', 'deleteSkill', { rowKey: target });
+    await removal.entered;
+    if (change === '撤下来源') withdraw();
+    writeSkill(dir, 'another');
+    revision++;
+    await turn(host.hooks, 's');
+    const before = await names();
+    removal.release();
+    expect((await pending).status).toBe(200);
+    if (change === '重读目录') expect(before).toEqual(expect.arrayContaining(['another', 'demo']));
+    else expect(before).not.toContain('demo');
+    expect(existsSync(target)).toBe(false);
+    expect(await names()).toEqual(before.filter(name => name !== 'demo'));
   });
 
   it('来源删不掉（抛错）：回 500 带原因，技能留在表里', async () => {

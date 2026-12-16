@@ -94,36 +94,36 @@ function interpolateValue(v: unknown, vars: Record<string, unknown>, outputs: Re
  * 与触发器的固定间隔同一个上限：超过 2^31-1 毫秒时 Node 按 1 毫秒处理，等待立刻结束、agent 节点立刻超时
  */
 function nodeFieldError(node: NodeSpec): TextRef | null {
-  const r = node as unknown as Record<string, unknown>;
-  const id = String(r.id ?? '?');
+  const id = typeof node.id === 'string' ? node.id : undefined;
+  const type = typeof node.type === 'string' ? node.type : '?';
   const filled = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0;
-  const missing = (field: string) => t('missingField', { id, type: node.type, field });
+  const missing = (field: string) => t('missingField', { id: id ?? '?', type, field });
+  if (!id?.trim()) return missing('id');
   const secondsError = (field: string, value: number) => {
-    if (!Number.isFinite(value) || value < 0) return t('invalidSeconds', { id, type: node.type, field });
+    if (!Number.isFinite(value) || value < 0) return t('invalidSeconds', { id, type, field });
     return value > MAX_INTERVAL_SECONDS
-      ? t('secondsTooLong', { id, type: node.type, field, value: String(value), max: MAX_INTERVAL_SECONDS })
+      ? t('secondsTooLong', { id, type, field, value: String(value), max: MAX_INTERVAL_SECONDS })
       : null;
   };
-  if (!filled(node.id)) return missing('id');
   if (node.deps !== undefined && !(Array.isArray(node.deps) && node.deps.every(filled))) return missing('deps');
   if (node.out !== undefined && !filled(node.out)) return missing('out');
   switch (node.type) {
     case 'tool':
       if (node.args !== undefined && !isObject(node.args)) return missing('args');
-      return filled(r.tool) ? null : missing('tool');
+      return filled(node.tool) ? null : missing('tool');
     case 'send-message':
-      if (!filled(r.content)) return missing('content');
-      if (!filled(r.sessionId)) return missing('sessionId');
+      if (!filled(node.content)) return missing('content');
+      if (!filled(node.sessionId)) return missing('sessionId');
       return null;
     case 'wait':
       return secondsError('seconds', node.seconds);
     case 'agent':
       if (node.sessionId !== undefined && !filled(node.sessionId)) return missing('sessionId');
       if (node.subagent !== undefined && !filled(node.subagent)) return missing('subagent');
-      if (!filled(r.instruction)) return missing('instruction');
+      if (!filled(node.instruction)) return missing('instruction');
       return node.timeoutSeconds === undefined ? null : secondsError('timeoutSeconds', node.timeoutSeconds);
     default:
-      return t('unknownNodeType', { id, type: String(r.type ?? '?') });
+      return t('unknownNodeType', { id, type });
   }
 }
 
@@ -194,9 +194,7 @@ function execWait(node: WaitNodeSpec, signal: AbortSignal): Promise<string> {
   });
 }
 
-type ExecCtx = Required<Pick<RunOptions, 'runner' | 'vars' | 'signal' | 'onProgress'>> & {
-  outputs: Record<string, unknown>;
-};
+type ExecCtx = Pick<RunOptions, 'runner' | 'vars' | 'signal' | 'onProgress'> & { outputs: Record<string, unknown> };
 
 function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<string> {
   const text = (value: string, empty?: 'emptyContent' | 'emptyInstruction') => {
@@ -248,7 +246,7 @@ interface RunOptions {
   /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
   signal: AbortSignal;
   /** 节点开始、送达、完成及同批内取消跳过时回调，未调度的跳过只记在最终结果里 */
-  onProgress?: () => void;
+  onProgress: () => void;
 }
 
 /**
@@ -260,7 +258,7 @@ export async function runDag(opts: RunOptions): Promise<{
   nodes: NodeRunInfo[];
   error?: string | TextRef;
 }> {
-  const { def, nodes, vars, runner, logger, runId, signal, onProgress = () => {} } = opts;
+  const { def, nodes, vars, runner, logger, runId, signal, onProgress } = opts;
   const outputs: Record<string, unknown> = Object.create(null);
   const ec: ExecCtx = { runner, vars, outputs, signal, onProgress };
 

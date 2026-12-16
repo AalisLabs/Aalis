@@ -46,6 +46,7 @@ const run = (def: WorkflowDef, runner: NodeRunner, vars: Record<string, unknown>
     runner,
     logger: silentLogger(),
     signal: new AbortController().signal,
+    onProgress: () => {},
   });
 
 describe('workflow validateGraph', () => {
@@ -110,6 +111,8 @@ describe('workflow validateGraph', () => {
       nodes: [node as WorkflowDef['nodes'][number]],
     });
     expect(validateGraph(wrap(null))).not.toBeNull();
+    expect(toSource(validateGraph(wrap({ id: { toString: 23 }, type: 'tool' })))).toBe('节点 "?"(tool) 缺少 id 字段');
+    expect(toSource(validateGraph(wrap({ id: 'a', type: { toString: 23 } })))).toBe('节点 "a" 类型未知：?');
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'agent' })))).toMatch(/instruction/);
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'tool' })))).toMatch(/tool/);
     const missingContent = validateGraph(wrap({ id: 'a', type: 'send-message', sessionId: 's' }));
