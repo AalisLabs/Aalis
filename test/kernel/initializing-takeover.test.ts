@@ -208,6 +208,27 @@ describe('lifecycle.signal 的时机', () => {
     await within(Promise.all([registering, managing]), 2000, action);
   });
 
+  it('apply 同步返回之后、内核记下它成功之前被定下要关：仍算还在初始化，信号在定下的那一刻断开（规则 2）', async () => {
+    const w = world();
+    const seen: unknown[] = [];
+    const registering = w.app.plugins.register(
+      definePlugin({
+        name: 'returned',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          // 排在内核接着往下走之前：轮到它时 apply 已经返回，内核还没记下成功
+          queueMicrotask(() => {
+            seen.push(w.status('returned')?.state);
+            void w.app.plugins.disable('returned');
+            seen.push(lifecycle.use.signal.aborted);
+          });
+        },
+      }),
+    );
+    await within(registering, 2000, 'register');
+    expect(seen).toEqual(['activating', true]);
+  });
+
   it('激活关闭之后，内核不在它的取消信号上留监听', async () => {
     const w = world();
     let signal!: AbortSignal;

@@ -339,7 +339,7 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
 /**
  * 宿主全局白名单：内核用到的、浏览器 / Node / Deno / Bun / Workers 都提供的 Web 标准全局。签名取规范的子集，
  * 只列内核用到的成员；内核要用新的宿主全局或新成员，先确认各目标运行时都提供，再在这里登记。
- * 没有 console：内核的日志经 Logger 交给宿主注入的 sink。
+ * 没有 console：内核往外报的都经宿主给的 report 出口。
  */
 const HOST_GLOBALS = `
 declare function queueMicrotask(callback: () => void): void;

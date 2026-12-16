@@ -370,7 +370,7 @@ describe('激活归因与级联', () => {
 describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-  it('stop：根激活的异步清理在 stop() 返回前完成', async () => {
+  it('stop：根激活的异步清理在 stop() 交回的 Promise 兑现前完成', async () => {
     const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     let rootCleaned = false;

@@ -154,7 +154,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
   });
 
-  it('同一个同步段里几个服务下线、另一个服务上线：只停用 required 下线服务的消费者，各一次（规则 5、8）', async () => {
+  it('同一个同步段里几个服务下线、另一个服务上线：只有 required 下线服务的消费者回到等待，各一次（规则 5、8）', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const both = await requiredBoth('both');
@@ -207,7 +207,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(lazy).toEqual({ applies: 1, disposes: 0 });
   });
 
-  it('同一个同步段里一个服务下线又恢复、另一个下线：只停用 required 后者的消费者（规则 8）', async () => {
+  it('同一个同步段里一个服务下线又恢复、另一个下线：只有 required 后者的消费者回到等待（规则 8）', async () => {
     const removeA = host.provide.use(svcA, { version: 1 });
     const removeB = host.provide.use(svcB, {});
     const state = await requiredA('consumer');
@@ -233,7 +233,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
   it.each([
     'activation',
     'disposal',
-  ] as const)('%s 期间新登记的 required 消费者不等它、当场激活；服务随后下线，它收尾回到 pending（规则 6、8、15）', async phase => {
+  ] as const)('%s 期间新登记的 required 消费者不等它就激活；服务随后下线，它收尾回到 pending（规则 6、8、15）', async phase => {
     const remove = host.provide.use(svcA, {});
     await pause(phase);
     const values: unknown[] = [];
@@ -260,7 +260,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(disposes).toBe(1);
   });
 
-  it('同一个同步段里两个服务下线、其中一个又恢复：required 另一个的消费者照样停用（规则 8）', async () => {
+  it('同一个同步段里两个服务下线、其中一个又恢复：required 另一个的消费者照样回到等待（规则 8）', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const state = await requiredBoth('consumer');

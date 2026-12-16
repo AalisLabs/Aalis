@@ -133,7 +133,7 @@ describe('follow 重入时的资源归属', () => {
 
   it('第一次挂载的回调里同步把激活定下要关：停止跟随，并立即清理回调随后返回的资源', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
-    // 公开的 lifecycle 没有关闭入口：要在 attach 执行期间同步定下关闭，只能拿内部激活记录。
+    // 这次激活是直接建的、不在插件注册表里，没有管理动作可用：在 attach 执行期间同步定下关闭，拿的是内部激活记录。
     // 定下要关时同步设关闭标记，开始关在之后的微任务里：以下同步断言落在定下之后、关完之前
     const activation = spawnActivation(activationHost(app), 'watcher');
     const ref = activationHost(app).bind(activation, { x: optional(svc) }).x;

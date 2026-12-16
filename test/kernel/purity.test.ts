@@ -95,7 +95,7 @@ const FORBIDDEN_ROOT_EXPORTS = [
   'MiddlewareNext',
   'ContributionSpec',
   'ContributionHandle',
-  // 0.24：日志的实现、记录类型与中枢外迁到 @aalis/schema-log，内核只留 Logger 接口
+  // 0.24：日志的实现、记录类型与中枢外迁到 @aalis/schema-log，内核往外报只经宿主给的 report 出口
   'DefaultLogger',
   'LogHub',
   'LogEntry',
@@ -121,7 +121,7 @@ describe('内核词汇禁令（呈现层/政策词汇不得再进内核）', () 
         }
       }
     }
-    expect(violations, '表单词汇归 schema-config、配置政策归 runtime——不要加回内核').toEqual([]);
+    expect(violations, '表单词汇归 schema-config、配置同步政策归 core 的宿主件——不要加回内核').toEqual([]);
   });
 });
 
@@ -176,9 +176,11 @@ import { ContributionRegistry, createApp, RestartStrategy, EventBus, formatLogLi
 
     const errs = runTscProbe(header + forbidden);
     expect(errs.length, `禁止导出的标识应从包根不可见，实际：${errs.join('\n') || '（零错误）'}`).toBeGreaterThan(0);
+    // 按诊断点名的那个标识整个比：只看有没有这串字，较长的名字（ActivationHost）会替较短的（Activation）过关，
+    // 「是不是想写某某」的提示里也会带出别的名字
     for (const name of FORBIDDEN_ROOT_EXPORTS) {
       expect(
-        errs.some(e => e.includes(name)),
+        errs.some(e => new RegExp(`exported member (?:named )?'${name}'`).test(e)),
         `${name} 应无法从包根导入，实际：${errs.join('\n')}`,
       ).toBe(true);
     }
