@@ -176,31 +176,20 @@ function notYetActive(
   return state === 'pending' ? (unmetCause(pm, caps, instanceId) ?? t('notYetActive')) : undefined;
 }
 
-/**
- * 改配置与新建实例的回执里实例还没激活的说明：宿主受理了就落盘并返回，不等重载或登记做完（见
- * applyPluginConfig），这时还在关、还在初始化的说尚未激活，其余同 {@link notYetActive}
- */
-function notYetActiveAfterApply(
-  pm: PluginManagerService,
-  caps: Pick<PluginRoutesCaps, 'services' | 'source'>,
-  instanceId: string,
-  state: PluginState | undefined,
-): TextRef | undefined {
-  return state === 'activating' || state === 'deactivating'
-    ? t('notYetActive')
-    : notYetActive(pm, caps, instanceId, state);
-}
-
 type Action = 'config' | 'enable' | 'disable' | 'reload';
 
 function refuseRegistered(res: express.Response<ErrorResponse>, instance: string, action: Action) {
   res.status(409).json({ error: t('refused', { instance, action }) });
 }
 
+function pluginMissing(res: express.Response<ErrorResponse>, instance: string) {
+  res.status(404).json({ error: t('pluginMissing', { instance }) });
+}
+
 /** 管理动作被拒时，停机或卸载中的实例回 409，未登记的回 404，两种情况都不写配置。 */
 function refuse(pm: PluginManagerService, res: express.Response<ErrorResponse>, instance: string, action: Action) {
   if (pm.getPlugin(instance)) refuseRegistered(res, instance, action);
-  else res.status(404).json({ error: t('pluginMissing', { instance }) });
+  else pluginMissing(res, instance);
 }
 
 const hasSection = (doc: HostConfig, instanceId: string) => Object.hasOwn(doc.get('plugins'), instanceId);
@@ -253,11 +242,34 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     return doc && { pm, doc };
   };
 
-  /** 提供这个界面的插件经界面停掉就回不来了：拒绝停用它 */
-  const refuseSelf = (res: express.Response<ErrorResponse>, name: string): boolean => {
-    if (name !== caps.self) return false;
-    res.status(409).json({ error: t('selfDisable', { name }) });
-    return true;
+  // 配置更新和新建实例都在宿主落盘后按当时的状态回执。失败说明比状态先到，回滚清理时也要优先报失败。
+  const appliedMessage = (
+    pm: PluginManagerService,
+    res: express.Response<ErrorResponse>,
+    action: 'config' | 'create',
+    name: string,
+    notes: ReturnType<typeof fieldNotes>,
+    saveError: unknown,
+  ) => {
+    const { reason, state } = pluginStatus(pm, name);
+    const creating = action === 'create';
+    let failure: TextRef | undefined;
+    let aside: TextRef | undefined;
+    if (reason !== undefined)
+      failure = creating ? t('instanceFailed', { instance: name, reason }) : t('reactivateFailed', { name, reason });
+    else if (state === 'disabled') aside = t(creating ? 'instanceDisabled' : 'disabledNewConfig');
+    else if (state === 'activating' || state === 'deactivating') aside = t('notYetActive');
+    else aside = notYetActive(pm, caps, name, state);
+    if (saveError !== undefined) {
+      reportSaveFailure(res, saveError, 'reload', failure ?? aside);
+      return;
+    }
+    // 配置已经写入，激活失败也回 2xx，表单据此收起并刷新。
+    if (failure) return textClauses([failure, t('configWritten', notes)]);
+    const message = creating
+      ? t('instanceCreated', { instance: name, ignored: notes.ignored })
+      : t('configUpdated', { name, ...notes });
+    return withAside(message, aside);
   };
 
   // 获取插件列表及状态
@@ -480,10 +492,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     // 没登记的实例不经这里新建（宿主的 applyPluginConfig 会按同模块定义登记它），建实例走 POST instances
-    if (!entry) {
-      res.status(404).json({ error: t('pluginMissing', { instance: pluginName }) });
-      return;
-    }
+    if (!entry) return pluginMissing(res, pluginName);
     const merged = { ...docConfig, ...submitted };
 
     // 保存前校验，拦新不追旧：只拒绝本次编辑**新引入**的 invalid（配错了）。
@@ -542,27 +551,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.json({ ok: true, message: t('unchanged', { name: pluginName, ...notes }), ignored, removed });
       return;
     }
-    // 回执按此刻的状态说明，重载还没做完的写尚未激活，结果看插件列表。按新配置重新激活已经失败、转为 error 的：照样写入配置
-    // （原样再存即重试激活）。失败看失败说明，不看状态：它在失败那一刻就有，这时回滚可能还没关完，状态还是 deactivating。
-    // 禁用态只换上新配置、保持禁用，启用时按它激活
-    const { reason, state } = pluginStatus(pm, pluginName);
-    const failure = reason !== undefined ? t('reactivateFailed', { name: pluginName, reason }) : undefined;
-    const aside = state === 'disabled' ? t('disabledNewConfig') : notYetActiveAfterApply(pm, caps, pluginName, state);
-    if (result.saveError !== undefined) {
-      reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
-      return;
-    }
-    // 写进了配置文件就回 2xx，激活失败也一样：表单据状态码区分「没写成」（留着改）与「写成了」（收起、刷新）。
-    // 写成之后草稿已经过时，例如清除的密钥键已随这次保存从 secrets.yaml 删掉，再「撤销」只会引用不存在的键
-    res.json({
-      ok: true,
-      message:
-        failure !== undefined
-          ? textClauses([failure, t('configWritten', notes)])
-          : withAside(t('configUpdated', { name: pluginName, ...notes }), aside),
-      ignored,
-      removed,
-    });
+    const message = appliedMessage(pm, res, 'config', pluginName, notes, result.saveError);
+    if (message) res.json({ ok: true, message, ignored, removed });
   });
 
   // 启用插件
@@ -590,7 +580,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 禁用插件
   route(expressApp, 'POST /api/plugins/:name/disable', async (req, res) => {
     const pluginName = req.params.name;
-    if (refuseSelf(res, pluginName)) return;
+    if (pluginName === caps.self) {
+      res.status(409).json({ error: t('selfDisable', { name: pluginName }) });
+      return;
+    }
     const edit = editServices(res);
     if (!edit) return;
     const { pm, doc } = edit;
@@ -611,10 +604,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const pluginName = req.params.name;
     const pm = managerOr500(res);
     if (!pm) return;
-    if (pm.getPlugin(pluginName)?.state === 'disabled') {
-      res.status(409).json({ error: t('reloadDisabled', { name: pluginName }) });
-      return;
-    }
+    if (caps.hostConfig.present && awaitsUnload(caps.hostConfig.use, pluginName))
+      return refuse(pm, res, pluginName, 'reload');
+    const disabled = () => res.status(409).json({ error: t('reloadDisabled', { name: pluginName }) });
+    if (pm.getPlugin(pluginName)?.state === 'disabled') return disabled();
     let success: boolean;
     try {
       success = await pm.reload(pluginName);
@@ -622,12 +615,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: textOf(err) });
       return;
     }
-    if (!success) {
-      refuse(pm, res, pluginName, 'reload');
-      return;
-    }
-    // 失败看失败说明，口径同改配置
+    // 等待清理期间可能有别的请求停用或卸载实例。
     const { reason, state } = pluginStatus(pm, pluginName);
+    if (state === undefined) return pluginMissing(res, pluginName);
+    if (!success) return refuseRegistered(res, pluginName, 'reload');
+    if (state === 'disabled') return disabled();
     const aside = notYetActive(pm, caps, pluginName, state);
     res.json({
       ok: true,
@@ -716,26 +708,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     // 新实例没有原配置，裁掉的都在提交里
     const ignored = result.trimmed;
-    const notes = fieldNotes(ignored);
-    // 回执按此刻的状态说明，口径同改配置：还在初始化的写尚未激活；激活已经失败、转为 error 的，实例与配置照样保留并落盘
-    // （改配置保存即重试激活）。失败看失败说明、写进了配置文件就回 2xx：实例已登记，表单该收起，留着再点「创建」只会得到
-    // 「已存在」
-    const { reason, state } = pluginStatus(pm, instanceId);
-    const failure = reason !== undefined ? t('instanceFailed', { instance: instanceId, reason }) : undefined;
-    const aside = state === 'disabled' ? t('instanceDisabled') : notYetActiveAfterApply(pm, caps, instanceId, state);
-    if (result.saveError !== undefined) {
-      reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
-      return;
-    }
-    res.json({
-      ok: true,
-      instanceId,
-      message:
-        failure !== undefined
-          ? textClauses([failure, t('configWritten', notes)])
-          : withAside(t('instanceCreated', { instance: instanceId, ignored: notes.ignored }), aside),
-      ignored,
-    });
+    const message = appliedMessage(pm, res, 'create', instanceId, fieldNotes(ignored), result.saveError);
+    if (message) res.json({ ok: true, instanceId, message, ignored });
   });
 
   // 删除插件多实例

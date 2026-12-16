@@ -12,14 +12,13 @@ import {
   hostConfig,
   hostRestart,
   optional,
-  type PluginDefinition,
   pluginsService,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, panelBoot, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -69,17 +68,8 @@ function world(doc: Partial<ConfigDocument> = {}, versions: Record<string, strin
   const call = (key: string, name: string) => invoke(key, { params: { name }, body: {}, headers: {} });
   return {
     app,
-    store,
     saved,
-    async boot(...definitions: PluginDefinition[]) {
-      await Promise.all(
-        [panel, ...definitions].map(definition =>
-          app.plugins.register(definition, store.getPluginConfig(definition.name), undefined, {
-            disabled: store.isPluginDisabled(definition.name),
-          }),
-        ),
-      );
-    },
+    boot: panelBoot(app, store, panel),
     /** 列表经 JSON 往返，与界面拿到的一致（undefined 的字段不出现） */
     async rows() {
       const { body } = await invoke('GET /api/plugins');
@@ -295,9 +285,14 @@ describe('重载', () => {
   it('已停用的插件不重载（409，说明先启用）；不存在的回 404', async () => {
     const w = world({ logLevel: 'error', plugins: { 'zz-off': {} }, disabledPlugins: ['zz-off'] });
     await w.boot(definePlugin({ name: 'zz-off', apply() {} }));
+    await pluginsSettled(w.app);
+    let notices = 0;
+    w.app.plugins.watch(() => {
+      notices++;
+    });
     const off = await w.reload('zz-off');
-    expect(off.status).toBe(409);
-    expect(JSON.stringify(off.body)).toContain('已停用');
+    expect(off).toEqual({ status: 409, body: { error: '插件 zz-off 已停用，启用后才能重载' } });
+    expect(notices, '在调用内核重载前拒绝，不触发插件列表通知').toBe(0);
     expect(w.app.plugins.getPlugin('zz-off')?.state).toBe('disabled');
     expect((await w.reload('zz-ghost')).status).toBe(404);
   });

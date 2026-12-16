@@ -221,8 +221,7 @@ async function setup() {
       headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const at = (pageKey: string, instance = OWNER) =>
-    `/api/pages/${encodeURIComponent(instance)}/${encodeURIComponent(pageKey)}`;
+  const at = (pageKey: string) => `/api/pages/${encodeURIComponent(OWNER)}/${encodeURIComponent(pageKey)}`;
   const data = async (pageKey: string, componentId: string, query: Record<string, string> = {}) => {
     const res = await get(`${at(pageKey)}/data/${encodeURIComponent(componentId)}?${new URLSearchParams(query)}`);
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -246,7 +245,7 @@ async function setup() {
     });
     return events;
   };
-  return { app, logs, received, handles: handles!, get, post, data, act, put, admin };
+  return { app, logs, received, handles: handles!, get, data, act, put, admin };
 }
 
 describe('页面表', () => {

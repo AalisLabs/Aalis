@@ -287,7 +287,7 @@ describe('classifyPackage（按类型关键词分类）', () => {
   });
   it('augmentInstalled：已装的 api/前端经 resolve 补判为已安装（getStatus 漏掉它们）', () => {
     // base = getStatus 仅含已加载运行时插件；api/client 不带 aalis-plugin 关键词，不在其中
-    const base = new Set(['@aalis/plugin-llm-openai']);
+    const base = [{ name: '@aalis/plugin-llm-openai', state: 'active' }] as const;
     const names = ['@aalis/plugin-llm-openai', '@aalis/api-llm', '@aalis/plugin-webui-client', '@aalis/plugin-x'];
     // 模拟 node_modules：llm-api 与 webui-client 已装（可 resolve），plugin-x 未装
     const canResolve = (n: string) => n === '@aalis/api-llm' || n === '@aalis/plugin-webui-client';

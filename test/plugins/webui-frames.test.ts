@@ -62,12 +62,12 @@ function write(path: string, content: string): void {
 }
 
 /**
- * 搭一个带插件前端的插件包：双格式构建的 dist/esm/ 里有只写 type 的 package.json（要跳过），包根的 package.json 名为 name。
+ * 搭一个带插件前端的插件包：双格式构建的 dist/esm/ 里有只写 type 的 package.json（要跳过），包根的 package.json 名为 OWNER。
  * webui/ 外放一份不该被取到的文件，webui/ 里放各种越界与不在白名单里的东西。回声明页面的模块地址与包根
  */
-function framePackage(base: string, name = OWNER) {
+function framePackage(base: string) {
   const root = join(base, 'pkg');
-  write(join(root, 'package.json'), JSON.stringify({ name, files: ['dist', 'webui'] }));
+  write(join(root, 'package.json'), JSON.stringify({ name: OWNER, files: ['dist', 'webui'] }));
   write(join(root, 'dist', 'esm', 'package.json'), JSON.stringify({ type: 'module' }));
   write(join(root, 'secret.txt'), 'zz-outside-webui');
   write(join(base, 'outside.js'), 'zz-outside-package');

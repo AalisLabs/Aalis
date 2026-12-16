@@ -3,14 +3,7 @@ import { dirname, join } from 'node:path';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
-import {
-  declaredProvidesOf,
-  type Logger,
-  liveSeats,
-  type PluginManagerService,
-  type ServiceSelection,
-  type Services,
-} from '@aalis/core';
+import { declaredProvidesOf, liveSeats, type Logger, type PluginManagerService, type PluginStatusEntry, type Services, type ServiceSelection } from '@aalis/core';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
@@ -134,10 +127,11 @@ function cardTags(provides: string[], keywords: string[] = []) {
  */
 export function augmentInstalled(
   names: Iterable<string>,
-  base: Iterable<string>,
+  status: readonly Pick<PluginStatusEntry, 'name' | 'state'>[],
   canResolve: (name: string) => boolean,
 ): Set<string> {
-  const out = new Set(base);
+  // 关闭中的实例可能正在卸载或重载，包是否还在由本地清单判定。
+  const out = new Set(status.filter(p => p.state !== 'deactivating').map(p => p.name));
   for (const name of names) {
     if (out.has(name)) continue;
     if (canResolve(name)) out.add(name);
@@ -181,9 +175,10 @@ export function buildDependencyChain(
   return build(target, 0, new Set());
 }
 
+type LocalMeta = Omit<LocalScanEntry, 'deps'> & { manifest?(): PluginManifest };
+
 /** 本地已装包的实况。未装则 undefined。 */
-export interface LocalPkgInfo {
-  version?: string;
+export interface LocalPkgInfo extends LocalMeta {
   request?: string;
   /**
    * 本地这份包从哪来。
@@ -196,16 +191,7 @@ export interface LocalPkgInfo {
    * 否则会出现「前端给了勾选框、提交后被闸整批否决」（实测会发生，见该模块顶部注释）。
    */
   origin: DepOrigin;
-  keywords?: string[];
-  description?: string;
-  /** 本地这份的显示名 */
-  displayName?: string;
-  /** 本地这份声明提供的服务 */
-  provides: string[];
 }
-
-/** 本地一份 package.json 里市场要用的元数据 */
-type LocalMeta = Pick<LocalPkgInfo, 'version' | 'keywords' | 'description' | 'displayName' | 'provides'>;
 
 /**
  * 汇总三路信号判定本地实况。纯函数，便于单测——这处判断依赖部署形态，易错，必须能被测住。
@@ -221,15 +207,7 @@ export function resolveLocalInfo(
 ): LocalPkgInfo | undefined {
   const local = meta ?? scanned;
   if (!local) return undefined;
-  return {
-    version: local.version,
-    request,
-    origin: meta ? classifyDepSpec(request) : 'workspace',
-    keywords: local.keywords,
-    description: local.description,
-    displayName: local.displayName,
-    provides: local.provides,
-  };
+  return { ...local, request, origin: meta ? classifyDepSpec(request) : 'workspace' };
 }
 
 /**
@@ -269,13 +247,14 @@ export function localPackageLookup(
     const path = installedPackageJson(appDir, name);
     if (!path) return undefined;
     try {
-      const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Omit<LocalMeta, 'displayName' | 'provides'>;
+      const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Pick<LocalMeta, 'version' | 'keywords' | 'description'>;
       return {
         version: pkg.version,
         keywords: keywordsOf(pkg.keywords),
         description: pkg.description,
         displayName: displayNameOf(pkg),
         provides: declaredProvidesOf(pkg),
+        manifest: () => ({ dependencies: dependencyNames(pkg), service: manifestService(pkg) }),
       };
     } catch {
       return undefined;
@@ -418,6 +397,11 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q: str
 const strings = (value: unknown) =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
+function manifestService(pkg: Record<string, unknown>) {
+  const service = isRecord(pkg.aalis) ? pkg.aalis.service : undefined;
+  return isRecord(service) ? { provides: strings(service.provides), required: strings(service.required) } : undefined;
+}
+
 /** 从指定版本或 latest 标签的清单提取依赖图用到的依赖与服务。 */
 export function toManifest(packument: RegistryDoc, version?: string): PluginManifest | null {
   const latest = version ?? packument['dist-tags']?.latest;
@@ -433,11 +417,7 @@ export function toManifest(packument: RegistryDoc, version?: string): PluginMani
   const dependencies = dependencyNames(v)
     .filter(n => PKG_NAME_RE.test(n))
     .slice(0, MAX_DEPS);
-  const rawSvc = isRecord(v.aalis) ? v.aalis.service : undefined;
-  const service = isRecord(rawSvc)
-    ? { provides: strings(rawSvc.provides), required: strings(rawSvc.required) }
-    : undefined;
-  return { service, dependencies };
+  return { service: manifestService(v), dependencies };
 }
 
 /**
@@ -474,7 +454,7 @@ export function selectMarketVersion(packument: RegistryDoc, channel: MarketChann
   const stable = latest && versionChannel(latest) === 'stable' ? latest : undefined;
   if (channel === 'stable' && stable) return stable;
   const versions = packument.versions ?? {};
-  const candidates = Object.keys(versions).filter(v => v === stable || allowedInChannel(v, channel));
+  const candidates = Object.keys(versions).filter(v => allowedInChannel(v, channel));
   if (stable && !Object.hasOwn(versions, stable)) candidates.push(stable);
   return candidates.sort((a, b) => compareVersions(b, a) ?? 0)[0];
 }
@@ -747,11 +727,7 @@ export function registerMarketplaceRoutes(
     }
     const byName = new Map<string, SearchHit>();
     for (const r of okResults) for (const o of r.value.objects) byName.set(o.package.name, o);
-    const installed = augmentInstalled(
-      byName.keys(),
-      status.map(p => p.name),
-      n => localOf(n) !== undefined,
-    );
+    const installed = augmentInstalled(byName.keys(), status, n => localOf(n) !== undefined);
     const source = await versionSource();
     const latest = new Map<string, LatestManifest>();
     const eligible = [...byName.values()].filter(o =>
@@ -1009,16 +985,15 @@ export function registerMarketplaceRoutes(
       res.status(400).json({ error: t('marketVersionInvalid') });
       return;
     }
-    // 图算法只认 name→依赖名[]，不该知道版本；在此把扫描结果投影成它要的形状。
     const local = getLocalPackages();
     const depMap = new Map([...local].map(([n, e]) => [n, e.deps] as const));
-    // 指定版本时，即使查不到清单也不给出已装版本的依赖或服务。
-    let manifest: PluginManifest | null = null;
-    let upstreamMap = depMap;
-    if (!depMap.has(name) || version) {
+    const localOf = caps.appDir ? localPackageLookup(caps.appDir, local, {}) : undefined;
+    // 未指定版本时先用扫描结果，扫描外的根包再查安装集。指定版本只用安装源上那一版。
+    const root: LocalMeta | undefined = version ? undefined : (local.get(name) ?? localOf?.(name));
+    let manifest = root?.manifest?.();
+    if (!root) {
       const packument = await fetchPackument(name, clientGone(res)).catch(() => undefined);
-      if (packument) manifest = toManifest(packument, version);
-      if (manifest || depMap.has(name)) upstreamMap = new Map(depMap).set(name, manifest?.dependencies ?? []);
+      if (packument) manifest = toManifest(packument, version) ?? undefined;
     }
     // 插件状态在上面的等待之后读：与下面读的服务登记是同一刻的
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
@@ -1027,7 +1002,7 @@ export function registerMarketplaceRoutes(
     for (const p of status) {
       if (version && p.name === name) continue;
       svcOf.set(p.name, {
-        provides: local.get(p.name)?.provides ?? [],
+        provides: (p.name === name ? root : local.get(p.name))?.provides ?? [],
         requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
       });
     }
@@ -1039,10 +1014,11 @@ export function registerMarketplaceRoutes(
       services: svcOf.get(node.name),
       children: node.children.map(annotate),
     });
-    const localOf = caps.appDir ? localPackageLookup(caps.appDir, local, {}) : undefined;
     const installed = (pkg: string) => local.has(pkg) || localOf?.(pkg) !== undefined;
-    const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream', installed));
+    // 下游只看本地依赖，建好后再按请求的版本替换上游根包的依赖。
     const downstream = annotate(buildDependencyChain(name, depMap, 'downstream', installed));
+    if (manifest || (version && depMap.has(name))) depMap.set(name, manifest?.dependencies ?? []);
+    const upstream = annotate(buildDependencyChain(name, depMap, 'upstream', installed));
     // 实际服务表包含根上登记的服务；只读登记元数据，不取服务实例，按当前偏好的次序展示第一家条目算数的提供者：
     // 与判缺同样只认 liveSeats 给的登记方，已被拿下、条目还没撤回的不点名
     const live = liveSeats(status);

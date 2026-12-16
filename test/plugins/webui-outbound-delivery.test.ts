@@ -111,7 +111,7 @@ async function startWebui(opts: StartOptions = {}) {
     await app.bind({ events }).events.use.emit('outbound:message', message);
     return message.delivery;
   };
-  return { app, saved, delivered, send };
+  return { saved, delivered, send };
 }
 
 describe('WebUI outbound delivery confirmation', () => {

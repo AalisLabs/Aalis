@@ -5,8 +5,17 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
-import type { Logger, PluginManagerService, ServiceInfo, ServiceSelection } from '../../packages/core/src/index.js';
+import {
+  definePlugin,
+  type Logger,
+  lifecycle,
+  type PluginManagerService,
+  pluginsService,
+  type ServiceInfo,
+  type ServiceSelection,
+} from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
+import { hostedApp } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
@@ -888,13 +897,82 @@ describe('市场的版本来源与安装源一致', () => {
     expect((await get('/api/marketplace', { q: '网页工具' })).body).toMatchObject({ packages: [], total: 0 });
   });
 
-  it('版本列表与依赖图都认上层安装的社区包和官方包，扫描到的包仍算已装', async () => {
+  it('实例清理期间按本地包筛选，卸掉的可安装，重载中的仍已装', async () => {
+    const { app } = hostedApp();
+    const release = deferred();
+    const plugins = app.bind({ plugins: pluginsService }).plugins;
+    const { get } = mount(installSource, [], plugins);
+    try {
+      for (const name of ['zz-plugin-a', 'zz-plugin-c']) {
+        await app.plugins.register(
+          definePlugin({
+            name,
+            uses: { lifecycle },
+            apply({ lifecycle }) {
+              lifecycle.use.onDispose(() => release.promise);
+            },
+          }),
+        );
+      }
+      const reloading = app.plugins.reload('zz-plugin-a');
+      const unloading = app.plugins.unload('zz-plugin-c');
+      expect(plugins.use.getStatus().map(p => p.state)).toEqual(['deactivating', 'deactivating']);
+      expect((await get('/api/marketplace', { status: 'installed' })).body).toMatchObject({
+        packages: [{ name: 'zz-plugin-a', installed: true }],
+      });
+      expect((await get('/api/marketplace', { status: 'available', q: 'zz-plugin-c' })).body).toMatchObject({
+        packages: [{ name: 'zz-plugin-c', installed: false }],
+      });
+      release.resolve();
+      await Promise.all([reloading, unloading]);
+    } finally {
+      release.resolve();
+      await app.stop();
+    }
+  });
+
+  const dependencySample = {
+    dependencies: { '@aalis/a': '*' },
+    peerDependencies: { '@aalis/b': '*' },
+    optionalDependencies: { '@aalis/a': '*', '@aalis/c': '*' },
+  };
+  const expectedChildren = [{ name: '@aalis/a' }, { name: '@aalis/b' }, { name: '@aalis/c' }];
+
+  it('扫描外的根包从上层安装集读三类依赖与服务，指定版本才查安装源', async () => {
     const appDir = join(project, 'app');
     mkdirSync(appDir);
-    const dep = '@aalis/local-dep';
-    const dir = join(project, 'node_modules', dep);
+    const name = 'zz-plugin-remote';
+    const dir = join(project, 'node_modules', name);
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name,
+        ...dependencySample,
+        aalis: { service: { required: ['local'], provides: ['here'] } },
+      }),
+    );
+    const { get } = mount(installSource, [], undefined, undefined, appDir);
+    const services = { requires: ['local'], provides: ['here'] };
+    expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
+      upstream: { present: true, services, children: expectedChildren },
+      downstream: { services },
+      services: { required: [{ service: 'local' }], provides: ['here'] },
+    });
+    expect(requested).toEqual([]);
+    expect((await get('/api/marketplace/depgraph', { name, version: '3.0.0' })).body).toMatchObject({
+      upstream: { present: true, children: [{ name: '@aalis/zz-dep' }] },
+      services: { required: [], provides: ['zz-svc'] },
+    });
+  });
+
+  it('版本列表与依赖图都认上层安装的包和扫描到的包，下游只按扫描结果展开', async () => {
+    const appDir = join(project, 'app');
+    mkdirSync(appDir);
+    const dep = { name: '@aalis/local-dep', version: '1.0.0', dependencies: { 'zz-plugin-a': '*' } };
+    const dir = join(project, 'node_modules', dep.name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: dep, version: '1.0.0' }));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(dep));
     const { get } = mount(installSource, ['zz-plugin-a', 'zz-plugin-c'], undefined, undefined, appDir);
     const name = '@zz/api-b';
     expect((await get('/api/marketplace/versions', { name })).body).toMatchObject({ installed: '0.1.0' });
@@ -906,11 +984,11 @@ describe('市场的版本来源与安装源一致', () => {
     const manifest = join(project, 'node_modules', name, 'package.json');
     expect(lookups.mock.calls.filter(([path]) => path === manifest)).toHaveLength(1);
     expect((await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body).toMatchObject({
-      upstream: { children: [{ name: dep, present: true }] },
+      upstream: { children: [{ name: dep.name, present: true }] },
     });
-    expect((await get('/api/marketplace/depgraph', { name: dep })).body).toMatchObject({
-      upstream: { name: dep, present: true },
-      downstream: { name: dep, present: true, children: [{ name: 'zz-plugin-a', present: true }] },
+    expect((await get('/api/marketplace/depgraph', { name: dep.name })).body).toMatchObject({
+      upstream: { name: dep.name, present: true, children: [{ name: 'zz-plugin-a' }] },
+      downstream: { name: dep.name, present: true, children: [{ name: 'zz-plugin-a', present: true, children: [] }] },
     });
     expect((await get('/api/marketplace/depgraph', { name: 'zz-plugin-c' })).body).toMatchObject({
       downstream: { present: true },
@@ -940,26 +1018,25 @@ describe('市场的版本来源与安装源一致', () => {
   it('指定版本的依赖图合并普通、同伴与可选依赖，按包名去重', async () => {
     const { get } = mount(installSource);
     const version = '3.0.0';
-    const manifest = {
-      dependencies: { '@aalis/a': '*' },
-      peerDependencies: { '@aalis/b': '*' },
-      optionalDependencies: { '@aalis/a': '*', '@aalis/c': '*' },
-    };
-    vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { [version]: manifest } }));
+    vi.mocked(fetch).mockResolvedValueOnce(json({ versions: { [version]: dependencySample } }));
     expect((await get('/api/marketplace/depgraph', { name: 'example', version })).body).toMatchObject({
-      upstream: { children: [{ name: '@aalis/a' }, { name: '@aalis/b' }, { name: '@aalis/c' }] },
+      upstream: { children: expectedChildren },
     });
   });
 
   it('已加载的包按指定版本显示两棵树的根服务和汇总，清单没有服务时不借用已装版', async () => {
     const name = 'zz-plugin-a';
-    const root = { name, instanceId: name, state: 'active', uses: [{ kind: 'required', service: 'local' }] };
-    const status = [root, { ...root, name: '@aalis/extra', instanceId: '@aalis/extra' }];
+    const status = [name, '@aalis/extra', '@aalis/local-dep'].map(id => ({
+      name: id,
+      instanceId: id,
+      state: 'active',
+      uses: [{ kind: 'required', service: 'local' }],
+    }));
     const { get } = mount(installSource, [name], fixedRef({ getStatus: () => status } as never));
     const version = '3.0.0';
     const graph = () => get('/api/marketplace/depgraph', { name, version });
     expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      upstream: { children: [{ name: '@aalis/local-dep' }] },
+      upstream: { children: [{ name: '@aalis/local-dep', services: { provides: [] } }] },
       services: { required: [{ service: 'local' }], provides: ['zz-local'] },
     });
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1065,12 +1142,14 @@ describe('市场的版本来源与安装源一致', () => {
     expect(graph.services).toEqual({ required: [{ service: 'zz-db', providedBy: null }], provides: ['zz-local'] });
   });
 
-  it('运行中的插件不在扫描目录时，未指定版本的服务仍取已加载插件所需的服务', async () => {
-    const name = 'zz-plugin-remote';
+  it.each([
+    ['zz-plugin-remote', []],
+    ['zz-plugin-a', ['zz-local']],
+  ] as const)('扫描外的已加载插件 %s 取运行时所需服务和本地声明的提供服务', async (name, provides) => {
     const status = [{ name, instanceId: name, state: 'active', uses: [{ kind: 'required', service: 'local' }] }];
     const { get } = mount(installSource, [], fixedRef({ getStatus: () => status } as never));
     expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
-      services: { required: [{ service: 'local' }], provides: [] },
+      services: { required: [{ service: 'local' }], provides },
     });
   });
 

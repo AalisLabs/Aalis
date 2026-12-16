@@ -1,4 +1,4 @@
-import type { PluginManagerService, ServiceSelection } from '@aalis/core';
+import type { PluginManagerService } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import type { HostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
@@ -10,11 +10,6 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 // 请求里的字段盖上去（补默认值归宿主）。这组用例守的是：请求没带的字段保持已存值，没有 default 的密钥（apiKey 这类）
 // 也不丢；显式传空串能清空；有 default 的字段没提交时是已存值，不回退默认值。
 // ════════════════════════════════════════════════════════════
-
-/** 只有一家的选择层桩 */
-function stub<T>(instance: unknown): ServiceSelection<T> {
-  return fixedRef(instance as T);
-}
 
 /** schema 刻意复刻真实形态：apiKey 无 default（真实仓里多数 secret 如此），baseUrl 有 */
 const SCHEMA = {
@@ -45,10 +40,10 @@ function setup() {
   registerPluginRoutes(expressApp, {
     restart: { use: { restart() {} } },
     source: ref(),
-    plugins: stub<PluginManagerService>({
+    plugins: fixedRef({
       getPlugin: () => ({ definition: { configSchema: SCHEMA } }),
-    }),
-    hostConfig: stub<HostConfig>(hostConfig),
+    } as unknown as PluginManagerService),
+    hostConfig: fixedRef(hostConfig as unknown as HostConfig),
     tools: ref(),
     commands: ref(),
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },

@@ -41,17 +41,15 @@ afterEach(async () => {
 
 const tag = defineService<{ tag: string }>('webui-list-tag');
 
-function reusableDef(name = 'probe-pkg') {
-  return definePlugin({
-    name,
-    reusable: true,
-    displayName: '探针包',
-    uses: { provide, config },
-    apply({ provide, config }) {
-      provide.use(tag, { tag: String(config.use.tag ?? 'main') });
-    },
-  });
-}
+const reusableDef = definePlugin({
+  name: 'probe-pkg',
+  reusable: true,
+  displayName: '探针包',
+  uses: { provide, config },
+  apply({ provide, config }) {
+    provide.use(tag, { tag: String(config.use.tag ?? 'main') });
+  },
+});
 
 function silentApp(): App {
   const { app } = hostedApp();
@@ -213,10 +211,9 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
   });
 
   it('GET /api/plugins 的 tools/commands 必须按 instanceId 索引，不能用 definition.name', async () => {
-    const def = reusableDef();
     const app = silentApp();
-    await app.plugins.register(def, { tag: 'main' });
-    await app.plugins.register(def, { tag: 'work' }, 'probe-pkg:work');
+    await app.plugins.register(reusableDef, { tag: 'main' });
+    await app.plugins.register(reusableDef, { tag: 'work' }, 'probe-pkg:work');
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('probe-pkg')?.state).toBe('active');
     expect(app.plugins.getPlugin('probe-pkg:work')?.state).toBe('active');
@@ -339,7 +336,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
 
   it('reusable 取自插件定义：声明了的为 true，没声明的为 false', async () => {
     const app = silentApp();
-    await app.plugins.register(reusableDef());
+    await app.plugins.register(reusableDef);
     await app.plugins.register(definePlugin({ name: 'single-probe', apply() {} }));
     const { invoke } = mountPluginRoutes(app);
     const body = (await invoke('GET /api/plugins')).body as {

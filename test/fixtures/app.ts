@@ -66,6 +66,19 @@ export function hostedApp(
   return { app, store };
 }
 
+/** 管理面与被测插件一起登记，配置取文档原值，停用标记按插件名读取。 */
+export function panelBoot(app: App, store: ConfigStore, panel: PluginDefinition) {
+  return async (...definitions: PluginDefinition[]) => {
+    await Promise.all(
+      [panel, ...definitions].map(definition =>
+        app.plugins.register(definition, store.getPluginConfig(definition.name), undefined, {
+          disabled: store.isPluginDisabled(definition.name),
+        }),
+      ),
+    );
+  };
+}
+
 /** 按文档登记：配置（解析密钥引用后）与禁用标记取自文档，与发现驱动的登记口径相同 */
 export function registerFromDoc(
   app: App,

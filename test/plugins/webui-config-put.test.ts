@@ -1,4 +1,4 @@
-import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core';
+import type { Logger } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError, type HostConfig } from '../../packages/core/src/index.js';
 import { registerPluginRoutes, saveAfterApply } from '../../packages/plugin-webui-server/src/routes/plugins.js';
@@ -17,11 +17,6 @@ import { deferred } from '../helpers/deferred.js';
 /** 进程里另一份 @aalis/core 的拒写类：类身份不同，名字相同 */
 class ForeignCopyRefusedError extends Error {
   override name = 'ConfigSaveRefusedError';
-}
-
-/** 只有一家的选择层桩 */
-function stub<T>(instance: unknown): ServiceSelection<T> {
-  return fixedRef(instance as T);
 }
 
 function setup(opts: { save?: () => Promise<void>; restart?: () => void } = {}) {
@@ -56,8 +51,8 @@ function setup(opts: { save?: () => Promise<void>; restart?: () => void } = {}) 
   registerPluginRoutes(expressApp, {
     restart: { use: { restart: opts.restart ?? (() => void calls.push('restart')) } },
     source: ref(),
-    plugins: stub<PluginManagerService>({}),
-    hostConfig: stub<HostConfig>(hostConfig),
+    plugins: ref(),
+    hostConfig: fixedRef(hostConfig as HostConfig),
     tools: ref(),
     commands: ref(),
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },

@@ -1,9 +1,3 @@
-// 全动态前端发现（纯逻辑，注入 fs/path 便于单测）。
-//
-// 按 `aalis.client:true` 标记 + 存在 `dist/index.html` 收录前端候选——**不硬编码任何前端包名**
-// （忒修斯之船：任意第三方前端，带标记+dist 即被发现）。
-// 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis 作用域 + 根 deps）。
-
 import { declaredProvidesOf } from '@aalis/core';
 import { isRecord } from './is-record.js';
 

@@ -1,18 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ConfigProvider } from '../../packages/core/src/config-store.js';
-import {
-  type App,
-  type ConfigDocument,
-  definePlugin,
-  hostConfig,
-  hostRestart,
-  lifecycle,
-  optional,
-  type PluginDefinition,
-  pluginsService,
-} from '../../packages/core/src/index.js';
+import { type App, type ConfigDocument, definePlugin, hostConfig, hostRestart, lifecycle, optional, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { hostedApp } from '../fixtures/app.js';
+import { hostedApp, panelBoot } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
@@ -52,15 +42,7 @@ function world(config: Partial<ConfigDocument>) {
     app,
     store,
     saved,
-    async boot(...definitions: PluginDefinition[]) {
-      await Promise.all(
-        [panel, ...definitions].map(definition =>
-          app.plugins.register(definition, store.getPluginConfig(definition.name), undefined, {
-            disabled: store.isPluginDisabled(definition.name),
-          }),
-        ),
-      );
-    },
+    boot: panelBoot(app, store, panel),
     enable: (name: string) => call('POST /api/plugins/:name/enable', { name }),
     disable: (name: string) => call('POST /api/plugins/:name/disable', { name }),
     put: (name: string, config: unknown) => call('PUT /api/plugins/:name/config', { name }, { config }),

@@ -33,7 +33,7 @@ describe('本地已装包的 package.json', () => {
     install(project, 'zz-sealed', { version: '1.2.3', exports: { '.': './index.js' } });
     install(project, '@zz/sealed', { version: '0.4.0', exports: './index.js' });
     const lookup = localPackageLookup(project, new Map());
-    expect(lookup('zz-sealed')?.version).toBe('1.2.3');
+    expect(lookup('zz-sealed')).toMatchObject({ version: '1.2.3', provides: [] });
     expect(lookup('@zz/sealed')?.version).toBe('0.4.0');
   });
 

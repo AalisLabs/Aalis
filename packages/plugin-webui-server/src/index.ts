@@ -565,7 +565,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   }
 
   // 已发现的前端候选（开门时填充，逐个注册为 webui-client 服务 provider）。
-  const clientCandidates: Array<{ id: string; label: string; dir: string }> = [];
+  const clientCandidates: ReturnType<typeof discoverClients> = [];
   /**
    * 候选 id → 它那条 webui-client provider 的注销句柄。
    *
@@ -577,7 +577,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** 当前活跃前端目录 = 解析后的 webui-client 服务（servicePreferences 偏好 > 优先级 > 位次）。 */
   function currentClientDir(): string | undefined {
     // 动态查而不写进 uses：条目多由本插件代前端包登记，声明它会让本插件的按插件偏好也改到选择，静态目录的重挂只跟全局偏好
-    return services.use.get(webuiClient)?.getClientDir?.();
+    return services.use.get(webuiClient)?.getClientDir();
   }
   /** 提供者一家不剩、托管的仍是最后挂上的那个目录：刚变成这样时告警一次 */
   let orphaned = false;
@@ -1126,10 +1126,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   /**
-   * 全动态发现前端：按 `aalis.client:true` 标记扫描，**不硬编码任何前端包名**
-   * （忒修斯之船——任意第三方前端带标记+dist 即被发现）。
-   * 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis + 根 deps）。
-   *
    * **幂等**，可重复调用：装完一个 `aalis-interface` 包后要立刻重跑，否则它不会出现在服务偏好
    * 的下拉里、必须重启才看得见。幂等是硬要求而非优化：同一个条目 id 再代登记一次（provide.use）
    * 不会顶掉前一条，服务容器里会堆出重复的条目。已登记过的 id 直接跳过（pickFreshClients）。
