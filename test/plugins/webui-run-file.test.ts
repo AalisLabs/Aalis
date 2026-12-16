@@ -146,7 +146,8 @@ describe('WebUI 服务的运行文件', () => {
       mkdirSync(join(p.run, 'webui.json', 'occupied'), { recursive: true }),
     );
     await vi.waitFor(() => expect(warns.join('\n')).toContain('运行文件'), WAIT);
-    expect(readdirSync(paths.run)).toEqual(['webui.json']);
+    // 先记告警，再删临时文件
+    await vi.waitFor(() => expect(readdirSync(paths.run)).toEqual(['webui.json']), WAIT);
     const access = await vi.waitFor(() => {
       const text = files.get('data:/webui/access.txt');
       if (text === undefined) throw new Error('访问凭据文件还没写');
