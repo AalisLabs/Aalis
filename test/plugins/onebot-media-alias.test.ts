@@ -6,6 +6,7 @@ import {
   stripRkey,
 } from '../../packages/plugin-adapter-onebot/src/media-alias.js';
 import {
+  descriptionSource,
   lookupCachedDescription,
   rememberDescription,
   rememberDescriptionAlias,
@@ -44,7 +45,7 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQcat', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.0123456789abcdef.jpg';
     rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(M, a, '一只猫'); // 识别阶段按原始 URL 写入 → 经别名落到落盘键
+    rememberDescription(M, descriptionSource(a), '一只猫');
     expect(lookupCachedDescription(M, landed)).toBe('一只猫');
     expect(lookupDescriptionByUrl(media, qq('EhQcat', 'CAQSKAB2')), 'rkey 轮换后仍应命中').toBe('一只猫');
     expect(lookupDescriptionByUrl(media, a)).toBe('一只猫');
@@ -62,19 +63,19 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     } as unknown as MediaService;
     const a = qq('EhQown', 'CAQSKAB1');
     rememberLandedAlias(sessions, 'image', a, 'attachments:/onebot_1_group_3/image.1111111111111111.jpg');
-    rememberDescription('p/other', a, '这个会话的模型写的');
+    rememberDescription('p/other', descriptionSource(a), '这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a, 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, qq('EhQown', 'CAQSKAB2'), 'onebot_1_group_3')).toBe('这个会话的模型写的');
     expect(lookupDescriptionByUrl(sessions, a)).toBeNull();
     // 没有 rkey 的网址只查原串一次
     const plain = 'https://example.invalid/pic/own.jpg';
-    rememberDescription('p/other', plain, '原串只查一次');
+    rememberDescription('p/other', descriptionSource(plain), '原串只查一次');
     expect(lookupDescriptionByUrl(sessions, plain, 'onebot_1_group_3')).toBe('原串只查一次');
   });
 
   it('先查原串：没登记过别名、只按原始 URL 写过描述的条目仍命中；换了 rkey 则不命中（无别名即无归一）', () => {
     const raw = 'https://example.invalid/pic/only-raw.jpg?rkey=k1';
-    rememberDescription(M, raw, '原串条目');
+    rememberDescription(M, descriptionSource(raw), '原串条目');
     expect(lookupDescriptionByUrl(media, raw)).toBe('原串条目');
     expect(lookupDescriptionByUrl(media, 'https://example.invalid/pic/only-raw.jpg?rkey=k2')).toBeNull();
   });
@@ -83,7 +84,7 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQctx', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.fedcba9876543210.jpg';
     rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(M, a, '带语境的描述', 'onebot:1:group:2');
+    rememberDescription(M, descriptionSource(a), '带语境的描述', 'onebot:1:group:2');
     expect(lookupDescriptionByUrl(media, a)).toBeNull();
     expect(lookupDescriptionByUrl(media, qq('EhQctx', 'CAQSKAB2'))).toBeNull();
   });

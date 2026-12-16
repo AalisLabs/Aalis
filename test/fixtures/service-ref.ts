@@ -10,7 +10,7 @@ import {
 } from '../../packages/api-media/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import type { MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
+import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';
 
 /** 缺席的业务句柄：访问成员即抛错，与真实句柄选不到提供者时一样（then 不转发，可以 await） */
@@ -94,6 +94,17 @@ export function visionLLM(
 ): Omit<ServiceView<LLMModel>, 'priority'> {
   const model = { id, capabilities, chat: async (req: ChatModelRequest) => ({ content: await reply(req) }) };
   return { contextId: id, instance: model as unknown as LLMModel };
+}
+
+export function visionConfig(vision: Partial<MediaConfigResolved['vision']> = {}): MediaConfigResolved {
+  return {
+    recognitionTimeoutMs: 60_000,
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, ...vision },
+    audio: { mode: 'disabled' },
+    video: { mode: 'disabled', maxFrames: 1, framePrefix: '', audioTrackPrefix: '' },
+    animatedImage: { maxFrames: 4 },
+    contextHistory: { enabled: false, maxMessages: 0 },
+  };
 }
 
 /**

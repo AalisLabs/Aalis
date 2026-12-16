@@ -254,6 +254,27 @@ describe('记成最终的样子（archiveIncoming）', () => {
     expect(s.rewritten).toEqual([]);
   });
 
+  it('读到改写后、定稿写回前清空历史，原位另记只用当前入站的内容', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const msg = picture('发言', 'attachments:/s/again.png');
+    await s.archive.recordArrival(msg);
+    const store = s.backend();
+    await store.updateMessageContent(ROOM, '发言', '已清掉的批注');
+    const replace = store.replaceMessageAt.bind(store);
+    vi.spyOn(store, 'replaceMessageAt').mockImplementationOnce(async (...args) => {
+      await store.clearSession(ROOM);
+      return replace(...args);
+    });
+    const result = await s.archive.archiveIncoming({ ...msg, content: '定稿正文' });
+    gate.resolve(['图片文字']);
+    await s.settled();
+    expect(result?.content).toContain('定稿正文');
+    expect((await s.history()).map(row => row.content)).toEqual([
+      result!.content.replace('[图片 | ref:attachments:/s/again.png]', '图片文字'),
+    ]);
+  });
+
   it('清消息历史时还在判定里的一句：补的时候在它到的位置另记，排在清理之后才到的话前面', async () => {
     const s = await setup();
     const [first, later] = [say('<甲>'), say('<乙>')];
@@ -320,7 +341,10 @@ describe('附件识别没落定时归档不等它', () => {
     expect(s.rewritten).toEqual([]);
   });
 
-  it('补描述按附件顺序填空位，保留已有文字、清单里的描述和已换来源的引用', async () => {
+  it.each([
+    '定稿前',
+    '定稿后',
+  ])('%s改写清单，补描述按顺序填空位，保留已有文字、清单里的描述和已换来源的引用', async when => {
     const gate = deferred<string[]>();
     const s = await setup({ recognize: () => gate.promise });
     const msg = say('原话');
@@ -328,13 +352,15 @@ describe('附件识别没落定时归档不等它', () => {
     const audio = (id: string) => ({ kind: 'audio' as const, data: `data:/${id}.wav` });
     msg.attachments = [audio('sound'), image('a'), image('b'), audio('original'), image('d'), image('e')];
     msg._attachmentDescriptions = [undefined, '已有文字'];
-    const record = await s.archive.archiveIncoming(msg);
+    if (when === '定稿前') await s.archive.recordArrival(msg);
+    else await s.archive.archiveIncoming(msg);
     const [row] = await s.history();
     const attachments = row.metadata!.attachments as Array<Record<string, unknown>>;
     attachments[2].description = '人工填写';
     attachments[3].ref = 'attachments:/s/replaced.wav';
     attachments[4].kind = 'file';
-    await s.host.memory.use.replaceMessageAt(ROOM, record!.message.timestamp!, row.content!, row.metadata!);
+    await s.host.memory.use.replaceMessageAt(ROOM, row.timestamp!, row.content!, row.metadata!);
+    if (when === '定稿前') await s.archive.archiveIncoming(msg);
     gate.resolve(['语音', '忽略甲', '忽略乙', '忽略丙', '忽略丁', '图片']);
     await s.settled();
     const [after] = await s.history();

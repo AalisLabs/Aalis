@@ -235,6 +235,8 @@ export default definePlugin({
 
 /** 经存档记下的一条：时间戳由存档的时钟给 */
 type Stamped = Message & { timestamp: number };
+type Snapshot = { recorded: Stamped; before?: IncomingMessage['_attachmentDescriptions'] };
+type Pending = { store: MemoryService; arrival?: Snapshot };
 
 /**
  * 各宿主上存档的时钟（宿主实例 → 会话 id → 这个会话上一条记下的时间戳），按宿主身份记：插件重载不丢；新 App 各起一份。弱引用不延长
@@ -243,10 +245,10 @@ type Stamped = Message & { timestamp: number };
  * 起，记忆里已存的各条由下限挡住（见 createArchiveService 的 floors）。删了会话不归零：删除之前一到就记下、之后才补的话按时间戳改，
  * 新一代的时间戳都在它之后，改不到新一代的哪一条
  */
-const hosts = new WeakMap<object, { clocks: Map<string, number>; pending: Map<string, MemoryService> }>();
+const hosts = new WeakMap<object, { clocks: Map<string, number>; pending: Map<string, Pending> }>();
 // 入站可能止于判定。展开拷贝共享占位，最后一份被释放时回收没有交来定稿的占位。
 const arrival = Symbol('arrival');
-const abandoned = new FinalizationRegistry<{ pending: Map<string, MemoryService>; key: string }>(({ pending, key }) =>
+const abandoned = new FinalizationRegistry<{ pending: Map<string, Pending>; key: string }>(({ pending, key }) =>
   pending.delete(key),
 );
 
@@ -260,17 +262,17 @@ function createArchiveService(
   const host = services.use.get(pluginsService);
   const state = (host && hosts.get(host)) ?? {
     clocks: new Map<string, number>(),
-    pending: new Map<string, MemoryService>(),
+    pending: new Map<string, Pending>(),
   };
   if (host) hosts.set(host, state);
   const { clocks, pending } = state;
   const slot = (sessionId: string, timestamp: number) => `${sessionId}:${timestamp}`;
   const retired = (sessionId: string) => sessionManager.present && sessionManager.use.isRetired(sessionId);
   // 待定稿、待补描述的时间戳同时记住写下它的登记。登记撤回后句柄报错，同名的新登记也不能接手。
-  function pendingStore(sessionId: string, timestamp: number): MemoryService {
-    const store = pending.get(slot(sessionId, timestamp));
-    if (!store) throw new Error(`找不到待改写的存档记录（session=${sessionId}, timestamp=${timestamp}）`);
-    return store;
+  function pendingRecord(sessionId: string, timestamp: number): Pending {
+    const record = pending.get(slot(sessionId, timestamp));
+    if (!record) throw new Error(`找不到待改写的存档记录（session=${sessionId}, timestamp=${timestamp}）`);
+    return record;
   }
   /** 这个会话下一条记下的时间戳：想要的（缺省为此刻）晚于这个会话上一条就照用，否则取上一条加 1 毫秒 */
   const stamp = (sessionId: string, wanted = Date.now()): number => {
@@ -324,7 +326,7 @@ function createArchiveService(
     const entry = { ...message };
     return queued(sessionId, async () => {
       if (retired(sessionId)) return undefined;
-      const fixed = at === undefined ? memory.list()[0]?.use : pendingStore(sessionId, at);
+      const fixed = at === undefined ? memory.list()[0]?.use : pendingRecord(sessionId, at).store;
       if (at === undefined && fixed) {
         await floorIn(fixed, sessionId);
         if (retired(sessionId)) return undefined;
@@ -332,7 +334,7 @@ function createArchiveService(
       const store = fixed ?? memory.use;
       const stored = { ...entry, timestamp: at ?? stamp(sessionId, wanted) };
       await store.saveMessage(sessionId, stored);
-      if (reserve) pending.set(slot(sessionId, stored.timestamp), store);
+      if (reserve) pending.set(slot(sessionId, stored.timestamp), { store });
       await events.use.emit('message-archive:written', { sessionId, message: stored });
       return stored;
     });
@@ -400,7 +402,7 @@ function createArchiveService(
     fill: (current: Message) => (Message & { content: string }) | undefined,
     incoming?: IncomingMessage,
   ) {
-    const store = pendingStore(sessionId, timestamp);
+    const { store } = pendingRecord(sessionId, timestamp);
     const [current] = await store.getMessagesBySessionRange(sessionId, timestamp, timestamp);
     if (!current) return;
     const updated = fill(current);
@@ -529,42 +531,51 @@ function createArchiveService(
   }
 
   /**
-   * 记成这时的样子，不发 inbound:message:archived。没一到就记过的记一条新的（给了 turn 的记回合）；一到就记下的按那个时间戳补成现在
-   * 的样子，那一条已不在（随消息历史清掉了、会话删了）时在它到的位置另记：这个会话的时钟已过了这个时间戳（删了会话也
-   * 不归零），删掉它之后没有别的条目用它，不会撞上。删过的会话不记，交回 undefined（见 write）
+   * 写入定稿，不发 inbound:message:archived。新记录按 turn 记回合。已有到达记录的按原时间戳定稿，保留改写过的正文和附件清单。
+   * 到达记录已清掉时在原位另记。会话时钟已越过这个时间戳，不会撞上别的记录。已删除的会话不再添记录（见 write）。
    */
   async function record(
     incoming: IncomingMessage,
     turn: ArchiveTurn | undefined,
     reserve: boolean,
-  ): Promise<{ working: IncomingMessage; message: Stamped & { content: string } } | undefined> {
+  ): Promise<{ working: IncomingMessage; message: Stamped & { content: string }; edited?: Snapshot } | undefined> {
     const { recordedAt } = incoming;
     const { working, message: entry } = entryOf(incoming, recordedAt === undefined ? { turn } : {});
-    const { content } = entry;
     const { sessionId } = working;
     let message: Stamped | undefined;
+    let edited: Snapshot | undefined;
     if (recordedAt === undefined) message = await write(sessionId, entry, { reserve });
     else {
-      const store = pendingStore(sessionId, recordedAt);
-      const replaced = await store.replaceMessageAt(sessionId, recordedAt, content, entry.metadata ?? {});
-      message = replaced ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
+      const { store, arrival } = pendingRecord(sessionId, recordedAt);
+      const [current] = await store.getMessagesBySessionRange(sessionId, recordedAt, recordedAt);
+      if (current) {
+        // 人工改写过的正文和清单以实存为准。若这条在读后被清掉，原位另记仍用入站本身。
+        let { content, metadata } = entry;
+        if (arrival && !isDeepStrictEqual(current, arrival.recorded)) {
+          edited = arrival;
+          content = current.content ?? '';
+          const key = WellKnownMetadataKeys.Attachments;
+          metadata = { ...metadata };
+          if (current.metadata?.[key]) metadata[key] = current.metadata[key];
+          else delete metadata[key];
+        }
+        if (await store.replaceMessageAt(sessionId, recordedAt, content, metadata ?? {}))
+          message = { ...entry, content, metadata, timestamp: recordedAt };
+        else edited = undefined;
+      }
+      if (!message) message = await write(sessionId, entry, { at: recordedAt });
     }
     if (!message) return undefined;
     if (debugLogs && working.attachments?.length) {
       logger.use.debug(
-        `附件消息已写入记忆: session=${sessionId}, attachments=${working.attachments.length} | ${content}`,
+        `附件消息已写入记忆: session=${sessionId}, attachments=${working.attachments.length} | ${message.content}`,
       );
     }
-    return { working, message: message as Stamped & { content: string } };
+    return { working, message: message as Stamped & { content: string }, edited };
   }
 
   /** 记录未改动时换上整段描述与清单。有人改写过时，保留现有文字和附件，只填空位。 */
-  function complete(
-    incoming: IncomingMessage,
-    recorded: Stamped,
-    before: IncomingMessage['_attachmentDescriptions'],
-    backfilled = false,
-  ) {
+  function complete(incoming: IncomingMessage, { recorded, before }: Snapshot, backfilled = false) {
     const { sessionId, platform } = incoming;
     const recognized = attachmentList(incoming);
     const descriptions = describedOrReferenced(incoming, recognized);
@@ -582,25 +593,31 @@ function createArchiveService(
       if (isDeepStrictEqual(current, storedMessage(recorded))) {
         if (!intact || recognized.length !== stored.length) return;
       } else {
-        const edits = [...(before ?? [])];
+        const edits = intact ? [...(before ?? [])] : [];
         attachments = stored.map((old, i) => {
           const text = descriptions?.[i];
           const prior = before?.[i];
           if (!text || text === prior || old.description || !recognized[i]) return old;
           const { name: _, ...next } = recognized[i];
           if (old.kind !== next.kind || (old.ref && old.ref !== next.ref)) return old;
-          const pointer =
-            old.kind === 'image' && old.ref && formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: old.ref });
+          const ref = old.ref;
+          const pointer = old.kind === 'image' && ref && formatAttachmentRef({ kind: AttachmentRefKind.Image, ref });
           if (prior && prior !== pointer) return old;
           if (pointer && (!intact || !prior)) {
             if (!content.includes(pointer)) return old;
-            content = content.replace(pointer, () => text);
-          } else if (intact) edits[i] = text;
+            // 正文里已有引用时，媒体服务只交描述。就地填图须带回引用，不能把描述里的替换符当指令。
+            const replacement = next.description
+              ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref, desc: next.description })
+              : parseAttachmentRefs(text).some(r => r.ref === ref)
+                ? text
+                : `${pointer} ${text}`;
+            content = content.replace(pointer, () => replacement);
+          } else edits[i] = text;
           return { ...old, ...next };
         });
         slots = edits;
       }
-      if (intact) content = join(tail ? content.slice(0, -tail.length).replace(/\n$/, '') : content, slots);
+      content = join(intact && tail ? content.slice(0, -tail.length).replace(/\n$/, '') : content, slots);
       if (content === current.content && isDeepStrictEqual(stored, attachments)) return;
       const metadata = { [SpokenContent]: current.content, ...current.metadata, [Attachments]: attachments };
       return { ...current, content, metadata };
@@ -617,12 +634,11 @@ function createArchiveService(
    * 前文截到这一条之前；落定之后按时间戳补成带描述的样子，改到了发 memory:messages-rewritten。轮到时本插件已开始停用的不识别（停用
    * 只等在识别的那一条）；与写下时一样的不改；那一条已不在（清了消息历史、删了会话）的不补
    */
-  async function describeBackfilled(incoming: IncomingMessage, recorded: Stamped): Promise<void> {
+  async function describeBackfilled(incoming: IncomingMessage, snapshot: Snapshot): Promise<void> {
     if (lifecycle.use.signal.aborted) return;
-    incoming.recordedAt = recorded.timestamp;
-    const before = describedOrReferenced(incoming, attachmentList(incoming));
+    incoming.recordedAt = snapshot.recorded.timestamp;
     await recognition(incoming);
-    await complete(incoming, recorded, before, true);
+    await complete(incoming, snapshot, true);
   }
 
   async function recordOutbound(msg: OutgoingMessage, delivering: boolean): Promise<void> {
@@ -673,6 +689,10 @@ function createArchiveService(
       const stored = await write(working.sessionId, message, { reserve: true });
       // 删过的会话不记、不识别
       if (!stored) return;
+      pendingRecord(working.sessionId, stored.timestamp).arrival = {
+        recorded: storedMessage(stored),
+        before: working._attachmentDescriptions,
+      };
       incoming.recordedAt = stored.timestamp;
       const token = {};
       Object.assign(incoming, { [arrival]: token });
@@ -686,7 +706,7 @@ function createArchiveService(
       // 空闲开话题的提示是写给模型的话，不是谁的发言，也不是要留档的事件：不落档、不发 inbound:message:archived
       if (incoming.triggerType === 'idle') return undefined;
       const recognized = recognition(incoming);
-      // 不等识别：先记成这时的样子，识别落定之后按同一个时间戳补上描述，那时才发 inbound:message:archived
+      // 写入定稿后就交回。有附件识别时，存档等识别结束后在后台补描述，再发 inbound:message:archived。
       const token = (incoming as IncomingMessage & { [arrival]?: object })[arrival];
       let recorded: Awaited<ReturnType<typeof record>>;
       try {
@@ -697,11 +717,11 @@ function createArchiveService(
           pending.delete(slot(incoming.sessionId, incoming.recordedAt));
       }
       if (!recorded) return undefined;
-      const { working, message } = recorded;
+      const { working, message, edited } = recorded;
       if (recognized) {
         track(
           recognized
-            .then(() => complete(incoming, message, working._attachmentDescriptions))
+            .then(() => complete(incoming, edited ?? { recorded: message, before: working._attachmentDescriptions }))
             .finally(() => pending.delete(slot(working.sessionId, message.timestamp)))
             .catch(err =>
               logger.use.warn(`[message-archive] 识别落定之后没能补上那一条（session=${working.sessionId}）:`, err),
@@ -729,12 +749,12 @@ function createArchiveService(
     async backfillIncoming(sessionId, entries, notice): Promise<void> {
       // 要记的内容在调用时取走：写下的那一条（时间戳先取发送时间，写时错开），带附件的另留一份交给识别：附件是这时的拷贝，描述位
       // 照交来的样子，与实时那条路交给识别的一样
-      const rows: Array<{ recorded: Stamped; incoming?: IncomingMessage }> = entries.map(({ message, at }) => {
+      const rows: Array<Snapshot & { incoming?: IncomingMessage }> = entries.map(({ message, at }) => {
         const { working, message: entry } = entryOf(message, { backfilled: true });
         const incoming = working.attachments?.length
           ? { ...message, sessionId, attachments: working.attachments }
           : undefined;
-        return { recorded: { ...entry, timestamp: at }, incoming };
+        return { recorded: { ...entry, timestamp: at }, incoming, before: working._attachmentDescriptions };
       });
       if (rows.length === 0) return;
       const head = notice && noticeEntry(notice);
@@ -758,7 +778,7 @@ function createArchiveService(
             if (retired(sessionId)) return;
             await store.saveMessage(sessionId, recorded);
             written++;
-            if (incoming) pending.set(slot(sessionId, recorded.timestamp), store);
+            if (incoming) pending.set(slot(sessionId, recorded.timestamp), { store });
             clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, recorded.timestamp));
           }
         });
@@ -768,10 +788,11 @@ function createArchiveService(
           await events.use.emit('history:changed', { sessionId });
           const tail = backfillRecognition;
           for (let i = 0; i < written; i++) {
-            const { incoming, recorded } = rows[i];
+            const row = rows[i];
+            const { incoming, recorded } = row;
             if (!incoming) continue;
             backfillRecognition = backfillRecognition
-              .then(() => describeBackfilled(incoming, recorded))
+              .then(() => describeBackfilled(incoming, row))
               .finally(() => pending.delete(slot(sessionId, recorded.timestamp)))
               .catch(err => logger.use.warn(`[message-archive] 补记的附件没能补上描述（session=${sessionId}）:`, err));
           }

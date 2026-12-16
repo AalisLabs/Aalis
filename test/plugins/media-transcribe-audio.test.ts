@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { TranscribeInput } from '../../packages/api-media/src/index.js';
 import { type RegisteredTool, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
+import { extractAudioTrack, transcodeAudioToWav } from '../../packages/plugin-media/src/ffmpeg.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
@@ -118,6 +119,26 @@ function setup(mode: 'enabled' | 'passthrough' | 'disabled' | 'absent' = 'enable
   };
 }
 
+it.each([
+  ['libmp3lame', extractAudioTrack, 120000, 'data:audio/mpeg;base64,'],
+  ['pcm_s16le', transcodeAudioToWav, 60000, ''],
+] as const)('音频转换使用 %s，至少 256 字节才交出结果并清理临时目录', async (codec, convert, timeout, prefix) => {
+  const { readFile, execFile, tempFiles, cleanup } = setup();
+  const signal = new AbortController().signal;
+  for (const size of [255, 256]) {
+    const bytes = Buffer.alloc(size);
+    readFile.mockResolvedValueOnce(bytes);
+    expect(await convert('/input', signal)).toBe(size < 256 ? null : prefix + bytes.toString('base64'));
+    const args = expect.arrayContaining([codec, '-ar', '16000']);
+    expect(execFile).toHaveBeenLastCalledWith('ffmpeg', args, { timeout, signal });
+    expect(tempFiles.size).toBe(0);
+  }
+  const reason = new Error('停止转换');
+  execFile.mockRejectedValueOnce(reason);
+  await expect(convert('/input', AbortSignal.abort(reason))).rejects.toBe(reason);
+  expect(cleanup).toHaveBeenCalledTimes(3);
+});
+
 describe('按需转写音频和视频', () => {
   it('工具可转后台，说明含检索词并提醒转写可能有错，长度不超过看图工具', () => {
     const { tool, tools } = setup();
@@ -127,6 +148,7 @@ describe('按需转写音频和视频', () => {
     const { description, parameters } = tool.definition.function;
     for (const word of ['转文字', '转写', '语音', '音乐', '录音', '音频', '视频', '文件', 'ref', 'URL', 'path', '错'])
       expect(description).toContain(word);
+    expect(description).toContain('网址最多 20 MiB');
     expect(description.length).toBeLessThanOrEqual(image.definition.function.description.length);
     expect(Object.keys(parameters.properties).sort()).toEqual(['audio', 'language', 'path']);
   });
@@ -247,16 +269,21 @@ describe('按需转写音频和视频', () => {
 
   it('网址交空判定，按受保护的下载读给处理器，超过 20 MiB 拒绝', async () => {
     const { call, approve, fetchUntrusted, hear } = setup();
+    const limit = 20 * 1024 * 1024;
+    const declared = (size: number) => new Response(MP3, { headers: { 'content-length': String(size) } });
+    fetchUntrusted.mockResolvedValueOnce(declared(limit)).mockResolvedValueOnce(declared(Infinity));
     expect(await call({ audio: `  ${WEB}  ` })).toEqual(RESULT);
+    expect(await call({ audio: WEB })).toEqual(RESULT);
     expect(approve).toHaveBeenCalledWith([]);
     expect(fetchUntrusted).toHaveBeenCalledWith(WEB, expect.anything());
     expect(hear.mock.calls[0][0].attachment).toEqual(audioOf(MP3));
-    const body = new Uint8Array(20 * 1024 * 1024 + 1);
-    for (const res of [new Response(MP3, { headers: { 'content-length': String(body.length) } }), new Response(body)]) {
+    for (const res of [declared(limit + 1), new Response(new Uint8Array(limit + 1))]) {
       fetchUntrusted.mockResolvedValueOnce(res);
-      expect(await call({ audio: WEB })).toEqual({ error: expect.stringMatching(/下载/) });
+      expect(await call({ audio: WEB })).toEqual({ error: '资源过大，超过网址下载上限 20 MiB' });
     }
-    expect(hear).toHaveBeenCalledTimes(1);
+    fetchUntrusted.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect(await call({ audio: WEB })).toEqual({ error: '音频或视频无法下载' });
+    expect(hear).toHaveBeenCalledTimes(2);
   });
 
   it('内联数据按文件头确定类型，忽略声明的类型', async () => {
@@ -301,10 +328,11 @@ describe('转写失败与中止', () => {
     expect(await call({ audio: AUDIO })).toEqual({ error: '无法解码' });
   });
 
-  it.each(['', '  \n'])('处理器只返回空白 %j 时服务保留原文，工具说明可能没有人声', async text => {
-    const { call, svc, hear } = setup();
+  it.each(['', '  \n'])('处理器只返回空白 %j 时服务交回 undefined，工具说明可能没有人声', async text => {
+    const { call, svc, hear, warn } = setup();
     hear.mockResolvedValue(text);
-    expect(await svc.transcribe(audioOf(MP3))).toBe(text);
+    expect(await svc.transcribe(audioOf(MP3))).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
     expect(await call({ audio: AUDIO })).toEqual({ error: '没有转写出文字，可能没有人声' });
   });
 

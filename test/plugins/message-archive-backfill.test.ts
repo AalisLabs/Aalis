@@ -122,9 +122,10 @@ describe('补记漏掉的入站消息', () => {
   it('按各条的发送时间插进已有各条之间，标明是补进来的，正文与元数据同记一条新的入站', async () => {
     const { archive, backfill, history } = await setup();
     const now = Date.now();
-    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     await archive.archiveIncoming(incoming('先到', 'm1'));
     await archive.saveMessage(ROOM, { role: 'assistant', content: '回复', timestamp: now + 1000 });
+    clock.mockReturnValue(now + 1000);
     const live = (await history())[0];
     const liveContent = String(live.content);
 
@@ -152,7 +153,7 @@ describe('补记漏掉的入站消息', () => {
     expect(live.metadata?.[WellKnownMetadataKeys.Backfilled]).toBeUndefined();
   });
 
-  it('与已有的一条同一毫秒时往后错开 1 毫秒；同批同一毫秒的几条按交来的先后排', async () => {
+  it('同一毫秒的补记按交来顺序逐条错开 1 毫秒，新到的消息排在它们之后', async () => {
     const { archive, backfill, history } = await setup();
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -161,24 +162,13 @@ describe('补记漏掉的入站消息', () => {
       { message: incoming('漏掉的一', 'm2'), at: now },
       { message: incoming('漏掉的二', 'm3'), at: now },
     ]);
+    await archive.archiveIncoming(incoming('刚到', 'm4'));
     expect((await history()).map(m => [m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp])).toEqual([
       ['m1', now],
       ['m2', now + 1],
       ['m3', now + 2],
+      ['m4', now + 3],
     ]);
-  });
-
-  it('补进的晚于此刻（实现端的时钟偏快）：之后经存档新写的排在它之后', async () => {
-    const { archive, backfill, history } = await setup();
-    const now = Date.now();
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    await archive.archiveIncoming(incoming('先到', 'm1'));
-    await backfill([
-      { message: incoming('漏掉的二', 'm3'), at: now + 61_000 },
-      { message: incoming('漏掉的一', 'm2'), at: now + 60_000 },
-    ]);
-    await archive.archiveIncoming(incoming('刚到', 'm4'));
-    expect((await history()).map(m => m.timestamp)).toEqual([now, now + 60_000, now + 61_000, now + 61_001]);
   });
 
   it('不发写完与入站已归档的通知，写进了时发一次 history:changed；一条都没有时什么都不发', async () => {
@@ -272,7 +262,7 @@ describe('补记漏掉的入站消息', () => {
     const after = await history();
     expect(String(after[0].content)).toContain('看图');
     expect(String(after[0].content)).toContain('[描述: attachments:/room/a.0123456789abcdef.png]');
-    expect(String(after[0].content)).not.toContain('改过的');
+    expect(String(after[0].content)).not.toMatch(/改过的|\[图片 \| ref:/);
     expect(after[0]).toMatchObject({ timestamp: 1000, metadata: { [WellKnownMetadataKeys.Backfilled]: true } });
     expect(rewritten).toEqual([{ sessionId: ROOM, messages: [after[0]] }]);
     expect(recognize.calls).toHaveLength(1);

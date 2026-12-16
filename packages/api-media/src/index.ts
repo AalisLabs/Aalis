@@ -60,8 +60,8 @@ export interface DescribeInput {
    * 主提示词覆盖（可选）：调用方决定本次 describe 用哪段 prompt 时，
    * 应该传 basePrompt 而非 hint —— adapter 会用 basePrompt 完全替换默认 base，
    * 不会让默认 prompt 和调用方 prompt 同时存在产生指令冲突。
-   * 留空则 adapter 使用 wrap 时注入的默认 prompt（即 config 里的 vision.prompt）
-   * 或内置 DEFAULT_VISION_PROMPT。
+   * 未指定时，逐张描述或只传一张图用 vision.prompt 或内置单图模板。
+   * 合并多张图依次取 vision.batchPrompt、vision.prompt、内置多图模板。
    */
   basePrompt?: string;
   /**
@@ -143,7 +143,7 @@ export interface MediaService {
   /** 列出当前可用 processor */
   listProcessors(cap?: MediaCapability): MediaProcessor[];
 
-  /** 转写：单条音频。转不出时为 undefined；调用方中止、提供方停用或停机时抛中止原因 */
+  /** 转写单条音频。转不出文字（包括只返回空白）时为 undefined。调用方中止、提供方停用或停机时抛中止原因 */
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
   /**

@@ -35,6 +35,7 @@ import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signat
 
 import {
   descriptionGeneration,
+  descriptionSource,
   lookupCachedDescription,
   rememberDescription,
   rememberDescriptionAlias,
@@ -75,15 +76,8 @@ const UNRECOGNIZED = '获取或识别失败，内容未知';
 /** 能描述图片的识图处理器 */
 type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>>;
 
-/** 工具要说明没有转写的原因，服务调用方仍拿到处理器交回的空文本或 undefined。 */
-class NoTranscript extends Error {
-  constructor(
-    message: string,
-    readonly text?: string,
-  ) {
-    super(message);
-  }
-}
+/** 工具交回具体原因，公开的转写接口用 undefined 表示没有文字。 */
+class NoTranscript extends Error {}
 
 /** processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试） */
 type VideoResult = { text: string } | { failure: string };
@@ -149,7 +143,7 @@ interface Shared {
   /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.rememberDescription） */
   context: Promise<string | undefined>;
   /** 落盘第 i 个附件（同一个附件只落一次），交回写进描述位的引用：正文里已有的不再写，为 null */
-  land: (i: number, limit: AbortSignal) => Promise<string | null>;
+  land: (i: number, limit: AbortSignal, deadline: AbortSignal) => Promise<string | null>;
   /** 内联数据落了盘的地址：写回时补到附件的 ref 上，存档的附件清单按它记（不读描述） */
   landed: Array<string | undefined>;
 }
@@ -284,7 +278,7 @@ export interface MediaConfigResolved {
     maxFrames: number;
     /** 抽帧后给 vision 模型的 hint，留空为内置默认 */
     framesHint?: string;
-    /** describeImage 遇到动图时的整段描述 prompt（替换内置多图批量模板），留空使用内置多图批量模板 */
+    /** 到达识别和按需识图抽出动图帧时的主提示词，留空使用内置多图模板 */
     animatedPrompt?: string;
     /** 综合描述中画面部分的前缀 */
     framePrefix: string;
@@ -438,8 +432,7 @@ export class MediaServiceImpl implements MediaService {
       return await this.transcribeOrThrow({ ...opts, attachment, signal });
     } catch (err) {
       signal.throwIfAborted();
-      if (err instanceof NoTranscript) return err.text;
-      this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
+      if (!(err instanceof NoTranscript)) this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
       return undefined;
     }
   }
@@ -458,7 +451,7 @@ export class MediaServiceImpl implements MediaService {
     }
     const { text } = await proc.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
     signal.throwIfAborted();
-    if (!text.trim()) throw new NoTranscript('没有转写出文字，可能没有人声', text);
+    if (!text.trim()) throw new NoTranscript('没有转写出文字，可能没有人声');
     return text;
   }
 
@@ -571,12 +564,13 @@ export class MediaServiceImpl implements MediaService {
     const missingRef = (ref: string | null) => (ref && !contentRefs.has(ref) ? ref : null);
     const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const landing = new Map<number, Promise<string | null>>();
-    const land: Shared['land'] = (i, limit) => {
+    const land: Shared['land'] = (i, limit, deadline) => {
       // 已有地址的图不用等落盘，即使轮到时已超时，失败说明里也能保留引用。
       const { data } = attachments[i];
       if (isWebUrl(data) || isStorageUri(data)) return Promise.resolve(missingRef(data));
       let pending = landing.get(i);
       if (!pending) {
+        if (deadline.aborted) return Promise.resolve(null);
         pending = this.cacheImageRef(attachments[i], msg).then(ref => {
           if (ref) landed[i] = ref;
           return missingRef(ref);
@@ -719,6 +713,10 @@ export class MediaServiceImpl implements MediaService {
     return { signal, within, failureReason, result, text: settleBy(context, within).catch(() => undefined) };
   }
 
+  private get animatedPrompt(): string {
+    return this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
+  }
+
   private get transcribeTrack(): boolean {
     return this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled';
   }
@@ -765,7 +763,7 @@ export class MediaServiceImpl implements MediaService {
           limit.throwIfAborted();
           if (att.kind === 'audio') {
             // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。空串补上占位让主 LLM 知情有附件但未能识别，避免幻觉。
-            // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
+            // passthrough：保留原始音频，跳过自动转写，仍可按需转写
             if (this.cfg.audio.mode !== 'enabled') continue;
             if (waits) working();
             const text = await settleBy(
@@ -816,7 +814,7 @@ export class MediaServiceImpl implements MediaService {
     const texts = { start: t('recognizingImage'), done: t('recognizedImage') };
     return this.unit(sessionId, texts, model?.id, async working => {
       using generation = model ? descriptionGeneration('image', { sessionId }) : undefined;
-      const { msg, attachments, context, land } = await sharing;
+      const { msg, attachments, context, land, landed } = await sharing;
       const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
       const ctxText = await text;
       // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用（键只取本会话附件目录下的落盘地址，见 cache 的
@@ -843,14 +841,14 @@ export class MediaServiceImpl implements MediaService {
         try {
           signal.throwIfAborted();
           if (!model) {
-            item.description = imagePointer(await land(i, signal));
+            item.description = imagePointer(await land(i, signal, deadline));
             result.outcomes.set(i, { text: item.description });
             continue;
           }
           item.cap = 'vision';
           if (waits) working();
           // 先落盘，识别失败时也能保留引用。等待结束后才处理写入错误，迟到的失败不能改动报告。
-          imageRef = await land(i, limit).catch(err => {
+          imageRef = await land(i, limit, deadline).catch(err => {
             if (limit.aborted) return null;
             item.error = failureReason(err, false);
             this.logger.warn(`${item.error}，描述不带引用（session=${msg.sessionId}）`);
@@ -862,12 +860,13 @@ export class MediaServiceImpl implements MediaService {
             item.processor = model.describer.name;
             // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
             this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
+            const source = descriptionSource(landed[i] ?? att.data);
             raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within);
             within.throwIfAborted();
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            rememberDescription(model.id, att.data, raw, contextSession, undefined, generation);
+            rememberDescription(model.id, source, raw, contextSession, undefined, generation);
           }
           item.description = imageDescription(raw, imageRef);
           result.outcomes.set(i, { text: item.description, description: raw });
@@ -1094,6 +1093,7 @@ export class MediaServiceImpl implements MediaService {
         const r = await vision.describe({
           attachments: frameAttachments(frames),
           mode: 'combined',
+          basePrompt: sourceKind === 'animated' ? this.animatedPrompt : undefined,
           hint: this.cfg.video.framesHint ?? '以下为同一视频的关键帧，按时间顺序排列。',
           context: contextText,
           sessionId,
@@ -1167,7 +1167,7 @@ export class MediaServiceImpl implements MediaService {
    * 单图描述（带缓存 + 自动判定动图）。供 analyze_image 工具与外部直接调用。用哪个模型、看图方式与开关怎么管见契约；中止信号
    * 见 callSignal
    */
-  async describeImage(imageUrl: string, opts: DescribeImageOptions = {}): Promise<string> {
+  async describeImage(imageUrl: string, opts: DescribeImageOptions = {}, cacheSource = imageUrl): Promise<string> {
     const settings = this.caps.visionSettings(opts.sessionId);
     let model: VisionModel;
     if (opts.background) {
@@ -1186,13 +1186,14 @@ export class MediaServiceImpl implements MediaService {
     const detailLevel = opts.detailLevel ?? 'auto';
     const cacheVariant = detailLevel === 'auto' ? undefined : detailLevel;
     const useCache = opts.noCache !== true && !opts.hint;
+    const source = descriptionSource(cacheSource);
     if (useCache) {
-      const cached = lookupCachedDescription(model.id, imageUrl, undefined, cacheVariant);
+      const cached = lookupCachedDescription(model.id, source, undefined, cacheVariant);
       if (cached) return cached;
     }
 
     const signal = this.callSignal(opts.signal);
-    using generation = useCache ? descriptionGeneration('image', { source: imageUrl }) : undefined;
+    using generation = useCache ? descriptionGeneration('image', source) : undefined;
     // 有本地缓存路径时从它读，不再下载；按读到的字节判动图，抽不出帧的动图退回整图识别
     const bytes = await readSourceBytes(localSource(imageUrl, opts.localPath), signal);
     const frames =
@@ -1200,7 +1201,7 @@ export class MediaServiceImpl implements MediaService {
     const animated = frames.length > 0;
     let basePrompt: string;
     if (animated) {
-      basePrompt = this.cfg.video.animatedPrompt || DEFAULT_VISION_BATCH_PROMPT;
+      basePrompt = this.animatedPrompt;
     } else {
       if (detailLevel === 'casual') {
         basePrompt = this.cfg.vision.prompt || DEFAULT_VISION_PROMPT;
@@ -1224,7 +1225,7 @@ export class MediaServiceImpl implements MediaService {
     });
     const result = r.descriptions[0] ?? '';
     signal.throwIfAborted();
-    if (generation) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant, generation);
+    if (generation) rememberDescription(model.id, source, result, undefined, cacheVariant, generation);
     return result;
   }
 
@@ -1239,9 +1240,10 @@ export class MediaServiceImpl implements MediaService {
     const { vision, transcribe } = plan;
     const variant = transcribe ? VIDEO_ASR_VARIANT : VIDEO_VARIANT;
     const cacheModel = !opts.hint && vision;
-    const cached = cacheModel && lookupCachedDescription(cacheModel.id, videoUrl, undefined, variant);
+    const source = descriptionSource(videoUrl);
+    const cached = cacheModel && lookupCachedDescription(cacheModel.id, source, undefined, variant);
     if (cached) return cached;
-    using generation = cacheModel ? descriptionGeneration('video', { source: videoUrl }) : undefined;
+    using generation = cacheModel ? descriptionGeneration('video', source) : undefined;
     const att: MessageAttachment = { kind: 'video', data: localSource(videoUrl, opts.localPath) };
     const signal = this.callSignal(opts.signal);
     try {
@@ -1251,7 +1253,7 @@ export class MediaServiceImpl implements MediaService {
         this.logger.warn(result.failure);
         return '';
       }
-      if (cacheModel) rememberDescription(cacheModel.id, videoUrl, result.text, undefined, variant, generation);
+      if (cacheModel) rememberDescription(cacheModel.id, source, result.text, undefined, variant, generation);
       return result.text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警

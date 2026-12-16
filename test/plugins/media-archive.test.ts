@@ -21,7 +21,7 @@ afterEach(() => app.stop());
 
 async function setup(see: () => string | Promise<string>) {
   pngMediaRuntime();
-  const service = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), {
+  const service = new MediaServiceImpl(recognitionCaps(silentLogger(), { see, hear: () => '今天晴天' }), {
     recognitionTimeoutMs: 2000,
     vision: { recognizeOnArrival: true, background: true },
     audio: { mode: 'enabled' },
@@ -149,4 +149,124 @@ it.each(['已填描述', '只加补注'])('出站补描述时历史%s，只通�
   const [after] = await history();
   expect(after.content).toBe(manual ? `[图片: 人工确认 | ref:${data}]` : `补注 [图片: 自动描述 | ref:${data}]`);
   expect(rewritten).toEqual(manual ? [] : [after]);
+});
+
+it.each(['定稿前', '定稿后'])('%s改写一张图，存档保留人工说明、另一张图的引用和同条语音', async when => {
+  const gate = deferred<string>();
+  const { host, history, update } = await setup(() => gate.promise);
+  const first = `attachments:/s/edit-${when}.png`;
+  const second = `attachments:/s/other-${when}.png`;
+  const audio = 'attachments:/s/voice.wav';
+  const msg: IncomingMessage = {
+    ...base,
+    content: `[图片 | ref:${first}] [图片 | ref:${second}]`,
+    attachments: [
+      { kind: 'image', data: first },
+      { kind: 'image', data: second },
+      { kind: 'audio', data: audio },
+    ],
+  };
+  const archive = host.messageArchive.use;
+  const archived: Message[] = [];
+  host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
+  if (when === '定稿前') await archive.recordArrival(msg);
+  else await archive.archiveIncoming(msg);
+  expect(await update(first)).toBe('已更新 1 处图片描述');
+  const manual = `[图片: 人工确认 | ref:${first}] [图片 | ref:${second}]`;
+  expect((await history())[0].content).toBe(manual);
+  if (when === '定稿前') {
+    const result = await archive.archiveIncoming({ ...msg, triggerType: 'direct' });
+    expect(result?.content).toBe(manual);
+    expect(result?.message.metadata?.arrived).toBeUndefined();
+    expect(result?.message.metadata?.triggerType).toBe('direct');
+  }
+  gate.resolve('自动$&');
+  await tick();
+  const [after] = await history();
+  expect(after.content).toBe(`[图片: 人工确认 | ref:${first}] [图片: 自动$& | ref:${second}]\n[音频] 今天晴天`);
+  expect(after.metadata?.attachments).toEqual([
+    { kind: 'image', ref: first },
+    { kind: 'image', ref: second, description: '自动$&' },
+    { kind: 'audio', ref: audio },
+  ]);
+  expect(archived).toEqual([after]);
+});
+
+it('人工说明旁边的图片识别失败时保留该图引用', async () => {
+  const gate = deferred<string>();
+  const { host, history, update } = await setup(() => gate.promise);
+  const first = 'attachments:/s/marked.png';
+  const second = 'attachments:/s/unreadable.png';
+  await host.messageArchive.use.archiveIncoming({
+    ...base,
+    content: `[图片 | ref:${first}] [图片 | ref:${second}]`,
+    attachments: [first, second].map(data => ({ kind: 'image', data })),
+  });
+  await update(first);
+  gate.resolve('');
+  await tick();
+  const [row] = await history();
+  expect(row.content).toContain('人工确认');
+  expect(row.content).toContain(`ref:${second}]`);
+  expect(row.content).toContain('失败');
+});
+
+it('定稿前已识别且清单被改写，存档保留人工描述并补上其余附件', async () => {
+  const { host, history, service } = await setup(() => '自动描述');
+  const data = 'attachments:/s/manual.png';
+  const other = 'attachments:/s/inline.png';
+  const pointer = `[图片 | ref:${other}]`;
+  const msg: IncomingMessage = {
+    ...base,
+    content: `原话 ${pointer}`,
+    attachments: [
+      { kind: 'image', data },
+      { kind: 'audio', data: 'attachments:/s/a.wav' },
+      { kind: 'image', data: other },
+    ],
+  };
+  await host.messageArchive.use.recordArrival(msg);
+  await service.processMessage(msg);
+  const [row] = await history();
+  const attachments = [
+    { kind: 'image', ref: data, description: '人工填写' },
+    { kind: 'audio', ref: 'attachments:/s/a.wav' },
+    { kind: 'image', ref: other },
+  ];
+  await host.memory.use.replaceMessageAt('s', row.timestamp!, row.content!, { ...row.metadata, attachments });
+  const result = await host.messageArchive.use.archiveIncoming(msg);
+  expect(result?.message.metadata?.attachments).toEqual(attachments);
+  await tick();
+  const [after] = await history();
+  expect(after.metadata?.attachments).toEqual([
+    attachments[0],
+    attachments[1],
+    { ...attachments[2], description: '自动描述' },
+  ]);
+  expect(after.content).toBe(`${row.content!.replace(pointer, `[图片: 自动描述 | ref:${other}]`)}\n[音频] 今天晴天`);
+});
+
+it('定稿前已移除的清单和图片占位不随识别结果恢复', async () => {
+  const { host, history } = await setup(() => '自动描述');
+  const msg: IncomingMessage = { ...base, attachments: [{ kind: 'image', data: 'attachments:/s/removed.png' }] };
+  await host.messageArchive.use.recordArrival(msg);
+  await host.memory.use.replaceMessageAt('s', msg.recordedAt!, '只留原话', {});
+  const result = await host.messageArchive.use.archiveIncoming(msg);
+  expect(result?.content).toBe('只留原话');
+  expect(result?.message.metadata).not.toHaveProperty('attachments');
+  await tick();
+  const [row] = await history();
+  expect(row.content).toBe('只留原话');
+  expect(row.metadata?.attachments).toBeUndefined();
+});
+
+it('图片说明只在最近 200 条之外时，回执提示图片可能在更早的历史里', async () => {
+  const { host, update } = await setup(() => '');
+  const ref = 'attachments:/s/early.png';
+  const first = `[图片: 初稿 | ref:${ref}]`;
+  const store = host.memory.use;
+  await store.saveMessage('s', { role: 'user', content: first, timestamp: 1 });
+  for (let i = 2; i <= 201; i++) await store.saveMessage('s', { role: 'user', content: '发言', timestamp: i });
+  expect(await update(ref)).toContain('图在更早的历史里');
+  expect((await store.getFullHistory('s', 201))[0].content).toBe(first);
 });

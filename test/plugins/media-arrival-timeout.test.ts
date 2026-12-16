@@ -216,15 +216,16 @@ describe('一条消息的识别共用一个上限', () => {
   });
 
   it('到时之后，不要模型的照旧：描述缓存命中的图照常写描述', async () => {
-    const s = service({ image: 'hang' });
     // 先让第二张图的描述进缓存
     const warm = service({});
     await warm.svc.processMessage(webui([ATTACHMENTS.image('cached')]));
+    const s = service({ image: 'hang' });
     const msg = webui([ATTACHMENTS.image('stuck'), ATTACHMENTS.image('cached')]);
     const { report } = await timed(s.svc, msg);
     expect(report.items.map(item => item.error ?? 'ok')).toEqual(['识别超时（0.3 秒）', 'ok']);
     expect(msg._attachmentDescriptions?.[1]).toContain('一只橘猫');
     expect(s.calls.image).toBe(1);
+    expect(s.written).toHaveLength(1);
   });
 
   it('超过上限的图：交给识别模型的信号中止，失败占位带落盘的引用', async () => {

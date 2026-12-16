@@ -22,7 +22,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { chunk, png } from '../fixtures/file-heads.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { fixedRef, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { fixedRef, ref, visionConfig, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -59,17 +59,6 @@ const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 const toolUri = (n: number) =>
   `data:image/png;base64,${Buffer.from(png(chunk('IDAT', Array(n).fill(0)))).toString('base64')}`;
 
-function cfgWith(vision: Partial<MediaConfigResolved['vision']>): MediaConfigResolved {
-  return {
-    recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, ...vision },
-    audio: { mode: 'disabled' },
-    video: { mode: 'disabled' },
-    animatedImage: { maxFrames: 4 },
-    contextHistory: { enabled: false, maxMessages: 0 },
-  } as unknown as MediaConfigResolved;
-}
-
 /** 识图模型替身（回「一只猫」）：记下每次请求的提示词（hint 接在后面）与记账的会话 */
 function fakeVision() {
   const calls: Array<{ prompt: string; sessionId?: string }> = [];
@@ -83,7 +72,7 @@ function fakeVision() {
 /** 有识图替身的服务：settings 是看图设置 */
 function visionService(vision: Partial<MediaConfigResolved['vision']>, settings: Partial<VisionSettings> = {}) {
   const eye = fakeVision();
-  const svc = new MediaServiceImpl(visionMediaCaps(logger, [eye.entry], settings), cfgWith(vision));
+  const svc = new MediaServiceImpl(visionMediaCaps(logger, [eye.entry], settings), visionConfig(vision));
   return { svc, calls: eye.calls };
 }
 
@@ -147,7 +136,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     } as Partial<SessionAttachmentsService> as SessionAttachmentsService;
     const svc = new MediaServiceImpl(
       { ...visionMediaCaps(logger, [fakeVision().entry]), attachments: fixedRef(attachments) },
-      cfgWith({ recognizeOnArrival: false }),
+      visionConfig({ recognizeOnArrival: false }),
     );
     const m = {
       ...msg(),
@@ -397,6 +386,23 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     await app.stop();
     return { result, calls, reads };
   }
+
+  it('看图工具按落盘引用复用到达识别的默认描述', async () => {
+    const uri = 'attachments:/s/image.0123456789abcdef.png';
+    setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG } as never, network: {} as never });
+    const { svc, calls } = visionService({});
+    await svc.processMessage({
+      sessionId: 's',
+      platform: 'test',
+      content: '',
+      attachments: [{ kind: 'image', data: uri }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(svc.lookupDescription(uri)).toBe('一只猫');
+    const { result, calls: requests } = await analyze({ [uri]: PNG }, `[图片 | ref:${uri}]`, { visionMode: 'model' });
+    expect(JSON.parse(result.content).description).toContain('一只猫');
+    expect(requests).toHaveLength(0);
+  });
 
   it('直通 + attachments:/… 存储地址：按存储读取交出图片，只读一次', async () => {
     const { result, calls, reads } = await analyze({ 'attachments:/s/cat.png': PNG }, 'attachments:/s/cat.png', {

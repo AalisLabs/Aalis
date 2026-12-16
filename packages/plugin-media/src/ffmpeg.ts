@@ -10,7 +10,7 @@ import { inlineBase64 } from '@aalis/api-media';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { detectMediaFormat, FILE_HEAD_BYTES, isAnimatedImage, type MediaFormatName } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
-import { safeFetchBuffer } from './safe-fetch.js';
+import { DownloadTooLarge, safeFetchBuffer } from './safe-fetch.js';
 
 /** 要抽帧的媒体：视频容器，或多帧的 GIF、APNG 与动态 WebP；单帧的 GIF 与别的图片按静图。扩展名与写着的类型都不看 */
 export function needsFrames(bytes: Uint8Array): boolean {
@@ -37,7 +37,7 @@ export function staticImageSource<T extends Uint8Array | string>(
   throw new Error('认不出格式或未读到图片，这张不交给模型');
 }
 
-/** 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。读不出返回 null，中止时抛中止原因。 */
+/** 来源的字节：内联数据解码，文件、网址与存储地址分别由对应服务读。下载超限或中止时抛出原因，其余读取失败返回 null。 */
 export async function readSourceBytes(data: string, signal?: AbortSignal): Promise<Uint8Array | null> {
   try {
     const payload = inlineBase64(data);
@@ -46,9 +46,9 @@ export async function readSourceBytes(data: string, signal?: AbortSignal): Promi
     if (isWebUrl(data)) return await safeFetchBuffer(data, signal);
     if (isStorageUri(data)) return (await getMediaRuntime().storage.readFile(data)) as Uint8Array;
     return null;
-  } catch {
-    // 中止时向调用方抛出中止原因。
+  } catch (err) {
     signal?.throwIfAborted();
+    if (err instanceof DownloadTooLarge) throw err;
     return null;
   }
 }
@@ -131,23 +131,20 @@ export async function extractFrames(filePath: string, frameIndices: number[], si
   }
 }
 
-/** 抽取视频音轨为 mp3。返回 data URI 或 null（失败/无音轨）；signal 交给 ffmpeg，中止时抛中止原因。 */
-export async function extractAudioTrack(filePath: string, signal: AbortSignal): Promise<string | null> {
+async function convertAudio(filePath: string, signal: AbortSignal, format: 'mp3' | 'wav'): Promise<string | null> {
   const { proc, storage } = getMediaRuntime();
-  const tmp = await proc.makeTempDir('media-audio');
+  const mp3 = format === 'mp3';
+  const tmp = await proc.makeTempDir(mp3 ? 'media-audio' : 'media-wav');
   try {
-    const outUri = `${tmp.uri}/audio.mp3`;
-    const outLocal = `${tmp.path}/audio.mp3`;
-    await proc.execFile(
-      'ffmpeg',
-      ['-i', filePath, '-vn', '-acodec', 'libmp3lame', '-ab', '64k', '-ar', '16000', '-y', outLocal],
-      { timeout: 120000, signal },
-    );
-    const buf = (await storage.readFile(outUri)) as Uint8Array;
-    if (buf.byteLength < 256) return null; // 几乎肯定没音轨
-    return `data:audio/mpeg;base64,${Buffer.from(buf).toString('base64')}`;
+    const name = `audio.${format}`;
+    const rate = ['-ar', '16000'];
+    const codec = mp3 ? ['libmp3lame', '-ab', '64k', ...rate] : ['pcm_s16le', ...rate, '-ac', '1'];
+    const args = ['-i', filePath, '-vn', '-acodec', ...codec, '-y', `${tmp.path}/${name}`];
+    await proc.execFile('ffmpeg', args, { timeout: mp3 ? 120000 : 60000, signal });
+    const buf = (await storage.readFile(`${tmp.uri}/${name}`)) as Uint8Array;
+    if (buf.byteLength < 256) return null;
+    return Buffer.from(buf).toString('base64');
   } catch {
-    // 中止不是没有音轨：抛中止原因，调用方停下
     signal.throwIfAborted();
     return null;
   } finally {
@@ -155,40 +152,15 @@ export async function extractAudioTrack(filePath: string, signal: AbortSignal): 
   }
 }
 
-/**
- * 把任意 ffmpeg 可解码的音频文件转码为 16kHz mono WAV。
- *
- * 选用 WAV/PCM 而非 mp3：
- * - Gemma 3n 等多模态模型偏好 16kHz 单声道 PCM（官方 cookbook 示例如此）
- * - 无损，避免有损二次压缩对 ASR 质量的影响
- * - 不依赖 libmp3lame，所有 ffmpeg build 都自带 pcm_s16le
- *
- * 输入支持的格式取决于本机 ffmpeg：mp3 / wav / amr / m4a / ogg / flac 通常都行；
- * SILK 不在 ffmpeg 原生支持范围内，会失败返回 null。
- *
- * 返回纯 base64（不带 data: 前缀），失败返回 null；signal 交给 ffmpeg，中止时抛中止原因。
- */
-export async function transcodeAudioToWav(filePath: string, signal: AbortSignal): Promise<string | null> {
-  const { proc, storage } = getMediaRuntime();
-  const tmp = await proc.makeTempDir('media-wav');
-  try {
-    const outUri = `${tmp.uri}/audio.wav`;
-    const outLocal = `${tmp.path}/audio.wav`;
-    await proc.execFile(
-      'ffmpeg',
-      ['-i', filePath, '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', '-y', outLocal],
-      { timeout: 60000, signal },
-    );
-    const buf = (await storage.readFile(outUri)) as Uint8Array;
-    if (buf.byteLength < 256) return null;
-    return Buffer.from(buf).toString('base64');
-  } catch {
-    // 中止不是转不了：抛中止原因，调用方停下
-    signal.throwIfAborted();
-    return null;
-  } finally {
-    await tmp.cleanup();
-  }
+/** 抽取视频音轨为 MP3 data URI。失败或无音轨时返回 null，中止时抛中止原因。 */
+export async function extractAudioTrack(filePath: string, signal: AbortSignal): Promise<string | null> {
+  const audio = await convertAudio(filePath, signal, 'mp3');
+  return audio && `data:audio/mpeg;base64,${audio}`;
+}
+
+/** 转成 16 kHz 单声道无损 WAV，返回纯 base64。失败时返回 null，中止时抛中止原因。 */
+export function transcodeAudioToWav(filePath: string, signal: AbortSignal): Promise<string | null> {
+  return convertAudio(filePath, signal, 'wav');
 }
 
 /**
@@ -212,7 +184,7 @@ export async function materializeBytes(
   }
 }
 
-/** 把 base64 data URL / file:/ 路径写到临时文件，返回本地路径与清理函数。网址的下载随 signal 停下，中止时抛中止原因 */
+/** file:// 和能解析成本地路径的存储地址直接返回路径，内联数据和网址内容写到临时文件。下载中止时抛中止原因 */
 export async function materializeAttachment(
   data: string,
   signal?: AbortSignal,

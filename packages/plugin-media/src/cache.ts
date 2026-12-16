@@ -76,11 +76,16 @@ function sessionPrefix(sessionId: string): string {
 type Generation = { directory: string; cleared?: string };
 const generations = { image: new Set<Generation>(), video: new Set<Generation>() };
 
-export function descriptionGeneration(kind: DescriptionKind, target: { sessionId: string } | { source: string }) {
+/** 开始识别时固定落盘地址，识别期间同一网址可能指向另一张图。 */
+export function descriptionSource(key: string) {
+  return { source: aliases.get(key) ?? key };
+}
+
+type Source = ReturnType<typeof descriptionSource>;
+
+export function descriptionGeneration(kind: DescriptionKind, target: { sessionId: string } | Source) {
   const directory =
-    'sessionId' in target
-      ? sessionPrefix(target.sessionId)
-      : (/^attachments:\/[^/]+\//.exec(aliases.get(target.source) ?? target.source)?.[0] ?? '');
+    'sessionId' in target ? sessionPrefix(target.sessionId) : (/^attachments:\/[^/]+\//.exec(target.source)?.[0] ?? '');
   const current = generations[kind];
   const generation = {
     directory,
@@ -117,7 +122,7 @@ export const VIDEO_FAILURE_TEXTS = {
 /**
  * 登记「来源 → 落盘 ref」别名。**落盘时调一次**（本插件 cacheImageRef 落盘成功处；
  * 适配器落远端 URL 时经 MediaService.rememberDescriptionAlias 调进来），
- * 此后按原始来源串读写描述都经别名落到落盘 ref 的键上：同一张图经不同来源
+ * 查询和识别开始时按别名取得落盘 ref，写入时沿用识别开始时的来源。同一张图经不同来源
  * （内联的 base64 / 已落盘的存储地址）进来只识别一次，且描述能进快照续命
  * （快照只收落盘的键，原始 base64 串做键的条目重启即丢）。
  *
@@ -140,7 +145,7 @@ export function rememberDescriptionAlias(source: string, landedRef: string): voi
  */
 export function rememberDescription(
   model: string,
-  key: string,
+  key: Source,
   raw: string,
   contextSession?: string,
   variant?: string,
@@ -157,29 +162,23 @@ export function rememberDescription(
 /** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。contextSession 同 rememberDescription */
 export function lookupCachedDescription(
   model: string,
-  key: string,
+  key: string | Source,
   contextSession?: string,
   variant?: string,
 ): string | null {
-  const k = cacheKey(model, key, contextSession, variant);
+  const k = cacheKey(model, typeof key === 'string' ? descriptionSource(key) : key, contextSession, variant);
   return k === undefined ? null : (cache.get(k) ?? null);
 }
 
 /**
- * 最终缓存键：模型条目 id，接别名解析 → 来源键 → 可选的变体后缀。没有语境的来源键是内容哈希（descriptionKey），跨会话共享；
+ * 最终缓存键由模型条目 id、已解析的来源键和可选的变体后缀组成。没有语境的来源键是内容哈希（descriptionKey），跨会话共享；
  * 带 contextSession 语境的来源键是落在这个会话附件目录下的存储地址本身，别的（落盘别名指到别的会话目录、不是会话附件的地址、
  * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
  * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
  * describeVideo 启用音轨转写时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
  */
-function cacheKey(
-  model: string,
-  key: string,
-  contextSession: string | undefined,
-  variant?: string,
-): string | undefined {
-  const src = aliases.get(key) ?? key;
+function cacheKey(model: string, { source: src }: Source, contextSession: string | undefined, variant?: string) {
   let base: string;
   if (contextSession === undefined) base = descriptionKey(src);
   else if (src.startsWith(sessionPrefix(contextSession))) base = src;

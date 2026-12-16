@@ -20,7 +20,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { modelRef, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { modelRef, visionConfig, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -49,17 +49,6 @@ const png = (seed: string) =>
 const LANDED = /^\[图片 \| ref:attachments:\/s1\/image\.[0-9a-f]{16}\.png\]$/;
 const described = (desc: string) =>
   new RegExp(`^\\[图片: ${desc} \\| ref:attachments:\\/s1\\/image\\.[0-9a-f]{16}\\.png\\]$`);
-
-function cfg(vision: Partial<MediaConfigResolved['vision']> = {}): MediaConfigResolved {
-  return {
-    recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, ...vision },
-    audio: { mode: 'disabled' },
-    video: { mode: 'disabled' },
-    animatedImage: { maxFrames: 4 },
-    contextHistory: { enabled: false, maxMessages: 0 },
-  } as unknown as MediaConfigResolved;
-}
 
 /** 落盘写进内存 */
 function landInMemory(): void {
@@ -104,7 +93,7 @@ function service(
       models.map(m => m.entry),
       settings,
     ),
-    cfg(vision),
+    visionConfig(vision),
   );
 }
 
@@ -154,7 +143,7 @@ describe('识图模型只按配置与能力标记', () => {
         failing,
         other.entry,
       ]),
-      cfg({ background: false }),
+      visionConfig({ background: false }),
     );
     const msg = message(png('fail'));
     await svc.processMessage(msg, turn(false));
@@ -170,7 +159,7 @@ describe('识图模型只按配置与能力标记', () => {
       visionMediaCaps({ ...logger, warn: (line: string) => warns.push(line) } as unknown as Logger, [], {
         visionModel: modelRef('p/gone'),
       }),
-      cfg(),
+      visionConfig(),
     );
     const first = message(png('bg-gone-1'));
     await svc.processMessage(first);
@@ -248,7 +237,7 @@ describe('前台与后台识图模型分开', () => {
         visionModel: modelRef('p/front'),
         backgroundVisionModel: modelRef('p/back'),
       }),
-      cfg(),
+      visionConfig(),
     );
     const msg = message(png('split'));
     const background = svc.processMessage(msg);
@@ -320,7 +309,7 @@ describe('前台与后台识图模型分开', () => {
       throw new Error('模型超时');
     });
     landInMemory();
-    const broken = new MediaServiceImpl(visionMediaCaps(logger, [failing]), cfg());
+    const broken = new MediaServiceImpl(visionMediaCaps(logger, [failing]), visionConfig());
     const failed = message(png('attached-fail'));
     await broken.processMessage(failed, turn(false));
     expect(failed.attachments?.[0].description).toBeUndefined();

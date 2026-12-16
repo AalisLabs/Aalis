@@ -3,7 +3,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import { rememberDescription } from '../../packages/plugin-media/src/cache.js';
+import { descriptionSource, rememberDescription } from '../../packages/plugin-media/src/cache.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -16,6 +16,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const SNAPSHOT = 'data:/media/descriptions.json';
+const image = (hash: string) => descriptionSource(`data:/images/onebot_t_group_A/onebot/${hash}.jpg`);
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -52,12 +53,12 @@ describe('描述缓存随本激活关掉', () => {
       throw notFound(uri);
     });
     await new Promise(resolve => setImmediate(resolve)); // 等灌回（快照不存在）落定，开落盘
-    rememberDescription('p/eye', 'data:/images/onebot_t_group_A/onebot/aaaa1111aaaa1111.jpg', '关掉之前的描述');
+    rememberDescription('p/eye', image('aaaa1111aaaa1111'), '关掉之前的描述');
     await app.plugins.disable(media.name);
     expect(writes, 'onDispose 落盘一次').toEqual([SNAPSHOT]);
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    rememberDescription('p/eye', 'data:/images/onebot_t_group_A/onebot/bbbb2222bbbb2222.jpg', '关掉之后晚到的描述');
+    rememberDescription('p/eye', image('bbbb2222bbbb2222'), '关掉之后晚到的描述');
     await vi.advanceTimersByTimeAsync(31_000);
     expect(writes, '关掉之后不再写快照').toEqual([SNAPSHOT]);
   });
@@ -79,7 +80,7 @@ describe('描述缓存随本激活关掉', () => {
     await new Promise(resolve => setImmediate(resolve));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    rememberDescription('p/eye', 'data:/images/onebot_t_group_A/onebot/cccc3333cccc3333.jpg', '关掉之后晚到的描述');
+    rememberDescription('p/eye', image('cccc3333cccc3333'), '关掉之后晚到的描述');
     await vi.advanceTimersByTimeAsync(31_000);
     expect(writes).toEqual([]);
   });
@@ -97,7 +98,7 @@ describe('描述缓存随本激活关掉', () => {
     await new Promise(resolve => setImmediate(resolve));
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    rememberDescription('p/eye', 'data:/images/onebot_t_group_A/onebot/dddd4444dddd4444.jpg', '关掉之后晚到的描述');
+    rememberDescription('p/eye', image('dddd4444dddd4444'), '关掉之后晚到的描述');
     await vi.advanceTimersByTimeAsync(31_000);
     expect(writes).toEqual([]);
   });

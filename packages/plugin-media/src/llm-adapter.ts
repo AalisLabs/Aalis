@@ -99,8 +99,6 @@ export const DEFAULT_VISION_PROFESSIONAL_PROMPT =
 
 /**
  * 自路由 auto prompt：单次推理内让模型先判断图片类型、再按类型给相应详略的描述。
- * 取代旧的两阶段「分类→选模板」——分类那次推理的大头是图像编码，输出只有一个标签，
- * 却让每张图的视觉算力翻倍；自路由把判断折进描述请求本身，判断质量不降、推理减半。
  * 显式 detail_level（casual/detailed/professional）仍走各自模板，仅 auto 用本 prompt。
  */
 export const DEFAULT_VISION_AUTO_PROMPT =
@@ -222,8 +220,8 @@ function wrapLLMAsProcessor(
 
   // 按能力挂方法：vision 只有 describe，audio 只有 transcribe（与 asr 桥接出的音频处理器同形）
   if (cap === 'vision') {
-    proc.describe = async (input: DescribeInput): Promise<DescribeResult> => {
-      // base 优先级：调用方显式 basePrompt > wrap 时注入的 opts.prompt > 内置默认
+    const describe = async (input: DescribeInput) => {
+      // 显式 basePrompt 优先。合并多张图先用 batchPrompt，再与单图一样查 prompt，最后用相应内置模板。
       // 调用方需要切换 prompt（如详细/专业模板或自路由）时必须传 input.basePrompt，
       // 不要放入 hint —— 否则会和默认 base 同时存在产生指令冲突。
       const explicitBase = input.basePrompt;
@@ -279,14 +277,20 @@ function wrapLLMAsProcessor(
             `tokens=${usedTokens ?? '?'}, finish=${resp.finishReason ?? '?'}`,
         );
       }
-      return {
-        descriptions: input.mode === 'single' ? input.attachments.map(() => text) : [text],
-        meta: { processor: name, model: llm.id, tokens: usedTokens },
-      };
+      return { text, usedTokens };
     };
-  }
-
-  if (cap === 'audio') {
+    proc.describe = async (input): Promise<DescribeResult> => {
+      const groups = input.mode === 'single' ? input.attachments.map(a => [a]) : [input.attachments];
+      const descriptions: string[] = [];
+      let tokens: number | undefined = 0;
+      for (const attachments of groups) {
+        const { text, usedTokens } = await describe({ ...input, attachments });
+        descriptions.push(text);
+        tokens = tokens === undefined || usedTokens === undefined ? undefined : tokens + usedTokens;
+      }
+      return { descriptions, meta: { processor: name, model: llm.id, tokens } };
+    };
+  } else {
     proc.transcribe = async (input: TranscribeInput): Promise<TranscribeResult> => {
       const langHint = input.language ? `\n* 输出语言：${input.language}` : '';
       const ctxBlock = input.context ? `\n\n上下文/最近对话:\n${input.context}` : '';

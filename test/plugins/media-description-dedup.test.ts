@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   descriptionKey,
+  descriptionSource,
   flushDescriptionCache,
   loadDescriptionCache,
   lookupCachedDescription,
@@ -182,7 +183,7 @@ describe('落盘续命', () => {
   });
 
   it('flush 写出的是内容哈希键，重启后另一个会话也能命中', async () => {
-    rememberDescription(M, 'attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
+    rememberDescription(M, descriptionSource('attachments:/onebot_t_group_X/image.5555666677778888.gif'), '会跳舞的猫');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k, v]) => k === `${M}\n5555666677778888` && v === '会跳舞的猫')).toBe(true);
@@ -193,19 +194,14 @@ describe('落盘续命', () => {
     // 这类描述重启即丢，缓存形同虚设。
     const privatePath = 'attachments:/onebot_t_group_Y/image.1234abcd1234abcd.jpg';
     const stored = 'workspace:/pics/cat.png';
-    rememberDescription(M, privatePath, '群里的截图', 'onebot:t:group:Y');
-    rememberDescription(M, stored, '工作区里的猫');
-    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图');
-    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图');
+    rememberDescription(M, descriptionSource(privatePath), '群里的截图', 'onebot:t:group:Y');
+    rememberDescription(M, descriptionSource(stored), '工作区里的猫');
+    rememberDescription(M, descriptionSource('data:image/png;base64,QUFBQQ=='), '上传的图');
+    rememberDescription(M, descriptionSource('https://example.invalid/pic/abcdef0123456789.jpg'), '远端图');
     // 详略档后缀（`#detailed`）接在键尾，判定前须剥掉，否则两种键形态都认不出
-    rememberDescription(M, privatePath, '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
-    rememberDescription(
-      M,
-      'attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg',
-      '共享的图（详）',
-      undefined,
-      'detailed',
-    );
+    rememberDescription(M, descriptionSource(privatePath), '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
+    const shared = descriptionSource('attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg');
+    rememberDescription(M, shared, '共享的图（详）', undefined, 'detailed');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k, v]) => k === `${M}\n${privatePath}` && v === '群里的截图')).toBe(true);
@@ -217,7 +213,7 @@ describe('落盘续命', () => {
   });
 
   it('空串不入快照（识别失败的说明由调用方挡在外面，见 media-description-cache）', async () => {
-    rememberDescription(M, 'attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
+    rememberDescription(M, descriptionSource('attachments:/onebot_t_group_X/image.6666777788889999.gif'), '');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
     expect(dumped.some(([k]) => k.endsWith('6666777788889999'))).toBe(false);

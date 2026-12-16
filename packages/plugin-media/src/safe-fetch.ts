@@ -12,8 +12,11 @@ import { getMediaRuntime } from './runtime.js';
 
 /** 单次下载上限，避免 LLM 触发把巨型文件灌进显存；也是直通给主模型的每张图的上限。 */
 export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
+export const DOWNLOAD_LIMIT = `${DEFAULT_MAX_BYTES / 1024 / 1024} MiB`;
 /** 上游连接 + 完整下载总超时。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+export class DownloadTooLarge extends Error {}
 
 /**
  * 按出口策略取网址、带体积上限和超时的 HTTP(S) 下载。
@@ -22,6 +25,12 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promise<Buffer> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), DEFAULT_TIMEOUT_MS);
+  function checkSize(bytes: number) {
+    if (bytes > DEFAULT_MAX_BYTES) {
+      ac.abort();
+      throw new DownloadTooLarge(`资源过大，超过网址下载上限 ${DOWNLOAD_LIMIT}`);
+    }
+  }
   try {
     // fetchUntrusted 内含协议/host/逐跳重定向校验（SSRF），杜绝 30x 跳内网。
     const res = await getMediaRuntime().network.fetchUntrusted(url, {
@@ -35,14 +44,8 @@ export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promis
       ac.abort();
       throw new Error(`上游返回 ${res.status}`);
     }
-    const lenHeader = res.headers.get('content-length');
-    if (lenHeader) {
-      const len = Number(lenHeader);
-      if (Number.isFinite(len) && len > DEFAULT_MAX_BYTES) {
-        ac.abort();
-        throw new Error(`资源过大 (${len} > ${DEFAULT_MAX_BYTES})`);
-      }
-    }
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared)) checkSize(declared);
     if (!res.body) throw new Error('上游无响应体');
 
     const reader = res.body.getReader();
@@ -52,10 +55,7 @@ export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promis
       const { value, done } = await reader.read();
       if (done) break;
       received += value.byteLength;
-      if (received > DEFAULT_MAX_BYTES) {
-        ac.abort();
-        throw new Error(`资源过大 (流式累计 > ${DEFAULT_MAX_BYTES})`);
-      }
+      checkSize(received);
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks);

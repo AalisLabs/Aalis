@@ -20,7 +20,8 @@ export interface ContextCaps {
 
 function compactText(input: string | null | undefined, maxLength = 500): string {
   const value = (input ?? '').replace(/\s+/g, ' ').trim();
-  return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
+  // 截在一个字符（如表情）中间时，剩下的前半个也去掉
+  return value.length > maxLength ? `${value.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '')}...` : value;
 }
 
 /** 进最近前文的：双方说的话 */

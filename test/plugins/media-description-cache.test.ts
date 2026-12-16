@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import {
+  descriptionSource,
   lookupCachedDescription,
   rememberDescription,
   VIDEO_FAILURE_TEXTS,
@@ -198,10 +199,12 @@ describe('来源 → 落盘 ref 别名', () => {
     expect(describeCount()).toBe(1);
 
     const remote = 'https://gchat.qpic.cn/download?fileid=abc&rkey=xyz';
+    const source = descriptionSource(remote);
     expect(svc.lookupDescription(remote), '未登记别名时原始 URL 查不到').toBeNull();
 
     // 适配器落盘成功处调的就是这个（MediaService.rememberDescriptionAlias）
     svc.rememberDescriptionAlias(remote, landed);
+    expect(lookupCachedDescription('p/eye', source), '登记别名不影响已确定的来源').toBeNull();
     expect(svc.lookupDescription(remote), '登记后原始 URL 落到落盘 ref 的内容哈希键').toBe('猫在沙发上');
   });
 });
@@ -228,7 +231,7 @@ describe('描述缓存按详略档分键', () => {
     // 内容哈希键同样分档：档位后缀加在哈希之后，跨会话共享与快照对各档一致
     const hashed = (group: number) => `attachments:/onebot_t_group_${group}/image.0123456789abcdef.jpg`;
     expect(lookupCachedDescription('p/eye', hashed(1), undefined, 'detailed')).toBeNull();
-    rememberDescription('p/eye', hashed(1), '详细版', undefined, 'detailed');
+    rememberDescription('p/eye', descriptionSource(hashed(1)), '详细版', undefined, 'detailed');
     expect(lookupCachedDescription('p/eye', hashed(2), undefined, 'detailed')).toBe('详细版');
     expect(lookupCachedDescription('p/eye', hashed(2))).toBeNull();
   });

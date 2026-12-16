@@ -46,4 +46,13 @@ describe('识图的最近前文', () => {
     const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
     expect(context).toEqual(['user: <一>', 'assistant: <二>', 'user: <三>', 'user: <四>']);
   });
+
+  it('太长的消息截断时不把一个表情切成半个', async () => {
+    const text = await buildIncomingImageContext(
+      { memory: { present: false } as never, logger: silent },
+      { sessionId: 's', platform: 'p', content: `${'字'.repeat(499)}😀尾` },
+      0,
+    );
+    expect(text).toBe(`当前消息: ${'字'.repeat(499)}...`);
+  });
 });

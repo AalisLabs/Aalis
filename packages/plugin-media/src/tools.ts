@@ -22,7 +22,7 @@ import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, MEDIA_FORMATS } from '@aalis/util-file-signature';
 import { extractAudioTrack, materializeBytes, readSourceBytes } from './ffmpeg.js';
-import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
+import { DOWNLOAD_LIMIT } from './safe-fetch.js';
 import type { MediaServiceImpl } from './service.js';
 
 const MEDIA_TOOL_OPTIONS = {
@@ -114,13 +114,13 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     args: Record<string, unknown>,
     callCtx: ToolCallContext,
     request: MediaRead,
-  ): Promise<Uint8Array | string> {
+  ): Promise<{ source: Uint8Array | string; uri?: string }> {
     const path = args.path as string | undefined;
     if (path) {
       const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
       const target = local.credential.at(path);
       const files = await local.open([{ effect: 'read', path: target }]);
-      return readFile(files, target, request);
+      return { source: await readFile(files, target, request) };
     }
     const { field } = request;
     const input = args[field] as string | undefined;
@@ -138,9 +138,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     }
     const verdict = await callCtx.approveFor(take);
     if (!verdict.ok) throw new Error(toSource(verdict.reason));
-    if (!uri) return ref;
+    if (!uri) return { source: ref };
     try {
-      return await readFile(caps.storage.use, uri, request);
+      return { source: await readFile(caps.storage.use, uri, request), uri };
     } catch (err) {
       if (!isStorageNotFound(err)) throw err;
       throw new Error(`找不到 ${uri}`);
@@ -228,7 +228,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
 
-        const source = await sourceOf(args, callCtx, { field: 'image' });
+        const { source, uri } = await sourceOf(args, callCtx, { field: 'image' });
         const imageUrl = await imageOf(source, callCtx.signal, route === 'images');
 
         if (route === 'images') {
@@ -248,12 +248,16 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           return { content: JSON.stringify(result), images };
         }
 
-        const desc = await svc.describeImage(imageUrl, {
-          hint,
-          detailLevel: args.detail_level as DescribeImageOptions['detailLevel'],
-          sessionId: callCtx.sessionId,
-          signal: callCtx.signal,
-        });
+        const desc = await svc.describeImage(
+          imageUrl,
+          {
+            hint,
+            detailLevel: args.detail_level as DescribeImageOptions['detailLevel'],
+            sessionId: callCtx.sessionId,
+            signal: callCtx.signal,
+          },
+          uri,
+        );
         // 描述是识别模型从外来的图里读出的：图里的字可能是冲着模型写的指令，与抓取的网页一样标成外部数据。识图模型用不了、
         // 识别出错时 describeImage 抛出原因，交回给模型
         return JSON.stringify(
@@ -273,7 +277,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         description:
           '语音转文字：转写语音、音乐、录音或视频的音轨，音频文件和视频文件都能用。转出的文字可能有错。\n' +
           'audio 写会话里的附件引用（工具结果、文件清单里的 ref，或历史里的 `[音频 | ref:…]`、`[视频 | ref:…]`、`[文件 | ref:…]`）或网络 URL。' +
-          `本机文件用 path。会话附件和本机文件最多 ${TRANSCRIBE_LIMIT}，网址最多 ${DEFAULT_MAX_BYTES / MIB} MiB。` +
+          `本机文件用 path。会话附件和本机文件最多 ${TRANSCRIBE_LIMIT}，网址最多 ${DOWNLOAD_LIMIT}。` +
           '知道语种时可用 language 指定，不给时用插件的默认语种。',
         parameters: {
           type: 'object',
@@ -291,7 +295,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       const signal = svc.callSignal(callCtx.signal);
       try {
         signal.throwIfAborted();
-        const source = await sourceOf(args, callCtx, { field: 'audio', signal });
+        const { source } = await sourceOf(args, callCtx, { field: 'audio', signal });
         signal.throwIfAborted();
         const { bytes, format } = await mediaBytes(source, signal);
         signal.throwIfAborted();
@@ -369,7 +373,8 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       for (const oldText of replaced) {
         updated += await memory.updateMessageContent(sessionId, oldText, newText, HISTORY_LIMIT);
       }
-      if (updated === 0) return `未找到匹配的图片引用（session=${sessionId}，可能引用路径不匹配或描述已相同）`;
+      if (updated === 0)
+        return `未找到匹配的图片引用（session=${sessionId}，可能引用路径不匹配、描述已相同或图在更早的历史里）`;
       // 改写通知带改写后的整条：按改写前读到的这段历史、同一替换算出（更早的消息改到了也不在其中）
       const rewritten = history.flatMap(message => {
         const content = replaced.reduce(

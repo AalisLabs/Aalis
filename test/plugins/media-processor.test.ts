@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
-import { type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import type { MediaCapability, MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
@@ -10,8 +10,9 @@ import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugi
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
+import { sizedPng } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
-import { emptyMediaCaps, PNG_DATA_URL, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, PNG_DATA_URL, ref, visionConfig } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -358,4 +359,34 @@ describe('处理器的显示名', () => {
     const [asr] = s.listProcessors('audio');
     expect(shown(asr?.displayName)).toEqual(['Whisper/ASR：第三方模型', 'Whisper/ASR: Third-party model']);
   });
+});
+
+it('逐张识图按输入顺序分别请求并累计用量，合并和缺省模式只请求一次', async () => {
+  const images = [1, 2].map(width => `data:image/png;base64,${Buffer.from(sizedPng(width, 1)).toString('base64')}`);
+  const attachments = images.map(data => ({ kind: 'image' as const, data }));
+  const chat = vi.fn(async ({ messages }: ChatModelRequest) => ({
+    content: messages[0].images!.map(data => (data === images[0] ? '窄图' : '宽图')).join('和'),
+    usage: messages[0].content === '无用量' && messages[0].images![0] === images[0] ? undefined : { totalTokens: 12 },
+  }));
+  const model = { id: 'eye', capabilities: ['vision'], chat } as unknown as LLMModel;
+  const svc = new MediaServiceImpl(
+    caps({ llm: ref([{ instance: model, contextId: 'p/eye' }]) }),
+    visionConfig({ prompt: '单张', batchPrompt: '多张' }),
+  );
+  const processor = svc.listProcessors('vision')[0];
+  const result = await processor.describe!({ mode: 'single', attachments });
+  expect(result.descriptions).toEqual(['窄图', '宽图']);
+  expect(result.meta?.tokens).toBe(24);
+  for (const mode of ['combined', undefined] as const) {
+    expect((await processor.describe!({ mode, attachments })).descriptions).toEqual(['窄图和宽图']);
+  }
+  expect(chat.mock.calls.map(([req]) => req.messages[0])).toEqual(
+    [[images[0]], [images[1]], images, images].map(images => ({
+      role: 'user',
+      images,
+      content: images.length > 1 ? '多张' : '单张',
+    })),
+  );
+  const unknown = await processor.describe!({ mode: 'single', attachments, basePrompt: '无用量' });
+  expect(unknown.meta?.tokens).toBeUndefined();
 });

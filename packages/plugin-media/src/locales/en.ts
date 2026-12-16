@@ -39,11 +39,11 @@ export default defineLocale<Source>()({
     'When filled in, replaces the description prompt of the auto and casual levels; the detailed and professional levels still use their built-in templates. When empty, the built-in prompts are used.\nThe built-in concise template, for reference: {prompt}',
   batchPromptLabel: 'Multi-image batch description prompt',
   batchPromptDescription:
-    'Used when several images are described together (frames of an animated image / image sets). When empty, falls back to the “Single-image description prompt” or the built-in default.\nDefault: {prompt}',
+    'Used for groups of images or multiple video frames. If empty, the single-image prompt takes precedence over the built-in batch template. Animated images use a separate prompt.\nDefault: {prompt}',
   audioLabel: 'Audio recognition',
   modeLabel: 'Mode',
   audioEnabled: 'Enabled (inject into the context after transcribing)',
-  audioPassthrough: 'Pass through: the original audio goes to the main model (needs audio on the main model)',
+  audioPassthrough: 'Pass through (keep audio and transcribe only on request)',
   disabled: 'Disabled',
   audioPreferLabel: 'Processing backend',
   audioPreferAuto: 'Auto (by priority)',
@@ -64,9 +64,9 @@ export default defineLocale<Source>()({
   framesHintLabel: 'Frame description hint',
   framesHintDescription:
     'The hint sent with the stitched frames to the vision model. When empty, the default is used: “以下为同一视频的关键帧，按时间顺序排列。”',
-  animatedPromptLabel: 'Animated image / short video description prompt',
+  animatedPromptLabel: 'Animated image description prompt',
   animatedPromptDescription:
-    'The whole-clip prompt for describing animated images, replacing the built-in multi-image batch template; when empty, the built-in template is used.',
+    'Used for extracted animation frames on arrival and on request. Leave empty to use the built-in batch template.',
   framePrefixLabel: 'Frame description prefix',
   framePrefixDescription: 'The marker put before the combined frame description, such as “[画面] …”.',
   audioTrackPrefixLabel: 'Audio track transcript prefix',
