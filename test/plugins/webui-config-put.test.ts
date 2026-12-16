@@ -6,6 +6,7 @@ import { CORE_CONFIG_SCHEMA, CORE_RESTART_KEYS } from '../../packages/schema-con
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { deferred } from '../helpers/deferred.js';
 
 // 宿主配置：GET /api/config 给出文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录。
 // PUT /api/config 只收 CORE_CONFIG_SCHEMA 的键（logLevel、stopTimeoutSeconds）。别的顶层键回 400 并点名，什么都不写——
@@ -41,7 +42,8 @@ function setup(opts: { save?: () => Promise<void>; restart?: () => void } = {}) 
   const { expressApp, invoke } = captureRoutes();
   const hostConfig = {
     set: (k: string, v: unknown) => {
-      store[k] = v;
+      if (v === undefined) delete store[k];
+      else store[k] = v;
     },
     getAll: () => ({ ...store }),
     save:
@@ -101,11 +103,18 @@ describe('PUT /api/config 只收核心键', () => {
     expect(calls).toEqual([]);
   });
 
-  it('已知键 → 写入并保存，不自己重启', async () => {
+  it('空数组不是键值对象，回 400 且不保存', async () => {
+    const { put, calls } = setup();
+    expect((await put([])).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it('停机等待上限为 0 时，提交默认值 30 也写入并保存，不自己重启', async () => {
     const { store, calls, put } = setup();
-    const r = await put({ logLevel: 'debug' });
+    store.stopTimeoutSeconds = 0;
+    const r = await put({ stopTimeoutSeconds: 30 });
     expect(r.status).toBe(200);
-    expect(store.logLevel).toBe('debug');
+    expect(store.stopTimeoutSeconds).toBe(30);
     expect(calls).toEqual(['save']);
   });
 });
@@ -138,6 +147,13 @@ describe('PUT /api/config 要不要重启', () => {
     expect(r.status).toBe(200);
     expect((r.body as { restartNeeded: boolean }).restartNeeded).toBe(true);
     expect(store.logLevel).toBeUndefined();
+  });
+
+  it('提交 null 也删除显式写成默认值的键，按键的变动报告重启', async () => {
+    const { store, put, calls } = setup();
+    expect((await put({ logLevel: null })).body).toMatchObject({ ok: true, restartNeeded: true });
+    expect(store).not.toHaveProperty('logLevel');
+    expect(calls).toEqual(['save']);
   });
 
   it('文档里本来就没有 logLevel 时提交 null：不算改动，不用重启', async () => {
@@ -227,6 +243,29 @@ describe('PUT /api/config 值校验', () => {
     expect((r.body as { error: string }).error).toMatch(/logLevel/);
     expect(store.logLevel).toBe('info');
     expect(calls).toEqual([]);
+  });
+
+  it('前一次保存落定后才应用下一次修改，后一次失败时保留已保存的值', async () => {
+    const writing = deferred();
+    const release = deferred();
+    const snapshots: unknown[] = [];
+    const { store, put } = setup({
+      save: async () => {
+        snapshots.push(store.logLevel);
+        if (snapshots.length > 1) throw new Error('写入失败');
+        writing.resolve();
+        await release.promise;
+      },
+    });
+    const first = put({ logLevel: 'warn' });
+    await writing.promise;
+    const second = put({ logLevel: 'debug' });
+    await Promise.resolve();
+    const pending = store.logLevel;
+    release.resolve();
+    expect((await Promise.all([first, second])).map(reply => reply.status)).toEqual([200, 500]);
+    expect([pending, store.logLevel]).toEqual(['warn', 'warn']);
+    expect(snapshots).toEqual(['warn', 'debug']);
   });
 
   it('宿主拒写 → 409、撤回文档里的改动（返回时已落盘的契约在消费侧兑现）', async () => {

@@ -94,6 +94,8 @@ const isText = (value: unknown) => isName(value) || isTextRef(value);
 /** 可选的文字：不写，或字符串（可以为空）、文字对象 */
 const isOptionalText = (value: unknown) => value === undefined || typeof value === 'string' || isTextRef(value);
 
+export const isMediaColumn = (kind: unknown) => kind === 'image' || kind === 'file';
+
 /** 核一份页面声明：过了回分派用的索引，不过回全部问题（每条带位置） */
 export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok: false; problems: string[] } {
   const problems: string[] = [];
@@ -139,13 +141,17 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
     else if (placement !== 'session') fail('applies', '只给会话面板（placement 为 session）');
   }
 
-  const actions = new Map<string, CheckedAction>();
-  if (page.actions !== undefined && !isRecord(page.actions)) fail('actions', '要是对象');
-  for (const [name, action] of Object.entries(isRecord(page.actions) ? page.actions : {})) {
-    if (!isName(name)) {
-      fail('actions', '动作的名字要非空');
-      continue;
+  function* namedEntries(value: unknown, path: string, label: string) {
+    if (value === undefined) return;
+    if (!isRecord(value)) return fail(path, '要是对象');
+    for (const entry of Object.entries(value)) {
+      if (isName(entry[0])) yield entry;
+      else fail(path, `${label}的名字要非空`);
     }
+  }
+
+  const actions = new Map<string, CheckedAction>();
+  for (const [name, action] of namedEntries(page.actions, 'actions', '动作')) {
     const path = `actions.${name}`;
     if (!isRecord(action)) {
       fail(path, '要是对象');
@@ -192,13 +198,8 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
         }
     }
     const sources = new Map<string, CheckedFrameSource>();
-    if (page.sources !== undefined && !isRecord(page.sources)) fail('sources', '要是对象');
-    for (const [name, source] of Object.entries(isRecord(page.sources) ? page.sources : {})) {
+    for (const [name, source] of namedEntries(page.sources, 'sources', '数据源')) {
       const path = `sources.${name}`;
-      if (!isName(name)) {
-        fail('sources', '数据源的名字要非空');
-        continue;
-      }
       if (name.length > FRAME_NAME_MAX_LENGTH) {
         fail('sources', `数据源的名字最多 ${FRAME_NAME_MAX_LENGTH} 个字符（插件前端发不出更长的名字）`);
         continue;
@@ -267,6 +268,8 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
           if (!isText(column.label)) fail(`${at}.label`, '要是非空字符串或文字对象');
           if (column.kind !== undefined && !CELL_KINDS.has(column.kind as CellKind))
             fail(`${at}.kind`, '不认识的显示种类');
+          if (column.key === value.rowKey && isMediaColumn(column.kind))
+            fail(`${path}.rowKey`, `图片或文件列 ${column.key} 下发时会改写，不能用作行键`);
           if (column.primary !== undefined && typeof column.primary !== 'boolean') fail(`${at}.primary`, '要是布尔值');
         }
       }

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const names = Array.from({ length: 12 }, (_, i) => `zz-market-${String(i + 1).padStart(2, '0')}`);
 const dirs: string[] = [];
@@ -16,19 +17,10 @@ function market(offline: boolean) {
   dirs.push(appDir);
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({ dependencies: {} }));
   const { expressApp, invoke } = captureRoutes();
-  const logger = {
-    debug() {},
-    info() {},
-    warn() {},
-    error() {},
-    child() {
-      return this;
-    },
-  };
   registerMarketplaceRoutes(
-    expressApp as never,
+    expressApp,
     {
-      logger,
+      logger: silentLogger(),
       plugins: fixedRef({ getStatus: () => [] } as never),
       services: { inspect: () => [] },
       packageManager: fixedRef({ registry: async () => 'https://install.invalid' } as never),

@@ -1,7 +1,10 @@
+import { createServer } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive as archive } from '../../packages/api-message-archive/src/index.js';
+import { network } from '../../packages/api-network/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
@@ -43,6 +46,14 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+function deliveryApp() {
+  const app = new App({ logger: silentLogger() });
+  provideEvents(app);
+  provideMemoryStorage(app);
+  apps.push(app);
+  return { app, host: app.bind({ provide, events }) };
+}
+
 interface StartOptions {
   /** 不装 message-archive */
   noArchive?: boolean;
@@ -60,11 +71,7 @@ interface StartOptions {
 async function startWebui(opts: StartOptions = {}) {
   const port = await freePort();
   const token = 'outbound-delivery-test-token-0000';
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  provideMemoryStorage(app);
-  apps.push(app);
-  const host = app.bind({ provide, events });
+  const { app, host } = deliveryApp();
   const saved: Array<{ sessionId: string; message: Message }> = [];
   const store: Pick<MemoryService, 'saveMessage' | 'getFullHistory' | 'clearSession' | 'replaceMessageAt'> = {
     saveMessage:
@@ -108,6 +115,40 @@ async function startWebui(opts: StartOptions = {}) {
 }
 
 describe('WebUI outbound delivery confirmation', () => {
+  it('会话已经不存在时回报未送达，不交给存档写入', async () => {
+    const { app, host } = deliveryApp();
+    const saved: string[] = [];
+    host.provide.use(network, {
+      serve: async () => Object.assign(createServer(), { address: () => ({ port: 0 }) }),
+    } as never);
+    const sessions = new Map<string, Partial<SessionInfo>>([
+      [OFFLINE.id, OFFLINE],
+      ['child', { parentId: OFFLINE.id }],
+      ['room', { originPlatform: 'im' }],
+    ]);
+    host.provide.use(sessionManager, { getSession: (id: string) => sessions.get(id) } as never);
+    host.provide.use(archive, {
+      recordOutbound: async (msg: OutgoingMessage) => {
+        saved.push(msg.sessionId);
+      },
+    } as never);
+    await app.plugins.register(webuiServer, { autoOpen: false });
+    const send = async (sessionId: string) => {
+      const message: OutgoingMessage = { sessionId, platform: 'webui', content: '消息', source: 'agent' };
+      await host.events.use.emit('outbound:message', message);
+      return message.delivery;
+    };
+    expect(await send('room')).toBeUndefined();
+    expect(await send('child')).toBeUndefined();
+    expect(await send(OFFLINE.id)).toEqual({ ok: true });
+    sessions.delete(OFFLINE.id);
+    expect(localize(await send(OFFLINE.id), text => resolveText(text, ['en']))).toEqual({
+      ok: false,
+      error: `Session ${OFFLINE.id} does not exist`,
+    });
+    expect(saved).toEqual([OFFLINE.id]);
+  });
+
   it('fails when there is no archive to save into: the reason is a text object readers render in their language', async () => {
     const { send, delivered } = await startWebui({ noArchive: true });
     const message: OutgoingMessage = {

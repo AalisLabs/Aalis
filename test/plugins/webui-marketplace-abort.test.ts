@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { boundNetwork } from '../helpers/bound-network.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索、查最新版与依赖图的 packument 是替前端的那次 HTTP 请求做的：客户端断开（换页、刷新）时这些到源的请求随之中止，
@@ -61,12 +61,11 @@ afterEach(() => {
 });
 
 function mount(appDir = '/zz-nonexistent-project') {
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
   const { expressApp, invoke } = captureRoutes();
   registerMarketplaceRoutes(
-    expressApp as never,
+    expressApp,
     {
-      logger,
+      logger: silentLogger(),
       plugins: ref(),
       services: { inspect: () => [] },
       // package-manager 不在：查版本也向检索源查
@@ -180,13 +179,12 @@ describe('市场替前端做的请求随客户端断开中止', () => {
 
   it('带渠道的批量更新取包信息途中客户端断开：到源的请求随之中止，不再回应，也不交给更新服务', async () => {
     hang = () => true;
-    const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
     const update = vi.fn(async () => ({ ok: true }));
     const { expressApp, invoke } = captureRoutes();
     registerMarketplaceRoutes(
-      expressApp as never,
+      expressApp,
       {
-        logger,
+        logger: silentLogger(),
         plugins: ref(),
         services: { inspect: () => [] },
         packageManager: fixedRef({ registry: async () => SEARCH, update } as never),

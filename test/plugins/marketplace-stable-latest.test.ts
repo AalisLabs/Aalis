@@ -47,6 +47,7 @@ import { vi } from 'vitest';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 it('uses the same stable version for the card, preflight and exact install, and never offers preview-only latest as stable', async () => {
   const appDir = mkdtempSync(join(tmpdir(), 'aalis-stable-market-'));
@@ -74,20 +75,11 @@ it('uses the same stable version for the card, preflight and exact install, and 
       return new Response('missing', { status: 404 });
     },
   };
-  const logger = {
-    debug() {},
-    info() {},
-    warn() {},
-    error() {},
-    child() {
-      return this;
-    },
-  };
   const { expressApp, invoke } = captureRoutes();
   registerMarketplaceRoutes(
-    expressApp as never,
+    expressApp,
     {
-      logger,
+      logger: silentLogger(),
       plugins: fixedRef({ getStatus: () => [] } as never),
       services: { inspect: () => [] },
       packageManager: fixedRef({

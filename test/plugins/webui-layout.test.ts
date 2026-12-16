@@ -16,6 +16,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // owner 的布局记录：图标栏上固定的页面与会话面板的标签（宿主标签与插件标签同一张表，各带开关），存在 webui-server 的
@@ -416,6 +417,21 @@ describe('存储', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ pinned: [ref('p0')], panelTabs: HOSTS });
   });
 
+  it('并发读取共用一次加载，读失败后能重读，固定页面去重后保留前 50 项', async () => {
+    const pages = Array.from({ length: MAX_LAYOUT_ENTRIES + 1 }, (_, i) => ref(String(i)));
+    const readFile = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('读取失败'))
+      .mockResolvedValue(JSON.stringify({ pinned: [null, pages[0], ...pages] }));
+    const store = createLayoutStore({ readFile, writeFile: vi.fn(), uri: vi.fn() }, silentLogger());
+    await expect(store.read()).rejects.toThrow('读取失败');
+    const readings = await Promise.all([store.read(), store.read()]);
+    for (const reading of [...readings, await store.read()]) {
+      expect(reading.pinned).toEqual(pages.slice(0, MAX_LAYOUT_ENTRIES));
+    }
+    expect(readFile).toHaveBeenCalledTimes(2);
+  });
+
   it('落盘失败：这次操作报错，记录不变；之后的操作照常', async () => {
     const files = new Map<string, string>();
     let failNext = false;
@@ -434,7 +450,7 @@ describe('存储', () => {
           files.set(uri, data);
         },
       } as never,
-      { debug() {}, info() {}, warn() {}, error() {}, child: () => ({}) as never } as Logger,
+      silentLogger(),
     );
     await store.apply({ op: 'pin', page: ref('p0') });
     failNext = true;

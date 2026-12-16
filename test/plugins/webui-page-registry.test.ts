@@ -16,6 +16,7 @@ import {
 } from '../../packages/plugin-webui-server/src/pages.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 页面登记表本身：invalidate 的合并、提示的替换与撤回、按条目身份撤回、会话面板 applies 的超时。
@@ -24,7 +25,7 @@ import { fixedRef } from '../fixtures/service-ref.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
-function registry(sessions: Record<string, SessionInfo['kind']> = {}) {
+function registry(sessions: Record<string, SessionInfo['kind']> = {}, instance = 'p') {
   const sent: WebuiAdminEvent[] = [];
   const logs: string[] = [];
   const logger: Logger = {
@@ -40,7 +41,9 @@ function registry(sessions: Record<string, SessionInfo['kind']> = {}) {
     }),
     signFile: () => undefined,
   });
-  return { pages, sent, logs, invalidations: () => sent.filter(e => e.type === 'page.invalidate') };
+  const panel = (key: string, applies?: DeclarativePageDefinition['applies']) =>
+    pages.addPage(page(key, { placement: 'session', applies }), instance);
+  return { pages, panel, sent, logs, invalidations: () => sent.filter(e => e.type === 'page.invalidate') };
 }
 
 const page = (key: string, extra: Partial<DeclarativePageDefinition> = {}): DeclarativePageDefinition => ({
@@ -162,12 +165,48 @@ describe('页面与提示按条目身份撤回', () => {
   });
 });
 
+it.each(['file', 'image'] as const)('拒绝把 %s 列用作行键，指出行键字段和列名', async kind => {
+  const { pages, logs } = registry();
+  const rows = [
+    { id: 'a', path: 'data:/a' },
+    { id: 'b', path: 'data:/b' },
+  ];
+  const table = { type: 'table' as const, id: 't', columns: [{ key: 'path', label: '地址', kind }], data: () => rows };
+  try {
+    pages.addPage(page('bad', { content: [{ ...table, rowKey: 'path' }] }), 'demo');
+    expect(pages.placementOf({ instance: 'demo', pageKey: 'bad' })).toBeUndefined();
+    expect(logs).toEqual([expect.stringMatching(/content\[0\]\.rowKey.*path/)]);
+    pages.addPage(page('ok', { content: [{ ...table, rowKey: 'id' }] }), 'demo');
+    const reply = await pages.data('demo', 'ok', 't', {}, { caller: { platform: 'webui', userId: 'console' } });
+    expect(reply).toMatchObject({ status: 200, body: { data: [{ id: 'a' }, { id: 'b' }] } });
+    expect(reply.body).not.toEqual({ data: rows });
+  } finally {
+    pages.dispose();
+  }
+});
+
 describe('会话面板的 applies', () => {
+  it('面板列表等完所有判定，只保留仍是同一次登记的页面', async () => {
+    const { pages, panel } = registry({ s: 'room' }, 'demo');
+    const verdict = deferred<boolean>();
+    try {
+      const remove = panel('gone', () => verdict.promise);
+      panel('replaced');
+      panel('kept');
+      const reading = pages.panelPages('s');
+      await Promise.resolve();
+      remove();
+      panel('replaced', () => false);
+      verdict.resolve(true);
+      expect(await reading).toEqual({ status: 200, body: { pages: [{ instance: 'demo', pageKey: 'kept' }] } });
+    } finally {
+      pages.dispose();
+    }
+  });
+
   it('不写适用于全部会话；回 true 的适用；回 false、抛错、超时或不是布尔值的不适用，后三种记告警', async () => {
     vi.useFakeTimers();
-    const { pages, logs } = registry({ 'qq:group:1': 'room' });
-    const panel = (key: string, applies?: DeclarativePageDefinition['applies']) =>
-      pages.addPage(page(key, { placement: 'session', applies }), 'p');
+    const { pages, panel, logs } = registry({ 'qq:group:1': 'room' });
     const seen: unknown[] = [];
     panel('always');
     panel('yes', session => {

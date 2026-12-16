@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { CommandService } from '@aalis/api-commands';
 import { describeUnmet, failureText, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import type { ToolService } from '@aalis/api-tools';
-import type { ErrorResponse } from '@aalis/api-webui';
+import type { ErrorResponse, PluginListItem } from '@aalis/api-webui';
 import {
   type ApplyPluginConfigResult,
   type HostConfig,
@@ -31,6 +31,7 @@ import {
 import { asText, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import type express from 'express';
 import { blockedStatus, declaredProvides, runtimeConfigOf } from '../attention.js';
+import { isRecord } from '../is-record.js';
 import { renderWith, skipSchemaDefaults } from '../localize.js';
 import { issueViews, route } from '../route.js';
 import { t } from '../texts.js';
@@ -47,25 +48,12 @@ const invalidConfig = (issues: SchemaIssue[]) => ({
 /** 回执的主句后接一句插件没落在预期状态的说明（以分号相连），没有时只是主句 */
 const withAside = (text: TextRef, aside: TextRef | undefined) => (aside ? textClauses([text, aside]) : text);
 
-/** 插件失败的说明：没有时写「详见日志」 */
-const reasonOf = (entry: Pick<PluginStatusEntry, 'failure'>) => failureText(entry) ?? t('seeLog');
-
 /** 裁掉的未声明字段的两句括注，没有的为空 */
 function fieldNotes(ignored: readonly string[], removed: readonly string[] = []) {
   return {
     ignored: ignored.length > 0 ? t('ignoredNote', { fields: ignored.join(', ') }) : '',
     removed: removed.length > 0 ? t('removedNote', { fields: removed.join(', ') }) : '',
   };
-}
-
-/**
- * 宿主裁掉的字段（applyPluginConfig 带回的 trimmed）分两类回给请求方，不静默吞掉却回复成功：在本次提交的某个顶层键上
- * 或它之下的记 ignored，原配置里原有、本次没提交的记 removed
- */
-function splitTrimmed(trimmed: readonly string[], submitted: Record<string, unknown>) {
-  const keys = Object.keys(submitted);
-  const fromSubmission = (path: string) => keys.some(key => path === key || path.startsWith(`${key}.`));
-  return { ignored: trimmed.filter(fromSubmission), removed: trimmed.filter(path => !fromSubmission(path)) };
 }
 
 /**
@@ -168,6 +156,11 @@ function unmetCause(
   return unmet && unmet.lacking.length + unmet.waiting.length > 0
     ? t('notYetActiveBecause', { why: describeUnmet(unmet) })
     : undefined;
+}
+
+function pluginStatus(pm: PluginManagerService, instanceId: string) {
+  const entry = pm.getPlugin(instanceId);
+  return { reason: entry && failureText(entry), state: entry?.state };
 }
 
 /**
@@ -273,15 +266,15 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     // 反向索引：instanceId -> tools / commands。生产登记的 pluginName 就是 contextId（= instanceId）；
     // 按 definition.name 索引会让 name:suffix 误挂主实例的工具
-    const toolsByPlugin = new Map<string, string[]>();
-    for (const tool of caps.tools.present ? caps.tools.use.getAll() : []) {
-      toolsByPlugin.set(tool.pluginName, [...(toolsByPlugin.get(tool.pluginName) ?? []), tool.name]);
-    }
-    const commandsByPlugin = new Map<string, string[]>();
-    for (const c of caps.commands.present ? caps.commands.use.getAll() : []) {
-      const owner = c.pluginName ?? 'unknown';
-      commandsByPlugin.set(owner, [...(commandsByPlugin.get(owner) ?? []), c.name]);
-    }
+    const [toolsByPlugin, commandsByPlugin] = [caps.tools, caps.commands].map(ref => {
+      const groups = new Map<string, string[]>();
+      for (const { pluginName, name } of ref.present ? ref.use.getAll() : []) {
+        const names = groups.get(pluginName);
+        if (names) names.push(name);
+        else groups.set(pluginName, [name]);
+      }
+      return groups;
+    });
     const doc = caps.hostConfig.present ? caps.hostConfig.use : undefined;
     const sections = doc?.getAll().plugins ?? {};
     const versionOf = caps.versions();
@@ -297,7 +290,19 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       // requiredServices / optionalServices：它必需与可选依赖的服务名，从 core 插件状态的 uses 按每项的 kind 分出
       const requiredServices = p.uses.filter(use => use.kind === 'required').map(use => use.service);
       const optionalServices = p.uses.filter(use => use.kind === 'optional').map(use => use.service);
-      const declared = [...requiredServices, ...optionalServices];
+      const servicePreferences: PluginListItem['servicePreferences'] = Object.create(null);
+      const serviceSelections: PluginListItem['serviceSelections'] = Object.create(null);
+      const scope = { for: p.instanceId };
+      for (const name of new Set([...requiredServices, ...optionalServices])) {
+        const preferred = caps.services.preferred(name, scope);
+        if (preferred !== undefined) servicePreferences[name] = preferred;
+        const [selected] = caps.services.inspect(name, scope);
+        if (!selected) continue;
+        const { contextId } = selected;
+        const basis =
+          contextId === preferred ? 'plugin' : contextId === caps.services.preferred(name) ? 'global' : 'rank';
+        serviceSelections[name] = { contextId, basis };
+      }
       return {
         name: p.name,
         instanceId: p.instanceId,
@@ -313,26 +318,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         providing: live.has(p.instanceId) ? Object.fromEntries(bySeat.get(p.instanceId) ?? []) : {},
         requiredServices,
         optionalServices,
-        servicePreferences: Object.fromEntries(
-          declared.flatMap(name => {
-            const preferred = caps.services.preferred(name, { for: p.instanceId });
-            return preferred === undefined ? [] : [[name, preferred]];
-          }),
-        ),
-        serviceSelections: Object.fromEntries(
-          declared.flatMap(name => {
-            const [selected] = caps.services.inspect(name, { for: p.instanceId });
-            if (!selected) return [];
-            const { contextId } = selected;
-            const basis =
-              contextId === caps.services.preferred(name, { for: p.instanceId })
-                ? 'plugin'
-                : contextId === caps.services.preferred(name)
-                  ? 'global'
-                  : 'rank';
-            return [[name, { contextId, basis }] as const];
-          }),
-        ),
+        servicePreferences,
+        serviceSelections,
         lacking: p.lacking,
         waiting: p.waiting,
         unconfigured: p.unconfigured,
@@ -388,54 +375,61 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   });
 
   // 改宿主配置的核心键：只保存，要重启才生效的键改了时回执写明，由界面出「重启以生效」，重启走 POST /api/restart
-  route(expressApp, 'PUT /api/config', async (req, res) => {
-    const updates = req.body;
-    if (!updates || typeof updates !== 'object') {
-      res.status(400).json({ error: t('bodyNotObject') });
-      return;
-    }
-    const doc = docOr503(res);
-    if (!doc) return;
+  let configQueue = Promise.resolve();
+  route(expressApp, 'PUT /api/config', (req, res) => {
+    // 从读取当前文档到保存或回滚都在队列里，后一次修改只以落定的文档为准
+    const run = configQueue.then(async () => {
+      const updates = req.body;
+      if (!isRecord(updates)) {
+        res.status(400).json({ error: t('bodyNotObject') });
+        return;
+      }
+      const doc = docOr503(res);
+      if (!doc) return;
 
-    // 只收 CORE_CONFIG_SCHEMA 的键：别的顶层键（插件配置、禁用名单等）各有自己的路由，写在这里的一律拒收
-    const allowed = Object.keys(CORE_CONFIG_SCHEMA);
-    const foreign = Object.keys(updates).filter(k => !allowed.includes(k));
-    if (foreign.length > 0) {
-      res.status(400).json({ error: t('foreignKeys', { allowed, foreign }) });
-      return;
-    }
-    const current = doc.getAll() as Record<string, unknown>;
-    const defaultOf = (k: string) => (CORE_CONFIG_SCHEMA[k] as { default?: unknown } | undefined)?.default;
-    // 文档里没写的核心键按 schema 默认值比较：回传的默认值不算改动，不写进文件
-    const currentOf = (k: string) => current[k] ?? defaultOf(k);
-    // 核心键提交 null 表示清空（恢复默认）：回到默认值，并从文档里删掉这个键，不把默认值写死进文件
-    const submittedOf = (k: string) => (updates[k] === null ? defaultOf(k) : updates[k]);
-    const changed = allowed.filter(k => k in updates && !isDeepStrictEqual(submittedOf(k), currentOf(k)));
-    // 与插件配置路径同一把尺子：类型不符、越界或不在选项里的值（如 logLevel 传 nope）不落盘。
-    const picked = Object.fromEntries(changed.map(k => [k, submittedOf(k)]));
-    const invalid = validateConfig(CORE_CONFIG_SCHEMA, picked);
-    if (invalid.length > 0) {
-      res.status(400).json({ error: issuesText(invalid) });
-      return;
-    }
-    const previous = Object.fromEntries(changed.map(k => [k, current[k]]));
-    // 提交 null 的键置为 undefined，写文件时省略
-    for (const key of changed) doc.set(key, updates[key] === null ? undefined : updates[key]);
-    const restartNeeded = changed.some(k => CORE_RESTART_KEYS.includes(k));
+      // 只收 CORE_CONFIG_SCHEMA 的键：别的顶层键（插件配置、禁用名单等）各有自己的路由，写在这里的一律拒收
+      const allowed = Object.keys(CORE_CONFIG_SCHEMA);
+      const keys = Object.keys(updates);
+      const foreign = keys.filter(k => !allowed.includes(k));
+      if (foreign.length > 0) {
+        res.status(400).json({ error: t('foreignKeys', { allowed, foreign }) });
+        return;
+      }
+      const current = doc.getAll() as Record<string, unknown>;
+      // 文档里没写的核心键按 schema 默认值比较：回传的默认值不算改动，不写进文件
+      const defaults = defaultsFrom(CORE_CONFIG_SCHEMA);
+      // null 删除显式写入的键，即使它的值恰好等于默认值
+      const changed = keys.filter(k =>
+        updates[k] === null ? Object.hasOwn(current, k) : !isDeepStrictEqual(updates[k], current[k] ?? defaults[k]),
+      );
+      // 与插件配置路径同一把尺子：类型不符、越界或不在选项里的值（如 logLevel 传 nope）不落盘。
+      const picked = Object.fromEntries(changed.map(k => [k, updates[k]]));
+      const invalid = validateConfig(CORE_CONFIG_SCHEMA, picked);
+      if (invalid.length > 0) {
+        res.status(400).json({ error: issuesText(invalid) });
+        return;
+      }
+      const previous = Object.fromEntries(changed.map(k => [k, current[k]]));
+      // 提交 null 的键置为 undefined，写文件时省略
+      for (const key of changed) doc.set(key, updates[key] === null ? undefined : updates[key]);
+      const restartNeeded = changed.some(k => CORE_RESTART_KEYS.includes(k));
 
-    try {
-      await doc.save();
-    } catch (err) {
-      // 拒写与写入失败都撤回文档里的改动，免得下一次任意保存把这次没存下的修改写进文件
-      for (const key of changed) doc.set(key, previous[key]);
-      res.status(isConfigSaveRefused(err) ? 409 : 500).json({ error: t('configNotSaved', { error: textOf(err) }) });
-      return;
-    }
-    res.json({
-      ok: true,
-      message: restartNeeded ? t('savedRestart') : t('saved'),
-      restartNeeded,
+      try {
+        await doc.save();
+      } catch (err) {
+        // 拒写与写入失败都撤回文档里的改动，免得下一次任意保存把这次没存下的修改写进文件
+        for (const key of changed) doc.set(key, previous[key]);
+        res.status(isConfigSaveRefused(err) ? 409 : 500).json({ error: t('configNotSaved', { error: textOf(err) }) });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: restartNeeded ? t('savedRestart') : t('saved'),
+        restartNeeded,
+      });
     });
+    configQueue = run.catch(() => {});
+    return run;
   });
 
   // 重启应用。发起之后的停机是异步的（何时停机由宿主决定），这条回复来得及发出；
@@ -455,8 +449,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 更新插件配置
   route(expressApp, 'PUT /api/plugins/:name/config', async (req, res) => {
     const pluginName = req.params.name;
-    const newConfig = req.body?.config;
-    if (!newConfig || typeof newConfig !== 'object' || Array.isArray(newConfig)) {
+    const submitted = req.body?.config;
+    if (!isRecord(submitted)) {
       res.status(400).json({ error: t('configNotObject') });
       return;
     }
@@ -475,7 +469,6 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 原配置是文档形态，密钥字段上是引用；前端原样发回引用即保持原值，发明文即替换（由宿主拆进密钥存储）。
     const entry = pm.getPlugin(pluginName);
     const schema = entry?.definition?.configSchema;
-    const submitted = newConfig as Record<string, unknown>;
     let docConfig: Record<string, unknown>;
     try {
       docConfig = doc.getPluginConfig(pluginName);
@@ -528,7 +521,14 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       refuse(pm, res, pluginName, 'config');
       return;
     }
-    const { ignored, removed } = splitTrimmed(result.trimmed, submitted);
+    // 本次提交的顶层键及其子字段记为忽略，原配置里其余被裁掉的字段记为移除
+    const keys = Object.keys(submitted);
+    const ignored: string[] = [];
+    const removed: string[] = [];
+    for (const path of result.trimmed) {
+      const fromSubmission = keys.some(key => path === key || path.startsWith(`${key}.`));
+      (fromSubmission ? ignored : removed).push(path);
+    }
     const notes = fieldNotes(ignored, removed);
     // 运行态与文档都没变：回「无改动」。只有运行态没变（例如文档里补了配置段）照常按已更新回报，插件没有重建
     if (!result.reloaded && !result.changed) {
@@ -542,11 +542,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 回执按此刻的状态说明，重载还没做完的写尚未激活，结果看插件列表。按新配置重新激活已经失败、转为 error 的：照样写入配置
     // （原样再存即重试激活）。失败看失败说明，不看状态：它在失败那一刻就有，这时回滚可能还没关完，状态还是 deactivating。
     // 禁用态只换上新配置、保持禁用，启用时按它激活
-    const after = pm.getPlugin(pluginName);
-    const failure =
-      after?.failure !== undefined ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
-    const aside =
-      after?.state === 'disabled' ? t('disabledNewConfig') : notYetActiveAfterApply(pm, caps, pluginName, after?.state);
+    const { reason, state } = pluginStatus(pm, pluginName);
+    const failure = reason !== undefined ? t('reactivateFailed', { name: pluginName, reason }) : undefined;
+    const aside = state === 'disabled' ? t('disabledNewConfig') : notYetActiveAfterApply(pm, caps, pluginName, state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;
@@ -628,13 +626,13 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     // 失败看失败说明，口径同改配置
-    const after = pm.getPlugin(pluginName);
-    const aside = notYetActive(pm, caps, pluginName, after?.state);
+    const { reason, state } = pluginStatus(pm, pluginName);
+    const aside = notYetActive(pm, caps, pluginName, state);
     res.json({
       ok: true,
       message:
-        after?.failure !== undefined
-          ? t('reloadFailed', { name: pluginName, reason: reasonOf(after) })
+        reason !== undefined
+          ? t('reloadFailed', { name: pluginName, reason })
           : withAside(t('reloaded', { name: pluginName }), aside),
     });
   });
@@ -658,7 +656,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   route(expressApp, 'POST /api/plugins/:name/instances', async (req, res) => {
     const moduleName = req.params.name;
     const suffix = req.body?.suffix;
-    const config = req.body?.config ?? {};
+    const submitted = req.body?.config ?? {};
     if (!suffix || typeof suffix !== 'string') {
       res.status(400).json({ error: t('suffixRequired') });
       return;
@@ -667,7 +665,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('suffixInvalid') });
       return;
     }
-    if (typeof config !== 'object' || Array.isArray(config)) {
+    if (!isRecord(submitted)) {
       res.status(400).json({ error: t('configNotObject') });
       return;
     }
@@ -701,7 +699,6 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 提交的就是新实例的配置，补默认值、清空 null、裁剪由宿主做，与改配置同一套。校验不分存量：新实例没有历史配置，
     // 类型不符的值一律拒绝，missing 照样放行（半成品配置是配到一半的正常中间态）
     const schema = sourceModule.configSchema;
-    const submitted = config as Record<string, unknown>;
     const issues = validateConfig(schema, submitted).filter(i => i.kind === 'invalid');
     if (issues.length > 0) return res.status(400).json(invalidConfig(issues));
     // 宿主登记受理了就落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
@@ -723,11 +720,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 回执按此刻的状态说明，口径同改配置：还在初始化的写尚未激活；激活已经失败、转为 error 的，实例与配置照样保留并落盘
     // （改配置保存即重试激活）。失败看失败说明、写进了配置文件就回 2xx：实例已登记，表单该收起，留着再点「创建」只会得到
     // 「已存在」
-    const after = pm.getPlugin(instanceId);
-    const failure =
-      after?.failure !== undefined ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
-    const aside =
-      after?.state === 'disabled' ? t('instanceDisabled') : notYetActiveAfterApply(pm, caps, instanceId, after?.state);
+    const { reason, state } = pluginStatus(pm, instanceId);
+    const failure = reason !== undefined ? t('instanceFailed', { instance: instanceId, reason }) : undefined;
+    const aside = state === 'disabled' ? t('instanceDisabled') : notYetActiveAfterApply(pm, caps, instanceId, state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;

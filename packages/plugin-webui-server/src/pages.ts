@@ -51,6 +51,7 @@ import {
   type CheckedSource,
   checkNotice,
   checkPage,
+  isMediaColumn,
   type SourceComponent,
 } from './page-check.js';
 import { issueViews } from './route.js';
@@ -259,7 +260,7 @@ export function createPageRegistry(deps: PageRegistryDeps) {
   function rowsOf(entry: PageEntry, table: Extract<SourceComponent, { type: 'table' }>, raw: unknown) {
     if (!Array.isArray(raw)) throw breach(entry, table.id, t('wantRows'));
     const flags = (table.rowActions ?? []).flatMap(rowAction => rowAction.visibleWhen ?? []);
-    const media = table.columns.filter(column => column.kind === 'image' || column.kind === 'file');
+    const media = table.columns.filter(column => isMediaColumn(column.kind));
     const seen = new Set<string>();
     return raw.map((row: unknown, i) => {
       if (!isRecord(row)) throw breach(entry, table.id, t('rowNotObject', { row: i + 1 }));
@@ -481,7 +482,7 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         const candidates = sorted().filter(entry => entry.checked.placement === 'session');
         const verdicts = await Promise.all(candidates.map(entry => applies(entry, target)));
         const refs: PageRef[] = candidates
-          .filter((_, i) => verdicts[i])
+          .filter((entry, i) => verdicts[i] && pages.get(keyOf(entry.instance, entry.definition.key)) === entry)
           .map(entry => ({ instance: entry.instance, pageKey: entry.definition.key }));
         return { status: 200, body: { pages: refs } };
       }),

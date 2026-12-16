@@ -107,16 +107,10 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
   it('收集各 scanDir 下子目录 name + 自身版本 + 依赖名（dependencies/peer/optional 并集，剔版本）', () => {
     const env = makeEnv({
       dirs: {
-        '/pkgs': ['plugin-foo', 'api-webui', 'no-pkgjson'],
+        '/pkgs': ['plugin-foo', 'api-webui', 'no-pkgjson', 'bad-name'],
         '/nm/@aalis': ['core'],
       },
-      exists: [
-        '/pkgs',
-        '/pkgs/plugin-foo/package.json',
-        '/pkgs/api-webui/package.json',
-        '/nm/@aalis',
-        '/nm/@aalis/core/package.json',
-      ],
+      exists: ['/pkgs', '/nm/@aalis'],
       pkgs: {
         // workspace:^ 与 ^1.0.0 都只取名；dependencies + peer + optional 并集去重
         '/pkgs/plugin-foo/package.json': {
@@ -127,6 +121,7 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
           optionalDependencies: { express: '^4.0.0' },
         },
         '/pkgs/api-webui/package.json': { name: '@aalis/api-webui', aalis: { types: true } },
+        '/pkgs/bad-name/package.json': { name: 1 },
         '/nm/@aalis/core/package.json': { name: '@aalis/core' },
       },
     });
@@ -142,10 +137,24 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
     expect(map.get('@aalis/api-webui')?.version, '无 version 字段则 undefined').toBeUndefined();
   });
 
+  it('本地扫描只接受全是字符串的关键词数组', () => {
+    const env = makeEnv({
+      dirs: { '/p': ['a', 'b'] },
+      exists: ['/p'],
+      pkgs: {
+        '/p/a/package.json': { name: 'a', keywords: ['aalis-api', 1] },
+        '/p/b/package.json': { name: 'b', keywords: ['aalis-api'] },
+      },
+    });
+    const map = collectLocalPackageDeps(['/p'], env);
+    expect(map.get('a')?.keywords).toBeUndefined();
+    expect(map.get('b')?.keywords).toEqual(['aalis-api']);
+  });
+
   it('provides 取 aalis.service.provides 里的字符串：市场离线时按服务搜靠它；没声明、写法不对的为空', () => {
     const env = makeEnv({
       dirs: { '/p': ['a', 'b', 'c'] },
-      exists: ['/p', '/p/a/package.json', '/p/b/package.json', '/p/c/package.json'],
+      exists: ['/p'],
       pkgs: {
         '/p/a/package.json': { name: '@x/a', aalis: { service: { provides: ['embedding', 7, 'llm'] } } },
         '/p/b/package.json': { name: '@x/b', aalis: { service: { provides: 'embedding' } } },
@@ -161,7 +170,7 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
   it('显示名取 package.json 顶层的 displayName：市场给工作区包写显示名靠它；不是非空字符串的不认', () => {
     const env = makeEnv({
       dirs: { '/p': ['a', 'b', 'c'] },
-      exists: ['/p', '/p/a/package.json', '/p/b/package.json', '/p/c/package.json'],
+      exists: ['/p'],
       pkgs: {
         '/p/a/package.json': { name: '@x/a', displayName: '向量记忆' },
         '/p/b/package.json': { name: '@x/b', displayName: { zh: '向量记忆' } },
@@ -177,7 +186,7 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
   it('跳过无 package.json / 无 name 的子目录；不存在的 scanDir 安全略过', () => {
     const env = makeEnv({
       dirs: { '/p': ['a', 'broken'] },
-      exists: ['/p', '/p/a/package.json'], // broken 无 package.json
+      exists: ['/p'],
       pkgs: { '/p/a/package.json': { name: '@x/a' } },
     });
     expect([...collectLocalPackageDeps(['/p', '/missing'], env).keys()]).toEqual(['@x/a']);

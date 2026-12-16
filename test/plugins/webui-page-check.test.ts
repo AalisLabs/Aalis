@@ -30,6 +30,17 @@ describe('页面登记的质量门槛', () => {
     expect(problems({ content: [md('p')], actions: { [name]: act() } })).toEqual(['actions：动作的名字要非空']);
   });
 
+  it('动作表和数据源表都要求对象，按声明次序指出字段和空名字', () => {
+    const frame = { module: 'file:///plugin.js' };
+    expect(problems({ frame, actions: null, sources: [] })).toEqual(['actions：要是对象', 'sources：要是对象']);
+    expect(problems({ frame, actions: { run: null, '': act() }, sources: { x: 1, ' ': {} } })).toEqual([
+      'actions.run：要是对象',
+      'actions：动作的名字要非空',
+      'sources.x：要是对象',
+      'sources：数据源的名字要非空',
+    ]);
+  });
+
   it('合格的页面通过：标签页、带详情的表格、行动作与页面动作、会话面板的 applies', () => {
     const result = checkPage({
       key: 'tasks',

@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   CLIENT_SWITCH_SCRIPT,
@@ -5,6 +6,7 @@ import {
   renderClientSwitchPage,
 } from '../../packages/plugin-webui-server/src/client-switch-page.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 前端切换「逃生页」：webui-server 直出的恢复页，独立于任何可被切换的前端。
@@ -16,6 +18,31 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 const html = renderClientSwitchPage(toSource(clientSwitchTexts('Aalis')));
 
 describe('renderClientSwitchPage', () => {
+  it.each([
+    ['offline', 'first', 'second'],
+    ['second', 'second', 'first'],
+    [null, 'first', 'second'],
+  ])('偏好为 %s 时，切换页标出并选中在场的 %s', async (preferred, active, other) => {
+    const options: { textContent: string; value: string; selected?: boolean }[] = [];
+    const elements: Record<string, unknown> = {
+      texts: { textContent: JSON.stringify({ current: '当前 {name}' }) },
+      go: { addEventListener() {} },
+      msg: {},
+      client: { appendChild: (item: (typeof options)[number]) => options.push(item) },
+    };
+    const providers = [{ contextId: active }, { contextId: other }];
+    const services = { 'webui-client': { preferred, providers } };
+    runInNewContext(CLIENT_SWITCH_SCRIPT, {
+      document: { getElementById: (id: string) => elements[id], createElement: () => ({}) },
+      fetch: async () => ({ ok: true, json: async () => ({ services }) }),
+    });
+    await macrotask();
+    expect(options.filter(o => o.selected).map(o => o.value)).toEqual([active]);
+    expect(options.map(o => o.textContent)).toEqual(
+      providers.map(p => (p.contextId === active ? `当前 ${active}` : p.contextId)),
+    );
+  });
+
   it('是一份完整的 HTML 文档', () => {
     expect(html).toMatch(/^<!doctype html>/i);
     expect(html).toContain('</html>');

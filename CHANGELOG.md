@@ -1,5 +1,8 @@
 # Changelog
 
+- @aalis/plugin-webui-server 登记页面时拒绝以文件列或图片列作行键的表格，指出对应字段。会话面板只列出适用判定结束时仍在登记的页面。前端切换页在偏好的提供者下线时标出列表中的第一项。
+- @aalis/plugin-webui-server 向已不存在的 WebUI 会话投递消息时回报未送达，不写入历史。
+- @aalis/plugin-webui-server 的市场依赖图只按本地安装情况标记已装，远端清单也计入可选依赖。客户端在更新预览等待安装源时断开，服务端不再发起版本查询。本地清单的 `keywords` 不是字符串数组时，服务端按没有关键词处理，其他组件照常列出。
 - @aalis/plugin-tool-onebot 的 `onebot_download_attachment` 按消息号和附件序号取回 QQ 图片、语音、视频或文件，按 `onebot_get_msg` 的跨会话规则判定，存入调用所在会话。@aalis/plugin-adapter-onebot 用 `attachmentCache.fetchMaxBytes` 限制按需取回的消息附件和群文件，默认每个文件 100 MiB。到达时自动保存的上限由 `attachmentCache.maxBytes` 控制，默认 10 MiB。
 - @aalis/plugin-agent 在读取历史期间遇到条数变化时，按新条数确定历史起点。开轮前到达的消息经展开拷贝仍能合入同一轮。插话进入本轮后续请求共用的底稿，每次筛选工具都从本轮的完整列表开始。
 - @aalis/plugin-agent 的 `idle` 等清理期间交来的输入落定。追问组装期间会话上下文失效时，`followUp` 以 `AbortError` 拒绝，不调模型。追问宿主通知时，`compose` 收到存档里的通知正文，不含临时附加段。
@@ -1461,6 +1464,12 @@
 - @aalis/runtime（破坏性）：`RestartStrategy.restart` 收到的 `stop` 改为交回 `Promise<boolean>`（停完了没有）；`RespawnOptions` 加 `unstoppedEnv` 与 `beforeExit`。
 - @aalis/core、@aalis/runtime：插件停在 `activating` 或 `deactivating` 满 30 秒时记一条 warn 点出它，关闭的那条写明在等谁；同一次只记一次，停机期间不记。
 - @aalis/plugin-webui-server：`PUT /api/config` 只收 `logLevel` 与 `stopTimeoutSeconds`，带 `slowThresholdMs` 回 400；改 `stopTimeoutSeconds` 不标「重启后生效」。核心键按提交的值原样写进配置文档，不再按表单声明换算。
+- @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等。`CORE_RESTART_KEYS` 只剩 `logLevel`。
+- @aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。
+- @aalis/runtime：重启到时还没停完的，服务形态照常以重启退出码退出；进程重生的先写完日志、启动新进程后当即退出，不等新进程报就绪，这一次新版起不来不自动回滚，带回滚凭据的重启在 stderr 写一句「The app did not finish stopping, so this process exits without waiting for the new one; …」。新进程等旧进程退出之后再取实例锁（环境变量 `AALIS_LOCK_WAIT`，至多等 10 秒，到时还被占着按锁被占处理）。
+- @aalis/runtime（破坏性）：`createHostRestart(app, stop, strategy)` 多收一个停机函数；`RestartStrategy.restart` 收到的 `stop` 改为交回 `Promise<boolean>`（停完了没有）；`RespawnOptions` 加 `unstoppedEnv` 与 `beforeExit`。
+- @aalis/runtime：插件停在 `activating` 或 `deactivating` 满 30 秒时记一条 warn 点出它，关闭的那条写明在等谁；同一次只记一次，停机期间不记。
+- @aalis/plugin-webui-server 的 `PUT /api/config` 只收由 `logLevel` 与 `stopTimeoutSeconds` 组成的键值对象，数组或带 `slowThresholdMs` 等其他键的请求回 400。服务端按顺序修改并保存，前一次保存成功或回滚完才处理下一次。提交 `null` 删除文档里已有的键，即使值等于默认值也算改动。改 `stopTimeoutSeconds` 不标「重启后生效」。
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件列表的行去掉 `slow` 与 `lingering`。管理动作的回执去掉「仍在激活（超过慢激活阈值，已转入后台）」与「等待 X 的旧实例停下」，停用的回执不再写「超过宽限仍未停下」「配置文件已记为禁用」。重载与重新扫描的请求等到动作返回才回应，没有时限：插件的 `apply` 或清理不返回时一直不回；原先激活至多等慢激活阈值、关闭至多等清理宽限，到时照写。启用、停用与删除实例不等，见「启停与卸载当场记进配置，回执不等插件做完」「WebUI 启停与删实例不等插件做完，回执按受理那一刻的状态写」两节；保存插件配置与新建实例不等，见「改插件配置与新建实例受理了就写配置，不等插件做完」一节。
 - @aalis/api-doctor（破坏性）、@aalis/plugin-doctor（破坏性）：依赖追溯的根去掉 `lingering` 一类。诊断删 `plugins.slow` 与 `plugins.lingering` 两项，加 `plugins.closing`（ok 级，有正在关的插件时才有这一项，列出正在关的插件与各自在等谁，或写明在等它自己的初始化、撤回或清理）。
 - @aalis/api-plugin-source、@aalis/core：`rescan()` 交回时新登记的插件各自这一次初始化已落定（内核评估过之后还没起激活的，如缺 required 服务的，留在 `pending`、不等），没有时限；原先激活超过阈值的转入后台，内核正在等别的激活或关闭时也不等新登记的，都当即交回。

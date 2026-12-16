@@ -1,4 +1,4 @@
-import type { Logger, ServiceSelection } from '@aalis/core';
+import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type App, config, definePlugin, hostConfig, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
@@ -15,10 +15,6 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-
-function refStub<T>(instance: unknown): ServiceSelection<T> {
-  return fixedRef(instance as T);
-}
 
 const grouped = definePlugin({
   name: 'grouped',
@@ -59,8 +55,8 @@ async function setup(register: (app: App) => false | Promise<unknown> = app => a
   registerPluginRoutes(expressApp, {
     restart: { use: { restart() {} } },
     source: ref(),
-    plugins: refStub(bound.plugins.use),
-    hostConfig: refStub(bound.hostConfig.use),
+    plugins: fixedRef(bound.plugins.use),
+    hostConfig: fixedRef(bound.hostConfig.use),
     tools: ref(),
     commands: ref(),
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
@@ -74,6 +70,15 @@ async function setup(register: (app: App) => false | Promise<unknown> = app => a
 }
 
 describe('POST /api/plugins/:name/instances 的配置与改配置同一套', () => {
+  it.each([
+    { suffix: 'x' },
+    { suffix: 'x', config: null },
+  ])('创建实例时配置缺省或为 null，使用默认配置 %j', async body => {
+    const w = await setup();
+    expect((await w.create(body)).status).toBe(200);
+    expect(w.store.getPluginConfig('grouped:x')).toEqual({ timeoutMs: 30, retry: { delayMs: 100, maxTries: 3 } });
+  });
+
   it('只提交半块分组：其余默认子键补齐；值为 null 的顶层键按默认值处理', async () => {
     const w = await setup();
     const reply = await w.create({ suffix: 'x', config: { retry: { maxTries: 5 }, timeoutMs: null } });

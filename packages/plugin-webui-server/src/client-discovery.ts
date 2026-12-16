@@ -5,6 +5,7 @@
 // 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis 作用域 + 根 deps）。
 
 import { declaredProvidesOf } from '@aalis/core';
+import { isRecord } from './is-record.js';
 
 interface ClientCandidate {
   id: string;
@@ -71,6 +72,20 @@ export function discoverClients(scanDirs: string[], depIds: string[], env: Disco
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+export const keywordsOf = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every(k => typeof k === 'string') ? value : undefined;
+
+/** 依赖图只用包名，三类依赖按声明次序合并去重 */
+export function dependencyNames(pkg: Record<string, unknown>): string[] {
+  return [
+    ...new Set([
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.peerDependencies ?? {}),
+      ...Object.keys(pkg.optionalDependencies ?? {}),
+    ]),
+  ];
+}
+
 /** 本地扫到的一个包：它自身的元数据 + 它依赖了谁。 */
 export interface LocalScanEntry {
   /** 该包 package.json 的 version。缺字段则 undefined。 */
@@ -103,32 +118,15 @@ export function collectLocalPackageDeps(
   for (const base of scanDirs) {
     if (!env.existsSync(base)) continue;
     for (const entry of env.readdirSync(base)) {
-      const pkg = env.readJson(env.join(base, entry, 'package.json')) as
-        | {
-            name?: unknown;
-            version?: unknown;
-            keywords?: unknown;
-            description?: unknown;
-            dependencies?: Record<string, unknown>;
-            peerDependencies?: Record<string, unknown>;
-            optionalDependencies?: Record<string, unknown>;
-          }
-        | undefined;
-      if (!pkg || typeof pkg.name !== 'string') continue;
-      const deps = new Set<string>([
-        ...Object.keys(pkg.dependencies ?? {}),
-        ...Object.keys(pkg.peerDependencies ?? {}),
-        ...Object.keys(pkg.optionalDependencies ?? {}),
-      ]);
+      const pkg = env.readJson(env.join(base, entry, 'package.json'));
+      if (!isRecord(pkg) || typeof pkg.name !== 'string') continue;
       out.set(pkg.name, {
         version: typeof pkg.version === 'string' ? pkg.version : undefined,
-        keywords: Array.isArray(pkg.keywords)
-          ? pkg.keywords.filter((k): k is string => typeof k === 'string')
-          : undefined,
+        keywords: keywordsOf(pkg.keywords),
         description: typeof pkg.description === 'string' ? pkg.description : undefined,
         displayName: displayNameOf(pkg),
         provides: declaredProvidesOf(pkg),
-        deps: [...deps],
+        deps: dependencyNames(pkg),
       });
     }
   }

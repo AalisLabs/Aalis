@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { queryMatcher, registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -25,19 +26,10 @@ it('按类型声明发现第三方插件，来源筛选后分页并报告不完�
   const queries: string[] = [];
   const manifestUrls: string[] = [];
   const { expressApp, invoke } = captureRoutes();
-  const logger = {
-    debug() {},
-    info() {},
-    warn() {},
-    error() {},
-    child() {
-      return this;
-    },
-  };
   registerMarketplaceRoutes(
-    expressApp as never,
+    expressApp,
     {
-      logger,
+      logger: silentLogger(),
       plugins: fixedRef({ getStatus: () => [] } as never),
       services: { inspect: () => [] },
       packageManager: fixedRef({ registry: async () => 'https://install.invalid' } as never),

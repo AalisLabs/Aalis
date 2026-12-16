@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场列表的类型与安装状态筛选：在线的检索结果与检索源不可达时的离线降级（只列本地已装的）按同一套规则筛。
@@ -29,16 +30,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const logger = {
-  debug() {},
-  info() {},
-  warn() {},
-  error() {},
-  child() {
-    return logger;
-  },
-};
-
 /** 挂上市场路由；fetchFixed 是检索源与安装源，local 是本地扫描出的包 */
 function market(fetchFixed: (url: string) => Promise<Response>, local: typeof PACKAGES = []) {
   const appDir = mkdtempSync(join(tmpdir(), 'aalis-market-filters-'));
@@ -46,9 +37,9 @@ function market(fetchFixed: (url: string) => Promise<Response>, local: typeof PA
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({ dependencies: {} }));
   const { expressApp, invoke } = captureRoutes();
   registerMarketplaceRoutes(
-    expressApp as never,
+    expressApp,
     {
-      logger,
+      logger: silentLogger(),
       plugins: fixedRef({ getStatus: () => [] } as never),
       services: { inspect: () => [] },
       packageManager: fixedRef({ registry: async () => 'https://install.invalid' } as never),

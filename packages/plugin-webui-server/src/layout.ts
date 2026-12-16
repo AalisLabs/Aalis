@@ -129,15 +129,6 @@ function applied(records: LayoutRecords, operation: LayoutOperation): LayoutReco
   return panelTabs === records.panelTabs ? records : { ...records, panelTabs };
 }
 
-/** 文件里读出的固定页面：留下形状对的、不重复的，最多 MAX_LAYOUT_ENTRIES 条 */
-function pinnedOf(value: unknown): PageRef[] {
-  const out: PageRef[] = [];
-  for (const entry of Array.isArray(value) ? value : []) {
-    if (isPageRef(entry) && !out.some(samePage(entry)) && out.length < MAX_LAYOUT_ENTRIES) out.push(entry);
-  }
-  return out;
-}
-
 /**
  * 文件里读出的会话面板标签：留下形状对的、不重复的，插件标签最多 PAGE_TABS_MAX 个，认不出的宿主标签按形状不对丢掉；
  * 缺的宿主标签按宿主的顺序补在末尾、开着，新加的宿主标签因此对已有的记录也出现
@@ -160,10 +151,14 @@ function panelTabsOf(value: unknown): TabEntry[] {
 }
 
 /** 文件里的记录：只读 pinned 与 panelTabs，别的键不认 */
-const recordsOf = (parsed: Record<string, unknown>): LayoutRecords => ({
-  pinned: pinnedOf(parsed.pinned),
-  panelTabs: panelTabsOf(parsed.panelTabs),
-});
+function recordsOf(parsed: Record<string, unknown>): LayoutRecords {
+  const pinned: PageRef[] = [];
+  for (const entry of Array.isArray(parsed.pinned) ? parsed.pinned : []) {
+    if (isPageRef(entry) && !pinned.some(samePage(entry))) pinned.push(entry);
+    if (pinned.length === MAX_LAYOUT_ENTRIES) break;
+  }
+  return { pinned, panelTabs: panelTabsOf(parsed.panelTabs) };
+}
 
 export function createLayoutStore(storage: Pick<PluginDirStorage, 'readFile' | 'writeFile' | 'uri'>, logger: Logger) {
   let records: LayoutRecords | undefined;
@@ -193,13 +188,11 @@ export function createLayoutStore(storage: Pick<PluginDirStorage, 'readFile' | '
 
   function current(): Promise<LayoutRecords> {
     if (records) return Promise.resolve(records);
-    loading ??= load().then(
-      loaded => (records = loaded),
-      err => {
+    loading ??= load()
+      .then(loaded => (records = loaded))
+      .finally(() => {
         loading = undefined;
-        throw err;
-      },
-    );
+      });
     return loading;
   }
 

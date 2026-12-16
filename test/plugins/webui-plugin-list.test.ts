@@ -1,5 +1,6 @@
 import type { CommandService } from '@aalis/api-commands';
 import type { ToolService } from '@aalis/api-tools';
+import type { PluginListResponse } from '@aalis/api-webui';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -58,11 +59,13 @@ function silentApp(): App {
   return app;
 }
 
+type RegistryStub = { getAll(): Array<{ name: string; pluginName: string }> };
+
 function mountPluginRoutes(
   app: App,
   extras: {
-    tools?: { getAll(): Array<{ name: string; pluginName: string }> };
-    commands?: { getAll(): Array<{ name: string; pluginName?: string }> };
+    tools?: RegistryStub;
+    commands?: RegistryStub;
     /** 宿主的插件来源；不给即宿主没有插件来源 */
     source?: PluginSourceService;
   } = {},
@@ -192,6 +195,23 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     }
   });
 
+  it('插件列表在没有提供者时仍返回实例偏好，不生成选择项', async () => {
+    const app = silentApp();
+    await app.plugins.register(
+      definePlugin({
+        name: 'consumer',
+        uses: { missing: optional(defineService<object>('missing')) },
+        apply() {},
+      }),
+    );
+    app.bind({ services }).services.use.prefer('missing', 'absent', { for: 'consumer' });
+    const { invoke } = mountPluginRoutes(app);
+    const { body } = await invoke('GET /api/plugins');
+    const row = (body as PluginListResponse).plugins.find(p => p.instanceId === 'consumer');
+    expect(row?.servicePreferences).toEqual({ missing: 'absent' });
+    expect(row?.serviceSelections).toEqual({});
+  });
+
   it('GET /api/plugins 的 tools/commands 必须按 instanceId 索引，不能用 definition.name', async () => {
     const def = reusableDef();
     const app = silentApp();
@@ -212,6 +232,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
         getAll: () => [
           { name: 'cmd-main', pluginName: 'probe-pkg' },
           { name: 'cmd-work', pluginName: 'probe-pkg:work' },
+          { name: 'cmd-next', pluginName: 'probe-pkg:work' },
         ],
       },
     });
@@ -224,7 +245,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     expect(extra).toBeDefined();
     expect(main?.tools, '主实例只列自己的工具').toEqual(['tool-main']);
     expect(extra?.tools, '额外实例必须列自己的工具，不得误挂主实例的、也不得空').toEqual(['tool-work']);
-    expect(extra?.commands).toEqual(['cmd-work']);
+    expect(extra?.commands).toEqual(['cmd-work', 'cmd-next']);
   });
 
   const SECRET_SCHEMA = {

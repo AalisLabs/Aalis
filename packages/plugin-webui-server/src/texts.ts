@@ -97,7 +97,6 @@ const SOURCE = {
   inputIssue: '{path} {reason}',
   notYetActive: '尚未激活，结果以插件列表为准',
   notYetActiveBecause: '尚未激活：{why}',
-  seeLog: '详见日志',
   ignoredNote: '（已忽略未声明的配置字段：{fields}）',
   removedNote: '（已从配置文件移除未声明的字段：{fields}）',
   unchanged: '插件 {name} 配置无改动，已写回配置文件{ignored}{removed}',

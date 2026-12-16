@@ -101,7 +101,6 @@ export default defineLocale<Source>()({
   inputIssue: '{path}: {reason}',
   notYetActive: 'not yet active; see the plugin list for the result',
   notYetActiveBecause: 'not yet active: {why}',
-  seeLog: 'see the logs for details',
   ignoredNote: ' (ignored undeclared config fields: {fields})',
   removedNote: ' (removed undeclared fields from the config file: {fields})',
   unchanged: 'Plugin {name} config unchanged; written back to the config file{ignored}{removed}',

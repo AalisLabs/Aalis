@@ -1,4 +1,4 @@
-import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core';
+import type { Logger, PluginManagerService } from '@aalis/core';
 import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigStore, createConfigStore } from '../../packages/core/src/config-store.js';
@@ -25,10 +25,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // PUT /api/plugins/:name/config 必须与 YAML watch 同一政策：按 configSchema 裁未知键。
 // :name 非法时 core 抛 Error，路由映射为 400 并透出 message（不把管理面输入变成 500）。
 
-function refStub<T>(instance: unknown): ServiceSelection<T> {
-  return fixedRef(instance as T);
-}
-
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
@@ -50,8 +46,8 @@ function attachRoutes(opts: { plugins: PluginManagerService; hostConfig: HostCon
   registerPluginRoutes(expressApp, {
     restart: { use: { restart() {} } },
     source: ref(),
-    plugins: refStub(opts.plugins),
-    hostConfig: refStub(opts.hostConfig),
+    plugins: fixedRef(opts.plugins),
+    hostConfig: fixedRef(opts.hostConfig),
     tools: ref(),
     commands: ref(),
     services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },

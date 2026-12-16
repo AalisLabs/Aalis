@@ -1048,9 +1048,12 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 这两样都要查会话表才判得出：会话管理不在时不认领，免得把该发到房间的消息记成已送达
   events.use.on('outbound:message', (msg: OutgoingMessage) => {
     if (msg.delivery || msg.platform !== 'webui' || !caps.sessions.present) return;
-    const sm = caps.sessions.use;
-    const session = sm.getSession(msg.sessionId);
-    if (session?.parentId || session?.originPlatform !== undefined) return;
+    const session = caps.sessions.use.getSession(msg.sessionId);
+    if (!session) {
+      msg.delivery = Promise.resolve({ ok: false as const, error: t('sessionMissing', { session: msg.sessionId }) });
+      return;
+    }
+    if (session.parentId || session.originPlatform !== undefined) return;
     if (!caps.archive.present) {
       msg.delivery = Promise.resolve({ ok: false as const, error: t('archiveAbsent') });
       return;
@@ -1130,8 +1133,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
    * 的下拉里、必须重启才看得见。幂等是硬要求而非优化：同一个条目 id 再代登记一次（provide.use）
    * 不会顶掉前一条，服务容器里会堆出重复的条目。已登记过的 id 直接跳过（pickFreshClients）。
    *
-   * 只登记新候选，**不切换活跃前端**：换前端是用户在服务偏好里的显式选择，装了个新的不该把
-   * 他正在用的顶掉。
+   * 新增候选不主动切换前端。摘除消失的候选后，重新解析并挂载活跃前端。
    */
   function discoverAndProvideClients(): void {
     const env: DiscoveryEnv = {

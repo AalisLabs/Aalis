@@ -281,9 +281,10 @@ describe('重载', () => {
       }),
     );
     expect(w.app.plugins.getPlugin('zz-flaky')?.state).toBe('error');
-    const failed = await w.reload('zz-flaky');
-    expect(failed.status).toBe(200);
-    expect(JSON.stringify(failed.body)).toContain('上游还没起来');
+    expect(await w.reload('zz-flaky')).toEqual({
+      status: 200,
+      body: { ok: true, message: '插件 zz-flaky 重新激活失败，已转为 error 态（上游还没起来）' },
+    });
     ready = true;
     const reply = await w.reload('zz-flaky');
     expect(reply).toMatchObject({ status: 200, body: { ok: true, message: '插件 zz-flaky 已重载' } });
