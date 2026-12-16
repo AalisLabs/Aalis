@@ -889,6 +889,37 @@ describe('checkOrder 查被记成初始化失败的插件确实会失败', () =>
   });
 });
 
+describe('checkOrder 查没被拿下的激活落定时该发布的已发布', () => {
+  const run = (plugin: { publishes: string[]; fails: boolean }, middle: LifecycleEvent[]) => {
+    const all: LifecycleEvent[] = [
+      { kind: 'begin', id: 'w' },
+      ...middle,
+      { kind: 'end', id: 'w' },
+      { kind: 'stop' },
+      { kind: 'closing', id: 'w' },
+      { kind: 'closed', id: 'w' },
+      { kind: 'stopped' },
+    ];
+    return checkOrder(
+      [{ id: 'w', requires: [], ...plugin }],
+      all.map((event, tick) => ({ ...event, tick })),
+      PROMPT,
+    );
+  };
+
+  it('初始化不抛错、落定时没被拿下，发布却没被收下：报出来', () => {
+    expect(run({ publishes: ['s'], fails: false }, [])).toEqual([
+      '落定时已发布 1 w 的初始化不抛错、落定时没被拿下，它的发布却没被收下',
+    ]);
+  });
+
+  it('发布被收下了、没有要发布的、初始化会抛错的：不报', () => {
+    expect(run({ publishes: ['s'], fails: false }, [{ kind: 'publish', id: 'w' }])).toEqual([]);
+    expect(run({ publishes: [], fails: false }, [])).toEqual([]);
+    expect(run({ publishes: ['s'], fails: true }, [])).toEqual([]);
+  });
+});
+
 describe('checkOrder 查被拿下之后不再有发布被收下（规则 2）', () => {
   const events = (after: LifecycleEvent[]): Array<LifecycleEvent & { tick: number }> => {
     const all: LifecycleEvent[] = [

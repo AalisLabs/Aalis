@@ -84,7 +84,7 @@ export interface PluginManagerService {
    * 这条登记，已经起了激活的等这次激活落定（成功；失败、已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才兑现，不等
    * 别的插件；还没起的（条件没成立）留在 pending、不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：返回的 Promise 一直
    * 不兑现，直到它被拿下。
-   * 被拒（实例 id 已被占用、定义校验失败、停机中）时当场返回 false，拒因已记一笔；受理了返回上面那个 Promise，
+   * 被拒（登记选项读不了、定义校验失败、实例 id 已被占用、停机中）时当场返回 false，拒因已记一笔；受理了返回上面那个 Promise，
    * 兑现为 true。
    */
   register(definition: PluginDefinition, instanceId?: string, options?: { disabled?: boolean }): false | Promise<true>;

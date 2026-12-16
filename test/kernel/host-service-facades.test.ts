@@ -36,13 +36,13 @@ describe('宿主服务只交出契约方法', () => {
     expect((raw as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 
-  it('宿主侧 app.plugins 是同一组契约方法：拿不到停机开关与注册表', () => {
+  it('宿主侧 kernel.plugins 是同一组契约方法：拿不到停机开关与注册表', () => {
     const app = world();
     expect(keysOf(app.plugins)).toEqual(keysOf(app.bind({ plugins: pluginsService }).plugins.use));
     expect((app.plugins as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 
-  it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；definition 是登记时那个对象，条目不带配置（接口约定「管理面」）', async () => {
+  it('宿主侧 kernel.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；definition 是登记时那个对象，条目不带配置（接口约定「管理面」）', async () => {
     const app = world();
     const definition = definePlugin({ name: 'p', apply() {} });
     await app.plugins.register(definition);

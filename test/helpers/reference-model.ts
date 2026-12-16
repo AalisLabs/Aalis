@@ -257,6 +257,7 @@ export type LifecycleEvent =
  * 判一串按发生先后排好的事件是不是规则允许的一种执行，返回违反的各项（`<哪一句> <第几个事件> <说明>`）。在场与站得住
  * 照上面的定义，只在没被拿下的激活里算：
  *   各只一次        一次激活的发布、初始化落定、开始关、关完各只发生一次，都在它活着的时候，开始关在关完之前；
+ *   落定时已发布    一次激活的初始化不抛错、落定时没被拿下，它要发布的在落定之前已被收下；
  *   起步有依赖      一次激活开始初始化的时候，它必需的每个服务都有一个在场的条目；
  *   不无故拿下      一批被拿下的激活里，除了卸载、停用或重载点到的那一个与初始化失败的，都是去掉它们之后站不住的；
  *   拿下要带全      卸载、停用或重载点到的插件在跑，这个动作就当场拿下它；一批被拿下之后，没被拿下的激活都站得住；
@@ -377,6 +378,8 @@ export function checkOrder(
       if (a) a.pub = true;
     } else if (event.kind === 'end') {
       const a = find(at, event.id, x => !x.ended);
+      if (a && !a.down && !a.pub && !a.plugin.fails && a.plugin.publishes.length > 0)
+        out.push(`落定时已发布 ${at} ${a.id} 的初始化不抛错、落定时没被拿下，它的发布却没被收下`);
       if (a) a.ended = true;
     } else if (event.kind === 'manage') {
       erred.delete(event.id);

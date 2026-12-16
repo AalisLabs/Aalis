@@ -242,7 +242,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'failing', 'bridge', 'waiter')).toBe('failing:error bridge:pending waiter:pending');
   });
 
-  it('初始化途中必需的服务没了：当场定下要关、取消信号断开；初始化返回、关完之后回到等待，服务已回来就再起（规则 2、3、6、8、17）', async () => {
+  it('初始化途中必需的服务被提供者自行撤回：随后的评估定下要关、取消信号断开；初始化返回、关完之后回到等待，服务已回来就再起（规则 2、3、6、8、17）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
