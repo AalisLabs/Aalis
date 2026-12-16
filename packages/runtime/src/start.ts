@@ -266,22 +266,19 @@ export async function start(opts: StartOptions): Promise<App> {
   delete process.env[handoffEnv];
   const awaitsPredecessor = process.env[waitEnv] !== undefined;
   delete process.env[waitEnv];
-  let acquired: ReturnType<typeof acquireInstanceLock>;
-  try {
-    acquired = acquireInstanceLock(paths.run, { handoffToken });
-    // 期限按单调时钟算：这期间系统时钟被校正，向前跳不提前报占用，向后跳不多等
-    for (
-      const deadline = performance.now() + PREDECESSOR_EXIT_WAIT_MS;
-      awaitsPredecessor && !acquired.ok && performance.now() < deadline;
-    ) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-      acquired = acquireInstanceLock(paths.run, { handoffToken });
-    }
-  } catch (err) {
-    console.error(
-      `${tag} Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
+  const acquire = () =>
+    loadOrExit(
+      () => acquireInstanceLock(paths.run, { handoffToken }),
+      `Cannot acquire the instance lock in ${paths.run}: `,
     );
-    process.exit(1);
+  let acquired = acquire();
+  // 期限按单调时钟算：这期间系统时钟被校正，向前跳不提前报占用，向后跳不多等
+  for (
+    const deadline = performance.now() + PREDECESSOR_EXIT_WAIT_MS;
+    awaitsPredecessor && !acquired.ok && performance.now() < deadline;
+  ) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    acquired = acquire();
   }
   if (!acquired.ok) {
     const { holder, file } = acquired;
