@@ -10,7 +10,7 @@ const CHUNK_BYTES = 64 * 1024;
 
 /**
  * 文件末尾往前分块读，返回最后 limit 条符合 accept 的日志（文件内的先后）。latest.log 可能几百 MB，不整个载入。
- * 按字节切行：UTF-8 的多字节序列里没有 0x0A，块边界劈不开字符。文件不在时没有历史
+ * 按字节切行：UTF-8 的多字节序列里没有 0x0A，在换行处切劈不开字符；块边界上的半行并进前一块再切。文件不在时没有历史
  */
 async function readTail(path: string, limit: number, accept: (entry: LogEntry) => boolean): Promise<LogEntry[]> {
   let file: Awaited<ReturnType<typeof open>>;
