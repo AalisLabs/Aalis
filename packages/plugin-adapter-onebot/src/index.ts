@@ -292,8 +292,9 @@ interface ConnectionState {
    */
   selfId?: string;
   /**
-   * selfId 确认过：配置里写明的起初算确认过，此后要实现端在开着的连接上报出（见 takeAccount）。断开（含没连上）与换号时清掉（见
-   * leaveAccount）：重连的实现端可能已经换了号，报出之前按旧号发出去的会以新号发出。发消息、做动作只经确认过的连接（见 connectionAs）
+   * selfId 确认过：实现端在开着的这条连接上报出过它（见 takeAccount），配置里写明的也要等报出。断开（含没连上）与换号时清掉（见
+   * leaveAccount）。报出之前，实现端登录的可能是别的账号，这时按 selfId 发出去的会以那个账号发出。发消息、做动作只经确认过的连接
+   * （见 connectionAs）
    */
   accountConfirmed: boolean;
   selfNickname?: string;
@@ -1688,7 +1689,7 @@ function runAdapter(caps: Caps): void {
       config: connConfig,
       status: 'offline',
       selfId: connConfig.selfId != null ? String(connConfig.selfId) : undefined,
-      accountConfirmed: connConfig.selfId != null,
+      accountConfirmed: false,
       accountEpoch: 0,
       lastPong: 0,
       pendingActions: new Map(),

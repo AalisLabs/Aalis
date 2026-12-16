@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
-import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { aggregatePlatformConnections, type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { ACCESS_UNKNOWN, roomAddressOf } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -1076,7 +1076,7 @@ async function withAdapter(
   await registerHubs(app);
   provideGateway(app);
   provideRooms(app);
-  const host = app.bind({ provide, events });
+  const host = app.bind({ provide, events, platform });
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   const call = toolRecorder(app);
@@ -1091,7 +1091,7 @@ async function withAdapter(
     }),
     app.plugins.register(toolOnebot),
   ]);
-  await until(() => actions.some(a => a.action === 'get_login_info'));
+  await until(() => aggregatePlatformConnections(host.platform).some(c => c.detail?.accountConfirmed));
   const push = (event: Record<string, unknown>) =>
     socket?.send(JSON.stringify({ self_id: Number(SELF), time: 0, ...event }));
   return { call, actions, push, inbound };

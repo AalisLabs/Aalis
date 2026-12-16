@@ -11,7 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
@@ -87,7 +87,7 @@ async function boot(protocol: 'v11' | 'v12') {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await until(() => socket !== undefined && actions.includes(protocol === 'v11' ? 'get_login_info' : 'get_self_info'));
+  await until(() => accountsReady(app));
 
   const sm = host.sessionManager.use;
   return {

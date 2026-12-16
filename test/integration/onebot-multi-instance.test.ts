@@ -107,7 +107,7 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   }
   const onlineCount = [...accounts.a, ...accounts.b].filter(a => a.online).length;
   await until(
-    () => aggregatePlatformConnections(host.platform).filter(c => c.status === 'online').length === onlineCount,
+    () => aggregatePlatformConnections(host.platform).filter(c => c.detail?.accountConfirmed).length === onlineCount,
     '在线账号全部连上',
   );
 

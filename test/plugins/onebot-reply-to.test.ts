@@ -12,7 +12,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -110,7 +110,7 @@ async function boot(protocol: 'v11' | 'v12') {
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await until(() => actions.some(a => a.action === (protocol === 'v11' ? 'get_login_info' : 'get_self_info')));
+  await until(() => accountsReady(app));
 
   return {
     async send(msg: OutgoingMessage) {

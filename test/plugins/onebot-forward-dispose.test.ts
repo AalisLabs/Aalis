@@ -8,7 +8,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
@@ -63,7 +63,7 @@ async function receiveForward(memoryDouble: Record<string, unknown>): Promise<Ap
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await expect.poll(() => actions.includes('get_login_info')).toBe(true);
+  await expect.poll(() => accountsReady(app)).toBe(true);
 
   const node = {
     type: 'node',

@@ -13,7 +13,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { settledFlag } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -111,7 +111,7 @@ async function boot(replies: Record<string, unknown> = {}) {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await expect.poll(() => actions.includes('get_login_info')).toBe(true);
+  await expect.poll(() => accountsReady(app)).toBe(true);
   return {
     transcodes,
     disable: () => app.plugins.disable(onebotPlugin.name),

@@ -186,7 +186,7 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
     if (app.plugins.getPlugin(id)?.state !== 'active') throw new Error(`${id} 未激活`);
   }
   await until(
-    () => aggregatePlatformConnections(host.platform).filter(c => c.status === 'online').length === 2,
+    () => aggregatePlatformConnections(host.platform).filter(c => c.detail?.accountConfirmed).length === 2,
     '两个账号都连上',
   );
   const server = (self: string) => servers.get(self)!;
@@ -241,7 +241,7 @@ async function withRoomsDouble() {
   });
   await registerNetwork(app);
   await app.plugins.register(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
-  await until(() => aggregatePlatformConnections(host.platform).some(c => c.status === 'online'), '账号连上');
+  await until(() => aggregatePlatformConnections(host.platform).some(c => c.detail?.accountConfirmed), '账号连上');
   const selfMutes = () =>
     getPlatformAdapters(host.platform).flatMap(adapter =>
       (adapter as unknown as { getSelfMutes(): Array<{ selfId: string; groupId: string }> })
@@ -666,7 +666,7 @@ describe('账号在群里被禁言：记录跟着群走，不跟着会话', () =
     server('111').drop();
     await until(() => server('111').connections() === 2, '账号重连', 10_000);
     await until(
-      () => aggregatePlatformConnections(host.platform).filter(c => c.status === 'online').length === 2,
+      () => aggregatePlatformConnections(host.platform).filter(c => c.detail?.accountConfirmed).length === 2,
       '重连上',
     );
     await new Promise(resolve => setTimeout(resolve, 50));

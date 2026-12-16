@@ -270,6 +270,7 @@ it('频道引用回查应保留超过安全整数的字符串消息号', async (
 
 it('纯文字保留开头缩进和末尾换行', async () => {
   const s = await boot();
+  await s.login([]);
   await s.send(' \n\t ');
   await s.send('  hello\n');
   expect(actions.find(a => a.action === 'send_private_msg')?.params.message).toEqual([
@@ -279,6 +280,7 @@ it('纯文字保留开头缩进和末尾换行', async () => {
 
 it('关闭分条时，启用标记解析的正文不会按句号拆开', async () => {
   const s = await boot();
+  await s.login([]);
   await s.send('  第一句有标点。第二句保持原样  ', { markup: true });
   expect(actions.filter(a => a.action === 'send_private_msg').map(a => a.params.message)).toEqual([
     [{ type: 'text', data: { text: '第一句有标点。第二句保持原样' } }],
@@ -331,6 +333,26 @@ it('断线之后，连上时实现端报的账号照旧归这条连接：会话�
     error: 'OneBot 连接不可用：selfId=10000 (状态=offline)',
     other: 'OneBot 连接不可用：selfId=99999 (未找到对应连接)',
   });
+});
+
+it('配置里写明的账号首次连上时也要等实现端报出，报出之前不经这条连接发', async () => {
+  const s = await boot();
+  const delivery = await s.send('登录应答之前');
+  expect({
+    error: delivery?.ok === false && toSource(delivery.error),
+    sent: actions.some(a => a.action === 'send_private_msg'),
+  }).toEqual({ error: 'OneBot 连接不可用：selfId=10000 (实现端还没在这次连接上报出这个账号)', sent: false });
+});
+
+it('配置里写明的账号首次连上、取不到登录信息时不补存档，实现端报出之后再补', async () => {
+  const s = await boot();
+  replies.set('get_friend_msg_history', { messages: [raw(1), raw(2)] });
+  answer('get_login_info', {});
+  await tick();
+  const before = await s.ids();
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: true, good: true }, self_id: 10000 });
+  await tick();
+  expect({ before, after: await s.ids() }).toEqual({ before: ['1'], after: ['1', '2'] });
 });
 
 it('重连之后、实现端报出账号之前，发消息（含分块上传的附件）、平台动作、传文件、处理申请与正在输入都不经这条连接', async () => {
@@ -418,6 +440,7 @@ it('发送时间缺失、空白或超过安全范围的消息不补入', async (
 
 it('存档应记下平台上传实际使用的名字', async () => {
   const s = await boot();
+  await s.login([]);
   const delivery = await s.send('', {
     source: 'agent',
     attachments: [{ kind: 'file', name: 'a/b.txt', data: 'data:text/plain;base64,YWJj' }],
@@ -468,6 +491,7 @@ async function recordTools(app: App) {
 
 it.each(['停下调用', '连接换号'])('取加群申请列表期间%s，回包后不应再审批', async what => {
   const s = await boot('v11', [group]);
+  await s.login([]);
   const call = await recordTools(s.app);
   held.add('get_group_system_msg');
   const stop = new AbortController();
@@ -488,6 +512,7 @@ it.each(['停下调用', '连接换号'])('取加群申请列表期间%s，回�
 
 it('对账号的入群邀请不应列为邀请人申请加入该群', async () => {
   const s = await boot('v11', [group]);
+  await s.login([]);
   const call = await recordTools(s.app);
   replies.set('get_group_system_msg', [{ group_id: 88, invitor_uin: 42, target_uin: 10000, request_id: 7 }]);
   expect(JSON.parse(String(await call('onebot_get_group_join_requests', {}))).requests).toEqual([]);
@@ -495,6 +520,7 @@ it('对账号的入群邀请不应列为邀请人申请加入该群', async () =
 
 it('群列表回包格式不对时应报错', async () => {
   const s = await boot('v11', [group]);
+  await s.login([]);
   const call = await recordTools(s.app);
   replies.set('get_group_list', { other: true });
   await expect(call('onebot_get_group_list', {})).rejects.toThrow('返回格式认不出');
@@ -655,6 +681,7 @@ it('审批旧好友申请期间收到同人新申请，后一次仍能处理新�
 
 it('正文已送达而附件无法发送时，投递回报不能建议整条重发', async () => {
   const s = await boot();
+  await s.login([]);
   const delivery = await s.send('收到', {
     source: 'agent',
     attachments: [{ kind: 'image', data: 'data:image/png;base64,YWJj' }],
@@ -685,6 +712,7 @@ it('连接换号后甲曾实时收到的消息号不应挡掉乙的补记', asyn
 
 it('提高附件缓存上限后仍要拒发超过 10 MiB 的网址文件', async () => {
   const s = await boot('v11', [room], '10000', 12 * 1024 * 1024);
+  await s.login([]);
   const download = vi.fn(async () => new Response(new Uint8Array(10 * 1024 * 1024 + 1)));
   s.net.fetchUntrusted = download;
   replies.set('upload_file_stream', { file_path: '/virtual/file' });
@@ -747,6 +775,7 @@ it('工具当场获取的转发图也应按调用会话选择模型并记账', a
 
 it('第一块上传成功前换号，不应把旧号的剩余文件块交给新号', async () => {
   const s = await boot();
+  await s.login([]);
   s.files.set('data:/file.bin', new Uint8Array(10 * 1024 * 1024 + 1));
   held.add('upload_file_stream');
   const work = s.send('', { attachments: [{ kind: 'file', data: 'data:/file.bin' }] });
@@ -853,6 +882,7 @@ it('按窗口查询会话时校验类型和目标，去掉群号首尾空白', a
 
 it('群成员列表先筛选角色，再按关键词统计匹配数', async () => {
   const s = await boot('v11', [group]);
+  await s.login([]);
   const call = await recordTools(s.app);
   replies.set('get_group_member_list', [
     { user_id: 1, role: 'admin', nickname: '甲' },
@@ -865,6 +895,7 @@ it('群成员列表先筛选角色，再按关键词统计匹配数', async () =
 
 it('按群名筛选后切页，匹配数按全部结果计算', async () => {
   const s = await boot('v11', [group]);
+  await s.login([]);
   replies.set(
     'get_group_list',
     ['Aa', 'b', 'aB', 'ac'].map((group_name, group_id) => ({ group_name, group_id })),
@@ -921,6 +952,7 @@ it('收到转发时媒体服务缺席，另一会话仍能用自己的服务识�
 
 it('可缓存的网址附件按原网址存档，不暴露发送时使用的副本地址', async () => {
   const s = await boot();
+  await s.login([]);
   s.net.fetchUntrusted = async () => new Response('abc');
   const url = 'https://example.invalid/original.txt';
   const delivery = await s.send('', { source: 'agent', attachments: [{ kind: 'file', data: url }] });
@@ -931,6 +963,7 @@ it('可缓存的网址附件按原网址存档，不暴露发送时使用的副�
 
 it('网址附件超过缓存上限但可以内联，只下载一次，按网址记入历史', async () => {
   const s = await boot('v11', [room], '10000', 2);
+  await s.login([]);
   const download = vi.fn(async () => new Response('abc'));
   s.net.fetchUntrusted = download;
   const url = 'https://example.invalid/a.txt';

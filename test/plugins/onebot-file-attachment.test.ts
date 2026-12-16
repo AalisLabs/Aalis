@@ -36,7 +36,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -386,8 +386,7 @@ async function boot(
     await app.plugins.register(imageSenderPlugin);
     if (app.plugins.getPlugin(imageSenderPlugin.name)?.state !== 'active') throw new Error('image-sender 未激活');
   }
-  const selfInfo = protocol === 'v11' ? 'get_login_info' : 'get_self_info';
-  await until(() => actions.some(a => a.action === selfInfo));
+  await until(() => accountsReady(app));
 
   /** 发消息与上传群文件、私聊文件的动作（分块上传不算） */
   const sent = () => actions.filter(a => /^(send_|upload_(group|private)_file$)/.test(a.action));

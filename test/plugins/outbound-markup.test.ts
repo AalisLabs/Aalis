@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer';
 import { createServer, type Server } from 'node:http';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
@@ -25,6 +24,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { accountsReady, WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -36,19 +36,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 本地启动一个假的 OneBot 实现端记录发出的 action。
 // ════════════════════════════════════════════════════════════
 
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
 type Segment = { type: string; data: Record<string, unknown> };
-
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
 
 const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;
@@ -192,7 +180,7 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  await until(() => actions.some(a => a.action === (protocol === 'v11' ? 'get_login_info' : 'get_self_info')));
+  await until(() => accountsReady(app));
 
   /** 发出的各条消息的消息段 */
   const sent = () =>

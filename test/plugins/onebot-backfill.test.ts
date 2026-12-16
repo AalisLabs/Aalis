@@ -103,7 +103,7 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
  * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；onAction 在回
  * 别的动作之前调，交回 false 时不回；retired 是删过的会话（随时可加：会话管理认它删过，会话附件认它换了代）；memory 给了时在记下 anchors
  * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
- * 取自己的账号信息）回返回码 100 与 loginFailureText。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
+ * 取自己的账号信息）回返回码 100 与 loginFailureText，为 'history' 时只有取历史这样回（报出账号之后才下线）。account 是实现端那边登录着的账号（缺省 SELF），取账号信息与历史里的收件账号按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
  * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数，backfillIncoming 观察存档的补记入口
  * （装了存档时），history 读一个会话的全部记录，stored 是一个会话的附件目录里存着的文件，clearAttachments 是会话附件的清理
@@ -114,7 +114,7 @@ async function boot(opts: {
   histories: Record<string, Raw[]>;
   anchors: Record<string, Array<[string, number, ('user' | 'notice')?]>>;
   fail?: Record<string, number>;
-  loginFailure?: boolean;
+  loginFailure?: boolean | 'history';
   loginFailureText?: string;
   onHistory?: (h: { socket: WsSocket; nth: number; reply: (body: Raw) => void }) => false | number | undefined;
   onAction?: (h: { socket: WsSocket; action: string }) => false | undefined;
@@ -142,7 +142,7 @@ async function boot(opts: {
       const history = req.action === 'get_group_msg_history' || req.action === 'get_friend_msg_history';
       if (history) requests.push({ action: req.action, params: req.params });
       if (req.action === 'get_login_info') selfInfos++;
-      if (opts.loginFailure && (history || req.action === 'get_login_info'))
+      if (opts.loginFailure && (history || (req.action === 'get_login_info' && opts.loginFailure === true)))
         return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
       if (!history && opts.onAction?.({ socket: ws, action: req.action }) === false) return;
@@ -258,17 +258,17 @@ async function boot(opts: {
 
 describe('onebot 连上之后补存档', () => {
   it('账号未登录只暂停当前连接，收到同账号有效消息后补未处理房间一次', async () => {
-    const opts = {
+    const opts: Parameters<typeof boot>[0] = {
       rooms: [GROUP, OTHER_GROUP],
       histories: {
         'group:20001': [raw(101, 1, '30001', '已存', 20001), raw(102, 2, '30001', '漏了', 20001)],
         'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)],
       },
       anchors: {
-        [GROUP]: [['101', 1]] as Array<[string, number]>,
-        [OTHER_GROUP]: [['201', 1]] as Array<[string, number]>,
+        [GROUP]: [['101', 1]],
+        [OTHER_GROUP]: [['201', 1]],
       },
-      loginFailure: true,
+      loginFailure: 'history',
     };
     const t = await boot(opts);
     await until(() => t.requests.length === 1);
@@ -302,7 +302,7 @@ describe('onebot 连上之后补存档', () => {
       rooms: [GROUP, OTHER_GROUP],
       histories: {},
       anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
-      loginFailure: true,
+      loginFailure: 'history',
       loginFailureText: 'QQ is not logged in',
     });
     await until(() => english.requests.length === 1);
@@ -312,7 +312,7 @@ describe('onebot 连上之后补存档', () => {
       rooms: [GROUP, OTHER_GROUP],
       histories: {},
       anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
-      loginFailure: true,
+      loginFailure: 'history',
       loginFailureText: '其他账号消息：QQ 未登录',
     });
     await until(() => unrelated.requests.length === 2);
@@ -320,14 +320,14 @@ describe('onebot 连上之后补存档', () => {
   });
 
   it('同账号明确在线心跳按边沿恢复，持续在线不反复补', async () => {
-    const opts = {
+    const opts: Parameters<typeof boot>[0] = {
       rooms: [GROUP, OTHER_GROUP],
       histories: { 'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)] },
       anchors: {
-        [GROUP]: [['101', 1]] as Array<[string, number]>,
-        [OTHER_GROUP]: [['201', 1]] as Array<[string, number]>,
+        [GROUP]: [['101', 1]],
+        [OTHER_GROUP]: [['201', 1]],
       },
-      loginFailure: true,
+      loginFailure: 'history',
     };
     const t = await boot(opts);
     await until(() => t.requests.length === 1);
@@ -498,7 +498,7 @@ describe('onebot 连上之后补存档', () => {
       rooms: [GROUP],
       histories: { 'group:20009': [raw(901, 1, '30001', '已存', 20009), raw(902, 2, '30001', '新号漏了', 20009)] },
       anchors: { [GROUP]: [['101', 1]], [NEW_GROUP]: [['901', 1]] },
-      loginFailure: true,
+      loginFailure: 'history',
     };
     const t = await boot(opts);
     await until(() => t.lines.some(line => line.includes('暂停这条连接补存档')));

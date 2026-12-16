@@ -11,7 +11,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -205,8 +205,7 @@ async function boot(opts: { profile: Profile; protocol?: 'v11' | 'v12' }) {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  const selfInfo = protocol === 'v11' ? 'get_login_info' : 'get_self_info';
-  await until(() => socket !== undefined && actions.some(a => a.action === selfInfo));
+  await until(() => accountsReady(app));
 
   const push = async (event: Record<string, unknown>) => {
     const before = inbound.length;
