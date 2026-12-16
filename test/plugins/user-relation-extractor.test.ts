@@ -443,6 +443,13 @@ describe('plugin-user-relation: extractor', () => {
     await extractNow(extractor, 'sN');
     const snapAfterSeed = await service.loadAll();
     expect(snapAfterSeed.entities.some(e => e.name === '三角洲')).toBe(true);
+    const other = await service.observePerson('onebot', 'bob');
+    await service.addPersonPersonEdge({
+      fromPersonId: 'onebot:alice',
+      toPersonId: other.id,
+      relationType: 'friend',
+      weight: 0.9,
+    });
 
     // 切换 fake LLM 的 canned response 到 probe（替换 model 内部回应）
     // 改提供者交出的实例本身：业务句柄是转发句柄，在它上面改方法落不到提供者
@@ -465,7 +472,7 @@ describe('plugin-user-relation: extractor', () => {
     );
     expect(userMsg?.content).toMatch(/候选人已有 1 跳邻居子图/);
     expect(userMsg?.content).toMatch(/三角洲/);
-    expect(userMsg?.content).toMatch(/role=enthusiast/);
+    expect(userMsg?.content).toMatch(/"friend" w=0\.9\n[^\n]*role=enthusiast w=0\.6/);
   });
 
   it('人物只认窗口发言者、被 @ 的人与图里已有的人：模型凭空写出的人（自指的 aalis:aalis、mia:mia、编的账号）连同他的边一起丢，图里已有的人照常连边', async () => {
@@ -1246,4 +1253,102 @@ it('删除会话清掉没攒够一批的关系提取进度', async () => {
   await say(ctx, 's', line(3));
   await ctx.extractor.settled();
   expect(ctx.calls).toHaveLength(0);
+});
+
+const eventReply = (messageId: string) =>
+  JSON.stringify({
+    events: [{ refKey: 'k', title: '测试事件', evidence: { messageIds: [messageId] } }],
+    personEventEdges: [
+      {
+        personPlatform: 'onebot',
+        personUserId: 'a',
+        eventRefKey: 'k',
+        role: 'participant',
+        evidence: { messageIds: [messageId] },
+      },
+    ],
+  });
+
+it('删除会话后丢弃模型迟到的建图结果且不触发配额检查', async () => {
+  const ctx = await setup(eventReply('m1'), { triggerEveryNMessages: 1, evictionEnabled: true, maxEvents: 1 });
+  const quota = vi.spyOn(ctx.service, 'isOverQuota');
+  const gate = deferred();
+  ctx.hold.promise = gate.promise;
+  await say(ctx, 's', line(1));
+  await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+  await ctx.host.events.use.emit('session:deleted', 's');
+  gate.resolve();
+  await ctx.extractor.settled();
+  expect(quota).not.toHaveBeenCalled();
+  expect(await ctx.service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+  await ctx.app.stop();
+});
+
+it('首批失败后只收到更早的迟到消息，重试窗口仍包含失败的批尾', async () => {
+  const ctx = await setup([{ content: '非 JSON' }, { content: '非 JSON' }, { content: eventReply('m3') }], {
+    triggerEveryNMessages: 1,
+  });
+  for (const i of [3, 1]) {
+    await say(ctx, 's', line(i));
+    await ctx.extractor.settled();
+  }
+  expect(ctx.calls).toHaveLength(3);
+  expect((await ctx.service.loadAll()).events).toMatchObject([
+    { title: '测试事件', evidence: [{ messageIds: ['m3'] }] },
+  ]);
+  await ctx.app.stop();
+});
+
+it('并发清理孤儿不能删掉正在建图的人物', async () => {
+  const ctx = await setup(eventReply('m1'), { triggerEveryNMessages: 1 });
+  const entered = deferred();
+  const resume = deferred();
+  const create = ctx.service.createEvent.bind(ctx.service);
+  vi.spyOn(ctx.service, 'createEvent').mockImplementationOnce(async input => {
+    entered.resolve();
+    await resume.promise;
+    return create(input);
+  });
+  await say(ctx, 's', line(1));
+  await entered.promise;
+  const cleaning = ctx.service.pruneOrphans();
+  resume.resolve();
+  await Promise.all([cleaning, ctx.extractor.settled()]);
+  const { persons, events, edges } = await ctx.service.loadAll();
+  expect(persons).toHaveLength(1);
+  expect(events).toHaveLength(1);
+  expect(edges).toMatchObject([{ fromPersonId: persons[0].id, toEventId: events[0].id }]);
+  await ctx.app.stop();
+});
+
+it('严格自证只丢弃缺少本人发言的人际边，保留合法地点和人物角色', async () => {
+  const ctx = await setup(
+    JSON.stringify({
+      persons: [
+        { platform: 'onebot', userId: 'a', displayName: '甲' },
+        { platform: 'onebot', userId: 'b', displayName: '乙' },
+      ],
+      personPersonEdges: [
+        {
+          fromPlatform: 'onebot',
+          fromUserId: 'a',
+          toPlatform: 'onebot',
+          toUserId: 'b',
+          relationType: 'friend',
+          evidence: { messageIds: ['m2'] },
+        },
+      ],
+      entities: [{ refKey: 'place', name: '花园', entityKind: 'place' }],
+      personEntityEdges: [{ personPlatform: 'onebot', personUserId: 'a', entityRefKey: 'place', role: 'visitor' }],
+    }),
+    { strictSelfAssertion: true, triggerEveryNMessages: 2 },
+  );
+  await say(ctx, 's', line(1));
+  await say(ctx, 's', line(2));
+  await ctx.extractor.settled();
+  const graph = await ctx.service.loadAll();
+  await ctx.app.stop();
+  expect(graph.entities).toMatchObject([{ name: '花园', entityKind: 'place' }]);
+  expect(graph.edges).toMatchObject([{ kind: 'person-entity', role: 'visitor' }]);
+  expect(ctx.infos).toContainEqual(expect.stringMatching(/严格自证.*甲.*乙/));
 });

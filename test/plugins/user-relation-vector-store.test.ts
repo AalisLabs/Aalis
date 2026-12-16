@@ -60,28 +60,34 @@ async function makeStore() {
 
 const VEC = Array.from({ length: 8 }, (_, i) => (i + 1) / 10);
 
-function rawEntity(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+function nodeFields(id: string) {
   return {
     id,
-    name: `实体${id}`,
-    entityKind: 'topic',
     summary: '摘要',
     evidence: [],
-    createdAt: 1,
+    firstSeenAt: 1,
+    lastMentionedAt: 1,
+    mentionCount: 1,
+    weight: 0.5,
     lastReinforcedAt: 1,
+  };
+}
+
+function rawEntity(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    ...nodeFields(id),
+    name: `实体${id}`,
+    entityKind: 'topic',
     ...extra,
   };
 }
 
 function rawEvent(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    id,
+    ...nodeFields(id),
     title: `事件${id}`,
-    summary: '摘要',
-    participants: [],
-    evidence: [],
-    createdAt: 1,
-    lastReinforcedAt: 1,
+    sessionScope: 's',
+    occurrences: [1],
     ...extra,
   };
 }
@@ -89,30 +95,34 @@ function rawEvent(id: string, extra: Record<string, unknown> = {}): Record<strin
 describe('向量独立命名空间：读写与生命周期', () => {
   it('upsertVector/getVector 往返；entity 与 event 键空间隔离', async () => {
     const { store } = await makeStore();
-    await store.upsertVector('entity', 'x1', VEC);
-    expect(await store.getVector('entity', 'x1')).toEqual(VEC);
-    expect(await store.getVector('event', 'x1'), '同 id 不同 kind 不得串键').toBeUndefined();
+    const entityHash = computeEntityEmbeddingHash('三角洲行动x1', '摘要', 'topic');
+    await store.upsertVector('entity', 'x1', VEC, entityHash);
+    expect(await store.getVector('entity', 'x1', entityHash)).toEqual(VEC);
+    expect(await store.getVector('event', 'x1', entityHash), '同 id 不同 kind 不得串键').toBeUndefined();
   });
 
   it('deleteEntity / deleteEvent 连带删除向量（不留孤儿文档）', async () => {
     const { store, mem } = await makeStore();
     await mem.saveMetadata(RELATION_NAMESPACE, 'entity:e1', rawEntity('e1'));
-    await store.upsertVector('entity', 'e1', VEC);
+    const entityHash = computeEntityEmbeddingHash('实体e1', '摘要', 'topic');
+    await store.upsertVector('entity', 'e1', VEC, entityHash);
     await store.deleteEntity('e1');
-    expect(await store.getVector('entity', 'e1')).toBeUndefined();
+    expect(await store.getVector('entity', 'e1', entityHash)).toBeUndefined();
 
     await mem.saveMetadata(RELATION_NAMESPACE, eventKey('ev1'), rawEvent('ev1'));
-    await store.upsertVector('event', 'ev1', VEC);
+    const eventHash = computeEventEmbeddingHash('事件ev1', '摘要');
+    await store.upsertVector('event', 'ev1', VEC, eventHash);
     await store.deleteEventCascade('ev1');
-    expect(await store.getVector('event', 'ev1')).toBeUndefined();
+    expect(await store.getVector('event', 'ev1', eventHash)).toBeUndefined();
   });
 
   it('clearAll 同时清空两个命名空间', async () => {
     const { store, mem } = await makeStore();
     await mem.saveMetadata(RELATION_NAMESPACE, 'entity:e1', rawEntity('e1'));
-    await store.upsertVector('entity', 'e1', VEC);
+    const entityHash = computeEntityEmbeddingHash('实体e1', '摘要', 'topic');
+    await store.upsertVector('entity', 'e1', VEC, entityHash);
     await store.clearAll({ info() {} });
-    expect(await store.getVector('entity', 'e1'), '向量命名空间残留=重建图后撞旧向量').toBeUndefined();
+    expect(await store.getVector('entity', 'e1', entityHash), '向量命名空间残留=重建图后撞旧向量').toBeUndefined();
     expect((await mem.listMetadata(RELATION_VECTOR_NAMESPACE)).length).toBe(0);
   });
 });
@@ -158,9 +168,10 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     // 两个标题高度相似的事件（jaccard 兜底路径必命中），hash 预置为一致
     for (const id of ['a1', 'b1'] as const) {
       const title = `开黑打三角洲${id}`;
-      const node = rawEvent(id, { title, embeddingHash: computeEventEmbeddingHash(title, '摘要') });
+      const embeddingHash = computeEventEmbeddingHash(title, '摘要');
+      const node = rawEvent(id, { title, embeddingHash });
       await mem.saveMetadata(RELATION_NAMESPACE, eventKey(id), node);
-      if (withVectors) await store.upsertVector('event', id, VEC, node.embeddingHash as string);
+      if (withVectors) await store.upsertVector('event', id, VEC, embeddingHash);
     }
   }
 
@@ -185,9 +196,10 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     await seedTwinEvents(mem, store, false); // hash 匹配但向量缺失
 
     // biome-ignore lint/suspicious/noExplicitAny: 同上
-    await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    const result = await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
+    expect(result.candidates[0].cosineScore).toBeCloseTo(1, 5);
     expect(calls.length, '两个事件各自愈重算一次').toBe(2);
-    expect(await store.getVector('event', 'a1')).toEqual(VEC);
+    expect(await store.getVector('event', 'a1', computeEventEmbeddingHash('开黑打三角洲a1', '摘要'))).toEqual(VEC);
     const raw = (await mem.getMetadata(RELATION_NAMESPACE, eventKey('a1'))) as Record<string, unknown>;
     expect(raw.embeddingVector, '重算结果不得再内嵌回节点文档').toBeUndefined();
   });
@@ -221,8 +233,14 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     // biome-ignore lint/suspicious/noExplicitAny: 同上
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
     expect(await store.getEvent('a1')).toBeUndefined();
-    expect(await store.getVector('event', 'a1'), '死节点的向量一旦写入就成了孤儿文档').toBeUndefined();
-    expect(await store.getVector('event', 'b1'), '活节点照常落向量').toEqual(VEC);
+    expect(
+      await store.getVector('event', 'a1', computeEventEmbeddingHash('开黑打三角洲a1', '摘要')),
+      '死节点的向量一旦写入就成了孤儿文档',
+    ).toBeUndefined();
+    expect(
+      await store.getVector('event', 'b1', computeEventEmbeddingHash('开黑打三角洲b1', '摘要')),
+      '活节点照常落向量',
+    ).toEqual(VEC);
   });
 
   it('同轮内不重复打存储：每事件最多一次 getVector/embed（每轮向量缓存生效）', async () => {
@@ -232,9 +250,9 @@ describe('行为等价：consolidate 事件召回（dryRun 直驱私有路径）
     await seedTwinEvents(mem, store, false);
     let vectorReads = 0;
     const origGet = store.getVector.bind(store);
-    store.getVector = async (kind, id) => {
+    store.getVector = async (...args) => {
       vectorReads++;
-      return origGet(kind, id);
+      return origGet(...args);
     };
     // biome-ignore lint/suspicious/noExplicitAny: 同上
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
@@ -270,7 +288,7 @@ describe('行为等价：consolidate 实体召回（autoLink + 假 llm 驱动真
       const embeddingHash = embeddingHashFor(computeEntityEmbeddingHash(name, '摘要', 'topic'), modelId);
       const node = rawEntity(id, { name, embeddingHash });
       jobs.push(mem.saveMetadata(RELATION_NAMESPACE, `entity:${id}`, node));
-      if (withVectors) jobs.push(store.upsertVector('entity', id, VEC, node.embeddingHash as string));
+      if (withVectors) jobs.push(store.upsertVector('entity', id, VEC, embeddingHash));
     }
     return Promise.all(jobs);
   }
@@ -285,9 +303,12 @@ describe('行为等价：consolidate 实体召回（autoLink + 假 llm 驱动真
   it('向量缺失自愈：重算入向量命名空间，节点文档不再内嵌', async () => {
     const { mem, store, service, host, embedCalls } = await makeEntityHarness();
     await seedTwinEntities(mem, store, false);
-    await service.consolidate({ autoLink: true, llm: { models: host.llm, modelRef: {} } });
+    const report = await service.consolidate({ autoLink: true, llm: { models: host.llm, modelRef: {} } });
+    expect(report.aliasCandidates).toHaveLength(1);
     expect(embedCalls.length, '两个实体各重算一次').toBe(2);
-    expect(await store.getVector('entity', 'x1')).toEqual(VEC);
+    expect(await store.getVector('entity', 'x1', computeEntityEmbeddingHash('三角洲行动x1', '摘要', 'topic'))).toEqual(
+      VEC,
+    );
     const raw = (await mem.getMetadata(RELATION_NAMESPACE, 'entity:x1')) as Record<string, unknown>;
     expect(raw.embeddingVector, '重算结果不得内嵌回节点').toBeUndefined();
     expect(raw.embeddingHash).toBe(computeEntityEmbeddingHash('三角洲行动x1', '摘要', 'topic'));
@@ -344,7 +365,9 @@ describe('换模型即失效：事件向量（modelId 并入失效键）', () =>
     // biome-ignore lint/suspicious/noExplicitAny: 私有方法 dryRun 直驱
     await (service as any)._consolidateEventDuplicates({ embedding, dryRun: true });
     expect(calls.length, '跨向量空间的旧向量不得被当作现行向量').toBe(2);
-    expect(await store.getVector('event', 'a1')).toEqual(VEC_B);
+    expect(
+      await store.getVector('event', 'a1', embeddingHashFor(computeEventEmbeddingHash('开黑打三角洲a1', '摘要'), 'B')),
+    ).toEqual(VEC_B);
   });
 
   it('升级前的纯文本 hash 遇到声明了 modelId 的提供者 → 重算一次', async () => {

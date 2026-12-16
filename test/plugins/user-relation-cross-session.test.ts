@@ -729,3 +729,38 @@ describe('plugin-user-relation：/relation 查看指令按这一轮的人过取�
     expect(await run(OWNER, 'orphans')).not.toContain('本群聚餐');
   });
 });
+
+it('检索工具拒绝非字符串的会话范围，合法范围只返回指定会话的事件', async () => {
+  const { call } = await relationHost();
+  for (const session_scope of [[G1], false, 7, null]) {
+    const result = JSON.parse(await call('20001', 'user_relation_search_events', { session_scope }));
+    expect(result.error).toContain('session_scope');
+    expect(result.events).toBeUndefined();
+  }
+  for (const session_scope of [undefined, '', '  ']) {
+    const all = await call('20001', 'user_relation_search_events', { session_scope });
+    expect(all).toContain('本群开黑');
+    expect(all).toContain('群二聚会');
+    const gossip = JSON.parse(await call('20001', 'user_relation_gossip', { session_scope }));
+    expect(gossip.session_scope).toBeNull();
+  }
+  const scoped = await call('20001', 'user_relation_search_events', { session_scope: `  ${G1}  ` });
+  expect(scoped).toContain('本群开黑');
+  expect(scoped).not.toContain('群二聚会');
+});
+
+it('实体工具按同一类别表校验检索与修改参数', async () => {
+  const { call } = await relationHost();
+  for (const kind of ['invalid', ['topic']]) {
+    expect(JSON.parse(await call(OWNER, 'user_relation_search_entities', { kind })).error).toContain('kind');
+    expect(
+      JSON.parse(
+        await call(OWNER, 'user_relation_change_entity_kind', {
+          entity_id: 'sample',
+          new_kind: kind,
+          reason: '核实类别',
+        }),
+      ).error,
+    ).toContain('new_kind');
+  }
+});

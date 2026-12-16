@@ -392,3 +392,34 @@ it('删除会话会丢弃未满一批的画像提取进度', async () => {
   await new Promise(r => setImmediate(r));
   expect(run.calls).toHaveLength(0);
 });
+
+it('同一会话编号重新使用时，已撤销的提取完成不能清掉新进度', async () => {
+  const run = await setup({ extractEveryNMessages: 2, extractionContextMessages: 0 });
+  const lines = chat(4, [0, 1, 2, 3]);
+  await run.save(lines);
+  await run.announce(lines[0]);
+  await run.announce(lines[1]);
+  await run.calledTimes(1);
+  await run.app.bind({ events }).events.use.emit('session:deleted', SESSION);
+  await run.announce(lines[2]);
+  run.calls[0].resolve({ content: '{}' });
+  await new Promise(r => setImmediate(r));
+  await run.announce(lines[3]);
+  await run.calledTimes(2);
+  expectExactly(run.prompt(1), 4, [2, 3]);
+});
+
+it('排队等同一个人的提取时删除来源会话，轮到它时不再发送会话片段', async () => {
+  const run = await setup({ extractEveryNMessages: 1 });
+  const msg = line(0, 'u1');
+  await run.save([msg], 's0');
+  await run.announce(msg, 's0');
+  await run.calledTimes(1);
+  const waiting = line(1, 'u1');
+  await run.save([waiting]);
+  await run.announce(waiting);
+  await run.app.bind({ events }).events.use.emit('session:deleted', SESSION);
+  run.calls[0].resolve({ content: '{}' });
+  await new Promise(r => setImmediate(r));
+  expect(run.calls).toHaveLength(1);
+});

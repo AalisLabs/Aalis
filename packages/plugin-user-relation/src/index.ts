@@ -350,7 +350,7 @@ const configSchema = defineConfig({
 
 function start(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-  const store = new RelationStore(caps.memory);
+  const store = new RelationStore(caps.memory, caps.logger.use);
   const service = new RelationService(store, caps.logger.use, caps.embedding, caps.lifecycle.use.signal);
   // 清理：等在途的整理与事件查重落定（/relation 指令、工具与抽取器调进来的都在内）
   caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');

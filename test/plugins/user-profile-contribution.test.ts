@@ -134,6 +134,23 @@ describe('plugin-user-profile: agent:prompt 贡献', () => {
     expect(messages[3]).toMatchObject({ role: 'user', content: '在吗' });
   });
 
+  it('分组事实依次展示时间线索、记录日期和临时状态，缺项不留分隔符', async () => {
+    const { host, memory } = await setup({ temporaryFactMaxAgeDays: 0 });
+    await memory.saveMetadata(PROFILE_NS, 'onebot:u1', {
+      facts: [{ ...makeFact('f1', '出差中'), temporality: 'temporary', timeHint: '本周' }, makeFact('f2', '喜欢猫')],
+    });
+    const messages = baseMessages();
+    await assemblePromptContributions(host, { messages, sessionId: 's1', platform: 'onebot' }, [
+      turnInput({ userId: 'u1', platform: 'onebot', triggerType: 'direct' }),
+    ]);
+    const date = new Date(TS).toLocaleDateString('zh-CN');
+    expect(injectedBlocks(messages)[0].content).toContain(
+      `## 其他
+- 出差中（时间线索：本周；记录于：${date}；临时状态）
+- 喜欢猫（记录于：${date}）`,
+    );
+  });
+
   it('多块返回：主发言者档案 → 其他参与者，块序稳定且共用同一 injector 键', async () => {
     const { host, memory } = await setup({ maxOtherParticipants: 3 });
     await seedPrimaryProfile(memory);

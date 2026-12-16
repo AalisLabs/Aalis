@@ -453,7 +453,7 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
       );
     }
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    extractor.stop();
+    await extractor.settled();
   });
 
   it('安全：提取的窗口不含通知正文', async () => {

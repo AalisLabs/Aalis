@@ -72,17 +72,19 @@ async function setup(reply: unknown = {}, profile?: Record<string, unknown>) {
     for (const i of [...order].sort((a, b) => a - b)) await mem.saveMessage('s', line(i));
     for (const i of order) await emit(i);
     await extractor.settled();
-    extractor.stop();
     expect(calls.length).toBeGreaterThan(0);
   }
   const profileOf = () => mem.getMetadata('user:profile', 'p:u');
   return { host, mem, incoming, emit, service, store, extract, calls, profileOf, extractor, line };
 }
+function messageWindow(request: ChatModelRequest) {
+  const text = String(request.messages.find(m => m.role === 'user')?.content);
+  return text.slice(text.indexOf('== 消息窗口'));
+}
 it('首批乱序归档时早到晚识别的消息也是可提取的正文', async () => {
   const { extract, calls } = await setup();
   await extract([2, 1]);
-  const text = String(calls[0].messages.find(m => m.role === 'user')?.content);
-  expect(text.slice(text.indexOf('== 消息窗口'))).toContain('第1句');
+  expect(messageWindow(calls[0])).toContain('第1句');
 });
 it('已纳入提取窗口的消息迟到时，下一批不重复提取它', async () => {
   const { mem, emit, extractor, line, calls } = await setup();
@@ -92,9 +94,7 @@ it('已纳入提取窗口的消息迟到时，下一批不重复提取它', asyn
     await emit(i);
     await extractor.settled();
   }
-  extractor.stop();
-  const text = String(calls[1].messages.find(m => m.role === 'user')?.content);
-  const body = text.slice(text.indexOf('== 消息窗口'));
+  const body = messageWindow(calls.at(-1)!);
   expect(body).toContain('第4句');
   expect(body).not.toContain('第2句');
 });
@@ -297,15 +297,21 @@ it('清空之前的在途提取不能在清空后把原图写回来', async () =
     return result;
   });
   await service.createEvent({ title: event.title, sessionScope: 's', evidence: [] });
+  const reads = vi.spyOn(store, 'getPerson');
   await extract();
+  expect(reads).not.toHaveBeenCalled();
   const graph = await service.loadAll();
   expect([graph.persons.length, graph.events.length, graph.edges.length]).toEqual([0, 0, 0]);
 });
-it('被清空打断的批次不再随下一批重放', async () => {
+it.each([true, false])('被清空打断的批次不再随下一批重放，结果可解析为 %s', async valid => {
   const { store, service, extractor, mem, emit, line, calls } = await setup(async () => {
     if (calls.length === 1) {
       await store.clearAll(silentLogger());
+      if (!valid) return '无效';
       return { persons: [person], events: [event], personEventEdges: [edge] };
+    }
+    if (!valid && calls.length === 2) {
+      return '无效';
     }
     return {};
   });
@@ -316,9 +322,7 @@ it('被清空打断的批次不再随下一批重放', async () => {
     await emit(i);
     await extractor.settled();
   }
-  extractor.stop();
-  const text = String(calls[1].messages.find(m => m.role === 'user')?.content);
-  const body = text.slice(text.indexOf('== 消息窗口'));
+  const body = messageWindow(calls.at(-1)!);
   expect(body).toContain('第4句');
   expect(body).not.toContain('第1句');
 });
@@ -355,7 +359,13 @@ it('达到证据条数上限后新证据仍应触发重新核验', async () => {
     service.findEventDuplicates({ llm: { models: host.llm, modelRef: { provider: 'test', model: 'model' } } });
   expect((await check()).llmRejected).toBe(1);
   const [aId, bId] = [a.id, b.id].sort();
-  expect(await store.getMergeReject(b.id, a.id)).toMatchObject({ aId, bId });
+  expect(await store.getMergeReject(b.id, a.id)).toMatchObject({
+    aId,
+    bId,
+    kind: 'event',
+    reason: '两件事',
+    decidedAt: expect.any(Number),
+  });
   await service.reinforceEvent(a.id, { summary: '指同一天', evidence: [proof(11)] });
   expect((await service.getEvent(a.id))?.evidence[0].messageIds).toEqual(['m11']);
   const second = await check();
@@ -508,4 +518,68 @@ it('提取项为 null 时按整批格式错误处理，重取有效内容后再�
   );
   await extract();
   expect((await service.loadAll()).events).toMatchObject([{ title: event.title }]);
+});
+
+it('提取等待模型时删除了目标，迟到的引用不能重建人物、事件和实体', async () => {
+  const { service, extract } = await setup(async () => {
+    await service.deletePerson('p', 'u');
+    await service.deleteEvent(ev.id);
+    await service.deleteEntity(obj.id);
+    return {
+      persons: [person],
+      events: [{ ...event, existingEventId: ev.id }],
+      personEventEdges: [edge],
+      entities: [{ refKey: 'obj', name: '物品', entityKind: 'thing', existingEntityId: obj.id }],
+    };
+  });
+  await service.observePerson('p', 'u');
+  const ev = await service.createEvent({ title: event.title, sessionScope: 's', evidence: [] });
+  const obj = await service.createEntity({ name: '物品', entityKind: 'thing', evidence: [] });
+  await extract();
+  expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+});
+
+it('已删除的人物是唯一端点时，迟到的提取不留下孤立的新事件', async () => {
+  const { service, extract } = await setup(async () => {
+    await service.deletePerson('p', 'u');
+    return { persons: [person], events: [event], personEventEdges: [edge] };
+  });
+  await service.observePerson('p', 'u');
+  await extract();
+  expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+});
+
+it('写入首个人物前删除会话，正在读取的建图任务不再落库', async () => {
+  const { service, store, extract, host } = await setup({
+    persons: [person],
+    events: [event],
+    personEventEdges: [edge],
+  });
+  const get = store.getPerson.bind(store);
+  vi.spyOn(store, 'getPerson').mockImplementationOnce(async (...args) => {
+    const p = await get(...args);
+    await host.events.use.emit('session:deleted', 's');
+    return p;
+  });
+  await extract();
+  expect(await service.loadAll()).toEqual({ persons: [], events: [], entities: [], edges: [] });
+});
+
+it('人物与事件写入之间清空全图，下一批不重放失效的窗口', async () => {
+  const { service, store, extract, mem, line, emit, extractor, calls } = await setup(() =>
+    calls.length === 1 ? { persons: [person], events: [event], personEventEdges: [edge] } : {},
+  );
+  const save = store.upsertPerson.bind(store);
+  vi.spyOn(store, 'upsertPerson').mockImplementationOnce(async p => {
+    await save(p);
+    await store.clearAll(silentLogger());
+  });
+  await extract();
+  for (const i of [3, 4]) {
+    await mem.saveMessage('s', line(i));
+    await emit(i);
+  }
+  await extractor.settled();
+  expect((await service.loadAll()).persons).toEqual([]);
+  expect(messageWindow(calls[1])).not.toContain('第1句');
 });

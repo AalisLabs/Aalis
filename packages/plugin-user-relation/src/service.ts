@@ -71,11 +71,9 @@ import {
   eventPairJaccard,
   evidenceKey,
   findOrphans,
-  flipDirectedEdge,
   foldRoleEdges,
   getEdgeOtherEnd,
   hash64x2,
-  isAliasEdgeDirectionCorrect,
   isAliasMarkerEdge,
   isDirectedEntityEntityRelation,
   isDirectedEventEventRelation,
@@ -112,9 +110,34 @@ interface EventDuplicateCandidate {
   cacheHit?: boolean;
 }
 
+interface NodeScore {
+  nodeId: string;
+  kind: NodeKind;
+  name: string;
+  relatedPeople: number;
+  relatedEvents: number;
+  relatedEntities: number;
+  maxIncomingEdgeWeight: number;
+  avgIncomingEdgeWeight: number;
+  pagerank: number;
+  pagerankFresh: boolean;
+  evidenceCount: number;
+  daysSinceLastReinforced: number;
+  compositeScore: number;
+}
+
+type DirectionStats = Record<
+  string,
+  {
+    count: number;
+    totalWeight: number;
+    top: Array<{ otherId: string; otherName: string; weight: number; kind: NodeKind }>;
+  }
+>;
+
 function evidenceHash(node: EntityNode | EventNode) {
   // 衰减只改权重和时间。证据满额后替换一条仍要重新核验。
-  return hash64x2(JSON.stringify((node.evidence ?? []).map(e => [evidenceKey(e), e.quote])));
+  return hash64x2(JSON.stringify(node.evidence.map(e => [evidenceKey(e), e.quote])));
 }
 
 function rejectionEvidence(a: EntityNode | EventNode, b: EntityNode | EventNode) {
@@ -127,7 +150,7 @@ function matchesEvidence(cached: MergeRejectRecord, pair: ReturnType<typeof reje
 }
 
 function evidenceQuotes(node: EntityNode | EventNode) {
-  return (node.evidence ?? [])
+  return node.evidence
     .slice(-3)
     .map(ev => (ev.quote ?? '').trim())
     .filter(Boolean);
@@ -140,24 +163,60 @@ function reinforcedFields(
 ) {
   return {
     weight: clamp01(reinforceWeight(edge.weight, input.weight ?? 0.1)),
+    decayBase: undefined,
     description: trimDescription(input.description) ?? edge.description,
     lastReinforcedAt: now,
     evidence: trimEvidence([...(input.evidence ?? []), ...edge.evidence]),
   };
 }
 
-function reinforceRoleEdge<T extends RoleEdge>(
-  target: T,
-  input: Partial<Pick<RoleEdge, 'weight' | 'description' | 'evidence' | 'sentiment'>>,
-  now: number,
-): T {
-  if (
-    isEvidenceFullyCovered(input.evidence ?? [], target.evidence) &&
-    !input.description &&
-    input.sentiment === undefined
-  )
-    return target;
-  return { ...target, sentiment: input.sentiment ?? target.sentiment, ...reinforcedFields(target, input, now) };
+type RoleInput<E extends RoleEdge> = Pick<E, 'fromPersonId' | 'role'> &
+  Partial<Pick<RoleEdge, 'weight' | 'description' | 'evidence' | 'sentiment'>>;
+
+function reinforceNode(node: EventNode | EntityNode, now: number) {
+  return {
+    weight: clamp01(node.weight + 0.3),
+    decayBase: undefined,
+    lastReinforcedAt: now,
+    lastMentionedAt: now,
+    mentionCount: node.mentionCount + 1,
+  };
+}
+
+function pathAdjacency(edges: RelationEdge[]) {
+  const adj = new Map<string, Array<{ next: string; edge: RelationEdge }>>();
+  const add = (from: string, next: string, edge: RelationEdge) => {
+    const list = adj.get(from);
+    if (list) list.push({ next, edge });
+    else adj.set(from, [{ next, edge }]);
+  };
+  for (const edge of edges) {
+    const [from, to] = edgeEndpoints(edge);
+    add(from, to, edge);
+    if (!('directed' in edge) || edge.kind === 'event-entity' || !edge.directed) add(to, from, edge);
+  }
+  return adj;
+}
+
+function discoverCommunities(
+  snap: RelationGraphSnapshot,
+  algorithm: 'louvain' | 'leiden' | 'slpa',
+  requested?: number | 'auto',
+) {
+  let memberships: Map<string, CommunityMembership[]>;
+  let effectiveResolution: number | null = null;
+  if (algorithm === 'slpa') memberships = computeSlpa(snap);
+  else {
+    const resolution = requested === 'auto' ? computeAdaptiveResolution(snap) : requested;
+    effectiveResolution = resolution ?? 1;
+    const partition =
+      algorithm === 'leiden' ? computeLeiden(snap, { resolution }) : computeLouvain(snap, { resolution });
+    memberships = new Map();
+    for (const [id, cid] of partition) memberships.set(id, [{ id: cid, weight: 1 }]);
+  }
+  const primary = new Map<string, string>();
+  for (const [id, list] of memberships) primary.set(id, list[0].id);
+  return { memberships, primary, effectiveResolution };
 }
 
 function quotaTrigger(hysteresisPct = 0.2) {
@@ -172,8 +231,8 @@ function graphWrite<A extends unknown[], T>(method: (this: RelationService, ...a
 }
 
 export class RelationService {
-  withGraph<T>(work: () => Promise<T>, write = false): Promise<T> {
-    return this.store.operation(work, write);
+  withGraph<T>(work: () => Promise<T>, write = false, cancelled?: () => boolean): Promise<T> {
+    return this.store.operation(work, write, cancelled);
   }
 
   get cleared() {
@@ -218,7 +277,7 @@ export class RelationService {
   }
 
   @graphWrite
-  private async writeBackEntityIfLive(node: EntityNode, patch: Partial<EntityNode>): Promise<boolean> {
+  private async writeBackEntityIfLive(node: { id: string }, patch: Partial<EntityNode>): Promise<boolean> {
     const live = await this.store.getEntity(node.id);
     if (!live || this.cleared) return false;
     await this.store.upsertEntity({ ...live, ...patch });
@@ -226,11 +285,27 @@ export class RelationService {
   }
 
   @graphWrite
-  private async writeBackEventIfLive(node: EventNode, patch: Partial<EventNode>): Promise<boolean> {
+  private async writeBackEventIfLive(node: { id: string }, patch: Partial<EventNode>): Promise<boolean> {
     const live = await this.store.getEvent(node.id);
     if (!live || this.cleared) return false;
     await this.store.upsertEvent({ ...live, ...patch });
     return true;
+  }
+
+  // 在写入队列内先更新存活节点的哈希，再保存向量，避免删除后留下孤立向量。
+  @graphWrite
+  private async saveEmbedding(
+    kind: 'entity' | 'event',
+    node: EntityNode | EventNode,
+    vector: number[],
+    embeddingHash: string,
+  ) {
+    const saved =
+      kind === 'entity'
+        ? await this.writeBackEntityIfLive(node, { embeddingHash })
+        : await this.writeBackEventIfLive(node, { embeddingHash });
+    if (saved) await this.store.upsertVector(kind, node.id, vector, embeddingHash);
+    return saved;
   }
 
   /**
@@ -300,7 +375,7 @@ export class RelationService {
   @graphWrite
   private async runSyncDisplayName(platform: string, userId: string, displayName: string): Promise<boolean> {
     const existing = await this.store.getPerson(platform, userId);
-    if (!existing) return false;
+    if (!existing || this.cleared) return false;
     if (existing.displayName === displayName) return false;
     await this.store.upsertPerson({
       ...existing,
@@ -351,6 +426,7 @@ export class RelationService {
       | 'sessionScope'
       | 'occurrences'
       | 'weight'
+      | 'decayBase'
       | 'lastMentionedAt'
       | 'mentionCount'
     > & { sessionScope?: string },
@@ -370,12 +446,9 @@ export class RelationService {
         ...dup,
         summary: input.summary ?? dup.summary,
         category: input.category ?? dup.category,
-        lastReinforcedAt: now,
-        lastMentionedAt: now,
-        mentionCount: dup.mentionCount + 1,
+        ...reinforceNode(dup, now),
         evidence: trimEvidence([...(input.evidence ?? []), ...dup.evidence]),
         occurrences: [...dup.occurrences, now],
-        weight: clamp01(dup.weight + 0.3),
       };
       await this.store.upsertEvent(merged);
       return merged;
@@ -458,14 +531,12 @@ export class RelationService {
     const now = Date.now();
     const merged: EventNode = {
       ...existing,
-      lastMentionedAt: now,
-      mentionCount: existing.mentionCount + 1,
+      ...reinforceNode(existing, now),
       occurrences: [...existing.occurrences, now],
 
       title: finalTitle,
       summary: patch.summary ?? existing.summary,
       category: patch.category ?? existing.category,
-      lastReinforcedAt: now,
       evidence: trimEvidence([...(patch.evidence ?? []), ...existing.evidence]),
     };
     await this.store.upsertEvent(merged);
@@ -489,7 +560,10 @@ export class RelationService {
    */
   @graphWrite
   async createEntity(
-    input: Omit<EntityNode, 'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'lastMentionedAt' | 'mentionCount'>,
+    input: Omit<
+      EntityNode,
+      'id' | 'firstSeenAt' | 'lastReinforcedAt' | 'weight' | 'decayBase' | 'lastMentionedAt' | 'mentionCount'
+    >,
   ): Promise<EntityNode> {
     const now = Date.now();
     const dup = await this.findEntityByKindAndName(input.entityKind, input.name);
@@ -498,11 +572,8 @@ export class RelationService {
         ...dup,
         aliases: mergeAliases(dup.aliases, input.aliases, dup.name),
         summary: input.summary ?? dup.summary,
-        lastReinforcedAt: now,
-        lastMentionedAt: now,
-        mentionCount: dup.mentionCount + 1,
+        ...reinforceNode(dup, now),
         evidence: trimEvidence([...(input.evidence ?? []), ...dup.evidence]),
-        weight: clamp01(dup.weight + 0.3),
       };
       await this.store.upsertEntity(merged);
       return merged;
@@ -584,14 +655,12 @@ export class RelationService {
     const now = Date.now();
     const merged: EntityNode = {
       ...existing,
-      lastMentionedAt: now,
-      mentionCount: existing.mentionCount + 1,
+      ...reinforceNode(existing, now),
 
       name: finalName,
       aliases: mergeAliases(existing.aliases, patch.aliases, finalName),
       summary: patch.summary ?? existing.summary,
       // entityKind 锁死：无视 patch.entityKind
-      lastReinforcedAt: now,
       evidence: trimEvidence([...(patch.evidence ?? []), ...existing.evidence]),
     };
     await this.store.upsertEntity(merged);
@@ -621,44 +690,51 @@ export class RelationService {
   // ----- Edge: person → entity -----
 
   @graphWrite
-  async addPersonEntityEdge(input: {
-    fromPersonId: string;
-    toEntityId: string;
-    role: PersonEntityEdge['role'];
-    sentiment?: PersonEntityEdge['sentiment'];
-    weight?: number;
-    description?: string;
-    evidence?: EvidenceRef[];
-  }): Promise<PersonEntityEdge> {
+  async addPersonEntityEdge(input: RoleInput<PersonEntityEdge> & { toEntityId: string }): Promise<PersonEntityEdge> {
     const snapshot = await this.store.loadAll();
     const sameLink = snapshot.edges.filter(
       (e): e is PersonEntityEdge =>
         e.kind === 'person-entity' && e.fromPersonId === input.fromPersonId && e.toEntityId === input.toEntityId,
     );
-    // 已有的几条连同要写入的角色一起按建边规则折叠（只留最强的角色），input 写进留下的那条
+    return this.addRoleEdge('person-entity', sameLink, input, fields => ({
+      ...fields,
+      kind: 'person-entity',
+      toEntityId: input.toEntityId,
+      role: input.role,
+      weight: clamp01(input.weight ?? roleDefaultWeight('person-entity', input.role)),
+    }));
+  }
+
+  private async addRoleEdge<E extends RoleEdge>(
+    kind: E['kind'],
+    sameLink: E[],
+    input: RoleInput<E>,
+    create: (fields: Omit<RoleEdge, 'kind' | 'role' | 'weight'>) => E,
+  ): Promise<E> {
     const roles = new Set<string>([...sameLink.map(e => e.role), input.role]);
     const { kept, absorbed } = foldRoleEdges(sameLink, roles);
-    const role = roleOwner('person-entity', input.role, roles);
+    const role = roleOwner(kind, input.role, roles);
     const target = kept.find(e => e.role === role);
     const now = Date.now();
-    let written: PersonEntityEdge;
+    let written: E;
     if (!target) {
-      // 没有可并入的那条时 role 就是 input.role：roleOwner 只往并存的角色上并
-      written = {
+      written = create({
         id: globalThis.crypto.randomUUID(),
-        kind: 'person-entity',
         fromPersonId: input.fromPersonId,
-        toEntityId: input.toEntityId,
-        role: input.role,
         sentiment: input.sentiment,
-        weight: clamp01(input.weight ?? roleDefaultWeight('person-entity', input.role)),
         description: trimDescription(input.description),
         firstSeenAt: now,
         lastReinforcedAt: now,
         evidence: trimEvidence(input.evidence ?? []),
-      };
+      });
+    } else if (
+      isEvidenceFullyCovered(input.evidence ?? [], target.evidence) &&
+      !input.description &&
+      input.sentiment === undefined
+    ) {
+      written = target;
     } else {
-      written = reinforceRoleEdge(target, input, now);
+      written = { ...target, sentiment: input.sentiment ?? target.sentiment, ...reinforcedFields(target, input, now) };
     }
     await this.writeRoleFold(
       sameLink,
@@ -690,7 +766,7 @@ export class RelationService {
     description?: string;
     evidence?: EvidenceRef[];
   }): Promise<EventEventEdge> {
-    let normalizedType = input.relationType.trim().toLowerCase().replace(/\s+/g, '-');
+    let normalizedType = normalizeRelationType(input.relationType, '-');
     // 跨 sessionScope 的 event 严禁通过 is-alias-of 合并：例如「群A 聊三角洲」与「群B 聊三角洲」
     // 标题撞车不代表是同一件事。允许 global hub 与任意 scope 别名挂接（global 表示已显式跨会话）。
     // 触发条件：两端 scope 都已知 / 都非 global / 且不相等 → 降级为 'related'（弱关联仍保留）+ 审计。
@@ -774,7 +850,7 @@ export class RelationService {
     description?: string;
     evidence?: EvidenceRef[];
   }): Promise<EventEntityEdge> {
-    const normalizedType = input.relationType.trim().toLowerCase().replace(/\s+/g, '-');
+    const normalizedType = normalizeRelationType(input.relationType, '-');
     const existing = await this.findEventEntityEdge(input.fromEventId, input.toEntityId, normalizedType);
     const now = Date.now();
     if (existing) {
@@ -833,34 +909,41 @@ export class RelationService {
     if (input.fromEntityId === input.toEntityId) {
       throw new Error('addEntityEntityEdge: 不允许实体自环');
     }
-    const normalizedType = input.relationType.trim().toLowerCase().replace(/\s+/g, '-');
+    const normalizedType = normalizeRelationType(input.relationType, '-');
     const directed = input.directed ?? isDirectedEntityEntityRelation(normalizedType);
     const existing = await this.findEntityEntityEdge(input.fromEntityId, input.toEntityId, normalizedType, directed);
-    const now = Date.now();
     if (existing) {
       if (isEvidenceFullyCovered(input.evidence ?? [], existing.evidence) && !input.description) return existing;
       const merged: EntityEntityEdge = {
         ...existing,
-        ...reinforcedFields(existing, input, now),
+        ...reinforcedFields(existing, input, Date.now()),
       };
       await this.store.upsertEdge(merged);
       return merged;
     }
+    return this.insertEntityEdge({ ...input, relationType: normalizedType, directed });
+  }
+
+  // 调用方在写入队列里确认边不存在。别名核验已查过两个方向，直接写入。
+  private async insertEntityEdge(
+    input: Parameters<RelationService['addEntityEntityEdge']>[0] & { directed: boolean },
+  ): Promise<EntityEntityEdge> {
+    const now = Date.now();
     const fresh: EntityEntityEdge = {
       id: globalThis.crypto.randomUUID(),
       kind: 'entity-entity',
       fromEntityId: input.fromEntityId,
       toEntityId: input.toEntityId,
-      relationType: normalizedType,
-      directed,
-      weight: clamp01(input.weight ?? roleDefaultWeight('entity-entity', normalizedType)),
+      relationType: input.relationType,
+      directed: input.directed,
+      weight: clamp01(input.weight ?? roleDefaultWeight('entity-entity', input.relationType)),
       description: trimDescription(input.description),
       firstSeenAt: now,
       lastReinforcedAt: now,
       evidence: trimEvidence(input.evidence ?? []),
     };
     await this.store.upsertEdge(fresh);
-    if (normalizedType === 'is-alias-of') {
+    if (input.relationType === 'is-alias-of') {
       await this.mergeAlias({ aliasId: fresh.fromEntityId, canonicalId: fresh.toEntityId, kind: 'entity' });
     }
     return fresh;
@@ -887,51 +970,19 @@ export class RelationService {
   // ----- Edge: person → event -----
 
   @graphWrite
-  async addPersonEventEdge(input: {
-    fromPersonId: string;
-    toEventId: string;
-    role: PersonEventEdge['role'];
-    sentiment?: PersonEventEdge['sentiment'];
-    weight?: number;
-    description?: string;
-    evidence?: EvidenceRef[];
-  }): Promise<PersonEventEdge> {
+  async addPersonEventEdge(input: RoleInput<PersonEventEdge> & { toEventId: string }): Promise<PersonEventEdge> {
     const snapshot = await this.store.loadAll();
     const sameLink = snapshot.edges.filter(
       (e): e is PersonEventEdge =>
         e.kind === 'person-event' && e.fromPersonId === input.fromPersonId && e.toEventId === input.toEventId,
     );
-    // 已有的几条连同要写入的角色一起按建边规则折叠（roleOwner），input 写进它该并入的那条
-    const roles = new Set<string>([...sameLink.map(e => e.role), input.role]);
-    const { kept, absorbed } = foldRoleEdges(sameLink, roles);
-    const role = roleOwner('person-event', input.role, roles);
-    const target = kept.find(e => e.role === role);
-    const now = Date.now();
-    let written: PersonEventEdge;
-    if (!target) {
-      // 没有可并入的那条时 role 就是 input.role：roleOwner 只往并存的角色上并
-      written = {
-        id: globalThis.crypto.randomUUID(),
-        kind: 'person-event',
-        fromPersonId: input.fromPersonId,
-        toEventId: input.toEventId,
-        role: input.role,
-        sentiment: input.sentiment,
-        weight: clamp01(input.weight ?? roleDefaultWeight('person-event', input.role)),
-        description: trimDescription(input.description),
-        firstSeenAt: now,
-        lastReinforcedAt: now,
-        evidence: trimEvidence(input.evidence ?? []),
-      };
-    } else {
-      written = reinforceRoleEdge(target, input, now);
-    }
-    await this.writeRoleFold(
-      sameLink,
-      target ? kept.map(e => (e === target ? written : e)) : [...kept, written],
-      absorbed,
-    );
-    return written;
+    return this.addRoleEdge('person-event', sameLink, input, fields => ({
+      ...fields,
+      kind: 'person-event',
+      toEventId: input.toEventId,
+      role: input.role,
+      weight: clamp01(input.weight ?? roleDefaultWeight('person-event', input.role)),
+    }));
   }
 
   // ----- Edge: person → person -----
@@ -1057,8 +1108,6 @@ export class RelationService {
    * 清空整个关系图，返回删除的记录条数（节点 + 边 + 合并否决缓存）。
    *
    * 走 store 的单次批量提交（原子性按后端分档，见 RelationStore.clearAll），全程只读一次全图。
-   * 逐节点级联删是等价的但代价差三个量级：
-   * 每次级联付 2 次全图读，实测生产图 1066 个节点即 2132 次 × 中位 177ms ≈ 6 分钟。
    * 读不出的条目一并删除并计入条数，由 logger 记下（见 RelationStore.clearAll）。
    */
   clearAll(logger: Pick<Logger, 'info'>): Promise<number> {
@@ -1067,7 +1116,7 @@ export class RelationService {
 
   /**
    * 廉价预判：图中任一类节点 / 边的当前数量是否已达到 `evictByQuota` 的滞回触发阈值
-   * （`count >= ceil(cap · (1 + hysteresisPct))`），即下一次 `evictByQuota` **真的会删东西**。
+   * （`count >= ceil(cap × (1 + hysteresisPct))`）。实际删除数还取决于清理后的数量与目标数量。
    *
    * 用于 extractor 的"写后随即老化"路径节流：避免每次提取都跑 PageRank / consolidate。
    * 公式与 {@link evictByQuota} 内部判定一致；任一类超阈即返回 true（与 evict 的分类独立判定对齐）。
@@ -1117,9 +1166,11 @@ export class RelationService {
   }> {
     const orphans = findOrphans(await this.store.loadAll());
     for (const e of orphans.danglingEdges) await this.store.deleteEdge(e.id);
-    for (const p of orphans.persons) await this.store.deletePersonCascade(p.platform, p.userId);
-    for (const ev of orphans.events) await this.store.deleteEventCascade(ev.id);
-    for (const en of orphans.entities) await this.store.deleteEntityCascade(en.id);
+    for (const p of orphans.persons) await this.store.deletePerson(p.platform, p.userId);
+    for (const ev of orphans.events) await this.store.deleteEvent(ev.id);
+    for (const en of orphans.entities) await this.store.deleteEntity(en.id);
+    const removed = new Set([...orphans.events, ...orphans.entities].map(n => n.id));
+    if (removed.size) await this.store.deleteMergeRejects(removed);
     return {
       deletedPersons: orphans.persons.length,
       deletedEvents: orphans.events.length,
@@ -1128,44 +1179,7 @@ export class RelationService {
     };
   }
 
-  /**
-   * Eager 时间衰减回写：把所有 event/entity 节点与所有边的 `weight` 字段
-   * 物理改写为当前 `effectiveWeight`，并把 `lastReinforcedAt` 重置为 now
-   * （作为"新的衰减基准"——否则下次 rewrite 会基于同一基准再次衰减，
-   * raw 被反复折半到 0）。
-   *
-   * 设计动机（lazy → eager 切换）：
-   * - 原 lazy 模式 DB 永远存 raw 累积值，effectiveWeight 仅查询时实时算。
-   *   问题：raw=1.0 的边被衰减到 effW=0.3 后再次 reinforce 一次，
-   *   `reinforceWeight(1.0, 0.1) = 1.0`——**永远卡死在 1**，effW 从 0.3
-   *   瞬间跳回 1.0，离散跳跃，不符合"老朋友重逢慢慢回温"的人类直觉。
-   * - Eager 回写后：raw 物理变成 0.3，下次 reinforce 从 0.3 出发 → 0.37 →
-   *   0.43 …**渐进恢复**，活跃关系靠持续 reinforce 维持高位、长期不活跃的
-   *   关系自然回落到 floor 附近。每次 evictByQuota 入口调用一次，DB 字段就能反映
-   *   "当下真实强度"，便于调试 / 观察 / 跨时间快照对比。
-   *
-   * 语义合并（务实简化，避免新增 `lastDecayedAt` 字段）：
-   * - `lastReinforcedAt` 在 eager 模式下含义统一为"上次 weight 字段被更新的
-   *   时间"——reinforce* 方法与 rewriteWeights 都写它。物理上是衰减基准。
-   * - 调用方应理解：稳态下"长期不活跃节点"的 lastReinforcedAt 会被每次
-   *   evictByQuota 入口的 rewrite 推到最近一次压缩时间，age 分子≈0；但它们的 effW 已收敛到 floor，
-   *   ageScore 排序退化为 `1 / (floor × PR)`——PR 边缘的依旧最先被淘汰。
-   *
-   * 副作用与正交性：
-   * - Person 节点不参与（无 weight 字段，由 mentionCount / lastSeenAt 表达活跃度）。
-   * - `halfLifeDays <= 0`（衰减关闭）时 short-circuit 返回，零写盘开销；
-   *   单测默认配置 `{ halfLifeDays: 0 }` 走此路径，**不影响现有测试行为**。
-   * - 增量阈值 `|new - raw| < 1e-6` 跳过，避免对几乎无变化的节点做无谓写盘
-   *   （也保证幂等：rewrite 后第二次立即调用本方法所有节点都命中阈值跳过）。
-   * - 活跃节点保护：被 reinforce 过的节点 lastReinforcedAt > 上次 rewrite 时间，
-   *   age 更小受保护——"最近活跃的更新鲜，更应保留"。
-   *
-   * 调用方：
-   * - `evictByQuota` 入口自动调用一次（提取后超配额的自动淘汰，或手动 /relation compress / maintain）。
-   * - `/relation rewrite-weights` 手动命令。
-   *
-   * 返回各类写回计数，便于日志 / 测试断言。
-   */
+  /** 写回当前有效权重并推进计时。衰减下限始终以最近一次强化或调整后的权重为基准。 */
   async rewriteWeights(
     decay: WeightDecayCfg,
   ): Promise<{ events: number; entities: number; edges: number; skipped: boolean }> {
@@ -1184,13 +1198,13 @@ export class RelationService {
         let count = 0;
         for (const item of items) {
           if (this.cleared) break;
-          const weight = effectiveWeight(item.weight, item.lastReinforcedAt, now, decay);
+          const weight = effectiveWeight(item.weight, item.lastReinforcedAt, now, decay, item.decayBase);
           if (Math.abs(weight - item.weight) < 1e-6) continue;
           await this.withGraph(async () => {
             const live = await get(item.id);
             if (!live || this.cleared || live.lastReinforcedAt !== item.lastReinforcedAt || live.weight !== item.weight)
               return;
-            await put({ ...live, weight, lastReinforcedAt: now });
+            await put({ ...live, weight, decayBase: live.decayBase ?? live.weight, lastReinforcedAt: now });
             count++;
           }, true);
         }
@@ -1221,16 +1235,12 @@ export class RelationService {
    * 优先级（每次仅在超额时执行）：
    *   1. **孤儿节点**先删（无任何边引用的 person / event / entity；委托 `pruneOrphans()`）。
    *      孤儿清理与配额无关，遗留噪声任何时候都清。
-   *   2. 仍超额时按 `(now - lastReinforcedAt) / (max(effW,0.05) · max(PR,ε))` **降序**删；
-   *      即"老旧 + 低权重 + 在 PageRank 上无人指向"的优先丢。
-   *   3. **不再有硬豁免**（evidence≥3 / effW≥0.8）：避免老节点永久占住名额。
-   *      重要性完全由 effW + PageRank 表达：高 evidence/weight 节点自然在打分尾部，
-   *      并且随时间衰减后仍可以让出名额。Person 节点同样进入排序，
-   *      依靠 PR 个性化向量的人偶偏置（person seed=2 / entity=1.5 / event=1）自然偏保护。
+   *   2. 事件和实体按年龄除以有效权重、PageRank 和证据加权因子，裸事件另加偏移。
+   *   3. 人物按距上次提及的时间除以提及次数和 PageRank。节点均按分数降序删除。
    *   4. **滞回（hysteresis）**：仅当 count >= ceil(quota * (1+hysteresisPct)) 时才触发，
    *      触发后一次性裁到 floor(quota·targetPct)。默认 hysteresis=0.2, target=0.8 ——
    *      quota=500 时会在 600 触发并裁到 400，相当于一次清理 ~200 条；不会每写一条就裁。
-   *   5. 边也按配额删——保留 `weight · 端点PR平均` 最高的，让"弱权但连接重要节点"的边受保护。
+   *   5. 边也按配额删——保留 `有效权重 × 端点PR平均` 最高的，让"弱权但连接重要节点"的边受保护。
    *
    * 副作用：每次调用都会把 PageRank 写回三类节点的 `lastPageRank` / `lastPageRankAt`，
    * 用于 WebUI 展示"图重要性"。
@@ -1310,18 +1320,17 @@ export class RelationService {
     let deletedEntities = 0;
     let deletedEdges = 0;
 
-    // 0) Eager 时间衰减回写：把 raw weight 折算成"当下真实强度"再做后续淘汰。
-    //    halfLifeDays<=0 时 rewriteWeights 内部 short-circuit，零写盘开销。
-    //    与 ageScore 公式正交：rewrite 后未活跃节点共享同一 lastReinforcedAt 基线（分子≈0、相互按 weight 排），
-    //    被 reinforce 过的节点 lastReinforcedAt > rewrite 时间，age 更小受保护——
-    //    "最近活跃的更新鲜，更应保留"。详见 rewriteWeights 注释。
+    // 0) 衰减使权重变化至少 1e-6 时，写回权重并推进 lastReinforcedAt。
     await this.rewriteWeights(decayCfg);
 
-    // 1) 先做孤儿清理（与配额无关，遗留噪声总是清；person / event / entity 一视同仁）
-    const orphanResult = await this.runPruneOrphans();
-    deletedPersons += orphanResult.deletedPersons;
-    deletedEvents += orphanResult.deletedEvents;
-    deletedEntities += orphanResult.deletedEntities;
+    const prune = async () => {
+      const result = await this.runPruneOrphans();
+      deletedPersons += result.deletedPersons;
+      deletedEvents += result.deletedEvents;
+      deletedEntities += result.deletedEntities;
+      deletedEdges += result.deletedDanglingEdges;
+    };
+    await prune();
 
     // 之后再加载快照（pruneOrphans 已写入存储）
     const snap = await this.store.loadAll();
@@ -1344,8 +1353,8 @@ export class RelationService {
       // 使用 effectiveWeight：raw weight 经过时间衰减后，老节点的"分母"自动变小，
       // 让 ageScore 进一步抬高、更早进入淘汰候选；新被强化过的节点 effW 接近 raw，被保护。
       // evidence count 作为软加权：证据越多越不易淘汰，但不是硬豁免。
-      const evBoost = 1 + Math.log1p(n.evidence?.length ?? 0);
-      const w = Math.max(effectiveWeight(n.weight, n.lastReinforcedAt, now, decayCfg), 0.05);
+      const evBoost = 1 + Math.log1p(n.evidence.length);
+      const w = Math.max(effectiveWeight(n.weight, n.lastReinforcedAt, now, decayCfg, n.decayBase), 0.05);
       const p = Math.max(pr.get(n.id) ?? 0, 1e-6);
       return (now - n.lastReinforcedAt) / (w * p * evBoost);
     };
@@ -1364,25 +1373,22 @@ export class RelationService {
     //   实现：用绝对偏移（Number.MAX_SAFE_INTEGER 量级）作为分桶标记，确保裸 event 始终排在非裸前面，
     //          不依赖时间差/PageRank 比值，避免毫秒级测试与小图场景下相对差被噪声淹没
     const nakedTier = Number.MAX_SAFE_INTEGER / 2;
-    const eventPartOfCount = new Map<string, number>();
+    const anchoredEvents = new Set<string>();
+    const personPersonPairs = new Set<string>();
     const eventParticipants = new Map<string, Set<string>>();
     for (const e of snap.edges) {
       if (e.kind === 'event-entity' && e.relationType === 'part-of') {
-        eventPartOfCount.set(e.fromEventId, (eventPartOfCount.get(e.fromEventId) ?? 0) + 1);
+        anchoredEvents.add(e.fromEventId);
       } else if (e.kind === 'person-event') {
         if (!eventParticipants.has(e.toEventId)) eventParticipants.set(e.toEventId, new Set());
         eventParticipants.get(e.toEventId)!.add(e.fromPersonId);
-      }
-    }
-    const personPersonPairs = new Set<string>();
-    for (const e of snap.edges) {
-      if (e.kind === 'person-person') {
+      } else if (e.kind === 'person-person') {
         const k = [e.fromPersonId, e.toPersonId].sort().join('|');
         personPersonPairs.add(k);
       }
     }
     const isNakedEvent = (ev: EventNode): boolean => {
-      if ((eventPartOfCount.get(ev.id) ?? 0) > 0) return false;
+      if (anchoredEvents.has(ev.id)) return false;
       const parts = [...(eventParticipants.get(ev.id) ?? [])];
       for (let i = 0; i < parts.length; i++) {
         for (let j = i + 1; j < parts.length; j++) {
@@ -1410,7 +1416,7 @@ export class RelationService {
             (a, b) => personAgeScore(b) - personAgeScore(a) || a.id.localeCompare(b.id),
           );
           for (const p of sorted.slice(0, toDelete)) {
-            await this.store.deletePersonCascade(p.platform, p.userId);
+            deletedEdges += (await this.store.deletePersonCascade(p.platform, p.userId)).deletedEdges;
             deletedPersons++;
           }
         }
@@ -1425,7 +1431,7 @@ export class RelationService {
             (a, b) => eventEvictScore(b) - eventEvictScore(a) || a.id.localeCompare(b.id),
           );
           for (const ev of sorted.slice(0, toDelete)) {
-            await this.store.deleteEventCascade(ev.id);
+            deletedEdges += (await this.store.deleteEventCascade(ev.id)).deletedEdges;
             deletedEvents++;
           }
         }
@@ -1438,14 +1444,14 @@ export class RelationService {
         if (toDelete > 0) {
           const sorted = [...remainingEntities].sort((a, b) => ageScore(b) - ageScore(a) || a.id.localeCompare(b.id));
           for (const en of sorted.slice(0, toDelete)) {
-            await this.store.deleteEntityCascade(en.id);
+            deletedEdges += (await this.store.deleteEntityCascade(en.id)).deletedEdges;
             deletedEntities++;
           }
         }
       }
     }
 
-    // 3) 边配额：按 `weight · 端点PR平均` 升序删（弱权且连接边缘节点的边优先丢）
+    // 3) 边配额：按 `有效权重 × 端点 PageRank 均值` 升序删（弱权且连接边缘节点的边优先丢）
     if (quota.maxEdges > 0) {
       const refreshed = await this.store.loadAll();
       if (refreshed.edges.length >= triggerCount(quota.maxEdges)) {
@@ -1455,7 +1461,7 @@ export class RelationService {
             const [a, b] = edgeEndpoints(e);
             const prAvg = ((pr.get(a) ?? 0) + (pr.get(b) ?? 0)) / 2;
             // 边的 lastReinforcedAt 与节点同理；effW 反映"近期强度"，老边自然向尾部沉淀
-            const effW = effectiveWeight(e.weight, e.lastReinforcedAt, now, decayCfg);
+            const effW = effectiveWeight(e.weight, e.lastReinforcedAt, now, decayCfg, e.decayBase);
             return effW * Math.max(prAvg, 1e-6);
           };
           const sorted = [...refreshed.edges].sort((a, b) => edgeScore(a) - edgeScore(b));
@@ -1467,11 +1473,8 @@ export class RelationService {
       }
     }
 
-    // 3.5) cascade 删节点会把关联边一并移除，但边另一端的节点不会连带删；
-    //      直接 deleteEdge（edge 配额）更是只删边不删端点。
-    //      因此步骤 2-3 结束后必然残留新孤儿，在 PageRank 写回前清理，
-    //      使写回阶段的 loadAll() 快照干净，避免对孤儿节点做无用写回。
-    await this.runPruneOrphans();
+    // 配额删除可能让剩余节点失去最后一条边。
+    await prune();
 
     // 4) 把 PageRank 写回三类节点，供 WebUI 展示"图重要性"；
     //    同时运行社群发现（Louvain / Leiden / SLPA 可切换），把 communityId + communityMemberships 一并写回（同一批 snapshot 保证可比）。
@@ -1480,58 +1483,25 @@ export class RelationService {
     {
       const after = await this.store.loadAll();
       const alg: 'louvain' | 'leiden' | 'slpa' = quota.communityAlgorithm ?? 'louvain';
-      // 统一到 Map<nodeId, CommunityMembership[]>。
-      let memberships: Map<string, CommunityMembership[]>;
-      if (alg === 'slpa') {
-        memberships = computeSlpa(after);
-      } else {
-        const com = alg === 'leiden' ? computeLeiden(after) : computeLouvain(after);
-        memberships = new Map();
-        for (const [id, cid] of com) memberships.set(id, [{ id: cid, weight: 1 }]);
-      }
-      // 取主社群 id（memberships[0].id）做 modularity 与社群计数。
-      // modularity 只在硬划分算法下有标准定义；SLPA 用主社群作为近似参考值（仅诊断不作质量裁决）。
-      const primary = new Map<string, string>();
+      const { memberships, primary } = discoverCommunities(after, alg);
       const allCommIds = new Set<string>();
-      for (const [id, list] of memberships) {
-        if (list.length > 0) primary.set(id, list[0].id);
-        for (const m of list) allCommIds.add(m.id);
-      }
+      for (const list of memberships.values()) for (const m of list) allCommIds.add(m.id);
       const q = computeModularity(after, primary);
       this.logger?.info(
         `[user-relation] community algorithm=${alg} Q=${q.toFixed(4)} communities=${allCommIds.size} (nodes=${after.persons.length + after.events.length + after.entities.length})`,
       );
-      // 派生回写走活性写口：after 虽为 fresh 加载，逐条写回期间仍可能有清空或其它路径的删除
-      for (const p of after.persons) {
-        const score = pr.get(p.id);
-        const list = memberships.get(p.id);
-        const cid = list && list.length > 0 ? list[0].id : undefined;
-        if (score === undefined && cid === undefined) continue;
-        await this.writeBackPersonIfLive(p, {
+      const fields = (id: string) => {
+        const score = pr.get(id);
+        return {
           ...(score !== undefined ? { lastPageRank: score, lastPageRankAt: now } : {}),
-          ...(cid !== undefined ? { communityId: cid, communityIdAt: now, communityMemberships: list } : {}),
-        });
-      }
-      for (const ev of after.events) {
-        const score = pr.get(ev.id);
-        const list = memberships.get(ev.id);
-        const cid = list && list.length > 0 ? list[0].id : undefined;
-        if (score === undefined && cid === undefined) continue;
-        await this.writeBackEventIfLive(ev, {
-          ...(score !== undefined ? { lastPageRank: score, lastPageRankAt: now } : {}),
-          ...(cid !== undefined ? { communityId: cid, communityIdAt: now, communityMemberships: list } : {}),
-        });
-      }
-      for (const en of after.entities) {
-        const score = pr.get(en.id);
-        const list = memberships.get(en.id);
-        const cid = list && list.length > 0 ? list[0].id : undefined;
-        if (score === undefined && cid === undefined) continue;
-        await this.writeBackEntityIfLive(en, {
-          ...(score !== undefined ? { lastPageRank: score, lastPageRankAt: now } : {}),
-          ...(cid !== undefined ? { communityId: cid, communityIdAt: now, communityMemberships: list } : {}),
-        });
-      }
+          communityId: primary.get(id),
+          communityIdAt: now,
+          communityMemberships: memberships.get(id),
+        };
+      };
+      for (const p of after.persons) await this.writeBackPersonIfLive(p, fields(p.id));
+      for (const ev of after.events) await this.writeBackEventIfLive(ev, fields(ev.id));
+      for (const en of after.entities) await this.writeBackEntityIfLive(en, fields(en.id));
     }
 
     return {
@@ -1555,12 +1525,7 @@ export class RelationService {
   }> {
     const snapshot = _snapshot ?? (await this.store.loadAll());
     const person = snapshot.persons.find(p => p.id === personId);
-    const relatedEdges = snapshot.edges.filter(e => {
-      if (e.kind === 'person-event') return e.fromPersonId === personId;
-      if (e.kind === 'person-entity') return e.fromPersonId === personId;
-      if (e.kind === 'person-person') return e.fromPersonId === personId || e.toPersonId === personId;
-      return false; // event-event 不算 person 邻接
-    });
+    const relatedEdges = snapshot.edges.filter(e => edgeReferences(e, personId, 'person'));
     const eventIds = new Set(
       relatedEdges.filter((e): e is PersonEventEdge => e.kind === 'person-event').map(e => e.toEventId),
     );
@@ -1600,10 +1565,8 @@ export class RelationService {
     _snapshot?: RelationGraphSnapshot;
   }): Promise<{ persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] }> {
     const empty = { persons: [], events: [], entities: [], edges: [] };
-    const starts = opts.startNodeIds ?? [];
+    const starts = opts.startNodeIds;
     if (opts.maxDepth < 0 || opts.maxBreadth < 0 || starts.length === 0) return empty;
-    // 0 = 不限，内部映射为足够大的有限数（避免 Infinity 与 BFS 深度比较出错）
-    const effectiveDepth = opts.maxDepth === 0 ? Number.MAX_SAFE_INTEGER : opts.maxDepth;
     const effectiveBreadth = opts.maxBreadth === 0 ? Number.MAX_SAFE_INTEGER : opts.maxBreadth;
 
     const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
@@ -1642,9 +1605,8 @@ export class RelationService {
     }
 
     while (queue.length > 0) {
-      const cur = queue.shift();
-      if (!cur) break;
-      if (cur.depth >= effectiveDepth) continue;
+      const cur = queue.shift()!;
+      if (cur.depth >= opts.maxDepth) continue;
       const neighbors: Array<{ id: string; kind: NodeKind; weight: number }> = [];
       if (cur.kind === 'person') {
         for (const e of ppByPerson.get(cur.id) ?? []) {
@@ -1695,14 +1657,7 @@ export class RelationService {
     const persons = snapshot.persons.filter(p => visited.has(p.id));
     const events = snapshot.events.filter(e => visited.has(e.id));
     const entities = snapshot.entities.filter(e => visited.has(e.id));
-    const edges = snapshot.edges.filter(e => {
-      if (e.kind === 'person-event') return visited.has(e.fromPersonId) && visited.has(e.toEventId);
-      if (e.kind === 'person-entity') return visited.has(e.fromPersonId) && visited.has(e.toEntityId);
-      if (e.kind === 'event-event') return visited.has(e.fromEventId) && visited.has(e.toEventId);
-      if (e.kind === 'event-entity') return visited.has(e.fromEventId) && visited.has(e.toEntityId);
-      if (e.kind === 'entity-entity') return visited.has(e.fromEntityId) && visited.has(e.toEntityId);
-      return visited.has(e.fromPersonId) && visited.has(e.toPersonId);
-    });
+    const edges = snapshot.edges.filter(e => edgeEndpoints(e).every(id => visited.has(id)));
     return { persons, events, entities, edges };
   }
 
@@ -1727,40 +1682,13 @@ export class RelationService {
       const n = personById.get(fromNodeId) ?? eventById.get(fromNodeId) ?? entityById.get(fromNodeId);
       return n ? { nodes: [n], edges: [] } : null;
     }
-    const adj = new Map<string, Array<{ next: string; edge: RelationEdge }>>();
-    const addAdj = (a: string, b: string, edge: RelationEdge) => {
-      const arr = adj.get(a);
-      if (arr) arr.push({ next: b, edge });
-      else adj.set(a, [{ next: b, edge }]);
-    };
-    for (const e of snapshot.edges) {
-      if (e.kind === 'person-event') {
-        addAdj(e.fromPersonId, e.toEventId, e);
-        addAdj(e.toEventId, e.fromPersonId, e);
-      } else if (e.kind === 'person-entity') {
-        addAdj(e.fromPersonId, e.toEntityId, e);
-        addAdj(e.toEntityId, e.fromPersonId, e);
-      } else if (e.kind === 'event-event') {
-        addAdj(e.fromEventId, e.toEventId, e);
-        if (!e.directed) addAdj(e.toEventId, e.fromEventId, e);
-      } else if (e.kind === 'event-entity') {
-        addAdj(e.fromEventId, e.toEntityId, e);
-        addAdj(e.toEntityId, e.fromEventId, e);
-      } else if (e.kind === 'entity-entity') {
-        addAdj(e.fromEntityId, e.toEntityId, e);
-        if (!e.directed) addAdj(e.toEntityId, e.fromEntityId, e);
-      } else {
-        addAdj(e.fromPersonId, e.toPersonId, e);
-        if (!e.directed) addAdj(e.toPersonId, e.fromPersonId, e);
-      }
-    }
+    const adj = pathAdjacency(snapshot.edges);
     const prev = new Map<string, { from: string; edge: RelationEdge }>();
     const visited = new Set<string>([fromNodeId]);
     const queue: Array<{ id: string; depth: number }> = [{ id: fromNodeId, depth: 0 }];
     let found = false;
     bfs: while (queue.length > 0) {
-      const cur = queue.shift();
-      if (!cur) break;
+      const cur = queue.shift()!;
       if (cur.depth >= maxDepth) continue;
       for (const { next, edge } of adj.get(cur.id) ?? []) {
         if (visited.has(next)) continue;
@@ -1778,8 +1706,7 @@ export class RelationService {
     const pathEdges: RelationEdge[] = [];
     let cursor = toNodeId;
     while (cursor !== fromNodeId) {
-      const p = prev.get(cursor);
-      if (!p) return null;
+      const p = prev.get(cursor)!;
       pathEdges.unshift(p.edge);
       pathNodeIds.unshift(p.from);
       cursor = p.from;
@@ -1886,18 +1813,18 @@ export class RelationService {
     };
     type CN = { node: PersonNode | EventNode | EntityNode; degree: number; aaContribution: number };
 
-    const empty = (score: number, katz: number, shortest: number | null) => ({
+    const empty = (score: number, shortest: number | null) => ({
       fromId: fromNodeId,
       toId: toNodeId,
       mode,
       score,
-      rawScore: katz,
-      katzScore: katz,
+      rawScore: score,
+      katzScore: score,
       commonNeighborsScore: 0,
       pathsConsidered: 0,
       shortestLength: shortest,
       directlyConnected: false,
-      forwardKatzScore: katz,
+      forwardKatzScore: score,
       backwardKatzScore: 0,
       topPaths: [] as TopPath[],
       commonNeighbors: [] as CN[],
@@ -1905,9 +1832,9 @@ export class RelationService {
 
     if (fromNodeId === toNodeId) {
       const present = !!nodeOf(fromNodeId);
-      return empty(present ? 1 : 0, present ? 1 : 0, present ? 0 : null);
+      return empty(present ? 1 : 0, present ? 0 : null);
     }
-    if (!nodeOf(fromNodeId) || !nodeOf(toNodeId)) return empty(0, 0, null);
+    if (!nodeOf(fromNodeId) || !nodeOf(toNodeId)) return empty(0, null);
 
     // ---- kind 缩放（待数据观察调整） ----
     const kindMultiplier = (kind: RelationEdge['kind']): number => {
@@ -1930,40 +1857,7 @@ export class RelationService {
     // ---- 邻接表（方向感知） ----
     // 桥型边：双向；主体边按 directed 字段决定。
     // commonNeighbors 也用同一张表，保持方向语义一致（单向声明的 admirer 不算共同邻居）。
-    const adj = new Map<string, Array<{ next: string; edge: RelationEdge }>>();
-    const addArc = (a: string, b: string, edge: RelationEdge) => {
-      const arr = adj.get(a);
-      if (arr) arr.push({ next: b, edge });
-      else adj.set(a, [{ next: b, edge }]);
-    };
-    const addBoth = (a: string, b: string, edge: RelationEdge) => {
-      addArc(a, b, edge);
-      addArc(b, a, edge);
-    };
-    for (const e of snapshot.edges) {
-      if (e.kind === 'person-event') addBoth(e.fromPersonId, e.toEventId, e);
-      else if (e.kind === 'person-entity') addBoth(e.fromPersonId, e.toEntityId, e);
-      else if (e.kind === 'event-entity') addBoth(e.fromEventId, e.toEntityId, e);
-      else {
-        // 主体边：person-person / event-event / entity-entity
-        const directed = e.directed !== false;
-        let f: string;
-        let t: string;
-        if (e.kind === 'person-person') {
-          f = e.fromPersonId;
-          t = e.toPersonId;
-        } else if (e.kind === 'event-event') {
-          f = e.fromEventId;
-          t = e.toEventId;
-        } else {
-          f = e.fromEntityId;
-          t = e.toEntityId;
-        }
-        if (directed) addArc(f, t, e);
-        else addBoth(f, t, e);
-      }
-    }
-
+    const adj = pathAdjacency(snapshot.edges);
     // ---- DFS 限深简单路径枚举 ----
     const enumPaths = (start: string, end: string) => {
       const result: Array<{ edges: RelationEdge[]; nodeIds: string[]; weightProduct: number }> = [];
@@ -2048,7 +1942,7 @@ export class RelationService {
     commonNeighborsList.sort((a, b) => b.aaContribution - a.aaContribution);
 
     if (forwardPaths.length === 0 && backwardPaths.length === 0 && commonNeighborsScore === 0) {
-      return empty(0, 0, null);
+      return empty(0, null);
     }
 
     // ---- 汇总 ----
@@ -2102,7 +1996,7 @@ export class RelationService {
   }
 
   /**
-   * 按关键词搜索事件（substring，标题 + summary，不区分大小写）。
+   * 在事件标题、别名和摘要中搜索关键词，不区分大小写。
    * - days：仅返回 lastReinforcedAt 在 N 天内的事件；0/未传 → 不限
    * - sessionScope：只在这个会话作用域的事件上搜（见 withinScope），在截断之前；未传 → 不限
    * - limit：返回上限（默认 20）
@@ -2121,7 +2015,7 @@ export class RelationService {
     const res = snapshot.events.filter(e => {
       if (e.lastReinforcedAt < cutoff) return false;
       if (!kw) return true;
-      const hay = `${e.title} ${e.summary ?? ''}`.toLowerCase();
+      const hay = `${e.title} ${e.summary ?? ''} ${(e.aliases ?? []).join(' ')}`.toLowerCase();
       return hay.includes(kw);
     });
     res.sort((a, b) => b.lastReinforcedAt - a.lastReinforcedAt);
@@ -2289,6 +2183,22 @@ export class RelationService {
     return this.track(() => this.runConsolidate(opts));
   }
 
+  // 模型推理不占写入队列。落笔前在队列内核对每个端点，核对和写入之间不能插入删除或合并。
+  @graphWrite
+  private async withLiveNodes(kind: 'entity' | 'event', ids: string[], write: () => Promise<void>): Promise<void> {
+    for (const id of ids) {
+      const node = kind === 'entity' ? await this.store.getEntity(id) : await this.store.getEvent(id);
+      if (!node || this.cleared) return;
+    }
+    await write();
+  }
+
+  private saveRejection(record: Omit<MergeRejectRecord, 'decidedAt'>) {
+    return this.withLiveNodes(record.kind, [record.aId, record.bId], () =>
+      this.store.saveMergeReject({ ...record, decidedAt: Date.now() }),
+    );
+  }
+
   private async runConsolidate(
     opts: {
       autoLink?: boolean;
@@ -2336,7 +2246,7 @@ export class RelationService {
         e =>
           e.kind === 'entity-entity' &&
           (e.relationType === 'part-of' || e.relationType === 'contains') &&
-          (e.evidence?.length ?? 0) >= 1 &&
+          e.evidence.length >= 1 &&
           ((e.fromEntityId === aId && e.toEntityId === bId) || (e.fromEntityId === bId && e.toEntityId === aId)),
       );
     const aliasCandidates: Array<{
@@ -2382,10 +2292,9 @@ export class RelationService {
         this.logger?.info(`[user-relation] consolidate LLM 否决合并${label} ${pair.aId} ↔ ${pair.bId}: ${v.reason}`);
       }
       // 落 negativeCache，避免下次 maintain 重复送 LLM（hierarchy 与 different 都阻断合并）
-      await this.store.saveMergeReject({
+      await this.saveRejection({
         ...pair,
         reason: v.hierarchy ? `hierarchy: ${v.reason}` : v.reason,
-        decidedAt: Date.now(),
         decidedBy,
         kind: 'entity',
       });
@@ -2396,9 +2305,24 @@ export class RelationService {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     // 这一轮的 embedding 提供者钉在开头选中的那一条登记上，中途换人不跟过去：两家的向量空间不同，不能混在一轮里比
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
-    /** 经模型确认真合并后留下的实体：库里标上待重写摘要，这一轮的重写没写成时下一轮补写 */
-    const markSummaryStale = (canonicalId: string) =>
-      this.writeBackEntityIfLive(snapshotEntityById.get(canonicalId)!, { summaryStale: true });
+    const mergeConfirmed = (aliasId: string, canonicalId: string, weight: number, description: string) =>
+      this.withLiveNodes('entity', [aliasId, canonicalId], async () => {
+        const existing = await this.findEntityEntityEdge(aliasId, canonicalId, 'is-alias-of', false);
+        if (existing) {
+          await this.mergeAlias({ aliasId, canonicalId, kind: 'entity' });
+        } else {
+          await this.insertEntityEdge({
+            fromEntityId: aliasId,
+            toEntityId: canonicalId,
+            relationType: 'is-alias-of',
+            directed: true,
+            weight,
+            description,
+          });
+          aliasEdgesCreated++;
+        }
+        await this.writeBackEntityIfLive(snapshotEntityById.get(canonicalId)!, { summaryStale: true });
+      });
 
     // ─── (1) 别名候选：实体之间 name/aliases 完全相同（不同 id）→ 高置信
     const entitiesByNormName = new Map<string, EntityNode[]>();
@@ -2479,38 +2403,7 @@ export class RelationService {
             snapshotEntityEdgeStats,
           );
           const aliasId = canonicalId === a.id ? b.id : a.id;
-          const exists = snapshot.edges.some(
-            e =>
-              e.kind === 'entity-entity' &&
-              e.relationType === 'is-alias-of' &&
-              ((e.fromEntityId === aliasId && e.toEntityId === canonicalId) ||
-                (e.fromEntityId === canonicalId && e.toEntityId === aliasId)),
-          );
-          if (!exists) {
-            const now = Date.now();
-            await this.store.upsertEdge({
-              id: globalThis.crypto.randomUUID(),
-              kind: 'entity-entity',
-              fromEntityId: aliasId,
-              toEntityId: canonicalId,
-              relationType: 'is-alias-of',
-              directed: true,
-              weight: 0.8,
-              description: 'consolidate 自动识别：名称/别名等价',
-              firstSeenAt: now,
-              lastReinforcedAt: now,
-              evidence: [],
-            });
-            aliasEdgesCreated++;
-          }
-          // 无条件触发真合并：即便 alias 边已存在（"路由+壳子"式的
-          // 半合并状态），也要把 alias 节点真正合并掉，确保收敛。mergeAlias 幂等：
-          // alias 节点已不存在 → 直接 no-op；还在 → 正常合并。
-          const mergeResult = await this.mergeAlias({ aliasId, canonicalId, kind: 'entity' });
-          await markSummaryStale(canonicalId);
-          if (mergeResult.aliasDeleted) {
-            this.logger?.info(`[user-relation] consolidate strict-equiv 真合并：${aliasId} → ${canonicalId}`);
-          }
+          await mergeConfirmed(aliasId, canonicalId, 0.8, 'consolidate 自动识别：名称/别名等价');
         }
       }
     }
@@ -2538,7 +2431,7 @@ export class RelationService {
     if (opts.autoLink && llmModel && opts.llm) {
       const entitiesByKind = new Map<string, EntityNode[]>();
       for (const e of snapshot.entities) {
-        const k = e.entityKind ?? 'topic';
+        const k = e.entityKind;
         if (!entitiesByKind.has(k)) entitiesByKind.set(k, []);
         entitiesByKind.get(k)!.push(e);
       }
@@ -2577,15 +2470,10 @@ export class RelationService {
             embedCache.set(en.id, null);
             return null;
           }
-          // 落笔核实况：en 是 pass 快照旧拷贝，节点可能已被本 pass 真合并删除——
-          // 死节点不写回（防复活）、不参与相似度召回，也**不写向量**：向量命名空间
-          // 只有按节点 key 的级联删除，死 uuid 的向量一旦写入永不可回收（~96KB/条）。
-          // hash 先于向量落盘的窗口由自愈路径兜底（hash 命中但取不到向量 → 重算）。
-          if (!(await this.writeBackEntityIfLive(en, { embeddingHash: expectedHash }))) {
+          if (!(await this.saveEmbedding('entity', en, vec, expectedHash))) {
             embedCache.set(en.id, null);
             return null;
           }
-          await this.store.upsertVector('entity', en.id, vec, expectedHash);
           en.embeddingHash = expectedHash;
           embedCache.set(en.id, vec);
           return vec;
@@ -2708,7 +2596,7 @@ export class RelationService {
           for (let j = i + 1; j < allEntities.length; j++) {
             const a = allEntities[i];
             const b = allEntities[j];
-            if ((a.entityKind ?? 'topic') === (b.entityKind ?? 'topic')) continue; // 同 kind 已被上方循环处理
+            if (a.entityKind === b.entityKind) continue; // 同 kind 已被上方循环处理
             const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
             if (reportedEntityPairs.has(k)) continue; // 精确同名段已覆盖
 
@@ -2734,8 +2622,8 @@ export class RelationService {
             if (!substring && !embedHit) continue;
             reportedEntityPairs.add(k);
 
-            const ak = a.entityKind ?? 'topic';
-            const bk = b.entityKind ?? 'topic';
+            const ak = a.entityKind;
+            const bk = b.entityKind;
             const reason = substring
               ? `跨 kind 子串包含（${ak}↔${bk}）：${a.name} ↔ ${b.name}`
               : `跨 kind embedding 相似（${ak}↔${bk}，cos=${(embedCos ?? 0).toFixed(2)}）：${a.name} ↔ ${b.name}`;
@@ -2761,7 +2649,7 @@ export class RelationService {
         const v = s
           ? {
               compositeScore: s.compositeScore,
-              neighbor: this._computeNeighborProfile(id, snapshot, 5),
+              neighbor: this._computeNeighborProfile(id, snapshot),
             }
           : null;
         scoreCache.set(id, v);
@@ -2873,129 +2761,90 @@ export class RelationService {
           // 把其他成员逐个合并到 canonical
           for (const memberId of members) {
             if (memberId === canonicalId) continue;
-            // 重新校验 canonical 仍存在（safety）
-            const stillExists = snapshot.entities.some(e => e.id === canonicalId);
-            if (!stillExists) break;
             const reason =
               reasonLookup.get(`${memberId}|${canonicalId}`) ??
               `consolidate 簇内传递闭包：${snapshotEntityById.get(memberId)?.name ?? memberId} ↔ ${snapshotEntityById.get(canonicalId)?.name ?? canonicalId}`;
-            // is-alias-of 边可能已存在（之前轮已建过），先查
-            const exists = snapshot.edges.some(
-              e =>
-                e.kind === 'entity-entity' &&
-                e.relationType === 'is-alias-of' &&
-                ((e.fromEntityId === memberId && e.toEntityId === canonicalId) ||
-                  (e.fromEntityId === canonicalId && e.toEntityId === memberId)),
-            );
-            if (!exists) {
-              const now = Date.now();
-              await this.store.upsertEdge({
-                id: globalThis.crypto.randomUUID(),
-                kind: 'entity-entity',
-                fromEntityId: memberId,
-                toEntityId: canonicalId,
-                relationType: 'is-alias-of',
-                directed: true,
-                weight: 0.7,
-                description: `consolidate LLM 确认：${reason}`,
-                firstSeenAt: now,
-                lastReinforcedAt: now,
-                evidence: [],
-              });
-              aliasEdgesCreated++;
-            }
-            const mergeResult = await this.mergeAlias({
-              aliasId: memberId,
-              canonicalId,
-              kind: 'entity',
-            });
-            await markSummaryStale(canonicalId);
-            if (mergeResult.aliasDeleted) {
-              this.logger?.info(`[user-relation] consolidate wide-recall 真合并：${memberId} → ${canonicalId}`);
-            }
+            await mergeConfirmed(memberId, canonicalId, 0.7, `consolidate LLM 确认：${reason}`);
           }
         }
       }
     }
 
-    // ─── 遗留数据整理共用快照刷新：(3)/(3b)/(3c) 一律基于**合并后的实况**重载 ───
-    // 旧形态用的是 pass 开头的快照，而 (1)/(1.5) 真合并已「保 id 改端点」重写/删除了边——
-    // 按旧端点重建 dedup key 会「删活边 + 把死端点写回」（端到端复现过：
-    // 事件对已删实体 X 的 part-of/about 两条边被折叠成指向死 X 的悬空边，
-    // 活的 事件→canonical 挂载净丢失，随后被 pruneOrphans 当幽灵边清掉）。
-    const normSnapshot = await this.store.loadAll();
+    // 角色边和事件实体边在同一轮写入中读取、折叠，防止删除或合并插入读写之间。
+    const summaryModel = await this.withGraph(async () => {
+      if (this.cleared) return;
+      const normSnapshot = await this.store.loadAll();
 
-    // ─── (3)(3b) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠（foldRoleEdges），只计真有边被并掉的组
-    const roleLinks = new Map<string, RoleEdge[]>();
-    for (const e of normSnapshot.edges) {
-      if (e.kind !== 'person-event' && e.kind !== 'person-entity') continue;
-      const k = edgeEndpoints(e).join('|');
-      if (!roleLinks.has(k)) roleLinks.set(k, []);
-      roleLinks.get(k)!.push(e);
-    }
-    for (const link of roleLinks.values()) {
-      const { kept, absorbed } = foldRoleEdges(link, new Set(link.map(e => e.role)));
-      if (absorbed.length === 0) continue;
-      await this.writeRoleFold(link, kept, absorbed);
-      eventEdgesNormalized++;
-    }
-
-    // ─── (3c) EventEntityEdge 遗留数据整理：同一 (event,entity) 仅保留最强关系
-    //   语义强度排序：part-of > related > about
-    //     · part-of = "属于/承载该实体"，是最强的结构性绑定
-    //     · related = "围绕/相关"，中等
-    //     · about   = "顺带提及"，最弱
-    //   规则：
-    //     · 同一 (event,entity) 下不应同时存在多种关系标注（"属于"已经包含了"关于"）
-    //     · 取强度最高的一条作为 keep，其它边的 evidence 合并进来后删除
-    //     · 若同强度有多条 → 取 weight 最大者
-    //     · weight 取所有被合并边的最大值（保留强化记录）
-    const eePairs = new Map<string, EventEntityEdge[]>();
-    for (const e of normSnapshot.edges) {
-      if (e.kind !== 'event-entity') continue;
-      const k = `${e.fromEventId}|${e.toEntityId}`;
-      if (!eePairs.has(k)) eePairs.set(k, []);
-      eePairs.get(k)!.push(e);
-    }
-    const eeStrength: Record<string, number> = { 'part-of': 3, related: 2, about: 1 };
-    for (const [, list] of eePairs.entries()) {
-      if (list.length < 2) continue;
-      // 选 keep：先按强度降序，强度相同按 weight 降序
-      list.sort((a, b) => {
-        const sa = eeStrength[a.relationType] ?? 0;
-        const sb = eeStrength[b.relationType] ?? 0;
-        if (sa !== sb) return sb - sa;
-        return (b.weight ?? 0) - (a.weight ?? 0);
-      });
-      const keep = list[0];
-      const drop = list.slice(1);
-      const seenMsgKey = new Set<string>(keep.evidence.map(evidenceKey));
-      const mergedEvidence = [...keep.evidence];
-      let maxWeight = keep.weight ?? 0;
-      for (const dup of drop) {
-        for (const ev of dup.evidence ?? []) {
-          const mk = evidenceKey(ev);
-          if (!seenMsgKey.has(mk)) {
-            seenMsgKey.add(mk);
-            mergedEvidence.push(ev);
-          }
-        }
-        if ((dup.weight ?? 0) > maxWeight) maxWeight = dup.weight ?? 0;
-        await this.store.deleteEdge(dup.id);
+      // ─── (3)(3b) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠（foldRoleEdges），只计真有边被并掉的组
+      const roleLinks = new Map<string, RoleEdge[]>();
+      for (const e of normSnapshot.edges) {
+        if (e.kind !== 'person-event' && e.kind !== 'person-entity') continue;
+        const k = edgeEndpoints(e).join('|');
+        if (!roleLinks.has(k)) roleLinks.set(k, []);
+        roleLinks.get(k)!.push(e);
       }
-      if (mergedEvidence.length !== keep.evidence.length || maxWeight !== (keep.weight ?? 0)) {
-        await this.store.upsertEdge({
-          ...keep,
-          evidence: trimEvidence(mergedEvidence),
-          weight: maxWeight,
-          lastReinforcedAt: Date.now(),
+      for (const link of roleLinks.values()) {
+        const { kept, absorbed } = foldRoleEdges(link, new Set(link.map(e => e.role)));
+        if (absorbed.length === 0) continue;
+        await this.writeRoleFold(link, kept, absorbed);
+        eventEdgesNormalized++;
+      }
+
+      // 同一事件和实体间按关系强度、权重选一条，保留全部证据与最大权重。
+      const eePairs = new Map<string, EventEntityEdge[]>();
+      for (const e of normSnapshot.edges) {
+        if (e.kind !== 'event-entity') continue;
+        const k = `${e.fromEventId}|${e.toEntityId}`;
+        if (!eePairs.has(k)) eePairs.set(k, []);
+        eePairs.get(k)!.push(e);
+      }
+      const eeStrength = new Map([
+        ['part-of', 3],
+        ['related', 2],
+        ['about', 1],
+      ]);
+      for (const [, list] of eePairs.entries()) {
+        if (list.length < 2) continue;
+        // 选 keep：先按强度降序，强度相同按 weight 降序
+        list.sort((a, b) => {
+          const sa = eeStrength.get(a.relationType) ?? 0;
+          const sb = eeStrength.get(b.relationType) ?? 0;
+          if (sa !== sb) return sb - sa;
+          return b.weight - a.weight;
         });
+        const keep = list[0];
+        const drop = list.slice(1);
+        const seenMsgKey = new Set<string>(keep.evidence.map(evidenceKey));
+        const mergedEvidence = [...keep.evidence];
+        let maxWeight = keep.weight;
+        for (const dup of drop) {
+          for (const ev of dup.evidence) {
+            const mk = evidenceKey(ev);
+            if (!seenMsgKey.has(mk)) {
+              seenMsgKey.add(mk);
+              mergedEvidence.push(ev);
+            }
+          }
+          maxWeight = Math.max(maxWeight, dup.weight);
+          await this.store.deleteEdge(dup.id);
+        }
+        if (mergedEvidence.length !== keep.evidence.length || maxWeight !== keep.weight) {
+          await this.store.upsertEdge({
+            ...keep,
+            evidence: trimEvidence(mergedEvidence),
+            weight: maxWeight,
+            decayBase: undefined,
+            lastReinforcedAt: Date.now(),
+          });
+        }
+        eventEdgesNormalized++;
       }
-      eventEdgesNormalized++;
-    }
+
+      if (llmModel && normSnapshot.entities.some(e => e.summaryStale)) return llmModel;
+    }, true);
 
     // (B) 合并后摘要重写：标着待重写的实体（这一轮与之前没写成的），基于最新 snapshot 收集它的别名/相关事件/相关人物
-    if (llmModel && opts.llm && normSnapshot.entities.some(e => e.summaryStale)) {
+    if (summaryModel) {
       const after = await this.store.loadAll();
       const entityById = new Map(after.entities.map(e => [e.id, e]));
       const personById = new Map(after.persons.map(p => [p.id, p]));
@@ -3038,7 +2887,7 @@ export class RelationService {
         }
         const newSummary = await rewriteEntitySummary(
           this.logger,
-          llmModel,
+          summaryModel,
           ent,
           {
             aliases: [...aliasSet].filter(a => a && a !== ent.name).slice(0, 10),
@@ -3092,15 +2941,17 @@ export class RelationService {
         const results = await inferEntityHierarchy(this.logger, llmModel, hierarchyCandidates, this.signal);
         for (const r of results) {
           if (!r.confirmed) continue;
-          await this.addEntityEntityEdge({
-            fromEntityId: r.childId,
-            toEntityId: r.parentId,
-            relationType: 'part-of',
-            directed: true,
-            weight: 0.7,
-            evidence: [],
+          await this.withLiveNodes('entity', [r.childId, r.parentId], async () => {
+            await this.addEntityEntityEdge({
+              fromEntityId: r.childId,
+              toEntityId: r.parentId,
+              relationType: 'part-of',
+              directed: true,
+              weight: 0.7,
+              evidence: [],
+            });
+            entityHierarchyEdgesCreated++;
           });
-          entityHierarchyEdgesCreated++;
         }
       }
     }
@@ -3131,7 +2982,7 @@ export class RelationService {
       const byKind = new Map<string, EntityNode[]>();
       for (const e of afterSnap.entities) {
         if (hasParent.has(e.id)) continue;
-        const k = e.entityKind ?? 'topic';
+        const k = e.entityKind;
         if (!byKind.has(k)) byKind.set(k, []);
         byKind.get(k)!.push(e);
       }
@@ -3182,30 +3033,36 @@ export class RelationService {
             );
             continue;
           }
-          const finalName = verdict.suggestedName ?? cluster.lcp;
-          // 再次按 finalName 检查（LLM 可能修正成已有名）
-          const dup = await this.findEntityByKindAndName(entityKind, finalName);
-          const parentEntity =
-            dup ??
-            (await this.createEntity({
-              name: finalName,
-              entityKind,
-              evidence: [],
-              summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
-            }));
-          if (!dup) lateralParentsCreated++;
-          for (const child of cluster.members) {
-            if (child.id === parentEntity.id) continue;
-            await this.addEntityEntityEdge({
-              fromEntityId: child.id,
-              toEntityId: parentEntity.id,
-              relationType: 'part-of',
-              directed: true,
-              weight: 0.7,
-              evidence: [],
-            });
-            lateralEdgesCreated++;
-          }
+          await this.withLiveNodes(
+            'entity',
+            cluster.members.map(n => n.id),
+            async () => {
+              const finalName = verdict.suggestedName ?? cluster.lcp;
+              // 再次按 finalName 检查（LLM 可能修正成已有名）
+              const dup = await this.findEntityByKindAndName(entityKind, finalName);
+              const parentEntity =
+                dup ??
+                (await this.createEntity({
+                  name: finalName,
+                  entityKind,
+                  evidence: [],
+                  summary: `consolidate 侧向推断：根据 ${cluster.members.length} 个子实体共同前缀建立。`,
+                }));
+              if (!dup) lateralParentsCreated++;
+              for (const child of cluster.members) {
+                if (child.id === parentEntity.id) continue;
+                await this.addEntityEntityEdge({
+                  fromEntityId: child.id,
+                  toEntityId: parentEntity.id,
+                  relationType: 'part-of',
+                  directed: true,
+                  weight: 0.7,
+                  evidence: [],
+                });
+                lateralEdgesCreated++;
+              }
+            },
+          );
         }
       }
     }
@@ -3343,8 +3200,8 @@ export class RelationService {
       const verdict = await verifyEventPair(llmModel, a, b, this.signal, {
         aEvidenceQuotes: evidenceQuotes(a),
         bEvidenceQuotes: evidenceQuotes(b),
-        aNeighbors: this._computeNeighborProfile(a.id, graph, 5),
-        bNeighbors: this._computeNeighborProfile(b.id, graph, 5),
+        aNeighbors: this._computeNeighborProfile(a.id, graph),
+        bNeighbors: this._computeNeighborProfile(b.id, graph),
         scores,
       });
       if (verdict.failed) {
@@ -3355,13 +3212,7 @@ export class RelationService {
       }
       if (!verdict.isSame) {
         llmRejected++;
-        await this.store.saveMergeReject({
-          ...pair,
-          reason: verdict.reason,
-          decidedAt: Date.now(),
-          decidedBy,
-          kind: 'event',
-        });
+        await this.saveRejection({ ...pair, reason: verdict.reason, decidedBy, kind: 'event' });
         logger?.info(
           `[user-relation] consolidate event LLM 否决 ${a.id}(${a.title.slice(0, 20)}) ↔ ${b.id}(${b.title.slice(0, 20)}): ${verdict.reason}`,
         );
@@ -3449,15 +3300,10 @@ export class RelationService {
           eventVecCache.set(ev.id, null);
           return null;
         }
-        // 落笔核实况：ev 是 pass 快照旧拷贝，节点可能在 embed 期间被并发删除（其他会话的
-        // 提取合并、写工具）——死节点不写回（防复活）、不参与召回，也不写向量：向量命名
-        // 空间只有按节点 key 的级联删除，死 uuid 的向量一旦写入永不可回收。
-        // hash 先于向量落盘的窗口由自愈路径兜底（hash 命中但取不到向量 → 重算）。
-        if (!(await this.writeBackEventIfLive(ev, { embeddingHash: expectedHash }))) {
+        if (!(await this.saveEmbedding('event', ev, vec, expectedHash))) {
           eventVecCache.set(ev.id, null);
           return null;
         }
-        await this.store.upsertVector('event', ev.id, vec, expectedHash);
         ev.embeddingHash = expectedHash;
         embeddedCount++;
         eventVecCache.set(ev.id, vec);
@@ -3727,10 +3573,7 @@ export class RelationService {
    * 关系边修正：LLM 发现某条边过弱 / 过强 / 是幻觉时调用。
    *
    * 设计原则（小破坏性 + 高效修正）：
-   * - **阶梯保护**：weight 越高越难物理删除，避免误删强关系
-   *   - weight ≥ 0.5：只允许 weaken；想 remove 需先反复 weaken 到 < 0.5
-   *   - 0.3 ≤ weight < 0.5：可 weaken 或 remove
-   *   - weight < 0.3：自由（含 strengthen 重建）
+   * - **删除保护**：只有证据不足五条且权重低于 0.5 的边可直接删除。
    * - **alias 边禁操作**：实体之间、事件之间的 is-alias-of 是结构性边，
    *   修改会破坏 mergeAlias 不变量。alias 边目前没有纠错入口（splitAlias 只处理 entity.aliases 字符串）。
    * - **必填 reason**（≤80 字），写入 weightHistory[] 留痕
@@ -3772,7 +3615,7 @@ export class RelationService {
     const prevWeight = edge.weight;
 
     if (opts.action === 'remove') {
-      // 阶梯保护
+      this.assertEdgeEvidence(edge);
       if (prevWeight >= 0.5) {
         throw new Error(
           `correctEdge: edge.weight=${prevWeight.toFixed(2)} ≥ 0.5，禁止直接 remove。请先用 weaken 把权重降到 < 0.5（建议反复 weaken 直至 < 0.3 再 remove）。`,
@@ -3800,6 +3643,7 @@ export class RelationService {
     const updated = {
       ...edge,
       weight: newWeight,
+      decayBase: undefined,
       lastReinforcedAt: now,
       weightHistory: [...(edge.weightHistory ?? []), audit],
     } as RelationEdge;
@@ -3848,7 +3692,7 @@ export class RelationService {
       opts.kind === 'entity'
         ? { kind: opts.kind, ...findPair(snapshot.entities) }
         : { kind: opts.kind, ...findPair(snapshot.events) };
-    if (!pair.alias || !pair.canonical) return noop;
+    if (!pair.alias || !pair.canonical || this.cleared) return noop;
 
     // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测；角色边不按键，收同一人在 canonical 上已有的那几条
     const byKey = new Map<string, RelationEdge>();
@@ -3873,9 +3717,12 @@ export class RelationService {
 
       // 保留 alias↔canonical 的 alias 标记边自身；必要时翻转方向到 alias→canonical
       if (isAliasMarkerEdge(e) && edgeReferences(e, canonicalId, opts.kind)) {
-        if (!isAliasEdgeDirectionCorrect(e, aliasId, canonicalId)) {
-          const flipped = flipDirectedEdge(e, aliasId, canonicalId);
-          if (flipped) await this.store.upsertEdge(flipped);
+        if (edgeEndpoints(e)[0] !== aliasId) {
+          await this.store.upsertEdge(
+            e.kind === 'entity-entity'
+              ? { ...e, fromEntityId: aliasId, toEntityId: canonicalId }
+              : { ...e, fromEventId: aliasId, toEventId: canonicalId },
+          );
         }
         continue;
       }
@@ -3919,9 +3766,6 @@ export class RelationService {
       edgesRewritten += moved.filter(e => !absorbed.includes(e)).length;
       edgesMerged += absorbed.length;
     }
-
-    // 清理涉及 aliasId 的 mergeReject 缓存：alias id 即将被吸收，旧缓存对未来无意义
-    await this.store.deleteMergeRejectsByNode(aliasId);
 
     // 节点名称与证据都迁入主节点，按来源会话读图仍能找到迁移后的边。
     const [aliasName, canonicalName] =
@@ -3969,7 +3813,7 @@ export class RelationService {
     if (opts.kind === 'event') {
       const node = await this.store.getEvent(opts.id);
       if (!node) throw new Error(`deleteNode: event ${opts.id} 不存在`);
-      this._assertNodeDeletable(node.weight, node.evidence?.length ?? 0, node.title);
+      this._assertNodeDeletable(node.weight, node.evidence.length, node.title);
       const { deletedEdges } = await this.store.deleteEventCascade(opts.id);
       this._audit(
         `[user-relation][AUDIT] deleteNode event id=${opts.id} title="${node.title}" by=${by} reason="${reason}" edges=${deletedEdges}`,
@@ -3978,7 +3822,7 @@ export class RelationService {
     }
     const node = await this.store.getEntity(opts.id);
     if (!node) throw new Error(`deleteNode: entity ${opts.id} 不存在`);
-    this._assertNodeDeletable(node.weight, node.evidence?.length ?? 0, node.name);
+    this._assertNodeDeletable(node.weight, node.evidence.length, node.name);
     const { deletedEdges } = await this.store.deleteEntityCascade(opts.id);
     this._audit(
       `[user-relation][AUDIT] deleteNode entity id=${opts.id} name="${node.name}" by=${by} reason="${reason}" edges=${deletedEdges}`,
@@ -4014,7 +3858,7 @@ export class RelationService {
     description: string,
   ): Promise<'built' | 'exists' | 'skipped-dead'> {
     const [child, parent] = await Promise.all([this.store.getEntity(childId), this.store.getEntity(parentId)]);
-    if (!child || !parent) return 'skipped-dead';
+    if (!child || !parent || this.cleared) return 'skipped-dead';
     const snapshot = await this.store.loadAll();
     const existing = snapshot.edges.some(
       e =>
@@ -4032,6 +3876,11 @@ export class RelationService {
       description: description.slice(0, 80),
     });
     return 'built';
+  }
+
+  private assertEdgeEvidence(edge: RelationEdge) {
+    if (edge.evidence.length >= 5)
+      throw new Error(`边 evidence ${edge.evidence.length} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
   }
 
   /**
@@ -4053,17 +3902,15 @@ export class RelationService {
     if (isAliasMarkerEdge(edge)) {
       throw new Error('alias 边（is-alias-of）禁止删除——会破坏别名合并。请走 /relation cleanup 人工命令。');
     }
-    if ((edge.weight ?? 0) >= 0.8) {
-      throw new Error(`边权重 ${(edge.weight ?? 0).toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);
+    if (edge.weight >= 0.8) {
+      throw new Error(`边权重 ${edge.weight.toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);
     }
-    if ((edge.evidence?.length ?? 0) >= 5) {
-      throw new Error(`边 evidence ${edge.evidence?.length ?? 0} ≥ 5（强边保护）。证据充足的边不允许直接删除。`);
-    }
+    this.assertEdgeEvidence(edge);
     await this.store.deleteEdge(opts.edgeId);
     this._audit(
       `[user-relation][AUDIT] deleteEdge id=${opts.edgeId} kind=${edge.kind} relationType=${rt} weight=${edge.weight} by=${by} reason="${reason}"`,
     );
-    return { edgeId: opts.edgeId, kind: edge.kind, relationType: rt, weight: edge.weight ?? 0 };
+    return { edgeId: opts.edgeId, kind: edge.kind, relationType: rt, weight: edge.weight };
   }
 
   /**
@@ -4151,10 +3998,6 @@ export class RelationService {
     const reason = opts.reason?.trim().slice(0, 120);
     if (!reason) throw new Error('changeEntityKind: reason 必填');
     const by = opts.by ?? 'manual';
-    const valid: EntityKind[] = ['topic', 'place', 'thing', 'work'];
-    if (!valid.includes(opts.newKind)) {
-      throw new Error(`changeEntityKind: newKind 必须是 ${valid.join('/')}`);
-    }
     const node = await this.store.getEntity(opts.entityId);
     if (!node) throw new Error(`changeEntityKind: entity ${opts.entityId} 不存在`);
     const from = node.entityKind;
@@ -4221,40 +4064,30 @@ export class RelationService {
    *   - pagerankFresh: false=节点从未参与过 PR 计算（lastPageRankAt=0），pagerank=0 不代表"边缘"
    *   - 其它字段：相关邻居计数 / 入边权 / pagerank 快照 / evidence 数 / 距上次强化天数
    *
-   * 复杂度：O(N) 全图扫描，N=节点总数（几百到几千可接受；如果发现卡顿可加节点缓存）。
+   * 全图统计后按综合分排序一次，同类排名沿用该顺序。
    */
   async computeNodeScore(
     nodeId: string,
     /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
     _snapshot?: RelationGraphSnapshot,
-  ): Promise<{
-    nodeId: string;
-    kind: 'person' | 'event' | 'entity';
-    name: string;
-    relatedPeople: number;
-    relatedEvents: number;
-    relatedEntities: number;
-    maxIncomingEdgeWeight: number;
-    avgIncomingEdgeWeight: number;
-    pagerank: number;
-    pagerankFresh: boolean;
-    evidenceCount: number;
-    daysSinceLastReinforced: number;
-    compositeScore: number;
-    tier: 'core' | 'active' | 'normal' | 'edge';
-    rankInKind: string;
-    rankInGlobal: string;
-    percentileInKind: number;
-    percentileInGlobal: number;
-  } | null> {
+  ): Promise<
+    | (NodeScore & {
+        tier: 'core' | 'active' | 'normal' | 'edge';
+        rankInKind: string;
+        rankInGlobal: string;
+        percentileInKind: number;
+        percentileInGlobal: number;
+      })
+    | null
+  > {
     const snap = _snapshot ?? (await this.store.loadAll());
     const target = this._computeSingleNodeScore(nodeId, snap);
     if (!target) return null;
 
     // 全图排名：对每个节点算一次 compositeScore 并按 kind/全局排序。
     const allScores = this._scoreAllNodes(snap);
-    const sameKind = allScores.filter(s => s.kind === target.kind).sort((a, b) => b.score - a.score);
     allScores.sort((a, b) => b.score - a.score);
+    const sameKind = allScores.filter(s => s.kind === target.kind);
     const rankK = sameKind.findIndex(s => s.id === nodeId) + 1;
     const rankG = allScores.findIndex(s => s.id === nodeId) + 1;
     const percentileInKind =
@@ -4277,13 +4110,8 @@ export class RelationService {
    * 内部：对全图每个节点（人 / 事件 / 实体）各算一次 compositeScore（不含排名）。
    * computeNodeScore 用全图得分计算排名和百分位。
    */
-  _scoreAllNodes(snap: {
-    persons: PersonNode[];
-    events: EventNode[];
-    entities: EntityNode[];
-    edges: RelationEdge[];
-  }): Array<{ id: string; kind: 'person' | 'event' | 'entity'; score: number }> {
-    const all: Array<{ id: string; kind: 'person' | 'event' | 'entity'; score: number }> = [];
+  _scoreAllNodes(snap: RelationGraphSnapshot) {
+    const all: Array<{ id: string; kind: NodeKind; score: number }> = [];
     for (const p of snap.persons) {
       const s = this._computeSingleNodeScore(p.id, snap);
       if (s) all.push({ id: p.id, kind: 'person', score: s.compositeScore });
@@ -4302,24 +4130,7 @@ export class RelationService {
   /**
    * 内部：单节点综合分计算（不含排名）。computeNodeScore、_scoreAllNodes 与 consolidate 宽召回复用。
    */
-  _computeSingleNodeScore(
-    nodeId: string,
-    snap: { persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] },
-  ): {
-    nodeId: string;
-    kind: 'person' | 'event' | 'entity';
-    name: string;
-    relatedPeople: number;
-    relatedEvents: number;
-    relatedEntities: number;
-    maxIncomingEdgeWeight: number;
-    avgIncomingEdgeWeight: number;
-    pagerank: number;
-    pagerankFresh: boolean;
-    evidenceCount: number;
-    daysSinceLastReinforced: number;
-    compositeScore: number;
-  } | null {
+  _computeSingleNodeScore(nodeId: string, snap: RelationGraphSnapshot): NodeScore | null {
     let kind: 'person' | 'event' | 'entity' | null = null;
     let name = '';
     let evidenceCount = 0;
@@ -4420,18 +4231,7 @@ export class RelationService {
    * - 名字截断到 24 字以控制 prompt 体积
    * - 命中不存在的 otherId（被删/孤立）→ 跳过
    */
-  _computeNeighborProfile(
-    nodeId: string,
-    snap: { persons: PersonNode[]; events: EventNode[]; entities: EntityNode[]; edges: RelationEdge[] },
-    topK = 5,
-  ): {
-    peopleCount: number;
-    eventCount: number;
-    entityCount: number;
-    topPeople: Array<{ name: string; weight: number }>;
-    topEvents: Array<{ name: string; weight: number }>;
-    topEntities: Array<{ name: string; weight: number }>;
-  } {
+  _computeNeighborProfile(nodeId: string, snap: RelationGraphSnapshot, topK = 5): PairNeighborProfile {
     const personMap = new Map(snap.persons.map(p => [p.id, p] as const));
     const eventMap = new Map(snap.events.map(e => [e.id, e] as const));
     const entityMap = new Map(snap.entities.map(e => [e.id, e] as const));
@@ -4506,22 +4306,8 @@ export class RelationService {
     name: string;
     outTotal: number;
     inTotal: number;
-    outByType: Record<
-      string,
-      {
-        count: number;
-        totalWeight: number;
-        top: Array<{ otherId: string; otherName: string; weight: number; kind: 'person' | 'event' | 'entity' }>;
-      }
-    >;
-    inByType: Record<
-      string,
-      {
-        count: number;
-        totalWeight: number;
-        top: Array<{ otherId: string; otherName: string; weight: number; kind: 'person' | 'event' | 'entity' }>;
-      }
-    >;
+    outByType: DirectionStats;
+    inByType: DirectionStats;
     dominance: 'outgoing' | 'incoming' | 'balanced';
     fanIdolHint: { fansCount: number; idolsCount: number; verdict: 'idol-leaning' | 'fan-leaning' | 'mutual' | 'none' };
   } | null> {
@@ -4561,63 +4347,35 @@ export class RelationService {
       return snap.entities.find(e => e.id === id)?.name ?? id;
     };
 
-    type Bucket = Map<
-      string,
-      { count: number; totalWeight: number; items: Array<{ otherId: string; weight: number }> }
-    >;
+    type Bucket = Map<string, { totalWeight: number; items: Array<{ otherId: string; weight: number }> }>;
     const outBuckets: Bucket = new Map();
     const inBuckets: Bucket = new Map();
 
     const add = (bucket: Bucket, relType: string, otherId: string, weight: number): void => {
       let b = bucket.get(relType);
       if (!b) {
-        b = { count: 0, totalWeight: 0, items: [] };
+        b = { totalWeight: 0, items: [] };
         bucket.set(relType, b);
       }
-      b.count += 1;
       b.totalWeight += weight;
       b.items.push({ otherId, weight });
     };
 
     for (const e of snap.edges) {
-      // 仅有向的主体边
-      if (e.kind === 'person-person' && e.directed) {
-        if (e.fromPersonId === nodeId) add(outBuckets, e.relationType, e.toPersonId, e.weight ?? 0);
-        else if (e.toPersonId === nodeId) add(inBuckets, e.relationType, e.fromPersonId, e.weight ?? 0);
-      } else if (e.kind === 'event-event' && e.directed) {
-        if (e.fromEventId === nodeId) add(outBuckets, e.relationType, e.toEventId, e.weight ?? 0);
-        else if (e.toEventId === nodeId) add(inBuckets, e.relationType, e.fromEventId, e.weight ?? 0);
-      } else if (e.kind === 'entity-entity' && e.directed) {
-        if (e.fromEntityId === nodeId) add(outBuckets, e.relationType, e.toEntityId, e.weight ?? 0);
-        else if (e.toEntityId === nodeId) add(inBuckets, e.relationType, e.fromEntityId, e.weight ?? 0);
-      }
+      if (!('directed' in e) || !e.directed || e.kind === 'event-entity') continue;
+      const other = getEdgeOtherEnd(e, nodeId);
+      if (other) add(other.isIncoming ? inBuckets : outBuckets, e.relationType, other.otherId, e.weight);
     }
 
-    const serialize = (
-      bucket: Bucket,
-    ): Record<
-      string,
-      {
-        count: number;
-        totalWeight: number;
-        top: Array<{ otherId: string; otherName: string; weight: number; kind: 'person' | 'event' | 'entity' }>;
-      }
-    > => {
-      const out: Record<
-        string,
-        {
-          count: number;
-          totalWeight: number;
-          top: Array<{ otherId: string; otherName: string; weight: number; kind: 'person' | 'event' | 'entity' }>;
-        }
-      > = {};
+    const serialize = (bucket: Bucket): DirectionStats => {
+      const out: DirectionStats = {};
       for (const [relType, b] of bucket) {
         const sorted = b.items
           .slice()
           .sort((a, c) => c.weight - a.weight)
           .slice(0, topPerType);
         out[relType] = {
-          count: b.count,
+          count: b.items.length,
           totalWeight: Number(b.totalWeight.toFixed(4)),
           top: sorted
             .map(it => {
@@ -4638,16 +4396,16 @@ export class RelationService {
 
     let outTotal = 0;
     let inTotal = 0;
-    for (const b of outBuckets.values()) outTotal += b.count;
-    for (const b of inBuckets.values()) inTotal += b.count;
+    for (const b of outBuckets.values()) outTotal += b.items.length;
+    for (const b of inBuckets.values()) inTotal += b.items.length;
 
     let dominance: 'outgoing' | 'incoming' | 'balanced' = 'balanced';
     if (outTotal - inTotal >= 2 && outTotal >= 1.5 * Math.max(1, inTotal)) dominance = 'outgoing';
     else if (inTotal - outTotal >= 2 && inTotal >= 1.5 * Math.max(1, outTotal)) dominance = 'incoming';
 
-    const fansCount = inBuckets.get('admirer')?.count ?? 0;
-    const idolsCount = outBuckets.get('admirer')?.count ?? 0;
-    let verdict: 'idol-leaning' | 'fan-leaning' | 'mutual' | 'none' = 'none';
+    const fansCount = inBuckets.get('admirer')?.items.length ?? 0;
+    const idolsCount = outBuckets.get('admirer')?.items.length ?? 0;
+    let verdict: 'idol-leaning' | 'fan-leaning' | 'mutual' | 'none';
     if (fansCount === 0 && idolsCount === 0) verdict = 'none';
     else if (fansCount >= idolsCount + 2) verdict = 'idol-leaning';
     else if (idolsCount >= fansCount + 2) verdict = 'fan-leaning';
@@ -4822,22 +4580,7 @@ export class RelationService {
     const alg: 'louvain' | 'leiden' | 'slpa' = opts?.algorithm ?? 'louvain';
     const resolutionMode: 'auto' | 'explicit' | 'default' =
       opts?.resolution === 'auto' ? 'auto' : opts?.resolution !== undefined ? 'explicit' : 'default';
-    const resolution = opts?.resolution === 'auto' ? computeAdaptiveResolution(snap) : opts?.resolution;
-    const effectiveResolution: number | null = alg === 'slpa' ? null : (resolution ?? 1.0);
-    // 统一到 Map<nodeId, CommunityMembership[]>（按 weight 降序，memberships[0] = 主社群）
-    let memberships: Map<string, CommunityMembership[]>;
-    if (alg === 'slpa') {
-      memberships = computeSlpa(snap);
-    } else {
-      const com = alg === 'leiden' ? computeLeiden(snap, { resolution }) : computeLouvain(snap, { resolution });
-      memberships = new Map();
-      for (const [id, cid] of com) memberships.set(id, [{ id: cid, weight: 1 }]);
-    }
-    // 主社群映射（用于分组与 modularity 近似计算）
-    const primary = new Map<string, string>();
-    for (const [id, list] of memberships) {
-      if (list.length > 0) primary.set(id, list[0].id);
-    }
+    const { memberships, primary, effectiveResolution } = discoverCommunities(snap, alg, opts?.resolution);
     const modularity = computeModularity(snap, primary);
 
     // topN 解析（保持原逻辑）
@@ -4876,11 +4619,6 @@ export class RelationService {
       }
       personsInScope = snap.persons.filter(p => scopePersonIds.has(p.id));
     }
-    const inScopePerson = (p: (typeof snap.persons)[number]): boolean => {
-      if (!scope) return true;
-      return personsInScope.includes(p);
-    };
-
     // 按 community 分组（用 primary 主社群，避免一节点重复列在多社群）
     const personsByCom = new Map<string, typeof personsInScope>();
     const eventsByCom = new Map<string, typeof eventsInScope>();
@@ -4910,13 +4648,9 @@ export class RelationService {
     allCommunityIds.sort((a, b) => (personsByCom.get(b)?.length ?? 0) - (personsByCom.get(a)?.length ?? 0));
 
     const communities = allCommunityIds.map(cid => {
-      const members = (personsByCom.get(cid) ?? [])
-        .slice()
-        .sort((a, b) => (b.lastPageRank ?? 0) - (a.lastPageRank ?? 0));
-      const topics = (entitiesByCom.get(cid) ?? [])
-        .slice()
-        .sort((a, b) => (b.lastPageRank ?? 0) - (a.lastPageRank ?? 0));
-      const events = (eventsByCom.get(cid) ?? []).slice().sort((a, b) => b.weight - a.weight);
+      const members = (personsByCom.get(cid) ?? []).sort((a, b) => (b.lastPageRank ?? 0) - (a.lastPageRank ?? 0));
+      const topics = (entitiesByCom.get(cid) ?? []).sort((a, b) => (b.lastPageRank ?? 0) - (a.lastPageRank ?? 0));
+      const events = (eventsByCom.get(cid) ?? []).sort((a, b) => b.weight - a.weight);
       const comTotal = members.length + topics.length + events.length;
       const perComTopN = useAdaptive ? adaptiveTopN(comTotal) : fixedCap;
       return {
@@ -4964,42 +4698,25 @@ export class RelationService {
       const mb = ensureNbrs(b);
       mb.set(a, (mb.get(a) ?? 0) + w);
     };
-    // 直连 person-person
-    for (const e of snap.edges) {
-      if (e.kind === 'person-person') {
-        addNbr(e.fromPersonId, e.toPersonId, Math.max(e.weight ?? 0.5, 0.05));
-      }
-    }
-    // 通过 event 二跳：同 event 下任意两人配对
     const personsByEvent = new Map<string, Array<{ id: string; w: number }>>();
-    for (const e of snap.edges) {
-      if (e.kind === 'person-event') {
-        const arr = personsByEvent.get(e.toEventId) ?? [];
-        arr.push({ id: e.fromPersonId, w: Math.max(e.weight ?? 0.5, 0.05) });
-        personsByEvent.set(e.toEventId, arr);
-      }
-    }
-    for (const arr of personsByEvent.values()) {
-      for (let i = 0; i < arr.length; i++) {
-        for (let j = i + 1; j < arr.length; j++) {
-          // 二跳边权取两端 min（更保守，避免热点事件把边权放大）
-          addNbr(arr[i].id, arr[j].id, Math.min(arr[i].w, arr[j].w));
-        }
-      }
-    }
-    // 通过 entity 二跳：同 entity 下任意两人配对
     const personsByEntity = new Map<string, Array<{ id: string; w: number }>>();
     for (const e of snap.edges) {
-      if (e.kind === 'person-entity') {
-        const arr = personsByEntity.get(e.toEntityId) ?? [];
-        arr.push({ id: e.fromPersonId, w: Math.max(e.weight ?? 0.5, 0.05) });
-        personsByEntity.set(e.toEntityId, arr);
+      const w = Math.max(e.weight, 0.05);
+      if (e.kind === 'person-person') addNbr(e.fromPersonId, e.toPersonId, w);
+      else if (e.kind === 'person-event' || e.kind === 'person-entity') {
+        const index = e.kind === 'person-event' ? personsByEvent : personsByEntity;
+        const group = edgeEndpoints(e)[1];
+        const arr = index.get(group) ?? [];
+        arr.push({ id: e.fromPersonId, w });
+        index.set(group, arr);
       }
     }
-    for (const arr of personsByEntity.values()) {
-      for (let i = 0; i < arr.length; i++) {
-        for (let j = i + 1; j < arr.length; j++) {
-          addNbr(arr[i].id, arr[j].id, Math.min(arr[i].w, arr[j].w));
+    for (const index of [personsByEvent, personsByEntity]) {
+      for (const arr of index.values()) {
+        for (let i = 0; i < arr.length; i++) {
+          for (let j = i + 1; j < arr.length; j++) {
+            addNbr(arr[i].id, arr[j].id, Math.min(arr[i].w, arr[j].w));
+          }
         }
       }
     }
@@ -5015,7 +4732,7 @@ export class RelationService {
     for (const [pid, nbrs] of personNbrs) {
       const p = personById.get(pid);
       if (!p) continue;
-      if (scope && !inScopePerson(p)) continue;
+      if (scope && !personsInScope.includes(p)) continue;
       const myList = memberships.get(pid) ?? [];
       if (myList.length === 0) continue;
       const myCom = new Set(myList.map(m => m.id));
@@ -5048,9 +4765,7 @@ export class RelationService {
       return sb - sa;
     });
 
-    const bridgesTopN = useAdaptive
-      ? Math.max(3, Math.ceil(Math.log2(Math.max(personsInScope.length, 1) + 1)))
-      : fixedCap;
+    const bridgesTopN = useAdaptive ? adaptiveTopN(personsInScope.length) : fixedCap;
 
     return {
       algorithm: alg,

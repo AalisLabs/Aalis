@@ -46,7 +46,13 @@ async function chatText(
   temperature: number,
   signal?: AbortSignal,
 ) {
-  const { content } = await model.chat({ messages, temperature, think: model.thinking?.background, signal });
+  const { content, finishReason } = await model.chat({
+    messages,
+    temperature,
+    think: model.thinking?.background,
+    signal,
+  });
+  if (finishReason === 'length') throw new Error('整理模型输出被截断');
   return typeof content === 'string' ? content : JSON.stringify(content);
 }
 

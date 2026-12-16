@@ -129,7 +129,7 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
     await host.hooks.use.run('memory:clear', data, async () => {});
     return data.results;
   };
-  return { mem, cmd, llm: llmStub, inbound, clearAll };
+  return { host, mem, cmd, llm: llmStub, inbound, clearAll };
 }
 
 const factTexts = (doc: Record<string, unknown> | undefined) =>
@@ -194,17 +194,18 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
     expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toEqual(['事实二', '喜欢狗']);
   });
 
-  it('对照：update 引用快照里本就没有的 id（LLM 编造）仍按新增写入', async () => {
+  it('更新事实保留已有编号，未知编号按新增处理并按类别补时效', async () => {
     const { mem, llm, inbound } = await setup(
       { extractEveryNMessages: 1 },
       {
         update: [
-          { id: 'zz-made-up', text: '喜欢鸟', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢鸟' },
+          { id: 'f1', text: '喜欢猫', sourceQuote: '我喜欢猫' },
+          { id: 'zz-made-up', text: '喜欢鸟', category: '兴趣爱好', sourceQuote: '我喜欢鸟' },
         ],
         add: [{ text: '喜欢鱼', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢鱼' }],
       },
     );
-    const line = said('我喜欢鸟，我喜欢鱼');
+    const line = said('我喜欢猫，我喜欢鸟，我喜欢鱼');
     await mem.saveMessage(SESSION, line);
     await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: [{ id: 'f1', text: '事实一', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
@@ -215,7 +216,11 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
     await llm.entered;
     llm.release();
     await vi.waitFor(async () => expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toContain('喜欢鱼'));
-    expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toEqual(['事实一', '喜欢鸟', '喜欢鱼']);
+    expect((await mem.getMetadata(PROFILE_NS, 'onebot:u1'))?.facts).toMatchObject([
+      { id: 'f1', text: '喜欢猫', observedAt: 1 },
+      { text: '喜欢鸟', temporality: 'permanent' },
+      { text: '喜欢鱼' },
+    ]);
   });
 
   it('对照：合并后超过 maxFactsPerUser，按 updatedAt 淘汰最久未更新的', async () => {
@@ -237,4 +242,19 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
     await vi.waitFor(async () => expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toContain('喜欢鱼'));
     expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toEqual([...seeded.slice(1), '喜欢鱼']);
   });
+});
+
+it('删除会话后丢弃正在提取的事实', async () => {
+  const { host, mem, inbound, llm } = await setup(
+    { extractEveryNMessages: 1 },
+    { add: [{ text: '喜欢猫', temporality: 'permanent', sourceQuote: '我喜欢猫' }] },
+  );
+  const message = said('我喜欢猫');
+  await mem.saveMessage(SESSION, message);
+  await inbound(message);
+  await llm.entered;
+  await host.events.use.emit('session:deleted', SESSION);
+  llm.release();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toEqual([]);
 });

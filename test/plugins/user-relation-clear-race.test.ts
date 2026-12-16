@@ -3,6 +3,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -158,24 +159,43 @@ describe('user-relation: 批量回写期间清空关系图，不得部分复活'
     expect(await graphSize(service)).toEqual(EMPTY);
   });
 
-  it('清空已开始、尚未提交时启动 rewriteWeights：读到的清空前全图在清空完成后不写回', async () => {
-    const { store, service, onceAfterSave, onCommit } = await makeWorld();
-    await seedGraph(service, store, Date.now() - 100 * 86_400_000);
+  it.each([true, false])('清空期间取得的人物在提交结束后不能写回，提交成功为 %s', async success => {
+    const { store, service, onCommit } = await makeWorld();
+    await service.observePerson('test', 'u', '原名');
+    const entered = deferred(),
+      release = deferred();
+    onCommit({
+      before: async () => {
+        entered.resolve();
+        await release.promise;
+        if (!success) throw new Error('提交失败');
+      },
+    });
+    const clearing = store.clearAll(silentLogger());
+    await entered.promise;
+    await store.operation(async () => {
+      const person = await store.getPerson('test', 'u');
+      if (!person) throw new Error('未读到清空前的人物');
+      const write = () => store.upsertPerson({ ...person, displayName: '新名' });
+      await expect(write()).rejects.toThrow(/清空/);
+      release.resolve();
+      if (success) await clearing;
+      else await expect(clearing).rejects.toThrow(/提交失败/);
+      await expect(write()).rejects.toThrow(/清空/);
+    });
+    expect((await store.getPerson('test', 'u'))?.displayName).toBe(success ? undefined : '原名');
+  });
 
+  it('清空尚未提交时，衰减回写三类计数均为零', async () => {
+    const { store, service, onCommit } = await makeWorld();
+    await seedGraph(service, store, Date.now() - 100 * 86_400_000);
     let releaseCommit!: () => void;
     const held = new Promise<void>(r => (releaseCommit = r));
     onCommit({ before: () => held });
     const clearing = store.clearAll({ info() {} });
-    // 回写写完第一个事件时放行提交并等清空完成：此后的写入都落在清空之后
-    onceAfterSave(
-      key => key.startsWith('event:'),
-      async () => {
-        releaseCommit();
-        await clearing;
-      },
-    );
-    await service.rewriteWeights({ halfLifeDays: 30, floor: 0.3 });
-
+    const report = await service.rewriteWeights({ halfLifeDays: 30, floor: 0.3 });
+    releaseCommit();
+    expect(report).toMatchObject({ events: 0, entities: 0, edges: 0 });
     expect(await clearing).toBeGreaterThan(0);
     expect(await graphSize(service)).toEqual(EMPTY);
   });

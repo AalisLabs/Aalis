@@ -258,11 +258,8 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     await store.upsertEntity(entityNode('zz-orphan', '孤立的实体'));
     const gate = deferred<void>();
     let reached = false;
-    const remove = RelationStore.prototype.deleteEntityCascade;
-    vi.spyOn(RelationStore.prototype, 'deleteEntityCascade').mockImplementation(async function (
-      this: RelationStore,
-      ...args
-    ) {
+    const remove = RelationStore.prototype.deleteEntity;
+    vi.spyOn(RelationStore.prototype, 'deleteEntity').mockImplementation(async function (this: RelationStore, ...args) {
       order.push('写入开始');
       reached = true;
       await gate.promise;
@@ -333,11 +330,8 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       order.push('写入');
       await put.apply(this, args);
     });
-    const remove = RelationStore.prototype.deleteEntityCascade;
-    vi.spyOn(RelationStore.prototype, 'deleteEntityCascade').mockImplementation(async function (
-      this: RelationStore,
-      ...args
-    ) {
+    const remove = RelationStore.prototype.deleteEntity;
+    vi.spyOn(RelationStore.prototype, 'deleteEntity').mockImplementation(async function (this: RelationStore, ...args) {
       order.push('写入');
       return remove.apply(this, args);
     });

@@ -8,7 +8,7 @@
  * - Event 是一阶节点：群里被讨论的事件、作品、行为、事故、合作等都作为节点，
  *   人通过 person-event 边参与其中。person-person 直连边只承载长期身份性关系
  *   （CP / 友 / 对手 / 师徒等），不承载临时事件参与。
- * - 所有边都带 evidence[]：sourceQuote + messageIds，用于 webui 溯源与未来审计。
+ * - 所有边都带 evidence[]：quote + messageIds，用于 webui 溯源与未来审计。
  */
 
 /**
@@ -31,8 +31,6 @@ export interface CommunityMembership {
 export interface EvidenceRef {
   /** 来源会话 ID */
   sessionId: string;
-  /** 来源群组 ID（私聊为空） */
-  sourceGroupId?: string;
   /** 引用的原平台消息 ID 列表 */
   messageIds: string[];
   /** 关键原文片段（截断后保存，便于无需回查原会话即可解释） */
@@ -68,7 +66,7 @@ export interface PersonNode {
   /**
    * 最近一次社群发现得到的**主社群**标签（字符串 id，跨重算不稳定，只在同一批节点间可比）。
    * 由 `evictByQuota` 运行完 PageRank 后随即计算并写入；等同于 `communityMemberships[0].id`。
-   * 主社群查询使用此字段，重叠社群查询使用 `communityMemberships`。
+   * 主社群查询使用此字段，社群概览按查询快照重新计算隶属度。
    * 未跑过的实例为 undefined。
    */
   communityId?: string;
@@ -92,8 +90,13 @@ export type EventCategory =
   | 'milestone' // 里程碑 / 成就
   | 'other';
 
+interface DecayingWeight {
+  /** 首次衰减前的权重，每次强化或手动调整后重新取基准 */
+  decayBase?: number;
+}
+
 /** 事件节点（时间性事件：发生过一次的事） */
-export interface EventNode {
+export interface EventNode extends DecayingWeight {
   /** UUID */
   id: string;
   /** 事件简称（LLM 提取生成，限长，便于图上显示） */
@@ -121,7 +124,7 @@ export interface EventNode {
    */
   occurrences: number[];
   /**
-   * 节点合并强度 0~1。每次按 title 合并时 += 0.3（clamp 到 1.0），用于淘汰排序。
+   * 节点合并强度 0~1。按编号或标题强化时 += 0.3（clamp 到 1.0），用于淘汰排序。
    * **语义 = 被强化次数累计，不是"重要性"**；真正的结构性重要性看 `lastPageRank`。
    */
   weight: number;
@@ -156,13 +159,10 @@ export interface EventNode {
  * 经典场景：群里有两人都喜欢游戏《三角洲》 → 应建模为一个 EntityNode (entityKind='work', name='三角洲')
  * 两人通过 person-entity 边（role='enthusiast'）共同指向它；而不是放入一个事件标题。
  */
-export type EntityKind =
-  | 'topic' // 话题 / 兴趣 / 概念
-  | 'place' // 地点 / 场所
-  | 'thing' // 物品 / 商品
-  | 'work'; // 作品 / 游戏 / 影视 / 书籍
+export const EntityKinds = ['topic', 'place', 'thing', 'work'] as const;
+export type EntityKind = (typeof EntityKinds)[number];
 
-export interface EntityNode {
+export interface EntityNode extends DecayingWeight {
   /** UUID */
   id: string;
   entityKind: EntityKind;
@@ -176,7 +176,7 @@ export interface EntityNode {
   lastReinforcedAt: number;
   evidence: EvidenceRef[];
   /**
-   * 节点合并强度 0~1。每次按 (kind, name) 合并时 += 0.3（clamp 到 1.0），用于淘汰排序。
+   * 节点合并强度 0~1。按编号或类别与名称强化时 += 0.3（clamp 到 1.0），用于淘汰排序。
    * **语义 = 被强化次数累计，不是"重要性"**；真正的结构性重要性看 `lastPageRank`。
    */
   weight: number;
@@ -235,17 +235,13 @@ export interface EdgeWeightAudit {
 }
 
 /** 人 → 事件 的参与角色 */
-export type PersonEventRole =
-  | 'initiator' // 发起者 / 提起话题者
-  | 'participant' // 主要参与者
-  | 'witness' // 旁观者 / 围观
-  | 'target' // 被指向 / 被评价 / 被吐槽对象
-  | 'reporter'; // 转述 / 报告者（自己未亲历）
+export const PersonEventRoles = ['initiator', 'participant', 'witness', 'target', 'reporter'] as const;
+export type PersonEventRole = (typeof PersonEventRoles)[number];
 
 export type Sentiment = 'positive' | 'negative' | 'neutral' | 'mixed';
 
 /** 人 → 事件 边 */
-export interface PersonEventEdge {
+export interface PersonEventEdge extends DecayingWeight {
   /** UUID */
   id: string;
   kind: 'person-event';
@@ -254,7 +250,7 @@ export interface PersonEventEdge {
   role: PersonEventRole;
   /** 该人对该事件的态度倾向（如有可识别） */
   sentiment?: Sentiment;
-  /** 强度 0~1，反复强化累积：`reinforceWeight(prev, delta) = prev + (1-prev)·delta`，并受 weightDecayHalfLifeDays 时间衰减回写 */
+  /** 强度 0~1，反复强化累积：`reinforceWeight(prev, delta) = prev + (1-prev) × delta`，并受 weightDecayHalfLifeDays 时间衰减回写 */
   weight: number;
   /** 可选人可读注释（LLM 提取时输出，<=40 字）。例：「发起讨论后被反驳」 */
   description?: string;
@@ -282,8 +278,6 @@ export const RecommendedPersonRelationTypes = [
   'admirer',
 ] as const;
 
-export type RecommendedPersonRelationType = (typeof RecommendedPersonRelationTypes)[number];
-
 /**
  * 人际层级维度 —— 与 `directed` 正交。
  *
@@ -299,7 +293,7 @@ export const PersonHierarchyValues = ['superior', 'peer', 'subordinate', 'unknow
 export type PersonHierarchy = (typeof PersonHierarchyValues)[number];
 
 /** 人 → 人 边 */
-export interface PersonPersonEdge {
+export interface PersonPersonEdge extends DecayingWeight {
   /** UUID */
   id: string;
   kind: 'person-person';
@@ -354,8 +348,6 @@ export type RelationEdge =
  * 纯态度信号（好感/反感/兴趣）请用 `sentiment` 字段附加在任意角色边上，
  * 不要为此单独选择 enthusiast/critic 角色。
  */
-export type PersonEntityRole = 'enthusiast' | 'participant' | 'owner' | 'creator' | 'critic' | 'visitor' | 'mentioned';
-
 export const RecommendedPersonEntityRoles = [
   'enthusiast',
   'participant',
@@ -366,8 +358,10 @@ export const RecommendedPersonEntityRoles = [
   'mentioned',
 ] as const;
 
+export type PersonEntityRole = (typeof RecommendedPersonEntityRoles)[number];
+
 /** 人 → 实体 边 */
-export interface PersonEntityEdge {
+export interface PersonEntityEdge extends DecayingWeight {
   id: string;
   kind: 'person-entity';
   fromPersonId: string;
@@ -401,7 +395,7 @@ export const RecommendedEventEventRelationTypes = [
   'part-of',
 ] as const;
 
-export interface EventEventEdge {
+export interface EventEventEdge extends DecayingWeight {
   id: string;
   kind: 'event-event';
   fromEventId: string;
@@ -428,7 +422,7 @@ export interface EventEventEdge {
  */
 export const RecommendedEventEntityRelationTypes = ['about', 'uses', 'located-at', 'produced', 'part-of'] as const;
 
-export interface EventEntityEdge {
+export interface EventEntityEdge extends DecayingWeight {
   id: string;
   kind: 'event-entity';
   fromEventId: string;
@@ -464,7 +458,7 @@ export const RecommendedEntityEntityRelationTypes = [
   'is-alias-of', // 「《绝巴》 is-alias-of 《绝密公司上巴谷》」（有向）
 ] as const;
 
-export interface EntityEntityEdge {
+export interface EntityEntityEdge extends DecayingWeight {
   id: string;
   kind: 'entity-entity';
   fromEntityId: string;

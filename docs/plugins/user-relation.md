@@ -42,7 +42,7 @@ export default definePlugin({
 
 每满 N 条记一批，批尾取这 N 条里最大的时间戳（识别完附件才补发事件的那一句，时间戳早于它之后到的话）。提取的窗口是这个会话上一批之后到这一批批尾为止的全部对话，经 api-memory 的 `readSince` 按时间往后读，压缩归档过的也读到。对话按 `isDialogue` 认（见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人的发言、她的可见回复与平台通知；工具记录、指令的回复、插件与指令发的附件和带来源的输入不算，它们不是谁在会话里说话，不交给模型抽关系：子任务会话不会凭任务消息建出 `<平台>:parent:<父会话>` 这个人。窗口开头另带上一批末尾的两条对话，放在只作上文的标题下：证据与发言人只认窗口里的。提取新建的事件都属于这个会话（`sessionScope` 是它），图里已有的全局事件照常可以按 id 复用强化。
 
-同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到最新的批尾；停用、停机时中止的不补。模型调用出错，或重试后输出仍被截断、无法解析为 JSON 对象或字段类型不符时，插件记一条告警，把这一批留到下一批一起提取。每满一批就检查积压，即使模型还在运行也只保留最近两批，丢掉最早一批时记一条告警。删除会话时清除该会话的提取进度。
+同一会话同时只跑一次提取：在跑时满了的批等它跑完立刻补，补的那次读到待提取各批中时间戳最大的批尾；停用、停机时中止的不补。模型调用出错，或重试后输出仍被截断、无法解析为 JSON 对象或字段类型不符时，插件记一条告警，把这一批留到下一批一起提取。每满一批就检查积压，即使模型还在运行也只保留最近两批，丢掉最早一批时记一条告警。删除会话时清除该会话的提取进度，丢弃迟到的模型结果，已开始建图的批次停止后续写入。
 
 提取写入时人物只认确定的事实：窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（元数据的 `Mentions`，按那条消息的平台拼成 `<平台>:<账号>`）、这一轮读到的图里已有的人。模型输出的其余人物不落库，引用他们的边一起丢掉，不按名字或此刻登记了哪些平台认。提取提示里对她的称呼取人设名（按触发提取的会话取一次 `getPersonaName`），人设服务缺席或卡没取名时用「机器人」。
 
@@ -93,11 +93,10 @@ export default definePlugin({
 
 ```
 Phase 0 — 衰减回写（weightDecayHalfLifeDays > 0 时）
-  把事件、实体与边的 weight 折算为 effW 写回存储，并把 lastReinforcedAt 刷新为当前时间
+  事件、实体与边的有效权重发生变化时，写回 weight 并把 lastReinforcedAt 刷新为当前时间
 
 Phase 1 — 孤儿即删
-  ∀ node ∈ persons ∪ events ∪ entities:
-    if (无任何 edge 引用 node.id) ⇒ deleteCascade(node)
+  先删除悬空边，再删除没有存活边引用的节点，批量核对涉及这些节点的否决缓存
 
 Phase 2 — 超额淘汰（persons / events / entities 各跑一次）
   if count < quota · (1 + hysteresisPct): skip
@@ -107,7 +106,7 @@ Phase 2 — 超额淘汰（persons / events / entities 各跑一次）
 
 Phase 3 — 边超额
   if edges.length ≥ quota_edge · (1 + hysteresisPct):
-    sort by (effW · 端点 PR 平均) ASC, delete toDelete
+    sort by (effW × max(端点 PR 平均, 0.000001)) ASC, delete toDelete
 
 Phase 4 — 收尾
   再次清理孤儿；把 PageRank 与社群标签（communityAlgorithm）写回三类节点
@@ -119,7 +118,7 @@ $$
 \text{ageScore}(n) = \frac{\text{now} - n.\text{lastReinforcedAt}}{\max(\text{effW}(n),\,0.05)\ \cdot\ \max(\text{PR}(n),\,10^{-6})\ \cdot\ \big(1 + \ln(1 + |n.\text{evidence}|)\big)}
 $$
 
-`effW(n)` 为 `weight` 经半衰期衰减后的有效值（由配置 `weightDecayHalfLifeDays` / `weightDecayFloor` 控制）；evidence 数量只作软加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配 `(personSeed, entitySeed, eventSeed)`。人物节点无 weight / evidence，按 `(now − lastMentionedAt) / (mentionCount · PR)` 排序。
+`effW(n)` 为 `weight` 经半衰期衰减后的有效值（由配置 `weightDecayHalfLifeDays` / `weightDecayFloor` 控制）；evidence 数量只作软加权，不构成豁免。`PR(n)` 为 `computePageRank` 在当前 snapshot 上的个性化 PageRank 值，种子向量按 `kind` 分配 `(personSeed, entitySeed, eventSeed)`。人物按 `(now − lastMentionedAt) / (max(mentionCount, 1) × max(PR, 0.000001))` 降序淘汰。
 
 **事件特有 — naked tier**：
 
@@ -135,7 +134,7 @@ $$
 \end{cases}
 $$
 
-含义：**没有通过 `part-of` 挂到任何实体、参与者之间也没有人际关系边的事件，强制排在淘汰队列最前**。用 `MAX_SAFE/2` 作绝对分桶而不是相对加权，是为了在毫秒级测试 / 小图场景下也能稳定区分，不被 ageScore 量级差吞掉。
+没有通过 `part-of` 挂到任何实体、参与者之间也没有人际关系边的事件是裸事件。插件给这类事件的淘汰分加上固定偏移，再按总分降序排列。
 
 **实体淘汰**：直接按 `ageScore` 倒排，无 naked tier。
 
@@ -151,10 +150,12 @@ $$
 
 整理里的模型调用（别名、事件核验，层级与父实体推断，摘要重写）与实体、事件的向量化接本插件这次激活的中止信号：停用、停机时停在当前这一步、抛中止原因，之前做完的写入留着；写图都在这一步的模型调用或向量化之后，每一步要么做完要么没做。淘汰前的整理被中止时不告警，也不接着淘汰。停用、停机时，关完之前等在途的提取（连同其后的整理与老化）与在途的整理、事件查重、淘汰与孤儿清理（`/relation` 指令、工具与抽取器调进来的都在内）、改名同步落定：已经开始的写入写完，之后不再有写入。开始关之后不再发起新的整理、事件查重、淘汰、孤儿清理与改名同步，几步连着做的停在已发起的那一步：`/relation maintain` 回已中止，提取之后不再接着老化。
 
+插件在写入队列里核对核验对象是否仍在，并在队列内完成同端点边的整理。提取也在同一队列内写完节点与边。全图清空使清空前及清空期间取得的快照失效。插件读图时跳过损坏的节点和边，按记录键告警。
+
 主要工作：
 1. **遗留边整理**（计入 `eventEdgesNormalized`，只计真有边被并掉的组）：同一人对同一事件、同一实体的角色边按建边规则折叠（见下）；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
 2. **实体层级推断**（`entityHierarchyCandidates` / `entityHierarchyEdgesCreated`）：实体 A 的规范名是 B 的真子串（A 至少 3 个字符，且两者之间尚无 entity-entity 边）时，A 记为 B 的父实体候选。配置了 `consolidationModel` 时经 `inferEntityHierarchy` 核验后建 `part-of` 边（不受 `autoLink` 限制）；未配置时只统计候选
-3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败的（出错、限流、模型插件重载）这次跳过、不记否决，下次整理再判（事件核验同样）；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；重写没成的（中止、模型失败或回空）下次整理补写
+3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边（新建的计入 `entityHierarchyEdgesCreated`），模型调用失败或输出被截断的这次跳过、不记否决，下次整理再判（事件核验同样）；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；重写没成的（中止、模型失败或回空）下次整理补写
 
 角色边的建边规则（建边、整理与合并共用这一条）：同一人对同一事件、同一实体，同一角色只留一条。人与事件里 participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入最强的那个（initiator > participant > target > reporter > witness）；initiator、target、reporter 各自保留，可以并存。人与实体只留最强的角色（enthusiast > creator > owner > critic > participant > visitor > mentioned）。被并掉的边的证据转到并入它的那条上，权重按强化累加，并入的那条没有态度（`sentiment`）时带上被并的那条的。建边时连同要写入的角色一起判，写入并到的那条；升到更强的角色时原来那条改成新角色，id 不变。
 
@@ -310,7 +311,7 @@ $$
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
 - `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它；`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
 - `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值限在 0.1 到 1。
-- `weightDecayHalfLifeDays` 与 `weightDecayFloor`：衰减后的权重 `effW = raw × max(0.5^(天数/halfLife), floor)`。长期不被强化的高权重节点因此逐渐让出保护名额；下限保留"老朋友"的底色，不至于完全忘掉。
+- `weightDecayHalfLifeDays` 与 `weightDecayFloor` 控制每一段衰减。插件按 `max(当前权重 × 0.5^(距上次写回的天数 / 半衰期), 基准权重 × 下限因子)` 写回。基准取初始权重或最近一次强化、调整后的权重，连续衰减沿用同一基准。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，不合并节点，可能更新向量、节点哈希和否决缓存。证据内容变化后会重新核验。

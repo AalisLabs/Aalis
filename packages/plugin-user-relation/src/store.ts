@@ -22,7 +22,8 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
 
-import { edgeReferences, type NodeKind } from './utils.js';
+import { PersonEventRoles, RecommendedPersonEntityRoles } from './types.js';
+import { EDGE_ENDPOINT_KINDS, edgeEndpoints, edgeReferences, type NodeKind, stringList } from './utils.js';
 export const RELATION_NAMESPACE = 'user-relation';
 /**
  * embedding 向量的独立命名空间（2026-08 OOM 事故后拆出）。
@@ -40,6 +41,7 @@ const PERSON_PREFIX = 'person:';
 const EVENT_PREFIX = 'event:';
 const ENTITY_PREFIX = 'entity:';
 const EDGE_PREFIX = 'edge:';
+const prefixes = [PERSON_PREFIX, EVENT_PREFIX, ENTITY_PREFIX, EDGE_PREFIX];
 const MERGE_REJECT_PREFIX = 'merge-reject:';
 
 /** key 编码 / 解码 */
@@ -88,11 +90,90 @@ export interface MergeRejectRecord {
   kind: 'entity' | 'event';
 }
 
+const isText = (v: unknown): v is string => typeof v === 'string';
+const optionalText = (v: unknown) => v === undefined || isText(v);
+
+// 同时检查键与内容，避免损坏的编号在下一次读改写时指向其他记录。
+function validRecord(prefix: string, key: string, data: Record<string, unknown>): boolean {
+  if (!data || !isText(data.id) || !data.id || key !== prefix + data.id) return false;
+  if (!Number.isFinite(data.firstSeenAt)) return false;
+  if (prefix !== EDGE_PREFIX && (!Number.isFinite(data.mentionCount) || !Number.isFinite(data.lastMentionedAt)))
+    return false;
+  if (prefix === PERSON_PREFIX) {
+    return (
+      isText(data.platform) &&
+      isText(data.userId) &&
+      data.id === identityKey(data.platform, data.userId) &&
+      optionalText(data.displayName) &&
+      Number.isFinite(data.lastSeenAt)
+    );
+  }
+  if (
+    !Number.isFinite(data.weight) ||
+    !Number.isFinite(data.lastReinforcedAt) ||
+    (data.decayBase !== undefined && !Number.isFinite(data.decayBase)) ||
+    !Array.isArray(data.evidence) ||
+    !data.evidence.every(
+      e =>
+        e && isText(e.sessionId) && stringList(e.messageIds) && Number.isFinite(e.extractedAt) && optionalText(e.quote),
+    )
+  )
+    return false;
+  if (prefix === EDGE_PREFIX) {
+    if (
+      !isText(data.kind) ||
+      !Object.hasOwn(EDGE_ENDPOINT_KINDS, data.kind) ||
+      !optionalText(data.description) ||
+      (data.weightHistory !== undefined && !Array.isArray(data.weightHistory))
+    )
+      return false;
+    const edge = data as unknown as RelationEdge;
+    if (!edgeEndpoints(edge).every(isText)) return false;
+    if (edge.kind === 'person-entity') return RecommendedPersonEntityRoles.includes(edge.role);
+    if (edge.kind === 'person-event') return PersonEventRoles.includes(edge.role);
+    return isText(edge.relationType) && typeof edge.directed === 'boolean';
+  }
+  if (
+    !optionalText(data.summary) ||
+    (data.aliases !== undefined && !stringList(data.aliases)) ||
+    (data.nameHistory !== undefined && !Array.isArray(data.nameHistory))
+  )
+    return false;
+  if (prefix === EVENT_PREFIX)
+    return (
+      isText(data.title) &&
+      isText(data.sessionScope) &&
+      Array.isArray(data.occurrences) &&
+      data.occurrences.every(Number.isFinite)
+    );
+  return isText(data.name) && isText(data.entityKind);
+}
+
 export class RelationStore {
-  constructor(private readonly source: MemoryService | ServiceSelection<MemoryService>) {}
+  constructor(
+    private readonly source: MemoryService | ServiceSelection<MemoryService>,
+    private readonly logger: Pick<Logger, 'warn'> = console,
+  ) {}
+
+  private validPrefix(key: string, data: Record<string, unknown>) {
+    const prefix = prefixes.find(p => key.startsWith(p));
+    if (!prefix || validRecord(prefix, key, data)) return prefix;
+    this.logger.warn(`[user-relation] 跳过损坏的关系图记录 ${key}`);
+    return undefined;
+  }
+
+  private async read(key: string) {
+    const data = await this.memory.getMetadata(RELATION_NAMESPACE, key);
+    return data && this.validPrefix(key, data) ? data : undefined;
+  }
 
   // 解析一次胜者。模型调用可以跨越多次异步读写，子操作仍在同一份图上完成。
-  private readonly context = new AsyncLocalStorage<{ memory: MemoryService; writing: boolean; generation: number }>();
+  private readonly context = new AsyncLocalStorage<{
+    memory: MemoryService;
+    writing: boolean;
+    generation: number;
+    cancelled?: () => boolean;
+  }>();
   private tail: Promise<void> = Promise.resolve();
 
   private get memory(): MemoryService {
@@ -104,10 +185,15 @@ export class RelationStore {
     return selected.use;
   }
 
-  operation<T>(run: () => Promise<T>, write = false): Promise<T> {
+  operation<T>(run: () => Promise<T>, write = false, cancelled?: () => boolean): Promise<T> {
     const current = this.context.getStore();
     if (current && (!write || current.writing)) return run();
-    const context = { memory: this.memory, writing: write, generation: current?.generation ?? this.clearGen };
+    const context = {
+      memory: this.memory,
+      writing: write,
+      generation: current?.generation ?? this.clearGen,
+      cancelled: current?.cancelled ?? cancelled,
+    };
     if (!write) return this.context.run(context, run);
     // 只串行化读改写，模型推理和整图扫描不占写入队列。失败交还调用方，后续写仍可继续。
     const result = this.tail.then(() => this.context.run(context, run));
@@ -120,16 +206,17 @@ export class RelationStore {
 
   get cleared(): boolean {
     const current = this.context.getStore();
-    return !!current && current.generation !== this.clearGen;
+    return this.clearing > 0 || (!!current && (current.generation !== this.clearGen || current.cancelled?.() === true));
   }
 
   private clearGen = 0;
+  private clearing = 0;
   /** 已发出、尚未落定的写入。清空先等它们落定再列举删除，否则晚到的一条会落在删除之后 */
   private readonly inflightPuts = new Set<Promise<void>>();
 
   /** 本类的 saveMetadata 都经这里发出，登记在 inflightPuts 直到落定 */
   private put(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
-    if (this.cleared) throw new Error('关系图已清空，取消写入');
+    if (this.cleared) throw new Error('关系图已清空或来源会话已删除，取消写入');
     const p = this.memory.saveMetadata(namespace, key, data);
     this.inflightPuts.add(p);
     const settle = () => this.inflightPuts.delete(p);
@@ -140,7 +227,7 @@ export class RelationStore {
   // ----- Person -----
 
   async getPerson(platform: string, userId: string): Promise<PersonNode | undefined> {
-    const data = await this.memory.getMetadata(RELATION_NAMESPACE, personKey(platform, userId));
+    const data = await this.read(personKey(platform, userId));
     return data as PersonNode | undefined;
   }
 
@@ -159,7 +246,7 @@ export class RelationStore {
   // ----- Event -----
 
   async getEvent(eventId: string): Promise<EventNode | undefined> {
-    const data = await this.memory.getMetadata(RELATION_NAMESPACE, eventKey(eventId));
+    const data = await this.read(eventKey(eventId));
     return data ? (stripInlineVector(data) as unknown as EventNode) : undefined;
   }
 
@@ -175,7 +262,7 @@ export class RelationStore {
   // ----- Entity -----
 
   async getEntity(entityId: string): Promise<EntityNode | undefined> {
-    const data = await this.memory.getMetadata(RELATION_NAMESPACE, entityKey(entityId));
+    const data = await this.read(entityKey(entityId));
     return data ? (stripInlineVector(data) as unknown as EntityNode) : undefined;
   }
 
@@ -191,7 +278,7 @@ export class RelationStore {
   // ----- Edge -----
 
   async getEdge(edgeId: string): Promise<RelationEdge | undefined> {
-    const data = await this.memory.getMetadata(RELATION_NAMESPACE, edgeKey(edgeId));
+    const data = await this.read(edgeKey(edgeId));
     return data as RelationEdge | undefined;
   }
 
@@ -223,18 +310,15 @@ export class RelationStore {
   }
 
   /** 当某个节点被合并/删除时，清理所有涉及它的 MergeReject 缓存（旧 id 不再有效）。 */
-  async deleteMergeRejectsByNode(nodeId: string): Promise<number> {
+  async deleteMergeRejects(ids: ReadonlySet<string>): Promise<void> {
     const entries = await this.memory.listMetadata(RELATION_NAMESPACE);
-    let deleted = 0;
     for (const { key, data } of entries) {
       if (!key.startsWith(MERGE_REJECT_PREFIX)) continue;
       const r = data as unknown as MergeRejectRecord;
-      if (r.aId === nodeId || r.bId === nodeId) {
+      if (ids.has(r.aId) || ids.has(r.bId)) {
         await this.memory.deleteMetadata(RELATION_NAMESPACE, key);
-        deleted++;
       }
     }
-    return deleted;
   }
 
   // ----- 全量加载（webui / 注入用） -----
@@ -247,11 +331,12 @@ export class RelationStore {
     const edges: RelationEdge[] = [];
 
     for (const { key, data } of entries) {
-      if (key.startsWith(PERSON_PREFIX)) persons.push(data as unknown as PersonNode);
-      else if (key.startsWith(EVENT_PREFIX)) events.push(stripInlineVector(data) as unknown as EventNode);
-      else if (key.startsWith(ENTITY_PREFIX)) entities.push(stripInlineVector(data) as unknown as EntityNode);
-      else if (key.startsWith(EDGE_PREFIX)) edges.push(data as unknown as RelationEdge);
-      // 其他 key 静默忽略，便于未来加扩展类型而不破坏老版
+      const prefix = this.validPrefix(key, data);
+      if (!prefix) continue;
+      if (prefix === PERSON_PREFIX) persons.push(data as unknown as PersonNode);
+      else if (prefix === EVENT_PREFIX) events.push(stripInlineVector(data) as unknown as EventNode);
+      else if (prefix === ENTITY_PREFIX) entities.push(stripInlineVector(data) as unknown as EntityNode);
+      else edges.push(data as unknown as RelationEdge);
     }
 
     return { persons, events, entities, edges };
@@ -264,13 +349,13 @@ export class RelationStore {
    * mongodb 只保证按序执行遇错即停。不够原子时的兜底是幂等——再清一次即可，图本来就是要清空的。
    *
    * 列举前先等清空开始时已发出的写入落定：mongodb 上晚到的写入可能落在提交删除之后，被删的键就复活了。
-   * 清空开始之后，不看代数的路径新发出的写入不受此约束。
+   * 清空期间拒绝写入，结束时推进代次，作废清空期间取得的快照。
    *
    * 读不出的条目一并删除，计入返回的条数；logger 记下它们（见 clearMetadataNamespaces）。
    */
   async clearAll(logger: Pick<Logger, 'info'>): Promise<number> {
     const memory = this.memory;
-    this.clearGen++;
+    this.clearing++;
     try {
       await Promise.allSettled(this.inflightPuts);
       const [graphKeys] = await clearMetadataNamespaces(
@@ -280,6 +365,7 @@ export class RelationStore {
       );
       return graphKeys.length;
     } finally {
+      this.clearing--;
       this.clearGen++;
     }
   }
@@ -289,8 +375,6 @@ export class RelationStore {
     const id = identityKey(platform, userId);
     const deletedEdges = await this.deleteIncidentEdges(id, 'person');
     await this.deletePerson(platform, userId);
-    // 同时清掉这个人的 mergeReject 缓存（pair metadata 会变孤儿）
-    await this.deleteMergeRejectsByNode(id);
     return { deletedEdges };
   }
 
@@ -298,7 +382,7 @@ export class RelationStore {
   async deleteEventCascade(eventId: string): Promise<{ deletedEdges: number }> {
     const deletedEdges = await this.deleteIncidentEdges(eventId, 'event');
     await this.deleteEvent(eventId);
-    await this.deleteMergeRejectsByNode(eventId);
+    await this.deleteMergeRejects(new Set([eventId]));
     return { deletedEdges };
   }
 
@@ -306,7 +390,7 @@ export class RelationStore {
   async deleteEntityCascade(entityId: string): Promise<{ deletedEdges: number }> {
     const deletedEdges = await this.deleteIncidentEdges(entityId, 'entity');
     await this.deleteEntity(entityId);
-    await this.deleteMergeRejectsByNode(entityId);
+    await this.deleteMergeRejects(new Set([entityId]));
     return { deletedEdges };
   }
 
@@ -324,20 +408,20 @@ export class RelationStore {
   // ----- embedding 向量（独立命名空间，仅 consolidate 相似度召回按需读取）-----
 
   /**
-   * 读向量。`expectedHash` 给定时校验向量文档里随写的 hash：不符即视为缺失（调用方自愈重算）。
+   * 读向量。用 `expectedHash` 校验向量文档里随写的 hash：不符即视为缺失（调用方自愈重算）。
    * hash 随向量同写在一个文档里，是「节点 hash 与向量分属两份文档、两次非原子写」的核对依据——
    * 并发 consolidate 跨轮交错时可能留下「节点 hash 自洽但向量对应旧文本」的错配，
    * 靠这道校验把错配收敛成一次重算，而不是引入 consolidate 全局锁（过度工程）。
    */
-  async getVector(kind: 'entity' | 'event', nodeId: string, expectedHash?: string): Promise<number[] | undefined> {
+  async getVector(kind: 'entity' | 'event', nodeId: string, expectedHash: string): Promise<number[] | undefined> {
     const data = await this.memory.getMetadata(RELATION_VECTOR_NAMESPACE, vectorKey(kind, nodeId));
     const doc = data as { v?: unknown; h?: unknown } | undefined;
     if (!doc || !Array.isArray(doc.v) || doc.v.length === 0) return undefined;
-    if (expectedHash !== undefined && doc.h !== expectedHash) return undefined;
+    if (doc.h !== expectedHash) return undefined;
     return doc.v as number[];
   }
 
-  async upsertVector(kind: 'entity' | 'event', nodeId: string, vector: number[], hash?: string): Promise<void> {
+  async upsertVector(kind: 'entity' | 'event', nodeId: string, vector: number[], hash: string): Promise<void> {
     await this.put(RELATION_VECTOR_NAMESPACE, vectorKey(kind, nodeId), { v: vector, h: hash });
   }
 }

@@ -22,6 +22,8 @@ import type {
   RelationGraphSnapshot,
 } from './types.js';
 
+export const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
+
 const MAX_EVIDENCE_PER_ENTITY = 10; // 单实体保留的 evidence 上限，更早的会被裁掉
 const MAX_ALIASES_PER_ENTITY = 20; // 单实体保留的 aliases 上限，防 prompt 注入塞爆
 
@@ -144,9 +146,7 @@ export function foldRoleEdges<E extends RoleEdge>(
  *  - 数值整体偏保守，给后续 `reinforceWeight(prev, 0.1)` 累积留出空间，
  *    避免高初始权 + 频繁 reinforce 把上限榨干（误差被反复放大）。
  *  - **仅作用于"首次建边"**。`reinforce` / agent `correctEdge` 路径不变。
- *  - LLM / agent 仍可显式传 `input.weight` 覆盖默认值；表只在 `?? fallback` 处生效。
- *
- * 未列举的自创 relationType（LLM 可能造词）走 `default`。
+ *  - 服务调用方可显式给出权重，模型提取的边使用默认值。
  *
  * 当前仅作为 `roleDefaultWeight()` 的内部查表，不对外 export；
  * 若将来需要让 agent 查"系统默认权是多少"，再考虑改 export。
@@ -169,17 +169,17 @@ export function foldRoleEdges<E extends RoleEdge>(
  *   应该按 role/relationType（如 friend/cp/mentor）筛，**不要**按 weight 阈值切。
  * ─────────────────────────────────────────────────────────────
  */
-const ROLE_DEFAULT_WEIGHT = {
+const ROLE_DEFAULT_WEIGHT: Record<RelationEdge['kind'], Record<string, number>> = {
   /** person-event：发起 > 参与 ≈ 被指向 > 转述 > 旁观 */
-  personEvent: {
+  'person-event': {
     initiator: 0.5,
     participant: 0.4,
     target: 0.4,
     reporter: 0.25,
     witness: 0.15,
-  } as Record<PersonEventEdge['role'], number>,
+  } satisfies Record<PersonEventEdge['role'], number>,
   /** person-entity：热爱 > 创作 > 拥有 > 批评 > 参与 > 访问 > 仅提及 */
-  personEntity: {
+  'person-entity': {
     enthusiast: 0.55,
     creator: 0.5,
     owner: 0.45,
@@ -187,9 +187,9 @@ const ROLE_DEFAULT_WEIGHT = {
     participant: 0.3,
     visitor: 0.2,
     mentioned: 0.1,
-  } as Record<PersonEntityEdge['role'], number>,
+  } satisfies Record<PersonEntityEdge['role'], number>,
   /** person-person：friend/cp/mentor 是稳态关系 */
-  personPerson: {
+  'person-person': {
     friend: 0.5,
     cp: 0.5,
     mentor: 0.5,
@@ -198,33 +198,28 @@ const ROLE_DEFAULT_WEIGHT = {
     familiar: 0.35,
     admirer: 0.35,
     antagonist: 0.35,
-    default: 0.4,
-  } as Record<string, number>,
+  },
   /** event-event：part-of 是结构性，caused-by 是因果，其他弱 */
-  eventEvent: {
+  'event-event': {
     'part-of': 0.5,
     'caused-by': 0.45,
-    default: 0.3,
-  } as Record<string, number>,
+  },
   /** event-entity：part-of 强 > about > related */
-  eventEntity: {
+  'event-entity': {
     'part-of': 0.5,
     about: 0.35,
     related: 0.25,
-    default: 0.3,
-  } as Record<string, number>,
+  },
   /** entity-entity：is-alias-of 强声明 > part-of 结构 > 其他 */
-  entityEntity: {
+  'entity-entity': {
     'is-alias-of': 0.6,
     'part-of': 0.45,
-    default: 0.3,
-  } as Record<string, number>,
-} as const;
+  },
+};
 
 /**
  * 给定边类型 + role/relationType，返回首次建边的默认权重。
- * 未命中 → 走该 kind 的 `default`；person-event/person-entity 没有 default，
- * 因为 role 是闭合枚举（按 RANK 已穷举），未命中说明上游类型错误，安全兜底 0.3。
+ * 未列出的关系词在人际边上取 0.4，其余边取 0.3。
  */
 export function roleDefaultWeight(kind: 'person-event', role: PersonEventEdge['role']): number;
 export function roleDefaultWeight(kind: 'person-entity', role: PersonEntityEdge['role']): number;
@@ -232,35 +227,10 @@ export function roleDefaultWeight(
   kind: 'person-person' | 'event-event' | 'event-entity' | 'entity-entity',
   relationType: string,
 ): number;
-export function roleDefaultWeight(kind: string, key: string): number {
-  switch (kind) {
-    case 'person-event': {
-      const v = ROLE_DEFAULT_WEIGHT.personEvent[key as PersonEventEdge['role']];
-      return typeof v === 'number' ? v : 0.3;
-    }
-    case 'person-entity': {
-      const v = ROLE_DEFAULT_WEIGHT.personEntity[key as PersonEntityEdge['role']];
-      return typeof v === 'number' ? v : 0.3;
-    }
-    case 'person-person': {
-      const t = ROLE_DEFAULT_WEIGHT.personPerson;
-      return t[key] ?? t.default;
-    }
-    case 'event-event': {
-      const t = ROLE_DEFAULT_WEIGHT.eventEvent;
-      return t[key] ?? t.default;
-    }
-    case 'event-entity': {
-      const t = ROLE_DEFAULT_WEIGHT.eventEntity;
-      return t[key] ?? t.default;
-    }
-    case 'entity-entity': {
-      const t = ROLE_DEFAULT_WEIGHT.entityEntity;
-      return t[key] ?? t.default;
-    }
-    default:
-      return 0.3;
-  }
+export function roleDefaultWeight(kind: RelationEdge['kind'], key: string): number {
+  const table = ROLE_DEFAULT_WEIGHT[kind];
+  if (Object.hasOwn(table, key)) return table[key];
+  return kind === 'person-person' ? 0.4 : 0.3;
 }
 
 /** 边邻接索引：供 BFS 复用，避免每次扫全表 */
@@ -329,17 +299,10 @@ export function buildAdjacency(edges: RelationEdge[]) {
  *  注意：不做后缀剥离（如「OL/手游/PC版」），那种语义合并交给 LLM verifyAliasPair。
  */
 export function normalizeName(name: string): string {
-  return (
-    name
-      .normalize('NFKC')
-      .toLowerCase()
-      .replace(/[《》「」『』【】〈〉()()[\]"'""''""''`]/g, '')
-      // 连接符 / 下划线 / 中点 视为「装饰」去除：
-      //   「三角洲-行动」/「三角洲_行动」/「三角洲·行动」 ≡ 「三角洲行动」
-      .replace(/[-_·]/g, '')
-      // 所有空白字符（含 trim/内部空格/全角空格 \u3000 等）一并删除
-      .replace(/\s+/g, '')
-  );
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[《》「」『』【】〈〉()[\]"'`_\u00b7\s-]+/g, '');
 }
 
 /** 计算两字符串的最长公共前缀（按 UTF-16 code unit，对中文足够稳定）。 */
@@ -361,48 +324,24 @@ export function clamp01(x: number): number {
 }
 
 /**
- * 时间衰减配置：用于把"原始 weight"换算成"当前有效 weight"。
- *
- * 设计动机：reinforceWeight 让 weight 单调累积（0.5→0.65→...→1.0），
- * 多轮老化后图里会沉淀一批"高 weight 老节点 / 强边"占满配额、永不淘汰。
- * 加上时间衰减让 weight 自然回退，反复被提及的关系靠新的强化撑起来，
- * 而不再被提及的关系会逐渐退出 top-N / 淘汰受保护范围。
- *
- * Eager 模式（当前选择）：每次 `evictByQuota` 入口先调用
- * `RelationService.rewriteWeights`，把所有 event/entity/edge 的 raw `weight`
- * 物理改写为 `effectiveWeight`、并把 `lastReinforcedAt` 推到 now（作为新的衰减基准）。
- * 优点：
- *   - DB 字段始终反映"当下真实强度"，便于调试 / 观察 / WebUI 展示
- *   - reinforceWeight 从已衰减的 raw 出发渐进恢复（0.3 → 0.37 → 0.43…），
- *     不像 lazy 模式 raw 卡死在 1.0 时 reinforceWeight(1.0, δ)=1.0、effW 离散跳跃
- *   - "淘汰排序"与 lazy 等价（都按 effectiveWeight），无策略回退
- *
- * Lazy 备选（已弃）：DB 存 raw 累积值，effectiveWeight 仅查询时算。
- *   缺点：raw 卡死高位时 reinforce 无渐进感、跨时间快照难比较实际强度。
- *
- * `effectiveWeight()` 仍是核心函数：rewriteWeights 调用它做回写、
- * scoring / sorting / eviction 在两次 rewrite 之间也照常调用它做"实时校正"。
- *
- * - `halfLifeDays <= 0`：不衰减（向后兼容；rewriteWeights 也会 short-circuit）
- * - `halfLifeDays > 0`：half-life 后 effW = raw × 0.5，half-life × log2(1/floor) 后达到 floor 不再衰减
- * - `floor`：衰减下限因子（默认 0.3），保护"老朋友"——再久不联系也保留 30% 强度
+ * 回写以当前权重为下一段衰减的起点，保留首次衰减前的基准来算下限。
+ * 强化从已衰减的权重累加，再以强化结果为基准。
  */
 export interface WeightDecayCfg {
   halfLifeDays: number;
   floor: number;
 }
 
-/**
- * 计算"当前有效 weight"：raw × max(0.5^(days/halfLife), floor)。
- *
- * - halfLifeDays<=0：直接返回 raw（向后兼容）
- * - 使用 max(factor, floor)：衰减不会无限趋近 0，保留长期关系底色
- */
-export function effectiveWeight(raw: number, lastReinforcedAt: number, now: number, cfg: WeightDecayCfg): number {
+export function effectiveWeight(
+  raw: number,
+  lastReinforcedAt: number,
+  now: number,
+  cfg: WeightDecayCfg,
+  base = raw,
+): number {
   if (cfg.halfLifeDays <= 0) return raw;
   const days = Math.max(0, (now - lastReinforcedAt) / 86400000);
-  const factor = Math.max(cfg.floor, 0.5 ** (days / cfg.halfLifeDays));
-  return clamp01(raw * factor);
+  return clamp01(Math.max(base * cfg.floor, raw * 0.5 ** (days / cfg.halfLifeDays)));
 }
 
 /** 单实体保留最近 N 条 evidence（按 extractedAt DESC 截断 + 同 key 去重）
@@ -505,9 +444,9 @@ export function isEvidenceFullyCovered(incoming: EvidenceRef[], existing: Eviden
   });
 }
 
-/** 关系类型只做格式规整（去首尾空白、小写、空白转下划线），不改词义：模型写的自创词原样保存 */
-export function normalizeRelationType(input: string): string {
-  return input.trim().toLowerCase().replace(/\s+/g, '_');
+/** 关系类型只做格式规整（去首尾空白、小写、空白转指定分隔符），不改词义：模型写的自创词原样保存 */
+export function normalizeRelationType(input: string, separator: '_' | '-' = '_'): string {
+  return input.trim().toLowerCase().replace(/\s+/g, separator);
 }
 
 /** event-event 边的方向性默认：有向的常见关系 */
@@ -535,7 +474,9 @@ export function trimDescription(d: string | undefined): string | undefined {
 // ============================================================
 
 /** 别名合并的标记边：实体之间、事件之间的 is-alias-of。人物之间没有别名 */
-export function isAliasMarkerEdge(e: RelationEdge): boolean {
+export function isAliasMarkerEdge(
+  e: RelationEdge,
+): e is (EntityEntityEdge | EventEventEdge) & { relationType: 'is-alias-of' } {
   return (e.kind === 'entity-entity' || e.kind === 'event-event') && e.relationType === 'is-alias-of';
 }
 
@@ -626,7 +567,7 @@ function latestTaken(
 export type NodeKind = 'person' | 'event' | 'entity';
 
 /** 各 edge kind 的 [from 端, to 端] 节点类别 */
-const EDGE_ENDPOINT_KINDS: Record<RelationEdge['kind'], readonly [NodeKind, NodeKind]> = {
+export const EDGE_ENDPOINT_KINDS: Record<RelationEdge['kind'], readonly [NodeKind, NodeKind]> = {
   'person-event': ['person', 'event'],
   'person-person': ['person', 'person'],
   'person-entity': ['person', 'entity'],
@@ -691,18 +632,6 @@ export function getEdgeOtherEnd(
   return null;
 }
 
-export function isAliasEdgeDirectionCorrect(e: RelationEdge, aliasId: string, canonicalId: string): boolean {
-  if (e.kind === 'entity-entity') return e.fromEntityId === aliasId && e.toEntityId === canonicalId;
-  if (e.kind === 'event-event') return e.fromEventId === aliasId && e.toEventId === canonicalId;
-  return true;
-}
-
-export function flipDirectedEdge(e: RelationEdge, aliasId: string, canonicalId: string): RelationEdge | null {
-  if (e.kind === 'entity-entity') return { ...e, fromEntityId: aliasId, toEntityId: canonicalId };
-  if (e.kind === 'event-event') return { ...e, fromEventId: aliasId, toEventId: canonicalId };
-  return null;
-}
-
 /** 把边中任一等于 aliasId 的字段替换为 canonicalId，返回浅拷贝 */
 export function rewriteEdgeIds(e: RelationEdge, aliasId: string, canonicalId: string): RelationEdge {
   const swap = (v: string) => (v === aliasId ? canonicalId : v);
@@ -744,7 +673,15 @@ export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T
   const lastReinforcedAt = Math.max(keeper.lastReinforcedAt, incoming.lastReinforcedAt);
   const firstSeenAt = Math.min(keeper.firstSeenAt, incoming.firstSeenAt);
   const description = keeper.description ?? incoming.description;
-  return { ...keeper, weight, lastReinforcedAt, firstSeenAt, description, evidence: allEvidence } as T;
+  return {
+    ...keeper,
+    weight,
+    decayBase: undefined,
+    lastReinforcedAt,
+    firstSeenAt,
+    description,
+    evidence: allEvidence,
+  } as T;
 }
 
 /**
@@ -816,41 +753,8 @@ export function computePageRank(
   };
   for (const e of snap.edges) {
     const w = Math.max(e.weight ?? 0.5, 0.05);
-    let from = '';
-    let to = '';
-    let directed = true;
-    switch (e.kind) {
-      case 'person-event':
-        from = e.fromPersonId;
-        to = e.toEventId;
-        directed = true;
-        break;
-      case 'person-entity':
-        from = e.fromPersonId;
-        to = e.toEntityId;
-        directed = true;
-        break;
-      case 'person-person':
-        from = e.fromPersonId;
-        to = e.toPersonId;
-        directed = e.directed;
-        break;
-      case 'event-event':
-        from = e.fromEventId;
-        to = e.toEventId;
-        directed = e.directed;
-        break;
-      case 'event-entity':
-        from = e.fromEventId;
-        to = e.toEntityId;
-        directed = e.directed;
-        break;
-      case 'entity-entity':
-        from = e.fromEntityId;
-        to = e.toEntityId;
-        directed = e.directed;
-        break;
-    }
+    const [from, to] = edgeEndpoints(e);
+    const directed = !('directed' in e) || e.directed;
     addOut(from, to, w);
     if (!directed) {
       addOut(to, from, w);

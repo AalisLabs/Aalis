@@ -36,6 +36,8 @@ import type {
   Sentiment,
 } from './types.js';
 import {
+  EntityKinds,
+  PersonEventRoles,
   PersonHierarchyValues,
   RecommendedEntityEntityRelationTypes,
   RecommendedEventEntityRelationTypes,
@@ -43,7 +45,7 @@ import {
   RecommendedPersonEntityRoles,
   RecommendedPersonRelationTypes,
 } from './types.js';
-import { hasGraphQuota, normalizeName, normalizeRelationType } from './utils.js';
+import { edgeReferences, hasGraphQuota, normalizeName, normalizeRelationType, stringList } from './utils.js';
 
 export interface ExtractorConfig {
   triggerEveryNMessages: number;
@@ -60,11 +62,11 @@ export interface ExtractorConfig {
   evictionEnabled: boolean;
   /** 人物节点总数上限；超过则按 (age/mentionCount/PR) 排序删除老旧低活跃节点。0=不限。 */
   maxPersons: number;
-  /** 事件节点总数上限；超过则按 (age/weight) 排序删除老旧低权重节点。0=不限。 */
+  /** 事件节点总数上限；按裸事件优先级、年龄、有效权重、证据数与 PageRank 排序。0=不限。 */
   maxEvents: number;
   /** 实体节点总数上限。0=不限。 */
   maxEntities: number;
-  /** 边总数上限（保留 weight 最高的）。0=不限。 */
+  /** 边总数上限（按有效权重乘两端 PageRank 均值排序）。0=不限。 */
   maxEdges: number;
   /** PageRank 阻尼系数，淘汰打分用。默认 0.85 */
   pagerankDamping: number;
@@ -136,8 +138,6 @@ export const EXTRACTOR_CONFIG_DEFAULTS = {
 /** 单个候选人 1 跳邻居子图视图（已按 weight 降序截断）。 */
 interface SenderNeighborhood {
   personId: string;
-  platform: string;
-  userId: string;
   nickname?: string;
   edges: RelationEdge[];
   eventById: Map<string, EventNode>;
@@ -223,10 +223,8 @@ interface LLMExtraction {
   }>;
 }
 
-const VALID_ROLES: PersonEventRole[] = ['initiator', 'participant', 'witness', 'target', 'reporter'];
 const VALID_SENTIMENTS: Sentiment[] = ['positive', 'negative', 'neutral', 'mixed'];
 const VALID_CATEGORIES: EventCategory[] = ['discussion', 'conflict', 'collaboration', 'incident', 'milestone', 'other'];
-const VALID_ENTITY_KINDS: EntityKind[] = ['topic', 'place', 'thing', 'work'];
 /** 人物之间的别名关系词（规整后）：提取时不落库 */
 const PERSON_ALIAS_RELATIONS = new Set(['is-alias-of', 'alt-account-of']);
 
@@ -268,9 +266,6 @@ export interface ExtractorCaps {
 
 export class RelationExtractor {
   private readonly sessions = new Map<string, SessionBatches>();
-  /** 归档事件监听的退订；stop() 之后不再计数 */
-  private off?: () => void;
-  private offDeleted?: () => void;
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
 
@@ -283,10 +278,10 @@ export class RelationExtractor {
   ) {}
 
   start(): void {
-    this.offDeleted = this.caps.events.use.on('session:deleted', id => {
+    this.caps.events.use.on('session:deleted', id => {
       this.sessions.delete(id);
     });
-    this.off = this.caps.events.use.on('inbound:message:archived', ({ sessionId, incoming, archivedMessage }) => {
+    this.caps.events.use.on('inbound:message:archived', ({ sessionId, incoming, archivedMessage }) => {
       // 只算真人的话，与用户档案同一判据（有账号且不带来源）：宿主通知与别的带来源的注入不是谁在会话里说话，不计数，
       // 子任务会话就不会凭任务消息提取、建出 parent:<父会话> 这个「人」
       if (!incoming.userId || incoming.source) return;
@@ -322,31 +317,35 @@ export class RelationExtractor {
     while (this.running.size > 0) await Promise.all(this.running);
   }
 
-  stop(): void {
-    this.off?.();
-    this.off = undefined;
-    this.offDeleted?.();
-    this.offDeleted = undefined;
-    this.sessions.clear();
-  }
-
   /**
    * 提取到最新的批尾。成功的下一次从批尾之后起（同一会话的时间戳是唯一的整数毫秒），
    * 失败的留着、下一批到时一起重跑；跑的时候又满了一批的，跑完立刻补。停用、停机时中止的不算失败、不告警，之后也不再补
    */
   private run(sessionId: string, batches: SessionBatches): void {
-    const end = batches.ends[batches.ends.length - 1];
+    const end = Math.max(...batches.ends);
     batches.fresh = false;
     batches.running = true;
     const { signal } = this.caps.lifecycle.use;
+    // 原会话删掉再以同一编号新建时，批次对象也不同。队列里的每次实际写入都要核对。
     const work = this.service
-      .withGraph(() => this.extractWindow(sessionId, { since: batches.since, end }))
-      .catch(err => {
-        if (!signal.aborted) {
-          this.caps.logger.use.warn(`[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`);
-        }
-        return false;
-      })
+      .withGraph(
+        async () => {
+          try {
+            const done = await this.extractWindow(sessionId, { since: batches.since, end });
+            return done || this.service.cleared;
+          } catch (err) {
+            if (this.service.cleared) return true;
+            if (!signal.aborted) {
+              this.caps.logger.use.warn(
+                `[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`,
+              );
+            }
+            return false;
+          }
+        },
+        false,
+        () => this.sessions.get(sessionId) !== batches,
+      )
       .then(done => {
         if (done) {
           batches.since = Math.max(batches.since, end + 1);
@@ -440,13 +439,16 @@ export class RelationExtractor {
       return true;
     }
 
-    if (this.service.cleared) return true;
-    await this.applyExtraction(result.value, {
-      sessionId,
-      platform,
-      history,
-      graphPersonIds: new Set(snapshot.persons.map(p => p.id)),
-    });
+    await this.service.withGraph(async () => {
+      if (this.service.cleared) return;
+      await this.applyExtraction(result.value, {
+        sessionId,
+        platform,
+        history,
+        graphPersonIds: new Set(snapshot.persons.map(p => p.id)),
+      });
+    }, true);
+    if (!this.service.cleared && this.cfg.evictionEnabled) await this.maintain();
     return true;
   }
 
@@ -464,7 +466,7 @@ export class RelationExtractor {
    */
   private pickCandidates(
     snap: RelationGraphSnapshot,
-    userMsgs: Message[] = [],
+    userMsgs: Message[],
   ): { candidateEvents: EventNode[]; candidateEntities: EntityNode[] } {
     const cutoff = Date.now() - this.cfg.candidateEventDays * 86_400_000;
     const candidateEvents = snap.events
@@ -510,12 +512,12 @@ export class RelationExtractor {
   private pickSenderNeighbors(snapshot: RelationGraphSnapshot, userMsgs: Message[]): SenderNeighborhood[] {
     const limit = this.cfg.senderNeighborhoodEdgeLimit;
     if (!limit || limit <= 0) return [];
-    const senders = new Map<string, { platform: string; userId: string; nickname?: string }>();
+    const senders = new Map<string, string | undefined>();
     for (const m of userMsgs) {
       const { platform, userId, nickname } = senderOf(m);
       if (!userId || !platform) continue;
       const key = identityKey(platform, userId);
-      if (!senders.has(key)) senders.set(key, { platform, userId, nickname });
+      if (!senders.has(key)) senders.set(key, nickname);
     }
     if (senders.size === 0) return [];
     const personById = new Map(snapshot.persons.map(p => [p.id, p]));
@@ -523,22 +525,15 @@ export class RelationExtractor {
     const entityById = new Map(snapshot.entities.map(e => [e.id, e]));
 
     const out: SenderNeighborhood[] = [];
-    for (const [key, s] of senders) {
+    for (const [key, nickname] of senders) {
       if (!personById.has(key)) continue; // 新人 — 无邻居可注入
-      const edges = snapshot.edges.filter(e => {
-        if (e.kind === 'person-event') return e.fromPersonId === key;
-        if (e.kind === 'person-entity') return e.fromPersonId === key;
-        if (e.kind === 'person-person') return e.fromPersonId === key || e.toPersonId === key;
-        return false;
-      });
+      const edges = snapshot.edges.filter(e => edgeReferences(e, key, 'person'));
       if (edges.length === 0) continue;
       // 按 weight 降序，取 top N
-      const top = edges.sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0)).slice(0, limit);
+      const top = edges.sort((a, b) => b.weight - a.weight).slice(0, limit);
       out.push({
         personId: key,
-        platform: s.platform,
-        userId: s.userId,
-        nickname: s.nickname,
+        nickname,
         edges: top,
         eventById,
         entityById,
@@ -570,7 +565,8 @@ export class RelationExtractor {
         if (m.role === 'user' && userId) senderBySid.set(sid, identityKey(platform ?? ctxInfo.platform, userId));
       }
     }
-    const strict = this.cfg.strictSelfAssertion;
+    const personIdToName =
+      this.cfg.strictSelfAssertion && parsed.personPersonEdges?.length ? new Map<string, string>() : undefined;
     /** 严格自证校验：evidence.messageIds 中是否有至少一条的 sender == fromPersonId */
     const isSelfAsserted = (fromPersonId: string, ev: EvidenceRef | null): boolean => {
       if (!ev) return false;
@@ -586,7 +582,7 @@ export class RelationExtractor {
     // ── 写入守卫：人物只认确定的事实——窗口里说话的人（真人，与带账号的她自己）、存档记下的被 @ 的账号（按那条消息的平台）、
     //    本轮快照里图中已有的人。模型凭空写出的人（自指的占位、编的账号、只在别人话里提到名字的人）连同他的边一起丢掉，
     //    不看名字，也不看此刻登记了哪些平台
-    const allowedPersons = ctxInfo.graphPersonIds;
+    const allowedPersons = new Set(ctxInfo.graphPersonIds);
     for (const m of ctxInfo.history) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const { platform, userId } = senderOf(m);
@@ -595,6 +591,18 @@ export class RelationExtractor {
       for (const mentioned of metaStrings(m, WellKnownMetadataKeys.Mentions)) {
         allowedPersons.add(identityKey(msgPlatform, mentioned));
       }
+    }
+    // 只重读模型引用过的人，先丢弃指向失效人物的边，再按有效边判断哪些节点需要建。
+    const participants = new Set<string>();
+    for (const e of [...(parsed.personEventEdges ?? []), ...(parsed.personEntityEdges ?? [])]) {
+      participants.add(identityKey(e.personPlatform, e.personUserId));
+    }
+    for (const e of parsed.personPersonEdges ?? []) {
+      participants.add(identityKey(e.fromPlatform, e.fromUserId));
+      participants.add(identityKey(e.toPlatform, e.toUserId));
+    }
+    for (const id of participants) {
+      if (ctxInfo.graphPersonIds.has(id) && !(await this.service.findNodeById(id))) allowedPersons.delete(id);
     }
     const isOutsider = (platform?: string, userId?: string): boolean =>
       !platform || !userId || !allowedPersons.has(identityKey(platform, userId));
@@ -612,7 +620,7 @@ export class RelationExtractor {
     if (parsed.persons?.length) {
       parsed.persons = parsed.persons.filter(p => {
         if (isOutsider(p.platform, p.userId)) {
-          dropOutsider('person', `${p.platform}:${p.userId}`);
+          dropOutsider('person', identityKey(p.platform, p.userId));
           return false;
         }
         return true;
@@ -621,7 +629,7 @@ export class RelationExtractor {
     if (parsed.personEventEdges?.length) {
       parsed.personEventEdges = parsed.personEventEdges.filter(pe => {
         if (isOutsider(pe.personPlatform, pe.personUserId)) {
-          dropOutsider('person-event', `${pe.personPlatform}:${pe.personUserId}`);
+          dropOutsider('person-event', identityKey(pe.personPlatform, pe.personUserId));
           return false;
         }
         return true;
@@ -630,7 +638,7 @@ export class RelationExtractor {
     if (parsed.personEntityEdges?.length) {
       parsed.personEntityEdges = parsed.personEntityEdges.filter(pe => {
         if (isOutsider(pe.personPlatform, pe.personUserId)) {
-          dropOutsider('person-entity', `${pe.personPlatform}:${pe.personUserId}`);
+          dropOutsider('person-entity', identityKey(pe.personPlatform, pe.personUserId));
           return false;
         }
         return true;
@@ -639,7 +647,10 @@ export class RelationExtractor {
     if (parsed.personPersonEdges?.length) {
       parsed.personPersonEdges = parsed.personPersonEdges.filter(pp => {
         if (isOutsider(pp.fromPlatform, pp.fromUserId) || isOutsider(pp.toPlatform, pp.toUserId)) {
-          dropOutsider('person-person', `${pp.fromPlatform}:${pp.fromUserId} ↔ ${pp.toPlatform}:${pp.toUserId}`);
+          dropOutsider(
+            'person-person',
+            `${identityKey(pp.fromPlatform, pp.fromUserId)} ↔ ${identityKey(pp.toPlatform, pp.toUserId)}`,
+          );
           return false;
         }
         return true;
@@ -725,6 +736,7 @@ export class RelationExtractor {
     // 1) persons：只 observe 被边引用的；未被引用的旁观者跳过，避免孤儿人永久积累
     for (const p of parsed.persons ?? []) {
       const pid = identityKey(p.platform, p.userId);
+      personIdToName?.set(pid, p.displayName ?? '');
       if (!referencedPersons.delete(pid)) {
         if (this.cfg.debug) {
           this.caps.logger.use.debug(`[user-relation] 跳过孤立人物 "${p.displayName ?? pid}"（${pid} 无任何边引用）`);
@@ -763,6 +775,7 @@ export class RelationExtractor {
         if (reinforced) eventId = reinforced.id;
       }
       if (!eventId) {
+        if (e.existingEventId && !(await this.service.getEvent(e.existingEventId))) continue;
         const created = await this.service.createEvent({
           title: e.title,
           summary: e.summary,
@@ -774,7 +787,7 @@ export class RelationExtractor {
         eventId = created.id;
         // 给了已有事件的编号、写的却是另一件（多是后来的事）：旧的没动，新的连一条 related 边过去，留住两件之间的关系。
         // 分不清是后续还是换了说法，不写先后；换了说法的那件整理时并回去，这条边成了自环随之删掉
-        if (e.existingEventId && (await this.service.getEvent(e.existingEventId))) {
+        if (e.existingEventId) {
           await this.service.addEventEventEdge({
             fromEventId: eventId,
             toEventId: e.existingEventId,
@@ -798,9 +811,7 @@ export class RelationExtractor {
         continue;
       }
       const ev = mkEvidence(e.evidence);
-      const entityKind = VALID_ENTITY_KINDS.includes(e.entityKind as EntityKind)
-        ? (e.entityKind as EntityKind)
-        : 'topic';
+      const entityKind = EntityKinds.includes(e.entityKind as EntityKind) ? (e.entityKind as EntityKind) : 'topic';
       let entityId: string | undefined;
       // 优先尊重 LLM 指明的 existingEntityId（名字与那个实体的名字、别名都对不上时不强化，落到下面按名字找或新建）；
       // service.createEntity 内部已按 (kind,name) 强制去重
@@ -815,6 +826,7 @@ export class RelationExtractor {
         if (reinforced) entityId = reinforced.id;
       }
       if (!entityId) {
+        if (e.existingEntityId && !(await this.service.getEntity(e.existingEntityId))) continue;
         // createEntity 自身做 (kind, name) 去重；不再在 extractor 层重复
         const created = await this.service.createEntity({
           name: e.name,
@@ -832,7 +844,7 @@ export class RelationExtractor {
     for (const pe of parsed.personEventEdges ?? []) {
       const eventId = refToEventId.get(pe.eventRefKey);
       if (!eventId) continue;
-      const role = VALID_ROLES.includes(pe.role as PersonEventRole) ? (pe.role as PersonEventRole) : 'participant';
+      const role = PersonEventRoles.includes(pe.role as PersonEventRole) ? (pe.role as PersonEventRole) : 'participant';
       const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
       const ev = mkEvidence(pe.evidence);
       const fromPersonId = identityKey(pe.personPlatform, pe.personUserId);
@@ -869,18 +881,13 @@ export class RelationExtractor {
     }
 
     // 4) person-person edges
-    // 构建 personId → displayName 索引，便于严格自证丢弃日志输出可读姓名
-    const personIdToName = new Map<string, string>();
-    for (const p of parsed.persons ?? []) {
-      personIdToName.set(identityKey(p.platform, p.userId), p.displayName ?? '');
-    }
     for (const pp of parsed.personPersonEdges ?? []) {
       if (!pp.relationType) continue;
       if (pp.fromPlatform === pp.toPlatform && pp.fromUserId === pp.toUserId) continue; // 自环
       const ev = mkEvidence(pp.evidence);
       const fromPersonId = identityKey(pp.fromPlatform, pp.fromUserId);
       const toPersonId = identityKey(pp.toPlatform, pp.toUserId);
-      if (strict && !isSelfAsserted(fromPersonId, ev)) {
+      if (personIdToName && !isSelfAsserted(fromPersonId, ev)) {
         // 升级到 info 级 + 结构化上下文：from/to 姓名、关系类型、evidence 来源
         const fromName = personIdToName.get(fromPersonId) || '?';
         const toName = personIdToName.get(toPersonId) || '?';
@@ -985,10 +992,10 @@ export class RelationExtractor {
     } else if (this.cfg.debug) {
       this.caps.logger.use.debug(`[user-relation] ${ctxInfo.sessionId} 提取完成，本批次无变动`);
     }
+  }
 
-    // 写后随即老化（模仿 profile 风格，不开独立调度器）。
-    // 没有配额时单独清理孤儿。有配额时由触发的淘汰流程清理。
-    if (!this.cfg.evictionEnabled) return;
+  // 整理可能调用模型，建图写完就释放写入队列。
+  private async maintain(): Promise<void> {
     if (!hasGraphQuota(this.cfg)) {
       try {
         const orphans = await this.service.pruneOrphans();
@@ -1004,7 +1011,7 @@ export class RelationExtractor {
         if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] 孤儿清理失败: ${stringifyErr(err)}`);
       }
     } else {
-      // 节流：仅在「下一次 evictByQuota 真的会删东西」时才走 consolidate → evict 双步。
+      // 节流：仅在达到配额触发线时才走 consolidate → evict 双步。
       // - isOverQuota 与 evictByQuota 共用滞回公式（count >= ceil(cap·(1+hysteresisPct))），
       //   不会和 evict 的内部判定漂移。
       // - 顺序与 /relation maintain 一致：先 consolidate（合并别名/层级/事件去重）→ 再 evict
@@ -1288,9 +1295,9 @@ function buildExtractionPrompt(
       '{',
       '  "persons": [{ "platform": str, "userId": str, "displayName"?: str }],',
       '  "events": [{ "refKey": str, "existingEventId"?: str|null, "title": str(<=30字), "summary"?: str(<=80字), "category"?: "discussion"|"conflict"|"collaboration"|"incident"|"milestone"|"other", "evidence": { "messageIds": str[], "quote": str } }],',
-      '  "entities": [{ "refKey": str, "existingEntityId"?: str|null, "name": str(<=20字), "aliases"?: str[], "summary"?: str(<=80字), "entityKind": "topic"|"place"|"thing"|"work", "evidence": { "messageIds": str[], "quote": str } }],',
-      '  "personEventEdges": [{ "personPlatform": str, "personUserId": str, "eventRefKey": str, "role": "initiator"|"participant"|"witness"|"target"|"reporter", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
-      '  "personEntityEdges": [{ "personPlatform": str, "personUserId": str, "entityRefKey": str, "role": "enthusiast"|"participant"|"owner"|"creator"|"critic"|"visitor"|"mentioned", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
+      `  "entities": [{ "refKey": str, "existingEntityId"?: str|null, "name": str(<=20字), "aliases"?: str[], "summary"?: str(<=80字), "entityKind": "${EntityKinds.join('"|"')}", "evidence": { "messageIds": str[], "quote": str } }],`,
+      `  "personEventEdges": [{ "personPlatform": str, "personUserId": str, "eventRefKey": str, "role": "${PersonEventRoles.join('"|"')}", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
+      `  "personEntityEdges": [{ "personPlatform": str, "personUserId": str, "entityRefKey": str, "role": "${RecommendedPersonEntityRoles.join('"|"')}", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
       '  "personPersonEdges": [{ "fromPlatform": str, "fromUserId": str, "toPlatform": str, "toUserId": str, "relationType": str, "directed"?: bool, "hierarchy"?: "superior"|"peer"|"subordinate"|"unknown", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
       `  "eventEventEdges": [{ "fromEventRefKey": str, "toEventRefKey": str, "relationType": str(推荐: ${RecommendedEventEventRelationTypes.join(' / ')}), "directed"?: bool, "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
       `  "eventEntityEdges": [{ "eventRefKey": str, "entityRefKey": str, "relationType": str(推荐: ${RecommendedEventEntityRelationTypes.join(' / ')}), "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],`,
@@ -1478,19 +1485,19 @@ function collectSenderList(userMsgs: Message[]): string {
 /**
  * 把每个发言人的 1 跳邻居子图渲染成紧凑文本，给 LLM 看：
  *   ## Alice (onebot:1234567)
- *     event[eid] 开黑《三角洲》  role=participant w=2.3
- *     entity[entid] 三角洲 (work)  role=enthusiast w=4.1
+ *     event[eid] 开黑《三角洲》  role=participant w=0.3
+ *     entity[entid] 三角洲 (work)  role=enthusiast w=0.7
  *     person→Bob(onebot) "friend" w=1.0
  * 没邻居的发言人/新人不渲染。
  */
 function renderSenderNeighbors(neighbors: SenderNeighborhood[]): string {
-  if (!neighbors || neighbors.length === 0) return '（窗口内发言人均为新人，或邻居子图功能已关闭）';
+  if (neighbors.length === 0) return '（窗口内发言人均为新人，或邻居子图功能已关闭）';
   const blocks: string[] = [];
   for (const n of neighbors) {
     const lines: string[] = [];
-    lines.push(`## ${n.nickname ?? '匿名'} (${n.platform}:${n.userId})`);
+    lines.push(`## ${n.nickname ?? '匿名'} (${n.personId})`);
     for (const e of n.edges) {
-      const w = (e.weight ?? 0).toFixed(1);
+      const w = e.weight.toFixed(1);
       if (e.kind === 'person-event') {
         const ev = n.eventById.get(e.toEventId);
         lines.push(`  event[${e.toEventId}] ${ev?.title ?? '(已删)'}  role=${e.role} w=${w}`);
@@ -1541,10 +1548,6 @@ const sections = Object.keys(extractionFields) as (keyof LLMExtraction)[];
 
 function extractionCount(obj: LLMExtraction): number {
   return sections.reduce((sum, key) => sum + (obj[key]?.length ?? 0), 0);
-}
-
-function stringList(value: unknown) {
-  return Array.isArray(value) && value.every(item => typeof item === 'string');
 }
 
 /** 先核完整批次的字段类型，再让写图阶段处理身份、引文和引用关系。 */

@@ -291,7 +291,7 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     expect(await links(store, P, entity.id)).toEqual(['enthusiast:m1,m2']);
   });
 
-  it('建边：证据已记过但带了新说明（人与事件另看态度）时照常写进库', async () => {
+  it('建边时证据相同仍能更新说明或态度，未提供的字段保留原值', async () => {
     const { service, store } = await makeService();
     const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
     const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
@@ -300,10 +300,10 @@ describe('plugin-user-relation: 人与事件、人与实体的角色边在建边
     await service.addPersonEventEdge({ ...base, description: '<占位说明>' });
     const felt = await service.addPersonEventEdge({ ...base, sentiment: 'negative' });
     const entityBase = { fromPersonId: P, toEntityId: entity.id, role: 'mentioned' as const, evidence: evs('m2') };
-    await service.addPersonEntityEdge(entityBase);
+    await service.addPersonEntityEdge({ ...entityBase, sentiment: 'positive' });
     const described = await service.addPersonEntityEdge({ ...entityBase, description: '<占位说明>' });
     expect(await store.getEdge(felt.id)).toMatchObject({ description: '<占位说明>', sentiment: 'negative' });
-    expect(await store.getEdge(described.id)).toMatchObject({ description: '<占位说明>' });
+    expect(await store.getEdge(described.id)).toMatchObject({ description: '<占位说明>', sentiment: 'positive' });
   });
 
   it('建边：证据已记过的重复写入不动库', async () => {

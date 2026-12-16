@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -46,7 +46,7 @@ async function setup() {
   const lookup = registered.get('user_profile_lookup');
   if (!lookup) throw new Error('user_profile_lookup 未登记');
   const call = async (args: Record<string, unknown>) => JSON.parse(String(await lookup.handler(args, {} as never)));
-  return { lookup, call, groupDescriptions };
+  return { lookup, call, groupDescriptions, mem: app.bind({ services }).services.use.get(memory)!, app };
 }
 
 describe('plugin-user-profile: user_profile_lookup', () => {
@@ -88,4 +88,15 @@ describe('plugin-user-profile: user_profile_lookup', () => {
       });
     }
   });
+});
+
+it('查询档案时区分读取失败和查无档案', async () => {
+  const { app, call, mem } = await setup();
+  try {
+    vi.spyOn(mem, 'getMetadata').mockRejectedValueOnce(new Error('不可用'));
+    expect(await call({ user_key: 'onebot:u1' })).toMatchObject({ ok: false, error: expect.stringContaining('读取') });
+    expect(await call({ user_key: 'onebot:none' })).toMatchObject({ ok: true, found: false });
+  } finally {
+    await app.stop();
+  }
 });

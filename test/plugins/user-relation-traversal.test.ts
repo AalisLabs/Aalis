@@ -28,7 +28,7 @@ async function setup() {
 
 describe('plugin-user-relation: 多层遍历', () => {
   describe('traverseSubgraph', () => {
-    it('depth=0 表示不限：返回全连通子图', async () => {
+    it('深度为零时只返回起点', async () => {
       const svc = await setup();
       await svc.observePerson('onebot', 'a', 'A');
       await svc.observePerson('onebot', 'b', 'B');
@@ -40,8 +40,8 @@ describe('plugin-user-relation: 多层遍历', () => {
       const sub = await svc.traverseSubgraph({ startNodeIds: ['onebot:a'], maxDepth: 0, maxBreadth: 10 });
       const ids = new Set(sub.persons.map(p => p.id));
       expect(ids.has('onebot:a')).toBe(true);
-      expect(ids.has('onebot:b')).toBe(true);
-      expect(sub.edges.length).toBe(1);
+      expect(ids.has('onebot:b')).toBe(false);
+      expect(sub.edges).toEqual([]);
     });
 
     it('depth=1 包含直接邻居人与事件', async () => {

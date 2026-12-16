@@ -13,12 +13,8 @@
 
 import type { Events } from '@aalis/api-events';
 import type { Logger } from '@aalis/core';
-import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { identityKey, WellKnownMetadataKeys } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
-
-interface ArchivedPayload {
-  archivedMessage?: Message;
-}
 
 /** 本 watcher 用到的能力 */
 interface RenameWatcherCaps {
@@ -27,16 +23,15 @@ interface RenameWatcherCaps {
 }
 
 export function startRenameWatcher({ events, logger }: RenameWatcherCaps, service: RelationService): void {
-  events.on('inbound:message:archived', (...args: unknown[]) => {
-    const data = args[0] as ArchivedPayload | undefined;
-    const meta = data?.archivedMessage?.metadata;
+  events.on('inbound:message:archived', ({ archivedMessage }) => {
+    const meta = archivedMessage.metadata;
     if (!meta) return;
     const platform = meta[WellKnownMetadataKeys.Platform] as string | undefined;
     const userId = meta[WellKnownMetadataKeys.UserId] as string | undefined;
     const nickname = meta[WellKnownMetadataKeys.Nickname] as string | undefined;
     if (!platform || !userId || !nickname) return;
 
-    const pid = `${platform}:${userId}`;
+    const pid = identityKey(platform, userId);
     service.syncDisplayName(platform, userId, nickname).catch(err => {
       logger.debug(`[user-relation] rename-watcher 同步失败 pid=${pid}: ${err}`);
     });
