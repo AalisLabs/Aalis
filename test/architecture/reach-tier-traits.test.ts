@@ -6,7 +6,7 @@ import { compilerOptions, fixtureProgram, ROOT, sourceFiles } from '../helpers/p
 
 // ════════════════════════════════════════════════════════════
 // 档位只经属性表生效：源码里不按档位名分支。按名字分支的写法在加一档、改一档的属性时会漏改；要知道一档怎样，读
-// TIER_TRAITS[档位]，比两个档位的宽窄用 tierWithin。
+// TIER_TRAITS[档位]。
 //
 // 拦的是下面几种直接的写法（夹具里各有一行守着），只保证认得出这几种：
 // - 档位与某个档位名做相等、不等比较（===、!==、==、!=）；按档位 switch；拿档位当 in 的左边；
@@ -14,22 +14,21 @@ import { compilerOptions, fixtureProgram, ROOT, sourceFiles } from '../helpers/p
 //   拿去算出来的集合里查、按列出的次序排序同样报，确实要这样写的登记进名单）；或拿某个档位名去档位、装着档位的
 //   数组、元组（写死的档位名单也是）、Set、Map 里查，接收者是可选的照样认。装着档位按各元素、键、值的类型合起来
 //   有至少两个不同的档位名认：键与值各只有一个档位名的无关的表同样报，撞上的登记进名单；
-// - 取属性表里写死的某一档（TIER_TRAITS.full、TIER_TRAITS['full']，拿来比对象、比属性都一样）；
-// - 拿写死的档位名当 tierWithin 的门槛。
+// - 取属性表里写死的某一档（TIER_TRAITS.full、TIER_TRAITS['full']，拿来比对象、比属性都一样）。
 //
 // 档位按类型认：含至少两个不同档位名的联合（AccessTier 本身与它的子集；可选的、收窄之后的、解构改名与经别的契约转出去的；
 // 档位或它的子集之外再加别的取值的设置；类型参数约束在它上面的，单独出现或在联合里都认）。取值碰巧含两个档位名的无关
 // 联合同样按档位认，撞上的登记进名单。某个档位名：字面量、类型就是一个档位名的表达式（类型参数不算），与用档位名
 // 初始化的常量。
-// TIER_TRAITS 与 tierWithin 按符号认：声明在触及契约入口文件里的那一个，改名导入、经命名空间取的、先赋给一个常量再用的
-// 也认得，别处同名的不算。认名字、认这两个符号时，外面套着的括号与类型断言（as、尖括号）先去掉。两个档位互相比（改没改）
+// TIER_TRAITS 按符号认：声明在触及契约入口文件里的那一个，改名导入、经命名空间取的、先赋给一个常量再用的
+// 也认得，别处同名的不算。认名字、认这个符号时，外面套着的括号与类型断言（as、尖括号）先去掉。两个档位互相比（改没改）
 // 不算，认外面给的名字时逐个比（ACCESS_TIERS.find(name => name === 给的)）也在其中。扫描面是 packages/*/src 全部。
 //
 // 别的写法不在保证之内，想得到的有：值的类型是 string 时的比较（解析人给的设置之前，或把档位断言成 string 之后）；
 // 按字符串内容比的（正则、startsWith）与 Object.is；以档位为键另起一张表或 Map（每档的称呼这类文字就是这样放的，与按
 // 档位定行为的表分不开）；把属性表的某一项解构出来再用；档位名放在对象或类的属性上而属性的类型是档位（不是单个档位名）、
 // 或按 at() 从 ACCESS_TIERS 里取出来再比（常量只看它自己的初始化式，不往下追）；经 call、apply 或 Reflect 间接做的
-// 查找、比宽窄与取表项。
+// 查找与取表项。
 //
 // 名单按「文件 命中的写法」许可处数：同一个文件里另一种写法、或同一种写法比许可的处数多，都照报；命中少于许可处数的
 // 条目也报出来（改小或删掉）。
@@ -38,7 +37,7 @@ import { compilerOptions, fixtureProgram, ROOT, sourceFiles } from '../helpers/p
 /** 名单：「文件 命中的写法」→ 这个文件里许可几处这样的写法，与理由 */
 const ALLOWED = new Map<string, { count: number; why: string }>();
 
-/** 触及契约的入口文件：TIER_TRAITS 与 tierWithin 声明在这里 */
+/** 触及契约的入口文件：TIER_TRAITS 声明在这里 */
 const API = '/packages/api-reach/src/index.ts';
 
 const TIERS = new Set<string>(ACCESS_TIERS);
@@ -132,8 +131,7 @@ function byName(program: ts.Program, files: readonly string[]): Hit[] {
         (ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
           LOOKUPS.has(node.expression.name.text) &&
-          (node.arguments.some(tier) || (holdsTiers(node.expression.expression) && node.arguments.some(named)))) ||
-        (ts.isCallExpression(node) && refers(node.expression, 'tierWithin') && node.arguments.some(named));
+          (node.arguments.some(tier) || (holdsTiers(node.expression.expression) && node.arguments.some(named))));
       if (hit) {
         const text = ts.isSwitchStatement(node) ? `switch (${node.expression.getText()})` : node.getText();
         hits.push({
@@ -165,9 +163,9 @@ function audit(hits: readonly Hit[], allowed: ReadonlyMap<string, { count: numbe
 }
 
 const FIXTURE = `${ROOT.replaceAll('\\', '/')}/packages/zz-reach-tier-fixture/src/index.ts`;
-const SOURCE = `import { ACCESS_TIERS, type AccessTier, TIER_TRAITS, type TierTraits, tierWithin } from '@aalis/api-reach';
+const SOURCE = `import { ACCESS_TIERS, type AccessTier, TIER_TRAITS, type TierTraits } from '@aalis/api-reach';
 import * as api from '@aalis/api-reach';
-import { TIER_TRAITS as TABLE, tierWithin as within } from '@aalis/api-reach';
+import { TIER_TRAITS as TABLE } from '@aalis/api-reach';
 declare const tier: AccessTier;
 declare const other: AccessTier;
 declare const input: { tier: AccessTier; kind: 'window' | 'workspace'; network: 'on' | 'off' };
@@ -199,7 +197,6 @@ export function l<T extends AccessTier>(given: T) {
   return given === 'full';
 }
 export const m = tier in { full: 1, workspace: 1 };
-export const n = tierWithin(tier, 'workspace');
 export function o() {
   switch (traits) {
     case TIER_TRAITS.full:
@@ -215,27 +212,19 @@ export const p = wide.tier === 'full';
 export function q() {
   return tier === DEFAULT_TIER || tier === current;
 }
-export function r() {
-  return tierWithin(tier, DEFAULT_TIER) || tierWithin(tier, current);
-}
 export const s = traits.exec === TIER_TRAITS.full.exec;
 export const t = api.TIER_TRAITS.isolated;
 export const u = TABLE['full'];
-export const v = within('readonly', tier);
 const BASELINE = 'workspace' as AccessTier;
 export const w = tier === BASELINE;
-export const x = tierWithin(tier, BASELINE);
 export const y = TIER_TRAITS[BASELINE];
 const table = TIER_TRAITS;
-const cmp = tierWithin;
 export const z = table.full;
-export const aa = cmp(tier, 'full');
 export const ab = Object.hasOwn({ full: 1 }, tier);
 export const ad = ({ full: 1 }).hasOwnProperty(tier);
 declare const partial: { tier: Exclude<AccessTier, 'off'> | 'inherit' };
 export const ac = partial.tier === 'full';
 export const ae = tier === ('full' as AccessTier);
-export const af = tierWithin(tier, 'workspace' as AccessTier);
 export const ag = TIER_TRAITS['full' as AccessTier];
 export const ah = tier === <AccessTier>'readonly';
 export const ai = (TIER_TRAITS as Record<string, TierTraits>).full;
@@ -257,19 +246,16 @@ export const au = new Set<AccessTier>().has('full');
 export const av = tier.includes('full');
 export function aw() {
   const TIER_TRAITS = { full: 1 };
-  const tierWithin = (a: string, b: string) => a === b;
-  return [TIER_TRAITS.full, tierWithin('x', 'full'), ['a', 'full'].includes(loose)];
+  return [TIER_TRAITS.full, ['a', 'full'].includes(loose)];
 }
 declare const settings: { allowed?: readonly AccessTier[] };
 export const ax = settings.allowed?.includes('full');
 const SANDBOXED = ['readonly', 'isolated'] as const;
 export const ay = SANDBOXED.indexOf('isolated');
 export const ba = new Map<AccessTier, number>().has('full');
-export const bb = api.tierWithin(tier, 'full');
 export const fine = [
   TIER_TRAITS[tier].exec === 'sandbox',
   traits === TIER_TRAITS[other],
-  tierWithin(tier, other),
   tier !== other,
   tier === (other as AccessTier),
   ACCESS_TIERS.find(name => name === loose),
@@ -307,42 +293,35 @@ describe('档位只经属性表生效', () => {
       '30 TIER_TRAITS.isolated',
       "32 given === 'full'",
       '34 tier in { full: 1, workspace: 1 }',
-      "35 tierWithin(tier, 'workspace')",
-      '38 TIER_TRAITS.full',
-      "47 wide.tier === 'full'",
-      '49 tier === DEFAULT_TIER',
-      '52 tierWithin(tier, DEFAULT_TIER)',
-      '54 TIER_TRAITS.full',
-      '55 api.TIER_TRAITS.isolated',
-      "56 TABLE['full']",
-      "57 within('readonly', tier)",
-      '59 tier === BASELINE',
-      '60 tierWithin(tier, BASELINE)',
-      '61 TIER_TRAITS[BASELINE]',
-      '64 table.full',
-      "65 cmp(tier, 'full')",
-      '66 Object.hasOwn({ full: 1 }, tier)',
-      '67 ({ full: 1 }).hasOwnProperty(tier)',
-      "69 partial.tier === 'full'",
-      "70 tier === ('full' as AccessTier)",
-      "71 tierWithin(tier, 'workspace' as AccessTier)",
-      "72 TIER_TRAITS['full' as AccessTier]",
-      "73 tier === <AccessTier>'readonly'",
-      '74 (TIER_TRAITS as Record<string, TierTraits>).full',
-      '75 ACCESS_TIERS.lastIndexOf(tier)',
-      "76 tier != 'full'",
-      '77 tier === ACCESS_TIERS[4]',
-      "79 pair === 'workspace'",
-      "81 given === 'full'",
-      "84 given === 'full'",
-      "87 allowed.includes('full')",
-      "88 [tier].includes('full')",
-      "89 new Set<AccessTier>().has('full')",
-      "90 tier.includes('full')",
-      "97 settings.allowed?.includes('full')",
-      "99 SANDBOXED.indexOf('isolated')",
-      "100 new Map<AccessTier, number>().has('full')",
-      "101 api.tierWithin(tier, 'full')",
+      '37 TIER_TRAITS.full',
+      "46 wide.tier === 'full'",
+      '48 tier === DEFAULT_TIER',
+      '50 TIER_TRAITS.full',
+      '51 api.TIER_TRAITS.isolated',
+      "52 TABLE['full']",
+      '54 tier === BASELINE',
+      '55 TIER_TRAITS[BASELINE]',
+      '57 table.full',
+      '58 Object.hasOwn({ full: 1 }, tier)',
+      '59 ({ full: 1 }).hasOwnProperty(tier)',
+      "61 partial.tier === 'full'",
+      "62 tier === ('full' as AccessTier)",
+      "63 TIER_TRAITS['full' as AccessTier]",
+      "64 tier === <AccessTier>'readonly'",
+      '65 (TIER_TRAITS as Record<string, TierTraits>).full',
+      '66 ACCESS_TIERS.lastIndexOf(tier)',
+      "67 tier != 'full'",
+      '68 tier === ACCESS_TIERS[4]',
+      "70 pair === 'workspace'",
+      "72 given === 'full'",
+      "75 given === 'full'",
+      "78 allowed.includes('full')",
+      "79 [tier].includes('full')",
+      "80 new Set<AccessTier>().has('full')",
+      "81 tier.includes('full')",
+      "87 settings.allowed?.includes('full')",
+      "89 SANDBOXED.indexOf('isolated')",
+      "90 new Map<AccessTier, number>().has('full')",
     ]);
   });
 
@@ -380,7 +359,7 @@ describe('档位只经属性表生效', () => {
     const hits = byName(ts.createProgram(files, compilerOptions()), files);
     expect(
       audit(hits, ALLOWED),
-      'unlisted：要知道一档怎样读 TIER_TRAITS，比宽窄用 tierWithin，确实要这样写的登记进名单并写理由；stale：名单里许可的处数比命中多，改小或删掉',
+      'unlisted：要知道一档怎样读 TIER_TRAITS，确实要这样写的登记进名单并写理由；stale：名单里许可的处数比命中多，改小或删掉',
     ).toEqual({ unlisted: [], stale: [] });
   }, 120_000);
 });

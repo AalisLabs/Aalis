@@ -255,7 +255,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   async beforeMutate(
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: Pick<LocalFiles, 'stat' | 'readFile' | 'createReadStream'>,
+    files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
   ): Promise<void> {
     // 只记进写入所在的那一份记录：异步上下文带着的一轮还没结束、撤销记录所属的回滚还没完才算。回合外的改动（别的插件在后台的

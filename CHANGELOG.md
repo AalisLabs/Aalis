@@ -468,6 +468,7 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-storage（破坏性）：去掉 `readTailLines` 与 `ReadTailOptions`（从文件末尾分块读最后几行），它们已没有调用方。
 - @aalis/plugin-tools（破坏性）、@aalis/api-tools：执行器在过守卫与出审批卡之前对着参数表核各层的 `type`、`enum`、`items`、`properties` 与 `required`，合不上的当场拒绝并说清是哪一处，不代为转换：要数字的给 `"5"`、可选的参数写成 `null`（参数表没写收 `null`）都拒绝。原先只查最外层缺的与多的，类型不对的值交到处理函数手里。第三方插件的工具与经 MCP 接来的工具同样核：远端自己会把 `"5"` 转成数字的，现在在这一侧就被拒绝，参数表写得比处理函数收的窄的要改参数表。
 - @aalis/plugin-agent（破坏性）、@aalis/plugin-memory-summary、@aalis/plugin-llm-ollama：模型能力里的 `tool_calling` 与 `streaming` 起作用：没有 `tool_calling` 的模型，对话代理不给它工具；没有 `streaming` 的，对话与摘要发整段请求，收齐了一次显示。原先这两项写不写都一样。在单模型能力覆盖里写过能力、没写这两项的模型，升级后没有工具、不走流式，要补上 `tool_calling,streaming`；自己登记模型的插件同样要在 `capabilities` 里如实写。没写覆盖的模型不变，Ollama 探测不到能力的模型改为 `chat`、`tool_calling`、`streaming` 加适配器默认能力（原先只标 `chat`，照样给工具、走流式）。
 - @aalis/api-commands（破坏性）、@aalis/plugin-commands：`CommandService` 去掉 `parseCommand`、`hasMatch`、`has`、`get`、`getNode`，`unregister` 的 `contextId` 改为必填、只摘这一层：它们是指令服务自己拆行、认节点用的，没有别的插件在调。查一个名字有没有登记用 `aliasesOf` 或 `getAll`，按名字跑一条指令照旧用 `execute`。
@@ -1966,7 +1967,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 触及契约原先是四档（只读、修改确认、工作区、全权）：去掉修改确认，加关闭与隔离两档。
 
-- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全权。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序，一档是不是每一项都不比另一档宽用 `tierWithin`（只读与隔离之间比不出，关闭档在每一档之内）；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全权三档各情形的判定不变。
+- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全权。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全权三档各情形的判定不变。
 - @aalis/plugin-reach：回给模型的拒绝原因按原因写，不带档位名。
 
 ### 档位、越界策略与命令联网按会话设
@@ -2407,7 +2408,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 检查点的写前快照：新建的目录、权限位与大文件
 
-- @aalis/api-checkpoint（破坏性）：`beforeMutate` 的第三个参数由读原内容的函数 `loadOriginal` 改成这次改动所经的本机文件视图（`Pick<LocalFiles, 'stat' | 'readFile'>`），原内容由检查点经它读；op 多一种 `mkdir`（视图要新建这个目录）。自定义存储后端要照改。新增依赖 `@aalis/api-storage`。
+- @aalis/api-checkpoint（破坏性）：`beforeMutate` 的第三个参数由读原内容的函数 `loadOriginal` 改成这次改动所经的本机文件视图（`Pick<LocalFiles, 'stat' | 'createReadStream'>`），原内容由检查点经它读；op 多一种 `mkdir`（视图要新建这个目录）。自定义存储后端要照改。新增依赖 `@aalis/api-storage`。
 - @aalis/api-storage：`LocalStat` 加 `mode`（权限位）；`LocalFiles.writeFile` 的选项加 `mode`（新建文件时的权限位，覆写已有文件时照旧沿用原文件的）；`LocalFiles` 加 `rmdir`（只删空目录，不存在、不是目录、不空时分别抛 `ENOENT`、`ENOTDIR`、`ENOTEMPTY`）。别的本机文件视图实现要补上 `rmdir` 与 `mode`。
 - @aalis/plugin-storage-local：本机文件视图要新建目录时（写文件、移动时顺带建的上级目录与 `mkdir`），对要新建的每一级从上往下先交检查点；实现 `rmdir`、`mode`。
 - @aalis/plugin-checkpoint：回滚删掉这一轮新建的文件时，连同这一轮建的、已经空了的目录一起删；此前留下空目录。恢复这一轮删掉或移走的文件时照原来的权限位，此前按默认权限新建，可执行脚本丢掉执行位，0600 的凭据文件变成别人读得到。超过 `maxFileSize` 的文件不再整份读进内存，这类文件读不出时，清单里的原因从「原文件读取失败」变成「文件过大」。

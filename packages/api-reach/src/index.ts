@@ -3,7 +3,7 @@
  *
  * 一次工具调用最多能触及本机的什么：只按会话的档位，不看这一轮是谁（谁能做交给门槛；不挂在会话树上的子会话没有本地效果，
  * 见 ReachService.forCall）。本包只有类型与纯函数：
- * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与会话的审批设置（`SessionBoundary`）；
+ * - 档位、每一档的属性（`TIER_TRAITS`）与会话的审批设置（`SessionBoundary`）；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
  * - 两张受保护的清单：读写都要批的、只有写要批的。条目由触及服务的提供者给，`withRealRoots` 按真实路径补上链接出去的根，
  *   工具边界与沙箱用同一份；
@@ -25,8 +25,8 @@ import type { TextRef } from '@aalis/schema-i18n';
 // ════════════════════════════════════════════════════════════
 
 /**
- * 权限五档，按从低到高列出：关闭、只读、隔离、工作区、全机。先后只是列出的次序：一档比另一档窄不窄看属性
- * （tierWithin），排在前面的不一定更窄
+ * 权限五档，按从低到高列出：关闭、只读、隔离、工作区、全机。先后只是列出的次序，一档怎样看它的属性（TIER_TRAITS），
+ * 排在前面的不一定更窄：只读档读得到全机而隔离档读不到
  */
 export const ACCESS_TIERS = ['off', 'readonly', 'isolated', 'workspace', 'full'] as const;
 export type AccessTier = (typeof ACCESS_TIERS)[number];
@@ -63,29 +63,6 @@ export const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>> = Object.assi
 // 每份触及带着的属性就是表里的那一项：表与各项都冻结，改一份触及的属性改不到整个进程的这一档
 Object.freeze(TIER_TRAITS);
 for (const traits of Object.values(TIER_TRAITS)) Object.freeze(traits);
-
-/**
- * 一档各项的宽窄，数越大越宽，依次是：命令在哪跑、可读、不问就能写、联网。没有本地效果的一档什么都不许，各项都最窄；
- * 命令在宿主上跑的档位联网不受限，比命令在沙箱里跑的各档都宽
- */
-function widths(traits: TierTraits): readonly number[] {
-  if (traits.exec === 'none') return [0, 0, 0, 0];
-  return [
-    traits.exec === 'host' ? 2 : 1,
-    traits.read === 'all' ? 2 : 1,
-    ['tmp', 'fence', 'all'].indexOf(traits.write),
-    traits.exec === 'host' ? 2 : ['off', 'on'].indexOf(traits.network),
-  ];
-}
-
-/**
- * narrow 这一档是不是每一项都不比 wide 宽（同一档算）：是的话，它不问就放行的，wide 在同样的设置下也不问就放行。
- * 排在前面的档位不一定更窄：只读档读得到全机而隔离档读不到
- */
-export function tierWithin(narrow: AccessTier, wide: AccessTier): boolean {
-  const limits = widths(TIER_TRAITS[wide]);
-  return widths(TIER_TRAITS[narrow]).every((width, index) => width <= limits[index]);
-}
 
 /** 要人批时：出卡问（ask），或一律直接拒绝（deny）。管这个会话的所有卡，不只判定要问的 */
 export type BoundaryPolicy = 'ask' | 'deny';

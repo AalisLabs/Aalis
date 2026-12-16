@@ -11,7 +11,6 @@ import {
   sandboxPolicyOf,
   TIER_TRAITS,
   type TierTraits,
-  tierWithin,
 } from '../../packages/api-reach/src/index.js';
 import { codeOf, DEFAULT_PLACE, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
@@ -56,10 +55,7 @@ function expectRows(rows: Row[], input: Partial<ReachInput>) {
   expect(got).toEqual(rows.map(([label, , ...want]) => [label, ...want]));
 }
 
-describe('档位的先后与宽窄', () => {
-  /** 不比 wide 宽的各档 */
-  const within = (wide: AccessTier) => ACCESS_TIERS.filter(tier => tierWithin(tier, wide));
-
+describe('档位的先后与属性表', () => {
   it('五档按从低到高列出；属性表与它的每一项都改不了', () => {
     expect(ACCESS_TIERS).toEqual(['off', 'readonly', 'isolated', 'workspace', 'full']);
     expect(Object.isFrozen(TIER_TRAITS)).toBe(true);
@@ -69,51 +65,6 @@ describe('档位的先后与宽窄', () => {
   it('类型之外的档位名解析时抛错，对象原型上的名字也一样：不被当成某一档', () => {
     for (const name of ['nope', 'constructor', 'toString', '__proto__']) {
       expect(() => reachOf({ ...PROJECT, tier: name as AccessTier }), name).toThrow();
-    }
-  });
-
-  it('一档比另一档窄不窄看属性，每一项都不比它宽才算：排在前面的不一定更窄', () => {
-    expect(within('full')).toEqual([...ACCESS_TIERS]);
-    // 关闭档什么都不许，在每一档之内
-    expect(within('workspace')).toEqual(['off', 'readonly', 'isolated', 'workspace']);
-    // 只读档读得到全机，隔离档读不到；隔离档不问就能写围栏，只读档不能
-    expect(within('isolated')).toEqual(['off', 'isolated']);
-    expect(within('readonly')).toEqual(['off', 'readonly']);
-    expect(within('off')).toEqual(['off']);
-  });
-
-  it('不比另一档宽的一档：它不问就放行的，另一档在同样的设置下也不问就放行', () => {
-    const requests = [
-      read('/u/code/proj/src/a.ts'),
-      read('/u/elsewhere/x'),
-      read(`${SESSION_TMP}/x`),
-      write('/u/code/proj/src/a.ts'),
-      write('/u/elsewhere/x'),
-      write(`${SESSION_TMP}/x`),
-      write('/u/.gitconfig'),
-      ENV,
-      SANDBOX_EXEC,
-      HOST_EXEC,
-      COMMAND_NET,
-    ];
-    const allowed = (tier: AccessTier, network: ReachInput['network']) =>
-      requests.map(request => judgeReach(reachOf({ ...PROJECT, tier, network }), request).verdict === 'allow');
-    const wider: string[] = [];
-    for (const network of ['tier', 'on', 'off'] as const) {
-      for (const wide of ACCESS_TIERS) {
-        const base = allowed(wide, network);
-        for (const narrow of within(wide)) {
-          const more = allowed(narrow, network).some((ok, index) => ok && !base[index]);
-          if (more) wider.push(`${narrow} 在 ${wide} 之内，却多放行了（联网 ${network}）`);
-        }
-      }
-    }
-    expect(wider).toEqual([]);
-  });
-
-  it('列出的先后与宽窄不矛盾：不比另一档宽的一档不排在它后面', () => {
-    for (const [index, wide] of ACCESS_TIERS.entries()) {
-      expect(within(wide).every(tier => ACCESS_TIERS.indexOf(tier) <= index)).toBe(true);
     }
   });
 });

@@ -57,7 +57,7 @@ export interface CheckpointService {
   beforeMutate(
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: Pick<LocalFiles, 'stat' | 'readFile' | 'createReadStream'>,
+    files: Pick<LocalFiles, 'stat' | 'createReadStream'>,
     toPath?: string,
   ): Promise<void>;
   /**
