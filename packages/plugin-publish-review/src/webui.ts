@@ -13,12 +13,10 @@ function workKey(destination: string, identity: string, work: PublishedWork): st
 
 /** 解析请求带来的行键；作品名不合 WORK_NAME 的同样认不出：交给作品站的名字由这里保证合写法 */
 function parseKey(value: string): WorkKey {
-  let key: Partial<WorkKey>;
+  let key: Partial<WorkKey> | undefined;
   try {
     key = JSON.parse(value);
-  } catch {
-    throw new Error('作品选择已失效，请刷新页面');
-  }
+  } catch {}
   if (
     !key ||
     typeof key.destination !== 'string' ||

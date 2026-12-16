@@ -141,8 +141,9 @@ async function start({
   apps.push(app);
   const bound = app.bind({ hooks, sessionSettings, logger, tools });
   const sm = host.sessionManager.use;
+  const placeOf = (sessionId: string) => sm.placeOf(sessionId).key;
   const registry = makeToolRegistry(bound.logger.use, () => ({ groups: ['*'], switches: {} }), {
-    placeOf: id => sm.placeOf(id).key,
+    placeOf,
   });
   /** 登记进来的声明：键是名字接场所键 */
   const specs = new Map<string, Spec>();
@@ -206,7 +207,6 @@ async function start({
     await turn(bound.hooks, sessionId);
     return JSON.parse(out as string);
   };
-  const placeOf = (sessionId: string) => sm.placeOf(sessionId).key;
   const asksOf = (card: Judgment[] | undefined) =>
     (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   /** 这个会话看得见的工具名（露出的写法） */
@@ -315,6 +315,9 @@ describe('tool.yaml 登记成工具', () => {
 describe('不合法的 tool.yaml', () => {
   it.each([
     [{ type: 123 }, 'count'],
+    [{ type: 'object', properties: { text: 'string' } }, 'count.text'],
+    [{ type: 'array', items: 'string' }, 'count.items'],
+    [{ items: [{}, 'string'] }, 'count.items[1]'],
     [{ type: 'int' }, 'count'],
     [{ type: [] }, 'count'],
     [{ type: ['integer', 'integer'] }, 'count'],
@@ -591,12 +594,12 @@ describe('管理页的钩子', () => {
 });
 
 describe('写工具的工具', () => {
-  it.each(['update', 'delete', 'show', 'promote'])('%s 拒绝数组形式的工具名，不读写同名工具', async action => {
+  it.each(['update', 'delete', 'show', 'promote'])('%s 找不到工具时不申请审批，不动其他工具', async action => {
     const { call, sessions, roots, cards } = await start({ seed: at => void writeTool(at.p, 'demo', echo('demo')) });
     const path = join(roots.p, '.aalis/tools/demo/tool.yaml');
     const before = readFileSync(path, 'utf8');
-    const result = await call(`custom_tool_${action}`, { name: ['demo'], description: '替换' }, sessions.p);
-    expect(result.error).toContain('name 要是字符串');
+    const result = await call(`custom_tool_${action}`, { name: 'missing' }, sessions.p);
+    expect(result).toEqual({ ok: false, message: '工具不存在' });
     expect(cards).toHaveLength(0);
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
@@ -624,6 +627,38 @@ describe('写工具的工具', () => {
     const { path, shown } = await setupShow(100000);
     writeFileSync(path, 'a'.repeat(100001));
     expect((await shown()).error).toContain('超出大小上限');
+  });
+
+  it('全局和项目同时新建同名工具只登记并写入一份', async () => {
+    const { call, sessions, roots, specs } = await start();
+    const results = await Promise.all(
+      [sessions.plain, sessions.p].map(id => call('custom_tool_create', echo('demo'), id)),
+    );
+    expect(results.filter(r => r.ok)).toHaveLength(1);
+    expect(results.find(r => !r.ok)?.error).toContain('已有同名的工具 demo');
+    expect(
+      [roots.global, join(roots.p, '.aalis/tools')].filter(root => existsSync(join(root, 'demo/tool.yaml'))),
+    ).toHaveLength(1);
+    expect([...specs.values()].filter(t => t.definition.function.name === 'demo')).toHaveLength(1);
+  });
+
+  it.each([
+    [['keep.txt', 'assets'], expect.stringContaining('assets')],
+    [['keep.txt/file'], expect.any(String)],
+  ])('removeFiles 指向目录或上级是文件时整批拒绝，保留定义与附件 %j', async (removeFiles, error) => {
+    const { call, sessions, roots } = await start({ seed: at => void writeTool(at.global, 'demo', echo('demo')) });
+    const dir = join(roots.global, 'demo');
+    mkdirSync(join(dir, 'assets'));
+    const files = ['assets/keep.txt', 'keep.txt'];
+    for (const file of files) writeFileSync(join(dir, file), 'keep');
+    const result = await call(
+      'custom_tool_update',
+      { name: 'demo', description: '新说明', removeFiles },
+      sessions.plain,
+    );
+    expect(result.error).toEqual(error);
+    for (const file of files) expect(readFileSync(join(dir, file), 'utf8')).toBe('keep');
+    expect(readFileSync(join(dir, 'tool.yaml'), 'utf8')).toContain('demo 的说明');
   });
 
   it('监听尚未通知时，新建、修改、提升和删除后下一回合都能看到最新登记', async () => {

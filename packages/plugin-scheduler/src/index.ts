@@ -181,16 +181,19 @@ export const configSchema = defineConfig({
       name: { type: 'string', label: t('jobNameLabel') },
       cron: {
         type: 'string',
+        onInvalid: 'error',
         label: t('cronLabel'),
         description: t('cronDescription'),
       },
       interval: {
         type: 'number',
+        onInvalid: 'error',
         label: t('intervalLabel'),
         description: t('intervalDescription'),
       },
       runAt: {
         type: 'string',
+        onInvalid: 'error',
         label: t('runAtLabel'),
         description: t('runAtDescription'),
       },
@@ -222,6 +225,7 @@ export const configSchema = defineConfig({
       enabled: { type: 'boolean', label: t('enabledLabel'), default: true, onInvalid: 'error' },
       timeZone: {
         type: 'string',
+        onInvalid: 'error',
         label: t('timeZoneLabel'),
         description: t('timeZoneDescription'),
       },
@@ -397,7 +401,7 @@ async function run(caps: Caps): Promise<void> {
   const runtimes = new Map<string, JobRuntime>();
 
   // 配置中定义的任务名称集合（不需要持久化）
-  const configJobNames = new Set(config.jobs.map(j => j.name));
+  const configJobNames = new Set<string>();
   // 动态任务集合（需要持久化）
   const dynamicJobs = new Map<string, JobConfig>();
 
@@ -451,7 +455,7 @@ async function run(caps: Caps): Promise<void> {
    */
   function saveJob(name: string, input: JobInput, caller: PageContext['caller'], creating: boolean): TextRef {
     const schedule = scheduleInput(input);
-    const timeZone = input.timeZone?.trim() ?? runtimes.get(name)?.config.timeZone;
+    const timeZone = input.timeZone?.trim() || undefined;
     const sessionId = input.sessionId.trim();
     if (!sessionId) throw new TextError(t('sessionIdEmpty'));
     const content = input.content.trim();
@@ -685,7 +689,7 @@ async function run(caps: Caps): Promise<void> {
           enabled: j.enabled ?? true,
           paused: j.paused,
           targetGeneration: j.targetGeneration ?? 0,
-          lastTrigger: j.lastTrigger,
+          lastTrigger: j.runAt ? undefined : j.lastTrigger,
         };
       });
       return { jobs, onceFired };
@@ -735,9 +739,16 @@ async function run(caps: Caps): Promise<void> {
     if (rt.running) return true;
     if (!canDeliver(rt)) return false;
 
+    const { name: jobName, lastTrigger } = rt.config;
+    if (lastTrigger != null && Date.now() - lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
+      // 积压的触发也已到点，此刻都在限频期内，不能留到下一轮结束再投。
+      rt.pendingTicks = 0;
+      logger.use.warn(`任务 "${jobName}" 距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
+      return false;
+    }
+
     rt.running = true;
     jobsPage.invalidate();
-    const jobName = rt.config.name;
 
     const fromConfig = configJobNames.has(jobName);
     const once =
@@ -778,12 +789,7 @@ async function run(caps: Caps): Promise<void> {
       };
 
       if (rt.config.lastTrigger !== undefined) {
-        const now = Date.now();
-        if (rt.config.lastTrigger !== null && now - rt.config.lastTrigger < cfg.limits.minIntervalMinutes * 60_000) {
-          logger.use.warn(`任务 "${jobName}" 距上次投递不足 ${cfg.limits.minIntervalMinutes} 分钟，跳过本次投递`);
-          return false;
-        }
-        rt.config.lastTrigger = now;
+        rt.config.lastTrigger = Date.now();
         writes.request();
       }
       await events.use.emit('inbound:message', message);
@@ -920,7 +926,6 @@ async function run(caps: Caps): Promise<void> {
   }
 
   function initJob(jobCfg: JobConfig, schedule = checkSchedule(jobCfg)): void {
-    if (runtimes.has(jobCfg.name)) return;
     clearUnscheduled(jobCfg.name);
 
     const { problem, every, intervalError } = schedule;
@@ -1036,7 +1041,15 @@ async function run(caps: Caps): Promise<void> {
   // **这是全插件唯一允许推断 owner 的地方**：来源是配置文件（只有能写盘的人才改得动），
   // 不是运行时输入。补在此处而非触发时，是为了让「代谁执行」在任务入表那一刻就定死，
   // 触发路径只透传、不再有第二次机会发明身份。YAML 显式写名单则用其值（可降权，写 [] 即匿名）。
-  for (const job of config.jobs) {
+  for (const [index, job] of config.jobs.entries()) {
+    const duplicate = configJobNames.has(job.name);
+    configJobNames.add(job.name);
+    if (duplicate) {
+      const title = t('duplicateStatic', { index, name: job.name });
+      logger.use.error(toSource(title));
+      webui.use.notify({ id: `duplicate-job:${index}`, level: 'error', title, open: 'config' });
+      continue;
+    }
     if (job.people !== undefined && parsePeople(job.people) === undefined) {
       // 写错了一项：写执行身份通常是为了降权，补成 owner 与作者意图相反，丢掉这一项又可能把名单变成别人，所以这条不载入
       logger.use.error(`任务 "${job.name}" 的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
@@ -1325,15 +1338,8 @@ async function run(caps: Caps): Promise<void> {
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
-      const { name, content, platform, sessionId: targetId } = args;
-      if (
-        typeof name !== 'string' ||
-        typeof content !== 'string' ||
-        (platform !== undefined && typeof platform !== 'string') ||
-        (targetId !== undefined && typeof targetId !== 'string')
-      ) {
-        return JSON.stringify({ error: 'name、content、platform 和 sessionId 必须是字符串' });
-      }
+      type CreateArgs = { name: string; content: string; platform?: string; sessionId?: string };
+      const { name, content, platform, sessionId: targetId } = args as CreateArgs;
       let schedule: ReturnType<typeof scheduleInput>;
       try {
         schedule = scheduleInput(args);
@@ -1417,7 +1423,22 @@ async function run(caps: Caps): Promise<void> {
     // 只看不改：任务清单含 sessionId / prompt，2 级、不确认，低于 2 级的看不到
     policy: { level: 2, confirm: false },
     handler: async args => {
-      const all = service.getJobs().map(j => ({
+      type ListArgs = { keyword?: string; status?: string; limit?: number; offset?: number };
+      const { keyword: query, status = 'all', limit: size, offset: start } = args as ListArgs;
+      const all = service.getJobs();
+      const keyword = query?.trim().toLowerCase();
+      const filtered = all.filter(j => {
+        if (keyword && !j.name.toLowerCase().includes(keyword)) return false;
+        if (status === 'enabled' && !j.enabled) return false;
+        if (status === 'disabled' && j.enabled) return false;
+        if (status === 'paused' && !j.paused) return false;
+        if (status === 'running' && !j.running) return false;
+        return true;
+      });
+      const limit = Math.max(1, Math.floor(size || 30));
+      const offset = Math.max(0, Math.floor(start || 0));
+      const matched = filtered.length;
+      const jobs = filtered.slice(offset, offset + limit).map(j => ({
         name: j.name,
         schedule: j.cron ?? (j.interval ? `每 ${j.interval}s` : j.runAt ? `一次性@${j.runAt}` : '未设置'),
         sessionId: j.sessionId,
@@ -1427,20 +1448,6 @@ async function run(caps: Caps): Promise<void> {
         lastRun: j.lastRun ? new Date(j.lastRun).toISOString() : null,
         runCount: j.runCount,
       }));
-      const keyword = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
-      const status = typeof args.status === 'string' ? args.status : 'all';
-      const filtered = all.filter(j => {
-        if (keyword && !j.name.toLowerCase().includes(keyword)) return false;
-        if (status === 'enabled' && !j.enabled) return false;
-        if (status === 'disabled' && j.enabled) return false;
-        if (status === 'paused' && !j.paused) return false;
-        if (status === 'running' && !j.running) return false;
-        return true;
-      });
-      const limit = Math.max(1, Math.floor(Number(args.limit) || 30));
-      const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
-      const matched = filtered.length;
-      const jobs = filtered.slice(offset, offset + limit);
       return JSON.stringify({
         total: all.length,
         matched,
@@ -1479,8 +1486,7 @@ async function run(caps: Caps): Promise<void> {
       policy: { level: 'owner', inScope: 0, confirm: false },
       touches: ['job:operate'],
       handler: async (args, callCtx) => {
-        const { name } = args;
-        if (typeof name !== 'string') return JSON.stringify({ error: 'name 必须是字符串' });
+        const name = args.name as string;
         const rt = runtimes.get(name);
         if (rt) {
           const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);

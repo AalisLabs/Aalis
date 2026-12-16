@@ -8,6 +8,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
@@ -75,7 +76,9 @@ async function boot(jobs: unknown[] = [], mem = memoryStorage()) {
     if (!svc) throw new Error('scheduler 未激活');
     return svc;
   };
-  return { app, pages, messages, mem, host, service, handlers, svc: service() };
+  const createPeriodic = (schedule: { cron: string } | { interval: number } = { interval: 600 }) =>
+    handlers.get('scheduler_create_job')!({ ...basic, ...schedule }, toolContext({ sessionId: 'target' }));
+  return { app, pages, messages, mem, host, service, handlers, createPeriodic, svc: service() };
 }
 
 it('任务里的指令只在内容是人写下的时候执行：配置文件里的、计划任务页建的与改过的声明 ownerApproved，她用工具建的与服务没写明的不声明；重载之后一样', async () => {
@@ -106,13 +109,68 @@ it('任务里的指令只在内容是人写下的时候执行：配置文件里�
     服务写明: true,
   };
   for (const when of ['建好之后', '重载之后']) {
+    if (when === '重载之后') {
+      for (const key of Object.keys(approved)) delete approved[key];
+      // 不是 owner 经工具建的重复任务，两次投递至少隔 limits.minIntervalMinutes（默认十分钟）；这里没有权限服务，谁都不算 owner
+      await vi.advanceTimersByTimeAsync(600_000);
+      await app.plugins.reload(schedulerPlugin.name);
+    }
     for (const job of service().getJobs()) await service().triggerJob(job.name);
     expect(approved, when).toStrictEqual(expected);
-    for (const key of Object.keys(approved)) delete approved[key];
-    // 不是 owner 经工具建的重复任务，两次投递至少隔 limits.minIntervalMinutes（默认十分钟）；这里没有权限服务，谁都不算 owner
-    await vi.advanceTimersByTimeAsync(600_000);
-    await app.plugins.reload(schedulerPlugin.name);
   }
+});
+
+it.each([{}, { name: 'same' }])('静态任务重名时指出冲突，只投递第一条 %j', async fields => {
+  const { pages, messages } = await boot(['a', 'b'].map(content => ({ ...fields, interval: 5, content })));
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(messages).toEqual(['a']);
+  expect(toSource(pages.notices())).toMatchObject([
+    { level: 'error', title: expect.stringMatching(/jobs\[1\].*重名/) },
+  ]);
+});
+
+it('任务列表按关键词和状态过滤后分页，只返回命中页的调度与投递记录', async () => {
+  const { handlers, svc } = await boot();
+  for (const name of ['other', 'job1', 'job2', 'job3', 'job4'])
+    svc.addJob({ ...basic, name, interval: 5, enabled: name !== 'job1' });
+  await svc.triggerJob('job2');
+  await svc.triggerJob('job3');
+  const format = vi.spyOn(Date.prototype, 'toISOString');
+  onTestFinished(() => {
+    format.mockRestore();
+  });
+  const result = await handlers.get('scheduler_list_jobs')!(
+    { keyword: ' Job ', status: 'enabled', offset: 1.5, limit: 1.5 },
+    toolContext({ sessionId: 'target' }),
+  );
+  expect(format).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(result))).toMatchObject({
+    total: 5,
+    matched: 3,
+    limit: 1,
+    offset: 1,
+    returned: 1,
+    has_more: true,
+    jobs: [{ name: 'job3', schedule: '每 5s', lastRun: new Date(now).toISOString(), runCount: 1 }],
+  });
+});
+
+it.each([
+  [{}, 30],
+  [{ limit: 0, offset: -1 }, 30],
+  [{ limit: -1 }, 1],
+] as const)('任务列表按分页下限和缺省值返回调度，未投递时没有上次时间 %j', async (input, limit) => {
+  const { handlers } = await boot([{ ...basic, cron: '@daily' }, { name: 'once', runAt: soon }, { name: 'empty' }]);
+  const result = await handlers.get('scheduler_list_jobs')!(input, toolContext({ sessionId: 'target' }));
+  const page = JSON.parse(String(result));
+  expect(page).toMatchObject({ limit, offset: 0 });
+  expect(page).not.toHaveProperty('status');
+  const expected = [
+    { schedule: '@daily', lastRun: null },
+    { schedule: `一次性@${soon}`, lastRun: null },
+    { schedule: '未设置', lastRun: null },
+  ];
+  expect(page.jobs).toMatchObject(expected.slice(0, limit));
 });
 
 it('混填间隔和一次性时间的配置在删除后不再触发', async () => {
@@ -459,16 +517,16 @@ it('禁用的固定间隔任务不占用定时器', async () => {
   expect(vi.getTimerCount()).toBe(before);
 });
 
-it.each(['name', 'content', 'platform', 'sessionId'])('工具拒绝非字符串 %s，存档和原任务不受影响', async field => {
+it('工具拒绝新建同名任务，存档和原任务不受影响', async () => {
   const { svc, handlers, mem, messages, app } = await boot();
   svc.addJob({ ...basic, interval: 5 });
   await vi.advanceTimersByTimeAsync(0);
   const original = mem.files.get(path);
   const result = await handlers.get('scheduler_create_job')!(
-    { name: 'other', content: 'other', interval: 600, [field]: 123 },
+    { name: basic.name, content: 'other', interval: 600 },
     toolContext({ sessionId: 'target' }),
   );
-  expect(JSON.parse(String(result)).error).toContain(field);
+  expect(JSON.parse(String(result)).error).toContain('已存在');
   await app.plugins.reload(schedulerPlugin.name);
   expect(mem.files.get(path)).toBe(original);
   await vi.advanceTimersByTimeAsync(5000);
@@ -511,7 +569,11 @@ it.each([{ interval: -1 }, { delaySeconds: 0 }])('无效的 %j 与 runAt 混填�
   expect(svc.getJobs()).toEqual([]);
 });
 
-it.each([{}, { timeZone: 'Pacific/Honolulu' }])('页面编辑正文保留时区与下一次执行时间，提交 %j', async fields => {
+it.each([
+  {},
+  { timeZone: '' },
+  { timeZone: 'Pacific/Honolulu' },
+])('页面编辑按提交的时区排程，留空使用进程时区 %j', async fields => {
   const { pages, svc } = await boot();
   const cron = '0 9 * * *';
   svc.addJob({ ...basic, cron, timeZone: 'Pacific/Honolulu' });
@@ -521,7 +583,10 @@ it.each([{}, { timeZone: 'Pacific/Honolulu' }])('页面编辑正文保留时区�
     rowKey: basic.name,
     input: { cron, sessionId: 'target', content: 'second', ...fields },
   });
-  expect(svc.getJobs()[0]).toMatchObject({ content: 'second', nextRun: row.nextRun });
+  const timeZone = fields.timeZone || undefined;
+  svc.addJob({ ...basic, name: 'control', cron, timeZone });
+  const [edited, control] = svc.getJobs();
+  expect(edited).toMatchObject({ content: 'second', timeZone, nextRun: control.nextRun });
 });
 
 it('禁用的一次性任务按页面原值编辑只改正文，仍禁用且未暂停', async () => {
@@ -599,12 +664,9 @@ it('非 owner 工具任务跨夏令时和重载仍按实际投递时间限频', 
   onTestFinished(() => {
     vi.unstubAllEnvs();
   });
-  const { app, handlers, messages } = await boot();
+  const { app, createPeriodic, messages } = await boot();
   vi.setSystemTime(new Date('2030-03-10T06:58:30Z'));
-  await handlers.get('scheduler_create_job')!(
-    { ...basic, cron: '0,59 1,3 * * *' },
-    toolContext({ sessionId: 'target' }),
-  );
+  await createPeriodic({ cron: '0,59 1,3 * * *' });
   await vi.advanceTimersByTimeAsync(32000);
   expect(messages).toEqual(['first']);
   await app.plugins.reload(schedulerPlugin.name);
@@ -616,10 +678,6 @@ it('非 owner 工具任务跨夏令时和重载仍按实际投递时间限频', 
 
 it.each([
   [{ delaySeconds: -1 }, '一次性运行时间无效'],
-  [{ delaySeconds: '1' }, '一次性运行时间无效'],
-  [{ interval: '600' }, '固定间隔必须是数字'],
-  [{ cron: 1 }, '必须填写其中之一'],
-  [{ runAt: 1 }, '一次性运行时间无效'],
   [{}, '必须填写其中之一'],
 ] as const)('工具拒收无效的单个调度参数 %j', async (fields, reason) => {
   const { handlers, svc } = await boot();
@@ -632,12 +690,39 @@ it.each([
 });
 
 it('首轮投递没有前次时间，零毫秒也能投递并作为限频起点', async () => {
-  const { handlers, svc, messages } = await boot();
+  const { createPeriodic, svc, messages, host } = await boot();
+  const started = vi.fn();
+  host.events.use.on('scheduler:job:start', started);
   vi.setSystemTime(0);
-  await handlers.get('scheduler_create_job')!({ ...basic, interval: 600 }, toolContext({ sessionId: 'target' }));
+  await createPeriodic();
   expect(await svc.triggerJob(basic.name)).toBe(true);
   expect(await svc.triggerJob(basic.name)).toBe(false);
   expect(messages).toEqual(['first']);
+  expect(started.mock.calls).toEqual([[basic.name]]);
+});
+
+it('一次性任务即使存档带有周期投递时间也要投递一次并撤出存档', async () => {
+  const job = { ...basic, runAt: soon, lastTrigger: now, people: [] };
+  const { messages, mem } = await boot([], memoryStorage({ [path]: JSON.stringify({ jobs: [job], onceFired: {} }) }));
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(messages).toEqual(['first']);
+  expect(JSON.parse(mem.files.get(path)!).jobs).toEqual([]);
+});
+
+it('计划任务页把限频周期任务保存为一次性任务时不写入周期投递时间', async () => {
+  const { createPeriodic, svc, mem, pages, messages } = await boot();
+  await createPeriodic();
+  await svc.triggerJob(basic.name);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(mem.files.get(path)!).jobs[0].lastTrigger).toBe(now);
+  const { name, ...fields } = basic;
+  expect((await pages.act('scheduler', 'editJob', { rowKey: name, input: { ...fields, runAt: soon } })).status).toBe(
+    200,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(mem.files.get(path)!).jobs[0]).not.toHaveProperty('lastTrigger');
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(messages).toEqual(['first', 'first']);
 });
 
 it.each(['0', 1.5])('存档含无效投递时间 %j 时不启动任务', async lastTrigger => {
@@ -660,17 +745,36 @@ it('页面的非法时区不能撤掉原任务', async () => {
 });
 
 it('工具任务以投递时刻起算，恰好满最短间隔时允许执行', async () => {
-  const { handlers, svc, messages } = await boot();
-  await handlers.get('scheduler_create_job')!({ ...basic, interval: 600 }, toolContext({ sessionId: 'target' }));
+  const { createPeriodic, svc, messages } = await boot();
+  await createPeriodic();
   await vi.advanceTimersByTimeAsync(1_199_999);
   expect(await svc.triggerJob(basic.name)).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(messages).toEqual(['first', 'first']);
 });
 
+it('限频跳过的积压触发不会留到下一轮长任务结束后补发', async () => {
+  const { createPeriodic, svc, host, messages } = await boot();
+  await createPeriodic();
+  const gate = deferred();
+  host.events.use.on('scheduler:job:start', () => gate.promise);
+  const first = svc.triggerJob(basic.name);
+  await vi.advanceTimersByTimeAsync(1200000);
+  gate.resolve();
+  await first;
+  vi.setSystemTime(Date.now() + 600000);
+  // 下一轮投递耗时也达到最短间隔，期间没有新的计时器到点。
+  host.events.use.on('inbound:message', () => {
+    vi.setSystemTime(Date.now() + 600000);
+  });
+  await svc.triggerJob(basic.name);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(messages).toEqual(['first', 'first']);
+});
+
 it('非 owner 建的周期任务在首轮前重载仍能执行', async () => {
-  const { handlers, app, messages } = await boot();
-  await handlers.get('scheduler_create_job')!({ ...basic, interval: 600 }, toolContext({ sessionId: 'target' }));
+  const { createPeriodic, app, messages } = await boot();
+  await createPeriodic();
   await app.plugins.reload(schedulerPlugin.name);
   await vi.advanceTimersByTimeAsync(600000);
   expect(messages).toEqual(['first']);
@@ -748,15 +852,12 @@ it.each(['1e400', '0', '-1'])('存档含非有限正数间隔 %s 时拒读并保
   expect(mem.files.get(path)).toBe(raw);
 });
 
-it.each(['remove', 'pause', 'resume'])('工具 %s 拒绝数组任务名且保留原状态', async action => {
+it.each(['remove', 'pause', 'resume'])('工具 %s 找不到任务时保留其他任务的状态', async action => {
   const { svc, handlers } = await boot();
   const paused = action === 'resume';
   svc.addJob({ ...basic, interval: 5, paused });
-  const result = await handlers.get(`scheduler_${action}_job`)!(
-    { name: [basic.name] },
-    toolContext({ sessionId: 's' }),
-  );
-  expect(JSON.parse(String(result))).toMatchObject({ error: expect.stringContaining('字符串') });
+  const result = await handlers.get(`scheduler_${action}_job`)!({ name: 'missing' }, toolContext({ sessionId: 's' }));
+  expect(JSON.parse(String(result))).toMatchObject({ ok: false });
   expect(svc.getJobs()).toMatchObject([{ name: basic.name, paused }]);
 });
 

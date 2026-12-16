@@ -1,8 +1,8 @@
 import {
+  createReadStream,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -34,7 +34,7 @@ export const OWNER = { platform: 'webui', userId: 'console' } as const;
 type Spec = Omit<RegisteredTool, 'pluginName'>;
 
 /** 只读的本机文件视图，同宿主的：列目录给真实路径接上名字、先目录后文件各按名字排，stat 给真实路径；列过的目录记进 listed */
-function fsView(listed: string[]): LocalFiles {
+function fsView(listed: string[]): Pick<LocalFiles, 'list' | 'stat' | 'createReadStream'> {
   const entry = (path: string, name: string) => {
     const stat = statSync(path);
     return { name, path, isDirectory: stat.isDirectory(), size: stat.size, mtime: '', ext: '' };
@@ -50,10 +50,10 @@ function fsView(listed: string[]): LocalFiles {
     async stat(path) {
       return { ...entry(realpathSync(path), ''), birthtime: '', mode: 0 };
     },
-    async readFile(path) {
-      return readFileSync(realpathSync(path));
+    async createReadStream(path) {
+      return createReadStream(realpathSync(path));
     },
-  } as LocalFiles;
+  };
 }
 
 export interface Harness {

@@ -23,8 +23,8 @@ import {
   worksSite,
 } from '@aalis/api-publish';
 import { reach } from '@aalis/api-reach';
-import { isStorageNotFound, type LocalFiles, localCall, storage } from '@aalis/api-storage';
-import { type ToolCallContext, tools } from '@aalis/api-tools';
+import { isStorageNotFound, type LocalFiles, localCall, readLocalFileWithin, storage } from '@aalis/api-storage';
+import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { definePlugin, lifecycle, logger, optional, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
@@ -132,11 +132,15 @@ export default definePlugin({
         rule: t('workScopeRule'),
       });
 
+    // 站点可能先公开新版本，再交回发布结果。同一作品的下一次判定要等发布者记完主人。
+    const publishing = new Map<string, Promise<string>>();
+
     /** 这件作品现在的主人：记录的版本是 version 时才算 */
-    async function holdersOf(identity: string, name: string, version: string): Promise<Holders | undefined> {
+    async function holdersOf(path: string, version: string): Promise<Holders | undefined> {
+      await Promise.allSettled([publishing.get(path)]);
       let raw: string;
       try {
-        raw = String(await storage.use.own.readFile(holdingPath(identity, name), 'utf8'));
+        raw = String(await storage.use.own.readFile(path, 'utf8'));
       } catch (err) {
         if (isStorageNotFound(err)) return undefined;
         throw err;
@@ -148,10 +152,10 @@ export default definePlugin({
      * 发出去之后记下主人与这次写入的版本（publish 交回的，不另读：另读到的可能已是别处写的）；记不下只记 warn：作品已经发出去了，
      * 之后这件作品只是没有主人
      */
-    async function recordHolders(identity: string, name: string, holders: readonly UserIdentity[], version: string) {
+    async function recordHolders(path: string, name: string, holders: readonly UserIdentity[], version: string) {
       try {
         const people = holders.map(who => identityKey(who.platform, who.userId));
-        await storage.use.own.writeFile(holdingPath(identity, name), JSON.stringify({ people, version }));
+        await storage.use.own.writeFile(path, JSON.stringify({ people, version }));
       } catch (err) {
         logger.use.warn(`作品 ${name} 已发出，主人没有记下：${err instanceof Error ? err.message : String(err)}`);
       }
@@ -163,13 +167,14 @@ export default definePlugin({
       summary: t('groupSummary'),
       description: '把本机文件夹里的静态网页发到网上',
     });
+    type WorkArgs = { name: string; destination?: string };
     function register(
       name: string,
       description: string,
       properties: Record<string, unknown>,
       required: string[],
       policy: OperationPolicy,
-      handler: (args: Record<string, string>, ctx: ToolCallContext) => Promise<string>,
+      handler: RegisteredTool['handler'],
       scope: { touches?: readonly [string, ...string[]] } = {},
     ) {
       tools.use.register({
@@ -184,14 +189,7 @@ export default definePlugin({
         policy,
         ...scope,
         groups: [GROUP],
-        async handler(args, ctx) {
-          // 作品工具的参数都是字符串，按声明检查必填项与传入的可选项。
-          for (const key of Object.keys(properties)) {
-            if ((required.includes(key) || Object.hasOwn(args, key)) && typeof args[key] !== 'string')
-              throw new Error(`${key} 要是字符串`);
-          }
-          return handler(args as Record<string, string>, ctx);
-        },
+        handler,
       });
     }
     register(
@@ -209,7 +207,7 @@ export default definePlugin({
       [],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(args.destination);
+        const entry = destination(args.destination as string | undefined);
         const result = await entry.use.management.list(ctx.signal);
         return JSON.stringify(result);
       },
@@ -221,8 +219,9 @@ export default definePlugin({
       ['name'],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(args.destination);
-        return JSON.stringify((await entry.use.management.get(args.name, ctx.signal)) ?? null);
+        const { name, destination: id } = args as WorkArgs;
+        const entry = destination(id);
+        return JSON.stringify((await entry.use.management.get(name, ctx.signal)) ?? null);
       },
     );
     // 下线：新建它的那一轮的人动自己的作品在范围内，0 级；别人的作品在范围外，只限 owner（范围外一律要确认）
@@ -233,14 +232,15 @@ export default definePlugin({
       ['name'],
       { level: 'owner', inScope: 0, confirm: false },
       async (args, ctx) => {
-        const name = args.name;
+        const { name, destination: id } = args as WorkArgs;
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
-        const entry = destination(args.destination),
+        const entry = destination(id),
           m = entry.use.management;
         const identity = m.identity;
         const before = await m.get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
-        const verdict = await ctx.approveFor([workJudgment(await holdersOf(identity, name, before.version))]);
+        const holders = await holdersOf(holdingPath(identity, name), before.version);
+        const verdict = await ctx.approveFor([workJudgment(holders)]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
         await currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal);
         return JSON.stringify({ removed: before.url });
@@ -249,11 +249,12 @@ export default definePlugin({
     );
 
     /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
-    async function publishFolder(args: Record<string, string>, ctx: ToolCallContext, mode: 'create' | 'update') {
-      const entry = destination(args.destination);
+    async function publishFolder(args: Record<string, unknown>, ctx: ToolCallContext, mode: 'create' | 'update') {
+      type PublishArgs = WorkArgs & { path: string; expectedVersion?: string };
+      const { name, destination: id, path: directory, expectedVersion } = args as PublishArgs;
+      const entry = destination(id);
       const initial = entry.use.management;
       const initialIdentity = initial.identity;
-      const name = args.name;
       if (!WORK_NAME.test(name)) {
         throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
       }
@@ -261,12 +262,13 @@ export default definePlugin({
       await entry.use.urlOf(name, ctx.signal);
       const before = await initial.get(name, ctx.signal);
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
-      if (mode === 'update' && (!before || before.version !== args.expectedVersion))
+      if (mode === 'update' && (!before || before.version !== expectedVersion))
         throw new Error('作品版本不匹配；请重新查询后更新');
-      const holders = before ? await holdersOf(initialIdentity, name, before.version) : undefined;
+      const path = holdingPath(initialIdentity, name);
+      const holders = before ? await holdersOf(path, before.version) : undefined;
 
       const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
-      const dir = local.credential.at(args.path);
+      const dir = local.credential.at(directory);
       let judgments: readonly Judgment[] = [];
       const view = await local.credential.require([{ effect: 'read', path: dir }], async j => {
         judgments = j;
@@ -291,24 +293,33 @@ export default definePlugin({
       const read: SiteFile[] = [];
       let total = 0;
       for (const file of files) {
-        const bytes = (await fs.readFile(file.path)) as Buffer;
+        const bytes = await readLocalFileWithin(fs, file.path, LIMITS.bytes - total);
+        if (typeof bytes === 'number') throw new Error(`文件实际合计超过 ${sizeLimit}，没有发`);
         total += bytes.byteLength;
-        if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeLimit}，没有发`);
         read.push({ path: file.rel, bytes });
       }
 
-      const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
-      if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
-      if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
-      const published = await currentSite(entry.id, initialIdentity).publish(
-        name,
-        read,
-        before?.version ?? null,
-        ctx.signal,
-      );
-      const owners = before ? holders : ctx.people;
-      if (owners?.length) await recordHolders(initialIdentity, name, owners, published.version);
-      return JSON.stringify({ url: published.url, files: read.length });
+      const current = Promise.allSettled([publishing.get(path)]).then(async () => {
+        ctx.signal?.throwIfAborted();
+        const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
+        if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
+        if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
+        const published = await currentSite(entry.id, initialIdentity).publish(
+          name,
+          read,
+          before?.version ?? null,
+          ctx.signal,
+        );
+        const owners = before ? holders : ctx.people;
+        if (owners?.length) await recordHolders(path, name, owners, published.version);
+        return JSON.stringify({ url: published.url, files: read.length });
+      });
+      publishing.set(path, current);
+      try {
+        return await current;
+      } finally {
+        if (publishing.get(path) === current) publishing.delete(path);
+      }
     }
 
     const fileRule =

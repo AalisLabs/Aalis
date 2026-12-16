@@ -114,6 +114,7 @@ describe('作品管理页', () => {
 
   it('行键里的作品名不合作品名的写法时按选择失效回拒，不查也不下线', async () => {
     const { page, get, unpublish } = fixture();
+    await expect(page.actions.unpublish.handler({ rowKey: '{' })).rejects.toThrow('作品选择已失效');
     for (const name of ['a/b', '..', 'Demo', 'a'.repeat(29), '']) {
       const rowKey = JSON.stringify({ destination: 'pages:one', identity: 'account/site', name, version: 'v1' });
       await expect(page.actions.unpublish.handler({ rowKey }), name).rejects.toThrow('作品选择已失效');

@@ -94,14 +94,13 @@ async function installReview(local?: LocalFiles) {
   let actions!: Record<string, { handler: (arg: object) => Promise<string> }>;
   const tools = new Map<string, (args: object, ctx: object) => Promise<string>>();
   const saved: Array<{ people: string[]; version: string }> = [];
-  const readFile = vi.fn(async () => Buffer.from('a'));
+  const createReadStream = vi.fn(async (): Promise<Iterable<Buffer>> => [Buffer.from('a')]);
   const url = 'https://example.invalid/';
   let remote: string | undefined;
   const management = {
     identity: 'site',
     get: vi.fn(async () => (remote ? { version: remote, name: 'work', url } : undefined)),
     unpublish: vi.fn(),
-    list: vi.fn(),
     publish: vi.fn(async () => {
       remote = 'created';
       queueMicrotask(() => {
@@ -146,7 +145,7 @@ async function installReview(local?: LocalFiles) {
           local ?? {
             stat: async (path: string) => ({ path }),
             list,
-            readFile,
+            createReadStream,
           },
         own: {
           readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
@@ -159,9 +158,9 @@ async function installReview(local?: LocalFiles) {
   } as never);
   const ctx = { caller: { platform: 'webui', userId: 'console' } };
   const begin = () => actions.begin.handler({ input: { name: 'work', destination: 'demo', identity: 'site' }, ctx });
-  const call = (tool: string, args: object, people: object[] = []) =>
-    tools.get(tool)!(args, { people, approveFor: async () => ({ ok: true }) });
-  return { stop, actions, ctx, begin, call, saved, management, entries, list, readFile };
+  const call = (tool: string, args: object, people: object[] = [], signal?: AbortSignal) =>
+    tools.get(tool)!(args, { people, signal, approveFor: async () => ({ ok: true }) });
+  return { stop, actions, ctx, begin, call, saved, management, entries, list, createReadStream };
 }
 
 it('存储跳过断链，能解析的符号链接阻止整个文件夹发布', async () => {
@@ -198,17 +197,98 @@ it.each([
   { sizes: [LIMITS.bytes - 1, 2, 1], count: 2, publish: false },
   { sizes: [LIMITS.bytes + 1, 1], count: 1, publish: false },
 ])('目录里每项标为 1 字节，实读 $sizes 时只读 $count 项', async ({ sizes, count, publish }) => {
-  const { call, list, readFile, management } = await installReview();
+  const { call, list, createReadStream, management } = await installReview();
   const names = ['index.html', 'style.css', 'last.js'].slice(0, sizes.length);
   list.mockResolvedValueOnce(names.map(name => ({ name, path: `/demo/${name}`, size: 1, isDirectory: false })));
-  for (const size of sizes) readFile.mockResolvedValueOnce(Buffer.alloc(size));
+  for (const size of sizes) createReadStream.mockResolvedValueOnce([Buffer.alloc(size)]);
   const sent = call('site_publish', { name: 'work', path: '/demo' });
   if (publish) expect(JSON.parse(await sent)).toMatchObject({ files: 2 });
   else {
     await expect(sent).rejects.toThrow('文件实际合计超过');
     expect(management.publish).not.toHaveBeenCalled();
   }
-  expect(readFile).toHaveBeenCalledTimes(count);
+  expect(createReadStream).toHaveBeenCalledTimes(count);
+});
+
+it.each([0, LIMITS.bytes - 1])('从已读取 %i 字节起，文件增长时最多再读剩余额度加一块', async used => {
+  const { call, list, management, createReadStream } = await installReview();
+  let bytesRead = 0;
+  const sizes = used ? [used, LIMITS.bytes * 2] : [LIMITS.bytes * 2];
+  list.mockResolvedValueOnce(
+    sizes.map((_, i) => ({ name: i ? 'style.css' : 'index.html', path: `/demo/${i}`, size: 1, isDirectory: false })),
+  );
+  function* chunks(size: number) {
+    for (let i = 0; i < size; i += 65536) {
+      const length = Math.min(65536, size - i);
+      bytesRead += length;
+      yield Buffer.alloc(length);
+    }
+  }
+  for (const size of sizes) createReadStream.mockResolvedValueOnce(chunks(size));
+  await expect(call('site_publish', { name: 'work', path: '/demo' })).rejects.toThrow('文件实际合计超过');
+  expect(management.publish).not.toHaveBeenCalled();
+  expect(bytesRead).toBeGreaterThan(LIMITS.bytes);
+  expect(bytesRead).toBeLessThanOrEqual(LIMITS.bytes + 65536);
+});
+
+it.each([false, true])('作品新建的回执晚到，随后更新仍保留新建者并记下更新版本，前面有失败请求 %s', async queued => {
+  const { call, saved, management } = await installReview();
+  const visible = deferred();
+  const release = deferred();
+  const args = { name: 'work', path: '/demo' };
+  const url = 'https://example.invalid/';
+  let version = 0;
+  management.get.mockImplementation(async () =>
+    version ? { name: 'work', url, version: String(version) } : undefined,
+  );
+  management.publish.mockImplementation(async () => {
+    const written = String(++version);
+    if (version === 1) {
+      visible.resolve();
+      await release.promise;
+    }
+    return { url, version: written };
+  });
+  // 同名请求排队时，先结束的一次不能撤掉后一次的等待记录。
+  const failed = deferred<{ url: string; version: string }>();
+  if (queued) management.publish.mockImplementationOnce(() => failed.promise);
+  const previous = queued ? expect(call('site_publish', args)).rejects.toThrow('未发布') : undefined;
+  const first = call('site_publish', args, [{ platform: 'test', userId: 'author' }]);
+  if (queued) {
+    await new Promise(resolve => setImmediate(resolve));
+    failed.reject(new Error('未发布'));
+    await previous;
+  }
+  await Promise.race([visible.promise, first]);
+  const next = call('site_update', { ...args, expectedVersion: '1' }, [{ platform: 'test', userId: 'editor' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  release.resolve();
+  await Promise.all([first, next]);
+  expect(version).toBe(2);
+  expect(saved.at(-1)).toEqual({ version: '2', people: ['test:author'] });
+});
+
+it('同一作品的并发新建依次提交，前一轮失败不阻断下一轮，已中止的请求不发出', async () => {
+  const { call, management, saved } = await installReview();
+  const args = { name: 'work', path: '/demo' };
+  const gate = deferred<{ url: string; version: string }>();
+  management.publish.mockImplementationOnce(() => gate.promise);
+  const abort = new AbortController();
+  const first = call('site_publish', args);
+  const second = call('site_publish', args, [], abort.signal);
+  const third = call('site_publish', args, [{ platform: 'test', userId: 'owner' }]);
+  const results = Promise.allSettled([first, second, third]);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.publish).toHaveBeenCalledOnce();
+  abort.abort(new Error('已中止'));
+  gate.reject(new Error('未发布'));
+  expect(await results).toMatchObject([
+    { status: 'rejected', reason: new Error('未发布') },
+    { status: 'rejected', reason: new Error('已中止') },
+    { status: 'fulfilled' },
+  ]);
+  expect(management.publish).toHaveBeenCalledTimes(2);
+  expect(saved).toEqual([{ people: ['test:owner'], version: 'created' }]);
 });
 
 it('停用插件时撤下正在暂存文件的批次计时器', async () => {
@@ -253,23 +333,20 @@ it.each([
   expect(publish).toHaveBeenCalledOnce();
 });
 
-it.each([
-  ['site_list', { destination: 1 }],
-  ['site_get', { name: null }],
-  ['site_unpublish', { name: null }],
-  ['site_publish', { name: 1, path: '/demo' }],
-  ['site_publish', { name: 'work', path: [] }],
-  ['site_update', { name: 'work', path: '/demo', expectedVersion: 1 }],
-  ['site_update', { name: 'work', path: '/demo' }],
-] as const)('%s 在查询作品前拒绝非字符串或缺失的参数 %j', async (tool, args) => {
+const operations = [
+  ['site_publish', { path: '/demo' }],
+  ['site_update', { path: '/demo', expectedVersion: '1' }],
+  ['site_unpublish', {}],
+] as const;
+
+it.each(operations)('%s 在查询作品前拒绝格式错误的作品名', async (tool, args) => {
   const { call, management } = await installReview();
-  await expect(call(tool, args)).rejects.toThrow('字符串');
+  await expect(call(tool, { name: 'bad/name', ...args })).rejects.toThrow('作品名');
   expect(management.get).not.toHaveBeenCalled();
-  expect(management.list).not.toHaveBeenCalled();
   expect(management.unpublish).not.toHaveBeenCalled();
 });
 
-it.each(['site_publish', 'site_update', 'site_unpublish'])('%s 查版本期间更换目的地时不交付', async tool => {
+it.each(operations)('%s 查版本期间更换目的地时不交付', async (tool, args) => {
   const { call, management, entries } = await installReview();
   const work = tool === 'site_publish' ? undefined : { name: 'work', version: '1', url: 'https://example.invalid/' };
   if (tool !== 'site_unpublish') management.get.mockResolvedValueOnce(work);
@@ -277,7 +354,7 @@ it.each(['site_publish', 'site_update', 'site_unpublish'])('%s 查版本期间�
     entries[0] = { ...entries[0], use: { ...entries[0].use, management: { ...management, identity: 'another' } } };
     return work;
   });
-  await expect(call(tool, { name: 'work', path: '/demo', expectedVersion: '1' })).rejects.toThrow('目的地');
+  await expect(call(tool, { name: 'work', ...args })).rejects.toThrow('目的地');
   expect(management.publish).not.toHaveBeenCalled();
   expect(management.unpublish).not.toHaveBeenCalled();
 });
@@ -343,10 +420,10 @@ it('更新沿用匹配版本的主人，无主的作品不把更新人记为主�
 });
 
 it('读取期间目的地身份变化，不向原站查询最终版本', async () => {
-  const { call, readFile, management } = await installReview();
-  readFile.mockImplementation(async () => {
+  const { call, createReadStream, management } = await installReview();
+  createReadStream.mockImplementation(async () => {
     management.identity = 'another';
-    return Buffer.from('x');
+    return [Buffer.from('x')];
   });
   await expect(call('site_publish', { name: 'work', path: '/demo' })).rejects.toThrow('目的地');
   expect(management.get).toHaveBeenCalledOnce();

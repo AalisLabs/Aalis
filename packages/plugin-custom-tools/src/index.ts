@@ -73,7 +73,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const schemaTypes = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
 
 function checkTypes(schema: unknown, path: string): void {
-  if (!isRecord(schema)) return;
+  if (!isRecord(schema)) throw new Error(`参数 ${path} 的写法要是对象，如 { type: string, description: ... }`);
   const { type, properties, items } = schema;
   const valid = Array.isArray(type)
     ? type.length > 0 && new Set(type).size === type.length && type.every(name => schemaTypes.has(name))
@@ -99,12 +99,10 @@ function checkDef(raw: unknown): ToolDef {
   const { required } = parameters;
   if (required !== undefined && (!Array.isArray(required) || !required.every(key => typeof key === 'string')))
     throw new Error('parameters.required 要是字符串数组');
-  for (const [key, schema] of Object.entries(parameters.properties)) {
+  for (const key of Object.keys(parameters.properties)) {
     if (!PARAM.test(key))
       throw new Error(`参数名 ${key} 要由字母、数字与 _ 组成、不以数字开头（它是环境变量 ARG_${key}）`);
     if (key === APPROVAL_PARAM) throw new Error(`参数名 ${APPROVAL_PARAM} 留给出沙箱申请`);
-    // 参数表原样发给模型：写法不是对象的（如 text: string）会让整条请求被模型服务拒掉
-    if (!isRecord(schema)) throw new Error(`参数 ${key} 的写法要是对象，如 { type: string, description: ... }`);
   }
   // 先排除循环引用，再沿 properties 与 items 核对类型。
   try {
@@ -138,7 +136,6 @@ interface Level {
   notices: Map<string, NoticeHandle>;
 }
 
-const json = (value: unknown) => JSON.stringify(value);
 /** 报错交给模型与写进「需要处理」的原文 */
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -315,20 +312,19 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     }
   }
 
-  // 审批通过后，同一工具文件夹从核对定义到重读登记依次执行。提升同时占用源和目标，失败只交给本次调用。
+  // 全局和项目都能占用同一个名字。审批通过后，同名文件夹从核对到重读登记依次执行，失败只交给本次调用。
   const pendingWrites = new Map<string, Promise<void>>();
   async function changeFolder(folder: string, levels: Level[], act: () => Promise<void>): Promise<void> {
     const name = basename(folder).toLowerCase();
-    const keys = levels.map(level => join(level.dir, name));
-    const current = Promise.allSettled(keys.map(key => pendingWrites.get(key))).then(async () => {
+    const current = Promise.allSettled([pendingWrites.get(name)]).then(async () => {
       await act();
       await Promise.all(levels.map(level => level.follower.reread()));
     });
-    for (const key of keys) pendingWrites.set(key, current);
+    pendingWrites.set(name, current);
     try {
       await current;
     } finally {
-      for (const key of keys) if (pendingWrites.get(key) === current) pendingWrites.delete(key);
+      if (pendingWrites.get(name) === current) pendingWrites.delete(name);
     }
   }
 
@@ -434,13 +430,12 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   }
 
   type Target = { entry: Entry; folder: string; level: Level };
-  const missingTool = json({ ok: false, message: '工具不存在' });
+  const missingTool = JSON.stringify({ ok: false, message: '工具不存在' });
   /** 只查本会话可见的登记，先按 alias，再按原名（自己的优先）。 */
   function onTool(act: (target: Target, ctx: ToolCallContext, args: Record<string, unknown>) => Promise<string>) {
     return async (args: Record<string, unknown>, ctx: ToolCallContext) => {
       try {
-        const { name } = args;
-        if (typeof name !== 'string') throw new Error('name 要是字符串');
+        const name = args.name as string;
         const all = caps.tools.use.getAll();
         const place = placeOf(ctx.sessionId);
         const seen = all.filter(entry => entry.place === undefined || entry.place === place);
@@ -449,13 +444,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           seen.find(each => each.name === name && each.pluginName === self) ??
           seen.find(each => each.name === name);
         if (!entry) return missingTool;
-        if (entry.pluginName !== self) return json({ error: `工具 ${name} 来自 ${entry.pluginName}，只读` });
+        if (entry.pluginName !== self) return JSON.stringify({ error: `工具 ${name} 来自 ${entry.pluginName}，只读` });
         const level = entry.place === undefined ? global : projectLevels.get(entry.place);
         const hit = level && [...level.registered].find(([, reg]) => reg.name === entry.name);
         if (!hit) return missingTool;
         return await act({ entry, level, folder: hit[0] }, ctx, args);
       } catch (err) {
-        return json({ error: errorText(err) });
+        return JSON.stringify({ error: errorText(err) });
       }
     };
   }
@@ -479,23 +474,22 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return local.open(targets);
   }
 
+  type ToolInput = { name: string; files?: { relPath: string; content: string }[]; removeFiles?: string[] };
+  type DefinitionFields = { description: string; command: string; parameters?: object };
+
   /** 每个文件各申请一项写入，删除覆盖整个目标。新建直接提供 YAML，更新按需合并字段。 */
   async function writeTool(
     callCtx: ToolCallContext,
     level: Level,
     folder: string,
-    change: { name: string; files: unknown } & (
-      | { yaml: string; removeFiles?: never }
-      | { fields: Record<string, unknown>; removeFiles: unknown }
-    ),
+    change: ToolInput & ({ yaml: string; removeFiles?: never } | { fields: Record<string, unknown> }),
   ): Promise<void> {
     const creating = 'yaml' in change;
     const writeYaml = creating || Object.keys(change.fields).length > 0;
     const yamlPath = join(folder, FILE);
     // 写和删共用同一批路径。先收齐再查上级，文件与目录的冲突不受提交次序影响。
     const paths = new Set([FILE]);
-    function target(input: unknown) {
-      if (typeof input !== 'string') throw new Error('附件路径要是字符串');
+    function target(input: string) {
       const rel = checkRelPath(input);
       // 大小写不敏感的文件系统上，大小写不同也会落到同一个文件。
       const key = rel.toLowerCase();
@@ -504,13 +498,10 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       return join(folder, rel);
     }
     const { files = [], removeFiles = [] } = change;
-    if (!Array.isArray(files)) throw new Error('files 要是 { relPath, content } 的数组');
-    if (!Array.isArray(removeFiles)) throw new Error('removeFiles 要是相对路径的数组');
-    const writes = files.map(file => {
-      const path = target(file?.relPath);
-      if (typeof file.content !== 'string') throw new Error('附件 content 要是字符串');
-      checkSize(file.relPath, Buffer.byteLength(file.content));
-      return { path, content: file.content };
+    const writes = files.map(({ relPath, content }) => {
+      const path = target(relPath);
+      checkSize(relPath, Buffer.byteLength(content));
+      return { path, content };
     });
     const removed = removeFiles.map(target);
     for (const path of paths) {
@@ -534,13 +525,20 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const { declaration, command } = await currentTool(folder, change.name);
         if (writeYaml) yaml = yamlOf({ ...declaration, command, ...change.fields });
       }
+      const ignoreMissing = (err: unknown) => {
+        if (!isNotFound(err)) throw err;
+      };
+      const filesToRemove: string[] = [];
+      for (const path of removed) {
+        const entry = await view.stat(path).catch(ignoreMissing);
+        if (!entry) continue;
+        if (entry.isDirectory) throw new Error(`removeFiles 只能删除文件，${path} 是目录`);
+        filesToRemove.push(path);
+      }
       for (const file of writes) await view.writeFile(file.path, file.content);
       // 定义出现就能登记，附件全部就绪后再写入。
       if (yaml !== undefined) await view.writeFile(yamlPath, yaml, creating ? { exclusive: true } : undefined);
-      for (const path of removed)
-        await view.delete(path).catch((err: unknown) => {
-          if (!isNotFound(err)) throw err;
-        });
+      for (const path of filesToRemove) await view.delete(path).catch(ignoreMissing);
     });
   }
 
@@ -593,7 +591,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         name: 'custom_tool_create',
         description:
           '新建一个用户工具：工具文件夹里的 tool.yaml 与命令要用的文件。会话在项目工作区里时落这个项目的 .aalis/tools，别的落' +
-          '全局；落下之后会与看得见它的会话里的同名工具撞上时报错。跑起来与 exec 同（按档位在沙箱里或本机）。下一回合生效。',
+          `全局；落下之后会与看得见它的会话里的同名工具撞上时报错。跑起来与 exec 同（按档位在沙箱里或本机）。${NEXT_TURN}。`,
         parameters: {
           type: 'object',
           properties: {
@@ -610,21 +608,15 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     },
     handler: async (args, callCtx) => {
       try {
-        const fields = {
-          name: args.name,
-          description: args.description,
-          ...(args.parameters !== undefined && { parameters: args.parameters }),
-          command: args.command,
-        };
-        const yaml = yamlOf(fields);
-        const name = String(fields.name);
+        const { name, description, parameters, command, files } = args as ToolInput & DefinitionFields;
+        const yaml = yamlOf({ name, description, ...(parameters !== undefined && { parameters }), command });
         const target = projectOf(callCtx.sessionId) ?? global;
         const folder = join(target.dir, name);
         checkClash(name, target.place);
-        await writeTool(callCtx, target, folder, { name, yaml, files: args.files });
-        return json({ ok: true, message: `工具 "${name}" 已创建在 ${folder}，${NEXT_TURN}` });
+        await writeTool(callCtx, target, folder, { name, yaml, files });
+        return JSON.stringify({ ok: true, message: `工具 "${name}" 已创建在 ${folder}，${NEXT_TURN}` });
       } catch (err) {
-        return json({ error: errorText(err) });
+        return JSON.stringify({ error: errorText(err) });
       }
     },
   });
@@ -637,7 +629,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         name: 'custom_tool_update',
         description:
           '修改一个用户工具的 description、parameters、command（给了的换掉），写入或覆盖文件夹里的文件，删掉 removeFiles 列的' +
-          '文件。名字不能改，改名请重建。下一回合生效。',
+          `文件。名字不能改，改名请重建。${NEXT_TURN}。`,
         parameters: {
           type: 'object',
           properties: {
@@ -651,17 +643,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       },
     },
     handler: onTool(async ({ entry, folder, level }, callCtx, args) => {
+      const { description, parameters, command, files, removeFiles } = args as ToolInput & Partial<DefinitionFields>;
       // 给了的换掉，名字照旧；一样都没给的不动 tool.yaml
-      const changes = Object.fromEntries(
-        ['description', 'parameters', 'command'].flatMap(key => (args[key] === undefined ? [] : [[key, args[key]]])),
+      const fields = Object.fromEntries(
+        Object.entries({ description, parameters, command }).filter(([, value]) => value !== undefined),
       );
-      await writeTool(callCtx, level, folder, {
-        name: entry.name,
-        fields: changes,
-        files: args.files,
-        removeFiles: args.removeFiles,
-      });
-      return json({ ok: true, message: `已更新，${NEXT_TURN}` });
+      await writeTool(callCtx, level, folder, { name: entry.name, fields, files, removeFiles });
+      return JSON.stringify({ ok: true, message: `已更新，${NEXT_TURN}` });
     }),
   });
 
@@ -671,7 +659,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       type: 'function',
       function: {
         name: 'custom_tool_delete',
-        description: '删除一个用户工具（连同整个文件夹）。下一回合生效。',
+        description: `删除一个用户工具（连同整个文件夹）。${NEXT_TURN}。`,
         parameters: {
           type: 'object',
           properties: { name: { type: 'string', description: '要删除的工具名（清单里写的名字）' } },
@@ -685,7 +673,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         await currentTool(folder, entry.name);
         await view.delete(folder);
       });
-      return json({ ok: true, message: `已删除，${NEXT_TURN}` });
+      return JSON.stringify({ ok: true, message: `已删除，${NEXT_TURN}` });
     }),
   });
 
@@ -695,8 +683,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       type: 'function',
       function: {
         name: 'custom_tool_promote',
-        description:
-          '把当前项目里的一个用户工具挪到全局，所有会话都能用；全局或任何项目已有同名工具时报错。下一回合生效。',
+        description: `把当前项目里的一个用户工具挪到全局，所有会话都能用；全局或任何项目已有同名工具时报错。${NEXT_TURN}。`,
         parameters: {
           type: 'object',
           properties: { name: { type: 'string', description: '要提升的工具名（清单里写的名字）' } },
@@ -705,7 +692,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       },
     },
     handler: onTool(async ({ entry, folder, level }, callCtx) => {
-      if (entry.place === undefined) return json({ error: `工具 ${entry.name} 已经在全局` });
+      if (entry.place === undefined) return JSON.stringify({ error: `工具 ${entry.name} 已经在全局` });
       const to = join(globalDir, basename(folder));
       const ends: ReachRequest[] = [
         { effect: 'write', path: folder, whole: true },
@@ -718,7 +705,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         await currentTool(folder, entry.name);
         await view.move(folder, to);
       });
-      return json({ ok: true, message: `工具 "${entry.name}" 已挪到 ${to}，${NEXT_TURN}` });
+      return JSON.stringify({ ok: true, message: `工具 "${entry.name}" 已挪到 ${to}，${NEXT_TURN}` });
     }),
   });
 
@@ -742,7 +729,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const view = await openLocal(callCtx, [{ effect: 'read', path }]);
       const yaml = await readLocalFileWithin(view, path, cfg.maxFileBytes);
       if (typeof yaml === 'number') checkSize(FILE, yaml);
-      return json({ name: entry.name, path: folder, files: await listFiles(folder), yaml: yaml.toString() });
+      return JSON.stringify({ name: entry.name, path: folder, files: await listFiles(folder), yaml: yaml.toString() });
     }),
   });
 }

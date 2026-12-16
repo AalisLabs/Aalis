@@ -43,8 +43,6 @@ async function peopleOfTriggeredJob(
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, services, events });
-  // 内存 storage 必需而非锦上添花：没有它，`loadDynamicJobs` 的 `readFile` 必抛并被内层 catch 吞成 `[]`，
-  // 持久化往返那条分支在整个测试集里一次都不会执行
   host.provide.use(storage, memoryStorage(storageSeed).service as never);
   await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
@@ -94,8 +92,8 @@ describe('scheduler 的名单不得由缺省推断出 owner', () => {
     expect(people).toEqual([MEMBER, { platform: 'zz-platform', userId: 'a:b' }]);
   });
 
-  it('静态 YAML 任务不写名单 → 仍是 owner（能写配置文件的人本就是 owner）', async () => {
-    const { people } = await peopleOfTriggeredJob({ jobs: [{ name: 'j', interval: 3600, content: 'x' }] });
+  it.each([{}, { people: null }])('静态任务省略名单或填写 null 时以默认身份投递 %j', async fields => {
+    const { people } = await peopleOfTriggeredJob({ jobs: [{ name: 'j', interval: 3600, content: 'x', ...fields }] });
     expect(people).toEqual([{ platform: 'webui', userId: 'console' }]);
   });
 

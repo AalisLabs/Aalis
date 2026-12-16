@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packageManager } from '../../packages/api-package-manager/src/index.js';
 import {
-  type App,
+  App,
   definePlugin,
   defineService,
   hostConfig,
@@ -49,8 +49,7 @@ type ExecResult = Awaited<ReturnType<ProcessService['execFile']>>;
 // ════════════════════════════════════════════════════════════
 // package-manager — install/uninstall 集成测试（mock process 服务）
 //
-// createPackageManager(deps) 只接收一张显式依赖表：所有文件操作走 process 子进程
-// （npm/cp/test），目标是项目根 package.json 与 node_modules（不经 storage 沙盒）。
+// 通过 process 服务的替身操作安装目录。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = '/abs';
@@ -97,6 +96,8 @@ function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly st
   deps.declaredProvides = declaredOf(plugins);
 }
 
+type Reinstall = 'fail' | 'noop';
+
 interface Harness {
   deps: PackageManagerDeps;
   files: Map<string, string>;
@@ -112,9 +113,11 @@ function makeHarness(
   opts: {
     /** `npm view <spec> keywords --json` 的原样输出（装前类型闸读它）；缺省为插件关键词。 */
     viewOut?: string;
-    failOn?: string; // npm/cp/test
+    /** 临时文件与目录锁命令、test 和 npm view 由替身优先处理，其余命令按名称匹配。 */
+    failOn?: string;
     /** failOn 命中时的 stderr；缺省为「<cmd> 模拟失败」。 */
     failStderr?: string;
+    reinstall?: Reinstall;
     /** `npm view` 失败时的 stderr（装前类型闸连不上源）；不给则照 viewOut 应答。 */
     failView?: string;
     rescan?: string[];
@@ -159,9 +162,12 @@ function makeHarness(
           }
           return { stdout: opts.viewOut ?? '["aalis","aalis-plugin"]', stderr: '', code: 0 } as ExecResult;
         }
-        if (opts.failOn === cmd) {
+        const reinstall = cmd === 'npm' && args.includes('--no-save') && opts.reinstall;
+        if (reinstall === 'noop') return { code: 0, stdout: '', stderr: '' } as ExecResult;
+        if (reinstall || opts.failOn === cmd) {
           const err = new Error(`${cmd} 失败`) as Error & { result?: ExecResult };
-          err.result = { stdout: '', stderr: opts.failStderr ?? `${cmd} 模拟失败`, code: 1 } as ExecResult;
+          const stderr = reinstall ? 'npm error code E404' : (opts.failStderr ?? `${cmd} 模拟失败`);
+          err.result = { stdout: '', stderr, code: 1 } as ExecResult;
           throw err;
         }
         if (cmd === 'npm' && ['install', 'uninstall'].includes(args[0]) && !args.includes('--dry-run')) {
@@ -1083,7 +1089,7 @@ describe('update — 流程', () => {
     /**
      * 更新 PLUGIN 1.0.0 → 1.1.0。已装的树（node_modules/.package-lock.json）在真装（不带 --dry-run 的 npm install）之前是
      * before、之后是 after，undefined 为读不到；reload 是插件来源这一次重载的结果，loadFailure 是它记下的导入没成的原因。
-     * failOn 照 makeHarness 让这个命令失败；failReinstall 让钉回旧版的那次 npm install（带 --no-save）失败
+     * failOn 照 makeHarness 让这个命令失败，reinstall 指定回滚安装的异常结果
      */
     const run = async (
       opts: {
@@ -1093,7 +1099,7 @@ describe('update — 流程', () => {
         reload?: boolean;
         loadFailure?: string;
         failOn?: string;
-        failReinstall?: boolean;
+        reinstall?: Reinstall;
         /** 点名的包承载撤销通道（市场页、它的服务端或包管理自己） */
         lifeline?: boolean;
       } = {},
@@ -1105,6 +1111,7 @@ describe('update — 流程', () => {
           ...installedAt(PLUGIN, '1.0.0'),
         },
         registered: opts.registered ?? [PLUGIN],
+        reinstall: opts.reinstall,
         failOn: opts.failOn,
       });
       const before = 'before' in opts ? opts.before : { [PLUGIN]: '1.0.0', lib: '2.0.0' };
@@ -1124,24 +1131,8 @@ describe('update — 流程', () => {
       h.deps.reloadPlugin = vi.fn(async () => opts.reload ?? true);
       h.deps.loadFailure = name => (name === PLUGIN ? opts.loadFailure : undefined);
       if (opts.lifeline) h.deps.recoveryChannelProviders = () => [PLUGIN];
-      if (opts.failReinstall) failReinstall(h);
       const r = await createPackageManager(h.deps).update([{ name: PLUGIN, version: '1.1.0' }]);
       return { r, h, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
-    };
-    /** 钉回旧版的那次 npm install（带 --no-save）失败，别的命令照旧 */
-    const failReinstall = (h: Harness) => {
-      const exec = h.deps.proc.execFile;
-      h.deps.proc = {
-        ...h.deps.proc,
-        execFile: (async (cmd: string, args: readonly string[], o?: object) => {
-          if (cmd === 'npm' && args.includes('--no-save')) {
-            const err = new Error('npm 失败') as Error & { result?: ExecResult };
-            err.result = { stdout: '', stderr: 'npm error code E404', code: 1 } as ExecResult;
-            throw err;
-          }
-          return exec(cmd, args, o as never);
-        }) as ProcessService['execFile'],
-      };
     };
     /** 真装（不带 --dry-run 的第一次 npm install）之后发出的命令 */
     const afterInstall = (h: Harness) =>
@@ -1189,6 +1180,45 @@ describe('update — 流程', () => {
       }
     });
 
+    it.each([
+      ['other/node_modules/helper', '1.0.0', true],
+      ['other/node_modules/helper', '2.0.0', false],
+      [`${PLUGIN}/node_modules/helper`, '1.0.0', false],
+      ['other/node_modules/@zz/a/node_modules/helper', '1.0.0', true],
+      ['other/node_modules/@zz/a/node_modules/helper', '2.0.0', false],
+    ] as const)('嵌套依赖 %s 的 %s 副本消失时按最近上级版本判断重启', async (path, version, restart) => {
+      const shared = { other: '1.0.0', helper: '2.0.0', 'other/node_modules/@zz/a': '1.0.0' };
+      const { r, reloaded } = await run({
+        before: { ...shared, [PLUGIN]: '1.0.0', [path]: version },
+        after: { ...shared, [PLUGIN]: '1.1.0' },
+      });
+      expect(r).toMatchObject({ ok: true, restarting: restart });
+      expect(reloaded).toHaveBeenCalledTimes(restart ? 0 : 1);
+    });
+
+    it('嵌套依赖消失时优先使用中间一级的同名包', async () => {
+      const shared = {
+        other: '1.0.0',
+        helper: '2.0.0',
+        'other/node_modules/helper': '1.0.0',
+        'other/node_modules/a': '1.0.0',
+      };
+      const { r } = await run({
+        before: { ...shared, [PLUGIN]: '1.0.0', 'other/node_modules/a/node_modules/helper': '1.0.0' },
+        after: { ...shared, [PLUGIN]: '1.1.0' },
+      });
+      expect(r.restarting).toBe(false);
+    });
+
+    it('回滚命令成功但仍实装新版时回报缺少的版本与手动恢复命令', async () => {
+      const { r, h, restarted } = await run({ reload: false, loadFailure: 'boom', reinstall: 'noop' });
+      expect(JSON.parse(h.files.get(`${ROOT}/node_modules/${PLUGIN}/package.json`)!).version).toBe('1.1.0');
+      expect(r).toMatchObject({ ok: false, restarting: false });
+      expect(toSource(r.message)).toContain(`未能确认 ${PLUGIN} 已装到 1.0.0`);
+      expect(toSource(r.message)).toContain(`npm install ${PLUGIN}@1.0.0`);
+      expect(restarted).not.toHaveBeenCalled();
+    });
+
     it('顺带改了别的包时重启，回滚凭据把点名的与顺带改了的都钉回旧版', async () => {
       const { restarted } = await run({ after: { [PLUGIN]: '1.1.0', lib: '2.1.0' } });
       const rollback = vi.mocked(restarted).mock.calls[0]?.[0];
@@ -1232,7 +1262,7 @@ describe('update — 流程', () => {
     });
 
     it('钉回旧版的安装没成：不重启，回执写原因与手动装回的命令', async () => {
-      const { r, restarted } = await run({ reload: false, loadFailure: 'boom', failReinstall: true });
+      const { r, restarted } = await run({ reload: false, loadFailure: 'boom', reinstall: 'fail' });
       expect(restarted).not.toHaveBeenCalled();
       expect(toSource(r)).toMatchObject({ ok: false, restarting: false });
       expect(toSource(r.message)).toBe(
@@ -1343,7 +1373,7 @@ describe('update — 流程', () => {
 // 改内存 → 整份写回」。并行 = 丢失更新：后写者整份覆盖，先写者新增的依赖消失，而包的
 // 文件已落进 node_modules —— 加载器只遍历根依赖的键、从不扫目录，那个包就此永不加载。
 //
-// 拒绝而非排队：update 成功后进程立即重启，排在后面的操作必然被腰斩在半路。
+// 原地重载后释放锁，宿主受理重启后持续拒绝新操作。
 // ════════════════════════════════════════════════════════════
 
 describe('串行闸（一次只允许一个包管理操作）', () => {
@@ -1494,6 +1524,19 @@ describe('uninstall', () => {
     expect(r.ok, toSource(r.message)).toBe(true);
     expect(h.deps.unloadPlugin).toHaveBeenCalledWith('@scope/foo');
     expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
+  });
+
+  it('卸载时清理 npm 运行期间登记的同包实例与配置', async () => {
+    const h = harness(['aalis-plugin']);
+    const name = '@scope/foo';
+    const extra = `${name}:extra`;
+    h.deps.pluginStatus = () => {
+      const ids = h.execCalls.some(c => c.args[0] === 'uninstall') ? [name, extra] : [name];
+      return ids.map(instanceId => ({ ...snap(name, 'active'), instanceId }));
+    };
+    expect((await createPackageManager(h.deps).uninstall(name)).ok).toBe(true);
+    expect(vi.mocked(h.deps.unloadPlugin).mock.calls.toSorted()).toEqual([[name], [extra]]);
+    expect(vi.mocked(h.deps.cleanupConfig).mock.calls.map(([ids]) => ids.toSorted())).toEqual([[name, extra]]);
   });
 
   it('卸载按定义 name 枚举全部 instanceId（主 + name:suffix），逐个 unload，配置一次整理全部实例', async () => {
@@ -1727,17 +1770,10 @@ describe('uninstall', () => {
 // ════════════════════════════════════════════════════════════
 // 自锁闸的**生产接线**
 //
-// 上面那组自锁闸用例注入的是假的 recoveryChannelProviders，从不执行 createService 里真正
-// 算这份名单的那几行——实测把 `id.split('/')[0]` 原样放回去，全量用例仍全绿。
-//
-// ⚠️ 第一版这条用例也是假绿：它断言的是内核的服务枚举与 JS 的 String.split，
-// 一行 package-manager 的代码都没验。现在改为**真走 uninstallOne 的闸**——经 App 真装载、
-// 真 apply()、真 uninstall()，把 bug 放回去即转红。
+// 经 App 装载市场，验证带作用域的插件名在卸载闸里能匹配到服务提供者。
 // ════════════════════════════════════════════════════════════
 describe('自锁闸：生产接线算出的撤销通道名单', () => {
   async function bootWithChannels() {
-    const { App, definePlugin, defineService, provide, services } = await import('../../packages/core/src/index.js');
-    const packageManagerPlugin = (await import('../../packages/plugin-package-manager/src/index.js')).default;
     const app = new App({ logger: silentLogger() });
 
     /** 提供单个服务的桩插件：实例 id = 包名，于是 contextId 也是包名（与真实加载器一致）。 */
@@ -1767,8 +1803,7 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
       '@aalis/plugin-webui-server': JSON.stringify({ keywords: ['aalis', 'aalis-plugin'] }),
       '@aalis/plugin-package-manager': JSON.stringify({ keywords: ['aalis', 'aalis-plugin'] }),
     };
-    const host = app.bind({ provide, services });
-    host.provide.use(defineService<object>('process'), {
+    app.bind({ provide }).provide.use(defineService<object>('process'), {
       readExternalFile: async (abs: string) => {
         const hit = Object.keys(CHANNEL_PKGS).find(n => abs.includes(n));
         if (!hit) throw new Error('ENOENT');
@@ -1782,13 +1817,7 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
       makeTempDir: async () => ({ path: '/tmp/fake', cleanup: async () => undefined }),
     });
     // 安装集只用来拼路径，读写都走上面的假 process 服务
-    provideHostPaths(app, '/fake-app');
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 服务未就绪');
-    return { app, svc };
+    return { app, svc: await activateMarket(app, '/fake-app') };
   }
 
   it('卸载三个撤销通道之一 → 被闸拦下（scoped 包名不得被切分）', async () => {
@@ -1819,13 +1848,11 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
 // ════════════════════════════════════════════════════════════
 // 就位判据 / 卸载枚举：生产接线（createService）
 //
-// 上面 createPackageManager 的用例自注入 deps，打不中 createService。
-// 实测：isPluginRegistered 恒 true、unload 只对包名各打一次，全文件仍绿。
-// 下列经 App 真装载 package-manager，钉就位判据与全部 instanceId。
+// 经 App 装载市场，核对插件就位状态与卸载时撤掉的全部实例。
 // ════════════════════════════════════════════════════════════
 
 async function singlePackage(app: App, root: string, name: string, meta: { keywords?: string[]; version?: string }) {
-  const host = app.bind({ provide, services });
+  const host = app.bind({ provide });
   host.provide.use(
     defineService<object>('process'),
     mockProcess({
@@ -1833,14 +1860,36 @@ async function singlePackage(app: App, root: string, name: string, meta: { keywo
       [`${root}/node_modules/${name}/package.json`]: JSON.stringify({ name, ...meta }),
     }),
   );
+  return activateMarket(app, root);
+}
+
+async function activateMarket(app: App, root: string, setup?: (app: App) => void) {
   provideHostPaths(app, root);
+  setup?.(app);
   await registerNetwork(app);
   await app.plugins.register(packageManagerPlugin, {});
   await pluginsSettled(app);
-  const svc = host.services.use.get(packageManager);
+  return marketService(app);
+}
+
+function marketService(app: App) {
+  const svc = app.bind({ services }).services.use.get(packageManager);
   if (!svc) throw new Error('package-manager 未就绪');
   return svc;
 }
+
+function writePlugin(proj: string, dependencies: Record<string, string>, pkg: string, { name = pkg, apply = '' } = {}) {
+  dependencies[pkg] = '1.0.0';
+  writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'host', private: true, dependencies }));
+  const dir = join(proj, 'node_modules', pkg);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({ name: pkg, version: '1.0.0', main: 'index.mjs', keywords: ['aalis-plugin'] }),
+  );
+  writeFileSync(join(dir, 'index.mjs'), `export default { name: "${name}", apply() {${apply}} };\n`);
+}
+
 const productionApps: App[] = [];
 afterEach(async () => {
   for (const app of productionApps.splice(0)) await app.stop().catch(() => {});
@@ -1952,24 +2001,8 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await pluginsSettled(app);
     provideLoadedSource(app);
 
-    host.provide.use(
-      defineService<object>('process'),
-      mockProcess({
-        [`${PAGE}/package.json`]: JSON.stringify({ dependencies: { [TARGET]: '^1.0.0' } }),
-        [`${PAGE}/node_modules/${TARGET}/package.json`]: JSON.stringify({
-          name: TARGET,
-          keywords: ['aalis', 'aalis-plugin'],
-        }),
-      }),
-    );
-
-    provideHostPaths(app, PAGE);
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
+    const svc = await singlePackage(app, PAGE, TARGET, { keywords: ['aalis', 'aalis-plugin'] });
     expect(app.plugins.getPlugin('@aalis/plugin-package-manager')?.state).toBe('active');
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 未就绪');
     expect(app.plugins.getStatus().filter(p => p.name === TARGET)).toHaveLength(3);
     const instances = () =>
       app.plugins
@@ -2111,39 +2144,19 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const proj = mkdtempSync(join(tmpdir(), 'aalis-pm-taken-'));
     try {
       const rootDeps: Record<string, string> = {};
-      /** 装上一个声明插件名 pluginName 的包：写进根依赖与 node_modules */
-      const place = (pkg: string, pluginName: string) => {
-        rootDeps[pkg] = '1.0.0';
-        writeFileSync(
-          join(proj, 'package.json'),
-          JSON.stringify({ name: 'host', private: true, dependencies: rootDeps }),
-        );
-        const dir = join(proj, 'node_modules', pkg);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(
-          join(dir, 'package.json'),
-          JSON.stringify({ name: pkg, version: '1.0.0', main: 'index.mjs', keywords: ['aalis-plugin'] }),
-        );
-        writeFileSync(join(dir, 'index.mjs'), `export default { name: "${pluginName}", apply() {} };\n`);
-      };
-      place('zz-pm-holder', 'zz-pm-holder');
+      writePlugin(proj, rootDeps, 'zz-pm-holder');
 
       const { app, store } = hostedApp();
       productionApps.push(app);
-      const host = app.bind({ provide, services });
+      const host = app.bind({ provide });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
       host.provide.use(pluginSource, discovery);
       host.provide.use(defineService<object>('process'), diskProcess(proj));
       await discovery.rescan();
       await app.plugins.register(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
-      provideHostPaths(app, proj);
-      await registerNetwork(app);
-      await app.plugins.register(packageManagerPlugin, {});
-      await pluginsSettled(app);
-      const svc = host.services.use.get(packageManager);
-      if (!svc) throw new Error('package-manager 未就绪');
+      const svc = await activateMarket(app, proj);
 
-      place('zz-pm-claimant', 'zz-pm-holder');
+      writePlugin(proj, rootDeps, 'zz-pm-claimant', { name: 'zz-pm-holder' });
       const claimed = await svc.install('zz-pm-claimant');
       expect(toSource(claimed)).toEqual({
         ok: false,
@@ -2153,7 +2166,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       expect(isTextRef(claimed.message) && resolveText(claimed.message, ['en'])).toBe(
         'Installed into node_modules, but it did not load: the definition is named "zz-pm-holder", which differs from the package name',
       );
-      place('zz-pm-hosted', 'zz-pm-hosted');
+      writePlugin(proj, rootDeps, 'zz-pm-hosted');
       expect(toSource(await svc.install('zz-pm-hosted'))).toEqual({
         ok: false,
         message: '已安装 zz-pm-hosted，但宿主已直接登记了同名的插件，这个包未加载',
@@ -2172,33 +2185,18 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const proj = mkdtempSync(join(tmpdir(), 'aalis-pm-hosted-'));
     try {
       const pkg = 'zz-pm-hosted';
-      writeFileSync(
-        join(proj, 'package.json'),
-        JSON.stringify({ name: 'host', private: true, dependencies: { [pkg]: '1.0.0' } }),
-      );
-      const dir = join(proj, 'node_modules', pkg);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, 'package.json'),
-        JSON.stringify({ name: pkg, version: '1.0.0', main: 'index.mjs', keywords: ['aalis-plugin'] }),
-      );
-      writeFileSync(join(dir, 'index.mjs'), `export default { name: "${pkg}", apply() {} };\n`);
+      writePlugin(proj, {}, pkg);
 
       const { app, store } = hostedApp({ plugins: { [pkg]: { token: 'keep-me' } } });
       productionApps.push(app);
-      const host = app.bind({ provide, services });
+      const host = app.bind({ provide });
       await app.plugins.register(definePlugin({ name: pkg, apply() {} }), { token: 'keep-me' });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
       host.provide.use(pluginSource, discovery);
       const npmCalls: string[][] = [];
       host.provide.use(defineService<object>('process'), diskProcess(proj, npmCalls));
       await discovery.rescan();
-      provideHostPaths(app, proj);
-      await registerNetwork(app);
-      await app.plugins.register(packageManagerPlugin, {});
-      await pluginsSettled(app);
-      const svc = host.services.use.get(packageManager);
-      if (!svc) throw new Error('package-manager 未就绪');
+      const svc = await activateMarket(app, proj);
 
       expect(toSource(await svc.uninstall(pkg, { removeConfig: true }))).toEqual({
         ok: true,
@@ -2219,33 +2217,15 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const proj = mkdtempSync(join(tmpdir(), 'aalis-pm-inflight-'));
     try {
       const pkg = 'zz-pm-inflight';
-      writeFileSync(
-        join(proj, 'package.json'),
-        JSON.stringify({ name: 'host', private: true, dependencies: { [pkg]: '1.0.0' } }),
-      );
-      const dir = join(proj, 'node_modules', pkg);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, 'package.json'),
-        JSON.stringify({ name: pkg, version: '1.0.0', main: 'index.mjs', keywords: ['aalis-plugin'] }),
-      );
-      writeFileSync(
-        join(dir, 'index.mjs'),
-        `export default { name: "${pkg}", apply() { throw new Error("缺少配置项 apiKey"); } };\n`,
-      );
+      writePlugin(proj, {}, pkg, { apply: 'throw new Error("缺少配置项 apiKey");' });
 
       const { app, store } = hostedApp();
       productionApps.push(app);
-      const host = app.bind({ provide, services });
+      const host = app.bind({ provide });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store, NO_CONFIG_SYNC);
       host.provide.use(pluginSource, discovery);
       host.provide.use(defineService<object>('process'), diskProcess(proj));
-      provideHostPaths(app, proj);
-      await registerNetwork(app);
-      await app.plugins.register(packageManagerPlugin, {});
-      await pluginsSettled(app);
-      const svc = host.services.use.get(packageManager);
-      if (!svc) throw new Error('package-manager 未就绪');
+      const svc = await activateMarket(app, proj);
 
       // 另一个插件停在 apply 里：回执不等它。等了的话 5 秒后放行它，回执到时它就不在 activating。回执不等它时用不到这个时限，
       // 留得宽是为了机器忙时安装本身的耗时不会先到
@@ -2786,19 +2766,9 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     async function bootPm(fake: ReturnType<typeof interruptibleNpm>, setup?: (app: App) => void) {
       const { app } = hostedApp();
       productionApps.push(app);
-      const host = app.bind({ provide, services });
-      host.provide.use(defineService<object>('process'), fake.proc);
-      provideHostPaths(app, ROOT_DIR);
-      setup?.(app);
-      await registerNetwork(app);
-      await app.plugins.register(packageManagerPlugin, {});
-      await pluginsSettled(app);
-      const svc = () => {
-        const s = host.services.use.get(packageManager);
-        if (!s) throw new Error('package-manager 未就绪');
-        return s;
-      };
-      return { app, svc };
+      app.bind({ provide }).provide.use(defineService<object>('process'), fake.proc);
+      await activateMarket(app, ROOT_DIR, setup);
+      return { app, svc: () => marketService(app) };
     }
 
     // npm 200ms 才退：重启等旧实例关完（清理里等 npm 退出、两份文件还原）才启动新实例

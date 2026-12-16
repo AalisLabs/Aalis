@@ -57,6 +57,17 @@ describe('resolveConfig 静态任务字段透传', () => {
     const cfg = resolveParsedConfig({ jobs: [{ name: 'j5', interval: 60, content: 'x', people: null }] });
     expect(cfg.jobs[0].people).toBeUndefined();
   });
+
+  it.each([
+    'cron',
+    'interval',
+    'runAt',
+    'timeZone',
+  ])('%s 类型写错时整份配置拒收并点名字段，不按剩下的字段排程', field => {
+    const job = { name: 'j6', cron: '@daily', content: 'x' };
+    expect(() => resolveParsedConfig({ jobs: [{ ...job, [field]: {} }] })).toThrow(`jobs[0].${field}`);
+    expect(resolveParsedConfig({ jobs: [{ ...job, [field]: null }] }).jobs).toHaveLength(1);
+  });
 });
 
 // ════════════════════════════════════════════════════════════

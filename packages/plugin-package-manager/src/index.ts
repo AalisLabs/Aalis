@@ -552,8 +552,7 @@ const runningVersions = new WeakMap<object, string | null>();
 
 /**
  * 包管理核心：install/uninstall 的纯依赖实现（不碰服务选择，可单测）。
- * 所有文件操作走 process 服务（子进程：npm/cp/test），目标是项目根 package.json 与
- * node_modules——不经 storage 沙盒。
+ * 经 process 服务访问项目安装目录。
  * 能力组装层见 createService。
  */
 export function createPackageManager(
@@ -574,21 +573,13 @@ export function createPackageManager(
    * 加在路由或前端都不算数。
    */
   let inflight: TextRef | null = null;
-  /**
-   * 进程即将重启（update 装完、重启已受理后置位），此后**永不释放**锁。
-   *
-   * 重启不是立刻发生的（延迟 500ms + stop + spawn），这段窗口里若放新操作进来，
-   * 它会被 `process.exit` 腰斩在半路，留下半装状态。
-   */
+  /** 宿主受理重启后持锁到进程退出，避免停机打断下一次写入。 */
   let terminal = false;
   /** 在途操作落定（npm 退出，被打断的已还原两份文件）；本激活关闭时清理等它，见 settled */
   let current: Promise<unknown> | undefined;
 
   /**
-   * 串行闸：占用中直接**拒绝**而非排队。
-   *
-   * 拒绝而非排队的决定性理由：update 成功后进程立即重启，排在它后面的操作必然被腰斩。
-   * 排队在这里是错的语义——「一次一个」才是这三个操作的真实约束。
+   * 占用中直接拒绝，原地重载完成后放开。
    * 本激活已开始关闭时同样拒绝：服务这时已撤回，之前取到它的调用方再进来的请求不再启动 npm。
    */
   async function exclusive<T extends Pick<InstallResult, 'ok' | 'message'>>(
@@ -771,6 +762,11 @@ export function createPackageManager(
 
   const readInstalled = (root: string, name: string) => readJson(`${root}/node_modules/${name}/package.json`);
 
+  async function installedMismatch(root: string, name: string, version: string) {
+    const installed = await readInstalled(root, name);
+    if (installed?.name !== name || installed.version !== version) return t('updateMismatch', { name, version });
+  }
+
   function snapshotUnreadable(path: string, err: unknown): TextRef {
     return t('snapshotUnreadable', { path, error: textOf(err) });
   }
@@ -885,9 +881,11 @@ export function createPackageManager(
     // 包没有 keywords 字段时 npm 什么都不输出；spec 是版本范围时按版本逐个给出、返回二维数组
     const parsed: unknown = out ? JSON.parse(out) : [];
     const perVersion = Array.isArray(parsed) && parsed.length > 0 && parsed.every(Array.isArray) ? parsed : [parsed];
-    const kind = perVersion.map(kw => nonMarketKind(kw)).find(k => k !== undefined);
-    if (!kind) return undefined;
-    return t(kind === 'other' ? 'installUnmarked' : 'installBundled', { name: npmPkg, kind: KIND_NAMES[kind] });
+    for (const keywords of perVersion) {
+      const kind = nonMarketKind(keywords);
+      if (kind)
+        return t(kind === 'other' ? 'installUnmarked' : 'installBundled', { name: npmPkg, kind: KIND_NAMES[kind] });
+    }
   }
 
   // 其他实例可以随时改写安装目录。激活时先按主实例的定义记住版本，市场重载时沿用同一定义的记录。
@@ -1160,17 +1158,22 @@ export function createPackageManager(
     }
 
     for (const { name, version } of targets) {
-      const installed = await readInstalled(root, name);
-      if (installed?.name !== name || installed.version !== version)
-        return mismatch(snapshot, root, t('updateMismatch', { name, version }));
+      const problem = await installedMismatch(root, name, version);
+      if (problem) return mismatch(snapshot, root, problem);
     }
 
-    // 被这次安装顺带改了版本的包：只看本来就在的（新增的之前没加载过；去掉的是只有点名的包的旧版用着，npm 才去掉它）
+    // 嵌套副本被合并后，使用它的包从最近的上级目录解析同名依赖。
     const named = new Set(targets.map(target => target.name));
     const treeAfter = await readInstalledTree(deps, root);
-    const alsoChanged = [...treeBefore].filter(([name, before]) => {
-      const after = treeAfter.get(name);
-      return !named.has(name.split('/node_modules/', 1)[0]) && after !== undefined && after !== before;
+    const alsoChanged = [...treeBefore].filter(([path, before]) => {
+      const parts = path.split('/node_modules/');
+      if (named.has(parts[0])) return false;
+      let after = treeAfter.get(path);
+      while (after === undefined && parts.length > 1) {
+        parts.splice(-2, 1);
+        after = treeAfter.get(parts.join('/node_modules/'));
+      }
+      return after !== undefined && after !== before;
     });
 
     // ── 回滚凭据 ──
@@ -1221,6 +1224,7 @@ export function createPackageManager(
           targets.slice(0, swapped).map(target => target.name),
           snapshot,
           rollback.postRestore,
+          installedVersions,
         );
       }
     }
@@ -1270,6 +1274,7 @@ export function createPackageManager(
     swapped: string[],
     restore: Snapshot,
     postRestore: NonNullable<RestartRollback['postRestore']>,
+    installedVersions: ReadonlyMap<string, string>,
   ): Promise<UpdateResult> {
     log.warn(`更新途中 ${name} 的新代码没导入成（${toSource(reason)}），装回更新前的版本`);
     const command = [postRestore.cmd, ...postRestore.args].join(' ');
@@ -1285,6 +1290,10 @@ export function createPackageManager(
     } else {
       try {
         await npm(postRestore.args, postRestore.cwd, INSTALL_TIMEOUT_MS);
+        for (const [pkg, version] of installedVersions) {
+          const problem = await installedMismatch(postRestore.cwd, pkg, version);
+          if (problem) throw new TextError(problem);
+        }
       } catch (err) {
         unfinished = t('importReinstallFailed', { name, reason, error: textOf(err), command });
       }
@@ -1411,7 +1420,6 @@ export function createPackageManager(
 
     // 名字被宿主直接登记的插件占着时只卸包：不卸实例、不过服务依赖者闸、不整理配置
     const held = heldByHost(pluginName);
-    const instanceIds = held ? [] : instanceIdsFor(pluginName);
 
     // ── 闸三：服务依赖者 ──
     // 某服务没有别的插件正在提供时，卸掉它的提供者会打断 required 该服务的插件（已禁用的不算）。
@@ -1421,6 +1429,7 @@ export function createPackageManager(
       return { ok: false, message: t('breaksDependents', { dependents }) };
     }
 
+    let instanceIds: string[];
     try {
       const snapshot = await snapshotProject(root);
       if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
@@ -1430,6 +1439,7 @@ export function createPackageManager(
         return mismatch(snapshot, root, t('uninstallMismatch', { name: pluginName }));
       // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
       // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
+      instanceIds = held ? [] : instanceIdsFor(pluginName);
       for (const id of instanceIds) deps.unloadPlugin(id);
     } catch (err) {
       return { ok: false, message: textOf(err) };

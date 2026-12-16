@@ -1,10 +1,11 @@
 // 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
-import { watch } from 'node:fs';
+import { createReadStream, watch } from 'node:fs';
 // biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
-import { lstat, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 
 /** 错误码是 ENOENT（不存在）的错误 */
 export function isNotFound(err: unknown): boolean {
@@ -76,7 +77,9 @@ export async function readWithin(root: string, rel: string, maxBytes?: number): 
     if (maxBytes !== undefined && size > maxBytes) throw new Error(`${rel} 超出大小上限 ${size}B > ${maxBytes}B`);
   };
   checkSize(s.size);
-  const bytes = await readFile(real);
+  // end 是包含在内的字节下标。多读一个字节即可区别恰好到上限和超限，文件增长时也不整份读入。
+  const end = maxBytes === undefined ? undefined : Math.min(Math.floor(maxBytes), Number.MAX_SAFE_INTEGER);
+  const bytes = await buffer(createReadStream(real, { end }));
   checkSize(bytes.length);
   return bytes.toString();
 }

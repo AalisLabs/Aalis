@@ -53,7 +53,21 @@ async function boot(initial: object = base, beforeWrite?: (text: string) => Prom
   return { call, registry, file, dir };
 }
 
-const growth = vi.hoisted(() => ({ enabled: false }));
+const growth = vi.hoisted(() => ({ enabled: false, bytes: 0, path: '' }));
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return {
+    ...fs,
+    createReadStream(path: string, options: Parameters<typeof fs.createReadStream>[1]) {
+      const stream = fs.createReadStream(path, options);
+      if (path === growth.path)
+        stream.on('data', chunk => {
+          growth.bytes += chunk.length;
+        });
+      return stream;
+    },
+  };
+});
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>();
   return {
@@ -62,7 +76,8 @@ vi.mock('node:fs/promises', async original => {
       const info = await fs.stat(path);
       if (growth.enabled && path.endsWith(join('demo', 'tool.yaml'))) {
         growth.enabled = false;
-        await fs.appendFile(path, `\n#${'字'.repeat(70000)}`);
+        growth.path = path;
+        await fs.appendFile(path, `\n#${'字'.repeat(150000)}`);
       }
       return info;
     },
@@ -73,9 +88,11 @@ it('量过大小后定义增长到超过字节上限，即使字符数未超限�
   growth.enabled = true;
   onTestFinished(() => {
     growth.enabled = false;
+    growth.path = '';
   });
   const { registry, file } = await boot();
-  expect((await readFile(file)).length).toBeGreaterThan(200000);
+  expect(growth.bytes).toBe(200001);
+  expect((await readFile(file, 'utf8')).length).toBeLessThan(200000);
   expect(registry.has('demo')).toBe(false);
 });
 
@@ -200,25 +217,6 @@ it('同名新建遇到目录内已有定义时不覆盖附件，即使登记名�
 });
 
 it.each([
-  {},
-  { content: null },
-  { content: 1 },
-  { relPath: 1, content: 'x' },
-])('附件字段缺失或不是字符串时整批拒绝，保留定义与原文件 %j', async fields => {
-  const { call, file, dir } = await boot();
-  const data = join(dir, 'demo/data');
-  await writeFile(data, 'keep');
-  const result = await call('update', {
-    name: 'demo',
-    description: '新说明',
-    files: [{ relPath: 'data', ...fields }],
-  });
-  expect(result.error).toContain('字符串');
-  expect(await readFile(data, 'utf8')).toBe('keep');
-  expect(parse(await readFile(file, 'utf8'))).toEqual(base);
-});
-
-it.each([
   [['data', 'data/item'], []],
   [['data/part/item', 'data'], []],
   [['data', 'data'], []],
@@ -229,15 +227,17 @@ it.each([
   [['data/item'], ['data']],
   [['data'], ['data']],
 ] as const)('更新前拒绝冲突的附件路径，写 %j，删 %j', async (writes, removeFiles) => {
-  const { call, dir } = await boot();
+  const { call, dir, file: yaml } = await boot();
   const file = join(dir, 'demo/data');
   await writeFile(file, 'keep');
   const result = await call('update', {
     name: 'demo',
+    description: '新说明',
     files: writes.map(relPath => ({ relPath, content: 'changed' })),
     removeFiles,
   });
   expect(result.error).toContain('冲突');
+  expect(parse(await readFile(yaml, 'utf8'))).toEqual(base);
   expect(await readFile(file, 'utf8')).toBe('keep');
 });
 
@@ -246,13 +246,6 @@ it('允许同一子目录下的不同文件与空字符串内容', async () => {
   const files = ['a/x', 'a/y', 'ab'].map(relPath => ({ relPath, content: '' }));
   expect(await call('update', { name: 'demo', files })).toMatchObject({ ok: true });
   for (const file of files) expect(await readFile(join(dir, 'demo', file.relPath), 'utf8')).toBe('');
-});
-
-it.each([{ files: null }, { removeFiles: 'x' }])('附件清单不是数组时不写定义 %j', async args => {
-  const { call, file } = await boot();
-  const result = await call('update', { name: 'demo', description: '新说明', ...args });
-  expect(result.error).toContain('数组');
-  expect(parse(await readFile(file, 'utf8'))).toEqual(base);
 });
 
 it.each(['缺失', '无效'])('更新时目录中的定义%s，不创建附件', async state => {

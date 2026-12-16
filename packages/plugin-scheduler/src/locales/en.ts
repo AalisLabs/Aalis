@@ -128,6 +128,7 @@ export default defineLocale<Source>()({
   targetDeletedTitle: 'The target session of scheduled task “{name}” has been deleted, so it will not run',
   targetDeletedDetail:
     "Session {sessionId} has been deleted and will not come back. Change this task's target session in the configuration file; it takes effect once saved.",
+  duplicateStatic: 'Task “{name}” at jobs[{index}] was skipped because an earlier task has the same name',
   badPeopleTitle: 'Scheduled task “{name}” was not loaded: its run-as identity is malformed',
   badPeopleDetail:
     "In the configuration file, write each entry of this task's people as “platform:user ID” (neither part empty), or delete people (to run as the owner); it takes effect once saved.",

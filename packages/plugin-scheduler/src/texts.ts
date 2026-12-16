@@ -117,6 +117,7 @@ const SOURCE = {
   unscheduledOnPage: '在计划任务页编辑这个任务，改正它的调度方式后保存。原因：{error}',
   targetDeletedTitle: '计划任务「{name}」的目标会话已删除，不会运行',
   targetDeletedDetail: '会话 {sessionId} 已删除，不会再回来。在配置文件里改这个任务的目标会话，保存后生效。',
+  duplicateStatic: 'jobs[{index}] 的任务「{name}」与前面的任务重名，没有载入',
   badPeopleTitle: '计划任务「{name}」没有载入：执行身份写错了',
   badPeopleDetail:
     '在配置文件里把这个任务的 people 每项写成「平台:用户 ID」（平台与用户 ID 都不能空），或删掉 people（以 owner 身份运行），保存后生效。',
