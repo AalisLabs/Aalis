@@ -172,6 +172,7 @@ async function run(caps: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
 
   const maxFileSize = cfg.maxFileSizeMB * 1024 * 1024;
+  const readLimit = `${cfg.maxFileSizeMB} MiB`;
   const autoInlineLimit = cfg.autoInlineLimit;
   const toolDefaultMaxLength = cfg.toolDefaultMaxLength;
   if (!Number.isInteger(toolDefaultMaxLength) || toolDefaultMaxLength < 0) {
@@ -552,7 +553,7 @@ async function run(caps: Caps): Promise<void> {
       const signal = lifecycle.use.signal;
       const source = await storedBytes(uri, callCtx.signal ? AbortSignal.any([signal, callCtx.signal]) : signal);
       if ('tooLarge' in source) {
-        throw new Error(`读不了 ${name}：超过大小限制 (> ${(maxFileSize / 1024 / 1024).toFixed(0)}MB)`);
+        throw new Error(`读不了 ${name}：超过大小限制 (> ${readLimit})`);
       }
       const extraction = await extract(detectFormat(source.bytes), callCtx.signal);
       if ('unreadable' in extraction) throw new Error(`读不出 ${name} 的内容：${extraction.unreadable}`);
@@ -671,12 +672,10 @@ async function run(caps: Caps): Promise<void> {
         }
         if ('tooLarge' in source) {
           // 来源是地址的照样带上：会话附件超过上限也还在这个会话里，取得到
-          const size = source.tooLarge === undefined ? '' : `${(source.tooLarge / 1024 / 1024).toFixed(1)}MB `;
+          const size =
+            source.tooLarge === undefined ? '' : `${Number((source.tooLarge / 1024 / 1024).toFixed(2))} MiB `;
           const address = isStorageUri(att.data) || isWebUrl(att.data) ? att.data : undefined;
-          own.set(
-            i,
-            fileHead(`${fileName} - 超过大小限制 (${size}> ${(maxFileSize / 1024 / 1024).toFixed(0)}MB)`, address),
-          );
+          own.set(i, fileHead(`${fileName} - 超过大小限制 (${size}> ${readLimit})`, address));
           continue;
         }
 
@@ -796,7 +795,5 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  logger.use.info(
-    `文件读取插件已加载 (最大 ${(maxFileSize / 1024 / 1024).toFixed(0)}MB, autoInline=${autoInlineLimit} 字符)`,
-  );
+  logger.use.info(`文件读取插件已加载 (读取上限 ${readLimit}, autoInline=${autoInlineLimit} 字符)`);
 }

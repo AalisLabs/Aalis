@@ -68,6 +68,7 @@ const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video',
 type SendKind = MediaKind | 'file';
 const URL_ERROR = 'url 必须是有效的 http/https 网址';
 const SOURCE_ERROR = JSON.stringify({ error: '必须提供 url / ref / path 之一' });
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function validWebUrl(url: string): boolean {
   return isWebUrl(url) && URL.canParse(url);
@@ -237,8 +238,7 @@ function registerImageSender(caps: Caps): void {
           } catch (err) {
             // 这次调用被中止：后面的图不再识别，也不把一串中止的错误当结果交回；只是到点的照旧记超时、接着下一张
             callCtx.signal?.throwIfAborted();
-            const error = deadline.aborted ? 'vision 超时' : err instanceof Error ? err.message : String(err);
-            results.push({ index, url: trimmed, ok: false, error });
+            results.push({ index, url: trimmed, ok: false, error: deadline.aborted ? 'vision 超时' : errorText(err) });
           }
         }
 
@@ -367,7 +367,7 @@ function registerImageSender(caps: Caps): void {
 
         return JSON.stringify({ ok: true, sent: { kind, via, ref: data } });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return JSON.stringify({ error: errorText(err) });
       }
     },
   });

@@ -52,6 +52,7 @@ interface PageSlot {
 
 /** 下载 Chrome 失败时报错里带的 stderr 结尾长度：命令行失败时先打一整屏用法，报错与调用栈在最后 */
 const CLI_STDERR_TAIL = 1500;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // ──────────── 插件元数据 ────────────
 
@@ -332,8 +333,7 @@ function runBrowserTools(caps: Caps): void {
       }
       return result.stdout;
     }).catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`${msg}；可手动安装：${bundledChromeInstallCommand('chrome')}`, { cause: err });
+      throw new Error(`${errorText(err)}；可手动安装：${bundledChromeInstallCommand('chrome')}`, { cause: err });
     });
     logger.info('Chrome 下载完成');
   }
@@ -385,7 +385,7 @@ function runBrowserTools(caps: Caps): void {
     } catch (err) {
       // 下载 Chrome 或启动途中插件被停用（下载随之中止，正在启动的浏览器被强杀）：不当成启动失败，持有者改报停用
       if (lifecycle.use.signal.aborted) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorText(err);
       logger.error(`启动浏览器失败: ${msg}`);
       // 只在带沙箱而 Chromium 本身启动失败时提沙箱。不附安装 Chrome 的命令：启动失败的原因不止没装，自带的没装时启动器的
       // 报错已写明安装命令，自动下载失败的已附上
@@ -633,7 +633,7 @@ function runBrowserTools(caps: Caps): void {
         if (closedPageId !== undefined && callCtx.signal?.aborted) {
           return JSON.stringify({ ...stoppedReport(callCtx.signal.reason, [], true), closedPageId });
         }
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err), closedPageId });
+        return JSON.stringify({ error: errorText(err), closedPageId });
       }
     },
   });
@@ -667,7 +667,8 @@ function runBrowserTools(caps: Caps): void {
             selector
               ? slot.page.evaluate((sel: string) => {
                   const el = document.querySelector(sel) as HTMLElement | null;
-                  return el ? (el.innerText ?? el.textContent) : `未找到元素: ${sel}`;
+                  if (!el) throw new Error(`未找到元素: ${sel}`);
+                  return el.innerText ?? el.textContent;
                 }, selector)
               : slot.page.evaluate(bodyText),
           );
@@ -752,29 +753,46 @@ function runBrowserTools(caps: Caps): void {
       try {
         await usePage(pageId, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
-          if (clear) {
-            await send('selectAll', () =>
-              slot.page.$eval(selector, el => {
+          // 只有开始输入时主动聚焦。页面响应按键后可能移走焦点，余下的键不能发给别的元素。
+          const prepare = async (action: 'selectAll' | 'focus' | 'check') => {
+            await slot.page.$eval(
+              selector,
+              (el, mode) => {
+                if (!(el instanceof HTMLElement)) throw new Error('目标元素不可编辑');
                 const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-                if (!(el instanceof HTMLElement) || (!input && !el.isContentEditable))
+                if (mode !== 'check') el.focus();
+                if (input ? el.matches(':disabled') || el.readOnly : !el.isContentEditable)
                   throw new Error('目标元素不可编辑');
-                el.focus();
-                if (input) el.select();
-                else window.getSelection()!.selectAllChildren(el);
-              }),
+                if (mode === 'selectAll') {
+                  if (input) el.select();
+                  else window.getSelection()!.selectAllChildren(el);
+                }
+                if ((el.getRootNode() as Document | ShadowRoot).activeElement !== el)
+                  throw new Error('目标元素未获得焦点');
+              },
+              action,
             );
+            callCtx.signal?.throwIfAborted();
+          };
+          if (clear) {
+            await send('selectAll', () => prepare('selectAll'));
             await send('press', () => slot.page.keyboard.press('Backspace'));
           }
-          // 同 page.type 先聚焦、再逐字发键，每个字之前看信号：同一页上还有别的调用在用时停下不关页，整段输入会把余下的字敲完
           await send('type', async () => {
-            if (!clear) await slot.page.focus(selector);
+            let action: 'focus' | 'check' = clear ? 'check' : 'focus';
+            if (!clear && !text) await prepare('focus');
             for (const char of text) {
               callCtx.signal?.throwIfAborted();
+              await prepare(action);
               await slot.page.keyboard.type(char);
+              action = 'check';
             }
           });
           if (submit) {
-            await send('press', () => slot.page.keyboard.press('Enter'));
+            await send('press', async () => {
+              await prepare('check');
+              await slot.page.keyboard.press('Enter');
+            });
             await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
             await refreshTitle(slot, send);
             browserPage.invalidate();
@@ -856,7 +874,7 @@ function runBrowserTools(caps: Caps): void {
               { from: NAME },
             );
           } catch (err) {
-            logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
+            logger.warn(`截图落盘失败: ${errorText(err)}`);
           }
           const meta = { ok: true, url, size: png.length, ref: storedUri };
           if (!callCtx.acceptsImages) {
@@ -991,9 +1009,7 @@ function runBrowserTools(caps: Caps): void {
         await c.close();
         for (const slot of closing) occupied.delete(slot);
       })
-      .catch(err =>
-        logger.warn(`关闭已删除会话的浏览器上下文失败: ${err instanceof Error ? err.message : String(err)}`),
-      );
+      .catch(err => logger.warn(`关闭已删除会话的浏览器上下文失败: ${errorText(err)}`));
   });
 
   // ── 清理 ──
@@ -1017,7 +1033,7 @@ type Send = <R>(name: string, run: () => Promise<R>) => Promise<R>;
  */
 function stoppedReport(reason: unknown, steps: readonly string[], pageClosed: boolean) {
   return {
-    stopped: reason instanceof Error ? reason.message : String(reason),
+    stopped: errorText(reason),
     steps,
     pageClosed,
     note: `调用被停下：steps 是已发给页面的步骤，最后一步可能还没做完，之后的没有发出；${pageClosed ? '这一页已关闭，pageId 失效' : '同一页上还有别的调用在用，这一页还开着'}`,
@@ -1034,7 +1050,7 @@ class StoppedOnPage extends Error {
 /** 工具失败时交回的结果：已有步骤发给页面之后停下的交回照实的报告，其余报错误 */
 function failed(err: unknown): string {
   if (err instanceof StoppedOnPage) return JSON.stringify(err.report);
-  return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+  return JSON.stringify({ error: errorText(err) });
 }
 
 /**

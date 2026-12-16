@@ -145,7 +145,7 @@ function compute(args: {
             continue;
           }
           const evaluated = math.evaluate(String(v));
-          if (typeof evaluated !== 'number' || !Number.isFinite(evaluated)) {
+          if (!Number.isFinite(evaluated)) {
             return JSON.stringify({ error: `scope.${k} 求值非有限数: ${evaluated}` });
           }
           numericScope[k] = evaluated;

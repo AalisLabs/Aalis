@@ -7,7 +7,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -17,6 +17,7 @@ import {
   type OutboundDeliveryResult,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { bytes, FAKE_SQLITE, FAKE_TOKEN, FAKE_YAML, png } from '../fixtures/file-heads.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -36,8 +37,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 /** 最小合法的 PNG。各格式的签名与判定见 test/utils/util-file-signature.test.ts */
 const PNG = png();
 
-type ToolHandler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string>;
-
 /** owner 在 WebUI 的会话（受众只有 owner）与一个群（预置收录过的房间） */
 const OWNER_SESSION = 'webui-owner-1';
 const ROOM = 'onebot:x:group:1';
@@ -55,15 +54,9 @@ const BIG = `attachments:/${OWNER_SESSION}/big.png`;
 function startApp(histories: Record<string, Message[]>) {
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
-  const handlers: Record<string, ToolHandler> = {};
+  const { handlers, service } = recordTools();
   const host = app.bind({ provide, events });
-  host.provide.use(tools, {
-    register: (t: { definition: { function: { name: string } }; handler: ToolHandler }) => {
-      handlers[t.definition.function.name] = t.handler;
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  host.provide.use(tools, service);
   host.provide.use(memory, { getFullHistory: async (sessionId: string) => histories[sessionId] ?? [] } as never);
   const ownerSession: SessionInfo = {
     id: OWNER_SESSION,
@@ -84,20 +77,19 @@ function startApp(histories: Record<string, Message[]>) {
   } as never);
   const isOwner = (p: string, u?: string) => p === 'webui' && u === 'console';
   host.provide.use(authority, { isOwner } as never);
-  return { app, host, handlers };
+  /** 默认以 owner 在自己的会话里调用 */
+  const send = async (args: Record<string, unknown>, call = OWNER_CALL) =>
+    JSON.parse(await handlers.get('send_attachment')!(args, call));
+  return { app, host, send };
 }
 
 describe('send_attachment 发送存储库内的文件前核对文件头', () => {
   let base: string;
   let app: App;
-  let handlers: Record<string, ToolHandler>;
+  let send: ReturnType<typeof startApp>['send'];
   let outbound: Array<{ attachments?: Array<{ kind: string; data: string }> }>;
   /** 平台的投递结果：pending 是一直不给结果，null 是没有适配器认领 */
   let deliveryResult: OutboundDeliveryResult | 'pending' | null;
-
-  /** 默认以 owner 在自己的会话里调用 */
-  const send = async (args: Record<string, unknown>, call = OWNER_CALL) =>
-    JSON.parse(await handlers.send_attachment(args, call));
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-imgsend-sig-'));
@@ -143,7 +135,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     ];
     const started = startApp({ [OWNER_SESSION]: history, [ROOM]: history });
     app = started.app;
-    handlers = started.handlers;
+    send = started.send;
     outbound = [];
     deliveryResult = { ok: true };
     // 本组只验证文件头与来源选择，平台发送由显式模拟确认。
@@ -347,7 +339,7 @@ describe('send_attachment 只读文件头，不整份载入', () => {
     });
     await app.plugins.register(imageSenderPlugin, {});
 
-    const out = JSON.parse(await started.handlers.send_attachment({ kind: 'image', ref: BIG }, OWNER_CALL));
+    const out = await started.send({ kind: 'image', ref: BIG });
     expect(out.ok).toBe(true);
     expect(reads).toEqual([[BIG, 0, 4096]]);
   });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
@@ -7,7 +7,7 @@ import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
-import { toolContext } from '../fixtures/tool-call.js';
+import { recordToolCalls } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -15,8 +15,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 开它的页面照常可用。puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器：替身页面记下 popup 的监听，
 // 用例照 puppeteer 的做法把新窗口交给开它的页面；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
-
-type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
 
 const fake = vi.hoisted(() => {
   /** 替身页面登记的 popup 监听，按开页先后 */
@@ -76,14 +74,8 @@ async function start() {
   apps.push(app);
   provideEvents(app);
   const host = app.bind({ provide });
-  const handlers: Record<string, Handler> = {};
-  host.provide.use(tools, {
-    register: (t: { definition: { function: { name: string } }; handler: Handler }) => {
-      handlers[t.definition.function.name] = t.handler;
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers, service } = recordToolCalls();
+  host.provide.use(tools, service);
   const pages = pageHost();
   hosts.push(pages);
   host.provide.use(webuiServer, pages.service);
@@ -92,7 +84,7 @@ async function start() {
   await app.plugins.register(browserPlugin, { executablePath: process.execPath, maxPages: 2 });
   await pluginsSettled(app);
   const call = async (name: string, args: Record<string, unknown>) =>
-    JSON.parse((await handlers[name](args, toolContext({ sessionId: 's' }))) as string) as Record<string, unknown>;
+    JSON.parse(await handlers.get(name)!(args, { sessionId: 's' })) as Record<string, unknown>;
   return { call, pages, debugs };
 }
 

@@ -107,7 +107,7 @@ const DOC_PRESETS = {
     } satisfies ParagraphDefaults,
   },
   minimal: {
-    defaultFontFamily: undefined as string | undefined,
+    defaultFontFamily: undefined,
     defaultFontSize: 11,
     paragraphDefaults: {
       firstLineIndentChars: 0,
@@ -255,7 +255,7 @@ export function registerDocxTools(
         heading,
         alignment: alignment ? alignMap[alignment] : undefined,
         children: splitTextToRuns(text, {
-          font: state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined,
+          font: state.styles.defaultFontFamily,
         }),
       });
       state.sections.push(para);
@@ -340,7 +340,6 @@ export function registerDocxTools(
       const { docId, runs: parts, text, alignment, spacing, lineHeight, firstLineIndentChars } = args as ParagraphArgs;
       const { state } = documentOf(docId);
       const runs: TextRun[] = [];
-      const defaultFontOpt = state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined;
       const defaultSizeHalf = state.styles.defaultFontSize ? state.styles.defaultFontSize * 2 : undefined;
 
       if (parts?.length) {
@@ -351,7 +350,7 @@ export function registerDocxTools(
             underline: r.underline ? {} : undefined,
             color: r.color || state.styles.defaultColor,
             size: r.size ? r.size * 2 : defaultSizeHalf,
-            font: r.font ? { name: r.font } : defaultFontOpt,
+            font: r.font || state.styles.defaultFontFamily,
             strike: r.strike,
             superScript: r.superScript,
             subScript: r.subScript,
@@ -362,7 +361,7 @@ export function registerDocxTools(
       } else if (text !== undefined) {
         runs.push(
           ...splitTextToRuns(text, {
-            font: defaultFontOpt,
+            font: state.styles.defaultFontFamily,
             size: defaultSizeHalf,
             color: state.styles.defaultColor,
           }),
@@ -452,7 +451,7 @@ export function registerDocxTools(
                   new Paragraph({
                     children: splitTextToRuns(text, {
                       bold,
-                      font: state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined,
+                      font: state.styles.defaultFontFamily,
                     }),
                   }),
                 ],
@@ -556,7 +555,7 @@ export function registerDocxTools(
         state.sections.push(
           new Paragraph({
             children: splitTextToRuns(item, {
-              font: state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined,
+              font: state.styles.defaultFontFamily,
               size: state.styles.defaultFontSize ? state.styles.defaultFontSize * 2 : undefined,
             }),
             numbering: { reference, level },

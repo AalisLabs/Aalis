@@ -105,8 +105,9 @@ const fake = vi.hoisted(() => {
       evaluate: step('evaluate', 'zz-body'),
       bringToFront: step('bringToFront', undefined),
       click: step('click', undefined),
-      $eval: step('selectAll', undefined),
-      focus: async (_selector: string) => {},
+      $eval: async (_selector: string, _fn: unknown, action: string) => {
+        if (action === 'selectAll') await step('selectAll', undefined)();
+      },
       // 输入逐字经键盘发，一个字一步
       keyboard,
       waitForNetworkIdle: step('waitForNetworkIdle', undefined),

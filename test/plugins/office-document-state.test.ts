@@ -81,6 +81,7 @@ async function start(
     doc,
     writes,
     xml,
+    sheetXml: () => xml(/sheet1\.xml$/).replaceAll('&quot;', '"'),
     size: (k: 'cx' | 'cy') => Number(xml(/presentation\.xml$/).match(new RegExp(`<p:sldSz[^>]* ${k}="(\\d+)"`))![1]),
   };
 }
@@ -139,13 +140,37 @@ it('已有边框的格子设置 none 应去掉边框', async () => {
   expect((cell('A1') as { border?: { top?: { style?: string } } }).border?.top?.style).toBeUndefined();
 });
 it('包含文本的条件格式按左上角引用单元格，公式字符串里的双引号写两次', async () => {
-  const { run, xml } = await start();
+  const { run, sheetXml } = await start();
   await run('set_conditional_format', { range: 'D4:$b$2', rule: 'containsText', values: ['a"b"c'] });
   await run('save', {});
-  const sheet = xml(/sheet1\.xml$/).replaceAll('&quot;', '"');
+  const sheet = sheetXml();
   expect(sheet).toContain('type="containsText"');
   expect(sheet).toContain('<formula>NOT(ISERROR(SEARCH("a""b""c",B2)))</formula>');
 });
+it('包含文本按字面搜索波浪号、星号和问号，等值比较保留原文', async () => {
+  const { run, sheetXml } = await start();
+  for (const rule of ['containsText', 'equal'])
+    await run('set_conditional_format', { range: 'A1:A4', rule, values: ['~*?"'] });
+  await run('save', {});
+  const sheet = sheetXml();
+  expect(sheet).toContain('<formula>NOT(ISERROR(SEARCH("~~~*~?""",A1)))</formula>');
+  expect(sheet).toContain('<formula>"~*?"""</formula>');
+});
+
+it.each(['contnet', ''])('未定义的母版名「%s」整批拒绝，不占用页码', async masterName => {
+  const { run } = await start('ppt');
+  await run('set_master', { name: 'content' });
+  await expect(run('add_slide', { masterName, count: 2 })).rejects.toThrow(/母版/);
+  expect(await run('add_slide', { masterName: 'content' })).toMatchObject({ slideNumber: 1 });
+});
+
+it('预设母版只在应用模板的文稿中可用', async () => {
+  const themed = await start('ppt', 'sample.pptx', undefined, { template: 'clean' });
+  expect(await themed.run('add_slide', { masterName: 'title' })).toMatchObject({ slideNumber: 1 });
+  const plain = await start('ppt');
+  await expect(plain.run('add_slide', { masterName: 'title' })).rejects.toThrow(/母版/);
+});
+
 it.each([{ w: -4 }, { h: -1 }, { slideNumber: 0 }, { slideNumber: 3 }])('幻灯片拒绝无效的尺寸或页码 %o', async args => {
   const { run } = await start('ppt');
   await run('add_slide', { count: 2 });
@@ -245,7 +270,7 @@ it('段落继承文档行距与段距，显式格式只作用于该段', async (
   });
   await run('add_paragraph', { text: '默认' });
   await run('add_paragraph', {
-    runs: [{ text: '单独设置', color: '112233', font: 'Other', size: 9, highlight: 'yellow' }],
+    runs: [{ text: '继承字体' }, { text: '单独设置', color: '112233', font: 'Other', size: 9, highlight: 'yellow' }],
     lineHeight: 1,
     spacing: { before: 1, after: 2 },
     firstLineIndentChars: 2,
@@ -259,7 +284,7 @@ it('段落继承文档行距与段距，显式格式只作用于该段', async (
     expect(first).toContain(attr);
   for (const attr of ['w:line="240"', 'w:before="20"', 'w:after="40"', 'w:firstLine="560"', '单独设置'])
     expect(second).toContain(attr);
-  for (const attr of ['Other', '112233', 'w:sz w:val="18"', 'yellow']) expect(second).toContain(attr);
+  for (const attr of ['Sample', 'Other', '112233', 'w:sz w:val="18"', 'yellow']) expect(second).toContain(attr);
 });
 
 it('幻灯片保存母版、富文本、形状和图表格式', async () => {
@@ -635,15 +660,12 @@ it('公式正文清理后为空或全是空白时保留原值', async () => {
 });
 
 it('条件格式把引用形状的文本和带引号的文字写成字符串，数字保持数值', async () => {
-  const { run, xml } = await start();
+  const { run, sheetXml } = await start();
   await run('set_conditional_format', { range: 'B2:B3', rule: 'equal', values: ['A1'] });
   await run('set_conditional_format', { range: 'C1', rule: 'between', values: ['甲"乙"丙', 12] });
   await run('save', {});
-  expect(
-    xml(/sheet1\.xml$/)
-      .replaceAll('&quot;', '"')
-      .match(/<formula>.*?<\/formula>/g),
-  ).toEqual(['<formula>"A1"</formula>', '<formula>"甲""乙""丙"</formula>', '<formula>12</formula>']);
+  const formulas = sheetXml().match(/<formula>.*?<\/formula>/g);
+  expect(formulas).toEqual(['<formula>"A1"</formula>', '<formula>"甲""乙""丙"</formula>', '<formula>12</formula>']);
 });
 
 it.each(['whole', 'decimal', 'textLength'])('%s 验证允许相等的界值，逆序时不写入', async type => {

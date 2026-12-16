@@ -49,9 +49,9 @@ export default definePlugin({
 | 工具 | 说明 |
 |---|---|
 | `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本；为开新页面关掉了别的页面时带上 `closedPageId`；开了新页面之后出错时这一页随之关掉（见下节） |
-| `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素 |
+| `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素，未匹配到元素时返回错误 |
 | `browser_click` | 点击页面元素 |
-| `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交） |
+| `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交）。目标禁用、只读或失去焦点时，工具停止发键并返回错误 |
 | `browser_screenshot` | 对指定页面截图（可截整页或指定元素）。PNG 存为会话附件，存储成功时文本结果带 `ref`；这次调用的主模型能看图时，PNG 同时随工具结果的 `images` 交出。两种情况下文本结果都不含 base64（见下节） |
 | `browser_get_links` | 获取页面上的普通链接和 SVG 链接（地址与文本，默认上限 50）。SVG 优先取 `href`，缺省时取 `xlink:href` |
 | `browser_close_page` | 关闭指定页面 |

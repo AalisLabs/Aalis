@@ -91,18 +91,14 @@ export function registerGeometryTools(tools: BoundTools): void {
               p3 = vector(point3);
             if (![2, 3].includes(p1.length) || p1.length !== p2.length || p1.length !== p3.length)
               throw new Error('需要三个同维的二维或三维点');
-            let area: number;
-            if (p1.length === 2) {
-              area = Math.abs(twiceSignedArea(p1, p2, p3)) / 2;
-            } else {
-              // 3D cross product
-              const u = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-              const v = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
-              const cross = crossProduct(u, v);
-              area = Math.sqrt(cross[0] ** 2 + cross[1] ** 2 + cross[2] ** 2) / 2;
-            }
-            if (area === 0) throw new Error('三点不能共线');
-            return resultJson({ area });
+            const edge = ([x, y, z = 0]: number[], [a, b, c = 0]: number[]) => [a - x, b - y, c - z];
+            const u = edge(p1, p2),
+              v = edge(p1, p3);
+            const twiceArea = Math.hypot(...crossProduct(u, v));
+            // 以最长边的平方衡量叉积误差，判定尺度不随起点改变。
+            const longest = Math.max(Math.hypot(...u), Math.hypot(...v), Math.hypot(...edge(p2, p3)));
+            if (twiceArea <= Number.EPSILON * longest * longest) throw new Error('三点不能共线');
+            return resultJson({ area: twiceArea / 2 });
           }
           // 方式2: 三边长 (海伦公式)
           const [a, b, c] = [finite(sideA), finite(sideB), finite(sideC)].sort((x, y) => x - y);
@@ -177,7 +173,12 @@ export function registerGeometryTools(tools: BoundTools): void {
           if (pts.length < 3 || pts[0].length !== 2) return JSON.stringify({ error: '至少需要 3 个顶点' });
           let area = 0;
           const n = pts.length;
-          for (let i = 1; i < n - 1; i++) area += twiceSignedArea(pts[0], pts[i], pts[i + 1]);
+          const [x, y] = pts[0]; // 以首个顶点为原点，避免两个大坐标的乘积相减丢失面积。
+          for (let i = 1; i < n - 1; i++) {
+            const [ax, ay] = pts[i],
+              [bx, by] = pts[i + 1];
+            area += (ax - x) * (by - y) - (bx - x) * (ay - y);
+          }
           area = Math.abs(area) / 2;
           // 周长
           let perimeter = 0;
@@ -238,9 +239,4 @@ export function registerGeometryTools(tools: BoundTools): void {
       }
     }),
   });
-}
-
-/** 以首个顶点为原点，避免两个大坐标的乘积相减丢失面积。 */
-function twiceSignedArea([x, y]: number[], [ax, ay]: number[], [bx, by]: number[]) {
-  return (ax - x) * (by - y) - (bx - x) * (ay - y);
 }

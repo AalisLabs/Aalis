@@ -120,7 +120,7 @@ it('存储文件在 stat 后增长，不能把超过 1 MiB 的内容存为附件
     },
     async () => {},
   );
-  expect(message._attachmentDescriptions[0]).toContain('超过大小限制');
+  expect(message._attachmentDescriptions[0]).toContain('超过大小限制 (> 1 MiB)');
   expect(stream.destroyed).toBe(true);
   expect(stream.readableEnded).toBe(false);
   expect(await files.list(sessionId)).toEqual([]);

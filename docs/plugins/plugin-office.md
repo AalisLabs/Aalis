@@ -63,13 +63,13 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 工作表名最多 31 个字符，按 UTF-16 码元计。批量写入时，合并区域只有首格能接收值。非首格的 `null` 和空字符串跳过，其他值（含 `0` 和 `false`）会使整批写入失败，错误列出所有冲突格。条件格式的比较值只接受数字和字符串。
 
-逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。`excel_set_validation` 的区域最多到 `XFC` 列：ExcelJS 保存时要取数据验证区域右边一列，设到最后一列 `XFD` 的工作簿保存不了，这样的区域报错、不改工作簿。`excel_set_formula` 和 `excel_set_conditional_format` 的地址沿用相同写法和行列上限。条件格式只记录区域，不受逐格处理的数量限制。区域样式中的列宽和行高作用于范围内的每一列和每一行。
+逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。`excel_set_validation` 的区域最多到 `XFC` 列：ExcelJS 保存时要取数据验证区域右边一列，设到最后一列 `XFD` 的工作簿保存不了，这样的区域报错、不改工作簿。`excel_set_formula` 和 `excel_set_conditional_format` 的地址沿用相同写法和行列上限。条件格式只记录区域，不受逐格处理的数量限制。`containsText` 按字面搜索 `~`、`*` 和 `?`。区域样式中的列宽和行高作用于范围内的每一列和每一行。
 
 往工作簿里写格的五个工具（`excel_set_cells`、`excel_merge_cells`、`excel_set_formula`、`excel_set_style`、`excel_set_validation`）另按整本的格数把关，挡单次上限挡不住的一次次累积：从 A1 起算，每张表从第 1 行数到最后一行，每行从 A 列数到这一行最后一格，空着的格也算、空行算一格，各张表合计最多 1000000 格；写入后超过的报错、不改工作簿，已有的格再写不另算。ExcelJS 保存时就是这样逐行逐格走过去的，空着的也要走：只在 `XFD` 列写几万格，保存也要走遍它们左边的空格。
 
 ### PowerPoint (pptx)
 
-创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_add_chart` 至少需要一个数据系列。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
+创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_add_slide` 指定的母版须由当前文稿的模板或 `ppt_set_master` 定义，否则整批不添加。`ppt_add_chart` 至少需要一个数据系列。每个系列须有 `name`、`labels` 与 `values`，其中 `values` 非空且与 `labels` 等长。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
 
 ### PDF
 

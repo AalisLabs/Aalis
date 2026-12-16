@@ -3,7 +3,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
@@ -15,7 +15,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
-import { toolContext } from '../fixtures/tool-call.js';
+import { recordToolCalls } from '../fixtures/tool-call.js';
 import { accepted } from '../helpers/accepted.js';
 import { within } from '../helpers/settling.js';
 
@@ -94,14 +94,8 @@ async function uploaded(data: Buffer, sessionId = GROUP, agentSignal = new Abort
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(sessionManager, sessionTableManager([storedRoom(GROUP)]));
-  const handlers: Record<string, (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<unknown>> = {};
-  host.provide.use(tools, {
-    register: (t: { definition: { function: { name: string } }; handler: (typeof handlers)[string] }) => {
-      handlers[t.definition.function.name] = t.handler;
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers, service } = recordToolCalls();
+  host.provide.use(tools, service);
   await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, {});
   const message: IncomingMessage = {
@@ -119,8 +113,7 @@ async function uploaded(data: Buffer, sessionId = GROUP, agentSignal = new Abort
   };
   await host.hooks.use.run('agent:input:before', { message, signal: agentSignal }, async () => {});
   const ref = message.attachments?.[0]?.data;
-  return (signal?: AbortSignal) =>
-    handlers.read_uploaded_file({ ref }, toolContext({ sessionId, signal })) as Promise<string>;
+  return (signal?: AbortSignal) => handlers.get('read_uploaded_file')!({ ref }, { sessionId, signal });
 }
 
 describe('read_uploaded_file 解析 PDF 时理会停下', () => {

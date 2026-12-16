@@ -3,8 +3,8 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'File reader',
-  maxFileSizeMBLabel: 'Max file size (MB)',
-  maxFileSizeMBDescription: 'Largest file size (MB) allowed for uploads. Files over this limit are rejected.',
+  maxFileSizeMBLabel: 'Read limit per file (MiB)',
+  maxFileSizeMBDescription: 'Files over the read limit are not parsed. Saved attachments stay in the session.',
   autoInlineLimitLabel: 'Auto inline threshold (characters)',
   autoInlineLimitDescription:
     'Extracted text up to this length is put into the message directly, so the model sees it without calling a tool; longer text only gets the attachment address and is read on demand. Nothing is inlined in sessions with other people present.',

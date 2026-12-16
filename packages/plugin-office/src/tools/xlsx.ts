@@ -597,7 +597,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
                   type: 'containsText' as const,
                   operator: 'containsText' as const,
                   // 写出时文本直接嵌进 SEARCH 的字符串字面量。
-                  text: formulaText(String(values[0])),
+                  text: formulaText(String(values[0])).replace(/[~*?]/g, '~$&'),
                 }
               : {
                   type: 'cellIs' as const,

@@ -955,3 +955,75 @@ it('求导的采样点落在分母为零处时换下一个步长', async () => {
   expect((await derivative('1/x')) / -1e6).toBeCloseTo(1, 6);
   expect(await derivative('0.0005%x')).toBeCloseTo(0, 6);
 });
+
+it.each([
+  ['x*exp(-1000000*x^2)', 0, 1, 1],
+  ['x^2*exp(-1000000*x^2)', 0, 2, 2],
+  ['(1000000+x)-1000000', 0, 1, 1],
+  ['x^2*max(0,1-floor(16*abs(x)))', 0, 2, 2],
+  ['x^2*min(1,floor(36*abs(x)))', 0, 2, 0],
+  ['7', 0, 1, 0],
+  ['floor(x)', 0.9, 1, 0],
+  ['max(0, x-0.1)', 0, 1, 0],
+])('%s 在 %s 处的 %s 阶导数为 %s', async (expression, x, order, expected) => {
+  const out = await calculate('calculus', { operation: 'derivative', expression, x, order });
+  expect(out.derivative).toBeCloseTo(expected, 6);
+});
+
+it.each(['x', '-x'])('二阶求导时单侧三倍步长处有差别，仍能找到平坦区的零导数（%s）', async side => {
+  // 粗步长落在抛物线上，缩到约 0.011 时只有三倍步长的一侧落在斜坡上。
+  const expression = `x^2*min(1,floor(20*abs(x)))+1e-24*max(0,${side}-0.027)`;
+  const out = await calculate('calculus', { operation: 'derivative', expression, x: 0, order: 2 });
+  expect(out.derivative).toBe(0);
+});
+
+it('采样值全相同但舍入误差超限时求导报未收敛', async () => {
+  const out = await calculate('calculus', { operation: 'derivative', expression: '10^16+x', x: 0 });
+  expect(out.error).toMatch(/未收敛/);
+});
+
+it.each([
+  [[0, 1e7], [0, 1], 'y = 1e-7x + 0'],
+  [[0, 1], [-1e-8, 2 - 1e-8], 'y = 2x - 1e-8'],
+  [[0, 3], [1, 2], 'y = 0.333333x + 1'],
+  [[0, 3], [1, 5], 'y = 1.33333x + 1'],
+])('回归方程保留小系数并省略末尾的零，横坐标 %j，纵坐标 %j', async (data, data2, equation) => {
+  expect((await calculate('statistics', { operation: 'linear_regression', data, data2 })).equation).toBe(equation);
+});
+
+it.each([1, 1e-12, 1e12])('二维与三维三角形按坐标量级 %s 区分共线和微小偏离', async scale => {
+  for (const dimension of [2, 3]) {
+    const point = (...coords: number[]) => coords.slice(0, dimension).map(x => x * scale);
+    const area = (y: number) =>
+      calculate('geometry', {
+        operation: 'triangle_area',
+        point1: point(0, 0, 0),
+        point2: point(0.1, 0.3, 0.2),
+        point3: point(0.3, y, 0.6),
+      });
+    expect((await area(0.9)).error).toMatch(/共线/);
+    expect((await area(0.9 + 1e-10)).area).toBeGreaterThan(0);
+  }
+});
+
+it('三点接近共线时，退化判定与起点无关', async () => {
+  const points = [
+    [0, 0],
+    [1, 0],
+    [1, Number.EPSILON],
+  ];
+  for (const point1 of points) {
+    const [point2, point3] = points.filter(p => p !== point1);
+    expect((await calculate('geometry', { operation: 'triangle_area', point1, point2, point3 })).error).toMatch(/共线/);
+  }
+});
+
+it('单位矩阵只有主对角线为一，交换两行后逆矩阵等于自身', async () => {
+  const identity = [
+    [1, 0],
+    [0, 1],
+  ];
+  expect((await calculate('matrix', { operation: 'identity', size: 2 })).result).toEqual(identity);
+  const matrix = [identity[1], identity[0]];
+  expect((await calculate('matrix', { operation: 'inverse', matrix })).result).toEqual(matrix);
+});

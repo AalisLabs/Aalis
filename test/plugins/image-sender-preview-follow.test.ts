@@ -105,6 +105,21 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
     }
   });
 
+  it('预览保留识图异常的消息和非异常的拒绝原因', async () => {
+    const describeImage = vi.fn().mockRejectedValueOnce(new Error('无法解码')).mockRejectedValueOnce('读取失败');
+    const { app, preview } = await bootPreview(describeImage);
+    try {
+      const urls = ['https://example.invalid/a', 'https://example.invalid/b'];
+      const { results } = JSON.parse(await preview({ urls }, toolContext({ sessionId: 's' })));
+      expect(results).toMatchObject([
+        { ok: false, error: '无法解码' },
+        { ok: false, error: '读取失败' },
+      ]);
+    } finally {
+      await app.stop();
+    }
+  });
+
   it('识图途中回合中止：交给识图的信号随之断开，后面的图不再识别，调用抛中止原因', async () => {
     const { app, preview, signals } = await bootPreview();
     try {

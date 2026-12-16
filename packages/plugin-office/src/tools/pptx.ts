@@ -21,6 +21,7 @@ const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG',
 interface PptState {
   pptx: PptxGenJS;
   slides: PptxGenJS.Slide[];
+  masterNames: Set<string>;
   /** 幻灯片宽度（英寸） */
   slideW: number;
   /** 幻灯片高度（英寸） */
@@ -274,19 +275,6 @@ const PRESET_TEMPLATES: Record<string, PresetTemplate> = {
   }),
 };
 
-/** 把预设模板的母版注册到 pptx 实例上 */
-function applyTemplate(pptx: PptxGenJS, templateName: string): PresetTemplate {
-  const tpl = PRESET_TEMPLATES[templateName];
-  for (const master of tpl.masters) {
-    pptx.defineSlideMaster({
-      title: master.title,
-      background: master.background,
-      objects: master.objects,
-    });
-  }
-  return tpl;
-}
-
 export function registerPptTools(
   tools: BoundTools,
   sessions: DocSessionManager,
@@ -378,13 +366,18 @@ export function registerPptTools(
       const [slideW, slideH] = LAYOUT_DIMS[layout];
 
       // 应用预设模板
+      const masterNames = new Set<string>();
       let templateInfo: string | undefined;
       if (template) {
-        const tpl = applyTemplate(pptx, template);
-        templateInfo = `已应用模板 "${tpl.name}"（${tpl.description}）。可用母版：${tpl.masters.map(m => m.title).join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
+        const tpl = PRESET_TEMPLATES[template];
+        for (const { title, background, objects } of tpl.masters) {
+          pptx.defineSlideMaster({ title, background, objects });
+          masterNames.add(title);
+        }
+        templateInfo = `已应用模板 "${tpl.name}"（${tpl.description}）。可用母版：${[...masterNames].join('、')}。颜色参考 — 主色: ${tpl.colors.primary}, 文字色: ${tpl.colors.text}, 背景色: ${tpl.colors.background}`;
       }
 
-      const state: PptState = { pptx, slides: [], slideW, slideH };
+      const state: PptState = { pptx, slides: [], masterNames, slideW, slideH };
       const docId = sessions.create('pptx', filename, state);
 
       const result: Record<string, unknown> = {
@@ -442,7 +435,8 @@ export function registerPptTools(
       const { docId, count = 1, masterName, background } = args as SlideArgs;
       const state = requireState(docId);
       if (count < 1 || count > 50) throw new Error('幻灯片数量必须是 1 到 50 的整数');
-      const opts = masterName ? { masterName: xmlAttribute(masterName) } : {};
+      if (masterName !== undefined && !state.masterNames.has(masterName)) throw new Error(`未定义母版 "${masterName}"`);
+      const opts = masterName === undefined ? {} : { masterName: xmlAttribute(masterName) };
 
       const added: number[] = [];
       for (let i = 0; i < count; i++) {
@@ -984,6 +978,7 @@ export function registerPptTools(
         background: background?.color ? { color: background.color } : undefined,
         objects: masterObjects.length > 0 ? masterObjects : undefined,
       });
+      state.masterNames.add(name);
 
       return JSON.stringify({
         success: true,

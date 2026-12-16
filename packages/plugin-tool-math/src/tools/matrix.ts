@@ -10,6 +10,7 @@ import {
   vectorLength,
 } from '../lib/numeric.js';
 
+const identityRow = (n: number, i: number) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0));
 const operations = [
   'add',
   'subtract',
@@ -124,8 +125,7 @@ export function registerMatrixTools(tools: BoundTools): void {
         case 'identity': {
           const n = finite(size);
           if (n < 1 || n > 100) return JSON.stringify({ error: '大小应在 1-100 之间' });
-          const id = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
-          return resultJson({ result: id });
+          return resultJson({ result: Array.from({ length: n }, (_, i) => identityRow(n, i)) });
         }
         case 'dot_product':
         case 'cross_product': {
@@ -201,7 +201,7 @@ function determinant(m: number[][]): number {
 function inverse(m: number[][]): number[][] | null {
   const n = m.length;
   // 增广矩阵 [A | I]
-  const aug = m.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+  const aug = m.map((row, i) => [...row, ...identityRow(n, i)]);
 
   for (let i = 0; i < n; i++) {
     const maxRow = pivotIndex(aug, m, i, i);

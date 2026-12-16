@@ -150,7 +150,8 @@ function regression(x: number[], y: number[], correlationOnly: boolean) {
   const intercept = y[0] - slope * x[0] + (my - slope * mx);
   const rSquared = correlation ** 2;
   const sign = intercept >= 0 ? '+' : '-';
-  const equation = `y = ${slope.toFixed(6)}x ${sign} ${Math.abs(intercept).toFixed(6)}`;
+  const coefficient = (value: number) => Number(value.toPrecision(6));
+  const equation = `y = ${coefficient(slope)}x ${sign} ${coefficient(Math.abs(intercept))}`;
   return { slope, intercept, rSquared, equation };
 }
 

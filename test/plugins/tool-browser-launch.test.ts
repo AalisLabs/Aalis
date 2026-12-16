@@ -232,8 +232,10 @@ describe('browser_navigate 的导航错误', () => {
     const { app, handlers } = await startBrowserTools();
     try {
       const msg = 'net::ERR_TUNNEL_CONNECTION_FAILED at http://example.zz-test/';
-      fake.goto.mockRejectedValueOnce(new Error(msg));
-      expect((await navigate(handlers)).error).toBe(msg);
+      for (const reason of [new Error(msg), msg]) {
+        fake.goto.mockRejectedValueOnce(reason);
+        expect((await navigate(handlers)).error).toBe(msg);
+      }
     } finally {
       await app.stop();
     }

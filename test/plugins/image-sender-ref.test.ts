@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type Events, events } from '../../packages/api-events/src/index.js';
 import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -14,7 +14,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { type RequestDraft, recordToolCalls } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -36,8 +36,7 @@ describe('send_attachment 的 ref', () => {
   let base: string;
   let app: App;
   let hostEvents: Events;
-  /** 记下的处理函数：上下文没写这一轮的人的按一条消息的口径补上（toolContext） */
-  let handlers: Record<string, (a: Record<string, unknown>, c: RequestDraft) => Promise<string>>;
+  let sendAttachment: (args: Record<string, unknown>, request: RequestDraft) => Promise<string>;
   let confirmDelivery: boolean;
 
   beforeEach(async () => {
@@ -53,7 +52,7 @@ describe('send_attachment 的 ref', () => {
     writeFileSync(join(base, 'state', 'secret', 'config.yaml'), 'token: PLACEHOLDER\n');
     app = new App({ logger: silentLogger() });
     provideEvents(app);
-    handlers = {};
+    const { handlers, service } = recordToolCalls();
     const host = app.bind({ provide, events });
     hostEvents = host.events.use;
     confirmDelivery = true;
@@ -61,13 +60,7 @@ describe('send_attachment 的 ref', () => {
     hostEvents.on('outbound:message', msg => {
       if (confirmDelivery) msg.delivery = Promise.resolve({ ok: true });
     });
-    host.provide.use(tools, {
-      register: (t: { definition: { function: { name: string } }; handler: RegisteredTool['handler'] }) => {
-        handlers[t.definition.function.name] = async (a, c) => String(await t.handler(a, toolContext(c)));
-        return () => {};
-      },
-      registerGroup: () => () => {},
-    } as never);
+    host.provide.use(tools, service);
     const rooms = new Map(
       ['onebot:x:group:1', 'onebot:x:group:2'].map(id => [id, storedRoom(id) as unknown as SessionInfo]),
     );
@@ -81,6 +74,7 @@ describe('send_attachment 的 ref', () => {
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(imageSenderPlugin, {});
+    sendAttachment = handlers.get('send_attachment')!;
     const state = app.plugins.getPlugin(imageSenderPlugin.name)?.state;
     if (state !== 'active') throw new Error(`plugin-image-sender 未激活（state=${state}）`);
   });
@@ -96,7 +90,7 @@ describe('send_attachment 的 ref', () => {
       outbound.push(m); // 花括号吞掉 push 的返回值：监听器签名要求 void | Promise<void>
     });
     const out = JSON.parse(
-      await handlers.send_attachment(
+      await sendAttachment(
         { kind: 'image', ref: 'attachments/onebot_x_group_1/abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
@@ -110,7 +104,7 @@ describe('send_attachment 的 ref', () => {
     hostEvents.on('outbound:message', m => {
       outbound.push(m);
     });
-    await handlers.send_attachment(
+    await sendAttachment(
       { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
       { sessionId: 'onebot:x:group:1', callId: 'call-7' },
     );
@@ -123,7 +117,7 @@ describe('send_attachment 的 ref', () => {
       outbound.push(m);
     });
     const out = JSON.parse(
-      await handlers.send_attachment(
+      await sendAttachment(
         { kind: 'image', ref: 'ref:attachments:/onebot_x_group_1/./abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
@@ -134,7 +128,7 @@ describe('send_attachment 的 ref', () => {
 
   it('真不存在的图 → 如实报错', async () => {
     const out = JSON.parse(
-      await handlers.send_attachment(
+      await sendAttachment(
         { kind: 'image', ref: 'attachments:/onebot_x_group_1/nonexistent.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
@@ -148,7 +142,7 @@ describe('send_attachment 的 ref', () => {
       outbound.push(m);
     });
     const out = JSON.parse(
-      await handlers.send_attachment(
+      await sendAttachment(
         { kind: 'image', ref: 'attachments:/onebot_x_group_2/other.jpg' },
         {
           sessionId: 'onebot:x:group:1',
@@ -164,7 +158,7 @@ describe('send_attachment 的 ref', () => {
 
   it('先判后读：本会话以外的地址，不存在的与不是媒体的回同一句', async () => {
     const send = async (uri: string) =>
-      JSON.parse(await handlers.send_attachment({ kind: 'image', ref: uri }, { sessionId: 'onebot:x:group:1' }));
+      JSON.parse(await sendAttachment({ kind: 'image', ref: uri }, { sessionId: 'onebot:x:group:1' }));
     const missing = await send('data:/secret/nonexistent.png');
     const notMedia = await send('data:/secret/config.yaml');
     expect(missing.error).toBe(OUT_OF_SCOPE);
@@ -174,7 +168,7 @@ describe('send_attachment 的 ref', () => {
   it('没有适配器确认时，即使路径正确也不报告已发送', async () => {
     confirmDelivery = false;
     const out = JSON.parse(
-      await handlers.send_attachment(
+      await sendAttachment(
         { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),

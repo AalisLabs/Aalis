@@ -32,6 +32,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
+import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -315,13 +316,8 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       const a = await fx.upload('s-1', 'notes.txt', '第一个文件正文');
       const b = await fx.upload('s-1', 'plan.md', '第二个文件正文');
 
-      // 同槽区对照探针：fixture 只有 [system, ...history, user] 时各锚位插入点重合，
-      // 单看下标无法区分锚位。identity 探针给出上界；knowledge 探针的插件名必须
-      // **码元序排在被测插件全局键之后**（键形如 `@aalis/plugin-file-reader/file-reader-history`，
-      // 故用 zz- 前缀）——否则 anchor 错标成 knowledge 时两块仍按同样次序落位，
-      // 断言恒真、变异测不出。
       await fx.app.plugins.register(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
-      await fx.app.plugins.register(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
+      await fx.app.plugins.register(anchorProbe('probe-knowledge', 'kn', 'knowledge', 'KN'));
 
       // 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
       // context 与 turn-hint 落点相同，锚位断言对 turn-hint 恒真。
@@ -1412,20 +1408,28 @@ describe('plugin-file-reader: read_uploaded_file', () => {
     }
   });
 
-  it('会话附件超过大小上限：按失败报超过大小限制，不读文件', async () => {
-    const fx = await setup({ maxFileSizeMB: 0.001 });
+  it('配置说明用中英文写明单个文件的读取上限', () => {
+    const limit = fileReaderPlugin.configSchema!.maxFileSizeMB;
+    expect(toSource(limit.description)).toContain('读取上限');
+    expect(renderIn(limit.description, 'en')).toContain('read');
+  });
+
+  it('超限时描述和读取错误都列出小数上限，附件保留且不读正文', async () => {
+    const fx = await setup({ maxFileSizeMB: 0.5 });
     try {
       const toolService = await fx.tools();
-      const ref = await fx.app
-        .bind({ sessionAttachments })
-        .sessionAttachments.use.write(
-          's-r',
-          { kind: 'file', bytes: Buffer.from('x'.repeat(2000)), name: 'big.txt' },
-          { from: 'test' },
-        );
+      const files = fx.app.bind({ sessionAttachments }).sessionAttachments.use;
+      const ref = await files.write(
+        's-r',
+        { kind: 'file', bytes: Buffer.alloc(768 * 1024, 65), name: 'big.txt' },
+        { from: 'test' },
+      );
+      const { desc } = await fx.attach('s-r', { kind: 'file', data: ref, name: 'big.txt' });
+      expect(desc).toContain(`超过大小限制 (0.75 MiB > 0.5 MiB) | ref:${ref}`);
+      expect((await files.list('s-r')).map(file => file.uri)).toContain(ref);
       const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: 's-r' }));
       expect(toolFailed(read.content)).toBe(true);
-      expect(read.content).toContain('读不了 big.txt：超过大小限制');
+      expect(read.content).toContain('读不了 big.txt：超过大小限制 (> 0.5 MiB)');
       expect(fx.store.reads).not.toContain(ref);
     } finally {
       await fx.dispose();

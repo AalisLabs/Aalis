@@ -27,6 +27,7 @@ vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
 }));
 const a = 'https://a.invalid/',
   b = 'https://b.invalid/';
+const twoInputs = '<input id="a"><input id="b">';
 let app: App, panels: PageHost;
 afterEach(async () => {
   document.body.replaceChildren();
@@ -75,26 +76,25 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
     title: async () => url,
     evaluate: async (fn: (arg: string | number) => unknown, arg?: string | number) =>
       arg === undefined ? `正文 ${url}` : fn(arg),
-    $eval: async (selector: string, fn: (el: Element) => void) => {
+    $eval: async (selector: string, fn: (el: Element, action: string) => void, action: string) => {
       focused = selector;
-      fn(document.querySelector(selector)!);
+      const root = document.body.firstElementChild?.shadowRoot ?? document;
+      fn(root.querySelector(selector)!, action);
     },
     async bringToFront() {},
     waitForSelector: async () => {
       throw new Error('等待超时');
     },
-    focus: async (selector: string) => {
-      focused = selector;
-    },
     waitForNetworkIdle: async () => {},
     keyboard: {
       type: async (char: string) => {
         inputs[focused] = (inputs[focused] ?? '') + char;
+        document.activeElement?.dispatchEvent(new Event('input'));
       },
       press: async (k: string) => {
         pressed.push(k);
         if (k === 'Backspace') {
-          const el = document.activeElement;
+          const el = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
           pressed.push(
             el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
               ? el.value.slice(el.selectionStart!, el.selectionEnd!)
@@ -358,6 +358,7 @@ it('删除没有浏览器上下文的其他会话时不告警，截图和布尔�
   expect(warn).not.toHaveBeenCalled();
   resume.resolve();
   expect(await shot).toHaveProperty('ref');
+  document.body.innerHTML = '<input>';
   expect(await call('type', { pageId, text: 'text', selector: 'input', clear: false, submit: true })).toMatchObject({
     ok: true,
   });
@@ -373,6 +374,7 @@ it('内容恰好达到码点上限时不标为截断', async () => {
 
 it('同一页并发输入的每个字都进指定的字段', async () => {
   const { type, inputs } = await setup();
+  document.body.innerHTML = twoInputs;
   expect(await Promise.all([type('#a', 'xy'), type('#b', '12')])).toEqual([{ ok: true }, { ok: true }]);
   expect(inputs).toEqual({ '#a': 'xy', '#b': '12' });
 });
@@ -386,6 +388,7 @@ it('截图只阻塞本页，排队期间页面关闭就不再输入', async () =
   const { pageId, call, inputs, capture, resume, type } = await setup({ maxPages: 2 });
   const shot = call('screenshot', { pageId });
   await capture.promise;
+  document.body.innerHTML = twoInputs;
   const queued = type('#a');
   const other = await call('navigate', { url: b });
   expect(await type('#b', 'a', other.pageId)).toEqual({ ok: true });
@@ -404,6 +407,8 @@ it('读取元素优先用可见文字，SVG 取文本内容，缺失时才报未
   expect(await read('text')).toContain('销售额');
   expect(await read('p')).toContain('可见');
   expect(await read('g')).not.toContain('未找到元素');
+  expect(await call('get_text', { pageId, selector: '#missing' })).toEqual({ error: '未找到元素: #missing' });
+  document.body.innerHTML = '<svg><text id="missing">未找到元素: #missing</text></svg>';
   expect(await read('#missing')).toContain('未找到元素: #missing');
 });
 
@@ -424,8 +429,70 @@ it.each([
 
 it('选中不可编辑的元素时不向页面发键', async () => {
   const { call, pageId, pressed, inputs } = await setup();
-  document.body.innerHTML = '<div>正文</div>';
-  expect(await call('type', { pageId, selector: 'div', text: '新' })).toHaveProperty('error');
+  document.body.innerHTML = '<div tabindex="0">正文</div><svg tabindex="0"></svg>';
+  for (const selector of ['div', 'svg'])
+    expect(await call('type', { pageId, selector, text: '新' })).toEqual({ error: '目标元素不可编辑' });
+  expect(document.activeElement).not.toBe(document.querySelector('svg'));
   expect(pressed).toEqual([]);
   expect(inputs).toEqual({});
+});
+
+it.each([true, false])('清空选项为 %s 时，禁用、只读或焦点被移走都不发任何键', async clear => {
+  const { pageId, call, pressed, inputs } = await setup();
+  document.body.innerHTML = `
+    <input id="previous"><input disabled><textarea readonly></textarea>
+    <fieldset disabled><input></fieldset><input id="redirect">
+  `;
+  const previous = document.querySelector<HTMLInputElement>('#previous')!;
+  document.querySelector('#redirect')!.addEventListener('focus', () => previous.focus());
+  for (const selector of ['input[disabled]', 'textarea', 'fieldset input', '#redirect']) {
+    previous.focus();
+    const result = await call('type', { pageId, selector, clear, text: '样本', submit: true });
+    expect({ result, pressed, inputs }, selector).toEqual({
+      result: { error: selector === '#redirect' ? '目标元素未获得焦点' : '目标元素不可编辑' },
+      pressed: [],
+      inputs: {},
+    });
+  }
+});
+
+it('目标聚焦期间调用被中止，首字也不发送', async () => {
+  const { pageId, handlers, inputs } = await setup();
+  const stop = new AbortController();
+  const input = document.body.appendChild(document.createElement('input'));
+  input.addEventListener('focus', () => stop.abort());
+  const call = handlers.get('browser_type')!;
+  await call(
+    { pageId, selector: 'input', text: '甲', clear: false },
+    toolContext({ sessionId: 's', signal: stop.signal }),
+  );
+  expect(document.activeElement).toBe(input);
+  expect(inputs).toEqual({});
+});
+
+it('只提交不输入文字时也先聚焦指定输入框', async () => {
+  const { pageId, call, pressed } = await setup();
+  document.body.innerHTML = '<input>';
+  expect(await call('type', { pageId, selector: 'input', text: '', clear: false, submit: true })).toEqual({ ok: true });
+  expect(document.activeElement).toBe(document.querySelector('input'));
+  expect(pressed).toEqual(['Enter']);
+});
+
+it('影子树中的输入框按所在根节点确认焦点', async () => {
+  const { pageId, call, inputs, pressed } = await setup();
+  const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+  root.innerHTML = '<input value="原文">';
+  expect(await call('type', { pageId, selector: 'input', text: '新' })).toEqual({ ok: true });
+  expect(root.activeElement).toBe(root.firstElementChild);
+  expect(pressed).toEqual(['Backspace', '原文']);
+  expect(inputs.input).toBe('新');
+});
+
+it.each(['甲', '甲乙'])('输入「%s」期间焦点移走时，余下的字和回车都不发送', async text => {
+  const { pageId, call, inputs, pressed } = await setup();
+  document.body.innerHTML = twoInputs;
+  document.getElementById('a')!.addEventListener('input', () => document.getElementById('b')!.focus());
+  expect(await call('type', { pageId, selector: '#a', text, clear: false, submit: true })).toHaveProperty('error');
+  expect(inputs).toEqual({ '#a': '甲' });
+  expect(pressed).toEqual([]);
 });

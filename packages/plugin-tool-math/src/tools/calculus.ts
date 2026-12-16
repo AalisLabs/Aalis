@@ -77,10 +77,12 @@ export function registerCalculusTools(tools: BoundTools): void {
               throw err;
             }
           };
+          const tolerance = 1e-6;
           let step = differenceStep(xVal, fx, 3);
           let previous = NaN;
-          let best = { derivative: 0, error: Infinity };
-          // 步长大时差分公式不准，步长小时函数值的舍入误差除以步长后变大，取估计的相对误差最小的一步。
+          let varying = { derivative: 0, error: Infinity };
+          let flatConverged = false;
+          // 步长大时差分公式不准，步长小时函数值的舍入误差除以步长后变大，同一个估计值里取相对误差最小的一步。
           // 按无理数比例缩小，避免相邻步长都恰好跨过整数个周期。用实际可表示的间距作分母。
           for (let i = 0; i < 40 && step >= Math.abs(xVal) * Number.EPSILON; i++, step /= Math.sqrt(5)) {
             const h = Math.abs(xVal) + step - Math.abs(xVal);
@@ -88,6 +90,8 @@ export function registerCalculusTools(tools: BoundTools): void {
               left = sample(-h) - fx;
             const farRight = sample(2 * h) - fx,
               farLeft = sample(-2 * h) - fx;
+            // 采样值全相同可能是下溢或舍入导致的，只在有差别的步长都不收敛时采用。
+            let allEqual = right === 0 && left === 0 && farRight === 0 && farLeft === 0;
             // 两侧不一致时中心差分仍可能相消，另比较二阶精度的左右单边差分。
             let derivative: number, gap: number;
             if (order === 1) {
@@ -95,17 +99,27 @@ export function registerCalculusTools(tools: BoundTools): void {
               gap = Math.abs(4 * (right + left) - (farRight + farLeft)) / (2 * h);
             } else {
               derivative = (right + left) / (h * h);
-              const outer = sample(3 * h) - sample(-3 * h);
+              const outerRight = sample(3 * h),
+                outerLeft = sample(-3 * h);
+              allEqual &&= outerRight === fx && outerLeft === fx;
+              const outer = outerRight - outerLeft;
               gap = Math.abs(4 * (farRight - farLeft) - 5 * (right - left) - outer) / (h * h);
             }
             const rounding = (2 * Number.EPSILON * (Math.abs(fx) + Math.abs(right) + Math.abs(left))) / h ** order;
-            const error =
-              (Math.max(gap, Math.abs(derivative - previous)) + rounding) / Math.max(1, Math.abs(derivative));
-            if (error < best.error) best = { derivative, error };
+            const scale = Math.max(1, Math.abs(derivative));
+            const error = (Math.max(gap, Math.abs(derivative - previous)) + rounding) / scale;
             previous = derivative;
+            if (allEqual) flatConverged ||= error <= tolerance;
+            else {
+              // 粗步长可能跨过很窄的变化，细步长收敛到明显不同的值时以细的为准。
+              const narrower = error <= tolerance && Math.abs(derivative - varying.derivative) > 1e-3 * scale;
+              if (narrower || error < varying.error) varying = { derivative, error };
+            }
           }
-          if (best.error <= 1e-6) return resultJson({ expression: expr, x: xVal, derivative: best.derivative, order });
-          throw new Error('导数未收敛，函数在这一点变化太快、不光滑，或函数值太大、算不出差别');
+          const useVarying = varying.error <= tolerance;
+          if (!useVarying && !flatConverged)
+            throw new Error('导数未收敛，函数在这一点变化太快、不光滑，或函数值太大、算不出差别');
+          return resultJson({ expression: expr, x: xVal, derivative: useVarying ? varying.derivative : 0, order });
         }
 
         case 'integral': {
