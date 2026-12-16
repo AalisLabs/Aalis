@@ -328,6 +328,7 @@
 - @aalis/core：名字与实例 id 的写法在发现插件与读写配置文档时查。发现插件时核对名字与包名，包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的在导入之前拒载（记 error，原因经插件来源的 `loadFailure` 读得到）；配置文档拒收危险键；配置里给没声明 `reusable` 的插件写了 `name:后缀` 段，记 error「插件 … 未声明 reusable，配置里的实例 … 不登记」（原先交给登记入口拒收并由它记）；重新导入一个包时新定义不再声明 `reusable` 的，后缀实例不换上它、照旧在跑，记 warn，`reload(name)` 交回 false。绕过这两处直接登记（`plugins.register`）的实例不查：id 要照 `定义名` 或 `定义名:后缀` 写，配置以配置文档为准（见 runtime 文档「直接登记的实例」）。
 - @aalis/schema-config：新增导出 `parseInstanceId`，并在 `PluginMeta` 上声明 `reusable`。
 - @aalis/runtime：扫 packages 目录与接上的插件目录时，包清单（package.json）没写 `name` 或 `name` 不是字符串的插件包不导入，记 error「插件包目录 "<目录>" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载」；原先导入它的代码之后以定义的 name 与包名不同拒载，日志里包名显示成 undefined。node_modules 里 `name` 不是字符串的插件包按依赖名收录，与没写 `name` 的相同。
+- @aalis/runtime：扫 packages 目录的 `createFsPluginLoader` 在目录读不了（不存在、不是目录、没有权限）时记一条 warn「插件目录 <目录> 读不了，没有可加载的插件：<系统给的原因>」，照常当作一个包也没有；原先不出声，日志里只有「发现 0 个插件」。
 - @aalis/runtime：包清单（package.json）开头带 UTF-8 BOM 的插件包照常发现，入口与不带 BOM 时相同。原先解析不出，发现不了这个包。
 - @aalis/runtime：发现插件时，一个包查到一半出错不再让整次发现失败。包清单（package.json）的内容不是对象的（如字面 `null`）不算包；不是插件的包 `keywords` 里有不是字符串的项时，照常判它是不是漏写了关键词；入口所在的目录读不了、入口是指向自己的符号链接这类文件系统报错，记 error「包 "<名字>"（<目录>）查到一半出错，已跳过」，同一次发现里别的包照常。原先这几种让冷启动失败，接上的插件目录里有一个时之后的热扫描与换代码也都失败。
 - @aalis/core：定义校验处遇到另一份 `@aalis/kernel` 造的描述符、`optional` 包装，照旧拒绝（共用同一份 @aalis/kernel 的两份 @aalis/core 造的不算另一份），报错由「来自另一份 @aalis/core」改为与手写对象相同的「不是服务描述符（应为 defineService 的结果）」，句末写明进程里装了两份 @aalis/kernel 时另一份造的也不收，附排查地址。

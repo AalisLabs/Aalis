@@ -364,8 +364,15 @@ describe('插件入口按 import 条件解析', () => {
     }
   });
 
-  it('扫 packages 目录的加载器：根目录读不了（不存在）时一个包也没有，不抛错', async () => {
-    expect(await createFsPluginLoader(join(proj, 'no-such-dir')).discover(loaderLogger)).toEqual([]);
+  it.each([
+    ['不存在', 'no-such-dir', 'ENOENT'],
+    ['不是目录', 'package.json', 'ENOTDIR'],
+  ])('扫 packages 目录的加载器：根目录读不了（%s）时一个包也没有，不抛错，warn 一条带上目录与系统给的原因', async (_, name, code) => {
+    warns.length = 0;
+    expect(await createFsPluginLoader(join(proj, name)).discover(loaderLogger)).toEqual([]);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain(`插件目录 ${join(proj, name)} 读不了`);
+    expect(warns[0]).toContain(code);
   });
 
   it('扫 packages 目录的加载器按同一份规则解析入口：与 node_modules 加载器得到同样的入口，解不出的同样 warn 并跳过', async () => {
