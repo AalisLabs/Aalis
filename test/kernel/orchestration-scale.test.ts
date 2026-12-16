@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { definePlugin, defineService, Kernel, optional, provide } from '../../packages/kernel/src/index.js';
+import {
+  definePlugin,
+  defineService,
+  Kernel,
+  optional,
+  provide,
+  type Registrar,
+  services,
+} from '../../packages/kernel/src/index.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
 import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import { spawnActivation } from '../helpers/activation.js';
+import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -399,6 +408,45 @@ describe('跟随与 watch 的订阅变多时，一次服务变更调到的订阅
     'watch',
   ] as const)('各自以 %s 订阅：停机时互不相干的插件同时开始关，各自的撤回都在任何一家退订之前；规模翻两番，走过的元素数不到八倍', async how => {
     expect((await steps(400, how)) / (await steps(100, how))).toBeLessThan(8);
+  });
+});
+
+describe('登记表里的项与同名的条目变多时，整表换到另一家的工作不按平方涨', () => {
+  /** 根发布 count 条同名的条目、在一张登记表里登记 count 项，再把偏好切到排在最后的那一条：整表换过去期间读条目身份的次数 */
+  async function reads(count: number): Promise<number> {
+    const app = createInspectableKernel({ report: reportTo(log) });
+    let landed = 0;
+    const hub = defineService<number, Registrar<string>>(`scale:rehang${count}`, port =>
+      port.registrar<string>({
+        key: item => item,
+        register(provider) {
+          if (provider === count - 1) landed++;
+          return () => {};
+        },
+      }),
+    );
+    const host = app.bind({ provide, services, hub });
+    for (let i = 0; i < count; i++) host.provide.use(hub, i, { entryId: String(i) });
+    for (let i = 0; i < count; i++) host.hub.use.add(String(i));
+    let seen = 0;
+    for (const entry of activationHost(app).runtime.services.ranked(hub.name)) {
+      const id = entry.contextId;
+      Object.defineProperty(entry, 'contextId', {
+        get() {
+          seen++;
+          return id;
+        },
+      });
+    }
+    host.services.use.prefer(hub, String(count - 1));
+    const during = seen;
+    expect(landed).toBe(count);
+    await app.stop();
+    return during;
+  }
+
+  it('偏好切到排在最后的那一条：逐项登记到新的那一家时不为每一项把名下的条目重排一遍；规模翻两番，读条目身份的次数不到八倍', async () => {
+    expect((await reads(400)) / (await reads(100))).toBeLessThan(8);
   });
 });
 

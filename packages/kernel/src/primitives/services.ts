@@ -50,6 +50,11 @@ export interface ServiceEntry {
   owner: symbol;
   /** 可选的展示标签（如 "OpenAI / gpt-4o"）。展示值（字符串或文字对象）：内核不读、不校验，原样转交给展示方 */
   label?: unknown;
+  /**
+   * 已从容器里摘除（退订的，或按归属整体摘除的）。一条登记只进容器一次，摘了不再回来：判一条登记还在不在名下看这一项，
+   * 不把名下的条目找一遍
+   */
+  withdrawn: boolean;
 }
 
 const NO_ENTRIES: readonly ServiceEntry[] = [];
@@ -113,6 +118,7 @@ export class ServiceContainer {
       contextId,
       owner,
       label: options.label,
+      withdrawn: false,
     };
     list.push(entry);
     this.#owned.set(owner, (this.#owned.get(owner) ?? new Set<string>()).add(name));
@@ -121,10 +127,10 @@ export class ServiceContainer {
     list.sort((a, b) => b.priority - a.priority || (a.seat < b.seat ? -1 : a.seat > b.seat ? 1 : 0));
 
     return () => {
-      // 就用登记时的这个数组：它空掉时从表里摘掉、之后再登记的另建一个，被换下的数组一定是空的，条目不在里面
-      const idx = list.indexOf(entry);
-      if (idx < 0) return false;
-      list.splice(idx, 1);
+      // 没摘过的条目一定还在登记时的这个数组里：数组空掉才从表里摘掉、之后再登记的另建一个
+      if (entry.withdrawn) return false;
+      entry.withdrawn = true;
+      list.splice(list.indexOf(entry), 1);
       if (list.length === 0) this.#entries.delete(name);
       if (!list.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
       return true;
@@ -168,7 +174,7 @@ export class ServiceContainer {
     for (const name of removed) {
       const list = this.#entries.get(name)!;
       for (let i = list.length - 1; i >= 0; i--) {
-        if (list[i].owner === owner) list.splice(i, 1);
+        if (list[i].owner === owner) list.splice(i, 1)[0].withdrawn = true;
       }
       if (list.length === 0) this.#entries.delete(name);
     }

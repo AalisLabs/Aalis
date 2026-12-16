@@ -109,7 +109,7 @@ export function createSelection<P, B>(
       const entries = scope.services.ranked(descriptor.name, scope.id);
       // 本激活被定下要关之后不在这里作废：挂在已撤回条目上的登记留到它自己关的时候撤
       for (const [entry, gone] of listed) {
-        if (entries.includes(entry) || scope.resources.disposed) continue;
+        if (!entry.withdrawn || scope.resources.disposed) continue;
         listed.delete(entry);
         gone.retire();
       }
@@ -152,14 +152,14 @@ function createTarget<P, B>(
   const ranked = (): readonly ServiceEntry[] => scope.services.ranked(name, scope.id);
   // 两种目标各一个函数，不写成一个函数里先判 at：业务句柄的每次调用都经这里，后一种写法实测每次调用慢约 7%
   const current: () => ServiceEntry | undefined =
-    at === undefined ? () => ranked()[0] : () => (retired || (listed && !ranked().includes(at)) ? undefined : at);
+    at === undefined ? () => ranked()[0] : () => (retired || (listed && at.withdrawn) ? undefined : at);
   const instance = (): P => {
     const entry = current();
     if (!entry) throw new ServiceUnavailableError(scope, name, required, at);
     return entry.instance as P;
   };
   /** 这一条还收不收登记：`use` 的目标看它是否还在名下（落选了、没撤回的照样在），钉住的目标看它是否已失效 */
-  const live = (entry: ServiceEntry): boolean => (at === undefined ? ranked().includes(entry) : current() === entry);
+  const live = (entry: ServiceEntry): boolean => (at === undefined ? !entry.withdrawn : current() === entry);
 
   // 一个目标一条提供者订阅；每个跟随者自己一台小状态机
   interface Follower {
