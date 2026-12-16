@@ -1,4 +1,4 @@
-import { idOf } from './types.js';
+import { idOf, truncateCodePoints } from './types.js';
 
 // ============================================================
 // sent-messages.ts — 机器人自身近期发出消息的记录
@@ -25,12 +25,12 @@ export function extractSentMessageId(data: unknown): string {
 }
 
 function toPreview(content: string): string {
-  return content
+  const plain = content
     .replace(/<[^>]+>/g, '')
     .replace(/\[CQ:[^\]]+\]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 40);
+    .trim();
+  return truncateCodePoints(plain, 40);
 }
 
 /**

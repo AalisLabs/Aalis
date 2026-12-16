@@ -34,10 +34,7 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
     await res.body?.getReader().cancel();
     return null;
   }
-  if (!res.body) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.byteLength > maxBytes ? null : buf;
-  }
+  if (!res.body) return Buffer.alloc(0);
   const reader = res.body.getReader();
   const chunks: Buffer[] = [];
   let received = 0;
@@ -124,7 +121,7 @@ export async function cacheOneAttachment(
     const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
     // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
     // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
-    // get_record 失败或转发内语音（后者的 get_record 前置尚未实现）。
+    // get_record 失败或转发内语音。转发节点的语音只取段里的网址，没有网址只写「[语音]」。
     if (format?.format === 'SILK') {
       logger.warn(`OneBot 音频为 SILK 格式（ffmpeg 不支持），跳过转码保留原 URL (size=${buf.byteLength}B)`);
       return null;

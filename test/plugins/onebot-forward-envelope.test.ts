@@ -136,6 +136,21 @@ async function expand(
 }
 
 describe('合并转发摘要在长度上限处停下', () => {
+  it('摘要输入上限为零时保留全部原文', async () => {
+    const { requests } = await expand('stop', fixedRef<I18nService>(undefined), { summaryInputLimit: 0 }, [
+      textNode('甲', '全文'),
+    ]);
+    expect(requests[0].messages[1].content).toContain('1. 甲(1): 全文');
+  });
+
+  it('摘要输入按码点取原文，完整保留边界上的扩展汉字', async () => {
+    const prefix = `${'一'.repeat(39 - '1. 甲(1): '.length)}𠀀`;
+    const { requests } = await expand('stop', fixedRef<I18nService>(undefined), { summaryInputLimit: 40 }, [
+      textNode('甲', `${prefix}尾`),
+    ]);
+    expect(requests[0].messages[1].content).toContain(`${prefix}\n…（原文已截断）`);
+  });
+
   it('配置项 summaryMaxChars 叫「摘要最大字符数」（上限按字符数算）', () => {
     const { forward } = onebotPlugin.configSchema as unknown as {
       forward: { fields: { summaryMaxChars: { label: unknown } } };
@@ -206,6 +221,7 @@ describe('合并转发的摘要请求与什么也没展开出来的转发', () =
 
   it.each([
     ['数据为空', null, '拉取失败'],
+    ['没有节点列表', { unknown: true }, '内容为空'],
     ['没有节点', { messages: [] }, '内容为空'],
   ])('实现端回成功但%s：不带事实、缓存里只记收到它的会话（没有展开结果）、不调摘要，信封写出那一行', async (_, reply, line) => {
     const { forwards, requests, cached } = await expand('stop', fixedRef<I18nService>(undefined), {}, reply);

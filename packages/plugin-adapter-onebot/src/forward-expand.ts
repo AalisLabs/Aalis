@@ -15,7 +15,7 @@ import { collectInlineIds, expandForward, forwardedChat } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
 import { t } from './texts.js';
 import type { OneBotMessageSegment } from './types.js';
-import { collectForwardSegments, escapeMarkup } from './types.js';
+import { collectForwardSegments, escapeMarkup, truncateCodePoints } from './types.js';
 
 /**
  * 合并转发摘要默认 system prompt，language 是输出语言（outputLanguageFor 给的语言名）。
@@ -106,13 +106,13 @@ interface ForwardExpander<TState> {
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
    * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 存：收消息时是这一条消息的附件的存法，
-   * 随它丢弃时一并删掉、还在路上时清理不删。没有 forward 段时交空数组
+   * 随它丢弃时一并删掉、还在路上时清理不删。补存档不传 store，只登记收件。没有 forward 段时交空数组
    */
   expandForwards(
     state: TState,
     segments: OneBotMessageSegment[],
     sessionId: string,
-    store: StoreAttachment,
+    store?: StoreAttachment,
   ): Promise<ForwardedChat[]>;
   /**
    * 清空转发原文：本展开器的内存缓存与持久化层（/clear all 用），返回持久化层删除的条数。
@@ -124,7 +124,7 @@ interface ForwardExpander<TState> {
 }
 
 const FORWARD_CACHE_TTL_MS = 60 * 60 * 1000;
-/** 持久化原文按元数据更新时间保留七天。 */
+/** 转发条目的保留期为七天。 */
 const FORWARD_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * 两次回收之间的最小间隔。保留期是 7 天，每小时扫一次已经比需要的密 168 倍；
@@ -132,7 +132,7 @@ const FORWARD_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
  */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 const FORWARD_METADATA_NS = 'onebot:forward';
-// 多个实例可写同一份记忆，按提供者和转发 id 排队完成读取、合并与保存。
+// 多个实例可写同一份记忆。按提供者排队，回收扫描与删除之间不能插入同一 id 的新收件。
 const forwardWrites: Tails = new Map();
 
 /**
@@ -235,9 +235,9 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     return c.entry;
   }
 
-  function setCachedForward(id: string, entry: ForwardEntry) {
+  function setCachedForward(id: string, entry: ForwardEntry, expiresAt = Infinity) {
     const now = Date.now();
-    const cached = { entry, expiresAt: now + FORWARD_CACHE_TTL_MS };
+    const cached = { entry, expiresAt: Math.min(now + FORWARD_CACHE_TTL_MS, expiresAt) };
     forwardCache.set(id, cached);
     for (const [k, v] of forwardCache) if (v.expiresAt < now) forwardCache.delete(k);
     return cached;
@@ -293,16 +293,23 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 缓存未命中或合并写入时从持久化层加载。展开过的条目没记会话或记坏了的，会话按空的算：取用判定判不出；没记嵌套的按没有。没展开
    * 过的条目只有会话，会话为空的按没收到过
    */
-  async function loadPersistedForward(store: MemoryService, id: string): Promise<ForwardEntry | undefined> {
+  async function loadPersistedForward(store: MemoryService, id: string) {
     const strings = (value: unknown) =>
       Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
-    const data = await store.getMetadata(FORWARD_METADATA_NS, id);
-    if (!data || typeof data !== 'object') return undefined;
+    // 按 id 读取拿不到元数据的更新时间，在条目里记下保存时刻，避免为查一条而读全部原文。
+    const { savedAt, ...data } = (await store.getMetadata(FORWARD_METADATA_NS, id)) ?? {};
+    if (!Number.isSafeInteger(savedAt)) return undefined;
+    const expiresAt = (savedAt as number) + FORWARD_PERSIST_TTL_MS;
+    if (expiresAt < Date.now()) return undefined;
     const sessionIds = strings(data.sessionIds);
+    let entry: ForwardEntry;
     if (typeof data.fullText === 'string') {
-      return { ...(data as unknown as ForwardExpansion), nested: strings(data.nested), sessionIds };
+      entry = { ...(data as unknown as ForwardExpansion), nested: strings(data.nested), sessionIds };
+    } else {
+      if (!sessionIds.length) return undefined;
+      entry = { sessionIds, views: data.views as ForwardEntry['views'] };
     }
-    return sessionIds.length ? { sessionIds, views: data.views as ForwardEntry['views'] } : undefined;
+    return { entry, expiresAt };
   }
 
   async function getOrLoadForward(id: string): Promise<ForwardEntry | undefined> {
@@ -318,8 +325,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const current = getCachedForward(id);
     if (current) return current;
     // 读取只回填内存，保留持久化条目的保存时刻。
-    if (persisted) setCachedForward(id, persisted);
-    return persisted;
+    if (persisted) setCachedForward(id, persisted.entry, persisted.expiresAt);
+    return persisted?.entry;
   }
 
   /** 只把本次收件与本会话的展开合入各自的最新记录，其他会话的视图以各自存储里的为准。 */
@@ -337,14 +344,13 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (!provider) return;
     const store = provider.use;
     // 读取失败时不能用本地副本覆盖记忆。
-    const work = inOrder(forwardWrites, JSON.stringify([provider.id, id]), async () => async () => {
-      const saved = merge(await loadPersistedForward(store, id));
-      await store.saveMetadata(FORWARD_METADATA_NS, id, saved as unknown as Record<string, unknown>);
+    const work = inOrder(forwardWrites, provider.id, async () => async () => {
+      const saved = merge((await loadPersistedForward(store, id))?.entry);
+      await store.saveMetadata(FORWARD_METADATA_NS, id, { ...saved, savedAt: Date.now() });
       // 后续收件或清理会替换或移除这个缓存项，迟到的写入不能把它放回去。
       local.entry = saved;
-    })
-      .then(() => sweepPersisted(store))
-      .catch((err: unknown) => logger.debug(`forward metadata 持久化失败 id=${id}: ${err}`));
+      await sweepPersisted(store);
+    }).catch((err: unknown) => logger.debug(`forward metadata 持久化失败 id=${id}: ${err}`));
     persisting.add(work);
     void work.then(() => persisting.delete(work));
   }
@@ -368,8 +374,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const model = entry.use;
 
     const inputLimit = forwardCfg.summaryInputLimit;
-    const trimmedInput =
-      inputLimit > 0 && text.length > inputLimit ? `${text.slice(0, inputLimit)}\n…（原文已截断）` : text;
+    const trimmedInput = inputLimit > 0 ? truncateCodePoints(text, inputLimit, '\n…（原文已截断）') : text;
 
     const userPrompt = `合并转发包含 ${hint.count} 条消息，主要参与人：${participantsForModel(hint) || '未知'}。\n目标字数：≤${forwardCfg.summaryMaxChars} 个字符（可超出 10% 以完整保留互动结构）。\n\n原文：\n${trimmedInput}`;
 
@@ -534,7 +539,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     state: TState,
     segments: OneBotMessageSegment[],
     sessionId: string,
-    store: StoreAttachment,
+    store?: StoreAttachment,
   ): Promise<ForwardedChat[]> {
     const started = generation;
     const stopped = () => obsolete(started);
@@ -547,16 +552,16 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
     const forwards = collectForwardSegments(segments);
     const ids = new Set(forwards.map(f => f.id));
-    const expandIds = [...ids];
-    if (expandIds.length === 0) return [];
-    if (!forwardCfg.enabled) {
+    if (ids.size === 0) return [];
+    if (!store || !forwardCfg.enabled) {
+      const placeholders = store ? Array.from(ids, pendingForward) : [];
       // 只登记随消息收到的转发。即使 id 相同，也要遍历每份节点里的内层转发。
       collectInlineIds(
         forwards.flatMap(f => f.inlineNodes ?? []),
         ids,
       );
       await Promise.all(Array.from(ids, receive));
-      return expandIds.map(pendingForward);
+      return placeholders;
     }
     const inlineMap = new Map<string, unknown[]>();
     for (const f of forwards) if (f.inlineNodes) inlineMap.set(f.id, f.inlineNodes);
@@ -565,7 +570,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
     // 各条转发并行取源、落盘，共享识别并发上限，后面的下载不等前面的识别。
     return Promise.all(
-      expandIds.map(async (id): Promise<ForwardedChat> => {
+      Array.from(ids, async (id): Promise<ForwardedChat> => {
         try {
           const entry = await receive(id);
           const view = entry?.views?.[sessionId] ?? entry;

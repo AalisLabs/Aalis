@@ -28,6 +28,11 @@ function fakeRes(chunks: Uint8Array[], contentLength?: number): Response {
 }
 
 describe('readBodyCapped 流式限额', () => {
+  it('成功响应没有正文时读到零字节，声明长度超限仍拒绝', async () => {
+    expect(await readBodyCapped(new Response(null, { status: 204 }), 0)).toEqual(Buffer.alloc(0));
+    expect(await readBodyCapped(new Response(null, { headers: { 'Content-Length': '1' } }), 0)).toBeNull();
+  });
+
   it('流式累计超 maxBytes → 早退返回 null（不全量缓冲）', async () => {
     expect(await readBodyCapped(fakeRes([new Uint8Array(600), new Uint8Array(600)]), 1000)).toBeNull();
   });

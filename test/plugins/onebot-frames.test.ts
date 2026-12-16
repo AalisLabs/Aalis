@@ -534,6 +534,37 @@ describe('按需取回 QQ 附件', () => {
     expect(actions.filter(a => a.action === 'get_msg')).toHaveLength(3);
   });
 
+  it.each([
+    ['[CQ:file,file=清单.txt,file_id=f]', 'get_group_file_url'],
+    ['[CQ:record,file=voice.amr]', 'get_record'],
+  ])('按需换取附件时保留实现端的失败原因，实时收件仍交出无来源的附件 %s', async (message, action) => {
+    const { inbox } = await start(undefined, a => {
+      if (a === 'get_msg') return ok(incoming(42, { message }));
+      if (a === action) return { status: 'failed', retcode: 100, wording: 'QQ 未登录' };
+    });
+    push(incoming(42, { message }));
+    await drain();
+    expect(inbox[0].attachments?.[0].data).toBe('');
+    const call = await recorder();
+    await expect(call(tool, args)).rejects.toThrow('QQ 未登录');
+  });
+
+  it('实现端拒绝换取文件地址时，群文件上传通知仍带文件名入站', async () => {
+    const { inbox } = await start(undefined, action => {
+      if (action === 'get_group_file_url') return { status: 'failed', retcode: 100, message: 'QQ 未登录' };
+    });
+    push({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: 10000,
+      group_id: 20001,
+      user_id: 30001,
+      file: { id: 'f', name: '清单.txt' },
+    });
+    await drain();
+    expect(inbox[0].attachments).toEqual([{ kind: 'file', data: '', name: '清单.txt' }]);
+  });
+
   it('群文件段无网址时用群号换地址，语音用 get_record 的结果转码', async () => {
     const message = '附件[CQ:file,file=g.txt,file_id=g][CQ:record,file=v.amr,url=https://example.invalid/old]';
     const { store, fetchUntrusted } = await start(undefined, action => {

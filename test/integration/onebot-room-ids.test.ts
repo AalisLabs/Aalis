@@ -22,12 +22,14 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { accountsReady } from '../fixtures/onebot-ws.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
@@ -198,10 +200,10 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
       handler(args, toolContext({ sessionId, platform: 'onebot' }));
   };
   /** 发一条出站、等它的投递结果 */
-  const send = async (sessionId: string, content: string) => {
-    const message = { content, sessionId, platform: 'onebot', source: 'agent' as const };
+  const send = async (sessionId: string, content: string, attachments?: OutgoingMessage['attachments']) => {
+    const message: OutgoingMessage = { content, sessionId, platform: 'onebot', source: 'agent', attachments };
     await host.events.use.emit('outbound:message', message);
-    return (message as { delivery?: Promise<{ ok: boolean }> }).delivery;
+    return message.delivery;
   };
   /** 等交给网关的第 n 条入站（从 1 数） */
   const nth = async (n: number) => {
@@ -850,13 +852,12 @@ describe('工具按会话记录与账号', () => {
   });
 
   it('上传文件按会话记下的窗口类型：频道的会话报这种会话类型不支持文件，不当成群传', async () => {
-    const { host, server, sm } = await world();
+    const { app, server, sm, send } = await world();
+    await until(() => accountsReady(app), '实现端确认账号');
     const { id } = sm().openRoom({ platform: 'onebot', selfId: '111', type: 'channel', targetId: '40001:50001' });
     expect(await sm().roomSettled(id)).toBe(true);
-    const adapter = (await resolvePlatformBySession(host.platform, id))?.use as unknown as {
-      uploadFile(sessionId: string, file: string, name: string): Promise<void>;
-    };
-    await expect(adapter.uploadFile(id, 'base64://AA==', 'a.txt')).rejects.toThrow('不支持文件附件');
+    const delivery = await send(id, '', [{ kind: 'file', data: 'data:text/plain;base64,AA==', name: 'a.txt' }]);
+    expect(delivery?.ok === false && toSource(delivery.error)).toContain('不支持文件附件');
     expect(server('111').actions.map(a => a.action)).not.toContain('upload_group_file');
   });
 

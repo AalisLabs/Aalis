@@ -756,7 +756,7 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     const fetch = await t.forwardFetch(GROUP, 'zz-never-seen');
     const disabling = t.app.plugins.disable(onebotPlugin.name);
     await new Promise(r => setTimeout(r, 50));
-    expect(await fetch()).toEqual({ messages: [FORWARDED] });
+    expect(await fetch()).toEqual([FORWARDED]);
     t.release();
     await disabling;
   });

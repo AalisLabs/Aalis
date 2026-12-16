@@ -229,8 +229,7 @@ async function attachmentToOneBotFile(
   return { file: pathToFileURL(data).href };
 }
 
-interface AttachmentFailure {
-  kind: MessageAttachment['kind'];
+export interface AttachmentFailure extends Pick<MessageAttachment, 'kind' | 'name'> {
   error: unknown;
 }
 
@@ -282,7 +281,7 @@ export async function materializeAttachments(
       uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
     } catch (err) {
       logger.warn(`OneBot ${ATTACHMENT_LABELS[att.kind]}附件未发出: ${err instanceof Error ? err.message : err}`);
-      errors.push({ kind: att.kind, error: err });
+      errors.push({ kind: att.kind, name: att.name, error: err });
     }
   }
   return { segments, inlineAttachments, uploads, errors };

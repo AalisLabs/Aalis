@@ -30,7 +30,12 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 const NS = 'onebot:forward';
-const entry = (id: string) => ({ fullText: `${id} 的原文`, count: 1, participants: ['甲'] });
+const entry = (id: string, savedAt = Date.now()) => ({
+  savedAt,
+  fullText: `${id} 的原文`,
+  count: 1,
+  participants: ['甲'],
+});
 
 const logger = silentLogger();
 
@@ -47,6 +52,7 @@ const CFG: ForwardConfig = {
 
 const apps: App[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
 });
@@ -160,7 +166,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
         await expander.settled();
       }),
     );
-    expect(await mem.getMetadata(NS, 'f')).toEqual({ sessionIds: [P, G] });
+    expect((await expanderOn(mem).getOrLoadForward('f'))?.sessionIds).toEqual([P, G]);
   });
 
   it('全局清理前读到的原文在清理后才返回，读者拿不到，内存与记忆也不回填', async () => {
@@ -239,13 +245,67 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     expect(await expander.getOrLoadForward('inner')).toBeUndefined();
   });
 
-  it('读取八天前的原文保留保存时刻，下一次写入回收它，七天内的条目保留', async () => {
+  it('八天后重收转发从本次收件起算，回收和重载后只保留本次的正文与会话', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const { mem } = await inMemory();
-    const savedAt = Date.now() - 8 * 86400000;
-    await mem.commitMetadata([{ op: 'put', namespace: NS, key: 'f', data: entry('f'), updatedAt: savedAt }]);
-    await seed(mem, ['recent']);
+    const expander = expanderOn(mem);
+    const forward = (content: string) => [{ type: 'forward', data: { id: 'f', content: [{ content }] } }];
+    await expander.expandForwards(null, forward('第一份'), P, noForwardMedia);
+    await expander.expandForwards(null, forward('第一份'), G, noForwardMedia);
+    await expander.settled();
+    vi.setSystemTime(Date.now() + 8 * 86400000);
+    await expander.expandForwards(null, forward('第二份'), P, noForwardMedia);
+    await expander.settled();
+    expect(await expanderOn(mem).getOrLoadForward('f')).toMatchObject({
+      fullText: expect.stringContaining('第二份'),
+      sessionIds: [P],
+    });
+  });
+
+  it('回收读到过期条目后同一转发重新送达，回收不能抹去新收件', async () => {
+    const { mem } = await inMemory();
+    const updatedAt = Date.now() - 8 * 86400000;
+    await mem.commitMetadata([{ op: 'put', namespace: NS, key: 'f', data: entry('f', updatedAt), updatedAt }]);
+    const scanned = deferred();
+    const release = deferred();
+    const list = mem.listMetadata.bind(mem);
+    vi.spyOn(mem, 'listMetadata').mockImplementationOnce(async namespace => {
+      const rows = await list(namespace);
+      scanned.resolve();
+      await release.promise;
+      return rows;
+    });
+    const expander = expanderOn(mem, { ...CFG, enabled: false });
+    const receive = (id: string) =>
+      expander.expandForwards(null, [{ type: 'forward', data: { id } }], P, noForwardMedia);
+    await receive('g');
+    await scanned.promise;
+    await receive('f');
+    await new Promise(resolve => setImmediate(resolve));
+    release.resolve();
+    await expander.settled();
+    expect(await expanderOn(mem).getOrLoadForward('f')).toEqual({ sessionIds: [P] });
+  });
+
+  it('保留期最后一毫秒读回的转发在下一毫秒失效，内存缓存不延长保留期', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { mem } = await inMemory();
+    const now = Date.now();
+    const updatedAt = now - 7 * 86400000;
+    await mem.commitMetadata([{ op: 'put', namespace: NS, key: 'f', data: entry('f', updatedAt), updatedAt }]);
     const expander = expanderOn(mem);
     expect((await expander.getOrLoadForward('f'))?.fullText).toBe('f 的原文');
+    vi.setSystemTime(now + 1);
+    expect(await expander.getOrLoadForward('f')).toBeUndefined();
+  });
+
+  it('过期的原文读不到，下一次写入回收它，七天内的条目保留', async () => {
+    const { mem } = await inMemory();
+    const savedAt = Date.now() - 8 * 86400000;
+    await mem.commitMetadata([{ op: 'put', namespace: NS, key: 'f', data: entry('f', savedAt), updatedAt: savedAt }]);
+    await seed(mem, ['recent']);
+    const expander = expanderOn(mem);
+    expect(await expander.getOrLoadForward('f')).toBeUndefined();
     await expander.settled();
     expect((await mem.listMetadata(NS)).find(row => row.key === 'f')?.updatedAt).toBe(savedAt);
     await expander.expandForwards(null, [{ type: 'forward', data: { id: 'new' } }], P, noForwardMedia);
@@ -255,7 +315,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
 
   it('记忆里只有收件记录时，新会话收到转发仍展开正文，保留两个会话的记录', async () => {
     const { mem } = await inMemory();
-    await mem.saveMetadata(NS, 'f', { sessionIds: [P] });
+    await mem.saveMetadata(NS, 'f', { sessionIds: [P], savedAt: Date.now() });
     const expander = expanderOn(mem);
     const [chat] = await expander.expandForwards(null, [{ type: 'forward', data: { id: 'f' } }], G, noForwardMedia);
     expect(chat.facts?.text).toBe('1. 甲: 在');
@@ -266,7 +326,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
   it('从记忆读回后同一会话再次收到已展开的转发，复用正文且不重复登记', async () => {
     const { mem } = await inMemory();
     const updatedAt = Date.now() - 86400000;
-    const data = { ...entry('f'), sessionIds: [P] };
+    const data = { ...entry('f', updatedAt), sessionIds: [P] };
     await mem.commitMetadata([{ op: 'put', namespace: NS, key: 'f', data, updatedAt }]);
     const expander = expanderOn(mem);
     const [chat] = await expander.expandForwards(null, [{ type: 'forward', data: { id: 'f' } }], P, noForwardMedia);
@@ -335,7 +395,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     await failing.expandForwards(null, [{ type: 'forward', data: { id: 'F-fail' } }], P, noForwardMedia);
     expect(await failing.getOrLoadForward('F-fail')).toEqual({ sessionIds: [P] });
     await new Promise(resolve => setImmediate(resolve));
-    expect(await mem.getMetadata(NS, 'F-off')).toEqual({ sessionIds: [P, G] });
+    expect((await expanderOn(mem).getOrLoadForward('F-off'))?.sessionIds).toEqual([P, G]);
     expect(await expanderOn(mem).getOrLoadForward('F-fail'), '新实例从持久化层读回').toEqual({ sessionIds: [P] });
   });
 
@@ -343,21 +403,31 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     const { mem } = await inMemory();
     const node = (content: unknown) => ({ type: 'node', data: { nickname: '甲', content } });
     const expander = expanderOn(mem, { ...CFG, maxDepth: 1 });
-    const forward = [
-      { type: 'forward', data: { id: 'F-outer', content: [node([{ type: 'forward', data: { id: 'F-inner' } }])] } },
-    ];
+    const leaf = { type: 'forward', data: { id: 'F-leaf' } };
+    const inner = { type: 'forward', data: { id: 'F-inner', content: [node([leaf])] } };
+    const bare = { type: 'forward', data: { id: 'F-bare' } };
+    const forward = [{ type: 'forward', data: { id: 'F-outer', content: [node([inner, bare])] } }];
     await expander.expandForwards(null, forward, P, noForwardMedia);
     expect((await expander.getOrLoadForward('F-outer'))?.fullText).toContain('F-inner 已超过深度上限');
+    expect(await expander.getOrLoadForward('F-bare')).toEqual({ sessionIds: [P] });
     expect(await expander.getOrLoadForward('F-inner')).toEqual({ sessionIds: [P] });
+    expect(await expander.getOrLoadForward('F-leaf')).toEqual({ sessionIds: [P] });
     await expander.expandForwards(null, forward, G, noForwardMedia);
     expect(await expander.getOrLoadForward('F-inner')).toEqual({ sessionIds: [P, G] });
+    expect(await expander.getOrLoadForward('F-leaf')).toEqual({ sessionIds: [P, G] });
+  });
+
+  it('转发保存时间无效时，不能据此判定会话收到过它', async () => {
+    const { mem } = await inMemory();
+    await mem.saveMetadata(NS, 'bad', { sessionIds: [P], savedAt: '以后' });
+    expect(await expanderOn(mem).getOrLoadForward('bad')).toBeUndefined();
   });
 
   it('持久化层里没记会话或记录损坏的条目：读回时会话为空', async () => {
     const { mem } = await inMemory();
     await seed(mem, ['F1']);
     await mem.saveMetadata(NS, 'F2', { ...entry('F2'), sessionIds: [P, 3] });
-    await mem.saveMetadata(NS, 'F3', { sessionIds: [3] });
+    await mem.saveMetadata(NS, 'F3', { sessionIds: [3], savedAt: Date.now() });
     const expander = expanderOn(mem);
     expect(await expander.getOrLoadForward('F1')).toMatchObject({ fullText: 'F1 的原文', sessionIds: [] });
     expect((await expander.getOrLoadForward('F2'))?.sessionIds).toEqual([P]);

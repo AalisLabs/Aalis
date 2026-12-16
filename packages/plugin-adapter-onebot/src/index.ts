@@ -57,6 +57,7 @@ import { truncateChars } from '@aalis/util-text-normalize';
 import WebSocket from 'ws';
 import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
 import {
+  type AttachmentFailure,
   capReplyMedia,
   downloadForInline,
   inlineMarkupMedia,
@@ -88,6 +89,7 @@ import type {
 import {
   ATTACHMENT_LABELS,
   escapeMarkup,
+  getForwardNodes,
   idOf,
   isGroupInviteCard,
   memberInfo,
@@ -1184,16 +1186,27 @@ function runAdapter(caps: Caps): void {
           const cut = Array.from(replies)[remaining];
           if (cut) {
             const attachments = archived.metadata?.[WellKnownMetadataKeys.Attachments];
-            const refs = new Set(Array.isArray(attachments) ? attachments.map(a => a?.ref) : []);
             let end = body.length;
-            while (end > cut.index) {
+            let own = end;
+            // 描述位按附件顺序追加，可以跨行。语音转写有时只在正文里，附件只记了种类和地址。
+            for (const att of Array.isArray(attachments) ? attachments.toReversed() : []) {
               const start = body.lastIndexOf('\n', end - 1);
+              if (start <= cut.index) break;
               const line = body.slice(start + 1, end);
               const [ref] = parseAttachmentRefs(line);
-              if (!ref || !refs.has(ref.ref) || formatAttachmentRef(ref) !== line) break;
-              end = start;
+              const desc = att?.description;
+              const text = desc && att.kind === 'image' ? `[图片描述] ${desc}` : desc;
+              if (ref && ref.ref === att?.ref && formatAttachmentRef(ref) === line) end = start;
+              else if (typeof text === 'string' && text && body.endsWith(`\n${text}`, end)) end -= text.length + 1;
+              else if (att?.kind === 'audio') {
+                const voice = body.lastIndexOf('\n[音频] ', start);
+                // 本条语音可能还没有转写，不能越过引用末尾去取内层的转写。
+                if (voice > cut.index && !body.slice(voice, end).includes(']\n')) end = voice;
+              }
+              // 只有紧跟在引用右括号之后的整段才属于本条。
+              if (body[end - 1] === ']') own = end;
             }
-            body = body.slice(0, cut.index) + ']'.repeat(remaining) + body.slice(end);
+            body = body.slice(0, cut.index) + ']'.repeat(remaining) + body.slice(own);
           }
           return { content: body || undefined, userId, nickname };
         }
@@ -1394,12 +1407,13 @@ function runAdapter(caps: Caps): void {
     sessionId: string,
     pieces: (OutgoingPiece | Promise<OutgoingPiece | undefined>)[],
     replyTo?: string,
+    connection?: ReadyConnection,
   ): Promise<{ messageIds: string[]; texts: string[]; failure?: unknown }> {
     const address = addressOf(sessionId);
     if (!address) throw new TextError(t('notRoom', { sessionId }));
     typingSessions.get(sessionId)?.abort();
 
-    const state = connectionAs(address.selfId);
+    const state = connection ?? connectionAs(address.selfId);
     const epoch = state.accountEpoch;
     const messageIds: string[] = [];
     const texts: string[] = [];
@@ -1504,7 +1518,7 @@ function runAdapter(caps: Caps): void {
           forSession: (id: string) => entry?.views?.[id],
           fetch: () => {
             check();
-            return fetchForward(sendAction, state, id);
+            return fetchForward(sendAction, state, id).then(getForwardNodes);
           },
         };
       }
@@ -1644,26 +1658,6 @@ function runAdapter(caps: Caps): void {
     forgetSentMessage(sessionId: string, messageId: string): void {
       const address = addressOf(sessionId);
       if (address) sentTracker.forget(roomKey(address), messageId);
-    },
-
-    /**
-     * 非标准扩展：把文件传到群文件（群会话）或私聊文件（私聊会话），`file` 是 base64:// 或分块上传交回的路径
-     * （见 attachments.ts 的 materializeAttachments）。连接不可用、v12 连接与其他会话类型一律抛错。
-     * 不重试：上传超时多半是文件还在传，重试会在群文件里留两份。
-     */
-    async uploadFile(sessionId: string, file: string, name: string): Promise<void> {
-      const address = addressOf(sessionId);
-      if (!address) throw new TextError(t('notRoom', { sessionId }));
-      const state = connectionAs(address.selfId);
-      if (state.protocol.version !== 'v11') throw new TextError(t('v12NoFile'));
-      const targetId = Number(address.targetId) || address.targetId;
-      if (address.type === 'group') {
-        await sendAction(state, 'upload_group_file', { group_id: targetId, file, name });
-      } else if (address.type === 'private') {
-        await sendAction(state, 'upload_private_file', { user_id: targetId, file, name });
-      } else {
-        throw new TextError(t('typeNoFile', { type: address.type }));
-      }
     },
 
     /** 非标准扩展：从已经过取用判定的 get_msg 原始应答里按收件顺序取一个附件，index 从 0 起。 */
@@ -1881,7 +1875,7 @@ function runAdapter(caps: Caps): void {
               pending.resolve(resp.data);
             } else if (status === 'failed' && typeof retcode === 'number' && retcode !== 0) {
               const unsupported = retcode === state.protocol?.unsupportedRetcode;
-              const detail = typeof resp.message === 'string' ? resp.message : undefined;
+              const detail = nameOf(resp.message, resp.wording);
               pending.reject(new OneBotActionError(pending.action, retcode, unsupported, detail));
             } else {
               const field = (value: unknown) => (typeof value === 'string' ? value : inspect(value));
@@ -1910,23 +1904,23 @@ function runAdapter(caps: Caps): void {
 
         const event = data as OneBotRawEvent;
         const eventType = state.protocol.parseEventType(event);
-        if (eventType === 'notice' || eventType === 'request') takeAccount(state, state.protocol.selfOf(event));
-
-        if (eventType === 'message') {
-          handleMessageEvent(state, event, state.protocol);
-        } else if (eventType === 'meta') {
+        if (eventType === 'meta') {
           handleMetaEvent(state, event, state.protocol);
-        } else if (eventType === 'notice') {
-          handleNoticeEvent(state, event, state.protocol);
-        } else if (eventType === 'request') {
-          handleRequestEvent(state, event, state.protocol);
-        } else {
+        } else if (eventType === 'other') {
           // 未识别事件类型（如 NapCat 的 post_type='message_sent' 自身消息回显、自定义 post_type 等）
           const ev = event as Record<string, unknown>;
           const ident = String(ev.post_type ?? ev.type ?? 'unknown');
           logger.use.debug(
             `OneBot[${state.protocol.version}] 跳过未识别事件类型: post_type=${ident}, keys=[${Object.keys(ev).slice(0, 12).join(',')}]`,
           );
+        } else {
+          // 正文为空也先认账号。v12 不按事件换号，其他账号的事件不能进入解析和会话。
+          const reported = state.protocol.selfOf(event);
+          takeAccount(state, reported);
+          if (reported !== undefined && reported !== state.selfId) return;
+          if (eventType === 'message') handleMessageEvent(state, event, state.protocol, reported);
+          else if (eventType === 'notice') handleNoticeEvent(state, event, state.protocol);
+          else handleRequestEvent(state, event, state.protocol);
         }
       } catch (err) {
         // 解析不了的帧只记调试日志；处理事件时抛的错（如会话管理不建会话）照实告警：这一件放掉了
@@ -2163,7 +2157,8 @@ function runAdapter(caps: Caps): void {
     const action = group ? 'get_group_msg_history' : 'get_friend_msg_history';
     if (state.unsupported.has(action)) return false;
     const unseen = (id: string) => !received.has(messageKey(sessionId, id));
-    const known = new Set<string>();
+    const known = new Map<string, number | undefined>();
+    let previousAt = -Infinity;
     // 实时写入的各条不挤掉断线前的历史窗口
     let liveCount = 0;
     for (const owner of live.values()) if (owner === sessionId) liveCount++;
@@ -2173,7 +2168,7 @@ function runAdapter(caps: Caps): void {
       const m = recent[i];
       const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
       if (id != null && live.has(messageKey(sessionId, String(id)))) continue;
-      if (id != null) known.add(String(id));
+      if (id != null) known.set(String(id), m.timestamp);
       if (--remaining === 0) break;
     }
     if (known.size === 0) return true;
@@ -2247,7 +2242,10 @@ function runAdapter(caps: Caps): void {
           )
             continue;
           seen.add(id);
-          if (known.has(id)) return;
+          if (known.has(id)) {
+            previousAt = known.get(id) ?? -Infinity;
+            return;
+          }
           if (event.userId === selfId) continue;
           const sent: unknown = raw.time;
           if (typeof sent !== 'number' && !(typeof sent === 'string' && sent.trim())) continue;
@@ -2264,6 +2262,7 @@ function runAdapter(caps: Caps): void {
     }
     // 补进了的附件随历史留着，没补进的留给之后的清理
     const receipts: AttachmentReceipt[] = [];
+    const forwards = new Map<string, OneBotMessageSegment[]>();
     try {
       const landed: Array<{ message: IncomingMessage; at: number; upload: AttachmentReceipt }> = [];
       /** 去掉已落盘、之后经本实例收到了的（经入站那条路交给网关）：不补，也不占名额 */
@@ -2285,6 +2284,8 @@ function runAdapter(caps: Caps): void {
         const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: event.userId });
         receipts.push(upload);
         const { content, attachments } = await landAttachments(on, event, groupId, upload.store);
+        const segments = event.message.filter(segment => segment.type === 'forward');
+        if (segments.length) forwards.set(id, segments);
         landed.push({
           at,
           upload,
@@ -2322,13 +2323,25 @@ function runAdapter(caps: Caps): void {
         text,
         platform: PLATFORM,
       };
-      for (const { message } of fresh) rememberId(backfilled, messageKey(sessionId, message.messageId!));
+      // 实时存档用到达时间，可能晚于同一秒内下一条消息的发送时间。
+      for (const entry of fresh) {
+        entry.at = Math.max(entry.at, previousAt + 1);
+        previousAt = entry.at;
+        rememberId(backfilled, messageKey(sessionId, entry.message.messageId!));
+      }
       try {
         await write(sessionId, fresh, notice);
       } catch (err) {
         for (const { message } of fresh) backfilled.delete(messageKey(sessionId, message.messageId!));
         throw err;
       }
+      // 取历史中途失败、被实时收件取代或未能写入的消息不登记。
+      if (forwards.size)
+        await expandForwards(
+          on,
+          fresh.flatMap(({ message }) => forwards.get(message.messageId!) ?? []),
+          sessionId,
+        );
       logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${fresh.length} 条`);
       return true;
     } finally {
@@ -2376,6 +2389,7 @@ function runAdapter(caps: Caps): void {
       if (data?.url) return String(data.url);
       if (data?.file) return `file://${data.file}`;
     } catch (err) {
+      if (on.epoch === undefined && !att.url && err instanceof OneBotActionError) throw err;
       logger.use.debug(`OneBot get_record 转换失败 (file=${fileRef}): ${err}`);
     }
     return att.url;
@@ -2405,7 +2419,7 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 收到的文件（没有网址的文件段、群文件上传通知）的下载地址：带着 file_id、在群或私聊里的经 {@link fileUrl} 换。
-   * 换不出的（别的会话类型、没有 file_id、换的时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
+   * 按需取回时把实现端的明确失败交给工具。收件时换不出的（别的会话类型、没有 file_id、换的时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
    */
   async function receivedFileUrl(
     on: AttachmentConnection,
@@ -2421,6 +2435,7 @@ function runAdapter(caps: Caps): void {
     try {
       return await fileUrl(on.state, file, on.epoch);
     } catch (err) {
+      if (on.epoch === undefined && err instanceof OneBotActionError) throw err;
       logger.use.debug(`OneBot 收到的文件换不出下载地址 (file_id=${file.fileId}): ${err}`);
       return '';
     }
@@ -2523,10 +2538,12 @@ function runAdapter(caps: Caps): void {
     });
   }
 
-  function handleMessageEvent(state: ConnectionState, raw: OneBotRawEvent, protocol: OneBotProtocol): void {
-    // 正文为空的也先认账号。只有实际报出的账号能证明登录恢复。
-    const reportedSelfId = protocol.selfOf(raw);
-    takeAccount(state, reportedSelfId);
+  function handleMessageEvent(
+    state: ConnectionState,
+    raw: OneBotRawEvent,
+    protocol: OneBotProtocol,
+    reportedSelfId: string | undefined,
+  ): void {
     // 认不出消息类型的不猜：缺省成私聊会把群里的话交进发言人的私聊
     const type = protocol.messageType(raw);
     if (type === undefined) {
@@ -2564,7 +2581,7 @@ function runAdapter(caps: Caps): void {
       );
       return;
     }
-    if (state.backfillPaused === 'login' && reportedSelfId === state.selfId) {
+    if (state.backfillPaused === 'login' && reportedSelfId !== undefined) {
       state.backfillPaused = undefined;
       startBackfill(state);
     }
@@ -2718,7 +2735,7 @@ function runAdapter(caps: Caps): void {
             source: REQUEST_SOURCE,
           }),
       );
-    } else if (req.requestType === 'group') {
+    } else {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
       const groupPart = `群 ${req.groupId}`;
@@ -3334,18 +3351,18 @@ function runAdapter(caps: Caps): void {
 
   events.use.on('outbound:message', msg => {
     // 多个适配器实例只认领自己的连接（与会话路由同一判断）；离线的已知连接仍需返回明确失败。
-    const state = msg.delivery ? undefined : findStateBySelfId(addressOf(msg.sessionId)?.selfId);
+    const address = msg.delivery ? undefined : addressOf(msg.sessionId);
     // 同步交出回执，实际发送可在后台执行，不阻塞出站旁观者。
-    if (state) msg.delivery = deliverOutbound(msg, state);
+    if (address && findStateBySelfId(address.selfId)) msg.delivery = deliverOutbound(msg, address);
   });
 
-  /** 投递一条出站消息：state 是认领它的连接，超过内联上限的存储文件经它分块上传 */
-  async function deliverOutbound(msg: OutgoingMessage, state: ConnectionState): Promise<OutboundDeliveryResult> {
-    const check = accountGuard(state);
+  /** 分块与使用实现端本地路径的消息段、文件上传都经认领时选定的连接发。 */
+  async function deliverOutbound(msg: OutgoingMessage, address: RoomAddress): Promise<OutboundDeliveryResult> {
     const errors: unknown[] = [];
     const failed = new Set<string>();
-    function attachmentFailed(kind: MessageAttachment['kind'], error: unknown) {
-      failed.add(ATTACHMENT_LABELS[kind]);
+    function attachmentFailed({ kind, name, error }: AttachmentFailure) {
+      if (name) files.failed.push(name);
+      if (!name || kind !== 'file') failed.add(ATTACHMENT_LABELS[kind]);
       errors.push(error);
     }
     /** 已经发出、没等到确认的各项（消息按条、文件按名）：实现端可能已经收下，只能报「结果未知」，不能劝重发 */
@@ -3363,7 +3380,8 @@ function runAdapter(caps: Caps): void {
     let stopped: unknown;
     try {
       // 认领的连接此刻要能以会话的账号发消息（见 connectionAs），不能的不读附件、不分块上传；之后换号与断开由 check 拦下
-      connectionAs(state.selfId);
+      const state = connectionAs(address.selfId);
+      const check = accountGuard(state);
       // 她的回复：正文里的媒体段与附件里的媒体（image-sender 把存储地址的标记转成的）合计有上限，多出的不读、不下载
       const plain = toPieces(msg.content, msg.markup);
       const replyTo = plain.some(p => p.segments.some(seg => seg.type === 'reply')) ? undefined : msg.replyTo;
@@ -3427,7 +3445,7 @@ function runAdapter(caps: Caps): void {
           if (item.status === 'fulfilled') ready.push(item.value);
           else {
             logger.use.warn(`OneBot 网址附件未发出: ${item.reason}`);
-            attachmentFailed(attachments[index].kind, item.reason);
+            attachmentFailed({ ...attachments[index], error: item.reason });
           }
         }
         const upload: StreamUpload = {
@@ -3441,7 +3459,7 @@ function runAdapter(caps: Caps): void {
         attachmentPieces = materialized.segments.map(segment => ({ text: '', segments: [segment] }));
         inlineAttachments = materialized.inlineAttachments;
         uploads = materialized.uploads;
-        for (const { kind, error } of materialized.errors) attachmentFailed(kind, error);
+        for (const failure of materialized.errors) attachmentFailed(failure);
       }
       // 她回复里的媒体段在后台按先后下载，正文逐条等、等到一条发一条：前面的文字不等后面的下载
       const inlined = reply ? inlineMarkupMedia(reply.pieces, net, lifecycle.use.signal, logger.use) : undefined;
@@ -3452,7 +3470,7 @@ function runAdapter(caps: Caps): void {
       const attempt = async (list: (OutgoingPiece | Promise<OutgoingPiece | undefined>)[], replyTo?: string) => {
         try {
           check();
-          return await sendPieces(msg.sessionId, list, replyTo);
+          return await sendPieces(msg.sessionId, list, replyTo, state);
         } catch (failure) {
           return { messageIds: [], texts: [], failure };
         }
@@ -3470,7 +3488,7 @@ function runAdapter(caps: Caps): void {
         failed.add('超限媒体');
         errors.push(reply.error);
       }
-      if (inlined) for (const { kind, error } of await inlined.errors) attachmentFailed(kind, error);
+      if (inlined) for (const failure of await inlined.errors) attachmentFailed(failure);
       bodyCount = (await Promise.all(pieces)).filter(piece => piece !== undefined).length;
       if (attachmentPieces.length && stopped === undefined) {
         const media = await attempt(attachmentPieces, sentPieces ? undefined : replyTo);
@@ -3481,16 +3499,21 @@ function runAdapter(caps: Caps): void {
       for (const { file, name, attachment } of uploads) {
         try {
           check();
-          await adapter.uploadFile(msg.sessionId, file, name);
+          if (state.protocol.version !== 'v11') throw new TextError(t('v12NoFile'));
+          const targetId = Number(address.targetId) || address.targetId;
+          if (address.type === 'group') {
+            await sendAction(state, 'upload_group_file', { group_id: targetId, file, name });
+          } else if (address.type === 'private') {
+            await sendAction(state, 'upload_private_file', { user_id: targetId, file, name });
+          } else {
+            throw new TextError(t('typeNoFile', { type: address.type }));
+          }
           delivered.push({ ...attachment, name });
           files.sent.push(name);
         } catch (err) {
           logger.use.warn(`OneBot 上传文件失败 [${name}]: ${err}`);
           if (err instanceof ActionUnconfirmedError) unconfirmed.push(t('unconfirmedFile', { name }));
-          else {
-            files.failed.push(name);
-            errors.push(err);
-          }
+          else attachmentFailed({ kind: 'file', name, error: err });
         }
       }
     } catch (err) {

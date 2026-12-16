@@ -24,6 +24,13 @@ describe('extractSentMessageId', () => {
 });
 
 describe('SentMessageTracker', () => {
+  it('撤回预览保留前 40 个码点，包括边界处的扩展汉字', () => {
+    const tracker = new SentMessageTracker();
+    const prefix = `${'甲'.repeat(39)}𠀀`;
+    tracker.record(SID, '1', `${prefix}尾`, T0, 1);
+    expect(tracker.recent(SID, 1, T0)[0].preview).toBe(prefix);
+  });
+
   it('record + recent：新→旧返回，preview 去标签/CQ码并截断', () => {
     const t = new SentMessageTracker();
     t.record(SID, '1', '你好', T0, 1);

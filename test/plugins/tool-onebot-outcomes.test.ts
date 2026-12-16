@@ -8,6 +8,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import { getForwardNodes } from '../../packages/plugin-adapter-onebot/src/types.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -124,8 +125,12 @@ async function withStub(
   return { call, actions, targets, rooms };
 }
 
-/** 适配器对没展开过、在本群收到过的转发交回的形状：收到它的会话与按 id 当场获取的办法，当场获取得到 data */
-const unexpanded = (data: unknown) => ({ __aalisForwardReceipt: true, sessionIds: [GROUP], fetch: async () => data });
+/** 适配器对没展开过、在本群收到过的转发交回的形状：收到它的会话与按 id 当场获取的办法，当场获取交回节点列表 */
+const unexpanded = (data: unknown) => ({
+  __aalisForwardReceipt: true,
+  sessionIds: [GROUP],
+  fetch: async () => getForwardNodes(data),
+});
 
 /** 适配器的动作失败：超时（结果未知）与实现端回不支持该动作 */
 const timedOut = () => new Error('OneBot action 没等到回执（30 秒超时），结果未知，可能已经执行');
@@ -301,8 +306,9 @@ describe('失败抛错', () => {
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
     data = [{ nickname: '甲', content: '消息' }];
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条:\n1. 甲: 消息');
-    data = { zz: 1 };
-    await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
+    for (data of [null, { zz: 1 }]) {
+      await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
+    }
   });
 
   it('拉取失败：报错只带适配器的原话，不猜原因', async () => {

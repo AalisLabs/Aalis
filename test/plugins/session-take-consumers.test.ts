@@ -394,7 +394,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     sessionIds,
     fetch: async () => {
       pulled.push(id);
-      return { messages: [{ type: 'node', data: { nickname: '甲', content: text } }] };
+      return [{ type: 'node', data: { nickname: '甲', content: text } }];
     },
   });
   const FORWARDS: Record<string, unknown> = {

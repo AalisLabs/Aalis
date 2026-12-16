@@ -442,10 +442,6 @@ interface ForwardImageRef {
   segment: Record<string, unknown>;
 }
 
-interface ForwardFormatContext {
-  imageDescriptions: Map<string, string>;
-}
-
 function imageRefKey(ref: ForwardImageRef): string {
   return `${ref.source}|${JSON.stringify(ref.segment)}`;
 }
@@ -534,15 +530,15 @@ async function recognizeForwardImages(
   nodes: ForwardNode[],
   sessionId: string,
   signal: AbortSignal | undefined,
-): Promise<ForwardFormatContext> {
+): Promise<Map<string, string>> {
   const refs = nodes.flatMap(({ content }) => extractImageRefsFromContent(content));
   const imageDescriptions = new Map<string, string>();
-  if (refs.length === 0) return { imageDescriptions };
+  if (refs.length === 0) return imageDescriptions;
 
   const { logger, media } = caps;
   if (!media.present) {
     logger.use.debug(`合并转发包含 ${refs.length} 张图片，但 media 服务不可用`);
-    return { imageDescriptions };
+    return imageDescriptions;
   }
   const mediaService = media.use;
 
@@ -563,10 +559,10 @@ async function recognizeForwardImages(
     }
   }
 
-  return { imageDescriptions };
+  return imageDescriptions;
 }
 
-function formatMessageContent(content: unknown, context?: ForwardFormatContext): string {
+function formatMessageContent(content: unknown, images?: Map<string, string>): string {
   if (!Array.isArray(content)) return content == null ? '' : JSON.stringify(content);
 
   return content
@@ -577,11 +573,14 @@ function formatMessageContent(content: unknown, context?: ForwardFormatContext):
       switch (segment.type) {
         case 'text':
           return String(data.text ?? '');
+        case 'mention':
+          return `@${identifier(data.user_id) ?? ''}`;
+        case 'mention_all':
         case 'at':
-          return data.qq === 'all' ? '@全体成员' : `@${String(data.qq ?? '')}`;
+          return segment.type === 'mention_all' || data.qq === 'all' ? '@全体成员' : `@${String(data.qq ?? '')}`;
         case 'image': {
           const source = imageSourceFromSegment(data);
-          const desc = source ? context?.imageDescriptions.get(imageRefKey({ source, segment: data })) : undefined;
+          const desc = source ? images?.get(imageRefKey({ source, segment: data })) : undefined;
           return desc ? `[图片: ${desc}]` : '[图片]';
         }
         case 'face':
@@ -589,12 +588,14 @@ function formatMessageContent(content: unknown, context?: ForwardFormatContext):
         case 'reply':
           return '';
         case 'forward': {
-          if (context) {
+          if (images) {
             const nested = nestedNodes(data);
-            if (nested.length) return `\n${formatForwardMessage(nested, nested.length, context)}`;
+            if (nested.length) return `\n${formatForwardMessage(nested, nested.length, images)}`;
           }
           return data.id ? `[合并转发:${String(data.id)}]` : '[合并转发]';
         }
+        case 'voice':
+        case 'audio':
         case 'record':
           return '[语音]';
         case 'video':
@@ -612,18 +613,18 @@ function formatMessageContent(content: unknown, context?: ForwardFormatContext):
     .join('');
 }
 
-function formatCqMessageContent(content: string, context: ForwardFormatContext): string {
+function formatCqMessageContent(content: string, images: Map<string, string>): string {
   let imageIndex = 0;
   return content.replace(CQ_IMAGE, (_raw, body: string) => {
     const ref = cqImageRef(body);
     if (!ref) return '[图片]';
     imageIndex++;
-    const desc = context.imageDescriptions.get(imageRefKey(ref));
+    const desc = images.get(imageRefKey(ref));
     return desc ? `[图片${imageIndex > 1 ? imageIndex : ''}: ${desc}]` : '[图片]';
   });
 }
 
-function formatForwardMessage(nodes: ForwardNode[], total: number, context: ForwardFormatContext): string {
+function formatForwardMessage(nodes: ForwardNode[], total: number, images: Map<string, string>): string {
   const lines = nodes.map(({ node, nodeData, content: rawContent }, index) => {
     const sender =
       node.sender && typeof node.sender === 'object' ? (node.sender as Record<string, unknown>) : undefined;
@@ -639,8 +640,8 @@ function formatForwardMessage(nodes: ForwardNode[], total: number, context: Forw
     const prefix = userId != null ? `${name}(${String(userId)})` : name;
     const content =
       typeof rawContent === 'string'
-        ? formatCqMessageContent(rawContent, context)
-        : formatMessageContent(rawContent, context);
+        ? formatCqMessageContent(rawContent, images)
+        : formatMessageContent(rawContent, images);
     return `${index + 1}. ${prefix}: ${content || '[空消息]'}`;
   });
 
@@ -1155,10 +1156,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       // 发出记录在发消息的那个实例里：按目标会话路由
       const adapter = (await resolvePlatformBySession(platform, targetSessionId))?.use as
         | (PlatformAdapter & {
-            getSentMessages?: (
-              sessionId: string,
-              limit?: number,
-            ) => Array<{ messageId: string; ts: number; preview: string }>;
+            getSentMessages?: (sessionId: string, limit?: number) => Array<{ messageId: string; preview: string }>;
             forgetSentMessage?: (sessionId: string, messageId: string) => void;
           })
         | undefined;
@@ -1391,24 +1389,26 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         const summaryLine = entry.summary ? `\n摘要：${entry.summary}\n` : '\n';
         return `${header}${summaryLine}\n原文：\n${entry.fullText}`;
       }
-      // 没展开过的：过了判定才按 id 当场获取
+      // 过了判定才按 id 当场获取，适配器从回执中取出节点列表。
+      let messages: unknown;
       try {
-        data = await (reply.fetch as () => Promise<unknown>)();
+        messages = await (reply.fetch as () => Promise<unknown>)();
       } catch (err) {
         throw readFailed(err);
       }
-      const root = data as Record<string, unknown> | null;
-      let messages: unknown[];
-      if (Array.isArray(data)) messages = data;
-      else if (Array.isArray(root?.messages)) messages = root.messages;
-      else if (Array.isArray(root?.message)) messages = root.message;
-      else throw new Error('合并转发的返回格式认不出');
+      if (!Array.isArray(messages)) throw new Error('合并转发的返回格式认不出');
       if (!messages.length) return '合并转发内容为空';
       const nodes = messages.slice(0, limit).map(unpackForwardNode);
-      const formatContext = await recognizeForwardImages(caps, selfId, nodes, sessionId, callCtx.signal);
-      return formatForwardMessage(nodes, messages.length, formatContext);
+      const images = await recognizeForwardImages(caps, selfId, nodes, sessionId, callCtx.signal);
+      return formatForwardMessage(nodes, messages.length, images);
     },
   });
+
+  async function readTarget(args: Record<string, unknown>, callCtx: ToolCallContext) {
+    const target = resolveGroupTarget(caps, callCtx, args);
+    await approveWindow(sessionManager, callCtx, 'read', target.selfId, 'group', target.groupId);
+    return target;
+  }
 
   // ---- 获取群信息 ----
   daily.register({
@@ -1422,8 +1422,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       const data = await callAction(platform, selfId, 'get_group_info', {
         group_id: Number(groupId),
       });
@@ -1451,8 +1450,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       const userId = (args.user_id as string | undefined) || selfId;
       const data = await getGroupMemberInfo(platform, selfId, groupId, userId);
       return JSON.stringify(data);
@@ -1481,8 +1479,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       const data = await callAction(platform, selfId, 'get_group_member_list', {
         group_id: Number(groupId),
       });
@@ -1678,8 +1675,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...sessionRead,
     handler: async (args, callCtx) => {
-      const { index = 1 } = args;
-      if (typeof index !== 'number' || !Number.isInteger(index) || index < 1) {
+      const { index = 1 } = args as { index?: number };
+      if (!Number.isInteger(index) || index < 1) {
         throw new Error('参数错误：index 必须是从 1 起的正整数');
       }
       const { selfId, data } = await readableMessage(args, callCtx);
@@ -1719,8 +1716,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       const honorType = (args.type as string | undefined) ?? 'all';
       const data = await callAction(platform, selfId, 'get_group_honor_info', {
         group_id: Number(groupId),
@@ -1902,8 +1898,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       const data = await callAction(platform, selfId, 'get_group_shut_list', { group_id: Number(groupId) });
       // 两种回包：QQ 的成员对象（uin、nick、cardName、shutUpTime）与 { user_id, nickname, shut_up_time }；到期时刻都是秒级时间戳。
       // 有的实现端只列没到期的，这里统一只留没到期的
@@ -1938,8 +1933,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
     ...WINDOW_READ,
     handler: async (args, callCtx) => {
-      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
+      const { selfId, groupId } = await readTarget(args, callCtx);
       // 按群号与「只要没处理的」筛、条数，都写明：有的实现端照这几个参数筛，不认的回全部（各群、处理过的也在），下面再筛一遍
       const data = await callAction(platform, selfId, 'get_group_system_msg', {
         group_id: Number(groupId),

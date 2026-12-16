@@ -247,6 +247,7 @@ export async function expandForward(
   async function walk(id: string, nodesInput: unknown[] | null, depth: number): Promise<void> {
     if (depth > opts.maxDepth) {
       truncatedDepth = true;
+      if (nodesInput) collectInlineIds(nodesInput.slice(), nested);
       lines.push({
         depth,
         index: 0,
@@ -257,15 +258,15 @@ export async function expandForward(
     }
 
     visited.add(id);
-    let nodes = nodesInput;
-    if (!nodes || nodes.length === 0) {
+    let nodes: unknown[] | null | undefined = nodesInput;
+    if (!nodes?.length) {
       const data = await opts.fetchForward(id);
       if (!data) {
         lines.push({ depth, index: 0, nickname: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 拉取失败]` });
         return;
       }
       nodes = getForwardNodes(data);
-      if (nodes.length === 0) {
+      if (!nodes?.length) {
         lines.push({ depth, index: 0, nickname: '系统', text: `[嵌套合并转发 id=${stripNul(id)} 内容为空]` });
         return;
       }

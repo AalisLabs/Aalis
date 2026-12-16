@@ -1,5 +1,16 @@
 import { oneBotMessageId, parseCqParams } from '@aalis/api-platform';
 import { forwardPlaceholder } from '@aalis/schema-message';
+import { truncateChars } from '@aalis/util-text-normalize';
+
+/** truncateChars 的上限是 UTF-16 码元数，先按码点走到截断位置。 */
+export function truncateCodePoints(text: string, limit: number, suffix = ''): string {
+  let end = 0;
+  for (const char of text) {
+    if (limit-- === 0) break;
+    end += char.length;
+  }
+  return truncateChars(text, end, suffix);
+}
 
 export const ATTACHMENT_LABELS = { image: '图片', audio: '语音', video: '视频', file: '文件' };
 
@@ -120,6 +131,7 @@ export interface OneBotActionResponse {
   retcode: number;
   data: unknown;
   message?: string;
+  wording?: string;
   echo?: string;
 }
 
@@ -393,14 +405,11 @@ export function sentText(segments: ParsedSegment[]): string {
  * 从 get_forward_msg 返回的 data 或一个 forward 消息段的 data 中
  * 提取出节点数组。各家实现字段不一：messages / message / content。
  */
-export function getForwardNodes(data: unknown): unknown[] {
+export function getForwardNodes(data: unknown): unknown[] | undefined {
   if (Array.isArray(data)) return data;
-  if (!data || typeof data !== 'object') return [];
+  if (!data || typeof data !== 'object') return undefined;
   const obj = data as Record<string, unknown>;
-  if (Array.isArray(obj.messages)) return obj.messages;
-  if (Array.isArray(obj.message)) return obj.message;
-  if (Array.isArray(obj.content)) return obj.content;
-  return [];
+  return [obj.messages, obj.message, obj.content].find(Array.isArray);
 }
 
 /** 扫描消息段中的所有 forward 段，返回 {id, inlineNodes?} 列表 */
@@ -415,7 +424,7 @@ export function collectForwardSegments(segments: OneBotMessageSegment[]): Array<
     const id = idOf(data.id);
     if (!id) continue;
     const inline = getForwardNodes(data);
-    out.push({ id, inlineNodes: inline.length > 0 ? inline : undefined });
+    out.push({ id, inlineNodes: inline?.length ? inline : undefined });
   }
   return out;
 }

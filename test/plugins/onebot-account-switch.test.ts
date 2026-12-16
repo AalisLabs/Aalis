@@ -142,6 +142,7 @@ async function boot(
   const count = (action: string) => actions.filter(a => a.action === action).length;
   return {
     actions,
+    inbound,
     count,
     /** 实现端那边换成这个账号登录：之后的应答按它回 */
     login(account: Account) {
@@ -340,12 +341,21 @@ describe('v11 同一条连接上换号', () => {
   });
 });
 
-describe('v12 一条连接可以带几个账号', () => {
-  it('消息报了别的账号不算换号', async () => {
+describe('v12 每条连接只用一个账号收发', () => {
+  it('别的账号的事件不进会话，正确账号照常收', async () => {
     const t = await boot({ protocol: 'v12' });
     await until(() => t.self()?.nickname === A.nickname);
-    await t.group(B.id, 20002);
+    t.raw({
+      type: 'message',
+      detail_type: 'group',
+      self: { platform: 'qq', user_id: B.id },
+      group_id: '20002',
+      user_id: '30001',
+      message_id: '42',
+      message: [{ type: 'text', data: { text: '在' } }],
+    });
     await t.group(A.id, 20001);
+    expect(t.inbound.map(m => m.selfId)).toEqual([A.id]);
     expect(t.self()).toEqual({ platform: 'onebot', selfId: A.id, nickname: A.nickname });
     expect(t.count('get_self_info')).toBe(1);
   });

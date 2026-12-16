@@ -367,6 +367,27 @@ it('一页中的空条目、缺段数据与空正文各告警一次，前后合�
   expect(warn).toHaveBeenCalledTimes(3);
 });
 
+it('v12 忽略其他账号的消息、通知与申请，仍接收本账号的同号消息和通知', async () => {
+  const { host, inbox, rows } = await start('v12');
+  for (const user_id of ['20000', '10000']) {
+    const event = { self: { user_id, platform: 'qq' }, user_id: '30001' };
+    push({
+      ...event,
+      type: 'message',
+      detail_type: 'private',
+      message_id: '42',
+      message: [{ type: 'text', data: { text: '私聊' } }],
+    });
+    push({ ...event, type: 'notice', detail_type: 'group_member_increase', group_id: '20001' });
+    push({ ...event, type: 'request', detail_type: 'friend', flag: 'request' });
+  }
+  await drain();
+  expect(inbox.map(m => m.selfId)).toEqual(['10000', '10000']);
+  expect(inbox.map(m => m.source)).toContain('onebot-request');
+  expect(await host.memory.use.getFullHistory('onebot:20000:group:20001')).toEqual([]);
+  expect((await rows())[0].content).toContain('group_member_increase');
+});
+
 it('v12 转发里的提及应保留目标，语音应按语音渲染', async () => {
   const { inbox } = await start('v12');
   const content = [
@@ -460,11 +481,13 @@ it('同账号备用连接在前，发送合并转发仍应取已上线连接的�
   expect(sent('send_group_forward_msg')[0].params.messages).toMatchObject([{ data: { nickname: '甲' } }]);
 });
 
-it('存档中的两种引用合计限深，补齐括号并保留本条的附件行', async () => {
+it('存档中的两种引用合计限深，补齐括号并保留本条的附件、描述与语音转写', async () => {
   const { host, inbox } = await start('v11', undefined, 1, 2);
   const ref = 'attachments:/s/photo.png';
   const line = '[图片: 海面 | ref:attachments:/s/photo.png]';
   const doc = '[文件 | ref:attachments:/s/a.txt]';
+  const description = '片头\n海浪声';
+  const voice = '[音频] 明天见\n下午两点';
   await host.messageArchive.use.archiveIncoming({
     platform: 'onebot',
     sessionId: room,
@@ -478,12 +501,17 @@ it('存档中的两种引用合计限深，补齐括号并保留本条的附件�
     attachments: [
       { kind: 'image', data: ref },
       { kind: 'file', data: 'attachments:/s/a.txt' },
+      { kind: 'image', data: '', description: '日出' },
+      { kind: 'video', data: 'attachments:/s/sea.mp4', description },
+      { kind: 'audio', data: 'attachments:/s/voice.wav' },
     ],
-    _attachmentDescriptions: [line, doc],
+    _attachmentDescriptions: [line, doc, '[图片描述] 日出', description, voice],
   });
   push(frame(5, '[CQ:reply,id=4]五'));
   await drain();
-  expect(inbox[0].replyTo?.content).toBe(['四', '[引用 30002 的消息: 三]', line, doc].join('\n'));
+  expect(inbox[0].replyTo?.content).toBe(
+    ['四', '[引用 30002 的消息: 三]', line, doc, '[图片描述] 日出', description, voice].join('\n'),
+  );
 });
 
 it('无网址的转发文件按文件号换取群文件地址，文件内容可以按引用读取', async () => {
@@ -794,6 +822,39 @@ it('重连后重新核实同群禁言，核实后可延长和解除', async () =
   await drain();
   expect(host.flowControl.use.isMuted(room)).toBe(false);
   expect((await rows()).at(-1)?.metadata?.untilTs).toBe(0);
+});
+
+it.each([
+  [true, true, false],
+  [false, true, false],
+  [true, true, true],
+  [false, true, true],
+  [false, false, true],
+])('截去整段引用时保留本条附件（本条转写 %s，引文转写 %s，另有图片和文件 %s）', async (transcribed, inner, mixed) => {
+  const { host, inbox } = await start();
+  const voice = transcribed ? '[音频] 明天见' : undefined;
+  const image = '[图片: 日出 | ref:attachments:/s/photo.jpg]';
+  const file = '[文件 | ref:attachments:/s/list.txt]';
+  const descriptions = mixed ? [image, voice, file] : [voice];
+  const audio = { kind: 'audio' as const, data: 'attachments:/s/voice.wav' };
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    messageId: '2',
+    content: '二',
+    replyTo: { messageId: '1', userId: '30002', content: inner ? '一\n[音频] 上一条的语音' : '一' },
+    attachments: mixed
+      ? [
+          { kind: 'image', data: 'attachments:/s/photo.jpg', description: '日出' },
+          audio,
+          { kind: 'file', data: 'attachments:/s/list.txt' },
+        ]
+      : [audio],
+    _attachmentDescriptions: descriptions,
+  });
+  push(frame(3, '[CQ:reply,id=2]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(['二', ...descriptions].filter(Boolean).join('\n'));
 });
 
 it('引用末尾未登记在本条附件里的引用行不能从超深的引文带出', async () => {
