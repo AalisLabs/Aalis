@@ -42,7 +42,10 @@ async function setup(
   modelInfo: object = { id: 'm' },
   timeout?: number,
 ) {
-  const app = new App({ logger: silentLogger() });
+  const logger = silentLogger();
+  logger.child = () => logger;
+  const warn = vi.spyOn(logger, 'warn');
+  const app = new App({ logger });
   apps.push(app);
   provideEvents(app);
   const host = app.bind({ provide, services, events });
@@ -72,7 +75,7 @@ async function setup(
   const list = () => host.services.use.all(llm).map(e => e.instance);
   const model = list()[0];
   if (!model) throw new Error('未登记模型');
-  return { app, model, sent, tags, list, usages, readExternalFile };
+  return { app, model, sent, tags, list, usages, readExternalFile, warn };
 }
 async function chunks(model: LLMModel, request = ask) {
   const result: ChatStreamChunk[] = [];
@@ -128,6 +131,18 @@ for (const plugin of providers) {
   });
 }
 for (const plugin of [openai, ollama]) {
+  it(`${plugin.name} 流式连接成功或失败后都撤销慢连接提示`, async () => {
+    const reply = vi.fn(() => sse(plugin === ollama ? nd({ done: true }) : end));
+    const { model, warn } = await setup(plugin, reply);
+    vi.useFakeTimers();
+    await chunks(model);
+    reply.mockImplementationOnce(() => {
+      throw new Error('连接拒绝');
+    });
+    await expect(chunks(model)).rejects.toThrow('连接拒绝');
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('连接慢'));
+  });
   it(`${plugin.name} 损坏的中间帧不能静默跳过`, async () => {
     const wire =
       plugin === ollama
@@ -344,10 +359,48 @@ it('Anthropic 回退后丢弃先前的思考', async () => {
   const { model } = await setup(anthropic, () => sse(wire));
   expect((await model.chat(ask)).reasoningContent).toBe('保留');
 });
-it('HTTP 200 的 JSON 错误体也应把上游原因报给调用方', async () => {
-  const { model } = await setup(openai, () => Response.json({ error: { message: '模型已下线' } }));
-  await expect(chunks(model)).rejects.toThrow(/模型已下线/);
+it('流式请求收到纯文本错误页时保留 HTTP 状态', async () => {
+  const { model } = await setup(openai, () => new Response('无权限', { status: 403 }));
+  await expect(chunks(model)).rejects.toThrow('403');
 });
+
+it.each([
+  [0, '模型已下线'],
+  [2, '额度不足'],
+] as const)('流式请求收到 HTTP 200、缩进 %i 格的 JSON 错误体时报告上游原因', async (spaces, message) => {
+  const body = JSON.stringify({ error: { message } }, null, spaces);
+  const { model } = await setup(openai, () => new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+  await expect(chunks(model)).rejects.toThrow(message);
+});
+
+it.each([0, 2])('流式请求收到缩进 %i 格的整份 JSON 应答时按整段解析并记账', async spaces => {
+  const tool = call('a', 0, 'lookup', '{}');
+  const body = JSON.stringify(
+    {
+      choices: [{ message: { content: '<think>想</think>答', tool_calls: [tool] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 2, completion_tokens: 3 },
+    },
+    null,
+    spaces,
+  );
+  const { model, usages, sent } = await setup(
+    openai,
+    () => new Response(body, { headers: { 'Content-Type': 'Application/JSON; charset=utf-8' } }),
+  );
+  expect(await chunks(model)).toMatchObject([
+    {
+      done: true,
+      contentDelta: '答',
+      reasoningDelta: '想',
+      finishReason: 'tool_calls',
+      toolCalls: [{ id: 'a', function: tool.function }],
+      usage: { totalTokens: 5 },
+    },
+  ]);
+  expect(sent).toMatchObject([{ stream: true }]);
+  expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 3 }]);
+});
+
 it('兼容端点先给名字和前半参数、后给 id，仍按 index 拼全', async () => {
   const wire =
     frame({ tool_calls: [{ index: 0, function: { name: 'lookup', arguments: '{"n":' } }] }) +
@@ -386,7 +439,9 @@ const truncatedOllama = nd({ message: { content: '半截摘要' }, done: false, 
 it.each([
   [openai, frame({ content: '半截摘要' })],
   [ollama, truncatedOllama + nd({ done: true, done_reason: null })],
-] as const)('断流或提前报告截断时，摘要不落库且活跃历史保留原文 %#', async (plugin, wire) => {
+  [openai, frame({ content: '我先查一下', tool_calls: [call('a', 0, 'lookup', '{}')] }) + end],
+  [openai, `data: {"choices":[{"delta":{"content":"我先查一下"},"finish_reason":"tool_calls"}]}\n\n${end}`],
+] as const)('断流、截断或要求调用工具时，摘要不落库且活跃历史保留原文 %#', async (plugin, wire) => {
   const { model } = await setup(plugin, () => sse(wire));
   const compressor = await setupSummary({}, model);
   apps.push(compressor.app);
@@ -425,14 +480,39 @@ it('Anthropic 未知结束原因应翻译成 other', async () => {
   );
   expect((await model.chat(ask)).finishReason).toBe('other');
 });
+it.each([
+  ['<｜DSML｜tool_calls><｜DSML｜invoke name="lookup"><｜DSML｜parameter name="key">内部参数', '答'],
+  ['<|| DSML||tool_calls><||DSML||invoke>内部</||DSML||invoke>仍在块内', '答'],
+  ['<|DSML|tool_calls>内部</|DSML|tool_calls>续<|DSML|invoke>参数', '答续'],
+  ['<|DSML|tool_calls>内部</|DSML|tool_calls>续', '答续'],
+  ['</｜DSML｜tool_calls>', '答'],
+  [' \n', '答 \n'],
+])('DeepSeek 整段应答保留完整工具块之外的文字，未闭合块一直剥到末尾 %#', async (suffix, expected) => {
+  const { model, warn } = await setup(deepseek, () =>
+    Response.json({ choices: [{ message: { content: `答${suffix}` }, finish_reason: 'length' }] }),
+  );
+  expect((await model.chat(ask)).content).toBe(expected);
+  expect(warn.mock.calls.some(([message]) => message.includes('DSML'))).toBe(suffix.includes('DSML'));
+});
+
 it('两帧间分隔符前有长空白，DeepSeek 不应漏出工具标记', async () => {
   const wire = frame({ content: `答<｜${' '.repeat(24)}` }) + frame({ content: 'DSML｜tool_calls>内容' }) + end;
   const { model } = await setup(deepseek, () => sse(wire));
   expect((await chunks(model)).map(c => c.contentDelta).join('')).toBe('答');
 });
+async function expectUnauthorized({ app, model, sent }: Awaited<ReturnType<typeof setup>>) {
+  const restore = skipRetryWaits(app);
+  try {
+    await expect(model.chat({ ...ask, sessionId: 's' })).rejects.toThrow('401');
+    expect(sent).toHaveLength(1);
+  } finally {
+    restore();
+  }
+}
+
 for (const plugin of [openai, ollama]) {
   it(`${plugin.name} 上游已经返回 401，错误正文中断也不应自动重发`, async () => {
-    const { app, model, sent } = await setup(
+    const provider = await setup(
       plugin,
       () =>
         new Response(
@@ -444,16 +524,7 @@ for (const plugin of [openai, ollama]) {
           { status: 401 },
         ),
     );
-    const restore = skipRetryWaits(app);
-    try {
-      const message = await model.chat({ ...ask, sessionId: 's' }).then(
-        () => '',
-        err => err.message,
-      );
-      expect([sent.length, message]).toEqual([1, expect.stringContaining('401')]);
-    } finally {
-      restore();
-    }
+    await expectUnauthorized(provider);
   });
 }
 it('原生 Ollama 请求应能区分两份顺序不变但归属交换的工具结果', async () => {
@@ -724,7 +795,7 @@ it('Ollama 带音频又带 JPEG 不能把 JPEG 改标成 PNG', async () => {
   expect(JSON.stringify(sent[0])).toContain(image);
 });
 it('Ollama 发送文件内容、跳过空文件，读不到的斜杠开头图片按裸 base64 发送', async () => {
-  const { model, sent, readExternalFile } = await setup(ollama, () =>
+  const { model, sent, readExternalFile, warn } = await setup(ollama, () =>
     Response.json({ message: { content: '答' }, done: true }),
   );
   readExternalFile
@@ -735,6 +806,7 @@ it('Ollama 发送文件内容、跳过空文件，读不到的斜杠开头图片
     messages: [{ role: 'user', content: '图', images: ['file:///a.png', '/empty.png', '/9j/\nAA=='] }],
   });
   expect(sent[0].messages).toMatchObject([{ images: ['AQ==', '/9j/AA=='] }]);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('图片获取失败 1/3'));
 });
 it('Ollama 内联图片换行时只发送去掉空白的 base64', async () => {
   const { model, sent } = await setup(ollama, () => Response.json({ message: { content: '答' }, done: true }));
@@ -836,7 +908,7 @@ it('Anthropic 消费者在首段后退出也按已报告的用量记账', async 
   expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 1 }]);
 });
 it('Anthropic 已收到 401 后读错误正文超时仍按 401 报错且不重试', async () => {
-  const { app, model, sent } = await setup(
+  const provider = await setup(
     anthropic,
     signal =>
       new Response(
@@ -851,16 +923,7 @@ it('Anthropic 已收到 401 后读错误正文超时仍按 401 报错且不重�
     undefined,
     0.05,
   );
-  const restore = skipRetryWaits(app);
-  try {
-    const message = await model.chat({ ...ask, sessionId: 's' }).then(
-      () => '',
-      err => err.message,
-    );
-    expect([sent.length, message]).toEqual([1, expect.stringContaining('401')]);
-  } finally {
-    restore();
-  }
+  await expectUnauthorized(provider);
 });
 it('非流式 Ollama 明说 done 为 false 不能交出成功的回复', async () => {
   const { model } = await setup(ollama, () => Response.json({ message: { content: '半截' }, done: false }));
@@ -1350,6 +1413,24 @@ it('Anthropic 工具开始块内的非空参数计入首次进度，空增量不
 });
 
 const busy = event('error', { error: { type: 'overloaded_error', message: 'busy' } });
+it('Anthropic 流只报用量就过载时重试，只交出和记录成功的用量', async () => {
+  const replies = [
+    begin + event('message_delta', { delta: {}, usage: { output_tokens: 9 } }) + busy,
+    textStart + stop(),
+  ];
+  const { app, model, usages, sent } = await setup(anthropic, () => sse(replies.shift()!));
+  const restore = skipRetryWaits(app);
+  try {
+    const out = await chunks(model, { ...ask, sessionId: 's' });
+    expect(out.map(c => c.contentDelta).join('')).toBe('甲');
+    expect(out.flatMap(c => c.usage ?? [])).toMatchObject([{ completionTokens: 4 }]);
+    expect(sent).toHaveLength(2);
+    expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 4 }]);
+  } finally {
+    restore();
+  }
+});
+
 it('Anthropic 整段调用重试成功时只按最终回复记一次账', async () => {
   const replies = [textStart + busy, textStart + stop()];
   const { app, model, usages, sent } = await setup(anthropic, () => sse(replies.shift()!));
@@ -1363,14 +1444,15 @@ it('Anthropic 整段调用重试成功时只按最终回复记一次账', async 
   }
 });
 
-it('Anthropic 整段调用重试耗尽时保留最后一次的最终用量和错误', async () => {
+it.each(['整段', '流式'])('Anthropic %s调用重试耗尽时保留最后一次的最终用量和错误', async mode => {
   let attempt = 0;
   const { app, model, usages } = await setup(anthropic, () =>
     sse(begin + event('message_delta', { delta: {}, usage: { output_tokens: ++attempt + 5 } }) + busy),
   );
   const restore = skipRetryWaits(app);
   try {
-    await expect(model.chat({ ...ask, sessionId: 's' })).rejects.toThrow('busy');
+    const request = { ...ask, sessionId: 's' };
+    await expect(mode === '整段' ? model.chat(request) : chunks(model, request)).rejects.toThrow('busy');
     expect(attempt).toBe(4);
     expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
   } finally {

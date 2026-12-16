@@ -221,6 +221,16 @@ describe('plugin-memory-summary: 切分点', () => {
     expect(llm.text()).not.toContain('probe_a');
   });
 
+  it.each([null, false, []])('通知里的非对象回合记录不能截断未完成的工具组 %#', async turnRecord => {
+    const { memory, compression } = await setup();
+    await memory.saveMessage('s', { role: 'user', timestamp: 1, content: '查一下' });
+    await memory.saveMessage('s', { role: 'assistant', timestamp: 2, content: null, toolCalls: [call('a')] });
+    await memory.saveMessage('s', { role: 'notice', timestamp: 3, content: '通知', metadata: { turnRecord } });
+    await compression.compress('s', { reason: 'manual' });
+    await memory.saveMessage('s', { role: 'tool', timestamp: 4, content: '结果', toolCallId: 'a' });
+    expect((await active(memory, 's')).map(m => m.role)).toEqual(['assistant', 'notice', 'tool', 'system']);
+  });
+
   it('没写全的组里夹着别的消息（按时间戳读历史的存储，组写入期间到的排在调用与结果之间）：切分点照样退到组首之前，夹进来的与随后写入的结果都留在活跃历史里', async () => {
     const llm = gatedLLM();
     const { memory, compression } = await setup({}, llm.model);
@@ -354,6 +364,25 @@ describe('plugin-memory-summary: 没压成', () => {
       {
         async chat() {
           throw new Error('fake timeout');
+        },
+      },
+    ],
+    ['以工具调用结束', { chat: async () => ({ content: '我先查一下', finishReason: 'tool_calls' }) }],
+    [
+      '回复带工具调用',
+      {
+        chat: async () => ({
+          content: '我先查一下',
+          toolCalls: [{ id: 'a', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+        }),
+      },
+    ],
+    [
+      '只给前言就结束流，缺少结束块',
+      {
+        capabilities: ['chat', 'streaming'],
+        async *chatStream() {
+          yield { contentDelta: '半截摘要' };
         },
       },
     ],

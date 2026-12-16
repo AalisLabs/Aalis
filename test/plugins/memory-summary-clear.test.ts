@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HookContextMap } from '../../packages/api-hooks/src/index.js';
 import { LLMCapabilities, type LLMModel } from '../../packages/api-llm/src/index.js';
+import { memory as memoryService } from '../../packages/api-memory/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { endTurn, fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
@@ -228,6 +229,32 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     return { host, memory, compress, clear };
   }
 
+  it('写入期间切换记忆并清理摘要，原后端撤回本次写入，当前后端删掉摘要', async () => {
+    const first = await prepare();
+    const second = await prepare();
+    await first.memory.saveMessage('s', { role: 'user', content: '原文' });
+    const gate = holdStep();
+    const save = first.memory.saveMetadata.bind(first.memory);
+    vi.spyOn(first.memory, 'saveMetadata').mockImplementationOnce(async (...args) => {
+      await save(...args);
+      await gate.wait();
+    });
+    const work = expect(first.compress()).rejects.toThrow('清空');
+    await gate.entered;
+    first.host.provide.use(memoryService, second.memory, { priority: 10, entryId: 'second' });
+    const clearing = first.host.hooks.use.run('memory:clear', {
+      scope: 'session',
+      sessionId: 's',
+      types: ['summary'],
+      results: [],
+    });
+    gate.release();
+    await Promise.all([work, clearing]);
+    expect(await first.memory.getMetadata('summary', 's')).toMatchObject({ summary: '上一份摘要' });
+    expect(await second.memory.getMetadata('summary', 's')).toBeUndefined();
+    expect((await first.memory.getHistory('s')).map(m => m.content)).toEqual(['原文']);
+  });
+
   it('只有摘要没有消息时，下游清完历史后才删除已有摘要', async () => {
     const { memory, clear } = await prepare();
     const downstream = vi.fn(async () => {
@@ -262,8 +289,6 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     host.events.use.on('session:step', step => void statuses.push(step.status));
     await memory.saveMessage('s', { role: 'user', content: '正文' });
     const gate = holdStep();
-    const write = memory.saveMetadata.bind(memory);
-    const saves = vi.spyOn(memory, 'saveMetadata');
     if (phase === '读快照') {
       const read = memory.getHistory.bind(memory);
       vi.spyOn(memory, 'getHistory').mockImplementationOnce(async (...args) => {
@@ -272,7 +297,8 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
         return snapshot;
       });
     } else {
-      saves.mockImplementationOnce(async (...args) => {
+      const write = memory.saveMetadata.bind(memory);
+      vi.spyOn(memory, 'saveMetadata').mockImplementationOnce(async (...args) => {
         await gate.wait();
         return write(...args);
       });
@@ -283,6 +309,7 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     await gate.entered;
     const clearing = clear(async () => {
       downstream = true;
+      expect(await memory.getMetadata('summary', 's')).toMatchObject({ summary: '上一份摘要' });
       await memory.clearSession('s');
     }).then(() => {
       finished = true;
@@ -293,7 +320,6 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
     await Promise.all([clearing, expect(work).rejects.toThrow('压缩期间会话被清空')]);
     expect(beforeRelease).toEqual({ downstream: false, finished: false });
     expect(statuses).toEqual(phase === '读快照' ? [] : ['start', 'error']);
-    expect(saves).toHaveBeenCalledTimes(phase === '读快照' ? 0 : 1);
     expect(fake.requests).toHaveLength(phase === '读快照' ? 0 : 1);
     expect(await memory.getFullHistory('s')).toEqual([]);
     expect(await memory.getMetadata('summary', 's')).toBeUndefined();

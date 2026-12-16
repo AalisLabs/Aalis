@@ -36,6 +36,7 @@ definePlugin({
 
 ## 工作方式
 
+- 跨会话取最近消息时，同一毫秒内后写入的消息更近，返回时按写入先后排列。
 - 消息按会话 ID 存放在进程内存中，每个会话一个按时间排（同毫秒按写入序）的列表，写入按时间戳插到位置上；`archiveSpan` 只给归档的消息打标记，留下的原文与归档的照原顺序交错。`getHistory`、`getFullHistory`、`readEntries` 与 `archiveSpan` 数位置都按这个次序，与 sqlite、mongodb 相同
 - 消息存成 api-memory 规定的样子（`storedMessage`，见 [api-memory](../api/api-memory.md) 的「存的字段」）：存的是拷贝，调用方之后改原来的对象不影响存下的
 - `appendEntries` 把这一批接在列表末尾，整批先存成要存的样子再放进去：有不可序列化的值时整批不生效

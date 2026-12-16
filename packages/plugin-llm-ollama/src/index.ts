@@ -472,10 +472,10 @@ class OllamaClient {
     try {
       response = await this.post('/api/chat', body, request, timer);
     } catch (err) {
-      clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
+    } finally {
+      clearTimeout(slowConnectTimer);
     }
-    clearTimeout(slowConnectTimer);
     this.logger.debug(`Ollama 响应头到达: status=${response.status}, 耗时 ${Date.now() - reqStart}ms`);
 
     if (!response.ok) {
@@ -582,8 +582,8 @@ class OllamaClient {
   private async resolveImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const resolved = await Promise.all(images.map(img => this.resolveImage(img, request)));
     const valid = resolved.filter((r): r is string => r !== null && !r.endsWith(','));
-    if (valid.length === images.length) return valid;
-    this.logger.warn(`图片获取失败 ${images.length - valid.length}/${images.length} 张，按剩余的继续`);
+    if (valid.length !== images.length)
+      this.logger.warn(`图片获取失败 ${images.length - valid.length}/${images.length} 张，按剩余的继续`);
     return valid;
   }
 

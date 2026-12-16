@@ -106,6 +106,13 @@ const configSchema = defineConfig({
 
 // ===== 漏进正文的工具调用标记 =====
 
+const DSML_START = /<[｜|]+\s*DSML/;
+// 只认同名的闭合标签，内层参数结束不代表整个工具块结束。找不到闭合标签时一直剥到文末。
+const DSML_BLOCK = new RegExp(
+  String.raw`${DSML_START.source}[｜|]+\s*(\w+)\b[^<>]*>[\s\S]*?(?:<\/[｜|]+\s*DSML[｜|]+\s*\1\s*>|$)`,
+  'g',
+);
+
 /**
  * 服务端没解析出工具调用时，模型的工具调用标记（DSML）会漏进正文：只剥离、不当调用执行，工具调用只取服务端给的，并记一条
  * warn。非流式去掉标记块、其余正文照留；流式检测到标记起始之后的正文不再交出
@@ -113,8 +120,10 @@ const configSchema = defineConfig({
 function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
   return {
     whole(content, toolCalls) {
-      const { sanitized, hadLeak } = stripLeakedSpecialTokens(content);
-      if (hadLeak) {
+      const rest = content.replace(DSML_BLOCK, '');
+      const removed = rest !== content;
+      const { sanitized, hadLeak } = stripLeakedSpecialTokens(removed ? rest.trim() : rest);
+      if (removed || hadLeak) {
         logger.warn(
           `DeepSeek 正文里漏出了 DSML 工具调用标记，已剥离（原长=${content.length} 净化后=${sanitized.length}）` +
             (toolCalls ? '' : '；服务端没给 tool_calls，这次的工具调用丢了'),
@@ -134,12 +143,7 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
           if (pendingTail === undefined) return '';
           // 合并尾缓冲 + 本次的正文作为本帧候选。可能是标记开头的尾巴都留在尾缓冲里，只在候选上找起始就够
           const candidate = pendingTail + delta;
-          // 检测 DSML 起始标记。已知变体：
-          //   - 单竖线（标准）：<｜DSML｜tool_calls>
-          //   - 双竖线（畸形泄漏）：<｜｜DSML｜｜tool_calls>
-          //   - 半角变体：<|DSML|...>
-          // 使用 [｜|]+ 兼容任意数量的竖线
-          const dsmlIdx = candidate.search(/<[｜|]+\s*DSML/);
+          const dsmlIdx = candidate.search(DSML_START);
           if (dsmlIdx !== -1) {
             pendingTail = undefined;
             logger.warn(`DeepSeek 检测到 DSML 泄漏：模型 ${model} 把工具调用标记写进了正文，已剥离，之后的正文不交出`);

@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
-import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
 import { providerFixture } from '../fixtures/llm-provider.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型会不会用工具按端点报告的能力定，对话代理据此给不给工具：报告里没有工具的，能力里没有 tool_calling，登记时记一条 info 写明
@@ -17,7 +12,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 type Body = Record<string, unknown>;
 
-const { apps } = providerFixture();
+const { start: startProvider, sendBoth } = providerFixture();
 
 /** 模型 id → 端点 /api/show 报告的能力；null 是不报告能力的老版本端点 */
 const MODELS: Record<string, string[] | null> = {
@@ -50,31 +45,13 @@ async function start() {
   const infos: string[] = [];
   const logHub = new LogHub();
   logHub.onEntry(entry => void (entry.level === 'info' && infos.push(entry.message)));
-  const app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
-  provideEvents(app);
-  await registerNetwork(app);
-  apps.push(app);
-  await app.plugins.register(ollamaPlugin, { modelCapabilities: 'zz-forced:1: chat,tool_calling' });
-  await pluginsSettled(app);
-  const entries = app.bind({ llm }).llm.list();
-  const modelOf = (id: string) => {
-    const model = entries.find(e => e.use.id === id)?.use;
-    if (!model) throw new Error(`没有登记模型 ${id}`);
-    return model;
-  };
-  const canCallTools = (id: string) => modelOf(id).capabilities.includes('tool_calling');
-  /** 带一个工具（另带 extra），对话与流式各发一遍，交出两次的请求体里有没有 tools */
-  const sendsTools = async (id: string, extra: Partial<ChatModelRequest>) => {
-    const model = modelOf(id);
-    const request: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], tools: [TOOL], ...extra };
-    const from = sent.length;
-    await model.chat(request);
-    for await (const _ of model.chatStream?.(request) ?? []) {
-      // 消费完整条流
-    }
-    return sent.slice(from).map(body => 'tools' in body);
-  };
-  return { canCallTools, sendsTools, infos, sent };
+  const { model } = await startProvider(
+    ollamaPlugin,
+    { modelCapabilities: 'zz-forced:1: chat,tool_calling' },
+    new DefaultLogger('app', 'info', logHub),
+  );
+  const canCallTools = (id: string) => model(id).capabilities.includes('tool_calling');
+  return { canCallTools, model, infos, sent };
 }
 
 describe('plugin-llm-ollama: 模型会不会用工具', () => {
@@ -93,9 +70,9 @@ describe('plugin-llm-ollama: 模型会不会用工具', () => {
   });
 
   it('请求带 toolChoice none：接口没有这个选项，不写，工具定义照带', async () => {
-    const { sendsTools, sent } = await start();
-    const from = sent.length;
-    expect(await sendsTools('zz-tools:1', { toolChoice: 'none' })).toEqual([true, true]);
-    for (const body of sent.slice(from)) expect('tool_choice' in body).toBe(false);
+    const { model, sent } = await start();
+    await sendBoth(model('zz-tools:1'), { tools: [TOOL], toolChoice: 'none' });
+    expect(sent.map(body => 'tools' in body)).toEqual([true, true]);
+    for (const body of sent) expect('tool_choice' in body).toBe(false);
   });
 });

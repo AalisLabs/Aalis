@@ -336,6 +336,7 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
       { content: '【保留原文】无\n【目标】半截', finishReason: 'length' as const },
       '输出上限处停下',
     ],
+    ['要求调用工具', { content: '我先查一下', finishReason: 'tool_calls' as const }, '空内容'],
     ['摘要为空', { content: '【保留原文】无', finishReason: 'stop' as const }, '空内容'],
   ])('%s：没压成，什么都不动', async (_name, reply, reason) => {
     const s = await setup({ config: { compressWithSessionModel: true } });

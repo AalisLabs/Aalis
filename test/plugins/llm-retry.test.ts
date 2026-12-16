@@ -176,15 +176,56 @@ describe('chatStream 的重试', () => {
     expect(calls()).toBe(2);
   });
 
-  it('交出一块之后瞬时失败：不重发，调用方拿到那一块再收到这个错误', async () => {
-    const error = cut();
-    const { model, calls } = scripted([{ chunks: [{ contentDelta: '半' }], fail: error }]);
+  it('重发成功但没有用量时，丢弃前一次的用量', async () => {
+    const usage = { promptTokens: 2, completionTokens: 1, totalTokens: 3 };
+    const { model } = scripted([
+      { chunks: [{ usage }, { hiddenReasoning: 'start' }], fail: cut() },
+      { chunks: [{ contentDelta: '好' }, { done: true }] },
+    ]);
     const chunks: ChatStreamChunk[] = [];
+    const pending = outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await pending).toEqual({ value: undefined });
+    expect(chunks).toEqual([{ hiddenReasoning: 'start' }, { contentDelta: '好' }, { done: true }]);
+  });
 
-    expect((await outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks))).error).toBe(error);
-    expect(chunks).toEqual([{ contentDelta: '半' }]);
+  it('已交出正文后，重试层直接转交后续块，不再读取结束标记', async () => {
+    const readDone = vi.fn(() => true);
+    const end = Object.defineProperty({}, 'done', { get: readDone });
+    const { model } = scripted([{ chunks: [{ contentDelta: '答' }, end] }]);
+    const chunks: ChatStreamChunk[] = [];
+    await collect(streamOf(retrying(model, recorder().events), REQUEST), chunks);
+    expect(chunks[1]).toBe(end);
+    expect(readDone).not.toHaveBeenCalled();
+  });
+
+  it.each<ChatStreamChunk>([
+    { contentDelta: '半' },
+    { reasoningDelta: '想' },
+    { toolCallProgress: { index: 0, name: 'lookup', charsAccumulated: 1 } },
+    { toolCalls: [{ id: 'a', type: 'function', function: { name: 'lookup', arguments: '{}' } }] },
+  ])('交出带内容的块 %j 之后瞬时失败，不重发并保留错误', async chunk => {
+    const error = cut();
+    const { model, calls } = scripted([{ chunks: [chunk], fail: error }, { chunks: [{ done: true }] }]);
+    const chunks: ChatStreamChunk[] = [];
+    const pending = outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await pending).error).toBe(error);
+    expect(chunks).toEqual([chunk]);
     expect(calls()).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { tail: [] },
+    { tail: [{ contentDelta: '答' }, { done: true }] },
+  ])('开头连续报告用量时只交出一次最新累计值，后续块为 $tail', async ({ tail }) => {
+    const first = { promptTokens: 1, completionTokens: 1, totalTokens: 2 };
+    const last = { promptTokens: 1, completionTokens: 2, totalTokens: 3 };
+    const { model } = scripted([{ chunks: [{ usage: first }, { usage: last }, ...tail] }]);
+    const chunks: ChatStreamChunk[] = [];
+    await collect(streamOf(retrying(model, recorder().events), REQUEST), chunks);
+    expect(chunks).toEqual([{ usage: last }, ...tail]);
   });
 
   it('只交出不给文字的思考的开始之后瞬时失败：照样重发，调用方先后拿到两次交出的块', async () => {

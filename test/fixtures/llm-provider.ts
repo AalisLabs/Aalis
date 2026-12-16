@@ -1,5 +1,5 @@
 import { afterEach } from 'vitest';
-import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -15,8 +15,8 @@ export function providerFixture() {
     globalThis.fetch = realFetch;
   });
 
-  async function start(plugin: PluginDefinition, config: Record<string, unknown>) {
-    const app = new App({ logger: silentLogger() });
+  async function start(plugin: PluginDefinition, config: Record<string, unknown>, logger = silentLogger()) {
+    const app = new App({ logger });
     apps.push(app);
     provideEvents(app);
     await registerNetwork(app);
@@ -31,7 +31,6 @@ export function providerFixture() {
     return { app, model };
   }
 
-  /** 同一份请求分别走整段和流式接口，调用方用网络替身记录请求体。 */
   async function requestBoth(
     plugin: PluginDefinition,
     id: string,
@@ -39,7 +38,11 @@ export function providerFixture() {
     request: Partial<ChatModelRequest>,
   ) {
     const { model } = await start(plugin, { apiKey: 'test-key', ...config });
-    const handle = model(id);
+    await sendBoth(model(id), request);
+  }
+
+  /** 同一份请求分别走整段和流式接口，调用方用网络替身记录请求体。 */
+  async function sendBoth(handle: LLMModel, request: Partial<ChatModelRequest>) {
     const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
     await handle.chat(full);
     for await (const _ of handle.chatStream!(full)) {
@@ -47,5 +50,5 @@ export function providerFixture() {
     }
   }
 
-  return { apps, start, requestBoth };
+  return { apps, start, requestBoth, sendBoth };
 }

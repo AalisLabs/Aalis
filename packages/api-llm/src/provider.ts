@@ -155,7 +155,7 @@ export function parseModelCapabilities(raw: string): Map<string, LLMCapability[]
   const out = new Map<string, LLMCapability[]>();
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (trimmed.startsWith('#')) continue;
     const colonIdx = trimmed.lastIndexOf(':');
     if (colonIdx < 0) continue;
     const modelId = trimmed.slice(0, colonIdx).trim();
@@ -177,12 +177,6 @@ export function statusHint(status: number) {
   if (status === 429) return 'hintRateLimit' as const;
   if (status >= 500) return 'hintUpstream' as const;
   return undefined;
-}
-
-export function errorDetail(err: unknown) {
-  const cause = err instanceof Error ? err.cause : undefined;
-  const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
-  return reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
 }
 
 export function responseErrors(truncate: (body: string, max: number, suffix: string) => string) {
@@ -216,7 +210,9 @@ interface ProviderTexts {
 export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof responseErrors>[0]) {
   const { bodyExcerpt, upstreamMessage } = responseErrors(truncate);
   function describeError(err: unknown) {
-    const detail = errorDetail(err);
+    const cause = err instanceof Error ? err.cause : undefined;
+    const reasons: unknown[] = cause instanceof AggregateError ? cause.errors : cause instanceof Error ? [cause] : [];
+    const detail = reasons.map(e => (e instanceof Error ? e.message : String(e))).join('; ');
     return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
   }
   /** 只在带思考字段的请求收到 400 或 422 时附加档位提示。响应体摘录由调用方记入日志。 */

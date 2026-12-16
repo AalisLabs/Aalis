@@ -23,7 +23,9 @@ import { t } from './texts.js';
 
 // ===== InMemoryFallbackService 实现 =====
 
-type StoredEntry = ReturnType<typeof storedEntries>[number];
+type StoredEntry = ReturnType<typeof storedEntries>[number] & { order: number };
+
+const conversational = (m: Message) => !CONTROL_KINDS.includes(m.kind ?? '');
 
 /** 历史按时间升序，找满足下界的第一条。 */
 function lowerBound(history: StoredEntry[], timestamp: number, exclusive = false) {
@@ -44,6 +46,8 @@ class InMemoryFallbackService implements MemoryService {
    * 前面」，完整历史的次序会错。写入按时间戳插到位置上，getHistory、getFullHistory 与 archiveSpan 数位置都按这个次序
    */
   private sessions = new Map<string, StoredEntry[]>();
+  /** 跨会话查询用写入序区分同一毫秒交错写入的消息。 */
+  private nextOrder = 0;
   /** namespace → key → { data, updatedAt }。 */
   private metadata = new Map<string, Map<string, { data: Record<string, unknown>; updatedAt: number }>>();
   private readonly rangeQueryLimit: number;
@@ -68,7 +72,7 @@ class InMemoryFallbackService implements MemoryService {
     const stored = storedMessage(message);
     const history = this.history(sessionId);
     // 插在最后一条不晚于它的之后：同毫秒的按写入序
-    const entry = { archived: false, message: stored };
+    const entry = { archived: false, message: stored, order: this.nextOrder++ };
     if (history.length && history[history.length - 1].message.timestamp > stored.timestamp)
       history.splice(lowerBound(history, stored.timestamp, true), 0, entry);
     else history.push(entry);
@@ -79,7 +83,7 @@ class InMemoryFallbackService implements MemoryService {
     // 先把整批存成要存的样子：不可序列化的让整批不生效
     const stored = storedEntries(entries);
     const history = this.history(sessionId);
-    for (const entry of stored) history.push(entry);
+    for (const entry of stored) history.push({ ...entry, order: this.nextOrder++ });
   }
 
   async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }): Promise<HistoryEntry[]> {
@@ -88,7 +92,7 @@ class InMemoryFallbackService implements MemoryService {
     // 取够 limit 条之后取完最后一条所在的那一毫秒
     let to = Math.min(from + limit, history.length);
     while (to < history.length && history[to].message.timestamp === history[to - 1].message.timestamp) to++;
-    return structuredClone(history.slice(from, to));
+    return structuredClone(history.slice(from, to).map(({ archived, message }) => ({ archived, message })));
   }
 
   async listSessions(): Promise<string[]> {
@@ -96,23 +100,27 @@ class InMemoryFallbackService implements MemoryService {
     return [...this.sessions.keys()];
   }
 
-  /** 这个会话的活跃（未归档）条目，按时间（同毫秒按写入序） */
-  private active(sessionId: string): StoredEntry[] {
-    return (this.sessions.get(sessionId) ?? []).filter(e => !e.archived);
-  }
-
   async getHistory(sessionId: string, limit = 50): Promise<Message[]> {
     // 只数对话消息：第 limit+1 新的那条之后的全部，夹在其间的事件标记一并带回；没有这一条（不超过 limit 条）时是全部。
     // 条数为 0 时为空，不带最后一条对话消息之后的标记
     if (limit === 0) return [];
-    const active = this.active(sessionId);
-    const said = active.flatMap((e, i) => (CONTROL_KINDS.includes(e.message.kind ?? '') ? [] : [i]));
-    const before = said[said.length - limit - 1];
-    return structuredClone(active.slice(before === undefined ? 0 : before + 1).map(e => e.message));
+    const history = this.sessions.get(sessionId) ?? [];
+    const result: Message[] = [];
+    for (let i = history.length - 1; i >= 0; i--) {
+      const { message, archived } = history[i];
+      if (archived) continue;
+      if (conversational(message) && --limit < 0) break;
+      result.push(message);
+    }
+    return structuredClone(result.reverse());
   }
 
   async countHistory(sessionId: string): Promise<number> {
-    return this.active(sessionId).filter(e => !CONTROL_KINDS.includes(e.message.kind ?? '')).length;
+    let count = 0;
+    for (const { archived, message } of this.sessions.get(sessionId) ?? []) {
+      if (!archived && conversational(message)) count++;
+    }
+    return count;
   }
 
   async clearSession(sessionId: string): Promise<void> {
@@ -130,12 +138,19 @@ class InMemoryFallbackService implements MemoryService {
     verify?: ArchiveVerifier,
   ): Promise<number> {
     const kept = new Set(keep);
-    const selected = this.active(sessionId).slice(0, count);
+    const selected: StoredEntry[] = [];
+    for (const entry of this.sessions.get(sessionId) ?? []) {
+      if (selected.length === count) break;
+      if (!entry.archived) selected.push(entry);
+    }
     verify?.(structuredClone(selected.map(e => e.message)));
-    const span = selected.filter((_, i) => !kept.has(i));
-    // 中间没有 await：与 commitMetadata 同理，整段一次标完
-    for (const entry of span) entry.archived = true;
-    return span.length;
+    let archived = 0;
+    for (const [i, entry] of selected.entries()) {
+      if (kept.has(i)) continue;
+      entry.archived = true;
+      archived++;
+    }
+    return archived;
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
@@ -170,11 +185,12 @@ class InMemoryFallbackService implements MemoryService {
     const kindSet = query.kinds && query.kinds.length > 0 ? new Set(query.kinds) : null;
     const excludeKindSet = query.excludeKinds && query.excludeKinds.length > 0 ? new Set(query.excludeKinds) : null;
 
-    const all: { sessionId: string; message: StoredEntry['message'] }[] = [];
-    for (const sessionId of this.sessions.keys()) {
+    const all: { sessionId: string; entry: StoredEntry }[] = [];
+    for (const [sessionId, history] of this.sessions) {
       if (excludeSet?.has(sessionId)) continue;
-      for (const { message: m } of this.active(sessionId)) {
-        if (!roleSet.has(m.role)) continue;
+      for (const entry of history) {
+        const m = entry.message;
+        if (entry.archived || !roleSet.has(m.role)) continue;
         if (kindSet && (m.kind === undefined || !kindSet.has(m.kind))) continue;
         if (excludeKindSet && m.kind !== undefined && excludeKindSet.has(m.kind)) continue;
         if (typeof query.sinceTs === 'number' && m.timestamp < query.sinceTs) continue;
@@ -182,11 +198,11 @@ class InMemoryFallbackService implements MemoryService {
           const p = m.metadata?.[WellKnownMetadataKeys.Platform];
           if (p !== query.platform) continue;
         }
-        all.push({ sessionId, message: m });
+        all.push({ sessionId, entry });
       }
     }
-    all.sort((a, b) => b.message.timestamp - a.message.timestamp);
-    return structuredClone(all.slice(0, limit).reverse());
+    all.sort(({ entry: a }, { entry: b }) => a.message.timestamp - b.message.timestamp || a.order - b.order);
+    return structuredClone(last(all, limit).map(({ sessionId, entry }) => ({ sessionId, message: entry.message })));
   }
 
   // ----- 结构化元数据存储 -----

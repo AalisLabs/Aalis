@@ -3,6 +3,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { medianTime } from '../helpers/median-time.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 每个用例一份干净的 App：装上 in-memory 后端，取出它提供的 memory 服务 */
@@ -49,6 +50,33 @@ describe('plugin-memory-inmemory', () => {
     await mem.archiveSpan('s', { count: 1, keep: [] });
     expect((await mem.getHistory('s', 100)).map(m => m.content)).toEqual(['b1', 'b2', 'c']);
     expect((await mem.getFullHistory('s', 100)).map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
+  });
+
+  it('跨会话取最近消息时，同毫秒按写入先后截取和返回', async () => {
+    await mem.saveMessage('a', msg('user', '先', 1));
+    await mem.saveMessage('b', msg('user', '中', 1));
+    await mem.appendEntries('a', [{ archived: false, message: msg('assistant', '后', 1) }]);
+    const recent = async (limit: number) =>
+      (await mem.getRecentMessagesAcrossSessions({ limit })).map(r => r.message.content);
+    expect(await recent(1)).toEqual(['后']);
+    expect(await recent(2)).toEqual(['中', '后']);
+    expect(await recent(3)).toEqual(['先', '中', '后']);
+  });
+
+  it('每写一条就取最新一条，四倍轮数的累计耗时不超过八倍', async () => {
+    async function run(n: number) {
+      await mem.clearSession('s');
+      const start = performance.now();
+      for (let i = 1; i <= n; i++) {
+        await mem.saveMessage('s', msg('user', '消息', i));
+        const recent = await mem.getHistory('s', 1);
+        if (recent.length !== 1 || recent[0].timestamp !== i) throw new Error('最新一条查询结果不符');
+      }
+      return performance.now() - start;
+    }
+    const size = 4000;
+    const small = await medianTime(() => run(size));
+    expect(await medianTime(() => run(4 * size))).toBeLessThanOrEqual(8 * small);
   });
 
   it('getHistory limit 取尾部', async () => {

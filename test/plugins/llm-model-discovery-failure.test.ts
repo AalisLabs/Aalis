@@ -131,7 +131,7 @@ const FAILURES = [
   { mode: 'http500' as const, reason: 'HTTP 500' },
   { mode: 'brokenBody' as const, reason: 'HTTP 503' },
   { mode: 'refused' as const, reason: 'ECONNREFUSED' },
-  { mode: 'refusedBoth' as const, reason: 'ECONNREFUSED ::1' },
+  { mode: 'refusedBoth' as const, reason: 'connect ECONNREFUSED ::1:9; connect ECONNREFUSED 127.0.0.1:9' },
   { mode: 'notList' as const, reason: '响应不是模型列表' },
   { mode: 'html200' as const, reason: '响应不是 JSON' },
 ];

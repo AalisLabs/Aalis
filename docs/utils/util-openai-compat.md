@@ -8,6 +8,8 @@
 
 源码 `packages/util-openai-compat/src/`（`client.ts` 是请求、解析与报错，`index.ts` 是模型发现与登记）。给人看的报错在本包的字典里，服务的叫法（`Dialect.provider`）作参数。消费者：[plugin-llm-openai](../plugins/plugin-llm-openai.md)、[plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md)。
 
+流式请求收到 `Content-Type: application/json` 时，客户端读完整份应答后按非流式规则解析。错误体保留上游说明，完整回复用一个带 `done` 的块交出。
+
 ## 导出 API
 
 | 导出 | 说明 |

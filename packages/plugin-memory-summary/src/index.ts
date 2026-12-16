@@ -13,7 +13,7 @@ import {
   LLMCapabilities,
   llm,
 } from '@aalis/api-llm';
-import type { CompressionLines, MemoryService } from '@aalis/api-memory';
+import type { MemoryService } from '@aalis/api-memory';
 import {
   clearMetadataNamespaces,
   compression,
@@ -108,7 +108,7 @@ function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, s
 function cutPoint(snapshot: Message[], from: number): number {
   const first = snapshot.findIndex(m => afterCut(m, from));
   const head = first < 0 ? snapshot : snapshot.slice(0, first);
-  const recorded = head.map(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined).lastIndexOf(true);
+  const recorded = head.findLastIndex(m => isRecord(m.metadata?.[WellKnownMetadataKeys.TurnRecord]));
   const open = groupToolCalls(head).find(({ at, shape }) => shape === 'partial' && at[0] > recorded);
   return open ? open.at[0] : head.length;
 }
@@ -241,11 +241,12 @@ function parseSummary(text: string): { summary: string; keep?: string } {
   return { summary: summary.join('\n').trim(), keep: keep?.join('\n') };
 }
 
-/** 摘要模型的回复拆成摘要与保留段（parseSummary）：在输出上限处停下的不完整、摘要为空，都以原因抛出 */
-function summaryOf(text: string, finishReason: ChatResponse['finishReason']): { summary: string; keep?: string } {
+/** 摘要请求不执行工具，调用前的说明不能当成摘要。 */
+function summaryOf({ content, finishReason, toolCalls }: ChatResponse): { summary: string; keep?: string } {
   if (finishReason === 'content_filter') throw new TextError(t('filtered'));
   if (finishReason === 'length') throw new TextError(t('outputTruncated'));
-  const reply = parseSummary(text);
+  if (finishReason === 'tool_calls' || toolCalls?.length) throw new TextError(t('emptySummary'));
+  const reply = parseSummary(content ?? '');
   if (!reply.summary) throw new TextError(t('emptySummary'));
   return reply;
 }
@@ -540,12 +541,6 @@ async function run(caps: Caps): Promise<void> {
   /** 这个会话此刻的自动压缩线：每次现读，改了下一轮即生效。platform 是入口平台：没有出生平台的会话按它选平台档 */
   const compressAtOf = (sessionId: string, platform?: string) => fields.get(sessionId, { platform }).compressAt;
 
-  /** 一次用量对应的两条线：自动压缩线按这个会话现读，条数线是 agent 在这次用量里记下的 historyLimit（0 即不按条数压缩） */
-  const linesOf = (usage: TokenUsageEvent): CompressionLines => ({
-    compressAt: compressAtOf(usage.sessionId, usage.platform),
-    historyLimit: usage.historyLimit,
-  });
-
   /** 这个会话的压缩线（compressionLine），按最近一次用量算；还没有用量、或用量里的窗口与裁剪预算算不出有限的正数时没有 */
   function usageLine(sessionId: string): number | undefined {
     const usage = lastUsages.get(sessionId);
@@ -616,30 +611,29 @@ async function run(caps: Caps): Promise<void> {
       // 后台与手动压缩都是本插件自己发起的：停用、停机时随之停下
       signal: lifecycle.use.signal,
     };
-    let text = '';
-    let finishReason: ChatResponse['finishReason'];
+    let response: ChatResponse;
     try {
       const stream = model.capabilities.includes(LLMCapabilities.Streaming) ? model.chatStream?.(request) : undefined;
       if (stream) {
+        response = { content: '' };
         let complete = false;
         for await (const chunk of stream) {
-          text += chunk.contentDelta ?? '';
+          response.content += chunk.contentDelta ?? '';
+          if (chunk.toolCalls?.length) response.toolCalls = chunk.toolCalls;
           if (chunk.done) {
             complete = true;
-            finishReason = chunk.finishReason;
+            response.finishReason = chunk.finishReason;
           }
         }
         if (!complete) throw incompleteStream();
       } else {
-        const response = await model.chat(request);
-        text = response.content ?? '';
-        finishReason = response.finishReason;
+        response = await model.chat(request);
       }
     } catch (err) {
       // 半截流式输出一并丢弃：provider 超时或断流可能发生在吐出部分内容之后，截断的文本入库会成为之后所有增量摘要的基底
       modelFailure(err);
     }
-    return summaryOf(text, finishReason);
+    return summaryOf(response);
   }
 
   /** 摘要模型的调用失败：中止不是模型失败，抛中止原因；其余以「摘要模型调用失败」抛出 */
@@ -830,7 +824,7 @@ async function run(caps: Caps): Promise<void> {
       return summarize(err.model, sessionId, span, units, previous, pending);
     }
     checkActive(pending);
-    const parsed = summaryOf(reply.content, reply.finishReason);
+    const parsed = summaryOf(reply);
     const { offered, budget, keepCap } = offer!;
     const kept = keptOf(parsed, offered, budget, keepCap, sessionId);
     return { summary: parsed.summary, kept, count: span.length, stay: [] };
@@ -854,7 +848,7 @@ async function run(caps: Caps): Promise<void> {
    * （withinHalfLine）→ 归档这一段（留下的保留单位与 stay 不归档）。核对在后端选定归档记录时执行：回滚删了段里的消息、晚到的消息时间戳
    * 插进了这一段，位置就会错开，归档会归掉没进摘要的消息、拆开保留的工具组。核对不过时以「压缩期间历史被改动」失败；重读之后
    * 本插件已开始关的以中止原因失败（清空对话的钩子已撤回，重读之后的清空核对不出）。这两种与归档抛错都把摘要回滚到写入前，
-   * 原样抛出。清空会话时由清理钩子等写入结束后删除摘要，不再写回上一份。
+   * 原样抛出。
    */
   async function commitCompression(
     provider: MemoryService,
@@ -888,9 +882,7 @@ async function run(caps: Caps): Promise<void> {
         if (!samePrefix(span, selected)) throw new TextError(t('historyChanged'));
       });
     } catch (err) {
-      // 清理会等这次写入收住后删摘要，不能再把上一份写回。
-      if (pending.cleared) throw err;
-      // 摘要已写、历史没归档：下一次压缩会把同一段历史再并进这份新摘要，故回滚到写入前
+      // 历史没归档，先在写入的后端撤回摘要。清理等这一步完成后才删除当前后端的摘要，两次选中的后端可能不同。
       try {
         if (previous) await store.upsertSummary(sessionId, previous);
         else await store.clearSession(sessionId);
@@ -1016,7 +1008,7 @@ async function run(caps: Caps): Promise<void> {
       // 只等写摘要、核对与归档或回滚。这段只访问记忆后端，不组装提示；模型续问与分隔标记的事件派发都在它之外。
       const commit = summarizing.get(view.sessionId)?.commit;
       if (commit) await Promise.allSettled([commit]);
-      // 清理中止核对时，由清理钩子稍后删除临时摘要，这里不能把它放进提示。
+      // 清理钩子还要删除当前后端的摘要，清理期间不把摘要放进提示。
       if (isClearing(view.sessionId)) return null;
       const existing = (await new SummaryStore(memory.use).getSummary(view.sessionId))?.summary;
       return existing
@@ -1077,7 +1069,8 @@ async function run(caps: Caps): Promise<void> {
       trimmed: usage.trimmed,
       historyMessages: usage.historyMessages + (data.outcome === 'replied' ? 1 : 0),
     };
-    if (!compressionDue(amounts, linesOf(usage))) return;
+    const { platform, historyLimit } = usage;
+    if (!compressionDue(amounts, { compressAt: compressAtOf(sessionId, platform), historyLimit })) return;
     logger.use.info(
       `到了压缩线（用量 ${usage.used}/${usage.contextWindow}${usage.trimmed ? '，被硬裁剪过' : ''}，会话条数 ${amounts.historyMessages}），后台压缩: session=${sessionId}`,
     );

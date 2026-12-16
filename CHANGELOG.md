@@ -472,6 +472,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/api-llm（破坏性）移除 `errorDetail` 导出。流式调用只收到用量时仍可重发，记账只取最后一次尝试的用量。
+- @aalis/util-openai-compat 对流式请求收到的 `application/json` 整份解析，报告上游错误原因或一次交出完整回复。@aalis/plugin-llm-deepseek 的非流式应答从未闭合的工具标记块起剔除到文末。
+- @aalis/plugin-memory-summary 在压缩作废时从写入摘要的后端撤回新摘要。非对象回合记录不截断待完成的工具组。摘要回复要求调用工具时，插件保留原文，不把调用前言当作摘要。
+- @aalis/plugin-memory-inmemory 跨会话取最近消息时，同毫秒按写入顺序区分先后。读取有限条活跃历史时从末尾找齐就停。
+
 - @aalis/plugin-agent 在并行构建提示结束时排除来源已撤回或替换的贡献。历史只有系统记录时，第一步裁剪也只按稳定头部和历史计算。只转述宿主结果时，代理核对链接路径内成对的括号，忽略正文包在链接外的括号。
 - @aalis/plugin-agent 只在工具返回后的下一次请求中发送工具图片。格式重试、后续工具调用和追问保留工具结果文字。待插入的输入转入队列时按到达顺序合并，打断者仍然优先开轮。
 

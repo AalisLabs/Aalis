@@ -35,8 +35,8 @@ describe('chatModelPicker', () => {
   });
 });
 
-it('单模型能力按逗号拆分，去掉首尾空白和空项', () => {
-  expect(parseModelCapabilities('m: chat, , vision,').get('m')).toEqual(['chat', 'vision']);
+it('单模型能力忽略空行和注释，按逗号拆分并去掉空项', () => {
+  expect([...parseModelCapabilities(' \n #m: chat\nm: chat, , vision,\n')]).toEqual([['m', ['chat', 'vision']]]);
 });
 
 describe('estimateTextTokens', () => {

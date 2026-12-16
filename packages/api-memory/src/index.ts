@@ -92,7 +92,7 @@ export function queryLimit(value: number) {
 
 export function recentQuery(query: RecentMessagesAcrossSessionsQuery, max: number) {
   const roles: Message['role'][] = query.roles?.length ? query.roles : ['user', 'assistant'];
-  return { roles, limit: Math.max(0, Math.min(query.limit, max)) };
+  return { roles, limit: Math.min(query.limit, max) };
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>

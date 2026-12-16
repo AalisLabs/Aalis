@@ -87,10 +87,19 @@ async function boot(
   return { app, host, memory };
 }
 
-/** 在这个会话里组装一次提示词，返回跨会话历史注入块的正文（没有注入时为 undefined） */
-async function historyBlock(host: Awaited<ReturnType<typeof boot>>['host'], sessionId: string, platform = 'onebot') {
-  const messages: Message[] = [{ role: 'user', content: 'now' }];
+type HistoryHost = Awaited<ReturnType<typeof boot>>['host'];
+
+async function assembleHistory(
+  host: HistoryHost,
+  options: { messages?: Message[]; sessionId?: string; platform?: string } = {},
+) {
+  const { messages = [{ role: 'user', content: 'now' }], sessionId = 'current', platform = 'onebot' } = options;
   await assemblePromptContributions(host, { messages, sessionId, platform }, []);
+  return messages;
+}
+
+async function historyBlock(host: HistoryHost, sessionId: string, platform?: string) {
+  const messages = await assembleHistory(host, { sessionId, platform });
   const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-history'));
   return typeof block?.content === 'string' ? block.content : undefined;
 }
@@ -149,15 +158,7 @@ describe('plugin-memory-history', () => {
       { role: 'assistant', content: 'old-a' },
       { role: 'user', content: 'now' },
     ];
-    await assemblePromptContributions(
-      host,
-      {
-        messages,
-        sessionId: 'current',
-        platform: 'onebot',
-      },
-      [],
-    );
+    await assembleHistory(host, { messages });
 
     expect(messages.length).toBe(5);
     expect(messages[0].role).toBe('system');
@@ -187,16 +188,7 @@ describe('plugin-memory-history', () => {
       excludeCurrentSession: false,
     });
 
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(
-      host,
-      {
-        messages,
-        sessionId: 'current',
-        platform: 'onebot',
-      },
-      [],
-    );
+    const messages = await assembleHistory(host);
     expect(messages.length).toBe(2);
     expect(messages[0].role).toBe('system');
     expect(messages[0].content).toContain('ONE');
@@ -212,11 +204,8 @@ describe('plugin-memory-history', () => {
     await saveAcross(memory, [{ sessionId: 'w2', platform: 'webui', content: 'OTHER-WEBUI', ts: Date.now() - 1000 }]);
     await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     await pluginsSettled(app);
-    const injectedIn = async (sessionId: string, platform: string) => {
-      const messages: Message[] = [{ role: 'user', content: 'now' }];
-      await assemblePromptContributions(host, { messages, sessionId, platform }, []);
-      return messages.map(m => String(m.content)).join('\n');
-    };
+    const injectedIn = async (sessionId: string, platform: string) =>
+      (await assembleHistory(host, { sessionId, platform })).map(m => String(m.content)).join('\n');
     expect(await injectedIn('w1', 'webui')).toContain('OTHER-WEBUI');
     expect(await injectedIn('current', 'onebot')).not.toContain('OTHER-WEBUI');
   });
@@ -231,16 +220,7 @@ describe('plugin-memory-history', () => {
     ]);
 
     await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(
-      host,
-      {
-        messages,
-        sessionId: 'current',
-        platform: 'onebot',
-      },
-      [],
-    );
+    const messages = await assembleHistory(host);
     expect(messages.length).toBe(2);
     expect(messages[0].content).toContain('OTHER');
     expect(messages[0].content).not.toContain('SELF');
@@ -347,16 +327,7 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 5,
       excludeCurrentSession: false,
     });
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(
-      host,
-      {
-        messages,
-        sessionId: 'current',
-        platform: 'onebot',
-      },
-      [],
-    );
+    const messages = await assembleHistory(host);
     expect(messages[0].content).toContain('NEW');
     expect(messages[0].content).not.toContain('OLD');
   });
@@ -369,9 +340,8 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
     });
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
-    await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
+    const messages = await assembleHistory(host);
+    await assembleHistory(host, { messages });
     const injected = messages.filter(m => String(m.metadata?.injector ?? '').endsWith('/memory-history'));
     expect(injected.length).toBe(1);
   });
@@ -403,8 +373,7 @@ describe('plugin-memory-history', () => {
       perSessionLimit: 3,
     });
 
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
+    const messages = await assembleHistory(host);
     const block = messages[0].content as string;
     // s-spam 只允许 3 条
     const spamCount = (block.match(/spam-/g) ?? []).length;

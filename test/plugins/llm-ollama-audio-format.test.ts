@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
 import { providerFixture } from '../fixtures/llm-provider.js';
-import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -14,12 +11,10 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // fetch 用替身，不连本机的 Ollama。
 // ════════════════════════════════════════════════════════════
 
-const { apps } = providerFixture();
+const { start: startProvider } = providerFixture();
 
 /** 桩 fetch：报一个能听音频的模型；兼容接口的请求体记进 sent，回一句话 */
-async function start(
-  logger = silentLogger(),
-): Promise<{ model: LLMModel; sent: Array<{ messages: Array<{ content: unknown }> }> }> {
+async function start(logger?: ReturnType<typeof silentLogger>) {
   const sent: Array<{ messages: Array<{ content: unknown }> }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input));
@@ -28,14 +23,8 @@ async function start(
     sent.push(JSON.parse(String(init?.body)));
     return Response.json({ choices: [{ message: { content: '听到了' }, finish_reason: 'stop' }] });
   }) as typeof fetch;
-  const app = new App({ logger });
-  provideEvents(app);
-  await registerNetwork(app);
-  apps.push(app);
-  await app.plugins.register(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
-  const model = app.bind({ llm }).llm.list()[0]?.use;
-  if (!model) throw new Error('未注册出 llm model entry');
-  return { model, sent };
+  const { model } = await startProvider(ollamaPlugin, { baseUrl: 'https://example.invalid' }, logger);
+  return { model: model('zz-audio:1'), sent };
 }
 
 const ask = (audio: string): ChatModelRequest => ({ messages: [{ role: 'user', content: '听听', audios: [audio] }] });

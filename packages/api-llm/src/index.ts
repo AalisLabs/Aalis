@@ -37,8 +37,8 @@ export interface ChatResponse {
     cacheWritePromptTokens?: number;
   };
   /**
-   * 服务商报的结束原因：length 是在输出上限处停下（正文可能不完整），不在前四种里的原样值记 other（用 {@link finishReasonOf}
-   * 翻译）。服务商没报时没有这个字段——`undefined` 表示不可知，消费方认截断只看 `'length'`，不按用量或内容去猜
+   * 服务商按各自协议归一化的结束原因，未报告时省略，无法归类时为 other。
+   * length 表示在输出上限处停下，正文可能不完整。消费方只据此认截断，不按用量或内容去猜。
    */
   finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
   /** 服务商要随这条回复原样带回的数据，调用方把回复作为 assistant 消息再交给同一个服务商时写进它的 replay */
@@ -96,9 +96,8 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'] {
 //   - 每个条目携带该模型声明的能力
 //   - `resolveLLMModel(llm, ref, ['vision'])` 按条目业务句柄上的元数据 `use.capabilities` 直接命中合适 model
 //     （消费方过滤，不是 DI 选择）
-//   - ChatModelRequest 不含 model/provider 字段：entry 已绑定具体 (provider, model)
 
-/** Per-model chat request：不再含 model/provider —— entry 已绑定。 */
+/** 条目已绑定模型与服务商，请求不含 model 和 provider 字段。 */
 export interface ChatModelRequest {
   messages: Message[];
   tools?: ToolDefinition[];
@@ -270,8 +269,8 @@ export function tokenUsage(
 }
 
 /**
- * 给登记的模型包上记账：chat 拿到用量、chatStream 结束时报过用量（取最后一次报的），就发一次 `llm:usage`，不等监听器。
- * 服务商登记模型时套一层，`provide(llm, metered(model, events), { entryId })`，自己的 chat 与 chatStream 不用管记账。
+ * chat 返回或抛出 ChatFailureWithUsage 时、chatStream 结束时，按最后报告的用量发一次 llm:usage，不等监听器。
+ * finalUsageOnly 只向流的调用方交出 done 块里的用量，记账仍取最后报告的用量。
  * 记账时校验模型报告的用量。输入和输出都为非负有限数才记账，缓存命中无效时省略，超过输入时按输入计。
  */
 export function metered(
@@ -363,8 +362,8 @@ function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
 /**
  * 给登记的模型包上瞬时失败的重试：调用抛出 {@link TransientError} 时，等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误；
  * 别的错误照原样抛出。等的时候 request.signal 中止即以它的中止原因结束。chatStream 只在这一次还没往外交出带内容的块时重发（只报
- * 思考起止的 hiddenReasoning 不算），交出之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
- * `provide(llm, metered(retrying(model, events), events), { entryId })`，没成的几次不记账。
+ * 思考起止的 hiddenReasoning 和只报用量的块不算），交出之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
+ * `provide(llm, metered(retrying(model, events), events), { entryId })`，重发时丢弃上一次的用量。
  * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
  * 又失败或等的时候中止时以 error 结束
  */
@@ -373,10 +372,10 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
     if (request.sessionId === undefined) return;
     void events.emit('session:step', { sessionId: request.sessionId, stepId, kind: 'llm-retry', status, text });
   };
-  /** 第 attempt 次（从 0 数）的失败：能重发时报一步、等完，交回这一步的 id；不能重发时抛出它 */
-  const retry = async (request: ChatModelRequest, attempt: number, err: unknown): Promise<string> => {
+  /** 第 attempt 次（从 0 数）的失败：能重发时报一步、等完，交回这一步的 id；不能重发时返回 undefined */
+  const retry = async (request: ChatModelRequest, attempt: number, err: unknown): Promise<string | undefined> => {
     const delay = RETRY_DELAYS_MS[attempt];
-    if (delay === undefined || !isTransient(err)) throw err;
+    if (delay === undefined || !isTransient(err)) return;
     const stepId = crypto.randomUUID();
     report(request, stepId, 'start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
     try {
@@ -399,6 +398,7 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
         } catch (err) {
           if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
           step = await retry(request, attempt, err);
+          if (!step) throw err;
         }
       }
     },
@@ -408,19 +408,40 @@ export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMMode
         let step: string | undefined;
         for (let attempt = 0; ; attempt++) {
           let yielded = false;
+          let pending: ChatStreamChunk | undefined;
           try {
             for await (const chunk of chatStream.call(model, request)) {
+              yielded ||= Boolean(
+                chunk.done ||
+                  chunk.contentDelta ||
+                  chunk.reasoningDelta ||
+                  chunk.toolCallProgress ||
+                  chunk.toolCalls?.length,
+              );
+              // 用量是累计值。首次交付前只暂存本次的最新用量，重发时随本次尝试一起丢弃。
+              if (!yielded && chunk.usage) {
+                pending = chunk;
+                continue;
+              }
               if (step) report(request, step, 'done', t('retryRecovered'));
               step = undefined;
-              if (chunk.hiddenReasoning === undefined) yielded = true;
+              if (yielded && pending) {
+                yield pending;
+                pending = undefined;
+              }
               yield chunk;
             }
             if (step) report(request, step, 'done', t('retryRecovered'));
+            if (pending) yield pending;
             return;
           } catch (err) {
             if (yielded) throw err;
             if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
             step = await retry(request, attempt, err);
+            if (!step) {
+              if (pending) yield pending;
+              throw err;
+            }
           }
         }
       },

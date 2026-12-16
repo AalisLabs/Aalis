@@ -295,11 +295,7 @@ export default definePlugin({
             toolGroups: TOOL_GROUPS,
           }) === null;
         const keep = (take: AccessVerdict) => take.ok && (wide || take.inRange);
-        const records = await queryRecent(callCtx.sessionId, keep, {
-          limit: args.limit as number | undefined,
-          maxAgeMinutes: args.maxAgeMinutes as number | undefined,
-          perSessionLimit: args.perSessionLimit as number | undefined,
-        });
+        const records = await queryRecent(callCtx.sessionId, keep, args);
         if (records.length === 0) return '（最近没有可取的消息：能取哪些会话按会话管理的跨会话规则）';
         return formatRecords(records);
       },

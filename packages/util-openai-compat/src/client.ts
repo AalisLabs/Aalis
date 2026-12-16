@@ -112,14 +112,11 @@ const { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverI
 
 // ===== 线上格式 =====
 
-type APIMessageContent =
-  | string
-  | null
-  | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+type APIMessagePart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
 interface APIMessage {
   role: string;
-  content: APIMessageContent;
+  content: string | null | APIMessagePart[];
   reasoning_content?: string | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
@@ -335,8 +332,11 @@ export class CompatClient {
       throw this.requestError(err, request, startedAt);
     }
 
-    if (!response.ok) throw this.apiError(response.status, text, model, level);
+    return this.parseReply(response, text, model, level);
+  }
 
+  private parseReply(response: Response, text: string, model: string, level: string | undefined): ChatResponse {
+    if (!response.ok) throw this.apiError(response.status, text, model, level);
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
     if (hasResponseError(data?.error)) throw this.streamError(text);
@@ -409,17 +409,20 @@ export class CompatClient {
     try {
       response = await this.post(body, request, timer);
     } catch (err) {
-      clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
+    } finally {
+      clearTimeout(slowConnectTimer);
     }
-    clearTimeout(slowConnectTimer);
     this.logger.debug(`${provider} 响应头到达: status=${response.status}, 耗时 ${Date.now() - reqStart}ms`);
 
-    if (!response.ok) {
-      const errorText = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
+    const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    if (!response.ok || mediaType === 'application/json') {
+      const text = await responseText(response, requestSignal(request, this.activation)).catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
-      throw this.apiError(response.status, errorText, model, level);
+      const { content, reasoningContent, ...result } = this.parseReply(response, text, model, level);
+      yield { ...result, contentDelta: content ?? '', reasoningDelta: reasoningContent ?? '', done: true };
+      return;
     }
 
     const ids = new Set<string>();
@@ -574,7 +577,7 @@ export class CompatClient {
     const images =
       msg.images && msg.images.length > 0 && msg.role === 'user' ? await this.inlineImages(msg.images, request) : [];
     if (images.length > 0) {
-      const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = [];
+      const parts: APIMessagePart[] = [];
       if (msg.content) {
         parts.push({ type: 'text', text: msg.content });
       }
