@@ -207,6 +207,10 @@ export type ToolDisplay =
 /**
  * 已注册的工具：函数声明 + 处理器 + 权限声明/分组元信息。
  * handler 返回字符串即纯文本结果；需要交图给主模型时返回 {@link ToolExecutionResult}。
+ *
+ * handler 收到的 args 合得上 definition 里的参数表：执行器在过守卫之前核各层的 `type`、`enum`、`items`、`properties` 与
+ * `required`，以及最外层的 `additionalProperties: false`，合不上的当场拒绝、不代为转换，错误文字说清是哪一处。参数表别的
+ * 关键字（如 `minimum`、`maxLength`）不核，由 handler 自己管。
  */
 export interface RegisteredTool {
   definition: ToolDefinition;

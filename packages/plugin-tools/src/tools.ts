@@ -600,7 +600,7 @@ export class ToolRegistry implements ToolService {
       };
     }
 
-    // 参数 schema 校验：检测缺失必填项 / 多余未知键（LLM 写错参数名时给出明确提示）
+    // 对着参数表核：缺的、多的、类型不对的当场拒绝，错误文字说清是哪一处，模型照着改
     const schemaError = validateToolArgs(toolName, tool.definition, toolArgs);
     if (schemaError) {
       this.logger.warn(`工具 ${toolName} 参数校验失败: ${schemaError}`);
@@ -824,29 +824,58 @@ function takeFlags(
   };
 }
 
+/** JSON Schema 的类型词各收什么值 */
+const TYPES: ReadonlyMap<unknown, (value: unknown) => boolean> = new Map([
+  ['string', value => typeof value === 'string'],
+  ['number', value => typeof value === 'number'],
+  ['integer', Number.isInteger],
+  ['boolean', value => typeof value === 'boolean'],
+  ['object', isRecord],
+  ['array', Array.isArray],
+  ['null', value => value === null],
+]);
+
 /**
- * 轻量工具参数校验：
- * - 检测 required 字段是否缺失
- * - 当 additionalProperties === false 时，检测不在 properties 里的多余键
- *
- * 返回错误字符串（有问题时），或 null（通过）。
+ * 一个值与它的写法的出入。只认 type、enum、items、properties 与 required：properties 与 required 只管对象，items 只管数组，
+ * 数组只报第一个合不上的元素。写法认不出的（不认识的类型词、按位次写的 items、有对象的 enum）不核
  */
-function validateToolArgs(toolName: string, definition: ToolDefinition, args: Record<string, unknown>): string | null {
-  // 登记时已确认参数表带 properties（见 register 里保留参数的检查）
-  const { properties, required, additionalProperties } = definition.function.parameters;
-
-  const errors: string[] = [];
-
-  // 必填项缺失
-  for (const key of required ?? []) {
-    if (!(key in args)) {
-      errors.push(`缺少必填参数 "${key}"`);
+function mismatches(schema: unknown, value: unknown, at: string): string[] {
+  if (!isRecord(schema)) return [];
+  const hint = value === null ? '；不用的可选参数不要写' : '';
+  const words = [schema.type].flat();
+  if (!words.some(word => TYPES.get(word)?.(value) ?? true)) return [`参数 "${at}" 要是 ${words.join(' 或 ')}${hint}`];
+  const options: unknown = schema.enum;
+  if (Array.isArray(options) && !options.some(option => option === value || (option && typeof option === 'object'))) {
+    return [`参数 "${at}" 只能是 ${options.map(option => JSON.stringify(option)).join('、')}${hint}`];
+  }
+  if (Array.isArray(value)) {
+    for (const [i, item] of value.entries()) {
+      const found = mismatches(schema.items, item, `${at}[${i}]`);
+      if (found.length > 0) return found;
     }
   }
+  if (!isRecord(value)) return [];
+  const { properties, required } = schema;
+  const nameOf = (key: string) => (at ? `${at}.${key}` : key);
+  // 值是 undefined 的当没写
+  const given = new Map(Object.entries(value).filter(([, item]) => item !== undefined));
+  const missing = Array.isArray(required) ? required.filter(key => !given.has(key)) : [];
+  return [
+    ...missing.map(key => `缺少必填参数 "${nameOf(key)}"`),
+    ...(isRecord(properties) ? Object.entries(properties) : []).flatMap(([key, item]) =>
+      given.has(key) ? mismatches(item, given.get(key), nameOf(key)) : [],
+    ),
+  ];
+}
 
-  // 多余/未知参数（仅在 additionalProperties: false 时）
-  if (additionalProperties === false) {
-    const knownKeys = Object.keys(properties);
+/** 参数合不合参数表（见 {@link mismatches}），另在 additionalProperties 是 false 时查多出来的键；合得上时是 null */
+function validateToolArgs(toolName: string, definition: ToolDefinition, args: Record<string, unknown>): string | null {
+  const { parameters } = definition.function;
+  const errors = mismatches(parameters, args, '');
+
+  if (parameters.additionalProperties === false) {
+    // 登记时已确认参数表带 properties（见 register 里保留参数的检查）
+    const knownKeys = Object.keys(parameters.properties);
     const extraKeys = Object.keys(args).filter(k => !knownKeys.includes(k));
     if (extraKeys.length > 0) {
       errors.push(

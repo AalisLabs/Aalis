@@ -72,6 +72,14 @@ interface RegisteredTool {
 }
 ```
 
+处理函数收到的 `args` 合得上参数表，不用自己再核类型。执行器在过守卫与出审批卡之前对着 `definition.function.parameters` 核一遍，合不上的当场拒绝，错误文字说清是哪一处（如 `参数 "edits[0].oldText" 要是 string`），模型照着改：
+
+- 核的是各层的 `type`（可以写几个）、`enum`、`items`、`properties` 与 `required`，以及最外层的 `additionalProperties: false`。别的关键字不核（如 `minimum`、`maxLength`、`pattern`、`anyOf`），由处理函数自己管。
+- 不代为转换：要数字的给 `"5"`，拒绝。`integer` 收 `5.0`，不收 `5.5`；`number` 收整数。
+- 可选的参数写成 `null` 也拒绝，除非 `type` 或 `enum` 里有 `null`；不认 `nullable`。值是 `undefined` 的当没写。
+- 写法认不出的不核：不认识的类型词、按位次写的 `items`、有对象的 `enum`。
+- 经 MCP 接来的工具同样核，参数表是远端给的那份。
+
 `folder`：登记来自本机的一个文件夹（工具的定义与脚本在里面）时由登记方给出。`dir` 是文件夹的真实路径，工具注册表的工具页上写出它；`remove` 删掉整个文件夹，限场所的另可给 `promote`，把它挪成处处可见的。这两样由 owner 在工具页上点，不经触及判定；做完时登记已按新的样子换好（删掉的撤回，挪走的换成处处可见的一条），做不成时抛错，原因显示给 owner。`getAll()` 不交出它。挪成处处可见的之后 alias 随之变了（alias 由登记方与场所算出），各层按旧 alias 写的开关不再指它。
 
 `OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，各项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。

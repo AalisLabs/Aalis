@@ -1360,7 +1360,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
     }
   });
 
-  it.each([-5, 0, 2.5])('maxLength 为 %s：按失败报「要是正整数」', async maxLength => {
+  it.each([-5, 0])('maxLength 为 %s：按失败报「要是正整数」', async maxLength => {
     const fx = await setup();
     try {
       const toolService = await fx.tools();
