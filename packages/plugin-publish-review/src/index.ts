@@ -122,13 +122,32 @@ export default definePlugin({
     const destination = (id?: string) => selectDestination(entries(), preferred(), id);
     const currentSite = (id: string, identity: string) =>
       checkedSite(entries, id, identity, '目的地已变化，请重新操作').management;
-    /** 下线之后删掉主人记录；删不掉只记 warn：版本对不上作品站的记录本来就不算 */
-    const forgetHolders = (identity: string, name: string) =>
-      storage.use.own.delete(holdingPath(identity, name)).catch(err => {
-        if (!isStorageNotFound(err))
-          logger.use.warn(`作品 ${name} 已下线，主人记录没有删掉：${err instanceof Error ? err.message : String(err)}`);
+    // 站点可能先公开或删掉一版，再交回结果。同一作品的发布与下线依次做，各自连同主人记录；判主人时等前面的做完
+    const changing = new Map<string, Promise<unknown>>();
+    const waitForChange = (path: string) => Promise.allSettled([changing.get(path)]);
+    async function change<T>(path: string, work: () => Promise<T>): Promise<T> {
+      const current = waitForChange(path).then(work);
+      changing.set(path, current);
+      try {
+        return await current;
+      } finally {
+        if (changing.get(path) === current) changing.delete(path);
+      }
+    }
+    /** 下线一件作品并删掉主人记录；记录删不掉只记 warn：版本对不上作品站的记录本来就不算 */
+    const takeDown = (identity: string, name: string, unpublish: () => Promise<void>) => {
+      const path = holdingPath(identity, name);
+      return change(path, async () => {
+        await unpublish();
+        await storage.use.own.delete(path).catch(err => {
+          if (!isStorageNotFound(err))
+            logger.use.warn(
+              `作品 ${name} 已下线，主人记录没有删掉：${err instanceof Error ? err.message : String(err)}`,
+            );
+        });
       });
-    registerWorksPage(webui.use, entries, preferred, forgetHolders);
+    };
+    registerWorksPage(webui.use, entries, preferred, takeDown);
     lifecycle.use.onDispose(createUploadPage(webui.use, entries, preferred));
     // 更新与下线按作品的主人判：说明交给权限的实现列出
     if (contributions.present)
@@ -138,14 +157,10 @@ export default definePlugin({
         rule: t('workScopeRule'),
       });
 
-    // 站点可能先公开新版本，再交回发布结果。同一作品的下一次判定要等发布者记完主人。
-    const publishing = new Map<string, Promise<string>>();
-    const waitForPublish = (path: string) => Promise.allSettled([publishing.get(path)]);
-
     /** 这件作品现在的主人：记录的版本是 version 时才算 */
     async function holdersOf(path: string, version: string): Promise<Holders | undefined> {
       // 查询版本期间也可能有发布开始，站点已经返回的版本仍要等主人写入。
-      await waitForPublish(path);
+      await waitForChange(path);
       let raw: string;
       try {
         raw = String(await storage.use.own.readFile(path, 'utf8'));
@@ -245,14 +260,15 @@ export default definePlugin({
         const entry = destination(id);
         const { identity } = entry.use.management;
         const path = holdingPath(identity, name);
-        await waitForPublish(path);
+        await waitForChange(path);
         const before = await currentSite(entry.id, identity).get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
         const holders = await holdersOf(path, before.version);
         const verdict = await ctx.approveFor([workJudgment(holders)]);
         if (!verdict.ok) throw new Error(toSource(verdict.reason));
-        await currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal);
-        await forgetHolders(identity, name);
+        await takeDown(identity, name, () =>
+          currentSite(entry.id, identity).unpublish(name, before.version, ctx.signal),
+        );
         return JSON.stringify({ removed: before.url });
       },
       { touches: ['work:operate'] },
@@ -270,7 +286,7 @@ export default definePlugin({
       // 这个目的地发不了这个名字的（如与生产分支同名），交判定、读文件之前就拒
       await entry.use.urlOf(name, ctx.signal);
       const path = holdingPath(initialIdentity, name);
-      if (mode === 'update') await waitForPublish(path);
+      if (mode === 'update') await waitForChange(path);
       const before = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
       if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
       if (mode === 'update' && (!before || before.version !== expectedVersion))
@@ -308,7 +324,7 @@ export default definePlugin({
         read.push({ path: file.rel, bytes });
       }
 
-      const current = waitForPublish(path).then(async () => {
+      return change(path, async () => {
         ctx.signal?.throwIfAborted();
         const latest = await currentSite(entry.id, initialIdentity).get(name, ctx.signal);
         if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
@@ -323,12 +339,6 @@ export default definePlugin({
         if (owners?.length) await recordHolders(path, name, owners, published.version);
         return JSON.stringify({ url: published.url, files: read.length });
       });
-      publishing.set(path, current);
-      try {
-        return await current;
-      } finally {
-        if (publishing.get(path) === current) publishing.delete(path);
-      }
     }
 
     const fileRule =

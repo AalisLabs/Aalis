@@ -93,7 +93,8 @@ async function installReview(local?: LocalFiles, beforeSave?: () => Promise<void
   onTestFinished(stop);
   let actions!: Record<string, { handler: (arg: object) => Promise<string> }>;
   const tools = new Map<string, (args: object, ctx: object) => Promise<string>>();
-  const saved: Array<{ people: string[]; version: string }> = [];
+  /** 主人记录每次写下的内容，删掉记 undefined */
+  const saved: Array<{ people: string[]; version: string } | undefined> = [];
   const createReadStream = vi.fn(async (): Promise<Iterable<Buffer>> => [Buffer.from('a')]);
   const url = 'https://example.invalid/';
   let remote: string | undefined;
@@ -149,7 +150,9 @@ async function installReview(local?: LocalFiles, beforeSave?: () => Promise<void
           },
         own: {
           readFile: async () => JSON.stringify(saved.at(-1) ?? {}),
-          delete: async () => {},
+          delete: async () => {
+            saved.push(undefined);
+          },
           writeFile: async (_path: string, text: string) => {
             await beforeSave?.();
             saved.push(JSON.parse(text));
@@ -387,6 +390,24 @@ it.each(operations.slice(1))('%s 等同名作品可见且主人写入后才查�
   expect(await next).toEqual(expect.any(String));
   if (tool === 'site_unpublish') expect(management.unpublish).toHaveBeenCalledWith(work.name, work.version, undefined);
   else expect(saved.at(-1)).toEqual({ version: 'created', people: ['test:author'] });
+});
+
+it('下线的回执没到时同名新建排在后面，下线的收尾不删新作品的主人记录', async () => {
+  const { call, saved, management } = await installReview();
+  const ack = deferred();
+  management.get.mockResolvedValue({ name: 'work', version: '1', url: 'https://example.invalid/' });
+  management.unpublish.mockImplementationOnce(async () => {
+    management.get.mockResolvedValue(undefined);
+    await ack.promise;
+  });
+  const removing = call('site_unpublish', { name: 'work' });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(management.unpublish).toHaveBeenCalledOnce();
+  const creating = call('site_publish', { name: 'work', path: '/demo' }, [{ platform: 'test', userId: 'author' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  ack.resolve();
+  await Promise.all([removing, creating]);
+  expect(saved.at(-1)).toEqual({ people: ['test:author'], version: 'created' });
 });
 
 it.each(operations.slice(1))('%s 等待同一作品发布时目的地撤下，不再查询原站', async (tool, args) => {
