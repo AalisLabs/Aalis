@@ -305,6 +305,12 @@ function computeIRR(cashflows: number[]): number | null {
     }
     if (Math.abs(dnpv) < 1e-15) return null;
     const newRate = rate - npv / dnpv;
+    if (newRate <= -1) {
+      // 折现因子须为正。折半步长再小也不能当作牛顿法收敛。
+      rate = (rate - 1) / 2;
+      if (rate === -1) return null;
+      continue;
+    }
     // 导数溢出成无穷时步长是有限数除以无穷、成了 0，看着像收敛：这时算不出，不把当前利率当结果交回。npv 不是有限数时步长
     // 也不是有限数，不会落进这里
     if (Math.abs(newRate - rate) < 1e-10) return Number.isFinite(dnpv) ? newRate : null;

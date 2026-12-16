@@ -1,6 +1,6 @@
 import type { Network } from '@aalis/api-network';
 import type { BoundTools } from '@aalis/api-tools';
-import type { MediaFormatName } from '@aalis/util-file-signature';
+import { completeImageSize, type MediaFormatName } from '@aalis/util-file-signature';
 import {
   AlignmentType,
   BorderStyle,
@@ -23,7 +23,7 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -109,7 +109,7 @@ type DocPresetName = keyof typeof DOC_PRESETS;
  * 修复 agent 传 "第一行\n第二行" 时 Word 渲染为同一行的问题。
  */
 function splitTextToRuns(text: string, runOpts: Omit<IRunOptions, 'text' | 'break'>): TextRun[] {
-  const lines = text.split(/\r\n?|\n/);
+  const lines = xmlText(text).split(/\r\n?|\n/);
   return lines.map(
     (line, i) =>
       new TextRun({
@@ -196,7 +196,7 @@ export function registerDocxTools(
           defaultFontFamily: defaults.defaultFont || preset?.defaultFontFamily,
           defaultFontSize: defaults.defaultFontSize || preset?.defaultFontSize,
           defaultColor: defaults.defaultColor || undefined,
-          paragraphDefaults: { ...(preset?.paragraphDefaults ?? {}) },
+          paragraphDefaults: { ...preset?.paragraphDefaults },
         },
       };
       // 存储元数据，最终 save 时构建 Document
@@ -223,7 +223,7 @@ export function registerDocxTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             text: { type: 'string', description: '标题文本' },
-            level: { type: 'number', description: '标题级别 1-6，默认 1' },
+            level: { type: 'integer', description: '标题级别 1-6，默认 1' },
             alignment: { type: 'string', enum: ['left', 'center', 'right'], description: '对齐方式' },
           },
           required: ['docId', 'text'],
@@ -235,8 +235,10 @@ export function registerDocxTools(
       type HeadingArgs = { docId: string; text: string; alignment?: string; level?: number };
       const { docId, text, alignment, level = 1 } = args as HeadingArgs;
       const { state } = documentOf(docId);
+      const heading = headingMap[level];
+      if (!heading) throw new Error('标题级别须为 1 到 6 的整数');
       const para = new Paragraph({
-        heading: headingMap[level] || HeadingLevel.HEADING_1,
+        heading,
         alignment: alignment ? alignMap[alignment] : undefined,
         children: splitTextToRuns(text, {
           font: state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined,
@@ -327,7 +329,7 @@ export function registerDocxTools(
       const defaultFontOpt = state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined;
       const defaultSizeHalf = state.styles.defaultFontSize ? state.styles.defaultFontSize * 2 : undefined;
 
-      if (parts) {
+      if (parts?.length) {
         for (const r of parts) {
           const runOpts = {
             bold: r.bold,
@@ -474,8 +476,11 @@ export function registerDocxTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             source: { type: 'string', description: '图片网址，或本机的绝对路径、相对当前目录的路径' },
-            width: { type: 'number', description: '宽度（像素），默认 400' },
-            height: { type: 'number', description: '高度（像素），默认按比例' },
+            width: {
+              type: 'number',
+              description: '宽度（像素），默认 400。只给高度且能读出尺寸时按原图比例计算',
+            },
+            height: { type: 'number', description: '高度（像素），默认按原图比例计算，读不出尺寸时用 300' },
             alignment: { type: 'string', enum: ['left', 'center', 'right'] },
           },
           required: ['docId', 'source'],
@@ -491,8 +496,9 @@ export function registerDocxTools(
       const { buffer, format } = await loadImage(local, network, source, callCtx);
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
-      const width = w || 400;
-      const height = h || 300;
+      const size = w && h ? null : completeImageSize(buffer);
+      const width = w || (h && size ? (h * size.width) / size.height : 400);
+      const height = h || (size ? (width * size.height) / size.width : 300);
 
       const para = new Paragraph({
         alignment: alignment ? alignMap[alignment] : AlignmentType.CENTER,
@@ -594,7 +600,7 @@ export function registerDocxTools(
       state.sections.push(
         new Paragraph({
           heading: HeadingLevel.HEADING_1,
-          children: [new TextRun({ text: title || '目录' })],
+          children: splitTextToRuns(title || '目录', {}),
         }),
       );
       state.sections.push(
@@ -718,15 +724,14 @@ export function registerDocxTools(
         headers.default = new Header({
           children: [
             new Paragraph({
-              alignment: alignMap[String(meta.headerAlignment || 'center')],
-              children: [new TextRun({ text: String(meta.headerText), italics: true, size: 18 })],
+              alignment: alignMap[String(meta.headerAlignment)],
+              children: splitTextToRuns(String(meta.headerText), { italics: true, size: 18 }),
             }),
           ],
         });
       }
       if (meta.footerText || meta.showPageNumber) {
-        const footerChildren: TextRun[] = [];
-        if (meta.footerText) footerChildren.push(new TextRun({ text: String(meta.footerText), size: 18 }));
+        const footerChildren = meta.footerText ? splitTextToRuns(String(meta.footerText), { size: 18 }) : [];
         // 页码是 Word 域，打开时按所在页渲染；与页脚文字同处一行时用分隔符隔开
         if (meta.showPageNumber) {
           if (meta.footerText) footerChildren.push(new TextRun({ text: ' | ', size: 18 }));
@@ -735,7 +740,7 @@ export function registerDocxTools(
         footers.default = new Footer({
           children: [
             new Paragraph({
-              alignment: alignMap[String(meta.footerAlignment || 'center')],
+              alignment: alignMap[String(meta.footerAlignment)],
               children: footerChildren,
             }),
           ],
@@ -743,8 +748,8 @@ export function registerDocxTools(
       }
 
       const doc = new Document({
-        title: meta.title ? String(meta.title) : undefined,
-        creator: meta.author ? String(meta.author) : author,
+        title: meta.title ? xmlText(String(meta.title)) : undefined,
+        creator: xmlText(meta.author ? String(meta.author) : author),
         numbering: {
           config: [true, false].map(ordered => ({
             reference: listReference(ordered),

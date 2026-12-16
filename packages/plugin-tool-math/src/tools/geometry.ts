@@ -215,8 +215,11 @@ export function registerGeometryTools(tools: BoundTools): void {
           if (l1.length !== 3 || l2.length !== 3) {
             return JSON.stringify({ error: '需要 line1=[a,b,c] 和 line2=[a,b,c]，表示 ax+by+c=0' });
           }
-          const det = l1[0] * l2[1] - l2[0] * l1[1];
-          if (finite(det) === 0) return JSON.stringify({ error: '两直线平行或重合' });
+          const a = l1[0] * l2[1];
+          const b = l2[0] * l1[1];
+          const det = finite(a - b);
+          if (Math.abs(det) <= Math.max(Math.abs(a), Math.abs(b)) * Number.EPSILON * 4)
+            return JSON.stringify({ error: '两直线平行或重合' });
           const x = (l1[1] * l2[2] - l2[1] * l1[2]) / det;
           const y = (l2[0] * l1[2] - l1[0] * l2[2]) / det;
           return resultJson({ intersection: [x, y] });

@@ -487,7 +487,11 @@ function runBrowserTools(caps: Caps): void {
       pending.requested = true;
       const opened = context.newPage({ type: 'window' });
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
-      const page = await abortable(opened, signal).catch((err: unknown) => {
+      let page: Page;
+      try {
+        page = await abortable(opened, signal);
+        if (holder.current !== b) throw new Error('开页失败，浏览器已换代');
+      } catch (err) {
         closingLate = true;
         void opened
           .then(
@@ -497,7 +501,7 @@ function runBrowserTools(caps: Caps): void {
           .catch(err => logger.warn('关闭迟到的页面失败', err))
           .finally(() => opening.delete(pending));
         throw err;
-      });
+      }
       // 开页途中会话被删：删除时已关掉它的上下文，这一页随之关闭，不登记
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       page.setDefaultTimeout(config.defaultTimeout);
@@ -903,7 +907,7 @@ function runBrowserTools(caps: Caps): void {
         return await usePage(pageId, slot, callCtx.signal, async send => {
           const links = await send('evaluate', () =>
             slot.page.evaluate((max: number) => {
-              const anchors = Array.from(document.querySelectorAll('a[href]'));
+              const anchors = Array.from(document.querySelectorAll('a[href], svg a[xlink\\:href]'));
               return anchors.slice(0, max).map(a => {
                 const html = a instanceof HTMLAnchorElement;
                 const text = html ? a.innerText : a.textContent;
@@ -911,7 +915,7 @@ function runBrowserTools(caps: Caps): void {
                   text: Array.from((text ?? '').trim())
                     .slice(0, 100)
                     .join(''),
-                  href: html ? a.href : a.getAttribute('href'),
+                  href: html ? a.href : (a.getAttribute('href') ?? a.getAttribute('xlink:href')),
                 };
               });
             }, limit),
@@ -953,7 +957,7 @@ function runBrowserTools(caps: Caps): void {
         return JSON.stringify({ ok: true });
       } catch (err) {
         if (!callCtx.signal?.aborted || pages.has(pageId)) return failed(err);
-        return JSON.stringify(stoppedReport(callCtx.signal?.reason, ['close'], true));
+        return JSON.stringify(stoppedReport(callCtx.signal.reason, ['close'], true));
       }
     },
   });

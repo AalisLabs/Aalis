@@ -78,6 +78,17 @@ it('回归与比例式返回算出的数值', async () => {
   });
   expect(await calculate('equation', { operation: 'proportion', a: 2, b: 3, c: 4 })).toMatchObject({ x: 6 });
 });
+it('内部收益率的迭代保持折现因子为正', async () => {
+  const out = await calculate('financial', { operation: 'irr', cashflows: [-100, 45, 5] });
+  expect(out.irr).toBeCloseTo((45 + Math.sqrt(4025)) / 200 - 1, 10);
+});
+it('牛顿步恰好落在负一时仍能求出内部收益率', async () => {
+  const out = await calculate('financial', { operation: 'irr', cashflows: [-20, 11] });
+  expect(out.irr).toBeCloseTo(-0.45, 10);
+});
+it('内部收益率与负一的距离小到无法表示时不返回伪根', async () => {
+  expect(await calculate('financial', { operation: 'irr', cashflows: [-1e20, 1] })).toHaveProperty('error');
+});
 it('金融计算按操作选用本金与终值，月数取最近的整数', async () => {
   const run = (operation: string) =>
     calculate('financial', {
@@ -216,6 +227,12 @@ it.each([
   ['geometry', { operation: 'triangle_area', a: 1, b: 1, c: 2 }],
   ['geometry', { operation: 'triangle_area', point1: [1, 1], point2: [2, 2], point3: [3, 3] }],
   ['geometry', { operation: 'circle', radius: 1e300 }],
+  ['geometry', { operation: 'circle', radius: 0 }],
+  ['geometry', { operation: 'sphere', radius: 0 }],
+  ['geometry', { operation: 'cylinder', radius: 0, height: 1 }],
+  ['geometry', { operation: 'cylinder', radius: 1, height: 0 }],
+  ['geometry', { operation: 'cone', radius: 0, height: 1 }],
+  ['geometry', { operation: 'cone', radius: 1, height: 0 }],
   ['equation', { operation: 'linear' }],
   ['statistics', { operation: 'linear_regression', data: [1, 1], data2: [1, 2] }],
   ['statistics', { operation: 'correlation', data: [1, 2], data2: [1, Number.NaN] }],
@@ -266,6 +283,7 @@ it.each([
   [-1e100, 0, 'x', 0],
   [-1e100, 1e100, 'x', 0],
   [0, 4, 'x-1', 1],
+  [0, 1, 'x-1e-18', 1e-18],
 ])('二分法保留右端点和内点根，区间 %s 到 %s', async (a, b, expression, root) => {
   expect(await calculate('calculus', { operation: 'find_root', method: 'bisection', a, b, expression })).toMatchObject({
     root,
@@ -369,10 +387,24 @@ it('三边和顶点都能确定直角三角形的面积', async () => {
     expect(await calculate('geometry', { operation: 'triangle_area', ...args })).toMatchObject({ area: 6 });
 });
 
-it('直线系数缩小后交点不变', async () => {
-  expect(
-    await calculate('geometry', { operation: 'line_intersection', line1: [1e-18, 0, -2e-18], line2: [0, 1, -3] }),
-  ).toEqual({ intersection: [2, 3] });
+it('成比例的十进制系数有舍入误差时仍判为平行线', async () => {
+  const out = await calculate('geometry', {
+    operation: 'line_intersection',
+    line1: [0.1, 0.3, 1],
+    line2: [0.3, 0.9, 2],
+  });
+  expect(out.error).toMatch(/平行/);
+});
+it('直线系数缩小或两条直线交换顺序后交点不变', async () => {
+  const x = [1e-18, 0, -2e-18];
+  const y = [0, 1, -3];
+  for (const [line1, line2] of [
+    [x, y],
+    [y, x],
+  ])
+    expect(await calculate('geometry', { operation: 'line_intersection', line1, line2 })).toEqual({
+      intersection: [2, 3],
+    });
 });
 
 it('线性关系的相关系数、斜率和截距分别按定义交回', async () => {
@@ -553,6 +585,13 @@ it.each([
   ['mod(0,7)', 0],
 ])('取模保留除数的符号 %s', async (expression, result) => {
   expect(await calculate('eval', { expression })).toMatchObject({ result });
+});
+it.each([
+  ['circle', { diameter: 6, area: 9 * Math.PI }],
+  ['sphere', { surfaceArea: 36 * Math.PI, volume: expect.closeTo(36 * Math.PI, 12) }],
+  ['cylinder', { volume: 36 * Math.PI, lateralArea: 24 * Math.PI }],
+] as const)('%s 按半径和所需的高度计算', async (operation, expected) => {
+  expect(await calculate('geometry', { operation, radius: 3, height: 4 })).toMatchObject(expected);
 });
 it('直圆锥斜高应满足勾股定理，允许浮点舍入', async () => {
   const args = { operation: 'cone', radius: 3, height: 4 };

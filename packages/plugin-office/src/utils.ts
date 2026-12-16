@@ -5,6 +5,13 @@ import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
 import type { DocSessionManager } from './session.js';
 
+/** XML 1.0 的字符范围按码点判断，保留完整的代理对。竖直制表与换页表示换行。 */
+export function xmlText(text: string): string {
+  return text.replace(/[^\t\n\r\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, ch =>
+    ch === '\v' || ch === '\f' ? '\n' : '',
+  );
+}
+
 /** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
 export interface OfficeLocal {
   readonly reach: ReachService;

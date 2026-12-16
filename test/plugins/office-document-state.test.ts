@@ -1,17 +1,24 @@
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerDocxTools } from '../../packages/plugin-office/src/tools/docx.js';
 import { registerPdfTools } from '../../packages/plugin-office/src/tools/pdf.js';
 import { registerPptTools } from '../../packages/plugin-office/src/tools/pptx.js';
 import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.js';
+import * as signature from '../../packages/util-file-signature/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { png } from '../fixtures/file-heads.js';
+import { png, sizedPng } from '../fixtures/file-heads.js';
 import { callWithin } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
 import { deferred } from '../helpers/deferred.js';
 
-async function start(kind = 'excel', filename = 'original.xlsx', approve = async () => {}, options = {}) {
+async function start(
+  kind = 'excel',
+  filename = 'original.xlsx',
+  approve = async () => {},
+  options = {},
+  image?: Uint8Array,
+) {
   const writes: string[] = [];
   let saved: Buffer;
   const local = {
@@ -26,7 +33,7 @@ async function start(kind = 'excel', filename = 'original.xlsx', approve = async
     },
     storage: {
       local: () => ({
-        readFile: async () => Buffer.from(png()),
+        readFile: async () => Buffer.from(image ?? png()),
         writeFile: async (path: string, data: Buffer) => {
           saved = data;
           writes.push(path);
@@ -99,15 +106,18 @@ it('PDF 第二行编码失败不应消耗第一行位置', async () => {
   await expect(run('add_text', { text: 'OK\n中' })).rejects.toThrow();
   expect(state.cursorY).toBe(before);
 });
-it('文档工具声明默认颜色的类型和列表、区域、幻灯片的整数参数', async () => {
+it('文档工具声明默认颜色、条件格式比较值的类型和列表、区域、幻灯片的整数参数', async () => {
   const { tools } = await start();
   expect(tools.get('doc_create')!.definition.function.parameters.properties.defaultColor).toMatchObject({
     type: 'string',
   });
-  for (const [name, { definition }] of tools) {
+  expect(tools.get('excel_set_conditional_format')!.definition.function.parameters.properties.values).toMatchObject({
+    items: { type: ['number', 'string'] },
+  });
+  for (const { definition } of tools.values()) {
     const { properties } = definition.function.parameters;
     for (const key of ['startRow', 'startCol', 'count', 'slideNumber', 'level']) {
-      if (key in properties && name !== 'doc_add_heading') expect(properties[key]).toMatchObject({ type: 'integer' });
+      if (key in properties) expect(properties[key]).toMatchObject({ type: 'integer' });
     }
   }
 });
@@ -466,4 +476,136 @@ it.each(['excel', 'pdf', 'ppt', 'doc'])('保存 %s 等待判定期间中止或�
     await expect(run('save', {})).rejects.toThrow();
     expect(writes).toEqual([]);
   }
+});
+
+it('图表系列要求名称、标签和数据值，数据为空或数量不符时不写入幻灯片', async () => {
+  const { run, tools, xml } = await start('ppt');
+  expect(tools.get('ppt_add_chart')!.definition.function.parameters.properties.data).toMatchObject({
+    items: { required: ['name', 'labels', 'values'] },
+  });
+  await run('add_slide', {});
+  await run('add_text', { text: '保留' });
+  const first = { name: '甲', labels: ['一'], values: [1] };
+  for (const data of [
+    [],
+    [first, { name: '乙', labels: [], values: [] }],
+    [first, { name: '乙', labels: ['一'], values: [1, 2] }],
+  ]) {
+    await expect(run('add_chart', { chartType: 'bar', data })).rejects.toThrow(/系列/);
+  }
+  await run('save', {});
+  expect(xml(/slide1\.xml$/)).toContain('保留');
+  expect(xml(/charts\/.*\.xml$/)).toBe('');
+});
+it('标题只接受一到六级整数，省略时写一级', async () => {
+  const { run, xml } = await start('doc');
+  for (const level of [0, 1.5, 7]) await expect(run('add_heading', { level, text: '越界' })).rejects.toThrow(/级别/);
+  await run('add_heading', { text: '默认' });
+  await run('add_heading', { text: '末级', level: 6 });
+  await run('save', {});
+  const body = xml(/document\.xml$/);
+  expect(body).not.toContain('越界');
+  expect(body.match(/Heading\d/g)).toEqual(['Heading1', 'Heading6']);
+});
+it.each(['doc', 'ppt', 'excel'])('%s 将竖直制表和换页写成换行，去除非法 XML 字符并保留扩展汉字', async kind => {
+  const text = '甲\v乙\f丙\0\u0008\u000e\u001f\ud800\ufffe\uffff𠀀丁';
+  const { run, xml } = await start(kind, 'sample', undefined, { author: text, title: text });
+  if (kind === 'doc') {
+    await run('add_paragraph', { text });
+    await run('set_header_footer', { header: text, footer: text });
+    await run('add_toc', { title: text });
+  } else if (kind === 'ppt') {
+    await run('set_master', { name: '自定义', objects: [{ type: 'text', text }] });
+    await run('add_slide', { masterName: '自定义' });
+    await run('add_text', { text });
+    await run('add_shape', { shape: 'ellipse', text });
+    await run('add_table', { headers: [text], rows: [[text]] });
+    await run('add_chart', { chartType: 'bar', title: text, data: [{ name: text, labels: [text], values: [1] }] });
+  } else {
+    await run('add_sheet', { name: text });
+    await run('set_cells', { sheet: text, headers: [text], data: [[text]] });
+    await run('set_formula', { cell: 'B1', formula: `"${text}"` });
+    await run('set_validation', { range: 'A1', type: 'list', values: [text], prompt: text, error: text });
+    await run('set_conditional_format', { range: 'A1', rule: 'containsText', values: [text] });
+  }
+  await run('save', {});
+  const all = xml(/\.xml$/);
+  for (const ch of '\0\u0008\v\f\u000e\u001f\ufffd\ufffe\uffff') expect(all).not.toContain(ch);
+  expect(xml(/core\.xml$/)).toContain('丙𠀀丁');
+  if (kind === 'doc') {
+    const margins = [xml(/header\d*\.xml$/), xml(/footer\d*\.xml$/)];
+    for (const part of [xml(/document\.xml$/), ...margins]) expect(part).toMatch(/甲.*<w:br\/>.*乙.*<w:br\/>.*丙𠀀丁/s);
+    for (const part of margins) expect(part).toContain('w:jc w:val="center"');
+  } else if (kind === 'ppt') expect(xml(/slide1\.xml$/)).toMatch(/甲.*<\/a:p>.*乙.*<\/a:p>.*丙𠀀丁/s);
+  else expect(xml(/sharedStrings\.xml$/)).toContain('甲\n乙\n丙𠀀丁');
+});
+it('合并区域非首格有值时指出所有冲突格，整批不写入', async () => {
+  const { run, cell, xml } = await start();
+  await run('set_cells', { data: [[42]] });
+  await run('merge_cells', { range: 'A1:B1' });
+  await expect(run('set_cells', { data: [[42, 17]] })).rejects.toThrow(/B1/);
+  await run('merge_cells', { range: 'C3:D4' });
+  await expect(
+    run('set_cells', {
+      startRow: 2,
+      startCol: 2,
+      headers: ['表头'],
+      data: [
+        [1, 2, 0],
+        [3, false, '内容'],
+      ],
+    }),
+  ).rejects.toThrow(/D3.*C4.*D4/);
+  expect([cell('B2').value, cell('B3').value, cell('C3').value]).toEqual([null, null, null]);
+  await run('save', {});
+  expect(xml(/sheet1\.xml$/).match(/<v>\d+<\/v>/g)).toEqual(['<v>42</v>']);
+});
+it('合并区域非首格为空时保留首格并照常写相邻单元格', async () => {
+  const { run, cell } = await start();
+  await run('merge_cells', { range: 'B2:D2' });
+  await run('set_cells', { startRow: 2, startCol: 2, data: [[42, null, '', 17]] });
+  expect([cell('B2').value, cell('E2').value]).toEqual([42, 17]);
+});
+it('初始和追加的工作表名都不能超过 31 个字符', async () => {
+  const name = '表'.repeat(31);
+  await expect(start('excel', 'a.xlsx', undefined, { sheetName: `${name}甲` })).rejects.toThrow(/31/);
+  const { run, xml } = await start('excel', 'a.xlsx', undefined, { sheetName: name });
+  await expect(run('add_sheet', { name: '季度汇总'.repeat(8) })).rejects.toThrow(/31/);
+  await run('add_sheet', { name: '甲'.repeat(31) });
+  await run('save', {});
+  const book = xml(/workbook\.xml$/);
+  expect(book.match(/<sheet /g)).toHaveLength(2);
+  expect(book).toContain(name);
+});
+it.each([
+  [png(), { width: 200 }, 200, 200],
+  [sizedPng(3, 2), { width: 150 }, 150, 100],
+  [sizedPng(3, 2), { height: 100 }, 150, 100],
+  [sizedPng(2, 1), {}, 400, 200],
+  [sizedPng(2, 1), { width: 90, height: 100 }, 90, 100],
+  [png().subarray(0, 24), { width: 123 }, 123, 300],
+  [png().subarray(0, 24), { height: 120 }, 400, 120],
+] as const)('文档插图按指定尺寸或原图比例写入，第 %# 组', async (image, size, w, h) => {
+  const { run, xml } = await start('doc', 'a.docx', undefined, {}, image);
+  const readSize = vi.spyOn(signature, 'completeImageSize');
+  onTestFinished(readSize.mockRestore);
+  await run('add_image', { source: 'sample.png', ...size });
+  expect(readSize).toHaveBeenCalledTimes('width' in size && 'height' in size ? 0 : 1);
+  await run('save', {});
+  const extent = xml(/document\.xml$/).match(/<wp:extent cx="(\d+)" cy="(\d+)"/);
+  expect(extent?.slice(1).map(Number)).toEqual([w * 9525, h * 9525]);
+});
+it.each([
+  ['doc', 'add_paragraph', 'runs'],
+  ['ppt', 'add_text', 'richText'],
+])('%s 空富文本数组使用纯文本，有片段时优先使用富文本', async (kind, op, key) => {
+  const { run, xml } = await start(kind);
+  if (kind === 'ppt') await run('add_slide', {});
+  await run(op, { text: '出席名单', [key]: [] });
+  await run(op, { text: '不显示', [key]: [{ text: '姓名\u0001栏' }] });
+  await run('save', {});
+  const body = xml(/document\.xml$|slide1\.xml$/);
+  expect(body).toContain('出席名单');
+  expect(body).toContain('姓名栏');
+  expect(body).not.toContain('不显示');
 });

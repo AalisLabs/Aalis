@@ -38,6 +38,11 @@ const LIMIT = 30_000;
 describe('math_symbolic 交回的结果', () => {
   const { tool } = registered();
 
+  it.each(['', ' \t '])('变量代入拒绝空表达式 %j', async x => {
+    const out = await callWithin(LIMIT, tool, { operation: 'substitute', expression: 'x', scope: { x } });
+    expect(out.error).toMatch(/不能为空/);
+  });
+
   it.each([
     [
       { operation: 'derivative', expression: 'x^2 + sin(x*y)', variable: 'x' },

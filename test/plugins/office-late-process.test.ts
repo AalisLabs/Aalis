@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type ExecResult, processService } from '../../packages/api-process/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type LocalStat, storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { textPdf } from '../fixtures/file-heads.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -26,14 +27,8 @@ describe('office：process 晚于本插件上线', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
-    let convert: Omit<RegisteredTool, 'pluginName'> | undefined;
-    host.provide.use(tools, {
-      register(tool: Omit<RegisteredTool, 'pluginName'>) {
-        if (tool.definition.function.name === 'pdf_convert') convert = tool;
-        return () => {};
-      },
-      registerGroup: () => () => {},
-    } as never);
+    const { handlers, service } = recordTools();
+    host.provide.use(tools, service);
     const deps = localDeps('/w', {
       stat: async (path: string) => ({ path, isDirectory: false }) as LocalStat,
       mkdir: async (path: string) => path,
@@ -45,6 +40,7 @@ describe('office：process 晚于本插件上线', () => {
     host.provide.use(storage, deps.storage as never);
     await registerNetwork(app);
     await app.plugins.register(office, {});
+    const convert = handlers.get('pdf_convert');
     if (!convert) throw new Error('pdf_convert 没有登记');
 
     const commands: string[] = [];
@@ -54,7 +50,7 @@ describe('office：process 晚于本插件上线', () => {
         return { wait: async () => ({ code: 0, signal: null, stdout: '', stderr: '' }) satisfies ExecResult };
       },
     } as never);
-    await convert.handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }));
+    await convert({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }));
     expect(commands).toEqual(['soffice']);
   });
 });

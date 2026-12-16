@@ -313,7 +313,9 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
       expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: trialIsPrime(n) });
       expect(await call({ operation: 'prime_factors', n })).toEqual({ n, factors });
       expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient });
-      expect(await call({ operation: 'divisors', n })).toEqual({ n, divisors });
+      const result = await call({ operation: 'divisors', n });
+      if (n === 0) expect(result.error).toMatch(/无穷/);
+      else expect(result).toEqual({ n, divisors });
       expect(await call({ operation: 'is_perfect', n })).toEqual({
         n,
         isPerfect: n > 0 && divisors.reduce((a, b) => a + b, 0) === 2 * n,

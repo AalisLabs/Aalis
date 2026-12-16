@@ -1198,6 +1198,18 @@ describe('plugin-file-reader: 受众里有别人的会话不内联', () => {
 // 本机路径）不读本机文件，写明读不出。
 // ════════════════════════════════════════════════════════════
 describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
+  it.each(['base64', 'BASE64'])('data URL 的 %s 标记按相同方式解码并保存文件', async mark => {
+    const fx = await setup();
+    try {
+      const data = `data:text/plain;${mark},SGVsbG8=`;
+      const { desc, message } = await fx.attach('s-q', { kind: 'file', data, name: 'notes.txt' });
+      expect(desc).toContain('Hello');
+      expect(await fx.store.readFile(message.attachments![0].data, 'utf-8')).toBe('Hello');
+    } finally {
+      await fx.dispose();
+    }
+  });
+
   it('会话附件：经存储读出内容，内联正文，data 不换', async () => {
     const fx = await setup();
     try {

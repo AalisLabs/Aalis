@@ -159,7 +159,7 @@ function bisection(f: (x: number) => number, a: number, b: number): number | nul
   if (fa === 0) return a;
   if (fb === 0) return b;
   if (Math.sign(fa) === Math.sign(fb)) return null;
-  for (let i = 0; i < 100; i++) {
+  while (true) {
     const mid = a / 2 + b / 2;
     const fm = f(mid);
     if (fm === 0 || mid === a || mid === b) return mid;
@@ -170,5 +170,4 @@ function bisection(f: (x: number) => number, a: number, b: number): number | nul
       fa = fm;
     }
   }
-  return null;
 }

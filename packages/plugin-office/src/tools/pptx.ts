@@ -3,7 +3,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -352,8 +352,8 @@ export function registerPptTools(
       const { filename, title, author, layout = 'LAYOUT_16x9', template } = args as Create;
       documentPath(filename);
       const pptx = new PptxGenJS();
-      if (title) pptx.title = title;
-      if (author) pptx.author = author;
+      if (title) pptx.title = xmlText(title);
+      if (author) pptx.author = xmlText(author);
       pptx.layout = layout;
       const [slideW, slideH] = LAYOUT_DIMS[layout];
 
@@ -508,9 +508,9 @@ export function registerPptTools(
         color: options.color || undefined,
         bold: options.bold,
       };
-      if (richText) {
+      if (richText?.length) {
         const parts: PptxGenJS.TextProps[] = richText.map(rt => ({
-          text: rt.text ?? '',
+          text: xmlText(rt.text ?? ''),
           options: {
             bold: rt.bold,
             italic: rt.italic,
@@ -522,7 +522,7 @@ export function registerPptTools(
         }));
         slide.addText(parts, opts);
       } else {
-        slide.addText(text, opts);
+        slide.addText(xmlText(text), opts);
       }
 
       return JSON.stringify({
@@ -629,7 +629,7 @@ export function registerPptTools(
       slide.addShape(shapeType, opts);
 
       if (text) {
-        slide.addText(text, {
+        slide.addText(xmlText(text), {
           ...bounds,
           align: 'center',
           valign: 'middle',
@@ -668,6 +668,7 @@ export function registerPptTools(
                   labels: { type: 'array', items: { type: 'string' }, description: '分类标签' },
                   values: { type: 'array', items: { type: 'number' }, description: '数据值' },
                 },
+                required: ['name', 'labels', 'values'],
               },
             },
             x: { type: 'number', description: 'X 位置（英寸），默认 0.5' },
@@ -694,10 +695,16 @@ export function registerPptTools(
       const state = requireState(docId);
       const slide = getSlide(state, slideNumber);
       const bounds = clampBounds(state, position, { x: 0.5, y: 1, w: 9, h: 5 });
-      slide.addChart(state.pptx.ChartType[chartType], data, {
+      if (!data.length) throw new Error('图表至少需要一个数据系列');
+      const series = data.map(({ name, labels, values }) => {
+        if (!values.length || values.length !== labels.length)
+          throw new Error('图表系列的数据值不能为空，且须与分类标签数量一致');
+        return { name: xmlText(name), labels: labels.map(xmlText), values };
+      });
+      slide.addChart(state.pptx.ChartType[chartType], series, {
         ...bounds,
         showTitle: !!title,
-        title: title || undefined,
+        title: title ? xmlText(title) : undefined,
         showLegend: showLegend ?? true,
         showValue: showValue ?? false,
       });
@@ -758,7 +765,7 @@ export function registerPptTools(
       if (headers) {
         tableRows.push(
           headers.map(h => ({
-            text: h,
+            text: xmlText(h),
             options: {
               bold: true,
               fill: { color: headerColor || '4472C4' },
@@ -769,7 +776,7 @@ export function registerPptTools(
       }
 
       for (const row of rows) {
-        tableRows.push(row.map(cell => ({ text: cell == null ? '' : String(cell) })));
+        tableRows.push(row.map(cell => ({ text: xmlText(String(cell ?? '')) })));
       }
 
       // 每行按一行文字加上下各 0.05 英寸的默认内边距估算，表头也占一行。
@@ -918,7 +925,7 @@ export function registerPptTools(
           if (obj.type === 'text') {
             masterObjects.push({
               text: {
-                text: obj.text ?? '',
+                text: xmlText(obj.text ?? ''),
                 options: {
                   ...b,
                   color: obj.color || undefined,

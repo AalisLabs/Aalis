@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -29,14 +30,8 @@ async function savedCreator(displayName?: string): Promise<string | undefined> {
   if (displayName !== undefined)
     provideHostPaths(app, join(tmpdir(), 'office-docx-author-unused'), undefined, 'zz', displayName);
   const host = app.bind({ provide });
-  const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
-  host.provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      registered.set(tool.definition.function.name, tool);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers, service } = recordTools();
+  host.provide.use(tools, service);
   let written: Buffer | undefined;
   const deps = localDeps('/w', {
     writeFile: async (path: string, data: string | Buffer) => {
@@ -49,9 +44,9 @@ async function savedCreator(displayName?: string): Promise<string | undefined> {
   await registerNetwork(app);
   await app.plugins.register(office, {});
   const call = async (name: string, args: Record<string, unknown>) => {
-    const tool = registered.get(name);
+    const tool = handlers.get(name);
     if (!tool) throw new Error(`${name} 没有登记`);
-    return (await tool.handler(args, toolContext({ sessionId: 's', selection: undefined }))) as string;
+    return tool(args, toolContext({ sessionId: 's', selection: undefined }));
   };
   const { docId } = JSON.parse(await call('doc_create', { filename: 'a.docx' }));
   await call('doc_save', { docId });

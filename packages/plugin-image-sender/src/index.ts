@@ -66,8 +66,12 @@ const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
 const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video', record: 'audio' };
 /** send_attachment 能发的附件种类：媒体按文件头核对格式，文件任何格式都照原样发 */
 type SendKind = MediaKind | 'file';
+const URL_ERROR = 'url 必须是有效的 http/https 网址';
 const SOURCE_ERROR = JSON.stringify({ error: '必须提供 url / ref / path 之一' });
-const SEND_KINDS: readonly SendKind[] = ['image', 'audio', 'video', 'file'];
+
+function validWebUrl(url: string): boolean {
+  return isWebUrl(url) && URL.canParse(url);
+}
 
 /** 文件头与 kind 不符时的拒发说明；文件不核 */
 function headRejection(head: Uint8Array, kind: SendKind): string | null {
@@ -214,8 +218,8 @@ function registerImageSender(caps: Caps): void {
         for (let index = 0; index < urls.length; index++) {
           callCtx.signal?.throwIfAborted();
           const trimmed = urls[index].trim();
-          if (!isWebUrl(trimmed)) {
-            results.push({ index, url: trimmed, ok: false, error: 'url 必须是 http/https' });
+          if (!validWebUrl(trimmed)) {
+            results.push({ index, url: trimmed, ok: false, error: URL_ERROR });
             continue;
           }
           // 时限交给识图：到时下载与识图随之停下
@@ -268,7 +272,7 @@ function registerImageSender(caps: Caps): void {
           properties: {
             kind: {
               type: 'string',
-              enum: [...SEND_KINDS],
+              enum: ['image', 'audio', 'video', 'file'] satisfies SendKind[],
               description: '附件类型：image=图片，audio=语音，video=视频，file=文件（任何格式，照原样发出）。',
             },
             url: { type: 'string', description: '网络资源 URL（http/https）。' },
@@ -298,7 +302,7 @@ function registerImageSender(caps: Caps): void {
       let via: 'url' | 'ref' | 'path';
       try {
         if (url) {
-          if (!isWebUrl(url)) return JSON.stringify({ error: 'url 必须是 http/https 开头' });
+          if (!validWebUrl(url)) return JSON.stringify({ error: URL_ERROR });
           const verdict = await callCtx.approveFor([]);
           if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
           data = url;
@@ -315,7 +319,7 @@ function registerImageSender(caps: Caps): void {
             const judged = await attachmentScopeOf(callCtx, scopeServices)(uri);
             if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });
             take = judged;
-          }
+          } else if (!URL.canParse(uri)) return JSON.stringify({ error: URL_ERROR });
           const verdict = await callCtx.approveFor(take);
           if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
           if (stored) {

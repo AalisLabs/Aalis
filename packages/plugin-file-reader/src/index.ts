@@ -7,6 +7,7 @@ import {
   ATTACHMENTS_ROOT,
   attachmentRef,
   attachmentScopeOf,
+  inlineBase64,
   media,
   type SessionAttachment,
   sessionAttachments,
@@ -192,13 +193,12 @@ async function run(caps: Caps): Promise<void> {
   const nameOf = (file: SessionAttachment): string =>
     sanitizeFileName(file.name ?? file.uri.slice(file.uri.lastIndexOf('/') + 1));
 
-  function fileRef(ref: unknown) {
-    if (typeof ref !== 'string') throw new Error('ref 必须是字符串');
+  function fileRef(ref: string) {
     return attachmentRef(ref.trim().replace(/^ref:/, ''));
   }
 
   /** 这个会话自己收到的一份文件：引用规整后在这个会话的附件目录里、种类是文件的；别的没有 */
-  async function ownFile(sessionId: string, ref: unknown): Promise<SessionAttachment | undefined> {
+  async function ownFile(sessionId: string, ref: string): Promise<SessionAttachment | undefined> {
     const uri = fileRef(ref);
     if (!uri?.startsWith(`${sessionAttachmentsUri(sessionId)}/`)) return undefined;
     const file = await attachments.get(uri);
@@ -290,9 +290,8 @@ async function run(caps: Caps): Promise<void> {
    * 如实写没给
    */
   async function attachmentBytes(data: string, signal: AbortSignal): Promise<Source> {
-    const dataUrl = /^data:[^,]*;base64,/.exec(data);
-    if (dataUrl) {
-      const encoded = data.slice(dataUrl[0].length);
+    const encoded = inlineBase64(data);
+    if (encoded !== undefined) {
       const size = Buffer.byteLength(encoded, 'base64');
       if (size > maxFileSize) return { tooLarge: size };
       const bytes = Buffer.from(encoded, 'base64');
@@ -616,7 +615,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
-      const { ref } = args;
+      const { ref } = args as { ref: string };
       // 只删这个会话自己收到的文件：别的会话的、这个会话里不是文件的附件一律当作不存在
       const file = await ownFile(callCtx.sessionId, ref);
       if (!file) throw new Error(`文件不存在或已被删除 (${ref})`);

@@ -250,6 +250,16 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     expect(outbound).toHaveLength(0);
   });
 
+  it.each([
+    { url: 'https://' },
+    { url: 'http://example.invalid:abc/' },
+    { url: 'ftp://example.invalid/' },
+    { ref: 'ref:https://' },
+  ])('网址无效时不发附件 %o', async source => {
+    expect(await send({ kind: 'image', ...source })).toHaveProperty('error');
+    expect(outbound).toEqual([]);
+  });
+
   it('ref 直接写网址 → 照网址发出', async () => {
     const out = await send({ kind: 'image', ref: 'ref:https://example.invalid/pics/cat.png' });
     expect(out.ok).toBe(true);

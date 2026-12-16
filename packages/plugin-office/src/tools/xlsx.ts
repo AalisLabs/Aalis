@@ -1,7 +1,7 @@
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, type OfficeLocal, saveLocal, saveParameters, xmlText } from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -103,11 +103,16 @@ function checkWorkbookSize(ws: ExcelJS.Worksheet, top: number, lastCols: number[
   }
 }
 
+function worksheetName(name: string): string {
+  if (name.length > 31) throw new Error('工作表名最多 31 个字符');
+  return xmlText(name);
+}
+
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
   function worksheet(args: Record<string, unknown>, showName = false) {
     const { docId, sheet } = args as { docId: string; sheet?: string };
     const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
-    const ws = sheet ? wb.getWorksheet(sheet) : wb.worksheets[0];
+    const ws = sheet ? wb.getWorksheet(xmlText(sheet)) : wb.worksheets[0];
     if (!ws) throw new Error(showName ? `工作表不存在: ${sheet || '(默认)'}` : '工作表不存在');
     return ws;
   }
@@ -138,9 +143,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const { filename, author, sheetName } = args as { filename: string; author?: string; sheetName?: string };
       documentPath(filename);
       const wb = new ExcelJS.Workbook();
-      if (author) wb.creator = author;
+      if (author) wb.creator = xmlText(author);
       wb.created = new Date();
-      wb.addWorksheet(sheetName || 'Sheet1');
+      wb.addWorksheet(worksheetName(sheetName || 'Sheet1'));
       const docId = sessions.create('xlsx', filename, wb);
       return JSON.stringify({ docId, filename, message: `Excel 工作簿已创建` });
     },
@@ -170,8 +175,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const wb = sessions.require(docId, 'xlsx').doc as ExcelJS.Workbook;
       const opts: Partial<ExcelJS.AddWorksheetOptions> = {};
       if (tabColor) opts.properties = { tabColor: { argb: tabColor } };
-      wb.addWorksheet(name, opts);
-      return JSON.stringify({ success: true, message: `工作表 "${name}" 已添加` });
+      const sheet = wb.addWorksheet(worksheetName(name), opts);
+      return JSON.stringify({ success: true, message: `工作表 "${sheet.name}" 已添加` });
     },
   });
 
@@ -216,14 +221,24 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
       checkWorkbookSize(ws, startRow, lastCols);
 
-      // 任一单元格转换失败时，表头与前面的行也不能写入。
-      const values = rows.map(row =>
-        row.map((v: unknown) => (typeof v === 'number' || typeof v === 'boolean' ? v : String(v ?? ''))),
-      );
+      // 合并区域的非首格会把赋值转给首格。先查已有格，整批通过后才创建行和单元格。
+      const conflicts: string[] = [];
+      const values = rows.map((row, r) => {
+        const existing = ws.findRow(startRow + r);
+        return row.map((v, c) => {
+          const cell = existing?.findCell(startCol + c);
+          if (cell?.type === ExcelJS.ValueType.Merge) {
+            if (v != null && v !== '') conflicts.push(cell.address);
+            return undefined;
+          }
+          return typeof v === 'number' || typeof v === 'boolean' ? v : xmlText(String(v ?? ''));
+        });
+      });
+      if (conflicts.length) throw new Error(`不能写入合并区域的非首格：${conflicts.join('、')}`);
       values.forEach((cells, index) => {
         const row = ws.getRow(startRow + index);
         cells.forEach((value, i) => {
-          row.getCell(startCol + i).value = value;
+          if (value !== undefined) row.getCell(startCol + i).value = value;
         });
         if (headers && index === 0) row.font = { bold: true };
       });
@@ -285,7 +300,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const { cell, formula } = args as { cell: string; formula: string };
       const { row, col } = parseAddr(cell);
       checkWorkbookSize(ws, row, [col]);
-      ws.getCell(row, col).value = { formula } as ExcelJS.CellFormulaValue;
+      ws.getCell(row, col).value = { formula: xmlText(formula) } as ExcelJS.CellFormulaValue;
       return JSON.stringify({ success: true, message: `公式已设置: ${cell} = ${formula}` });
     },
   });
@@ -475,15 +490,15 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         formulae: [],
         showInputMessage: !!prompt,
         promptTitle: prompt ? '输入提示' : undefined,
-        prompt: prompt || undefined,
+        prompt: prompt ? xmlText(prompt) : undefined,
         showErrorMessage: !!error,
         errorTitle: error ? '输入错误' : undefined,
-        error: error || undefined,
+        error: error ? xmlText(error) : undefined,
       };
 
       if (type === 'list') {
         if (!values?.length || values.some(v => v.includes(','))) throw new Error('请提供不含逗号的候选值列表');
-        validation.formulae = [`"${values.join(',').replaceAll('"', '""')}"`];
+        validation.formulae = [`"${xmlText(values.join(',')).replaceAll('"', '""')}"`];
       } else {
         const bounds = [min, max].filter(v => v !== undefined);
         if (!bounds.length || !bounds.every(Number.isFinite)) throw new Error('请提供有效的验证边界');
@@ -518,7 +533,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               enum: ['greaterThan', 'lessThan', 'between', 'equal', 'containsText'],
               description: '规则类型',
             },
-            values: { type: 'array', items: {}, description: 'between 需要两个界值，其余规则需要一个比较值或搜索词' },
+            values: {
+              type: 'array',
+              items: { type: ['number', 'string'] },
+              description: 'between 需要两个界值，其余规则需要一个比较值或搜索词',
+            },
             style: {
               type: 'object',
               description: '满足条件时的样式',
@@ -540,12 +559,13 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const { range, rule, values, style } = args as {
         range: string;
         rule: 'greaterThan' | 'lessThan' | 'between' | 'equal' | 'containsText';
-        values: unknown[];
+        values: (number | string)[];
         style?: { bold?: boolean; fontColor?: string; bgColor?: string };
       };
       rangeEnds(range);
       const count = rule === 'between' ? 2 : 1;
       if (values.length !== count) throw new Error(`条件格式需要 ${count} 个参数`);
+      const comparisons = values.map(value => xmlText(String(value)));
       ws.addConditionalFormatting({
         ref: range.replaceAll('$', '').toUpperCase(),
         rules: [
@@ -556,12 +576,12 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
                   type: 'containsText' as const,
                   operator: 'containsText' as const,
                   // 写出时文本直接嵌进 SEARCH 的字符串字面量。
-                  text: String(values[0]).replaceAll('"', '""'),
+                  text: comparisons[0].replaceAll('"', '""'),
                 }
               : {
                   type: 'cellIs' as const,
                   operator: rule,
-                  formulae: values.map(String),
+                  formulae: comparisons,
                 }),
             style: {
               font: {

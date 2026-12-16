@@ -371,7 +371,7 @@ function isPerfect(n: number): boolean {
 
 /** 由分解组合出各素因子的幂再排序；因数都不超过 n，浮点算得精确 */
 function divisors(n: number): number[] {
-  if (n === 0) return [];
+  if (n === 0) throw new Error('零有无穷多个因数');
   let result = [1];
   for (const { factor, count } of primeFactors(n)) {
     const powers = [1];

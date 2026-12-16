@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -65,14 +66,8 @@ async function bootPreview(describe?: (url: string, hint?: string) => Promise<st
   provideEvents(app);
   const host = app.bind({ provide });
   host.provide.use(sessionManager, sessionTableManager([]));
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  host.provide.use(tools, {
-    register: (t: Omit<RegisteredTool, 'pluginName'>) => {
-      handlers.set(t.definition.function.name, t.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { service, handlers } = recordTools();
+  host.provide.use(tools, service);
   const signals: Array<AbortSignal | undefined> = [];
   host.provide.use(media, {
     describeImage: (_url: string, opts?: { signal?: AbortSignal; hint?: string }) => {
@@ -93,6 +88,21 @@ async function bootPreview(describe?: (url: string, hint?: string) => Promise<st
 describe('preview_image 的识图接这次调用的中止信号与时限', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('预览跳过无法解析的网址，只识别有效的候选图', async () => {
+    const { app, preview, signals } = await bootPreview(async () => '图片');
+    try {
+      const urls = ['https://', 'HTTPS://example.invalid/a'];
+      const { results } = JSON.parse(await preview({ urls }, toolContext({ sessionId: 's' })));
+      expect(results).toMatchObject([
+        { ok: false, url: urls[0] },
+        { ok: true, url: urls[1] },
+      ]);
+      expect(signals).toHaveLength(1);
+    } finally {
+      await app.stop();
+    }
   });
 
   it('识图途中回合中止：交给识图的信号随之断开，后面的图不再识别，调用抛中止原因', async () => {
@@ -142,7 +152,7 @@ describe('preview_image 的识图接这次调用的中止信号与时限', () =>
       expect(timeout).toHaveBeenCalledWith(25_000);
       deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
       expect(signals[0]?.aborted).toBe(true);
-      expect(JSON.parse(String(await pending)).results).toEqual([{ index: 0, url, ok: false, error: 'vision 超时' }]);
+      expect(JSON.parse(await pending).results).toEqual([{ index: 0, url, ok: false, error: 'vision 超时' }]);
     } finally {
       await app.stop();
     }

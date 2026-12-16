@@ -26,7 +26,7 @@ export async function recognizeImages(
   describe: (uri: string, signal: AbortSignal | undefined) => Promise<string>,
   opts: RecognizeOptions,
 ): Promise<string[]> {
-  const targets = imageUris.slice(0, Math.max(0, Math.floor(opts.maxImages)));
+  const targets = imageUris.slice(0, Math.max(0, opts.maxImages));
   if (targets.length === 0) return [];
   // 按原始下标写入，最终 filter 掉空位以保序
   const slots: Array<string | undefined> = new Array(targets.length);

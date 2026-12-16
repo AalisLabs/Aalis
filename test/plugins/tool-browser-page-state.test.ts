@@ -129,6 +129,7 @@ async function setup(options: Record<string, unknown> = {}, storage = true) {
       closed();
     },
     closeContext,
+    browser,
     handlers,
     navigate: (to: string) => {
       url = to;
@@ -156,6 +157,42 @@ it('导航完成后等选择器超时，读取的正文仍标注跳转地址', a
   const { text } = await call('get_text', { pageId });
   expect(text).toContain(`正文 ${b}`);
   expect(text).not.toContain(a);
+});
+it('读取 SVG 的两种链接属性，同一元素优先使用 href', async () => {
+  const { call, pageId } = await setup();
+  document.body.innerHTML =
+    '<svg><a xlink:href="/first"><text>一</text></a><a href="/second" xlink:href="/other">二</a></svg>';
+  const { links } = await call('get_links', { pageId });
+  expect(JSON.parse(links.split('\n---\n')[1])).toEqual([
+    { text: '一', href: '/first' },
+    { text: '二', href: '/second' },
+  ]);
+});
+it('截图超时换代后关掉迟到的页面，只登记新浏览器的页面', async () => {
+  const { call, pageId, newPage, resume, close, browser } = await setup({ maxPages: 2, defaultTimeout: 20 });
+  const created = newPage.getMockImplementation()!;
+  const started = deferred(),
+    finish = deferred();
+  newPage.mockImplementationOnce(async () => {
+    started.resolve();
+    await finish.promise;
+    return created();
+  });
+  const late = call('navigate', { url: a }, 'other');
+  await started.promise;
+  try {
+    expect((await call('screenshot', { pageId })).error).toContain('截图超过');
+    launch.mockResolvedValueOnce({ ...browser });
+    const fresh = await call('navigate', { url: b }, 'other');
+    expect(fresh.pageId).toBeTruthy();
+    finish.resolve();
+    expect(await late).toHaveProperty('error');
+    expect(close).toHaveBeenCalledOnce();
+    expect(await panels.data('browser', 'pages')).toMatchObject([{ url: b }]);
+  } finally {
+    finish.resolve();
+    resume.resolve();
+  }
 });
 it('页面含 SVG 链接仍可读出普通链接', async () => {
   const { call, pageId, navigate } = await setup();

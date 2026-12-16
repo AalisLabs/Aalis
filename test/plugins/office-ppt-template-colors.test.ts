@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerPptTools } from '../../packages/plugin-office/src/tools/pptx.js';
-import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -42,24 +41,15 @@ afterEach(() => {
 
 /** 用指定模板创建演示文稿，返回登记到 pptx 实例上的母版参数 */
 async function mastersOf(template: string): Promise<MasterProps[]> {
-  const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
+  const { handlers, service } = recordTools();
   const sessions = new DocSessionManager();
-  registerPptTools(
-    stubBoundTools({
-      onRegister: t => {
-        tools[t.definition.function.name] = t;
-      },
-    }),
-    sessions,
-    {} as never,
-    {} as never,
-  );
+  registerPptTools(service, sessions, {} as never, {} as never);
   const ctx = toolContext({ sessionId: 's', selection: undefined });
   // 先建一份不带模板的文稿拿到 pptxgenjs 原型，再在原型上记录母版定义
-  const probe = JSON.parse((await tools.ppt_create.handler({ filename: 'probe.pptx' }, ctx)) as string);
+  const probe = JSON.parse(await handlers.get('ppt_create')!({ filename: 'probe.pptx' }, ctx));
   const proto = Object.getPrototypeOf((sessions.require(probe.docId).doc as { pptx: object }).pptx);
   const spy = vi.spyOn(proto, 'defineSlideMaster');
-  await tools.ppt_create.handler({ filename: 'a.pptx', template }, ctx);
+  await handlers.get('ppt_create')!({ filename: 'a.pptx', template }, ctx);
   return spy.mock.calls.map(call => call[0] as MasterProps);
 }
 

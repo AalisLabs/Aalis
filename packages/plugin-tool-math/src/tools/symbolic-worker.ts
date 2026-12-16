@@ -107,7 +107,9 @@ function compute(args: {
         // 把每个变量替换为对应表达式 (字符串或数字都允许)
         const subs: Record<string, MathNode> = {};
         for (const [k, v] of Object.entries(scope)) {
-          subs[k] = math.parse(String(v));
+          const value = String(v).trim();
+          if (!value) return JSON.stringify({ error: `scope.${k} 不能为空` });
+          subs[k] = math.parse(value);
         }
         let node = math.parse(expr);
         node = node.transform(child => {
