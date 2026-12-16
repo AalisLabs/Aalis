@@ -105,6 +105,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
    * 配置文件的变更换下文档时，还没写成的密钥一并作废（密钥存储不落盘的宿主照旧留着）。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份。
+   * 这两处文档都按文件换下，宿主还没落盘的写入不在了：它们换掉、删掉引用与 removeSecret 留下的待删记号一并作废。
    * 配置不落盘的宿主没有那一份可退：还没写成的密钥照写入失败时那样并进读入的内容，下次保存再写
    */
   watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
@@ -187,10 +188,13 @@ export function createConfigStore(
   // 写成的那次保存只在它写盘期间没有新的拒写时清标志，并发的另一次保存被拒时标志留着
   let secretsRefused = false;
   let refusedGen = 0;
-  // 宿主经自己的写入换掉、删掉或新建的键，与经 removeSecret 点名要删的键：文档落盘之后，不再被任何配置引用的就从密钥存储里
-  // 删掉。手改配置文件不经这里，不触发删除；配置同步写回时被它裁掉的字段里的引用也不记（keepSecrets），那些键留着、没人引用；
-  // 手加进 secrets.yaml 还没被引用的键不点名就不在其中
-  const orphanCandidates = new Set<string>();
+  // 待删的键：文档落盘之后，不再被任何配置引用的就从密钥存储里删掉。按文档被文件换下时（见 watch）留不留分两种。
+  // created 是宿主新建的键（提交时密钥存储里还没有的）：那时它可能已经写进密钥文件，留着，之后的落盘照判。
+  // dropped 是宿主的写入换掉或删掉的段里引用的键，与经 removeSecret 点名要删的键：记号随那次还没落盘的改动走，改动被文件
+  // 换下就作废，之后引用是手改去掉的，手改不触发删除。配置同步写回时被它裁掉的字段里的引用不记（keepSecrets），那些键
+  // 留着、没人引用；写进原处已有的键、手加进 secrets.yaml 还没被引用的键，都不在其中
+  const created = new Set<string>();
+  const dropped = new Set<string>();
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
   let onChangeCallback: ((previous: Readonly<ConfigDocument>) => void) | null = null;
@@ -198,7 +202,7 @@ export function createConfigStore(
   const subscribers = new Set<{ fn: () => void }>();
   let notifying = false;
   const markReplaced = (instanceId: string) => {
-    if (Object.hasOwn(config.plugins, instanceId)) referencedKeys(config.plugins[instanceId], orphanCandidates);
+    if (Object.hasOwn(config.plugins, instanceId)) referencedKeys(config.plugins[instanceId], dropped);
   };
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
@@ -247,7 +251,7 @@ export function createConfigStore(
     // 与换掉、删掉的键走同一条路：只记成候选，文档落盘之后仍没人引用的才从存储里删
     removeSecret(key) {
       if (!store.unreferencedSecrets().includes(key)) throw new TextError(t('secretNotRemovable', { key }));
-      orphanCandidates.add(key);
+      dropped.add(key);
     },
     isPluginDisabled(instanceId) {
       assertSafePluginId(instanceId);
@@ -296,10 +300,10 @@ export function createConfigStore(
     },
     commitSecrets(writes) {
       for (const [key, value] of writes) {
+        // 新建的键是待删的候选：落盘时还有人引用就留着，没人引用了（文件核对回退、被后来的写入顶掉）就删
+        if (!values.has(key)) created.add(key);
         values.set(key, value);
         pending.set(key, value);
-        // 新写入的键同样是候选：落盘时还有人引用就留着，没人引用了（文件核对回退、被后来的写入顶掉）就删
-        orphanCandidates.add(key);
       }
     },
     // async：同步 provider 的抛错也以拒绝传出，调用方统一经 Promise 接住。
@@ -338,20 +342,23 @@ export function createConfigStore(
       }
       // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
       // 不让保存报错，删掉的键放回去，下次保存再删
-      if (orphanCandidates.size > 0) {
+      if (created.size + dropped.size > 0) {
         const onDisk = referencedKeys(written.plugins);
         const live = referencedKeys(config.plugins);
-        const removed = new Map<string, unknown>();
+        // 删掉的键 → 它的值与记着它的那一种记号（两种都记着的算 created）
+        const removed = new Map<string, { value: unknown; marks: Set<string> }>();
         // 其中删的时候还没写进密钥文件的：一并从 pending 里拿掉（留着的话密钥文件下一次变更会把它并回来），放回去时照旧算没写成
         const unwritten = new Set<string>();
-        for (const key of orphanCandidates) {
-          // 刚写出的文档与内存文档对它的引用不一致（落盘途中才去掉或才引用的）：留作候选，下次落盘后再判
-          if (onDisk.has(key) !== live.has(key)) continue;
-          orphanCandidates.delete(key);
-          if (live.has(key) || !values.has(key)) continue;
-          removed.set(key, values.get(key));
-          values.delete(key);
-          if (pending.delete(key)) unwritten.add(key);
+        for (const marks of [created, dropped]) {
+          for (const key of marks) {
+            // 刚写出的文档与内存文档对它的引用不一致（落盘途中才去掉或才引用的）：留作候选，下次落盘后再判
+            if (onDisk.has(key) !== live.has(key)) continue;
+            marks.delete(key);
+            if (live.has(key) || !values.has(key)) continue;
+            removed.set(key, { value: values.get(key), marks });
+            values.delete(key);
+            if (pending.delete(key)) unwritten.add(key);
+          }
         }
         if (removed.size > 0 && secretProvider?.save) {
           const writing = new Map(values);
@@ -359,10 +366,10 @@ export function createConfigStore(
             await secretProvider.save(Object.fromEntries(writing));
             fileSecrets = writing;
           } catch {
-            for (const [key, value] of removed) {
+            for (const [key, { value, marks }] of removed) {
               values.set(key, value);
               if (unwritten.has(key)) pending.set(key, value);
-              orphanCandidates.add(key);
+              marks.add(key);
             }
           }
         }
@@ -383,6 +390,7 @@ export function createConfigStore(
         const doc = intoDocument(normalized);
         config = normalized;
         fileDoc = doc;
+        dropped.clear();
         // 还没写进密钥文件的密钥都是随还没落盘的文档改动提交的（密钥先写、写成了才写主配置）：文档按文件换下，它们对应的
         // 改动已经不在了，同密钥文件拒写之后按文件核对，一并作废、values 退回密钥文件上那一份。密钥存储不落盘的宿主没有那一份，照旧
         if (secrets?.provider?.save) {
@@ -404,6 +412,7 @@ export function createConfigStore(
         if (reconcile) {
           pending.clear();
           config = intoDocument(fileDoc);
+          dropped.clear();
         } else {
           for (const [key, value] of pending) values.set(key, value);
         }

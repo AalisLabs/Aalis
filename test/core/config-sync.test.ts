@@ -1,6 +1,6 @@
 import { type App, config, definePlugin, type Logger, lifecycle, type PluginDefinition, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
+import { ConfigSaveRefusedError, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
   handleConfigChanged,
@@ -632,6 +632,79 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.plugins.enable('p1');
     expect(seen).toEqual([{ known: 2 }]);
     await app.stop();
+  });
+
+  describe('各实例的动作在发出的那一刻按当时的文档判：前一个动作的调用栈里改了后一个实例的，后一个照改过的来', () => {
+    const SCHEMA = { known: { type: 'number', label: 'K', default: 0 } } as const;
+    /**
+     * a 先登记、第一次初始化不返回：热重载换它的配置时，取消信号在 reload 的调用栈里同步触发，监听里跑 `inside`。
+     * b 后登记，它的动作排在 a 之后发出
+     */
+    async function reentered(disabledPlugins: string[], inside: (host: HostConfig) => unknown) {
+      let push: ((next: Record<string, unknown>) => void) | undefined;
+      const { app, store } = hostedApp(
+        { plugins: { a: { known: 1 }, b: { known: 1 } }, disabledPlugins },
+        {
+          provider: {
+            save: () => {},
+            watch: cb => {
+              push = cb as (next: Record<string, unknown>) => void;
+              return () => {};
+            },
+          },
+        },
+      );
+      let inner: unknown;
+      const a = definePlugin({
+        name: 'a',
+        configSchema: SCHEMA,
+        uses: { config, lifecycle },
+        apply: ({ config: value, lifecycle }) =>
+          value.use.known !== 1
+            ? undefined
+            : new Promise<void>(resolve => {
+                lifecycle.use.signal.addEventListener('abort', () => {
+                  resolve();
+                  inner = inside(app.bind({ hostConfig }).hostConfig.use);
+                });
+              }),
+      });
+      const seen: unknown[] = [];
+      const b = definePlugin({
+        name: 'b',
+        configSchema: SCHEMA,
+        uses: { config },
+        apply({ config: value }) {
+          seen.push(structuredClone(value.use));
+        },
+      });
+      void registerFromDoc(app, store, a);
+      await registerFromDoc(app, store, b);
+      installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store));
+      return { app, store, seen, push: (next: Record<string, unknown>) => push?.(next), inner: () => inner };
+    }
+
+    it('监听里提交了后一个实例的配置：它不再按文件里的重载，跑着的配置与文档一致', async () => {
+      const w = await reentered([], host => host.applyPluginConfig('b', { known: 9 }));
+      w.push({ logLevel: 'error', plugins: { a: { known: 2 }, b: { known: 2 } } });
+      expect(await w.inner()).toMatchObject({ status: 'applied', changed: true });
+      await pluginsSettled(w.app);
+      expect(w.app.plugins.getPlugin('b')?.config).toEqual({ known: 9 });
+      expect(w.store.getPluginConfig('b')).toEqual({ known: 9 });
+      expect(w.seen.at(-1)).toEqual({ known: 9 });
+      await w.app.stop();
+    });
+
+    it('监听里把文件刚从停用名单拿掉的后一个实例重新列进去：它不被启用，状态与文档一致', async () => {
+      const w = await reentered(['b'], host => host.setPluginEnabled('b', false));
+      expect(w.app.plugins.getPlugin('b')?.state).toBe('disabled');
+      w.push({ logLevel: 'error', plugins: { a: { known: 2 }, b: { known: 1 } }, disabledPlugins: [] });
+      await macrotask();
+      await pluginsSettled(w.app);
+      expect(w.store.isPluginDisabled('b')).toBe(true);
+      expect(w.app.plugins.getPlugin('b')?.state).toBe('disabled');
+      await w.app.stop();
+    });
   });
 
   describe('停用名单以配置文件为准：这一轮新列进去的停用，拿掉的启用', () => {

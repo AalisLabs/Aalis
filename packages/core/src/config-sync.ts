@@ -198,27 +198,24 @@ export async function handleConfigChanged(
 
       // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
       // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
-      /** 配置与运行态不同的：此刻判定、记日志，交回换配置的动作；相同的没有 */
-      const swapOf = (id: string): (() => unknown) | undefined => {
+      /** 配置与运行态不同的：记日志、换配置；相同的不动 */
+      const swap = (id: string): unknown => {
         const next = configToReload(app, store, id, '配置已变更');
-        return next && (() => app.plugins.reload(id, { config: next }));
+        return next && app.plugins.reload(id, { config: next });
       };
       // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
       // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
-      // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停
+      // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停。
+      // 每个实例的动作在发出的那一刻才按文档判：内核受理重载时当场叫停在跑的那次激活，它的取消监听可以在这个调用栈里经
+      // host-config 改别的实例的配置或停用标记；排在后面的实例照改过的文档来，先判好再发的会把运行态发成文件里的那一份、与文档不一致
       const was = new Set(previous?.disabledPlugins);
-      const actions: Array<() => unknown> = [];
-      for (const { instanceId: id } of app.plugins.getStatus()) {
+      const actions = app.plugins.getStatus().map(({ instanceId: id }) => (): unknown => {
         const off = store.isPluginDisabled(id);
-        const flipped = off !== was.has(id);
-        if (flipped && off) {
-          actions.push(() => Promise.resolve(app.plugins.disable(id)).then(() => swapOf(id)?.()));
-          continue;
-        }
-        const swap = swapOf(id);
-        if (flipped) actions.push(() => Promise.resolve(swap?.()).then(() => app.plugins.enable(id)));
-        else if (swap) actions.push(swap);
-      }
+        if (off === was.has(id)) return swap(id);
+        return off
+          ? Promise.resolve(app.plugins.disable(id)).then(() => swap(id))
+          : Promise.resolve(swap(id)).then(() => app.plugins.enable(id));
+      });
 
       // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作与这一轮最后的「配置热重载完成」，
       // 别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
