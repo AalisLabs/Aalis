@@ -136,8 +136,8 @@ describe('视频失败不进缓存', () => {
 
 // 失败说明与工具说明写给模型看，不点名某个平台：媒体也可能来自别的适配器或工具
 describe('说明不点名平台', () => {
-  it('视频失败说明与 analyze_image、update_image_description 的说明都不含 OneBot', () => {
-    const definitions: unknown[] = [];
+  it('视频失败说明与三个媒体工具的说明都不点名平台', () => {
+    const definitions: RegisteredTool['definition'][] = [];
     registerMediaTools(
       {
         tools: fixedRef(
@@ -151,7 +151,11 @@ describe('说明不点名平台', () => {
       },
       makeSvc().svc,
     );
-    expect(definitions).toHaveLength(2);
+    expect(definitions.map(d => d.function.name).sort()).toEqual([
+      'analyze_image',
+      'transcribe_audio',
+      'update_image_description',
+    ]);
     for (const text of [...Object.values(VIDEO_FAILURE_TEXTS), ...definitions.map(d => JSON.stringify(d))]) {
       expect(text).not.toMatch(/onebot/i);
     }

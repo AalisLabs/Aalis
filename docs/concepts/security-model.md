@@ -265,7 +265,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
   含项目会话与它们的子任务）里的内容：召回的记忆、最近的消息与关系图里的事。要护住它们，在会话设置里收窄这个群（或它的平台档）
   的「自动带进来的会话」，比如只留 `onebot:group`；设置项本身不带说明，后果只写在这里与 [plugin-session-manager](../plugins/plugin-session-manager.md#配置)。
   关系图的注入、工具与查看指令按每个事件、实体与关系的证据记的来源会话过这条规则，摘要与按全图算出的社群不按来处过滤（§7）。
-  她回复里存储地址的媒体标记只认在范围内的，或这一轮的人都是 owner 的。本机文件不归它：发媒体、看图与回复里的标记
+  她回复里存储地址的媒体标记只认在范围内的，或这一轮的人都是 owner 的。本机文件不归它：发媒体、看图、转写与回复里的标记
   碰本机文件都写真实路径，按会话的档位交触及的判定（§5「会话附件的判据」），owner 在群里亲手那一轮能把它发进群。
 - **同号身份（OneBot 多连接）。** owner 按（平台，账号）认，所有 OneBot 连接共用平台名 `onebot`。接了账号命名空间不同的
   实现端时，另一条连接上账号恰好与 owner 相同的人在各处的等级裁决上算 owner，也能批准只有 owner 能批的审批。`owners` 条目还不能绑定
@@ -296,7 +296,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
   后面的调用带上他；同一批里两次调用之间改了谁的等级或组，后一次就按新的。前面已经做完的不受影响。
 - **够就做，不够要人批。** 执行守卫按名单裁决（等级与权限组），工具过不了时出一张够门槛的人能批的卡（出卡的条件见上文
   轴 B），出不了卡就拒，回的话写着差多少（「当前」是没过的人里最低的等级）；指令过不了就拒。要确认的几个人同在时
-  照样出卡，够这次门槛的人能批。对别的会话做事（发媒体、看图、读历史、`onebot_get_msg`、按群号做群管）按判定的 `inRange`
+  照样出卡，够这次门槛的人能批。对别的会话做事（发媒体、看图、转写、读历史、`onebot_get_msg`、按群号做群管）按判定的 `inRange`
   定门槛，与这一轮是谁无关（下文「对别的会话做事」）。
 - **批准只放行这一次，不换名单。** 批过的调用照这一轮的人执行，它派生的子任务、转到后台的续做、建的定时任务与定义的
   编排都带这份名单，不记批的人：owner 在 WebUI 批了她在群里开的那一轮里的调用，记的仍是她在群里的身份。没批（拒绝、过期、出不了
@@ -459,8 +459,8 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 按群号或 QQ 号查资料的 onebot 工具（含 `onebot_resolve_session_id`，按聊天地址）、`recent_messages`、`memory_recall`（命中按所在的
 会话判）、跨会话历史（`plugin-memory-history`）的被动注入、向量记忆（`plugin-memory-vector`）的被动召回，关系图（`plugin-user-relation`）
 的注入、读图的工具与 `/relation show`、`/relation orphans`（事件、实体与关系按证据记的来源会话判）、`session_list` 与
-`session_notify_idle`，以及发媒体、看图、读收到的文件取别的会话的附件（`send_attachment`、
-`analyze_image`、`read_uploaded_file` 与她回复里存储地址的媒体标记，按附件所在的会话目录反查会话，见 §5「会话附件的判据」）与取文件
+`session_notify_idle`，以及发媒体、看图、转写、读收到的文件取别的会话的附件（`send_attachment`、
+`analyze_image`、`transcribe_audio`、`read_uploaded_file` 与她回复里存储地址的媒体标记，按附件所在的会话目录反查会话，见 §5「会话附件的判据」）与取文件
 （`file_take`）。它管操作：按群号或 QQ 号对窗口做事的 onebot 工具（群管九个、发与删群公告、群打卡、戳一戳、发合并转发，按聊天地址）、
 `onebot_recall_self`（目标会话的读与操作两项：结果与报错带回她在那里发过的话的预览）、`session_send`（目标会话的读与操作两项：往里送消息、
 在那边开一轮，对方那一轮的回复交回本会话）与 `scheduler_create_job`（目标会话）。
@@ -471,7 +471,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
   确认。读的工具范围内门槛是：`session_get_history`、
   `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
-  `analyze_image`、`read_uploaded_file` 0 级；普通门槛都只有 owner。按地址查资料与操作窗口的 onebot
+  `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。按地址查资料与操作窗口的 onebot
   工具见上文「官方插件里刻意设成 0 级的那些」，定时任务与传话见下文「替 owner 在后台继续做的工具」。门槛不够的与要确认的照轴 B 的
   条件出卡，由够这次门槛的人批。范围外的不是拒：够普通门槛的人批了就做，owner 自己的一轮也要确认。
 - **按条过滤的搜索**：`recent_messages` 与 `memory_recall` 声明 `touches`，没有单独一样要批的东西：处理函数交空列表，守卫按
@@ -497,7 +497,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 
 不归这条规则的路径：
 
-- `system` 组的文件工具、下载、`plugin-office` 的读写、发媒体与看图的 `path` 和她回复里本机路径的媒体标记按本机的真实路径交触及的
+- `system` 组的文件工具、下载、`plugin-office` 的读写、发媒体、看图与转写的 `path` 和她回复里本机路径的媒体标记按本机的真实路径交触及的
   判定，不按能读到的会话：会话附件存在数据目录的
   `attachments/` 里，读写那里按读写都要批的判（全机档放行，其余档要问、关闭档拒）。
 - 关系图的抽取与画像的事实：给的是整理出的人物、关系、事件摘要与事实（§7）。
@@ -692,18 +692,18 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 存储根里除了会话附件，还有工作区、数据目录与别的会话的附件。按存储地址取附件的通道都过 api-media 的 `attachmentInScope`
 （判法见 [media 服务](../services/media.md#附件判据)），只认会话附件目录（`attachments:/<会话目录>/`）里的：
 
-- **本会话的**：目录名只对应本会话树里的会话的附件目录里的文件，与调用所在会话历史里系统记下的会话附件，够工具的范围内门槛（发媒体、看图、读收到的文件是 0 级）就能取。
+- **本会话的**：目录名只对应本会话树里的会话的附件目录里的文件，与调用所在会话历史里系统记下的会话附件，够工具的范围内门槛（发媒体、看图、转写、读收到的文件是 0 级）就能取。
 - **别的会话的附件**：落在会话附件目录里、目录名反查出本会话树以外的会话的，换成读别的会话那条规则给的判定（§2 的
   「对别的会话做事」一段）：工具把判定交给权限守卫，按范围定门槛，门槛不够的与范围外的出卡，与读历史的工具同一套；回复里的媒体标记与
   `file_take` 只认在范围内的，或这一轮的人都是 owner 的。会话目录名有损，几个会话撞同一个目录时（含大小写不敏感的卷上
   只差大小写的）本会话树以外的每个都要过，与本会话树撞名的也一样，不会因撞车变宽；反查不到会话（会话已删）的
   一律取不到。
 - **不在会话附件目录下的存储地址**（工作区与数据目录里的别处）：一律取不到，owner 也一样，调用所在会话历史里记过的
-  也一样。本机文件写真实路径：`send_attachment` 与 `analyze_image` 的 `path`、她回复里本机路径的媒体标记，与文件工具一样
+  也一样。本机文件写真实路径：`send_attachment`、`analyze_image` 和 `transcribe_audio` 的 `path`、她回复里本机路径的媒体标记，与文件工具一样
   按会话的档位交触及的判定（[api-reach](../api/api-reach.md)），不归会话的判定。`send_attachment` 把读到的本机文件拷进调用所在
-  会话的附件目录再发，之后按拷贝的地址重发、看图走上面两类。
+  会话的附件目录再发，之后按拷贝的地址重发、看图或转写走上面两类。
 - **覆盖的通道**：`send_attachment` 的 `ref`（写成网址的照旧当网址）、`analyze_image` 的 `image`（另按文件头核对是不是图片）、
-  带 `markup` 的正文里存储地址的媒体标记（见下一条）。工具先判后读：
+  `transcribe_audio` 的 `audio`（按文件头核对音频或视频）、带 `markup` 的正文里存储地址的媒体标记（见下一条）。工具先判后读：
   判据与会话的判定只看地址与会话、不看文件，地址存在与否、是不是媒体不影响判的结果，拿它探测不出存储根里有什么文件。网址不在判据里，照旧经受保护的下载（§3）。
 - **带 markup 的正文里的媒体标记**：适配器只解析带 `markup` 的正文（第一方只有她的回复）。onebot 只发其中网址的
   `<image|video|record url="…"/>`，经 `fetchUntrusted` 下载、核对文件头后内联（§7「出站文字的标记」）；地址不是网址的（`file://`、
@@ -817,7 +817,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 4. **`resolveLocalPath` 不是沙箱边界**，只当工作目录起点使用（§5）。
 5. **`readExternalFile` 只传入可信来源的路径**，永不传入用户 / LLM 提供的字符串（§6）。
 6. **抓取类工具的外部内容回灌 LLM 时套 `wrapUntrustedContent`**：网页正文 / 搜索结果 /
-   HTTP 响应 / MCP 返回都是注入入口，标注「数据非命令」是纵深防御的一环，写法见
+   HTTP 响应 / MCP 返回 / 图片识别与音频转写结果都是注入入口，标注「数据非命令」是纵深防御的一环，写法见
    [`plugins/plugin-tools`](../plugins/plugin-tools.md)「抓取外部内容的工具」一节。
 7. **要求「真人当面发起」的工具正向检查 `ToolCallContext.inbound`**：缺省（workflow、mcp-server 等）与
    `inbound.source` 非空（定时、闲置、宿主通知等内部注入）都当作不满足，不要只看这一轮的人：定时任务注入的回合的人是创建者那一轮的。

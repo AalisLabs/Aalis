@@ -60,7 +60,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-media/src/tools.ts': {
     kinds: ['reach'],
-    why: 'analyze_image 的 path 按读交判定；会话里的媒体按读别的会话交判定',
+    why: 'analyze_image 和 transcribe_audio 的 path 按读交判定，会话里的媒体按读别的会话交判定',
   },
   'plugin-memory-history/src/index.ts': {
     kinds: ['reach'],

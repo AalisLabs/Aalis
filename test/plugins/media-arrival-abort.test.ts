@@ -327,9 +327,9 @@ describe('describeImage、transcribe 与 describeVideo 随调用方的信号中�
   });
 
   it.each([
-    ['内置 LLM 处理器', { chat: true } as const, (t: Booted) => t.chats],
-    ['asr 桥接', { asr: true } as const, (t: Booted) => t.heard],
-  ])('transcribe 途中调用方中止（%s）：交给它的中止信号随之断开，抛中止原因，不告警', async (_label, hang, calls) => {
+    ['内置 LLM 处理器', { chat: true } as const, (t: Booted) => t.chats, undefined],
+    ['asr 桥接', { asr: true } as const, (t: Booted) => t.heard, new Error('这一轮已停')],
+  ])('transcribe 途中调用方中止（%s）：交给它的中止信号随之断开，抛中止原因，不告警', async (_label, hang, calls, reason) => {
     const t = await boot(hang);
     const caller = new AbortController();
     const pending = t.service.transcribe(
@@ -337,10 +337,10 @@ describe('describeImage、transcribe 与 describeVideo 随调用方的信号中�
       { signal: caller.signal },
     );
     await expect.poll(() => calls(t).length).toBe(1);
-    caller.abort();
+    caller.abort(reason);
     expect(calls(t)[0].signal?.aborted).toBe(true);
     await expect(pending).rejects.toBe(caller.signal.reason);
-    expect(t.warns.filter(message => message.includes('识别失败'))).toEqual([]);
+    expect(t.warns).toEqual([]);
   });
 
   it.each([

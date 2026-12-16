@@ -281,11 +281,11 @@ const uses = {
   tools: optional(tools),
   memory: optional(memory),
   /**
-   * 看图工具的附件判据按它认别的会话。必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的附件会被当成本会话的
+   * 看图和转写工具的附件判据按它认别的会话。必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的附件会被当成本会话的
    * 放行
    */
   sessionManager,
-  /** 看图工具读本机文件按它判（缺席时用不了 path） */
+  /** 看图和转写工具读本机文件按它判（缺席时用不了 path） */
   reach: optional(reach),
   doctor: optional(doctor),
   /** 登记 /clear 的 image、video 类型 */
@@ -447,7 +447,6 @@ function run(caps: Caps): void {
   caps.asr.watch(refreshAudioPrefer);
   caps.llm.watch(refreshAudioPrefer);
 
-  // 注册 analyze_image / update_image_description 工具
   registerMediaTools(caps, svc);
 
   // 挂到输入阶段：每条带附件的输入进一轮之前开始处理，带语音、视频的等它，随本次激活撤回

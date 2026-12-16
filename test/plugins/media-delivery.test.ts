@@ -249,6 +249,18 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     expect(calls).toHaveLength(0);
   });
 
+  it('交识图模型时用原网址查描述缓存，命中后不再下载', async () => {
+    const url = 'https://example.invalid/cache.png';
+    download.next = png();
+    expect((await withTool('model', false, url)).calls).toHaveLength(1);
+    download.next = null;
+    const count = download.seen.length;
+    const { result, calls } = await withTool('model', false, url);
+    expect(JSON.parse(result.content)).toEqual({ description: DESCRIBED });
+    expect(calls).toHaveLength(0);
+    expect(download.seen).toHaveLength(count);
+  });
+
   it('历史占位符里的引用是网址：按网址处理', async () => {
     download.next = null;
     const url = 'https://example.invalid/cat.png';

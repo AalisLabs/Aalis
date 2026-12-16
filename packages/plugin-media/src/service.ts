@@ -16,7 +16,6 @@ import type {
   SessionAttachmentsService,
   TranscribeInput,
   TranscribeOptions,
-  TranscribeResult,
   TurnImages,
 } from '@aalis/api-media';
 import { inlineBase64, settleBy } from '@aalis/api-media';
@@ -74,6 +73,16 @@ const UNRECOGNIZED = '获取或识别失败，内容未知';
 
 /** 能描述图片的识图处理器 */
 type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>>;
+
+/** 工具要说明没有转写的原因，服务调用方仍拿到处理器交回的空文本或 undefined。 */
+class NoTranscript extends Error {
+  constructor(
+    message: string,
+    readonly text?: string,
+  ) {
+    super(message);
+  }
+}
 
 /** processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试） */
 type VideoResult = { text: string } | { failure: string };
@@ -423,30 +432,33 @@ export class MediaServiceImpl implements MediaService {
     attachment: MessageAttachment,
     opts: TranscribeOptions & Pick<TranscribeInput, 'context' | 'sessionId'> = {},
   ): Promise<string | undefined> {
-    if (this.cfg.audio.mode === 'disabled') return undefined;
-    // 音频后端=统一池（whisper/ASR 与 audio LLM），由 audio.prefer > 优先级选一个 processor
-    const proc = this.pickAudioProcessor();
-    if (!proc?.transcribe) {
-      this.logger.debug('无音频处理器可用（asr / audio LLM 均未注册）');
-      return undefined;
-    }
     const signal = this.callSignal(opts.signal);
-    let result: TranscribeResult;
     try {
-      result = await proc.transcribe({
-        attachment,
-        language: opts.language ?? this.cfg.audio.language,
-        context: opts.context,
-        sessionId: opts.sessionId,
-        signal,
-      });
+      return await this.transcribeOrThrow({ ...opts, attachment, signal });
     } catch (err) {
       signal.throwIfAborted();
+      if (err instanceof NoTranscript) return err.text;
       this.logger.warn(`音频识别失败: ${err instanceof Error ? err.message : err}`);
       return undefined;
     }
+  }
+
+  /** 包内的转写入口。调用方用 callSignal 把整次操作（含下载、抽音轨）接到同一个信号上。 */
+  async transcribeOrThrow(input: TranscribeInput & { signal: AbortSignal }): Promise<string> {
+    const { signal } = input;
     signal.throwIfAborted();
-    return result.text;
+    if (this.cfg.audio.mode === 'disabled') {
+      throw new NoTranscript('音频识别已关闭，请在媒体插件的「音频识别」里把「模式」设为「启用」');
+    }
+    const proc = this.pickAudioProcessor();
+    if (!proc?.transcribe) {
+      this.logger.debug('无音频处理器可用（asr / audio LLM 均未注册）');
+      throw new NoTranscript('没有能转写音频的模型或语音识别服务');
+    }
+    const { text } = await proc.transcribe({ ...input, language: input.language ?? this.cfg.audio.language });
+    signal.throwIfAborted();
+    if (!text.trim()) throw new NoTranscript('没有转写出文字，可能没有人声', text);
+    return text;
   }
 
   /**
@@ -1134,7 +1146,7 @@ export class MediaServiceImpl implements MediaService {
    * 替调用方做的处理用的中止信号：调用方的与本插件这次激活的合起来，调用方没中止、本插件停用或重启时下载、抽帧与识别同样
    * 停下；调用方不给时只用本插件的
    */
-  private callSignal(signal: AbortSignal | undefined): AbortSignal {
+  callSignal(signal: AbortSignal | undefined): AbortSignal {
     const own = this.caps.lifecycle.use.signal;
     return signal ? AbortSignal.any([signal, own]) : own;
   }

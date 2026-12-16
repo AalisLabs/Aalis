@@ -504,7 +504,7 @@ describe('WebUI 客户端只认契约不认插件', () => {
     expect([...pages]).toEqual(expect.arrayContaining(['scheduler', 'authority', 'skills', 'doctor', 'uploads']));
     expect([...actions]).toEqual(expect.arrayContaining(['createJob', 'runDiagnostics', 'deleteUpload']));
     expect([...settings]).toEqual(expect.arrayContaining(['llm', 'persona', 'enabledToolGroups', 'language']));
-    expect([...tools]).toEqual(expect.arrayContaining(['exec', 'file_write', 'analyze_image']));
+    expect([...tools]).toEqual(expect.arrayContaining(['exec', 'file_write', 'analyze_image', 'transcribe_audio']));
     expect([...excluded]).toEqual(
       // speaker、prominence、multiParty 分别只在联合的分支、数组的元素、可选字段里
       expect.arrayContaining([

@@ -1,37 +1,55 @@
-// ============================================================
-// tools.ts — analyze_image / update_image_description 工具
-//
-// 让 agent 主动分析图片（会话里的附件引用 / URL / data URI，或本机文件），
-// 以及把识别结果写回调用所在会话的历史消息。会话里的图先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的
-// 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明碰读别的会话与读本机，网址与 data URI 交
-// 空列表），过了再读一次、按文件头认格式。
-// ============================================================
+// 看图与转写共用附件判据和本机读判定。更新图片描述只改调用所在会话的历史。
 
 import { Buffer } from 'node:buffer';
+import { addAbortSignal } from 'node:stream';
 import type { Events } from '@aalis/api-events';
 import { attachmentRef, attachmentScopeOf, type DescribeImageOptions } from '@aalis/api-media';
 import { type MemoryService, replaceLiteral } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
-import type { AccessVerdict, SessionManagerService } from '@aalis/api-session-manager';
-import { type BoundStorage, isStorageNotFound, isStorageUri, isWebUrl, localCall } from '@aalis/api-storage';
+import type { SessionManagerService } from '@aalis/api-session-manager';
+import {
+  type BoundStorage,
+  isStorageNotFound,
+  isStorageUri,
+  isWebUrl,
+  type LocalFiles,
+  localCall,
+  readLocalFileWithin,
+} from '@aalis/api-storage';
 import { type BoundTools, type ToolCallContext, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
-import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
-import { readSourceBytes } from './ffmpeg.js';
+import { detectMediaFormat, FILE_HEAD_BYTES, MEDIA_FORMATS } from '@aalis/util-file-signature';
+import { extractAudioTrack, materializeBytes, readSourceBytes } from './ffmpeg.js';
+import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import type { MediaServiceImpl } from './service.js';
 
-/** 过不了附件判据时回给模型的话：先判后读，存储里有没有、是不是图片都回这一句 */
-const OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
+const MEDIA_TOOL_OPTIONS = {
+  background: {},
+  policy: { level: 'owner', inScope: 0, confirm: false },
+  touches: ['session:read', 'local:read'],
+} as const;
+
+type MediaRead = { field: 'image' } | { field: 'audio'; signal: AbortSignal };
+const MIB = 1024 * 1024;
+const MAX_TRANSCRIBE_BYTES = 100 * MIB;
+const TRANSCRIBE_LIMIT = `${MAX_TRANSCRIBE_BYTES / MIB} MiB`;
 /** 判媒体归属与回写图片描述回看的历史条数 */
 const HISTORY_LIMIT = 200;
 
-/** agent 传入的图片来源：历史里的 `[图片(: desc)? | ref:xxx]` 占位符取出其中的引用，其余取原文，都去掉首尾空白 */
-function imageRefOf(input: string): string {
+function toolError(err: unknown): string {
+  return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+}
+
+/** 媒体来源：历史里的附件占位符取出其中的引用，其余取原文，都去掉首尾空白 */
+function mediaRefOf(input: string): string {
   const refMatch = input.match(/\|\s*ref:([^\]\n]+)\]/);
   return (refMatch ? refMatch[1] : input).trim();
+}
+
+function dataUrl(bytes: Uint8Array, mime: string): string {
+  return `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')}`;
 }
 
 function normalizeImageRef(input: string): string {
@@ -51,7 +69,7 @@ function findImageDescriptionTokens(messages: Message[], imageRef: string): stri
 
 /**
  * 工具登记用到的能力：登记门面 tools；update_image_description 回写历史的 memory 与发改写通知的 events；判媒体归属的
- * 会话管理（本插件必需它）与记忆（缺席时历史为空）；读图的存储（本插件必需它）；本机文件的触及（缺席时用不了 path）
+ * 会话管理（本插件必需它）与记忆（缺席时历史为空）；读附件的存储（本插件必需它）；本机文件的触及（缺席时用不了 path）
  */
 interface ToolsCaps {
   tools: ServiceSelection<BoundTools>;
@@ -72,54 +90,81 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       caps.memory.present ? caps.memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [],
   };
 
-  /**
-   * 这次调用要看的图：path 是本机文件，按读交判定（门槛与出卡由权限守卫判），过了经本机文件视图读；image 只按取出的引用判一次，
-   * 网址与 data URI 交识图模型时原样交出，直通主模型时先验图片内容，会话里的图先判后读，别的会话的经取用判定，不取别的会话的东西的交空列表。
-   * 读出的按文件头认是图片后换成 data URI。判定不许、读不到或不是图片的交回给模型的话
-   */
-  async function imageOf(
+  /** 转写先查大小，按流再限一次，防止量完后文件又变大。看图按原图或描述各自的规则处理。 */
+  async function readFile(files: LocalFiles | BoundStorage, path: string, request: MediaRead): Promise<Uint8Array> {
+    if (request.field === 'image') return (await files.readFile(path)) as Uint8Array;
+    const { signal } = request;
+    signal.throwIfAborted();
+    const { size } = await files.stat(path);
+    signal.throwIfAborted();
+    const createReadStream = async (target: string) => {
+      const opened = await files.createReadStream(target);
+      return addAbortSignal(signal, 'stream' in opened ? opened.stream : opened);
+    };
+    const bytes =
+      size > MAX_TRANSCRIBE_BYTES ? size : await readLocalFileWithin({ createReadStream }, path, MAX_TRANSCRIBE_BYTES);
+    if (typeof bytes === 'number') {
+      throw new Error(`文件太大（至少 ${bytes} 字节），转写上限为 ${TRANSCRIBE_LIMIT}，请先抽出音轨或切短`);
+    }
+    return bytes;
+  }
+
+  /** path 优先。网址与内联数据也先交空判定，保留原文供识图模型按原来源查缓存。 */
+  async function sourceOf(
     args: Record<string, unknown>,
     callCtx: ToolCallContext,
-    inline: boolean,
-  ): Promise<{ url: string } | { error: string }> {
+    request: MediaRead,
+  ): Promise<Uint8Array | string> {
     const path = args.path as string | undefined;
-    const image = args.image as string | undefined;
-    let bytes: Uint8Array | null;
-    let web = false;
     if (path) {
       const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
       const target = local.credential.at(path);
-      bytes = (await (await local.open([{ effect: 'read', path: target }])).readFile(target)) as Uint8Array;
-    } else if (image) {
-      const ref = imageRefOf(image);
-      web = isWebUrl(ref);
-      const direct = web || (ref.startsWith('data:') && !isStorageUri(ref));
-      const uri = direct ? undefined : attachmentRef(ref);
-      if (!direct && !uri) return { error: 'image 要写会话里的附件引用或网址；本机文件用 path' };
-      const take: readonly AccessVerdict[] | undefined = uri
-        ? await attachmentScopeOf(callCtx, scopeServices)(uri)
-        : [];
-      if (!take) return { error: OUT_OF_SCOPE };
-      const verdict = await callCtx.approveFor(take);
-      if (!verdict.ok) return { error: toSource(verdict.reason) };
-      if (!uri) {
-        if (!inline) return { url: ref };
-        bytes = await readSourceBytes(ref, callCtx.signal);
-      } else {
-        try {
-          bytes = (await caps.storage.use.readFile(uri)) as Uint8Array;
-        } catch (err) {
-          if (!isStorageNotFound(err)) throw err;
-          return { error: `找不到 ${uri}` };
-        }
-      }
-    } else {
-      return { error: '必须提供 image 或 path' };
+      const files = await local.open([{ effect: 'read', path: target }]);
+      return readFile(files, target, request);
     }
+    const { field } = request;
+    const input = args[field] as string | undefined;
+    if (!input) throw new Error(`必须提供 ${field} 或 path`);
+    const ref = mediaRefOf(input);
+    const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
+    const uri = direct ? undefined : attachmentRef(ref);
+    if (!direct && !uri) throw new Error(`${field} 要写会话里的附件引用或网址；本机文件用 path`);
+    const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : [];
+    if (!take) {
+      const subject = field === 'image' ? '这张图' : '这个附件';
+      throw new Error(
+        `${subject}不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path`,
+      );
+    }
+    const verdict = await callCtx.approveFor(take);
+    if (!verdict.ok) throw new Error(toSource(verdict.reason));
+    if (!uri) return ref;
+    try {
+      return await readFile(caps.storage.use, uri, request);
+    } catch (err) {
+      if (!isStorageNotFound(err)) throw err;
+      throw new Error(`找不到 ${uri}`);
+    }
+  }
+
+  async function mediaBytes(source: Uint8Array | string, signal?: AbortSignal) {
+    const bytes = typeof source === 'string' ? await readSourceBytes(source, signal) : source;
     const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-    if (!bytes || format?.kind !== 'image')
-      return { error: web ? '图片无法下载，或目标不是图片' : '目标不是图片（文件内容不是受支持的图片格式）' };
-    return { url: `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}` };
+    return { bytes, format };
+  }
+
+  async function imageOf(args: Record<string, unknown>, callCtx: ToolCallContext, inline: boolean): Promise<string> {
+    const source = await sourceOf(args, callCtx, { field: 'image' });
+    if (!inline && typeof source === 'string') return source;
+    const { bytes, format } = await mediaBytes(source, callCtx.signal);
+    if (!bytes || format?.kind !== 'image') {
+      throw new Error(
+        typeof source === 'string' && isWebUrl(source)
+          ? '图片无法下载，或目标不是图片'
+          : '目标不是图片（文件内容不是受支持的图片格式）',
+      );
+    }
+    return dataUrl(bytes, format.mime);
   }
 
   tools.use.register({
@@ -166,10 +211,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         },
       },
     },
-    // 本地识图模型慢时一张图可达数分钟：等多久由执行器的让出时限管，中止信号一路交给识图的模型调用
-    background: {},
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read', 'local:read'],
+    ...MEDIA_TOOL_OPTIONS,
     handler: async (args, callCtx) => {
       try {
         const customPrompt = (args.prompt as string) || undefined;
@@ -189,9 +231,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
 
-        const source = await imageOf(args, callCtx, route === 'images');
-        if ('error' in source) return JSON.stringify(source);
-        const imageUrl = source.url;
+        const imageUrl = await imageOf(args, callCtx, route === 'images');
 
         if (route === 'images') {
           const { images, failures } = await svc.transformModelImages([imageUrl], callCtx.signal);
@@ -221,7 +261,70 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           desc ? { description: wrapUntrustedContent(desc, '图片识别结果') } : { error: '识图模型没有返回内容' },
         );
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return toolError(err);
+      }
+    },
+  });
+
+  tools.use.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'transcribe_audio',
+        description:
+          '语音转文字：转写语音、音乐、录音或视频的音轨，音频文件和视频文件都能用。转出的文字可能有错。\n' +
+          'audio 写会话里的附件引用（工具结果、文件清单里的 ref，或历史里的 `[音频 | ref:…]`、`[视频 | ref:…]`、`[文件 | ref:…]`）或网络 URL。' +
+          `本机文件用 path。会话附件和本机文件最多 ${TRANSCRIBE_LIMIT}，网址最多 ${DEFAULT_MAX_BYTES / MIB} MiB。` +
+          '知道语种时可用 language 指定，不给时用插件的默认语种。',
+        parameters: {
+          type: 'object',
+          properties: {
+            audio: { type: 'string', description: '音频或视频的会话附件引用或网络 URL。' },
+            path: { type: 'string', description: '本机的音频或视频文件，绝对路径或相对当前目录的路径。' },
+            language: { type: 'string', description: 'ISO 639-1 语种代码，如 zh、ja。' },
+          },
+          required: [],
+        },
+      },
+    },
+    ...MEDIA_TOOL_OPTIONS,
+    handler: async (args, callCtx) => {
+      const signal = svc.callSignal(callCtx.signal);
+      try {
+        signal.throwIfAborted();
+        const source = await sourceOf(args, callCtx, { field: 'audio', signal });
+        signal.throwIfAborted();
+        const { bytes, format } = await mediaBytes(source, signal);
+        signal.throwIfAborted();
+        if (!bytes) throw new Error('音频或视频无法下载');
+        let data: string | null;
+        let mimeType: string;
+        if (format?.kind === 'audio') {
+          mimeType = format.mime;
+          data = dataUrl(bytes, mimeType);
+        } else if (format?.kind === 'video') {
+          const local = await materializeBytes(bytes);
+          try {
+            signal.throwIfAborted();
+            data = local && (await extractAudioTrack(local.path, signal));
+          } finally {
+            await local?.cleanup();
+          }
+          if (!data) throw new Error('这段视频没有音轨，或音轨抽不出来');
+          mimeType = MEDIA_FORMATS.MP3.mime;
+        } else {
+          throw new Error('目标不是音频或视频（文件内容不是受支持的格式）');
+        }
+        const text = await svc.transcribeOrThrow({
+          attachment: { kind: 'audio', data, mimeType },
+          language: args.language as string | undefined,
+          sessionId: callCtx.sessionId,
+          signal,
+        });
+        return JSON.stringify({ transcript: wrapUntrustedContent(text, '音频转写结果') });
+      } catch (err) {
+        signal.throwIfAborted();
+        return toolError(err);
       }
     },
   });

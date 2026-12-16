@@ -90,7 +90,7 @@ function pick(all: Map<string, OperationPolicy>, names: readonly string[]) {
 const MCP_CONFIG = { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] };
 
 describe('碰本机的第一方工具：普通门槛只有 owner', () => {
-  it('读写文件、cd、跑命令、office 的读写、发文件与看图另有范围内门槛 0，都不声明确认', async () => {
+  it('读写文件、cd、跑命令、office 的读写、发文件、看图与转写另有范围内门槛 0，都不声明确认', async () => {
     const system = await policiesOf(toolSystem);
     const found = {
       ...pick(system, [
@@ -118,7 +118,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
         'excel_save',
       ]),
       ...pick(await policiesOf(imageSender), ['send_attachment']),
-      ...pick(await policiesOf(media), ['analyze_image']),
+      ...pick(await policiesOf(media), ['analyze_image', 'transcribe_audio']),
     };
     for (const [name, policy] of Object.entries(found)) {
       expect(policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
@@ -299,7 +299,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     }
   });
 
-  it('取别的会话的十四个都声明了 touches：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
+  it('取别的会话的工具都声明了 touches：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
     /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
     const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
       const registry = await plugins.boot(definition, {}, around);
@@ -332,7 +332,10 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
         onebotOnline,
       )),
       ...(await guardedOf(imageSender, { send_attachment: { kind: 'image', url: 'https://example.invalid/a.png' } })),
-      ...(await guardedOf(media, { analyze_image: { image } })),
+      ...(await guardedOf(media, {
+        analyze_image: { image },
+        transcribe_audio: { audio: 'https://example.invalid/a.mp3' },
+      })),
       ...(await guardedOf(memoryHistory, { recent_messages: {} }, memoryAndModel)),
       ...(await guardedOf(memoryVector, { memory_recall: { query: 'zz' } }, vectorBackends)),
       ...(await guardedOf(fileReader, { read_uploaded_file: { ref: 'attachments:/s/a.0123456789abcdef.txt' } })),
@@ -342,6 +345,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       expect.arrayContaining([
         'send_attachment',
         'analyze_image',
+        'transcribe_audio',
         'recent_messages',
         'memory_recall',
         'read_uploaded_file',
@@ -490,7 +494,7 @@ describe('声明了 touches 的工具', () => {
         ppt_save: write,
       },
       imageSender: { send_attachment: attachment },
-      media: { analyze_image: attachment },
+      media: { analyze_image: attachment, transcribe_audio: attachment },
       skills: {},
       customSkills: {
         skill_add_file: write,
