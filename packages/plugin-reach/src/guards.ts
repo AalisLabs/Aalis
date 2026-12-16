@@ -142,8 +142,8 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardReadWrite',
     label: t('guardCredentials'),
     description: t('guardCredentialsNote'),
-    rules: ctx =>
-      inHome(
+    rules: ctx => [
+      ...inHome(
         ctx,
         '.ssh',
         '.aws',
@@ -155,12 +155,16 @@ const CATEGORIES: readonly Category[] = [
         '.docker/config.json',
         '.kube/config',
         // 放在工具链目录里的凭据：所在目录的 bin 在 PATH 里时整个目录是沙箱放读的工具链目录，这几份另拒。cargo 的发布令牌，
-        // RubyGems 的发布令牌（~/.gem/bin），uv 的凭据库（~/.local/bin 在 PATH 里时放读整个 ~/.local）
+        // RubyGems 的发布令牌（~/.gem/bin），uv 的凭据库（~/.local/bin 在 PATH 里时放读整个 ~/.local），LM Studio 的凭据
         '.cargo/credentials.toml',
         '.cargo/credentials',
         '.gem/credentials',
         '.local/share/uv/credentials',
+        '.lmstudio/credentials',
       ),
+      // 同上，工具装在哪不一定：npm 的全局配置（可以存令牌，在 Node 安装目录的 etc 下）与 Anaconda 的上报令牌
+      { pattern: '/etc/(npmrc|aau_token)$', byName: true },
+    ],
   },
   {
     name: '@keychain',

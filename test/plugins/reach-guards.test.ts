@@ -236,7 +236,7 @@ describe('内置类别', () => {
     ]);
   });
 
-  it('按名字匹配写的类别（.env、git、项目配置与项目指令）的规则带 byName，别的类别都写成具体位置', async () => {
+  it('按名字匹配写的类别（.env、git、项目配置与项目指令）的规则带 byName，凭据里两份放在各处工具安装目录下的也是，其余都写成具体位置', async () => {
     const kinds = async (list: GuardList) => {
       const out: Record<string, string> = {};
       for (const name of guardField(list, 'linux').default) {
@@ -254,7 +254,7 @@ describe('内置类别', () => {
     };
     expect(await kinds('guardReadWrite')).toEqual({
       '@aalis-data': 'located',
-      '@credentials': 'located',
+      '@credentials': 'mixed',
       '@env': 'byName',
       '@browsers': 'located',
     });
