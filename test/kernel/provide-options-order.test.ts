@@ -110,9 +110,17 @@ describe('provide 先读完选项，再判定与写入', () => {
           reads.push('priority');
           return 3;
         },
+        get exclusive() {
+          reads.push('exclusive');
+          return false;
+        },
+        get label() {
+          reads.push('label');
+          return 'once';
+        },
       },
     );
-    expect(reads).toEqual(['entryId', 'priority']);
+    expect(reads).toEqual(['entryId', 'priority', 'exclusive', 'label']);
     expect(host.services.use.inspect(svc).map(info => [info.contextId, info.priority])).toEqual([['one', 3]]);
   });
 

@@ -297,8 +297,7 @@ describe('归属表（规则 3、11）', () => {
     await pluginsSettled(w.app);
     host.use(hub, hubB, { priority: 2, entryId: 'root/b' });
     await tick();
-    const names = hubB.names();
-    expect(new Set(names).size, `重复登记：${names}`).toBe(names.length);
+    expect(hubB.names()).toEqual(['x', 'y1', 'y2']);
     await w.app.plugins.unload('consumer');
     expect(hubA.names()).toEqual([]);
     expect(hubB.names()).toEqual([]);

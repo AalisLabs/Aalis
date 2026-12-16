@@ -84,7 +84,7 @@ export function createSelection<P, B>(
   required: boolean,
 ): ServiceSelection<B> {
   const selected = createTarget(scope, descriptor, required);
-  // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时作废
+  // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后经它转发的访问抛错；已撤回的在下次 list() 时作废
   const listed = new Map<ServiceEntry, ReturnType<typeof createTarget<P, B>>>();
   // follow 交给 attach 的句柄钉在挂上的这一条登记：同 id 换了新实例也打不到新的；这次挂载的清理落定之前一直可用
   const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): (() => unknown) => {

@@ -38,7 +38,7 @@ const CASES: Case[] = [
     order: ['b', 'a'],
   },
   {
-    label: '同 priority、同一登记方：先登记的排在前面（稳定排序）',
+    label: '同 priority、同位次：先登记的排在前面（稳定排序）',
     // 条目 id 的字母序与登记先后相反：排的不是条目 id
     entries: [
       ['z-first', 3],
