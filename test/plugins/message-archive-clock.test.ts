@@ -6,7 +6,7 @@ import { messageArchive } from '../../packages/api-message-archive/src/index.js'
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -209,4 +209,24 @@ describe('存档的时钟', () => {
     await said('乙');
     expect((await history()).map(m => m.content)).toEqual([expect.stringContaining('乙')]);
   });
+});
+
+it('记忆撤回后同名登记，定稿不覆盖这次登记已有的消息', async () => {
+  const { host, archive } = await setup();
+  const other = (await setup()).host.services.use.get(memory)!;
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  const options = { priority: 100, entryId: 'primary' };
+  const off = host.provide.use(memory, host.services.use.get(memory)!, options);
+  await archive().saveMessage(ROOM, { role: 'user', content: '首次登记', timestamp: now });
+  off();
+  await other.saveMessage(ROOM, { role: 'user', content: '已存在', timestamp: now + 1 });
+  host.provide.use(memory, other, options);
+  const inbound: IncomingMessage = { sessionId: ROOM, platform: 'onebot', content: '新写入' };
+  await archive().recordArrival(inbound);
+  await archive().archiveIncoming({ ...inbound, content: '定稿' });
+  expect((await other.getFullHistory(ROOM, 100)).map(row => [row.timestamp, row.content])).toEqual([
+    [now + 1, '已存在'],
+    [now + 2, '定稿'],
+  ]);
 });

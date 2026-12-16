@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { isAddressed } from '../../packages/api-trigger/src/index.js';
-import { normalizeOneBotMessage, segmentsToText } from '../../packages/plugin-adapter-onebot/src/types.js';
+import {
+  collectForwardSegments,
+  normalizeOneBotMessage,
+  segmentsToText,
+} from '../../packages/plugin-adapter-onebot/src/types.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 
 // ════════════════════════════════════════════════════════════
@@ -158,4 +162,25 @@ it('参数里的转义逗号在拆分字段后还原', () => {
   expect(normalizeOneBotMessage('[CQ:image,file=a&#44;b,url=https://example.invalid/i]')).toEqual([
     { type: 'image', data: { file: 'a,b', url: 'https://example.invalid/i' } },
   ]);
+});
+
+it('消息段与表情通知的编号不接受数组和对象', () => {
+  expect(
+    segmentsToText([
+      { type: 'at', data: { qq: [1] } },
+      { type: 'face', data: { id: [2] } },
+      { type: 'forward', data: { id: [3] } },
+    ]),
+  ).toBe('[表情:][合并转发消息]');
+  expect(
+    collectForwardSegments([
+      { type: 'forward', data: { id: [3] } },
+      { type: 'forward', data: { id: 4 } },
+    ]),
+  ).toEqual([{ id: '4' }]);
+  const event = new OneBotV11().parseNoticeEvent(
+    { time: 1, notice_type: 'group_msg_emoji_like', likes: [{ emoji_id: [1] }, { emoji_id: 2 }, { emoji_id: '3' }] },
+    '1',
+  );
+  expect(event.data?.emojiIds).toEqual(['2', '3']);
 });

@@ -215,9 +215,11 @@ describe('账号归属：实现端报出账号的证据都经同一个入口认'
     expect(await ids()).toEqual(['1', '3']);
   });
 
-  it('换走又换回之后，本地记着还没到期的禁言按实现端重新核实，已解除的随之解掉', async () => {
+  it.each(
+    [0, '0', undefined, null, false, ' ', [], '未知'].map(timestamp => ({ timestamp })),
+  )('换号回来后按到期时间 $timestamp 核实禁言，缺失或无效时保留本地禁言', async ({ timestamp }) => {
     const { adapter } = await start(undefined, a =>
-      a === 'get_group_member_info' ? ok({ role: 'member', shut_up_timestamp: 0 }) : undefined,
+      a === 'get_group_member_info' ? ok({ role: 'member', shut_up_timestamp: timestamp }) : undefined,
     );
     push({
       post_type: 'notice',
@@ -239,7 +241,7 @@ describe('账号归属：实现端报出账号的证据都经同一个入口认'
     await drain();
     push(incoming(3));
     await drain();
-    expect(mutes.getSelfMutes()).toHaveLength(0);
+    expect(mutes.getSelfMutes()).toHaveLength(timestamp === 0 || timestamp === '0' ? 0 : 1);
   });
 });
 
@@ -552,4 +554,97 @@ describe('QQ 工具经适配器', () => {
     const call = await recorder();
     await expect(call('onebot_get_group_join_requests')).rejects.toThrow(/认不出/);
   });
+});
+
+it.each(['status', 'retcode'])('回执的 %s 无法转成字符串时，投递仍按失败结清并带出异常字段', async field => {
+  const { send } = await start(undefined, a =>
+    a === 'send_group_msg' ? { status: 'ok', retcode: 0, [field]: { toString: 0 } } : undefined,
+  );
+  const outcome = await Promise.race([send('回执'), drain()]);
+  expect(outcome).toMatchObject({ ok: false });
+  const receipt = JSON.stringify(outcome);
+  expect(receipt).toContain('回执认不出');
+  expect(receipt).toContain('toString');
+});
+
+it('登录应答中对象类型的昵称算缺失，在线心跳补取昵称', async () => {
+  let queries = 0;
+  const { adapter } = await start(undefined, a =>
+    a === 'get_login_info' ? ok({ user_id: account, nickname: ++queries === 1 ? {} : '甲' }) : undefined,
+  );
+  beat(true);
+  await drain();
+  expect(adapter().getConnections()[0].selfNickname).toBe('甲');
+});
+
+it('私聊对端和群号是对象或数组时不创建会话，非法编号也不写入昵称缓存', async () => {
+  const { inbox } = await start();
+  for (const id of [{ id: 30001 }, [30001]]) {
+    push(incoming(2, { message_type: 'private', user_id: id, group_id: undefined }));
+    push(incoming(3, { group_id: id }));
+    push(incoming(4, { user_id: id, sender: { nickname: '甲' }, message: '' }));
+  }
+  push(incoming(5, { message: [{ type: 'at', data: { qq: 30001 } }] }));
+  await drain();
+  expect(inbox.map(m => m.content)).toEqual(['<at id="30001">30001</at>']);
+});
+
+it('补记跳过非标量消息号，不能把数组当成已存消息的停止点', async () => {
+  const s = await start([incoming(1), incoming(2), incoming(3, { message_id: [1] })]);
+  expect(await s.ids()).toEqual(['1', '2']);
+});
+
+it('待处理申请的账号、群号和申请标识须为字符串或数字，不能把数组当成同一个编号', async () => {
+  const row = { group_id: 20001, requester_uin: 30001, target_uin: 30001, request_id: 42 };
+  const invalid = [
+    ...Object.entries(row).map(([key, value]) => ({ ...row, [key]: [value] })),
+    { ...row, requester_uin: undefined, invitor_uin: [30001] },
+  ];
+  let current: unknown;
+  await start(undefined, a => (a === 'get_group_system_msg' ? ok([current]) : undefined));
+  const call = await recorder();
+  for (current of invalid) {
+    await expect(
+      call('onebot_approve_join_request', { user_id: '30001', group_id: '20001', approve: true }),
+    ).rejects.toThrow();
+  }
+  expect(actions.filter(a => a.action === 'set_group_add_request')).toEqual([]);
+});
+
+it('频道本人编号是数组时不标记为提及自己，在线后补取有效编号', async () => {
+  let tiny: unknown = [700];
+  const { inbox } = await start(undefined, a =>
+    a === 'get_guild_service_profile' ? ok({ tiny_id: tiny }) : undefined,
+  );
+  const message = {
+    message_type: 'guild',
+    sub_type: 'channel',
+    guild_id: '1',
+    channel_id: '2',
+    message: [{ type: 'at', data: { qq: 700 } }],
+  };
+  push(incoming(2, message));
+  await drain();
+  tiny = 700;
+  beat(true);
+  await drain();
+  push(incoming(3, message));
+  await drain();
+  expect(inbox.map(m => m.content)).toEqual(['<at id="700">700</at>', '<at self id="700">700</at>']);
+});
+
+it('无法识别的字符串回执保留原文，明确失败的回执忽略非字符串说明', async () => {
+  const replies = [
+    { status: 'other', retcode: 'error' },
+    { status: 'failed', retcode: 100, message: { toString: 0 } },
+    { status: 'failed', retcode: 1, message: '动作失败' },
+  ];
+  const { send } = await start(undefined, a => (a === 'send_group_msg' ? replies.shift() : undefined));
+  for (const detail of ['status=other，retcode=error', 'retcode=100', '动作失败']) {
+    const result = await send('消息');
+    expect(result).toMatchObject({ ok: false });
+    const receipt = JSON.stringify(result);
+    expect(receipt).toContain(detail);
+    expect(receipt).not.toContain('toString');
+  }
 });

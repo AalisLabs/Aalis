@@ -74,7 +74,7 @@ export interface NormalizedNoticeEvent {
   targetId?: string;
   groupId?: string;
   /** 附加数据（如上传文件的信息等） */
-  data?: Record<string, unknown>;
+  data?: Record<string, unknown> & { fileId?: string };
 }
 
 interface NormalizedBaseRequestEvent {
@@ -249,7 +249,8 @@ export function segmentsToText(
           return { user: String(seg.data.text ?? '') };
         case 'at':
         case 'mention': {
-          const uid = String((seg.type === 'at' ? seg.data.qq : seg.data.user_id) ?? '');
+          const uid = idOf(seg.type === 'at' ? seg.data.qq : seg.data.user_id);
+          if (!uid) return '';
           if (seg.type === 'at' && uid === 'all') return '<at>all</at>';
           const nick = escapeMarkup(nicknameMap?.get(uid) ?? uid);
           const selfAttr = selfId && uid === selfId ? ' self' : '';
@@ -258,13 +259,13 @@ export function segmentsToText(
         case 'mention_all':
           return '<at>all</at>';
         case 'face':
-          return `[表情:${seg.data.id ?? ''}]`;
+          return `[表情:${idOf(seg.data.id) ?? ''}]`;
         case 'image':
           return media?.(seg) ?? '[图片]';
         case 'reply':
           return ''; // 回复引用是元数据，不作为内联内容
         case 'forward': {
-          const id = seg.data.id != null ? String(seg.data.id) : '';
+          const id = idOf(seg.data.id);
           return id ? forwardPlaceholder(id) : '[合并转发消息]';
         }
         case 'record':
@@ -406,7 +407,7 @@ export function collectForwardSegments(segments: OneBotMessageSegment[]): Array<
   for (const seg of segments) {
     if (seg.type !== 'forward') continue;
     const data = seg.data ?? {};
-    const id = data.id != null ? String(data.id) : '';
+    const id = idOf(data.id);
     if (!id) continue;
     const inline = getForwardNodes(data);
     out.push({ id, inlineNodes: inline.length > 0 ? inline : undefined });
@@ -533,6 +534,44 @@ export function toV12Segments(segments: ParsedSegment[]): OneBotMessageSegment[]
   return result;
 }
 
+/** 实现端给的编号只认字符串与数字。 */
+export function idOf(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+export function senderId(raw: OneBotRawEvent, detailType: string): string | undefined {
+  const sender = raw.sender as Record<string, unknown> | undefined;
+  return (detailType === 'channel' ? idOf(sender?.tiny_id) : undefined) ?? idOf(raw.user_id);
+}
+
+export function messageEvent(
+  raw: OneBotRawEvent,
+  version: OneBotProtocol['version'],
+  parsed: NormalizedMessageEvent,
+): NormalizedMessageEvent {
+  const v12 = version === 'v12';
+  let replyToMessageId: string | undefined;
+  for (const seg of parsed.message) {
+    if (seg.type !== 'reply') continue;
+    replyToMessageId = (v12 ? idOf(seg.data.message_id) : undefined) ?? idOf(seg.data.id);
+    if (replyToMessageId !== undefined) break;
+  }
+  const sender = raw.sender as Record<string, unknown> | undefined;
+  const { role, title } = memberInfo(parsed.detailType === 'group' ? sender : undefined);
+  return {
+    ...parsed,
+    nickname: nameOf(sender?.card, sender?.nickname, v12 ? sender?.user_name : undefined),
+    replyToMessageId,
+    messageId: idOf(raw.message_id),
+    userId: senderId(raw, parsed.detailType),
+    groupId: idOf(raw.group_id),
+    guildId: idOf(raw.guild_id),
+    channelId: idOf(raw.channel_id),
+    senderRole: role,
+    senderTitle: title,
+  };
+}
+
 export function memberInfo(sender?: Record<string, unknown>): {
   role?: NormalizedMessageEvent['senderRole'];
   title?: string;
@@ -546,8 +585,8 @@ export function memberInfo(sender?: Record<string, unknown>): {
 }
 
 export function parseRequest(raw: OneBotRawEvent, selfId: string, requestType: string): NormalizedRequestEvent | null {
-  const userId = raw.user_id != null ? String(raw.user_id) : '';
-  const flag = raw.flag != null ? String(raw.flag) : '';
+  const userId = idOf(raw.user_id);
+  const flag = idOf(raw.flag);
   const comment = raw.comment != null ? String(raw.comment) : undefined;
 
   if (!userId || !flag) return null;
@@ -558,7 +597,7 @@ export function parseRequest(raw: OneBotRawEvent, selfId: string, requestType: s
 
   if (requestType === 'group') {
     const subType = raw.sub_type === 'add' || raw.sub_type === 'invite' ? raw.sub_type : undefined;
-    const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
+    const groupId = idOf(raw.group_id);
     if (!subType || !groupId) return null;
     return { selfId, requestType: 'group', subType, userId, groupId, flag, comment };
   }

@@ -35,14 +35,17 @@ srv.listen(0, '127.0.0.1', () => {
 });
 `;
 
-function run(mode: 'bare' | 'fixed'): Promise<number> {
-  return new Promise(resolve => {
+function run(mode: 'bare' | 'fixed', script = SCRIPT): Promise<number> {
+  return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      ['--input-type=module', '-e', SCRIPT],
+      ['--input-type=module', '-e', script],
       { env: { ...process.env, WS_PATH: wsPath, MODE: mode }, timeout: 5000 },
-      (err, _stdout, _stderr) =>
-        resolve(err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 0),
+      err => {
+        if (!err) resolve(0);
+        else if (typeof err.code === 'number') resolve(err.code);
+        else reject(err);
+      },
     );
   });
 }
@@ -55,4 +58,12 @@ describe('onebot 拆卸：CONNECTING 套接字 terminate 前必须有 error 监�
   it('修法：补一个 no-op error 监听后进程存活', async () => {
     expect(await run('fixed')).toBe(0);
   });
+});
+
+it('子进程被信号终止不算正常退出', async () => {
+  await expect(run('fixed', "process.kill(process.pid, 'SIGTERM')")).rejects.toMatchObject({ signal: 'SIGTERM' });
+});
+
+it.each([0, 3])('子进程正常结束，返回实际退出码 %i', async code => {
+  await expect(run('fixed', `process.exit(${code})`)).resolves.toBe(code);
 });

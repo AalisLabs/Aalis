@@ -255,6 +255,15 @@ function resolveGroupTarget(
   throw notInRoom(caps.sessionManager, '未提供 group_id，且当前不在 OneBot 群会话中。请在参数中显式传入 group_id。');
 }
 
+// 工具列表按实现端给的类型保留编号，按窗口比对时再转成字符串。
+function identifier(value: unknown): string | number | undefined {
+  return typeof value === 'string' || typeof value === 'number' ? value : undefined;
+}
+
+function nickname(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === 'string' && value !== '');
+}
+
 /**
  * get_msg 取到的消息所在的窗口：群按群号，私聊按对端账号（发送者不是机器人自己时就是发送者）。她自己发的私聊消息与没给这些
  * 字段的实现端判不出，为 undefined
@@ -264,12 +273,10 @@ function windowOfMessage(
   data: Record<string, unknown> | null,
 ): { type: 'group' | 'private'; targetId: string } | undefined {
   const sender = data?.sender as Record<string, unknown> | undefined;
-  if (data?.message_type === 'group' && data.group_id != null) {
-    return { type: 'group', targetId: String(data.group_id) };
-  }
-  if (data?.message_type === 'private' && sender?.user_id != null && String(sender.user_id) !== selfId) {
-    return { type: 'private', targetId: String(sender.user_id) };
-  }
+  const group = identifier(data?.group_id);
+  if (data?.message_type === 'group' && group !== undefined) return { type: 'group', targetId: String(group) };
+  const peer = identifier(sender?.user_id)?.toString();
+  if (data?.message_type === 'private' && peer && peer !== selfId) return { type: 'private', targetId: peer };
   return undefined;
 }
 
@@ -289,13 +296,24 @@ type GroupFileAdapter = PlatformAdapter & {
 };
 
 /**
- * 账号所属的 OneBot 实例的适配器：已知账号（不论在不在线）里有它的第一个实例。没有实例认得这个账号时报错，列出各实例已知的账号与
+ * 账号所属的 OneBot 实例的适配器：优先在线且确认账号的连接，其次在线，最后取其余已知连接。没有实例认得这个账号时报错，列出各实例已知的账号与
  * 连接状态，分得清是账号写错、账号不属于任何实例，还是连接没上来
  */
 function accountInstance(platform: PlatformRef, selfId: string): PlatformAdapter {
   const onebot = platform.list().filter(({ use }) => use.platform === 'onebot');
-  const found = onebot.find(({ use }) => use.getConnections().some(c => c.selfId === selfId))?.use;
-  if (found) return found;
+  let online: PlatformAdapter | undefined;
+  let knownAccount: PlatformAdapter | undefined;
+  for (const { use } of onebot) {
+    for (const connection of use.getConnections()) {
+      if (connection.selfId !== selfId) continue;
+      knownAccount ??= use;
+      if (connection.status !== 'online') continue;
+      if (connection.detail?.accountConfirmed === true) return use;
+      online ??= use;
+    }
+  }
+  if (online) return online;
+  if (knownAccount) return knownAccount;
   const known = onebot.map(({ use, id }) => {
     const connections = use.getConnections().map(c => `${c.selfId ?? '?'}(${c.status})`);
     return `${id}: ${connections.join('、') || '无连接'}`;
@@ -622,6 +640,11 @@ function roleLevel(role: string): number {
   return ROLE_LEVEL[role] ?? 0;
 }
 
+function muteExpiry(value: unknown): number | undefined {
+  const ts = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return isFiniteNumber(ts) ? ts : undefined;
+}
+
 /** 查询群成员信息，失败时抛出适配器的原话 */
 async function getGroupMemberInfo(
   platform: PlatformRef,
@@ -790,6 +813,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
       callCtx.signal?.throwIfAborted();
 
+      const expected = Math.floor(Date.now() / 1000) + duration;
       await callAction(platform, selfId, 'set_group_ban', {
         group_id: Number(groupId),
         user_id: Number(args.user_id),
@@ -797,18 +821,19 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       });
 
       const info = await getGroupMemberInfo(platform, selfId, groupId, String(args.user_id)).catch(() => null);
-      const raw = info?.shut_up_timestamp;
-      const shutUp = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
-      if (!isFiniteNumber(shutUp)) {
+      const shutUp = muteExpiry(info?.shut_up_timestamp);
+      if (shutUp === undefined) {
         const action = duration === 0 ? '解除禁言' : `禁言 ${duration} 秒`;
         return `对 ${args.user_id} 的${action}指令已发送，无法验证是否生效`;
       }
-      const muted = shutUp > Math.floor(Date.now() / 1000);
+      const remaining = shutUp - Math.floor(Date.now() / 1000);
       if (duration === 0) {
-        if (muted) throw new Error('解除禁言指令已发送，但用户仍在禁言中');
+        if (remaining > 0) throw new Error('解除禁言指令已发送，但用户仍在禁言中');
         return `已解除 ${args.user_id} 的禁言`;
       }
-      if (!muted) throw new Error('禁言操作未生效（API 返回成功但禁言状态未变化），请检查机器人实际权限');
+      if (remaining <= 0) throw new Error('禁言操作未生效，回查禁言剩余 0 秒，请检查机器人实际权限');
+      if (Math.abs(shutUp - expected) > 60)
+        return `对 ${args.user_id} 的禁言指令已发送，回查禁言剩余 ${remaining} 秒，到期时间与要求不符`;
       return `已禁言 ${args.user_id}，时长 ${duration} 秒`;
     },
   });
@@ -1473,9 +1498,9 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         group_id: Number(groupId),
       });
       const all = listOf(data, '群成员列表').map(m => ({
-        user_id: m.user_id,
-        nickname: String(m.nickname ?? ''),
-        card: String(m.card ?? ''),
+        user_id: identifier(m.user_id),
+        nickname: nickname(m.nickname) ?? '',
+        card: nickname(m.card) ?? '',
         role: String(m.role ?? 'member'),
       }));
       const { role } = args;
@@ -1528,7 +1553,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         throw new Error(`查询失败: ${err instanceof Error ? err.message : String(err)}`);
       }
       if (!info) throw new Error('无法获取群成员信息');
-      const ts = Number(info.shut_up_timestamp ?? 0);
+      const ts = muteExpiry(info.shut_up_timestamp);
+      if (ts === undefined) throw new Error('实现端未提供有效的禁言到期时间，无法核实禁言状态');
       const nowSec = Math.floor(Date.now() / 1000);
       const muted = ts > nowSec;
       return JSON.stringify({
@@ -1700,10 +1726,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       await approveGroupRead(sessionManager, callCtx, selfId, groupId);
       const data = await callAction(platform, selfId, 'get_essence_msg_list', { group_id: Number(groupId) });
       const essences = listOf(data, '精华消息列表').map(e => ({
-        message_id: e.message_id,
-        sender_id: e.sender_id,
-        sender_nick: e.sender_nick,
-        operator_id: e.operator_id,
+        message_id: identifier(e.message_id),
+        sender_id: identifier(e.sender_id),
+        sender_nick: nickname(e.sender_nick),
+        operator_id: identifier(e.operator_id),
         operator_time: e.operator_time,
         content: formatMessageContent(e.content),
       }));
@@ -1734,8 +1760,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         // 图片列表各实现端写在 images 或 image 里（有的两个都写、内容相同）
         const images = message.images ?? message.image;
         return {
-          notice_id: n.notice_id,
-          sender_id: n.sender_id,
+          notice_id: identifier(n.notice_id),
+          sender_id: identifier(n.sender_id),
           publish_time: n.publish_time,
           text: message.text,
           images: Array.isArray(images) ? images.length : 0,
@@ -1781,16 +1807,16 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         throw new Error('群文件列表的返回格式认不出');
       // 空的列表有的实现端给 null
       const files = listOf(data.files ?? [], '群文件列表').map(f => ({
-        file_id: f.file_id,
+        file_id: identifier(f.file_id),
         file_name: f.file_name,
-        busid: f.busid,
+        busid: identifier(f.busid),
         file_size: f.file_size,
         upload_time: f.upload_time,
-        uploader: f.uploader,
-        uploader_name: f.uploader_name,
+        uploader: identifier(f.uploader),
+        uploader_name: nickname(f.uploader_name),
       }));
       const folders = listOf(data.folders ?? [], '群文件夹列表').map(f => ({
-        folder_id: f.folder_id,
+        folder_id: identifier(f.folder_id),
         folder_name: f.folder_name,
         total_file_count: f.total_file_count,
       }));
@@ -1865,12 +1891,12 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const now = Math.floor(Date.now() / 1000);
       const members = listOf(data, '禁言名单')
         .map(m => {
-          const userId = m.user_id ?? m.uin;
+          const userId = identifier(m.user_id) ?? identifier(m.uin);
           const until = m.shut_up_time ?? m.shutUpTime;
           if (userId == null || !isFiniteNumber(until)) throw new Error('禁言名单的返回格式认不出');
           return {
             user_id: String(userId),
-            nickname: String(m.nickname ?? (m.cardName || m.nick) ?? ''),
+            nickname: nickname(m.nickname, m.cardName, m.nick) ?? '',
             shut_up_time: until,
             remaining_seconds: until - now,
           };
@@ -1907,19 +1933,19 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const list = flat ? data : (data as Record<string, unknown> | null)?.join_requests;
       const requests = [];
       for (const r of listOf(list, '加群申请列表')) {
-        const userId = r.requester_uin ?? r.invitor_uin;
+        const userId = identifier(r.requester_uin) ?? identifier(r.invitor_uin);
         if (userId == null) throw new Error('加群申请列表的返回格式认不出');
         if (
-          String(r.group_id) !== groupId ||
+          identifier(r.group_id)?.toString() !== groupId ||
           r.checked === true ||
-          (r.target_uin !== undefined && String(r.target_uin) !== String(userId))
+          (r.target_uin !== undefined && identifier(r.target_uin)?.toString() !== String(userId))
         )
           continue;
         if (flat && r.target_uin === undefined) throw new Error('加群申请列表的返回格式认不出');
         requests.push({
-          request_id: r.request_id,
+          request_id: identifier(r.request_id),
           user_id: String(userId),
-          nickname: String(r.requester_nick ?? ''),
+          nickname: nickname(r.requester_nick) ?? '',
           message: String(r.message ?? ''),
         });
       }
@@ -1963,7 +1989,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_group_list', {});
       const all = listOf(data, '群列表').map(g => ({
-        group_id: g.group_id,
+        group_id: identifier(g.group_id),
         group_name: String(g.group_name ?? ''),
         member_count: g.member_count,
         max_member_count: g.max_member_count,
@@ -2002,8 +2028,8 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_friend_list', {});
       const all = listOf(data, '好友列表').map(f => ({
-        user_id: f.user_id,
-        nickname: String(f.nickname ?? ''),
+        user_id: identifier(f.user_id),
+        nickname: nickname(f.nickname) ?? '',
         remark: String(f.remark ?? ''),
       }));
       return JSON.stringify({

@@ -1,3 +1,5 @@
+import { idOf } from './types.js';
+
 // ============================================================
 // sent-messages.ts — 机器人自身近期发出消息的记录
 //
@@ -17,11 +19,7 @@ interface SentMessageRecord {
 
 /** 从 OneBot send_msg 响应中提取 message_id（缺失/空返回 ''） */
 export function extractSentMessageId(data: unknown): string {
-  if (data && typeof data === 'object') {
-    const mid = (data as Record<string, unknown>).message_id;
-    if (mid != null) return String(mid);
-  }
-  return '';
+  return idOf((data as { message_id?: unknown } | null)?.message_id) ?? '';
 }
 
 function toPreview(content: string): string {

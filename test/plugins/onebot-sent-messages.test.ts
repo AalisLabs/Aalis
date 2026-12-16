@@ -15,6 +15,7 @@ describe('extractSentMessageId', () => {
   });
   it('缺失 / 空 / 非对象 → 空串', () => {
     expect(extractSentMessageId({})).toBe('');
+    expect(extractSentMessageId({ message_id: [123] })).toBe('');
     expect(extractSentMessageId({ message_id: '' })).toBe('');
     expect(extractSentMessageId(null)).toBe('');
     expect(extractSentMessageId('x')).toBe('');

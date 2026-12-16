@@ -49,11 +49,12 @@ export interface ArchiveNoticeOptions {
  * 存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒；别的会话的时间戳不影响它。删了会话时钟不归零：之后的一代接着往后排，与删除
  * 之前的一代不会撞上同一个时间戳（删除之前一到就记下的话之后补的时候，按时间戳改不到新一代的哪一条）。同一会话的各条按调用的先后写进记忆、发
  * message-archive:written：这个会话里先调用的都写完、通知完，才取时间戳写这一条，时间戳的先后就是调用的先后。只有一处例外：
- * archiveIncoming 补一到就记下的那一条、那一条已被删掉时另记的一条不取时间戳，用那一条的（见 archiveIncoming）
+ * archiveIncoming 补一到就记下的那一条、那一条已被删掉时另记的一条不取时间戳，用那一条的（见 archiveIncoming）。
+ * 存档按记忆服务的每次登记分别读取时间戳下限，同名重新登记也重新读。
  *
  * 删过、不会再回来的会话（api-session-manager 的 isRetired，轮到写时问）不往里添：删除的清理已经跑过或正在等着跑，写进去的之后没有
  * 谁再清。各入口都一样，不写、不发写完与归档的通知：recordArrival 不写 recordedAt、不识别，archiveIncoming 回 undefined，archiveNotice
- * 回 null。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写
+ * 回 null。子会话投递排队期间被删而跳过写入时，存档回报未送达。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写
  */
 export interface MessageArchiveService {
   /** 写一条进会话历史，交回记下的那一条（带记下的时间戳）；删过的会话不写，交回 undefined */
@@ -117,7 +118,7 @@ export interface MessageArchiveService {
    * 带附件的写进之后在后台交给媒体服务识别（api-media 的 processMessage；交给它的消息带着写下的时间戳 recordedAt，识别读的前文
    * 截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 replaceMessageAt），改到了发 memory:messages-rewritten，
    * 那一条已不在的不补。补记的各条不论在哪个会话，一条识别落定了才开始下一条：补回来的可能有几百条，不一下子都开始识别。兑现不等
-   * 识别。
+   * 识别。后续写入失败时，存档为已写入的部分通知历史变化并安排补描述，再把错误交回调用方。
    *
    * 调用方交来的 at 不晚于此刻。
    * 时间戳照用 at，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒，直到不撞；同一毫秒的几条按交来的先后排（先交来的在前，通知

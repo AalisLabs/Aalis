@@ -38,10 +38,10 @@ const channelEvent = (message: unknown[], seq = 5) => ({
   self_id: Number(SELF),
   guild_id: GUILD,
   channel_id: CHANNEL,
-  user_id: '700',
+  user_id: '701',
   message_id: `${WINDOW}:${seq}`,
   message,
-  sender: { user_id: '700', tiny_id: '700', nickname: '甲' },
+  sender: { user_id: '702', tiny_id: '700', nickname: '甲' },
 });
 
 describe('v11 频道消息的解析', () => {
@@ -306,4 +306,11 @@ describe('v11 频道：连上之后', () => {
     const t = await boot({ profile: { tiny_id: SELF_TINY }, protocol: 'v12' });
     expect(t.profiles()).toBe(0);
   });
+});
+
+it('频道只有成员号也能识别发言人，成员号缺失时取顶层账号', () => {
+  const event = channelEvent([{ type: 'text', data: { text: '甲' } }]);
+  const v11 = new OneBotV11();
+  expect(v11.parseMessageEvent({ ...event, user_id: undefined }, SELF)?.userId).toBe('700');
+  expect(v11.parseMessageEvent({ ...event, sender: { user_id: '702' } }, SELF)?.userId).toBe('701');
 });

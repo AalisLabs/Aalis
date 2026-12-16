@@ -1,17 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { aggregatePlatformConnections, type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { ACCESS_UNKNOWN, roomAddressOf } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { buildIncomingContent, type IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -67,14 +68,8 @@ async function until(cond: () => boolean, ms = 5000): Promise<void> {
 
 /** 只记处理函数的 tools 桩；call 以 OneBot 会话的上下文调一个工具，给了 approveFor 的用它代替上下文的取用判定 */
 function toolRecorder(app: App) {
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  app.bind({ provide }).provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers, service } = recordTools();
+  app.bind({ provide }).provide.use(tools, service);
   return (
     name: string,
     args: Record<string, unknown>,
@@ -239,6 +234,15 @@ describe('失败抛错', () => {
     const ban = (duration: number) => call('onebot_group_ban', { user_id: '30001', duration });
     expect(await ban(60)).toContain('已禁言');
     await expect(ban(0)).rejects.toThrow('仍在禁言中');
+    const now = Math.floor(Date.now() / 1000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000);
+    try {
+      timestamp = now;
+      expect(await ban(0)).toContain('已解除');
+      await expect(ban(60)).rejects.toThrow('未生效');
+    } finally {
+      clock.mockRestore();
+    }
     timestamp = 0;
     expect(await ban(0)).toContain('已解除');
     await expect(ban(60)).rejects.toThrow('未生效');
@@ -874,6 +878,8 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
           { ...pending, request_id: 1, requester_uin: 30001, requester_nick: '甲', target_uin: 30001, flag: 'zz' },
           { ...pending, request_id: 3, requester_uin: 30003, checked: true },
           { ...pending, request_id: 4, requester_uin: 30004, target_uin: 30005 },
+          { ...pending, group_id: [20002], requester_uin: 30005, target_uin: 30005 },
+          { ...pending, requester_uin: 30005, target_uin: [30005] },
           { group_id: 20002, request_id: 6, requester_uin: 30006, target_uin: 30006 },
         ],
         [first, { request_id: 6, user_id: '30006', nickname: '', message: '' }],
@@ -1340,4 +1346,131 @@ describe('合并转发：没展开过的按收到它的会话过取用判定', (
     expect(await refused('zz-unknown', PRIVATE)).toContain('判不出');
     expect(fetched()).toBe(1);
   });
+});
+
+it('按账号选实例优先在线且确认过的连接，其次在线，最后才选离线连接', async () => {
+  const app = new App({ logger: silentLogger() });
+  cleanups.push(() => app.stop());
+  await registerHubs(app);
+  provideGateway(app);
+  provideRooms(app);
+  const call = toolRecorder(app);
+  const used: string[] = [];
+  const register = (
+    id: string,
+    status: 'online' | 'offline',
+    accountConfirmed: boolean,
+    priority: number,
+    selfId = SELF,
+  ) =>
+    app.bind({ provide }).provide.use(
+      platform,
+      {
+        adapterName: 'onebot',
+        platform: 'onebot',
+        getConnections: () => [{ id, platform: 'onebot', selfId, status, detail: { accountConfirmed } }],
+        sendMessage: async () => {},
+        callActionAs: async () => {
+          used.push(id);
+          return {};
+        },
+      } as PlatformAdapter,
+      { entryId: id, priority },
+    );
+  register('其他', 'online', true, 4, OTHER);
+  register('离线', 'offline', true, 3);
+  const offOnline = register('在线', 'online', false, 2);
+  const offConfirmed = register('确认', 'online', true, 1);
+  await app.plugins.register(toolOnebot);
+  const poke = () => call('onebot_poke', { user_id: '30001' });
+  await poke();
+  offConfirmed();
+  await poke();
+  offOnline();
+  await poke();
+  expect(used).toEqual(['确认', '在线', '离线']);
+});
+
+it('查自身禁言时未给可核实的到期时间就报错，明确为零才报未禁言', async () => {
+  let timestamp: unknown;
+  const { call } = await withStub(async () => ({ role: 'member', shut_up_timestamp: timestamp }));
+  for (timestamp of [undefined, null, ' ', false, [], '未知'])
+    await expect(call('onebot_get_self_mute_status', {})).rejects.toThrow('无法核实');
+  timestamp = '0';
+  expect(JSON.parse(await call('onebot_get_self_mute_status', {}))).toMatchObject({ muted: false, shutUpTimestamp: 0 });
+});
+
+it.each([
+  -590, -61, -60, 60, 61,
+])('回查禁言到期时间与发出时要求的相差 %i 秒，超过一分钟只报告实际剩余时间', async delta => {
+  const now = 1700000000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    const { call, actions } = await withStub(async (action, params) => {
+      if (action === 'set_group_ban') clock.mockReturnValue((now + 3) * 1000);
+      return { role: params.user_id === Number(SELF) ? 'admin' : 'member', shut_up_timestamp: now + 600 + delta };
+    });
+    const result = await call('onebot_group_ban', { user_id: '20000', duration: 600 });
+    expect(actions).toContain('set_group_ban');
+    if (Math.abs(delta) <= 60) expect(result).toContain('已禁言 20000，时长 600 秒');
+    else {
+      expect(result).not.toContain('已禁言 20000，时长 600 秒');
+      expect(result).toContain(`剩余 ${597 + delta} 秒`);
+    }
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('查消息只按有效群号和私聊对端找会话，数组和自己的私聊发言不能确定窗口', async () => {
+  const msg = { message_type: 'group', group_id: 20002 as unknown, sender: { user_id: 30001 as unknown } };
+  const { call } = await recording({ get_msg: msg });
+  const read = (id: string) => call('onebot_get_msg', { message_id: '42' }, id);
+  expect(JSON.parse(String(await read(GROUP)))).toEqual(msg);
+  msg.group_id = [20002];
+  await expect(read(GROUP)).rejects.toThrow('判不出');
+  msg.message_type = 'private';
+  expect(JSON.parse(String(await read(PRIVATE)))).toEqual(msg);
+  msg.sender.user_id = [30001];
+  await expect(read(PRIVATE)).rejects.toThrow('判不出');
+  msg.sender.user_id = SELF;
+  await expect(read(`onebot:${SELF}:private:${SELF}`)).rejects.toThrow('判不出');
+});
+
+it('工具整理列表时忽略非标量编号和非字符串昵称、名片', async () => {
+  const row = {
+    user_id: [3],
+    group_id: [2],
+    nickname: {},
+    card: 4,
+    sender_nick: 4,
+    sender_id: [],
+    message_id: {},
+    operator_id: true,
+    notice_id: [],
+    file_id: [],
+    folder_id: {},
+    busid: false,
+    uploader: {},
+    uploader_name: 4,
+  };
+  const { call } = await recording({
+    get_group_member_list: [row],
+    get_friend_list: [row],
+    get_group_list: [row],
+    get_essence_msg_list: [row],
+    _get_group_notice: [row],
+    get_group_root_files: { files: [row], folders: [row] },
+    get_group_system_msg: { join_requests: [{ group_id: 20002, requester_uin: [3] }] },
+    get_group_shut_list: [{ ...row, shut_up_time: Date.now() }],
+  });
+  const read = async (name: string) => JSON.parse(await call(`onebot_get_${name}`, {}));
+  expect((await read('group_member_list')).members).toEqual([{ nickname: '', card: '', role: 'member' }]);
+  expect((await read('friend_list')).friends).toEqual([{ nickname: '', remark: '' }]);
+  expect((await read('group_list')).groups).toEqual([{ group_name: '' }]);
+  expect((await read('essence_msg_list')).essences).toEqual([{ content: '' }]);
+  expect((await read('group_notice')).notices).toEqual([{ images: 0 }]);
+  expect(await read('group_files')).toEqual({ groupId: '20002', files: [{}], folders: [{}] });
+  await expect(read('group_join_requests')).rejects.toThrow('认不出');
+  await expect(read('group_shut_list')).rejects.toThrow('认不出');
 });

@@ -11,7 +11,8 @@ import type {
   SendMessageParams,
 } from './types.js';
 import {
-  memberInfo,
+  idOf,
+  messageEvent,
   nameOf,
   normalizeOneBotMessage,
   parseRequest,
@@ -76,10 +77,10 @@ export class OneBotV11 implements OneBotProtocol {
   }
 
   parseSelfInfo(data: unknown) {
-    const info = data as { user_id?: number | string; nickname?: string };
+    const info = data as Record<string, unknown> | null;
     return {
       userId: reportedAccount(info?.user_id),
-      nickname: info?.nickname ? String(info.nickname) : undefined,
+      nickname: nameOf(info?.nickname),
     };
   }
 
@@ -144,39 +145,14 @@ export class OneBotV11 implements OneBotProtocol {
       }
     }
 
-    // 提取引用回复的消息 ID
-    let replyToMessageId: string | undefined;
-    for (const seg of message) {
-      if (seg.type === 'reply' && seg.data.id != null) {
-        replyToMessageId = String(seg.data.id);
-        break;
-      }
-    }
-
-    // 提取发送者昵称（优先群名片，回退到昵称）
-    const sender = raw.sender as Record<string, unknown> | undefined;
-    const nickname = nameOf(sender?.card, sender?.nickname);
-
-    // 群消息：提取发送者群角色 (owner/admin/member) 与专属头衔
-    const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
-
-    return {
+    return messageEvent(raw, this.version, {
       selfId,
       detailType,
       text,
-      messageId: raw.message_id != null ? String(raw.message_id) : undefined,
-      userId: raw.user_id != null ? String(raw.user_id) : undefined,
-      nickname,
-      groupId: raw.group_id != null ? String(raw.group_id) : undefined,
-      guildId: raw.guild_id != null ? String(raw.guild_id) : undefined,
-      channelId: raw.channel_id != null ? String(raw.channel_id) : undefined,
       mentionSelfId,
       message,
       attachments: attachments.length > 0 ? attachments : undefined,
-      replyToMessageId,
-      senderRole,
-      senderTitle,
-    };
+    });
   }
 
   parseMetaEvent(raw: OneBotRawEvent): NormalizedMetaEvent {
@@ -193,8 +169,8 @@ export class OneBotV11 implements OneBotProtocol {
     const selfId = this.selfOf(raw) ?? fallbackSelfId;
     const noticeType = (raw.notice_type ?? '') as string;
     const subType = (raw.sub_type ?? '') as string;
-    const userId = raw.user_id != null ? String(raw.user_id) : undefined;
-    const groupId = raw.group_id != null ? String(raw.group_id) : undefined;
+    const userId = idOf(raw.user_id);
+    const groupId = idOf(raw.group_id);
 
     // v11 poke: notice_type='notify', sub_type='poke'
     if (noticeType === 'notify' && subType === 'poke') {
@@ -202,7 +178,7 @@ export class OneBotV11 implements OneBotProtocol {
         selfId,
         noticeType: WellKnownNoticeTypes.Poke,
         userId,
-        targetId: raw.target_id != null ? String(raw.target_id) : undefined,
+        targetId: idOf(raw.target_id),
         groupId,
       };
     }
@@ -217,9 +193,9 @@ export class OneBotV11 implements OneBotProtocol {
         groupId,
         data: file
           ? {
-              fileId: file.id,
+              fileId: idOf(file.id),
               fileName: file.name,
-              busid: file.busid,
+              busid: typeof file.busid === 'number' || typeof file.busid === 'string' ? file.busid : undefined,
             }
           : undefined,
       };
@@ -234,7 +210,7 @@ export class OneBotV11 implements OneBotProtocol {
         userId,
         groupId,
         data: {
-          operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
+          operatorId: idOf(raw.operator_id),
         },
       };
     }
@@ -259,7 +235,7 @@ export class OneBotV11 implements OneBotProtocol {
         userId,
         groupId,
         data: {
-          operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
+          operatorId: idOf(raw.operator_id),
           duration: raw.duration != null ? Number(raw.duration) : undefined,
         },
       };
@@ -273,8 +249,8 @@ export class OneBotV11 implements OneBotProtocol {
         userId,
         groupId,
         data: {
-          operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
-          messageId: raw.message_id != null ? String(raw.message_id) : undefined,
+          operatorId: idOf(raw.operator_id),
+          messageId: idOf(raw.message_id),
         },
       };
     }
@@ -289,8 +265,8 @@ export class OneBotV11 implements OneBotProtocol {
         userId,
         groupId,
         data: {
-          messageId: raw.message_id != null ? String(raw.message_id) : undefined,
-          emojiIds: likes.map(like => String(like?.emoji_id ?? '')).filter(id => /^\d+$/.test(id)),
+          messageId: idOf(raw.message_id),
+          emojiIds: likes.map(like => idOf(like?.emoji_id) ?? '').filter(id => /^\d+$/.test(id)),
           removed: raw.is_add === false || subType === 'remove',
         },
       };

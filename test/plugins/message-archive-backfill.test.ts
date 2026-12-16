@@ -4,11 +4,12 @@ import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type ArchiveNoticeOptions, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { settledFlag } from '../helpers/settling.js';
@@ -60,10 +61,10 @@ async function setup(opts: { recognize?: ReturnType<typeof recognizer> } = {}) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, memory, messageArchive });
+  const host = app.bind({ provide, services, events, memory, messageArchive });
   await app.plugins.register(memoryInMemoryPlugin);
   const retired = new Set<string>();
-  host.provide.use(sessionManager, {
+  const offManager = host.provide.use(sessionManager, {
     isRetired: (id: string) => retired.has(id),
     getSession: () => undefined,
   } as never);
@@ -86,7 +87,8 @@ async function setup(opts: { recognize?: ReturnType<typeof recognizer> } = {}) {
     if (!archive.backfillIncoming) throw new Error('存档没有 backfillIncoming');
     return archive.backfillIncoming(sessionId, entries, notice);
   };
-  return { app, host, archive, backfill, retired, notified, rewritten, history };
+  const store = host.services.use.get(memory)!;
+  return { app, host, store, archive, backfill, offManager, retired, notified, rewritten, history };
 }
 
 const incoming = (content: string, messageId: string): IncomingMessage => ({
@@ -190,12 +192,31 @@ describe('补记漏掉的入站消息', () => {
     expect(notified).toEqual([`changed:${ROOM}`]);
   });
 
-  it('删过的会话不写、不发通知', async () => {
-    const { backfill, retired, notified, history } = await setup();
+  it.each([false, true])('删过的会话不写、不发通知（排队后撤回会话管理 %s）', async withdraw => {
+    const { backfill, retired, notified, history, offManager } = await setup();
     retired.add(ROOM);
-    await backfill([{ message: incoming('漏掉的', 'm2'), at: 1000 }]);
+    const done = backfill([{ message: incoming('漏掉的', 'm2'), at: 1000 }]);
+    if (withdraw) queueMicrotask(offManager);
+    await done;
     expect(await history()).toEqual([]);
     expect(notified).toEqual([]);
+  });
+
+  it('查询第二条的时间戳期间会话被删，只写入第一条并通知历史变化', async () => {
+    const { store, host, backfill, retired, notified, history } = await setup();
+    host.provide.use(
+      memory,
+      wrapMemory(store, {
+        async getMessagesBySessionRange(...args: Parameters<typeof store.getMessagesBySessionRange>) {
+          if (args[1] === 200) retired.add(ROOM);
+          return store.getMessagesBySessionRange(...args);
+        },
+      }),
+      { priority: 100 },
+    );
+    await backfill([100, 200].map(at => ({ message: incoming('来信', String(at)), at })));
+    expect((await history()).map(m => m.timestamp)).toEqual([100]);
+    expect(notified).toEqual([`changed:${ROOM}`]);
   });
 
   it('给了通知时记在补进的最早一条之前，记法同平台通知入档，不带补记的标记', async () => {
@@ -313,4 +334,40 @@ describe('补记漏掉的入站消息', () => {
     await new Promise(r => setTimeout(r, 20));
     expect(recognize.calls).toHaveLength(1);
   });
+});
+
+it.each(['撤回登记', '写入失败'])('补记第二条时%s，通知历史变化并只为已写入的消息补描述', async reason => {
+  const recognize = recognizer();
+  const { store, host, backfill, notified, history, rewritten } = await setup({ recognize });
+  let saves = 0;
+  const off = host.provide.use(
+    memory,
+    wrapMemory(store, {
+      async saveMessage(...args: Parameters<typeof store.saveMessage>) {
+        if (++saves === 2) throw new Error('写入失败');
+        await store.saveMessage(...args);
+        if (reason === '撤回登记') off();
+      },
+    }),
+    { priority: 100 },
+  );
+  const batch = backfill(
+    ['甲', '乙'].map((content, i) => ({
+      message: withImage(incoming(content, String(i)), 'https://example.invalid/a.png'),
+      at: 100 + i,
+    })),
+  );
+  try {
+    if (reason === '撤回登记') await expect(batch).rejects.toMatchObject({ name: 'ServiceUnavailableError' });
+    else await expect(batch).rejects.toThrow('写入失败');
+    expect(notified).toEqual([`changed:${ROOM}`]);
+    expect((await history()).map(m => m.timestamp)).toEqual([100]);
+    expect(recognize.calls.map(m => m.recordedAt)).toEqual([100]);
+  } finally {
+    recognize.gates[0]?.resolve();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  recognize.gates[1]?.resolve();
+  expect(recognize.calls).toHaveLength(1);
+  expect(rewritten).toHaveLength(reason === '撤回登记' ? 0 : 1);
 });

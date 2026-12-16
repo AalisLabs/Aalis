@@ -7,8 +7,9 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionInfoOf } from '../fixtures/rooms.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -42,7 +43,7 @@ async function setup() {
   const retired = new Set<string>();
   host.provide.use(sessionManager, {
     isRetired: (id: string) => retired.has(id),
-    getSession: () => undefined,
+    getSession: (id: string) => (id === GONE && !retired.has(id) ? sessionInfoOf(id, KEPT) : undefined),
   } as never);
   await app.plugins.register(messageArchivePlugin);
   const written: string[] = [];
@@ -171,4 +172,27 @@ describe('存档不往删过的会话里写', () => {
     await Promise.all([before, queued]);
     expect(await s.history(GONE)).toEqual(['<前>']);
   });
+});
+
+it('子会话在投递排队期间删除，只有已写入的消息算送达', async () => {
+  const { host, retired, history } = await setup();
+  const saved = deferred();
+  const resume = deferred();
+  host.events.use.on('message-archive:written', () => {
+    saved.resolve();
+    return resume.promise;
+  });
+  const send = async (content: string) => {
+    const msg: OutgoingMessage = { sessionId: GONE, platform: 'onebot', source: 'system', content };
+    await host.events.use.emit('outbound:message', msg);
+    return msg;
+  };
+  const first = await send('先到');
+  await saved.promise;
+  const second = await send('后到');
+  retired.add(GONE);
+  resume.resolve();
+  await expect(first.delivery).resolves.toEqual({ ok: true });
+  await expect(second.delivery).resolves.toMatchObject({ ok: false });
+  expect(await history(GONE)).toEqual(['先到']);
 });

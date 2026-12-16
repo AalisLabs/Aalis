@@ -10,7 +10,8 @@ import type {
 } from './types.js';
 import {
   escapeMarkup,
-  memberInfo,
+  idOf,
+  messageEvent,
   nameOf,
   parseRequest,
   reportedAccount,
@@ -58,10 +59,10 @@ export class OneBotV12 implements OneBotProtocol {
   }
 
   parseSelfInfo(data: unknown) {
-    const info = data as { user_id?: string | number; user_name?: string; nickname?: string };
+    const info = data as Record<string, unknown> | null;
     return {
       userId: reportedAccount(info?.user_id),
-      nickname: info?.nickname ? String(info.nickname) : info?.user_name ? String(info.user_name) : undefined,
+      nickname: nameOf(info?.nickname, info?.user_name),
     };
   }
 
@@ -116,40 +117,14 @@ export class OneBotV12 implements OneBotProtocol {
       }
     }
 
-    // 提取引用回复的消息 ID
-    let replyToMessageId: string | undefined;
-    for (const seg of message) {
-      const id = seg.data.message_id ?? seg.data.id;
-      if (seg.type === 'reply' && id != null) {
-        replyToMessageId = String(id);
-        break;
-      }
-    }
-
-    // 提取发送者昵称
-    const sender = raw.sender as Record<string, unknown> | undefined;
-    const nickname = nameOf(sender?.card, sender?.nickname, sender?.user_name);
-
-    // 群消息：兼容部分实现的 sender.role/sender.title（v12 标准未要求，但常见扩展）
-    const { role: senderRole, title: senderTitle } = memberInfo(detailType === 'group' ? sender : undefined);
-
-    return {
+    return messageEvent(raw, this.version, {
       selfId,
       detailType,
       text,
-      messageId: raw.message_id != null ? String(raw.message_id) : undefined,
-      userId: raw.user_id != null ? String(raw.user_id) : undefined,
-      nickname,
-      groupId: raw.group_id != null ? String(raw.group_id) : undefined,
-      guildId: raw.guild_id != null ? String(raw.guild_id) : undefined,
-      channelId: raw.channel_id != null ? String(raw.channel_id) : undefined,
       mentionSelfId: selfId,
       message,
       attachments: attachments.length > 0 ? attachments : undefined,
-      replyToMessageId,
-      senderRole,
-      senderTitle,
-    };
+    });
   }
 
   parseMetaEvent(raw: OneBotRawEvent): NormalizedMetaEvent {
@@ -181,12 +156,12 @@ export class OneBotV12 implements OneBotProtocol {
       selfId,
       noticeType: detailType || 'unknown',
       subType: subType || undefined,
-      userId: raw.user_id != null ? String(raw.user_id) : undefined,
-      targetId: raw.target_id != null ? String(raw.target_id) : undefined,
-      groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+      userId: idOf(raw.user_id),
+      targetId: idOf(raw.target_id),
+      groupId: idOf(raw.group_id),
       data: {
-        messageId: raw.message_id == null ? undefined : String(raw.message_id),
-        operatorId: raw.operator_id != null ? String(raw.operator_id) : undefined,
+        messageId: idOf(raw.message_id),
+        operatorId: idOf(raw.operator_id),
         duration: raw.duration != null ? Number(raw.duration) : undefined,
       },
     };

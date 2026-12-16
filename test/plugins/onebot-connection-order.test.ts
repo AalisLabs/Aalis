@@ -10,10 +10,11 @@ import { type PlatformAdapter, platform } from '../../packages/api-platform/src/
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import adapter from '../../packages/plugin-adapter-onebot/src/index.js';
+import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import { OneBotV12 } from '../../packages/plugin-adapter-onebot/src/v12.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -21,7 +22,7 @@ import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { recordTools as toolRecorder } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -46,11 +47,12 @@ vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', () =
         this.readyState = 1;
       });
       socket = this;
+      sockets.push(this);
     }
     send(frame: string) {
       const req = JSON.parse(frame);
       actions.push(req);
-      if (!held.has(req.action)) answer(req.action, replies.get(req.action) ?? { message_id: 17 });
+      if (!held.has(req.action)) answer(req.action, replies.get(req.action) ?? { message_id: 17 }, this);
     }
     close() {}
     terminate() {
@@ -59,17 +61,22 @@ vi.mock('../../packages/plugin-adapter-onebot/node_modules/ws/wrapper.mjs', () =
   },
 }));
 
+const sockets: EventEmitter[] = [];
 let socket: EventEmitter;
 type Row = Record<string, unknown>;
 const held = new Set<string>();
 const actions: { action: string; params: Row; echo: string }[] = [];
 const replies = new Map<string, unknown>();
-const push = (raw: Row) => socket.emit('message', JSON.stringify(raw));
-function answer(action: string, data: unknown) {
+const push = (raw: Row, wire = socket) => wire.emit('message', JSON.stringify(raw));
+function answer(action: string, data: unknown, wire = socket) {
   const echo = actions.findLast(a => a.action === action)?.echo;
   if (!echo) throw new Error(`未收到动作 ${action}`);
-  push({ status: 'ok', retcode: 0, data, echo });
+  push({ status: 'ok', retcode: 0, data, echo }, wire);
 }
+const historyAction = 'get_friend_msg_history';
+const heartbeat = (online: boolean) =>
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 10000, status: { online, good: online } });
+const historyCount = () => actions.filter(a => a.action === historyAction).length;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const room = 'onebot:10000:private:20000';
 const raw = (id: number, message: unknown = `消息${id}`) => ({
@@ -85,11 +92,18 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   actions.length = 0;
+  sockets.length = 0;
   held.clear();
   replies.clear();
   vi.useRealTimers();
 });
-async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes = 10 * 1024 * 1024, expand = true) {
+async function boot(
+  protocol = 'v11',
+  rooms = [room],
+  selfId: string | string[] = '10000',
+  maxBytes = 10 * 1024 * 1024,
+  expand = true,
+) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -124,14 +138,17 @@ async function boot(protocol = 'v11', rooms = [room], selfId = '10000', maxBytes
   await app.plugins.register(adapter, {
     forward: { enabled: expand },
     attachmentCache: { maxBytes },
-    connections: [{ url: 'ws://example.invalid', protocol, ...(selfId ? { selfId } : {}) }],
+    connections: [selfId]
+      .flat()
+      .map((id, i) => ({ url: `ws://example.invalid/${i}`, protocol, ...(id ? { selfId: id } : {}) })),
   });
+  socket = sockets[0];
   socket.emit('open');
   await tick();
   const history = (id = room) => host.memory.use.getFullHistory(id, Infinity);
   const ids = async (id = room) => (await history(id)).map(m => m.metadata?.messageId);
   const login = async (messages: unknown[]) => {
-    replies.set('get_friend_msg_history', { messages });
+    replies.set(historyAction, { messages });
     answer('get_login_info', { user_id: 10000, nickname: '甲' });
     await tick();
   };
@@ -170,13 +187,13 @@ it('补完之后才收到同一条消息的实时帧，历史只留一条', asyn
 
 it('实时收到的消息不应占用补记的 100 个名额', async () => {
   const s = await boot();
-  held.add('get_friend_msg_history');
+  held.add(historyAction);
   await s.login([]);
   const page = Array.from({ length: 102 }, (_, i) => raw(i + 1));
   push(page[101]);
   await tick();
   for (let i = 102; i > 0; i -= 20) {
-    answer('get_friend_msg_history', { messages: page.slice(Math.max(0, i - 20), i) });
+    answer(historyAction, { messages: page.slice(Math.max(0, i - 20), i) });
     await tick();
   }
   expect(await s.ids()).toEqual(page.map(m => String(m.message_id)));
@@ -184,12 +201,12 @@ it('实时收到的消息不应占用补记的 100 个名额', async () => {
 
 it('历史里一条缺段数据的消息不影响后一个房间', async () => {
   const s = await boot('v11', [room, other]);
-  held.add('get_friend_msg_history');
+  held.add(historyAction);
   await s.login([]);
-  answer('get_friend_msg_history', { messages: [raw(1), raw(2, [{ type: 'text' }])] });
+  answer(historyAction, { messages: [raw(1), raw(2, [{ type: 'text' }])] });
   await tick();
   if (actions.some(a => a.params.user_id === 30000)) {
-    answer('get_friend_msg_history', {
+    answer(historyAction, {
       messages: [
         { ...raw(1), user_id: 30000 },
         { ...raw(3), user_id: 30000 },
@@ -350,11 +367,11 @@ it('配置里写明的账号首次连上时也要等实现端报出，报出之�
 
 it('配置里写明的账号首次连上、取不到登录信息时不补存档，实现端报出之后再补', async () => {
   const s = await boot();
-  replies.set('get_friend_msg_history', { messages: [raw(1), raw(2)] });
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
   answer('get_login_info', {});
   await tick();
   const before = await s.ids();
-  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: true, good: true }, self_id: 10000 });
+  heartbeat(true);
   await tick();
   expect({ before, after: await s.ids() }).toEqual({ before: ['1'], after: ['1', '2'] });
 });
@@ -401,11 +418,11 @@ it('重连之后取账号信息没报出账号，不按断线前的账号补存�
   await vi.advanceTimersByTimeAsync(5000);
   socket.emit('open');
   await tick();
-  replies.set('get_friend_msg_history', { messages: [raw(1), raw(2)] });
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
   answer('get_login_info', {});
   await tick();
   const before = await s.ids();
-  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: true, good: true }, self_id: 10000 });
+  heartbeat(true);
   await tick();
   expect({ before, after: await s.ids() }).toEqual({ before: ['1'], after: ['1', '2'] });
 });
@@ -414,8 +431,8 @@ it('首次未登录，在线心跳补齐账号后要启动补存档', async () =
   const s = await boot('v11', [room], '');
   answer('get_login_info', {});
   await tick();
-  replies.set('get_friend_msg_history', { messages: [raw(1), raw(2)] });
-  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: true, good: true }, self_id: 10000 });
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
+  heartbeat(true);
   await tick();
   if (actions.filter(a => a.action === 'get_login_info').length > 1) {
     answer('get_login_info', { user_id: 10000, nickname: '甲' });
@@ -458,11 +475,11 @@ it('存档应记下平台上传实际使用的名字', async () => {
 
 it('第二页响应缺 messages 时不应只写较新的一段', async () => {
   const s = await boot();
-  held.add('get_friend_msg_history');
+  held.add(historyAction);
   await s.login([]);
-  answer('get_friend_msg_history', { messages: [raw(3)] });
+  answer(historyAction, { messages: [raw(3)] });
   await tick();
-  answer('get_friend_msg_history', {});
+  answer(historyAction, {});
   await tick();
   expect(await s.ids()).toEqual(['1']);
 });
@@ -481,13 +498,8 @@ it('重连握手期间停用适配器应释放握手定时器', async () => {
 
 const group = 'onebot:10000:group:88';
 async function recordTools(app: App) {
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  app
-    .bind({ provide })
-    .provide.use(
-      tools,
-      stubBoundTools({ onRegister: tool => handlers.set(tool.definition.function.name, tool.handler) }),
-    );
+  const { handlers, service } = toolRecorder();
+  app.bind({ provide }).provide.use(tools, service);
   await app.plugins.register(toolOnebot);
   return async (name: string, args: Row, id = group, signal?: AbortSignal) =>
     handlers.get(name)!(args, toolContext({ sessionId: id, platform: 'onebot', signal }));
@@ -702,10 +714,10 @@ it('连接换号后甲曾实时收到的消息号不应挡掉乙的补记', asyn
   await tick();
   push({ ...raw(9), user_id: 40000, self_id: 30000 });
   await tick();
-  replies.set('get_friend_msg_history', { messages: [raw(1), raw(2)].map(m => ({ ...m, self_id: 30000 })) });
+  replies.set(historyAction, { messages: [raw(1), raw(2)].map(m => ({ ...m, self_id: 30000 })) });
   answer('get_login_info', { user_id: 30000, nickname: '乙' });
   await tick();
-  expect(actions.filter(a => a.action === 'get_friend_msg_history').length).toBeGreaterThan(1);
+  expect(historyCount()).toBeGreaterThan(1);
   expect(await s.ids(b)).toEqual(['1', '2']);
 });
 
@@ -749,6 +761,9 @@ it('同一账号两个群的成员名片不能串用', async () => {
   push({ ...raw(3, [{ type: 'at', data: { qq: '20000' } }]), user_id: 40000, message_type: 'group', group_id: 99 });
   await tick();
   expect(s.inbound[1].content).not.toContain('甲群名片');
+  push({ ...raw(4, [{ type: 'at', data: { qq: '20000' } }]), user_id: 40000, message_type: 'group', group_id: 88 });
+  await tick();
+  expect(s.inbound[2].content).toContain('甲群名片');
 });
 
 it('工具当场获取的转发图也应按调用会话选择模型并记账', async () => {
@@ -993,23 +1008,23 @@ it('准备出站附件期间账号换走又换回，原发送不经这条连接�
 
 it('取下一页期间第一页有一条实时到达，把名额留给下一页的漏收消息', async () => {
   const s = await boot();
-  held.add('get_friend_msg_history');
+  held.add(historyAction);
   await s.login([]);
-  answer('get_friend_msg_history', { messages: Array.from({ length: 100 }, (_, i) => raw(i + 3)) });
+  answer(historyAction, { messages: Array.from({ length: 100 }, (_, i) => raw(i + 3)) });
   await tick();
   push(raw(102));
-  answer('get_friend_msg_history', { messages: [raw(1), raw(2)] });
+  answer(historyAction, { messages: [raw(1), raw(2)] });
   await tick();
   expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1)));
 });
 
 it('选满名额之后、落盘期间有一条实时到达：让出的名额往前补，不记截断通知', async () => {
   const s = await boot();
-  held.add('get_friend_msg_history');
+  held.add(historyAction);
   held.add('get_private_file_url');
   await s.login([]);
   const file = [{ type: 'file', data: { file_id: 'f', file: 'f.txt' } }];
-  answer('get_friend_msg_history', {
+  answer(historyAction, {
     messages: Array.from({ length: 100 }, (_, i) => raw(i + 3, i === 47 ? file : undefined)),
   });
   // 消息 50 落盘取地址时 102 实时到达；取下一页与取地址哪个先发都照答
@@ -1020,9 +1035,7 @@ it('选满名额之后、落盘期间有一条实时到达：让出的名额往�
         push(raw(102));
         answer('get_private_file_url', { url: 'data:text/plain;base64,YWJj' });
       }),
-    vi
-      .waitFor(() => expect(actions.filter(a => a.action === 'get_friend_msg_history')).toHaveLength(2))
-      .then(() => answer('get_friend_msg_history', { messages: [raw(1), raw(2)] })),
+    vi.waitFor(() => expect(historyCount()).toBe(2)).then(() => answer(historyAction, { messages: [raw(1), raw(2)] })),
   ]);
   await vi.waitFor(async () => expect(await s.ids()).toEqual(Array.from({ length: 102 }, (_, i) => String(i + 1))));
 });
@@ -1185,4 +1198,465 @@ it('无媒体转发跨会话复用文字，工具按当前会话读取原文', a
   const call = await recordTools(s.app);
   expect(await call('onebot_get_forward_msg', { id: 'f' }, other)).toContain('共享文字');
   expect(actions.some(a => a.action === 'get_forward_msg')).toBe(false);
+});
+
+it('离线前的末页晚回，不能写入或让恢复后收到的实时消息挡住历史缺口', async () => {
+  const s = await boot();
+  held.add(historyAction);
+  await s.login([]);
+  heartbeat(false);
+  push(raw(3));
+  await tick();
+  expect(await s.ids()).toEqual(['1', '3']);
+  held.delete(historyAction);
+  replies.set(historyAction, { messages: [raw(1), raw(2), raw(3)] });
+  answer(historyAction, { messages: [raw(1), raw(4)] });
+  await tick();
+  expect(historyCount()).toBe(2);
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it.each(['10000', ''])('登录查询未报账号，连接事件确认后只补一遍（配置账号 %s）', async id => {
+  const s = await boot('v11', [room], id);
+  answer('get_login_info', {});
+  await tick();
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: false } });
+  const connect = { post_type: 'meta_event', meta_event_type: 'lifecycle', sub_type: 'connect', self_id: 10000 };
+  push(connect);
+  push(connect);
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2']);
+  expect(historyCount()).toBe(1);
+});
+
+it('报离线后连接事件和未报账号的来信不能恢复补记，同账号有效消息只恢复一遍', async () => {
+  const s = await boot();
+  await s.login([raw(1)]);
+  heartbeat(false);
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
+  push({ post_type: 'meta_event', meta_event_type: 'lifecycle', self_id: 10000 });
+  push({ ...raw(3), self_id: 0 });
+  await tick();
+  expect(await s.ids()).toEqual(['1', '3']);
+  push(raw(4));
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3', '4']);
+  expect(historyCount()).toBe(2);
+});
+
+async function openConnection(index: number, nickname: string) {
+  const other = sockets[index];
+  other.emit('open');
+  await tick();
+  answer('get_login_info', { user_id: 10000, nickname }, other);
+  await tick();
+  return other;
+}
+
+it.each(['离线', '在线未确认'])('同账号有一条连接%s，优先经在线且已确认的连接发消息', async first => {
+  const s = await boot('v11', [room], ['10000', '30000']);
+  if (first === '离线') {
+    await s.login([raw(1)]);
+    socket.emit('close');
+  }
+  const other = await openConnection(1, '乙');
+  expect(
+    s.host.platform
+      .list()[0]
+      .use.getConnections()
+      .map(c => c.detail?.accountConfirmed),
+  ).toEqual([false, true]);
+  held.add('send_private_msg');
+  const sending = s.send('交接');
+  await tick();
+  const request = actions.find(a => a.action === 'send_private_msg');
+  expect(request?.params.user_id).toBe(20000);
+  answer('send_private_msg', { message_id: 23 }, other);
+  await expect(sending).resolves.toEqual({ ok: true, messageIds: ['23'] });
+  expect(s.host.platform.list()[0].use.getSelfIdentity?.(room)?.nickname).toBe('乙');
+});
+
+it('同账号有离线与在线未确认的连接，发信回报等待确认', async () => {
+  const s = await boot('v11', [room], ['30000', '10000']);
+  await s.login([raw(1)]);
+  socket.emit('close');
+  sockets[1].emit('open');
+  await tick();
+  const result = await s.send('交接');
+  expect(result?.ok === false && toSource(result.error)).toContain('还没在这次连接上报出');
+});
+
+it('连接交接后，实时消息与补记的迟到帧都不会再次交给网关', async () => {
+  const s = await boot('v11', [room], ['10000', '30000']);
+  await s.login([raw(1), raw(2)]);
+  push(raw(3));
+  await tick();
+  socket.emit('close');
+  const other = await openConnection(1, '乙');
+  push(raw(2), other);
+  push(raw(3), other);
+  await tick();
+  expect(s.inbound.map(m => m.messageId)).toEqual(['3']);
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it('两条连接同时确认同一账号，逐遍补记，跨连接收到的实时消息不能挡住缺口', async () => {
+  const s = await boot('v11', [room], ['10000', '30000']);
+  held.add(historyAction);
+  await s.login([]);
+  const other = await openConnection(1, '乙');
+  const concurrent = historyCount();
+  push(raw(3), other);
+  await tick();
+  const page = { messages: [raw(1), raw(2), raw(3)] };
+  answer(historyAction, page);
+  await tick();
+  expect(concurrent).toBe(1);
+  expect(historyCount()).toBe(2);
+  answer(historyAction, page, other);
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it('账号未确认时不查禁言，确认后的首条群消息恢复禁言', async () => {
+  const s = await boot();
+  const message = { ...raw(2), message_type: 'group', group_id: 88 };
+  replies.set('get_group_member_info', { role: 'member', shut_up_timestamp: 0 });
+  push({ ...message, self_id: 0 });
+  await tick();
+  const early = actions.filter(a => a.params.no_cache);
+  await s.login([]);
+  replies.set('get_group_member_info', { role: 'member', shut_up_timestamp: Math.floor(Date.now() / 1000) + 600 });
+  push({ ...message, message_id: 3 });
+  await tick();
+  const adapter = s.host.platform.list()[0].use as unknown as { getSelfMutes(): unknown[] };
+  expect({ early, muted: adapter.getSelfMutes() }).toMatchObject({ early: [], muted: [{ groupId: '88' }] });
+});
+
+it.each([false, true])('自己的管理员变动使本群身份失效，变动前的查询晚回为 %s', async late => {
+  const s = await boot();
+  await s.login([]);
+  const member = 'get_group_member_info';
+  const message = { ...raw(2), message_type: 'group', group_id: 88 };
+  if (late) held.add(member);
+  replies.set(member, { role: 'member', shut_up_timestamp: 0 });
+  push(message);
+  await tick();
+  const pending = actions.filter(a => a.action === member);
+  held.delete(member);
+  replies.set(member, { role: 'admin', shut_up_timestamp: 0 });
+  const notice = {
+    post_type: 'notice',
+    notice_type: 'group_admin',
+    sub_type: 'set',
+    group_id: 88,
+    self_id: 10000,
+    user_id: 10000,
+  };
+  push(notice);
+  await tick();
+  if (late)
+    for (const { echo } of pending)
+      push({ echo, status: 'ok', retcode: 0, data: { role: 'member', shut_up_timestamp: 0 } });
+  await tick();
+  push({ ...message, message_id: 3 });
+  await tick();
+  replies.set(member, { role: 'member' });
+  push({ ...notice, user_id: 20000 });
+  push({ ...notice, group_id: 99 });
+  push({ ...message, message_id: 4 });
+  await tick();
+  expect(s.inbound.map(m => m.selfRole)).toEqual(['member', 'admin', 'admin']);
+});
+
+it.each(['明确失败', '回执未知'])('只上传文件且部分成功，另一份%s时分列结果，不建议整条重发', async outcome => {
+  const s = await boot();
+  await s.login([]);
+  held.add('upload_private_file');
+  const delivery = s.send('', {
+    source: 'agent',
+    attachments: ['a.txt', 'b.txt'].map(name => ({ kind: 'file', name, data: 'data:text/plain;base64,YQ==' })),
+  });
+  await vi.waitFor(() => expect(actions.at(-1)?.action).toBe('upload_private_file'));
+  answer('upload_private_file', {});
+  await tick();
+  expect(actions.filter(a => a.action === 'upload_private_file').map(a => a.params.name)).toEqual(['a.txt', 'b.txt']);
+  if (outcome === '回执未知') socket.emit('close');
+  else push({ echo: actions.at(-1)!.echo, status: 'failed', retcode: 1, message: '上传失败' });
+  await expect(delivery).resolves.toMatchObject(
+    outcome === '回执未知' ? { ok: false, unconfirmed: true } : { ok: false },
+  );
+  await tick();
+  const note = (await s.history()).find(m => m.kind === 'outbound-delivery-failed');
+  expect(note?.content).toContain('已送达的文件：a.txt');
+  expect(note?.content).toContain('不要整条重发');
+  expect(note?.content).not.toContain('稍后重发');
+  if (outcome === '回执未知') {
+    expect(note?.content).not.toContain('未送达的文件');
+    expect(note?.metadata?.unconfirmed).toEqual(['文件 b.txt']);
+  } else expect(note?.content).toContain('未送达的文件：b.txt');
+});
+
+it.each([
+  new OneBotV11(),
+  new OneBotV12(),
+])('$version 消息、通知与申请只收字符串和数字编号，名字只收字符串', protocol => {
+  const frame = {
+    time: 1,
+    message_type: 'group',
+    detail_type: 'group',
+    user_id: [42],
+    group_id: {},
+    guild_id: false,
+    channel_id: [],
+    message_id: {},
+    operator_id: [1],
+    sender: { card: [], nickname: 42, role: 'admin', title: '头衔' },
+    message: [
+      { type: 'reply', data: { id: [1] } },
+      { type: 'text', data: { text: '甲' } },
+    ],
+  };
+  const message = protocol.parseMessageEvent(frame, '1');
+  expect(message).toMatchObject({ senderRole: 'admin', senderTitle: '头衔' });
+  const name = (sender: object) => protocol.parseMessageEvent({ ...frame, sender }, '1')?.nickname;
+  expect(name({ user_name: '甲' })).toBe(protocol.version === 'v12' ? '甲' : undefined);
+  expect(name({ nickname: '乙', user_name: '甲' })).toBe('乙');
+  expect(name({ card: '丙', nickname: '乙', user_name: '甲' })).toBe('丙');
+  expect([
+    message?.userId,
+    message?.groupId,
+    message?.guildId,
+    message?.channelId,
+    message?.messageId,
+    message?.replyToMessageId,
+    message?.nickname,
+  ]).toEqual(Array(7).fill(undefined));
+  const notice = protocol.parseNoticeEvent({ ...frame, notice_type: 'group_recall' }, '1');
+  expect([notice.userId, notice.groupId, notice.data?.messageId, notice.data?.operatorId]).toEqual(
+    Array(4).fill(undefined),
+  );
+  const poke = protocol.parseNoticeEvent({ ...frame, notice_type: 'notify', sub_type: 'poke', target_id: [1] }, '1');
+  expect(poke.targetId).toBeUndefined();
+  const request = { ...frame, request_type: 'group', sub_type: 'add', flag: 2, user_id: 42, group_id: '3' };
+  for (const key of ['flag', 'user_id', 'group_id'])
+    expect(protocol.parseRequestEvent({ ...request, [key]: [2] }, '1')).toBeNull();
+  expect(protocol.parseRequestEvent(request, '1')).toMatchObject({ flag: '2', groupId: '3', userId: '42' });
+  expect(protocol.parseSelfInfo({ user_id: 1, nickname: {}, user_name: 42 }).nickname).toBeUndefined();
+  expect(protocol.parseSelfInfo({ user_id: 1, nickname: [], user_name: '乙' }).nickname).toBe(
+    protocol.version === 'v12' ? '乙' : undefined,
+  );
+});
+
+it('未配账号且心跳没有账号，随后登录查询确认时才开始补记', async () => {
+  const s = await boot('v11', [room], '');
+  answer('get_login_info', {});
+  await tick();
+  push({ post_type: 'meta_event', meta_event_type: 'heartbeat', status: { online: true, good: true } });
+  await tick();
+  expect(actions.filter(a => a.action === 'get_login_info')).toHaveLength(2);
+  await s.login([raw(1), raw(2)]);
+  expect(await s.ids()).toEqual(['1', '2']);
+});
+
+it('确认账号的在线心跳发起补记，回未登录后持续在线不重复发起', async () => {
+  const s = await boot();
+  answer('get_login_info', {});
+  await tick();
+  held.add(historyAction);
+  heartbeat(true);
+  await tick();
+  const req = actions.find(a => a.action === historyAction)!;
+  push({ echo: req.echo, status: 'failed', retcode: 100, message: 'QQ 未登录' });
+  await tick();
+  heartbeat(true);
+  await tick();
+  expect(historyCount()).toBe(1);
+  held.delete(historyAction);
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
+  heartbeat(false);
+  heartbeat(true);
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2']);
+});
+
+it('离线前取的登录信息在恢复后才返回，不再多补一遍', async () => {
+  const s = await boot();
+  replies.set(historyAction, { messages: [raw(1), raw(2)] });
+  heartbeat(false);
+  push(raw(3));
+  await tick();
+  await s.login([raw(1), raw(2)]);
+  expect(historyCount()).toBe(1);
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it('带附件收据的入站正常交出，普通通知排队期间换代则不入档', async () => {
+  const s = await boot();
+  await s.login([]);
+  push(raw(2));
+  await tick();
+  expect(s.inbound).toHaveLength(1);
+  const notice = { post_type: 'notice', notice_type: 'friend_add', user_id: 20000, self_id: 10000 };
+  push(notice);
+  vi.spyOn(s.manager, 'generationOf').mockReturnValue(1);
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2']);
+  push(notice);
+  await tick();
+  expect((await s.history()).at(-1)).toMatchObject({
+    kind: 'friend_add',
+    metadata: { platform: 'onebot', userId: '20000' },
+  });
+});
+
+it.each([new OneBotV11(), new OneBotV12()])('$version 引用跳过无效编号，优先取各协议的首个有效消息号', protocol => {
+  const frame = {
+    time: 1,
+    message_type: 'private',
+    detail_type: 'private',
+    user_id: 42,
+    message: [
+      { type: 'face', data: { id: 2 } },
+      { type: 'reply', data: { id: [3] } },
+      { type: 'reply', data: { message_id: '4', id: '5' } },
+      { type: 'reply', data: { id: '6' } },
+      { type: 'text', data: { text: '正文' } },
+    ],
+  };
+  expect(protocol.parseMessageEvent(frame, '1')?.replyToMessageId).toBe(protocol.version === 'v11' ? '5' : '4');
+  expect(
+    protocol.parseMessageEvent(
+      { ...frame, message: [{ type: 'reply', data: { message_id: [], id: 7 } }, ...frame.message.slice(-1)] },
+      '1',
+    )?.replyToMessageId,
+  ).toBe('7');
+});
+
+it('群文件通知只接受数字或字符串文件号和业务号', () => {
+  const notice = (id: unknown, busid: unknown) =>
+    new OneBotV11().parseNoticeEvent({ time: 1, notice_type: 'group_upload', file: { id, busid } }, '1').data;
+  expect(notice([1], {})).toMatchObject({ fileId: undefined, busid: undefined });
+  expect(notice('1', 0)).toMatchObject({ fileId: '1', busid: 0 });
+  expect(notice(1, '2')).toMatchObject({ fileId: '1', busid: '2' });
+});
+
+it('三遍同账号补记等待各自前一遍结束，断开不使后面的连接并发读同一页', async () => {
+  const s = await boot('v11', [room], ['10000', '30000', '40000']);
+  held.add(historyAction);
+  await s.login([]);
+  const second = await openConnection(1, '乙');
+  socket.emit('close');
+  await tick();
+  const third = await openConnection(2, '丙');
+  expect(s.host.platform.list()[0].use.getConnections()[2]).toMatchObject({ selfId: '10000', selfNickname: '丙' });
+  expect(historyCount()).toBe(2);
+  const page = { messages: [raw(1), raw(2)] };
+  answer(historyAction, page, second);
+  await tick();
+  expect(historyCount()).toBe(3);
+  answer(historyAction, page, third);
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2']);
+});
+
+it('重连后登录查询期间的实时消息不算上一遍已补完的停止点', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const s = await boot();
+  await s.login([raw(1)]);
+  socket.emit('close');
+  await vi.advanceTimersByTimeAsync(5000);
+  socket.emit('open');
+  await tick();
+  push(raw(3));
+  await tick();
+  await s.login([raw(1), raw(2), raw(3)]);
+  expect(await s.ids()).toEqual(['1', '2', '3']);
+});
+
+it('v12 以登录查询确认的新账号为准', async () => {
+  replies.set('get_self_info', { user_id: '10000', nickname: '甲' });
+  const s = await boot('v12', [room], '30000');
+  expect(s.host.platform.list()[0].use.getConnections()[0].selfId).toBe('10000');
+});
+
+it('同一条连接换号，前一账号的历史返回后才读新账号的历史', async () => {
+  const second = 'onebot:30000:private:20000';
+  const s = await boot('v11', [room, second]);
+  held.add(historyAction);
+  await s.login([]);
+  held.delete('get_login_info');
+  replies.set('get_login_info', { user_id: 30000, nickname: '乙' });
+  push({ ...raw(3), self_id: 30000 });
+  await tick();
+  expect(historyCount()).toBe(1);
+  answer(historyAction, { messages: [raw(1), raw(2)] });
+  await tick();
+  expect(historyCount()).toBe(2);
+  answer(historyAction, { messages: [raw(1), raw(2), raw(3)].map(m => ({ ...m, self_id: 30000 })) });
+  await tick();
+  expect(await s.ids()).toEqual(['1']);
+  expect(await s.ids(second)).toEqual(['1', '2', '3']);
+});
+
+it.each(['报离线', '断线重连'])('补记写入后%s，作废的一遍不能清除恢复后收到的实时消息标记', async reason => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const s = await boot();
+  const gate = deferred<void>();
+  const off = s.host.events.use.on('history:changed', async () => {
+    off();
+    await gate.promise;
+  });
+  await s.login([raw(1), raw(2)]);
+  if (reason === '报离线') heartbeat(false);
+  else {
+    socket.emit('close');
+    await vi.advanceTimersByTimeAsync(5000);
+    socket.emit('open');
+    await tick();
+    answer('get_login_info', { user_id: 10000, nickname: '甲' });
+  }
+  push(raw(4));
+  await tick();
+  replies.set(historyAction, { messages: [raw(1), raw(2), raw(3), raw(4)] });
+  gate.resolve();
+  await tick();
+  expect(await s.ids()).toEqual(['1', '2', '3', '4']);
+});
+
+it('自己的入群通知用自身称谓，其他成员按账号标明', async () => {
+  const s = await boot();
+  await s.login([]);
+  for (const user_id of [10000, 20000])
+    push({ post_type: 'notice', notice_type: 'group_increase', group_id: 88, self_id: 10000, user_id });
+  await tick();
+  const rows = await s.history(group);
+  expect(rows[0].content).toContain('我 加入了群');
+  expect(rows[1].content).toContain('20000');
+});
+
+it('文件段的数组编号不交给平台换取地址', async () => {
+  const s = await boot();
+  await s.login([]);
+  push(raw(2, [{ type: 'file', data: { file_id: ['f'], file: 'f.txt' } }]));
+  await tick();
+  expect(actions.some(a => a.action === 'get_private_file_url')).toBe(false);
+  expect(await s.ids()).toEqual(['1', '2']);
+});
+
+it('补完前一个会话后，后一个会话的多条实时消息仍不挡住补记', async () => {
+  const s = await boot('v11', [room, other]);
+  held.add(historyAction);
+  await s.login([]);
+  const messages = [1, 2, 3, 4].map(id => ({ ...raw(id), user_id: 30000 }));
+  push(messages[2]);
+  push(messages[3]);
+  await tick();
+  expect(await s.ids(other)).toEqual(['1', '3', '4']);
+  answer(historyAction, { messages: [raw(1)] });
+  await tick();
+  answer(historyAction, { messages });
+  await tick();
+  expect(await s.ids(other)).toEqual(['1', '2', '3', '4']);
 });

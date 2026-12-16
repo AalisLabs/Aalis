@@ -52,7 +52,7 @@ export interface MessageArchiveService {
 - **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`、`ApprovalId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
 - **`archiveNotice?`**（可选）：把平台 notice/事件（禁言、撤回、入群等）作为 `role:'notice'` 系统条目入档，`kind` 取 `noticeType`。正文去掉首尾空白后为空或会话已删除时，服务跳过写入并返回 `null`。
 - **`findByMessageId?`**（可选）：按平台侧 `messageId` 在完整历史（含压缩归档掉的）最近 `scanLimit`（夹取 1..2000，缺省 100）条里从新往旧反查归档原文，命中我方已烘焙的富文本（含图片描述）。未命中返回 `null`。引用反查用缺省窗口，撤回通知找被撤回的那条时传 2000。
-- **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。服务在写下消息的记忆提供者中补描述。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。给了 `notice`（如补到了上限、更早的没有补上）时在补进的最早一条之前记这条通知，记法同 `archiveNotice`，不带 `Backfilled`；`entries` 为空时什么都不记。带附件的写进之后在后台交给媒体服务识别（api-media 的 `processMessage`；交给它的消息带着写下的时间戳 `recordedAt`，识别读的前文截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 `replaceMessageAt`），改到了发 `memory:messages-rewritten`，那一条已不在的不补；补记的各条不论在哪个会话，一条识别落定了才开始下一条（补回来的可能有几百条，每张图一次识图模型调用，不一下子都开始），兑现不等识别。存档从 `at` 起逐毫秒顺延，避开本会话已存消息及待定稿、待补描述的消息占用的时间戳。同一毫秒的几条按交来的先后排（通知在各条之前）；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
+- **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。服务在写下消息的记忆提供者中补描述。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。后续写入失败时，存档仍为已写入的部分发通知并安排补描述，再把错误交给调用方。给了 `notice`（如补到了上限、更早的没有补上）时在补进的最早一条之前记这条通知，记法同 `archiveNotice`，不带 `Backfilled`；`entries` 为空时什么都不记。带附件的写进之后在后台交给媒体服务识别（api-media 的 `processMessage`；交给它的消息带着写下的时间戳 `recordedAt`，识别读的前文截到这一条之前），识别落定之后按时间戳把那一条补成带描述的样子（记忆的 `replaceMessageAt`），改到了发 `memory:messages-rewritten`，那一条已不在的不补；补记的各条不论在哪个会话，一条识别落定了才开始下一条（补回来的可能有几百条，每张图一次识图模型调用，不一下子都开始），兑现不等识别。存档从 `at` 起逐毫秒顺延，避开本会话已存消息及待定稿、待补描述的消息占用的时间戳。同一毫秒的几条按交来的先后排（通知在各条之前）；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
 
 重要类型（同文件）：
 
@@ -98,7 +98,7 @@ export interface MessageArchiveService {
 出站：参考实现另监听两个事件，替换实现要同样做（见下面的骨架），否则房间与子会话里发出的消息不落库，只在实时推送里：
 
 - `outbound:delivered`：适配器送达之后发的快照，调 `recordOutbound` 记进会话历史，写失败记 warn，不阻塞同一事件的其它监听。
-- `outbound:message`：子会话没有窗口，任何适配器都不认领它的出站。还没人认领（`delivery` 未设）、会话记录有 `parentId` 的同步认领，回执取 `recordOutbound(msg)`：兑现回 `ok`，拒绝回 `ok: false` 带原因。会话管理不在时判不出，不认领。
+- `outbound:message`：子会话没有窗口，任何适配器都不认领它的出站。还没人认领（`delivery` 未设）、会话记录有 `parentId` 的同步认领，写入历史后回 `ok: true`。写入失败或排队期间子会话被删而跳过写入时，回 `ok: false` 并说明原因。会话管理不在时判不出，不认领。
 
 manifest 双源必须同步写（`package.json` `aalis.service` 与源码 `export const`）：
 
@@ -145,7 +145,7 @@ export default definePlugin({
       clocks.set(sessionId, at);
       return at;
     };
-    // 时钟每次启动从 0 起：每个会话头一次写之前读一次它存着的最后一条，这个会话的时钟不低于它（参考实现另按记忆的提供者分开记）。
+    // 时钟每次启动从 0 起：每个会话头一次写之前读一次它存着的最后一条，这个会话的时钟不低于它（示例只用一份固定的记忆，参考实现按服务的每次登记分别记）。
     // 删会话时忘掉下限、时钟不归零：之后的一代接着往后排，删除之前一到就记下的话之后补的时候改不到新一代的哪一条
     const floors = new Map<string, Promise<void>>();
     function floorOf(sessionId: string): Promise<void> {
@@ -184,6 +184,24 @@ export default definePlugin({
         .catch(err => logger.use.debug(`inbound:message:archived 分发失败: ${err}`));
     }
 
+    async function recordOutbound(msg: OutgoingMessage, delivering: boolean) {
+      // 要记的内容在第一次等待之前取走：调用之后对消息的改写不算
+      const { sessionId } = msg;
+      const marker = outboundMarkerMessage(msg);
+      const records: Message[] = marker ? [marker] : [];
+      for (const att of msg.attachments ?? []) {
+        const address = outboundAddress(att);
+        // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId、ApprovalId，见契约说明
+        if (address === undefined) continue;
+        const desc = att.kind === 'file' ? att.name : att.description;
+        const sent = outboundMediaMessage(att.kind, address, { desc, source: msg.source });
+        records.push({ ...sent, metadata: { [WellKnownMetadataKeys.SentRef]: address } });
+      }
+      // 同时排进这个会话的写入，夹不进别的写入
+      const stored = await Promise.all(records.map(entry => write(sessionId, entry)));
+      if (delivering && stored.includes(undefined)) throw new Error('子会话已删除，消息未送达');
+    }
+
     const service: MessageArchiveService = {
       async saveMessage(sessionId, message) {
         await write(sessionId, message, { wanted: message.timestamp });
@@ -210,22 +228,7 @@ export default definePlugin({
         announce(incoming, message);
         return { message, content };
       },
-      async recordOutbound(msg: OutgoingMessage) {
-        // 要记的内容在第一次等待之前取走：调用之后对消息的改写不算
-        const { sessionId } = msg;
-        const marker = outboundMarkerMessage(msg);
-        const records: Message[] = marker ? [marker] : [];
-        for (const att of msg.attachments ?? []) {
-          const address = outboundAddress(att);
-          // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId、ApprovalId，见契约说明
-          if (address === undefined) continue;
-          const desc = att.kind === 'file' ? att.name : att.description;
-          const sent = outboundMediaMessage(att.kind, address, { desc, source: msg.source });
-          records.push({ ...sent, metadata: { [WellKnownMetadataKeys.SentRef]: address } });
-        }
-        // 同时排进这个会话的写入，夹不进别的写入
-        await Promise.all(records.map(entry => write(sessionId, entry)));
-      },
+      recordOutbound: msg => recordOutbound(msg, false),
     };
 
     provide.use(messageArchive, service);
@@ -237,7 +240,7 @@ export default definePlugin({
     events.use.on('outbound:message', msg => {
       if (msg.delivery || !sessionManager.present) return;
       if (!sessionManager.use.getSession(msg.sessionId)?.parentId) return;
-      msg.delivery = service.recordOutbound(msg).then(
+      msg.delivery = recordOutbound(msg, true).then(
         () => ({ ok: true as const }),
         error => ({ ok: false as const, error: String(error) }),
       );
@@ -254,7 +257,7 @@ export default definePlugin({
 
 ## 5. 标准消费姿势
 
-`messageArchive.use`、`memory.use` 是活的业务句柄，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。参考实现写入时取 `memory.list()` 中选中条目的 `use`，用它读时间戳下限、写入与后续改写。入站定稿、原位另记和补描述都用到达时的登记。那家撤回后，定稿报错，后台补描述失败记告警。消费方使用可选依赖时先看 `present`。
+`messageArchive.use`、`memory.use` 是活的业务句柄，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。参考实现写入时取 `memory.list()` 中选中条目的 `use`，用它读时间戳下限、写入与后续改写。同名重新登记后，存档在首次写入该会话之前重新读下限。入站定稿、原位另记和补描述都用到达时的登记。那家撤回后，定稿报错，后台补描述失败记告警。消费方使用可选依赖时先看 `present`。
 
 ```ts
 if (!messageArchive.present) return;        // 服务缺失：优雅降级，不要抛
