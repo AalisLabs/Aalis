@@ -52,7 +52,8 @@ export interface PluginLoader {
 export interface PluginDiscoveryOptions {
   /**
    * 每一批（冷启动一批、每次热扫描一批）定下要登记的定义后、交给 App 之前调用一次（宿主的配置同步政策 withPluginConfigSync
-   * 挂在这里），返回其中准备好的；没准备好的由它记下，不登记。被拒载、去重或已登记而跳过的不经过它
+   * 挂在这里），返回其中准备好的；没准备好的由它记下，不登记。被拒载、去重或已登记而跳过的不经过它。
+   * 换代码时对新导入的那一份同样调用一次，没放行的不换上
    */
   prepare(definitions: PluginDefinition[]): PluginDefinition[];
 }
@@ -163,21 +164,25 @@ export function createPluginDiscovery(
       .filter(status => status.name === name && ourDefinition(status.instanceId))
       .map(status => status.instanceId);
 
-  /** 宿主的配置同步政策放行的定义；没接政策时原样放行。停机开始之后一份也不放行：登记与换上这时一律被拒，不再按它们同步配置 */
+  /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
-    app.stopping ? [] : options ? options.prepare(definitions) : definitions;
+    options ? options.prepare(definitions) : definitions;
 
   /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
   const failures = new Map<string, string | TextRef>();
 
   /**
-   * 各包名开始过几次导入，与导入成了的各定义出自其中第几次。同一个包的导入交叠时以后开始的那一次为准（它读到的盘上内容
-   * 更新）：先开始的落定得再晚，登记或换上之前核对到这期间同名的又开始过一次导入，就不用它
+   * 各包名最后开始的那一次导入，每个包名一项。一次导入是一遍冷启动、一遍热扫描或一次换代码对这个包名的全部尝试：同名的几份里
+   * 前面的没导入成接着试后面的，算同一次。同一个包的导入交叠时以后开始的那一次为准（它读到的盘上内容更新）：先开始的
+   * 落定得再晚，登记或换上之前核对到这期间同名的又开始过一次，就不用它。记号跟着这一次导入走，不记在定义上：加载器两次
+   * 可以交回同一个定义对象（模块缓存里的那一份）
    */
-  const started = new Map<string, number>();
-  const attemptOf = new WeakMap<PluginDefinition, number>();
-  const superseded = (definition: PluginDefinition): boolean =>
-    attemptOf.get(definition) !== started.get(definition.name);
+  const latest = new Map<string, symbol>();
+  const begin = (name: string): symbol => {
+    const mark = Symbol(name);
+    latest.set(name, mark);
+    return mark;
+  };
 
   /**
    * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
@@ -185,15 +190,12 @@ export function createPluginDiscovery(
    * 后落定的那一次的结果
    */
   async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
-    const attempt = (started.get(desc.name) ?? 0) + 1;
-    started.set(desc.name, attempt);
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
       if (!definition) failures.set(desc.name, t('noPluginDefinition'));
       else if (definition.name === desc.name) {
         failures.delete(desc.name);
-        attemptOf.set(definition, attempt);
         return definition;
       } else {
         failures.set(desc.name, t('definitionNameMismatch', { name: definition.name }));
@@ -206,19 +208,22 @@ export function createPluginDiscovery(
     return undefined;
   }
 
+  /** 一批导入里对一个包名的那一次导入：它的记号，与同名的几份里导入成了的那一份（都没成时没有） */
+  interface Attempt {
+    mark: symbol;
+    definition?: PluginDefinition;
+    desc?: PluginDescriptor;
+  }
+
   /**
-   * 导入一批描述符，交回导入成了的定义与各自的描述符；单个失败只记该条，不拖累其余。
+   * 导入一批描述符，按包名交回各自那一次导入；单个失败只记该条，不拖累其余。
    * 插件名即包名，是登记的身份、配置文档里的键。包名不能作插件名的最先拒载：带 `:` 的会被读成另一个插件的后缀实例
    * （{@link parseInstanceId}），`root` 与空串是内核留给宿主根的实例 id 与位次，纯空白的在文档里认不出来，
    * `__proto__` / `constructor` / `prototype` 不能当文档的键。名字已登记的、同一批里已导入过同名一份的，
    * 在导入之前跳过；导入后定义名与包名不同的拒载。只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的
    */
-  async function importAll(
-    descriptors: PluginDescriptor[],
-    fresh: boolean,
-  ): Promise<Map<PluginDefinition, PluginDescriptor>> {
-    const imported = new Map<PluginDefinition, PluginDescriptor>();
-    const seen = new Map<string, PluginDescriptor>();
+  async function importAll(descriptors: PluginDescriptor[], fresh: boolean): Promise<Map<string, Attempt>> {
+    const batch = new Map<string, Attempt>();
     for (const desc of descriptors) {
       if (
         desc.name.trim() === '' ||
@@ -235,34 +240,38 @@ export function createPluginDiscovery(
         if (!isOurs(desc.name)) log.warn(`插件 "${desc.name}" 已由宿主直接登记，跳过发现到的同名包`);
         continue;
       }
-      const first = seen.get(desc.name);
-      if (first) {
-        log.warn(`插件 "${desc.name}" 发现了两份（${first.source} 与 ${desc.source}），只加载前一份`);
+      let attempt = batch.get(desc.name);
+      if (attempt?.desc) {
+        log.warn(`插件 "${desc.name}" 发现了两份（${attempt.desc.source} 与 ${desc.source}），只加载前一份`);
         continue;
       }
-      const definition = await importDefinition(desc, fresh);
-      if (!definition) continue;
-      seen.set(desc.name, desc);
-      imported.set(definition, desc);
+      if (!attempt) {
+        attempt = { mark: begin(desc.name) };
+        batch.set(desc.name, attempt);
+      }
+      attempt.definition = await importDefinition(desc, fresh);
+      if (attempt.definition) attempt.desc = desc;
     }
-    return imported;
+    return batch;
   }
 
   /**
    * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入到这里隔着同一批里别的包的导入，这期间同名的又开始过
-   * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记没有间隙。
+   * 一次导入的、来源撤掉了的、名字被别处登记了的（并发的另一次热扫描、宿主直接登记）在这里丢掉，之后到登记不再让出。
+   * 停机开始之后一份也不放行：登记这时一律被拒，不再按它们同步配置。
    * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 App 去拒收为时已晚，
    * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
-  function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {
+  function registrations(batch: Map<string, Attempt>): Registration[] {
     const loaded: Registration[] = [];
-    const fresh = [...imported.keys()].filter(
-      definition => !superseded(definition) && !loader.stale?.(definition) && !app.plugins.getPlugin(definition.name),
-    );
-    for (const definition of prepare(fresh)) {
+    const fresh: PluginDefinition[] = [];
+    for (const [name, { mark, definition }] of batch)
+      if (definition && latest.get(name) === mark && !loader.stale?.(definition) && !app.plugins.getPlugin(name))
+        fresh.push(definition);
+    for (const definition of app.stopping ? [] : prepare(fresh)) {
       try {
         loaded.push(registration(definition));
-        ours.set(definition, declaredProvidesOf(imported.get(definition)?.manifest));
+        ours.set(definition, declaredProvidesOf(batch.get(definition.name)?.desc?.manifest));
       } catch (err) {
         failures.set(definition.name, textOf(err));
         log.error(`加载插件 "${definition.name}" 失败:`, err);
@@ -343,6 +352,7 @@ export function createPluginDiscovery(
         log.warn(`没有发现插件 "${name}" 的包，无法重新导入`);
         return false;
       }
+      const mark = begin(name);
       let desc = found[0];
       let imported: PluginDefinition | undefined;
       for (desc of found) {
@@ -350,7 +360,8 @@ export function createPluginDiscovery(
         if (imported) break;
       }
       if (!imported) return false;
-      if (superseded(imported)) {
+      // 从这里到发出各实例的重载不再让出
+      if (latest.get(name) !== mark) {
         log.warn(`插件 "${name}" 重新导入途中又开始了一次导入，以后开始的那一次为准，不换上这一份`);
         return false;
       }
@@ -362,6 +373,11 @@ export function createPluginDiscovery(
       const instances = ourInstances(name);
       if (instances.length === 0) {
         log.warn(`插件 "${name}" 在重新导入途中已卸载，不换上新导入的定义`);
+        return false;
+      }
+      // 停机开始之后不换：重载这时一律被拒，不再按新定义同步配置
+      if (app.stopping) {
+        log.warn(`已开始停机，不换上插件 "${name}" 新导入的定义`);
         return false;
       }
       const [definition] = prepare([imported]);

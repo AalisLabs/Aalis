@@ -275,6 +275,34 @@ describe('热扫描', () => {
     expect(w.app.plugins.getPlugin('scanned-slow')?.state).toBe('active');
   });
 
+  it('同一遍登记的主实例已起来、后缀实例还在初始化时不返回', async () => {
+    const gate = deferred();
+    const entered = deferred();
+    const def = definePlugin({
+      name: 'rs-slow-suffix',
+      reusable: true,
+      uses: { lifecycle },
+      async apply({ lifecycle }) {
+        if (lifecycle.use.id === 'rs-slow-suffix') return;
+        entered.resolve();
+        await gate.promise;
+      },
+    });
+    const w = world({ plugins: { 'rs-slow-suffix:2': {} } });
+    const discovery = w.discovery(memoryLoader([def]));
+    let done = false;
+    const scanning = discovery.rescan().finally(() => {
+      done = true;
+    });
+    await entered.promise;
+    await macrotask();
+    expect(w.app.plugins.getPlugin('rs-slow-suffix')?.state).toBe('active');
+    expect(done).toBe(false);
+    gate.resolve();
+    expect(await scanning).toEqual(['rs-slow-suffix']);
+    expect(w.app.plugins.getPlugin('rs-slow-suffix:2')?.state).toBe('active');
+  });
+
   it('同样收齐配置里的后缀实例，含已注册模块新增的后缀', async () => {
     const def = definePlugin({ name: 'rs-scan', reusable: true, apply() {} });
     const w = world({ plugins: { 'rs-scan:work': { k: 1 } } });
@@ -961,14 +989,19 @@ describe('给已登记的包换代码', () => {
 
     const ran: string[] = [];
     pkg.now = version('v2', ran, a);
-    const reloading = discovery.reload('zz-hot');
+    let done = false;
+    const reloading = discovery.reload('zz-hot').finally(() => {
+      done = true;
+    });
     await macrotask();
     try {
       expect(w.app.plugins.getPlugin('zz-hot')?.state).toBe('deactivating');
       expect([...ran]).toEqual(['v2:{"a":2}']);
+      // 后缀实例已经换完，主实例还没落定：这一次换代码不返回
+      expect(done).toBe(false);
     } finally {
       held.resolve();
-      await reloading;
+      expect(await reloading).toBe(true);
     }
   });
 
@@ -1399,5 +1432,150 @@ describe('同一个包的导入交叠：以后开始的那一次为准', () => {
     expect(await scanning).toEqual([]);
     await stopping;
     expect(prepared).toEqual([]);
+  });
+
+  // 加载器不带代号导入时交回的是模块缓存里的那一份：两遍拿到同一个定义对象
+  function sameObjectTwice(sameImports: Array<Promise<PluginDefinition>>) {
+    const w = world();
+    const others = [deferred<null>(), deferred<null>()];
+    const pending = [...others];
+    let scans = 0;
+    const discovery = w.discovery({
+      async discover() {
+        const manifest = { name: 'zz-same', aalis: { service: { provides: [scans++ === 0 ? 'old' : 'new'] } } };
+        return [
+          { name: 'zz-same', source: 'mem', manifest },
+          { name: 'zz-other', source: 'mem' },
+        ];
+      },
+      load: desc =>
+        desc.name === 'zz-same' ? (sameImports.shift() as Promise<PluginDefinition>) : pending.shift()!.promise,
+    });
+    return { discovery, others };
+  }
+
+  it('两遍热扫描交叠、加载器两遍交回同一个定义对象：由后开始的那一遍登记，包清单取它那一遍的', async () => {
+    const shared = definePlugin({ name: 'zz-same', apply() {} });
+    const { discovery, others } = sameObjectTwice([Promise.resolve(shared), Promise.resolve(shared)]);
+    // 两遍都导入出了 zz-same，各自卡在同一批的 zz-other 上
+    const first = discovery.rescan();
+    await macrotask();
+    const second = discovery.rescan();
+    await macrotask();
+    others[0].resolve(null);
+    expect(await first).toEqual([]);
+    others[1].resolve(null);
+    expect(await second).toEqual(['zz-same']);
+    expect(discovery.declaredProvides('zz-same')).toEqual(['new']);
+  });
+
+  it('两遍热扫描交叠、交回同一个定义对象，后开始的那一遍先导入出来：照样由它登记', async () => {
+    const shared = definePlugin({ name: 'zz-same', apply() {} });
+    const slow = deferred<PluginDefinition>();
+    const { discovery, others } = sameObjectTwice([slow.promise, Promise.resolve(shared)]);
+    const first = discovery.rescan();
+    await macrotask();
+    const second = discovery.rescan();
+    await macrotask();
+    // 后一遍先走到 zz-other（拿到 others[0]），前一遍的 zz-same 这时才导入出来，随后也卡在 zz-other 上
+    slow.resolve(shared);
+    await macrotask();
+    others[0].resolve(null);
+    expect(await second).toEqual(['zz-same']);
+    others[1].resolve(null);
+    expect(await first).toEqual([]);
+  });
+
+  it('两次换代码交叠，先开始的那一次头一份没导入成、转去试同名的后一份：仍算先开始的，不换上', async () => {
+    const { logger, warnings } = recording();
+    const w = world({}, logger);
+    const ran: string[] = [];
+    const slow = deferred<PluginDefinition | null>();
+    const front = [slow.promise, Promise.resolve(tagged('zz-two', 'v3', ran))];
+    const discovery = w.discovery({
+      async discover() {
+        return [
+          { name: 'zz-two', source: 'front' },
+          { name: 'zz-two', source: 'back' },
+        ];
+      },
+      async load() {
+        return tagged('zz-two', 'v1', ran);
+      },
+      reload: desc =>
+        desc.source === 'front'
+          ? (front.shift() as Promise<PluginDefinition | null>)
+          : Promise.resolve(tagged('zz-two', 'back', ran)),
+    });
+    await discovery.loadAll();
+    const early = discovery.reload('zz-two');
+    await macrotask();
+    expect(await discovery.reload('zz-two')).toBe(true);
+    expect(ran).toEqual(['v1', 'v3']);
+
+    slow.resolve(null);
+    expect(await early).toBe(false);
+    expect(ran).toEqual(['v1', 'v3']);
+    expect(warnings.some(line => line.includes('以后开始的那一次为准'))).toBe(true);
+  });
+
+  it('两遍热扫描交叠，先开始的那一遍头一份没导入成、转去试同名的后一份：仍算先开始的，由后开始的那一遍登记', async () => {
+    const w = world();
+    const ran: string[] = [];
+    const slow = deferred<PluginDefinition | null>();
+    const fronts = [slow.promise, Promise.resolve(tagged('zz-two', 'v2', ran))];
+    const others = [deferred<null>(), deferred<null>()];
+    const pending = [...others];
+    const discovery = w.discovery({
+      async discover() {
+        return [
+          { name: 'zz-two', source: 'front' },
+          { name: 'zz-two', source: 'back' },
+          { name: 'zz-other', source: 'mem' },
+        ];
+      },
+      load: desc =>
+        desc.name === 'zz-other'
+          ? pending.shift()!.promise
+          : desc.source === 'front'
+            ? (fronts.shift() as Promise<PluginDefinition | null>)
+            : Promise.resolve(tagged('zz-two', 'back', ran)),
+    });
+    const first = discovery.rescan();
+    await macrotask();
+    // 后一遍导入出头一份，卡在同一批的 zz-other 上（拿到 others[0]）
+    const second = discovery.rescan();
+    await macrotask();
+    // 前一遍的头一份这时才落定、没导入成，转去导入后一份，随后也卡在 zz-other 上
+    slow.resolve(null);
+    await macrotask();
+    others[1].resolve(null);
+    expect(await first).toEqual([]);
+    others[0].resolve(null);
+    expect(await second).toEqual(['zz-two']);
+    expect(ran).toEqual(['v2']);
+  });
+
+  it('换代码的导入途中开始停机：交回 false，原因记进日志', async () => {
+    const { logger, warnings } = recording();
+    const w = world({}, logger);
+    const gate = deferred<PluginDefinition>();
+    const discovery = w.discovery({
+      async discover() {
+        return [{ name: 'zz-late', source: 'mem' }];
+      },
+      async load() {
+        return definePlugin({ name: 'zz-late', apply() {} });
+      },
+      reload: () => gate.promise,
+    });
+    await discovery.loadAll();
+    const reloading = discovery.reload('zz-late');
+    await macrotask();
+    const stopping = w.app.stop();
+    gate.resolve(definePlugin({ name: 'zz-late', apply() {} }));
+    expect(await reloading).toBe(false);
+    await stopping;
+    expect(warnings.filter(line => line.includes('zz-late'))).toEqual([expect.stringContaining('已开始停机')]);
   });
 });

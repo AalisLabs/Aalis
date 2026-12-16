@@ -238,22 +238,19 @@ describe('配置不是纯对象：register 与 reload 一样拒收', () => {
     ['类实例', new Cfg()],
   ];
 
-  it.each(shapes)('%s：register 返回 false、不登记，error 点名插件', async (_, config) => {
+  it.each(shapes)('%s：register 当场返回 false、不登记，error 点名插件', (_, config) => {
     const { app, log } = mk();
-    const ok = await app.plugins.register(
-      definePlugin({ name: 'shape', apply() {} }),
-      config as Record<string, unknown>,
-    );
+    const ok = app.plugins.register(definePlugin({ name: 'shape', apply() {} }), config as Record<string, unknown>);
     expect({ ok, registered: app.plugins.getPlugin('shape') !== undefined }).toEqual({ ok: false, registered: false });
     expect(
       log.records.some(r => r.level === 'error' && r.message.includes('"shape"') && r.message.includes('plain object')),
     ).toBe(true);
   });
 
-  it.each(shapes)('%s：reload 返回 false、保留旧配置，warn 点名插件', async (_, config) => {
+  it.each(shapes)('%s：reload 当场返回 false、保留旧配置，warn 点名插件', async (_, config) => {
     const { app, log } = mk();
     await app.plugins.register(definePlugin({ name: 'shape', apply() {} }), { v: 1 });
-    const ok = await app.plugins.reload('shape', { config: config as Record<string, unknown> });
+    const ok = app.plugins.reload('shape', { config: config as Record<string, unknown> });
     expect({ ok, config: app.plugins.getPlugin('shape')?.config }).toEqual({ ok: false, config: { v: 1 } });
     expect(
       log.records.some(r => r.level === 'warn' && r.message.includes('"shape"') && r.message.includes('plain object')),
