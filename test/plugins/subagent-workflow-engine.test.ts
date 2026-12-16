@@ -244,7 +244,7 @@ describe('workflow agent 节点', () => {
     expect(res.nodes.map(n => n.sessionId)).toEqual(['<节点子代理>', '<节点子代理>']);
   });
 
-  it('写了 sessionId 的按 vars 插值；时限按 timeoutSeconds，不写为 120 秒', async () => {
+  it('写了 sessionId 的按 vars 插值；时限按 timeoutSeconds，缺省和零都取 120 秒', async () => {
     const { runner, calls } = stubRunner(undefined, () => 'ok');
     const def: WorkflowDef = {
       id: 'w',
@@ -252,6 +252,7 @@ describe('workflow agent 节点', () => {
       nodes: [
         { id: 'a', type: 'agent', instruction: '通知 {{vars.who}}', sessionId: 'onebot:{{vars.who}}' },
         { id: 'b', type: 'agent', instruction: 'x', timeoutSeconds: 0.5 },
+        { id: 'c', type: 'agent', instruction: '零', timeoutSeconds: 0 },
       ],
     };
     const res = await run(def, runner, { who: '群A' });
@@ -259,6 +260,7 @@ describe('workflow agent 节点', () => {
     expect(calls).toEqual([
       { type: 'agent', instruction: '通知 群A', sessionId: 'onebot:群A', timeoutMs: 120_000 },
       { type: 'agent', instruction: 'x', sessionId: undefined, timeoutMs: 500 },
+      { type: 'agent', instruction: '零', sessionId: undefined, timeoutMs: 120_000 },
     ]);
     expect(res.nodes[0].sessionId).toBe('onebot:群A');
   });

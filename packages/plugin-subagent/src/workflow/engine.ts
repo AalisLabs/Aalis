@@ -97,10 +97,12 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
   const id = String(r.id ?? '?');
   const filled = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0;
   const missing = (field: string) => t('missingField', { id, type: node.type, field });
-  const tooLong = (field: string, value: unknown) =>
-    typeof value === 'number' && value > MAX_INTERVAL_SECONDS
+  const secondsError = (field: string, value: number) => {
+    if (!Number.isFinite(value) || value < 0) return t('invalidSeconds', { id, type: node.type, field });
+    return value > MAX_INTERVAL_SECONDS
       ? t('secondsTooLong', { id, type: node.type, field, value: String(value), max: MAX_INTERVAL_SECONDS })
       : null;
+  };
   if (!filled(node.id)) return missing('id');
   if (node.deps !== undefined && !(Array.isArray(node.deps) && node.deps.every(filled))) return missing('deps');
   if (node.out !== undefined && !filled(node.out)) return missing('out');
@@ -113,13 +115,12 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
       if (!filled(r.sessionId)) return missing('sessionId');
       return null;
     case 'wait':
-      if (typeof r.seconds !== 'number' || !Number.isFinite(r.seconds)) return t('missingSeconds', { id });
-      return tooLong('seconds', r.seconds);
+      return secondsError('seconds', node.seconds);
     case 'agent':
-      if (node.timeoutSeconds !== undefined && !Number.isFinite(node.timeoutSeconds)) return missing('timeoutSeconds');
       if (node.sessionId !== undefined && !filled(node.sessionId)) return missing('sessionId');
       if (node.subagent !== undefined && !filled(node.subagent)) return missing('subagent');
-      return filled(r.instruction) ? tooLong('timeoutSeconds', r.timeoutSeconds) : missing('instruction');
+      if (!filled(r.instruction)) return missing('instruction');
+      return node.timeoutSeconds === undefined ? null : secondsError('timeoutSeconds', node.timeoutSeconds);
     default:
       return t('unknownNodeType', { id, type: String(r.type ?? '?') });
   }
@@ -173,7 +174,7 @@ export function validateGraph(def: WorkflowDef): TextRef | null {
 // ─── 节点执行 ────────────────────────────────────────
 
 function execWait(node: WaitNodeSpec, signal: AbortSignal): Promise<string> {
-  const ms = Math.max(0, Math.floor(node.seconds * 1000));
+  const ms = Math.floor(node.seconds * 1000);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', stop);
@@ -201,8 +202,7 @@ function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<st
     case 'wait':
       return execWait(node, ec.signal);
     case 'agent': {
-      const timeoutSec =
-        node.timeoutSeconds && node.timeoutSeconds > 0 ? node.timeoutSeconds : DEFAULT_AGENT_TIMEOUT_SEC;
+      const timeoutSec = node.timeoutSeconds || DEFAULT_AGENT_TIMEOUT_SEC;
       return ec.runner.agent(node, {
         instruction: text(node.instruction),
         ...(node.sessionId ? { sessionId: text(node.sessionId) } : {}),
@@ -249,7 +249,6 @@ export async function runDag(opts: RunOptions): Promise<{
   const outputs: Record<string, unknown> = Object.create(null);
   const ec: ExecCtx = { runner, vars, outputs, signal, onProgress };
 
-  const nodeMap = new Map(def.nodes.map(n => [n.id, n]));
   const { indeg, fan } = graphOf(def);
 
   const nodeRuns = new Map<string, NodeRunInfo>();
@@ -257,8 +256,8 @@ export async function runDag(opts: RunOptions): Promise<{
 
   let firstError: string | TextRef | null = null;
 
-  async function runOne(id: string): Promise<void> {
-    const node = nodeMap.get(id)!;
+  async function runOne(node: NodeSpec): Promise<void> {
+    const { id } = node;
     const info = nodeRuns.get(id)!;
     if (signal.aborted) {
       info.status = 'skipped';
@@ -289,12 +288,12 @@ export async function runDag(opts: RunOptions): Promise<{
   // 按层调度
   while (true) {
     if (signal.aborted || firstError) break;
-    const ready = [...indeg.entries()].filter(([id, d]) => d === 0 && nodeRuns.get(id)!.status === 'pending');
+    const ready = def.nodes.filter(({ id }) => indeg.get(id) === 0 && nodeRuns.get(id)!.status === 'pending');
     if (ready.length === 0) break;
-    await Promise.all(ready.map(([id]) => runOne(id)));
+    await Promise.all(ready.map(runOne));
     if (firstError || signal.aborted) break;
     // 把成功节点的下游 indeg 减一
-    for (const [id] of ready) {
+    for (const { id } of ready) {
       for (const c of fan.get(id)!) indeg.set(c, indeg.get(c)! - 1);
     }
   }

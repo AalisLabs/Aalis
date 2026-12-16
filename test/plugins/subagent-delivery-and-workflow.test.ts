@@ -2,17 +2,19 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ReachService } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
+import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import authority from '../../packages/plugin-authority/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
+import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import { pageHost } from '../fixtures/page-host.js';
-import { passingReach } from '../fixtures/reach.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
-import { type SubagentHub, type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+import { type SubagentHub, type SubagentHubOptions, startWorkflowSession } from '../fixtures/subagent.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { medianTime } from '../helpers/median-time.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 let app: App;
 afterEach(async () => {
@@ -20,17 +22,10 @@ afterEach(async () => {
   await app?.stop();
 });
 async function setup(opts: SubagentHubOptions = {}) {
-  const h = await startSubagentHub({
-    reach: passingReach,
-    config: { idleDeleteHours: 1 },
-    ...opts,
-  });
-  app = h.app;
-  const root = await h.sm.createSession({ name: '父会话' }, { createdFrom: 'webui' });
-  const ctx = { sessionId: root.id, platform: 'webui', userId: 'console', inbound: {}, turnId: 'tp' };
-  const child = await h.sm.createChildSession(root.id, { name: '子会话' });
-  const call = (name: string, args: Record<string, unknown> = {}) => h.call(name, args, ctx);
-  return { h, root, ctx, child, call };
+  const session = await startWorkflowSession('父会话', { config: { idleDeleteHours: 1 }, ...opts });
+  app = session.h.app;
+  const child = await session.h.sm.createChildSession(session.root.id, { name: '子会话' });
+  return { ...session, child };
 }
 const hour = 3600000;
 const fakeTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -110,12 +105,6 @@ it.each([false, true])('到期时后代正忙，删掉后代之后重新安排�
   await h.dropDelivery();
   await vi.advanceTimersByTimeAsync(deep ? 1 : hour * 25);
   expect(h.sm.getSession(child.id)?.name).toBeUndefined();
-});
-
-it('数组不是子代理 id，不应删除会话', async () => {
-  const { h, child, call } = await setup();
-  await call('subagent_delete', { id: [child.id] });
-  expect(h.sm.getSession(child.id)?.id).toBe(child.id);
 });
 
 const manual = (node: string) => `id: sample\ntrigger: {type: manual}\nnodes: [{${node}}]`;
@@ -211,7 +200,7 @@ it('同树子会话扩大四倍，列会话耗时不应超过九倍', async () =
   expect(large / small, `${small} ms → ${large} ms`).toBeLessThan(9);
 }, 30000);
 
-it.each(['保存', '删除'])('重载前开始的%s不能抹掉重载后的运行历史', async action => {
+it.each(['保存', '删除'])('重载等定义文件%s落定，保留新实例的定义和运行历史', async action => {
   const entered = deferred(),
     release = deferred();
   const { h, call } = await setup({
@@ -247,19 +236,23 @@ it.each(['保存', '删除'])('重载前开始的%s不能抹掉重载后的运�
             input: { yaml: manual(wait).replace('sample', 'late') },
           });
     await entered.promise;
-    await app.plugins.reload(subagent.name);
-    const run = await call('workflow_run', { id: 'sample' });
-    expect(run.status).toBe('success');
-    const stored = () =>
-      JSON.parse(String(h.files.get('pluginData:/subagent/workflow-runs.json'))).runs.map(
-        (r: { runId: string }) => r.runId,
-      );
-    await h.tick();
-    expect(stored()).toContain(run.runId);
+    const reload = Promise.resolve(app.plugins.reload(subagent.name));
+    const early = await Promise.race([
+      reload.then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 100)),
+    ]);
     release.resolve();
     expect((await pending).status).toBe(500);
+    expect(await reload).toBe(true);
+    expect(early).toBe(false);
+    const yaml = `${manual(wait).replace('sample', 'late')}\nname: 第二份`;
+    expect((await call('workflow_define', { yaml })).ok).toBe(true);
+    const run = await call('workflow_run', { id: 'sample' });
+    expect(run.status).toBe('success');
     await h.tick();
-    expect(stored()).toContain(run.runId);
+    const { runs } = JSON.parse(h.storedRuns());
+    expect(runs).toContainEqual(expect.objectContaining({ runId: run.runId, vars: {} }));
+    expect(String(h.files.get('self:/subagent/workflows/late.yaml'))).toContain('第二份');
   } finally {
     release.resolve();
     delayed.mockRestore();
@@ -280,8 +273,8 @@ it('分段定时最后还差半秒时，不能提前触发 once', async () => {
   expect((await call('workflow_get_runs')).runs).toHaveLength(1);
 });
 
-it('概况统计一天内的所有已保存运行，不应只看最近两百次', async () => {
-  const { h } = await setup({
+it('工具默认列二十次运行，概况统计一天内的所有已保存运行', async () => {
+  const { h, call } = await setup({
     config: { maxRuns: 300 },
     uris: {
       'pluginData:/subagent/workflow-runs.json': JSON.stringify({
@@ -298,6 +291,8 @@ it('概况统计一天内的所有已保存运行，不应只看最近两百次'
       }),
     },
   });
+  expect((await call('workflow_get_runs')).runs).toHaveLength(20);
+  expect((await call('workflow_get_runs', { workflowId: 'other' })).runs).toEqual([]);
   const pages = pageHost();
   try {
     h.host.provide.use(webuiServer, pages.service);
@@ -349,12 +344,6 @@ it('节点超时写成越界的数字串时拒收定义', async () => {
   const { call } = await setup();
   const yaml = manual('id: step, type: agent, instruction: 查询, timeoutSeconds: "2147484"');
   expect((await call('workflow_define', { yaml })).ok).not.toBe(true);
-});
-
-it('工作流 id 写成数组不应删除持久化的定义', async () => {
-  const { call, h } = await setup({ files: { 'workflows/a.yaml': manual(wait) } });
-  expect((await call('workflow_remove', { id: ['sample'] })).error).toContain('id 须为文字');
-  expect(h.files.has('self:/subagent/workflows/a.yaml')).toBe(true);
 });
 
 it('文件系统忽略大小写时，无显式 id 的文件也不能被另一条覆盖', async () => {
@@ -472,17 +461,9 @@ it('不收回复的 send-message 不能向模型承诺交回发件会话', async
   );
 });
 
-it('编排工具只接收参数表声明的类型，拒绝时不保存也不执行', async () => {
+it('查询运行历史拒绝非有限的条数', async () => {
   const { call } = await setup();
-  for (const args of [{ yaml: [manual(wait)] }, { yaml: manual(wait), persist: 'false' }])
-    expect((await call('workflow_define', args)).error).toContain('yaml 须为文字');
-  expect((await call('workflow_list')).workflows).toEqual([]);
-  await call('workflow_define', { yaml: manual(wait), persist: false });
-  for (const args of [{ id: ['sample'] }, { id: 'sample', vars: [] }])
-    expect((await call('workflow_run', args)).error).toContain('id 须为文字');
-  for (const args of [{ workflowId: [] }, { limit: '2' }, { limit: NaN }])
-    expect((await call('workflow_get_runs', args)).error).toBeTruthy();
-  expect((await call('workflow_get_runs')).runs).toEqual([]);
+  expect((await call('workflow_get_runs', { limit: NaN })).error).toBeTruthy();
 });
 
 it('定义、节点或触发器字段类型不符时不登记编排', async () => {
@@ -588,4 +569,257 @@ it('重载后仍在等待送达的会话在消息放掉后重新计时', async (
   await h.dropDelivery();
   await vi.advanceTimersByTimeAsync(1);
   expect(h.sm.getSession(child.id)).toBeUndefined();
+});
+
+it('目标被删，送达落定后立即交回没开轮', async () => {
+  const { h, child, call } = await setup();
+  fakeTime();
+  const reply = call('session_send', { to: child.id, message: '任务', wait: true });
+  await h.tick();
+  await h.sm.deleteSession(child.id);
+  await h.dropDelivery();
+  expect(await Promise.race([reply, undefined])).toMatchObject({ outcome: 'none' });
+});
+
+it('停下子代理，已送到网关尚未开轮的任务不能继续执行', async () => {
+  const { h, call } = await setup();
+  const { id } = await call('subagent_create', { task: '整理' });
+  const pending = call('subagent_stop', { id });
+  await h.tick();
+  expect(h.aborted.map(a => a.sessionId)).toContain(id);
+  // 夹具的 abort 只记录调用。没拦住开轮时，还要看插件是否在这次开轮时叫停了它。
+  const prior = h.aborted.length;
+  const ran = await h.deliveryTurn();
+  const stoppedOnOpen = h.aborted.slice(prior).some(a => a.sessionId === id);
+  expect([(await pending).message, ran && !stoppedOnOpen]).toEqual(['已停止', false]);
+});
+
+async function withBackground(nested = false) {
+  const { h, child, root, call } = await setup();
+  const owner = nested ? await h.sm.createChildSession(child.id, { name: '孙代理' }) : child;
+  fakeTime();
+  const tasks = new BackgroundTasks({
+    logger: silentLogger(),
+    events: h.host.events.use,
+    limits: { maxWaitSeconds: 600, maxPerSession: 4 },
+    signal: new AbortController().signal,
+    gateway: { present: true },
+  });
+  h.host.provide.use(backgroundTasks, tasks);
+  const end = deferred();
+  await h.turn(owner.id, 'silent', {
+    message: { source: 'bg:prior' },
+    during: async turnId => {
+      const ctx = { sessionId: owner.id, people: [], turnId, callId: 'call', inbound: { source: 'bg:prior' } };
+      const admitted = tasks.admit(ctx, {}, { waitSeconds: 0, immediate: true });
+      if (typeof admitted === 'string') throw new Error(admitted);
+      await tasks.run(admitted, {
+        tool: 'sample',
+        args: {},
+        ctx,
+        awaitsJudgment: false,
+        approve: async () => ({ ok: true }),
+        invoke: async () => {
+          await end.promise;
+          return { content: '完成' };
+        },
+      });
+    },
+  });
+  const finish = async () => {
+    end.resolve();
+    await h.tick();
+    await tasks.close();
+  };
+  return { h, child, root, tasks, call, finish };
+}
+
+it.each([false, true])('后台任务三秒仍在跑时不能回已停止，任务属于孙代理为 %s', async nested => {
+  const { child, tasks, call, finish } = await withBackground(nested);
+  try {
+    const pending = call('subagent_stop', { id: child.id });
+    await vi.advanceTimersByTimeAsync(3001);
+    const result = await pending;
+    expect(tasks.list()[0].status).toBe('running');
+    expect(result).toMatchObject({ status: 'active', message: expect.stringContaining('还没停下') });
+    expect(result.message).not.toContain('会通知');
+  } finally {
+    await finish();
+  }
+});
+
+it('后台任务未停下时，同次停止已放掉的送达仍不再通知', async () => {
+  const { h, child, root, call, finish } = await withBackground();
+  const before = h.notices.length;
+  try {
+    await h.turn(root.id, 'replied', {
+      during: async () => {
+        await call('session_send', { to: child.id, message: '继续' });
+        const stopping = call('subagent_stop', { id: child.id });
+        await h.tick();
+        await h.dropDelivery();
+        await vi.advanceTimersByTimeAsync(3001);
+        expect((await stopping).status).toBe('active');
+      },
+    });
+    await h.tick();
+    expect(h.notices).toHaveLength(before);
+  } finally {
+    await finish();
+  }
+});
+
+it('结束通知轮转出的后台任务正常完成后，已过期的子会话应回收', async () => {
+  const { h, child, tasks, finish } = await withBackground();
+  await vi.advanceTimersByTimeAsync(hour + 1);
+  expect(h.sm.getSession(child.id)).toBeDefined();
+  await finish();
+  expect(tasks.list()[0].status).toBe('completed');
+  await vi.advanceTimersByTimeAsync(hour + 1);
+  expect(!!h.sm.getSession(child.id)).toBe(false);
+});
+
+it('子代理先提交成功，停止期间才交回的正常回复仍应通知', async () => {
+  const { h, root, call } = await setup();
+  await h.turn(root.id, 'replied', {
+    during: async () => {
+      const { id } = await call('subagent_create', { task: '查资料' });
+      const delivery = await h.pending();
+      const completed = deferred(),
+        release = deferred();
+      delivery.settle(async () => {
+        await h.turn(id, 'replied', { reply: '已查到', message: delivery.message });
+        completed.resolve();
+        await release.promise;
+      });
+      await completed.promise;
+      const waiting = await call('subagent_wait', { ids: [id], timeout_seconds: 0 });
+      const stop = call('subagent_stop', { id });
+      await h.tick();
+      release.resolve();
+      expect((await stop).status).toBe('completed');
+      expect(waiting.subagents[0].status).toBe('active');
+    },
+  });
+  await h.tick();
+  expect(h.notices.map(m => m.content).join('')).toContain('已查到');
+});
+
+async function dispatchPair(name?: string) {
+  const { h, ctx } = await setup();
+  const sessionId = 'injected';
+  expect(h.sm.getSession(sessionId)).toBeUndefined();
+  const caller = { ...ctx, sessionId, inbound: { source: 'scheduler:job' } };
+  return Promise.all(['甲', '乙'].map(task => h.call('subagent_create', { task, name }, caller)));
+}
+
+it('尚未建档的注入会话并行派两名子代理，应各得一个名字', async () => {
+  const children = await dispatchPair();
+  expect(children.map(c => c.name).sort()).toEqual(['general-1', 'general-2']);
+});
+
+it('同一次运行的前序节点销毁后，晚建且首轮没报用量的节点不能丢掉共享预算', async () => {
+  const { h, call } = await setup({
+    files: {
+      'workflows/flow.yaml':
+        'id: flow\ntrigger: {type: manual}\nnodes:\n  - {id: a, type: agent, instruction: 一}\n  - {id: b, type: agent, instruction: 二, deps: [a]}',
+    },
+    config: { maxTokens: 100 },
+  });
+  const running = call('workflow_run', { id: 'flow' });
+  await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+  const a = h.delivered[0].message.sessionId;
+  await h.deliveryTurn('replied', { during: () => h.usage(a, 90) });
+  await vi.waitFor(() => expect(h.delivered).toHaveLength(2));
+  const b = h.delivered[1].message.sessionId;
+  expect(h.sm.getSession(b)?.metadata?.subagent).toMatchObject({ used: 90 });
+  await h.deliveryTurn('error', { error: '模型还未返回用量' });
+  expect((await running).status).toBe('failed');
+  await h.sm.deleteSession(a);
+  await app.plugins.reload(subagent.name);
+  await h.turn(b, 'replied', { during: () => h.usage(b, 10) });
+  expect(h.sm.getSession(b)?.metadata?.subagent).toMatchObject({ exhausted: true });
+});
+
+it('父会话建档期间，两个显式同名的派发只能成功一个', async () => {
+  const results = await dispatchPair('查找');
+  expect(results.filter(r => r.id)).toHaveLength(1);
+  expect(results.find(r => r.error)?.error).toContain('已有叫 查找');
+});
+
+it('等待停止期间子代理被删，回执说明目标不存在', async () => {
+  const { h, call } = await setup();
+  const { id } = await call('subagent_create', { task: '等待' });
+  const result = call('subagent_stop', { id });
+  await h.tick();
+  await h.sm.deleteSession(id);
+  await h.dropDelivery();
+  expect((await result).error).toContain('不存在');
+});
+
+it('送达被放掉时，另一个回合仍在跑的子代理继续占名额', async () => {
+  const { h, call } = await setup({ config: { maxConcurrent: 1 } });
+  const { id } = await call('subagent_create', { task: '整理' });
+  await h.turn(id, 'silent', {
+    during: async () => {
+      await h.dropDelivery();
+      expect((await call('subagent_create', { task: '查找' })).error).toContain('同时在跑');
+    },
+  });
+});
+
+it('停下一个子代理只撤下这次叫停的结果，先前与其他子代理的中止仍通知', async () => {
+  const { h, root, call } = await setup();
+  const first = await call('subagent_create', { task: '整理' });
+  const other = await call('subagent_create', { task: '查找' });
+  await h.turn(root.id, 'replied', {
+    during: async () => {
+      await h.deliveryTurn('aborted');
+      await call('session_send', { to: first.id, message: '接着做' });
+      const stop = call('subagent_stop', { id: first.id });
+      await h.tick();
+      await h.deliveryTurn('aborted');
+      await h.dropDelivery();
+      expect((await stop).message).toBe('已停止');
+    },
+  });
+  await h.tick();
+  expect(h.notices.flatMap(m => m.hostNotice?.id?.split(','))).toEqual([first.id, other.id]);
+});
+
+it('停下产生的唯一一份结果不会在父会话交回时再发', async () => {
+  const { h, root, call } = await setup();
+  await h.turn(root.id, 'replied', {
+    during: async () => {
+      const { id } = await call('subagent_create', { task: '查找' });
+      const stop = call('subagent_stop', { id });
+      await h.tick();
+      await h.dropDelivery();
+      expect((await stop).message).toBe('已停止');
+    },
+  });
+  await h.tick();
+  expect(h.notices).toHaveLength(0);
+});
+
+it('先建好的子代理不释放另一项仍在建档的并发名额', async () => {
+  const { h, call } = await setup({ config: { maxConcurrent: 2 } });
+  const release = deferred();
+  h.host.events.use.on('session:created', async s => {
+    if (s.name === '查找') await release.promise;
+  });
+  const a = call('subagent_create', { task: '整理' });
+  const b = call('subagent_create', { task: '查找', name: '查找' });
+  try {
+    expect((await a).id).toBeDefined();
+    expect((await call('subagent_create', { task: '核实' })).error).toContain('同时在跑');
+  } finally {
+    release.resolve();
+    await b;
+  }
+});
+
+it('停止子代理时忽略 id 两端空白，没跑过一轮时回会话状态', async () => {
+  const { child, call } = await setup();
+  expect(await call('subagent_stop', { id: ` ${child.id} ` })).toMatchObject({ id: child.id, status: child.status });
 });

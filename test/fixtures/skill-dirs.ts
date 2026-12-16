@@ -6,6 +6,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import type { Hooks } from '../../packages/api-hooks/src/index.js';
 import type { SkillSource } from '../../packages/api-skills/src/index.js';
 import { definePlugin } from '../../packages/core/src/index.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 
 // 技能注册表的测试件：临时目录里写技能文件夹，交 skills:source 的来源插件，跑一次回合开始的钩子（注册表在这里取各来源的
 // 目录、比对没挂上监听的目录、等这个会话看得见的目录扫完）。
@@ -51,3 +52,19 @@ export function skillSource(name: string, source: Omit<SkillSource, 'id'>) {
 export function turn(hooks: { use: Hooks }, sessionId: string) {
   return hooks.use.run('agent:turn:before', { turnId: `turn-${sessionId}`, sessionId, inputs: [] }, async () => {});
 }
+
+export const skillCommand =
+  (registry: CommandRegistry) =>
+  async (line: string, sessionId = 's-1') => {
+    const parsed = registry.parseCommand(line);
+    if (!parsed) throw new Error(`不是指令: ${line}`);
+    const out = await registry.execute(parsed.name, {
+      sessionId,
+      platform: 'webui',
+      userId: 'u-1',
+      people: [{ platform: 'webui', userId: 'u-1' }],
+      args: parsed.args,
+      raw: parsed.raw,
+    });
+    return String(out);
+  };

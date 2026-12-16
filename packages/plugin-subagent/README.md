@@ -1,6 +1,6 @@
 # @aalis/plugin-subagent
 
-子代理与工作流：派子代理在子会话里并行做事，结果交回派它的会话；会话之间经 `session_send` 传话；工作流按依赖图编排节点，节点经子代理与送达做事，WebUI 里有「工作流」页。注册 `subagent` 工具组（subagent_create / subagent_wait / subagent_set_setting / subagent_delete / session_list / session_send / session_notify_idle）与 `workflow` 工具组（workflow_define / workflow_run / workflow_list / workflow_get_runs / workflow_remove）。
+`subagent` 工具组负责派发、等待、停止和删除子代理，也能在会话之间传话。停止保留子会话与对话记录。`workflow` 工具组和「工作流」页按依赖关系编排节点。节点可把任务交给子代理，也可向已有会话传话。
 
 详见 [docs/plugins/plugin-subagent.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-subagent.md)。
 

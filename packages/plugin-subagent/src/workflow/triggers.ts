@@ -89,9 +89,8 @@ export class TriggerManager {
   private fire: FireFn;
   private once: OnceLedger;
 
-  private cronDisposers = new Map<string, () => void>();
+  private disposers = new Map<string, () => void>();
   private onceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private eventDisposers = new Map<string, () => void>();
 
   constructor(
     private readonly caps: TriggerCaps,
@@ -126,7 +125,7 @@ export class TriggerManager {
           const dispose = this.caps.cronEngine.use.subscribe(expr, () => {
             this.fire(def.id, `${t.type}:${schedule}`);
           });
-          this.cronDisposers.set(def.id, dispose);
+          this.disposers.set(def.id, dispose);
         } catch (err) {
           this.caps.logger.warn(`workflow ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
         }
@@ -183,7 +182,7 @@ export class TriggerManager {
           if (!matchFilter(args[0], filter)) return;
           this.fire(def.id, `event:${evtName}`, { args });
         });
-        this.eventDisposers.set(def.id, dispose);
+        this.disposers.set(def.id, dispose);
         break;
       }
       case 'manual':
@@ -202,31 +201,24 @@ export class TriggerManager {
   }
 
   unregister(workflowId: string): void {
-    const cd = this.cronDisposers.get(workflowId);
-    if (cd) {
-      cd();
-      this.cronDisposers.delete(workflowId);
+    const dispose = this.disposers.get(workflowId);
+    if (dispose) {
+      dispose();
+      this.disposers.delete(workflowId);
     }
     const ot = this.onceTimers.get(workflowId);
     if (ot) {
       clearTimeout(ot);
       this.onceTimers.delete(workflowId);
     }
-    const d = this.eventDisposers.get(workflowId);
-    if (d) {
-      d();
-      this.eventDisposers.delete(workflowId);
-    }
   }
 
   /** 关闭全部 */
   dispose(): void {
-    for (const d of this.cronDisposers.values()) d();
-    this.cronDisposers.clear();
+    for (const d of this.disposers.values()) d();
+    this.disposers.clear();
     for (const ot of this.onceTimers.values()) clearTimeout(ot);
     this.onceTimers.clear();
-    for (const d of this.eventDisposers.values()) d();
-    this.eventDisposers.clear();
   }
 }
 

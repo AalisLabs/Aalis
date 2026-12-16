@@ -132,8 +132,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
   /** 在飞 run 的取消开关，按 runId */
   const aborts = new Map<string, AbortController>();
-  /** 在飞的 run：拆卸先中止，再等它们收尾，被取消的 run 也要把终态写进运行历史 */
-  const running = new Set<Promise<WorkflowRun>>();
+  /** 拆卸等在跑的编排和定义文件的保存、删除全部落定 */
+  const running = new Set<Promise<unknown>>();
   /** 节点子代理用完预算的运行 */
   const spent = new Set<string>();
 
@@ -141,7 +141,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     { cronEngine: caps.cronEngine, events: events.use, logger, signal: lifecycle.use.signal, triggerError },
     (workflowId, source, payload) => {
       // 定时与事件触发以定义者作调用者；异步触发，不阻塞触发源；event 触发的 payload（{args}）作为 vars 注入
-      runById(workflowId, payload ?? {}, source, { people: loader.definedBy(workflowId) }).catch(err => {
+      track(execute(workflowId, payload ?? {}, source, { people: loader.definedBy(workflowId) })).catch(err => {
         logger.error(`触发执行 workflow=${workflowId} source=${source} 失败: ${toSource(textOf(err))}`);
       });
     },
@@ -156,9 +156,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   }
   for (const def of loader.list()) triggers.register(def);
 
-  /** 执行一次（登记进 running，拆卸据此等它收尾） */
-  function runById(...args: Parameters<typeof execute>): Promise<WorkflowRun> {
-    const pending = execute(...args);
+  function track<T>(pending: Promise<T>): Promise<T> {
     running.add(pending);
     const settle = () => running.delete(pending);
     pending.then(settle, settle);
@@ -289,7 +287,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     const people = runIdentity(caller.people, loader.definedBy(workflowId));
 
     const runId = `${workflowId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const vars = { ...(def.vars ?? {}), ...extraVars };
+    const vars = { ...def.vars, ...extraVars };
     const abort = new AbortController();
     aborts.set(runId, abort);
 
@@ -395,7 +393,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
       if (persist) {
         lifecycle.use.signal.throwIfAborted();
-        const digest = await loader.saveDef(def);
+        const digest = await track(loader.saveDef(def));
         lifecycle.use.signal.throwIfAborted();
         runStore.recordDefiner(def.id, definer, digest);
       }
@@ -412,7 +410,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
       if (caller && nodes.belongsTo(caller, id)) throw new Error('不能在编排自己的会话里删除该编排');
       lifecycle.use.signal.throwIfAborted();
-      await loader.removeDef(id);
+      await track(loader.removeDef(id));
       lifecycle.use.signal.throwIfAborted();
       triggers.unregister(id);
       for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
@@ -423,7 +421,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     run(id, vars, source, caller) {
       triggers.ranManually(id);
-      return runById(id, vars, source, caller);
+      return track(execute(id, vars, source, caller));
     },
     cancel(runId) {
       const abort = aborts.get(runId);
@@ -448,7 +446,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     for (const abort of aborts.values()) abort.abort();
     await Promise.allSettled(running);
     await runStore.flushed();
-  }, '取消在飞的运行，等运行历史写完');
+  }, '取消在飞的运行，等定义文件与运行历史写完');
 
   logger.info(`${loader.list().length} 个编排已加载`);
 
@@ -716,17 +714,15 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
-      if (typeof args.yaml !== 'string' || (args.persist !== undefined && typeof args.persist !== 'boolean'))
-        return JSON.stringify({ error: 'yaml 须为文字，persist 须为布尔值' });
+      const { yaml, persist = true } = args as { yaml: string; persist?: boolean };
       let raw: unknown;
       try {
-        raw = parse(args.yaml);
+        raw = parse(yaml);
       } catch (e) {
         return JSON.stringify({ error: `YAML 解析失败: ${e instanceof Error ? e.message : e}` });
       }
       const def = normalizeDef(raw, `wf-${Date.now()}`);
       if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
-      const persist = args.persist !== false;
       try {
         const refused = await refusedDefinitionWrite(callCtx, def.id);
         if (refused) return JSON.stringify({ error: refused });
@@ -789,8 +785,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
-      const { id, vars = {} } = args;
-      if (typeof id !== 'string' || !isObject(vars)) return JSON.stringify({ error: 'id 须为文字，vars 须为对象' });
+      const { id, vars = {} } = args as { id: string; vars?: Record<string, unknown> };
       const { signal } = callCtx;
       const aborted = JSON.stringify({ error: '调用已中止，不再等' });
       if (signal?.aborted) return aborted;
@@ -843,13 +838,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async args => {
-      const { limit = 20, workflowId } = args;
-      if (
-        typeof limit !== 'number' ||
-        !Number.isFinite(limit) ||
-        (workflowId !== undefined && typeof workflowId !== 'string')
-      )
-        return JSON.stringify({ error: 'limit 须为数字，workflowId 须为文字' });
+      const { limit = 20, workflowId } = args as { limit?: number; workflowId?: string };
+      if (!Number.isFinite(limit)) return JSON.stringify({ error: 'limit 须为有限数' });
       const runs = workflows.runs(limit, workflowId);
       return JSON.stringify({
         total: runs.length,
@@ -885,8 +875,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       },
     },
     handler: async (args, callCtx) => {
-      const { id } = args;
-      if (typeof id !== 'string') return JSON.stringify({ error: 'id 须为文字' });
+      const id = args.id as string;
       // 不存在的不交判定：没有要删的文件
       if (!workflows.get(id)) return JSON.stringify({ ok: false, message: '不存在' });
       try {

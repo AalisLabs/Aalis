@@ -3,7 +3,7 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { skills } from '../../packages/api-skills/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
-import { HUB_PLUGINS } from '../fixtures/hubs.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -34,7 +34,7 @@ describe('技能表载入', () => {
     } as never);
     const seen: string[][] = [];
     app.bind({ skills }).skills.follow(svc => void seen.push(svc.list().map(s => s.name)));
-    await Promise.all(HUB_PLUGINS.map(definition => app.plugins.register(definition)));
+    await registerHubs(app);
     await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir }] }));
     await app.plugins.register(skillsPlugin, {});
     await pluginsSettled(app);

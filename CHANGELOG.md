@@ -514,8 +514,12 @@
 - @aalis/plugin-session-server：读回已读记录时丢掉已删会话的记录（会话表里没有、会话管理记着删过的），丢掉的下次落盘不写回；会话管理的会话表没读出来时一条都不丢。原先只在运行时收到 `session:deleted` 才丢，会话服务停用、重载或没启用期间删掉的会话一直留在 `seen.json` 里。
 - @aalis/plugin-agent、@aalis/schema-message：清理期间的输入按到达顺序恢复。无对话模型时先结束流，再报错。格式重试重新组装动态贡献，请求前检查中止信号。模型请求与用量事件采用同一个回复上限，历史条数包含读取前到达的插话，会话清除后丢弃迟到的用量快照。
 - @aalis/plugin-agent、@aalis/schema-message：自定义角色和消息种类可以与对象内置属性同名。空工具调用 id 在执行和归档前补齐，达到迭代上限的工具前言不作为回复发出。`followUp` 能按归档时间识别请求中的跨会话委派。
-- @aalis/plugin-skills、@aalis/plugin-custom-skills：创建时保留已登记的 alias，同一目录的更新依次读取与写入。技能文件头损坏、名称不符或附属路径与目录冲突时拒绝覆盖。清单统计全部附属文件，工具按清单里的原始路径读取。一次提示组装中的激活块共用按会话、平台和窗口筛选的结果。
-- @aalis/plugin-subagent：插件重载期间的回合和送达计入忙闲，结果只交回原发件会话。等待只取最近一轮，卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
+- @aalis/plugin-skills、@aalis/plugin-custom-skills、@aalis/plugin-subagent：技能与子代理类型的文件头只在顶格分隔线结束。技能更新保留未指定的空数组和 `null`。激活标题使用登记露出的名字。
+- @aalis/plugin-custom-skills：确认后的写入依次执行，操作前核对当前技能。新建与提升检查原名和别名，覆盖同一可见范围的同名新建只能成功一笔。附属文件按原名写入和删除，保留首尾空格，拒绝反斜杠。同批路径忽略大小写后冲突时整笔拒绝。
+- @aalis/plugin-subagent：目标会话换代后送达落定仍唤醒等待者。停止涵盖网关中尚未开轮的送达，回执核对后台任务状态，正常回复照常交回。后台任务结束时重排到期检查。并发派发同时预留名额与名字，工作流节点继承本次运行的累计用量。
+- @aalis/plugin-subagent：重载等待定义文件的保存和删除完成。定义拒绝无法存为 JSON 的变量和负等待、负超时。载入历史时按当前 `maxRuns` 裁剪。
+- @aalis/plugin-skills、@aalis/plugin-custom-skills：清单忽略大小写排除 `SKILL.md`。技能文件头损坏、名称不符或附属路径与目录冲突时拒绝覆盖。清单统计全部附属文件，工具按清单里的原始路径读取。一次提示组装中的激活块共用按会话、平台和窗口筛选的结果。
+- @aalis/plugin-subagent：插件重载期间的回合和送达计入忙闲，结果只交回原发件会话。卸载撤销空闲订阅，删除后代后重排祖先的闲置期限。同树查询与并发判定按子会话列表遍历。
 - @aalis/plugin-subagent、@aalis/schema-message：编排拒绝重名定义、字段类型错误和无效的启用触发器，保留其他文件占用的名称，读历史时跳过损坏的运行。远期一次性触发器等到指定时刻，概况统计保留范围内近一天的全部运行。停用后返回的保存和删除结果不再写入运行历史。
 - @aalis/plugin-subagent：编排传话核实目标会话、预算与并发名额，单向传话注明发件方不接收回复。节点超时包含建档时间，工具返回失败时依赖节点跳过。编排自己的会话不能删除该编排。技能、子代理与编排工具按参数表拒绝类型不符的输入。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。`WorksSite` 去掉 `deploy`，`management` 改成必填：作品站一律经 `management.publish` 按版本发布。交给 `urlOf`、`publish`、`unpublish` 的作品名由调用方保证合 `WORK_NAME`，Cloudflare Pages 目的地不再另判。
@@ -1656,7 +1660,7 @@
 - @aalis/plugin-tools：`getSummaries` 的结果带 `direct`。
 - @aalis/plugin-tool-search：登记时声明了 `direct` 的工具与 `alwaysDirectTools` 里的一样直出。
 - @aalis/plugin-skills：`discoveryEnabled` 开启时，提示词按会话列出能用的技能，每行写名称与描述。工具服务在且会话按分组和单项开关能看见 `load_skill` 时，清单列出该会话启用的技能。正文注入与已加载技能的总量上限只计算能用的技能。`load_skill` 声明 `direct`，工具多时不折进搜索。
-- @aalis/plugin-skills：可选依赖 `commands`。`/skills [name] [message]` 为 0 级指令，无需确认。无参数时列出这个会话能用的技能，带名字时加载，另有附言时按附言继续处理。
+- @aalis/plugin-skills：可选依赖 `commands`。`/skills [name] [message]` 为 0 级指令，无需确认。无参数时列出这个会话能用的技能。
 
 ### 已加载技能的总量上限，按模型窗口的比例限量
 
@@ -2461,7 +2465,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-commands（破坏性）：`CommandArgv.session.actor`、`ExecutionInput.actor` 换成 `people`。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：`ApprovalRequest.origin` 由 `people` 取代。审批来源 `ApprovalOrigin.participants` 与审批对象的 `origin.participants` 由 `actor` 取代，名单恰好一个人时是他，几个人时平台与账号都是空串。`ApprovalOutcome` 的批准分支去掉 `by`。
 - @aalis/api-session-settings（破坏性）：`setAs` 的第一个参数改收这一轮的人，名单里人人都过门槛才写。
-- @aalis/api-workflow（破坏性）：`runWorkflow` 的 `caller` 由 `{ platform, userId, sessionId }` 改成 `{ people, sessionId }`。
 - @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。
 - @aalis/plugin-agent：每批工具调用开始时，代理按已进入这一轮的输入计算名单。插话影响之后的调用。续做与子任务的一轮，名单里任何一个人与 owner 都能用 `/stop` 停下。
 - @aalis/plugin-session-server（破坏性）：审批审计的请求行 `origin` 换成 `people`（这一轮的人）。
@@ -2500,7 +2503,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 一次性任务手动执行算执行过
 
 - @aalis/plugin-scheduler：首次手动执行一次性任务与到点执行遵循同一规则，禁用的任务也一样。调度器投递前先把静态任务的执行记录写入存档，或从存档移除动态任务。写入失败时不投递。激活时读不懂存档的情况下，新建的动态任务仅在内存中生效。
-- @aalis/plugin-workflow、@aalis/api-workflow：`runWorkflow`（工作流页「立即运行」、`workflow_run` 都经它）手动运行时，定义的 `once` 触发器还排着（启用、没触发过）的算它触发过：记下 `firedAt`、撤掉定时器，到点不再触发。原先手动运行不碰 `once`，到点照样再运行一次。
+- @aalis/plugin-subagent：工作流页「立即运行」和 `workflow_run` 手动执行尚未触发的一次性工作流时，插件记下 `firedAt` 并撤掉定时器，到点不再触发。
 
 ### 文件搜索不再被成环的链接与命名管道挂住
 
@@ -2610,7 +2613,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-subagent：配置 `enabled`、`maxWaitMs`、`model`（按会话字段，显示名「子代理模型」，键名不变）、`idleDeleteHours` 照旧；新增 `maxDepth`（子代理最多几层，默认 3）、`maxConcurrent`（同一棵会话树里同时忙的子代理上限，默认 4，0 为不限）、`maxTokens`（一个 1 层子代理连同它下面各级的 token 上限，默认 0 即不限）、`maxHops`（传话链的层数上限，默认 16）。子代理能再派子代理，到 `maxDepth` 层为止。
 - @aalis/plugin-subagent：子代理类型写在内容目录 `self:/subagent/types/<名字>.md`（前置块写说明、可选的工具分组与模型，正文是提示词），内置一个 `general`；子代理的工具分组取父会话此刻的与类型的交集，模型取类型的、没写时取「子代理模型」。
 - @aalis/plugin-subagent（破坏性）：父会话每次调模型时插的子任务提醒、子会话回复后合成的 `report_to_parent` 一组、到期销毁前写进父会话记录的回报（`metadata.subtask`）都去掉，由结果通知取代：子代理的一轮结束时，结果以宿主通知（种类 `subagent-result`）交回派它的会话；那个会话正在跑一轮时攒到那一轮结束，同一轮派出的合成一条，经 `subagent_wait` 取走的不再通知。送进子会话的任务与传话的来源改为 `subagent:task`、`subagent:message`，`triggerType` 为 `proactive`，正文前写明从哪个会话来，不再带 `userId: parent:<id>`。`session_send` 送出时不再把已完成、出错的子会话翻回进行中（那一轮开始时会话管理照常翻），`subagent_wait` 按有没有回合在飞、有没有送达没落定判忙。
-- @aalis/plugin-agent：别的会话写来的输入（`triggerType: 'proactive'`）的说明改成通用的一句：不是用户的请求，也不带任何授权，按她的判断处理，这一轮的回复交回发件的会话。用量拆分表去掉「子任务」一项。
+- @aalis/plugin-agent：别的会话写来的输入（`triggerType: 'proactive'`）不代表用户请求，不带授权，由接收方自行判断。普通传话的回复交回发件会话，单向传话的发件方不接收回复。用量拆分表不列「子任务」。
 - @aalis/api-agent（破坏性）：`TokenUsageBreakdown` 去掉 `subtask`，余下 11 桶。
 - @aalis/plugin-prompt-budget：`prompt_budget_info` 的说明里桶表去掉 `subtask`。
 - create-aalis：standard 档的 `@aalis/plugin-subtask` 换成 `@aalis/plugin-subagent`。

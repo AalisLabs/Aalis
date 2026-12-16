@@ -35,7 +35,7 @@ describe('建子会话与送出任务', () => {
   it('子会话带着父会话此刻的设置出生，名字写在 name 与 title 上，记录上记类型；任务送达时设置已在', async () => {
     const { hub, create } = await setup();
     await hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-agent', key: 'persona', value: '<父会话的人设>' });
-    const created = await create({ name: '<助手>' });
+    const created = await create({ name: ' <助手> ', type: ' general ' });
     expect(created).toEqual({ id: expect.any(String), name: '<助手>', type: 'general', status: 'active' });
 
     const child = hub.sm.getSession(created.id);
@@ -150,7 +150,7 @@ describe('名字', () => {
     const { hub, create } = await setup({ config: { maxConcurrent: 0 } });
     expect((await create()).name).toBe('general-1');
     expect((await create({ name: 'general-3' })).name).toBe('general-3');
-    expect((await create()).name).toBe('general-2');
+    expect((await create({ name: '  ', type: '  ' })).name).toBe('general-2');
     expect((await create()).name).toBe('general-4');
     expect((await create({ name: 'general-1' })).error).toBe('这里已有叫 general-1 的子代理，换一个名字');
     const other = await hub.sm.createSession({ name: '<别的会话>' });
@@ -161,8 +161,8 @@ describe('名字', () => {
 describe('并发', () => {
   it('树里忙的子代理达到 maxConcurrent 时回错误；有一个交回之后又能派', async () => {
     const { hub, create } = await setup({ config: { maxConcurrent: 2 } });
-    await create();
-    await create();
+    expect((await create()).id).toEqual(expect.any(String));
+    expect((await create()).id).toEqual(expect.any(String));
     expect((await create()).error).toBe('同时在跑的子代理已有 2 个，等前面的交回再派');
     await hub.deliveryTurn('replied');
     expect((await create()).id).toEqual(expect.any(String));

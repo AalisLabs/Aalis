@@ -14,7 +14,7 @@ import {
   sessionLabel,
 } from '@aalis/api-session-manager';
 import type { SessionAt } from '@aalis/api-session-settings';
-import type { RegisteredTool, ToolCallContext } from '@aalis/api-tools';
+import type { ToolCallContext } from '@aalis/api-tools';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, TurnRecord } from '@aalis/schema-message';
 import type { Caps } from './index.js';
@@ -67,11 +67,11 @@ interface Delivery {
   readonly to: string;
   /** 发件方在等它的结果：落定时交给等的那一方，不发通知 */
   waiting: boolean;
-  /** 等的一方不等了（编排节点超时、运行取消）：它开的那一轮已开的停下，还没开的开出来就停下 */
+  /** 送达被叫停：还没开的那一轮开出来就停下 */
   stopped?: boolean;
   /** 它开的那一轮 */
   turnId?: string;
-  result?: TurnResult;
+  result: TurnResult;
   done: boolean;
 }
 
@@ -210,7 +210,7 @@ function directChild(sm: SessionManagerService, id: string, sessionId: string): 
 interface Activity {
   generation: number;
   turns: number;
-  pending: number;
+  pending: Set<Delivery>;
 }
 interface ActivityTable {
   counts: Map<string, Activity>;
@@ -242,8 +242,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   const held = new Map<string, Handoff[]>();
   /** 各会话正在跑的工具（按开始的先后） */
   const running = new Map<string, Array<{ callId: string; tool: string }>>();
-  /** 在建、还没送出任务的子代理（根会话 id → 个数）：并发判定把它们算进去，同一轮里并行派的几个不会一起越过上限 */
-  const reserved = new Map<string, number>();
+  type Reservation = { parentId: string; name: string };
+  /** 每棵树在建的子代理：同时占住树的名额和父会话下的名字 */
+  const reserved = new Map<string, Set<Reservation>>();
   /** 预算用完的 1 层子代理：记录上也标，这里防同一拍里重复停 */
   const exhausted = new Set<string>();
   // 节点之间可能暂时一个子会话也不剩，运行结束后只由仍在的会话记录保留累计用量。
@@ -267,19 +268,20 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   }
   const inTurn = (session: SessionInfo) => !!activity(session.id)?.turns;
   const busy = (id: string) => !!activity(id);
-  function begin(id: string, kind: 'turns' | 'pending') {
+  function begin(id: string, delivery?: Delivery) {
     const sm = tracked;
     const owner = table;
     if (!sm || !owner) return () => {};
     const { counts } = owner;
-    const active = activity(id) ?? { generation: sm.generationOf(id), turns: 0, pending: 0 };
+    const active = activity(id) ?? { generation: sm.generationOf(id), turns: 0, pending: new Set<Delivery>() };
     counts.set(id, active);
-    active[kind]++;
+    if (delivery) active.pending.add(delivery);
+    else active.turns++;
     return () => {
-      active[kind]--;
-      if (counts.get(id) !== active) return;
-      if (!active.turns && !active.pending) counts.delete(id);
-      owner.settled?.(id, active.generation, kind === 'turns');
+      if (delivery) active.pending.delete(delivery);
+      else active.turns--;
+      if (!active.turns && !active.pending.size && counts.get(id) === active) counts.delete(id);
+      owner.settled?.(id, active.generation, !delivery);
     };
   }
   // 跨异步调用只认原会话表中的同一代，实例停用也撤销这次交付。
@@ -304,12 +306,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   }
   const runningTasks = (sessionId: string) =>
     backgroundTasks.present ? backgroundTasks.use.list({ sessionId }).filter(task => task.status === 'running') : [];
-  const bump = (map: Map<string, number>, id: string, by: number) => {
-    const n = (map.get(id) ?? 0) + by;
-    if (n > 0) map.set(id, n);
-    else map.delete(id);
-  };
-
+  const hasWork = (id: string) => busy(id) || runningTasks(id).length > 0;
   /** 等到 done 成立、等满 ms 或 signal 断开 */
   function waitUntil(done: () => boolean, ms: number | undefined, signal?: AbortSignal): Promise<void> {
     if (done() || signal?.aborted) return Promise.resolve();
@@ -354,7 +351,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   /** 同一棵会话树（根会话 rootId）里忙的子代理加在建的，达到上限 */
   const treeFull = (sm: SessionManagerService, rootId: string) =>
     cfg.maxConcurrent > 0 &&
-    descendantsOf(sm, rootId).filter(s => busy(s.id)).length + (reserved.get(rootId) ?? 0) >= cfg.maxConcurrent;
+    descendantsOf(sm, rootId).filter(s => busy(s.id)).length + (reserved.get(rootId)?.size ?? 0) >= cfg.maxConcurrent;
   const fullText = () => `同时在跑的子代理已有 ${cfg.maxConcurrent} 个，等前面的交回再派`;
 
   // ---- 送达与结果 ----
@@ -434,6 +431,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     else notify(item.to, [item]);
   }
 
+  function filterHeld(id: string, keep: (item: Handoff) => boolean) {
+    const rest = held.get(id)?.filter(keep);
+    if (rest?.length) held.set(id, rest);
+    else held.delete(id);
+  }
   /** 会话这一轮结束：攒着的结果按同一轮派出的合成一条交出 */
   function flush(sessionId: string): void {
     const items = held.get(sessionId);
@@ -446,8 +448,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   /** 送达：一条消息经网关送进会话，不等；返回这次送达，落定时它的结果交给等的一方，或按 handOff 交回发件会话 */
   function deliver(message: IncomingMessage, from: SenderTurn | undefined, waiting: boolean): Delivery {
-    const delivery: Delivery = { to: message.sessionId, waiting, done: false };
-    const finish = begin(delivery.to, 'pending');
+    const delivery: Delivery = { to: message.sessionId, waiting, done: false, result: { outcome: 'none' } };
+    const finish = begin(delivery.to, delivery);
     const recipient = from && current(from.sessionId);
     scope
       .run(delivery, () => gateway.use.ingressMessage(message))
@@ -455,12 +457,10 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       .finally(() => {
         delivery.done = true;
         finish();
-        const result = delivery.result ?? { outcome: 'none' };
-        delivery.result = result;
         if (!delivery.waiting) {
           if (from && recipient?.()) {
             const { sessionId, turnId, fromTurn } = from;
-            handOff({ session: delivery.to, result, to: sessionId, group: turnId, fromTurn });
+            handOff({ session: delivery.to, result: delivery.result, to: sessionId, group: turnId, fromTurn });
           } else logger.use.info(`送进 ${delivery.to} 的一轮结束了，发件方不在等、也不在会话的一轮里，结果不交回`);
         }
       });
@@ -472,7 +472,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   function stop(delivery: Delivery): void {
     delivery.stopped = true;
     if (delivery.turnId && agent.present) {
-      agent.use.abort(delivery.to, { turnId: delivery.turnId, reason: '编排节点不再等这一轮' });
+      agent.use.abort(delivery.to, { turnId: delivery.turnId, reason: '送达已被叫停' });
     }
   }
 
@@ -544,7 +544,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
               originTurnOf(data.inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]]),
             ),
           };
-    const finish = begin(sessionId, 'turns');
+    const finish = begin(sessionId);
     outcomes.set(turnId, undefined);
     changed();
     try {
@@ -639,9 +639,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     description: '派子代理在子会话里并行做事、等它们交回结果，会话之间传话',
   });
 
-  /** subagent_create 的登记：说明里列出各类型，类型变了重新登记 */
-  function createTool(): Omit<RegisteredTool, 'pluginName'> {
-    return {
+  /** 改了类型：换上新的一份，重新登记 subagent_create（开始关之后读完的一遍，登记由工具服务的归属表拒收） */
+  function setTypes(next: ReadonlyMap<string, SubagentType>): void {
+    types = next;
+    unregisterCreate?.();
+    unregisterCreate = tools.use.register({
       groups: ['subagent'],
       // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排同一规则，只限 owner、要确认
       policy: { level: 'owner', confirm: true },
@@ -671,28 +673,15 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         },
       },
       handler: create,
-    };
-  }
-
-  /** 改了类型：换上新的一份，重新登记 subagent_create（开始关之后读完的一遍，登记由工具服务的归属表拒收） */
-  function setTypes(next: ReadonlyMap<string, SubagentType>): void {
-    types = next;
-    unregisterCreate?.();
-    unregisterCreate = tools.use.register(createTool());
+    });
   }
 
   async function create(args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> {
-    if (
-      typeof args.task !== 'string' ||
-      (args.type !== undefined && typeof args.type !== 'string') ||
-      (args.name !== undefined && typeof args.name !== 'string')
-    )
-      return failed('任务、类型与名字要写成文字');
-    const task = args.task.trim();
+    const { task: input, type, name } = args as { task: string; type?: string; name?: string };
+    const task = input.trim();
     if (!task) return failed('缺少任务');
-    const typeName = args.type?.trim() || GENERAL;
-    const name = args.name?.trim() || undefined;
-    const built = await createSubagent(callCtx, { task, typeName, name, prefix: typeName });
+    const typeName = type?.trim() || GENERAL;
+    const built = await createSubagent(callCtx, { task, typeName, name: name?.trim(), prefix: typeName });
     if (typeof built === 'string') return failed(built);
     return json({ id: built.delivery.to, name: built.name, type: typeName, status: 'active' });
   }
@@ -732,6 +721,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     if (treeFull(sm, rootId)) return fullText();
 
     const siblings = new Set(sm.getChildren(parentId).map(child => child.name));
+    const building = reserved.get(rootId) ?? new Set<Reservation>();
+    for (const entry of building) if (entry.parentId === parentId) siblings.add(entry.name);
     let name = request.name;
     if (name && siblings.has(name)) return `这里已有叫 ${name} 的子代理，换一个名字`;
     if (!name) {
@@ -740,7 +731,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       name = `${request.prefix}-${n}`;
     }
 
-    bump(reserved, rootId, 1);
+    const entry = { parentId, name };
+    building.add(entry);
+    reserved.set(rootId, building);
     try {
       const child = await sm.createChildSession(parentId, {
         name,
@@ -748,7 +741,10 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         inputContext: task,
         metadata: {
           ...sessionSettings.use.childMetadata(parentId, at),
-          subagent: { type: typeName, ...(request.run !== undefined && { run: request.run }) },
+          subagent: {
+            type: typeName,
+            ...(request.run !== undefined && { run: request.run, used: runUsage.get(request.run) }),
+          },
         },
       });
       try {
@@ -799,17 +795,17 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     } catch (err) {
       return `派子代理失败：${err instanceof Error ? err.message : String(err)}`;
     } finally {
-      bump(reserved, rootId, -1);
+      building.delete(entry);
+      if (!building.size) reserved.delete(rootId);
       changed();
     }
   }
 
   /**
-   * 子代理此刻的状态：忙时进行中；否则按最近一轮的结局，回复了与没回复的 completed、被停下 stopped，别的照结局写（被打断
+   * 子代理空闲时按最近一轮的结局取状态，回复了与没回复的 completed、被停下 stopped，别的照结局写（被打断
    * interrupted、出错 error）；从没跑过一轮的取会话状态
    */
-  function statusOf(session: SessionInfo, last: TurnResult | undefined): string {
-    if (busy(session.id)) return 'active';
+  function lastStatus(session: SessionInfo, last: TurnResult | undefined): string {
     return last ? endOf(last) : session.status;
   }
   function endOf({ outcome }: TurnResult): string {
@@ -847,11 +843,12 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed('session-manager 服务不可用');
       const sm = sessionManager.use;
-      const ids = Array.isArray(args.ids) && args.ids.every(id => typeof id === 'string' && id.trim()) ? args.ids : [];
-      if (ids.length === 0) return failed('缺少 ids。写法：{ "ids": ["<子代理 id>"] }');
-      const { timeout_seconds: seconds = cfg.maxWaitMs / 1000 } = args;
-      if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
-        return failed('timeout_seconds 须为非负数');
+      const { ids, timeout_seconds: seconds = cfg.maxWaitMs / 1000 } = args as {
+        ids: string[];
+        timeout_seconds?: number;
+      };
+      if (!ids.length || ids.some(id => !id.trim())) return failed('缺少 ids。写法：{ "ids": ["<子代理 id>"] }');
+      if (!Number.isFinite(seconds) || seconds < 0) return failed('timeout_seconds 须为非负数');
       const waiting = () => ids.some(id => directChild(sm, id, callCtx.sessionId) && busy(id));
       const { signal } = callCtx;
       await waitUntil(() => !waiting(), Math.min(seconds * 1000, cfg.maxWaitMs), signal);
@@ -862,13 +859,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         if (!session) return { id, error: NOT_FOUND };
         const latest = lastTurns.get(id);
         const last = latest ?? session.lastTurn;
-        const status = statusOf(session, last);
+        const status = busy(id) ? 'active' : lastStatus(session, last);
         // 结束了的结果在这里取走：攒着的同一份不再通知
-        if (status !== 'active') {
-          const rest = (held.get(callCtx.sessionId) ?? []).filter(item => item.result !== last);
-          if (rest.length > 0) held.set(callCtx.sessionId, rest);
-          else held.delete(callCtx.sessionId);
-        }
+        if (status !== 'active') filterHeld(callCtx.sessionId, item => item.result !== last);
         return {
           id,
           name: nameOf(session),
@@ -918,16 +911,29 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed('session-manager 服务不可用');
       if (!sessionSettings.present) return failed('会话设置不在，改不了子代理的设置');
-      if (typeof args.id !== 'string' || typeof args.key !== 'string' || typeof args.value !== 'string')
-        return failed('id、key、value 须为文字');
-      const id = args.id.trim();
-      const key = args.key.trim();
+      const { id: target, key: field, value } = args as { id: string; key: string; value: string };
+      const id = target.trim();
+      const key = field.trim();
       if (!id || !key) return failed('缺少子代理 id 或项名');
       if (!directChild(sessionManager.use, id, callCtx.sessionId)) return failed(`${NOT_FOUND}: ${id}`);
       // 门槛按这次调用那一轮的人；给模型的一律原文
-      return toSource((await sessionSettings.use.setAs(callCtx.people, id, key, args.value)).text);
+      return toSource((await sessionSettings.use.setAs(callCtx.people, id, key, value)).text);
     },
   });
+
+  const childId = {
+    type: 'object' as const,
+    properties: { id: { type: 'string', description: '子代理 id' } },
+    required: ['id'],
+    additionalProperties: false,
+  };
+  function childTarget(input: string, parentId: string) {
+    if (!sessionManager.present) return failed('session-manager 服务不可用');
+    const sm = sessionManager.use;
+    const id = input.trim();
+    const session = id && directChild(sm, id, parentId);
+    return session ? { sm, id, session } : failed(`${NOT_FOUND}: ${id}`);
+  }
 
   tools.use.register({
     groups: ['subagent'],
@@ -940,21 +946,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         description:
           '停下本会话的一个直接子代理，连同它再派出的各级：停掉在跑的一轮与后台任务、放掉排着的消息，等它停下后如实回报（最多等 3 秒）。' +
           '会话与对话记录留着，之后还能用 session_send 叫它接着做。被停掉的这一轮不再通知你。',
-        parameters: {
-          type: 'object',
-          properties: { id: { type: 'string', description: '子代理 id' } },
-          required: ['id'],
-          additionalProperties: false,
-        },
+        parameters: childId,
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
-      const sm = sessionManager.use;
-      if (typeof args.id !== 'string') return failed('id 须为文字');
-      const id = args.id.trim();
-      const session = id ? directChild(sm, id, callCtx.sessionId) : undefined;
-      if (!session) return failed(`${NOT_FOUND}: ${id}`);
+      const target = childTarget(args.id as string, callCtx.sessionId);
+      if (typeof target === 'string') return target;
+      const { sm, id } = target;
       const ids = [id, ...descendantsOf(sm, id).map(each => each.id)];
       const tasks = ids.flatMap(each => runningTasks(each));
       const active = ids.some(busy);
@@ -962,17 +960,23 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       // 停下之前已经攒着的结果不是这次停出来的，照常通知
       const before = new Set(held.get(callCtx.sessionId));
       for (const subscription of idleWatch) if (ids.includes(subscription.subscriber)) idleWatch.delete(subscription);
-      if (active) for (const each of ids) agent.use.abort(each, { queued: true, reason: '派它的会话叫停' });
+      if (active) {
+        for (const each of ids) {
+          for (const delivery of activity(each)?.pending ?? []) delivery.stopped = true;
+          agent.use.abort(each, { queued: true, reason: '派它的会话叫停' });
+        }
+      }
       await Promise.all([
         ...tasks.map(task => backgroundTasks.use.stop(task.id)),
         waitUntil(() => !ids.some(busy), STOP_GRACE_MS, callCtx.signal),
       ]);
-      const answer = { id, name: nameOf(session), status: statusOf(session, lastTurns.get(id) ?? session.lastTurn) };
-      if (ids.some(busy)) return json({ ...answer, message: '已发出停止，3 秒内还没停下；它停下后会通知你' });
-      const rest = (held.get(callCtx.sessionId) ?? []).filter(item => item.session !== id || before.has(item));
-      if (rest.length > 0) held.set(callCtx.sessionId, rest);
-      else held.delete(callCtx.sessionId);
-      return json({ ...answer, message: active || tasks.length > 0 ? '已停止' : '没有在跑的' });
+      const child = directChild(sm, id, callCtx.sessionId);
+      if (!child) return failed(`${NOT_FOUND}: ${id}`);
+      filterHeld(callCtx.sessionId, item => item.session !== id || before.has(item) || !wasStopped(item.result));
+      const answer = { id, name: nameOf(child) };
+      if (ids.some(hasWork)) return json({ ...answer, status: 'active', message: '已发出停止，3 秒内还没停下' });
+      const status = lastStatus(child, lastTurns.get(id) ?? child.lastTurn);
+      return json({ ...answer, status, message: active || tasks.length > 0 ? '已停止' : '没有在跑的' });
     },
   });
 
@@ -986,21 +990,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         name: 'subagent_delete',
         description:
           '删除本会话的一个直接子代理，连同它再派出的各级与对话记录；会一起停下它在跑的一轮与后台任务、撤掉指着它的定时任务。只能删本会话派出的，不能删根会话或别的会话的子代理。',
-        parameters: {
-          type: 'object',
-          properties: { id: { type: 'string', description: '子代理 id' } },
-          required: ['id'],
-          additionalProperties: false,
-        },
+        parameters: childId,
       },
     },
     handler: async (args, callCtx) => {
-      if (!sessionManager.present) return failed('session-manager 服务不可用');
-      const sm = sessionManager.use;
-      if (typeof args.id !== 'string') return failed('id 须为文字');
-      const id = args.id.trim();
-      const session = id ? directChild(sm, id, callCtx.sessionId) : undefined;
-      if (!session) return failed(`${NOT_FOUND}: ${id}`);
+      const target = childTarget(args.id as string, callCtx.sessionId);
+      if (typeof target === 'string') return target;
+      const { sm, id, session } = target;
       try {
         await sm.deleteSession(id);
         return json({ id, name: nameOf(session), deleted: true });
@@ -1044,11 +1040,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
    */
   function resolve(
     sm: SessionManagerService,
-    value: unknown,
+    value: string,
     sessionId: string,
     people: TurnPeople,
   ): SessionInfo | string {
-    const to = typeof value === 'string' ? value.trim() : '';
+    const to = value.trim();
     if (!to) return failed('缺少目标会话');
     const tree = treeOf(sm, sessionId);
     const byId = sm.getSession(to);
@@ -1131,11 +1127,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed('session-manager 服务不可用');
       const sm = sessionManager.use;
-      const text = args.message;
-      if (typeof text !== 'string' || (args.wait !== undefined && typeof args.wait !== 'boolean'))
-        return failed('传话要写成文字，wait 要写布尔值');
+      const { to, message: text, wait = false } = args as { to: string; message: string; wait?: boolean };
       if (!text.trim()) return failed('缺少要传的话');
-      const target = resolve(sm, args.to, callCtx.sessionId, callCtx.people);
+      const target = resolve(sm, to, callCtx.sessionId, callCtx.people);
       if (typeof target === 'string') return target;
       const samePair = bothCurrent(target.id, callCtx.sessionId);
       const verdict = await callCtx.approveFor([
@@ -1150,18 +1144,17 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const limit = hopLimit(callCtx, cfg.maxHops);
       if (limit) return failed(limit);
       const sender = sm.getSession(callCtx.sessionId);
-      const wait = args.wait === true;
       const delivery = deliver(messageTo(target.id, text, MESSAGE_SOURCE, callCtx, sender), senderOf(callCtx), wait);
       if (!wait) return json({ sent: true, to: target.id });
       const { signal } = callCtx;
       await waitUntil(() => delivery.done, cfg.maxWaitMs, signal);
       // 等不到了：之后的结果按没人等交回
-      delivery.waiting = delivery.done;
       if (!delivery.done) {
+        delivery.waiting = false;
         if (signal?.aborted) return failed('调用已中止，不再等；对方这一轮的结果之后以通知送来');
         return json({ to: target.id, timedOut: true, state: busy(target.id) ? 'busy' : 'idle' });
       }
-      const result = delivery.result ?? { outcome: 'none' };
+      const result = delivery.result;
       return json({
         to: target.id,
         outcome: result.outcome,
@@ -1196,7 +1189,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       // 锚会话不跑回合：通知注入进去没人接（编排的 tool 节点在锚会话里调）
       const own = sm.getSession(callCtx.sessionId);
       if (own && recordOf(own).workflow !== undefined) return failed('编排的锚会话不收空闲通知');
-      const target = resolve(sm, args.to, callCtx.sessionId, callCtx.people);
+      const target = resolve(sm, args.to as string, callCtx.sessionId, callCtx.people);
       if (typeof target === 'string') return target;
       const samePair = bothCurrent(target.id, callCtx.sessionId);
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
@@ -1284,11 +1277,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     const sm = tracked;
     const child = sm?.getSession(childId);
     if (!sm || child?.parentId === undefined) return;
-    if (
-      lifecycle.use.signal.aborted ||
-      [child, ...descendantsOf(sm, childId)].some(s => busy(s.id) || runningTasks(s.id).length > 0)
-    )
-      return;
+    if (lifecycle.use.signal.aborted || [child, ...descendantsOf(sm, childId)].some(s => hasWork(s.id))) return;
     const start = startOf(child);
     if (start === undefined) return;
     if (Date.now() < start + cfg.idleDeleteHours * HOUR_MS) {
@@ -1303,11 +1292,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     }
   }
 
-  // 后台任务被停止或中断：不发结束通知、不开一轮，就在这时重排（正常结束的由结束通知那一轮收尾时重排）；不是子会话的不排
+  // 后台任务正常结束也可能不开通知轮，任务落定时就重排到期。
   events.use.on('background:changed', change => {
     if (!('task' in change)) return;
     const { sessionId, status } = change.task;
-    if ((status === 'stopped' || status === 'aborted') && !busy(sessionId)) reschedule(sessionId);
+    if (status !== 'running' && !busy(sessionId)) reschedule(sessionId);
   });
 
   events.use.on('session:deleted', sessionId => {
@@ -1340,7 +1329,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     activities.set(key, owner);
     table = owner;
     owner.settled = (id, generation, ended) => {
-      if (sm.generationOf(id) !== generation) return;
+      if (sm.generationOf(id) !== generation) return changed();
       if (ended) {
         if (sm.getSession(id)?.parentId !== undefined) endedAt.set(id, Date.now());
         flush(id);

@@ -221,7 +221,7 @@ async function run(caps: Caps): Promise<void> {
       other: [],
     };
     for (const file of await listFiles(dir)) {
-      if (file === 'SKILL.md') continue;
+      if (file.toUpperCase() === 'SKILL.MD') continue;
       const slash = file.indexOf('/');
       const group = slash < 0 ? '' : file.slice(0, slash);
       if (group === 'scripts' || group === 'references' || group === 'assets') skill[group].push(file.slice(slash + 1));
@@ -685,7 +685,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 激活块：技能正文加附属资源清单 */
-  function activationText(skill: Skill): string {
+  function activationText({ info, skill }: Row): string {
     const resourceLines: string[] = [];
     if (skill.scripts.length > 0) resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 exec 执行）`);
     if (skill.references.length > 0)
@@ -694,15 +694,15 @@ async function run(caps: Caps): Promise<void> {
     if (skill.other.length) resourceLines.push(`- 附属文件: ${skill.other.join(', ')}`);
     const resources =
       resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.dir}）：\n${resourceLines.join('\n')}` : '';
-    return `═══ Skill 已激活: ${skill.name} ═══\n${skill.body}${resources}\n═════════════════════════════`;
+    return `═══ Skill 已激活: ${info.exposed} ═══\n${skill.body}${resources}\n═════════════════════════════`;
   }
-  /** 激活块估算的 token：按技能对象记下（重读换了对象就重数） */
-  const activationTokens = new WeakMap<Skill, number>();
-  function tokensOf(skill: Skill): number {
-    let tokens = activationTokens.get(skill);
+  /** 激活块估算的 token：按登记记下，露出名变化后重新估算 */
+  const activationTokens = new WeakMap<Row, number>();
+  function tokensOf(row: Row): number {
+    let tokens = activationTokens.get(row);
     if (tokens === undefined) {
-      tokens = estimateTextTokens(activationText(skill));
-      activationTokens.set(skill, tokens);
+      tokens = estimateTextTokens(activationText(row));
+      activationTokens.set(row, tokens);
     }
     return tokens;
   }
@@ -723,7 +723,7 @@ async function run(caps: Caps): Promise<void> {
     let total = 0;
     let from = loaded.length;
     while (from > 0) {
-      total += tokensOf(loaded[from - 1].skill);
+      total += tokensOf(loaded[from - 1]);
       if (total > cap) break;
       from--;
     }
@@ -737,7 +737,7 @@ async function run(caps: Caps): Promise<void> {
   function activate(row: Row, sessionId: string, platform: string | undefined, contextWindow?: number): Row[] {
     touch(sessionId, row.info.alias);
     contributeActivation(row.info.alias);
-    const loaded = loadedUsable(sessionId, platform);
+    const loaded = contextWindow === undefined ? [] : loadedUsable(sessionId, platform);
     const unloaded = loaded.slice(0, firstKept(loaded, contextWindow));
     for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
     if (unloaded.length) releaseUnused();
@@ -745,11 +745,9 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // ── 这个会话启用的技能：按调用所在的会话取 enabledSkills 的生效值（没有会话时取全局层），'*' 即全部 ──
-  function allowed(sessionId: string, platform: string | undefined): Row[] {
-    const seen = visible(sessionId);
+  function enabledFor(sessionId: string, platform: string | undefined) {
     const enabled = new Set(fields.get(sessionId, { platform }).enabledSkills);
-    if (enabled.has('*')) return seen;
-    return seen.filter(row => enabled.has(row.info.name) || enabled.has(row.info.alias));
+    return ({ info }: Row) => enabled.has('*') || enabled.has(info.name) || enabled.has(info.alias);
   }
 
   /** 会话选的工具里有 load_skill：工具服务在、分组与开关选上了它 */
@@ -761,7 +759,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 这个会话能用的技能（清单与 /skills 列的）：会话选的工具里有 load_skill 时是它启用的技能 */
   function usableSkills(sessionId: string, platform: string | undefined): Row[] {
-    return seesLoadSkill(sessionId, platform) ? allowed(sessionId, platform) : [];
+    return seesLoadSkill(sessionId, platform) ? visible(sessionId).filter(enabledFor(sessionId, platform)) : [];
   }
 
   // ── 注入源标记 ──
@@ -784,7 +782,7 @@ async function run(caps: Caps): Promise<void> {
   // 同一批 build 共享组装器的消息快照。每次组装只筛选、按窗口裁剪一次。
   const perPrompt = new WeakMap<
     PromptContributionView['messages'],
-    { view: PromptContributionView; kept: Map<string, Skill> }
+    { view: PromptContributionView; kept: Map<string, Row> }
   >();
   function contributeActivation(alias: string): void {
     if (!config.discoveryEnabled || activations.has(alias)) return;
@@ -805,14 +803,12 @@ async function run(caps: Caps): Promise<void> {
           batch.view.contextWindow !== view.contextWindow
         ) {
           const loaded = loadedUsable(view.sessionId, view.platform);
-          const kept = new Map(
-            loaded.slice(firstKept(loaded, view.contextWindow)).map(({ info, skill }) => [info.alias, skill]),
-          );
+          const kept = new Map(loaded.slice(firstKept(loaded, view.contextWindow)).map(row => [row.info.alias, row]));
           batch = { view, kept };
           perPrompt.set(view.messages, batch);
         }
-        const skill = batch.kept.get(alias);
-        return skill ? activationText(skill) : null;
+        const row = batch.kept.get(alias);
+        return row ? activationText(row) : null;
       },
     });
     activations.set(alias, release);
@@ -923,12 +919,8 @@ async function run(caps: Caps): Promise<void> {
   });
 
   // ── 「使用」组的工具：查、加载技能与读它的附属文件 ──
-  tools.use.registerGroup({
-    name: 'skills',
-    label: t('groupLabel'),
-    summary: t('groupSummary'),
-    description: '查询与加载可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准），读技能的附属文件',
-  });
+  const summary = t('groupSummary');
+  tools.use.registerGroup({ name: 'skills', label: t('groupLabel'), summary, description: summary.source });
 
   // 1. load_skill —— 核心：把指定技能的 SKILL.md 正文注入下一次模型调用上下文；技能清单叫模型直接调它，不折进工具搜索
   tools.use.register({
@@ -951,21 +943,21 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      const name = typeof args.name === 'string' ? args.name.trim() : '';
+      const name = (args.name as string).trim();
       if (!name) return JSON.stringify({ error: 'name 不能为空' });
       const { sessionId, platform } = callCtx;
       const row = find(name, sessionId);
       if (!row) return JSON.stringify({ error: `skill "${name}" 不存在` });
-      if (!allowed(sessionId, platform).includes(row)) {
+      if (!enabledFor(sessionId, platform)(row)) {
         return JSON.stringify({ error: `skill "${name}" 不在这个会话启用的技能里` });
       }
       const { skill } = row;
       // 有这次调用的模型窗口时按它的上限：单个就超了的不加载，加上之后超了的从最久没用的起卸
       const contextWindow = callCtx.contextWindow;
-      if (contextWindow !== undefined && tokensOf(skill) > capOf(contextWindow)) {
+      if (contextWindow !== undefined && tokensOf(row) > capOf(contextWindow)) {
         return JSON.stringify({
           error:
-            `skill "${name}" 的正文约 ${tokensOf(skill)} token，超过这个会话已加载技能的总量上限 ` +
+            `skill "${name}" 的正文约 ${tokensOf(row)} token，超过这个会话已加载技能的总量上限 ` +
             `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
             '可以把细节拆进 references/ 按需读取，让正文变短。',
         });
@@ -1010,16 +1002,18 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      const enabled = allowed(callCtx.sessionId, callCtx.platform);
-      const { keyword: query = '', limit: size = 0, offset: start = 0 } = args;
-      if (
-        typeof query !== 'string' ||
-        typeof size !== 'number' ||
-        !Number.isFinite(size) ||
-        typeof start !== 'number' ||
-        !Number.isFinite(start)
-      )
-        return JSON.stringify({ error: 'keyword 须为文字，limit、offset 须为数字' });
+      const {
+        keyword: query = '',
+        limit: size = 0,
+        offset: start = 0,
+      } = args as {
+        keyword?: string;
+        limit?: number;
+        offset?: number;
+      };
+      if (!Number.isFinite(size) || !Number.isFinite(start))
+        return JSON.stringify({ error: 'limit、offset 须为有限数' });
+      const enabled = visible(callCtx.sessionId).filter(enabledFor(callCtx.sessionId, callCtx.platform));
       const keyword = query.trim().toLowerCase();
       const filtered = enabled.filter(
         ({ info }) => !keyword || `${info.exposed} ${info.description}`.toLowerCase().includes(keyword),
@@ -1046,7 +1040,7 @@ async function run(caps: Caps): Promise<void> {
 
   function fileSkill(name: string, sessionId: string, platform?: string) {
     const row = find(name, sessionId);
-    return row && allowed(sessionId, platform).includes(row) ? row : undefined;
+    return row && enabledFor(sessionId, platform)(row) ? row : undefined;
   }
 
   // 3. skill_list_files
@@ -1068,10 +1062,10 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      if (typeof args.skill !== 'string') return JSON.stringify({ error: 'skill 须为文字' });
-      const row = fileSkill(args.skill, callCtx.sessionId, callCtx.platform);
-      const files = row ? (await listFiles(row.info.dir)).filter(file => file !== 'SKILL.md') : [];
-      return JSON.stringify({ skill: args.skill, count: files.length, files });
+      const skill = args.skill as string;
+      const row = fileSkill(skill, callCtx.sessionId, callCtx.platform);
+      const files = row ? (await listFiles(row.info.dir)).filter(file => file.toUpperCase() !== 'SKILL.MD') : [];
+      return JSON.stringify({ skill, count: files.length, files });
     },
   });
 
@@ -1095,19 +1089,14 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      const row =
-        typeof args.skill === 'string' ? fileSkill(args.skill, callCtx.sessionId, callCtx.platform) : undefined;
+      const { skill, relPath } = args as { skill: string; relPath: string };
+      const row = fileSkill(skill, callCtx.sessionId, callCtx.platform);
       if (!row) return JSON.stringify({ error: 'skill 不存在或文件不存在' });
       let content: string;
       try {
-        const rel = args.relPath;
-        if (
-          typeof rel !== 'string' ||
-          rel.toUpperCase() === 'SKILL.MD' ||
-          !(await listFiles(row.info.dir)).includes(rel)
-        )
+        if (relPath.toUpperCase() === 'SKILL.MD' || !(await listFiles(row.info.dir)).includes(relPath))
           return JSON.stringify({ error: '不是附属文件' });
-        const path = join(await realpath(row.info.dir), rel);
+        const path = join(await realpath(row.info.dir), relPath);
         if ((await realpath(path)) !== path || !(await stat(path)).isFile())
           return JSON.stringify({ error: '不是附属文件' });
         content = await readFile(path, 'utf8');
@@ -1116,7 +1105,7 @@ async function run(caps: Caps): Promise<void> {
       }
       // 读这个会话已加载的技能的附属文件算用过它
       if (sessionLoaded.get(callCtx.sessionId)?.has(row.info.alias)) touch(callCtx.sessionId, row.info.alias);
-      return JSON.stringify({ skill: args.skill, relPath: args.relPath, content });
+      return JSON.stringify({ skill, relPath, content });
     },
   });
 }

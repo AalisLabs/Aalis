@@ -9,7 +9,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { pageHost } from '../fixtures/page-host.js';
-import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+import { type SubagentHub, type SubagentHubOptions, startSubagentHub, typeFile } from '../fixtures/subagent.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -37,7 +37,6 @@ const turnOf = (who: { platform: string; userId: string }) => ({
   turnId: 'tw',
 });
 
-const typeFile = (head: string[], body: string) => ['---', ...head, '---', body, ''].join('\n');
 const CODER = typeFile(['description: <写代码的>', 'groups: [web, browser]'], '<写代码的提示词>');
 
 /** 编排 zz-flow：手动触发，节点照写 */
@@ -308,27 +307,34 @@ describe('节点那一轮的结局', () => {
 });
 
 describe('停下节点开的那一轮', () => {
-  it('节点超时：已开的一轮按回合 id 停下，节点失败', async () => {
-    const { hub, define, run } = await setup();
-    await define(flow(agentNode('a', ['timeoutSeconds: 0.05'])));
-    const running = run();
+  async function pauseTurn(hub: SubagentHub) {
     const { message, settle } = await hub.pending();
     const hold = deferred();
-    let turnId = '';
+    const paused = { sessionId: message.sessionId, turnId: '', release: hold.resolve };
     settle(() =>
       hub.turn(message.sessionId, 'aborted', {
         message,
         during: async id => {
-          turnId = id;
+          paused.turnId = id;
           await hold.promise;
         },
       }),
     );
+    return paused;
+  }
+
+  it('节点超时：已开的一轮按回合 id 停下，节点失败', async () => {
+    const { hub, define, run } = await setup();
+    await define(flow(agentNode('a', ['timeoutSeconds: 0.05'])));
+    const running = run();
+    const paused = await pauseTurn(hub);
     const out = await running;
     expect(out).toMatchObject({ status: 'failed', nodes: [{ id: 'a', status: 'failed' }] });
     expect(out.nodes[0].error).toContain('超时');
-    expect(hub.aborted).toEqual([{ sessionId: message.sessionId, options: expect.objectContaining({ turnId }) }]);
-    hold.resolve();
+    expect(hub.aborted).toEqual([
+      { sessionId: paused.sessionId, options: expect.objectContaining({ turnId: paused.turnId }) },
+    ]);
+    paused.release();
   });
 
   it('节点超时时那一轮还没开：开出来就停下', async () => {
@@ -358,23 +364,14 @@ describe('停下节点开的那一轮', () => {
     const { hub, define, run } = await setup();
     await define(flow(agentNode('a')));
     const running = run();
-    const { message, settle } = await hub.pending();
-    const hold = deferred();
-    let turnId = '';
-    settle(() =>
-      hub.turn(message.sessionId, 'aborted', {
-        message,
-        during: async id => {
-          turnId = id;
-          await hold.promise;
-        },
-      }),
-    );
-    await vi.waitFor(() => expect(turnId).not.toBe(''));
+    const paused = await pauseTurn(hub);
+    await vi.waitFor(() => expect(paused.turnId).not.toBe(''));
     const disabled = hub.app.plugins.disable(subagent.name);
     expect((await running).status).toBe('cancelled');
-    expect(hub.aborted).toEqual([{ sessionId: message.sessionId, options: expect.objectContaining({ turnId }) }]);
-    hold.resolve();
+    expect(hub.aborted).toEqual([
+      { sessionId: paused.sessionId, options: expect.objectContaining({ turnId: paused.turnId }) },
+    ]);
+    paused.release();
     await disabled;
   });
 });
@@ -455,11 +452,9 @@ describe('并发与预算', () => {
     const running = run();
     await vi.waitFor(() => expect(hub.delivered).toHaveLength(2));
     const [a, b] = hub.sm.getChildren(anchorOf()?.id ?? '');
-    const usage = (sessionId: string, inputTokens: number) =>
-      hub.host.events.use.emit('llm:usage', { provider: 'p', model: 'm', sessionId, inputTokens, outputTokens: 0 });
-    await usage(a.id, 60);
+    await hub.usage(a.id, 60);
     expect(hub.aborted).toEqual([]);
-    await usage(b.id, 40);
+    await hub.usage(b.id, 40);
     const out = await running;
     expect(out.status).toBe('cancelled');
     expect(out.error).toBe('节点子代理用完了这次运行的 token 预算');

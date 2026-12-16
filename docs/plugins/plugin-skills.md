@@ -63,8 +63,8 @@ export default definePlugin({
 | 工具 | 说明 |
 |---|---|
 | `list_skills` | 列出这个会话启用的技能（露出的名字、描述、来源与附属文件数），脚本、引用以外的附属文件都计入资源数，可按关键词模糊匹配名字与描述，支持 offset 翻页 |
-| `load_skill` | 按露出的名字或 alias 激活技能（这个会话没启用的拒绝）；登记时声明 `direct`，工具多时也不被折进工具搜索：从下一次模型调用起，向该会话注入其 SKILL.md 正文（不含 frontmatter）与附属资源清单（需 `discoveryEnabled` 开启）；超过已加载技能的总量上限时卸下最久没用的、在返回里写明（`unloaded`），单个就超了的拒绝 |
-| `skill_list_files` | 列出会话已启用技能的附属文件（不含 SKILL.md）的相对路径，当场读 |
+| `load_skill` | 按露出的名字或 alias 激活技能（这个会话没启用的拒绝）；登记时声明 `direct`，工具多时也不被折进工具搜索：从下一次模型调用起，按登记露出的名字写激活标题，向该会话注入其 SKILL.md 正文（不含 frontmatter）与附属资源清单（需 `discoveryEnabled` 开启）；超过已加载技能的总量上限时卸下最久没用的、在返回里写明（`unloaded`），单个就超了的拒绝 |
+| `skill_list_files` | 列出会话已启用技能的附属文件（忽略大小写排除 SKILL.md）的相对路径，当场读 |
 | `skill_read_file` | 只读取会话已启用技能的附属文件清单内的文本，路径中的空格和反斜杠按文件名原样匹配，拒绝正文和符号链接；读的是这个会话已加载的技能时，算用过它 |
 
 写技能的工具在 [plugin-custom-skills](plugin-custom-skills.md) 的「技能编写」组里。

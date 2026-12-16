@@ -19,7 +19,7 @@ import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
+import { removeTemp, skillCommand, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -408,9 +408,7 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
     const load = (name: string, sessionId = 's-1') => call('load_skill', { name }, sessionId);
     /** 这个会话按 contextWindow 组装出的激活块是哪几个技能的 */
     const shown = (sessionId: string, contextWindow?: number) => injected(s.assembly, sessionId, contextWindow);
-    /** 这个会话已加载、此刻能用的技能，最久没用的在前（不给窗口时全部注入） */
-    const loaded = (sessionId: string) => injected(s.assembly, sessionId);
-    return { ...s, call, load, shown, loaded, loadWithoutWindow: s.load };
+    return { ...s, call, load, shown, loadWithoutWindow: s.load };
   }
 
   it('配置项：默认 0.1，可设 0.01 到 0.5', () => {
@@ -435,7 +433,7 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
       s.assembly.contributions.use.collect('agent:prompt').filter(e => e.spec.id.startsWith('skills-activation:')),
     ).toHaveLength(2);
     expect(out.message).toContain('a');
-    expect(await s.loaded('s-1')).toEqual(['b', 'c']);
+    expect(await s.shown('s-1')).toEqual(['b', 'c']);
     expect(await s.shown('s-1', 10_000)).toEqual(['b', 'c']);
   });
 
@@ -459,7 +457,7 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
 
     // 读这个会话没加载的技能的文件不算加载
     expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/r.md' }, 's-4')).content).toBe('参考');
-    expect(await s.loaded('s-4')).toEqual([]);
+    expect(await s.shown('s-4')).toEqual([]);
   });
 
   it('合计或单个正好等于上限的放得下，差一个 token 就不行', async () => {
@@ -484,7 +482,7 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
     const out = await s.load('big');
     expect(out.ok).toBeUndefined();
     expect(out.error).toContain('references/');
-    expect(await s.loaded('s-1')).toEqual(['a']);
+    expect(await s.shown('s-1')).toEqual(['a']);
   });
 
   it('比例调大放得下更多', async () => {
@@ -492,13 +490,13 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
     await s.load('a');
     await s.load('b');
     expect((await s.load('c')).unloaded).toBeUndefined();
-    expect(await s.loaded('s-1')).toEqual(['a', 'b', 'c']);
+    expect(await s.shown('s-1')).toEqual(['a', 'b', 'c']);
   });
 
   it('注入按那次调用的窗口：没给窗口时加载的不看上限，注入时只放最近用过、放得下的几个；没给窗口时都注入', async () => {
     const s = await capSetup();
     for (const name of ['a', 'b', 'c']) await s.loadWithoutWindow(name, 's-1');
-    expect(await s.loaded('s-1')).toEqual(['a', 'b', 'c']);
+    expect(await s.shown('s-1')).toEqual(['a', 'b', 'c']);
     expect(await s.shown('s-1', 10_000)).toEqual(['b', 'c']);
     expect(await s.shown('s-1', 5_000)).toEqual(['c']);
     expect(await s.shown('s-1', 20_000)).toEqual(['a', 'b', 'c']);
@@ -510,14 +508,14 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
       s.hooks.use.run('memory:clear', { ...data, results: [] }, async () => {});
     for (const id of ['s-1', 's-2', 's-3']) await s.load('a', id);
     await clear({ scope: 'session', sessionId: 's-1', types: ['summary'] });
-    expect(await s.loaded('s-1')).toEqual(['a']);
+    expect(await s.shown('s-1')).toEqual(['a']);
     await clear({ scope: 'session', sessionId: 's-1', types: ['context'] });
-    expect(await s.loaded('s-1')).toEqual([]);
+    expect(await s.shown('s-1')).toEqual([]);
     await clear({ scope: 'session', sessionId: 's-2' });
-    expect(await s.loaded('s-2')).toEqual([]);
-    expect(await s.loaded('s-3')).toEqual(['a']);
+    expect(await s.shown('s-2')).toEqual([]);
+    expect(await s.shown('s-3')).toEqual(['a']);
     await clear({ scope: 'all' });
-    expect(await s.loaded('s-3')).toEqual([]);
+    expect(await s.shown('s-3')).toEqual([]);
     expect(await s.shown('s-3', 10_000)).toEqual([]);
   });
 });
@@ -530,19 +528,7 @@ describe('plugin-skills: /skills 指令', () => {
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     await s.app.plugins.register(commandsPlugin, {});
     const registry = host.commands.use as unknown as CommandRegistry;
-    const run = async (line: string, sessionId = 's-1') => {
-      const parsed = registry.parseCommand(line);
-      if (!parsed) throw new Error(`不是指令: ${line}`);
-      const out = await registry.execute(parsed.name, {
-        sessionId,
-        platform: 'webui',
-        userId: 'u-1',
-        people: [{ platform: 'webui', userId: 'u-1' }],
-        args: parsed.args,
-        raw: parsed.raw,
-      });
-      return String(out);
-    };
+    const run = skillCommand(registry);
     return { ...s, run, registry };
   }
 

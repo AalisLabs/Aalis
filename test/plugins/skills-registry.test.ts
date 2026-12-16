@@ -23,7 +23,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
+import { removeTemp, skillCommand, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { deferred } from '../helpers/deferred.js';
@@ -131,21 +131,7 @@ async function boot(opts: BootOptions = {}) {
   const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1') =>
     JSON.parse((await registry.execute(tool, args, toolRequest({ sessionId }))).content);
   const commandRegistry = host.commands.use as unknown as CommandRegistry;
-  const run = async (line: string, sessionId = 's-1') => {
-    const parsed = commandRegistry.parseCommand(line);
-    if (!parsed) throw new Error(`不是指令: ${line}`);
-    const people = [{ platform: 'webui', userId: 'u-1' }];
-    return String(
-      await commandRegistry.execute(parsed.name, {
-        sessionId,
-        platform: 'webui',
-        userId: 'u-1',
-        people,
-        args: parsed.args,
-        raw: parsed.raw,
-      }),
-    );
-  };
+  const run = skillCommand(commandRegistry);
   const assembly: PromptAssemblyCaps = { contributions: host.contributions, logger: host.logger };
   /** 这个会话组装出的技能清单的各行（不含首行说明） */
   const catalog = async (sessionId = 's-1') => {
@@ -361,7 +347,7 @@ describe('同名技能', () => {
     const global = temp();
     const project = temp();
     writeSkill(global, 'same');
-    writeSkill(project, 'same');
+    writeSkill(project, 'same', { body: '项目正文' });
     const s = await boot({
       sources: [
         ['zz-user', { dirs: () => [{ dir: global }], yields: true }],
@@ -374,6 +360,9 @@ describe('同名技能', () => {
       ['zz-proj/skills', hashedName('same', 'zz-proj/skills\u0000workspace:p1')],
     ]);
     expect(s.service.find('same', 's-p')?.source).toBe('zz-user/skills');
+    const name = s.service.list()[1].exposed;
+    expect((await s.call('load_skill', { name }, 's-p')).ok).toBe(true);
+    expect((await s.activated('s-p')).join('\n')).toContain(`已激活: ${name} ═══\n项目正文`);
   });
 
   it('enabledSkills 写原名管所有同名的，写 alias 只管那一个；下拉的可选项每条登记一项，值是 alias', async () => {

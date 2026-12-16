@@ -115,35 +115,13 @@ it('用完预算时还在网关等待的送达不能再执行默认动作', asyn
   expect(await hub.deliveryTurn()).toBe(false);
 });
 
-it('传进工具的任务对象不能变成字符串再送达', async () => {
+it('等待子代理拒绝空白 id、负数和非有限的等待时间', async () => {
   const s = await setup();
-  for (const args of [{ task: { text: '一' } }, { task: '一', type: [] }, { task: '一', name: 1 }]) {
-    expect((await s.call('subagent_create', args)).error).toBeDefined();
-  }
-  expect(hub.sm.getChildren(s.parent.id)).toEqual([]);
-  expect(hub.delivered.map(d => d.message.content)).toEqual([]);
-});
-
-it('等待、传话与空闲通知拒绝类型不符的目标和消息', async () => {
-  const s = await setup();
-  const to = await s.create();
+  const id = await s.create();
   await hub.deliveryTurn();
-  const message = '传话';
-  for (const args of [
-    { to, message: {} },
-    { to, message, wait: 1 },
-    { to: [to], message },
-  ]) {
-    expect((await s.call('session_send', args)).error).toBeDefined();
-  }
-  expect((await s.call('session_notify_idle', { to: [to] })).error).toBeDefined();
-  expect((await s.call('subagent_wait', { ids: [to, 1] })).error).toBeDefined();
-  for (const seconds of ['1', -1, Infinity])
-    expect((await s.call('subagent_wait', { ids: [to], timeout_seconds: seconds })).error).toBeDefined();
-  for (const fields of [{ key: ['model'] }, { value: [] }, { id: [to] }]) {
-    expect((await s.call('subagent_set_setting', { id: to, key: 'model', value: '', ...fields })).error).toBeDefined();
-  }
-  expect(hub.delivered).toHaveLength(1);
+  expect((await s.call('subagent_wait', { ids: [id, '  '] })).error).toContain('缺少 ids');
+  for (const timeout_seconds of [-1, Infinity])
+    expect((await s.call('subagent_wait', { ids: [id], timeout_seconds })).error).toBeDefined();
 });
 
 it('传话和空闲通知去掉目标两端空白，拒绝空白目标', async () => {

@@ -81,6 +81,8 @@ describe('工具插件的分组带文字对象的概述', () => {
   it.each(CASES)('%s', async (_, definition, groups, config, around) => {
     const mine = await groupsOf(definition, config, around);
     expect(mine.map(group => [group.name, isTextRef(group.summary)])).toEqual(groups.map(name => [name, true]));
+    if (definition === skillsPlugin || definition === customSkillsPlugin)
+      expect(mine[0].description).toBe(toSource(mine[0].summary));
   });
 
   it('mcp-client 的元数据组、user-profile 与 user-relation：原文与英文都不以句号收尾，与其余各组一致', async () => {

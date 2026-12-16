@@ -24,6 +24,7 @@ import { defineConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { memoryStorage } from './memory-files.js';
+import { passingReach } from './reach.js';
 import { ALL, SCHEMA, startSettings } from './session-settings.js';
 import { type RequestDraft, toolContext } from './tool-call.js';
 
@@ -42,7 +43,8 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 // - 回合按 agent 的顺序在 agent:turn:before 的 next 里执行完毕、发 agent:turn:after；经事件注入的通知记在 notices 里。
 // ════════════════════════════════════════════════════════════
 
-type Handler = RegisteredTool['handler'];
+export const typeFile = (head: string[], body: string) => ['---', ...head, '---', body, ''].join('\n');
+
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
 
 const TOOLS_SCHEMA = defineConfig({
@@ -117,7 +119,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           executed.push({ name, args, request });
           const tool = registered.get(name);
           if (!tool) throw new Error(`工具 ${name} 未登记`);
-          const out = await (tool.handler as Handler)(args, {
+          const out = await tool.handler(args, {
             ...request,
             approveFor: async () => ({ ok: true }),
           } as never);
@@ -249,7 +251,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const raw = async (name: string, args: Record<string, unknown>, ctx: RequestDraft) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`工具 ${name} 未登记`);
-    const out = await (tool.handler as Handler)(args, toolContext(ctx));
+    const out = await tool.handler(args, toolContext(ctx));
     return typeof out === 'string' ? out : out.content;
   };
   const call = async (name: string, args: Record<string, unknown>, ctx: RequestDraft) =>
@@ -359,8 +361,19 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     touch,
     holdReads,
     files,
+    storedRuns: () => String(files.get('pluginData:/subagent/workflow-runs.json')),
+    usage: (sessionId: string, inputTokens: number) =>
+      started.host.events.use.emit('llm:usage', { provider: 'p', model: 'm', sessionId, inputTokens, outputTokens: 0 }),
     executed,
   };
 }
 
 export type SubagentHub = Awaited<ReturnType<typeof startSubagentHub>>;
+
+export async function startWorkflowSession(name: string, opts: SubagentHubOptions = {}) {
+  const h = await startSubagentHub({ reach: passingReach, ...opts });
+  const root = await h.sm.createSession({ name }, { createdFrom: 'webui' });
+  const ctx = { sessionId: root.id, platform: 'webui', userId: 'console', inbound: {}, turnId: 'tp' };
+  const call = (tool: string, args: Record<string, unknown> = {}) => h.call(tool, args, ctx);
+  return { h, root, ctx, call };
+}

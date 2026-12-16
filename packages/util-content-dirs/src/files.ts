@@ -53,13 +53,18 @@ export async function listFiles(dir: string): Promise<string[]> {
  * 校验相对路径，交回规整后的写法（`/` 分段）：不能为空、不能是绝对路径（含盘符），不能有空段、`.` 与 `..` 段
  */
 export function checkRelPath(rel: string): string {
-  const unified = rel.trim().replace(/\\/g, '/');
-  if (!unified) throw new Error('相对路径不能为空');
-  if (unified.startsWith('/') || /^[a-zA-Z]:/.test(unified)) throw new Error(`要给相对路径: ${rel}`);
-  for (const segment of unified.split('/')) {
+  return checkExactRelPath(rel.trim().replace(/\\/g, '/'));
+}
+
+/** 清单上的文件名须原样使用，反斜杠不能当路径分隔符。 */
+export function checkExactRelPath(rel: string): string {
+  if (!rel) throw new Error('相对路径不能为空');
+  if (rel.includes('\\') || rel.includes('\0')) throw new Error('相对路径不能含反斜杠或空字符');
+  if (rel.startsWith('/') || /^[a-zA-Z]:/.test(rel)) throw new Error(`要给相对路径: ${rel}`);
+  for (const segment of rel.split('/')) {
     if (segment === '' || segment === '.' || segment === '..') throw new Error(`相对路径含非法段 "${segment}": ${rel}`);
   }
-  return unified;
+  return rel;
 }
 
 /**
@@ -127,13 +132,13 @@ export async function snapshot(dir: string, file: string, includeFiles = false):
 }
 
 /**
- * 拆开带 frontmatter 的文本（如 SKILL.md）：第一行是 `---`、往下另有一行 `---` 时，交回两行之间的原文与其后的正文（去掉开头的
+ * 拆开带 frontmatter 的文本（如 SKILL.md）：第一行是 `---`、往下另有顶格一行 `---` 时，交回两行之间的原文与其后的正文（去掉开头的
  * 空行）；没有 frontmatter 时为 undefined
  */
 export function splitFrontmatter(text: string): { head: string; body: string } | undefined {
   const lines = text.split(/\r?\n/);
   if (lines[0].trim() !== '---') return undefined;
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
+  const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---');
   if (end < 0) return undefined;
   return {
     head: lines.slice(1, end).join('\n'),

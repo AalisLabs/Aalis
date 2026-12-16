@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
-import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+import { type SubagentHubOptions, startSubagentHub, typeFile } from '../fixtures/subagent.js';
 
 // ════════════════════════════════════════════════════════════
 // 子代理类型：内容目录 types/<名字>.md，前置块写说明（必填）、工具分组与模型（可选），正文是这个类型的提示词。没有文件时只有内置
@@ -13,7 +13,6 @@ const ROOM = 'onebot:10000:group:20001';
 const WINDOW = 'onebot:group:20001';
 const CTX = { sessionId: ROOM, platform: 'onebot', userId: '30001' };
 
-const typeFile = (head: string[], body: string) => ['---', ...head, '---', body, ''].join('\n');
 const CODER = typeFile(['description: <写代码的>', 'groups: [web, browser]', 'model: p-coder/m-1'], '<写代码的提示词>');
 
 const apps: App[] = [];
@@ -38,6 +37,13 @@ async function setup(opts: SubagentHubOptions = {}) {
 }
 
 describe('类型的读法', () => {
+  it('多行类型说明里的缩进分隔线和后续文字不进入提示正文', async () => {
+    const { hub, create } = await setup({
+      files: { 'types/sample.md': typeFile(['description: |-', '  前段', '  ---', '  后段'], '正文') },
+    });
+    expect(await hub.typePrompt(await create({ type: 'sample' }))).toBe('正文');
+  });
+
   it('没有类型目录：只有内置的 general，subagent_create 的说明列出它', async () => {
     const { listed } = await setup();
     expect(listed()).toEqual(['- general：通用子代理：工具与派它的会话相同']);

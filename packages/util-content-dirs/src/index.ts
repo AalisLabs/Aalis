@@ -7,6 +7,7 @@
 // ============================================================
 
 export {
+  checkExactRelPath,
   checkRelPath,
   isNotFound,
   listFiles,

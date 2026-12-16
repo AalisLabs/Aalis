@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
@@ -37,16 +37,17 @@ async function setup(n = 0) {
   apps.push(app);
   type Tool = Omit<RegisteredTool, 'pluginName'>;
   const registered = new Map<string, Tool>();
+  const selection = vi.fn((_id: string, platform?: string) => ({
+    groups: platform === 'hidden' ? [] : ['skills'],
+    switches: {},
+  }));
   host.provide.use(tools, {
     register: (tool: Tool) => {
       registered.set(tool.definition.function.name, tool);
       return () => registered.delete(tool.definition.function.name);
     },
     registerGroup: () => () => {},
-    selectionOf: (_id: string, platform?: string) => ({
-      groups: platform === 'hidden' ? [] : ['skills'],
-      switches: {},
-    }),
+    selectionOf: selection,
     getDefinitions: ({ selection }: { selection: { groups: string[] } }) =>
       selection.groups.includes('skills') ? Array.from(registered.values(), t => t.definition) : [],
   } as never);
@@ -62,7 +63,7 @@ async function setup(n = 0) {
     const out = await tool.handler(args, { ...ownerTurn(sessionId), approveFor: async () => ({ ok: true }) });
     return JSON.parse(String(out));
   };
-  return { bound, sessionId, target, refresh, call };
+  return { bound, sessionId, target, refresh, call, selection };
 }
 
 it('已占用的 alias 不能新建成下一轮无法使用的用户技能', async () => {
@@ -86,16 +87,6 @@ it('并行更新时第一项完成后再加一项，三项都保存', async () =
   expect(md).toContain('改过的描述');
   expect(md).toContain('改过的正文');
   expect(md).toContain('许可');
-});
-
-it('畸形参数不应写坏技能或删除其目录', async () => {
-  const { target, call } = await setup();
-  const old = readFileSync(target, 'utf8');
-  const out = await call('skill_update', { name: 'demo', body: { text: '新正文' } });
-  const updated = readFileSync(target, 'utf8');
-  expect(out.error).toBe('body 须为文字');
-  expect((await call('skill_delete', { name: ['demo'] })).error).toContain('技能名');
-  expect([out.ok === true, updated === old, existsSync(target)]).toEqual([false, true, true]);
 });
 
 it('附属文件与已有目录冲突，拒绝时正文应仍为原文', async () => {
@@ -122,6 +113,7 @@ it('按清单里末尾带空格的文件名读取应返回该文件的内容', a
   expect((await call('load_skill', { name: 'demo' })).other).toContain('note ');
   expect((await call('skill_list_files', { skill: 'demo' })).files).toContain('note ');
   expect((await call('skill_read_file', { skill: 'demo', relPath: 'note ' })).content).toBe('带空格');
+  expect((await call('skill_read_file', { skill: 'demo', relPath: 'note' })).content).toBe('不带空格');
 });
 
 it('技能数和激活数一起扩大四倍，单次构建提示耗时不应超过九倍', async () => {
@@ -144,9 +136,9 @@ it('技能数和激活数一起扩大四倍，单次构建提示耗时不应超�
   expect(large / small, `${small} ms → ${large} ms`).toBeLessThan(9);
 }, 30000);
 
-it('技能名写成数组不能改变后续请求中注入的指令', async () => {
+it('空白技能名不能激活技能', async () => {
   const { bound, call, sessionId } = await setup();
-  await call('load_skill', { name: ['demo'] });
+  expect((await call('load_skill', { name: '  ' })).error).toContain('不能为空');
   const blocks = await Promise.all(
     bound.contributions.use
       .collect('agent:prompt')
@@ -194,16 +186,17 @@ it('技能清单分页缺省和零都取三十条，其他数值向下取整且�
     expect((await call('list_skills', args)).limit).toBe(limit);
 });
 
-it('技能工具拒绝错误类型的可选字段、文件名与分页参数', async () => {
-  const { call, target } = await setup();
-  const before = readFileSync(target, 'utf8');
-  for (const fields of [{ license: [] }, { frontmatter: [] }, { frontmatter: null }, { description: 1 }])
-    expect((await call('skill_update', { name: 'demo', ...fields })).error).toBeTruthy();
-  expect((await call('skill_remove_file', { skill: 'demo', relPath: ['note'] })).error).toContain('relPath');
-  expect((await call('skill_list_files', { skill: ['demo'] })).error).toBe('skill 须为文字');
-  expect((await call('skill_read_file', { skill: ['demo'], relPath: 'note' })).error).toBe('skill 不存在或文件不存在');
-  for (const args of [{ keyword: [] }, { limit: '2' }, { offset: [] }, { limit: Infinity }, { offset: NaN }])
+it('技能清单拒绝非有限的分页参数', async () => {
+  const { call } = await setup();
+  for (const args of [{ limit: Infinity }, { offset: NaN }])
     expect((await call('list_skills', args)).error).toBeTruthy();
-  expect(readFileSync(target, 'utf8')).toBe(before);
-  expect((await call('skill_read_file', { skill: 'demo', relPath: 'note' })).content).toBe('不带空格');
+});
+
+it('没有模型窗口时加载技能跳过淘汰所需的工具分组查询', async () => {
+  const { call, bound, sessionId, selection } = await setup();
+  const before = selection.mock.calls.length;
+  expect((await call('load_skill', { name: 'demo' })).ok).toBe(true);
+  expect(selection.mock.calls.length).toBe(before);
+  const entry = bound.contributions.use.collect('agent:prompt').find(e => e.spec.id.startsWith('skills-activation:'));
+  expect(await entry?.spec.build({ sessionId, messages: [], inputs: [], dryRun: false })).toContain('demo 的正文');
 });

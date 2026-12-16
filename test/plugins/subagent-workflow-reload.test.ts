@@ -1,0 +1,108 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type { App } from '../../packages/core/src/index.js';
+import subagent from '../../packages/plugin-subagent/src/index.js';
+import { type SubagentHubOptions, startWorkflowSession } from '../fixtures/subagent.js';
+
+let app: App;
+afterEach(async () => {
+  vi.useRealTimers();
+  await app?.stop();
+});
+
+async function setup(options?: SubagentHubOptions) {
+  const session = await startWorkflowSession('父', options);
+  app = session.h.app;
+  return session;
+}
+
+const yaml = (id: string) => `id: ${id}\ntrigger: {type: manual}\nnodes: [{id: step, type: wait, seconds: 0}]`;
+it.each(['{x: &x [*x]}', '{x: [.inf]}'])('定义入口拒绝不能原样存进 JSON 的变量 %s', async vars => {
+  const { h, call } = await setup();
+  const result = await call('workflow_define', { yaml: `${yaml('invalid')}\nvars: ${vars}` });
+  expect(result.error).toBeDefined();
+  expect(h.files.has('self:/subagent/workflows/invalid.yaml')).toBe(false);
+});
+
+it('含循环 YAML 引用的定义不能使之后无关的运行记录无法保存', async () => {
+  const files = {
+    'workflows/a.yaml': `${yaml('a')}\nvars: {x: &x [*x]}`,
+    'workflows/b.yaml': yaml('b'),
+  };
+  const { h, call } = await setup({ files });
+  const control = await call('workflow_run', { id: 'b' });
+  await h.tick();
+  expect(h.storedRuns()).toContain(control.runId);
+  await call('workflow_run', { id: 'a' });
+  const b = await call('workflow_run', { id: 'b' });
+  expect(b.status).toBe('success');
+  await h.tick();
+  expect(h.storedRuns()).toContain(b.runId);
+});
+
+it('同目录有循环变量的定义，手动执行过的 once 在重载后仍不再触发', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const date = new Date(Date.now() + 10000).toISOString();
+  const files = {
+    'workflows/a.yaml': `${yaml('a')}\nvars: {x: &x [*x]}`,
+    'workflows/b.yaml': yaml('b').replace('type: manual', `type: once, runAt: "${date}"`),
+  };
+  const { h, call } = await setup({ files });
+  const run = async (id: string) => {
+    const pending = call('workflow_run', { id });
+    await vi.advanceTimersByTimeAsync(5);
+    return pending;
+  };
+  await run('a');
+  expect((await run('b')).status).toBe('success');
+  await h.tick();
+  await app.plugins.reload(subagent.name);
+  await vi.advanceTimersByTimeAsync(11000);
+  const result = await call('workflow_get_runs', { workflowId: 'b' });
+  expect(result.runs.map((r: { triggerSource: string }) => r.triggerSource)).toEqual(['manual:tool']);
+});
+
+it('降低 maxRuns 重载时，读回的历史应遵守新条数上限', async () => {
+  const runs = Array.from({ length: 15 }, (_, i) => ({
+    runId: `r${i}`,
+    workflowId: 'sample',
+    triggerSource: 'manual:tool',
+    status: 'success',
+    startedAt: 100 + i,
+    finishedAt: 100 + i,
+    nodes: [],
+    vars: {},
+  }));
+  const { h, call } = await setup({
+    config: { maxRuns: 10 },
+    uris: {
+      'pluginData:/subagent/workflow-runs.json': JSON.stringify({ runs }),
+    },
+  });
+  const result = await call('workflow_get_runs', { limit: 20 });
+  expect(result.runs.map((r: { runId: string }) => r.runId)).toEqual(
+    runs
+      .slice(-10)
+      .reverse()
+      .map(r => r.runId),
+  );
+  const stored = JSON.parse(h.storedRuns());
+  expect(stored.runs).toEqual(runs.slice(-10));
+});
+
+it('编排定义不能把负等待和负超时当成可以执行的时限', async () => {
+  const { call } = await setup();
+  const invalid = ['type: wait, seconds: -10', 'type: agent, instruction: 工作, timeoutSeconds: -1'];
+  for (const item of invalid) {
+    const text = yaml('timing').replace('type: wait, seconds: 0', item);
+    expect((await call('workflow_define', { yaml: text, persist: false })).ok).not.toBe(true);
+    expect((await call('workflow_define', { yaml: text.replace(/-\d+/, '0'), persist: false })).ok).toBe(true);
+  }
+});
+
+it('运行时传入的同名变量覆盖定义值，其他默认值随运行保存', async () => {
+  const { h, call } = await setup({ files: { 'workflows/vars.yaml': `${yaml('vars')}\nvars: {a: 1, b: 2}` } });
+  const run = await call('workflow_run', { id: 'vars', vars: { b: 3 } });
+  await h.tick();
+  const { runs } = JSON.parse(h.storedRuns());
+  expect(runs).toMatchObject([{ runId: run.runId, vars: { a: 1, b: 3 } }]);
+});

@@ -137,6 +137,7 @@ export class RunStore {
           this.definers[id] = { people, sha256: entry.sha256 };
         }
       }
+      if (this.runs.length > this.maxRuns) this.persist();
     } catch (err) {
       this.writes.refuse();
       this.logger.warn(`解析运行历史失败，本次运行不再写入该文件: ${err}`);

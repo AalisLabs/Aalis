@@ -117,6 +117,7 @@ describe('subagent_stop', () => {
           await create(ROOM, turnId);
           await hub.deliveryTurn('replied', { reply: '<另一个的结果>' });
         });
+        await hub.tick();
         expect(await stop(id)).toEqual({ id, name: 'general-1', status: 'stopped', message: '已停止' });
         await turn;
       },
@@ -141,6 +142,7 @@ describe('subagent_stop', () => {
           output: () => undefined,
           stop: async taskId => {
             stopped.push(taskId);
+            tasks.delete(taskId);
             return undefined;
           },
           moveToBackground: () => 0,
@@ -174,6 +176,7 @@ describe('subagent_stop', () => {
     const grandchildTurn = hub.deliveryTurn('aborted', {
       during: () => vi.waitFor(() => expect(hub.aborted.map(each => each.sessionId)).toContain(grandchild)),
     });
+    await hub.tick();
     expect(await stop(child)).toMatchObject({ id: child, status: 'stopped' });
     await Promise.all([childTurn, grandchildTurn]);
     expect(hub.aborted.map(each => each.sessionId)).toEqual([child, grandchild]);
@@ -181,6 +184,8 @@ describe('subagent_stop', () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices.filter(notice => notice.sessionId === child)).toEqual([]);
     // 回合都停了，只剩后台任务在跑的：照样是停下了东西
+    task('bg_child', child);
+    task('bg_grandchild', grandchild);
     stopped.length = 0;
     expect(await stop(child)).toMatchObject({ status: 'stopped', message: '已停止' });
     expect(stopped).toEqual(['bg_child', 'bg_grandchild']);
@@ -294,10 +299,10 @@ describe('subagent_set_setting 的处理器', () => {
     expect(out).not.toContain('groups');
   });
 
-  it('缺少 id 或项名：回错误', async () => {
-    const { hub } = await setup();
-    const out = await hub.raw('subagent_set_setting', { id: '', key: 'persona', value: 'x' }, { sessionId: ROOM });
-    expect(JSON.parse(out).error).toBe('缺少子代理 id 或项名');
+  it('子代理 id 或项名全是空白时回错误', async () => {
+    const { set } = await setup();
+    for (const args of [{ id: ' ', key: 'persona' }, { key: ' ' }])
+      expect(JSON.parse(await set({ ...args, value: 'x' })).error).toBe('缺少子代理 id 或项名');
   });
 
   it('权限服务不在：拒绝', async () => {

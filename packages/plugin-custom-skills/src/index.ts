@@ -10,6 +10,7 @@
 
 import { Buffer } from 'node:buffer';
 import { basename, join } from 'node:path';
+import { hashedName } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { type ReachRequest, reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -18,7 +19,14 @@ import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, optional } from '@aalis/core';
-import { checkRelPath, isNotFound, moveWithin, projectDirs, readWithin, removeWithin } from '@aalis/util-content-dirs';
+import {
+  checkExactRelPath,
+  isNotFound,
+  moveWithin,
+  projectDirs,
+  readWithin,
+  removeWithin,
+} from '@aalis/util-content-dirs';
 import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 
@@ -33,14 +41,6 @@ function folderOf(name: string): string {
     .replace(/^_|_$/g, '')
     .slice(0, 100);
   return cleaned || 'skill';
-}
-
-/** 生成 SKILL.md：frontmatter 去掉空值（undefined、null、空数组）后接正文 */
-function buildSkillMd(fm: Record<string, unknown>, body: string): string {
-  const clean = Object.fromEntries(
-    Object.entries(fm).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)),
-  );
-  return `---\n${stringifyYaml(clean, { lineWidth: 0 }).trimEnd()}\n---\n\n${body.replace(/^\n+/, '')}`;
 }
 
 const json = (value: unknown) => JSON.stringify(value);
@@ -79,6 +79,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const levelDir = (place: string | undefined) =>
     place === undefined ? globalDir : projects().find(project => project.place === place)?.dir;
 
+  const promotionTarget = (dir: string) => join(globalDir, basename(dir));
   let revision = 0;
   const source: SkillSource = {
     get revision() {
@@ -92,21 +93,26 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const info = caps.skills.use.list().find(each => each.dir === skillDir);
       const root = info && levelDir(info.place);
       if (!root) throw new Error(`${skillDir} 不是用户技能`);
-      await removeWithin(root, skillDir);
+      await enqueue(async () => {
+        await currentSkill(info);
+        await removeWithin(root, skillDir);
+      });
     },
     async promote(skillDir) {
       // 同 skill_promote：全局或任何项目已有同名的不挪；挪限在所在项目那一级的目录之下
       const info = caps.skills.use.list().find(each => each.dir === skillDir);
       const root = info?.place === undefined ? undefined : levelDir(info.place);
       if (!info || !root) throw new Error(`${skillDir} 不是项目里的用户技能`);
-      const clashing = clash(info.name, undefined, info);
-      if (clashing) throw new Error(clashText(clashing));
-      await moveWithin(root, skillDir, globalDir);
+      await enqueue(() => promote(info, promotionTarget(info.dir), () => moveWithin(root, skillDir, globalDir)));
     },
   };
   caps.contributions.use.contribute('skills:source', source);
   /** 这份贡献的全局键：注册表里它交的技能的来源 */
-  const sourceKey = () => caps.contributions.use.collect('skills:source').find(handle => handle.spec === source)?.key;
+  function sourceKey() {
+    const handle = caps.contributions.use.collect('skills:source').find(handle => handle.spec === source);
+    if (!handle) throw new Error('用户技能来源已撤下');
+    return handle.key;
+  }
 
   /** 新建落在哪：会话的场所是登记了目录的项目工作区时落这个项目，别的落全局 */
   function targetOf(sessionId: string): { dir: string; place?: string } {
@@ -114,22 +120,63 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return projects().find(project => project.place === place) ?? { dir: globalDir };
   }
 
-  /** 落到 place 这一级之后会与之撞名的登记（except 除外）：落全局的看全部同名的，落项目的看处处可见的与这个项目的 */
-  const clash = (name: string, place: string | undefined, except?: SkillInfo) =>
-    caps.skills.use
-      .list()
-      .find(
-        info =>
-          info.dir !== except?.dir &&
-          (info.alias === name ||
-            (info.name === name && (place === undefined || info.place === undefined || info.place === place))),
+  // 确认在队列外。新建、提升、删除和文件变更共用一条写链，上一笔失败不影响下一笔。
+  let writes = Promise.resolve();
+  function enqueue(act: () => Promise<void>) {
+    const next = async () => {
+      await act();
+      revision++;
+    };
+    writes = writes.then(next, next);
+    return writes;
+  }
+
+  const readSkill = async (dir: string) =>
+    parseSkillMd(await readWithin(dir, 'SKILL.md', caps.skills.use.maxSkillBytes));
+  async function currentSkill(info: SkillInfo) {
+    const { fm, body } = await readSkill(info.dir);
+    if (!validSkillFields(fm) || fm.name.trim() !== info.name) throw new Error('SKILL.md 文件头无效或技能名不符');
+    return { fm, body };
+  }
+
+  // 注册表下一回合才读到的新增项也参加查重。原名按可见范围判，别名在整张表里保留。
+  const additions = new Map<string, Pick<SkillInfo, 'name' | 'dir' | 'place' | 'alias' | 'source'>>();
+  async function checkName(name: string, dir: string, place?: string, except?: SkillInfo) {
+    const source = sourceKey();
+    const scope = place === undefined ? source : `${source}\u0000${place}`;
+    const alias = hashedName(name, scope);
+    const listed = caps.skills.use.list();
+    for (const info of listed) additions.delete(info.alias);
+    for (const info of [...listed, ...additions.values()]) {
+      if (info.dir === except?.dir) continue;
+      const sameName = info.name === name && (place === undefined || info.place === undefined || info.place === place);
+      if (!sameName && info.alias !== name && info.name !== alias && info.alias !== alias) continue;
+      // 只核对撞名且注册表还没收录的文件，已移走或换名的文件不占名。
+      if (additions.has(info.alias)) {
+        const current = await readSkill(info.dir).catch((err: unknown) => {
+          if (!isNotFound(err)) throw err;
+        });
+        if (!current || !validSkillFields(current.fm) || current.fm.name.trim() !== info.name) {
+          additions.delete(info.alias);
+          continue;
+        }
+      }
+      throw new Error(
+        `已有同名的技能 ${info.name}（来自 ${info.source}${info.place ? `，${info.place}` : ''}，位于 ${info.dir}），换一个名字`,
       );
-  const clashText = (info: SkillInfo) =>
-    `已有同名的技能 ${info.name}（来自 ${info.source}${info.place ? `，${info.place}` : ''}，位于 ${info.dir}），换一个名字`;
+    }
+    return { name, dir, place, alias, source };
+  }
+
+  async function promote(info: SkillInfo, to: string, move: () => Promise<unknown>) {
+    await currentSkill(info);
+    const entry = await checkName(info.name, to, undefined, info);
+    await move();
+    additions.set(entry.alias, entry);
+  }
 
   /** 这个会话里按名字找自己目录里的技能；找不到或是别的来源的，交回给模型的话 */
-  function own(name: unknown, sessionId: string, missing: string): { info: SkillInfo } | { stop: string } {
-    if (typeof name !== 'string') throw new Error('技能名须为文字');
+  function own(name: string, sessionId: string, missing: string): { info: SkillInfo } | { stop: string } {
     const info = caps.skills.use.find(name, sessionId);
     if (!info) return { stop: json({ ok: false, message: missing }) };
     if (info.source !== sourceKey()) return { stop: json({ error: `技能 ${name} 来自 ${info.source}，只读` }) };
@@ -143,23 +190,27 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return size > max ? `${what} 超出大小上限 ${size}B > ${max}B` : undefined;
   }
 
+  type Attachment = { relPath: string; content: string };
+  type SkillFields = {
+    description?: string;
+    body?: string;
+    license?: string;
+    frontmatter?: Record<string, unknown>;
+    files?: Attachment[];
+  };
   /** 附属文件：相对路径校验、不能是 SKILL.md、不超过大小上限 */
-  function attached(files: unknown): Array<{ rel: string; content: string }> {
-    if (files === undefined) return [];
-    if (!Array.isArray(files)) throw new Error('files 要是 { relPath, content } 的数组');
+  function attached(dir: string, files: Attachment[] = []) {
     const paths = new Set<string>();
-    const attachedFiles = files.map(file => {
-      if (typeof file?.relPath !== 'string' || typeof file.content !== 'string')
-        throw new Error('附属文件的 relPath 与 content 必须是字符串');
-      const rel = checkRelPath(file.relPath);
-      if (rel.split('/')[0].toUpperCase() === 'SKILL.MD')
+    const attachedFiles = files.map(({ relPath, content }) => {
+      const rel = checkExactRelPath(relPath);
+      const key = rel.toUpperCase();
+      if (key.split('/')[0] === 'SKILL.MD')
         throw new Error('SKILL.md 经 description、body、frontmatter 写，不当附属文件');
-      if (paths.has(rel)) throw new Error(`重复的附属文件路径：${rel}`);
-      paths.add(rel);
-      const content = file.content;
+      if (paths.has(key)) throw new Error(`重复的附属文件路径：${rel}`);
+      paths.add(key);
       const big = tooLarge(`附属文件 ${rel}`, content);
       if (big) throw new Error(big);
-      return { rel, content };
+      return { path: join(dir, rel), content };
     });
     for (const path of paths) {
       for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
@@ -176,35 +227,33 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     act: (files: LocalFiles) => Promise<void>,
   ): Promise<void> {
     const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
-    await act(await local.open(targets));
-    revision++;
+    const view = await local.open(targets);
+    await enqueue(() => act(view));
   }
 
-  function fields(args: Record<string, unknown>) {
-    const { body, license, frontmatter } = args;
-    if (body !== undefined && typeof body !== 'string') throw new Error('body 须为文字');
-    if (license !== undefined && typeof license !== 'string') throw new Error('license 须为文字');
-    if (frontmatter !== undefined && (!frontmatter || typeof frontmatter !== 'object' || Array.isArray(frontmatter)))
-      throw new Error('frontmatter 须为对象');
-    return { body, license, frontmatter };
-  }
-
-  /** 写 SKILL.md 与附属文件：每个文件各交一项写；exclusive 为新建，SKILL.md 已在时报错 */
-  function writeSkill(
+  /** 新建与更新要写的文件一起判定，排到之后才读当前文件、合并字段和检查冲突。 */
+  async function writeSkill(
     callCtx: ToolCallContext,
-    dir: string,
-    md: string,
-    files: unknown,
-    exclusive?: true,
-  ): Promise<void> {
-    const big = tooLarge('SKILL.md', md);
-    if (big) throw new Error(big);
-    const extra = attached(files).map(({ rel, content }) => ({ path: join(dir, rel), content }));
+    { body, description, license, frontmatter, files }: SkillFields,
+    target: SkillInfo | Pick<SkillInfo, 'dir' | 'name' | 'place'>,
+  ) {
+    const { dir, name, place } = target;
+    const extra = attached(dir, files);
     const skillMd = join(dir, 'SKILL.md');
-    return write(
+    await write(
       callCtx,
       [{ effect: 'write', path: skillMd }, ...extra.map(({ path }) => ({ effect: 'write' as const, path }))],
       async view => {
+        const current = 'alias' in target ? await currentSkill(target) : undefined;
+        const entry = current ? undefined : await checkName(name, dir, place);
+        const fm: Record<string, unknown> = { ...current?.fm, ...frontmatter, name: current?.fm.name ?? name };
+        if (description !== undefined) fm.description = description;
+        if (license !== undefined) fm.license = license;
+        if (current && !validSkillFields(fm)) throw new Error('name 和 description 必须是非空文字');
+        const text = body ?? current?.body ?? '';
+        const md = `---\n${stringifyYaml(fm, { lineWidth: 0 }).trimEnd()}\n---\n\n${text.replace(/^\n+/, '')}`;
+        const big = tooLarge('SKILL.md', md);
+        if (big) throw new Error(big);
         // 目标是目录或上级不是目录时，正文与所有附属文件都不写。
         for (const { path } of extra) {
           try {
@@ -213,14 +262,23 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
             if (!isNotFound(err)) throw err;
           }
         }
-        await view.writeFile(skillMd, md, exclusive && { exclusive });
+        await view.writeFile(skillMd, md, entry && { exclusive: true });
+        if (entry) additions.set(entry.alias, entry);
         for (const { path, content } of extra) await view.writeFile(path, content);
       },
     );
   }
 
-  // 同一目录的更新从读文件起排队，按目录区分同名技能与同一技能的不同写法。
-  const updates = new Map<string, Promise<void>>();
+  const handleErrors =
+    (act: RegisteredTool['handler']): RegisteredTool['handler'] =>
+    async (args, callCtx) => {
+      try {
+        return await act(args, callCtx);
+      } catch (err) {
+        return json({ error: errorText(err) });
+      }
+    };
+
   const fileItems = {
     type: 'array',
     items: {
@@ -240,12 +298,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     groups: [GROUP],
   } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
 
-  caps.tools.use.registerGroup({
-    name: GROUP,
-    label: t('groupLabel'),
-    summary: t('groupSummary'),
-    description: '新建、修改、删除用户技能与它的附属文件，把项目里的技能提升到全局',
-  });
+  const summary = t('groupSummary');
+  caps.tools.use.registerGroup({ name: GROUP, label: t('groupLabel'), summary, description: summary.source });
 
   caps.tools.use.register({
     ...authoring,
@@ -274,29 +328,16 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: async (args, callCtx) => {
-      try {
-        if (!validSkillFields(args)) return json({ error: 'name 和 description 必填' });
-        const { body, license, frontmatter } = fields(args);
-        const name = args.name.trim();
-        const description = args.description.trim();
-        const target = targetOf(callCtx.sessionId);
-        const clashing = clash(name, target.place);
-        if (clashing) return json({ error: clashText(clashing) });
-        const fm = {
-          ...frontmatter,
-          name,
-          description,
-          ...(license !== undefined && { license }),
-        };
-        const md = buildSkillMd(fm, body ?? '');
-        const dir = join(target.dir, folderOf(name));
-        await writeSkill(callCtx, dir, md, args.files, true);
-        return json({ ok: true, message: `技能 "${name}" 已创建在 ${dir}，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+    handler: handleErrors(async (args, callCtx) => {
+      const { name: input, description, ...fields } = args as SkillFields & { name: string; description: string };
+      const name = input.trim();
+      const summary = description.trim();
+      if (!name || !summary) return json({ error: 'name 和 description 必填' });
+      const target = targetOf(callCtx.sessionId);
+      const dir = join(target.dir, folderOf(name));
+      await writeSkill(callCtx, { ...fields, description: summary }, { dir, name, place: target.place });
+      return json({ ok: true, message: `技能 "${name}" 已创建在 ${dir}，${NEXT_TURN}` });
+    }),
   });
 
   caps.tools.use.register({
@@ -324,37 +365,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: async (args, callCtx) => {
-      try {
-        const found = own(args.name, callCtx.sessionId, 'skill 不存在');
-        if ('stop' in found) return found.stop;
-        const { info } = found;
-        const { body, license, frontmatter } = fields(args);
-        const previous = updates.get(info.dir);
-        let release!: () => void;
-        const current = new Promise<void>(resolve => {
-          release = resolve;
-        });
-        updates.set(info.dir, current);
-        await previous;
-        try {
-          const old = parseSkillMd(await readWithin(info.dir, 'SKILL.md', caps.skills.use.maxSkillBytes));
-          if (!validSkillFields(old.fm) || old.fm.name.trim() !== info.name)
-            throw new Error('SKILL.md 文件头无效或技能名不符');
-          const fm: Record<string, unknown> = { ...old.fm, ...frontmatter, name: info.name };
-          if (args.description !== undefined) fm.description = args.description;
-          if (license !== undefined) fm.license = license;
-          if (!validSkillFields(fm)) return json({ error: 'name 和 description 必须是非空文字' });
-          await writeSkill(callCtx, info.dir, buildSkillMd(fm, body ?? old.body), args.files);
-        } finally {
-          release();
-          if (updates.get(info.dir) === current) updates.delete(info.dir);
-        }
-        return json({ ok: true, message: `已更新，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+    handler: handleErrors(async (args, callCtx) => {
+      const { name, ...fields } = args as SkillFields & { name: string };
+      const found = own(name, callCtx.sessionId, 'skill 不存在');
+      if ('stop' in found) return found.stop;
+      await writeSkill(callCtx, fields, found.info);
+      return json({ ok: true, message: `已更新，${NEXT_TURN}` });
+    }),
   });
 
   caps.tools.use.register({
@@ -371,21 +388,18 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: async (args, callCtx) => {
-      try {
-        const found = own(args.name, callCtx.sessionId, 'skill 不存在');
-        if ('stop' in found) return found.stop;
-        const { dir } = found.info;
-        await write(callCtx, [{ effect: 'write', path: dir, whole: true }], async view => {
-          await view.delete(dir).catch((err: unknown) => {
-            throw new Error(`删除技能目录失败 ${dir}: ${errorText(err)}`);
-          });
+    handler: handleErrors(async (args, callCtx) => {
+      const found = own(args.name as string, callCtx.sessionId, 'skill 不存在');
+      if ('stop' in found) return found.stop;
+      const { dir } = found.info;
+      await write(callCtx, [{ effect: 'write', path: dir, whole: true }], async view => {
+        await currentSkill(found.info);
+        await view.delete(dir).catch((err: unknown) => {
+          throw new Error(`删除技能目录失败 ${dir}: ${errorText(err)}`);
         });
-        return json({ ok: true, message: `已删除，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+      });
+      return json({ ok: true, message: `已删除，${NEXT_TURN}` });
+    }),
   });
 
   caps.tools.use.register({
@@ -401,27 +415,23 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
           type: 'object',
           properties: {
             skill: { type: 'string', description: '目标技能名' },
-            relPath: { type: 'string', description: '相对技能文件夹的路径，如 scripts/run.sh' },
-            content: { type: 'string', description: '文件文本内容' },
+            ...fileItems.items.properties,
           },
           required: ['skill', 'relPath', 'content'],
         },
       },
     },
-    handler: async (args, callCtx) => {
-      try {
-        const found = own(args.skill, callCtx.sessionId, 'skill 不存在');
-        if ('stop' in found) return found.stop;
-        const [file] = attached([{ relPath: args.relPath, content: args.content }]);
-        const path = join(found.info.dir, file.rel);
-        await write(callCtx, [{ effect: 'write', path }], async view => {
-          await view.writeFile(path, file.content);
-        });
-        return json({ ok: true, message: `已写入，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+    handler: handleErrors(async (args, callCtx) => {
+      const { skill, ...input } = args as Attachment & { skill: string };
+      const found = own(skill, callCtx.sessionId, 'skill 不存在');
+      if ('stop' in found) return found.stop;
+      const [{ path, content }] = attached(found.info.dir, [input]);
+      await write(callCtx, [{ effect: 'write', path }], async view => {
+        await currentSkill(found.info);
+        await view.writeFile(path, content);
+      });
+      return json({ ok: true, message: `已写入，${NEXT_TURN}` });
+    }),
   });
 
   caps.tools.use.register({
@@ -441,30 +451,27 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: async (args, callCtx) => {
+    handler: handleErrors(async (args, callCtx) => {
+      const { skill, relPath } = args as { skill: string; relPath: string };
       const missing = 'skill 不存在或文件不存在';
-      try {
-        const found = own(args.skill, callCtx.sessionId, missing);
-        if ('stop' in found) return found.stop;
-        if (typeof args.relPath !== 'string') throw new Error('relPath 须为文字');
-        const rel = checkRelPath(args.relPath);
-        if (rel.toUpperCase() === 'SKILL.MD') return json({ error: 'SKILL.md 不能当附属文件删' });
-        const path = join(found.info.dir, rel);
-        let absent = false;
-        await write(callCtx, [{ effect: 'write', path, whole: true }], async view => {
-          try {
-            if ((await view.stat(path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
-            await view.delete(path);
-          } catch (err) {
-            if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}: ${errorText(err)}`);
-            absent = true;
-          }
-        });
-        return json(absent ? { ok: false, message: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+      const found = own(skill, callCtx.sessionId, missing);
+      if ('stop' in found) return found.stop;
+      const rel = checkExactRelPath(relPath);
+      if (rel.toUpperCase() === 'SKILL.MD') return json({ error: 'SKILL.md 不能当附属文件删' });
+      const path = join(found.info.dir, rel);
+      let absent = false;
+      await write(callCtx, [{ effect: 'write', path, whole: true }], async view => {
+        await currentSkill(found.info);
+        try {
+          if ((await view.stat(path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
+          await view.delete(path);
+        } catch (err) {
+          if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}: ${errorText(err)}`);
+          absent = true;
+        }
+      });
+      return json(absent ? { ok: false, message: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
+    }),
   });
 
   caps.tools.use.register({
@@ -482,26 +489,18 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         },
       },
     },
-    handler: async (args, callCtx) => {
-      try {
-        const found = own(args.name, callCtx.sessionId, 'skill 不存在');
-        if ('stop' in found) return found.stop;
-        const { info } = found;
-        if (info.place === undefined) return json({ error: `技能 ${info.name} 已经在全局` });
-        const clashing = clash(info.name, undefined, info);
-        if (clashing) return json({ error: clashText(clashing) });
-        const to = join(globalDir, basename(info.dir));
-        const ends: ReachRequest[] = [
-          { effect: 'write', path: info.dir, whole: true },
-          { effect: 'write', path: to, whole: true },
-        ];
-        await write(callCtx, ends, async view => {
-          await view.move(info.dir, to);
-        });
-        return json({ ok: true, message: `技能 "${info.name}" 已挪到 ${to}，${NEXT_TURN}` });
-      } catch (err) {
-        return json({ error: errorText(err) });
-      }
-    },
+    handler: handleErrors(async (args, callCtx) => {
+      const found = own(args.name as string, callCtx.sessionId, 'skill 不存在');
+      if ('stop' in found) return found.stop;
+      const { info } = found;
+      if (info.place === undefined) return json({ error: `技能 ${info.name} 已经在全局` });
+      const to = promotionTarget(info.dir);
+      const ends: ReachRequest[] = [
+        { effect: 'write', path: info.dir, whole: true },
+        { effect: 'write', path: to, whole: true },
+      ];
+      await write(callCtx, ends, view => promote(info, to, () => view.move(info.dir, to)));
+      return json({ ok: true, message: `技能 "${info.name}" 已挪到 ${to}，${NEXT_TURN}` });
+    }),
   });
 }
