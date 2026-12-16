@@ -25,7 +25,7 @@ import {
   resolveLLMModel,
 } from '@aalis/api-llm';
 import { media as mediaService } from '@aalis/api-media';
-import { memory as memoryService } from '@aalis/api-memory';
+import { memory as memoryService, readRecent } from '@aalis/api-memory';
 import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
 import { type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
@@ -83,6 +83,7 @@ import {
   onePerson,
   placeOf,
   recordedStamps,
+  settledBefore,
   WellKnownKinds,
   WellKnownMetadataKeys,
   wasAddressed,
@@ -177,8 +178,34 @@ type AgentCaps = Omit<Caps, 'provide' | 'commands' | 'lifecycle'>;
 
 /** 统一读取 LLM 单次最大输出 token；缺省回退 4096（与各 adapter 默认一致）。 */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
-// 宿主通知的公开链接须在最终正文保留；同时识别普通文本和 Markdown 链接的边界。
-const NOTICE_URL = /https?:\/\/[^\s<>()[\]"'`*“”‘’，。！？；、]+/gu;
+
+// 链接只收成对的半角括号。遇到外层右括号后继续找下一条链接。
+function noticeUrls(text: string): string[] {
+  const urls: string[] = [];
+  const scheme = /https?:\/\//gu;
+  for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
+    let depth = 0;
+    let end = scheme.lastIndex;
+    let i = end;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (/[\s<>[\]"'`*“”‘’，。！？；、（）]/u.test(c)) break;
+      if (c === '(') depth++;
+      if (c === ')' && --depth < 0) break;
+      if (depth === 0) end = i + 1;
+    }
+    if (end > scheme.lastIndex) urls.push(text.slice(match.index, end));
+    scheme.lastIndex = i;
+  }
+  return urls;
+}
+
+function withoutToolImages(message: Message): Message {
+  if (message.role !== 'tool' || !message.images) return message;
+  const { images: _spent, ...rest } = message;
+  return rest;
+}
+
 function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
   return llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 }
@@ -244,7 +271,7 @@ type UsageReport = Pick<
 };
 
 /**
- * 一个会话最近一次调模型的请求，followUp 接着它问：一轮里回复不带工具调用的那次（最后那次）的模型（条目 id）、发出的消息与工具
+ * 一个会话最近一次调模型的请求，followUp 接着它问：一轮里回复不带工具调用的那次（最后那次）的模型（条目 id）、发出的消息（去掉工具图）与工具
  * 定义，与这次回复落库的那一条（带记下的时间戳；没落库时没有）
  */
 interface LastRequest {
@@ -279,6 +306,9 @@ class DefaultAgent implements AgentService {
   private readonly arriving = new Map<string, Set<Promise<unknown>>>();
   /** 各会话按住期间交来、还在等放开的输入（见 handleMessage）：idle 等它们交进通道 */
   private readonly handing = new Map<string, Set<Promise<void>>>();
+
+  /** 同一会话已开轮的截断点。队列空了也保留，存档给同毫秒的到达记录分配的位置可能晚于时钟。 */
+  private readonly turnCuts = new Map<string, number>();
 
   /** 日志节流按会话记录 token:usage 事件总数与上次的用量区间。 */
   private tokenLogState = new Map<string, { count: number; lastRatioBucket: number }>();
@@ -400,10 +430,11 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 会话删除（session:deleted）：丢弃它的 token 日志节流状态与记下的最近一次请求。在跑的一轮在这之前已停下（clearing 与会话名下
+   * 会话删除（session:deleted）：丢弃截断点、token 日志节流状态与最近一次请求。在跑的一轮在这之前已停下（clearing 与会话名下
    * 的事）
    */
   sessionDeleted(sessionId: string): void {
+    this.turnCuts.delete(sessionId);
     this.tokenLogState.delete(sessionId);
     this.lastRequests.delete(sessionId);
   }
@@ -881,10 +912,20 @@ class DefaultAgent implements AgentService {
     const first = inputs[0].message;
     const { platform } = first;
     const reportOnly = first.hostNotice?.reportOnly === true;
-    const noticeLinks = reportOnly ? (first.content.match(NOTICE_URL) ?? []) : [];
-    // 截断点：第一条输入的位置。会话历史里在它之后一到就记下、还没补成最终样子的话不进上文（还在判定的；排着的、插进来的作为输入
-    // 交给模型），读上文时已判完、补成了最终样子的照常进；回合记录记下它，压缩据此认哪些到了的话已交给过她或定了不交
-    const cut = placeOf(first) ?? Number.NEGATIVE_INFINITY;
+    const noticeLinks = reportOnly ? noticeUrls(first.content) : [];
+    // 打断者可以先于早到的通知开轮。开轮时推进会话的截断点，读上文和写回合记录共用它。
+    const position = placeOf(first) ?? -Infinity;
+    let previous = this.turnCuts.get(sessionId) ?? -Infinity;
+    if (previous === -Infinity && this.caps.memory.present) {
+      // 重载后的首轮从存档接续。回合记录的时间戳不早于它记下的截断点，只需向前查到输入的位置。
+      for (let limit = 1; ; limit *= 2) {
+        const { messages, exhausted } = await readRecent(this.caps.memory.use, sessionId, limit);
+        previous = settledBefore(messages);
+        if (previous !== -Infinity || exhausted || messages[0].timestamp! <= position) break;
+      }
+    }
+    const cut = Math.max(previous, position);
+    this.turnCuts.set(sessionId, cut);
     const recordOf = (outcome: TurnOutcome): TurnRecord => ({
       outcome,
       from: cut,
@@ -1033,7 +1074,7 @@ class DefaultAgent implements AgentService {
       const assemble = () =>
         assemblePromptContributions(
           this.caps,
-          { messages: base, sessionId, platform, contextWindow: contextLength },
+          { messages: base, history: built.history, sessionId, platform, contextWindow: contextLength },
           inputs,
           { buildTimeoutMs: this.promptBuildTimeoutMs, signal },
         );
@@ -1166,9 +1207,11 @@ class DefaultAgent implements AgentService {
           historyLimit,
           promptTokens: response.usage?.promptTokens,
         });
+        // 工具图只随紧接着的一次请求发出，之后的工具调用、格式重试和追问都复用文字。
+        base = base.map(withoutToolImages);
         // followUp 只接没有未完成工具调用的请求。底稿之后还会追加消息。
         if (!response.toolCalls?.length) {
-          remembered = { model: resolved.id, messages: [...messages], tools };
+          remembered = { model: resolved.id, messages: messages.map(withoutToolImages), tools };
           if (first.hostNotice) remembered.notice = inputs[0].archived;
           slot.last = remembered;
         }
@@ -1404,16 +1447,6 @@ class DefaultAgent implements AgentService {
           }),
         );
 
-        // 工具交出的图只服务紧接着的这一次请求：上一轮工具结果里的图在这里剥掉，否则多轮
-        // 工具迭代会让图片在上下文里累积（每张数百 token，且不受文本裁剪约束）。
-        for (let i = 0; i < base.length; i++) {
-          const m = base[i];
-          if (m.role === 'tool' && m.images) {
-            const { images: _spent, ...rest } = m;
-            base[i] = rest;
-          }
-        }
-
         // 按原始 toolCalls 顺序将结果推入消息列表 + 时间线
         for (const {
           toolCall,
@@ -1465,8 +1498,7 @@ class DefaultAgent implements AgentService {
         const resultsAt = Date.now();
         for (const toolMessage of toolMessages) {
           // 工具交出的图只服务本回合的主模型（data URI 体积大、历史回看也不再需要它），不落库
-          const { images: _transient, ...persisted } = toolMessage;
-          const saved = await this.saveToMemory(sessionId, { ...persisted, timestamp: resultsAt });
+          const saved = await this.saveToMemory(sessionId, { ...withoutToolImages(toolMessage), timestamp: resultsAt });
           // 交给下一次请求的这一条带上记下的时间戳：存档把同一毫秒的几条往后错开
           if (saved) toolMessage.timestamp = saved.timestamp;
         }
@@ -1512,7 +1544,7 @@ class DefaultAgent implements AgentService {
         if (attemptedTools) responseData.content = '';
         await this.caps.hooks.use.run('agent:reply:before', responseData);
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
-        const replyLinks: string[] = reportOnly ? (responseData.content.match(NOTICE_URL) ?? []) : [];
+        const replyLinks = reportOnly ? noticeUrls(responseData.content) : [];
         const missingLink = noticeLinks.some(
           link => !replyLinks.some(candidate => candidate === link || candidate.replace(/[.!;:]+$/u, '') === link),
         );
@@ -1919,11 +1951,17 @@ class DefaultAgent implements AgentService {
       platform,
       dryRun: true,
     };
-    await assemblePromptContributions(this.caps, { ...llmBeforeData, contextWindow: contextLength }, [], {
-      buildTimeoutMs: this.promptBuildTimeoutMs,
-    });
+    const past = new Set(history.messages);
+    await assemblePromptContributions(
+      this.caps,
+      { ...llmBeforeData, history: past, contextWindow: contextLength },
+      [],
+      {
+        buildTimeoutMs: this.promptBuildTimeoutMs,
+      },
+    );
     await this.caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
-    const sent = this.trimMessages(llmBeforeData.messages, tokenBudget, contextLength, new Set(history.messages));
+    const sent = this.trimMessages(llmBeforeData.messages, tokenBudget, contextLength, past);
     return {
       sessionId,
       platform,
@@ -2105,7 +2143,7 @@ class DefaultAgent implements AgentService {
    * 它的可用量、丢了一段。不记日志：token:request 的快照同样走这里，删了消息的日志由真实回合的调用点记。没改动的消息原样交出
    * （同一个对象：首次调用的结果写回底稿之后，history 照样认得出历史），改动的换成副本。
    *
-   * 列表分三段：头部（第一条非 system 之前：人设、技能、摘要等；属于历史的 system 消息不算）、历史（history 里的消息对象，即
+   * 列表分三段：头部（历史之前的 system 消息，如人设、技能、摘要）、历史（history 里的消息对象，即
    * 读出、清洗后发出的那段）、本轮（其余：易变块、本轮材料与提示、本轮的输入、本轮追加的工具调用与结果）。依次裁，第 1 步总做，
    * 之后任一步回到预算内即停：
    *  1. 历史按 token 成段丢：单位 U = ⌈预算 / 4⌉，历史可用 H = 预算 − 头部 − U（本轮固定留一个单位）；历史超过 H 时（不看本轮
@@ -2136,8 +2174,8 @@ class DefaultAgent implements AgentService {
     const onGrid = (tokens: number) => Math.ceil(tokens / unit) * unit;
     let head = 0;
     for (const m of result) {
-      if (m.role !== 'system') break;
-      if (!history.has(m)) head += estimateMsgTokens(m);
+      if (m.role !== 'system' || history.has(m)) break;
+      head += estimateMsgTokens(m);
     }
     const past = result.filter(m => history.has(m));
     let cut = 0;
@@ -2603,7 +2641,7 @@ function run(caps: Caps): void {
 
   // 监听 token:request 事件 — 客户端刷新/重连时主动请求 token 用量
   caps.events.use.on('token:request', async data => {
-    if (!data?.sessionId) return;
+    if (!data.sessionId) return;
     // platform 是调用方的入口平台（owner 面会话的快照按它选档）；会话服务对房间不填、其余填连接的平台
     const platform = agentImpl.entryPlatform(data.sessionId, data.platform);
     try {

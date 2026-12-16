@@ -11,7 +11,6 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type App, logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -22,6 +21,7 @@ import { type Message, outboundMarkerMessage, WellKnownKinds } from '../../packa
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';

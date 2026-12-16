@@ -17,7 +17,6 @@
 //     === [{ kind: '图片', desc?: string, ref: string }, ...]
 //
 // 设计约束：
-//   - 输出必须 byte-for-byte 兼容历史格式（数据库里已有的字符串不重写）。
 //   - parser 不消耗 desc 中的转义，故 desc 不得含分隔符 `|` / `]` / 换行；
 //     这由 formatAttachmentRef 在写入时净化（全角替换 + 单行化）保证，
 //     调用方无需自己处理。

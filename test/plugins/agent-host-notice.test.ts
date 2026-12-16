@@ -64,12 +64,14 @@ function promptProbe(name: string, id: string, anchor: string, out: string) {
   });
 }
 
-async function boot(opts: { probes?: boolean } = {}) {
+async function boot(opts: { probes?: boolean; replies?: string[] } = {}) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
-  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
+  await app.plugins.register(
+    createMockLLMPlugin({ responses: (opts.replies ?? ['收到']).map(content => ({ content })), recorder }),
+  );
   await app.plugins.register(memoryInMemory);
   await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
@@ -94,9 +96,42 @@ async function boot(opts: { probes?: boolean } = {}) {
   };
 }
 
+const reportOnly = (content: string) => hostNotice({ content, hostNotice: { kind: 'report', reportOnly: true } });
 const text = (m: Message) => String(m.content ?? '');
 
 describe('plugin-agent：宿主通知回合', () => {
+  it.each(['item_(one)', 'item_(two_(three))/one'])('只转述时保留完整路径 %s，写错要纠正', async path => {
+    const correct = `https://example.org/${path}`;
+    const h = await boot({ replies: [correct.replace('one', 'other'), `[结果](${correct})`] });
+    await h.send(reportOnly(`结果 ${correct}`));
+    expect(h.outbound.map(m => m.content)).toEqual([`[结果](${correct})`]);
+  });
+
+  it('只有协议前缀时，转述无需保留它', async () => {
+    const h = await boot();
+    await h.send(reportOnly('前缀 https:// 后面接域名'));
+    expect(h.recorder).toHaveLength(1);
+    expect(h.outbound.map(m => m.content)).toEqual(['收到']);
+  });
+
+  it.each(['（链接）', '(链接)', '链接(说明'])('只转述时中文正文里的 %s 只保留链接本身', async wrapper => {
+    const url = 'https://example.org/item';
+    const h = await boot({ replies: [url] });
+    const content = `详见${wrapper.replace('链接', url)}中的结果`;
+    await h.send(reportOnly(content));
+    expect(h.recorder).toHaveLength(1);
+    expect(h.outbound.map(m => m.content)).toEqual([url]);
+  });
+
+  it('连续两处括号各包一个链接时，漏掉第二个也要纠正', async () => {
+    const first = 'https://example.org/one';
+    const second = 'https://example.org/two';
+    const both = `${first} ${second}`;
+    const h = await boot({ replies: [first, both] });
+    await h.send(reportOnly(`详情(${first})和附件(${second})`));
+    expect(h.outbound.map(m => m.content)).toEqual([both]);
+  });
+
   it('当轮渲染为 system 通知（正文 + 不可信段），不产出 user 消息，也不是跨会话委派', async () => {
     const h = await boot();
     await h.send(humanMessage);

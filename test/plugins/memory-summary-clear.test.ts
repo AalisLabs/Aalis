@@ -3,8 +3,9 @@ import type { HookContextMap } from '../../packages/api-hooks/src/index.js';
 import { LLMCapabilities, type LLMModel } from '../../packages/api-llm/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { endTurn, fakeSummaryLLM, holdStep, setupSummary } from '../fixtures/memory-summary.js';
+import { endTurn, fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 摘要是归档消息的压缩：清消息历史（context）时一并清掉，否则每轮仍注入「之前对话的摘要」，

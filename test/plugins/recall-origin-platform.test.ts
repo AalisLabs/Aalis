@@ -7,7 +7,6 @@ import type { AccessVerdict } from '../../packages/api-session-manager/src/index
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
@@ -15,6 +14,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { SAME_PLATFORM, sessionValuesPlugin } from '../fixtures/session-settings.js';

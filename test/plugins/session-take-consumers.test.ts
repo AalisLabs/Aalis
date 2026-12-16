@@ -18,7 +18,6 @@ import {
 } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
@@ -27,6 +26,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { seedRooms, storedRoom } from '../fixtures/rooms.js';
 import {
   ONEBOT_TYPES,

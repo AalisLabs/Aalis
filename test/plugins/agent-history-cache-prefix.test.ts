@@ -17,6 +17,8 @@ import { LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // 发给模型的开头在两次变动之间逐字不变：压缩没压成期间，条数线超出时一次丢掉最早的半条线，历史按 token 超出裁剪预算时一次
@@ -223,13 +225,13 @@ it('压成之后到下一次压缩之间：摘要块与保留的原文紧接在�
   for (let k = 1; k <= 11; k++) await ask(k, { compresses: k === 10 });
   let summaries = 0;
   summarizer.reply = () => `【保留原文】#2 #5\n【目标】zz-summary-${++summaries}`;
-  let release!: () => void;
-  summarizer.hold = new Promise<void>(r => (release = r));
+  const gate = deferred();
+  summarizer.hold = gate.promise;
   await ask(12);
   await expect.poll(() => summaryTurns).toEqual([10, 12]);
   // 压缩进行中的一轮在切分点之后，落定后仍是活跃历史
   await ask(13);
-  release();
+  gate.resolve();
   await expect.poll(() => statuses).toEqual(['start', 'error', 'start', 'done']);
   summarizer.hold = undefined;
   // 压成后第 k 轮开头活跃条数为 2k − 22（两条保留的原文、第 13 轮的两条、分隔标记与这一轮的入站消息起算）：第 21 轮结束时到线
@@ -332,30 +334,21 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);
-  // 第 n 次对话请求：第 1、3 次调一次探针工具，其余回答；holds 里有的那一次停住，直到放行
+  // 第 1、3 次请求各调一次工具。两次工具执行和第 2 次请求分别等到放行。
   const sent: ChatBody[] = [];
-  const holds = new Map<number, { entered: () => void; release: Promise<void> }>();
+  const reply1 = holdStep();
+  const tool1 = holdStep();
+  const tool2 = holdStep();
+  const gates = [tool1, tool2];
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as ChatBody;
     const n = sent.push(body);
-    const hold = holds.get(n);
-    if (hold) {
-      hold.entered();
-      await hold.release;
-    }
+    if (n === 2) await reply1.wait();
     if (n === 1 || n === 3) {
       return sse({ tool_calls: [{ index: 0, id: `call-${n}`, function: { name: PROBE, arguments: '{}' } }] });
     }
     return sse({ content: `回答 ${n}` });
   }) as typeof fetch;
-  /** 停住第 n 次对话请求 */
-  const hold = (n: number) => {
-    let entered!: () => void;
-    let release!: () => void;
-    const reached = new Promise<void>(resolve => (entered = resolve));
-    holds.set(n, { entered, release: new Promise<void>(resolve => (release = resolve)) });
-    return { entered: reached, release };
-  };
   await app.plugins.register(openaiPlugin, {
     apiKey: 'zz-key',
     baseUrl: 'https://llm.invalid/v1',
@@ -370,36 +363,22 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent, tools });
   /** 探针每次执行先等 gates 里排着的那一个 */
-  const gates: Array<{ entered: () => void; release: Promise<void> }> = [];
   host.tools.use.register({
     definition: {
       type: 'function',
       function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
     },
     handler: async () => {
-      const gate = gates.shift();
-      if (gate) {
-        gate.entered();
-        await gate.release;
-      }
+      await gates.shift()?.wait();
       return 'ok';
     },
     policy: OPEN,
   });
-  const inTool = () => {
-    let entered!: () => void;
-    let release!: () => void;
-    const reached = new Promise<void>(resolve => (entered = resolve));
-    gates.push({ entered, release: new Promise<void>(resolve => (release = resolve)) });
-    return { entered: reached, release };
-  };
   const say = (content: string) =>
     host.agent.use.handleMessage({ content, sessionId: SESSION, platform: 'webui', userId: 'u1' });
   const settle = () => new Promise(resolve => setImmediate(resolve));
 
   // T1：第 1 次请求调工具，工具里时问题 2 到达、插进第 2 次请求；第 2 次请求进行中问题 3 到达、排到 T2
-  const tool1 = inTool();
-  const reply1 = hold(2);
   const t1 = say('问题 1');
   await tool1.entered;
   const q2 = say('问题 2');
@@ -407,7 +386,6 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
   tool1.release();
   await reply1.entered;
   // T2：问题 3 开轮，第 3 次请求调工具，工具里时问题 4 到达、插进第 4 次请求
-  const tool2 = inTool();
   const q3 = say('问题 3');
   await settle();
   reply1.release();

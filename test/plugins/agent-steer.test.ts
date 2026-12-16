@@ -1357,18 +1357,26 @@ describe('能停下一轮的', () => {
     expect(done).toEqual([s.turns[0].turnId]);
   });
 
-  it('连同排队项：排队的与待插入的一起放掉时，按交给通道的先后归档', async () => {
+  const queuedNotice = ['notice', '<通知>'] as const;
+  const joiningUser = ['user', '<乙>'] as const;
+  it.each([
+    { pending: [queuedNotice] },
+    { pending: [joiningUser] },
+    { pending: [queuedNotice, joiningUser] },
+  ])('连同排队项停下时，$pending 按交给通道的先后归档，不开下一轮', async ({ pending }) => {
     const s = await boot();
     const held = s.model.hold(1);
     const a = s.say(WEBUI, '<甲>');
     await held.entered;
-    const x = s.notice(WEBUI.sessionId, '<通知>');
-    await s.untilWaiting(WEBUI.sessionId, 1);
-    const b = s.say(WEBUI, '<乙>');
-    await s.untilWaiting(WEBUI.sessionId, 2);
+    const sent = pending.map(([role, text]) =>
+      role === 'notice' ? s.notice(WEBUI.sessionId, text) : s.say(WEBUI, text),
+    );
+    await s.untilWaiting(WEBUI.sessionId, pending.length);
     expect(s.agent.abort(WEBUI.sessionId, { queued: true })).toBe(true);
-    await Promise.all([a, b, x]);
-    expect((await s.history(WEBUI.sessionId)).map(shape).slice(-2)).toEqual(['<通知>', '<乙>']);
+    await Promise.all([a, ...sent]);
+    expect(s.outcomes()).toEqual([['<甲>', 'aborted']]);
+    const saved = (await s.history(WEBUI.sessionId)).slice(-pending.length);
+    expect(saved.map(m => [m.role, shape(m)])).toEqual(pending);
   });
 
   it('连同排队项只放掉这个会话的：别的会话还在逐条处理的输入照常开轮', async () => {

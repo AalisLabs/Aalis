@@ -5,11 +5,11 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';

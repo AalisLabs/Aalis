@@ -81,7 +81,7 @@ interface Running {
 /** 一个会话的通道 */
 interface Channel {
   running?: Running;
-  /** 排队的，按入队先后（转为排队的待插入与打断了一轮的那一条排在队首） */
+  /** 排队的，按入队先后（打断这一轮的输入优先） */
   queue: Entry[];
   /** 待插入的，按入队先后：等在跑的一轮下一次调用模型之前取 */
   joining: Entry[];
@@ -230,7 +230,7 @@ export class SessionQueues {
       : [];
   }
 
-  /** 这一轮不再收输入：还没插进去的转为排队，排在队首 */
+  /** 这一轮不再收输入：还没插进去的按入队先后并入队列 */
   close(turn: Turn): void {
     this.#close(turn, false);
   }
@@ -241,7 +241,11 @@ export class SessionQueues {
     if (!channel || running?.turn !== turn) return;
     if (running.accepting) {
       running.accepting = false;
-      channel.queue.unshift(...channel.joining.splice(0));
+      // 打断者在 stop 关闭插入之后才排到队首。
+      if (channel.joining.length) {
+        channel.queue.push(...channel.joining.splice(0));
+        channel.queue.sort(bySeq);
+      }
     }
     if (finish) running.ended = true;
     return channel;
@@ -272,12 +276,13 @@ export class SessionQueues {
       running.turn.stoppedBy = by;
       running.turn.interrupted = interrupted;
       running.turn.controller.abort();
-      this.close(running.turn);
     }
-    if (queued && channel && channel.queue.length + channel.joining.length > 0) {
+    const drop = queued && channel && channel.queue.length + channel.joining.length > 0;
+    if (drop) {
       channel.dropped.push(...[...channel.queue.splice(0), ...channel.joining.splice(0)].sort(bySeq));
-      this.#report(sessionId, channel);
     }
+    if (running) this.close(running.turn);
+    if (drop) this.#report(sessionId, channel);
     if (!archive && channel) {
       if (channel.running) channel.running.turn.discarded = true;
       for (const entry of [...(channel.running?.members ?? []), ...channel.dropped]) {

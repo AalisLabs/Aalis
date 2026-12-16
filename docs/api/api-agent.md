@@ -45,7 +45,7 @@ interface FollowUpReply {
 
 `assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
 
-`followUp` 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样）接上那次的回复，末尾接一条用户消息，带着工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的组法现组一份（同 `token:request` 的快照），这时只有开头能命中缓存。末尾那条用户消息由 `compose` 按这次请求写出：`history` 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序），`model` 是这次用的模型，`room` 是末尾这条消息至多能占的 token（模型窗口减去这次请求其余部分即消息与工具定义的估算，再减去输出上限的上限：模型的 `maxOutputTokens`，没有时 4096，不超过窗口的四分之一）；`compose` 交回的 `maxTokens` 超过这个上限、或 `compose` 抛错时，`followUp` 拒绝、不调模型。不发 `token:usage`。模型失败时以它的错误拒绝，在输出上限处停下照实交回 `finishReason`，由调用方判。参考实现把宿主通知的归档正文交给 `compose`，不含当轮临时附加段。组装期间会话上下文失效或代理停用时，参考实现以 `AbortError` 拒绝，不调模型。摘要插件的「用会话的模型压缩」经它压缩（[plugin-memory-summary](../plugins/plugin-memory-summary.md#用会话的模型压缩)）。实现者必须提供它。
+`followUp` 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样，工具结果的图片除外）接上那次的回复，末尾接一条用户消息，带着工具定义、这一次不许调用（api-llm 的 `toolChoice: 'none'`），返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的组法现组一份（同 `token:request` 的快照），这时只有开头能命中缓存。末尾那条用户消息由 `compose` 按这次请求写出：`history` 是这次请求里出自会话存档的消息（带时间戳，含那次的回复，按出现次序），`model` 是这次用的模型，`room` 是末尾这条消息至多能占的 token（模型窗口减去这次请求其余部分即消息与工具定义的估算，再减去输出上限的上限：模型的 `maxOutputTokens`，没有时 4096，不超过窗口的四分之一）；`compose` 交回的 `maxTokens` 超过这个上限、或 `compose` 抛错时，`followUp` 拒绝、不调模型。不发 `token:usage`。模型失败时以它的错误拒绝，在输出上限处停下照实交回 `finishReason`，由调用方判。参考实现把宿主通知的归档正文交给 `compose`，不含当轮临时附加段。组装期间会话上下文失效或代理停用时，参考实现以 `AbortError` 拒绝，不调模型。摘要插件的「用会话的模型压缩」经它压缩（[plugin-memory-summary](../plugins/plugin-memory-summary.md#用会话的模型压缩)）。实现者必须提供它。
 
 会话删除时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：经贡献点 `session:holdings` 登记一份（见 [api-session-manager](./api-session-manager.md) 的「会话名下的事」），会话管理在发 `session:deleted`、清数据之前调它的 `stop`，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是删除开始之前已收录的旧一代，放掉、不归档。
 
@@ -68,7 +68,7 @@ interface FollowUpReply {
 - **元数据的键**：落库的工具调用组（带 `toolCalls` 的 assistant 与 tool 结果）与最终回复在元数据里记下这一轮的回合 id；每次工具调用（含没有执行就失败的）在 tool 结果的元数据与时间线的 `tool_call` 段记下这次调用的 `callId`；最终回复另记这一轮的模型与 token、这一轮的平台与她在那里的身份、这一轮的群与会话类型，回复是结构化输出的信封时另记解码后的可见正文。键一律用 schema-message 登记的 `WellKnownMetadataKeys`，各键见 [schema-message 的「存档元数据的键」](./schema-message.md#存档元数据的键)表里写方为 agent 的各项。`agent:tool:after` 里别的插件写进 `metadata` 的键随 tool 结果原样落库。
 - **房间里一轮只把最后一条回复交给平台**：房间（会话种类为 `room` 的 IM 群与私聊）里，一轮里工具调用之前说的话、没过定稿校验的几版都不发出（不经 `outbound:message`），只有最后一条回复发出。没过校验的那一版之后在时间线里记一段 `rejected`（带原因），并推一片带 `rejected` 的流式消息。会话服务回看历史时据此把那几段标「未发出」；实时推送按平台的送达结果标，不受影响。
 - **输入在进入一轮时归档**：开轮的输入在 `agent:turn:before` 的默认动作里逐条处理完之后、插进来的在插入时经 message-archive 归档，`archiveIncoming` 带这一轮的回合 id 与进入方式（开轮的为 `opened`，插进来的为 `joined`），存档给没一到就记过的记成登记的键 `TurnId`、`TurnEntry`，一到就记过的（群里不带来源的话，见 `arrive`）只补那一条、不记回合；排着、还没进一轮的不在历史里（一到就记过的除外），被放掉的归档时不带回合 id。归档交回的那一条记在 `TurnInput.archived` 上：连对话回滚按这一轮各条输入记在会话历史里的时间戳（schema-message 的 `recordedStamps`：`archived` 的，与一到就记下的那一条的 `recordedAt`，补成最终的样子时写失败的照样认得）与元数据的回合 id 认这一轮的消息；两样都没有的输入没记进聊天记录，没有要删的。
-- **每一轮写一条回合记录**：在 `agent:turn:after` 之前，把这一轮的结局、来源与截断点（schema-message 的 `TurnRecord`，登记的键 `TurnRecord`；截断点 `from` 是这一轮第一条输入的位置，`placeOf`）记在最后落库的那条回复的元数据上；没有落库回复的一轮（静默、被停下、被打断、出错）另落一条带回合 id、它与这一轮时间线（`segments`，有才带）的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空）。在 `agent:turn:before` 被拦下的一轮不写。会话服务按进入方式与回合记录还原时间线，会话摘要的压缩按最后一条回合记录的截断点定切分点；不写的话，历史里少这一轮的结局（「没有回复」「已停止」「被打断」等）与回合的来源，压缩压不过这一轮之后一到就记下的话。读会话历史当这一轮的上文时跳过截断点之后一到就记下、还没补成最终样子的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。被停下或被打断的一轮在历史里已有这一轮的输入或工具调用组时，参考实现在回合记录之前另落一条停下标记（`role: 'system'`、`kind: 'turn-stopped'`，正文写给下一轮的模型：被停下的有 `abort` 交来的 `by` 时写是谁，被打断的写原因），会话服务不画它；别的实现不写时，下一轮的模型只看得到一串没有回复的输入。
+- **每一轮写一条回合记录**：在 `agent:turn:after` 之前，把这一轮的结局、来源与截断点（schema-message 的 `TurnRecord`，登记的键 `TurnRecord`；agent 在开轮时取第一条输入的 `placeOf` 与同一会话此前截断点中较晚的一个作为 `from`）记在最后落库的那条回复的元数据上；没有落库回复的一轮（静默、被停下、被打断、出错）另落一条带回合 id、它与这一轮时间线（`segments`，有才带）的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空）。在 `agent:turn:before` 被拦下的一轮不写。会话服务按进入方式与回合记录还原时间线，会话摘要的压缩按最后一条回合记录的截断点定切分点；不写的话，历史里少这一轮的结局（「没有回复」「已停止」「被打断」等）与回合的来源，压缩压不过这一轮之后一到就记下的话。读会话历史当这一轮的上文时跳过截断点之后一到就记下、还没补成最终样子的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。被停下或被打断的一轮在历史里已有这一轮的输入或工具调用组时，参考实现在回合记录之前另落一条停下标记（`role: 'system'`、`kind: 'turn-stopped'`，正文写给下一轮的模型：被停下的有 `abort` 交来的 `by` 时写是谁，被打断的写原因），会话服务不画它；别的实现不写时，下一轮的模型只看得到一串没有回复的输入。
 
 ## 用量（token:usage）
 
@@ -122,7 +122,7 @@ interface TurnInput {
 
 提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记、这一次调用的模型的上下文窗口 `contextWindow`（token，模型服务登记的 `contextLength`，按窗口比例定量的贡献据它算；参考实现在真实回合与 `token:request` 的快照里都填）与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
 
-`PromptContribution.rebuildEachCall` 可设为 `true`。组装器每次先移除这些贡献上次放入的块，再构建仍在登记的贡献。来源撤回或本次没有内容时，该块不进入请求。未指定时，已放入的块在同一轮内复用。
+`PromptContribution.rebuildEachCall` 可设为 `true`。组装器每次先移除这些贡献上次放入的块，再构建仍在登记的贡献。并行构建全部结束时，组装器只放入仍以原键登记的同一份贡献交出的非空内容。未指定时，已放入的块在同一轮内复用。
 
 ## 典型用法
 

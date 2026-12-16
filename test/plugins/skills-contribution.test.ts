@@ -9,15 +9,13 @@ import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.j
 import { skills } from '../../packages/api-skills/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
-import {
-  assemblePromptContributions,
-  type PromptAssemblyCaps,
-} from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { removeTemp, skillCommand, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';

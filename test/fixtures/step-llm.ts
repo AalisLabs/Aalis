@@ -74,6 +74,16 @@ export class StepModel implements LLMModel {
   }
 }
 
+/** 能亲眼看图的主模型替身 */
+export class VisionModel extends StepModel {
+  override readonly capabilities = [
+    LLMCapabilities.Chat,
+    LLMCapabilities.ToolCalling,
+    LLMCapabilities.Streaming,
+    LLMCapabilities.Vision,
+  ];
+}
+
 /** 把替身登记成对话模型的插件 */
 export function stepModelPlugin(model: StepModel) {
   return definePlugin({

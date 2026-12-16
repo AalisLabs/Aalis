@@ -35,10 +35,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 流出第一块后停住，直到 release 或请求被中止（与真实服务商一样响应中止信号） */
 function heldModel(started: () => void) {
-  let release!: () => void;
-  const released = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const released = deferred();
   const plugin = definePlugin({
     name: 'zz-held-llm',
     uses: { provide, lifecycle },
@@ -56,7 +53,7 @@ function heldModel(started: () => void) {
           yield { contentDelta: `回复 ${request.messages.length}` };
           started();
           await new Promise<void>((resolve, reject) => {
-            void released.then(resolve);
+            void released.promise.then(resolve);
             request.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
           });
           yield { done: true };
@@ -65,7 +62,7 @@ function heldModel(started: () => void) {
       caps.provide.use(llm, handle, { entryId: `${caps.lifecycle.use.id}/held` });
     },
   });
-  return { plugin, release: () => release() };
+  return { plugin, release: released.resolve };
 }
 
 const apps: App[] = [];
@@ -222,12 +219,9 @@ describe('对话登记会话名下在跑的回合（session:holdings）', () => 
 describe('删除会话时停掉它在跑的回合', () => {
   it('删除等这个会话的回合停下再清数据；被停的一轮不落库、不外发，别的会话的回合照常执行完毕', async () => {
     let inflight = 0;
-    let wake!: () => void;
-    const bothStarted = new Promise<void>(resolve => {
-      wake = resolve;
-    });
+    const bothStarted = deferred();
     const held = heldModel(() => {
-      if (++inflight === 2) wake();
+      if (++inflight === 2) bothStarted.resolve();
     });
     const app = new App({ logger: silentLogger() });
     apps.push(app);
@@ -254,7 +248,7 @@ describe('删除会话时停掉它在跑的回合', () => {
       doomedSettled = true;
     });
     const keptTurn = ask(kept.id);
-    await bothStarted;
+    await bothStarted.promise;
 
     await sm.deleteSession(doomed.id);
     expect(doomedSettled, '删除要等这个会话的回合收尾').toBe(true);

@@ -16,6 +16,7 @@ import {
 import { memory } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
+import { stoppedNote } from '../../packages/plugin-agent/src/helpers.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -29,7 +30,7 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 硬裁剪（按 token 的那一维）：发出的列表分头部（第一条非 system 之前：人设、技能、摘要等，属于历史的 system 消息不算）、历史与
+// 硬裁剪（按 token 的那一维）：发出的列表分头部（历史之前的系统消息，如人设、技能、摘要）、历史与
 // 本轮三段。历史超过它的可用量（预算减头部再减一个单位）就按预算的四分之一为单位成段丢，不看本轮多大，切点落在工具调用组中间时
 // 整组丢；仍超预算时只动本轮追加的（截短较早的过长工具结果、缩推理、压成摘要，最后一组不动）；仍超时历史接着按单位丢；历史
 // 丢完仍超才缩、删注入的 system 块（会改开头）；最后手段截短最后一组里过长的结果、缩它的推理，请求不超窗。本轮的输入一条不删。
@@ -287,6 +288,41 @@ describe('切点只由头部与历史定', () => {
     // 十二条历史约 1840，可用 2560 − 300 − 640 = 1620，超出不到一个单位：丢到累计达到 640 的那一条（第五条）
     expect(s.model.requests.map(request => turnShape(request)[0])).toEqual(['<答3>', '<答3>', '<答3>']);
     expect(usages.map(usage => usage.trimmed)).toEqual([true, true, true]);
+  });
+
+  it.each([
+    [4100, false],
+    [5700, true],
+  ] as const)('历史只有停下标记时，第一步只扣稳定头部（填充 %i 字符），不扣本轮材料', async (pad, trimmed) => {
+    const s = await boot();
+    const usages: TokenUsageEvent[] = [];
+    s.host.events.use.on('token:usage', event => void usages.push(event));
+    await s.seed([stoppedNote(undefined, 'previous-turn')]);
+    s.headBlock(body('<摘要>', pad));
+    s.turnBlock(view => (view.dryRun ? '' : body('<材料>', 1800)));
+    await s.host.events.use.emit('token:request', { sessionId: SESSION });
+    await s.say('问');
+    const [request] = s.model.requests;
+    const marks = request.messages.map(mark);
+    expect(marks).toContain('<摘要>');
+    expect(marks).toContain('<材料>');
+    const stop = request.messages.findIndex(m => m.kind === WellKnownKinds.TurnStopped);
+    if (trimmed) expect(stop).toBe(-1);
+    else expect(stop).toBeGreaterThan(marks.indexOf('<摘要>'));
+    expect(usages.map(u => u.trimmed)).toEqual([trimmed, trimmed]);
+  });
+
+  it('调用前的钩子把对话放在历史之前时，头部也在对话处结束', async () => {
+    const s = await boot();
+    await s.seed([stoppedNote(undefined, 'previous-turn')]);
+    s.headBlock(body('<摘要>', 4100));
+    s.host.hooks.use.middleware('agent:llm:before', async ({ messages }, next) => {
+      const at = messages.findIndex(m => m.kind === WellKnownKinds.TurnStopped);
+      messages.splice(at, 0, user('<示例>', 1800));
+      await next();
+    });
+    await s.say('问');
+    expect(s.model.requests[0].messages.some(m => m.kind === WellKnownKinds.TurnStopped)).toBe(true);
   });
 
   it('历史开头是一条属于历史的 system 消息（投递失败的记录）：它算历史、不算头部，可用量不因它少算', async () => {

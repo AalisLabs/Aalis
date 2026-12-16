@@ -220,12 +220,12 @@ describe('trimmed 与 untrimmedHistory：硬裁剪', () => {
     expect(second.untrimmedHistory - first.untrimmedHistory).toBe(sentHistory(second) - sentHistory(first));
   });
 
-  it('快照不带 turnId，照样带 trimmed、untrimmedHistory 与会话历史的条数', async () => {
+  it('快照跳过空会话标识，不带 turnId，照样带 trimmed、untrimmedHistory 与会话历史的条数', async () => {
     const { host, usages } = await boot({ contextLength: 4096 });
     await seedLong(host, 'zz-ctx-long');
     await host.memory.use.saveMessage('zz-ctx-short', { role: 'user', content: '在吗' });
-    await host.events.use.emit('token:request', { sessionId: 'zz-ctx-long' });
-    await host.events.use.emit('token:request', { sessionId: 'zz-ctx-short' });
+    for (const sessionId of ['zz-ctx-long', '', 'zz-ctx-short'])
+      await host.events.use.emit('token:request', { sessionId });
 
     expect(usages.map(({ event }) => [event.turnId, event.trimmed, event.historyMessages])).toEqual([
       [undefined, true, 10],

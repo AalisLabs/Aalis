@@ -233,8 +233,8 @@ export interface IncomingMessage {
    */
   arrival?: number;
   /**
-   * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读聊天记录当上下文的一方按它截到这一条之前，
-   * 认出一轮的输入在历史里是哪一条的一方按它认（见 {@link recordedStamps}），它也是这条输入的位置（见 {@link placeOf}）；不落库、
+   * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读历史的一方按它认出这一轮的输入
+   * （见 {@link recordedStamps}），agent 据它确定截断点（见 {@link placeOf}）。不落库、
    * 不进模型；没一到就记的没有。存档补记的各条（api-message-archive 的 backfillIncoming）交给识别的那一份同样带着写下的时间戳
    */
   recordedAt?: number;
@@ -323,8 +323,8 @@ export interface IncomingMessage {
   /**
    * 发起它的那一轮：续做（如后台任务的结束通知）与子任务（任务消息与追问）的消息带着发起它的那次调用所在那一轮的事实，权限服务
    * 按那一轮判续做与子任务这一轮的类别，这条输入的人取它的 people（agent 经 api-authority 的 originTurnOf 拼工具调用上下文）。
-   * 只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，不由模型给；不进归档
-   * 与提示词钩子
+   * 只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，不由模型给。
+   * 提示词贡献的 inputs 与回合钩子共享这条消息，可以读到 fromTurn。存档不保存此字段。
    */
   fromTurn?: FromTurn;
   /**
@@ -390,9 +390,8 @@ export function oneSpeaker(inputs: readonly Pick<IncomingMessage, 'platform' | '
 }
 
 /**
- * 一条输入的位置：一到就记下的是记下的时间戳（recordedAt），别的是交进 agent 通道的时刻（handedOver）。网关同一个会话的入站按过了
- * 指令相位的先后记下、交给 agent，没一到就记的那条交进通道之后，后到的话才记，位置的先后就是交给她的先后。一轮的截断点是它第一条
- * 输入的位置（见 {@link afterCut}）
+ * 一条输入的位置取存档的到达时间戳（recordedAt），没有时取交进通道的时刻（handedOver）。
+ * agent 定下的回合截断点不早于第一条输入的位置。打断者先开轮时，排队通知的位置可能早于它那一轮的截断点。
  */
 export function placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined {
   return message.recordedAt ?? message.handedOver;
@@ -407,15 +406,11 @@ export function placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOve
  */
 export function formatTimeLabel(ts: number, now: number): string {
   const d = new Date(ts);
-  const today = new Date(now);
+  const year = d.getFullYear();
+  const prefix = year === new Date(now).getFullYear() ? '' : `${year}/`;
   const hours = String(d.getHours()).padStart(2, '0');
   const mins = String(d.getMinutes()).padStart(2, '0');
-  const hhmm = `${hours}:${mins}`;
-
-  if (d.getFullYear() !== today.getFullYear()) {
-    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
-  }
-  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+  return `${prefix}${d.getMonth() + 1}/${d.getDate()} ${hours}:${mins}`;
 }
 
 /**
@@ -430,10 +425,9 @@ export function modelContent(m: Message, now: number): Message['content'] {
 }
 
 /**
- * 会话历史里这一条在截断点 cut 之后、可能还没交给她：一到就记下、还没补成最终样子的（元数据带 Arrived）、时间戳不早于 cut。网关按
- * 到的先后交给 agent：一轮的第一条输入交出时，位置在它之前的都已判完（被挡下，或已交给 agent、进了更早的一轮）；之后还带 Arrived 的
- * 可能还在判定、排着或插进这一轮。补成了最终样子的已判完（交给过她，或定了不交、只当上下文），不在此列。读历史当一轮上文、压缩、
- * 扩窗的一方都跳过这些，她的回复、工具组、通知与别的记录不跳过
+ * 历史里一到就记下、还没补成最终样子的消息（元数据带 Arrived），时间戳不早于 cut 时可能还在判定、排着或插进这一轮。
+ * agent 读上文时用开轮时定下的截断点，压缩用回合记录里的截断点。向量记忆的被动扩窗用第一条输入的位置，
+ * 它可能早于这一轮的截断点，因此可能少带已判完但仍带 Arrived 的邻居。
  */
 export function afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number): boolean {
   return m.metadata?.[WellKnownMetadataKeys.Arrived] === true && (m.timestamp ?? 0) >= cut;
@@ -953,7 +947,7 @@ export const WellKnownMetadataKeys = {
 export interface TurnRecord {
   outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error';
   source?: string;
-  /** 这一轮的截断点：第一条输入的位置（{@link placeOf}）。会话历史里早于它到的话都已交给过她或定了不交（见 {@link settledBefore}） */
+  /** agent 定下的截断点，不早于第一条输入的位置和同一会话此前各轮的截断点。早于它到的话都已交给过她或定了不交 */
   from: number;
 }
 
@@ -1031,7 +1025,7 @@ const KIND_PREFIX = new Map<string, string>([
  * 未知 role 一律回落为 'system'，避免任何漏网造成 provider 报错。
  */
 export function toLLMRole(role: MessageRole): WellKnownRole {
-  if (role === 'system' || role === 'user' || role === 'assistant' || role === 'tool') {
+  if (role === 'user' || role === 'assistant' || role === 'tool') {
     return role as WellKnownRole;
   }
   return 'system';

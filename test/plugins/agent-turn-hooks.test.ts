@@ -233,6 +233,37 @@ describe('agent:llm:before 带这一轮的中止信号', () => {
 });
 
 describe('回合结束与提示词贡献带这一轮的输入', () => {
+  it('委派消息的发起轮随同一份输入交给提示贡献，归档不带发起轮', async () => {
+    const { host, history } = await start();
+    const sessionId = 'test:delegation';
+    const fromTurn = { platform: 'webui', people: [{ platform: 'webui', userId: 'u' }] };
+    let inputs: readonly TurnInput[] | undefined;
+    host.hooks.use.middleware('agent:turn:before', async (data, next) => {
+      inputs = data.inputs;
+      await next();
+    });
+    const views: PromptContributionView[] = [];
+    host.contributions.use.contribute('agent:prompt', {
+      id: 'delegation',
+      anchor: 'context',
+      build(view) {
+        views.push(view);
+        return null;
+      },
+    });
+    await host.agent.use.handleMessage({
+      sessionId,
+      platform: 'webui',
+      source: 'subagent:task',
+      triggerType: 'proactive',
+      fromTurn,
+      content: '任务',
+    });
+    expect(views[0].inputs).toBe(inputs);
+    expect(views[0].inputs[0].message.fromTurn).toEqual(fromTurn);
+    expect(JSON.stringify(await history(sessionId))).not.toContain('fromTurn');
+  });
+
   it('agent:turn:after 与贡献的视图带 inputs：inputs[0].message 是入站的那条，archived 是归档的那一条；不带旧的几项', async () => {
     const { host, history } = await start();
     const sessionId = 'test:turn-inputs';

@@ -19,19 +19,6 @@ import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 import { registerHubs } from './hubs.js';
 
-export function holdStep() {
-  const entered = deferred();
-  const gate = deferred();
-  return {
-    entered: entered.promise,
-    wait() {
-      entered.resolve();
-      return gate.promise;
-    },
-    release: gate.resolve,
-  };
-}
-
 /** 固定本地时间，用户行的预期值独立于生产代码的时间格式化 */
 export const BASE_TIMESTAMP = new Date(2001, 0, 2, 3, 4).getTime();
 export const userLine = (content: Message['content'], time = '03:04') => `用户: (2001/1/2 ${time}) ${content}`;

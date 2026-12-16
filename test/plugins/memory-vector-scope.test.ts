@@ -6,12 +6,12 @@ import { ACCESS_UNKNOWN, type AccessVerdict, sessionManager } from '../../packag
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';

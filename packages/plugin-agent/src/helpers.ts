@@ -212,7 +212,7 @@ export function describeLLMFailure(
   wanted?: { provider?: string; model?: string },
 ): TextRef {
   if (available.length === 0) return t('llmNone');
-  if (wanted?.provider && wanted?.model) {
+  if (wanted?.provider && wanted.model) {
     // 只列前 LIST_MAX 个：这条文案会**发进聊天**，而 ollama 是自动发现本机全部模型逐个注册
     // entry 的——实测 40 个模型拼出 1874 字符，且每条消息都发一次。截断后给出总数，
     // 想看全的去 `/model`。

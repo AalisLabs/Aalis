@@ -2,12 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PromptContributionView } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { App, definePlugin, logger } from '../../packages/core/src/index.js';
-import {
-  assemblePromptContributions,
-  type PromptAssemblyCaps,
-} from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

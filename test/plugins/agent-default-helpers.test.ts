@@ -228,8 +228,7 @@ describe('describeLLMFailure — 让 LLM 解析失败可诊断', () => {
     expect(s).toContain('model-4 等 40 个（用 /model 查看全部）');
   });
 
-  it('只给提供者时不拼接完整模型引用', () => {
-    const s = explain(['x/y'], { provider: '@aalis/plugin-llm-deepseek' });
-    expect(s).not.toContain('配置指向');
+  it('只给提供者或模型时不拼接完整模型引用', () => {
+    for (const ref of [{ provider: 'p' }, { model: 'm' }]) expect(explain(['x/y'], ref)).not.toContain('配置指向');
   });
 });

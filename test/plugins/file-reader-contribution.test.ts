@@ -17,10 +17,7 @@ import {
 } from '../../packages/api-storage/src/index.js';
 import { type ToolService, toolFailed, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
-import {
-  assemblePromptContributions,
-  type PromptAssemblyCaps,
-} from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -38,6 +35,7 @@ import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';

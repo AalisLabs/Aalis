@@ -27,6 +27,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { holdStep } from '../helpers/hold-step.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 的五项按会话设置（模型、深度思考、新消息进来的方式、最大工具迭代、历史条数上限）：字段写在 agent 的 configSchema 上，
@@ -113,7 +114,7 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
   const host = app.bind({ agent: agentService, tools, events, services, sessionManager });
   let executed = 0;
   /** 探针执行时停住，直到放行 */
-  let probeHold: { entered: () => void; release: Promise<void> } | undefined;
+  let probeHold: ReturnType<typeof holdStep> | undefined;
   if (settings)
     host.tools.use.register({
       policy: { level: 0, confirm: false },
@@ -125,10 +126,7 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
         executed++;
         const hold = probeHold;
         probeHold = undefined;
-        if (hold) {
-          hold.entered();
-          await hold.release;
-        }
+        if (hold) await hold.wait();
         return 'ok';
       },
     });
@@ -152,11 +150,8 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
     executed: () => executed,
     /** 下一次探针执行停住：entered 在它进来时落定，release 放行 */
     holdProbe() {
-      let entered!: () => void;
-      let release!: () => void;
-      const reached = new Promise<void>(resolve => (entered = resolve));
-      probeHold = { entered, release: new Promise<void>(resolve => (release = resolve)) };
-      return { entered: reached, release };
+      probeHold = holdStep();
+      return probeHold;
     },
     toolTurns(on: boolean) {
       toolTurns = on;
@@ -227,6 +222,7 @@ describe('每一轮按会话读', () => {
     await s.set('s1', 'llm', ref('b'));
     const joined = s.ask('s1');
     await new Promise(resolve => setImmediate(resolve));
+    expect(s.sent).toHaveLength(1);
     probe.release();
     await Promise.all([first, joined]);
     expect(

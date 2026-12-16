@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { within } from '../helpers/settling.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -75,10 +76,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];
 
-    let enteredResolve!: () => void;
-    const entered = new Promise<void>(resolve => {
-      enteredResolve = resolve;
-    });
+    const entered = deferred();
     let contributionAborted = false;
     let hangContribution = true;
 
@@ -93,7 +91,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
           build: (view: PromptContributionView) => {
             if (!hangContribution) return 'RECOVERED-CONTEXT';
             return new Promise<string>((_resolve, reject) => {
-              enteredResolve();
+              entered.resolve();
               view.signal?.addEventListener(
                 'abort',
                 () => {
@@ -136,7 +134,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
       userId: 'u1',
       sessionType: 'private',
     });
-    await entered;
+    await entered.promise;
     agent.abort(sessionId);
     await turn;
 
@@ -247,14 +245,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
 
 describe('plugin-agent 提交点前被中止的回合不落库、不外发', () => {
   async function bootWithReplyGate(responses: { content: string }[]) {
-    let enteredResolve!: () => void;
-    const entered = new Promise<void>(resolve => {
-      enteredResolve = resolve;
-    });
-    let releaseGate!: () => void;
-    const gate = new Promise<void>(resolve => {
-      releaseGate = resolve;
-    });
+    const gate = holdStep();
     let gated = 0;
     const outcomes: string[] = [];
     const gatePlugin = definePlugin({
@@ -263,10 +254,7 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
       apply({ hooks }) {
         // 只卡第一次进入（第一个回合）；之后的回合直接放行
         hooks.use.middleware('agent:reply:before', async (_data, next) => {
-          if (gated++ === 0) {
-            enteredResolve();
-            await gate;
-          }
+          if (gated++ === 0) await gate.wait();
           await next();
         });
         hooks.use.middleware('agent:turn:after', async (data, next) => {
@@ -298,7 +286,7 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
     });
     const assistantHistory = async (sessionId: string) =>
       (await host.memory.use.getHistory(sessionId, 50)).filter(m => m.role === 'assistant').map(m => m.content);
-    return { app, host, entered, release: () => releaseGate(), outcomes, seen, assistantHistory };
+    return { app, host, entered: gate.entered, release: gate.release, outcomes, seen, assistantHistory };
   }
 
   it('手动停止落在流结束之后：只发 stream done，历史无回复，outcome=aborted', async () => {

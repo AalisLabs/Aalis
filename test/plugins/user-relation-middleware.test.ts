@@ -3,7 +3,6 @@ import type { TurnInput } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { App, logger } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerRelationContribution } from '../../packages/plugin-user-relation/src/middleware.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
@@ -11,6 +10,7 @@ import { RelationStore } from '../../packages/plugin-user-relation/src/store.js'
 import type { EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { turnInput } from '../fixtures/turn-input.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

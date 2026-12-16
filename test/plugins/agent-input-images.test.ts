@@ -3,7 +3,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks, type MiddlewareFn } from '../../packages/api-hooks/src/index.js';
-import { type ChatModelRequest, LLMCapabilities } from '../../packages/api-llm/src/index.js';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
@@ -28,7 +28,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { recordingLogger, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
-import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { callTool, StepModel, stepModelPlugin, VisionModel } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -64,16 +64,6 @@ afterEach(async () => {
   for (const release of gates.splice(0)) release();
   for (const app of apps.splice(0)) await app.stop();
 });
-
-/** 能亲眼看图的主模型替身 */
-class VisionModel extends StepModel {
-  override readonly capabilities = [
-    LLMCapabilities.Chat,
-    LLMCapabilities.ToolCalling,
-    LLMCapabilities.Streaming,
-    LLMCapabilities.Vision,
-  ];
-}
 
 const image = (name: string): MessageAttachment => ({ kind: 'image', data: `data:/images/webui-local-1/${name}.jpg` });
 const voice = (name: string): MessageAttachment => ({ kind: 'audio', data: `data:/audio/webui-local-1/${name}.ogg` });

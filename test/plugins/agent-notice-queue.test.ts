@@ -13,6 +13,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -61,16 +62,13 @@ async function boot() {
   }
   const host = app.bind({ tools, agent: agentService, hooks });
   const held: ToolCallContext[] = [];
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => {
-    release = resolve;
-  });
+  const gate = deferred();
   host.tools.use.register({
     definition: holdDefinition,
     handler: async (_args, ctx) => {
       held.push(ctx);
       await Promise.race([
-        gate,
+        gate.promise,
         new Promise<void>(resolve => ctx.signal?.addEventListener('abort', () => resolve(), { once: true })),
       ]);
       return 'held';
@@ -82,7 +80,7 @@ async function boot() {
     turns.push({ source: data.inputs[0].message.source, outcome: data.outcome });
     await next();
   });
-  return { agent: host.agent.use, held, release, turns };
+  return { agent: host.agent.use, held, release: gate.resolve, turns };
 }
 
 const OWNER = { platform: 'webui', userId: 'console' };

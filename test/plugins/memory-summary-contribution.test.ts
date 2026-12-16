@@ -4,12 +4,13 @@ import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import { LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
-import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { anchorProbe, registerHubs } from '../fixtures/hubs.js';
-import { fakeSummaryLLM, holdStep, setupSummary } from '../fixtures/memory-summary.js';
+import { fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 摘要落库的 namespace（与插件内 SummaryStore 约定一致，经 memory 服务公开面种入） */

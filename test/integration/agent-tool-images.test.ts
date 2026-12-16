@@ -96,12 +96,17 @@ async function runTurn(vision: boolean) {
 
   await host.agent.use.handleMessage({
     content: '看图',
+    attachments: [{ kind: 'image', data: IMG }],
     sessionId: SESSION,
     platform: 'test',
     userId: 'u1',
     sessionType: 'private',
   });
   const history = (await host.memory.use.getHistory(SESSION, 50)) ?? [];
+  await host.agent.use.followUp(SESSION, {
+    purpose: '摘要',
+    compose: () => ({ prompt: '概括', maxTokens: 100 }),
+  });
   await app.stop();
   return { recorder, hookResult, history, saved, seenCtx, llmAccepts };
 }
@@ -109,7 +114,7 @@ async function runTurn(vision: boolean) {
 describe('工具结果携图：agent 工具循环接线', () => {
   it('能看图的模型：images 随 tool 消息进入下一次请求且不跨轮累积；hook 只见文本；落库实参不带 images；acceptsImages 为 true', async () => {
     const { recorder, hookResult, history, saved, seenCtx, llmAccepts } = await runTurn(true);
-    expect(recorder.length, 'mock LLM 应被调三次：两轮工具调用 + 收尾').toBeGreaterThanOrEqual(3);
+    expect(recorder, '模型依次执行两轮工具调用、收尾和追问').toHaveLength(4);
     // 第二次请求：call-1 的 tool 消息带图
     const r1 = recorder[1].messages.find(m => m.role === 'tool' && m.toolCallId === 'call-1');
     expect(r1?.content).toBe('{"ok":true}');
@@ -119,6 +124,10 @@ describe('工具结果携图：agent 工具循环接线', () => {
     const r2b = recorder[2].messages.find(m => m.role === 'tool' && m.toolCallId === 'call-2');
     expect(r2a?.images).toBeUndefined();
     expect(r2b?.images).toEqual([IMG]);
+    const followUp = recorder[3].messages.filter(m => m.role === 'tool');
+    expect(followUp.map(m => m.toolCallId)).toEqual(['call-1', 'call-2']);
+    expect(followUp.every(m => !m.images)).toBe(true);
+    expect(recorder[3].messages.find(m => m.role === 'user')?.images).toEqual([IMG]);
 
     expect(hookResult).toBe('{"ok":true}');
     expect(seenCtx?.acceptsImages).toBe(true);

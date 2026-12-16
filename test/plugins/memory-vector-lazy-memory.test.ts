@@ -10,14 +10,12 @@ import {
   vectorstore,
 } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
-import {
-  assemblePromptContributions,
-  type PromptAssemblyCaps,
-} from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { assemblePromptContributions } from '../fixtures/prompt-assembly.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';

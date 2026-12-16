@@ -88,18 +88,19 @@ function isDirective(m: Message): boolean {
 }
 
 /** 各锚位在 messages 中的插入位置；返回 -1 = 本轮弃置该槽 */
-function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): number {
+function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[], history: ReadonlySet<Message>): number {
   switch (anchor) {
     case 'identity':
       return messages.findIndex(m => m.role === 'system') + 1;
     case 'knowledge':
     case 'context': {
-      // 头部 system 区末尾：第一条非 system 或第一条本轮块（易变块、指令块）之前，历史为空时
+      // 头部 system 区末尾：第一条历史、非 system 或本轮块（易变块、指令块）之前，历史为空时
       // 也落在本轮诸块之前。顺序靠 ANCHOR_ORDER 串行插入保证：knowledge 先落位，context 再
       // 定位时自然排在其后。
       const idx = messages.findIndex(
         m =>
           m.role !== 'system' ||
+          history.has(m) ||
           m.metadata?.injector === VOLATILE_INJECTOR ||
           m.metadata?.injector === 'system-other' ||
           m.metadata?.injector === 'focus-guidance' ||
@@ -125,16 +126,20 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): num
 }
 
 /** 已登记贡献的排位：锚位在 ANCHOR_ORDER 里的次序，与它在 collect 结果（全局键序）里的次序 */
-type Rank = { readonly anchor: number; readonly order: number };
+type Rank = { readonly anchor: number; readonly order: number; readonly spec: PromptContribution };
 
 /**
- * 一份贡献（全局键 key，已在 ranks 里）的落点，与 messages 里已落位的块对齐：同一锚位已有块时排在第一个排位比它大的之前，没有更大的就在这一锚位最后一块
+ * 一份贡献（排位 rank）的落点，与 messages 里已落位的块对齐：同一锚位已有块时排在第一个排位比它大的之前，没有更大的就在这一锚位最后一块
  * 之后；这一锚位还没有块时取 anchorInsertAt，已落位的后面几个锚位的块在那之前时排在它们之前。一次组装里各块依次放下，
  * 与整槽一起放的结果相同；回合中途补进来的块落在下一轮重新组装时它会在的位置，头部的缓存只在补进来的那一次断。
  * 返回 -1 = 本轮弃置
  */
-function placeOf(key: string, messages: readonly Message[], ranks: ReadonlyMap<string, Rank>): number {
-  const rank = ranks.get(key)!;
+function placeOf(
+  rank: Rank,
+  messages: readonly Message[],
+  ranks: ReadonlyMap<string, Rank>,
+  history: ReadonlySet<Message>,
+): number {
   let afterSame = -1;
   let laterAnchor = -1;
   for (let i = 0; i < messages.length; i++) {
@@ -147,7 +152,7 @@ function placeOf(key: string, messages: readonly Message[], ranks: ReadonlyMap<s
     } else if (placed.anchor > rank.anchor && laterAnchor < 0) laterAnchor = i;
   }
   if (afterSame >= 0) return afterSame;
-  const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages);
+  const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages, history);
   return laterAnchor >= 0 && laterAnchor < at ? laterAnchor : at;
 }
 
@@ -163,6 +168,8 @@ export async function assemblePromptContributions(
   caps: PromptAssemblyCaps,
   data: {
     messages: Message[];
+    /** 历史可能以系统记录开头，稳定贡献仍放在历史之前。 */
+    history: ReadonlySet<Message>;
     sessionId?: string;
     platform?: string;
     dryRun?: boolean;
@@ -184,13 +191,14 @@ export async function assemblePromptContributions(
   },
 ): Promise<void> {
   opts?.signal?.throwIfAborted();
-  const entries = caps.contributions.use.collect('agent:prompt');
   const { messages } = data;
   // 标记随块保留，来源已撤回、这一次 collect 里没有它时也能移走。
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'system' && messages[i].metadata?.refreshPrompt === true) messages.splice(i, 1);
   }
-  const pending = entries.filter(e => !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key));
+  const pending = caps.contributions.use
+    .collect('agent:prompt')
+    .filter(e => !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key));
   if (pending.length === 0) return;
 
   const view: PromptContributionView = {
@@ -199,13 +207,11 @@ export async function assemblePromptContributions(
     inputs,
     dryRun: data.dryRun === true,
     contextWindow: data.contextWindow,
-    // 浅拷贝快照：build 是并行执行的，把活数组递进去，某个 build 若强转
-    // readonly 去 splice 会与其他 build 的读跨 await 竞态（旧串行中间件无此
-    // 窗口）。快照杀掉数组层竞态；消息对象本身不深拷贝——与旧时代同信任级。
+    // 各贡献共享同一份只读快照。浅拷贝隔开组装器的原数组，消息对象仍共享。
     messages: [...messages],
   };
 
-  type Built = { rebuildEachCall?: true; key: string; anchor: PromptAnchor; blocks: string[] };
+  type Built = { key: string; spec: PromptContribution; blocks: string[] };
   const timeoutMs = opts?.buildTimeoutMs;
   const built = (
     await Promise.all(
@@ -220,7 +226,7 @@ export async function assemblePromptContributions(
           );
           if (out == null) return null;
           const blocks = (typeof out === 'string' ? [out] : out).filter(b => b.length > 0);
-          return blocks.length > 0 ? { key, anchor: spec.anchor, blocks, rebuildEachCall: spec.rebuildEachCall } : null;
+          return blocks.length > 0 ? { key, spec, blocks } : null;
         } catch (err) {
           opts?.signal?.throwIfAborted();
           caps.logger.use.warn(`agent:prompt 贡献 "${key}" 构建失败（本轮缺席）:`, err);
@@ -233,14 +239,18 @@ export async function assemblePromptContributions(
   opts?.signal?.throwIfAborted();
 
   const ranks = new Map<string, Rank>();
-  entries.forEach(({ key, spec }, order) => {
+  // 并行构建期间来源可以撤回或替换贡献。落位时只认此刻仍登记在原键上的那份 spec。
+  caps.contributions.use.collect('agent:prompt').forEach(({ key, spec }, order) => {
     const anchor = ANCHOR_ORDER.indexOf(spec.anchor);
-    if (anchor >= 0) ranks.set(key, { anchor, order });
+    if (anchor >= 0) ranks.set(key, { anchor, order, spec });
   });
   for (const anchor of ANCHOR_ORDER) {
     // pending 继承 collect 的键序 → 槽内自然按全局键码元序
-    for (const { key, blocks, rebuildEachCall } of built.filter(r => r.anchor === anchor)) {
-      const insertAt = placeOf(key, messages, ranks);
+    for (const { key, blocks, spec } of built) {
+      if (spec.anchor !== anchor) continue;
+      const rank = ranks.get(key);
+      if (rank?.spec !== spec) continue;
+      const insertAt = placeOf(rank, messages, ranks, data.history);
       if (insertAt < 0) {
         caps.logger.use.debug(`agent:prompt 锚位 "${anchor}" 本轮无落点，弃置贡献 "${key}"`);
         continue;
@@ -252,7 +262,7 @@ export async function assemblePromptContributions(
           (content): Message => ({
             role: 'system',
             content,
-            metadata: { injector: key, ...(rebuildEachCall && { refreshPrompt: true }) },
+            metadata: { injector: key, ...(spec.rebuildEachCall && { refreshPrompt: true }) },
           }),
         ),
       );
@@ -261,8 +271,8 @@ export async function assemblePromptContributions(
 
   // 锚位拼错（PromptAnchor 是编译期联合，JS 侧第三方可传任意串）会让产物无声
   // 蒸发：既不物化、键也不落，下一轮还会重跑 build。点名报出，别让它静默。
-  const stray = built.filter(r => !ANCHOR_ORDER.includes(r.anchor));
+  const stray = built.filter(r => !ANCHOR_ORDER.includes(r.spec.anchor));
   for (const r of stray) {
-    caps.logger.use.warn(`agent:prompt 贡献 "${r.key}" 的 anchor "${r.anchor}" 不是合法锚位，本轮产物已丢弃`);
+    caps.logger.use.warn(`agent:prompt 贡献 "${r.key}" 的 anchor "${r.spec.anchor}" 不是合法锚位，本轮产物已丢弃`);
   }
 }

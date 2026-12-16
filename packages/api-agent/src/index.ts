@@ -29,7 +29,7 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  * - 输入在进入一轮时经 message-archive 归档（archiveIncoming 带这一轮的回合 id 与进入方式，记成登记的键 TurnId、TurnEntry；
  *   经 arrive 一到就记下的只补那一条，不带回合）。下文的「归档」都指经 archiveIncoming 记下或补完；一到就记下的那一条之后被放掉、
  *   丢掉或拦下时照样留在历史里。每一轮在 agent:turn:after 之前写一条回合记录（登记的键 TurnRecord：结局、来源与截断点，截断点是
- *   这一轮第一条输入的位置，schema-message 的 placeOf），记在最后落库的那条回复上，没有落库回复的一轮另落一条带回合 id、它与这一轮
+ *   这一轮第一条输入的位置与同一会话此前截断点中较晚的一个），记在最后落库的那条回复上，没有落库回复的一轮另落一条带回合 id、它与这一轮
  *   时间线的事件标记。会话服务按这两样还原时间线：不交回合时，输入不归进这一轮；不写回合记录时，历史里没有这一轮的结局与来源，压缩找不到
  *   截断点、不压一到就记下的话。读会话历史当这一轮的上文时跳过截断点之后一到就记下、还没补成最终样子的各条（schema-message 的
  *   afterCut：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。被停下或被
@@ -88,7 +88,7 @@ export interface AgentService {
   assignModel(sessionId: string, model: ModelRef): Promise<void>;
 
   /**
-   * 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样）接上那次的回复，末尾接一条用户消息，
+   * 接着这个会话的上下文问一句：用这个会话最近一次发给模型的请求（模型、消息、工具定义原样，工具结果的图片除外）接上那次的回复，末尾接一条用户消息，
    * 这一次不许调工具，返回模型的回复。最近一次请求用不上时（还没发过、重启过、之后会话的历史结构变了、会话的模型换了）按下一轮的
    * 组法现组一份（同 token:request 的快照），这时只有开头能命中缓存。末尾那条用户消息由 compose 按这次请求写出。不记用量事件
    * （token:usage）。模型失败、在输出上限处停下照实交回 finishReason，由调用方判
@@ -257,7 +257,7 @@ declare module '@aalis/api-hooks' {
  *
  * - `identity`：紧贴首条 system（persona）之后。你是谁 / 对话者是谁
  *   （行为准则等低频变动的身份材料）。
- * - `knowledge`：头部 system 区末尾（第一条非 system 或第一条本轮块之前，历史
+ * - `knowledge`：头部 system 区末尾（第一条历史或本轮块之前，历史
  *   为空时同样在本轮诸块之前），先于 context。可用能力与操作知识
  *   （技能清单、已激活技能正文）。
  * - `context`：头部 system 区末尾，居 knowledge 之后。**会话级稳定**的对话
