@@ -92,13 +92,13 @@ import { stripLeakedSpecialTokens, truncateChars } from '@aalis/util-text-normal
 import {
   buildFocusGuidance,
   describeLLMFailure,
-  estimateHistoryTokens,
   estimateTokens,
   estimateToolTokens,
   formatToolArgsForLog,
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
   interruptedNote,
+  outputRoom,
   parseToolArguments,
   queuedNote,
   readHistory,
@@ -189,11 +189,13 @@ function noticeUrls(text: string): string[] {
     let i = end;
     for (; i < text.length; i++) {
       const c = text[i];
-      if (/[\s<>[\]"'`*“”‘’，。！？；、（）]/u.test(c)) break;
+      if (/[\s<>[\]"'`“”‘’，。！？；、（）]/u.test(c)) break;
+      if (c === '*' && !/[\w.~:/?#@!$%&+,;=-]/u.test(text[i + 1] ?? '')) break;
       if (c === '(') depth++;
       if (c === ')' && --depth < 0) break;
       if (depth === 0) end = i + 1;
     }
+    while (/[.!;:]/u.test(text[end - 1])) end--;
     if (end > scheme.lastIndex) urls.push(text.slice(match.index, end));
     scheme.lastIndex = i;
   }
@@ -209,6 +211,8 @@ function withoutToolImages(message: Message): Message {
 function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
   return llm.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 }
+
+const nonSystem = (m: Message) => m.role !== 'system';
 
 /** 这条输入带图 */
 const hasImage = (message: IncomingMessage): boolean => message.attachments?.some(a => a.kind === 'image') === true;
@@ -241,16 +245,7 @@ function noticeBody({ content, hostNotice }: IncomingMessage): string {
   return `[宿主通知]\n${content}${hostNotice?.untrusted ? `\n\n${hostNotice.untrusted}` : ''}`;
 }
 
-/**
- * 硬裁剪的结果：trimmed 为进入了硬裁剪：入口估算超过了预算（不一定真裁掉了内容），或历史超过它的可用量、丢了一段；没改动的消息
- * 是原来的对象
- */
-interface TrimmedMessages {
-  messages: Message[];
-  trimmed: boolean;
-}
-
-/** 一条 token:usage 的素材：事件里直传的字段，加发出的（快照是组好的）消息与工具定义 */
+/** 一条 token:usage 的素材：事件里直传的字段，加发出的（快照是组好的）消息与工具定义估算量 */
 type UsageReport = Pick<
   TokenUsageEvent,
   | 'sessionId'
@@ -265,7 +260,7 @@ type UsageReport = Pick<
   | 'historyLimit'
 > & {
   messages: Message[];
-  tools: ToolDefinition[];
+  toolDefsTokens: number;
   /** 模型服务返回的这次调用的输入 token；没有返回时与快照缺省，按消息与工具定义估算 */
   promptTokens?: number;
 };
@@ -297,7 +292,7 @@ class DefaultAgent implements AgentService {
   private readonly promptBuildTimeoutMs: number;
   /** 单条工具结果（按 token 估）占上下文窗口的最大比例 (0~1)，超出则截断 */
   private toolResultMaxRatio: number;
-  /** 裁剪触发比例 (0~1)：裁剪预算按上下文长度乘它再扣输出预留，见 computeTokenBudget */
+  /** 裁剪触发比例 (0~1)，见 computeTokenBudget */
   private trimThresholdRatio: number;
 
   /** 各会话的通道：在跑的一轮、待插入与排队的输入（见 session-queue.ts）。停机由 run() 直接经它停，清消息历史经 clearing */
@@ -490,7 +485,7 @@ class DefaultAgent implements AgentService {
     const messages = last?.reply ? [...last.messages, last.reply] : request.messages;
     const { tools } = request;
     const outputCap = Math.min(getModelMaxOutput(llm), Math.floor(llm.contextLength / 4));
-    const room = llm.contextLength - estimateTokens(messages) - estimateToolTokens(tools) - outputCap;
+    const room = outputRoom(llm.contextLength, messages, estimateToolTokens(tools)) - outputCap;
     const history = messages.flatMap(m => {
       if (last?.notice && m.metadata?.injector === WellKnownKinds.HostNotice) return last.notice;
       return m.timestamp === undefined ? [] : m;
@@ -1146,31 +1141,27 @@ class DefaultAgent implements AgentService {
         }
         return data;
       };
-      const firstCall = await nextCall();
 
       /** 本回合到目前为止经过了硬裁剪：首次调用的裁剪结果写回底稿，之后各次调用都在它上面追加 */
       let turnTrimmed = false;
       /** 首次调用的硬裁剪从底稿里去掉的历史与工具结果：之后各次调用按底稿估算没裁剪的量时补回 */
       let trimmedFromBase = 0;
-      /**
-       * 硬裁剪这次要发出的列表（按 buildMessages 交出的消息对象认出历史），删了消息时记一行日志；untrimmedHistory 按没经过
-       * 硬裁剪的列表估算
-       */
-      const trimForCall = (list: Message[]) => {
-        const sent = this.trimMessages(list, tokenBudget, contextLength, built.history);
-        if (sent.messages.length < list.length) {
-          this.logger.info(`上下文硬裁剪: session=${sessionId}, ${list.length} → ${sent.messages.length} 条消息`);
+      const trimForCall = ({ messages, tools }: { messages: Message[]; tools: ToolDefinition[] }) => {
+        const sent = this.trimMessages(messages, tokenBudget, contextLength, built.history, tools);
+        if (sent.messages.length < messages.length) {
+          this.logger.info(`上下文硬裁剪: session=${sessionId}, ${messages.length} → ${sent.messages.length} 条消息`);
         }
         turnTrimmed ||= sent.trimmed;
-        return { messages: sent.messages, untrimmedHistory: estimateHistoryTokens(list) + trimmedFromBase };
+        sent.untrimmedHistory += trimmedFromBase;
+        return sent;
       };
 
       // 裁剪消息以确保不超过上下文窗口；裁剪结果写回，作为之后各次调用的底稿
-      const firstSent = trimForCall(firstCall.messages);
-      if (turnTrimmed) trimmedFromBase = firstSent.untrimmedHistory - estimateHistoryTokens(firstSent.messages);
+      const firstSent = trimForCall(await nextCall());
       base = firstSent.messages;
+      if (turnTrimmed) trimmedFromBase = firstSent.untrimmedHistory - estimateTokens(base.filter(nonSystem));
 
-      this.logger.debug(`LLM 请求: ${base.length} 条消息, ${firstCall.tools.length} 个工具, maxTokens=${maxTokens}`);
+      this.logger.debug(`LLM 请求: ${base.length} 条消息, ${firstSent.tools.length} 个工具, maxTokens=${maxTokens}`);
 
       const t0 = Date.now();
       // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据。
@@ -1178,11 +1169,11 @@ class DefaultAgent implements AgentService {
         completionTokens: 0,
       };
       let remembered: LastRequest | undefined;
-      const requestModel = async (sent: ReturnType<typeof trimForCall>, tools: ToolDefinition[]) => {
+      const requestModel = async ({ tools, ...sent }: ReturnType<typeof trimForCall>) => {
         signal.throwIfAborted();
         const { messages } = sent;
         // 硬裁剪保留本轮输入和最后一组调用。连这部分也放不下时，停止请求并说明原因。
-        const room = contextLength - estimateTokens(messages) - estimateToolTokens(tools);
+        const room = outputRoom(contextLength, messages, sent.toolDefsTokens);
         if (room < 1) throw new TextError(t('contextFull', { limit: contextLength }));
 
         const requested = Math.min(room, maxTokens);
@@ -1199,11 +1190,8 @@ class DefaultAgent implements AgentService {
           turnId,
           contextWindow: contextLength,
           maxTokens: requested,
-          tokenBudget,
-          messages,
-          tools,
+          ...sent,
           trimmed: turnTrimmed,
-          untrimmedHistory: sent.untrimmedHistory,
           historyMessages,
           historyLimit,
           promptTokens: response.usage?.promptTokens,
@@ -1225,7 +1213,7 @@ class DefaultAgent implements AgentService {
         turnSegments.push(...response.segments);
         return response;
       };
-      const firstResult = await requestModel(firstSent, firstCall.tools);
+      const firstResult = await requestModel(firstSent);
       /** 这一次模型回复里各工具调用在生成进度里配好的 callId 与工具名，按调用的位置 */
       let generating = firstResult.generating;
 
@@ -1487,10 +1475,9 @@ class DefaultAgent implements AgentService {
         }
         savedGroups = true;
 
-        const next = await nextCall();
-        const nextSent = trimForCall(next.messages);
+        const nextSent = trimForCall(await nextCall());
         const tN = Date.now();
-        const nextResult = await requestModel(nextSent, next.tools);
+        const nextResult = await requestModel(nextSent);
 
         response = nextResult;
         generating = nextResult.generating;
@@ -1529,9 +1516,7 @@ class DefaultAgent implements AgentService {
         await this.caps.hooks.use.run('agent:reply:before', responseData);
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
         const replyLinks = reportOnly ? noticeUrls(responseData.content) : [];
-        const missingLink = noticeLinks.some(
-          link => !replyLinks.some(candidate => candidate === link || candidate.replace(/[.!;:]+$/u, '') === link),
-        );
+        const missingLink = noticeLinks.some(link => !replyLinks.includes(link));
         if (attemptedTools || (reportOnly && (!responseData.content.trim() || missingLink))) {
           responseData.content = '';
           responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : 'retryToolCallRejected');
@@ -1565,7 +1550,7 @@ class DefaultAgent implements AgentService {
           content: responseData.retryFeedback ?? '上一次回复未能通过格式校验，请严格按照系统提示中规定的格式重新输出。',
         });
         await assemble();
-        const retryResult = await requestModel(trimForCall(base), []);
+        const retryResult = await requestModel(trimForCall({ messages: base, tools: [] }));
         response = retryResult;
         rawLlmContent = retryResult.content;
 
@@ -1892,12 +1877,12 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 裁剪预算 = 上下文长度 × trimThresholdRatio − 最大输出 token − 512 安全余量（下限 1024）。
+   * 消息和工具定义共用的额度 = 上下文长度 × trimThresholdRatio − 最大输出 token − 512 安全余量。
    * trimThresholdRatio < 1 可提前触发裁剪，默认 1.0 = 用满扣除输出预留后的可用窗口。
    * 真实回合与 token:request 快照共用，两处的预算口径因此一致。
    */
   private computeTokenBudget(contextLength: number, maxTokens: number): number {
-    return Math.max(1024, Math.floor(contextLength * this.trimThresholdRatio) - maxTokens - 512);
+    return Math.floor(contextLength * this.trimThresholdRatio) - maxTokens - 512;
   }
 
   /** 系统提示末尾写明本轮模型。模型与人设等输入不变时，这条消息保持不变。 */
@@ -1914,7 +1899,7 @@ class DefaultAgent implements AgentService {
    * agent:llm:before（与真实回合同序，先物化贡献块再跑拦截链），再与真实回合一样过硬裁剪。不在回合里：没有输入，各贡献按没有输入
    * 处理；干跑，昂贵的注入者（向量检索、档案加载）据此跳过副作用。交回一条用量的素材，消息与拆分都按裁剪之后的算
    */
-  async snapshot(sessionId: string, platform: string, historyLimit: number, llm: LLMModel): Promise<UsageReport> {
+  async snapshot(sessionId: string, platform: string, historyLimit: number, llm: LLMModel) {
     const contextLength = llm.contextLength;
     const maxTokens = getModelMaxOutput(llm);
     const tokenBudget = this.computeTokenBudget(contextLength, maxTokens);
@@ -1947,17 +1932,12 @@ class DefaultAgent implements AgentService {
       },
     );
     await this.caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
-    const sent = this.trimMessages(llmBeforeData.messages, tokenBudget, contextLength, past);
     return {
       sessionId,
       platform,
       contextWindow: contextLength,
       maxTokens,
-      tokenBudget,
-      messages: sent.messages,
-      tools: llmBeforeData.tools,
-      trimmed: sent.trimmed,
-      untrimmedHistory: estimateHistoryTokens(llmBeforeData.messages),
+      ...this.trimMessages(llmBeforeData.messages, tokenBudget, contextLength, past, llmBeforeData.tools),
       historyMessages: history.count,
       historyLimit,
     };
@@ -1976,7 +1956,7 @@ class DefaultAgent implements AgentService {
       maxTokens,
       tokenBudget,
       messages,
-      tools,
+      toolDefsTokens,
       trimmed,
       untrimmedHistory,
       historyMessages,
@@ -2025,9 +2005,6 @@ class DefaultAgent implements AgentService {
         historyTokens += t;
       }
     }
-
-    // 工具定义的 token 估算
-    const toolDefsTokens = estimateToolTokens(tools);
 
     const systemTokens =
       personaTokens + memorySummaryTokens + memoryVectorTokens + skillsTokens + platformTokens + systemOtherTokens;
@@ -2127,16 +2104,14 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 硬裁剪这次要发出的列表，使估算回到预算内；trimmed 报告进入了硬裁剪：入口估算超过了预算（不一定真裁掉了内容），或历史超过
-   * 它的可用量、丢了一段。不记日志：token:request 的快照同样走这里，删了消息的日志由真实回合的调用点记。没改动的消息原样交出
-   * （同一个对象：首次调用的结果写回底稿之后，history 照样认得出历史），改动的换成副本。
+   * 硬裁剪这次要发出的列表。真实回合在调用点记录删掉的消息条数，token:request 快照不记日志。
+   * 只为改动的消息创建副本，首次调用的结果写回底稿之后，history 仍能认出历史。
    *
    * 列表分三段：头部（历史之前的 system 消息，如人设、技能、摘要）、历史（history 里的消息对象，即
    * 读出、清洗后发出的那段）、本轮（其余：易变块、本轮材料与提示、本轮的输入、本轮追加的工具调用与结果）。依次裁，第 1 步总做，
-   * 之后任一步回到预算内即停：
-   *  1. 历史按 token 成段丢：单位 U = ⌈预算 / 4⌉，历史可用 H = 预算 − 头部 − U（本轮固定留一个单位）；历史超过 H 时（不看本轮
-   *     多大）从第一条起丢到累计第一次达到 ⌈(历史 − H) / U⌉·U 的那一条，切点落在工具调用组中间时组里剩下的结果一起丢（对齐同
-   *     readHistory）。预算和头部不变、历史只追加时，本步切点只在历史跨过一个单位时前移。
+   * 之后消息能放进可用空间就停。
+   *  1. 历史超出可用量时从开头按单位成段丢，给本轮固定留一个单位。切点落在工具调用组中间时，组里剩下的结果一起丢
+   *     （对齐同 readHistory）。工具定义、消息预算和头部不变、历史只追加时，切点只在历史跨过一个单位时前移。
    *  2. 只动本轮追加的：截短过长的工具结果、缩推理内容、把较早的工具调用组压成摘要。历史里的不动（会改开头），超了按第 1 步
    *     整段丢
    *  3. 本轮超过一个单位时仍超：历史接着按同一套单位往后丢，丢到累计第一次达到下一个单位整数倍的那一条（本轮在同一个单位内
@@ -2148,24 +2123,43 @@ class DefaultAgent implements AgentService {
    */
   private trimMessages(
     messages: Message[],
-    budget: number,
+    available: number,
     contextWindow: number,
     history: ReadonlySet<Message>,
-  ): TrimmedMessages {
+    tools: ToolDefinition[],
+  ) {
+    const toolDefsTokens = estimateToolTokens(tools);
+    const messageBudget = Math.max(1024, available - toolDefsTokens);
+    const usage = { tokenBudget: messageBudget + toolDefsTokens, toolDefsTokens };
+    // 工具定义之外至少要放得下一个输出 token，裁剪单位仍按有下限的预算算。
+    const budget = Math.min(messageBudget, contextWindow - toolDefsTokens - 1);
     let result = [...messages];
-    let estimated = estimateTokens(result);
     const directive = (m: Message) => DIRECTIVE_KINDS.includes(String(m.metadata?.injector));
 
     // === 1. 历史按 token 成段丢 ===
-    const unit = Math.ceil(budget / 4);
+    const unit = Math.ceil(messageBudget / 4);
     /** 丢到不少于 tokens 的下一个单位整数倍 */
     const onGrid = (tokens: number) => Math.ceil(tokens / unit) * unit;
+    const past: Message[] = [];
+    let estimated = 0;
+    let untrimmedHistory = 0;
+    const finish = (trimmed = true) => ({ messages: result, tools, trimmed, untrimmedHistory, ...usage });
+    let pastTokens = 0;
     let head = 0;
+    let inHead = true;
     for (const m of result) {
-      if (m.role !== 'system' || history.has(m)) break;
-      head += estimateMsgTokens(m);
+      const tokens = estimateMsgTokens(m);
+      const isPast = history.has(m);
+      const counted = nonSystem(m);
+      estimated += tokens;
+      if (counted) untrimmedHistory += tokens;
+      inHead &&= !counted && !isPast;
+      if (inHead) head += tokens;
+      if (isPast) {
+        past.push(m);
+        pastTokens += tokens;
+      }
     }
-    const past = result.filter(m => history.has(m));
     let cut = 0;
     let dropped = 0;
     /** 从历史开头起丢到累计估算达到 tokens 的那一条（含）；切点落在工具调用组中间时，组里剩下的结果一起丢 */
@@ -2180,9 +2174,8 @@ class DefaultAgent implements AgentService {
       estimated -= dropped - before;
     };
     const room = budget - head - unit;
-    const pastTokens = estimateTokens(past);
     if (pastTokens > room) dropPast(onGrid(pastTokens - room));
-    if (estimated <= budget) return { messages: result, trimmed: cut > 0 };
+    if (estimated <= budget) return finish(cut > 0);
 
     // === 2. 只动本轮追加的，最后一组工具调用（本轮最后一条带调用的 assistant 与紧跟的结果）不动 ===
     const last = new Set<Message>();
@@ -2230,10 +2223,7 @@ class DefaultAgent implements AgentService {
       while (end < result.length && result[end].role === 'tool') end++;
       const outputs = result.slice(i + 1, end);
       const before = estimateTokens([call, ...outputs]);
-      const previews = outputs.map(({ content }) => {
-        const output = content ?? '';
-        return output.length > 100 ? `${output.slice(0, 100)}...` : output;
-      });
+      const previews = outputs.map(({ content }) => truncateChars(content ?? '', 100, '...'));
       const parts = call.toolCalls.map((tc, idx) => `${tc.function.name} → ${previews[idx] ?? '(无结果)'}`);
       const text = `[历史工具调用] ${parts.join(' | ')}`;
       const summary: Message = { role: 'assistant', content: call.content ? `${call.content}\n${text}` : text };
@@ -2243,11 +2233,11 @@ class DefaultAgent implements AgentService {
         estimated -= before - after;
       }
     }
-    if (estimated <= budget) return { messages: result, trimmed: true };
+    if (estimated <= budget) return finish();
 
     // === 3. 本轮超过一个单位：历史接着按单位丢 ===
     dropPast(onGrid(dropped + estimated - budget));
-    if (estimated <= budget) return { messages: result, trimmed: true };
+    if (estimated <= budget) return finish();
 
     // === 4. 注入的 system 块：首条与末条之间、不是本轮指令块的 ===
     const injected = result.flatMap((m, i) =>
@@ -2266,10 +2256,7 @@ class DefaultAgent implements AgentService {
         result[i] = shorter;
       }
     }
-    // 仍超时从最靠前的块删起。头部只有技能正文/会话摘要、档案/记忆类材料都在尾部——正序扫描意味着极端
-    // 裁剪时**先牺牲头部稳定块**、可再生的尾部材料反而最后动，与理想优先级相反。维持正序是刻意取舍：这是罕见的最后手段，且
-    // 反转方向会先删掉紧邻当前消息的当轮提示（focus/平台事件说明），代价更直观；按 injector 分级则是为极端路径引入一张需要
-    // 长期维护的优先级表。
+    // 消息仍超过可用空间时从前往后删除候选块，尽量保留紧邻当前输入的提示。
     let removed = 0;
     for (const i of injected) {
       if (estimated <= budget) break;
@@ -2301,7 +2288,7 @@ class DefaultAgent implements AgentService {
       result.splice(insertIdx, 0, hint);
     }
 
-    return { messages: result, trimmed: true };
+    return finish();
   }
 
   /** 保存消息到记忆服务，交回存档记下的那一条（带记下的时间戳）；没写成时为 undefined */

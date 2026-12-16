@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type ChatStreamChunk, LLMCapabilities, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
+import { type ChatStreamChunk, LLMCapabilities, type LLMModel } from '../../packages/api-llm/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -11,6 +11,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { stepModelPlugin } from '../fixtures/step-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -55,17 +56,10 @@ function scriptedModel(calls: Script[], clock: { now: number }): LLMModel {
 async function start(calls: Script[]) {
   const clock = { now: 1 };
   vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
-  const model = scriptedModel(calls, clock);
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugins.register(
-    definePlugin({
-      name: model.providerId,
-      uses: { provide },
-      apply: ({ provide }) => void provide.use(llm, model, { entryId: `${model.providerId}/${model.id}` }),
-    }),
-  );
+  await app.plugins.register(stepModelPlugin(scriptedModel(calls, clock)));
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);

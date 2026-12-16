@@ -6,11 +6,9 @@ import {
   type ChatResponse,
   LLMCapabilities,
   type LLMCapability,
-  type LLMModel,
-  llm,
 } from '../../packages/api-llm/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -19,7 +17,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { callTool } from '../fixtures/step-llm.js';
+import { callTool, stepModelPlugin } from '../fixtures/step-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -44,28 +42,23 @@ async function start(capabilities: LLMCapability[], replies: ChatResponse[]) {
     calls.push({ path, tools: request.tools?.map(tool => tool.function.name) });
     return replies[Math.min(calls.length, replies.length) - 1];
   };
-  const model: LLMModel = {
-    id: 'zz-capable',
-    providerId: '@aalis/test-fixture-capable-llm',
-    contextLength: 32_768,
-    maxOutputTokens: 1024,
-    capabilities,
-    chat: async request => answer('chat', request),
-    async *chatStream(request) {
-      const { content, reasoningContent, ...rest } = answer('stream', request);
-      if (reasoningContent) yield { reasoningDelta: reasoningContent };
-      if (content) yield { contentDelta: content };
-      yield { ...rest, done: true };
-    },
-  };
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugins.register(
-    definePlugin({
-      name: model.providerId,
-      uses: { provide },
-      apply: ({ provide }) => void provide.use(llm, model, { entryId: `${model.providerId}/${model.id}` }),
+    stepModelPlugin({
+      id: 'zz-capable',
+      providerId: '@aalis/test-fixture-capable-llm',
+      contextLength: 32_768,
+      maxOutputTokens: 1024,
+      capabilities,
+      chat: async request => answer('chat', request),
+      async *chatStream(request) {
+        const { content, reasoningContent, ...rest } = answer('stream', request);
+        if (reasoningContent) yield { reasoningDelta: reasoningContent };
+        if (content) yield { contentDelta: content };
+        yield { ...rest, done: true };
+      },
     }),
   );
   await app.plugins.register(memoryInMemoryPlugin);
@@ -137,8 +130,9 @@ describe('agent 按模型的能力发请求', () => {
   });
 
   it('两项都有：带工具、走流式', async () => {
-    const { calls, say } = await start([Chat, ToolCalling, Streaming], [ANSWER]);
+    const { calls, archived, say } = await start([Chat, ToolCalling, Streaming], [ANSWER]);
     await say();
     expect(calls).toEqual([{ path: 'stream', tools: expect.arrayContaining([PROBE]) }]);
+    expect(archived.at(-1)).toMatchObject({ content: '查好了', reasoningContent: '先想想' });
   });
 });

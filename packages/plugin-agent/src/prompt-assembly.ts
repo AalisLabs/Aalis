@@ -191,14 +191,16 @@ export async function assemblePromptContributions(
   opts.signal?.throwIfAborted();
   const { messages } = data;
   // 标记随块保留，来源已撤回、这一次 collect 里没有它时也能移走。
+  const placed = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'system' && messages[i].metadata?.refreshPrompt === true) messages.splice(i, 1);
+    if (messages[i].role !== 'system') continue;
+    const { refreshPrompt, injector } = messages[i].metadata ?? {};
+    if (refreshPrompt === true) messages.splice(i, 1);
+    else if (typeof injector === 'string') placed.add(injector);
   }
   const pending = caps.contributions.use
     .collect('agent:prompt')
-    .filter(
-      e => !opts.timedOut?.has(e.key) && !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key),
-    );
+    .filter(e => !opts.timedOut?.has(e.key) && !placed.has(e.key));
   if (pending.length === 0) return;
 
   const view: PromptContributionView = {

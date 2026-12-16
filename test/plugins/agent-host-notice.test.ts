@@ -100,6 +100,30 @@ const reportOnly = (content: string) => hostNotice({ content, hostNotice: { kind
 const text = (m: Message) => String(m.content ?? '');
 
 describe('plugin-agent：宿主通知回合', () => {
+  it.each(['.', '!', ';', ':', '...'])('只转述时通知和回复的链接都忽略句尾的 %s', async end => {
+    const url = 'https://example.org/report';
+    const h = await boot({ replies: [url, `${url}${end}`] });
+    await h.send(reportOnly(`详情 ${url}${end}`));
+    await h.send(reportOnly(url));
+    expect(h.recorder).toHaveLength(2);
+    expect(h.outbound.map(m => m.content)).toEqual([url, `${url}${end}`]);
+  });
+
+  it.each(['&page=2', 'abc', '/more'])('只转述时不能漏掉链接里的星号及其后面的 %s', async tail => {
+    const prefix = 'https://example.org/search?q=abc';
+    const url = `${prefix}*${tail}`;
+    const h = await boot({ replies: [prefix, url] });
+    await h.send(reportOnly(`结果 ${url}`));
+    expect(h.outbound.map(m => m.content)).toEqual([url]);
+  });
+
+  it('只转述时链接末尾的强调标记不算链接的一部分', async () => {
+    const url = 'https://example.org/report';
+    const h = await boot({ replies: [url] });
+    await h.send(reportOnly(`*${url}* 及 **${url}**，详见 *${url}*`));
+    expect(h.outbound.map(m => m.content)).toEqual([url]);
+  });
+
   it.each(['item_(one)', 'item_(two_(three))/one'])('只转述时保留完整路径 %s，写错要纠正', async path => {
     const correct = `https://example.org/${path}`;
     const h = await boot({ replies: [correct.replace('one', 'other'), `[结果](${correct})`] });

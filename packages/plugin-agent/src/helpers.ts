@@ -136,10 +136,9 @@ export function estimateToolTokens(tools: readonly ToolDefinition[]): number {
   return tools.length > 0 ? estimateTextTokens(JSON.stringify(tools)) : 0;
 }
 
-/** 估算一组消息里历史与工具结果（system 以外的消息）的 token 数，与用量拆分的 history、toolResults 两项同一口径 */
-export function estimateHistoryTokens(messages: Message[]): number {
-  return estimateTokens(messages.filter(m => m.role !== 'system'));
-}
+/** 主请求和追问扣掉消息与工具定义后可用的窗口 */
+export const outputRoom = (contextWindow: number, messages: Message[], toolTokens: number) =>
+  contextWindow - estimateTokens(messages) - toolTokens;
 
 /** text 的前缀里估算（estimateTextTokens）不超过 maxTokens 的最长那一段的长度：估算随前缀变长不减，按它二分 */
 export function tokenPrefixLength(text: string, maxTokens: number): number {

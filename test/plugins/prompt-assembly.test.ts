@@ -199,6 +199,23 @@ describe('assemblePromptContributions', () => {
     expect(b.slice(0, cut)).toEqual(a.slice(0, cut));
   });
 
+  it('筛选贡献只读一次保留块的键，待刷新的块和同名的用户消息不占位', async () => {
+    const h = await boot();
+    await h.contribute('p-a', spec('a', 'context', 'A'));
+    const build = vi.fn(() => null);
+    await h.contribute('p-b', { id: 'b', anchor: 'context', build });
+    const injector = vi.fn(() => 'p-a/a');
+    const messages: Message[] = [
+      { role: 'system', content: 'A', metadata: Object.defineProperty({}, 'injector', { get: injector }) },
+      { role: 'system', content: 'B', metadata: { injector: 'p-b/b', refreshPrompt: true } },
+      { role: 'user', content: '问', metadata: { injector: 'p-b/b' } },
+    ];
+    await assemblePromptContributions(h.caps, { messages }, []);
+    expect(injector).toHaveBeenCalledOnce();
+    expect(build).toHaveBeenCalledOnce();
+    expect(messages.map(m => m.content)).toEqual(['A', '问']);
+  });
+
   it('幂等：重复组装不重复物化；中途新增贡献增量落位', async () => {
     const h = await boot();
     await h.contribute('p-a', spec('cx', 'context', 'CX'));

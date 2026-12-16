@@ -165,6 +165,10 @@ describe('token:usage 在每次模型调用之后发', () => {
       [1, 1000],
       [2, 1500],
     ]);
+    const [{ event: first }, { event: retry }] = usages;
+    expect(first.breakdown.toolDefs).toBeGreaterThan(0);
+    expect(retry.breakdown.toolDefs).toBe(0);
+    expect(retry.tokenBudget).toBe(first.tokenBudget);
   });
 
   it('回合结束之前，这一轮每条用量的监听者都已处理完', async () => {
@@ -185,7 +189,7 @@ describe('token:usage 在每次模型调用之后发', () => {
 });
 
 describe('trimmed 与 untrimmedHistory：硬裁剪', () => {
-  // 窗口 4096、最大输出 1024：裁剪预算 4096 − 1024 − 512 = 2560；十条两千字的历史估算约 5800
+  // 窗口 4096、最大输出 1024，消息和工具共用 2560。十条两千字的历史估算约 5800。
   const LONG = 'a'.repeat(2000);
   async function seedLong(host: Awaited<ReturnType<typeof boot>>['host'], sessionId: string) {
     const store = host.memory.use;
@@ -286,6 +290,7 @@ describe('trimmed 与 untrimmedHistory：硬裁剪', () => {
 
     await host.events.use.emit('token:request', { sessionId: 'zz-ctx-long' });
     expect(usages.at(-1)?.event.trimmed).toBe(true);
+    await ask('zz-ctx-short');
     expect(trimLogs()).toEqual([]);
 
     await ask('zz-ctx-long');

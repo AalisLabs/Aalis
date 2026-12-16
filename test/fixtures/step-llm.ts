@@ -85,7 +85,7 @@ export class VisionModel extends StepModel {
 }
 
 /** 把替身登记成对话模型的插件 */
-export function stepModelPlugin(model: StepModel) {
+export function stepModelPlugin(model: LLMModel) {
   return definePlugin({
     name: model.providerId,
     uses: { provide },

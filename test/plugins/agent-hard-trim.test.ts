@@ -13,7 +13,7 @@ import {
   estimateMsgTokens,
   estimateTextTokens,
 } from '../../packages/api-llm/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { compressionDue, compressionLine, memory } from '../../packages/api-memory/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import { stoppedNote } from '../../packages/plugin-agent/src/helpers.js';
@@ -23,7 +23,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import { type Message, prepareLLMMessages, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
@@ -31,11 +31,11 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 硬裁剪（按 token 的那一维）：发出的列表分头部（历史之前的系统消息，如人设、技能、摘要）、历史与
-// 本轮三段。历史超过它的可用量（预算减头部再减一个单位）就按预算的四分之一为单位成段丢，不看本轮多大，切点落在工具调用组中间时
-// 整组丢；仍超预算时只动本轮追加的（截短较早的过长工具结果、缩推理、压成摘要，最后一组不动）；仍超时历史接着按单位丢；历史
+// 本轮三段。历史超过可用量就按单位成段丢，切点落在工具调用组中间时整组丢。消息仍放不下时只动本轮追加的
+// （截短较早的过长工具结果、缩推理、压成摘要，最后一组不动）。仍超时历史接着按单位丢。历史
 // 丢完仍超才缩、删注入的 system 块（会改开头）；最后手段截短最后一组里过长的结果、缩它的推理，请求不超窗。本轮的输入一条不删。
 // 跨轮的缓存前缀（真的服务商插件）的用例在 agent-history-cache-prefix。
-// 模型是窗口 4096、输出上限 1024 的替身：裁剪预算 4096 − 1024 − 512 = 2560，单位 640；系统提示（'test'、输入约定与当前模型）约 360；
+// 模型窗口 4096、输出上限 1024。消息预算未触及下限时，消息和工具共用 2560。没有工具时单位 640。
 // 注入块的额度按 memoryTokenBudget 0.25 算得 1024，单条工具结果的上限按 toolResultMaxRatio 缺省的 0.15 算得 614。
 // 各条消息的正文以尖括号记号开头，后面按要的大小补 x。
 // ════════════════════════════════════════════════════════════
@@ -43,11 +43,14 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const SESSION = 'zz-trim';
 const PROBE = 'zz_trim_probe';
 const BUDGET = 2560;
+const messageBudget = (u: TokenUsageEvent) => u.tokenBudget - u.breakdown.toolDefs;
 /** 历史的时间戳从一小时前起 */
 const T0 = Date.now() - 3_600_000;
 
 /** 正文：记号后面补 pad 个 x */
 const body = (marker: string, pad = 0) => (pad ? `${marker} ${'x'.repeat(pad)}` : marker);
+/** 纯文本消息本身占 4 个 token，其余按每 3.5 个 ASCII 字符一个 token 填满。 */
+const asciiBody = (tokens: number) => 'x'.repeat(Math.floor((tokens - 4) * 3.5));
 const user = (marker: string, pad = 0): Message => ({ role: 'user', content: body(marker, pad) });
 const reply = (marker: string, pad = 0): Message => ({ role: 'assistant', content: body(marker, pad) });
 /** 一组工具调用：调用之后接各个结果 */
@@ -106,11 +109,14 @@ async function boot(
   await app.plugins.register(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 0.25 });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, tools, memory, contributions, events, hooks });
+  const usages: TokenUsageEvent[] = [];
+  host.events.use.on('token:usage', event => void usages.push(event));
   return {
     host,
     model,
-    say: (content: string) =>
-      host.agent.use.handleMessage({ content, sessionId: SESSION, platform: 'webui', userId: 'console' }),
+    usages,
+    say: (content: string, sessionId = SESSION) =>
+      host.agent.use.handleMessage({ content, sessionId, platform: 'webui', userId: 'console' }),
     /** 这个会话的一条宿主通知（这一轮的输入是通知块） */
     notice: (content: string) =>
       host.agent.use.handleMessage({
@@ -127,11 +133,11 @@ async function boot(
       }
     },
     /** 登记探针工具 */
-    tool: (handler: () => Promise<string>) =>
+    tool: (handler: () => Promise<string>, description = '探针') =>
       host.tools.use.register({
         definition: {
           type: 'function',
-          function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
+          function: { name: PROBE, description, parameters: { type: 'object', properties: {} } },
         },
         handler,
         policy: { level: 0, confirm: false },
@@ -201,7 +207,105 @@ describe('本轮的输入一条不删', () => {
   });
 });
 
+describe('用量事件的总预算包含工具定义', () => {
+  it('工具定义占用较多时，总用量没到压缩线就不触发自动压缩', async () => {
+    const s = await boot();
+    s.tool(async () => '结果', 'x'.repeat(2100));
+    await s.say(asciiBody(1350));
+    const [event] = s.usages;
+    expect(event.trimmed).toBe(false);
+    expect(event.untrimmedHistory).toBeGreaterThanOrEqual(BUDGET / 2);
+    expect(event.used).toBeGreaterThanOrEqual(BUDGET - event.breakdown.toolDefs);
+    expect(event.used).toBeLessThan(BUDGET);
+    expect(compressionDue({ ...event, compressible: event.untrimmedHistory }, { compressAt: 0.8 })).toBe(false);
+    expect(compressionLine(event, 0.8)).toBe(BUDGET);
+  });
+
+  it('消息预算未触及下限时，相同输入下工具定义大小影响历史切点，事件总预算不变', async () => {
+    const usages: TokenUsageEvent[] = [];
+    for (const [size, first] of [
+      [100, '<问1>'],
+      [2100, '<答1>'],
+    ] as const) {
+      const s = await boot();
+      s.tool(async () => '结果', 'x'.repeat(size));
+      // 工具说明较长时只需丢一个单位。第一条历史的估算量大于消息预算的四分之一，小于总预算的四分之一。
+      await s.seed([user('<问1>', 1780), reply('<答1>', 2850)]);
+      await s.say('<问>');
+      expect(turnShape(s.model.requests[0])[0]).toBe(first);
+      usages.push(s.usages[0]);
+    }
+    expect(usages[0].breakdown.toolDefs).toBeLessThan(usages[1].breakdown.toolDefs);
+    expect(usages.map(u => u.tokenBudget)).toEqual([BUDGET, BUDGET]);
+  });
+});
+
 describe('先丢历史，头部的注入块不缩', () => {
+  it.each([
+    [9400, 4100],
+    [12200, 1000],
+  ])('工具说明占 %i 字符时，丢掉历史能放下就回答本轮问题', async (size, pad) => {
+    const s = await boot();
+    s.tool(async () => '结果', 'x'.repeat(size));
+    const sent: string[] = [];
+    s.host.events.use.on('outbound:message', msg => void sent.push(msg.content));
+    await s.say('<当前问题>', 'empty');
+    await s.seed([user('<旧问题>', pad)]);
+    await s.host.events.use.emit('token:request', { sessionId: SESSION });
+    await s.say('<当前问题>');
+    expect(sent).toEqual(['<答1>', '<答2>']);
+    expect(turnShape(s.model.requests[1])).toEqual(['<当前问题>']);
+    expect(s.model.requests[0].tools?.map(t => t.function.name)).toContain(PROBE);
+    expect(s.model.requests[1].tools).toEqual(s.model.requests[0].tools);
+    expect(s.usages.map(u => [messageBudget(u), u.trimmed])).toEqual([
+      [1024, false],
+      [1024, true],
+      [1024, true],
+    ]);
+    expect(s.usages[1].breakdown.history).toBe(0);
+  });
+
+  it('快照和回合内各次调用按钩子筛选后的工具扣预算', async () => {
+    const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '答' }));
+    s.tool(async () => '结果');
+    await s.seed([user('<历史>', 4100)]);
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      if (data.dryRun) data.tools = [];
+      else if (s.model.requests.length) {
+        const [tool] = data.tools;
+        data.tools = [{ ...tool, function: { ...tool.function, description: 'x'.repeat(9400) } }];
+      }
+      await next();
+    });
+    await s.host.events.use.emit('token:request', { sessionId: SESSION });
+    await s.say('<问>');
+    const cost = estimateTextTokens(JSON.stringify(s.model.requests[0].tools));
+    expect(s.model.requests[1].tools?.[0].function.description).toHaveLength(9400);
+    expect(s.usages.map(messageBudget)).toEqual([BUDGET, BUDGET - cost, 1024]);
+    expect(s.model.requests.map(turnShape)).toEqual([
+      ['<历史>', '<问>'],
+      ['<问>', 'call', 'result'],
+    ]);
+  });
+
+  it('输入和工具恰好占满窗口时，代理丢掉历史给输出留位置', async () => {
+    const s = await boot();
+    s.tool(async () => '结果', 'x'.repeat(11500));
+    await s.seed([user('<历史>')]);
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      const [head, past, input] = data.messages;
+      const room =
+        4096 - estimateTextTokens(JSON.stringify(data.tools)) - estimateMsgTokens(head) - estimateMsgTokens(past);
+      input.content = asciiBody(room);
+      await next();
+    });
+    await s.say('<问>');
+    expect(s.model.requests).toHaveLength(1);
+    expect(turnShape(s.model.requests[0])).toEqual(['user']);
+    expect(s.usages[0].trimmed).toBe(true);
+    expect(s.usages[0].used + s.usages[0].maxTokens).toBe(4096);
+  });
+
   it('历史超出时按单位成段丢，摘要一类的头部块原样发出', async () => {
     const s = await boot();
     const head = '摘'.repeat(700);
@@ -276,18 +380,32 @@ it('本轮较早的过长工具结果照旧截短，最后一组与历史里的�
 });
 
 describe('切点只由头部与历史定', () => {
+  it.each([
+    [12, 630, 4100],
+    [11000, 240, 700],
+  ])('工具说明占 %i 字符时，按预算四分之一向上取整，首条历史的 %i 个 token 不够一个单位', async (size, tokens, pad) => {
+    const s = await boot();
+    s.tool(async () => '结果', 'x'.repeat(size));
+    await s.seed([user('<首条>'), reply('<次条>', pad)]);
+    // 首条只含 ASCII，固定其估算量，不受历史时间标注长度影响。
+    s.host.hooks.use.middleware('agent:llm:before', async (data, next) => {
+      data.messages[1].content = asciiBody(tokens);
+      await next();
+    });
+    await s.say('<问>');
+    expect(turnShape(s.model.requests[0])).toEqual(['<问>']);
+  });
+
   it('历史超出可用量时不看本轮多大：本轮材料一轮大一轮小，三轮都从同一条起，用量都报经过了硬裁剪', async () => {
     const s = await boot();
     // 本轮材料落在历史之后：第二轮约 690，其余两轮约 10
     s.turnBlock(view => 'x'.repeat(view.inputs[0]?.message.content === '<问末2>' ? 2400 : 10));
-    const usages: TokenUsageEvent[] = [];
-    s.host.events.use.on('token:usage', event => void usages.push(event));
     await s.seed([...TEN, user('<问6>', 500), reply('<答6>', 500)]);
     for (const k of [1, 2, 3]) await s.say(`<问末${k}>`);
 
     // 十二条历史约 1840，可用 2560 − 300 − 640 = 1620，超出不到一个单位：丢到累计达到 640 的那一条（第五条）
     expect(s.model.requests.map(request => turnShape(request)[0])).toEqual(['<答3>', '<答3>', '<答3>']);
-    expect(usages.map(usage => usage.trimmed)).toEqual([true, true, true]);
+    expect(s.usages.map(usage => usage.trimmed)).toEqual([true, true, true]);
   });
 
   it.each([
@@ -295,8 +413,6 @@ describe('切点只由头部与历史定', () => {
     [5700, true],
   ] as const)('历史只有停下标记时，第一步只扣稳定头部（填充 %i 字符），不扣本轮材料', async (pad, trimmed) => {
     const s = await boot();
-    const usages: TokenUsageEvent[] = [];
-    s.host.events.use.on('token:usage', event => void usages.push(event));
     await s.seed([stoppedNote(undefined, 'previous-turn')]);
     s.headBlock(body('<摘要>', pad));
     s.turnBlock(view => (view.dryRun ? '' : body('<材料>', 1800)));
@@ -309,7 +425,7 @@ describe('切点只由头部与历史定', () => {
     const stop = request.messages.findIndex(m => m.kind === WellKnownKinds.TurnStopped);
     if (trimmed) expect(stop).toBe(-1);
     else expect(stop).toBeGreaterThan(marks.indexOf('<摘要>'));
-    expect(usages.map(u => u.trimmed)).toEqual([trimmed, trimmed]);
+    expect(s.usages.map(u => u.trimmed)).toEqual([trimmed, trimmed]);
   });
 
   it('调用前的钩子把对话放在历史之前时，头部也在对话处结束', async () => {
@@ -354,7 +470,21 @@ describe('切点只由头部与历史定', () => {
 });
 
 describe('缩推理、压成摘要与继续提示只看本轮', () => {
-  it('历史里带长推理的回复与工具调用组原样；本轮较早一组压成摘要、较早的推理缩短，最后一组的推理不动', async () => {
+  it.each([98, 99])('工具结果的扩展汉字前有 %i 个字符时，摘要保留能放下的完整字符', async pad => {
+    const s = await boot((_r, n) => (n <= 5 ? callTool(PROBE, {}, `id${n}`) : { content: '答' }));
+    const prefix = 'x'.repeat(pad);
+    s.tool(async () => `${prefix}𠮷${'y'.repeat(1398)}`);
+    await s.say('<问>');
+    const summary = prepareLLMMessages(s.model.requests.at(-1)!.messages).find(m =>
+      m.content?.startsWith('[历史工具调用]'),
+    );
+    expect(summary?.content).toBe(`[历史工具调用] ${PROBE} → ${prefix}${pad === 98 ? '𠮷' : ''}...`);
+  });
+
+  it.each([
+    [1300, 1],
+    [1500, 2],
+  ])('历史填充 %i 字符时保留历史推理和工具组，较早的调用压成 %i 组摘要，最后一组推理不动', async (pad, count) => {
     const thought = (n: number) => `<想${n}> ${'q'.repeat(1400)}`;
     const s = await boot((_r, n) =>
       n <= 3 ? { ...callTool(PROBE, {}, `call-${n}`), reasoningContent: thought(n) } : { content: '<答>' },
@@ -362,19 +492,19 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
     s.tool(async () => body('<结果>', 1400));
     const old = `<旧想> ${'r'.repeat(700)}`;
     const [call, result] = group('h', ['<旧结果>']);
-    await s.seed([user('<问1>'), { ...call, reasoningContent: old }, result, reply('<答1>', 1500)]);
+    await s.seed([user('<问1>'), { ...call, reasoningContent: old }, result, reply('<答1>', pad)]);
     await s.say('<问2>');
 
-    // 第四次调用：历史约 680，本轮三组各约 840，超过预算；缩掉前两组的推理、把第一组压成摘要即回到预算内
+    // 第四次调用带三组工具结果，缩短前两组推理后按扣除工具定义的预算逐组压成摘要。
     expect(s.model.requests).toHaveLength(4);
     const fourth = s.model.requests[3];
     expect(turnShape(fourth).slice(0, 4)).toEqual(['<问1>', 'call', 'result', '<答1>']);
-    expect(fourth.messages.filter(m => m.content?.startsWith('[历史工具调用]'))).toHaveLength(1);
+    expect(fourth.messages.filter(m => m.content?.startsWith('[历史工具调用]'))).toHaveLength(count);
     const thoughts = fourth.messages.flatMap(m => (m.reasoningContent ? [m.reasoningContent] : []));
-    expect(thoughts).toHaveLength(3);
+    expect(thoughts).toHaveLength(4 - count);
     expect(thoughts[0]).toBe(old);
-    expect(thoughts[1]).toContain('[推理内容已缩减]');
-    expect(thoughts[2]).toBe(thought(3));
+    if (count === 1) expect(thoughts[1]).toContain('[推理内容已缩减]');
+    expect(thoughts.at(-1)).toBe(thought(3));
   });
 
   it('删得多时的继续提示紧跟在本轮最后一条输入之后：宿主通知那一轮在通知块之后', async () => {
@@ -437,7 +567,7 @@ describe('最后一组本身超预算：最后手段才截短它', () => {
     const results = second.messages.filter(m => m.role === 'tool');
     expect(results).toHaveLength(5);
     expect(results[0].content).toContain('[工具输出已截断]');
-    expect(estimated(second)).toBeLessThanOrEqual(BUDGET);
+    expect(estimated(second)).toBeLessThanOrEqual(messageBudget(s.usages[1]));
   });
 
   it('这一组带很长的推理：最后手段缩它的推理（留 400 字），请求回到预算内', async () => {
@@ -450,6 +580,6 @@ describe('最后一组本身超预算：最后手段才截短它', () => {
     expect(s.model.requests).toHaveLength(2);
     const second = s.model.requests[1];
     expect(second.messages.find(m => m.toolCalls?.length)?.reasoningContent).toContain('[推理内容已缩减]');
-    expect(estimated(second)).toBeLessThanOrEqual(BUDGET);
+    expect(estimated(second)).toBeLessThanOrEqual(messageBudget(s.usages[1]));
   });
 });

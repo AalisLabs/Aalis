@@ -17,7 +17,7 @@ export default defineLocale<Source>()({
     'The largest share of the context window a single tool result may take (0~1), estimated in tokens; anything beyond is truncated. For example, 0.15 means 15%',
   trimThresholdRatioLabel: 'Trim threshold ratio',
   trimThresholdRatioDescription:
-    'Share of the context window used as the trim budget, minus the max output and a safety margin. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',
+    'Share of the context window used as the trim budget, minus the max output, a safety margin and tool definitions. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',
   systemNotice: '[System] {why}',
   contextFull: 'The input and tool calls still exceed the context window ({limit} tokens) after trimming.',
   turnError: '[Error] {error}',
