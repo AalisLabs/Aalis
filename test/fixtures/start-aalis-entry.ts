@@ -29,6 +29,9 @@
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完；
 //                      写成 `<信号>@reinstall` 则等回滚的重装命令开始（cwd/reinstalling）才发
+//   AALIS_E2E_LATE     'restart' 模式的第一代等到第二代轮转出 logs/latest.1.log（数据目录启动前没有日志文件时，它出现就是第二代
+//                      已经轮转）之后，先写下 cwd/gen1-late，再经日志器记一条 warn（'log'）或留一个未处理的拒绝（'reject'）：
+//                      这时第一代已停完、把数据目录交了出去，还在等第二代报就绪；配 AALIS_E2E_APPLY_MS 让第二代还没启动完
 //   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
 //                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
 //                      彻底不在之前第二代不取锁
@@ -285,6 +288,16 @@ if (respawns && gen === 1) {
       interrupt(restartSignal);
     }, 20);
   } else if (restartSignal) setTimeout(() => interrupt(restartSignal), 800);
+  const late = process.env.AALIS_E2E_LATE;
+  if (late) {
+    const poll = setInterval(() => {
+      if (!existsSync(resolve(process.cwd(), 'logs', 'latest.1.log'))) return;
+      clearInterval(poll);
+      writeFileSync(resolve(process.cwd(), 'gen1-late'), '');
+      if (late === 'reject') void Promise.reject(new Error('e2e 第一代迟到的拒绝'));
+      else app.logger.warn('e2e 第一代迟到的日志');
+    }, 20);
+  }
 }
 if (mode === 'tty-respawn' && gen === 2) {
   process.on('exit', code => writeFileSync(resolve(process.cwd(), 'gen2-exit.txt'), String(code)));

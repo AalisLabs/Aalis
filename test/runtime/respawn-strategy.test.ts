@@ -218,6 +218,28 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.calls).toBe(1);
   });
 
+  it('停完了的重启：收尾落定之后、启动新进程之前调一次 beforeHandoff；新进程夭折、回滚之后启动旧版进程时不再调', async () => {
+    const order: string[] = [];
+    spawned.scripts.push(child => child.emit('exit', 1));
+    const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
+      cwd: '/launch-dir',
+      readyTimeoutMs: 600_000,
+      beforeExit: async () => {
+        order.push('收尾');
+      },
+      beforeHandoff: () => order.push(`交出时已启动 ${spawned.calls} 个进程`),
+    });
+    await expect(
+      strategy.restart({
+        stop: async () => true,
+        rollback: { reason: 't', restore: [{ path: file, content: 'OLD' }] },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(2);
+    expect(order).toEqual(['收尾', '交出时已启动 0 个进程']);
+  }, 3000);
+
   it('宿主的收尾当场抛错（不是交回被拒的 Promise）：记一条后照样启动新进程', async () => {
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -300,6 +322,8 @@ describe('createProcessRespawnStrategy', () => {
         await new Promise<void>(r => setImmediate(r));
         order.push(`收尾时已启动 ${spawned.calls} 个进程`);
       },
+      // 这一支的新进程等本进程不在了才取锁、才轮转日志：日志文件不在这里交出
+      beforeHandoff: () => order.push('交出'),
     });
     const restarting = strategy.restart({
       stop: async () => false,
@@ -520,13 +544,15 @@ describe('createProcessRespawnStrategy', () => {
     expect(spawned.cwds[2]).toBe('/launch-dir');
   });
 
-  it('停机途中宿主因终止信号发起了停机：停完不再启动新进程，也不自行退出', async () => {
+  it('停机途中宿主因终止信号发起了停机：停完不再启动新进程，也不自行退出，日志文件不交出', async () => {
     const terminating = new AbortController();
+    const handoff = vi.fn();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
       signal: terminating.signal,
+      beforeHandoff: handoff,
     });
     await strategy.restart({
       stop: async () => {
@@ -535,6 +561,7 @@ describe('createProcessRespawnStrategy', () => {
       },
     });
     expect(spawned.calls).toBe(0);
+    expect(handoff).not.toHaveBeenCalled();
   });
 
   // 替身进程缺省没有 pid，让它停下走的是 child.kill() 那一支；这里给它一个，看按进程组发的那一支

@@ -103,6 +103,12 @@ export interface RespawnOptions {
    * 停机尾声的日志（停机没停完时「还在关的是谁」那一条）要先进 latest.log
    */
   beforeExit?: () => Promise<void>;
+  /**
+   * 本进程停完了、就要带着 {@link env} 启动接手的新进程时同步调一次：新进程一起来就轮转日志，宿主在这里放开日志文件，
+   * 此后本进程记的不再写进去（按路径写的会落进新进程那一轮的文件）。另两支不调：被停机打断的不启动新进程，那次停机的尾声
+   * 照样进文件；停机没停完的，新进程等本进程不在了才取锁，取到锁之后才轮转
+   */
+  beforeHandoff?: () => void;
 }
 
 /**
@@ -217,7 +223,7 @@ export function createServiceRestartStrategy(
  *    「插件已半拆、HTTP 已关、但还活着」的僵尸态，而脚手架不生成 supervisor，无人可救。没停完时本进程里还有没关完的
  *    插件，不能与新进程并存（同一个数据目录上两个写入方）：spawn 新进程（交给它的是 `unstoppedEnv`，不带实例锁的
  *    交接令牌），等到操作系统建出它就 `exit(0)`（建不出的报错后 `exit(1)`），不走后两步，新进程起不来也不回滚
- * 3. spawn 新进程（保留 execArgv，带 IPC 通道）
+ * 3. 调 `beforeHandoff`，spawn 新进程（保留 execArgv，带 IPC 通道）
  * 4. 等 ready / 夭折 / 超时三者之一：
  *    - ready 或超时 → 放手、`exit(0)`
  *    - **ready 前夭折** → 有回滚凭据则还原工程并重生旧版；否则报错后 `exit(1)`。夭折有三种来路，同样处理：
@@ -293,6 +299,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       process.exit(failure ? 1 : 0);
     }
 
+    opts.beforeHandoff?.();
     const child = spawnChild(true);
     /** 新进程没启动起来（可执行文件找不到等）时的出错原因：这时它没有任何输出，失败的那一句自己带上 */
     let spawnError = '';

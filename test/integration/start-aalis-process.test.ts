@@ -746,6 +746,32 @@ describe('start 数据目录（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   }, 45_000);
 
+  it.each([
+    ['再记一条日志', 'log', 0, 'e2e 第一代迟到的日志'],
+    ['出了未处理的拒绝', 'reject', 1, 'Unhandled promise rejection'],
+  ])(
+    '/restart 把数据目录交给第二代之后第一代%s：只打到终端，不写进第二代那一轮的日志文件',
+    async (_what, late, code, text) => {
+      const dir = tempDir();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+      // 第二代启动要 1.5 秒：它轮转完日志之后，第一代还在等它报就绪
+      const r = await run(
+        dir,
+        [],
+        { AALIS_E2E_MODE: 'restart', AALIS_E2E_APPLY_MS: '1500', AALIS_E2E_LATE: late },
+        30_000,
+      );
+      expect(r.code).toBe(code);
+      expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+      expect(existsSync(join(dir, 'gen1-late')), '前提：第二代轮转之后第一代还在').toBe(true);
+      expect(r.stderr).toContain(text);
+      // 第二代走完了自己的停机：这一轮的文件里只有它自己的日志
+      expect(readLog(dir)).toContain('已停止');
+      expect(readLog(dir)).not.toContain(text);
+    },
+    45_000,
+  );
+
   it('/restart 时第一代等到上限还没停完：写完日志、启动第二代后当即退出；第二代等它彻底不在了才取锁，照常持锁运行', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');

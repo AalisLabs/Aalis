@@ -304,7 +304,8 @@ export async function start(opts: StartOptions): Promise<App> {
   // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，这类错误要出声。
   installConsoleSink(consoleSink ? {} : { target: 'stderr', minLevel: 'warn' });
 
-  const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
+  /** 本进程这一轮的日志文件。前台重启把数据目录交给新进程时清掉（见 beforeHandoff）：此后的崩溃记录只打到终端 */
+  let fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
   const runtimeScope = `${name}:runtime`;
 
   // ── fatal handler（此后没人接的异常与拒绝由它接住；`start()` 自己被拒的交给调用方）──
@@ -385,6 +386,11 @@ export async function start(opts: StartOptions): Promise<App> {
         unstoppedEnv: { [waitEnv]: '1' },
         signal: terminating.signal,
         beforeExit: flushLogs,
+        // 新进程一起来就把 latest.log 轮转走、另起一轮：本进程从这里起不再按这个路径写，迟到的日志与崩溃记录只打到终端
+        beforeHandoff() {
+          void fileLogger?.dispose();
+          fileLogTarget = undefined;
+        },
       });
   /** 在途的重启：停机等它落定再退出（见 shutdown） */
   let restarting: Promise<void> | undefined;
