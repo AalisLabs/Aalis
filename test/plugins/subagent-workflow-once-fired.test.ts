@@ -243,7 +243,9 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
       onceLedgerReadable: () => true,
       onceFiredAt: id => ledger.get(id),
       markOnceFired: id => {
+        if (ledger.has(id)) return false;
         ledger.set(id, Date.now());
+        return true;
       },
     },
   );
@@ -269,8 +271,10 @@ describe('once 触发器的定时（假时钟）', () => {
       nodes: [{ id: 'a', type: 'wait', seconds: 0 }],
     } as WorkflowDef);
 
-    // 25 天已越过 setTimeout 上限（24.8 天）：溢出写法在这里就已经触发过了
-    vi.advanceTimersByTime(25 * DAY);
+    const start = Date.now();
+    vi.advanceTimersToNextTimer();
+    expect(Date.now() - start).toBe(2 ** 31 - 1);
+    vi.advanceTimersByTime(25 * DAY - (Date.now() - start));
     expect(fired, '未到 runAt 不得触发').toEqual([]);
     expect(ledger.has('zz-once-far'), '未触发就不得记录').toBe(false);
 
@@ -308,7 +312,10 @@ describe('once 触发器的定时（假时钟）', () => {
     const tm = onceManager(fired, ledger);
 
     tm.register(pastOnce('zz-kept'));
+    tm.register(pastOnce('zz-recorded'));
+    ledger.set('zz-recorded', 0);
     vi.runAllTimers();
+    expect(ledger.get('zz-recorded')).toBe(0);
     expect(fired, '对照：不撤的照常补触发').toEqual(['zz-kept']);
 
     tm.register(pastOnce('zz-unregistered'));
@@ -317,6 +324,6 @@ describe('once 触发器的定时（假时钟）', () => {
     tm.dispose();
     vi.runAllTimers();
     expect(fired).toEqual(['zz-kept']);
-    expect([...ledger.keys()]).toEqual(['zz-kept']);
+    expect([...ledger.keys()]).toEqual(['zz-recorded', 'zz-kept']);
   });
 });

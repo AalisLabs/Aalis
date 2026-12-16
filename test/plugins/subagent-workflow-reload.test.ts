@@ -23,6 +23,51 @@ it.each(['{x: &x [*x]}', '{x: [.inf]}'])('定义入口拒绝不能原样存进 J
   expect(h.files.has('self:/subagent/workflows/invalid.yaml')).toBe(false);
 });
 
+it.each([
+  'trigger: {type: event, event: "scheduler:job:start", filter: &f {key: *f}}',
+  'trigger: {type: event, event: "scheduler:job:start", filter: {key: .nan}}',
+  'nodes: [{id: step, type: tool, tool: demo, args: {x: [.inf]}}]',
+])('定义入口与重载都拒绝不能原样存进 JSON 的字段 %s', async field => {
+  const { h, call } = await setup();
+  const bad = yaml('bad').replace(field.startsWith('trigger') ? /trigger:.*/ : /nodes:.*/, field);
+  expect((await call('workflow_define', { yaml: yaml('ok') })).ok).toBe(true);
+  expect((await call('workflow_define', { yaml: bad })).error).toContain('定义不合法');
+  expect(h.files.has('self:/subagent/workflows/bad.yaml')).toBe(false);
+  h.files.set('self:/subagent/workflows/bad.yaml', bad);
+  await app.plugins.reload(subagent.name);
+  expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'ok' }]);
+});
+
+it.each([true, false])('同一编排依次保存和删除，文件、列表与定时触发一致，先保存为 %s', async saveFirst => {
+  const { h, call } = await setup({ files: { 'workflows/sample.yaml': yaml('sample') } });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const trigger = `type: once, runAt: "${new Date(Date.now() + 1000).toISOString()}"`;
+  const save = () => call('workflow_define', { yaml: yaml('sample').replace('type: manual', trigger) });
+  const remove = () => call('workflow_remove', { id: 'sample' });
+  const results = await Promise.all(saveFirst ? [save(), remove()] : [remove(), save()]);
+  expect(results).toMatchObject([{ ok: true }, { ok: true }]);
+  expect(h.files.has('self:/subagent/workflows/sample.yaml')).toBe(!saveFirst);
+  const definitions = saveFirst ? [] : [{ id: 'sample', trigger: { type: 'once' } }];
+  expect((await call('workflow_list')).workflows).toMatchObject(definitions);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect((await call('workflow_get_runs')).runs).toHaveLength(saveFirst ? 0 : 1);
+  expect(Object.keys(JSON.parse(h.storedRuns()).onceFired)).toEqual(saveFirst ? [] : ['sample']);
+  await app.plugins.reload(subagent.name);
+  expect((await call('workflow_list')).workflows).toMatchObject(definitions);
+});
+
+it('同名创建后立即删除，删除按排到时的状态判定；失败的写入不挡住后面的写入', async () => {
+  const { h, call } = await setup();
+  const results = await Promise.all([
+    call('workflow_define', { yaml: yaml('sample').replace('seconds: 0', 'seconds: -1') }),
+    call('workflow_define', { yaml: yaml('sample') }),
+    call('workflow_remove', { id: 'sample' }),
+  ]);
+  expect(results).toMatchObject([{ error: expect.any(String) }, { ok: true }, { ok: true }]);
+  expect(h.files.has('self:/subagent/workflows/sample.yaml')).toBe(false);
+  expect((await call('workflow_list')).workflows).toEqual([]);
+});
+
 it('含循环 YAML 引用的定义不能使之后无关的运行记录无法保存', async () => {
   const files = {
     'workflows/a.yaml': `${yaml('a')}\nvars: {x: &x [*x]}`,
@@ -85,6 +130,7 @@ it('降低 maxRuns 重载时，读回的历史应遵守新条数上限', async (
       .reverse()
       .map(r => r.runId),
   );
+  await call('workflow_define', { yaml: yaml('sample') }); // 再次落盘仍按写入顺序保存，查询不改变裁剪顺序
   const stored = JSON.parse(h.storedRuns());
   expect(stored.runs).toEqual(runs.slice(-10));
 });

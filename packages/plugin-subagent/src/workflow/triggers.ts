@@ -68,7 +68,7 @@ type FireFn = (workflowId: string, source: string, payload?: Record<string, unkn
 interface OnceLedger {
   onceLedgerReadable(): boolean;
   onceFiredAt(workflowId: string): number | undefined;
-  markOnceFired(workflowId: string): void;
+  markOnceFired(workflowId: string): boolean;
 }
 
 /** 触发器登记用到的能力：cron / interval 经 cron-engine 订阅，event 触发器订阅事件总线。 */
@@ -139,8 +139,7 @@ export class TriggerManager {
           );
           break;
         }
-        // 已有 firedAt 记录 = 这个 once 用过了，注册时直接跳过（重启/重注册都不重跑）。
-        // 这道闸只是省掉一个空转 timer，正确性由 fireOnce 的记录兜。
+        // 已触发的不再安排定时器，到点时由账本判定是否首次触发。
         const firedAt = this.once.onceFiredAt(def.id);
         if (firedAt !== undefined) {
           this.caps.logger.info(
@@ -149,29 +148,21 @@ export class TriggerManager {
           break;
         }
         const targetMs = Date.parse(t.runAt);
-        // 先记录再触发；已有记录的不再触发
-        const fireOnce = () => {
-          if (this.once.onceFiredAt(def.id) !== undefined) return;
-          this.once.markOnceFired(def.id);
-          this.fire(def.id, `once:${t.runAt}`);
-        };
         // runAt 已过的排 0ms，下一轮定时器就补触发（负数延迟会引来运行时告警）；与远期的同记在 onceTimers，
         // unregister / dispose 一并撤掉。
         // 远期 runAt 分段重排：setTimeout 的 delay 超过 2^31-1ms（约 24.8 天）会溢出成立即触发，把"一个月后跑"变成
-        // "现在就跑"。每段最多排到上限，段末若还没到 runAt 就续排下一段、不记录，直到真正到点才 fireOnce。
-        const arm = (wait: number) => {
+        // "现在就跑"。每段最多排到上限，段末若还没到 runAt 就续排下一段、不记录，到点时先记账再触发。
+        const arm = (wait: number): void => {
+          const delay = Math.max(0, Math.min(wait, MAX_ONCE_TIMEOUT_MS));
           const timer = setTimeout(() => {
             const remain = targetMs - Date.now();
-            if (remain > 0) {
-              arm(Math.min(remain, MAX_ONCE_TIMEOUT_MS));
-              return;
-            }
+            if (remain > 0) return arm(remain);
             this.onceTimers.delete(def.id);
-            fireOnce();
-          }, wait);
+            if (this.once.markOnceFired(def.id)) this.fire(def.id, `once:${t.runAt}`);
+          }, delay);
           this.onceTimers.set(def.id, timer);
         };
-        arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_ONCE_TIMEOUT_MS)));
+        arm(targetMs - Date.now());
         break;
       }
       case 'event': {

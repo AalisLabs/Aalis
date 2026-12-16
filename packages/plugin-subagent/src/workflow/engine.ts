@@ -6,6 +6,7 @@
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import { MAX_INTERVAL_SECONDS } from '@aalis/util-cron';
+import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from '../texts.js';
 import {
   type AgentNodeSpec,
@@ -202,9 +203,11 @@ function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<st
     case 'wait':
       return execWait(node, ec.signal);
     case 'agent': {
+      const instruction = text(node.instruction);
+      if (!instruction.trim()) throw new TextError(t('emptyInstruction', { id: node.id }));
       const timeoutSec = node.timeoutSeconds || DEFAULT_AGENT_TIMEOUT_SEC;
       return ec.runner.agent(node, {
-        instruction: text(node.instruction),
+        instruction,
         ...(node.sessionId ? { sessionId: text(node.sessionId) } : {}),
         timeoutMs: Math.floor(timeoutSec * 1000),
         delivered: sessionId => {
@@ -232,7 +235,7 @@ interface RunOptions {
   logger: Logger;
   /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
   signal: AbortSignal;
-  /** 节点开始、送达、跳过与完成回调（持久化进度） */
+  /** 节点开始、送达、完成及同批内取消跳过时回调，未调度的跳过只记在最终结果里 */
   onProgress?: (info: NodeRunInfo) => void;
 }
 
@@ -271,7 +274,7 @@ export async function runDag(opts: RunOptions): Promise<{
       const result = await executeNode(node, info, ec);
       info.status = 'success';
       info.finishedAt = Date.now();
-      info.output = result.length > MAX_OUTPUT_PREVIEW ? `${result.slice(0, MAX_OUTPUT_PREVIEW)}…` : result;
+      info.output = truncateChars(result, MAX_OUTPUT_PREVIEW, '…');
       if (node.out) outputs[node.out] = result;
       logger.debug(`run=${runId} node=${id} ok (${info.finishedAt - info.startedAt}ms)`);
     } catch (err) {
@@ -286,8 +289,7 @@ export async function runDag(opts: RunOptions): Promise<{
   }
 
   // 按层调度
-  while (true) {
-    if (signal.aborted || firstError) break;
+  while (!signal.aborted) {
     const ready = def.nodes.filter(({ id }) => indeg.get(id) === 0 && nodeRuns.get(id)!.status === 'pending');
     if (ready.length === 0) break;
     await Promise.all(ready.map(runOne));

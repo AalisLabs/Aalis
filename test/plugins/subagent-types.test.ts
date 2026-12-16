@@ -129,6 +129,30 @@ describe('按类型建子代理', () => {
   const setGroups = (hub: Awaited<ReturnType<typeof setup>>['hub'], value: string[]) =>
     hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-tools', key: 'enabledToolGroups', value });
 
+  it.each([0, 1, 2, 3])('建档后已写入 %i 项设置时中止，不再写后续设置或派发任务', async count => {
+    const { hub } = await setup({ files: { 'types/coder.md': CODER } });
+    const controller = new AbortController();
+    let writes = 0;
+    hub.host.events.use.on('session:created', () => {
+      if (!count) controller.abort();
+    });
+    hub.host.events.use.on('session:updated', session => {
+      if (session.parentId === ROOM && ++writes === count) controller.abort();
+    });
+    const result = await hub.call(
+      'subagent_create',
+      { task: '整理', type: 'coder' },
+      {
+        ...CTX,
+        signal: controller.signal,
+      },
+    );
+    expect(result).toEqual({ error: '运行已取消' });
+    expect(writes).toBe(count);
+    expect(hub.sm.getChildren(ROOM)).toEqual([]);
+    expect(hub.delivered).toEqual([]);
+  });
+
   it('工具分组：父会话此刻生效的与类型的取交集；父会话全开时就是类型的；类型没写分组时与父会话相同', async () => {
     const { hub, create } = await setup({ files: { 'types/coder.md': CODER } });
     const groupsOf = (id: string) => hub.fieldsOf.tools().get(id).enabledToolGroups;

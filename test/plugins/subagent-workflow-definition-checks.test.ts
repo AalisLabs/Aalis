@@ -147,12 +147,13 @@ describe('编排 id 只收字母、数字、下划线与连字符', () => {
     expect(readdirSync(defsDir())).toHaveLength(3);
   });
 
-  it('定义目录里新定义收不下的 id（空格、点、全角括号、间隔号、泰文、NFD）照常载入，能停用、能删，对的是载入时的文件', async () => {
+  it('定义目录里新定义收不下的 id（空格、点、全角括号、间隔号、泰文、NFD）照常载入，能覆盖、停用和删除，对的是载入时的文件', async () => {
     const names = ['每日 汇总.v2', '日报（周一）', '周报·新', 'สรุป', 'データ'.normalize('NFD')];
     for (const id of names) writeFileSync(join(defsDir(), `${id}.yaml`), yamlOf(id));
     await boot();
     expect(await ids()).toEqual([...names].sort());
     for (const id of names) {
+      expect(await tool('workflow_define', { yaml: yamlOf(id) }), id).toMatchObject({ ok: true, id });
       expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: id })), id).toEqual({
         status: 200,
         body: { message: `已停用 ${id}` },

@@ -44,8 +44,9 @@ describe('RunStore.flushed', () => {
     } as unknown as PluginDirStorage;
     const store = new RunStore(storage, 100, logger);
     await store.init();
-    store.markOnceFired('a');
-    store.markOnceFired('b');
+    expect(store.markOnceFired('a')).toBe(true);
+    expect(store.markOnceFired('a')).toBe(false);
+    expect(store.markOnceFired('b')).toBe(true);
     expect(writes).toBe(0); // 还在飞
     await store.flushed();
     expect(inFlight).toBe(0);

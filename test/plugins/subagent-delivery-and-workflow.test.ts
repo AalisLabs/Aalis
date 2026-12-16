@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { ReachService } from '../../packages/api-reach/src/index.js';
+import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -9,6 +9,7 @@ import authority from '../../packages/plugin-authority/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { BackgroundTasks } from '../../packages/plugin-tools/src/background.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { passingReach } from '../fixtures/reach.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { type SubagentHub, type SubagentHubOptions, startWorkflowSession } from '../fixtures/subagent.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -27,6 +28,10 @@ async function setup(opts: SubagentHubOptions = {}) {
   const child = await session.h.sm.createChildSession(session.root.id, { name: '子会话' });
   return { ...session, child };
 }
+const reachWith = (require: ReachCredential['require']) => ({
+  ...passingReach,
+  forCall: async () => ({ require }) as ReachCredential,
+});
 const hour = 3600000;
 const fakeTime = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 
@@ -125,6 +130,41 @@ it('字符串 false 不得打开一次性定时编排', async () => {
   await h.tick();
   await new Promise(resolve => setTimeout(resolve, 20));
   expect((await call('workflow_get_runs')).runs).toEqual([]);
+});
+
+it('上游静默时，下游节点的指令插值后只剩空白，节点失败且不派任务', async () => {
+  const { h, call } = await setup();
+  const yaml = `id: sample
+trigger: {type: manual}
+nodes:
+  - {id: a, type: agent, instruction: 给出下一项任务, out: task}
+  - {id: b, type: agent, deps: [a], instruction: " {{outputs.task}} ", timeoutSeconds: 1}`;
+  expect((await call('workflow_define', { yaml })).ok).toBe(true);
+  const running = call('workflow_run', { id: 'sample' });
+  await h.deliveryTurn('silent');
+  expect(await running).toMatchObject({
+    status: 'failed',
+    nodes: [{ status: 'success' }, { id: 'b', status: 'failed', error: expect.stringMatching(/instruction.*空/) }],
+  });
+  expect(h.delivered).toHaveLength(1);
+});
+
+it('运行记录的输出预览在完整字符处截断，插值仍使用完整输出', async () => {
+  const { h, call } = await setup();
+  const yaml = `id: sample
+trigger: {type: manual}
+nodes:
+  - {id: a, type: agent, instruction: 给出文字, out: text}
+  - {id: b, type: agent, deps: [a], instruction: "{{outputs.text}}"}`;
+  expect((await call('workflow_define', { yaml })).ok).toBe(true);
+  const running = call('workflow_run', { id: 'sample' });
+  const prefix = 'x'.repeat(999);
+  const reply = `${prefix}𠮷末尾`;
+  await h.deliveryTurn('replied', { reply });
+  await h.deliveryTurn('replied', { reply: '结束' });
+  expect((await running).status).toBe('success');
+  expect(h.delivered[1].message.content.endsWith(reply)).toBe(true);
+  expect(JSON.parse(h.storedRuns()).runs[0].nodes).toMatchObject([{ output: `${prefix}…` }, { output: '结束' }]);
 });
 
 it('编排发给不存在的会话应失败', async () => {
@@ -396,9 +436,14 @@ async function turnAgent(h: SubagentHub, model: StepModel) {
   return runtime;
 }
 
-it('节点子会话调用删除所属编排时不能等待自己结束', async () => {
-  const { h } = await setup({
+it.each([false, true])('节点子会话调用删除所属编排时不能等待自己结束，同时有外部删除为 %s', async external => {
+  const release = deferred();
+  const { h, call } = await setup({
     withoutAgent: true,
+    reach: reachWith(async () => {
+      if (external) await release.promise;
+      return { allowed: true };
+    }),
     files: { 'workflows/a.yaml': manual('id: step, type: agent, instruction: 检查') },
   });
   const anchor = await h.sm.createSession({ name: 'sample', metadata: { subagent: { workflow: 'sample' } } });
@@ -415,6 +460,7 @@ it('节点子会话调用删除所属编排时不能等待自己结束', async (
   };
   const opened = vi.spyOn(queues, 'opened');
   const stopping = vi.spyOn(queues, 'stopAll');
+  const removal = external && call('workflow_remove', { id: 'sample' });
   let ended = false;
   const pending = runtime
     .handleMessage({ sessionId: node.id, platform: 'webui', userId: 'console', content: '删除本编排' })
@@ -422,10 +468,11 @@ it('节点子会话调用删除所属编排时不能等待自己结束', async (
       ended = true;
     });
   await h.tick();
+  release.resolve();
   await h.tick();
   try {
     expect(h.executed.map(c => c.name)).toContain('workflow_remove');
-    expect(h.sm.getSession(node.id)).toBeDefined();
+    expect(!!h.sm.getSession(node.id)).toBe(!external);
     const waitingForSelf =
       stopping.mock.calls.some(([ids]) => ids.includes(node.id)) && queues.sessions().includes(node.id);
     expect({ waitingForSelf, ended }).toEqual({ waitingForSelf: false, ended: true });
@@ -434,6 +481,7 @@ it('节点子会话调用删除所属编排时不能等待自己结束', async (
     const turn = opened.mock.calls[0]?.[0];
     if (turn && !ended) queues.release(turn, true);
     await pending;
+    if (removal) expect((await removal).ok).toBe(true);
     opened.mockRestore();
     stopping.mockRestore();
   }
@@ -504,19 +552,98 @@ it('定义、节点或触发器字段类型不符时不登记编排', async () =
   expect((await call('workflow_list')).workflows).toEqual([]);
 });
 
+it('排到时判定拒绝的覆盖和删除不改文件或定义', async () => {
+  const yaml = manual(wait);
+  const { h, call } = await setup({
+    files: { 'workflows/sample.yaml': yaml },
+    reach: reachWith(async () => ({ allowed: false, message: '禁止写入' })),
+  });
+  const results = await Promise.all([
+    call('workflow_define', { yaml: `${yaml}\nname: 示例` }),
+    call('workflow_remove', { id: 'sample' }),
+  ]);
+  expect(results).toEqual([{ error: '禁止写入' }, { error: '禁止写入' }]);
+  expect(h.files.get('self:/subagent/workflows/sample.yaml')).toBe(yaml);
+  expect((await call('workflow_list')).workflows).toMatchObject([{ id: 'sample', name: 'sample' }]);
+});
+
+it.each([true, false])('中止排队的保存时立即退出，轮到时也不写入，入队前中止为 %s', async before => {
+  const release = deferred();
+  const { h, call, ctx } = await setup();
+  const backend = h.host.services.use.get(storage)!;
+  const write = backend.writeFile.bind(backend);
+  const writing = new AbortController();
+  const delayed = vi.spyOn(backend, 'writeFile').mockImplementationOnce(async (uri, data, options) => {
+    writing.abort();
+    await release.promise;
+    return write(uri, data, options);
+  });
+  const first = h.call('workflow_define', { yaml: manual(wait) }, { ...ctx, signal: writing.signal });
+  const controller = new AbortController();
+  if (before) controller.abort();
+  const save = h.call(
+    'workflow_define',
+    { yaml: `${manual(wait)}\nname: 后写` },
+    { ...ctx, signal: controller.signal },
+  );
+  controller.abort();
+  await h.tick();
+  try {
+    expect(await Promise.race([save, undefined])).toMatchObject({ error: '运行已取消' });
+  } finally {
+    release.resolve();
+    delayed.mockRestore();
+  }
+  expect((await first).ok).toBe(true);
+  await h.tick();
+  expect((await call('workflow_list')).workflows).toMatchObject([{ name: 'sample' }]);
+  expect(h.files.get('self:/subagent/workflows/sample.yaml')).not.toContain('后写');
+});
+
+it('同名写入排队时，页面停用取最新定义，其他编排可独立写入', async () => {
+  const entered = deferred(),
+    release = deferred();
+  let checks = 0;
+  const { h, call } = await setup({
+    reach: reachWith(async ([request]) => {
+      if (request.effect === 'write' && request.path.endsWith('sample.yaml') && ++checks === 2) {
+        entered.resolve();
+        await release.promise;
+      }
+      return { allowed: true };
+    }),
+  });
+  const pages = pageHost();
+  h.host.provide.use(webuiServer, pages.service);
+  try {
+    await h.tick();
+    const first = call('workflow_define', { yaml: manual(wait) });
+    const save = call('workflow_define', { yaml: `${manual(wait)}\nname: 示例` });
+    expect((await first).ok).toBe(true);
+    await entered.promise;
+    const disable = pages.act('workflows', 'disableWorkflow', { rowKey: 'sample' });
+    expect((await call('workflow_define', { yaml: manual(wait).replace('sample', 'other') })).ok).toBe(true);
+    release.resolve();
+    expect((await save).ok).toBe(true);
+    expect((await disable).status).toBe(200);
+    const file = String(h.files.get('self:/subagent/workflows/sample.yaml'));
+    expect(file).toContain('name: 示例');
+    expect(file).toContain('enabled: false');
+  } finally {
+    release.resolve();
+    pages.dispose();
+  }
+});
+
 it.each(['workflow_define', 'workflow_remove'])('在写入判定期间重载，%s 不再改动定义文件', async tool => {
   const entered = deferred(),
     release = deferred();
   const { call, h } = await setup({
-    reach: {
-      forCall: async () => ({
-        require: async () => {
-          entered.resolve();
-          await release.promise;
-          return { allowed: true };
-        },
-      }),
-    } as unknown as ReachService,
+    reach: reachWith(async () => {
+      entered.resolve();
+      await release.promise;
+      return { allowed: true };
+    }),
     files: { 'workflows/a.yaml': manual(wait) },
   });
   const pending = call(
@@ -579,6 +706,128 @@ it('目标被删，送达落定后立即交回没开轮', async () => {
   await h.sm.deleteSession(child.id);
   await h.dropDelivery();
   expect(await Promise.race([reply, undefined])).toMatchObject({ outcome: 'none' });
+});
+
+it.each(['中止', '放掉', '独立回合'])('停整棵树时下级的%s不唤醒已交回的上级', async mode => {
+  const { h, child, ctx, call } = await setup();
+  const parent = await h.sm.createChildSession(child.id, { name: '中间一级' });
+  let stopping: Promise<{ message: string }>;
+  if (mode === '独立回合') {
+    const leaf = await h.sm.createChildSession(parent.id, { name: '下级' });
+    await h.turn(leaf.id, 'aborted', {
+      during: async () => {
+        stopping = call('subagent_stop', { id: child.id });
+      },
+    });
+  } else {
+    await h.turn(parent.id, 'replied', {
+      during: async turnId => {
+        const result = await h.call('subagent_create', { task: '整理' }, { ...ctx, sessionId: parent.id, turnId });
+        expect(result.status).toBe('active');
+      },
+    });
+    stopping = call('subagent_stop', { id: child.id });
+    if (mode === '放掉') await h.dropDelivery();
+    else await h.deliveryTurn('aborted');
+  }
+  expect((await stopping!).message).toBe('已停止');
+  await h.tick();
+  expect(h.notices.filter(m => m.sessionId === parent.id)).toEqual([]);
+});
+
+it('停下时树内的正常结果照交，树外的中止结果仍交给发件会话', async () => {
+  const { h, child, root, ctx, call } = await setup();
+  const sibling = await h.sm.createChildSession(root.id, { name: '同级' });
+  await h.turn(child.id, 'replied', {
+    during: async turnId => {
+      const sender = { ...ctx, sessionId: child.id, turnId };
+      await h.call('subagent_create', { task: '整理' }, sender);
+      await h.call('session_send', { to: sibling.id, message: '查找' }, sender);
+    },
+  });
+  const stop = call('subagent_stop', { id: child.id });
+  await h.deliveryTurn('replied', { reply: '完成' });
+  await h.deliveryTurn('aborted');
+  expect((await stop).message).toBe('已停止');
+  const results = h.notices.filter(m => m.sessionId === child.id);
+  expect(results.map(m => m.content)).toEqual([expect.stringContaining('完成'), expect.stringContaining('被停下')]);
+});
+
+it('停下子树时，中间一级只收到停下前已攒着的正常回复', async () => {
+  const { h, child, ctx, call } = await setup();
+  let stopping: Promise<unknown>;
+  await h.turn(child.id, 'aborted', {
+    during: async turnId => {
+      for (const task of ['整理', '查找']) {
+        await h.call('subagent_create', { task }, { ...ctx, sessionId: child.id, turnId });
+      }
+      await h.deliveryTurn('replied', { reply: '整理完成' });
+      stopping = call('subagent_stop', { id: child.id });
+      await h.deliveryTurn('aborted');
+    },
+  });
+  await stopping!;
+  const notices = h.notices.filter(m => m.sessionId === child.id);
+  expect(notices).toHaveLength(1);
+  expect(notices[0].content).toContain('整理完成');
+  expect(notices[0].content).not.toContain('被停下');
+});
+
+it.each([
+  {},
+  { model: { provider: 'p', model: 'm' } },
+])('建档前或建档期间中止，不写模型、不派任务、不留子会话 %j', async config => {
+  const { h, child, ctx, call } = await setup({ config });
+  const controller = new AbortController();
+  let stopping: Promise<unknown>;
+  const created: string[] = [];
+  h.host.events.use.on('session:created', s => {
+    created.push(s.id);
+    stopping = call('subagent_stop', { id: child.id });
+    controller.abort();
+  });
+  await h.turn(child.id, 'aborted', {
+    during: async turnId => {
+      const create = () =>
+        h.call(
+          'subagent_create',
+          { task: '查找' },
+          {
+            ...ctx,
+            sessionId: child.id,
+            turnId,
+            signal: controller.signal,
+          },
+        );
+      expect(await create()).toEqual({ error: '运行已取消' });
+      expect(await create()).toEqual({ error: '运行已取消' });
+    },
+  });
+  await stopping!;
+  expect(created).toHaveLength(1);
+  expect(h.sm.getChildren(child.id)).toEqual([]);
+  expect(h.order).toEqual([]);
+});
+
+it('编排的工具节点派出的任务不收回复，等待回复的节点收回结果', async () => {
+  const { h, call } = await setup();
+  const info = vi.fn();
+  h.app.logger.child = () => ({ ...silentLogger(), info });
+  await h.app.plugins.reload(subagent.name);
+  const define = (node: string) => call('workflow_define', { yaml: manual(node) });
+  expect((await define('id: a, type: tool, tool: subagent_create, args: {task: 查询}')).ok).toBe(true);
+  expect((await call('workflow_run', { id: 'sample' })).status).toBe('success');
+  await h.deliveryTurn();
+  expect(h.notices).toEqual([]);
+  expect(h.delivered[0].message.oneWay).toBe(true);
+  expect((await define('id: a, type: agent, instruction: 给出文字')).ok).toBe(true);
+  const running = call('workflow_run', { id: 'sample' });
+  await h.deliveryTurn('replied', { reply: '已完成' });
+  expect((await running).status).toBe('success');
+  expect(h.delivered[1].message.oneWay).toBeUndefined();
+  expect(info.mock.calls.filter(([line]) => line.includes('结果不交回'))).toEqual([
+    [expect.stringContaining(h.delivered[0].message.sessionId)],
+  ]);
 });
 
 it('停下子代理，已送到网关尚未开轮的任务不能继续执行', async () => {

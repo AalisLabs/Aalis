@@ -3672,6 +3672,9 @@ importers:
       '@aalis/util-cron':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../util-cron
+      '@aalis/util-text-normalize':
+        specifier: workspace:>=0.6.0 <1.0.0
+        version: link:../util-text-normalize
       '@aalis/util-write-chain':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain

@@ -178,11 +178,12 @@ export class RunStore {
     return this.onceFired[workflowId];
   }
 
-  /** 记下 once 已触发（幂等：已有记录不覆盖、不重复落盘） */
-  markOnceFired(workflowId: string): void {
-    if (this.onceFired[workflowId] !== undefined) return;
+  /** 首次触发才记账并返回 true，已有记录不覆盖、不重复落盘。 */
+  markOnceFired(workflowId: string): boolean {
+    if (this.onceFired[workflowId] !== undefined) return false;
     this.onceFired[workflowId] = Date.now();
     this.writes.request();
+    return true;
   }
 
   /** 定义文件这份文本的定义者：记录里的哈希对得上才有，手写的、被改过的与没有记录的都没有（空名单） */
@@ -226,9 +227,8 @@ export class RunStore {
   }
 
   list(limit?: number, workflowId?: string): WorkflowRun[] {
-    let arr = workflowId ? this.runs.filter(r => r.workflowId === workflowId) : this.runs;
-    arr = [...arr].sort((a, b) => b.startedAt - a.startedAt);
-    if (limit && limit > 0) arr = arr.slice(0, limit);
-    return arr;
+    const arr = workflowId ? this.runs.filter(r => r.workflowId === workflowId) : [...this.runs];
+    arr.sort((a, b) => b.startedAt - a.startedAt);
+    return limit && limit > 0 ? arr.slice(0, limit) : arr;
   }
 }

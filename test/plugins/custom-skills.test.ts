@@ -168,6 +168,34 @@ describe('写技能的参数', () => {
   });
 });
 
+it('只更新正文时逐字保留文件头、注释、分隔线和换行', async () => {
+  const header = '---\r\nname: alpha # 名称\r\ndescription: 说明\r\ntemplate: "第一行\\n末行  "\r\n---  \r\n';
+  const { call, sessions, roots } = await start(at => {
+    const dir = writeSkill(at.global, 'alpha');
+    writeFileSync(join(dir, 'SKILL.md'), `${header}\r\n正文`);
+  });
+  expect(await call('skill_update', { name: 'alpha', body: '新正文' }, sessions.plain)).toMatchObject({ ok: true });
+  const text = readFileSync(join(roots.global, 'alpha', 'SKILL.md'), 'utf8');
+  expect(text.startsWith(header)).toBe(true);
+  expect(parseSkillMd(text)).toMatchObject({ fm: { template: '第一行\n末行  ' }, body: '新正文' });
+});
+
+it.each(['第一行\n末行  ', '第一行\n末行  \n\n'])('序列化文件头保留模板末尾的空白 %j', async template => {
+  const { call, sessions, roots } = await start(at => writeSkill(at.global, 'alpha'));
+  const args = { name: 'alpha', frontmatter: { template } };
+  expect((await call('skill_update', args, sessions.plain)).ok).toBe(true);
+  expect(parseSkillMd(readFileSync(join(roots.global, 'alpha', 'SKILL.md'), 'utf8')).fm?.template).toBe(template);
+});
+
+it('只更新许可证时写入新值并保留模板末尾的换行', async () => {
+  const { call, sessions, roots } = await start(at =>
+    writeSkill(at.global, 'alpha', { extra: 'template: |+\n  模板\n\n' }),
+  );
+  expect((await call('skill_update', { name: 'alpha', license: '示例许可' }, sessions.plain)).ok).toBe(true);
+  const text = readFileSync(join(roots.global, 'alpha', 'SKILL.md'), 'utf8');
+  expect(parseSkillMd(text).fm).toMatchObject({ license: '示例许可', template: '模板\n\n' });
+});
+
 describe('新建落在哪', () => {
   it('项目工作区的会话里落这个项目的 .aalis/skills；默认工作区落全局目录（激活时已建出）；回执写下一回合生效', async () => {
     const { call, sessions, roots, skills } = await start();

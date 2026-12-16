@@ -54,7 +54,7 @@ const peopleText = (people: TurnPeople) =>
 
 /** 用时的写法：字典的 {ms, duration}（到秒，按读者的语言）；没有用时写「—」 */
 function fmtDuration(ms: number | undefined): string | TextRef {
-  return ms === undefined || !Number.isFinite(ms) || ms < 0 ? '—' : t('elapsed', { ms });
+  return ms === undefined || ms < 0 ? '—' : t('elapsed', { ms });
 }
 
 /** 运行的用时（ms）：在跑的算到现在；进程退出时中断的不知道停在何时，没有用时 */
@@ -91,15 +91,16 @@ const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | '
 /** 本插件的两个入口（AI 工具、工作流页）经它操作编排：它们认证得出调用者，定义时记下定义者 */
 interface Workflows {
   list(): WorkflowDef[];
-  get(id: string): WorkflowDef | undefined;
+  get(id: string): WorkflowDef;
   /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
-  define(def: WorkflowDef, persist: boolean, definer: TurnPeople): Promise<void>;
+  define(def: WorkflowDef, persist: boolean, definer: TurnPeople, callCtx?: ToolCallContext): Promise<void>;
+  setEnabled(id: string, enabled: boolean): Promise<WorkflowDef>;
   /** 现在的定义者，空名单即匿名 */
   definedBy(id: string): TurnPeople;
   /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
   triggerError(trigger: TriggerSpec): string | TextRef | null;
   /** 删掉已载入的定义连同它的锚会话；不存在回 false */
-  remove(id: string, caller?: string): Promise<boolean>;
+  remove(id: string, callCtx?: ToolCallContext): Promise<boolean>;
   /** 手动运行一次。定义的 once 还没触发过的，这次算它触发过，到点不再触发 */
   run(
     id: string,
@@ -111,8 +112,6 @@ interface Workflows {
   cancel(runId: string): boolean;
   runs(limit?: number, workflowId?: string): WorkflowRun[];
   onceLedgerReadable(): boolean;
-  /** 这个 id 的定义文件在本机的路径（写与删之前交判定） */
-  localPath(id: string): Promise<string>;
 }
 
 /**
@@ -376,49 +375,94 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     }
   }
 
+  // 同一编排从查当前定义、判定文件路径到更换触发器依次执行。前一笔失败也要放行下一笔。
+  const edits = new Map<string, Promise<void>>();
+  function edit<T>(id: string, signal: AbortSignal | undefined, change: () => Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      // 删锚会话要等节点回合结束。节点排队期间被叫停须立即退出，否则两边互等。
+      const cancel = () => reject(new TextError(t('cancelled')));
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
+      const previous = edits.get(id) ?? Promise.resolve();
+      const pending = previous.then(async () => {
+        signal?.removeEventListener('abort', cancel);
+        try {
+          if (!signal?.aborted) resolve(await change());
+        } catch (err) {
+          reject(err);
+        }
+        if (edits.get(id) === pending) edits.delete(id);
+      });
+      edits.set(id, pending);
+    });
+  }
+
+  async function requireWrite(id: string, callCtx: ToolCallContext) {
+    const path = await storage.content.resolveLocalPath(loader.pathOf(id), 'write');
+    const credential = await caps.reach.use.forCall(callCtx);
+    const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
+    if (!verdict.allowed) throw new Error(verdict.message);
+  }
+
+  // 停用不注册触发器，允许停用触发器写错的定义，启用时再校验。
+  async function save(def: WorkflowDef, persist: boolean, definer: TurnPeople) {
+    const err = def.enabled === false ? null : triggerError(def.trigger);
+    if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
+    if (persist) {
+      lifecycle.use.signal.throwIfAborted();
+      const digest = await track(loader.saveDef(def));
+      lifecycle.use.signal.throwIfAborted();
+      runStore.recordDefiner(def.id, definer, digest);
+    }
+    loader.putMemory(def, definer);
+    triggers.register(def);
+    page.invalidate();
+    logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
+  }
+
   const workflows: Workflows = {
     list: () => loader.list(),
-    get: id => loader.get(id),
-    /**
-     * 定义或覆盖：定义者写进记录，连同写进文件的文本的哈希；只在内存里的定义，定义者也只在内存。新定义的 id 不合规（它是新定义
-     * 文件的文件名；已载入的照原 id 改写它自己的文件）、图不合法、启用的定义触发器写错的，报错、不保存。停用的定义不注册触发器，
-     * 不校验它（定义目录里载入的、触发器写错的要能停用），启用时再校验
-     */
-    async define(def, persist, definer) {
-      loader.assertUnique(def.id);
-      const err =
-        (loader.get(def.id) ? null : validateId(def.id)) ??
-        validateGraph(def) ??
-        (def.enabled === false ? null : triggerError(def.trigger));
-      if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
-      if (persist) {
-        lifecycle.use.signal.throwIfAborted();
-        const digest = await track(loader.saveDef(def));
-        lifecycle.use.signal.throwIfAborted();
-        runStore.recordDefiner(def.id, definer, digest);
-      }
-      loader.putMemory(def, definer);
-      triggers.register(def);
-      page.invalidate();
-      logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
+    get(id) {
+      const def = loader.get(id);
+      if (!def) throw new TextError(t('workflowMissing', { id }));
+      return def;
     },
+    define: (def, persist, definer, callCtx) =>
+      edit(def.id, callCtx?.signal, async () => {
+        if (callCtx) await requireWrite(def.id, callCtx);
+        loader.assertUnique(def.id);
+        // 只有新定义用 id 作文件名。启停沿用已校验的定义，只改 enabled。
+        const err = (loader.get(def.id) ? null : validateId(def.id)) ?? validateGraph(def);
+        if (err) throw new TextError(err);
+        return save(def, persist, definer);
+      }),
+    setEnabled: (id, enabled) =>
+      edit(id, undefined, async () => {
+        const next = { ...workflows.get(id), enabled };
+        await save(next, true, loader.definedBy(id));
+        return next;
+      }),
     definedBy: id => loader.definedBy(id),
     triggerError,
-    async remove(id, caller) {
-      // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
-      if (!loader.get(id)) return false;
-      // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
-      if (caller && nodes.belongsTo(caller, id)) throw new Error('不能在编排自己的会话里删除该编排');
-      lifecycle.use.signal.throwIfAborted();
-      await track(loader.removeDef(id));
-      lifecycle.use.signal.throwIfAborted();
-      triggers.unregister(id);
-      for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
-      runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
-      await nodes.dropAnchors(workflowId => workflowId !== id);
-      page.invalidate();
-      return true;
-    },
+    remove: (id, callCtx) =>
+      edit(id, callCtx?.signal, async () => {
+        // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
+        if (!loader.get(id)) return false;
+        // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
+        if (callCtx) {
+          await requireWrite(id, callCtx);
+          if (nodes.belongsTo(callCtx.sessionId, id)) throw new Error('不能在编排自己的会话里删除该编排');
+        }
+        lifecycle.use.signal.throwIfAborted();
+        await track(loader.removeDef(id));
+        lifecycle.use.signal.throwIfAborted();
+        triggers.unregister(id);
+        for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
+        runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
+        await nodes.dropAnchors(workflowId => workflowId !== id);
+        page.invalidate();
+        return true;
+      }),
     run(id, vars, source, caller) {
       triggers.ranManually(id);
       return track(execute(id, vars, source, caller));
@@ -431,7 +475,6 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     },
     runs: (limit, workflowId) => runStore.list(limit, workflowId),
     onceLedgerReadable: () => runStore.onceLedgerReadable(),
-    localPath: id => storage.content.resolveLocalPath(loader.pathOf(id), 'write'),
   };
 
   // 页面与工具经登记口登记：WebUI、工具服务晚上线也无妨，上线后补挂
@@ -462,15 +505,9 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
 
 /** 工作流页：返回页面的句柄，定义增删与运行起止时让它重取 */
 function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
-  const definitionOf = (id: string): WorkflowDef => {
-    const def = workflows.get(id);
-    if (!def) throw new TextError(t('workflowMissing', { id }));
-    return def;
-  };
   /** 启用或停用：改的是写在磁盘上的定义，定义者沿用原来的 */
   const setEnabled = async (id: string, enabled: boolean): Promise<TextRef> => {
-    const next = { ...definitionOf(id), enabled };
-    await workflows.define(next, true, workflows.definedBy(id));
+    const next = await workflows.setEnabled(id, enabled);
     const note = onceSkippedNote(next, true, workflows.onceLedgerReadable(), t('runNow'));
     return withNote(t(enabled ? 'enabled' : 'disabled', { id }), note);
   };
@@ -626,7 +663,7 @@ function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
             type: 'markdown',
             id: 'yaml',
             label: 'YAML',
-            data: ({ rowKey }) => markdownCode(stringify(definitionOf(rowKey)), 'yaml'),
+            data: ({ rowKey }) => markdownCode(stringify(workflows.get(rowKey)), 'yaml'),
           },
         ],
       },
@@ -678,14 +715,6 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     description: '定义、运行、查询自主工作流（DAG）',
   });
 
-  /** 写或删编排定义之前按定义文件的真实路径交判定（定义在内容目录里，它整个在只有写要批的路径里）：不许时交回回给模型的话 */
-  async function refusedDefinitionWrite(callCtx: ToolCallContext, id: string): Promise<string | undefined> {
-    const path = await workflows.localPath(id);
-    const credential = await caps.reach.use.forCall(callCtx);
-    const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
-    return verdict.allowed ? undefined : verdict.message;
-  }
-
   tools.register({
     // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与派子代理同一规则，
     // 只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
@@ -724,10 +753,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
       const def = normalizeDef(raw, `wf-${Date.now()}`);
       if (!def) return JSON.stringify({ error: toSource(t('badDefinition')) });
       try {
-        const refused = await refusedDefinitionWrite(callCtx, def.id);
-        if (refused) return JSON.stringify({ error: refused });
-        // 定义者取这次调用那一轮的人
-        await workflows.define(def, persist, callCtx.people);
+        await workflows.define(def, persist, callCtx.people, callCtx);
       } catch (e) {
         return JSON.stringify({ error: toSource(textOf(e)) });
       }
@@ -876,12 +902,8 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     },
     handler: async (args, callCtx) => {
       const id = args.id as string;
-      // 不存在的不交判定：没有要删的文件
-      if (!workflows.get(id)) return JSON.stringify({ ok: false, message: '不存在' });
       try {
-        const refused = await refusedDefinitionWrite(callCtx, id);
-        if (refused) return JSON.stringify({ error: refused });
-        const ok = await workflows.remove(id, callCtx.sessionId);
+        const ok = await workflows.remove(id, callCtx);
         return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
       } catch (e) {
         return JSON.stringify({ error: toSource(textOf(e)) });

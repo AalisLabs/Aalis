@@ -32,9 +32,9 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
     !nodes.length
   )
     return null;
-  // 变量随运行历史一起序列化。YAML 允许循环引用，非有限数写成 JSON 也会丢成 null。
+  // 列表、运行历史与节点参数都要写成 JSON。循环引用无法序列化，非有限数会丢成 null。
   try {
-    JSON.stringify(vars, (_, value) => {
+    JSON.stringify(raw, (_, value) => {
       if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError();
       return value;
     });

@@ -48,6 +48,7 @@ describe('建子会话与送出任务', () => {
           sessionId: created.id,
           platform: 'onebot',
           source: 'subagent:task',
+          oneWay: true,
           triggerType: 'proactive',
           people: [{ platform: 'onebot', userId: '30001' }],
         },

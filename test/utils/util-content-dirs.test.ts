@@ -119,7 +119,11 @@ describe('moveWithin', () => {
 
 describe('splitFrontmatter', () => {
   it('第一行是 --- 且往下另有一行 --- 才拆，正文去掉开头的空行', () => {
-    expect(splitFrontmatter('---\nname: a\n---\n\n正文\n')).toEqual({ head: 'name: a', body: '正文\n' });
+    expect(splitFrontmatter('---\nname: a\n---\n\n正文\n')).toEqual({
+      head: 'name: a\n',
+      header: '---\nname: a\n---',
+      body: '正文\n',
+    });
     expect(splitFrontmatter('正文\n---\nname: a\n---\n')).toBeUndefined();
     expect(splitFrontmatter('---\nname: a\n')).toBeUndefined();
   });

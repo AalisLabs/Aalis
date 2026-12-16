@@ -769,12 +769,12 @@ async function run(caps: Caps): Promise<void> {
   // 一项登记供所有加载它的会话共用，最后一个使用者卸下时撤回。
   const activations = new Map<string, () => void>();
   function releaseUnused() {
-    const used = new Set<string>();
-    for (const loaded of sessionLoaded.values()) {
-      for (const alias of loaded) used.add(alias);
+    const unused = new Map(activations);
+    for (const [id, loaded] of sessionLoaded) {
+      if (!loaded.size) sessionLoaded.delete(id);
+      for (const alias of loaded) unused.delete(alias);
     }
-    for (const [alias, release] of activations) {
-      if (used.has(alias)) continue;
+    for (const [alias, release] of unused) {
       release();
       activations.delete(alias);
     }

@@ -26,6 +26,7 @@ import {
   projectDirs,
   readWithin,
   removeWithin,
+  splitFrontmatter,
 } from '@aalis/util-content-dirs';
 import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
@@ -43,7 +44,7 @@ function folderOf(name: string): string {
   return cleaned || 'skill';
 }
 
-const json = (value: unknown) => JSON.stringify(value);
+const json = JSON.stringify;
 /** 报错交给模型的原文 */
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -131,12 +132,14 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     return writes;
   }
 
-  const readSkill = async (dir: string) =>
-    parseSkillMd(await readWithin(dir, 'SKILL.md', caps.skills.use.maxSkillBytes));
+  async function readSkill(dir: string) {
+    const text = await readWithin(dir, 'SKILL.md', caps.skills.use.maxSkillBytes);
+    return { ...parseSkillMd(text), text };
+  }
   async function currentSkill(info: SkillInfo) {
-    const { fm, body } = await readSkill(info.dir);
+    const { fm, body, text } = await readSkill(info.dir);
     if (!validSkillFields(fm) || fm.name.trim() !== info.name) throw new Error('SKILL.md 文件头无效或技能名不符');
-    return { fm, body };
+    return { fm, body, text };
   }
 
   // 注册表下一回合才读到的新增项也参加查重。原名按可见范围判，别名在整张表里保留。
@@ -246,12 +249,16 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       async view => {
         const current = 'alias' in target ? await currentSkill(target) : undefined;
         const entry = current ? undefined : await checkName(name, dir, place);
-        const fm: Record<string, unknown> = { ...current?.fm, ...frontmatter, name: current?.fm.name ?? name };
-        if (description !== undefined) fm.description = description;
-        if (license !== undefined) fm.license = license;
-        if (current && !validSkillFields(fm)) throw new Error('name 和 description 必须是非空文字');
+        let header: string;
+        if (description !== undefined || license !== undefined || frontmatter !== undefined) {
+          const fm: Record<string, unknown> = { ...current?.fm, ...frontmatter, name: current?.fm.name ?? name };
+          if (description !== undefined) fm.description = description;
+          if (license !== undefined) fm.license = license;
+          if (current && !validSkillFields(fm)) throw new Error('name 和 description 必须是非空文字');
+          header = `---\n${stringifyYaml(fm, { lineWidth: 0 })}---`;
+        } else header = splitFrontmatter(current!.text)!.header;
         const text = body ?? current?.body ?? '';
-        const md = `---\n${stringifyYaml(fm, { lineWidth: 0 }).trimEnd()}\n---\n\n${text.replace(/^\n+/, '')}`;
+        const md = `${header}\n\n${text.replace(/^\n+/, '')}`;
         const big = tooLarge('SKILL.md', md);
         if (big) throw new Error(big);
         // 目标是目录或上级不是目录时，正文与所有附属文件都不写。

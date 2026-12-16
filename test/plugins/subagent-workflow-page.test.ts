@@ -179,6 +179,10 @@ describe('工作流页', () => {
   it('停用与启用：按行状态切换，回一句并推 invalidate', async () => {
     const { listed } = await boot();
     const before = pages.invalidations.length;
+    expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-none' }))).toMatchObject({
+      status: 500,
+      body: { error: '工作流 zz-none 不存在' },
+    });
     expect(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-manual' })).toEqual({
       status: 200,
       body: { message: expect.objectContaining({ source: '已停用 zz-manual' }) },
