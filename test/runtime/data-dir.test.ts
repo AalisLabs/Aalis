@@ -17,10 +17,12 @@ import { parse as parseYaml } from 'yaml';
 
 // 写主配置时磁盘写满：写进一半就抛 ENOSPC。只在 disk.full 为真时生效，只拦有内容的写入（空的密钥文件照常建）。
 // disk.paused 为真时有内容的写入只建出空文件就抛 paused：一次初始化建出了自己的临时主配置、还没写内容，停在这里。
-// afterWrite、afterMkdtemp 在一次写入、建临时目录照常做完之后调用，用来在两步文件操作之间安排另一个写入方
+// beforeWrite 在一次写入之前调用，afterWrite、afterMkdtemp 在一次写入、建临时目录照常做完之后调用，用来在两步文件操作之间
+// 安排另一个写入方
 const disk = vi.hoisted(() => ({
   full: false,
   paused: false,
+  beforeWrite: undefined as ((file: string) => void) | undefined,
   afterWrite: undefined as ((file: string) => void) | undefined,
   afterMkdtemp: undefined as ((dir: string) => void) | undefined,
 }));
@@ -38,6 +40,7 @@ vi.mock('node:fs', async importOriginal => {
         fs.writeFileSync(file, '', options);
         throw new Error('paused');
       }
+      disk.beforeWrite?.(String(file));
       fs.writeFileSync(...args);
       disk.afterWrite?.(String(file));
     },
@@ -107,6 +110,12 @@ describe('parseHostArgs', () => {
 
   it('以 -- 打头的目录用等号写', () => {
     expect(parseHostArgs(['--data=--x'])).toEqual({ data: '--x', init: false, service: false });
+  });
+
+  it('等号写法的取值里可以有换行（目录名里合法），与分开写的结果相同', () => {
+    const expected = { data: '/srv/a\nb', init: false, service: false };
+    expect(parseHostArgs(['--data=/srv/a\nb'])).toEqual(expected);
+    expect(parseHostArgs(['--data', '/srv/a\nb'])).toEqual(expected);
   });
 
   it.each([
@@ -464,6 +473,36 @@ describe('initDataDir', () => {
     }
     expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
     expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
+  });
+
+  it('两次初始化交叠：第一次建密钥文件之前第二次已经做完：第一次报已初始化，第二次发布的主配置不动', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    disk.beforeWrite = file => {
+      if (file !== paths.secrets) return;
+      disk.beforeWrite = undefined;
+      initDataDir(paths);
+    };
+    try {
+      expect(() => initDataDir(paths)).toThrow('already initialized');
+    } finally {
+      disk.beforeWrite = undefined;
+    }
+    expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml']);
+  });
+
+  it('建密钥文件失败、原因不是它已存在（如只读文件系统）：系统给的错原样抛出，不说成那里不是文件', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    disk.beforeWrite = file => {
+      if (file === paths.secrets)
+        throw Object.assign(new Error('EROFS: read-only file system, open'), { code: 'EROFS' });
+    };
+    try {
+      expect(() => initDataDir(paths)).toThrow('EROFS');
+    } finally {
+      disk.beforeWrite = undefined;
+    }
+    expect(isDataDirInitialized(paths)).toBe(false);
   });
 
   it('建出这一次的临时目录之后、写主配置之前，里面出现了同名文件（secrets.yaml 的硬链接）：独占创建失败、报错，不写进那个文件，临时目录照样删掉', () => {

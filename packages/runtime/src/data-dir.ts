@@ -91,7 +91,8 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
       out[arg === '--init' ? 'init' : 'service'] = true;
       continue;
     }
-    const m = /^--(data|profile)(?:=(.*))?$/.exec(arg);
+    // 取值里可以有换行（目录名里合法），所以带 s 标志
+    const m = /^--(data|profile)(?:=(.*))?$/s.exec(arg);
     if (!m) {
       throw new HostArgsError(
         `Unknown argument ${arg.split('=')[0]}: the start command takes --data, --profile, --init, --service`,
@@ -233,11 +234,17 @@ export function initDataDir(paths: HostPaths): void {
   mkdirSync(paths.data, { recursive: true, mode: 0o700 });
   chmodSync(paths.data, 0o700);
   for (const dir of [paths.logs, paths.run]) mkdirSync(dir, { recursive: true });
-  // 密钥文件先建：主配置是初始化的判据，最后写，中途失败时下次仍能重新初始化
-  const secrets = statSync(paths.secrets, { throwIfNoEntry: false });
-  if (secrets === undefined) writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
-  else if (secrets.isFile()) chmodSync(paths.secrets, 0o600);
-  else throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
+  // 密钥文件先建：主配置是初始化的判据，最后写，中途失败时下次仍能重新初始化。独占创建，不先看在不在：已经有了的
+  // （上次初始化留下的，或交叠的另一次初始化刚建的）只收紧权限
+  try {
+    writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    if (!statSync(paths.secrets, { throwIfNoEntry: false })?.isFile()) {
+      throw new HostArgsError(`${paths.secrets} is not a file; cannot initialize a data directory here`);
+    }
+    chmodSync(paths.secrets, 0o600);
+  }
   // 写到一半断了（磁盘写满、进程被杀）只留下半个临时文件：主配置要么不在、要么完整。不论成败都删掉这一次的临时目录
   const { logLevel } = defaultsFrom(CORE_CONFIG_SCHEMA);
   const staging = mkdtempSync(join(paths.data, STAGING_PREFIX));
