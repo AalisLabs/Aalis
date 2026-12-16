@@ -26,13 +26,7 @@ import {
   withRealRoots,
 } from '@aalis/api-reach';
 import { sandbox } from '@aalis/api-sandbox';
-import {
-  roomClass,
-  rootSessionOf,
-  type SessionInfo,
-  type SessionPlace,
-  sessionManager,
-} from '@aalis/api-session-manager';
+import { roomClass, rootSessionOf, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
@@ -51,7 +45,7 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // ════════════════════════════════════════════════════════════
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
-// 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
+// 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），找不到根会话的子会话没有本地效果；主目录是会话管理给的场所的
 // 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、免确认、要人批时与联网是本插件的四项按会话
 // 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，两张受保护的清单在激活时按插件配置的两项、数据目录
 // 布局与真实路径算好；交给
@@ -347,19 +341,6 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个。根会话正在删、
-   * 它下面还没删到的子会话是这样（这期间根会话的 id 又被按 id 建回来时，建回来的那一条不认它）；读回的坏数据同样
-   */
-  function detached(session: SessionInfo): boolean {
-    for (let child = session; child.parentId; ) {
-      const parent = lookup(child.parentId);
-      if (!parent?.children.includes(child.id)) return true;
-      child = parent;
-    }
-    return false;
-  }
-
-  /**
    * 会话的主目录与它所在场所的附加目录（同一个场所里的会话共用）：子会话随根会话；找不到根会话的（不在会话表里或父会话链
    * 断了）附加目录为空
    */
@@ -425,8 +406,8 @@ async function run(caps: Caps): Promise<void> {
 
   const service: ReachService = {
     async forCall(call) {
-      // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
-      // 会话树的
+      // 找不到根会话的子会话没有本地效果：根会话正在删、它下面的还没删到，或读回的坏数据。会话管理对它给默认工作区，不是它这棵
+      // 会话树的场所
       const session = sm.getSession(call.sessionId);
       const place = sm.placeOf(call.sessionId);
       const snapshot = () => {
@@ -448,7 +429,7 @@ async function run(caps: Caps): Promise<void> {
         noSandbox,
       };
       const credential =
-        session !== undefined && detached(session)
+        session !== undefined && !rootSessionOf(session, lookup)
           ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
           : issueCredential(await reachOf(call.sessionId, call.platform ?? 'unknown'), deps);
       // 有本地效果的凭据带主目录与本会话临时区，建的就是凭据里的这两处（激活时定下的真实路径，不跟随换进来的链接）
@@ -598,11 +579,10 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  /** 会话所在的项目工作区的目录；默认工作区、聊天窗口与不挂在会话树上的子会话（没有本地效果）没有 */
+  /** 会话所在的项目工作区的目录；默认工作区、聊天窗口与找不到根会话的子会话（没有本地效果）没有 */
   function projectRootOf(sessionId: string): string | undefined {
-    const session = sm.getSession(sessionId);
-    if (session !== undefined && detached(session)) return undefined;
-    return workspaceOf(sm.placeOf(sessionId))?.root;
+    const place = rootedPlace(sessionId);
+    return place && workspaceOf(place)?.root;
   }
 
   /** 这个会话在 platform 上读得到的项目指令（layers 各层的），每个文件一块；读不到的（关闭档、指向读写都要批的）不带 */

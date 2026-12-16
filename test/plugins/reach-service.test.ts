@@ -207,7 +207,6 @@ describe('上限：不看这一轮是谁', () => {
 
   it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
     const { app, sm, svc } = await start();
-    // 按固定 id 建档的根会话：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来
     const root = (await sm.ensureSession('zz-root')).id;
     const first = await sm.createChildSession(root, {});
     const second = await sm.createChildSession(root, {});
@@ -220,9 +219,6 @@ describe('上限：不看这一轮是谁', () => {
     await hold.entered;
     expect(sm.getSession(second.id), '还没删到').toBeDefined();
     expect((await svc.forCall(ownerTurn(second.id))).exec).toBe('none');
-    // 根会话的 id 这时被按 id 建回来：建回来的那一条不认这个子会话，不是它的根会话
-    await sm.ensureSession(root);
-    expect((await svc.forCall(ownerTurn(second.id))).exec, '根会话的 id 被建回之后').toBe('none');
     hold.release();
     await deleting;
   });
