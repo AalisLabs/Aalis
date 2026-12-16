@@ -427,18 +427,23 @@ export function createSessions(deps: SessionDeps) {
     return result;
   }
 
-  /** 归档会话连同子会话 */
-  async function archive(session: SessionInfo | undefined): Promise<void> {
-    if (!session) return;
-    for (const child of session.children) await archive(sm.getSession(child));
-    if (session.status !== 'archived') await sm.updateSession(session.id, { status: 'archived' });
+  /** 归档先子后父，恢复先父后子。等一条更新时其他记录可能被删掉或补建。 */
+  async function setArchived(session: SessionInfo, archived: boolean): Promise<void> {
+    const children = session.children.map(id => sm.getSession(id));
+    if (!archived && session.status === 'archived') await sm.updateSession(session.id, { status: 'completed' });
+    for (const child of children) {
+      if (child && sm.getSession(child.id) === child) await setArchived(child, archived);
+    }
+    if (archived && requireSession(session.id, session).status !== 'archived')
+      await sm.updateSession(session.id, { status: 'archived' });
   }
 
-  /** 恢复归档的会话连同子会话：已归档的统一恢复为 completed，包括最后一轮出错的会话 */
-  async function unarchive(session: SessionInfo | undefined): Promise<void> {
-    if (!session) return;
-    if (session.status === 'archived') await sm.updateSession(session.id, { status: 'completed' });
-    for (const child of session.children) await unarchive(sm.getSession(child));
+  function archiveHandler(archived: boolean): MethodHandlers['session/archive'] {
+    return async ({ sessionId }) => {
+      const session = requireSession(sessionId);
+      await inArchiveOrder(() => setArchived(requireSession(sessionId, session), archived));
+      return {};
+    };
   }
 
   /**
@@ -542,18 +547,19 @@ export function createSessions(deps: SessionDeps) {
       const parent = parentId === undefined ? undefined : requireSession(parentId);
       const home = workspace === undefined ? undefined : requireWorkspace(workspace);
       // 子会话建立时写下父会话此刻每一项适用于子会话的生效值（并进 metadata，建档时一次写下）；会话设置不在时不建
-      const metadata = parent
-        ? admin().childMetadata(parent.id, { platform: await entryPlatform(parent, conn.peer) })
-        : undefined;
+      let metadata: SessionInfo['metadata'];
       // 认入口平台要等：这期间父会话被删了的、它的根会话已经摘掉的（父会话链断了，整棵树正在删）、它所在的工作区正在
       // 取消登记的（那棵树就要删掉），都按没有回
       if (parent) {
-        const root = rootSessionOf(requireSession(parent.id), id => sm.getSession(id));
+        const settings = admin();
+        const platform = await entryPlatform(parent, conn.peer);
+        const root = rootSessionOf(requireSession(parent.id, parent), id => sm.getSession(id));
         if (!root) throw failure('not-found', t('noSession', { id: parent.id }));
         const place = placeOf(root);
         if (place && removing.has(place.key)) {
           throw failure('not-found', t('workspaceUnregistering', { name: place.name }));
         }
+        metadata = settings.childMetadata(parent.id, { platform });
       }
       // 根会话的创建来源取这条连接所在审批面的登记名（传输层登记得到），不取连接自报的；子会话不带，按根会话取
       const session = await sm.createSession(
@@ -567,14 +573,8 @@ export function createSessions(deps: SessionDeps) {
       await sm.updateSessionTitle(sessionId, title);
       return {};
     },
-    'session/archive': async ({ sessionId }) => {
-      await inArchiveOrder(() => archive(requireSession(sessionId)));
-      return {};
-    },
-    'session/unarchive': async ({ sessionId }) => {
-      await inArchiveOrder(() => unarchive(requireSession(sessionId)));
-      return {};
-    },
+    'session/archive': archiveHandler(true),
+    'session/unarchive': archiveHandler(false),
     'session/delete': async ({ sessionId }) => {
       requireSession(sessionId);
       await sm.deleteSession(sessionId);
@@ -582,14 +582,19 @@ export function createSessions(deps: SessionDeps) {
     },
     'session/batch': async ({ op, ids }) => {
       const failed: SessionMethodResult<'session/batch'>['failed'] = [];
-      const present: string[] = []; // 开始前就存在的子会话随父会话一起删掉，不算失败
-      for (const id of ids)
-        if (sm.getSession(id)) present.push(id);
+      const present: SessionInfo[] = [];
+      for (const id of ids) {
+        const session = sm.getSession(id);
+        if (session) present.push(session);
         else failed.push({ sessionId: id, message: t('noSession', { id }) });
+      }
       const run = async () => {
-        for (const id of present) {
+        for (const session of present) {
+          const { id } = session;
+          // 受理后消失的记录（含随父会话删除的）跳过，同 ID 补建的也不动。
+          if (sm.getSession(id) !== session) continue;
           try {
-            await (op === 'archive' ? archive(sm.getSession(id)) : sm.deleteSession(id));
+            await (op === 'archive' ? setArchived(session, true) : sm.deleteSession(id));
           } catch (err) {
             failed.push({ sessionId: id, message: textOf(err) });
           }

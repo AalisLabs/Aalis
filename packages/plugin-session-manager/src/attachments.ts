@@ -2,7 +2,7 @@
 // 会话附件服务（api-media 的 sessionAttachments）：布局与文件名见契约。
 //
 // 同一个会话目录上的写、删、清、收目录与写说明一个接一个做（按目录排队）：清理列完目录之后要写进来的等它做完再写，不会写进
-// 正在删的目录，也不会被它删掉。列出、查询与清理都读存储里的元信息，内存里只记各地址最后写入的会话代号和目录说明。
+// 正在删的目录，也不会被它删掉。列出、查询与清理都读存储里的元信息，目录说明缓存在内存里。
 // 收到的消息的附件经 receive 存：存下起到这条消息交接完为止还在路上，清理与保留期都不删；删了会话时删除之前那一代的放掉。
 // 说明在写进目录时、会话建档时与会话或场所改名时按会话此刻的样子写，与目录里那份一样的不重写。
 // ════════════════════════════════════════════════════════════
@@ -34,8 +34,8 @@ export const ATTACHMENT_KINDS: readonly AttachmentKind[] = ['image', 'audio', 'v
 const README = 'README.txt';
 /** 原文件名去掉扩展名后最多留的字数（按码点） */
 const STEM_MAX = 80;
-/** 文件名里不能有的字符：控制字符、Unicode 行段分隔符与 Windows 文件名的保留字符 */
-const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*]/gu;
+/** 文件名里不能有的字符：控制字符、Unicode 行段分隔符、Windows 文件名的保留字符，与正文里附件引用的结束符 `]` */
+const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*\]]/gu;
 /**
  * 文件名开头的 Windows 保留设备名。依据是 Windows 的文件命名规则（Naming Files, Paths, and Namespaces）：CON、PRN、AUX、NUL、
  * COM1 至 COM9、LPT1 至 LPT9，以及 COM、LPT 跟上标的 ¹ ² ³，不分大小写；后面跟扩展名的同样是设备（`NUL.txt`、`NUL.tar.gz` 都是
@@ -53,8 +53,6 @@ const META_READS = 16;
 interface Dir {
   /** 排在这个目录上的操作的队尾 */
   tail: Promise<void>;
-  /** 文件名 → 最后写入的会话代号，迟到的交接只撤销自己这一代的写入 */
-  written: Map<string, number>;
   /** 目录里那份说明的原文：不知道时没有，目录不在时为 null，目录在而说明还没写（会话没建档）时为空串 */
   readme?: string | null;
 }
@@ -96,14 +94,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   const dirs = new Map<string, Dir>();
   const carrying = new Set<Carried>();
 
-  /**
-   * 在目录 name 上排一个操作。做完时后面没有排着的，而这个目录没有要记着的（没有写入记录，也不知道目录在）：它在表里的那一项
-   * 拿掉，之后再来的操作另起一项照常排
-   */
+  /** 同一目录的操作依次执行，队尾落定时只保留已知存在的目录 */
   function inDir<T>(name: string, op: (dir: Dir) => Promise<T>): Promise<T> {
     let dir = dirs.get(name);
     if (!dir) {
-      dir = { tail: Promise.resolve(), written: new Map() };
+      dir = { tail: Promise.resolve() };
       dirs.set(name, dir);
     }
     const run = dir.tail.then(() => op(dir));
@@ -181,11 +176,10 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   }
 
   /** 删一份附件与它的元信息 */
-  async function removeAttachment(name: string, dir: Dir, file: string): Promise<boolean> {
+  async function removeAttachment(name: string, file: string): Promise<boolean> {
     const uri = `${dirUri(name)}/${file}`;
     const removed = await removeIfPresent(uri);
     await removeIfPresent(`${uri}.json`);
-    dir.written.delete(file);
     return removed;
   }
 
@@ -203,7 +197,6 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       }
       await removeIfPresent(dirUri(name));
     }
-    dir.written.clear();
     dir.readme = null;
   }
 
@@ -255,10 +248,10 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const uri = `${dirUri(name)}/${fileName}`;
     carried?.uris.add(uri);
     return inDir(name, async dir => {
-      // 算哈希和排队期间可能换代。迟到的收据不覆盖同地址的新写入，交接时会按代号放掉这条消息。
+      // 算哈希和排队期间可能换代。上一代的收据不写文件，交接时按代号放掉消息。
       if (sessions.generationOf(sessionId) !== generation) {
         if (!carried) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
-        if (dir.written.has(fileName)) return uri;
+        return uri;
       }
       const meta: SessionAttachmentMeta = {
         ...(file.name ? { name: file.name } : {}),
@@ -272,14 +265,13 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       // 先写元信息：写不下时附件不落下（没有元信息的附件列不出、保留期删不到）；附件写不下时留下的元信息不算附件
       await store.writeFile(`${uri}.json`, `${JSON.stringify(meta, null, 2)}\n`);
       await store.writeFile(uri, Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));
-      dir.written.set(fileName, generation);
       dir.readme ||= '';
       // 说明写不下不拦附件：下一次写进这个目录时再写
       await writeReadme(name, dir, sessionId).catch(err => logger.warn(`会话附件的说明没能写下 (${name}):`, err));
-      if (!carried && sessions.generationOf(sessionId) !== generation) {
-        await removeAttachment(name, dir, fileName);
+      if (sessions.generationOf(sessionId) !== generation) {
+        await removeAttachment(name, fileName);
         await sweep(name, dir);
-        throw new Error(`会话 ${sessionId} 已删除，已撤销附件写入`);
+        if (!carried) throw new Error(`会话 ${sessionId} 已删除，已撤销附件写入`);
       }
       return uri;
     });
@@ -307,15 +299,6 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
             return true;
           }
           carrying.delete(carried);
-          const name = sessionDirName(sessionId);
-          await inDir(name, async dir => {
-            for (const uri of carried.uris) {
-              const file = uri.slice(uri.lastIndexOf('/') + 1);
-              if (dir.written.get(file) === carried.generation && !onTheWay(uri))
-                await removeAttachment(name, dir, file);
-            }
-            await sweep(name, dir);
-          });
           return false;
         },
         dropped() {
@@ -346,7 +329,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       const at = parse(uri);
       if (!at) return false;
       return inDir(at.name, async dir => {
-        const removed = await removeAttachment(at.name, dir, at.file);
+        const removed = await removeAttachment(at.name, at.file);
         await sweep(at.name, dir);
         return removed;
       });
@@ -358,7 +341,6 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const removed = zero();
     const entries = await entriesOf(dirUri(name));
     if (!entries) {
-      dir.written.clear();
       dir.readme = null;
       return removed;
     }
@@ -367,7 +349,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       if (entry.isDirectory || !isAttachmentName(entry.name) || onTheWay(`${dirUri(name)}/${entry.name}`)) continue;
       const meta = await readMeta(`${dirUri(name)}/${entry.name}.json`);
       if (meta ? !kinds.includes(meta.kind) : !all) continue;
-      if ((await removeAttachment(name, dir, entry.name)) && meta) removed[meta.kind]++;
+      if ((await removeAttachment(name, entry.name)) && meta) removed[meta.kind]++;
     }
     await sweep(name, dir);
     return removed;
@@ -410,7 +392,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   }
 
   /**
-   * 保留期与按收到时间清理时，逐目录读取元信息，移除已消失文件的写入记录。pick 从本次读到的合规附件里挑要删的。
+   * 保留期与按收到时间清理时，逐目录读取元信息。pick 从本次读到的合规附件里挑要删的。
    * 删除前元信息变了或还在路上的不删，目录由 {@link sweep} 收尾。signal 断开时不再往下清。返回删掉的附件
    */
   async function cleanEach(pick: (all: Item[]) => Item[], signal: AbortSignal): Promise<Item[]> {
@@ -424,8 +406,6 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       await inDir(name, async dir => {
         const entries = (await entriesOf(dirUri(name))) ?? [];
         const files = await indexOf(name, entries);
-        const present = new Set(entries.map(entry => entry.name));
-        for (const file of dir.written.keys()) if (!present.has(file)) dir.written.delete(file);
         for (const [file, meta] of files) all.push({ name, file, meta });
         if (!files.size && !signal.aborted) await sweep(name, dir);
       });
@@ -444,7 +424,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
           if (
             isDeepStrictEqual(await readMeta(`${dirUri(name)}/${item.file}.json`), item.meta) &&
             !onTheWay(`${dirUri(name)}/${item.file}`) &&
-            (await removeAttachment(name, dir, item.file))
+            (await removeAttachment(name, item.file))
           )
             removed.push(item);
         await sweep(name, dir);

@@ -62,8 +62,10 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     expect(fallback.meta.has('draft'), '换人前未落盘的变更写回了旧后端').toBe(true);
     expect(sm().getSession('draft'), '新后端的表里没有旧后端的会话').toBeUndefined();
     expect(preferred.meta.has('draft')).toBe(false);
+    await sm().ensureSession('fresh');
+    await expect.poll(() => preferred.meta.has('fresh'), { timeout: 2500 }).toBe(true);
     await app.stop();
-    expect([...preferred.meta.keys()]).toEqual(['old-1']);
+    expect([...preferred.meta.keys()].sort()).toEqual(['fresh', 'old-1']);
   });
 
   it('新表加载窗口里的改动写回旧后端，不随换表丢失', async () => {

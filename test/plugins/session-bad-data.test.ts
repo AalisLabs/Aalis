@@ -76,6 +76,7 @@ const record = (id: string, extra: Record<string, unknown> = {}) => ({
 
 const owner = { [WellKnownMetadataKeys.Platform]: 'webui', [WellKnownMetadataKeys.UserId]: 'console' };
 const ask = (content: string, timestamp: number): Message => ({ role: 'user', content, timestamp, metadata: owner });
+const toolCall = (callId: string, name: string) => ({ id: callId, function: { name, arguments: '{}' } });
 
 /** 条目压成便于比对的样子 */
 function brief(item: SessionItem): string {
@@ -92,6 +93,7 @@ describe('坏数据只坏它自己', () => {
   it('会话表里必填字段不对的记录不载入、记告警、移到 sessions-rejected；可选字段类型不对的去掉这个字段照常载入；会话列表照常给出，好的会话都在', async () => {
     const rejected = {
       'webui:children': record('webui:children', { children: null }),
+      'webui:created': record('webui:created', { createdAt: '1' }),
       'webui:times': record('webui:times', { updatedAt: '昨天' }),
       'webui:status': record('webui:status', { status: 'weird' }),
       'webui:key': record('webui:other'),
@@ -110,11 +112,11 @@ describe('坏数据只坏它自己', () => {
         tokens: null,
       }),
       'webui:orphan': record('webui:orphan', { parentId: 'webui:missing', children: ['webui:nobody'] }),
-      'webui:name': record('webui:name', { name: 7 }),
-      'webui:title': record('webui:title', { title: { text: '标题' } }),
+      'webui:name': record('webui:name', { name: 7, lastTurn: { outcome: 'replied', endedAt: '2' } }),
+      'webui:title': record('webui:title', { title: {}, tokens: { input: 1, output: '1' } }),
       'webui:turn': record('webui:turn', { status: 'error', lastTurn: 'x' }),
       'webui:tokens': record('webui:tokens', { tokens: { input: 'many', output: 1 } }),
-      'webui:flag': record('webui:flag', { idGenerated: 'false' }),
+      'webui:flag': record('webui:flag', { idGenerated: 'false', lastReplyAt: '1' }),
       'webui:metadata': record('webui:metadata', { metadata: 3, inputContext: [], result: 1 }),
       ...rejected,
     });
@@ -136,11 +138,11 @@ describe('坏数据只坏它自己', () => {
     expect(await c.list({ query: '好' })).toMatchObject({ sessions: [{ id: 'webui:good' }] });
     const warned = warnings.join('\n');
     for (const dropped of [
-      'webui:name（name）',
-      'webui:title（title）',
+      'webui:name（name、lastTurn）',
+      'webui:title（title、tokens）',
       'webui:turn（lastTurn）',
       'webui:tokens（tokens）',
-      'webui:flag（idGenerated）',
+      'webui:flag（idGenerated、lastReplyAt）',
       'webui:metadata（metadata、inputContext、result）',
     ]) {
       expect(warned).toContain(dropped);
@@ -153,9 +155,9 @@ describe('坏数据只坏它自己', () => {
     }
   });
 
-  it('场所种类与键不符时移走整条记录', async () => {
+  it.each(['kind', 'createdAt', 'updatedAt'])('场所记录的 %s 不合法时移走整条记录', async field => {
     const key = 'workspace:demo';
-    const place = { key, kind: 'window', root: '/demo', createdAt: 1, updatedAt: 2 };
+    const place = { key, kind: 'workspace', root: '/demo', createdAt: 1, updatedAt: 2, [field]: 'window' };
     const { mem } = await setup({}, {}, { [key]: place });
     expect(await mem.getMetadata('places', key)).toBeUndefined();
     expect(await mem.getMetadata('places-rejected', key)).toEqual(place);
@@ -245,22 +247,20 @@ describe('坏数据只坏它自己', () => {
 
   it('存档里字段类型不对的消息：快照与历史照常给出，坏消息前后的条目都在，没进历史的记告警', async () => {
     const id = 'webui:archive';
+    const call = { type: 'tool_call', name: 'read' };
     const bad = [
       { role: 'assistant', content: '坏的调用', toolCalls: [{ id: 'x' }], timestamp: 3 },
       { role: 'assistant', content: null, toolCalls: 'oops', timestamp: 4 },
       { role: 'assistant', content: '', segments: 'oops', timestamp: 5 },
       { role: 'assistant', content: '', segments: [null, { type: 'tool_call', name: 5 }], timestamp: 6 },
       { role: 'assistant', content: '', segments: [{ type: 'rejected', reason: 42 }], timestamp: 6.5 },
+      { role: 'assistant', content: '', segments: [{ ...call, startTime: '1' }], timestamp: 6.6 },
+      { role: 'assistant', content: '', segments: [{ ...call, endTime: '2' }], timestamp: 6.7 },
       { role: 'assistant', content: '想', reasoningContent: 5, timestamp: 7 },
       { role: 'user', content: 42, timestamp: 8, metadata: owner },
       { role: 'user', content: '时间不对', timestamp: '昨天', metadata: owner },
       { role: 'user', content: '元数据不对', timestamp: 9, metadata: 'x' },
-      {
-        role: 'assistant',
-        content: '',
-        toolCalls: [{ id: 'y', function: { name: 'read', arguments: '{}' } }],
-        timestamp: 10,
-      },
+      { role: 'assistant', content: '', toolCalls: [toolCall('y', 'read')], timestamp: 10 },
       { role: 'tool', content: { not: 'text' }, toolCallId: 'y', timestamp: 11 },
       {
         role: 'assistant',
@@ -277,23 +277,22 @@ describe('坏数据只坏它自己', () => {
     const history = await c.call('session/history', { sessionId: id, limit: 3 });
     expect(history.items.map(brief).at(-1)).toBe('user-message:之后');
     // 没进历史的写明是哪个会话、几条，不默默丢掉
-    expect(warnings.filter(line => line.includes(id))).toContainEqual(expect.stringContaining('10 条'));
+    expect(warnings.filter(line => line.includes(id))).toContainEqual(expect.stringContaining('12 条'));
   });
 
   it('重复的 callId、只有调用没有结果、断在半截的回合：只影响自己那几条', async () => {
     const id = 'webui:turns';
-    const call = (callId: string, name: string) => ({ id: callId, function: { name, arguments: '{}' } });
     const { c } = await setup(
       { [id]: record(id) },
       {
         [id]: [
           ask('一', 1),
-          { role: 'assistant', content: '', toolCalls: [call('c1', 'read'), call('c1', 'read')], timestamp: 2 },
+          { role: 'assistant', content: '', toolCalls: [toolCall('c1', 'read'), toolCall('c1', 'read')], timestamp: 2 },
           { role: 'tool', content: '甲', toolCallId: 'c1', timestamp: 3, metadata: { callId: 'dup' } },
           { role: 'tool', content: '乙', toolCallId: 'c1', timestamp: 4, metadata: { callId: 'dup' } },
           { role: 'assistant', content: '读完了', timestamp: 5 },
           ask('二', 6),
-          { role: 'assistant', content: '', toolCalls: [call('c2', 'exec')], timestamp: 7 },
+          { role: 'assistant', content: '', toolCalls: [toolCall('c2', 'exec')], timestamp: 7 },
           ask('三', 8),
           { role: 'tool', content: '没人认领的结果', toolCallId: 'c9', timestamp: 9 },
           { role: 'assistant', content: '答三', timestamp: 10 },

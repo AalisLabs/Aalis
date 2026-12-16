@@ -26,7 +26,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { client } from '../fixtures/session-client.js';
 import { toolRequest } from '../fixtures/tool-call.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -49,9 +49,6 @@ type Outcome = HookContextMap['agent:turn:after']['outcome'];
 
 /** 可转后台的测试工具：命令种类的展示，退出码取自结果的 exitCode */
 const BG = 'zz_bg';
-
-/** 让排着的微任务与 I/O 回调执行完毕（setImmediate 不在假计时器里） */
-const tick = () => new Promise(resolve => setImmediate(resolve));
 
 interface Run {
   ctx: ToolCallContext;
@@ -194,7 +191,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     return { P: P.id, C: C.id, G: G.id, O: O.id };
   };
 
-  return { app, host, sm, runs, aborted, start, openTurn, tree, server: () => host.sessionProtocol.use };
+  return { host, sm, runs, aborted, start, openTurn, tree, server: () => host.sessionProtocol.use };
 }
 
 /** 一条连接，握过手 */
@@ -221,7 +218,7 @@ describe('background/list 与投影', () => {
     const first = await w.start(P);
     const second = await w.start(O, 'make build');
     w.runs[0].ctx.output?.('启动中\nready on http://localhost:5173\n');
-    await tick();
+    await macrotask();
 
     const { tasks } = await c.call('background/list', {});
     expect(tasks).toEqual([
@@ -250,7 +247,7 @@ describe('background/list 与投影', () => {
     ]);
 
     w.runs[1].finish(JSON.stringify({ exitCode: 2, stderr: 'zz-secret-output' }));
-    await tick();
+    await macrotask();
     const frames = await c.raw({ jsonrpc: '2.0', id: 'raw', method: 'background/list', params: {} });
     const reply = JSON.stringify(frames.find(frame => frame.id === 'raw'));
     expect(reply, '不下发模型给的参数').not.toContain('runInBackground');
@@ -326,17 +323,17 @@ describe('background/watch 之后的推送', () => {
     const pushes = () => c.notifications('background/changed');
 
     const id = await w.start(P);
-    await tick();
+    await macrotask();
     expect(pushes()).toEqual([{ upserts: [expect.objectContaining({ id, status: 'running' })], removes: [] }]);
 
     w.runs[0].ctx.output?.('第一行\n');
-    await tick();
+    await macrotask();
     vi.advanceTimersByTime(400);
     w.runs[0].ctx.output?.('第二行\n');
-    await tick();
+    await macrotask();
     expect(pushes(), '不到一秒不推').toHaveLength(1);
     vi.advanceTimersByTime(600);
-    await tick();
+    await macrotask();
     expect(pushes()).toHaveLength(2);
     expect(pushes()[1]).toEqual({
       upserts: [expect.objectContaining({ id, status: 'running', lastLine: '第二行' })],
@@ -344,9 +341,9 @@ describe('background/watch 之后的推送', () => {
     });
 
     w.runs[0].ctx.output?.('第三行\n');
-    await tick();
+    await macrotask();
     w.runs[0].finish(JSON.stringify({ exitCode: 0 }));
-    await tick();
+    await macrotask();
     expect(pushes()).toHaveLength(3);
     expect(pushes()[2].upserts).toEqual([
       expect.objectContaining({
@@ -357,7 +354,7 @@ describe('background/watch 之后的推送', () => {
       }),
     ]);
     vi.advanceTimersByTime(1000);
-    await tick();
+    await macrotask();
     expect(pushes(), '已并进状态变化的那次，节拍到了不再推').toHaveLength(3);
   });
 
@@ -368,9 +365,9 @@ describe('background/watch 之后的推送', () => {
     await watching.call('background/watch', {});
     const other = await connect(w.server());
     const id = await w.start(P);
-    await tick();
+    await macrotask();
     await w.sm.deleteSession(P);
-    await tick();
+    await macrotask();
     expect(watching.notifications('background/changed').at(-1)).toEqual({ upserts: [], removes: [id] });
     expect(other.notifications('background/changed')).toEqual([]);
   });
@@ -395,7 +392,7 @@ describe('取输出与停止', () => {
 
     await c.call('background/stop', { taskId: id });
     expect(w.runs[0].ctx.signal?.aborted).toBe(true);
-    await tick();
+    await macrotask();
     expect(c.notifications('background/changed').at(-1)?.upserts).toEqual([
       expect.objectContaining({ id, status: 'stopped' }),
     ]);
@@ -413,7 +410,7 @@ describe('background/stopAll', () => {
     const inP = await w.start(P);
     const inG = await w.start(G);
     const inO = await w.start(O);
-    await tick();
+    await macrotask();
 
     await c.call('background/stopAll', { sessionId: P });
     await child.done;
@@ -422,7 +419,7 @@ describe('background/stopAll', () => {
     expect(stopped, '本会话自己的回合留给输入框的停止键').not.toContain(P);
     const status = (id: string) => w.host.backgroundTasks.use.list().find(task => task.id === id)?.status;
     expect([status(inP), status(inG), status(inO)]).toEqual(['stopped', 'stopped', 'running']);
-    expect(await Promise.race([own.done.then(() => 'ended'), tick().then(() => 'running')])).toBe('running');
+    expect(await Promise.race([own.done.then(() => 'ended'), macrotask().then(() => 'running')])).toBe('running');
     await own.finish('replied');
     expect((await c.fail('background/stopAll', { sessionId: 'zz-none' })).data?.code).toBe('not-found');
   });
@@ -432,7 +429,7 @@ describe('background/stopAll', () => {
     const { P, C, G } = await w.tree();
     const c = await connect(w.server());
     const child = w.openTurn(C);
-    await tick();
+    await macrotask();
     await c.call('background/stopAll', { sessionId: P });
     await child.done;
     // 停下的人是这条连接的身份
@@ -452,18 +449,18 @@ describe('摘要里的子树字段', () => {
     await c.call('sessions/watch', {});
 
     const turn = w.openTurn(G);
-    await tick();
+    await macrotask();
     expect(upserted(c, G)?.running).toBe(true);
     expect(upserted(c, C)?.background).toBe(1);
     expect(upserted(c, P)?.background).toBe(1);
 
     await w.start(C);
-    await tick();
+    await macrotask();
     expect(upserted(c, C)?.background, 'C 自己的任务加 G 的回合').toBe(2);
     expect(upserted(c, P)?.background, 'C 与 G 各算一个').toBe(2);
 
     await turn.finish('error', '模型调用失败');
-    await tick();
+    await macrotask();
     expect(upserted(c, G)).toMatchObject({
       error: true,
       reason: '模型调用失败',
@@ -473,7 +470,7 @@ describe('摘要里的子树字段', () => {
     expect(upserted(c, C)?.background).toBe(1);
     expect(upserted(c, P)?.background).toBe(1);
     w.runs[0].finish('{}');
-    await tick();
+    await macrotask();
     expect(upserted(c, P)?.background).toBe(0);
     expect((await c.summary(P)).background).toBe(0);
   });
@@ -488,7 +485,7 @@ describe('摘要里的子树字段', () => {
 
     await usage(C, 100, 10);
     await usage(G, 5, 1);
-    await tick();
+    await macrotask();
     expect(upserted(c, G)?.tokens).toEqual({ input: 5, output: 1 });
     expect(upserted(c, C)?.tokens).toEqual({ input: 105, output: 11 });
     expect(upserted(c, P)?.tokens).toEqual({ input: 105, output: 11 });
@@ -521,7 +518,7 @@ describe('sessions/list 的 background', () => {
     await w.start(archivedRoot.id);
     const own = w.openTurn(O);
     await c.call('session/archive', { sessionId: archivedRoot.id });
-    await tick();
+    await macrotask();
 
     const { sessions } = await c.list({ background: true });
     expect(sessions.map(s => s.id).sort(), '本会话自己的回合不算后台').toEqual([P, archivedRoot.id].sort());
@@ -546,7 +543,7 @@ describe('没有后台任务登记', () => {
       expect((await c.fail(method, params)).data?.code, method).toBe('unsupported');
     }
     const child = w.openTurn(C);
-    await tick();
+    await macrotask();
     expect((await c.summary(P)).background).toBe(1);
     await c.call('background/stopAll', { sessionId: P });
     await child.done;

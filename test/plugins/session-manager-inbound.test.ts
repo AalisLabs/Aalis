@@ -6,6 +6,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站收录先于入站相位：会话管理的 recordInbound 可等待，网关在跑入站相位之前等它。房间由适配器找或建（openRoom）之后交出的
@@ -98,7 +99,7 @@ describe('网关等收录', () => {
     const done = new Promise<void>(resolve => started.host.events.use.on('gateway:phase:done', () => resolve()));
     const room = started.sm.openRoom(ADDRESS).id;
     const emitting = started.inbound(fromGroup(room));
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(probe.seen, '建档还没落定：还没进指令相位').toEqual([]);
     slow.release();
     await emitting;
@@ -123,11 +124,11 @@ describe('网关等收录', () => {
     const phases: string[] = [];
     host.events.use.on('gateway:phase:done', ({ phase }) => void phases.push(phase));
     const emitting = inbound(fromGroup(room));
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     const deleting = sm.deleteSession(room);
     slow.release();
     await Promise.all([emitting, deleting]);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sent, '没进相位、没交给 agent，也不回兜底的那句').toEqual([]);
     expect(phases).toEqual([]);
     expect(sm.findRoom(ADDRESS), '删除之后这个地址没有房间').toBeUndefined();
@@ -155,10 +156,10 @@ describe('网关等收录', () => {
     const deleting = sm.deleteSession(room);
     await entered.promise;
     const emitting = inbound({ ...fromGroup(room), source: 'scheduler' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     gate.resolve();
     await Promise.all([deleting, emitting]);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sent).toEqual([]);
     expect(phases).toEqual([]);
   });
@@ -180,7 +181,7 @@ describe('网关等收录', () => {
     const phases: string[] = [];
     host.events.use.on('gateway:phase:done', ({ phase }) => void phases.push(phase));
     await inbound({ ...fromGroup(room), ...(source ? { source } : {}) });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sent).toEqual([]);
     expect(phases).toEqual([]);
   });
@@ -221,7 +222,7 @@ describe('网关等收录', () => {
     await entered.promise;
     const creating = sm.ensureSession(LOCAL, { name: '<新的一代>' });
     const emitting = inbound({ sessionId: LOCAL, platform: 'webui', userId: 'console' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sent, '删完之前不派发').toEqual([]);
     gate.resolve();
     await Promise.all([deleting, creating, emitting, dispatched]);
@@ -242,7 +243,7 @@ describe('recordInbound', () => {
     const room = sm.openRoom(ADDRESS).id;
     await sm.roomSettled(room);
     expect(await sm.recordInbound({ ...fromGroup(room), groupName: '<群名>', source: 'scheduler' })).toBe(true);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sm.getSession(room)?.name).toBeUndefined();
     expect(sm.getPlace('onebot:group:20001')?.name).toBe('onebot:group:20001');
   });

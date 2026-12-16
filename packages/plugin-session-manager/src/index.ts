@@ -337,10 +337,7 @@ class SessionManager implements SessionManagerService {
       detached.abort();
       await this.loading;
       await this.rereading;
-      if (this.persistTimer) {
-        clearTimeout(this.persistTimer);
-        this.persistTimer = null;
-      }
+      this.cancelPersistTimer();
       // 这一家可能已经撤回：清理期间经挂上的句柄落盘
       await this.persist(instance).catch(err => this.caps.logger.use.warn('换后端前落盘会话失败:', err));
     };
@@ -508,6 +505,11 @@ class SessionManager implements SessionManagerService {
     if (dropped.length > 0)
       this.caps.logger.use.warn(`${label}有字段类型不对，去掉这些字段后照常载入：${dropped.join('、')}`);
     return rows;
+  }
+
+  private cancelPersistTimer(): void {
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = null;
   }
 
   /** 标记需要持久化，排 1 秒后落盘 */
@@ -1378,7 +1380,7 @@ class SessionManager implements SessionManagerService {
 
   async completeSession(id: string, result?: string): Promise<void> {
     const session = this.requireSession(id);
-    session.status = 'completed';
+    if (session.status !== 'archived') session.status = 'completed';
     session.result = result;
     session.updatedAt = Date.now();
 
@@ -1450,7 +1452,7 @@ class SessionManager implements SessionManagerService {
     // 自动标题只给此刻仍没有标题的会话写，生成的丢掉，兜底那一支同样
     if (this.sessions.get(sessionId) !== session || session.title) return;
 
-    // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
+    // 模型出错或标题为空时，压缩整条输入的空白，最多取 20 个 UTF-16 码元，不切断代理对
     if (!title && trimmed) {
       title = truncateChars(trimmed.replace(/\s+/g, ' '), 20);
       this.caps.logger.use.info(`改用用户消息生成标题: ${sessionId} -> ${title}`);
@@ -1561,10 +1563,7 @@ class SessionManager implements SessionManagerService {
       session.status = 'completed';
       session.updatedAt = Date.now();
     }
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-      this.persistTimer = null;
-    }
+    this.cancelPersistTimer();
     this.dirty = true;
     await this.persist();
   }
@@ -1671,7 +1670,6 @@ const isDirList = (value: unknown) => Array.isArray(value) && value.every(isDir)
 function requireDir(dir: string): void {
   if (!isDir(dir)) throw new Error(`目录不是绝对路径：${dir}`);
 }
-const isTime = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isName = (value: unknown) => typeof value === 'string' && value !== '';
@@ -1718,14 +1716,14 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
   workspace: isText,
   currentDir: isDir,
   originInstance: isText,
-  lastReplyAt: isTime,
+  lastReplyAt: Number.isFinite,
   lastTurn: value =>
     isRecord(value) &&
     TURN_OUTCOMES.has(value.outcome) &&
-    isTime(value.endedAt) &&
+    Number.isFinite(value.endedAt) &&
     (value.error === undefined || asText(value.error) !== undefined) &&
     (value.origin === undefined || isFacts(value.origin)),
-  tokens: value => isRecord(value) && isTime(value.input) && isTime(value.output),
+  tokens: value => isRecord(value) && Number.isFinite(value.input) && Number.isFinite(value.output),
 };
 
 /** 校验会话记录。必填字段不对时返回字段名，整条不载入。可选字段不对时去掉该字段，记在 dropped 里 */
@@ -1737,8 +1735,8 @@ function storedSession(
     id: record.id === key,
     children: isTextList(record.children),
     status: SESSION_STATUSES.has(record.status),
-    createdAt: isTime(record.createdAt),
-    updatedAt: isTime(record.updatedAt),
+    createdAt: Number.isFinite(record.createdAt),
+    updatedAt: Number.isFinite(record.updatedAt),
   };
   const wrong = Object.keys(required).find(field => !required[field]);
   if (wrong) return { wrong };
@@ -1805,8 +1803,8 @@ function storedPlace(
     kind: record.kind === (workspace ? 'workspace' : 'window'),
     // 项目工作区的目录就是它的主目录：没有目录、目录不是绝对路径的项目工作区记录不载入，它下面的会话按所属工作区没有记录算
     root: !project || isDir(record.root),
-    createdAt: isTime(record.createdAt),
-    updatedAt: isTime(record.updatedAt),
+    createdAt: Number.isFinite(record.createdAt),
+    updatedAt: Number.isFinite(record.updatedAt),
   };
   const wrong = Object.keys(required).find(field => !required[field]);
   if (wrong) return { wrong };

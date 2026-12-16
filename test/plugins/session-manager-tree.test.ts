@@ -14,7 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { holdStep } from '../helpers/hold-step.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话树：删除会话先从表里摘掉并发 session:deleted，再清它的数据（监听方在事件里还看得到数据没清）；开始删除的同一步换这个
@@ -99,7 +99,7 @@ describe('在途操作期间切换记忆后端', () => {
     expect(sm.placeOf('q').key).toBe(place.key);
     expect(sm.addWorkspace('/demo').existed).toBe(true);
     const inbound = sm.recordInbound({ sessionId: 'p', platform: 'test', content: '甲' });
-    const accepted = await Promise.race([inbound, new Promise(resolve => setImmediate(resolve))]);
+    const accepted = await Promise.race([inbound, macrotask()]);
     hold.release();
     await deleting;
     expect(accepted, '新表的入站不用等另一张表的删除').toBe(true);
@@ -148,7 +148,7 @@ describe('在途操作期间切换记忆后端', () => {
     });
     const deleting = sm.deleteSession('p');
     await writing.promise;
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     written.resolve();
     await deleting;
     await pluginsSettled(app);
@@ -378,7 +378,7 @@ describe('删除会话', () => {
     const deleting = sm.deleteSession(parent.id);
     await hold.entered;
     const reload = app.plugins.reload(sessionManagerPlugin.name);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     hold.release();
     await deleting;
     expect(await reload).toBe(true);
@@ -727,6 +727,7 @@ describe('读表时理顺父子关系', () => {
     const { sm, warns } = await setup(
       {},
       {
+        'zz-root': stored('zz-root'),
         // 两条互为父会话，zz-c 挂在环上的 zz-a 下面
         'zz-a': stored('zz-a', { parentId: 'zz-b', children: ['zz-b', 'zz-c'] }),
         'zz-b': stored('zz-b', { parentId: 'zz-a', children: ['zz-a'] }),
@@ -752,6 +753,7 @@ describe('读表时理顺父子关系', () => {
     expect(warned).toHaveLength(1);
     for (const id of ['zz-a', 'zz-b', 'zz-s', 'zz-p', 'zz-q']) expect(warned[0]).toContain(id);
     expect(warned[0]).not.toContain('zz-c');
+    expect(warned[0]).not.toContain('zz-root');
   });
 });
 

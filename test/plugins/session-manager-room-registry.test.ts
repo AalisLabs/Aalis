@@ -9,7 +9,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { storedRoom } from '../fixtures/rooms.js';
+import { adapterPlugin, storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
@@ -44,16 +44,6 @@ afterEach(async () => {
 });
 
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
-
-/** 以插件实例提供一个平台适配器：解析结果里的实例 id 就是插件名 */
-const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
-  definePlugin({
-    name,
-    uses: { provide },
-    apply: ({ provide }) => {
-      provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
-    },
-  });
 
 /**
  * instances：另装两个 onebot 适配器实例（按会话记下的账号认领）和一个认领 WebUI 建的会话的 webui 适配器；

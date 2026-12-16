@@ -11,8 +11,6 @@ import { diffHunks } from './diff.js';
 /** 工具卡上解析好的展示 */
 type ResolvedDisplay = NonNullable<Extract<SessionItem, { kind: 'tool-call' }>['display']>;
 
-const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-
 /** 参数里没用在展示上的各项：声明取自参数的项是字符串的才算用上 */
 export function otherArgs(
   fields: Readonly<Record<string, string | undefined>>,
@@ -32,21 +30,25 @@ export function resolveDisplay(
   spec: ToolDisplay | undefined,
   args: Record<string, unknown>,
   result?: string,
+  includeParams = true,
 ): ResolvedDisplay | undefined {
-  const pick = (key: string | undefined) => (key === undefined ? undefined : text(args[key]));
+  const pick = (key: string | undefined) => {
+    const value = key === undefined ? undefined : args[key];
+    return typeof value === 'string' ? value : undefined;
+  };
   if (spec?.kind === 'command') {
     const fields: { command?: string; cwd?: string } = 'fields' in spec ? spec.fields : {};
     const command = 'fields' in spec ? pick(spec.fields.command) : spec.command;
     const cwd = pick(fields.cwd);
     const exitCode = spec.result && result !== undefined ? integerIn(result, spec.result.exitCode) : undefined;
     if (command === undefined) return undefined;
-    const params = otherArgs(fields, args);
+    const params = includeParams ? otherArgs(fields, args) : undefined;
     return {
       kind: 'command',
       command,
       ...(cwd === undefined ? {} : { cwd }),
       ...(exitCode === undefined ? {} : { exitCode }),
-      ...(Object.keys(params).length > 0 ? { params } : {}),
+      ...(params && Object.keys(params).length > 0 ? { params } : {}),
     };
   }
   if (spec?.kind === 'file-change') {

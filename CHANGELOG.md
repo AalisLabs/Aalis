@@ -502,6 +502,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-session-manager 读表时将缺少父记录的会话列为根会话，与成环记录一起告警。已归档的子任务交回结果后保持归档。收到的消息在写附件前遇到会话换代就跳过写入，写入期间换代则撤销文件与元信息。
+- @aalis/plugin-gateway 在进入派发中间件前和执行派发默认动作前都核对会话代号，放掉删除前收到的入站。
+- @aalis/plugin-session-server 批量删除与归档跳过受理后消失的记录。排队的归档与恢复、等待入口平台的子会话创建、历史翻页在目标记录被删或同 ID 补建时回 `not-found`。
+- @aalis/plugin-session-server 保留与发出正文一致的流式分段。订阅时重读在途的回滚清单，较早的结果作废。连接关闭后不执行回应后的动作。握手前调用其他方法一律回 `invalidRequest`。
+
 - @aalis/plugin-office 的工作表包含文本条件按字面搜索 `~`、`*` 和 `?`。添加幻灯片时指定未定义的母版，工具拒绝整批操作，不占页码。
 - @aalis/plugin-tool-math 的线性回归方程用六位有效数字表示系数，省略小数末尾的零。二维和三维坐标的三角形面积计算按最长边的平方判断共线。
 - @aalis/plugin-tool-browser 只向已获得焦点的可编辑目标发键。输入过程中焦点移走时，工具停止输入和提交。按选择器读取正文找不到元素时，工具返回错误。
@@ -613,7 +618,7 @@
 - @aalis/plugin-webui-server：市场的类型目录和版本清单按请求发起次序更新缓存，迟到的响应不会覆盖已写入的较新结果。写入清单时释放过期条目。
 - @aalis/plugin-webui-server：后缀实例删除期间，启用和停用请求回 409。卸载参数 `removeConfig` 只收布尔值，设置全局和实例服务偏好的 `contextId` 只收非空字符串，传错类型回 400。
 - @aalis/plugin-webui-server：页面登记拒绝空动作名。动作和数据源的 `input` 省略时按空对象处理，显式给 `null` 回 400。
-- @aalis/plugin-session-manager：自动标题只给写入那一刻仍没有标题的会话写：等模型期间标题已由别处定下的（owner 改名等），生成的标题丢掉、不发 `session:updated`，模型出错时拿用户消息首段兜底的同样。原先只在第一轮开始时判一次，模型回来后照样写下，把 owner 刚起的标题盖掉并落盘。
+- @aalis/plugin-session-manager 只给写入时仍没有标题的会话起标题。模型出错或返回空标题时，服务去掉整条输入的首尾空白，把连续空白压成一个空格，最多取前 20 个 UTF-16 码元，不切断代理对。
 - @aalis/api-webui 的 `markdownCode` 可以为含大量分散反引号的长文本生成完整代码块。
 - @aalis/plugin-webui-client 保留翻页期间收到的补写，迟到的快照不会重新打开已结算的审批。查找撤回消息时若历史游标停住，界面提示原因并允许重试。后台树显示已归档会话中仍在运行的子会话。
 - @aalis/plugin-webui-client 在新会话设置写入期间断线后，重发会落实当前选择，包括恢复继承。切换设置层后，全局设置未落盘的提示标明原来的层和字段。插件配置保存后若重取失败，表单保留提交值，可单独重试读取。保存失败时仍提示外部改动，新增配置分组时保留仍适用的草稿。

@@ -544,22 +544,20 @@ describe('合并转发里存下的图算这条消息的附件', () => {
 
   it.each(
     Object.entries(carrying),
-  )('准备期间会话被删、%s里的图在删除的清理之后才存下：这一件不交出，存下的图删掉', async (_, segments) => {
+  )('准备期间会话被删、%s里的图在删除的清理之后才取到：这一件不交出，图不存', async (_, segments) => {
     const { server, sm, nth, inbound, store } = await forwardWorld();
     server('111').push(groupMessage(50001, '<先到>', 1));
     const before = (await nth(1)).sessionId;
-    // 取转发先不回：删除的清理跑在转发里的图存下之前
+    // 取转发先不回：删除的清理跑在取到转发里的图之前
     server('111').hold('get_forward_msg');
     server('111').push({ ...groupMessage(50001, '', 2), message: segments });
     await until(() => server('111').actions.some(a => a.action === 'get_forward_msg'), '在取转发');
     await sm().deleteSession(before);
     server('111').release();
-    await until(() => storedPng(store.written) !== undefined, '转发里的图写下');
-    const uri = storedPng(store.written) ?? '';
-    await until(() => !store.files.has(uri), '转发里的图删掉');
     server('111').push(groupMessage(50001, '<删之后>', 3));
     expect((await nth(2)).content).toContain('<删之后>');
     expect(inbound).toHaveLength(2);
+    expect(storedPng(store.written)).toBeUndefined();
   });
 
   it('这条消息交接完之前清这个会话的图片不删转发里存下的图，交接完了照常删', async () => {

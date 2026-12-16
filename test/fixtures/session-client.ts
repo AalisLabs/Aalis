@@ -69,22 +69,23 @@ export function client(server: SessionProtocolService, peer: Omit<SessionPeer, '
     await conn.receive(typeof frame === 'string' ? frame : JSON.stringify(frame));
     return frames.slice(before);
   };
-  const request = async (method: string, params?: unknown): Promise<Frame> => {
+  const request = async (method: string, params?: unknown) => {
     const id = ++nextId;
     await conn.receive(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-    const reply = frames.find(f => f.id === id);
-    if (!reply) throw new Error(`${method} 没有回应`);
-    return reply;
+    const replyAt = frames.findIndex(f => f.id === id);
+    if (replyAt < 0) throw new Error(`${method} 没有回应`);
+    return { reply: frames[replyAt], replyAt };
   };
-  /** 发请求，结果先过这个方法的结果 schema */
-  const call = async <M extends SessionMethod>(method: M, params: SessionMethodParams<M>) => {
-    const reply = await request(method, params);
+  /** 成功回应先过这个方法的结果 schema */
+  const resultOf = <M extends SessionMethod>(method: M, reply: Frame) => {
     if ('error' in reply) throw new Error(`${method} 出错：${JSON.stringify(reply.error)}`);
     return sessionMethods[method].result.parse(reply.result) as Localized<SessionMethodResult<M>>;
   };
+  const call = async <M extends SessionMethod>(method: M, params: SessionMethodParams<M>) =>
+    resultOf(method, (await request(method, params)).reply);
   /** 发请求，回应须是错误帧 */
   const fail = async (method: string, params?: unknown) => {
-    const reply = await request(method, params);
+    const { reply } = await request(method, params);
     return ErrorFrameSchema.parse(reply).error;
   };
   /** 收到过的某种通知，参数先过 schema */
@@ -109,8 +110,8 @@ export function client(server: SessionProtocolService, peer: Omit<SessionPeer, '
    */
   const subscribe = async (sessionId: string) => {
     const from = frames.length;
-    const snapshot = await call('session/subscribe', { sessionId });
-    const replyAt = frames.findIndex((f, i) => i >= from && 'result' in f);
+    const { reply, replyAt } = await request('session/subscribe', { sessionId });
+    const snapshot = resultOf('session/subscribe', reply);
     const early = frames
       .slice(from, replyAt)
       .filter(f => f.method?.startsWith('item/') && (f.params as { sessionId?: string }).sessionId === sessionId);

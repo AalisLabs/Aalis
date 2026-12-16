@@ -255,8 +255,6 @@ export function createTimeline(deps: TimelineDeps) {
     const before = anchorOf(sessionId);
     emit(sessionId, method, item, before === undefined ? {} : { insertBefore: before });
   };
-  /** 在做的步骤此刻出现：记下这个会话里写下的最后一条（见 Place） */
-  const lastWritten = (sessionId: string) => writtenAt.get(sessionId)?.last ?? null;
   /** 步骤出现时写下的最后一条换成位置 */
   const placeAfter = (sessionId: string, after: number | null): Place =>
     after !== null ? [after, 1] : [writtenAt.get(sessionId)?.first ?? Infinity, -1];
@@ -378,9 +376,8 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 她这一轮的回复：最后一条流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几条
-   * 收起（见 unsent；没过定稿校验的几版判出时已收起）。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封（带 pending，这时
-   * 去掉），平台收到的是解出的正文。agent 先落库回复再发出：写下回复时这一步已落定
+   * 同一版正文可能被思考分开。各段合起来就是发出的正文时保留分段，否则把最后一段换成发出的正文（如解开结构化输出的信封）。
+   * 各段都去掉 pending，最后一段带模型与送达结果。没有流式正文时用写下回复时新增的那条，没写下的在这里新增
    */
   function reply(turn: Turn, out: OutgoingMessage): void {
     const open = turn.streaming;
@@ -388,7 +385,7 @@ export function createTimeline(deps: TimelineDeps) {
     const candidates = turn.candidates;
     turn.candidates = [];
     const item = candidates.at(-1) ?? message(turn, out.content);
-    item.text = out.content;
+    if (candidates.map(part => part.text).join('') !== out.content) item.text = out.content;
     delete item.pending;
     if (out.modelInfo) item.model = replyModel(out.modelInfo);
     if (open && open !== item) complete(turn, open);
@@ -813,22 +810,24 @@ export function createTimeline(deps: TimelineDeps) {
     emit(sessionId, 'item/completed', planItem(entries));
   }
 
-  /** checkpoint:changed：现取这个会话能回滚的回合，整份推出；检查点不在时不推 */
-  async function rewind(sessionId: string): Promise<void> {
-    if (!deps.checkpoint.present) return;
+  /** 检查点变化或订阅接替在途读取时，取这个会话能回滚的回合，只推最后发起的一份 */
+  async function rewind(sessionId: string): Promise<CheckpointTurn[]> {
+    if (!deps.checkpoint.present) {
+      rewindReads.delete(sessionId);
+      return [];
+    }
     const read = ++rewindRead;
     rewindReads.set(sessionId, read);
-    let turns: CheckpointTurn[];
+    let turns: CheckpointTurn[] | undefined;
     try {
       turns = await deps.checkpoint.use.turns(sessionId);
-    } catch (err) {
-      // 取出错也去掉自己这一条，被更新的读取取代了的不动；错误照旧交给调用方
-      if (rewindReads.get(sessionId) === read) rewindReads.delete(sessionId);
-      throw err;
+      return turns;
+    } finally {
+      if (rewindReads.get(sessionId) === read) {
+        rewindReads.delete(sessionId);
+        if (turns) emit(sessionId, 'item/completed', rewindItem(turns));
+      }
     }
-    if (rewindReads.get(sessionId) !== read) return;
-    rewindReads.delete(sessionId);
-    emit(sessionId, 'item/completed', rewindItem(turns));
   }
 
   /**
@@ -885,7 +884,7 @@ export function createTimeline(deps: TimelineDeps) {
         attachments: [],
         step: 'running',
       };
-      const step = { item, after: lastWritten(sessionId) };
+      const step = { item, after: writtenAt.get(sessionId)?.last ?? null };
       const open = steps.get(sessionId);
       if (open) open.set(stepId, step);
       else steps.set(sessionId, new Map([[stepId, step]]));
@@ -981,15 +980,15 @@ export function createTimeline(deps: TimelineDeps) {
     pending.push(at);
     try {
       const stamps: number[] = [];
-      const history = await readPage(
-        sessionId,
-        { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) },
-        stamps,
-      );
+      // 接替在途的推送读取，快照与已经订阅的连接共用这一份。
+      const [refreshed, history] = await Promise.all([
+        rewindReads.has(sessionId) ? rewind(sessionId) : undefined,
+        readPage(sessionId, { limit: HISTORY_PAGE, open: shown, skip: skipFor(sessionId, at, shown) }, stamps),
+      ]);
       for (const turn of open) if (!shown.has(turn.turnId)) discard(turn);
       const ongoing = [...shown.values()].flatMap(turn => turn.items);
       const entries = (await (deps.todoList.present ? deps.todoList.use.get(sessionId) : undefined)) ?? [];
-      const rewindable = deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : [];
+      const rewindable = refreshed ?? (deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : []);
       // 同一 id 删后建回的记录也不接收这次快照。
       deps.requireSession(sessionId, info);
       // 读快照期间也可能收到更新的写入，不能把已交出的位置往前移。
@@ -1043,9 +1042,17 @@ export function createTimeline(deps: TimelineDeps) {
       return {};
     },
     'session/history': async ({ sessionId, before, limit }) => {
-      deps.requireSession(sessionId);
+      const info = deps.requireSession(sessionId);
       const shown = new Set(unsettledOf(sessionId).map(turn => turn.turnId));
-      return readPage(sessionId, { before, limit: limit ?? HISTORY_PAGE, skip: skipFor(sessionId, seq, shown) });
+      try {
+        return await readPage(sessionId, {
+          before,
+          limit: limit ?? HISTORY_PAGE,
+          skip: skipFor(sessionId, seq, shown),
+        });
+      } finally {
+        deps.requireSession(sessionId, info);
+      }
     },
   };
 

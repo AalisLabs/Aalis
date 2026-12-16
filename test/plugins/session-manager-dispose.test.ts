@@ -61,11 +61,10 @@ async function boot() {
   await host.hooks.use.run('agent:turn:before', { turnId: 't1', sessionId: session.id, inputs: [{ message }] });
   // 停用：时钟走到模型回复之后，落定时记下，再走过一个落盘间隔
   const disable = async () => {
-    const disabled = accepted(app.plugins.disable(sessionManagerPlugin.name)).then(() => {
-      order.push('停用落定');
-    });
+    const disabled = accepted(app.plugins.disable(sessionManagerPlugin.name)).then(() => order.push('停用落定'));
     await vi.advanceTimersByTimeAsync(ANSWER_MS);
     await disabled;
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(PERSIST_INTERVAL_MS + 300);
   };
   return { order, disable, instance, sessionId: session.id };

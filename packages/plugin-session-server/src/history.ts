@@ -761,7 +761,6 @@ export function mergeArchive(
 
 const absentOr = (value: unknown, valid: (value: unknown) => boolean) => value == null || valid(value);
 const isText = (value: unknown) => typeof value === 'string';
-const isTime = (value: unknown) => finite(value) !== undefined;
 
 /** 时间线的一段：工具调用的参数不在这里核，不是对象的按空参数显示 */
 function wellFormedSegment(segment: unknown): boolean {
@@ -773,8 +772,8 @@ function wellFormedSegment(segment: unknown): boolean {
     isText(segment.name) &&
     absentOr(segment.result, isText) &&
     absentOr(segment.callId, isText) &&
-    absentOr(segment.startTime, isTime) &&
-    absentOr(segment.endTime, isTime)
+    absentOr(segment.startTime, Number.isFinite) &&
+    absentOr(segment.endTime, Number.isFinite)
   );
 }
 
@@ -796,7 +795,7 @@ function wellFormed(message: Message): boolean {
     isText(role) &&
     absentOr(content, isText) &&
     absentOr(kind, isText) &&
-    absentOr(timestamp, isTime) &&
+    absentOr(timestamp, Number.isFinite) &&
     absentOr(toolCallId, isText) &&
     absentOr(reasoningContent, isText) &&
     absentOr(toolCalls, value => Array.isArray(value) && value.every(wellFormedCall)) &&

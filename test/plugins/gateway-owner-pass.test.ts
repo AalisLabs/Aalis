@@ -23,6 +23,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 结构性放行：房间类别为 owner-only 的会话（项目会话、默认工作区的 WebUI 会话、owner 的 IM 私聊，含子会话），
@@ -121,7 +122,7 @@ async function startSidecar(): Promise<{ url: string; requests: () => number }> 
 
 /** 刷掉经入站事件进来、不等待的相位链（setImmediate 不在假时钟内） */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i++) await new Promise<void>(r => setImmediate(r));
+  for (let i = 0; i < 10; i++) await macrotask();
 }
 
 interface SetupOptions {

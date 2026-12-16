@@ -232,6 +232,9 @@ export function createSessionServer(
     };
 
     const dispatch = async (method: string, params: unknown, request: RequestContext): Promise<unknown> => {
+      if (method !== 'initialize' && !initialized) {
+        throw new ProtocolError(RPC_ERROR_CODES.invalidRequest, '请先 initialize 握手');
+      }
       if (!Object.hasOwn(sessionMethods, method)) {
         throw new ProtocolError(RPC_ERROR_CODES.methodNotFound, `没有这个方法：${method}`);
       }
@@ -241,9 +244,6 @@ export function createSessionServer(
       if (!parsed.success) {
         const detail = parsed.error.issues.map(issue => `${issue.path.join('.') || '参数'}：${issue.message}`);
         throw new ProtocolError(RPC_ERROR_CODES.invalidParams, detail.join('；'));
-      }
-      if (method !== 'initialize' && !initialized) {
-        throw new ProtocolError(RPC_ERROR_CODES.invalidRequest, '请先 initialize 握手');
       }
       return (handler as (params: unknown, conn: ServerConnection, request: RequestContext) => unknown)(
         parsed.data,
@@ -274,7 +274,10 @@ export function createSessionServer(
         const after: Array<() => void> = [];
         try {
           conn.send({ id, result: await dispatch(method, params, { afterReply: action => void after.push(action) }) });
-          for (const action of after) action();
+          for (const action of after) {
+            if (closed) break;
+            action();
+          }
         } catch (err) {
           if (err instanceof ProtocolError) {
             fail(id, err.code, err.text, err.reason);

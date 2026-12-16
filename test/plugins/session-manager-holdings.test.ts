@@ -13,7 +13,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -61,8 +61,7 @@ async function setup({
   for (const hub of withContributions ? [eventsPlugin, hooksPlugin, contributionsPlugin] : [eventsPlugin, hooksPlugin])
     await app.plugins.register(hub);
   const host = app.bind({ provide, events, hooks, sessionManager });
-  const mem = fakeMemory();
-  host.provide.use(memory, mem as never);
+  host.provide.use(memory, fakeMemory() as never);
   if (clearing) host.provide.use(agent, { clearing } as never);
   await app.plugins.register(sessionManagerPlugin);
   for (const plugin of holders) await app.plugins.register(plugin);
@@ -73,7 +72,7 @@ async function setup({
     steps.push(`clear:${data.sessionId}`);
     await next();
   });
-  return { app, host, mem, steps, sm: () => host.sessionManager.use };
+  return { app, host, steps, sm: () => host.sessionManager.use };
 }
 
 describe('删会话先叫停会话名下的事、等它们停完', () => {
@@ -95,7 +94,7 @@ describe('删会话先叫停会话名下的事、等它们停完', () => {
     const root = await sm().createSession({}, { createdFrom: 'webui' });
     const child = await sm().createChildSession(root.id);
     const deleting = sm().deleteSession(root.id);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     const childListed = sm().getSession(child.id) !== undefined;
     expect(steps, '子会话的 stop 还没兑现：不发删除通知、不清数据').toEqual([`stop:${child.id}`]);
     gate.resolve();
@@ -167,7 +166,7 @@ describe('删会话先叫停会话名下的事、等它们停完', () => {
       () => undefined,
       (err: unknown) => err,
     );
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(steps, '还有一份没停完').toEqual([]);
     gate.resolve();
     const err = (await outcome) as AggregateError;

@@ -57,7 +57,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { holdStep } from '../helpers/hold-step.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所，
@@ -217,7 +217,14 @@ async function setup({
     );
   };
 
-  return { app, host, store, sm, files, disk, warns, turn, server: () => host.sessionProtocol.use };
+  const recreate = async (gate: ReturnType<typeof holdStep>, id: string, status: 'waiting' | 'archived') => {
+    await sm.deleteSession(id);
+    const fresh = await sm.ensureSession(id, { status });
+    gate.release();
+    return fresh;
+  };
+
+  return { app, host, store, sm, files, disk, warns, turn, recreate, server: () => host.sessionProtocol.use };
 }
 
 describe('握手', () => {
@@ -273,6 +280,8 @@ describe('握手', () => {
     const { server } = await setup();
     const c = client(server());
     expect((await c.fail('sessions/list', {})).code).toBe(RPC_ERROR_CODES.invalidRequest);
+    expect((await c.fail('sessions/list', { limit: 0 })).code).toBe(RPC_ERROR_CODES.invalidRequest);
+    expect((await c.fail('sessions/unknown', {})).code).toBe(RPC_ERROR_CODES.invalidRequest);
     await c.init();
     expect((await c.fail('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT })).code).toBe(
       RPC_ERROR_CODES.invalidRequest,
@@ -804,7 +813,7 @@ describe('watch 增量', () => {
       groupId: '20001',
       groupName: '<新群名>',
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     fail.resolve();
     expect(await sm.roomSettled(room.id)).toBe(false);
 
@@ -980,7 +989,7 @@ describe('已读记录的读取', () => {
     const pending = a.raw({ jsonrpc: '2.0', id: 9, method: 'session/markSeen', params: { sessionId: 'first' } });
     await hold.entered;
     const reload = app.plugins.reload(sessionServerPlugin.name);
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     hold.release();
     await pending;
     expect(await reload).toBe(true);
@@ -1047,6 +1056,29 @@ describe('建、改名、归档、删除与批量', () => {
     expect(sm.listSessions().filter(each => each.parentId === root.id)).toEqual([]);
   });
 
+  it('识别入口平台期间父会话按同一 ID 补建，建子会话回 not-found，不挂到补建的记录下', async () => {
+    const { app, server, sm } = await setup();
+    const gate = holdStep();
+    await app.plugins.register(
+      adapterPlugin('zz-entry', {
+        canHandle: async () => {
+          await gate.wait();
+          return false;
+        },
+      }),
+    );
+    const c = client(server());
+    await c.init();
+    await sm.ensureSession('fixed');
+    const pending = c.fail('session/create', { parentId: 'fixed' });
+    await gate.entered;
+    await sm.deleteSession('fixed');
+    await sm.ensureSession('fixed');
+    gate.release();
+    expect((await pending).data?.code).toBe('not-found');
+    expect(sm.getChildren('fixed')).toEqual([]);
+  });
+
   it('create：会话设置不在时带 parentId 的回 unsupported、不建子会话；根会话照常建', async () => {
     const { server, sm } = await setup({ settings: false });
     const c = client(server());
@@ -1107,6 +1139,8 @@ describe('建、改名、归档、删除与批量', () => {
     expect((await c.list()).sessions.map(s => s.id)).toEqual([other.id]);
     const archived = (await c.list({ archived: true })).sessions;
     expect(archived.map(s => [s.id, s.archived])).toEqual([[root.id, true]]);
+    await sm.completeSession(child.id, '任务结果');
+    expect(sm.getSession(child.id)).toMatchObject({ status: 'archived', result: '任务结果' });
     expect((await c.list({ parentId: root.id, archived: true })).sessions.map(s => s.id)).toEqual([child.id]);
 
     await c.call('session/unarchive', { sessionId: root.id });
@@ -1116,6 +1150,8 @@ describe('建、改名、归档、删除与批量', () => {
     const before = sm.getSession(other.id)?.status;
     await c.call('session/unarchive', { sessionId: other.id });
     expect(sm.getSession(other.id)?.status, '没归档的不动').toBe(before);
+    await sm.completeSession(other.id, '其他结果');
+    expect(sm.getSession(other.id)).toMatchObject({ status: 'completed', result: '其他结果' });
 
     await c.call('session/delete', { sessionId: root.id });
     expect(sm.getSession(root.id)).toBeUndefined();
@@ -1147,6 +1183,77 @@ describe('建、改名、归档、删除与批量', () => {
     await archive();
     await Promise.all([restore(), archive()]);
     expect(statuses()).toEqual(['archived', 'archived']);
+  });
+
+  it.each(['delete', 'archive'] as const)('批量 %s 跳过等待期间按同一 ID 补建的会话', async op => {
+    const { server, sm, host, recreate } = await setup();
+    const first = await sm.createSession();
+    const { id } = await sm.ensureSession('fixed');
+    const c = client(server());
+    await c.init();
+    const gate = holdStep();
+    host.events.use.on('session:deleted', key => (key === first.id ? gate.wait() : undefined));
+    host.events.use.on('session:updated', info => (info === first ? gate.wait() : undefined));
+    const batch = c.call('session/batch', { op, ids: [first.id, id] });
+    await gate.entered;
+    const fresh = await recreate(gate, id, 'waiting');
+    expect((await batch).failed).toEqual([]);
+    expect(sm.getSession(id)).toBe(fresh);
+    expect(fresh.status).toBe('waiting');
+  });
+
+  it('排队的归档和恢复在目标补建后都回 not-found，不改新记录', async () => {
+    const { server, sm, host, recreate } = await setup();
+    const first = await sm.createSession();
+    const { id: sessionId } = await sm.ensureSession('fixed');
+    const c = client(server());
+    await c.init();
+    const gate = holdStep();
+    host.events.use.on('session:updated', info => (info === first ? gate.wait() : undefined));
+    const busy = c.call('session/archive', { sessionId: first.id });
+    await gate.entered;
+    const archive = c.fail('session/archive', { sessionId });
+    const restore = c.fail('session/unarchive', { sessionId });
+    const fresh = await recreate(gate, sessionId, 'waiting');
+    await busy;
+    expect((await Promise.all([archive, restore])).map(err => err.data?.code)).toEqual(['not-found', 'not-found']);
+    expect(fresh.status).toBe('waiting');
+  });
+
+  it('归档等子会话更新时父会话被补建，不归档新父会话', async () => {
+    const { server, sm, host, recreate } = await setup();
+    const { id: sessionId } = await sm.ensureSession('fixed');
+    const child = await sm.createChildSession(sessionId);
+    const c = client(server());
+    await c.init();
+    const gate = holdStep();
+    host.events.use.on('session:updated', info => (info === child ? gate.wait() : undefined));
+    const pending = c.fail('session/archive', { sessionId });
+    await gate.entered;
+    const fresh = await recreate(gate, sessionId, 'waiting');
+    expect((await pending).data?.code).toBe('not-found');
+    expect(fresh.status).toBe('waiting');
+  });
+
+  it.each(['archive', 'unarchive'] as const)('%s 等第一个子会话更新时，跳过同 ID 补建的下一条', async op => {
+    const status = op === 'archive' ? 'waiting' : 'archived';
+    const fields = { status, children: [], createdAt: 1, updatedAt: 1 };
+    const { server, host, recreate } = await setup({
+      stored: {
+        root: { ...fields, id: 'root', children: ['first', 'second'] },
+        first: { ...fields, id: 'first', parentId: 'root' },
+        second: { ...fields, id: 'second', parentId: 'root' },
+      },
+    });
+    const c = client(server());
+    await c.init();
+    const gate = holdStep();
+    host.events.use.on('session:updated', info => (info.id === 'first' ? gate.wait() : undefined));
+    const pending = c.call(`session/${op}`, { sessionId: 'root' });
+    await gate.entered;
+    const fresh = await recreate(gate, 'second', status);
+    await pending;
+    expect(fresh.status).toBe(status);
   });
 
   it('批量归档一百个会话，全部进入归档状态且没有失败项', async () => {

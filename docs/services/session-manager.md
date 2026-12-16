@@ -470,7 +470,10 @@ class MySessionManager implements SessionManagerService {
     return this.listSessions().filter(s => s.parentId === parentId);
   }
   async completeSession(id: string, result?: string) {
-    const s = await this.updateSession(id, { status: 'completed' });
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`会话不存在：${id}`);
+    if (s.status !== 'archived') s.status = 'completed';
+    s.updatedAt = Date.now();
     s.result = result;
     await this.events.emit('session:completed', s);
   }
@@ -638,7 +641,7 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 
 ### 6.5 标题生成会调 LLM
 
-自动标题是参考实现自己的行为，不在契约里：它会真发一次 LLM `chat`（模型的后台调用档位，`temperature:0.3`），有成本与延迟；只给带创建来源的根会话（WebUI 新建的、终端建的，§2.6）在第一轮开始时（`agent:turn:before`）按这一轮的第一条输入自动触发：指令在网关的指令相位就处理掉了、不开轮，不拿来起标题，等第一条交给她的话；按会话字段判，不按入口平台，且异步不阻塞这一轮（`plugin-session-manager/src/index.ts`）。等模型期间标题已由别处定下的（owner 改名等），生成的标题丢掉、不发 `session:updated`，模型出错时拿这条输入首段兜底的同样。提示词要的输出语言取全局层语言链的第一项（api-i18n 的 `outputLanguageFor`，读者 `{ host: true }`），i18n 缺席时按中文。IM 房间、按 id 建档的会话与子会话不生成，owner 从 WebUI 往房间插话也不拿来给房间起名。标题监听不建档：WebUI 与终端的会话在第一条消息之前都已建档。自己实现会话管理的，要不要自动起标题自行权衡。
+自动标题是参考实现自己的行为，不在契约里：它会真发一次 LLM `chat`（模型的后台调用档位，`temperature:0.3`），有成本与延迟；只给带创建来源的根会话（WebUI 新建的、终端建的，§2.6）在第一轮开始时（`agent:turn:before`）按这一轮的第一条输入自动触发：指令在网关的指令相位就处理掉了、不开轮，不拿来起标题，等第一条交给她的话；按会话字段判，不按入口平台，且异步不阻塞这一轮（`plugin-session-manager/src/index.ts`）。等模型期间标题已由别处定下的（owner 改名等），生成的标题丢掉、不发 `session:updated`，模型出错或返回空标题时也遵守这一条。此时会话管理去掉整条输入的首尾空白，把连续空白压成一个空格，最多取前 20 个 UTF-16 码元作为标题，不切断代理对。提示词要的输出语言取全局层语言链的第一项（api-i18n 的 `outputLanguageFor`，读者 `{ host: true }`），i18n 缺席时按中文。IM 房间、按 id 建档的会话与子会话不生成，owner 从 WebUI 往房间插话也不拿来给房间起名。标题监听不建档：WebUI 与终端的会话在第一条消息之前都已建档。自己实现会话管理的，要不要自动起标题自行权衡。
 
 ### 6.6 IM 房间：按地址找或建
 
@@ -671,7 +674,7 @@ onebot 等平台的房间在适配器第一次收到这个窗口的消息或通�
 - 排在它后面的输入中间件不调用 `next()` 拦下消息，或者抛错时，agent 不发 `agent:turn:after`，由这里的 `finally` 收口，会话不会停在「进行中」；
 - 排在它前面的中间件拦下消息时，它根本不运行，会话也不会被翻成 `active`。
 
-回合登记只随开始时的会话表生效。会话管理换表后，这一轮结束时不更新新表里同名会话的状态、`lastTurn` 或 `lastReplyAt`。子会话以回复完成时，plugin-subagent 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，这里见它已不是 `active` 就不再改；出错、被停下、被打断或静默的子会话由这里收口。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
+回合登记只随开始时的会话表生效。会话管理换表后，这一轮结束时不更新新表里同名会话的状态、`lastTurn` 或 `lastReplyAt`。子会话以回复完成时，plugin-subagent 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，已归档的子会话只记结果、保持归档。回合收尾时见它已不是 `active` 就不再改；出错、被停下、被打断或静默的子会话由这里收口。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
 
 结局为 `replied` 的一轮结束时写入 `lastReplyAt`（她最近开口的时间），别的回合还在跑也照写，随 `session:updated` 推出并落盘；`silent`、`aborted`、`interrupted`、`error` 不改它。
 

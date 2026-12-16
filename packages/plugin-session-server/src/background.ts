@@ -52,8 +52,7 @@ export function createBackground(deps: BackgroundDeps) {
 
   /** 协议的形状：去掉模型给的参数与工具的结果，展示按工具声明从参数解析、不带其他参数；退出码照登记，不随工具是否还在 */
   function project({ call, result: _result, ...task }: RegisteredTask): BackgroundTask {
-    const display = resolveDisplay(deps.displaySpec(task.sessionId, call.tool), call.args);
-    if (display?.kind === 'command') delete display.params;
+    const display = resolveDisplay(deps.displaySpec(task.sessionId, call.tool), call.args, undefined, false);
     return {
       ...task,
       call: { tool: call.tool, turnId: call.turnId, callId: call.callId },

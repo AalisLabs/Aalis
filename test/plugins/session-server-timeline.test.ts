@@ -64,7 +64,7 @@ import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
 import { callTool } from '../fixtures/step-llm.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -218,7 +218,7 @@ async function setup({
       };
     },
   };
-  host.provide.use(checkpoint, checkpointProvider as never);
+  const withdrawCheckpoint = host.provide.use(checkpoint, checkpointProvider as never);
 
   const plans = new Map<string, TodoItem[]>();
   host.provide.use(todoList, {
@@ -414,6 +414,7 @@ async function setup({
     rewindable,
     openTurn,
     withdrawGateway,
+    withdrawCheckpoint,
     releaseHistory: () => gate.resolve(),
     server: () => host.sessionProtocol.use,
   };
@@ -529,6 +530,7 @@ describe('订阅与快照', () => {
     await running.text('一半');
     // 订阅在这里拿到快照的 seq，读历史卡在闸口
     const subscribing = c.subscribe(s.id);
+    await c.call('sessions/watch', {});
 
     // 读历史卡住的时候：在跑的那轮说完收尾，一条消息落库，排在它之后的一轮从头执行完毕（同一会话一轮接一轮）
     await running.text('，另一半');
@@ -552,6 +554,8 @@ describe('订阅与快照', () => {
 
     releaseHistory();
     const sub = await subscribing;
+    // 握手、订阅、监听依次发出，监听先回应，订阅的回应才是补推的起点。
+    expect(c.frames[sub.from - 1].id).toBe(2);
     // 快照里在跑那轮的正文取在订阅那一刻，读历史期间的增量随后接上，不重复
     const items = c.timeline(s.id, sub);
     expect(new Set(items.map(i => i.itemId)).size, 'itemId 不重复').toBe(items.length);
@@ -637,6 +641,36 @@ describe('订阅与快照', () => {
     expect(requests).toEqual([]);
   });
 
+  it('历史翻页等待期间按同一 ID 补建会话，读到的原会话内容回 not-found', async () => {
+    const { app, server, sm } = await setup();
+    const { id: sessionId } = await sm.ensureSession('fixed');
+    const gate = deferred<Message[]>();
+    app.bind({ services }).services.use.get(memory)!.getFullHistory = () => gate.promise;
+    const c = client(server());
+    await c.init();
+    const pending = c.fail('session/history', { sessionId, before: '2' });
+    await sm.deleteSession(sessionId);
+    await sm.ensureSession(sessionId);
+    gate.resolve([
+      { role: 'user', content: '上一代的记录', timestamp: 1 },
+      { role: 'user', content: '上一页', timestamp: 2 },
+    ]);
+    expect((await pending).data?.code).toBe('not-found');
+  });
+
+  it('取快照时连接关闭，服务不再发出用量请求', async () => {
+    const { host, server, releaseHistory } = await setup({ slowHistory: true });
+    const requests: string[] = [];
+    host.events.use.on('token:request', event => void requests.push(event.sessionId));
+    const c = client(server());
+    await c.init();
+    const pending = c.raw({ jsonrpc: '2.0', id: 2, method: 'session/subscribe', params: { sessionId: ROOM } });
+    c.conn.close();
+    releaseHistory();
+    expect(await pending).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
   it('读历史途中会话被删，即使后端读取失败也回 not-found', async () => {
     const { app, server, sm } = await setup();
     const mem = app.bind({ services }).services.use.get(memory)!;
@@ -662,7 +696,7 @@ describe('订阅与快照', () => {
     await sm.deleteSession(id);
     rewindable.asked.length = 0;
     await host.events.use.emit('checkpoint:changed', {});
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(rewindable.asked).toEqual([ROOM]);
     for (const c of clients) expect(c.notifications('item/completed').map(p => p.sessionId)).toEqual([ROOM]);
   });
@@ -1146,6 +1180,38 @@ describe('条目', () => {
     expect(thoughts).toEqual([['', 3000]]);
   });
 
+  it.each([true, false])('正文之间穿插思考，实时条目与在途快照按历史分段且不重复（房间 %s）', async room => {
+    const { server, sm, openTurn } = await setup();
+    const sessionId = room ? ROOM : (await sm.createSession()).id;
+    const c = client(server());
+    await c.init();
+    const live = await c.subscribe(sessionId);
+    const t = openTurn(sessionId);
+    await t.text('甲');
+    await t.think('思考');
+    await t.text('乙');
+    await t.replyCheck();
+    await t.streamDone();
+    await t.save({
+      role: 'assistant',
+      content: '甲乙',
+      metadata: { turnRecord: { outcome: 'replied' } },
+      segments: [
+        { type: 'text', content: '甲' },
+        { type: 'reasoning_text', content: '思考' },
+        { type: 'text', content: '乙' },
+      ],
+    });
+    await t.reply('甲乙', { delivery: Promise.resolve({ ok: true }) });
+    const during = (await c.subscribe(sessionId)).snapshot;
+    await t.finish();
+    const texts = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'agent-message' ? [shape(i)] : []));
+    const history = texts((await c.call('session/history', { sessionId })).items);
+    expect(history.map(item => item.text)).toEqual(['甲', '乙']);
+    expect(texts(c.timeline(sessionId, live))).toEqual(history);
+    expect(texts(during.items)).toEqual(history);
+  });
+
   it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文、raw 带信封原样（回复之前说的别的话不带）；刷新后的快照与历史里同样是存档记的可见正文与信封', async () => {
     const { server, sm, openTurn } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -1581,7 +1647,7 @@ describe('条目', () => {
     }
     const before = c.notifications('item/completed').length;
     delivery.resolve({ ok: false, error: '未送达' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(c.notifications('item/completed')).toHaveLength(before);
   });
 
@@ -1640,7 +1706,7 @@ describe('条目', () => {
     timeline.clearHistory(ROOM);
     expect(vi.getTimerCount()).toBe(0);
     pending.resolve({ ok: false, error: '未送达' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(pushed).toEqual([]);
     expect(timeline.isRunning(ROOM)).toBe(true);
     next.end();
@@ -2320,7 +2386,7 @@ describe('条目', () => {
     await c.init();
     const sub = await c.subscribe(s.id);
     const t = openTurn(s.id);
-    const args = { i18n: 'demo', key: 'title', source: '标题' };
+    const args = { i18n: 'demo', key: 'title', source: '标题', undefined: '未声明的工作目录' };
     const result = '{"exitCode":2,"stdout":"","stderr":"坏了"}';
     await t.toolStart('c1', 'zz_deploy', args);
     const running = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
@@ -2765,8 +2831,36 @@ describe('条目', () => {
     expect(rewindable.asked).toContain(sessionId);
     await sm.deleteSession(sessionId);
     slow.resolve();
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(c.notifications('item/completed').filter(p => p.item.kind === 'rewind')).toEqual([]);
+  });
+
+  it.each([
+    '原连接关闭',
+    '原连接仍在',
+    '检查点停用',
+  ])('订阅时重读在途的回滚清单，迟到的一份不覆盖新清单（%s）', async mode => {
+    const { server, host, rewindable, withdrawCheckpoint } = await setup();
+    const first = client(server());
+    await first.init();
+    await first.subscribe(ROOM);
+    const slow = deferred();
+    rewindable.holds.push(slow.promise);
+    rewindable.turns.set(ROOM, [{ turnId: 't1', chat: true, files: false, undo: false }]);
+    await host.events.use.emit('checkpoint:changed', { sessionId: ROOM });
+    if (mode === '原连接关闭') first.conn.close();
+    if (mode === '检查点停用') withdrawCheckpoint();
+    rewindable.turns.delete(ROOM);
+    const next = client(server());
+    await next.init();
+    const sub = await next.subscribe(ROOM);
+    slow.resolve();
+    await macrotask();
+    expect(rewindable.asked).toHaveLength(mode === '检查点停用' ? 2 : 3);
+    await next.subscribe(ROOM);
+    const lists = first.notifications('item/completed').flatMap(p => (p.item.kind === 'rewind' ? [p.item.turns] : []));
+    expect(lists).toEqual(mode === '原连接仍在' ? [[]] : []);
+    expect(next.timeline(ROOM, sub).flatMap(item => (item.kind === 'rewind' ? item.turns : []))).toEqual([]);
   });
 
   it('rewind：同一会话先开始取的一份后取完时不推，不盖掉之后开始取的新的一份', async () => {
@@ -2809,6 +2903,8 @@ describe('条目', () => {
     await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
     failing.reject(new Error('检查点读不出'));
     await vi.waitFor(() => expect(warns.join('\n')).toContain('检查点读不出'));
+    await c.subscribe(s.id);
+    expect(c.timeline(s.id, sub)).toEqual([]);
     const listed: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: false }];
     rewindable.turns.set(s.id, listed);
     await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
@@ -4043,7 +4139,7 @@ describe('历史', () => {
     await c.init();
     const { snapshot } = await c.subscribe(ROOM);
     slow.resolve({ ok: true });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(snapshot.items.find(item => item.kind === 'agent-message')?.itemId).toBe(first.item.itemId);
     expect(snapshot.before).toBeDefined();
     const earlier = await c.call('session/history', { sessionId: ROOM, before: snapshot.before });
@@ -4083,7 +4179,7 @@ describe('历史', () => {
     expect((await c.subscribe(ROOM)).snapshot.items).toEqual([]);
     const count = c.notifications('item/completed').length;
     slow.resolve({ ok: false, error: '未送达' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(c.notifications('item/completed')).toHaveLength(count);
   });
 
@@ -4941,6 +5037,19 @@ describe('回合控制', () => {
     await expect(sent, '连接已断，收不到回应').rejects.toThrow('turn/send 没有回应');
     expect(stored.has(uploaded(s.id, 'a', PNG_HEAD, 'png'))).toBe(true);
     expect(inbound).toEqual([]);
+  });
+
+  it('附件还在算哈希时删除会话并停用会话服务，清理后不留下文件与元信息', async () => {
+    const { app, server, sm, stored } = await setup();
+    const { id: sessionId } = await sm.ensureSession('fixed');
+    const c = client(server());
+    await c.init();
+    const sent = c.call('turn/send', { sessionId, content: '', attachments: [{ data: PNG_DATA_URL }] });
+    const deleting = sm.deleteSession(sessionId);
+    await app.plugins.disable(sessionServerPlugin.name);
+    await expect(sent).rejects.toThrow('turn/send 没有回应');
+    await deleting;
+    expect([...stored.keys()].filter(uri => uri.startsWith(sessionAttachmentsUri(sessionId)))).toEqual([]);
   });
 
   it('存附件期间删了这个会话：不交出，回 not-found；这次存下的附件删掉（删会话时的清理可能已经跑过）', async () => {

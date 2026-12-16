@@ -23,7 +23,12 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
-import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import {
+  AttachmentRefKind,
+  formatAttachmentRef,
+  type IncomingMessage,
+  parseAttachmentRefs,
+} from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -267,6 +272,13 @@ describe('写入（write）', () => {
     expect(await write(`${'长'.repeat(100)}.bin`)).toBe(file('长'.repeat(80)));
   });
 
+  it('原文件名带右方括号的换掉：存储地址写进正文的附件引用后能原样认回来', async () => {
+    const { attachments } = await boot();
+    const input = { kind: 'file', bytes: BLOB, name: '[终稿]清单.bin' } as const;
+    const ref = await attachments.write(GROUP, input, { from: 'onebot' });
+    expect(parseAttachmentRefs(formatAttachmentRef({ kind: AttachmentRefKind.File, ref }))).toMatchObject([{ ref }]);
+  });
+
   it('文件名第一个点之前不落在 Windows 的保留设备名上（不分大小写，原名去掉扩展名后仍带点、点前带空格的也算）：在它后面加 `_`', async () => {
     const { attachments } = await boot();
     const write = (name: string) => attachments.write(GROUP, { kind: 'file', bytes: BLOB, name }, { from: 'webui' });
@@ -361,14 +373,17 @@ describe('写入（write）', () => {
     expect(metaOf(files, uri).from).toBe('after');
   });
 
-  it.each([true, false])('直接写到一半会话被删除，写完撤销并报错（永久删除 %s）', async generated => {
+  it.each(['固定 ID', '永久删除', '收到的消息'])('写到一半会话被删除，写完立即撤销（%s）', async mode => {
     const files: MemoryFiles = new Map();
     const { storage: store, hold } = gated(files);
     const { attachments, sm, host } = await boot({ files, store });
-    const { id } = generated ? await sm.createSession() : await sm.ensureSession(GROUP);
-    const uri = `${dirOf(id)}/image.${hash(PNG)}.png`;
+    const { id } = mode === '永久删除' ? await sm.createSession() : await sm.ensureSession(GROUP);
+    const file = { kind: 'image', bytes: PNG } as const;
+    const uri = await attachments.write(id, file, { from: 'first' });
+    expect(readmeOf(files, id)).toBeDefined();
     const writing = hold('writeFile', uri);
-    const pending = attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'test' });
+    const receipt = mode === '收到的消息' ? attachments.receive(id, { from: 'test' }) : undefined;
+    const pending = receipt ? receipt.store(file) : attachments.write(id, file, { from: 'test' });
     await writing.reached;
     expect(files.has(`${uri}.json`)).toBe(true);
     const gate = deferred();
@@ -376,7 +391,8 @@ describe('写入（write）', () => {
     const deleting = sm.deleteSession(id);
     writing.release();
     try {
-      await expect(pending).rejects.toThrow('已删除');
+      if (receipt) expect(await pending).toBe(uri);
+      else await expect(pending).rejects.toThrow('已删除');
       expect([...files.keys()]).toEqual([]);
     } finally {
       gate.resolve();
@@ -605,7 +621,7 @@ describe('收到的消息的附件（receive）', () => {
     expect(metaOf(files, uri).from).toBe('after');
   });
 
-  it('开始删除后交接同地址的两条消息，另一条还在路上时保留附件', async () => {
+  it('删除还在等子会话时，两条同地址消息都不交出，父会话清理时统一删附件', async () => {
     const { app, attachments, sm, files } = await boot();
     await sm.ensureSession(GROUP);
     const child = await sm.createSession({ parentId: GROUP });
@@ -622,20 +638,25 @@ describe('收到的消息的附件（receive）', () => {
       expect(await first.handOver(message())).toBe(false);
       expect(files.has(uri)).toBe(true);
       expect(await second.handOver(message())).toBe(false);
-      expect(files.has(uri)).toBe(false);
+      expect(files.has(uri)).toBe(true);
     } finally {
       hold.release();
       await deleting;
     }
+    expect([...files.keys()]).toEqual([]);
   });
 
-  it('会话清理完成后才存下的上一代附件，交接时只撤掉这一份', async () => {
-    const { attachments, sm, files } = await boot();
+  it('会话清理完成后上一代的收据不再写文件和元信息，交接时放掉消息', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, calls } = gated(files);
+    const { attachments, sm } = await boot({ files, store });
     await sm.ensureSession(GROUP);
     const old = attachments.receive(GROUP, { from: 'before' });
     await sm.deleteSession(GROUP);
-    const late = await old.store({ kind: 'file', bytes: BLOB });
-    expect(files.has(late)).toBe(true);
+    const uri = await old.store({ kind: 'file', bytes: BLOB });
+    expect(calls('writeFile', uri)).toBe(0);
+    expect(calls('writeFile', `${uri}.json`)).toBe(0);
+    expect([...files.keys()]).toEqual([]);
     expect(await old.handOver(message())).toBe(false);
     expect([...files.keys()]).toEqual([]);
   });
@@ -653,6 +674,18 @@ describe('收到的消息的附件（receive）', () => {
     expect(files.has(stale)).toBe(false);
     expect(files.has(shared)).toBe(true);
     expect(await after.handOver(message())).toBe(true);
+  });
+
+  it('附件移走后删除会话，迟到的收据不删手工放回同一地址的文件', async () => {
+    const { files, attachments, sm } = await boot();
+    await sm.ensureSession(GROUP);
+    const receipt = attachments.receive(GROUP, { from: 'test' });
+    const uri = await receipt.store({ kind: 'file', bytes: BLOB });
+    files.delete(uri);
+    await sm.deleteSession(GROUP);
+    expect(seed(files, GROUP, BLOB, {})).toBe(uri);
+    expect(await receipt.handOver(message())).toBe(false);
+    expect(files.has(uri)).toBe(true);
   });
 
   it('删会话：删除之前那一代还在路上的附件随删除一并删掉，删除开始之后收到的（新的一代）留着', async () => {
@@ -984,20 +1017,6 @@ describe('按收到时间段清（/attachments clean）', () => {
     await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
     expect(files.has(a)).toBe(false);
     expect(files.has(b), '没轮到的会话目录').toBe(true);
-  });
-
-  it('清理时文件已移走，迟到的收据不删之后手工放回同一地址的文件', async () => {
-    const { files, attachments, sm, command } = await boot({ withCommands: true });
-    await sm.ensureSession(GROUP);
-    const receipt = attachments.receive(GROUP, { from: 'test' });
-    await sm.deleteSession(GROUP);
-    const uri = await receipt.store({ kind: 'file', bytes: BLOB });
-    files.delete(uri);
-    files.set(`${dirOf(GROUP)}/notes.txt`, '<保留>');
-    await cleanBy(command, '2026-11-02', '2026-11-02');
-    expect(seed(files, GROUP, BLOB, {})).toBe(uri);
-    expect(await receipt.handOver(message())).toBe(false);
-    expect(files.has(uri)).toBe(true);
   });
 
   it('列目录的途中停用：没列到的会话目录不再列，什么都不删；回执是中止', async () => {

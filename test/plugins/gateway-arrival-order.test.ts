@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { gateway, INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
+import { gateway, INBOUND_PHASE_ORDER, type InboundPhase } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -70,7 +70,7 @@ async function setup(recordInbound: (message: IncomingMessage) => Promise<boolea
   await app.plugins.register(gatewayPlugin);
   await pluginsSettled(app);
   /** 卡住正文是 content 的那条在 phase 相位，release 放它往下走 */
-  const holdAt = (phase: 'inbound:command' | 'inbound:trigger', content: string) => {
+  const holdAt = (phase: InboundPhase, content: string) => {
     const reached = deferred();
     const gate = deferred();
     host.hooks.use.middleware(phase, async ({ message }, next) => {
@@ -179,6 +179,26 @@ describe('网关按先后', () => {
       ...(accept ? ['arrive:先到'] : []),
       'arrive:后到',
     ]);
+  });
+
+  it.each([
+    'inbound:flow',
+    'inbound:dispatch',
+  ] as const)('%s 等待期间会话换代，后续派发中间件或默认动作不接收这条入站', async phase => {
+    const s = await setup();
+    const held = s.holdAt(phase, '删除前');
+    const dispatched: string[] = [];
+    s.host.hooks.use.middleware('inbound:dispatch', async ({ message }, next) => {
+      dispatched.push(message.content);
+      await next();
+    });
+    const pending = s.send('删除前');
+    await held.reached;
+    s.retire();
+    held.release();
+    await pending;
+    expect(dispatched).toEqual(phase === 'inbound:flow' ? [] : ['删除前']);
+    expect(s.calls).toEqual(['arrive:删除前']);
   });
 
   it('网关等收录返回时会话开始删除，这条消息不进指令相位，也不交给 agent', async () => {

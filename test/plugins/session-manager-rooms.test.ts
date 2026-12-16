@@ -14,7 +14,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES, recordingLogger } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -127,7 +127,7 @@ describe('openRoom：按地址找或建', () => {
     const recording = sm.recordInbound(fromGroup(room.id)).then(() => {
       recorded = true;
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(recorded, 'session:created 还没处理完').toBe(false);
     gate.resolve();
     await recording;
@@ -244,7 +244,7 @@ describe('入站收录不建房间', () => {
     );
     await sm.ensureSession('zz-filed');
     await sm.recordInbound(fromGroup('zz-filed'));
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sm.getSession('zz-filed')).toMatchObject({ kind: 'owner' });
     expect(sm.getSession('zz-filed')?.originChat).toBeUndefined();
     expect(sm.findRoom(GROUP)).toBeUndefined();
@@ -280,7 +280,6 @@ describe('新房间的记录落了盘才往里写', () => {
       finished++;
     };
     const { sm } = await setup(mem);
-    const tick = () => new Promise(resolve => setImmediate(resolve));
     const count = 20;
     /** 每个房间从建档到落定之间写完的批数 */
     const waited: number[] = [];
@@ -294,10 +293,10 @@ describe('新房间的记录落了盘才往里写', () => {
           return ok;
         }),
       );
-      await tick();
+      await macrotask();
       // 每到四个放行一批：后到的房间在前一批写着时到
       if (i % 4 === 3) gates.shift()?.();
-      await tick();
+      await macrotask();
     }
     let done = false;
     const all = Promise.all(settling).finally(() => {
@@ -305,7 +304,7 @@ describe('新房间的记录落了盘才往里写', () => {
     });
     while (!done) {
       gates.shift()?.();
-      await tick();
+      await macrotask();
     }
     const batches = started;
     free = true;
@@ -444,7 +443,7 @@ describe('新房间的记录落了盘才往里写', () => {
     const sm = () => host.sessionManager.use;
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sm().getSession('zz-old'), '新表还没读进来').toBeDefined();
     const room = sm().openRoom(GROUP);
     const settled = sm().roomSettled(room.id);
@@ -496,7 +495,7 @@ describe('新房间在建档通知之前不对外', () => {
     const room = sm.openRoom(GROUP);
     await writing.promise;
     await sm.recordInbound({ ...fromGroup(OTHER), selfId: '10001', groupName: '<新群名>' });
-    await new Promise(resolve => setImmediate(resolve));
+    await macrotask();
     expect(sm.getPlace('onebot:group:20001')?.name).toBe('<新群名>');
     expect(seen, '那个账号的房间照常收到').toContain(`updated:${OTHER}`);
     fail.resolve();

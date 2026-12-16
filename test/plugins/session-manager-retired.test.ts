@@ -49,7 +49,7 @@ async function setup(mem = fakeMemory(), logHub?: LogHub) {
   host.provide.use(memory, mem as never);
   await app.plugins.register(onebotAdapter);
   await app.plugins.register(sessionManagerPlugin);
-  return { app, host, mem, sm: () => host.sessionManager.use };
+  return { app, host, sm: () => host.sessionManager.use };
 }
 
 /** 在 mem 上开一个群的房间、等它落定再删掉，交回它的 id；删的这一笔落了盘才返回 */

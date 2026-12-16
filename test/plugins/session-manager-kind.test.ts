@@ -29,7 +29,7 @@ async function setup(initial: Record<string, Record<string, unknown>> = {}) {
   await app.plugins.register(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
-  return { app, sm: host.sessionManager.use, host };
+  return { app, sm: host.sessionManager.use };
 }
 
 describe('sessionKind', () => {
