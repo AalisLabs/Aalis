@@ -62,7 +62,7 @@ export async function readRunFile(file: string): Promise<RunInfo | undefined> {
     throw new RunFileError(`The run file is not JSON: ${file}`);
   }
   const { url, cookie } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
-  if (typeof url !== 'string' || !URL.canParse(url) || new URL(url).protocol !== 'http:') {
+  if (typeof url !== 'string' || URL.parse(url)?.protocol !== 'http:') {
     throw new RunFileError(`The run file has no http url: ${file}`);
   }
   if (typeof cookie !== 'string' || cookie === '') throw new RunFileError(`The run file has no cookie: ${file}`);

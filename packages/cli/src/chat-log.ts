@@ -30,21 +30,21 @@ const isNews = (item: Entry) =>
 /** 相邻、turnId 相同的条目成一段，逐段交出行；open 是还在跑的回合 */
 function rowsIn(items: readonly Entry[], open: ReadonlySet<string>, taskRunning: (taskId: string) => boolean): Row[] {
   const runs: Array<{ turnId?: string; items: Entry[] }> = [];
+  const lastOf = new Map<string, number>();
   for (const item of items) {
-    const last = runs.at(-1);
-    if (item.turnId !== undefined && last?.turnId === item.turnId) last.items.push(item);
-    else runs.push({ turnId: item.turnId, items: [item] });
+    const { turnId } = item;
+    if (turnId !== undefined) {
+      const last = runs.at(-1);
+      if (last?.turnId === turnId) {
+        last.items.push(item);
+        continue;
+      }
+      lastOf.set(turnId, runs.length);
+    }
+    runs.push({ turnId, items: [item] });
   }
-  /** 每个回合的最后一段 */
-  const lastOf = new Map(
-    runs.flatMap((run, index): Array<[string, number]> => (run.turnId === undefined ? [] : [[run.turnId, index]])),
-  );
-  return runs.flatMap((run, index) =>
-    rowsOf(
-      run.items,
-      run.turnId !== undefined && open.has(run.turnId) && lastOf.get(run.turnId) === index,
-      taskRunning,
-    ),
+  return runs.flatMap(({ items, turnId }, index) =>
+    rowsOf(items, turnId !== undefined && open.has(turnId) && lastOf.get(turnId) === index, taskRunning),
   );
 }
 

@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { SESSION_PROTOCOL_VERSION, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { type Endpoint, runTerminal } from '../../packages/cli/src/client.js';
+import type { ToolCallItem } from '../../packages/cli/src/fold.js';
 import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
 import { RequestFailed, type TimelineItem } from '../../packages/cli/src/session-view.js';
 import { type App, definePlugin, optional } from '../../packages/core/src/index.js';
@@ -181,6 +182,17 @@ export const said = (itemId: string, text: string): TimelineItem => ({
   at: 0,
   text,
   attachments: [],
+});
+
+export const call = (fields: Partial<ToolCallItem> = {}): ToolCallItem => ({
+  kind: 'tool-call',
+  itemId: 'c1',
+  turnId: 't1',
+  at: 0,
+  name: 'zz_tool',
+  args: {},
+  status: 'completed',
+  ...fields,
 });
 
 export const TERMINAL_ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };

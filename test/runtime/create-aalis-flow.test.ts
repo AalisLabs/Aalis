@@ -126,9 +126,12 @@ describe('默认流程的提问', () => {
     expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
   });
 
-  it('没探到 Ollama 但对话模型选了它：语义记忆同样用 Ollama Embedding', async () => {
-    const { prompter, calls } = scripted([OLLAMA, undefined, true]);
-    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+  it.each([
+    [true, DEEPSEEK],
+    [false, OLLAMA],
+  ] as const)('探测结果为 %s、对话模型为 %s，任一指向本机模型时语义记忆默认用本机模型', async (ollama, chat) => {
+    const { prompter, calls } = scripted([chat, undefined, true]);
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
   });

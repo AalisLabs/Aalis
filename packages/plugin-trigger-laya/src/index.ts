@@ -85,6 +85,8 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
+const finite = (value: unknown): value is number => Number.isFinite(value);
+
 /**
  * 进侧车窗口的行：user / assistant 且正文是字符串。先过滤再取行，与侧车渲染回归 replay_data.py 的取法一致：只有工具调用的
  * assistant 行以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行只在这里滤掉
@@ -452,11 +454,11 @@ function run(caps: Caps): void {
     }
     const logit = parsed.logit;
     const cutoff = threshold ?? parsed.threshold;
-    if (typeof logit !== 'number' || !Number.isFinite(logit)) {
+    if (!finite(logit)) {
       fail(t('badLogit'));
       return fallback('侧车请求失败');
     }
-    if (typeof cutoff !== 'number' || !Number.isFinite(cutoff)) {
+    if (!finite(cutoff)) {
       fail(t('badThreshold'));
       return fallback('侧车请求失败');
     }

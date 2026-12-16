@@ -29,9 +29,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+type Options = Parameters<typeof terminalOn>[1];
 /** 起客户端接到 instance 上；用完退出 */
-async function open(instance: ReturnType<typeof scriptedInstance>, find?: () => Promise<Endpoint>) {
-  const term = await terminalOn(find ?? (async () => instance.endpoint), { rows: 20, columns: 100 });
+async function open(instance: ReturnType<typeof scriptedInstance>, find?: () => Promise<Endpoint>, options?: Options) {
+  const term = await terminalOn(find ?? (async () => instance.endpoint), options ?? { rows: 20 });
   cleanups.push(() => term.exit());
   return term;
 }
@@ -84,8 +85,7 @@ describe('连上与退出', () => {
 
   it('标题栏和回复标签里的应用显示名只占一行', async () => {
     const instance = scriptedInstance();
-    const term = await terminalOn(async () => instance.endpoint, { displayName: '甲\n乙' });
-    cleanups.push(() => term.exit());
+    const term = await open(instance, undefined, { displayName: '甲\n乙' });
     await term.say('内容');
     instance.push('item/started', { sessionId: 's1', epoch: 'e1', seq: 1, item: said('item', '回复') });
     await settle();
@@ -93,6 +93,31 @@ describe('连上与退出', () => {
     expect(term.frame()).toContain('✦ 甲\\x0A乙');
     expect(term.lines()).toHaveLength(term.tty.output.rows);
   });
+  it.each([
+    ['zh-CN', '已连接', '连接断开，正在重连'],
+    ['en', 'connected', 'disconnected, reconnecting'],
+  ])('40 列下长显示名给回复正文和连接状态留出位置，放宽后显示全名（%s）', async (language, online, offline) => {
+    const displayName = '工作助手'.repeat(5);
+    const instance = scriptedInstance(
+      { 'session/subscribe': () => ({ epoch: 'e1', seq: 0, items: [said('i', 'reply')] }) },
+      () => ({ ...SOURCE_LANGUAGE, chain: [language] }),
+    );
+    const term = await open(instance, undefined, { rows: 20, columns: 40, displayName });
+    await term.say('开始');
+    expect(instance.called('turn/send')).toHaveLength(1);
+    expect(term.lines()[0]).toMatch(/工作.*…/);
+    expect(term.lines()[0]).toContain(online);
+    expect(term.lines().find(line => line.includes('reply'))).toMatch(/✦ 工作.*… *│ reply/);
+    instance.drop();
+    await settle();
+    expect(term.lines()[0]).toContain(offline);
+    term.tty.output.columns = 120;
+    term.tty.output.emit('resize');
+    await settle();
+    expect(term.lines()[0]).toContain(displayName);
+    expect(term.frame()).toContain(`✦ ${displayName} │ reply`);
+  });
+
   it('第一次没连上：写明原因，退出码 1，不接管终端', async () => {
     const errors = await connectionFailure(async () => {
       throw new Error('<没在运行>');

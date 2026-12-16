@@ -228,16 +228,10 @@ type Plan =
   | { tier: 'full'; catalog: string[] | null }
   | { tier: 'minimal' | 'standard'; picks: Picks };
 
-/** 语义记忆的 embedding：有 Ollama 可用（探到了，或对话模型选了它）时用它，零 key；否则用 OpenAI */
-function embeddingFor(chat: string, ollama: boolean): string {
-  return ollama || chat === OLLAMA_LLM ? OLLAMA_EMBEDDING : OPENAI_EMBEDDING;
-}
-
 /** 各问的默认答案（--yes、--tier 与回车）：探到 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆 */
 export function defaultPicks(tier: 'minimal' | 'standard', ollama: boolean): Picks {
-  const chat = ollama ? OLLAMA_LLM : DEEPSEEK;
-  const picks: Picks = { chat, platforms: [...DEFAULT_PLATFORMS], memory: SQLITE };
-  if (tier === 'standard' && ollama) picks.semantic = { embedding: embeddingFor(chat, ollama), vectorstore: FLAT };
+  const picks: Picks = { chat: ollama ? OLLAMA_LLM : DEEPSEEK, platforms: [...DEFAULT_PLATFORMS], memory: SQLITE };
+  if (tier === 'standard' && ollama) picks.semantic = { embedding: OLLAMA_EMBEDDING, vectorstore: FLAT };
   return picks;
 }
 
@@ -254,7 +248,7 @@ export async function askPicks(
   const memory = o.advanced ? (await p.choose(t('memoryTitle'), MEMORY_BACKENDS, SQLITE)).name : SQLITE;
   const picks: Picks = { chat, platforms, memory };
   if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), o.ollama))) {
-    const fallback = embeddingFor(chat, o.ollama);
+    const fallback = o.ollama || chat === OLLAMA_LLM ? OLLAMA_EMBEDDING : OPENAI_EMBEDDING;
     const embedding = o.advanced ? (await p.choose(t('embeddingTitle'), EMBEDDINGS, fallback)).name : fallback;
     const vectorstore = o.advanced
       ? (
@@ -318,8 +312,8 @@ export function ollamaHost(raw: string | undefined): string | undefined {
   if (!value) return undefined;
   const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value);
   const href = withScheme ? value : `http://${value}`;
-  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) throw new TextError(t('badOllamaHost', { value }));
-  const url = new URL(href);
+  const url = URL.parse(href);
+  if (!url || !/^https?:\/\//i.test(href)) throw new TextError(t('badOllamaHost', { value }));
   if (!withScheme && !/:\d+$/.test(value.split('/')[0])) url.port = '11434';
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
@@ -615,23 +609,34 @@ export function createPrompter(
 async function search(registry: string, keyword: string): Promise<Found[] | null> {
   try {
     const base = registryBase(registry);
-    const url = `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=100`;
-    const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) return null;
-    const objects = ((await r.json()) as { objects?: unknown } | null)?.objects;
-    if (
-      !Array.isArray(objects) ||
-      !objects.every(
-        entry =>
-          typeof entry?.package?.name === 'string' &&
-          validateNpmName(entry.package.name).ok &&
-          (entry.package.keywords === undefined ||
-            (Array.isArray(entry.package.keywords) &&
-              entry.package.keywords.every((word: unknown) => typeof word === 'string'))),
-      )
-    )
-      return null;
-    return objects;
+    const size = 100;
+    const url = `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=${size}`;
+    const signal = AbortSignal.timeout(8000);
+    const found: Found[] = [];
+    let total: number | undefined;
+    for (;;) {
+      const r = await fetch(`${url}&from=${found.length}`, { signal });
+      if (!r.ok) return null;
+      const page = (await r.json()) as { objects?: unknown; total?: number } | null;
+      if (!Array.isArray(page?.objects)) return null;
+      for (const entry of page.objects) {
+        const pkg = entry?.package;
+        if (typeof pkg?.name !== 'string' || !validateNpmName(pkg.name).ok) return null;
+        if (
+          pkg.keywords !== undefined &&
+          (!Array.isArray(pkg.keywords) || !pkg.keywords.every((word: unknown) => typeof word === 'string'))
+        )
+          return null;
+        found.push(entry);
+      }
+      if (page.total !== undefined) {
+        if (!Number.isSafeInteger(page.total) || page.total < found.length) return null;
+        total = page.total;
+      }
+      // 按源实际返回的条数翻页。没给总数时以不足一页为末页。
+      if (total === undefined ? page.objects.length < size : found.length === total) return found;
+      if (page.objects.length === 0) return null;
+    }
   } catch {
     return null;
   }

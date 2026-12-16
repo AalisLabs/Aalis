@@ -58,6 +58,52 @@ it('32 列 10 行窗口的一帧不越过屏幕底部', async () => {
   expect(s.lines().length).toBeLessThanOrEqual(10);
 });
 
+async function resubscribing() {
+  const snapshot = deferred();
+  const instance = scriptedInstance({
+    'session/create': () => ({ session: { id: `s${instance.called('session/create').length}` } }),
+    'session/subscribe': () =>
+      instance.called('session/subscribe').length === 2 ? snapshot.promise : { epoch: 'e1', seq: 0, items: [] },
+  });
+  const s = await open(instance);
+  await s.say('开始');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  instance.drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  await settle();
+  expect(instance.called('session/subscribe')).toHaveLength(2);
+  return { s, snapshot };
+}
+
+it('重订阅被拒时逐条报告未发出的消息，只有拒绝后输入的话才新建会话', async () => {
+  const { s, snapshot } = await resubscribing();
+  await s.say('等待一');
+  await s.say('等待二');
+  snapshot.reject(new RequestFailed('会话已删除', 'not-found'));
+  await settle();
+  expect(s.instance.called('session/create')).toHaveLength(1);
+  expect(s.instance.called('turn/send')).toHaveLength(1);
+  expect(s.lines().filter(line => line.includes('这一行没有发出：会话已删除'))).toHaveLength(2);
+  await s.say('下一句');
+  expect(s.instance.called('turn/send').map(r => r.params)).toEqual([
+    { sessionId: 's1', content: '开始' },
+    { sessionId: 's2', content: '下一句' },
+  ]);
+});
+
+it('重订阅被拒时仍按顺序执行排队的切换指令，指令后的话发到指定会话', async () => {
+  const { s, snapshot } = await resubscribing();
+  await s.say('等待');
+  await s.say('/resume other');
+  await s.say('切换后');
+  snapshot.reject(new RequestFailed('会话已删除', 'not-found'));
+  await settle();
+  expect(s.instance.called('turn/send').map(r => r.params)).toEqual([
+    { sessionId: 's1', content: '开始' },
+    { sessionId: 'other', content: '切换后' },
+  ]);
+});
+
 it('重连订阅被拒后下一句话建新会话', async () => {
   let id = 0;
   const s = await open(
@@ -439,6 +485,28 @@ const card = (id: string) => ({
   options: ['approve', 'approve-turn', 'deny'],
   reason: '说明',
   facts: { params: {} },
+});
+
+it.each([14, 24])('英文审批卡在 40 列 %i 行下始终显示选中的那一项，回车提交该项', async rows => {
+  const s = await open(
+    scriptedInstance({}, () => ({ ...SOURCE_LANGUAGE, chain: ['en'] })),
+    rows,
+    40,
+  );
+  s.instance.push('approval/requested', { approval: card('a') });
+  await settle();
+  await s.key('right');
+  expect(s.frame()).toContain('❯ Deny');
+  expect(s.frame()).toContain('Ctrl+N deny');
+  await s.key('left');
+  expect(s.frame()).toContain('❯ Approve for this turn');
+  await s.key('left');
+  expect(s.frame()).toMatch(/❯ Approve\s+(?:Approve for this turn|│)/);
+  expect(s.lines()).toHaveLength(rows);
+  await s.key('right');
+  await s.key('right');
+  await s.key('return');
+  expect(s.instance.called('approval/respond')[0].params.decision).toBe('deny');
 });
 
 it('审批结算到下一帧之间按快捷键不应答，下一帧只应答画出的卡片', async () => {

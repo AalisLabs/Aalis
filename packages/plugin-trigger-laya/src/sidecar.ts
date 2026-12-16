@@ -68,12 +68,7 @@ export interface Sidecar {
 export function sidecarTarget(dir: string, endpoint: string): { dir: string; port: number } | { problem: TextRef } {
   if (!dir) return { problem: t('dirMissing') };
   if (!dir.startsWith('/')) return { problem: t('dirNotAbsolute', { dir }) };
-  let url: URL | undefined;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    // 下面按不合要求报
-  }
+  const url = URL.parse(endpoint);
   // URL 会省略显式的 HTTP 默认端口，托管仍要求地址写出端口。
   const port = Number(url?.port || (/:0*80\/?$/.test(endpoint) ? 80 : 0));
   if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !(port > 0) || url.pathname !== '/') {
@@ -82,26 +77,32 @@ export function sidecarTarget(dir: string, endpoint: string): { dir: string; por
   return { dir, port };
 }
 
-/** 按行回调；按 UTF-8 流式解码，跨块的多字节字符不会被切坏；超过 LINE_MAX 的行只留开头 */
-function eachLine(stream: SpawnHandle['stdout'], fn: (line: string) => void): void {
+/** 按 UTF-8 流式解码。超长行只留开头，截断或没有换行的末行只供记录。 */
+function eachLine(stream: SpawnHandle['stdout'], fn: (line: string, complete: boolean) => void): void {
   if (!stream) return;
   const decoder = new TextDecoder();
   let buf = '';
+  let truncated = false;
+  const append = (part: string, end?: 'line' | 'stream') => {
+    const room = LINE_MAX - buf.length;
+    buf += part.slice(0, room);
+    if (part.length > room) truncated = true;
+    if (!end) return;
+    const line = buf.trim();
+    if (line) fn(line, end === 'line' && !truncated);
+    buf = '';
+    truncated = false;
+  };
   stream.on('data', (chunk: Uint8Array) => {
-    buf += decoder.decode(chunk, { stream: true });
-    let i = buf.indexOf('\n');
-    while (i >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (line) fn(line);
-      i = buf.indexOf('\n');
+    const text = decoder.decode(chunk, { stream: true });
+    let start = 0;
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', start)) {
+      append(text.slice(start, i), 'line');
+      start = i + 1;
     }
-    if (buf.length > LINE_MAX) buf = buf.slice(0, LINE_MAX);
+    append(text.slice(start));
   });
-  stream.on('end', () => {
-    const tail = (buf + decoder.decode()).trim();
-    if (tail) fn(tail);
-  });
+  stream.on('end', () => append(decoder.decode(), 'stream'));
 }
 
 function parseJson(line: string): Record<string, unknown> | undefined {
@@ -197,8 +198,8 @@ export function superviseSidecar(o: SidecarOptions): Sidecar {
 
     // 侧车的标准错误是它的 log() 输出的 JSON 行（事件名、计数、耗时、错误码与异常类型名，不含消息内容），
     // 另有 faulthandler 的回溯（文件、行号与函数名）；标准输出只有一行就绪行
-    eachLine(handle.stdout, line => {
-      const ev = parseJson(line);
+    eachLine(handle.stdout, (line, complete) => {
+      const ev = complete ? parseJson(line) : undefined;
       if (ev?.ready !== true || state.kind !== 'starting' || child !== handle) {
         o.log.debug(`[laya] 侧车: ${line}`);
         return;

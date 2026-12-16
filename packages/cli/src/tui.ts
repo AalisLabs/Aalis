@@ -87,6 +87,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private candidates?: { line: string; cursor: number; names: string[] };
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
   private delivering: Promise<void> = Promise.resolve();
+  /** 重新订阅被拒时，队里还没发出的消息都属于失去的会话，直到下一次主动切换。 */
+  private refusal?: RequestFailed;
   private readonly log = new ChatLog();
   /** /resume 最近一次列出的会话，按编号 */
   private listed: string[] = [];
@@ -105,7 +107,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   /** 卡上选中的应答。推出时不选：正在打字时按下的回车不会落到卡上 */
   private choice: Decision | undefined;
 
-  constructor(private readonly deps: TuiDeps) {}
+  private readonly labelWidth: number;
+  private labelCol = 0;
+  private readonly assistantLabel: string;
+
+  constructor(private readonly deps: TuiDeps) {
+    this.assistantLabel = `✦ ${deps.displayName}`;
+    this.labelWidth = Math.max(stringWidth(this.assistantLabel), stringWidth(`❯ ${PROMPT}`), stringWidth('◆ System'));
+  }
 
   start(): void {
     const { input, output } = this.deps;
@@ -177,6 +186,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   lost(sessionId: string, error: RequestFailed): void {
+    this.refusal = error;
     this.systemLine(t('subscribeFailed', { session: sessionId, reason: error.message }));
   }
 
@@ -186,19 +196,9 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.refresh();
   }
 
-  /** 她的回复前的标签：应用的显示名 */
-  private assistantLabel(): string {
-    return `✦ ${this.deps.displayName}`;
-  }
-
-  /** 所有标签对齐到同一列宽，确保 │ 竖线垂直对齐（别人的名字更长时那一行不补） */
-  private labelCol(): number {
-    return Math.max(stringWidth(this.assistantLabel()), stringWidth(`❯ ${PROMPT}`), stringWidth('◆ System'));
-  }
-
   /** 把 label 右侧补空格到 labelCol 宽，再加 ` │ ` */
   private formatHead(label: string): string {
-    const pad = Math.max(0, this.labelCol() - stringWidth(label));
+    const pad = Math.max(0, this.labelCol - stringWidth(label));
     return `${label + ' '.repeat(pad)} ${chalk.gray('│')} `;
   }
 
@@ -423,9 +423,16 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     // /new、/resume、/continue 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后
     // 的话发到新会话。一行没发出去不挡后面的行
     const command = parseLocal(text);
+    const previous = this.refusal;
+    const refused = () => (this.refusal === previous ? undefined : this.refusal);
     this.delivering = this.delivering
-      .then(() => (command ? this.local(command) : this.deliver(text)))
-      .catch(err => this.systemLine(t('notSent', { reason: this.reasonOf(err) })));
+      .then(() => {
+        if (command) return this.local(command);
+        const error = refused();
+        if (error) throw error;
+        return this.deliver(text);
+      })
+      .catch(err => this.systemLine(t('notSent', { reason: this.reasonOf(refused() ?? err) })));
   }
 
   /**
@@ -497,6 +504,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   private switchSession(sessionId: string | undefined): Promise<void> {
+    this.refusal = undefined;
     this.log.clear();
     this.refresh();
     return this.deps.view.open(sessionId);
@@ -589,6 +597,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       output.write(cliTruncate(this.deps.localize(t('smallTerminal')), width));
       return;
     }
+    // 除去左侧缩进和分隔符的 5 列，给正文和工具状态至少留 25 列。
+    this.labelCol = Math.min(this.labelWidth, width - 30);
     const input = this.view === 'chat' && !this.cards.length ? this.inputWindow(width, height) : undefined;
     // 正文下面的框：有审批卡时是卡片；聊天页是输入框，可变高度（多行输入）：内容行数 + 上下边框，最多 8 行内容；
     // 帮助页是一行视图说明（框高 3 行），在正文之后算，滚动值取正文钳制过的
@@ -631,8 +641,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       ? chalk.green(`● ${this.deps.localize(t('online'))}`)
       : chalk.yellow(`● ${this.deps.localize(t('offline'))}`);
     const right = ` ${tabs}  ${status} `;
-    const pad = Math.max(1, width - stringWidth(left) - stringWidth(right));
-    return left + ' '.repeat(pad) + right;
+    const room = width - stringWidth(right);
+    return room > 0 ? padAnsi(left, room) + right : cliTruncate(right, width, { position: 'start' });
   }
 
   private renderBody(width: number, height: number, help?: string[]): string[] {
@@ -648,6 +658,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   private getChatViewLines(width: number, height: number): string[] {
+    const assistant = chalk.green(cliTruncate(this.assistantLabel, this.labelCol));
     this.chatPage = height;
     const parts = this.log.layout(this.deps.view.taskRunning);
     const lines: string[] = [];
@@ -658,7 +669,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
         'lines' in part
           ? part.lines
           : 'row' in part
-            ? this.rowLines(part.row, width - 2)
+            ? this.rowLines(part.row, width - 2, assistant)
             : this.block(chalk.yellow('◆ System'), [
                 this.deps.localize(t(part.interrupted ? 'turnInterruptedHint' : 'turnInterrupted')),
               ]);
@@ -680,25 +691,23 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
    * 收起的一组一行（展开时这一组的工具调用各一行），都用续行的空标签头。她还没定的话（带 pending，正文是结构化输出的信封原样）
    * 只写「正在生成」。思考与会话里的一步不画
    */
-  private rowLines(row: Row, width: number): string[] {
+  private rowLines(row: Row, width: number, assistant: string): string[] {
     if ('group' in row) {
-      if (this.expanded) return row.group.map(call => this.callLine(call));
+      if (this.expanded) return row.group.map(call => this.callLine(call, width));
       return [this.formatHead('') + chalk.gray(this.deps.localize(groupSummary(row.group)))];
     }
     const { item } = row;
     switch (item.kind) {
-      case 'agent-message': {
-        const label = chalk.green(this.assistantLabel());
+      case 'agent-message':
         return item.pending
-          ? this.block(label, [chalk.gray(this.deps.localize(t('generating')))])
-          : this.message(label, item, width);
-      }
+          ? this.block(assistant, [chalk.gray(this.deps.localize(t('generating')))])
+          : this.message(assistant, item, width);
       case 'user-message':
         return this.message(chalk.cyan(`❯ ${sanitizeInline(speakerName(item.speaker))}`), item, width);
       case 'notice':
         return item.step === undefined ? this.message(chalk.yellow('◆ System'), item, width) : [];
       case 'tool-call':
-        return [this.callLine(item)];
+        return [this.callLine(item, width)];
       default:
         return [];
     }
@@ -715,13 +724,15 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   /** 工具调用一行：做了什么与状态，等你批准写成黄色、失败写成红色 */
-  private callLine(call: ToolCallItem): string {
+  private callLine(call: ToolCallItem, width: number): string {
     const { localize, view } = this.deps;
     const { summary, status } = toolLine(call, view.taskRunning, languageOf(localize));
-    const head = this.formatHead('') + chalk.gray(localize(summary));
-    if (!status) return head;
-    const paint = status.tone === 'attention' ? chalk.yellow : status.tone === 'danger' ? chalk.red : chalk.gray;
-    return `${head}${chalk.gray(localize(t('partsSeparator')))}${paint(localize(status.text))}`;
+    const head = this.formatHead('');
+    const paint = status?.tone === 'attention' ? chalk.yellow : status?.tone === 'danger' ? chalk.red : chalk.gray;
+    const suffix = status ? chalk.gray(localize(t('partsSeparator'))) + paint(localize(status.text)) : '';
+    let brief = localize(summary);
+    if (status) brief = cliTruncate(brief, width - stringWidth(head) - stringWidth(suffix));
+    return head + chalk.gray(brief) + suffix;
   }
 
   private getHelpViewLines(width: number): string[] {
@@ -784,12 +795,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private candidateLines(width: number, rows: number, promptWidth: number): string[] {
     const listed = this.candidates;
     if (rows < 1 || listed?.line !== this.inputLine || listed.cursor !== this.cursor) return [];
-    const packed: string[] = [];
-    for (const name of listed.names) {
-      const last = packed.length - 1;
-      if (last >= 0 && stringWidth(`${packed[last]}  ${name}`) <= width) packed[last] += `  ${name}`;
-      else packed.push(name);
-    }
+    const packed = packLines(listed.names, width, '  ');
     const shown =
       packed.length <= rows
         ? packed
@@ -844,16 +850,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
       return omitted === 0 ? head : `${head}${this.deps.localize(t('charsOmitted', { count: omitted }))}${tail}`;
     };
     const facts = rows.flatMap(([label, value]) => factLines(label, labelWidth, clipped(value), inner - 2));
-    const option = (decision: Decision, label: string) =>
-      this.choice === decision ? chalk.inverse(`❯ ${label}`) : `  ${label}`;
-    const choices = card.options.map(decision => option(decision, text.options[decision])).join('   ');
-    // 应答行放不下按键提示时，提示另起一行（再放不下就折行）
-    const answer =
-      stringWidth(`${choices}   ${text.keys}`) < inner
-        ? [`${choices}   ${chalk.gray(text.keys)}`]
-        : [choices, ...wrapWords(text.keys, inner - 1).map(line => chalk.gray(line))];
-    // 高度：header、sep、footer 各一行，正文至少 3 行，卡片的上下边框、标题行与应答行
-    const room = height - 9 - answer.length;
+    const choices = card.options.map(decision =>
+      this.choice === decision ? chalk.inverse(`❯ ${text.options[decision]}`) : `  ${text.options[decision]}`,
+    );
+    // 页眉、分隔线、页脚、三行正文、卡片边框和标题共占 9 行。选项整项换行，按键提示按词折行，给事实或省略提示至少留一行。
+    const available = height - 9;
+    const keys = wrapWords(text.keys, inner - 1).map(line => chalk.gray(line));
+    const answer = packLines([...choices, ...keys], inner - 1, '   ').slice(0, available - 1);
+    const room = available - answer.length;
     const shown =
       facts.length <= room
         ? facts
@@ -1035,6 +1039,17 @@ function expandTabs(line: string, offset: number): string {
   return parts.join('');
 }
 
+/** 按列宽排候选或审批选项，单项里的空格不作为断点。 */
+function packLines(items: string[], width: number, gap: string): string[] {
+  const lines: string[] = [];
+  for (const item of items) {
+    const last = lines.length - 1;
+    if (last >= 0 && stringWidth(lines[last] + gap + item) <= width) lines[last] += gap + item;
+    else lines.push(item);
+  }
+  return lines;
+}
+
 /** 按宽度折行，优先在空格处断开（断处的空白去掉）：一行放不下的词（含不带空格的中日韩长句）再按宽度切 */
 function wrapWords(s: string, width: number): string[] {
   if (width <= 0 || stringWidth(s) <= width) return [s];
@@ -1083,7 +1098,7 @@ const graphemes = new Intl.Segmenter();
 /** 按终端列宽右侧补空格 */
 function padAnsi(s: string, width: number): string {
   const w = stringWidth(s);
-  if (w >= width) return cliTruncate(s, width);
+  if (width <= 0 || w > width) return cliTruncate(s, width);
   return s + ' '.repeat(width - w);
 }
 

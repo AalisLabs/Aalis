@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DiffHunk } from '../../packages/api-session-protocol/src/index.js';
 import { languageOf, type ToolCallItem, toolLine } from '../../packages/cli/src/fold.js';
 import { resolveSource, resolveText } from '../../packages/schema-i18n/src/index.js';
+import { call, scriptedInstance, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端聊天区工具调用的一行（@aalis/cli 的 fold.ts 的 toolLine）。前半写做了什么：声明了命令展示的写「执行 <命令第一行>」，超过
@@ -11,16 +12,6 @@ import { resolveSource, resolveText } from '../../packages/schema-i18n/src/index
 // 写），转到后台、任务还在跑的写明。按原文渲染
 // ════════════════════════════════════════════════════════════
 
-const call = (fields: Partial<ToolCallItem> = {}): ToolCallItem => ({
-  kind: 'tool-call',
-  itemId: 'c1',
-  turnId: 't1',
-  at: 0,
-  name: 'zz_tool',
-  args: {},
-  status: 'completed',
-  ...fields,
-});
 const command = (line: string, fields: Partial<ToolCallItem> = {}) =>
   call({ name: 'exec', display: { kind: 'command', command: line }, ...fields });
 const settled = (state: 'approved' | 'denied') => ({ state, source: 'answer' as const, at: 0 });
@@ -75,6 +66,30 @@ describe('终端工具调用的一行：做了什么', () => {
 });
 
 describe('终端工具调用的一行：状态', () => {
+  it.each([40, 80])('%i 列下长命令只截摘要，失败状态与退出码留在各自的工具行上', async columns => {
+    const items = [
+      command(`test ${'汉'.repeat(90)}`, { status: 'failed' }),
+      call({
+        itemId: 'c2',
+        status: 'failed',
+        display: { kind: 'command', command: `make ${'a'.repeat(90)}`, exitCode: 7 },
+      }),
+      command(`build ${'b'.repeat(90)}`, { itemId: 'c3', batch: 'b', durationMs: 1200 }),
+      command('ls', { itemId: 'c4', batch: 'b' }),
+    ];
+    const instance = scriptedInstance({ 'session/subscribe': () => ({ epoch: 'e1', seq: 0, items }) });
+    const term = await terminalOn(async () => instance.endpoint, { rows: 24, columns });
+    try {
+      await term.say('开始');
+      expect(term.lines().find(line => line.includes('make'))).toMatch(/make.*…，退出码 7$/);
+      expect(term.lines().find(line => line.includes('test'))).toMatch(/test.*…，失败$/);
+      await term.ctrl('o');
+      expect(term.lines().find(line => line.includes('build'))).toMatch(/build.*…，1\.2 秒$/);
+    } finally {
+      await term.exit();
+    }
+  });
+
   it.each([
     ['正在生成', call({ status: 'generating' }), [], { text: '正在生成' }],
     ['运行中', call({ status: 'running' }), [], { text: '运行中' }],

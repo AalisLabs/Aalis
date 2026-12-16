@@ -68,6 +68,7 @@ describe('读运行文件', () => {
     ['缺 cookie', '{"url":"http://127.0.0.1:4321/"}'],
     ['cookie 为空', '{"url":"http://127.0.0.1:4321/","cookie":""}'],
     ['地址不是网址', '{"url":"nowhere","cookie":"c=1"}'],
+    ['地址是数组', '{"url":["http://127.0.0.1/"],"cookie":"c=1"}'],
     ['地址不是 http', '{"url":"file:///etc/passwd","cookie":"c=1"}'],
   ])('%s时抛 RunFileError，写明文件', async (_case, content) => {
     const file = runFile(content);

@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { toPluginCatalog } from '../../packages/create-aalis/src/cli.js';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { collect, toPluginCatalog } from '../../packages/create-aalis/src/cli.js';
+
+const plugin = (name: string) => ({ package: { name, keywords: ['aalis-plugin'] } });
 
 describe('full 档的插件目录', () => {
-  const plugin = (name: string) => ({ package: { name, keywords: ['aalis-plugin'] } });
-
   it('只保留官方作用域里的插件名，顺序与检索结果一致', () => {
     expect(
       toPluginCatalog([
@@ -38,4 +38,91 @@ describe('full 档的插件目录', () => {
       ]),
     ).toEqual(['@aalis/api-example']);
   });
+});
+
+const fullOptions = {
+  name: 'unwritten-demo',
+  tier: 'full',
+  advanced: false,
+  force: false,
+  lancedb: false,
+  system: 'zh-CN',
+  registry: 'https://example.invalid',
+} as const;
+
+function stubSearch(fetchPage: (url: string) => Promise<Response>) {
+  vi.stubGlobal('fetch', fetchPage);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
+it.each([
+  [100, 101, [0, 100]],
+  [40, 101, [0, 40, 80]],
+  [100, undefined, [0, 100]],
+] as const)('full 按实际条数翻页，每页最多 %i 条、总数为 %s 时也装上末页的官方插件', async (size, total, expected) => {
+  const items = [
+    ...Array.from({ length: 100 }, (_, i) => plugin(`@aalis/plugin-example-${i}`)),
+    plugin('@aalis/plugin-draw'),
+  ];
+  const offsets: number[] = [];
+  stubSearch(async url => {
+    const query = new URL(url).searchParams;
+    const from = Number(query.get('from'));
+    offsets.push(from);
+    const count = Math.min(size, Number(query.get('size')));
+    return Response.json({ total, objects: items.slice(from, from + count) });
+  });
+  const answers = await collect(undefined, fullOptions);
+  expect(answers.enabled.has('@aalis/plugin-draw')).toBe(true);
+  expect(answers.plan).toMatchObject({ catalog: items.map(item => item.package.name) });
+  expect(offsets).toEqual(expected);
+});
+
+it.each([
+  [200, []],
+  [200, [{}]],
+  [503, [plugin('@aalis/plugin-draw')]],
+] as const)('full 后续页检索失败或内容无效时整份回退到静态表（%i，%j）', async (status, objects) => {
+  const fetchPage = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ total: 2, objects: [plugin('@aalis/plugin-example')] }))
+    .mockResolvedValueOnce(Response.json({ total: 2, objects }, { status }));
+  stubSearch(fetchPage);
+  expect((await collect(undefined, fullOptions)).plan).toEqual({ tier: 'full', catalog: null });
+  expect(fetchPage).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  null,
+  {},
+  { objects: [plugin('@aalis/plugin-example')], total: 1.5 },
+  { objects: [plugin('@aalis/plugin-example')], total: 0 },
+  { objects: {} },
+  { objects: [{}] },
+  { objects: [{ package: { name: 'a b' } }] },
+  { objects: [{ package: { name: 'valid', keywords: 'word' } }] },
+  { objects: [{ package: { name: 'valid', keywords: [2] } }] },
+])('full 遇到损坏的检索响应 %j 应回退到静态表', async data => {
+  const fetchPage = vi.fn().mockResolvedValueOnce(Response.json(data));
+  stubSearch(fetchPage);
+  await expect(collect(undefined, fullOptions)).resolves.toMatchObject({ plan: { tier: 'full', catalog: null } });
+  expect(fetchPage).toHaveBeenCalledTimes(1);
+});
+
+it('full 只收目录中的官方插件并保留显式指定的语言顺序', async () => {
+  stubSearch(async () =>
+    Response.json({
+      objects: [
+        plugin('@aalis/plugin-sample'),
+        plugin('@sample/plugin-demo'),
+        { package: { name: '@aalis/api-tools', keywords: ['aalis-api'] } },
+        { package: { name: '@aalis/plugin-unknown' } },
+      ],
+    }),
+  );
+  const languages = ['en', 'zh-CN'];
+  const result = await collect(undefined, { ...fullOptions, languages });
+  expect(result).toMatchObject({ plan: { tier: 'full', catalog: ['@aalis/plugin-sample'] }, languages });
 });

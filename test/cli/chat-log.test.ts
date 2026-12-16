@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ChatLog } from '../../packages/cli/src/chat-log.js';
 import type { TimelineItem } from '../../packages/cli/src/session-view.js';
+import { call } from '../fixtures/terminal.js';
 
 // 终端的聊天区按会话协议的 insertBefore 放新条目（同 WebUI 的时间线）：第一次放入时排在那一条之前，那一条不在时接在最后，
 // 已有的同一 itemId 原地更新；标了 replace 的只换已有的。订上会话时快照里的条目整份换掉表里的条目，本地行留着。
@@ -23,6 +24,20 @@ const cuts = (log: ChatLog) =>
   log.layout(() => false).flatMap(part => ('interrupted' in part ? [part.interrupted] : []));
 
 describe('终端聊天区放条目', () => {
+  it('回合交错时，只展开运行中回合最后一段末尾的工具组', () => {
+    const log = new ChatLog();
+    const tool = (itemId: string) => call({ itemId, name: 'test', batch: 'b' });
+    log.load([
+      { kind: 'turn', turnId: 't1', itemId: 't1', at: 0 },
+      tool('1'),
+      tool('2'),
+      said('a', 't2'),
+      tool('3'),
+      tool('4'),
+    ]);
+    expect(order(log)).toEqual(['a', '3', '4']);
+  });
+
   it('带 insertBefore 的新条目排在那一条之前；那一条不在时接在最后；已有的原地更新', () => {
     const log = new ChatLog();
     log.upsert(said('a'));

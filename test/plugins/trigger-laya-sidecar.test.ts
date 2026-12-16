@@ -280,6 +280,18 @@ describe('托管侧车：被选中后按需启动', () => {
     expect(score).toHaveBeenCalledTimes(6);
   });
 
+  it.each([
+    ['{"logit":"1","threshold":0}', '响应的 logit 不是有限数'],
+    ['{"logit":1e999,"threshold":0}', '响应的 logit 不是有限数'],
+    ['{"logit":1,"threshold":"0"}', '阈值不是有限数'],
+  ])('侧车评分 %s 不能触发回复，连续三次按对应字段报告故障', async (body, reason) => {
+    const { children, send, logs } = await setup({ score: async () => new Response(body) });
+    await send();
+    children[0].ready();
+    for (let i = 0; i < 3; i++) expect(await send()).toBe(false);
+    expect(logs.find(entry => entry.level === 'error')?.message).toContain(reason);
+  });
+
   it('首批消息并发到达时只启动一次，只回点名，诊断不重复探活', async () => {
     const { children, requests, archived, logs, send, diagnose } = await setup();
     const mention = { content: '<at self id="2">助手</at> 在吗' };
@@ -418,29 +430,61 @@ describe('托管侧车：启动进程与就绪', () => {
     await settle();
     const [c] = h.children;
     c.stderr.write('{"event": "selftest_ok", "version": "v-sc"}\n');
-    const line = `${JSON.stringify({ ready: true, version: 'v-sc', startup_s: 10.8 })}\n`;
-    c.stdout.write(line.slice(0, 10));
+    const line = Buffer.from(`${JSON.stringify({ ready: true, version: '甲', startup_s: 10.8 })}\n`);
+    const split = line.indexOf('甲') + 1;
+    c.stdout.write(line.subarray(0, split));
     await settle();
     expect(h.sc.state.kind).toBe('starting');
-    c.stdout.write(line.slice(10));
+    c.stdout.write(line.subarray(split));
     await settle();
     expect(h.sc.state).toEqual({ kind: 'ready' });
     expect(h.logs).toContainEqual(['debug', '[laya] 侧车: {"event": "selftest_ok", "version": "v-sc"}']);
     c.ready();
     c.stdout.write('{"ready": true}\n');
     await settle();
-    expect(infos(h).filter(m => m.startsWith('[laya] 侧车就绪'))).toEqual(['[laya] 侧车就绪（版本 v-sc，启动 10.8s）']);
+    expect(infos(h).filter(m => m.startsWith('[laya] 侧车就绪'))).toEqual(['[laya] 侧车就绪（版本 甲，启动 10.8s）']);
   });
 
-  it('没有换行的超长输出只留开头 64K 字符，行缓冲不无限增长', async () => {
+  const limit = 64 * 1024;
+  const ready = '{"ready":true}';
+
+  it('超长行的后缀和截断后碰巧完整的前缀都不算就绪，下一行仍可就绪', async () => {
     const h = start();
     await settle();
-    const [c] = h.children;
-    for (let i = 0; i < 4; i++) c.stderr.write('x'.repeat(50_000));
-    c.stderr.write('\n');
+    const { stdout } = h.children[0];
+    stdout.write(' '.repeat(limit));
+    stdout.write('invalid');
+    stdout.write(`${ready}\n`);
+    expect(h.sc.state.kind).toBe('starting');
+    stdout.write(`${ready.padEnd(limit)}x\n`);
+    expect(h.sc.state.kind).toBe('starting');
+    stdout.write(`\n${ready.padStart(limit)}\n`);
+    expect(h.sc.state.kind).toBe('ready');
+  });
+
+  it('标准输出结束时没有换行的就绪标记不算完整的一行', async () => {
+    const h = start();
     await settle();
-    const line = h.logs.find(([, m]) => m.startsWith('[laya] 侧车: x'))?.[1] ?? '';
-    expect(line.length).toBe('[laya] 侧车: '.length + 64 * 1024);
+    h.children[0].stdout.end(ready);
+    await settle();
+    expect(h.sc.state.kind).toBe('starting');
+  });
+
+  const line = 'x'.repeat(limit) + 'y'.repeat(limit);
+  const [first, rest] = [line.slice(0, 70_000), line.slice(70_000)];
+  it.each([
+    ['空行后整行到达', [`\n${line}\n`]],
+    ['换行单独到达', [first, rest, '\n']],
+    ['换行随末块到达', [first, `${rest}\n`]],
+    ['末尾没有换行', [line]],
+  ] as const)('超长标准错误只保留开头 64K 字符，%s', async (_mode, chunks) => {
+    const h = start();
+    await settle();
+    const { stderr } = h.children[0];
+    for (const chunk of chunks) stderr.write(chunk);
+    stderr.end();
+    await settle();
+    expect(h.logs.filter(([level]) => level === 'debug')).toEqual([['debug', `[laya] 侧车: ${line.slice(0, limit)}`]]);
   });
 
   it('首次启动侧车进程前地址上已有侧车在答 /health：不启动、不记「正在启动侧车进程」，记 warn，状态为 external', async () => {
