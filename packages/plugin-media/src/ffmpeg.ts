@@ -62,7 +62,7 @@ export function selectFrameIndices(totalFrames: number, maxFrames: number): numb
     indices.push(Math.round((i * (totalFrames - 1)) / (maxFrames - 1)));
   }
   indices.push(totalFrames - 1);
-  return [...new Set(indices)].sort((a, b) => a - b);
+  return indices;
 }
 
 export async function getFrameCount(filePath: string, signal: AbortSignal): Promise<number> {

@@ -316,9 +316,7 @@ describe('按类型对称（视频描述归 video）', () => {
     expect(await clear({ scope: 'all', types: ['image'] })).toEqual([done('image', '所有图片描述缓存已清空（1 条）')]);
     expect(lookupCachedDescription(M, image)).toBeNull();
     expect(await svc.describeVideo(video), '视频描述不该被 -t image 清掉').toBe('视频描述 1');
-    expect(snapshotKeys(files), '只清图片时重写快照，视频描述留在里面').toEqual([
-      keyOf(`5555bbbb6666cccc#${VIDEO_VARIANT}`),
-    ]);
+    expect(snapshotKeys(files), '只清图片时重写快照，视频描述留在里面').toEqual([keyOf('5555bbbb6666cccc#videoasr')]);
     // 别名按落盘地址的扩展名分类，图片的已删，视频的保留
     rememberDescription(M, remoteImageRef, '图片描述（再识别）');
     expect(lookupCachedDescription(M, remoteImage)).toBeNull();

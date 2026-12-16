@@ -182,9 +182,9 @@ export function speakerOf(
   if (!sessionManager) return own;
   const lookup = (id: string) => sessionManager.getSession(id);
   const isOwner = (platform: string, userId?: string) => authority?.isOwner(platform, userId) ?? false;
-  const session = lookup(incoming.sessionId);
-  if (roomClass(session, lookup, isOwner) === 'owner-only') return undefined;
-  const birth = rootSessionOf(session, lookup)?.originPlatform;
+  const root = rootSessionOf(lookup(incoming.sessionId), lookup);
+  if (roomClass(root, lookup, isOwner) === 'owner-only') return undefined;
+  const birth = root?.originPlatform;
   if (birth === undefined || birth === incoming.platform || !isOwner(incoming.platform, incoming.userId)) return own;
   const account = authority?.ownerOn(birth);
   return account ? { userId: account.userId } : own;

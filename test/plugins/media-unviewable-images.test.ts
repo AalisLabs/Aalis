@@ -7,7 +7,7 @@ import { media } from '../../packages/api-media/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
@@ -29,6 +29,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -288,17 +289,7 @@ function seer(): LLMModel {
 }
 
 async function bootWithDoctor() {
-  const files = new Map<string, Buffer>();
-  const store = {
-    async readFile(uri: string) {
-      const data = files.get(uri);
-      if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-      return data;
-    },
-    async writeFile(uri: string, data: string | Buffer) {
-      files.set(uri, Buffer.from(data));
-    },
-  } as unknown as StorageService;
+  const store = memoryStorage(new Map());
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);

@@ -275,7 +275,8 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     expect(result.images).toEqual([toolUri(1)]);
     const body = JSON.parse(result.content);
     expect(body.ok).toBe(true);
-    expect(body.image).toBe(toolUri(1)); // 落库后可按此引用重新查看
+    expect(body.image).toBe('直接给出的图片');
+    expect(result.content).not.toContain(toolUri(1).split(',')[1]);
   });
 
   it('自动、调用方不接图（mcp-server / workflow 只读 content）：识图模型出文字，不给空壳', async () => {

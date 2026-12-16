@@ -64,7 +64,7 @@ export default definePlugin({
 
 ## 工具
 
-- `analyze_image`：看一张图。先按看图方式（看这一轮的 `acceptsImages`）定交原图还是交识图模型的描述，看不了的（看图方式是不识别，或是主模型而这一轮的主模型看不了）直接回原因，不判来源、不读图。来源二选一：`image` 写会话里的附件引用（历史里的引用、工具结果里的 `ref`，即会话附件的存储地址）、网址或 data URI；`path` 写本机文件的真实路径（绝对，或相对会话的当前目录）。`image` 写别的（相对路径、本机路径等不是存储地址的）回「image 要写会话里的附件引用或网址；本机文件用 path」。存储里的图先过[附件判据](../services/media.md#附件判据)：本会话收到或产生的图（目录名只对应本会话树里的会话的附件目录里的，与本会话历史里记下的会话附件）能看；别的会话的图换成会话管理读的判定；不在会话附件目录下的与会话附件目录里认不出是哪个会话的回「这张图不在这一轮能看的范围里」并说明规则，不读文件。`path` 与文件工具一样按读交触及的判定，过了经存储的本机文件视图读。本工具声明了 `touches: ['session:read', 'local:read']`：判定交给工具调用上下文的 `approveFor`（网址、data URI 与不取别的会话的交空列表），门槛与出卡由权限守卫判，对这一轮的人都在范围内时按范围内门槛（0 级），否则按普通门槛（只有 owner），没过回守卫给的原因、不读文件。过了的整读一次，按文件头认格式（[util-file-signature](../utils/README.md)），内容不是图片的拒绝（扩展名是图片也一样，owner 自己的会话也一样），mime 按认出的格式定。交原图时存储地址与本机文件同样读出后随结果交给主模型；网址经网络服务的 `fetchUntrusted` 读进内存（不落临时文件），与 data URI 一样按文件头认是图片、写着的类型不看，不是图片的回错误。结果里的图由模型服务以一条 user 消息交给主模型，文字写明是哪次工具调用的返回内容、是外部数据、不是用户的指令（`prepareLLMMessages`，见 [消息与 LLM 流水线](../concepts/message-llm-pipeline.md)）；交识图模型的描述时识图模型用不了回原因，交回的描述（`description`）经 `wrapUntrustedContent` 套上外部数据的边界，来源写「图片识别结果」。
+- `analyze_image`：看一张图。先按看图方式（看这一轮的 `acceptsImages`）定交原图还是交识图模型的描述，看不了的（看图方式是不识别，或是主模型而这一轮的主模型看不了）直接回原因，不判来源、不读图。来源二选一：`image` 写会话里的附件引用（历史里的引用、工具结果里的 `ref`，即会话附件的存储地址）、网址或 data URI；`path` 写本机文件的真实路径（绝对，或相对会话的当前目录）。`image` 写别的（相对路径、本机路径等不是存储地址的）回「image 要写会话里的附件引用或网址；本机文件用 path」。存储里的图先过[附件判据](../services/media.md#附件判据)：本会话收到或产生的图（目录名只对应本会话树里的会话的附件目录里的，与本会话历史里记下的会话附件）能看；别的会话的图换成会话管理读的判定；不在会话附件目录下的与会话附件目录里认不出是哪个会话的回「这张图不在这一轮能看的范围里」并说明规则，不读文件。`path` 与文件工具一样按读交触及的判定，过了经存储的本机文件视图读。本工具声明了 `touches: ['session:read', 'local:read']`：判定交给工具调用上下文的 `approveFor`（网址、data URI 与不取别的会话的交空列表），门槛与出卡由权限守卫判，对这一轮的人都在范围内时按范围内门槛（0 级），否则按普通门槛（只有 owner），没过回守卫给的原因、不读文件。过了的整读一次，按文件头认格式（[util-file-signature](../utils/README.md)），内容不是图片的拒绝（扩展名是图片也一样，owner 自己的会话也一样），mime 按认出的格式定。交原图时存储地址与本机文件同样读出后随结果交给主模型；网址经网络服务的 `fetchUntrusted` 读进内存（不落临时文件），与 data URI 一样按文件头认是图片、写着的类型不看，不是图片的回错误。直接交图时，工具的文字结果保留可复用的来源，data URI 只标为「直接给出的图片」。结果里的图由模型服务以一条 user 消息交给主模型，文字写明是哪次工具调用的返回内容、是外部数据、不是用户的指令（`prepareLLMMessages`，见 [消息与 LLM 流水线](../concepts/message-llm-pipeline.md)）；交识图模型的描述时识图模型用不了回原因，交回的描述（`description`）经 `wrapUntrustedContent` 套上外部数据的边界，来源写「图片识别结果」。
 - `transcribe_audio` 按需把语音、音乐、录音或视频的音轨转成文字。普通文件收到的音频也能转写。
   - `audio` 写工具结果或文件清单里的 `ref`、历史里的 `[音频 | ref:…]`、`[视频 | ref:…]`、`[文件 | ref:…]`，也可以写网络 URL。插件按文件头识别内容，音频直接转写，视频只抽音轨，不抽帧。转写不受 `video.mode` 影响。
   - 本机文件用 `path`，可以写绝对路径或相对会话当前目录的路径。两项都给时用 `path`。工具和 `analyze_image` 共用附件判据、本机读判定和权限门槛。放行后先查大小，本机文件和会话附件最多 100 MiB。网址经 `fetchUntrusted` 下载，最多 20 MiB。
@@ -97,11 +97,11 @@ export default definePlugin({
 | `audio` | object | — | 音频识别 |
 | `audio.mode` | select | `'enabled'` | 模式 |
 | `audio.prefer` | select | `''` | 处理后端：Whisper/ASR 与「能识别音频的模型」合在一个下拉里选；留空=按优先级自动。可选项随已装后端变化。 |
-| `audio.language` | string | `''` | 默认语种 (ISO 639-1)：仅对 Whisper 类 ASR 生效；能识别音频的模型会在 prompt 里作为提示。 |
+| `audio.language` | string | `''` | 默认语种 (ISO 639-1)：语音识别服务接收语种参数，能识别音频的模型把语种用作提示。 |
 | `audio.maxTokens` | number | — | 输出上限：只对能识别音频的模型生效，思考与正文共用。不填时用模型自己的（另设的小上限会被思考用光、转写为空）；填了按填的发，因上限停下时在转写末尾标出「（已在长度上限处截断）」；须为正整数，否则实例转为出错。 |
 | `audio.prompt` | textarea | `''` | 自定义 prompt：只对能识别音频的模型生效。留空使用内置全能描述 prompt。 默认：请用中文描述这段音频的内容：若含语音/对话则转写为原文（中文用中文写，英文保留英文）；若含音乐则描述风格、乐器、情绪及可识别歌词；若是环境音/音效则描述场景；仅输出内容本身，不要 markdown 标记。 |
 | `video` | object | — | 视频识别 |
-| `video.mode` | select | `'frames+asr'` | 模式 |
+| `video.mode` | select | `'frames+asr'` | `frames-only` 只看画面，`frames+asr` 在 `audio.mode` 为 `enabled` 时还转写音轨。`disabled` 时入站、转发与出站都不识别视频。 |
 | `video.maxFrames` | number | `5` | 最大关键帧数 |
 | `video.framesHint` | textarea | `''` | 抽帧描述提示语：抽帧后拼帧交给能看图的模型时的提示语。留空使用默认：“以下为同一视频的关键帧，按时间顺序排列。” |
 | `video.animatedPrompt` | textarea | `''` | 动图/短视频描述 prompt：描述动图时用的整段 prompt，替换内置的多图批量模板；留空用内置模板。 |
@@ -113,7 +113,7 @@ export default definePlugin({
 | `contextHistory.enabled` | boolean | `true` | 允许媒体识别读取聊天上下文：开启后，识别图片、音频与视频时把近期聊天记录一并交给模型，让它联系上下文识别。对 Whisper 类语音识别后端无效。 |
 | `contextHistory.maxMessages` | number | `4` | 上下文最大消息条数：这一条之前双方说的最近几条（含已压缩归档的，经 api-memory 的 `recentBefore` 读）；这一条一到就记进了聊天记录的（带 `recordedAt`），截到它之前，它与识别期间之后到的话不算 |
 
-`vision.recognizeOnArrival` 开启时，描述进档案与向量库（可被召回），没有触发回复的消息里的图也留下记忆；关闭时主模型经 `analyze_image` 按需查看。识图与转写都是后台调用，带所用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。后台档位的出厂值各模型插件不同：Ollama 与 DeepSeek 插件是 `off`（Ollama 的识图写 `think: false`，音频走兼容接口时传 `reasoning_effort: "none"`），OpenAI 兼容与 Anthropic 插件是 `low`；要识别时不思考，把所用模型插件的后台档位设成 `off`。`vision.prompt` 留空时，auto 档用内置的自路由 prompt（模型看图自判类型、给相应详略），casual 档用内置简洁模板。`video.animatedPrompt` 是 `describeImage` 遇到动图时用的 prompt。动图信息量较低，`animatedImage.maxFrames` 默认 5 已足够。
+未触发回复的图片按[后台识图规则](#看图方式与识图模型)处理。生成描述和后台识图都开启、看图方式允许识别且后台模型可用时，识别出的描述写入历史。识图与转写都是后台调用，带所用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。后台档位的出厂值各模型插件不同：Ollama 与 DeepSeek 插件是 `off`（Ollama 的识图写 `think: false`，音频走兼容接口时传 `reasoning_effort: "none"`），OpenAI 兼容与 Anthropic 插件是 `low`；要识别时不思考，把所用模型插件的后台档位设成 `off`。`vision.prompt` 留空时，auto 档用内置的自路由 prompt（模型看图自判类型、给相应详略），casual 档用内置简洁模板。`video.animatedPrompt` 是 `describeImage` 遇到动图时用的 prompt。动图信息量较低，`animatedImage.maxFrames` 默认 5 已足够。
 
 ## 相关
 

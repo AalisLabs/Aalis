@@ -4,10 +4,11 @@ import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-ll
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -44,20 +45,7 @@ async function boot(config: Record<string, unknown>) {
       return limit <= 3000 ? { content: '', finishReason: 'length' } : { content: '一只猫', finishReason: 'stop' };
     },
   };
-  const files = new Map<string, Buffer>();
-  const store = {
-    async readFile(uri: string) {
-      const data = files.get(uri);
-      if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-      return data;
-    },
-    async writeFile(uri: string, data: string | Buffer) {
-      files.set(uri, Buffer.from(data));
-    },
-    async remove(uri: string) {
-      files.delete(uri);
-    },
-  } as unknown as StorageService;
+  const store = memoryStorage(new Map());
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);

@@ -38,6 +38,7 @@ import {
   lookupCachedDescription,
   rememberDescription,
   rememberDescriptionAlias,
+  VIDEO_ASR_VARIANT,
   VIDEO_FAILURE_TEXTS,
   VIDEO_VARIANT,
 } from './cache.js';
@@ -472,7 +473,6 @@ export class MediaServiceImpl implements MediaService {
    */
   private async cacheImageRef(att: MessageAttachment, msg: IncomingMessage): Promise<string | null> {
     const data = att.data;
-    if (!data) return null;
     // base64 data URI（入口没先存下、内联交来的图片）
     const payload = inlineBase64(data);
     if (!payload) return null;
@@ -719,6 +719,19 @@ export class MediaServiceImpl implements MediaService {
     return { signal, within, failureReason, result, text: settleBy(context, within).catch(() => undefined) };
   }
 
+  private get transcribeTrack(): boolean {
+    return this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled';
+  }
+
+  /** 入站与主动描述共用视频开关和后台模型选择，图片开关只管图片。 */
+  private videoPlan(settings: VisionSettings) {
+    if (this.cfg.video.mode === 'disabled') return undefined;
+    const model = this.visionModel('background', settings);
+    const vision = 'reason' in model ? undefined : model;
+    const transcribe = this.transcribeTrack;
+    return vision || transcribe ? { vision, transcribe } : undefined;
+  }
+
   /**
    * 语音与视频这一部分（文件交给 file-reader 等插件，本插件不处理）。视频的帧交给后台识图模型（不看后台识图开关），音轨
    * （frames+asr）交给听语音的模型：两样都没有就不用等
@@ -733,11 +746,11 @@ export class MediaServiceImpl implements MediaService {
       const { msg, attachments, context } = await sharing;
       const { signal, within, failureReason, result, text } = this.unitContext(context, deadline);
       const ctxText = await text;
-      const frames = attachments.some(a => a.kind === 'video') ? this.visionModel('background', settings) : undefined;
-      const vision = frames && !('reason' in frames) ? frames.describer : undefined;
-      const hears = this.cfg.audio.mode === 'enabled' && !!this.pickAudioProcessor()?.transcribe;
-      const watches =
-        this.cfg.video.mode !== 'disabled' && (!!vision || (this.cfg.video.mode === 'frames+asr' && hears));
+      const plan = attachments.some(a => a.kind === 'video') ? this.videoPlan(settings) : undefined;
+      const hears =
+        (plan?.transcribe || (this.cfg.audio.mode === 'enabled' && attachments.some(a => a.kind === 'audio'))) &&
+        !!this.pickAudioProcessor()?.transcribe;
+      const vision = plan?.vision?.describer;
       let unrecognized = false;
       for (let i = 0; i < attachments.length; i++) {
         const att = attachments[i];
@@ -745,7 +758,7 @@ export class MediaServiceImpl implements MediaService {
         const item: MediaProcessReport['items'][number] = { kind: att.kind };
         result.items.set(i, item);
         /** 这个附件要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
-        const waits = att.kind === 'audio' ? hears : att.kind === 'video' && watches;
+        const waits = att.kind === 'audio' ? hears : att.kind === 'video' && !!plan && (!!vision || hears);
         /** 这个附件的处理接的信号：要等模型的受这条消息的识别上限管，不要模型的照旧只随停用停下 */
         const limit = waits ? within : signal;
         try {
@@ -753,19 +766,18 @@ export class MediaServiceImpl implements MediaService {
           if (att.kind === 'audio') {
             // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。空串补上占位让主 LLM 知情有附件但未能识别，避免幻觉。
             // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
-            if (this.cfg.audio.mode === 'enabled') {
-              if (waits) working();
-              const text = await settleBy(
-                this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
-                limit,
-              );
-              item.cap = 'audio';
-              if (text) result.success++;
-              else if (waits) unrecognized = true;
-              // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
-              item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
-              result.outcomes.set(i, { text: item.description });
-            }
+            if (this.cfg.audio.mode !== 'enabled') continue;
+            if (waits) working();
+            const text = await settleBy(
+              this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
+              limit,
+            );
+            item.cap = 'audio';
+            if (text) result.success++;
+            else if (waits) unrecognized = true;
+            // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
+            item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
+            result.outcomes.set(i, { text: item.description });
           } else if (waits) {
             working();
             const video = await settleBy(this.processVideo(att, limit, vision, ctxText, 'video', msg.sessionId), limit);
@@ -855,7 +867,7 @@ export class MediaServiceImpl implements MediaService {
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            rememberDescription(model.id, att.data, raw, contextSession, undefined, generation?.signal);
+            rememberDescription(model.id, att.data, raw, contextSession, undefined, generation);
           }
           item.description = imageDescription(raw, imageRef);
           result.outcomes.set(i, { text: item.description, description: raw });
@@ -1067,7 +1079,7 @@ export class MediaServiceImpl implements MediaService {
     let audioDataUrl: string | null = null;
     try {
       frames = await this.framesFromLocal(local.path, maxFrames, signal);
-      if (this.cfg.video.mode === 'frames+asr' && this.cfg.audio.mode === 'enabled') {
+      if (this.transcribeTrack) {
         audioDataUrl = await extractAudioTrack(local.path, signal);
         if (!audioDataUrl) this.logger.info('[video] extractAudioTrack 返回空，无可用音轨');
       }
@@ -1169,7 +1181,7 @@ export class MediaServiceImpl implements MediaService {
       model = foreground;
     }
 
-    // 描述缓存按详略档分键：auto（默认）与到达识别共用一条，casual/detailed/professional 各自一条——
+    // 描述缓存按详略档分键：auto（默认）与不带前文的到达识别共用一条，casual/detailed/professional 各自一条——
     // 否则「详细分析」会直接命中到达时写下的简述。带 hint 仍不进缓存（不同意图结果不同）。
     const detailLevel = opts.detailLevel ?? 'auto';
     const cacheVariant = detailLevel === 'auto' ? undefined : detailLevel;
@@ -1212,21 +1224,22 @@ export class MediaServiceImpl implements MediaService {
     });
     const result = r.descriptions[0] ?? '';
     signal.throwIfAborted();
-    if (generation) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant, generation.signal);
+    if (generation) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant, generation);
     return result;
   }
 
   /**
    * 按 URL（或本地路径）描述单个视频。复用 processVideo 私有路径，帧交给这个会话的后台识图模型（用不了时只转写音轨），
-   * 只有选中后台识图模型且 hint 为空时才读写描述缓存。缓存按模型分键，键带视频后缀，/clear 里归 video 类型。
+   * 只有选中后台识图模型且 hint 为空时才读写描述缓存。缓存按模型与是否转写音轨分键，/clear 里归 video 类型。
    */
   async describeVideo(videoUrl: string, opts: DescribeVideoOptions = {}): Promise<string> {
     if (!videoUrl) return '';
-    const model = this.visionModel('background', this.caps.visionSettings(opts.sessionId));
-    const vision = 'reason' in model ? undefined : model;
-    if (!vision && this.cfg.video.mode === 'frames-only') return '';
+    const plan = this.videoPlan(this.caps.visionSettings(opts.sessionId));
+    if (!plan) return '';
+    const { vision, transcribe } = plan;
+    const variant = transcribe ? VIDEO_ASR_VARIANT : VIDEO_VARIANT;
     const cacheModel = !opts.hint && vision;
-    const cached = cacheModel && lookupCachedDescription(vision.id, videoUrl, undefined, VIDEO_VARIANT);
+    const cached = cacheModel && lookupCachedDescription(cacheModel.id, videoUrl, undefined, variant);
     if (cached) return cached;
     using generation = cacheModel ? descriptionGeneration('video', { source: videoUrl }) : undefined;
     const att: MessageAttachment = { kind: 'video', data: localSource(videoUrl, opts.localPath) };
@@ -1238,8 +1251,7 @@ export class MediaServiceImpl implements MediaService {
         this.logger.warn(result.failure);
         return '';
       }
-      if (cacheModel)
-        rememberDescription(cacheModel.id, videoUrl, result.text, undefined, VIDEO_VARIANT, generation?.signal);
+      if (cacheModel) rememberDescription(cacheModel.id, videoUrl, result.text, undefined, variant, generation);
       return result.text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警

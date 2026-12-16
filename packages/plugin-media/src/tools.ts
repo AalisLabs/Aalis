@@ -153,10 +153,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     return { bytes, format };
   }
 
-  async function imageOf(args: Record<string, unknown>, callCtx: ToolCallContext, inline: boolean): Promise<string> {
-    const source = await sourceOf(args, callCtx, { field: 'image' });
+  async function imageOf(source: Uint8Array | string, signal: AbortSignal | undefined, inline: boolean) {
     if (!inline && typeof source === 'string') return source;
-    const { bytes, format } = await mediaBytes(source, callCtx.signal);
+    const { bytes, format } = await mediaBytes(source, signal);
     if (!bytes || format?.kind !== 'image') {
       throw new Error(
         typeof source === 'string' && isWebUrl(source)
@@ -214,9 +213,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     ...MEDIA_TOOL_OPTIONS,
     handler: async (args, callCtx) => {
       try {
-        const customPrompt = (args.prompt as string) || undefined;
-        const task = (args.task as string) || undefined;
-        const extraContext = (args.context as string) || undefined;
+        const { prompt: customPrompt, task, context: extraContext } = args;
         const hint = [
           task ? `用户需求: ${task}` : '',
           customPrompt ? `分析提示词: ${customPrompt}` : '',
@@ -231,22 +228,24 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
         if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
 
-        const imageUrl = await imageOf(args, callCtx, route === 'images');
+        const source = await sourceOf(args, callCtx, { field: 'image' });
+        const imageUrl = await imageOf(source, callCtx.signal, route === 'images');
 
         if (route === 'images') {
           const { images, failures } = await svc.transformModelImages([imageUrl], callCtx.signal);
           if (images.length === 0) {
             return JSON.stringify({ error: `图片交不出：${failures.map(failure => failure.reason).join('；')}` });
           }
-          // content 会落库、也会在后续回合被回看：措辞对未来也成立，并带上来源便于重新查看
-          return {
-            content: JSON.stringify({
-              ok: true,
-              ...(args.path ? { path: args.path } : { image: args.image }),
-              note: '图片已在本回合直接呈现给你；历史中不保留图片本身，需要时按原来的来源重新查看',
-            }),
-            images,
-          };
+          // 文字会写进历史，内联图片只随本轮的 images 交出。
+          const result =
+            typeof source === 'string' && !isWebUrl(source)
+              ? { ok: true, image: '直接给出的图片' }
+              : {
+                  ok: true,
+                  ...(args.path ? { path: args.path } : { image: args.image }),
+                  note: '图片已在本回合直接呈现给你；历史中不保留图片本身，需要时按原来的来源重新查看',
+                };
+          return { content: JSON.stringify(result), images };
         }
 
         const desc = await svc.describeImage(imageUrl, {
@@ -357,7 +356,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       const { sessionId } = callCtx;
 
       // 先读历史再改写：固定同一家
-      const memory = caps.memory.list().find(p => p.selected)?.use;
+      const memory = caps.memory.list()[0]?.use;
       if (!memory) return JSON.stringify({ error: '记忆服务不可用' });
 
       const newText = formatAttachmentRef({ kind: AttachmentRefKind.Image, desc: args.description as string, ref });

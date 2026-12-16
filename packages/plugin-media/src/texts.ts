@@ -50,7 +50,7 @@ const SOURCE = {
   audioPreferDescription:
     'Whisper/ASR 与「能识别音频的模型」合在一个下拉里选；留空=按优先级自动。可选项随已装后端变化。',
   audioLanguageLabel: '默认语种 (ISO 639-1)',
-  audioLanguageDescription: '仅对 Whisper 类 ASR 生效；能识别音频的模型会在 prompt 里作为提示。',
+  audioLanguageDescription: '语音识别服务接收语种参数，能识别音频的模型把语种用作提示。',
   audioMaxTokensLabel: '最大输出 token',
   audioMaxTokensDescription:
     '只对能识别音频的模型生效。不填时用模型自己的输出上限：思考与正文共用上限，另设的小上限会被思考用光、转写为空。填了按填的发，因上限停下时在转写末尾标出；须为正整数，否则实例转为出错。',

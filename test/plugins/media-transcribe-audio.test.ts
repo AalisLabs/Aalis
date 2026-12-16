@@ -251,10 +251,11 @@ describe('按需转写音频和视频', () => {
     expect(approve).toHaveBeenCalledWith([]);
     expect(fetchUntrusted).toHaveBeenCalledWith(WEB, expect.anything());
     expect(hear.mock.calls[0][0].attachment).toEqual(audioOf(MP3));
-    fetchUntrusted.mockResolvedValueOnce(
-      new Response(MP3, { headers: { 'content-length': String(20 * 1024 * 1024 + 1) } }),
-    );
-    expect(await call({ audio: WEB })).toEqual({ error: expect.stringMatching(/下载/) });
+    const body = new Uint8Array(20 * 1024 * 1024 + 1);
+    for (const res of [new Response(MP3, { headers: { 'content-length': String(body.length) } }), new Response(body)]) {
+      fetchUntrusted.mockResolvedValueOnce(res);
+      expect(await call({ audio: WEB })).toEqual({ error: expect.stringMatching(/下载/) });
+    }
     expect(hear).toHaveBeenCalledTimes(1);
   });
 

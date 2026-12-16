@@ -3,11 +3,13 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -27,7 +29,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
+async function boot(gated: 'saveMessage' | 'replaceMessageAt' | 'getMessagesBySessionRange') {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
@@ -37,7 +39,7 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
     describeImage: async () => '一只橘猫',
   } as never);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  // 记忆后端的这一种写入：第一次卡在闸上
+  // 记忆后端的这一种操作第一次卡在闸上
   const order: string[] = [];
   const gate = deferred<void>();
   let reached = false;
@@ -87,6 +89,14 @@ describe('消息归档停用时等在途的后台写', () => {
     expect(t.order.at(-1)).toBe('停用落定');
   });
 
+  it('出站补描述读取当前记录期间停用，保留未补描述的引用', async () => {
+    const t = await boot('getMessagesBySessionRange');
+    await t.host.events.use.emit('outbound:delivered', delivered());
+    await t.disableWhileGated();
+    const [saved] = await t.app.bind({ memory }).memory.use.getFullHistory(ROOM);
+    expect(saved.content).toBe(`[图片 | ref:${URL}]`);
+  });
+
   it('补描述已开始写回时停用，停用等写完才落定，之后不再有写入', async () => {
     const t = await boot('replaceMessageAt');
     await t.host.events.use.emit('outbound:delivered', delivered());
@@ -94,4 +104,33 @@ describe('消息归档停用时等在途的后台写', () => {
     expect(t.order).toContain('写完');
     expect(t.order.at(-1)).toBe('停用落定');
   });
+});
+
+it.each([false, true])('停用存档等已认领的子会话出站写完全部附件，正文写入失败为 %s', async fails => {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  await registerHubs(app);
+  await app.plugins.register(memoryInMemoryPlugin);
+  const host = app.bind({ provide, events, memory, services });
+  if (fails) vi.spyOn(host.services.use.get(memory)!, 'saveMessage').mockRejectedValueOnce(new Error('正文写入失败'));
+  host.provide.use(sessionManager, sessionTableManager([{ id: ROOM, parentId: 'parent' }]));
+  await app.plugins.register(messageArchivePlugin);
+  const gate = deferred();
+  host.events.use.on('message-archive:written', () => gate.promise);
+  const msg: OutgoingMessage = {
+    sessionId: ROOM,
+    platform: 'onebot',
+    source: 'system',
+    content: '正文',
+    attachments: ['a.txt', 'b.txt'].map(name => ({ kind: 'file', data: `attachments:/s/${name}`, name })),
+  };
+  await host.events.use.emit('outbound:message', msg);
+  const history = () => host.memory.use.getFullHistory(ROOM);
+  await vi.waitFor(async () => expect(await history()).toHaveLength(1));
+  const stopped = accepted(app.plugins.disable(messageArchivePlugin.name)).then(history);
+  await new Promise(resolve => setImmediate(resolve));
+  gate.resolve();
+  const files = ['[文件: a.txt | ref:attachments:/s/a.txt]', '[文件: b.txt | ref:attachments:/s/b.txt]'];
+  expect((await stopped).map(row => row.content)).toEqual(fails ? files : ['正文', ...files]);
+  expect(await msg.delivery).toMatchObject({ ok: !fails });
 });

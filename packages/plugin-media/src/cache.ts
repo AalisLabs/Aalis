@@ -64,10 +64,7 @@ let snapshotDeleted = false;
  */
 let snapshotIO: Promise<void> = Promise.resolve();
 
-/**
- * 描述在 `/clear` 里归属的类型：describeVideo 的视频描述归 video，其余（静态图、动图）归 image。
- * 视频描述的键带 {@link VIDEO_VARIANT} 后缀，与图片描述不共键，才分得开。
- */
+/** 清理时视频描述归 video，静态图和动图描述归 image。 */
 export const DESCRIPTION_KINDS = ['image', 'video'] as const;
 type DescriptionKind = (typeof DESCRIPTION_KINDS)[number];
 
@@ -75,9 +72,9 @@ function sessionPrefix(sessionId: string): string {
   return `${sessionAttachmentsUri(sessionId)}/`;
 }
 
-// 同一类、同一会话的在途识别共用一代。主动描述时即使没有会话参数，也能从附件来源认出会话目录。
-type Generation = { controller: AbortController; active: number };
-const generations = { image: new Map<string, Generation>(), video: new Map<string, Generation>() };
+// 在途识别一直登记到落定。会话清理只挡住该目录的写入，全局清理还要挡住共享哈希。
+type Generation = { directory: string; cleared?: string };
+const generations = { image: new Set<Generation>(), video: new Set<Generation>() };
 
 export function descriptionGeneration(kind: DescriptionKind, target: { sessionId: string } | { source: string }) {
   const directory =
@@ -85,23 +82,19 @@ export function descriptionGeneration(kind: DescriptionKind, target: { sessionId
       ? sessionPrefix(target.sessionId)
       : (/^attachments:\/[^/]+\//.exec(aliases.get(target.source) ?? target.source)?.[0] ?? '');
   const current = generations[kind];
-  let generation = current.get(directory);
-  if (!generation) {
-    generation = { controller: new AbortController(), active: 0 };
-    current.set(directory, generation);
-  }
-  generation.active++;
-  const { signal } = generation.controller;
-  return {
-    signal,
+  const generation = {
+    directory,
     [Symbol.dispose]() {
-      if (--generation.active === 0 && !signal.aborted) current.delete(directory);
+      current.delete(generation);
     },
   };
+  current.add(generation);
+  return generation;
 }
 
 /** 视频描述的键后缀，与详略档共用后缀位（见 cacheKey）。 */
 export const VIDEO_VARIANT = 'video';
+export const VIDEO_ASR_VARIANT = 'videoasr';
 
 /**
  * 会话附件的地址 → 内容哈希键；其余来源（网址、data URI、不是会话附件的存储地址）原样返回。不认网址：远端直链的文件名
@@ -151,12 +144,12 @@ export function rememberDescription(
   raw: string,
   contextSession?: string,
   variant?: string,
-  cleared?: AbortSignal,
+  generation?: Generation,
 ): void {
   const k = cacheKey(model, key, contextSession, variant);
   if (!raw || k === undefined) return;
   // 清理的范围是会话目录（全局清理为空前缀）。内容哈希键跨会话共享，不受单个会话的清理影响。
-  if (cleared?.aborted && sourceKeyOf(k).startsWith(cleared.reason)) return;
+  if (generation?.cleared !== undefined && sourceKeyOf(k).startsWith(generation.cleared)) return;
   cache.set(k, raw);
   schedulePersist();
 }
@@ -177,8 +170,8 @@ export function lookupCachedDescription(
  * 带 contextSession 语境的来源键是落在这个会话附件目录下的存储地址本身，别的（落盘别名指到别的会话目录、不是会话附件的地址、
  * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
- * 默认档（auto）与到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
- * describeVideo 的视频描述带 {@link VIDEO_VARIANT} 后缀。
+ * 默认档（auto）与不带前文的到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
+ * describeVideo 启用音轨转写时用 {@link VIDEO_ASR_VARIANT} 后缀，只看画面时用 {@link VIDEO_VARIANT}。
  */
 function cacheKey(
   model: string,
@@ -263,7 +256,7 @@ export async function closeDescriptionCache(): Promise<void> {
 
 /**
  * 清理描述缓存里属于 kinds 的条目，按类型回删掉的条目数。/clear 与删除会话（memory:clear）用。
- * 条目按键归类（视频描述带 {@link VIDEO_VARIANT} 后缀），别名按落盘地址的扩展名归类（视频格式的归 video）。
+ * 条目按键归类（见 {@link kindOfKey}），别名按落盘地址的扩展名归类（视频格式的归 video）。
  *
  * 不传会话即全局清理：删掉所选类型的全部条目与别名。两类都清时删掉快照文件；只清一类时重写快照，
  * 另一类留在快照里。本次运行因读快照失败而禁写时，全局清理一律删掉快照文件：读不出就无从只删一类，
@@ -286,10 +279,8 @@ export function clearDescriptionCache(
     const prefix = sessionId === undefined ? '' : sessionPrefix(sessionId);
     const inScope = (landed: string) => landed.startsWith(prefix);
     for (const kind of kinds) {
-      for (const [directory, generation] of generations[kind]) {
-        if (!inScope(directory)) continue;
-        generation.controller.abort(prefix);
-        generations[kind].delete(directory);
+      for (const generation of generations[kind]) {
+        if (generation.cleared !== '' && inScope(generation.directory)) generation.cleared = prefix;
       }
     }
     const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
@@ -323,7 +314,7 @@ export function clearDescriptionCache(
 }
 
 function kindOfKey(key: string): DescriptionKind {
-  return key.endsWith(`#${VIDEO_VARIANT}`) ? 'video' : 'image';
+  return key.endsWith(`#${VIDEO_VARIANT}`) || key.endsWith(`#${VIDEO_ASR_VARIANT}`) ? 'video' : 'image';
 }
 
 /** 别名的落盘地址的种类：扩展名是视频格式的归 video，其余归 image */

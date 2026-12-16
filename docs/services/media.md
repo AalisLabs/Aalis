@@ -32,7 +32,7 @@ export interface MediaService {
 
   // ----- 单图/单视频主动识别 + 描述缓存 -----
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>; // 前台用识图模型，background 用后台识图模型；带 30 天缓存；前台用不了与识别出错时抛出
-  describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>; // 抽帧（交给后台识图模型）+可选音轨；失败返回空串
+  describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>; // 抽帧交给后台识图模型，可选音轨转写。禁用视频识别或识别失败时返回空串
   lookupDescription(imageUrl: string, sessionId?: string): string | null;       // 只查缓存不触发识别
   rememberDescriptionAlias(source: string, landedRef: string): void;    // 落盘方登记「来源 → 落盘 ref」
 }
@@ -61,7 +61,7 @@ export interface MediaProcessor {
   name: string;                 // 唯一标识，建议 `<provider>:<modelOrKind>`
   capabilities: MediaCapability[];
   displayName?: string | TextRef; // UI 用
-  priority?: number;            // 数值大者优先（同 cap 多 processor 仲裁），默认 0
+  priority?: number;            // 音频未命中 audio.prefer 时数值大者优先，默认 0。识图按配置选模型
   describe?(input: DescribeInput): Promise<DescribeResult>;    // vision
   transcribe?(input: TranscribeInput): Promise<TranscribeResult>; // audio
 }
@@ -242,7 +242,6 @@ import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@aalis/plugin-asr-xxx',
-  subsystem: 'media',
   uses: { provide },
   apply({ provide }) {
     const impl: ASRService = {
@@ -255,11 +254,11 @@ export default definePlugin({
 });
 ```
 
-任一 provider 都要同步 `package.json` 的双源：
+上例在 `package.json` 中声明以下服务清单。
 
 ```jsonc
 {
-  "aalis": { "service": { "provides": ["asr"], "required": ["process", "storage"] } },
+  "aalis": { "service": { "provides": ["asr"], "required": ["provide"] } },
   "keywords": ["aalis", "aalis-plugin"]
 }
 ```
@@ -279,11 +278,10 @@ export default definePlugin({
   uses: { media: optional(media) },  // media 是可选增强时
   apply({ media }) {
     async function describe(url: string): Promise<string> {
-      const svc = media.present ? media.use : undefined;  // 可选依赖先看 present
-      if (!svc?.describeImage) return '未启用 media 服务';  // 服务缺失 / 方法缺失双重保护
+      if (!media.present) return '未启用 media 服务';
       try {
         // 结果为空时返回空串；识图模型用不了与识别出错时抛出
-        const desc = await svc.describeImage(url, { detailLevel: 'casual', hint: '挑出有猫的图' });
+        const desc = await media.use.describeImage(url, { detailLevel: 'casual', hint: '挑出有猫的图' });
         return desc || '（识别失败）';
       } catch {
         return '（识别失败）';
@@ -296,7 +294,7 @@ export default definePlugin({
 
 几个要点：
 
-- **先看 `present`**：`plugin-message-archive`、`plugin-image-sender`、`plugin-file-reader` 都是先取 `media.present ? media.use : undefined`，再加 `if (!svc?.xxx)` 守卫，对照见 [§2](#_2-谁提供-谁消费)。
+- 消费可选服务时先看 `media.present`。服务在时可直接调用 `media.use.describeImage` 等必需方法。
 - **只复用缓存、不触发识别**：对引用消息里的图，OneBot 适配器只调 `lookupDescription(url, sessionId)`（按这个会话的后台识图模型与识图模型查），未命中就保持 `[图片]` 占位，不会主动消耗 vision token。
 - **错误边界**：`transcribe`/`describeVideo` 内部做了 try/catch，失败返回 `undefined` 或空串而非抛错，调用方按「空 = 降级」处理即可；例外是中止的转写（调用方给的 `signal` 断开，或 media 停用、停机），`transcribe` 抛中止原因，不当成转不出。`describeImage` 不同：识别结果为空时返回空串，带 `background` 的在关了生成描述或后台识图、看图方式是不识别、后台识图模型用不了时也返回空串（模型用不了的同一原因只告警一次），动图抽不出帧时按整图识别；不带 `background` 的在看图方式是不识别、识图模型用不了时抛出原因；识别过程出错（识别模型调用失败、图取不到等）时直接抛出，调用方需自行 try/catch。
 - **顺序识别更稳**：本地视觉模型多为单实例串行，`plugin-image-sender` 显式逐张识别而非并发，避免它们互相排队又同时超时。
@@ -325,11 +323,11 @@ export default definePlugin({
 - **网址**：按完整来源区分。落盘方登记别名后，缓存按落盘地址查找（见下文「来源 → 落盘 ref 别名」）。
 - **data URI**：按完整来源区分。media 落盘后登记别名，同上。
 
-**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时只用剩余容量补入内存里尚无的条目，优先保留启动期间写下的描述。清理会话描述后，清理前开始的识别不能再写入该会话所清类型的地址键。本插件这次激活关掉时落盘一次，停用后晚到的识别结果不回写消息和描述缓存，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不带内容哈希的会话附件与别的存储地址上的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（键带 `#video` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的。只要快照还在，服务就重写它，即使要清的描述在内存里已过期。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
+**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时只用剩余容量补入内存里尚无的条目，优先保留启动期间写下的描述。清理会话描述后，清理前开始的识别不能再写入该会话所清类型的地址键。本插件这次激活关掉时落盘一次，停用后晚到的识别结果不回写消息和描述缓存，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不带内容哈希的会话附件与别的存储地址上的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（只看画面的键带 `#video` 后缀，启用音轨转写的带 `#videoasr` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，清理前开始的识别也不能再写回这些类型的缓存，包括先清过会话的共享哈希键，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的。只要快照还在，服务就重写它，即使要清的描述在内存里已过期。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
 
 **来源 → 落盘 ref 别名**：网址与 data URI 本身不是存储地址，落盘后才有存储地址。落盘方在落盘成功时登记一次「来源 → 落盘 ref」别名——本服务的 `cacheImageRef` 落 base64 data-URI 时自登记，服务外的落盘方（适配器把 QQ 媒体直链落进会话附件）经 `rememberDescriptionAlias(source, landedRef)` 登记。此后按原始来源串读写描述都落到落盘地址的那条键上——**OneBot 引用消息只拿得到原始 URL**（适配器那条路径只查缓存、不主动触发识别）时经此命中，同一张图换来源进来也不重认，描述还进得了快照（快照不收原始来源串做键，见上段）。别名按来源串相等命中；QQ 直链里的 rkey 是访问密钥，定期轮换但不改变文件，适配器登记时同时登记剥掉 rkey 的键，引用消息查询时也按剥掉 rkey 的键再查一次，轮换后仍命中。带会话语境的描述只在别名指到本会话附件目录时经原始来源命中；适配器按原始来源查（`lookupDescription`）只查不带语境的描述。别名表纯派生、不落盘，重启后由新一轮落盘重新登记；键空间不变，别名只把来源映到落盘地址的键。登记之前已按原始来源串写入的条目不迁移（窄场景，代价只是多识别一次）。
 
-`describeImage` 只在「无 hint 且未 `noCache`」时读写缓存——**带 hint 不进缓存**，因为不同意图的结果不同。`describeVideo` 带 `hint` 时也跳过缓存的读取与写入。缓存按详略档分键：`'auto'`（默认）与到达识别共用同一条，`casual` / `detailed` / `professional` 各自一条（否则「详细分析」会直接命中到达时写下的简述）；档位后缀加在内容哈希之后，别名与跨会话共享对各档同样生效，快照也一并落盘。空串不写入；视频取不到、抽不出帧时写进描述位的失败说明也不写入，下次照样重试。`lookupDescription`/`rememberDescriptionAlias` 则暴露给适配器做手动复用与别名登记；`lookupDescription` 先按这个会话（不给时全局层）的后台识图模型查，没有再按识图模型查。
+`describeImage` 只在「无 hint 且未 `noCache`」时读写缓存——**带 hint 不进缓存**，因为不同意图的结果不同。`describeVideo` 带 `hint` 时也跳过缓存的读取与写入。缓存按详略档分键：`'auto'`（默认）与不带前文的到达识别共用同一条，`casual` / `detailed` / `professional` 各自一条（否则「详细分析」会直接命中到达时写下的简述）；档位后缀加在内容哈希之后，别名与跨会话共享对各档同样生效，快照也一并落盘。空串不写入；视频取不到、抽不出帧时写进描述位的失败说明也不写入，下次照样重试。`lookupDescription`/`rememberDescriptionAlias` 则暴露给适配器做手动复用与别名登记；`lookupDescription` 先按这个会话（不给时全局层）的后台识图模型查，没有再按识图模型查。
 
 ### storage URI 用法（provider 与调度器都要懂）
 

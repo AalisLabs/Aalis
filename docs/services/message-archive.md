@@ -59,7 +59,7 @@ export interface MessageArchiveService {
 - `ArchiveIncomingResult { message: Message; content: string }`——`message` 是落库实体，`content` 是烘焙后的纯文本。
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 `notice` 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
-- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
+- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message & { timestamp: number } }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。向量记忆从历史收录消息，若已收录识别完成前的正文，收到定稿通知后按原位置更新。
 
 > `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上。运行时服务由 `plugin-message-archive` 提供。
 
@@ -100,15 +100,15 @@ export interface MessageArchiveService {
 - `outbound:delivered`：适配器送达之后发的快照，调 `recordOutbound` 记进会话历史，写失败记 warn，不阻塞同一事件的其它监听。
 - `outbound:message`：子会话没有窗口，任何适配器都不认领它的出站。还没人认领（`delivery` 未设）、会话记录有 `parentId` 的同步认领，写入历史后回 `ok: true`。写入失败或排队期间子会话被删而跳过写入时，回 `ok: false` 并说明原因。会话管理不在时判不出，不认领。
 
-manifest 双源必须同步写（`package.json` `aalis.service` 与源码 `export const`）：
+下面的服务清单与示例中 `export default definePlugin` 的 `uses` 和 `provide.use` 一致。
 
 ```jsonc
 // package.json
 {
   "aalis": {
     "service": {
-      "required": ["memory"],
-      "optional": ["media", "session-manager"],
+      "required": ["provide", "events", "logger", "memory"],
+      "optional": ["session-manager"],
       "provides": ["message-archive"]
     }
   }
@@ -178,7 +178,7 @@ export default definePlugin({
     const arrived = { [WellKnownMetadataKeys.Arrived]: true };
 
     // 入站记成最终的样子了：发 inbound:message:archived，每条一次
-    function announce(incoming: IncomingMessage, archivedMessage: Message): void {
+    function announce(incoming: IncomingMessage, archivedMessage: Stamped): void {
       events.use
         .emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage })
         .catch(err => logger.use.debug(`inbound:message:archived 分发失败: ${err}`));
@@ -204,7 +204,7 @@ export default definePlugin({
 
     const service: MessageArchiveService = {
       async saveMessage(sessionId, message) {
-        await write(sessionId, message, { wanted: message.timestamp });
+        return write(sessionId, message, { wanted: message.timestamp });
       },
       async recordArrival(incoming: IncomingMessage) {
         // 空闲开话题的提示不落档。记下时不发 inbound:message:archived
@@ -266,7 +266,7 @@ await messageArchive.use.archiveIncoming(message);
 
 - 存档只是增强时把 `message-archive` 放进 `uses` 的 optional，缺失时降级而非崩溃；关闭时还要靠它写下东西的（如 agent 的停下标记与回合记录）声明成 required，提供者等消费方关完才开始关。
 - 调可选方法先判存在：`if (archive?.archiveNotice)` / `if (archive?.findByMessageId)`（`plugin-adapter-onebot/src/index.ts`）。
-- 错误边界：归档失败不应阻断主链路。所有消费方都 `try/catch` 后 `logger.warn` 吞掉（如 `plugin-agent/src/index.ts`、两处 shadowArchive）。
+- 适配器已送达的消息归档失败时，存档记一条警告。管理界面和子会话靠写入历史完成送达，写入失败时投递回执报失败。
 
 详见 `docs/concepts/lazy-service-access.md`。
 

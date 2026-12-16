@@ -320,6 +320,134 @@ describe('附件识别没落定时归档不等它', () => {
     expect(s.rewritten).toEqual([]);
   });
 
+  it('补描述按附件顺序填空位，保留已有文字、清单里的描述和已换来源的引用', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const msg = say('原话');
+    const image = (id: string) => ({ kind: 'image' as const, data: `attachments:/s/${id}.png` });
+    const audio = (id: string) => ({ kind: 'audio' as const, data: `data:/${id}.wav` });
+    msg.attachments = [audio('sound'), image('a'), image('b'), audio('original'), image('d'), image('e')];
+    msg._attachmentDescriptions = [undefined, '已有文字'];
+    const record = await s.archive.archiveIncoming(msg);
+    const [row] = await s.history();
+    const attachments = row.metadata!.attachments as Array<Record<string, unknown>>;
+    attachments[2].description = '人工填写';
+    attachments[3].ref = 'attachments:/s/replaced.wav';
+    attachments[4].kind = 'file';
+    await s.host.memory.use.replaceMessageAt(ROOM, record!.message.timestamp!, row.content!, row.metadata!);
+    gate.resolve(['语音', '忽略甲', '忽略乙', '忽略丙', '忽略丁', '图片']);
+    await s.settled();
+    const [after] = await s.history();
+    expect(after.content).toBe(
+      row.content!.replace('已有文字', '语音\n已有文字').replace('[图片 | ref:attachments:/s/e.png]', '图片'),
+    );
+    expect(after.metadata?.attachments).toEqual(attachments);
+    expect(s.archived).toEqual([after]);
+  });
+
+  it.each([true, false])('正文改写后只就地补空着的图片指针，已有人工描述为 %s', async filled => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const ref = 'attachments:/s/inline.png';
+    const pointer = `[图片 | ref:${ref}]`;
+    const record = await s.archive.archiveIncoming(picture(pointer, ref));
+    const manual = `[图片: 人工填写 | ref:${ref}]`;
+    const auto = `[图片: 自动$& | ref:${ref}]`;
+    await s.host.memory.use.updateMessageContent(ROOM, pointer, filled ? manual : `补注 ${pointer}`);
+    gate.resolve([filled ? '[图片描述] 自动描述' : auto]);
+    await s.settled();
+    const expected = filled ? manual : `补注 ${auto}`;
+    expect((await s.history())[0].content).toBe(record!.content.replace(pointer, () => expected));
+    expect(s.archived).toEqual(await s.history());
+  });
+
+  it.each([{}, { name: '图.png' }])('内联图片落盘后，正文保留引用，未编辑的清单采用识别结果 %j', async info => {
+    const ref = 'attachments:/s/landed.png';
+    const gate = deferred<void>();
+    const s = await setup({
+      recognize: async msg => {
+        await gate.promise;
+        Object.assign(msg.attachments![0], { ref, ...info });
+        return [`[图片 | ref:${ref}]`];
+      },
+    });
+    await s.archive.archiveIncoming(picture('原话', 'data:image/png;base64,AAAA'));
+    expect((await s.history())[0].metadata?.attachments).toEqual([{ kind: 'image' }]);
+    gate.resolve();
+    await s.settled();
+    const [after] = await s.history();
+    expect(after.content).toContain(`[图片 | ref:${ref}]`);
+    expect(after.metadata?.attachments).toEqual([{ kind: 'image', ref, ...info }]);
+    expect(s.archived).toEqual([after]);
+  });
+
+  it('媒体交回描述时附件已从入站消息中移除，不把失去来源的描述补进定稿', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const msg = picture('看图', 'attachments:/s/source.png');
+    const row = await s.archive.archiveIncoming(msg);
+    msg.attachments = [];
+    gate.resolve(['失去来源的描述']);
+    await s.settled();
+    expect(await s.history()).toEqual([row!.message]);
+    expect(s.archived).toEqual([row!.message]);
+  });
+
+  it('清掉附件清单后不补描述，定稿以清单移除后的记录为准', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const row = await s.archive.archiveIncoming(picture('看图', 'attachments:/s/x.png'));
+    await s.host.memory.use.replaceMessageAt(ROOM, row!.message.timestamp!, '仅文字', {});
+    gate.resolve(['识别结果']);
+    await s.settled();
+    const [after] = await s.history();
+    expect(after.content).toBe('仅文字');
+    expect(after.metadata?.attachments).toBeUndefined();
+    expect(s.archived).toEqual([after]);
+  });
+
+  it('语音没转出文字、图片仍是空引用时不重写记录，照样发定稿', async () => {
+    const s = await setup({ recognize: async () => ['', ''] });
+    const replace = vi.spyOn(s.backend(), 'replaceMessageAt');
+    const msg = picture('看图', 'attachments:/s/x.png');
+    msg.attachments!.unshift({ kind: 'audio', data: 'data:/sound.wav' });
+    const row = await s.archive.archiveIncoming(msg);
+    await s.settled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(await s.history()).toEqual([row!.message]);
+    expect(s.archived).toEqual([row!.message]);
+  });
+
+  it('没有发言人前缀的语音消息补上转写时，单独保留原话', async () => {
+    const s = await setup({ recognize: async () => ['语音文字'] });
+    await s.archive.archiveIncoming({
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '原话',
+      attachments: [{ kind: 'audio', data: 'data:/sound.wav' }],
+    });
+    await s.settled();
+    const [after] = await s.history();
+    expect(after.content).toBe('原话\n语音文字');
+    expect(after.metadata?.[WellKnownMetadataKeys.SpokenContent]).toBe('原话');
+  });
+
+  it('读取当前记录后、补写前清空会话，存档不发布已删除的定稿', async () => {
+    const gate = deferred<string[]>();
+    const s = await setup({ recognize: () => gate.promise });
+    const store = s.backend();
+    const replace = store.replaceMessageAt.bind(store);
+    vi.spyOn(store, 'replaceMessageAt').mockImplementationOnce(async (...args) => {
+      await store.clearSession(ROOM);
+      return replace(...args);
+    });
+    await s.archive.archiveIncoming(picture('看图', 'attachments:/s/clear.png'));
+    gate.resolve(['图']);
+    await s.settled();
+    expect(await s.history()).toEqual([]);
+    expect(s.archived).toEqual([]);
+  });
+
   it('描述晚补不改位置：图之后到的话记在它后面，图补上描述之后仍在前面、时间戳不变', async () => {
     const description = deferred<string>();
     const s = await setup({ recognize: async () => [await description.promise] });

@@ -5,7 +5,7 @@ import { type LLMModel, type LLMUsageEvent, llm, metered } from '../../packages/
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { type ExecResult, type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
@@ -13,6 +13,7 @@ import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { gif, png } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -31,25 +32,6 @@ const ANIMATED_GIF = Buffer.from(gif(2));
 const PNG = Buffer.from(png());
 /** 等这条消息的一轮：识别的进度只对它报 */
 const WAITED = { turn: { id: 'turn-1' } };
-
-/** 内存里的 tmp 与 data 两个根；进程替身写的文件也落在这里 */
-function memoryStorage() {
-  const files = new Map<string, Buffer>();
-  const service = {
-    async readFile(uri: string) {
-      const data = files.get(uri);
-      if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-      return data;
-    },
-    async writeFile(uri: string, data: string | Buffer) {
-      files.set(uri, Buffer.from(data));
-    },
-    async delete(uri: string) {
-      for (const key of [...files.keys()]) if (key === uri || key.startsWith(`${uri}/`)) files.delete(key);
-    },
-  } as unknown as StorageService;
-  return { files, service };
-}
 
 /** 进程替身：临时目录是 tmp 根下的一段，本地路径与地址一一对应；按命令回放 ffprobe 的帧数与 ffmpeg 写出的文件 */
 function processDouble(files: Map<string, Buffer>, frames: number) {
@@ -90,8 +72,8 @@ async function boot(
   video = 'frames+asr',
   capabilities: LLMModel['capabilities'] = ['chat', 'vision', 'audio'],
 ) {
-  const memory = memoryStorage();
-  const proc = processDouble(memory.files, frames);
+  const files = new Map<string, Buffer>();
+  const proc = processDouble(files, frames);
   const model: LLMModel = {
     id: 'seer',
     providerId: 'fake-host',
@@ -107,7 +89,7 @@ async function boot(
     apply({ provide, events }) {
       provide.use(processService, proc.service);
       provide.use(sessionManager, sessionTableManager([]));
-      provide.use(storage, memory.service);
+      provide.use(storage, memoryStorage(files));
       provide.use(llm, metered(model, events.use), { entryId: 'fake-host/seer' });
     },
   });

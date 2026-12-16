@@ -51,14 +51,12 @@ export async function safeFetchBuffer(url: string, signal?: AbortSignal): Promis
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (value) {
-        received += value.byteLength;
-        if (received > DEFAULT_MAX_BYTES) {
-          ac.abort();
-          throw new Error(`资源过大 (流式累计 > ${DEFAULT_MAX_BYTES})`);
-        }
-        chunks.push(Buffer.from(value));
+      received += value.byteLength;
+      if (received > DEFAULT_MAX_BYTES) {
+        ac.abort();
+        throw new Error(`资源过大 (流式累计 > ${DEFAULT_MAX_BYTES})`);
       }
+      chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks);
   } finally {

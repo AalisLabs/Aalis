@@ -35,15 +35,14 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const logger = silentLogger();
 
-const cfg = (maxTokens = 300) =>
-  ({
-    recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens, prompt: '' },
-    audio: { mode: 'disabled', maxTokens: 2048 },
-    video: { mode: 'disabled' },
-    animatedImage: { maxFrames: 4 },
-    contextHistory: { enabled: false, maxMessages: 0 },
-  }) as unknown as MediaConfigResolved;
+const cfg = (maxTokens = 300): MediaConfigResolved => ({
+  recognitionTimeoutMs: 60_000,
+  vision: { recognizeOnArrival: true, background: true, maxTokens, prompt: '' },
+  audio: { mode: 'disabled', maxTokens: 2048 },
+  video: { mode: 'frames-only', maxFrames: 1, framePrefix: '', audioTrackPrefix: '' },
+  animatedImage: { maxFrames: 4 },
+  contextHistory: { enabled: false, maxMessages: 0 },
+});
 
 /** 识图模型 `p/eye` 回 description；存储里的图读出来都是一张 PNG，写入的地址记进 written */
 let written: string[] = [];

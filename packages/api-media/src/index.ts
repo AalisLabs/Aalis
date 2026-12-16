@@ -42,7 +42,7 @@ export interface MediaProcessor {
   capabilities: MediaCapability[];
   /** 显示名（UI 用）：可以是文字对象（@aalis/schema-i18n），出口按读者语言渲染 */
   displayName?: string | TextRef;
-  /** 优先级（数值大者优先；同 cap 多 processor 时由 MediaService 仲裁；默认 0） */
+  /** 音频未命中 prefer 时数值大者优先，默认 0。识图按配置的模型条目选择 */
   priority?: number;
   /** 图片描述（含视频帧，用于 vision） */
   describe?(input: DescribeInput): Promise<DescribeResult>;
@@ -187,7 +187,7 @@ export interface MediaService {
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述单个视频（按 URL 或本地路径）。抽帧（交给后台识图模型）+ 可选音轨转写，失败返回空串。
+   * 主动描述单个视频（按 URL 或本地路径）。抽帧交给后台识图模型，可选音轨转写。禁用视频识别或识别失败时返回空串。
    * 适合按 URL 直接调用的工具/适配器场景。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
@@ -225,7 +225,7 @@ export interface DescribeImageOptions {
    * - `'professional'`：专业学科题目识别（严格 LaTeX、几何坐标识别、几何形状反幻觉），用于数学/物理/化学题
    * - `'auto'`：单次推理自路由——模型看图自判类型并按类型给相应详略（不再前置分类推理）
    *
-   * 描述缓存按档分键：`'auto'` 与到达识别共用一条，其余三档各自一条；带 hint 不进缓存。
+   * 描述缓存按档分键：`'auto'` 与不带前文的到达识别共用一条，其余三档各自一条；带 hint 不进缓存。
    */
   detailLevel?: 'auto' | 'casual' | 'detailed' | 'professional';
   /**

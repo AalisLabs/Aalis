@@ -50,8 +50,7 @@ export default defineLocale<Source>()({
   audioPreferDescription:
     'Whisper/ASR and “models that can recognize audio” in one dropdown; empty = automatic by priority. The options change with the installed backends.',
   audioLanguageLabel: 'Default language (ISO 639-1)',
-  audioLanguageDescription:
-    'Only applies to Whisper-style ASR; models that recognize audio use it as a hint in the prompt.',
+  audioLanguageDescription: 'ASR services receive the language parameter. Audio models use it as a prompt hint.',
   audioMaxTokensLabel: 'Max output tokens',
   audioMaxTokensDescription:
     "Only for models that recognize audio. Leave empty to use the model's own output limit: thinking and the transcript share the limit, so a small limit can be used up by thinking and leave the transcript empty. When set, requests use it, and when the model stops at the limit, the end of the transcript says so; must be a positive integer, otherwise the instance goes into error.",

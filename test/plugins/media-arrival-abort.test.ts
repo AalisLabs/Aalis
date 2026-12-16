@@ -8,12 +8,13 @@ import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-ll
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { type ExecResult, type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
@@ -49,16 +50,7 @@ afterEach(async () => {
  */
 async function boot(hang: Hang, frames = 2) {
   const files = new Map<string, Buffer>();
-  const store = {
-    async readFile(uri: string) {
-      const data = files.get(uri);
-      if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-      return data;
-    },
-    async writeFile(uri: string, data: string | Buffer) {
-      files.set(uri, Buffer.from(data));
-    },
-  } as unknown as StorageService;
+  const store = memoryStorage(files);
   const stopped = (what: string, signal?: AbortSignal) =>
     new Promise<never>((_, reject) => {
       const stop = () => reject(new Error(`${what} 被中止`));

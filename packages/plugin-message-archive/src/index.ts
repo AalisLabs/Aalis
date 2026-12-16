@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { media, settleBy } from '@aalis/api-media';
-import { type MemoryService, memory, readRecent } from '@aalis/api-memory';
+import { type MemoryService, memory, readRecent, storedMessage } from '@aalis/api-memory';
 import type { ArchiveIncomingResult, ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
 import { messageArchive, outboundAddress, speakerOf, unaddressedText } from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -208,7 +209,7 @@ export default definePlugin({
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    // 本插件自己发起的后台写（送达之后记出站、补描述、入站与补记的识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与
+    // 本插件自己发起的后台写（认领或送达之后记出站、补描述、入站与补记的识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与
     // 服务已撤、信号已断，识图停在当前这一步，已经开始的写入写完；入站的识别是媒体服务的，等它落定（图有上限，媒体服务停用时随之停下）
     // 再补，补记的还没轮到识别的不再开始；memory 是 required，它的提供者等本插件关完才开始关
     const running = new Set<Promise<unknown>>();
@@ -365,7 +366,7 @@ function createArchiveService(
 
   /**
    * 她发的网址图片与视频记完之后补描述：识图拿到描述就按时间戳把这一条的正文换成带描述的，改到了发 memory:messages-rewritten。
-   * 是后台识别：按这个会话的后台识图模型，媒体服务不识别（关了生成描述或后台识图、看图方式不识别、模型用不了）时回空串、不补。
+   * 图片按会话的后台识图规则识别。视频由视频模式控制，画面用后台识图模型，可另转写音轨。描述为空时不补。
    * 媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
    */
   async function describeLater(
@@ -385,18 +386,28 @@ function createArchiveService(
     ).trim();
     if (!desc || lifecycle.use.signal.aborted) return;
     const { content } = outboundMediaMessage(kind, url, { desc, source: 'agent' });
-    await rewriteAt(sessionId, { ...record, content });
+    await supplement(sessionId, record.timestamp, current => {
+      const pointer = record.content;
+      if (lifecycle.use.signal.aborted || !pointer || !current.content?.includes(pointer)) return;
+      return { ...current, content: current.content.replace(pointer, () => content) };
+    });
   }
 
-  /**
-   * 按时间戳把记下的那一条换成 message（正文与元数据），改到了发 memory:messages-rewritten；那一条已不在（清了消息历史、删了会话）
-   * 时不发。补描述的两处（她发出的附件、补记的入站）共用
-   */
-  async function rewriteAt(sessionId: string, message: Stamped & { content: string }) {
-    const mem = pendingStore(sessionId, message.timestamp);
-    if ((await mem.replaceMessageAt(sessionId, message.timestamp, message.content, message.metadata ?? {})) === 0)
+  /** 识别落定后读同一登记里现存的那一条。实时入站发定稿，出站与补记只在确实改写时通知。 */
+  async function supplement(
+    sessionId: string,
+    timestamp: number,
+    fill: (current: Message) => (Message & { content: string }) | undefined,
+    incoming?: IncomingMessage,
+  ) {
+    const store = pendingStore(sessionId, timestamp);
+    const [current] = await store.getMessagesBySessionRange(sessionId, timestamp, timestamp);
+    if (!current) return;
+    const updated = fill(current);
+    if (updated && !(await store.replaceMessageAt(sessionId, timestamp, updated.content, updated.metadata ?? {})))
       return;
-    await events.use.emit('memory:messages-rewritten', { sessionId, messages: [message] });
+    if (incoming) announceIncoming(incoming, { ...(updated ?? current), timestamp });
+    else if (updated) await events.use.emit('memory:messages-rewritten', { sessionId, messages: [updated] });
   }
 
   /**
@@ -517,10 +528,6 @@ function createArchiveService(
       .catch(err => logger.use.debug(`inbound:message:archived 事件分发失败: ${err}`));
   }
 
-  /** 交给 archiveIncoming 的这条在会话历史里的样子：一到就记下的（带 recordedAt）不加回合，不再带 Arrived（交到这里的都已判完） */
-  const finalEntryOf = (incoming: IncomingMessage, turn?: ArchiveTurn) =>
-    entryOf(incoming, incoming.recordedAt !== undefined ? {} : { turn });
-
   /**
    * 记成这时的样子，不发 inbound:message:archived。没一到就记过的记一条新的（给了 turn 的记回合）；一到就记下的按那个时间戳补成现在
    * 的样子，那一条已不在（随消息历史清掉了、会话删了）时在它到的位置另记：这个会话的时钟已过了这个时间戳（删了会话也
@@ -532,7 +539,7 @@ function createArchiveService(
     reserve: boolean,
   ): Promise<{ working: IncomingMessage; message: Stamped & { content: string } } | undefined> {
     const { recordedAt } = incoming;
-    const { working, message: entry } = finalEntryOf(incoming, turn);
+    const { working, message: entry } = entryOf(incoming, recordedAt === undefined ? { turn } : {});
     const { content } = entry;
     const { sessionId } = working;
     let message: Stamped | undefined;
@@ -551,26 +558,55 @@ function createArchiveService(
     return { working, message: message as Stamped & { content: string } };
   }
 
-  /** 记下的那一条（recorded）与要补成的正文、元数据一样：不必改 */
-  const unchanged = (recorded: Stamped, content: string, metadata: Record<string, unknown>): boolean =>
-    content === recorded.content && JSON.stringify(metadata) === JSON.stringify(recorded.metadata ?? {});
-
-  /**
-   * 识别落定之后把记下的那一条（recorded）按它的时间戳补成现在的样子，发 inbound:message:archived。与记下时一样的不改；那一条已不在
-   * （记下之后清了消息历史、删了会话）时不补、不发：不把清掉的话记回去
-   */
-  async function complete(incoming: IncomingMessage, recorded: Stamped, turn?: ArchiveTurn): Promise<void> {
-    const { working, message: entry } = finalEntryOf(incoming, turn);
-    const { content } = entry;
-    const { sessionId } = working;
-    const metadata = entry.metadata ?? {};
-    const store = pendingStore(sessionId, recorded.timestamp);
-    if (unchanged(recorded, content, metadata)) {
-      if (!(await store.getMessagesBySessionRange(sessionId, recorded.timestamp, recorded.timestamp)).length) return;
-    } else {
-      if ((await store.replaceMessageAt(sessionId, recorded.timestamp, content, metadata)) === 0) return;
-    }
-    announceIncoming(working, { ...entry, timestamp: recorded.timestamp });
+  /** 记录未改动时换上整段描述与清单。有人改写过时，保留现有文字和附件，只填空位。 */
+  function complete(
+    incoming: IncomingMessage,
+    recorded: Stamped,
+    before: IncomingMessage['_attachmentDescriptions'],
+    backfilled = false,
+  ) {
+    const { sessionId, platform } = incoming;
+    const recognized = attachmentList(incoming);
+    const descriptions = describedOrReferenced(incoming, recognized);
+    const join = (content: string, _attachmentDescriptions: typeof before) =>
+      buildIncomingContent({ sessionId, platform, content, _attachmentDescriptions });
+    const fill = (current: Message) => {
+      const { Attachments, SpokenContent } = WellKnownMetadataKeys;
+      const stored = current.metadata?.[Attachments] as ArchivedAttachment[] | undefined;
+      if (!Array.isArray(stored)) return;
+      let content = current.content ?? '';
+      const tail = join('', before);
+      const intact = content === recorded.content && content.endsWith(tail);
+      let attachments = recognized;
+      let slots = descriptions;
+      if (isDeepStrictEqual(current, storedMessage(recorded))) {
+        if (!intact || recognized.length !== stored.length) return;
+      } else {
+        const edits = [...(before ?? [])];
+        attachments = stored.map((old, i) => {
+          const text = descriptions?.[i];
+          const prior = before?.[i];
+          if (!text || text === prior || old.description || !recognized[i]) return old;
+          const { name: _, ...next } = recognized[i];
+          if (old.kind !== next.kind || (old.ref && old.ref !== next.ref)) return old;
+          const pointer =
+            old.kind === 'image' && old.ref && formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: old.ref });
+          if (prior && prior !== pointer) return old;
+          if (pointer && (!intact || !prior)) {
+            if (!content.includes(pointer)) return old;
+            content = content.replace(pointer, () => text);
+          } else if (intact) edits[i] = text;
+          return { ...old, ...next };
+        });
+        slots = edits;
+      }
+      if (intact) content = join(tail ? content.slice(0, -tail.length).replace(/\n$/, '') : content, slots);
+      if (content === current.content && isDeepStrictEqual(stored, attachments)) return;
+      const metadata = { [SpokenContent]: current.content, ...current.metadata, [Attachments]: attachments };
+      return { ...current, content, metadata };
+    };
+    const final = backfilled ? undefined : { ...incoming, _attachmentDescriptions: descriptions };
+    return supplement(sessionId, recorded.timestamp, fill, final);
   }
 
   /** 补记的各条的识别排成的一队，不论哪个会话：一条落定了才开始下一条（见 backfillIncoming） */
@@ -581,39 +617,39 @@ function createArchiveService(
    * 前文截到这一条之前；落定之后按时间戳补成带描述的样子，改到了发 memory:messages-rewritten。轮到时本插件已开始停用的不识别（停用
    * 只等在识别的那一条）；与写下时一样的不改；那一条已不在（清了消息历史、删了会话）的不补
    */
-  async function describeBackfilled(sessionId: string, incoming: IncomingMessage, recorded: Stamped): Promise<void> {
+  async function describeBackfilled(incoming: IncomingMessage, recorded: Stamped): Promise<void> {
     if (lifecycle.use.signal.aborted) return;
     incoming.recordedAt = recorded.timestamp;
+    const before = describedOrReferenced(incoming, attachmentList(incoming));
     await recognition(incoming);
-    const { message: entry } = entryOf(incoming, { backfilled: true });
-    if (unchanged(recorded, entry.content, entry.metadata ?? {})) return;
-    await rewriteAt(sessionId, { ...entry, timestamp: recorded.timestamp });
+    await complete(incoming, recorded, before, true);
   }
 
   async function recordOutbound(msg: OutgoingMessage, delivering: boolean): Promise<void> {
     // 要记的内容在第一次等待之前取走（契约：调用之后对消息的改写不算）
     const { sessionId } = msg;
     // 各条同时排进这个会话的写入，夹不进别的写入
-    await Promise.all(
-      outboundRecords(msg).map(async ({ message, pending: attachment }) => {
-        const stored = await write(sessionId, message, { reserve: !!attachment });
-        if (!stored) {
-          if (delivering) throw new Error('子会话已删除，消息未送达');
-          return;
-        }
-        // 每条只等自己的落库通知，其他条写入失败也要完成已写条目的补描述并释放时间戳。
-        await announce(sessionId, stored);
-        if (!attachment) return;
-        track(
-          describeLater(sessionId, stored, attachment)
-            .finally(() => pending.delete(slot(sessionId, stored.timestamp)))
-            .catch(err => {
-              if (!lifecycle.use.signal.aborted)
-                logger.use.warn('[message-archive] 发出的附件没能补上描述，这一条不带描述:', err);
-            }),
-        );
-      }),
-    );
+    const writes = outboundRecords(msg).map(async ({ message, pending: attachment }) => {
+      const stored = await write(sessionId, message, { reserve: !!attachment });
+      if (!stored) {
+        if (delivering) throw new Error('子会话已删除，消息未送达');
+        return;
+      }
+      // 每条只等自己的落库通知，其他条写入失败也要完成已写条目的补描述并释放时间戳。
+      await announce(sessionId, stored);
+      if (!attachment) return;
+      track(
+        describeLater(sessionId, stored, attachment)
+          .finally(() => pending.delete(slot(sessionId, stored.timestamp)))
+          .catch(err => {
+            if (!lifecycle.use.signal.aborted)
+              logger.use.warn('[message-archive] 发出的附件没能补上描述，这一条不带描述:', err);
+          }),
+      );
+    });
+    // 投递可在一条失败时交回失败，停用仍要等其余已排队的写入。
+    if (delivering) track(Promise.allSettled(writes));
+    await Promise.all(writes);
   }
 
   // 子会话没有窗口，任何适配器都不认领它的出站：还没人认领的由这里认领，记进子会话自己的历史即算送达
@@ -665,7 +701,7 @@ function createArchiveService(
       if (recognized) {
         track(
           recognized
-            .then(() => complete(incoming, message, turn))
+            .then(() => complete(incoming, message, working._attachmentDescriptions))
             .finally(() => pending.delete(slot(working.sessionId, message.timestamp)))
             .catch(err =>
               logger.use.warn(`[message-archive] 识别落定之后没能补上那一条（session=${working.sessionId}）:`, err),
@@ -695,7 +731,9 @@ function createArchiveService(
       // 照交来的样子，与实时那条路交给识别的一样
       const rows: Array<{ recorded: Stamped; incoming?: IncomingMessage }> = entries.map(({ message, at }) => {
         const { working, message: entry } = entryOf(message, { backfilled: true });
-        const incoming = working.attachments?.length ? { ...message, attachments: working.attachments } : undefined;
+        const incoming = working.attachments?.length
+          ? { ...message, sessionId, attachments: working.attachments }
+          : undefined;
         return { recorded: { ...entry, timestamp: at }, incoming };
       });
       if (rows.length === 0) return;
@@ -733,7 +771,7 @@ function createArchiveService(
             const { incoming, recorded } = rows[i];
             if (!incoming) continue;
             backfillRecognition = backfillRecognition
-              .then(() => describeBackfilled(sessionId, incoming, recorded))
+              .then(() => describeBackfilled(incoming, recorded))
               .finally(() => pending.delete(slot(sessionId, recorded.timestamp)))
               .catch(err => logger.use.warn(`[message-archive] 补记的附件没能补上描述（session=${sessionId}）:`, err));
           }

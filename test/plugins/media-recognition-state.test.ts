@@ -531,6 +531,28 @@ it('清理会话后，无语境识别也不能重新写入会话地址键，内�
   }
 });
 
+it('清会话再清全部后，在途识别不能写回共享哈希，后续会话清理也不能缩小范围', async () => {
+  const uri = `attachments:/${session}/image.1234567890123456.png`;
+  const gate = deferred<string>();
+  const see = vi.fn(() => gate.promise);
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see }), { ...cfg, recognitionTimeoutMs: 2000 });
+  await loadImageCache([uri]);
+  try {
+    const work = svc.processMessage(pic(uri));
+    await tick();
+    expect(see).toHaveBeenCalledOnce();
+    const { signal } = new AbortController();
+    await clearDescriptionCache(session, ['image'], signal);
+    await clearDescriptionCache(undefined, ['image', 'video'], signal);
+    await clearDescriptionCache(session, ['image'], signal);
+    gate.resolve('清理前开始的识别');
+    await work;
+    expect(svc.lookupDescription(uri)).toBeNull();
+  } finally {
+    await closeDescriptionCache();
+  }
+});
+
 it('同一会话的识图交错结束，连续清理仍能挡住每一批过期语境', async () => {
   const keys = ['a', 'b', 'c'].map(name => `attachments:/${session}/${name}.png`);
   const gates = keys.map(() => deferred<string>());
@@ -548,8 +570,8 @@ it('同一会话的识图交错结束，连续清理仍能挡住每一批过期�
     await tick();
     gates[1].resolve('乙');
     await b;
-    await clearDescriptionCache('other', ['image'], new AbortController().signal);
     await clear();
+    await clearDescriptionCache('other', ['image'], new AbortController().signal);
     const c = svc.processMessage(pic(keys[2]));
     await tick();
     gates[0].resolve('甲');
@@ -660,6 +682,49 @@ it('视频抽帧后进入识别时已释放源文件，模型不响应中止也�
   }
 });
 
+function videoFiles() {
+  const files = new Map<string, Uint8Array>([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
+  files.set('tmp:/virtual/frame_0001.png', PNG_BYTES);
+  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  return files;
+}
+
+it('视频描述按是否转写音轨复用，关闭转写不影响只看画面的缓存', async () => {
+  videoFiles();
+  const see = vi.fn(() => '画面');
+  const caps = recognitionCaps(silentLogger(), { see, hear: () => '声音' });
+  const video = { ...cfg.video, mode: 'frames+asr' as const };
+  const audio = { mode: 'enabled' as const };
+  const source = 'data:video/mp4;name=clip.mp4;base64,Yw==';
+  const describe = (settings: MediaConfigResolved) => new MediaServiceImpl(caps, settings).describeVideo(source);
+  expect(await describe({ ...cfg, video, audio })).toBe('画面\n声音');
+  expect(await describe(cfg)).toBe('画面');
+  expect(await describe({ ...cfg, video })).toBe('画面');
+  expect(await describe({ ...cfg, audio })).toBe('画面');
+  expect(await describe({ ...cfg, video, audio })).toBe('画面\n声音');
+  expect(see).toHaveBeenCalledTimes(2);
+});
+
+it('没有可用的识图模型时，主动描述与入站视频都能单独转写音轨', async () => {
+  const files = new Map([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
+  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { hear: () => '语音' }), {
+    ...cfg,
+    audio: { mode: 'enabled' },
+    video: { ...cfg.video, mode: 'frames+asr' },
+  });
+  const data = 'data:video/mp4;base64,YQ==';
+  expect(await svc.describeVideo(data)).toBe('语音');
+  const msg: IncomingMessage = {
+    sessionId: session,
+    platform: 'test',
+    content: '',
+    attachments: [{ kind: 'video', data }],
+  };
+  await svc.processMessage(msg);
+  expect(msg._attachmentDescriptions).toEqual(['语音']);
+});
+
 it('视频源文件清理期间中止，抽出的帧也不再交给模型', async () => {
   const stop = new AbortController();
   const see = vi.fn(() => '画面');
@@ -679,11 +744,7 @@ it('视频源文件清理期间中止，抽出的帧也不再交给模型', asyn
 });
 
 it('视频需要音轨时先取完画面和音轨，再按画面、转写的顺序交出文字', async () => {
-  const files = new Map<string, Uint8Array>([
-    ['tmp:/virtual/frame_0001.png', PNG_BYTES],
-    ['tmp:/virtual/audio.mp3', Buffer.alloc(256)],
-  ]);
-  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  const files = videoFiles();
   const hear = vi.fn(() => '语音');
   const svc = new MediaServiceImpl(recognitionCaps(silentLogger(), { see: () => '画面', hear }), {
     ...cfg,
