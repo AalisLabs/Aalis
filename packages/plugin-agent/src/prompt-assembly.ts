@@ -5,9 +5,8 @@
 // 幂等重跑、锚位排布、物化形态）全在这里——这是贡献点 owner 的策略层。
 //
 // 回合内各次调用与快照组装时运行，followUp 复用请求时跳过。幂等靠全局键：messages 中已带
-// 同一全局键的贡献默认不再 build（向量检索等昂贵构建
-// 物化一次后不再重跑）；返回 null 的贡献因键未物化，下一轮会再试——与旧
-// middleware 的逐轮重查行为一致。回合中途才交料的贡献（如 load_skill
+// 同一全局键的贡献默认不再 build。返回 null 的贡献在下次组装时再试，超时的贡献等到下一回合。
+// 回合中途才交料的贡献（如 load_skill
 // 激活新技能）在下一次调用前增量物化，落在一次组装就会放的位置（placeOf）。
 // ============================================================
 
@@ -34,6 +33,15 @@ export interface PromptAssemblyCaps {
  */
 export const VOLATILE_INJECTOR = 'persona-volatile';
 
+interface BuildOptions {
+  /** 单个 build 的等待上限（毫秒），缺省或 0 不设限。 */
+  buildTimeoutMs?: number;
+  /** 所属回合取消时停止全部贡献构建，并中止本轮组装。 */
+  signal?: AbortSignal;
+  /** 本回合已超时的贡献全局键。回合外的估算不共用这份记录。 */
+  timedOut?: Set<string>;
+}
+
 /**
  * 执行单个 build：超时取消该贡献并返回 null，回合取消则向上传递。
  * race 同时保护尚未支持 signal 的贡献；底层请求通过传入的 signal 协作取消。
@@ -42,8 +50,7 @@ async function buildWithTimeout(
   logger: Logger,
   key: string,
   run: (signal: AbortSignal) => ReturnType<PromptContribution['build']>,
-  timeoutMs?: number,
-  parentSignal?: AbortSignal,
+  { signal: parentSignal, buildTimeoutMs: timeoutMs, timedOut }: BuildOptions,
 ): Promise<Awaited<ReturnType<PromptContribution['build']>>> {
   parentSignal?.throwIfAborted();
   const controller = new AbortController();
@@ -68,6 +75,7 @@ async function buildWithTimeout(
   } catch (err) {
     parentSignal?.throwIfAborted();
     if (controller.signal.aborted) {
+      timedOut?.add(key);
       logger.warn(`agent:prompt 贡献 "${key}" 构建超过 ${timeoutMs}ms，已取消，本轮缺席（下一轮重试）`);
       return null;
     }
@@ -160,7 +168,7 @@ function placeOf(
  * 收集 agent:prompt 贡献并物化进 messages（原地 splice）。
  *
  * - 并行 build，单个贡献抛错仅自身缺席（warn 日志），不连坐、不中断；
- * - 返回 null / 空数组 = 本轮不交料；返回多块保序、共用同一全局键；
+ * - 返回 null / 空数组 = 本次不交料；返回多块保序、共用同一全局键；
  * - 排布：锚位按 ANCHOR_ORDER，槽内按全局键码元序（collect 已排好），与已落位的块对齐（placeOf）；
  * - 每块用 system 消息承载，metadata.injector 记全局键。需要逐次重建的块另标 refreshPrompt。
  */
@@ -178,19 +186,9 @@ export async function assemblePromptContributions(
   },
   /** 这一轮的输入（视图的 inputs）：不在回合里的估算（token:request 的快照）给空数组 */
   inputs: PromptContributionView['inputs'],
-  opts?: {
-    /**
-     * 单个 build 的等待上限（毫秒；缺省/0 = 不设限）。一直阻塞的 build（如网络
-     * embedding 卡住）会阻塞每一次 LLM 调用——超时后该贡献本轮缺席、warn
-     * 点名、其余照常物化；键未物化，下一轮会重试。执行策略属收集方，故此
-     * 护栏在组装器而非内核。
-     */
-    buildTimeoutMs?: number;
-    /** 所属回合取消时停止全部贡献构建，并中止本轮组装。 */
-    signal?: AbortSignal;
-  },
+  opts: BuildOptions = {},
 ): Promise<void> {
-  opts?.signal?.throwIfAborted();
+  opts.signal?.throwIfAborted();
   const { messages } = data;
   // 标记随块保留，来源已撤回、这一次 collect 里没有它时也能移走。
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -198,7 +196,9 @@ export async function assemblePromptContributions(
   }
   const pending = caps.contributions.use
     .collect('agent:prompt')
-    .filter(e => !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key));
+    .filter(
+      e => !opts.timedOut?.has(e.key) && !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key),
+    );
   if (pending.length === 0) return;
 
   const view: PromptContributionView = {
@@ -212,31 +212,24 @@ export async function assemblePromptContributions(
   };
 
   type Built = { key: string; spec: PromptContribution; blocks: string[] };
-  const timeoutMs = opts?.buildTimeoutMs;
   const built = (
     await Promise.all(
       pending.map(async ({ key, spec }): Promise<Built | null> => {
         try {
-          const out = await buildWithTimeout(
-            caps.logger.use,
-            key,
-            signal => spec.build({ ...view, signal }),
-            timeoutMs,
-            opts?.signal,
-          );
+          const out = await buildWithTimeout(caps.logger.use, key, signal => spec.build({ ...view, signal }), opts);
           if (out == null) return null;
           const blocks = (typeof out === 'string' ? [out] : out).filter(b => b.length > 0);
           return blocks.length > 0 ? { key, spec, blocks } : null;
         } catch (err) {
-          opts?.signal?.throwIfAborted();
-          caps.logger.use.warn(`agent:prompt 贡献 "${key}" 构建失败（本轮缺席）:`, err);
+          opts.signal?.throwIfAborted();
+          caps.logger.use.warn(`agent:prompt 贡献 "${key}" 构建失败（本次缺席）:`, err);
           return null;
         }
       }),
     )
   ).filter(r => r !== null);
 
-  opts?.signal?.throwIfAborted();
+  opts.signal?.throwIfAborted();
 
   const ranks = new Map<string, Rank>();
   // 并行构建期间来源可以撤回或替换贡献。落位时只认此刻仍登记在原键上的那份 spec。

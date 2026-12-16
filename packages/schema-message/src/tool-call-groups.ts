@@ -26,11 +26,11 @@ export function groupToolCalls(messages: readonly Pick<Message, 'role' | 'toolCa
   const units: MessageUnit[] = [];
   for (let i = 0; i < messages.length; i++) {
     const head = messages[i];
-    const ids = new Set(head.role === 'assistant' ? head.toolCalls?.map(call => call.id) : undefined);
-    if (ids.size === 0) {
+    if (head.role !== 'assistant' || !head.toolCalls?.length) {
       units.push({ at: [i], shape: head.role === 'tool' ? 'loose' : 'single' });
       continue;
     }
+    const ids = new Set(head.toolCalls.map(call => call.id));
     const results: number[] = [];
     const between: number[] = [];
     let j = i + 1;

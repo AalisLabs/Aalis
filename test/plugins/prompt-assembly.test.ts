@@ -243,7 +243,7 @@ describe('assemblePromptContributions', () => {
     expect(midTurn.map(m => String(m.content))).toEqual(layout);
   });
 
-  it('错误隔离：单个 build 抛错仅自身缺席', async () => {
+  it('单个 build 抛错仅自身缺席，不记为超时', async () => {
     const h = await boot();
     await h.contribute('p-bad', {
       id: 'bad',
@@ -254,7 +254,9 @@ describe('assemblePromptContributions', () => {
     });
     await h.contribute('p-good', spec('good', 'context', 'OK'));
     const messages = baseMessages();
-    await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
+    const timedOut = new Set<string>();
+    await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, [], { timedOut });
+    expect(timedOut.size).toBe(0);
     expect(messages.some(m => String(m.content) === 'OK')).toBe(true);
     expect(messages.some(m => String(m.metadata?.injector ?? '').endsWith('/bad'))).toBe(false);
   });

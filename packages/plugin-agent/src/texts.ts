@@ -81,6 +81,7 @@ const SOURCE = {
   imagesUnviewable:
     '[附了 {count, number} 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件；在模型服务里给主模型标上看图，或装上「多模态媒体识别」并选一个识图模型]',
   imagesUnreadable: '[有 {count, number} 张图读不出来，没交给你]',
+  retryToolCallRejected: '格式重试的回复带有工具调用',
   reportOnlyRejected: '只转述宿主结果的一轮，回复调了工具、是空的或漏了宿主给的链接',
 } as const;
 export type Source = typeof SOURCE;

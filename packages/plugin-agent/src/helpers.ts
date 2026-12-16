@@ -6,7 +6,7 @@
  * - 让 index.ts 主类聚焦在编排/状态管理，而不是 token 估算细节
  * - 让这些函数可被 vitest 单独覆盖（无需搭出一次激活）
  */
-import { estimateMsgTokens, estimateTextTokens } from '@aalis/api-llm';
+import { entryIdOf, estimateMsgTokens, estimateTextTokens, type ModelRef } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -195,22 +195,12 @@ export async function readHistory(
 /**
  * LLM 解析失败时的可诊断说明（纯函数）：给人看的文字对象，发进聊天时按会话的语言显示，写日志取 toSource。
  *
- * `resolveLLMModel` 拿到显式 ref 却匹配不上任何 entry 时静默返回 undefined，调用方只知道
- * 「没拿到」。而 ref 是**包名 + 模型名**——包一改名（`plugin-deepseek` → `plugin-llm-deepseek`）、
- * 模型一下线、提供者一禁用，存量 ref 就全指向不存在的 entry，而配置本身看上去毫无问题。
- * 实际发生过：整机 LLM 全哑，日志只有一句「LLM 服务不可用，请检查配置」，而服务其实
- * 好好地注册着，坏的只是那条 ref。
+ * 区分没有能对话的条目与模型引用匹配失败。引用完整时，列出指定的条目和可用的候选。
  *
- * 故按「没有能对话的 entry」与「有 entry 但 ref 对不上」分开报，后者把要找的和现有的都列出来。模型服务是 agent 的必需依赖，
- * agent 在跑时至少有一个 entry，没有能对话的只会是在的 entry 都不带 chat 能力。
- *
- * @param available 当前满足所需能力的 entry contextId 列表（`<包名>/<模型名>`）
+ * @param available 当前满足所需能力的条目 id 列表（`<提供者实例 id>/<模型 id>`）
  * @param wanted    配置解析出的 ref；未配置则为空
  */
-export function describeLLMFailure(
-  available: readonly string[],
-  wanted?: { provider?: string; model?: string },
-): TextRef {
+export function describeLLMFailure(available: readonly string[], wanted?: ModelRef): TextRef {
   if (available.length === 0) return t('llmNone');
   if (wanted?.provider && wanted.model) {
     // 只列前 LIST_MAX 个：这条文案会**发进聊天**，而 ollama 是自动发现本机全部模型逐个注册
@@ -218,7 +208,7 @@ export function describeLLMFailure(
     // 想看全的去 `/model`。
     const LIST_MAX = 5;
     return t('llmNotFound', {
-      wanted: `${wanted.provider}/${wanted.model}`,
+      wanted: entryIdOf(wanted),
       models: available.slice(0, LIST_MAX),
       more: available.length > LIST_MAX ? t('llmMore', { count: available.length }) : '',
     });

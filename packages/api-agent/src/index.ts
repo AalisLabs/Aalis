@@ -326,7 +326,7 @@ export interface PromptContributionView {
  *   冠以本激活 id 前缀成全局键 `${激活 id}/${id}`；全局键即物化块的 `metadata.injector`
  *   （token 统计 / 裁剪 / 幂等识别的归属标识）。
  * - `build`：每次组装提示词时由组装器调用（含工具循环各轮，已物化且未声明 rebuildEachCall 的贡献
- *   按全局键跳过）。返回 null = 本轮不交料；返回数组 =
+ *   按全局键跳过）。参考实现也跳过本轮已超时的贡献。返回 null 表示本次不交料，返回数组表示
  *   多块，块间保序、共用同一全局键。**抛错只导致本贡献缺席，不影响他人、
  *   不中断流程**（与 hooks 的上溯中断相反，这是设计意图）。
  */
@@ -365,7 +365,7 @@ export interface TokenUsageBreakdown {
 
 /**
  * 用量拆分表的一项：显示名由产出方给（可以是文字对象，出口按读者语言渲染），界面按 {@link TokenUsageEvent.parts} 的次序画行、
- * 不认分项的键。injectors 是这一项按注入者的明细（键是注入者的全局键「插件实例 id/局部 id」），界面可以按实例合并到插件展开
+ * 不认分项的键。injectors 按原始注入者标签统计，提示贡献块用全局键「插件实例 id/局部 id」，内置块可用单独的标签。
  */
 export interface TokenUsagePart {
   label: string | TextRef;

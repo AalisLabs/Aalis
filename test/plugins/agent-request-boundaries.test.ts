@@ -11,6 +11,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archive from '../../packages/plugin-message-archive/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -71,6 +72,14 @@ async function setup(
   return { host, model, usage, ask };
 }
 
+const queryWithPreface = (content = '我去查一下') => ({ ...callTool('query'), content });
+
+function collectSent(host: Awaited<ReturnType<typeof setup>>['host']) {
+  const sent: string[] = [];
+  host.events.use.on('outbound:message', m => void sent.push(m.content));
+  return sent;
+}
+
 it('无对话模型的错误轮也应结束流', async () => {
   const { host, ask } = await setup(true);
   const sequence: string[] = [];
@@ -124,6 +133,44 @@ it('并行构建结束时只采用仍登记在原键上的贡献', async () => {
   expect(texts).not.toContain('被替换');
 });
 
+it('超时贡献在插话和工具返回后都缺席，估算和下一轮仍可构建', async () => {
+  const { host, ask, model } = await setup(false, (_, n) => (n === 1 ? callTool('query') : { content: '回答' }), {
+    promptBuildTimeoutMs: 20,
+  });
+  const gate = holdStep();
+  const builds: boolean[] = [];
+  host.contributions.use.contribute('agent:prompt', {
+    id: 'joined',
+    anchor: 'context',
+    build: ({ inputs }) => (inputs.length > 1 ? '插话上下文' : null),
+  });
+  host.contributions.use.contribute('agent:prompt', {
+    id: 'slow',
+    anchor: 'context',
+    async build({ signal, dryRun }) {
+      builds.push(dryRun);
+      if (builds.length > 1) return '检索结果';
+      signal!.addEventListener('abort', () => gate.release(), { once: true });
+      await gate.wait();
+      return null;
+    },
+  });
+  const held = model.hold(1);
+  const first = ask('甲');
+  await gate.entered;
+  const joined = ask('乙');
+  await held.entered;
+  await host.events.use.emit('token:request', { sessionId });
+  held.release();
+  await Promise.all([first, joined]);
+  expect(model.requests[0].messages.filter(m => m.role === 'user')).toHaveLength(2);
+  expect(model.requests[0].messages.some(m => m.content === '插话上下文')).toBe(true);
+  expect(model.requests[1].messages.some(m => m.role === 'tool')).toBe(true);
+  await ask('下一轮');
+  expect(builds).toEqual([false, true, false]);
+  expect(model.requests.map(r => r.messages.some(m => m.content === '检索结果'))).toEqual([false, false, true]);
+});
+
 it('格式重试不再注入已经撤下的动态贡献', async () => {
   const { host, ask, model, usage } = await setup();
   const withdraw = host.contributions.use.contribute('agent:prompt', {
@@ -144,6 +191,49 @@ it('格式重试不再注入已经撤下的动态贡献', async () => {
   expect(usage[0].breakdown.skills).toBeGreaterThan(0);
   expect(usage[1].breakdown.skills).toBe(0);
   expect(model.requests.map(r => r.messages.some(m => m.content === '旧清单'))).toEqual([true, false]);
+});
+
+it.each([1, 2])('格式重试夹带工具调用时拒绝前言，只发出和归档合格回复（重试上限 %i）', async maxRetries => {
+  const { host, ask, model } = await setup(false, (_, n) =>
+    n === 2 ? queryWithPreface() : { content: n === 1 ? '格式错' : '合格' },
+  );
+  const sent = collectSent(host);
+  const checked: string[] = [];
+  const rejected: string[] = [];
+  host.events.use.on('outbound:stream', chunk => {
+    if (chunk.rejected) rejected.push(toSource(chunk.rejected));
+  });
+  host.hooks.use.middleware('agent:reply:before', async (data, next) => {
+    checked.push(data.content);
+    if (!data.attempt) {
+      data.rejection = '格式错';
+      data.maxRetries = maxRetries;
+    } else if (maxRetries === 2 && !data.content) {
+      data.rejection = '缺少正文';
+      data.retryFeedback = '请补上正文';
+    }
+    await next();
+  });
+  await ask('查询');
+  expect(model.requests).toHaveLength(1 + maxRetries);
+  const history = await host.memory.use.getFullHistory(sessionId, Infinity);
+  const final = history.filter(m => m.role === 'assistant').map(m => m.content);
+  const accepted = maxRetries === 1 ? [] : ['合格'];
+  expect({ sent, final }).toEqual({ sent: accepted, final: accepted });
+  expect(checked).toEqual(['格式错', '', ...accepted]);
+  expect(rejected).toEqual(['格式错', maxRetries === 1 ? '格式重试的回复带有工具调用' : '缺少正文']);
+  if (maxRetries === 2) expect(model.requests[2].messages.at(-1)?.content).toBe('请补上正文');
+});
+
+it('只转述通知时，模型误发工具调用后仍可纠正一次', async () => {
+  const { host, model } = await setup(false, (_, n) => (n === 1 ? queryWithPreface() : { content: '已完成' }));
+  const sent = collectSent(host);
+  await host.agent.use.handleMessage({
+    ...report(sessionId, 'webui', '已完成'),
+    hostNotice: { kind: 'report', reportOnly: true },
+  });
+  expect(model.requests).toHaveLength(2);
+  expect(sent).toEqual(['已完成']);
 });
 
 it.each([
@@ -200,6 +290,22 @@ it('会话删除后不再用迟到的旧快照发布用量', async () => {
   expect(usage.filter(u => !u.turnId)).toEqual([]);
 });
 
+it('用量订阅者等待时删除会话，快照完成后不重建日志节流记录', async () => {
+  const { host } = await setup();
+  const impl = host.services.use.get(agent) as unknown as { tokenLogState: Map<string, unknown> };
+  const snapshot = () => host.events.use.emit('token:request', { sessionId });
+  await snapshot();
+  expect(impl.tokenLogState.get(sessionId)).toMatchObject({ count: 1 });
+  const gate = holdStep();
+  host.events.use.on('token:usage', gate.wait);
+  const pending = snapshot();
+  await gate.entered;
+  await host.events.use.emit('session:deleted', sessionId);
+  gate.release();
+  await pending;
+  expect(impl.tokenLogState.has(sessionId)).toBe(false);
+});
+
 it.each([1, 4])('工具交出的 %i 张图只发一次，格式纠正能在窗口内完成', async count => {
   const { host, ask, model } = await setup(
     false,
@@ -219,8 +325,7 @@ it.each([1, 4])('工具交出的 %i 张图只发一次，格式纠正能在窗�
     handler: async () => ({ content: '图', images: Array<string>(count).fill('data:image/png;base64,iVBORw0KGgo=') }),
     policy: { level: 0, confirm: false },
   });
-  const sent: string[] = [];
-  host.events.use.on('outbound:message', m => void sent.push(m.content));
+  const sent = collectSent(host);
   host.hooks.use.middleware('agent:reply:before', async (data, next) => {
     if (!data.attempt) {
       data.maxRetries = 1;
@@ -263,16 +368,15 @@ it('未知角色和种类与对象内置属性重名时仍落到合法角色并�
 it('达到工具轮数上限时，房间不应收到带未执行调用的前言', async () => {
   const { host, model } = await setup(
     false,
-    (_request, n) => (n <= 2 ? { ...callTool('query'), content: `我去查第${n}项` } : { content: '查完了' }),
+    (_request, n) => (n <= 2 ? queryWithPreface(`我去查第${n}项`) : { content: '查完了' }),
     { maxToolIterations: 1 },
   );
-  const sent: string[] = [];
   let validations = 0;
   host.hooks.use.middleware('agent:reply:before', async (_, next) => {
     validations++;
     await next();
   });
-  host.events.use.on('outbound:message', m => void sent.push(m.content));
+  const sent = collectSent(host);
   await host.agent.use.handleMessage({ sessionId: room, platform: 'onebot', content: '查询', userId: '1' });
   expect(model.requests.length).toBe(2);
   expect(sent).not.toContain('我去查第2项');
@@ -466,14 +570,23 @@ it('工具结果额度恰好只够截断说明时保留完整说明', async () =
   expect(model.requests[1].messages.find(m => m.role === 'tool')?.content).toBe(note);
 });
 
-it('工具执行异常的文本也受上限约束，放不下截断说明时保留正文前缀', async () => {
+it.each([
+  'agent:tool:before',
+  'agent:tool:after',
+] as const)('%s 抛错时保留工具起止时间，错误文本按上限截短', async hook => {
   const { host, ask, model } = await setup(false, (_r, n) => (n === 1 ? callTool('query') : { content: '收到' }), {
     toolResultMaxRatio: 0.002,
   });
-  host.hooks.use.middleware('agent:tool:before', async () => {
+  let now = 1000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  host.hooks.use.middleware(hook, async () => {
+    now = 1050;
     throw new Error('异常'.repeat(500));
   });
   await ask('查询');
+  const history = await host.memory.use.getHistory(sessionId);
+  const call = history.at(-1)?.segments?.find(s => s.type === 'tool_call');
+  expect(call).toMatchObject({ startTime: hook === 'agent:tool:before' ? 1050 : 1000, endTime: 1050 });
   const result = model.requests[1].messages.find(m => m.role === 'tool')?.content;
   expect(result).toMatch(/^\{"error/);
   expect(estimateTextTokens(result!)).toBeLessThanOrEqual(8);

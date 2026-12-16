@@ -456,7 +456,7 @@ class DefaultAgent implements AgentService {
     const slot = this.requestSlot(sessionId);
     const report = await this.snapshot(sessionId, platform, limit, llm);
     if (this.requestInvalid(sessionId, slot)) return;
-    await this.emitTokenUsage(report);
+    await this.emitTokenUsage(report, slot);
   }
   /** 丢掉记下的最近一次请求（见 followUp）：给了会话只丢它的，没给丢全部 */
   forgetRequests(sessionId?: string): void {
@@ -1071,12 +1071,13 @@ class DefaultAgent implements AgentService {
           ? this.caps.tools.use.getDefinitions({ selection, sessionId })
           : [];
 
+      const buildOptions = { buildTimeoutMs: this.promptBuildTimeoutMs, signal, timedOut: new Set<string>() };
       const assemble = () =>
         assemblePromptContributions(
           this.caps,
           { messages: base, history: built.history, sessionId, platform, contextWindow: contextLength },
           inputs,
-          { buildTimeoutMs: this.promptBuildTimeoutMs, signal },
+          buildOptions,
         );
       // 首次、插话和工具返回后都从底稿组装，钩子可为本次请求替换消息或筛选工具。
       const prepareCall = async () => {
@@ -1172,8 +1173,7 @@ class DefaultAgent implements AgentService {
 
       const t0 = Date.now();
       // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据。
-      const turnUsageAcc: { promptTokens: number; completionTokens: number; cachedPromptTokens?: number } = {
-        promptTokens: 0,
+      const turnUsageAcc: { promptTokens?: number; completionTokens: number; cachedPromptTokens?: number } = {
         completionTokens: 0,
       };
       let remembered: LastRequest | undefined;
@@ -1217,7 +1217,7 @@ class DefaultAgent implements AgentService {
         }
         const u = response.usage;
         // 输入与缓存命中只取定稿那次调用，输出包含工具调用与格式重试。
-        turnUsageAcc.promptTokens = u?.promptTokens ?? 0;
+        turnUsageAcc.promptTokens = u?.promptTokens;
         turnUsageAcc.cachedPromptTokens = u?.cachedPromptTokens;
         turnUsageAcc.completionTokens += u?.completionTokens ?? 0;
 
@@ -1325,6 +1325,17 @@ class DefaultAgent implements AgentService {
           parsedCalls.map(async (parsed, position) => {
             const { toolCall } = parsed;
             const callId = callIds[position];
+            let toolT0: number | undefined;
+            const outcome = (
+              { name: toolName, args: toolArgs }: Pick<HookContextMap['agent:tool:before'], 'name' | 'args'>,
+              result: string,
+              endTime: number,
+              resultImages?: ToolExecutionResult['images'],
+              resultMetadata?: Record<string, unknown>,
+            ) => {
+              const startTime = toolT0 ?? endTime;
+              return { toolCall, callId, result, toolName, toolArgs, startTime, endTime, resultImages, resultMetadata };
+            };
             // 会话里的工具卡跟着这一对事件走：没执行就失败的调用（参数不合法、执行前的钩子出错）同样发一对，
             // 结束带回给模型的错误，否则那张卡一直停在生成中
             const announce = (
@@ -1351,16 +1362,7 @@ class DefaultAgent implements AgentService {
               const result = limitResult(JSON.stringify({ error: parsed.error }), toolCall.function.name);
               await announce('start', toolCall.function.name, {});
               await announce('end', toolCall.function.name, {}, result);
-              return {
-                toolCall,
-                callId,
-                result,
-                resultImages: undefined,
-                toolName: toolCall.function.name,
-                toolArgs: {},
-                startTime: failedAt,
-                endTime: failedAt,
-              };
+              return outcome({ name: toolCall.function.name, args: {} }, result, failedAt);
             }
 
             const callCtx: ToolCallRequest = { ...toolCtx, callId };
@@ -1370,7 +1372,6 @@ class DefaultAgent implements AgentService {
             // 整批照常落定、结果都落库，兄弟工具已发生的副作用不会因连坐而从历史里消失。
             // executeDone 区分失败发生在执行前还是执行后——后者须明说「已执行」，免得模型重做有副作用的操作。
             let executeDone = false;
-            let toolT0: number | undefined;
             try {
               await this.caps.hooks.use.run('agent:tool:before', toolBeforeData);
 
@@ -1405,17 +1406,7 @@ class DefaultAgent implements AgentService {
               // 通知平台：工具执行完成
               await announce('end', toolBeforeData.name, toolBeforeData.args, result);
 
-              return {
-                toolCall,
-                callId,
-                result,
-                resultImages,
-                resultMetadata: toolAfterData.metadata,
-                toolName: toolBeforeData.name,
-                toolArgs: toolBeforeData.args,
-                startTime: toolT0,
-                endTime: toolEndTime,
-              };
+              return outcome(toolBeforeData, result, toolEndTime, resultImages, toolAfterData.metadata);
             } catch (err) {
               // 执行后的失败不回退到原始结果（fail-closed）：after 钩子可能是脱敏钩子，失败时原始输出不能漏给模型
               const reason = err instanceof Error ? err.message : String(err);
@@ -1433,16 +1424,7 @@ class DefaultAgent implements AgentService {
               // 执行前就失败的补发开始，再发配对的结束（emit 恒 resolve）
               if (toolT0 === undefined) await announce('start', toolBeforeData.name, toolBeforeData.args);
               await announce('end', toolBeforeData.name, toolBeforeData.args, result);
-              return {
-                toolCall,
-                callId,
-                result,
-                resultImages: undefined,
-                toolName: toolBeforeData.name,
-                toolArgs: toolBeforeData.args,
-                startTime: toolT0 ?? failedAt,
-                endTime: failedAt,
-              };
+              return outcome(toolBeforeData, result, failedAt);
             }
           }),
         );
@@ -1540,7 +1522,8 @@ class DefaultAgent implements AgentService {
         attempt: 0,
       };
       const validateReply = async (): Promise<void> => {
-        const attemptedTools = reportOnly && !!response.toolCalls?.length;
+        // 只转述通知和格式重试都不执行工具，调用前言不能交给钩子当作回复。
+        const attemptedTools = !!response.toolCalls?.length;
         if (attemptedTools) responseData.content = '';
         await this.caps.hooks.use.run('agent:reply:before', responseData);
         // 误调用工具或静默先给模型一次纠正机会，复用格式重试预算，不能无限尝试或执行工具。
@@ -1548,13 +1531,15 @@ class DefaultAgent implements AgentService {
         const missingLink = noticeLinks.some(
           link => !replyLinks.some(candidate => candidate === link || candidate.replace(/[.!;:]+$/u, '') === link),
         );
-        if (reportOnly && (attemptedTools || !responseData.content.trim() || missingLink)) {
+        if (attemptedTools || (reportOnly && (!responseData.content.trim() || missingLink))) {
           responseData.content = '';
-          responseData.maxRetries = Math.max(1, responseData.maxRetries ?? 0);
-          responseData.rejection ??= t('reportOnlyRejected');
-          responseData.retryFeedback =
-            `${responseData.retryFeedback ?? ''}\n本轮只需转述已给出的宿主结果，不要调用工具或查询状态。` +
-            '请沿用当前人设和规定的回复格式，给出包含结果与已有链接的非空回复。';
+          responseData.rejection ??= t(reportOnly ? 'reportOnlyRejected' : 'retryToolCallRejected');
+          if (reportOnly) {
+            responseData.maxRetries = Math.max(1, responseData.maxRetries ?? 0);
+            responseData.retryFeedback =
+              `${responseData.retryFeedback ?? ''}\n本轮只需转述已给出的宿主结果，不要调用工具或查询状态。` +
+              '请沿用当前人设和规定的回复格式，给出包含结果与已有链接的非空回复。';
+          }
         }
         const { rejection } = responseData;
         if (rejection === undefined || reportOnly) return;
@@ -1981,21 +1966,24 @@ class DefaultAgent implements AgentService {
    * 发 token:usage：各维度的拆分按消息与工具定义估算，used 取模型服务返回的输入 token，没有时取估算。
    * 等全部监听者处理完才返回：摘要插件在回合结束时按这一轮最后一条用量判定，不能让它晚于回合结束
    */
-  async emitTokenUsage({
-    sessionId,
-    platform,
-    turnId,
-    contextWindow,
-    maxTokens,
-    tokenBudget,
-    messages,
-    tools,
-    trimmed,
-    untrimmedHistory,
-    historyMessages,
-    historyLimit,
-    promptTokens,
-  }: UsageReport): Promise<void> {
+  async emitTokenUsage(
+    {
+      sessionId,
+      platform,
+      turnId,
+      contextWindow,
+      maxTokens,
+      tokenBudget,
+      messages,
+      tools,
+      trimmed,
+      untrimmedHistory,
+      historyMessages,
+      historyLimit,
+      promptTokens,
+    }: UsageReport,
+    snapshotSlot?: RequestSlot,
+  ): Promise<void> {
     // 按来源分类统计各消息的 token 占用
     let historyTokens = 0;
     let toolResultTokens = 0;
@@ -2010,9 +1998,7 @@ class DefaultAgent implements AgentService {
     for (const msg of messages) {
       const t = estimateMsgTokens(msg);
       if (msg.role === 'system') {
-        // 贡献点物化块的 injector 是全局键 `${贡献方实例 id}/${局部标签}`（实例 id 含 '/'），
-        // 归桶按局部标签（末段）匹配——桶规则与统计明细键保持迁移前的稳定值；
-        // 非贡献来源（persona / system-other 等）无 '/'，末段即原值，不受影响。
+        // 归桶按标签末段匹配，明细保留原始标签。贡献块用全局键，内置块可直接用 persona-volatile 等标签。
         const rawSource = (msg.metadata?.injector as string | undefined) ?? '';
         const source = rawSource.slice(rawSource.lastIndexOf('/') + 1);
 
@@ -2029,8 +2015,6 @@ class DefaultAgent implements AgentService {
         } else if (source === 'persona' || !source) {
           personaTokens += t;
         } else {
-          // 其余注入者(memory-history/user-profile/user-relation/自定义插件等):
-          // 计入 systemOther 汇总之余按全局键点名,预算争抢时能看出是谁在占用;界面按键里的实例前缀合并到插件
           systemOtherTokens += t;
           injectorTokens[rawSource] = (injectorTokens[rawSource] ?? 0) + t;
         }
@@ -2092,6 +2076,9 @@ class DefaultAgent implements AgentService {
         { label: t('partSystemOther'), tokens: systemOtherTokens, injectors: injectorTokens },
       ],
     });
+
+    // 等订阅者期间会话可能已删除，失效快照不能重建节流记录。
+    if (snapshotSlot && this.requestInvalid(sessionId, snapshotSlot)) return;
 
     // 节流日志：与 WebUI 看到的同一份数据，让看控制台与日志文件的人也能看见预算消耗。
     // 跨过 0.5 / 0.7 / 0.85 阈值必输出，第 1、11、21 等次事件也输出。

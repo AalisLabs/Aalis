@@ -14,10 +14,11 @@ const result = (id: string): Message => ({ role: 'tool', content: 'ok', toolCall
 const said = (content: string): Message => ({ role: 'user', content });
 
 describe('groupToolCalls', () => {
-  it('找齐了的组、没找齐的组、组外的工具结果与单独一条各是一种形状；夹进组里的消息挪到组后', () => {
-    const messages = [
+  it('空调用列表和带调用字段的用户消息各自单列，组内插话挪到组后', () => {
+    const messages: Message[] = [
       result('x'),
-      said('<甲>'),
+      call(),
+      { ...call('x'), role: 'user' },
       call('a', 'b'),
       said('<夹进来>'),
       result('a'),
@@ -28,10 +29,11 @@ describe('groupToolCalls', () => {
     expect(groupToolCalls(messages)).toEqual([
       { at: [0], shape: 'loose' },
       { at: [1], shape: 'single' },
-      { at: [2, 4, 5], shape: 'complete' },
-      { at: [3], shape: 'single' },
-      { at: [6], shape: 'partial' },
-      { at: [7], shape: 'single' },
+      { at: [2], shape: 'single' },
+      { at: [3, 5, 6], shape: 'complete' },
+      { at: [4], shape: 'single' },
+      { at: [7], shape: 'partial' },
+      { at: [8], shape: 'single' },
     ]);
   });
 });
