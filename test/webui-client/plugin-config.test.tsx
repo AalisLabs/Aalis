@@ -721,8 +721,15 @@ it('映射缺键或键重复时提示原因，重复键不能提交', async () =
     },
   );
   const input = await main().findByRole('textbox', { name: '别名' });
+  fireEvent.change(input, { target: { value: '没有等号' } });
+  expect(main().getByText('「没有等号」要写成「键=值」')).toBeTruthy();
   fireEvent.change(input, { target: { value: '=甲' } });
   expect(main().getByText('「=甲」要写成「键=值」')).toBeTruthy();
+  fireEvent.change(input, { target: { value: '正常=乙\n  =甲' } });
+  expect(main().getByText(/要写成「键=值」/)).toBeTruthy();
+  expect(input.hasAttribute('readonly')).toBe(false);
+  fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  expect(restCalls().filter(r => r.path === '/api/plugins/zz/config')).toEqual([]);
   fireEvent.change(input, { target: { value: 'name=甲\n name =乙' } });
   expect(main().getByText('键「name」重复了')).toBeTruthy();
   fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
@@ -849,4 +856,71 @@ it('已有数组条目缺省启用字段时，开关应显示作者声明的默�
       config: { servers: [{ id: 'edit' }] },
     }),
   );
+});
+
+it.each([
+  ['boolean', false],
+  ['list', []],
+  ['map', {}],
+  ['multiselect', []],
+] as const)('没有作者默认的 %s 只给显式设置的字段提供恢复默认', async (type, value) => {
+  const configSchema = { missing: { type, label: '缺省项' }, given: { type, label: '显式项' } };
+  ui = await renderApp(
+    '/plugins/zz',
+    {},
+    { '/api/plugins': { plugins: [pluginRow('zz', { configSchema, config: { given: value } })] } },
+  );
+  expect(main().queryByRole('button', { name: '缺省项恢复默认' })).toBeNull();
+  fireEvent.click(main().getByRole('button', { name: '显式项恢复默认' }));
+  expect(main().getByText('1 项未保存')).toBeTruthy();
+});
+
+it('数组的数字字段撤下后，原来的无效输入不应挡住同条其余字段保存', async () => {
+  let limit = true;
+  ui = await renderApp(
+    '/plugins/zz-example',
+    {},
+    {
+      '/api/plugins': () => ({
+        plugins: [
+          pluginRow('zz-example', {
+            config: { servers: [{ id: 'demo', nested: [{ a: '保留', b: 1 }] }] },
+            configSchema: {
+              servers: {
+                type: 'array',
+                label: '服务',
+                items: {
+                  id: { type: 'string', label: '名称' },
+                  nested: {
+                    type: 'array',
+                    label: '子项',
+                    items: { a: { type: 'string' }, ...(limit ? { b: { type: 'number' } } : {}) },
+                  },
+                  ...(limit ? { limit: { type: 'number', label: '上限' } } : {}),
+                },
+              },
+            },
+          }),
+        ],
+      }),
+      '/api/plugins/zz-example/config': {},
+    },
+  );
+  fireEvent.change(main().getByRole('textbox', { name: '名称' }), { target: { value: 'edited' } });
+  fireEvent.change(main().getByRole('textbox', { name: '上限' }), { target: { value: '-' } });
+  limit = false;
+  await act(async () => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+  expect(main().queryByRole('textbox', { name: '上限' })).toBeNull();
+  await act(async () => {
+    fireEvent.click(main().getByRole('button', { name: '保存并重载' }));
+  });
+  expect({
+    invalid: !!main().queryByText('有写法不对的项，改好再保存'),
+    writes: restCalls()
+      .filter(call => call.path === '/api/plugins/zz-example/config')
+      .map(call => call.body),
+  }).toEqual({
+    invalid: false,
+    writes: [{ config: { servers: [{ id: 'edited', nested: [{ a: '保留' }] }] } }],
+  });
 });

@@ -2,7 +2,7 @@ import { type CSSProperties, Fragment, useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
 import { compactNumber, percent } from '../format';
 import { tr } from '../language';
-import { usePluginNames } from '../plugins/list';
+import { usePlugins } from '../plugins/list';
 import type { SessionSummary } from '../protocol/session-client';
 import type { UsageItem } from './live-session';
 import './Usage.css';
@@ -16,21 +16,18 @@ import './Usage.css';
 /** 图表色有这么多种；占用排在后面的分项与为回复预留一样用弱化色 */
 const CHART_COLORS = 6;
 
-const reachesCompressAt = (usage: UsageItem) => usage.compressAt !== undefined && usage.usageRatio >= usage.compressAt;
-
 export function UsageMeter({ usage, onOpen }: { usage: UsageItem; onOpen(): void }) {
   const ratio = percent(usage.usageRatio);
+  const used = tr('contextUsed', { ratio });
   return (
     <button
       type="button"
       className="header-meter"
-      aria-label={tr('contextUsed', { ratio })}
+      aria-label={used}
       title={
-        usage.compressAt === undefined
-          ? tr('contextUsed', { ratio })
-          : tr('contextUsedCompress', { ratio, at: percent(usage.compressAt) })
+        usage.compressAt === undefined ? used : tr('contextUsedCompress', { ratio, at: percent(usage.compressAt) })
       }
-      data-tone={reachesCompressAt(usage) ? 'warning' : undefined}
+      data-tone={usage.compressAt !== undefined && usage.usageRatio >= usage.compressAt ? 'warning' : undefined}
       onClick={onOpen}
     >
       {ratio}
@@ -43,9 +40,11 @@ type UsagePart = UsageItem['parts'][number];
 const Swatch = ({ swatch }: { swatch: string }) => <span className="usage-swatch" data-swatch={swatch} aria-hidden />;
 
 export function UsageTable({ usage, session }: { usage: UsageItem; session?: SessionSummary }) {
-  const names = usePluginNames();
+  const { instances, error } = usePlugins();
   const [expanded, setExpanded] = useState<string>();
   const { contextWindow, maxTokens: reserved } = usage;
+  const reservedLabel = tr('usageReserved');
+  const at = usage.compressAt === undefined ? undefined : percent(usage.compressAt);
   // 模型的上下文窗口不知道时没有占比
   const share = (count: number) => (contextWindow > 0 ? `${((count / contextWindow) * 100).toFixed(1)}%` : '');
   const remaining = Math.max(0, contextWindow - usage.used - reserved);
@@ -59,10 +58,10 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
     const merged = new Map<string, { label: string; tokens: number }>();
     for (const [key, count] of Object.entries(injectors)) {
       const instance = key.slice(0, key.lastIndexOf('/'));
-      const plugin = names.instances.get(instance);
-      const label = plugin?.label ?? (names.error ? instance : undefined);
+      const plugin = instances.get(instance);
+      const label = plugin?.label ?? (error ? instance : undefined);
       if (label === undefined) continue;
-      const group = plugin?.name ?? instance;
+      const group = plugin?.row.name ?? instance;
       const entry = merged.get(group) ?? { label, tokens: 0 };
       entry.tokens += count;
       merged.set(group, entry);
@@ -86,16 +85,16 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
 
   return (
     <div className="usage">
-      {names.error && (
+      {error && (
         <p className="usage-note" role="alert">
-          {tr('usageNamesFailed', { error: names.error.message })}
+          {tr('usageNamesFailed', { error: error.message })}
         </p>
       )}
       {contextWindow > 0 && (
         <div className="usage-bar" aria-hidden>
           {[
             ...bySize.map(part => ({ label: part.label, tokens: part.tokens, swatch: swatchOf(part) })),
-            { label: tr('usageReserved'), tokens: reserved, swatch: 'reserved' },
+            { label: reservedLabel, tokens: reserved, swatch: 'reserved' },
           ].map(part => (
             <span
               key={part.label}
@@ -103,9 +102,7 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
               style={{ '--share': `${(part.tokens * 100) / contextWindow}%` } as CSSProperties}
             />
           ))}
-          {usage.compressAt !== undefined && (
-            <span data-mark style={{ '--at': percent(usage.compressAt) } as CSSProperties} />
-          )}
+          {at !== undefined && <span data-mark style={{ '--at': at } as CSSProperties} />}
         </div>
       )}
       <table className="usage-table" aria-label={tr('contextUsage')}>
@@ -141,13 +138,11 @@ export function UsageTable({ usage, session }: { usage: UsageItem; session?: Ses
               row(part.label, part.tokens, swatchOf(part))
             ),
           )}
-          {row(tr('usageReserved'), reserved, 'reserved')}
+          {row(reservedLabel, reserved, 'reserved')}
           {row(tr('usageRemaining'), remaining, 'free')}
         </tbody>
       </table>
-      {usage.compressAt !== undefined && (
-        <p className="usage-note">{tr('usageCompressAt', { at: percent(usage.compressAt) })}</p>
-      )}
+      {at !== undefined && <p className="usage-note">{tr('usageCompressAt', { at })}</p>}
       {session?.tokens && (
         <p className="usage-total">
           {tr(session.childCount > 0 ? 'usageTotalWithChildren' : 'usageTotal', {

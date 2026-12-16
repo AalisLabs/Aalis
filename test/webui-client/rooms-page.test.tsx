@@ -23,7 +23,7 @@ import { row as settingRow } from './items.js';
 
 // ════════════════════════════════════════════════════════════
 // 房间表（/rooms?instance=）：一次取全这一组（翻页取完），类型与状态的筛选写进地址，排序、搜索与分页在客户端；
-// 类型是平台自定的类型名，筛选只列本组出现过的，原样写；批量动作只有归档与删除，全选只作用于筛选结果；每行的「场所设置」
+// 类型是平台自定的类型名，筛选原样列出本组出现过的类型和当前筛选值；批量动作只有归档与删除，全选只作用于筛选结果；每行的「场所设置」
 // 在页内打开这一行所在窗口的设置；窄时只留名称与状态（这里核列上的标记，窄容器里的真实排版在端到端里核）
 // ════════════════════════════════════════════════════════════
 
@@ -156,7 +156,7 @@ describe('房间表', () => {
     expect(listRequests().some(p => p.platform === 'onebot' && p.instance === undefined)).toBe(true);
   });
 
-  it('类型与状态的筛选写进地址，从地址恢复；类型只列本组出现过的类型名，原样写；排序在客户端', async () => {
+  it('类型与状态的筛选写进地址，从地址恢复；未选类型时原样列出本组出现过的类型名；排序在客户端', async () => {
     // 平台自定的类型名（这里的 channel）照样列出、原样写
     const channel = room('c1', 'im-a', { title: '公告频道', chat: { type: 'channel', multiParty: true } });
     app = await renderApp('/rooms?instance=im-a&status=error', {
@@ -316,4 +316,20 @@ describe('房间表', () => {
     app = await renderApp('/rooms', { 'sessions/list': serveRooms });
     expect(app.where()).toBe('/');
   });
+});
+
+it('正在筛选的最后一个私聊被移除后，类型框要显示仍生效的条件', async () => {
+  app = await renderApp('/rooms?instance=im-a', { 'sessions/list': serveRooms });
+  const field = () => screen.getByRole('combobox', { name: '类型' });
+  choose(field(), 'private');
+  expect(field().textContent).toContain('private');
+  await act(async () =>
+    server().notify('sessions/changed', {
+      groups: [{ ...GROUPS[0], rooms: ROOMS.length - 1 }, GROUPS[1]],
+      workspaces: [HOME_WORKSPACE],
+      upserts: [],
+      removes: ['p1'],
+    }),
+  );
+  expect(field().textContent).toContain('private');
 });

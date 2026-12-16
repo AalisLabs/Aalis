@@ -773,3 +773,49 @@ it('更新成功且无需重启时显示刷新后的包信息', async () => {
   await act(async () => result.resolve({ ok: true, message: '更新成功' }));
   expect(await screen.findByText('已更新的包说明')).toBeTruthy();
 });
+
+it('更新期间离开再回市场，更新按钮保持忙碌，回执后刷新', async () => {
+  const { result, market } = await startUpdate();
+  market.back();
+  expect(market.where()).toBe('/pages');
+  market.forward();
+  const select = await screen.findByRole<HTMLButtonElement>('button', { name: '全选本页' });
+  fireEvent.click(select);
+  const update = screen.getByRole<HTMLButtonElement>('button', { name: /更新所选/ });
+  expect(update.getAttribute('aria-busy')).toBe('true');
+  expect(select.disabled).toBe(true);
+  fireEvent.click(update);
+  expect(restCalls().filter(r => r.path === '/api/marketplace/update')).toHaveLength(1);
+  await act(async () => result.resolve({ ok: true, message: '更新成功' }));
+  expect(await main().findByText('已更新的包说明')).toBeTruthy();
+  expect(main().getByText('更新成功')).toBeTruthy();
+});
+
+it.each(['安装', '卸载'])('%s期间离开再回市场，回执到达前不能重复操作', async label => {
+  const installing = label === '安装';
+  const pending = deferred<unknown>();
+  const path = `/api/marketplace/${installing ? 'install' : 'uninstall'}`;
+  const name = 'pkg-a';
+  const list = { packages: [installing ? pkg(name) : marketRow(name)], total: 1 };
+  app = await renderApp(
+    ['/pages', '/market'],
+    {},
+    {
+      [first]: list,
+      [`${first}&fresh=1`]: list,
+      [`/api/marketplace/depgraph?name=pkg-a${installing ? '&version=1.0.0' : ''}`]: emptyGraph(name),
+      [path]: () => pending.promise,
+    },
+  );
+  const button = () => main().findByRole<HTMLButtonElement>('button', { name: label });
+  fireEvent.click(await button());
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: label }));
+  expect(restCalls().filter(r => r.path === path)).toHaveLength(1);
+  app.back();
+  expect(app.where()).toBe('/pages');
+  app.forward();
+  expect((await button()).disabled).toBe(true);
+  await act(async () => pending.resolve({ ok: true, message: '包操作完成' }));
+  expect(await screen.findByText('包操作完成')).toBeTruthy();
+  expect((await button()).disabled).toBe(false);
+});

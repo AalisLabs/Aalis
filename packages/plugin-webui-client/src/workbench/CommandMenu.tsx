@@ -20,11 +20,14 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   const begin = useLatestRequest();
   const listId = useId();
   const [listing, setListing] = useState<Listing>();
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState<string>();
+  const matches = (prefix: string) => text !== '' && text.startsWith(prefix);
+  if (dismissed !== undefined && (!matches(dismissed) || (listing && listing.prefix !== dismissed)))
+    setDismissed(undefined);
   /** 选中的一项：打的字变了回到第一项 */
   const [pick, setPick] = useState({ query: '', index: 0 });
   const prefix = listing?.prefix ?? '';
-  const asking = sessionId !== undefined && text !== '' && text.startsWith(prefix);
+  const asking = sessionId !== undefined && matches(prefix);
   const [version, refresh] = useReducer(n => n + 1, 0);
 
   useEffect(() => {
@@ -43,7 +46,6 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   useLayoutEffect(() => {
     if (!asking) return;
     setListing(last => last && { ...last, commands: [] });
-    setDismissed(false);
     const current = begin();
     const accept = (result?: Listing) => {
       if (current()) setListing(result);
@@ -54,7 +56,7 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
   const query = lower(text.slice(prefix.length));
   const leading: Entry[] = [];
   const rest: Entry[] = [];
-  if (asking && listing && !dismissed) {
+  if (asking && listing && dismissed === undefined) {
     for (const entry of listing.commands) {
       const position = lower(entry.name).indexOf(query);
       if (position === 0) leading.push(entry);
@@ -72,7 +74,7 @@ export function useCommandMenu(sessionId: string | undefined, text: string, setT
     if (found.length === 0) return false;
     if (event.key === 'Tab' || (event.key === 'Enter' && lower(found[index].name) !== query)) {
       if (event.key !== 'Enter' || !event.repeat) complete(found[index]);
-    } else if (event.key === 'Escape') setDismissed(true);
+    } else if (event.key === 'Escape') setDismissed(prefix);
     else if (!moveOption(event.key, index, found.length, optionId, i => setPick({ query, index: i }))) return false;
     event.preventDefault();
     return true;

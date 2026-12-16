@@ -81,7 +81,7 @@ export function dependencyText(field: Field, value: unknown): string | undefined
 /** 一行可选项依赖的那一行（同一实例里的 dependsOn）：取它的生效值，没有时取它此刻实际在用的值；那一行不在这一组里时没有 */
 export function dependencyOf(rows: readonly Row[], row: Row): Dependency | undefined {
   const key = row.field.session.dependsOn;
-  const other = rows.find(candidate => candidate.plugin === row.plugin && candidate.key === key);
+  const other = key === undefined ? undefined : rows.find(r => r.plugin === row.plugin && r.key === key);
   return other && { label: other.field.label, value: dependencyText(other.field, currentValue(other)) };
 }
 
@@ -120,26 +120,11 @@ export function staticOptions(field: Field): Option[] {
 /** 成员的名字：字符串的项，重名的只留一个（界面按名字列出） */
 const memberNames = (value: unknown): string[] => [...new Set(strings(value))];
 
-/** 可选项接口另给的 others：名字不是字符串或一个成员都没有时没有 */
-export function parseOthers(body: unknown): Others | undefined {
-  const others = isRecord(body) && isRecord(body.others) ? body.others : undefined;
-  const members = memberNames(others?.members);
-  return typeof others?.label === 'string' && members.length > 0 ? { label: others.label, members } : undefined;
-}
-
-/** 可选项接口另给的 labels：认得、但这次不在可选项里的取值的名字（如别的模型才有的思考档位）；不是可选项 */
-export function parseNames(body: unknown): Option[] {
-  const labels = isRecord(body) && isRecord(body.labels) ? body.labels : {};
-  return Object.entries(labels).flatMap(([value, label]) =>
-    typeof label === 'string' ? [{ key: value, label, value }] : [],
-  );
-}
-
 /**
  * 可选项接口（/api/models/:service）的回应：模型服务给 providers（每个模型带提供它的插件实例 id，即 contextId，与它的能力），分组等给 details
  * （标了 default 的是没设时生效的那一项，标了 all 的代表其余全部，带成员的另有 members），其余给 models 的名字列表
  */
-export function parseOptions(models: boolean, body: unknown): Option[] {
+export function parseOptions(models: boolean, body: unknown) {
   if (!isRecord(body)) throw new Error(tr('optionsMalformed'));
   const list = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).filter(isRecord) : undefined);
   if (models) {
@@ -152,37 +137,48 @@ export function parseOptions(models: boolean, body: unknown): Option[] {
     });
     const counts = new Map<string, number>();
     for (const { model } of entries) counts.set(model, (counts.get(model) ?? 0) + 1);
-    return entries.map(({ provider, model, label, capabilities }) => ({
+    const options: Option[] = entries.map(({ provider, model, label, capabilities }) => ({
       key: modelKey(provider, model),
       label: counts.get(model) !== 1 ? tr('modelWithProvider', { model, provider: label }) : model,
       value: { provider, model },
       capabilities,
     }));
+    return { options, names: [], others: undefined };
   }
   const details = list('details');
-  if (details) {
-    return details.flatMap(entry => {
-      if (typeof entry.value !== 'string') return [];
-      const members = memberNames(entry.members);
-      const { group } = entry;
-      return [
-        {
-          key: entry.value,
-          label: typeof entry.label === 'string' ? entry.label : entry.value,
-          value: entry.value,
-          ...(entry.default === true ? { isDefault: true } : {}),
-          ...(entry.all === true ? { all: true } : {}),
-          ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
-          ...(members.length > 0 ? { members } : {}),
-          ...(isRecord(group) && typeof group.id === 'string' && typeof group.label === 'string'
-            ? { group: { id: group.id, label: group.label } }
-            : {}),
-        },
-      ];
-    });
-  }
-  const names = strings(body.models);
-  return names.map(name => ({ key: name, label: name, value: name }));
+  const options: Option[] = details
+    ? details.flatMap(entry => {
+        if (typeof entry.value !== 'string') return [];
+        const members = memberNames(entry.members);
+        const { group } = entry;
+        return [
+          {
+            key: entry.value,
+            label: typeof entry.label === 'string' ? entry.label : entry.value,
+            value: entry.value,
+            ...(entry.default === true ? { isDefault: true } : {}),
+            ...(entry.all === true ? { all: true } : {}),
+            ...(typeof entry.description === 'string' ? { description: entry.description } : {}),
+            ...(members.length > 0 ? { members } : {}),
+            ...(isRecord(group) && typeof group.id === 'string' && typeof group.label === 'string'
+              ? { group: { id: group.id, label: group.label } }
+              : {}),
+          },
+        ];
+      })
+    : strings(body.models).map(name => ({ key: name, label: name, value: name }));
+  // labels 给出本次选项以外的取值名称，只用于显示。
+  const labels = isRecord(body.labels) ? body.labels : {};
+  const names = Object.entries(labels).flatMap(([value, label]) =>
+    typeof label === 'string' ? [{ key: value, label, value }] : [],
+  );
+  const others = isRecord(body.others) ? body.others : undefined;
+  const members = memberNames(others?.members);
+  return {
+    options,
+    names,
+    others: typeof others?.label === 'string' && members.length > 0 ? { label: others.label, members } : undefined,
+  };
 }
 
 /** 两个取值一样没有：值为 undefined 的键当作没有（JSON 丢掉它们） */
@@ -206,17 +202,16 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export function authorDefault(
   field: Field,
   value: unknown,
-  options: readonly Option[] = staticOptions(field),
-): { isDefault: boolean; note?: string } | undefined {
+): { isDefault: boolean; note?(options: readonly Option[]): string } | undefined {
   if (field.secret === true) return undefined;
   if (field.default === undefined) {
     if (field.required) return undefined;
-    if (value !== undefined) return { isDefault: false, note: tr('defaultIs', { value: tr('defaultNone') }) };
+    if (value !== undefined) return { isDefault: false, note: () => tr('defaultIs', { value: tr('defaultNone') }) };
     const unset = field.session?.unset;
-    return { isDefault: true, note: unset === undefined ? undefined : tr('unsetIs', { unset }) };
+    return { isDefault: true, note: unset === undefined ? undefined : () => tr('unsetIs', { unset }) };
   }
   if (value === undefined || sameValue(value, field.default)) return { isDefault: true };
-  return { isDefault: false, note: tr('defaultIs', { value: formatValue(field, field.default, options) }) };
+  return { isDefault: false, note: options => tr('defaultIs', { value: formatValue(field, field.default, options) }) };
 }
 
 export function findOption(field: Field, options: readonly Option[], value: unknown) {

@@ -847,6 +847,7 @@ describe('右侧面板与会话头', () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([userMessage('u1', '在吗'), data]) }, PLUGINS);
     const meter = await main().findByRole('button', { name: '上下文已用 72%' });
     expect(meter.dataset.tone).toBe('warning');
+    expect(meter.title).toBe('上下文已用 72%，到 70% 自动压缩');
     fireEvent.click(meter);
     expect(app.where()).toBe('/s/s1/usage');
     const table = within(panel().getByRole('table', { name: '上下文用量' }));

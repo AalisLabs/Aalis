@@ -26,7 +26,8 @@ export function useSessionSelection(rows: readonly SessionSummary[], action: 'ar
     onChange,
     rowLabel: (s: SessionSummary) => s.title,
     actions: (keys: string[]) => {
-      const chosen = rows.filter(s => keys.includes(s.id));
+      const selectedKeys = new Set(keys);
+      const chosen = rows.filter(s => selectedKeys.has(s.id));
       return (
         <>
           <Button

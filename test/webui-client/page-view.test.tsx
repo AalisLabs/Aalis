@@ -1126,3 +1126,37 @@ it('重载时保留声明相同的动作表单和输入，声明变化时关闭�
   fireEvent.click(main().getByRole('button', { name: '设置刷新间隔' }));
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '间隔（分）' }).value).toBe('');
 });
+
+it('只有长文本列时用第一列链接详情，其余列可展开', async () => {
+  const page: DeclarativePageView = {
+    ...JOBS,
+    content: [
+      {
+        type: 'table',
+        id: 'list',
+        rowKey: 'id',
+        columns: [
+          { key: 'text', label: '摘要', kind: 'long-text' },
+          { key: 'more', label: '备注', kind: 'long-text' },
+        ],
+        detail: [{ type: 'markdown', id: 'log', label: '日志' }],
+      },
+    ],
+  };
+  app = await renderApp(
+    pagePath(page),
+    {},
+    {
+      '/api/pages': { pages: [page] },
+      [dataPath(page, 'list')]: data([{ id: 'a', text: '每周计划', more: '补充' }]),
+      [dataPath(page, 'log', { rowKey: 'a' })]: data('完整记录'),
+    },
+  );
+  const link = await screen.findByRole('link', { name: '每周计划' });
+  expect(link.querySelector('button')).toBeNull();
+  const more = screen.getByRole('button', { name: '补充' });
+  fireEvent.click(more);
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(link);
+  expect(await screen.findByText('完整记录')).toBeTruthy();
+});

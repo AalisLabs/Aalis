@@ -14,7 +14,7 @@ import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { text, tr } from '../language';
 import { LayoutError, matchesPage, pageName, usePages } from '../pages/registry';
-import { useHost, usePluginNames } from '../plugins/list';
+import { useHost, usePlugins } from '../plugins/list';
 import { useLatestRequest } from '../requests';
 import { useScrollToHash } from '../routes';
 import { t } from '../texts';
@@ -48,7 +48,7 @@ export function AppearanceSection() {
 
 /** 主题出自哪：内置、导入，或提供它的插件 */
 function useOrigin(): (entry: ThemeEntry) => string | undefined {
-  const { instances } = usePluginNames();
+  const { instances } = usePlugins();
   return ({ origin }) =>
     origin.kind === 'builtin'
       ? undefined
@@ -287,7 +287,7 @@ function useOrder() {
   const { pages, layout, changeLayout } = usePages();
   const host = useHost();
   const toast = useToast();
-  const { instances } = usePluginNames();
+  const { instances } = usePlugins();
   const change = (operation: LayoutOperation, label: string) =>
     void changeLayout(operation).catch((err: Error) =>
       toast({ kind: 'danger', text: tr('actionFailed', { action: label, error: err.message }), source: host }),

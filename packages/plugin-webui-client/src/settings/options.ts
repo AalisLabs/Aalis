@@ -1,6 +1,6 @@
 import { usePlugins } from '../plugins/list';
 import { useJson } from '../rest';
-import { type Field, isModelField, parseNames, parseOptions, parseOthers, staticOptions } from './field';
+import { type Field, isModelField, parseOptions, staticOptions } from './field';
 
 // 字段的可选项：静态选项在前，动态来源（dynamicOptions 指向的服务，模型字段是模型服务）的接在后面，重复的不再列。
 // 可选项依赖另一项的（设置项的 dependsOn），取的时候带上那一项的取值写成的 dependency（field.ts 的 dependencyText）
@@ -14,12 +14,8 @@ function sourceOf(field: Field, dependency: string | undefined): string | undefi
   return path === undefined || dependency === undefined ? path : `${path}?dependency=${encodeURIComponent(dependency)}`;
 }
 
-const parseModelOptions = (body: unknown) => ({ options: parseOptions(true, body), names: [], others: undefined });
-const parseOtherOptions = (body: unknown) => ({
-  options: parseOptions(false, body),
-  names: parseNames(body),
-  others: parseOthers(body),
-});
+export const parseModelOptions = (body: unknown) => parseOptions(true, body);
+const parseOtherOptions = (body: unknown) => parseOptions(false, body);
 
 /**
  * 插件列表更新或模型服务重新探测之后重取，dependency（可选项依赖的那一项的取值写成的文字）变了也重取。loaded：没有动态来源，

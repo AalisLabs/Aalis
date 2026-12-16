@@ -1,7 +1,7 @@
 import { clipForCard, paramsForCard, sanitizeForCard } from '@aalis/api-approval';
 import type { TextRef } from '@aalis/schema-i18n';
 import { FilePen, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react';
-import { TaskFoot, taskTone, useTaskStatusText } from '../background/Background';
+import { failureText, TaskFoot, taskTone, useTaskStatusText } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
 import { DiffView } from '../components/DiffView';
@@ -55,8 +55,7 @@ function settlementText({ state, source, at, by, forTurn }: Settlement): string 
   return state === 'cancelled' ? tr('settledCancelled', { reason, time }) : tr('settledAsDenied', { reason, time });
 }
 
-function summaryOf(item: ToolCallItem): string {
-  const display = displayOf(item);
+function summaryOf(item: ToolCallItem, display: ToolCallItem['display']): string {
   if (display?.kind === 'command') {
     const { head, omitted, tail } = clipForCard(display.command.split('\n')[0], SUMMARY_LIMIT);
     return omitted === 0 ? tr('toolRun', { command: head }) : tr('toolRunClipped', { head, count: omitted, tail });
@@ -68,13 +67,6 @@ function summaryOf(item: ToolCallItem): string {
     return edits ? tr('toolEdit', { path }) : tr('toolWrite', { path });
   }
   return tr('toolCall', { tool: sanitizeForCard(item.name) });
-}
-
-/** 失败写成一句：命令的退出码不为 0 时写退出码，其余写「失败」 */
-function failureOf(item: ToolCallItem): string {
-  const display = displayOf(item);
-  const code = display?.kind === 'command' ? display.exitCode : undefined;
-  return code ? tr('exitCode', { code }) : tr('failed');
 }
 
 /** 按展示种类选的图标，没声明的是通用调用 */
@@ -94,10 +86,11 @@ export function ToolCall({ item, sessionId, open, onToggle, openLog }: ToolCallP
   const task = item.taskId === undefined ? undefined : tasks?.get(item.taskId);
   const generating = item.status === 'generating';
   const waiting = awaitingApproval(item);
-  const Icon = TOOL_ICONS[kindOf(item)];
+  const display = displayOf(item);
+  const Icon = TOOL_ICONS[kindOf(display)];
   const parts = [
     item.settlement && settlementText(item.settlement),
-    item.status === 'failed' && failureOf(item),
+    item.status === 'failed' && failureText(display?.kind === 'command' ? display.exitCode : undefined),
     item.status === 'aborted' && tr('stopped'),
     item.sentToRoom && tr('sentToRoom'),
     !task && item.status === 'completed' && item.durationMs !== undefined && duration(item.durationMs),
@@ -115,12 +108,12 @@ export function ToolCall({ item, sessionId, open, onToggle, openLog }: ToolCallP
         onClick={onToggle}
       >
         <Icon aria-hidden />
-        <span className="tool-line-text">{summaryOf(item)}</span>
+        <span className="tool-line-text">{summaryOf(item, display)}</span>
         <LineStatus tone={tone} busy={busy} status={status} task={waiting || busy ? undefined : task} />
       </button>
       {task && <TaskFoot task={task} onOutput={() => openLog(task.id)} />}
       {item.canBackground && <MoveToBackground sessionId={sessionId} callId={item.itemId} />}
-      {open && !generating && <ToolDetails item={item} />}
+      {open && !generating && <ToolDetails item={item} display={display} />}
     </div>
   );
 }
@@ -170,8 +163,7 @@ function LineStatus({ tone, busy, status, task }: LineStatusProps) {
   );
 }
 
-function ToolDetails({ item }: { item: ToolCallItem }) {
-  const display = displayOf(item);
+function ToolDetails({ item, display }: { item: ToolCallItem; display: ToolCallItem['display'] }) {
   const output = item.output ?? item.result ?? (item.notExecuted ? tr('notExecuted') : undefined);
   return (
     <div className="tool-details">

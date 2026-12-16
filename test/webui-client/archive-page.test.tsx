@@ -15,6 +15,7 @@ import {
   placeIn,
   renderApp,
   room,
+  server,
   setupDesktop,
   setupDialogs,
   summary,
@@ -312,4 +313,20 @@ it('六千条会话共用一份工作区区分段，工作区列表变化后按�
   expect([...labels]).toEqual(['项目（group0）']);
   expect(root).toHaveBeenCalledTimes(1);
   expect(placeText(place, [HOME_WORKSPACE, projects[0]])).toBe('项目');
+});
+
+it('筛选到的工作区与日期没有剩余会话时仍列出所选名称', async () => {
+  const dates = DATES.slice();
+  app = await renderApp('/archive', { 'sessions/list': serve(ARCHIVED, dates) });
+  choose(screen.getByRole('combobox', { name: '所在' }), 'proj');
+  choose(screen.getByRole('combobox', { name: '最后一次对话' }), '昨天');
+  const labels = () => ['所在', '最后一次对话'].map(name => screen.getByRole('combobox', { name }).textContent);
+  const selected = labels();
+  expect(selected[0]).toContain('proj');
+  expect(selected[1]).toContain('昨天');
+  dates.splice(1, 1);
+  await act(async () =>
+    server().notify('sessions/changed', { groups: [], workspaces: WORKSPACES, upserts: [], removes: ['a2'] }),
+  );
+  expect(labels()).toEqual(selected);
 });

@@ -6,7 +6,6 @@ import type { Item, TimelineItem } from './live-session';
 // MIT 发布），两份由 test/architecture/tool-call-fold-parity.test.ts 钉住
 
 type ToolCallItem = Item<'tool-call'>;
-type Display = NonNullable<ToolCallItem['display']>;
 /** 一段里的条目：回合条目不在段里 */
 type Entry = Exclude<TimelineItem, Item<'turn'>>;
 
@@ -14,9 +13,9 @@ type Entry = Exclude<TimelineItem, Item<'turn'>>;
 type Row = { item: Entry } | { group: ToolCallItem[] };
 
 /** 认得的展示：种类按加法扩展，服务端比客户端新时会发来认不出的种类，当没声明 */
-export function displayOf({ display }: ToolCallItem): Display | undefined {
-  return display?.kind === 'command' || display?.kind === 'file-change' ? display : undefined;
-}
+export const displayOf = ({ display }: ToolCallItem) =>
+  display?.kind === 'command' || display?.kind === 'file-change' ? display : undefined;
+export const kindOf = (display: ToolCallItem['display']) => display?.kind ?? 'generic';
 
 /** 等人批准的调用要在时间线上单独占一行 */
 export const awaitingApproval = (
@@ -63,20 +62,19 @@ const KIND_COUNTS = {
   'file-change': 'callKindFileChange',
   generic: 'callKindOther',
 } as const;
-export const kindOf = (call: ToolCallItem) => displayOf(call)?.kind ?? 'generic';
 
-export function groupSummary(calls: readonly ToolCallItem[]): string {
+export function groupSummary(calls: readonly ToolCallItem[]) {
   const counts = new Map<keyof typeof KIND_COUNTS, number>();
   for (const call of calls) {
-    const kind = kindOf(call);
+    const kind = kindOf(displayOf(call));
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
   const count = calls.length;
   if (counts.size > 1) {
-    return tr('callsMixed', { count, kinds: [...counts].map(([kind, n]) => t(KIND_COUNTS[kind], { count: n })) });
+    const kinds = [...counts].map(([kind, n]) => t(KIND_COUNTS[kind], { count: n }));
+    return { kind: 'generic' as const, summary: tr('callsMixed', { count, kinds }) };
   }
   const [kind] = counts.keys();
-  if (kind === 'command') return tr('callsCommands', { count });
-  if (kind === 'file-change') return tr('callsFileChanges', { count });
-  return tr('callsTools', { count });
+  const label = kind === 'command' ? 'callsCommands' : kind === 'file-change' ? 'callsFileChanges' : 'callsTools';
+  return { kind, summary: tr(label, { count }) };
 }

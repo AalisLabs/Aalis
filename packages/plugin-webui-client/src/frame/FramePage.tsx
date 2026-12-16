@@ -17,7 +17,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { text, tr } from '../language';
 import { packedTexts } from '../language-provider';
-import { useHost, usePluginNames } from '../plugins/list';
+import { useHost, usePlugins } from '../plugins/list';
 import { isRecord, pageBase, useJson } from '../rest';
 import { paths } from '../routes';
 import { formatValue } from '../settings/field';
@@ -62,13 +62,13 @@ function parseTexts(body: unknown): FrameTexts {
 }
 
 export function FramePage({ page, sessionId, reloads, reload }: FramePageProps) {
-  const names = usePluginNames();
+  const { instances } = usePlugins();
   // IPv6 字面地址写不进框架响应头里的来源：不挂框架，也不取字典
   const ipv6 = location.hostname.startsWith('[');
   return (
     <div className="frame-page">
       <p className="frame-source">
-        {tr('frameSource', { plugin: names.instances.get(page.instance)?.label ?? page.instance })}
+        {tr('frameSource', { plugin: instances.get(page.instance)?.label ?? page.instance })}
       </p>
       {ipv6 ? (
         <EmptyState title={tr('frameNeedsHostName')} />

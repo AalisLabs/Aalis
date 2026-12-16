@@ -106,7 +106,7 @@ export const editKey = (item: Pick<Row, 'plugin' | 'key'>) => `${item.plugin}/${
  * 新会话页按工作区取会话将继承的设置（layer/get 带 newSession）。每次打开工作区都有一份独立草稿，改动只在页面上
  * 标为出自本会话，恢复继承即去掉。创建会话的回执到达后，调用方把发起请求时的那份草稿写进新会话。
  */
-export function useNewSessionSettings(place: string | undefined) {
+export function useNewSessionSettings(place: string | undefined, target: string | undefined) {
   const { settings } = useFeatures();
   const request = useMemo(
     () =>
@@ -117,7 +117,8 @@ export function useNewSessionSettings(place: string | undefined) {
     [settings, place],
   );
   const { value: result, error, retry } = useSessionQuery(request);
-  const draft = useMemo(() => ({ edits: new Map<string, SettingEdit>(), keys: new Set<string>() }), [place]);
+  // 默认工作区的键可能晚于创建请求到达，同一目标始终编辑这份草稿。
+  const draft = useMemo(() => ({ edits: new Map<string, SettingEdit>(), keys: new Set<string>() }), [target]);
   // 重发复用已写过设置的会话时，必须等本工作区的行到达，才能区分恢复继承与字段已撤下。
   const waiting = useRef<(error?: Error) => void>(undefined);
   const { status } = useConnectionState(useSessionClient());

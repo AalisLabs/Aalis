@@ -151,6 +151,9 @@ export const archiveDates = (...months: number[]): DateGroup[] => [
   },
 ];
 
+export const childrenOf = (p: ListParams, children: Record<string, SessionSummary[]>) =>
+  p.parentId ? (children[p.parentId] ?? []).filter(s => s.archived === p.archived) : [];
+
 /** 假的 sessions/list：按参数取用例给的那一组，一页回完；工作区缺省只有默认工作区 */
 export function lists(
   pick: (params: ListParams) => SessionSummary[],

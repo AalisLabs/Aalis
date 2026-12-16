@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, RotateCw } from 'lucide-react';
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { Select } from '../components/Select';
@@ -70,12 +70,11 @@ export function FieldInput(props: FieldInputProps) {
   if (field.type === 'boolean') {
     return <input {...common} type="checkbox" checked={value === true} onChange={e => onChange(e.target.checked)} />;
   }
-  if (isModelField(field) || field.type === 'select' || field.type === 'multiselect') {
-    if (!options) return <OwnOptions {...props} />;
-    if (isModelField(field)) return <ModelInput {...props} options={options} />;
-    if (field.type === 'select') return <Choices {...props} options={options} />;
-    return <MultiInput {...props} options={options} />;
-  }
+  let Choice: ComponentType<ChoiceProps> | undefined;
+  if (field.type === 'select') Choice = Choices;
+  else if (field.type === 'multiselect') Choice = MultiInput;
+  else if (isModelField(field)) Choice = ModelInput;
+  if (Choice) return options ? <Choice {...props} options={options} /> : <OwnOptions {...props} />;
   if (field.type === 'number') return <NumberInput {...props} />;
   if (field.type === 'list' || field.type === 'map') return <LinesInput {...props} />;
   const text = value === undefined || value === null || typeof value === 'object' ? '' : String(value);
@@ -408,10 +407,10 @@ function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) 
         value={typed?.text ?? (typeof value === 'number' ? String(value) : '')}
         placeholder={placeholder}
         onChange={e => {
-          const next = e.target.value;
-          const number = Number(next.trim());
-          const parsed = next.trim() === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE;
-          setTyped({ text: next, value: parsed });
+          const next = e.target.value.trim();
+          const number = Number(next);
+          const parsed = next === '' ? undefined : Number.isFinite(number) ? number : UNREADABLE;
+          setTyped({ text: e.target.value, value: parsed });
           onChange(parsed);
         }}
       />
@@ -422,13 +421,13 @@ function NumberInput({ value, onChange, common, placeholder }: FieldInputProps) 
 
 /** 编辑框里的文字读回列表或映射；读不出（映射格式错误或键重复）时抛错，原因给人看 */
 function fromText(field: Field, text: string): string[] | Record<string, string> {
-  const lines = text.split('\n').filter(line => line.trim() !== '');
-  if (field.type === 'list') return lines.map(line => line.trim());
+  const lines = text.split('\n');
+  if (field.type === 'list') return lines.map(line => line.trim()).filter(Boolean);
   const entries = new Map<string, string>();
-  for (const line of lines) {
+  for (const line of lines.filter(line => line.trim())) {
     const at = line.indexOf('=');
-    if (at <= 0) throw new Error(tr('mapLineInvalid', { line }));
-    const key = line.slice(0, at).trim();
+    const key = at < 0 ? '' : line.slice(0, at).trim();
+    if (!key) throw new Error(tr('mapLineInvalid', { line }));
     if (entries.has(key)) throw new Error(tr('mapDuplicateKey', { key }));
     entries.set(key, line.slice(at + 1).trim());
   }

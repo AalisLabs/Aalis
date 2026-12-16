@@ -111,14 +111,13 @@
   color: var(--color-text-3);
 }
 
-.list-item-action {
+.list-item-action,
+.list-item-menu {
   display: flex;
   padding-right: var(--space-1);
 }
 
 .list-item-menu {
-  display: flex;
-  padding-right: var(--space-1);
   visibility: hidden;
 }
 

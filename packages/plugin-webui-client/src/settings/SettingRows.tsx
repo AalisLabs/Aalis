@@ -50,11 +50,11 @@ export function SettingRows(props: SettingRowsProps) {
   const line = (row: Row, plugin?: string) => {
     const key = editKey(row);
     const multi = row.field.type === 'multiselect' && props.multi ? (props.multi.get(key) ?? null) : undefined;
-    const isDefault = authored
-      ? authorDefault(row.field, row.value)?.isDefault
-      : global &&
-        (row.source === 'global' || row.source === 'default') &&
-        authorDefault(row.field, row.effective)?.isDefault === true;
+    const fallback =
+      global && (own || row.source === 'global' || row.source === 'default')
+        ? authorDefault(row.field, own ? row.value : row.effective)
+        : undefined;
+    const isDefault = fallback?.isDefault;
     const showDefault = authored && isDefault === false;
     const reset = global ? tr('resetDefault') : tr('resetInherit');
     const resettable = authored ? showDefault : (row.source === layer && !isDefault) || invalid(row);
@@ -68,7 +68,7 @@ export function SettingRows(props: SettingRowsProps) {
         value={row.effective}
         source={isDefault ? tr('sourceDefault') : undefined}
         note={note(row)}
-        defaultNote={showDefault ? options => authorDefault(row.field, row.value, options)?.note : undefined}
+        defaultNote={showDefault ? fallback?.note : undefined}
         reset={resettable ? reset : undefined}
         dependency={dependencyOf(rows, row)}
         unset={unsetOf(row, authored)}

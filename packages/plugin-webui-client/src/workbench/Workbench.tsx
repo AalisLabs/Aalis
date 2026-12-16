@@ -122,7 +122,7 @@ const NewSessionPage = memo(function NewSessionPage({
   const created = useRef<Array<{ asked?: string; place?: string; id: string; written: Map<string, SettingEdit> }>>([]);
   const shell = useShell();
   const place = target ?? home;
-  const settings = useNewSessionSettings(place);
+  const settings = useNewSessionSettings(place, target);
   const stillHere = useStillHere();
   useEffect(
     () =>
@@ -139,7 +139,7 @@ const NewSessionPage = memo(function NewSessionPage({
       made = { asked: target, place: session.place?.key, id: session.id, written: new Map() };
       created.current.push(made);
     }
-    if (made.written.size && !settings.rows) await settings.waitForRows();
+    if (made.written.size && (!settings.rows || settings.error)) await settings.waitForRows();
     try {
       await writeEdits(client, made.id, settings.draft, made.written);
       await client.request('turn/send', { sessionId: made.id, content, attachments });
@@ -464,7 +464,7 @@ function SessionView({ sessionId, tab, panel }: SessionAddress) {
               <Queued queue={live.queue} />
               <Composer
                 sessionId={sessionId}
-                send={send}
+                send={live.snapshotId ? send : undefined}
                 onStop={canStop ? stop : undefined}
                 switches={
                   settings.rows && (

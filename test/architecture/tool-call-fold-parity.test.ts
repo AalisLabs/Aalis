@@ -215,7 +215,7 @@ describe('工具调用的收起规则：WebUI 与终端同一条', () => {
     for (const [chain, render] of LANGUAGES) {
       setLanguage({ chain, timeZone: 'UTC', packs: new Map() });
       expect(groupsOf(cliRows).map(calls => render(cli.groupSummary(calls)))).toEqual(
-        webGroups.map(calls => webui.groupSummary(calls)),
+        webGroups.map(calls => webui.groupSummary(calls).summary),
       );
     }
   });

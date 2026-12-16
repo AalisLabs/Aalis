@@ -10,9 +10,9 @@ type HoldingsParams = SessionMethodParams<'sessions/holdings'>;
 
 /**
  * 确认框里的一行：挂上时与 params 换了内容时请求一次，换了内容或卸下之后才回来的不用；没有会一起停掉的不显示，请求失败写明
- * 列不出与原因。withChildren 为 false 时不列子会话（取消登记工作区的说明里已经数进了会话数）
+ * 列不出与原因。取消登记时不列子会话（取消登记工作区的说明里已经数进了会话数）
  */
-export function HoldingsLine({ params, withChildren }: { params: HoldingsParams; withChildren: boolean }) {
+export function HoldingsLine({ params }: { params: HoldingsParams }) {
   const client = useSessionClient();
   // 按内容认是不是同一个对象：调用方每次渲染都可以新建 params
   const key = JSON.stringify(params);
@@ -20,13 +20,13 @@ export function HoldingsLine({ params, withChildren }: { params: HoldingsParams;
 
   useEffect(() => {
     let stale = false;
-    client.request('sessions/holdings', JSON.parse(key) as HoldingsParams).then(
+    const request = JSON.parse(key) as HoldingsParams;
+    client.request('sessions/holdings', request).then(
       ({ children, items }) => {
         if (stale) return;
-        const parts = [
-          ...(withChildren && children > 0 ? [{ label: tr('holdingsChildren'), count: children }] : []),
-          ...items,
-        ].map(item => tr('holdingsItem', item));
+        if ('sessionIds' in request && children > 0)
+          items = [{ label: tr('holdingsChildren'), count: children }, ...items];
+        const parts = items.map(item => tr('holdingsItem', item));
         setLine({ key, text: parts.length > 0 ? tr('deleteHoldings', { items: listText(parts) }) : undefined });
       },
       (err: unknown) => {
@@ -36,7 +36,7 @@ export function HoldingsLine({ params, withChildren }: { params: HoldingsParams;
     return () => {
       stale = true;
     };
-  }, [client, key, withChildren]);
+  }, [client, key]);
 
   // 换了内容、这一次的回应还没到时不显示上一次的
   const text = line?.key === key ? line.text : undefined;

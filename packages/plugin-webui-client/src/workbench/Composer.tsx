@@ -94,7 +94,7 @@ interface ComposerProps {
   /** 草稿按它存，首页的新会话是 NEW_SESSION */
   sessionId: string;
   /** 发出一条消息；成功后清空输入，失败时原因写在输入框下面 */
-  send(content: string, attachments: OutgoingAttachment[], forward: (id: string) => void): Promise<void>;
+  send?(content: string, attachments: OutgoingAttachment[], forward: (id: string) => void): Promise<void>;
   /** 回合在跑：停止这一轮 */
   onStop?: () => void;
   /** 输入框左下的快捷切换 */
@@ -132,7 +132,8 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   const commandMenu = useCommandMenu(disabled || sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
   const content = text.trim();
   const empty = !content && files.length === 0;
-  const ready = files.every(file => file.attachment !== undefined);
+  const submitMessage =
+    !disabled && !busy && !empty && files.every(file => file.attachment !== undefined) ? send : undefined;
 
   const add = (list: Iterable<File>) => {
     const added = [...list];
@@ -156,10 +157,10 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
   };
 
   const submit = () => {
-    if (disabled || busy || empty || !ready) return;
+    if (!submitMessage) return;
     const sentIds = new Set(files.map(file => file.id));
     void sendDraft(async () => {
-      await send(
+      await submitMessage(
         content,
         files.map(file => file.attachment as OutgoingAttachment),
         id => {
@@ -287,7 +288,7 @@ export function Composer({ sessionId, send, onStop, switches }: ComposerProps) {
             {tr('stop')}
           </Button>
         ) : (
-          <Button variant="primary" type="submit" icon={ArrowUp} busy={busy} disabled={disabled || empty || !ready}>
+          <Button variant="primary" type="submit" icon={ArrowUp} busy={busy} disabled={!submitMessage}>
             {tr('send')}
           </Button>
         )}

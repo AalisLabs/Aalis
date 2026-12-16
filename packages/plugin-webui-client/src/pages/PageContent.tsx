@@ -96,8 +96,11 @@ function useSelection(componentId: string) {
   const list = query ? `${pathname}?${query}` : pathname;
   return {
     selected,
-    /** 选中一行的链接与是否替换当前这条历史 */
-    linkOf: (rowKey: string) => ({ to: hrefOf(rowKey), replace: open }),
+    linkOf: (rowKey: string) => ({
+      to: hrefOf(rowKey),
+      replace: open,
+      'aria-current': rowKey === selected || undefined,
+    }),
     select: (rowKey: string) => navigate(hrefOf(rowKey), { replace: open }),
     close: () => goBack(list),
   };
@@ -143,7 +146,7 @@ function MasterDetail({
 
 // ----- 表格 -----
 
-/** 选中链接放在哪一列：先找写字的列；链接、文件与长文本本身就是控件，图片没有字，最后才用 */
+/** 选中链接放在哪一列：先找写字的列，再找图片，最后用长文本的一行摘要 */
 const TEXTUAL = new Set([undefined, 'text', 'code', 'time', 'countdown', 'status']);
 
 function TableBlock({ component, target }: { component: Of<'table'>; target?: ActionTarget }) {
@@ -158,7 +161,8 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
   const linkColumn = detail
     ? (component.columns.find(column => column.primary && TEXTUAL.has(column.kind)) ??
       component.columns.find(column => TEXTUAL.has(column.kind)) ??
-      component.columns.find(column => column.kind === 'image'))
+      component.columns.find(column => column.kind === 'image') ??
+      component.columns.find(column => column.kind === 'long-text'))
     : undefined;
   // 窄时只留 primary 的列：都没标时留第一列，选中用的链接列总留着
   const marked = component.columns.some(column => column.primary);
@@ -184,19 +188,17 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
       render:
         column === linkColumn
           ? row => (
-              <Link
-                {...selection.linkOf(keyOf(row))}
-                className="page-select"
-                aria-current={keyOf(row) === selection.selected || undefined}
-              >
-                {cell(row)}
+              <Link {...selection.linkOf(keyOf(row))} className="page-select">
+                {column.kind === 'long-text' ? (
+                  <span className="page-summary">{cellText(row[column.key])}</span>
+                ) : (
+                  cell(row)
+                )}
               </Link>
             )
           : cell,
     };
   });
-  const selectedRow =
-    selection.selected === undefined ? undefined : rows.find(row => keyOf(row) === selection.selected);
   const { rowActions } = component;
   const table = (
     <Table
@@ -209,11 +211,13 @@ function TableBlock({ component, target }: { component: Of<'table'>; target?: Ac
       rowActions={
         rowActions?.length ? row => <RowActions entries={rowActions} target={{ rowKey: keyOf(row), row }} /> : undefined
       }
-      current={selectedRow ? selection.selected : undefined}
+      current={selection.selected}
       onRowClick={detail ? row => selection.select(keyOf(row)) : undefined}
     />
   );
   if (!detail) return table;
+  const selectedRow =
+    selection.selected === undefined ? undefined : rows.find(row => keyOf(row) === selection.selected);
   return (
     <MasterDetail
       list={table}

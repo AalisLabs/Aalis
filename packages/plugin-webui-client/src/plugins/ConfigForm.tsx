@@ -33,18 +33,10 @@ type SchemaField = Exclude<Entry, SchemaArray | SchemaGroup>;
 const isArrayEntry = (entry: Entry): entry is SchemaArray => 'type' in entry && entry.type === 'array';
 const isGroupEntry = (entry: Entry): entry is SchemaGroup => 'fields' in entry;
 
-/** 没有值时编辑框里的样子：开关是关，列表与映射是空的，其余不填 */
-function emptyOf(field: SchemaField): unknown {
-  if (field.type === 'boolean') return false;
-  if (field.type === 'multiselect' || field.type === 'list') return [];
-  if (field.type === 'map') return {};
-  return undefined;
-}
-
 /** 字段的草稿：密钥字段按文档原样（不填默认值，免得默认值被当成新密钥存起来） */
 function fieldDraft(field: SchemaField, value: unknown): unknown {
   if (field.secret === true) return value;
-  return value ?? field.default ?? emptyOf(field);
+  return value ?? field.default;
 }
 
 /** 表单的草稿：每个 schema 键一项，分组是各字段的草稿，数组按文档原样（没有时取数组的默认值） */
@@ -98,6 +90,22 @@ function keepStoredSecrets(
 const unreadable = (value: unknown): boolean =>
   value === UNREADABLE ||
   (Array.isArray(value) ? value.some(unreadable) : isRecord(value) && Object.values(value).some(unreadable));
+
+// 只移除声明撤下的键，未声明过的配置原样保留，条目的控件继续跟随原来的身份。
+function pruneArray(items: unknown[], before: ConfigSchema, after: ConfigSchema): unknown[] {
+  return items.map(item => {
+    if (!isRecord(item)) return item;
+    const next = { ...item };
+    for (const [name, old] of Object.entries(before)) {
+      const field = after[name];
+      const value = item[name];
+      if (!Object.hasOwn(after, name)) delete next[name];
+      else if (isArrayEntry(old) && isArrayEntry(field) && Array.isArray(value))
+        next[name] = pruneArray(value, old.items, field.items);
+    }
+    return keepItemKey(item, next);
+  });
+}
 
 /** 改了的项数：顶层字段、分组里的字段各算一项，数组整块算一项 */
 function changesOf(schema: ConfigSchema, base: Record<string, unknown>, draft: Record<string, unknown>) {
@@ -184,6 +192,8 @@ export function ConfigForm({ row, schema, places, onSaved, result, waiting }: Co
               fields[name] = (draft[key] as Record<string, unknown>)[name];
           }
           next[key] = fields;
+        } else if (isArrayEntry(entry) && isArrayEntry(old)) {
+          next[key] = pruneArray(draft[key] as unknown[], old.items, entry.items);
         } else if (!isGroupEntry(old) && old.type === entry.type) next[key] = draft[key];
       }
       setDraft(next);
@@ -548,7 +558,8 @@ function ConfigRow({
   const marks = useSessionMarks(field, name, places);
   const options = useFieldOptions(field, dependency);
   // 数组元素里的不单写作者默认；作者默认与控件里的值按同一份可选项写称呼
-  const fallback = inArray ? undefined : authorDefault(field, value, options.known);
+  const fallback = inArray ? undefined : authorDefault(field, value);
+  const note = fallback?.note?.(options.known);
   return (
     <FieldRow
       field={field}
@@ -562,9 +573,9 @@ function ConfigRow({
       }
       after={
         <>
-          {fallback?.note && (
-            <p className="field-note field-default" title={fallback.note}>
-              {fallback.note}
+          {note && (
+            <p className="field-note field-default" title={note}>
+              {note}
             </p>
           )}
           {marks.list}

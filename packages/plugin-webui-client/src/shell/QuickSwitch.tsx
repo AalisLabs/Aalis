@@ -6,7 +6,7 @@ import { lower, partsText } from '../format';
 import { composing, moveOption } from '../keys';
 import { tr } from '../language';
 import { pageAddress, pageName, usePages, withInstance } from '../pages/registry';
-import { labelOf, pluginMatches, usePluginNames, usePlugins } from '../plugins/list';
+import { labelOf, pluginMatches, usePlugins } from '../plugins/list';
 import { statusOf } from '../plugins/status';
 import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import { useLatestRequest } from '../requests';
@@ -56,8 +56,7 @@ function Search({ onClose }: { onClose(): void }) {
   const state = useConnectionState(client);
   const open = state.status === 'open';
   const { pages, pagesError } = usePages();
-  const { plugins, error: pluginsError } = usePlugins();
-  const { instances } = usePluginNames();
+  const { plugins, instances, error: pluginsError } = usePlugins();
   const navigate = useNavigate();
   const listId = useId();
   const [query, setQuery] = useState('');

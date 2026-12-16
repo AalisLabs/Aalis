@@ -229,3 +229,20 @@ describe('对比度检查', () => {
     );
   });
 });
+
+it('角度单位不分大小写，仅色相接受角度', () => {
+  const accepts = (color: string) => parseTheme(file({ colors: { '--color-bg': color } })).ok;
+  expect(accepts('rgb(20,0,0)')).toBe(true);
+  expect(accepts('rgb(20deg,0,0)')).toBe(false);
+  expect(accepts('rgb(20DEG 0 0)')).toBe(false);
+  expect(accepts('hsl(20DeG 30% 50%)')).toBe(true);
+});
+
+it('主题版本和颜色的错误说明不依赖输入对象的字符串转换', () => {
+  const invalid = JSON.parse('{"toString":null}');
+  expect(errorsOf(file({ version: invalid }))).toHaveLength(1);
+  expect(errorsOf(file({ colors: { '--color-bg': invalid } }))).toHaveLength(1);
+  let nested: unknown = invalid;
+  for (let i = 0; i < 20000; i++) nested = [nested];
+  expect(errorsOf(file({ version: nested }))).toHaveLength(1);
+});

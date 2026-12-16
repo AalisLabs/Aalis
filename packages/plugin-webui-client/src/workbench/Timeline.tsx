@@ -17,7 +17,7 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
-import { awaitingApproval, groupSummary, hidden, kindOf, rowsOf } from './fold';
+import { awaitingApproval, groupSummary, hidden, rowsOf } from './fold';
 import type { Item, RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { rawJsonOpen } from './raw-json';
@@ -401,7 +401,6 @@ const processEntries = (items: readonly ProcessEntry[], props: EntriesProps) => 
   </div>
 );
 
-/** 只收起已结束回合里相邻的思考和工具。正文、审批、后台任务都保留在原位。 */
 function TurnEntries({
   entries,
   finished,
@@ -480,14 +479,13 @@ function TurnEntries({
 function CallGroup({ group, ...props }: EntriesProps & { group: Item<'tool-call'>[] }) {
   const key = `calls/${group[0].itemId}`;
   const open = props.fold.isOpen(key);
-  const kinds = new Set(group.map(kindOf));
-  const [kind] = kinds;
-  const Icon = kinds.size === 1 ? TOOL_ICONS[kind] : TOOL_ICONS.generic;
+  const { kind, summary } = groupSummary(group);
+  const Icon = TOOL_ICONS[kind];
   return (
     <div className="tool-group">
       <button type="button" className="tool-line" aria-expanded={open} onClick={() => props.fold.toggle(key)}>
         <Icon aria-hidden />
-        <span className="tool-line-text">{groupSummary(group)}</span>
+        <span className="tool-line-text">{summary}</span>
       </button>
       {open && processEntries(group, props)}
     </div>

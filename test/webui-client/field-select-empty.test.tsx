@@ -84,7 +84,7 @@ it('有序多选按已选键排序，同键选项沿用首次出现的名称', (
 });
 
 it('模型选项只为重名的模型加上提供者，键按实例和模型区分', () => {
-  const options = parseOptions(true, {
+  const { options } = parseOptions(true, {
     providers: [
       { contextId: 'a', provider: '甲', model: 'shared' },
       { contextId: 'a', provider: '甲', model: 'single' },

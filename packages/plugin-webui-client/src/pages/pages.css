@@ -121,6 +121,7 @@
 }
 
 /* 收起时只显示一行：按可折行的文字算宽，窄时不按全文撑宽所在的列；展开后多行，格子随它变高 */
+.page-summary,
 .page-long-text > span {
   display: -webkit-box;
   overflow: hidden;

@@ -270,9 +270,9 @@ describe('会话默认', () => {
       }),
       row('extra', {
         field: { type: 'textarea', label: '额外提示', default: '' },
-        value: '<额外>',
-        effective: '<额外>',
-        source: 'global',
+        value: 1,
+        effective: '',
+        source: 'default',
       }),
     ],
     group: [
@@ -505,7 +505,7 @@ describe('会话默认', () => {
     expect(settingRow('名称').queryByRole('button', { name: '恢复默认' })).toBeNull();
   });
 
-  it('全局层：每项写作者默认，等于默认标「默认」，不等写「默认：<值>」（空列表、空文字写「无」），行尾「恢复默认」写 null；模型没设时写「跟随全局偏好（此刻：<模型名>）」', async () => {
+  it('全局层：按原样值判断作者默认，等于默认标「默认」，不等写「默认：<值>」（空列表、空文字写「无」），行尾「恢复默认」写 null；模型没设时写「跟随全局偏好（此刻：<模型名>）」', async () => {
     app = await renderApp('/settings/session-defaults?layer=global', handlers(), settingsRest());
     expect(await section().findByRole('heading', { name: '全局（插件配置）' })).toBeTruthy();
     expect(await settingRow('模型').findByText('跟随全局偏好（此刻：zz-chat）')).toBeTruthy();

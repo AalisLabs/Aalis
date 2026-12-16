@@ -15,6 +15,7 @@ import {
   optionsOf,
   renderApp,
   requests,
+  room,
   server,
   setupDialogs,
   summary,
@@ -606,7 +607,7 @@ describe('斜杠菜单', () => {
     type('/clear a');
     expect(menu()).toBeNull();
     expect(requests('commands/list')).toHaveLength(fetched);
-    type('');
+    type('clear a');
     type('/');
     await vi.waitFor(() => expect(menu()).not.toBeNull());
     expect(requests('commands/list')).toHaveLength(fetched + 1);
@@ -783,6 +784,28 @@ describe('连接与会话切换期间的输入', () => {
     expect(requests('commands/list')).toHaveLength(when === '正在写指令' ? 3 : 2);
   });
 
+  async function refreshDismissedMenu(nextPrefix: string) {
+    let prefix = '/';
+    app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix }) });
+    type('/h');
+    await main().findByRole('option', { name: /help/ });
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect(main().queryByRole('option')).toBeNull();
+    prefix = nextPrefix;
+    await act(async () => server().notify('session/config/changed', {}));
+  }
+
+  it('指令菜单按 Esc 收起，前缀未改时配置刷新不应重新接管回车', async () => {
+    await refreshDismissedMenu('/');
+    enter();
+    expect(requests('turn/send')).toMatchObject([{ content: '/h' }]);
+  });
+
+  it('关闭指令菜单后，当前输入仍匹配变更后的前缀时重新打开', async () => {
+    await refreshDismissedMenu('/h');
+    expect(main().getByRole('option').textContent).toContain('/hhelp');
+  });
+
   it('空前缀时清空输入不补全，Esc 关闭后清空再输入会重新打开', async () => {
     app = await renderApp('/s/s1', { ...chat, 'commands/list': () => ({ ...listing('help'), prefix: '' }) });
     type('h');
@@ -834,7 +857,15 @@ describe('连接与会话切换期间的输入', () => {
     await act(async () => server().reply('turn/send', {}));
     if (where === '切到别处') await visit('s1');
     expect(input().value).toBe('第二句');
-    if (first) expect(app.where()).toBe('/s/s3');
+    if (first) {
+      expect(app.where()).toBe('/s/s3');
+      const drafts = JSON.parse(localStorage.getItem('aalis.drafts')!);
+      expect(drafts['']).toBeUndefined();
+      expect(drafts.s3.text).toBe('第二句');
+    }
+    await vi.waitFor(() =>
+      expect(main().getByRole<HTMLButtonElement>('button', { name: '发送' }).disabled).toBe(false),
+    );
     enter();
     expect(requests('turn/send').at(-1)).toMatchObject({ content: '第二句' });
     await act(async () => server().reply('turn/send', {}));
@@ -1296,4 +1327,91 @@ it('发送期间切走，回滚补回的提问与发出内容相同也完整保�
   sent.resolve();
   await request;
   expect(JSON.parse(localStorage.getItem('aalis.drafts')!).s1.text).toBe('提问\n\n提问');
+});
+
+it('切回会话时回滚补回的提问恰好与发出内容相同，成功回执也保留输入框里的提问', async () => {
+  const { sent, request } = sendAndLeave('提问');
+  localStorage.removeItem('aalis.drafts');
+  restoreDraft('s1', '提问');
+  const editor = renderHook(() => useDraft('s1'));
+  await act(async () => {
+    sent.resolve();
+    await request;
+  });
+  expect(editor.result.current.text).toBe('提问');
+});
+
+it('直达房间时，显示发言身份和房间名之前不能发出消息', async () => {
+  const target = room('s1', 'im-a', { title: '读书会' });
+  stubViewport(1440);
+  app = await renderApp('/s/s1', { 'sessions/list': lists(() => []) });
+  type('这是一段笔记');
+  const warning = '你正在以 owner 身份在「读书会」发言';
+  const send = () => main().getByRole<HTMLButtonElement>('button', { name: '发送' });
+  expect(send().disabled).toBe(true);
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  expect(input().value).toBe('这是一段笔记');
+  expect(requests('turn/send')).toHaveLength(0);
+  await act(async () => server().reply('session/subscribe', snapshot([], { session: target })));
+  expect(document.body.textContent).toContain(warning);
+  expect(send().disabled).toBe(false);
+  fireEvent.click(send());
+  expect(requests('turn/send')).toMatchObject([{ content: '这是一段笔记' }]);
+});
+
+it.each(['', 's1'])('发送成功保留其他标签页另写的同前缀草稿，会话为「%s」', async id => {
+  stubViewport(1440);
+  app = await renderApp(id ? '/s/s1' : '/', {
+    'sessions/list': lists(() => []),
+    'session/create': () => ({ session: summary('new') }),
+    'session/subscribe': () => snapshot([], { session: summary('new') }),
+  });
+  type('第一条');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  await act(async () => {});
+  expect(requests('turn/send')).toHaveLength(1);
+  const key = 'aalis.drafts';
+  const drafts = () => JSON.parse(localStorage.getItem(key) ?? '{}');
+  expect(drafts()[id].text).toBe('第一条');
+  localStorage.setItem(key, JSON.stringify({ ...drafts(), [id]: { text: '第一条独立笔记', at: drafts()[id].at } }));
+  await act(async () => server().reply('turn/send', {}));
+  expect(app.where()).toBe(id ? '/s/s1' : '/s/new');
+  expect(drafts()[id]?.text).toBe('第一条独立笔记');
+});
+
+it('发送回执保留另一标签页重新保存的同文草稿', async () => {
+  const { sent, request } = sendAndLeave('开场');
+  const key = 'aalis.drafts';
+  const draft = { text: '开场', at: Date.now() + 1 };
+  localStorage.setItem(key, JSON.stringify({ s1: draft }));
+  sent.resolve();
+  await request;
+  expect(JSON.parse(localStorage.getItem(key)!).s1).toEqual(draft);
+});
+
+it('重新进入会话后接着编辑另一个标签页的草稿，同样的开头也保留', async () => {
+  const { sent, request } = sendAndLeave('说明');
+  const key = 'aalis.drafts';
+  localStorage.setItem(key, JSON.stringify({ s1: { text: '说明书', at: 1 } }));
+  const editor = renderHook(() => useDraft('s1'));
+  act(() => editor.result.current.setText('说明书草稿'));
+  await act(async () => {
+    sent.resolve();
+    await request;
+  });
+  expect(editor.result.current.text).toBe('说明书草稿');
+  expect(JSON.parse(localStorage.getItem(key)!).s1.text).toBe('说明书草稿');
+});
+
+it('取得过快照的会话重连时无需等待下一份快照即可发送', async () => {
+  stubViewport(1440);
+  app = await renderApp('/s/s1', {});
+  await act(async () => server().reply('session/subscribe', snapshot([])));
+  await act(async () => server().drop());
+  act(() => app?.session.reconnect());
+  await app.reconnect();
+  expect(requests('session/subscribe')).toHaveLength(1);
+  type('接着聊');
+  fireEvent.keyDown(input(), { key: 'Enter' });
+  expect(requests('turn/send')).toMatchObject([{ content: '接着聊' }]);
 });

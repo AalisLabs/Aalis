@@ -568,3 +568,40 @@ it.each([
     await act(async () => server().reply('turn/send', {}));
   }
 });
+
+it('默认工作区列表晚到时，创建期间选中的设置在首发前写入', async () => {
+  app = await renderApp('/', {
+    'session/config/layer/get': () => ({ items: [plainRow()] }),
+    'session/config/update': () => ({ items: [] }),
+  });
+  sendText('第一封信');
+  await act(async () => server().reply('sessions/list', { sessions: [], workspaces: [HOME_WORKSPACE], groups: [] }));
+  fireEvent.click(screen.getByRole('switch', { name: '纯文字' }));
+  await act(async () => server().reply('session/create', { session: summary('fresh') }));
+  expect(writes().slice(1)).toMatchObject([
+    ['session/config/update', { sessionId: 'fresh', key: 'plain', value: true }],
+    ['turn/send', { content: '第一封信' }],
+  ]);
+});
+
+it('重发已写过设置的会话时，工作区重取失败即保留原文，重取成功才可发送', async () => {
+  await sendWithOverride();
+  await act(async () => server().reply('session/config/update', { items: [] }));
+  await act(async () => server().fail('turn/send', '没发出'));
+  server().serve({ 'session/config/layer/get': undefined });
+  const reload = () => act(async () => server().notify('session/config/changed', {}));
+  await reload();
+  await act(async () => server().fail('session/config/layer/get', '工作区查询失败'));
+  const retry = () =>
+    act(async () => {
+      fireEvent.keyDown(input(), { key: 'Enter' });
+    });
+  await retry();
+  expect(requests('turn/send')).toHaveLength(1);
+  expect(input().value).toBe('开场');
+  expect(main().getByRole('alert').textContent).toContain('工作区查询失败');
+  await reload();
+  await act(async () => server().reply('session/config/layer/get', { items: [plainRow()] }));
+  await retry();
+  expect(requests('turn/send')).toHaveLength(2);
+});

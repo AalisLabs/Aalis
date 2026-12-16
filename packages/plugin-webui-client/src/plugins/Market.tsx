@@ -1,7 +1,7 @@
 import type { MarketplacePackage, MarketplaceUpdatesResponse, SystemComponent } from '@aalis/api-webui';
 import { type TextRef, textClauses } from '@aalis/schema-i18n';
 import { LoaderCircle, Package, RotateCw, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useReducer, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -15,7 +15,6 @@ import { useConnection } from '../connection';
 import { compactNumber, listTime, lower, partsText } from '../format';
 import { text, tr } from '../language';
 import { isWebUrl } from '../media';
-import { useLatestRequest } from '../requests';
 import { getJson, isRecord, messageOf, postJson, strings } from '../rest';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
@@ -23,7 +22,7 @@ import { t } from '../texts';
 import { changePackage, usePluginAction } from './action';
 import { UninstallDialog } from './disclosure';
 import { InstallDialog } from './InstallDialog';
-import { labelOf, useHost, usePackageManager } from './list';
+import { labelOf, type UpdateResult, useHost, usePackageManager, usePlugins } from './list';
 import { VersionDialog } from './VersionDialog';
 import './Market.css';
 
@@ -223,14 +222,14 @@ const safeLink = (pkg: MarketItem) => {
 };
 
 export function Market() {
-  const [version, reload] = useReducer((n: number) => n + 1, 0);
+  const { version, reload, updating, setUpdating, report: receiver } = usePlugins().market;
   const lastVersion = useRef(version);
   const [state, setState] = useState<{ packages?: MarketItem[]; warnings: string[]; error?: Error; total: number }>({
     warnings: [],
     total: 0,
   });
   const [loading, setLoading] = useState(true);
-  const action = usePluginAction();
+  const action = usePluginAction(undefined, true);
   const host = useHost();
   const packageManager = usePackageManager();
   const toast = useToast();
@@ -241,13 +240,14 @@ export function Market() {
   const [status, setStatus] = useState<State>('all');
   const [publisher, setPublisher] = useState<Publisher>('all');
   const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
-  const [updating, setUpdating] = useState(false);
   const { serverClosed, waitForRestart } = useConnection();
-  const busy = action.busy ?? (updating || serverClosed ? 'update' : undefined);
+  const acting = action.busy !== undefined;
+  const busy = acting || updating || serverClosed;
   const [installing, setInstalling] = useState<{ pkg: MarketItem; channel: string }>();
   const [detail, setDetail] = useState<MarketItem>();
   const [uninstalling, setUninstalling] = useState<string>();
-  const [update, setUpdate] = useState<{ ok: boolean; message: string; conflicts: string[] }>();
+  const [update, setUpdate] = useState<UpdateResult>();
+  useImperativeHandle(receiver, () => setUpdate, []);
   const [allPreview, setAllPreview] = useState<{ channel: Channel; targets?: UpdateTarget[]; error?: string }>();
   const previewRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
@@ -322,12 +322,10 @@ export function Market() {
 
   // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
   // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
-  const beginUpdate = useLatestRequest();
   const applyUpdates = async (targets: { name: string; version: string }[], selectedChannel = channel) => {
     if (submitting.current) return;
-    const current = beginUpdate();
-    const report = (result: NonNullable<typeof update>) => {
-      if (current()) setUpdate(result);
+    const report = (result: UpdateResult) => {
+      if (receiver.current) receiver.current(result);
       else if (!result.ok)
         toast({ kind: 'danger', text: partsText([result.message, ...result.conflicts]), source: packageManager });
     };
@@ -439,7 +437,7 @@ export function Market() {
             />
           </div>
           <div className="market-updates">
-            <Button variant="text" disabled={busy !== undefined} onClick={previewAll}>
+            <Button variant="text" disabled={busy} onClick={previewAll}>
               {tr('marketUpdateAll')}
             </Button>
             {updatable.length > 0 && (
@@ -447,17 +445,13 @@ export function Market() {
                 <p className="market-updates-text">
                   {tr('marketUpdatable', { updatable: updatable.length, chosen: chosen.length })}
                 </p>
-                <Button
-                  variant="text"
-                  disabled={busy !== undefined || loading}
-                  onClick={() => setSelected(versionsOf(updatable))}
-                >
+                <Button variant="text" disabled={busy || loading} onClick={() => setSelected(versionsOf(updatable))}>
                   {tr('selectAll')}
                 </Button>
                 <Button
                   variant="primary"
-                  busy={busy === 'update'}
-                  disabled={chosen.length === 0 || busy !== undefined || loading}
+                  busy={busy && !acting}
+                  disabled={chosen.length === 0 || busy || loading}
                   onClick={() => void applyUpdates(chosen.map(pkg => ({ name: pkg.name, version: pkg.version })))}
                 >
                   {tr('updateSelected', { count: chosen.length })}
@@ -586,7 +580,7 @@ export function Market() {
                 <Button
                   variant="primary"
                   busy={updating}
-                  disabled={busy !== undefined}
+                  disabled={busy}
                   onClick={() => {
                     if (!allPreview.targets) return;
                     const targets = allPreview.targets.map(({ name, version }) => ({ name, version }));
@@ -643,7 +637,7 @@ export function Market() {
       <VersionDialog
         pkg={detail}
         canChoose={!!detail && (detail.installed ? detail.origin === 'registry' : INSTALLABLE.has(detail.category))}
-        busy={busy !== undefined}
+        busy={busy}
         onClose={() => setDetail(undefined)}
         onChoose={(version, selectedChannel) => {
           if (!detail) return;
@@ -661,7 +655,7 @@ export function Market() {
         <UninstallDialog
           size="form"
           name={uninstalling}
-          busy={busy !== undefined}
+          busy={busy}
           onClose={() => setUninstalling(undefined)}
           onConfirm={removeConfig => void uninstall(uninstalling, removeConfig)}
         />
@@ -672,7 +666,7 @@ export function Market() {
 
 interface MarketEntryProps {
   pkg: MarketItem;
-  busy?: string;
+  busy: boolean;
   selected: boolean;
   onSelect(selected: boolean): void;
   onAsk(install: boolean): void;
@@ -729,7 +723,7 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketE
               <input
                 type="checkbox"
                 checked={selected}
-                disabled={busy !== undefined}
+                disabled={busy}
                 onChange={event => onSelect(event.target.checked)}
               />
               {tr('updateTo', { version: pkg.version })}
@@ -738,11 +732,11 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketE
           {!INSTALLABLE.has(pkg.category) ? (
             <span className="market-entry-meta">{tr('managedByDependencies')}</span>
           ) : pkg.installed ? (
-            <Button variant="text" danger disabled={busy !== undefined} onClick={() => onAsk(false)}>
+            <Button variant="text" danger disabled={busy} onClick={() => onAsk(false)}>
               {tr('uninstall')}
             </Button>
           ) : (
-            <Button disabled={busy !== undefined || !pkg.version} onClick={() => onAsk(true)}>
+            <Button disabled={busy || !pkg.version} onClick={() => onAsk(true)}>
               {tr('install')}
             </Button>
           )}

@@ -168,7 +168,19 @@ function parse(body: unknown): PluginList {
   };
 }
 
+export type UpdateResult = { ok: boolean; message: string; conflicts: string[] };
+
+function useMarketState() {
+  const [version, reload] = useReducer((n: number) => n + 1, 0);
+  const [updating, setUpdating] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  const report = useRef<((result: UpdateResult) => void) | null>(null);
+  return useMemo(() => ({ version, reload, updating, setUpdating, busy, setBusy, report }), [version, updating, busy]);
+}
+
 interface Plugins {
+  instances: ReadonlyMap<string, { row: PluginRow; label: string }>;
+  market: ReturnType<typeof useMarketState>;
   optionsVersion: number;
   refreshOptions(): void;
   /** 没取到之前为 undefined；重取失败时留着上一次的 */
@@ -199,6 +211,11 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     secretRefCounts: {},
   });
 
+  const instances = useMemo(
+    () => new Map(state.plugins?.map(row => [row.instanceId, { row, label: labelOf(row) }])),
+    [state.plugins],
+  );
+  const market = useMarketState();
   const [optionsVersion, refreshOptions] = useReducer(n => n + 1, 0);
   // 新的一次取数作废还在路上的上一次；等着的调用方接着等新的那次，落定时拿到的就是最新的列表
   const inflight = useRef<{ controller: AbortController; settled: Promise<void> }>(undefined);
@@ -231,8 +248,8 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo(
-    () => ({ ...state, refresh, optionsVersion, refreshOptions }),
-    [state, refresh, optionsVersion],
+    () => ({ ...state, refresh, optionsVersion, refreshOptions, market, instances }),
+    [state, refresh, optionsVersion, market, instances],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -299,22 +316,6 @@ export const pluginMatches = (row: PluginRow, needle: string): boolean =>
 
 /** 按实例找插件列表里的一行：链上的显示名与根插件的待配置项从它取；插件列表没取到时都找不到 */
 export function useFindPlugin(): (instance: string) => PluginRow | undefined {
-  const { plugins } = usePlugins();
-  return useMemo(() => {
-    const byInstance = new Map((plugins ?? []).map(row => [row.instanceId, row]));
-    return (instance: string) => byInstance.get(instance);
-  }, [plugins]);
-}
-
-/** 实例 id → 包名与显示名：用量里按插件合并的行名、插件前端的出处都取它 */
-export function usePluginNames(): {
-  instances: ReadonlyMap<string, { name: string; label: string }>;
-  error?: Error;
-} {
-  const { plugins, error } = usePlugins();
-  const instances = useMemo(
-    () => new Map((plugins ?? []).map(row => [row.instanceId, { name: row.name, label: labelOf(row) }])),
-    [plugins],
-  );
-  return { instances, error };
+  const { instances } = usePlugins();
+  return useCallback(instance => instances.get(instance)?.row, [instances]);
 }

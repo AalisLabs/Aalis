@@ -234,7 +234,7 @@ function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) 
         )
       }
     >
-      {targets && <HoldingsLine params={{ sessionIds: targets.map(s => s.id) }} withChildren />}
+      {targets && <HoldingsLine params={{ sessionIds: targets.map(s => s.id) }} />}
       <p>{tr('deleteSessionNote')}</p>
     </Dialog>
   );

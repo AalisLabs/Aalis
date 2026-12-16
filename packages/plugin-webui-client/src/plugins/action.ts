@@ -24,12 +24,13 @@ export interface PluginAction {
   run<T>(id: string, label: string, call: () => Promise<T>, then?: (reply: T) => void, source?: string): Promise<void>;
 }
 
-export function usePluginAction(plugin?: string): PluginAction {
-  const { refresh } = usePlugins();
+export function usePluginAction(plugin?: string, inMarket = false): PluginAction {
+  const { refresh, market } = usePlugins();
   const host = useHost();
   const stillHere = useStillHere();
   const toast = useToast();
-  const [busy, setBusy] = useState<string>();
+  const [local, setLocal] = useState<string>();
+  const { busy, setBusy } = inMarket ? market : { busy: local, setBusy: setLocal };
   const run = async <T>(
     id: string,
     label: string,
@@ -50,7 +51,7 @@ export function usePluginAction(plugin?: string): PluginAction {
     }
     await refresh();
     setBusy(undefined);
-    if (done && stillHere()) then?.(done.reply);
+    if (done && (inMarket || stillHere())) then?.(done.reply);
   };
   return { busy, run };
 }

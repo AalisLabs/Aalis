@@ -3,7 +3,7 @@ import type { TextRef } from '@aalis/schema-i18n';
 import { RotateCw } from 'lucide-react';
 import { useReducer } from 'react';
 import { useMatch, useNavigate } from 'react-router';
-import { RunningBelow, StopButton } from '../background/Background';
+import { BackgroundError, RunningBelow, StopButton } from '../background/Background';
 import { Block } from '../components/Block';
 import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
@@ -102,6 +102,7 @@ function Running() {
           source={sessions}
         />
       )}
+      <BackgroundError />
       {list.sessions && list.sessions.length > 0 && (
         <List label={tr('healthRunning')}>
           {list.sessions.map(session => (

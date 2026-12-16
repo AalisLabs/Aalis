@@ -202,7 +202,7 @@ function RemoveWorkspaceDialog({
         )
       }
     >
-      {target && <HoldingsLine params={{ workspace: target.key }} withChildren={false} />}
+      {target && <HoldingsLine params={{ workspace: target.key }} />}
       {target && <p>{tr('unregisterWorkspaceNote', { count: target.sessions, root: target.root })}</p>}
     </Dialog>
   );

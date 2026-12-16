@@ -93,7 +93,6 @@ describe('在场上报', () => {
     await vi.advanceTimersByTimeAsync(PRESENCE_WINDOW_MS + 1);
     setVisibility('visible');
     await vi.waitFor(() => expect(reports(socket)).toEqual([true, false, true, false]));
-    expect(reports(socket)).toEqual([true, false, true, false]);
   });
 
   it('重连后页面可见且 10 分钟内有过活动时立即重报在场', async () => {

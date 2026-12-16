@@ -7,7 +7,7 @@ import {
   type PanelTabRef,
 } from '@aalis/api-webui';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
-import { type MouseEvent, useEffect, useReducer, useRef } from 'react';
+import { type MouseEvent, useEffect, useMemo, useReducer, useRef } from 'react';
 import { type NavigateOptions, useNavigate } from 'react-router';
 import { useBack, useStillHere } from '../back';
 import { isPlainClick } from '../components/gesture';
@@ -178,22 +178,22 @@ export function useSessionTabs(sessionId: string, data: HostData): SessionTabs {
   const { pages, pagesError, layout, layoutError, retry: retryPages, changeLayout } = usePages();
   const change = useTabChange(changeLayout);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
-  const sessionPages = pages?.filter(page => page.placement === 'session');
-  const latest = useRef(sessionPages);
-  useEffect(() => {
-    latest.current = sessionPages;
-  });
-
+  const sessionPages = useMemo(() => pages?.filter(page => page.placement === 'session'), [pages]);
+  const pending = useRef(new Set<string>());
   useAdminRefresh('plugins.changed', refetch);
-  useEffect(
-    () =>
-      admin.on('page.invalidate', event => {
-        if (event.sessionId !== undefined && event.sessionId !== sessionId) return;
-        const page = latest.current?.find(each => each.instance === event.instance && each.key === event.pageKey);
-        if (page?.conditional) refetch();
-      }),
-    [admin, sessionId, refetch],
-  );
+  useEffect(() => {
+    const key = (ref: PageRef) => JSON.stringify([ref.instance, ref.pageKey]);
+    const conditional = sessionPages?.filter(page => page.conditional);
+    if (conditional && pending.current.size) {
+      if (conditional.some(page => pending.current.has(key(refOf(page))))) refetch();
+      pending.current.clear();
+    }
+    return admin.on('page.invalidate', event => {
+      if (event.sessionId !== undefined && event.sessionId !== sessionId) return;
+      if (!conditional) pending.current.add(key(event));
+      else if (conditional.some(page => sameRef(event)(refOf(page)))) refetch();
+    });
+  }, [admin, sessionId, sessionPages]);
 
   const applicable = useJson(`/api/session-pages?${new URLSearchParams({ sessionId })}`, parseRefs, version);
   const { bar, add } = composeTabs(

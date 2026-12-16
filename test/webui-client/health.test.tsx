@@ -14,6 +14,7 @@ import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   applyClientStyles,
+  childrenOf,
   choose,
   type FakeRest,
   type Harness,
@@ -340,7 +341,7 @@ describe('正在运行', () => {
     backgroundTask('t-done', { sessionId: 'r1', label: 'pdf_convert', status: 'completed', endedAt: AT + 1000 }),
   ];
   const handlers = (roots: SessionSummary[] = ROOTS) => ({
-    'sessions/list': lists(p => (p.background ? roots : p.parentId ? (CHILDREN[p.parentId] ?? []) : [])),
+    'sessions/list': lists(p => (p.background ? roots : childrenOf(p, CHILDREN))),
     'background/list': () => ({ tasks: TASKS }),
     'background/stop': () => ({}),
     'background/stopAll': () => ({}),
@@ -892,4 +893,52 @@ it.each([
   expect(app.where()).toBe(`/health/logs${to}`);
   app.back();
   expect(app.where()).toBe('/health');
+});
+
+it('清除日志筛选也清除文字框里尚未提交的搜索词', async () => {
+  app = await renderApp(
+    '/health/logs?level=error',
+    {},
+    {
+      '/api/logs/tail?level=error&limit=200': [],
+      '/api/logs/tail?limit=200': [],
+    },
+  );
+  const search = () => main().getByRole<HTMLInputElement>('searchbox', { name: '文字' });
+  fireEvent.change(search(), { target: { value: '项目' } });
+  fireEvent.click(main().getByRole('link', { name: '清除筛选' }));
+  await act(async () => {});
+  expect(app.where()).toBe('/health/logs');
+  expect(search().value).toBe('');
+});
+
+it.each([true, false])('运行状况列出后台任务取数失败原因并可重试，重连为 %s', async reconnect => {
+  app = await renderApp(
+    '/health',
+    {
+      'sessions/list': lists(p => (p.background ? [summary('项目', { background: 1 })] : [])),
+      'background/watch': () => ({}),
+    },
+    { '/api/platforms': { platforms: [] } },
+  );
+  if (reconnect) {
+    await act(async () =>
+      server().reply('background/list', { tasks: [backgroundTask('one', { sessionId: '项目', label: '任务甲' })] }),
+    );
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+  }
+  await act(async () => server().fail('background/list', '后台任务查询失败'));
+  const section = within(main().getByText('项目').closest('section')!);
+  expect(section.getByText(/后台任务查询失败/)).toBeTruthy();
+  if (reconnect) {
+    expect(section.getByText(/没刷新成功/)).toBeTruthy();
+    expect(section.getByText('任务甲')).toBeTruthy();
+  }
+  fireEvent.click(section.getByRole('button', { name: '重试' }));
+  await act(async () =>
+    server().reply('background/list', { tasks: [backgroundTask('two', { sessionId: '项目', label: '任务乙' })] }),
+  );
+  expect(section.getByText('任务乙')).toBeTruthy();
+  expect(section.queryByText(/后台任务查询失败/)).toBeNull();
 });

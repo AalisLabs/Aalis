@@ -943,3 +943,35 @@ it('地址栏访问关闭的后台标签只回退到可用标签，不写布局'
   expect(screen.getByRole('tab', { selected: true }).textContent).toBe('设置');
   expect(posts('/api/layout')).toEqual([]);
 });
+
+it.each([NOTES, JOBS])('页面表晚到时仅按条件会话面板的失效通知更新标签，页面为 $key', async target => {
+  const pending = deferred<unknown>();
+  let applicable = false;
+  const path = '/api/session-pages?sessionId=s1';
+  app = await renderApp(
+    '/s/s1',
+    {
+      'sessions/list': lists(() => [summary('s1')]),
+      'session/subscribe': () => snapshot([]),
+      'session/config/get': () => ({ items: [] }),
+    },
+    {
+      '/api/layout': { pinned: [], panelTabs: [...hostTabs(), pageTab(NOTES)] },
+      '/api/pages': () => pending.promise,
+      [path]: () => ({ pages: applicable ? [refOf(NOTES)] : [] }),
+    },
+  );
+  expect(gets(path)).toBe(1);
+  applicable = true;
+  await act(async () =>
+    admin().push({
+      type: 'page.invalidate',
+      instance: target.instance,
+      pageKey: target.key,
+      sessionId: 's1',
+    }),
+  );
+  await act(async () => pending.resolve({ pages: [NOTES, JOBS] }));
+  expect(gets(path)).toBe(target === NOTES ? 2 : 1);
+  expect(screen.getAllByRole('tab').some(tab => tab.textContent === '笔记')).toBe(target === NOTES);
+});

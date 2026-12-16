@@ -28,6 +28,20 @@ interface TableFilterField<Row> {
   matches(row: Row, value: string): boolean;
 }
 
+// 行被移除时筛选仍然生效，保留选中的称呼。直接打开地址而没有见过该项时写它的值。
+function FilterSelect({
+  options,
+  value,
+  ...props
+}: Pick<React.ComponentProps<typeof Select>, 'id' | 'options' | 'value' | 'onChange'>) {
+  const current = options.find(option => option.value === value);
+  const [last, setLast] = useState(current);
+  if (current && (last?.value !== current.value || last.label !== current.label)) setLast(current);
+  const items = [{ value: '', label: tr('all') }, ...options];
+  if (value && !current) items.push(last?.value === value ? last : { value, label: value });
+  return <Select {...props} value={value} options={items} />;
+}
+
 /** 筛选条：选中的值由调用方持有（房间表写进地址），没有值的项是「全部」 */
 interface TableFilter<Row> {
   fields: ReadonlyArray<TableFilterField<Row>>;
@@ -139,10 +153,10 @@ export function Table<Row>({
           {filter?.fields.map(field => (
             <div key={field.key} className="table-filter">
               <label htmlFor={`${id}-${field.key}`}>{field.label}</label>
-              <Select
+              <FilterSelect
                 id={`${id}-${field.key}`}
                 value={filter.values[field.key] ?? ''}
-                options={[{ value: '', label: tr('all') }, ...field.options]}
+                options={field.options}
                 onChange={value => {
                   setPage(0);
                   const { [field.key]: _, ...others } = filter.values;

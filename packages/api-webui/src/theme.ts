@@ -186,6 +186,10 @@ export const DEFAULT_THEMES: Readonly<Record<ThemeKind, BuiltinThemeId>> = { dar
 const TOKEN_SET: ReadonlySet<string> = new Set(THEME_TOKENS);
 const FILE_FIELDS = new Set(['format', 'version', 'name', 'kind', 'colors']);
 
+// 对象与数组可能遮住 toString，也可能嵌套很深，只写出类型。
+const describeValue = (value: unknown) =>
+  value !== null && typeof value === 'object' ? Object.prototype.toString.call(value) : String(value);
+
 /** 校验一份主题文件（已按 JSON 解析）：对象、格式名与版本依次通过检查后，汇总其余问题 */
 export function parseTheme(value: unknown): ThemeParseResult {
   if (!isRecord(value)) return { ok: false, errors: [t('themeNotObject')] };
@@ -195,7 +199,7 @@ export function parseTheme(value: unknown): ThemeParseResult {
   if (value.version !== THEME_FILE_VERSION) {
     return {
       ok: false,
-      errors: [t('themeVersion', { version: String(value.version), supported: THEME_FILE_VERSION })],
+      errors: [t('themeVersion', { version: describeValue(value.version), supported: THEME_FILE_VERSION })],
     };
   }
   const errors: TextRef[] = [];
@@ -212,7 +216,7 @@ export function parseTheme(value: unknown): ThemeParseResult {
   for (const [token, color] of Object.entries(value.colors)) {
     if (!TOKEN_SET.has(token)) errors.push(t('themeUnknownToken', { token }));
     else if (typeof color !== 'string' || !parseColor(color)) {
-      errors.push(t('themeNotColor', { token, value: String(color) }));
+      errors.push(t('themeNotColor', { token, value: describeValue(color) }));
     }
   }
   if (errors.length > 0) return { ok: false, errors };
@@ -354,7 +358,7 @@ function parseColor(value: string): Rgba | undefined {
   const [, fn, first, firstUnit, second, secondUnit, third, thirdUnit, alpha, alphaUnit] = match;
   const a = alpha === undefined ? 1 : clamp(Number(alpha) / (alphaUnit ? 100 : 1), 1);
   if (fn.toLowerCase().startsWith('rgb')) {
-    if (firstUnit === 'deg') return undefined;
+    if (firstUnit && firstUnit !== '%') return undefined;
     const channel = (n: string, percent: string) => clamp(percent ? Number(n) * 2.55 : Number(n), 255);
     return [channel(first, firstUnit ?? ''), channel(second, secondUnit), channel(third, thirdUnit), a];
   }

@@ -100,10 +100,11 @@ interface TaskEnd {
   exitCode?: number;
 }
 
+export const failureText = (code?: number) => (code ? tr('exitCode', { code }) : tr('failed'));
+
 /** 结局写成一个词（失败的命令有退出码时写退出码），后面接用时 */
 export function endingText({ status, exitCode }: TaskEnd, took?: number): string {
-  const ending =
-    status !== 'failed' ? text(ENDINGS[status]) : exitCode ? tr('exitCode', { code: exitCode }) : tr('failed');
+  const ending = status !== 'failed' ? text(ENDINGS[status]) : failureText(exitCode);
   return partsText([ending, took !== undefined && duration(took)]);
 }
 
@@ -306,8 +307,18 @@ function Ended({ count, children }: { count: number; children: ReactNode }) {
   );
 }
 
-function useChildren(parent: SessionSummary) {
-  return useSessionList({ parentId: parent.id, archived: parent.archived });
+function useChildren({ id: parentId, archived }: SessionSummary) {
+  const { sessions: same, error, retry } = useSessionList({ parentId, archived });
+  const { sessions: other, error: otherError, retry: otherRetry } = useSessionList({ parentId, archived: !archived });
+  const running: SessionSummary[] = [];
+  const idle: SessionSummary[] = [];
+  const loaded = same !== undefined && other !== undefined;
+  if (loaded) {
+    for (const child of same) (active(child) ? running : idle).push(child);
+    for (const child of other) if (active(child)) running.push(child);
+    running.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  return { running, idle, loaded, error: error ?? otherError, retry: error ? retry : otherRetry };
 }
 
 /** 一个子会话与它下面各级的子会话：有子会话的再往下取一层，在跑的在前 */
@@ -316,10 +327,10 @@ function ChildNode({ session }: { session: SessionSummary }) {
 }
 
 function Children({ parent }: { parent: SessionSummary }) {
-  const list = useChildren(parent);
-  if (list.error) return <SessionsFetchError what={tr('childSessions')} error={list.error} retry={list.retry} />;
-  if (!list.sessions?.length) return null;
-  const rows = [...list.sessions.filter(active), ...list.sessions.filter(child => !active(child))];
+  const { running, idle, error, retry } = useChildren(parent);
+  if (error) return <SessionsFetchError what={tr('childSessions')} error={error} retry={retry} />;
+  const rows = [...running, ...idle];
+  if (!rows.length) return null;
   return (
     <List label={tr('childSessions')}>
       {rows.map(child => (
@@ -330,29 +341,17 @@ function Children({ parent }: { parent: SessionSummary }) {
 }
 
 function ChildGroup({ session }: { session: SessionSummary }) {
-  const list = useChildren(session);
-  const open: SessionSummary[] = [];
+  const { running, idle, loaded, error, retry } = useChildren(session);
   const waiting: SessionSummary[] = [];
   const done: SessionSummary[] = [];
-  for (const child of list.sessions ?? []) {
-    if (active(child)) open.push(child);
-    else if (child.lastTurn) done.push(child);
-    else waiting.push(child);
-  }
+  for (const child of idle) (child.lastTurn ? done : waiting).push(child);
   const row = (child: SessionSummary) => <ChildNode key={child.id} session={child} />;
   return (
     <Block title={tr('childSessionsCount', { count: session.childCount })}>
-      {list.error && (
-        <SessionsFetchError
-          what={tr('childSessions')}
-          error={list.error}
-          retry={list.retry}
-          stale={list.sessions !== undefined}
-        />
-      )}
-      {(open.length > 0 || waiting.length > 0) && (
+      {error && <SessionsFetchError what={tr('childSessions')} error={error} retry={retry} stale={loaded} />}
+      {(running.length > 0 || waiting.length > 0) && (
         <List label={tr('childSessions')}>
-          {open.map(row)}
+          {running.map(row)}
           {waiting.map(row)}
         </List>
       )}
@@ -385,10 +384,16 @@ interface BackgroundTabProps {
   onLog(taskId?: string): void;
 }
 
+export function BackgroundError() {
+  const { error, retry, tasks } = useBackground();
+  return (
+    error && <SessionsFetchError what={tr('backgroundTasks')} error={error} retry={retry} stale={tasks !== undefined} />
+  );
+}
+
 /** 会话面板的「后台」标签：顶上「全部停止」（有在跑的才有），下面子会话与工具调用两组；桌面上日志在这里打开 */
 export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps) {
   const phone = usePhone();
-  const background = useBackground();
   const stopAll = useSessionAction(t('stop'), client =>
     client.request('background/stopAll', { sessionId: session.id }),
   );
@@ -414,14 +419,7 @@ export function BackgroundTab({ session, tasks, log, onLog }: BackgroundTabProps
           {tr('stopAll')}
         </Button>
       )}
-      {background.error && (
-        <SessionsFetchError
-          what={tr('backgroundTasks')}
-          error={background.error}
-          retry={background.retry}
-          stale={background.tasks !== undefined}
-        />
-      )}
+      <BackgroundError />
       {session.childCount > 0 && <ChildGroup session={session} />}
       {tasks.length > 0 && <TaskGroup tasks={tasks} onLog={onLog} />}
     </div>
@@ -522,9 +520,8 @@ export function RunningBelow({ session }: { session: SessionSummary }) {
 }
 
 function RunningChildren({ parent }: { parent: SessionSummary }) {
-  const list = useChildren(parent);
-  if (list.error) return <SessionsFetchError what={tr('childSessions')} error={list.error} retry={list.retry} />;
-  const running = list.sessions?.filter(active) ?? [];
+  const { running, error, retry } = useChildren(parent);
+  if (error) return <SessionsFetchError what={tr('childSessions')} error={error} retry={retry} />;
   if (running.length === 0) return null;
   return (
     <List label={tr('childSessionsRunning')}>

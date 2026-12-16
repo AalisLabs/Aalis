@@ -42,10 +42,15 @@ const LEVEL_FILTERS: ReadonlyArray<{ value: LogLevel | ''; label: TextRef }> = [
   { value: 'error', label: t('logErrorsOnly') },
 ];
 
-// 等待历史的缓存和已显示的列表共用同一个序号边界与容量。
+function mergeLogs(older: LogEntry[], newer: LogEntry[]) {
+  const entries = older.slice(Math.max(0, older.length + newer.length - KEEP));
+  entries.push(...newer);
+  return entries;
+}
+
 function appendLog(entries: LogEntry[], entry: LogEntry): LogEntry[] {
   if (entry.seq <= (entries.at(-1)?.seq ?? Number.NEGATIVE_INFINITY)) return entries;
-  return [...entries, entry].slice(-KEEP);
+  return mergeLogs(entries, [entry]);
 }
 
 function parseEntries(body: unknown): LogEntry[] {
@@ -118,10 +123,8 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
           if (controller.signal.aborted) return;
           const last = tail.at(-1)?.seq ?? Number.NEGATIVE_INFINITY;
           const live = early!.filter(entry => entry.seq > last);
-          // 实时缓存已限长，历史只补剩余的位置。
-          const entries = [...tail.slice(Math.max(0, tail.length + live.length - KEEP)), ...live];
           early = undefined;
-          setState({ query, loaded: { entries, more: tail.length === PAGE } });
+          setState({ query, loaded: { entries: mergeLogs(tail, live), more: tail.length === PAGE } });
         },
         (error: Error) => {
           early = undefined;
@@ -147,14 +150,11 @@ function useLogs(filter: LogFilter, instances: readonly { instanceId: string }[]
       .then(parseEntries)
       .then(
         earlier =>
-          setState(last =>
-            !controller.signal.aborted && last.loaded?.entries[0]?.seq === first
-              ? {
-                  ...last,
-                  loaded: { entries: [...earlier, ...last.loaded.entries].slice(-KEEP), more: earlier.length === PAGE },
-                }
-              : last,
-          ),
+          setState(last => {
+            const loaded = last.loaded;
+            if (controller.signal.aborted || loaded?.entries[0]?.seq !== first) return last;
+            return { ...last, loaded: { entries: mergeLogs(earlier, loaded.entries), more: earlier.length === PAGE } };
+          }),
         (error: Error) => {
           if (!controller.signal.aborted)
             toast({ kind: 'danger', text: tr('logsOlderFailed', { error: error.message }) });
@@ -209,7 +209,7 @@ export function Logs() {
           onChange={value => apply({ plugin: value })}
         />
         <input
-          key={filter.text ?? ''}
+          key={query}
           type="search"
           name="text"
           aria-label={tr('logsText')}

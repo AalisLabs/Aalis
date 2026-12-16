@@ -24,24 +24,25 @@ function readDrafts(): Drafts {
 }
 
 /** 记下一个会话的草稿；空的删掉，没变的不动（打开不算改过） */
-function writeDraft(sessionId: string, update: string | ((text: string) => string)): void {
+function writeDraft(sessionId: string, update: string | ((text: string, at?: number) => string)): number | undefined {
   const drafts = readDrafts();
-  const text = typeof update === 'string' ? update : update(drafts[sessionId]?.text ?? '');
+  const text = typeof update === 'string' ? update : update(drafts[sessionId]?.text ?? '', drafts[sessionId]?.at);
   if (text === '') {
     if (!Object.hasOwn(drafts, sessionId)) return;
     delete drafts[sessionId];
-  } else if (drafts[sessionId]?.text === text) return;
+  } else if (drafts[sessionId]?.text === text) return drafts[sessionId].at;
   else drafts[sessionId] = { text, at: Date.now() };
   const kept = Object.entries(drafts)
     .sort(([, a], [, b]) => b.at - a.at)
     .slice(0, DRAFT_LIMIT);
   writeStored(KEY, Object.fromEntries(kept));
+  return drafts[sessionId]?.at;
 }
 
 // 发送可以跨过输入框的挂载期。回执只通知此刻打开的输入框，切走时照样清理存储。
 const failures = new Map<string, string>();
 // 发出后始终保留的开头，改过开头便不再从草稿中扣除。
-const pending = new Map<string, string>();
+const pending = new Map<string, { prefix: string; latest: string; at?: number }>();
 const mounted = new Map<
   string,
   {
@@ -54,45 +55,60 @@ const mounted = new Map<
 
 /** 回滚的提问归发起回滚的会话，即使这个输入框已经卸载。 */
 export function restoreDraft(sessionId: string, prompt: string) {
-  if (pending.has(sessionId)) pending.set(sessionId, '');
+  const sent = pending.get(sessionId);
+  if (sent) sent.prefix = '';
   const prepend = (text: string) => (text.trim() ? `${prompt}\n\n${text}` : prompt);
-  const editor = mounted.get(sessionId);
-  if (editor) editor.setText(prepend);
-  else writeDraft(sessionId, prepend);
+  mounted.get(sessionId)?.setText(prepend);
+  writeDraft(sessionId, prepend);
 }
 
 export function useDraft(sessionId: string, initial?: string) {
   const [text, setText] = useState(() => initial ?? readDrafts()[sessionId]?.text ?? '');
   const [busy, setBusy] = useState(() => pending.has(sessionId));
   const [error, setError] = useState(() => failures.get(sessionId));
-  useEffect(() => writeDraft(sessionId, text), [sessionId, text]);
+  useEffect(() => {
+    if (initial !== undefined) writeDraft(sessionId, initial);
+  }, [sessionId, initial]);
   useLayoutEffect(() => {
     failures.delete(sessionId);
     return () => void mounted.delete(sessionId);
   }, [sessionId]);
   useLayoutEffect(() => {
-    const prefix = pending.get(sessionId);
-    if (prefix && !text.startsWith(prefix)) pending.set(sessionId, '');
     mounted.set(sessionId, { text, setText, setBusy, setError });
   }, [sessionId, text]);
 
-  const remainder = (current: string) =>
-    pending.get(sessionId) && current.startsWith(text) ? current.slice(text.length) : current;
+  const edit = (next: string) => {
+    const sent = pending.get(sessionId);
+    const at = writeDraft(sessionId, next);
+    if (sent) {
+      if (text !== sent.latest || !next.startsWith(sent.prefix)) sent.prefix = '';
+      sent.latest = next;
+      sent.at = at;
+    }
+    setText(next);
+  };
 
-  // 首发成功并自动打开会话时，接着输入的文字归新会话，首页不再留一份。
+  const remainder = (current: string, sent = pending.get(sessionId), clear = false) => {
+    if (!sent || sent.latest !== current) return current;
+    return clear ? '' : current.slice(sent.prefix.length);
+  };
+
+  // 自动打开会话时，接着输入的文字只留在新会话。回执到达时统一清理存储。
+  let forwarded = false;
   const takeRemainder = () => {
-    const current = mounted.get(sessionId)?.text ?? text;
-    writeDraft(sessionId, '');
-    return remainder(current);
+    forwarded = true;
+    return remainder(mounted.get(sessionId)?.text ?? text);
   };
 
   const sendDraft = async (send: () => Promise<void>) => {
-    pending.set(sessionId, text);
+    const sent = { prefix: text, latest: text, at: readDrafts()[sessionId]?.at };
+    pending.set(sessionId, sent);
     setBusy(true);
     setError(undefined);
     try {
       await send();
-      writeDraft(sessionId, remainder);
+      // 其他标签页可能重新保存同样的文字，时间和原文都相同才清理。
+      writeDraft(sessionId, (current, at) => (at === sent.at ? remainder(current, sent, forwarded) : current));
       const editor = mounted.get(sessionId);
       if (editor) editor.setText(remainder(editor.text));
     } catch (err) {
@@ -105,5 +121,5 @@ export function useDraft(sessionId: string, initial?: string) {
       mounted.get(sessionId)?.setBusy(false);
     }
   };
-  return { text, setText, busy, error, setError, sendDraft, takeRemainder };
+  return { text, setText: edit, busy, error, setError, sendDraft, takeRemainder };
 }

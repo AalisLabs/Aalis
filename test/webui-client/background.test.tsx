@@ -10,6 +10,7 @@ import type {
 import { DEFAULT_PAGE_URL, setPageUrl, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
+  childrenOf,
   type Harness,
   HOME_WORKSPACE,
   language,
@@ -82,7 +83,7 @@ interface Setup {
 function handlers({ session, tasks = [], items = [userMessage('u1', '在吗')], children = {}, output }: Setup) {
   return {
     'session/subscribe': () => snapshot(items, { session }),
-    'sessions/list': lists(p => (p.parentId ? (children[p.parentId] ?? []) : [])),
+    'sessions/list': lists(p => childrenOf(p, children)),
     'background/list': () => ({ tasks }),
     'background/stop': () => ({}),
     'background/stopAll': () => ({}),
@@ -947,26 +948,28 @@ it('重连时先收到后台任务移除，重取失败也不再提供该任务�
   expect(screen.queryAllByRole('button', stop).length).toBe(0);
 });
 
-it('归档后仍在运行的子会话在健康页能找到', async () => {
-  const root = summary('任务来源', { archived: true, childCount: 1, background: 1 });
+it.each([false, true])('运行状况列出跨归档状态的活动子会话，结束即移除，父会话归档为 %s', async archived => {
+  const root = summary('任务来源', { archived, childCount: 1, background: 1 });
   const child = summary('运行中的子任务', { kind: 'task', archived: true, parentId: root.id, running: true });
   app = await renderApp('/health', {
     'sessions/list': lists(p => (p.parentId === root.id ? (p.archived ? [child] : []) : p.background ? [root] : [])),
   });
   expect(main().getByText('任务来源')).toBeTruthy();
   expect(main().getByText('运行中的子任务')).toBeTruthy();
-  const update = (archived: boolean) =>
+  const update = (archived: boolean, running = true) =>
     act(() =>
       server().notify('sessions/changed', {
         groups: [],
         workspaces: [],
         removes: [],
-        upserts: [{ ...child, title: '子任务进度', archived }],
+        upserts: [{ ...child, title: '子任务进度', archived, running }],
       }),
     );
   update(true);
   expect(main().getByText('子任务进度')).toBeTruthy();
-  update(false);
+  update(!archived);
+  expect(main().getAllByText('子任务进度')).toHaveLength(1);
+  update(!archived, false);
   expect(main().queryByText('子任务进度')).toBeNull();
 });
 
@@ -1036,4 +1039,37 @@ it('手机上从时间线打开全屏任务日志，聊天正文被完全盖住�
   expect(requests('session/markSeen')).toEqual([]);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }));
   expect(requests('session/markSeen')).toEqual([{ sessionId: 's1' }]);
+});
+
+it('后台标签保留同归档状态的待运行子会话，另一组只列活动项，读取失败后可重试', async () => {
+  const child = summary('另组活动项', { kind: 'task', parentId: 's1', archived: true, background: 1, updatedAt: 20 });
+  const older = summary('同组活动项', { kind: 'task', parentId: 's1', running: true, updatedAt: 10 });
+  const waiting = summary('等待中', { kind: 'task', parentId: 's1' });
+  let failed = true;
+  const children = [waiting, older, child, { ...child, id: 'inactive', title: '另组静止项', background: 0 }];
+  app = await renderApp('/s/s1/background', {
+    ...handlers({ session: { childCount: children.length, background: 2 } }),
+    'sessions/list': lists(p => {
+      if (p.parentId === 's1' && p.archived && failed) throw new Error('归档子会话取不到');
+      return childrenOf(p, { s1: children });
+    }),
+  });
+  const alert = await panel().findByRole('alert');
+  expect(alert.textContent).toContain('归档子会话取不到');
+  failed = false;
+  fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
+  expect(await panel().findByRole('link', { name: /另组活动项/ })).toBeTruthy();
+  expect(panel().getAllByRole('link', { name: /活动项/ })[0].textContent).toContain('另组活动项');
+  expect(panel().getByRole('link', { name: /同组活动项/ })).toBeTruthy();
+  expect(panel().getByRole('link', { name: /等待中/ })).toBeTruthy();
+  expect(panel().queryByRole('link', { name: /另组静止项/ })).toBeNull();
+  act(() =>
+    server().notify('sessions/changed', {
+      groups: [],
+      workspaces: [],
+      removes: [],
+      upserts: [{ ...child, background: 0 }],
+    }),
+  );
+  expect(panel().queryByRole('link', { name: /另组活动项/ })).toBeNull();
 });

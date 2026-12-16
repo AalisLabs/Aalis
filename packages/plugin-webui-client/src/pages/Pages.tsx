@@ -6,7 +6,7 @@ import { EmptyState } from '../components/EmptyState';
 import { List } from '../components/List';
 import { Panel } from '../components/Panel';
 import { tr } from '../language';
-import { usePluginNames } from '../plugins/list';
+import { usePlugins } from '../plugins/list';
 import { paths } from '../routes';
 import { Main } from '../shell/Shell';
 import { t } from '../texts';
@@ -21,7 +21,7 @@ const CAPABILITIES: Record<FrameHostCapability, TextRef> = {
 
 export function Pages() {
   const { pages, layout } = usePages();
-  const { instances } = usePluginNames();
+  const { instances } = usePlugins();
   const sections = [
     ['plugin', tr('placementPlugin')],
     ['settings', tr('placementSettings')],

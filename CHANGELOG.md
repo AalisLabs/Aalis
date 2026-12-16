@@ -486,6 +486,12 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-client 的后台树列出与父会话归档状态不同、仍在运行的子会话。运行状况显示后台任务的读取或刷新失败原因，可就地重试。房间和归档表保留生效中的筛选名称。清除日志筛选也清空搜索框。
+- @aalis/plugin-webui-client 在默认工作区列表晚到时仍按当前选择写入首发设置。重取设置失败时，客户端保留已写过设置的会话里待重发的消息。首次打开会话时，客户端收到快照后才允许发送。成功回执保留其他标签页另存的草稿。指令列表刷新时，前缀未变的已关闭菜单保持关闭。
+- @aalis/plugin-webui-client 在页面登记表到达后处理等待中的会话面板失效通知。表格没有文字类列和图片列时，第一列长文本提供详情链接。
+- @aalis/plugin-webui-client 在离开再返回市场时保持装卸与更新的在途状态。插件配置对未设置的字段隐藏恢复默认按钮，映射拒绝空白键，数组草稿移除声明已撤下的字段。
+- @aalis/api-webui 校验主题时按大小写无关的规则识别颜色单位，遇到格式错误的版本和颜色值时返回错误说明。
+
 - @aalis/plugin-adapter-onebot 在 v12 连接上接受账号相符的事件作为登录确认，丢弃其他账号的消息、通知和申请。适配器只在接收分块的连接上发送分块上传返回的文件路径，断线或换号时报告失败。下载或物化附件失败时，投递回报列出已知文件名。
 - @aalis/plugin-adapter-onebot 补存档时从停止点之后按实现端给的顺序逐毫秒排开时间重叠的消息。补记的转发和达到展开深度上限的内嵌转发都登记随附各层的收件会话。转发条目过期后，适配器不再使用原文和收件记录，重新收到时重新计时。
 - @aalis/plugin-adapter-onebot 截去超深引用时保留消息自己的附件、描述和转写。适配器按码点截取撤回预览和转发摘要输入。@aalis/plugin-tool-onebot 即时获取转发时识别 `content` 节点列表、v12 提及和语音，按需取附件失败时显示实现端给出的原因。
