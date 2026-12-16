@@ -43,7 +43,7 @@ import { issueCredential } from './credential.js';
 import { type GuardContext, guardField, guardRules, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, ensureDir, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
-import { loginEnvs } from './process-env.js';
+import { type Env, loginEnvs, type ShellCredential, workspaceEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sessionTmpUri, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
 import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js';
@@ -325,7 +325,9 @@ async function run(caps: Caps): Promise<void> {
    */
   const guardsPlaces = cfg.guardReadWrite.includes('@aalis-data');
   const instancePrefix = envPrefix(given.name);
-  const loginEnv = loginEnvs({ process: caps.process, userHome, logger: logger.use, signal: lifecycle.use.signal });
+  const capturing = { userHome, logger: logger.use, signal: lifecycle.use.signal };
+  const loginEnv = loginEnvs({ process: caps.process, ...capturing });
+  const workspaceEnv = workspaceEnvs({ sandbox: caps.sandbox, ...capturing });
 
   /** 删会话时在后台删着的临时区 */
   const deleting = new Map<string, Promise<void>>();
@@ -426,14 +428,20 @@ async function run(caps: Caps): Promise<void> {
       // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
       // 会话树的
       const session = sm.getSession(call.sessionId);
+      const place = sm.placeOf(call.sessionId);
+      const snapshot = () => {
+        const root = rootSessionOf(sm.getSession(call.sessionId), lookup);
+        return root && snapshots.get(root.id);
+      };
       const deps = {
         userHome,
         instancePrefix,
         // 快照在取环境的那一刻读：签发之后才报的同样用上
-        baseEnv: async () => {
-          const root = rootSessionOf(sm.getSession(call.sessionId), lookup);
-          return (root && snapshots.get(root.id)) ?? loginEnv();
-        },
+        baseEnv: async () => snapshot() ?? loginEnv(),
+        ...(place.kind === 'workspace' && {
+          workspaceEnv: (login: Readonly<Env>, shellCredential: ShellCredential) =>
+            snapshot() ? undefined : workspaceEnv.get(call.sessionId, service.homeOf(place), login, shellCredential),
+        }),
         owner: caps.authority.present && caps.authority.use.meetsLevel(call.people, 'owner'),
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
@@ -450,7 +458,7 @@ async function run(caps: Caps): Promise<void> {
         await deleting.get(call.sessionId);
         await ensureDir(sessionTmp, 0o700);
         // 聊天窗口的文件夹第一次要用时才建（默认工作区的目录是存储建的，项目的是登记时就在的）；一段超过文件名的上限时建不出，在这里抛错
-        if (sm.placeOf(call.sessionId).kind === 'window') await ensureDir(home);
+        if (place.kind === 'window') await ensureDir(home);
       }
       return credential;
     },
@@ -743,9 +751,10 @@ async function run(caps: Caps): Promise<void> {
       if (!isStorageNotFound(err)) throw err;
     });
 
-  // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。它是根会话时连同环境快照
+  // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。取到的环境与客户端报的快照（它是根会话时）一起清掉
   events.use.on('session:deleted', sessionId => {
     snapshots.delete(sessionId);
+    workspaceEnv.drop(sessionId);
     const done = removeTmp(sessionId)
       .catch(err => logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${sessionTmpOf(tmpDir, sessionId)}:`, err))
       .finally(() => {

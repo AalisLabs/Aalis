@@ -12,9 +12,10 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OriginTurn } from '../../packages/api-authority/src/index.js';
-import { withoutProxyVariables } from '../../packages/api-process/src/index.js';
+import { processService, withoutProxyVariables } from '../../packages/api-process/src/index.js';
+import { type SandboxCommand, sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import type { App, Logger } from '../../packages/core/src/index.js';
+import { type App, type Logger, provide } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { sandboxEnv } from '../../packages/plugin-reach/src/process-env.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -36,7 +37,8 @@ import { alive } from '../helpers/processes.js';
 // 子进程环境只从凭据来：在用户主目录下用 owner 的 login shell 取完整环境（取到一次就一直用），取不到时用守护
 // 进程的、1 分钟后再取；宿主执行用完整的，沙箱内同样是完整的登录环境，不按名字或值猜凭据，只去掉本实例的变量（应用名的前缀，
 // 缺省 AALIS_*）与 SSH_AUTH_SOCK，注入沙箱要的几项（git 的命令行配置接在原有的后面编号）。login shell 用一个假 shell：它记下
-// 每次被调用时所在的目录、模拟 rc 文件的输出与导出（全是占位值），再照常执行取环境的命令。
+// 每次被调用时所在的目录、模拟 rc 文件的输出与导出（全是占位值），再照常执行取环境的命令。所在的目录里有 .zz-version 时照它换
+// 工具链（同按 .nvmrc 切版本的钩子）：工作区的会话在沙箱里、场所的目录下另取一次，认得到它。
 // ════════════════════════════════════════════════════════════
 
 /** rc 文件导出、沙箱里不带的变量：本实例自己的与 ssh-agent 的 socket（占位值） */
@@ -81,8 +83,12 @@ function fakeShell(opts: { failWhile?: string; hangWhile?: string; extra?: Recor
       opts.failWhile ? `[ -e '${opts.failWhile}' ] && exit 1` : '',
       opts.hangWhile ? `[ -e '${opts.hangWhile}' ] && { echo $$ > '${opts.hangWhile}.pid'; exec sleep 30; }` : '',
       exports,
+      // 启动脚本在沙箱里取不到的（如钥匙串里的令牌）：取成空的
+      `case "$TMPDIR" in '${dirs.data}'*) export GITHUB_TOKEN= ;; esac`,
       `export PATH='${join(dirs.base, 'node', 'bin')}':"$PATH"`,
+      'if [ -e .zz-version ]; then export ZZ_VERSION="$(cat .zz-version)"; export PATH="$PWD/toolchain/$ZZ_VERSION/bin:$PATH"; unset DB_PASS ZZ_DAEMON_ONLY; fi',
       'for last; do :; done',
+      'if [ -e .zz-broken ]; then /bin/sh -c "$last"; exit 1; fi',
       'exec /bin/sh -c "$last"',
       '',
     ].join('\n'),
@@ -130,8 +136,12 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
+/** 预置的聊天窗口会话 */
+const WINDOW = 'onebot:10000:group:20001';
+
 async function start(logger?: Logger, name?: string, authority?: false) {
   const started = await startReach(dirs, {
+    rooms: { [WINDOW]: undefined },
     ...(logger && { logger }),
     ...(name && { name }),
     ...(authority === false && { authority }),
@@ -163,10 +173,8 @@ describe('取 login shell 的环境', () => {
 
   it('聊天窗口的会话在用户主目录下取：窗口的文件夹沙箱里可写，交互式 shell 的提示符与钩子会读当前目录里的文件', async () => {
     process.env.SHELL = fakeShell();
-    const group = 'onebot:10000:group:20001';
-    const started = await startReach(dirs, { rooms: { [group]: undefined } });
-    apps.push(started.app);
-    await (await started.host.reach.use.forCall(ownerTurn(group))).processEnv('host');
+    const { svc } = await start();
+    await (await svc.forCall(ownerTurn(WINDOW))).processEnv('host');
     expect(shellCalls()).toEqual([dirs.user]);
   });
 
@@ -217,6 +225,148 @@ describe('取 login shell 的环境', () => {
     await expect.poll(() => alive(pid)).toBe(false);
     expect(await failure).toMatchObject({ name: 'AbortError' });
     expect(warns.filter(line => line.includes('login shell'))).toEqual([]);
+  });
+});
+
+describe('工作区会话的终端环境：在沙箱里、场所的目录下另取', () => {
+  /** 一家不加限制的沙箱：照 cwd 与凭据给的环境起命令，记下每条命令 */
+  function provideSandbox(app: App): SandboxCommand[] {
+    const commands: SandboxCommand[] = [];
+    const host = app.bind({ provide, processService });
+    host.provide.use(sandbox, {
+      status: { available: true },
+      spawn: async command => {
+        commands.push(command);
+        const env = await command.credential.processEnv('sandbox');
+        return host.processService.use.spawn(command.cmd, command.args, {
+          cwd: command.cwd,
+          env,
+          signal: command.signal,
+        });
+      },
+    });
+    return commands;
+  }
+
+  /** 项目目录里放 .zz-version 与那一版的工具链（带头文件的 Node） */
+  function project(version: string): string {
+    const root = join(dirs.base, 'code', 'proj');
+    const prefix = join(root, 'toolchain', version);
+    mkdirSync(join(prefix, 'bin'), { recursive: true });
+    mkdirSync(join(prefix, 'include', 'node'), { recursive: true });
+    writeFileSync(join(prefix, 'bin', 'node'), '');
+    writeFileSync(join(prefix, 'include', 'node', 'node.h'), '');
+    writeFileSync(join(root, '.zz-version'), version);
+    return root;
+  }
+
+  async function startProject(logger?: Logger) {
+    process.env.SHELL = fakeShell();
+    const root = project('v1');
+    const started = await start(logger);
+    const commands = provideSandbox(started.app);
+    const session = await projectSession(started.sm, root);
+    const env = async (mode: 'sandbox' | 'host', id = session) =>
+      (await started.svc.forCall(ownerTurn(id))).processEnv(mode);
+    return { ...started, root, commands, session, env };
+  }
+
+  it('沙箱里的命令用场所目录下的终端给的：认项目选的工具链，改了与去掉的变量都算，别的（含启动脚本在沙箱里取不到的）照旧；本机执行用用户主目录下取的', async () => {
+    const { root, commands, session, env } = await startProject();
+    const prefix = join(root, 'toolchain', 'v1');
+    const sandboxed = await env('sandbox');
+    expect(sandboxed).toMatchObject({
+      ZZ_VERSION: 'v1',
+      ZZ_FROM_RC: '1',
+      GITHUB_TOKEN: 'zz-placeholder',
+      npm_config_nodedir: prefix,
+      TMPDIR: sessionTmpIn(dirs.data, session),
+      GIT_CONFIG_COUNT: '8',
+    });
+    expect(sandboxed.PATH.split(':')[0]).toBe(join(prefix, 'bin'));
+    for (const gone of ['DB_PASS', 'ZZ_DAEMON_ONLY', ...Object.keys(RC_DROPPED)])
+      expect(sandboxed, gone).not.toHaveProperty(gone);
+    expect(commands.map(each => [each.cmd, each.cwd])).toEqual([dirs.user, root].map(cwd => [process.env.SHELL, cwd]));
+
+    const host = await env('host');
+    expect(host).not.toHaveProperty('ZZ_VERSION');
+    expect(host).toMatchObject({ ...RC_KEPT, ...RC_DROPPED, ZZ_DAEMON_ONLY: '1' });
+    expect(shellCalls().sort()).toEqual([root, dirs.user, dirs.user].sort());
+  });
+
+  it('起终端的环境是沙箱里的那一份，策略不带这次调用批过的目标', async () => {
+    const { svc, commands, session } = await startProject();
+    const cred = await svc.forCall(ownerTurn(session));
+    const secret = join(dirs.user, '.ssh');
+    await cred.require([{ effect: 'read', path: secret }], async () => ({ ok: true }));
+    await cred.processEnv('sandbox');
+    const [{ credential }] = commands;
+    expect(cred.sandboxPolicy()).not.toEqual(credential.sandboxPolicy());
+    expect(credential.sandboxPolicy()).toEqual((await svc.forCall(ownerTurn(session))).sandboxPolicy());
+    expect(await credential.processEnv('sandbox')).toMatchObject({ TMPDIR: sessionTmpIn(dirs.data, session) });
+    expect(await credential.processEnv('sandbox')).not.toHaveProperty('ZZ_FROM_RC');
+  });
+
+  it('每个会话取一次，同时来的共用；新开的会话认改过的项目文件；会话删了同一个 id 再建，重新取', async () => {
+    const { root, sm, commands, env } = await startProject();
+    const [one, two] = await Promise.all([env('sandbox'), env('sandbox')]);
+    project('v2');
+    const { ZZ_VERSION } = await env('sandbox');
+    expect([one.ZZ_VERSION, two.ZZ_VERSION, ZZ_VERSION]).toEqual(['v1', 'v1', 'v1']);
+    expect(commands).toHaveLength(2);
+    expect(await env('sandbox', await projectSession(sm, root))).toMatchObject({ ZZ_VERSION: 'v2' });
+
+    const again = async () => {
+      await sm.ensureSession('zz-again', { name: 'a' });
+      return env('sandbox', 'zz-again');
+    };
+    await again();
+    await sm.deleteSession('zz-again');
+    await again();
+    expect(commands).toHaveLength(8);
+  });
+
+  it('取不到时用用户主目录下取的并告警，1 分钟后再取', async () => {
+    const warns: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
+      error() {},
+      child: () => logger,
+    };
+    const { root, commands, env } = await startProject(logger);
+    writeFileSync(join(root, '.zz-broken'), '');
+    const fallback = await env('sandbox');
+    expect(fallback).toMatchObject({ ZZ_FROM_RC: '1', ZZ_DAEMON_ONLY: '1' });
+    expect(fallback).not.toHaveProperty('ZZ_VERSION');
+    expect(warns.filter(line => line.includes(root))).toHaveLength(1);
+
+    rmSync(join(root, '.zz-broken'));
+    expect(await env('sandbox')).not.toHaveProperty('ZZ_VERSION');
+    expect(commands).toHaveLength(2);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await env('sandbox')).toMatchObject({ ZZ_VERSION: 'v1' });
+  });
+
+  it('不另取的：别人的一轮、隔离档、命令在本机跑的档位、客户端报了快照的、聊天窗口的会话', async () => {
+    const { app, sm, svc, root, commands, session } = await startProject();
+    const tier = (id: string, value: string) =>
+      app
+        .bind({ sessionSettings })
+        .sessionSettings.use.update({ sessionId: id }, { plugin: reachPlugin.name, key: 'tier', value });
+    await (await svc.forCall(otherTurn(session))).processEnv('sandbox');
+    for (const value of ['isolated', 'full']) {
+      await tier(session, value);
+      await (await svc.forCall(ownerTurn(session))).processEnv('sandbox');
+    }
+    const snap = await projectSession(sm, root);
+    svc.reportEnv(snap, { PATH: '/zz/snap/bin', ZZ_SNAP: '1' });
+    expect(await (await svc.forCall(ownerTurn(snap))).processEnv('sandbox')).toMatchObject({ ZZ_SNAP: '1' });
+    await tier(WINDOW, 'workspace');
+    await (await svc.forCall(ownerTurn(WINDOW))).processEnv('sandbox');
+    expect(commands).toEqual([]);
   });
 });
 

@@ -2,7 +2,7 @@
 // 子进程环境：owner 的 login shell 环境，沙箱内另去掉两样并注入沙箱要的几项
 //
 // 环境用 owner 的 login shell 在用户主目录下取一次，缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让
-// 之后一直用守护进程的环境）。
+// 之后一直用守护进程的环境）。工作区的会话在沙箱里跑的命令，另在沙箱里、场所的目录下取：认得到项目里按目录选工具链的设置。
 // owner 自己的一轮拿到登录环境，不按名字或值猜凭据：密钥不靠出口过滤，靠只给 owner。别人的一轮与读限在围栏内的档位只留找命令
 // 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量、ssh-agent 的 socket 与代理变量一族，临时目录指向本会话临时区，git 的
 // 命令行配置接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本，联网时代理变量指向公网代理。
@@ -14,10 +14,12 @@ import { access, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { type ProcessService, proxyVariables, withoutProxyVariables } from '@aalis/api-process';
+import type { ReachCredential } from '@aalis/api-reach';
+import type { SandboxService } from '@aalis/api-sandbox';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { isMissing, noFollow } from './host-dirs.js';
 
-type Env = Record<string, string>;
+export type Env = Record<string, string>;
 
 /** 不带登录环境时留下的几项：找命令、主目录、用户名、shell、临时目录与语言（LC_ 开头的同样留） */
 const BASIC = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']);
@@ -71,11 +73,56 @@ function npmrcKey(line: string): string {
 /** SSH 地址的拉取改走 HTTPS（沙箱里没有 SSH 凭据），推送仍是 SSH（沙箱里推不了，要宿主执行） */
 const HTTPS_HOSTS = ['github.com', 'gitlab.com'];
 
+/** 用 owner 的 login shell 取一次环境：run 按给的命令与参数起它，交回标准输出 */
+async function loginShellEnv(run: (shell: string, args: string[]) => Promise<string>): Promise<Env> {
+  const shell = process.env.SHELL || userInfo().shell;
+  if (!shell) throw new Error('不知道 owner 的 login shell（没有 SHELL，账户也没登记）');
+  const mark = `__AALIS_ENV_${crypto.randomUUID()}__`;
+  const stdout = await run(shell, ['-i', '-l', '-c', `printf '%s' '${mark}'; /usr/bin/env -0`]);
+  const at = stdout.indexOf(mark);
+  if (at < 0) throw new Error(`${shell} 的输出里没有环境`);
+  return Object.fromEntries(
+    stdout
+      .slice(at + mark.length)
+      .split('\0')
+      .filter(line => line.includes('='))
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+  );
+}
+
+interface Captured {
+  env: Promise<Env>;
+  retryAt: number;
+}
+
 /**
- * 按 owner 的 login shell 取环境的入口：取到一次就一直用，同时来的调用共用一次取。共用的一次取不随哪一次调用停下，接 signal
- * （本插件这次激活的）：停用、停机时 login shell 随之停下，以中止原因拒绝，不按取不到告警。
- * login shell 在用户主目录下跑：场所的主目录（窗口的文件夹、工作区与项目的目录）沙箱里可写，交互式 shell 的提示符与钩子会读、
- * 执行当前目录里的文件，login shell 却在沙箱外跑
+ * 取到一次就一直用，同时来的共用一次取；取不到时记 warn、这一次起交 fallback，1 分钟后再取。共用的一次取不随哪一次调用停下，
+ * 接 signal（本插件这次激活的）：停用、停机时 login shell 随之停下，以中止原因拒绝，不按取不到告警
+ */
+function reuse(
+  last: Captured | undefined,
+  { capture, fallback, failure }: { capture(): Promise<Env>; fallback(): Env; failure: string },
+  { logger, signal }: { logger: Logger; signal: AbortSignal },
+): Captured {
+  if (last && Date.now() < last.retryAt) return last;
+  const entry: Captured = {
+    retryAt: Number.POSITIVE_INFINITY,
+    env: capture().catch(err => {
+      signal.throwIfAborted();
+      logger.warn(`${failure}，1 分钟后再取:`, err);
+      entry.retryAt = Date.now() + RETRY_AFTER_MS;
+      return fallback();
+    }),
+  };
+  return entry;
+}
+
+/** 守护进程自己的环境：起 login shell 的环境，取不到时也用它 */
+const daemonEnv = () => ({ ...process.env }) as Env;
+
+/**
+ * owner 的登录环境：login shell 在用户主目录下、沙箱外跑。不在场所的目录（窗口的文件夹、工作区与项目的目录）下跑：那里沙箱里
+ * 可写，交互式 shell 的提示符与钩子会读、执行当前目录里的文件
  */
 export function loginEnvs(deps: {
   process: ServiceSelection<ProcessService>;
@@ -83,50 +130,77 @@ export function loginEnvs(deps: {
   logger: Logger;
   signal: AbortSignal;
 }) {
-  let cached: { env: Promise<Env>; retryAt: number } | undefined;
-
-  /** 取不到时为 undefined */
-  async function capture(): Promise<Env | undefined> {
-    try {
+  let cached: Captured | undefined;
+  const capture = () =>
+    loginShellEnv(async (shell, args) => {
       if (!deps.process.present) throw new Error('没有进程服务');
-      const proc = deps.process.use;
-      const shell = process.env.SHELL || userInfo().shell;
-      if (!shell) throw new Error('不知道 owner 的 login shell（没有 SHELL，账户也没登记）');
-      const mark = `__AALIS_ENV_${crypto.randomUUID()}__`;
-      const { stdout } = await proc.execFile(shell, ['-i', '-l', '-c', `printf '%s' '${mark}'; /usr/bin/env -0`], {
+      const { stdout } = await deps.process.use.execFile(shell, args, {
         cwd: deps.userHome,
         timeout: CAPTURE_TIMEOUT_MS,
         input: '',
         signal: deps.signal,
       });
-      const at = stdout.indexOf(mark);
-      if (at < 0) throw new Error(`${shell} 的输出里没有环境`);
-      return Object.fromEntries(
-        stdout
-          .slice(at + mark.length)
-          .split('\0')
-          .filter(line => line.includes('='))
-          .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-      );
-    } catch (err) {
-      deps.signal.throwIfAborted();
-      deps.logger.warn('没取到 owner 的 login shell 环境，子进程用守护进程的环境，1 分钟后再取:', err);
-      return undefined;
-    }
-  }
-
+      return stdout;
+    });
   return (): Promise<Env> => {
-    if (cached && Date.now() < cached.retryAt) return cached.env;
-    const entry = {
-      retryAt: Number.POSITIVE_INFINITY,
-      env: capture().then(env => {
-        if (env) return env;
-        entry.retryAt = Date.now() + RETRY_AFTER_MS;
-        return { ...process.env } as Env;
-      }),
-    };
-    cached = entry;
-    return entry.env;
+    cached = reuse(
+      cached,
+      { capture, fallback: daemonEnv, failure: '没取到 owner 的 login shell 环境，子进程用守护进程的环境' },
+      deps,
+    );
+    return cached.env;
+  };
+}
+
+/** 交出在沙箱里起 login shell 用的凭据：它给的环境是 env 换成沙箱里的那一份 */
+export type ShellCredential = (env: Env) => Promise<ReachCredential>;
+
+/**
+ * 工作区会话的登录环境：认得到项目里按目录选工具链的设置。login shell 在沙箱里跑，在用户主目录下与场所的目录（dir）下各一次，
+ * 后一次比前一次改了什么，照样改到 login（沙箱外取的登录环境）上：启动脚本在沙箱里取不到的东西两次都没有，不算改动。场所的
+ * 目录沙箱里写得进，里面的文件被 login shell 执行的也只在沙箱里跑。每个会话取一次：新开的会话认得到改过的项目设置，取到的值里
+ * 带着的本会话临时区也不会串到别的会话
+ */
+export function workspaceEnvs(deps: {
+  sandbox: ServiceSelection<SandboxService>;
+  userHome: string;
+  logger: Logger;
+  signal: AbortSignal;
+}) {
+  const sessions = new Map<string, Captured>();
+  return {
+    get(sessionId: string, dir: string, login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> {
+      const capture = async () => {
+        const credential = await shellCredential(daemonEnv());
+        const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(CAPTURE_TIMEOUT_MS)]);
+        const [home, here] = await Promise.all(
+          [deps.userHome, dir].map(cwd =>
+            loginShellEnv(async (cmd, args) => {
+              const shell = await deps.sandbox.use.spawn({ cmd, args, cwd, credential, signal });
+              shell.stdin?.end();
+              const { code, stdout, stderr } = await shell.wait();
+              if (code !== 0) throw new Error(`${cmd} 没有正常退出（${code ?? '被停下'}）：${stderr.trim()}`);
+              return stdout;
+            }),
+          ),
+        );
+        const env = { ...login };
+        for (const name of Object.keys({ ...home, ...here })) {
+          if (here[name] === home[name]) continue;
+          if (here[name] === undefined) delete env[name];
+          else env[name] = here[name];
+        }
+        return env;
+      };
+      const captured = reuse(
+        sessions.get(sessionId),
+        { capture, fallback: () => login, failure: `没取到 ${dir} 里的终端环境，用在用户主目录下取的` },
+        deps,
+      );
+      sessions.set(sessionId, captured);
+      return captured.env;
+    },
+    drop: (sessionId: string) => void sessions.delete(sessionId),
   };
 }
 

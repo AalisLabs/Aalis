@@ -24,7 +24,7 @@ import {
 } from '@aalis/api-reach';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { noFollow } from './host-dirs.js';
-import { basicEnv, sandboxEnv } from './process-env.js';
+import { basicEnv, type Env, type ShellCredential, sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
   /** 操作系统用户的主目录：沙箱里 npm 的用户配置从这里的 .npmrc 去掉 npm 的认证键 */
@@ -32,7 +32,12 @@ interface CredentialDeps {
   /** 本实例环境变量名的前缀（api-host-paths 的 envPrefix）：这样开头的不交给沙箱里的命令 */
   instancePrefix: string;
   /** 子进程的基础环境：客户端报的环境快照，没有时在用户主目录下取的 login shell 环境 */
-  baseEnv(): Promise<Readonly<Record<string, string>>>;
+  baseEnv(): Promise<Readonly<Env>>;
+  /**
+   * 工作区的会话才有：沙箱里跑的命令改用的基础环境，在沙箱里、场所的目录下取（见 workspaceEnvs）。客户端报过快照、此刻没有可用
+   * 的沙箱时不取，为 undefined
+   */
+  workspaceEnv?(login: Readonly<Env>, shellCredential: ShellCredential): Promise<Env> | undefined;
   /** 这一轮是 owner 自己的：子进程才带登录环境 */
   owner: boolean;
   /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它（整个换掉的只取上级的） */
@@ -124,18 +129,32 @@ export function issueCredential(
         return reach;
       };
       live();
-      const base = await deps.baseEnv();
-      const reach = live();
+      const login = await deps.baseEnv();
       // 读限在围栏内的档位，沙箱里读不到用户主目录：不带登录环境，HOME 指到本会话临时区
-      const fenced = mode === 'sandbox' && reach.traits.read === 'fence';
-      const given = deps.owner && !fenced ? base : basicEnv(base);
-      // 沙箱里的代理变量指向这一刻沙箱策略放行的公网代理；命令此刻不在沙箱里跑的（换了档）没有沙箱策略，不写
-      const network = mode === 'sandbox' && reach.exec === 'sandbox' ? sandboxPolicyOf(reach, approved).network : 'off';
-      const proxy = network === 'off' ? undefined : `http://127.0.0.1:${network.proxyPort}`;
-      const env =
-        mode === 'host'
-          ? { ...given }
-          : await sandboxEnv(given, reach.sessionTmp, deps.userHome, deps.instancePrefix, fenced, proxy);
+      const fenced = (reach: ReturnType<typeof live>) => mode === 'sandbox' && reach.traits.read === 'fence';
+      /** 沙箱里的那一份：代理变量指向这一刻沙箱策略（带上 granted 这些批过的目标）放行的公网代理 */
+      const boxed = (env: Readonly<Env>, granted: readonly ReachRequest[]) => {
+        const reach = live();
+        // 命令此刻不在沙箱里跑的（换了档）没有沙箱策略，不写代理变量
+        const network = reach.exec === 'sandbox' ? sandboxPolicyOf(reach, granted).network : 'off';
+        const proxy = network === 'off' ? undefined : `http://127.0.0.1:${network.proxyPort}`;
+        return sandboxEnv(env, reach.sessionTmp, deps.userHome, deps.instancePrefix, fenced(reach), proxy);
+      };
+      // 批的只是这一条命令：在场所目录下起终端的凭据不带批过的目标，项目里的文件借不着
+      const shellCredential: ShellCredential = async given => {
+        const env = await boxed(given, []);
+        return Object.create(credential, {
+          processEnv: { value: async () => env },
+          sandboxPolicy: { value: () => sandboxPolicyOf(now(), []) },
+        });
+      };
+      const before = live();
+      const own =
+        mode === 'sandbox' && before.exec === 'sandbox' && deps.owner && !fenced(before)
+          ? await deps.workspaceEnv?.(login, shellCredential)
+          : undefined;
+      const given = deps.owner && !fenced(live()) ? (own ?? login) : basicEnv(login);
+      const env = mode === 'host' ? { ...given } : await boxed(given, approved);
       live();
       return env;
     },

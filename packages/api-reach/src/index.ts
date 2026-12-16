@@ -676,8 +676,8 @@ export interface ReachCredential {
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
   sandboxPolicy(): SandboxPolicy;
   /**
-   * 子进程环境：取自 owner 的 login shell（工作区在场所的主目录下、聊天窗口在用户主目录下各取一次），宿主执行用完整的；沙箱内
-   * 是同一份，只去掉本实例的变量（api-host-paths 的 envPrefix 开头的）、SSH_AUTH_SOCK 与代理变量一族（api-process 的
+   * 子进程环境：取自 owner 的 login shell，宿主执行用在用户主目录下取的、完整的；沙箱内是同一份（工作区的会话另按场所的目录取，
+   * 认得到项目里按目录选的工具链），只去掉本实例的变量（api-host-paths 的 envPrefix 开头的）、SSH_AUTH_SOCK 与代理变量一族（api-process 的
    * withoutProxyVariables），再注入沙箱要的几项，这条命令的沙箱策略联网时另写上指向公网代理的代理变量。不带登录环境、只留找命令
    * 与用户名的几项的：这一轮不是 owner 自己的；读限在围栏内的档位在沙箱里（HOME 指向本会话临时区）。此刻没有本地效果的抛错，
    * 取的期间关掉的同样抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用完整的）

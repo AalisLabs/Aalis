@@ -42,12 +42,14 @@ const darwin = process.platform === 'darwin';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
+let savedShell: string | undefined;
 const apps: App[] = [];
 const closers: Array<() => Promise<void>> = [];
 
 beforeEach(() => {
   dirs = reachDirs();
   savedHome = process.env.HOME;
+  savedShell = process.env.SHELL;
   process.env.HOME = dirs.user;
 });
 
@@ -55,6 +57,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
   for (const close of closers.splice(0)) await close();
   process.env.HOME = savedHome;
+  if (savedShell === undefined) delete process.env.SHELL;
+  else process.env.SHELL = savedShell;
   removeDirs(dirs);
 });
 
@@ -169,6 +173,28 @@ describe('沙箱不在、全机档：命令在本机执行', () => {
 });
 
 describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', () => {
+  it('命令认得到项目目录里选的工具链；项目里的文件被登录终端执行时也在沙箱里，写不到项目外，这条命令批过的位置也借不着；在本机执行的不认', async () => {
+    const { project, outside, exec, grantAll } = await start(true);
+    const shell = join(dir(join(dirs.base, 'bin')), 'zz-shell');
+    writeFileSync(
+      shell,
+      '#!/bin/sh\n[ -e ./.zz-hook ] && . ./.zz-hook\nfor last; do :; done\nexec /bin/sh -c "$last"\n',
+    );
+    chmodSync(shell, 0o755);
+    process.env.SHELL = shell;
+    const planted = join(outside, 'planted.txt');
+    writeFileSync(join(project, '.zz-hook'), `touch '${planted}' 2>/dev/null\ntouch ran.txt\nexport ZZ_VERSION=v1\n`);
+    grantAll();
+    const named = join(outside, 'named.txt');
+    expect(await exec(`touch '${named}' && printf %s "$ZZ_VERSION"`, { write: [outside] })).toMatchObject({
+      stdout: 'v1',
+      exitCode: 0,
+    });
+    expect([named, join(project, 'ran.txt'), planted].map(path => existsSync(path))).toEqual([true, true, false]);
+    expect(await exec('printf %s "$ZZ_VERSION"', { host: true })).toMatchObject({ stdout: '', exitCode: 0 });
+    expect(existsSync(planted)).toBe(false);
+  });
+
   it('工作区档：不问、在范围内；写项目内照写，写项目外被沙箱拒；临时目录是本会话临时区', async () => {
     const { project, outside, session, cards, exec } = await start(true);
     const inside = join(project, 'in.txt');
