@@ -5,6 +5,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import {
   dir,
@@ -77,7 +78,7 @@ async function start() {
   /** 会话所在场所记着的附加目录 */
   const extraOf = (sessionId: string) => sm.getPlace(sm.placeOf(sessionId).key)?.extraRoots;
   const setLevel = (who: { platform: string; userId: string }, level: number) =>
-    bound.authority.use.setUserLevel(who, level);
+    (bound.authority.use as AuthorityManager).setUserLevel(who, level);
   return { host, paths, sm, run, extraOf, setLevel, svc: host.reach.use };
 }
 

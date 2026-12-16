@@ -3,6 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type BackgroundTask, backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -261,7 +262,7 @@ describe('subagent_set_setting 的处理器', () => {
       withoutSettings,
     });
     apps.push(hub.app);
-    if (withAuthority) hub.app.bind({ authority }).authority.use.setUserLevel(L1, 1);
+    if (withAuthority) (hub.app.bind({ authority }).authority.use as AuthorityManager).setUserLevel(L1, 1);
     const child = withoutSettings
       ? await hub.sm.createChildSession(ROOM, { name: '<子代理>' })
       : hub.sm.getSession((await hub.call('subagent_create', { task: '<任务>' }, { sessionId: ROOM })).id);
@@ -323,7 +324,7 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
     });
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
-    host.authority.use.setUserLevel(L1, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
     await started.sm.ensureSession(MINE, { name: '<我的>' });
     const mineChild = await started.sm.createChildSession(MINE, { name: '<子代理>' });
     const roomChild = await started.sm.createChildSession(ROOM, { name: '<子代理>' });

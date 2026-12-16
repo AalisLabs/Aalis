@@ -56,13 +56,6 @@ export interface AuthorityService {
   // 读一次 owner 的覆盖，交回按这一份查生效声明的函数：插件的声明叠上覆盖（带 hash 的那条压过不带的），执行守卫判门槛与确认按
   // 同一种叠法。工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的是调用这一刻的快照，配置改了要重新取
   policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
-
-  // 设 target 外部身份等级（覆盖式整数；level=0 且记录里没有备注等别的内容则清记录）。调用方自保仅 owner 可达。
-  setUserLevel(target: UserIdentity, level: number): void;
-  removeUser(platform: string, userId: string): void;
-
-  save(): void;
-  listUsers(): AuthorityUserEntry[];
 }
 ```
 
@@ -73,7 +66,6 @@ export interface AuthorityService {
 interface AuthorizeRequest { capability: CapabilityId; alias?: CapabilityId; level: Threshold; toolGroups?: readonly string[]; } // level 是声明的普通门槛（会话设置项是字段声明的门槛）；alias 是只指一条登记的写法，不给时判这个名字登记着的每一条
 interface UserIdentity { platform: string; userId: string; } // 一个人
 type TurnPeople = readonly UserIdentity[]; // 这一轮的人：按先后排、去掉重复的，账号不为空串；空列表即没有人。不带等级
-interface AuthorityUserEntry { platform; userId; isOwner: boolean; level: number; note?: string; }
 ```
 
 `CapabilityId` 是 `string`，按惯例为 `<type>:<name>`，如 `tool:exec`、`command:shutdown`（守卫处由 `${g.type}:${g.name}` 拼装，见 `packages/plugin-authority/src/index.ts`）。
@@ -149,10 +141,10 @@ type Judgment =
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入，按条过滤的检索工具据它定范围外的记录给不给，编排的节点往已有会话送消息前据它判运行身份）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner）、`policies`（工具执行器据它定交给模型的声明里补不补申请参数），其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法，五个方法第一方插件跨包都在调：`isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入，按条过滤的检索工具据它定范围外的记录给不给，编排的节点往已有会话送消息前据它判运行身份）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛，以及判这一轮是不是 owner）、`policies`（工具执行器据它定交给模型的声明里补不补申请参数）。行为侧最小可用集是：
 
-- **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`policies`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
-- **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
+- **必须**：`isOwner`、`ownerOn`、`authorize`（轴 A）、`meetsLevel`、`policies`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
+- **管理入口自己提供**：等级、备注与权限组的管理（权限页、`/level`、`/perm`）在参考实现里，经它自己的类调，不在契约上；换掉参考实现时它们一并不在，替换实现要自己提供管理入口。
 - **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**门槛不够的发起者批不了自己的这一次**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批，发起者本人不够门槛、不在能批的人里；只是要确认的（门槛够了），够门槛的发起者自己也能批；范围外一律要确认；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免，或会话开了「免确认」时不出卡、门槛不够即拒，判定要问的只在这一轮的人全是 owner 时直接做；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡，子任务里的由审批服务当场拒；批过的调用照这一轮的人执行，不换成批的人。
 
 ### 4.2 注册（provide）
@@ -185,7 +177,6 @@ uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入�
 import { authority, withinScope } from '@aalis/api-authority';
 import type {
   AuthorityService,
-  AuthorityUserEntry,
   AuthorizeRequest,
   ExecutionGuardContext,
   OperationPolicy,
@@ -215,10 +206,6 @@ class MyAuthority implements AuthorityService {
     // 读一次你记的覆盖，交回按它把插件的声明叠上覆盖的函数：守卫判门槛与确认、工具执行器补不补申请参数都按这种叠法
     return (_capability, declared) => declared;
   }
-  setUserLevel(_t: UserIdentity, _l: number) {}
-  removeUser(_p: string, _u: string) {}
-  listUsers(): AuthorityUserEntry[] { return []; }
-  save() {}
 }
 
 export default definePlugin({
@@ -278,16 +265,16 @@ commands.use.command('level <target:string> <level:number>', '设等级', { poli
 
 守卫调用：执行点把工具的权限声明（没写的按 `UNDECLARED_POLICY`）放进 `guard({ name, type, policy, ... })`，拒绝即拦截（`packages/plugin-tools/src/tools.ts`）。
 
-### 5.2 直接消费 authority 服务（管理面 / 自定义 surface）
+### 5.2 直接消费 authority 服务（自定义 surface）
 
 业务句柄 `authority.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。可选依赖先看 `present`：
 
 ```ts
 if (!authority.present) throw new Error('Authority 服务不可用'); // 可选依赖：缺失要兜底
 const auth = authority.use;
-if (caller && !auth.isOwner(caller.platform, caller.userId)) throw new Error('只有 owner 可管理权限');
-auth.setUserLevel({ platform, userId }, level);
-auth.save();
+if (!auth.meetsLevel(people, 'owner')) throw new Error('只有 owner 能用'); // people：这一轮的人
+const denied = auth.authorize(people, { capability: 'tool:memory_recall', level: 1 }); // 判这一轮的人能不能用这一项
+if (denied) return toSource(denied);
 ```
 
 消费方判空的真实写法见 `packages/plugin-commands/src/commands.ts` 的 `permits`（`authority.present` 为 `false` 时按非 owner、等级 0、没人能确认处理，与没有守卫时执行路径的 fail-closed 同一判据 `needsAuthority`）。要让 owner 在新的界面上应答审批，经 `approvals.use.registerSurface(name)` 登记审批面（见 docs/api/api-approval.md），不经 authority。

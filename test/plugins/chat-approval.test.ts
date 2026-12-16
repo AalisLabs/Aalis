@@ -21,6 +21,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, optional, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import chatApprovalPlugin from '../../packages/plugin-chat-approval/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -250,7 +251,7 @@ async function setup({
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  host.authority.use.setUserLevel(L1, 1);
+  (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
 
   let runs = 0;
   // 门槛只有 owner、要确认：卡上写只有 owner 能批，这一轮里的群友批不了

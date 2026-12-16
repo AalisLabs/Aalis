@@ -7,6 +7,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, logger, provide } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -584,7 +585,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
         raw: '',
       }),
     );
-  return { call, run, ids, authority: host.authority.use };
+  return { call, run, ids, authority: host.authority.use as AuthorityManager };
 }
 
 /**

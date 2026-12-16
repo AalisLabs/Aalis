@@ -9,6 +9,7 @@ import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -256,7 +257,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
   it('几个人同轮经 workflow_run 跑（owner 批过）：节点按调用者名单执行，每个节点调用时现查：运行中把成员降到 0 级，之后门槛 1 的节点过不了', async () => {
     const requests: ApprovalRequest[] = [];
     const s = await boot({ approvals: requests });
-    s.app.bind({ authority }).authority.use.setUserLevel(MEMBER, 1);
+    (s.app.bind({ authority }).authority.use as AuthorityManager).setUserLevel(MEMBER, 1);
     let level1Runs = 0;
     const probe = (name: string) => ({
       type: 'function' as const,
@@ -266,7 +267,7 @@ describe('编排的运行身份：定义者与调用者里不全是 owner 的一
       policy: { level: 0, confirm: false },
       definition: probe('zz_demote'),
       handler: async () => {
-        s.app.bind({ authority }).authority.use.setUserLevel(MEMBER, 0);
+        (s.app.bind({ authority }).authority.use as AuthorityManager).setUserLevel(MEMBER, 0);
         return 'ok';
       },
     });

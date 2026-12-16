@@ -1,6 +1,5 @@
 import {
   type AuthorityService,
-  type AuthorityUserEntry,
   type AuthorizeRequest,
   DEFAULT_AUTHORITY,
   type OperationPolicy,
@@ -348,8 +347,8 @@ export class AuthorityManager implements AuthorityService {
   }
 
   // ── 列表 ──────────────────────────────────────────────────
-  /** 带所属组的用户记录：权限页与 /authority 用，契约的 AuthorityUserEntry 不带组 */
-  listUsers(): Array<AuthorityUserEntry & { groups: string[] }> {
+  /** 用户记录（owner 恒为 ∞ 的另记 isOwner；等级缺省 0，封禁为负数）带所属组：权限页与 /authority 用 */
+  listUsers() {
     return [...this.store.entries()].map(([key, record]) => {
       // 键都带冒号：读入时滤掉了拆不出的，写入的由 identityKey 拼
       const { platform, userId } = parseIdentityKey(key)!;

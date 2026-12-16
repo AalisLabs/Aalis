@@ -10,6 +10,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
@@ -205,7 +206,8 @@ async function boot(
   const workflows = async () =>
     (await call('workflow_list', {}, OWNER)).workflows as Array<{ id: string; nodeCount: number }>;
   const runs = async () => (await call('workflow_get_runs', {}, OWNER)).runs as unknown[];
-  const setLevel = (who: UserIdentity, level: number) => host.authority.use.setUserLevel(who, level);
+  const setLevel = (who: UserIdentity, level: number) =>
+    (host.authority.use as AuthorityManager).setUserLevel(who, level);
   return { call, startTask, running, jobs, workflows, runs, setLevel, did };
 }
 

@@ -3,6 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -58,7 +59,7 @@ async function setup() {
       content,
     } as IncomingMessage);
   const to = (sessionId: string) => sent.filter(m => m.sessionId === sessionId).map(m => m.content);
-  return { say, to, setLevel: (level: number) => host.authority.use.setUserLevel(MEMBER, level) };
+  return { say, to, setLevel: (level: number) => (host.authority.use as AuthorityManager).setUserLevel(MEMBER, level) };
 }
 
 describe('/clear 一律 1 级', () => {

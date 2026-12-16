@@ -403,7 +403,7 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
 
   it('门槛够、不要确认：直接执行，不出卡，不写原因也行', async () => {
     const s = await setup({ level: 1, confirm: false });
-    s.host.authority.use.setUserLevel(MEMBER_QQ, 1);
+    (s.host.authority.use as AuthorityManager).setUserLevel(MEMBER_QQ, 1);
     expect((await s.call(hand(ROOM, MEMBER_QQ), undefined, { command: 'ls' }).result).content).toBe('ran');
     expect(s.pushed()).toEqual([]);
   });
@@ -418,8 +418,8 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
 
   it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批、提请求的人账号为空；2 级的甲与 1 级的乙同轮直接做', async () => {
     const s = await setup({ level: 1, confirm: false });
-    s.host.authority.use.setUserLevel(L2_QQ, 2);
-    s.host.authority.use.setUserLevel(L1_QQ, 1);
+    (s.host.authority.use as AuthorityManager).setUserLevel(L2_QQ, 2);
+    (s.host.authority.use as AuthorityManager).setUserLevel(L1_QQ, 1);
     const { result } = s.call(several(ROOM, [L2_QQ, MEMBER_QQ]));
     expect(await s.card()).toMatchObject({ approver: 1, origin: SEVERAL_ORIGIN });
     await s.answer(s.pushed()[0], 'approve');
@@ -432,7 +432,7 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
 describe('这一轮都批：只免批的那张卡上的人，后来的人按等级', () => {
   it('门槛 1 级，0 级的群友要、owner 点了这一轮都批：同一轮再调直接执行；进来 1 级的人照样免，进来别的 0 级的人出卡；下一轮照常出卡', async () => {
     const s = await setup({ level: 1, confirm: false });
-    s.host.authority.use.setUserLevel(L1_QQ, 1);
+    (s.host.authority.use as AuthorityManager).setUserLevel(L1_QQ, 1);
     const other = { platform: 'onebot', userId: '30004' };
     const first = s.call(hand(ROOM, MEMBER_QQ), undefined, ARGS, 'turn-x');
     await s.answer(await s.card(), 'approve-turn');
@@ -543,7 +543,7 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
 
   it('封禁的人：拒，不出卡', async () => {
     const s = await setup({ level: 1, confirm: false });
-    s.host.authority.use.setUserLevel(MEMBER_QQ, -1);
+    (s.host.authority.use as AuthorityManager).setUserLevel(MEMBER_QQ, -1);
     expect((await s.call(hand(ROOM, MEMBER_QQ)).result).content).toContain('权限不足');
     expect(s.pushed()).toEqual([]);
     expect(s.runs()).toBe(0);
@@ -597,7 +597,7 @@ describe('免确认：够门槛的直接做，不够门槛的直接拒、不出�
       judgments: [{ ok: true, inRange: false, ask: '<写受保护的路径>' }],
       boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true },
     });
-    s.host.authority.use.setUserLevel(L1_QQ, 1);
+    (s.host.authority.use as AuthorityManager).setUserLevel(L1_QQ, 1);
     const out = (await s.call(hand(ROOM, L1_QQ)).result).content;
     expect(out).toContain('refused');
     expect(s.pushed()).toEqual([]);

@@ -146,16 +146,6 @@ interface AuthorityService {
   // 的是同一种叠法；工具执行器每次取声明取一个，据它定交给模型的声明里补不补申请参数。交回的函数是调用这一刻的快照，配置之后
   // 改了要重新取。提供者要实现它
   policies(): (capability: CapabilityId, declared: OperationPolicy, alias: CapabilityId) => OperationPolicy;
-
-  // 设置 target 外部身份的等级（覆盖式整数；level=0 默认值且记录里没有备注等别的内容则清记录）。
-  // 单 owner 终态：权限只由 owner 管理。调用方自行确保仅 owner 可达（防自授）。
-  setUserLevel(target: UserIdentity, level: number): void;
-
-  // 删除用户记录（等级一并清除，回退默认 0）
-  removeUser(platform: string, userId: string): void;
-
-  save(): void;
-  listUsers(): AuthorityUserEntry[]; // { platform, userId, isOwner, level, note? }
 }
 ```
 

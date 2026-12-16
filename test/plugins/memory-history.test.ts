@@ -6,6 +6,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -470,7 +471,7 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
     timestamp: Date.now() - 1000,
     metadata: { platform: 'other-im' },
   });
-  return { app, toolSvc, authoritySvc };
+  return { app, toolSvc, authoritySvc: authoritySvc as AuthorityManager };
 }
 
 /** 群会话里开了 session-history 组：被拒只能来自门槛，不是分组闸 */

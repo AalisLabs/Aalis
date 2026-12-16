@@ -176,7 +176,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state).toBe('active');
 
     if (!host.authority.present) throw new Error('authority 未发布');
-    const mgr = host.authority.use;
+    const mgr = host.authority.use as AuthorityManager;
     mgr.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
     mgr.save();
     expect(done.written, 'save() 同步返回，此刻写还在飞').toBe(false);
@@ -212,7 +212,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     await app.plugins.register(authorityPlugin, {});
     await app.plugins.register(storagePlugin, {});
     await pluginsSettled(app);
-    host.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
+    (host.authority.use as AuthorityManager).setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
 
     await app.stop();
     expect(JSON.parse(payloads.at(-1) ?? '{}').users?.['onebot:alice']?.level, '封禁没写进 storage').toBe(-5);
@@ -233,8 +233,8 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
         uses: { lifecycle, authority },
         apply(caps) {
           caps.lifecycle.use.onDispose(() => {
-            caps.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
-            caps.authority.use.save();
+            (caps.authority.use as AuthorityManager).setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
+            (caps.authority.use as AuthorityManager).save();
           });
         },
       }),
@@ -268,7 +268,7 @@ describe('authority 关完之前 storage 一直在', () => {
     );
     await pluginsSettled(app);
     // 改了不调 save：落盘交给清理
-    host.authority.use.setUserLevel(alice, -5);
+    (host.authority.use as AuthorityManager).setUserLevel(alice, -5);
 
     await app.plugins.disable('zz-storage');
     const saved = JSON.parse(disk.files.get('data:/users.json') ?? '{}');

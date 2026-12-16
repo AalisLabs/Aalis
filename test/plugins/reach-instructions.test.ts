@@ -8,6 +8,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { projectInstructions } from '../../packages/plugin-reach/src/instructions.js';
@@ -142,7 +143,7 @@ async function start(
     setReach,
     setWebuiTier,
     setLevel: (who: { platform: string; userId: string }, level: number) =>
-      bound.authority.use.setUserLevel(who, level),
+      (bound.authority.use as AuthorityManager).setUserLevel(who, level),
   };
 }
 

@@ -4,6 +4,7 @@ import type { ReachRequest, ReachService } from '../../packages/api-reach/src/in
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -469,7 +470,7 @@ describe('并发与预算', () => {
 describe('写了 sessionId 的节点驱动已有会话', () => {
   async function withAuthority(doc: SubagentHubOptions['doc'] = {}) {
     const started = await setup({ doc: { owners: [OWNER], ...doc }, plugins: [authorityPlugin] });
-    const manager = started.hub.app.bind({ authority }).authority.use;
+    const manager = started.hub.app.bind({ authority }).authority.use as AuthorityManager;
     return { ...started, manager };
   }
   const toRoom = agentNode('a', [`sessionId: '${ROOM}'`, 'out: r']);

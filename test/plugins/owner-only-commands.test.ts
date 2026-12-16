@@ -5,6 +5,7 @@ import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, hostRestart, hostShutdown, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -87,8 +88,8 @@ async function boot() {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
   }
-  host.authority.use.setUserLevel(MEMBER, 2);
-  host.authority.use.setUserLevel(STRANGER, 0);
+  (host.authority.use as AuthorityManager).setUserLevel(MEMBER, 2);
+  (host.authority.use as AuthorityManager).setUserLevel(STRANGER, 0);
   const service = host.commands.use;
   const run = async (who: typeof OWNER, line: string) => {
     const parsed = service.parseCommand(`/${line}`);

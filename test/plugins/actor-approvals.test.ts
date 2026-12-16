@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Judgment, withinScope } from '../../packages/api-authority/src/index.js';
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
 
@@ -53,7 +54,7 @@ async function setup(config: Record<string, unknown> = {}) {
     rooms: [ROOM],
   });
   const { host } = s;
-  host.authority.use.setUserLevel(L1, 1);
+  (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
 
   /** 处理函数每次拿到的上下文 */
   const seen: ToolCallContext[] = [];
@@ -264,7 +265,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
   it('范围外一律要确认：同一个工具在范围外，够 2 级的人调也出卡，按范围外门槛（2）批；审计写明在范围外', async () => {
     const s = await setup();
     const L2 = { platform: 'onebot', userId: '30003' };
-    s.host.authority.use.setUserLevel(L2, 2);
+    (s.host.authority.use as AuthorityManager).setUserLevel(L2, 2);
     s.setJudgments([IN_RANGE, OUT_OF_RANGE]);
     const result = s.call(L2, TAKE_ROWS);
     const card = await cardOf(s.window);

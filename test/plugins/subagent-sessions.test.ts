@@ -3,6 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -229,8 +230,8 @@ describe('经工具注册表与权限守卫', () => {
     });
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
-    host.authority.use.setUserLevel(L1, 1);
-    host.authority.use.setUserLevel(L2, 2);
+    (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(L2, 2);
     const web = await started.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
     /** 以 who 的身份在 from 会话里（缺省群 A）人亲手的一轮调工具 */
     const run = async (

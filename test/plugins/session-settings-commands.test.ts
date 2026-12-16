@@ -3,6 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -84,8 +85,8 @@ async function setup({
   const { app } = started;
   const host = app.bind({ commands, authority });
   if (withAuthority) {
-    host.authority.use.setUserLevel(L1, 1);
-    host.authority.use.setUserLevel(L2, 2);
+    (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(L2, 2);
   } else {
     // 指令本身照常执行：这里测的是缺了权限服务时会话设置怎么答
     host.commands.use.setExecutionGuard(async () => ({ ok: true }));

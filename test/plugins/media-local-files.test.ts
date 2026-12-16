@@ -12,6 +12,7 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -316,7 +317,7 @@ describe('回复里本机路径的标记', () => {
   it('按回合记下的是输入的引用：owner 那一轮插进封禁的人的输入之后不转；认不出这一轮的（不带回合 id、这一轮结束之后带它的回合 id）按没有人的一轮判', async () => {
     const { app, webui, bound, replyIn, tier } = await start();
     await tier(webui, 'workspace');
-    app.bind({ authority }).authority.use.setUserLevel(MEMBER, -1);
+    (app.bind({ authority }).authority.use as AuthorityManager).setUserLevel(MEMBER, -1);
     // 用户主目录下不受保护的一处：工作区档读整台机器，在档位许可里，门槛 0；封禁的人不够 0 级，没有人的一轮够
     const pic = join(dir(join(dirs.user, 'pics')), 'a.png');
     writeFileSync(pic, PNG);

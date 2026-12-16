@@ -16,6 +16,7 @@ import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/session-queue.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
@@ -162,7 +163,8 @@ async function boot(
   for (const name of [toolsPlugin.name, agentPlugin.name, ...(opts.levels ? [authorityPlugin.name] : [])]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
-  for (const [who, level] of opts.levels ?? []) app.bind({ authority }).authority.use.setUserLevel(who, level);
+  for (const [who, level] of opts.levels ?? [])
+    (app.bind({ authority }).authority.use as AuthorityManager).setUserLevel(who, level);
 
   const turns: Turn[] = [];
   /** 各轮开始与结束的先后 */

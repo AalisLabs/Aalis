@@ -4,6 +4,7 @@ import { commands as commandsService, type ExecutionInput } from '../../packages
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
@@ -42,7 +43,7 @@ async function boot() {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  return { commands: host.commands.use, authority: host.authority.use };
+  return { commands: host.commands.use, authority: host.authority.use as AuthorityManager };
 }
 
 const input = (userId: string): ExecutionInput => ({

@@ -75,7 +75,7 @@ describe('authority：apply 等完等级表加载', () => {
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state, '装载返回时插件尚未激活').toBe('active');
 
     if (!host.authority.present) throw new Error('authority 服务未注册');
-    const auth = host.authority.use;
+    const auth = host.authority.use as AuthorityManager;
     const banned = auth.listUsers().find(u => u.userId === 'banned');
     await app.stop();
 
@@ -124,7 +124,7 @@ describe('authority：apply 等完等级表加载', () => {
         // 权限插件的初始化已经读到盘上、卡在闸上
         await loading;
         seen = authority.present
-          ? (authority.use.listUsers().find(user => user.userId === 'banned')?.level ?? 0)
+          ? ((authority.use as AuthorityManager).listUsers().find(user => user.userId === 'banned')?.level ?? 0)
           : 'absent';
       },
     });
@@ -135,7 +135,7 @@ describe('authority：apply 等完等级表加载', () => {
     release();
     await registering;
     if (!host.authority.present) throw new Error('authority 服务未注册');
-    const banned = host.authority.use.listUsers().find(user => user.userId === 'banned');
+    const banned = (host.authority.use as AuthorityManager).listUsers().find(user => user.userId === 'banned');
     const guarded = guard !== undefined;
     await app.stop();
     expect(early, '等级表还没载入，权限服务已经对外可用或已装上守卫').toEqual({ seen: 'absent', guarded: false });

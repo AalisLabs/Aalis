@@ -270,8 +270,8 @@ describe('派生的一轮', () => {
       { authorityGroups: { ops: [`tool:${GRANTED}`] } },
     );
     const host = s.app.bind({ authority, events, tools });
-    host.authority.use.setUserLevel(L2, 2);
-    host.authority.use.setUserLevel(L1, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(L2, 2);
+    (host.authority.use as AuthorityManager).setUserLevel(L1, 1);
     (host.authority.use as AuthorityManager).setUserGroups(L1, ['ops']);
     const finish = deferred();
     for (const [name, extra, handler] of [
@@ -301,7 +301,7 @@ describe('派生的一轮', () => {
     await settle();
     s.releaseTool();
     await Promise.all([a, b]);
-    host.authority.use.setUserLevel(L1, 0);
+    (host.authority.use as AuthorityManager).setUserLevel(L1, 0);
     finish.resolve();
     await vi.waitFor(() => expect(continued).toHaveLength(1));
     await continued[0];
@@ -329,8 +329,8 @@ describe('名单里的人等级中途变了：下一次判按新的', () => {
     };
     const s = await setup(n => (n === 1 ? callTool(LEVEL_1) : n === 2 ? batch : { content: '好了' }));
     const host = s.app.bind({ authority, tools });
-    host.authority.use.setUserLevel(A, 1);
-    host.authority.use.setUserLevel(B, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(A, 1);
+    (host.authority.use as AuthorityManager).setUserLevel(B, 1);
     const demoted = deferred();
     const probe = (name: string, extra: Record<string, unknown>, handler: (ctx: ToolCallContext) => Promise<string>) =>
       host.tools.use.register({
@@ -343,7 +343,7 @@ describe('名单里的人等级中途变了：下一次判按新的', () => {
         handler: (_args, ctx) => handler(ctx),
       });
     probe(DEMOTE, {}, async () => {
-      host.authority.use.setUserLevel(B, 0);
+      (host.authority.use as AuthorityManager).setUserLevel(B, 0);
       demoted.resolve();
       return 'demoted';
     });
