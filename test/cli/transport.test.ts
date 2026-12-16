@@ -102,28 +102,26 @@ describe('开连接', () => {
   it('连上之后：收到的帧交给 onFrame，发出的帧原样送出，关闭时调 onClose，close 关掉连接', async () => {
     const controller = new AbortController();
     const frames: string[] = [];
-    let closes = 0;
+    const onClose = vi.fn();
     const pending = connectSession(
       { url: 'http://127.0.0.1:4321/', cookie: 'c=1' },
       {
         signal: controller.signal,
         onFrame: frame => frames.push(frame),
-        onClose: () => {
-          closes++;
-        },
+        onClose,
       },
     );
     socket().onopen?.();
     const link = await pending;
+    expect(socket().onerror).toBeNull();
     controller.abort();
     expect(socket().closed).toBe(false);
     socket().onmessage?.({ data: '{"jsonrpc":"2.0","method":"x"}' });
     expect(frames).toEqual(['{"jsonrpc":"2.0","method":"x"}']);
     link.send('{"jsonrpc":"2.0","id":1}');
     expect(socket().sent).toEqual(['{"jsonrpc":"2.0","id":1}']);
-    socket().onerror?.();
     socket().onclose?.({ code: 1001, reason: '正在卸载' });
-    expect(closes).toBe(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
     link.close();
     expect(socket().closed).toBe(true);
   });

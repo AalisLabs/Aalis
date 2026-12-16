@@ -158,6 +158,12 @@ async function latestVersion(registry: string, pkg: string): Promise<string> {
   return match[0];
 }
 
+function checkTargetDir(dir: string, display: Language): void {
+  if (existsSync(dir)) {
+    throw Object.assign(new Error(resolveText(t('dirExists', { dir }), [display])), { code: 'EEXIST' });
+  }
+}
+
 function fail(message: string): never {
   console.error(message);
   exit(1);
@@ -247,7 +253,7 @@ async function main(): Promise<void> {
   const dir = shortName(answers.packageName);
   const targetDir = resolve(process.cwd(), dir);
 
-  if (existsSync(targetDir)) fail(show(t('dirExists', { dir: targetDir })));
+  checkTargetDir(targetDir, display);
 
   let versions: Versions;
   try {
@@ -260,7 +266,7 @@ async function main(): Promise<void> {
     fail(`${show(textOf(err))}\n${show(t('registryHint'))}`);
   }
 
-  await generate(targetDir, answers, versions);
+  await generate(targetDir, answers, versions, display);
 
   console.log(`\n${show(t('generated', { dir: targetDir }))}\n`);
   console.log(show(t('nextSteps')));
@@ -291,7 +297,8 @@ function pageKeyOf(pkg: string): string {
 /** 另一种语言：生成它的译文 */
 const otherOf = (language: Language): Language => (language === 'zh-CN' ? 'en' : 'zh-CN');
 
-export async function generate(dir: string, a: Answers, versions: Versions): Promise<void> {
+export async function generate(dir: string, a: Answers, versions: Versions, display: Language): Promise<void> {
+  checkTargetDir(dir, display);
   const other = otherOf(a.sourceLanguage);
   await mkdir(resolve(dir, 'src/locales'), { recursive: true });
   await mkdir(resolve(dir, 'test'));
@@ -1132,7 +1139,7 @@ try {
 }
 if (isCliEntry) {
   main().catch(err => {
-    console.error(err);
+    console.error(err?.code === 'EEXIST' ? err.message : err);
     exit(1);
   });
 }

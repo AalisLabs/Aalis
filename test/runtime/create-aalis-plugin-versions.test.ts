@@ -56,7 +56,7 @@ async function generated(a: ReturnType<typeof answers>): Promise<string> {
   const base = realpathSync(await mkdtemp(join(tmpdir(), 'aalis-plugin-i18n-')));
   dirs.push(base);
   const dir = join(base, a.packageName);
-  await generate(dir, a, VERSIONS);
+  await generate(dir, a, VERSIONS, a.sourceLanguage);
   return dir;
 }
 
@@ -516,11 +516,14 @@ it.each([
   expect(existsSync(join(dir, 'demo'))).toBe(false);
 });
 
-it('目标文件在写入时已存在，插件脚手架停止且保留其原文', async () => {
+it.each(['', 'notes.txt', 'tsconfig.json'])('插件脚手架拒绝写入已存在的目录，目录内容保持不变（%j）', async file => {
   const dir = await mkdtemp(join(tmpdir(), 'aalis-plugin-file-'));
   dirs.push(dir);
-  await writeFile(join(dir, 'tsconfig.json'), 'keep');
-  await expect(generate(dir, answers(ALL), VERSIONS)).rejects.toMatchObject({ code: 'EEXIST' });
-  expect(await readFile(join(dir, 'tsconfig.json'), 'utf8')).toBe('keep');
-  expect(existsSync(join(dir, 'src/index.ts'))).toBe(false);
+  if (file) await writeFile(join(dir, file), 'keep');
+  await expect(generate(dir, answers(ALL), VERSIONS, 'zh-CN')).rejects.toMatchObject({
+    code: 'EEXIST',
+    message: `目录已存在：${dir}：换一个插件名，或先移走这个目录`,
+  });
+  expect(await readdir(dir)).toEqual(file ? [file] : []);
+  if (file) expect(await readFile(join(dir, file), 'utf8')).toBe('keep');
 });

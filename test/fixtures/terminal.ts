@@ -243,7 +243,7 @@ export async function terminalOn(
   const shown = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));
   /** Ctrl+C 退出，交回退出码 */
   const exit = async () => {
-    tty.input.emit('keypress', '', { name: 'c', ctrl: true });
+    tty.input.write('\x03');
     return exited;
   };
   return { tty, exited, rawLines, lines, frame, key, type, say, ctrl, shown, exit };

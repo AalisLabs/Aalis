@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { collect, ollamaHost, resolveDepRanges, writeProject } from '../../packages/create-aalis/src/cli.js';
@@ -42,9 +42,9 @@ it.each([
   expect(deps.get('@aalis/example')).toBe('latest');
 });
 
-it('项目脚手架未获覆盖许可时保留查询期间出现的用户文件', async () => {
+it.each(['notes.txt', 'package.json'])('查询版本期间出现 %s 时项目脚手架只在指定覆盖后写入', async name => {
   const dir = await mkdtemp(join(process.cwd(), 'zz-scaffold-'));
-  const file = join(dir, 'package.json');
+  const file = join(dir, name);
   const registry = 'https://example.invalid';
   onTestFinished(async () => {
     vi.unstubAllGlobals();
@@ -67,10 +67,14 @@ it('项目脚手架未获覆盖许可时保留查询期间出现的用户文件'
   const generating = writeProject(answers, { dir, registry });
   await writeFile(file, 'keep', { flag: 'wx' });
   gate.resolve();
-  await expect(generating).rejects.toMatchObject({ code: 'EEXIST' });
+  await expect(generating).rejects.toMatchObject({
+    code: 'EEXIST',
+    message: `目录已存在且非空：${dir}（加 --force 覆盖写入）`,
+  });
+  expect(await readdir(dir)).toEqual([name]);
   expect(await readFile(file, 'utf8')).toBe('keep');
   await writeProject({ ...answers, force: true }, { dir, registry });
-  expect(JSON.parse(await readFile(file, 'utf8')).name).toBe(answers.projectName);
+  expect(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')).name).toBe(answers.projectName);
 });
 
 it.skipIf(process.platform === 'win32')('强制生成时已有的数据目录与两个配置文件也只有自己能读', async () => {

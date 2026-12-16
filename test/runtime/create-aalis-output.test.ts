@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   defaultPicks,
+  dependencyNames,
   describeInstallFailure,
   ollamaSteps,
   pluginSettings,
@@ -66,15 +67,19 @@ describe('生成的 README', () => {
   });
 });
 
+function manifest(enabled: Set<string>, ui: 'zh-CN' | 'en') {
+  const versions = new Map(dependencyNames(enabled).map(name => [name, '^0.1.0']));
+  return JSON.parse(renderPackageJson('demo', versions, ui));
+}
+
 describe('生成的 package.json', () => {
   it('终端客户端经 WebUI 服务连实例：装了 WebUI 服务才依赖 @aalis/cli、带调它的 aalis 命令的脚本', () => {
-    const versions = new Map([['@aalis/cli', '^0.1.0']]);
-    const withWebui = JSON.parse(renderPackageJson('demo', new Set([WEBUI]), versions, 'zh-CN'));
+    const withWebui = manifest(new Set([WEBUI]), 'zh-CN');
     expect(withWebui.scripts).toEqual({ start: 'node index.mjs', aalis: 'aalis' });
     expect(withWebui.dependencies['@aalis/cli']).toBe('^0.1.0');
-    const without = JSON.parse(renderPackageJson('demo', new Set([DEEPSEEK]), versions, 'zh-CN'));
+    const without = manifest(new Set([DEEPSEEK]), 'zh-CN');
     expect(without.scripts).toEqual({ start: 'node index.mjs' });
-    expect(without.dependencies).not.toHaveProperty('@aalis/cli');
+    expect(Object.keys(without.dependencies)).toEqual(['@aalis/core', '@aalis/runtime', DEEPSEEK]);
   });
 });
 
@@ -83,7 +88,7 @@ describe('生成的文件跟安装界面的语言', () => {
   const files = (ui: 'zh-CN' | 'en') => ({
     readme: renderReadme('demo', enabled, ui),
     config: renderConfig(pluginSettings(new Set()), ui),
-    description: JSON.parse(renderPackageJson('demo', enabled, new Map(), ui)).description,
+    description: manifest(enabled, ui).description,
     entry: renderEntry(ui),
   });
 

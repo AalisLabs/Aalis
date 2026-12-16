@@ -61,6 +61,7 @@ it('32 列 10 行窗口的一帧不越过屏幕底部', async () => {
 async function resubscribing() {
   const snapshot = deferred();
   const instance = scriptedInstance({
+    'commands/list': () => ({ prefix: '/', commands: [] }),
     'session/create': () => ({ session: { id: `s${instance.called('session/create').length}` } }),
     'session/subscribe': () =>
       instance.called('session/subscribe').length === 2 ? snapshot.promise : { epoch: 'e1', seq: 0, items: [] },
@@ -211,10 +212,133 @@ it('第一次语言请求比重连拒绝还晚结束时退出后不再接管终�
   expect(tty.input.listenerCount('keypress')).toBe(0);
 });
 
-it('终端用 CSI u 编码 Shift+Enter 时按换行处理', async () => {
+it.each([
+  ['CSI u', '\x1b[13;2u'],
+  ['modifyOtherKeys', '\x1b[27;2;13~'],
+])('终端用 %s 编码 Shift+Enter 时按换行处理', async (_, sequence) => {
   const s = await open();
-  await s.write('甲\x1b[13;2u乙\r');
+  await s.write(`甲${sequence}乙\r`);
   expect(s.instance.called('turn/send')[0].params.content).toBe('甲\n乙');
+});
+
+it('跨块的 Shift+Enter 只匹配完整编码，其他按键仍按原顺序输入', async () => {
+  const s = await open();
+  await s.write('甲\x1b[27;2;1');
+  await s.write('3~乙\x1b[27;2;12~13~\r');
+  expect(s.instance.called('turn/send')[0].params.content).toBe('甲\n乙12~13~');
+});
+
+it('Shift+Enter 的编码被粘贴打断后，数字和波浪号仍是正文', async () => {
+  const s = await open();
+  await s.write('\x1b[27;2;1\x1b[200~甲\x1b[201~3~\r');
+  expect(s.instance.called('turn/send')[0].params.content).toBe('1甲3~');
+});
+
+it('回复恰好占满一行时先清行再写正文，保留最右列的字', async () => {
+  const s = await open(scriptedInstance(), 24, 100);
+  const text = `${'a'.repeat(86)}X`;
+  await s.say('开始');
+  s.instance.push('item/completed', { sessionId: 's1', epoch: 'e1', seq: 1, item: said('a', text) });
+  await settle();
+  const row = s.rawLines().findIndex(line => line.includes(text));
+  expect(s.lines()[row]).toHaveLength(100);
+  expect(s.rawLines()[row].split('\x1b[K')).toEqual(['', expect.stringContaining(text)]);
+});
+
+async function switchWhileEditing(text: string, key: 'tab' | 'up', beforeSwitch: string) {
+  const gate = deferred();
+  const s = await open(
+    scriptedInstance({
+      'turn/send': () => gate.promise,
+      'commands/list': () => ({ prefix: '/', commands: [{ name: 'histAlpha' }, { name: 'histBeta' }] }),
+    }),
+  );
+  await s.say('开始');
+  await s.say('/resume other');
+  await s.type(text);
+  await s.key(key);
+  expect(s.frame()).toContain(beforeSwitch);
+  gate.resolve();
+  await settle();
+  expect(s.instance.called('session/subscribe').at(-1)?.params.sessionId).toBe('other');
+  return s;
+}
+
+it('排队的会话切换完成时撤下原会话的指令候选，保留正在编辑的文字', async () => {
+  const s = await switchWhileEditing('/hist', 'tab', '/histAlpha');
+  expect(s.instance.called('commands/list').map(r => r.params.sessionId)).toEqual(['s1']);
+  expect(s.frame()).not.toContain('/histAlpha');
+  expect(s.frame()).toContain('/hist');
+});
+
+const LOCAL_CANDIDATES = '/continue  /new  /resume';
+async function showLocalCandidates(s: Awaited<ReturnType<typeof open>>) {
+  await s.type('/');
+  await s.key('tab');
+  expect(s.frame()).toContain(LOCAL_CANDIDATES);
+}
+
+it('首句建好会话就撤下无会话时列出的本地候选，不等订阅快照', async () => {
+  const created = deferred<{ session: { id: string } }>();
+  const snapshot = deferred();
+  const s = await open(
+    scriptedInstance({ 'session/create': () => created.promise, 'session/subscribe': () => snapshot.promise }),
+  );
+  await s.say('开始');
+  await showLocalCandidates(s);
+  created.resolve({ session: { id: 's1' } });
+  await settle();
+  expect(s.instance.called('session/subscribe')).toHaveLength(1);
+  expect(s.frame()).not.toContain(LOCAL_CANDIDATES);
+});
+
+it('重订阅被拒时撤下已失去的会话的候选', async () => {
+  const { s, snapshot } = await resubscribing();
+  await showLocalCandidates(s);
+  snapshot.reject(new RequestFailed('会话已删除', 'not-found'));
+  await settle();
+  expect(s.frame()).not.toContain(LOCAL_CANDIDATES);
+});
+
+it('没有输入历史时按上下键不重画，也不改变草稿', async () => {
+  const s = await open();
+  await s.type('草稿');
+  const count = s.tty.writes.length;
+  await s.key('up');
+  await s.key('down');
+  expect(s.tty.writes).toHaveLength(count);
+  await s.key('return');
+  expect(s.instance.called('turn/send')[0].params.content).toBe('草稿');
+});
+
+it('上下翻到历史两端再返回时恢复多行草稿及光标', async () => {
+  const s = await open();
+  await s.say('第一条');
+  await s.say('第二条');
+  await s.write('\x1b[200~草稿一\n草稿二\x1b[201~');
+  await s.key('left');
+  for (const key of ['up', 'up', 'up']) await s.key(key);
+  expect(s.frame()).toContain('第一条');
+  await s.key('down');
+  expect(s.frame()).toContain('第二条');
+  await s.key('down');
+  await s.key('down');
+  await s.write('第\r');
+  expect(s.instance.called('turn/send').map(r => r.params.content)).toEqual(['第一条', '第二条', '草稿一\n草稿第二']);
+});
+
+it('从历史中发送消息后，向下翻不再恢复发送前的草稿', async () => {
+  const s = await open();
+  await s.say('历史');
+  await s.type('草稿');
+  for (const key of ['up', 'return', 'down', 'return']) await s.key(key);
+  expect(s.instance.called('turn/send').map(r => r.params.content)).toEqual(['历史', '历史']);
+});
+
+it('浏览历史时排队的会话切换完成，向下翻不带回原会话草稿', async () => {
+  const s = await switchWhileEditing('草稿', 'up', '/resume other');
+  await s.key('down');
+  expect(s.frame()).not.toContain('草稿');
 });
 
 it('40 列下最近一轮被打断时，恢复指令完整显示在续行', async () => {
@@ -324,6 +448,21 @@ it('接管时开启粘贴边界，退出时关闭，粘贴的制表符和换行�
   expect(s.tty.writes.join('')).toContain('\x1b[?2004l');
 });
 
+it.each([
+  [13, 40],
+  [14, 32],
+])('缩到 %i 行 %i 列时立即暂停输入，恢复最小尺寸后立即接受回车', async (rows, columns) => {
+  const s = await open();
+  await s.type('草稿');
+  Object.assign(s.tty.output, { rows, columns }).emit('resize');
+  await s.write('甲\x1b[200~乙\x1b[201~\r');
+  expect(s.frame()).toContain('请放大');
+  expect(s.instance.called('turn/send')).toEqual([]);
+  Object.assign(s.tty.output, { rows: 14, columns: 40 }).emit('resize');
+  await s.write('\r');
+  expect(s.instance.called('turn/send').map(r => r.params.content)).toEqual(['草稿']);
+});
+
 it('帮助页的粘贴不进入聊天输入框', async () => {
   const s = await open();
   await s.ctrl('g');
@@ -422,10 +561,10 @@ it.each([10, 20, 24])('48 列下昵称占 %i 个汉字，正文按首行余宽�
   }
 });
 
-it('粘贴中断后按 Ctrl+C 时关闭连接、复原终端并退出', async () => {
+it.each(['', '\x1b[20'])('粘贴中断在正文或结束标记中间时一次 Ctrl+C 就关闭连接、复原终端并退出（%j）', async tail => {
   const s = await open();
-  await s.write('\x1b[200~abc');
-  await s.ctrl('c');
+  await s.write(`\x1b[200~abc${tail}`);
+  await s.write('\x03');
   expect(s.instance.live()).toBe(0);
   expect(await s.exited).toBe(0);
   expect(s.tty.writes.join('')).toContain('\x1b[?1049l');
@@ -633,6 +772,25 @@ it('已显示的卡片被替换时丢弃过期按键和迟到的应答错误', a
   await settle();
   expect(s.frame()).toContain('第二版');
   expect(s.frame()).not.toContain('应答已失效');
+});
+
+it.each([
+  ['卡片显示期间开始', true, false, '草稿'],
+  ['卡片显示期间结束', false, true, '草稿'],
+  ['卡片只在中途出现', false, false, '草稿甲乙'],
+] as const)('粘贴时%s，按粘贴边界决定是否写入草稿', async (_, atStart, atEnd, expected) => {
+  const s = await open();
+  await s.type('草稿');
+  if (!atStart) await s.write('\x1b[200~甲');
+  s.instance.push('approval/requested', { approval: card('a') });
+  await s.shown('custom_tool_update');
+  if (atStart) await s.write('\x1b[200~甲');
+  if (atEnd) await s.write('乙\x1b[201~');
+  s.instance.push('approval/settled', { approvalId: 'a', state: 'denied', source: 'answer', at: 0 });
+  await settle();
+  if (!atEnd) await s.write('乙\x1b[201~');
+  await s.key('return');
+  expect(s.instance.called('turn/send')[0].params.content).toBe(expected);
 });
 
 it('最后一张卡结算到画面刷新之间按回车不会发送草稿', async () => {

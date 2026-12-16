@@ -82,7 +82,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private cursor = 0;
   private inputGeneration = 0;
   private history: string[] = [];
-  private historyIndex: number | null = null;
+  private recall?: { index: number; draft: string; cursor: number };
   /** Tab 列出的候选与列出时的输入、光标：输入与光标还是那样时才显示 */
   private candidates?: { line: string; cursor: number; names: string[] };
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
@@ -98,8 +98,9 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private chatPage = 0;
   private helpScroll = 0;
   private renderQueued = false;
-  private paste?: string;
-  private tooSmall = false;
+  /** undefined 表示没有粘贴，null 表示整段丢弃。 */
+  private paste?: string | null;
+  private shiftEnter?: string;
   /** 推到这里、还没结的审批，按推到的先后；卡上显示第一张 */
   private readonly cards: Approval[] = [];
   private cardGeneration = 0;
@@ -186,6 +187,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   lost(sessionId: string, error: Error): void {
+    this.resetInputNavigation();
     this.refusal = error;
     this.systemLine(t('subscribeFailed', { session: sessionId, reason: this.reasonOf(error) }));
   }
@@ -221,25 +223,36 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private handleKeypress = (chunk: string, key: readline.Key): void => {
     // 卡片只接它推出之后的按键：这次按键让终端变为在场而补推来的卡，owner 还没看到，这次按键照常处理
     const carded = this.cards.length > 0 || this.drawnGeneration !== this.cardGeneration;
+    const { tooSmall } = this.size;
     this.deps.active();
 
-    if (key.ctrl && key.name === 'c') {
+    if (key.sequence?.includes('\x03')) {
       this.deps.exit();
       return;
     }
+    const typing = !carded && !tooSmall && this.view === 'chat';
+    // 按键解码器把 Shift+Enter 拆成前缀和 1、3、~，后缀不匹配时还原暂存的数字。
+    const pending = this.shiftEnter;
+    const tail = pending === undefined ? '' : pending + chunk;
+    this.shiftEnter = typing && this.paste === undefined && key.sequence === '\x1b[27;2;' ? '' : undefined;
+    if (tail === '1' || tail === '13') this.shiftEnter = tail;
+    else if (tail === '13~') chunk = '\n';
+    else if (pending && typing) this.insert(pending);
+    if (this.shiftEnter !== undefined) return;
     if (key.name === 'paste-start') {
-      this.paste = '';
+      this.paste = carded ? null : '';
       return;
     }
     if (this.paste !== undefined) {
       if (key.name === 'paste-end') {
         const text = this.paste;
         this.paste = undefined;
-        if (!carded && !this.tooSmall && this.view === 'chat') this.insert(text.replace(/\r\n?/g, '\n'));
-      } else if (chunk >= ' ' || chunk === '\r' || chunk === '\n' || chunk === '\t') this.paste += chunk;
+        if (text && typing) this.insert(text.replace(/\r\n?/g, '\n'));
+      } else if (this.paste !== null && (chunk >= ' ' || chunk === '\r' || chunk === '\n' || chunk === '\t'))
+        this.paste += chunk;
       return;
     }
-    if (this.tooSmall) return;
+    if (tooSmall) return;
     if (key.ctrl && key.name === 't') {
       this.switchView('chat');
       return;
@@ -433,12 +446,16 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     this.refresh();
   }
 
+  private resetInputNavigation(): void {
+    this.recall = undefined;
+    this.candidates = undefined;
+  }
+
   private submitLine(): void {
     this.chatScroll = 0;
     const text = this.inputLine;
     this.edit('');
-    this.historyIndex = null;
-    this.candidates = undefined;
+    this.resetInputNavigation();
     if (!text.trim()) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
@@ -524,6 +541,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   private switchSession(sessionId: string | undefined): Promise<void> {
+    this.resetInputNavigation();
     this.refusal = undefined;
     this.log.clear();
     this.refresh();
@@ -556,10 +574,11 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     const { view } = this.deps;
     let sessionId = view.current();
     if (sessionId === undefined) {
-      const { session } = await view.request('session/create', {});
-      sessionId = session.id;
+      sessionId = (await view.request('session/create', {})).session.id;
+      this.resetInputNavigation();
+      this.refresh();
       await view.open(sessionId).catch(err => {
-        this.lost(session.id, err);
+        this.lost(sessionId!, err);
         throw err;
       });
     }
@@ -572,20 +591,16 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   }
 
   private recallHistory(delta: -1 | 1): void {
-    if (this.history.length === 0) return;
-    if (this.historyIndex === null) {
-      if (delta > 0) return;
-      this.historyIndex = this.history.length - 1;
-    } else {
-      this.historyIndex += delta;
-      if (this.historyIndex < 0) this.historyIndex = 0;
-      if (this.historyIndex >= this.history.length) {
-        this.historyIndex = null;
-        this.edit('');
-        return;
-      }
+    if (!this.recall) {
+      if (delta > 0 || !this.history.length) return;
+      this.recall = { index: this.history.length, draft: this.inputLine, cursor: this.cursor };
     }
-    this.edit(this.history[this.historyIndex]);
+    const recall = this.recall;
+    recall.index = Math.max(0, recall.index + delta);
+    if (recall.index === this.history.length) {
+      this.recall = undefined;
+      this.edit(recall.draft, recall.cursor);
+    } else this.edit(this.history[recall.index]);
   }
 
   private switchView(view: View): void {
@@ -606,13 +621,16 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     });
   };
 
+  private get size() {
+    const { columns: width = 100, rows: height = 30 } = this.deps.output;
+    return { width, height, tooSmall: width < 40 || height < 14 };
+  }
+
   private render(): void {
     if (!this.running) return;
     const { output } = this.deps;
-    const width = output.columns ?? 100;
-    const height = output.rows ?? 30;
-    this.tooSmall = width < 40 || height < 14;
-    if (this.tooSmall) {
+    const { width, height, tooSmall } = this.size;
+    if (tooSmall) {
       output.write('\x1b[?25l\x1b[H\x1b[2J');
       output.write(cliTruncate(this.deps.localize(t('smallTerminal')), width));
       return;
@@ -641,7 +659,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
     out.push(this.renderFooter(width));
 
     output.write('\x1b[?25l\x1b[H');
-    output.write(out.map(line => clearLine(line, width)).join('\n'));
+    output.write(out.map(line => `\x1b[K${padAnsi(line, width)}`).join('\n'));
     this.drawnGeneration = this.cardGeneration;
     if (input) output.write(`\x1b[${4 + bodyHeight + input.row};${2 + input.col}H\x1b[?25h`);
   }
@@ -1118,9 +1136,4 @@ function padAnsi(s: string, width: number): string {
   const w = stringWidth(s);
   if (width <= 0 || w > width) return cliTruncate(s, width);
   return s + ' '.repeat(width - w);
-}
-
-/** 行尾补宽 + \x1b[K 清残影 */
-function clearLine(s: string, width: number): string {
-  return `${padAnsi(s, width)}\x1b[K`;
 }

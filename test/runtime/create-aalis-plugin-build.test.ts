@@ -208,11 +208,8 @@ describe('create-aalis-plugin 生成的插件真构建、真加载', () => {
     symlinkSync(join(ROOT, 'node_modules/@types/node'), join(base, 'node_modules/@types/node'), 'dir');
     const names = COMBOS.map((_, i) => `zz-scaffold-${i}`);
     for (const [i, features] of COMBOS.entries()) {
-      await generate(
-        join(base, names[i]),
-        { packageName: names[i], displayName: `Combo ${i}`, sourceLanguage: sourceOf(i), features },
-        VERSIONS,
-      );
+      const a = { packageName: names[i], displayName: `Combo ${i}`, sourceLanguage: sourceOf(i), features } as const;
+      await generate(join(base, a.packageName), a, VERSIONS, a.sourceLanguage);
     }
     const build = spawnSync(
       join(ROOT, 'node_modules/.bin/tsc'),

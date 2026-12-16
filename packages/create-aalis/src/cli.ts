@@ -733,18 +733,17 @@ export async function resolveDepRanges(
   self: string,
 ): Promise<Map<string, string>> {
   const tags = self.includes('-') ? ['latest', 'beta'] : ['latest'];
-  const out = new Map<string, string>();
-  await Promise.all(
+  const ranges = await Promise.all(
     [...new Set(names)].map(async name => {
       const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag)));
       const highest = found
         .filter(v => v !== null)
         .sort((a, b) => compareVersions(a, b)!) // fetchTagVersion 只接受可比较的版本号
         .at(-1);
-      out.set(name, highest ? `^${highest}` : 'latest');
+      return [name, highest ? `^${highest}` : 'latest'] as const;
     }),
   );
-  return out;
+  return new Map(ranges);
 }
 
 // ── 生成的文件 ──────────────────────────────────────────────
@@ -853,18 +852,11 @@ New plugins load after you restart the instance${hasWebui ? ' or use Rescan plug
 const CLIENT = '@aalis/cli';
 
 /** 写进 package.json 的依赖：内核、runtime、所选插件，装了 WebUI 服务的再加终端客户端 */
-function dependencyNames(enabled: Set<string>): string[] {
+export function dependencyNames(enabled: Set<string>): string[] {
   return ['@aalis/core', '@aalis/runtime', ...[...enabled].sort(), ...(enabled.has(WEBUI) ? [CLIENT] : [])];
 }
 
-export function renderPackageJson(
-  projectName: string,
-  enabled: Set<string>,
-  versions: Map<string, string>,
-  ui: UiLanguage,
-): string {
-  const deps: Record<string, string> = {};
-  for (const n of dependencyNames(enabled)) deps[n] = versions.get(n) ?? 'latest';
+export function renderPackageJson(projectName: string, versions: Map<string, string>, ui: UiLanguage): string {
   return `${JSON.stringify(
     {
       name: projectName,
@@ -875,9 +867,9 @@ export function renderPackageJson(
       engines: { node: `>=${MIN_NODE}` },
       scripts: {
         start: 'node index.mjs',
-        ...(enabled.has(WEBUI) ? { aalis: 'aalis' } : {}),
+        ...(versions.has(WEBUI) ? { aalis: 'aalis' } : {}),
       },
-      dependencies: deps,
+      dependencies: Object.fromEntries(versions),
     },
     null,
     2,
@@ -1124,6 +1116,12 @@ const NON_TTY_GUIDE = textLines(['', t('nonTty'), t('nonTtyYes'), t('nonTtyTier'
 /** 选语言包时不装的那一项 */
 const NO_PACK = '';
 
+function checkTargetDir(dir: string, ui: UiLanguage, force?: boolean): void {
+  if (!force && existsSync(dir) && readdirSync(dir).length > 0) {
+    throw Object.assign(new Error(shown(t('dirNotEmpty', { dir }), ui)), { code: 'EEXIST' });
+  }
+}
+
 /** 提问得到的答案 */
 interface Answers {
   force?: boolean;
@@ -1170,10 +1168,7 @@ export async function collect(
   }
   const projectName =
     o.name ?? (prompter ? await prompter.text(t('projectName'), 'my-aalis-bot', validateNpmName) : 'my-aalis-bot');
-  const targetDir = resolve(cwd(), projectName);
-  if (existsSync(targetDir) && readdirSync(targetDir).length > 0 && !o.force) {
-    fail(show(t('dirNotEmpty', { dir: targetDir })));
-  }
+  checkTargetDir(resolve(cwd(), projectName), ui, o.force);
   if (prompter && !o.advanced) console.log(show(t('advancedHint')));
   const tier =
     o.tier ??
@@ -1250,13 +1245,14 @@ export async function writeProject(
   o: { dir: string; registry: string; host?: string },
 ): Promise<void> {
   const { projectName, enabled, ui } = answers;
-  mkdirSync(o.dir, { recursive: true });
   // 逐包解析版本：渠道按 create-aalis 自己 package.json 里的版本号定（见 resolveDepRanges）
   const self = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string })
     .version;
   const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), self);
+  checkTargetDir(o.dir, ui, answers.force);
+  mkdirSync(o.dir, { recursive: true });
   const flag = answers.force ? 'w' : 'wx';
-  writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), { flag });
+  writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, versions, ui), { flag });
   writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), { flag });
   // 数据目录：配置文件存在即算初始化过（runtime 的判据）。目录与两个文件都收紧权限：mode 只对新建的生效，已有的另外改
   const homeDir = resolve(o.dir, 'data');
@@ -1366,7 +1362,7 @@ try {
 }
 if (isCliEntry) {
   main().catch(err => {
-    console.error(err);
+    console.error(err?.code === 'EEXIST' ? err.message : err);
     exit(1);
   });
 }

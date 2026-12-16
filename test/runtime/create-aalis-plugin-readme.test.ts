@@ -80,7 +80,7 @@ async function generated(a: ReturnType<typeof answers>): Promise<string> {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-scaffold-')));
   dirs.push(base);
   const dir = join(base, a.packageName);
-  await generate(dir, a, VERSIONS);
+  await generate(dir, a, VERSIONS, a.sourceLanguage);
   return dir;
 }
 

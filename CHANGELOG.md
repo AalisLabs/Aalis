@@ -502,6 +502,9 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/cli 在粘贴结束标记残缺时也响应第一次 `Ctrl+C`。审批卡显示时开始的粘贴整段不进输入框。终端识别以 `ESC [ 27 ; 2 ; 13 ~` 编码的 `Shift+Enter`。用户翻回当前输入时，终端恢复草稿和光标。换会话时，终端撤下指令候选并清除翻阅历史时暂存的草稿。终端按收到按键时的窗口尺寸判断能否输入，绘制每一行前先清行，保留满宽行的末字。
+- create-aalis 和 create-aalis-plugin 在写入前再次检查目标目录。项目脚手架未收到 `--force` 时拒绝写入非空目录，插件脚手架拒绝写入查询依赖版本期间新建的目标目录。
+
 - @aalis/plugin-session-manager 读表时将缺少父记录的会话列为根会话，与成环记录一起告警。已归档的子任务交回结果后保持归档。收到的消息在写附件前遇到会话换代就跳过写入，写入期间换代则撤销文件与元信息。
 - @aalis/plugin-gateway 在进入派发中间件前和执行派发默认动作前都核对会话代号，放掉删除前收到的入站。
 - @aalis/plugin-session-server 批量删除与归档跳过受理后消失的记录。排队的归档与恢复、等待入口平台的子会话创建、历史翻页在目标记录被删或同 ID 补建时回 `not-found`。

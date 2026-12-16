@@ -58,6 +58,7 @@ async function scaffolded(): Promise<PluginDefinition> {
     },
     // 只用生成的源码与网页，依赖的版本不进这条用例
     { '@aalis/core': '0.1.0', '@aalis/api-webui': '0.1.0', '@aalis/schema-i18n': '0.1.0' },
+    'zh-CN',
   );
   return ((await import(join(dir, 'src/index.ts'))) as { default: PluginDefinition }).default;
 }

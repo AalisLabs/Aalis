@@ -33,12 +33,12 @@ export function connectSession(info: RunInfo, handlers: LinkHandlers): Promise<S
       ws.close();
     };
     signal.addEventListener('abort', cancel, { once: true });
-    // 连上之后的出错跟着关闭，由 onClose 报；那时 reject 已不起作用
     ws.onerror = () => {
       signal.removeEventListener('abort', cancel);
       reject(new Error(`Cannot connect to ${url.href}`));
     };
     ws.onopen = () => {
+      ws.onerror = null;
       signal.removeEventListener('abort', cancel);
       ws.onmessage = event => handlers.onFrame(String(event.data));
       ws.onclose = () => handlers.onClose();

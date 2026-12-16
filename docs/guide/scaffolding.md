@@ -4,7 +4,7 @@
 > 本文讲两个脚手架各自的用途、运行哪条命令、问什么、生成了什么、有哪些约定、下一步往哪走。
 >
 > 相关源码：`packages/create-aalis/src/cli.ts`（建项目）、`packages/create-aalis-plugin/src/cli.ts`（建插件）。
-> 两者都是**纯 npm/node 的独立脚手架**，运行时依赖只有 `@aalis/schema-i18n`（终端文字的字典）。
+> 两个脚手架都用 `@aalis/schema-i18n` 提供终端文字的字典。项目脚手架还用 `@aalis/util-dep-spec` 比较依赖版本。
 
 ---
 
