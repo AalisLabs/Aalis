@@ -33,6 +33,6 @@ export function fakeMemory(
     },
     getHistory: async (_sessionId: string): Promise<Message[]> => [],
     getFullHistory: async (_sessionId: string): Promise<Message[]> => [],
-    clearSession: async () => {},
+    clearSession: async (_sessionId: string) => {},
   };
 }

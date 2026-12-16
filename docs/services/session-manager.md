@@ -109,7 +109,7 @@ interface SessionInfo {
 }
 ```
 
-`kind` 只按 `parentId` 与出生平台推出（参考实现的私有函数 `describeSession`），新建、建档与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信。会话种类由纯函数 `sessionKind({ parentId, originPlatform })` 给出：有父会话为 `task`，有出生平台的为 `room`（IM 房间，含 owner 自己的 QQ 私聊），其余为 `owner`。会话列表的分区（`room` 的进「IM 房间」，其余进「我的」（`owner`），子会话随根会话）、会话设置字段的 `appliesTo` 与会话协议的会话种类都按它。`owner` 只表示「没有出生平台」：包括 `mcp-server`、编排的锚会话与定时任务指定的目标会话，并不都是 owner 本人在说话，不能拿来判断「owner 在场」。
+`kind` 只按 `parentId` 与出生平台推出，新建、建档与加载入表时覆盖写入，调用方和存储提供的种类都不采信。会话种类由纯函数 `sessionKind({ parentId, originPlatform })` 给出：有父会话为 `task`，有出生平台的为 `room`（IM 房间，含 owner 自己的 QQ 私聊），其余为 `owner`。会话列表的分区（`room` 的进「IM 房间」，其余进「我的」（`owner`），子会话随根会话）、会话设置字段的 `appliesTo` 与会话协议的会话种类都按它。`owner` 只表示「没有出生平台」：包括 `mcp-server`、编排的锚会话与定时任务指定的目标会话，并不都是 owner 本人在说话，不能拿来判断「owner 在场」。
 
 ### 2.3 事件 augmentation（`index.ts`）
 
@@ -122,7 +122,7 @@ interface SessionInfo {
 'session:deleted':   [sessionId: string];   // 会话已从表里摘掉、登记了的各方已停下它名下的事、它的数据还没清时发（§2.5）
 ```
 
-建、删子会话时父会话的子会话列表也变了：子会话的 `session:created` 或 `session:deleted` 之后，父会话随后发一次 `session:updated`。会话列表据此更新父会话的子会话数（[plugin-session-server](../plugins/plugin-session-server.md) 的增量推送）。
+建、删子会话时父会话的子会话列表也变了：子会话的 `session:created` 或 `session:deleted` 之后，父会话仍在当前表时随后发一次 `session:updated`。会话列表据此更新父会话的子会话数（[plugin-session-server](../plugins/plugin-session-server.md) 的增量推送）。
 
 `openRoom` 建的房间的 `session:created` 在落定之内发（§2.1 的 `roomSettled`），删除在自己之内发 `session:deleted`（§2.5），两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 id 建档的这个会话的入站收录，会与发射方互相等着。
 
@@ -144,7 +144,7 @@ interface SessionInfo {
 - **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现与会话设置都用这一个判定。
 - **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉、删完各级子会话，再调贡献点 `session:holdings` 登记的各份的 `stop` 叫停这个会话名下的事，一起发、全部落定之后才发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。所以任何一方删文件、清数据之前，这个会话名下在跑的都已停下，回合中途落库的几条不会留在已删会话的归档里。一份 `stop` 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方；有要删的会话而贡献点服务不在时抛错，什么都不动。第一方登记的有三份：agent 停下在跑的一轮、放掉排着的输入，工具注册表停下它的后台任务（落成 stopped、不通知、等它们落定），定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `generationOf` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)）。`session:deleted` 的监听方在这里忘掉按会话记的状态：工具注册表删掉它的后台任务登记，子任务清掉它的定时器，触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再叫停、发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；叫停与别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
-- **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错：删掉的会话不再回到会话表里。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。
+- **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错。等建档返回时，父记录已被删除或替换的，也抛错、不插入子会话。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。
 
 ### 2.6 来源字段、创建来源、所属工作区、附加目录与房间类别
 
@@ -448,7 +448,10 @@ class MySessionManager implements SessionManagerService {
     return same ? { ok: true, inRange: true, passive: action === 'read' } : { ok: false, reason: ACCESS_UNKNOWN };
   }
   async createChildSession(parentId: string, opts: Omit<NewSessionFields, 'parentId'> = {}) {
-    if (!this.sessions.has(parentId)) await this.ensureSession(parentId);
+    if (!this.sessions.has(parentId)) {
+      const parent = await this.ensureSession(parentId);
+      if (this.sessions.get(parentId) !== parent) throw new Error(`父会话不存在：${parentId}`);
+    }
     return this.createSession({ ...opts, parentId });
   }
   getChildren(parentId: string) {
@@ -649,7 +652,7 @@ onebot 等平台的房间在适配器第一次收到这个窗口的消息或通�
 - 排在它后面的输入中间件不调用 `next()` 拦下消息，或者抛错时，agent 不发 `agent:turn:after`，由这里的 `finally` 收口，会话不会停在「进行中」；
 - 排在它前面的中间件拦下消息时，它根本不运行，会话也不会被翻成 `active`。
 
-这是唯一的收口。子会话以回复完成时，plugin-subagent 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，这里见它已不是 `active` 就不再改；出错、被停下、被打断或静默的子会话由这里收口。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
+回合登记只随开始时的会话表生效。会话管理换表后，这一轮结束时不更新新表里同名会话的状态、`lastTurn` 或 `lastReplyAt`。子会话以回复完成时，plugin-subagent 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，这里见它已不是 `active` 就不再改；出错、被停下、被打断或静默的子会话由这里收口。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
 
 结局为 `replied` 的一轮结束时写入 `lastReplyAt`（她最近开口的时间），别的回合还在跑也照写，随 `session:updated` 推出并落盘；`silent`、`aborted`、`interrupted`、`error` 不改它。
 

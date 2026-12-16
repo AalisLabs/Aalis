@@ -2,13 +2,12 @@
 // 会话附件服务（api-media 的 sessionAttachments）：布局与文件名见契约。
 //
 // 同一个会话目录上的写、删、清、收目录与写说明一个接一个做（按目录排队）：清理列完目录之后要写进来的等它做完再写，不会写进
-// 正在删的目录，也不会被它删掉。列出、取元信息与按种类清用内存里的索引：每个目录第一次用到时读一遍元信息，之后随写入与删除改，
-// 保留期与按收到时间清每次清的时候按目录列出来的样子重新对一遍（手动删掉的不再留在索引里，新放进来的读进来）。索引里没有附件、
-// 也不知道目录在的（删光的、只列过而没有附件的、不在的）排着的操作做完就不再记着，再用到时重新看目录。
+// 正在删的目录，也不会被它删掉。列出、查询与清理都读存储里的元信息，内存里只记各地址最后写入的会话代号和目录说明。
 // 收到的消息的附件经 receive 存：存下起到这条消息交接完为止还在路上，清理与保留期都不删；删了会话时删除之前那一代的放掉。
 // 说明在写进目录时、会话建档时与会话或场所改名时按会话此刻的样子写，与目录里那份一样的不重写。
 // ════════════════════════════════════════════════════════════
 
+import { isDeepStrictEqual } from 'node:util';
 import { type I18nService, localizeFor } from '@aalis/api-i18n';
 import {
   ATTACHMENTS_ROOT,
@@ -45,7 +44,7 @@ const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*]/gu;
  */
 const RESERVED_STEM = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?= *(?:\.|$))/i;
 /**
- * 建索引时一批同时读的元信息份数。一个目录可以有上万份附件：逐份等着读，第一次用到要好几秒；一次全发出去又会同时打开上万个文件。
+ * 扫描目录时每批并发读取的元信息份数。一个目录可以有上万份附件，逐份等着读要好几秒，一次全读又会同时打开上万个文件。
  * 读文件在 Node 的文件线程池里排队，量过 4、8、16、32、64 份一批，16 起不再变快
  */
 const META_READS = 16;
@@ -54,8 +53,8 @@ const META_READS = 16;
 interface Dir {
   /** 排在这个目录上的操作的队尾 */
   tail: Promise<void>;
-  /** 索引：附件的文件名 → 元信息；还没读过目录时没有，目录不在时是空的 */
-  files?: Map<string, SessionAttachmentMeta>;
+  /** 文件名 → 最后写入的会话代号，迟到的交接只撤销自己这一代的写入 */
+  written: Map<string, number>;
   /** 目录里那份说明的原文：不知道时没有，目录不在时为 null，目录在而说明还没写（会话没建档）时为空串 */
   readme?: string | null;
 }
@@ -84,7 +83,7 @@ interface Item {
 interface Deps {
   /** 可选：不在时写入抛错，清理、保留期与说明什么都不做 */
   storage: Pick<ServiceSelection<StorageService>, 'present' | 'use'>;
-  sessions: Pick<SessionManagerService, 'getSession' | 'generationOf' | 'placeOf' | 'getPlace'>;
+  sessions: Pick<SessionManagerService, 'getSession' | 'generationOf' | 'isRetired' | 'placeOf' | 'getPlace'>;
   i18n: Pick<ServiceSelection<I18nService>, 'present' | 'use'>;
   logger: Logger;
   retention: Retention;
@@ -98,19 +97,19 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   const carrying = new Set<Carried>();
 
   /**
-   * 在目录 name 上排一个操作。做完时后面没有排着的，而这个目录没有要记着的（索引里没有附件，也不知道目录在）：它在表里的那一项
+   * 在目录 name 上排一个操作。做完时后面没有排着的，而这个目录没有要记着的（没有写入记录，也不知道目录在）：它在表里的那一项
    * 拿掉，之后再来的操作另起一项照常排
    */
   function inDir<T>(name: string, op: (dir: Dir) => Promise<T>): Promise<T> {
     let dir = dirs.get(name);
     if (!dir) {
-      dir = { tail: Promise.resolve() };
+      dir = { tail: Promise.resolve(), written: new Map() };
       dirs.set(name, dir);
     }
     const target = dir;
     const run = target.tail.then(() => op(target));
     const settle = () => {
-      if (target.tail === tail && !target.files?.size && typeof target.readme !== 'string') dirs.delete(name);
+      if (target.tail === tail && typeof target.readme !== 'string') dirs.delete(name);
     };
     const tail = run.then(settle, settle);
     target.tail = tail;
@@ -167,20 +166,13 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return meta;
   }
 
-  /**
-   * 按列出来的条目建目录 name 的索引：known 里有的直接用，别的读元信息，一批 META_READS 份同时读、一批读完再读下一批；
-   * 索引按条目的次序，没有合规元信息的附件不进索引
-   */
-  async function indexOf(
-    name: string,
-    entries: readonly StorageEntry[],
-    known?: Map<string, SessionAttachmentMeta>,
-  ): Promise<Map<string, SessionAttachmentMeta>> {
+  /** 按列出的次序分批读元信息，只收有合规元信息的附件 */
+  async function indexOf(name: string, entries: readonly StorageEntry[]): Promise<Map<string, SessionAttachmentMeta>> {
     const files = new Map<string, SessionAttachmentMeta>();
     const names = entries.filter(entry => !entry.isDirectory && isAttachmentName(entry.name)).map(entry => entry.name);
     for (let start = 0; start < names.length; start += META_READS) {
       const batch = names.slice(start, start + META_READS);
-      const metas = await Promise.all(batch.map(file => known?.get(file) ?? readMeta(`${dirUri(name)}/${file}.json`)));
+      const metas = await Promise.all(batch.map(file => readMeta(`${dirUri(name)}/${file}.json`)));
       batch.forEach((file, i) => {
         const meta = metas[i];
         if (meta) files.set(file, meta);
@@ -189,27 +181,25 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return files;
   }
 
-  /** 目录的索引：还没读过时读一遍（目录不在时是空的） */
-  async function loaded(name: string, dir: Dir): Promise<Map<string, SessionAttachmentMeta>> {
-    dir.files ??= await indexOf(name, (await entriesOf(dirUri(name))) ?? []);
-    return dir.files;
-  }
-
   /** 删一份附件与它的元信息 */
   async function removeAttachment(name: string, dir: Dir, file: string): Promise<boolean> {
     const uri = `${dirUri(name)}/${file}`;
     const removed = await removeIfPresent(uri);
     await removeIfPresent(`${uri}.json`);
-    dir.files?.delete(file);
+    dir.written.delete(file);
     return removed;
   }
 
-  /** 目录里没有附件了（只剩说明、元信息或什么都没有）：连目录一起删 */
+  /** 只删空目录和仅剩说明或附件配套元信息的目录，保留其他文件和子目录 */
   async function sweep(name: string, dir: Dir): Promise<void> {
     const entries = await entriesOf(dirUri(name));
-    if (entries?.some(entry => !entry.isDirectory && isAttachmentName(entry.name))) return;
+    for (const entry of entries ?? []) {
+      if (entry.isDirectory) return;
+      const file = entry.name;
+      if (file !== README && !(file.endsWith('.json') && isAttachmentName(file.slice(0, -5)))) return;
+    }
     if (entries) await removeIfPresent(dirUri(name));
-    dir.files = new Map();
+    dir.written.clear();
     dir.readme = null;
   }
 
@@ -252,6 +242,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     origin: AttachmentOrigin,
     carried?: Carried,
   ): Promise<string> {
+    if (!carried && sessions.isRetired(sessionId)) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
+    const generation = carried?.generation ?? sessions.generationOf(sessionId);
     const store = storage.use;
     const name = sessionDirName(sessionId);
     const { format, ext } = detect(file.bytes);
@@ -259,6 +251,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const uri = `${dirUri(name)}/${fileName}`;
     carried?.uris.add(uri);
     return inDir(name, async dir => {
+      // 算哈希和排队期间可能换代。迟到的收据不覆盖同地址的新写入，交接时会按代号放掉这条消息。
+      if (sessions.generationOf(sessionId) !== generation) {
+        if (!carried) throw new Error(`会话 ${sessionId} 已删除，不能写入附件`);
+        if (dir.written.has(fileName)) return uri;
+      }
       const meta: SessionAttachmentMeta = {
         ...(file.name ? { name: file.name } : {}),
         size: file.bytes.byteLength,
@@ -271,10 +268,15 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       // 先写元信息：写不下时附件不落下（没有元信息的附件列不出、保留期删不到）；附件写不下时留下的元信息不算附件
       await store.writeFile(`${uri}.json`, `${JSON.stringify(meta, null, 2)}\n`);
       await store.writeFile(uri, Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));
-      dir.files?.set(fileName, meta);
+      dir.written.set(fileName, generation);
       dir.readme ||= '';
       // 说明写不下不拦附件：下一次写进这个目录时再写
       await writeReadme(name, dir, sessionId).catch(err => logger.warn(`会话附件的说明没能写下 (${name}):`, err));
+      if (!carried && sessions.generationOf(sessionId) !== generation) {
+        await removeAttachment(name, dir, fileName);
+        await sweep(name, dir);
+        throw new Error(`会话 ${sessionId} 已删除，已撤销附件写入`);
+      }
       return uri;
     });
   }
@@ -303,8 +305,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
           carrying.delete(carried);
           const name = sessionDirName(sessionId);
           await inDir(name, async dir => {
-            for (const uri of carried.uris)
-              if (!onTheWay(uri)) await removeAttachment(name, dir, uri.slice(uri.lastIndexOf('/') + 1));
+            for (const uri of carried.uris) {
+              const file = uri.slice(uri.lastIndexOf('/') + 1);
+              if (dir.written.get(file) === carried.generation && !onTheWay(uri))
+                await removeAttachment(name, dir, file);
+            }
             await sweep(name, dir);
           });
           return false;
@@ -316,8 +321,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     },
     list(sessionId) {
       const name = sessionDirName(sessionId);
-      return inDir(name, async dir =>
-        [...(await loaded(name, dir))]
+      return inDir(name, async () =>
+        [...(await indexOf(name, (await entriesOf(dirUri(name))) ?? []))]
           .map(([file, meta]): SessionAttachment => ({ uri: `${dirUri(name)}/${file}`, ...meta }))
           .sort((a, b) => b.receivedAt - a.receivedAt),
       );
@@ -325,8 +330,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     async get(uri) {
       const at = parse(uri);
       if (!at) return undefined;
-      return inDir(at.name, async dir => {
-        const meta = (await loaded(at.name, dir)).get(at.file);
+      return inDir(at.name, async () => {
+        const entries = await entriesOf(dirUri(at.name));
+        // 文件被移走后仍可凭旁边的元信息清理这一份。同名目录不当作附件。
+        if (entries?.some(entry => entry.isDirectory && entry.name === at.file)) return undefined;
+        const meta = await readMeta(`${dirUri(at.name)}/${at.file}.json`);
         return meta && { uri: `${dirUri(at.name)}/${at.file}`, ...meta };
       });
     },
@@ -334,7 +342,6 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       const at = parse(uri);
       if (!at) return false;
       return inDir(at.name, async dir => {
-        await loaded(at.name, dir);
         const removed = await removeAttachment(at.name, dir, at.file);
         await sweep(at.name, dir);
         return removed;
@@ -347,16 +354,14 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     const removed = zero();
     const entries = await entriesOf(dirUri(name));
     if (!entries) {
-      dir.files = new Map();
+      dir.written.clear();
       dir.readme = null;
       return removed;
     }
-    const files = await indexOf(name, entries, dir.files);
-    dir.files = files;
     const all = ATTACHMENT_KINDS.every(kind => kinds.includes(kind));
     for (const entry of entries) {
       if (entry.isDirectory || !isAttachmentName(entry.name) || onTheWay(`${dirUri(name)}/${entry.name}`)) continue;
-      const meta = files.get(entry.name);
+      const meta = await readMeta(`${dirUri(name)}/${entry.name}.json`);
       if (meta ? !kinds.includes(meta.kind) : !all) continue;
       if ((await removeAttachment(name, dir, entry.name)) && meta) removed[meta.kind]++;
     }
@@ -365,8 +370,8 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   }
 
   /**
-   * 清附件（/clear 与删会话）：给会话时只清这个会话的，不给时清各会话的；按元信息里的种类挑 kinds 里的，四种都清时连同没有元信息
-   * 的文件；还在路上的不删。没有附件剩下的会话目录连同说明删掉。回按种类删掉的份数
+   * /clear 与删会话时按 kinds 清指定会话或所有会话的附件，四种都清时包括没有合规元信息的附件。还在路上的不删。
+   * 目录由 {@link sweep} 收尾，返回按种类删掉的份数
    */
   async function clear(sessionId: string | undefined, kinds: readonly AttachmentKind[]) {
     const removed = zero();
@@ -404,18 +409,24 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   }
 
   /**
-   * 清一遍各会话目录（保留期与按收到时间清共用）：每个目录按列出来的样子重新对一遍索引，pick 从有合规元信息的附件里挑要删的；
-   * 挑出来的逐个目录删，删之前元信息变了的、还在路上的不删，没有附件剩下的目录删掉。signal 断开时不再往下清。回删掉的
+   * 保留期与按收到时间清理时，逐目录读取元信息，移除已消失文件的写入记录。pick 从本次读到的合规附件里挑要删的。
+   * 删除前元信息变了或还在路上的不删，目录由 {@link sweep} 收尾。signal 断开时不再往下清。返回删掉的附件
    */
   async function cleanEach(pick: (all: Item[]) => Item[], signal: AbortSignal): Promise<Item[]> {
     const all: Item[] = [];
-    for (const entry of (await entriesOf(`${ATTACHMENTS_ROOT}:/`)) ?? []) {
+    const entries = (await entriesOf(`${ATTACHMENTS_ROOT}:/`)) ?? [];
+    // 根目录里消失的也在各自的队里核实，不能摘掉正在写入的目录。
+    const names = new Set(entries.filter(entry => entry.isDirectory).map(entry => entry.name));
+    for (const name of dirs.keys()) names.add(name);
+    for (const name of names) {
       if (signal.aborted) return [];
-      if (!entry.isDirectory) continue;
-      const { name } = entry;
       await inDir(name, async dir => {
-        dir.files = await indexOf(name, (await entriesOf(dirUri(name))) ?? [], dir.files);
-        for (const [file, meta] of dir.files) all.push({ name, file, meta });
+        const entries = (await entriesOf(dirUri(name))) ?? [];
+        const files = await indexOf(name, entries);
+        const present = new Set(entries.map(entry => entry.name));
+        for (const file of dir.written.keys()) if (!present.has(file)) dir.written.delete(file);
+        for (const [file, meta] of files) all.push({ name, file, meta });
+        if (!files.size && !signal.aborted) await sweep(name, dir);
       });
     }
     const doomed = new Map<string, Item[]>();
@@ -430,7 +441,7 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
       await inDir(name, async dir => {
         for (const item of items)
           if (
-            dir.files?.get(item.file) === item.meta &&
+            isDeepStrictEqual(await readMeta(`${dirUri(name)}/${item.file}.json`), item.meta) &&
             !onTheWay(`${dirUri(name)}/${item.file}`) &&
             (await removeAttachment(name, dir, item.file))
           )

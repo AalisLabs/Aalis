@@ -39,10 +39,11 @@ type Caps = BoundOf<typeof uses>;
  * 指令相位之后直接派发
  */
 const OWNER_ONLY_SKIPPED: ReadonlySet<InboundPhase> = new Set([INBOUND_PHASE.TRIGGER, INBOUND_PHASE.FLOW]);
+const PRE_DISPATCH = INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH);
 
 /**
- * 一条排进会话队里的入站：placed 在它定了位置（记进了聊天记录；没记的交给了 agent、在指令相位里经 preceding 处理掉，或这次入站
- * 处理结束）时落定，handed 在它与排在它前面的都判完时落定
+ * placed 等本条和前面各条都定了位置（记入聊天记录、指令调用 preceding、派发或处理结束）。handed 等它们都判完
+ * （被相位挡下、处理出错、代号变化或派发）。派发时调了 handleMessage 就算判完，agent 缺席时也不等兜底回复
  */
 interface InLine {
   placed: Promise<void>;
@@ -107,16 +108,13 @@ function runGateway({
   const lines = (host && hosts.get(host)) ?? new Map<string, InLine>();
   if (host) hosts.set(host, lines);
 
-  /**
-   * 排进这个会话的队，交回前一条（没有时为空）与这一条的两个落定：place 定了位置，hand 判完（含定了位置）。前面的都判完时它仍是队尾
-   * 就摘掉。handed 算上前面的：被挡下的一条自己不等前一条，后到的等它时一并等到更前面还没判完的，不越过去
-   */
+  /** 交回前一条与本条的 place、hand（见 {@link InLine}）。被挡下的消息也传递前面的等待，handed 落定时仍是队尾就摘掉 */
   function enqueue(sessionId: string) {
     let place!: () => void;
     let judged!: () => void;
     const before = lines.get(sessionId);
     const mine: InLine = {
-      placed: new Promise(r => (place = r)),
+      placed: new Promise<void>(r => (place = r)).then(() => before?.placed),
       handed: new Promise<void>(r => (judged = r)).then(() => before?.handed),
     };
     lines.set(sessionId, mine);
@@ -159,17 +157,14 @@ function runGateway({
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
    * 指令相位放行、会话代号没变时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
    * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
-   * 同一个会话的入站收录之后就排进这个会话的队，交给 agent 的先后就是排进队的先后，与它们在聊天记录里的先后一致：arrive 等前一条
-   * 定了位置（记进了聊天记录；没记的交给了 agent、在指令相位里经 preceding 处理掉，或这次入站处理结束）；dispatch 相位等排在它前面的
-   * 都判完（被相位挡下、处理出错、按代号放掉，或调了 agent 的 handleMessage：agent 按调用的先后交进通道）。前一条在判定相位里等识别、
-   * 等判定时，后到的照样记下、照样判，判完了也等它；它被挡下或交给 agent 之后才往下交。排队的指令在指令相位里经 preceding 等前面的
-   * 都处理完（判完，agent 那里这个会话也空了）再执行，它执行完、这次入站处理结束之前后到的不交给 agent。别的会话不等。
+   * 收录后按会话排队。arrive 等前一条的 placed，dispatch 等前一条的 handed（见 {@link InLine}）。前一条还在判定时，后到的
+   * 可以记下和判定，交给 agent 的次序仍与聊天记录一致。排队的指令经 preceding 等前面的都判完、agent 那里这个会话也空了再执行。
+   * 指令执行完、这次入站处理结束之前，后到的不交给 agent。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
-   * 会话管理在场时先等它收录（recordInbound）：适配器找或建的新房间等建档落定（记录落盘、建档通知与窗口的场所记录），各读取方在
-   * 相位里按记下的字段取；收录交回 false 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回兜底的那句。
-   * 收录之后记下这个会话的代号，每个前置相位之前、交给 agent 的 arrive 之前与 dispatch 的默认动作交给 agent 之前再取一次：变了的是
-   * 删除开始之前已收录的旧一代，放掉，不再跑之后的相位（触发判定与流控会按删掉的会话 id 建状态、排定时器、影子归档），不交给
-   * agent、不回兜底的那句。没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
+   * 会话管理在场时，收到消息就记下会话代号，再等 recordInbound 收录。新房间等建档落定（记录落盘、建档通知与窗口的场所记录），
+   * 各读取方在相位里按记下的字段取。收录交回 false 或会话代号与收到时不同就放掉，不再跑后续相位、不交给 agent、不回兜底的那句。
+   * 每个前置相位、arrive 与 handleMessage 之前都比对代号，避免触发判定和流控给已删除的会话建状态、排定时器、影子归档。
+   * 没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
    * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
    * （handedOver；交给了 agent 的由 agent 在交进通道时标）
@@ -179,14 +174,14 @@ function runGateway({
     /** 这一条在会话队里的位子：收录之后才有 */
     let line: ReturnType<typeof enqueue> | undefined;
     try {
+      const generation = generationOf(message.sessionId);
       if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
         logger.use.debug(
           `会话管理不收这一条${arrivalTag(message)}（删除之前的一代或建档没能落盘），放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
         );
         return;
       }
-      const generation = generationOf(message.sessionId);
-      /** 代号变了（删除开始之前已收录的旧一代）时记一行、交回 true：放掉，不再往下走 */
+      /** 会话代号与收到消息时不同就记一行并交回 true */
       const stale = (phase: InboundPhase): boolean => {
         if (generationOf(message.sessionId) === generation) return false;
         logger.use.debug(
@@ -210,12 +205,18 @@ function runGateway({
           return generationOf(message.sessionId) === generation;
         },
       };
-      // 前置相位 = INBOUND_PHASE_ORDER 中除终相 DISPATCH 外的全部（单一真相：新增相位只改 @aalis/api-gateway）。
-      // 任一相位被 swallow 即停止后续调度。
-      const preDispatch = INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH);
+      const phaseDone = (phase: InboundPhase, reachedEnd: boolean, start: number) => {
+        events.use.emit('gateway:phase:done', {
+          phase,
+          reachedEnd,
+          durationMs: performance.now() - start,
+          sessionId: message.sessionId,
+          platform: message.platform,
+        });
+      };
       // 房间类别到第一个可跳过的相位才判，只判一次（指令相位之后；会话在相位之前已收录）
       let ownerOnly: boolean | undefined;
-      for (const phase of preDispatch) {
+      for (const phase of PRE_DISPATCH) {
         if (stale(phase)) return;
         if (OWNER_ONLY_SKIPPED.has(phase)) {
           ownerOnly ??= isOwnerOnly(data.message.sessionId);
@@ -223,20 +224,14 @@ function runGateway({
         }
         const t0 = performance.now();
         const reachedEnd = await hooks.use.run(phase, data);
-        events.use.emit('gateway:phase:done', {
-          phase,
-          reachedEnd,
-          durationMs: performance.now() - t0,
-          sessionId: message.sessionId,
-          platform: message.platform,
-        });
+        phaseDone(phase, reachedEnd, t0);
         if (!reachedEnd) {
           logger.use.debug(
             `[${phase}] 消息被 swallow${arrivalTag(message)}，未触达 agent: session=${message.sessionId} platform=${message.platform} source=${message.source ?? 'platform'}`,
           );
           return;
         }
-        // 过了指令相位：等前一条定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。会话删除之前的
+        // 过了指令相位：等前面的都定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。会话删除之前的
         // 一代不记、不再往下走
         if (phase === INBOUND_PHASE.COMMAND) {
           await before?.placed;
@@ -261,13 +256,7 @@ function runGateway({
         hand();
         await (handled ?? replyUnavailable(data.message));
       });
-      events.use.emit('gateway:phase:done', {
-        phase: INBOUND_PHASE.DISPATCH,
-        reachedEnd,
-        durationMs: performance.now() - t0,
-        sessionId: message.sessionId,
-        platform: message.platform,
-      });
+      phaseDone(INBOUND_PHASE.DISPATCH, reachedEnd, t0);
     } catch (err) {
       logger.use.warn(`入站处理异常: ${err}`);
     } finally {

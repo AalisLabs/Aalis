@@ -203,6 +203,17 @@ interface Loaded {
   deletions: Map<string, number>;
 }
 
+/** 一次删除沿开始时的会话表下行。换表快照没有包含的后续删除单独写回这一家。 */
+interface Removal {
+  sessions: Map<string, SessionInfo>;
+  generations: Map<string, number>;
+  removing: Map<string, Promise<void>>;
+  memory: MemoryService;
+  pending: MetadataOp[];
+  parents: Set<SessionInfo>;
+  failures: unknown[];
+}
+
 class SessionManager implements SessionManagerService {
   private sessions = new Map<string, SessionInfo>();
   /** 场所记录：键 → 记录。与会话表一同加载与落盘 */
@@ -229,7 +240,7 @@ class SessionManager implements SessionManagerService {
    * 在换表时写回旧实例，旧的那一条登记已撤回的（卸载、停用、重载）写回失败、这些改动丢掉。读表重试用尽、还没读出来时为 undefined：
    * 空表不能当作权威，否则落盘会用新建的空白记录覆盖后端原记录。
    */
-  private store: MemoryService | undefined;
+  private store: { memory: MemoryService; writeBack?: Promise<void> } | undefined;
   /** 最近一次挂接的加载（读出来，或重试用尽、换成空表）；apply 等它完成再对外提供服务 */
   loading: Promise<void> = Promise.resolve();
   /** 重试用尽之后接着读的那一轮（见 {@link reread}），读出来或被中止时落定；挂接的清理等它 */
@@ -254,12 +265,12 @@ class SessionManager implements SessionManagerService {
    * 正在取消登记的工作区（场所键），从 removeWorkspace 开始到它落定：这期间在它里面建根会话、再取消一次、再登记它的目录都被拒；
    * 记录要等删完会话树才删，读取照样看得到它
    */
-  private readonly unregistering = new Set<string>();
+  private unregistering = new Set<string>();
   /**
    * 正在删除的会话（从摘掉、删子会话之前起，到清完数据），在删除做完时兑现：这期间到的同一会话的入站等它（删过的不等、放掉，见
    * {@link retired}；见 recordInbound）
    */
-  private readonly removing = new Map<string, Promise<void>>();
+  private removing = new Map<string, Promise<void>>();
   /**
    * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
    * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
@@ -308,15 +319,6 @@ class SessionManager implements SessionManagerService {
     private readonly scopes: SessionFieldReader<typeof configSchema>,
   ) {
     this.caps = caps;
-  }
-
-  /**
-   * 消息历史类操作（清空、读历史）用当前胜者：新消息写在当前胜者里。每次惰性查询，provider 切换后自然跟随。
-   * 会话表另经 {@link store} 跟随，见 {@link attach}。
-   */
-  private get memory(): MemoryService {
-    if (!this.caps.memory.present) throw new Error('session-manager 需要 memory 服务');
-    return this.caps.memory.use;
   }
 
   /**
@@ -403,16 +405,11 @@ class SessionManager implements SessionManagerService {
 
   /** 从这个实例读会话表、场所记录与删过的会话 id；读失败时抛错。会话表的父子关系在这里理顺（见 {@link untangle}） */
   private async read(instance: MemoryService): Promise<Loaded> {
-    const sessions = await this.readTable(instance, SESSIONS, '会话记录', (key, data) => {
-      const read = storedSession(key, data);
-      return 'wrong' in read
-        ? read
-        : { record: { ...read.record, ...describeSession(read.record) }, dropped: read.dropped };
-    });
+    const sessions = await this.readTable(instance, SESSIONS, '会话记录', storedSession);
     const untangled = untangle(sessions);
     if (untangled.length > 0)
       this.caps.logger.use.warn(
-        '会话记录的父子关系成环或对不上，理顺后照常载入（成环的父会话链上各条去掉父会话，子会话列表去掉父会话不是它的项）：' +
+        '会话记录的父子关系成环或对不上，理顺后照常载入（成环的父会话链上各条去掉父会话，按父会话重建子会话列表）：' +
           untangled.join('、'),
       );
     return {
@@ -445,6 +442,10 @@ class SessionManager implements SessionManagerService {
     while (this.flushing) await this.flushing;
     const previous = this.store;
     const pending = previous && this.dirty ? this.snapshot().ops : undefined;
+    // 回合登记只属于开始时的会话表，换表后不再参与同名会话的建档和收口。
+    this.turns.clear();
+    this.removing = new Map();
+    this.unregistering = new Set();
     this.sessions = loaded?.sessions ?? new Map();
     this.roomIndex = undefined;
     this.places = loaded?.places ?? new Map();
@@ -455,11 +456,12 @@ class SessionManager implements SessionManagerService {
     if (!this.places.has(DEFAULT_PLACE.key)) this.places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
     this.deleted = { [SESSIONS]: new Map(), [PLACES]: new Map() };
     this.dirty = false;
-    this.store = loaded ? target : undefined;
+    this.store = loaded ? { memory: target } : undefined;
     if (loaded) this.caps.logger.use.info(`已加载 ${loaded.sessions.size} 个会话、${loaded.places.size} 个场所`);
     if (previous && pending) {
       try {
-        await previous.commitMetadata(pending);
+        previous.writeBack = previous.memory.commitMetadata(pending);
+        await previous.writeBack;
       } catch (err) {
         this.caps.logger.use.warn('换后端时写回旧后端失败:', err);
       }
@@ -467,8 +469,8 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 读一张表：必填字段不对的记录不载入，移到 `<命名空间>-rejected`（先写副本再删原处：后端不保证整批原子时，停在半途也
-   * 不丢记录）；可选字段类型不对的去掉这些字段照常载入。两种都告警
+   * 读会话表和场所表时，先去掉存储用 null 表示的空字段。必填字段不对的记录移到 `<命名空间>-rejected`，先写副本再删原处，
+   * 后端不保证整批原子时也不丢记录。可选字段类型不对的去掉这些字段照常载入。两种都告警
    */
   private async readTable<T>(
     instance: MemoryService,
@@ -480,7 +482,7 @@ class SessionManager implements SessionManagerService {
     const dropped: string[] = [];
     const rejected: Array<{ key: string; data: Record<string, unknown>; field: string }> = [];
     for (const { key, data } of await instance.listMetadata(namespace)) {
-      const read = parse(key, data);
+      const read = parse(key, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)));
       if ('wrong' in read) {
         rejected.push({ key, data, field: read.wrong });
         continue;
@@ -555,7 +557,7 @@ class SessionManager implements SessionManagerService {
     });
     let committed = false;
     try {
-      const commit = (target ?? this.store).commitMetadata(ops);
+      const commit = (target ?? this.store.memory).commitMetadata(ops);
       // 登记之后头一回取快照的、还在落定的房间记录：落定等的就是这一批
       for (const [session, batch] of this.unwritten) if (!batch) this.unwritten.set(session, commit);
       await commit;
@@ -662,7 +664,7 @@ class SessionManager implements SessionManagerService {
   private register(
     id: string,
     patch: SessionUpdates,
-    fields: Pick<SessionInfo, 'createdFrom' | 'originPlatform' | 'originChat' | 'idGenerated'>,
+    fields: Pick<SessionInfo, 'originPlatform' | 'originChat' | 'idGenerated'>,
   ): SessionInfo {
     const now = Date.now();
     const session: SessionInfo = {
@@ -675,7 +677,7 @@ class SessionManager implements SessionManagerService {
       updatedAt: now,
       metadata: patch.metadata,
       ...fields,
-      ...describeSession(fields),
+      kind: sessionKind(fields),
     };
     this.sessions.set(id, session);
     if (fields.originChat) this.roomIndex = undefined;
@@ -962,7 +964,7 @@ class SessionManager implements SessionManagerService {
       ...created,
       // 子会话的当前目录取父会话此刻的值，之后各改各的
       ...(parent?.currentDir === undefined ? {} : { currentDir: parent.currentDir }),
-      ...describeSession({ parentId: opts?.parentId }),
+      kind: sessionKind({ parentId: opts?.parentId }),
     };
 
     this.sessions.set(id, session);
@@ -1042,13 +1044,51 @@ class SessionManager implements SessionManagerService {
    * 逐个删掉这些会话（各连同下面各级子会话），返回删掉的会话数。删的是开始时认出的这几条记录，不按 id 现取：删一个要等（停回合、
    * 叫停会话名下的事、清数据），轮到某一条时表里这个 id 已经不是它（途中被单独删掉，或删掉之后又按同一个 id 建回来）的跳过。哪一处
    * 抛错都不拦住其余的，全部做完再交出：一处原样交出，几处合成一个挂着给人看的文字的 AggregateError（各级的摊平成一层）。贡献点
-   * 服务不在时抛错，一个都不删（见 {@link requireHoldings}）
+   * 服务不在时无法叫停会话名下的事，有要删的会话就抛错，一个都不删
    */
-  private async removeAll(sessions: readonly SessionInfo[]): Promise<number> {
-    this.requireHoldings(sessions);
-    const failures: unknown[] = [];
+  private async removeAll(sessions: readonly SessionInfo[], workspace?: string): Promise<number> {
+    if (sessions.length > 0 && !this.caps.contributions.present) throw new TextError(t('noHoldings'));
+    const { places, store, unregistering } = this;
+    const run: Removal = {
+      sessions: this.sessions,
+      generations: this.generations,
+      removing: this.removing,
+      memory: store?.memory ?? this.caps.memory.list()[0].use,
+      pending: [],
+      parents: new Set(),
+      failures: [],
+    };
+    const { pending, failures } = run;
+    if (workspace !== undefined) unregistering.add(workspace);
     let removed = 0;
-    for (const session of sessions) removed += await this.remove(session, failures);
+    for (const session of sessions) removed += await this.remove(session, run);
+    if (workspace !== undefined) {
+      places.delete(workspace);
+      unregistering.delete(workspace);
+      if (places === this.places) {
+        this.deleted[PLACES].set(workspace, Symbol(workspace));
+        this.markDirty();
+      } else pending.push({ op: 'del', namespace: PLACES, key: workspace });
+    }
+    // 换表前的删除随快照落盘，换表之后摘掉的记录等快照写完再删，避免快照把它们写回来。
+    if (store && pending.length) {
+      await store.writeBack?.catch(() => {}); // swap 已报告写回失败
+      // 单独清子会话时父会话留在表里，它的子会话列表也随这批写回。
+      for (const parent of run.parents) {
+        if (run.sessions.has(parent.id))
+          pending.push({
+            op: 'put',
+            namespace: SESSIONS,
+            key: parent.id,
+            data: parent as unknown as Record<string, unknown>,
+          });
+      }
+      try {
+        await store.memory.commitMetadata(pending);
+      } catch (err) {
+        failures.push(err);
+      }
+    }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
       const text = t('deleteFailed', { count: failures.length });
@@ -1061,31 +1101,40 @@ class SessionManager implements SessionManagerService {
    * 删掉这一条会话记录连同下面各级子会话，返回删掉的会话数（表里这个 id 已经不是它的算 0）；抛错带会话 id 告警、收进 failures，
    * 自己不抛
    */
-  private async remove(session: SessionInfo, failures: unknown[]): Promise<number> {
+  private async remove(session: SessionInfo, run: Removal): Promise<number> {
+    const { sessions, generations, removing, failures } = run;
     const { id } = session;
-    if (this.sessions.get(id) !== session) return 0;
+    if (sessions.get(id) !== session) return 0;
     // 子会话的记录在摘掉之前取好：建子会话只挂到表里的父会话上，摘掉之后谁也挂不到它下面，这一份就是全集
-    const children = session.children.flatMap(childId => this.sessions.get(childId) ?? []);
+    const children = session.children.flatMap(childId => sessions.get(childId) ?? []);
 
     // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）、记为删过、换代号。这之后到的
     // 同一会话的入站，删过的放掉（删完之后也一样：找或建与新建会话不再交出这个 id，带着它的都是旧的一代），按固定 id 建档的等删除
     // 做完，是新的一代（见 recordInbound）；这之前已收录、还在半路上的是旧的一代，网关每个前置相位之前与交给 agent 之前、agent
     // 交给通道之前比代号放掉、不归档
-    const parent = session.parentId ? this.sessions.get(session.parentId) : undefined;
+    const parent = session.parentId ? sessions.get(session.parentId) : undefined;
     if (parent) {
       parent.children = parent.children.filter(c => c !== id);
       parent.updatedAt = Date.now();
     }
-    this.unlist(id);
-    // 记为删过的是 id 由会话管理给的：只看记录上的 idGenerated，没有它的不记
-    if (session.idGenerated) {
-      this.retired.add(id);
-      this.unsavedRetired.add(id);
+    const times = (generations.get(id) ?? 0) + 1;
+    generations.set(id, times);
+    if (sessions === this.sessions) {
+      this.unlist(id);
+      if (session.idGenerated) {
+        this.retired.add(id);
+        this.unsavedRetired.add(id);
+      }
+      this.unsavedDeletions.add(id);
+    } else {
+      sessions.delete(id);
+      if (parent) run.parents.add(parent);
+      run.pending.push({ op: 'del', namespace: SESSIONS, key: id });
+      if (session.idGenerated) run.pending.push({ op: 'put', namespace: RETIRED, key: id, data: {} });
+      run.pending.push({ op: 'put', namespace: DELETIONS, key: id, data: { times } });
     }
     let done!: () => void;
-    this.removing.set(id, new Promise<void>(resolve => (done = resolve)));
-    this.generations.set(id, this.generationOf(id) + 1);
-    this.unsavedDeletions.add(id);
+    removing.set(id, new Promise<void>(resolve => (done = resolve)));
 
     // 整个删除交给 agent 的 clearing：它先按住这个会话、停下在跑的一轮并等它收尾，按住到清完，删子会话期间这个会话也不开轮。先删
     // 各级子会话（含活跃子会话），再叫停这个会话名下的事、等它们全部停完，才发事件、清数据：任何一方删文件、清数据之前，这个会话
@@ -1094,10 +1143,10 @@ class SessionManager implements SessionManagerService {
     // 无法再删一次
     let removed = 1;
     const finish = async () => {
-      for (const child of children) removed += await this.remove(child, failures);
+      for (const child of children) removed += await this.remove(child, run);
       await this.stopHoldings(id, failures);
       await this.caps.events.use.emit('session:deleted', id);
-      await this.clearDeletedSessionData(id);
+      await this.clearDeletedSessionData(id, run.memory);
     };
     try {
       await (this.caps.agent.present ? this.caps.agent.use.clearing([id], finish, '会话删除') : finish());
@@ -1105,20 +1154,12 @@ class SessionManager implements SessionManagerService {
       this.caps.logger.use.warn(`会话删除出错 [${id}]:`, err);
       failures.push(err);
     } finally {
-      this.removing.delete(id);
+      removing.delete(id);
       done();
     }
-    if (parent) await this.caps.events.use.emit('session:updated', parent);
+    if (parent && sessions === this.sessions) await this.caps.events.use.emit('session:updated', parent);
     this.caps.logger.use.info(`会话删除: ${toSource(sessionLabel(session))} (${id})`);
     return removed;
-  }
-
-  /**
-   * 有要删的会话时要有贡献点服务：删除要经它叫停会话名下的事，它不在时抛错，什么都不动（这时只能删、停不了，删完之后在跑的东西
-   * 还往删掉的会话里写）
-   */
-  private requireHoldings(sessions: readonly SessionInfo[]): void {
-    if (sessions.length > 0 && !this.caps.contributions.present) throw new TextError(t('noHoldings'));
   }
 
   /**
@@ -1140,7 +1181,7 @@ class SessionManager implements SessionManagerService {
     });
   }
 
-  private async clearDeletedSessionData(id: string): Promise<void> {
+  private async clearDeletedSessionData(id: string, target: MemoryService): Promise<void> {
     const clearData: HookContextMap['memory:clear'] = {
       scope: 'session',
       sessionId: id,
@@ -1149,7 +1190,7 @@ class SessionManager implements SessionManagerService {
 
     await this.caps.hooks.use.run('memory:clear', clearData, async () => {
       try {
-        await this.memory.clearSession(id);
+        await target.clearSession(id);
         clearData.results.push({ source: 'memory', success: true, message: '会话消息历史已清空' });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -1182,7 +1223,10 @@ class SessionManager implements SessionManagerService {
   async createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo> {
     // 带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则派子代理
     // 在这些会话里必败。兜底建档的会话没有来源字段、创建来源与名字；父会话的 id 删过的，兜底建档抛错，子会话不建
-    if (!this.sessions.has(parentId)) await this.ensureSession(parentId);
+    if (!this.sessions.has(parentId)) {
+      const parent = await this.ensureSession(parentId);
+      if (this.sessions.get(parentId) !== parent) throw new Error(`父会话不存在：${parentId}`);
+    }
     return this.createSession({ ...opts, parentId });
   }
 
@@ -1295,19 +1339,8 @@ class SessionManager implements SessionManagerService {
     // 上（已摘掉的根会话下还没删到的子会话与单独删一个会话时一样，父会话链断开）；途中在它里面建根会话被拒，要删的根会话不会
     // 多出来。删会话抛错时会话树也已全部从表里摘掉（见 removeAll），记录照样删，错照样交出
     const roots = [...this.sessions.values()].filter(s => !s.parentId && this.placeOf(s.id).key === key);
-    this.requireHoldings(roots);
-    this.unregistering.add(key);
-    let removed: number | undefined;
-    try {
-      removed = await this.removeAll(roots);
-    } finally {
-      this.places.delete(key);
-      this.deleted[PLACES].set(key, Symbol(key));
-      this.markDirty();
-      this.unregistering.delete(key);
-      const outcome = removed === undefined ? '删会话时出错' : `删掉 ${removed} 个会话`;
-      this.caps.logger.use.info(`取消登记工作区: ${record.name} (${key})，${outcome}`);
-    }
+    const removed = await this.removeAll(roots, key);
+    this.caps.logger.use.info(`取消登记工作区: ${record.name} (${key})，删掉 ${removed} 个会话`);
   }
 
   // ---- 生命周期 ----
@@ -1333,7 +1366,7 @@ class SessionManager implements SessionManagerService {
   // ---- 标题管理 ----
 
   /** 唯一的调用方（自动标题的钩子）刚同步判过这个会话在表里、还没有标题；等模型之后写入之前再判一次 */
-  async generateTitle(sessionId: string, userMessage?: string): Promise<void> {
+  async generateTitle(sessionId: string, userMessage: string): Promise<void> {
     const session = this.sessions.get(sessionId)!;
 
     const entry = resolveLLMModel(this.caps.llm, undefined, ['chat']);
@@ -1346,11 +1379,10 @@ class SessionManager implements SessionManagerService {
 
     // 优先使用直接传入的用户消息；否则从历史获取
     let contextStr: string;
-    if (userMessage?.trim()) {
+    if (userMessage.trim()) {
       contextStr = `user: ${userMessage.slice(0, 400)}`;
     } else {
-      const history = await this.memory.getHistory(sessionId, 4);
-      if (history.length === 0) return;
+      const history = await this.caps.memory.use.getHistory(sessionId, 4);
       contextStr = history
         .filter((m: Message) => m.role === 'user' || m.role === 'assistant')
         .slice(0, 4)
@@ -1392,16 +1424,13 @@ class SessionManager implements SessionManagerService {
     if (this.sessions.get(sessionId) !== session || session.title) return;
 
     // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
-    if (!title && userMessage?.trim()) {
+    if (!title && userMessage.trim()) {
       title = truncateChars(userMessage.trim().replace(/\s+/g, ' '), 20);
       this.caps.logger.use.info(`改用用户消息生成标题: ${sessionId} -> ${title}`);
     }
 
     if (title) {
-      session.title = title;
-      session.updatedAt = Date.now();
-      this.markDirty();
-      await this.caps.events.use.emit('session:updated', session);
+      await this.updateSessionTitle(sessionId, title);
       this.caps.logger.use.info(`会话标题已生成: [${sessionId}] ${title}`);
     }
   }
@@ -1525,13 +1554,6 @@ function dayOf(text: unknown): { start: number; end: number } | undefined {
   const date = new Date(year, month, day);
   if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return undefined;
   return { start: date.getTime(), end: new Date(year, month, day + 1).getTime() };
-}
-
-/**
- * 会话的种类，只由父会话与出生平台推出。新建、建档与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信
- */
-function describeSession(session: Pick<SessionInfo, 'parentId' | 'originPlatform'>): Pick<SessionInfo, 'kind'> {
-  return { kind: sessionKind(session) };
 }
 
 /** 一组「平台:类型」里有没有 key：`*` 是全部；不是列表的（坏值、读不到）一项不算 */
@@ -1677,15 +1699,11 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
   tokens: value => isRecord(value) && isTime(value.input) && isTime(value.output),
 };
 
-/**
- * 读回的会话记录：存储把没有的可选字段存成 null 的（MongoDB 就是这样）去掉这个键。字段不对的（旧数据、手改或别的插件写坏的）：
- * 可选字段去掉，记在 dropped 里；必填字段不对时回这个字段名，整条不载入
- */
+/** 校验会话记录。必填字段不对时返回字段名，整条不载入。可选字段不对时去掉该字段，记在 dropped 里 */
 function storedSession(
   key: string,
-  data: Record<string, unknown>,
+  record: Record<string, unknown>,
 ): { record: SessionInfo; dropped: string[] } | { wrong: string } {
-  const record = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null));
   const required: Record<string, boolean> = {
     id: record.id === key,
     children: isTextList(record.children),
@@ -1702,11 +1720,7 @@ function storedSession(
   return { record: record as unknown as SessionInfo, dropped };
 }
 
-/**
- * 理顺读回的会话表的父子关系，交回改过的会话 id：成环的父会话链上各条去掉父会话、成为根会话（种类随之重算），子会话列表里在表里、
- * 父会话却不是这一条的项去掉。之后沿父会话上溯一定停在根会话或不在表里的父会话上；子会话列表只剩父会话链的反向与不在表里的项，
- * 沿它下行同样一定会停
- */
+/** 先断开成环的父链，再按 parentId 重建反向列表。交回父子关系有变动的会话 id */
 function untangle(sessions: Map<string, SessionInfo>): string[] {
   const changed = new Set<string>();
   // 每条只走一次：从一条往上走到根会话、不在表里的父会话或走过的会话为止；停在这一趟走过的会话上时，从它起到末尾是一个环
@@ -1723,17 +1737,24 @@ function untangle(sessions: Map<string, SessionInfo>): string[] {
     if (loop < 0) continue;
     for (const session of path.slice(loop)) {
       delete session.parentId;
-      Object.assign(session, describeSession(session));
       changed.add(session.id);
     }
   }
+  const byParent = new Map<string, Set<string>>();
   for (const session of sessions.values()) {
-    const children = session.children.filter(id => {
-      const child = sessions.get(id);
-      return child === undefined || child.parentId === session.id;
-    });
-    if (children.length === session.children.length) continue;
-    session.children = children;
+    session.kind = sessionKind(session);
+    const { parentId, id } = session;
+    if (parentId === undefined) continue;
+    const children = byParent.get(parentId);
+    if (children) children.add(id);
+    else byParent.set(parentId, new Set([id]));
+  }
+  for (const session of sessions.values()) {
+    // 匹配一项就从集合摘掉，重复项不会再匹配。剩下的按读表次序补在末尾。
+    const missing = byParent.get(session.id);
+    const kept = session.children.filter(id => missing?.delete(id));
+    if (kept.length === session.children.length && !missing?.size) continue;
+    session.children = [...kept, ...(missing ?? [])];
     changed.add(session.id);
   }
   return [...changed];
@@ -1746,15 +1767,13 @@ function untangle(sessions: Map<string, SessionInfo>): string[] {
  */
 function storedPlace(
   key: string,
-  data: Record<string, unknown>,
+  record: Record<string, unknown>,
 ): { record: PlaceRecord; dropped: string[] } | { wrong: string } {
-  const record = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null));
-  const project = key.startsWith(WORKSPACE_PREFIX) && key !== DEFAULT_PLACE.key;
+  const workspace = key.startsWith(WORKSPACE_PREFIX);
+  const project = workspace && key !== DEFAULT_PLACE.key;
   const required: Record<string, boolean> = {
     key: record.key === key,
-    kind:
-      (record.kind === 'workspace' || record.kind === 'window') &&
-      (record.kind === 'workspace') === key.startsWith(WORKSPACE_PREFIX),
+    kind: record.kind === (workspace ? 'workspace' : 'window'),
     // 项目工作区的目录就是它的主目录：没有目录、目录不是绝对路径的项目工作区记录不载入，它下面的会话按所属工作区没有记录算
     root: !project || isDir(record.root),
     createdAt: isTime(record.createdAt),
@@ -1782,7 +1801,7 @@ const uses = {
    * 那一轮先记下结局，本插件才开始关（见 SessionManager.shutdown）
    */
   agent: optional(agent),
-  /** 自动标题的模型来源（没有 LLM 时退回用户消息首段） */
+  /** 自动标题的模型来源。没有可用的对话模型时不生成标题 */
   llm: optional(llm),
   /**
    * 自动标题的输出语言：取全局语言（读者是 owner），缺席时按中文。plugin-i18n 也以 optional 用会话管理，
@@ -1801,8 +1820,8 @@ const uses = {
   /** 会话附件存在它的 attachments 根里；缺席时写附件抛错，清理、保留期与说明什么都不做 */
   storage: optional(storage),
   /**
-   * 删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除（见 SessionManager.requireHoldings）；登记会话附件的四种
-   * 清理类型，/clear -t 才选得中，缺席时登记排队
+   * 删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除。登记会话附件的四种清理类型，
+   * /clear -t 才选得中，缺席时登记排队
    */
   contributions: optional(contributions),
   /** 登记 /attachments clean（按收到时间段清会话附件），缺席时登记排队 */
@@ -1999,7 +2018,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 自动标题：只给带创建来源的根会话（WebUI 新建的、终端建的）生成，在第一轮开始时按这一轮的第一条输入生成、不等回复：指令在
   // 网关的指令相位就处理掉了、不开轮，不拿来起标题，等第一条交给她的话。IM 房间不生成，owner 从 WebUI 往房间插话也不拿来给
-  // 房间起名。异步生成，不阻塞这一轮；直接传入这条输入，不依赖历史。钩子的输入可以为空，没有输入的一轮不起标题
+  // 房间起名。异步生成，不阻塞这一轮；这条输入只有空白时从历史取上下文。钩子的输入可以为空，没有输入的一轮不起标题
   /** 在途的标题生成，按会话 id：同一会话同时只生成一份；清理时先等它们落定再落盘 */
   const titling = new Map<string, Promise<unknown>>();
   hooks.use.middleware('agent:turn:before', async (data, next) => {

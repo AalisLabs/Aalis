@@ -277,9 +277,6 @@ export type Tails = Map<string, Promise<unknown>>;
  * 落盘等准备同时做，网关打的到达序号与收到的先后一致
  */
 export function inOrder<T>(tails: Tails, key: string, prepare: () => Promise<() => Promise<T>>): Promise<T> {
-  const prepared = prepare();
-  // 轮到它之前就被拒的先接住，轮到时由交回的那条链拒绝
-  prepared.catch(() => {});
   const delivered = (tails.get(key) ?? Promise.resolve()).then(() => prepared).then(deliver => deliver());
   const tail: Promise<unknown> = delivered
     .catch(() => {})
@@ -287,6 +284,9 @@ export function inOrder<T>(tails: Tails, key: string, prepare: () => Promise<() 
       if (tails.get(key) === tail) tails.delete(key);
     });
   tails.set(key, tail);
+  // 先占好队尾，再立即准备。同步抛错也转成拒绝，轮到这一件时由交付链交给调用方。
+  const prepared = (async () => prepare())();
+  prepared.catch(() => {});
   return delivered;
 }
 

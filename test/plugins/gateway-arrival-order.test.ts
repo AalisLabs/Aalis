@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { gateway } from '../../packages/api-gateway/src/index.js';
+import { gateway, INBOUND_PHASE_ORDER } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -15,7 +15,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 网关按先后：同一个会话的入站收录之后就排进一条队。记进聊天记录（agent 的 arrive）等前一条定了位置（记下了；没记的到交给
+// 网关按先后：同一个会话的入站收录之后就排进一条队。记进聊天记录（agent 的 arrive）等前面的都定了位置（记下了；没记的到交给
 // agent、或在指令相位里处理掉为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。指令相位里处理掉、又要等
 // 前面的先处理的一条（排队的指令）经 preceding 等前面的都判完、agent 那里这个会话空了；它处理完之前后到的不交给 agent。别的会话
 // 不等；网关重载时在途的旧一条与新到的照样排在同一条队里。
@@ -118,6 +118,51 @@ describe('网关按先后', () => {
     gate.resolve();
     await Promise.all([first, second]);
     expect(s.calls).toEqual(['arrive:<甲>', 'arrive:<乙>', 'handle:<甲>', 'handle:<乙>']);
+  });
+
+  it('每个实际执行的相位各发一次完成事件，派发也记下本条消息和执行结果', async () => {
+    const s = await setup();
+    const done: unknown[] = [];
+    s.host.events.use.on('gateway:phase:done', event => void done.push(event));
+    await s.send('<甲>');
+    expect(done).toEqual(
+      INBOUND_PHASE_ORDER.map(phase => ({
+        phase,
+        reachedEnd: true,
+        durationMs: expect.any(Number),
+        sessionId: ROOM,
+        platform: 'onebot',
+      })),
+    );
+  });
+
+  it('中间一条被指令相位吞掉，后到的话仍等最先到的记进历史', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:command', '<甲>');
+    s.host.hooks.use.middleware('inbound:command', async ({ message }, next) => {
+      if (message.content !== '<指令>') await next();
+    });
+    const first = s.send('<甲>');
+    await held.reached;
+    await s.send('<指令>');
+    const last = s.send('<乙>');
+    await tick();
+    held.release();
+    await Promise.all([first, last]);
+    expect(s.calls.filter(call => call.startsWith('arrive:'))).toEqual(['arrive:<甲>', 'arrive:<乙>']);
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
+  });
+
+  it('网关等收录返回时会话开始删除，这条消息不进指令相位，也不交给 agent', async () => {
+    const s = await setup();
+    s.host.hooks.use.middleware('inbound:command', async (_, next) => {
+      s.calls.push('指令');
+      await next();
+    });
+    const pending = s.send('<删除前>');
+    s.retire();
+    await pending;
+    expect(s.calls).toEqual([]);
   });
 
   it('没记进聊天记录的一条（带来源的注入）：后到的话等它交给 agent 才记', async () => {

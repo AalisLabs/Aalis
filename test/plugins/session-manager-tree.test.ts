@@ -6,6 +6,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { isUnfiled, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { createSessions } from '../../packages/plugin-session-server/src/sessions.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
@@ -71,6 +72,129 @@ async function setup(
   };
   return { app, host, sm, mem, order, clear, warns };
 }
+
+describe('在途操作期间切换记忆后端', () => {
+  const place = { key: 'workspace:demo', kind: 'workspace', root: '/demo', createdAt: 1, updatedAt: 1 };
+
+  it('取消登记只删开始时的工作区、各棵会话树和历史，同名的新记录与历史保留', async () => {
+    const rows = {
+      p: stored('p', { workspace: 'demo', children: ['a', 'b'] }),
+      a: stored('a', { parentId: 'p' }),
+      b: stored('b', { parentId: 'p', idGenerated: true }),
+      q: stored('q', { workspace: 'demo' }),
+    };
+    const { app, sm, host, mem } = await setup({ [place.key]: place }, rows);
+    const next = fakeMemory(rows, { [place.key]: place });
+    const history = new Set(Object.keys(rows));
+    const fresh = new Set(history);
+    mem.clearSession = async id => void history.delete(id);
+    next.clearSession = async id => void fresh.delete(id);
+    const hold = hanging('session:deleted');
+    await hold.install(app);
+    const deleting = sm.removeWorkspace('demo');
+    await hold.entered;
+    host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
+    await pluginsSettled(app);
+    expect(sm.placeOf('q').key).toBe(place.key);
+    expect(sm.addWorkspace('/demo').existed).toBe(true);
+    const inbound = sm.recordInbound({ sessionId: 'p', platform: 'test', content: '甲' });
+    const accepted = await Promise.race([inbound, new Promise(resolve => setImmediate(resolve))]);
+    hold.release();
+    await deleting;
+    expect(accepted, '新表的入站不用等另一张表的删除').toBe(true);
+    expect(sm.placeOf('q').key).toBe(place.key);
+    await sm.ensureSession('new');
+    await app.stop();
+    expect([...fresh]).toEqual(Object.keys(rows));
+    expect(history.size).toBe(0);
+    expect(mem.meta.size).toBe(0);
+    expect(mem.places.has(place.key)).toBe(false);
+    expect(await mem.listMetadata('sessions-retired')).toEqual([{ key: 'b', data: {} }]);
+    expect((await mem.listMetadata('sessions-deletions')).map(row => row.key).sort()).toEqual(Object.keys(rows).sort());
+    expect(await next.listMetadata('sessions-deletions')).toEqual([]);
+    expect([...next.meta.keys()]).toEqual([...Object.keys(rows), 'new']);
+    expect(next.places.has(place.key)).toBe(true);
+  });
+
+  it('换表时的快照先于后续删除落盘，快照里的子会话不会被写回来', async () => {
+    const rows = { p: stored('p'), a: stored('a', { parentId: 'p' }), b: stored('b', { parentId: 'p' }) };
+    const { app, host, mem, sm } = await setup({}, rows);
+    const next = fakeMemory(rows);
+    const reading = deferred();
+    const read = deferred();
+    const list = next.listMetadata;
+    next.listMetadata = async ns => {
+      reading.resolve();
+      await read.promise;
+      return list(ns);
+    };
+    host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
+    await reading.promise;
+    const writing = deferred();
+    const written = deferred();
+    const commit = mem.commitMetadata;
+    mem.commitMetadata = async ops => {
+      mem.commitMetadata = commit;
+      writing.resolve();
+      await written.promise;
+      await commit(ops);
+    };
+    host.events.use.on('session:deleted', async id => {
+      if (id === 'a') {
+        read.resolve();
+        await writing.promise;
+      }
+    });
+    const deleting = sm.deleteSession('p');
+    await writing.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    written.resolve();
+    await deleting;
+    await pluginsSettled(app);
+    expect([...mem.meta.keys()]).toEqual([]);
+    expect([...next.meta.keys()]).toEqual(['p', 'a', 'b']);
+  });
+
+  it('清历史连带删除子会话时换表，开始时的父记录落盘不再指向已删除的子会话', async () => {
+    const rows = {
+      p: stored('p', { children: ['a', 'b'] }),
+      a: stored('a', { parentId: 'p' }),
+      b: stored('b', { parentId: 'p' }),
+    };
+    const { app, host, mem, clear } = await setup({}, rows);
+    const next = fakeMemory(rows);
+    const updates: string[] = [];
+    host.events.use.on('session:updated', session => void updates.push(session.id));
+    host.events.use.on('session:deleted', async id => {
+      if (id !== 'a') return;
+      host.provide.use(memory, next as never, { priority: 10, entryId: 'next' });
+      await pluginsSettled(app);
+    });
+    await clear({ scope: 'session', sessionId: 'p' });
+    expect([...mem.meta.keys()]).toEqual(['p']);
+    expect(mem.meta.get('p')?.children).toEqual([]);
+    expect(next.meta.get('p')?.children).toEqual(['a', 'b']);
+    expect(updates).toEqual([]);
+  });
+
+  it('回合只属于开始时的会话表，换表后不影响同名会话的状态与最近回复', async () => {
+    const { app, sm, host } = await setup({}, { p: stored('p') });
+    const turn = {
+      sessionId: 'p',
+      turnId: 'first',
+      inputs: [{ message: { platform: 'test', sessionId: 'p', content: '甲' } }],
+    };
+    await host.hooks.use.run('agent:turn:before', turn, async () => {
+      host.provide.use(memory, fakeMemory({ q: stored('q') }) as never, { priority: 10, entryId: 'next' });
+      await pluginsSettled(app);
+      expect((await sm.ensureSession('p')).status).toBe('waiting');
+      await host.hooks.use.run('agent:turn:after', { ...turn, outcome: 'replied', reply: '乙' });
+    });
+    expect(sm.getSession('q')).toBeDefined();
+    expect(sm.getSession('p')?.lastTurn).toBeUndefined();
+    expect(sm.getSession('p')?.lastReplyAt).toBeUndefined();
+  });
+});
 
 describe('删除会话', () => {
   it('先发 session:deleted 再清数据：监听里会话已不在表里、数据还没清', async () => {
@@ -389,8 +513,38 @@ describe('会话字段', () => {
   });
 });
 
-// 只在会话管理这一层看读进来的记录：父子关系成环时，读会话表之外沿父会话链或子会话列表走的读者在改动之前会走不完
 describe('读表时理顺父子关系', () => {
+  it('只漏列子会话时也补入列表，删除父会话清掉整棵树', async () => {
+    const { sm } = await setup({}, { p: stored('p'), c: stored('c', { parentId: 'p' }) });
+    expect(sm.getSession('p')?.children).toEqual(['c']);
+    await sm.deleteSession('p');
+    expect(sm.getSession('c')).toBeUndefined();
+  });
+
+  it('只按子记录认父会话，按原次序去重后补齐漏项，独立建档的同名会话不随父删除', async () => {
+    const { sm } = await setup(
+      {},
+      {
+        p: stored('p', { children: ['b', 'b', 'other', 'gone', 'a'] }),
+        c: stored('c', { parentId: 'p' }),
+        a: stored('a', { parentId: 'p' }),
+        b: stored('b', { parentId: 'p' }),
+        other: stored('other'),
+      },
+    );
+    expect(sm.getSession('p')?.children).toEqual(['b', 'a', 'c']);
+    const groups = createSessions({ sm, reach: { present: false } } as never).workspaces();
+    expect(groups[0].sessions).toBe(sm.listSessions().length);
+    await sm.ensureSession('gone');
+    await sm.deleteSession('p');
+    expect(
+      sm
+        .listSessions()
+        .map(s => s.id)
+        .sort(),
+    ).toEqual(['gone', 'other']);
+  });
+
   it('成环的父会话链上各条去掉父会话、成为根会话；子会话列表去掉父会话不指回它的项；记一条告警点名改过的会话', async () => {
     const { sm, warns } = await setup(
       {},
@@ -401,7 +555,7 @@ describe('读表时理顺父子关系', () => {
         'zz-c': stored('zz-c', { parentId: 'zz-a' }),
         // 自己是自己的父会话
         'zz-s': stored('zz-s', { parentId: 'zz-s', children: ['zz-s'] }),
-        // 父会话链不成环，子会话列表成环；不在表里的子会话项留着
+        // 父会话链不成环，子会话列表成环；不存在的子会话项也去掉
         'zz-p': stored('zz-p', { children: ['zz-q', 'zz-gone'] }),
         'zz-q': stored('zz-q', { parentId: 'zz-p', children: ['zz-p'] }),
       },
@@ -414,12 +568,12 @@ describe('读表时理顺父子关系', () => {
     expect(family('zz-b')).toEqual({ parentId: undefined, children: [], kind: 'owner' });
     expect(family('zz-c')).toEqual({ parentId: 'zz-a', children: [], kind: 'task' });
     expect(family('zz-s')).toEqual({ parentId: undefined, children: [], kind: 'owner' });
-    expect(family('zz-p')).toEqual({ parentId: undefined, children: ['zz-q', 'zz-gone'], kind: 'owner' });
+    expect(family('zz-p')).toEqual({ parentId: undefined, children: ['zz-q'], kind: 'owner' });
     expect(family('zz-q')).toEqual({ parentId: 'zz-p', children: [], kind: 'task' });
     const warned = warns.filter(line => line.includes('父子关系'));
     expect(warned).toHaveLength(1);
-    for (const id of ['zz-a', 'zz-b', 'zz-s', 'zz-q']) expect(warned[0]).toContain(id);
-    for (const id of ['zz-c', 'zz-p']) expect(warned[0]).not.toContain(id);
+    for (const id of ['zz-a', 'zz-b', 'zz-s', 'zz-p', 'zz-q']) expect(warned[0]).toContain(id);
+    expect(warned[0]).not.toContain('zz-c');
   });
 });
 

@@ -150,11 +150,20 @@ describe('坏数据只坏它自己', () => {
       expect(warned).toContain(dropped);
     }
     expect(warned).not.toContain('webui:metadata');
+    expect(warned).not.toContain('webui:nulls');
     for (const [key, data] of Object.entries(rejected)) {
       expect(warned).toContain(key);
       expect(await mem.getMetadata('sessions', key)).toBeUndefined();
       expect(await mem.getMetadata('sessions-rejected', key)).toEqual(data);
     }
+  });
+
+  it('场所种类与键不符时移走整条记录', async () => {
+    const key = 'workspace:demo';
+    const place = { key, kind: 'window', root: '/demo', createdAt: 1, updatedAt: 2 };
+    const { mem } = await setup({}, {}, { [key]: place });
+    expect(await mem.getMetadata('places', key)).toBeUndefined();
+    expect(await mem.getMetadata('places-rejected', key)).toEqual(place);
   });
 
   it('场所记录里名字类型不对的去掉这个字段照常载入', async () => {

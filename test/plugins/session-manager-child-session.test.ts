@@ -25,6 +25,14 @@ async function setup() {
 }
 
 describe('createChildSession：父会话未建档时兜底建档', () => {
+  it('等兜底建档返回时父会话已被删除，建子报错且不插入孤儿', async () => {
+    const { app, sm } = await setup();
+    const child = sm.createChildSession('p');
+    await Promise.all([expect(child).rejects.toThrow('父会话'), sm.deleteSession('p')]);
+    expect(sm.listSessions()).toEqual([]);
+    await app.stop();
+  });
+
   it('父 id 未建档也能建子会话，并把父挂进树', async () => {
     const { app, sm } = await setup();
     const parentId = 'onebot:bot:group:g1';

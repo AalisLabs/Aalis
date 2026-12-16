@@ -24,6 +24,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
@@ -314,6 +315,53 @@ describe('写入（write）', () => {
     expect(metaOf(files, uri).receivedAt).toBeGreaterThan(first.receivedAt);
   });
 
+  it('永久删除的会话拒绝直接写入，连元信息也不写', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, calls } = gated(files);
+    const { attachments, sm } = await boot({ files, store });
+    const { id } = await sm.createSession();
+    await sm.deleteSession(id);
+    await expect(attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'test' })).rejects.toThrow('已删除');
+    expect(calls('writeFile', `${dirOf(id)}/image.${hash(PNG)}.png.json`)).toBe(0);
+    expect([...files.keys()]).toEqual([]);
+  });
+
+  it('直接写入等内容哈希时会话被删，下一代同地址的附件照常写入', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, calls } = gated(files);
+    const { attachments, sm } = await boot({ files, store });
+    await sm.ensureSession(GROUP);
+    const file = { kind: 'file', bytes: BLOB } as const;
+    const pending = attachments.write(GROUP, file, { from: 'before' });
+    await Promise.all([sm.deleteSession(GROUP), expect(pending).rejects.toThrow('已删除')]);
+    expect(calls('writeFile', `${dirOf(GROUP)}/file.${hash(BLOB)}.bin.json`)).toBe(0);
+    const uri = await attachments.write(GROUP, file, { from: 'after' });
+    expect(metaOf(files, uri).from).toBe('after');
+  });
+
+  it.each([true, false])('直接写到一半会话被删除，写完撤销并报错（永久删除 %s）', async generated => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const { attachments, sm, host } = await boot({ files, store });
+    const { id } = generated ? await sm.createSession() : await sm.ensureSession(GROUP);
+    const uri = `${dirOf(id)}/image.${hash(PNG)}.png`;
+    const writing = hold('writeFile', uri);
+    const pending = attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'test' });
+    await writing.reached;
+    expect(files.has(`${uri}.json`)).toBe(true);
+    const gate = deferred();
+    host.events.use.on('session:deleted', () => gate.promise);
+    const deleting = sm.deleteSession(id);
+    writing.release();
+    try {
+      await expect(pending).rejects.toThrow('已删除');
+      expect([...files.keys()]).toEqual([]);
+    } finally {
+      gate.resolve();
+      await deleting;
+    }
+  });
+
   it('元信息写不下时写入抛错，附件不留下（没有元信息的附件列不出、保留期也删不到）', async () => {
     const files: MemoryFiles = new Map();
     const base = memoryStorage(files);
@@ -484,6 +532,75 @@ describe('收到的消息的附件（receive）', () => {
     expect([...files.keys()].filter(key => key.includes('file.') || key.includes('image.')).length).toBe(4);
   });
 
+  it('迟到的交接不删下一代已经交付的同地址附件，也不删直接写入的同地址附件', async () => {
+    const { attachments, sm, files } = await boot();
+    await sm.ensureSession(GROUP);
+    const old = attachments.receive(GROUP, { from: 'before' });
+    const image = { kind: 'image', bytes: PNG } as const;
+    const file = { kind: 'file', bytes: BLOB } as const;
+    const shared = await old.store(image);
+    const direct = await old.store(file);
+    await sm.deleteSession(GROUP);
+    const fresh = attachments.receive(GROUP, { from: 'after' });
+    expect(await fresh.store(image)).toBe(shared);
+    const msg = message();
+    expect(await fresh.handOver(msg)).toBe(true);
+    msg.handedOver = Date.now();
+    expect(await attachments.write(GROUP, file, { from: 'after' })).toBe(direct);
+    expect(await old.handOver(message())).toBe(false);
+    for (const uri of [shared, direct]) {
+      expect(files.has(uri)).toBe(true);
+      expect(metaOf(files, uri).from).toBe('after');
+    }
+  });
+
+  it('上一代的保存排在下一代同地址写入之后，不覆盖下一代的元信息', async () => {
+    const { attachments, sm, files } = await boot();
+    await sm.ensureSession(GROUP);
+    const old = attachments.receive(GROUP, { from: 'before' });
+    await sm.deleteSession(GROUP);
+    const file = { kind: 'file', bytes: BLOB } as const;
+    const uri = await attachments.write(GROUP, file, { from: 'after' });
+    await old.store(file);
+    expect(await old.handOver(message())).toBe(false);
+    expect(metaOf(files, uri).from).toBe('after');
+  });
+
+  it('开始删除后交接同地址的两条消息，另一条还在路上时保留附件', async () => {
+    const { app, attachments, sm, files } = await boot();
+    await sm.ensureSession(GROUP);
+    const child = await sm.createSession({ parentId: GROUP });
+    const first = attachments.receive(GROUP, { from: 'test' });
+    const second = attachments.receive(GROUP, { from: 'test' });
+    const file = { kind: 'file', bytes: BLOB } as const;
+    const uri = await first.store(file);
+    expect(await second.store(file)).toBe(uri);
+    const hold = hanging('session:deleted', child.id);
+    await hold.install(app);
+    const deleting = sm.deleteSession(GROUP);
+    await hold.entered;
+    try {
+      expect(await first.handOver(message())).toBe(false);
+      expect(files.has(uri)).toBe(true);
+      expect(await second.handOver(message())).toBe(false);
+      expect(files.has(uri)).toBe(false);
+    } finally {
+      hold.release();
+      await deleting;
+    }
+  });
+
+  it('会话清理完成后才存下的上一代附件，交接时只撤掉这一份', async () => {
+    const { attachments, sm, files } = await boot();
+    await sm.ensureSession(GROUP);
+    const old = attachments.receive(GROUP, { from: 'before' });
+    await sm.deleteSession(GROUP);
+    const late = await old.store({ kind: 'file', bytes: BLOB });
+    expect(files.has(late)).toBe(true);
+    expect(await old.handOver(message())).toBe(false);
+    expect([...files.keys()]).toEqual([]);
+  });
+
   it('收到之后会话删过（代号变了）：不交出，存下的附件删掉；同一个地址还有删除之后收到的消息在路上的不删', async () => {
     const { attachments, files, sm } = await boot();
     await sm.ensureSession(GROUP);
@@ -601,6 +718,39 @@ describe('清理（memory:clear）', () => {
 });
 
 describe('保留期', () => {
+  it('只剩说明的目录删掉，手工放入的文件、子目录和缺少元信息的附件都保留', async () => {
+    const files: MemoryFiles = new Map();
+    const names = ['notes.txt', 'sub/notes.txt', `file.${hash('a')}.bin`];
+    for (const name of names) {
+      const dir = dirOf(hash(name));
+      files.set(`${dir}/README.txt`, '<说明>');
+      files.set(`${dir}/${name}`, '<保留>');
+    }
+    files.set(`${dirOf('directory')}/README.txt/notes.txt`, '<保留>');
+    const keep = new Map(files);
+    files.set(`${dirOf('orphan')}/file.${hash('b')}.bin.json`, '{}');
+    files.set(`${dirOf(GROUP)}/README.txt`, '<说明>');
+    const { app } = await boot({ files, config: {} });
+    await app.stop();
+    expect(files).toEqual(keep);
+  });
+
+  it('目录从存储消失后列表为空，再写附件时补上说明', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { attachments, sm, files } = await boot({ config: {} });
+    await sm.ensureSession(GROUP);
+    const write = () => attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'test' });
+    await write();
+    expect(await attachments.list(GROUP)).toHaveLength(1);
+    files.clear();
+    const marker = seed(files, 'other', BLOB, { receivedAt: 1 });
+    vi.advanceTimersByTime(HOUR);
+    await until(() => !files.has(marker));
+    expect(await attachments.list(GROUP)).toEqual([]);
+    await write();
+    expect(readmeOf(files, GROUP)).toBeDefined();
+  });
+
   it('启动时与之后每小时清一次：超过天数的删掉，总量超过上限时从最早收到的删起；没有附件剩下的会话目录删掉', async () => {
     const files: MemoryFiles = new Map();
     const now = Date.now();
@@ -772,10 +922,25 @@ describe('按收到时间段清（/attachments clean）', () => {
     expect(files.has(b), '没轮到的会话目录').toBe(true);
   });
 
+  it('清理时文件已移走，迟到的收据不删之后手工放回同一地址的文件', async () => {
+    const { files, attachments, sm, command } = await boot({ withCommands: true });
+    await sm.ensureSession(GROUP);
+    const receipt = attachments.receive(GROUP, { from: 'test' });
+    await sm.deleteSession(GROUP);
+    const uri = await receipt.store({ kind: 'file', bytes: BLOB });
+    files.delete(uri);
+    files.set(`${dirOf(GROUP)}/notes.txt`, '<保留>');
+    await cleanBy(command, '2026-11-02', '2026-11-02');
+    expect(seed(files, GROUP, BLOB, {})).toBe(uri);
+    expect(await receipt.handOver(message())).toBe(false);
+    expect(files.has(uri)).toBe(true);
+  });
+
   it('列目录的途中停用：没列到的会话目录不再列，什么都不删；回执是中止', async () => {
     const files: MemoryFiles = new Map();
     const { storage: store, hold, calls } = gated(files);
-    const a = seed(files, 'zz-a', Buffer.from('<甲>'), { receivedAt: midnight('2026-11-02') });
+    const a = `${dirOf('zz-a')}/README.txt`;
+    files.set(a, '<说明>');
     const b = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
     const { app, command } = await boot({ files, store, withCommands: true });
     const listing = hold('list', dirOf('zz-a'));
@@ -791,6 +956,32 @@ describe('按收到时间段清（/attachments clean）', () => {
     await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
     expect(calls('list', dirOf('zz-b'))).toBe(0);
     for (const uri of [a, b]) expect(files.has(uri), uri).toBe(true);
+  });
+
+  it('列出后元信息消失，按日期清理保留文件，列表和单份查询都不再返回它', async () => {
+    const { attachments, files, command } = await boot({ withCommands: true });
+    const uri = await attachments.write(GROUP, { kind: 'file', bytes: BLOB }, { from: 'test' });
+    expect(await attachments.list(GROUP)).toHaveLength(1);
+    files.delete(`${uri}.json`);
+    expect(await attachments.get(uri)).toBeUndefined();
+    expect(await attachments.list(GROUP)).toEqual([]);
+    expect(await cleanBy(command, '2000-01-01', '2999-12-31')).toContain('0 份');
+    expect(files.has(uri)).toBe(true);
+  });
+
+  it('列完目录到实际删除之间元信息损坏，文件保留且不计入回执', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const uri = seed(files, 'a', BLOB, {});
+    seed(files, 'b', PNG, {});
+    const { command } = await boot({ files, store, withCommands: true });
+    const listing = hold('list', dirOf('b'));
+    const cleaning = cleanBy(command, '2000-01-01', '2999-12-31');
+    await listing.reached;
+    files.set(`${uri}.json`, '{}');
+    listing.release();
+    expect(await cleaning).toContain('1 份');
+    expect(files.has(uri)).toBe(true);
   });
 
   it('列完之后、删之前同一份又写进来（收到时间换成这一次的）：这一份不删，不算进回执', async () => {
@@ -828,6 +1019,7 @@ describe('按收到时间段清（/attachments clean）', () => {
 describe('列出、取元信息、删一份', () => {
   it('list 只列附件（不含元信息与说明），收到得晚的在前；get 取元信息；remove 删掉附件与元信息，最后一份删掉时目录一并删', async () => {
     const { attachments, files, sm } = await boot();
+    expect(await attachments.list('zz-none')).toEqual([]);
     const { id } = await sm.createSession({ name: '<占位会话>' }, { createdFrom: 'webui' });
     const first = await attachments.write(id, { kind: 'image', bytes: PNG, name: 'a.png' }, { from: 'webui' });
     await new Promise(r => setTimeout(r, 2));
@@ -846,16 +1038,28 @@ describe('列出、取元信息、删一份', () => {
     expect(files.has(`${first}.json`)).toBe(false);
     expect(await attachments.remove(second)).toBe(true);
     expect([...files.keys()]).toEqual([]);
+    expect(await attachments.list(id)).toEqual([]);
   });
 
-  it('索引随写入与删除改：先列过的会话里再写一份，list 列得出', async () => {
+  it('文件被移走后列表不再显示，仍能按地址取到旁边的元信息并清掉它', async () => {
+    const { attachments, files } = await boot();
+    const uri = seed(files, GROUP, BLOB, { name: 'notes.txt' });
+    expect(await attachments.list(GROUP)).toHaveLength(1);
+    files.delete(uri);
+    expect(await attachments.list(GROUP)).toEqual([]);
+    expect(await attachments.get(uri)).toMatchObject({ name: 'notes.txt' });
+    expect(await attachments.remove(uri)).toBe(false);
+    expect(files.size).toBe(0);
+  });
+
+  it('先列过的会话里再写一份，list 列得出', async () => {
     const { attachments } = await boot();
     expect(await attachments.list(GROUP)).toEqual([]);
     const uri = await attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'onebot' });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([uri]);
   });
 
-  it('目录里已有的附件（上次启动写下的）：第一次用到时读元信息；元信息不合规的不列', async () => {
+  it('列出目录里已有的附件时跳过元信息不合规的文件', async () => {
     const files: MemoryFiles = new Map();
     const good = seed(files, GROUP, Buffer.from('<好>'), { name: 'g.txt' });
     const bad = seed(files, GROUP, Buffer.from('<坏>'), { kind: 'nonsense' as never });
@@ -902,16 +1106,15 @@ describe('列出、取元信息、删一份', () => {
     expect(stats.reads).toBeLessThan(uris.length);
   });
 
-  it('已在索引里的不重读元信息：按种类清时只读后放进来的', async () => {
-    const files: MemoryFiles = new Map();
-    for (let i = 0; i < 3; i++) seed(files, GROUP, Buffer.from(`<${i}>`), {});
-    const { storage: store, stats } = metaReads(files, async () => {});
-    const { attachments, clear } = await boot({ files, store });
-    expect(await attachments.list(GROUP)).toHaveLength(3);
-    const late = seed(files, GROUP, Buffer.from('<后放进来的>'), {});
-    await clear({ scope: 'session', sessionId: GROUP, types: ['video'] });
-    expect(stats.reads).toBe(4);
-    expect((await attachments.list(GROUP)).map(a => a.uri)).toContain(late);
+  it('按种类清理重读元信息，保留改了种类的，清掉新放进来的', async () => {
+    const { attachments, files, clear } = await boot();
+    const changed = seed(files, GROUP, BLOB, {});
+    expect((await attachments.list(GROUP))[0].kind).toBe('file');
+    seed(files, GROUP, BLOB, { kind: 'video' });
+    const late = seed(files, GROUP, PNG, {});
+    await clear({ scope: 'session', sessionId: GROUP, types: ['file'] });
+    expect(files.has(late)).toBe(false);
+    expect((await attachments.list(GROUP)).map(a => [a.uri, a.kind])).toEqual([[changed, 'video']]);
   });
 
   it('附件写法的子目录不算附件：旁边有合规的元信息也不列', async () => {
@@ -922,44 +1125,23 @@ describe('列出、取元信息、删一份', () => {
     files.set(`${dir}/inner.txt`, '<目录里的文件>');
     const { attachments } = await boot({ files });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([real]);
+    expect(await attachments.get(dir)).toBeUndefined();
   });
 });
 
 describe('按会话目录排队的表', () => {
-  // 表是私有的：不在表里的目录再用到时要重新看一眼目录（列目录的次数加一），在表里的用记着的
-
-  it('写进来又删光的目录做完就不留在表里，再用到时重新看目录', async () => {
+  it('删除报错后照常列出新放进来的附件', async () => {
     const files: MemoryFiles = new Map();
-    const { storage: store, calls } = gated(files);
-    const { attachments } = await boot({ files, store });
-    const uri = await attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'onebot' });
-    expect(await attachments.remove(uri)).toBe(true);
-    const emptied = calls('list', dirOf(GROUP));
-    expect(await attachments.list(GROUP)).toEqual([]);
-    expect(calls('list', dirOf(GROUP))).toBe(emptied + 1);
-  });
-
-  it('只列过、没有附件的目录不留在表里', async () => {
-    const { storage: store, calls } = gated(new Map());
-    const { attachments } = await boot({ store });
-    expect(await attachments.list('zz-none')).toEqual([]);
-    expect(await attachments.list('zz-none')).toEqual([]);
-    expect(calls('list', dirOf('zz-none'))).toBe(2);
-  });
-
-  it('做失败的操作同样不留', async () => {
-    const files: MemoryFiles = new Map();
-    const { storage: base, calls } = gated(files);
     const store = {
-      ...base,
+      ...memoryStorage(files),
       delete: async () => {
         throw new Error('<删不掉>');
       },
     } as StorageService;
     const { attachments } = await boot({ files, store });
     await expect(attachments.remove(`${dirOf(GROUP)}/file.${hash('<没有>')}.bin`)).rejects.toThrow('<删不掉>');
-    expect(await attachments.list(GROUP)).toEqual([]);
-    expect(calls('list', dirOf(GROUP))).toBe(2);
+    const uri = seed(files, GROUP, BLOB, {});
+    expect((await attachments.list(GROUP)).map(file => file.uri)).toEqual([uri]);
   });
 
   it('没有附件目录的会话建档、改名之后不留在表里', async () => {
@@ -973,14 +1155,13 @@ describe('按会话目录排队的表', () => {
     await until(() => calls('list', dirOf(id)) === 2);
   });
 
-  it('有附件的目录留在表里：再列不重读目录，再写不重写一样的说明', async () => {
+  it('已有附件能反复列出，说明不变时只写一次', async () => {
     const files: MemoryFiles = new Map();
     seed(files, GROUP, Buffer.from('<上次启动>'), {});
     const { storage: store, calls } = gated(files);
     const { attachments, sm } = await boot({ files, store });
     expect(await attachments.list(GROUP)).toHaveLength(1);
     expect(await attachments.list(GROUP)).toHaveLength(1);
-    expect(calls('list', dirOf(GROUP)), '索引只读一遍').toBe(1);
 
     const { id } = await sm.createSession({ name: '<占位会话>' }, { createdFrom: 'webui' });
     await attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'webui' });

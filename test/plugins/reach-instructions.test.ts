@@ -254,34 +254,33 @@ describe('项目指令文件', () => {
     expect(await dirInstructions()).toBeNull();
   });
 
-  it('父会话链断了的子会话不带：读回的坏数据里父会话不认它，它的场所虽是项目，它没有本地效果', async () => {
+  async function startWithStoredChild(parentId: string) {
     const project = join(dirs.user, 'proj');
-    const row = (id: string, more: Record<string, unknown>) => ({
-      id,
-      children: [],
-      status: 'waiting',
-      createdAt: 1,
-      updatedAt: 1,
-      ...more,
-    });
-    const { instructions, dirInstructions } = await start(
-      {},
-      {
-        stored: {
-          'zz-root': row('zz-root', { workspace: 'w1', currentDir: join(project, 'a') }),
-          'zz-orphan': row('zz-orphan', { parentId: 'zz-root', currentDir: join(project, 'a') }),
-        },
-        places: {
-          'workspace:w1': { key: 'workspace:w1', kind: 'workspace', root: project, createdAt: 1, updatedAt: 1 },
-        },
-      },
-    );
+    const row = { children: [], status: 'waiting', createdAt: 1, updatedAt: 1 };
+    const stored = {
+      root: { ...row, id: 'root', workspace: 'w1', currentDir: join(project, 'a') },
+      child: { ...row, id: 'child', parentId, currentDir: join(project, 'b') },
+    };
+    const place = { key: 'workspace:w1', kind: 'workspace', root: project, createdAt: 1, updatedAt: 1 };
+    const { sm, instructions, dirInstructions } = await start({}, { stored, places: { [place.key]: place } });
     put(join(project, 'AALIS.md'), '根的指令');
     put(join(project, 'a', 'AALIS.md'), 'a 的指令');
-    expect(await instructions('zz-root')).toEqual([expect.stringContaining('根的指令')]);
-    expect(await dirInstructions('zz-root')).toEqual([expect.stringContaining('a 的指令')]);
-    expect(await instructions('zz-orphan')).toBeNull();
-    expect(await dirInstructions('zz-orphan')).toBeNull();
+    put(join(project, 'b', 'AALIS.md'), 'b 的指令');
+    expect(sm.getSession('child')?.parentId).toBe(parentId);
+    return { instructions, dirInstructions };
+  }
+
+  it('读表时父记录缺失，子会话取不到项目指令和目录指令', async () => {
+    const { instructions, dirInstructions } = await startWithStoredChild('missing');
+    expect(await instructions('child')).toBeNull();
+    expect(await dirInstructions('child')).toBeNull();
+  });
+
+  it('读表时父记录漏列子会话，子会话取得项目指令，并按自己的当前目录取目录指令', async () => {
+    const { instructions, dirInstructions } = await startWithStoredChild('root');
+    expect(await instructions('child')).toEqual([expect.stringContaining('根的指令')]);
+    expect(await dirInstructions('root')).toEqual([expect.stringContaining('a 的指令')]);
+    expect(await dirInstructions('child')).toEqual([expect.stringContaining('b 的指令')]);
   });
 
   it('这个会话自己读不到的不带：指向读写都要批的路径的不带，关闭档里项目的都不带（全局的照带）', async () => {

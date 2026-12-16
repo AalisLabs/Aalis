@@ -99,7 +99,7 @@ export interface AttachmentReceipt {
   store(file: AttachmentInput): Promise<string>;
   /**
    * 交出这条消息之前调：会话在收到之后删过（会话管理的 generationOf 变了）的不交出，回 false，这条不再在路上、存下的附件删掉
-   * （删会话时的清理可能在存完之前就跑过，之后不会再有清这个会话的）；同一个地址还有别的消息在路上的不删。其余记下这条消息、
+   * （删会话时的清理可能在存完之前就跑过）。同一个地址还有别的消息在路上或已有新一代写入的不删。其余记下这条消息、
    * 回 true，它交接完之前附件还在路上
    */
   handOver(message: IncomingMessage): Promise<boolean>;
@@ -113,16 +113,17 @@ export interface SessionAttachmentsService {
    * 写一份进这个会话的附件目录，交回存储地址。文件名是「原文件名.内容哈希.扩展名」：原文件名去掉扩展名与路径、换掉控制字符与
    * 文件名里不能有的字符、过长的截断，没有时用种类名；内容哈希是 SHA-256 的前 16 位小写十六进制；扩展名按内容判出（认得出的
    * 媒体格式、PDF、DOCX），判不出时取原文件名的，再没有是 bin。同一会话里名字与内容都相同的是同一份，再写一次改写它的元信息。
-   * 写进这个会话的目录时说明不是最新的（目录刚建出、会话的标题或场所改过名）一并写说明
+   * 写进这个会话的目录时说明不是最新的（目录刚建出、会话的标题或场所改过名）一并写说明。
+   * 会话已永久删除（会话管理的 isRetired）时拒绝写入。写入期间会话被删除时，撤销这份写入并报错
    */
   write(sessionId: string, file: AttachmentInput, origin: AttachmentOrigin): Promise<string>;
   /** 收到一条这个会话的消息：它的附件经交回的 {@link AttachmentReceipt} 存，来历按 origin 记 */
   receive(sessionId: string, origin: AttachmentOrigin): AttachmentReceipt;
   /** 这个会话的附件，收到得晚的在前；没有时是空列表。不含元信息与说明 */
   list(sessionId: string): Promise<SessionAttachment[]>;
-  /** 一份附件的元信息：地址不是会话附件、或这份不在时没有 */
+  /** 一份附件的元信息。地址不是会话附件、元信息缺失或不合规时没有。文件被移走后仍可取到留下的元信息 */
   get(uri: string): Promise<SessionAttachment | undefined>;
-  /** 删一份附件连同它的元信息，回删到了没有；会话目录里没有别的附件时连目录一起删 */
+  /** 删一份附件和它的元信息，返回是否删到附件。目录为空或仅剩说明、附件配套元信息时一并删除 */
   remove(uri: string): Promise<boolean>;
 }
 
