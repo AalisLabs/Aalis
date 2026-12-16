@@ -100,7 +100,6 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
     const viaTool = await svc.describeImage(key);
     expect(describeCount()).toBe(1); // 共用缓存，模型零新调用
     expect(viaTool).toBe('猫在沙发上');
-    expect(viaTool).not.toContain('ref:');
   });
 
   it('识别模型给出的描述以「[图片: 」开头也照常进缓存：第二次命中，不再调模型', async () => {

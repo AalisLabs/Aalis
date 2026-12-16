@@ -212,6 +212,7 @@ describe('一条消息的识别共用一个上限', () => {
       '[音频] 你好',
       expect.stringContaining('一段视频'),
     ]);
+    expect(report.items[2].description).toBe(msg._attachmentDescriptions?.[2]);
     expect(s.warns).toEqual([]);
   });
 
@@ -304,6 +305,8 @@ describe('报告里的成功数', () => {
       '[音频] 识别失败（模型未返回内容，详见日志）',
       '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
     ]);
+    expect(report.items[2].description).toBe(msg._attachmentDescriptions?.[2]);
+    expect(msg.attachments?.[2].description).toBeUndefined();
     expect(report.successCount).toBe(0);
   });
 });

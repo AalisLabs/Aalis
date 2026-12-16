@@ -3,9 +3,9 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Multimodal media recognition',
-  recognitionTimeoutMsLabel: 'Recognition limit per message (ms)',
+  recognitionTimeoutMsLabel: 'Attachment recognition time limit (ms)',
   recognitionTimeoutMsDescription:
-    "How long recognizing one message's attachments (images, audio, video) may take in total, from the start of processing; when it is reached, what is still being recognized stops and what has not started is not started, and both count as failed. The image-viewing tool is not bound by it. Must be a positive integer, otherwise the instance goes into error",
+    'Background image, audio and video recognition share a deadline from the start of message processing. Foreground image recognition reuses background work with the same model. A separate run gets its own deadline. At the deadline, the service stops waiting for image storage, keeps cached descriptions and marks unfinished recognition as failed. The image tool is exempt. The instance fails to start unless this is a positive integer.',
   visionModeLabel: 'How images are seen',
   visionModeAuto:
     "Auto: the original image goes to this turn's main model when it is registered as able to see images, otherwise the vision model writes a description",

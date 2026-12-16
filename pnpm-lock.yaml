@@ -2440,6 +2440,9 @@ importers:
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
+      '@aalis/util-text-normalize':
+        specifier: workspace:>=0.6.0 <1.0.0
+        version: link:../util-text-normalize
       '@aalis/util-write-chain':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-write-chain

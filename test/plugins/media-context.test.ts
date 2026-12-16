@@ -8,7 +8,7 @@ import type { IncomingMessage, Message } from '../../packages/schema-message/src
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
-const said = (content: string, timestamp: number, role: Message['role'] = 'user'): Message => ({
+const said = (content: Message['content'], timestamp: number, role: Message['role'] = 'user'): Message => ({
   role,
   content,
   timestamp,
@@ -21,12 +21,12 @@ function memoryOf(history: Message[]) {
 }
 
 describe('识图的最近前文', () => {
-  it('这一条一到就记下、识别期间又来两句：前文截到这一条之前，它与之后的两句不在里面，之前的照旧在、够配置的条数', async () => {
+  it('最近前文只取当前消息之前的对话，合并空白并保留正文为空的消息', async () => {
     const memory = memoryOf([
       said('<一>', 1000),
-      said('<二>', 2000, 'assistant'),
+      said('  二\n  正文  ', 2000, 'assistant'),
       said('[notice/poke] 丙 戳了戳 Aalis', 3000, 'notice'),
-      said('<三>', 4000),
+      said(null, 4000),
       said('<四>', 5000),
       said('<这一条>', 6000),
       said('<之后一>', 7000),
@@ -44,7 +44,7 @@ describe('识图的最近前文', () => {
       4,
     );
     const context = text.slice(text.indexOf('最近前文:\n') + '最近前文:\n'.length).split('\n');
-    expect(context).toEqual(['user: <一>', 'assistant: <二>', 'user: <三>', 'user: <四>']);
+    expect(context).toEqual(['user: <一>', 'assistant: 二 正文', 'user: ', 'user: <四>']);
   });
 
   it('太长的消息截断时不把一个表情切成半个', async () => {

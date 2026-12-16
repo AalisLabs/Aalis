@@ -6,9 +6,9 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '多模态媒体识别',
-  recognitionTimeoutMsLabel: '一条消息的识别上限（毫秒）',
+  recognitionTimeoutMsLabel: '附件识别时限（毫秒）',
   recognitionTimeoutMsDescription:
-    '一条消息的附件（图片、语音、视频）从开始处理到识别完一共最多这么久；到时还在识别的停下、还没轮到的不再开始，都按识别失败处理。看图工具不受它管。须为正整数，否则实例转为出错',
+    '后台识图、语音和视频从开始处理消息起共用时限。前台用同一模型时复用后台识图，另起识图时重新计时。到时停止等待内联图落盘，保留缓存描述，未完成的识别按失败处理。看图工具不受此限。须为正整数，否则实例转为出错',
   visionModeLabel: '看图方式',
   visionModeAuto: '自动：这一轮的主模型登记了看图能力就把原图交给它，否则交给识图模型写描述',
   visionModeMain: '主模型：原图交给这一轮的主模型（动图抽帧为多张静图）；主模型没登记看图能力时看不了',

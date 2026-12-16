@@ -134,9 +134,8 @@ export interface TranscribeResult {
  */
 export interface MediaService {
   /**
-   * 一条消息的识别上限（毫秒）：`processMessage` 那一次从开始处理算，图、语音、视频一共至多这么久。收到消息时替它识别别处媒体的
-   * 调用方（如平台适配器展开合并转发时识别里面的图、语音、视频）照同一个上限：到时还在识别的不再等（不理会中止信号的也不等）、
-   * 交给它的中止信号随之断开，还没轮到的不再开始，都按识别失败处理
+   * 识别上限（毫秒）。`processMessage` 从后台处理开始为识图、语音和视频共同计时。前台复用同模型的后台识图，另起识图时重新计时。
+   * 到时不再等内联图落盘，保留缓存描述和已有引用。未完成的识别按失败处理。调用方展开转发等媒体时也按此上限中止识别并停止等待。
    */
   readonly recognitionTimeoutMs: number;
 
@@ -149,13 +148,13 @@ export interface MediaService {
   /**
    * 一站式：处理整条 IncomingMessage 的所有 attachments，
    * 把每条附件的文本描述写入 msg._attachmentDescriptions（与 attachments 同长度；
-   * 本服务不写描述的位，如文件，保留调用前已有的值）。
+   * 本服务不写描述的位，如文件，保留调用前已有的值）。图片和视频的识别文字也写入对应附件的 description。
    * 同一条消息只处理一次：同一个消息对象与它的展开拷贝（`{ ...msg }`，处理途中与之后做的都算）重复调用共享同一次处理（进行中则等
    * 它、返回同一份报告），不重复识别，结果写回这次传进来的那个对象；结构化克隆、JSON 拷贝算另一条消息。
    * 写回时按当前附件的种类（kind）与来源（data）匹配处理开始时的附件，两者都相同的按出现次序一一对应。附件换序时结果跟着附件走，
    * 删掉的附件与匹配不到的新增附件不写，同一来源的不同种类互不影响。
    * 不带 options.turn 的是后台处理（语音、视频，与按后台识图的设置识图或只落盘写引用），交回它的报告：消息存档一到就记下一条入站
-   * 时调用（开始处理）；agent 在逐条处理开始时、要看附件描述的触发插件与存档归档时调用。处理完发一次 media:processed。
+   * 时调用（开始处理）；agent 在逐条处理开始时、要看附件描述的触发插件与存档归档时调用。后台报告的发送条件见 media:processed。
    * 带 options.turn 的是这一轮在等这条：给了 acceptsImages 时按这个会话的看图方式定这一轮的图（见 {@link turnImages}），要识图
    * 模型的描述时开始前台识图（与后台这次识图是同一个模型时等后台那一次，不另识别），落定时交回它的报告；前台写回的描述位不被后台
    * 的写回盖掉。不用前台识图的照不带 turn 的处理。
@@ -182,7 +181,7 @@ export interface MediaService {
    * 的同一原因日志只告警一次）。
    * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
    * 内部走描述缓存（30 天滑动 TTL；按模型分键，会话附件取文件名里的内容哈希做键，见 session-attachments 的 contentHashOf，网址与
-   * data URI 经落盘时登记的别名收敛到落盘地址的键上）；可传 hint 注入用户意图（带 hint 不读写缓存）。
+   * data URI 经落盘时登记的别名收敛到落盘地址的键上）。有别名的网址图优先读落盘文件，读不到时取网址但不缓存结果。带 hint 不读写缓存。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
@@ -212,7 +211,7 @@ export interface MediaService {
 export interface DescribeImageOptions {
   /** 用户意图 / 上下文（如 "找出图中的猫"） */
   hint?: string;
-  /** 本地缓存路径（用于动图帧提取，避免重新下载远程文件） */
+  /** 本地缓存路径。网址有落盘别名时优先用别名指向的文件。 */
   localPath?: string;
   /** 跳过缓存读写（true 时即使有缓存也会重新识别） */
   noCache?: boolean;
@@ -295,8 +294,8 @@ export interface MediaProcessReport {
 declare module '@aalis/api-events' {
   interface EventMap {
     /**
-     * 一条入站消息的所有附件已处理完（成功或失败均会发）：processMessage 对每条消息（同一个对象与它的展开拷贝算一条）的那一次
-     * 处理完时发一次，不论这条交没交给 agent。用于 webui / archive / 调试日志。
+     * processMessage 归一后有附件，且后台报告就绪时插件仍在运行，才发送一次该报告。附件识别失败也发，与是否交给 agent 无关。
+     * 同一个消息对象与它的展开拷贝算一条，前台另起的识图不另发事件。
      */
     'media:processed': [data: { sessionId: string; report: MediaProcessReport }];
   }

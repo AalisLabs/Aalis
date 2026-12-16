@@ -1,6 +1,6 @@
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
-import { sessionAttachments } from '@aalis/api-media';
+import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
@@ -18,13 +18,15 @@ import archivePlugin from '@aalis/plugin-message-archive';
 import toolOnebot from '@aalis/plugin-tool-onebot';
 import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
 import { afterEach, expect, it, vi } from 'vitest';
+import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { drain, type Frame, ok, push, type Request, wire } from '../fixtures/onebot-wire.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
-import { PNG_DATA_URL } from '../fixtures/service-ref.js';
+import { PNG_DATA_URL, recognitionCaps, videoFiles, visionConfig } from '../fixtures/service-ref.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
@@ -479,6 +481,36 @@ it('同账号备用连接在前，发送合并转发仍应取已上线连接的�
   const { call } = await start('v11', undefined, 2);
   await call('onebot_send_forward_msg', { messages: [{ content: '发一条' }] });
   expect(sent('send_group_forward_msg')[0].params.messages).toMatchObject([{ data: { nickname: '甲' } }]);
+});
+
+it('截去超深引用后保留媒体服务写入存档的本条视频画面和音轨转写', async () => {
+  const { host, inbox, rows } = await start();
+  videoFiles();
+  const ref = 'attachments:/s/sea.mp4';
+  getMediaRuntime().storage.resolveLocalPath = async () => '/virtual/sea.mp4';
+  const caps = recognitionCaps(silentLogger(), { see: () => '海边', hear: () => '明天见' });
+  host.provide.use(
+    media,
+    new MediaServiceImpl(caps, {
+      ...visionConfig(),
+      audio: { mode: 'enabled' },
+      video: { mode: 'frames+asr', maxFrames: 1, framePrefix: '[画面] ', audioTrackPrefix: '[音轨] ' },
+    }),
+  );
+  await host.messageArchive.use.archiveIncoming({
+    sessionId: room,
+    platform: 'onebot',
+    messageId: '2',
+    content: '二',
+    replyTo: { messageId: '1', content: '一', userId: '30002' },
+    attachments: [{ kind: 'video', data: ref }],
+  });
+  const video = '[画面] 海边\n[音轨] 明天见';
+  await expect.poll(async () => (await rows())[0].content).toContain(video);
+  push(frame(3, '[CQ:reply,id=2]三'));
+  await drain();
+  expect(inbox[0].replyTo?.content).toBe(`二\n${video}`);
+  expect((await rows())[0].metadata?.attachments).toEqual([{ kind: 'video', ref, description: video }]);
 });
 
 it('存档中的两种引用合计限深，补齐括号并保留本条的附件、描述与语音转写', async () => {

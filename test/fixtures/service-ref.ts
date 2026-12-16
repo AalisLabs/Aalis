@@ -12,6 +12,7 @@ import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../
 import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';
+import { memoryStorage } from './memory-files.js';
 
 /** 缺席的业务句柄：访问成员即抛错，与真实句柄选不到提供者时一样（then 不转发，可以 await） */
 function absent<P>(): P {
@@ -162,4 +163,21 @@ export function recognitionCaps(
     ...visionMediaCaps(logger, see ? [visionLLM('p/eye', see)] : []),
     ...(ear ? { asr: ref([{ instance: ear, contextId: 'fake-audio' }]) } : {}),
   };
+}
+
+export function frameProcess(inputs?: string[]) {
+  return {
+    makeTempDir: async () => ({ path: '/virtual', uri: 'tmp:/virtual', cleanup: async () => {} }),
+    execFile: async (cmd: string, args: string[]) => {
+      if (cmd === 'ffprobe') inputs?.push(args.at(-1)!);
+      return { stdout: '1' };
+    },
+  } as never;
+}
+
+export function videoFiles() {
+  const files = new Map<string, Uint8Array>([['tmp:/virtual/audio.mp3', Buffer.alloc(256)]]);
+  files.set('tmp:/virtual/frame_0001.png', PNG_BYTES);
+  setMediaRuntime({ storage: memoryStorage(files), proc: frameProcess(), network: {} as never });
+  return files;
 }

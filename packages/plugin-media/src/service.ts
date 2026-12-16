@@ -105,7 +105,7 @@ interface VisionModel {
 type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
 /**
- * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识图识别出的描述本身（写回附件的 description）；识图
+ * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是图片或视频的识别文字（写回附件的 description）；识图
  * 失败的记原因与引用，前台与后台写回时写法不同
  */
 type Outcome = { text: string | undefined; description?: string } | { failure: string; ref: string | null };
@@ -143,7 +143,7 @@ interface Shared {
   /** 交给识别模型的近期聊天：没开、构造失败时为 undefined。带了它的描述只在本会话复用（见 cache.rememberDescription） */
   context: Promise<string | undefined>;
   /** 落盘第 i 个附件（同一个附件只落一次），交回写进描述位的引用：正文里已有的不再写，为 null */
-  land: (i: number, limit: AbortSignal, deadline: AbortSignal) => Promise<string | null>;
+  land: (i: number, within: AbortSignal) => Promise<string | null>;
   /** 内联数据落了盘的地址：写回时补到附件的 ref 上，存档的附件清单按它记（不读描述） */
   landed: Array<string | undefined>;
 }
@@ -163,7 +163,7 @@ interface Recognition {
   shared: Promise<Shared>;
   others: Unit;
   images: Unit;
-  /** 后台的两部分处理完、发过 media:processed */
+  /** 后台处理和事件派发结束后落定 */
   background: Promise<Settled>;
   /** 前台识图与它连同语音视频的落定 */
   front?: { unit: Unit; settled: Promise<Settled> };
@@ -240,8 +240,7 @@ export interface MediaServiceCaps {
 
 export interface MediaConfigResolved {
   /**
-   * 一条消息的识别上限（毫秒）：processMessage 那一次从开始处理算，语音、视频与后台识图共用，前台识图从它开始时另算；图、语音、
-   * 视频要等模型的都接它，到时还在识别的停下、还没轮到的不再开始，都按识别失败处理
+   * 语音、视频与后台识图共用的时限（毫秒），包括等待内联图落盘。前台复用同模型的后台识图，另起识图时重新计时。
    */
   recognitionTimeoutMs: number;
   vision: {
@@ -293,6 +292,14 @@ export interface MediaConfigResolved {
 
 function localSource(source: string, localPath?: string): string {
   return localPath ? `file://${localPath}` : source;
+}
+
+/** 网址可能已换图。按别名取不到落盘的那份时仍可看网址，但不能把结果记到落盘图上。 */
+async function readImage(data: string, source: string, signal: AbortSignal, localPath?: string) {
+  const aliased = isWebUrl(data) && source !== data;
+  const bytes = await readSourceBytes(aliased ? source : localSource(data, localPath), signal);
+  if (aliased && !bytes) return { bytes: await readSourceBytes(data, signal), cacheable: false };
+  return { bytes, cacheable: true };
 }
 
 function frameAttachments(frames: string[]): MessageAttachment[] {
@@ -485,7 +492,7 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 同一条消息在一个实例里只处理一次：记号挂在第一次交来的消息对象上，展开拷贝带着它，一到就记下时开始的处理，判定、输入阶段的
    * 中间件与归档拿原对象或它的展开拷贝再调时拿到同一次处理（进行中则等它），不重复识别，结果写回各自交来的那个对象。成败都不重来；
-   * 换了实例的照常识别（见 recognitionKey）。后台的两部分处理完发一次 media:processed；处理出错（被拒）时在这里记一条告警，各调用方
+   * 换了实例的照常识别（见 recognitionKey）。后台处理完时，有附件且插件仍在运行才发一次 media:processed。处理被拒时记一条告警，各调用方
    * 拿到同一次拒绝、接住即可，不各记一条。带 options.turn 的是等它的一轮：给了 acceptsImages 时按看图方式开始前台识图（见
    * frontOf），这一轮要等的识别还在等模型时，在调用方的异步上下文里报一步（见 reportIn）
    */
@@ -527,8 +534,7 @@ export class MediaServiceImpl implements MediaService {
     if (existing) return existing;
     const shared = Promise.resolve().then(() => this.shared(msg));
     const settings = this.caps.visionSettings(msg.sessionId, msg.platform);
-    // 这条消息的识别上限，从开始处理算，语音、视频与后台识图共用：要等模型的附件（读取、抽帧、识别与转写）都接它，到时还在识别的
-    // 停下、还没轮到的不再开始，都按识别失败处理
+    // 语音、视频与后台识图共用时限，内联图即使命中描述缓存或只留引用，也只等落盘到这个时刻。
     const deadline = AbortSignal.timeout(this.cfg.recognitionTimeoutMs);
     const others = this.othersUnit(shared, msg.sessionId, settings, deadline);
     const model = hasImage(msg) ? this.backgroundModel(settings) : undefined;
@@ -564,20 +570,19 @@ export class MediaServiceImpl implements MediaService {
     const missingRef = (ref: string | null) => (ref && !contentRefs.has(ref) ? ref : null);
     const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const landing = new Map<number, Promise<string | null>>();
-    const land: Shared['land'] = (i, limit, deadline) => {
+    const land: Shared['land'] = async (i, within) => {
       // 已有地址的图不用等落盘，即使轮到时已超时，失败说明里也能保留引用。
       const { data } = attachments[i];
-      if (isWebUrl(data) || isStorageUri(data)) return Promise.resolve(missingRef(data));
+      if (isWebUrl(data) || isStorageUri(data)) return missingRef(data);
+      if (within.aborted) return null;
       let pending = landing.get(i);
       if (!pending) {
-        if (deadline.aborted) return Promise.resolve(null);
-        pending = this.cacheImageRef(attachments[i], msg).then(ref => {
-          if (ref) landed[i] = ref;
-          return missingRef(ref);
-        });
+        pending = this.cacheImageRef(attachments[i], msg);
         landing.set(i, pending);
       }
-      return settleBy(pending, limit);
+      const ref = await settleBy(pending, within);
+      if (ref) landed[i] = ref;
+      return missingRef(ref);
     };
     return { msg, attachments, context, land, landed };
   }
@@ -779,10 +784,11 @@ export class MediaServiceImpl implements MediaService {
           } else if (waits) {
             working();
             const video = await settleBy(this.processVideo(att, limit, vision, ctxText, 'video', msg.sessionId), limit);
-            item.description = 'text' in video ? video.text : video.failure;
-            if ('text' in video) result.success++;
+            const recognized = 'text' in video;
+            item.description = recognized ? video.text : video.failure;
+            result.outcomes.set(i, { text: item.description, ...(recognized ? { description: video.text } : {}) });
+            if (recognized) result.success++;
             else unrecognized = true;
-            result.outcomes.set(i, { text: item.description });
             item.cap = 'vision';
           }
         } catch (err) {
@@ -837,36 +843,38 @@ export class MediaServiceImpl implements MediaService {
         let began: number | undefined;
         let raw = model && lookupCachedDescription(model.id, att.data, contextSession);
         const waits = !!model && !raw;
-        const limit = waits ? within : signal;
         try {
           signal.throwIfAborted();
-          if (!model) {
-            item.description = imagePointer(await land(i, signal, deadline));
-            result.outcomes.set(i, { text: item.description });
-            continue;
-          }
-          item.cap = 'vision';
           if (waits) working();
-          // 先落盘，识别失败时也能保留引用。等待结束后才处理写入错误，迟到的失败不能改动报告。
-          imageRef = await land(i, limit, deadline).catch(err => {
-            if (limit.aborted) return null;
+          // 落盘等待都受时限约束。到时只放弃尚未取得的引用，已有描述仍可用。
+          imageRef = await land(i, within).catch(err => {
+            if (within.aborted) return null;
+            if (!model) throw err;
             item.error = failureReason(err, false);
             this.logger.warn(`${item.error}，描述不带引用（session=${msg.sessionId}）`);
             return null;
           });
-          limit.throwIfAborted();
+          signal.throwIfAborted();
+          if (!model) {
+            item.description = imagePointer(imageRef);
+            result.outcomes.set(i, { text: item.description });
+            continue;
+          }
+          item.cap = 'vision';
           if (!raw) {
+            within.throwIfAborted();
             began = Date.now();
             item.processor = model.describer.name;
             // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
             this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
             const source = descriptionSource(landed[i] ?? att.data);
-            raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within);
+            const { bytes, cacheable } = await settleBy(readImage(att.data, source.source, within), within);
+            raw = await this.recognizeImage(model.describer, att, bytes, ctxText, msg.sessionId, within);
             within.throwIfAborted();
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
             // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            rememberDescription(model.id, source, raw, contextSession, undefined, generation);
+            if (cacheable) rememberDescription(model.id, source, raw, contextSession, undefined, generation);
           }
           item.description = imageDescription(raw, imageRef);
           result.outcomes.set(i, { text: item.description, description: raw });
@@ -893,11 +901,11 @@ export class MediaServiceImpl implements MediaService {
   private async recognizeImage(
     describer: ImageDescriber,
     att: MessageAttachment,
+    bytes: Uint8Array | null,
     ctxText: string | undefined,
     sessionId: string,
     within: AbortSignal,
   ): Promise<string> {
-    const bytes = await settleBy(readSourceBytes(att.data, within), within);
     const frames =
       bytes && needsFrames(bytes)
         ? await settleBy(this.processVideo(att, within, describer, ctxText, 'animated', sessionId, bytes), within)
@@ -928,7 +936,7 @@ export class MediaServiceImpl implements MediaService {
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
    * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按种类和 data 对上这次处理的
    * 附件（种类与 data 都相同的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
-   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补 mimeType、落盘的地址（ref）与识图识别出的描述
+   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补 mimeType、落盘的地址（ref）与图片或视频的识别文字
    * （description），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图位与图的描述：前台的写回照写，后台的写回不盖前台
    * 落定过的对象
    */
@@ -1194,8 +1202,7 @@ export class MediaServiceImpl implements MediaService {
 
     const signal = this.callSignal(opts.signal);
     using generation = useCache ? descriptionGeneration('image', source) : undefined;
-    // 有本地缓存路径时从它读，不再下载；按读到的字节判动图，抽不出帧的动图退回整图识别
-    const bytes = await readSourceBytes(localSource(imageUrl, opts.localPath), signal);
+    const { bytes, cacheable } = await readImage(imageUrl, source.source, signal, opts.localPath);
     const frames =
       bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
     const animated = frames.length > 0;
@@ -1225,7 +1232,7 @@ export class MediaServiceImpl implements MediaService {
     });
     const result = r.descriptions[0] ?? '';
     signal.throwIfAborted();
-    if (generation) rememberDescription(model.id, source, result, undefined, cacheVariant, generation);
+    if (generation && cacheable) rememberDescription(model.id, source, result, undefined, cacheVariant, generation);
     return result;
   }
 

@@ -11,6 +11,7 @@
 import { type MemoryService, recentBefore } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
+import { truncateChars } from '@aalis/util-text-normalize';
 
 /** 构造上下文用到的能力：读历史的 memory（可缺席），以及记降级原因的 logger */
 export interface ContextCaps {
@@ -19,9 +20,7 @@ export interface ContextCaps {
 }
 
 function compactText(input: string | null | undefined, maxLength = 500): string {
-  const value = (input ?? '').replace(/\s+/g, ' ').trim();
-  // 截在一个字符（如表情）中间时，剩下的前半个也去掉
-  return value.length > maxLength ? `${value.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/, '')}...` : value;
+  return truncateChars((input ?? '').replace(/\s+/g, ' ').trim(), maxLength, '...');
 }
 
 /** 进最近前文的：双方说的话 */

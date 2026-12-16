@@ -10,7 +10,6 @@ import type { Logger } from '../../packages/core/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
-import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import {
   type MediaConfigResolved,
   MediaServiceImpl,
@@ -20,7 +19,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { modelRef, visionConfig, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { modelRef, pngMediaRuntime, visionConfig, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -50,15 +49,6 @@ const LANDED = /^\[图片 \| ref:attachments:\/s1\/image\.[0-9a-f]{16}\.png\]$/;
 const described = (desc: string) =>
   new RegExp(`^\\[图片: ${desc} \\| ref:attachments:\\/s1\\/image\\.[0-9a-f]{16}\\.png\\]$`);
 
-/** 落盘写进内存 */
-function landInMemory(): void {
-  setMediaRuntime({
-    proc: {} as never,
-    storage: { writeFile: async () => {} } as never,
-    network: {} as never,
-  });
-}
-
 /** 一个识图模型替身：记下每次请求，回 reply */
 function eyes(id: string, reply = '一只猫', capabilities = ['vision']) {
   const calls: ChatModelRequest[] = [];
@@ -86,7 +76,7 @@ function service(
   settings: Partial<VisionSettings> = {},
   vision: Partial<MediaConfigResolved['vision']> = {},
 ) {
-  landInMemory();
+  pngMediaRuntime();
   return new MediaServiceImpl(
     visionMediaCaps(
       logger,
@@ -137,7 +127,7 @@ describe('识图模型只按配置与能力标记', () => {
     });
     const other = eyes('p/b');
     const errors: string[] = [];
-    landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(
       visionMediaCaps({ ...logger, error: (line: string) => errors.push(line) } as unknown as Logger, [
         failing,
@@ -154,7 +144,7 @@ describe('识图模型只按配置与能力标记', () => {
 
   it('后台识图模型用不了：图只写引用，后台的 describeImage 回空串；同一原因只告警一次', async () => {
     const warns: string[] = [];
-    landInMemory();
+    pngMediaRuntime();
     const svc = new MediaServiceImpl(
       visionMediaCaps({ ...logger, warn: (line: string) => warns.push(line) } as unknown as Logger, [], {
         visionModel: modelRef('p/gone'),
@@ -231,7 +221,7 @@ describe('前台与后台识图模型分开', () => {
       await held;
       return '后台的描述';
     });
-    landInMemory();
+    const written = pngMediaRuntime();
     const svc = new MediaServiceImpl(
       visionMediaCaps(logger, [front.entry, slowBack], {
         visionModel: modelRef('p/front'),
@@ -246,6 +236,7 @@ describe('前台与后台识图模型分开', () => {
     expect(msg._attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
     release();
     await background;
+    expect(written).toHaveLength(1);
     expect(back.calls).toHaveLength(1);
     expect(msg._attachmentDescriptions?.[0]).toMatch(described('前台的描述'));
     // 后台识图模型写的描述照样进缓存，按它查得到
@@ -308,7 +299,7 @@ describe('前台与后台识图模型分开', () => {
     const failing = visionLLM('p/a', () => {
       throw new Error('模型超时');
     });
-    landInMemory();
+    pngMediaRuntime();
     const broken = new MediaServiceImpl(visionMediaCaps(logger, [failing]), visionConfig());
     const failed = message(png('attached-fail'));
     await broken.processMessage(failed, turn(false));
@@ -342,7 +333,7 @@ function sees(id: string, description: string): LLMModel {
 }
 
 async function boot(config: Record<string, unknown>, sessions: Record<string, Record<string, unknown>> = {}) {
-  landInMemory();
+  pngMediaRuntime();
   const store = { writeFile: async () => {} } as unknown as StorageService;
   const app = new App({ logger: silentLogger() });
   apps.push(app);

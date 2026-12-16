@@ -114,7 +114,7 @@ function noticeEntry(opts: Omit<ArchiveNoticeOptions, 'sessionId' | 'timestamp'>
 }
 
 /** 入站进的那一轮：回合 id 与进入方式 */
-type ArchiveTurn = { turnId: string; entry: 'opened' | 'joined' };
+type ArchiveTurn = Parameters<MessageArchiveService['archiveIncoming']>[1];
 
 /** 她发的网址图片与视频补描述时等识图的上限：视频要抽帧加转写，放得更宽 */
 const DESCRIBE_TIMEOUT_MS = { image: 25_000, video: 30_000 } as const;
@@ -536,7 +536,7 @@ function createArchiveService(
    */
   async function record(
     incoming: IncomingMessage,
-    turn: ArchiveTurn | undefined,
+    turn: ArchiveTurn,
     reserve: boolean,
   ): Promise<{ working: IncomingMessage; message: Stamped & { content: string }; edited?: Snapshot } | undefined> {
     const { recordedAt } = incoming;
