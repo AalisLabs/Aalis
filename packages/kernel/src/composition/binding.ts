@@ -166,10 +166,8 @@ function createTarget<P, B>(
     attach(entry: ServiceEntry): () => unknown;
     /** 归属表走的内部路径：换人不等旧撤回落定，立即挂新的；它的清理逐条自行记录 */
     overlap: boolean;
-    attached?: ServiceEntry;
-    cleanup?: () => unknown;
-    /** 跟随边：挂上时登记，该次挂载的撤回落定后释放 */
-    releaseEdge?: (settling?: Promise<void>) => void;
+    /** 挂着的这一次：挂在哪一条上、attach 交回的清理、跟随边的释放（挂上时登记，这次挂载的撤回落定后释放） */
+    attached?: { entry: ServiceEntry; cleanup?: () => unknown; releaseEdge: (settling?: Promise<void>) => void };
     /** 一次收敛正在进行（含等旧清理的 Promise 落定）：期间重入的 pump 让步，由这一次收敛 */
     busy: boolean;
   }
@@ -193,16 +191,13 @@ function createTarget<P, B>(
     follower.busy = true;
     for (;;) {
       const next = desired(follower);
-      if (follower.attached === next) break;
-      if (follower.attached !== undefined) {
-        const cleanup = follower.cleanup;
-        const releaseEdge = follower.releaseEdge;
+      const hung = follower.attached;
+      if (hung?.entry === next) break;
+      if (hung) {
         follower.attached = undefined;
-        follower.cleanup = undefined;
-        follower.releaseEdge = undefined;
-        const settled = cleanup && scope.resources.withdraw(cleanup, name);
+        const settled = hung.cleanup && scope.resources.withdraw(hung.cleanup, name);
         // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
-        releaseEdge!(settled);
+        hung.releaseEdge(settled);
         if (settled && !follower.overlap) {
           settled.then(() => {
             follower.busy = false;
@@ -213,10 +208,9 @@ function createTarget<P, B>(
       } else {
         // 没挂着、又与应挂的不同：应挂的一定有
         const entry = next!;
-        follower.attached = entry;
-        follower.releaseEdge = scope.retainBinding(entry.owner, () => pump(follower));
+        follower.attached = { entry, releaseEdge: scope.retainBinding(entry.owner, () => pump(follower)) };
         try {
-          follower.cleanup = follower.attach(entry);
+          follower.attached.cleanup = follower.attach(entry);
         } catch (err) {
           scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
         }

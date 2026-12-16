@@ -168,12 +168,9 @@ export function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse
   return mint({ optional: descriptor, [OPTIONAL]: true });
 }
 
-/**
- * 是否为本份 optional() 造的包装。自有 `optional` 字段、展开出来的副本都不算
- * @internal
- */
+/** 是否为本份 optional() 造的包装。自有 `optional` 字段、展开出来的副本都不算 */
 // biome-ignore lint/suspicious/noExplicitAny: 与 Uses 的 any 载体一致
-export function isOptional(use: unknown): use is OptionalUse<any, any> {
+function isOptional(use: unknown): use is OptionalUse<any, any> {
   return ours.has(use as object) && (use as { [OPTIONAL]?: boolean })[OPTIONAL] === true;
 }
 

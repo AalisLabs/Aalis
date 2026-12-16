@@ -6,7 +6,7 @@
 // ============================================================
 
 import type { BoundOf, CheckedUses, Dependency, Uses } from './descriptors.js';
-import { dependencies, isOptional, isOwnDescriptor } from './descriptors.js';
+import { dependencies, isOwnDescriptor } from './descriptors.js';
 
 /**
  * 插件元数据的扩展点。内核只声明它自己读的三项（name、uses、apply）；别的字段（给人看的名字、配置表单、管理界面的分组等）
@@ -55,21 +55,18 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
   if (!isPlainObject(uses)) {
     throw new Error(`插件 "${name}" 的 uses 必须是纯对象（不能是数组或原始值）`);
   }
-  const copy: Uses = {};
-  for (const [key, use] of Object.entries(uses)) {
-    // 这个键存不进普通对象（赋值改的是原型）：收下就会悄悄少一项依赖
+  // 另一份内核的 optional 包装在这里不算包装，按它本身查，与外来的描述符落在同一处
+  const deps = dependencies(uses as Uses);
+  for (const { key, descriptor } of deps) {
+    // 这个键存不进交给 apply 的那个普通对象（赋值改的是原型）：收下就会悄悄少一项依赖
     if (key === '__proto__') throw new Error(`插件 "${name}" 的 uses 不能有名为 __proto__ 的键`);
-    // 另一份内核的 optional 包装在这里不算包装，按它本身查，与外来的描述符落在同一处
-    const descriptor: unknown = isOptional(use) ? use.optional : use;
     if (!isOwnDescriptor(descriptor)) {
       throw new Error(
         `插件 "${name}" 的 uses.${key} 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/kernel 时另一份造的` +
           `也不收，排查见 https://aalis.acenyan.com/guide/third-party-plugin#two-cores`,
       );
     }
-    copy[key] = use as Uses[string];
   }
-  const deps = dependencies(copy);
   if (typeof apply !== 'function') {
     throw new Error(`插件 "${name}" 的 apply 必须是函数`);
   }
