@@ -56,6 +56,8 @@ export interface ExpandedForward {
   fullText: string;
   /** 每个顶层节点（含其嵌套内容）的结束偏移，供原文查询按条截取。 */
   ends?: number[];
+  /** 渲染时实际落盘的附件引用，不含节点文字里的引用。 */
+  refs?: string[];
   template?: { lines: ForwardLine[]; tasks: ForwardMediaTask[] };
   /** 嵌套转发是否被截断（命中深度上限） */
   truncatedDepth: boolean;
@@ -299,13 +301,17 @@ export async function expandForward(
     }
   }
   const template = { lines, tasks };
-  const allParticipants = [...participants.entries()];
-  const unlisted = allParticipants.length - 8;
+  const listed: string[] = [];
+  for (const [uid, nick] of participants) {
+    listed.push(uid === nick ? nick : `${nick}(${uid})`);
+    if (listed.length === 8) break;
+  }
+  const unlisted = participants.size - listed.length;
 
   return {
     id: topId,
     count: topCount,
-    participants: allParticipants.slice(0, 8).map(([uid, nick]) => (uid === nick ? nick : `${nick}(${uid})`)),
+    participants: listed,
     ...(unlisted > 0 ? { unlisted } : {}),
     ...renderForward(template, resolved),
     ...(tasks.length ? { template } : {}),
@@ -323,6 +329,7 @@ export function renderForward(
   // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL 是刻意选的 token 哨兵；输入文本已在渲染时剥 NUL，仅我方 token 含之
   const tokenRe = /\u0000M\d+\u0000/g;
   const ends: number[] = [];
+  const refs: string[] = [];
   let offset = 0;
   const fullLines = lines.map(ln => {
     if (ln.depth === 1 && offset) ends.push(offset - 1);
@@ -333,7 +340,10 @@ export function renderForward(
       const { desc, ref } = resolved?.get(tok) ?? {};
       const trimmed = desc?.trim();
       const text = trimmed && escapeMarkup(trimmed);
-      if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
+      if (ref) {
+        refs.push(ref);
+        return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
+      }
       const label = MEDIA_LABEL[task.kind];
       return text ? `${label.prefix}${text}${label.suffix}` : label.placeholder;
     });
@@ -343,7 +353,7 @@ export function renderForward(
     return line;
   });
   if (offset) ends.push(offset - 1);
-  return { fullText: fullLines.join('\n'), ends };
+  return { fullText: fullLines.join('\n'), ends, ...(refs.length ? { refs } : {}) };
 }
 
 /**

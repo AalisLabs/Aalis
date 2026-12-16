@@ -218,6 +218,32 @@ describe('失败抛错', () => {
     expect(actions).toContain('set_group_ban');
   });
 
+  it.each([60, 0])('禁言时长 %i 秒，回查缺少可解析的到期时刻时只确认指令已发出', async duration => {
+    let timestamp: unknown;
+    const { call, actions } = await withStub(async (_, params) => ({
+      role: params.user_id === Number(SELF) ? 'owner' : 'member',
+      shut_up_timestamp: timestamp,
+    }));
+    for (timestamp of ['未知', null, '', '  ', false, [], undefined, Infinity]) {
+      const result = await call('onebot_group_ban', { user_id: '30001', duration });
+      expect(result).toContain(duration === 0 ? '解除禁言指令已发送' : '禁言 60 秒指令已发送');
+      expect(result).toContain('无法验证');
+      expect(result).not.toMatch(/已禁言|已解除/);
+    }
+    expect(actions).toContain('set_group_ban');
+  });
+
+  it('禁言和解禁根据回查的到期时刻判断是否生效，数字字符串也能核实', async () => {
+    let timestamp: number | string = String(Math.floor(Date.now() / 1000) + 60);
+    const { call } = await withStub(async () => ({ shut_up_timestamp: timestamp }));
+    const ban = (duration: number) => call('onebot_group_ban', { user_id: '30001', duration });
+    expect(await ban(60)).toContain('已禁言');
+    await expect(ban(0)).rejects.toThrow('仍在禁言中');
+    timestamp = 0;
+    expect(await ban(0)).toContain('已解除');
+    await expect(ban(60)).rejects.toThrow('未生效');
+  });
+
   it('撤回自己发的消息全部失败：报错只带适配器的原话，不猜可撤回的时限', async () => {
     const { call } = await withStub(
       async action => {
@@ -252,6 +278,8 @@ describe('失败抛错', () => {
     let data: unknown = { messages: [] };
     const { call } = await withStub(async action => (action === 'get_forward_msg' ? unexpanded(data) : {}));
     expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发内容为空');
+    data = [{ nickname: '甲', content: '消息' }];
+    expect(await call('onebot_get_forward_msg', { id: 'zz-forward' })).toBe('合并转发共 1 条:\n1. 甲: 消息');
     data = { zz: 1 };
     await expect(call('onebot_get_forward_msg', { id: 'zz-forward' })).rejects.toThrow('返回格式认不出');
   });
@@ -278,6 +306,30 @@ describe('失败抛错', () => {
 });
 
 describe('合并转发里的图：get_image 给的地址原样交给识图', () => {
+  it('按顶层条数同时限制识图与显示，标题保留原始总数', async () => {
+    const message = ['a', 'b'].map(name => ({
+      type: 'node',
+      data: { nickname: name, content: `[CQ:image,url=https://example.invalid/${name}.png]` },
+    }));
+    const sources: string[] = [];
+    const { call } = await withStub(
+      async () => unexpanded({ message }),
+      {},
+      {
+        media: {
+          describeImage: async (src: string) => {
+            sources.push(src);
+            return '图述';
+          },
+        },
+      },
+    );
+    expect(await call('onebot_get_forward_msg', { id: 'f', limit: 1 })).toBe(
+      '合并转发共 2 条，以下显示前 1 条:\n1. a: [图片: 图述]',
+    );
+    expect(sources).toEqual(['https://example.invalid/a.png']);
+  });
+
   it('get_image 给的是存储地址：不读存储，原地址交给 media（由它按文件头认）', async () => {
     const reads: string[] = [];
     const sources: string[] = [];
@@ -394,6 +446,20 @@ describe('合并转发里的图：消息段里写的只有网址与 base64 的 d
 });
 
 describe('账号', () => {
+  it('群列表与自身禁言列表按相同的默认值、整数偏移和条数上下限分页', async () => {
+    const { call } = await recording({ get_group_list: [] }, { getSelfMutes: () => [] });
+    for (const name of ['onebot_get_group_list', 'onebot_list_self_mutes']) {
+      for (const [args, limit, offset] of [
+        [{}, 30, 0],
+        [{ limit: -1, offset: -1 }, 1, 0],
+        [{ limit: 250, offset: 3.8 }, 200, 3],
+        [{ limit: 2.5, offset: 1 }, 2, 1],
+      ] as const) {
+        expect(JSON.parse(String(await call(name, args)))).toMatchObject({ limit, offset });
+      }
+    }
+  });
+
   it('群会话里写明 self_id：动作发给写明的账号，不被会话的账号盖掉', async () => {
     const { call, targets } = await withStub(async () => ({}));
     await call('onebot_get_group_info', { self_id: OTHER });
@@ -493,6 +559,15 @@ describe('表情回应与合并转发', () => {
     ['一条没写 content 也没写 messages', { messages: [{ nickname: '甲' }] }],
     ['一条的 content 是空串', { messages: [{ content: '' }] }],
     ['一条两样都写', { messages: [{ content: '一', messages: [{ content: '二' }] }] }],
+    [
+      '嵌套节点同时写空 content 和 messages',
+      { messages: [{ content: '一' }, { messages: [{ content: '', messages: [{ content: '二' }] }] }] },
+    ],
+    [
+      '嵌套节点的 messages 字段存在但值为 undefined',
+      { messages: [{ messages: [{ content: '一', messages: undefined }] }] },
+    ],
+    ['嵌套节点的 content 不是文字', { messages: [{ messages: [{ content: 1 }] }] }],
     ['嵌套的 messages 为空', { messages: [{ messages: [] }] }],
   ])('合并转发：%s：报错，不发出', async (_, args) => {
     const { call, sent } = await recording();
@@ -767,7 +842,12 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
     ]);
     // 到期时刻按秒算，跑用例途中跨了一秒时剩余秒数少 1
     for (const m of members) expect([0, 1]).toContain(m.shut_up_time - m.remaining_seconds - now);
-    for (const bad of [{ zz: 1 }, [{ nick: '甲', shutUpTime: now + 60 }], [{ uin: '30001', nick: '甲' }]]) {
+    for (const bad of [
+      { zz: 1 },
+      [{ nick: '甲', shutUpTime: now + 60 }],
+      [{ uin: '30001', nick: '甲' }],
+      ...[null, false, '', '123', Infinity, NaN].map(shutUpTime => [{ uin: '30001', shutUpTime }]),
+    ]) {
       replies.get_group_shut_list = bad;
       await expect(Promise.resolve(call('onebot_get_group_shut_list', {}))).rejects.toThrow('返回格式认不出');
     }
@@ -793,6 +873,7 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
         [
           { ...pending, request_id: 1, requester_uin: 30001, requester_nick: '甲', target_uin: 30001, flag: 'zz' },
           { ...pending, request_id: 3, requester_uin: 30003, checked: true },
+          { ...pending, request_id: 4, requester_uin: 30004, target_uin: 30005 },
           { group_id: 20002, request_id: 6, requester_uin: 30006, target_uin: 30006 },
         ],
         [first, { request_id: 6, user_id: '30006', nickname: '', message: '' }],
@@ -808,7 +889,9 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
     for (const bad of [
       { invited_requests: [] },
       [{ ...pending, request_id: 5, requester_nick: '戊' }],
-      [{ ...pending, request_id: 7, requester_uin: 30007 }],
+      [{ ...pending, request_id: 8, requester_uin: 30007 }],
+      { join_requests: [{ ...pending, target_uin: 30001, request_id: 6 }] },
+      [{ group_id: 20009, request_id: 7 }],
     ]) {
       const { call } = await recording({ get_group_system_msg: bad });
       await expect(Promise.resolve(call('onebot_get_group_join_requests', {}))).rejects.toThrow('返回格式认不出');
@@ -872,6 +955,28 @@ describe('停下之后不再发出变更', () => {
 
   describe('onebot_recall_self：停下之后不再撤下一条，撤过的照实交回', () => {
     const sent = () => ['一', '二', '三'].map((preview, i) => ({ messageId: String(i + 1), ts: 0, preview }));
+
+    it('按要撤回的条数取记录，缺少预览的消息按消息号列出', async () => {
+      const limits: number[] = [];
+      const { call, sent } = await recording(
+        {},
+        {
+          getSentMessages: (_session: string, limit: number) => {
+            limits.push(limit);
+            return [{ messageId: '123', preview: '' }];
+          },
+        },
+      );
+      expect(await call('onebot_recall_self', { count: 2 })).toContain('msg=123');
+      expect(limits).toEqual([2]);
+      expect(sent).toEqual([['delete_msg', { message_id: 123 }]]);
+    });
+
+    it('查不到发件记录时报没有可撤回的记录，不发出撤回动作', async () => {
+      const stub = await recording({}, { getSentMessages: () => [] });
+      await expect(stub.call('onebot_recall_self', {})).rejects.toThrow('没有可撤回的记录');
+      expect(stub.sent).toEqual([]);
+    });
 
     it('撤第一条途中停下：它照旧等回执，结果写明撤了哪条、剩下的没撤，后面的不再撤', async () => {
       const ac = new AbortController();

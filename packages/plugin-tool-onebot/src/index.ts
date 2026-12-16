@@ -319,10 +319,20 @@ async function callAction(
   return adapter.callActionAs(selfId, action, params);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return Number.isFinite(value);
+}
+
+function pageParams(args: Record<string, unknown>) {
+  return {
+    limit: Math.min(200, Math.max(1, Math.floor(Number(args.limit) || 30))),
+    offset: Math.max(0, Math.floor(Number(args.offset) || 0)),
+  };
+}
+
 function page<T>(args: Record<string, unknown>, list: T[], key: string, search: (item: T) => string) {
   const keyword = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
-  const limit = Math.min(200, Math.max(1, Math.floor(Number(args.limit) || 30)));
-  const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+  const { limit, offset } = pageParams(args);
   const matches = keyword ? list.filter(item => search(item).toLowerCase().includes(keyword)) : list;
   const items = matches.slice(offset, offset + limit);
   return {
@@ -353,9 +363,9 @@ function forwardNodes(items: unknown, sender: { userId: string; nickname: string
   if (!Array.isArray(items) || items.length === 0) throw new Error('合并转发至少要有一条');
   return items.map((item, index) => {
     const node = (item !== null && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-    const nested = node.messages !== undefined;
-    const text = typeof node.content === 'string' && node.content !== '' ? node.content : undefined;
-    if (nested === (text !== undefined))
+    const nested = Object.hasOwn(node, 'messages');
+    const text = node.content;
+    if (nested ? Object.hasOwn(node, 'content') : typeof text !== 'string' || text === '')
       throw new Error(`合并转发的第 ${index + 1} 条要写 content 或 messages，二选一`);
     return {
       type: 'node',
@@ -440,19 +450,6 @@ function extractImageRefsFromContent(content: unknown): ForwardImageRef[] {
   return refs;
 }
 
-/** 合并转发的节点：data 本身、data.messages 或 data.message 是数组；都不是时返回格式认不出，为 undefined */
-function getForwardMessages(data: unknown): unknown[] | undefined {
-  const root = data as Record<string, unknown> | unknown[] | null;
-  if (Array.isArray(root)) return root;
-  if (Array.isArray((root as Record<string, unknown> | null)?.messages)) {
-    return (root as Record<string, unknown>).messages as unknown[];
-  }
-  if (Array.isArray((root as Record<string, unknown> | null)?.message)) {
-    return (root as Record<string, unknown>).message as unknown[];
-  }
-  return undefined;
-}
-
 function unpackForwardNode(item: unknown) {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const nodeData =
@@ -460,11 +457,7 @@ function unpackForwardNode(item: unknown) {
   return { node, nodeData, content: nodeData.content ?? node.content ?? nodeData.message ?? node.message };
 }
 
-function collectForwardImageRefs(data: unknown, limit: number): ForwardImageRef[] {
-  return (getForwardMessages(data) ?? [])
-    .slice(0, limit)
-    .flatMap(item => extractImageRefsFromContent(unpackForwardNode(item).content));
-}
+type ForwardNode = ReturnType<typeof unpackForwardNode>;
 
 /**
  * 转发里一张图交给识图的来源。图片段里写的只认网址与 base64 的 data URL；别的（文件名、本机路径、像存储地址的串）只当
@@ -496,12 +489,11 @@ async function resolveForwardImageSource(
 async function recognizeForwardImages(
   caps: ForwardCaps,
   selfId: string,
-  data: unknown,
-  limit: number,
+  nodes: ForwardNode[],
   sessionId: string,
   signal: AbortSignal | undefined,
 ): Promise<ForwardFormatContext> {
-  const refs = collectForwardImageRefs(data, limit);
+  const refs = nodes.flatMap(({ content }) => extractImageRefsFromContent(content));
   const imageDescriptions = new Map<string, string>();
   if (refs.length === 0) return { imageDescriptions };
 
@@ -573,25 +565,19 @@ function formatMessageContent(content: unknown, context?: ForwardFormatContext):
     .join('');
 }
 
-function formatCqMessageContent(content: string, context?: ForwardFormatContext): string {
+function formatCqMessageContent(content: string, context: ForwardFormatContext): string {
   let imageIndex = 0;
   return content.replace(CQ_IMAGE, (_raw, body: string) => {
     const ref = cqImageRef(body);
     if (!ref) return '[图片]';
     imageIndex++;
-    const desc = context?.imageDescriptions.get(imageRefKey(ref));
+    const desc = context.imageDescriptions.get(imageRefKey(ref));
     return desc ? `[图片${imageIndex > 1 ? imageIndex : ''}: ${desc}]` : '[图片]';
   });
 }
 
-function formatForwardMessage(data: unknown, limit: number, context?: ForwardFormatContext): string {
-  const rawMessages = getForwardMessages(data);
-  if (!rawMessages) throw new Error('合并转发的返回格式认不出');
-  if (!rawMessages.length) return '合并转发内容为空';
-
-  const messages = rawMessages.slice(0, limit);
-  const lines = messages.map((item, index) => {
-    const { node, nodeData, content: rawContent } = unpackForwardNode(item);
+function formatForwardMessage(nodes: ForwardNode[], total: number, context: ForwardFormatContext): string {
+  const lines = nodes.map(({ node, nodeData, content: rawContent }, index) => {
     const sender =
       node.sender && typeof node.sender === 'object' ? (node.sender as Record<string, unknown>) : undefined;
     const name = String(
@@ -611,7 +597,7 @@ function formatForwardMessage(data: unknown, limit: number, context?: ForwardFor
     return `${index + 1}. ${prefix}: ${content || '[空消息]'}`;
   });
 
-  const header = `合并转发共 ${rawMessages.length} 条${rawMessages.length > messages.length ? `，以下显示前 ${messages.length} 条` : ''}:`;
+  const header = `合并转发共 ${total} 条${total > nodes.length ? `，以下显示前 ${nodes.length} 条` : ''}:`;
   return `${header}\n${lines.join('\n')}`;
 }
 
@@ -776,8 +762,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           properties: {
             user_id: { type: 'string', description: '要禁言的用户QQ号' },
             duration: { type: 'number', description: '禁言时长（秒），0 = 解除禁言，默认 60' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['user_id'],
         },
@@ -798,22 +783,20 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         duration,
       });
 
-      // 验证禁言是否生效：查不到成员信息时照报已发出指令、写明无法验证
       const info = await getGroupMemberInfo(platform, selfId, groupId, String(args.user_id)).catch(() => null);
-      if (info && 'shut_up_timestamp' in info) {
-        const shutUp = Number(info.shut_up_timestamp);
-        const now = Math.floor(Date.now() / 1000);
-        if (duration === 0) {
-          if (shutUp > now) throw new Error('解除禁言指令已发送，但用户仍在禁言中');
-          return `已解除 ${args.user_id} 的禁言`;
-        }
-        if (shutUp <= now) throw new Error('禁言操作未生效（API 返回成功但禁言状态未变化），请检查机器人实际权限');
-        return `已禁言 ${args.user_id}，时长 ${duration} 秒`;
+      const raw = info?.shut_up_timestamp;
+      const shutUp = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+      if (!isFiniteNumber(shutUp)) {
+        const action = duration === 0 ? '解除禁言' : `禁言 ${duration} 秒`;
+        return `对 ${args.user_id} 的${action}指令已发送，无法验证是否生效`;
       }
-
-      return duration === 0
-        ? `已解除 ${args.user_id} 的禁言`
-        : `已禁言 ${args.user_id}，时长 ${duration} 秒（无法验证是否生效）`;
+      const muted = shutUp > Math.floor(Date.now() / 1000);
+      if (duration === 0) {
+        if (muted) throw new Error('解除禁言指令已发送，但用户仍在禁言中');
+        return `已解除 ${args.user_id} 的禁言`;
+      }
+      if (!muted) throw new Error('禁言操作未生效（API 返回成功但禁言状态未变化），请检查机器人实际权限');
+      return `已禁言 ${args.user_id}，时长 ${duration} 秒`;
     },
   });
 
@@ -828,8 +811,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           type: 'object',
           properties: {
             enable: { type: 'boolean', description: 'true = 开启全群禁言，false = 关闭' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['enable'],
         },
@@ -863,8 +845,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           properties: {
             user_id: { type: 'string', description: '要踢出的用户QQ号' },
             reject_add_request: { type: 'boolean', description: '是否拒绝此人再次加群，默认 false' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['user_id'],
         },
@@ -934,8 +915,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           properties: {
             user_id: { type: 'string', description: '用户QQ号' },
             card: { type: 'string', description: '新的群名片，空字符串表示取消' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['user_id', 'card'],
         },
@@ -969,8 +949,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           type: 'object',
           properties: {
             group_name: { type: 'string', description: '新的群名称' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['group_name'],
         },
@@ -1004,8 +983,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           properties: {
             user_id: { type: 'string', description: '用户QQ号' },
             special_title: { type: 'string', description: '专属头衔，空字符串表示取消' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['user_id', 'special_title'],
         },
@@ -1041,8 +1019,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           properties: {
             user_id: { type: 'string', description: '用户QQ号' },
             enable: { type: 'boolean', description: 'true = 设为管理员，false = 取消管理员' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['user_id', 'enable'],
         },
@@ -1158,25 +1135,23 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       }
 
       const count = Math.max(1, Math.min(10, Math.floor(Number(args.count) || 1)));
-      const recent = adapter.getSentMessages(targetSessionId, 10); // 新→旧
-      if (recent.length === 0) {
+      const targets = adapter.getSentMessages(targetSessionId, count); // 新→旧
+      if (targets.length === 0) {
         throw new Error('没有可撤回的记录：机器人近期未在该会话发送消息，或已超出记录时窗（约 30 分钟）。');
       }
-      const targets = recent.slice(0, count);
       // 一条都还没撤时停下：以中止原因结束。撤过之后停下：不再撤下一条，撤过的照实交回、写明剩下几条没撤（适配器已忘掉撤掉的，
       // 报成失败的话，照原 count 重撤会撤到更早的消息）
       callCtx.signal?.throwIfAborted();
       const recalled: string[] = [];
       const failed: string[] = [];
       for (const t of targets) {
+        const label = t.preview ? `「${t.preview}」` : `msg=${t.messageId}`;
         try {
           await callAction(platform, selfId, 'delete_msg', { message_id: oneBotMessageId(t.messageId) });
           adapter.forgetSentMessage?.(targetSessionId, t.messageId);
-          recalled.push(t.preview ? `「${t.preview}」` : `msg=${t.messageId}`);
+          recalled.push(label);
         } catch (err) {
-          failed.push(
-            `${t.preview ? `「${t.preview}」` : `msg=${t.messageId}`}: ${err instanceof Error ? err.message : String(err)}`,
-          );
+          failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
         }
         if (callCtx.signal?.aborted) break;
       }
@@ -1233,8 +1208,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
             content: { type: 'string', description: '公告正文' },
             pinned: { type: 'boolean', description: '是否置顶，默认 false' },
             confirm_required: { type: 'boolean', description: '是否要群成员确认收到，默认 false' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['content'],
         },
@@ -1275,8 +1249,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
           type: 'object',
           properties: {
             notice_id: { type: 'string', description: '公告 ID' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['notice_id'],
         },
@@ -1391,8 +1364,16 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       } catch (err) {
         throw readFailed(err);
       }
-      const formatContext = await recognizeForwardImages(caps, selfId, data, limit, sessionId, callCtx.signal);
-      return formatForwardMessage(data, limit, formatContext);
+      const root = data as Record<string, unknown> | null;
+      let messages: unknown[];
+      if (Array.isArray(data)) messages = data;
+      else if (Array.isArray(root?.messages)) messages = root.messages;
+      else if (Array.isArray(root?.message)) messages = root.message;
+      else throw new Error('合并转发的返回格式认不出');
+      if (!messages.length) return '合并转发内容为空';
+      const nodes = messages.slice(0, limit).map(unpackForwardNode);
+      const formatContext = await recognizeForwardImages(caps, selfId, nodes, sessionId, callCtx.signal);
+      return formatForwardMessage(nodes, messages.length, formatContext);
     },
   });
 
@@ -1429,8 +1410,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
           type: 'object',
           properties: {
             user_id: { type: 'string', description: '可选：要查询的用户 QQ 号。缺省查询机器人自身。' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: [],
         },
@@ -1461,8 +1441,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
             role: { type: 'string', enum: ['owner', 'admin', 'member'], description: '可选：按成员角色筛选' },
             limit: { type: 'number', description: '本页最多返回条数，默认 30' },
             offset: { type: 'number', description: '跳过前 N 条用于翻页，默认 0' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: [],
         },
@@ -1581,8 +1560,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
           '未找到支持记录自身禁言状态的 OneBot 适配器（getSelfMutes 不在平台契约内，第三方适配器可不提供）',
         );
       }
-      const limit = Math.max(1, Math.min(200, Math.floor(Number(args.limit) || 30)));
-      const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+      const { limit, offset } = pageParams(args);
       const mutes = supporting.flatMap(a => a.getSelfMutes()).sort((a, b) => a.remainingSec - b.remainingSec);
       const total = mutes.length;
       const sliced = mutes.slice(offset, offset + limit);
@@ -1666,8 +1644,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
               description:
                 '荣誉类型：talkative=龙王, performer=群聊之火, legend=群聊炽焰, strong_newbie=冒尖小春笋, emotion=快乐之源, all=全部。默认 all。',
             },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: [],
         },
@@ -1763,8 +1740,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
           type: 'object',
           properties: {
             folder_id: { type: 'string', description: '可选：文件夹 ID（列表里文件夹的 folder_id）。不传则列根目录。' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: [],
         },
@@ -1819,8 +1795,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
             file_id: { type: 'string', description: '群文件的 file_id' },
             name: { type: 'string', description: '文件名（列表里的 file_name），附件按它起名、认扩展名' },
             busid: { type: 'number', description: '可选：列表里这个文件的 busid' },
-            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
-            self_id: SELF_ID_PARAM,
+            ...groupOnly.properties,
           },
           required: ['file_id', 'name'],
         },
@@ -1873,8 +1848,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const members = listOf(data, '禁言名单')
         .map(m => {
           const userId = m.user_id ?? m.uin;
-          const until = Number(m.shut_up_time ?? m.shutUpTime);
-          if (userId == null || !Number.isFinite(until)) throw new Error('禁言名单的返回格式认不出');
+          const until = m.shut_up_time ?? m.shutUpTime;
+          if (userId == null || !isFiniteNumber(until)) throw new Error('禁言名单的返回格式认不出');
           return {
             user_id: String(userId),
             nickname: String(m.nickname ?? (m.cardName || m.nick) ?? ''),
@@ -1912,23 +1887,24 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       // 平铺的数组不分类型，靠条目写明的入群者（target_uin）认出加群申请：没写的分不出，报返回格式认不出
       const flat = Array.isArray(data);
       const list = flat ? data : (data as Record<string, unknown> | null)?.join_requests;
-      const requests = listOf(list, '加群申请列表')
-        .map(r => ({ r, userId: r.requester_uin ?? r.invitor_uin }))
-        .filter(
-          ({ r, userId }) =>
-            String(r.group_id) === groupId &&
-            r.checked !== true &&
-            (r.target_uin === undefined || String(r.target_uin) === String(userId)),
+      const requests = [];
+      for (const r of listOf(list, '加群申请列表')) {
+        const userId = r.requester_uin ?? r.invitor_uin;
+        if (userId == null) throw new Error('加群申请列表的返回格式认不出');
+        if (
+          String(r.group_id) !== groupId ||
+          r.checked === true ||
+          (r.target_uin !== undefined && String(r.target_uin) !== String(userId))
         )
-        .map(({ r, userId }) => {
-          if (userId == null || (flat && r.target_uin === undefined)) throw new Error('加群申请列表的返回格式认不出');
-          return {
-            request_id: r.request_id,
-            user_id: String(userId),
-            nickname: String(r.requester_nick ?? ''),
-            message: String(r.message ?? ''),
-          };
+          continue;
+        if (flat && r.target_uin === undefined) throw new Error('加群申请列表的返回格式认不出');
+        requests.push({
+          request_id: r.request_id,
+          user_id: String(userId),
+          nickname: String(r.requester_nick ?? ''),
+          message: String(r.message ?? ''),
         });
+      }
       return JSON.stringify({ groupId, count: requests.length, requests });
     },
   });

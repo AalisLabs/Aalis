@@ -7,6 +7,7 @@ import {
   type DescribeVideoOptions,
   type MediaService,
   sessionAttachmentsUri,
+  type TranscribeInput,
 } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
@@ -18,6 +19,7 @@ import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.
 import type { ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { createForwardExpander } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
+import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
@@ -74,6 +76,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     // 一次性拿到全部 3 个任务（跨节点收集，而非逐节点逐个）
     expect(seen).toHaveLength(1);
     expect(seen[0].map(t => t.kind)).toEqual(['image', 'image', 'audio']);
+    expect(r.unlisted).toBeUndefined();
     expect(r.fullText).toContain('[图片: 描述<http://a/1.jpg>]');
     expect(r.fullText).toContain('[图片: 描述<http://a/2.jpg>]');
     expect(r.fullText).toContain('[语音: 描述<http://a/3.amr>]');
@@ -250,6 +253,7 @@ interface Harness {
   expander: ReturnType<typeof createForwardExpander<object>>;
   /** 展开时交给展开器的存附件函数：存进会话 SESSION 的目录 */
   store: StoreAttachment;
+  files: MemoryFiles;
   writes: string[];
   describeCalls: string[];
   /** 识图收到的选项里的后台与会话 */
@@ -289,6 +293,7 @@ function makeHarness(
   const h: Harness = {
     expander: undefined as unknown as Harness['expander'],
     store: undefined as unknown as StoreAttachment,
+    files: new Map(),
     writes,
     describeCalls,
     describeOptions,
@@ -317,10 +322,9 @@ function makeHarness(
       describeOptions.push({ sessionId });
       return '视频述';
     },
-  };
-  const storage = {
-    writeFile: async (uri: string) => {
-      writes.push(uri);
+    transcribe: async (_, { sessionId }: Pick<TranscribeInput, 'sessionId' | 'signal'> = {}) => {
+      describeOptions.push({ sessionId });
+      return '转写';
     },
   };
   const proc = {
@@ -356,12 +360,13 @@ function makeHarness(
     ...overrides,
   };
 
-  const files = opts.brokenDownload ? fixedRef<StorageService>(undefined).use : (storage as unknown as StorageService);
+  const files = opts.brokenDownload ? fixedRef<StorageService>(undefined).use : memoryStorage(h.files);
   // 存法的替身：经本夹具的 storage 写进这个会话的附件目录，按先后编号
   let stored = 0;
   h.store = async file => {
     const uri = `${sessionAttachmentsUri(SESSION)}/${file.kind}-${++stored}.bin`;
     await files.writeFile(uri, Buffer.from(file.bytes));
+    writes.push(uri);
     return uri;
   };
   h.expander = createForwardExpander<object>({
@@ -396,6 +401,51 @@ const FORWARD_TEXT = '<forward id="F1">[合并转发消息]</forward>';
 const FORWARD_SEGMENTS = [{ type: 'forward', data: { id: 'F1' } }];
 
 describe('forward-expand 两阶段解析器（下载先行、识别受限并发）', () => {
+  it.each(['文件已清掉', '原地址是目录'])('同一会话再次收件时复用有效引用，%s则重新落盘并更新正文', async reason => {
+    const h = makeHarness({}, { nodes: HARNESS_NODES.slice(0, 2) });
+    h.releaseDescribe();
+    const receive = async () => (await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store))[0].content;
+    const first = await receive();
+    const removed = h.writes[1];
+    expect(first).toContain(removed);
+    expect(await receive()).toBe(first);
+    expect(h.describeCalls).toHaveLength(2);
+    expect(h.files.delete(removed)).toBe(true);
+    if (reason === '原地址是目录') h.files.set(`${removed}/file`, '占位');
+    const current = await receive();
+    expect(current).not.toContain(removed);
+    const latest = h.writes[h.writes.length - 1];
+    expect(current).toContain(latest);
+    expect(h.files.has(latest)).toBe(true);
+    expect(h.warnLogs).toEqual([]);
+    expect((await h.expander.getOrLoadForward('F1'))?.views?.[SESSION].fullText).not.toContain(removed);
+  });
+
+  it('引用失效后按本次收到的内嵌节点落盘，消息文字里的引用不参与核对', async () => {
+    const h = makeHarness();
+    h.releaseDescribe();
+    const receive = (data: string) => {
+      const content = [txt('[图片 | ref:attachments:/其他会话/示例.png]'), img(`data:image/png;base64,${data}`)];
+      const segments = [{ type: 'forward', data: { id: 'f', content: [node('甲', '1', content)] } }];
+      return h.expander.expandForwards({}, segments, SESSION, h.store);
+    };
+    await receive('YWJj');
+    await receive('YWJj');
+    expect(h.writes).toHaveLength(1);
+    h.files.clear();
+    const [current] = await receive('ZGVm');
+    expect(current.content).toContain(h.writes[1]);
+    expect(h.files.get(h.writes[1])).toEqual(new Uint8Array(Buffer.from('def')));
+  });
+
+  it('转发中的语音按收件会话转写', async () => {
+    const audio = { type: 'record', data: { url: 'data:audio/wav;base64,YWJj' } };
+    const h = makeHarness({}, { nodes: [node('甲', '1', [audio])], brokenDownload: true });
+    const [chat] = await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
+    expect(chat.content).toContain('[语音: 转写]');
+    expect(h.describeOptions).toEqual([{ sessionId: SESSION }]);
+  });
+
   it('全部图片在任何识别完成之前就已落盘——下载不排在识别队列后面', async () => {
     const h = makeHarness();
     const pending = h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
