@@ -1,5 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import type { RegisteredTool, ToolCallContext, ToolCallRequest } from '../../packages/api-tools/src/index.js';
+import { recordTools } from './bound-tools.js';
 
 /** 调用方的上下文，这一轮的人可以不写 */
 export type RequestDraft = Omit<ToolCallRequest, 'people'> & Partial<Pick<ToolCallRequest, 'people'>>;
@@ -37,4 +38,16 @@ export async function callWithin(
     { timeout: ms },
   ) as Promise<unknown>;
   return JSON.parse((await pending) as string);
+}
+
+/** 直接调用已登记的工具，按 toolContext 补齐请求上下文。 */
+export function recordToolCalls() {
+  const { handlers, service } = recordTools();
+  const get = (name: string) => {
+    const handler = handlers.get(name);
+    if (!handler) return;
+    return async (args: Record<string, unknown>, request: RequestDraft) =>
+      String(await handler(args, toolContext(request)));
+  };
+  return { handlers: { get }, service };
 }

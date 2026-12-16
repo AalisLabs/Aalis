@@ -46,13 +46,12 @@ export interface ChatResponse {
 
 /**
  * 工具调用增量进度（非完整 ToolCall，仅用于 UI 提示「正在生成」）。
- * Provider 每收到一个调用的增量就为它 yield 一个 chunk（一帧里有几个调用就各 yield 一个），
- * 让上层可以渲染进度条而不必等整段 tool_calls 累积完。
+ * 提供者按调用分别交出进度。仅收到调用标识或空参数增量时，可能没有进度。
  */
 export interface ToolCallProgress {
-  /** 工具调用在本轮中的索引（OpenAI 协议里的 tool_calls[i].index） */
+  /** 按首次出现顺序分配，调用交出时对应 toolCalls 数组下标 */
   index: number;
-  /** 当前已确定的函数名（首个 delta 之后即可获得） */
+  /** 当前已确定的函数名，名称尚未到达时为空串 */
   name: string;
   /** 已累积的 arguments JSON 字符数（不含 name），用于显示进度 */
   charsAccumulated: number;
@@ -255,6 +254,7 @@ export function tokenUsage(
   completionTokens: unknown,
   cached?: unknown,
   reasoning?: unknown,
+  total?: unknown,
 ): ChatResponse['usage'] {
   if (!isCount(promptTokens) || !isCount(completionTokens)) return undefined;
   const totalTokens = promptTokens + completionTokens;
@@ -262,7 +262,7 @@ export function tokenUsage(
   return {
     promptTokens,
     completionTokens,
-    totalTokens,
+    totalTokens: isCount(total) && total >= totalTokens ? total : totalTokens,
     ...(isCount(cached) ? { cachedPromptTokens: Math.min(cached, promptTokens) } : {}),
     ...(isCount(reasoning) ? { reasoningTokens: Math.min(reasoning, completionTokens) } : {}),
   };
@@ -308,7 +308,7 @@ export function metered(
             if (chunk.usage) usage = chunk.usage;
             if (options?.finalUsageOnly && chunk.usage && !chunk.done) {
               const { usage: _, ...delta } = chunk;
-              yield delta;
+              if (Object.keys(delta).length) yield delta;
             } else yield chunk;
           }
         } finally {
@@ -849,12 +849,9 @@ export function estimateTextTokens(text: string): number {
       tokens += 1.5;
       i++;
     } else {
-      let asciiLen = 0;
-      while (i < text.length && !CJK_REGEX.test(text[i])) {
-        asciiLen++;
-        i++;
-      }
-      tokens += Math.ceil(asciiLen / 3.5);
+      const start = i++;
+      while (i < text.length && !CJK_REGEX.test(text[i])) i++;
+      tokens += Math.ceil((i - start) / 3.5);
     }
   }
   return Math.ceil(tokens);

@@ -619,3 +619,46 @@ describe('plugin-memory-summary: 落定期间插进一条', () => {
     expect(await shapes(store)).toEqual(['user:问一', 'user:晚到', 'assistant:a', 'tool:a', `assistant:${TAIL}`]);
   });
 });
+
+it('重选原文时仍应保存较晚的截断点，下一次能继续压缩已判定的入站', async () => {
+  const replies = ['一\n【保留原文】#1 #2', '二\n【保留原文】#2', '三'];
+  const { memory: m, compression, llm } = await setup((_, i) => replies[i]);
+  const compress = () => compression.compress('s', { reason: 'manual' });
+  await m.saveMessage('s', {
+    role: 'assistant',
+    content: '答',
+    timestamp: 10,
+    metadata: { turnRecord: { from: 9, outcome: 'replied' } },
+  });
+  await m.saveMessage('s', { role: 'user', content: '旧', timestamp: 20, metadata: { arrived: true } });
+  await m.saveMessage('s', { role: 'user', content: '长'.repeat(300), timestamp: 30 });
+  await m.saveMessage('s', {
+    role: 'assistant',
+    content: '答',
+    timestamp: 40,
+    metadata: { turnRecord: { from: 30, outcome: 'replied' } },
+  });
+  await compress();
+  expect(await m.getMetadata('summary', 's')).toMatchObject({ turnRecord: { from: 30 } });
+  expect(await m.countHistory('s')).toBe(2);
+  await m.saveMessage('s', { role: 'user', content: '新'.repeat(300), timestamp: Date.now() + 100 });
+  await compress();
+  const afterSecond = await m.getMetadata('summary', 's');
+  expect(await m.countHistory('s')).toBe(1);
+  await compress();
+  expect({
+    cut: afterSecond?.turnRecord,
+    requests: llm.requests.length,
+    left: await m.countHistory('s'),
+  }).toMatchObject({ cut: { from: 30 }, requests: 3, left: 0 });
+});
+
+it('保留短句时，后面的超长消息也应有机会进入摘要', async () => {
+  const { memory: m, compression, llm } = await setup(() => '一\n【保留原文】#1');
+  await m.saveMessage('s', { role: 'user', content: 'a', timestamp: 10, metadata: { backfilled: true } });
+  await m.saveMessage('s', { role: 'user', content: '长'.repeat(10000), timestamp: 20 });
+  await compression.compress('s', { reason: 'manual' });
+  expect((await m.getHistory('s', Infinity)).map(m => m.timestamp)).toContain(20);
+  await compression.compress('s', { reason: 'manual' });
+  expect(conversationOf(llm.requests[1])).toContain('长');
+});

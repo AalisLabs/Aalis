@@ -162,7 +162,7 @@ type VectorMemoryConfig = ConfigOf<typeof configSchema>;
 // ===== 工具 =====
 
 function recencyScore(timestampMs: number, nowMs: number): number {
-  const daysSince = (nowMs - timestampMs) / (1000 * 60 * 60 * 24);
+  const daysSince = Math.max(0, nowMs - timestampMs) / (1000 * 60 * 60 * 24);
   return Math.exp(-0.1 * daysSince);
 }
 
@@ -382,7 +382,7 @@ async function run(caps: Caps): Promise<void> {
    * 或插在这一轮里的话，它们之后作为一轮的输入交给模型，扩窗带出来的话模型先看到一句之后才轮到它回的话）。扩窗读的是会话历史，它们
    * 在里面；命中出自向量，存档把它们记成最终的样子时才发入站已归档、这时才收录，不会是它们
    */
-  const unsettled = (sid: string, m: Message, curSessionId: string | undefined, cut: number) =>
+  const unsettled = (sid: string, m: Message, curSessionId: string, cut: number) =>
     sid === curSessionId && afterCut(m, cut);
 
   // === embedding 模型（向量空间）===
@@ -410,7 +410,7 @@ async function run(caps: Caps): Promise<void> {
    * 某个操作拒绝时拒绝照常交给它的调用方，之后排队的操作照常执行
    */
   let markerQueue: Promise<void> = Promise.resolve();
-  function queueMarker<T>(op: () => Promise<T>): Promise<T> {
+  function queueMarker<T>(op: () => Promise<T> | T): Promise<T> {
     const queued = markerQueue.then(op);
     markerQueue = queued.then(
       () => undefined,
@@ -420,12 +420,6 @@ async function run(caps: Caps): Promise<void> {
   }
 
   const selectedMemory = () => memory.list().find(p => p.selected)?.use;
-
-  /** 存量向量（无 metadata.modelId）的模型；确定不了时返回 undefined，由调用方按当前模型对待 */
-  async function legacyModelId(currentModelId: string): Promise<string | undefined> {
-    if (legacyModel) return legacyModel.modelId;
-    return queueMarker(() => loadLegacyModelId(currentModelId));
-  }
 
   /** 读取或记下存量标记（在标记队列里执行）。排队期间已有别的读写确定了标记，直接用它 */
   async function loadLegacyModelId(currentModelId: string): Promise<string | undefined> {
@@ -454,6 +448,12 @@ async function run(caps: Caps): Promise<void> {
     }
   }
 
+  function resetMarker() {
+    legacyModel = undefined;
+    legacyFailureWarned = false;
+    mismatchWarned.clear();
+  }
+
   /**
    * 向量库全局清空后，存量向量已不复存在：删掉存量标记并复位缓存，之后按届时的模型重新确定。
    * 删除失败只记 warn，不影响清空结果（残留的标记只作用于不带 modelId 的向量）。
@@ -465,8 +465,7 @@ async function run(caps: Caps): Promise<void> {
       } catch (err) {
         logger.use.warn('删除存量向量的模型标记失败:', err);
       }
-      legacyModel = undefined;
-      legacyFailureWarned = false;
+      resetMarker();
     });
   }
 
@@ -508,7 +507,7 @@ async function run(caps: Caps): Promise<void> {
         candidates.push(...nearest.filter(c => relative(sessionOf(c))));
       }
     }
-    const legacy = queryModelId ? await legacyModelId(queryModelId) : undefined;
+    const legacy = queryModelId ? await queueMarker(() => loadLegacyModelId(queryModelId)) : undefined;
     const excludedModels = new Set<string>();
     const now = Date.now();
     const ranked = candidates
@@ -553,7 +552,7 @@ async function run(caps: Caps): Promise<void> {
   async function loadPivotWindows(
     hits: RankedHit[],
     crossSession: boolean,
-    curSessionId: string | undefined,
+    curSessionId: string,
     signal?: AbortSignal,
   ): Promise<Map<string, PivotWindow>> {
     const windows = new Map<string, PivotWindow>();
@@ -642,7 +641,7 @@ async function run(caps: Caps): Promise<void> {
     sessionId: string;
     message: Message;
     rewrite?: Rewrite;
-    cancelled?: boolean;
+    cancelled?: 'switch' | 'removed';
     writing?: boolean;
   };
   const pendingIndexMessages: PendingIndexItem[] = [];
@@ -654,11 +653,14 @@ async function run(caps: Caps): Promise<void> {
    * 在途的收录与重收录，按会话与时间戳：改写项与补收项先等同一条在途的那个落定再删旧条目。识图命中缓存时改写通知紧跟着落库到来，
    * 不等的话删不到还没写进去的旧条目，原来那条随后照旧写进去；同一条的几次改写也这样排成一串，按到达的先后落定
    */
+  const position = (sessionId: string, timestamp: number | undefined) => `${sessionId}\n${timestamp}`;
   const indexing = new Map<string, Promise<void>>();
+  /** 只在恢复期间记下实时改写已接手的位置。 */
+  let takenOver: Set<string> | undefined;
   const { signal } = lifecycle.use;
 
   async function finishItem(item: PendingIndexItem) {
-    if (item.rewrite && !signal.aborted) {
+    if (item.rewrite && item.cancelled !== 'switch' && !signal.aborted) {
       const { mem, key, saved } = item.rewrite;
       await saved;
       try {
@@ -697,17 +699,17 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // 未写库的任务作废，已进入写库阶段的等它完成后再删，清理不用等向量化。
-  async function discard(matches: (item: PendingIndexItem) => boolean) {
+  async function discard(matches: (m: PendingIndexItem) => boolean, reason: PendingIndexItem['cancelled'] = 'removed') {
     const writes: Promise<void>[] = [];
     for (const [item, work] of running) {
       if (!matches(item)) continue;
-      item.cancelled = true;
+      item.cancelled ??= reason;
       if (item.writing) writes.push(work);
     }
     for (let i = pendingIndexMessages.length - 1; i >= 0; i--) {
       const item = pendingIndexMessages[i];
       if (matches(item)) {
-        item.cancelled = true;
+        item.cancelled = reason;
         pendingIndexMessages.splice(i, 1);
         writes.push(finishItem(item));
       }
@@ -716,7 +718,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   function indexItem(item: PendingIndexItem) {
-    const key = `${item.sessionId}\n${item.message.timestamp}`;
+    const key = position(item.sessionId, item.message.timestamp);
     const work = indexEntry(item, indexing.get(key));
     indexing.set(key, work);
     return work
@@ -817,9 +819,12 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /** 收录事件带来的一条：该收录、补收没处理过的排进队列 */
-  function indexLive(sessionId: string, message: Message, incoming?: IncomingMessage) {
+  async function indexLive(sessionId: string, message: Message, incoming?: IncomingMessage) {
     if (!indexable(message)) return;
-    if (!progress.live(sessionId, message.timestamp)) {
+    const tracker = progress;
+    await tracker.loaded;
+    if (tracker !== progress || signal.aborted) return;
+    if (!tracker.live(sessionId, message.timestamp)) {
       // 判定完成不代表附件识别已落定。归档带来补齐后的正文时，按改写替换扫描得到的条目。
       if (incoming && (incoming.attachments?.length || incoming.content !== message.content))
         return reindex(sessionId, [message]);
@@ -884,6 +889,7 @@ async function run(caps: Caps): Promise<void> {
     const saves: Promise<void>[] = [];
     for (const message of messages) {
       if (message.timestamp === undefined || (message.role !== 'assistant' && message.role !== 'user')) continue;
+      takenOver?.add(position(sessionId, message.timestamp));
       progress.rewritten(sessionId, message.timestamp, message);
       let rewrite: Rewrite | undefined;
       if (mem) {
@@ -900,21 +906,36 @@ async function run(caps: Caps): Promise<void> {
   }
 
   async function resumeRewrites(mem: MemoryService, signal: AbortSignal) {
-    for (const { key, data } of await mem.listMetadata(REWRITES)) {
-      const { sessionId, timestamp } = data;
-      if (typeof sessionId !== 'string' || typeof timestamp !== 'number') continue;
-      const [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
-      if (signal.aborted) return;
-      if (!message) await mem.deleteMetadata(REWRITES, key);
-      else await scheduleBackfill(signal, () => ({ kind: 'rewritten', sessionId, message, rewrite: { mem, key } }));
+    const live = new Set<string>();
+    takenOver = live;
+    try {
+      for (const { key, data } of await mem.listMetadata(REWRITES)) {
+        const { sessionId, timestamp } = data;
+        if (typeof sessionId !== 'string' || typeof timestamp !== 'number') continue;
+        const id = position(sessionId, timestamp);
+        await scheduleBackfill(signal, async () => {
+          const [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
+          if (signal.aborted) return true;
+          if (!message || live.has(id)) await mem.deleteMetadata(REWRITES, key);
+          else {
+            // 读库期间实时收录占了空位，等下一个空位时再取正文，不跨过等待保留快照。
+            if (!canBackfill()) return false;
+            enqueueIndexMessage({ kind: 'rewritten', sessionId, message, rewrite: { mem, key } });
+          }
+          return true;
+        });
+      }
+    } finally {
+      if (takenOver === live) takenOver = undefined;
     }
   }
-  // 两类补收共用并发余量。确认空位和入队之间不让出执行权。
-  async function scheduleBackfill(signal: AbortSignal, current: () => PendingIndexItem | undefined) {
-    while (!canBackfill() && !signal.aborted) await new Promise<void>(wake => roomWaiters.push(wake));
-    if (signal.aborted) return;
-    const item = current();
-    if (item) enqueueIndexMessage(item);
+
+  // 两类补收共用并发余量。提交方发现空位已被占用时继续排队。
+  async function scheduleBackfill(signal: AbortSignal, submit: () => boolean | Promise<boolean>) {
+    while (!signal.aborted) {
+      if (!canBackfill()) await new Promise<void>(wake => roomWaiters.push(wake));
+      else if (await submit()) return;
+    }
   }
 
   // 每次选中记忆后端都单独读取它的进度。换后端时，上一轮扫描和等待中的工作一并作废。
@@ -927,7 +948,8 @@ async function run(caps: Caps): Promise<void> {
       if (mem === backend) return;
       controller.abort();
       for (const wake of roomWaiters.splice(0)) wake();
-      void discard(() => true);
+      void discard(() => true, 'switch');
+      void queueMarker(resetMarker);
     }
     backend = mem;
     controller = new AbortController();
@@ -940,7 +962,8 @@ async function run(caps: Caps): Promise<void> {
       backfill: (sessionId, current) =>
         scheduleBackfill(active, () => {
           const message = current();
-          return message && { kind: 'backfill', sessionId, message };
+          if (message) enqueueIndexMessage({ kind: 'backfill', sessionId, message });
+          return true;
         }),
       logger: logger.use,
       signal: active,
@@ -1063,8 +1086,10 @@ async function run(caps: Caps): Promise<void> {
       // 检索词：这一轮各条输入归档的正文按先后相接（与入库时同一份正文），超过上限时从最早的一条丢起；都没归档时不检索
       const texts = data.inputs.flatMap(({ archived }) => (archived?.content ? [archived.content] : []));
       if (texts.length === 0) return null;
-      while (texts.length > 1 && texts.join('\n').length > MAX_EMBED_CHARS) texts.shift();
-      const query = clipForEmbed(texts.join('\n'));
+      let start = texts.length - 1;
+      let length = texts[start].length;
+      while (start > 0 && length + 1 + texts[start - 1].length <= MAX_EMBED_CHARS) length += 1 + texts[--start].length;
+      const query = clipForEmbed(texts.slice(start).join('\n'));
 
       try {
         const crossRecall = crossSessionRecallOf(curSessionId, data.platform);
@@ -1140,7 +1165,7 @@ async function run(caps: Caps): Promise<void> {
           }
         }
 
-        // 兜底：把所有未被扩展覆盖的命中（如跨会话扩展关闭、或无 range query）放入 collected
+        // 兜底：把所有未被扩展覆盖的命中（如跨会话扩展关闭或记忆服务不在）放入 collected
         for (const r of topResults) {
           const sid = r.metadata.sessionId as string | undefined;
           const ts = r.metadata.timestamp as number | undefined;
@@ -1258,6 +1283,7 @@ async function run(caps: Caps): Promise<void> {
       const curSessionId = callCtx.sessionId;
       // scope 只能收窄：传 session 或这个会话关了跨会话召回时只在本会话树里找
       const crossRecall = args.scope !== 'session' && crossSessionRecallOf(curSessionId, callCtx.platform);
+      const scope = crossRecall ? 'all' : 'session';
 
       // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。别的会话的命中按会话管理给的判定逐条留：对这一轮的
       // 人在范围内的照留；范围外的，这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才留，权限服务不在时
@@ -1273,7 +1299,7 @@ async function run(caps: Caps): Promise<void> {
         const storeSize = await vectorstore.use.size();
         callCtx.signal?.throwIfAborted();
         if (storeSize === 0) {
-          return JSON.stringify({ ok: true, query, results: [], message: '向量库为空' });
+          return JSON.stringify({ ok: true, query, scope, results: [], message: '向量库为空' });
         }
 
         const provider = pinned(embedding);
@@ -1296,7 +1322,7 @@ async function run(caps: Caps): Promise<void> {
         callCtx.signal?.throwIfAborted();
         const top = ranked.slice(0, requestedTopK);
         if (top.length === 0) {
-          return JSON.stringify({ ok: true, query, results: [], message: '无命中' });
+          return JSON.stringify({ ok: true, query, scope, results: [], message: '无命中' });
         }
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）
@@ -1357,7 +1383,7 @@ async function run(caps: Caps): Promise<void> {
         return JSON.stringify({
           ok: true,
           query,
-          scope: crossRecall ? 'all' : 'session',
+          scope,
           contextWindow: effectiveWindow,
           crossSession: effectiveCrossSession,
           count: results.length,

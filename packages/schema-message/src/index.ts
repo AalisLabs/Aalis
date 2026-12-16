@@ -447,7 +447,8 @@ export function afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number
 export function settledBefore(messages: readonly Pick<Message, 'metadata'>[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const record = messages[i].metadata?.[WellKnownMetadataKeys.TurnRecord] as Partial<TurnRecord> | undefined;
-    if (typeof record?.from === 'number') return record.from;
+    const from = record?.from;
+    if (Number.isSafeInteger(from)) return from!;
   }
   return Number.NEGATIVE_INFINITY;
 }

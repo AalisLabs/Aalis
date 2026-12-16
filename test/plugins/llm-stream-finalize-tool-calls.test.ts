@@ -20,26 +20,13 @@ afterEach(async () => {
   for (const a of apps.splice(0)) await a.stop().catch(() => {});
 });
 
-function streamResponse(text: string): Response {
-  return {
-    ok: true,
-    status: 200,
-    body: new ReadableStream<Uint8Array>({
-      start(c) {
-        c.enqueue(new TextEncoder().encode(text));
-        c.close();
-      },
-    }),
-  } as unknown as Response;
-}
-
 /** 按 URL 路由的 fetch 桩：模型发现给一个模型，对话请求回 chatBody 流 */
 function stubProvider(chatBody: string): void {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL) => {
       const u = String(url);
-      if (u.endsWith('/api/chat') || u.endsWith('/chat/completions')) return streamResponse(chatBody);
+      if (u.endsWith('/api/chat') || u.endsWith('/chat/completions')) return new Response(chatBody);
       const json = u.includes('/api/tags')
         ? { models: [{ name: 'm:1' }] }
         : u.includes('/api/show')
@@ -115,7 +102,7 @@ describe('deepseek：服务端没给 tool_calls 时，正文里漏出的工具�
     await expect(lastChunk(await loadModel(deepseek, DEEPSEEK))).rejects.toThrow('结束标记');
   });
   it('流式收到结束帧时标记之前的正文照交，标记不交出，收尾没有工具调用', async () => {
-    const body = `${leak}data: [DONE]\n\n`;
+    const body = `${leak}data: {"choices":[{"delta":{"content":"标记之后"}}]}\n\ndata: [DONE]\n\n`;
     const { hub, warns } = warnHub();
     stubProvider(body);
     const model = await loadModel(deepseek, DEEPSEEK, hub);

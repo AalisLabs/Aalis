@@ -48,7 +48,7 @@ import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, opt
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
-import { prepareLLMMessages, toLLMRole } from '@aalis/schema-message';
+import { prepareLLMMessages } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
@@ -205,19 +205,15 @@ interface OllamaChatResponse {
   eval_count?: number;
 }
 
-/**
- * 原生 tool_calls 没有调用 id。非流式响应和流式终帧都生成带时间戳的 id，供下游配对调用与结果。无调用时返回 undefined。
- */
-function finalizeToolCalls(calls: OllamaToolCall[] | undefined): ToolCall[] | undefined {
-  if (!calls || calls.length === 0) return undefined;
-  return calls.map((tc, i) => ({
-    id: `call_ollama_${Date.now()}_${i}`,
-    type: 'function' as const,
-    function: {
-      name: tc.function.name,
-      arguments: JSON.stringify(tc.function.arguments),
-    },
-  }));
+const toolFunction = (tc: OllamaToolCall) => ({
+  name: tc.function.name,
+  arguments: JSON.stringify(tc.function.arguments),
+});
+
+/** 原生调用没有 id，收到完整响应或流式终帧后分配。 */
+function finalizeToolCalls(calls: ToolCall['function'][] | undefined): ToolCall[] | undefined {
+  if (!calls?.length) return undefined;
+  return calls.map((fn, i) => ({ id: `call_ollama_${Date.now()}_${i}`, type: 'function', function: fn }));
 }
 
 // ===== Ollama 客户端（共享底层 fetch 封装，多个 ModelHandle 复用） =====
@@ -462,7 +458,7 @@ class OllamaClient {
       finishReason: finishReasonOf(data.done_reason),
     };
 
-    const toolCalls = finalizeToolCalls(data.message.tool_calls);
+    const toolCalls = finalizeToolCalls(data.message.tool_calls?.map(toolFunction));
     if (toolCalls) result.toolCalls = toolCalls;
 
     result.usage = tokenUsage(data.prompt_eval_count, data.eval_count);
@@ -536,7 +532,7 @@ class OllamaClient {
       throw new TextError(t('emptyBody'));
     }
 
-    const toolCallBuffers: OllamaToolCall[] = [];
+    const toolCallBuffers: ToolCall['function'][] = [];
     const split = reasoningSplitter();
     const streamStart = Date.now();
     const stall = setTimeout(() => this.logger.warn('Ollama 流停滞：响应头已到但 30s 仍未收到首帧'), 30000);
@@ -551,28 +547,26 @@ class OllamaClient {
         const data = this.parseJsonBody(response.status, line) as OllamaChatResponse;
         if (data?.error) throw this.streamError(line);
         const message = data?.message;
-        if (message !== undefined || data?.done !== true) checkMessage(message);
+        const done = data?.done === true;
+        if (message !== undefined || !done) checkMessage(message);
         if (hasText(message?.content) || hasText(message?.thinking) || message?.tool_calls?.length) timer.touch();
+        const usage = done ? tokenUsage(data.prompt_eval_count, data.eval_count) : undefined;
         for (const tc of message?.tool_calls ?? []) {
-          const index = toolCallBuffers.push(tc) - 1;
-          yield {
-            toolCallProgress: {
-              index,
-              name: tc.function.name,
-              charsAccumulated: JSON.stringify(tc.function.arguments).length,
-            },
-          };
+          const fn = toolFunction(tc);
+          const index = toolCallBuffers.push(fn) - 1;
+          yield { usage, toolCallProgress: { index, name: fn.name, charsAccumulated: fn.arguments.length } };
         }
         const parts = split.push({ content: message?.content, reasoning: message?.thinking });
-        if (parts.content || parts.reasoning) yield { contentDelta: parts.content, reasoningDelta: parts.reasoning };
-        if (data.done === true) {
-          const rest = split.end();
-          if (rest.content || rest.reasoning) yield { contentDelta: rest.content, reasoningDelta: rest.reasoning };
+        if (parts.content || parts.reasoning)
+          yield { contentDelta: parts.content, reasoningDelta: parts.reasoning, usage };
+        if (done) {
+          const { content, reasoning } = split.end();
+          if (content || reasoning) yield { contentDelta: content, reasoningDelta: reasoning, usage };
           yield {
-            done: true,
+            done,
             finishReason: finishReasonOf(data.done_reason),
             toolCalls: finalizeToolCalls(toolCallBuffers),
-            usage: tokenUsage(data.prompt_eval_count, data.eval_count),
+            usage,
           };
           return;
         }
@@ -636,14 +630,14 @@ class OllamaClient {
 
   /**
    * 转换为 Ollama API 消息格式
-   * Ollama 的图片通过 images 字段传递 base64 数据（或 URL）
+   * 原生请求的 images 字段只传裸 base64
    * 工具调用结果通过 role: tool 传递
    */
   private async toOllamaMessage(msg: Message, request: ChatModelRequest): Promise<OllamaMessage> {
     // 调用方已经 prepareLLMMessages 处理过：role 已是 WellKnownRole，自定义 role / kind
     // 对应的前缀已拼接进 content。这里只需透传。
     const ollamaMsg: OllamaMessage = {
-      role: toLLMRole(msg.role),
+      role: msg.role,
       content: msg.content ?? '',
     };
 
@@ -652,7 +646,6 @@ class OllamaClient {
       ollamaMsg.thinking = msg.reasoningContent;
     }
 
-    // 多模态：Ollama 支持 images 字段（base64 或文件路径）
     if (msg.images && msg.images.length > 0 && msg.role === 'user') {
       const valid = await this.resolveImages(msg.images, request);
       if (valid.length > 0) ollamaMsg.images = valid.map(url => url.slice(url.indexOf(',') + 1));
@@ -703,7 +696,7 @@ class OllamaClient {
     let hasImage = false;
     const oaiMessages = await Promise.all(
       prepareLLMMessages(request.messages).map(async m => {
-        const role = toLLMRole(m.role);
+        const { role } = m;
         const blocks: Array<Record<string, unknown>> = [];
         // Modality order：Ollama 官方 best practice 要求 image/audio content
         // 必须在 text 之前。
@@ -802,10 +795,13 @@ class OllamaClient {
       finishReason: finishReasonOf(finishReason),
     };
     result.toolCalls = readToolCalls(message.tool_calls);
-    result.usage = tokenUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens);
-    const total = data.usage?.total_tokens;
-    if (result.usage && typeof total === 'number' && Number.isFinite(total) && total >= result.usage.totalTokens)
-      result.usage.totalTokens = total;
+    result.usage = tokenUsage(
+      data.usage?.prompt_tokens,
+      data.usage?.completion_tokens,
+      undefined,
+      undefined,
+      data.usage?.total_tokens,
+    );
     return result;
   }
 }
@@ -998,7 +994,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       !toolless,
       refresh,
     );
-    const dispose = provide.use(llm, metered(retrying(handle, events.use), events.use), {
+    const dispose = provide.use(llm, metered(retrying(handle, events.use), events.use, { finalUsageOnly: true }), {
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });

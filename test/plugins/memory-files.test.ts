@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -10,9 +11,11 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { basename, dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { copyMemory } from '../../packages/api-memory/src/copy.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
@@ -20,6 +23,7 @@ import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
+import { fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -37,6 +41,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 跨会话最近消息列 messages/ 下的活跃文件。
 // 用真的临时目录（zz- 开头），存储是替身。各种读法与内存后端（同一契约的另一份实现）逐项对照。
 // ════════════════════════════════════════════════════════════
+
+const tempFile = (file: string) => join(dirname(file), `${hash('sha256', basename(file))}.tmp`);
 
 let opened: Awaited<ReturnType<typeof openFilesMemory>> | undefined;
 afterEach(async () => {
@@ -174,13 +180,13 @@ describe('消息文件', () => {
     const texts = () => [readFileSync(active, 'utf8'), readFileSync(archive, 'utf8')];
     const before = texts();
     // 临时文件的位置被一个目录占着，写它失败
-    mkdirSync(`${active}.tmp`);
+    mkdirSync(tempFile(active));
     await expect(mem.archiveSpan('s', { count: 2, keep: [] })).rejects.toThrow();
     expect(texts()).toEqual(before);
     expect(contents(await mem.getHistory('s'))).toEqual(['m1', 'm2', 'm3']);
     expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3']);
 
-    rmSync(`${active}.tmp`, { recursive: true });
+    rmSync(tempFile(active), { recursive: true });
     expect(await mem.archiveSpan('s', { count: 2, keep: [] })).toBe(2);
     expect(lines(archive)).toEqual([msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]);
     expect(lines(active)).toEqual([msg('m3', 4000)]);
@@ -194,8 +200,8 @@ describe('消息文件', () => {
     const archive = archiveFile(dir, 's');
     const texts = () => [readFileSync(active, 'utf8'), readFileSync(archive, 'utf8')];
     const before = texts();
-    mkdirSync(`${active}.tmp`);
-    mkdirSync(`${archive}.tmp`);
+    mkdirSync(tempFile(active));
+    mkdirSync(tempFile(archive));
 
     await expect(mem.updateMessageContent('s', 'm', 'n')).rejects.toThrow();
     await expect(mem.replaceMessageAt('s', 1000, '新', {})).rejects.toThrow();
@@ -204,8 +210,8 @@ describe('消息文件', () => {
     await expect(mem.deleteMessagesByTimestamps('s', [4000])).rejects.toThrow();
     expect(texts()).toEqual(before);
 
-    rmSync(`${active}.tmp`, { recursive: true });
-    rmSync(`${archive}.tmp`, { recursive: true });
+    rmSync(tempFile(active), { recursive: true });
+    rmSync(tempFile(archive), { recursive: true });
     expect(await mem.replaceMessageAt('s', 1000, '新', { k: 1 })).toBe(1);
     expect(readFileSync(active, 'utf8')).toBe(before[0]);
     expect(await mem.deleteMessagesByTimestamps('s', [4000])).toBe(1);
@@ -224,7 +230,7 @@ describe('消息文件', () => {
     for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
     await mem.archiveSpan('s', { count: 2, keep: [] });
     const active = messagesFile(dir, 's');
-    mkdirSync(`${active}.tmp`);
+    mkdirSync(tempFile(active));
 
     await expect(mem.deleteMessagesByTimestamps('s', [1000, 3000])).rejects.toThrow();
     expect(lines(archiveFile(dir, 's'))).toEqual([msg('m1', 2000)]);
@@ -505,6 +511,8 @@ describe('消息文件', () => {
     await mem.archiveSpan('s', { count: 1, keep: [] });
 
     expect(contents(await mem.getMessagesBySessionRange('s', 0, 9999))).toEqual(['m0', 'm1']);
+    expect(contents(await mem.getMessagesBySessionRange('s', 0, 3000, ['user']))).toEqual(['m0', 'm2']);
+    expect(contents(await mem.getMessagesBySessionRange('s', 0, 1000))).toEqual(['m0']);
     expect(
       contents(await mem.getMessagesBySessionRange('s', 1500, 9999, ['user', 'system'], ['event-marker'])),
     ).toEqual(['m2']);
@@ -800,7 +808,7 @@ describe('元数据文件', () => {
     const { mem, dir } = await open();
     await mem.saveMetadata('ns', 'k', { v: 1 });
     writeFileSync(metadataFile(dir, 'ns', 'half'), '{ 写了一半');
-    writeFileSync(`${metadataFile(dir, 'ns', 'tmp')}.tmp`, JSON.stringify({ data: {} }));
+    writeFileSync(tempFile(metadataFile(dir, 'ns', 'tmp')), JSON.stringify({ data: {} }));
     writeFileSync(metadataFile(dir, 'ns', 'Upper'), JSON.stringify({ data: {} }));
     writeFileSync(join(dir, 'metadata', 'ns', 'notes.txt'), '手记');
     writeFileSync(join(dir, 'metadata', 'old.json'), JSON.stringify({ k: { data: { v: 0 }, updatedAt: 1 } }));
@@ -871,11 +879,11 @@ describe('元数据文件', () => {
     await mem.saveMetadata('ns', 'k', { v: 0 });
     const file = metadataFile(dir, 'ns', 'k');
     const before = readFileSync(file, 'utf8');
-    mkdirSync(`${file}.tmp`);
+    mkdirSync(tempFile(file));
 
     await expect(mem.saveMetadata('ns', 'k', { v: 1 })).rejects.toThrow();
     expect(readFileSync(file, 'utf8')).toBe(before);
-    rmSync(`${file}.tmp`, { recursive: true });
+    rmSync(tempFile(file), { recursive: true });
     await mem.saveMetadata('ns', 'k', { v: 1 });
     expect(await mem.getMetadata('ns', 'k')).toEqual({ v: 1 });
     expect(readdirSync(join(dir, 'metadata', 'ns'))).toEqual(['k.json']);
@@ -1052,4 +1060,112 @@ it('非法 UTF-8 的正文拒绝归档，原字节保留', async () => {
   await expect(mem.archiveSpan('s', { count: 1, keep: [] })).rejects.toThrow('第 1 行');
   await expect(mem.getFullHistory('s')).rejects.toThrow('第 1 行');
   expect(readFileSync(file)).toEqual(bytes);
+});
+
+it.each([
+  'listMetadata',
+  'listMetadataKeys',
+  'listMetadataNamespaces',
+  'listSessions',
+  'getRecentMessagesAcrossSessions',
+] as const)('停用等待已开始的枚举读取 %s 交回数据', async method => {
+  const { mem, app } = await open();
+  await mem.saveMetadata('ns', 'k', { value: 1 });
+  let finished = false;
+  await mem.saveMessage('s', msg('正文', 1));
+  const read = (method === 'getRecentMessagesAcrossSessions' ? mem[method]({ limit: 1 }) : mem[method]('ns')).then(
+    x => {
+      finished = true;
+      return x;
+    },
+  );
+  await app.stop();
+  const atClose = finished;
+  expect(await read).toHaveLength(1);
+  expect(atClose).toBe(true);
+});
+
+it.each([{ images: { length: 1 } }, { images: [42] }])('图片字段损坏时指出文件和行号，拒绝 $images', async ({
+  images,
+}) => {
+  const { mem, dir } = await open();
+  await mkdir(join(dir, 'messages'), { recursive: true });
+  await writeFile(messagesFile(dir, 's'), `${JSON.stringify({ ...msg('图', 1), images })}\n`, { flag: 'wx' });
+  await expect(mem.getHistory('s', 10)).rejects.toThrow(/s\.jsonl.*1/);
+});
+
+it('元数据的更新时间溢出时应按无效时间处理', async () => {
+  const { mem, dir } = await open();
+  await mkdir(join(dir, 'metadata', 'ns'), { recursive: true });
+  await writeFile(metadataFile(dir, 'ns', 'k'), '{"data":{},"updatedAt":1e400}', { flag: 'wx' });
+  const target = await openFilesMemory();
+  onTestFinished(target.stop);
+  const result = await copyMemory(mem, target.mem, { logger: silentLogger() });
+  expect({
+    source: await mem.listMetadata('ns'),
+    target: await target.mem.listMetadata('ns'),
+    mismatch: result.copied && result.mismatch,
+  }).toEqual({
+    source: [{ key: 'k', data: {}, updatedAt: 0 }],
+    target: [{ key: 'k', data: {}, updatedAt: 0 }],
+    mismatch: undefined,
+  });
+});
+
+it('可写入的会话也应能归档，临时文件不应挤占文件名长度', async () => {
+  const { mem } = await open();
+  const id = 'a'.repeat(246);
+  await mem.saveMessage(id, msg('保留', 1));
+  expect(await mem.countHistory(id)).toBe(1);
+  await expect(mem.archiveSpan(id, { count: 1, keep: [] })).resolves.toBe(1);
+  expect(await mem.countHistory(id)).toBe(0);
+});
+
+it('单块内的行不用拼接，跨块行扩大四倍时拼接复制的字节数应在八倍以内', async () => {
+  const { mem, dir } = await open();
+  await mkdir(join(dir, 'messages'), { recursive: true });
+  async function measure(mib: number) {
+    const content = 'a'.repeat(mib * 1024 * 1024);
+    await writeFile(messagesFile(dir, String(mib)), `${JSON.stringify(msg(content, 1))}\n`, { flag: 'wx' });
+    const concat = vi.spyOn(Buffer, 'concat');
+    try {
+      expect(await mem.countHistory(String(mib))).toBe(1);
+      // 分段数组在拼接后就清空，按拼出的缓冲区长度计数。
+      return concat.mock.results.reduce((sum, result) => sum + result.value.length, 0);
+    } finally {
+      concat.mockRestore();
+    }
+  }
+  expect(await measure(0)).toBe(0);
+  const small = await measure(4);
+  const large = await measure(16);
+  expect(small, JSON.stringify({ small, large })).toBeGreaterThanOrEqual(4 * 1024 * 1024);
+  expect(large, JSON.stringify({ small, large })).toBeLessThanOrEqual(8 * small);
+});
+
+it('文件里坏的回合截断点不能把未判定的入站压进摘要', async () => {
+  const { mem, dir } = await open();
+  await mkdir(join(dir, 'messages'), { recursive: true });
+  await writeFile(
+    messagesFile(dir, 's'),
+    [
+      JSON.stringify({ ...msg('待判定', 10), metadata: { arrived: true } }),
+      JSON.stringify({
+        role: 'assistant',
+        timestamp: 12,
+        content: '应答',
+        metadata: { turnRecord: { from: 10.5, outcome: 'replied' } },
+      }),
+    ].join('\n'),
+    { flag: 'wx' },
+  );
+  const fake = fakeSummaryLLM({ reply: () => '压入待判定' });
+  const { app, host, compression } = await setupSummary({}, fake.model);
+  onTestFinished(() => app.stop());
+  host.provide.use(memory, mem, { entryId: 'files', priority: 10 });
+  await compression.compress('s', { reason: 'manual' });
+  expect({ requests: fake.requests.length, summary: await mem.getMetadata('summary', 's') }).toEqual({
+    requests: 0,
+    summary: undefined,
+  });
 });

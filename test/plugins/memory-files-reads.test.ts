@@ -11,7 +11,9 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 // FileHandle.read 也记作 readFile，后者一个句柄记一次），其余照真实实现。onOpen 在打开文件之前调，用来在某一步之前手改文件。
 // ════════════════════════════════════════════════════════════
 
-const calls = vi.hoisted(() => [] as Array<{ kind: 'readFile' | 'read'; path: string; bytes: number }>);
+const calls = vi.hoisted(
+  () => [] as Array<{ kind: 'open' | 'close' | 'readFile' | 'read'; path: string; bytes: number }>,
+);
 const hooks = vi.hoisted(() => ({ onOpen: undefined as ((path: string, flags: unknown) => void) | undefined }));
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -24,6 +26,12 @@ vi.mock('node:fs/promises', async importOriginal => {
     open: (async (path: string, ...rest: [never]) => {
       hooks.onOpen?.(path, rest[0]);
       const handle = await fs.open(path, ...rest);
+      calls.push({ kind: 'open', path, bytes: 0 });
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        calls.push({ kind: 'close', path, bytes: 0 });
+      };
       const readAll = handle.readFile.bind(handle);
       handle.readFile = ((...args: [never]) => {
         calls.push({ kind: 'readFile', path, bytes: 0 });
@@ -56,8 +64,9 @@ async function open(config?: Record<string, unknown>) {
   return opened;
 }
 
-/** 这个文件被 kind（readFile 或 read）读了几次 */
-const count = (kind: 'readFile' | 'read', file: string) => calls.filter(c => c.kind === kind && c.path === file).length;
+/** 这个文件发生了几次指定操作 */
+const count = (kind: (typeof calls)[number]['kind'], file: string) =>
+  calls.filter(c => c.kind === kind && c.path === file).length;
 /** 从 calls 的第 from 项起，按位置读这个文件的各次读了多少字节 */
 const readsSince = (from: number, file: string) =>
   calls.slice(from).flatMap(c => (c.kind === 'read' && c.path === file ? [c.bytes] : []));
@@ -84,6 +93,7 @@ describe('文件记忆读文件的次数', () => {
 
     expect(readsSince(from, active)).toEqual([span(lines.slice(997))]);
     expect(count('readFile', active)).toBe(1);
+    expect(count('close', active)).toBe(count('open', active));
   });
 
   it('追加、归档、改正文、按时间戳换与删的同时改好位置表，不重建：每次重写整份读一遍拼出新文件，之后的读不整份读', async () => {
@@ -195,4 +205,74 @@ describe('重写之前文件被改过', () => {
     expect(contents(await mem.getFullHistory('s'))).toEqual(['手加的', 'm0', 'm1', 'm2', 'm3']);
     expect(contents(await mem.getHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3']);
   });
+});
+
+it('两张位置表建好后批量追加，读回完整历史不必重新扫描任一文件', async () => {
+  const { mem } = await open();
+  const batch = (n: number) => [
+    { message: msg('归档', n), archived: true },
+    { message: msg('活跃', n + 1), archived: false },
+  ];
+  await mem.appendEntries('s', batch(1));
+  await mem.getFullHistory('s');
+  calls.length = 0;
+  await mem.appendEntries('s', batch(3));
+  expect(await mem.readEntries('s', { limit: 4 })).toEqual([...batch(1), ...batch(3)]);
+  expect(calls.filter(c => c.kind === 'readFile')).toEqual([]);
+});
+
+it.each([1000, 4000])('连续取完 %i 条记录，每页只打开和读取一次，按序交回全部记录', async n => {
+  const { mem, dir } = await open({ rangeQueryLimit: 100 });
+  const file = join(dir, 'messages', 's.jsonl');
+  const rows = Array.from({ length: n }, (_, i) => msg('字', i + 1));
+  await mem.appendEntries(
+    's',
+    rows.map(message => ({ message, archived: false })),
+  );
+  calls.length = 0;
+  for (let i = 0; i < n; i += 100) {
+    expect(await mem.getMessagesBySessionRange('s', i + 1, n)).toEqual(rows.slice(i, i + 100));
+  }
+  expect(count('open', file)).toBe(n / 100);
+  expect(count('read', file)).toBe(n / 100);
+  expect(count('close', file)).toBe(n / 100);
+});
+
+it.each([1000, 4000])('筛选稀疏时跨过 %i 行仍只打开一次，按满批读取，够数就停', async n => {
+  const { mem, dir } = await open({ rangeQueryLimit: 4 });
+  const file = join(dir, 'messages', 's.jsonl');
+  const rows = Array.from(
+    { length: n + 12 },
+    (_, i): Message => ({
+      ...msg('字', i + 1),
+      role: i < 3 || (i >= n && i < n + 3) ? 'assistant' : 'user',
+    }),
+  );
+  await mem.appendEntries(
+    's',
+    rows.map(message => ({ message, archived: false })),
+  );
+  calls.length = 0;
+  const result = await mem.getMessagesBySessionRange('s', 1, n + 12, ['assistant']);
+  expect(result.map(m => m.timestamp)).toEqual([1, 2, 3, n + 1]);
+  expect({ opens: count('open', file), reads: count('read', file), closes: count('close', file) }).toEqual({
+    opens: 1,
+    reads: n / 4 + 1,
+    closes: 1,
+  });
+});
+
+it('范围查询打开第二个文件失败时也关闭第一个文件', async () => {
+  const { mem, dir } = await open({ rangeQueryLimit: 1 });
+  await mem.appendEntries('s', [
+    { message: msg('归档', 1), archived: true },
+    { message: msg('活跃', 2), archived: false },
+  ]);
+  await mem.getFullHistory('s');
+  calls.length = 0;
+  hooks.onOpen = file => {
+    if (file === join(dir, 'messages', 's.jsonl')) throw new Error('无法打开活跃文件');
+  };
+  await expect(mem.getMessagesBySessionRange('s', 1, 2, ['assistant'])).rejects.toThrow('无法打开活跃文件');
+  expect(count('close', join(dir, 'archive', 's.jsonl'))).toBe(1);
 });

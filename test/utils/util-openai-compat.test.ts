@@ -338,16 +338,16 @@ describe('应答', () => {
     expect(chunks.find(c => c.usage)?.usage?.cachedPromptTokens).toBe(3);
   });
 
-  it('usage 的 totalTokens 按输入加输出算，不取服务端报的 total_tokens（对话与流式）', async () => {
+  it('对话与流式的总用量都采用服务端报告的有效 total_tokens', async () => {
     const usage = { prompt_tokens: 10, completion_tokens: 2, total_tokens: 99 };
     stubFetch({
       chat: body =>
         body.stream ? sse({ choices: [{ delta: { content: '好' } }], usage }) : reply({ content: '好' }, usage),
     });
     const { model } = await start();
-    expect((await model('zz-think').chat(ask())).usage?.totalTokens).toBe(12);
+    expect((await model('zz-think').chat(ask())).usage?.totalTokens).toBe(99);
     const chunks = await chunksOf(model('zz-think'), ask());
-    expect(chunks.find(c => c.usage)?.usage?.totalTokens).toBe(12);
+    expect(chunks.find(c => c.usage)?.usage?.totalTokens).toBe(99);
   });
 
   it('content.whole 处理非流式的整段正文，并得知服务端给没给工具调用', async () => {
@@ -425,7 +425,7 @@ describe('流式', () => {
     expect(chunks.find(c => c.usage)?.usage).toMatchObject({ promptTokens: 3, completionTokens: 0 });
   });
 
-  it('工具调用按位次组装，与到达先后无关', async () => {
+  it('工具调用按首次出现的先后交回', async () => {
     const callAt = (index: number) => ({
       choices: [
         { delta: { tool_calls: [{ index, id: `c${index}`, function: { name: `zz_${index}`, arguments: '{}' } }] } },
@@ -434,10 +434,10 @@ describe('流式', () => {
     stubFetch({ chat: () => sse(callAt(1), callAt(0)) });
     const { model } = await start();
     const chunks = await chunksOf(model('zz-think'), ask());
-    expect(chunks.at(-1)?.toolCalls?.map(c => c.id)).toEqual(['c0', 'c1']);
+    expect(chunks.at(-1)?.toolCalls?.map(c => c.id)).toEqual(['c1', 'c0']);
   });
 
-  it('工具调用的帧没写 index 时按第 0 位', async () => {
+  it('首个工具调用没写 index 时占第 0 位', async () => {
     const call = { id: 'c0', function: { name: 'zz_t', arguments: '{}' } };
     stubFetch({ chat: () => sse({ choices: [{ delta: { tool_calls: [call] } }] }) });
     const { model } = await start();

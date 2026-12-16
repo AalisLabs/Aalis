@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
+import { describe, expect, it } from 'vitest';
+import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
@@ -7,9 +7,8 @@ import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,12 +19,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 
 type Body = Record<string, unknown>;
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { apps, start: startProvider } = providerFixture();
 
 /**
  * 桩 fetch：models 是模型 id → Ollama 报告的能力（null 时能力探测回 500）。模型发现与能力探测按它回；对话请求记下路径与
@@ -62,18 +56,7 @@ async function start(
 ) {
   const sent: Array<{ path: string; body: Body }> = [];
   stubFetch(models, sent);
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  await registerNetwork(app);
-  apps.push(app);
-  await app.plugins.register(plugin, config);
-  await pluginsSettled(app);
-  const entries = app.bind({ llm }).llm.list();
-  const model = (id: string): LLMModel => {
-    const entry = entries.find(e => e.use.id === id);
-    if (!entry) throw new Error(`没有登记模型 ${id}`);
-    return entry.use;
-  };
+  const { app, model } = await startProvider(plugin, config);
   /** 对话与流式各发一遍，交出两次的路径与请求体 */
   const send = async (id: string, request: Partial<ChatModelRequest> = {}) => {
     const from = sent.length;

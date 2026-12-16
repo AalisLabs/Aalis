@@ -60,6 +60,7 @@ export interface CompatConfig {
 export interface APIUsage {
   prompt_tokens: number;
   completion_tokens: number;
+  total_tokens?: number;
   /** 输出里思考用的 token 数（思考模型才报） */
   completion_tokens_details?: { reasoning_tokens?: number };
 }
@@ -360,6 +361,7 @@ export class CompatClient {
       usage.completion_tokens,
       this.dialect.cachedTokens(usage),
       usage.completion_tokens_details?.reasoning_tokens,
+      usage.total_tokens,
     );
   }
 
@@ -480,7 +482,7 @@ export class CompatClient {
     }
 
     const ids = new Set<string>();
-    const toolCallBuffers = new Map<number, { id: string; name: string; args: string }>();
+    const toolCallBuffers = new Map<number, { id: string; name: string; args: string; index: number }>();
     let finishReason: ChatStreamChunk['finishReason'];
     const split = reasoningSplitter();
     const filter = this.dialect.content?.stream(model) ?? PASS_THROUGH;
@@ -502,7 +504,7 @@ export class CompatClient {
           const content = filter.end(rest.content);
           if (content || rest.reasoning) yield { contentDelta: content, reasoningDelta: rest.reasoning };
           const calls: ToolCall[] = [];
-          for (const [, tc] of [...toolCallBuffers].sort(([a], [b]) => a - b)) {
+          for (const tc of toolCallBuffers.values()) {
             if (!tc.id || !tc.name) throw incompleteStream();
             calls.push({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.args } });
           }
@@ -528,7 +530,7 @@ export class CompatClient {
           usage?: APIUsage;
         };
         if (data?.error) throw this.streamError(payload);
-        if (!Array.isArray(data?.choices) && !data?.usage) throw incompleteStream();
+        if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
         const choice = data.choices?.[0];
         finishReason = finishReasonOf(choice?.finish_reason) ?? finishReason;
@@ -547,10 +549,18 @@ export class CompatClient {
           }
           if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
           for (const tc of delta.tool_calls ?? []) {
-            if (!isResponseObject(tc)) throw incompleteStream();
-            const { index = 0 } = tc;
-            if (!isFunctionCallType(tc.type) || !isResponseIndex(index)) throw incompleteStream();
-            const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '' };
+            if (!isResponseObject(tc) || !isFunctionCallType(tc.type)) throw incompleteStream();
+            let { index } = tc;
+            if (index !== undefined && !isResponseIndex(index)) throw incompleteStream();
+            if (index === undefined && toolCallBuffers.size < 2) index = toolCallBuffers.keys().next().value ?? 0;
+            if (index === undefined && tc.id)
+              for (const [key, call] of toolCallBuffers) {
+                if (call.id !== tc.id) continue;
+                index = key;
+                break;
+              }
+            if (index === undefined) throw incompleteStream();
+            const entry = toolCallBuffers.get(index) ?? { id: '', name: '', args: '', index: toolCallBuffers.size };
             if (tc.id !== undefined && tc.id !== entry.id) {
               if (entry.id) throw incompleteStream();
               acceptToolId(ids, tc.id);
@@ -570,7 +580,7 @@ export class CompatClient {
               }
               if (named || fn.arguments) {
                 timer.touch();
-                progress.push({ index, name: entry.name, charsAccumulated: entry.args.length });
+                progress.push({ index: entry.index, name: entry.name, charsAccumulated: entry.args.length });
               }
             }
             toolCallBuffers.set(index, entry);
@@ -588,13 +598,14 @@ export class CompatClient {
   }
 
   /**
-   * 交给模型服务的图：网址形式的经网络服务取回、内联成 data URL（见 fetchImageAsDataUrl），取不到的丢掉并告警，其余照原样。
+   * 图片地址去掉首尾空白，跳过空地址和空的 base64 数据。网址经网络服务取回并内联成 data URL，取不到的丢掉并告警。
    * 取图随请求中止。组装完整请求后再按 requireImages 检查图片总数。
    */
   private async inlineImages(images: string[], request: ChatModelRequest): Promise<string[]> {
     const inlined = await Promise.all(
-      images.map(async image => {
-        if (!image.trim() || /^data:[^,]*;base64,\s*$/i.test(image)) return undefined;
+      images.map(async raw => {
+        const image = raw.trim();
+        if (!image || /^data:[^,]*;base64,$/i.test(image)) return undefined;
         if (!/^https?:\/\//i.test(image)) return image;
         try {
           return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, requestSignal(request, this.activation));

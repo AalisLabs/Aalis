@@ -47,6 +47,19 @@ describe('plugin-memory-summary: 摘要输入与模型历史共用正文', () =>
     expect(conversationOf(await compress())).toBe(`用户: (空)\n助手: ${envelope}\n助手:  普通回复 \n助手: (空)`);
   });
 
+  it('通知与工具结果只有空白时都标明为空', async () => {
+    const { compress } = await setup([
+      { role: 'notice', content: ' ' },
+      {
+        role: 'assistant',
+        content: null,
+        toolCalls: [{ id: 'c', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+      },
+      { role: 'tool', toolCallId: 'c', content: ' ' },
+    ]);
+    expect(conversationOf(await compress())).toBe('通知: (空)\n助手: 调用 lookup({})\n工具结果(lookup): (空)');
+  });
+
   it('工具调用前言取存下的原文，去掉首尾空白，只有空白时省略，参数截到 200 字', async () => {
     const envelope = JSON.stringify({ reply: '先查一下', mood: '专注' });
     const args = JSON.stringify({ query: '天气'.repeat(120) });

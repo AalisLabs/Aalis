@@ -1,11 +1,12 @@
 import { Buffer } from 'node:buffer';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
@@ -17,12 +18,7 @@ import { registerNetwork } from '../fixtures/network.js';
 // 拒绝，不告警。桩 fetch 记下请求体与取过的网址，不连任何服务（网络服务的出站同样落到桩上）
 // ════════════════════════════════════════════════════════════
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { apps } = providerFixture();
 
 const IMAGE = 'data:image/png;base64,iVBORw0KGgo=';
 const JPEG = 'data:image/jpeg;base64,/9j/4AAQ';

@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -13,12 +14,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // fetch 用替身，不连本机的 Ollama。
 // ════════════════════════════════════════════════════════════
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { apps } = providerFixture();
 
 /** 桩 fetch：报一个能听音频的模型；兼容接口的请求体记进 sent，回一句话 */
 async function start(

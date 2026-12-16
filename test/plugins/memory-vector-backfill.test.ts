@@ -118,7 +118,7 @@ function fakeMemory() {
 }
 
 /** 向量库：条目只记元数据 */
-function fakeStore({ deleteByFilter = true }: { deleteByFilter?: boolean } = {}) {
+function fakeStore({ deleteByFilter = true }: { deleteByFilter?: boolean }) {
   const entries: Array<Record<string, unknown>> = [];
   const service = {
     async add(_vector: number[], metadata: Record<string, unknown>) {
@@ -247,7 +247,7 @@ async function start(f: Fakes, opts: { sessions?: string[]; indexing?: Record<st
         incoming: { content: message.content ?? '', sessionId, platform: 'onebot' },
         archivedMessage: message,
       }),
-    announceReply: (message: Rec, sessionId = S) => bus.emit('assistant:message:archived', { sessionId, message }),
+    announceReply: (message: Rec) => bus.emit('assistant:message:archived', { sessionId: S, message }),
     async inbound(message: Rec, sessionId = S) {
       await archive.write(message, sessionId);
       await archive.announceInbound(message, sessionId);

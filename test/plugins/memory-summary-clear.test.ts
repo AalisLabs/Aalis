@@ -3,7 +3,8 @@ import type { HookContextMap } from '../../packages/api-hooks/src/index.js';
 import { LLMCapabilities, type LLMModel } from '../../packages/api-llm/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { endTurn, setupSummary } from '../fixtures/memory-summary.js';
+import { endTurn, fakeSummaryLLM, setupSummary } from '../fixtures/memory-summary.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 摘要是归档消息的压缩：清消息历史（context）时一并清掉，否则每轮仍注入「之前对话的摘要」，
@@ -26,7 +27,7 @@ async function world() {
     return data.results;
   }
   const has = async (s: string) => (await env.memory.getMetadata('summary', s)) !== undefined;
-  return { clear, has };
+  return { clear, has, memory: env.memory };
 }
 
 it('清理没有在途任务的会话不会留下会话编号', async () => {
@@ -55,6 +56,17 @@ describe('plugin-memory-summary: 摘要随 context 清理', () => {
       expect(await has('s1'), JSON.stringify(types)).toBe(false);
       expect(await has('s2'), JSON.stringify(types)).toBe(true);
     }
+  });
+
+  it('单独清理摘要时，活跃消息与归档消息都保留', async () => {
+    const { clear, has, memory } = await world();
+    await memory.saveMessage('s1', { role: 'user', content: '归档', timestamp: 1 });
+    await memory.saveMessage('s1', { role: 'user', content: '活跃', timestamp: 2 });
+    await memory.archiveSpan('s1', { count: 1, keep: [] });
+    await clear('session', ['summary']);
+    expect(await has('s1')).toBe(false);
+    expect((await memory.getHistory('s1')).map(m => m.content)).toEqual(['活跃']);
+    expect((await memory.getFullHistory('s1')).map(m => m.content)).toEqual(['归档', '活跃']);
   });
 
   it('全局：context 删全部摘要', async () => {
@@ -198,5 +210,133 @@ describe('plugin-memory-summary: 清理与在途摘要', () => {
     await clearing;
     const { summary } = await finish();
     expect(summary).toBeUndefined();
+  });
+});
+
+describe('清理历史前后都收住在途压缩', () => {
+  async function prepare(model?: LLMModel) {
+    const { app, host, memory, compression } = await setupSummary({}, model);
+    apps.push(app);
+    await memory.saveMetadata('summary', 's', { summary: '上一份摘要' });
+    const compress = () => compression.compress('s', { reason: 'manual' });
+    const clear = async (downstream: () => Promise<void>) => {
+      const results: HookContextMap['memory:clear']['results'] = [];
+      await host.hooks.use.run(
+        'memory:clear',
+        { scope: 'session', types: ['context'], sessionId: 's', results },
+        downstream,
+      );
+      expect(results).toContainEqual(expect.objectContaining({ type: 'summary', success: true }));
+    };
+    return { memory, compress, clear };
+  }
+
+  it('只有摘要没有消息时，下游清完历史后才删除已有摘要', async () => {
+    const { memory, clear } = await prepare();
+    const downstream = vi.fn(async () => {
+      expect(await memory.countHistory('s')).toBe(0);
+      expect(await memory.getMetadata('summary', 's')).toMatchObject({ summary: '上一份摘要' });
+    });
+    await clear(downstream);
+    expect(downstream).toHaveBeenCalledOnce();
+    expect(await memory.getMetadata('summary', 's')).toBeUndefined();
+  });
+
+  it('清理期间新启动并先完成的压缩，清理返回后不留下任何摘要或消息', async () => {
+    const { memory, compress, clear } = await prepare();
+    await memory.saveMessage('s', { role: 'user', content: '正文' });
+    await clear(async () => {
+      await compress();
+      await memory.clearSession('s');
+    });
+    expect(await memory.getFullHistory('s')).toEqual([]);
+    expect(await memory.getMetadata('summary', 's')).toBeUndefined();
+  });
+
+  it.each(['清理前', '清理中'])('%s启动的压缩在清理结束后返回，不能写入或回滚出上一份摘要', async when => {
+    const gate = deferred();
+    const fake = fakeSummaryLLM({
+      reply: async () => {
+        await gate.promise;
+        return '新摘要';
+      },
+    });
+    const { memory, compress, clear } = await prepare(fake.model);
+    await memory.saveMessage('s', { role: 'user', content: '正文' });
+    const save = vi.spyOn(memory, 'saveMetadata');
+    let work: Promise<void> | undefined;
+    const start = async () => {
+      work = compress();
+      await expect.poll(() => fake.requests.length).toBe(1);
+    };
+    if (when === '清理前') await start();
+    try {
+      await clear(async () => {
+        if (when === '清理中') await start();
+        await memory.clearSession('s');
+      });
+    } finally {
+      gate.resolve();
+    }
+    await expect(work).rejects.toThrow('压缩期间会话被清空');
+    expect(save).not.toHaveBeenCalled();
+    expect(await memory.getMetadata('summary', 's')).toBeUndefined();
+  });
+
+  it.each([
+    ['清理前', '读快照'],
+    ['清理中', '读快照'],
+    ['清理前', '写摘要'],
+    ['清理中', '写摘要'],
+  ])('%s开始%s，清理等本次读写收住，作废的快照不再提交', async (when, phase) => {
+    const fake = fakeSummaryLLM();
+    const { memory, compress, clear } = await prepare(fake.model);
+    await memory.saveMessage('s', { role: 'user', content: '正文' });
+    const gate = deferred(),
+      entered = deferred();
+    const pause = async () => {
+      entered.resolve();
+      await gate.promise;
+    };
+    const write = memory.saveMetadata.bind(memory);
+    const saves = vi.spyOn(memory, 'saveMetadata');
+    if (phase === '读快照') {
+      const read = memory.getHistory.bind(memory);
+      vi.spyOn(memory, 'getHistory').mockImplementationOnce(async (...args) => {
+        const snapshot = await read(...args);
+        await pause();
+        return snapshot;
+      });
+    } else {
+      saves.mockImplementationOnce(async (...args) => {
+        await pause();
+        return write(...args);
+      });
+    }
+    let work: Promise<void> | undefined;
+    let downstream = false,
+      finished = false;
+    if (when === '清理前') {
+      work = compress();
+      await entered.promise;
+    }
+    const clearing = clear(async () => {
+      downstream = true;
+      if (when === '清理中') work = compress();
+      await entered.promise;
+      await memory.clearSession('s');
+    }).then(() => {
+      finished = true;
+    });
+    await entered.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    const beforeRelease = { downstream, finished };
+    gate.resolve();
+    await Promise.all([clearing, expect(work).rejects.toThrow('压缩期间会话被清空')]);
+    expect(beforeRelease).toEqual({ downstream: when === '清理中', finished: false });
+    expect(saves).toHaveBeenCalledTimes(phase === '读快照' ? 0 : 1);
+    expect(fake.requests).toHaveLength(phase === '读快照' ? 0 : 1);
+    expect(await memory.getFullHistory('s')).toEqual([]);
+    expect(await memory.getMetadata('summary', 's')).toBeUndefined();
   });
 });

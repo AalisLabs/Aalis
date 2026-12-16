@@ -23,14 +23,14 @@ const msg = (role: Message['role'], content: string, ts?: number): Message => ({
   timestamp: ts,
 });
 
-describe('plugin-memory-inmemory', () => {
-  let app: App;
-  let mem: MemoryService;
-  beforeEach(async () => {
-    ({ app, mem } = await boot());
-  });
-  afterEach(() => app.stop());
+let app: App;
+let mem: MemoryService;
+beforeEach(async () => {
+  ({ app, mem } = await boot());
+});
+afterEach(() => app.stop());
 
+describe('plugin-memory-inmemory', () => {
   it('saveMessage + getHistory', async () => {
     await mem.saveMessage('s1', msg('user', 'hello'));
     await mem.saveMessage('s1', msg('assistant', 'hi'));
@@ -130,13 +130,6 @@ describe('plugin-memory-inmemory', () => {
 // ════════════════════════════════════════════════════════════
 
 describe('plugin-memory-inmemory: metadata 契约', () => {
-  let app: App;
-  let mem: MemoryService;
-  beforeEach(async () => {
-    ({ app, mem } = await boot());
-  });
-  afterEach(() => app.stop());
-
   it('listMetadata 带出 updatedAt，且写入后会推进', async () => {
     const before = Date.now();
     await mem.saveMetadata('ns', 'k1', { v: 1 });
@@ -180,13 +173,6 @@ describe('plugin-memory-inmemory: metadata 契约', () => {
 });
 
 describe('plugin-memory-inmemory: 消息与元数据的存取', () => {
-  let app: App;
-  let mem: MemoryService;
-  beforeEach(async () => {
-    ({ app, mem } = await boot());
-  });
-  afterEach(() => app.stop());
-
   it('存的是深拷贝：事后改原对象不污染存储', async () => {
     const src: Record<string, unknown> = { v: 'original' };
     await mem.saveMetadata('ns', 'k', src);

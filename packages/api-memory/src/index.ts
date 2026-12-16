@@ -125,6 +125,7 @@ export function isStoredMessage(m: unknown): m is Message & { timestamp: number 
     (typeof m.content === 'string' || m.content === null) &&
     [m.kind, m.reasoningContent, m.toolCallId, m.name].every(optionalString) &&
     (m.metadata === undefined || isRecord(m.metadata)) &&
+    (m.images === undefined || (Array.isArray(m.images) && m.images.every(image => typeof image === 'string'))) &&
     (m.segments === undefined || (Array.isArray(m.segments) && m.segments.every(segment))) &&
     (m.toolCalls === undefined ||
       (Array.isArray(m.toolCalls) &&
@@ -207,8 +208,8 @@ export interface MemoryService {
    * - count 与 keep 的元素都是非负整数（调用方保证），count 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。
    *   keep 里落在这一段之外的下标不起作用，重复的下标与一个相同。
    * - verify 在后端选定这段活跃记录时同步核对，抛错则不归档。核对与写入使用同一组记录，插入不会挤掉选中的消息。
-   * - 一次调用的原子性按后端分档（与 commitMetadata 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次
-   *   updateMany，不是事务，中途出错时可能只归档了一部分。
+   * - sqlite 与 inmemory 全成或全不成。mongodb 的 updateMany 可能只归档一部分。files 先追加归档文件，
+   *   替换活跃文件失败时尝试截回追加前的长度。两步之间崩溃或截回失败时，两份文件可能都有同一条消息。
    * - 归档的消息不再进 getHistory；getFullHistory 照样有，按原来的顺序（留下的与归档的照时间交错）。
    */
   archiveSpan(

@@ -181,8 +181,8 @@ type AnthropicConfig = ConfigOf<typeof configSchema>;
 // ===== 消息 =====
 
 /** 一段文字写成的文本块；空白的不写（请求里空白的文本块会被拒） */
-const textBlocks = (text: string | null | undefined): BetaTextBlockParam[] =>
-  text?.trim() ? [{ type: 'text', text }] : [];
+const textBlocks = (text: string | null | undefined, prefix = ''): BetaTextBlockParam[] =>
+  text?.trim() ? [{ type: 'text', text: prefix + text }] : [];
 
 /** 工具参数解析成对象：解析不了或不是对象时 {}，与调用方把坏参数换成 {} 的做法一致 */
 function inputOf(args: string): Record<string, unknown> {
@@ -440,7 +440,9 @@ class AnthropicClient {
           break;
         case 'message_delta':
           addUsage(event.usage);
+          if (snapshot) yield { usage: snapshot };
           stopReason = event.delta.stop_reason ?? stopReason;
+          if (stopReason !== null && typeof stopReason !== 'string') throw incompleteStream();
           stopDetails = event.delta.stop_details ?? stopDetails;
           break;
         case 'content_block_start': {
@@ -485,10 +487,16 @@ class AnthropicClient {
         case 'content_block_delta': {
           const block = open.get(event.index);
           const { delta } = event;
-          if (delta.type === 'text_delta' && block?.type === 'text') yield* append(block, delta.text);
-          else if (delta.type === 'thinking_delta' && block?.type === 'thinking') yield* append(block, delta.thinking);
-          else if (delta.type === 'signature_delta' && block?.type === 'thinking') block.signature += delta.signature;
-          else if (delta.type === 'input_json_delta') {
+          if (delta.type === 'text_delta') {
+            if (block?.type !== 'text') throw incompleteStream();
+            yield* append(block, delta.text);
+          } else if (delta.type === 'thinking_delta') {
+            if (block?.type !== 'thinking') throw incompleteStream();
+            yield* append(block, delta.thinking);
+          } else if (delta.type === 'signature_delta') {
+            if (block?.type !== 'thinking' || typeof delta.signature !== 'string') throw incompleteStream();
+            block.signature += delta.signature;
+          } else if (delta.type === 'input_json_delta') {
             if (block?.type !== 'tool_use' || typeof delta.partial_json !== 'string') throw incompleteStream();
             if (!delta.partial_json) break;
             tools.get(block)!.json += delta.partial_json;
@@ -635,7 +643,7 @@ class AnthropicClient {
           [...textBlocks(m.content), ...(m.images?.length ? await this.imageBlocks(m.images, request) : [])],
         ];
       default:
-        return ['user', m.content?.trim() ? textBlocks(`[系统提示]\n${m.content}`) : []];
+        return ['user', textBlocks(m.content, '[系统提示]\n')];
     }
   }
 

@@ -76,6 +76,9 @@ export function createProgress(deps: ProgressDeps) {
   let loading: Promise<boolean | undefined> | undefined;
   let floor = Number.POSITIVE_INFINITY;
 
+  const covered = (id: string, state: SessionProgress | undefined, timestamp: number) =>
+    timestamp <= Math.max(persisted.get(id) ?? -Infinity, state?.scanned ?? -Infinity);
+
   function stateOf(sessionId: string): SessionProgress {
     let state = sessions.get(sessionId);
     if (!state) {
@@ -90,13 +93,13 @@ export function createProgress(deps: ProgressDeps) {
     loading ??= (async () => {
       const stored = (await mem.getMetadata(FLOOR_NAMESPACE, FLOOR_KEY))?.at;
       if (signal.aborted) return;
-      if (typeof stored === 'number') floor = stored;
+      if (isTimestamp(stored)) floor = stored;
       else {
         floor = Date.now();
         await mem.saveMetadata(FLOOR_NAMESPACE, FLOOR_KEY, { at: floor });
       }
       for (const { key, data } of await mem.listMetadata(PROGRESS_NAMESPACE)) {
-        if (typeof data.upTo === 'number') persisted.set(key, data.upTo);
+        if (isTimestamp(data.upTo)) persisted.set(key, data.upTo);
       }
       const replay = deps.canReplace();
       if (!replay) logger.warn('向量存储不支持按条件删除，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常');
@@ -231,13 +234,16 @@ export function createProgress(deps: ProgressDeps) {
         await ensureScan(id, stateOf(id));
       }
     },
+    /** 实时事件只等进度读回，不等全部存量补收。 */
+    get loaded() {
+      return loading;
+    },
     /** 已补收的区间不再逐条记键。扫描还在读这一页时，实时消息先接手就由扫描跳过。 */
     live(sessionId: string, timestamp: number | undefined) {
       const state = sessions.get(sessionId);
-      if (!state || timestamp === undefined) return true;
-      if (state.arrived.delete(timestamp)) return true;
-      if (state.scanned !== undefined && timestamp <= state.scanned) return false;
-      if (state.skipped && timestamp < (state.firstWritten ?? Infinity)) {
+      if (timestamp === undefined || state?.arrived.delete(timestamp)) return true;
+      if (covered(sessionId, state, timestamp)) return false;
+      if (state?.skipped && timestamp < (state.firstWritten ?? Infinity)) {
         state.skipped.add(timestamp);
         state.pending.add(timestamp);
         state.last = Math.max(state.last, timestamp);
@@ -302,7 +308,7 @@ export function createProgress(deps: ProgressDeps) {
       if (deps.indexable(message)) {
         state.pending.add(timestamp);
         // 清空之后，判定才结束的入站可能以原来的时间戳重新写入。
-        if (state.scanned !== undefined && timestamp <= state.scanned) state.arrived.add(timestamp);
+        if (covered(sessionId, state, timestamp)) state.arrived.add(timestamp);
       }
       void ensureScan(sessionId, state);
       record(sessionId, state);

@@ -5,7 +5,7 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 // 从某一刻起往后读（画像与关系图的提取窗口）：那一刻起的全部，连同它之前最近几条作上文；读的是含归档的完整历史，
 // 不够时读的条数加倍再读
 
-const said = (n: number, role: Message['role'] = 'user'): Message => ({ role, content: `#${n}`, timestamp: n });
+const said = (n: number): Message => ({ role: 'user', content: `#${n}`, timestamp: n });
 const upTo = (n: number) => Array.from({ length: n }, (_, i) => said(i + 1));
 const isUser = (m: Message) => m.role === 'user';
 const contents = (messages: Message[]) => messages.map(m => m.content);

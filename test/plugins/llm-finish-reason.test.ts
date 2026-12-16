@@ -1,18 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   type ChatModelRequest,
   type ChatResponse,
   finishReasonOf,
   type LLMModel,
-  llm,
 } from '../../packages/api-llm/src/index.js';
-import { App, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 
 // ════════════════════════════════════════════════════════════
 // 回复的结束原因：服务商报了才有，stop、length、tool_calls、content_filter 照原样，别的原样值记 other，没报就不带
@@ -21,12 +18,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 带音频走兼容接口时读 finish_reason。不连任何服务
 // ════════════════════════════════════════════════════════════
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { start } = providerFixture();
 
 /** 服务商报的原样值 → 回复上的结束原因；undefined 表示这次回复里没有这个字段 */
 const CASES: Array<[string | undefined, ChatResponse['finishReason']]> = [
@@ -81,17 +73,6 @@ function stubOllama(reason: string | undefined): void {
   }) as typeof fetch;
 }
 
-async function modelOf(plugin: PluginDefinition, config: Record<string, unknown>): Promise<LLMModel> {
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  await registerNetwork(app);
-  apps.push(app);
-  await app.plugins.register(plugin, config);
-  const model = app.bind({ llm }).llm.list()[0]?.use;
-  if (!model) throw new Error('没有登记出模型');
-  return model;
-}
-
 /** 非流式与流式各发一遍：回复上的与 done 那一段上的结束原因 */
 async function reasons(model: LLMModel, request: ChatModelRequest) {
   const response = await model.chat(request);
@@ -108,26 +89,26 @@ const AUDIO: ChatModelRequest = {
 describe('回复的结束原因', () => {
   it.each(CASES)('OpenAI：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('gpt-4o', raw);
-    const model = await modelOf(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
-    expect(await reasons(model, TEXT)).toEqual({ chat: expected, stream: [expected] });
+    const { model } = await start(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
+    expect(await reasons(model('gpt-4o'), TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
   it.each(CASES)('DeepSeek：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('deepseek-chat', raw);
-    const model = await modelOf(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
-    expect(await reasons(model, TEXT)).toEqual({ chat: expected, stream: [expected] });
+    const { model } = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+    expect(await reasons(model('deepseek-chat'), TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
   it.each(CASES)('Ollama /api/chat：done_reason %s → %s', async (raw, expected) => {
     stubOllama(raw);
-    const model = await modelOf(ollamaPlugin, { baseUrl: 'http://zz-ollama.invalid' });
-    expect(await reasons(model, TEXT)).toEqual({ chat: expected, stream: [expected] });
+    const { model } = await start(ollamaPlugin, { baseUrl: 'http://zz-ollama.invalid' });
+    expect(await reasons(model('zz-model:1'), TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
   it.each(CASES)('Ollama 带音频走兼容接口：finish_reason %s → %s', async (raw, expected) => {
     stubOllama(raw);
-    const model = await modelOf(ollamaPlugin, { baseUrl: 'http://zz-ollama.invalid' });
-    expect(await reasons(model, AUDIO)).toEqual({ chat: expected, stream: [expected] });
+    const { model } = await start(ollamaPlugin, { baseUrl: 'http://zz-ollama.invalid' });
+    expect(await reasons(model('zz-model:1'), AUDIO)).toEqual({ chat: expected, stream: [expected] });
   });
 
   /** 两个 OpenAI 兼容的插件：流式的末帧按给的帧回，模型列表一个模型 */
@@ -139,9 +120,9 @@ describe('回复的结束原因', () => {
   async function streamedReasons(plugin: PluginDefinition, modelId: string, response: () => Response) {
     globalThis.fetch = (async (input: RequestInfo | URL) =>
       String(input).endsWith('/models') ? Response.json({ data: [{ id: modelId }] }) : response()) as typeof fetch;
-    const model = await modelOf(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+    const { model } = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     const done: Array<ChatResponse['finishReason']> = [];
-    for await (const chunk of model.chatStream?.(TEXT) ?? []) if (chunk.done) done.push(chunk.finishReason);
+    for await (const chunk of model(modelId).chatStream?.(TEXT) ?? []) if (chunk.done) done.push(chunk.finishReason);
     return done;
   }
 

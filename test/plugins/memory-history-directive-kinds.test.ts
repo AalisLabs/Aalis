@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
@@ -11,7 +11,7 @@ import { type Message, WellKnownKinds } from '../../packages/schema-message/src/
 import { registerHubs } from '../fixtures/hubs.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { recordToolCalls } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -31,9 +31,6 @@ const PILOT = 'onebot:10000:group:20001';
 const HOST_NOTICE = '报告任务占位已完成，宿主通知正文占位';
 const DELEGATION = '代发任务指令占位';
 const PLAIN_NOTICE = '群友占位戳了戳你';
-
-/** 记下的处理函数：上下文没写这一轮的人的按一条消息的口径补上（toolContext） */
-type ToolHandler = (args: Record<string, unknown>, ctx: RequestDraft) => Promise<string>;
 
 const apps: App[] = [];
 
@@ -73,16 +70,8 @@ async function setup() {
   ];
   for (const message of seeds) await memory.saveMessage(PILOT, message);
 
-  const toolHandlers = new Map<string, ToolHandler>();
-  host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: RegisteredTool['handler'] }) => {
-      toolHandlers.set(tool.definition.function.name, async (args, ctx) =>
-        String(await tool.handler(args, toolContext(ctx))),
-      );
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers: toolHandlers, service } = recordToolCalls();
+  host.provide.use(tools, service);
   await app.plugins.register(sessionManagerPlugin);
   // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
   await app.plugins.register(sessionValuesPlugin({}));

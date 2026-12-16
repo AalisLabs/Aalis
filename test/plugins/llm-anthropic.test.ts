@@ -416,7 +416,7 @@ describe('回复', () => {
 
     const chunks = await collect(handle, ASK);
 
-    expect(chunks.filter(chunk => chunk.contentDelta).map(chunk => chunk.contentDelta)).toEqual(['你', '好']);
+    expect(chunks.map(chunk => chunk.contentDelta)).toEqual(['你', '好', undefined]);
     expect(doneOf(chunks)).toMatchObject({ done: true, finishReason: 'stop' });
     expect(chunks.at(-1)?.done).toBe(true);
   });

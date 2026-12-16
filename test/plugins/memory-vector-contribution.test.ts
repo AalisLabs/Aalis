@@ -7,7 +7,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import type { VectorSearchResult, VectorStoreService } from '../../packages/api-vectorstore/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
@@ -24,7 +24,7 @@ import {
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
-import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { recordToolCalls } from '../fixtures/tool-call.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
@@ -52,8 +52,12 @@ function makeEmbedder(embedImpl?: (text: string, options?: EmbeddingRequestOptio
   return { calls, service };
 }
 
-function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean } = {}) {
-  const calls = { search: 0, size: 0 };
+async function waitForEntries(entries: readonly unknown[], count: number) {
+  for (let i = 0; i < 50 && entries.length < count; i++) await new Promise(r => setTimeout(r, 20));
+}
+
+function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean }) {
+  const calls = { search: 0 };
   /** 记录最近一次 search 的真实入参，供断言「embed 产物确实送进了检索」与候选池放大逻辑 */
   const last: { query?: number[]; topK?: number } = {};
   /** 索引侧写入记录（供「proactive 伪 incoming 不入库」等断言） */
@@ -70,7 +74,6 @@ function makeStore(hits: VectorSearchResult[], opts: { searchThrows?: boolean } 
       return hits.slice(0, topK);
     },
     async size(): Promise<number> {
-      calls.size++;
       return hits.length;
     },
     async clear(): Promise<void> {
@@ -158,16 +161,8 @@ async function setup(opts: SetupOptions = {}) {
   host.provide.use(vectorstore, store.service);
   // 假 tools 服务：捕获 memory_recall 注册（工具有自己的参数收紧与输出组装，需独立钉住）。调用方的上下文按 toolContext 补上
   // 这一轮的人与取用判定
-  const toolHandlers = new Map<string, (args: Record<string, unknown>, request: RequestDraft) => Promise<string>>();
-  host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: RegisteredTool['handler'] }) => {
-      toolHandlers.set(tool.definition.function.name, async (args, request) =>
-        String(await tool.handler(args, toolContext(request))),
-      );
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { handlers: toolHandlers, service } = recordToolCalls();
+  host.provide.use(tools, service);
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}));
 
@@ -632,7 +627,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     });
     await emitArchived({ content: '真人发言', sessionId: 's1', platform: 'onebot', userId: 'u1' });
     // 索引走异步队列，轮询等待首条落库（FIFO 保证此时前面全部伪 incoming 已被处理过）
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(store.added.map(m => m.content)).toEqual(['真人发言']);
   });
 
@@ -682,17 +677,17 @@ describe('检索词取这一轮各条输入的归档正文', () => {
     expect(embedder.calls).toEqual(['[甲(u1)]: 第一句\n[乙(u2)]: 第二句']);
   });
 
-  it('相接之后超过上限：从最早的一条丢起', async () => {
+  it.each([1999, 2000, 3000])('拼接时换行占一个字符，最早一条长度为 %i 时按整条裁剪', async length => {
     const { assembly, embedder } = await setup({
       hits: [hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '旧记忆' })],
     });
-    const early = 'a'.repeat(3000);
+    const early = 'a'.repeat(length);
     const late = 'b'.repeat(2000);
     await assemblePromptContributions(assembly, { messages: baseMessages(), sessionId: 's-cur' }, [
       turnInput({}, archivedAs(early)),
       turnInput({}, archivedAs(late)),
     ]);
-    expect(embedder.calls).toEqual([late]);
+    expect(embedder.calls).toEqual([length === 1999 ? `${early}\n${late}` : late]);
   });
 
   it('输入都没有归档（没有存档插件、空闲开话题）：不检索', async () => {
@@ -745,7 +740,7 @@ describe('索引文本 = 归档文本', () => {
       },
       archivedMessage: { role: 'user', content: archivedText, timestamp: BASE_TS + 7 },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     // embed 文本就是归档文本：不二次加前缀（archive 已加），描述必须在向量空间里
     expect(embedder.calls).toEqual([archivedText]);
     expect(store.added).toHaveLength(1);
@@ -769,7 +764,7 @@ describe('索引侧取存档记下的说话事实', () => {
         metadata: { [WellKnownMetadataKeys.SenderLabel]: '甲(u1)', [WellKnownMetadataKeys.Mentions]: ['u2'] },
       },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(store.added).toHaveLength(1);
     expect(store.added[0].mentions).toEqual(['u2']);
     expect(store.added[0][WellKnownMetadataKeys.SenderLabel]).toBe('甲(u1)');
@@ -783,7 +778,7 @@ describe('索引侧取存档记下的说话事实', () => {
       incoming: { content: '你好', sessionId: 's1', platform: 'webui', userId: 'u1' },
       archivedMessage: { role: 'user', content: '你好', timestamp: BASE_TS },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(store.added).toHaveLength(1);
     expect(store.added[0]).not.toHaveProperty(WellKnownMetadataKeys.SenderLabel);
   });
@@ -796,7 +791,7 @@ describe('索引侧取存档记下的说话事实', () => {
       sessionId: 's1',
       message: { role: 'assistant', content: reply, timestamp: BASE_TS, metadata: { userId: 'bot1' } },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(store.added.map(m => m.mentions)).toEqual([['u2']]);
     expect(extractMentions(reply)).toEqual(['u2']);
   });
@@ -821,7 +816,7 @@ describe('索引文本长度上限', () => {
       incoming: { content: 'x', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: boundaryBody, timestamp: BASE_TS + 1 },
     });
-    for (let i = 0; i < 50 && store.added.length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 2);
     expect(store.added).toHaveLength(2);
     expect(embedder.calls[0].length).toBe(4000);
     expect(embedder.calls[0].startsWith('[u1]: 看下这个配置')).toBe(true);
@@ -851,7 +846,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
         metadata: { userId: 'bot1', nickname: 'Aalis', groupName: '测试群', groupId: '2', sessionType: 'group' },
       },
     });
-    for (let i = 0; i < 50 && store.added.length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 2);
     expect(store.added.map(m => [m.role, m.content])).toEqual([
       ['user', '对方的话'],
       ['assistant', '我自己的回复'],
@@ -877,7 +872,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
         },
       });
     }
-    for (let i = 0; i < 50 && store.added.length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 2);
     expect(store.added.map(m => m.platform)).toEqual(['webui', 'webui']);
   });
 
@@ -900,7 +895,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
       timestamp: BASE_TS + 2,
       metadata: { userId: 'bot1', nickname: 'Aalis' },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(store.added.map(m => [m.role, m.content])).toEqual([['assistant', '承诺明天提醒你']]);
   });
 
@@ -1103,7 +1098,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
         metadata: { userId: 'bot1', nickname: 'Aalis', ...VISIBLE },
       },
     });
-    for (let i = 0; i < 50 && store.added.length === 0; i++) await new Promise(r => setTimeout(r, 20));
+    await waitForEntries(store.added, 1);
     expect(embedder.calls).toEqual(['[Aalis(bot1)]: 信封里的回复']);
     expect(store.added.map(m => m.content)).toEqual(['信封里的回复']);
   });

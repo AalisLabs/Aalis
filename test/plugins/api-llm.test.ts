@@ -15,6 +15,7 @@ import {
   splitReasoning,
   thinkingLevelsOf,
 } from '../../packages/api-llm/src/index.js';
+import { parseModelCapabilities } from '../../packages/api-llm/src/provider.js';
 import { readFieldValue } from '../../packages/schema-config/src/index.js';
 import { isTextError, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
@@ -34,7 +35,15 @@ describe('chatModelPicker', () => {
   });
 });
 
+it('单模型能力按逗号拆分，去掉首尾空白和空项', () => {
+  expect(parseModelCapabilities('m: chat, , vision,').get('m')).toEqual(['chat', 'vision']);
+});
+
 describe('estimateTextTokens', () => {
+  it('单个非中日韩字符也计入估算', () => {
+    expect(estimateTextTokens('a')).toBe(1);
+  });
+
   it('纯 ASCII：约 3.5 字符 / token', () => {
     const t = estimateTextTokens('hello world this is a test');
     // 26 字符 / 3.5 ≈ 8

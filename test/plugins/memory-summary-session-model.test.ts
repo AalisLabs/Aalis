@@ -338,3 +338,38 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect(s.summaryLLM.requests).toHaveLength(1);
   });
 });
+
+it('上文只含同一时间戳的初稿时，普通压缩收到补写后的正文', async () => {
+  const s = await setup({ config: { compressWithSessionModel: true, summaryBudgetRatio: 0 } });
+  const history = await s.seed([{ role: 'assistant', content: '图片' }]);
+  s.stub.inRequest = () => history;
+  await s.host.memory.use.replaceMessageAt(s.session.id, BASE_TIMESTAMP, '图片，识别内容为青铜器', {});
+  await s.compress();
+  expect(s.composed).toHaveLength(0);
+  expect(s.sessionLLM.text()).toContain('青铜器');
+  expect(await s.active()).toEqual([expect.objectContaining(MARKER)]);
+});
+
+it('请求正文带时间标注时，未改写的用户消息仍在上文里', async () => {
+  const s = await setup({ config: { compressWithSessionModel: true } });
+  await s.conversation(1);
+  s.stub.inRequest = ([m]) => [{ ...m, content: `(2001/1/2 03:04) ${m.content}` }];
+  await s.compress();
+  expect(s.composed).toHaveLength(1);
+});
+
+it('上文里工具调用相同但结果已改写时，整个工具回合交给普通压缩', async () => {
+  const s = await setup({ config: { compressWithSessionModel: true } });
+  const history = await s.seed([
+    {
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'c', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+    },
+    { role: 'tool', toolCallId: 'c', content: '改写后结果' },
+  ]);
+  s.stub.inRequest = () => [history[0], { ...history[1], content: '初稿' }];
+  await s.compress();
+  expect(s.composed).toEqual([]);
+  expect(s.sessionLLM.text()).toContain('改写后结果');
+});

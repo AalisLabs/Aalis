@@ -1,6 +1,6 @@
 // biome-ignore lint/style/noRestrictedImports: 新消息与归档在文件末尾追加，消息按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写同目录的临时文件再换上，存储服务没有这些；位置向存储服务要
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   type ArchiveVerifier,
   type HistoryEntry,
@@ -8,11 +8,9 @@ import {
   isStoredMessage,
   last,
   type MemoryService,
-  type MetadataEntry,
   type MetadataOp,
   memory,
   queryLimit,
-  type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
   recentQuery,
   replaceLiteral,
@@ -142,8 +140,10 @@ async function stampFile(file: string): Promise<Stamp | undefined> {
  * 交回换上的文件的身份，在改名之前取（改名不动 inode、大小与修改时间）：改名成了就是换上了，之后没有会出错的步骤
  */
 async function replaceFile(file: string, content: string | Buffer): Promise<Stamp | undefined> {
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const dir = dirname(file);
+  await mkdir(dir, { recursive: true });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(basename(file)));
+  const tmp = join(dir, `${Buffer.from(digest).toString('hex')}.tmp`);
   await writeFile(tmp, content);
   const stamp = stampOf(await stat(tmp));
   await rename(tmp, file);
@@ -286,34 +286,33 @@ class LineIndex {
     if (built && sameStamp(built.stamp, stamp)) return built;
     const rows: Row[] = [];
     let n = 1;
-    /** 第 n 行：bytes 里 from 到 to（不含换行），在文件里起于 start */
-    const take = (bytes: Buffer, from: number, to: number, start: number) => {
-      const entry = parseLine(bytes.subarray(from, to), file, n);
-      if (entry) rows.push(rowOf(file, entry, start, start + to - from));
-      n++;
+    const pending: Buffer[] = [];
+    let start = 0;
+    const take = () => {
+      const bytes = pending.length === 1 ? pending[0] : Buffer.concat(pending);
+      pending.length = 0;
+      const entry = parseLine(bytes, file, n++);
+      if (entry) rows.push(rowOf(file, entry, start, start + bytes.length));
+      start += bytes.length + 1;
     };
     const handle = await ifPresent(open(file, 'r'));
     if (handle) {
       try {
         // 一块块读，不把整个文件读进内存：块里的完整行逐行解析，块末没完的一行拷出来接上下一块
         const chunk = Buffer.allocUnsafe(LOAD_CHUNK);
-        let pending = Buffer.alloc(0);
-        let at = 0;
         for (;;) {
           const { bytesRead: read } = await handle.read(chunk, 0, LOAD_CHUNK, null);
           if (!read) break;
-          const bytes =
-            pending.length > 0 ? Buffer.concat([pending, chunk.subarray(0, read)]) : chunk.subarray(0, read);
+          const bytes = chunk.subarray(0, read);
           let from = 0;
           for (let newline = bytes.indexOf(0x0a); newline >= 0; newline = bytes.indexOf(0x0a, from)) {
-            take(bytes, from, newline, at + from);
+            pending.push(bytes.subarray(from, newline));
+            take();
             from = newline + 1;
           }
-          at += from;
-          pending = Buffer.from(bytes.subarray(from));
+          if (from < read) pending.push(Buffer.from(bytes.subarray(from)));
         }
-        // 文件末尾没有换行的最后一行
-        if (pending.length > 0) take(pending, 0, pending.length, at);
+        if (pending.length) take();
       } finally {
         await handle.close();
       }
@@ -417,6 +416,14 @@ function afterAppend(
   return index.appended(rows, appended.after);
 }
 
+/** 从两张表的指定位置起按完整历史顺序取行，同毫秒先取归档文件。 */
+function readInOrder(archive: LineIndex, active: LineIndex, i: number, j: number) {
+  return (): Row | undefined => {
+    if (i < archive.size && (j === active.size || archive.row(i).ts <= active.row(j).ts)) return archive.row(i++);
+    return j < active.size ? active.row(j++) : undefined;
+  };
+}
+
 /** 按位置读文件时，相隔不到这么多字节的几行并成一次读 */
 const READ_GAP = 64 * 1024;
 
@@ -428,12 +435,15 @@ async function lineAt(file: string, offset: number): Promise<number> {
   return n;
 }
 
+type ReadHandles = Map<string, Awaited<ReturnType<typeof open>>>;
+
 /** 按位置读出这几行（可以出自两个文件），按给的次序交回 */
-async function readRows(rows: readonly Row[]): Promise<Stored[]> {
+async function readRows(rows: readonly Row[], files?: ReadHandles): Promise<Stored[]> {
   const read = new Map<Row, Stored>();
   for (const file of new Set(rows.map(row => row.file))) {
     const byStart = rows.filter(row => row.file === file).sort((a, b) => a.start - b.start);
-    const handle = await open(file, 'r');
+    const handle = files?.get(file) ?? (await open(file, 'r'));
+    files?.set(file, handle);
     try {
       for (let i = 0; i < byStart.length; ) {
         let j = i + 1;
@@ -452,7 +462,7 @@ async function readRows(rows: readonly Row[]): Promise<Stored[]> {
         i = j;
       }
     } finally {
-      await handle.close();
+      if (!files) await handle.close();
     }
   }
   return rows.map(row => read.get(row) as Stored);
@@ -549,7 +559,7 @@ interface Session {
 // ===== 元数据：一条一个 metadata/<命名空间的文件名>/<键的文件名>.json，内容是 { data, updatedAt } =====
 
 /**
- * 一条元数据的文件内容读成条目：是 data 为对象的 JSON 对象时交回 data 与写入时间（没写或不是数字时为 0），否则读不出
+ * 一条元数据的文件内容读成条目：是 data 为对象的 JSON 对象时交回 data 与写入时间（缺失或非有限数时为 0），否则读不出
  * （undefined）
  */
 function entryOf(bytes: Uint8Array): { data: Record<string, unknown>; updatedAt: number } | undefined {
@@ -560,7 +570,10 @@ function entryOf(bytes: Uint8Array): { data: Record<string, unknown>; updatedAt:
     return undefined;
   }
   if (!isRecord(value) || !isRecord(value.data)) return undefined;
-  return { data: value.data, updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0 };
+  return {
+    data: value.data,
+    updatedAt: typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
+  };
 }
 
 // ===== MemoryService 实现 =====
@@ -660,27 +673,24 @@ class FilesMemoryService implements MemoryService {
       // 已有这一毫秒的之后，归档的带 archived: true 留在活跃文件。完整历史里同毫秒的归档文件里的在前，读回的就是给的先后
       const active = await this.active(sessionId, session);
       let activeTs = active.size > 0 ? active.row(active.size - 1).ts : undefined;
-      const toArchive: Entry[] = [];
-      const toActive: Entry[] = [];
+      const batches: Record<'archive' | 'active', Entry[]> = { archive: [], active: [] };
       for (const entry of stored) {
         if (entry.archived && entry.message.timestamp !== activeTs) {
           // 归档文件里的都是归档的，不带 archived 标记
-          toArchive.push({ message: entry.message, archived: false });
+          batches.archive.push({ message: entry.message, archived: false });
         } else {
-          toActive.push(entry);
+          batches.active.push(entry);
           activeTs = entry.message.timestamp;
         }
       }
       // 先归档文件后活跃文件，后一个出错时前一个已写
-      if (toArchive.length > 0) {
-        const lines = toArchive.map(toLine);
-        const appended = await appendText(this.archiveFile(sessionId), lines.join(''));
-        session.archive = afterAppend(session.archive, toArchive, lines, appended);
-      }
-      if (toActive.length > 0) {
-        const lines = toActive.map(toLine);
-        const appended = await appendText(this.activeFile(sessionId), lines.join(''));
-        session.active = afterAppend(session.active, toActive, lines, appended);
+      for (const kind of ['archive', 'active'] as const) {
+        const batch = batches[kind];
+        if (!batch.length) continue;
+        const file = kind === 'active' ? active.file : this.archiveFile(sessionId);
+        const lines = batch.map(toLine);
+        const appended = await appendText(file, lines.join(''));
+        session[kind] = afterAppend(session[kind], batch, lines, appended);
       }
     });
   }
@@ -691,12 +701,9 @@ class FilesMemoryService implements MemoryService {
       const archive = await this.archive(sessionId, session);
       // 两个表各从晚于 after 的第一行起，按完整历史的次序（同毫秒的归档文件里的在前）一行行取：取够 limit 行之后取完最后一行
       // 所在的那一毫秒为止。只取要的这些行，不排整个会话
-      let i = after === undefined ? 0 : archive.search(after, true);
-      let j = after === undefined ? 0 : active.search(after, true);
-      const next = (): Row | undefined => {
-        if (i < archive.size && (j === active.size || archive.row(i).ts <= active.row(j).ts)) return archive.row(i++);
-        return j < active.size ? active.row(j++) : undefined;
-      };
+      const i = after === undefined ? 0 : archive.search(after, true);
+      const j = after === undefined ? 0 : active.search(after, true);
+      const next = readInOrder(archive, active, i, j);
       const rows: Row[] = [];
       for (let row = next(); row && (rows.length < limit || row.ts === rows[rows.length - 1].ts); row = next()) {
         rows.push(row);
@@ -706,22 +713,24 @@ class FilesMemoryService implements MemoryService {
     });
   }
 
-  async listSessions(): Promise<string[]> {
-    // messages/ 与 archive/ 下的会话文件，只列有消息的：两个文件都没有一行（空文件、只有空行）的不算。一个个建位置表，不同时
-    // 读进几个会话
-    const ids = new Set([
-      ...(await idsIn(join(this.dir, 'messages'), '.jsonl')),
-      ...(await idsIn(join(this.dir, 'archive'), '.jsonl')),
-    ]);
-    const listed: string[] = [];
-    for (const id of ids) {
-      const size = await this.queued(
-        id,
-        async session => (await this.active(id, session)).size + (await this.archive(id, session)).size,
-      );
-      if (size > 0) listed.push(id);
-    }
-    return listed;
+  listSessions() {
+    return this.track(async () => {
+      // messages/ 与 archive/ 下的会话文件，只列有消息的：两个文件都没有一行（空文件、只有空行）的不算。一个个建位置表，不同时
+      // 读进几个会话
+      const ids = new Set([
+        ...(await idsIn(join(this.dir, 'messages'), '.jsonl')),
+        ...(await idsIn(join(this.dir, 'archive'), '.jsonl')),
+      ]);
+      const listed: string[] = [];
+      for (const id of ids) {
+        const size = await this.queued(
+          id,
+          async session => (await this.active(id, session)).size + (await this.archive(id, session)).size,
+        );
+        if (size > 0) listed.push(id);
+      }
+      return listed;
+    });
   }
 
   async getHistory(sessionId: string, limit = 50): Promise<Message[]> {
@@ -762,7 +771,7 @@ class FilesMemoryService implements MemoryService {
 
   /** 只删各会话的消息文件（含归档）；元数据由归属插件经 memory:clear 自行清理（见 api-memory 的 clearAll 契约） */
   clearAll() {
-    return this.track(this.clearMessages());
+    return this.track(() => this.clearMessages());
   }
   private async clearMessages(): Promise<void> {
     // 只删 .jsonl：同目录的临时文件属于在途的重写，删掉它那次换上就失败。两个目录里同名的是同一个会话，排在它的队里删
@@ -826,8 +835,8 @@ class FilesMemoryService implements MemoryService {
   }
 
   /**
-   * 把 moved 追加到归档文件，再按 changes 换上活跃文件（搬走的行删掉，归档了留下的行改写）。活跃文件没换上时把归档文件截回追加
-   * 之前、两边都不动；两步之间进程崩溃时搬的这几条在两个文件里各一份（见插件文档）
+   * 把 moved 追加到归档文件，再按 changes 换上活跃文件（搬走的行删掉，归档了留下的行改写）。活跃文件没换上时尝试把归档文件截回追加
+   * 之前；两步之间进程崩溃时搬的这几条在两个文件里各一份（见插件文档）
    */
   private async moveToArchive(
     sessionId: string,
@@ -873,49 +882,63 @@ class FilesMemoryService implements MemoryService {
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
-      const inRange = merge(archive.between(fromTs, toTs), active.between(fromTs, toTs), timeOf);
-      // 按完整历史的次序一批批读，凑够上限就停：区间里用不到的不读
-      const found: Stored[] = [];
-      for (let i = 0; i < inRange.length && found.length < this.rangeQueryLimit; i += this.rangeQueryLimit) {
-        for (const m of await readRows(inRange.slice(i, i + this.rangeQueryLimit))) {
-          // kind 缺省的不被 excludeKinds 排除，与另几家后端一致
-          if ((!roles?.length || roles.includes(m.role)) && !(m.kind !== undefined && excludeKinds?.includes(m.kind)))
-            found.push(m);
+      const next = readInOrder(archive, active, archive.search(fromTs), active.search(fromTs));
+      // 筛选稀疏时也按整批读取，同一次查询只打开用到的文件各一次。
+      const files: ReadHandles = new Map();
+      try {
+        const found: Stored[] = [];
+        while (found.length < this.rangeQueryLimit) {
+          const rows: Row[] = [];
+          while (rows.length < this.rangeQueryLimit) {
+            const row = next();
+            if (!row || row.ts > toTs) break;
+            rows.push(row);
+          }
+          if (!rows.length) break;
+          for (const m of await readRows(rows, files)) {
+            // kind 缺省的不被 excludeKinds 排除，与另几家后端一致
+            if ((!roles?.length || roles.includes(m.role)) && !(m.kind !== undefined && excludeKinds?.includes(m.kind)))
+              found.push(m);
+          }
         }
+        return found.slice(0, this.rangeQueryLimit);
+      } finally {
+        await Promise.all(Array.from(files.values(), file => file.close()));
       }
-      return found.slice(0, this.rangeQueryLimit);
     });
   }
 
-  async getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]> {
-    const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
-    const { kinds, excludeKinds, platform, sinceTs } = query;
-    // kinds 只留这些 kind 的，没有 kind 的不留；excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
-    const matches = (m: Stored) =>
-      roles.includes(m.role) &&
-      (!kinds?.length || (m.kind !== undefined && kinds.includes(m.kind))) &&
-      !(m.kind !== undefined && excludeKinds?.includes(m.kind)) &&
-      (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
-    // 会话就是 messages/ 下的活跃文件
-    const excluded = new Set(query.excludeSessionIds);
-    const ids = (await idsIn(join(this.dir, 'messages'), '.jsonl')).filter(id => !excluded.has(id));
-    const found = await Promise.all(
-      ids.map(sessionId =>
-        this.queued(sessionId, async session => {
-          // 从末尾往前、不早于 sinceTs 的没归档的里，每个会话至多取 limit 条：合起来最近的 limit 条不会更多地出自一个会话
-          const index = await this.active(sessionId, session);
-          const from = typeof sinceTs === 'number' ? index.search(sinceTs) : 0;
-          const picked = await scanBack(index, { from, chunk: limit, limit }, matches, row => !row.archived);
-          return picked.map(({ message }) => ({ sessionId, message }));
-        }),
-      ),
-    );
-    // 新的在前取 limit 条，交回时按时间升序
-    return found
-      .flat()
-      .sort((a, b) => b.message.timestamp - a.message.timestamp)
-      .slice(0, limit)
-      .reverse();
+  getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery) {
+    return this.track(async () => {
+      const { limit, roles } = recentQuery(query, this.crossSessionMaxLimit);
+      const { kinds, excludeKinds, platform, sinceTs } = query;
+      // kinds 只留这些 kind 的，没有 kind 的不留；excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
+      const matches = (m: Stored) =>
+        roles.includes(m.role) &&
+        (!kinds?.length || (m.kind !== undefined && kinds.includes(m.kind))) &&
+        !(m.kind !== undefined && excludeKinds?.includes(m.kind)) &&
+        (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
+      // 会话就是 messages/ 下的活跃文件
+      const excluded = new Set(query.excludeSessionIds);
+      const ids = (await idsIn(join(this.dir, 'messages'), '.jsonl')).filter(id => !excluded.has(id));
+      const found = await Promise.all(
+        ids.map(sessionId =>
+          this.queued(sessionId, async session => {
+            // 从末尾往前、不早于 sinceTs 的没归档的里，每个会话至多取 limit 条：合起来最近的 limit 条不会更多地出自一个会话
+            const index = await this.active(sessionId, session);
+            const from = typeof sinceTs === 'number' ? index.search(sinceTs) : 0;
+            const picked = await scanBack(index, { from, chunk: limit, limit }, matches, row => !row.archived);
+            return picked.map(({ message }) => ({ sessionId, message }));
+          }),
+        ),
+      );
+      // 新的在前取 limit 条，交回时按时间升序
+      return found
+        .flat()
+        .sort((a, b) => b.message.timestamp - a.message.timestamp)
+        .slice(0, limit)
+        .reverse();
+    });
   }
 
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
@@ -1000,54 +1023,63 @@ class FilesMemoryService implements MemoryService {
     return entry.data;
   }
 
-  async listMetadata(namespace: string): Promise<MetadataEntry[]> {
-    // 读不出的条目跳过并点名，不让整个命名空间读失败；各插件整体清空命名空间时经 listMetadataKeys 列键，这些条目照样删掉。
-    // 写入时间读不出（手加的条目没写、写成别的值）的照常返回，updatedAt 记 0。列出之后被删掉的不算
-    const read = await Promise.all(
-      (await this.listMetadataKeys(namespace)).map(async key => {
-        const file = this.metadataFile(namespace, key);
-        const text = await this.readMetadataFile(file);
-        const entry = text === undefined ? undefined : entryOf(text);
-        if (text !== undefined && !entry) {
-          this.logger.warn(`${toSource(t('metadataUnreadable', { namespace, key, file }))}，已跳过`);
-        }
-        return entry && { key, ...entry };
-      }),
-    );
-    // listMetadataKeys 已按键升序排列
-    return read.filter(entry => entry !== undefined);
+  listMetadata(namespace: string) {
+    return this.track(async () => {
+      // 读不出的条目跳过并点名，不让整个命名空间读失败；各插件整体清空命名空间时经 listMetadataKeys 列键，这些条目照样删掉。
+      // 列出之后被删掉的不算
+      const read = await Promise.all(
+        (await this.readMetadataKeys(namespace)).map(async key => {
+          const file = this.metadataFile(namespace, key);
+          const text = await this.readMetadataFile(file);
+          const entry = text === undefined ? undefined : entryOf(text);
+          if (text !== undefined && !entry) {
+            this.logger.warn(`${toSource(t('metadataUnreadable', { namespace, key, file }))}，已跳过`);
+          }
+          return entry && { key, ...entry };
+        }),
+      );
+      // readMetadataKeys 已按键升序排列
+      return read.filter(entry => entry !== undefined);
+    });
   }
 
-  async listMetadataKeys(namespace: string): Promise<string[]> {
+  listMetadataKeys(namespace: string) {
+    return this.track(() => this.readMetadataKeys(namespace));
+  }
+
+  private async readMetadataKeys(namespace: string): Promise<string[]> {
     // 命名空间的目录下由键转义出来的 .json：临时文件、手放进来的别的文件不算
     return (await idsIn(this.metadataDir(namespace), '.json')).sort();
   }
 
-  async listMetadataNamespaces(): Promise<string[]> {
-    // metadata/ 下由命名空间转义出来的目录，只列有条目的
-    const namespaces: string[] = [];
-    for (const dirent of (await ifPresent(readdir(join(this.dir, 'metadata'), { withFileTypes: true }))) ?? []) {
-      const namespace = dirent.isDirectory() ? idOf(dirent.name) : undefined;
-      if (namespace !== undefined && (await this.listMetadataKeys(namespace)).length > 0) namespaces.push(namespace);
-    }
-    return namespaces;
+  listMetadataNamespaces() {
+    return this.track(async () => {
+      // metadata/ 下由命名空间转义出来的目录，只列有条目的
+      const namespaces: string[] = [];
+      for (const dirent of (await ifPresent(readdir(join(this.dir, 'metadata'), { withFileTypes: true }))) ?? []) {
+        const namespace = dirent.isDirectory() ? idOf(dirent.name) : undefined;
+        if (namespace !== undefined && (await this.readMetadataKeys(namespace)).length > 0) namespaces.push(namespace);
+      }
+      return namespaces;
+    });
   }
 
   async deleteMetadata(namespace: string, key: string): Promise<void> {
     await this.commitMetadata([{ op: 'del', namespace, key }]);
   }
 
-  readonly pending = new Set<Promise<void>>();
-  private async track(work: Promise<void>) {
+  readonly pending = new Set<Promise<unknown>>();
+  private async track<T>(run: () => Promise<T>) {
+    const work = run();
     this.pending.add(work);
     try {
-      await work;
+      return await work;
     } finally {
       this.pending.delete(work);
     }
   }
   commitMetadata(ops: readonly MetadataOp[]) {
-    return this.track(this.writeMetadata(ops));
+    return this.track(() => this.writeMetadata(ops));
   }
 
   private async writeMetadata(ops: readonly MetadataOp[]) {

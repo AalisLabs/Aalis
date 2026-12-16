@@ -123,16 +123,15 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
       return sanitized;
     },
     stream(model) {
-      let dsmlDetected = false;
       /**
        * 跨 chunk 尾缓冲：当前候选末尾形如未闭合的 special token 起始片段（`<` 或 `<｜...` 等），暂存到下一帧再判定，
        * 避免半截 DSML 起始已经交给下游、等下一帧匹配上完整 DSML 时已经收不回来
        */
-      let pendingTail = '';
+      let pendingTail: string | undefined = '';
       return {
         push(delta) {
           // 检测到 DSML 泄漏之后的正文不再交出
-          if (dsmlDetected) return '';
+          if (pendingTail === undefined) return '';
           // 合并尾缓冲 + 本次的正文作为本帧候选。可能是标记开头的尾巴都留在尾缓冲里，只在候选上找起始就够
           const candidate = pendingTail + delta;
           // 检测 DSML 起始标记。已知变体：
@@ -142,8 +141,7 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
           // 使用 [｜|]+ 兼容任意数量的竖线
           const dsmlIdx = candidate.search(/<[｜|]+\s*DSML/);
           if (dsmlIdx !== -1) {
-            dsmlDetected = true;
-            pendingTail = '';
+            pendingTail = undefined;
             logger.warn(`DeepSeek 检测到 DSML 泄漏：模型 ${model} 把工具调用标记写进了正文，已剥离，之后的正文不交出`);
             // 交出 DSML 之前的部分（如果有）
             return candidate.slice(0, dsmlIdx);
@@ -155,7 +153,7 @@ function dsmlGuard(logger: Logger): NonNullable<Dialect['content']> {
         },
         end(rest) {
           // 流结束后尾缓冲已不可能是 DSML 起始（DSML 都没等到下一帧），按合法字符交出；DSML 泄漏之后的正文不交
-          return dsmlDetected ? '' : pendingTail + rest;
+          return pendingTail === undefined ? '' : pendingTail + rest;
         },
       };
     },

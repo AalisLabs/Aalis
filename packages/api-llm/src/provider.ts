@@ -77,11 +77,7 @@ export function parseModelCapabilities(raw: string): Map<string, LLMCapability[]
     const colonIdx = trimmed.lastIndexOf(':');
     if (colonIdx < 0) continue;
     const modelId = trimmed.slice(0, colonIdx).trim();
-    const caps = trimmed
-      .slice(colonIdx + 1)
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean) as LLMCapability[];
+    const caps = splitModels(trimmed.slice(colonIdx + 1)) as LLMCapability[];
     if (modelId && caps.length > 0) out.set(modelId, caps);
   }
   return out;

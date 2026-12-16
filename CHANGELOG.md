@@ -574,6 +574,11 @@
 - @aalis/plugin-subagent：等待只取最近一轮的结果，保留其他回合的通知。长等待按截止时刻分段计时。后代忙时保留祖先，销毁后代不退还预算，耗尽预算的送达不能开轮。工具拒绝类型不符的派发参数，编排锚会话不接收传话。
 - @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
 - @aalis/schema-message（破坏性）：`MessageAttachment` 不声明 `sourceId`、`byteSize`、`durationSec`，不导出 `WellKnownNoticeType`。
+- @aalis/api-llm、@aalis/util-openai-compat：兼容端点的工具进度与最终调用按首次出现顺序对齐，多个调用间无法归属的增量和非数组的 `choices` 会报错。图片地址去掉首尾空白，用量采用服务商报告的有效总数。
+- @aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：思考、签名与正文增量须与打开的块匹配，结束原因缺失或为 `null` 时沿用已报告的值，其他非字符串值会使应答失败。收到最终用量后断流或消费方提前停止时，插件按已收到的用量记账。
+- @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询按满批筛选，同一次查询复用打开的文件，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取时核对图片列表及其元素，非有限的更新时间按 0 处理。
+- @aalis/schema-message、@aalis/plugin-memory-summary：回合截断点只取安全整数，保留入站原文时保存较晚的判定依据。每次压缩至少归档一个单位。续问压缩按时间戳和正文核对上文，补写的正文也交给摘要模型。清理历史前后分别作废在途压缩，等快照和写入结束后再删摘要。
+- @aalis/plugin-memory-vector：切换后端时重读存量模型标记，原后端保留未完成的改写。实时收录核对持久化进度，恢复改写时采用最新正文。损坏的进度和首次启用时刻视为缺失。检索词从末尾按长度选取，未来时间按刚发生计分，空结果也返回检索范围。
 - @aalis/api-llm、@aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI、DeepSeek、Ollama 与 Anthropic 的流式应答缺少结束标记时调用失败。整份请求仍有图片时，`requireImages` 允许发送。模型用量缺输入或输出时不记账，缓存与思考用量分别受输入与输出限制。
 - @aalis/util-openai-compat、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-anthropic：OpenAI 与 DeepSeek 按完整事件读取流，损坏的数据和冲突的工具调用标识会报错，迟到的标识按位次配对。DeepSeek 跨帧过滤工具标记。Ollama 保留终帧正文与思考，音频请求传递工具及结果，信息日志只记正文长度。模型发现拒绝空名称，Ollama 并发刷新按完整列表登记。Anthropic 在结束事件停止，保留工具开始块内给出的参数，回退后只汇总最终思考。
 - @aalis/api-memory、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-files、@aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`readSince` 保留不足指定条数的前文。`copyMemory` 返回前复核各会话的源条数与末条记录。`archiveSpan` 接受同步核对函数，四个后端都在归档前核对选中记录，正文替换均原样写入美元符号。

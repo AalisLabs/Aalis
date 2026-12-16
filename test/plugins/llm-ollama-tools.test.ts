@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -16,12 +17,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 type Body = Record<string, unknown>;
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { apps } = providerFixture();
 
 /** 模型 id → 端点 /api/show 报告的能力；null 是不报告能力的老版本端点 */
 const MODELS: Record<string, string[] | null> = {

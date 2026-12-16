@@ -1,13 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, type PluginDefinition } from '../../packages/core/src/index.js';
+import { describe, expect, it } from 'vitest';
+import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
+import type { PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 
 // ════════════════════════════════════════════════════════════
 // 三家模型插件交出的思考内容：服务商单独给的思考字段（reasoning_content、reasoning，Ollama 的 thinking）照原样算思考；
@@ -15,12 +12,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 回答）。这条规则不看这次发没发思考字段，非流式与流式一样，流式在收到结束标记时交出留着的半截。fetch 用替身。
 // ════════════════════════════════════════════════════════════
 
-const realFetch = globalThis.fetch;
-const apps: App[] = [];
-afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop();
-  globalThis.fetch = realFetch;
-});
+const { start } = providerFixture();
 
 /** 非流式与流式各发一遍，交出两次得到的正文与思考（没有时记空串） */
 async function both(model: LLMModel, request: Partial<ChatModelRequest> = {}) {
@@ -42,21 +34,6 @@ const twice = (content: string, reasoning: string) => [
   { path: 'chat', content, reasoning },
   { path: 'chatStream', content, reasoning },
 ];
-
-async function start(plugin: PluginDefinition, config: Record<string, unknown>): Promise<(id: string) => LLMModel> {
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  await registerNetwork(app);
-  apps.push(app);
-  await app.plugins.register(plugin, config);
-  await pluginsSettled(app);
-  const entries = app.bind({ llm }).llm.list();
-  return id => {
-    const entry = entries.find(e => e.use.id === id);
-    if (!entry) throw new Error(`没有登记模型 ${id}`);
-    return entry.use;
-  };
-}
 
 /** OpenAI 风格接口的一次应答：非流式的 message，流式各帧的 delta，流末尾带不带 [DONE]（缺省带） */
 interface CompatReply {
@@ -89,7 +66,7 @@ describe('OpenAI 兼容', () => {
   it('非流式与流式都交出中转站给的思考：reasoning_content 与 reasoning 两种字段', async () => {
     for (const field of ['reasoning_content', 'reasoning']) {
       stubCompat({ message: { content: '答', [field]: '想' }, deltas: [{ [field]: '想' }, { content: '答' }] });
-      const model = await start(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
+      const { model } = await start(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
       expect(await both(model('zz-model')), field).toEqual(twice('答', '想'));
     }
   });
@@ -102,7 +79,7 @@ describe('DeepSeek', () => {
       message: { content: `<think>标签</think>答${dsml}`, reasoning: '字段' },
       deltas: [{ reasoning: '字段' }, { content: '<think>标签</thi' }, { content: `nk>答${dsml}` }],
     });
-    const model = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+    const { model } = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     expect(await both(model('zz-model'))).toEqual(twice('答', '字段标签'));
   });
 });
@@ -114,14 +91,14 @@ describe('DeepSeek 与 OpenAI 兼容：正文里的 <think>', () => {
         message: { content: '<think>想</think>写法：<think>放推理</think>' },
         deltas: [{ content: '<think>想</think>写法：<thi' }, { content: 'nk>放推理</think>' }],
       });
-      const model = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+      const { model } = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
       expect(await both(model('zz-model'))).toEqual(twice('写法：<think>放推理</think>', '想'));
     });
 
     it(`${name}：缺少结束标记时不交出半截标签作为完整应答`, async () => {
       for (const content of ['<thi', '<think>想到一半</th']) {
         stubCompat({ message: { content }, deltas: [{ content }], done: false });
-        const model = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
+        const { model } = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
         await expect(both(model('zz-model')), content).rejects.toThrow('结束标记');
       }
     });
@@ -178,7 +155,7 @@ describe('Ollama', () => {
       'zz-think:2': { capabilities: ['completion', 'thinking'], reply: literal },
       'zz-plain:1': { capabilities: ['completion'], reply: literal },
     });
-    const model = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
+    const { model } = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
     for (const request of [{}, { think: 'off' }]) {
       expect(await both(model('zz-think:1'), request), JSON.stringify(request)).toEqual(twice('答', '原生x'));
       expect(await both(model('zz-think:2'), request), JSON.stringify(request)).toEqual(twice(LITERAL, ''));
@@ -193,7 +170,7 @@ describe('Ollama', () => {
         reply: { content: '<think>想到一半</th', frames: [{ content: '<think>想到一半</th' }], done: false },
       },
     });
-    const model = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
+    const { model } = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
     await expect(both(model('zz-think:1'))).rejects.toThrow('结束标记');
   });
 
@@ -205,7 +182,7 @@ describe('Ollama', () => {
         'zz-ear:1': { capabilities: ['completion', 'audio'], reply },
         'zz-ear-think:1': { capabilities: ['completion', 'audio', 'thinking'], reply },
       });
-      const model = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
+      const { model } = await start(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
       expect(await both(model('zz-ear:1'), audio), field).toEqual(twice('听到了', '字段x'));
       expect(await both(model('zz-ear-think:1'), audio), field).toEqual(twice('听到了', '字段x'));
     }
