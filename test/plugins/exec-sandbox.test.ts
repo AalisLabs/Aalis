@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, get, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,7 +30,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // exec 按档位在哪跑：沙箱档且沙箱能用时在沙箱里（写只进可写的范围，临时目录是本会话临时区），交的判定不问，隔离档里在围栏内；
 // 全机档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
-// 执行）随命令一起问，批了只管这一条命令。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
+// 执行）随命令一起问，批了只管这一条命令；批的是目录时连它下面一起放，受保护的也一样。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
 // 申请与取用判定由用例给（记下每次交来的判定）。插件登记的只读根经一个探针插件登记。命令联网只经网络服务的公网代理：假出口
 // 应答公网目标，本进程只连本机回环。在沙箱里跑的只在 macOS 上测
 // ════════════════════════════════════════════════════════════
@@ -212,6 +212,88 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     expect(await exec(`cat '${file}'`, { read: [file] })).toMatchObject({ error: '没批' });
     grantAll();
     expect(await exec(`cat '${file}'`, { read: [file] })).toMatchObject({ exitCode: 0, stdout: 'hello' });
+  });
+
+  // 每一格都在真实沙箱里跑三次：没批的做不成，批了的做得成（批的是目录时连它下面），批了也碰不到旁边的。
+  // 受保护的取用户主目录下的 .ssh（写成具体位置）与项目里的 .env（按名字匹配，在围栏里）
+  const spots = {
+    范围外的目录: () => ({ target: join(dirs.base, 'outside', 'd'), dir: true }),
+    范围外的文件: () => ({ target: join(dirs.base, 'outside', 'f'), dir: false }),
+    受保护的目录: () => ({ target: join(dirs.user, '.ssh'), dir: true }),
+    受保护的文件: () => ({ target: join(dirs.user, '.ssh', 'f'), dir: false }),
+    项目里受保护的目录: () => ({ target: join(dirs.base, 'proj', '.env.d'), dir: true }),
+    项目里受保护的文件: () => ({ target: join(dirs.base, 'proj', '.env'), dir: false }),
+  };
+  const cells = (['readonly', 'isolated', 'workspace'] as const).flatMap(tier =>
+    (['read', 'write'] as const).flatMap(effect =>
+      Object.keys(spots).map((spot): [string, 'read' | 'write', keyof typeof spots] => [
+        tier,
+        effect,
+        spot as keyof typeof spots,
+      ]),
+    ),
+  );
+
+  it.each(cells)('%s 档 %s %s：没批做不成，批了做得成，旁边的照旧碰不到', async (tier, effect, spot) => {
+    const { tier: setTier, exec, grantAll } = await start(true);
+    await setTier(tier);
+    grantAll();
+    const { target, dir: isDir } = spots[spot]();
+    const inner = isDir ? join(dir(join(target, 'sub')), 'x') : target;
+    dir(join(target, '..'));
+    // 同在一个上级目录里的另一处，受保护的与目标同类
+    const beside = join(target, '..', spot.startsWith('项目里') ? '.env.other' : 'beside');
+    for (const file of [inner, beside]) writeFileSync(file, 'old');
+    const act = (path: string) => (effect === 'read' ? `cat '${path}'` : `printf new > '${path}'`);
+    const done = (out: Record<string, unknown>, path: string) =>
+      effect === 'read' ? out.stdout === 'old' : readFileSync(path, 'utf-8') === 'new';
+
+    // 只读档与工作区档读整台机器，范围外的读本来就不用批；受保护的目录旁边不受保护
+    const openRead = effect === 'read' && tier !== 'isolated';
+    const free = openRead && spot.startsWith('范围外');
+    expect(done(await exec(act(inner)), inner), '没批').toBe(free);
+    expect(done(await exec(act(inner), { [effect]: [target] }), inner), '批了').toBe(true);
+    const besideFree = free || (openRead && spot === '受保护的目录');
+    expect(done(await exec(act(beside), { [effect]: [target] }), beside), '旁边的').toBe(besideFree);
+    if (!isDir) return;
+    const listing = effect === 'read' ? `ls '${target}/sub'` : `mkdir '${target}/new' && rm '${target}/sub/x'`;
+    expect((await exec(listing)).exitCode === 0, '没批：列目录，建与删').toBe(free);
+    expect(await exec(listing, { [effect]: [target] }), '批了：列目录，建与删').toMatchObject({ exitCode: 0 });
+  });
+
+  it.each([
+    'readonly',
+    'isolated',
+    'workspace',
+  ])('%s 档：ls -la 装着受保护的目录与文件的项目照常退出，读不到它们的内容', async tier => {
+    const { project, tier: setTier, exec } = await start(true);
+    await setTier(tier);
+    writeFileSync(join(project, '.env'), 'secret');
+    writeFileSync(join(dir(join(project, '.env.d')), 'x'), 'secret');
+    const listed = await exec(`ls -la '${project}'`);
+    expect(listed).toMatchObject({ exitCode: 0, stderr: '' });
+    expect(listed.stdout).toMatch(/ \.env\n[\s\S]* \.env\.d\n/);
+    for (const command of [`cat '${project}/.env'`, `ls '${project}/.env.d'`, `cat '${project}/.env.d/x'`])
+      expect((await exec(command)).exitCode, command).not.toBe(0);
+  });
+
+  it('批过的受保护目录下面另有自己条目的照旧碰不到，它本身也挪不走', async () => {
+    const vault = dir(join(dirs.base, 'outside', 'vault'));
+    const keys = dir(join(vault, 'keys'));
+    for (const file of [join(vault, 'a'), join(keys, 'k')]) writeFileSync(file, 'old');
+    const { exec, grantAll } = await start(true, {
+      reach: { guardReadWrite: [vault, keys] },
+    });
+    grantAll();
+    const own = { read: [vault], write: [vault] };
+    expect(await exec(`cat '${vault}/a' && printf new > '${vault}/b'`, own)).toMatchObject({
+      exitCode: 0,
+      stdout: 'old',
+    });
+    expect((await exec(`cat '${keys}/k'`, own)).exitCode).not.toBe(0);
+    expect((await exec(`printf new > '${keys}/k'`, own)).exitCode).not.toBe(0);
+    expect((await exec(`mv '${vault}' '${vault}-moved'`, own)).exitCode).not.toBe(0);
+    expect(readFileSync(join(keys, 'k'), 'utf-8')).toBe('old');
   });
 
   it('申请在本机执行：问在沙箱外执行，批了在本机执行（写项目外照写）', async () => {

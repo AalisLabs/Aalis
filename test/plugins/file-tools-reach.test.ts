@@ -307,6 +307,91 @@ describe('读写都要批的不带出', () => {
   });
 });
 
+// 每一格真读写：没批的做不成，批了的做得成（目录连它下面），旁边的还在。受保护的取用户主目录下的 .ssh（写成具体位置）与项目里
+// 的 .env.d（按名字匹配，在围栏里）
+describe('范围外与受保护的目录：没批做不成，批了连它下面一起做', () => {
+  const spots = {
+    范围外的目录: () => join(dirs.base, 'outside', 'd'),
+    受保护的目录: () => join(dirs.user, '.ssh'),
+    项目里受保护的目录: () => join(dirs.base, 'proj', '.env.d'),
+  };
+  const body = (path: string) => readFileSync(path, 'utf-8');
+  /** 每个工具怎么调、做成了看什么；target 下有 sub/x，内容是 old */
+  const acts: Record<
+    string,
+    {
+      effect: 'read' | 'write';
+      run: [string, (target: string) => Record<string, unknown>];
+      done: (out: Record<string, unknown>, target: string) => boolean;
+    }
+  > = {
+    读文件: {
+      effect: 'read',
+      run: ['file_read', t => ({ path: `${t}/sub/x` })],
+      done: out => out.content === '1\told',
+    },
+    列目录: {
+      effect: 'read',
+      run: ['file_list', t => ({ path: t })],
+      done: out => JSON.stringify(out.entries ?? '').includes('"sub"'),
+    },
+    目录树: { effect: 'read', run: ['file_tree', t => ({ path: t })], done: out => String(out.tree).includes('x') },
+    搜目录: {
+      effect: 'read',
+      run: ['file_search', t => ({ path: t, pattern: 'old' })],
+      done: out => out.matchCount === 1,
+    },
+    写文件: {
+      effect: 'write',
+      run: ['file_write', t => ({ path: `${t}/sub/x`, content: 'new' })],
+      done: (_, t) => body(`${t}/sub/x`) === 'new',
+    },
+    改文件: {
+      effect: 'write',
+      run: ['file_edit', t => ({ path: `${t}/sub/x`, oldText: 'old', newText: 'new' })],
+      done: (_, t) => body(`${t}/sub/x`) === 'new',
+    },
+    建目录: {
+      effect: 'write',
+      run: ['file_mkdir', t => ({ path: `${t}/a/b` })],
+      done: (_, t) => existsSync(`${t}/a/b`),
+    },
+    删目录: {
+      effect: 'write',
+      run: ['file_delete', t => ({ path: t, recursive: true })],
+      done: (_, t) => !existsSync(t),
+    },
+    移目录: {
+      effect: 'write',
+      run: ['file_move', t => ({ from: t, to: `${t}-moved` })],
+      done: (_, t) => !existsSync(t) && body(`${t}-moved/sub/x`) === 'old',
+    },
+  };
+  const cells = ['readonly', 'isolated', 'workspace'].flatMap(tier =>
+    Object.keys(acts).flatMap(act =>
+      Object.keys(spots).map(spot => [tier, act, spot] as [string, string, keyof typeof spots]),
+    ),
+  );
+
+  it.each(cells)('%s 档 %s：%s', async (tier, act, spot) => {
+    const { tier: setTier, call, asks, grantAll } = await start();
+    await setTier(tier);
+    const target = spots[spot]();
+    writeFileSync(join(dir(join(target, 'sub')), 'x'), 'old');
+    const beside = join(target, '..', 'beside');
+    writeFileSync(beside, 'old');
+    const { effect, run, done } = acts[act];
+    const attempt = async () => done(await call(run[0], run[1](target)), target);
+    // 只读档与工作区档读整台机器，范围外的读本来就不用批
+    const free = effect === 'read' && tier !== 'isolated' && spot === '范围外的目录';
+    expect(await attempt(), '没批').toBe(free);
+    expect(asks()[0].length > 0, '要不要问').toBe(!free);
+    grantAll();
+    expect(await attempt(), '批了').toBe(true);
+    expect(body(beside)).toBe('old');
+  });
+});
+
 // 遍历成环时目录搜索一直走下去；打开命名管道要等写入方，等不到就一直挂着，占着的线程停下也放不开
 describe.skipIf(process.platform === 'win32')('指回上层的链接与命名管道', () => {
   it('目录里有指回上层、指到别处的链接：每个目录按真实路径只走一次，每个文件只扫一次', async () => {

@@ -133,12 +133,10 @@ async function readySandbox(proc: ProcessService, signal = new AbortController()
 
 const POLICY: SandboxPolicy = {
   readDeny: [],
-  readAllow: [],
   write: ['/zz/w'],
   writeDeny: [],
   writeExceptions: [],
   locatedDeny: [],
-  writeAllow: [],
   alwaysDeny: [],
   network: 'off',
   unixSockets: [],

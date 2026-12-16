@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { AccessTier, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { CODE_DIR, LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -342,7 +342,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     });
   });
 
-  it('批过的目标存储兜底认：范围外读的批准连它下面也认（下面「读写都要批」里的照旧不认）；写只认批的那一个；没批的不认', async () => {
+  it('批过的目标存储兜底认：读与写都连它下面也认（下面另有自己条目的照旧不认）；批过写的不连带读；没批的不认', async () => {
     const { credential } = issue('isolated');
     expect(await credential.allows('read', OUT)).toBe(false);
     await credential.require(
@@ -356,7 +356,9 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     expect(await credential.allows('read', `${OUT}/sub/y`)).toBe(true);
     expect(await credential.allows('read', `${OUT}/.env`)).toBe(false);
     expect(await credential.allows('write', `${OUT}/w`)).toBe(true);
-    expect(await credential.allows('write', `${OUT}/w/y`)).toBe(false);
+    expect(await credential.allows('write', `${OUT}/w/y`)).toBe(true);
+    expect(await credential.allows('write', `${OUT}/w/.env`)).toBe(false);
+    expect(await credential.allows('write', `${OUT}/x`)).toBe(false);
     const writeOnly = issue('isolated').credential;
     await writeOnly.require([{ effect: 'write', path: '/u/other/w' }], guard().approve);
     expect(await writeOnly.allows('write', '/u/other/w')).toBe(true);
@@ -395,13 +397,28 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     expect(credential.networkUnavailable).toBeUndefined();
   });
 
-  it('存储兜底按整个换掉判（改名、删除、移走）：装着某条写成具体位置的规则的根的目录要问、不认，批过这一个之后认', async () => {
+  it('批过的受保护目录连它下面一起认，读与写各批各的', async () => {
+    const { credential } = issue('workspace');
+    expect(await credential.allows('read', '/u/.ssh/id')).toBe(false);
+    await credential.require([{ effect: 'read', path: '/u/.ssh' }], guard().approve);
+    expect(await credential.allows('read', '/u/.ssh')).toBe(true);
+    expect(await credential.allows('read', '/u/.ssh/id')).toBe(true);
+    expect(await credential.allows('write', '/u/.ssh/id'), '批过读的不连带写').toBe(false);
+    await credential.require([{ effect: 'write', path: '/u/code/proj/.husky' }], guard().approve);
+    expect(await credential.allows('write', '/u/code/proj/.husky/pre-commit')).toBe(true);
+    expect(await credential.allows('write', '/u/code/proj/sub/.husky/pre-commit')).toBe(false);
+  });
+
+  it('存储兜底按整个换掉判（改名、删除、移走）：装着某条写成具体位置的规则的根的目录要问、不认，批过这一个之后认，里面受保护的照旧不认', async () => {
     const { credential } = issue('workspace', { extraRoots: ['/opt/plugins'] });
     expect(await credential.allows('write', '/opt/plugins')).toBe(true);
     expect(await credential.allows('write', '/opt/plugins', true)).toBe(false);
     expect(await credential.allows('write', '/opt/plugins/other', true)).toBe(true);
+    await credential.require([{ effect: 'write', path: '/opt/plugins' }], guard().approve);
+    expect(await credential.allows('write', '/opt/plugins', true), '不是按整个换掉批的').toBe(false);
     await credential.require([{ effect: 'write', path: '/opt/plugins', whole: true }], guard().approve);
     expect(await credential.allows('write', '/opt/plugins', true)).toBe(true);
+    expect(await credential.allows('write', `${CODE_DIR}/index.js`)).toBe(false);
   });
 
   it('没给守卫的（不经工具的调用方）：要问的照旧回这里没有可用的审批', async () => {

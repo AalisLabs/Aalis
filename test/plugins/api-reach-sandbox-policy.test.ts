@@ -9,15 +9,16 @@ import {
   type ReachRequest,
   type SandboxPolicy,
   sandboxPolicyOf,
+  withApproved,
 } from '../../packages/api-reach/src/index.js';
 import { DEFAULT_PLACE, LISTS, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
-// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（读写都要批的，规则自带例外）拒 → readAllow（本会话临时区、
-//   这条命令批过的确切路径）放回；
+// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（读写都要批的，规则自带例外）拒；
 // - 写：默认拒 → write 放 → writeDeny（两张清单里按名字匹配写的）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
-//   → locatedDeny（两张清单里写成具体位置的）拒 → writeAllow（这条命令批过的确切路径）放回；
+//   → locatedDeny（两张清单里写成具体位置的）拒；
+// 这条命令批过的目标先并进触及：进可读、可写的根，中了它的那几条规则把它与它下面列为例外。
 // - 最后 alwaysDeny（macOS 上的终端设备）读写一律拒，前面放的都放不回。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
 // ════════════════════════════════════════════════════════════
@@ -31,7 +32,7 @@ const under = (roots: readonly string[], path: string) =>
 
 function canRead(policy: SandboxPolicy, path: string): boolean {
   const within = policy.readWithin === undefined || under(policy.readWithin, path);
-  return ((within && !hit(policy.readDeny, path)) || hit(policy.readAllow, path)) && !hit(policy.alwaysDeny, path);
+  return within && !hit(policy.readDeny, path) && !hit(policy.alwaysDeny, path);
 }
 
 function canWrite(policy: SandboxPolicy, path: string): boolean {
@@ -39,7 +40,7 @@ function canWrite(policy: SandboxPolicy, path: string): boolean {
   if (hit(policy.writeDeny, path)) ok = false;
   if (hit(policy.writeExceptions, path)) ok = true;
   if (hit(policy.locatedDeny, path)) ok = false;
-  return (ok || hit(policy.writeAllow, path)) && !hit(policy.alwaysDeny, path);
+  return ok && !hit(policy.alwaysDeny, path);
 }
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
@@ -265,31 +266,77 @@ describe('这条命令批过的目标', () => {
       expect(canWrite(policy, path)).toBe(false);
   });
 
-  it('两张清单里的写：只放回批过的那一个确切路径，排在各段拒写之后', () => {
+  it('两张清单里的写：批过的连它下面一起放（批的是文件就只有它），没批的同类位置照样拒', () => {
     const approved = [
       '/u/code/proj/.git/config',
       '/u/code/proj/.vscode',
+      '/u/code/proj/.husky',
       '/u/code/proj/.env',
       PATHS.config,
       `${PATHS.state}/db`,
     ];
     const policy = sandboxPolicyOf(reachOf(PROJECT), approved.map(write));
-    expect(approved.filter(path => !canWrite(policy, path))).toEqual([]);
+    const opened = [...approved, '/u/code/proj/.husky/pre-commit', `${PATHS.state}/db/x`];
+    expect(opened.filter(path => !canWrite(policy, path))).toEqual([]);
     expect(canRead(policy, '/u/code/proj/.env'), '批过写的不连带读').toBe(false);
     for (const path of [
-      '/u/code/proj/.vscode/tasks.json',
       '/u/code/proj/.git/hooks/pre-commit',
-      `${PATHS.state}/db/x`,
+      '/u/code/proj/sub/.husky/pre-commit',
+      // .vscode 批过，里面的 tasks.json 另有自己的条目
+      '/u/code/proj/.vscode/tasks.json',
       `${PATHS.state}/db2`,
       PATHS.secrets,
     ])
-      expect(canWrite(policy, path)).toBe(false);
+      expect(canWrite(policy, path), path).toBe(false);
   });
 
-  it('范围外读的路径并进可读的根（读限在围栏内的档位），其下读写都要批的照样读不到；它里面的读只放回那一个确切路径', () => {
+  it('批过的受保护目录下面另有自己条目的位置照样拒：写与读都是', () => {
+    const lists: ProtectedLists = {
+      platform: 'linux',
+      guardReadWrite: [{ path: '/u/vault' }, { path: '/u/vault/keys' }, { pattern: '/zz-key$', byName: true }],
+      guardWrite: [{ path: '/u/auto' }, { under: '/u/auto', rest: '^/run/[^/]+/boot(/|$)' }],
+    };
+    const of = (approved: readonly ReachRequest[]) => sandboxPolicyOf(reachOf({ ...PROJECT, lists }), approved);
+    const reading = of([read('/u/vault')]);
+    const writing = of([write('/u/vault'), write('/u/auto')]);
+    const cases: Array<[string, boolean, boolean]> = [
+      // 换掉它就换掉了下面另有条目的那一处：它本身改不了名、删不掉
+      ['/u/vault', true, false],
+      ['/u/vault/a/b', true, true],
+      ['/u/vault/keys', false, false],
+      ['/u/vault/keys/k', false, false],
+      ['/u/vault/a/zz-key', false, false],
+      ['/u/auto/x', true, true],
+      ['/u/auto/run/a/x', true, true],
+      ['/u/auto/run/a/boot/x', true, false],
+      ['/u/auto/run/a', true, false],
+    ];
+    expect(cases.map(([path]) => [path, canRead(reading, path), canWrite(writing, path)])).toEqual(cases);
+  });
+
+  it('批的是规则所在的那个目录本身（不叫 .git 的 git 目录）：它与里面都放开，它的上级照旧换不掉', () => {
+    const reach = reachOf({ place: { home: '/u/code/proj' }, gitDirs: ['/u/code/proj/meta/gitdir'] });
+    const policy = sandboxPolicyOf(reach, [write('/u/code/proj/meta/gitdir')]);
+    expect(canWrite(policy, '/u/code/proj/meta/gitdir')).toBe(true);
+    expect(canWrite(policy, '/u/code/proj/meta/gitdir/hooks/pre-commit')).toBe(true);
+    expect(canWrite(policy, '/u/code/proj/meta')).toBe(false);
+  });
+
+  it('按整个换掉批的：换得掉它，里面写成具体位置的照样拒；同类的别处照旧换不掉', () => {
+    const reach = reachOf({ place: { home: '/opt/aalis' } });
+    const whole = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
+    const policy = sandboxPolicyOf(reach, [whole('/opt/aalis/packages/core')]);
+    expect(canWrite(policy, '/opt/aalis/packages/core')).toBe(true);
+    expect(canWrite(policy, '/opt/aalis/packages/core/dist/index.js')).toBe(false);
+    expect(canWrite(policy, '/opt/aalis/packages/llm')).toBe(false);
+    expect(canWrite(policy, '/opt/aalis/packages')).toBe(false);
+  });
+
+  it('范围外读的路径并进可读的根（读限在围栏内的档位），其下读写都要批的照样读不到；批过它里面的目录，连下面一起读得到', () => {
     const isolated = sandboxPolicyOf(reachOf({ ...PROJECT, tier: 'isolated' }), [
       read('/u/elsewhere/lib'),
       read('/u/.ssh/config'),
+      read('/u/.aws'),
     ]);
     const cases: Array<[string, boolean]> = [
       ['/u/elsewhere/lib/a.js', true],
@@ -297,6 +344,8 @@ describe('这条命令批过的目标', () => {
       ['/u/elsewhere/other', false],
       ['/u/.ssh/config', true],
       ['/u/.ssh/id_ed25519', false],
+      ['/u/.aws', true],
+      ['/u/.aws/credentials', true],
     ];
     expect(cases.map(([path]) => [path, canRead(isolated, path)])).toEqual(cases);
     expect(canWrite(isolated, '/u/elsewhere/lib/a.js'), '批过读的不连带写').toBe(false);
@@ -366,10 +415,29 @@ describe('与工具边界同源', () => {
     ['隔离', reachOf({ ...PROJECT, tier: 'isolated' })],
   ];
 
-  it.each(reaches)('%s', (_, reach) => {
-    const policy = sandboxPolicyOf(reach);
-    const allowed = (effect: 'read' | 'write', path: string) => judgeReach(reach, { effect, path }).verdict === 'allow';
-    expect(paths.filter(path => allowed('write', path) !== canWrite(policy, path))).toEqual([]);
-    expect(paths.filter(path => allowed('read', path) !== canRead(policy, path))).toEqual([]);
+  /** 批过的各种目标：范围外的目录，受保护的目录与文件，装着受保护位置的目录 */
+  const approvals: Array<[string, string[]]> = [
+    ['没有批过的', []],
+    ['范围外的目录', ['/u/elsewhere']],
+    ['受保护的目录', ['/u/.ssh', `${PATHS.tmp}/sessions`, PATHS.state]],
+    ['受保护的文件', ['/u/code/proj/.env', PATHS.secrets, PATHS.config]],
+    ['装着受保护位置的目录', [PATHS.data, '/opt/aalis', '/u']],
+  ];
+
+  const cases = reaches.flatMap(([tier, reach]) =>
+    approvals.map(([what, targets]): [string, string, Reach, string[]] => [tier, what, reach, targets]),
+  );
+
+  it.each(cases)('%s，%s', (_tier, _what, reach, targets) => {
+    for (const effect of ['read', 'write'] as const) {
+      const approved = targets.map(path => ({ effect, path }));
+      const policy = sandboxPolicyOf(reach, approved);
+      const now = withApproved(reach, approved, effect);
+      const open = effect === 'read' ? canRead : canWrite;
+      const tool = (path: string) => judgeReach(now, { effect, path }).verdict === 'allow';
+      expect(paths.filter(path => tool(path) !== open(policy, path))).toEqual([]);
+      // 批过的这几处此刻都放得开
+      expect(targets.filter(path => !tool(path))).toEqual([]);
+    }
   });
 });

@@ -13,7 +13,6 @@ import {
   type CommandLimits,
   commandOnline,
   judgeReach,
-  matchesRule,
   REACH_CREDENTIAL,
   type Reach,
   type ReachAskReason,
@@ -21,6 +20,7 @@ import {
   type ReachDecision,
   type ReachRequest,
   sandboxPolicyOf,
+  withApproved,
 } from '@aalis/api-reach';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { noFollow } from './host-dirs.js';
@@ -111,19 +111,8 @@ export function issueCredential(
     },
     async allows(effect, path, whole) {
       const real = await judgedPath(path, whole);
-      const reach = now();
-      const decision = judgeReach(reach, { effect, path: real, ...(whole && { whole }) });
-      if (decision.verdict !== 'ask' || reach.exec === 'none') return decision.verdict === 'allow';
-      const { platform } = reach.lists;
-      return approved.some(
-        target =>
-          'path' in target &&
-          target.effect === effect &&
-          (matchesRule({ under: target.path, rest: '^$' }, real, platform) ||
-            (effect === 'read' &&
-              decision.reason.kind === 'boundary' &&
-              matchesRule({ path: target.path }, real, platform))),
-      );
+      const reach = withApproved(now(), approved, effect);
+      return judgeReach(reach, { effect, path: real, ...(whole && { whole }) }).verdict === 'allow';
     },
     sandboxPolicy: () => sandboxPolicyOf(now(), approved),
     async processEnv(mode) {

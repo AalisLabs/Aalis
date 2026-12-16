@@ -2,9 +2,9 @@
 // seatbelt.ts — 把触及给的沙箱策略翻成 macOS 沙箱（Seatbelt）的规则（纯逻辑）
 //
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
-//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回 → 读得到的
-//   地方（读的根、拒读规则自带的例外、放回的）的各级上级只放查属性，读限在根里时另放根目录下的链接；
-//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
+//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → 查属性放回，读限在根里时只放回
+//   读写的各根、它们的各级上级与根目录下的链接；
+//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒；
 //   读写各段之后 alwaysDeny 读写一律拒，前面放的（含系统目录里的 /dev）都放不回；
 //   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
 //   能监听、应答。
@@ -81,17 +81,6 @@ function ancestorsOf(path: string): string[] {
   return out;
 }
 
-/** 余下一截开头那几段不含正则写法的目录：`^/packages/[^/]+/…` 是 /packages */
-function fixedHead(rest: string): string {
-  const segments = rest.slice(1).split('/').slice(1);
-  let head = '';
-  for (const segment of segments.slice(0, -1)) {
-    if (segment === '' || /[.*+?^${}()|[\]\\]/.test(segment)) break;
-    head += `/${segment}`;
-  }
-  return head;
-}
-
 /** 一条放行或拒绝，filters 为空时不写 */
 const clause = (action: 'allow' | 'deny', operation: string, filters: readonly string[]) =>
   filters.length > 0 ? [`(${action} ${operation} ${filters.join(' ')})`] : [];
@@ -99,34 +88,21 @@ const clause = (action: 'allow' | 'deny', operation: string, filters: readonly s
 const literals = (paths: readonly string[]) => paths.map(path => `(literal ${quote(path)})`);
 const subpaths = (paths: readonly string[]) => paths.map(path => `(subpath ${quote(path)})`);
 
-/** 规则能算出的那个目录：目录写法是它本身，目录加余下一截是目录接上余下一截开头的固定目录；整条正则算不出 */
-function baseOf(matcher: PathMatcher): string | undefined {
-  if ('pattern' in matcher) return undefined;
-  return 'path' in matcher ? matcher.path : `${matcher.under}${fixedHead(matcher.rest)}`;
-}
-
 /**
- * 读的各段。读得到的地方（读的根、拒读规则自带的例外、放回的）连同各级上级只放查属性：解析路径、取当前目录要逐级查上级（sh 的
- * cd 查不了就报不是目录），上级在拒读的目录里时也要查得了；只查属性，列不出、读不到。读限在根里时根目录下的链接也只放查属性；
- * 根目录本身例外，进程启动时的动态链接要读它
+ * 读的各段。拒读的照旧查得了属性：列它的上级（ls -la）、解析经过它的路径都要查，查不了就报错退出；只查属性，读不到内容、列不出。
+ * 读限在根里时只放查读写的各根（删除、改名之前要查，查不了就做不成）、它们的各级上级（sh 的 cd 与取当前目录要逐级查上级）与
+ * 根目录下的链接的属性，别处的连属性也查不到；根目录本身读得到，进程启动时的动态链接要读它
  */
 function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): string[] {
-  const roots = policy.readWithin && [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
-  const readable = [
-    ...(roots ?? []).map(path => ({ path })),
-    ...policy.readDeny.flatMap(rule => rule.except ?? []),
-    ...policy.readAllow,
-  ];
-  const dirs = new Set(roots ? ROOT_LINKS : []);
-  for (const matcher of readable) {
-    const base = baseOf(matcher);
-    if (base !== undefined) for (const dir of [base, ...ancestorsOf(base)]) dirs.add(dir);
-  }
+  const denied = clause('deny', 'file-read*', policy.readDeny.map(ruleFilter));
+  if (!policy.readWithin) return ['(allow file-read*)', ...denied, '(allow file-read-metadata)'];
+  const roots = [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
+  const seen = [...new Set([...roots, ...policy.write])];
+  const above = new Set([...ROOT_LINKS, ...seen.flatMap(ancestorsOf)]);
   return [
-    roots ? `(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))` : '(allow file-read*)',
-    ...clause('deny', 'file-read*', policy.readDeny.map(ruleFilter)),
-    ...clause('allow', 'file-read*', policy.readAllow.map(ruleFilter)),
-    ...clause('allow', 'file-read-metadata', literals([...dirs])),
+    `(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))`,
+    ...denied,
+    ...clause('allow', 'file-read-metadata', [...subpaths(seen), ...literals([...above])]),
   ];
 }
 
@@ -137,7 +113,6 @@ function writeClauses(policy: SandboxPolicy): string[] {
     ...clause('deny', 'file-write*', policy.writeDeny.map(ruleFilter)),
     ...clause('allow', 'file-write*', policy.writeExceptions.map(ruleFilter)),
     ...clause('deny', 'file-write*', policy.locatedDeny.map(ruleFilter)),
-    ...clause('allow', 'file-write*', policy.writeAllow.map(ruleFilter)),
   ];
 }
 

@@ -130,8 +130,11 @@ export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[];
 
 /** 路径落在这条规则里：命中它、且不在它的例外里 */
 export function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
-  return hit(rule, path, platform) && !rule.except?.some(matcher => hit(matcher, path, platform));
+  return hit(rule, path, platform) && !excepted(rule, path, platform);
 }
+
+const excepted = (rule: PathRule, path: string, platform: NodeJS.Platform) =>
+  rule.except?.some(matcher => hit(matcher, path, platform)) ?? false;
 
 function hit(matcher: PathMatcher, path: string, platform: NodeJS.Platform): boolean {
   const key = keyOf(path, platform);
@@ -228,11 +231,11 @@ function leadingRests(rest: string): string[] {
 }
 
 /**
- * 整个换掉 path 就换掉了 rule 管的那一截：rule 写成具体位置（按名字匹配的、整条正则的不算），path 是具体路径或目录加余下一截的
- * 那个目录本身或它的上级，或是余下一截开头整段的几级之一（{@link leadingRests}）
+ * 整个换掉 path 就换掉了 rule 管的那一截：rule 写成具体位置（按名字匹配的、整条正则的不算），path 不在它的例外里，是具体路径
+ * 或目录加余下一截的那个目录本身或它的上级，或是余下一截开头整段的几级之一（{@link leadingRests}）
  */
 function holds(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
-  if (rule.byName || 'pattern' in rule) return false;
+  if (rule.byName || 'pattern' in rule || excepted(rule, path, platform)) return false;
   if (hit({ path }, 'path' in rule ? rule.path : rule.under, platform)) return true;
   return 'under' in rule && leadingRests(rule.rest).some(rest => hit({ under: rule.under, rest }, path, platform));
 }
@@ -246,17 +249,21 @@ function ancestorsOf(path: string): string[] {
 
 /**
  * 写成具体位置的规则 rules 在 {@link holds} 里的那些位置各给一条只中那一处的规则：沙箱里拒写它们，就改不了名、删不掉、建不出，
- * 里面照写。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里的，根外本来写不了；
- * 余下一截开头整段的几级照给
+ * 里面照写。具体的几级（规则的具体路径的上级，目录加余下一截的那个目录与它的上级）只给在可写的根 write 里、不在规则的例外里
+ * 的，根外本来写不了；余下一截开头整段的几级照给，带着规则的例外
  */
 function holdersIn(rules: readonly PathRule[], write: readonly string[], platform: NodeJS.Platform): PathRule[] {
   const holders = new Map<string, PathRule>();
-  const add = (under: string, rest: string) => holders.set(`${under}\n${rest}`, { under, rest });
+  const add = (holder: PathRule) => holders.set(JSON.stringify(holder), holder);
   for (const rule of rules) {
     if ('pattern' in rule) continue;
     const dirs = 'path' in rule ? ancestorsOf(rule.path) : [rule.under, ...ancestorsOf(rule.under)];
-    for (const dir of dirs) if (write.some(root => hit({ path: root }, dir, platform))) add(dir, '^$');
-    if ('under' in rule) for (const rest of leadingRests(rule.rest)) add(rule.under, rest);
+    for (const dir of dirs)
+      if (write.some(root => hit({ path: root }, dir, platform)) && !excepted(rule, dir, platform))
+        add({ under: dir, rest: '^$' });
+    if ('under' in rule)
+      for (const rest of leadingRests(rule.rest))
+        add({ under: rule.under, rest, ...(rule.except && { except: rule.except }) });
   }
   return [...holders.values()];
 }
@@ -332,7 +339,7 @@ interface LocalReachBase {
   readonly proxy: CommandProxy;
   /** 命令的上限：属性 limited 的档位才有 */
   readonly limits?: CommandLimits;
-  /** 这份触及的两张清单：只有写要批的按仓库的 git 目录补上（见 resolveReach） */
+  /** 这份触及的两张清单：读写都要批的把本会话临时区列为例外，只有写要批的按仓库的 git 目录补上（见 resolveReach） */
   readonly lists: ProtectedLists;
 }
 
@@ -354,8 +361,9 @@ export type Reach = { readonly exec: 'none' } | LocalReach;
 export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 
 /**
- * 解析触及：档位有本地效果的有本地效果。只有写要批的按这份触及的 git 目录补上：git 目录不一定叫 .git（裸仓库、分开放的 git
- * 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与这些 git 目录里的除外
+ * 解析触及：档位有本地效果的有本地效果。读写都要批的不管本会话临时区。只有写要批的按这份触及的 git 目录补上：git 目录不一定叫
+ * .git（裸仓库、分开放的 git 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与这些 git 目录里
+ * 的除外
  */
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
@@ -366,6 +374,7 @@ export function resolveReach(input: ReachInput): Reach {
   const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
   const workRoots = traits.write === 'fence' ? fence : [];
   const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
+  const guardReadWrite = input.lists.guardReadWrite.map(rule => exempt(rule, [{ path: input.sessionTmp }]));
   const guardWrite: PathRule[] = [
     ...input.lists.guardWrite,
     { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))], byName: true },
@@ -381,10 +390,14 @@ export function resolveReach(input: ReachInput): Reach {
     network: byTier !== undefined && (input.network === 'tier' ? byTier : input.network) === 'on',
     proxy: input.proxy,
     ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
-    lists: { ...input.lists, guardWrite },
+    lists: { ...input.lists, guardReadWrite, guardWrite },
   };
   return traits.exec === 'sandbox' ? { ...local, exec: 'sandbox', traits } : { ...local, exec: 'host', traits };
 }
+
+/** 规则多几处例外 */
+const exempt = (rule: PathRule, except: readonly PathMatcher[]): PathRule =>
+  except.length > 0 ? { ...rule, except: [...(rule.except ?? []), ...except] } : rule;
 
 /**
  * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义，路径是上级的真实路径接上
@@ -439,8 +452,8 @@ const alwaysDenied = (platform: NodeJS.Platform): readonly PathRule[] =>
 /**
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：
  * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）与终端设备（{@link TERMINAL_DEVICES}）读写一律拒；
- * - 两张清单不论在不在围栏内都要问：读写都要批的（本会话临时区除外）读与写都问，排在只有写要批的与可写的根之前；只有写要批的
- *   写要问；读环境变量与读「读写都要批」里的同样问（里面有密钥）；
+ * - 两张清单不论在不在围栏内都要问：读写都要批的读与写都问，排在只有写要批的与可写的根之前；只有写要批的写要问；读环境变量与读
+ *   「读写都要批」里的同样问（里面有密钥）；
  * - 整个换掉一个路径（whole）时，它装着某张清单里一条写成具体位置的规则管的那一截的（{@link holds}：具体路径或目录加余下一截的
  *   那个目录本身与上级，余下一截开头整段的几级），按那张清单问：换掉它就换掉了里面受保护的那一截，不用写它本身。
  */
@@ -454,7 +467,6 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const within = (root: string, path: string) => matchesRule({ path: root }, path, lists.platform);
   const listed = (rules: readonly PathRule[], path: string) =>
     rules.some(rule => matchesRule(rule, path, lists.platform));
-  const guarded = (path: string) => !within(reach.sessionTmp, path) && listed(lists.guardReadWrite, path);
   const replaces = (rules: readonly PathRule[], path: string) => rules.some(rule => holds(rule, path, lists.platform));
   if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
     return { verdict: 'deny', rule: 'by-id-path' };
@@ -464,7 +476,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
     case 'read': {
       if ('env' in request) return ask(GUARD_READ_WRITE);
       const { path } = request;
-      if (guarded(path)) return ask(GUARD_READ_WRITE);
+      if (listed(lists.guardReadWrite, path)) return ask(GUARD_READ_WRITE);
       return traits.read === 'fence' && !reach.readRoots?.some(root => within(root, path))
         ? ask({ kind: 'boundary', target: 'read-path' })
         : ALLOW;
@@ -475,12 +487,52 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
       return reach.network ? ALLOW : ask({ kind: 'boundary', target: 'network' });
     case 'write': {
       const { path } = request;
-      if (guarded(path) || (request.whole && replaces(lists.guardReadWrite, path))) return ask(GUARD_READ_WRITE);
+      if (listed(lists.guardReadWrite, path) || (request.whole && replaces(lists.guardReadWrite, path)))
+        return ask(GUARD_READ_WRITE);
       if (listed(lists.guardWrite, path) || (request.whole && replaces(lists.guardWrite, path)))
         return ask({ kind: 'guard-write' });
       return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
     }
   }
+}
+
+/** 批过的目标里此刻仍要问的：只有这些算数，不越过此刻的拒 */
+const grantedOf = (reach: Reach, approved: readonly ReachRequest[]) =>
+  approved.filter(request => judgeReach(reach, request).verdict === 'ask');
+
+/**
+ * 把一次调用批过的目标并进触及，读与写各并各的（effect）。此刻仍要问的才并：
+ * - 批过的路径进可读（读限在围栏内的档位）或可写的根；
+ * - 两张清单里中了它的规则，把它与它下面列为例外：批的是受保护的目录，下面也放开，另有规则管的照样要问；
+ * - 按整个换掉批的（whole），装着它管的那一截的规则只把这一处列为例外：换得掉它，里面受保护的照样要问。
+ *
+ * 存储兜底判的与沙箱策略放的都从这里取，两边放开的是同一片地方
+ */
+export function withApproved<R extends Reach>(
+  reach: R,
+  approved: readonly ReachRequest[],
+  effect: 'read' | 'write',
+): R {
+  if (reach.exec !== 'sandbox') return reach;
+  const { lists } = reach;
+  const targets = grantedOf(reach, approved).flatMap(request =>
+    'path' in request && request.effect === effect ? [request] : [],
+  );
+  const open = (rule: PathRule) =>
+    exempt(
+      rule,
+      targets.flatMap(({ path, whole }): PathMatcher[] => {
+        if (matchesRule(rule, path, lists.platform)) return [{ path }];
+        return whole && holds(rule, path, lists.platform) ? [{ under: path, rest: '^$' }] : [];
+      }),
+    );
+  const paths = targets.map(({ path }) => path);
+  return {
+    ...reach,
+    ...(effect === 'write' && { writable: [...reach.writable, ...paths] }),
+    ...(effect === 'read' && reach.readRoots && { readRoots: [...reach.readRoots, ...paths] }),
+    lists: { ...lists, guardReadWrite: lists.guardReadWrite.map(open), guardWrite: lists.guardWrite.map(open) },
+  };
 }
 
 // ════════════════════════════════════════════════════════════
@@ -489,34 +541,30 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
 
 /**
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
- * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒 →
- *   readAllow 放回；
- * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
+ * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒读内容、拒列目录，
+ *   属性（有没有、大小、时间）照旧看得到：列它的上级（ls -la）要查它的属性，查不到就报错退出；
+ * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒；
  * - 最后 alwaysDeny 读写一律拒，前面放的都放不回。
  */
 export interface SandboxPolicy {
   /**
-   * 有这一项时读默认拒，只放它列的根（读限在围栏内的档位）；命令运行少不了的系统目录与工具链目录由生成器另放，不在这里列。
-   * 没有时默认可读
+   * 有这一项时读默认拒，只放它列的根（读限在围栏内的档位），含这条命令批过的读；命令运行少不了的系统目录与工具链目录由生成器另放，
+   * 不在这里列。没有时默认可读
    */
   readonly readWithin?: readonly string[];
-  /** 读写都要批的（规则自带例外） */
+  /** 读写都要批的（规则自带例外，本会话临时区与这条命令批过的读在例外里） */
   readonly readDeny: readonly PathRule[];
-  /** 拒读之后放回：本会话临时区，与这条命令批过的「读写都要批」里的确切路径 */
-  readonly readAllow: readonly PathRule[];
-  /** 可写的根，含这条命令批过的范围外写 */
+  /** 可写的根，含这条命令批过的写 */
   readonly write: readonly string[];
-  /** 两张清单里按名字匹配写的（byName）拒写（本会话临时区不算在读写都要批的里） */
+  /** 两张清单里按名字匹配写的（byName）拒写；本会话临时区与这条命令批过的写在例外里 */
   readonly writeDeny: readonly PathRule[];
   /** 拒写之后放回：锚定在围栏各根（workRoots，写不限在围栏内的档位为空）下的项目内 node_modules */
   readonly writeExceptions: readonly PathRule[];
   /**
-   * 两张清单里写成具体位置的拒写（同样不算本会话临时区），连同整个换掉就换掉了它们管的那一截的位置（只中那一处的规则，具体的几级
-   * 只列在可写的根里的），排在上面各段之后
+   * 两张清单里写成具体位置的拒写（例外同上），连同整个换掉就换掉了它们管的那一截的位置（只中那一处的规则，具体的几级只列在可写
+   * 的根里的），排在上面各段之后
    */
   readonly locatedDeny: readonly PathRule[];
-  /** 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径 */
-  readonly writeAllow: readonly PathRule[];
   /** 排在读写各段之后、读写一律拒的：macOS 上的终端设备，与判定直接拒的是同一份；别的系统上为空 */
   readonly alwaysDeny: readonly PathRule[];
   /**
@@ -531,56 +579,34 @@ export interface SandboxPolicy {
   readonly unixSockets: readonly string[];
 }
 
-/** 批过的目标里此刻仍要问的，带着要问的原因：只放这些，不越过此刻的拒（与凭据认批过的一次性目标同一条） */
-function grantedOf(reach: Reach, approved: readonly ReachRequest[]) {
-  return approved.flatMap(request => {
-    const decision = judgeReach(reach, request);
-    return decision.verdict === 'ask' ? [{ request, reason: decision.reason }] : [];
-  });
-}
-
 /**
  * 沙箱里的命令该不该联网：命令在沙箱里跑，会话的设置让它联网，或 approved（这条命令批过的目标）里的联网此刻仍要问。只看许不许，
  * 连不连得上看有没有公网代理（{@link CommandProxy}）
  */
 export function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean {
   if (reach.exec !== 'sandbox') return false;
-  return reach.network || grantedOf(reach, approved).some(({ request }) => request.effect === 'network');
+  return reach.network || grantedOf(reach, approved).some(request => request.effect === 'network');
 }
 
 /**
  * 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略。approved 是这条
- * 命令批过的目标，此刻仍要问的才放，按要问的原因放：范围外读、范围外写的路径并进可读、可写的根（其下要按别的原因问的照样拒）；
- * 「读写都要批」里的读，与两张清单里的写只放那一个确切路径，放在各段拒写之后：批过的是这个路径本身，不论它落在哪一段；该联网
- * （{@link commandOnline}）且有公网代理时联网，只连得上它。工作目录下 node_modules 的放行排在按名字匹配写的拒写之后、写成具体位置
- * 的拒写之前：装依赖写进来的同名文件放得进，写成具体位置的一处在哪都拦
+ * 命令批过的目标，读与写各自先并进触及（{@link withApproved}），策略按并过的算；该联网（{@link commandOnline}）且有公网代理时联网，
+ * 只连得上它。工作目录下 node_modules 的放行排在按名字匹配写的拒写之后、写成具体位置的拒写之前：装依赖写进来的同名文件放得进，写成
+ * 具体位置的一处在哪都拦
  */
 export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] = []): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
-  const granted = grantedOf(reach, approved);
-  const paths = (effect: 'read' | 'write', root: boolean) =>
-    granted.flatMap(({ request, reason }) =>
-      'path' in request && request.effect === effect && (reason.kind === 'boundary') === root ? [request.path] : [],
-    );
-  const exact = (effect: 'read' | 'write') => paths(effect, false).map(path => ({ under: path, rest: '^$' }));
-  const writeGuards: readonly PathRule[] = [
-    ...reach.lists.guardReadWrite.map(rule => ({
-      ...rule,
-      except: [...(rule.except ?? []), { path: reach.sessionTmp }],
-    })),
-    ...reach.lists.guardWrite,
-  ];
-  const write = [...reach.writable, ...paths('write', true)];
+  const reading = withApproved(reach, approved, 'read');
+  const writing = withApproved(reach, approved, 'write');
+  const writeGuards = [...writing.lists.guardReadWrite, ...writing.lists.guardWrite];
   const located = writeGuards.filter(rule => !rule.byName);
   return {
-    ...(reach.traits.read === 'fence' && { readWithin: [...(reach.readRoots ?? []), ...paths('read', true)] }),
-    readDeny: reach.lists.guardReadWrite,
-    readAllow: [{ path: reach.sessionTmp }, ...exact('read')],
-    write,
+    ...(reach.traits.read === 'fence' && { readWithin: reading.readRoots ?? [] }),
+    readDeny: reading.lists.guardReadWrite,
+    write: writing.writable,
     writeDeny: writeGuards.filter(rule => rule.byName),
     writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
-    locatedDeny: [...located, ...holdersIn(located, write, reach.lists.platform)],
-    writeAllow: exact('write'),
+    locatedDeny: [...located, ...holdersIn(located, writing.writable, reach.lists.platform)],
     alwaysDeny: alwaysDenied(reach.lists.platform),
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
@@ -641,8 +667,7 @@ export interface ReachCredential {
   ): Promise<ReachVerdict>;
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整（whole 的同样只取上级的真实路径）；whole 同 {@link ReachRequest}
-   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的
-   * 也认（落进两张清单等要按别的原因问的不认）
+   * （整个换掉这个路径：改名、删除、移走的两端）。认这次调用批过的一次性目标（{@link withApproved}）
    */
   allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;
   /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
