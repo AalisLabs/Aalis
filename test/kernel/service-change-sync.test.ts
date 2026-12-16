@@ -9,6 +9,7 @@ import {
   optional,
   type Provide,
   provide,
+  type Registrar,
   type ServiceSelection,
   type Services,
   services,
@@ -264,6 +265,41 @@ describe('服务变更时内核的跟随就地收敛', () => {
     );
     await app.plugins.disable('p');
     expect(trace).toEqual(['x 的清理开始', 'x 的清理返回', 'y 挂上']);
+    await app.stop();
+  });
+
+  it('提供者关闭时，它经登记表登记的那一项的撤回回调里改了偏好：挂在它条目上的跟随仍整批驱动完，清理引出的跟随才挂上（规则 12）', async () => {
+    const app = new Kernel({ report: reportTo(silentLogger()) });
+    const X = defineService<object>('t:service-change-sync:cut-x');
+    const Y = defineService<object>('t:service-change-sync:cut-y');
+    const Z = defineService<object>('t:service-change-sync:cut-z');
+    const root = app.bind({ provide, services, x: optional(X), y: optional(Y), z: optional(Z) });
+    // 撤回的回调里清掉 X 的偏好：X 这时已经没有提供者，选中的不变，但照样引出一次 X 的服务变更
+    const Table = defineService<object, Registrar<string>>('t:service-change-sync:cut-table', port =>
+      port.registrar<string>({ key: item => item, register: () => () => void root.services.use.unprefer(X) }),
+    );
+    root.provide.use(Table, {});
+    root.services.use.prefer(X, 'p');
+    const trace: string[] = [];
+    root.x.follow(() => () => {
+      trace.push('x 的清理');
+      root.provide.use(Z, {});
+    });
+    root.y.follow(() => () => void trace.push('y 的清理'));
+    root.z.follow(() => void trace.push('z 挂上'));
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { provide, table: Table },
+        apply({ provide, table }) {
+          table.use.add('row');
+          provide.use(X, {});
+          provide.use(Y, {});
+        },
+      }),
+    );
+    await app.plugins.disable('p');
+    expect(trace).toEqual(['x 的清理', 'y 的清理', 'z 挂上']);
     await app.stop();
   });
 });

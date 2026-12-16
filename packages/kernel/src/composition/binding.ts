@@ -106,9 +106,14 @@ export function createSelection<P, B>(
   };
   return {
     list: () => {
-      // 本激活被定下要关之后不在这里作废：挂在已撤回条目上的登记留到它自己关的时候撤
+      // 钉住的那一条已撤回的在这里作废。先让它名下的跟随者逐个收敛，与它自己收到这次变更时做的相同：这一次读可以
+      // 早于那次通知送到它（别的跟随的清理里读的）。途中本激活被定下要关的停在这里，还挂着的登记留到它自己关的时候撤，
+      // 这一条也不作废；读之前就被定下的同样一条不动。没被定下时与直接作废清掉的相同：已撤回的条目上应挂的本来就是
+      // 「没有」，收敛摘下的正是作废要摘的那些、先后相同，随后的作废只剩退订与撤掉切断项
       for (const [entry, gone] of listed) {
-        if (!entry.withdrawn || scope.resources.disposed) continue;
+        if (!entry.withdrawn) continue;
+        gone.converge();
+        if (scope.resources.disposed) break;
         listed.delete(entry);
         gone.retire();
       }
@@ -219,18 +224,20 @@ function createTarget<P, B>(
     follower.busy = false;
   };
 
+  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理；
+  // 逐个现看：前一个跟随者的清理里把本激活定下要关的，排在它后面的不再动
+  const converge = (): void => {
+    for (const follower of followers) if (!scope.resources.disposed) pump(follower);
+  };
+
   const follow = (attach: Follower['attach'], overlap: boolean): (() => void) => {
     if (scope.resources.refuses(`${name} 的跟随`)) return () => {};
     const follower: Follower = { attach, overlap, busy: false };
     followers.add(follower);
     // 归属表的条目是本激活对外可见的能力，关闭时与原语在同一步里同步撤掉，不等下游交接
     if (overlap) owned.add(scope.resources.onCut(() => pump(follower)));
-    // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理；
-    // 逐个现看：前一个跟随者的清理里把本激活定下要关的，排在它后面的不再动
     if (!unwatch) {
-      const off = scope.watchServices(() => {
-        for (const follower of followers) if (!scope.resources.disposed) pump(follower);
-      }, name);
+      const off = scope.watchServices(converge, name);
       unwatch = scope.resources.trackWithdrawal(() => {
         off();
         for (const follower of followers) pump(follower);
@@ -384,5 +391,5 @@ function createTarget<P, B>(
     retire();
     throw err;
   }
-  return { current, follow, business, retire };
+  return { current, follow, business, retire, converge };
 }

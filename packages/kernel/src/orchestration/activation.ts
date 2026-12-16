@@ -81,10 +81,11 @@ export class Activation {
    * 跟随者此刻挂着的那一条，那一条已不在本激活上。
    *
    * 每一遍的驱动放在 gather 里做（见 ActivationHost）：跟随的清理是外来代码，里面再发布、撤回服务的，引出的通知排到
-   * 这一遍驱动完才送，不嵌在清理里。
+   * 这一遍驱动完才送，不嵌在清理里。cuts 是本激活的切断项，只在头一遍给：先执行它，与这一遍的驱动同在一次 gather 里。
    */
-  handover(gather: (run: () => void) => void): Promise<unknown> | undefined {
+  handover(gather: (run: () => void) => void, cuts?: () => void): Promise<unknown> | undefined {
     gather(() => {
+      cuts?.();
       for (const edge of this.#inbound) if (!edge.settling && edge.follower !== this) edge.pump();
     });
     const pending: Promise<void>[] = [];

@@ -592,6 +592,43 @@ describe('跟随方被定下要关之后读 list()', () => {
   });
 });
 
+describe('读 list() 时钉住的那一条已经撤回、名下有两张登记表', () => {
+  it('撤前一张表的回调里跟随方被定下要关：后一张表不在这一次读里撤，留到跟随方自己关的时候（规则 11）', async () => {
+    const app = kernel();
+    const log: string[] = [];
+    // 句柄每调一次建一张登记表、登记一项；头一张的撤回回调里停用跟随方
+    const TABLES = defineService<object, (id: string) => void>('t:registrar-handover:tables', port => id => {
+      port
+        .registrar<string>({
+          key: item => item,
+          register: () => () => {
+            log.push(`撤回 ${id}`);
+            if (id === 'first') void app.plugins.disable('user');
+          },
+        })
+        .add(id);
+    });
+    const withdraw = app.bind({ provide }).provide.use(TABLES, {});
+    await app.plugins.register(
+      definePlugin({
+        name: 'user',
+        uses: { tables: optional(TABLES), lifecycle },
+        apply({ tables, lifecycle }) {
+          lifecycle.use.signal.addEventListener('abort', () => void log.push('取消信号断开'));
+          // 这一条跟随先建：提供者撤回时它的清理先跑，在里面读 list()，早于钉住的那一条自己收到这次变更
+          tables.follow(() => () => void tables.list());
+          const use = tables.list()[0].use;
+          use('first');
+          use('second');
+        },
+      }),
+    );
+    withdraw();
+    await app.plugins.disable('user');
+    expect(log).toEqual(['撤回 first', '取消信号断开', '撤回 second']);
+  });
+});
+
 describe('激活在自己发布的服务上经登记表登记了一项', () => {
   it('这一项的撤回要等本激活自己的跟随清理才落定：关闭不先等它，撤回链照常走，随后关完（规则 12）', async () => {
     const app = kernel();

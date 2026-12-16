@@ -22,8 +22,7 @@ export class ActivationHost {
   readonly #report: Report;
   /**
    * 执行 run，随后把排着的服务变更送给看那个服务的订阅；run 途中与送的途中再来的只排着，由最外层这一次送完。
-   * 一次服务变更用它送；一次激活切断对外登记也在它里面做：切断项逐个执行，撤回的回调是外来代码，里面再发布、撤回服务的，
-   * 下游的跟随等这次激活对外的登记全部撤完才收敛。随后驱动挂在它上面的跟随交接，每一遍同样在它里面做
+   * 一次服务变更用它送；一次激活切断对外登记、驱动挂在它上面的跟随交接也在它里面做（见 #make 的 cut），交接的每一遍各一次
    */
   readonly #gather: (run: () => void) => void;
 
@@ -90,13 +89,15 @@ export class ActivationHost {
     const owner = Symbol(id);
     const runtime = this.runtime;
     const resources = new Resources(id, new Reporter(this.#report, seat), {
-      // 先把服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用。
-      // 切断项执行期间引出的服务变更只排着，全部执行完才送：本激活的原语与归属表条目一并撤掉之后，下游才收敛。
-      // 随后、提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理
+      // 先把服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用。随后、提供者自己的清理之前：挂在它上面的
+      // 跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理。切断项与头一遍交接驱动在同一次 gather 里做：
+      // 切断项执行期间引出的服务变更（撤回的回调里发布、撤回了服务或改了偏好）排到这一遍驱动完才送，本激活的原语与
+      // 归属表条目一并撤掉、挂在它条目上的跟随都驱动过之后，下游才收敛。分成两次的话，切断项引出的那次变更先送：
+      // 挂在本激活条目上的一条跟随就此清理，它的清理引出的跟随抢在同一批别的跟随被驱动之前挂上。
+      // 切断项不引出服务变更时与分成两次相同：前一次没有要送的，各回调的先后不变
       cut: (cuts): Promise<unknown> | undefined => {
         const removed = runtime.services.unregisterByOwner(owner);
-        this.#gather(cuts);
-        const settling = activation.handover(this.#gather);
+        const settling = activation.handover(this.#gather, cuts);
         for (const name of removed) runtime.serviceChanged(name);
         return settling;
       },
