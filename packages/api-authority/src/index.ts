@@ -101,16 +101,16 @@ export interface ExecutionGuardContext {
   platform: string;
   /**
    * 这一轮的人：入站回合里由 {@link originTurnOf} 拼，指令一路是发出者，不在入站回合里的调用方填它代谁执行的名单，没有人的是空名单；
-   * 等级裁决（authorize）、免确认与审批都按它，每次判时现查
+   * 门槛、免确认与审批都按它，每次判时现查
    */
   people: TurnPeople;
-  /** 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize，权限组的 `tool-group:` 条目按它覆盖 */
+  /** 工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 `tool-group:` 条目按它覆盖 */
   toolGroups?: readonly string[];
   /** 操作参数 */
   args?: Record<string, unknown>;
   /**
-   * 系统/受信源（如定时任务，无人能点交互确认）：仍走 authorize 评估调用者能力，**不**绕过它（防提权）。
-   * 已授权时跳过确认；只在这一轮的人都是 owner 的账号时生效。
+   * 系统/受信源（如定时任务，无人能点交互确认）：硬禁、封禁与门槛照判（防提权），门槛够了的跳过确认；
+   * 只在这一轮的人都是 owner 的账号时生效。
    */
   skipConfirm?: boolean;
   /** 调用所在回合的 id（工具调用由 agent 工具循环填写）；审批随回合结束撤销 */
@@ -254,9 +254,8 @@ export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 // ============================================================
 
 /**
- * 能力统一闸请求：一次敏感操作在边界处声明它触达的能力。
- *
- * tools / commands 的执行守卫在操作边界调用 authorize 过这道闸。
+ * 能力统一闸请求：插件自己要判这一轮的人能不能用一项能力时交的（如指令的帮助、会话设置的写入）。工具与指令的执行由守卫
+ * （{@link ExecutionGuard}）判，不经它。
  */
 export interface AuthorizeRequest {
   /** 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>） */
@@ -269,7 +268,7 @@ export interface AuthorizeRequest {
   alias?: CapabilityId;
   /** 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 config.authorityOverrides 里改过的按改过的 */
   level: Threshold;
-  /** 被裁决的工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 `tool-group:` 条目按它覆盖，权限服务不反查工具表 */
+  /** 能力是工具时它所属的工具分组，由提请求的一方填：权限组的 `tool-group:` 条目按它覆盖，没填就不命中，权限服务不反查工具表 */
   toolGroups?: readonly string[];
 }
 

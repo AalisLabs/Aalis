@@ -10,10 +10,10 @@
 
 定义三件事：
 
-1. **`AuthorityService.authorize`** —— capability 统一闸。tools / commands 的执行守卫在操作边界过这道裁决：
+1. **`AuthorityService.authorize`** —— capability 统一闸。插件自己要判这一轮的人能不能用一项能力时调它（如指令的帮助、会话设置的写入），工具与指令的执行由守卫判，规则是同一套：
    裁决 `deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖`。
    模型详见 [docs/plugins/plugin-authority.md](../plugins/plugin-authority.md)。
-2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用（声明了 `touches` 的工具在处理函数交判定时）；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
+2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用（声明了 `touches` 的工具在处理函数交判定时）；门槛由守卫按范围选，门槛够了但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
 3. **身份** —— `UserIdentity`（全 surface 统一身份类型，一个人）与这一轮的人 `TurnPeople`（人的列表）。
 
 ## 两条正交轴
@@ -50,9 +50,9 @@ interface ExecutionGuardContext {
   sessionId: string;
   platform: string;
   people: TurnPeople;                // 这一轮的人（入站回合里由 originTurnOf 拼，见下文）：按它裁决，每次判时现查；指令一路是发出者，不在入站回合里的调用方填它代谁执行的名单，没有人的是空名单
-  toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize
+  toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 tool-group: 条目按它覆盖
   args?: Record<string, unknown>;
-  skipConfirm?: boolean;             // 受信系统源（scheduler）：仍走 authorize；已授权且这一轮的人都是 owner 的账号时跳过确认
+  skipConfirm?: boolean;             // 受信系统源（scheduler）：硬禁、封禁与门槛照判；门槛够了、这一轮的人都是 owner 的账号时跳过确认
   turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
@@ -173,7 +173,7 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 1. **判定**：上下文带 `judgments`（对别的会话做事、碰本机）时，判定里有拒的（判不出来历、不可申请）按第一个拒的原因拒，不出卡。
 2. **硬禁与封禁**：拒，不出卡，用 `authorize` 的拒绝语。
-3. **门槛**：名单里每个人都是等级够或所属组覆盖才过（`authorize` 的轴 A，空名单按 0 级）。带 `judgments`、要碰的全部对这一轮的人在范围内（`withinScope`）时按范围内门槛（没写的按普通门槛），否则按普通门槛。交给它的是这个门槛。
+3. **门槛**：名单里每个人都是等级够或所属组覆盖才过（规则同 `authorize`，空名单按 0 级）。带 `judgments`、要碰的全部对这一轮的人在范围内（`withinScope`）时按范围内门槛（没写的按普通门槛），否则按普通门槛。
 4. **要不要确认**：这个会话开了「免确认」（触及服务的 `boundaryOf` 交的 `noConfirm`；「要人批时」是直接拒绝的不算，触及不在时按没开）的一律不用。此外判定里有带 `ask` 的一律要（碰本机越界或碰受保护的路径，是这个会话的档位定的，受信来源也不免），有在范围外的一律要；其余的看生效声明的 `confirm`，且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的人都是 owner 的账号时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问（范围外的照样问）。
 5. 门槛过了、不用确认：放行。开了「免确认」、门槛不够的直接拒，用 `authorize` 的拒绝语，不出卡；判定里有带 `ask` 的只有这一轮的人全是 owner（`meetsLevel(people, 'owner')`，与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它）时放行，否则直接拒、不出卡。
 

@@ -81,8 +81,8 @@ interface ExecutionGuardContext {
   policy: OperationPolicy;           // 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 的覆盖由守卫叠上
   sessionId; platform; args?;
   people: TurnPeople;                // 这一轮的人（入站回合里由 api-authority 的 originTurnOf 拼）：按它裁决，每次判时现查；指令一路是发出者
-  toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填）：原样转给 authorize，权限组的 tool-group: 条目按它覆盖
-  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：仍走 authorize；已授权且这一轮的人都是 owner 的账号时跳过确认
+  toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 tool-group: 条目按它覆盖
+  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：硬禁、封禁与门槛照判；门槛够了、这一轮的人都是 owner 的账号时跳过确认
   turnId?; callId?;                  // 工具调用所在回合与这次调用的 id（agent 工具循环填写）
   inbound?: InboundTurn;             // { source?, fromTurn?, messageId? }：调用所在的入站回合，判发起类别用
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
@@ -299,11 +299,11 @@ if (denied) return toSource(denied);
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
-confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：取用判定里有拒的拒；硬禁与封禁拒；门槛（`authorize`，轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
+confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：取用判定里有拒的拒；硬禁与封禁拒；门槛（轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
 
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
 - 要不要确认：有在范围外的与判定里有要问的一律要；其余看生效声明的 `confirm`，owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。审计写明要确认是因为范围外、声明的还是覆盖的。
-- 免确认有两处。`skipConfirm`（scheduler 触发的指令）只免声明的确认，且只在**这一轮的人都是 owner 的账号**时（守卫上下文的 `people`，不看物理发言者）；它**不绕 `authorize`**（仍评估等级，防提权）。会话设置「免确认」（触及服务 `boundaryOf` 交的 `noConfirm`，「要人批时」是直接拒绝的不算）：一律不出卡，够门槛的直接做，不够的直接拒；判定要问的只有这一轮的人全是 owner（`meetsLevel(people, 'owner')`，与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它）时直接做，否则直接拒。
+- 免确认有两处。`skipConfirm`（scheduler 触发的指令）只免声明的确认，且只在**这一轮的人都是 owner 的账号**时（守卫上下文的 `people`，不看物理发言者）；硬禁、封禁与门槛照判（防提权）。会话设置「免确认」（触及服务 `boundaryOf` 交的 `noConfirm`，「要人批时」是直接拒绝的不算）：一律不出卡，够门槛的直接做，不够的直接拒；判定要问的只有这一轮的人全是 owner（`meetsLevel(people, 'owner')`，与卡上只有 owner 能批同一个判据，权限组与门槛覆盖都不放宽它）时直接做，否则直接拒。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
 - 工具：出一张审批卡（几个人的一轮也一样），门槛不够的与要确认的由够这次门槛的人批，判定要问的只有 owner 能批。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁；子任务里的请求由审批服务当场按拒绝结算），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的人执行，不换成批的人。审批服务不在时立即拒。
 
