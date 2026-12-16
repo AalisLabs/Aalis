@@ -492,7 +492,7 @@ class DefaultAgent implements AgentService {
    * 这次调用只有一段思考的，记在这一段上，并在增量推完之后另推一次；不止一段时分不出各段用了多少，不记也不推。
    *
    * 工具调用的生成进度按调用的序号各配一个 callId 随进度推出，界面在参数生成期间就画出它的工具卡。generating 按序号
-   * 记下 callId 与工具名（provider 按序号组装 toolCalls，序号即调用在 toolCalls 里的位置）；没报过进度的调用没有。
+   * 记下 callId 与工具名（provider 按序号组装 toolCalls，序号即调用在 toolCalls 里的位置）；没报过进度的调用没有，由调用方补推。
    *
    * 增量只在给了 turnId 时推（带这一轮的 id）；记账的用途取请求带的，没带时按会话（purposeOf）。
    */
@@ -1222,6 +1222,21 @@ class DefaultAgent implements AgentService {
           metadata: assistantMetadata,
         };
         const toolMessages: Message[] = [];
+        // 各次调用的 id：生成进度、开始与结束事件、工具上下文都带它。同一位置生成参数时报过同一个工具的进度，用那时配的
+        // （会话里已有它的工具卡）；没报过的、或钩子改过调用列表而对不上的现在生成，免得接管画着别的工具的卡，并在写下调用
+        // 之前推一次进度，它的卡才先于之后写进存档的条目。自己生成而不用模型给的 toolCall.id——模型给的 id 不保证唯一（有的
+        // provider 用毫秒时间戳加序号拼，并发的两轮会撞上），而 callId 要在全局配对开始与结束。模型的 id 只留在发回模型的 tool
+        // 消息里配对调用与结果
+        const callIds: string[] = [];
+        for (const [index, { function: fn }] of toolCalls.entries()) {
+          const generated = generating.get(index);
+          const reported = generated?.name === fn.name;
+          const callId = reported ? generated.callId : crypto.randomUUID();
+          callIds.push(callId);
+          if (reported) continue;
+          const toolCallProgress = { index, name: fn.name, charsAccumulated: fn.arguments.length, callId };
+          await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, toolCallProgress });
+        }
         // 发出调用时先写下带调用的这条回复：工具执行当中写进存档的条目（经工具发出的文件、别人这时说的话）排在它之后，
         // 会话里的工具卡留在调用处。各次的结果在这一批都返回之后写下
         const savedCall = await this.saveToMemory(sessionId, { ...assistantToolMessage, timestamp: Date.now() });
@@ -1266,12 +1281,7 @@ class DefaultAgent implements AgentService {
         const parallelResults = await Promise.all(
           parsedCalls.map(async (parsed, position) => {
             const { toolCall } = parsed;
-            // 这次调用的 id：开始与结束事件、工具上下文都带它。同一位置生成参数时报过同一个工具的进度，用那时配的
-            // （会话里已有它的工具卡）；没报过的、或钩子改过调用列表而对不上的现在生成，免得接管画着别的工具的卡。
-            // 自己生成而不用模型给的 toolCall.id——模型给的 id 不保证唯一（有的 provider 用毫秒时间戳加序号拼，并发的
-            // 两轮会撞上），而 callId 要在全局配对开始与结束。模型的 id 只留在发回模型的 tool 消息里配对调用与结果。
-            const generated = generating.get(position);
-            const callId = generated?.name === toolCall.function.name ? generated.callId : crypto.randomUUID();
+            const callId = callIds[position];
             // 会话里的工具卡跟着这一对事件走：没执行就失败的调用（参数不合法、执行前的钩子出错）同样发一对，
             // 结束带回给模型的错误，否则那张卡一直停在生成中
             const announce = (
