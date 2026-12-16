@@ -38,7 +38,7 @@ export const defaultForwardSummaryPrompt = (language: string): string =>
 type ForwardExpansion = Omit<ExpandedForward, 'id'> & { summary: string | null };
 
 /**
- * 收到过的一条合并转发：收到它的会话（按收到的先后，同一会话只记一次）。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败
+ * 收到过的一条合并转发：收到它的会话（同一会话只记一次）。不论展开没展开、获取成功与否都记——关掉展开的、顶层获取失败
  * 的、什么也没展开出来的、展开出错的与嵌套在里面的同样记；工具按 id 取原文（命中展开结果或向实现端当场获取）时按它们过取别的会话的
  * 规则，从没收到过的判不出。展开了的另带展开结果与摘要
  */
@@ -579,6 +579,12 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           let expanded: ExpandedForward;
           if (cached) expanded = { id, ...view };
           else {
+            // 别的会话的附件不能复用，但已知的内层编号同样属于本次收件。
+            if (entry?.views) {
+              const known = new Set(Object.values(entry.views).flatMap(v => v.nested));
+              await Promise.all(Array.from(known, receive));
+              if (stopped()) return pendingForward(id);
+            }
             let fetchFailure: unknown;
             expanded = await expandForward(id, inlineMap.get(id) ?? null, {
               fetchForward: (childId: string) =>
@@ -608,9 +614,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           remember(id, sessionId, { ...forward, summary });
 
           const truncFlag = expanded.truncatedDepth || expanded.truncatedNodes ? ' [truncated]' : '';
-          // 日志里输出完整摘要（或在无摘要时输出完整原文），便于排查 forward 实际入库内容；
-          // 不再做 80 字 preview 截断，避免「日志看不到全貌」。原文/摘要都已入库到
-          // forwardCache + memory metadata，后续 onebot_get_forward_msg 可直接取回。
           const fullPreview = (summary ?? expanded.fullText).replace(/\n/g, ' ');
           logger.debug(
             `forward 展开完成 id=${id} count=${expanded.count} participants=[${participantsForModel(expanded)}]` +

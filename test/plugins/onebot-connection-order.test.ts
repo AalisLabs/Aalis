@@ -1515,7 +1515,7 @@ it.each([false, true])('自己的管理员变动使本群身份失效，变动�
   push({ ...notice, group_id: 99 });
   push({ ...message, message_id: 4 });
   await tick();
-  expect(s.inbound.map(m => m.selfRole)).toEqual(['member', 'admin', 'admin']);
+  expect(s.inbound.map(m => m.selfRole)).toEqual([late ? 'admin' : 'member', 'admin', 'admin']);
 });
 
 it('投递回报逐项列出下载失败、物化失败和上传成功的文件名', async () => {

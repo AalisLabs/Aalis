@@ -26,7 +26,7 @@ import {
  *
  * v11 特点:
  * - 事件使用 post_type / message_type / meta_event_type
- * - ID 均为 number 类型
+ * - 群号、好友号一般用数字，消息号只有能无损转换为安全整数时才转为数字
  * - 发送消息: send_msg / send_private_msg / send_group_msg
  * - 获取自身信息: get_login_info
  * - 获取版本: get_version_info
@@ -120,9 +120,6 @@ export class OneBotV11 implements OneBotProtocol {
     if (detailType === undefined) return null;
     // 频道里的提及写的是频道成员 id，不是登录的 QQ 号
     const mentionSelfId = detailType === 'channel' ? channelSelfId : selfId;
-    // 段数组 / CQ 字符串 / 仅 raw_message 原文三种载荷在此归一（见 normalizeOneBotMessage）：
-    // 之后附件/回复/富文本只有段数组一条路径——CQ 码不流进文本，<at self> 标记与 selfId
-    // 判定只有一处，raw_message 回退路径上同样成立。
     const message = normalizeOneBotMessage(raw.message, raw.raw_message);
     const text = segmentsToText(message, mentionSelfId, nicknameMap);
 

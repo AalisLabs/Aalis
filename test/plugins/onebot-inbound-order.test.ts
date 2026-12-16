@@ -15,7 +15,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -43,14 +43,6 @@ afterEach(async () => {
 
 /** 摘要模型收到的请求里用例用到的部分 */
 type SummaryRequest = { messages: Array<{ content: unknown }>; signal?: AbortSignal };
-
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /**
  * 假实现端 + onebot 适配器。附件的写入与摘要模型的回答都停在 landing 上，release 放行；清理时先放行再停应用，用例中途失败

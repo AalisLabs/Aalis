@@ -9,7 +9,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -25,14 +25,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 async function boot() {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });

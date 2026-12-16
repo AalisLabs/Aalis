@@ -28,3 +28,22 @@ export function accountsReady(app: App): boolean {
     .flatMap(entry => entry.use.getConnections());
   return connections.length > 0 && connections.every(c => c.detail?.accountConfirmed === true);
 }
+
+export async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > ms) throw new Error('等待超时');
+    await new Promise(r => setTimeout(r, 10));
+  }
+}
+
+export const untilDelivery = (cond: () => boolean, ms = 8000) => until(cond, ms);
+
+/** 假定时器下也能等连接状态变化。 */
+export async function untilImmediate(cond: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`等待超时: ${what}`);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}

@@ -1,6 +1,8 @@
 import { afterEach } from 'vitest';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import { recordTools } from './bound-tools.js';
 import { WebSocketServer, type WsSocket } from './onebot-ws.js';
+import { toolContext } from './tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 集成用例共用：每个在线账号一个进程内在 127.0.0.1 启动的假 OneBot 实现端，不连任何外部服务；一个 OneBot 插件装成
@@ -87,4 +89,15 @@ async function fakeImplementation(selfId: string, cleanups: Array<() => Promise<
     push: (event: Record<string, unknown>) =>
       socket?.send(JSON.stringify({ self_id: Number(selfId), time: 0, ...event })),
   };
+}
+
+export function onebotTools() {
+  const { handlers, service } = recordTools();
+  const tool = (name: string) => {
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`工具 ${name} 未注册`);
+    return (args: Record<string, unknown>, sessionId: string) =>
+      handler(args, toolContext({ sessionId, platform: 'onebot' }));
+  };
+  return { service, tool };
 }

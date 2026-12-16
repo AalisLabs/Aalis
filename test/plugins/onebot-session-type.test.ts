@@ -11,7 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
@@ -29,14 +29,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-async function until(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /** 假实现端 + onebot 适配器 + 会话管理；push 推一个原始事件，等它进了 inbound:message */
 async function boot(protocol: 'v11' | 'v12') {

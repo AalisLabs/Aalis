@@ -14,19 +14,18 @@ import {
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
+import { A, B, onebotTools, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
-import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -82,14 +81,8 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries(ROOMS.map(id => [id, storedRoom(id)]))) as never);
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  host.provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { service, tool } = onebotTools();
+  host.provide.use(tools, service);
 
   // 连接先备好，四个插件在同一个同步段里连着登记
   const connectionsA = await connections(accounts.a);
@@ -118,12 +111,6 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   };
   /** 某个账号的实现端收到过的 action 名 */
   const actionsOf = (self: string) => server(self).actions.map(a => a.action);
-  const tool = (name: string) => {
-    const handler = handlers.get(name);
-    if (!handler) throw new Error(`工具 ${name} 未注册`);
-    return (args: Record<string, unknown>, sessionId: string) =>
-      handler(args, toolContext({ sessionId, platform: 'onebot' }));
-  };
   return { host, server, actionsOf, tool, sm: () => host.sessionManager.use };
 }
 

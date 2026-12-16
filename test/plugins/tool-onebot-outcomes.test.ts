@@ -7,8 +7,8 @@ import { ACCESS_UNKNOWN, roomAddressOf } from '../../packages/api-session-manage
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import { normalizeForwardNodes } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
-import { getForwardNodes } from '../../packages/plugin-adapter-onebot/src/types.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -17,7 +17,7 @@ import { recordTools } from '../fixtures/bound-tools.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -58,14 +58,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /** 只记处理函数的 tools 桩；call 以 OneBot 会话的上下文调一个工具，给了 approveFor 的用它代替上下文的取用判定 */
 function toolRecorder(app: App) {
@@ -129,7 +121,7 @@ async function withStub(
 const unexpanded = (data: unknown) => ({
   __aalisForwardReceipt: true,
   sessionIds: [GROUP],
-  fetch: async () => getForwardNodes(data),
+  fetch: async () => normalizeForwardNodes(data),
 });
 
 /** 适配器的动作失败：超时（结果未知）与实现端回不支持该动作 */
@@ -278,7 +270,7 @@ describe('失败抛错', () => {
       },
       { getSentMessages: () => [{ messageId: '1', ts: 0, preview: '占位' }] },
     );
-    await expect(call('onebot_recall_self', {})).rejects.toThrow(/^撤回失败：「占位」: <占位原话>$/);
+    await expect(call('onebot_recall_self', { self_id: SELF })).rejects.toThrow(/^撤回失败：「占位」: <占位原话>$/);
   });
 
   it('合并转发命中适配器缓存、节点超限截断过：结果头一行写明已截断', async () => {
@@ -497,6 +489,16 @@ describe('账号', () => {
     ]);
   });
 
+  it('写明账号但未指定窗口时，群与私聊操作仍取当前窗口', async () => {
+    const { call, sent } = await recording({ get_group_member_info: { shut_up_timestamp: 0 } });
+    const args = { self_id: SELF };
+    await call('onebot_get_self_mute_status', args);
+    await call('onebot_poke', { ...args, user_id: '30001' });
+    await call('onebot_leave_group', args);
+    await call('onebot_delete_friend', args, PRIVATE);
+    expect(sent.map(([, p]) => p.group_id ?? p.user_id)).toEqual([20002, 20002, 20002, 30001]);
+  });
+
   it('群会话里写明 self_id：动作发给写明的账号，不被会话的账号盖掉', async () => {
     const { call, targets } = await withStub(async () => ({}));
     await call('onebot_get_group_info', { self_id: OTHER });
@@ -570,8 +572,8 @@ describe('表情回应与合并转发', () => {
     expect(await call('onebot_send_forward_msg', { messages, user_id: '30003' })).toBe(
       '已在与 30003 的私聊里发出合并转发',
     );
-    await call('onebot_send_forward_msg', { messages, group_id: '20009' }, PRIVATE);
-    await call('onebot_send_forward_msg', { messages }, PRIVATE);
+    await call('onebot_send_forward_msg', { messages, group_id: '20009', self_id: OTHER }, PRIVATE);
+    await call('onebot_send_forward_msg', { messages, self_id: SELF }, PRIVATE);
     expect(sent.map(([action, params]) => [action, params.group_id ?? params.user_id])).toEqual([
       ['send_private_forward_msg', 30003],
       ['send_group_forward_msg', 20009],
@@ -582,10 +584,10 @@ describe('表情回应与合并转发', () => {
     ]);
   });
 
-  it('合并转发：不在 OneBot 会话里又没写 group_id、user_id：报错，不发出', async () => {
+  it.each(['zz-not-a-room', 'other:10000:group:20002'])('未指定目标时拒绝向 %s 转发', async id => {
     const { call, sent } = await recording();
     const args = { messages: [{ content: '一' }], self_id: SELF };
-    await expect(Promise.resolve(call('onebot_send_forward_msg', args, 'zz-not-a-room'))).rejects.toThrow(
+    await expect(Promise.resolve(call('onebot_send_forward_msg', args, id))).rejects.toThrow(
       '请用 group_id 或 user_id 指定发到哪里',
     );
     expect(sent).toEqual([]);

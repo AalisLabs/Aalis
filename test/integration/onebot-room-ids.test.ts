@@ -17,14 +17,14 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { sessionHistory } from '../../packages/api-session-history/src/index.js';
 import { type RoomAddress, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
+import { A, B, onebotTools, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -34,7 +34,6 @@ import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
-import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -157,14 +156,8 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   host.provide.use(sessionHistory, { getHistory: async () => ({ messages: [] }) } as never);
   const { muted, isMuted, service: flow } = flowControlDouble();
   host.provide.use(flowControl, flow);
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  host.provide.use(tools, {
-    register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => {};
-    },
-    registerGroup: () => () => {},
-  } as never);
+  const { service, tool } = onebotTools();
+  host.provide.use(tools, service);
   const inbound: IncomingMessage[] = [];
   /** 每条交给网关的入站交出时，它的会话记录在不在后端里、流控里它的会话在不在禁言 */
   const filed: boolean[] = [];
@@ -193,12 +186,6 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   );
   const server = (self: string) => servers.get(self)!;
   const sm = () => host.sessionManager.use;
-  const tool = (name: string) => {
-    const handler = handlers.get(name);
-    if (!handler) throw new Error(`工具 ${name} 未注册`);
-    return (args: Record<string, unknown>, sessionId: string) =>
-      handler(args, toolContext({ sessionId, platform: 'onebot' }));
-  };
   /** 发一条出站、等它的投递结果 */
   const send = async (sessionId: string, content: string, attachments?: OutgoingMessage['attachments']) => {
     const message: OutgoingMessage = { content, sessionId, platform: 'onebot', source: 'agent', attachments };

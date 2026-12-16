@@ -15,6 +15,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { untilImmediate as until } from '../fixtures/onebot-ws.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
@@ -45,14 +46,6 @@ const { WebSocketServer } = createRequire(
 )('ws') as {
   WebSocketServer: new (options: { port: number; host: string; verifyClient?: VerifyClient }) => WsServer;
 };
-
-async function until(cond: () => boolean, what: string, ms = 3000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`等待超时: ${what}`);
-    await new Promise<void>(resolve => setImmediate(resolve));
-  }
-}
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

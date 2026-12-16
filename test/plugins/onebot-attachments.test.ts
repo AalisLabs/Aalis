@@ -27,7 +27,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -48,14 +48,6 @@ const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /**
  * 假实现端 + onebot（只装它，不装指令插件）+ 会话管理 + 存档，存储是临时数据目录上的 storage-local。recognize 为真时另登记识图的

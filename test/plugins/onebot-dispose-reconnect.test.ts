@@ -10,7 +10,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { WebSocketServer } from '../fixtures/onebot-ws.js';
+import { untilImmediate as until, WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,15 +20,6 @@ import { provideRooms } from '../fixtures/rooms.js';
 // 正是这两处检查守的窗口。
 // 连的是进程内在 127.0.0.1 启动的 ws 服务端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
-
-// 轮询用 setImmediate：第二个用例假了 setTimeout
-async function until(cond: () => boolean, what: string, ms = 3000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error(`等待超时: ${what}`);
-    await new Promise<void>(resolve => setImmediate(resolve));
-  }
-}
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

@@ -97,8 +97,8 @@ async function loadAttachmentBuffer(
 }
 
 /**
- * 把单个附件下载（必要时转码）后经 store 落盘，返回落盘的存储地址。name 是附件的原文件名（没有时不给）。超过 maxBytes、
- * 失败返回 null；signal 中止时抛中止原因。
+ * 下载单个附件，必要时转码，经 store 落盘并返回存储地址。name 是可选的原文件名。取不到内容、格式不支持、超过 maxBytes 或转码
+ * 失败时返回 null。中止、临时目录创建或清理失败、store 写入异常向调用方传播。
  * - audio：先 ffmpeg → 16kHz mono WAV，再入库（用户期望转码后存储，方便后续 LLM 反复分析；同时避免下游每次重转码）。
  * - 其他 kind：原样落盘，扩展名由会话附件按内容判出。
  */

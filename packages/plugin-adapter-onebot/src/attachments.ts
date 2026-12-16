@@ -33,7 +33,7 @@ import { detectMediaFormat, FILE_HEAD_BYTES, type MediaKind } from '@aalis/util-
 import { readBodyCapped } from './attachment-cache.js';
 import { createConcurrencyLimited } from './forward-expand.js';
 import { t } from './texts.js';
-import { ATTACHMENT_LABELS, type OutgoingPiece, type ParsedSegment } from './types.js';
+import { ATTACHMENT_LABELS, hasContent, type OutgoingPiece, type ParsedSegment } from './types.js';
 
 /** base64 内联上限（10 MiB），超限处理见 materializeAttachments。 */
 export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
@@ -290,8 +290,7 @@ export async function materializeAttachments(
 /**
  * 一条回复（带 markup 的出站，即她的回复）里的媒体合计最多 MAX_MARKUP_MEDIA 个：正文里的媒体段与附件里的媒体一起数——附件是
  * plugin-image-sender 把存储地址的标记从正文摘出来转成的，与网址的标记同是她写在回复里的媒体，只数网址的话存储地址的条数与读取
- * 都不受限。按发出的先后数（正文在前，附件接在后面），多出的不读、不下载，去掉，原因一条（已记 warn）。去掉后没有段的那一条
- * 由 inlineMarkupMedia 交 undefined、不发
+ * 都不受限。按发出的先后数（正文在前，附件接在后面），多出的不读、不下载，去掉，原因一条（已记 warn）。没有剩余内容的分条不发。
  */
 export function capReplyMedia(
   pieces: OutgoingPiece[],
@@ -319,15 +318,14 @@ export function capReplyMedia(
  * 在派发前转成附件。在解析出的段上改、不回头改正文：从正文里删掉标记再解析，两边的文字会拼出
  * 新的标记。
  *
- * 各条按原顺序各交一个 Promise，下载在调用时就排进队：调用方逐条等、等到一条发一条，前面的文字不等后面的下载。去掉后没有段的
- * 那一条为 undefined，不发。errors 在各条都落定之后交出
+ * 各条按原顺序交出 Promise，前面的文字不等后面的下载。只剩引用或没有段的条不发，全部落定后一起统计条数和错误。
  */
 export function inlineMarkupMedia(
   pieces: OutgoingPiece[],
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger: Logger,
-): { pieces: Promise<OutgoingPiece | undefined>[]; errors: Promise<AttachmentFailure[]> } {
+) {
   const errors: AttachmentFailure[] = [];
   const download = createConcurrencyLimited(
     (url: string) => downloadForInline(url, network, signal, logger),
@@ -356,10 +354,8 @@ export function inlineMarkupMedia(
         if (type !== 'image' && type !== 'audio' && type !== 'video') return segment;
         return inline(segment, type);
       }),
-    ).then(done => {
-      const kept = done.filter(segment => segment !== undefined);
-      return kept.length > 0 ? { text, segments: kept } : undefined;
-    }),
+    ).then(done => ({ text, segments: done.filter(segment => segment !== undefined) })),
   );
-  return { pieces: inlined, errors: Promise.all(inlined).then(() => errors) };
+  const result = Promise.all(inlined).then(done => ({ count: done.filter(hasContent).length, errors }));
+  return { pieces: inlined, result };
 }

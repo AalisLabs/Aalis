@@ -41,9 +41,7 @@ function parse(message: string | Array<{ type: string; data: Record<string, unkn
 describe('OneBot v11 字符串消息格式入站规范化', () => {
   it('@别人：不产生 <at self>，@ 判定不触发', () => {
     const ev = parse('[CQ:at,qq=99999] 你好');
-    expect(ev).not.toBeNull();
     expect(ev?.text).toBe('<at id="99999">99999</at> 你好');
-    expect(ev?.text).not.toContain('CQ:');
     expect(mentionsSelf(ev?.text ?? '')).toBe(false);
   });
 
@@ -108,7 +106,6 @@ describe('OneBot v11 raw_message 回退路径', () => {
   it('@self 在回退路径同样产生 <at self>，@ 判定触发', () => {
     const ev = parse(`[CQ:at,qq=${SELF}] 在吗`, true);
     expect(ev?.text).toBe(`<at self id="${SELF}">${SELF}</at> 在吗`);
-    expect(ev?.text).not.toContain('CQ:');
     expect(mentionsSelf(ev?.text ?? '')).toBe(true);
   });
 
@@ -136,7 +133,6 @@ describe('get_msg 回包的消息载荷归一化', () => {
       { type: 'text', data: { text: ' 收到' } },
     ]);
     expect(segmentsToText(fromString, SELF)).toBe('<at id="99999">99999</at> 收到');
-    expect(segmentsToText(fromString, SELF)).not.toContain('CQ:');
     expect(segmentsToText(fromString, SELF)).toBe(segmentsToText(fromArray, SELF));
     // reply 段是元数据（不进文本），但 id 要能被引用链反查取到
     expect(fromString.find(seg => seg.type === 'reply')?.data.id).toBe('888');

@@ -110,7 +110,7 @@ interface ForwardExpandOptions {
  * 剥掉后消息内容无法伪造/搬运 token（NUL 经 JSON \u0000 转义可达，非理论面）。
  */
 function stripNul(s: string): string {
-  return s.includes('\u0000') ? s.split('\u0000').join('') : s;
+  return s.replaceAll('\u0000', '');
 }
 
 /** 有来源或文件号的附件登记任务并返回 token，其余直接返回占位符。 */
@@ -179,12 +179,40 @@ interface NodeMeta {
   segments: OneBotMessageSegment[];
 }
 
-function extractNodeMeta(item: unknown): NodeMeta {
+function nodeParts(item: unknown) {
   const node = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
   const data = (node.type === 'node' && node.data && typeof node.data === 'object' ? node.data : node) as Record<
     string,
     unknown
   >;
+  const content = data.content ?? node.content ?? data.message ?? node.message;
+  const segments =
+    typeof content === 'string'
+      ? parseCqMessageToSegments(stripNul(content))
+      : Array.isArray(content)
+        ? content.filter((seg): seg is OneBotMessageSegment => !!seg && typeof seg === 'object')
+        : [];
+
+  return { node, data, segments };
+}
+
+/** 当场取回的节点只把正文交成消息段，随帧带来的各层转发也一样。 */
+export function normalizeForwardNodes(response: unknown): unknown[] | undefined {
+  const nodes = getForwardNodes(response);
+  if (!nodes) return;
+  const pending = [...nodes];
+  for (const item of pending) {
+    const { data, segments } = nodeParts(item);
+    data.content = segments;
+    for (const seg of segments) {
+      if (seg.type === 'forward') for (const child of getForwardNodes(seg.data) ?? []) pending.push(child);
+    }
+  }
+  return nodes;
+}
+
+function extractNodeMeta(item: unknown): NodeMeta {
+  const { node, data, segments } = nodeParts(item);
   const sender = (node.sender && typeof node.sender === 'object' ? node.sender : undefined) as
     | Record<string, unknown>
     | undefined;
@@ -194,14 +222,6 @@ function extractNodeMeta(item: unknown): NodeMeta {
   );
   const userIdRaw = data.user_id ?? data.uin ?? sender?.user_id;
   const userId = userIdRaw != null ? stripNul(String(userIdRaw)) : undefined;
-  const content = data.content ?? node.content ?? data.message ?? node.message;
-  const segments =
-    typeof content === 'string'
-      ? parseCqMessageToSegments(stripNul(content))
-      : Array.isArray(content)
-        ? content.filter((seg): seg is OneBotMessageSegment => !!seg && typeof seg === 'object')
-        : [];
-
   return { nickname, userId, segments };
 }
 
@@ -216,7 +236,7 @@ export function collectInlineIds(nodes: unknown[], ids: Set<string>): void {
 }
 
 /**
- * 递归展开一个 forward。返回扁平行（含 depth）便于直接拼接文本。
+ * 递归展开转发，返回渲染后的全文、顶层节点边界、参与者、截断标记、嵌套编号和附件引用。
  *
  * @param topId 顶层 forward id
  * @param topNodes 顶层节点数组（如果调用方已抓到了，可直接传入；否则将通过 fetchForward 抓取）

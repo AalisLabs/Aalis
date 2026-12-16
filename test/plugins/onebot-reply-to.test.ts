@@ -4,15 +4,12 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
-import { parseContentToSegments, withReply } from '../../packages/plugin-adapter-onebot/src/types.js';
-import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
-import { OneBotV12 } from '../../packages/plugin-adapter-onebot/src/v12.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer } from '../fixtures/onebot-ws.js';
+import { accountsReady, untilDelivery as until, WebSocketServer } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -26,51 +23,10 @@ const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;
 const TWO_PIECES = '第一句足够长的一段话。第二句也足够长的一段话。';
 
-describe('消息段：buildSendMessage 带 replyTo', () => {
-  const v11 = new OneBotV11();
-  const v12 = new OneBotV12();
-  const build = (protocol: OneBotV11 | OneBotV12, content: string, replyTo?: string) =>
-    protocol.buildSendMessage({
-      detailType: 'group',
-      targetId: '20001',
-      segments: withReply(parseContentToSegments(content), replyTo),
-    }).params.message;
-
-  it('v11：引用段在最前，id 按数字给', () => {
-    expect(build(v11, '好了', '12345')).toEqual([
-      { type: 'reply', data: { id: 12345 } },
-      { type: 'text', data: { text: '好了' } },
-    ]);
-  });
-
-  it('v12：引用段在最前，写作 message_id', () => {
-    expect(build(v12, '好了', '12345')).toEqual([
-      { type: 'reply', data: { message_id: '12345' } },
-      { type: 'text', data: { text: '好了' } },
-    ]);
-  });
-
-  it('没有 replyTo 时不加；正文里已有引用标记时不再加第二个', () => {
-    expect(build(v11, '好了')).toEqual([{ type: 'text', data: { text: '好了' } }]);
-    expect(build(v11, '<reply id="777"/>好了', '12345')).toEqual([
-      { type: 'reply', data: { id: 777 } },
-      { type: 'text', data: { text: '好了' } },
-    ]);
-  });
-});
-
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /** 假实现端 + 开着分条（切点只有句号、不延迟）的 onebot 适配器；send 交出一条出站消息并等它投递完 */
 async function boot(protocol: 'v11' | 'v12') {

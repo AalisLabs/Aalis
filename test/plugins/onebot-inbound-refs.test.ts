@@ -27,7 +27,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -60,14 +60,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /** 内存 storage：data 根、会话附件的根与插件私有数据的根，可写；reads 记下读过与量过的地址 */
 function memStorage(files: Map<string, Buffer>, reads: string[]) {

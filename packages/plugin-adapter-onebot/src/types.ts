@@ -28,7 +28,6 @@ export interface OneBotConnectionConfig {
 
 /** OneBot 事件（兼容 v11 & v12 的原始格式） */
 export interface OneBotRawEvent {
-  id?: string;
   time: number;
   /** v12: 'meta' | 'message' | 'notice' | 'request' */
   type?: string;
@@ -341,10 +340,6 @@ function unescapeCqText(s: string): string {
 /**
  * 把字符串消息格式（`message` 为含 `[CQ:…]` 码的字符串）规范化为消息段数组。
  *
- * OneBot 实现端可把上报配成 `message_format=string`。入站在此统一成段数组，之后
- * 附件提取、回复提取、`segmentsToText()`（`<at self>` 标记与 selfId 判定）都只有
- * 数组这一条路径——CQ 码不会流到下游文本里。
- *
  * 段类型名与 data 键沿用 v11 段语义（`at.qq` / `image.url|file` / `face.id` /
  * `reply.id` 等），参数原样透传不重命名；未知 CQ 类型也照原样成段，由
  * `segmentsToText()` 的兜底分支渲染。
@@ -394,7 +389,7 @@ export interface ParsedSegment {
   source?: string;
 }
 
-/** 一条发出的正文：文字段的字与标记解析出的段的原文按先后连起来；附件物化出的段、withReply 加的引用不算 */
+/** 一条发出的正文：文字段的字与标记解析出的段的原文按先后连起来；附件物化出的段、自动添加的引用不算 */
 export function sentText(segments: ParsedSegment[]): string {
   return segments.map(seg => (seg.type === 'text' ? String(seg.data.text) : (seg.source ?? ''))).join('');
 }
@@ -452,7 +447,7 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   // 匹配新旧两种 at 格式 + face/reply + 媒体标记
   const regex =
-    /<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>|<face\s+id=["']([^"']*)["']\s*\/>|<reply\s+id=["']([^"']*)["']\s*\/>|<(image|record|video)\s+url=["']([^"']*)["']\s*\/>/g;
+    /<at(?:\s+self)?(?:\s+id=["']([^"']*)["'])?\s*>([^<]*)<\/at>|<face\s+id=["'][^"']*["']\s*\/>|<reply\s+id=["']([^"']*)["']\s*\/>|<(image|record|video)\s+url=["']([^"']*)["']\s*\/>/g;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null = regex.exec(content);
@@ -467,10 +462,10 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
       // at 标签：优先用 id 属性（新格式，标签内容是名字），回退到标签内容（旧格式/纯ID）
       const id = (match[1] ?? match[2]).trim();
       segments.push({ type: 'at', data: match[1] !== undefined && match[2] ? { id, name: match[2] } : { id }, source });
+    } else if (match[3] !== undefined) {
+      segments.push({ type: 'reply', data: { id: match[3] }, source });
     } else if (match[4] !== undefined) {
-      segments.push({ type: 'reply', data: { id: match[4] }, source });
-    } else if (match[5] !== undefined) {
-      segments.push({ type: MARKER_KINDS[match[5]], data: { url: match[6] }, source });
+      segments.push({ type: MARKER_KINDS[match[4]], data: { url: match[5] }, source });
     }
     lastIndex = match.index + match[0].length;
     match = regex.exec(content);
@@ -490,10 +485,8 @@ export interface OutgoingPiece {
   segments: ParsedSegment[];
 }
 
-/** 有 replyTo 时在最前加引用段；段里已有引用（模型自己写的引用标记）的，以它为准，不加第二个 */
-export function withReply(segments: ParsedSegment[], replyTo: string | undefined): ParsedSegment[] {
-  if (replyTo === undefined || segments.some(seg => seg.type === 'reply')) return segments;
-  return [{ type: 'reply', data: { id: replyTo } }, ...segments];
+export function hasContent(piece: OutgoingPiece): boolean {
+  return piece.segments.some(seg => seg.type !== 'reply');
 }
 
 /** 将抽象消息段转为 OneBot v11 格式 */

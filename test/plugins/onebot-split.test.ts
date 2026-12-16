@@ -20,11 +20,9 @@ describe('splitMessageByPunctuation 保护 XML 标记', () => {
     expect(pieces.some(p => p.includes('<at self id="999">机器人</at>'))).toBe(true);
   });
 
-  it('不切碎 <video> 自闭合标记（url 含分隔符）', () => {
-    const pieces = splitMessageByPunctuation('前面是足够长的一段文字，<video url="x，y.mp4"/>后面也足够长的一段', [
-      '，',
-    ]);
-    expect(pieces.some(p => p.includes('<video url="x，y.mp4"/>'))).toBe(true);
+  it.each(['face', 'reply', 'image', 'video', 'record'])('不切碎属性含分隔符的 <%s> 标记', type => {
+    const tag = `<${type} ${type === 'face' || type === 'reply' ? 'id' : 'url'}="x，y"/>`;
+    expect(splitMessageByPunctuation(`开头，正文${tag}结尾`, ['，'])).toEqual(['开头', `正文${tag}结尾`]);
   });
 
   it('普通文本仍正常分条', () => {

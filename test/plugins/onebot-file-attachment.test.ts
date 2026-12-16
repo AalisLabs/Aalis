@@ -36,7 +36,8 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { AVI, BMP, MP4, WAV } from '../fixtures/onebot-media.js';
+import { accountsReady, untilDelivery as until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -68,10 +69,7 @@ const GROUP = `onebot:${SELF}:group:20001`;
 const PRIVATE = `onebot:${SELF}:private:30001`;
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
-const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt '), Buffer.alloc(24)]);
-const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(24)]);
 const HTML = Buffer.from('<!doctype html><title>占位报告</title><p>占位</p>');
-const le32 = (n: number) => Buffer.from([n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff]);
 const be32 = (n: number) => Buffer.from([n >>> 24, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]);
 /** ISO 基础媒体文件的 ftyp 盒：主品牌、次版本 0、兼容品牌表，后面补零 */
 const ftyp = (major: string, ...compatible: string[]) =>
@@ -90,11 +88,9 @@ const ebml = (docType: string) =>
     Buffer.from(docType),
     Buffer.alloc(24),
   ]);
-const BMP = Buffer.concat([Buffer.from('BM'), le32(58), Buffer.alloc(4), le32(54), le32(40), Buffer.alloc(24)]);
 const AVIF = ftyp('avif', 'avif', 'mif1', 'miaf', 'MA1B');
 const HEIC = ftyp('heic', 'mif1', 'heic');
 const MKV = ebml('matroska');
-const AVI = Buffer.concat([Buffer.from('RIFF'), le32(4096), Buffer.from('AVI LIST'), Buffer.alloc(24)]);
 const MOV = ftyp('qt  ', 'qt  ');
 const WEBM = ebml('webm');
 const M4A = ftyp('M4A ', 'M4A ', 'mp42', 'isom');
@@ -136,14 +132,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /**
  * 内存 storage：只认 data（出站附件落盘用）与 aalis（占位的配置文件所在）两个根；别的根抛 storage-local 的「未知存储根」

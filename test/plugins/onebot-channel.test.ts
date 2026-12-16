@@ -4,14 +4,13 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
-import { parseContentToSegments, withReply } from '../../packages/plugin-adapter-onebot/src/types.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { accountsReady, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
+import { accountsReady, until, WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -102,50 +101,10 @@ describe('v11 频道消息的解析', () => {
   });
 });
 
-describe('v11 频道消息的发送', () => {
-  const build = (content: string, replyTo?: string) =>
-    new OneBotV11().buildSendMessage({
-      detailType: 'channel',
-      targetId: WINDOW,
-      segments: withReply(parseContentToSegments(content), replyTo),
-    });
-
-  it('走 send_guild_channel_msg，频道与子频道 id 照字符串给；提及写成「@名字」，没写名字的写 id；引用段不发', () => {
-    expect(build('<at id="701">乙</at> 好的，<at>702</at>', `${WINDOW}:3`)).toEqual({
-      action: 'send_guild_channel_msg',
-      sent: ['@乙', ' 好的，', '@702'].map(text => ({ type: 'text', data: { text } })),
-      params: {
-        guild_id: GUILD,
-        channel_id: CHANNEL,
-        message: [
-          { type: 'text', data: { text: '@乙' } },
-          { type: 'text', data: { text: ' 好的，' } },
-          { type: 'text', data: { text: '@702' } },
-        ],
-      },
-    });
-  });
-
-  it('图片这类段原样交给实现端', () => {
-    expect(build('看<image url="https://example.com/a.png"/>').params.message).toEqual([
-      { type: 'text', data: { text: '看' } },
-      { type: 'image', data: { file: 'https://example.com/a.png' } },
-    ]);
-  });
-});
-
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-async function until(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('等待超时');
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 /** get_guild_service_profile 的应答：对象照回，unsupported 回不支持（1404），loggedOut 回未登录（100） */
 type Profile = Record<string, unknown> | 'unsupported' | 'loggedOut';
@@ -258,7 +217,13 @@ describe('v11 频道：连上之后', () => {
     expect(msg.content).toContain(`<at self id="${SELF_TINY}">`);
 
     expect(
-      await t.send({ sessionId: msg.sessionId, content: '<at id="700">甲</at> 在', source: 'agent', markup: true }),
+      await t.send({
+        sessionId: msg.sessionId,
+        content: '<at id="700">甲</at> 在',
+        source: 'agent',
+        markup: true,
+        replyTo: msg.messageId,
+      }),
     ).toEqual({ ok: true, messageIds: [`${WINDOW}:101`] });
     expect(t.actions.filter(a => a.action === 'send_guild_channel_msg').map(a => a.params)).toEqual([
       {

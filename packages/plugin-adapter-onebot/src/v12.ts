@@ -108,8 +108,7 @@ export class OneBotV12 implements OneBotProtocol {
     const attachments: NonNullable<NormalizedMessageEvent['attachments']> = [];
     for (const seg of message) {
       const data = seg.data as Record<string, unknown>;
-      const given = data.url ?? data.file_id;
-      if (!given && seg.type !== 'video') continue;
+      if (!data.url && !data.file_id && seg.type !== 'video') continue;
       const url = segmentSource(data.url);
       const kind = seg.type === 'voice' ? 'audio' : seg.type;
       if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'file') {
