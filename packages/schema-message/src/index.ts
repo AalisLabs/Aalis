@@ -681,8 +681,8 @@ declare module '@aalis/api-events' {
   interface EventMap {
     'inbound:message': [message: IncomingMessage];
     /**
-     * assistant 回复已落库（来自 message-archive.saveMessage，仅 role='assistant' 且内容非空时发出）。
-     * 与 'inbound:message:archived' 对称，供派生索引（如向量记忆索引 AI 自身发言）订阅。
+     * message-archive 的 saveMessage 和 recordOutbound 在 assistant 回复落库后发出，
+     * 只通知有正文且不带工具调用的回复。
      */
     'assistant:message:archived': [data: { sessionId: string; message: Message }];
     /**

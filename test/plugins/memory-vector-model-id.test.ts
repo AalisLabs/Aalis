@@ -12,6 +12,7 @@ import {
   vectorstore,
 } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
@@ -23,6 +24,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { writeArchive } from '../fixtures/vector-archive.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -126,6 +128,7 @@ async function setup(opts: {
   embedder?: EmbeddingService;
   hits?: VectorSearchResult[];
   memory?: MemoryService;
+  withHistory?: boolean;
 }) {
   const hub = new LogHub();
   const warns: string[] = [];
@@ -135,7 +138,11 @@ async function setup(opts: {
   const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, contributions, logger, hooks });
+  const host = app.bind({ provide, events, contributions, logger, hooks, memory });
+  if (opts.withHistory) {
+    await app.plugins.register(memoryInMemory);
+    await host.memory.use.saveMetadata('memory-vector', 'progress-floor', { at: 1 });
+  }
   const offEmbedding = host.provide.use(embedding, opts.embedder ?? makeEmbedder(opts.modelId));
   if (opts.memory) host.provide.use(memory, opts.memory);
   // 召回的命中出自别的会话：会话管理在场，取用规则一律在范围内。启动补收列出的会话为空，补收的会话与会话管理不在时相同
@@ -218,13 +225,13 @@ async function runClear(
 describe('plugin-memory-vector: embedding 模型标识', () => {
   it('索引：新写入的 user 与 assistant 向量都带提供者的 modelId；提供者未声明时不带该键', async () => {
     for (const modelId of ['test:A', undefined]) {
-      const { host, added } = await setup({ modelId });
-      await host.events.use.emit('inbound:message:archived', {
+      const { host, added } = await setup({ modelId, withHistory: true });
+      await writeArchive(host, {
         sessionId: 's1',
         incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
         archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
       });
-      await host.events.use.emit('assistant:message:archived', {
+      await writeArchive(host, {
         sessionId: 's1',
         message: { role: 'assistant', content: '我自己的回复', timestamp: BASE_TS + 1 },
       });
@@ -249,8 +256,8 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
         return FIXED_VEC;
       },
     };
-    const { host, offEmbedding, added } = await setup({ embedder: slow });
-    await host.events.use.emit('inbound:message:archived', {
+    const { host, offEmbedding, added } = await setup({ embedder: slow, withHistory: true });
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },

@@ -6,16 +6,17 @@ const SOURCE = {
   displayName: '向量记忆',
   searchLabel: '搜索设置',
   topKLabel: '最大返回数',
-  topKDescription: '语义搜索返回的命中条数（每条会再带上下文窗口）',
+  topKDescription: '语义搜索返回的命中条数。负数按 0 处理，0 不返回命中。',
   timeWeightLabel: '时间权重',
   timeWeightDescription: '0=纯语义，1=纯时间近因',
   userPriorityBoostLabel: '同用户加权系数',
-  userPriorityBoostDescription: '这一轮说话的人自己说的或 @ 到他的命中，分数乘以该系数（>1 表示优先，1 为不加权）',
+  userPriorityBoostDescription:
+    '这一轮发言者本人说的或 @ 到他的命中，正分乘以系数，负分除以系数，零分不变。系数不超过 1 时不加权。',
   perItemMaxCharsLabel: '单条截断字数',
   perItemMaxCharsDescription:
     '每条消息呈现给模型时的字符上限；0 = 不截断（推荐）。超出会以「…[已截断，还剩 N 个字符未展示]」明示。',
   minScoreLabel: '最低相似度阈值',
-  minScoreDescription: '0~1，命中分数（时间加权前的语义分）低于该值则丢弃。0 表示不过滤',
+  minScoreDescription: '最低语义分为 0 到 1。设为 0 时接受负分，始终排除非有限分数。',
   contextExpandLabel: '上下文情景扩展',
   contextExpandDescription: '命中后取它在原会话里前后相邻的消息，还原当时的情景。',
   windowLabel: '扩展窗口',
@@ -25,10 +26,10 @@ const SOURCE = {
   indexingLabel: '索引设置',
   indexingDescription: '控制后台向量索引的削峰与并发。搜索路径不受该队列影响。',
   concurrencyLabel: '最大并发索引数',
-  concurrencyDescription:
-    '同时进行的后台向量化与写入任务数。0 或负数表示不限制；建议 2~10，过高可能压垮本地向量化服务。',
+  concurrencyDescription: '同时进行的后台收录任务上限。正小数向上取整，0 或负数不限制。建议 2 到 10。',
   maxQueueSizeLabel: '最大索引队列长度',
-  maxQueueSizeDescription: '待索引消息队列上限。0 或负数表示不限制；超出后丢弃最旧待索引消息，避免内存无限增长。',
+  maxQueueSizeDescription:
+    '同时排队等候收录的条数上限，不含在途任务。队满时暂停读取历史，有空位后继续，不丢消息。正小数向上取整，0 或负数不限制。',
   recallRolesLabel: '召回角色范围',
   recallRolesDescription:
     'AI 自己过去的回复是否作为命中参与召回。「只召回对方」只让对方的消息作为命中，命中前后扩展出的消息不过滤；不论哪档，召回的 AI 回复都标明是 AI 自己说的。',
@@ -36,7 +37,7 @@ const SOURCE = {
   recallRolesOthers: '只召回对方（过滤 AI 自己的回复）',
   crossSessionRecallLabel: '跨会话召回',
   crossSessionRecallDescription:
-    '被动召回与 memory_recall 取不取别的会话的记忆：开着时别的会话的命中逐条按读别的会话的规则判，关着只召回本会话与它派出的子任务。能取哪些会话：被动召回看会话管理的「自动带进来的会话」，memory_recall 看「能读到的会话」',
+    '开启时，被动召回按会话管理的「自动带进来的会话」筛选命中，memory_recall 按「能读到的会话」和调用者权限筛选。关闭时只召回同一棵会话树中的记忆（本会话、父会话、它们派出的子任务）。会话管理不在时只召回本会话的记忆。',
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
   clearUnsupported:

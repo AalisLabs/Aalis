@@ -1,355 +1,480 @@
-// ============================================================
-// 按会话的收录进度与启动时的补收。
-//
-// 落库的进度 W（记忆元数据的 memory-vector-progress，键是会话 id，值 { upTo }）：这个会话里时间戳不超过 W、该收录的记录都已
-// 落定（收录成功、按规则跳过，或失败并记了 warn）；被停下放掉的、被中止的不算落定。首次启用的时刻 F 记在 memory-vector 的
-// progress-floor，没有进度键的会话从 F 起。
-//
-// 未完成集合靠存档的写入事件维护：该收录的记录一写下就记进去，落定才拿掉（「一到就记下」的那条补完时用的是旧时间戳，只看收录
-// 事件会让 W 越过它）。W 取未完成里最早的减 1，没有未完成的取见过的最后一条；涨了才写，同一会话同时至多一笔在写。
-//
-// 每次运行里，一个会话的 W 往前写之前先读完它的存量：落库的 W 之后、本次运行第一次见到的写入之前的记录，该收录的交给收录队列
-// 补收。启动后在后台逐个会话读，还没轮到的会话先来了写入就当场读它的。读完之前 W 不动：否则新消息收录完把 W 推过存量，这时崩溃
-// 存量就丢了。同一会话的时间戳按写入的先后递增，本次运行见到的写入之后的记录由实时收录管。存量里还没补完的「一到就记下」不收，
-// 补完时由实时收录收。
-// ============================================================
-
+// 每次选中一个记忆后端，按会话从进度 W 之后顺序读历史。事件只通知位置，排队也只记位置，
+// 开始向量化前再读这一条。W 之前（含 W）该收录的都已落定，没记过的从首次启用时刻起读。
+// 游标可以领先 W，未定稿、排队和在途的位置挡住 W。已读区间的插入与替换单独记在元数据里，
+// 停用或换后端时保留未完成的位置，下次启动继续。
 import type { MemoryService } from '@aalis/api-memory';
+import type { VectorStoreService } from '@aalis/api-vectorstore';
 import type { Logger } from '@aalis/core';
 import { type Message, settledBefore, WellKnownMetadataKeys } from '@aalis/schema-message';
 
-const PROGRESS_NAMESPACE = 'memory-vector-progress';
+const PROGRESS = 'memory-vector-progress';
+const REWRITES = 'memory-vector-rewrites';
 const FLOOR_NAMESPACE = 'memory-vector';
 const FLOOR_KEY = 'progress-floor';
-
-/** 带时间戳的一条记录 */
-type Stamped = Message & { timestamp: number };
+const REWRITE_UNSUPPORTED = '当前向量存储不支持按条件删除，改写过的消息不重收录';
 
 export function isTimestamp(value: unknown): value is number {
   return Number.isSafeInteger(value);
 }
 
 interface ProgressDeps {
-  /** 本次补收固定使用的后端，切换时重建收录进度。 */
-  memory: MemoryService | undefined;
-  /** 向量存储支持按条件删除：补收的条目先删再写，不支持时不补收 */
-  canReplace(): boolean;
-  /** 会话管理在时列出全部会话的 id，不在时为 undefined */
+  memory: MemoryService;
+  store(): VectorStoreService;
   listSessions(): string[] | undefined;
-  /** 该收录的记录，与实时收录同一个判断 */
   indexable(message: Message): boolean;
-  /** 补收读到的一条交给收录队列：队列空着时才放，停下之后不放 */
-  backfill(sessionId: string, current: () => Message | undefined): Promise<void>;
+  embed(
+    sessionId: string,
+    message: Message,
+    signal: AbortSignal,
+  ): Promise<{ vec: number[]; metadata: Record<string, unknown> } | undefined>;
+  concurrency: number;
+  maxQueueSize: number;
   logger: Logger;
-  /** 本次激活的中止信号：开始关之后不再补收、不写进度 */
   signal: AbortSignal;
 }
 
-interface SessionProgress {
-  /** 该收录、还没落定的记录的时间戳 */
-  pending: Set<number>;
-  /** 上次计算进度时最早的未完成位置。 */
-  earliest?: number;
-  /** 扫描与实时写入见过的最晚回合截断点。 */
-  cut: number;
-  /** 见过的最后一条记录的时间戳 */
-  last: number;
-  /** 本次运行第一次见到的写入的时间戳：存量读到它之前为止 */
-  firstWritten?: number;
-  /** 存量读完了：之后 W 才往前写 */
-  ready: boolean;
-  /** 读存量的那一次 */
-  scan?: Promise<void>;
-  /** 有一笔进度在写 */
+class Session {
+  cursor: number;
+  start: number;
+  pending = new Set<number>();
+  order: number[] = [];
+  head = 0;
+  arrived = new Set<number>();
+  finalized = new Set<number>();
+  deleted = new Set<number>();
   writing?: Promise<void>;
-  /** 按时间顺序扫描，已扫描区间内只有尚未补完的消息还需要实时事件。 */
-  scanned?: number;
-  arrived: Set<number>;
-  /** 清空后按原时间戳重新写入，虽在已读区间内仍要收录。 */
-  reinserted?: Set<number>;
-  /** 仅在读取存量期间保留已删除或已由实时事件接手的位置。 */
-  skipped?: Set<number>;
-  /** 扫描读页或等待队列时到达的改写，入队时取最后一份。 */
-  rewritten?: Map<number, Message>;
+  reading = false;
+  again = false;
+  version = 0;
+
+  constructor(
+    readonly id: string,
+    public progress: number,
+    cursor = progress,
+  ) {
+    this.cursor = this.start = cursor;
+  }
+
+  // 头下标只往前走。失效项占到一半就压缩，即使首条长期未定稿，也不积攒已落定的位置。
+  target() {
+    if (this.order.length && this.pending.size * 2 <= this.order.length) {
+      this.order = [...this.pending];
+      this.head = 0;
+    } else {
+      while (this.head < this.order.length && !this.pending.has(this.order[this.head])) this.head++;
+    }
+    return this.pending.size ? this.order[this.head] - 1 : this.cursor;
+  }
 }
 
+interface Job {
+  session: Session;
+  timestamp: number;
+  rewrite?: { key: string; insert: boolean; saved?: Promise<void> };
+  controller?: AbortController;
+  work?: Promise<void>;
+  writing?: boolean;
+  changed?: boolean;
+}
+
+const position = (s: Session, ts: number) => `${s.id}\n${ts}`;
+const arrived = (m: Message) => m.metadata?.[WellKnownMetadataKeys.Arrived] === true;
+
 export function createProgress(deps: ProgressDeps) {
-  const { memory: mem, logger, signal } = deps;
-  const sessions = new Map<string, SessionProgress>();
+  const { memory: mem, logger, signal, concurrency, maxQueueSize } = deps;
+  const sessions = new Map<string, Session>();
   const waiting = new Set<string>();
-  /** 落库的进度：启动时读到的与之后写成的 */
-  const persisted = new Map<string, number>();
-  let loading: Promise<boolean | undefined> | undefined;
-  let floor = Number.POSITIVE_INFINITY;
+  // jobs 供清理按范围撤销，含等空位、队列内和在途的所有位置。每个位置只有一笔能开始向量化。
+  const jobs = new Set<Job>();
+  const queue = new Set<Job>();
+  const beforeEmbed = new Map<string, Job>();
+  const indexing = new Map<string, Promise<void>>();
+  const pauses = new Set<{ id?: string }>();
+  function paused(id: string) {
+    for (const scope of pauses) if (scope.id === undefined || scope.id === id) return true;
+    return false;
+  }
+  let scheduled = false;
+  let admission: Promise<void> | undefined;
+  let room: Promise<void> | undefined;
+  let wake: (() => void) | undefined;
+  let floor = Date.now() - 1;
+  let replace = false;
+  let loaded = false;
 
-  const covered = (id: string, state: SessionProgress | undefined, timestamp: number) =>
-    timestamp <= Math.max(persisted.get(id) ?? -Infinity, state?.scanned ?? -Infinity);
-
-  function stateOf(sessionId: string): SessionProgress {
-    let state = sessions.get(sessionId);
-    if (!state) {
-      state = { pending: new Set(), last: Number.NEGATIVE_INFINITY, ready: false, arrived: new Set(), cut: -Infinity };
-      sessions.set(sessionId, state);
-    }
-    return state;
+  function session(id: string, first?: number) {
+    const cursor = first === undefined ? undefined : first - 1;
+    let s = sessions.get(id);
+    if (!s) {
+      s = new Session(id, floor, cursor);
+      sessions.set(id, s);
+    } else if (cursor !== undefined && s.cursor === -Infinity) s.start = s.cursor = cursor;
+    return s;
   }
 
-  /** 读首次启用的时刻（没有就记下此刻）与各会话落库的进度；读一次，读不成的这次不补收、不记进度 */
-  function load(mem: MemoryService): Promise<boolean | undefined> {
-    loading ??= (async () => {
-      const stored = (await mem.getMetadata(FLOOR_NAMESPACE, FLOOR_KEY))?.at;
-      if (signal.aborted) return;
-      if (isTimestamp(stored)) floor = stored;
-      else {
-        floor = Date.now();
-        await mem.saveMetadata(FLOOR_NAMESPACE, FLOOR_KEY, { at: floor });
-      }
-      for (const { key, data } of await mem.listMetadata(PROGRESS_NAMESPACE)) {
-        if (isTimestamp(data.upTo)) persisted.set(key, data.upTo);
-      }
-      const replay = deps.canReplace();
-      if (!replay) logger.warn('向量存储不支持按条件删除，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常');
-      return replay;
-    })().catch(err => {
-      logger.warn('读向量收录的进度失败，这次不补收、不记进度:', err);
-      return undefined;
-    });
-    return loading;
-  }
-
-  /** 每个会话的存量只读一次。没有记忆后端时跳过，后端上线时由新实例补收。 */
-  function ensureScan(sessionId: string, state: SessionProgress): Promise<void> | undefined {
-    if (state.ready || state.scan || !mem) return state.scan;
-    const skipped = new Set<number>();
-    state.skipped = skipped;
-    state.rewritten = new Map();
-    state.scan = (async () => {
-      try {
-        const loaded = await load(mem);
-        if (!signal.aborted && sessions.get(sessionId) === state && loaded !== undefined)
-          await scan(mem, sessionId, state, loaded, skipped);
-      } catch (err) {
-        logger.warn(`读向量收录的存量失败，这个会话这次不往前记进度 (session=${sessionId}):`, err);
-      } finally {
-        state.skipped = undefined;
-        state.rewritten = undefined;
-      }
-    })();
-    return state.scan;
-  }
-
-  /** 扫描与实时写入可交错。截断点只放行尚未定稿的入站，已经交给收录队列的仍由队列落定。 */
-  function track(state: SessionProgress, message: Message, timestamp: number) {
-    state.last = Math.max(state.last, timestamp);
-    const cut = settledBefore([message]);
-    if (cut > state.cut) {
-      state.cut = cut;
-      for (const ts of state.arrived) {
-        if (ts >= cut) continue;
-        state.arrived.delete(ts);
-        state.pending.delete(ts);
-      }
-    }
-    if (!deps.indexable(message)) return false;
-    const arrived = message.metadata?.[WellKnownMetadataKeys.Arrived] === true;
-    if (arrived) {
-      if (!(timestamp >= state.cut)) return false;
-      state.arrived.add(timestamp);
-    }
-    state.pending.add(timestamp);
-    if (state.earliest !== undefined && timestamp < state.earliest) state.earliest = timestamp;
-    return !arrived;
-  }
-
-  async function scan(
-    mem: MemoryService,
-    sessionId: string,
-    state: SessionProgress,
-    replay: boolean,
-    skipped: ReadonlySet<number>,
-  ): Promise<void> {
-    if (replay) {
-      // 按范围读一页的条数由后端定，翻到读空为止
-      for (let from = (persisted.get(sessionId) ?? floor - 1) + 1; ; ) {
-        const to = (state.firstWritten ?? Number.MAX_SAFE_INTEGER) - 1;
-        if (from > to) break;
-        const page = await mem.getMessagesBySessionRange(sessionId, from, to);
-        if (signal.aborted || state.ready) return;
-        const rows = page.filter(
-          (m): m is Stamped =>
-            isTimestamp(m.timestamp) &&
-            m.timestamp >= from &&
-            m.timestamp < (state.firstWritten ?? Number.POSITIVE_INFINITY),
-        );
-        if (rows.length === 0) break;
-        for (const message of rows) {
-          if (skipped.has(message.timestamp)) continue;
-          state.scanned = message.timestamp;
-          if (!track(state, message, message.timestamp)) continue;
-          await deps.backfill(sessionId, () =>
-            state.pending.has(message.timestamp) ? (state.rewritten!.get(message.timestamp) ?? message) : undefined,
-          );
-          if (signal.aborted || state.ready) return;
-        }
-        from = rows[rows.length - 1].timestamp + 1;
-      }
-    }
-    state.ready = true;
-    record(sessionId, state);
-  }
-
-  function target(state: SessionProgress) {
-    if (!state.pending.size) return state.last;
-    if (state.earliest !== undefined && state.pending.has(state.earliest)) return state.earliest - 1;
-    let earliest = Infinity;
-    for (const timestamp of state.pending) earliest = Math.min(earliest, timestamp);
-    state.earliest = earliest;
-    return earliest - 1;
-  }
-
-  /**
-   * W 涨了就写；在写的那一笔写完再看有没有更新的。开始关之后不写：被放掉的、被中止的随后也报成做完，记忆可能已在关，W 停在它们
-   * 之前，下次启动补收
-   */
-  function advance(sessionId: string, state: SessionProgress) {
-    if (!state.ready || !mem) return;
-    if (state.writing) return state.writing;
-    state.writing = (async () => {
-      // 在写入任务登记之后再取目标，任务退出前同步撤下，避免落定与撤下之间漏记进度。
+  function advance(s: Session) {
+    if (!loaded || signal.aborted || s.writing || s.target() <= s.progress) return s.writing;
+    s.writing = (async () => {
       await Promise.resolve();
       try {
-        for (
-          let upTo = target(state);
-          !signal.aborted && sessions.get(sessionId) === state && upTo > (persisted.get(sessionId) ?? floor - 1);
-          upTo = target(state)
-        ) {
-          await mem.saveMetadata(PROGRESS_NAMESPACE, sessionId, { upTo });
-          if (sessions.get(sessionId) === state) persisted.set(sessionId, upTo);
+        while (!signal.aborted && sessions.get(s.id) === s) {
+          const upTo = s.target();
+          if (upTo <= s.progress) break;
+          await mem.saveMetadata(PROGRESS, s.id, { upTo });
+          s.progress = upTo;
         }
       } finally {
-        state.writing = undefined;
+        s.writing = undefined;
       }
     })();
-    return state.writing;
-  }
-  function record(sessionId: string, state: SessionProgress) {
-    advance(sessionId, state)?.catch(err => logger.warn(`记下向量收录的进度失败 (session=${sessionId}):`, err));
+    s.writing.catch(err => logger.warn(`记下向量收录的进度失败 (session=${s.id}):`, err));
+    return s.writing;
   }
 
-  function release(id: string) {
-    waiting.delete(id);
-    const state = sessions.get(id);
-    if (!state) return;
-    sessions.delete(id);
-    state.pending.clear();
-    state.ready = true;
-    return state.writing;
+  const full = () => maxQueueSize > 0 && queue.size >= maxQueueSize;
+  function waitRoom() {
+    room ??= new Promise<void>(resolve => {
+      wake = () => {
+        room = wake = undefined;
+        resolve();
+      };
+    });
+    return room;
+  }
+  signal.addEventListener('abort', () => wake?.(), { once: true });
+
+  async function removeRewrite(rewrite: NonNullable<Job['rewrite']>) {
+    await rewrite.saved;
+    try {
+      await mem.deleteMetadata(REWRITES, rewrite.key);
+    } catch (err) {
+      logger.warn('删除向量改写记录失败:', err);
+    }
+  }
+
+  function detach(job: Job, key: string) {
+    if (beforeEmbed.get(key) === job) beforeEmbed.delete(key);
+  }
+
+  async function index(job: Job, key: string) {
+    const { session: s, timestamp, rewrite } = job;
+    job.controller = new AbortController();
+    const sessionId = s.id;
+    const active = AbortSignal.any([signal, job.controller.signal]);
+    try {
+      if (rewrite?.saved) await rewrite.saved;
+      // 读单条期间收到修改通知，手上的快照已失效。开始算向量之后的修改另排到这一笔后面。
+      let message: Message | undefined;
+      do {
+        if (active.aborted) return;
+        job.changed = false;
+        [message] = await mem.getMessagesBySessionRange(sessionId, timestamp, timestamp);
+      } while (job.changed);
+      if (active.aborted || message?.timestamp !== timestamp || arrived(message)) return;
+      detach(job, key);
+      const entry = deps.indexable(message) ? await deps.embed(sessionId, message, active) : undefined;
+      if (active.aborted || (!entry && !rewrite)) return;
+      const store = deps.store();
+      job.writing = true;
+      if (store.deleteByFilter) {
+        const deleted = await store.deleteByFilter({ sessionId, timestamp });
+        if (active.aborted || (!deleted && rewrite && !rewrite.insert)) return;
+      } else if (rewrite) {
+        logger.warn(REWRITE_UNSUPPORTED);
+        return;
+      }
+      if (entry) await store.add(entry.vec, entry.metadata);
+      await store.save();
+    } catch (err) {
+      if (!active.aborted) logger.warn(`向量收录失败 (session=${sessionId}, timestamp=${timestamp}):`, err);
+    } finally {
+      detach(job, key);
+      if (!active.aborted) {
+        if (rewrite) await removeRewrite(rewrite);
+        else {
+          s.pending.delete(timestamp);
+          advance(s);
+        }
+      }
+    }
+  }
+
+  function drain() {
+    for (const job of queue) {
+      if (signal.aborted || (concurrency > 0 && indexing.size >= concurrency)) break;
+      const key = position(job.session, job.timestamp);
+      if (indexing.has(key) || paused(job.session.id)) continue;
+      queue.delete(job);
+      const work = index(job, key).finally(() => {
+        if (indexing.get(key) === work) indexing.delete(key);
+        jobs.delete(job);
+        drain();
+      });
+      indexing.set(key, work);
+      job.work = work;
+    }
+    if (!full()) wake?.();
+  }
+
+  // 定稿与单点重做也受队列容量约束。等空位时只保留位置，改写无需另排一项。
+  async function enqueue(s: Session, timestamp: number, rewrite?: Job['rewrite']) {
+    const job: Job = { session: s, timestamp, rewrite };
+    jobs.add(job);
+    beforeEmbed.set(position(s, timestamp), job);
+    if (full() || admission) {
+      // 一次只让下一条等空位。批量定稿时，每腾出一个空位都叫醒整批会导致平方级开销。
+      const previous = admission;
+      const turn = (async () => {
+        if (previous) await previous;
+        while (full() && !signal.aborted && jobs.has(job)) await waitRoom();
+      })();
+      admission = turn;
+      await turn;
+      if (admission === turn) admission = undefined;
+      if (signal.aborted || !jobs.has(job)) return;
+    }
+    queue.add(job);
+    // 空闲时合并同一轮事件循环内的写入与定稿通知，避免对同一份入站正文算两次向量。
+    if (indexing.size) drain();
+    else if (!scheduled) {
+      scheduled = true;
+      setImmediate(() => {
+        scheduled = false;
+        drain();
+      });
+    }
+  }
+
+  function redo(s: Session, timestamp: number, insert: boolean) {
+    if (s.arrived.has(timestamp)) return;
+    const pending = beforeEmbed.get(position(s, timestamp));
+    if (pending) {
+      pending.changed = true;
+      return pending.rewrite?.saved;
+    }
+    if (!replace) {
+      logger.warn(REWRITE_UNSUPPORTED);
+      return;
+    }
+    const key = crypto.randomUUID();
+    const saved = mem
+      .saveMetadata(REWRITES, key, { sessionId: s.id, timestamp, ...(insert && { insert }) })
+      .catch(err => logger.warn('记下向量改写位置失败:', err));
+    void enqueue(s, timestamp, { key, insert, saved });
+    return saved;
+  }
+
+  // 已经开始写向量的要等到保存结束。其余的立即让出并发位，即使向量化提供者尚未返回。
+  async function discard(matches: (job: Job) => boolean) {
+    const writes: Promise<void>[] = [];
+    for (const job of jobs) {
+      if (!matches(job)) continue;
+      job.controller?.abort();
+      queue.delete(job);
+      const key = position(job.session, job.timestamp);
+      detach(job, key);
+      const work = job.work;
+      if (job.writing) writes.push(work!);
+      else {
+        jobs.delete(job);
+        if (indexing.get(key) === work) indexing.delete(key);
+      }
+      if (job.rewrite) writes.push(removeRewrite(job.rewrite));
+    }
+    drain();
+    await Promise.all(writes);
+  }
+
+  const stopped = (s: Session) => signal.aborted || sessions.get(s.id) !== s || paused(s.id);
+
+  // 同一会话同时只读一页。读空这一页期间收到写入通知，再读一页。删除或清空会使手上的页失效。
+  async function read(s: Session) {
+    if (s.cursor === -Infinity || stopped(s)) return;
+    if (s.reading) {
+      s.again = true;
+      return;
+    }
+    waiting.delete(s.id);
+    s.reading = true;
+    try {
+      while (!stopped(s) && s.cursor < Number.MAX_SAFE_INTEGER) {
+        if (full()) {
+          await waitRoom();
+          continue;
+        }
+        const version = s.version;
+        s.again = false;
+        const page = await mem.getMessagesBySessionRange(s.id, s.cursor + 1, Number.MAX_SAFE_INTEGER);
+        if (!page.length && !s.again) break;
+        for (const message of page) {
+          while (full() && !stopped(s) && version === s.version) await waitRoom();
+          if (stopped(s) || version !== s.version) break;
+          const ts = message.timestamp;
+          if (!isTimestamp(ts) || ts <= s.cursor) throw new Error('历史时间戳无效');
+          s.cursor = ts;
+          const cut = settledBefore([message]);
+          if (cut > -Infinity) {
+            for (const pending of s.arrived) {
+              if (pending >= cut) break;
+              s.arrived.delete(pending);
+              s.pending.delete(pending);
+            }
+          }
+          const final = s.finalized.delete(ts);
+          if (deps.indexable(message)) {
+            s.pending.add(ts);
+            s.order.push(ts);
+            if (arrived(message) && !final) s.arrived.add(ts);
+            else await enqueue(s, ts);
+          }
+          advance(s);
+        }
+      }
+    } catch (err) {
+      if (!signal.aborted) logger.warn(`读取向量收录历史失败 (session=${s.id}):`, err);
+    } finally {
+      s.reading = false;
+    }
+  }
+
+  async function load() {
+    const stored = (await mem.getMetadata(FLOOR_NAMESPACE, FLOOR_KEY))?.at;
+    if (signal.aborted) return;
+    if (isTimestamp(stored)) floor = stored - 1;
+    else await mem.saveMetadata(FLOOR_NAMESPACE, FLOOR_KEY, { at: floor + 1 });
+    replace = typeof deps.store().deleteByFilter === 'function';
+    for (const { key, data } of await mem.listMetadata(PROGRESS)) {
+      // 不支持替换时仍按已存进度判断是否前进，游标等第一次写入通知才初始化。
+      if (isTimestamp(data.upTo)) sessions.set(key, new Session(key, data.upTo, replace ? undefined : -Infinity));
+    }
+    loaded = true;
+    if (!replace) {
+      logger.warn('向量存储不支持按条件删除，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常');
+      return;
+    }
+    for (const id of sessions.keys()) waiting.add(id);
+    const listed = deps.listSessions();
+    if (listed) for (const id of listed) waiting.add(id);
+    else logger.info('会话管理不在：只补收记过收录进度的会话，向量记忆停着时才出现的新会话不补收');
+    for (const { key, data } of await mem.listMetadata(REWRITES)) {
+      const { sessionId, timestamp, insert } = data;
+      if (signal.aborted) return;
+      if (typeof sessionId === 'string' && isTimestamp(timestamp))
+        void enqueue(session(sessionId), timestamp, { key, insert: insert === true });
+    }
+  }
+  const ready = load().catch(err => logger.warn('读向量收录进度或改写位置失败:', err));
+
+  const onPosition =
+    (handle: (id: string, ts: number) => void | Promise<void>) => async (id: string, ts: number | undefined) => {
+      await ready;
+      if (!signal.aborted && isTimestamp(ts)) return handle(id, ts);
+    };
+
+  function reset(s: Session) {
+    s.version++;
+    s.start = s.cursor;
+    s.arrived.clear();
+    s.finalized.clear();
+    s.deleted.clear();
+    s.pending.clear();
+    s.order.length = s.head = 0;
   }
 
   return {
-    /** 选中后端后才启动，逐个读取记过进度的会话与会话管理列出的全部会话。 */
-    async start(): Promise<void> {
-      if (!(await load(mem!))) return;
-      for (const id of persisted.keys()) waiting.add(id);
-      const listed = deps.listSessions();
-      if (listed) for (const id of listed) waiting.add(id);
-      else logger.info('会话管理不在：只补收记过收录进度的会话，向量记忆停着时才出现的新会话不补收');
+    async start() {
+      await ready;
       for (const id of waiting) {
         if (signal.aborted) return;
-        waiting.delete(id);
-        await ensureScan(id, stateOf(id));
+        await read(session(id));
       }
     },
-    /** 定稿事件到达就从未定稿集合取出，等进度期间也不能被后来的截断点放行。 */
-    takeArrival(sessionId: string, timestamp: number | undefined) {
-      return timestamp !== undefined && sessions.get(sessionId)?.arrived.delete(timestamp);
-    },
-    /** 实时事件只等进度读回，不等全部存量补收。 */
-    get loaded() {
-      return loading;
-    },
-    /** 已补收的区间不再逐条记键。扫描还在读这一页时，实时消息先接手就由扫描跳过。 */
-    live(sessionId: string, timestamp: number | undefined) {
-      const state = sessions.get(sessionId);
-      if (timestamp === undefined || state?.reinserted?.delete(timestamp) || state?.arrived.delete(timestamp))
-        return true;
-      if (covered(sessionId, state, timestamp)) return false;
-      if (state?.skipped && timestamp < (state.firstWritten ?? Infinity)) {
-        state.skipped.add(timestamp);
-        state.pending.add(timestamp);
-        state.last = Math.max(state.last, timestamp);
+    written: onPosition((id, ts) => {
+      const s = session(id, replace && loaded ? undefined : ts);
+      if (ts > s.cursor) void read(s);
+      else if (ts <= s.start || s.deleted.delete(ts)) return redo(s, ts, true);
+    }),
+    finalized: onPosition((id, ts) => {
+      const s = sessions.get(id);
+      if (!s) return;
+      if (ts > s.cursor) s.finalized.add(ts);
+      else if (s.arrived.delete(ts)) {
+        if (!paused(id)) void enqueue(s, ts);
+      } else return redo(s, ts, false);
+    }),
+    rewritten: onPosition((id, ts) => {
+      const s = sessions.get(id);
+      if (s && ts <= s.cursor) return redo(s, ts, false);
+    }),
+    async deleted(id: string, timestamps: number[]) {
+      await ready;
+      const s = sessions.get(id);
+      if (!s || signal.aborted) return;
+      s.version++;
+      const removed = new Set(timestamps);
+      for (const ts of removed) {
+        if (s.start < ts && ts <= s.cursor) s.deleted.add(ts);
+        s.finalized.delete(ts);
+        s.arrived.delete(ts);
+        s.pending.delete(ts);
       }
-      return true;
+      advance(s);
+      await discard(job => job.session === s && removed.has(job.timestamp));
     },
-    deleted(sessionId: string, timestamps: number[]) {
-      const state = sessions.get(sessionId);
-      if (!state) return;
-      for (const ts of timestamps) {
-        state.skipped?.add(ts);
-        state.reinserted?.delete(ts);
-        state.arrived.delete(ts);
-        state.pending.delete(ts);
+    async forget(id: string) {
+      await ready;
+      waiting.delete(id);
+      const s = sessions.get(id);
+      sessions.delete(id);
+      await Promise.all([s?.writing, discard(job => job.session === s)]);
+      if (!signal.aborted) await mem.deleteMetadata(PROGRESS, id);
+    },
+    async historyCleared(id?: string) {
+      await ready;
+      for (const s of sessions.values()) {
+        if (id === undefined || s.id === id) reset(s);
       }
-      record(sessionId, state);
+      await discard(job => (id === undefined || job.session.id === id) && !job.work);
     },
-    rewritten(sessionId: string, timestamp: number, message: Message) {
-      sessions.get(sessionId)?.rewritten?.set(timestamp, message);
+    // 清向量与清历史可能在同一次调用里进行，直到两者都结束才重新读取。
+    pause(id?: string) {
+      const scope = { id };
+      pauses.add(scope);
+      return () => {
+        pauses.delete(scope);
+        drain();
+        for (const s of sessions.values()) {
+          if (id === undefined || s.id === id) void read(s);
+        }
+      };
     },
-    /** 删会话还要删持久化进度，普通清历史保留已存进度。 */
-    async forget(sessionId: string) {
-      if (!mem) return;
-      await load(mem);
-      await release(sessionId);
-      if (signal.aborted) return;
-      persisted.delete(sessionId);
-      await mem.deleteMetadata(PROGRESS_NAMESPACE, sessionId);
-    },
-    async historyCleared(sessionId?: string) {
-      if (sessionId !== undefined) return release(sessionId);
-      waiting.clear();
-      await Promise.all([...sessions.keys()].map(release));
-    },
-    /** 清空连同已写入历史、还在排队或补完中的消息一起生效。交回前等进度落库。 */
-    async clear(sessionId?: string, withHistory = false) {
-      if (!mem) return;
-      if ((await load(mem)) === undefined) throw new Error('无法读取向量收录进度');
-      const ids =
-        sessionId === undefined
-          ? new Set([...sessions.keys(), ...persisted.keys(), ...(await mem.listSessions())])
-          : [sessionId];
-      for (const id of ids) {
-        // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
-        if (withHistory && !sessions.has(id) && !persisted.has(id)) continue;
-        const state = stateOf(id);
-        const last = (await mem.getFullHistory(id, 1))[0]?.timestamp;
-        state.last = Math.max(last ?? -Infinity, state.last);
-        state.scanned = state.last;
-        state.arrived.clear();
-        state.reinserted?.clear();
-        state.pending.clear();
-        state.ready = true;
-        await advance(id, state);
+    async clear(id: string | undefined, withHistory: boolean) {
+      await ready;
+      if (!loaded) throw new Error('无法读取向量收录进度');
+      const writes = discard(job => id === undefined || job.session.id === id);
+      // 暂停时就取各会话的末尾。若等写库或逐个会话读取，等待期间的新消息也会被清掉。
+      const ends = new Map<Session, number | undefined>();
+      try {
+        const ids = id === undefined ? new Set([...sessions.keys(), ...waiting, ...(await mem.listSessions())]) : [id];
+        await Promise.all(
+          Array.from(ids, async key => {
+            // 删会话先撤销进度，随后的历史与向量清理不能为它重新建档。
+            if (withHistory && !sessions.has(key) && !waiting.has(key)) return;
+            const s = session(key);
+            ends.set(s, (await mem.getFullHistory(key, 1))[0]?.timestamp);
+          }),
+        );
+      } finally {
+        await writes;
+      }
+      for (const [s, last] of ends) {
+        if (isTimestamp(last)) s.cursor = Math.max(last, s.cursor);
+        reset(s);
+        await advance(s);
       }
     },
-    /** 存档写下一条（写入事件）：该收录的记进未完成集合 */
-    written(sessionId: string, message: Message): void {
-      const { timestamp } = message;
-      if (typeof timestamp !== 'number') return;
-      const state = stateOf(sessionId);
-      state.firstWritten ??= timestamp;
-      if (track(state, message, timestamp) && covered(sessionId, state, timestamp)) {
-        state.reinserted ??= new Set();
-        state.reinserted.add(timestamp);
-      }
-      void ensureScan(sessionId, state);
-      record(sessionId, state);
-    },
-    /** 一条落定：收录成功、按规则跳过，或失败并记了 warn */
-    settled(sessionId: string, timestamp: number): void {
-      const state = sessions.get(sessionId);
-      if (!state) return;
-      state.pending.delete(timestamp);
-      record(sessionId, state);
+    async stop() {
+      await Promise.all([...indexing.values(), ...Array.from(sessions.values(), s => s.writing)]);
     },
   };
 }

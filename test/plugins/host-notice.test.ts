@@ -44,6 +44,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { writeArchive } from '../fixtures/vector-archive.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -70,7 +71,7 @@ function hostNoticeIncoming(extra: Partial<IncomingMessage> = {}): IncomingMessa
 }
 
 /** 归档后的宿主通知（与 message-archive 落库的形态一致），直接写进内存 memory 用 */
-function archivedNotice(timestamp?: number): Message {
+function archivedNotice(timestamp: number): Message & { timestamp: number } {
   return {
     role: 'notice',
     kind: WellKnownKinds.HostNotice,
@@ -292,22 +293,21 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     recallRoles: 'all',
   });
   expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('active');
-  return { app, host, added, toolHandlers, assembly: app.bind({ contributions, logger }) };
+  return { host, added, toolHandlers, assembly: app.bind({ contributions, logger }) };
 }
 
 describe('memory-vector：宿主通知不进向量记忆与扩窗', () => {
   it('安全：宿主通知（必带 source）的归档事件不写向量库；同样内容作为真人发言（不带 hostNotice 与 source）时写入（对照）', async () => {
-    const { app, added } = await setupVector();
-    const emit = looseEmit(app);
+    const { host, added } = await setupVector();
     const notice = hostNoticeIncoming();
     // 通知先入队：索引队列 concurrency=1、先进先出，守卫失效时它会先于对照落库
-    await emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: ROOM,
       incoming: notice,
-      archivedMessage: { ...archivedNotice(BASE_TS), content: HOST_BODY },
+      archivedMessage: archivedNotice(BASE_TS),
     });
     const { hostNotice: _dropped, source: _source, ...control } = notice;
-    await emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: ROOM,
       incoming: control,
       archivedMessage: { role: 'user', content: HOST_BODY, timestamp: BASE_TS + 1 },
@@ -439,7 +439,7 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
       archivedMessage,
     });
     for (let i = 0; i < 3; i++) {
-      await emit('inbound:message:archived', archivedEvent(hostNoticeIncoming(), archivedNotice()));
+      await emit('inbound:message:archived', archivedEvent(hostNoticeIncoming(), archivedNotice(BASE_TS - 3 + i)));
     }
     await new Promise(r => setTimeout(r, 30));
     expect(calls).toHaveLength(0);

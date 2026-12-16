@@ -26,6 +26,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { recordToolCalls } from '../fixtures/tool-call.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
+import { writeArchive } from '../fixtures/vector-archive.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -120,7 +121,7 @@ interface SetupOptions {
   recallRoles?: string;
   /** 是否先挂 memory-inmemory（提供 getMessagesBySessionRange） */
   withMemory?: boolean;
-  /** 是否挂真 message-archive（钉 assistant:message:archived 发射端） */
+  /** 是否挂真 message-archive（验证存档与收录联动） */
   withArchive?: boolean;
   /** 覆盖查询 embedding 行为，用于取消传播等异步边界测试 */
   embedImpl?: (text: string, options?: EmbeddingRequestOptions) => Promise<number[]>;
@@ -139,7 +140,7 @@ async function setup(opts: SetupOptions = {}) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, services, events });
+  const host = app.bind({ provide, services, events, memory });
   /** 组装器只要「枚举贡献」与「记日志」两样能力，从根激活绑定即可 */
   const assembly = app.bind({ contributions, logger });
   if (opts.withMemory) await app.plugins.register(memoryInMemory);
@@ -457,10 +458,8 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
 
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
-    // 存入归档真形态（含 [昵称(ID)]: 前缀与记下的标签）；向量 metadata.content 仍是裸文本——
-    // 两条路径的文本从此可区分，若 messageKey 退化为含 content 的 key，双入将被抓到
+    const mem = host.memory.use;
+    // 历史带发送者前缀和标签，检索替身给出同一位置的裸文本。
     await mem.saveMessage('s-old', { role: 'assistant', content: 'PREV-A', timestamp: BASE_TS - 60_000 });
     await mem.saveMessage('s-old', {
       role: 'user',
@@ -478,7 +477,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(block).toContain('PREV-A');
     expect(block).toContain('NEXT-A');
     expect(block).not.toContain('FAR-Q');
-    // 命中点本身只出现一次（扩展路径与 metadata 兜底共用同一 messageKey 去重）
+    // 命中点本身只出现一次（扩窗已收录的会话与时间戳不再从向量元数据补入）
     expect((block.match(/PIVOT-Q/g) ?? []).length).toBe(1);
     // 渲染层按存档记下的标签剥掉归档 sender 前缀（来源标签已表达身份，不双重前缀）
     expect(block).not.toContain('[Alice(u1)]:');
@@ -510,8 +509,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
         hit(0.7, { sessionId: 's-aged', timestamp: BASE_TS + 1, content: '[通知]: 兜底的原文' }),
       ],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', { role: 'user', content: '[公告]: 周五停课', timestamp: BASE_TS - 60_000 });
     await mem.saveMessage('s-old', { role: 'user', content: 'PIVOT-Q', timestamp: BASE_TS });
 
@@ -545,8 +543,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       contextExpand: { window: 2 },
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', {
       role: 'tool',
       content: '{"ok":true,"data":"工具输出"}',
@@ -566,10 +563,10 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
   });
 
   it('索引侧：带 source 的内部注入（代发任务、定时任务、编排、子任务、平台事件合成的通知）不入向量库', async () => {
-    const { host, store } = await setup({});
+    const { host, store } = await setup({ withMemory: true });
     // 存档把入站的 source 记在归档消息的元数据里（schema-message 的 Source），收录按归档消息判
     const emitArchived = (incoming: IncomingMessage) =>
-      host.events.use.emit('inbound:message:archived', {
+      writeArchive(host, {
         sessionId: incoming.sessionId,
         incoming,
         archivedMessage: {
@@ -621,8 +618,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       contextExpand: { window: 1 },
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'X事件文本' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', { role: 'notice', content: 'X事件文本', timestamp: BASE_TS });
 
     const messages = baseMessages();
@@ -708,9 +704,9 @@ describe('索引文本 = 归档文本', () => {
   it('图片消息：embed 与兜底 content 取归档文本（含识别描述），不取 incoming 占位符', async () => {
     // 断链形态（2026-09 核实）：lancedb 中 15995 条裸 [图片] 占位符 vs 20 条带描述——
     // 索引侧 embed 的是 incoming.content，plugin-media 识别出的描述只进了归档，从未进向量空间。
-    const { host, store, embedder } = await setup({});
+    const { host, store, embedder } = await setup({ withMemory: true });
     const archivedText = '[小明(u1)]: 看这个\n[图片 | ref:abc123]\n[图片描述] 一只橘猫趴在键盘上';
-    await host.events.use.emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: {
         content: '看这个\n[图片 | ref:abc123]',
@@ -733,8 +729,8 @@ describe('索引文本 = 归档文本', () => {
 
 describe('索引侧取存档记下的说话事实', () => {
   it('被 @ 的人取存档的 Mentions（只算发言人自己写的），不从归档正文抽；发送者前缀的标签随条目记下', async () => {
-    const { host, store } = await setup({});
-    await host.events.use.emit('inbound:message:archived', {
+    const { host, store } = await setup({ withMemory: true });
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: '<at id="u2">乙</at> 你看', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: {
@@ -751,8 +747,8 @@ describe('索引侧取存档记下的说话事实', () => {
   });
 
   it('存档没记标签（没加发送者前缀）的入站条目不写标签键', async () => {
-    const { host, store } = await setup({});
-    await host.events.use.emit('inbound:message:archived', {
+    const { host, store } = await setup({ withMemory: true });
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: '你好', sessionId: 's1', platform: 'webui', userId: 'u1' },
       archivedMessage: { role: 'user', content: '你好', timestamp: BASE_TS },
@@ -764,8 +760,8 @@ describe('索引侧取存档记下的说话事实', () => {
 
   it('她的回复里 @全体（<at id="all">）不是账号：assistant 条目与 extractMentions 都不算它', async () => {
     const reply = '<at id="u2">乙</at> <at id="all">全体成员</at> 开会了';
-    const { host, store } = await setup({});
-    await host.events.use.emit('assistant:message:archived', {
+    const { host, store } = await setup({ withMemory: true });
+    await writeArchive(host, {
       sessionId: 's1',
       message: { role: 'assistant', content: reply, timestamp: BASE_TS, metadata: { userId: 'bot1' } },
     });
@@ -779,16 +775,16 @@ describe('索引文本长度上限', () => {
   it('文件正文整段烘进归档的超长消息：按上限截断后仍入库（而非整条静默索引失败），且不切坏 emoji', async () => {
     // 改取归档文本后，file-reader 烘进的 `--- 文件内容 ---` 块可达数万字，
     // embedder 超限抛错 → 只留一条 warn，消息从此不可召回。
-    const { host, store, embedder } = await setup({});
+    const { host, store, embedder } = await setup({ withMemory: true });
     const body = `[u1]: 看下这个配置\n--- 文件内容 ---\n${'配置行；'.repeat(3000)}`;
     // 让上限边界恰好落在一个代理对中间：前 3999 个 UTF-16 单元后接一个 emoji
     const boundaryBody = `${'x'.repeat(3999)}😀${'y'.repeat(50)}`;
-    await host.events.use.emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: '看下这个配置', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: body, timestamp: BASE_TS },
     });
-    await host.events.use.emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: 'x', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: boundaryBody, timestamp: BASE_TS + 1 },
@@ -806,13 +802,13 @@ describe('索引文本长度上限', () => {
 
 describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
   it('索引侧：assistant 落库事件入库带 role=assistant，user 入库带 role=user', async () => {
-    const { host, store } = await setup({});
-    await host.events.use.emit('inbound:message:archived', {
+    const { host, store } = await setup({ withMemory: true });
+    await writeArchive(host, {
       sessionId: 's1',
       incoming: { content: '对方的话', sessionId: 's1', platform: 'onebot', userId: 'u1' },
       archivedMessage: { role: 'user', content: '对方的话', timestamp: BASE_TS },
     });
-    await host.events.use.emit('assistant:message:archived', {
+    await writeArchive(host, {
       sessionId: 'onebot:1:group:2',
       message: {
         role: 'assistant',
@@ -834,10 +830,10 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
   });
 
   it('索引侧：平台记的是这一轮的入口平台，与 user 侧同一口径，不从会话 id 取', async () => {
-    const { host, store } = await setup({});
+    const { host, store } = await setup({ withMemory: true });
     // WebUI 自己的会话，与 owner 从 WebUI 往群里插话那一轮的回复
     for (const sessionId of ['session-abcd1234', 'onebot:1:group:2']) {
-      await host.events.use.emit('assistant:message:archived', {
+      await writeArchive(host, {
         sessionId,
         message: {
           role: 'assistant',
@@ -851,11 +847,11 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     expect(store.added.map(m => m.platform)).toEqual(['webui', 'webui']);
   });
 
-  it('发射端全链：archive.saveMessage(assistant) 真的触发向量入库；tool 角色不发事件', async () => {
+  it('发射端全链：archive.saveMessage(assistant) 真的触发向量入库；tool 角色不收录', async () => {
     const { host, store } = await setup({ withMemory: true, withArchive: true });
     const archive = host.services.use.get(messageArchive);
     if (!archive) throw new Error('no archive');
-    // 顺序关键：不该发事件的先存（若发射门失守，它们会先于合法条目入库，全等断言即红）
+    // 顺序关键：不该收录的先存（若收录判断失效，它们会先于合法条目入库，全等断言即红）
     await archive.saveMessage('s1', { role: 'tool', content: '{"x":1}', timestamp: BASE_TS });
     // 工具调用回合的内部前言（带 toolCalls）从未对外发出，不进语义记忆
     await archive.saveMessage('s1', {
@@ -1020,8 +1016,7 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
       contextExpand: { window: 1 },
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', { role: 'user', content: '[Alice(u1)]: PIVOT-Q', timestamp: BASE_TS });
 
     // 假 embedder 不理会信号，中止只能在扩窗取数处生效
@@ -1039,8 +1034,7 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
       contextExpand: { window: 1 },
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', { role: 'assistant', content: 'PREV-A', timestamp: BASE_TS - 60_000 });
     await mem.saveMessage('s-old', { role: 'user', content: '[Alice(u1)]: PIVOT-Q', timestamp: BASE_TS });
     await mem.saveMessage('s-old', { role: 'assistant', content: 'NEXT-A', timestamp: BASE_TS + 60_000 });
@@ -1062,8 +1056,8 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
   const VISIBLE = { [WellKnownMetadataKeys.VisibleContent]: '信封里的回复' };
 
   it('索引侧：assistant 落库内容是信封时，embed 与兜底 content 都取可见正文', async () => {
-    const { host, store, embedder } = await setup({});
-    await host.events.use.emit('assistant:message:archived', {
+    const { host, store, embedder } = await setup({ withMemory: true });
+    await writeArchive(host, {
       sessionId: 'onebot:1:group:2',
       message: {
         role: 'assistant',
@@ -1083,8 +1077,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
       contextExpand: { window: 1 },
       hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-old', { role: 'user', content: 'PIVOT-Q', timestamp: BASE_TS });
     await mem.saveMessage('s-old', {
       role: 'assistant',
@@ -1107,8 +1100,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
       contextExpand: { window: 1 },
       hits: [hit(0.9, { sessionId: 's-cur', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
-    const mem = host.services.use.get(memory);
-    if (!mem) throw new Error('no memory');
+    const mem = host.memory.use;
     await mem.saveMessage('s-cur', { role: 'user', content: 'PIVOT-Q', timestamp: BASE_TS });
     await mem.saveMessage('s-cur', {
       role: 'assistant',

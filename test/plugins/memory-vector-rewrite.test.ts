@@ -19,6 +19,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { writeArchive } from '../fixtures/vector-archive.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -52,9 +53,7 @@ interface SetupOptions {
   embedder?: EmbeddingService;
   /** 向量记忆的索引配置：缺省一次只收一条 */
   indexing?: Record<string, number>;
-  /** 为真时向量存储不可用：访问 deleteByFilter 即抛 */
-  storeDown?: () => boolean;
-  /** 宿主根登记一个 assistant:message:archived 监听（排在向量记忆之前），等这么多毫秒才返回 */
+  /** 宿主根登记一个 assistant:message:archived 监听，等这么多毫秒才返回 */
   slowArchivedListener?: number;
 }
 
@@ -70,6 +69,7 @@ async function setup(opts: SetupOptions = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, contributions, memory });
   await app.plugins.register(memoryInMemoryPlugin);
+  await host.memory.use.saveMetadata('memory-vector', 'progress-floor', { at: 1 });
   host.provide.use(embedding, opts.embedder ?? embedder);
   const entries: Array<Record<string, unknown>> = [];
   const matches = (entry: Record<string, unknown>, filter: Record<string, unknown>) =>
@@ -97,15 +97,7 @@ async function setup(opts: SetupOptions = {}) {
     entries.splice(0, entries.length, ...entries.filter(entry => !matches(entry, filter)));
     return before - entries.length;
   };
-  const storeDown = opts.storeDown;
-  if (storeDown) {
-    Object.defineProperty(store, 'deleteByFilter', {
-      get() {
-        if (storeDown()) throw new Error('向量存储已下线');
-        return deleteByFilter;
-      },
-    });
-  } else if (opts.withDelete !== false) store.deleteByFilter = deleteByFilter;
+  if (opts.withDelete !== false) store.deleteByFilter = deleteByFilter;
   host.provide.use(vectorstore, store);
   if (opts.describe) {
     const describe = opts.describe;
@@ -119,7 +111,7 @@ async function setup(opts: SetupOptions = {}) {
   await app.plugins.register(sessionValuesPlugin({}));
   await app.plugins.register(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
-  return { app, host, entries, deletes, warns };
+  return { app, host, store, entries, deletes, warns };
 }
 
 const herImage = (content: string): Message => ({
@@ -155,13 +147,29 @@ const userArchived = (content: string): Message & { timestamp: number } => ({
 });
 
 describe('memory-vector 按改写通知重收录', () => {
+  async function rewrite(
+    host: Awaited<ReturnType<typeof setup>>['host'],
+    data: { sessionId: string; messages: Message[] },
+  ) {
+    for (const message of data.messages)
+      expect(
+        await host.memory.use.replaceMessageAt(
+          data.sessionId,
+          message.timestamp!,
+          message.content!,
+          message.metadata ?? {},
+        ),
+      ).toBe(1);
+    await host.events.use.emit('memory:messages-rewritten', data);
+  }
+
   it('她的发言与对方的发言：删掉旧条目、按改写后的正文重收录；user 条目的元数据与入站收录的相同', async () => {
     const { host, entries } = await setup();
-    await host.events.use.emit('assistant:message:archived', {
+    await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
-    await host.events.use.emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: SESSION,
       incoming: userIncoming,
       archivedMessage: userArchived('[阿一(30001)]: 看图 [图片 | ref:data:/images/x/onebot/0123456789abcdef.png]'),
@@ -169,7 +177,7 @@ describe('memory-vector 按改写通知重收录', () => {
     await vi.waitFor(() => expect(entries).toHaveLength(2));
     const inbound = { ...entries[1] };
 
-    await host.events.use.emit('memory:messages-rewritten', {
+    await rewrite(host, {
       sessionId: SESSION,
       messages: [
         herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]'),
@@ -202,13 +210,13 @@ describe('memory-vector 按改写通知重收录', () => {
         },
       },
     });
-    await host.events.use.emit('assistant:message:archived', {
+    await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
     await vi.waitFor(() => expect(entries).toHaveLength(1));
     for (const desc of ['一只橘猫', '一只狸花猫'])
-      await host.events.use.emit('memory:messages-rewritten', {
+      await rewrite(host, {
         sessionId: SESSION,
         messages: [herImage(`[图片: ${desc} | ref:https://example.invalid/cat.png]`)],
       });
@@ -218,13 +226,13 @@ describe('memory-vector 按改写通知重收录', () => {
     expect(entries.map(entry => entry.content)).toEqual(['[图片: 一只狸花猫 | ref:https://example.invalid/cat.png]']);
   });
 
-  it('删不到旧条目（原来就没收录）的不收录', async () => {
+  it('清空向量后再改写历史，不重建已删除的向量', async () => {
     const { host, entries } = await setup();
-    await host.events.use.emit('memory:messages-rewritten', {
-      sessionId: SESSION,
-      messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
-    });
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await writeArchive(host, { sessionId: SESSION, message: herImage('图片') });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: SESSION, types: ['vector'], results: [] });
+    await rewrite(host, { sessionId: SESSION, messages: [herImage('一只橘猫')] });
+    await vi.waitFor(async () => expect(await host.memory.use.listMetadata('memory-vector-rewrites')).toEqual([]));
     expect(entries).toEqual([]);
   });
 
@@ -238,13 +246,13 @@ describe('memory-vector 按改写通知重收录', () => {
         },
       },
     });
-    await host.events.use.emit('assistant:message:archived', {
+    await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
     await vi.waitFor(() => expect(entries).toHaveLength(1));
     fail = true;
-    await host.events.use.emit('memory:messages-rewritten', {
+    await rewrite(host, {
       sessionId: SESSION,
       messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
     });
@@ -252,68 +260,73 @@ describe('memory-vector 按改写通知重收录', () => {
     expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
   });
 
-  it('改写的不是她或对方的发言（如通知）：同一时间戳的条目不动', async () => {
+  it('通知的正文改写后仍不进向量库', async () => {
     const { host, entries } = await setup();
-    await host.events.use.emit('assistant:message:archived', {
-      sessionId: SESSION,
-      message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
-    });
-    await vi.waitFor(() => expect(entries).toHaveLength(1));
-    await host.events.use.emit('memory:messages-rewritten', {
-      sessionId: SESSION,
-      messages: [{ role: 'notice', content: '[图片: 一张图表 | ref:data:/images/x/chart.png]', timestamp: T }],
-    });
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
+    const notice: Message = { role: 'notice', content: '图片', timestamp: T };
+    await writeArchive(host, { sessionId: SESSION, message: notice });
+    await rewrite(host, { sessionId: SESSION, messages: [{ ...notice, content: '一张图表' }] });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(entries).toEqual([]);
   });
 
-  it('向量存储在重收录时不可用：记一条 warn，不留未处理的拒绝', async () => {
-    let down = false;
-    const { host, entries, warns } = await setup({ storeDown: () => down });
-    await host.events.use.emit('assistant:message:archived', {
+  it.each(['已下线', '不支持按条件删除'])('重收录时向量存储%s，保留原条目并告警', async reason => {
+    const { host, entries, store, warns } = await setup();
+    await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
     await vi.waitFor(() => expect(entries).toHaveLength(1));
-    down = true;
-    await host.events.use.emit('memory:messages-rewritten', {
+    if (reason === '已下线') {
+      Object.defineProperty(store, 'deleteByFilter', {
+        get() {
+          throw new Error('向量存储已下线');
+        },
+      });
+    } else delete store.deleteByFilter;
+    await rewrite(host, {
       sessionId: SESSION,
       messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
     });
-    await vi.waitFor(() => expect(warns).toEqual([expect.stringContaining('向量存储已下线')]));
-    expect(entries).toHaveLength(1);
+    await vi.waitFor(() => expect(warns).toEqual([expect.stringContaining(reason)]));
+    expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
   });
 
   it('向量存储没有 deleteByFilter 时分别报告无法补收和改写，条目不变', async () => {
-    const { host, entries, warns } = await setup({ withDelete: false });
-    await host.events.use.emit('assistant:message:archived', {
+    const embed = vi.fn(embedder.embed);
+    const { host, entries, warns } = await setup({ withDelete: false, embedder: { embed } });
+    await writeArchive(host, {
       sessionId: SESSION,
       message: herImage('[图片 | ref:https://example.invalid/cat.png]'),
     });
     await vi.waitFor(() => expect(entries).toHaveLength(1));
-    await host.events.use.emit('memory:messages-rewritten', {
+    await rewrite(host, {
       sessionId: SESSION,
       messages: [herImage('[图片: 一只橘猫 | ref:https://example.invalid/cat.png]')],
     });
     await vi.waitFor(() =>
       expect(warns).toEqual([expect.stringContaining('不补收'), expect.stringContaining('改写过的消息不重收录')]),
     );
+    expect(embed).toHaveBeenCalledTimes(1);
     expect(entries.map(entry => entry.content)).toEqual(['[图片 | ref:https://example.invalid/cat.png]']);
   });
 });
 
 describe('改写的两个发出方', () => {
-  it('她发的网址图片：描述补上之后向量记忆里这一条换成带描述的，同一时间戳只有一条', async () => {
-    const description = deferred<string>();
-    const { host, entries } = await setup({ archive: true, describe: () => description.promise });
-    const url = 'https://example.invalid/cat.png';
-    await host.events.use.emit('outbound:delivered', {
+  const url = 'https://example.invalid/cat.png';
+  function sendImage(host: Awaited<ReturnType<typeof setup>>['host']) {
+    return host.events.use.emit('outbound:delivered', {
       sessionId: SESSION,
       platform: 'onebot',
       content: '',
       source: 'agent',
       attachments: [{ kind: 'image', data: url }],
     });
+  }
+
+  it('她发的网址图片：描述补上之后向量记忆里这一条换成带描述的，同一时间戳只有一条', async () => {
+    const description = deferred<string>();
+    const { host, entries } = await setup({ archive: true, describe: () => description.promise });
+    await sendImage(host);
     await vi.waitFor(() => expect(entries).toHaveLength(1));
     description.resolve('一只橘猫');
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([`[图片: 一只橘猫 | ref:${url}]`]));
@@ -321,28 +334,9 @@ describe('改写的两个发出方', () => {
     expect(entries[0].timestamp).toBe(stored.timestamp);
   });
 
-  it('识图立即返回（如命中描述缓存）、索引照默认并发：原来那条还在收录时改写先到，向量里仍换成带描述的那条', async () => {
-    // 原来那条（第一次向量化）比改写那条慢：改写不等它落定就删不到旧条目，原来那条随后照旧写进去
-    let calls = 0;
-    const { host, entries } = await setup({
-      archive: true,
-      describe: async () => '一只橘猫',
-      indexing: {},
-      embedder: {
-        async embed() {
-          if (calls++ === 0) await new Promise(resolve => setTimeout(resolve, 200));
-          return [0.1, 0.2, 0.3];
-        },
-      },
-    });
-    const url = 'https://example.invalid/cat.png';
-    await host.events.use.emit('outbound:delivered', {
-      sessionId: SESSION,
-      platform: 'onebot',
-      content: '',
-      source: 'agent',
-      attachments: [{ kind: 'image', data: url }],
-    });
+  it('识图立即返回时，默认并发下的历史和向量都只保留带描述的图片', async () => {
+    const { host, entries } = await setup({ archive: true, describe: async () => '一只橘猫', indexing: {} });
+    await sendImage(host);
     await vi.waitFor(async () =>
       expect((await host.memory.use.getHistory(SESSION, 10)).map(m => m.content)).toEqual([
         `[图片: 一只橘猫 | ref:${url}]`,
@@ -351,20 +345,13 @@ describe('改写的两个发出方', () => {
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([`[图片: 一只橘猫 | ref:${url}]`]));
   });
 
-  it('识图立即返回、assistant:message:archived 上排在前面的监听很慢：补描述等这一条派发完再开始，向量里仍换成带描述的那条', async () => {
+  it('识图立即返回且 assistant:message:archived 监听很慢时，向量里仍只保留带描述的图片', async () => {
     const { host, entries } = await setup({
       archive: true,
       describe: async () => '一只橘猫',
       slowArchivedListener: 100,
     });
-    const url = 'https://example.invalid/cat.png';
-    await host.events.use.emit('outbound:delivered', {
-      sessionId: SESSION,
-      platform: 'onebot',
-      content: '',
-      source: 'agent',
-      attachments: [{ kind: 'image', data: url }],
-    });
+    await sendImage(host);
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([`[图片: 一只橘猫 | ref:${url}]`]));
   });
 
@@ -372,8 +359,7 @@ describe('改写的两个发出方', () => {
     const { host, entries } = await setup();
     const image = 'data:/images/onebot_10000_group_20001/onebot/0123456789abcdef.png';
     const message = userArchived(`[阿一(30001)]: 看图 [图片 | ref:${image}]`);
-    await host.memory.use.saveMessage(SESSION, message);
-    await host.events.use.emit('inbound:message:archived', {
+    await writeArchive(host, {
       sessionId: SESSION,
       incoming: userIncoming,
       archivedMessage: message,
@@ -468,7 +454,7 @@ describe('群里一到就记的话补成最终的样子', () => {
     expect(embedded).toEqual([]);
   });
 
-  it('带图的群话：补完时按补完的样子收录一次，只向量化一次，不删向量、不发改写通知', async () => {
+  it('带图的群话：补完时按补完的样子收录一次，只向量化一次，按位置先删再写、不发改写通知', async () => {
     const { entries, embedded, deletes, rewritten, archive, idle } = await arrivalSetup({ recognize: '一只猫' });
     const message: IncomingMessage = {
       ...userIncoming,
@@ -481,7 +467,7 @@ describe('群里一到就记的话补成最终的样子', () => {
     await idle();
     expect(entries.map(entry => entry.content)).toEqual([expect.stringContaining('一只猫')]);
     expect(embedded).toEqual([expect.stringContaining('一只猫')]);
-    expect(deletes).toEqual([]);
+    expect(deletes).toEqual([{ sessionId: SESSION, timestamp: message.recordedAt }]);
     expect(rewritten).toEqual([]);
   });
 

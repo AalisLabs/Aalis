@@ -213,8 +213,7 @@ const flush = async () => {
 };
 
 /**
- * 起一个装了向量记忆的实例，用这组替身；sessions 给出时有会话管理，列出这几个会话。archive 发存档会发的事件：write 记进记忆、
- * 发写入事件；inbound、reply 写下之后再发收录事件
+ * sessions 给出时由会话管理列出这些会话。write 写入历史并发写入通知，inbound 另发入站定稿通知。
  */
 async function start(f: Fakes, opts: { sessions?: string[]; indexing?: Record<string, number> } = {}) {
   const logs = { info: [] as string[], warn: [] as string[] };
@@ -237,20 +236,18 @@ async function start(f: Fakes, opts: { sessions?: string[]; indexing?: Record<st
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
   const bus = host.events.use;
   const archive = {
+    announceWrite: (message: Rec, sessionId = S) => bus.emit('message-archive:written', { sessionId, message }),
     async write(message: Rec, sessionId = S) {
       f.memory.put(sessionId, message);
-      await bus.emit('message-archive:written', { sessionId, message });
+      await archive.announceWrite(message, sessionId);
     },
-    announceInbound: (message: Rec, sessionId = S) =>
-      bus.emit('inbound:message:archived', {
+    async inbound(message: Rec, sessionId = S) {
+      await archive.write(message, sessionId);
+      await bus.emit('inbound:message:archived', {
         sessionId,
         incoming: { content: message.content ?? '', sessionId, platform: 'onebot' },
         archivedMessage: message,
-      }),
-    announceReply: (message: Rec) => bus.emit('assistant:message:archived', { sessionId: S, message }),
-    async inbound(message: Rec, sessionId = S) {
-      await archive.write(message, sessionId);
-      await archive.announceInbound(message, sessionId);
+      });
     },
   };
   return { app, archive, logs };
@@ -318,7 +315,7 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 3));
   });
 
-  it('先读完存量再往前写位置：存量的读取被闸住时来了新消息并收录完，位置不越过存量；放开后存量收录完，位置才到最新', async () => {
+  it('读取首批存量时有新消息写入，进度不越过未读的存量，恢复读取后收齐新旧消息', async () => {
     const f = fakes();
     f.memory.setFloor(BASE - 100);
     f.memory.setProgress(S, BASE);
@@ -328,9 +325,9 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     const release = f.memory.holdRange();
     const w = await start(f);
     await w.archive.inbound(said(BASE + 4, '新消息'));
-    await until(() => expect(f.store.contents()).toEqual(['新消息']));
     await flush();
-    expect(f.memory.progress(S), '存量还没读完，位置越过了存量').toBe(BASE);
+    expect(f.store.contents()).toEqual([]);
+    expect(f.memory.progress(S), '进度越过了未读的消息').toBe(BASE);
     release();
     await until(() => expect(f.store.contents()).toEqual(['存量一', '存量二', '存量三', '新消息']));
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 4));
@@ -351,20 +348,20 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
   });
 
-  it('重扫到已收录过的不留两份；补收处理过的一条，随后才到的收录事件跳过', async () => {
+  it('重读不留下重复向量，迟到的写入通知不触发再次收录', async () => {
     const f = fakes();
     f.memory.setFloor(BASE - 100);
     f.memory.setProgress(S, BASE);
     // 上一次运行收录过、位置还没写到它就崩溃了
     f.memory.put(S, said(BASE + 1, '收过的'));
     f.store.entries.push({ sessionId: S, role: 'user', content: '收过的', timestamp: BASE + 1 });
-    // 存档已按时间戳补完、收录事件还没发的
+    // 存档已补完，写入通知还没送达
     const late = said(BASE + 2, '补完才发事件的');
     f.memory.put(S, late);
     const w = await start(f);
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
     expect(f.store.contents()).toEqual(['收过的', '补完才发事件的']);
-    await w.archive.announceInbound(late);
+    await w.archive.announceWrite(late);
     await flush();
     expect(f.store.contents()).toEqual(['收过的', '补完才发事件的']);
     expect(f.embedder.texts().filter(text => text === '补完才发事件的')).toHaveLength(1);
@@ -414,17 +411,33 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await w.archive.inbound(said(BASE + 2, '新消息'));
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
     expect(f.store.contents()).toEqual(['新消息']);
+    f.memory.put(OTHER, said(BASE + 1, '没有进度的存量'));
+    await w.archive.write(replied(BASE + 2, '首次写入'), OTHER);
+    f.memory.put(OTHER, said(BASE + 3, '通知尚未送达'));
+    await w.archive.write(replied(BASE + 4, '再次写入'), OTHER);
+    await until(() => expect(f.memory.progress(OTHER)).toBe(BASE + 4));
+    expect(f.store.contents(OTHER)).toEqual(['首次写入', '通知尚未送达', '再次写入']);
     expect(
       w.logs.warn.filter(line => line.includes('向量存储不支持按条件删除') && line.includes('不补收')),
     ).toHaveLength(1);
   });
 
+  it('不支持按条件删除时从首次写入开始读，进度不能倒退', async () => {
+    const f = fakes({ deleteByFilter: false });
+    f.memory.setFloor(BASE - 100);
+    f.memory.setProgress(S, BASE + 5);
+    const w = await start(f);
+    await w.archive.write(replied(BASE + 2, '位置靠前'));
+    await flush();
+    expect(f.store.contents()).toEqual(['位置靠前']);
+    expect(f.memory.progress(S)).toBe(BASE + 5);
+  });
+
   it('实时与补收对该不该收录的判断一致：存档写出的每一种记录，两条路的结论相同', async () => {
     const at = (i: number) => BASE + i;
     const { Source, Arrived, TurnRecord } = WellKnownMetadataKeys;
-    // 存档写下的各种记录与它会发的收录事件：入站经 archiveIncoming 记成最终的样子时发，她的回复与她发出的附件经 saveMessage 与
-    // recordOutbound 写下、有正文且不带工具调用时发，其余不发（存档插件的 announce 与 announceIncoming）
-    const records: Array<[string, Rec, 'inbound' | 'reply' | 'none']> = [
+    // 每条都有写入通知，已定稿的入站另发定稿通知。
+    const records: Array<[string, Rec, 'inbound' | 'none']> = [
       ['真人发言', said(at(1), '真人发言'), 'inbound'],
       ['平台事件转成的入站', { ...said(at(2), '戳了戳你'), kind: 'poke' }, 'inbound'],
       ['空正文的入站', said(at(3), ''), 'inbound'],
@@ -451,11 +464,11 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
         },
         'inbound',
       ],
-      ['她的回复', replied(at(7), '她的回复'), 'reply'],
+      ['她的回复', replied(at(7), '她的回复'), 'none'],
       [
         '她发出的附件',
         replied(at(8), '[图片 | ref:x]', { kind: WellKnownKinds.OutboundImage, metadata: { [Source]: 'agent' } }),
-        'reply',
+        'none',
       ],
       [
         '她带工具调用的回复',
@@ -532,9 +545,8 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     const live = fakes();
     const w = await start(live);
     for (const [, record, announced] of records) {
-      await w.archive.write(record);
-      if (announced === 'inbound') await w.archive.announceInbound(record);
-      if (announced === 'reply') await w.archive.announceReply(record);
+      if (announced === 'inbound') await w.archive.inbound(record);
+      else await w.archive.write(record);
     }
     await until(() => expect(live.memory.progress(S)).toBe(at(19) - 1));
 
@@ -583,20 +595,22 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     expect(f.memory.writing.most).toBe(1);
   });
 
-  it('队满丢掉的最旧一条算落定：位置越过它，下次启动不补收', async () => {
+  it('队满先暂停，空位出现后收完三条，重启不再补收', async () => {
     const f = fakes();
     const w = await start(f, { indexing: { concurrency: 1, maxQueueSize: 1 } });
     const first = f.embedder.hold('第一条');
     await w.archive.inbound(said(BASE + 1, '第一条'));
     await w.archive.inbound(said(BASE + 2, '第二条'));
     await w.archive.inbound(said(BASE + 3, '第三条'));
-    expect(w.logs.warn.join('\n')).toContain('已丢弃 1 条最旧待索引消息');
+    await flush();
+    expect(f.embedder.texts()).toEqual(['第一条']);
+    expect(f.memory.progress(S)).toBe(BASE);
     first();
     await until(() => expect(f.memory.progress(S)).toBe(BASE + 3));
-    expect(f.store.contents()).toEqual(['第一条', '第三条']);
+    expect(f.store.contents()).toEqual(['第一条', '第二条', '第三条']);
     await disable(w.app);
     await w.app.plugins.enable(memoryVector.name);
     await flush();
-    expect(f.store.contents()).toEqual(['第一条', '第三条']);
+    expect(f.store.contents()).toEqual(['第一条', '第二条', '第三条']);
   });
 });

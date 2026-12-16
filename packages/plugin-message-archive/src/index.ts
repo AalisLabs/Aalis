@@ -354,7 +354,7 @@ function createArchiveService(
   }
 
   /**
-   * saveMessage 不等派发完成，recordOutbound 等本条派发完成再补描述。只发 assistant「对外可见的回复」（memory-vector 据此索引 AI 自身发言）：
+   * saveMessage 不等派发完成，recordOutbound 等本条派发完成再补描述。只发 assistant「对外可见的回复」：
    * 带 toolCalls 的行是工具调用回合的内部前言（「我来查一下」），从未发给任何人，不该进语义记忆；tool/摘要等其他 saveMessage
    * 用途同理不发。core 的 emit 恒 resolve（per-handler try/catch），无需 catch。
    */

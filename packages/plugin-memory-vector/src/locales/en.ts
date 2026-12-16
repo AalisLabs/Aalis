@@ -5,18 +5,18 @@ export default defineLocale<Source>()({
   displayName: 'Vector memory',
   searchLabel: 'Search settings',
   topKLabel: 'Max results',
-  topKDescription: 'Number of hits a semantic search returns (each comes with its context window)',
+  topKDescription: 'Maximum number of hits. Negative values count as zero. Zero returns no hits.',
   timeWeightLabel: 'Time weight',
   timeWeightDescription: '0 = purely semantic, 1 = purely by recency',
   userPriorityBoostLabel: 'Same-user boost',
   userPriorityBoostDescription:
-    'Hits said by someone speaking in this turn, or mentioning them, have their score multiplied by this factor (>1 means they come first, 1 means no boost)',
+    'For hits by or mentioning a current speaker, multiply positive scores and divide negative scores by this factor. Zero stays zero. Values up to 1 give no boost.',
   perItemMaxCharsLabel: 'Per-message truncation length',
   perItemMaxCharsDescription:
     'Character limit for each message shown to the model; 0 = no truncation (recommended). Anything beyond is marked with “…[已截断，还剩 N 个字符未展示]”.',
   minScoreLabel: 'Minimum similarity',
   minScoreDescription:
-    '0~1; hits whose score (the semantic score before time weighting) is below this are dropped. 0 means no filtering',
+    'Minimum semantic score from 0 to 1. Zero accepts negative scores. Non-finite scores are always excluded.',
   contextExpandLabel: 'Context expansion',
   contextExpandDescription:
     'After a hit, fetch the neighboring messages before and after it in its original session to restore the context.',
@@ -29,10 +29,10 @@ export default defineLocale<Source>()({
     'Controls peak shaving and concurrency of background vector indexing. The search path is not affected by this queue.',
   concurrencyLabel: 'Max concurrent indexing tasks',
   concurrencyDescription:
-    'Number of background embedding and write tasks running at once. 0 or negative means no limit; 2~10 recommended, as too many may overwhelm a local embedding service.',
+    'Maximum simultaneous indexing tasks. Positive fractions round up. Zero or negative means unlimited. Recommended range is 2 to 10.',
   maxQueueSizeLabel: 'Max indexing queue length',
   maxQueueSizeDescription:
-    'Limit of the queue of messages waiting to be indexed. 0 or negative means no limit; beyond it the oldest waiting messages are dropped so memory does not grow without bound.',
+    'Maximum number of messages waiting for indexing, excluding active tasks. When full, history reading pauses until space opens. No messages are dropped. Positive fractions round up. Zero or negative means unlimited.',
   recallRolesLabel: 'Recall roles',
   recallRolesDescription:
     "Whether the AI's own past replies take part in recall as hits. “Recall only the other party” lets only the other party's messages be hits, while messages expanded around a hit are not filtered; whatever the option, recalled AI replies are marked as the AI's own.",
@@ -40,7 +40,7 @@ export default defineLocale<Source>()({
   recallRolesOthers: "Recall only the other party (filter out the AI's own replies)",
   crossSessionRecallLabel: 'Cross-session recall',
   crossSessionRecallDescription:
-    "Whether passive recall and memory_recall take memories from other sessions: when on, each hit from another session is judged by the rule for reading other sessions; when off, only this session and the subtasks it dispatched are recalled. Which sessions can be taken from: passive recall follows session management's “Sessions brought in automatically”, memory_recall follows “Readable sessions”",
+    "When enabled, passive recall uses “Sessions brought in automatically” and memory_recall uses “Readable sessions” and the caller's permissions. When disabled, both are limited to the same session tree (this session, its parents, and subtasks they started). Without session management, both recall only this session.",
   clearedAll: 'Cleared all vector memory',
   clearedSession: 'Cleared the vector memory of this session ({count, plural, one {# entry} other {# entries}})',
   clearUnsupported:
