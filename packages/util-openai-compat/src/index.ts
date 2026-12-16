@@ -1,21 +1,14 @@
 // OpenAI 兼容的对话模型：按配置发现模型、逐个登记成 llm 服务条目。两家模型插件共用，各自的差异经 Dialect 交进来
 import type { events } from '@aalis/api-events';
-import type {
-  ChatModelRequest,
-  ChatResponse,
-  ChatStreamChunk,
-  LLMCapability,
-  LLMModel,
-  ThinkingLevels,
-} from '@aalis/api-llm';
+import type { LLMCapability } from '@aalis/api-llm';
 import {
   LLMCapabilities,
   llm,
+  ModelHandle,
   metered,
   parseModelCapabilities,
   parseModels,
   parseProviderCapabilities,
-  requestedThinking,
   retrying,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
@@ -50,32 +43,6 @@ const { Chat, ToolCalling, Streaming, Thinking } = LLMCapabilities;
  * 单模型能力覆盖里没写的模型的能力：不按模型名猜。不收思考字段的模型在覆盖里写成不含 thinking 的，能看图的写上 vision
  */
 const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thinking];
-
-type RefreshResult = { added: string[]; removed: string[]; total: number };
-
-class ModelHandle implements LLMModel {
-  constructor(
-    private client: CompatClient,
-    readonly id: string,
-    readonly providerId: string,
-    readonly contextLength: number,
-    readonly maxOutputTokens: number,
-    /** 该 model 的能力元数据（供 media 发现/下拉展示读取，非 DI 选择机制）。 */
-    readonly capabilities: readonly LLMCapability[],
-    /** 能思考的模型才有：档位取实例配置 */
-    readonly thinking: ThinkingLevels | undefined,
-    /** 一个实例的条目共用的 refresh；WebUI 按 providerId 找到该实例的任一条目调一次即可。没开时没有 */
-    readonly refresh?: () => Promise<RefreshResult>,
-  ) {}
-
-  async chat(request: ChatModelRequest): Promise<ChatResponse> {
-    return this.client.chat(this.id, request, requestedThinking(this, request));
-  }
-
-  async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this.id, request, requestedThinking(this, request));
-  }
-}
 
 // ===== 登记 =====
 
@@ -189,7 +156,7 @@ export async function provideModels(
    * 重新发现并按差异增删条目（WebUI 触发）。与初次登记一样随停用或停机中止：中止即抛出，不再增删条目。
    * 发现失败同样抛出（WebUI 据此报错）、不增删条目：按空列表处理会把自动发现的条目全部注销
    */
-  async function refreshModels(): Promise<RefreshResult> {
+  async function refreshModels() {
     const next = withCustomModels(await client.fetchRemoteModelIds());
     lifecycle.use.signal.throwIfAborted();
     const added: string[] = [];
@@ -200,7 +167,7 @@ export async function provideModels(
         added.push(id);
       }
     }
-    for (const [id, withdraw] of [...registered]) {
+    for (const [id, withdraw] of registered) {
       if (!next.has(id)) {
         withdraw();
         registered.delete(id);

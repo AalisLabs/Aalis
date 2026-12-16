@@ -37,6 +37,7 @@ afterEach(async () => {
 type Mode =
   | 'ok'
   | 'empty'
+  | 'brokenBody'
   | 'http500'
   | 'refused'
   | 'refusedBoth'
@@ -78,6 +79,10 @@ function stubFetch(
             new Error('connect ECONNREFUSED 127.0.0.1:9'),
           ]),
         });
+      if (state.mode === 'brokenBody') {
+        const body = new ReadableStream({ start: controller => controller.error(new Error('读取中断')) });
+        return new Response(body, { status: 503 });
+      }
       if (state.mode === 'http500') return new Response('upstream down', { status: 500 });
       if (state.mode === 'empty') return Response.json(u.endsWith('/api/tags') ? { models: [] } : { data: [] });
       if (state.mode === 'notList') return Response.json({ error: { message: 'quota exceeded' } });
@@ -124,6 +129,7 @@ const OLLAMA = { baseUrl: 'http://127.0.0.1:11434' };
 const GATEWAY = { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' };
 const FAILURES = [
   { mode: 'http500' as const, reason: 'HTTP 500' },
+  { mode: 'brokenBody' as const, reason: 'HTTP 503' },
   { mode: 'refused' as const, reason: 'ECONNREFUSED' },
   { mode: 'refusedBoth' as const, reason: 'ECONNREFUSED ::1' },
   { mode: 'notList' as const, reason: '响应不是模型列表' },

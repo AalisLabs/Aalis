@@ -75,10 +75,8 @@ describe('ollama：收到终帧才交出工具调用', () => {
       await expect(lastChunk(model)).rejects.toThrow('结束标记');
       return;
     }
-    const last = await lastChunk(model);
-    expect(last?.done).toBe(true);
-    expect(last?.toolCalls?.map(c => c.function.name)).toEqual(['get_time']);
-    expect(last?.toolCalls?.[0].id).toMatch(/^call_ollama_\d+_0$/);
+    const call = { id: expect.stringMatching(/\S/), function: { name: 'get_time' } };
+    expect(await lastChunk(model)).toMatchObject({ done: true, toolCalls: [call] });
   });
 });
 

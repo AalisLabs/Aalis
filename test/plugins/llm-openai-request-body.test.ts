@@ -1,18 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { describe, expect, it } from 'vitest';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 
 // plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，锚定输出上限字段与温度。插件不按模型名认推理模型：
 // 输出上限写进哪个字段由实例的 maxTokensParam 定，温度只在实例填了时发（端点收不收温度交给实例配置）。
 
-const realFetch = globalThis.fetch;
-afterEach(() => {
-  globalThis.fetch = realFetch;
-});
+const { requestBoth } = providerFixture();
 
 /** 桩 fetch：/models 只暴露指定的一个模型；记录每次请求体；流式返回最小 SSE */
 function stubFetch(modelId: string, bodies: Record<string, unknown>[]): void {
@@ -38,18 +32,7 @@ function stubFetch(modelId: string, bodies: Record<string, unknown>[]): void {
 async function bodiesOf(modelId: string, config: Record<string, unknown>, request: Partial<ChatModelRequest>) {
   const bodies: Record<string, unknown>[] = [];
   stubFetch(modelId, bodies);
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  await registerNetwork(app);
-  await app.plugins.register(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1', ...config });
-  const model = app.bind({ services }).services.use.get(llm);
-  if (!model?.chatStream) throw new Error('llm entry 未注册');
-  const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
-  await model.chat(full);
-  for await (const _ of model.chatStream(full)) {
-    // 消费完整条流
-  }
-  await app.stop();
+  await requestBoth(openaiPlugin, modelId, { baseUrl: 'https://gw.invalid/v1', ...config }, request);
   expect(bodies).toHaveLength(2);
   return bodies;
 }

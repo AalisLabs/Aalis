@@ -1,5 +1,5 @@
 import { afterEach } from 'vitest';
-import { llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -30,5 +30,22 @@ export function providerFixture() {
     };
     return { app, model };
   }
-  return { apps, start };
+
+  /** 同一份请求分别走整段和流式接口，调用方用网络替身记录请求体。 */
+  async function requestBoth(
+    plugin: PluginDefinition,
+    id: string,
+    config: Record<string, unknown>,
+    request: Partial<ChatModelRequest>,
+  ) {
+    const { model } = await start(plugin, { apiKey: 'test-key', ...config });
+    const handle = model(id);
+    const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
+    await handle.chat(full);
+    for await (const _ of handle.chatStream!(full)) {
+      // 消费完整条流
+    }
+  }
+
+  return { apps, start, requestBoth };
 }

@@ -1,22 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
-import { provideEvents } from '../fixtures/hubs.js';
-import { registerNetwork } from '../fixtures/network.js';
-import { silentLogger } from '../helpers/silent-logger.js';
+import { providerFixture } from '../fixtures/llm-provider.js';
 
 // plugin-llm-deepseek 的请求体里 DeepSeek 自己的字段：用桩 fetch 截下 chat 与 chatStream 各一次的请求体。强制 JSON 输出只对
 // 不带工具的请求生效（json_object 与工具调用互斥）；strictToolCalls 开着时工具定义一律 strict，关着时沿用工具自己声明的；
 // 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带）；历史之后的 system 消息原样按 system 发、位置不变；流式不发
 // stream_options；模型发现与对话请求带同一组请求头。
 
-const realFetch = globalThis.fetch;
+const { requestBoth } = providerFixture();
 /** 桩 fetch 收到的每次请求（含模型发现）的网址与请求头 */
 const seen: Array<{ url: string; headers: Headers }> = [];
 afterEach(() => {
-  globalThis.fetch = realFetch;
   seen.length = 0;
 });
 
@@ -25,10 +21,13 @@ type Body = Record<string, unknown> & {
   tools?: Array<{ function: { name: string; strict?: boolean } }>;
 };
 
-function stubFetch(bodies: Body[]): void {
+/** 按实例配置装上插件，chat 与 chatStream 各发一次，交回两次的请求体 */
+async function bodiesOf(config: Record<string, unknown>, request: Partial<ChatModelRequest> = {}): Promise<Body[]> {
+  const modelId = 'deepseek-chat';
+  const bodies: Body[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     seen.push({ url: String(input), headers: new Headers(init?.headers) });
-    if (String(input).endsWith('/models')) return Response.json({ data: [{ id: 'deepseek-chat' }] });
+    if (String(input).endsWith('/models')) return Response.json({ data: [{ id: modelId }] });
     const body = JSON.parse(String(init?.body)) as Body;
     bodies.push(body);
     if (body.stream) {
@@ -38,24 +37,7 @@ function stubFetch(bodies: Body[]): void {
     }
     return Response.json({ choices: [{ message: { role: 'assistant', content: '好的' }, finish_reason: 'stop' }] });
   }) as typeof fetch;
-}
-
-/** 按实例配置装上插件，chat 与 chatStream 各发一次，交回两次的请求体 */
-async function bodiesOf(config: Record<string, unknown>, request: Partial<ChatModelRequest> = {}): Promise<Body[]> {
-  const bodies: Body[] = [];
-  stubFetch(bodies);
-  const app = new App({ logger: silentLogger() });
-  provideEvents(app);
-  await registerNetwork(app);
-  await app.plugins.register(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', ...config });
-  const model = app.bind({ services }).services.use.get(llm);
-  if (!model?.chatStream) throw new Error('llm entry 未注册');
-  const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
-  await model.chat(full);
-  for await (const _ of model.chatStream(full)) {
-    // 消费完整条流
-  }
-  await app.stop();
+  await requestBoth(deepseekPlugin, modelId, { baseUrl: 'https://gw.invalid', ...config }, request);
   expect(bodies).toHaveLength(2);
   return bodies;
 }

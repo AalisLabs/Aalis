@@ -1,11 +1,13 @@
 // OpenAI 兼容的对话客户端：/chat/completions 的请求、流式解析与报错，/models 的模型发现。服务之间的差异由 Dialect 给
 import type { ChatModelRequest, ChatResponse, ChatStreamChunk, ToolCallProgress } from '@aalis/api-llm';
 import {
+  type CompatUsage as APIUsage,
   acceptToolId,
+  compatUsage,
   copyToolCall,
-  errorDetail,
   fetchImageAsDataUrl,
-  finishReasonOf,
+  firstChoice,
+  hasResponseError,
   hasText,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
@@ -16,21 +18,20 @@ import {
   isResponseIndex,
   isResponseObject,
   networkFailure,
+  providerHttp,
+  readFinishReason,
   readToolCalls,
   reasoningSplitter,
   requestSignal,
-  responseErrors,
   responseLines,
   responseText,
   splitReasoning,
-  statusHint,
   TransientError,
-  tokenUsage,
 } from '@aalis/api-llm';
 import type { Network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
-import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { prepareLLMMessages } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -56,14 +57,7 @@ export interface CompatConfig {
   readonly thinkingBackground: string;
 }
 
-/** 应答里的 usage：各家共有的字段。前缀缓存的命中量各家写在不同的字段，由 {@link Dialect.cachedTokens} 读 */
-export interface APIUsage {
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_tokens?: number;
-  /** 输出里思考用的 token 数（思考模型才报） */
-  completion_tokens_details?: { reasoning_tokens?: number };
-}
+export type { APIUsage };
 
 /** 正文的流式后处理，一次流式请求一份 */
 export interface StreamFilter {
@@ -97,7 +91,7 @@ export interface Dialect {
   /** 工具定义一律按 strict 发；不开时沿用各工具自己声明的 */
   readonly strictTools?: boolean;
   /** usage 里前缀缓存命中的输入 token 数 */
-  cachedTokens(usage: APIUsage): number | undefined;
+  cachedTokens?(usage: APIUsage): number | undefined;
   /**
    * 拆出思考之后的正文的后处理：非流式整段过 whole（toolCalls 是服务端给没给工具调用），流式每次请求经 stream 取一份；
    * 不给时照原样交出
@@ -114,26 +108,7 @@ export interface Dialect {
 
 // ===== 错误解析 =====
 
-const { bodyExcerpt, upstreamMessage } = responseErrors(truncateChars);
-function describeError(err: unknown) {
-  const detail = errorDetail(err);
-  return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
-}
-/**
- * 非 2xx 应答的错误信息（会经 agent 发回会话）：状态码、常见状态码的一句提示与上游 JSON 里的说明；没有说明时
- * （不是 JSON 或没有说明字段）写「详情见日志」。这次请求写了思考字段（thinkingRejected 是这时接在末尾的那句）、端点回 400
- * 或 422 时，末尾再写明模型、档位与怎么改；不按上游说明的字面去猜是不是思考字段的事。响应体本身只进日志，由调用方记
- */
-function httpErrorMessage(provider: string, status: number, body: string, thinkingRejected?: TextRef): TextRef {
-  const key = statusHint(status);
-  const hint = key && t(key);
-  const message = upstreamMessage(body);
-  return textClauses([
-    hint ? t('apiErrorHint', { provider, status, hint }) : t('apiError', { provider, status }),
-    message ? t('upstreamMessage', { message }) : t('seeLogs'),
-    ...(thinkingRejected && (status === 400 || status === 422) ? [thinkingRejected] : []),
-  ]);
-}
+const { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverIds } = providerHttp(t, truncateChars);
 
 // ===== 线上格式 =====
 
@@ -285,37 +260,15 @@ export class CompatClient {
    * 发现远端模型 id 列表。不可达、超时、非 2xx、响应不是 JSON 或不是模型列表时抛出，消息带 URL 与原因
    * （由调用方决定按空列表继续还是报错）；经 signal 中止时抛中止原因
    */
-  async fetchRemoteModelIds(): Promise<string[]> {
+  fetchRemoteModelIds(): Promise<string[]> {
     const url = `${this.baseUrl}/models`;
-    try {
-      // fetchFixed 的连接器不设等响应头的时限：不设这个超时，apply() 里的 await 会在「接连接不回包」的端点上一直停着，
-      // 插件一直停在激活中
-      const timeout = AbortSignal.timeout(10_000);
-      const res = await this.network.fetchFixed(url, {
-        headers: this.headers,
-        signal: AbortSignal.any([timeout, this.activation]),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status} ${res.statusText} - ${bodyExcerpt(body)}`);
-      }
-      // 先读成文本再解析：res.json() 的 SyntaxError 会把响应体开头连同换行带进消息
-      const text = await res.text();
-      let data: { data?: unknown } | null;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        throw new TextError(t('discoveryNotJson', { excerpt: bodyExcerpt(text) }));
-      }
-      const list = data?.data;
-      if (!Array.isArray(list) || !list.every(m => isNonBlank(m?.id))) {
-        throw new TextError(t('discoveryNotList', { excerpt: bodyExcerpt(JSON.stringify(data)) }));
-      }
-      return list.map(m => m.id);
-    } catch (err) {
-      this.activation.throwIfAborted();
-      throw new TextError(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
-    }
+    return discoverIds(
+      url,
+      this.activation,
+      signal => this.network.fetchFixed(url, { headers: this.headers, signal }),
+      'data',
+      'id',
+    );
   }
 
   /**
@@ -354,15 +307,13 @@ export class CompatClient {
     return { body, messages, tools };
   }
 
-  /** 应答里的 usage 换成契约的用量 */
-  private usageOf(usage: APIUsage) {
-    return tokenUsage(
-      usage.prompt_tokens,
-      usage.completion_tokens,
-      this.dialect.cachedTokens(usage),
-      usage.completion_tokens_details?.reasoning_tokens,
-      usage.total_tokens,
-    );
+  private post(body: object, request: ChatModelRequest, timer?: ReturnType<typeof idleTimeout>) {
+    return this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: this.headers,
+      body: JSON.stringify(body),
+      signal: (timer ?? idleTimeout(this.timeout, requestSignal(request, this.activation))).signal,
+    });
   }
 
   /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
@@ -378,12 +329,7 @@ export class CompatClient {
     let response: Response;
     let text: string;
     try {
-      response = await this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: this.headers,
-        body: JSON.stringify(body),
-        signal: idleTimeout(this.timeout, requestSignal(request, this.activation)).signal,
-      });
+      response = await this.post(body, request);
       text = await responseText(response, requestSignal(request, this.activation));
     } catch (err) {
       throw this.requestError(err, request, startedAt);
@@ -393,8 +339,8 @@ export class CompatClient {
 
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
     // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
-    if (data?.error) throw this.streamError(text);
-    const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
+    if (hasResponseError(data?.error)) throw this.streamError(text);
+    const choice = firstChoice(data?.choices);
 
     if (!choice) {
       throw new TextError(t('emptyChoices', { provider: this.dialect.provider }));
@@ -413,11 +359,11 @@ export class CompatClient {
     const result: ChatResponse = {
       content: content || null,
       reasoningContent: parts.reasoning || undefined,
-      finishReason: finishReasonOf(choice.finish_reason),
+      finishReason: readFinishReason(choice.finish_reason),
     };
 
     if (hasCalls) result.toolCalls = calls;
-    if (data.usage) result.usage = this.usageOf(data.usage);
+    if (data.usage) result.usage = compatUsage(data.usage, this.dialect.cachedTokens);
 
     return result;
   }
@@ -461,12 +407,7 @@ export class CompatClient {
 
     let response: Response;
     try {
-      response = await this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: this.headers,
-        body: JSON.stringify(body),
-        signal: timer.signal,
-      });
+      response = await this.post(body, request, timer);
     } catch (err) {
       clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
@@ -529,12 +470,12 @@ export class CompatClient {
           }>;
           usage?: APIUsage;
         };
-        if (data?.error) throw this.streamError(payload);
+        if (hasResponseError(data?.error)) throw this.streamError(payload);
         if (data?.choices === undefined ? !data?.usage : !Array.isArray(data.choices)) throw incompleteStream();
         const chunk: ChatStreamChunk = {};
-        const choice = data.choices?.[0];
-        finishReason = finishReasonOf(choice?.finish_reason) ?? finishReason;
-        if (data.usage) chunk.usage = this.usageOf(data.usage);
+        const choice = firstChoice(data.choices);
+        finishReason = readFinishReason(choice?.finish_reason) ?? finishReason;
+        if (data.usage) chunk.usage = compatUsage(data.usage, this.dialect.cachedTokens);
         const progress: ToolCallProgress[] = [];
         const delta = choice?.delta;
         if (delta !== undefined) {

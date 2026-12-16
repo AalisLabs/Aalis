@@ -1,7 +1,55 @@
-import { TextError } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import type { ToolCall } from '@aalis/schema-message';
-import type { ChatModelRequest, LLMCapability } from './index.js';
+import {
+  type ChatModelRequest,
+  type ChatResponse,
+  type ChatStreamChunk,
+  finishReasonOf,
+  isTransient,
+  type LLMCapability,
+  type LLMModel,
+  requestedThinking,
+  tokenUsage,
+} from './index.js';
 import { t } from './texts.js';
+
+/** 整段请求收到了最终用量后失败。保留重试所用的错误名，记账层只处理最后一次的结果并还原原错。 */
+export class ChatFailureWithUsage extends Error {
+  constructor(
+    cause: unknown,
+    readonly usage: NonNullable<ChatResponse['usage']>,
+  ) {
+    super('收到用量后调用失败', { cause });
+    if (isTransient(cause)) this.name = 'TransientError';
+  }
+}
+
+interface ModelClient {
+  chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse>;
+  chatStream(model: string, request: ChatModelRequest, level: string | undefined): AsyncIterable<ChatStreamChunk>;
+}
+
+/** 每个模型登记一个句柄，同一服务商的句柄共用客户端和刷新方法。 */
+export class ModelHandle implements LLMModel {
+  constructor(
+    private readonly client: ModelClient,
+    readonly id: string,
+    readonly providerId: string,
+    readonly contextLength: number,
+    readonly maxOutputTokens: number,
+    readonly capabilities: readonly LLMCapability[],
+    readonly thinking: LLMModel['thinking'],
+    readonly refresh?: LLMModel['refresh'],
+  ) {}
+
+  async chat(request: ChatModelRequest) {
+    return this.client.chat(this.id, request, requestedThinking(this, request));
+  }
+
+  async *chatStream(request: ChatModelRequest) {
+    yield* this.client.chatStream(this.id, request, requestedThinking(this, request));
+  }
+}
 
 export function isNonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -28,6 +76,40 @@ export function networkFailure(err: unknown) {
 
 export function isResponseObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export interface CompatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  completion_tokens_details?: { reasoning_tokens?: number };
+}
+
+/** 兼容端点的缓存命中量可由使用方指定读取字段。 */
+export function compatUsage(usage: CompatUsage, cachedTokens?: (usage: CompatUsage) => number | undefined) {
+  return tokenUsage(
+    usage.prompt_tokens,
+    usage.completion_tokens,
+    cachedTokens ? cachedTokens(usage) : usage.prompt_tokens_details?.cached_tokens,
+    usage.completion_tokens_details?.reasoning_tokens,
+    usage.total_tokens,
+  );
+}
+
+export function readFinishReason(value: unknown) {
+  if (value != null && typeof value !== 'string') throw incompleteStream();
+  return finishReasonOf(value);
+}
+
+export function hasResponseError(error: unknown): boolean {
+  return error != null && error !== false;
+}
+
+export function firstChoice<T>(choices: T[] | undefined): T | undefined {
+  if (!Array.isArray(choices) || !choices.length) return;
+  if (!isResponseObject(choices[0])) throw incompleteStream();
+  return choices[0];
 }
 
 export function isFunctionCallType(value: unknown): boolean {
@@ -119,6 +201,68 @@ export function responseErrors(truncate: (body: string, max: number, suffix: str
   }
 
   return { bodyExcerpt, upstreamMessage };
+}
+
+interface ProviderTexts {
+  (key: 'discoveryNotJson' | 'discoveryNotList', params: { excerpt: string }): TextRef;
+  (key: 'discoveryFailed', params: { url: string; error: string | TextRef }): TextRef;
+  (key: 'withCause', params: { error: string | TextRef; detail: string }): TextRef;
+  (key: 'seeLogs' | NonNullable<ReturnType<typeof statusHint>>): TextRef;
+  (key: 'apiError', params: { provider: string; status: number }): TextRef;
+  (key: 'apiErrorHint', params: { provider: string; status: number; hint: TextRef }): TextRef;
+  (key: 'upstreamMessage', params: { message: string }): TextRef;
+}
+
+export function providerHttp(t: ProviderTexts, truncate: Parameters<typeof responseErrors>[0]) {
+  const { bodyExcerpt, upstreamMessage } = responseErrors(truncate);
+  function describeError(err: unknown) {
+    const detail = errorDetail(err);
+    return detail ? t('withCause', { error: textOf(err), detail }) : textOf(err);
+  }
+  /** 只在带思考字段的请求收到 400 或 422 时附加档位提示。响应体摘录由调用方记入日志。 */
+  function httpErrorMessage(provider: string, status: number, body: string, thinkingRejected?: TextRef) {
+    const key = statusHint(status);
+    const hint = key && t(key);
+    const message = upstreamMessage(body);
+    return textClauses([
+      hint ? t('apiErrorHint', { provider, status, hint }) : t('apiError', { provider, status }),
+      message ? t('upstreamMessage', { message }) : t('seeLogs'),
+      ...(thinkingRejected && (status === 400 || status === 422) ? [thinkingRejected] : []),
+    ]);
+  }
+  async function discoverIds(
+    url: string,
+    activation: AbortSignal,
+    fetchList: (signal: AbortSignal) => Promise<Response>,
+    listKey: 'data' | 'models',
+    nameKey: 'id' | 'name',
+  ): Promise<string[]> {
+    try {
+      // 连接器不设等响应头的时限，激活时也要限制等待时间。
+      const res = await fetchList(AbortSignal.any([AbortSignal.timeout(10_000), activation]));
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status} ${res.statusText} - ${bodyExcerpt(body)}`);
+      }
+      // 单独解析文本，避免把带换行的响应体直接写入错误消息。
+      const text = await res.text();
+      let data: Record<string, unknown> | null;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new TextError(t('discoveryNotJson', { excerpt: bodyExcerpt(text) }));
+      }
+      const list = data?.[listKey];
+      if (!Array.isArray(list) || !list.every(m => isNonBlank(m?.[nameKey]))) {
+        throw new TextError(t('discoveryNotList', { excerpt: bodyExcerpt(JSON.stringify(data)) }));
+      }
+      return list.map(m => m[nameKey]);
+    } catch (err) {
+      activation.throwIfAborted();
+      throw new TextError(t('discoveryFailed', { url, error: describeError(err) }), { cause: err });
+    }
+  }
+  return { bodyExcerpt, upstreamMessage, describeError, httpErrorMessage, discoverIds };
 }
 
 export function requestSignal(request: ChatModelRequest, activation: AbortSignal) {

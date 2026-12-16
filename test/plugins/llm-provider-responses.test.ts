@@ -292,8 +292,22 @@ it('不限时时重置计时也不会中止请求', () => {
   vi.useFakeTimers();
   const timer = idleTimeout(0);
   timer.touch();
+  timer.pause();
+  timer.resume();
   vi.advanceTimersByTime(1);
   expect(timer.signal.aborted).toBe(false);
+});
+it('暂停时剩余时间为零，恢复后仍会按时中止', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const timer = idleTimeout(1000);
+  now.mockReturnValue(1000);
+  timer.pause();
+  vi.advanceTimersByTime(1);
+  expect(timer.signal.aborted).toBe(false);
+  timer.resume();
+  vi.advanceTimersByTime(1);
+  expect(timer.signal.aborted).toBe(true);
 });
 it('暂停恢复后 touch 必须重置为完整时限', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -368,8 +382,12 @@ it('并发刷新后模型列表应符合至少一次完整发现的结果', asyn
   await first;
   expect([['m', 'slow'], ['other']]).toContainEqual(list().map(m => m.id));
 });
-it('上游流只交了半截摘要就断开时，旧历史应留在活跃区', async () => {
-  const { model } = await setup(openai, () => sse(frame({ content: '半截摘要' })));
+const truncatedOllama = nd({ message: { content: '半截摘要' }, done: false, done_reason: 'length' });
+it.each([
+  [openai, frame({ content: '半截摘要' })],
+  [ollama, truncatedOllama + nd({ done: true, done_reason: null })],
+] as const)('断流或提前报告截断时，摘要不落库且活跃历史保留原文 %#', async (plugin, wire) => {
+  const { model } = await setup(plugin, () => sse(wire));
   const compressor = await setupSummary({}, model);
   apps.push(compressor.app);
   await compressor.memory.saveMessage('s', { role: 'user', content: '不能漏掉的原文', timestamp: 1 });
@@ -581,6 +599,23 @@ it('逐行读取跨块的回车换行，首块通知只交一次，结束后释�
   expect(lines).toEqual(['甲', '乙', '丙', '丁']);
   expect(first).toHaveBeenCalledTimes(1);
   expect(body.locked).toBe(false);
+});
+it('兼容整段调用在时限到达时中止传给网络服务的请求', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const { model } = await setup(
+    openai,
+    signal => {
+      vi.advanceTimersByTime(999);
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.reason).toMatchObject({ name: 'TimeoutError' });
+      return Response.json({ choices: [{ message: { content: '答' } }] });
+    },
+    undefined,
+    undefined,
+    1,
+  );
+  await model.chat(ask);
 });
 it('兼容流在思考增量到达后重新计算停顿时限', async () => {
   const frames = [frame({ reasoning: '想' }), frame({ content: '答' }) + end];
@@ -862,15 +897,15 @@ it('Anthropic 合并连续同角色消息时，四倍输入耗时不应超过八
     expect(outgoing[0].content).toHaveLength(size);
     return time;
   }
-  await run(5000);
-  const small = [],
-    large = [];
-  for (let i = 0; i < 3; i++) {
-    small.push(await run(5000));
-    large.push(await run(20000));
+  async function fastest(size: number) {
+    // 每种规模先预热，再取五次中的最短耗时，减少垃圾回收停顿的影响。
+    await run(size);
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) best = Math.min(best, await run(size));
+    return best;
   }
-  const median = (values: number[]) => values.sort((a, b) => a - b)[1];
-  expect(median(large) / median(small)).toBeLessThanOrEqual(8);
+  const small = await fastest(6000);
+  expect((await fastest(24000)) / small).toBeLessThanOrEqual(8);
 });
 
 it.each([
@@ -970,15 +1005,21 @@ it.each([
   const { model } = await setup(openai, () => sse(frame(delta) + end));
   await expect(chunks(model)).rejects.toThrow('不完整');
 });
+const moreInput = (partial_json: string) =>
+  event('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json } }) +
+  event('content_block_stop', { index: 0 }) +
+  stop('tool_use');
 it('空的工具参数增量不产生新的生成进度', async () => {
   const wire =
     begin +
     event('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'a', name: 'foo', input: {} } }) +
-    event('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '' } }) +
-    event('content_block_stop', { index: 0 }) +
-    stop('tool_use');
+    moreInput('');
   const { model } = await setup(anthropic, () => sse(wire));
-  expect((await chunks(model)).filter(c => c.toolCallProgress)).toHaveLength(1);
+  const result = await chunks(model);
+  expect(result.filter(c => c.toolCallProgress)).toEqual([
+    expect.objectContaining({ toolCallProgress: { index: 0, name: 'foo', charsAccumulated: 0 } }),
+  ]);
+  expect(result.at(-1)?.toolCalls?.[0].function.arguments).toBe('');
 });
 
 it.each([
@@ -1018,6 +1059,7 @@ it('兼容流位次倒序且不连续时，最终调用与进度逐项对应', a
 });
 
 const textBlock = { type: 'text', text: '甲' };
+const textStart = begin + block(0, textBlock);
 const thinkingBlock = { type: 'thinking', thinking: '想', signature: '' };
 it.each([
   [textBlock, 1, { type: 'text_delta', text: '乙' }],
@@ -1080,13 +1122,14 @@ it('只报输出用量时不记账，也不向消费方交出空增量', async (
   expect(usages).toEqual([]);
 });
 
-it('收到最终用量后缺少结束帧，调用失败且按最后报告的用量记账', async () => {
+it.each(['整段', '流式'])('Anthropic %s收到最终用量后缺少结束帧，调用失败且按最后报告的用量记账', async mode => {
   const wire =
-    begin +
-    block(0, { type: 'text', text: '甲' }) +
+    textStart +
+    event('message_delta', { delta: {}, usage: { output_tokens: 3 } }) +
     event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } });
-  const { model, usages } = await setup(anthropic, () => sse(wire));
-  await expect(chunks(model)).rejects.toThrow('不完整');
+  const { model, usages, sent } = await setup(anthropic, () => sse(wire));
+  await expect(mode === '整段' ? model.chat(ask) : chunks(model)).rejects.toThrow('不完整');
+  expect(sent).toHaveLength(1);
   expect(usages).toMatchObject([{ inputTokens: 2, outputTokens: 5 }]);
 });
 
@@ -1115,8 +1158,10 @@ it('带用量的兼容帧仍须校验给出的 choices，单独的用量帧保�
     end;
   const { model } = await setup(openai, () => sse(wire));
   await expect(chunks(model)).rejects.toThrow('不完整');
-  wire = `data: ${JSON.stringify({ usage })}\n\n${end}`;
-  expect((await chunks(model))[0].usage?.totalTokens).toBe(7);
+  for (const choices of [undefined, []]) {
+    wire = `data: ${JSON.stringify({ usage, choices })}\n\n${end}`;
+    expect((await chunks(model))[0].usage?.totalTokens).toBe(7);
+  }
 });
 
 it.each([
@@ -1154,4 +1199,215 @@ it('并行调用时，空编号不能匹配还没收到编号的调用', async (
 it('兼容帧既没有候选也没有用量时拒绝整条流', async () => {
   const { model } = await setup(openai, () => sse(`data: {}\n\n${end}`));
   await expect(chunks(model)).rejects.toThrow('不完整');
+});
+
+it.each([[null], [7], ['bad'], [[]]])('兼容应答的首个候选为 %j 时拒绝整段回复和跨帧拼接的工具调用', async bad => {
+  const choices = [bad];
+  const { model } = await setup(openai, () => Response.json({ choices }));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  const wire = `${prefix}data: ${JSON.stringify({ choices })}\n\n${frame({ tool_calls: [call('a', 0, 'lookup', '1}')] })}${end}`;
+  const stream = await setup(deepseek, () => sse(wire));
+  await expect(chunks(stream.model)).rejects.toThrow('不完整');
+});
+
+it.each([
+  [openai, ask],
+  [ollama, withAudio],
+  [ollama, ask],
+] as const)('整段与流式调用都拒绝非字符串结束原因 %#', async (plugin, request) => {
+  const message = { content: '半截' };
+  const { model } = await setup(plugin, () =>
+    Response.json(
+      plugin === ollama && request === ask
+        ? { message, done: true, done_reason: ['length'] }
+        : { choices: [{ message, finish_reason: ['length'] }] },
+    ),
+  );
+  await expect(model.chat(request)).rejects.toThrow('不完整');
+  const stream = await setup(plugin, () => {
+    if (plugin === openai) return sse(`data: {"choices":[{"finish_reason":0}]}\n\n${end}`);
+    if (request === withAudio) return Response.json({ choices: [{ message, finish_reason: { toString: 1 } }] });
+    return new Response(nd({ message, done_reason: 0 }) + nd({ done: true }));
+  });
+  await expect(chunks(stream.model, request)).rejects.toThrow('不完整');
+});
+
+it.each([
+  [null, 'length'],
+  [undefined, 'length'],
+  ['stop', 'stop'],
+])('Ollama 终帧原因是 %j 时取最后报告的原因 %s', async (done_reason, reason) => {
+  const { model } = await setup(ollama, () => new Response(truncatedOllama + nd({ done: true, done_reason })));
+  expect((await chunks(model)).at(-1)?.finishReason).toBe(reason);
+});
+
+it.each(['true', null, 0])('Ollama 拒绝非布尔的 done 值 %j，不跨过损坏的帧拼接正文', async done => {
+  const broken = { message: { content: '甲' }, done };
+  const { model } = await setup(ollama, () => Response.json(broken));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  const stream = await setup(ollama, () => new Response(nd(broken) + nd({ message: { content: '乙' }, done: true })));
+  await expect(chunks(stream.model)).rejects.toThrow('不完整');
+});
+
+const nativeTool = { function: { name: 'lookup', arguments: { q: '天气' } } };
+it.each([' ', null, 7, 'a'])('Ollama 拒绝空白、无效或重复的原生工具编号 %j', async id => {
+  const first = { message: { tool_calls: [{ ...nativeTool, id: 'a' }] } };
+  const last = { message: { tool_calls: [{ ...nativeTool, id }] }, done: true };
+  const { model } = await setup(ollama, () =>
+    Response.json({ message: { tool_calls: [...first.message.tool_calls, ...last.message.tool_calls] } }),
+  );
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  const stream = await setup(ollama, () => new Response(nd(first) + nd(last)));
+  await expect(chunks(stream.model)).rejects.toThrow('不完整');
+});
+
+it('Ollama 原生调用保留显式编号，只为没给编号的调用分配编号', async () => {
+  const message = { tool_calls: [nativeTool, nativeTool, { ...nativeTool, id: 'a' }] };
+  const { model } = await setup(ollama, () => Response.json({ message, done: true }));
+  for (const result of [await model.chat(ask), (await chunks(model)).at(-1)]) {
+    const ids = result?.toolCalls?.map(c => c.id);
+    expect(ids).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/), 'a']);
+    expect(new Set(ids).size).toBe(3);
+  }
+});
+
+it('Ollama 的音频回复保留缓存命中与思考用量，并按命中数记账', async () => {
+  const usage = {
+    prompt_tokens: 10,
+    completion_tokens: 4,
+    prompt_tokens_details: { cached_tokens: 8 },
+    completion_tokens_details: { reasoning_tokens: 2 },
+  };
+  const { model, usages } = await setup(ollama, () =>
+    Response.json({ choices: [{ message: { content: '答' } }], usage }),
+  );
+  const expected = {
+    promptTokens: 10,
+    completionTokens: 4,
+    totalTokens: 14,
+    cachedPromptTokens: 8,
+    reasoningTokens: 2,
+  };
+  expect((await model.chat(withAudio)).usage).toEqual(expected);
+  expect((await chunks(model, withAudio)).at(-1)?.usage).toEqual(expected);
+  expect(usages.map(u => u.cachedTokens)).toEqual([8, 8]);
+});
+
+for (const [plugin, request] of [
+  [openai, ask],
+  [deepseek, ask],
+  [ollama, ask],
+  [ollama, withAudio],
+] as const) {
+  const label = request === withAudio ? 'Ollama 音频' : plugin.name;
+  it.each(['', 0, false, null])(`${label} 整段和流式应答的 error 为 %j 时按字段值判错`, async error => {
+    const message = { content: '答' };
+    const response =
+      plugin === ollama && request === ask
+        ? { message, done: true, error }
+        : { choices: [{ message, delta: message }], error };
+    const full = await setup(plugin, () => Response.json(response));
+    const stream =
+      plugin === ollama ? full : await setup(plugin, () => sse(`data: ${JSON.stringify(response)}\n\n${end}`));
+    if (error === false || error === null) {
+      expect((await full.model.chat(request)).content).toBe('答');
+      expect((await chunks(stream.model, request))[0].contentDelta).toBe('答');
+    } else {
+      await expect(full.model.chat(request)).rejects.toThrow('在应答流里报错');
+      await expect(chunks(stream.model, request)).rejects.toThrow('在应答流里报错');
+    }
+  });
+}
+
+it.each([
+  { ...thinkingBlock, signature: 42 },
+  { type: 'redacted_thinking', data: {} },
+])('Anthropic 拒绝签名或密文类型损坏的开始块 %j', async bad => {
+  const { model } = await setup(anthropic, () => sse(begin + block(0, bad) + stop()));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+});
+
+it('Anthropic 拒绝在同一条流中再次开始消息', async () => {
+  const wire = textStart + begin + block(1, { type: 'text', text: '乙' }) + stop();
+  const { model } = await setup(anthropic, () => sse(wire));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+});
+
+const fullInput = event('content_block_start', {
+  index: 0,
+  content_block: { type: 'tool_use', id: 'a', name: 'lookup', input: { q: '甲' } },
+});
+it('Anthropic 工具开始块给全参数后拒绝覆盖实参的增量', async () => {
+  const { model } = await setup(anthropic, () => sse(begin + fullInput + moreInput('{"q":"乙"}')));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+});
+it('Anthropic 工具开始块内的非空参数计入首次进度，空增量不影响参数', async () => {
+  const { model } = await setup(anthropic, () => sse(begin + fullInput + moreInput('')));
+  const out = await chunks(model);
+  const args = out.at(-1)?.toolCalls?.[0].function.arguments;
+  expect(args).toBe('{"q":"甲"}');
+  expect(out.filter(c => c.toolCallProgress).map(c => c.toolCallProgress?.charsAccumulated)).toEqual([args!.length]);
+});
+
+const busy = event('error', { error: { type: 'overloaded_error', message: 'busy' } });
+it('Anthropic 整段调用重试成功时只按最终回复记一次账', async () => {
+  const replies = [textStart + busy, textStart + stop()];
+  const { app, model, usages, sent } = await setup(anthropic, () => sse(replies.shift()!));
+  const restore = skipRetryWaits(app);
+  try {
+    expect((await model.chat({ ...ask, sessionId: 's' })).content).toBe('甲');
+    expect(sent).toHaveLength(2);
+    expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 4 }]);
+  } finally {
+    restore();
+  }
+});
+
+it('Anthropic 整段调用重试耗尽时保留最后一次的最终用量和错误', async () => {
+  let attempt = 0;
+  const { app, model, usages } = await setup(anthropic, () =>
+    sse(begin + event('message_delta', { delta: {}, usage: { output_tokens: ++attempt + 5 } }) + busy),
+  );
+  const restore = skipRetryWaits(app);
+  try {
+    await expect(model.chat({ ...ask, sessionId: 's' })).rejects.toThrow('busy');
+    expect(attempt).toBe(4);
+    expect(usages).toMatchObject([{ sessionId: 's', inputTokens: 2, outputTokens: 9 }]);
+  } finally {
+    restore();
+  }
+});
+
+it('Anthropic 整段调用只收到开始帧的临时用量时，断流不记账', async () => {
+  const { model, usages } = await setup(anthropic, () => sse(textStart));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  expect(usages).toEqual([]);
+});
+
+it('兼容整段应答拒绝带下标和长度的非数组候选列表', async () => {
+  const choices = { 0: { message: { content: '答' } }, length: 1 };
+  const { model } = await setup(openai, () => Response.json({ choices }));
+  await expect(model.chat(ask)).rejects.toThrow('空的 choices');
+});
+
+it('Ollama 整段回复必须有消息，流式终帧给了消息就必须是对象', async () => {
+  const { model } = await setup(ollama, () => Response.json({ done: true }));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  const stream = await setup(ollama, () => Response.json({ done: true, message: null }));
+  await expect(chunks(stream.model)).rejects.toThrow('不完整');
+});
+
+it('Ollama 将空值应答按损坏的数据拒绝', async () => {
+  const { model } = await setup(ollama, () => Response.json(null));
+  await expect(model.chat(ask)).rejects.toThrow('不完整');
+  await expect(chunks(model)).rejects.toThrow('不完整');
+});
+
+it('Anthropic 回传工具开始块里的原始参数，保留负零', async () => {
+  const start =
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"lookup","input":{"n":-0}}}\n\n';
+  const { model } = await setup(anthropic, () =>
+    sse(begin + start + event('content_block_stop', { index: 0 }) + stop('tool_use')),
+  );
+  expect((await model.chat(ask)).replay?.data).toMatchObject([{ input: { n: -0 } }]);
 });

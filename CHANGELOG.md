@@ -591,7 +591,9 @@
 - @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
 - @aalis/schema-message（破坏性）：`MessageAttachment` 不声明 `sourceId`、`byteSize`、`durationSec`，不导出 `WellKnownNoticeType`。
 - @aalis/api-llm、@aalis/util-openai-compat：兼容端点的工具进度与最终调用按首次出现顺序对齐，多个调用间无法归属的增量和非数组的 `choices` 会报错。图片地址去掉首尾空白，用量采用服务商报告的有效总数。
-- @aalis/plugin-llm-anthropic、@aalis/plugin-llm-ollama：思考、签名与正文增量须与打开的块匹配，结束原因缺失或为 `null` 时沿用已报告的值，其他非字符串值会使应答失败。收到最终用量后断流或消费方提前停止时，插件按已收到的用量记账。
+- @aalis/plugin-llm-anthropic：一条流只允许一次 `message_start`。思考、签名与正文增量须与打开的块匹配，思考块的签名和密文须为字符串。工具开始块的非空参数计入首次进度，后续非空参数增量会使调用失败。结束原因缺失或为 `null` 时沿用已报告的值，其他非字符串值会使应答失败。整段和流式调用收到最终用量后断流仍报错，插件按最后一次尝试收到的用量记一次账。
+- @aalis/plugin-llm-ollama：原生应答的 `done` 须为布尔值，终帧缺少结束原因或给出 `null` 时沿用此前报告的值。插件保留工具调用编号，拒绝空白或重复编号，只为缺少编号的调用分配编号。消费方收到终帧内容后提前停止，插件仍按该帧用量记账。带音频的请求保留兼容端点报告的缓存命中与思考用量。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：整段与流式应答的结束原因只接受字符串、`null` 或缺省。兼容应答的 `choices` 非空时，首个候选须为对象。
 - @aalis/api-memory、@aalis/plugin-memory-files：文件记忆停用等待枚举完成，范围查询按满批筛选，同一次查询复用打开的文件，跨块长行在行尾一次拼接。替换文件使用定长临时文件名。读取时核对图片列表及其元素，非有限的更新时间按 0 处理。
 - @aalis/schema-message、@aalis/plugin-memory-summary：回合截断点只取安全整数，保留入站原文时保存较晚的判定依据。每次压缩至少归档一个单位。续问压缩按时间戳和正文核对上文，补写的正文也交给摘要模型。清理历史前后分别作废在途压缩，等快照和写入结束后再删摘要。
 - @aalis/plugin-memory-vector：切换后端时重读存量模型标记，原后端保留未完成的改写。实时收录核对持久化进度，恢复改写时采用最新正文。损坏的进度和首次启用时刻视为缺失。检索词从末尾按长度选取，未来时间按刚发生计分，空结果也返回检索范围。
@@ -1302,7 +1304,7 @@
 - @aalis/api-authority（破坏性）：`UNDECLARED_POLICY` 改成只有 owner、要确认，原先 2 级、要确认：没写权限声明的工具与指令只有 owner 能用。权限页的说明与 create-aalis-plugin 生成的注释跟着改。
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
 - @aalis/plugin-image-sender：`send_attachment` 的 `kind` 加 `file`：任何格式照原样按文件发出，不核文件头；网址、会话附件与本机文件三种来源都收，本机文件照旧最多 100 MiB，门槛不变。发出的附件带原文件名：本机文件取文件名，会话附件取元信息里记的原文件名，网址不带。
-- @aalis/util-openai-compat（用它的各对话模型插件）、@aalis/plugin-llm-ollama：上游在状态码 200 的应答流里回一帧报错（`error` 字段有值，不是 null 或 false）时，按出错抛出「<服务商> 在应答流里报错」并带上上游说明，整帧摘录记 warn；原先跳过这一帧，交回一次没有内容的回复。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama：上游在 HTTP 200 的应答或流式帧里给出 `error` 时，只有 `null` 和 `false` 表示无错。空串、数字 0 和其他值都会使调用失败，插件报告上游错误并把应答摘录记入日志。
 - @aalis/api-agent（破坏性）：`agent:reply:before` 的 `retryRequested` 换成 `rejection`（这一版不合格，给人看的一句原因，可以是文字对象）。写了它，agent 在时间线里这一版之后记一段 `rejected` 并推一片带 `rejected` 的流式消息，重试次数不到 `maxRetries` 时带上 `retryFeedback` 重新请求，到了就丢掉正文、这一轮不回复；中间件不必再在用尽时自己清空正文。@aalis/schema-message：`ContentSegment` 加 `rejected`（`reason`），`StreamChunkMessage` 加 `rejected`。
 - @aalis/plugin-persona：结构化输出解不开时写 `rejection`「没按规定的格式回复：<原因>」，重试用尽时不再自己清空正文，由 agent 丢掉。
 - @aalis/plugin-agent：没落库回复的一轮（静默、被停下、被打断、出错），记回合记录的事件标记带上这一轮的时间线。
@@ -1608,7 +1610,7 @@
 - @aalis/plugin-trigger-policy：闲置触发的两档在注入之前各判一次会话的房间类别（与网关同一判法，新加可选依赖 `authority`），受众只有 owner 的会话停掉定时器、删掉状态、不注入。这类会话的状态是网关判不出时进来的消息建的（会话管理或 `authority` 还没到位，或 owner 先说过话、之后才登记为 owner）；原先这份状态留到本插件停用或重启，其间闲置话题到点照常往这个会话里注入，注入跳过触发与流控两个相位直达 agent。
 - @aalis/plugin-session-manager：读会话表时理顺父子关系：父会话链成环的，环上各条去掉父会话、成为根会话；子会话列表里在表里、父会话却不是这一条的项去掉；改过的会话记一条告警。原先照原样载入：两条记录互为父会话时（旧数据、手改或写坏的），会话服务给其中一条出摘要时沿父会话链上溯走不完，进程卡住；子会话列表成环时，给环上或环之上的会话出摘要时沿子会话列表递归到栈溢出。
 - @aalis/api-session-manager：`rootSessionOf` 不再认成环的父会话链（原先交回 undefined）：会话管理读表时已断开，表里没有环。
-- @aalis/plugin-llm-ollama：`/api/show` 报告了能力、其中没有 `tools`，并且解析出的能力里也没有 `tool_calling` 的模型，发给它的请求不带工具定义，登记时记一条 info 写明模型名与怎么强制带上（在 `modelCapabilities` 里写 `tool_calling`）；`/api/show` 没有报告能力的模型照旧带。原先请求里有工具就照发。
+- @aalis/plugin-llm-ollama：`/api/show` 报告的能力不含 `tools`，且模型登记的能力不含 `tool_calling` 时，插件在日志中提示可用 `modelCapabilities` 指定 `tool_calling`。对话代理按登记的能力决定是否给工具，模型插件转发请求中已有的工具定义。
 - @aalis/plugin-vectorstore-lancedb：写入（含第一次写入时的建表、开表）与压实、按条件删除、清空排在同一条串行链上，一个做完下一个才开始，并发的写入一条接一条做，关闭时也等排着的写入做完。原先写入不经这条链，压实回收带 `deleteUnverified`，没被任何版本引用的文件不论新旧都删：表里有比保留窗更老的版本时，与并发写入重叠的回收会删掉在途写入刚写出的数据文件，那次写入照样提交，之后每轮压实与每次检索都报找不到这个文件，关掉重开也一样。
 - @aalis/plugin-workflow：从定义目录载入的启用着的定义，触发器写错的不注册、不会触发，记一条警告，写明是哪个定义、原因，要改掉触发器重新保存或删掉。写错按定义时拒收的同一条规则判：`cron` 的表达式无效，`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数，`once` 的 `runAt` 解析不了，`event` 订阅不可作触发源的事件。工作流页的定义表里，这些定义的状态写「触发源不可用」与定义时报的原因，停用了的也一样，行上没有「启用」「停用」。原先从定义目录载入的、`interval` 的 `seconds` 写成 0 或负数的定义每秒触发一次，写成带引号的数字（如 `"60"`）的照常按那个间隔触发；工作流页上触发器写错的定义都按定义写「启用」或「停用」，停用了的点「启用」报错。
 - @aalis/plugin-adapter-onebot：协议设成自动时，连接还在而 v11 的 `get_version_info` 与 v12 的 `get_version` 都没得出结果，协议保持待定：这条连接不算在线（连接列表里是 `connecting`），收到的事件丢弃，发消息与按账号调的动作报连接不可用；记一条 error，并在「需要处理」里提示检查实现端，或在配置里写明协议 `v11`、`v12`（新增可选依赖 `webui-server`，不在时没有这条提示），不为此断开；下一条连接重新探测，探出之后算在线、撤回提示。协议确定之前（探测途中）同样不算在线。原先两种探测都没得出结果时记 warn「OneBot 版本自动检测失败，默认使用 v11 协议」并按 v11，之后重连不再探测；连接一开就算在线，探测途中按账号调的动作照常发给实现端。
@@ -2235,7 +2237,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-deepseek（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按名字给：`deepseek-v4-flash`、`deepseek-v4-pro`、`deepseek-reasoner` 与名字含 `reasoner`、`v4` 至 `v9`、`-pro`、`-flash` 的带 `thinking`，名字含 `chat` 的为 `chat`、`tool_calling`、`streaming`，其余只有 `chat`。
 - @aalis/plugin-llm-openai（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按内置的模型名前缀表给：表里的视觉模型族带 `vision`，o 系列与 gpt-5（gpt-5-chat 除外）带 `thinking`，表外只有 `chat`。
 - @aalis/plugin-llm-openai（破坏性）：不按模型名认推理模型。新增 `maxTokensParam`，选输出上限写进 `max_tokens` 还是 `max_completion_tokens`，出厂 `max_tokens`；原先名字以 o 加数字或 gpt-5 开头的模型发 `max_completion_tokens`，其余发 `max_tokens`。`temperature` 去掉出厂值 0.7：不填时不发温度，请求带了也不发；填了时发请求带的，没带用实例的。原先名字以 o 加数字或 gpt-5 开头的模型不发温度，其余发请求带的，没带用实例的。
-- @aalis/plugin-llm-ollama（破坏性）：`/api/show` 探测不到能力的模型只有 `chat` 加适配器默认能力，不按模型名认能力。原先按内置的家族表给 `thinking` 与 `vision`，名字含 llava、vision、vl 的带 `vision`，个别型号另加 `audio`。
+- @aalis/plugin-llm-ollama（破坏性）：插件不按模型名推断能力。未设置单模型能力覆盖且 `/api/show` 探测不到能力时，模型具有 `chat`、`tool_calling`、`streaming` 和适配器默认能力。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai、@aalis/plugin-llm-ollama：这次请求写了思考字段、端点回 400 或 422 时，报错末尾加一句，写明模型、档位与怎么改（在单模型能力覆盖里写成不含 `thinking` 的，或改思考档位；OpenAI 另提换思考档位的写法）。原先 400、422 只写状态码与上游说明（没有说明时写「详情见日志」）。
 
 ### 网络出口

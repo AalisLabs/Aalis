@@ -3,7 +3,7 @@ import { network } from '@aalis/api-network';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { type APIUsage, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
+import { provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 import { t } from './texts.js';
 
 // ===== 配置 schema =====
@@ -110,14 +110,6 @@ const configSchema = defineConfig({
   },
 });
 
-/**
- * 应答的 usage：OpenAI 自动前缀缓存（≥1024 token 的相同前缀自动生效，无需请求侧声明）的命中量写在
- * prompt_tokens_details.cached_tokens，兼容代理端点可能不返回
- */
-interface OpenAIUsage extends APIUsage {
-  prompt_tokens_details?: { cached_tokens?: number };
-}
-
 // ===== 插件定义 =====
 
 const uses = { config, logger, lifecycle, provide, events, network };
@@ -148,8 +140,6 @@ async function registerModels(caps: Caps): Promise<void> {
       // 流式必须显式声明才会在收尾帧返回 usage（真 OpenAI 端点无此开关则整条流不含 usage）
       ...(stream ? { stream_options: { include_usage: true } } : {}),
     }),
-    // 命中部分按折扣价计费，故上报以便评估缓存收益
-    cachedTokens: (usage: OpenAIUsage) => usage.prompt_tokens_details?.cached_tokens,
     thinkingRejected: sent => t('thinkingRejected', sent),
     refreshable: true,
   });

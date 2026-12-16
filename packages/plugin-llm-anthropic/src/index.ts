@@ -1,6 +1,7 @@
 import { events } from '@aalis/api-events';
 import {
   acceptToolId,
+  ChatFailureWithUsage,
   type ChatModelRequest,
   type ChatResponse,
   type ChatStreamChunk,
@@ -352,9 +353,11 @@ class AnthropicClient {
   async *chatStream(
     model: AnthropicModelHandle,
     request: ChatModelRequest,
-    level: string | undefined,
+    whole = false,
   ): AsyncIterable<ChatStreamChunk> {
+    const level = requestedThinking(model, request);
     this.refuseIfClosed();
+    const final: Pick<ChatStreamChunk, 'usage'> | undefined = whole ? {} : undefined;
     const params = await this.params(model, request, level);
     this.logger.debug(
       `流式请求 Anthropic${level ? ` (思考 ${level})` : ''}: ${model.id}, ${params.messages.length} 条消息`,
@@ -363,13 +366,15 @@ class AnthropicClient {
     const timer = idleTimeout(this.timeout, requestSignal(request, this.activation));
     try {
       const stream = await this.client.beta.messages.create(params, { signal: timer.signal });
-      for await (const chunk of this.read(stream, timer)) {
+      for await (const chunk of this.read(stream, timer, final)) {
         timer.pause();
         yield chunk;
         timer.resume();
       }
     } catch (err) {
-      throw this.failure(err, request, timer.signal, model.id, level);
+      const error = this.failure(err, request, timer.signal, model.id, level);
+      if (final?.usage) throw new ChatFailureWithUsage(error, final.usage);
+      throw error;
     }
   }
 
@@ -381,12 +386,13 @@ class AnthropicClient {
   private async *read(
     stream: AsyncIterable<BetaRawMessageStreamEvent>,
     timer: ReturnType<typeof idleTimeout>,
+    final?: Pick<ChatStreamChunk, 'usage'>,
   ): AsyncIterable<ChatStreamChunk> {
     /** 这次回复留下的块，按顺序；open 按事件里的序号找正在写的块，tools 记录工具调用的位次与参数原文 */
     let blocks: ReplayBlock[] = [];
     const seen = new Set<number>();
     const open = new Map<number, ReplayBlock>();
-    const tools = new Map<BetaToolUseBlockParam, { index: number; json: string }>();
+    const tools = new Map<BetaToolUseBlockParam, { index: number; json: string; complete: boolean }>();
     const ids = new Set<string>();
     let snapshot: ChatResponse['usage'];
     const usage: { input?: number; output?: number; read?: number; write?: number } = {};
@@ -427,6 +433,7 @@ class AnthropicClient {
       }
     }
 
+    let started = false;
     let stopped = false;
     for await (const event of stream) {
       timer.signal.throwIfAborted();
@@ -436,11 +443,15 @@ class AnthropicClient {
       }
       switch (event.type) {
         case 'message_start':
+          if (started) throw incompleteStream();
+          started = true;
           addUsage(event.message.usage);
           break;
         case 'message_delta':
           addUsage(event.usage);
-          if (snapshot) yield { usage: snapshot };
+          // 整段调用只记消息增量报告的用量，开始帧的临时值只随流式内容交给记账层。
+          if (final) final.usage = snapshot;
+          else if (snapshot) yield { usage: snapshot };
           stopReason = event.delta.stop_reason ?? stopReason;
           if (stopReason !== null && typeof stopReason !== 'string') throw incompleteStream();
           stopDetails = event.delta.stop_details ?? stopDetails;
@@ -471,14 +482,18 @@ class AnthropicClient {
           };
           if (start.type === 'text') yield* append(keep({ type: 'text', text: '' }), start.text);
           else if (start.type === 'thinking') {
+            if (typeof start.signature !== 'string') throw incompleteStream();
             yield* append(keep({ type: 'thinking', thinking: '', signature: start.signature }), start.thinking);
-          } else if (start.type === 'redacted_thinking') keep({ type: 'redacted_thinking', data: start.data });
-          else if (start.type === 'tool_use') {
+          } else if (start.type === 'redacted_thinking') {
+            if (typeof start.data !== 'string') throw incompleteStream();
+            keep({ type: 'redacted_thinking', data: start.data });
+          } else if (start.type === 'tool_use') {
             if (!isNonBlank(start.name) || !isResponseObject(start.input)) throw incompleteStream();
             acceptToolId(ids, start.id);
             const block = keep({ type: 'tool_use', id: start.id, name: start.name, input: start.input });
 
-            tools.set(block, { index: tools.size, json: '' });
+            const json = Object.keys(start.input).length ? JSON.stringify(start.input) : '';
+            tools.set(block, { index: tools.size, json, complete: !!json });
             timer.touch();
             yield progress(block);
           }
@@ -499,7 +514,9 @@ class AnthropicClient {
           } else if (delta.type === 'input_json_delta') {
             if (block?.type !== 'tool_use' || typeof delta.partial_json !== 'string') throw incompleteStream();
             if (!delta.partial_json) break;
-            tools.get(block)!.json += delta.partial_json;
+            const tool = tools.get(block)!;
+            if (tool.complete) throw incompleteStream();
+            tool.json += delta.partial_json;
             timer.touch();
             yield progress(block);
           }
@@ -523,10 +540,9 @@ class AnthropicClient {
     const calls: ToolCall[] = [];
     if (!refused) {
       if (open.size) throw incompleteStream();
-      for (const [block, { json }] of tools) {
-        if (json) block.input = inputOf(json);
-        const args = json || (Object.keys(block.input as object).length ? JSON.stringify(block.input) : '');
-        calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: args } });
+      for (const [block, { json, complete }] of tools) {
+        if (json && !complete) block.input = inputOf(json);
+        calls.push({ id: block.id, type: 'function', function: { name: block.name, arguments: json } });
       }
     }
     yield {
@@ -697,15 +713,15 @@ class AnthropicModelHandle implements LLMModel {
     readonly thinking?: ThinkingLevels,
   ) {}
 
-  async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this, request, requestedThinking(this, request));
+  chatStream(request: ChatModelRequest) {
+    return this.client.chatStream(this, request);
   }
 
   /** 经同一条流式请求、收齐了交回：SDK 拒发输出上限大的非流式请求，两条路径也不分叉 */
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
     let content = '';
     let done: ChatStreamChunk = {};
-    for await (const chunk of this.chatStream(request)) {
+    for await (const chunk of this.client.chatStream(this, request, true)) {
       content += chunk.contentDelta ?? '';
       if (chunk.done) done = chunk;
     }

@@ -10,6 +10,7 @@ import { defineService } from '@aalis/core';
 import { configError, type SchemaField } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import type { Message, ProviderReplay, SessionStepMessage, ToolCall } from '@aalis/schema-message';
+import { ChatFailureWithUsage } from './provider.js';
 import { t } from './texts.js';
 
 export * from './provider.js';
@@ -295,7 +296,14 @@ export function metered(
   const { chatStream } = model;
   return withCalls(model, {
     async chat(request) {
-      const response = await model.chat(request);
+      let response: ChatResponse;
+      try {
+        response = await model.chat(request);
+      } catch (err) {
+        if (!(err instanceof ChatFailureWithUsage)) throw err;
+        report(request, err.usage);
+        throw err.cause;
+      }
       report(request, response.usage);
       return response;
     },
@@ -444,13 +452,12 @@ export function idleTimeout(
   const abort = () => controller.abort(new DOMException(`No new content within ${limit}ms`, 'TimeoutError'));
   /** 到时限的时刻；暂停时 left 记着还剩多久 */
   let deadline = performance.now() + limit;
-  let left = limit;
-  let paused = false;
+  let left: number | undefined;
   let timer = limit > 0 ? setTimeout(abort, limit).unref() : undefined;
   return {
     signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
     touch: () => {
-      if (paused) {
+      if (left !== undefined) {
         left = limit;
       } else if (timer) {
         deadline = performance.now() + limit;
@@ -459,17 +466,17 @@ export function idleTimeout(
       }
     },
     pause: () => {
-      if (paused) return;
-      paused = true;
+      if (left !== undefined) return;
       clearTimeout(timer);
       left = deadline - performance.now();
     },
     resume: () => {
-      if (!paused) return;
-      paused = false;
-      if (!timer) return;
-      deadline = performance.now() + left;
-      timer = setTimeout(abort, Math.max(left, 0)).unref();
+      if (left === undefined) return;
+      if (timer) {
+        deadline = performance.now() + left;
+        timer = setTimeout(abort, Math.max(left, 0)).unref();
+      }
+      left = undefined;
     },
   };
 }
