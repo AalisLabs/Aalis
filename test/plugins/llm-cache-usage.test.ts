@@ -84,26 +84,13 @@ async function streamed(
   return usage;
 }
 
-describe('baseUrl 完整前缀语义：最终请求 URL 形状', () => {
-  // 锚定「插件只拼端点名、不再自拼 /v1」：旧桩用 includes('/models') 对新旧语义都绿，
-  // 这项破坏性变更原先没有回归覆盖。
-  it('DeepSeek 默认端点（官方无版本段）→ /chat/completions 且无 /v1', async () => {
-    await chatWith(deepseekPlugin, 'deepseek-chat', { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 });
-    expect(fetchedUrls).toContain('https://api.deepseek.com/chat/completions');
-    expect(
-      fetchedUrls.some(u => u.includes('/v1')),
-      '不得再自拼 /v1',
-    ).toBe(false);
-  });
-
-  it('OpenAI 默认端点（含 /v1 版本段）→ /v1/chat/completions 且无双 /v1', async () => {
-    await chatWith(openaiPlugin, 'gpt-4o', { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 });
-    expect(fetchedUrls).toContain('https://api.openai.com/v1/chat/completions');
-    expect(
-      fetchedUrls.some(u => u.includes('/v1/v1')),
-      '不得出现双 /v1',
-    ).toBe(false);
-  });
+it('DeepSeek 用默认 baseUrl 作完整前缀，请求 /chat/completions 且不带 /v1', async () => {
+  await chatWith(deepseekPlugin, 'deepseek-chat', { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 });
+  expect(fetchedUrls).toContain('https://api.deepseek.com/chat/completions');
+  expect(
+    fetchedUrls.some(u => u.includes('/v1')),
+    '不得再自拼 /v1',
+  ).toBe(false);
 });
 
 describe('前缀缓存命中量上报', () => {

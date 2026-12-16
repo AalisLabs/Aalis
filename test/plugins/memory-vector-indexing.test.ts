@@ -769,7 +769,7 @@ it('同毫秒同正文缺少写入位置时，按收录角色和发言人定位�
   ]);
 });
 
-it('同毫秒命中的正文已变化时，召回退回第一条用户消息取邻居', async () => {
+it('同毫秒找不到匹配时，主动扩窗以第一条用户消息定位邻居，命中正文仍取自向量', async () => {
   const { mem, start } = await setup();
   const w = await start({ window: 1 });
   await w.live(2, '命中');
@@ -777,6 +777,7 @@ it('同毫秒命中的正文已变化时，召回退回第一条用户消息取�
   await mem.saveMessage(sessionId, { role: 'user', timestamp: 2, content: '同刻发言' });
   await mem.saveMessage(sessionId, { role: 'user', timestamp: 2, content: '下一条' });
   const result = await w.recall();
+  expect(result.results[0].text).toContain('命中');
   expect(result.results[0].context).toMatchObject([
     { role: 'assistant' },
     { role: 'user', text: expect.stringContaining('下一条') },
@@ -1011,8 +1012,8 @@ it.each(['清空', '删会话'])('%s 作废在途改写时移除恢复记录', a
   expect(await mem.listMetadata('memory-vector-rewrites')).toEqual([]);
 });
 
-it('读取落库进度期间收到上一轮已收录的归档事件，不重复入库', async () => {
-  const { start, mem, entries, contents, holdMetadataRead } = await setup();
+it('读取落库进度期间收到上一轮已收录的写入事件，不重复入库', async () => {
+  const { start, mem, entries, holdMetadataRead } = await setup();
   const message = reply(2, '原文');
   await mem.saveMessage(sessionId, message);
   entries.push({ sessionId, ...message });
@@ -1020,12 +1021,12 @@ it('读取落库进度期间收到上一轮已收录的归档事件，不重复�
   const gate = holdMetadataRead();
   const w = await start();
   await gate.entered;
-  const event = w.bus.emit('assistant:message:archived', { sessionId, message });
+  const event = w.bus.emit('message-archive:written', { sessionId, message });
   await flush();
   gate.release();
   await event;
   await flush();
-  expect(contents()).toEqual(['原文']);
+  expect(entries).toMatchObject([{ sessionId, ...message, modelId: 'test:A' }]);
 });
 
 async function seedRewrite(mem: MemoryService) {

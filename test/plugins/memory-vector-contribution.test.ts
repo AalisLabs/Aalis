@@ -952,12 +952,12 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     expect(block).not.toContain('我自己说过的话');
   });
 
-  it('memory_recall 工具：others-only 过滤命中且 role 还原生效', async () => {
+  it('主动召回按 others-only 排除助手，缺少时间戳的用户发言按零时刻显示', async () => {
     const { toolHandlers } = await setup({
       recallRoles: 'others-only',
       hits: [
         hit(0.95, { sessionId: 's-old', timestamp: BASE_TS, content: '我自己说过的话', role: 'assistant' }),
-        hit(0.8, { sessionId: 's-old', timestamp: BASE_TS + 1, content: '对方的记忆', userId: 'u1' }),
+        { score: 0.8, metadata: { sessionId: 's-old', content: '对方的记忆', userId: 'u1' } },
       ],
     });
     const recall = toolHandlers.get('memory_recall');
@@ -965,6 +965,7 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
     const out = JSON.parse(await recall!({ query: '记忆' }, { sessionId: 's-cur', platform: 'onebot' }));
     const texts = (out.results ?? []).map((r: { text: string }) => r.text).join('\n');
     expect(texts).toContain('对方的记忆');
+    expect(texts).toContain(new Date(0).toLocaleString('zh-CN'));
     expect(texts).not.toContain('我自己说过的话');
   });
 
@@ -1096,6 +1097,28 @@ describe('检索管线：被动注入与 memory_recall 共用', () => {
     const out = await toolHandlers.get('memory_recall')!({ query: '记忆' }, ctx);
     expect(JSON.parse(out)).toEqual({ error: '调用已中止' });
     expect(pages).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([-1, 0, 4001])('主动扩窗只命中一条长消息时，按历史全文和单条上限 %i 渲染', async perItemMaxChars => {
+    const hits: VectorSearchResult[] = [];
+    const { host, store, toolHandlers } = await setup({
+      withMemory: true,
+      contextExpand: { window: 2 },
+      search: { perItemMaxChars },
+      hits,
+    });
+    const prefix = '前'.repeat(4000);
+    await writeArchive(host, {
+      sessionId: 's1',
+      message: { role: 'user', timestamp: BASE_TS, content: `${prefix}末尾` },
+    });
+    await waitForEntries(store.added, 1);
+    expect(store.added[0].content).toBe(prefix);
+    hits.push({ score: 1, metadata: store.added[0] });
+    const { results } = JSON.parse(await toolHandlers.get('memory_recall')!({ query: '前' }, { sessionId: 's1' }));
+    expect(results).toHaveLength(1);
+    expect(results[0].text).toContain(perItemMaxChars > 0 ? '末…[已截断，还剩 1 个字符未展示]' : '末尾');
+    expect(results[0].context).toBeUndefined();
   });
 
   it('memory_recall 的 contextWindow：命中点带出前后邻居，命中本身不重复', async () => {

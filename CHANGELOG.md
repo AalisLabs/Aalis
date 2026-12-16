@@ -503,6 +503,11 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/util-openai-compat、@aalis/plugin-llm-ollama 按同一实例收到请求的顺序刷新模型列表。一次刷新失败不阻塞后续刷新。
+- @aalis/plugin-memory-summary 仅在历史清理成功后连带删除摘要，显式指定 `summary` 时独立清理。读取摘要期间有清理涉及本会话时，插件跳过本次注入。续问压缩逐条核对同一毫秒的上文。
+- @aalis/plugin-memory-vector 主动召回扩窗找到匹配的历史消息时，按单条截断设置呈现历史正文。没有匹配时沿用向量中保存的正文。
+- @aalis/plugin-memory-files、@aalis/plugin-memory-inmemory 在替换前后文字相同时返回 0，不读写消息。
+
 - @aalis/plugin-webui-client 最低支持 Safari 16.4。左右栏常驻时抽屉随之关闭，按住删除键只关闭一个面板标签。首发成功且没有后续输入时，客户端保留新会话里已有的草稿。后台任务的本机网址保留 IPv6 主机名的右方括号。
 - @aalis/plugin-webui-client 在管理连接恢复后重取市场和系统设置。首页刷新模型列表失败时显示原因和重试入口。「开始使用」与市场共享安装状态，切换包详情时只查询当前包的版本。
 - @aalis/plugin-webui-client 在页面登记表重取期间保留会话面板的失效通知。表格行动作返回前整行保持忙碌，没有详情链接列时可以聚焦行并按回车打开详情。倒计时在目标时刻变化时立即重算。

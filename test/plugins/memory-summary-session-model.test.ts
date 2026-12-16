@@ -268,6 +268,24 @@ describe('plugin-memory-summary：用会话的模型压缩', () => {
     expect((await s.active()).map(shape)).toEqual([...history.slice(1).map(shape), MARKER]);
   });
 
+  it.each([
+    { same: false, count: 2 },
+    { same: true, count: 2 },
+    { same: true, count: 1 },
+  ])('同毫秒两条消息逐条匹配，上文有 $count 条，正文相同为 $same', async ({ same, count }) => {
+    const s = await setup({ config: { compressWithSessionModel: true } });
+    const first = { role: 'user' as const, timestamp: BASE_TIMESTAMP, content: `${'前文'.repeat(20)}第一条的末尾` };
+    const second = same ? first : { role: 'assistant' as const, timestamp: BASE_TIMESTAMP, content: '回答' };
+    await s.host.memory.use.appendEntries(
+      s.session.id,
+      [first, second].map(message => ({ message, archived: false })),
+    );
+    s.stub.inRequest = history => history.slice(-count);
+    await s.compress();
+    expect(s.composed).toHaveLength(1);
+    expect(s.composed[0].prompt.match(/第一条的末尾/g) ?? []).toHaveLength(2 - count);
+  });
+
   it.each([1, 2])('切分点两侧有同毫秒同正文的消息，上文含 %i 条时按条数识别越界', async count => {
     const s = await setup({ config: { compressWithSessionModel: true } });
     const msg = { role: 'user' as const, content: '问', timestamp: BASE_TIMESTAMP };

@@ -7,8 +7,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 两次刷新并发时，新模型只算一次新增：两次刷新都在等同一个模型的能力探测，先返回的那次登记它，
-// 后返回的那次登记时发现已登记，不能再把它记进 added。
+// 同一实例的刷新排队，后一次沿用已登记的模型，不重复探测或计入新增。
 // 刷新时新模型的能力探测与初次注册一样并行，登记仍按发现顺序。
 // fetch 用替身，不发真实请求。
 // ════════════════════════════════════════════════════════════
@@ -46,32 +45,15 @@ async function setup(tags: () => string[], show: (model: string) => Promise<void
 }
 
 describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
-  it('两次刷新同时发现同一个新模型，added 合计只有一次', async () => {
-    let tags = ['qwen3:8b'];
-    let showCallsForNew = 0;
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const refresh = await setup(
-      () => tags,
-      async model => {
-        if (model === 'llama3:8b') {
-          showCallsForNew++;
-          await gate;
-        }
-      },
-    );
-    tags = ['qwen3:8b', 'llama3:8b'];
-    const both = Promise.all([refresh(), refresh()]);
-    // 两次刷新都停在新模型的能力探测上，再一起放行
-    await vi.waitFor(() => expect(showCallsForNew).toBe(2));
-    release();
-    const [first, second] = await both;
-
-    expect([...first.added, ...second.added], '同一个新模型被两次刷新各记了一次新增').toEqual(['llama3:8b']);
-    expect(first.total).toBe(2);
-    expect(second.total).toBe(2);
+  it('两次刷新发现同一个新模型，只探测一次且只有第一次计入新增', async () => {
+    const tags = ['qwen3:8b'];
+    const show = vi.fn(async () => {});
+    const refresh = await setup(() => tags, show);
+    tags.push('llama3:8b');
+    const [first, second] = await Promise.all([refresh(), refresh()]);
+    expect(show.mock.calls).toEqual([['qwen3:8b'], ['llama3:8b']]);
+    expect(first).toMatchObject({ added: ['llama3:8b'], total: 2 });
+    expect(second).toMatchObject({ added: [], total: 2 });
   });
 
   it('刷新出现多个新模型时能力探测并行，按发现顺序计入新增', async () => {

@@ -4,11 +4,7 @@ import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { providerFixture } from '../fixtures/llm-provider.js';
 
-// ════════════════════════════════════════════════════════════
-// 模型会不会用工具按端点报告的能力定，对话代理据此给不给工具：报告里没有工具的，能力里没有 tool_calling，登记时记一条 info 写明
-// 模型名与怎么强制给；报告了工具的、端点没报告能力（老版本的端点不报）的、单模型能力覆盖里写了 tool_calling 的都有。请求里的工具
-// 定义照发，toolChoice 这个接口没有、不写：桩 fetch 截下对话请求体，对话与流式两条路径各发一遍。
-// ════════════════════════════════════════════════════════════
+// 用 /api/show 替身区分端点报告、缺省能力与单模型覆盖。两条对话路径都核对实际请求体。
 
 type Body = Record<string, unknown>;
 
@@ -20,6 +16,7 @@ const MODELS: Record<string, string[] | null> = {
   'zz-tools:1': ['completion', 'tools'],
   'zz-old:1': null,
   'zz-forced:1': ['completion'],
+  'zz-no-chat:1': ['vision'],
 };
 
 const TOOL: ToolDefinition = {
@@ -47,26 +44,28 @@ async function start() {
   logHub.onEntry(entry => void (entry.level === 'info' && infos.push(entry.message)));
   const { model } = await startProvider(
     ollamaPlugin,
-    { modelCapabilities: 'zz-forced:1: chat,tool_calling' },
+    { modelCapabilities: 'zz-forced:1: chat,tool_calling', providerCapabilities: 'vision' },
     new DefaultLogger('app', 'info', logHub),
   );
-  const canCallTools = (id: string) => model(id).capabilities.includes('tool_calling');
-  return { canCallTools, model, infos, sent };
+  return { model, infos, sent };
 }
 
 describe('plugin-llm-ollama: 模型会不会用工具', () => {
   it('报告的能力里没有工具：能力没有 tool_calling，登记时记一条 info 写明模型名与怎么强制给', async () => {
-    const { canCallTools, infos } = await start();
-    expect(canCallTools('zz-plain:1')).toBe(false);
+    const { model, infos } = await start();
+    expect(model('zz-plain:1').capabilities).toEqual(['chat', 'streaming']);
+    expect(() => model('zz-no-chat:1')).toThrow('没有登记模型');
     const notes = infos.filter(line => line.includes('tool_calling'));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('zz-plain:1');
     expect(notes[0]).toContain('单模型能力覆盖');
   });
 
-  it('报告了工具、端点不报告能力、单模型能力覆盖里写了 tool_calling：能力有 tool_calling', async () => {
-    const { canCallTools } = await start();
-    for (const id of ['zz-tools:1', 'zz-old:1', 'zz-forced:1']) expect(canCallTools(id), id).toBe(true);
+  it('端点报告的能力独立生效，单模型覆盖与缺省能力都合并提供者能力', async () => {
+    const { model } = await start();
+    expect(model('zz-tools:1').capabilities).toEqual(['chat', 'tool_calling', 'streaming']);
+    expect(model('zz-old:1').capabilities).toEqual(['chat', 'tool_calling', 'streaming', 'vision']);
+    expect(model('zz-forced:1').capabilities).toEqual(['chat', 'tool_calling', 'vision']);
   });
 
   it('请求带 toolChoice none：接口没有这个选项，不写，工具定义照带', async () => {

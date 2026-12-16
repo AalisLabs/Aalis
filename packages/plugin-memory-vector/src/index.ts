@@ -153,8 +153,8 @@ type RankedHit = VectorSearchResult & { finalScore: number };
 interface PivotWindow {
   /** 覆盖该会话全部命中点（前后各留缓冲）的消息，按时间升序 */
   sorted: Message[];
-  /** 已定位的命中及其对应的历史消息 */
-  pivots: Map<RankedHit, Message>;
+  /** 同毫秒的其他消息可定位邻居，只有匹配收录内容的消息能提供命中正文。 */
+  pivots: Map<RankedHit, { pivot: Message; match?: Message }>;
 }
 
 type VectorMemoryConfig = ConfigOf<typeof configSchema>;
@@ -203,11 +203,11 @@ function truncate(text: string, max: number) {
   return `${shown}…[已截断，还剩 ${text.length - shown.length} 个字符未展示]`;
 }
 
-function hitMessage({ metadata }: RankedHit, timestamp: number): Message {
+function hitMessage({ metadata }: RankedHit): Message {
   return {
     role: (metadata.role as Message['role']) ?? 'user',
     content: (metadata.content as string) ?? '',
-    timestamp,
+    timestamp: metadata.timestamp as Message['timestamp'],
     metadata,
   };
 }
@@ -332,7 +332,7 @@ async function run(caps: Caps): Promise<void> {
       topK: Math.max(0, parsed.search.topK),
       timeWeight: Math.max(0, Math.min(1, parsed.search.timeWeight)),
       userPriorityBoost: Math.max(1, parsed.search.userPriorityBoost),
-      perItemMaxChars: Math.max(0, parsed.search.perItemMaxChars),
+      perItemMaxChars: parsed.search.perItemMaxChars,
       minScore: Math.max(0, Math.min(1, parsed.search.minScore)),
     },
     contextExpand: parsed.contextExpand,
@@ -530,9 +530,9 @@ async function run(caps: Caps): Promise<void> {
           (1 - cfg.search.timeWeight) * c.score +
           cfg.search.timeWeight * recencyScore((c.metadata.timestamp as number) ?? 0, now);
         const mentions = c.metadata.mentions as string[] | undefined;
-        const boosted = scope.boostUserIds.some(
-          id => (c.metadata.userId as string) === id || (Array.isArray(mentions) && mentions.includes(id)),
-        );
+        const boosted =
+          cfg.search.userPriorityBoost > 1 &&
+          scope.boostUserIds.some(id => c.metadata.userId === id || (Array.isArray(mentions) && mentions.includes(id)));
         if (boosted) score = score < 0 ? score / cfg.search.userPriorityBoost : score * cfg.search.userPriorityBoost;
         return { ...c, finalScore: score };
       });
@@ -583,7 +583,7 @@ async function run(caps: Caps): Promise<void> {
         // 事件标记（CONTROL_KINDS）不是对话内容：不带出，也不占前后 N 条的名额。role system 的记录（投递回报、停下标记）只写给
         // 所在会话下一轮的模型，同样不带出、不占名额
         const count = cfg.contextExpand.window;
-        const located = new Map<RankedHit, Message>();
+        const located: PivotWindow['pivots'] = new Map();
         // 后端按升序分页。向前分段扩读，稀疏会话也能取到隔天的邻居；向后读够就停。
         let before = 0;
         async function range(start: number, end: number) {
@@ -613,7 +613,8 @@ async function run(caps: Caps): Promise<void> {
                   (!userId || userId === m.metadata?.[WellKnownMetadataKeys.UserId]) &&
                   indexedContent(m) === content;
                 const at = isTimestamp(groupIndex) && stored[groupIndex];
-                located.set(hit, (at && matches(at) ? at : stored.find(m => m !== at && matches(m))) ?? fallback);
+                const match = at && matches(at) ? at : stored.find(m => m !== at && matches(m));
+                located.set(hit, { pivot: match ?? fallback, match });
               }
             }
           }
@@ -884,7 +885,7 @@ async function run(caps: Caps): Promise<void> {
         for (const [sid, { sorted, pivots }] of windows) {
           // 重叠窗口按历史下标合并，同毫秒仍按写入顺序呈现。
           const indices = new Set<number>();
-          for (const pivot of pivots.values()) {
+          for (const { pivot } of pivots.values()) {
             for (const i of windowIndices(sorted, pivot, W, true)) {
               const m = sorted[i];
               if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
@@ -903,7 +904,7 @@ async function run(caps: Caps): Promise<void> {
           const key = JSON.stringify([sid, ts, role, content, userId, groupIndex]);
           if (seen.has(key)) continue;
           seen.add(key);
-          collected.push(hitMessage(hit, ts));
+          collected.push(hitMessage(hit));
         }
 
         if (!collected.length) return null;
@@ -1047,7 +1048,7 @@ async function run(caps: Caps): Promise<void> {
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）
         type CtxEntry = { role: string; text: string };
-        const contexts = new Map<RankedHit, CtxEntry[]>();
+        const contexts = new Map<RankedHit, { match?: Message; neighbors: CtxEntry[] }>();
         if (effectiveWindow > 0 && mem) {
           const windows = await loadPivotWindows(mem, top, effectiveCrossSession, curSessionId, callCtx.signal);
           // 扩窗带出的邻居不给当前会话里截断点之后一到就记下、还没补成最终样子的（见 unsettled）。工具没有这一轮的输入，取存下来的
@@ -1061,7 +1062,7 @@ async function run(caps: Caps): Promise<void> {
           callCtx.signal?.throwIfAborted();
           const cut = settledBefore(records);
           for (const [sid, { sorted, pivots }] of windows) {
-            for (const [hit, pivot] of pivots) {
+            for (const [hit, { pivot, match }] of pivots) {
               const ctxArr: CtxEntry[] = [];
               for (const i of windowIndices(sorted, pivot, effectiveWindow, false)) {
                 const m = sorted[i];
@@ -1071,22 +1072,21 @@ async function run(caps: Caps): Promise<void> {
                   text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
                 });
               }
-              if (ctxArr.length > 0) contexts.set(hit, ctxArr);
+              contexts.set(hit, { match, neighbors: ctxArr });
             }
           }
         }
 
         const results = top.map(r => {
           const sid = r.metadata.sessionId as string;
-          const ts = (r.metadata.timestamp as number) ?? 0;
-          const m = hitMessage(r, ts);
-          const ctxArr = contexts.get(r);
+          const context = contexts.get(r);
+          const m = context?.match ?? hitMessage(r);
           const base: Record<string, unknown> = {
             score: Number(r.finalScore.toFixed(4)),
             text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
             sessionId: sid,
           };
-          if (ctxArr) base.context = ctxArr;
+          if (context?.neighbors.length) base.context = context.neighbors;
           return base;
         });
 

@@ -406,7 +406,7 @@ class AnthropicClient {
     /** 工具调用的生成进度：序号是它在留下的工具调用里的位置 */
     const progress = (block: BetaToolUseBlockParam): ChatStreamChunk => {
       const { index, json } = tools.get(block)!;
-      return { usage: snapshot, toolCallProgress: { index, name: block.name, charsAccumulated: json.length } };
+      return { toolCallProgress: { index, name: block.name, charsAccumulated: json.length } };
     };
     /** 正文或思考的一段写进它的块，不是空的就重新计时并交出 */
     function* append(block: BetaTextBlockParam | BetaThinkingBlockParam, text: string): Generator<ChatStreamChunk> {
@@ -415,10 +415,10 @@ class AnthropicClient {
       timer.touch();
       if (block.type === 'text') {
         block.text += text;
-        yield { contentDelta: text, usage: snapshot };
+        yield { contentDelta: text };
       } else {
         block.thinking += text;
-        yield { reasoningDelta: text, usage: snapshot };
+        yield { reasoningDelta: text };
       }
     }
 

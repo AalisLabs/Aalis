@@ -55,9 +55,8 @@ async function* pagesOf(mem: MemoryService, sessionId: string, pageSize: number)
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
-  }
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
+  if (Array.isArray(b)) return false;
   const keys = (o: object) => Object.keys(o).filter(k => (o as Record<string, unknown>)[k] !== undefined);
   const [ka, kb] = [keys(a), keys(b)];
   const rb = b as Record<string, unknown>;
@@ -146,7 +145,7 @@ export async function copyMemory(
   for (const [i, sessionId] of sessions.entries()) {
     for await (const page of pagesOf(source, sessionId, pageSize)) {
       counts.messages += page.length;
-      counts.archived += page.filter(entry => entry.archived).length;
+      for (const entry of page) if (entry.archived) counts.archived++;
       progress(`数源，第 ${i + 1}/${sessions.length} 个会话，已数 ${counts.messages} 条消息`);
     }
   }

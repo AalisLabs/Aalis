@@ -122,6 +122,12 @@ describe('plugin-memory-inmemory', () => {
     expect(await mem.getMetadata('ns', 'k1')).toBeUndefined();
   });
 
+  it('原文替换为原文计零条，正文保持不变', async () => {
+    await mem.saveMessage('s', msg('user', '原文'));
+    expect(await mem.updateMessageContent('s', '原文', '原文')).toBe(0);
+    expect((await mem.getHistory('s'))[0].content).toBe('原文');
+  });
+
   it('updateMessageContent 替换内容', async () => {
     await mem.saveMessage('s', msg('user', 'hello world'));
     await mem.saveMessage('s', msg('user', 'world peace'));

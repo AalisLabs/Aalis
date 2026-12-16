@@ -80,6 +80,7 @@ describe('baseUrl：缺省走官方默认；显式非法值拒绝激活', () => 
     await model().chat({ messages });
     expect(sent).toHaveLength(1);
     expect(sent[0].url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests.some(url => url.includes('/v1/v1'))).toBe(false);
     expect(sent[0].headers.Authorization).toBe('Bearer official-key');
   });
 

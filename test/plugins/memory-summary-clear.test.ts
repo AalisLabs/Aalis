@@ -19,14 +19,18 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+const contextCleared = { source: 'memory', type: 'context', success: true, message: '历史已清空' };
+
 async function world() {
   const env = await setupSummary();
   apps.push(env.app);
   for (const s of ['s1', 's2']) await env.memory.saveMetadata('summary', s, { summary: `${s} 的摘要` });
   async function clear(scope: 'session' | 'all', types?: string[]) {
     const data: HookContextMap['memory:clear'] = { scope, types, sessionId: 's1', results: [] };
-    await env.host.hooks.use.run('memory:clear', data, async () => {});
-    return data.results;
+    await env.host.hooks.use.run('memory:clear', data, async () => {
+      if (!types || types.includes('context')) data.results.push(contextCleared);
+    });
+    return data.results.filter(row => row.type === 'summary');
   }
   const has = async (s: string) => (await env.memory.getMetadata('summary', s)) !== undefined;
   return { clear, has, memory: env.memory };
@@ -58,6 +62,24 @@ describe('plugin-memory-summary: 摘要随 context 清理', () => {
       expect(await has('s1'), JSON.stringify(types)).toBe(false);
       expect(await has('s2'), JSON.stringify(types)).toBe(true);
     }
+  });
+
+  it.each([
+    { types: ['context'], failed: true, explicit: false },
+    { types: undefined, failed: false, explicit: false },
+    { types: ['context', 'summary'], failed: true, explicit: true },
+  ])('历史未清成时只清显式指定的摘要，类型 $types', async ({ types, failed, explicit }) => {
+    const { app, host, memory } = await setupSummary();
+    apps.push(app);
+    await memory.saveMessage('s', { role: 'user', content: '尚未归档' });
+    await memory.saveMetadata('summary', 's', { summary: '仍有效' });
+    const results: HookContextMap['memory:clear']['results'] = [];
+    await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's', types, results }, async () => {
+      if (failed) results.push({ source: 'memory', type: 'context', success: false, message: '清理失败' });
+    });
+    expect(await memory.countHistory('s')).toBe(1);
+    expect(await memory.getMetadata('summary', 's')).toEqual(explicit ? undefined : { summary: '仍有效' });
+    expect(results.filter(row => row.type === 'summary').map(row => row.success)).toEqual(explicit ? [true] : []);
   });
 
   it('单独清理摘要时，活跃消息与归档消息都保留', async () => {
@@ -139,7 +161,9 @@ describe('plugin-memory-summary: 清理与在途摘要', () => {
     await expect.poll(() => state.calls).toBe(1);
     const clear = async (scope: 'session' | 'all', sessionId: string) => {
       const data: HookContextMap['memory:clear'] = { scope, sessionId, results: [] };
-      await env.host.hooks.use.run('memory:clear', data, async () => {});
+      await env.host.hooks.use.run('memory:clear', data, async () => {
+        data.results.push(contextCleared);
+      });
     };
     const finish = async () => {
       release();
@@ -222,7 +246,10 @@ describe('清理历史前等待在途读写，清理期间拒绝新压缩', () =
       await host.hooks.use.run(
         'memory:clear',
         { scope: 'session', types: ['context'], sessionId: 's', results },
-        downstream,
+        async () => {
+          await downstream();
+          results.push(contextCleared);
+        },
       );
       expect(results).toContainEqual(expect.objectContaining({ type: 'summary', success: true }));
     };

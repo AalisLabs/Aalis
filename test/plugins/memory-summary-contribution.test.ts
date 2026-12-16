@@ -202,10 +202,15 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
   });
 });
 
-it('摘要读取期间开始清理，组装提示时跳过待删除的摘要', async () => {
+it.each([
+  '清理中',
+  '已清本会话',
+  '已全局清理',
+  '只清其他会话',
+])('摘要读取返回时%s，只注入未涉及的会话摘要', async stage => {
   const { app, host, memory } = await setupSummary();
   started.push(app);
-  await seedSummary(memory, 's', '待删除的摘要');
+  await seedSummary(memory, 's', '本会话的摘要');
   const read = memory.getMetadata.bind(memory);
   const reading = holdStep();
   vi.spyOn(memory, 'getMetadata').mockImplementationOnce(async (...args) => {
@@ -216,15 +221,26 @@ it('摘要读取期间开始清理，组装提示时跳过待删除的摘要', a
   const messages = baseMessages();
   const built = assemblePromptContributions(app.bind({ contributions, logger }), { sessionId: 's', messages }, []);
   await reading.entered;
+  const other = stage === '只清其他会话';
+  const finish = async () => {
+    reading.release();
+    await built;
+    expect(findSummaryBlock(messages) !== undefined).toBe(other);
+  };
   await host.hooks.use.run(
     'memory:clear',
-    { scope: 'session', sessionId: 's', types: ['summary'], results: [] },
+    {
+      scope: stage === '已全局清理' ? 'all' : 'session',
+      sessionId: other ? 'other' : 's',
+      types: ['summary'],
+      results: [],
+    },
     async () => {
-      reading.release();
-      await built;
-      expect(findSummaryBlock(messages)).toBeUndefined();
+      if (stage === '清理中') await finish();
     },
   );
+  expect((await read('summary', 's')) !== undefined).toBe(other);
+  if (stage !== '清理中') await finish();
 });
 
 it.each(['回滚', '清理'])('生成期间提示照读上一份摘要，%s时不注入核对失败的摘要', async action => {

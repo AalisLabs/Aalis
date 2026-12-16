@@ -7,7 +7,8 @@ import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { holdStep } from '../helpers/hold-step.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型发现失败（不可达、非 2xx、响应不是模型列表）不等于「远端没有模型」：
@@ -150,7 +151,7 @@ describe('启动时模型发现失败：记 warn 并带上原因，customModels 
     reason,
   }) => {
     stubFetch(mode);
-    const { app, warns, modelIds } = await world();
+    const { app, warns, logs, modelIds } = await world();
     await app.plugins.register(plugin, config);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
@@ -161,6 +162,9 @@ describe('启动时模型发现失败：记 warn 并带上原因，customModels 
       `发现失败没有记下原因，或原因重复记了多遍，warn: ${JSON.stringify(warns)}`,
     ).toBe(1);
     expect(warns[0], '发现失败的 warn 不该带堆栈').not.toMatch(STACK_FRAME);
+    const log = logs.join('\n');
+    expect(log).not.toContain('已连接');
+    expect(log).toContain('注册 customModels 里的 1 个 model entry');
     expect(modelIds()).toEqual(['mine']);
   });
 });
@@ -179,7 +183,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     ]),
   )('$name / $mode', async ({ plugin, config, mode, reason }) => {
     stubFetch(mode);
-    const { app, warns, errors } = await world();
+    const { app, warns, errors, logs } = await world();
     await app.plugins.register(plugin, config);
     await pluginsSettled(app);
 
@@ -187,6 +191,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     expect(instance?.state).toBe('error');
     expect(summarizeError(instance?.failure), '错误信息没有写明原因').toContain(reason);
     if (mode !== 'empty') {
+      expect(logs.join('\n')).not.toContain('已连接');
       expect(summarizeError(instance?.failure), '发现失败却说已连接').not.toContain('已连接');
       // 修法写在原因之前：原因里可能带着一段响应体
       const fix = plugin === llmOllama ? '确认 Ollama 在运行、baseUrl 写对' : '检查 apiKey、baseUrl 与网络';
@@ -227,6 +232,36 @@ const refreshCases: Array<{ name: string; plugin: PluginDefinition; config: Reco
   { name: 'llm-openai', plugin: llmOpenai, config: GATEWAY },
 ];
 
+describe.each(refreshCases)('$name 同一实例按发起顺序刷新', ({ plugin, config }) => {
+  it.each([false, true])('前一次发现失败为 %s，后一次都等它结束再取列表', async fail => {
+    const gate = holdStep();
+    let round = 0;
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      if (String(url).endsWith('/api/show')) return Response.json({ capabilities: ['completion'] });
+      const id = ['initial', 'first', 'last'][round++];
+      if (id === 'first') {
+        await gate.wait();
+        if (fail) return new Response(null, { status: 503 });
+      }
+      return Response.json({ data: [{ id }], models: [{ name: id }] });
+    });
+    const { app, modelIds } = await world();
+    await app.plugins.register(plugin, config);
+    const refresh = app.bind({ services }).services.use.get(llm)!.refresh!;
+    const first = refresh();
+    await gate.entered;
+    const second = refresh();
+    await macrotask();
+    const requested = round;
+    gate.release();
+    if (fail) await expect(first).rejects.toThrow('503');
+    else expect((await first).added).toEqual(['first']);
+    expect((await second).removed).toEqual([fail ? 'initial' : 'first']);
+    expect(modelIds()).toEqual(['last']);
+    expect(requested).toBe(2);
+  });
+});
+
 describe('刷新时模型发现失败：报错并带上原因，已注册条目保留', () => {
   it.each(refreshCases.flatMap(c => FAILURES.map(f => ({ ...c, ...f }))))('$name / $mode', async ({
     plugin,
@@ -248,34 +283,14 @@ describe('刷新时模型发现失败：报错并带上原因，已注册条目�
   });
 });
 
-describe('启动时模型发现失败：日志不说「已连接」', () => {
-  it.each(
-    [...startupCases, ...withoutCustom].flatMap(c => [
-      { ...c, mode: 'refused' as const, custom: 'customModels' in c.config },
-      { ...c, mode: 'ok' as const, custom: 'customModels' in c.config },
-    ]),
-  )('$name / $mode / customModels=$custom', async ({ plugin, config, mode, custom }) => {
-    stubFetch(mode);
-    const { app, logs } = await world();
-    await app.plugins.register(plugin, config);
-
-    const connected = logs.filter(m => m.includes('已连接'));
-    if (mode === 'ok') {
-      expect(connected, '对照：发现成功时照常说「已连接」').toHaveLength(1);
-      return;
-    }
-    expect(connected, `发现失败后日志仍说「已连接」: ${JSON.stringify(connected)}`).toEqual([]);
-    if (custom) {
-      expect(
-        logs.some(m => m.includes('注册 customModels 里的 1 个 model entry')),
-        `注册结果没有说明发现失败: ${JSON.stringify(logs)}`,
-      ).toBe(true);
-    } else {
-      expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure), '错误信息没有写明发现失败的原因').toContain(
-        'ECONNREFUSED',
-      );
-    }
-  });
+it.each([...startupCases, ...withoutCustom])('$name 启动发现成功时只记一次已连接，配置 $config', async ({
+  plugin,
+  config,
+}) => {
+  stubFetch('ok');
+  const { app, logs } = await world();
+  await app.plugins.register(plugin, config);
+  expect(logs.filter(m => m.includes('已连接'))).toHaveLength(1);
 });
 
 describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 customModels', () => {

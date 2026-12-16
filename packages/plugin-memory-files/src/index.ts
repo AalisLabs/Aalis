@@ -745,7 +745,7 @@ class FilesMemoryService implements MemoryService {
       const index = await this.active(sessionId, session);
       // 只数对话消息：从末尾往前数到第 limit+1 新的那条，取它之后的全部活跃消息，夹在其间的事件标记一并带回；没有这一条（不超过
       // limit 条）时是全部
-      let from = index.size;
+      let from = limit >= index.size ? 0 : index.size;
       for (let said = 0; from > 0; from--) {
         const row = index.row(from - 1);
         if (!row.archived && !row.control && ++said > limit) break;
@@ -939,6 +939,7 @@ class FilesMemoryService implements MemoryService {
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
     // 从最新的往前数含 oldText 的（按字面、区分大小写），归档的也算；两段文字照存的规则（见 saveMessage）
     const [from, to] = storedValue([oldText, newText]);
+    if (from === to) return 0;
     const hit = (m: Message) => m.content?.includes(from) === true;
     const replaced = (m: Stored): Stored => ({ ...m, content: replaceLiteral(m.content as string, from, to) });
     return this.queued(sessionId, async session => {
@@ -1052,8 +1053,8 @@ class FilesMemoryService implements MemoryService {
       // metadata/ 下由命名空间转义出来的目录，只列有条目的
       const namespaces: string[] = [];
       for (const dirent of (await ifPresent(readdir(join(this.dir, 'metadata'), { withFileTypes: true }))) ?? []) {
-        const namespace = dirent.isDirectory() ? idOf(dirent.name) : undefined;
-        if (namespace !== undefined && (await this.readMetadataKeys(namespace)).length > 0) namespaces.push(namespace);
+        const ns = dirent.isDirectory() ? idOf(dirent.name) : undefined;
+        if (ns !== undefined && (await namesIn(this.metadataDir(ns), '.json')).length > 0) namespaces.push(ns);
       }
       return namespaces;
     });

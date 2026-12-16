@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../packages/schema-message/src/index.js';
@@ -79,6 +79,19 @@ const jsonl = (n: number, prefix: string, ts: (i: number) => number) =>
 const span = (lines: string[]) => Buffer.byteLength(lines.join('')) - 1;
 
 describe('文件记忆读文件的次数', () => {
+  it('原文替换为原文计零条，不打开或改写消息文件', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s', msg('原文', 1));
+    const file = join(dir, 'messages', 's.jsonl');
+    const before = statSync(file);
+    calls.length = 0;
+    const changed = await mem.updateMessageContent('s', '原文', '原文');
+    expect(statSync(file).ino).toBe(before.ino);
+    expect(changed).toBe(0);
+    expect(calls).toEqual([]);
+    expect(contents(await mem.getHistory('s'))).toEqual(['原文']);
+  });
+
   it('活跃文件只在第一次用到与文件变了时整份读一遍建表；取历史按位置只读要的那几行，数条数不读', async () => {
     const { mem, dir } = await open();
     const active = join(dir, 'messages', 's.jsonl');

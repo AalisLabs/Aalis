@@ -215,6 +215,18 @@ class OllamaClient {
       signal: (timer ?? idleTimeout(this.timeout, requestSignal(request, this.activation))).signal,
     });
   }
+
+  private async postAndRead(path: string, body: object, request: ChatModelRequest) {
+    const startedAt = Date.now();
+    try {
+      const response = await this.post(path, body, request);
+      const text = await responseText(response, requestSignal(request, this.activation));
+      return { response, text, startedAt };
+    } catch (err) {
+      throw this.requestError(err, request, startedAt);
+    }
+  }
+
   readonly baseUrl: string;
   private timeout: number;
   readonly temperature: number;
@@ -383,16 +395,7 @@ class OllamaClient {
       `请求 Ollama${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息, ${tools?.length ?? 0} 个工具`,
     );
 
-    const startedAt = Date.now();
-    let response: Response;
-    let text: string;
-    try {
-      response = await this.post('/api/chat', body, request);
-      text = await responseText(response, requestSignal(request, this.activation));
-    } catch (err) {
-      throw this.requestError(err, request, startedAt);
-    }
-
+    const { response, text } = await this.postAndRead('/api/chat', body, request);
     if (!response.ok) throw this.apiError(response.status, text, model, level);
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
@@ -700,20 +703,12 @@ class OllamaClient {
       this.logger.info(`[ollama-audio] 发送 ${audioCount} 段音频，合计 ${(totalAudioBytes / 1024).toFixed(1)}KB`);
     }
 
-    const httpT0 = Date.now();
-    let resp: Response;
-    let respText: string;
-    try {
-      resp = await this.post('/v1/chat/completions', body, request);
-      respText = await responseText(resp, requestSignal(request, this.activation));
-    } catch (err) {
-      throw this.requestError(err, request, httpT0);
+    const { response, text, startedAt } = await this.postAndRead('/v1/chat/completions', body, request);
+    if (!response.ok) {
+      const label = `[ollama-audio] HTTP ${response.status} 失败 ${Date.now() - startedAt}ms`;
+      throw this.apiError(response.status, text, model, sent, label);
     }
-    if (!resp.ok) {
-      const label = `[ollama-audio] HTTP ${resp.status} 失败 ${Date.now() - httpT0}ms`;
-      throw this.apiError(resp.status, respText, model, sent, label);
-    }
-    const data = this.parseJsonBody(resp.status, respText) as {
+    const data = this.parseJsonBody(response.status, text) as {
       error?: unknown;
       choices?: Array<{
         message?: {
@@ -726,7 +721,7 @@ class OllamaClient {
       }>;
       usage?: CompatUsage;
     };
-    if (hasResponseError(data?.error)) throw this.streamError(respText);
+    if (hasResponseError(data?.error)) throw this.streamError(text);
     const choice = firstChoice(data?.choices);
     const { message, finish_reason } = choice ?? {};
     const finishReason = readFinishReason(finish_reason);
@@ -739,7 +734,7 @@ class OllamaClient {
     });
     if (audioCount > 0) {
       this.logger.info(
-        `[ollama-audio] ${model} HTTP ${Date.now() - httpT0}ms, finish=${finish_reason ?? '?'}, ` +
+        `[ollama-audio] ${model} HTTP ${Date.now() - startedAt}ms, finish=${finish_reason ?? '?'}, ` +
           `raw=${rawContent.length}字 正文=${content.length}字, ` +
           `tokens prompt=${data.usage?.prompt_tokens ?? '?'} completion=${data.usage?.completion_tokens ?? '?'}`,
       );
@@ -831,9 +826,9 @@ function resolveCapabilities(
   providerCaps: LLMCapability[],
   detected: LLMCapability[] | undefined,
 ) {
-  if (userOverride) return [...new Set([...userOverride, ...providerCaps])];
-  if (detected) return detected.includes(Chat) ? detected : [];
-  return [...new Set([Chat, ToolCalling, Streaming, ...providerCaps])];
+  if (!userOverride && detected) return detected.includes(Chat) ? detected : [];
+  const base = userOverride ?? [Chat, ToolCalling, Streaming];
+  return [...new Set([...base, ...providerCaps])];
 }
 
 // ===== 插件入口 =====
@@ -877,13 +872,19 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
   const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
-  // 并发刷新可能摘掉这轮沿用的模型，保留探测结果供同一批发现重新登记。
-  const registered = new Map<string, { dispose: () => void; detected: string[] | null }>();
+  const registered = new Map<string, () => void>();
 
   // 关闭模型发现时没有可重新发现的列表，故不提供 refresh。
-  const refresh = cfg.discoverModels ? refreshModels : undefined;
+  const refresh = cfg.discoverModels ? enqueueRefresh : undefined;
+  let refreshTail: Promise<unknown> = Promise.resolve();
+  function enqueueRefresh() {
+    // 每次刷新都在前一次落定后才取列表，失败只交给对应的调用方。
+    const next = refreshTail.then(refreshModels, refreshModels);
+    refreshTail = next;
+    return next;
+  }
 
-  /** 登记一个 model entry；已登记（如并发的另一次刷新先登记了）或被跳过时返回 false */
+  /** 登记一个 model entry；已登记或被跳过时返回 false */
   function registerOne(modelId: string, detected: string[] | null): boolean {
     if (registered.has(modelId)) return false;
     const mapped = detected?.length ? mapOllamaCapabilities(detected) : undefined;
@@ -911,7 +912,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });
-    registered.set(modelId, { dispose, detected });
+    registered.set(modelId, dispose);
     return true;
   }
 
@@ -974,20 +975,16 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
     const next = withCustomModels(await client.fetchRemoteModelIds());
     lifecycle.use.signal.throwIfAborted();
     const nextSet = new Set(next);
+    const fresh = next.filter(id => !registered.has(id));
     const added: string[] = [];
     const removed: string[] = [];
     // 新模型的能力并行探测（与初次注册一致），再按发现顺序登记
-    const detectedCaps = await Promise.all(
-      next.map(id => {
-        const entry = registered.get(id);
-        return entry ? entry.detected : client.fetchModelCapabilities(id);
-      }),
-    );
+    const detectedCaps = await Promise.all(fresh.map(id => client.fetchModelCapabilities(id)));
     lifecycle.use.signal.throwIfAborted();
-    for (let i = 0; i < next.length; i++) {
-      if (registerOne(next[i], detectedCaps[i])) added.push(next[i]);
+    for (let i = 0; i < fresh.length; i++) {
+      if (registerOne(fresh[i], detectedCaps[i])) added.push(fresh[i]);
     }
-    for (const [id, { dispose }] of registered) {
+    for (const [id, dispose] of registered) {
       if (!nextSet.has(id)) {
         try {
           dispose();

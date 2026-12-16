@@ -19,6 +19,7 @@ import {
   compression,
   compressionDue,
   compressionLine,
+  historyCleared,
   isRecord,
   memory,
   visibleText,
@@ -28,8 +29,7 @@ import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { todoList } from '@aalis/api-todo-list';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
-import type { BoundOf, Logger } from '@aalis/core';
-import { config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, ownHostConfig, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -437,11 +437,6 @@ class SummaryStore {
   async clearSession(sessionId: string): Promise<void> {
     await this.provider.deleteMetadata(SUMMARY_NAMESPACE, sessionId);
   }
-
-  /** 读不出的摘要一并删除，由 logger 记下（见 clearMetadataNamespaces） */
-  async clearAll(logger: Pick<Logger, 'info'>): Promise<void> {
-    await clearMetadataNamespaces(this.provider, [SUMMARY_NAMESPACE], logger);
-  }
 }
 
 // ===== 插件入口 =====
@@ -510,6 +505,7 @@ async function run(caps: Caps): Promise<void> {
     storage?: Promise<unknown>;
     commit?: Promise<void>;
   };
+  const reads = new Set<{ sessionId: string; cleared: boolean }>();
   const clearing = new Set<(sessionId: string) => boolean>();
   function isClearing(sessionId: string) {
     for (const matches of clearing) if (matches(sessionId)) return true;
@@ -801,7 +797,7 @@ async function run(caps: Caps): Promise<void> {
     let offer: { offered: Unit[]; budget: number; keepCap: number } | undefined;
     const compose: FollowUpAsk['compose'] = ({ history, model, room }) => {
       pending.signal.throwIfAborted();
-      const sent = new Map<number, Message['content']>();
+      const sent = new Map<number, Map<Message['content'], number>>();
       for (const m of history) {
         const at = m.timestamp!;
         // 补记按发送时间插入，可能早于切分点。
@@ -810,18 +806,29 @@ async function run(caps: Caps): Promise<void> {
           if (!left) throw new CannotFollowUp(model, '请求里有切分点之后的对话');
           counts.set(at, left - 1);
         }
-        sent.set(at, m.content);
+        if (!sent.has(at)) sent.set(at, new Map());
+        const bodies = sent.get(at)!;
+        bodies.set(m.content, (bodies.get(m.content) ?? 0) + 1);
       }
       const now = Date.now();
-      const inside = (unit: Unit) =>
-        unit.at.every(i => {
-          const m = span[i];
-          const body = sent.get(m.timestamp!);
-          return body === m.content || body === modelContent(m, now);
+      // 上文只含末尾一段时，同毫秒同正文的条目从后往前逐条抵扣。
+      let first = units.length;
+      for (let i = units.length - 1; i >= 0; i--) {
+        const inside = units[i].at.every(index => {
+          const m = span[index];
+          const bodies = sent.get(m.timestamp!);
+          if (!bodies) return false;
+          const body = bodies.get(m.content) ? m.content : modelContent(m, now);
+          const left = bodies.get(body);
+          if (!left) return false;
+          bodies.set(body, left - 1);
+          return true;
         });
-      const first = units.findIndex(inside);
-      if (first < 0) throw new CannotFollowUp(model, '请求里没有要压的对话');
-      if (!units.slice(first + 1).every(inside)) throw new CannotFollowUp(model, '请求之后还有要压的对话');
+        if (!inside) continue;
+        if (i + 1 !== first) throw new CannotFollowUp(model, '请求之后还有要压的对话');
+        first = i;
+      }
+      if (first === units.length) throw new CannotFollowUp(model, '请求里没有要压的对话');
       const physical = physicalOf(model);
       const limits = allowance(sessionId, physical, previous, transcriptTokens(units, todo));
       const numbered = numberUnits(units, limits.keepCap);
@@ -1020,12 +1027,17 @@ async function run(caps: Caps): Promise<void> {
       // 只等写摘要、核对与归档或回滚。这段只访问记忆后端，不组装提示；模型续问与分隔标记的事件派发都在它之外。
       const commit = summarizing.get(view.sessionId)?.commit;
       if (commit) await Promise.allSettled([commit]);
-      // 清理钩子还要删除选定后端的摘要，清理期间不把摘要放进提示。
-      if (isClearing(view.sessionId)) return null;
-      const existing = (await new SummaryStore(memory.use).getSummary(view.sessionId))?.summary;
-      return existing && !isClearing(view.sessionId)
-        ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing}`
-        : null;
+      // 清理开始时作废范围内的读取，即使先于读取结束也不能交出旧值。
+      const read = { sessionId: view.sessionId, cleared: isClearing(view.sessionId) };
+      reads.add(read);
+      try {
+        const existing = (await new SummaryStore(memory.use).getSummary(view.sessionId))?.summary;
+        return existing && !read.cleared
+          ? `以下是之前对话的摘要，包含了较早的对话上下文。压缩时原样保留的原文（如果有）按原来的时间顺序排在之后的历史开头，内容已在摘要里概括过：\n${existing}`
+          : null;
+      } finally {
+        reads.delete(read);
+      }
     },
   });
 
@@ -1099,7 +1111,8 @@ async function run(caps: Caps): Promise<void> {
   contributions.use.contribute('memory:clear-type', { id: 'summary', label: t('clearType') });
   hooks.use.middleware('memory:clear', async (data, next) => {
     // 类型过滤：摘要是归档消息的压缩，随 context 一起清（也可单独选 summary）；两者都不含时跳过
-    if (data.types && !data.types.includes('summary') && !data.types.includes('context')) {
+    const explicit = data.types?.includes('summary');
+    if (data.types && !explicit && !data.types.includes('context')) {
       await next();
       return;
     }
@@ -1121,6 +1134,7 @@ async function run(caps: Caps): Promise<void> {
     };
     const provider = selectedMemory();
     clearing.add(matches);
+    for (const read of reads) if (matches(read.sessionId)) read.cleared = true;
     try {
       const storage: Promise<unknown>[] = [];
       for (const [id, task] of summarizing) {
@@ -1132,16 +1146,16 @@ async function run(caps: Caps): Promise<void> {
       await Promise.allSettled(storage);
       await next();
       resetTurns();
+      if (!explicit && !historyCleared(data)) return;
 
       try {
         if (!provider) throw new TextError(t('noMemory'));
-        const store = new SummaryStore(provider);
         if (data.scope === 'all') {
-          await store.clearAll(logger.use);
+          await clearMetadataNamespaces(provider, [SUMMARY_NAMESPACE], logger.use);
           data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedAll') });
           logger.use.info('所有会话摘要已清空');
         } else if (data.sessionId) {
-          await store.clearSession(data.sessionId);
+          await new SummaryStore(provider).clearSession(data.sessionId);
           data.results.push({ source: 'summary', type: 'summary', success: true, message: t('clearedSession') });
           logger.use.info(`会话摘要已清空: session=${data.sessionId}`);
         }

@@ -276,6 +276,7 @@ class InMemoryFallbackService implements MemoryService {
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
     // 从最新的往前数含 oldText 的，归档的也算；两段文字照存的规则（见 saveMessage）
     const [from, to] = storedValue([oldText, newText]);
+    if (from === to) return 0;
     const entries = this.sessions.get(sessionId) ?? [];
     let count = 0;
     for (let i = entries.length - 1; i >= 0 && count < recentLimit; i--) {

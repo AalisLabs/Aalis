@@ -23,7 +23,7 @@ const SOURCE = {
   modelsDescription: '要用的模型 id，每行一个或逗号分隔',
   modelCapabilitiesLabel: '单模型能力覆盖',
   modelCapabilitiesDescription:
-    '逐个模型指定能力，写了的以这里为准；没写的按 Models API 的报告（看图、思考），取不到报告时为 chat、tool_calling、streaming、thinking。没有 tool_calling 的不给工具，没有 streaming 的收齐整段才显示。不收思考字段的模型写成不含 thinking 的，就不发思考字段与思考强度；思考关不掉的模型这样写只是不再发强度，服务端按它自己的缺省深度想，可能比后台调用档位想得更多；能看图的模型要写上 vision。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：claude-opus-5-5: chat,tool_calling,streaming,vision,thinking\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
+    '逐个模型指定能力，写了的以这里为准；没写的按 Models API 的报告（看图、思考），取不到报告时为 chat、tool_calling、streaming、thinking。没有 tool_calling 的不给工具，没有 streaming 的收齐整段才显示。能力里没有 thinking 时，插件不发 thinking、output_config.effort 和思考控制 beta（thinking-binding-controls-2026-08-01）。服务端自行决定是否思考和思考深度。能看图的模型要写上 vision。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：claude-opus-5-5: chat,tool_calling,streaming,vision,thinking\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
   timeoutLabel: '停顿超时（秒）',
   timeoutDescription: '多久收不到新的生成内容算超时，持续输出（含思考）不算；chat 也按这个计。0 为不限。',
   maxTokensLabel: '最大 Token',

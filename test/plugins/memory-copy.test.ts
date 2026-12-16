@@ -269,17 +269,18 @@ describe.each(MEMORY_BACKENDS)('copyMemory：拷进 %s', (name, openTarget) => {
   });
 });
 
-describe('copyMemory：比对按自己的键', () => {
-  it('键名与对象自带的属性同名（__proto__）的一项，目标里换成了别的键：比对报不一样', async () => {
-    const source = await open('sqlite');
-    await source.saveMetadata('ns', 'k', JSON.parse('{"__proto__":{}}'));
-    const inner = await open('sqlite');
-    const target = wrapMemory(
-      inner,
-      metadata(inner, ops => ops.map(op => (op.op === 'put' ? { ...op, data: { other: {} } } : op))),
-    );
-    expect(await copyMemory(source, target, { logger: quiet })).toMatchObject({ mismatch: { namespace: 'ns' } });
-  });
+it.each([
+  ['同名自有键 __proto__ 被替换', { ['__proto__']: {} }, { other: {} }],
+  ['对象变成数组', { list: { 0: 1 } }, { list: [1] }],
+  ['数组变成带长度的对象', { list: [1] }, { list: { 0: 1, length: 1 } }],
+  ['数组长度相同但元素不同', { list: [1] }, { list: [2] }],
+])('拷贝元数据时%s，比对指出不一致的命名空间', async (_, original, data) => {
+  const source = await open('sqlite');
+  await source.saveMetadata('ns', 'k', original);
+  const inner = await open('sqlite');
+  const altered = metadata(inner, ops => ops.map(op => ({ ...op, data })));
+  const target = wrapMemory(inner, altered);
+  expect(await copyMemory(source, target, { logger: quiet })).toMatchObject({ mismatch: { namespace: 'ns' } });
 });
 
 describe('copyMemory：拷贝途中源有新写入', () => {

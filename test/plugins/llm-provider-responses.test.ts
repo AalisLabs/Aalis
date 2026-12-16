@@ -21,6 +21,7 @@ import sessionManager from '../../packages/plugin-session-manager/src/index.js';
 import { provideEvents, use } from '../fixtures/hubs.js';
 import { setupSummary } from '../fixtures/memory-summary.js';
 import { deferred } from '../helpers/deferred.js';
+import { holdStep } from '../helpers/hold-step.js';
 import { skipRetryWaits } from '../helpers/retries.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -412,32 +413,6 @@ it('兼容端点先给名字和前半参数、后给 id，仍按 index 拼全', 
   const { model } = await setup(openai, () => sse(wire));
   expect((await chunks(model)).at(-1)?.toolCalls?.[0].function).toEqual({ name: 'lookup', arguments: '{"n":2}' });
 });
-it('并发刷新后模型列表应符合至少一次完整发现的结果', async () => {
-  const gate = deferred(),
-    started = deferred();
-  const { model, tags, list } = await setup(
-    ollama,
-    () => sse(end),
-    async id => {
-      if (id === 'slow') {
-        started.resolve();
-        await gate.promise;
-      }
-      return Response.json({ capabilities: ['completion'] });
-    },
-  );
-  tags.push('slow');
-  const first = model.refresh!();
-  await started.promise;
-  tags.splice(0, 2, 'other');
-  try {
-    await model.refresh!();
-  } finally {
-    gate.resolve();
-  }
-  await first;
-  expect([['m', 'slow'], ['other']]).toContainEqual(list().map(m => m.id));
-});
 const original = { role: 'user', content: '不能漏掉的原文', timestamp: 1 } as const;
 const toolFinish = `data: {"choices":[{"delta":{"content":"我先查一下"},"finish_reason":"tool_calls"}]}\n\n${end}`;
 async function compressionWithAgent(model: LLMModel, compressWithSessionModel: boolean) {
@@ -638,38 +613,29 @@ it('在 UTF-8 字节中间切块并交错参数，正常两项应各自完整，
   await expect(chunks(model)).rejects.toThrow();
 });
 
-it('Ollama 两次探测重叠时，先完成的刷新不能摘掉后一次发现沿用的模型', async () => {
-  const slow = deferred(),
-    later = deferred(),
-    firstReady = deferred(),
-    secondReady = deferred();
+it('Ollama 前一次刷新撤下的模型，后一次重新发现时按端点报告登记能力', async () => {
+  const gate = holdStep();
+  let vision = false;
   const { model, tags, list } = await setup(
     ollama,
     () => sse(end),
     async id => {
-      if (id === 'first') {
-        firstReady.resolve();
-        await slow.promise;
-      }
-      if (id === 'second') {
-        secondReady.resolve();
-        await later.promise;
-      }
-      return Response.json({ capabilities: ['completion', 'vision'] });
+      if (id === 'first') await gate.wait();
+      return Response.json({ capabilities: vision ? ['completion', 'vision'] : ['completion'] });
     },
   );
   tags.push('keep');
   await model.refresh!();
   tags.splice(1, 1, 'first');
   const first = model.refresh!();
-  await firstReady.promise;
+  await gate.entered;
   tags.splice(1, 1, 'second', 'keep');
+  vision = true;
   const second = model.refresh!();
-  await secondReady.promise;
-  slow.resolve();
-  await first;
-  later.resolve();
-  await second;
+  await new Promise(resolve => setImmediate(resolve));
+  gate.release();
+  expect((await first).removed).toEqual(['keep']);
+  expect((await second).added).toEqual(['second', 'keep']);
   expect(
     list()
       .map(m => m.id)
