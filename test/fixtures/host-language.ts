@@ -15,10 +15,12 @@ export function provideHostLanguage(
 ): (next: string[]) => void {
   let current = language;
   const sections = (): Record<string, Record<string, unknown>> => ({ ...plugins, [I18N]: { language: [...current] } });
+  const all = () => ({ logLevel: 'info', plugins: sections() });
   app.bind({ provide }).provide.use(hostConfig, {
     // 订阅文档变化的插件激活时登记 watch；替身不通知，改了语言靠下一次读取
     watch: () => () => {},
-    getAll: () => ({ logLevel: 'info', plugins: sections() }),
+    getAll: all,
+    get: (key: keyof ReturnType<typeof all>) => all()[key],
     getPluginConfig: (id: string) => sections()[id] ?? {},
     unreferencedSecrets: () => [],
   } as unknown as HostConfig);

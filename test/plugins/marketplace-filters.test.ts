@@ -10,7 +10,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 市场列表的类型与安装状态筛选：在线的检索结果与检索源不可达时的离线降级（只列本地已装的）按同一套规则筛。
 // 类型按类型关键词分（同时带几类的按 classifyPackage 定的那一类），system 是 plugin 与 interface 之外的各类；
-// 安装状态看本地扫描里有没有这个包。末尾一组是安装源上选中的那一版没有清单时，卡片的最新版按未知算。
+// 安装状态计入运行中的插件与本地扫描到的包。安装源上选中的那一版没有清单时，卡片的最新版按未知算。
 // ════════════════════════════════════════════════════════════
 
 /** 检索源上的包：本地装了的带 local */
@@ -40,7 +40,7 @@ function market(fetchFixed: (url: string) => Promise<Response>, local: typeof PA
     expressApp,
     {
       logger: silentLogger(),
-      plugins: fixedRef({ getStatus: () => [] } as never),
+      plugins: fixedRef({ getStatus: () => [{ name: 'zz-plugin-on' }] } as never),
       services: { inspect: () => [] },
       packageManager: fixedRef({ registry: async () => 'https://install.invalid' } as never),
       appDir,
@@ -77,10 +77,10 @@ const offline = async () => new Response('offline', { status: 503 });
 const names = (body: { packages: Array<{ name: string }> }) => body.packages.map(p => p.name).sort();
 
 describe('市场列表的筛选', () => {
-  it('在线：按类型（同时带几类的按定下的那一类）与安装状态筛', async () => {
+  it('在线按类型与安装状态筛，扫描目录外已加载的插件也算已装', async () => {
     const list = market(
       online,
-      PACKAGES.filter(p => p.local),
+      PACKAGES.filter(p => p.local && p.name !== 'zz-plugin-on'),
     );
     expect(names(await list({ kind: 'plugin' }))).toEqual(['zz-plugin-off', 'zz-plugin-on']);
     expect(names(await list({ kind: 'system' }))).toEqual([

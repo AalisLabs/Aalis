@@ -1,4 +1,3 @@
-import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigProvider, createConfigStore } from '../../packages/core/src/config-store.js';
 import { installConfigHotReload } from '../../packages/core/src/config-sync.js';
@@ -24,13 +23,13 @@ import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理动作只改运行态；WebUI 的启停与改配置路由在动作成功后自己写配置文档并落盘。
 // 这里用真实 App 与真实路由：按落盘的文档重建 App，状态要与重启前一致。
 // 路由挂在一个插件的激活上（与 webui-server 同样经 uses 取服务）；它经自己的路由停用不了自己，见 webui-plugin-area。
 // 登记一律按文档取配置与禁用标记（与发现驱动的登记同一口径），core 不读文档。
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
@@ -76,7 +75,7 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
   const { app, store } = provideDoc
     ? hostedApp(config, { provider })
     : {
-        app: new App({ logger: silent }),
+        app: new App({ logger: silentLogger() }),
         store: createConfigStore({ logLevel: 'error', plugins: {}, ...config }, provider),
       };
   apps.push(app);
@@ -595,8 +594,27 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.saved).toHaveLength(0);
   });
 
-  it('删实例先落盘：被拒回 409、写入失败回 500，都不卸载，文档里的配置段与禁用标记还原', async () => {
-    const w = world({ logLevel: 'error', plugins: { 'multi:x': { v: 3 } }, disabledPlugins: ['multi:x'] });
+  it('并发删除停用实例只落盘一次，拒写后保留配置段和停用标记', async () => {
+    const id = 'multi:x';
+    const w = world({ plugins: { [id]: { v: 3 } }, disabledPlugins: [id] }, { rejectSave: true });
+    await w.boot(multi);
+    await registerFromDoc(w.app, w.store, multi, id);
+    const persist = vi.spyOn(w.store, 'persist');
+    const [first, second] = await Promise.all([w.deleteInstance(id), w.deleteInstance(id)]);
+    expect(first).toEqual({ status: 409, body: { error: `未删除实例 ${id}：未写入配置文件（${SAVE_REJECTED}）` } });
+    expect(second).toEqual({
+      status: 409,
+      body: { error: `插件 ${id} 当前不接受配置更新（停机中或正在卸载），配置未更改` },
+    });
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(w.saved).toEqual([]);
+    expect(w.store.getPluginConfig(id)).toEqual({ v: 3 });
+    expect(w.store.isPluginDisabled(id)).toBe(true);
+    expect(w.app.plugins.getPlugin(id)?.state).toBe('disabled');
+  });
+
+  it.each([{}, { v: 3 }])('删实例被拒回 409、写入失败回 500，都不卸载并还原配置段 %j 与禁用标记', async section => {
+    const w = world({ logLevel: 'error', plugins: { 'multi:x': section }, disabledPlugins: ['multi:x'] });
     await w.boot(multi);
     await registerFromDoc(w.app, w.store, multi, 'multi:x');
     expect(w.app.plugins.getPlugin('multi:x')?.state).toBe('disabled');
@@ -611,13 +629,13 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       expect(reply.status).toBe(status);
       expect(reply.body).toEqual({ error: `未删除实例 multi:x：未写入配置文件（${reason}）` });
       expect(w.app.plugins.getPlugin('multi:x')?.state, '没写进文件就不卸载').toBe('disabled');
-      expect(w.store.getPluginConfig('multi:x')).toEqual({ v: 3 });
+      expect(w.store.get('plugins')['multi:x']).toEqual(section);
       expect(w.store.isPluginDisabled('multi:x')).toBe(true);
     }
 
-    // 文档里本来没有配置段的实例（宿主直接登记）：还原时不凭空补一个，免得它随下一次保存进了配置文件
+    // 后缀实例没有配置段时按等待卸载处理，直接拒绝删除
     expect(await w.app.plugins.register(multi, { v: 4 }, 'multi:y')).toBe(true);
-    expect((await w.deleteInstance('multi:y')).status).toBe(500);
+    expect((await w.deleteInstance('multi:y')).status).toBe(409);
     expect(w.app.plugins.getPlugin('multi:y')).toBeDefined();
     expect(Object.hasOwn(w.store.getAll().plugins, 'multi:y')).toBe(false);
     expect(w.saved).toHaveLength(0);

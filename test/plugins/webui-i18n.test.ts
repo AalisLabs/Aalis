@@ -168,11 +168,12 @@ function framePackage(): string {
   return pathToFileURL(join(root, 'index.js')).href;
 }
 
-/** 前端目录：入口 index.html，给了 texts 时另有随前端打包的字典文件 */
+/** 前端目录含入口、样式表，给了 texts 时另有随前端打包的字典文件 */
 function clientDir(index: string, texts?: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-webui-i18n-client-')));
   dirs.push(dir);
   writeFileSync(join(dir, 'index.html'), index);
+  writeFileSync(join(dir, 'app.css'), 'body {}');
   if (texts !== undefined) writeFileSync(join(dir, CLIENT_TEXTS_FILE), texts);
   return dir;
 }
@@ -672,9 +673,10 @@ describe('webui-server 自己的文字按全局层的语言', () => {
     const block = (chain: string[]) =>
       `<script type="application/json" id="${PAGE_LANGUAGE_ID}">${JSON.stringify({ chain, timeZone })}</script>`;
     const { request, setLanguage } = await setup({ language: ['en'], index: page('zh-CN') });
-    for (const path of ['/', '/s/session-1']) {
+    for (const path of ['/', '/index.html?lang=zh-CN', '/s/session-1']) {
       expect(await (await request(path)).text(), path).toBe(page('en', block(['en'])));
     }
+    expect(await (await request('/app.css')).text()).toBe('body {}');
     setLanguage(['zh-CN']);
     expect(await (await request('/')).text()).toBe(page('zh-CN', block(['zh-CN'])));
   });
@@ -734,7 +736,9 @@ describe('应用名与显示名', () => {
     const login = await (await anonymous()).text();
     expect(login).toContain(`<title>${SHOWN} WebUI 登录</title>`);
     expect(login).toContain(`<h1>${SHOWN} WebUI</h1>`);
-    expect(await (await request('/')).text()).toBe(
+    const root = await (await request('/')).text();
+    expect(await (await request('/index.html')).text()).toBe(root);
+    expect(root).toBe(
       `<!doctype html><html lang="zh-CN"><head><title>前端的标题</title><meta name="application-name" content="${SHOWN}">` +
         `<script type="application/json" id="${PAGE_LANGUAGE_ID}">${JSON.stringify({
           chain: ['zh-CN'],

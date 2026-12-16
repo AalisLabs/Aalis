@@ -126,13 +126,11 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
       },
     });
     const map = collectLocalPackageDeps(['/pkgs', '/nm/@aalis'], env);
-    // keys = 已装包名（含工作区 api，require.resolve 从根漏掉的）
+    // 扫描结果包含工作区里的契约包
     expect([...map.keys()].sort()).toEqual(['@aalis/api-webui', '@aalis/core', '@aalis/plugin-foo']);
     // deps = 依赖名并集去重，版本协议被忽略
     expect(map.get('@aalis/plugin-foo')?.deps.sort()).toEqual(['@aalis/api-webui', '@aalis/core', 'express']);
     expect(map.get('@aalis/api-webui')?.deps).toEqual([]); // 无依赖 → 空数组
-    // version = 该包自身的版本。市场卡片靠它显示工作区包的**本地**版本：这条路径
-    // require.resolve 走不通，不带上就只能退回显示 npm latest（把远端版本当成已装版本）。
     expect(map.get('@aalis/plugin-foo')?.version).toBe('0.9.0');
     expect(map.get('@aalis/api-webui')?.version, '无 version 字段则 undefined').toBeUndefined();
   });

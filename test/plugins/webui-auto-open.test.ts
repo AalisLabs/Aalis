@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 每个 App 首次监听成功都应打开，不能把「token 已持久化」误当成「本次已经开过浏览器」。
 // 同一 App 的普通 reload 不重复打开；ephemeral 换 token 后仍要重新登录。
 // process 用计数替身、storage 用内存表，同一张表跨两次启动模拟磁盘 token。
 
 const ACCESS = 'data:/webui/access.txt';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -57,7 +57,7 @@ async function opensOverStartAndBounce(
     },
   } as unknown as StorageService;
 
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const host = app.bind({ provide });

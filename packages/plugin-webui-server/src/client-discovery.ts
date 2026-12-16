@@ -102,13 +102,9 @@ export interface LocalScanEntry {
 }
 
 /**
- * 扫描本地物理存在的包 → `name → {version, deps}`（与 discoverClients 共用 scanDirs/env）。
- * 三用，一次扫盘：① keys 即「本地已装包名」，补市场已装判定（require.resolve 在 pnpm 工作区
- * 从仓库根解析不到未提升的工作区包）；② `deps` 供依赖图（谁依赖谁）——**只取依赖名、不看版本
- * 区间**（`workspace:^`/`^1.0.0` 一律按名），故无需 semver；③ `version`/`keywords`/`description`/`displayName`/`provides` 供市场卡片：
- * 工作区包这条路径 require.resolve 走不通，不带 version 就只能退回显示 npm latest；不带
- * keywords 则**离线降级列表整批看不见它们**（toLocalPackages 按 keywords 筛 aalis 组件）。
- * scope 无关（不挑 @aalis）。纯函数便于单测。
+ * 按包名收集扫描目录里的本地包，不限作用域。依赖图只取依赖名，不看版本区间。
+ * 从安装集逐级往上找不到包时，市场用扫描到的工作区清单补全已装信息。清单缺 version 时
+ * 卡片的 resolved 为空，缺 keywords 时离线列表识别不出组件类型，不列这个包。
  */
 export function collectLocalPackageDeps(
   scanDirs: string[],

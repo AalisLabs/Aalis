@@ -533,7 +533,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   function mountStaticDir(dir: string): void {
     if (existsSync(dir)) {
-      // 入口 index.html 不由它给：SPA 兜底写好 <html lang> 再发
+      // 目录请求不自动查找入口文件，显式入口路径在分派时跳过静态中间件
       staticMiddleware = express.static(dir, { index: false });
       logger.use.info(`前端静态目录: ${dir}`);
       registerClientTexts(join(dir, CLIENT_TEXTS_FILE));
@@ -604,7 +604,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   // 动态静态文件中间件（支持运行时切换前端）
   expressApp.use((req, res, next) => {
-    if (staticMiddleware) {
+    if (staticMiddleware && req.path !== '/index.html') {
       staticMiddleware(req, res, next);
     } else {
       next();
@@ -662,9 +662,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     sessions: caps.sessions,
     signFile: pageFiles.sign,
   });
+  const layout = createLayoutStore(storage.own, logger.use);
   registerPageRoutes(expressApp, {
     registry: pages,
-    layout: createLayoutStore(storage.own, logger.use),
+    layout,
     send: event => admin.send(event),
     logger: logger.use,
     texts: plugin => frameTexts(i18nDeps, plugin),
@@ -1082,8 +1083,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     res.status(404).json({ error: t('unknownApi', { method: req.method, path: req.path }) } satisfies ErrorResponse);
   });
 
-  // SPA fallback: 所有非 API 路径返回 index.html，<html lang> 与界面的语言块按全局层的语言写好；/assets/ 下缺失的文件回
-  // 404（旧页面引用的资源换了构建就不在了，回 index.html 只会让浏览器把 HTML 当脚本执行）
+  // /、/index.html 与其他前端页面共用入口，写入页面语言、界面的语言块与应用显示名。
+  // /assets/ 下缺失的文件回 404，免得浏览器把 HTML 当脚本执行
   route(expressApp, 'GET /{*path}', (req, res) => {
     if (req.path.startsWith('/assets/')) {
       res.status(404).end();
@@ -1200,7 +1201,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
-  lifecycle.use.onDispose(() => {
+  lifecycle.use.onDispose(async () => {
     // 连接还开着时先告诉管理页服务端要关了，它据此在重连上以后整页重新加载；连接一关就发不出去了
     admin.send({ type: 'server.closing' });
     admin.dispose();
@@ -1220,6 +1221,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
     wss.close();
     listened?.close();
+    await layout.drain();
   });
 
   // 平台名 webui 标明说话的是从 WebUI 来的 owner。登记成平台，平台档、会话范围的候选与用户关系认的平台名里才有它；

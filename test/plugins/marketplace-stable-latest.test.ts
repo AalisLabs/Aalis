@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { selectMarketVersion } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 
 describe('stable marketplace selection', () => {
+  it('市场只按首个预发布标记归渠道，后续的 alpha 和 beta 不改变归属', () => {
+    const versions = { '1.0.0': {}, '2.0.0-rc.1-beta.2': {}, '3.0.0-rc-alpha': {} };
+    expect(selectMarketVersion({ versions }, 'beta')).toBe('1.0.0');
+    expect(selectMarketVersion({ versions }, 'prerelease')).toBe('1.0.0');
+    const beta = '2.0.0-BETA.1-alpha';
+    expect(selectMarketVersion({ versions: { [beta]: {}, '3.0.0-alpha-beta': {} } }, 'beta')).toBe(beta);
+  });
+
   it('构建元数据中的连字符和渠道名不参与渠道判定', () => {
     for (const version of ['1.0.0+build-1', '1.0.0+build-beta.1', '1.0.0+build-alpha']) {
       expect(selectMarketVersion({ versions: { [version]: {} } }, 'stable')).toBe(version);
@@ -10,8 +18,9 @@ describe('stable marketplace selection', () => {
     expect(selectMarketVersion({ versions: { [beta]: {} } }, 'beta')).toBe(beta);
   });
 
-  it('keeps a valid stable latest tag, otherwise selects the highest published stable version', () => {
+  it('正式渠道优先取 latest 标记的正式版，标签无效时取最高正式版，beta 渠道也纳入仅有标签的正式版', () => {
     const versions = { '1.2.0': {}, '1.4.0': {}, '2.0.0-beta.2': {} };
+    expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' } }, 'beta')).toBe('1.2.0');
     expect(selectMarketVersion({ 'dist-tags': { latest: '1.2.0' }, versions }, 'stable')).toBe('1.2.0');
     expect(selectMarketVersion({ 'dist-tags': { latest: '2.0.0-beta.2' }, versions }, 'stable')).toBe('1.4.0');
   });

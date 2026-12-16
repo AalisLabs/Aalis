@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +21,11 @@ import { deferred } from '../helpers/deferred.js';
 
 const SEARCH = 'https://search.example.invalid';
 const INSTALL = 'https://install.example.invalid';
+
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, realpathSync: vi.fn(fs.realpathSync) };
+});
 
 /** 到源的请求经真的网络服务（直连），落到下面截下的 fetch */
 let network: Network;
@@ -138,6 +143,7 @@ function mount(
   local: string[] = [],
   plugins: ServiceSelection<PluginManagerService> = ref(),
   inspect: (name: string) => ServiceInfo[] = () => [],
+  appDir = project,
 ) {
   const warns: string[] = [];
   const logger: Logger = {
@@ -155,7 +161,7 @@ function mount(
       plugins,
       services: { inspect },
       packageManager: fixedRef(packageManager as PackageManagerService | undefined),
-      appDir: project,
+      appDir,
       network,
     },
     SEARCH,
@@ -882,6 +888,36 @@ describe('市场的版本来源与安装源一致', () => {
     expect((await get('/api/marketplace', { q: '网页工具' })).body).toMatchObject({ packages: [], total: 0 });
   });
 
+  it('版本列表与依赖图都认上层安装的社区包和官方包，扫描到的包仍算已装', async () => {
+    const appDir = join(project, 'app');
+    mkdirSync(appDir);
+    const dep = '@aalis/local-dep';
+    const dir = join(project, 'node_modules', dep);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: dep, version: '1.0.0' }));
+    const { get } = mount(installSource, ['zz-plugin-a', 'zz-plugin-c'], undefined, undefined, appDir);
+    const name = '@zz/api-b';
+    expect((await get('/api/marketplace/versions', { name })).body).toMatchObject({ installed: '0.1.0' });
+    const lookups = vi.mocked(realpathSync).mockClear();
+    expect((await get('/api/marketplace/depgraph', { name })).body).toMatchObject({
+      upstream: { name, present: true },
+      downstream: { name, present: true },
+    });
+    const manifest = join(project, 'node_modules', name, 'package.json');
+    expect(lookups.mock.calls.filter(([path]) => path === manifest)).toHaveLength(1);
+    expect((await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body).toMatchObject({
+      upstream: { children: [{ name: dep, present: true }] },
+    });
+    expect((await get('/api/marketplace/depgraph', { name: dep })).body).toMatchObject({
+      upstream: { name: dep, present: true },
+      downstream: { name: dep, present: true, children: [{ name: 'zz-plugin-a', present: true }] },
+    });
+    expect((await get('/api/marketplace/depgraph', { name: 'zz-plugin-c' })).body).toMatchObject({
+      downstream: { present: true },
+    });
+    expect(lookups).not.toHaveBeenCalledWith(join(appDir, 'node_modules', 'zz-plugin-c', 'package.json'));
+  });
+
   it('远端清单展开的未装包在上下游和循环引用处都标为未安装', async () => {
     const name = 'example-remote';
     const version = '3.0.0';
@@ -987,10 +1023,10 @@ describe('市场的版本来源与安装源一致', () => {
     expect(requested).toEqual([`${INSTALL}/zz-plugin-c`]);
   });
 
-  it('系统组件页列出 exports 没列 ./package.json 的已装包', async () => {
+  it('系统组件页列出未导出清单的已装包，工作区依赖即使有新版也不可更新', async () => {
     writeFileSync(
       join(project, 'package.json'),
-      JSON.stringify({ dependencies: { '@zz/api-b': '^0.1.0', '@zz/api-sealed': '^0.3.0' } }),
+      JSON.stringify({ dependencies: { '@zz/api-b': 'workspace:^', '@zz/api-sealed': '^0.3.0' } }),
     );
     mkdirSync(join(project, 'node_modules', '@zz', 'api-sealed'), { recursive: true });
     writeFileSync(
@@ -1005,6 +1041,7 @@ describe('市场的版本来源与安装源一致', () => {
     const { get } = mount(installSource);
     const system = (await get('/api/system-components')).body as { components: Array<{ name: string }> };
     expect(system.components.map(c => c.name)).toEqual(['@zz/api-b', '@zz/api-sealed']);
+    expect(system.components[0]).toMatchObject({ origin: 'workspace', latest: '0.2.0', updatable: false });
   });
 
   it('依赖图里已加载的插件：提供的服务取本地包清单声明的，要用的服务取它的 required', async () => {

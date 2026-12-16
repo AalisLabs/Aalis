@@ -29,6 +29,7 @@ import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 /admin：会话之外的管理面事件推送。启动真的 webui-server，经真实的 WebSocket 收发：
@@ -41,8 +42,6 @@ type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, strin
 
 const TOKEN = 'admin-channel-test-token-00000000';
 const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN };
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 /** host-logs 接的中枢：推给页面的日志从这里来 */
@@ -71,7 +70,7 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   return port;
 }
 
-const quietApp = (options: Partial<AppOptions> = {}) => new App({ logger: silent, ...options });
+const quietApp = (options: Partial<AppOptions> = {}) => new App({ logger: silentLogger(), ...options });
 
 /** 一条 /admin 连接：收到的事件按到达顺序留存 */
 async function openAdmin(port: number) {
@@ -257,7 +256,7 @@ describe('/admin 管理面推送', () => {
     const mounts: string[] = [];
     const orphaned: string[] = [];
     const logger: Logger = {
-      ...silent,
+      ...silentLogger(),
       info: (...args) => void (String(args[0]).startsWith('前端静态目录') && mounts.push(String(args[0]))),
       warn: (...args) => void (String(args[0]).includes('前端提供者') && orphaned.push(String(args[0]))),
       child: () => logger,
@@ -309,7 +308,11 @@ describe('/admin 管理面推送', () => {
 
   it('启动时一个前端都没有、从没挂过目录：之后的插件变化不报「已没有前端提供者」', async () => {
     const warns: string[] = [];
-    const logger: Logger = { ...silent, warn: (...args) => void warns.push(String(args[0])), child: () => logger };
+    const logger: Logger = {
+      ...silentLogger(),
+      warn: (...args) => void warns.push(String(args[0])),
+      child: () => logger,
+    };
     const app = quietApp({ logger });
     const port = await start(app);
     expect(warns.some(line => line.includes('未发现任何前端'))).toBe(true);
@@ -339,7 +342,7 @@ describe('/admin 管理面推送', () => {
 describe('plugins.changed 合并推', () => {
   /** 一条开着的连接的替身：记下推来的帧 */
   function channel() {
-    const admin = createAdminChannel(silent, () => () => true);
+    const admin = createAdminChannel(silentLogger(), () => () => true);
     const frames: string[] = [];
     admin.accept({ readyState: 1, send: (json: string) => frames.push(json), on() {} } as never);
     const changes = () => frames.filter(json => json === '{"type":"plugins.changed"}').length;

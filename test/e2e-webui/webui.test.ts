@@ -3254,8 +3254,8 @@ describe('插件区', () => {
   }, 60_000);
 
   it('手机上移除多开插件的其余实例：详情头部有「移除实例」，确认后回到主实例，实例卸掉', async () => {
-    const stack = await startStack({}, [multi]);
     const backup = `${MULTI}:backup`;
+    const stack = await startStack({}, [multi], undefined, { plugins: { [backup]: {} } });
     await stack.app.plugins.register(multi, {}, backup);
     await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/plugins/${encodeURIComponent(backup)}`);

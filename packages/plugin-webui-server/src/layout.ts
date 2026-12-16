@@ -198,6 +198,8 @@ export function createLayoutStore(storage: Pick<PluginDirStorage, 'readFile' | '
 
   return {
     read: current,
+    /** 停用要等队列里的写入结束，下一次激活才能按落盘结果读布局 */
+    drain: () => queue,
 
     /** 应用一个操作并落盘，回改后的记录与有没有变化；记录满了抛 {@link LayoutFull}，落盘失败照原样抛出、记录不变 */
     apply(operation: LayoutOperation): Promise<{ records: LayoutRecords; changed: boolean }> {

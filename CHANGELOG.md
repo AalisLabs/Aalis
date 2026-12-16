@@ -477,6 +477,10 @@
 - @aalis/core（破坏性）、@aalis/schema-config（破坏性）、@aalis/runtime、create-aalis-plugin：宿主配置文档与插件来源两份契约并进 @aalis/core，`@aalis/api-host-config` 与 `@aalis/api-plugin-source` 两个包不再单独存在。`hostConfig`、`ownHostConfig`、`hostConfigNotes`、`pluginSource`、`ConfigDocument`、`declaresPlugin` 等导出的名字不变，一律改从 `@aalis/core` 引；给 `ConfigDocument` 加字段的写 `declare module '@aalis/core'`。插件定义上 `configSchema`、`reusable` 的声明由 @aalis/schema-config 挪到 @aalis/core，@aalis/schema-config 不再依赖内核。`@aalis/kernel` 从此只有 @aalis/core 一个包引：core 自己提供或取用的服务，契约就在 core 里。落盘失败两句说法的字典命名空间由 `@aalis/api-host-config` 改为 `@aalis/core`。生成器生成的插件里 `ownHostConfig` 并进 `@aalis/core` 那一行引入，运行时依赖少一个包。
 - @aalis/core：保存时文档写成之后删没人引用的密钥键、那一次写密钥文件失败时，host-config 的 `save()` 与配置同步各记一条 warn 点名没删成的键与原因（此前不记）。密钥存储不落盘的宿主上，提交的密钥明文与同步移进密钥存储的明文不再记「写进 secrets.yaml」「移进 secrets.yaml」。
 - @aalis/api-publish（破坏性）、@aalis/plugin-publish-cloudflare：`WorksManagement.publish` 成功时交回 `{ url, version }`：作品的稳定入口与这次写入的版本（这次写入在线时 `list`、`get` 报的就是它），原先只交回网址。Cloudflare Pages 目的地交回的版本是这次新建的部署的 ID，部署还没落定就交回时也是它。
+- @aalis/plugin-webui-server 的市场只按首个预发布标记归渠道。依赖图的已装标记也认上层 `node_modules` 里的包，包括社区包。
+- @aalis/plugin-webui-server 对等待卸载的后缀实例再次收到删除请求时回 409。删除被拒写时，服务端保留实例配置和停用标记。
+- @aalis/plugin-webui-server 在 `/` 和 `/index.html` 都写入页面语言、界面语言块与应用显示名。服务停用时等待已排队的布局写入结束，重载后保留已保存的布局操作。
+
 - @aalis/plugin-memory-summary 在清理会话时中止压缩请求，包括正在等候重发的请求。续问上文带有切分点之后的消息时，插件用会话模型普通压缩切分点之前的对话。@aalis/plugin-agent 的 `followUp` 收到工具调用或结束原因 `tool_calls` 时以错误拒绝。
 - @aalis/api-llm 按开始、结束的顺序派发重试进度，不延迟交付模型内容。流式调用在等待重发时中止，仍按最后一次实际请求报告的用量记账。@aalis/plugin-llm-anthropic 在首段内容之前中止流式调用时也记录开始帧的用量。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek 和 @aalis/plugin-llm-anthropic 忽略配置中的 `audio` 能力，告警写明模型名和原因。@aalis/plugin-llm-ollama 丢弃无法读取且不可能是裸 base64 的图片路径。要求必须带图时，插件在所有图片都取不到的情况下拒绝请求。

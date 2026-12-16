@@ -17,19 +17,18 @@ import {
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 页面登记表本身：invalidate 的合并、提示的替换与撤回、按条目身份撤回、会话面板 applies 的超时。
 // 只测登记表，不监听端口；经真实 HTTP 的闸门见 webui-pages.test.ts。
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
 function registry(sessions: Record<string, SessionInfo['kind']> = {}, instance = 'p') {
   const sent: WebuiAdminEvent[] = [];
   const logs: string[] = [];
   const logger: Logger = {
-    ...silent,
+    ...silentLogger(),
     warn: (...args: unknown[]) => void logs.push(`warn ${args.map(String).join(' ')}`),
     error: (...args: unknown[]) => void logs.push(`error ${args.map(String).join(' ')}`),
   };
@@ -273,7 +272,7 @@ describe('绑定门面', () => {
         return () => calls.push(`notice- ${instance} ${notice.id} ${notice.title}`);
       },
     };
-    const app = new App({ logger: silent });
+    const app = new App({ logger: silentLogger() });
     app.bind({ provide }).provide.use(webuiServer, service);
     let webui: BoundWebui | undefined;
     const owner = definePlugin({

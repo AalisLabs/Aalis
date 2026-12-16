@@ -15,7 +15,6 @@ import {
   definePlugin,
   defineService,
   hostConfig,
-  type Logger,
   type PluginDefinition,
   pluginSource,
   provide,
@@ -30,6 +29,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 「需要处理」：webui-server 把插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
@@ -43,8 +43,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'attention-test-token-000000000000';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
 const apps: App[] = [];
 const sockets: WebSocket[] = [];
 afterEach(async () => {
@@ -165,7 +163,7 @@ const approval = (id: string, sessionId: string): Approval => ({
 /** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
 async function start(extra: PluginDefinition[] = [], doc?: Partial<ConfigDocument>) {
   const hosted = doc && hostedApp(doc);
-  const app = hosted ? hosted.app : new App({ logger: silent });
+  const app = hosted ? hosted.app : new App({ logger: silentLogger() });
   provideEvents(app);
   provideMemoryStorage(app);
   app.bind({ provide }).provide.use(pluginSource, {

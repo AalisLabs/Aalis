@@ -20,7 +20,7 @@ import {
   sessionProtocol,
 } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, optional, provide } from '../../packages/core/src/index.js';
+import { App, optional, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -35,6 +35,7 @@ import { memoryStorage, provideMemoryStorage } from '../fixtures/memory-files.js
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 /session：已认证的 WebSocket 接到会话协议（sessionProtocol.connect）。
@@ -47,8 +48,6 @@ type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, strin
 
 const TOKEN = 'session-transport-test-token-0000';
 const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN };
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const sockets: WebSocket[] = [];
@@ -74,7 +73,7 @@ afterEach(async () => {
  */
 async function startStack({ withSessionServer = true } = {}) {
   const port = await freePort();
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const paths = provideHome(app);
   await registerHubs(app);
@@ -100,7 +99,7 @@ async function startStack({ withSessionServer = true } = {}) {
 /** 会话服务换成替身：记下每条连接的对端、收到的帧与 close 次数，send 留给用例主动发帧 */
 async function startWithStub() {
   const port = await freePort();
-  const app = new App({ logger: silent });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

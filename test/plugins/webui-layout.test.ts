@@ -2,20 +2,27 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import {
   type LayoutRecords,
   MAX_LAYOUT_ENTRIES,
   type WebuiAdminEvent,
   webuiServer,
 } from '../../packages/api-webui/src/index.js';
-import { App, definePlugin, type Logger, optional } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { createLayoutStore } from '../../packages/plugin-webui-server/src/layout.js';
+import * as pageRoutes from '../../packages/plugin-webui-server/src/routes/pages.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { captureRoutes } from '../fixtures/webui-routes.js';
+import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -409,6 +416,53 @@ describe('layout.changed', () => {
 });
 
 describe('存储', () => {
+  it('重载要等在写的布局落盘，两次激活各固定一页后重新读取能看到两页', async () => {
+    const app = new App({ logger: silentLogger() });
+    apps.push(app);
+    const files = memoryStorage(new Map());
+    const entered = deferred();
+    const release = deferred();
+    const write = files.writeFile;
+    files.writeFile = async (uri, data) => {
+      if (uri.endsWith('/layout.json')) {
+        entered.resolve();
+        await release.promise;
+      }
+      await write(uri, data);
+    };
+    const host = app.bind({ provide }).provide.use;
+    host(storage, files);
+    const offline: NetworkProvider['serve'] = async () => {
+      throw new Error('不监听端口');
+    };
+    host(network, { serve: offline } as NetworkProvider);
+    const { expressApp, invoke } = captureRoutes();
+    const register = pageRoutes.registerPageRoutes;
+    const mount = vi
+      .spyOn(pageRoutes, 'registerPageRoutes')
+      .mockImplementation((_, deps) => register(expressApp, deps));
+    const pin = (pageKey: string) => invoke('POST /api/layout', { body: { op: 'pin', page: ref(pageKey) } });
+    try {
+      await app.plugins.register(webuiServerPlugin, { autoOpen: false });
+      await app.plugins.register(pageOwner(2, 0));
+      const first = pin('p0');
+      await entered.promise;
+      const reload = app.plugins.reload(webuiServerPlugin.name);
+      await macrotask();
+      expect(mount).toHaveBeenCalledTimes(1);
+      release.resolve();
+      expect((await first).status).toBe(200);
+      await reload;
+      expect((await pin('p1')).status).toBe(200);
+      await app.plugins.reload(webuiServerPlugin.name);
+      expect(mount).toHaveBeenCalledTimes(3);
+      expect((await invoke('GET /api/layout')).body).toMatchObject({ pinned: [ref('p0'), ref('p1')] });
+    } finally {
+      release.resolve();
+      mount.mockRestore();
+    }
+  });
+
   it('文件内容坏了：告警后按没有记录起步，下次改动时覆盖', async () => {
     const { read, pin, warns, file } = await withFile('{不是 JSON');
     expect((await read()).body).toEqual({ pinned: [], panelTabs: HOSTS });

@@ -108,16 +108,22 @@ interface PluginManifest {
   dependencies: string[];
 }
 
-/**
- * 按**类型关键词**分类（npm search 直接返回 keywords，与加载约定的类型词 1:1，可靠）。
- * 市场搜索已保证结果只含 aalis-plugin/util/api/schema/interface 之一，无需再靠包名猜测。纯函数，便于单测。
- */
-export function classifyPackage(keywords: string[]): PackageCategory {
-  if (keywords.includes('aalis-interface')) return 'interface';
+const isOfficial = (name: string) => name.startsWith('@aalis/');
+
+function libraryKind(keywords: readonly string[]) {
   if (keywords.includes('aalis-api')) return 'api';
   if (keywords.includes('aalis-schema')) return 'schema';
-  if (keywords.includes('aalis-util')) return 'util';
-  return 'plugin'; // 进了市场却非上述四类 → 必是功能插件（aalis-plugin）
+  return keywords.includes('aalis-util') ? 'util' : undefined;
+}
+
+/** 市场只收录标了五类关键词之一的包，前端优先于契约、数据规范和工具库。 */
+export function classifyPackage(keywords: string[]): PackageCategory {
+  if (keywords.includes('aalis-interface')) return 'interface';
+  return libraryKind(keywords) ?? 'plugin';
+}
+
+function cardTags(provides: string[], keywords: string[] = []) {
+  return { category: classifyPackage(keywords), provides, keywords: keywords.filter(k => !AALIS_KEYWORDS.includes(k)) };
 }
 
 /**
@@ -127,8 +133,8 @@ export function classifyPackage(keywords: string[]): PackageCategory {
  * `canResolve`（项目根能否 resolve 到其 package.json）补判已装。纯函数，便于单测。
  */
 export function augmentInstalled(
-  names: string[],
-  base: Set<string>,
+  names: Iterable<string>,
+  base: Iterable<string>,
   canResolve: (name: string) => boolean,
 ): Set<string> {
   const out = new Set(base);
@@ -159,15 +165,15 @@ export function buildDependencyChain(
   target: string,
   depMap: ReadonlyMap<string, string[]>,
   direction: 'upstream' | 'downstream',
-  installed = depMap,
+  installed: (name: string) => boolean,
 ): DependencyNode {
   const build = (name: string, depth: number, path: ReadonlySet<string>): DependencyNode => {
-    const node: DependencyNode = { name, present: installed.has(name), children: [] };
+    const node: DependencyNode = { name, present: installed(name), children: [] };
     if (depth >= 8 || path.has(name)) return node; // 深度 / 环 → 不下钻
     const nextPath = new Set(path).add(name);
     const edges =
       direction === 'upstream'
-        ? (depMap.get(name) ?? []).filter(n => depMap.has(n) || n.startsWith('@aalis/'))
+        ? (depMap.get(name) ?? []).filter(n => depMap.has(n) || isOfficial(n))
         : findPackageDependents(name, depMap);
     for (const child of edges) node.children.push(build(child, depth + 1, nextPath));
     return node;
@@ -250,14 +256,14 @@ function readRootDependencies(appDir: string, strict = false): Record<string, st
 }
 
 /**
- * 本地已装包的查询：按包名给出 {@link LocalPkgInfo}，同一次查询里每个包只读一次盘。根依赖在建查询时读一次，
- * 装卸与更新会改它，所以每个请求另建一个。市场列表与插件列表的版本都经它查
+ * 本地已装包的查询按包名给出 {@link LocalPkgInfo}，每个请求里每个包只读一次盘。
+ * 装卸与更新会改动根依赖，每次建查询时读取一次。只判断是否已装时传空表，跳过根清单。
  */
 export function localPackageLookup(
   appDir: string,
   scanned: ReadonlyMap<string, LocalScanEntry>,
+  rootDeps = readRootDependencies(appDir),
 ): (name: string) => LocalPkgInfo | undefined {
-  const rootDeps = readRootDependencies(appDir);
   /** 读本地 package.json。用 readFileSync 而非 require()：require 有模块缓存，更新后会返回旧版本号。 */
   const readPkgJson = (name: string): LocalMeta | undefined => {
     const path = installedPackageJson(appDir, name);
@@ -294,10 +300,7 @@ export function classifySystemComponent(keywords: readonly string[] | undefined)
   const kw = keywords ?? [];
   if (kw.includes('aalis-core')) return 'core';
   if (kw.includes('aalis-runtime')) return 'runtime';
-  if (kw.includes('aalis-api')) return 'api';
-  if (kw.includes('aalis-schema')) return 'schema';
-  if (kw.includes('aalis-util')) return 'util';
-  return undefined;
+  return libraryKind(kw);
 }
 
 /** 组件排序：内核与工具链置顶（更新它们必须全量重启），其余按类型再按名。 */
@@ -371,10 +374,8 @@ export function toMarketplacePackages(
       description: o.package.description ?? '',
       author: o.package.publisher?.username,
       installed: installed.has(o.package.name),
-      official: o.package.name.startsWith('@aalis/'),
-      category: classifyPackage(o.package.keywords ?? []),
-      provides: meta?.provides ?? [],
-      keywords: (o.package.keywords ?? []).filter(k => !AALIS_KEYWORDS.includes(k)),
+      official: isOfficial(o.package.name),
+      ...cardTags(meta?.provides ?? [], o.package.keywords),
       downloads: o.downloads?.monthly,
       updated: o.updated ?? o.package.date,
       score: o.score?.final,
@@ -408,10 +409,8 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q: str
       updatable: false,
       description: info.description ?? '',
       installed: true,
-      official: name.startsWith('@aalis/'),
-      category: classifyPackage(info.keywords ?? []),
-      provides: info.provides,
-      keywords: (info.keywords ?? []).filter(k => !AALIS_KEYWORDS.includes(k)),
+      official: isOfficial(name),
+      ...cardTags(info.provides, info.keywords),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -459,10 +458,10 @@ const channelOf = (value: unknown): MarketChannel => (value === 'beta' || value 
 const PAGE_SIZE = 10;
 function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
   if (compareVersions(version, version) === undefined) return 'other';
-  version = version.split('+', 1)[0];
-  if (/-alpha(?:[.-]|$)/i.test(version)) return 'alpha';
-  if (/-beta(?:[.-]|$)/i.test(version)) return 'beta';
-  return version.includes('-') ? 'other' : 'stable';
+  const pre = version.split('+', 1)[0].split('-', 2)[1];
+  if (pre === undefined) return 'stable';
+  const marker = pre.split('.', 1)[0].toLowerCase();
+  return marker === 'alpha' || marker === 'beta' ? marker : 'other';
 }
 function allowedInChannel(version: string, channel: MarketChannel): boolean {
   const kind = versionChannel(version);
@@ -470,15 +469,14 @@ function allowedInChannel(version: string, channel: MarketChannel): boolean {
     kind === 'stable' || (kind === 'beta' && channel !== 'stable') || (kind === 'alpha' && channel === 'prerelease')
   );
 }
-export function selectMarketVersion(
-  packument: { 'dist-tags'?: Record<string, string>; versions?: Record<string, unknown> },
-  channel: MarketChannel,
-): string | undefined {
+export function selectMarketVersion(packument: RegistryDoc, channel: MarketChannel): string | undefined {
   const latest = packument['dist-tags']?.latest;
-  if (channel === 'stable' && latest && versionChannel(latest) === 'stable') return latest;
-  return [...Object.keys(packument.versions ?? {}), ...(latest && versionChannel(latest) === 'stable' ? [latest] : [])]
-    .filter(v => allowedInChannel(v, channel))
-    .sort((a, b) => compareVersions(b, a) ?? 0)[0];
+  const stable = latest && versionChannel(latest) === 'stable' ? latest : undefined;
+  if (channel === 'stable' && stable) return stable;
+  const versions = packument.versions ?? {};
+  const candidates = Object.keys(versions).filter(v => v === stable || allowedInChannel(v, channel));
+  if (stable && !Object.hasOwn(versions, stable)) candidates.push(stable);
+  return candidates.sort((a, b) => compareVersions(b, a) ?? 0)[0];
 }
 
 /** 源上一个包的文档：整份 packument，或 latest 标签那一版的清单。远端给的，字段用之前都要核 */
@@ -559,7 +557,7 @@ export function registerMarketplaceRoutes(
   expressApp: express.Express,
   caps: MarketplaceRoutesCaps,
   registryBase: string,
-  /** 本地包扫描：`name → 依赖名[]`（含 monorepo 工作区包）。keys 补 require.resolve 在 pnpm 工作区的盲区；values 供依赖图。 */
+  /** 扫描结果补充安装集逐级查找不到的工作区包，依赖图按扫描到的依赖名连边。 */
   getLocalPackages: () => Map<string, LocalScanEntry>,
   /**
    * 装完一个包后重跑前端发现（幂等）。
@@ -631,18 +629,15 @@ export function registerMarketplaceRoutes(
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const channel = channelOf(req.query.channel);
     const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
-    const publisher = typeof req.query.publisher === 'string' ? req.query.publisher : 'all';
+    const publisher = req.query.publisher;
+    const official = publisher === 'official' ? true : publisher === 'third-party' ? false : undefined;
     const filterStatus = typeof req.query.status === 'string' ? req.query.status : 'all';
     /** 类型、安装状态与发布者三项筛选：离线降级的卡片与在线的检索结果共用 */
     const wanted = (pkg: Pick<MarketplacePackage, 'category' | 'installed' | 'name'>) =>
       (kind === 'all' ||
         (kind === 'system' ? pkg.category !== 'plugin' && pkg.category !== 'interface' : pkg.category === kind)) &&
       (filterStatus === 'all' || (filterStatus === 'installed' ? pkg.installed : !pkg.installed)) &&
-      (publisher === 'official'
-        ? pkg.name.startsWith('@aalis/')
-        : publisher === 'third-party'
-          ? !pkg.name.startsWith('@aalis/')
-          : true);
+      (official === undefined || isOfficial(pkg.name) === official);
     const paged = req.query.page !== undefined;
     const page = Math.max(1, Math.min(10000, Number.parseInt(String(req.query.page ?? '1'), 10) || 1));
     /** 带 page 时只给这一页 */
@@ -753,8 +748,8 @@ export function registerMarketplaceRoutes(
     const byName = new Map<string, SearchHit>();
     for (const r of okResults) for (const o of r.value.objects) byName.set(o.package.name, o);
     const installed = augmentInstalled(
-      [...byName.keys()],
-      new Set(status.map(p => p.name)),
+      byName.keys(),
+      status.map(p => p.name),
       n => localOf(n) !== undefined,
     );
     const source = await versionSource();
@@ -970,15 +965,16 @@ export function registerMarketplaceRoutes(
       }
       const kind = classifySystemComponent(keywordsOf(meta?.keywords));
       if (!kind) continue;
+      const request = rootDeps[name];
+      const origin = classifyDepSpec(request);
       components.push({
         name,
         version: meta?.version,
-        request: rootDeps[name],
-        origin: classifyDepSpec(rootDeps[name]),
+        request,
+        origin,
         description: meta?.description,
         kind,
-        // 与市场页、与 package-manager 的闸同一份实现。latest 尚未查到，故版本序在下面补判。
-        updatable: isRegistryDep(rootDeps[name]),
+        updatable: origin === 'registry',
       });
     }
 
@@ -991,9 +987,7 @@ export function registerMarketplaceRoutes(
         }),
       );
     }
-    // 版本序补判：来源合格还不够，latest 必须**严格新于**本地。dist-tags.latest 可以
-    // 低于本地已装版本（发布事故后回滚 tag，或用户装过预发布版），漏了这一判就会把
-    // 降级渲染成更新。查不到 latest 同样落 false。
+    // 安装源的 latest 可能比已装版本低或查不到，只有来源合格且版本严格更新时才能更新。
     for (const c of components) c.updatable = c.updatable && isUpgrade(c.version, c.latest);
     res.json({
       components: sortSystemComponents(components),
@@ -1045,8 +1039,10 @@ export function registerMarketplaceRoutes(
       services: svcOf.get(node.name),
       children: node.children.map(annotate),
     });
-    const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream', depMap));
-    const downstream = annotate(buildDependencyChain(name, depMap, 'downstream'));
+    const localOf = caps.appDir ? localPackageLookup(caps.appDir, local, {}) : undefined;
+    const installed = (pkg: string) => local.has(pkg) || localOf?.(pkg) !== undefined;
+    const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream', installed));
+    const downstream = annotate(buildDependencyChain(name, depMap, 'downstream', installed));
     // 实际服务表包含根上登记的服务；只读登记元数据，不取服务实例，按当前偏好的次序展示第一家条目算数的提供者：
     // 与判缺同样只认 liveSeats 给的登记方，已被拿下、条目还没撤回的不点名
     const live = liveSeats(status);

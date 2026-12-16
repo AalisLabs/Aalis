@@ -104,7 +104,7 @@ async function removeSection(
   instanceId: string,
   notSaved: (error: string | TextRef) => TextRef,
 ): Promise<boolean> {
-  const previous = Object.hasOwn(doc.getAll().plugins, instanceId) ? doc.getPluginConfig(instanceId) : undefined;
+  const previous = doc.getPluginConfig(instanceId);
   const wasDisabled = doc.isPluginDisabled(instanceId);
   doc.removePluginConfig(instanceId);
   doc.setPluginEnabled(instanceId, true);
@@ -112,7 +112,7 @@ async function removeSection(
     await doc.save();
     return true;
   } catch (err) {
-    if (previous) doc.setPluginConfig(instanceId, previous);
+    doc.setPluginConfig(instanceId, previous);
     doc.setPluginEnabled(instanceId, !wasDisabled);
     res.status(isConfigSaveRefused(err) ? 409 : 500).json({ error: notSaved(textOf(err)) });
     return false;
@@ -191,26 +191,23 @@ function notYetActiveAfterApply(
     : notYetActive(pm, caps, instanceId, state);
 }
 
-/**
- * 管理动作返回 false 时的回执。条目还在注册表里，说明是停机中或正在卸载拒绝了这次操作，回 409；
- * 只有条目确实不存在才回 404。两种情况都没有写配置文档。
- */
-function refuse(
-  pm: PluginManagerService,
-  res: express.Response<ErrorResponse>,
-  instanceId: string,
-  action: 'config' | 'enable' | 'disable' | 'reload',
-): void {
-  if (pm.getPlugin(instanceId)) {
-    res.status(409).json({ error: t('refused', { instance: instanceId, action }) });
-  } else {
-    res.status(404).json({ error: t('pluginMissing', { instance: instanceId }) });
-  }
+type Action = 'config' | 'enable' | 'disable' | 'reload';
+
+function refuseRegistered(res: express.Response<ErrorResponse>, instance: string, action: Action) {
+  res.status(409).json({ error: t('refused', { instance, action }) });
 }
+
+/** 管理动作被拒时，停机或卸载中的实例回 409，未登记的回 404，两种情况都不写配置。 */
+function refuse(pm: PluginManagerService, res: express.Response<ErrorResponse>, instance: string, action: Action) {
+  if (pm.getPlugin(instance)) refuseRegistered(res, instance, action);
+  else res.status(404).json({ error: t('pluginMissing', { instance }) });
+}
+
+const hasSection = (doc: HostConfig, instanceId: string) => Object.hasOwn(doc.get('plugins'), instanceId);
 
 /** 后缀实例由配置段定义。段已移除时正等着卸载，与宿主拒绝配置更新的判据一致。 */
 function awaitsUnload(doc: HostConfig, instanceId: string): boolean {
-  return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(doc.get('plugins'), instanceId);
+  return parseInstanceId(instanceId).suffix !== undefined && !hasSection(doc, instanceId);
 }
 
 /** 插件管理 + 全局配置路由用到的能力 */
@@ -249,6 +246,12 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     if (!doc) res.status(503).json({ error: t('noHostConfig') });
     return doc;
   };
+  const editServices = (res: express.Response<ErrorResponse>) => {
+    const pm = managerOr500(res);
+    if (!pm) return;
+    const doc = docOr503(res);
+    return doc && { pm, doc };
+  };
 
   /** 提供这个界面的插件经界面停掉就回不来了：拒绝停用它 */
   const refuseSelf = (res: express.Response<ErrorResponse>, name: string): boolean => {
@@ -276,7 +279,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return groups;
     });
     const doc = caps.hostConfig.present ? caps.hostConfig.use : undefined;
-    const sections = doc?.getAll().plugins ?? {};
+    const sections = doc?.get('plugins') ?? {};
     const versionOf = caps.versions();
     // 服务登记按登记方聚起来，读一遍：未启动的原因据它判缺，各实例此刻在提供的服务与条数取登记方是它的，
     // 与判缺同样只认 liveSeats 给的登记方：已被拿下、条目还没撤回的不算在提供
@@ -456,10 +459,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
 
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
 
     // 合进原配置再交给宿主的 applyPluginConfig：配置是**整体替换**语义（core 的 app.ts 里各实例已生效的配置整份换成
     // 交来的那份）。基线取配置文档里的原配置而非裸默认值：defaultsFrom 只收录声明了
@@ -566,10 +568,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 启用插件
   route(expressApp, 'POST /api/plugins/:name/enable', async (req, res) => {
     const pluginName = req.params.name;
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
     if (awaitsUnload(doc, pluginName) || pm.enable(pluginName) === false) {
       refuse(pm, res, pluginName, 'enable');
       return;
@@ -590,10 +591,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   route(expressApp, 'POST /api/plugins/:name/disable', async (req, res) => {
     const pluginName = req.params.name;
     if (refuseSelf(res, pluginName)) return;
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
     if (awaitsUnload(doc, pluginName) || pm.disable(pluginName) === false) {
       refuse(pm, res, pluginName, 'disable');
       return;
@@ -670,10 +670,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('configNotObject') });
       return;
     }
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
     // 实例创建编排（配置文件编排属管理面,内核只出 register 机制）：
     // 查同名 module → reusable/查重校验 → 校验 → 交宿主的 applyPluginConfig（补默认值与裁剪，先登记，受理了才写文档与落盘）。
     // 模块定义主实例优先、否则取任一在册实例的，与宿主登记新实例时取定义的规则一致：这里校验所用的 schema 就是宿主登记时
@@ -742,16 +741,19 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 删除插件多实例
   route(expressApp, 'DELETE /api/plugins/:instanceId/instance', async (req, res) => {
     const instanceId = req.params.instanceId;
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
     // 实例删除编排：主实例保护 → 移除配置条目与禁用标记（同名重建时不再以禁用态登记）并落盘 → unload（去掉它之后站不住的插件随它一批关）。
     // 与其它管理路由「先生效后落盘」相反：后缀实例由配置段定义，热重载也按文件登记。先卸载后落盘时，卸载途中外部改动
     // 触发的热重载会按仍带配置段的文件把实例重新登记，落盘随后删掉配置段，留下文件里没有的在跑实例
     const { suffix } = parseInstanceId(instanceId);
     if (!suffix || !pm.getPlugin(instanceId)) {
       res.status(400).json({ error: t('cannotDelete') });
+      return;
+    }
+    if (!hasSection(doc, instanceId)) {
+      refuseRegistered(res, instanceId, 'config');
       return;
     }
     // 没写进文件就不卸载
@@ -771,11 +773,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   // 由宿主随之删掉。没写进文件时撤回文档里的改动，口径同删实例
   route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', async (req, res) => {
     const instanceId = req.params.instanceId;
-    const pm = managerOr500(res);
-    if (!pm) return;
-    const doc = docOr503(res);
-    if (!doc) return;
-    if (!Object.hasOwn(doc.getAll().plugins, instanceId) || !leftoverOf(pm.getStatus(), caps.source)(instanceId)) {
+    const edit = editServices(res);
+    if (!edit) return;
+    const { pm, doc } = edit;
+    if (!hasSection(doc, instanceId) || !leftoverOf(pm.getStatus(), caps.source)(instanceId)) {
       res.status(400).json({ error: t('notLeftover', { instance: instanceId }) });
       return;
     }
