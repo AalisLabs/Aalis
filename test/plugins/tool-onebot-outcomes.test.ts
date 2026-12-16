@@ -121,7 +121,7 @@ async function withStub(
   };
   app.bind({ provide }).provide.use(platform, adapter);
   await app.plugins.register(toolOnebot);
-  return { call, actions, targets };
+  return { call, actions, targets, rooms };
 }
 
 /** 适配器对没展开过、在本群收到过的转发交回的形状：收到它的会话与按 id 当场获取的办法，当场获取得到 data */
@@ -1424,19 +1424,92 @@ it.each([
   }
 });
 
-it('查消息只按有效群号和私聊对端找会话，数组和自己的私聊发言不能确定窗口', async () => {
-  const msg = { message_type: 'group', group_id: 20002 as unknown, sender: { user_id: 30001 as unknown } };
-  const { call } = await recording({ get_msg: msg });
+describe('按消息取附件', () => {
+  const tool = 'onebot_download_attachment';
+  const msg = { message_type: 'private', sender: { user_id: 30001 }, message: '<私聊原文>' };
+
+  it('只取一次消息，判过私聊的读权限后把原消息、指定账号、调用会话与信号交给适配器', async () => {
+    const signal = new AbortController().signal;
+    const result = { ref: 'attachments:/s/a.0123456789abcdef.txt', kind: 'file', name: 'a.txt' };
+    const fetchMessageAttachment = vi.fn(async (..._args: unknown[]) => result);
+    const { call, actions, targets, rooms } = await withStub(
+      async (_action, params) => {
+        expect(params).toEqual({ message_id: 42 });
+        return msg;
+      },
+      { fetchMessageAttachment },
+    );
+    const outside = { ok: true as const, inRange: false, passive: false };
+    rooms.canAccess = vi.fn(() => outside);
+    const approve = vi.fn(async () => {
+      expect(fetchMessageAttachment).not.toHaveBeenCalled();
+      return { ok: true as const };
+    });
+    const response = await call(tool, { message_id: '42', self_id: OTHER, index: 2 }, GROUP, signal, approve);
+    expect(JSON.parse(String(response))).toEqual(result);
+    expect(actions).toEqual(['get_msg']);
+    expect(targets).toEqual([OTHER]);
+    expect(rooms.canAccess).toHaveBeenCalledWith(GROUP, `onebot:${OTHER}:private:30001`, 'read');
+    expect(approve).toHaveBeenCalledWith([outside]);
+    expect(fetchMessageAttachment.mock.calls).toEqual([[OTHER, GROUP, msg, 1, signal]]);
+  });
+
+  it('不放行时照交判定的原因，判不出对端时不透露号码和原文，两种都不下载', async () => {
+    const fetchMessageAttachment = vi.fn();
+    const { call } = await withStub(
+      async (_action, params) => (params.message_id === 1 ? msg : { ...msg, sender: { user_id: SELF } }),
+      { fetchMessageAttachment },
+    );
+    const refuse = vi.fn(async () => ({ ok: false as const, reason: '不可读' }));
+    await expect(call(tool, { message_id: '1' }, PRIVATE, undefined, refuse)).rejects.toThrow(/^不可读$/);
+    await expect(call(tool, { message_id: '2' }, GROUP, undefined, refuse)).rejects.toThrow(
+      new Error(toSource(ACCESS_UNKNOWN)),
+    );
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(refuse).toHaveBeenCalledWith([{ ok: true, inRange: true, passive: true }]);
+    expect(fetchMessageAttachment).not.toHaveBeenCalled();
+  });
+
+  it('消息号必填，附件序号只接受从 1 起的整数，参数有误时不取消息', async () => {
+    const { call, actions } = await withStub(async () => msg);
+    await expect(call(tool, {})).rejects.toThrow('缺少 message_id');
+    for (const index of [0, -1, 1.5, '1', null, true]) {
+      await expect(call(tool, { message_id: '42', index })).rejects.toThrow(/index.*正整数/);
+    }
+    expect(actions).toEqual([]);
+  });
+
+  it('读消息失败时与查消息报同样的错，读得到但缺扩展时说明缺哪个方法', async () => {
+    const { call } = await withStub(async (_action, params) => {
+      if (params.message_id === 1) throw new Error('查不到');
+      if (params.message_id === 3) throw '没有记录';
+      if (params.message_id === 4) return null;
+      return msg;
+    });
+    await expect(call(tool, { message_id: '1' }, PRIVATE)).rejects.toThrow(/^获取消息失败：查不到$/);
+    await expect(call(tool, { message_id: '2' }, PRIVATE)).rejects.toThrow(/不能取消息附件.*fetchMessageAttachment/);
+    await expect(call(tool, { message_id: '3' }, PRIVATE)).rejects.toThrow(/^获取消息失败：没有记录$/);
+    await expect(call(tool, { message_id: '4' }, PRIVATE)).rejects.toThrow(toSource(ACCESS_UNKNOWN));
+  });
+});
+
+it('查消息只按有效群号和私聊对端找会话，数组、自己的私聊发言和缺少发送者的私聊都不查会话', async () => {
+  const msg = { message_type: 'group', group_id: 20002 as unknown, sender: { user_id: 30001 } as unknown };
+  const { call, rooms } = await recording({ get_msg: msg });
+  const findRoom = vi.spyOn(rooms, 'findRoom');
   const read = (id: string) => call('onebot_get_msg', { message_id: '42' }, id);
   expect(JSON.parse(String(await read(GROUP)))).toEqual(msg);
   msg.group_id = [20002];
   await expect(read(GROUP)).rejects.toThrow('判不出');
   msg.message_type = 'private';
   expect(JSON.parse(String(await read(PRIVATE)))).toEqual(msg);
-  msg.sender.user_id = [30001];
+  msg.sender = { user_id: [30001] };
   await expect(read(PRIVATE)).rejects.toThrow('判不出');
-  msg.sender.user_id = SELF;
+  msg.sender = { user_id: SELF };
   await expect(read(`onebot:${SELF}:private:${SELF}`)).rejects.toThrow('判不出');
+  msg.sender = undefined;
+  await expect(read(PRIVATE)).rejects.toThrow('判不出');
+  expect(findRoom.mock.calls.map(([address]) => address.targetId)).toEqual(['20002', '30001']);
 });
 
 it('工具整理列表时忽略非标量编号和非字符串昵称、名片', async () => {

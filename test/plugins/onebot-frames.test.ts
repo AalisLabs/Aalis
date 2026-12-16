@@ -3,7 +3,7 @@ import { events } from '@aalis/api-events';
 import { sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
-import { network } from '@aalis/api-network';
+import { type NetworkProvider, network } from '@aalis/api-network';
 import { platform } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -23,6 +23,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 实现端的帧在进程内交给适配器，不开套接字：回执按 reply 当场排进微任务，account 是实现端此刻登录的账号
@@ -75,7 +76,7 @@ afterEach(async () => {
 async function start(
   history?: Frame[],
   answer?: (action: string, params: Frame) => Frame | undefined,
-  options: { maxBytes?: number; protocol?: string; split?: boolean } = {},
+  options: { maxBytes?: number; fetchMaxBytes?: number; protocol?: string; split?: boolean } = {},
 ) {
   account = 10000;
   actions.length = 0;
@@ -102,19 +103,28 @@ async function start(
   const files = new Map();
   const store = memoryStorage(files);
   host.provide.use(storage, store);
+  const fetchUntrusted = vi.fn<NetworkProvider['fetchUntrusted']>(async () => new Response('abc'));
   host.provide.use(network, {
+    fetchUntrusted,
     agentFor: () => ({
       addRequest() {
         throw new Error('禁止联网');
       },
     }),
   } as never);
-  host.provide.use(processService, {} as never);
+  host.provide.use(processService, {
+    makeTempDir: async () => ({ uri: 'tmp:/audio', path: '/audio', cleanup: () => store.delete('tmp:/audio') }),
+    execFile: async () => {
+      expect(await store.readFile('tmp:/audio/in.bin', 'utf8')).toBe('abc');
+      await store.writeFile('tmp:/audio/out.wav', Buffer.alloc(300, 1));
+    },
+  } as never);
   host.provide.use(sessionManager, {
     ...roomsDouble(),
     listSessions: () => (history ? [sessionInfoOf(room)] : []),
   } as never);
-  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  const attachments = sessionAttachmentsOver(store);
+  host.provide.use(sessionAttachments, attachments);
   await app.plugins.register(memoryPlugin);
   await app.plugins.register(archivePlugin);
   if (history)
@@ -131,7 +141,7 @@ async function start(
   await app.plugins.register(onebot, {
     connections: [{ url: 'ws://example.invalid', protocol: options.protocol ?? 'v11', selfId: '10000' }],
     splitMessage: { enabled: options.split ?? false, patterns: ['。'], delayPerChar: 0 },
-    attachmentCache: { maxBytes: options.maxBytes ?? 10 * 1024 * 1024 },
+    attachmentCache: { maxBytes: options.maxBytes ?? 10 * 1024 * 1024, fetchMaxBytes: options.fetchMaxBytes },
     forward: { summarize: false },
   });
   expect(app.plugins.getPlugin(onebot.name)?.state, String(app.plugins.getPlugin(onebot.name)?.failure)).toBe('active');
@@ -146,14 +156,14 @@ async function start(
   const adapter = () => host.platform.list().find(p => p.use.platform === 'onebot')!.use;
   const rows = () => host.memory.use.getFullHistory(room, Infinity);
   const ids = async () => (await rows()).map(m => m.metadata?.messageId);
-  return { inbox, delivered, send, files, store, host, rows, ids, adapter, warnings };
+  return { inbox, delivered, send, files, store, host, rows, ids, adapter, warnings, attachments, fetchUntrusted };
 }
-async function recorder() {
+async function recorder(sessionId = room, signal?: AbortSignal) {
   const { service, handlers } = recordTools();
   app.bind({ provide }).provide.use(tools, service);
   await app.plugins.register(toolOnebot);
   return (name: string, args: Frame = {}) =>
-    handlers.get(name)!(args, toolContext({ sessionId: room, platform: 'onebot' }));
+    handlers.get(name)!(args, toolContext({ sessionId, platform: 'onebot', signal }));
 }
 
 describe('账号归属：实现端报出账号的证据都经同一个入口认', () => {
@@ -505,6 +515,208 @@ describe('发送与动作', () => {
     expect(await send('没有消息号')).toEqual({ ok: true });
     const sent = adapter() as unknown as { getSentMessages(session: string): unknown[] };
     expect(sent.getSentMessages(room)).toEqual([]);
+  });
+});
+
+describe('按需取回 QQ 附件', () => {
+  const tool = 'onebot_download_attachment';
+  const args = { message_id: '42' };
+  const url = 'https://example.invalid/a';
+  const groupFile = { file_id: 'g', name: 'g.txt' };
+
+  it('私聊按收件顺序只取指定附件，文件换地址，视频与图片直接用段里的网址', async () => {
+    const message = [
+      { type: 'text', data: { text: '说明' } },
+      { type: 'file', data: { file: 'a.txt', file_id: 'p' } },
+      { type: 'video', data: { file: 'b.mp4', url: `${url}/video` } },
+      { type: 'image', data: { file: 'c.png', url: `${url}/image` } },
+    ];
+    const { attachments, store, fetchUntrusted } = await start(undefined, action => {
+      if (action === 'get_msg') return ok({ message_type: 'private', sender: { user_id: 30001 }, message });
+      if (action === 'get_private_file_url') return ok({ url });
+    });
+    const session = 'onebot:10000:private:30001';
+    const call = await recorder(session);
+    for (const [index, kind, name] of [
+      [1, 'file', 'a.txt'],
+      [2, 'video', 'b.mp4'],
+      [3, 'image', 'c.png'],
+    ]) {
+      const result = JSON.parse(await call(tool, index === 1 ? args : { ...args, index }));
+      expect(result).toEqual({ ref: expect.stringMatching(/^attachments:\/onebot_10000_private_30001\//), kind, name });
+      expect(await store.readFile(result.ref, 'utf8')).toBe('abc');
+      expect(await attachments.get(result.ref)).toMatchObject({ from: 'onebot', kind, name });
+    }
+    expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual([url, `${url}/video`, `${url}/image`]);
+    expect(actions.filter(a => a.action === 'get_private_file_url').map(a => a.params)).toEqual([{ file_id: 'p' }]);
+    expect(actions.filter(a => a.action === 'get_msg')).toHaveLength(3);
+  });
+
+  it('群文件段无网址时用群号换地址，语音用 get_record 的结果转码', async () => {
+    const message = '附件[CQ:file,file=g.txt,file_id=g][CQ:record,file=v.amr,url=https://example.invalid/old]';
+    const { store, fetchUntrusted } = await start(undefined, action => {
+      if (action === 'get_msg') return ok(incoming(42, { message }));
+      if (action === 'get_record') return ok({ url });
+    });
+    const call = await recorder();
+    const file = JSON.parse(await call(tool, args));
+    expect(await store.readFile(file.ref, 'utf8')).toBe('abc');
+    expect(actions.find(a => a.action === 'get_group_file_url')?.params).toEqual({ group_id: 20001, file_id: 'g' });
+    const audio = JSON.parse(await call(tool, { ...args, index: 2 }));
+    expect(actions.find(a => a.action === 'get_record')?.params).toEqual({ file: 'v.amr', out_format: 'mp3' });
+    expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual([url]);
+    expect(audio).toMatchObject({ kind: 'audio', name: 'v.amr' });
+    expect(await store.readFile(audio.ref)).toEqual(Buffer.alloc(300, 1));
+  });
+
+  it('语音没有文件名时直接用段里的网址，换不出地址时也能用段里的网址', async () => {
+    const message = `[CQ:record,url=${url}][CQ:record,file=a.amr,url=${url}/fallback]`;
+    const { fetchUntrusted } = await start(undefined, a => {
+      if (a === 'get_msg') return ok(incoming(42, { message }));
+      if (a === 'get_record') return { status: 'failed', retcode: 100 };
+    });
+    const call = await recorder();
+    expect(JSON.parse(await call(tool, args))).toMatchObject({ kind: 'audio', name: 'audio' });
+    await call(tool, { ...args, index: 2 });
+    expect(actions.filter(a => a.action === 'get_record').map(a => a.params.file)).toEqual(['a.amr']);
+    expect(fetchUntrusted.mock.calls.map(([, source]) => source)).toEqual([url, `${url}/fallback`]);
+  });
+
+  it('收件后连接换号，不用新账号换语音和群文件地址', async () => {
+    const { inbox } = await start();
+    push(incoming(42, { message: '[CQ:record,file=a.amr][CQ:file,file_id=g]' }));
+    account = 20000;
+    beat(true);
+    await drain();
+    expect(inbox[0].attachments?.map(a => a.data)).toEqual(['', '']);
+    expect(actions.filter(a => a.action === 'get_record' || a.action === 'get_group_file_url')).toEqual([]);
+  });
+
+  it('到达上限为 0 时按 10 MiB 自动保存，小文件存成附件，超限的只留网址', async () => {
+    const { host, fetchUntrusted } = await start(undefined, undefined, { maxBytes: 0 });
+    const received = deferred<IncomingMessage>();
+    host.events.use.on('inbound:message', received.resolve);
+    fetchUntrusted.mockImplementation(
+      async (_, source) => new Response(source === url ? Buffer.alloc(10 * 1024 * 1024 + 1) : 'abc'),
+    );
+    push(incoming(42, { message: `[CQ:file,url=${url}][CQ:file,url=${url}/small]` }));
+    const { attachments } = await received.promise;
+    expect(attachments?.map(a => a.data)).toEqual([url, expect.stringMatching(/^attachments:\//)]);
+  });
+
+  it('超过到达上限只留网址，恰好等于按需上限的消息附件与群文件都能取回', async () => {
+    const msg = incoming(42, { message: [{ type: 'file', data: { file: 'f.txt', file_id: 'f', url } }] });
+    const { inbox, attachments, store } = await start(undefined, a => (a === 'get_msg' ? ok(msg) : undefined), {
+      maxBytes: 2,
+      fetchMaxBytes: 3,
+    });
+    push(msg);
+    await drain();
+    expect(inbox[0].attachments?.[0].data).toBe(url);
+    expect(await attachments.list(room)).toEqual([]);
+    const call = await recorder();
+    for (const result of [await call(tool, args), await call('onebot_download_group_file', groupFile)]) {
+      expect(await store.readFile(JSON.parse(result).ref, 'utf8')).toBe('abc');
+    }
+    expect(actions.filter(a => a.action === 'get_group_file_url')).toHaveLength(1);
+  });
+
+  it('超过按需上限的消息附件和群文件都写明上限，不落盘', async () => {
+    const { attachments } = await start(
+      undefined,
+      a => (a === 'get_msg' ? ok(incoming(42, { message: '[CQ:file,file_id=f]' })) : undefined),
+      { fetchMaxBytes: 2 },
+    );
+    const call = await recorder();
+    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow('超过按需取回上限 2 字节');
+    await expect(call(tool, args)).rejects.toThrow('超过按需取回上限 2 字节');
+    expect(await attachments.list(room)).toEqual([]);
+  });
+
+  it.each([undefined, 0, -1])('按需上限为 %s 时使用 100 MiB，下载失败写明生效值', async fetchMaxBytes => {
+    const { fetchUntrusted } = await start(undefined, a => (a === 'get_group_file_url' ? ok({ url }) : undefined), {
+      maxBytes: 1,
+      fetchMaxBytes,
+    });
+    const call = await recorder();
+    fetchUntrusted.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(call('onebot_download_group_file', groupFile)).rejects.toThrow(/下载失败.*104,?857,?600 字节/);
+  });
+
+  it('读响应体时断流，收件保留原网址，按需取回报下载失败和生效上限', async () => {
+    const msg = incoming(42, { message: [{ type: 'video', data: { url } }] });
+    const { fetchUntrusted, inbox, attachments } = await start(
+      undefined,
+      a => (a === 'get_msg' ? ok(msg) : undefined),
+      {
+        fetchMaxBytes: 12,
+      },
+    );
+    fetchUntrusted.mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new Error('断流'));
+            },
+          }),
+        ),
+    );
+    push(msg);
+    await drain();
+    expect(inbox[0].attachments?.[0].data).toBe(url);
+    const call = await recorder();
+    await expect(call(tool, args)).rejects.toThrow(/下载失败.*12 字节/);
+    expect(await attachments.list(room)).toEqual([]);
+  });
+
+  it('空消息和纯文本都没有附件，序号越界与未给地址分别说明原因，不读段里的本机路径', async () => {
+    const { fetchUntrusted, attachments } = await start(undefined, (a, params) => {
+      if (a === 'get_msg') {
+        if (params.message_id === 3) return ok(incoming(42, { message: [] }));
+        const message = params.message_id === 1 ? '文字' : '[CQ:video,file=v][CQ:file,file_id=f,url=/tmp/placeholder]';
+        return ok(incoming(42, { message }));
+      }
+      if (a === 'get_group_file_url') return ok({});
+    });
+    const call = await recorder();
+    for (const message_id of ['1', '3']) await expect(call(tool, { message_id })).rejects.toThrow(/^这条消息没有附件$/);
+    await expect(call(tool, { ...args, index: 3 })).rejects.toThrow('2 个附件');
+    for (const index of [1, 2]) await expect(call(tool, { ...args, index })).rejects.toThrow(/地址.*过期/);
+    expect(fetchUntrusted).not.toHaveBeenCalled();
+    expect(await attachments.list(room)).toEqual([]);
+  });
+
+  it('换地址期间中止，拿到网址后也不下载', async () => {
+    const stop = new AbortController();
+    const { fetchUntrusted } = await start(undefined, a => {
+      if (a === 'get_msg') return ok(incoming(42, { message: '[CQ:file,file_id=f]' }));
+      if (a === 'get_group_file_url') {
+        stop.abort(new Error('取消取回'));
+        return ok({ url });
+      }
+    });
+    const call = await recorder(room, stop.signal);
+    await expect(call(tool, args)).rejects.toThrow('取消取回');
+    expect(fetchUntrusted).not.toHaveBeenCalled();
+  });
+
+  it.each(['中止', '停用', '没有调用信号时停用'])('下载期间%s，网络服务迟交的内容不写进会话', async how => {
+    const { fetchUntrusted, files } = await start(undefined, a =>
+      a === 'get_msg' ? ok(incoming(42, { message: [{ type: 'image', data: { url } }] })) : undefined,
+    );
+    const stop = new AbortController();
+    const call = await recorder(room, how === '没有调用信号时停用' ? undefined : stop.signal);
+    const response = deferred<Response>();
+    fetchUntrusted.mockReturnValueOnce(response.promise);
+    const stopped = expect(call(tool, args)).rejects.toThrow();
+    await drain();
+    if (how === '中止') stop.abort();
+    else await app.plugins.disable(onebot.name);
+    response.resolve(new Response('abc'));
+    await stopped;
+    expect(fetchUntrusted.mock.calls[0][2]?.signal?.aborted).toBe(true);
+    expect([...files.keys()].filter(k => k.startsWith('attachments:/'))).toEqual([]);
   });
 });
 

@@ -80,8 +80,10 @@ const SOURCE = {
   cacheLabel: '附件本地缓存',
   cacheDescription:
     "收发的图片、语音、视频与文件存进这个会话的附件目录 attachments:/'{会话目录}'/，便于归档与工具复用；清理与保留期归会话附件管",
-  cacheMaxBytesLabel: '单文件大小上限 (Byte)',
-  cacheMaxBytesDescription: '超过此尺寸的附件不落盘，保留原 URL（典型场景：长视频）。默认 10 MiB。',
+  cacheMaxBytesLabel: '自动保存的单文件上限（字节）',
+  cacheMaxBytesDescription: '附件到达时超过上限就不自动保存，保留原网址。默认 10 MiB。',
+  cacheFetchMaxBytesLabel: '按需取回的单文件上限（字节）',
+  cacheFetchMaxBytesDescription: '她主动取回消息附件和群文件时，每个文件默认最多 100 MiB。',
   badUrl: 'connections.url 必须是 ws 或 wss URL',
   // 称呼：在句首作主语的用 …Subject（英文首字母大写），其余位置用前三个
   self: '我',
@@ -146,10 +148,13 @@ const SOURCE = {
   accountSwitched: '这条连接已换成别的账号',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
-  // 换不出群文件、私聊文件的下载地址与取不回群文件的原因：收到的文件记 debug，取群文件的工具交给模型
+  // 文件地址与按需取回附件的报错
   unsupportedAction: '实现端不支持 {action}',
   noFileUrl: '实现端的 {action} 没有给出下载地址',
-  fileNotFetched: '群文件没能取回：下载失败，或超过附件上限 {max, number} 字节',
+  noMessageAttachments: '这条消息没有附件',
+  attachmentOutOfRange: '附件序号超出范围，这条消息有 {count, number} 个附件',
+  noAttachmentUrl: '实现端没有给出附件的下载地址，附件可能已经过期',
+  attachmentNotFetched: '附件下载失败，或超过按需取回上限 {max, number} 字节',
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',
   unconfirmedFile: '文件 {name}',

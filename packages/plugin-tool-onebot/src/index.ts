@@ -1,4 +1,4 @@
-import { media } from '@aalis/api-media';
+import { type AttachmentKind, media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
   getPlatformNames,
@@ -108,11 +108,11 @@ const uses = {
   sessionHistory: optional(sessionHistory),
   /**
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
-   * 记录。onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
+   * 记录。onebot_get_msg 与 onebot_download_attachment 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
    * onebot_get_forward_msg 取的转发收到它的会话按它的规则给判定（accessOf）；按群号或 QQ 号对一个窗口做事、查资料的工具按目标窗口
    * 的聊天地址给判定（approveWindow）。判定交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具
    * 照实报错，聊天地址按范围外判；会话只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，
-   * onebot_get_msg 认不出取到的消息在哪个会话，一律按判不出来历拒绝
+   * 取消息与附件时认不出取到的消息在哪个会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
   logger,
@@ -270,13 +270,13 @@ function nickname(...values: unknown[]): string | undefined {
  */
 function windowOfMessage(
   selfId: string,
-  data: Record<string, unknown> | null,
+  data: Record<string, unknown>,
 ): { type: 'group' | 'private'; targetId: string } | undefined {
-  const sender = data?.sender as Record<string, unknown> | undefined;
-  const group = identifier(data?.group_id);
-  if (data?.message_type === 'group' && group !== undefined) return { type: 'group', targetId: String(group) };
+  const sender = data.sender as Record<string, unknown> | undefined;
+  const group = identifier(data.group_id);
+  if (data.message_type === 'group' && group !== undefined) return { type: 'group', targetId: String(group) };
   const peer = identifier(sender?.user_id)?.toString();
-  if (data?.message_type === 'private' && peer && peer !== selfId) return { type: 'private', targetId: peer };
+  if (data.message_type === 'private' && peer && peer !== selfId) return { type: 'private', targetId: peer };
   return undefined;
 }
 
@@ -285,8 +285,15 @@ type AccountAdapter = PlatformAdapter & {
   callActionAs(selfId: string, action: string, params: Record<string, unknown>): Promise<unknown>;
 };
 
-/** 能把群文件取成会话附件的 OneBot 适配器（非标准扩展 fetchGroupFile，不在平台契约内）：交回附件的存储地址 */
-type GroupFileAdapter = PlatformAdapter & {
+/** 能把消息附件与群文件取成会话附件的 OneBot 适配器（非标准扩展，不在平台契约内） */
+type AttachmentAdapter = PlatformAdapter & {
+  fetchMessageAttachment(
+    selfId: string,
+    sessionId: string,
+    message: Record<string, unknown>,
+    index: number,
+    signal?: AbortSignal,
+  ): Promise<{ ref: string; kind: AttachmentKind; name: string }>;
   fetchGroupFile(
     selfId: string,
     sessionId: string,
@@ -1288,6 +1295,11 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
 function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): void {
   const { platform, logger, sessionManager } = caps;
   const { daily } = bundle;
+  const sessionRead = {
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    touches: ['session:read'],
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
+
   // ---- 查看合并转发 ----
   daily.register({
     definition: {
@@ -1310,8 +1322,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
@@ -1594,7 +1605,44 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
   });
 
-  // ---- 获取消息 ----
+  // ---- 获取消息与附件 ----
+  function messageParams(extra: Record<string, unknown> = {}): ToolFunction['parameters'] {
+    return {
+      type: 'object',
+      properties: {
+        message_id: { type: 'string', description: '消息 ID' },
+        ...extra,
+        self_id: SELF_ID_PARAM,
+      },
+      required: ['message_id'],
+    };
+  }
+
+  async function readableMessage(args: Record<string, unknown>, callCtx: ToolCallContext) {
+    const selfId = resolveSelfId(caps, callCtx, args);
+    if (!args.message_id) throw new Error('参数错误：缺少 message_id');
+    let data: Record<string, unknown> | null;
+    try {
+      data = (await callAction(platform, selfId, 'get_msg', {
+        message_id: oneBotMessageId(String(args.message_id)),
+      })) as Record<string, unknown> | null;
+    } catch (err) {
+      throw new Error(`获取消息失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+    // 取到的消息按所在的窗口找它的会话过规则。判不出窗口（她自己发的私聊消息、实现端不给字段）的、那里没有会话的（会话删过、
+    // 会话管理不在）按判不出来历拒绝：号码取自这条消息、不是调用方给的，报错不带，不先于取用判定透露它在哪个群或私聊
+    if (!data) throw new Error(toSource(ACCESS_UNKNOWN));
+    const window = windowOfMessage(selfId, data);
+    const target =
+      window && sessionManager.present
+        ? sessionManager.use.findRoom({ platform: 'onebot', selfId, ...window })?.id
+        : undefined;
+    if (target === undefined) throw new Error(toSource(ACCESS_UNKNOWN));
+    const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
+    if (!verdict.ok) throw new Error(toSource(verdict.reason));
+    return { selfId, data };
+  }
+
   daily.register({
     definition: {
       type: 'function',
@@ -1602,43 +1650,40 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         name: 'onebot_get_msg',
         description:
           '按 message_id 获取单条消息的完整内容（包括发送者、消息段等）。可用于回溯查看历史中的某条消息，或在收到撤回通知后查看被撤回的内容。消息所在的会话按会话管理的跨会话规则判。',
-        parameters: {
-          type: 'object',
-          properties: {
-            message_id: { type: 'string', description: '消息 ID' },
-            self_id: SELF_ID_PARAM,
-          },
-          required: ['message_id'],
-        },
+        parameters: messageParams(),
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
+    handler: async (args, callCtx) => JSON.stringify((await readableMessage(args, callCtx)).data),
+  });
+
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_download_attachment',
+        description:
+          '把一条消息里的图片、语音、视频或文件取成这个会话的附件，交回附件地址 ref。到达时太大没存下（历史里只有占位或网址，没有 attachments:/ 地址）或地址过期时用。' +
+          '之后用 read_uploaded_file 读文档、analyze_image 看图，或用 file_take 取进本机目录。message_id 从历史消息或事件里取。能取哪些会话按会话管理的跨会话规则。',
+        parameters: messageParams({ index: { type: 'number', description: '第几个附件，从 1 起，默认 1' } }),
+      },
+    },
+    ...sessionRead,
     handler: async (args, callCtx) => {
-      const selfId = resolveSelfId(caps, callCtx, args);
-      if (!args.message_id) throw new Error('参数错误：缺少 message_id');
-      let data: Record<string, unknown> | null;
-      try {
-        data = (await callAction(platform, selfId, 'get_msg', {
-          message_id: oneBotMessageId(String(args.message_id)),
-        })) as Record<string, unknown> | null;
-      } catch (err) {
-        throw new Error(`获取消息失败：${err instanceof Error ? err.message : String(err)}`);
+      const { index = 1 } = args;
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 1) {
+        throw new Error('参数错误：index 必须是从 1 起的正整数');
       }
-      // 取到的消息按所在的窗口找它的会话过规则。判不出窗口（她自己发的私聊消息、实现端不给字段）的、那里没有会话的（会话删过、
-      // 会话管理不在）按判不出来历拒绝：号码取自这条消息、不是调用方给的，报错不带，不先于取用判定透露它在哪个群或私聊
-      const window = windowOfMessage(selfId, data);
-      const target =
-        window && sessionManager.present
-          ? sessionManager.use.findRoom({ platform: 'onebot', selfId, ...window })?.id
-          : undefined;
-      // 那个会话的取用判定交给 approveFor
-      const verdict =
-        target === undefined
-          ? { ok: false as const, reason: ACCESS_UNKNOWN }
-          : await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
-      if (!verdict.ok) throw new Error(toSource(verdict.reason));
-      return JSON.stringify(data);
+      const { selfId, data } = await readableMessage(args, callCtx);
+      const adapter: Partial<AttachmentAdapter> = accountInstance(platform, selfId);
+      if (typeof adapter.fetchMessageAttachment !== 'function') {
+        throw new Error(
+          `账号 ${selfId} 所在的 OneBot 适配器不能取消息附件（fetchMessageAttachment 不在平台契约内，第三方适配器可不提供）`,
+        );
+      }
+      return JSON.stringify(
+        await adapter.fetchMessageAttachment(selfId, callCtx.sessionId, data, index - 1, callCtx.signal),
+      );
     },
   });
 
@@ -1688,8 +1733,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         parameters: groupOnly,
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 精华是那个群里的消息：那个群的会话的取用判定交给 approveFor（同 onebot_get_msg），过了才向实现端取
@@ -1718,8 +1762,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         parameters: groupOnly,
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 公告是那个群里的内容：取用判定同精华列表
@@ -1760,8 +1803,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 群文件是那个群里的内容：取用判定同精华列表
@@ -1801,7 +1843,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_download_group_file',
         description:
-          '把一个群文件取成这个会话的附件，交回它的附件地址 ref。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
+          '把一个群文件取成这个会话的附件，交回它的附件地址 ref。单文件受 attachmentCache.fetchMaxBytes 限制（默认 100 MiB）。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
           'file_id、name 与 busid 取 onebot_get_group_files 列出的。可传 group_id 取别的群的；不传则默认当前群。能取哪些群按会话管理的跨会话规则。',
         parameters: {
           type: 'object',
@@ -1815,14 +1857,13 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    ...sessionRead,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       if (!args.file_id || !args.name) throw new Error('参数错误：缺少 file_id 或 name');
       // 取用判定同列群文件；取进来的存成当前会话的附件
       await approveGroupRead(sessionManager, callCtx, selfId, groupId);
-      const adapter: Partial<GroupFileAdapter> = accountInstance(platform, selfId);
+      const adapter: Partial<AttachmentAdapter> = accountInstance(platform, selfId);
       if (typeof adapter.fetchGroupFile !== 'function') {
         throw new Error(
           `账号 ${selfId} 所在的 OneBot 适配器不能取群文件（fetchGroupFile 不在平台契约内，第三方适配器可不提供）`,

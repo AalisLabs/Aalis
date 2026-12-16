@@ -98,7 +98,7 @@ function memStorage(files: Map<string, Buffer>, reads: string[]) {
  * 动作不回；stop 停下应用；语音转码由
  * processService 替身给出一段 WAV。post 推一个原始事件，inbound 是适配器发出的入站；actions 与 requests 是收到的动作名与请求；
  * storageReads 与 externalReads 是读过的存储地址与本机路径。fileReader 时另装文件读取，readFiles 把一条入站交给它挂在输入阶段的
- * 中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward，attachmentMaxBytes 是适配器配置的附件上限；network 是网络
+ * 中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward，fetchMaxBytes 是按需取回的单文件上限；network 是网络
  * 服务的配置；adapter 是适配器登记的平台服务
  */
 async function boot(
@@ -110,7 +110,7 @@ async function boot(
     network?: Record<string, unknown>;
     fail?: Record<string, number>;
     silent?: string[];
-    attachmentMaxBytes?: number;
+    fetchMaxBytes?: number;
   } = {},
 ) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -183,7 +183,7 @@ async function boot(
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...(opts.forward ? { forward: opts.forward } : {}),
-    ...(opts.attachmentMaxBytes ? { attachmentCache: { maxBytes: opts.attachmentMaxBytes } } : {}),
+    ...(opts.fetchMaxBytes ? { attachmentCache: { fetchMaxBytes: opts.fetchMaxBytes } } : {}),
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   if (opts.fileReader && app.plugins.getPlugin(fileReaderPlugin.name)?.state !== 'active') {
@@ -619,14 +619,10 @@ describe('onebot 适配器的 fetchGroupFile：把群文件取成会话附件', 
     expect(t.externalReads).toEqual([]);
   });
 
-  it('超过附件上限：报取不回、写明上限，不存', async () => {
+  it('超过按需取回上限时写明上限，不存', async () => {
     const base = await fileServer();
-    const t = await boot(
-      'v11',
-      { get_group_file_url: { url: `${base}/notes.txt` } },
-      { ...opened, attachmentMaxBytes: 3 },
-    );
-    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('超过附件上限 3 字节');
+    const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, { ...opened, fetchMaxBytes: 3 });
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('超过按需取回上限 3 字节');
     expect([...t.files.keys()].some(uri => uri.startsWith('attachments:/zz-session/'))).toBe(false);
   });
 

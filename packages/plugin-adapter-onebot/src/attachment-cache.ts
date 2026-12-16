@@ -86,7 +86,7 @@ async function loadAttachmentBuffer(
       const res = await network.fetchUntrusted(source, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
-      return readBodyCapped(res, maxBytes);
+      return await readBodyCapped(res, maxBytes);
     }
     // file:// 或绝对路径：get_record 交回的本机路径（适配器自己发起的请求的应答）与插件代码直接发出的出站附件。走
     // process.readExternalFile，不直接依赖 node:fs：这些路径可能不在任何 storage root 下（典型：NapCat 容器挂载的 /tmp），

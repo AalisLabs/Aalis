@@ -283,6 +283,12 @@ const configSchema = defineConfig({
         default: 10 * 1024 * 1024,
         description: t('cacheMaxBytesDescription'),
       },
+      fetchMaxBytes: {
+        type: 'number',
+        label: t('cacheFetchMaxBytesLabel'),
+        default: 100 * 1024 * 1024,
+        description: t('cacheFetchMaxBytesDescription'),
+      },
     },
   },
 });
@@ -743,11 +749,13 @@ function runAdapter(caps: Caps): void {
   // 引用消息最多回查几层
   const maxReplyDepth = Math.max(1, Math.floor(cfg.reply.maxDepth));
 
-  // 附件落盘上限（image / audio / video / file 共用同一阈值）
-  const attachmentMaxBytes =
-    cfg.attachmentCache.maxBytes > 0
-      ? cfg.attachmentCache.maxBytes
-      : configSchema.attachmentCache.fields.maxBytes.default;
+  // 收发时自动存与按需取回各有一个单文件上限
+  function attachmentLimit(key: 'maxBytes' | 'fetchMaxBytes') {
+    const value = cfg.attachmentCache[key];
+    return value > 0 ? value : configSchema.attachmentCache.fields[key].default;
+  }
+  const attachmentMaxBytes = attachmentLimit('maxBytes');
+  const fetchMaxBytes = attachmentLimit('fetchMaxBytes');
 
   if (connections.length === 0) {
     logger.use.info('OneBot 适配器未配置任何连接');
@@ -1482,6 +1490,37 @@ function runAdapter(caps: Caps): void {
     return data;
   }
 
+  /** 按需取回消息附件或群文件。换出地址后、写入前都检查中止，内联来源和迟到的下载结果也不能在停下后写入。 */
+  async function storeFetched(
+    sessionId: string,
+    kind: MessageAttachment['kind'],
+    name: string | undefined,
+    source: Promise<string>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const stop = signal ? AbortSignal.any([lifecycle.use.signal, signal]) : lifecycle.use.signal;
+    const url = await source;
+    stop.throwIfAborted();
+    if (!url) throw new TextError(t('noAttachmentUrl'));
+    const ref = await cacheOneAttachment(
+      storage,
+      proc,
+      net,
+      kind,
+      url,
+      name,
+      input => {
+        stop.throwIfAborted();
+        return sessionFiles.write(sessionId, input, { from: PLATFORM });
+      },
+      fetchMaxBytes,
+      logger.use,
+      stop,
+    );
+    if (!ref) throw new TextError(t('attachmentNotFetched', { max: fetchMaxBytes }));
+    return ref;
+  }
+
   // ----- PlatformAdapter 实现 -----
 
   const adapter = {
@@ -1594,38 +1633,31 @@ function runAdapter(caps: Caps): void {
       }
     },
 
-    /**
-     * 非标准扩展：把账号 selfId 所在群的一个群文件取成会话 sessionId 的会话附件，交回存储地址。下载地址经 {@link fileUrl} 换，下载与
-     * 收到的文件同一条路（经网络服务当不可信网址取，上限同 attachmentCache.maxBytes），name 是附件的原文件名。signal 是调用方的，
-     * 本插件停用时同样停下：换出地址之后、写进会话附件之前都看一次，停下之后不读也不写（内联的 data URL 读出来不用等）。连接不可用、
-     * 换不出地址、下载失败或超过上限时抛错
-     */
+    /** 非标准扩展：从已经过取用判定的 get_msg 原始应答里按收件顺序取一个附件，index 从 0 起。 */
+    async fetchMessageAttachment(
+      selfId: string,
+      sessionId: string,
+      message: OneBotRawEvent,
+      index: number,
+      signal?: AbortSignal,
+    ) {
+      const state = connectionAs(selfId);
+      const event = state.protocol.parseMessageEvent(message, selfId);
+      if (!event?.attachments) throw new TextError(t('noMessageAttachments'));
+      const att = event.attachments[index];
+      if (!att) throw new TextError(t('attachmentOutOfRange', { count: event.attachments.length }));
+      const ref = await storeFetched(sessionId, att.kind, att.name, attachmentSource({ state }, event, att), signal);
+      return { ref, kind: att.kind, name: att.name ?? att.kind };
+    },
+
+    /** 非标准扩展：经 fileUrl 换取群文件的地址，按 attachmentCache.fetchMaxBytes 的上限存成指定会话的附件。 */
     async fetchGroupFile(
       selfId: string,
       sessionId: string,
       file: { groupId: string; fileId: string; busid?: number; name: string },
       signal?: AbortSignal,
     ): Promise<string> {
-      const stop = AbortSignal.any(signal ? [lifecycle.use.signal, signal] : [lifecycle.use.signal]);
-      const url = await fileUrl(connectionAs(selfId), file);
-      stop.throwIfAborted();
-      const landed = await cacheOneAttachment(
-        storage,
-        proc,
-        net,
-        'file',
-        url,
-        file.name,
-        input => {
-          stop.throwIfAborted();
-          return sessionFiles.write(sessionId, input, { from: PLATFORM });
-        },
-        attachmentMaxBytes,
-        logger.use,
-        stop,
-      );
-      if (!landed) throw new TextError(t('fileNotFetched', { max: attachmentMaxBytes }));
-      return landed;
+      return storeFetched(sessionId, 'file', file.name, fileUrl(connectionAs(selfId), file), signal);
     },
 
     /** 处理账号 selfId 收到的好友请求：approve=true 同意，remark 为备注（同意时有效）。没有这条申请、连接不可用时抛错 */
@@ -2271,16 +2303,23 @@ function runAdapter(caps: Caps): void {
 
   // ----- 事件处理 -----
 
-  /**
-   * 语音附件的来源：v11 的语音段把 file（附件的 name）交给 get_record，用它换出的地址（base64、网址或本机路径任一），换不出时用段里的
-   * 来源；v12 标准没有这个动作，它的附件不带 name，直接用段里的来源。实现端（如 NapCat）常不理会 out_format、交回 amr 原文，落盘时
-   * 另经 ffmpeg 转码（见 cacheOneAttachment）
-   */
-  async function recordSource(on: ReceivedOn, att: { url: string; name?: string }): Promise<string> {
+  /** 收件时带上连接当时的换号次数，按需取回时用账号当前的连接，和取群文件一样等动作回执。 */
+  type AttachmentConnection = { state: ConnectionState; epoch?: number };
+
+  /** 没有网址的文件段换出的地址也留给未落盘的附件。语音用 get_record 换出的来源转码，换不到时用段里的来源。 */
+  async function attachmentSource(
+    on: AttachmentConnection,
+    event: NormalizedMessageEvent,
+    att: NonNullable<NormalizedMessageEvent['attachments']>[number],
+  ): Promise<string> {
+    if (att.kind === 'file' && !att.url) {
+      att.url = await receivedFileUrl(on, event.detailType, event.groupId, idOf(att.segment.data.file_id));
+    }
     const fileRef = att.name;
-    if (!fileRef) return att.url;
+    // v12 的语音没有 name，也没有 get_record 动作。
+    if (att.kind !== 'audio' || !fileRef) return att.url;
     try {
-      const data = (await ask(on, 'get_record', { file: fileRef, out_format: 'mp3' })) as
+      const data = (await sendAction(on.state, 'get_record', { file: fileRef, out_format: 'mp3' }, on.epoch)) as
         | { file?: string; url?: string; base64?: string }
         | undefined;
       logger.use.debug(
@@ -2319,12 +2358,11 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 收到的文件（没有网址的文件段、群文件上传通知）的下载地址：带着 file_id、在群或私聊里的经 {@link fileUrl} 按收件时的连接 on 换，
-   * 停用时不等回执，收件之后换了号的不换。
+   * 收到的文件（没有网址的文件段、群文件上传通知）的下载地址：带着 file_id、在群或私聊里的经 {@link fileUrl} 换。
    * 换不出的（别的会话类型、没有 file_id、换的时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
    */
   async function receivedFileUrl(
-    on: ReceivedOn,
+    on: AttachmentConnection,
     sessionType: string,
     groupId: string | undefined,
     fileId: string | undefined,
@@ -2345,8 +2383,7 @@ function runAdapter(caps: Caps): void {
   /**
    * 统一附件落盘：收到的消息（实时收到的与补存档取回的）里所有 image / audio / video / file 经 store 存成会话附件
    * （attachments:/{会话目录}/），让历史回放、跨轮工具调用、人工归档使用同一份目录布局。交回正文与交出的附件。
-   *  - 来源见 segmentSource，语音另经 get_record 换（recordSource），没有网址的文件段经取地址的动作换（receivedFileUrl，
-   *    换出的网址与段里给的一样当它的 URL）；没有来源的不落盘，附件照留、data 为空。来源取不到（如过期了）的按落盘失败。
+   *  - 来源见 segmentSource 与 attachmentSource。没有来源的不落盘，附件照留、data 为空。来源取不到（如过期了）的按落盘失败。
    *  - 落盘了的按段写成 [xxx | ref:attachments:/...]、重新渲染正文，交出的附件 data 用存储地址（下游按本地文件读取，避免远程
    *    URL 反复下载与 QQ 鉴权过期）；落盘失败的正文里写占位 [图片]/[语音]/...，data 退回原 URL，下游各自尝试。
    */
@@ -2360,10 +2397,7 @@ function runAdapter(caps: Caps): void {
     const localPaths: (string | null)[] = await Promise.all(
       atts.map(async att => {
         try {
-          if (att.kind === 'file' && !att.url) {
-            att.url = await receivedFileUrl(on, event.detailType, groupId, idOf(att.segment.data.file_id));
-          }
-          const source = att.kind === 'audio' ? await recordSource(on, att) : att.url;
+          const source = await attachmentSource(on, event, att);
           if (!source) return null;
           const landed = await cacheOneAttachment(
             storage,

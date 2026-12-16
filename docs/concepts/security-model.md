@@ -296,7 +296,7 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
   后面的调用带上他；同一批里两次调用之间改了谁的等级或组，后一次就按新的。前面已经做完的不受影响。
 - **够就做，不够要人批。** 执行守卫按名单裁决（等级与权限组），工具过不了时出一张够门槛的人能批的卡（出卡的条件见上文
   轴 B），出不了卡就拒，回的话写着差多少（「当前」是没过的人里最低的等级）；指令过不了就拒。要确认的几个人同在时
-  照样出卡，够这次门槛的人能批。对别的会话做事（发媒体、看图、转写、读历史、`onebot_get_msg`、按群号做群管）按判定的 `inRange`
+  照样出卡，够这次门槛的人能批。对别的会话做事（发媒体、看图、转写、读历史、`onebot_get_msg`、`onebot_download_attachment`、按群号做群管）按判定的 `inRange`
   定门槛，与这一轮是谁无关（下文「对别的会话做事」）。
 - **批准只放行这一次，不换名单。** 批过的调用照这一轮的人执行，它派生的子任务、转到后台的续做、建的定时任务与定义的
   编排都带这份名单，不记批的人：owner 在 WebUI 批了她在群里开的那一轮里的调用，记的仍是她在群里的身份。没批（拒绝、过期、出不了
@@ -453,7 +453,8 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 碰别的会话树一律拒，按地址给的目标在范围外。以空记录或旧房间记录为根的会话树里，子任务与根会话互相读与操作照样在范围内（同一棵
 会话树）。会话设置不在时读不出这两项：别的场所都按范围外，同一棵会话树与同一个场所里的照常在范围内；被动的只取同一会话与同一棵会话树里的。
 
-它管读：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`（取的转发按收到它的会话：
+它管读：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg` 与 `onebot_download_attachment`（按消息所在的会话判，放行后才下载附件）、
+`onebot_get_forward_msg`（取的转发按收到它的会话：
 几处收到的是同一份，挑一处判，在范围内的优先；没展开过的过了才向实现端当场获取，从没收到过的判不出）、
 `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file`（目标群的会话）、
 按群号或 QQ 号查资料的 onebot 工具（含 `onebot_resolve_session_id`，按聊天地址）、`recent_messages`、`memory_recall`（命中按所在的
@@ -469,7 +470,7 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 - **工具**：碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），做之前把判定经 `approveFor` 交给
   权限守卫。判不出来历的拒、不出卡；要碰的全部在范围内（判定的 `inRange`）时按范围内门槛与 `confirm`，否则按普通门槛、一律要
   确认。读的工具范围内门槛是：`session_get_history`、
-  `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_get_forward_msg`、
+  `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_download_attachment`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
   `analyze_image`、`transcribe_audio`、`read_uploaded_file` 0 级；普通门槛都只有 owner。按地址查资料与操作窗口的 onebot
   工具见上文「官方插件里刻意设成 0 级的那些」，定时任务与传话见下文「替 owner 在后台继续做的工具」。门槛不够的与要确认的照轴 B 的

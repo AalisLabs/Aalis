@@ -1,5 +1,6 @@
 # Changelog
 
+- @aalis/plugin-tool-onebot 的 `onebot_download_attachment` 按消息号和附件序号取回 QQ 图片、语音、视频或文件，按 `onebot_get_msg` 的跨会话规则判定，存入调用所在会话。@aalis/plugin-adapter-onebot 用 `attachmentCache.fetchMaxBytes` 限制按需取回的消息附件和群文件，默认每个文件 100 MiB。到达时自动保存的上限由 `attachmentCache.maxBytes` 控制，默认 10 MiB。
 - @aalis/plugin-agent 在读取历史期间遇到条数变化时，按新条数确定历史起点。开轮前到达的消息经展开拷贝仍能合入同一轮。插话进入本轮后续请求共用的底稿，每次筛选工具都从本轮的完整列表开始。
 - @aalis/plugin-agent 的 `idle` 等清理期间交来的输入落定。追问组装期间会话上下文失效时，`followUp` 以 `AbortError` 拒绝，不调模型。追问宿主通知时，`compose` 收到存档里的通知正文，不含临时附加段。
 - @aalis/plugin-agent 的回复日志美化失败不影响回复。工具参数解析失败时，错误回传的原文限于前 200 字。

@@ -79,9 +79,11 @@ export default defineLocale<Source>()({
   cacheLabel: 'Local attachment cache',
   cacheDescription:
     "Images, voice, video and files sent and received are stored in the session's attachments directory attachments:/'{session directory}'/ for archiving and reuse by tools; clearing and retention are handled by session attachments",
-  cacheMaxBytesLabel: 'Size limit per file (bytes)',
-  cacheMaxBytesDescription:
-    'Attachments larger than this are not saved and keep their original URL (typically long videos). Default 10 MiB.',
+  cacheMaxBytesLabel: 'Automatic save limit per file (bytes)',
+  cacheMaxBytesDescription: 'Attachments above this limit keep their original URL on arrival. Default 10 MiB.',
+  cacheFetchMaxBytesLabel: 'On-demand download limit per file (bytes)',
+  cacheFetchMaxBytesDescription:
+    'The default limit is 100 MiB per file when she fetches message attachments or group files on demand.',
   badUrl: 'connections.url must be a ws or wss URL',
   self: 'the assistant',
   someone: 'someone',
@@ -152,8 +154,10 @@ export default defineLocale<Source>()({
   typeNoFile: 'Session type {type} does not support file attachments',
   unsupportedAction: 'The OneBot implementation does not support {action}',
   noFileUrl: '{action} of the OneBot implementation gave no download URL',
-  fileNotFetched:
-    'The group file could not be fetched: the download failed, or it exceeds the attachment limit of {max, number} bytes',
+  noMessageAttachments: 'This message has no attachments',
+  attachmentOutOfRange: 'Attachment index out of range. The total number of attachments is {count, number}.',
+  noAttachmentUrl: 'The OneBot implementation gave no download URL. The attachment may have expired.',
+  attachmentNotFetched: 'The download failed or the attachment exceeds the on-demand limit of {max, number} bytes',
   notSentFrom: 'Not sent from message {from} onward',
   unconfirmedMessage: 'message {n}',
   unconfirmedFile: 'file {name}',

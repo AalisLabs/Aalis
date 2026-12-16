@@ -227,6 +227,18 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
   });
 });
 
+/** 按会话判定取用权限的 OneBot 工具 */
+const ONEBOT_TAKE = [
+  'onebot_get_session_history',
+  'onebot_get_msg',
+  'onebot_download_attachment',
+  'onebot_get_forward_msg',
+  'onebot_get_essence_msg_list',
+  'onebot_get_group_notice',
+  'onebot_get_group_files',
+  'onebot_download_group_file',
+];
+
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
   it('会话之间传话：范围内（本会话树与同一个场所）1 级、不确认，范围外只有 owner（往对方会话里送消息是操作，对方那一轮的回复交回本会话是读）', async () => {
     expect(pick(await policiesOf(subagent), ['session_send'])).toEqual({
@@ -234,18 +246,10 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('读历史的两个 1 级；取消息、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
+  it('读历史的两个 1 级；取消息与附件、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), ['session_get_history']),
-      ...pick(await policiesOf(toolOnebot, {}, onebotOnline), [
-        'onebot_get_session_history',
-        'onebot_get_msg',
-        'onebot_get_forward_msg',
-        'onebot_get_essence_msg_list',
-        'onebot_get_group_notice',
-        'onebot_get_group_files',
-        'onebot_download_group_file',
-      ]),
+      ...pick(await policiesOf(toolOnebot, {}, onebotOnline), ONEBOT_TAKE),
       ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
       ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
       ...pick(await policiesOf(fileReader), ['read_uploaded_file']),
@@ -254,6 +258,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       session_get_history: ['owner', 1],
       onebot_get_session_history: ['owner', 1],
       onebot_get_msg: ['owner', 0],
+      onebot_download_attachment: ['owner', 0],
       onebot_get_forward_msg: ['owner', 0],
       onebot_get_essence_msg_list: ['owner', 0],
       onebot_get_group_notice: ['owner', 0],
@@ -321,6 +326,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
         {
           onebot_get_session_history: { target_type: 'group', target_id: '1' },
           onebot_get_msg: { message_id: '1' },
+          onebot_download_attachment: { message_id: '1' },
           onebot_get_forward_msg: { id: '1' },
           onebot_recall_self: { group_id: '1' },
           onebot_get_essence_msg_list: { group_id: '1' },
@@ -383,16 +389,6 @@ describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本�
     'onebot_get_stranger_info',
     'onebot_resolve_session_id',
   ];
-  /** 取别的会话的东西的七个（见上一组） */
-  const TAKE = [
-    'onebot_get_session_history',
-    'onebot_get_msg',
-    'onebot_get_forward_msg',
-    'onebot_get_essence_msg_list',
-    'onebot_get_group_notice',
-    'onebot_get_group_files',
-    'onebot_download_group_file',
-  ];
 
   it('群管范围内 0 级、范围外 2 级；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、撤回自己与查资料的两行都是 0 级；都不声明确认', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
@@ -406,7 +402,7 @@ describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本�
 
   it('其余 11 个（列全部的、只给消息 id 的、机器人账号自己的人际关系与处理申请）0 级、不确认，不判', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
-    const judged = new Set([...ADMIN, ...NOTICE, ...OPERATE, ...READ, ...TAKE]);
+    const judged = new Set([...ADMIN, ...NOTICE, ...OPERATE, ...READ, ...ONEBOT_TAKE]);
     const rest = [...onebot].filter(([name]) => name.startsWith('onebot_') && !judged.has(name));
     expect(rest).toHaveLength(11);
     for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
@@ -526,6 +522,7 @@ describe('声明了 touches 的工具', () => {
         onebot_get_group_files: session,
         onebot_get_group_notice: session,
         onebot_get_msg: session,
+        onebot_download_attachment: session,
         onebot_get_session_history: session,
         onebot_recall_self: ['session:read', 'session:operate'],
         onebot_send_group_notice: operate,
