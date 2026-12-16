@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 
@@ -9,6 +10,11 @@ const notFound = (uri: string) => Object.assign(new Error(`ENOENT: ${uri}`), { c
 const sizeOf = (value: string | Uint8Array) =>
   typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength;
 
+/** 内存替身从自己的 readFile 取字节，保留各自的读取记录和时序。 */
+export async function memoryReadStream(this: Pick<StorageService, 'readFile' | 'stat'>, uri: string) {
+  return { stream: Readable.from([await this.readFile(uri)]), stat: await this.stat(uri) };
+}
+
 /**
  * 内存 storage（不分根，按完整 URI 存）：读写、列目录、stat、按前缀删目录；不存在的一律抛 ENOENT。
  * 目录不单独存，有文件在它下面就算存在。给了数据目录 `dataDir` 时另认 `data:/` 的地址换成本机路径
@@ -17,6 +23,7 @@ const sizeOf = (value: string | Uint8Array) =>
 export function memoryStorage(files: MemoryFiles, dataDir?: string): StorageService {
   const under = (uri: string) => `${uri.replace(/\/+$/, '')}/`;
   return {
+    createReadStream: memoryReadStream,
     async readFile(uri: string, encoding?: BufferEncoding) {
       const value = files.get(uri);
       if (value === undefined) throw notFound(uri);

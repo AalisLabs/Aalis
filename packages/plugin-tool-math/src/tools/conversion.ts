@@ -202,7 +202,8 @@ export function registerConversionTools(tools: BoundTools): void {
         if (typeof from !== 'string' || typeof to !== 'string') throw new Error('单位必须为字符串');
         // 温度特殊处理
         if (isTemperature(from) && isTemperature(to)) {
-          const result = convertTemperature(value, from, to);
+          const celsius = from === 'F' ? ((value - 32) * 5) / 9 : from === 'K' ? value - 273.15 : value;
+          const result = to === 'F' ? (celsius * 9) / 5 + 32 : to === 'K' ? celsius + 273.15 : celsius;
           return resultJson({ value, from, to, result });
         }
 
@@ -234,35 +235,6 @@ export function registerConversionTools(tools: BoundTools): void {
 
 function isTemperature(unit: string): boolean {
   return ['C', 'F', 'K'].includes(unit);
-}
-
-function convertTemperature(value: number, from: string, to: string): number {
-  // 先转为 Celsius
-  let celsius: number;
-  switch (from) {
-    case 'C':
-      celsius = value;
-      break;
-    case 'F':
-      celsius = ((value - 32) * 5) / 9;
-      break;
-    case 'K':
-      celsius = value - 273.15;
-      break;
-    default:
-      throw new Error(`未知温度单位: ${from}`);
-  }
-  // 从 Celsius 转出
-  switch (to) {
-    case 'C':
-      return celsius;
-    case 'F':
-      return (celsius * 9) / 5 + 32;
-    case 'K':
-      return celsius + 273.15;
-    default:
-      throw new Error(`未知温度单位: ${to}`);
-  }
 }
 
 function findCategory(unit: string): { key: string; cat: UnitCategory } | null {

@@ -115,7 +115,7 @@ describe('Excel 区域工具限规模', () => {
     expect(sheet().getCell('C3').font.bold).toBe(true);
   });
 
-  it('两角写反的区域（B3:A2）三个工具都按同一块区域 A2:B3 处理；列宽、行高设在它的左上角', async () => {
+  it('两角写反的区域（B3:A2）三个工具都按同一块区域 A2:B3 处理，列宽和行高作用于整个区域', async () => {
     const { tool, docId, sheet } = await workbook();
     await callWithin(1000, tool('excel_set_style'), {
       docId,
@@ -125,9 +125,9 @@ describe('Excel 区域工具限规模', () => {
       rowHeight: 30,
     });
     expect(sheet().getColumn('A').width).toBe(20);
-    expect(sheet().getColumn('B').width).toBeUndefined();
+    expect(sheet().getColumn('B').width).toBe(20);
     expect(sheet().getRow(2).height).toBe(30);
-    expect(sheet().getRow(3).height).toBeUndefined();
+    expect(sheet().getRow(3).height).toBe(30);
     await callWithin(1000, tool('excel_set_validation'), { docId, range: 'B3:A2', type: 'list', values: ['a', 'b'] });
     for (const address of ['A2', 'B2', 'A3', 'B3']) {
       expect(sheet().getCell(address).font).toMatchObject({ bold: true });

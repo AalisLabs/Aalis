@@ -152,7 +152,7 @@ describe('零网络（真浏览器）', () => {
     const renderer = new OfflineRenderer({
       sandbox: false,
       idleShutdownSec: 0,
-      logger: { debug: () => {}, info: () => {}, warn: () => {} },
+      logger: { info: () => {}, warn: () => {} },
     });
     try {
       await renderer.renderPng({

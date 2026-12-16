@@ -6,7 +6,8 @@ interface DocSession {
   id: string;
   type: DocType;
   filename: string;
-  /** 底层文档对象（docx.Document / ExcelJS.Workbook / pptxgen） */
+  saving?: boolean;
+  /** 编辑状态，Word 的正文与元数据在保存时组装成文档 */
   doc: unknown;
 }
 
@@ -25,8 +26,22 @@ export class DocSessionManager {
     return id;
   }
 
-  remove(id: string): boolean {
-    return this.sessions.delete(id);
+  /** 从序列化到落盘独占文档，保存失败时释放占用，保留文档。 */
+  beginSave(id: string, type: DocType) {
+    const session = this.require(id, type);
+    session.saving = true;
+    return {
+      id,
+      doc: session.doc,
+      filename: session.filename,
+      [Symbol.dispose]() {
+        session.saving = false;
+      },
+    };
+  }
+
+  remove(id: string): void {
+    this.sessions.delete(id);
   }
 
   /** 清空所有会话（插件卸载/热重载时由 onDispose 调用）。 */
@@ -42,6 +57,7 @@ export class DocSessionManager {
     if (expectedType && session.type !== expectedType) {
       throw new Error(`文档类型不匹配: 期望 ${expectedType}，实际 ${session.type}`);
     }
+    if (session.saving) throw new Error('文档正在保存，不能编辑或重复保存');
     return session;
   }
 }

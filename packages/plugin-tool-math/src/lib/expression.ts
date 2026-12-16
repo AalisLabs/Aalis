@@ -61,7 +61,10 @@ const FUNCTIONS_2: Record<string, (a: number, b: number) => number> = {
   min: Math.min,
   atan2: Math.atan2,
   hypot: Math.hypot,
-  mod: (a: number, b: number) => ((a % b) + b) % b, // 正取模
+  mod: (a, b) => {
+    const r = a % b;
+    return r !== 0 && Math.sign(r) !== Math.sign(b) ? r + b : r;
+  },
   gcd: (a, b) => gcd(...integerArgs('gcd', a, b)),
   lcm: (a, b) => Number(lcm(integerArgs('lcm', a, b), MAX_EXACT)),
   comb: (n, k) => Number(combination(...integerArgs('comb', n, k), MAX_EXACT)),
@@ -385,7 +388,7 @@ class Parser {
  * 空串与长度检查作用在原式上，词法分析只做一次；每次调用在同一组 token 上重新求值。
  */
 export function compileExpression(expression: string, varNames: readonly string[]): (...values: number[]) => number {
-  if (!expression?.trim()) throw new Error('表达式为空');
+  if (!expression.trim()) throw new Error('表达式为空');
   if (expression.length > 1000) throw new Error('表达式过长（最大 1000 字符）');
 
   const tokens = tokenize(expression);
@@ -402,10 +405,6 @@ export function compileExpression(expression: string, varNames: readonly string[
     if (!Number.isFinite(result)) throw new Error('计算结果不是有限数');
     return result;
   };
-}
-
-export function safeEval(expression: string): number {
-  return compileExpression(expression, [])();
 }
 
 /** 获取所有支持的函数/常量列表 */

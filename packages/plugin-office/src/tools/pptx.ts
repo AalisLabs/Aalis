@@ -3,7 +3,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -352,7 +352,7 @@ export function registerPptTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = String(args.filename || 'presentation.pptx');
+      const filename = documentPath(args.filename);
       const pptx = new PptxGenJS();
       if (args.title) pptx.title = String(args.title);
       if (args.author) pptx.author = String(args.author);
@@ -583,6 +583,7 @@ export function registerPptTools(
         h: 3.75,
       });
 
+      sessions.require(String(args.docId));
       slide.addImage({
         data: `${format.mime};base64,${buffer.toString('base64')}`,
         ...bounds,
@@ -800,18 +801,20 @@ export function registerPptTools(
         tableRows.push(row.map(cell => ({ text: cell == null ? '' : String(cell) })));
       }
 
+      // 每行按一行文字加上下各 0.05 英寸的默认内边距估算，表头也占一行。
+      const fontSize = args.fontSize ? Number(args.fontSize) : 12;
       const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, undefined, {
         x: 0.5,
         y: 1,
         w: 9,
-        h: 5,
+        h: tableRows.length * (fontSize / 72 + 0.1),
       });
 
       slide.addTable(tableRows, {
         x: bounds.x,
         y: bounds.y,
         w: bounds.w,
-        fontSize: args.fontSize ? Number(args.fontSize) : 12,
+        fontSize,
         border: { type: 'solid', pt: 0.5, color: 'CCCCCC' },
       });
 
@@ -982,7 +985,7 @@ export function registerPptTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      const session = sessions.require(String(args.docId), 'pptx');
+      using session = sessions.beginSave(String(args.docId), 'pptx');
       const state = session.doc as PptState;
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
       const path = await saveLocal(local, callCtx, session.filename, buffer, args.filename);

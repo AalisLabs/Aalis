@@ -22,10 +22,10 @@ export function registerBaseConvertTools(tools: BoundTools): void {
             // 位运算
             bitwiseOp: {
               type: 'string',
-              description: '位运算: AND, OR, XOR, NOT, SHL, SHR',
+              description: '32 位运算，操作数为 -2147483648 至 4294967295，结果为有符号整数',
               enum: ['AND', 'OR', 'XOR', 'NOT', 'SHL', 'SHR'],
             },
-            value2: { type: 'string', description: '第二个操作数 / 移位位数' },
+            value2: { type: 'string', description: '第二个操作数或移位位数（0–31）' },
           },
           required: ['operation', 'value'],
         },
@@ -67,7 +67,7 @@ export function registerBaseConvertTools(tools: BoundTools): void {
 
           case 'bitwise': {
             const { bitwiseOp } = args;
-            const a = parseInteger(value, fromBase);
+            const a = bitOperand(value, fromBase);
             if (bitwiseOp === 'NOT') {
               const result = ~a;
               return JSON.stringify({
@@ -77,7 +77,9 @@ export function registerBaseConvertTools(tools: BoundTools): void {
               });
             }
 
-            const b = parseInteger(args.value2, fromBase);
+            const b = bitOperand(args.value2, fromBase);
+            if ((bitwiseOp === 'SHL' || bitwiseOp === 'SHR') && (b < 0 || b > 31))
+              throw new Error('移位位数必须在 0–31 之间');
             let result: number;
             let symbol: string;
             switch (bitwiseOp) {
@@ -159,5 +161,11 @@ function parseInteger(input: unknown, base: number) {
   const value = Number.parseInt(input, base);
   if (!Number.isSafeInteger(value) || [...input.replace(/^[+-]/, '')].some(ch => Number.parseInt(ch, 36) >= base))
     throw new Error('数位无效或超出安全整数范围');
+  return value;
+}
+
+function bitOperand(input: unknown, base: number) {
+  const value = parseInteger(input, base);
+  if (value < -0x80000000 || value > 0xffffffff) throw new Error('位运算只支持 32 位整数');
   return value;
 }

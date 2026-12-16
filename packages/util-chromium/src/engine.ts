@@ -38,7 +38,7 @@ export interface OfflineRendererOptions {
   idleShutdownSec?: number;
   /** 加载、等字体、量高、截图各步的时限；缺省 15000。单条 CDP 命令的时限取它的两倍 */
   stepTimeoutMs?: number;
-  logger: { debug(m: string): void; info(m: string): void; warn(m: string): void };
+  logger: { info(m: string): void; warn(m: string): void };
 }
 
 export interface RenderResource {
@@ -268,7 +268,7 @@ export class OfflineRenderer {
       }
     }, this.idleShutdownMs);
     // 不阻止进程退出
-    (this.idleTimer as unknown as { unref?: () => void }).unref?.();
+    this.idleTimer.unref();
   }
 
   /** 新建上下文、开页面、加载入口并量好截图范围，执行 fn 后关掉上下文；步骤超时时关掉这一代浏览器。 */

@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { listFunctions, safeEval } from '../lib/expression.js';
+import { compileExpression, listFunctions } from '../lib/expression.js';
 
 export function registerEvaluateTools(tools: BoundTools): void {
   const funcs = listFunctions();
@@ -33,7 +33,7 @@ export function registerEvaluateTools(tools: BoundTools): void {
       const expr = args.expression;
       if (typeof expr !== 'string') return JSON.stringify({ error: '表达式必须为字符串' });
       try {
-        const result = safeEval(expr);
+        const result = compileExpression(expr, [])();
         return JSON.stringify({
           expression: expr,
           result,

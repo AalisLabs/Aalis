@@ -6,16 +6,27 @@ import { registerPdfTools } from '../../packages/plugin-office/src/tools/pdf.js'
 import { registerPptTools } from '../../packages/plugin-office/src/tools/pptx.js';
 import { registerExcelTools } from '../../packages/plugin-office/src/tools/xlsx.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { png } from '../fixtures/file-heads.js';
 import { callWithin } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
+import { deferred } from '../helpers/deferred.js';
 
-async function start(kind = 'excel') {
+async function start(kind = 'excel', filename: unknown = 'original.xlsx', approve = async () => {}) {
   const writes: string[] = [];
   let saved: Buffer;
   const local = {
-    reach: { forCall: async () => ({ at: (name: string) => name, require: async () => ({ allowed: true }) }) },
+    reach: {
+      forCall: async () => ({
+        at: (name: string) => name,
+        require: async () => {
+          await approve();
+          return { allowed: true };
+        },
+      }),
+    },
     storage: {
       local: () => ({
+        readFile: async () => Buffer.from(png()),
         writeFile: async (path: string, data: Buffer) => {
           saved = data;
           writes.push(path);
@@ -36,7 +47,7 @@ async function start(kind = 'excel') {
     if (!spec) throw new Error(name);
     return callWithin(3000, spec, args);
   };
-  const { docId } = await call(`${kind}_create`, { filename: 'original.xlsx' });
+  const { docId } = await call(`${kind}_create`, { filename });
   const doc = sessions.require(String(docId)).doc;
   const cell = (addr: string) =>
     (
@@ -98,11 +109,13 @@ it('已有边框的格子设置 none 应去掉边框', async () => {
   await run('set_style', { range: 'A1', border: 'none' });
   expect((cell('A1') as { border?: { top?: { style?: string } } }).border?.top?.style).toBeUndefined();
 });
-it('包含文本的条件格式应当用文本规则', async () => {
-  const { run, doc } = await start();
-  await run('set_conditional_format', { range: 'A1', rule: 'containsText', values: ['abc'] });
-  const wb = doc as { worksheets: { conditionalFormattings: { rules: unknown[] }[] }[] };
-  expect(wb.worksheets[0].conditionalFormattings[0].rules[0]).toMatchObject({ type: 'containsText', text: 'abc' });
+it('包含文本的条件格式按左上角引用单元格，公式字符串里的双引号写两次', async () => {
+  const { run, xml } = await start();
+  await run('set_conditional_format', { range: '$b$2:B4', rule: 'containsText', values: ['a"b"c'] });
+  await run('save', {});
+  const sheet = xml(/sheet1\.xml$/).replaceAll('&quot;', '"');
+  expect(sheet).toContain('type="containsText"');
+  expect(sheet).toContain('<formula>NOT(ISERROR(SEARCH("a""b""c",B2)))</formula>');
 });
 it.each([
   { w: -4 },
@@ -235,4 +248,122 @@ it('写入数字与布尔值时单元格保留原类型', async () => {
   const { run, cell } = await start();
   await run('set_cells', { data: [[0, false]] });
   expect([cell('A1').value, cell('B1').value]).toEqual([0, false]);
+});
+
+it('区域样式修改范围内的每一行和每一列', async () => {
+  const { run, doc } = await start();
+  await run('set_style', { range: 'D4:B2', columnWidth: 22, rowHeight: 31 });
+  await run('set_style', { range: 'B2', font: { bold: true } });
+  const sheet = (
+    doc as { worksheets: { getColumn(n: number): { width: number }; getRow(n: number): { height: number } }[] }
+  ).worksheets[0];
+  expect([2, 3, 4].map(n => [sheet.getColumn(n).width, sheet.getRow(n).height])).toEqual([
+    [22, 31],
+    [22, 31],
+    [22, 31],
+  ]);
+  expect(sheet.getColumn(5).width).toBeUndefined();
+  expect(sheet.getRow(5).height).toBeUndefined();
+});
+it('表格后项无法写入时保留原值，不写入表头与首行', async () => {
+  const { run, cell } = await start();
+  await run('set_cells', { data: [['原值']] });
+  await expect(run('set_cells', { headers: ['表头'], data: [[2], ['首列', { toString: 0 }]] })).rejects.toThrow();
+  await expect(run('set_cells', { headers: ['表头', null], data: [] })).rejects.toThrow();
+  expect([cell('A1').value, cell('A2').value, cell('A3').value]).toEqual(['原值', null, null]);
+  expect((await run('set_cells', { headers: ['表头'], data: [[], [null]] })).message).toContain('3 行');
+});
+it('列表后项类型错误时不追加首项', async () => {
+  const { run, doc } = await start('doc');
+  const { state } = doc as { state: { sections: unknown[] } };
+  const before = state.sections.length;
+  await expect(run('add_list', { items: ['首项', null] })).rejects.toThrow();
+  await expect(run('add_list', { items: '非法列表' })).rejects.toThrow(/数组/);
+  await run('add_list', { items: ['第一行\r\n第二行'] });
+  expect(state.sections).toHaveLength(before + 1);
+});
+it.each([
+  ['excel', 'set_cells', { data: [['迟到']] }],
+  ['ppt', 'add_slide', {}],
+  ['doc', 'add_list', { items: ['迟到'] }],
+  ['pdf', 'add_page', {}],
+] as const)('保存 %s 等待许可期间拒绝编辑与重复保存，成功后释放会话', async (kind, op, args) => {
+  const entered = deferred(),
+    release = deferred();
+  const { run, writes } = await start(kind, 'sample', async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  if (kind === 'ppt') await run('add_slide', {});
+  const saving = run('save', {});
+  await entered.promise;
+  try {
+    await expect(run(op, args)).rejects.toThrow(/保存/);
+    await expect(run('save', {})).rejects.toThrow(/保存/);
+  } finally {
+    release.resolve();
+    await saving;
+  }
+  expect(writes).toEqual(['sample']);
+  await expect(run(op, args)).rejects.toThrow(/不存在/);
+});
+it.each(['XFE1', 'A0', 'A1:B1048577', 'A1:B1:C1', ['A1']])('条件格式拒绝非法区域 %s 且不留下规则', async range => {
+  const { run, xml } = await start();
+  await expect(run('set_conditional_format', { range, rule: 'greaterThan', values: [1] })).rejects.toThrow(/地址|区域/);
+  await run('set_conditional_format', { range: 'A1:XFD1048576', rule: 'greaterThan', values: [2] });
+  await run('save', {});
+  const sheet = xml(/sheet1\.xml$/);
+  expect(sheet).toContain('sqref="A1:XFD1048576"');
+  expect(sheet.match(/<cfRule /g)).toHaveLength(1);
+});
+it('幻灯片短表保留指定位置，含表头的多行表按高度向上移', async () => {
+  const { run, xml } = await start('ppt');
+  await run('add_slide', {});
+  const { position } = await run('add_table', { rows: [['A']], y: 4 });
+  expect(position).toMatchObject({ y: 4 });
+  const tall = await run('add_table', { headers: ['标题'], rows: Array(9).fill(['A']), y: 4 });
+  expect((tall.position as { y: number }).y).toBeCloseTo(5.63 - 10 * (12 / 72 + 0.1));
+  const large = await run('add_table', { rows: [['A'], ['B']], fontSize: 60, y: 4 });
+  expect((large.position as { y: number }).y).toBeLessThan(4);
+  await run('save', {});
+  const savedY = Number(xml(/slides\/slide1\.xml$/).match(/<p:xfrm><a:off x="\d+" y="(\d+)"/)?.[1]) / 914400;
+  expect(savedY).toBe(4);
+});
+it.each(['doc', 'excel', 'ppt', 'pdf'])('创建 %s 拒绝空白和非字符串文件名', async kind => {
+  for (const name of ['', '  ', ['file'], null]) await expect(start(kind, name)).rejects.toThrow(/路径/);
+});
+
+it.each(['doc', 'ppt'])('保存 %s 后才读完的图片不能追加到已释放的文档', async kind => {
+  const entered = deferred(),
+    release = deferred();
+  let first = true;
+  const { run } = await start(kind, 'sample', async () => {
+    if (first) {
+      first = false;
+      entered.resolve();
+      await release.promise;
+    }
+  });
+  if (kind === 'ppt') await run('add_slide', {});
+  const insert = run('add_image', { source: 'sample.png' });
+  await entered.promise;
+  await run('save', {});
+  release.resolve();
+  await expect(insert).rejects.toThrow(/不存在/);
+});
+it('嵌入字体期间开始保存，写入 PDF 的文字不能报成功', async () => {
+  const { run } = await start('pdf');
+  const edit = run('add_text', { text: 'text' });
+  const saving = run('save', {});
+  await expect(edit).rejects.toThrow(/保存/);
+  await saving;
+});
+
+it('表格只给表头加粗，空值写为空文本', async () => {
+  const { run, doc, cell } = await start();
+  await run('set_cells', { headers: ['表头'], data: [[null]] });
+  const sheet = (doc as { worksheets: { getRow(n: number): { font?: { bold?: boolean } } }[] }).worksheets[0];
+  expect(sheet.getRow(1).font?.bold).toBe(true);
+  expect(sheet.getRow(2).font?.bold).toBeUndefined();
+  expect(cell('A2').value).toBe('');
 });

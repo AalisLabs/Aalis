@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ChromeInstallRun, installBundledChrome } from '../../packages/util-chromium/src/index.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 下载 puppeteer 自带的 Chrome：命令行装进缓存根下本次新建的临时目录（经 PUPPETEER_CACHE_DIR），装完整目录改名到
@@ -143,6 +144,54 @@ describe('下载自带的 Chrome', () => {
     };
     await installBundledChrome(raced);
     expect(await readFile(exe, 'utf8')).toBe('zz-other');
+    expect(await readdir(state.cacheDir)).toEqual(['chrome']);
+  });
+
+  it.each([false, true])('两个实例同时发布同一版本只装一次且保留双方的别名，目标已存在 %s', async installed => {
+    const { run, exe } = setup('stable');
+    if (installed) await installBundledChrome(setup().run);
+    const firstReady = deferred();
+    const secondReady = deferred();
+    const first = installBundledChrome(async request => {
+      const out = await run(request);
+      firstReady.resolve();
+      await secondReady.promise;
+      return out;
+    });
+    await Promise.race([firstReady.promise, first]);
+    const second = installBundledChrome(request =>
+      setup('beta')
+        .run(request)
+        .finally(() => secondReady.resolve()),
+    );
+    await Promise.all([first, second]);
+    expect(state.renames).toBe(3); // 一次安装和两次别名表发布
+    expect(await readFile(exe, 'utf8')).toBe('zz-chrome');
+    expect(JSON.parse(await readFile(join(state.cacheDir, 'chrome', '.metadata'), 'utf8')).aliases).toEqual({
+      stable: '1.2.3',
+      beta: '1.2.3',
+    });
+  });
+
+  it('安装锁一直被占用时，等待最多 15 秒，保留改名和清理的时间', async () => {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const root = join(state.cacheDir, 'chrome');
+    await mkdir(root);
+    using lock = new DatabaseSync(join(root, '.aalis-install.lock'));
+    lock.exec('BEGIN IMMEDIATE');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    const { run, exe } = setup();
+    let settled = false;
+    const pending = installBundledChrome(run).finally(() => {
+      settled = true;
+    });
+    const failed = expect(pending).rejects.toMatchObject({ errcode: 5 });
+    while (!settled && !vi.getTimerCount()) await new Promise(resolve => setImmediate(resolve));
+    const start = Date.now();
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(Date.now() - start).toBe(15_000);
+    expect(await exists(exe)).toBe(false);
     expect(await readdir(state.cacheDir)).toEqual(['chrome']);
   });
 

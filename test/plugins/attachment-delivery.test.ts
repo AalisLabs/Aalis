@@ -256,8 +256,12 @@ it('用户手动关闭窗口后页面编号失效，页面列表随即刷新', a
 });
 it('链接上限为零不应返回链接', async () => {
   const { call } = await setup(browser);
-  const sample = { innerText: '样本链接', href: url };
-  vi.stubGlobal('document', { querySelectorAll: () => [sample], body: { innerText: '' } });
+  class Anchor {
+    innerText = '样本链接';
+    href = url;
+  }
+  vi.stubGlobal('HTMLAnchorElement', Anchor);
+  vi.stubGlobal('document', { querySelectorAll: () => [new Anchor()], body: { innerText: '' } });
   try {
     newPage.mockResolvedValueOnce({ ...page(), evaluate: async (fn: (n?: number) => unknown, n?: number) => fn(n) });
     const { pageId } = await call('browser_navigate', { url });

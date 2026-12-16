@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { assertMatrix, finite, readOperation, resultJson } from '../lib/numeric.js';
+import { assertMatrix, columnTolerance, finite, pivotIndex, readOperation, resultJson } from '../lib/numeric.js';
 export function registerEquationTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -63,14 +63,15 @@ export function registerEquationTools(tools: BoundTools): void {
             const disc = b * b - 4 * a * c;
             const equation = `${a}x² + ${b}x + ${c} = 0`;
             if (disc > 0) {
-              const sqrtD = Math.sqrt(disc);
-              return resultJson({
-                equation,
-                discriminant: disc,
-                x1: (-b + sqrtD) / (2 * a),
-                x2: (-b - sqrtD) / (2 * a),
-                type: '两个不等实根',
-              });
+              // 同号相加得到绝对值较大的根，另一根由根的乘积求出。
+              const negative = b < 0;
+              const sqrt = Math.sqrt(disc);
+              const q = -0.5 * (b + (negative ? -sqrt : sqrt));
+              const large = q / a;
+              const small = c / q;
+              const x1 = negative ? large : small;
+              const x2 = negative ? small : large;
+              return resultJson({ equation, discriminant: disc, x1, x2, type: '两个不等实根' });
             }
             if (disc === 0) {
               return resultJson({
@@ -183,12 +184,8 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
   // 前向消元
   let pivotRow = 0;
   for (let col = 0; col < n && pivotRow < m; col++) {
-    // 选主元
-    let maxRow = pivotRow;
-    for (let row = pivotRow + 1; row < m; row++) {
-      if (Math.abs(a[row][col]) > Math.abs(a[maxRow][col])) maxRow = row;
-    }
-    if (finite(a[maxRow][col]) === 0) continue;
+    const maxRow = pivotIndex(a, augmented, pivotRow, col);
+    if (maxRow < 0) continue;
     [a[pivotRow], a[maxRow]] = [a[maxRow], a[pivotRow]];
 
     // 消元
@@ -205,8 +202,9 @@ function solveLinearSystem(augmented: number[][]): { solution?: number[]; type: 
   // 回代检查
   const rank = pivotRow;
   // 检查是否有矛盾行（0 0 ... 0 | non-zero）
+  const tolerance = columnTolerance(augmented, n);
   for (let row = rank; row < m; row++) {
-    if (finite(a[row][n]) !== 0) {
+    if (Math.abs(finite(a[row][n])) > tolerance) {
       return { type: '无解（矛盾方程）' };
     }
   }

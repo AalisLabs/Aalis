@@ -6,8 +6,8 @@ import { formatImageSection, recognizeImages } from '../../packages/plugin-file-
 // ════════════════════════════════════════════════════════════
 
 describe('recognizeImages', () => {
-  it('逐张识别、保持顺序、trim（并发 1）', async () => {
-    const out = await recognizeImages(['a', 'b'], async u => `desc-${u} `, { maxImages: 10, concurrency: 1 });
+  it('逐张识别、保持顺序、trim', async () => {
+    const out = await recognizeImages(['a', 'b'], async u => `desc-${u} `, { maxImages: 10 });
     expect(out).toEqual(['desc-a', 'desc-b']);
   });
 
@@ -31,7 +31,7 @@ describe('recognizeImages', () => {
         if (u === 'b') throw new Error('vision down');
         return `d-${u}`;
       },
-      { maxImages: 10, concurrency: 1 },
+      { maxImages: 10 },
     );
     expect(out).toEqual(['d-a', 'd-c']);
   });
@@ -39,12 +39,11 @@ describe('recognizeImages', () => {
   it('空/空白描述被丢弃', async () => {
     const out = await recognizeImages(['a', 'b', 'c'], async u => (u === 'b' ? '   ' : `d-${u}`), {
       maxImages: 10,
-      concurrency: 1,
     });
     expect(out).toEqual(['d-a', 'd-c']);
   });
 
-  it('并发执行（concurrency>1 时多张同时在飞）+ 保序', async () => {
+  it('最多同时识别三张，结果按输入顺序排列', async () => {
     let active = 0;
     let peak = 0;
     const out = await recognizeImages(
@@ -56,10 +55,10 @@ describe('recognizeImages', () => {
         active--;
         return `d-${u}`;
       },
-      { maxImages: 10, concurrency: 3 },
+      { maxImages: 10 },
     );
     expect(out).toEqual(['d-a', 'd-b', 'd-c', 'd-d']); // 保序
-    expect(peak).toBeGreaterThanOrEqual(2); // 确有并发
+    expect(peak).toBe(3);
   });
 
   /** 识别替身：slow 一直不回、只在收到的信号断开时按中止原因落定，记下它收到的信号；其余即回描述 */
@@ -77,29 +76,27 @@ describe('recognizeImages', () => {
 
   it('整体超时：在飞的识别收到的信号到时断开，返回已完成的部分，之后不再开始新的识别', async () => {
     const { describe, signals } = stallingSlow();
-    const out = await recognizeImages(['fast', 'slow', 'later'], describe, {
+    const out = await recognizeImages(['fast', 'slow', 'slow', 'slow', 'later'], describe, {
       maxImages: 10,
-      concurrency: 1,
       timeoutMs: 50,
     });
-    expect(signals[0]?.aborted).toBe(true);
+    expect(signals.map(s => s?.aborted)).toEqual([true, true, true]);
     expect(out).toEqual(['d-fast']);
-    expect(describe).toHaveBeenCalledTimes(2);
+    expect(describe).toHaveBeenCalledTimes(4);
   });
 
   it('调用方的信号断开：在飞的识别随之停下，返回已完成的部分，之后不再开始新的识别', async () => {
     const { describe, signals } = stallingSlow();
     const ac = new AbortController();
-    const pending = recognizeImages(['fast', 'slow', 'later'], describe, {
+    const pending = recognizeImages(['fast', 'slow', 'slow', 'slow', 'later'], describe, {
       maxImages: 10,
-      concurrency: 1,
       signal: ac.signal,
     });
-    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    await vi.waitFor(() => expect(signals).toHaveLength(3));
     ac.abort();
-    expect(signals[0]?.aborted).toBe(true);
+    expect(signals.map(s => s?.aborted)).toEqual([true, true, true]);
     expect(await pending).toEqual(['d-fast']);
-    expect(describe).toHaveBeenCalledTimes(2);
+    expect(describe).toHaveBeenCalledTimes(4);
   });
 });
 

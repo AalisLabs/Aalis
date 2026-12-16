@@ -30,7 +30,15 @@ import { attachmentRef, attachmentScopeOf, media, sessionAttachments } from '@aa
 import { memory } from '@aalis/api-memory';
 import { type ReachService, reach } from '@aalis/api-reach';
 import { type AccessVerdict, sessionManager } from '@aalis/api-session-manager';
-import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl, localCall, storage } from '@aalis/api-storage';
+import {
+  isHostAbsolutePath,
+  isStorageNotFound,
+  isStorageUri,
+  isWebUrl,
+  localCall,
+  readLocalFileWithin,
+  storage,
+} from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, logger, optional } from '@aalis/core';
@@ -51,7 +59,7 @@ const OUT_OF_SCOPE =
 const HISTORY_LIMIT = 200;
 /** 插件名：也是本机文件的拷贝在会话附件元信息里记的来历 */
 const NAME = '@aalis/plugin-image-sender';
-/** 本机文件拷成会话附件时整份读进内存，按这个上限先拒 */
+/** 本机文件按大小预检，读取期间按实际字节数限量 */
 const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
 /** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
 const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
@@ -111,7 +119,7 @@ function registerImageSender(caps: Caps): void {
    * 附件不在时抛错
    */
   async function copyLocal(
-    call: Parameters<typeof localCall>[1],
+    call: Parameters<typeof localCall>[1] & { signal?: AbortSignal },
     path: string,
     kind: SendKind,
     sessionId: string,
@@ -120,8 +128,10 @@ function registerImageSender(caps: Caps): void {
     const target = local.credential.at(path);
     const files = await local.open([{ effect: 'read', path: target }]);
     const { size } = await files.stat(target);
-    if (size > LOCAL_MAX_BYTES) return { ok: false, error: `文件太大（${size} 字节），本机文件最多发 100 MiB` };
-    const bytes = (await files.readFile(target)) as Buffer<ArrayBuffer>;
+    const bytes = size > LOCAL_MAX_BYTES ? size : await readLocalFileWithin(files, target, LOCAL_MAX_BYTES);
+    if (typeof bytes === 'number')
+      return { ok: false, error: `文件太大（至少 ${bytes} 字节），本机文件最多发 100 MiB` };
+    call.signal?.throwIfAborted();
     const head = bytes.subarray(0, FILE_HEAD_BYTES);
     const rejection = headRejection(head, kind);
     if (rejection) return { ok: false, error: rejection };
@@ -144,7 +154,7 @@ function registerImageSender(caps: Caps): void {
     }
   });
 
-  // 核对会话附件能否按 kind 发送：只读文件头（读不出就是不存在），媒体按 kind 核对格式，不符时交回拒发说明。发的是存储地址，
+  // 核对会话附件能否按 kind 发送：只读文件头，媒体按 kind 核对格式，不符时交回拒发说明。发的是存储地址，
   // 送达形态由平台适配器决定：onebot 读回内容内联，超过内联上限时再核对一次文件头才交宿主路径；预先换成 file:// 的话，适配器
   // 落不了盘的大文件只能原样透传、无从核对
   async function storageMediaRejection(uri: string, kind: SendKind): Promise<string | undefined> {
@@ -342,6 +352,7 @@ function registerImageSender(caps: Caps): void {
           turnId: callCtx.turnId,
           callId: callCtx.callId,
         };
+        callCtx.signal?.throwIfAborted();
         await events.use.emit('outbound:message', outgoing);
         if (!outgoing.delivery) return JSON.stringify({ error: '没有目标适配器确认附件发送，请勿声称已发出' });
         const result = await awaitDelivery(outgoing.delivery, callCtx.signal);

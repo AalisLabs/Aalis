@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { assertMatrix, finite, readOperation, resultJson, vector } from '../lib/numeric.js';
+import { assertMatrix, finite, readOperation, resultJson, vector, vectorLength } from '../lib/numeric.js';
 export function registerGeometryTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -135,8 +135,9 @@ export function registerGeometryTools(tools: BoundTools): void {
             const r = finite(args.radius),
               h = finite(args.height);
             if (r <= 0 || h <= 0) return JSON.stringify({ error: '半径和高度必须为正数' });
-            const slant = finite(args.slantHeight, Math.hypot(r, h));
-            if (slant <= 0) throw new Error('斜高须为正数');
+            const slant = Math.hypot(r, h);
+            if (Math.abs(finite(args.slantHeight, slant) - slant) > slant * Number.EPSILON * 4)
+              throw new Error('斜高与半径、高不满足勾股定理');
             return resultJson({
               volume: (1 / 3) * Math.PI * r * r * h,
               slantHeight: slant,
@@ -149,13 +150,14 @@ export function registerGeometryTools(tools: BoundTools): void {
             const pts = args.points as number[][];
             assertMatrix(pts);
             if (pts.length < 3 || pts[0].length !== 2) return JSON.stringify({ error: '至少需要 3 个顶点' });
-            // Shoelace 公式
+            // 以首个顶点为原点，避免两个大坐标的乘积相减丢失面积。
+            const [x, y] = pts[0];
             let area = 0;
             const n = pts.length;
-            for (let i = 0; i < n; i++) {
-              const j = (i + 1) % n;
-              area += pts[i][0] * pts[j][1];
-              area -= pts[j][0] * pts[i][1];
+            for (let i = 1; i < n - 1; i++) {
+              const [ax, ay] = pts[i],
+                [bx, by] = pts[i + 1];
+              area += (ax - x) * (by - y) - (bx - x) * (ay - y);
             }
             area = Math.abs(area) / 2;
             // 周长
@@ -173,8 +175,8 @@ export function registerGeometryTools(tools: BoundTools): void {
             if (v1.length !== v2.length) {
               return JSON.stringify({ error: '需要维度相同的 vector1 和 vector2' });
             }
-            const m1 = finite(Math.hypot(...v1)),
-              m2 = finite(Math.hypot(...v2));
+            const m1 = vectorLength(v1),
+              m2 = vectorLength(v2);
             if (m1 === 0 || m2 === 0) return JSON.stringify({ error: '向量模不能为零' });
             const dot = v1.reduce((sum, x, i) => sum + (x / m1) * (v2[i] / m2), 0);
             const cosA = Math.max(-1, Math.min(1, dot));

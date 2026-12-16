@@ -60,7 +60,6 @@ function compute(args: Record<string, unknown>): string {
         const result = math.rationalize(expr, {}, true) as {
           expression: MathNode;
           variables: string[];
-          coefficients: number[];
         };
         return JSON.stringify({
           expression: expr,

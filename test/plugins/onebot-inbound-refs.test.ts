@@ -25,6 +25,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { WebSocketServer, type WsSocket } from '../fixtures/onebot-ws.js';
 import { roomsDouble } from '../fixtures/rooms.js';
@@ -77,6 +78,7 @@ function memStorage(files: Map<string, Buffer>, reads: string[]) {
     return f;
   };
   return {
+    createReadStream: memoryReadStream,
     async stat(uri: string) {
       reads.push(uri);
       return { size: get(uri).byteLength, isDirectory: false };

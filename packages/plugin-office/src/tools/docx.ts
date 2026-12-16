@@ -23,7 +23,7 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, loadImage, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -32,6 +32,11 @@ const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 
   GIF: 'gif',
   BMP: 'bmp',
 };
+
+interface WordDocument {
+  state: DocState;
+  meta: Record<string, unknown>;
+}
 
 interface DocState {
   sections: SectionChildren[];
@@ -104,8 +109,7 @@ type DocPresetName = keyof typeof DOC_PRESETS;
  * 修复 agent 传 "第一行\n第二行" 时 Word 渲染为同一行的问题。
  */
 function splitTextToRuns(text: string, runOpts: Omit<IRunOptions, 'text' | 'break'>): TextRun[] {
-  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const lines = normalized.split('\n');
+  const lines = text.split(/\r\n?|\n/);
   return lines.map(
     (line, i) =>
       new TextRun({
@@ -140,6 +144,10 @@ export function registerDocxTools(
   network: Pick<Network, 'fetchUntrusted'>,
   author: string,
 ) {
+  function documentOf(id: unknown) {
+    return sessions.require(String(id), 'docx').doc as WordDocument;
+  }
+
   // ---- doc_create ----
   tools.register({
     definition: {
@@ -174,7 +182,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = String(args.filename || 'document.docx');
+      const filename = documentPath(args.filename);
       const presetName = args.preset ? (String(args.preset) as DocPresetName) : undefined;
       const preset = presetName && presetName in DOC_PRESETS ? DOC_PRESETS[presetName] : undefined;
       const state: DocState = {
@@ -191,7 +199,7 @@ export function registerDocxTools(
         title: args.title ? String(args.title) : undefined,
         author: args.author ? String(args.author) : undefined,
       };
-      const docId = sessions.create('docx', filename, { state, meta });
+      const docId = sessions.create('docx', filename, { state, meta } satisfies WordDocument);
       return JSON.stringify({
         docId,
         filename,
@@ -222,7 +230,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       const level = headingMap[String(args.level || '1')] || HeadingLevel.HEADING_1;
       const para = new Paragraph({
         heading: level,
@@ -297,7 +305,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       const runs: TextRun[] = [];
 
       const defaultFontOpt = state.styles.defaultFontFamily ? { name: state.styles.defaultFontFamily } : undefined;
@@ -387,7 +395,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       const headers = (args.headers as string[] | undefined) || [];
       const rows = args.rows as string[][];
       const headerBold = args.headerBold !== false;
@@ -456,7 +464,7 @@ export function registerDocxTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:read', 'local:network'],
     async handler(args, callCtx) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      documentOf(args.docId);
       const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
@@ -467,7 +475,7 @@ export function registerDocxTools(
         alignment: args.alignment ? alignMap[String(args.alignment)] : AlignmentType.CENTER,
         children: [new ImageRun({ data: buffer, transformation: { width, height }, type: imgType })],
       });
-      state.sections.push(para);
+      documentOf(args.docId).state.sections.push(para);
       return JSON.stringify({ success: true, message: `图片已添加 (${width}×${height})` });
     },
   });
@@ -493,8 +501,10 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
-      const items = args.items as string[];
+      const { state } = documentOf(args.docId);
+      const { items } = args;
+      if (!Array.isArray(items) || !items.every(item => typeof item === 'string'))
+        throw new Error('列表项必须是字符串数组');
       const ordered = !!args.ordered;
       const level = Number(args.level || 0);
       const reference = ordered ? 'aalis-ordered-list' : 'aalis-unordered-list';
@@ -532,7 +542,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       state.sections.push(new Paragraph({ children: [new PageBreak()] }));
       return JSON.stringify({ success: true, message: '分页符已插入' });
     },
@@ -558,7 +568,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       const title = String(args.title || '目录');
       state.sections.push(
         new Paragraph({
@@ -599,10 +609,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const internal = sessions.require(String(args.docId), 'docx').doc as {
-        state: DocState;
-        meta: Record<string, unknown>;
-      };
+      const internal = documentOf(args.docId);
       // 存储 header/footer 信息，在 save 时构建
       internal.meta.headerText = args.header ? String(args.header) : undefined;
       internal.meta.footerText = args.footer ? String(args.footer) : undefined;
@@ -643,7 +650,7 @@ export function registerDocxTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
+      const { state } = documentOf(args.docId);
       if (args.defaultFont) state.styles.defaultFontFamily = String(args.defaultFont);
       if (args.defaultFontSize) state.styles.defaultFontSize = Number(args.defaultFontSize);
       if (args.defaultColor) state.styles.defaultColor = String(args.defaultColor);
@@ -671,8 +678,8 @@ export function registerDocxTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      const session = sessions.require(String(args.docId), 'docx');
-      const { state, meta } = session.doc as { state: DocState; meta: Record<string, unknown> };
+      using session = sessions.beginSave(String(args.docId), 'docx');
+      const { state, meta } = session.doc as WordDocument;
 
       // 构建 header/footer
       const headers: Record<string, Header> = {};

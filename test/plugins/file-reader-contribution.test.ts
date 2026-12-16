@@ -36,6 +36,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryReadStream } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
@@ -60,7 +61,7 @@ const FIXED_TIME = '2026-01-01T00:00:00.000Z';
 /** 网络服务的配置：关掉只放行公网地址，只为连本机的上游桩 */
 const LOCAL_UPSTREAM = { policy: { blockPrivate: false } };
 
-/** 最小内存 storage：只实现 file-reader 与会话附件实际调用的 list/stat/readFile/writeFile/delete；reads 记下读过的地址。 */
+/** 最小内存 storage：只实现 file-reader 与会话附件实际调用的 list/stat/readFile/createReadStream/writeFile/delete；reads 记下读过的地址。 */
 function createMemoryStorage(): StorageService & { reads: string[] } {
   const files = new Map<string, Buffer>();
   const reads: string[] = [];
@@ -130,9 +131,7 @@ function createMemoryStorage(): StorageService & { reads: string[] } {
     async mkdir(): Promise<string> {
       throw new Error('测试桩不支持 mkdir');
     },
-    async createReadStream(): Promise<never> {
-      throw new Error('测试桩不支持 createReadStream');
-    },
+    createReadStream: memoryReadStream,
   };
 }
 

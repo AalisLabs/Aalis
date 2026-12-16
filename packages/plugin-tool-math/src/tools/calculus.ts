@@ -11,6 +11,13 @@ const MAX_INTEGRAL_N = 1_000_000;
  */
 const TIME_BUDGET_MS = 2000;
 
+// 用二的幂保持两边等距。步长至少跨过相邻浮点数，函数值有界时不随大自变量无限放大采样范围。
+function differenceStep(x: number, fx: number, bits: number) {
+  const scale = Math.max(1, Math.min(Math.abs(x), Math.sqrt(Math.abs(fx))));
+  const minStep = Math.abs(x) * Number.EPSILON * 4;
+  return 2 ** Math.ceil(Math.log2(Math.max(minStep, scale * 2 ** -bits)));
+}
+
 export function registerCalculusTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -62,15 +69,16 @@ export function registerCalculusTools(tools: BoundTools): void {
             const xVal = finite(args.x);
             const order = finite(args.order, 1);
             if (order === 1) {
-              const h = 1e-7;
+              const h = differenceStep(xVal, evalFn(xVal), 17);
               // 五点差分公式 (更精确)
               const d =
-                (-evalFn(xVal + 2 * h) + 8 * evalFn(xVal + h) - 8 * evalFn(xVal - h) + evalFn(xVal - 2 * h)) / (12 * h);
+                (8 * (evalFn(xVal + h) - evalFn(xVal - h)) - (evalFn(xVal + 2 * h) - evalFn(xVal - 2 * h))) / (12 * h);
               return resultJson({ expression: expr, x: xVal, derivative: d, order: 1 });
             }
             if (order === 2) {
-              const h = 1e-5;
-              const d2 = (evalFn(xVal + h) - 2 * evalFn(xVal) + evalFn(xVal - h)) / (h * h);
+              const fx = evalFn(xVal);
+              const h = differenceStep(xVal, fx, 13);
+              const d2 = (evalFn(xVal + h) - 2 * fx + evalFn(xVal - h)) / (h * h);
               return resultJson({ expression: expr, x: xVal, derivative: d2, order: 2 });
             }
             return JSON.stringify({ error: '仅支持 1 阶和 2 阶导数' });
@@ -114,10 +122,10 @@ export function registerCalculusTools(tools: BoundTools): void {
             const rootResult = (root: number, iterations: number, f_root: number) =>
               resultJson({ expression: expr, method, root, iterations, f_root });
             let x = finite(args.x, 0);
-            const h = 1e-8;
             for (let i = 0; i < 1000; i++) {
               const fx = evalFn(x);
               if (fx === 0) return rootResult(x, i, fx);
+              const h = differenceStep(x, fx, 17);
               const dfx = finite((evalFn(x + h) - evalFn(x - h)) / (2 * h));
               if (dfx === 0) {
                 return JSON.stringify({ error: '导数为零，牛顿法无法继续。试试 bisection 方法或换一个初始点' });

@@ -78,7 +78,7 @@ function makeRenderer(sandbox: boolean) {
   const renderer = new OfflineRenderer({
     sandbox,
     idleShutdownSec: 0,
-    logger: { debug: () => {}, info: () => {}, warn },
+    logger: { info: () => {}, warn },
   });
   renderers.push(renderer);
   return { renderer, warn };
@@ -152,7 +152,7 @@ describe('沙箱', () => {
       sandbox: false,
       executablePath: process.execPath,
       idleShutdownSec: 0,
-      logger: { debug: () => {}, info: () => {}, warn: () => {} },
+      logger: { info: () => {}, warn: () => {} },
     });
     renderers.push(broken);
     await expect(broken.renderPng(req)).rejects.toBeInstanceOf(RenderUnavailableError);

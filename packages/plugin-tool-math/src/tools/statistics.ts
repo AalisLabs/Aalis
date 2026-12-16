@@ -111,8 +111,12 @@ function median(sorted: number[]): number {
 
 function mode(data: number[]): number[] {
   const freq = new Map<number, number>();
-  for (const v of data) freq.set(v, (freq.get(v) ?? 0) + 1);
-  const maxFreq = Math.max(...freq.values());
+  let maxFreq = 0;
+  for (const v of data) {
+    const count = (freq.get(v) ?? 0) + 1;
+    freq.set(v, count);
+    maxFreq = Math.max(maxFreq, count);
+  }
   return [...freq.entries()].filter(([, f]) => f === maxFreq).map(([v]) => v);
 }
 

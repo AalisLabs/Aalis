@@ -29,6 +29,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
@@ -97,26 +98,7 @@ async function boot() {
   await registerHubs(app);
   provideGateway(app);
   const host = app.bind({ provide, events, hooks, messageArchive });
-  const files = new Map<string, Buffer>();
-  const read = (uri: string) => {
-    const f = files.get(uri);
-    if (!f) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
-    return f;
-  };
-  const store = {
-    async stat(uri: string) {
-      return { size: read(uri).byteLength, isDirectory: false };
-    },
-    async readFile(uri: string) {
-      return read(uri);
-    },
-    async writeFile(uri: string, d: Uint8Array | string) {
-      files.set(uri, Buffer.from(d));
-    },
-    async list() {
-      return { entries: [] };
-    },
-  } as never;
+  const store = memoryStorage(new Map());
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {} as never);

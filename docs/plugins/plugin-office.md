@@ -49,7 +49,7 @@ export default definePlugin({
 
 四类全部启用时共注册 38 个工具（Word 11、Excel 10、PowerPoint 12、PDF 5），均归入 `office` 工具组。
 
-Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联网交 [触及](plugin-reach.md) 的判定（会话的联网设置开着的在范围内，关着的要问），没放行不下载；放行了经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图的本机来源、保存的文件名与 `pdf_convert` 的路径与文件工具同一做法：绝对路径，或相对会话当前目录的路径（新建文档时给的文件名在保存时才接当前目录）；读图按读、保存按写、`pdf_convert` 读输入与写输出目录（连同命令本身与出沙箱的申请）一起交 [触及](plugin-reach.md) 的判定，过了经存储的本机文件视图读写（保存进检查点），结果里的路径是真实路径。这几个工具声明 `touches`（插图的 `doc_add_image`、`ppt_add_image` 是 `local:read` 与 `local:network`，保存是 `local:write`，`pdf_convert` 是 `local:exec`、`local:read`、`local:write` 与 `local:network`），门槛是 owner、要碰的都在范围内（档位许可）时 0 级。四个保存工具（`doc_save`、`excel_save`、`ppt_save`、`pdf_save`）可另给 `filename` 指定存到哪（写法同新建文档时的文件名，同样按写交判定），不给时存到新建文档时给的位置。判定没过的保存抛出原因，文档会话留着，可以再存，也可以换个位置存。
+Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联网交 [触及](plugin-reach.md) 的判定（会话的联网设置开着的在范围内，关着的要问），没放行不下载；放行了经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图的本机来源、保存的文件名与 `pdf_convert` 的路径与文件工具同一做法：绝对路径，或相对会话当前目录的路径（新建文档时给的文件名在保存时才接当前目录）；读图按读、保存按写、`pdf_convert` 读输入、写输出目录和目标文件（连同命令本身与出沙箱的申请）一起交 [触及](plugin-reach.md) 的判定，过了经存储的本机文件视图读写（保存进检查点），结果里的路径是真实路径。这几个工具声明 `touches`（插图的 `doc_add_image`、`ppt_add_image` 是 `local:read` 与 `local:network`，保存是 `local:write`，`pdf_convert` 是 `local:exec`、`local:read`、`local:write` 与 `local:network`），门槛是 owner、要碰的都在范围内（档位许可）时 0 级。创建工具要求 `filename` 为非空白字符串。四个保存工具（`doc_save`、`excel_save`、`ppt_save`、`pdf_save`）可另给 `filename` 指定存到哪（写法同新建文档时的文件名，同样按写交判定），不给时存到新建文档时给的位置。判定没过的保存抛出原因，文档会话留着，可以再存，也可以换个位置存。
 
 ### Word (docx)
 
@@ -59,24 +59,24 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片先按联
 
 创建工作簿，添加工作表，批量写入单元格，合并单元格，设置公式、样式、数据验证、条件格式，保存到本机。`excel_add_chart` 不会实际嵌入图表（ExcelJS 不支持），只返回失败提示，并建议改用 `ppt_add_chart`。
 
-逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。`excel_set_validation` 的区域最多到 `XFC` 列：ExcelJS 保存时要取数据验证区域右边一列，设到最后一列 `XFD` 的工作簿保存不了，这样的区域报错、不改工作簿。`excel_set_formula` 的单元格地址与区域同一写法、同一行列上限。
+逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。`excel_set_validation` 的区域最多到 `XFC` 列：ExcelJS 保存时要取数据验证区域右边一列，设到最后一列 `XFD` 的工作簿保存不了，这样的区域报错、不改工作簿。`excel_set_formula` 和 `excel_set_conditional_format` 的地址沿用相同写法和行列上限。条件格式只记录区域，不受逐格处理的数量限制。区域样式中的列宽和行高作用于范围内的每一列和每一行。
 
 往工作簿里写格的五个工具（`excel_set_cells`、`excel_merge_cells`、`excel_set_formula`、`excel_set_style`、`excel_set_validation`）另按整本的格数把关，挡单次上限挡不住的一次次累积：从 A1 起算，每张表从第 1 行数到最后一行，每行从 A 列数到这一行最后一格，空着的格也算、空行算一格，各张表合计最多 1000000 格；写入后超过的报错、不改工作簿，已有的格再写不另算。ExcelJS 保存时就是这样逐行逐格走过去的，空着的也要走：只在 `XFD` 列写几万格，保存也要走遍它们左边的空格。
 
 ### PowerPoint (pptx)
 
-创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内），定义自定义母版，保存到本机。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
+创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内，表格按含表头的行数和字号估算高度），定义自定义母版，保存到本机。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
 
 ### PDF
 
 两条路径：
 
 - `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 用 pdf-lib 直接生成简单文本 PDF，标准字体只支持 ASCII/Latin 字符。
-- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来，转出的 PDF 不进检查点（命令的改动不能回滚）；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，自己不设超时（隔离档另有触及给的时长上限，见 [sandbox 服务](../services/sandbox.md)），中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
+- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来。目标 PDF 取输入路径的文件名（输入是链接时取链接名），扩展名换为 `.pdf`。转换命令把 PDF 写入本次独用的会话临时目录。工具确认进程正常退出且产物带 PDF 文件头后，才通过本机文件视图写入目标，写入时沿用保存工具的检查点规则；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，自己不设超时（隔离档另有触及给的时长上限，见 [sandbox 服务](../services/sandbox.md)），中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
 
 ## 共享 docId
 
-每个文档通过 `docId` 标识。会话保存在插件内存中：最多 50 个，超出时逐出最久未操作的；超过 30 分钟未操作即失效；调用对应的 `*_save` 后释放；插件卸载或重载时清空。父任务创建文档得到 `docId` 后，可以把它交给子任务继续编辑同一文档；子任务里不保存，所有子任务完成后由派发方调用保存工具。
+每个文档通过 `docId` 标识。会话保存在插件内存中：最多 50 个，超出时逐出最久未操作的；超过 30 分钟未操作即失效；保存期间拒绝同一文档的编辑和重复保存，保存成功后释放；插件卸载或重载时清空。父任务创建文档得到 `docId` 后，可以把它交给子任务继续编辑同一文档；子任务里不保存，所有子任务完成后由派发方调用保存工具。
 
 ## 配置校验
 

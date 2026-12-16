@@ -1,7 +1,7 @@
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -40,19 +40,17 @@ function parseAddr(addr: string): { row: number; col: number } {
   return { col, row };
 }
 
-/**
- * 解析区域 "A1:D4"，没有冒号的是只有一格的区域，多于一个冒号的抛错；两角写反的（"D4:A1"）交出同一块区域，start 是左上角、
- * end 是右下角。格数超过单次上限时抛错：逐格设置的（`set`）可以分批，报错让分批处理；合并（`merge`）要一整块合成，分批合出来
- * 是几块小的，报错不提分批
- */
-function parseRange(
-  range: string,
-  use: 'set' | 'merge',
-): { start: { row: number; col: number }; end: { row: number; col: number } } {
-  const [first, last = first, ...extra] = range.split(':');
+/** 区域可以只写一格。条件格式只记录区域，校验两端地址即可。 */
+function rangeEnds(range: string) {
+  const [first, last, ...extra] = range.split(':');
   if (extra.length > 0) throw new Error(`无效的区域: ${range}`);
   const a = parseAddr(first);
-  const b = parseAddr(last);
+  return { a, b: last === undefined ? a : parseAddr(last) };
+}
+
+/** 逐格操作先取左上角和右下角，再限制格数。设置可以分批，合并必须整块执行。 */
+function parseRange(range: string, use: 'set' | 'merge') {
+  const { a, b } = rangeEnds(range);
   const start = { row: Math.min(a.row, b.row), col: Math.min(a.col, b.col) };
   const end = { row: Math.max(a.row, b.row), col: Math.max(a.col, b.col) };
   const cells = (end.row - start.row + 1) * (end.col - start.col + 1);
@@ -119,7 +117,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const filename = String(args.filename || 'workbook.xlsx');
+      const filename = documentPath(args.filename);
       const wb = new ExcelJS.Workbook();
       if (args.author) wb.creator = String(args.author);
       wb.created = new Date();
@@ -203,32 +201,25 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         throw new Error('起始行列必须是有效的正整数');
       if (!Array.isArray(data) || !data.every(Array.isArray) || (headers !== undefined && !Array.isArray(headers)))
         throw new Error('表头须为数组，数据须为二维数组');
-      let row = startRow;
-      // 表头单占一行，数据从下一行起，各行从 startCol 起写
-      const lastCols = (headers ? [headers, ...data] : data).map(cells => cells.length && startCol + cells.length - 1);
+      if (headers && !headers.every(h => typeof h === 'string')) throw new Error('表头必须是字符串数组');
+      const rows = headers ? [headers, ...data] : data;
+      const lastCols = rows.map(cells => cells.length && startCol + cells.length - 1);
       if (lastCols.some(col => col > MAX_COL)) throw new Error('写入超出最后一列 XFD');
-      checkWorkbookSize(wb, ws, row, lastCols);
+      checkWorkbookSize(wb, ws, startRow, lastCols);
 
-      if (headers) {
-        const headerRow = ws.getRow(row);
-        headers.forEach((h, i) => {
-          headerRow.getCell(startCol + i).value = h;
+      // 任一单元格转换失败时，表头与前面的行也不能写入。
+      const values = rows.map(row =>
+        row.map((v: unknown) => (typeof v === 'number' || typeof v === 'boolean' ? v : String(v ?? ''))),
+      );
+      values.forEach((cells, index) => {
+        const row = ws.getRow(startRow + index);
+        cells.forEach((value, i) => {
+          row.getCell(startCol + i).value = value;
         });
-        headerRow.font = { bold: true };
-        row++;
-      }
+        if (headers && index === 0) row.font = { bold: true };
+      });
 
-      for (const rowData of data) {
-        const wsRow = ws.getRow(row);
-        rowData.forEach((val, i) => {
-          const cell = wsRow.getCell(startCol + i);
-          if (typeof val === 'number' || typeof val === 'boolean') cell.value = val;
-          else cell.value = val == null ? '' : String(val);
-        });
-        row++;
-      }
-
-      return JSON.stringify({ success: true, message: `已写入 ${headers ? data.length + 1 : data.length} 行数据` });
+      return JSON.stringify({ success: true, message: `已写入 ${lastCols.length} 行数据` });
     },
   });
 
@@ -395,8 +386,14 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
         }
       }
 
-      if (args.columnWidth) ws.getColumn(s.col).width = Number(args.columnWidth);
-      if (args.rowHeight) ws.getRow(s.row).height = Number(args.rowHeight);
+      if (args.columnWidth !== undefined) {
+        const width = Number(args.columnWidth);
+        for (let c = s.col; c <= e.col; c++) ws.getColumn(c).width = width;
+      }
+      if (args.rowHeight !== undefined) {
+        const height = Number(args.rowHeight);
+        for (let r = s.row; r <= e.row; r++) ws.getRow(r).height = height;
+      }
 
       return JSON.stringify({ success: true, message: `样式已应用到 ${rangeStr}` });
     },
@@ -542,9 +539,11 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     async handler(args) {
       const { ws } = worksheet(args);
 
+      if (typeof args.range !== 'string') throw new Error('区域必须是字符串');
+      rangeEnds(args.range);
       const style = args.style as Record<string, unknown> | undefined;
       ws.addConditionalFormatting({
-        ref: String(args.range),
+        ref: args.range.replaceAll('$', '').toUpperCase(),
         rules: [
           {
             priority: 1,
@@ -552,7 +551,8 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
               ? {
                   type: 'containsText' as const,
                   operator: 'containsText' as const,
-                  text: String((args.values as unknown[])[0]),
+                  // 写出时文本直接嵌进 SEARCH 的字符串字面量。
+                  text: String((args.values as unknown[])[0]).replaceAll('"', '""'),
                 }
               : {
                   type: 'cellIs' as const,
@@ -593,7 +593,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      const session = sessions.require(String(args.docId), 'xlsx');
+      using session = sessions.beginSave(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
       const path = await saveLocal(local, callCtx, session.filename, Buffer.from(buffer), args.filename);

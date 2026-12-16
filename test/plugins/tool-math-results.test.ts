@@ -363,3 +363,256 @@ it.each([
 ])('离差平方和溢出时不能把统计量当零交回 %o', async args => {
   expect(await calculate('statistics', args)).toHaveProperty('error');
 });
+
+it('两行成比例的整数矩阵秩为 1', async () => {
+  expect(
+    await calculate('matrix', {
+      operation: 'rank',
+      matrix: [
+        [1, 1],
+        [49, 49],
+      ],
+    }),
+  ).toEqual({ rank: 1 });
+});
+it('重复的方程不能给出唯一解', async () => {
+  const result = await calculate('equation', {
+    operation: 'system_linear',
+    coefficients: [
+      [1, 1, 1],
+      [49, 49, 49],
+    ],
+  });
+  expect(result.type).toContain('无穷多解');
+});
+it('奇异矩阵不能返回逆矩阵', async () => {
+  expect(
+    await calculate('matrix', {
+      operation: 'inverse',
+      matrix: [
+        [49, 1],
+        [98, 2],
+      ],
+    }),
+  ).toMatchObject({ error: expect.stringContaining('不可逆') });
+});
+it('二次方程的小根也要满足原方程', async () => {
+  const { x1, x2 } = await calculate('equation', { operation: 'quadratic', a: 1, b: 1e16, c: 1 });
+  expect(x2).toBe(-1e16);
+  const x = Number(x1);
+  expect(x * x + 1e16 * x + 1).toBeCloseTo(0);
+});
+it('恒等函数在大数处一阶导数是 1', async () => {
+  expect((await calculate('calculus', { operation: 'derivative', expression: 'x', x: 1e12 })).derivative).toBeCloseTo(
+    1,
+  );
+});
+it('取余不应因加一次大除数而把 2 变成 1', async () => {
+  expect((await calculate('eval', { expression: 'mod(2,9007199254740991)' })).result).toBe(2);
+});
+it.each([
+  ['OR', '4294967296', '0'],
+  ['NOT', '-2147483649', '0'],
+  ['AND', '1', '4294967296'],
+  ['XOR', '1', '-2147483649'],
+  ['SHL', '1', '32'],
+  ['SHR', '1', '-1'],
+])('位运算 %s 拒绝超出位宽的操作数或移位数 %s %s', async (bitwiseOp, value, value2) => {
+  expect(await calculate('base_convert', { operation: 'bitwise', bitwiseOp, value, value2 })).toHaveProperty('error');
+});
+it('位运算接受有符号与无符号的 32 位边界和最大移位数', async () => {
+  const op = { operation: 'bitwise' };
+  expect(
+    await calculate('base_convert', { ...op, bitwiseOp: 'AND', value: '4294967295', value2: '-2147483648' }),
+  ).toMatchObject({ result: -2147483648 });
+  expect(await calculate('base_convert', { ...op, bitwiseOp: 'SHL', value: '1', value2: '31' })).toMatchObject({
+    result: -2147483648,
+  });
+  expect(await calculate('base_convert', { ...op, bitwiseOp: 'SHR', value: '1', value2: '0' })).toMatchObject({
+    result: 1,
+  });
+});
+it('大样本的唯一众数可求', async () => {
+  const data = Array.from({ length: 160000 }, (_, i) => i);
+  data.push(1, 160000);
+  expect(await calculate('statistics', { operation: 'mode', data })).toEqual({ mode: [1] });
+});
+it('大向量的无穷范数可求', async () => {
+  expect(await calculate('matrix', { operation: 'norm', vector: new Array(160000).fill(1) })).toMatchObject({
+    linf_norm: 1,
+  });
+});
+it('大向量的直角可求', async () => {
+  const a = new Array(160000).fill(0),
+    b = a.slice();
+  a[0] = 1;
+  b[1] = 1;
+  expect(await calculate('geometry', { operation: 'angle_between_vectors', vector1: a, vector2: b })).toMatchObject({
+    degrees: 90,
+  });
+});
+it('直圆锥斜高不能比垂直高度还短', async () => {
+  expect(await calculate('geometry', { operation: 'cone', radius: 3, height: 4, slantHeight: 1 })).toHaveProperty(
+    'error',
+  );
+});
+it('平移不改变单位正方形面积', async () => {
+  const n = 100000000;
+  const points = [
+    [n, n],
+    [n + 1, n],
+    [n + 1, n + 1],
+    [n, n + 1],
+  ];
+  expect(await calculate('geometry', { operation: 'polygon_area', points })).toMatchObject({ area: 1 });
+});
+
+it('消元消去成比例的整数行，保留独立的微小列与矛盾的常数列', async () => {
+  expect(
+    await calculate('matrix', {
+      operation: 'determinant',
+      matrix: [
+        [1, 1, 0],
+        [49, 49, 0],
+        [0, 0, 1],
+      ],
+    }),
+  ).toEqual({ determinant: 0 });
+  expect(
+    await calculate('matrix', {
+      operation: 'rank',
+      matrix: [
+        [1e-25, 0],
+        [0, 1e8],
+      ],
+    }),
+  ).toEqual({ rank: 2 });
+  expect(
+    await calculate('equation', {
+      operation: 'system_linear',
+      coefficients: [
+        [1, 1, 1],
+        [49, 49, 50],
+      ],
+    }),
+  ).toMatchObject({ type: expect.stringContaining('无解') });
+  expect(
+    await calculate('equation', {
+      operation: 'system_linear',
+      coefficients: [
+        [1, 1e20],
+        [2, 2e20],
+      ],
+    }),
+  ).toMatchObject({ solution: [1e20] });
+});
+it('负的一次项系数与零常数项也能保留二次方程的两个根', async () => {
+  const args = { operation: 'quadratic', a: 1, b: -1e16 };
+  expect(await calculate('equation', { ...args, c: 1 })).toMatchObject({ x1: 1e16, x2: 1e-16 });
+  expect(await calculate('equation', { ...args, c: 0 })).toMatchObject({ x1: 1e16, x2: 0 });
+});
+it('负的大数处能算二阶导数，牛顿法在大数起点也能求根', async () => {
+  expect(
+    (await calculate('calculus', { operation: 'derivative', expression: 'x^2', order: 2, x: -1e12 })).derivative,
+  ).toBeCloseTo(2, 5);
+  expect((await calculate('calculus', { operation: 'find_root', expression: 'x-3', x: 1e12 })).root).toBeCloseTo(3);
+});
+it.each([
+  ['mod(-2,9007199254740991)', 9007199254740989],
+  ['mod(2,-7)', -5],
+  ['mod(-2,-7)', -2],
+  ['mod(0,7)', 0],
+])('取模保留除数的符号 %s', async (expression, result) => {
+  expect(await calculate('eval', { expression })).toMatchObject({ result });
+});
+it('直圆锥斜高应满足勾股定理，允许浮点舍入', async () => {
+  const args = { operation: 'cone', radius: 3, height: 4 };
+  expect(await calculate('geometry', { ...args, slantHeight: 6 })).toHaveProperty('error');
+  expect(await calculate('geometry', { ...args, slantHeight: 5 })).toMatchObject({ slantHeight: 5 });
+  const rounded = Math.SQRT2 + Number.EPSILON;
+  expect(await calculate('geometry', { ...args, radius: 1, height: 1, slantHeight: rounded })).toMatchObject({
+    slantHeight: Math.SQRT2,
+  });
+});
+
+it('矩阵运算分别使用对应的维度和结果字段', async () => {
+  const matrix = [
+    [1, 2],
+    [3, 4],
+  ];
+  const run = (operation: string, extra = {}) => calculate('matrix', { operation, matrix, ...extra });
+  expect(await run('transpose')).toEqual({
+    result: [
+      [1, 3],
+      [2, 4],
+    ],
+  });
+  expect(await run('scalar_multiply', { matrix: [...matrix, [5, 6]], scalar: 2 })).toEqual({
+    result: [
+      [2, 4],
+      [6, 8],
+      [10, 12],
+    ],
+  });
+  expect(await run('trace')).toEqual({ trace: 5 });
+  expect(await run('add', { matrix2: matrix })).toEqual({
+    result: [
+      [2, 4],
+      [6, 8],
+    ],
+  });
+  expect(await run('subtract', { matrix2: matrix })).toEqual({
+    result: [
+      [0, 0],
+      [0, 0],
+    ],
+  });
+  expect(await run('multiply', { matrix2: [[1], [0]] })).toEqual({ result: [[1], [3]] });
+  expect(await run('dot_product', { vector: [1, 2], vector2: [2, 1] })).toEqual({ dot_product: 4 });
+  expect(await run('cross_product', { vector: [1, 0, 0], vector2: [0, 1, 0] })).toEqual({ cross_product: [0, 0, 1] });
+  expect(await run('norm', { vector: [-3, 4] })).toEqual({ l1_norm: 7, l2_norm: 5, linf_norm: 4 });
+});
+it.each([
+  ['multiply', { matrix: [[1, 2]], matrix2: [[1]] }, '维度不兼容'],
+  ['add', { matrix: [[1, 2]], matrix2: [[1]] }, '维度不匹配'],
+  ['subtract', { matrix: [[1]], matrix2: [[1], [1]] }, '维度不匹配'],
+  ['add', { matrix: [[1]] }, '需要 matrix 和 matrix2'],
+  ['multiply', { matrix2: [[1]] }, '需要 matrix 和 matrix2'],
+  ['trace', { matrix: [[1, 2]] }, '需要方阵'],
+  ['trace', {}, '需要 matrix'],
+  ['inverse', { matrix: [[1], [1, 2]] }, '矩阵行长度不一致'],
+  ['transpose', {}, '需要 matrix'],
+  ['dot_product', { vector: [1], vector2: [1, 2] }, '向量长度不匹配'],
+  ['cross_product', { vector: [1], vector2: [1, 2, 3] }, '三维向量'],
+  ['cross_product', { vector: [1, 2, 3], vector2: [1] }, '三维向量'],
+])('矩阵运算 %s 拒绝缺失或维度不匹配的操作数 %o', async (operation, args, error) => {
+  expect((await calculate('matrix', { operation, ...args })).error).toContain(error);
+});
+it('整数列表和二元参数分别按最大公约数与最小公倍数的结果类型返回', async () => {
+  expect(await calculate('number_theory', { operation: 'gcd', numbers: [12, 18, 15] })).toEqual({ gcd: 3 });
+  expect(await calculate('number_theory', { operation: 'lcm', n: 4, k: 6 })).toEqual({ lcm: '12' });
+  expect(await calculate('number_theory', { operation: 'lcm', numbers: [1] })).toHaveProperty('error');
+});
+it.each([
+  ['F', 32, 'K', 273.15],
+  ['K', 273.15, 'C', 0],
+  ['C', 0, 'F', 32],
+] as const)('温度从 %s 的 %s 换算到 %s', async (from, value, to, result) => {
+  expect(await calculate('unit_convert', { from, value, to })).toMatchObject({ result });
+});
+it.each([
+  ['C', 'm'],
+  ['m', 'F'],
+])('温度与长度不能互换 %s 转 %s', async (from, to) => {
+  expect(await calculate('unit_convert', { from, value: 1, to })).toHaveProperty('error');
+});
+it('大自变量处的周期函数仍按局部采样求导', async () => {
+  const x = 1e6;
+  expect((await calculate('calculus', { operation: 'derivative', x, expression: 'sin(x)' })).derivative).toBeCloseTo(
+    Math.cos(x),
+    5,
+  );
+  expect(
+    (await calculate('calculus', { operation: 'derivative', x, expression: 'sin(x)', order: 2 })).derivative,
+  ).toBeCloseTo(-Math.sin(x), 5);
+});

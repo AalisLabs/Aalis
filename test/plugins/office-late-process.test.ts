@@ -5,6 +5,7 @@ import { type LocalStat, storage } from '../../packages/api-storage/src/index.js
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { textPdf } from '../fixtures/file-heads.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -36,6 +37,9 @@ describe('office：process 晚于本插件上线', () => {
     const deps = localDeps('/w', {
       stat: async (path: string) => ({ path, isDirectory: false }) as LocalStat,
       mkdir: async (path: string) => path,
+      readFile: async () => textPdf(['sample']),
+      writeFile: async path => path,
+      delete: async path => path,
     });
     host.provide.use(reach, deps.reach);
     host.provide.use(storage, deps.storage as never);

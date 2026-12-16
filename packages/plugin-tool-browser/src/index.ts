@@ -43,7 +43,6 @@ interface PageSlot {
   page: Page;
   /** 打开它的根会话，见 ownerOf；页面开在这个会话的浏览器上下文里 */
   owner: string;
-  url: string;
   title: string;
   lastAccess: number;
   /** 正在这一页上做事、还没停下的调用数，见 usePage；页数到上限时只关它为 0 的页面，见 useOrOpenPage */
@@ -151,6 +150,8 @@ function runBrowserTools(caps: Caps): void {
   const proc = caps.proc.use;
 
   const pages = new Map<string, PageSlot>();
+  // 从页面表摘掉后，到页面或它的上下文真正关闭为止仍占名额。
+  const occupied = new Set<{ owner: string }>();
   /**
    * 各根会话的浏览器上下文：登录态（cookie、localStorage、缓存）归它，它的页面都开在里面。按需建，同一会话并发的首次开页
    * 共用同一次创建；浏览器重启时随页面表一起清掉，在新的浏览器上重建
@@ -160,7 +161,7 @@ function runBrowserTools(caps: Caps): void {
    * 正在开的页面与它所属的根会话：开好之前这个会话被删了（见 session:deleted），不登记。还没登记进页面表的这些页面也算进页数，
    * 见 useOrOpenPage
    */
-  const opening = new Set<{ owner: string; deleted: boolean }>();
+  const opening = new Set<{ owner: string; deleted: boolean; requested: boolean }>();
 
   /**
    * 页面与登录态归打开它的根会话：子会话取根会话，与它共用。会话管理不在、会话不在会话表里（编排、mcp-server 等）时按调用所在的
@@ -201,6 +202,7 @@ function runBrowserTools(caps: Caps): void {
     if (!slot) return false;
     forgetPage(id);
     await slot.page.close();
+    occupied.delete(slot);
     return true;
   }
 
@@ -287,7 +289,7 @@ function runBrowserTools(caps: Caps): void {
           [...pages].map(([id, slot]) => ({
             id,
             title: slot.title || t('untitled'),
-            url: slot.url,
+            url: slot.page.url(),
             lastAccess: slot.lastAccess,
           })),
       },
@@ -336,6 +338,7 @@ function runBrowserTools(caps: Caps): void {
     // 换代时页面表与各会话的上下文一起清：否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
     onRetire: () => {
       pages.clear();
+      occupied.clear();
       contexts.clear();
       browserPage.invalidate();
     },
@@ -421,7 +424,7 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 在调用所在的根会话打开的这个页面上做事（见 usePage）；没有给、不存在或是别的会话打开的，开一个新页面在上面做。取到页面
    * （复用的，或新开、登记进页面表的）与 usePage 记上在用在同一拍里，中间不等待：别的调用为开新页面腾位置时，不会把它当成没有
-   * 调用在用。页数是页面表里的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败或登记进页面表时摘掉。
+   * 调用在用。页数是尚未关闭的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败或登记进页面表时摘掉。
    * 开页中止时，等实际开页失败或关掉迟到的页面再释放名额，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的
    * 页面中最久没访问的那一页（正在开的不在页面表里，算在用），经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已
    * 关掉；挑不出能关的就一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
@@ -443,11 +446,11 @@ function runBrowserTools(caps: Caps): void {
     }
 
     // 所属的根会话先定下：下面要等关页面、启动浏览器、建上下文与开页面，这期间会话可能被删
-    const pending = { owner, deleted: false };
+    const pending = { owner, deleted: false, requested: false };
     let closingLate = false;
     opening.add(pending);
     try {
-      if (pages.size + opening.size > config.maxPages) {
+      if (occupied.size + opening.size > config.maxPages) {
         let oldest: string | null = null;
         let oldestTime = Infinity;
         for (const [k, v] of pages) {
@@ -471,7 +474,10 @@ function runBrowserTools(caps: Caps): void {
       // 会话已删除就不再为它建上下文
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
-      const opened = (await abortable(contextOf(b, pending.owner), signal)).newPage({ type: 'window' });
+      const context = await abortable(contextOf(b, pending.owner), signal);
+      if (pending.deleted) throw new Error('调用所在的会话已删除');
+      pending.requested = true;
+      const opened = context.newPage({ type: 'window' });
       // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
       const page = await abortable(opened, signal).catch((err: unknown) => {
         closingLate = true;
@@ -497,12 +503,18 @@ function runBrowserTools(caps: Caps): void {
       const slot: PageSlot = {
         page,
         owner: pending.owner,
-        url: 'about:blank',
         title: '',
         lastAccess: Date.now(),
         users: 0,
       };
-      page.on('close', () => forgetPage(newId));
+      occupied.add(slot);
+      page.on('close', () => {
+        occupied.delete(slot);
+        forgetPage(newId);
+      });
+      page.on('framenavigated', frame => {
+        if (frame === page.mainFrame()) browserPage.invalidate();
+      });
       pages.set(newId, slot);
       browserPage.invalidate();
       // 不等 work 做完：finally 在登记的同一拍里把它从 opening 摘掉，这一页不会在页面表与 opening 里重复算
@@ -515,9 +527,10 @@ function runBrowserTools(caps: Caps): void {
     }
   }
 
-  async function refreshPageInfo(slot: PageSlot, send: Send) {
-    slot.url = slot.page.url();
-    slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+  async function refreshTitle(slot: PageSlot, send: Send) {
+    slot.title = Array.from(await send('title', () => slot.page.title()))
+      .slice(0, 300)
+      .join(''); // 截断防超长 <title> 夹带注入
   }
 
   const bodyText = () => document.body?.innerText ?? '';
@@ -526,7 +539,10 @@ function runBrowserTools(caps: Caps): void {
 
   function truncate(text: string): string {
     if (text.length <= config.maxContentLength) return text;
-    return `${text.slice(0, config.maxContentLength)}\n... [内容已截断，共 ${text.length} 字符]`;
+    let count = 0,
+      end = 0;
+    for (const char of text) if (++count <= config.maxContentLength) end += char.length;
+    return end === text.length ? text : `${text.slice(0, end)}\n... [内容已截断，共 ${count} 字符]`;
   }
 
   // ── 注册工具分组 ──
@@ -589,15 +605,16 @@ function runBrowserTools(caps: Caps): void {
               );
               await element?.dispose();
             }
-            await refreshPageInfo(slot, send);
+            await refreshTitle(slot, send);
             browserPage.invalidate();
             const text = await send('evaluate', () => slot.page.evaluate(bodyText));
+            const url = slot.page.url();
             return JSON.stringify({
               pageId: id,
               closedPageId,
               title: slot.title,
-              url: slot.url,
-              text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`),
+              url,
+              text: wrapUntrustedContent(truncate(text), `网页 ${url}`),
             });
           },
         );
@@ -646,7 +663,7 @@ function runBrowserTools(caps: Caps): void {
           ),
         );
         slot.lastAccess = Date.now();
-        return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`) });
+        return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.page.url()}`) });
       } catch (err) {
         return failed(err);
       }
@@ -682,11 +699,11 @@ function runBrowserTools(caps: Caps): void {
           await send('bringToFront', () => slot.page.bringToFront());
           await send('click', () => slot.page.click(args.selector as string));
           await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
-          await refreshPageInfo(slot, send);
+          await refreshTitle(slot, send);
         });
         slot.lastAccess = Date.now();
         browserPage.invalidate();
-        return JSON.stringify({ ok: true, url: slot.url, title: slot.title });
+        return JSON.stringify({ ok: true, url: slot.page.url(), title: slot.title });
       } catch (err) {
         return failed(err);
       }
@@ -720,6 +737,9 @@ function runBrowserTools(caps: Caps): void {
       const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
+        for (const key of ['clear', 'submit']) {
+          if (args[key] !== undefined && typeof args[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`);
+        }
         const selector = args.selector as string;
         await usePage(args.pageId as string, slot, callCtx.signal, async send => {
           await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
@@ -738,7 +758,7 @@ function runBrowserTools(caps: Caps): void {
           if (args.submit) {
             await send('press', () => slot.page.keyboard.press('Enter'));
             await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
-            await refreshPageInfo(slot, send);
+            await refreshTitle(slot, send);
             browserPage.invalidate();
           }
         });
@@ -759,7 +779,7 @@ function runBrowserTools(caps: Caps): void {
       function: {
         name: 'browser_screenshot',
         description:
-          '对当前浏览器页面截图。PNG 一律落盘，结果里恒带 ref，可交给看图工具（如有）查看或用 send_attachment 发送；你能看图时截图同时随结果呈现给你。',
+          '对当前浏览器页面截图。存入会话附件后返回 ref，可交给看图工具或 send_attachment。调用方能接收图片时同时返回 PNG。没有会话附件服务或存储失败时，只能返回图片，不带 ref。',
         parameters: {
           type: 'object',
           properties: {
@@ -774,6 +794,13 @@ function runBrowserTools(caps: Caps): void {
     handler: async (args, callCtx) => {
       const slot = ownPage(args.pageId, ownerOf(callCtx.sessionId));
       if (!slot) return JSON.stringify({ error: '页面不存在' });
+      if (args.fullPage !== undefined && typeof args.fullPage !== 'boolean')
+        return JSON.stringify({ error: 'fullPage 必须是布尔值' });
+      // 子会话共享根会话的页面，截图却写进调用所在会话。任一方删除都不再写入。
+      let deleted = false;
+      const unsubscribe = caps.events.use.on('session:deleted', id => {
+        if (id === callCtx.sessionId || id === slot.owner) deleted = true;
+      });
       try {
         // 停下时截图卡住的，照旧由截图时限关掉这一代浏览器：不再等的只是这次调用
         return await usePage(args.pageId as string, slot, callCtx.signal, async send => {
@@ -796,9 +823,11 @@ function runBrowserTools(caps: Caps): void {
             })(),
           );
           callCtx.signal?.throwIfAborted();
+          if (deleted) throw new Error('会话已删除');
           if (!buffer) return JSON.stringify({ error: `未找到元素: ${args.selector}` });
           slot.lastAccess = Date.now();
           const png = Buffer.from(buffer);
+          const url = slot.page.url();
           // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
           // 模型看不到图，还会灌满上下文并落进历史。所以一律先存成调用所在会话的附件拿 URI，
           // 存成功时 content 带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
@@ -814,37 +843,28 @@ function runBrowserTools(caps: Caps): void {
           } catch (err) {
             logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
           }
-          if (storedUri) {
-            const meta = { ok: true, url: slot.url, size: png.length, ref: storedUri };
-            if (callCtx.acceptsImages) {
-              return {
-                content: JSON.stringify({
-                  ...meta,
-                  note: '图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment',
-                }),
-                images: [`data:image/png;base64,${png.toString('base64')}`],
-              };
-            }
+          const meta = { ok: true, url, size: png.length, ref: storedUri };
+          if (!callCtx.acceptsImages) {
+            if (!storedUri) return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
             return JSON.stringify({
               ...meta,
               note: '图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送',
             });
           }
-          if (callCtx.acceptsImages) {
-            return {
-              content: JSON.stringify({
-                ok: true,
-                url: slot.url,
-                size: png.length,
-                note: '截图落盘失败，图仅在本回合随结果呈现；历史中不保留图片本身，需要时重新截图',
-              }),
-              images: [`data:image/png;base64,${png.toString('base64')}`],
-            };
-          }
-          return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
+          return {
+            content: JSON.stringify({
+              ...meta,
+              note: storedUri
+                ? '图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment'
+                : '截图落盘失败，图仅在本回合随结果呈现；历史中不保留图片本身，需要时重新截图',
+            }),
+            images: [`data:image/png;base64,${png.toString('base64')}`],
+          };
         });
       } catch (err) {
         return failed(err);
+      } finally {
+        unsubscribe();
       }
     },
   });
@@ -879,15 +899,21 @@ function runBrowserTools(caps: Caps): void {
           send('evaluate', () =>
             slot.page.evaluate((max: number) => {
               const anchors = Array.from(document.querySelectorAll('a[href]'));
-              return anchors.slice(0, max).map(a => ({
-                text: (a as HTMLAnchorElement).innerText.trim().slice(0, 100),
-                href: (a as HTMLAnchorElement).href,
-              }));
+              return anchors.slice(0, max).map(a => {
+                const html = a instanceof HTMLAnchorElement;
+                const text = html ? a.innerText : a.textContent;
+                return {
+                  text: Array.from((text ?? '').trim())
+                    .slice(0, 100)
+                    .join(''),
+                  href: html ? a.href : a.getAttribute('href'),
+                };
+              });
             }, limit),
           ),
         );
         slot.lastAccess = Date.now();
-        return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.url}`) });
+        return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.page.url()}`) });
       } catch (err) {
         return failed(err);
       }
@@ -929,15 +955,27 @@ function runBrowserTools(caps: Caps): void {
   // 会话删除时摘掉它的页面与上下文，在后台关掉上下文（页面随之关闭），不等关闭落定：浏览器卡住时关闭会一直排着，不能阻塞删除。
   // 页面与上下文记在根会话名下，删子会话不动它们
   caps.events.use.on('session:deleted', sessionId => {
-    for (const pending of opening) if (pending.owner === sessionId) pending.deleted = true;
+    const context = contexts.get(sessionId);
+    for (const pending of opening) {
+      if (pending.owner !== sessionId) continue;
+      pending.deleted = true;
+      // 开页可能先于上下文关闭返回。把名额交给正在关闭的上下文，开页结束时不再释放它。
+      if (context && pending.requested) {
+        opening.delete(pending);
+        occupied.add(pending);
+      }
+    }
+    const closing = context ? [...occupied].filter(slot => slot.owner === sessionId) : [];
     const before = pages.size;
     for (const [id, slot] of pages) if (slot.owner === sessionId) pages.delete(id);
     if (pages.size < before) browserPage.invalidate();
-    const context = contexts.get(sessionId);
     if (!context) return;
     contexts.delete(sessionId);
     context
-      .then(c => c.close())
+      .then(async c => {
+        await c.close();
+        for (const slot of closing) occupied.delete(slot);
+      })
       .catch(err =>
         logger.warn(`关闭已删除会话的浏览器上下文失败: ${err instanceof Error ? err.message : String(err)}`),
       );

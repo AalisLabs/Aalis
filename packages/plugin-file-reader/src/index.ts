@@ -1,3 +1,4 @@
+import { addAbortSignal } from 'node:stream';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
@@ -14,7 +15,7 @@ import {
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
-import { isStorageUri, isWebUrl, storage } from '@aalis/api-storage';
+import { isStorageUri, isWebUrl, readLocalFileWithin, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
@@ -99,8 +100,9 @@ type Extraction = { text: string } | { unreadable: string };
  */
 type Content = { extraction: Extraction } | { parse(signal: AbortSignal | undefined): Promise<Extraction> };
 
+type FileBytes = { bytes: Buffer } | { tooLarge: number | undefined };
 /** 取附件字节的结果：字节，超过大小上限（知道多大时带上），或读不出的原因 */
-type Source = { bytes: Buffer } | { tooLarge: number | undefined } | { unreadable: string };
+type Source = FileBytes | { unreadable: string };
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -190,10 +192,13 @@ async function run(caps: Caps): Promise<void> {
   const nameOf = (file: SessionAttachment): string =>
     sanitizeFileName(file.name ?? file.uri.slice(file.uri.lastIndexOf('/') + 1));
 
-  const fileRef = (ref: string) => attachmentRef(ref.trim().replace(/^ref:/, ''));
+  function fileRef(ref: unknown) {
+    if (typeof ref !== 'string') throw new Error('ref 必须是字符串');
+    return attachmentRef(ref.trim().replace(/^ref:/, ''));
+  }
 
   /** 这个会话自己收到的一份文件：引用规整后在这个会话的附件目录里、种类是文件的；别的没有 */
-  async function ownFile(sessionId: string, ref: string): Promise<SessionAttachment | undefined> {
+  async function ownFile(sessionId: string, ref: unknown): Promise<SessionAttachment | undefined> {
     const uri = fileRef(ref);
     if (!uri?.startsWith(`${sessionAttachmentsUri(sessionId)}/`)) return undefined;
     const file = await attachments.get(uri);
@@ -265,6 +270,20 @@ async function run(caps: Caps): Promise<void> {
 
   // ===== 附件的字节 =====
 
+  async function storedBytes(uri: string, signal: AbortSignal): Promise<FileBytes> {
+    const { size } = await storage.stat(uri);
+    if (size > maxFileSize) return { tooLarge: size };
+    signal.throwIfAborted();
+    const bytes = await readLocalFileWithin(
+      {
+        createReadStream: async path => addAbortSignal(signal, (await storage.createReadStream(path)).stream),
+      },
+      uri,
+      maxFileSize,
+    );
+    return typeof bytes === 'number' ? { tooLarge: undefined } : { bytes };
+  }
+
   /**
    * 按来源取附件的字节：base64 data URL 解码；存储地址（QQ 与会话协议的客户端发来的文件存成会话附件）先看大小，没超上限才读；
    * 网址经网络服务当不可信网址取（按出口策略判目标）。别的来源（file://、本机路径）不读本机文件；没有来源的（实现端没给文件地址）
@@ -278,13 +297,7 @@ async function run(caps: Caps): Promise<void> {
       if (bytes.toString('base64') !== encoded) return { unreadable: 'base64 编码无效' };
       return bytes.length > maxFileSize ? { tooLarge: bytes.length } : { bytes };
     }
-    if (isStorageUri(data)) {
-      const { size } = await storage.stat(data);
-      if (size > maxFileSize) return { tooLarge: size };
-      signal.throwIfAborted();
-      const raw = await storage.readFile(data);
-      return { bytes: typeof raw === 'string' ? Buffer.from(raw, 'utf-8') : raw };
-    }
+    if (isStorageUri(data)) return storedBytes(data, signal);
     if (isWebUrl(data)) return download(data, signal);
     return { unreadable: data ? '附件来源不是存储地址、网址或 base64 的 data URL' : '来源没有给出文件地址' };
   }
@@ -526,7 +539,7 @@ async function run(caps: Caps): Promise<void> {
         throw new Error('maxLength 要是正整数');
       }
       const maxLength = (given as number | undefined) ?? (toolDefaultMaxLength || Number.POSITIVE_INFINITY);
-      const uri = fileRef(String(args.ref));
+      const uri = fileRef(args.ref);
       const take = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : undefined;
       if (!uri || !take) throw new Error(READ_OUT_OF_SCOPE);
       const verdict = await callCtx.approveFor(take);
@@ -539,11 +552,11 @@ async function run(caps: Caps): Promise<void> {
         );
       }
       const name = nameOf(file);
-      const source = await attachmentBytes(uri, lifecycle.use.signal);
+      const signal = lifecycle.use.signal;
+      const source = await storedBytes(uri, callCtx.signal ? AbortSignal.any([signal, callCtx.signal]) : signal);
       if ('tooLarge' in source) {
         throw new Error(`读不了 ${name}：超过大小限制 (> ${(maxFileSize / 1024 / 1024).toFixed(0)}MB)`);
       }
-      if ('unreadable' in source) throw new Error(`读不出 ${name} 的内容：${source.unreadable}`);
       const extraction = await extract(detectFormat(source.bytes), callCtx.signal);
       if ('unreadable' in extraction) throw new Error(`读不出 ${name} 的内容：${extraction.unreadable}`);
       const text = truncateChars(
@@ -601,7 +614,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
-      const ref = String(args.ref);
+      const { ref } = args;
       // 只删这个会话自己收到的文件：别的会话的、这个会话里不是文件的附件一律当作不存在
       const file = await ownFile(callCtx.sessionId, ref);
       if (!file) throw new Error(`文件不存在或已被删除 (${ref})`);
@@ -649,6 +662,8 @@ async function run(caps: Caps): Promise<void> {
       if (signal.aborted) break;
       const att = msg.attachments[i];
       if (att.kind !== 'file') continue;
+      const stored = att.data.startsWith(`${ATTACHMENTS_ROOT}:/`);
+      received ||= stored;
       const fileName = sanitizeFileName(att.name ?? `file-${i}`);
       try {
         const source = await attachmentBytes(att.data, signal);
@@ -668,17 +683,17 @@ async function run(caps: Caps): Promise<void> {
           continue;
         }
 
-        const landed = att.data.startsWith(`${ATTACHMENTS_ROOT}:/`)
-          ? att.data
-          : await attachments.write(
-              msg.sessionId,
-              { kind: 'file', bytes: source.bytes, name: att.name },
-              { from: msg.platform, sender: msg.userId },
-            );
-        received = true;
-        // data 换成附件地址，下游不再带着整份内容，存档的附件清单按 data 记它。按写回这一刻的附件展开：存盘期间
-        // 并发的媒体识别可能已补上 mimeType，展开开头取的 att 会把它丢掉
-        if (landed !== att.data) msg.attachments[i] = { ...msg.attachments[i], data: landed };
+        let landed = att.data;
+        if (!stored) {
+          landed = await attachments.write(
+            msg.sessionId,
+            { kind: 'file', bytes: source.bytes, name: att.name },
+            { from: msg.platform, sender: msg.userId },
+          );
+          received = true;
+          // 存档按 data 记附件地址。展开写回时的附件，保留存盘期间媒体识别补上的 mimeType。
+          msg.attachments[i] = { ...msg.attachments[i], data: landed };
+        }
         const extraction = await extract(detectFormat(source.bytes), signal, inline);
         if (signal.aborted) break;
         own.set(i, buildAttachmentDesc(fileName, source.bytes.length, extraction, inline, landed));

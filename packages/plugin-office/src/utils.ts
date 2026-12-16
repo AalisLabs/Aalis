@@ -25,17 +25,22 @@ export function saveParameters() {
   };
 }
 
+export function documentPath(filename: unknown): string {
+  if (typeof filename !== 'string' || !filename.trim()) throw new Error('保存路径不能为空');
+  return filename;
+}
+
 /** 把文档存到本机：文件名接在当前目录后（绝对路径原样），按写交判定；交回写入的真实路径 */
 export async function saveLocal(
   local: OfficeLocal,
   ctx: ToolCallContext,
   original: string,
   data: Buffer,
-  filename: unknown = original,
+  filename?: unknown,
 ): Promise<string> {
-  if (typeof filename !== 'string' || !filename.trim()) throw new Error('保存路径不能为空');
+  const target = filename === undefined ? original : documentPath(filename);
   const call = await localCall(local, ctx);
-  const path = call.credential.at(filename);
+  const path = call.credential.at(target);
   return (await call.open([{ effect: 'write', path }])).writeFile(path, data);
 }
 

@@ -41,7 +41,7 @@ export default definePlugin({
 | `maxPages` | number | `5` | 最大页面数：同时打开的最大页面数量，不小于 1。到上限时开新页面先关掉最久没访问、没有调用在用的页面；页面都有调用在用时不开新页面（见「页面与登录态的归属」）。 |
 | `executablePath` | string | `''` | Chrome 路径：Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。 |
 | `sandbox` | boolean | `false` | Chromium 沙箱：打开后 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后浏览器无法启动。 |
-| `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数。 |
+| `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数，按 Unicode 码点计。 |
 | `allowedProtocols` | multiselect | `["http","https"]` | 允许的协议：浏览器只允许访问这些协议的 URL。 |
 
 ## 注册工具
@@ -53,7 +53,7 @@ export default definePlugin({
 | `browser_click` | 点击页面元素 |
 | `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交） |
 | `browser_screenshot` | 对指定页面截图（可截整页或指定元素）。PNG 存为会话附件，存储成功时文本结果带 `ref`；这次调用的主模型能看图时，PNG 同时随工具结果的 `images` 交出。两种情况下文本结果都不含 base64（见下节） |
-| `browser_get_links` | 获取页面上的链接（href 与文本，默认上限 50） |
+| `browser_get_links` | 获取页面上的普通链接和 SVG 链接（href 与文本，默认上限 50） |
 | `browser_close_page` | 关闭指定页面 |
 
 ## 页面与登录态的归属
@@ -64,9 +64,9 @@ export default definePlugin({
 
 会话删除时（`session:deleted`）关掉它的上下文，连同页面与登录态；删子会话不动根会话的。
 
-会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）是 1 级、不确认。`maxPages` 是进程级的上限，页数含正在开、还没开好的页面：开新页面时已到上限，先关掉全部页面里没有调用在用的那些当中最久没访问的那个，可能属于别的会话；正在开的页面算在用，几次导航同时开新页面时开出来的页数也不超过上限。有调用正在上面做事（还没返回、也没停下）的页面不关，不论是哪个会话的；开着的页面都有调用在用时一页不关，`browser_navigate` 报错「页数已到上限 N，开着的页面都有调用在用、关不了：…」，不开新页面。`browser_navigate` 为开新页面关掉了一页时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
+会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）是 1 级、不确认。`maxPages` 是进程级的上限，页数含正在打开和尚未关闭完成的页面：开新页面时已到上限，先关掉全部页面里没有调用在用的那些当中最久没访问的那个，可能属于别的会话；正在开的页面算在用，几次导航同时开新页面时开出来的页数也不超过上限。有调用正在上面做事（还没返回、也没停下）的页面不关，不论是哪个会话的；开着的页面都有调用在用时一页不关，`browser_navigate` 报错「页数已到上限 N，开着的页面都有调用在用、关不了：…」，不开新页面。`browser_navigate` 为开新页面关掉了一页时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
 
-`browser_navigate` 开了新页面之后出错（导航失败、超时、等不到 `waitFor` 的选择器等）时，结果里没有新页面的 `pageId`：这一页没有别的调用在用就随之关掉、从页面表里摘掉，不占页数。带 `pageId` 复用的页面出错时照旧开着。
+`browser_navigate` 开了新页面之后出错（导航失败、超时、等不到 `waitFor` 的选择器等）时，结果里没有新页面的 `pageId`：这一页没有别的调用在用就随之关掉、从页面表里摘掉，关闭完成后释放名额。带 `pageId` 复用的页面出错时照旧开着。网页自行跳转或导航后等待选择器超时，读取正文、链接和截图时都以页面当前地址为准。
 
 ## 联网与 SSRF 防护
 
@@ -88,7 +88,7 @@ Chrome 自带的本地网络访问限制只对浏览器直连的请求起作用�
 
 base64 任何情况下都不进文本结果：整张 PNG 的 base64 有几十万字符，主模型看不到图，还会灌满上下文并落进历史。落盘失败时（会话附件服务不在也算）才退回「只给 `images`」；若此时调用方也接不住图，工具直接返回错误。
 
-文件名带内容哈希，同一个会话里同一张图反复截图落在同一个文件上（零增量）。截图与别的会话附件一样随 `/clear`、删会话与保留期清理（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。
+截图返回前删除调用会话或页面所属的根会话，工具不再写入附件。文件名带内容哈希，同一个会话里同一张图反复截图落在同一个文件上（零增量）。截图与别的会话附件一样随 `/clear`、删会话与保留期清理（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。
 
 ## 浏览器实例
 

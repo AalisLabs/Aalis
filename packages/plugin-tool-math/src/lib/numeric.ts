@@ -24,3 +24,23 @@ export function assertMatrix(m: number[][]): void {
 export function resultJson(result: object): string {
   return JSON.stringify(result, (_, value) => (typeof value === 'number' ? finite(value) : value));
 }
+
+/** 消元的舍入误差随规模累积。按原矩阵各列的量级分别判零，常数列与其他列不抬高微小列的阈值。 */
+export function columnTolerance(matrix: number[][], col: number): number {
+  let scale = 0;
+  for (const row of matrix) scale = Math.max(scale, Math.abs(row[col]));
+  return scale * Number.EPSILON * Math.max(matrix.length, matrix[0].length);
+}
+
+/** 部分选主元，整列剩下的数都在误差范围内时没有主元。 */
+export function pivotIndex(a: number[][], original: number[][], start: number, col: number): number {
+  let best = start;
+  for (let row = start + 1; row < a.length; row++) {
+    if (Math.abs(a[row][col]) > Math.abs(a[best][col])) best = row;
+  }
+  return Math.abs(finite(a[best][col])) <= columnTolerance(original, col) ? -1 : best;
+}
+
+export function vectorLength(values: number[]): number {
+  return finite(values.reduce((length, v) => Math.hypot(length, v), 0));
+}

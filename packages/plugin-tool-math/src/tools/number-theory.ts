@@ -100,17 +100,12 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
         const { n, k, m } = args as { n: number; k: number; m: number };
 
         switch (op) {
-          case 'gcd': {
-            const nums = (args.numbers as number[]) ?? [n, k];
-            if (nums.length < 2) return JSON.stringify({ error: '至少需要 2 个数字' });
-            let result = nums[0];
-            for (let i = 1; i < nums.length; i++) result = gcd(result, nums[i]);
-            return JSON.stringify({ gcd: result });
-          }
+          case 'gcd':
           case 'lcm': {
             const nums = (args.numbers as number[]) ?? [n, k];
             if (nums.length < 2) return JSON.stringify({ error: '至少需要 2 个数字' });
-            return JSON.stringify({ lcm: lcm(nums, MAX_RESULT).toString() });
+            if (op === 'lcm') return JSON.stringify({ lcm: lcm(nums, MAX_RESULT).toString() });
+            return JSON.stringify({ gcd: nums.reduce(gcd) });
           }
           case 'is_prime':
             return JSON.stringify({ n, isPrime: isPrime(Math.round(n)) });

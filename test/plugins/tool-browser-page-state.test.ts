@@ -1,0 +1,332 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
+import { network } from '../../packages/api-network/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
+import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
+import { recordTools } from '../fixtures/bound-tools.js';
+import { png } from '../fixtures/file-heads.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { toolContext } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+const launch = vi.hoisted(() => vi.fn());
+vi.mock('../../packages/util-chromium/src/launch.js', async original => ({
+  ...(await original<object>()),
+  launchChromium: launch,
+  closeChromium: async () => {},
+}));
+const a = 'https://a.invalid/',
+  b = 'https://b.invalid/';
+let app: App, panels: PageHost;
+afterEach(async () => {
+  document.body.replaceChildren();
+  await app.stop();
+  panels.dispose();
+});
+async function setup(options: Record<string, unknown> = {}, storage = true) {
+  app = new App({ logger: silentLogger() });
+  provideEvents(app);
+  const { service, handlers } = recordTools();
+  const host = app.bind({ provide, events });
+  host.provide.use(tools, service);
+  panels = pageHost();
+  host.provide.use(webuiServer, panels.service);
+  host.provide.use(sessionManager, sessionTableManager([{ id: 's' }, { id: 'child', parentId: 's' }]));
+  host.provide.use(network, { publicProxy: async () => 'stub' } as never);
+  const attachments = sessionAttachmentsOver(memoryStorage(new Map()));
+  if (storage) host.provide.use(sessionAttachments, attachments);
+  let url = a,
+    open = 0;
+  const pressed: string[] = [];
+  const capture = deferred(),
+    resume = deferred();
+  const close = vi.fn(async () => {
+    open--;
+  });
+  const closeContext = vi.fn(async () => {
+    open--;
+  });
+  const front = vi.fn(async () => {});
+  const main = {};
+  let navigated: (frame: object) => void;
+  let closed: () => void;
+  const page = {
+    mainFrame: () => main,
+    on: (event: string, listener: (frame?: object) => void) => {
+      if (event === 'framenavigated') navigated = listener;
+      if (event === 'close') closed = listener;
+    },
+    setDefaultTimeout: () => {},
+    goto: async (u: string) => {
+      url = u;
+    },
+    url: () => url,
+    title: async () => url,
+    evaluate: async (fn: (n: number) => unknown, n?: number) => (n === undefined ? `正文 ${url}` : fn(n)),
+    bringToFront: front,
+    waitForSelector: async () => {
+      throw new Error('等待超时');
+    },
+    focus: async () => {},
+    waitForNetworkIdle: async () => {},
+    keyboard: {
+      type: async () => {},
+      press: async (k: string) => {
+        pressed.push(k);
+      },
+    },
+    close,
+    browser: () => browser,
+    screenshot: async () => {
+      capture.resolve();
+      await resume.promise;
+      return png();
+    },
+  };
+  const newPage = vi.fn(async () => {
+    open++;
+    return { ...page };
+  });
+  const createBrowserContext = vi.fn(async () => ({ newPage, close: closeContext }));
+  const browser = {
+    connected: true,
+    on: () => {},
+    createBrowserContext,
+  };
+  launch.mockResolvedValue(browser);
+  await app.plugins.register(browserPlugin, { executablePath: process.execPath, maxPages: 1, ...options });
+  const call = async (name: string, args: Record<string, unknown>, sessionId = 's') =>
+    JSON.parse(await handlers.get(`browser_${name}`)!(args, toolContext({ sessionId })));
+  const { pageId } = await call('navigate', { url: a });
+  expect(pageId).toBeTruthy();
+  return {
+    host,
+    attachments,
+    pageId,
+    call,
+    pressed,
+    front,
+    newPage,
+    createBrowserContext,
+    closeWindow: () => {
+      open--;
+      closed();
+    },
+    closeContext,
+    handlers,
+    navigate: (to: string) => {
+      url = to;
+      navigated(main);
+    },
+    capture,
+    resume,
+    close,
+    count: () => open,
+  };
+}
+it('网页自行跳转后，正文来源应是当前地址', async () => {
+  const { navigate, call, pageId } = await setup();
+  panels.invalidations.length = 0;
+  navigate(b);
+  expect(panels.invalidations).toContainEqual(expect.objectContaining({ pageKey: 'browser' }));
+  expect(await panels.data('browser', 'pages')).toMatchObject([{ url: b }]);
+  const { text } = await call('get_text', { pageId });
+  expect(text).toContain(`正文 ${b}`);
+  expect(text).not.toContain(a);
+});
+it('导航完成后等选择器超时，读取的正文仍标注跳转地址', async () => {
+  const { call, pageId } = await setup();
+  expect(await call('navigate', { pageId, url: b, waitFor: 'input' })).toEqual({ error: '等待超时' });
+  const { text } = await call('get_text', { pageId });
+  expect(text).toContain(`正文 ${b}`);
+  expect(text).not.toContain(a);
+});
+it.each([
+  ['type', 'submit'],
+  ['type', 'clear'],
+  ['screenshot', 'fullPage'],
+])('%s 的 %s 拒绝字符串且不操作页面', async (name, key) => {
+  const { call, pageId, pressed, front, resume } = await setup();
+  resume.resolve();
+  const result = await call(name, {
+    pageId,
+    ...(name === 'type' ? { selector: 'input', text: 'x' } : {}),
+    [key]: 'false',
+  });
+  expect(result.error).toContain(key);
+  expect(front).not.toHaveBeenCalled();
+  expect(pressed).toEqual([]);
+});
+it('页面含 SVG 链接仍可读出普通链接', async () => {
+  const { call, pageId, navigate } = await setup();
+  navigate(b);
+  document.body.innerHTML = '<a href="https://a.invalid/">文字</a><svg><a href="https://link.invalid/">矢量</a></svg>';
+  Object.defineProperty(document.querySelector('a')!, 'innerText', { value: '文字' });
+  const result = await call('get_links', { pageId });
+  expect(result.links).toContain(a);
+  expect(result.links).toContain(b);
+  expect(result.links).toContain('"href":"https://link.invalid/"');
+  expect(result.links).toContain('"text":"矢量"');
+});
+it.each([
+  ['s', 's'],
+  ['child', 's'],
+  ['child', 'child'],
+])('会话 %s 截图期间删除 %s，迟到的截图不写附件', async (caller, deleted) => {
+  const { host, call, attachments, pageId, capture, resume } = await setup();
+  const shot = call('screenshot', { pageId }, caller);
+  await capture.promise;
+  await host.events.use.emit('session:deleted', deleted);
+  resume.resolve();
+  expect(await shot).toEqual({ error: '会话已删除' });
+  expect(await attachments.list(caller)).toEqual([]);
+});
+it('显式关页还没完成，另一会话开页也不能超出 maxPages', async () => {
+  const { call, pageId, close, count } = await setup();
+  const resume = deferred(),
+    entered = deferred();
+  const finish = close.getMockImplementation()!;
+  close.mockImplementationOnce(async () => {
+    entered.resolve();
+    await resume.promise;
+    await finish();
+  });
+  const closing = call('close_page', { pageId });
+  await entered.promise;
+  const opening = call('navigate', { url: b }, 'other');
+  await new Promise(resolve => setImmediate(resolve));
+  const simultaneous = count();
+  resume.resolve();
+  await Promise.all([closing, opening]);
+  expect(simultaneous).toBe(1);
+  expect(await call('navigate', { url: b }, 'other')).toHaveProperty('pageId');
+});
+it('窗口自行关闭后释放名额，不再接受原页面的操作', async () => {
+  const { closeWindow, call, pageId } = await setup();
+  closeWindow();
+  expect(await call('get_text', { pageId })).toHaveProperty('error');
+  expect(await call('navigate', { url: b })).toHaveProperty('pageId');
+});
+
+it('建上下文期间会话被删除且创建失败，其他会话仍能用该名额开页', async () => {
+  const { call, pageId, host, createBrowserContext } = await setup();
+  await call('close_page', { pageId });
+  createBrowserContext.mockImplementationOnce(async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await host.events.use.emit('session:deleted', 'other');
+    throw new Error('无法创建上下文');
+  });
+  expect(await call('navigate', { url: b }, 'other')).toHaveProperty('error');
+  expect(await call('navigate', { url: a })).toHaveProperty('pageId');
+});
+
+it.each(['other', 's'])('建上下文时删除 %s，只有仍在的会话可以请求开页', async deleted => {
+  const { call, pageId, host, createBrowserContext, newPage } = await setup();
+  await call('close_page', { pageId });
+  const create = createBrowserContext.getMockImplementation()!;
+  createBrowserContext.mockImplementationOnce(async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await host.events.use.emit('session:deleted', deleted);
+    return create();
+  });
+  const result = await call('navigate', { url: b }, 'other');
+  expect(result).toHaveProperty(deleted === 'other' ? 'error' : 'pageId');
+  expect(newPage).toHaveBeenCalledTimes(deleted === 'other' ? 1 : 2);
+});
+
+it('文本在补充平面汉字中间达到长度上限，结果仍应为合法 Unicode', async () => {
+  const { navigate, call, pageId } = await setup({ maxContentLength: 4 });
+  navigate('𠀀字');
+  const { text } = await call('get_text', { pageId });
+  expect(text).toContain('正文 𠀀\n... [内容已截断，共 5 字符]');
+  expect(text.isWellFormed()).toBe(true);
+});
+
+it('标题和链接文字按码点保留完整的边界字符', async () => {
+  const { call, pageId } = await setup();
+  const prefix = a.padEnd(299, 'x');
+  expect((await call('navigate', { pageId, url: `${prefix}𠀀字` })).title).toBe(`${prefix}𠀀`);
+  const link = document.createElement('a');
+  link.href = b;
+  link.innerText = `${'x'.repeat(99)}𠀀字`;
+  document.body.append(link);
+  expect((await call('get_links', { pageId })).links).toContain(`"text":"${'x'.repeat(99)}𠀀"`);
+});
+it.each([true, false])('截图返回捕获时的地址和图片，仅存入附件时带引用，服务在场 %s', async storage => {
+  const { handlers, pageId, navigate, resume } = await setup({}, storage);
+  navigate(b);
+  resume.resolve();
+  const screenshot = handlers.get('browser_screenshot')!;
+  const result = (await screenshot(
+    { pageId, fullPage: false },
+    toolContext({ sessionId: 's', acceptsImages: true }),
+  )) as unknown as { content: string; images: string[] };
+  const meta = JSON.parse(result.content);
+  expect(meta).toMatchObject({ url: b, ok: true, size: png().length });
+  expect(!!meta.ref).toBe(storage);
+  expect(meta.note).toContain(storage ? '图已随结果附上' : '截图落盘失败');
+  expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(png()).toString('base64')}`]);
+  const text = JSON.parse(await screenshot({ pageId }, toolContext({ sessionId: 's' })));
+  if (storage) expect(text).toMatchObject({ ok: true, url: b, ref: meta.ref });
+  else expect(text).toEqual({ error: '截图落盘失败，且调用方接不住图片' });
+});
+it.each([false, true])('删除会话后上下文关闭完成才释放页数名额，删除发生在开页途中 %s', async openingPage => {
+  const { call, pageId, host, closeContext, count, newPage } = await setup();
+  const release = deferred();
+  const finish = closeContext.getMockImplementation()!;
+  closeContext.mockImplementationOnce(async () => {
+    await release.promise;
+    await finish();
+  });
+  const remove = () => host.events.use.emit('session:deleted', 's');
+  if (openingPage) {
+    await call('close_page', { pageId });
+    const create = newPage.getMockImplementation()!;
+    newPage.mockImplementationOnce(async () => {
+      const page = await create();
+      await remove();
+      return page;
+    });
+    expect(await call('navigate', { url: a })).toHaveProperty('error');
+  } else await remove();
+  const opening = call('navigate', { url: b }, 'other');
+  await new Promise(resolve => setImmediate(resolve));
+  const during = count();
+  release.resolve();
+  await opening;
+  await closeContext.mock.results[0].value;
+  expect(during).toBe(1);
+  expect(await call('navigate', { url: b }, 'other')).toHaveProperty('pageId');
+});
+
+it('删除没有浏览器上下文的其他会话时不告警，截图和布尔提交选项照常生效', async () => {
+  const { call, pageId, host, capture, resume, pressed } = await setup();
+  const shot = call('screenshot', { pageId });
+  await capture.promise;
+  const warn = vi.spyOn(app.logger, 'warn');
+  await host.events.use.emit('session:deleted', 'other');
+  expect(warn).not.toHaveBeenCalled();
+  resume.resolve();
+  expect(await shot).toHaveProperty('ref');
+  expect(await call('type', { pageId, text: 'text', selector: 'input', clear: false, submit: true })).toMatchObject({
+    ok: true,
+  });
+  expect(pressed).toEqual(['Enter']);
+});
+it('内容恰好达到码点上限时不标为截断', async () => {
+  const { call, pageId, navigate } = await setup({ maxContentLength: 4 });
+  navigate('𠀀');
+  const { text } = await call('get_text', { pageId });
+  expect(text).toContain('正文 𠀀');
+  expect(text).not.toContain('已截断');
+});

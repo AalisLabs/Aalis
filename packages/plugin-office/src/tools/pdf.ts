@@ -1,19 +1,19 @@
-import { basename, dirname, join, parse } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExecResult, ProcessService } from '@aalis/api-process';
+import type { ProcessService } from '@aalis/api-process';
 import { prepareCommand, type SandboxService } from '@aalis/api-sandbox';
 import type { BoundTools } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
+import { detectDocumentFormat } from '@aalis/util-file-signature';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
+import { documentPath, type OfficeLocal, saveLocal, saveParameters } from '../utils.js';
 
 // pdf-lib 仅支持 ASCII 标准字体，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
 
 interface PdfState {
   pdfDoc: PDFDocument;
-  fontSize: number;
   margin: number;
   cursorY: number;
   pageWidth: number;
@@ -60,6 +60,7 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
+      const filename = documentPath(args.filename);
       const pdfDoc = await PDFDocument.create();
       if (args.title) pdfDoc.setTitle(String(args.title));
       if (args.author) pdfDoc.setAuthor(String(args.author));
@@ -75,7 +76,6 @@ export function registerPdfTools(
 
       const state: PdfState = {
         pdfDoc,
-        fontSize: 12,
         margin,
         cursorY: h - margin,
         pageWidth: w,
@@ -85,8 +85,8 @@ export function registerPdfTools(
       // 添加第一页
       pdfDoc.addPage([w, h]);
 
-      const docId = sessions.create('pdf', String(args.filename || 'document.pdf'), state);
-      return JSON.stringify({ docId, filename: args.filename, message: 'PDF 文档已创建' });
+      const docId = sessions.create('pdf', filename, state);
+      return JSON.stringify({ docId, filename, message: 'PDF 文档已创建' });
     },
   });
 
@@ -116,12 +116,13 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const session = sessions.require(String(args.docId));
+      const session = sessions.require(String(args.docId), 'pdf');
       const state = session.doc as PdfState;
 
-      const fontSize = args.fontSize ? Number(args.fontSize) : state.fontSize;
+      const fontSize = args.fontSize ? Number(args.fontSize) : 12;
       const fontKey = args.bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica;
       const font = await state.pdfDoc.embedFont(fontKey);
+      sessions.require(session.id);
 
       const colors: Record<string, string> = {
         red: 'ff0000',
@@ -169,7 +170,7 @@ export function registerPdfTools(
     },
     policy: { level: 0, confirm: false },
     async handler(args) {
-      const session = sessions.require(String(args.docId));
+      const session = sessions.require(String(args.docId), 'pdf');
       const state = session.doc as PdfState;
       addPage(state);
       return JSON.stringify({ success: true, message: '新页面已添加' });
@@ -189,7 +190,7 @@ export function registerPdfTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:write'],
     async handler(args, callCtx) {
-      const session = sessions.require(String(args.docId));
+      using session = sessions.beginSave(String(args.docId), 'pdf');
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
       const path = await saveLocal(local, callCtx, session.filename, Buffer.from(pdfBytes), args.filename);
@@ -231,13 +232,14 @@ export function registerPdfTools(
     sandboxed: true,
     async handler(args, ctx) {
       if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');
-      // 转换与 exec 同一类，按档位在沙箱里或本机跑：命令本身、出沙箱的申请、读输入、写输出目录一起交判定；准了经本机文件
-      // 视图（认这次批过的目标）取真实路径、建出输出目录，再起转换
+      // 写许可只认批过的路径，输出目录和文件都要随命令一起交判定。
       const credential = await local.reach.forCall(ctx);
       const { sessionTmp } = credential;
       if (sessionTmp === undefined) throw new Error('这个会话没有本地效果，不能转换');
       const input = credential.at(String(args.inputPath));
       const outDir = args.outputDir ? credential.at(String(args.outputDir)) : dirname(input);
+      const pdfName = (path: string) => `${parse(path).name}.pdf`;
+      const targetName = pdfName(input);
       const start = await prepareCommand(
         { sandbox, proc: proc.use },
         {
@@ -247,38 +249,39 @@ export function registerPdfTools(
           requests: [
             { effect: 'read', path: input },
             { effect: 'write', path: outDir },
+            { effect: 'write', path: join(outDir, targetName) },
           ],
         },
       );
       const files = local.storage.local(credential);
       const inputLocal = (await files.stat(input)).path;
       const outDirLocal = await files.mkdir(outDir);
-      // LibreOffice 的配置目录放在本会话临时区：沙箱里写得进，也不撞用户自己开着的 LibreOffice
-      const profile = `-env:UserInstallation=${pathToFileURL(join(sessionTmp, 'libreoffice')).href}`;
+      // 每次转换独用一个临时目录。进程以零退出也可能没有产物，不能把目标位置的同名文件当成本次结果。
+      const staging = await files.mkdir(join(sessionTmp, `pdf-${crypto.randomUUID()}`));
+      const profile = `-env:UserInstallation=${pathToFileURL(join(staging, 'profile')).href}`;
 
-      // 没转成：被中止的回已中止，其余回失败与原因
-      const failed = (detail: string) =>
-        new Error(
-          ctx.signal?.aborted
-            ? 'PDF 转换已中止'
-            : `PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${detail}`,
-        );
-      let result: ExecResult;
       try {
         const child = await start({
           cmd: 'soffice',
-          args: [profile, '--headless', '--convert-to', 'pdf', '--outdir', outDirLocal, inputLocal],
+          args: [profile, '--headless', '--convert-to', 'pdf', '--outdir', staging, inputLocal],
           cwd: outDirLocal,
           signal: ctx.signal,
         });
-        result = await child.wait();
+        const result = await child.wait();
+        if (result.code !== 0) throw new Error(`退出码 ${result.code ?? result.signal}：${result.stderr.trim()}`);
+        const bytes = await files.readFile(join(staging, pdfName(inputLocal)));
+        if (!Buffer.isBuffer(bytes) || detectDocumentFormat(bytes.subarray(0, 5)) !== 'PDF')
+          throw new Error('未生成 PDF');
+        ctx.signal?.throwIfAborted();
+        const pdf = await files.writeFile(join(outDirLocal, targetName), bytes);
+        return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF: ${pdf}` });
       } catch (e) {
-        throw failed(e instanceof Error ? e.message : String(e));
+        if (ctx.signal?.aborted) throw new Error('PDF 转换已中止');
+        const detail = e instanceof Error ? e.message : String(e);
+        throw new Error(`PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${detail}`);
+      } finally {
+        await files.delete(staging);
       }
-      if (result.code !== 0) throw failed(`退出码 ${result.code ?? result.signal}：${result.stderr.trim()}`);
-
-      const pdf = join(outDirLocal, `${parse(basename(inputLocal)).name}.pdf`);
-      return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF: ${pdf}` });
     },
   });
 }

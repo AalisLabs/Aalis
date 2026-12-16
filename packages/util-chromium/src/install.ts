@@ -20,6 +20,8 @@ const STAGING_PREFIX = '.aalis-chrome-install-';
 const STAGING_NAME = /^\.aalis-chrome-install-(\d+)-/;
 /** 命令行结束到改名或删掉临时目录之间的余量 */
 const STALE_MARGIN_MS = 60_000;
+/** 余量中留出 45 秒给 Windows 上版本目录改名、别名表改名和临时目录清理。 */
+const LOCK_WAIT_MS = STALE_MARGIN_MS - 45_000;
 /** Windows 上改名、删除遇占用时的尝试次数上限，间隔逐次加 100 毫秒、至多 1 秒（合计约 15 秒） */
 const LOCKED_ATTEMPTS = 20;
 
@@ -56,15 +58,31 @@ export async function installBundledChrome(run: (request: ChromeInstallRun) => P
     if (isAbsolute(rel) || browser === '..' || exe.length === 0) {
       throw new Error(`下载 Chrome 的命令行交回的可执行文件不在临时目录里: ${out}`);
     }
-    const target = join(cacheDir, browser, version);
+    const root = join(cacheDir, browser);
+    await mkdir(root, { recursive: true });
+    // 同一缓存可能由多个进程共用。用文件上的写事务互斥，连接关闭或进程退出时自动释放。
+    // 下载在锁外进行，锁内同时保护版本目录和所有版本共用的别名表。
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    using lock = new DatabaseSync(join(root, '.aalis-install.lock'));
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        lock.exec('BEGIN IMMEDIATE');
+        break;
+      } catch (err) {
+        // SQLITE_BUSY：异步等待，持锁者也可能在本进程。
+        if ((err as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw err;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    }
+    const target = join(root, version);
     // 可执行文件已在：别的进程在这期间装好了，或版本是别名、别名先前没记进来，留着它，这次装的随临时目录删掉
     if (!(await exists(join(target, ...exe)))) {
       // 最终目录在而可执行文件不在：此前在原地被打断留下的，换成这次装好的
       await rm(target, { recursive: true, force: true });
-      await mkdir(join(cacheDir, browser), { recursive: true });
       await whileLocked(() => rename(join(staging, browser, version), target));
     }
-    await mergeAliases(join(staging, browser, '.metadata'), join(cacheDir, browser, '.metadata'));
+    await mergeAliases(join(staging, browser, '.metadata'), join(root, '.metadata'));
   } catch (err) {
     // 没装成（命令行失败、被中止）：临时目录删一次，删不掉的留给之后安装前的过期清理。不重试，免得阻塞调用方的停用、拿删除的
     // 报错盖掉原来的错误
@@ -116,5 +134,6 @@ async function mergeAliases(staged: string, kept: string): Promise<void> {
   const { aliases } = JSON.parse(await readFile(staged, 'utf8')) as { aliases?: Record<string, string> };
   const metadata = (await exists(kept)) ? JSON.parse(await readFile(kept, 'utf8')) : {};
   metadata.aliases = { ...metadata.aliases, ...aliases };
-  await writeFile(kept, JSON.stringify(metadata, null, 2));
+  await writeFile(staged, JSON.stringify(metadata, null, 2));
+  await whileLocked(() => rename(staged, kept));
 }
